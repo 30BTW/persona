@@ -81,7 +81,7 @@ func TestTrainingHistoryLocalDaysAndPaging(t *testing.T) {
 		Set{ID: "reps", ExerciseID: "ex-bench", WeightKg: 90, Reps: 10, WorkoutID: "last", At: boundary.Add(2 * time.Minute)},
 		Set{ID: "warm", ExerciseID: "ex-bench", WeightKg: 200, Reps: 10, Warmup: true, At: boundary.Add(3 * time.Minute)},
 		Set{ID: "undo", ExerciseID: "ex-bench", WeightKg: 300, Reps: 10, DeletedAt: &testNow, At: boundary.Add(4 * time.Minute)})
-	if err := e.store.SetExerciseArchived(ctx, "ex-bench", true, testNow); err != nil {
+	if _, err := e.store.SetExerciseArchived(ctx, "ex-bench", true, testNow); err != nil {
 		t.Fatal(err)
 	}
 	for _, lang := range []string{"en", "zh-Hans", "ja"} {
@@ -186,7 +186,7 @@ func TestRepeatWorkoutAndPlanStayOpen(t *testing.T) {
 			t.Fatal("missing confirmation")
 		}
 	}
-	if err := e.store.SetExerciseArchived(ctx, "ex-bench", true, testNow); err != nil {
+	if _, err := e.store.SetExerciseArchived(ctx, "ex-bench", true, testNow); err != nil {
 		t.Fatal(err)
 	}
 	for _, state := range []string{workout, plans} {

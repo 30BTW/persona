@@ -198,15 +198,35 @@ func (in *Intake) SaveSettings(ctx context.Context, settings Settings) error {
 	}
 	in.commandMu.Lock()
 	defer in.commandMu.Unlock()
+	return in.saveSettings(ctx, settings)
+}
+
+// UpdateSettings merges and validates an incremental change under the same
+// command lock as a complete save. An unchanged patch does not save or wake
+// the scheduler.
+func (in *Intake) UpdateSettings(ctx context.Context, patch func(*Settings) error) (bool, error) {
+	in.commandMu.Lock()
+	defer in.commandMu.Unlock()
+	current, err := in.loadSettings(ctx)
+	if err != nil {
+		return false, err
+	}
+	next := current
+	if err := patch(&next); err != nil {
+		return false, err
+	}
+	if err := next.Validate(); err != nil || next == current {
+		return false, err
+	}
+	err = in.saveSettings(ctx, next)
+	return err == nil, err
+}
+
+func (in *Intake) saveSettings(ctx context.Context, settings Settings) error {
 	in.sendMu.Lock()
 	defer in.sendMu.Unlock()
 	if err := in.store.SaveSettings(ctx, settings); err != nil {
 		return err
-	}
-	if !settings.Water.Remind {
-		if err := in.clearPendingReminder(ctx, ReasonNone); err != nil {
-			return err
-		}
 	}
 	in.wakeScheduler()
 	return nil

@@ -73,6 +73,9 @@ func TestHealthReadProtocol(t *testing.T) {
 		requireReadError(t, err, "invalid_params")
 	}
 	for _, tool := range about.Contributes.McpTools {
+		if tool.Access != wire.MCPToolAccessRead {
+			continue
+		}
 		requireReadError(t, h.Call("mcp_tools.describe", wire.MCPToolCallParams{Contribution: tool.ID, ConversationID: "health-thread"}, nil), wire.ErrorCodeNoContribution)
 		requireReadError(t, h.Call("mcp_tools.do", wire.MCPToolDoParams{Contribution: tool.ID, ConversationID: "health-thread", RequestID: "approved"}, nil), wire.ErrorCodeNoContribution)
 	}
@@ -164,7 +167,7 @@ func TestHealthReadCatalogAndArchive(t *testing.T) {
 	if len(rows) < 2 || rows[0].(map[string]any)["exercise_id"] != string(id) || rows[0].(map[string]any)["archived"] != false || rows[1].(map[string]any)["source"] != "builtin" || rows[1].(map[string]any)["exercise_id"] != nil {
 		t.Fatal(rows)
 	}
-	if err := env.mem.SetExerciseArchived(t.Context(), id, true, fixedNow); err != nil {
+	if _, err := env.mem.SetExerciseArchived(t.Context(), id, true, fixedNow); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(search(args)); n != len(rows)-1 {
@@ -281,7 +284,9 @@ func TestHealthReadsDoNotWriteRecords(t *testing.T) {
 	h.Answer("storage.request", unexpected)
 	h.Answer("storage.records.commit", unexpected)
 	for _, tool := range about.Contributes.McpTools {
-		readTool(t, h, string(tool.ID), "{}")
+		if tool.Access == wire.MCPToolAccessRead {
+			readTool(t, h, string(tool.ID), "{}")
+		}
 	}
 	x4AssertHomeInvalidations(t, h, "empty storage", 0)
 }

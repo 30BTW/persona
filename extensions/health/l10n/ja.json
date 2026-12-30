@@ -2,6 +2,15 @@
   "name": "ヘルス",
   "description": "健康の摂取、筋力トレーニング、保存済み記録、許可されたスマートフォン同期のためのホーム。",
   "mcp_tools": {
+    "health_exercise_archive": {
+      "description": "保存した自分の種目をアーカイブまたは復元します。過去のトレーニングは保持され、変更のたびに本人の確認が必要です。"
+    },
+    "health_plan_update": {
+      "description": "保存した筋力トレーニング計画の項目を置き換え、必要に応じて日付を変更します。現在の版は health_plans で確認してください。変更のたびに本人の確認が必要です。"
+    },
+    "health_intake_settings_update": {
+      "description": "health_intake_settings と同じ項目で、水分やたんぱく質の目標、水分補給リマインダーの設定を更新します。省略した項目はそのままです。変更のたびに本人の確認が必要です。"
+    },
     "health_context": {
       "description": "有効な健康項目、目標、リマインダー、選択したスマートフォンの状態、オフライン要約の日時、利用可能な読み取りツールを確認します。"
     },

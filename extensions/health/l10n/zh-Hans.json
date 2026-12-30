@@ -2,6 +2,15 @@
   "name": "健康",
   "description": "健康摄入、力量训练、归档记录和已授权手机同步的统一主页。",
   "mcp_tools": {
+    "health_exercise_archive": {
+      "description": "归档或恢复已保存的个人动作，并保留训练历史。每次修改都需要本人确认。"
+    },
+    "health_plan_update": {
+      "description": "替换已保存力量训练计划的条目，可同时修改日期。先用 health_plans 查询当前版本。每次修改都需要本人确认。"
+    },
+    "health_intake_settings_update": {
+      "description": "按 health_intake_settings 的字段更新指定的饮水目标、蛋白质目标或饮水提醒。省略的字段保留当前值。每次修改都需要本人确认。"
+    },
     "health_context": {
       "description": "查看已启用的健康项目、目标、提醒、所选手机状态、离线摘要时间和可用的只读工具。"
     },

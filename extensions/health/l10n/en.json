@@ -19,6 +19,15 @@
     },
     "health_summary": {
       "description": "Summarize intake, strength training, phone activity, sleep, heart rate and saved workouts by local day. Apple Health may include synced protein. Never add phone and local protein totals."
+    },
+    "health_exercise_archive": {
+      "description": "Archive or restore a saved personal exercise while keeping its training history. The owner confirms each change."
+    },
+    "health_plan_update": {
+      "description": "Replace the entries of one saved strength plan, optionally moving its date. Read health_plans for the current revision. The owner confirms each change."
+    },
+    "health_intake_settings_update": {
+      "description": "Update selected water or protein goals and water reminder settings using the fields from health_intake_settings. Omit fields to keep their current values. The owner confirms each change."
     }
   },
   "ui": {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -17,8 +18,8 @@ func decodeMCPEnvelope(raw json.RawMessage, dst any) error {
 	return strictJSONDecodeEnvelope(raw, dst, maxMCPEnvelopeBytes)
 }
 
-// The manager owns the device tools. Only the package reads are declared
-// in the manifest. Both use the same admission and caller checks.
+// The manager owns the device tools. The package declares its own tools.
+// Both use the same admission and caller checks.
 func (svc *service) mcpNamespace() ext.Handler {
 	var names []string
 	for _, tool := range devices.ToolCatalog() {
@@ -43,13 +44,11 @@ func (svc *service) mcpCall(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	for _, tool := range about.Contributes.McpTools {
-		if params.Contribution == tool.ID {
-			if tool.Access != wire.MCPToolAccessRead || tool.Audience != wire.VisibleWriteAudienceReadOnly || !svc.offers(ext.MCPToolsNamespace, string(tool.ID)) {
-				return nil, ext.NoContribution(string(tool.ID))
-			}
-			return svc.callHealthRead(ctx, params)
+	if tool, ok := healthMCPTool(params.Contribution); ok {
+		if tool.Access != wire.MCPToolAccessRead || tool.Audience != wire.VisibleWriteAudienceReadOnly || !svc.offers(ext.MCPToolsNamespace, string(tool.ID)) {
+			return nil, ext.NoContribution(string(tool.ID))
 		}
+		return svc.callHealthRead(ctx, params)
 	}
 	return svc.toolDispatcher().Dispatch(ctx, caller, "call", raw)
 }
@@ -63,6 +62,16 @@ func (svc *service) mcpDescribe(ctx context.Context, raw json.RawMessage) (any, 
 	if err != nil {
 		return nil, err
 	}
+	if tool, ok := healthMCPTool(params.Contribution); ok {
+		if err := svc.requireHealthWrite(tool, caller); err != nil {
+			return nil, err
+		}
+		preview, err := svc.runHealthWrite(ctx, params.Contribution, params.Args, false)
+		if err != nil {
+			return nil, err
+		}
+		return wire.MCPToolDescribeResult{Summary: preview.text}, nil
+	}
 	return svc.toolDispatcher().Dispatch(ctx, caller, "describe", raw)
 }
 
@@ -75,7 +84,35 @@ func (svc *service) mcpDo(ctx context.Context, raw json.RawMessage) (any, error)
 	if err != nil {
 		return nil, err
 	}
+	if tool, ok := healthMCPTool(params.Contribution); ok {
+		if err := svc.requireHealthWrite(tool, caller); err != nil {
+			return nil, err
+		}
+		if requestID := string(params.RequestID); strings.TrimSpace(requestID) != requestID {
+			return nil, &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "owner approval required"}
+		}
+		return svc.doHealthWrite(ctx, params)
+	}
 	return svc.toolDispatcher().Dispatch(ctx, caller, "do", raw)
+}
+
+func healthMCPTool(id wire.MCPToolName) (wire.MCPToolItem, bool) {
+	for _, tool := range about.Contributes.McpTools {
+		if tool.ID == id {
+			return tool, true
+		}
+	}
+	return wire.MCPToolItem{}, false
+}
+
+func (svc *service) requireHealthWrite(tool wire.MCPToolItem, caller devices.VerifiedCaller) error {
+	if tool.Access != wire.MCPToolAccessWrite || tool.Audience != wire.VisibleWriteAudienceOwnerInternal || !svc.offers(ext.MCPToolsNamespace, string(tool.ID)) {
+		return ext.NoContribution(string(tool.ID))
+	}
+	if id := caller.ConversationID(); id == "" || strings.TrimSpace(id) != id {
+		return &ext.Error{Code: wire.ErrorCodePermissionDenied, Message: "protected Health conversation required"}
+	}
+	return nil
 }
 
 // boundToolCaller reconstructs the trusted read/describe caller inside the

@@ -976,19 +976,34 @@ func TestTellLoopWaitsForClaimAndEnable(t *testing.T) {
 }
 
 // Both the authored and installed manifests must exclude the host offer.
-func checkHealthReadTools(t *testing.T, m wire.Manifest) {
+func checkHealthMCPTools(t *testing.T, m wire.Manifest) {
 	t.Helper()
 	const protectedToolsBuild = 202612310000
-	want := map[string]bool{"health_context": true, "health_workouts": true, "health_catalog_search": true, "health_plans": true, "health_intake_settings": true, "health_summary": true}
+	want := map[wire.MCPToolName]string{
+		"health_context":           wire.MCPToolAccessRead,
+		"health_workouts":          wire.MCPToolAccessRead,
+		"health_catalog_search":    wire.MCPToolAccessRead,
+		"health_plans":             wire.MCPToolAccessRead,
+		"health_intake_settings":   wire.MCPToolAccessRead,
+		"health_summary":           wire.MCPToolAccessRead,
+		healthExerciseArchive:      wire.MCPToolAccessWrite,
+		healthPlanUpdate:           wire.MCPToolAccessWrite,
+		healthIntakeSettingsUpdate: wire.MCPToolAccessWrite,
+	}
 	if m.Contributes == nil || m.Engines == nil {
 		t.Fatal("missing contributions or engine floor")
 	}
 	for _, tool := range m.Contributes.McpTools {
 		name := string(tool.ID)
-		if !strings.HasPrefix(name, "health_") || !want[name] || tool.Access != wire.MCPToolAccessRead || tool.Audience != wire.VisibleWriteAudienceReadOnly || tool.Agents || len(tool.VisibleTextFields) > 0 || tool.Description == "" {
-			t.Fatalf("invalid or duplicate Health read tool: %+v", tool)
+		access, ok := want[tool.ID]
+		audience := wire.VisibleWriteAudienceReadOnly
+		if access == wire.MCPToolAccessWrite {
+			audience = wire.VisibleWriteAudienceOwnerInternal
 		}
-		delete(want, name)
+		if !strings.HasPrefix(name, "health_") || !ok || tool.Access != access || tool.Audience != audience || tool.Agents || len(tool.VisibleTextFields) > 0 || tool.Description == "" {
+			t.Fatalf("invalid or duplicate Health tool: %+v", tool)
+		}
+		delete(want, tool.ID)
 		for _, descriptor := range devices.ToolCatalog() {
 			if descriptor.Name == name {
 				t.Fatalf("duplicate host tool %q", name)

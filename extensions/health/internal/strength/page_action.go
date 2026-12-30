@@ -224,7 +224,7 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 			return nil, invalidError(lang)
 		}
 		archive := ui.Action == "exercise.archive"
-		if err := s.store.SetExerciseArchived(ctx, ExerciseID(id), archive, s.clock.Now()); err != nil {
+		if _, err := s.SetExerciseArchived(ctx, ExerciseID(id), archive); err != nil {
 			return nil, s.actionError(lang, err)
 		}
 		toast = tr(lang, "toast.archived")

@@ -97,11 +97,7 @@ func (s *Strength) ReadPlans(ctx context.Context, id PlanID) (any, error) {
 	}
 	list := []planSummary{}
 	for _, plan := range plans {
-		day := plan.Day
-		if day.IsZero() {
-			day = plan.UpdatedAt
-		}
-		summary := planSummary{ID: plan.ID, Day: day.In(s.location).Format(time.DateOnly), Revision: plan.Revision,
+		summary := planSummary{ID: plan.ID, Day: plan.LocalDay(s.location), Revision: plan.Revision,
 			UpdatedAt: plan.UpdatedAt, EntryCount: len(plan.Entries)}
 		if id == "" {
 			list = append(list, summary)

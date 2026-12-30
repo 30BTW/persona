@@ -388,32 +388,68 @@ func (s *RecordStore) LoadQuickSettings(ctx context.Context) (Settings, int64, e
 }
 
 func (s *RecordStore) SaveSettings(ctx context.Context, settings Settings) error {
+	data, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	keys := []string{recordStateSettings}
+	if !settings.Water.Remind {
+		keys = append(keys, recordStateReminder)
+	}
 	for attempt := 0; attempt < 4; attempt++ {
-		record, err := s.state(ctx, recordStateSettings)
+		records, err := s.getMany(ctx, recordCollectionState, keys)
 		if err != nil {
 			return err
 		}
-		data, err := json.Marshal(settings)
-		if err != nil {
-			return err
-		}
-		expected := revisionOrZero(record)
+		expected := revisionOrZero(records[recordStateSettings])
 		op, err := ext.RecordPut(recordCollectionState, recordStateSettings, expected, []byte(recordStateSettings), data)
 		if err != nil {
 			return err
 		}
-		if err := s.commit(ctx, []wire.RecordOperation{op}); err != nil {
+		ops := []wire.RecordOperation{op}
+		if !settings.Water.Remind {
+			clear, err := clearPendingOperation(records[recordStateReminder])
+			if err != nil {
+				return err
+			}
+			ops = append(ops, clear)
+		}
+		if err := s.commit(ctx, ops); err != nil {
 			if isRecordConflict(err) {
 				continue
 			}
 			if current, readErr := s.LoadSettings(ctx); readErr == nil && current == settings {
-				return nil
+				if settings.Water.Remind {
+					return nil
+				}
+				if reminder, readErr := s.LoadReminder(ctx); readErr == nil && reminder.Pending == nil {
+					return nil
+				}
 			}
 			return err
 		}
 		return nil
 	}
 	return errRecordCAS
+}
+
+func clearPendingOperation(record storedRecord) (wire.RecordOperation, error) {
+	var reminder recordReminderDTO
+	expected := revisionOrZero(record)
+	if record.found {
+		if err := json.Unmarshal(record.data, &reminder); err != nil {
+			return wire.RecordOperation{}, err
+		}
+	}
+	if reminder.Pending == nil {
+		return ext.RecordCheck(recordCollectionState, recordStateReminder, expected), nil
+	}
+	reminder.Pending = nil
+	data, err := json.Marshal(reminder)
+	if err != nil {
+		return wire.RecordOperation{}, err
+	}
+	return ext.RecordPut(recordCollectionState, recordStateReminder, expected, []byte(recordStateReminder), data)
 }
 
 func (s *RecordStore) LoadItems(ctx context.Context) (ItemState, error) {

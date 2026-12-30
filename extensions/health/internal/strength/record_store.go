@@ -503,33 +503,33 @@ func (s *RecordStore) UpdateExercise(ctx context.Context, id ExerciseID, patch f
 
 // Archive and restore update only the exercise record. The name index stays
 // reserved, so a restore cannot collide with a newly created exercise.
-func (s *RecordStore) SetExerciseArchived(ctx context.Context, id ExerciseID, archived bool, at time.Time) error {
+func (s *RecordStore) SetExerciseArchived(ctx context.Context, id ExerciseID, archived bool, at time.Time) (bool, error) {
 	if err := s.ready(); err != nil {
-		return err
+		return false, err
 	}
 	for attempt := 0; attempt < recordCASAttempts; attempt++ {
 		current, record, found, err := s.exercise(ctx, id)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !found || current.DeletedAt != nil {
-			return ErrNotFound
+			return false, ErrNotFound
 		}
 		if (current.ArchivedAt != nil) == archived {
-			return nil
+			return false, nil
 		}
 		current.setArchived(archived, at)
 		key := exerciseRecordKey(id)
 		op, err := recordio.PutJSON(colExercises, key, record.Seq, []byte(key), exerciseToDTO(current))
 		if err != nil {
-			return err
+			return false, err
 		}
 		err = recordio.Commit(ctx, s.hub, []wire.RecordOperation{op})
 		if !recordio.IsConflict(err) {
-			return err
+			return err == nil, err
 		}
 	}
-	return ErrUnavailable
+	return false, ErrUnavailable
 }
 
 func (s *RecordStore) DeleteExercise(ctx context.Context, id ExerciseID, at time.Time) (Exercise, error) {
@@ -675,13 +675,65 @@ func (s *RecordStore) ListPlans(ctx context.Context) ([]Plan, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, Plan{
-			ID: dto.ID, Day: dto.Day, Entries: planEntriesFromDTO(dto.Entries),
-			Revision: dto.Revision, UpdatedAt: dto.UpdatedAt,
-		})
+		out = append(out, planFromDTO(dto))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Day.After(out[j].Day) })
 	return out, nil
+}
+
+func planFromDTO(dto planDTO) Plan {
+	return Plan{ID: dto.ID, Day: dto.Day, Entries: planEntriesFromDTO(dto.Entries), Revision: dto.Revision, UpdatedAt: dto.UpdatedAt}
+}
+
+func planToDTO(plan Plan) planDTO {
+	return planDTO{ID: plan.ID, Day: plan.Day, Entries: planEntriesToDTO(plan.Entries), Revision: plan.Revision, UpdatedAt: plan.UpdatedAt}
+}
+
+func (s *RecordStore) revisePlan(ctx context.Context, update PlanUpdate, at time.Time, save bool) (PlanChange, error) {
+	if err := s.ready(); err != nil {
+		return PlanChange{}, err
+	}
+	key := planRecordKey(update.ID)
+	for attempt := 0; attempt < recordCASAttempts; attempt++ {
+		record, found, err := recordio.Get(ctx, s.hub, colPlans, key)
+		if err != nil {
+			return PlanChange{}, err
+		}
+		if !found {
+			return PlanChange{}, ErrNotFound
+		}
+		dto, err := decodeJSON[planDTO](record)
+		if err != nil {
+			return PlanChange{}, err
+		}
+		current := planFromDTO(dto)
+		if current.Revision != update.ExpectedRevision {
+			return PlanChange{}, ErrPlanRevision
+		}
+		exercises, checks, err := s.exerciseChecks(ctx, DraftBody{PlanEntries: update.Entries})
+		if err != nil {
+			return PlanChange{}, err
+		}
+		change, err := preparePlanChange(current, update, exercises, at)
+		if err != nil || !save || !change.Changed() {
+			return change, err
+		}
+		op, err := recordio.PutJSON(colPlans, key, record.Seq, record.SortKey, planToDTO(change.After))
+		if err != nil {
+			return PlanChange{}, err
+		}
+		// Compare the plan and all referenced exercises in one storage commit.
+		// On a conflict, recheck the original expected plan revision and the
+		// latest exercise states before attempting another commit.
+		if err := recordio.Commit(ctx, s.hub, append(checks, op)); err != nil {
+			if recordio.IsConflict(err) {
+				continue
+			}
+			return PlanChange{}, err
+		}
+		return change, nil
+	}
+	return PlanChange{}, ErrUnavailable
 }
 
 func (s *RecordStore) Summary(ctx context.Context, since time.Time) (Summary, error) {
@@ -941,9 +993,9 @@ func (s *RecordStore) receiptOutcome(ctx context.Context, command SettlementComm
 	}, nil
 }
 
-// Check the same exercise revisions used for validation when committing the
-// draft. An archive racing confirmation must not admit new sets or plans.
-func (s *RecordStore) settlementExercises(ctx context.Context, body DraftBody) (map[ExerciseID]Exercise, []wire.RecordOperation, error) {
+// Check the same exercise revisions used for validation at commit. An
+// archive racing confirmation must not admit new sets or plans.
+func (s *RecordStore) exerciseChecks(ctx context.Context, body DraftBody) (map[ExerciseID]Exercise, []wire.RecordOperation, error) {
 	keys := make([]string, 0, len(body.Sets)+len(body.PlanEntries))
 	for _, row := range body.Sets {
 		keys = append(keys, exerciseRecordKey(row.ExerciseID))
@@ -1028,7 +1080,7 @@ func (s *RecordStore) SettleDraft(ctx context.Context, command SettlementCommand
 	created := make([]Set, 0, len(draft.Body.Sets))
 
 	if command.Action == SettleSave {
-		byID, checks, err := s.settlementExercises(ctx, draft.Body)
+		byID, checks, err := s.exerciseChecks(ctx, draft.Body)
 		if err != nil {
 			return SettlementResult{}, err
 		}
@@ -1081,9 +1133,7 @@ func (s *RecordStore) SettleDraft(ctx context.Context, command SettlementCommand
 				day = *draft.PlanDay
 			}
 			plan := Plan{ID: planID, Day: day, Entries: append([]PlanEntry(nil), draft.Body.PlanEntries...), Revision: 1, UpdatedAt: now}
-			op, err := recordio.PutJSON(colPlans, planRecordKey(planID), 0, []byte(planRecordKey(planID)), planDTO{
-				ID: plan.ID, Day: plan.Day, Entries: planEntriesToDTO(plan.Entries), Revision: plan.Revision, UpdatedAt: plan.UpdatedAt,
-			})
+			op, err := recordio.PutJSON(colPlans, planRecordKey(planID), 0, []byte(planRecordKey(planID)), planToDTO(plan))
 			if err != nil {
 				return SettlementResult{}, err
 			}

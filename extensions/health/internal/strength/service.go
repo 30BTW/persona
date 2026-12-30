@@ -153,6 +153,36 @@ func (s *Strength) DeleteExercise(ctx context.Context, id ExerciseID) (Exercise,
 	return s.store.DeleteExercise(ctx, id, s.clock.Now())
 }
 
+// ExerciseForArchive looks up an existing personal exercise, including an
+// archived one, without treating a tombstone as restorable.
+func (s *Strength) ExerciseForArchive(ctx context.Context, id ExerciseID) (Exercise, error) {
+	if s.store == nil {
+		return Exercise{}, ErrUnavailable
+	}
+	if !validRecordID(string(id), 128) {
+		return Exercise{}, ErrInvalidExercise
+	}
+	exercise, err := s.store.Exercise(ctx, id)
+	if err != nil {
+		return Exercise{}, err
+	}
+	if exercise == nil || exercise.DeletedAt != nil {
+		return Exercise{}, ErrNotFound
+	}
+	return *exercise, nil
+}
+
+// SetExerciseArchived keeps the exercise and its training history intact.
+func (s *Strength) SetExerciseArchived(ctx context.Context, id ExerciseID, archived bool) (bool, error) {
+	if s.store == nil {
+		return false, ErrUnavailable
+	}
+	if !validRecordID(string(id), 128) {
+		return false, ErrInvalidExercise
+	}
+	return s.store.SetExerciseArchived(ctx, id, archived, s.clock.Now())
+}
+
 // LinkCatalog changes only the catalog reference. expected is the key the
 // editor last saw; false means a concurrent link change won and the caller
 // should re-read before retrying.

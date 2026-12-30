@@ -663,14 +663,9 @@ func (in *Intake) Action(ctx context.Context, req healthapi.PageRequest) (*wire.
 			"today", result.Today.String(), "goal", result.Goal)
 		rotate = true
 	case ui.Action == "save" || ui.Action == "settings.save":
-		settings, err := in.loadSettings(ctx)
-		if err != nil {
-			return nil, in.actionError(lang, err)
-		}
-		if err := applySettingsValues(&settings, values); err != nil {
-			return nil, invalidError(lang, "toast.invalid_settings")
-		}
-		if err := in.SaveSettings(ctx, settings); err != nil {
+		if _, err := in.UpdateSettings(ctx, func(settings *Settings) error {
+			return applySettingsValues(settings, values)
+		}); err != nil {
 			return nil, in.actionError(lang, err)
 		}
 		state.Edit = false

@@ -118,9 +118,9 @@ type Workout struct {
 
 // PlanEntry is one prescribed movement in a plan.
 type PlanEntry struct {
-	ExerciseID ExerciseID
-	Sets       int
-	Reps       int
+	ExerciseID ExerciseID `json:"exercise_id"`
+	Sets       int        `json:"sets"`
+	Reps       int        `json:"reps"`
 }
 
 // Plan is a saved training day. Revision supports optimistic page updates.

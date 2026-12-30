@@ -140,6 +140,9 @@ func (s *fakeStore) SaveSettings(_ context.Context, settings Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.settings = settings
+	if !settings.Water.Remind {
+		s.reminder.Pending = nil
+	}
 	return nil
 }
 

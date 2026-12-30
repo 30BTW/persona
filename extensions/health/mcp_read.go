@@ -150,7 +150,7 @@ func (svc *service) readSettings(ctx context.Context, withContext bool) (any, er
 	out["guidance"] = strings.Join(guidance, " ")
 	tools := map[string]string{}
 	for _, tool := range about.Contributes.McpTools {
-		if svc.offers(ext.MCPToolsNamespace, string(tool.ID)) {
+		if tool.Access == wire.MCPToolAccessRead && svc.offers(ext.MCPToolsNamespace, string(tool.ID)) {
 			tools[string(tool.ID)] = tool.Description
 		}
 	}

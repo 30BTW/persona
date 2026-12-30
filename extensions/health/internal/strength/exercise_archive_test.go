@@ -162,14 +162,14 @@ func TestExerciseArchiveLibraryAndDraftChoices(t *testing.T) {
 			t.Fatalf("%s choices: %v", page, got)
 		}
 	}
-	if err := env.store.SetExerciseArchived(ctx, "ex-squat", true, testNow); err != nil {
+	if _, err := env.store.SetExerciseArchived(ctx, "ex-squat", true, testNow); err != nil {
 		t.Fatal(err)
 	}
 	legacy := renderOK(t, ctx, env.strength, "en", stateJSON(t, pageState{Page: "strength.edit", Draft: string(draft.ID)}), writeAccess())
 	if len(exerciseChoices(legacy)) != 0 || !slices.Contains(allActionIDs(legacy), "cancel") {
 		t.Fatal("legacy editor should remain dismissible with no active exercises")
 	}
-	if err := env.store.SetExerciseArchived(ctx, "ex-squat", false, testNow); err != nil {
+	if _, err := env.store.SetExerciseArchived(ctx, "ex-squat", false, testNow); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := env.strength.SaveDraft(ctx, draft.ID, draft.Revision, draft.Body); !errors.Is(err, ErrInvalidSet) {
@@ -224,18 +224,18 @@ func TestExerciseArchiveLegacyRecordsAndStaleConfirmation(t *testing.T) {
 	if _, err := store.CreateDraft(ctx, draft); err != nil {
 		t.Fatal(err)
 	}
-	_, checks, err := store.settlementExercises(ctx, draft.Body)
+	_, checks, err := store.exerciseChecks(ctx, draft.Body)
 	if err != nil || len(checks) != 1 {
 		t.Fatalf("exercise revision checks: %+v, %v", checks, err)
 	}
-	if err := store.SetExerciseArchived(ctx, id, true, recordNow); err != nil {
-		t.Fatal(err)
+	if changed, err := store.SetExerciseArchived(ctx, id, true, recordNow); err != nil || !changed {
+		t.Fatalf("archive changed=%v, err=%v", changed, err)
 	}
 	if err := recordio.Commit(ctx, store.hub, checks); !recordio.IsConflict(err) {
 		t.Fatalf("stale confirmation guard: %v", err)
 	}
-	if err := store.SetExerciseArchived(ctx, id, true, recordNow.Add(time.Minute)); err != nil {
-		t.Fatal(err)
+	if changed, err := store.SetExerciseArchived(ctx, id, true, recordNow.Add(time.Minute)); err != nil || changed {
+		t.Fatalf("repeat archive changed=%v, err=%v", changed, err)
 	}
 	ex, err := store.Exercise(ctx, id)
 	if err != nil || ex == nil || ex.ArchivedAt == nil || !ex.ArchivedAt.Equal(recordNow) || ex.CatalogKey != "row" || ex.DeletedAt != nil {
@@ -247,7 +247,7 @@ func TestExerciseArchiveLegacyRecordsAndStaleConfirmation(t *testing.T) {
 	if _, err := store.DeleteExercise(ctx, id, recordNow.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetExerciseArchived(ctx, id, false, recordNow.Add(2*time.Hour)); !errors.Is(err, ErrNotFound) {
+	if _, err := store.SetExerciseArchived(ctx, id, false, recordNow.Add(2*time.Hour)); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("restore deleted exercise: %v", err)
 	}
 }

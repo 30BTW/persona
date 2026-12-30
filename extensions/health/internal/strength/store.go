@@ -32,8 +32,9 @@ type Store interface {
 	// name belongs to a different non-deleted exercise and ErrInvalidExercise for
 	// rejected merged fields.
 	UpdateExercise(ctx context.Context, id ExerciseID, patch func(Exercise) ExerciseInput, at time.Time) (Exercise, error)
-	// SetExerciseArchived keeps the name reserved and never changes sets.
-	SetExerciseArchived(ctx context.Context, id ExerciseID, archived bool, at time.Time) error
+	// SetExerciseArchived reports whether it changed the exercise. It keeps
+	// the name reserved and never changes sets.
+	SetExerciseArchived(ctx context.Context, id ExerciseID, archived bool, at time.Time) (bool, error)
 	// DeleteExercise soft-deletes the exercise and all its active sets.
 	DeleteExercise(ctx context.Context, id ExerciseID, at time.Time) (Exercise, error)
 	// LinkExerciseCatalog changes only the catalog reference on an active
@@ -52,6 +53,7 @@ type Store interface {
 	WorkoutsBetween(ctx context.Context, from, until time.Time, limit int) ([]Workout, error)
 	Workout(ctx context.Context, id WorkoutID) (*Workout, error)
 	ListPlans(ctx context.Context) ([]Plan, error)
+	revisePlan(ctx context.Context, update PlanUpdate, at time.Time, save bool) (PlanChange, error)
 	// Summary counts working sets, warm-ups, standalone sets and workout headers.
 	Summary(ctx context.Context, since time.Time) (Summary, error)
 
@@ -88,6 +90,7 @@ var (
 	ErrExerciseNameExists = errors.New("health strength: exercise name already exists")
 	ErrInvalidSet         = errors.New("health strength: invalid set")
 	ErrInvalidPlan        = errors.New("health strength: invalid plan")
+	ErrPlanRevision       = errors.New("health strength: plan revision conflict")
 	ErrInvalidDraft       = errors.New("health strength: invalid draft")
 	ErrDraftNotFound      = errors.New("health strength: draft not found")
 	ErrDraftStale         = errors.New("health strength: draft revision changed")

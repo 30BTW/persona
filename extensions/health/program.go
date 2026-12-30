@@ -103,6 +103,10 @@ type service struct {
 	hostInstallation string
 	// hostState caches the host-owned enablement/notification gate.
 	hostState healthStatePort
+	// Only completed, approved writes are remembered, with a digest of the
+	// host arguments instead of a copy of health data.
+	writeMu   sync.Mutex
+	writeRuns map[wire.MCPToolRequestID]healthWriteRun
 
 	// Tests replace the worker bodies to observe generation joining without
 	// constructing a full record store. Production leaves them nil.

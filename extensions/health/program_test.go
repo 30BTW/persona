@@ -46,7 +46,7 @@ func TestManifestContributionsAndReadOnlyPackaging(t *testing.T) {
 	}
 	contributes, _ := source["contributes"].(map[string]any)
 	if len(contributes) != 3 || contributes["mcp_tools"] == nil {
-		t.Fatalf("contributions = %+v, want ui.home, read tools and scoped shortcuts; device tools are host-managed", contributes)
+		t.Fatalf("contributions = %+v, want ui.home, Health tools and scoped shortcuts", contributes)
 	}
 	ui, _ := contributes["ui"].([]any)
 	if len(ui) != 1 {

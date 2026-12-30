@@ -145,18 +145,19 @@ func (m *MemoryStore) UpdateExercise(_ context.Context, id ExerciseID, patch fun
 	return cloneExercise(exercise), nil
 }
 
-func (m *MemoryStore) SetExerciseArchived(_ context.Context, id ExerciseID, archived bool, at time.Time) error {
+func (m *MemoryStore) SetExerciseArchived(_ context.Context, id ExerciseID, archived bool, at time.Time) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	exercise, ok := m.exercises[id]
 	if !ok || exercise.DeletedAt != nil {
-		return ErrNotFound
+		return false, ErrNotFound
 	}
-	if (exercise.ArchivedAt != nil) != archived {
-		exercise.setArchived(archived, at)
-		m.exercises[id] = exercise
+	if (exercise.ArchivedAt != nil) == archived {
+		return false, nil
 	}
-	return nil
+	exercise.setArchived(archived, at)
+	m.exercises[id] = exercise
+	return true, nil
 }
 
 func (m *MemoryStore) DeleteExercise(_ context.Context, id ExerciseID, at time.Time) (Exercise, error) {
@@ -340,6 +341,23 @@ func (m *MemoryStore) ListPlans(_ context.Context) ([]Plan, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Day.After(out[j].Day) })
 	return out, nil
+}
+
+func (m *MemoryStore) revisePlan(_ context.Context, update PlanUpdate, at time.Time, save bool) (PlanChange, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	current, found := m.plans[update.ID]
+	if err := checkPlanRevision(current, found, update.ExpectedRevision); err != nil {
+		return PlanChange{}, err
+	}
+	current.Entries = slices.Clone(current.Entries)
+	change, err := preparePlanChange(current, update, m.exercises, at)
+	if err == nil && save && change.Changed() {
+		stored := change.After
+		stored.Entries = slices.Clone(stored.Entries)
+		m.plans[stored.ID] = stored
+	}
+	return change, err
 }
 
 func (m *MemoryStore) Summary(ctx context.Context, since time.Time) (Summary, error) {

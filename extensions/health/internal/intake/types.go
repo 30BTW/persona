@@ -444,6 +444,7 @@ type Store interface {
 	EntriesBetween(context.Context, time.Time, time.Time) ([]Entry, error)
 
 	LoadSettings(context.Context) (Settings, error)
+	// SaveSettings clears any pending reminder in the same commit when reminders are off.
 	SaveSettings(context.Context, Settings) error
 
 	LoadItems(context.Context) (ItemState, error)

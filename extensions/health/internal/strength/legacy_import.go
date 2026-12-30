@@ -546,7 +546,7 @@ func (s *RecordStore) settleLegacyDraft(
 				receipt.WorkoutID = latest.ID
 			}
 		}
-		byID, checks, err := s.settlementExercises(ctx, draft.Body)
+		byID, checks, err := s.exerciseChecks(ctx, draft.Body)
 		if err != nil {
 			return SettlementResult{}, err
 		}
