@@ -2,6 +2,7 @@ package devices
 
 import (
 	"cmp"
+	"encoding/hex"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,6 +126,46 @@ func sameProviderAccountConflict(a, b proto.UsageAccount) bool {
 	return kindA == kindB
 }
 
+// antigravityPairConflict reports whether external is another account than the computer's sample local, from what the
+// merged rows do not show sameProviderAccountConflict: the email that local's collector reported, which only the details
+// answer has as its label (both answers must show the same rows), and what another hub's usage answer said of external,
+// its public label (reconcileForwardedUsage adds it later) and the row ID that hub gave it.
+//
+// None of them ever links two rows. The ID only counts against a verified local account, and only when the other hub read
+// the account on computers alone. It has to be one that local's account can have, unless external's own name accounts
+// for it: then it says no more than the label. An older computer without an account key gives an ID that nothing here
+// can check, so its row stays separate.
+func antigravityPairConflict(local, external proto.UsageAccount) bool {
+	f := cmp.Or(external.Forwarded, &proto.ForwardedUsage{})
+	local.AccountLabel = cmp.Or(usageDetailsEmail(local), local.AccountLabel)
+	if sameProviderAccountConflict(local, external) { // before the label, which can hide an email in the name
+		return true
+	}
+	external.AccountLabel = cmp.Or(external.AccountLabel, f.AccountLabel)
+	if sameProviderAccountConflict(local, external) {
+		return true
+	}
+	digest, isRow := strings.CutPrefix(string(f.ID), antigravityUsageProvider+"-")
+	if sum, err := hex.DecodeString(digest); !isRow || err != nil || len(sum) != 4 { // usageRowID's form
+		return false
+	}
+	return !f.HasSources && isIdentifiedAntigravitySample(local) &&
+		!slices.Contains(antigravityRowIDs(local), string(f.ID)) && !slices.Contains(antigravityRowIDs(external), string(f.ID))
+}
+
+// antigravityRowIDs lists the IDs usageAccountID gives a computer's row for a's account: by its key, or its name without
+// one, and by its email, which another hub may have from a collector.
+func antigravityRowIDs(a proto.UsageAccount) []string {
+	row := proto.UsageAccount{Provider: antigravityUsageProvider, Local: true, Windows: a.Windows, Name: a.Name, Plan: a.Plan,
+		AccountLabel: a.AccountLabel, CodexAccountKey: a.CodexAccountKey}
+	ids := []string{usageAccountID(row)}
+	if email, ok := strings.CutPrefix(antigravityAccountIdentity(row), "email:"); ok {
+		row.Details = &proto.UsageAccountDetails{Email: email}
+		ids = append(ids, usageAccountID(row))
+	}
+	return ids
+}
+
 type antigravityQuotaKey struct {
 	scope   string
 	minutes int
@@ -169,7 +210,18 @@ func (peers antigravityPeers) record(group antigravityAccountScope, peer int) {
 	peers[group] = peer
 }
 
-func antigravityPairs(accounts []proto.UsageAccount, now time.Time) antigravityPeers {
+// byAccount drops the scopes, so a peer stays only where every scope names the same one.
+func (peers antigravityPeers) byAccount() antigravityPeers {
+	out := antigravityPeers{}
+	for group, peer := range peers {
+		out.record(antigravityAccountScope{account: group.account}, peer)
+	}
+	return out
+}
+
+// antigravityPairs returns the external row each local scope uniquely matches, and claims: every local row with a
+// timed match on an external scope, including the matches too ambiguous to pair.
+func antigravityPairs(accounts []proto.UsageAccount, now time.Time) (pairs, claims antigravityPeers) {
 	externals := map[antigravityQuotaKey][]int{}
 	for i, a := range accounts {
 		if a.Provider != antigravityUsageProvider || a.Local || len(a.Sources) == 0 {
@@ -189,7 +241,7 @@ func antigravityPairs(accounts []proto.UsageAccount, now time.Time) antigravityP
 		for _, w := range a.Windows {
 			if key, ok := antigravityWindowKey(a, w, now); ok {
 				for _, peer := range externals[key] {
-					if sameProviderAccountConflict(a, accounts[peer]) {
+					if antigravityPairConflict(a, accounts[peer]) {
 						continue
 					}
 					local.record(antigravityAccountScope{i, key.scope}, peer)
@@ -203,7 +255,30 @@ func antigravityPairs(accounts []proto.UsageAccount, now time.Time) antigravityP
 			delete(local, group)
 		}
 	}
-	return local
+	return local, external
+}
+
+// antigravitySlots indexes a's windows of one scope by length.
+func antigravitySlots(a proto.UsageAccount, scope string) map[int][]int {
+	slots := map[int][]int{}
+	for i, w := range a.Windows {
+		if a.AntigravityQuotaScope(w) == scope {
+			slots[w.WindowMinutes] = append(slots[w.WindowMinutes], i)
+		}
+	}
+	return slots
+}
+
+// untouchedAntigravitySlots is antigravitySlots for a scope nobody has used: one window per length, each at 0% without
+// a reset. It is nil when any window of the scope says otherwise.
+func untouchedAntigravitySlots(a proto.UsageAccount, scope string) map[int][]int {
+	slots := antigravitySlots(a, scope)
+	for _, slot := range slots {
+		if w := a.Windows[slot[0]]; len(slot) != 1 || w.ResetsAt != nil || w.UsedPercent != 0 {
+			return nil
+		}
+	}
+	return slots
 }
 
 type antigravityWindowRef struct {
@@ -214,14 +289,10 @@ type antigravityWindowRef struct {
 // the whole scope from sibling inference, even if we already found a matching timed slot.
 func antigravityFoldTargets(accounts []proto.UsageAccount, now time.Time) map[antigravityWindowRef]antigravityWindowRef {
 	targets := map[antigravityWindowRef]antigravityWindowRef{}
-	for group, peer := range antigravityPairs(accounts, now) {
+	pairs, claims := antigravityPairs(accounts, now)
+	for group, peer := range pairs {
 		local, remote := accounts[group.account], accounts[peer]
-		slots := map[int][]int{}
-		for j, w := range remote.Windows {
-			if remote.AntigravityQuotaScope(w) == group.scope {
-				slots[w.WindowMinutes] = append(slots[w.WindowMinutes], j)
-			}
-		}
+		slots := antigravitySlots(remote, group.scope)
 		foldSiblings := group.scope != ""
 		idle := map[int]int{} // local window index -> external index (-1 for a missing slot)
 		for i, w := range local.Windows {
@@ -266,7 +337,44 @@ func antigravityFoldTargets(accounts []proto.UsageAccount, now time.Time) map[an
 			}
 		}
 	}
+	owners := claims.byAccount()
+	for row, peer := range pairs.byAccount() {
+		if peer >= 0 && owners[antigravityAccountScope{account: peer}] == row.account {
+			foldUntouchedAntigravityScopes(accounts, row.account, peer, targets, now)
+		}
+	}
 	return targets
+}
+
+// An untouched scope has no reset to match, so its account has to come from the row's timed windows: all of them must
+// already fold into peer without a rival slot. Each untouched scope then folds as a whole or not at all, and only onto
+// a scope that peer itself reports as untouched.
+func foldUntouchedAntigravityScopes(accounts []proto.UsageAccount, row, peer int, targets map[antigravityWindowRef]antigravityWindowRef, now time.Time) {
+	local, remote := accounts[row], accounts[peer]
+	scopes := map[string]bool{}
+	for i, w := range local.Windows {
+		scope := local.AntigravityQuotaScope(w)
+		scopes[scope] = true
+		if _, timed := antigravityWindowKey(local, w, now); !timed {
+			continue
+		}
+		if _, folded := targets[antigravityWindowRef{row, i}]; !folded || len(antigravitySlots(remote, scope)[w.WindowMinutes]) != 1 {
+			return
+		}
+	}
+	for scope := range scopes {
+		from, onto := untouchedAntigravitySlots(local, scope), untouchedAntigravitySlots(remote, scope)
+		whole := scope != ""
+		for minutes := range from {
+			whole = whole && onto[minutes] != nil
+		}
+		if !whole {
+			continue
+		}
+		for minutes, slot := range from {
+			targets[antigravityWindowRef{row, slot[0]}] = antigravityWindowRef{peer, onto[minutes][0]}
+		}
+	}
 }
 
 // DisplayUsageAccounts reconciles forwarded subscriptions and per-scope Antigravity allowances for display.
@@ -288,6 +396,7 @@ func reconcileAntigravityUsage(accounts []proto.UsageAccount, now time.Time) []p
 			continue
 		}
 		reading := usageAccountReading(a, now)
+		joined := map[int]bool{} // external rows that already carry this row's readings
 		kept := make([]proto.UsageWindow, 0, len(a.Windows))
 		for j, w := range a.Windows {
 			to, ok := targets[antigravityWindowRef{i, j}]
@@ -302,7 +411,8 @@ func reconcileAntigravityUsage(accounts []proto.UsageAccount, now time.Time) []p
 			}
 			remote.Machines = uniqueSorted(slices.Concat(remote.Machines, a.Machines))
 			remote.MachineIDs = uniqueSortedMachineIDs(slices.Concat(remote.MachineIDs, a.MachineIDs))
-			if len(a.LocalReadings) > 0 {
+			if len(a.LocalReadings) > 0 && !joined[to.account] {
+				joined[to.account] = true
 				remote.LocalReadings = append(slices.Clone(remote.LocalReadings), a.LocalReadings...)
 			}
 			if to.window < 0 {

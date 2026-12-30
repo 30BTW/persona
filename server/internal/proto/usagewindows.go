@@ -179,6 +179,8 @@ type ForwardedUsage struct {
 	ID           UsageRowID
 	AccountLabel string
 	StaleAt      *time.Time
+	// HasSources: the original row also listed sources, so its ID may name a gateway's row instead of the account.
+	HasSources bool
 }
 
 // UsageAccountUseState is how an account is used now: UsageAccountActive (an agent works on it), UsageAccountCooling

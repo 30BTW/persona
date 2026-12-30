@@ -3,6 +3,7 @@ package usagesource
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -36,6 +37,7 @@ type genericAccount struct {
 	// Optional fields from a hub's public answer. Keep accepting generic
 	// sources that use other shapes for these fields.
 	Local         json.RawMessage `json:"local"`
+	Sources       json.RawMessage `json:"sources"`
 	StaleAt       json.RawMessage `json:"stale_at"`
 	Problem       json.RawMessage `json:"problem"`
 	Balance       json.RawMessage `json:"balance"`
@@ -64,7 +66,9 @@ func (a genericAccount) forwarded(kept int) *proto.ForwardedUsage {
 	if string(a.Local) == "true" && a.ID != "" && a.SampledAt != nil && !a.SampledAt.IsZero() &&
 		a.Balance == nil && a.Problem == nil && a.ReadingSource == nil && kept == len(a.Windows) &&
 		(a.StaleAt == nil || json.Unmarshal(a.StaleAt, &f.StaleAt) == nil) {
-		f.ID = proto.UsageRowID(a.ID)
+		var sources []string // another shape, null, an empty list and blank names all name no source
+		f.ID, f.HasSources = proto.UsageRowID(a.ID), json.Unmarshal(a.Sources, &sources) == nil &&
+			slices.ContainsFunc(sources, func(name string) bool { return strings.TrimSpace(name) != "" })
 		for _, w := range a.Windows {
 			if w.Group != nil || w.Exclusive != nil || w.ProtectPercent != nil {
 				f.ID = ""
