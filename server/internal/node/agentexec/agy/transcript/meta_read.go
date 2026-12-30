@@ -247,6 +247,8 @@ type fullInputState struct {
 	file          os.FileInfo
 	scannedEnd    int64
 	head, tail    [32]byte
+	verifiedAt    time.Time
+	unverified    bool
 	targetSeq     int
 	targetCreated string
 	targetPreview string
@@ -296,6 +298,8 @@ func RestoreTurnInputFromFull(root *os.Root, fullInfo os.FileInfo, conversation 
 			scannedEnd:    int64(verifiedFull.Length()),
 			head:          verifiedFull.head,
 			tail:          verifiedFull.tail,
+			verifiedAt:    now,
+			unverified:    false,
 			targetSeq:     target.Seq(),
 			targetCreated: target.CreatedAt(),
 			targetPreview: origPreview,
@@ -308,14 +312,14 @@ func RestoreTurnInputFromFull(root *os.Root, fullInfo os.FileInfo, conversation 
 	}
 
 	if cached != nil && cached.matchesTarget(target) {
-		if SameExport(fullInfo, cached.file) && ExportReusable(fullInfo, now) {
+		if !cached.unverified && SameExport(fullInfo, cached.file) && ExportReusable(fullInfo, now) {
 			if cached.restored {
 				applyRestoredContent(target, cached.content)
 			}
 			return cached, cached.restored
 		}
 		if cached.scannedEnd > 0 && os.SameFile(fullInfo, cached.file) && fullInfo.Size() > cached.scannedEnd &&
-			!fullInfo.ModTime().Before(cached.file.ModTime()) {
+			!fullInfo.ModTime().Before(cached.file.ModTime()) && now.Sub(cached.verifiedAt) < MetaAppendVerifyInterval {
 			if next, ok := extendFullInputState(root, fullInfo, cached); ok {
 				if next.restored {
 					applyRestoredContent(target, next.content)
@@ -325,7 +329,7 @@ func RestoreTurnInputFromFull(root *os.Root, fullInfo os.FileInfo, conversation 
 		}
 	}
 
-	return scanFullInputFromDisk(root, fullInfo, conversation, target, origPreview)
+	return scanFullInputFromDisk(root, fullInfo, conversation, target, origPreview, now)
 }
 
 func extendFullInputState(root *os.Root, fullInfo os.FileInfo, cached *fullInputState) (*fullInputState, bool) {
@@ -368,6 +372,7 @@ func extendFullInputState(root *os.Root, fullInfo os.FileInfo, cached *fullInput
 	next := *cached
 	next.file = fullInfo
 	next.scannedEnd = cached.scannedEnd + int64(addEnd)
+	next.unverified = true
 	if addEnd > 0 {
 		lastLine := int(anchor) + addEnd
 		next.tail = sha256.Sum256(raw[max(0, lastLine-AppendAnchor):lastLine])
@@ -378,7 +383,7 @@ func extendFullInputState(root *os.Root, fullInfo os.FileInfo, cached *fullInput
 	return &next, true
 }
 
-func scanFullInputFromDisk(root *os.Root, fullInfo os.FileInfo, conversation string, target *AgyStep, origPreview string) (*fullInputState, bool) {
+func scanFullInputFromDisk(root *os.Root, fullInfo os.FileInfo, conversation string, target *AgyStep, origPreview string, now time.Time) (*fullInputState, bool) {
 	f, err := root.Open(FullTranscriptPath)
 	if err != nil {
 		return nil, false
@@ -494,6 +499,8 @@ func scanFullInputFromDisk(root *os.Root, fullInfo os.FileInfo, conversation str
 		scannedEnd:    completeEnd,
 		head:          headSum,
 		tail:          tailSum,
+		verifiedAt:    now,
+		unverified:    false,
 		targetSeq:     target.Seq(),
 		targetCreated: target.CreatedAt(),
 		targetPreview: origPreview,

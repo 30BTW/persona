@@ -242,3 +242,111 @@ func TestShouldSaveCheckpoint(t *testing.T) {
 		t.Fatal("unverified append after large growth must save checkpoint")
 	}
 }
+
+func TestRestoreTurnInputFromFullReverifiesMidFileRewrite(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	created := "2026-12-20T10:00:00Z"
+	prefix := strings.Repeat("a", agytranscript.AppendAnchor+256)
+	suffix := strings.Repeat("z", agytranscript.AppendAnchor+256)
+	mid1 := strings.Repeat("1", 512)
+	mid2 := strings.Repeat("2", 512)
+	promptV1 := "HEAD\n" + mid1 + "\nTAIL"
+	promptV2 := "HEAD\n" + mid2 + "\nTAIL"
+	preview := fmt.Sprintf("HEAD\n<truncated %d bytes>\nTAIL", len(mid1)+2)
+	compactJSON := fmt.Sprintf(`{"step_index":1,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":%q,"client_msg_id":"m1","content":%q,"truncated_fields":["content"]}`+"\n", created, preview)
+
+	parseTarget := func() agytranscript.AgyStep {
+		steps := agytranscript.ParseStepsMeta([]byte(compactJSON), benchConvID)
+		if len(steps) != 1 {
+			t.Fatalf("compact steps = %d, want 1", len(steps))
+		}
+		return steps[0]
+	}
+
+	fullPath := filepath.Join(dir, agytranscript.FullTranscriptPath)
+	if err := os.MkdirAll(filepath.Dir(fullPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	buildFull := func(prompt, extra string) []byte {
+		var b strings.Builder
+		fmt.Fprintf(&b, `{"step_index":0,"type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"content":%q}`+"\n", created, prefix)
+		fmt.Fprintf(&b, `{"step_index":1,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":%q,"client_msg_id":"m1","content":%q}`+"\n", created, prompt)
+		fmt.Fprintf(&b, `{"step_index":2,"type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"content":%q}`+"\n", created, suffix)
+		b.WriteString(extra)
+		return []byte(b.String())
+	}
+
+	if err := os.WriteFile(fullPath, buildFull(promptV1, ""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fullInfo, err := root.Lstat(agytranscript.FullTranscriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := fullInfo.ModTime().Add(2 * time.Second)
+	target := parseTarget()
+	state1, ok := agytranscript.RestoreTurnInputFromFull(root, fullInfo, benchConvID, &target, nil, nil, t0)
+	if !ok || state1 == nil || target.Content() != promptV1 {
+		t.Fatalf("initial restore failed: ok=%v got=%q", ok, target.Content())
+	}
+
+	// Rewrite the middle USER_INPUT in place (keeping head/tail 4 KiB anchors identical) and append a new step.
+	f, err := os.OpenFile(fullPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra1 := fmt.Sprintf(`{"step_index":3,"type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"content":"step3"}`+"\n", created)
+	if _, err := f.WriteAt(buildFull(promptV2, extra1), 0); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	fullInfo, err = root.Lstat(agytranscript.FullTranscriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Immediately after the append (within MetaAppendVerifyInterval), fast incremental path runs and marks state unverified.
+	t1 := fullInfo.ModTime().Add(100 * time.Millisecond)
+	target = parseTarget()
+	state2, ok := agytranscript.RestoreTurnInputFromFull(root, fullInfo, benchConvID, &target, nil, state1, t1)
+	if !ok || state2 == nil {
+		t.Fatalf("incremental append restore failed: ok=%v", ok)
+	}
+
+	// Case 1: Once the file settles (ExportReusable), the unverified state must perform one full rescan and pick up promptV2.
+	tSettled := fullInfo.ModTime().Add(2 * time.Second)
+	target = parseTarget()
+	stateSettled, ok := agytranscript.RestoreTurnInputFromFull(root, fullInfo, benchConvID, &target, nil, state2, tSettled)
+	if !ok || stateSettled == nil || target.Content() != promptV2 {
+		t.Fatalf("settled re-verification did not pick up mid-file rewrite: ok=%v got=%q", ok, target.Content())
+	}
+
+	// Case 2: Under continuous appends past MetaAppendVerifyInterval, periodic full verification must pick up promptV2.
+	extra2 := extra1 + fmt.Sprintf(`{"step_index":4,"type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"content":"step4"}`+"\n", created)
+	f, err = os.OpenFile(fullPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(buildFull(promptV2, extra2), 0); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	fullInfo, err = root.Lstat(agytranscript.FullTranscriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tExpired := t0.Add(agytranscript.MetaAppendVerifyInterval + time.Second)
+	target = parseTarget()
+	stateExpired, ok := agytranscript.RestoreTurnInputFromFull(root, fullInfo, benchConvID, &target, nil, state2, tExpired)
+	if !ok || stateExpired == nil || target.Content() != promptV2 {
+		t.Fatalf("interval re-verification did not pick up mid-file rewrite: ok=%v got=%q", ok, target.Content())
+	}
+}

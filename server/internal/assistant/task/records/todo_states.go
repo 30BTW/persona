@@ -72,10 +72,22 @@ func parseSourceSeq(seq string) (int64, bool) {
 	return n, err == nil && n > 0
 }
 
-func (t *todoStateSeqTracker) tryFastRead(seq string, ids []string, cache *historyCache[todoState]) (map[string]db.TodoStateRow, bool) {
+func (t *todoStateSeqTracker) tryFastRead(seq string, seqNum int64, ids []string, cache *historyCache[todoState]) (map[string]db.TodoStateRow, bool) {
 	t.mu.RLock()
 	if t.seq != seq {
+		movedBack := seqNum < t.seqNum
 		t.mu.RUnlock()
+		if movedBack {
+			t.mu.Lock()
+			if seqNum < t.seqNum {
+				t.seq = ""
+				t.valid = nil
+				t.absent = nil
+				t.volatile = nil
+				t.volatileBytes = 0
+			}
+			t.mu.Unlock()
+		}
 		return nil, false
 	}
 	needCached := make([]string, 0, len(ids))
@@ -119,9 +131,18 @@ func (t *todoStateSeqTracker) record(seq string, seqNum int64, ids []string, ver
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if seqNum < t.seqNum {
+		// Invalidate prior generation on backward sequence movement (e.g., Postgres crash
+		// losing async commits) and avoid binding this potentially older response so a later
+		// return to the same sequence number cannot serve pre-crash rows or absent entries.
+		t.seq = ""
+		t.seqNum = seqNum
+		t.valid = nil
+		t.absent = nil
+		t.volatile = nil
+		t.volatileBytes = 0
 		return
 	}
-	if seqNum > t.seqNum {
+	if seqNum > t.seqNum || t.seq != seq {
 		t.seq = seq
 		t.seqNum = seqNum
 		t.valid = make(map[string]bool, len(versions))
@@ -190,7 +211,7 @@ func States[T any](ctx context.Context, mu *sync.RWMutex, history **TodoHistory[
 		}
 		seqNum, hasSeq = parseSourceSeq(seq)
 		if hasSeq {
-			if out, hit := h.statesSeq.tryFastRead(seq, ids, &h.states); hit {
+			if out, hit := h.statesSeq.tryFastRead(seq, seqNum, ids, &h.states); hit {
 				return out, nil
 			}
 		}

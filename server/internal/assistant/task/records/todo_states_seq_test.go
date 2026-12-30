@@ -18,6 +18,7 @@ type seqStateTable struct {
 	table     stateTable
 	seq       string
 	seqErr    error
+	diffErr   error
 	seqCalls  atomic.Int64
 	diffCalls atomic.Int64
 }
@@ -42,6 +43,9 @@ func (s *seqStateTable) ListTodoStateChanges(ctx context.Context, ids []string, 
 	s.diffCalls.Add(1)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.diffErr != nil {
+		return nil, nil, s.diffErr
+	}
 	return s.table.ListTodoStateChanges(ctx, ids, known)
 }
 
@@ -150,4 +154,84 @@ func TestStatesSourceVersionConcurrentWrites(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestStatesSourceVersionBackwardSeqInvalidates(t *testing.T) {
+	st := &seqStateTable{
+		table: stateTable{
+			versions: map[string]string{
+				"a": "v1",
+				"v": "deciding", // volatile row (empty version from stateTable)
+			},
+		},
+		seq: "10",
+	}
+	h, mu := &TodoHistory[int]{states: historyCache[todoState]{limit: briefHistoryBytes}}, &sync.RWMutex{}
+
+	// Populate seq=10 with a cached row ("a"), a volatile row ("v"), and an absent ID ("restored").
+	got, err := States(t.Context(), mu, &h, st, []string{"a", "v", "restored"})
+	if err != nil {
+		t.Fatalf("initial States: %v", err)
+	}
+	if got["a"].SupervisionState != "v1" || got["v"].SupervisionState != "deciding" || len(got) != 2 {
+		t.Fatalf("unexpected initial states: %+v", got)
+	}
+
+	// Simulate Postgres crash losing async commits: sequence drops from 10 to 8,
+	// "a" has a new post-crash version, and "restored" now exists.
+	st.mu.Lock()
+	st.seq = "8"
+	st.table.versions["a"] = "v1-post-crash"
+	st.table.versions["restored"] = "v-restored"
+	st.mu.Unlock()
+
+	got, err = States(t.Context(), mu, &h, st, []string{"a", "v", "restored"})
+	if err != nil {
+		t.Fatalf("post-crash seq=8 States: %v", err)
+	}
+	if got["a"].SupervisionState != "v1-post-crash" || got["restored"].SupervisionState != "v-restored" {
+		t.Fatalf("seq=8 must return post-crash rows: %+v", got)
+	}
+
+	// Sequence climbs back to 10 with further post-crash mutations: must NOT reuse pre-crash seq=10 cache.
+	st.mu.Lock()
+	st.seq = "10"
+	st.table.versions["a"] = "v2-post-crash"
+	st.mu.Unlock()
+
+	callsBefore := st.diffCalls.Load()
+	got, err = States(t.Context(), mu, &h, st, []string{"a", "v", "restored"})
+	if err != nil {
+		t.Fatalf("reused seq=10 States: %v", err)
+	}
+	if st.diffCalls.Load() != callsBefore+1 {
+		t.Fatalf("expected DB diff when sequence climbs back to reused seq=10, calls=%d before=%d", st.diffCalls.Load(), callsBefore)
+	}
+	if got["a"].SupervisionState != "v2-post-crash" || got["restored"].SupervisionState != "v-restored" {
+		t.Fatalf("reused seq=10 returned stale pre-crash rows: %+v", got)
+	}
+
+	// Even if a backward observation fails before record() runs, it must invalidate the prior generation.
+	st.mu.Lock()
+	st.seq = "9"
+	st.diffErr = errors.New("transient diff failure")
+	st.mu.Unlock()
+	if _, err := States(t.Context(), mu, &h, st, []string{"a"}); err == nil {
+		t.Fatal("expected diff error at seq=9")
+	}
+
+	st.mu.Lock()
+	st.diffErr = nil
+	st.seq = "10"
+	st.table.versions["a"] = "v3-after-error"
+	st.mu.Unlock()
+
+	callsBefore = st.diffCalls.Load()
+	got, err = States(t.Context(), mu, &h, st, []string{"a"})
+	if err != nil {
+		t.Fatalf("seq=10 after failed backward probe: %v", err)
+	}
+	if st.diffCalls.Load() != callsBefore+1 || got["a"].SupervisionState != "v3-after-error" {
+		t.Fatalf("failed backward probe left stale seq=10 active: calls=%d got=%+v", st.diffCalls.Load(), got)
+	}
 }
