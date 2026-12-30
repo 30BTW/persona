@@ -456,12 +456,49 @@ def module_paths():
     out = []
     for f in git("ls-files", "-z", "--", "*go.mod").decode().split("\0"):
         if f:
-            m = re.search(r"^module\s+(\S+)", open(os.path.join(ROOT, f), encoding="utf-8").read(), re.M)
+            with open(os.path.join(ROOT, f), encoding="utf-8") as source:
+                m = re.search(r"^module\s+(\S+)", source.read(), re.M)
             if m:
                 out.append("/".join(m.group(1).split("/")[0:3]))
     # Many modules share a prefix, and re retries every repeated branch at each position. Keep the first-seen order:
     # the first branch that matches wins.
     return re.compile("|".join(map(re.escape, dict.fromkeys(out))), re.I) if out else None
+
+
+def _module_literals(modules):
+    """Lowercased literal branches of a module_paths() regex for fast substring prefiltering."""
+    if not modules:
+        return (), None
+    raw = []
+    for part in modules.pattern.split("|"):
+        # Unescape re.escape() backslashes for literal substring checks.
+        raw.append(re.sub(r"\\(.)", r"\1", part).lower())
+    return tuple(dict.fromkeys(raw)), re.compile(modules.pattern.lower())
+
+
+def _strip_modules(text, low, modules, mod_lits, mod_lower_re, special):
+    """Remove Go module paths from text with the exact same spans as modules.sub('', text)."""
+    if not modules:
+        return text, low, special
+    if special:
+        new_text = modules.sub("", text)
+        if new_text is text:
+            return text, low, special
+        new_low = new_text.lower()
+        new_special = len(new_low) != len(new_text) or any(c in new_text for c in CASE_FOLD_ONLY)
+        return new_text, new_low, new_special
+    if not any(lit in low for lit in mod_lits):
+        return text, low, False
+    parts = []
+    pos = 0
+    for m in mod_lower_re.finditer(low):
+        parts.append(text[pos:m.start()])
+        pos = m.end()
+    if pos == 0:
+        return text, low, False
+    parts.append(text[pos:])
+    new_text = "".join(parts)
+    return new_text, new_text.lower(), False
 
 
 # Not part of a longer dotted run of digits (a version, an OID): a digit, or a dot with a digit past it, on either side.
@@ -477,6 +514,8 @@ DOC_NETS = [ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24",
 # link-local address keeps flagging.
 METADATA_IPS = [ipaddress.ip_address("169.254.169.254")]
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+EMAIL_DOMAIN_AFTER_AT = re.compile(r"([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
+EMAIL_LOCAL_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._%+-")
 # What every IPV4 and EMAIL match holds. Both patterns try every start position (EMAIL backtracks at each word start);
 # problems() runs them only on a line that has the hint, which a quick scan finds.
 IPV4_HINT = re.compile(r"\d\.\d")
@@ -492,6 +531,10 @@ OK_EMAIL_DOMAINS = re.compile(r"(^|\.)(example(\.(com|org|net))?|test|invalid|lo
 # send to that project, so one never goes in the repository, whatever its host; the operator configures it on their own
 # hub. Placeholders spell the key with non-hex letters (https://<key>@<host>/<project>).
 DSN = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[0-9A-Fa-f]{32}(?::[0-9A-Fa-f]{32})?@[^\s/\"'<>]+")
+DSN_AFTER_SCHEME = re.compile(r"[0-9A-Fa-f]{32}(?::[0-9A-Fa-f]{32})?@[^\s/\"'<>]+")
+DSN_SCHEME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+.-")
+DSN_SCHEME_START = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+WORD_CHAR = re.compile(r"\w")
 DSN_KIND = "DSN-shaped value (a 32-hex key in a URL's user part); use a placeholder such as https://<key>@<host>/<project>"
 REAL_TLDS = {"com", "net", "org", "io", "cn", "dev", "app", "ai", "co", "me", "cc", "info", "so", "xyz", "top", "edu",
              "gov", "uk", "jp", "us", "de", "fr", "hk", "tw", "sg", "in", "ru", "kr", "tech", "cloud", "site", "work", "biz"}
@@ -520,7 +563,65 @@ BANNED_NAMES = re.compile(r"aster[-_ ]?gate|open[-_ ]?lark|open[-_ ]?wechat|exte
 # characters IGNORECASE also takes for a pattern letter but lower() leaves alone (dotless i, long s); otherwise
 # problems() falls back to BANNED_NAMES.
 BANNED_NAMES_LOWER = re.compile(BANNED_NAMES.pattern)
+# Mandatory literal substring in each branch of BANNED_NAMES (lowercased); used as a fast prefilter before regex search.
+BANNED_NAME_HINTS = ("aster", "lark", "wechat", "extensions", "corp")
 CASE_FOLD_ONLY = ("\u0131", "\u017f")
+
+
+def _fast_dsn_spans(text):
+    """Exact same non-overlapping spans as [m.span() for m in DSN.finditer(text)], anchored on '://'."""
+    spans = []
+    pos = 0
+    while True:
+        idx = text.find("://", pos)
+        if idx < 0:
+            return spans
+        m = DSN_AFTER_SCHEME.match(text, idx + 3)
+        if m and idx > 0:
+            walk = idx
+            while walk > 0 and text[walk - 1] in DSN_SCHEME_CHARS:
+                walk -= 1
+            start = -1
+            for s in range(walk, idx):
+                if text[s] in DSN_SCHEME_START and (s == 0 or not WORD_CHAR.match(text[s - 1])):
+                    start = s
+                    break
+            if start >= 0:
+                spans.append((start, m.end()))
+                pos = m.end()
+                continue
+        pos = idx + 3
+
+
+def _fast_email_matches(text):
+    """Exact same (start, end, full, domain) tuples as EMAIL.finditer(text), anchored on '@'."""
+    pos = 0
+    while True:
+        idx = text.find("@", pos)
+        if idx < 0:
+            return
+        if idx > 0 and text[idx - 1] in EMAIL_LOCAL_CHARS:
+            m = EMAIL_DOMAIN_AFTER_AT.match(text, idx + 1)
+            if m:
+                start = idx - 1
+                while start > 0 and text[start - 1] in EMAIL_LOCAL_CHARS:
+                    start -= 1
+                end = m.end()
+                yield start, end, text[start:end], m.group(1)
+                pos = end
+                continue
+        pos = idx + 1
+
+
+@lru_cache(maxsize=2048)
+def _word_matcher(w):
+    """Precompile the word matcher for one configured private term."""
+    low = w.lower()
+    if isinstance(w, AppIdentifier):
+        return ("regex", low, re.compile(r"(?<![a-z0-9_-])" + re.escape(low) + r"(?![a-z0-9_-])"))
+    if len(w) < 6 and w.isalnum():
+        return ("regex", low, re.compile(r"(?<![a-z0-9])" + re.escape(low) + r"(?![a-z0-9])"))
+    return ("plain", low, None)
 
 
 CAMEL_JOIN = re.compile(r"[a-z][A-Z]")
@@ -571,24 +672,22 @@ def problems(text, words, emails=True, allow_metadata=False, *, banned_names=Tru
     found = []
     low = text.lower()
     for w in words:
-        if isinstance(w, AppIdentifier):
-            # a whole identifier, with what is derived from it by dot-separated parts (#9461)
-            if re.search(r"(?<![a-z0-9_-])" + re.escape(w.lower()) + r"(?![a-z0-9_-])", low):
+        kind, w_low, pattern = _word_matcher(w)
+        if w_low not in low:
+            continue
+        if kind == "regex":
+            if pattern.search(low):
                 found.append(w)
-        # Short values (a name of 4–5 letters) only as a word of their own: inside identifiers ("inboxItem") they
-        # matched by accident and flagged whole files.
-        elif len(w) < 6 and w.isalnum():
-            if re.search(r"(?<![a-z0-9])" + re.escape(w.lower()) + r"(?![a-z0-9])", low):
-                found.append(w)
-        elif w.lower() in low and not only_in_camel_joins(text, w):
+        elif not only_in_camel_joins(text, w):
             found.append(w)
     if banned_names:
         if len(low) == len(text) and not any(c in text for c in CASE_FOLD_ONLY):
-            found += [text[m.start():m.end()] for m in BANNED_NAMES_LOWER.finditer(low)]
+            if any(hint in low for hint in BANNED_NAME_HINTS):
+                found += [text[m.start():m.end()] for m in BANNED_NAMES_LOWER.finditer(low)]
         else:
             found += [m.group(0) for m in BANNED_NAMES.finditer(text)]
-    if private_ips:
-        for m in IPV4.finditer(text) if "." in text and IPV4_HINT.search(text) else ():
+    if private_ips and "." in text and IPV4_HINT.search(text):
+        for m in IPV4.finditer(text):
             try:
                 ip = ipaddress.ip_address(m.group(1))
             except ValueError:
@@ -597,14 +696,16 @@ def problems(text, words, emails=True, allow_metadata=False, *, banned_names=Tru
             if (ip.is_private and not ip.is_loopback and not ip.is_unspecified
                     and not any(ip in n for n in DOC_NETS) and not metadata_ok):
                 found.append(m.group(1))
-    dsns = [m.span() for m in DSN.finditer(text)] if "://" in text and "@" in text else []
-    found += [text[a:b] for a, b in dsns]
-    for m in EMAIL.finditer(text) if emails and "@" in text and EMAIL_HINT.search(text) else ():
-        if any(a <= m.start() < b for a, b in dsns):
-            continue  # the DSN's key@host: reported once, as a DSN
-        domain = m.group(1).lower()
-        if not OK_EMAIL_DOMAINS.search(domain) and domain.rsplit(".", 1)[-1] in REAL_TLDS:
-            found.append(m.group(0))
+    dsns = _fast_dsn_spans(text) if "://" in text and "@" in text else []
+    if dsns:
+        found += [text[a:b] for a, b in dsns]
+    if emails and "@" in text:
+        for start, _end, full, raw_domain in _fast_email_matches(text):
+            if dsns and any(a <= start < b for a, b in dsns):
+                continue  # the DSN's key@host: reported once, as a DSN
+            domain = raw_domain.lower()
+            if not OK_EMAIL_DOMAINS.search(domain) and domain.rsplit(".", 1)[-1] in REAL_TLDS:
+                found.append(full)
     return found
 
 
@@ -1258,6 +1359,180 @@ def option(name):
     return sys.argv[sys.argv.index(name) + 1]
 
 
+_SCAN_CTX = None
+
+
+def _file_has_candidate(text, low, special, allowed, *, emails, banned_names, private_ips):
+    """Conservative whole-file prefilter: returns True whenever any line in text could trigger problems()."""
+    if allowed:
+        for w in allowed:
+            _kind, w_low, _pattern = _word_matcher(w)
+            if w_low in low:
+                return True
+    if banned_names:
+        if special:
+            if BANNED_NAMES.search(text):
+                return True
+        elif any(hint in low for hint in BANNED_NAME_HINTS) and BANNED_NAMES_LOWER.search(low):
+            return True
+    if private_ips and "." in text and IPV4_HINT.search(text) and IPV4.search(text):
+        return True
+    if "://" in text and "@" in text and _fast_dsn_spans(text):
+        return True
+    if emails and "@" in text:
+        for _start, _end, _full, raw_domain in _fast_email_matches(text):
+            domain = raw_domain.lower()
+            if not OK_EMAIL_DOMAINS.search(domain) and domain.rsplit(".", 1)[-1] in REAL_TLDS:
+                return True
+    return False
+
+
+def _scan_one_file(f, ctx):
+    """Scan one file and return (file_bad, file_hits) in deterministic order."""
+    (root, words, public_words, sources, governance, modules, mod_lits, mod_lower_re,
+     from_git, snapshots, changed, merge, attribution) = ctx
+    file_bad = []
+    file_hits = set()
+
+    def record(where, w):
+        file_hits.add(w)
+        file_bad.append((f, where, private_kind(w, sources)))
+
+    public = f.startswith(PUBLIC_DIRS)
+    ext_file = f.startswith(EXTENSION_DIRS)
+    allowed = ([w for w in words if w not in public_words]
+               if public or f in PUBLIC_SITE_DOCS else words)
+    lines, new_path = changed[f] if changed is not None else (None, True)
+    for w in (problems(f, words, emails=not ext_file, allow_metadata=True,
+                       banned_names=not ext_file, private_ips=not ext_file) if new_path else ()):
+        record("path", w)
+    if f in SKIP_FILES:
+        return file_bad, file_hits
+    path = os.path.join(root, f)
+    try:
+        if f in from_git:
+            data = snapshots.get(f)
+            if data is None:
+                return file_bad, file_hits
+        elif os.path.islink(path):
+            data = os.fsencode(os.readlink(path))  # the link text git records, never the file it points to
+        else:
+            with open(path, "rb") as source:
+                data = source.read()
+    except (OSError, subprocess.CalledProcessError):
+        return file_bad, file_hits
+    npm_lock = os.path.basename(f) in NPM_LOCK_FILES
+    if b"\0" in data[:4096] and not npm_lock:
+        return file_bad, file_hits  # binary
+    text = data.decode("utf-8", "replace")
+    if npm_lock:
+        try:
+            lock_text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            file_bad.append((f, 1, "invalid npm lockfile"))
+        else:
+            # Malformed JSON is structural and stays fail-closed. Ordinary staged and range source findings
+            # belong to their recorded line and count only when that line was added or changed; merge commits
+            # keep their existing whole-lockfile validation.
+            file_bad.extend((f, n, kind) for n, kind in npm_lock_problems(lock_text)
+                            if kind == "invalid npm lockfile" or lines is None or merge is not None or n in lines)
+    low = text.lower()
+    special = len(low) != len(text) or any(c in text for c in CASE_FOLD_ONLY)
+    if modules:
+        text, low, special = _strip_modules(text, low, modules, mod_lits, mod_lower_re, special)
+    exempt_examples = is_test_or_doc_path(f)
+    public_attribution = (f in attribution and hashlib.sha256(data).hexdigest() == attribution[f])
+    check_emails = not public and not public_attribution and not ext_file and not exempt_examples
+    check_banned = not ext_file
+    check_ips = not ext_file and not exempt_examples
+    if not _file_has_candidate(text, low, special, allowed,
+                               emails=check_emails, banned_names=check_banned, private_ips=check_ips):
+        return file_bad, file_hits
+    published_lines = governance if f in from_git or not os.path.islink(path) else {}
+    numbered = enumerate(text.splitlines(), 1) if lines is None else (
+        (n, part) for n, line in enumerate(text.split("\n"), 1) if n in lines for part in line.splitlines())
+    for n, line in numbered:
+        line_words = governance_words(f, line, allowed, sources, published_lines)
+        for w in problems_for_path(f, line, line_words,
+                                   emails=not public and not public_attribution and not ext_file,
+                                   allow_metadata=True,
+                                   banned_names=not ext_file,
+                                   private_ips=not ext_file):
+            record(n, w)
+    return file_bad, file_hits
+
+
+def _init_scan_worker(ctx):
+    global _SCAN_CTX
+    _SCAN_CTX = ctx
+
+
+def _scan_chunk_worker(chunk):
+    ctx = _SCAN_CTX
+    chunk_bad = []
+    chunk_hits = set()
+    for f in chunk:
+        f_bad, f_hits = _scan_one_file(f, ctx)
+        if f_bad:
+            chunk_bad.extend(f_bad)
+        if f_hits:
+            chunk_hits.update(f_hits)
+    return chunk_bad, chunk_hits
+
+
+def _scan_worker_count(file_count):
+    raw = os.environ.get("PERSONA_PRIVACY_JOBS", "").strip()
+    if raw:
+        try:
+            configured = int(raw)
+            if configured >= 1:
+                return min(configured, file_count)
+        except ValueError:
+            pass
+    if file_count < 1000:
+        return 1
+    cpus = os.cpu_count() or 1
+    return max(1, min(cpus, 8))
+
+
+def _scan_files(files, ctx):
+    """Scan files in deterministic order, parallelizing large full-tree scans across worker processes."""
+    workers = _scan_worker_count(len(files))
+    # Fork-based ProcessPoolExecutor avoids re-importing/re-running git at module load on POSIX;
+    # fall back to in-process execution on Windows, if fork is unavailable, or when loaded outside sys.modules
+    # (e.g. importlib.util.spec_from_file_location in tests, where pickling _scan_chunk_worker cannot import the module).
+    if workers > 1 and os.name == "posix" and hasattr(os, "fork") and sys.modules.get(__name__) is not None:
+        try:
+            import multiprocessing
+            mp_ctx = multiprocessing.get_context("fork")
+            chunk_count = min(len(files), workers * 8)
+            chunk_size = (len(files) + chunk_count - 1) // chunk_count
+            chunks = [files[i:i + chunk_size] for i in range(0, len(files), chunk_size)]
+            global _SCAN_CTX
+            _SCAN_CTX = ctx
+            try:
+                with concurrent.futures.ProcessPoolExecutor(max_workers=workers, mp_context=mp_ctx) as pool:
+                    bad, hit = [], set()
+                    for chunk_bad, chunk_hits in pool.map(_scan_chunk_worker, chunks):
+                        if chunk_bad:
+                            bad.extend(chunk_bad)
+                        if chunk_hits:
+                            hit.update(chunk_hits)
+                    return bad, hit
+            finally:
+                _SCAN_CTX = None
+        except (OSError, PermissionError, RuntimeError):
+            pass
+    bad, hit = [], set()
+    for f in files:
+        f_bad, f_hits = _scan_one_file(f, ctx)
+        if f_bad:
+            bad.extend(f_bad)
+        if f_hits:
+            hit.update(f_hits)
+    return bad, hit
+
+
 def warm_page_cache(files):
     """Read files into the OS page cache from several threads and discard them. A checkout nobody has read since it was
     made sits on the disk, and reading its tens of thousands of files one at a time took minutes."""
@@ -1340,7 +1615,7 @@ def main():
         except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
             sys.exit("privacy_check: cannot read Git objects; scan did not complete")
     from_git = set(from_git)
-    if changed is None:
+    if changed is None and _scan_worker_count(len(files)) == 1:
         warm_page_cache(files)
 
     snapshot_prefix = span[1] + ":" if span and not staged else ":"
@@ -1375,64 +1650,16 @@ def main():
             regular_paths = set()
         if regular_paths != (set(attribution) | {PUBLIC_ATTRIBUTION_MANIFEST}):
             attribution = {}
-    bad, hit = [], set()
+    mod_lits, mod_lower_re = _module_literals(modules)
+    scan_ctx = (
+        ROOT, words, public_words, sources, governance, modules, mod_lits, mod_lower_re,
+        from_git, snapshots, changed, merge, attribution,
+    )
+    bad, hit = _scan_files(files, scan_ctx)
 
     def report(f, where, w):
         hit.add(w)
         bad.append((f, where, private_kind(w, sources)))
-
-    for f in files:
-        public = f.startswith(PUBLIC_DIRS)
-        ext_file = f.startswith(EXTENSION_DIRS)
-        allowed = ([w for w in words if w not in public_words]
-                   if public or f in PUBLIC_SITE_DOCS else words)
-        lines, new_path = changed[f] if changed is not None else (None, True)
-        for w in (problems(f, words, emails=not ext_file, allow_metadata=True,
-                           banned_names=not ext_file, private_ips=not ext_file) if new_path else ()):
-            report(f, "path", w)
-        if f in SKIP_FILES:
-            continue
-        path = os.path.join(ROOT, f)
-        try:
-            if f in from_git:
-                data = snapshots.get(f)
-                if data is None:
-                    continue
-            elif os.path.islink(path):
-                data = os.fsencode(os.readlink(path))  # the link text git records, never the file it points to
-            else:
-                data = open(path, "rb").read()
-        except (OSError, subprocess.CalledProcessError):
-            continue
-        npm_lock = os.path.basename(f) in NPM_LOCK_FILES
-        if b"\0" in data[:4096] and not npm_lock:
-            continue  # binary
-        text = data.decode("utf-8", "replace")
-        if npm_lock:
-            try:
-                lock_text = data.decode("utf-8")
-            except UnicodeDecodeError:
-                bad.append((f, 1, "invalid npm lockfile"))
-            else:
-                # Malformed JSON is structural and stays fail-closed. Ordinary staged and range source findings
-                # belong to their recorded line and count only when that line was added or changed; merge commits
-                # keep their existing whole-lockfile validation.
-                bad.extend((f, n, kind) for n, kind in npm_lock_problems(lock_text)
-                           if kind == "invalid npm lockfile" or lines is None or merge is not None or n in lines)
-        if modules:
-            text = modules.sub("", text)
-        published_lines = governance if f in from_git or not os.path.islink(path) else {}
-        public_attribution = (f in attribution and hashlib.sha256(data).hexdigest() == attribution[f])
-        numbered = enumerate(text.splitlines(), 1) if lines is None else (
-            (n, part) for n, line in enumerate(text.split("\n"), 1) if n in lines for part in line.splitlines())
-        for n, line in numbered:
-            line_words = governance_words(f, line, allowed, sources, published_lines)
-            for w in problems_for_path(f, line, line_words,
-                                       emails=not public and not public_attribution and not ext_file,
-                                       allow_metadata=True,
-                                       banned_names=not ext_file,
-                                       private_ips=not ext_file):
-                report(f, n, w)
     if span:
         try:
             messages = commit_messages(*span)

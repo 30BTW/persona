@@ -44,18 +44,23 @@ jobs:
       desktop: ${{ steps.paths.outputs.desktop }}
       scripts: ${{ steps.paths.outputs.scripts }}
     steps:
-      # Every branch's history but file contents only at the tip (blob:none): path selection reads commits and trees,
-      # so old contents, screenshot branches' included, are never downloaded.
+      # Minimal treeless shallow sparse checkout: only /scripts/ci/ and /scripts/mock/mock_domains.py (~213 files)
+      # are checked out initially. paths.py --fetch-base fetches only the comparison base on demand, and lazily
+      # expands sparse-checkout to /web/ and /schema/ only when an auto-selected PR touches paths outside web/.
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 2
+          filter: tree:0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/
+            /scripts/mock/mock_domains.py
           persist-credentials: false
       - id: base
         name: Resolve comparison base
         env:
           CI_BASE_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
-        run: python3 scripts/ci/paths.py --print-base --base "$CI_BASE_INPUT"
+        run: python3 scripts/ci/paths.py --print-base --fetch-base --base "$CI_BASE_INPUT"
       - id: paths
         name: Select platforms
         env:
@@ -76,18 +81,22 @@ jobs:
   guards:
     name: Manual repository guards
     needs: changes
-    runs-on: persona-linux-fast
+    runs-on: persona-linux-heavy
     # The repository privacy scan alone may run up to 900s on the grown tree
     # (issue #39447), plus the remaining fast ratchets.
     timeout-minutes: 25
     steps:
-      # The commit privacy range, the migration freeze and the ratchets read the base, but only a few of its files: Git
-      # fetches each missing one on demand, without the token checkout has dropped by then (the repository is public).
+      # Fetch only the target commit plus bounded local history (depth=20, never all remote branches or tags),
+      # then fetch only any remaining base/range history on demand (--fetch-base --fetch-full-range). Missing
+      # base blobs are fetched on demand without the token checkout has dropped by then (the repository is public).
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 20
           persist-credentials: false
+      - name: Fetch comparison base history
+        env:
+          CI_BASE_SHA: ${{ needs.changes.outputs.base }}
+        run: python3 scripts/ci/paths.py --print-base --fetch-base --fetch-full-range --base "$CI_BASE_SHA" >/dev/null
       - name: Repository guards
         env:
           CI_BASE_SHA: ${{ needs.changes.outputs.base }}

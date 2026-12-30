@@ -2351,5 +2351,55 @@ class ModulePathTests(unittest.TestCase):
         self.assertIsNone(self.module_paths([]))
 
 
+class ParallelScanEquivalenceTests(unittest.TestCase):
+    """Multi-process full-tree scan and fast anchored matchers match single-process scanning identically."""
+
+    def test_fast_matchers_equal_reference_regexes(self):
+        dsn_key = "0123456789abcdef" * 2
+        dsn_sec = "fedcba9876543210" * 2
+        samples = [
+            f"https://{dsn_key}@sentry.example/1 and foo+https://{dsn_key}:{dsn_sec}@host.io/2",
+            f"123https://{dsn_key}@not-boundary.example/1 _https://{dsn_key}@also-not.example/1",
+            "contact alice.smith+tag@acme.io, bob@example.com, @invalid, foo@, a@b",
+            f"mixed https://{dsn_key}@dsn.acme.io/1 and plain user@acme.io",
+            "no markers here at all",
+        ]
+        for text in samples:
+            with self.subTest(text=text):
+                self.assertEqual(pc._fast_dsn_spans(text), [m.span() for m in pc.DSN.finditer(text)])
+                self.assertEqual(
+                    list(pc._fast_email_matches(text)),
+                    [(m.start(), m.end(), m.group(0), m.group(1)) for m in pc.EMAIL.finditer(text)],
+                )
+
+    def test_parallel_and_single_worker_scans_produce_identical_ordered_hits(self):
+        with tempfile.TemporaryDirectory(prefix="privacy-parallel-") as temp:
+            root = Path(temp)
+            files = []
+            for i in range(60):
+                name = f"src/file_{i:03d}.go"
+                target = root / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if i % 15 == 0:
+                    target.write_text("package p\n// leaked secretbox here\n", encoding="utf-8")
+                elif i % 15 == 5:
+                    target.write_text(f"package p\nvar ip = \"{PRIVATE_IP}\"\n", encoding="utf-8")
+                elif i % 15 == 10:
+                    target.write_text("package p\nvar mail = \"dev@" + "acme.io\"\n", encoding="utf-8")
+                else:
+                    target.write_text("package p\nvar ok = 1\n", encoding="utf-8")
+                files.append(name)
+            sources = {"secretbox": ["private-words.txt"]}
+            ctx = (str(root), ["secretbox"], set(), sources, {}, None, (), None, set(), {}, None, None, {})
+            with patch.dict(os.environ, {"PERSONA_PRIVACY_JOBS": "1"}):
+                single_bad, single_hits = pc._scan_files(files, ctx)
+            with patch.dict(os.environ, {"PERSONA_PRIVACY_JOBS": "4"}), \
+                    patch.dict(sys.modules, {pc.__name__: pc}):
+                multi_bad, multi_hits = pc._scan_files(files, ctx)
+            self.assertEqual(multi_bad, single_bad)
+            self.assertEqual(multi_hits, single_hits)
+            self.assertEqual(len(single_bad), 12)
+
+
 if __name__ == "__main__":
     unittest.main()

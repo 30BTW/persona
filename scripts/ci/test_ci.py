@@ -455,6 +455,84 @@ class PullRequestBaseTests(unittest.TestCase):
         # An explicit base wins over both.
         self.assertEqual(self.run_paths("--print-base", "--base", self.tip)[0], self.tip)
 
+    def test_fetch_base_handles_shallow_pr_push_and_dispatch_checkouts(self):
+        # Build a bare origin with a multi-commit PR merged onto main, a multi-commit push, and a feature branch.
+        with tempfile.TemporaryDirectory(prefix="ci-fetch-base-") as tmp:
+            base_dir = Path(tmp)
+            origin = base_dir / "origin.git"
+            seed = base_dir / "seed"
+            subprocess.run(["git", "init", "--bare", "-q", str(origin)], check=True)
+            subprocess.run(["git", "-C", str(origin), "config", "uploadpack.allowFilter", "true"], check=True)
+            subprocess.run(["git", "-C", str(origin), "config", "uploadpack.allowAnySHA1InWant", "true"], check=True)
+            subprocess.run(["git", "init", "-q", "-b", "main", str(seed)], check=True)
+            subprocess.run(["git", "-C", str(seed), "config", "user.email", "t@example.com"], check=True)
+            subprocess.run(["git", "-C", str(seed), "config", "user.name", "t"], check=True)
+
+            def commit_in(repo, rel, text, msg):
+                p = repo / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(text)
+                subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+                subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", msg], check=True)
+                return subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+
+            m0 = commit_in(seed, "README.md", "0\n", "m0")
+            m1 = commit_in(seed, "docs/a.md", "1\n", "m1")
+            subprocess.run(["git", "-C", str(seed), "checkout", "-q", "-b", "feat", m0], check=True)
+            f0 = commit_in(seed, "docs/f0.md", "f0\n", "f0")
+            f1 = commit_in(seed, "docs/f1.md", "f1\n", "f1")
+            f2 = commit_in(seed, "docs/f2.md", "f2\n", "f2")
+            subprocess.run(["git", "-C", str(seed), "checkout", "-q", "--detach", m1], check=True)
+            subprocess.run(["git", "-C", str(seed), "merge", "-q", "--no-ff", "-m", "merge feat", f2], check=True)
+            merge_sha = subprocess.check_output(["git", "-C", str(seed), "rev-parse", "HEAD"], text=True).strip()
+            subprocess.run(["git", "-C", str(seed), "remote", "add", "origin", origin.as_uri()], check=True)
+            subprocess.run(["git", "-C", str(seed), "push", "-q", "origin", "main", "feat",
+                            f"{merge_sha}:refs/pull/1/merge"], check=True)
+
+            # 1) Shallow depth=2 PR merge checkout + --fetch-base --fetch-full-range brings in all 3 PR commits + origin/main.
+            pr_clone = base_dir / "pr_clone"
+            subprocess.run(["git", "init", "-q", str(pr_clone)], check=True)
+            subprocess.run(["git", "-C", str(pr_clone), "remote", "add", "origin", origin.as_uri()], check=True)
+            subprocess.run(["git", "-C", str(pr_clone), "fetch", "-q", "--no-tags", "--depth=2",
+                            "origin", f"+{merge_sha}:refs/remotes/pull/1/merge"], check=True)
+            subprocess.run(["git", "-C", str(pr_clone), "checkout", "-q", "refs/remotes/pull/1/merge"], check=True)
+            pr_event = base_dir / "pr_event.json"
+            pr_event.write_text(json.dumps({"pull_request": {"base": {"sha": m0}, "head": {"sha": f2}}}))
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+            env.update(GITHUB_EVENT_PATH=str(pr_event))
+            res = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("paths.py")),
+                 "--print-base", "--fetch-base", "--fetch-full-range"],
+                cwd=pr_clone, env=env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), m1)
+            commits = subprocess.check_output(["git", "-C", str(pr_clone), "rev-list", f"{m1}..HEAD"], text=True).split()
+            self.assertEqual(set(commits), {merge_sha, f2, f1, f0})
+            self.assertEqual(
+                subprocess.check_output(["git", "-C", str(pr_clone), "rev-parse", "origin/main"], text=True).strip(),
+                m1,
+            )
+
+            # 2) Shallow depth=2 workflow_dispatch on feature branch fetches origin/main and computes exact merge-base.
+            wd_clone = base_dir / "wd_clone"
+            subprocess.run(["git", "init", "-q", str(wd_clone)], check=True)
+            subprocess.run(["git", "-C", str(wd_clone), "remote", "add", "origin", origin.as_uri()], check=True)
+            subprocess.run(["git", "-C", str(wd_clone), "fetch", "-q", "--no-tags", "--filter=blob:none", "--depth=2",
+                            "origin", "+refs/heads/feat:refs/remotes/origin/feat"], check=True)
+            subprocess.run(["git", "-C", str(wd_clone), "checkout", "-q", "origin/feat"], check=True)
+            wd_env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+            res = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("paths.py")), "--print-base", "--fetch-base"],
+                cwd=wd_clone, env=wd_env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), m1)
+            diff = subprocess.check_output(
+                ["git", "-C", str(wd_clone), "diff", "--name-only", f"{m1}...HEAD"], text=True
+            ).splitlines()
+            self.assertEqual(diff, ["docs/f0.md", "docs/f1.md", "docs/f2.md"])
+
 
 class ManualWorkflowTests(unittest.TestCase):
     def test_dispatch_defaults_to_every_platform(self):
@@ -608,17 +686,34 @@ class ManualWorkflowTests(unittest.TestCase):
         self.assertEqual(imported, {'json', 'os', 'sys'}, 'a shallow checkout has no history for git or subprocesses')
 
     def test_history_checkouts_fetch_file_contents_only_at_the_tip(self):
-        # Path selection, the guards (commit privacy range, migration freeze, ratchets) and the scripts shards read
-        # history and the base, but only a few files at the base: a blobless clone of every branch and tag, with each
-        # blob a check reads at the base fetched on demand, skips the screenshot branches' contents (#12753).
+        # Path selection uses a shallow depth-2 checkout + targeted base fetch; guards uses a shallow depth-20
+        # checkout + targeted base/range fetch (never pulling all 1,400+ remote branches or tags);
+        # scripts keeps its blobless full-history checkout (#12753).
         root = Path(__file__).resolve().parents[2]
         ci = yaml.load((root / '.github/workflows/ci.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
         scripts = yaml.load((root / '.github/workflows/scripts-tests.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
-        for name, job in (('changes', ci['changes']), ('guards', ci['guards']), ('scripts', scripts['scripts'])):
-            with self.subTest(job=name):
-                checkout = next(step for step in job['steps'] if step.get('uses') == 'actions/checkout@v4')
-                self.assertEqual(checkout['with'],
-                                 {'fetch-depth': '0', 'filter': 'blob:none', 'persist-credentials': 'false'})
+
+        changes_checkout = next(step for step in ci['changes']['steps'] if step.get('uses') == 'actions/checkout@v4')
+        self.assertEqual(changes_checkout['with']['fetch-depth'], '2')
+        self.assertEqual(changes_checkout['with']['filter'], 'tree:0')
+        self.assertEqual(changes_checkout['with']['sparse-checkout-cone-mode'], 'false')
+        self.assertEqual(changes_checkout['with']['persist-credentials'], 'false')
+        self.assertEqual(
+            changes_checkout['with']['sparse-checkout'].splitlines(),
+            ['/scripts/ci/', '/scripts/mock/mock_domains.py'],
+        )
+        base_step = next(step for step in ci['changes']['steps'] if step.get('id') == 'base')
+        self.assertIn('--fetch-base', base_step['run'])
+
+        guards_checkout = next(step for step in ci['guards']['steps'] if step.get('uses') == 'actions/checkout@v4')
+        self.assertEqual(guards_checkout['with'], {'fetch-depth': '20', 'persist-credentials': 'false'})
+        fetch_step = next(step for step in ci['guards']['steps'] if step.get('name') == 'Fetch comparison base history')
+        self.assertEqual(fetch_step['env'], {'CI_BASE_SHA': '${{ needs.changes.outputs.base }}'})
+        self.assertIn('--fetch-base --fetch-full-range', fetch_step['run'])
+
+        scripts_checkout = next(step for step in scripts['scripts']['steps'] if step.get('uses') == 'actions/checkout@v4')
+        self.assertEqual(scripts_checkout['with'],
+                         {'fetch-depth': '0', 'filter': 'blob:none', 'persist-credentials': 'false'})
 
     def test_ui_governance_always_checks_the_merge_with_read_only_access(self):
         path = Path(__file__).resolve().parents[2] / '.github/workflows/ui-governance.yml'
