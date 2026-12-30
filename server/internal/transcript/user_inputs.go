@@ -13,16 +13,34 @@ import (
 
 // UserInputPositions groups sorted items by input entry and extracts excerpts within each exchange.
 func UserInputPositions(items []proto.Item) []proto.UserInputPosition {
-	return projectInputPreviews(items, nil)
+	return projectInputPreviews(items, nil, false)
 }
 
 // UserInputPreviewsFor projects only the excerpts for the selected positions in a bounded window.
 func UserInputPreviewsFor(items []proto.Item, positions []proto.UserInputRef) []proto.UserInputPosition {
-	selected := make(map[proto.UserInputRef]bool, len(positions))
+	return projectInputPreviews(items, selectPreviews(positions), false)
+}
+
+// A nil selection requests the full index. An empty set requests no excerpts.
+type previewSelection map[proto.UserInputRef]bool
+
+func selectPreviews(positions []proto.UserInputRef) previewSelection {
+	selected := make(previewSelection, len(positions))
 	for _, pos := range positions {
 		selected[pos] = true
 	}
-	return projectInputPreviews(items, selected)
+	return selected
+}
+
+func (s previewSelection) includes(ref proto.UserInputRef) bool {
+	return s == nil || s[ref]
+}
+
+func (s previewSelection) capacity(groups int) int {
+	if s == nil {
+		return groups
+	}
+	return min(groups, len(s))
 }
 
 type inputGroup struct {
@@ -91,26 +109,28 @@ func inputGroups(items []proto.Item, excerpts func(proto.UserInputRef) bool) []i
 	return order
 }
 
-func projectInputPreviews(items []proto.Item, selected map[proto.UserInputRef]bool) []proto.UserInputPosition {
-	excerpt := func(pos proto.UserInputRef) bool { return selected == nil || selected[pos] }
-	order := inputGroups(items, excerpt)
-	out := make([]proto.UserInputPosition, 0, len(order))
+// Classify all blocks first. An image can precede the text that marks its entry as automated.
+func projectInputPreviews(items []proto.Item, selected previewSelection, highlights bool) []proto.UserInputPosition {
+	order := inputGroups(items, selected.includes)
+	out := make([]proto.UserInputPosition, 0, selected.capacity(len(order)))
 	end := len(items)
-	// Classify all blocks first. An image can precede the text that marks its entry as automated.
 	for i := len(order) - 1; i >= 0; i-- {
 		g := &order[i]
-		if g.present && !g.excluded {
-			if excerpt(g.position.Ref()) {
-				g.position.Answer = inputIndexAnswer(items[g.start+1 : end])
-				if g.hasBody {
-					g.position.Attachments = 0
-				}
-				out = append(out, g.position)
-			}
-			end = g.start
-		} else if g.otherExchange {
-			end = g.start
+		user := g.present && !g.excluded
+		if !user && !g.otherExchange {
+			continue
 		}
+		if (user || highlights) && selected.includes(g.position.Ref()) {
+			if !user {
+				g.position.Preview = nonUserTurnPreview(items[g.start])
+			} else if g.hasBody {
+				g.position.Attachments = 0
+			}
+			g.position.Answer = inputIndexAnswer(items[g.start+1 : end])
+			out = append(out, g.position)
+		}
+		// Even an omitted exchange bounds the previous answer.
+		end = g.start
 	}
 	slices.Reverse(out)
 	return out
