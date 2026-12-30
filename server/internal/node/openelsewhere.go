@@ -100,7 +100,7 @@ var runningPIDsFrom = 200 // a variable so tests can take the list for a few fil
 // read again only once it changed (claudefiles.go). Most files there are left by claudes that exited; on Linux those
 // whose pid no process has are passed over by name (runningPIDs), so a pass costs what the running claudes cost.
 func (n *Node) liveClaudes() []claudeProc {
-	return n.liveClaudesInDirs(n.existingClaudeDirs())
+	return n.liveClaudesInDirs(n.claudeDirsOwner().ExistingDirs())
 }
 
 func (n *Node) liveClaudesInDirs(configDirs []string) []claudeProc {
@@ -140,7 +140,7 @@ func (n *Node) liveClaudesIn(pass *claudeRound) []claudeProc {
 // without directory or session-file errors.
 func (n *Node) liveClaudesCheckedIn(pass *claudeRound) ([]claudeProc, bool) {
 	if pass == nil {
-		return n.liveClaudesInDirsChecked(n.existingClaudeDirs())
+		return n.liveClaudesInDirsChecked(n.claudeDirsOwner().ExistingDirs())
 	}
 	if !pass.liveClaudesSet {
 		pass.liveClaudes, pass.liveClaudesComplete = n.liveClaudesInDirsChecked(n.existingClaudeDirsIn(pass))
@@ -190,18 +190,18 @@ func (n *Node) liveClaudeForPID(pid int) (claudeProc, bool) {
 	if n.sessionScope != nil {
 		dirs = []string{n.sessionScope.claude}
 	} else {
-		if dir := n.procConfigDirOf(pid); dir != "" {
+		if dir := n.claudeDirsOwner().ProcessConfigDir(pid); dir != "" {
 			dirs = append(dirs, dir)
 		}
-		dirs = append(dirs, n.existingClaudeDirs()...)
-		if def := n.defaultClaudeDir(); def != "" {
+		dirs = append(dirs, n.claudeDirsOwner().ExistingDirs()...)
+		if def := n.claudeDirsOwner().DefaultDir(); def != "" {
 			dirs = append(dirs, def)
 		}
 	}
 	seen := map[string]bool{}
 	name := filepath.Join("sessions", strconv.Itoa(filePID)+".json")
 	for _, dir := range dirs {
-		f := n.claudeSessionFileIn(dir, name)
+		f := n.claudeDirsOwner().SessionFileIn(dir, name)
 		if f == "" || seen[f] {
 			continue
 		}

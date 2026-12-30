@@ -41,10 +41,7 @@ func TestNativeCodexQuestionDirectoryChanges(t *testing.T) {
 			if first.Cwd == "" {
 				t.Fatal("missing session directory")
 			}
-			if n.cdirs == nil {
-				n.cdirs = newClaudeDirs()
-			}
-			n.setBlockedClaudeDirs([]string{first.Cwd})
+			testSetBlocked(n, []string{first.Cwd})
 			// Card and session inventories tick independently. The previous card source may
 			// still be cached when this directory becomes ineligible.
 			n.syncCodexCards(t.Context())
@@ -64,7 +61,7 @@ func TestNativeCodexQuestionDirectoryChanges(t *testing.T) {
 			if listed() {
 				t.Fatal("directory was not filtered from the session list")
 			}
-			n.setBlockedClaudeDirs(nil)
+			testSetBlocked(n, nil)
 			if !listed() {
 				t.Fatal("restored session missing from list")
 			}

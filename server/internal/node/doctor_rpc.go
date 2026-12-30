@@ -27,7 +27,7 @@ func (n *Node) doctorOptions() DoctorOptions {
 	opts := DoctorOptions{
 		Dir: n.dir, Bin: n.bin,
 		NodeSock: nodeclient.SocketPath(), RuntimeSock: RuntimeSocketPath(), HerdrSock: herdr.SocketPath(),
-		ClaudeConfigDir: claudeDirOf(n.home), ClaudeVersion: claudeVersion, ClaudeProbe: claudeProbe,
+		ClaudeConfigDir: nodeclient.ClaudeDir(n.home), ClaudeVersion: claudeVersion, ClaudeProbe: claudeProbe,
 		Orca:          doctorOrca,
 		SessionRoutes: n.sessionRoutesCheckIn,
 		CodexHooks:    n.codexHooksCheckIn,

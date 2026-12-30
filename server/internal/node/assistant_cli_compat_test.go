@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"encoding/json"
 	"os"
@@ -20,8 +22,7 @@ func TestAssistantResumesTranscriptInItsUndiscoveredProfile(t *testing.T) {
 	f := cliTestBash(t)
 	n := f.n
 	f.fakeLaunch(t)
-	n.cdirs = newClaudeDirs()
-	n.cdirs.scan = func() map[int]procEnv { return nil }
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 	n.setManaged([]proto.ManagedLauncher{{Name: "gateway", Kind: "api", API: "messages", Model: "gateway-model"}})
 	cwd := t.TempDir()
 	id := prepareClearSegment(t, n, "gateway", cwd, "gateway-model")
@@ -79,9 +80,8 @@ func TestAssistantSessionIDRefusal(t *testing.T) {
 			switch tc.profile {
 			case "blocked":
 				profile = filepath.Join(f.n.dir, "profiles", "claude")
-				f.n.cdirs = newClaudeDirs()
-				f.n.cdirs.scan = func() map[int]procEnv { return nil }
-				f.n.setBlockedClaudeDirs([]string{profile})
+				testSetScan(f.n, func() map[int]claude.ProcEnv { return nil })
+				testSetBlocked(f.n, []string{profile})
 			case "foreign":
 				profile = filepath.Join(t.TempDir(), ".persona", "profiles", "claude")
 			case "scoped":

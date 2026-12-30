@@ -173,7 +173,7 @@ func TestAssistantGuestStartDoesNotReadUnusedSourceSettings(t *testing.T) {
 	if err := os.WriteFile(settings, []byte("not valid JSON"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if dirs := f.n.claudeConfigDirs(); !slices.Contains(dirs, filepath.Dir(settings)) {
+	if dirs := f.n.claudeDirsOwner().ConfigDirs(); !slices.Contains(dirs, filepath.Dir(settings)) {
 		t.Fatalf("the fixture's source settings are not in scope: %v", dirs)
 	}
 	profile := filepath.Join(f.n.dir, "profiles", "claude")

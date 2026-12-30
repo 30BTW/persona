@@ -57,6 +57,7 @@ func TestLiveClaudesPassesOverPIDsNoProcessHas(t *testing.T) {
 	t.Cleanup(func() { runningPIDs, runningPIDsFrom = prev, prevFrom })
 
 	n := &Node{sessionScope: &nodeSessionScope{claude: dir}}
+
 	got := n.liveClaudes()
 	if len(got) != 1 || got[0].pid != self {
 		t.Fatalf("live claudes %+v, want only pid %d", got, self)

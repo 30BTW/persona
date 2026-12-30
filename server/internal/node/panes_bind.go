@@ -45,7 +45,7 @@ func (n *Node) sessionFromProcessIn(pane string, liveByPID map[int]claudeProc) s
 		}
 		if c.pid == 0 {
 			for _, pid := range pids {
-				if _, _, found := n.claudeSessionFileInfo(pid); found {
+				if _, _, found := n.claudeDirsOwner().SessionFileInfo(pid); found {
 					c.pid = pid
 					break
 				}
@@ -84,7 +84,7 @@ func (n *Node) sessionOfPIDIn(pane string, pid int, liveByPID map[int]claudeProc
 	if p, hit := liveByPID[pid]; hit && p.SessionID != "" {
 		return p.SessionID
 	}
-	f, st, ok := n.claudeSessionFileInfo(pid)
+	f, st, ok := n.claudeDirsOwner().SessionFileInfo(pid)
 	if !ok {
 		n.mu.Lock()
 		if c, exists := n.panePIDs[pane]; exists && c.pid == pid { // not a newer pid a concurrent look just found

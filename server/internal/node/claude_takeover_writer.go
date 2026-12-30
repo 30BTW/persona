@@ -26,7 +26,7 @@ func (takeoverWriterPort) StartMark(pid int) string               { return procS
 func (takeoverWriterPort) ProcGone(pid int, start string) bool    { return procGone(pid, start) }
 func (takeoverWriterPort) FileStart(procStart string) string      { return claudeFileStart(procStart) }
 func (takeoverWriterPort) ProcessArgv(pid int) ([]string, error)  { return processArgv(pid) }
-func (takeoverWriterPort) IsClaudeCmd(argv []string) bool         { return isClaudeCmd(argv) }
+func (takeoverWriterPort) IsClaudeCmd(argv []string) bool         { return claude.IsClaudeCmd(argv) }
 func (takeoverWriterPort) SameProcess(pid int, start string) bool { return sameProcess(pid, start) }
 func (takeoverWriterPort) Sleep(ctx context.Context, d time.Duration) bool {
 	return sleepCtx(ctx, d)

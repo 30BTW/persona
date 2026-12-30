@@ -112,7 +112,7 @@ func (n *Node) isOtherShellLauncherProfile(ctx context.Context, id, launcher, se
 	}
 	return nodekit.IsOtherShellLauncherProfile(
 		n.home, n.assistantProfilesRoot(), launcher, selected, profile, n.privateProfile(profile),
-		n.defaultClaudeDir(), n.userClaudeDir(), recordedLauncher,
+		n.claudeDirsOwner().DefaultDir(), n.userClaudeDir(), recordedLauncher,
 		func() (string, error) { return n.legacyAssistantProfile(ctx, launcher) },
 		sameScopePath, sessionScopeWithin, sameAssistantProfile, n.assistantConfigPath,
 		func(name string) bool { l, ok := n.managedCatalog(name); return ok && !l.Local },

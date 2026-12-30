@@ -50,7 +50,7 @@ func listWinProcs(want func(name string) bool, keys ...string) (procs []winProc,
 }
 
 func listWinProcsChecked(want func(name string) bool, keys ...string) (procs []winProc, parents map[int]int, complete bool, err error) {
-	raw, parents, complete, err := hostproc.ListWinProcsChecked(want, unreadableHere, keys...)
+	raw, parents, complete, err := hostproc.ListWinProcsChecked(want, hostproc.HereProcessReadable, keys...)
 	if err != nil {
 		return nil, nil, false, wrapIncompleteWinProcErr(err)
 	}

@@ -75,7 +75,7 @@ func (n *Node) desktopWorkspaces() ([]proto.Workspace, int, []proto.WorkspaceSou
 			}
 			seenRoots := map[string]bool{}
 			for _, root := range roots {
-				if !filepath.IsAbs(root) || identity.InICloud(root) || n.cwdBlocked(root) {
+				if !filepath.IsAbs(root) || identity.InICloud(root) || n.claudeDirsOwner().CwdBlocked(root) {
 					continue
 				}
 				cwd := filepath.Clean(root)
@@ -110,7 +110,7 @@ func (n *Node) desktopWorkspaces() ([]proto.Workspace, int, []proto.WorkspaceSou
 			id := desktop.EnvironmentID(dir, environment.AccountID, environment.ID)
 			seenRoots := map[string]bool{}
 			for _, root := range append([]string{environment.Cwd}, environment.AdditionalFolders...) {
-				if !filepath.IsAbs(root) || identity.InICloud(root) || n.cwdBlocked(root) {
+				if !filepath.IsAbs(root) || identity.InICloud(root) || n.claudeDirsOwner().CwdBlocked(root) {
 					continue
 				}
 				cwd := filepath.Clean(root)
@@ -146,7 +146,7 @@ func (n *Node) desktopWorkspaces() ([]proto.Workspace, int, []proto.WorkspaceSou
 				continue
 			}
 			root := claudeDesktopProjectRoot(firstNonEmpty(about.OriginCwd, about.Cwd), projects)
-			if root == "" || identity.InICloud(root) || n.cwdBlocked(root) {
+			if root == "" || identity.InICloud(root) || n.claudeDirsOwner().CwdBlocked(root) {
 				continue
 			}
 			roots[codexdesktop.FolderKey(root)] = root

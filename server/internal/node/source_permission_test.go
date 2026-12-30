@@ -1,6 +1,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"encoding/json"
 	"errors"
 	"os"
@@ -324,14 +326,13 @@ func TestSourcePermissionAliasAndConfigBypassSources(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Simulate an alias/wrapper launcher whose custom CLAUDE_CONFIG_DIR was not scanned by the 30s cache.
-		n.cdirs = newClaudeDirs()
-		n.cdirs.scan = func() map[int]procEnv { return nil }
-		n.cdirs.procEnv = func(pid int) (string, error) {
+		testSetScan(n, func() map[int]claude.ProcEnv { return nil })
+		testProcEnv(n, func(pid int) (string, error) {
 			if pid == os.Getpid() {
 				return "CLAUDE_CONFIG_DIR=" + customDir + "\x00", nil
 			}
 			return "", os.ErrNotExist
-		}
+		})
 		rec, _ := json.Marshal(map[string]any{
 			"sessionId": sidA, "cwd": home, "kind": "interactive", "entrypoint": "cli",
 			"status": "busy", "startedAt": time.Now().UnixMilli(), "procStart": start,

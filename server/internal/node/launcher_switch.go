@@ -595,7 +595,7 @@ func (n *Node) switchModel(launcher, cwd, dir string, dirKnown bool) (string, bo
 		return "", modelswitch.LocalNamesModel(l)
 	}
 	if !dirKnown {
-		dir = n.defaultClaudeDir()
+		dir = n.claudeDirsOwner().DefaultDir()
 	}
 	return n.resumeModelOf(launcher, cwd, "", dir)
 }

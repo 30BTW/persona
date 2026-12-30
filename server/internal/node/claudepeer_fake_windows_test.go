@@ -1,10 +1,9 @@
 package node
 
 import (
+	"github.com/tailscale/go-winio"
 	"net"
 	"testing"
-
-	"github.com/tailscale/go-winio"
 )
 
 // listenFakeInbox listens on a named pipe shaped like Claude Code's (\\.\pipe\LOCAL\cc-msg-…).

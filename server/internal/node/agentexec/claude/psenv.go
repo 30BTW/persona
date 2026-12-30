@@ -212,6 +212,29 @@ func IsClaudeCmd(argv []string) bool {
 	return false
 }
 
+// MCPConfigs are the --mcp-config values of a Claude Code command line,
+// NUL-separated: Claude Code takes several after the flag (up to the next
+// option) and the flag more than once; nothing after "--", the prompt.
+func MCPConfigs(argv []string) string {
+	var out []string
+	in := false
+	for _, a := range argv {
+		switch {
+		case a == "--":
+			return strings.Join(out, "\x00")
+		case a == "--mcp-config":
+			in = true
+		case strings.HasPrefix(a, "--mcp-config="):
+			out, in = append(out, strings.TrimPrefix(a, "--mcp-config=")), false
+		case strings.HasPrefix(a, "-"):
+			in = false
+		case in:
+			out = append(out, a)
+		}
+	}
+	return strings.Join(out, "\x00")
+}
+
 // psMCPConfigs are the --mcp-config values of a `ps -E` line, NUL-separated:
 // each value runs up to the next option or environment assignment, so a path
 // with spaces stays whole while trailing environment variables are excluded.

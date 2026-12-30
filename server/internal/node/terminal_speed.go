@@ -25,7 +25,7 @@ func (n *Node) terminalSpeedPane(id, pane string) bool {
 }
 
 func (n *Node) claudeTerminalSpeedChoices(id string, m quickMeta) []proto.ServiceTier {
-	env, _ := n.sessionEnv(id)
+	env, _ := n.claudeDirsOwner().SessionEnv(id)
 	if m.surface != transcript.SurfaceDesktop && termhost.FastModel(n.shownModel(id, m.model), m.version, env.FastUnavailable, env.Vertex) {
 		return []proto.ServiceTier{{ID: "default", Name: "Standard"}, {ID: "priority", Name: "Fast"}}
 	}

@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,18 +19,17 @@ import (
 func fanoutTestNode(t *testing.T, roots ...string) (*Node, *int) {
 	t.Helper()
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	n := &Node{home: t.TempDir(), dir: t.TempDir(), paths: map[string]string{}, cdirs: newClaudeDirs()}
+	n := &Node{home: t.TempDir(), dir: t.TempDir(), paths: map[string]string{}}
+	n.claudeDirs = newTestClaudeDirs(n)
+
 	var freshScans int
-	n.cdirs.scan = func() map[int]procEnv { return map[int]procEnv{} }
-	n.cdirs.scanCheckedFresh = func() (map[int]procEnv, bool) {
+	testSetScan(n, func() map[int]claude.ProcEnv { return map[int]claude.ProcEnv{} })
+	testSetScanFresh(n, func() (map[int]claude.ProcEnv, bool) {
 		freshScans++
-		return map[int]procEnv{}, true
-	}
-	n.cdirs.mu.Lock()
-	n.cdirs.found = append([]string(nil), roots...)
-	n.cdirs.scanned = time.Now()
-	n.cdirs.scanComplete = true
-	n.cdirs.mu.Unlock()
+		return map[int]claude.ProcEnv{}, true
+	})
+	testSeedFound(n, append([]string(nil), roots...))
+
 	return n, &freshScans
 }
 
@@ -67,7 +68,7 @@ func TestClaudeSessionFileFanoutFindsSoleRoot(t *testing.T) {
 	want := writeFanoutSession(t, second, pid, "sess-b", time.Time{})
 
 	n, fresh := fanoutTestNode(t, first, second)
-	got := n.claudeSessionFile(pid)
+	got := n.claudeDirsOwner().SessionFile(pid)
 	// Resolve the expectation too: on macOS t.TempDir is under /var, an alias
 	// to /private/var, while the helper canonicalizes roots (#2650).
 	if got != resolved(t, want) {
@@ -93,7 +94,7 @@ func TestClaudeSessionFileFanoutPicksNewestMtime(t *testing.T) {
 	want := writeFanoutSession(t, newer, pid, "new-sess", time.Now())
 
 	n, _ := fanoutTestNode(t, older, newer)
-	if got := n.claudeSessionFile(pid); got != resolved(t, want) {
+	if got := n.claudeDirsOwner().SessionFile(pid); got != resolved(t, want) {
 		t.Fatalf("claudeSessionFile = %q, want newest %q", got, resolved(t, want))
 	}
 }
@@ -110,12 +111,12 @@ func TestClaudeSessionFileFanoutSkipsUnresolvableParent(t *testing.T) {
 	n, _ := fanoutTestNode(t, missingParent)
 	n.home = home
 
-	for _, dir := range n.claudeSessionSearchDirs() {
+	for _, dir := range n.claudeDirsOwner().ConfigDirs() {
 		if dir == home {
 			t.Fatalf("unresolvable missing/.. root was resolved to %q and included", dir)
 		}
 	}
-	if got := n.claudeSessionFile(9090); got == decoy {
+	if got := n.claudeDirsOwner().SessionFile(9090); got == decoy {
 		t.Fatalf("missing/.. candidate lexically cancelled and found %q", got)
 	}
 }

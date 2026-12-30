@@ -1,6 +1,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,8 +23,8 @@ func TestNodeContextBreakdownFromTranscriptAndLauncher(t *testing.T) {
 	}
 	writeFile(t, path, strings.Join(lines, "\n")+"\n")
 	m := readQuickMeta(path, statOf(t, path))
-	n := &Node{home: t.TempDir(), cdirs: newClaudeDirs()}
-	n.cdirs.bySession["s1"] = procEnv{ConfigDir: dir}
+	n := &Node{home: t.TempDir()}
+	testSeedBySession(n, map[string]claude.ProcEnv{"s1": {ConfigDir: dir}})
 	writeFile(t, filepath.Join(dir, ".claude.json"), `{"mcpServers":{"scoped":{"command":"example"}}}`)
 	n.setCatalog([]proto.ManagedLauncher{{
 		Name:          "gw",

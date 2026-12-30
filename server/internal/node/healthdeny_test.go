@@ -1,12 +1,13 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
@@ -59,13 +60,12 @@ func TestHealthDenyRulesRetainExpiredTemporaryClaudeRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	usageTempRootsAre(t, tempRoot)
-	n.cdirs = newClaudeDirs()
-	n.cdirs.scan = func() map[int]procEnv { return nil }
-	n.cdirs.scanned = time.Time{}
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
+
 	expired := claudeRoot(t, filepath.Join(tempRoot, "expired"))
 	explicit := claudeRoot(t, filepath.Join(tempRoot, "explicit"))
 	nonTemporary := claudeRoot(t, filepath.Join(home, "work", "claude"))
-	n.setKnownClaudeDirsWithExplicit([]string{expired, explicit, nonTemporary}, &[]string{explicit})
+	testSetKnown(n, []string{expired, explicit, nonTemporary}, &[]string{explicit})
 	assistant := filepath.Join(home, ".persona", "assistant")
 	health := filepath.Join(home, ".persona", "health")
 	for _, dir := range []string{assistant, health} {
@@ -76,7 +76,7 @@ func TestHealthDenyRulesRetainExpiredTemporaryClaudeRoots(t *testing.T) {
 	project := func(root string) string {
 		return filepath.Join(root, "projects", nonAlnum.ReplaceAllString(health, "-"))
 	}
-	if got := n.discoverClaudeDirs(filepath.EvalSymlinks); slices.Contains(got, expired) {
+	if got := n.claudeDirsOwner().ExistingDirs(); slices.Contains(got, expired) {
 		t.Fatalf("expired temporary root retained in discovery: %v", got)
 	}
 	rules := n.healthDenyRules(assistant)

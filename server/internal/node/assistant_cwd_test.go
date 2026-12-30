@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"encoding/json"
 	"os"
@@ -197,13 +199,12 @@ func TestOfflineAssistantConversationIsListedWhereItStarted(t *testing.T) {
 	}
 
 	// A blocked pattern that matches the skill's folder, not the assistant directory: still listed.
-	n.cdirs = newClaudeDirs()
-	n.cdirs.scan = func() map[int]procEnv { return nil }
-	n.cdirs.blocked = []string{"skills"}
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
+	testSetBlocked(n, []string{"skills"})
 	if _, ok := rows()[mine]; !ok {
 		t.Error("a blocked pattern for the folder it cd'd into hid the assistant's conversation")
 	}
-	n.cdirs = nil
+	n.claudeDirs = nil
 
 	// A node scoped to its state directory: a conversation that `cd`d out of it is still its own.
 	const out = "dddddddd-0000-0000-0000-000000000004"

@@ -20,14 +20,14 @@ func TestSessionEnvFromSessionsFile(t *testing.T) {
 	n, profile := claudeHome(t)
 	id := "cccccccc-0000-0000-0000-000000000003"
 	_ = os.WriteFile(filepath.Join(profile, "sessions", "4242.json"), []byte(`{"pid":4242,"sessionId":"`+id+`"}`), 0o600)
-	n.cdirs.scan = func() map[int]procEnv {
-		return map[int]procEnv{4242: {ConfigDir: profile, BaseURL: "https://gw.example.com", Model: "model-a"}}
-	}
-	e, ok := n.sessionEnv(id)
+	testSetScan(n, func() map[int]claude.ProcEnv {
+		return map[int]claude.ProcEnv{4242: {ConfigDir: profile, BaseURL: "https://gw.example.com", Model: "model-a"}}
+	})
+	e, ok := n.claudeDirsOwner().SessionEnv(id)
 	if !ok || e.BaseURL != "https://gw.example.com" || e.Model != "model-a" {
 		t.Fatalf("session env %+v %v", e, ok)
 	}
-	if _, ok := n.sessionEnv("dddddddd-0000-0000-0000-000000000004"); ok {
+	if _, ok := n.claudeDirsOwner().SessionEnv("dddddddd-0000-0000-0000-000000000004"); ok {
 		t.Fatal("a session no live claude runs has no environment")
 	}
 }
@@ -156,7 +156,7 @@ func TestInferLauncherByConfigDir(t *testing.T) {
 			proto.Launcher{Name: "claude-profile", ConfigDir: profile},
 			proto.Launcher{Name: "claude-other", ConfigDir: filepath.Join(n.home, "other")},
 		)
-		if env, ok := n.sessionEnv(id); !ok || env != (procEnv{ConfigDir: profile}) {
+		if env, ok := n.claudeDirsOwner().SessionEnv(id); !ok || env != (claude.ProcEnv{ConfigDir: profile}) {
 			t.Fatalf("sessionEnv = %+v (found %t), want only the profile directory", env, ok)
 		}
 		if got := n.inferLauncher(id); got != "claude-profile" {
@@ -172,10 +172,10 @@ func TestInferLauncherPrefersManagedMatchOverCachedConfigDir(t *testing.T) {
 		model   = "managed-model"
 	)
 	profile := t.TempDir()
-	n := &Node{cdirs: &claudeDirs{
-		bySession: map[string]procEnv{id: {BaseURL: gateway, Model: model, ConfigDir: profile}},
-		scanned:   time.Now(),
-	}}
+	n := &Node{}
+
+	testSeedBySession(n, map[string]claude.ProcEnv{id: {BaseURL: gateway, Model: model, ConfigDir: profile}})
+
 	n.managed.byID = map[string]proto.ManagedLauncher{
 		"managed": {Name: "managed", BaseURL: gateway, Model: model},
 	}
@@ -193,7 +193,7 @@ func TestInferLauncherPrefersManagedMatchOverCachedConfigDir(t *testing.T) {
 func TestTranscriptsInProfileDirs(t *testing.T) {
 	n, profile := claudeHome(t)
 	var reported []string
-	n.cdirs.report = func(d []string) { reported = d }
+	testReport(n, func(d []string) { reported = d })
 	if p := n.transcriptPath("bbbbbbbb-0000-0000-0000-000000000002"); p != filepath.Join(profile, "projects", "-src-app", "bbbbbbbb-0000-0000-0000-000000000002.jsonl") {
 		t.Fatalf("profile transcript at %q", p)
 	}
@@ -207,19 +207,19 @@ func TestTranscriptsInProfileDirs(t *testing.T) {
 		t.Fatalf("reported to the hub: %v", reported)
 	}
 	// The pid's own directory decides where its sessions file is.
-	if f := n.claudeSessionFile(4242); f != filepath.Join(profile, "sessions", "4242.json") {
+	if f := n.claudeDirsOwner().SessionFile(4242); f != filepath.Join(profile, "sessions", "4242.json") {
 		t.Fatalf("sessions file %q", f)
 	}
 }
 
 func TestKnownDirsWithoutRunningClaude(t *testing.T) {
 	n, profile := claudeHome(t)
-	n.cdirs.scan = func() map[int]procEnv { return nil }
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 	if n.transcriptPath("bbbbbbbb-0000-0000-0000-000000000002") != "" {
 		t.Fatal("an unknown profile cannot be found")
 	}
 	n.paths = map[string]string{}
-	n.setKnownClaudeDirs([]string{"~/" + mustRel(t, n.home, profile)})
+	testSetKnown(n, []string{"~/" + mustRel(t, n.home, profile)})
 	if n.transcriptPath("bbbbbbbb-0000-0000-0000-000000000002") == "" {
 		t.Fatal("a directory from the hub (config or remembered) is searched")
 	}
@@ -314,13 +314,15 @@ func TestBlockedDirsAreLeftOut(t *testing.T) {
 	p := filepath.Join(bot, "projects", "-src-bot")
 	_ = os.MkdirAll(p, 0o700)
 	_ = os.WriteFile(filepath.Join(p, botID+".jsonl"), []byte("{}\n"), 0o600)
-	n.cdirs.scan = func() map[int]procEnv { return map[int]procEnv{4242: {ConfigDir: profile}, 4343: {ConfigDir: bot}} }
+	testSetScan(n, func() map[int]claude.ProcEnv {
+		return map[int]claude.ProcEnv{4242: {ConfigDir: profile}, 4343: {ConfigDir: bot}}
+	})
 	var reports [][]string
-	n.cdirs.report = func(d []string) { reports = append(reports, d) }
-	n.setBlockedClaudeDirs([]string{"~/.automation/*"})
-	n.setKnownClaudeDirs([]string{bot}) // remembered by an older hub: blocked all the same
+	testReport(n, func(d []string) { reports = append(reports, d) })
+	testSetBlocked(n, []string{"~/.automation/*"})
+	testSetKnown(n, []string{bot}) // remembered by an older hub: blocked all the same
 
-	dirs := n.claudeConfigDirs()
+	dirs := n.claudeDirsOwner().ConfigDirs()
 	if slices.Contains(dirs, bot) || !slices.Contains(dirs, profile) {
 		t.Fatalf("config dirs %v", dirs)
 	}
@@ -331,14 +333,14 @@ func TestBlockedDirsAreLeftOut(t *testing.T) {
 		t.Fatalf("reported %v", reports)
 	}
 	// Another scan, the same claudes: nothing new to report.
-	n.cdirs.scanned = time.Time{}
-	n.claudeConfigDirs()
+
+	n.claudeDirsOwner().ConfigDirs()
 	if len(reports) != 1 {
 		t.Fatalf("reported again: %v", reports)
 	}
 
-	n.setBlockedClaudeDirs(nil)
-	if !slices.Contains(n.claudeConfigDirs(), bot) || n.transcriptPath(botID) == "" {
+	testSetBlocked(n, nil)
+	if !slices.Contains(n.claudeDirsOwner().ConfigDirs(), bot) || n.transcriptPath(botID) == "" {
 		t.Fatal("unblocked, the directory is searched again")
 	}
 	if len(reports) != 2 || !slices.Contains(reports[1], bot) {
@@ -348,8 +350,8 @@ func TestBlockedDirsAreLeftOut(t *testing.T) {
 
 func TestDefaultDirIsNeverBlocked(t *testing.T) {
 	n, _ := claudeHome(t)
-	n.setBlockedClaudeDirs([]string{"~/.claude", "~/.config/cc/*"})
-	if dirs := n.claudeConfigDirs(); len(dirs) != 1 || dirs[0] != filepath.Join(n.home, ".claude") {
+	testSetBlocked(n, []string{"~/.claude", "~/.config/cc/*"})
+	if dirs := n.claudeDirsOwner().ConfigDirs(); len(dirs) != 1 || dirs[0] != filepath.Join(n.home, ".claude") {
 		t.Fatalf("dirs %v", dirs)
 	}
 }
@@ -357,11 +359,11 @@ func TestDefaultDirIsNeverBlocked(t *testing.T) {
 // claude.dirs.list shows every directory, the blocked ones marked, with their sessions and running claudes.
 func TestListClaudeDirs(t *testing.T) {
 	n, profile := claudeHome(t)
-	n.setBlockedClaudeDirs([]string{"~/.config/cc/*"})
-	if slices.Contains(n.claudeConfigDirs(), profile) {
+	testSetBlocked(n, []string{"~/.config/cc/*"})
+	if slices.Contains(n.claudeDirsOwner().ConfigDirs(), profile) {
 		t.Fatal("blocked directory still searched")
 	}
-	dirs := n.listClaudeDirs()
+	dirs := n.claudeDirsOwner().ListDirs()
 	if len(dirs) != 2 || !dirs[0].Default || dirs[0].Blocked || dirs[1].Path != profile || !dirs[1].Blocked || dirs[1].Running != 1 || dirs[1].Sessions != 1 {
 		t.Fatalf("dirs %+v", dirs)
 	}
@@ -369,14 +371,14 @@ func TestListClaudeDirs(t *testing.T) {
 
 func TestCwdBlocked(t *testing.T) {
 	n, _ := claudeHome(t)
-	n.setBlockedClaudeDirs([]string{"*has_workspaces*", "/opt/ignored"})
-	if !n.cwdBlocked("/data00/home/user/has_workspaces/session-1/workdir") {
+	testSetBlocked(n, []string{"*has_workspaces*", "/opt/ignored"})
+	if !n.claudeDirsOwner().CwdBlocked("/data00/home/user/has_workspaces/session-1/workdir") {
 		t.Fatal("has_workspaces cwd should be blocked")
 	}
-	if !n.cwdBlocked("/opt/ignored/sub") {
+	if !n.claudeDirsOwner().CwdBlocked("/opt/ignored/sub") {
 		t.Fatal("/opt/ignored/sub should be blocked")
 	}
-	if n.cwdBlocked("/data00/home/user/projects/my-repo") {
+	if n.claudeDirsOwner().CwdBlocked("/data00/home/user/projects/my-repo") {
 		t.Fatal("normal repo should not be blocked")
 	}
 }

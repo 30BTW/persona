@@ -47,7 +47,7 @@ func (n *Node) claudeStartSignInRefusal(
 // the caller runs the real probe instead of failing on a guess.
 func (n *Node) claudeOnboardingReady(ctx context.Context) (ready, known bool) {
 	path := claude.ResolveOnboardingConfig(ctx, os.Environ(), shellClaudeConfigDir)
-	return claude.OnboardingReady(path, n.claudeConfigDirs())
+	return claude.OnboardingReady(path, n.claudeDirsOwner().ConfigDirs())
 }
 
 // shellClaudeConfigDir reads CLAUDE_CONFIG_DIR from the interactive login shell when the default config file is absent.

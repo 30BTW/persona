@@ -1,6 +1,7 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/machineops"
 	"path/filepath"
 	"sync"
 	"time"
@@ -137,8 +138,8 @@ func (n *Node) pluginAskSession(id string) (pane string, pid int, dir, why strin
 		n.personaStartedSessionsOnly.Load,
 		func() bool { return n.startedByPersona(&proto.Session{SessionID: id}) },
 		func() (int, string, bool) {
-			run, ok := n.sessionRun(id)
-			return run.PID, run.Start, ok
+			run, ok := n.claudeDirsOwner().SessionRun(id)
+			return run.RunPID(), run.RunStart(), ok
 		},
 		procStartMark, n.pluginAskConfigDir)
 }
@@ -148,7 +149,7 @@ func (n *Node) pluginAskConfigDir(pid int) (string, bool) {
 	if f := n.pluginAsks.configDir; f != nil {
 		return f(pid)
 	}
-	pe, ok := scanClaudeProcesses()[pid]
+	pe, ok := machineops.ScanClaudeProcesses()[pid]
 	if !ok {
 		return "", false
 	}
@@ -179,8 +180,8 @@ func (n *Node) answersPluginAskFor(pid int) bool {
 		}
 	}
 	return claude.PluginAskAnswersFor(pid, ids, func(id string) (int, bool) {
-		run, ok := n.sessionRun(id)
-		return run.PID, ok
+		run, ok := n.claudeDirsOwner().SessionRun(id)
+		return run.RunPID(), ok
 	}, n.pluginAskSession)
 }
 

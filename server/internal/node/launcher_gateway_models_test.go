@@ -136,7 +136,7 @@ func TestGatewayModelsScopesDiscoveryHeaders(t *testing.T) {
 				}
 				writeFile(t, filepath.Join(dir, "settings.json"), string(data))
 			}
-			writeSettings(n.defaultClaudeDir(), tc.userHeaders)
+			writeSettings(n.claudeDirsOwner().DefaultDir(), tc.userHeaders)
 			l := proto.ManagedLauncher{Name: "gateway", BaseURL: gateway.URL, APIKey: "launcher-key", Headers: tc.launcherHeaders}
 			if tc.profileHeaders != "" {
 				profile := t.TempDir()

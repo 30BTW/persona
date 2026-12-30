@@ -277,6 +277,7 @@ func TestRuntimeUserInputsCompactEventsSingleRPCMatchesFullScan(t *testing.T) {
 	compactEvents := buildCompactNavEvents(fullItems, pendingIDs, starredIDs)
 
 	compactNode := &Node{}
+
 	setupEcho(compactNode)
 	var compactCalls int
 	var gotParams map[string]any
@@ -515,6 +516,7 @@ func TestRuntimeUserInputsSingleflightCoalescesIsolatesCancelAndInvalidates(t *t
 		})
 
 		n := &Node{}
+
 		pA := json.RawMessage(`{"session_id":"agy-sf-1","user_inputs":true,"meta_only":true,"highlights":true,"starred_item_ids":["a1#0","x"],"pending_tool_use_ids":["p1","p2"]}`)
 		pB := json.RawMessage(`{"session_id":"agy-sf-1","user_inputs":true,"meta_only":true,"highlights":true,"starred_item_ids":["x","a1#0",""],"pending_tool_use_ids":["p2","p1"]}`)
 		pC := json.RawMessage(`{"session_id":"agy-sf-1","user_inputs":true,"meta_only":true,"highlights":true,"starred_item_ids":["a1#0","x"],"pending_tool_use_ids":["p1","p2","p1"]}`)
@@ -600,6 +602,7 @@ func TestRuntimeUserInputsSingleflightCoalescesIsolatesCancelAndInvalidates(t *t
 		flightCanceled := make(chan struct{}, 1)
 
 		n := &Node{runtimes: newRuntimeRegistry()}
+
 		h := n.runtimes.add(nil)
 		h.ready = true
 		h.acceptHello(runtimeHello{Runtime: "agy"})

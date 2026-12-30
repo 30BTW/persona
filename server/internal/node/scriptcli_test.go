@@ -208,7 +208,7 @@ func TestDecisionScriptSocketGetAndWithdraw(t *testing.T) {
 
 func TestDecisionScriptRejectsBeforeForwarding(t *testing.T) {
 	h := newScriptHub(t, answerWith(proto.Resolution{}), notifyOK)
-	h.n.setBlockedAgentDirs([]string{"/work/blocked"})
+	testSetBlockedAgent(h.n, []string{"/work/blocked"})
 	for _, tc := range []struct {
 		name, method, input, code, message string
 	}{

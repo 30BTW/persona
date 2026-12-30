@@ -202,10 +202,10 @@ func (s *usageCodexScan) Rollouts(home string) []orchestrator.CodexRolloutFile {
 // usageClaudeDirs lists existing Claude Code config directories to poll,
 // deduplicated by real path.
 func (n *Node) usageClaudeDirs() []string {
-	resolve := n.claudeDirResolver()
+	resolve := n.claudeDirsOwner().DirResolver()
 	seen := map[string]bool{}
 	var out []string
-	for _, dir := range n.claudeConfigDirs() {
+	for _, dir := range n.claudeDirsOwner().ConfigDirs() {
 		if dir == "" {
 			continue
 		}
@@ -218,19 +218,7 @@ func (n *Node) usageClaudeDirs() []string {
 }
 
 func (n *Node) usageClaudeProcessDirs() []string {
-	d := n.cdirs
-	if d == nil {
-		return nil
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	var out []string
-	for _, pidDir := range d.byPID {
-		if pidDir != "" {
-			out = append(out, pidDir)
-		}
-	}
-	return out
+	return n.claudeDirsOwner().PIDDirs()
 }
 
 // claudeConfigPathForDir resolves the .claude.json path for a discovered Claude config directory when enriching a
@@ -300,21 +288,11 @@ func (n *Node) hasExplicitClaudeDefaultProfile(defaultUserDir string) bool {
 			}
 		}
 	}
-	if d := n.cdirs; d != nil {
-		d.mu.Lock()
-		for _, dir := range d.explicit {
-			if matchesDefault(dir) {
-				d.mu.Unlock()
-				return true
-			}
+	explicit, pids := n.claudeDirsOwner().DefaultProfileDirs()
+	for _, dir := range append(append([]string(nil), explicit...), pids...) {
+		if matchesDefault(dir) {
+			return true
 		}
-		for _, dir := range d.byPID {
-			if matchesDefault(dir) {
-				d.mu.Unlock()
-				return true
-			}
-		}
-		d.mu.Unlock()
 	}
 	n.managed.mu.Lock()
 	for id, l := range n.managed.byID {

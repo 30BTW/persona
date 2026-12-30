@@ -77,7 +77,7 @@ func (n *Node) sourceClaudeSettingsFor(ctx context.Context, launcher, cwd, setti
 		profile = dir
 	}
 	if profile == "" {
-		profile = n.primaryClaudeDir()
+		profile = n.claudeDirsOwner().PrimaryDir()
 	}
 	var own map[string]any
 	if arg := settingsArg(probe.Args); arg != "" {

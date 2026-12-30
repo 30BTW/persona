@@ -201,6 +201,7 @@ func TestAssistantLarkResponseAcrossResumeCannotRestoreOldAllow(t *testing.T) {
 	waitFor(t, "both gate peers framed", func() bool { return nodePeer.Framed() && hubPeer.Framed() })
 
 	n := &Node{peer: nodePeer, logger: log.New(io.Discard, "", 0)}
+
 	n.setPolicy(stale, time.Now().Add(-2*time.Minute))
 	answered := make(chan proto.AssistantLark, 1)
 	go func() { answered <- n.assistantLark(context.Background()) }()

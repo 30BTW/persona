@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"os"
 	"path/filepath"
@@ -18,8 +20,8 @@ import (
 func TestClaudeOnboardingMultipleProfiles(t *testing.T) {
 	home := t.TempDir()
 	profile := t.TempDir()
-	n := &Node{home: home, cdirs: newClaudeDirs()}
-	n.cdirs.scan = func() map[int]procEnv { return nil } // no real process scan in a unit test
+	n := &Node{home: home}
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil }) // no real process scan in a unit test
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	t.Setenv("CLAUDE_CODE_CUSTOM_OAUTH_URL", "")
@@ -28,7 +30,7 @@ func TestClaudeOnboardingMultipleProfiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n.setKnownClaudeDirs([]string{profile})
+	testSetKnown(n, []string{profile})
 
 	// The pinned profile is fresh too: block.
 	if ready, known := n.claudeOnboardingReady(context.Background()); !known || ready {

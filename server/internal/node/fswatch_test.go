@@ -107,6 +107,7 @@ func TestListDirMarksIgnored(t *testing.T) {
 	must(os.WriteFile(filepath.Join(dir, "b.go"), nil, 0o600))
 
 	n := &Node{home: dir}
+
 	res, err := n.filesService().ListDir(dir, "")
 	must(err)
 	ignored := map[string]bool{}

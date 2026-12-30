@@ -167,6 +167,7 @@ func TestRecycleBinTrashAndRestore(t *testing.T) {
 	}
 
 	fresh := &Node{dir: t.TempDir(), home: home, logger: n.logger}
+
 	res, err := editCall(t, fresh, "file.restore", map[string]any{"trash_ids": ids})
 	if err != nil {
 		t.Fatal(err)

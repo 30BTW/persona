@@ -54,6 +54,7 @@ func TestRunnerHandoverGateAnnouncesSessionHost(t *testing.T) {
 				Before: 1, Reattached: 1, DigestBefore: "sha256:example", DigestAfter: "sha256:example", Missing: []sessionhost.ConvID{}})
 
 			n := &Node{keeperState: newAssistantKeeper(), updater: gateTestUpdater(t)}
+
 			if ok, reason := n.updater.Capability(); !ok {
 				t.Fatalf("test updater cannot update: %s", reason)
 			}
@@ -110,6 +111,7 @@ func TestHandoverReportIsACopy(t *testing.T) {
 	withHandoverReport(t, kept)
 
 	n := &Node{keeperState: newAssistantKeeper(), updater: gateTestUpdater(t)}
+
 	r := n.handoverReport()
 	if r == nil || r == kept || len(r.Missing) != 1 {
 		t.Fatalf("report %+v, want a copy of %+v", r, kept)

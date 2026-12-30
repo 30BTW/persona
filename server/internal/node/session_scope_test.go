@@ -42,9 +42,9 @@ func TestNodeSessionScopeProfilesAndHistory(t *testing.T) {
 	originalPath := scopeClaudeTranscript(t, filepath.Join(n.home, ".claude"), original, "/original/assistant")
 	ownPath := scopeClaudeTranscript(t, n.sessionScope.claude, own, n.sessionScope.dir)
 	scopeClaudeTranscript(t, n.sessionScope.claude, other, n.sessionScope.dir+"-other")
-	n.setKnownClaudeDirs([]string{filepath.Join(n.home, ".claude")})
-	n.refreshClaudeDirs()
-	if got := n.claudeConfigDirs(); !reflect.DeepEqual(got, []string{n.sessionScope.claude}) {
+	testSetKnown(n, []string{filepath.Join(n.home, ".claude")})
+	n.claudeDirsOwner().Refresh()
+	if got := n.claudeDirsOwner().ConfigDirs(); !reflect.DeepEqual(got, []string{n.sessionScope.claude}) {
 		t.Fatalf("profiles: %v", got)
 	}
 	if got := n.transcriptPath(own); got != ownPath {

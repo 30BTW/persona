@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary"
 )
@@ -90,19 +91,12 @@ func (n *Node) knownAgentDirs() (claude, codex []string) {
 	claude = add(claude, os.Getenv("CLAUDE_CONFIG_DIR"))
 	codex = add(codex, os.Getenv("CODEX_HOME"))
 	if n.home != "" {
-		claude = add(claude, claudeDirOf(n.home))
+		claude = add(claude, nodeclient.ClaudeDir(n.home))
 		claude = add(claude, filepath.Join(n.home, ".claude"))
 		codex = add(codex, filepath.Join(n.home, ".codex"))
 	}
-	if d := n.cdirs; d != nil {
-		d.mu.Lock()
-		for _, c := range append(slices.Clone(d.found), d.known...) {
-			claude = add(claude, c)
-		}
-		for _, c := range d.byPID {
-			claude = add(claude, c)
-		}
-		d.mu.Unlock()
+	for _, c := range n.claudeDirsOwner().CredentialDirs() {
+		claude = add(claude, c)
 	}
 	if r := n.codices; r != nil {
 		r.mu.Lock()

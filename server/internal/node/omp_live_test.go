@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"io"
 	"log"
@@ -31,8 +33,8 @@ func TestOmpLiveAttachesToHerdrAndRuntime(t *testing.T) {
 	n.dir = filepath.Join(home, ".persona")
 	n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
 	n.files, n.metas, n.bgScans = map[string]*transcript.File{}, map[string]quickMeta{}, map[string]*bgScan{}
-	n.cdirs, n.codices = newClaudeDirs(), newCodexRegistry()
-	n.cdirs.scan = func() map[int]procEnv { return nil } // only the explicitly attached herdr, not unrelated processes
+	n.claudeDirs, n.codices = newTestClaudeDirs(n), newCodexRegistry()
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil }) // only the explicitly attached herdr, not unrelated processes
 	n.logger = log.New(io.Discard, "", 0)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

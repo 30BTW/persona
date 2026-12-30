@@ -262,7 +262,7 @@ func TestHerdrAnExtensionsResumeOfAnUnlistedChat(t *testing.T) {
 	n.state.put(movedIn, sessionState{Launcher: "claude", Cwd: health}) // resumed in the space by the owner since
 	writeRollout(t, home, rollout, charts, quiet, quiet)
 	writeTranscript(t, home, private, blocked, quiet, prompt(private, "private things"))
-	n.setBlockedAgentDirs([]string{private})
+	testSetBlockedAgent(n, []string{private})
 	// A first prompt too big for the head read (an inline image) hides where the session started: its tail is outside.
 	big := strings.Repeat("x", 300*1024)
 	writeTranscript(t, home, work, headless, quiet, prompt(charts, "chart this "+big), prompt(work, "and file it"))

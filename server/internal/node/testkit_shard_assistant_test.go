@@ -923,9 +923,9 @@ func scopedTestNode(t *testing.T) *Node {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n.cdirs, n.codices = newClaudeDirs(), newCodexRegistry()
+	n.claudeDirs, n.codices = newTestClaudeDirs(n), newCodexRegistry()
 	n.configureCodex(proto.CodexConfig{})
-	n.cdirs.scan = func() map[int]procEnv { t.Fatal("scoped node scanned the user's Claude processes"); return nil }
+	setFatalClaudeScan(n, t)
 	n.codices.scan = func() []codexProcess { t.Fatal("scoped node scanned the user's Codex processes"); return nil }
 	return n
 }

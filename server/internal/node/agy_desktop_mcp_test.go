@@ -31,6 +31,7 @@ func TestAgyDesktopMCPReconcileAndInvariants(t *testing.T) {
 	}
 
 	n := &Node{home: home, dir: dir, bin: bin}
+
 	cfgPath := n.agyDesktopMCPConfigFile()
 
 	// 1. Desktop absent -> ensureAgyDesktopMCP does nothing and creates no config file.

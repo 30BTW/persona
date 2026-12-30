@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"errors"
 	"os"
@@ -27,8 +29,7 @@ func TestAssistantLauncherSwitchRefusesAnotherPrivateProfile(t *testing.T) {
 			n := f.n
 			n.home = os.Getenv("HOME")
 			n.dir = filepath.Join(n.home, ".persona")
-			n.cdirs = newClaudeDirs()
-			n.cdirs.scan = func() map[int]procEnv { return nil }
+			testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 			t.Setenv("CLAUDE_CONFIG_DIR", "")
 			os.Unsetenv("CLAUDE_CONFIG_DIR")
 			f.fakeLaunch(t)
@@ -126,8 +127,7 @@ func TestAssistantLauncherSwitchAllowsSameProtocolManagedAPIKeyChannels(t *testi
 	n := f.n
 	n.home = os.Getenv("HOME")
 	n.dir = filepath.Join(n.home, ".persona")
-	n.cdirs = newClaudeDirs()
-	n.cdirs.scan = func() map[int]procEnv { return nil }
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	os.Unsetenv("CLAUDE_CONFIG_DIR")
 	f.fakeLaunch(t)

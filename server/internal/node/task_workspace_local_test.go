@@ -246,6 +246,7 @@ func TestLocalTaskWorkspaceRejectsOrphanBranchAtDifferentTip(t *testing.T) {
 	}
 
 	n = &Node{home: home, dir: n.dir}
+
 	retry := workspaceCall(t, n, "prepare", req)
 	if retry.Error == nil || retry.Error.Code != "branch_conflict" {
 		t.Fatalf("advanced orphan branch retry = %+v, want branch_conflict", retry.Error)
@@ -370,6 +371,7 @@ func TestLocalTaskWorkspaceRecoversMaterializingBareWorktreeAndRejectsSymlinkedC
 	}
 
 	n = &Node{home: home, dir: n.dir}
+
 	recovered := workspaceCall(t, n, "prepare", req)
 	if recovered.State != "ready" || recovered.Error != nil || recovered.Repositories[0].ResolvedCommit != head {
 		t.Fatalf("recovery of materializing bare worktree failed: %+v", recovered)

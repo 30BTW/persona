@@ -89,7 +89,7 @@ func TestOnlyListedSessionsTakeSlots(t *testing.T) {
 		write("-src-probe", fmt.Sprintf("ffffffff-0000-0000-0000-%012d", i), "/src/probe",
 			`{"type":"system","timestamp":"2026-11-10T10:00:00Z","cwd":"%s"}`+"\n", 3*time.Hour+time.Duration(79-i)*time.Minute)
 	}
-	n.setBlockedClaudeDirs([]string{"/src/bot"})
+	testSetBlocked(n, []string{"/src/bot"})
 	listed := map[string]bool{}
 	for _, s := range n.scanOffline() {
 		listed[s.SessionID] = true

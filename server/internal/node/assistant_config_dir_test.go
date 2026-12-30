@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -25,8 +27,7 @@ func TestAssistantProfileCompatibility(t *testing.T) {
 			n := f.n
 			n.home = os.Getenv("HOME")
 			n.dir = filepath.Join(n.home, ".persona")
-			n.cdirs = newClaudeDirs()
-			n.cdirs.scan = func() map[int]procEnv { return nil }
+			testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 			service, other := t.TempDir(), t.TempDir()
 			t.Setenv("CLAUDE_CONFIG_DIR", service)
 			cwd := filepath.Join(n.dir, "assistant")
@@ -80,7 +81,7 @@ func TestAssistantProfileCompatibility(t *testing.T) {
 					writeFile(t, filepath.Join(profile, "projects", "-assistant", id+".jsonl"),
 						`{"type":"user","cwd":`+jsonString(t, cwd)+`,"message":{"role":"user","content":"earlier"}}`+"\n")
 				}
-				n.cdirs.known = []string{other}
+				testSetKnown(n, []string{other})
 			}
 			answer, err := nodeCall(t, n, "assistant.send", params)
 			if err != nil {
@@ -296,8 +297,7 @@ done
 			n := f.n
 			n.home = os.Getenv("HOME")
 			n.dir = filepath.Join(n.home, ".persona")
-			n.cdirs = newClaudeDirs()
-			n.cdirs.scan = func() map[int]procEnv { return nil }
+			testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 			service := t.TempDir()
 			t.Setenv("CLAUDE_CONFIG_DIR", service) // this computer's profile: what "legacy" resolves to
 			profile := map[string]string{"": filepath.Join(n.dir, "profiles", "claude"), "legacy": service}

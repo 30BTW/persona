@@ -438,9 +438,10 @@ func TestAgyIdleAutoCompactGuardsAndConfiguration(t *testing.T) {
 			}
 		})
 	}
+	testSetKnown(
 
-	// Custom thresholds and disable toggle via node.configure (preserving existing claude_dirs).
-	n.setKnownClaudeDirs([]string{"/tmp/kept-claude-dir"})
+		// Custom thresholds and disable toggle via node.configure (preserving existing claude_dirs).
+		n, []string{"/tmp/kept-claude-dir"})
 	if _, err := nodeCall(t, n, "node.configure", map[string]any{
 		"agy_idle_compaction": assistantwire.AgyIdleCompaction{Enabled: false, IdleMinutes: 5, ContextTokens: 150_000},
 	}); err != nil {

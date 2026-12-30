@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"os"
 	"path/filepath"
@@ -18,32 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-func TestClaudeDiscoveryMemoizesFoundRootResolution(t *testing.T) {
-	home := t.TempDir()
-	usageTempRootsAre(t, home)
-	n := &Node{home: home, dir: t.TempDir(), cdirs: newClaudeDirs()}
-	n.cdirs.scan = func() map[int]procEnv { return nil }
-	var roots []string
-	byPID := map[int]string{}
-	for i := range 8 {
-		r := filepath.Join(home, "cfg-"+strconv.Itoa(i))
-		if err := os.MkdirAll(r, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		roots, byPID[1000+i] = append(roots, r), r
-	}
-	n.cdirs.mu.Lock()
-	n.cdirs.found, n.cdirs.byPID, n.cdirs.scanned, n.cdirs.scanComplete = roots, byPID, time.Now(), true
-	n.cdirs.mu.Unlock()
-	calls := map[string]int{}
-	_ = n.discoverClaudeDirState(func(dir string) (string, error) { calls[dir]++; return filepath.EvalSymlinks(dir) })
-	for _, r := range roots {
-		if calls[r] != 1 {
-			t.Fatalf("root %s resolved %d times in one discovery pass, want 1", r, calls[r])
-		}
-	}
-}
-
 func TestSessionListIdleClaudeSharesListPass(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	home := t.TempDir()
@@ -52,10 +28,10 @@ func TestSessionListIdleClaudeSharesListPass(t *testing.T) {
 		home: home, dir: t.TempDir(), files: map[string]*transcript.File{}, paths: map[string]string{},
 		pathsAt: map[string]time.Time{}, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
 		metas: map[string]quickMeta{}, bgScans: map[string]*bgScan{}, panePIDs: map[string]panePID{},
-		modes: map[string]sessionModes{}, driving: map[string]bool{}, cdirs: newClaudeDirs(),
+		modes: map[string]sessionModes{}, driving: map[string]bool{},
 		hooks: newHookTurns(), runtimes: newRuntimeRegistry(), state: &stateFile{Sessions: map[string]sessionState{}},
 	}
-	n.cdirs.scan = func() map[int]procEnv { return nil }
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 	var roots []string
 	byPID := map[int]string{}
 	for i := range 6 {
@@ -67,9 +43,9 @@ func TestSessionListIdleClaudeSharesListPass(t *testing.T) {
 		sid := "11111111-1111-4111-8111-00000000000" + strconv.Itoa(i)
 		seedLiveAgent(n, sid, host.Agent{PaneID: "herdr:p" + strconv.Itoa(i), Agent: "claude", AgentStatus: proto.StatusIdle, Cwd: r})
 	}
-	n.cdirs.mu.Lock()
-	n.cdirs.found, n.cdirs.byPID, n.cdirs.scanned, n.cdirs.scanComplete = roots, byPID, time.Now(), true
-	n.cdirs.mu.Unlock()
+	testSeedFound(n, roots)
+	testSeedByPID(n, byPID)
+
 	_ = n.sessionListIn(context.Background(), false, n.newPollRound()) // warm offline cache
 	var probes atomic.Int64
 	n.dirProbes.SetEval(func(d string) (string, bool) { probes.Add(1); return localpath.ProbeDirectory(d) })
@@ -91,7 +67,7 @@ func TestClaudeSessionFileIndexAndSessionOfPIDCache(t *testing.T) {
 	if got := n.sessionOfPID("herdr:p1", 4444); got != "sess-4444" {
 		t.Fatalf("sessionOfPID = %q, want sess-4444", got)
 	}
-	if got := n.claudeSessionFile(999999); got != filepath.Join(n.defaultClaudeDir(), "sessions", "999999.json") {
+	if got := n.claudeDirsOwner().SessionFile(999999); got != filepath.Join(n.claudeDirsOwner().DefaultDir(), "sessions", "999999.json") {
 		t.Fatalf("unknown pid fallback = %q", got)
 	}
 }

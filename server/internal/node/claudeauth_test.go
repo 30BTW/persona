@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"encoding/json"
 	"io"
@@ -198,8 +200,7 @@ exit 1
 	n.state = newState()
 
 	n.paths = map[string]string{}
-	n.cdirs = newClaudeDirs()
-	n.cdirs.scan = func() map[int]procEnv { return nil }
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 	private := filepath.Join(n.dir, "profiles", "claude")
 	if err := os.MkdirAll(private, 0o700); err != nil {
 		t.Fatal(err)

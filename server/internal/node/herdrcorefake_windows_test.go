@@ -1,10 +1,9 @@
 package node
 
 import (
+	"github.com/tailscale/go-winio"
 	"net"
 	"path/filepath"
-
-	"github.com/tailscale/go-winio"
 )
 
 func listenHCTest(path string) (net.Listener, string, error) {

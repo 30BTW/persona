@@ -2,7 +2,6 @@ package claude
 
 import (
 	"path/filepath"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -22,7 +21,7 @@ func DirBlocked(dir, real, def, defReal, home, homeReal string, patterns []strin
 	if dir == def || (real != "" && real == defReal) {
 		return false
 	}
-	if !dirHasParentLexical(dir) && !dirHasParentLexical(def) && filepath.Clean(dir) == filepath.Clean(def) {
+	if !localpath.DirHasParent(dir) && !localpath.DirHasParent(def) && filepath.Clean(dir) == filepath.Clean(def) {
 		return false
 	}
 	// Either name of a linked home (a resolved spelling names it by its real path), as dirMatches compares.
@@ -126,23 +125,4 @@ func FanoutDirEligible(isDefault bool, dir, real, def, defReal, home, homeReal s
 		return false
 	}
 	return !ExpiredTemporaryDir(dir, real, sources, explicit, explicitKnown, isTemp, isLive, scanComplete, expand)
-}
-
-// dirHasParentLexical reports whether dir lexically contains a ".." component. It mirrors
-// mcpcatalog.DirHasParent so the blocking core stays a leaf without adding a node-side edge.
-func dirHasParentLexical(dir string) bool {
-	if !strings.Contains(dir, "..") {
-		return false
-	}
-	for i := 0; i < len(dir); {
-		j := i
-		for j < len(dir) && dir[j] != '/' && dir[j] != '\\' {
-			j++
-		}
-		if dir[i:j] == ".." {
-			return true
-		}
-		i = j + 1
-	}
-	return false
 }

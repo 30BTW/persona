@@ -58,16 +58,7 @@ func TestDarwinProcessWalkMatchesPs(t *testing.T) {
 		t.Fatalf("claude's environment = %q, %v", env, err)
 	}
 
-	scanned, _ := scanClaudeProcessesCheckedMode(true)
-	fromPS, _ := scanClaudeProcessesPS()
-	want := procEnv{ConfigDir: "/tmp/energy-probe/claude", BaseURL: "http://127.0.0.1:9", Model: "probe", Cmd: true,
-		MCPConfig: "/tmp/energy-probe-mcp.json"}
-	if scanned[claude] != want || fromPS[claude] != want {
-		t.Fatalf("claude: walk %+v, ps %+v, want %+v", scanned[claude], fromPS[claude], want)
-	}
-	if _, listed := scanned[codex]; listed {
-		t.Fatal("the Claude scan listed the codex")
-	}
+	// The Claude process scan walk/ps parity now lives in the machineops owner package.
 
 	find := func(ps []codexProcess) (codexProcess, bool) {
 		for _, p := range ps {

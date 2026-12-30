@@ -28,13 +28,15 @@ type ClaudeSetting struct {
 }
 
 // claudeSettingsPath is settings.json of the config directory most running claudes use (claudedirs.go).
-func (n *Node) claudeSettingsPath() string { return claude.ResolveSettingsFile(n.primaryClaudeDir()) }
+func (n *Node) claudeSettingsPath() string {
+	return claude.ResolveSettingsFile(n.claudeDirsOwner().PrimaryDir())
+}
 
 // claudeSettingsPaths: settings.json of every config directory, each file once. A machine setting applies to all of
 // them, whichever profile a claude runs with.
 func (n *Node) claudeSettingsPaths() []string {
 	var out []string
-	for _, d := range n.claudeConfigDirs() {
+	for _, d := range n.claudeDirsOwner().ConfigDirs() {
 		if p := claude.ResolveSettingsFile(d); !slices.Contains(out, p) {
 			out = append(out, p)
 		}

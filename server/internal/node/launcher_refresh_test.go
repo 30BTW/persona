@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"fmt"
 	"os"
@@ -30,7 +32,7 @@ func TestManagedLauncherRefreshOnContinue(t *testing.T) {
 	st.Launcher = original.Name
 	n.state.put(sidA, st)
 	pid, stop := idleTerminalTestProcess(t, managedEnv(original)...)
-	scannedClaude(t, n, home, pid, sidA, procEnv{Cmd: true, MCPConfig: n.agentMCPConfig()})
+	scannedClaude(t, n, home, pid, sidA, claude.ProcEnv{Cmd: true, MCPConfig: n.agentMCPConfig()})
 
 	updated := original
 	updated.APIKey, updated.NoProxy, updated.Env = "new-fixture", "*", "LAUNCHER_FIXTURE=new"

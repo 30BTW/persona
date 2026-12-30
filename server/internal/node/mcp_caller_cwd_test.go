@@ -85,7 +85,7 @@ func TestMCPReadScopeSessionComesFromTheWorkerProcess(t *testing.T) {
 		t.Fatalf("unverified caller supplied a read scope session: %v", got)
 	}
 
-	writeFile(t, n.claudeSessionFile(os.Getpid()), `{"sessionId":"`+worker+`"}`)
+	writeFile(t, n.claudeDirsOwner().SessionFile(os.Getpid()), `{"sessionId":"`+worker+`"}`)
 	if got := ask(mcpTools(false, "")); got["session_id"] != worker {
 		t.Fatalf("worker not identified in discovery: %v", got)
 	}

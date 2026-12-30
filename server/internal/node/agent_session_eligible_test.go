@@ -205,7 +205,7 @@ func TestClaudeAgentEligible(t *testing.T) {
 		n, _ := claudeHome(t)
 		own := n.lazyOwnPersona()
 		blockedRoot := t.TempDir()
-		n.setBlockedAgentDirs([]string{blockedRoot})
+		testSetBlockedAgent(n, []string{blockedRoot})
 		const id = "bbbbbbbb-0000-0000-0000-000000000005"
 		path := filepath.Join(t.TempDir(), "-src-app", id+".jsonl")
 		st := statFile(t, path, "{}\n")

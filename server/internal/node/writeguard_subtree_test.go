@@ -16,8 +16,7 @@ func TestWriteGuardSubtreeRefusesRelocatingProtectedAncestors(t *testing.T) {
 	customData := filepath.Join(home, "custom-data", "state")
 	t.Setenv("PERSONA_HOME", customData)
 	workClaude := filepath.Join(home, "profiles", "work-claude")
-	n.cdirs = newClaudeDirs()
-	n.cdirs.found = []string{workClaude}
+	testSeedFound(n, []string{workClaude})
 
 	secrets := map[string]string{
 		filepath.Join(home, ".claude", ".credentials.json"):                          "claude-cred",

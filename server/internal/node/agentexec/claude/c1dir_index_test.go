@@ -1,4 +1,4 @@
-package mcpcatalog
+package claude
 
 import (
 	"errors"
@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/localpath"
 	"pgregory.net/rapid"
 )
 
@@ -150,11 +151,7 @@ func TestSessionFileIndexSettledAndRacy(t *testing.T) {
 	}
 }
 
-func TestHelpers(t *testing.T) {
-	if !DirHasParent("/a/../b") || !DirHasParent(`C:\Users\a\..\b`) || !DirHasParent(`..\b`) || !DirHasParent(`a\..`) ||
-		DirHasParent("/a/b..c") || DirHasParent(`C:\Users\a\b..c`) {
-		t.Fatal("DirHasParent mismatch")
-	}
+func TestScannedConfigDirAndSettingsFlags(t *testing.T) {
 	if got := ScannedConfigDir("darwin", "/a/b/"); got != "/a/b/" {
 		t.Fatalf("darwin ScannedConfigDir = %q", got)
 	}
@@ -194,22 +191,19 @@ func TestHelpers(t *testing.T) {
 	}
 }
 
-func TestHelpersProperty(t *testing.T) {
+func TestScannedConfigDirProperty(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		seg1 := rapid.StringMatching(`[A-Za-z][A-Za-z0-9._-]{0,8}`).Filter(func(s string) bool { return s != "." && s != ".." }).Draw(rt, "seg1")
 		seg2 := rapid.StringMatching(`[A-Za-z][A-Za-z0-9._-]{0,8}`).Filter(func(s string) bool { return s != "." && s != ".." }).Draw(rt, "seg2")
 		sep := rapid.SampledFrom([]string{"/", `\`}).Draw(rt, "sep")
 
 		withParent := "C:" + sep + seg1 + sep + ".." + sep + seg2
-		if !DirHasParent(withParent) {
-			rt.Fatalf("DirHasParent(%q) = false, want true", withParent)
-		}
 		if got := ScannedConfigDir("windows", withParent); got != strings.ReplaceAll(withParent, "/", `\`) {
 			rt.Fatalf("ScannedConfigDir(windows, %q) = %q, want parent preserved", withParent, got)
 		}
 
 		noParent := "C:" + sep + seg1 + sep + seg2
-		if DirHasParent(noParent) {
+		if localpath.DirHasParent(noParent) {
 			rt.Fatalf("DirHasParent(%q) = true, want false", noParent)
 		}
 		wantClean := `C:\` + seg1 + `\` + seg2

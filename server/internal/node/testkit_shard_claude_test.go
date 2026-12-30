@@ -225,8 +225,9 @@ func claudeHome(t *testing.T) (*Node, string) {
 		_ = os.WriteFile(filepath.Join(p, id+".jsonl"), []byte("{}\n"), 0o600)
 		_ = os.MkdirAll(filepath.Join(dir, "sessions"), 0o700)
 	}
-	n := &Node{home: home, paths: map[string]string{}, cdirs: newClaudeDirs()}
-	n.cdirs.scan = func() map[int]procEnv { return map[int]procEnv{4242: {ConfigDir: profile}} }
+	n := &Node{home: home, paths: map[string]string{}}
+
+	testConfigDirs(n, map[int]string{4242: profile})
 	return n, profile
 }
 

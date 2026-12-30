@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sysmon"
@@ -28,7 +29,7 @@ func (n *Node) sampleMetrics(ctx context.Context) {
 	for i := 1; ; i++ {
 		start := time.Now()
 		s := c.Sample(start.Round(time.Second))
-		if procs, ok := hostproc.CountUserProcesses(isClaudeCmd); ok { // nil off Linux: the hub then skips its process cap, never reads zero
+		if procs, ok := hostproc.CountUserProcesses(claude.IsClaudeCmd); ok { // nil off Linux: the hub then skips its process cap, never reads zero
 			s.ClaudeProcs = &procs
 		}
 		s.Problems, s.Disks = n.health.Problems(start, n.home, n.dir, n.logf), n.health.Disks() // local health and writable disks

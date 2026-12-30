@@ -3,6 +3,7 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/machineops"
 	"runtime"
 	"syscall"
 	"testing"
@@ -20,7 +21,7 @@ func BenchmarkScanProcesses(b *testing.B) {
 	start := threadCPU(b)
 	for b.Loop() {
 		hostproc.InvalidateProcSnapshot()
-		scanClaudeProcesses()
+		machineops.ScanClaudeProcesses()
 		scanCodexProcesses()
 	}
 	b.ReportMetric(float64(threadCPU(b)-start)/float64(b.N), "cpu-ns/op")

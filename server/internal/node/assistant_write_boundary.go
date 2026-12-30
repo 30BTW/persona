@@ -250,7 +250,7 @@ func (n *Node) confineClaudeStart(cfg proto.AssistantWriteBoundary, cwd string, 
 	if !cfg.OSSandbox {
 		return cmd, nil
 	}
-	prefix, err := n.writeSandboxPrefix(cfg, cwd, writeboundary.ClaudeSandboxRoots(firstNonEmpty(envValue(cmd.Env, "CLAUDE_CONFIG_DIR"), n.defaultClaudeDir()), memoryKey(cwd)))
+	prefix, err := n.writeSandboxPrefix(cfg, cwd, writeboundary.ClaudeSandboxRoots(firstNonEmpty(envValue(cmd.Env, "CLAUDE_CONFIG_DIR"), n.claudeDirsOwner().DefaultDir()), memoryKey(cwd)))
 	if err != nil {
 		return nil, err
 	}

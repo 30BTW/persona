@@ -275,6 +275,7 @@ func TestWorkspaceNamingAndPrepareAllowSymlinkedHomeAncestor(t *testing.T) {
 				}
 
 				n := &Node{home: linkHome, dir: filepath.Join(linkHome, ".persona")}
+
 				repoReal := filepath.Join(realHome, "code", "app")
 				if err := os.MkdirAll(repoReal, 0o700); err != nil {
 					t.Fatal(err)
@@ -418,6 +419,7 @@ func TestWorkspaceNamingSymlinkedHomeRejectsInnerAndPrivateSymlinks(t *testing.T
 			}
 
 			n := &Node{home: linkHome, dir: filepath.Join(linkHome, ".persona")}
+
 			source := namingGuardSource()
 			source.Manager = "example"
 			source.MachineID = "node_example"

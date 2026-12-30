@@ -22,7 +22,6 @@ func testHerdrNode(dir string) *Node {
 		logger: log.New(io.Discard, "", 0),
 		panes:  panes.SeededForTest(nil, map[string]host.Agent{}, nil),
 		hooks:  newHookTurns(),
-		cdirs:  newClaudeDirs(),
 		state:  newState(),
 	}
 }

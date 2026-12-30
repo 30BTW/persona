@@ -14,9 +14,9 @@ import (
 func TestPathGuardAgentCredentials(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	n := &Node{home: home, cdirs: newClaudeDirs(), codices: newCodexRegistry()}
-	n.cdirs.known = []string{"~/.claude-work"}
-	n.cdirs.found = []string{filepath.Join(home, "profiles/claude-team")}
+	n := &Node{home: home, codices: newCodexRegistry()}
+	testSetKnown(n, []string{"~/.claude-work"})
+	testSeedFound(n, []string{filepath.Join(home, "profiles/claude-team")})
 	n.codices.config = proto.CodexConfig{Homes: []string{"~/codex-work"}}
 	write := func(rel string) {
 		p := filepath.Join(home, rel)
@@ -79,7 +79,7 @@ func TestPathGuardManagedAgyProfileSecrets(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
 	// The rule is anchored at the home folder, not at PERSONA_HOME: point the node's state directory elsewhere to
 	// prove it still closes ~/.persona/agy-profiles.
-	n := &Node{home: home, dir: filepath.Join(home, "elsewhere-state"), cdirs: newClaudeDirs(), codices: newCodexRegistry()}
+	n := &Node{home: home, dir: filepath.Join(home, "elsewhere-state"), codices: newCodexRegistry()}
 
 	profileToken := func(id string) string {
 		return filepath.Join(agyProfileData(agyProfileHome(home, id)), agyProfileToken)

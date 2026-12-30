@@ -48,16 +48,19 @@ func TestCursorProbeWireConnectsNodeInboxPolicy(t *testing.T) {
 // agentexec/cursor/cursoracp_permissions_test.go.
 func TestCursorDefaultPermissionModeConfigurePreservesClaudeDirs(t *testing.T) {
 	n, _ := testNode(t)
-	n.cdirs = newClaudeDirs()
-	n.setKnownClaudeDirsWithExplicit([]string{"/keep/me"}, nil)
+	keep := filepath.Join(t.TempDir(), "keep")
+	if err := os.MkdirAll(keep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	testSetKnown(n, []string{keep}, nil)
 	if _, err := nodeCall(t, n, "node.configure", map[string]any{"cursor_default_permission_mode": proto.ModeBypass}); err != nil {
 		t.Fatalf("node.configure: %v", err)
 	}
-	n.cdirs.mu.Lock()
-	gotKnown := slices.Clone(n.cdirs.known)
-	n.cdirs.mu.Unlock()
-	if !slices.Equal(gotKnown, []string{"/keep/me"}) {
-		t.Fatalf("knownClaudeDirs wiped on partial node.configure: got %v, want [/keep/me]", gotKnown)
+
+	gotKnown := n.claudeDirsOwner().ConfigDirs()
+
+	if !slices.Contains(gotKnown, keep) {
+		t.Fatalf("knownClaudeDirs wiped on partial node.configure: got %v, want %q", gotKnown, keep)
 	}
 	if got := n.cursorDefaultPermissionMode(); got != proto.ModeBypass {
 		t.Fatalf("cursorDefaultPermissionMode = %q, want %q", got, proto.ModeBypass)

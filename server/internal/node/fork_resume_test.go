@@ -1,13 +1,14 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
@@ -34,8 +35,8 @@ func handTypedSession(t *testing.T, name string, screen string) (n *Node, f *fak
 	const url = "https://own.example.com"
 	shellLaunchersOf(t, proto.Launcher{Name: name, BaseURL: url})
 	knownProbes(t, name)
-	n.cdirs = &claudeDirs{byPID: map[int]string{}, bySession: map[string]procEnv{startID: {BaseURL: url, ConfigDir: profile}},
-		scanned: time.Now(), scan: func() map[int]procEnv { return nil }}
+	testSeedBySession(n, map[string]claude.ProcEnv{startID: {BaseURL: url, ConfigDir: profile}})
+	testConfigDirs(n, nil)
 	f.reply("workspace.list", map[string]any{"workspaces": []any{}})
 	f.reply("workspace.create", map[string]any{"workspace": map[string]any{"workspace_id": "w7"},
 		"tab": map[string]any{"tab_id": "w7:t1"}, "root_pane": map[string]any{"pane_id": "w7:p1"}})

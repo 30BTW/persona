@@ -75,6 +75,7 @@ echo "OK"
 		}
 
 		n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+
 		t.Cleanup(n.agyRuns().close)
 
 		// Ordinary interactive check (empty purpose) keeps running under normal HOME and succeeds.

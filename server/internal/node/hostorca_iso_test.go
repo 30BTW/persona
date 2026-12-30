@@ -208,7 +208,7 @@ func TestOrcaIsolatedWorktreeCreateRemove(t *testing.T) {
 		t.Fatalf("Orca does not list the new worktree at %s as one Persona may remove", created.Path)
 	}
 	n := &Node{home: o.Home, paths: map[string]string{}, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
-		panePIDs: map[string]panePID{}, state: newState(), cdirs: newClaudeDirs()}
+		panePIDs: map[string]panePID{}, state: newState()}
 	n.hosts = host.NewRegistry(o.h)
 	res, done, err := n.orcaAgentWorktreeRemove(ctx, o.h, w, false, false)
 	if err != nil || !done || !res.Removed || res.BranchDeleted {
@@ -409,7 +409,7 @@ func TestOrcaIsolatedFolderProjectWorktree(t *testing.T) {
 	o.terminalGone(t, "the task's terminal closed", func(term orcart.Terminal) bool { return term.PaneKey() == tab.Pane.ID })
 
 	n := &Node{home: o.Home, paths: map[string]string{}, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
-		panePIDs: map[string]panePID{}, state: newState(), cdirs: newClaudeDirs()}
+		panePIDs: map[string]panePID{}, state: newState()}
 	n.hosts = host.NewRegistry(o.h)
 	res, err := n.worktreeRemove(ctx, "orca", created.Path, false, false)
 	if err != nil || !res.Removed || res.BranchDeleted {

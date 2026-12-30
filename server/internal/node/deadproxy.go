@@ -16,7 +16,7 @@ import (
 // (env's CLAUDE_CONFIG_DIR, else the legacy default): what Claude Code applies over the environment it starts with. nil when
 // there is none.
 func (n *Node) userSettingsEnv(env map[string]any, configDir ...string) map[string]any {
-	dir := n.defaultClaudeDir()
+	dir := n.claudeDirsOwner().DefaultDir()
 	if len(configDir) > 0 {
 		dir = configDir[0]
 	}

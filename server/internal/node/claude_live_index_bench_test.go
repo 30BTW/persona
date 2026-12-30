@@ -3,11 +3,12 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 // benchFanoutNode builds C distinct temporary config roots, each live for one
@@ -15,8 +16,8 @@ import (
 func benchFanoutNode(b *testing.B, rootsN, pidsN int) *Node {
 	b.Helper()
 	home := b.TempDir()
-	n := &Node{home: home, dir: b.TempDir(), paths: map[string]string{}, cdirs: newClaudeDirs()}
-	n.cdirs.scan = func() map[int]procEnv { return map[int]procEnv{} }
+	n := &Node{home: home, dir: b.TempDir(), paths: map[string]string{}}
+	testSetScan(n, func() map[int]claude.ProcEnv { return map[int]claude.ProcEnv{} })
 	roots := make([]string, 0, rootsN)
 	byPID := make(map[int]string, pidsN)
 	for i := 0; i < rootsN; i++ {
@@ -31,12 +32,9 @@ func benchFanoutNode(b *testing.B, rootsN, pidsN int) *Node {
 	for i := rootsN; i < pidsN; i++ {
 		byPID[2000+i] = roots[i%rootsN]
 	}
-	n.cdirs.mu.Lock()
-	n.cdirs.found = roots
-	n.cdirs.byPID = byPID
-	n.cdirs.scanned = time.Now()
-	n.cdirs.scanComplete = true
-	n.cdirs.mu.Unlock()
+	testSeedFound(n, roots)
+	testSeedByPID(n, byPID)
+
 	return n
 }
 
@@ -45,7 +43,7 @@ func BenchmarkClaudeSessionSearchDirsFanout160x175(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		_ = n.claudeSessionSearchDirs()
+		_ = n.claudeDirsOwner().ConfigDirs()
 	}
 }
 
@@ -54,6 +52,6 @@ func BenchmarkDiscoverClaudeDirsFanout160x175(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for b.Loop() {
-		_ = n.existingClaudeDirs()
+		_ = n.claudeDirsOwner().ExistingDirs()
 	}
 }

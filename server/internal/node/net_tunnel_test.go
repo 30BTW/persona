@@ -1,6 +1,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -169,7 +171,7 @@ func TestServeOwnsConnectionTunnels(t *testing.T) {
 	mustErr(t, err)
 	t.Cleanup(n.starts.close)
 	n.logger.SetOutput(io.Discard)
-	n.cdirs.scan = func() map[int]procEnv { return nil }
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
 	n.codices.scan = func() []codexProcess { return nil }
 	n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
 	target, err := net.Listen("tcp", "127.0.0.1:0")

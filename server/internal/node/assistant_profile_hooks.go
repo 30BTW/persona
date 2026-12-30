@@ -13,9 +13,9 @@ func (n *Node) prepareAssistantProfile(configPath string) error {
 	return nodeassistant.PrepareProfile(
 		&n.assistantState.profileSeedMu,
 		configPath,
-		n.defaultClaudeDir(),
+		n.claudeDirsOwner().DefaultDir(),
 		filepath.Join(n.home, ".claude"),
-		n.claudeConfigDirs(),
+		n.claudeDirsOwner().ConfigDirs(),
 		func(dir string) (map[string]any, string, error) {
 			path := settingsFile(dir)
 			settings, err := readSettingsFile(path)

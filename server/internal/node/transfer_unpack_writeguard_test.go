@@ -19,8 +19,7 @@ func TestUnpackRefusesProtectedAncestorsAndSecrets(t *testing.T) {
 	customData := filepath.Join(home, "custom-parent", "state")
 	t.Setenv("PERSONA_HOME", customData)
 	workClaude := filepath.Join(home, "profiles", "work-claude")
-	n.cdirs = newClaudeDirs()
-	n.cdirs.found = []string{workClaude}
+	testSeedFound(n, []string{workClaude})
 
 	// Existing protected files that a conflict=replace unpack must never overwrite.
 	existing := map[string]string{

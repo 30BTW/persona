@@ -126,7 +126,7 @@ func TestDesktopWorkspacesRespectScopeAndBlockedDirectories(t *testing.T) {
 		t.Fatalf("scoped node discovered desktop projects: %+v %d %+v", projects, sources, errs)
 	}
 	n.sessionScope = nil
-	n.cdirs = &claudeDirs{blocked: []string{root}}
+	testSetBlocked(n, []string{root})
 	if projects, sources, errs := n.desktopWorkspaces(); len(projects) != 0 || sources != 1 || len(errs) != 0 {
 		t.Fatalf("blocked directory listed: %+v %d %+v", projects, sources, errs)
 	}

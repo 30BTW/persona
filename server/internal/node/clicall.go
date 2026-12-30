@@ -753,7 +753,7 @@ func (n *Node) a2aAgentCallerCtx(ctx context.Context, pid int, parent func(int) 
 		if id := n.verifiedPaneAncestor(ancestor, req.Pane, claimed); id != "" {
 			return id
 		}
-		if id := readClaudeSessionID(n.claudeSessionFile(ancestor)); id != "" && (claimed == "" || claimed == id) && !n.isAssistantSession(id) {
+		if id := readClaudeSessionID(n.claudeDirsOwner().SessionFile(ancestor)); id != "" && (claimed == "" || claimed == id) && !n.isAssistantSession(id) {
 			return id
 		}
 	}
@@ -947,7 +947,7 @@ func (n *Node) panesForKnownPID(pid int) []string {
 			}
 		}
 	}
-	if len(claudePanes) > 0 && readClaudeSessionID(n.claudeSessionFile(pid)) != "" {
+	if len(claudePanes) > 0 && readClaudeSessionID(n.claudeDirsOwner().SessionFile(pid)) != "" {
 		for _, pane := range claudePanes {
 			add(pane)
 		}

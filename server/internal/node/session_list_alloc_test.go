@@ -101,7 +101,7 @@ func TestSessionListAllocatesOneList(t *testing.T) {
 func keepFixture(t *testing.T, scoped bool) *Node {
 	t.Helper()
 	n, h := listNode(t)
-	n.cdirs.blocked = []string{"/work/blocked"}
+	testSetBlocked(n, []string{"/work/blocked"})
 	if scoped {
 		n.sessionScope = &nodeSessionScope{dir: "/work", claude: filepath.Join(n.home, ".claude"), codex: filepath.Join(n.home, ".codex")}
 	}

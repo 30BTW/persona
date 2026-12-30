@@ -13,7 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhistory"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
-	"github.com/nwverse/persona/server/internal/osproc"
 )
 
 // Codex on Windows has no ps, lsof or /proc to be found by (codex_discovery.go, codex_openfiles.go): its processes are
@@ -39,7 +38,7 @@ func scanCodexProcessesOS() ([]codexProcess, bool) {
 		}
 		p, rerr := readWinProc(e.ProcessID, []string{"CODEX_HOME", herdrPaneEnv, herdrCorePaneEnv, ternPaneEnv, orcaTerminalHandleEnv, orcaPaneEnv, orcaLegacyPaneEnv})
 		if rerr != nil {
-			if unreadableHere(int(e.ProcessID)) {
+			if hostproc.HereProcessReadable(int(e.ProcessID)) {
 				ok = false
 			}
 			continue
@@ -60,20 +59,6 @@ func scanCodexProcessesOS() ([]codexProcess, bool) {
 	return out, ok
 }
 
-// unreadableHere: a process that could not be read still runs in this logon session (an elevated one of this user's,
-// say). One that has exited, or runs in another session (another user's, a service), holds none of this user's
-// rollouts.
-func unreadableHere(pid int) bool {
-	if !osproc.Alive(pid) {
-		return false
-	}
-	var mine, theirs uint32
-	if windows.ProcessIdToSessionId(uint32(os.Getpid()), &mine) != nil || windows.ProcessIdToSessionId(uint32(pid), &theirs) != nil {
-		return true
-	}
-	return mine == theirs
-}
-
 // scanOpenRolloutsOS lists the rollouts each process has open: the disk files among its handles (duplicated into this
 // process for a moment, nothing read from them) whose names are rollouts. ok is false when a process still running
 // could not be read. A Codex has a few hundred handles; one process takes a few milliseconds. Asking each rollout who
@@ -88,7 +73,7 @@ func scanOpenRolloutsOS(processes []codexProcess) (map[int][]string, bool) {
 		}
 		paths, err := openRolloutsOf(uint32(p.pid), fileType)
 		if err != nil {
-			if unreadableHere(p.pid) {
+			if hostproc.HereProcessReadable(p.pid) {
 				ok = false
 			}
 			continue

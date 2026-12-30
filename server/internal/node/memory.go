@@ -53,7 +53,7 @@ const dreamNoteName = localext.DreamNoteName
 func (n *Node) memoryDir(cwd string) string {
 	key := memoryKey(cwd)
 	if oneMemory(cwd) {
-		return filepath.Join(n.defaultClaudeDir(), "projects", key, "memory")
+		return filepath.Join(n.claudeDirsOwner().DefaultDir(), "projects", key, "memory")
 	}
 	dirs := n.projectDirs()
 	for _, p := range dirs { // the config directory the assistant's claude actually writes to
@@ -62,7 +62,7 @@ func (n *Node) memoryDir(cwd string) string {
 		}
 	}
 	if len(dirs) == 0 {
-		return filepath.Join(n.defaultClaudeDir(), "projects", key, "memory")
+		return filepath.Join(n.claudeDirsOwner().DefaultDir(), "projects", key, "memory")
 	}
 	return filepath.Join(dirs[0], key, "memory")
 }

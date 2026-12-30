@@ -133,23 +133,3 @@ func TestLauncherInDirScriptWindowsPaths(t *testing.T) {
 		t.Fatal(script)
 	}
 }
-
-func TestScannedConfigDirsWindowsAreOneDirectory(t *testing.T) {
-	old := claudeScanGOOS
-	claudeScanGOOS = "windows"
-	t.Cleanup(func() { claudeScanGOOS = old })
-	const native = `C:\Users\Example User\.persona\profiles\claude`
-	n := &Node{home: t.TempDir(), paths: map[string]string{}, cdirs: newClaudeDirs()}
-	scanned := map[int]procEnv{1: {ConfigDir: native}, 2: {ConfigDir: slashed(native)}}
-	if runtime.GOOS == "windows" {
-		scanned[3] = procEnv{ConfigDir: slashed(native) + "/"}
-	}
-	n.cdirs.scan = func() map[int]procEnv { return scanned }
-	n.refreshClaudeDirs()
-	if !slices.Equal(n.cdirs.found, []string{native}) {
-		t.Fatalf("found %q, want only %q", n.cdirs.found, native)
-	}
-	if got := scannedConfigDir("darwin", "/Users/a/b/"); got != "/Users/a/b/" {
-		t.Fatalf("off Windows the directory changed: %q", got)
-	}
-}

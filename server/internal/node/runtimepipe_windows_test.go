@@ -5,6 +5,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"github.com/tailscale/go-winio"
 	"io"
 	"log"
 	"os"
@@ -13,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tailscale/go-winio"
 	"golang.org/x/sys/windows"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"

@@ -44,7 +44,7 @@ func TestOrcaLiveReadOnly(t *testing.T) {
 		st.MinCompatibleRuntimeClientVersion)
 	h := newOrcaHost(c)
 	n := &Node{home: home, paths: map[string]string{}, panes: panes.SeededForTest(nil, map[string]host.Agent{}, nil),
-		panePIDs: map[string]panePID{}, state: newState(), cdirs: newClaudeDirs()}
+		panePIDs: map[string]panePID{}, state: newState()}
 	n.hosts = host.NewRegistry(h)
 	start := time.Now()
 	if err := n.refreshHosts(ctx); err != nil {

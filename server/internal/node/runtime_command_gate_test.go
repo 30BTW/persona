@@ -804,7 +804,7 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 	t.Run("blocked agent directory cannot be bypassed by per-call cwd and nil node state does not panic", func(t *testing.T) {
 		n2, hub2 := runtimeNode(t)
 		blockedDir := t.TempDir()
-		n2.setBlockedAgentDirs([]string{blockedDir})
+		testSetBlockedAgent(n2, []string{blockedDir})
 		host2 := dialRuntime(t, n2, dshHello())
 		_ = host2.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{
 			{SessionID: "session-blocked", Title: "Secret Bot", Cwd: blockedDir, Status: proto.StatusIdle},

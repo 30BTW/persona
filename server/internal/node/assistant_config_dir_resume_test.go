@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -44,8 +46,7 @@ func resumeTest(t *testing.T) (*cliFixture, string) {
 	os.Unsetenv("CLAUDE_CONFIG_DIR")
 	f.n.home = link
 	f.n.dir = filepath.Join(link, ".persona")
-	f.n.cdirs = newClaudeDirs()
-	f.n.cdirs.scan = func() map[int]procEnv { return nil }
+	testSetScan(f.n, func() map[int]claude.ProcEnv { return nil })
 	return f, real
 }
 
@@ -99,7 +100,7 @@ func TestAssistantResumeFollowsTheTranscriptOverARecordedProfile(t *testing.T) {
 			cwd := filepath.Join(n.dir, "assistant")
 			private := filepath.Join(n.dir, "profiles", "cc-old")
 			other := t.TempDir()
-			n.cdirs.known = []string{other}
+			testSetKnown(n, []string{other})
 			want := private
 			switch scenario {
 			case "recorded-lacks-transcript":

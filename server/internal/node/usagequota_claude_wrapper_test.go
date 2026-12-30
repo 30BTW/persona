@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 )
 
@@ -68,10 +69,10 @@ func TestClaudeCLIUsageRunsThroughLoginShellWrapper(t *testing.T) {
 		now.Add(3*time.Hour).Format(time.RFC3339),
 	))
 
-	n := &Node{home: home, dir: t.TempDir(), cdirs: newClaudeDirs()}
+	n := &Node{home: home, dir: t.TempDir()}
 	WithUsageWindowClock(func() time.Time { return now })(n)
-	n.cdirs.scan = func() map[int]procEnv { return nil }
-	n.cdirs.known = []string{customDir}
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
+	testSetKnown(n, []string{customDir})
 
 	n.quotaWindows().Refresh(t.Context(), orchestrator.Scheduled)
 	if envSeen, err := os.ReadFile(filepath.Join(defaultDir, "fixture-config-dir-env")); err != nil || string(envSeen) != "<unset>" {

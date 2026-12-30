@@ -114,6 +114,7 @@ func TestRuntimeHostStaleDetachDoesNotInvertHubStateAndPreservesOfflineEdge(t *t
 		}
 
 		a := &Node{}
+
 		b := &Node{}
 		rh.attach(a)
 		synctest.Wait()
@@ -175,6 +176,7 @@ func TestRuntimeHostStaleAttachDoesNotInvertHubState(t *testing.T) {
 		}
 
 		a := &Node{}
+
 		rh.attach(a)
 
 		// Wait until one runtime is mid-write of connected:true.
@@ -233,6 +235,7 @@ func TestRuntimeHostWedgedRuntimeDoesNotStarveHealthyRuntimes(t *testing.T) {
 		addReady("rt-nilpeer", nil)
 
 		a := &Node{}
+
 		b := &Node{}
 		rh.attach(a)
 		<-wedgedInWrite
@@ -296,6 +299,7 @@ func TestRuntimeHostHelloReplyPrecedesConcurrentHubEventsOnWire(t *testing.T) {
 				rh.logger = log.New(io.Discard, "", 0)
 
 				a := &Node{}
+
 				b := &Node{}
 				if tc.startAttached {
 					rh.attach(a)
@@ -534,6 +538,7 @@ func TestRuntimeHostListenFailureAndHubHoldCoalescing(t *testing.T) {
 			h.mu.Unlock()
 
 			a := &Node{}
+
 			rh.attach(a)
 			detachTestHub(rh, a)
 			// Releasing the first holder must keep notifications gated while holder #2 is active.

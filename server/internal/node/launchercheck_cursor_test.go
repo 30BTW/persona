@@ -70,6 +70,7 @@ echo "should-not-use-p"
 		useFakeCursorACP(t, filepath.Join(home, ".cursor"), "ok", "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", traceFile)
 
 		n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+
 		res := n.launcherCheck(context.Background(), cursorAgent)
 		if !res.OK || res.NotLoggedIn || res.Agent != cursorAgent {
 			t.Fatalf("signed-in cursor ACP check = %+v, want OK=true Agent=cursor", res)
@@ -112,6 +113,7 @@ exit 1
 		useFakeCursorACP(t, filepath.Join(home, ".cursor"), "ok", "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff", traceFile)
 
 		n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+
 		res := n.launcherCheck(context.Background(), cursorAgent)
 		if !res.OK || res.NotLoggedIn || res.Agent != cursorAgent {
 			t.Fatalf("ambiguous status cursor check = %+v, want fail-open OK=true", res)

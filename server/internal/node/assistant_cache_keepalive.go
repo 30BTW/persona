@@ -297,7 +297,7 @@ func (d w122Deps) ProviderEnv(l proto.ManagedLauncher, a, b string, c bool) map[
 	return providerEnv(l, a, b, c)
 }
 
-func (d w122Deps) DefaultClaudeDir() string { return d.n.defaultClaudeDir() }
+func (d w122Deps) DefaultClaudeDir() string { return d.n.claudeDirsOwner().DefaultDir() }
 
 func (d w122Deps) KeptProbe(ctx context.Context, launcher string) (nodeassistant.ProbeView, error) {
 	p, err := d.n.keptProbe(ctx, launcher)

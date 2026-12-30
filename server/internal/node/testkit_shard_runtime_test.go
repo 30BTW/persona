@@ -699,8 +699,7 @@ func listNode(tb testing.TB) (*Node, *runtimeConn) {
 	tb.Helper()
 	n, _ := testNode(tb)
 	n.runtimes = newRuntimeRegistry()
-	n.cdirs = newClaudeDirs()
-	n.cdirs.scan = func() map[int]procEnv { return nil }
+	testConfigDirs(n, nil)
 	n.metas, n.bgScans = map[string]quickMeta{}, map[string]*bgScan{}
 	n.modes = map[string]sessionModes{}
 	return n, n.runtimes.add(nil)

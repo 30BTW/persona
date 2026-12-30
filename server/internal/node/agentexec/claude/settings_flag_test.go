@@ -1,4 +1,4 @@
-package mcpcatalog
+package claude
 
 import "testing"
 

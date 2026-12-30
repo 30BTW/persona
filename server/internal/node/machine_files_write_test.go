@@ -91,6 +91,7 @@ func TestMachineFilesWriteCASAtomicModeAndGuards(t *testing.T) {
 	hasSymlinks := os.Symlink(outsideFile, filepath.Join(root, "escape-link.txt")) == nil
 
 	n := &Node{home: home}
+
 	eng := filelocal.NewBrowserEngine(browserHost{n: n})
 
 	// Preview supplies editable flag + SHA256 + mtime for CAS.
@@ -281,6 +282,7 @@ func TestMachineFilesRefusesProtectedAncestorRelocationAndPlanting(t *testing.T)
 	mustWrite(filepath.Join("staged", ".credentials.json"), `{"token":"planted"}`)
 
 	n := &Node{home: home}
+
 	eng := filelocal.NewBrowserEngine(browserHost{n: n})
 
 	// 1. Relocating any protected ancestor or state/manager directory out from under its guard must be refused,

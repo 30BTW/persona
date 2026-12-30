@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -146,8 +148,8 @@ func inferredAs(t *testing.T, n *Node, name string) {
 	n.managed.mu.Lock()
 	n.managed.byID[name] = proto.ManagedLauncher{Name: name, BaseURL: url, Model: "own-model"}
 	n.managed.mu.Unlock()
-	n.cdirs = &claudeDirs{byPID: map[int]string{}, bySession: map[string]procEnv{sidA: {BaseURL: url}}, scanned: time.Now(),
-		scan: func() map[int]procEnv { return nil }}
+	testSeedBySession(n, map[string]claude.ProcEnv{sidA: {BaseURL: url}})
+	testConfigDirs(n, nil)
 }
 
 // What a switch is refused for when it is picked, with nothing kept and nothing typed.

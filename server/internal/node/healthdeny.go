@@ -67,7 +67,7 @@ func (n *Node) healthDenyRules(cwd string) []string {
 		}
 	}
 	paths := slices.Clone(dirs)
-	for _, root := range n.healthProjectDirs() {
+	for _, root := range n.claudeDirsOwner().HealthProjectDirs() {
 		for _, d := range dirs {
 			paths = append(paths, filepath.Join(root, nonAlnum.ReplaceAllString(d, "-")))
 		}

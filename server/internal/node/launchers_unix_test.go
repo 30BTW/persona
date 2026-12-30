@@ -167,6 +167,7 @@ func TestLaunchersRefreshReplacesTheCachedList(t *testing.T) {
 	}
 
 	n := &Node{}
+
 	first, err := n.launchers(context.Background())
 	if err != nil || byName(first)["custom-a"].Name != "custom-a" {
 		t.Fatalf("initial discovery: %v, %v", first, err)
@@ -337,6 +338,7 @@ func TestLaunchersCanceledQueuedRefreshDoesNotStartAnotherShell(t *testing.T) {
 	t.Cleanup(func() { _ = os.WriteFile(release, []byte("release\n"), 0o600) })
 
 	n := &Node{}
+
 	firstDone := make(chan error, 1)
 	firstCtx, cancelFirst := context.WithCancel(context.Background())
 	defer cancelFirst()

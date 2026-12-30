@@ -287,13 +287,6 @@ type Node struct {
 	senders            senderIndex           // the sending calls in this disk's transcripts (senders.go)
 	projectDirectories projectDirectoryCache // directory entries shared by session discovery and the usage sweep
 	dirProbes          localpath.Probes      // bounded availability probes for Claude and Antigravity directories
-	// claudeSearchDirsMemo memoizes claudeSessionSearchDirs, the pid-miss fan-out root list, for a short window: an agent
-	// poll resolves it once per pid, so without the memo a fleet burst re-probes every root for every pid (#27051).
-	// Keyed by the process-scan generation and invalidated by hub config edits; the TTL bounds state/FS changes.
-	claudeSearchDirsMu    sync.Mutex
-	claudeSearchDirsAt    time.Time
-	claudeSearchDirsGen   uint64
-	claudeSearchDirsCache *mcpcatalog.SessionFileIndex
 	// liveClaudeScans counts liveClaudes calls, each a glob+stat+proc scan of every sessions/*.json directory.
 	liveClaudeScans atomic.Int64
 	listPush        listPush // the list pushes sends ask for, one build at a time (notifySessionsSoon)
@@ -366,7 +359,7 @@ type Node struct {
 	agyQueues        agy.QueueBook                      // busy agy pane -> queued follow-up prompts and screen previews (agyqueue.go)
 	events           *herdrEvents                       // herdr's event stream (herdrevents.go)
 	hostSig          map[string]*watcherSignals         // change signals of the registered watcher hosts, by host kind (herdrevents.go)
-	cdirs            *claudeDirs                        // Claude Code config directories in use (claudedirs.go)
+	claudeDirs       *machineops.ClaudeDirs             // Claude config directories, blocked Agent folders and process scan (machineops)
 	cfiles           claudeFiles                        // every claude's sessions/<pid>.json as last parsed (claudefiles.go)
 	agySnapshots     *lru[string, *agyPaneSnapshot]
 	agySnapshotBytes int64
@@ -581,8 +574,6 @@ type Node struct {
 
 	// agentFilters: the extensions' filters of sessions kept out of the list (node.configure, agentfilters.go)
 	agentFilters []proto.AgentFilter
-	// agentDirsBlocked: the patterns of the Agent folder rules that block (node.configure agent_dirs_blocked, agentdirs.go)
-	agentDirsBlocked []string
 	// herdrBlocked owns the blocked named-session list and remembered session IDs (termhost/herdr).
 	herdrBlocked termherdr.BlockedState
 
@@ -740,11 +731,11 @@ func New(version string, args ...any) (*Node, error) {
 		allowTempCodexHomes: os.Getenv("PERSONA_NODE_E2E_ALLOW_TEMP_CODEX_HOMES") == "1",
 		claudeTiming:        claude.DefaultPaneTiming(),
 		codexPaste:          codexstart.DefaultPasteTiming(),
-		cdirs:               newClaudeDirs(),
 		hooks:               newHookTurns(),
 		codices:             newCodexRegistry(),
 		runtimes:            newRuntimeRegistry(),
 	}
+	n.claudeDirs = machineops.NewClaudeDirs(claudeDirHost{n: n}, claudeDirHost{n: n}, claudeDirHost{n: n}, claudeDirHost{n: n}, machineops.HostProcessSource{})
 	n.initFileEngines()
 	n.boot.node, n.boot.host = time.Now().UTC(), sysmon.BootTime()
 	// The screen-share module's per-node media service (live video, Phone Screen, RFB login). The host reads n's mux,
@@ -959,7 +950,6 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 		n.runtimes = local.runtime.reg
 	}
 
-	n.cdirs.report = func(dirs []string) { _ = n.peer.Notify("claude.dirs", map[string]any{"dirs": dirs}) }
 	go n.watchClaudePlugin(ctx) // claudeplugin.go
 	n.engRep.extraKick = make(chan struct{}, 1)
 	go n.watchEngineReports(ctx) // orcaengine.go
@@ -2268,13 +2258,13 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.setCursorDefaultPermissionMode(*c.CursorDefaultPermissionMode)
 		}
 		if c.ClaudeDirsBlocked != nil {
-			n.setBlockedClaudeDirs(*c.ClaudeDirsBlocked)
+			n.claudeDirsOwner().SetBlockedClaude(*c.ClaudeDirsBlocked)
 		}
 		if c.ClaudeDirs != nil || ((c.HubFeatures == nil || c.MachineID != "") &&
 			c.Keep == nil && c.AgyIdleCompaction == nil && c.PendingInteractionSessions == nil &&
 			c.BotmuxOwnerUnionID == nil && c.ManagerFeatures == nil && c.CodexDirsBlocked == nil && !providersPresent &&
 			c.CursorHistory == nil && c.CursorACP == nil && c.CursorDefaultPermissionMode == nil && c.NextSuggestions == nil && len(c.LegacyCursorAssistant) == 0) { // partial updates leave the directories
-			n.setKnownClaudeDirsWithExplicit(c.ClaudeDirs, c.ClaudeConfigDirs)
+			n.claudeDirsOwner().SetKnown(c.ClaudeDirs, c.ClaudeConfigDirs)
 		}
 		if c.CodexDirsBlocked != nil {
 			n.setBlockedCodexDirs(*c.CodexDirsBlocked)
@@ -2334,7 +2324,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.setAgentFilters(*c.AgentFilters)
 		}
 		if c.AgentDirsBlocked != nil {
-			n.setBlockedAgentDirs(*c.AgentDirsBlocked)
+			n.claudeDirsOwner().SetBlockedAgent(*c.AgentDirsBlocked)
 		}
 		if c.HerdrSessionsBlocked != nil {
 			n.setBlockedHerdrSessions(*c.HerdrSessionsBlocked)
@@ -2392,7 +2382,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			}
 			n.mu.Unlock()
 		}
-		return map[string]any{"claude_dirs": n.claudeConfigDirs()}, nil
+		return map[string]any{"claude_dirs": n.claudeDirsOwner().ConfigDirs()}, nil
 	case "usage.windows": // subscription rate-limit windows collected on this computer (#2432)
 		return n.quotaWindows().Snapshot(), nil
 	case "launchers.list":
@@ -3466,7 +3456,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		list, err := n.getGrokSettings()
 		return map[string]any{"settings": list}, err
 	case "claude.dirs.list": // every config directory the node knows, blocked ones too (claudedirs.go)
-		return map[string]any{"dirs": n.listClaudeDirs()}, nil
+		return map[string]any{"dirs": n.claudeDirsOwner().ListDirs()}, nil
 	case "claude.settings", "claude.settings.set":
 		var a struct {
 			Key    string `json:"key"`

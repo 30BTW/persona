@@ -3,6 +3,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,8 +35,9 @@ func TestClaudeTranscriptIndexMatchesGlob(t *testing.T) {
 		t.Skipf("symlinks: %v", err)
 	}
 
-	n := &Node{home: home, dir: filepath.Join(home, "node"), paths: map[string]string{}, cdirs: newClaudeDirs()}
-	n.cdirs.scan = func() map[int]procEnv { return map[int]procEnv{} }
+	n := &Node{home: home, dir: filepath.Join(home, "node"), paths: map[string]string{}}
+
+	testSetScan(n, func() map[int]claude.ProcEnv { return map[int]claude.ProcEnv{} })
 
 	pass := newListRound()
 	idx := n.claudeTranscriptIndexIn(pass.claudeFacts())

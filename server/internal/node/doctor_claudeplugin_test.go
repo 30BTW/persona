@@ -1,6 +1,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"net/http"
 	"os"
 	"path/filepath"
@@ -32,15 +34,15 @@ func TestCCPluginRequestRefreshesUnknownPID(t *testing.T) {
 		t.Skip("peer PID unavailable")
 	}
 	n, _, _ := herdrNode(t)
-	n.cdirs = newClaudeDirs()
 	profile := t.TempDir()
 	writeOutsideClaude(t, profile, sidA, "cli", "idle", nil, nil)
 	var scans atomic.Int64
-	n.cdirs.scanned = time.Now() // ordinary discovery must not bypass this fresh cache
-	n.cdirs.scan = func() map[int]procEnv {
-		scans.Add(1)
-		return map[int]procEnv{os.Getpid(): {ConfigDir: filepath.Join(profile, ".claude"), Cmd: true}}
-	}
+	testSetScan(
+		// ordinary discovery must not bypass this fresh cache
+		n, func() map[int]claude.ProcEnv {
+			scans.Add(1)
+			return map[int]claude.ProcEnv{os.Getpid(): {ConfigDir: filepath.Join(profile, ".claude"), Cmd: true}}
+		})
 	client := pluginSocket(t, n)
 	if status, out := pluginPost(t, client, "ack", map[string]any{"session_id": sidA}); status != http.StatusOK {
 		t.Fatalf("unknown PID was not refreshed: %d %v", status, out)

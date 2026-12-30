@@ -771,13 +771,11 @@ func (c claudeCLI) contextSources(s *proto.Session, detail bool) (profile, trans
 	if detail {
 		transcriptPath = n.transcriptPath(s.SessionID)
 	}
-	if dirs := n.cdirs; dirs != nil {
-		dirs.mu.Lock()
-		profile = dirs.bySession[s.SessionID].ConfigDir
-		dirs.mu.Unlock()
+	if env, ok := n.claudeDirsOwner().SessionEnvCached(s.SessionID); ok {
+		profile = env.ConfigDir
 	}
 	if profile == "" && !s.Assistant && (n.sessionScope != nil || os.Getenv("CLAUDE_CONFIG_DIR") != "") {
-		profile = n.defaultClaudeDir()
+		profile = n.claudeDirsOwner().DefaultDir()
 	}
 	n.mu.Lock()
 	defer n.mu.Unlock()

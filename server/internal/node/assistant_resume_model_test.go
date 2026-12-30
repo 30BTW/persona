@@ -53,7 +53,7 @@ func TestAssistantResumeModel(t *testing.T) {
 			cwd := t.TempDir()
 			profile := n.assistantConfigDir(tt.launcher, "")
 			if tt.resume {
-				profile = n.defaultClaudeDir()
+				profile = n.claudeDirsOwner().DefaultDir()
 			}
 			for dir, s := range map[string]string{profile: tt.user, filepath.Join(cwd, ".claude"): tt.project} {
 				if s == "" {
@@ -98,7 +98,7 @@ func TestResumeModelOfPrecedenceAndUnset(t *testing.T) {
 		n.home = os.Getenv("HOME")
 		n.dir = t.TempDir()
 		cwd := t.TempDir()
-		profile := n.defaultClaudeDir()
+		profile := n.claudeDirsOwner().DefaultDir()
 		return n, cwd, profile
 	}
 	writeJSON := func(t *testing.T, path, body string) {

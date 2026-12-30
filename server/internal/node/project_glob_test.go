@@ -1,6 +1,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,7 +10,7 @@ import (
 	"testing"
 )
 
-// globLiteralLast finds what filepath.Glob finds, in the same order, without reading the directories its last
+// claude.GlobLiteralLast finds what filepath.Glob finds, in the same order, without reading the directories its last
 // element is looked for in (#19447): a file in several project directories, in none, a project "directory" that is a
 // file, a linked project directory, a link whose target is gone, and patterns Glob takes as they are.
 func TestGlobLiteralLastFindsWhatGlobFinds(t *testing.T) {
@@ -48,11 +50,11 @@ func TestGlobLiteralLastFindsWhatGlobFinds(t *testing.T) {
 		filepath.Join(projects, "*", "-work-a", id+".jsonl"),
 	} {
 		want, _ := filepath.Glob(pattern)
-		if got := globLiteralLast(pattern); !slices.Equal(got, want) {
-			t.Errorf("globLiteralLast(%s) = %v, want %v", pattern, got, want)
+		if got := claude.GlobLiteralLast(pattern); !slices.Equal(got, want) {
+			t.Errorf("claude.GlobLiteralLast(%s) = %v, want %v", pattern, got, want)
 		}
 	}
-	if got := globLiteralLast(filepath.Join(projects, "*", id+".jsonl")); len(got) != 4 {
+	if got := claude.GlobLiteralLast(filepath.Join(projects, "*", id+".jsonl")); len(got) != 4 {
 		t.Errorf("found %d copies, want 4 (a, b, linked b, dangling link in c): %v", len(got), got)
 	}
 }

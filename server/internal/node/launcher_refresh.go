@@ -127,7 +127,7 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 	name, fingerprints, stamped := strings.Cut(env[managedLaunchConfigEnv], ":")
 	if !stamped {
 		// A record's launcher alone does not name the process: a bare Claude can resume that conversation too.
-		if run, ok := n.sessionRun(id); !ok || run.PID != pid || run.Start != start || !mcpConfigsHold(run.MCPConfig, n.agentMCPConfig()) {
+		if run, ok := n.claudeDirsOwner().SessionRun(id); !ok || run.RunPID() != pid || run.RunStart() != start || !mcpConfigsHold(run.RunMCPConfig(), n.agentMCPConfig()) {
 			return false, nil
 		}
 		name = st.Launcher

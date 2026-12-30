@@ -136,6 +136,7 @@ func TestMCPWaitNonReadingClientDoesNotBlockHub(t *testing.T) {
 	}
 
 	n := &Node{}
+
 	n.hubMCPWait.Store(true)
 	id, pending := n.mcpWaits.Begin(nodeSide, n.hubMCPWait.Load())
 	if pending == nil {

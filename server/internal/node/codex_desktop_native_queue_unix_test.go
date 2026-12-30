@@ -659,6 +659,7 @@ done
 	}
 
 	n := &Node{dir: t.TempDir()}
+
 	src := codexSource{home: home, thread: thread}
 	var wg sync.WaitGroup
 	errs := make([]error, 2)

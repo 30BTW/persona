@@ -517,7 +517,7 @@ func TestBypassAcrossPIDNamespaces(t *testing.T) {
 			map[int][]int{hostPID: {hostPID, containerPID}},
 			map[int]bool{hostPID: true},
 		)
-		sf := n.claudeSessionFile(hostPID)
+		sf := n.claudeDirsOwner().SessionFile(hostPID)
 		if readClaudeSessionID(sf) != sidA {
 			t.Fatalf("claudeSessionFile(%d) = %q (sid=%q), want session %s from container pid file", hostPID, sf, readClaudeSessionID(sf), sidA)
 		}

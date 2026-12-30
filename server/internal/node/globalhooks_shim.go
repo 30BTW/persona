@@ -65,7 +65,7 @@ func (n *Node) applyGlobalHooks(on bool) {
 	}
 	dirs := claudePluginDirs(n.home, n.dir, os.Getenv("CLAUDE_CONFIG_DIR"))
 	if !on {
-		if def := n.defaultClaudeDir(); def != "" {
+		if def := n.claudeDirsOwner().DefaultDir(); def != "" {
 			seen := false
 			for _, d := range dirs {
 				if sameDir(d, def) {

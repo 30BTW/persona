@@ -35,7 +35,8 @@ func TestAgyProfileLauncherAndUsage(t *testing.T) {
 	original := []proto.Launcher{{Name: "agy", Source: "zshrc", Agent: "agy"}}
 	cacheAgyUsageLaunchers(t, original, nil, now)
 	home := t.TempDir()
-	n := &Node{home: home, dir: t.TempDir(), cdirs: newClaudeDirs()}
+	n := &Node{home: home, dir: t.TempDir()}
+	n.claudeDirs = newTestClaudeDirs(n)
 	if got := n.withAgyProfileLaunchers(original); !reflect.DeepEqual(got, original) {
 		t.Fatalf("zero-profile launcher discovery changed: %+v", got)
 	}

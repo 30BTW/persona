@@ -785,7 +785,7 @@ func (n *Node) preflight(ctx context.Context) DoctorCheck {
 }
 
 func (n *Node) preflightIn(ctx context.Context, lang i18n.Lang) DoctorCheck {
-	return pathPreflightIn(ctx, preflightItems(claudeDirOf(n.home), n.workDirs(preflightMaxDirs)), thisPreflightEnv(n.home), lang)
+	return pathPreflightIn(ctx, preflightItems(nodeclient.ClaudeDir(n.home), n.workDirs(preflightMaxDirs)), thisPreflightEnv(n.home), lang)
 }
 
 // preflightFromNode is `personad node doctor`'s path-access check: asked of the node listening on sock, which reads

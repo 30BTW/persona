@@ -210,7 +210,7 @@ func TestNodeConfigureCodexDirsBlockedAndListRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.allowTempCodexHomes = true
-	n.setKnownClaudeDirs([]string{claudeWork})
+	testSetKnown(n, []string{claudeWork})
 
 	// Initial configure with both codex_dirs_blocked and codex filters the blocked home before storing it.
 	raw, _ := json.Marshal(map[string]any{
@@ -224,8 +224,8 @@ func TestNodeConfigureCodexDirsBlockedAndListRPC(t *testing.T) {
 		t.Fatal("blocked codex home survived node.configure")
 	}
 	// Partial update with codex_dirs_blocked must preserve known Claude config dirs.
-	if !slices.Contains(n.claudeConfigDirs(), claudeWork) {
-		t.Fatalf("partial codex_dirs_blocked configure wiped claude_dirs: %v", n.claudeConfigDirs())
+	if !slices.Contains(n.claudeDirsOwner().ConfigDirs(), claudeWork) {
+		t.Fatalf("partial codex_dirs_blocked configure wiped claude_dirs: %v", n.claudeDirsOwner().ConfigDirs())
 	}
 	res, err := n.handle(context.Background(), "codex.dirs.list", json.RawMessage(`{}`))
 	if err != nil {

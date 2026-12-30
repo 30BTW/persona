@@ -131,8 +131,8 @@ func TestCodexDesktopNativeQuestionArchive(t *testing.T) {
 	appendLine(t, path, cxToday(cxAsyncItemLine))
 	hub := newScriptHub(t, answerWith(proto.Resolution{}), notifyOK)
 	n.peer = hub.n.peer
-	n.cdirs = newClaudeDirs()
-	codexapptest.CheckNativeQuestionArchive(t, src.home, id, path, appArchived, n.setBlockedClaudeDirs, func() {
+	n.claudeDirs = newTestClaudeDirs(n)
+	codexapptest.CheckNativeQuestionArchive(t, src.home, id, path, appArchived, n.claudeDirsOwner().SetBlockedClaude, func() {
 		expireRollouts(src.home, true)
 		n.sessionList(t.Context(), false)
 	}, func(step string, index int) proto.CodexInteractions {

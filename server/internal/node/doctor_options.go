@@ -37,7 +37,7 @@ func DefaultDoctorOptions() (doctor.Options, error) {
 	opts := doctor.Options{
 		Dir: dir, Bin: bin,
 		NodeSock: nodeSock, RuntimeSock: RuntimeSocketPath(), HerdrSock: herdr.SocketPath(),
-		ClaudeConfigDir: claudeDirOf(home), ClaudeVersion: claudeVersion, ClaudeProbe: claudeProbe,
+		ClaudeConfigDir: nodeclient.ClaudeDir(home), ClaudeVersion: claudeVersion, ClaudeProbe: claudeProbe,
 		Orca:          doctorOrca,
 		SessionRoutes: sessionRoutesCheckFromNode(nodeSock),
 		CodexHooks:    codexHooksCheckFromNode(nodeSock, home),

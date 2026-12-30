@@ -331,6 +331,7 @@ func TestTrashAndRestore(t *testing.T) {
 	}
 
 	fresh := &Node{dir: t.TempDir(), home: home, logger: n.logger}
+
 	var ids []string
 	for _, x := range trashed {
 		ids = append(ids, x.(map[string]any)["trash_id"].(string))

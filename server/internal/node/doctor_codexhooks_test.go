@@ -41,6 +41,7 @@ func TestDoctorFixCodexHooksRepairsAndStripsLegacyPermissionRequest(t *testing.T
 	}
 
 	n := &Node{home: home, dir: dir, bin: bin}
+
 	opts := DoctorOptions{
 		Dir:           dir,
 		Bin:           bin,

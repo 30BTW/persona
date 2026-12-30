@@ -1161,7 +1161,7 @@ func TestNonRoomGuestRuntimeDefaultsKindToGuest(t *testing.T) {
 func detachedNilStateNode(t *testing.T, live *Node) *Node {
 	t.Helper()
 	n, _ := testNode(t)
-	n.state, n.runtimes, n.runtimeHost, n.peer, n.hosts, n.cdirs = nil, live.runtimes, live.runtimeHost, live.peer, live.hosts, live.cdirs
+	n.state, n.runtimes, n.runtimeHost, n.peer, n.hosts, n.claudeDirs = nil, live.runtimes, live.runtimeHost, live.peer, live.hosts, live.claudeDirs
 	n.metas, n.bgScans, n.modes = map[string]quickMeta{}, map[string]*bgScan{}, map[string]sessionModes{}
 	return n
 }

@@ -1,6 +1,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"maps"
 	"path/filepath"
 	"strings"
@@ -40,14 +42,13 @@ func TestOrcaAfterARebootAPersonaAgentIsShownAsItIs(t *testing.T) {
 
 	// The claudes the scan of running claudes sees (claudedirs.go), by pid: none yet.
 	var mu sync.Mutex
-	running := map[int]procEnv{}
+	running := map[int]claude.ProcEnv{}
 	rescan := func() {
-		n.cdirs = newClaudeDirs()
-		n.cdirs.scan = func() map[int]procEnv {
+		testSetScan(n, func() map[int]claude.ProcEnv {
 			mu.Lock()
 			defer mu.Unlock()
 			return maps.Clone(running)
-		}
+		})
 	}
 	t.Cleanup(swapProcessAlive(func(pid int, _ string) bool {
 		mu.Lock()
@@ -78,7 +79,7 @@ func TestOrcaAfterARebootAPersonaAgentIsShownAsItIs(t *testing.T) {
 	// The user opened the tab in Orca, which resumed it with its own command: no Persona --mcp-config.
 	const orcasPID, oursPID = 4242, 4343
 	mu.Lock()
-	running[orcasPID] = procEnv{Cmd: true}
+	running[orcasPID] = claude.ProcEnv{Cmd: true}
 	mu.Unlock()
 	rescan()
 	writeClaudePID(t, home, orcasPID, sidA)
@@ -121,7 +122,7 @@ func TestOrcaAfterARebootAPersonaAgentIsShownAsItIs(t *testing.T) {
 			if cmd, ok := startFileCommand(line); ok {
 				startLine = cmd
 			}
-			running[oursPID] = procEnv{Cmd: true, MCPConfig: filepath.Join(n.dir, "mcp.json")}
+			running[oursPID] = claude.ProcEnv{Cmd: true, MCPConfig: filepath.Join(n.dir, "mcp.json")}
 			procs.set("tab1:leaf1", orca.NewProc(oursPID, "claude", "", time.Time{}, ""))
 			o.SetProcess("term_1", orcarttest.Running("claude", orcaShellPID))
 			o.SetScreen("term_1", orcaClaudeScreen(orcaManualFooter))

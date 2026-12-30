@@ -851,7 +851,7 @@ func (n *Node) resumeOutsideHealth(ctx context.Context, id string) bool {
 		}
 	}
 	for _, d := range dirs {
-		if d != "" && (identity.InSpace(d) || n.cwdBlocked(d)) {
+		if d != "" && (identity.InSpace(d) || n.claudeDirsOwner().CwdBlocked(d)) {
 			return false
 		}
 	}

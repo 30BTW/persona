@@ -301,7 +301,7 @@ func (n *Node) ccPluginRequest(ctx context.Context, c net.Conn, method, path str
 		now, last := time.Now().UnixNano(), n.ccPlugins.Refreshed.Load()
 		if now-last >= int64(2*time.Second) && n.ccPlugins.Refreshed.CompareAndSwap(last, now) {
 			// Bypass the ordinary 30-second discovery cache and shared process snapshot.
-			n.refreshClaudeDirsOnce(true, nil)
+			n.claudeDirsOwner().RefreshForce()
 			claude, ok = n.liveClaudeOf(pid)
 		}
 	}

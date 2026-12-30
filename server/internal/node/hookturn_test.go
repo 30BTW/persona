@@ -68,11 +68,11 @@ func TestHookAgentFindsClaudeAmongAncestors(t *testing.T) {
 		})
 	}
 	t.Setenv("CLAUDE_CONFIG_DIR", "/c")
-	if got := claudeDirOf("/h"); got != "/c" {
+	if got := nodeclient.ClaudeDir("/h"); got != "/c" {
 		t.Fatalf("CLAUDE_CONFIG_DIR: %q", got)
 	}
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	if got := claudeDirOf("/h"); got != filepath.Join("/h", ".claude") {
+	if got := nodeclient.ClaudeDir("/h"); got != filepath.Join("/h", ".claude") {
 		t.Fatalf("default dir: %q", got)
 	}
 }

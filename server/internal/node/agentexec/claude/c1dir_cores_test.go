@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/localpath"
 )
 
 func TestC1EnvVarRe(t *testing.T) {
@@ -61,7 +63,7 @@ func TestC1DirBlocked(t *testing.T) {
 	if DirBlocked(bot, "", def, "", home, home, nil, expand) {
 		t.Fatal("no patterns means not blocked")
 	}
-	if !dirHasParentLexical(`C:\Users\alice\..\bob`) || !dirHasParentLexical(`..\bob`) || dirHasParentLexical(`C:\Users\alice\b..c`) {
+	if !localpath.DirHasParent(`C:\Users\alice\..\bob`) || !localpath.DirHasParent(`..\bob`) || localpath.DirHasParent(`C:\Users\alice\b..c`) {
 		t.Fatal("dirHasParentLexical backslash mismatch")
 	}
 }

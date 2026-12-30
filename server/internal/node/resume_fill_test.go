@@ -1,6 +1,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"path/filepath"
 	"slices"
 	"testing"
@@ -53,8 +55,9 @@ func TestFillResumeKeepsWhatTheSessionRanWith(t *testing.T) {
 // shares) it is still plain claude, marked as a guess for the sign-in gate. A recorded launcher wins over the profile.
 func TestResumeLauncherFromTheTranscriptsProfile(t *testing.T) {
 	n, profile := claudeHome(t)
-	n.cdirs.scan = func() map[int]procEnv { return nil } // nothing runs: the hub remembers the profile directory
-	n.setKnownClaudeDirs([]string{"~/" + mustRel(t, n.home, profile)})
+	testSetScan(n, func() map[int]claude.ProcEnv { return nil })
+	testSetKnown( // nothing runs: the hub remembers the profile directory
+		n, []string{"~/" + mustRel(t, n.home, profile)})
 	const (
 		inProfile = "bbbbbbbb-0000-0000-0000-000000000002"
 		inDefault = "aaaaaaaa-0000-0000-0000-000000000001"

@@ -13,35 +13,6 @@ import (
 // it) must not be searched by the fan-out either, matching discovery's
 // expiry hiding (#27065 P1). A stale reused-pid file there must not revive a
 // session the list has dropped.
-func TestClaudeSessionFileFanoutSkipsExpiredTemporaryRoot(t *testing.T) {
-	tempRoot := t.TempDir()
-	expired := filepath.Join(tempRoot, "ephemeral-config")
-	allowed := t.TempDir()
-	for _, d := range []string{expired, allowed} {
-		if err := os.MkdirAll(filepath.Join(d, "sessions"), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Classify only the expired root's own zone as temporary; the allowed root
-	// is a separate temp dir and must remain eligible.
-	usageTempRootsAre(t, expired)
-	const pid = 555333
-	writeFanoutSession(t, allowed, pid, "own-sess", time.Now().Add(-time.Hour))
-	expiredFile := writeFanoutSession(t, expired, pid, "reused-pid-sess", time.Now())
-	wantAllowed, err := filepath.EvalSymlinks(filepath.Join(allowed, "sessions", "555333.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	n, _ := fanoutTestNode(t, expired, allowed) // both recorded as "found", complete empty scan
-	got := n.claudeSessionFile(pid)
-	if got == expiredFile {
-		t.Fatalf("fan-out revived a session from an expired temporary root: %q", got)
-	}
-	if got != wantAllowed {
-		t.Fatalf("fan-out = %q, want allowed root %q", got, wantAllowed)
-	}
-}
 
 // A blocked config root must not supply the pid's session file through the
 // fan-out fallback (#27065 P1): sessionFromProcess binds a pane id from this
@@ -71,9 +42,9 @@ func TestClaudeSessionFileFanoutSkipsBlockedRoot(t *testing.T) {
 	}
 
 	n, _ := fanoutTestNode(t, allowed, blocked)
-	n.setBlockedClaudeDirs([]string{blocked})
+	testSetBlocked(n, []string{blocked})
 
-	got := n.claudeSessionFile(pid)
+	got := n.claudeDirsOwner().SessionFile(pid)
 	if got == blockedFile {
 		t.Fatalf("fan-out returned a session file from blocked root: %q", got)
 	}
@@ -113,7 +84,7 @@ func TestClaudeSessionFileFanoutSkipsForeignProfile(t *testing.T) {
 	n, _ := fanoutTestNode(t, allowed, foreignProfile)
 	n.home = own
 	n.dir = filepath.Join(own, "nodedir")
-	got := n.claudeSessionFile(pid)
+	got := n.claudeDirsOwner().SessionFile(pid)
 	if got == foreignFile {
 		t.Fatalf("fan-out returned another Persona profile's session file: %q", got)
 	}

@@ -140,7 +140,7 @@ func (n *Node) paneConversation(ctx context.Context, hh *herdrHost, pane string)
 		if pid <= 0 || !processAlive(pid, "") {
 			continue
 		}
-		if s := readClaudeSessionID(n.claudeSessionFile(pid)); s != "" {
+		if s := readClaudeSessionID(n.claudeDirsOwner().SessionFile(pid)); s != "" {
 			return pid, s
 		}
 	}

@@ -192,7 +192,7 @@ type w12ClaudeFileDeps struct {
 func (d w12ClaudeFileDeps) ProcessPID() int { return d.p.PID() }
 
 func (d w12ClaudeFileDeps) ClaudeConfigDirs() []string {
-	return d.n.claudeConfigDirs()
+	return d.n.claudeDirsOwner().ConfigDirs()
 }
 
 func (d w12ClaudeFileDeps) ParseSessionFile(path string, info os.FileInfo) (status, procStart string, updatedAt int64, ok bool) {

@@ -1,6 +1,8 @@
 package node
 
 import (
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -164,8 +166,9 @@ func TestAttachCarriesBackgroundScans(t *testing.T) {
 		done <- attachTestResident(ctx, func() (*Node, error) {
 			n, err := New("test")
 			if err == nil {
-				// Only the fixture's transcripts participate, regardless of agents running on this machine.
-				n.cdirs.scan = func() map[int]procEnv { return nil }
+				testSetScan(
+					// Only the fixture's transcripts participate, regardless of agents running on this machine.
+					n, func() map[int]claude.ProcEnv { return nil })
 				n.codices.scan = func() []codexProcess { return nil }
 				n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
 				mu.Lock()
