@@ -1,6 +1,4 @@
-//go:build !assistant_shard || assistant_todo
-
-package assistant
+package integration
 
 import (
 	"encoding/json"
@@ -11,7 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // repositoryToolInputCall is one way a repository row or links list reaches the tools: the arguments around it, the
@@ -19,38 +20,49 @@ import (
 type repositoryToolInputCall struct {
 	tool, prefix string
 	args         func(row, links json.RawMessage) json.RawMessage
-	call         func(*Service, json.RawMessage) error
+	call         func(*assistant.Service, json.RawMessage) error
 	links        bool // the call carries a links list, not a row
 }
 
 func repositoryToolInputCalls(t *testing.T) []repositoryToolInputCall {
+	callTool := func(name string) func(*assistant.Service, json.RawMessage) error {
+		return func(s *assistant.Service, args json.RawMessage) error {
+			res := s.Tool(t.Context(), assistant.ToolCall{
+				Name:      name,
+				MachineID: "machine",
+				SessionID: "conversation",
+				Arguments: args,
+			})
+			if !res.IsError {
+				return nil
+			}
+			parts := make([]string, 0, len(res.Content))
+			for _, c := range res.Content {
+				if c.Text != "" {
+					parts = append(parts, c.Text)
+				}
+			}
+			return errors.New(strings.Join(parts, "\n"))
+		}
+	}
 	return []repositoryToolInputCall{{
 		tool: "todo_create", prefix: "repository_bindings.repositories[0].",
 		args: func(row, _ json.RawMessage) json.RawMessage {
 			return json.RawMessage(fmt.Sprintf(`{"title":"Example work","repository_bindings":{"catalog_revision":1,"repositories":[%s]}}`, row))
 		},
-		call: func(s *Service, args json.RawMessage) error {
-			_, err := s.toolTodoCreate(t.Context(), "machine", "conversation", args)
-			return err
-		},
+		call: callTool("todo_create"),
 	}, {
 		tool: "todo_repositories_set", prefix: "repositories[0].",
 		args: func(row, _ json.RawMessage) json.RawMessage {
 			return json.RawMessage(fmt.Sprintf(`{"id":"todo_example","expected_revision":0,"expected_catalog_revision":1,"repositories":[%s]}`, row))
 		},
-		call: func(s *Service, args json.RawMessage) error {
-			_, err := s.toolTodoRepositories(t.Context(), "machine", "conversation", "todo_repositories_set", args)
-			return err
-		},
+		call: callTool("todo_repositories_set"),
 	}, {
 		tool: "todo_repository_links_set", links: true,
 		args: func(_, links json.RawMessage) json.RawMessage {
 			return json.RawMessage(fmt.Sprintf(`{"id":"todo_example","repo_id":"repo_example","expected_revision":0,"links":%s}`, links))
 		},
-		call: func(s *Service, args json.RawMessage) error {
-			_, err := s.toolTodoRepositories(t.Context(), "machine", "conversation", "todo_repository_links_set", args)
-			return err
-		},
+		call: callTool("todo_repository_links_set"),
 	}}
 }
 
@@ -61,7 +73,7 @@ func repositoryToolInputCalls(t *testing.T) []repositoryToolInputCall {
 // the hub's MCP server stripped their old oneOf branches for every client), so these refusals are the rules; the
 // schemas' half of the same table is scripts/test/test_todo_repository_schema.py.
 func TestRepositoryToolInputCases(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("testdata", "todo_repository_tool_inputs.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testdata", "todo_repository_tool_inputs.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +84,15 @@ func TestRepositoryToolInputCases(t *testing.T) {
 	if err := json.Unmarshal(raw, &table); err != nil {
 		t.Fatal(err)
 	}
-	s := newTestService(t, newFakeHub())
+	st := &platformtest.MemStore{}
+	s := assistant.New(assistant.Options{
+		ID:      "assistant",
+		Hub:     stubHub{},
+		Store:   func() assistant.Store { return st },
+		Modules: []modapi.Module{},
+		Logf:    func(string, ...any) {},
+	})
+	t.Cleanup(s.Close)
 	calls := repositoryToolInputCalls(t)
 	invalid := 0
 	check := func(t *testing.T, c repositoryToolInputCall, field string, row, links json.RawMessage) {

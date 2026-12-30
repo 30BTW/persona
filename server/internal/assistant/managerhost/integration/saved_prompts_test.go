@@ -1,18 +1,99 @@
-package assistant
+package integration_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/assistant/saved"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/saved"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 const savedPromptsPath = "/api/v1/assistant/saved-prompts"
 
-func listedSavedPromptsOf(t *testing.T, s *Service) []saved.Prompt {
+type savedPromptsHub struct {
+	evMu   sync.Mutex
+	events []string
+}
+
+func (*savedPromptsHub) Hello(context.Context) (assistant.Hello, error) {
+	return assistant.Hello{
+		Owner:     "owner",
+		Locale:    "en",
+		Assistant: assistant.Placement{MachineID: "server"},
+	}, nil
+}
+
+func (*savedPromptsHub) DeviceCall(context.Context, assistant.DeviceCall) (json.RawMessage, error) {
+	return json.RawMessage(`{}`), nil
+}
+
+func (*savedPromptsHub) CredentialRevoked(context.Context, string) (bool, error) { return false, nil }
+func (*savedPromptsHub) AppCall(context.Context, assistant.AppCall) (json.RawMessage, error) {
+	return json.RawMessage(`{}`), nil
+}
+func (*savedPromptsHub) NotifyRequest(context.Context, assistant.NotifyRequest) (assistant.NotifyResult, error) {
+	return assistant.NotifyResult{}, nil
+}
+func (*savedPromptsHub) Snapshot(context.Context, assistant.Snapshot) (assistant.SnapshotResult, error) {
+	return assistant.SnapshotResult{OK: true}, nil
+}
+func (*savedPromptsHub) InboxChanged(context.Context, assistantwire.InboxChanged) {}
+func (*savedPromptsHub) Tell(string, any) error                                   { return nil }
+
+func (h *savedPromptsHub) Broadcast(_ context.Context, b assistantwire.Broadcast) {
+	var msg struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(b.Message, &msg) == nil && msg.Type != "" {
+		h.evMu.Lock()
+		h.events = append(h.events, msg.Type)
+		h.evMu.Unlock()
+	}
+}
+
+func (h *savedPromptsHub) eventTypes() string {
+	h.evMu.Lock()
+	defer h.evMu.Unlock()
+	return strings.Join(h.events, ",")
+}
+
+func newSavedPromptsService(t *testing.T, hub assistant.Hub, st assistant.Store) *assistant.Service {
 	t.Helper()
-	rec := placeDo(s, "", "GET", savedPromptsPath, "")
+	opts := assistant.Options{
+		ID:      "assistant",
+		Hub:     hub,
+		Modules: []modapi.Module{},
+		Logf:    func(string, ...any) {},
+	}
+	if st != nil {
+		opts.Store = func() assistant.Store { return st }
+	}
+	s := assistant.New(opts)
+	t.Cleanup(s.Close)
+	return s
+}
+
+func savedPromptsDo(s *assistant.Service, role, method, path, body string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if role != "" {
+		req.Header.Set(assistant.RoleHeader, role)
+	}
+	s.ServeHTTP(rec, req)
+	return rec
+}
+
+func listedSavedPromptsOf(t *testing.T, s *assistant.Service) []saved.Prompt {
+	t.Helper()
+	rec := savedPromptsDo(s, "", "GET", savedPromptsPath, "")
 	var out struct{ Prompts []saved.Prompt }
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
 		t.Fatalf("list: %d %s", rec.Code, rec.Body)
@@ -20,9 +101,9 @@ func listedSavedPromptsOf(t *testing.T, s *Service) []saved.Prompt {
 	return out.Prompts
 }
 
-func addedSavedPrompt(t *testing.T, s *Service, body string) saved.Prompt {
+func addedSavedPrompt(t *testing.T, s *assistant.Service, body string) saved.Prompt {
 	t.Helper()
-	rec := placeDo(s, "", "POST", savedPromptsPath, body)
+	rec := savedPromptsDo(s, "", "POST", savedPromptsPath, body)
 	var out struct{ Prompt saved.Prompt }
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
 		t.Fatalf("add %s: %d %s", body, rec.Code, rec.Body)
@@ -33,9 +114,9 @@ func addedSavedPrompt(t *testing.T, s *Service, body string) saved.Prompt {
 // The user adds, changes and deletes saved prompts from the app: one-word names unique ignoring case, a "/" typed before
 // the name dropped, the text's line ends made "\n", and each change told to the apps.
 func TestSavedPromptRoutes(t *testing.T) {
-	hub := newFakeHub()
-	s := newTestService(t, hub)
-	if rec := placeDo(s, "", "GET", savedPromptsPath, ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"prompts":[]`) {
+	hub := &savedPromptsHub{}
+	s := newSavedPromptsService(t, hub, &platformtest.MemStore{})
+	if rec := savedPromptsDo(s, "", "GET", savedPromptsPath, ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"prompts":[]`) {
 		t.Fatalf("none yet is an empty list: %d %s", rec.Code, rec.Body)
 	}
 	review := addedSavedPrompt(t, s, `{"name":" /review ","text":"  Review this diff.\r\nList each finding with its file and line.\n\n"}`)
@@ -61,21 +142,21 @@ func TestSavedPromptRoutes(t *testing.T) {
 		{`{"name":"long","text":"` + strings.Repeat("a", saved.PromptTextMax+1) + `"}`, "a text too long"},
 		{`{"name":"x"`, "broken JSON"},
 	} {
-		if rec := placeDo(s, "", "POST", savedPromptsPath, bad.body); rec.Code < 400 {
+		if rec := savedPromptsDo(s, "", "POST", savedPromptsPath, bad.body); rec.Code < 400 {
 			t.Errorf("%s is refused: %d %s", bad.why, rec.Code, rec.Body)
 		}
 	}
-	if rec := placeDo(s, "", "POST", savedPromptsPath, `{"name":"Review","text":"x"}`); rec.Code != 409 || !strings.Contains(rec.Body.String(), "/Review") {
+	if rec := savedPromptsDo(s, "", "POST", savedPromptsPath, `{"name":"Review","text":"x"}`); rec.Code != 409 || !strings.Contains(rec.Body.String(), "/Review") {
 		t.Fatalf("the same name twice is a conflict that names it: %d %s", rec.Code, rec.Body)
 	}
-	if rec := placeDo(s, "", "POST", savedPromptsPath, `{"name":"long","text":"`+strings.Repeat("长", saved.PromptTextMax)+`"}`); rec.Code != 200 {
+	if rec := savedPromptsDo(s, "", "POST", savedPromptsPath, `{"name":"long","text":"`+strings.Repeat("长", saved.PromptTextMax)+`"}`); rec.Code != 200 {
 		t.Fatalf("the text limit counts characters, not bytes: %d %s", rec.Code, rec.Body)
 	}
 	if got := listedSavedPromptsOf(t, s); len(got) != 4 || got[0].Name != "review" || got[1].Name != "发布说明" || got[2].Name != "pr-check_v2.1" {
 		t.Fatalf("kept in the order added: %+v", got)
 	}
 
-	rec := placeDo(s, "", "PUT", savedPromptsPath+"/"+review.ID, `{"name":"Review","text":"Review this diff for security issues."}`)
+	rec := savedPromptsDo(s, "", "PUT", savedPromptsPath+"/"+review.ID, `{"name":"Review","text":"Review this diff for security issues."}`)
 	var changed struct{ Prompt saved.Prompt }
 	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &changed) != nil {
 		t.Fatalf("change: %d %s", rec.Code, rec.Body)
@@ -86,28 +167,28 @@ func TestSavedPromptRoutes(t *testing.T) {
 	if got := listedSavedPromptsOf(t, s); got[0].ID != review.ID {
 		t.Fatalf("a change keeps its place in the list: %+v", got)
 	}
-	if rec := placeDo(s, "", "PUT", savedPromptsPath+"/"+review.ID, `{"name":"发布说明","text":"x"}`); rec.Code != 409 {
+	if rec := savedPromptsDo(s, "", "PUT", savedPromptsPath+"/"+review.ID, `{"name":"发布说明","text":"x"}`); rec.Code != 409 {
 		t.Fatalf("renaming to another prompt's name is a conflict: %d", rec.Code)
 	}
-	if rec := placeDo(s, "", "PUT", savedPromptsPath+"/nope", `{"name":"x","text":"x"}`); rec.Code != 404 {
+	if rec := savedPromptsDo(s, "", "PUT", savedPromptsPath+"/nope", `{"name":"x","text":"x"}`); rec.Code != 404 {
 		t.Fatalf("changing a prompt that is not there: %d", rec.Code)
 	}
 
 	for _, req := range [][3]string{{"POST", savedPromptsPath, `{"name":"x","text":"x"}`},
 		{"PUT", savedPromptsPath + "/" + review.ID, `{"name":"x","text":"x"}`}, {"DELETE", savedPromptsPath + "/" + review.ID, ""},
 		{"PUT", savedPromptsPath + "/order", `{"ids":[]}`}} {
-		if rec := placeDo(s, "read", req[0], req[1], req[2]); rec.Code != 403 {
+		if rec := savedPromptsDo(s, "read", req[0], req[1], req[2]); rec.Code != 403 {
 			t.Errorf("a read-only device cannot %s %s: %d", req[0], req[1], rec.Code)
 		}
 	}
-	if rec := placeDo(s, "read", "GET", savedPromptsPath, ""); rec.Code != 200 {
+	if rec := savedPromptsDo(s, "read", "GET", savedPromptsPath, ""); rec.Code != 200 {
 		t.Fatalf("a read-only device sees them: %d", rec.Code)
 	}
 
-	if rec := placeDo(s, "", "DELETE", savedPromptsPath+"/"+notes.ID, ""); rec.Code != 200 {
+	if rec := savedPromptsDo(s, "", "DELETE", savedPromptsPath+"/"+notes.ID, ""); rec.Code != 200 {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
 	}
-	if rec := placeDo(s, "", "DELETE", savedPromptsPath+"/"+notes.ID, ""); rec.Code != 200 {
+	if rec := savedPromptsDo(s, "", "DELETE", savedPromptsPath+"/"+notes.ID, ""); rec.Code != 200 {
 		t.Fatalf("deleting twice is fine: %d", rec.Code)
 	}
 	if got := listedSavedPromptsOf(t, s); len(got) != 3 || got[1].Name != "pr-check_v2.1" {
@@ -118,13 +199,13 @@ func TestSavedPromptRoutes(t *testing.T) {
 // The settings page moves a prompt up or down by sending the whole order; one that no longer matches the list (a prompt
 // added or deleted on another device since, or one named twice) is refused, so nothing is lost or doubled.
 func TestSavedPromptOrder(t *testing.T) {
-	s := newTestService(t, newFakeHub())
+	s := newSavedPromptsService(t, &savedPromptsHub{}, &platformtest.MemStore{})
 	a := addedSavedPrompt(t, s, `{"name":"a","text":"A"}`)
 	b := addedSavedPrompt(t, s, `{"name":"b","text":"B"}`)
 	c := addedSavedPrompt(t, s, `{"name":"c","text":"C"}`)
 	order := func(ids ...string) int {
 		body, _ := json.Marshal(map[string]any{"ids": ids})
-		return placeDo(s, "", "PUT", savedPromptsPath+"/order", string(body)).Code
+		return savedPromptsDo(s, "", "PUT", savedPromptsPath+"/order", string(body)).Code
 	}
 	if code := order(c.ID, a.ID, b.ID); code != 200 {
 		t.Fatalf("reorder: %d", code)
@@ -151,17 +232,17 @@ func TestSavedPromptOrder(t *testing.T) {
 }
 
 func TestSavedPromptsNeedADatabase(t *testing.T) {
-	s := newStorelessService(t, newFakeHub())
-	if rec := placeDo(s, "", "GET", savedPromptsPath, ""); rec.Code != 503 {
+	s := newSavedPromptsService(t, &savedPromptsHub{}, nil)
+	if rec := savedPromptsDo(s, "", "GET", savedPromptsPath, ""); rec.Code != 503 {
 		t.Fatalf("list without a database: %d", rec.Code)
 	}
-	if rec := placeDo(s, "", "POST", savedPromptsPath, `{"name":"x","text":"x"}`); rec.Code != 503 {
+	if rec := savedPromptsDo(s, "", "POST", savedPromptsPath, `{"name":"x","text":"x"}`); rec.Code != 503 {
 		t.Fatalf("add without a database: %d", rec.Code)
 	}
 }
 
 func TestSavedPromptsAreLimited(t *testing.T) {
-	s := newTestService(t, newFakeHub())
+	s := newSavedPromptsService(t, &savedPromptsHub{}, &platformtest.MemStore{})
 	ids := map[string]bool{}
 	for i := range saved.PromptsMax {
 		p := addedSavedPrompt(t, s, fmt.Sprintf(`{"name":"p%d","text":"text %d"}`, i, i))
@@ -170,7 +251,7 @@ func TestSavedPromptsAreLimited(t *testing.T) {
 		}
 		ids[p.ID] = true
 	}
-	if rec := placeDo(s, "", "POST", savedPromptsPath, `{"name":"onemore","text":"x"}`); rec.Code != 400 {
+	if rec := savedPromptsDo(s, "", "POST", savedPromptsPath, `{"name":"onemore","text":"x"}`); rec.Code != 400 {
 		t.Fatalf("past the limit: %d %s", rec.Code, rec.Body)
 	}
 }
