@@ -31,19 +31,6 @@ const (
 	directionSourceLeader = "leader"
 )
 
-// directionSession is one owner-filed or leader-opened session. State is its own state when its computer is connected
-// and lists it, else one of the standings above.
-type directionSession struct {
-	MachineID string     `json:"machine_id"`
-	SessionID string     `json:"session_id"`
-	Title     string     `json:"title"`
-	Agent     string     `json:"agent,omitempty"`
-	Assistant bool       `json:"assistant,omitempty"`
-	Source    string     `json:"source"`
-	At        *time.Time `json:"at"`
-	State     string     `json:"state"`
-}
-
 type directionCandidate struct {
 	direction string
 	machine   string
@@ -181,6 +168,12 @@ func (tb *treeBuild) treeConversationNames(ctx context.Context, cfg Settings, or
 	for _, id := range tb.open {
 		t := tb.todos[id].Todo
 		if _, nested := tb.workerAt[id]; !nested && tb.directionOf(t) == "" {
+			add(cmp.Or(t.ConversationID, t.Origin))
+		}
+	}
+	for _, id := range tb.deferred {
+		t := tb.todos[id].Todo
+		if tb.directionOf(t) == "" {
 			add(cmp.Or(t.ConversationID, t.Origin))
 		}
 	}

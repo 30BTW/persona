@@ -74,6 +74,34 @@ func RedactLegacyGroups[G any](groups []G, hiddenTasks map[string]bool, hiddenSe
 		if err != nil {
 			return nil, err
 		}
+		if rawDeferred, ok := row["deferred_tasks"]; ok {
+			var deferred []json.RawMessage
+			if err = json.Unmarshal(rawDeferred, &deferred); err != nil {
+				return nil, err
+			}
+			shown := make([]json.RawMessage, 0, len(deferred))
+			for _, task := range deferred {
+				var view struct {
+					ID string `json:"id"`
+				}
+				if err = json.Unmarshal(task, &view); err != nil {
+					return nil, err
+				}
+				if hiddenTasks[view.ID] {
+					continue
+				}
+				shown = append(shown, task)
+			}
+			counts.CanWait = len(shown)
+			if len(shown) == 0 {
+				delete(row, "deferred_tasks")
+			} else {
+				row["deferred_tasks"], err = json.Marshal(shown)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
 		row["counts"], err = json.Marshal(counts)
 		if err != nil {
 			return nil, err
