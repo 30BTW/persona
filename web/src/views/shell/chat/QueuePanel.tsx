@@ -31,6 +31,7 @@ import { ChatPicture, type PictureSource } from "../../chat/ChatPicture";
 import { t } from "../../../i18n";
 import { AmbientBackgroundWaitBar, CompactBackgroundWaitLabel, QueueWaitCausePill, QueueWaitInspector, ResolveOffline } from "../../chat/QueueBackgroundWait";
 import { matchesQueuedEntry, useQueueEntries, type QueueCandidate, type QueueEntry, type QueueSnapshot } from "../../chat/queue-entries";
+import { ownQueuedSlice } from "../../chat/queue-handoff";
 import { restoreQueued, type QueuedImage } from "../../chat/queue-restore";
 import { readQueueSession, sendQueuedNow } from "../../chat/queue-send-now";
 import { previewExcerpt, QuotePreview } from "../../chat/QuotePreview";
@@ -242,6 +243,13 @@ function QueuePanelBody({
   const [sentNow, setSentNow] = useState<Set<string>>(() => new Set());
   const [withdraw, setWithdraw] = useState<Withdrawal | null>(null);
   const mounted = useRef(true);
+  // The panel is keyed by manager, session and draft. Cancel only the preflight
+  // read on teardown, leaving any already submitted edit to finish normally.
+  const editLookup = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => {
+    editLookup.current?.abort();
+    editLookup.current = null;
+  }, []);
   const nextToken = useRef(0);
   const inFlight = useRef<number | null>(null);
   const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -330,11 +338,13 @@ function QueuePanelBody({
   const folds = shown.length > FOLD_OVER;
   const visible = folds && !expanded ? shown.slice(0, FOLDED_ROWS) : shown;
   const current = useRef(ownRows);
+  const currentQueueKey = useRef(queueKey);
   useLayoutEffect(() => {
     current.current = ownRows;
+    currentQueueKey.current = queueKey;
     const box = region.current?.closest("[data-composer-top]")?.parentElement;
     if (box) composerEl.current = box;
-  }, [ownRows]);
+  }, [ownRows, queueKey]);
   const newest = visibleOptimistic.at(-1)?.id;
   useLayoutEffect(() => {
     if (!newest || compact) return;
@@ -462,11 +472,20 @@ function QueuePanelBody({
       }
       const before = checked?.rows ?? ownRows;
       const source = checked?.session ?? session;
-      if (!targetEdit && source.assistant && source.agent === "codex" && !source.capabilities?.queue_revision) {
-        // Never attach a newer revision to an edit chosen on an older display.
-        const latest = await readQueueSession(targetMid, targetSid, source.manager);
-        if (latest) upsertSession(latest);
-        throw new Error(t("chat-queuepanel.changed"));
+      if (!targetEdit && !checked?.session && source.assistant && source.agent === "codex" && !source.capabilities?.queue_revision) {
+        // Use a delivery read so a detail GET started before this edit cannot authorize it.
+        const controller = new AbortController();
+        editLookup.current = controller;
+        const latest = await readQueueSession(targetMid, targetSid, source.manager, controller.signal);
+        editLookup.current = null;
+        if (controller.signal.aborted || !isMountedRun()) return { sent: false };
+        if (deadline !== undefined && Date.now() >= deadline) throw new UnconfirmedWithdrawal();
+        if (!latest || currentQueueKey.current !== queueKey) throw new Error(t("chat-queuepanel.changed"));
+        const fresh = ownQueuedSlice(latest);
+        if (latest.capabilities?.queue_revision || fresh.length !== before.length || fresh.some((raw, i) => raw !== before[i].raw)) {
+          upsertSession(latest);
+          throw new Error(t("chat-queuepanel.changed"));
+        }
       }
       const finish = planEdit(keep, before);
       let matched = false;
@@ -612,7 +631,10 @@ function QueuePanelBody({
     if (!withdraw || !mounted.current) return;
     if (!editable || waitingForPeers || originalQueue !== queueKey || Date.now() >= withdraw.deadline) return retryWithdraw();
     // A later lookup cannot authorize deleting a replacement with the same caption.
-    if (source && session.capabilities?.queue_revision && source.capabilities?.queue_revision !== session.capabilities.queue_revision) return retryWithdraw();
+    if (source && source.capabilities?.queue_revision !== session.capabilities?.queue_revision) {
+      if (source.capabilities?.queue_revision) upsertSession(source);
+      return retryWithdraw();
+    }
     const { id, del, entry, deadline } = withdraw;
     const rows = source ? preview(source, optimistic) : ownRows;
     const i = rows.findIndex(row => row.id === id);

@@ -44,6 +44,72 @@ const click = (el: Element) => act(() => el.dispatchEvent(new MouseEvent("click"
 const key = (el: Element, k: string) => act(() => el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })));
 const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
 
+describe("Codex queue revisions", () => {
+  const codex: Session = { ...session, assistant: true, agent: "codex", queued: ["A", "B"], capabilities: { queue_edit: true } };
+  const page = (row?: Session) => ({
+    sessions: row ? [row] : [], remove: [], total: row ? 1 : 0, has_more: false, revision: "fresh",
+  });
+  const revised = { ...codex, capabilities: { ...codex.capabilities, queue_revision: "new" } };
+
+  it("rejects a revisionless lookup overtaken by a push with the same text", async () => {
+    let resolve!: (value: ReturnType<typeof page>) => void;
+    vi.mocked(api).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+    const notify = vi.fn();
+    const draw = (row: Session) => render(<QueuePanel session={row} draftKey="push" canEdit onNotify={notify} />);
+    draw(codex);
+    click(within(0, "[data-queue-delete]"));
+    draw(revised);
+    resolve(page(codex));
+    await settle();
+    expect(calls()).toEqual([[expect.stringMatching(/^\/sessions\?/), undefined]]);
+    expect(notify).toHaveBeenCalledWith(t("chat-queuepanel.failed", { error: t("chat-queuepanel.changed") }), "error");
+  });
+
+  it("keeps the displayed revision on a versioned edit", async () => {
+    vi.mocked(api).mockResolvedValueOnce({ queue: revised.queued });
+    render(<QueuePanel session={revised} draftKey="versioned" canEdit />);
+    click(within(0, "[data-queue-delete]"));
+    await settle();
+    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [1], expected_queue: codex.queued, expected_queue_revision: "new" }]]);
+  });
+
+  it.each(["delete", "edit", "reorder"])("allows %s after confirming an older peer's queue", async (action) => {
+    vi.mocked(api).mockResolvedValueOnce(page(codex)).mockResolvedValueOnce({ queue: codex.queued });
+    const restore = vi.fn();
+    render(<QueuePanel session={codex} draftKey="legacy" canEdit onRestoreQueued={restore} />);
+    if (action === "reorder") key(within(0, "[data-queue-handle]"), "End");
+    else click(within(0, `[data-queue-${action}]`));
+    await settle();
+    expect(calls().slice(1)).toEqual([["/sessions/m/s/queue", { keep: action === "reorder" ? [1, 0] : [1], expected_queue: codex.queued }]]);
+    expect(restore).toHaveBeenCalledTimes(action === "edit" ? 1 : 0);
+  });
+
+  it.each(["changed", "revision arrived", "missing", "offline"])("requires a retry when %s", async (reason) => {
+    const notify = vi.fn();
+    if (reason === "offline") vi.mocked(api).mockRejectedValueOnce(new Error("offline"));
+    else vi.mocked(api).mockResolvedValueOnce(page(reason === "missing" ? undefined :
+      reason === "changed" ? { ...codex, queued: ["B", "A"] } : revised));
+    render(<QueuePanel session={codex} draftKey="stale" canEdit onNotify={notify} />);
+    click(within(0, "[data-queue-delete]"));
+    await settle();
+    expect(calls()).toEqual([[expect.stringMatching(/^\/sessions\?/), undefined]]);
+    expect(notify).toHaveBeenCalledWith(t("chat-queuepanel.failed", { error: t("chat-queuepanel.changed") }), "error");
+  });
+
+  it.each([false, true])("checks a pending withdrawal when a revision arrives: %s", async (arrived) => {
+    const pending = [{ id: "post", raw: "A", before: [], queued: true, posting: false }];
+    const notify = vi.fn(), restore = vi.fn();
+    vi.mocked(api).mockResolvedValueOnce(page(arrived ? revised : codex)).mockResolvedValueOnce({ queue: codex.queued });
+    render(<QueuePanel session={{ ...codex, queued: [] }} draftKey="receipt" canEdit pending={pending} optimistic={pending}
+      cancelQueued={() => false} onNotify={notify} onRestoreQueued={restore} />);
+    click(within(0, "[data-queue-edit]"));
+    await settle();
+    expect(calls().slice(1)).toEqual(arrived ? [] : [["/sessions/m/s/queue", { keep: [1], expected_queue: codex.queued }]]);
+    expect(restore).toHaveBeenCalledTimes(arrived ? 0 : 1);
+    if (arrived) expect(notify).toHaveBeenCalledWith(t("chat-queuepanel.withdraw_retry"), "error");
+  });
+});
+
 describe("QueuePanel row actions", () => {
   it("returns to its own preview editor after deleting a queued message", async () => {
     const { registerPreviewEditor } = await import("../../lib/dock-focus");

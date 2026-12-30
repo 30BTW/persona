@@ -93,7 +93,7 @@ func CodexEditQueue(ctx context.Context, call CodexQueueCallFunc, d CodexEditQue
 		ids[e.ID()] = true
 	}
 	for _, i := range again {
-		if move := moveQueueEntry(ctx, call, thread, entries[i], ids); move != nil {
+		if move, moved := moveQueueEntry(ctx, call, thread, entries[i], ids); !moved {
 			return failed(i, move)
 		}
 	}
@@ -153,27 +153,32 @@ type QueueMove struct {
 	target                           uint8
 }
 
-func moveQueueEntry(ctx context.Context, call CodexQueueCallFunc, thread string, e CodexQueueEntry, ids map[string]bool) *QueueMove {
+func moveQueueEntry(ctx context.Context, call CodexQueueCallFunc, thread string, e CodexQueueEntry, ids map[string]bool) (*QueueMove, bool) {
 	m := &QueueMove{thread: thread, original: e.ID(), client: uuid.NewString()}
 	params, err := json.Marshal(map[string]any{"threadId": thread, "clientUserMessageId": m.client, "input": e.Inputs()})
 	if err != nil {
-		return m
+		return m, false
 	}
 	var result struct{ QueuedSubmission struct{ ID string } }
 	err = call(ctx, "thread/queue/add", params, &result)
+	var rejected *nodekit.CodexError
+	if errors.As(err, &rejected) {
+		// A rejected append failed the move but cannot leave a late copy.
+		return nil, false
+	}
 	id := result.QueuedSubmission.ID
 	if err == nil && id != "" && !ids[id] {
 		ids[id] = true
 		m.copyID = id
 		deleted, deleteErr := deleteQueueEntry(ctx, call, thread, e.ID())
 		if deleted {
-			return nil
+			return nil, true
 		}
 		var denied *nodekit.CodexError
 		if deleteErr != nil && !errors.As(deleteErr, &denied) {
 			// The delete might still commit. Never undo the replacement in this state.
 			m.target = removeOriginal
-			return m
+			return m, false
 		}
 		if deleteErr == nil {
 			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -181,7 +186,7 @@ func moveQueueEntry(ctx context.Context, call CodexQueueCallFunc, thread string,
 			m.target = removeCopy
 			// Explicitly taken. Never leave a second copy behind if we can withdraw it.
 			_, _ = deleteQueueEntry(cleanup, call, thread, id)
-			return m
+			return m, false
 		}
 	}
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -189,5 +194,5 @@ func moveQueueEntry(ctx context.Context, call CodexQueueCallFunc, thread string,
 	if items, err := ListCodexQueue(cleanup, call, thread); err == nil {
 		m.reconcile(cleanup, call, items)
 	}
-	return m
+	return m, false
 }

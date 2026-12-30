@@ -346,3 +346,33 @@ func TestCodexMoveConsumedDuringCleanup(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexQueueMoveAppendFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"rejected", &nodekit.CodexError{Message: "denied"}, 0},
+		{"timeout", context.DeadlineExceeded, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := pairWire()
+			adds := 0
+			call := func(ctx context.Context, method string, p json.RawMessage, out any) error {
+				if method == "thread/queue/add" {
+					adds++
+					return tc.err
+				}
+				return w.call(ctx, method, p, out)
+			}
+			if err := w.editPair(t, call, 1, 0); refusalCode(err) != "queue_edit_in_doubt" {
+				t.Fatalf("reorder error = %v", err)
+			}
+			w.refreshPair(t, call)
+			if adds != 1 || len(w.recovery.moves) != tc.want || !slices.Equal(wireTags(w.entries), []string{"a", "b"}) {
+				t.Fatalf("adds=%d moves=%d want=%d queue=%v", adds, len(w.recovery.moves), tc.want, wireTags(w.entries))
+			}
+		})
+	}
+}
