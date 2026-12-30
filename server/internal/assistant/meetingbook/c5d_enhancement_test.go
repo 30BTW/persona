@@ -33,10 +33,10 @@ func TestRecordingC5dEnhancementParity(t *testing.T) {
 	}
 	engine := &kb.Engine{Store: store}
 	runtime := NewRecordingRuntime(true, true, nil)
-	runtime.BindCandidateRun("run-1", 1)
+	runtime.BindCandidateRun("run-1", 1, nil, func() bool { return true })
 	runtime.SetCandidateReady("run-1", 1, true)
 	transport := &parityEnhancementTransport{}
-	runtime.SetEnhancementTransport(transport)
+	runtime.enhancement = transport
 	provider := NewCandidateEnhancement(engine, runtime)
 	const id = "22222222-2222-4222-8222-222222222222"
 

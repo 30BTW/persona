@@ -98,10 +98,9 @@ func (c *candidateRun) open() error {
 	if !c.s.mayWrite(c.id) {
 		return errors.New("the package's source, grants or routes did not verify")
 	}
-	writer.SetConnections(c)
-	writer.SetEnhancementTransport(c)
-	writer.SetRoomToolTransport(c)
-	writer.BindCandidateRun(c.runID, c.generation)
+	if !writer.BindCandidateRun(c.runID, c.generation, c, func() bool { return c.program.Generation() == c.generation }) {
+		return errRunEnded
+	}
 	capture, err := meetingbook.NewCaptureBridge(c.program.Spec().Socket, c.token,
 		meetingbook.WithCaptureAskFromCaptions(), meetingbook.WithCaptureMarkOwnerAsked())
 	if err != nil {

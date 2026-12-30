@@ -233,7 +233,7 @@ func TestOwnerReadDocumentsAreFilteredBeforeTheyAreStored(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runtime := NewRecordingRuntime(true, true, &Ports{knowledge: tc.knowledge})
-			runtime.BindCandidateRun("run-1", 1)
+			runtime.BindCandidateRun("run-1", 1, nil, func() bool { return true })
 			bridge := &upsertBridge{}
 			if err := runtime.BindCandidateCapture("run-1", 1, bridge); err != nil {
 				t.Fatal(err)

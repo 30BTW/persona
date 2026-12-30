@@ -34,16 +34,6 @@ func NewCandidateEnhancement(engine *kb.Engine, runtime *RecordingRuntime) *Cand
 	return &CandidateEnhancement{engine: engine, runtime: runtime}
 }
 
-// SetEnhancementTransport installs the current verified candidate transport.
-func (r *RecordingRuntime) SetEnhancementTransport(transport CandidateEnhancementTransport) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	r.enhancement = transport
-	r.mu.Unlock()
-}
-
 // Supplied reports whether something supplies recording now (kb's recordingSupplied): the knowledge base may open before
 // the extension manager has loaded the package.
 func (p *CandidateEnhancement) Supplied() bool { return p.runtime == nil || p.runtime.Enabled() }

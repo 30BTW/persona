@@ -29,6 +29,7 @@ type fakeProgram struct {
 	ended      context.Context
 	end        context.CancelFunc
 	watched    []chan struct{} // closed once a watcher of the run has finished
+	afterRead  func()          // what happens once, right after somebody read the generation
 }
 
 func (p *fakeProgram) up() {
@@ -61,8 +62,13 @@ func (p *fakeProgram) writes() bool {
 
 func (p *fakeProgram) Generation() uint64 {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.generation
+	generation, then := p.generation, p.afterRead
+	p.afterRead = nil
+	p.mu.Unlock()
+	if then != nil {
+		then()
+	}
+	return generation
 }
 
 func (p *fakeProgram) Spec() host.Spec { return host.Spec{Socket: p.socket} }
@@ -98,6 +104,8 @@ type fakeHost struct {
 	program *fakeProgram
 	spec    host.Spec // what the program was started with; its supervisor starts it again with the same
 
+	beforePackage func() // what happens once, as somebody asks for the package
+
 	mu       sync.Mutex
 	pkg      *extension.Extension
 	signed   bool
@@ -115,6 +123,10 @@ func (h *fakeHost) Program() host.Program {
 }
 
 func (h *fakeHost) Package() *extension.Extension {
+	if then := h.beforePackage; then != nil {
+		h.beforePackage = nil
+		then()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.pkg == nil {
@@ -145,7 +157,7 @@ func runningHost() *fakeHost {
 // openWriter opens recording for the host's current run, without an activation, and returns its token.
 func openWriter(svc *Service, program *fakeProgram) (token string) {
 	svc.storeCredential(moduleID, "run", "run-token")
-	svc.deps.Writer.BindCandidateRun("run", program.Generation())
+	svc.deps.Writer.BindCandidateRun("run", program.Generation(), nil, func() bool { return true })
 	svc.deps.Writer.SetCandidateReady("run", program.Generation(), true)
 	return "run-token"
 }

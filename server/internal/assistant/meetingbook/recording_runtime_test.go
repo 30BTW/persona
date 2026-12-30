@@ -18,7 +18,7 @@ func TestEnterNamesTheOpenRun(t *testing.T) {
 	if _, _, ok := enter(rt); ok {
 		t.Error("admitted before any run")
 	}
-	rt.BindCandidateRun("run-1", 1)
+	rt.BindCandidateRun("run-1", 1, nil, func() bool { return true })
 	if _, _, ok := enter(rt); ok {
 		t.Error("admitted to a run that was not activated")
 	}
@@ -32,7 +32,7 @@ func TestEnterNamesTheOpenRun(t *testing.T) {
 	}
 	for name, off := range map[string]*RecordingRuntime{"the module is off": NewRecordingRuntime(false, true, nil),
 		"nothing supplies recording": NewRecordingRuntime(true, false, nil), "there is no runtime": nil} {
-		off.BindCandidateRun("run-1", 1)
+		off.BindCandidateRun("run-1", 1, nil, func() bool { return true })
 		off.SetCandidateReady("run-1", 1, true)
 		if _, _, ok := enter(off); ok || off.Ready() || off.Capture() != nil {
 			t.Errorf("%s: admitted %v, ready %v, capture %v", name, ok, off.Ready(), off.Capture())
@@ -42,12 +42,12 @@ func TestEnterNamesTheOpenRun(t *testing.T) {
 
 func TestRecordingC5dStaleRunCannotWrite(t *testing.T) {
 	rt := NewRecordingRuntime(true, true, nil)
-	rt.BindCandidateRun("run-1", 1)
+	rt.BindCandidateRun("run-1", 1, nil, func() bool { return true })
 	rt.SetCandidateReady("run-1", 1, true)
 	if !rt.Ready() {
 		t.Fatal("current verified run is not ready")
 	}
-	rt.BindCandidateRun("run-1", 2)
+	rt.BindCandidateRun("run-1", 2, nil, func() bool { return true })
 	if rt.Ready() {
 		t.Fatal("a generation-only replacement inherited readiness")
 	}
@@ -55,7 +55,7 @@ func TestRecordingC5dStaleRunCannotWrite(t *testing.T) {
 	if rt.Ready() {
 		t.Fatal("old generation opened a replacement that kept the same opaque run id")
 	}
-	rt.BindCandidateRun("run-2", 3)
+	rt.BindCandidateRun("run-2", 3, nil, func() bool { return true })
 	if rt.Ready() {
 		t.Fatal("new run identity inherited readiness")
 	}

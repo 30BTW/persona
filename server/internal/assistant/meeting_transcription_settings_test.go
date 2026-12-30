@@ -186,7 +186,7 @@ func (f *settingsTranscribers) set(info extwire.TranscriptionInfo, err error) {
 // transcription is looked at only while it is (#38778).
 func startRecording(s *Service) {
 	runtime := meetingbook.NewRecordingRuntime(true, true, nil)
-	runtime.BindCandidateRun("run", 1)
+	runtime.BindCandidateRun("run", 1, nil, func() bool { return true })
 	runtime.SetCandidateReady("run", 1, true)
 	s.backgroundComponents.recordingRuntime = runtime
 }

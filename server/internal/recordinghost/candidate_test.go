@@ -179,7 +179,7 @@ func TestActivationRefusesAPackageThatMayNotWrite(t *testing.T) {
 func TestRecordingClosesWhenTheRunEndedBeforeItWasWatched(t *testing.T) {
 	svc, h := candidateService(t)
 	writer := svc.deps.Writer
-	writer.BindCandidateRun("run", 1)
+	writer.BindCandidateRun("run", 1, nil, func() bool { return true })
 	writer.SetCandidateReady("run", 1, true)
 	(&candidateRun{s: svc, id: moduleID, program: new(host.Proc), runID: "run", generation: 1}).closeWithRun()
 	if writer.Ready() || h.changed != 1 {
@@ -218,6 +218,76 @@ func TestARequestIsNotHandedToTheNextRun(t *testing.T) {
 	w := request(svc, moduleID, "GET /api/v1/recordings/r1/live", func(*http.Request) { t.Error("the next run was reached") })
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("answered %d, want 503", w.Code)
+	}
+}
+
+// The program restarts right after a request read the generation of the run before: the request does not take the next
+// run's credential for the old one, so the next run is activated and served.
+func TestARequestDuringARestartLeavesTheNextRunItsCredential(t *testing.T) {
+	svc, h := candidateService(t)
+	first, token := startRun(t, svc, h)
+	if svc.activate(moduleID, first); !svc.deps.Writer.Ready() {
+		t.Fatal("the first run was not activated")
+	}
+	var next, nextToken string
+	restarted := make(chan struct{})
+	restart := func() {
+		defer close(restarted)
+		h.program.down()
+		next, nextToken = h.comeUp(t)
+	}
+	h.program.mu.Lock()
+	h.program.afterRead = func() {
+		if !svc.mu.TryLock() { // the reader holds the credentials: the restart has to wait for it
+			go restart()
+			return
+		}
+		svc.mu.Unlock()
+		restart()
+	}
+	h.program.mu.Unlock()
+	request(svc, moduleID, uploadRoute, func(r *http.Request) {
+		if got, _ := host.ProxyCredential(r.Context()); got != token {
+			t.Errorf("a request let in to the first run carries token %q, want that run's", got)
+		}
+	})
+	<-restarted
+	if svc.activate(moduleID, next); !svc.deps.Writer.Ready() {
+		t.Fatal("the next run was not activated")
+	}
+	sent := ""
+	if w := request(svc, moduleID, uploadRoute, func(r *http.Request) { sent, _ = host.ProxyCredential(r.Context()) }); sent != nextToken {
+		t.Errorf("answered %d with token %q, want the next run's", w.Code, sent)
+	}
+}
+
+// The first run's activation stands still halfway while the program restarts and the next run is activated: as it goes on,
+// it takes nothing back from the next run.
+func TestALateActivationLeavesTheNextRunOpen(t *testing.T) {
+	svc, h := candidateService(t)
+	writer := svc.deps.Writer
+	first, _ := startRun(t, svc, h)
+	var next, nextToken string
+	h.beforePackage = func() {
+		h.program.down()
+		next, nextToken = h.comeUp(t)
+		if svc.activate(moduleID, next); !writer.Ready() {
+			t.Fatal("the next run was not activated")
+		}
+	}
+	svc.activate(moduleID, first)
+	if runID, generation := writer.RunIdentity(); next == "" || runID != next || generation != 2 || !writer.Ready() {
+		t.Errorf("run %q generation %d is ready %v, want run %q generation 2 still open", runID, generation, writer.Ready(), next)
+	}
+	sent := ""
+	if w := request(svc, moduleID, uploadRoute, func(r *http.Request) { sent, _ = host.ProxyCredential(r.Context()) }); sent != nextToken {
+		t.Errorf("an upload was answered %d with token %q, want the next run's", w.Code, sent)
+	}
+	h.program.mu.Lock()
+	h.program.detail = `{"phone_ids":["phone"]}`
+	h.program.mu.Unlock()
+	if ids, err := writer.RecordingConnectionIDs(t.Context()); err != nil || !ids["phone"] {
+		t.Errorf("the open connections are asked of the first run: %v, %v", ids, err)
 	}
 }
 

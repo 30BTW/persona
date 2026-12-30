@@ -17,10 +17,10 @@ func (f *recordingRoomToolFake) RoomToolCall(_ context.Context, recording, name 
 
 func TestRecordingC5dRoomToolsRouteThroughSingleRuntime(t *testing.T) {
 	runtime := NewRecordingRuntime(true, true, nil)
-	runtime.BindCandidateRun("run-1", 1)
+	runtime.BindCandidateRun("run-1", 1, nil, func() bool { return true })
 	runtime.SetCandidateReady("run-1", 1, true)
 	transport := &recordingRoomToolFake{}
-	runtime.SetRoomToolTransport(transport)
+	runtime.roomTools = transport
 	names := []string{"meeting_lines", "meeting_earlier", "meeting_photo_note", "meeting_topics_set",
 		"meeting_highlights_set", "meeting_artifacts", "meeting_read_doc"}
 	if len(names) != 7 {

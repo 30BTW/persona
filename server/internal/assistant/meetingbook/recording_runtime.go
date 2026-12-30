@@ -17,6 +17,13 @@ type Connections interface {
 	ConnectionIDs(context.Context) (map[string]bool, error)
 }
 
+// CandidateRun is what the host asks of one run of the recording program.
+type CandidateRun interface {
+	Connections
+	CandidateEnhancementTransport
+	CandidateRoomToolTransport
+}
+
 // RecordingRuntime is the only process-wide answer to "is recording present, and which run of its program may write".
 // One run may, once it was activated, and only until it ends.
 type RecordingRuntime struct {
@@ -80,15 +87,6 @@ func (r *RecordingRuntime) Ports() *Ports {
 	return r.ports
 }
 
-func (r *RecordingRuntime) SetConnections(connections Connections) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	r.connections = connections
-	r.mu.Unlock()
-}
-
 // SetCandidateReady is called only by the generation-bound Manager coordinator after verification. Changing run id
 // always revokes readiness first; a stale callback cannot mark the replacement ready.
 func (r *RecordingRuntime) SetCandidateReady(runID string, generation uint64, ready bool) {
@@ -105,15 +103,20 @@ func (r *RecordingRuntime) SetCandidateReady(runID string, generation uint64, re
 	r.ready = ready
 }
 
-// BindCandidateRun installs the current verified run identity without opening admission.
-func (r *RecordingRuntime) BindCandidateRun(runID string, generation uint64) {
+// BindCandidateRun makes run the current one, without opening admission, if it is live. live is asked under the lock that
+// binds: an activation that comes late takes nothing from the run after it.
+func (r *RecordingRuntime) BindCandidateRun(runID string, generation uint64, run CandidateRun, live func() bool) bool {
 	if r == nil {
-		return
+		return false
 	}
 	r.mu.Lock()
-	r.runID, r.generation = runID, generation
-	r.ready = false
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	if !live() {
+		return false
+	}
+	r.runID, r.generation, r.ready = runID, generation, false
+	r.connections, r.enhancement, r.roomTools = run, run, run
+	return true
 }
 
 func (r *RecordingRuntime) RunIdentity() (runID string, generation uint64) {

@@ -16,15 +16,6 @@ type CandidateRoomToolTransport interface {
 	RoomToolCall(ctx context.Context, recording, name string, args json.RawMessage) (text string, failed bool, sources json.RawMessage, err error)
 }
 
-func (r *RecordingRuntime) SetRoomToolTransport(transport CandidateRoomToolTransport) {
-	if r == nil {
-		return
-	}
-	r.mu.Lock()
-	r.roomTools = transport
-	r.mu.Unlock()
-}
-
 // RoomToolCall admits one tool call for the whole host-side round trip and pins the current candidate generation.
 // The recording id comes from the authoritative Guest/Room mapping, never from model-supplied tool arguments.
 func (r *RecordingRuntime) RoomToolCall(ctx context.Context, recording, name string, args json.RawMessage) (proto.ToolResult, error) {

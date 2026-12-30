@@ -339,31 +339,25 @@ func (s *Service) ChoiceChanged() {
 }
 
 // runCredential returns the current run token only for a live, matching
-// generation.
+// generation. The generation is read under the credentials' lock: a run's
+// credential is stored after the run before it has ended, so whoever finds it
+// here cannot still see that run's generation and bind the credential to it.
 func (s *Service) runCredential(id string, generation uint64) (runID, token string, ok bool) {
-	if !s.serves(id) || generation == 0 {
-		return "", "", false
-	}
-	current := s.InstanceGeneration(id)
-	if current == 0 || current != generation {
+	program := s.program(id)
+	if !s.serves(id) || generation == 0 || program == nil {
 		return "", "", false
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if program.Generation() != generation {
+		return "", "", false
+	}
 	c := s.creds[id]
-	if c == nil || c.runID == "" || c.token == "" {
-		s.mu.Unlock()
+	if c == nil || c.runID == "" || c.token == "" || c.generation != 0 && c.generation != generation {
 		return "", "", false
 	}
-	if c.generation != 0 && c.generation != generation {
-		s.mu.Unlock()
-		return "", "", false
-	}
-	if c.generation == 0 {
-		c.generation = generation
-	}
-	runID, token = c.runID, c.token
-	s.mu.Unlock()
-	return runID, token, true
+	c.generation = generation
+	return c.runID, c.token, true
 }
 
 func (s *Service) storeCredential(id, runID, token string) {

@@ -327,7 +327,7 @@ func (fx *apiRouteFixture) serveRecordingHost(t *testing.T, grants *handoffGrant
 	svc.BindRun(fx.hp.id, &spec)
 	env := spec.StartEnv()
 	run := tokenFromEnv(env, "PERSONA_RECORDING_C5D_RUN_ID")
-	writer.BindCandidateRun(run, 1)
+	writer.BindCandidateRun(run, 1, nil, func() bool { return true })
 	writer.SetCandidateReady(run, 1, true)
 	fx.h.opts.Runtime = svc
 	fx.hp.setProxy(fx.hp.id)

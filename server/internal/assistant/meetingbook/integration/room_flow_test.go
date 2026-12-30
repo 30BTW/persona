@@ -116,7 +116,7 @@ func TestAMeetingsRoomFromItsStartToItsDeletion(t *testing.T) {
 			t.Errorf("stop the assistant: Serve = %v, want context.Canceled", err)
 		}
 	})
-	svc.RecordingRuntime().BindCandidateRun("run", 1)
+	svc.RecordingRuntime().BindCandidateRun("run", 1, nil, func() bool { return true })
 	svc.RecordingRuntime().SetCandidateReady("run", 1, true)
 	if !svc.RecordingRuntime().Ready() {
 		t.Skip("recording is not in this build")

@@ -211,7 +211,9 @@ func TestRequestsFollowARunThatWasOpen(t *testing.T) {
 		runID, token := startRun(t, svc, h)
 		request(svc, moduleID, uploadRoute, func(*http.Request) { t.Error("let in before the run was activated") })
 		opened.Store(token, true)
-		svc.activate(moduleID, runID)
+		if svc.activate(moduleID, runID); !svc.deps.Writer.Ready() {
+			t.Error("a run was not activated")
+		}
 		request(svc, moduleID, uploadRoute, func(*http.Request) { letIn.Add(1) })
 		h.program.down()
 	}

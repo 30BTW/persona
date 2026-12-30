@@ -1016,7 +1016,11 @@ func (m *marketRecording) status() (state, why string) {
 func (m *marketRecording) crash() {
 	m.t.Helper()
 	pids := m.starts()
-	if err := syscall.Kill(pids[len(pids)-1], syscall.SIGTERM); err != nil { // SIGKILL reads as out of memory, with a long wait
+	program, err := os.FindProcess(pids[len(pids)-1])
+	if err != nil {
+		m.t.Fatal(err)
+	}
+	if err := program.Signal(syscall.SIGTERM); err != nil { // SIGKILL reads as out of memory, with a long wait
 		m.t.Fatal(err)
 	}
 }

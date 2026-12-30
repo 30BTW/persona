@@ -108,7 +108,7 @@ func TestTheHostTakesTheExtensionsEndBatch(t *testing.T) {
 		cancel()
 		_ = assistant.NewBusHub(assistant.BusOptions{}).Serve(ctx, svc)
 	})
-	svc.RecordingRuntime().BindCandidateRun("run", 1)
+	svc.RecordingRuntime().BindCandidateRun("run", 1, nil, func() bool { return true })
 	svc.RecordingRuntime().SetCandidateReady("run", 1, true)
 	host := svc.RecordingBridge().(*meetingbook.Ports).HostC5c2Port().(interface {
 		EnsureRoom(context.Context, meetingbook.DomainRef) (meetingbook.EnsureRoomResult, error)

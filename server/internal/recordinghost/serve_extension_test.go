@@ -174,7 +174,7 @@ func TestAdmissionFollowsTheUploadLock(t *testing.T) {
 		program := svc.deps.Instances.(*fakeHost).program
 		program.up()
 		svc.storeCredential(moduleID, "next", "next-token")
-		svc.deps.Writer.BindCandidateRun("next", program.Generation())
+		svc.deps.Writer.BindCandidateRun("next", program.Generation(), nil, func() bool { return true })
 		svc.deps.Writer.SetCandidateReady("next", program.Generation(), true)
 		unlock()
 		if token := <-reachedBy; token != "next-token" {
