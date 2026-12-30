@@ -17,9 +17,11 @@ import (
 
 type timelineCacheHost struct {
 	Host
-	life        context.Context
+	life context.Context
+
 	history, fp string
 	items       []proto.Item
+	hist        *timelineHistoryFake
 	calls       int
 }
 
@@ -28,11 +30,16 @@ func (h *timelineCacheHost) TimelineHighlightsEnabled(context.Context) bool { re
 func (h *timelineCacheHost) ModelPaused(error) (bool, bool)                 { return false, false }
 func (h *timelineCacheHost) InfoTagFailure(error) string                    { return "synthetic" }
 func (h *timelineCacheHost) ConversationEvent(context.Context, string, any) {}
-func (h *timelineCacheHost) TimelineImportanceFingerprint(context.Context) (string, error) {
+func (h *timelineCacheHost) PurposeModelFingerprint(context.Context, string) (string, error) {
 	return h.fp, nil
 }
-func (h *timelineCacheHost) ReadTimelineImportanceItems(_ context.Context, _, _, _ string, turns int, _ bool) (string, []proto.Item, bool) {
-	return h.history, h.items[max(0, len(h.items)-2*turns):], true
+func (h *timelineCacheHost) TimelineHistory(context.Context) TimelineHistoryStore {
+	return h.hist
+}
+
+// LogicalTimelinePage serves the fixture's items as one page for tests that adopt a logical conversation.
+func (h *timelineCacheHost) LogicalTimelinePage(context.Context, *db.LogicalConversation, *int, int) ([]proto.Item, bool, error) {
+	return h.items, false, nil
 }
 func (h *timelineCacheHost) Chat(ctx context.Context, r ai.Request) (ai.Reply, error) {
 	h.calls++
@@ -55,6 +62,7 @@ func (h *timelineCacheHost) TimelineImportancePurposeModel() *ai.Client {
 }
 func newTimelineCacheHost(n int) *timelineCacheHost {
 	h := &timelineCacheHost{life: context.Background(), history: "h", fp: "fp"}
+	h.hist = &timelineHistoryFake{history: &h.history, items: &h.items}
 	for i := 0; i < n; i++ {
 		h.items = append(h.items, proto.Item{ID: fmt.Sprintf("u%d#0", i), Seq: 2*i + 1, Role: "user", Kind: proto.KindText, Text: "question", TS: time.Now()}, proto.Item{ID: fmt.Sprintf("a%d#0", i), Seq: 2*i + 2, Role: "assistant", Kind: proto.KindText, Text: "answer", TS: time.Now()})
 	}

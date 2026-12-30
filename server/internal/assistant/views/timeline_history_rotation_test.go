@@ -14,7 +14,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
-	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -28,7 +27,7 @@ type rotationHost struct {
 	most      int                                // the most turns one read reaches; 0: all it is asked for
 	words     string                             // added to every reason: a model that words the same judgment anew
 	asked     []proto.UserInputItemID            // a single judgment names no turn: ""
-	readTurns []int                              // the requested bounded read sizes
+	readTurns []int                              // the bounded page sizes the history fake served
 	prev      []string                           // the last single judgment's prev
 	prevs     map[proto.UserInputItemID][]string // each batched turn's latest prev
 	events    chan struct{}
@@ -45,11 +44,20 @@ func (h *rotationHost) Store() platform.Store {
 
 func (h *rotationHost) PendingInteractionsForSession(string, string) []proto.Interaction { return nil }
 func (h *rotationHost) OpenTaskPlansForSession(context.Context, string) []time.Time      { return nil }
-func (h *rotationHost) LoadHighlightItemMeta(context.Context, string, string, string, []proto.UserInputPosition, []saved.Star) map[string]db.ConversationItemSummary {
-	return nil
+
+// The rotation fixtures use machine "m" sessions that the fake hub does not list, so eligibility sees an
+// assistant conversation through the same session fact the moved rule reads.
+func (h *rotationHost) DecoratedSession(string, string) (proto.Session, bool) {
+	return proto.Session{Assistant: true}, true
 }
-func (h *rotationHost) IsTimelineImportanceEligible(context.Context, string, string) bool {
-	return true
+func (h *rotationHost) Session(context.Context, string, string) (proto.Session, bool) {
+	return proto.Session{Assistant: true}, true
+}
+
+func (h *rotationHost) TimelineHistory(context.Context) TimelineHistoryStore {
+	h.hist.windowTurns = func() int { return h.most }
+	h.hist.onPage = func(turns int) { h.readTurns = append(h.readTurns, turns) }
+	return h.hist
 }
 
 // failingMove is the database while it does not move judgments to another token, or does not find them (fail).
@@ -73,14 +81,6 @@ func (s *failingMove) EarlierTimelineTurnJudgments(ctx context.Context, want []d
 }
 
 func (h *rotationHost) ConversationEvent(context.Context, string, any) { h.events <- struct{}{} }
-
-func (h *rotationHost) ReadTimelineImportanceItems(ctx context.Context, machine, session, history string, turns int, live bool) (string, []proto.Item, bool) {
-	h.readTurns = append(h.readTurns, turns)
-	if h.most > 0 {
-		turns = min(turns, h.most)
-	}
-	return h.timelineCacheHost.ReadTimelineImportanceItems(ctx, machine, session, history, turns, live)
-}
 
 // say adds a turn n with its answer.
 func (h *rotationHost) say(n int) {

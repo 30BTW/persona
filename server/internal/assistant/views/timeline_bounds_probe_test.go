@@ -67,12 +67,12 @@ func (h *timelineProbeHost) InfoTagFailure(error) string { return "synthetic" }
 
 func (h *timelineProbeHost) ConversationEvent(context.Context, string, any) { h.events.Add(1) }
 
-func (h *timelineProbeHost) TimelineImportanceFingerprint(context.Context) (string, error) {
+func (h *timelineProbeHost) PurposeModelFingerprint(context.Context, string) (string, error) {
 	return h.fp, nil
 }
 
-func (h *timelineProbeHost) ReadTimelineImportanceItems(context.Context, string, string, string, int, bool) (string, []proto.Item, bool) {
-	return h.history, h.items, true
+func (h *timelineProbeHost) TimelineHistory(context.Context) TimelineHistoryStore {
+	return &timelineHistoryFake{history: &h.history, items: &h.items}
 }
 
 func (h *timelineProbeHost) Chat(ctx context.Context, r ai.Request) (ai.Reply, error) {

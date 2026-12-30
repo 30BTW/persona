@@ -18,10 +18,14 @@ type starHost struct{ onStore }
 func (starHost) PendingInteractionsForSession(string, string) []proto.Interaction { return nil }
 func (starHost) OpenTaskPlansForSession(context.Context, string) []time.Time      { return nil }
 
-func (starHost) LoadHighlightItemMeta(context.Context, string, string, string, []proto.UserInputPosition, []saved.Star) map[string]db.ConversationItemSummary {
-	return map[string]db.ConversationItemSummary{
-		"segment:two:line1#0": {Seq: 1, SourceFingerprint: "segment:two:abcdef0123456789abcdef0123456789"},
-		"segment:two:line2#0": {Seq: 2, SourceFingerprint: "segment:two:abcdef0123456789abcdef0123456789"},
+func (starHost) TimelineHistory(context.Context) TimelineHistoryStore {
+	history := "h"
+	return &timelineHistoryFake{
+		history: &history,
+		meta: map[string]db.ConversationItemSummary{
+			"segment:two:line1#0": {Seq: 1, SourceFingerprint: "segment:two:abcdef0123456789abcdef0123456789"},
+			"segment:two:line2#0": {Seq: 2, SourceFingerprint: "segment:two:abcdef0123456789abcdef0123456789"},
+		},
 	}
 }
 

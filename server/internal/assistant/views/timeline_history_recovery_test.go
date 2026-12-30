@@ -32,6 +32,8 @@ type timelineRecoveryFixture struct {
 func newTimelineRecoveryFixture(t *testing.T, d *db.DB, total int, marked map[int][]string) *timelineRecoveryFixture {
 	t.Helper()
 	h := &rotationHost{timelineCacheHost: newTimelineCacheHost(total), events: make(chan struct{}, 16)}
+	// The old host callback served the requested backfill window (44 turns); keep the history fake bounded to it.
+	h.most = timelineImportanceBackfillMax + 4
 	h.Host = newComponent(t, newFakeHub().withMachine(), d).host
 	for i := range h.items {
 		h.items[i].Text = fmt.Sprintf("%s %d", h.items[i].Text, i/2)
