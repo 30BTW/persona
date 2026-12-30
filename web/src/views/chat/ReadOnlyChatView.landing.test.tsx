@@ -102,6 +102,21 @@ it("lands on an assistant answer and upgrades its Markdown in the read-only tran
   expect(host.querySelector("[data-answer] strong")?.textContent).toBe("Ready");
 });
 
+it("keeps embedded history readable without message menus, hover actions or touch bars", async () => {
+  transcript.items = [question, { ...question, id: "answer", seq: 2, role: "assistant", text: "Archived reply" }];
+  await act(async () => root.render(<ReadOnlyChatView mid="m" sid="one" embedded />));
+  await imports();
+  await advance(800);
+  for (const selector of ["[data-user-bubble]", "[data-answer]"]) {
+    const row = host.querySelector(selector)!;
+    expect(row.textContent).toBeTruthy();
+    const menu = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    act(() => { row.dispatchEvent(menu); });
+    expect(menu.defaultPrevented).toBe(false);
+  }
+  expect(scroller().querySelector("button,[data-reply-bar],[data-side-bar],[data-message-overlay]")).toBeNull();
+});
+
 it("does not flash the tail while a link landing is pending, but opens at the bottom without one", async () => {
   await render("m", "one", question.id);
   await imports();

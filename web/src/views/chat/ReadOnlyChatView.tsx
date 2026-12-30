@@ -1,4 +1,4 @@
-// A stored Health conversation in the default panel while its module is off. This is deliberately separate from
+// Stored conversations, including embedded archives. This is deliberately separate from
 // ChatView: useTranscript's readOnly mode never subscribes as the visible writer, and no composer, pending-answer card,
 // fork, rewind, rename, archive or delete action is mounted. Transcript rows and ChatSearch stay the real ones.
 // A message link's `landAt` (`?at=`) lands through the same lib/land-message as the writer chat, read-only.
@@ -14,6 +14,7 @@ import { NO_WORKFLOW_CALLS } from "../../lib/workflow-reads";
 import { Button, Loading, toast } from "../../ui/atoms";
 import { conversationTitle } from "../assistant/conversations";
 import { Empty } from "../assistant/empty";
+import { ReadOnlyMessages } from "./chat-actions";
 import { ChatContext, collaborationRolesEnabled, type ChatContextValue } from "./chat-context";
 import { ChatLineView } from "./Lines";
 import { ReadOnlyHeader } from "./ReadOnlyHeader";
@@ -26,7 +27,9 @@ import { t } from "../../i18n";
 // reader to a message they already moved away from.
 const CANCEL_EVENTS = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
 
-export function ReadOnlyChatView({ mid, sid, landAt, onToggleSidebar, headerActions }: { mid: string; sid: string; landAt?: string; onToggleSidebar: () => void; headerActions?: React.ReactNode }) {
+export function ReadOnlyChatView({ mid, sid, landAt, onToggleSidebar, headerActions, embedded }: {
+  mid: string; sid: string; landAt?: string; headerActions?: React.ReactNode;
+} & ({ embedded: true; onToggleSidebar?: never } | { embedded?: false; onToggleSidebar: () => void })) {
   const session = useStore((s) => (s.sessions[mid] ?? []).find((x) => x.session_id === sid));
   const shownManager = useShownManager();
   const collaborationRoles = useStore((s) => collaborationRolesEnabled(s.assistant, session?.manager ?? s.machines.find((m) => m.id === mid)?.manager ?? shownManager));
@@ -115,8 +118,8 @@ export function ReadOnlyChatView({ mid, sid, landAt, onToggleSidebar, headerActi
     return null;
   };
   return (
-    <div className="flex h-full min-w-0 flex-col" data-testid="health-readonly-chat">
-      <ReadOnlyHeader title={session ? conversationTitle(session) : "Health"} actions={headerActions} onToggleSidebar={onToggleSidebar} onSearch={() => setSearch((s) => ({ ...s, open: true }))} />
+    <div className="flex h-full min-w-0 flex-col" data-testid={embedded ? "embedded-readonly-chat" : "health-readonly-chat"}>
+      <ReadOnlyHeader embedded={embedded} title={session ? conversationTitle(session) : "Health"} actions={headerActions} onToggleSidebar={onToggleSidebar} onSearch={() => setSearch((s) => ({ ...s, open: true }))} />
       <div ref={scroller} data-chat-scroll className="min-h-0 flex-1 overflow-y-auto">
         <div data-chat-content className="mx-auto flex w-full max-w-(--chat-stream-max) flex-col gap-3.5 px-5 pt-7 pb-10 sm:px-8">
           {tr.hasMore && (
@@ -131,10 +134,12 @@ export function ReadOnlyChatView({ mid, sid, landAt, onToggleSidebar, headerActi
               <Button onClick={tr.reload} icon="retry">{t("chat-chatview.retry")}</Button>
             </div>
           )}
-          {!tr.loading && !tr.error && !tr.items.length && <Empty icon="heart" title={t("spaces.empty_title")}>{t("spaces.empty_readonly_body")}</Empty>}
+          {!tr.loading && !tr.error && !tr.items.length && <Empty icon={embedded ? "chat" : "heart"} title={t("spaces.empty_title")}>{t("spaces.empty_readonly_body")}</Empty>}
           <ChatContext.Provider value={ctx}>
             <ReadOnlyFileContext.Provider value={true}>
-              {lines.map((line) => <ChatLineView key={line.id} line={line} mid={mid} sid={sid} assistant expandFold={tr.expandFold} />)}
+              <ReadOnlyMessages.Provider value={Boolean(embedded)}>
+                {lines.map((line) => <ChatLineView key={line.id} line={line} mid={mid} sid={sid} assistant={!embedded} expandFold={tr.expandFold} />)}
+              </ReadOnlyMessages.Provider>
             </ReadOnlyFileContext.Provider>
           </ChatContext.Provider>
         </div>

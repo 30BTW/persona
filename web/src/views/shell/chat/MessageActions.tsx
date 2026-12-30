@@ -32,7 +32,7 @@ import { copyText, cx, type MenuItem } from "../../../ui/atoms";
 import { Icon, type IconName } from "../../../ui/icons";
 import { NO_HOVER, useMedia } from "../../../ui/media-query";
 import { scrollBehavior } from "../../../ui/stream/motion";
-import { useChatActions, type ChatActions } from "../../chat/chat-actions";
+import { ReadOnlyMessages, useChatActions, type ChatActions } from "../../chat/chat-actions";
 import { messageMoreVisibility, type MessageFooterEntryID } from "../../chat/message-footer-placements";
 import { useMessageOutlineDirection } from "../../chat/message-outline-eligibility";
 import { MESSAGE_ADD_TO_OUTLINE, projectMessageOutline } from "../../chat/message-outline-placements";
@@ -181,7 +181,7 @@ export function MessageActions({
   loadFull,
   starSource,
   pinSource,
-  disabled,
+  disabled: disabledBySender,
   children,
   className,
 }: {
@@ -235,6 +235,7 @@ export function MessageActions({
   children: React.ReactNode;
   className?: string;
 }) {
+  const disabled = useContext(ReadOnlyMessages) || disabledBySender;
   const [selecting, setSelecting] = useState(false);
   const canTranslate = bar && !isUser && Boolean(text.trim());
   const translation = useReplyTranslation(text, translationSource, canTranslate && !disabled ? translationId : undefined);

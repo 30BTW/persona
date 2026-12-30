@@ -25,6 +25,7 @@ import { verifyDrawerLabsSource } from "../../lib/labs-verify-drawer";
 import { uiLabSource } from "../../lib/ui-lab-source";
 import { reviewReportLabsSource } from "../../lib/labs-review-report";
 import { sessionInsightsLabsSource } from "../../lib/labs-session-insights";
+import { extensionConversationSource } from "../../lib/labs-extension-conversation";
 import { graphNarrowLabsSource } from "../../lib/labs-graph-narrow";
 import { workflowPhaseBarsLabsSource } from "../../lib/labs-workflow-phase-bars";
 import { readableWorkRowsLabsSource } from "../../lib/labs-readable-work-rows";
@@ -407,6 +408,7 @@ function LabCards({
   );
 
   // The order here also preserves the existing full Labs dialog.
+  const discussions = useStore((state) => state.features.includes("extension_ui_conversation_v1"));
   const cards = {
     timeline_highlights: manager && form(timelineHighlightsLabsSource(manager), { fieldBadge: badge("timeline_highlights") }),
     switch_reference_handoff: manager && anchored("switch-reference-handoff-lab",
@@ -443,6 +445,7 @@ function LabCards({
     kb_topic_tree: form(kbTopicTreeLabsSource(manager), { fieldBadge: badge("kb_topic_tree", "topic_tree") }),
     code_projects: form(codeProjectsLabsSource(manager), { fieldBadge: badge("code_projects", "enabled") }),
     verify_drawer: anchored("verify-drawer-lab", form(verifyDrawerLabsSource(manager), { fieldBadge: badge("verify_drawer", "enabled") })),
+    extension_conversation: discussions && form(extensionConversationSource),
     side_workspace: anchored("side-workspace-lab", form(workspaceLabsSource(manager), { fieldBadge: badge("side_workspace", "enabled") })),
     review_report: anchored("review-report-lab", form(reviewReportLabsSource(manager), { fieldBadge: badge("review_report") })),
     session_insights: anchored("session-insights-lab", form(sessionInsightsLabsSource(manager), { fieldBadge: badge("session_insights") })),
@@ -464,7 +467,7 @@ function LabCards({
 
   const categoryCards: Partial<Record<V2CategoryId, readonly (keyof typeof cards)[]>> = {
     appearance: ["rpg_role_icons", "visual_answers", "readable_work_rows", "graph_narrow"],
-    "interface-layout": ["focused_directions", "sidebar_keep_place", "code_projects", "side_workspace", "task_detail_tabs", "verify_drawer"],
+    "interface-layout": ["focused_directions", "sidebar_keep_place", "code_projects", "side_workspace", "extension_conversation", "task_detail_tabs", "verify_drawer"],
     assistant: ["timeline_highlights", "switch_reference_handoff", "main_context_menu", "main_tray_exclude_directions", "session_insights", "selection_menu", "selection_autofocus", "direction_outline"],
     knowledge: ["project_workspace", "kb_topic_tree"],
     automation: ["collaboration_workspace", "covered_by_task", "review_report"],

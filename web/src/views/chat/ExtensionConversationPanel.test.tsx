@@ -301,28 +301,22 @@ describe("ExtensionConversationPanel C18 everyday-user states & context scope", 
     expect(conversation.getSnapshot().draft).toBe("");
   });
 
-  it("shows soft archived banner above embedded history and supports starting a new discussion", async () => {
-    const startNew = vi.fn(async (): Promise<ConversationBinding> => ({ status: "unbound" }));
+  it("mounts only the read-only history for an archive even with write handlers and a draft", async () => {
+    const startNew = vi.fn();
     const conversation = new ExtensionConversation(origin, intent, undefined, {
       binding: { status: "archived", mid: "hub-1", sid: "conv-42" },
-      context: { title: "Archived plan" },
+      actions: { startNew, sendDraft: startNew },
     });
-
+    conversation.setDraft("unsent");
     renderPanel(conversation);
-    expect(host.querySelector('[data-ext-collab-state="archived"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="rendered-chat"]')).not.toBeNull();
-
-    const startBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("sidepanel.ext_start_new")))!;
-    act(() => startBtn.click());
-    expect(host.querySelector("[data-ext-collab-feedback]")?.textContent).toContain(t("sidepanel.ext_action_unavailable"));
-
-    act(() => conversation.setActions({ startNew }));
-    await act(async () => {
-      startBtn.click();
-      await Promise.resolve();
-    });
-    expect(startNew).toHaveBeenCalledTimes(1);
-    expect(host.querySelector('[data-ext-collab-state="unbound"]')).not.toBeNull();
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(host.querySelector('[data-ext-collab-state="archived"]')?.textContent).toContain(t("sidepanel.ext_archived_notice"));
+    expect(host.querySelector('[data-testid="embedded-readonly-chat"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="rendered-chat"],textarea,[contenteditable=true]')).toBeNull();
+    expect(host.textContent).not.toContain(t("sidepanel.ext_start_new"));
+    expect(host.textContent).not.toContain("unsent");
+    expect(chatSpies.mounts).toBe(0);
+    expect(startNew).not.toHaveBeenCalled();
   });
 
   it("preserves user draft in invalidated and unsupported states and invokes reconnect/retry callbacks", async () => {

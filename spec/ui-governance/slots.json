@@ -181,6 +181,16 @@
     },
     {
       "client": "web",
+      "surface": "core/navigation.extension-conversation",
+      "adapter": "react",
+      "binding": {
+        "web/src/views/extensions/ExtensionSlots.tsx": {"bindings": ["conversationBindingReady", "discussionPlacement"]},
+        "web/src/lib/extension-conversation-placement.ts": {"builders": ["extensionConversationPlacement", "useDiscussionPlacement"]},
+        "web/src/lib/labs-extension-conversation.ts": {"bindings": ["extensionConversationSource"]}
+      }
+    },
+    {
+      "client": "web",
       "surface": "page-toolbar",
       "adapter": "react",
       "binding": {

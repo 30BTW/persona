@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { IconButton } from "../../ui/atoms";
 import { t } from "../../i18n";
 
-export function ReadOnlyHeader({ title, actions, onToggleSidebar, onSearch }: { title: string; actions?: ReactNode; onToggleSidebar?: () => void; onSearch: () => void }) {
+export function ReadOnlyHeader({ title, actions, onToggleSidebar, onSearch, embedded }: { embedded?: boolean; title: string; actions?: ReactNode; onToggleSidebar?: () => void; onSearch: () => void }) {
+  if (embedded) return null;
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md sm:px-4" data-chat-readonly-header>
       {onToggleSidebar && <IconButton icon="sidebar" label={t("spaces.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />}

@@ -8,7 +8,8 @@ import type { UIPush } from "../../lib/extension-ui";
 import { useExtensionPlaceLookup, useExtensionSlot } from "../../lib/extension-slots";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { navigate, routeAt, stripExtensionState, type Route } from "../../lib/router";
-import { isExtensionPanel, toggleExtensionPanel, usePanel } from "../../lib/panel";
+import { extensionConversationPlacement, useDiscussionPlacement } from "../../lib/extension-conversation-placement";
+import { closePanel, isExtensionPanel, toggleExtensionPanel, usePanel } from "../../lib/panel";
 import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { t } from "../../i18n";
 import { Button, cx, IconButton, Loading } from "../../ui/atoms";
@@ -54,6 +55,11 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
   // the extension's side panel page (side_panel): this page offers to open it beside whatever page comes next
   const sidePanel = useExtensionSlot("side_panel", slotManager).find((p) => p.extension === extension && p.id !== ui);
   const panel = usePanel();
+  const discussionOpen = panel?.kind === "extension-conversation" && panel.conversation.origin.extension === extension;
+  function handleClose() {
+    if (discussionOpen) closePanel();
+  }
+  const discussionPlacement = useDiscussionPlacement();
   const panelOpen = !!sidePanel && isExtensionPanel(panel, extension, sidePanel.id);
   const place = findPlace(extension, ui);
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "offline");
@@ -85,6 +91,7 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
   const pages = extension === PAGES_UI;
   const owned = pages && ui !== PAGES_INDEX;
   const isNavPage = place?.placement === "nav_page" || (pages && ui === PAGES_INDEX) || navPages.some((p) => p.extension === extension && p.id === ui);
+  const conversationBindingReady = isNavPage && !extension.startsWith("-") && discussionPlacement === "pinned";
   const fallbackUi = place?.fallback_ui && place.fallback_ui !== ui ? place.fallback_ui : undefined;
   const parentUi = fallbackUi ?? navPages.find((p) => p.extension === extension && p.id !== ui)?.id;
   const isSubpage = !isNavPage && (place?.placement === "extension_page" || place?.placement === "plugin_page" || Boolean(parentUi));
@@ -166,6 +173,15 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
         )}
         {name && <span className="hidden min-w-0 truncate text-label text-ink-3 sm:inline">{name}</span>}
         <span className="flex-1" />
+        {conversationBindingReady && discussionOpen && (
+          <IconButton
+            data-ui-placement={extensionConversationPlacement.id}
+            icon="chat"
+            label={t("extensions-extensionslots.side_panel_close")}
+            pressed
+            onClick={handleClose}
+          />
+        )}
         {sidePanel && (
           <IconButton
             icon="sidebar"
@@ -195,6 +211,7 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
               key={JSON.stringify([extension, ui, owner, switchKey, n])}
               manager={slotManager}
               setupOwner={active}
+              conversationBindingReady={conversationBindingReady}
               extension={extension}
               ui={ui}
               title={title}

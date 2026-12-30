@@ -56,7 +56,7 @@ const WEB_SLOT_SURFACES = new Set([
   "card-actions", "composer", "composer-essential", "context-menu", "conversation-banners", "conversation-header",
   "conversation-row", "conversation-tools", "message-actions", "message-body", "message-display-mode", "message-stream",
   "model-picker", "module-contributions", "navigation", "navigation-links", "page-toolbar", "root-overlays",
-  "row-actions", "workspace-toolbar",
+  "row-actions", "workspace-toolbar", "core/navigation.extension-conversation",
 ]);
 
 // #40706 retired the stopped-line surface; scripts/ci/ui_governance/web_ast.mjs (`retiredEssential`) leaves these
@@ -75,14 +75,14 @@ const REGISTRY_BUDGET_REGIONS = [
   "core/composer.input-and-delivery", "core/composer.status-bar", "core/composer.trailing-actions",
   "core/conversation.activity-status", "core/conversation.background-drawer", "core/conversation.checkpoint-fork",
   "core/conversation.chrome", "core/conversation.header", "core/conversation.header-actions",
-  "core/conversation.header-overflow", "core/conversation.interactive-cards", "core/conversation.task-tray",
+  "core/conversation.header-overflow", "core/conversation.interactive-cards", "core/conversation.nav-rail-bucket", "core/conversation.task-tray",
   "core/devices.actions", "core/devices.screen-sharing-session", "core/devices.status",
   "core/files.browser-toolbar", "core/files.preview-toolbar", "core/files.workspace-tabs",
   "core/inbox.detail-toolbar", "core/inbox.list-toolbar", "core/inbox.reply-delivery",
   "core/media.health-starter", "core/media.live-call-and-recording", "core/media.online-meetings",
   "core/message.footer", "core/message.more", "core/message.process-blocks",
   "core/message.selection-toolbar", "core/messages.workspace-toolbar", "core/model.agy-accounts",
-  "core/navigation.assistant-switcher", "core/navigation.mobile-tab-bar", "core/navigation.sidebar-agents",
+  "core/navigation.assistant-switcher", "core/navigation.mobile-tab-bar", "core/navigation.page-pin", "core/navigation.sidebar-agents",
   "core/navigation.sidebar-conversation-menu", "core/navigation.sidebar-conversations", "core/navigation.sidebar-footer",
   "core/navigation.sidebar-header", "core/navigation.sidebar-hover-card", "core/overview.arrangement-editor",
   "core/overview.header", "core/projects.spaces-actions", "core/reviews.live-call",

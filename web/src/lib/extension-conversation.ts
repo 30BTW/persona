@@ -37,11 +37,17 @@ export interface ConversationContextSummary {
   excluded?: readonly string[];
 }
 
-export type ConversationBinding =
+export type ConversationBinding = {
+  revision?: number;
+  start_available?: boolean;
+  turn_id?: string;
+} & (
+  | { status: "loading" | "sending" | "processing" | "revoked" }
   | { status: "unsupported"; reason?: string }
   | { status: "unbound"; suggestedPrompt?: string }
   | { status: "invalidated"; reason?: string }
-  | { status: "active" | "archived"; mid: string; sid: string; title?: string };
+  | { status: "active" | "archived"; mid: string; sid: string; title?: string }
+);
 
 export interface ConversationReturnTarget {
   opener?: HTMLElement | null;
@@ -51,7 +57,7 @@ export interface ConversationReturnTarget {
 export interface ExtensionConversationActions {
   /** Sends the initial draft to start a bound discussion from the unbound state. */
   sendDraft?: (draft: string, conversation: ExtensionConversation) => Promise<ConversationBinding | void>;
-  /** Starts a fresh discussion from an archived or invalidated state. */
+  /** Starts a fresh discussion from an invalidated state. */
   startNew?: (draft: string, conversation: ExtensionConversation) => Promise<ConversationBinding | void>;
   /** Reconnects an invalidated discussion while preserving the user's draft. */
   reconnect?: (draft: string, conversation: ExtensionConversation) => Promise<ConversationBinding | void>;
@@ -165,6 +171,12 @@ export class ExtensionConversation {
 
   applyBinding = (binding: ConversationBinding) => {
     ++this.generation;
+    if (binding.status === "revoked") {
+      this.actions = undefined;
+      this.context = undefined;
+      this.update({ binding, draft: "" });
+      return;
+    }
     this.update({ binding });
   };
 

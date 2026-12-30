@@ -95,6 +95,9 @@ export function liveValue<T>(value: T): LiveValue<T> & { set: (next: T) => void 
   };
 }
 
+/** Embedded archives keep the transcript but offer no message mutations, even outside a composer. */
+export const ReadOnlyMessages = createContext(false);
+
 export const ChatActionsContext = createContext<ChatActions | null>(null);
 
 export function useChatActions(): ChatActions | null {

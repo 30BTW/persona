@@ -456,7 +456,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     },
   ],
   "extensions.content-surfaces": [
-    surface("core/extensions.native-content"),
+    { ...surface("core/extensions.native-content"), entries: ["core/navigation.extension-conversation"] },
     surface("core/extensions.readable-web-surfaces"),
   ],
   "extensions.dashboards-and-published-pages": [
