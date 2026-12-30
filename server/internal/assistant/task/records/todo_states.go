@@ -2,6 +2,7 @@ package records
 
 import (
 	"context"
+	"strconv"
 	"sync"
 	"time"
 	"unsafe"
@@ -19,7 +20,17 @@ type todoStateChanges interface {
 	ListTodoStateChanges(ctx context.Context, ids []string, known map[string]string) (changed map[string]db.TodoStateRow, versions map[string]string, err error)
 }
 
-var _ todoStateChanges = (*db.DB)(nil)
+// todoStateSourceVersion exposes the committed monotonic todo_list_seq covering every table
+// that ListTodoStateChanges reads (todos, todo_supervision, todo_repository_sets, and
+// assistant.acceptance settings).
+type todoStateSourceVersion interface {
+	TodoListSourceVersion(ctx context.Context) (string, error)
+}
+
+var (
+	_ todoStateChanges       = (*db.DB)(nil)
+	_ todoStateSourceVersion = (*db.DB)(nil)
+)
 
 // todoState is a state as it was read at version.
 type todoState struct {
@@ -38,11 +49,128 @@ func (s *todoState) size() int {
 	return n + len(s.row.SupervisionReview) + len(s.row.SupervisionWait) + len(s.row.LegacyAsk)
 }
 
+const (
+	maxSeqAbsentTracked   = 8192
+	maxSeqVolatileTracked = 256
+)
+
+type todoStateSeqTracker struct {
+	mu            sync.RWMutex
+	seq           string
+	seqNum        int64
+	valid         map[string]bool
+	absent        map[string]bool
+	volatile      map[string]db.TodoStateRow
+	volatileBytes int
+}
+
+func parseSourceSeq(seq string) (int64, bool) {
+	if seq == "" || seq == "0" {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(seq, 10, 64)
+	return n, err == nil && n > 0
+}
+
+func (t *todoStateSeqTracker) tryFastRead(seq string, ids []string, cache *historyCache[todoState]) (map[string]db.TodoStateRow, bool) {
+	t.mu.RLock()
+	if t.seq != seq {
+		t.mu.RUnlock()
+		return nil, false
+	}
+	needCached := make([]string, 0, len(ids))
+	out := make(map[string]db.TodoStateRow, len(ids))
+	for _, id := range ids {
+		if t.valid[id] {
+			needCached = append(needCached, id)
+			continue
+		}
+		if row, ok := t.volatile[id]; ok {
+			out[id] = row
+			continue
+		}
+		if t.absent[id] {
+			continue
+		}
+		t.mu.RUnlock()
+		return nil, false
+	}
+	t.mu.RUnlock()
+
+	if len(needCached) > 0 {
+		kept, missing, _ := cache.take(needCached)
+		if len(missing) > 0 {
+			return nil, false
+		}
+		t.mu.RLock()
+		stillSame := t.seq == seq
+		t.mu.RUnlock()
+		if !stillSame {
+			return nil, false
+		}
+		for id, st := range kept {
+			out[id] = st.row
+		}
+	}
+	return out, true
+}
+
+func (t *todoStateSeqTracker) record(seq string, seqNum int64, ids []string, versions map[string]string, out map[string]db.TodoStateRow) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if seqNum < t.seqNum {
+		return
+	}
+	if seqNum > t.seqNum {
+		t.seq = seq
+		t.seqNum = seqNum
+		t.valid = make(map[string]bool, len(versions))
+		t.absent = nil
+		t.volatile = nil
+		t.volatileBytes = 0
+	}
+	for _, id := range ids {
+		version, exists := versions[id]
+		if !exists {
+			if t.absent == nil {
+				t.absent = make(map[string]bool)
+			}
+			if len(t.absent) < maxSeqAbsentTracked {
+				t.absent[id] = true
+			}
+			continue
+		}
+		if version != "" {
+			if t.valid == nil {
+				t.valid = make(map[string]bool, len(versions))
+			}
+			t.valid[id] = true
+			continue
+		}
+		row, ok := out[id]
+		if !ok {
+			continue
+		}
+		if t.volatile == nil {
+			t.volatile = make(map[string]db.TodoStateRow)
+		}
+		if _, already := t.volatile[id]; !already {
+			sz := (&todoState{row: row}).size()
+			if len(t.volatile) < maxSeqVolatileTracked && t.volatileBytes+sz <= briefHistoryBytes {
+				t.volatile[id] = row
+				t.volatileBytes += sz
+			}
+		}
+	}
+}
+
 // States are the states of ids, as st.ListTodoStates answers them: a to-do that is not there is left out. Every call asks
 // the database, which compares the version of each to-do with the one kept in the book's history and sends the states
 // that changed; so a change shows at once, whoever made it, and what is kept only saves reading the review ledgers of
-// the rest again. What does not fit is read each time. The map is the caller's; what its rows point to is shared and
-// not to be changed.
+// the rest again. When the store exposes TodoListSourceVersion (a single-row PK lookup maintained by deferred triggers
+// across every table ListTodoStateChanges reads), an unchanged committed sequence serves fully-covered calls without
+// rescanning the state tables. What does not fit is read each time. The map is the caller's; what its rows point to is
+// shared and not to be changed.
 func States[T any](ctx context.Context, mu *sync.RWMutex, history **TodoHistory[T], st TodoStateReader, ids []string) (map[string]db.TodoStateRow, error) {
 	mu.RLock()
 	h := *history
@@ -50,6 +178,22 @@ func States[T any](ctx context.Context, mu *sync.RWMutex, history **TodoHistory[
 	changes, ok := st.(todoStateChanges)
 	if h == nil || !ok {
 		return st.ListTodoStates(ctx, ids)
+	}
+	var seq string
+	var seqNum int64
+	var hasSeq bool
+	if verStore, ok := st.(todoStateSourceVersion); ok {
+		var err error
+		seq, err = verStore.TodoListSourceVersion(ctx)
+		if err != nil {
+			return nil, err
+		}
+		seqNum, hasSeq = parseSourceSeq(seq)
+		if hasSeq {
+			if out, hit := h.statesSeq.tryFastRead(seq, ids, &h.states); hit {
+				return out, nil
+			}
+		}
 	}
 	kept, _, read := h.states.take(ids)
 	known := make(map[string]string, len(kept))
@@ -81,5 +225,8 @@ func States[T any](ctx context.Context, mu *sync.RWMutex, history **TodoHistory[
 		}
 	}
 	h.states.admit(keep, sizes, read)
+	if hasSeq {
+		h.statesSeq.record(seq, seqNum, ids, versions, out)
+	}
 	return out, nil
 }

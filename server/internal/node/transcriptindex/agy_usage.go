@@ -40,6 +40,7 @@ func (d AgyMetaDirs) Matches(previous AgyMetaDirs, fileChangeTime func(os.FileIn
 type AgyMetaFiles struct {
 	dirs                AgyMetaDirs
 	file                os.FileInfo
+	full                os.FileInfo
 	notices             os.FileInfo
 	steered             os.FileInfo
 	retries             os.FileInfo
@@ -49,6 +50,7 @@ type AgyMetaFiles struct {
 
 func (f AgyMetaFiles) Dirs() AgyMetaDirs         { return f.dirs }
 func (f AgyMetaFiles) File() os.FileInfo         { return f.file }
+func (f AgyMetaFiles) Full() os.FileInfo         { return f.full }
 func (f AgyMetaFiles) Notices() os.FileInfo      { return f.notices }
 func (f AgyMetaFiles) Steered() os.FileInfo      { return f.steered }
 func (f AgyMetaFiles) Retries() os.FileInfo      { return f.retries }
@@ -70,6 +72,11 @@ func AgyOtherTranscriptPath(path, compactPath, fullPath string) string {
 
 // ProbeAgyMetaFiles performs a symlink-safe directory-chain stat probe for fast metadata revalidation.
 func ProbeAgyMetaFiles(dir, conversation, preferred, compactPath, fullPath string, fileChangeTime func(os.FileInfo) time.Time) AgyMetaFiles {
+	return ProbeAgyMetaFilesWithFull(dir, conversation, preferred, compactPath, fullPath, false, fileChangeTime)
+}
+
+// ProbeAgyMetaFilesWithFull performs ProbeAgyMetaFiles and optionally stats fullPath when preferred resolved to compactPath.
+func ProbeAgyMetaFilesWithFull(dir, conversation, preferred, compactPath, fullPath string, includeFull bool, fileChangeTime func(os.FileInfo) time.Time) AgyMetaFiles {
 	if fileChangeTime == nil || conversation == "" || conversation == "." || conversation == ".." ||
 		strings.ContainsAny(conversation, "/\\") ||
 		(runtime.GOOS != "darwin" && runtime.GOOS != "linux") || !filepath.IsAbs(dir) || filepath.Clean(dir) != dir ||
@@ -104,6 +111,11 @@ func ProbeAgyMetaFiles(dir, conversation, preferred, compactPath, fullPath strin
 		return AgyMetaFiles{}
 	}
 	files.file = info
+	if includeFull && files.path == compactPath {
+		if fullInfo, err := os.Lstat(filepath.Join(parent, filepath.Base(fullPath))); err == nil && fullInfo.Mode().IsRegular() {
+			files.full = fullInfo
+		}
+	}
 	if notices, err := os.Lstat(filepath.Join(dir, "brain", conversation, promptnotice.FileName)); err == nil && notices.Mode().IsRegular() {
 		files.notices = notices
 	}

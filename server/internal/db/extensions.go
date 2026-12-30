@@ -17,10 +17,17 @@ import (
 
 // Extensions are the registry's rows.
 func (d *DB) Extensions(ctx context.Context) ([]extension.Record, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id, source, origin, version, previous_version, manifest, granted, granted_digest, enabled,
-		config, remote, disabled_contributions, installed_at, updated_at, market_key, previous_origin, previous_market_key, public_id, previous_id, pack_off, builtin_predecessor, web_bundle_lineage,
- ARRAY(SELECT name FROM plugin_identities WHERE plugin = plugins.id AND name <> COALESCE(NULLIF(public_id, ''), plugins.id) ORDER BY name), package_digest, previous_package_digest, legacy_data_owner, predates_owner_proof
- FROM plugins ORDER BY id`)
+	rows, err := d.pool.Query(ctx, `SELECT p.id, p.source, p.origin, p.version, p.previous_version, p.manifest, p.granted, p.granted_digest, p.enabled,
+		p.config, p.remote, p.disabled_contributions, p.installed_at, p.updated_at, p.market_key, p.previous_origin, p.previous_market_key, p.public_id, p.previous_id, p.pack_off, p.builtin_predecessor, p.web_bundle_lineage,
+		array_remove(COALESCE(pi.aliases, ARRAY[]::text[]), COALESCE(NULLIF(p.public_id, ''), p.id)),
+		p.package_digest, p.previous_package_digest, p.legacy_data_owner, p.predates_owner_proof
+	FROM plugins p
+	LEFT JOIN (
+		SELECT plugin, array_agg(name ORDER BY name) AS aliases
+		FROM plugin_identities
+		GROUP BY plugin
+	) pi ON pi.plugin = p.id
+	ORDER BY p.id`)
 	if err != nil {
 		return nil, err
 	}

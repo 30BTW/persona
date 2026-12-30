@@ -57,11 +57,13 @@ type (
 // agyPaneSnapshotState is the node-owned LRU record: it keeps the parsed export
 // evidence and the projected history together.
 type agyPaneSnapshotState struct {
-	files   *agyPaneFiles
-	primary *agyParsed
-	full    *agyParsed
-	history agyHistory
-	weight  int64
+	files         *agyPaneFiles
+	primary       *agyParsed
+	full          *agyParsed
+	history       agyHistory
+	weight        int64
+	ckptSavedAt   time.Time
+	ckptSavedSize int64
 }
 
 func sameAgyExport(a, b os.FileInfo) bool { return agytranscript.SameExport(a, b) }
@@ -147,11 +149,13 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 	n.mu.Unlock()
 
 	var lastPrimary, lastFull *agyParsed
+	var ckptSavedAt time.Time
+	var ckptSavedSize int64
 	if cached != nil && cached.files.Source() == source {
 		if cached.files.Reusable(files, now) {
 			return cached.history, cached.files, nil
 		}
-		lastPrimary, lastFull = cached.primary, cached.full
+		lastPrimary, lastFull, ckptSavedAt, ckptSavedSize = cached.primary, cached.full, cached.ckptSavedAt, cached.ckptSavedSize
 	} else if cached != nil {
 		n.agyForgetSnapshot(key)
 	}
@@ -189,7 +193,7 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 		if fullChecked && fullUnchanged {
 			files.SetUnverifiedAppend(primary.UnverifiedAppend() || (full != nil && full.UnverifiedAppend()))
 			n.mu.Lock()
-			n.agyRememberSnapshot(key, files, primary, full, cached.history)
+			n.agyRememberSnapshot(key, files, primary, full, cached.history, ckptSavedAt, ckptSavedSize)
 			n.mu.Unlock()
 			return cached.history, files, nil
 		}
@@ -229,17 +233,23 @@ func (n *Node) agyReadSnapshot(root *os.Root, key, conversation string, previous
 	markTextLang(h.Items())
 	h.SetToken(transcriptindex.BuildAgyHistoryToken(empty.Token(), rev.Branch(), rev.Native(), rev.Rewrite(), h.ObservedWakeRevision()))
 
+	saveCkpt := agytranscript.ShouldSaveCheckpoint(ckptSavedAt, ckptSavedSize, info.Size(), files.UnverifiedAppend(), now)
+	if saveCkpt {
+		ckptSavedAt, ckptSavedSize = now, info.Size()
+	}
 	n.mu.Lock()
 	n.agyRevisions.put(revisionKey, rev)
-	n.agyRememberSnapshot(key, files, primary, full, h)
+	n.agyRememberSnapshot(key, files, primary, full, h, ckptSavedAt, ckptSavedSize)
 	n.mu.Unlock()
-	agySaveCheckpoint(root, key, source, conversation, info, primary, files.Full(), full, rev)
+	if saveCkpt {
+		agySaveCheckpoint(root, key, source, conversation, info, primary, files.Full(), full, rev)
+	}
 	return h, files, nil
 }
 
 // The LRU belongs to the node. A watch retains only file evidence, never a
 // projection. Charge export bytes and a per-row allowance for decoded objects.
-func (n *Node) agyRememberSnapshot(key string, files *agyPaneFiles, primary, full *agyParsed, h agyHistory) {
+func (n *Node) agyRememberSnapshot(key string, files *agyPaneFiles, primary, full *agyParsed, h agyHistory, ckptSavedAt time.Time, ckptSavedSize int64) {
 	if n.agySnapshots == nil {
 		n.agySnapshots = newLRU[string, *agyPaneSnapshot](agySnapshotsKept)
 	}
@@ -253,15 +263,15 @@ func (n *Node) agyRememberSnapshot(key string, files *agyPaneFiles, primary, ful
 		fullSize, fullStepsCap = full.File().Size(), cap(full.Fold().Steps())
 	}
 	weight := transcriptindex.AgySnapshotWeight(primary.File().Size(), cap(primary.Fold().Steps()), cap(h.Items()), fullSize, fullStepsCap, full != nil)
-	if weight > agySnapshotBudget {
+	if weight > 2*agySnapshotBudget {
 		return
 	}
-	for n.agySnapshots.len() == agySnapshotsKept || n.agySnapshotBytes+weight > agySnapshotBudget {
+	for n.agySnapshots.len() > 0 && (n.agySnapshots.len() == agySnapshotsKept || n.agySnapshotBytes+weight > agySnapshotBudget) {
 		old := n.agySnapshots.removeOldest()
 		n.agySnapshotBytes -= old.weight
 	}
 	n.agySnapshotBytes += weight
-	n.agySnapshots.put(key, &agyPaneSnapshot{files: files, primary: primary, full: full, history: h, weight: weight})
+	n.agySnapshots.put(key, &agyPaneSnapshot{files: files, primary: primary, full: full, history: h, weight: weight, ckptSavedAt: ckptSavedAt, ckptSavedSize: ckptSavedSize})
 }
 
 func (n *Node) agyForgetSnapshot(key string) {
@@ -311,27 +321,20 @@ const (
 func parseAgySteps(raw []byte, conversation string) ([]agyStep, agyRevision) {
 	return agytranscript.ParseSteps(raw, conversation)
 }
-
 func parseAgyStepsMeta(raw []byte, conversation string) []agyStep {
 	return agytranscript.ParseStepsMeta(raw, conversation)
 }
-
 func agyDigest(s string) string { return agytranscript.Digest(s) }
-
 func agyStepsRewritten(oldSteps, newSteps []agyStepMemo) bool {
 	return agytranscript.StepsRewritten(oldSteps, newSteps)
 }
-
 func agyBrain(dir, id string) (*os.Root, error) { return agytranscript.Brain(dir, id) }
-
 func agyReadFile(brain *os.Root, path string) ([]byte, error) {
 	return agytranscript.ReadFile(brain, path)
 }
-
 func mapAgySteps(steps []agyStep, fallback time.Time, receipts map[string]bool) agyHistory {
 	return agytranscript.MapHistory(steps, fallback, receipts)
 }
-
 func agyPrepareInputs(steps []agyStep, steered *agyinput.Steered, retrySets ...*agyinput.Retries) []agyStep {
 	return agytranscript.PrepareInputs(steps, steered, retrySets...)
 }

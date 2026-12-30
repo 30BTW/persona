@@ -40,7 +40,8 @@ type TodoHistory[T any] struct {
 	written  map[string]bool // notes published independently of the ledger
 	handoffs map[string]*T   // minimal retained handoff records for cold parents, keyed by parent id
 	historyCache[todoDetail[T]]
-	states historyCache[todoState] // every to-do's, open ones too (States)
+	states    historyCache[todoState] // every to-do's, open ones too (States)
+	statesSeq todoStateSeqTracker     // monotonic todo_list_seq validation for steady-state States fast-path
 }
 
 type todoDetail[T any] struct {

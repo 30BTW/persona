@@ -31,6 +31,16 @@ var todoStateChanges = `SELECT t.id, v.version, k.id IS NULL, f.*
 		` + todoStateBasisJoin + `) f ON true
 	WHERE t.id = ANY($1)`
 
+// todoStateChangesBulkThreshold switches large ID-set reads to a read-only transaction with
+// nested-loop joins discouraged so PostgreSQL's generic plan (which estimates t.id = ANY($1)
+// at 10 rows) hash-joins todo_supervision and todo_repository_sets instead of probing both
+// primary keys thousands of times per call.
+const todoStateChangesBulkThreshold = 128
+
+// todoStateChangesBulk uses distinct SQL text so its prepared plan cache entry stays separate
+// from small point/batch lookups that benefit from nested-loop index probes.
+var todoStateChangesBulk = `/* bulk */ ` + todoStateChanges
+
 // ListTodoStateChanges is ListTodoStates for a caller that kept rows: known has the version each was read at, by id. It
 // answers the rows of the to-dos that have changed since or are not in known, and the version of every one of ids that is
 // there, all as of one moment (one statement). A row without a version ("") must not be kept: that of a to-do that waits
@@ -41,12 +51,31 @@ func (d *DB) ListTodoStateChanges(ctx context.Context, ids []string, known map[s
 	for id, version := range known {
 		knownIDs, knownVersions = append(knownIDs, id), append(knownVersions, version)
 	}
+	if len(ids) >= todoStateChangesBulkThreshold {
+		err = pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `SET LOCAL enable_nestloop = off`); err != nil {
+				return err
+			}
+			rows, err := tx.Query(ctx, todoStateChangesBulk, ids, knownIDs, knownVersions)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			changed, versions, err = scanTodoStateChangeRows(rows, len(ids))
+			return err
+		})
+		return changed, versions, err
+	}
 	rows, err := d.pool.Query(ctx, todoStateChanges, ids, knownIDs, knownVersions)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
-	changed, versions = map[string]TodoStateRow{}, make(map[string]string, len(ids))
+	return scanTodoStateChangeRows(rows, len(ids))
+}
+
+func scanTodoStateChangeRows(rows pgx.Rows, capHint int) (changed map[string]TodoStateRow, versions map[string]string, err error) {
+	changed, versions = map[string]TodoStateRow{}, make(map[string]string, capHint)
 	for rows.Next() {
 		var id, version string
 		var isNew bool
