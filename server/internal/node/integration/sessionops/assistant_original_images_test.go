@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -137,7 +138,7 @@ func TestClaudeAssistantPersistsInlineImagesAndExposesOriginalPaths(t *testing.T
 		if err != nil || string(gotBytes) != string(wantBytes) {
 			t.Fatalf("ReadFile(originals[%d]) = (%q, %v), want %q", idx, string(gotBytes), err, string(wantBytes))
 		}
-		if st, err := os.Stat(p); err != nil || st.Mode().Perm() != 0o600 {
+		if st, err := os.Stat(p); err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
 			t.Fatalf("Stat(originals[%d]).Mode = (%v, %v), want 0600", idx, st, err)
 		}
 	}

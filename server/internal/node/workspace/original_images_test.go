@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -216,7 +217,7 @@ func TestEnsureOriginalImagePathsPersistsMissingAndReusesValid(t *testing.T) {
 	if b, err := os.ReadFile(got[0]); err != nil || string(b) != string(pngBytes) {
 		t.Fatalf("saved got[0] = (%q, %v), want %q", string(b), err, string(pngBytes))
 	}
-	if st, err := os.Stat(got[0]); err != nil || st.Mode().Perm() != 0o600 {
+	if st, err := os.Stat(got[0]); err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) {
 		t.Fatalf("got[0] mode = (%v, %v), want 0600", st, err)
 	}
 	if !strings.HasPrefix(got[2], uploadsDay+string(filepath.Separator)) || !strings.HasSuffix(got[2], ".jpg") {
