@@ -136,11 +136,16 @@ func SimulateDailyReadOnlyPass(s *store.State, day string) (pendingActions, cand
 	return st.PendingActions, st.CandidateMatches
 }
 
+// eligibleConsolidationTarget checks the entry's lifecycle before matching it to an action.
+// Retired entries marked wrong remain targets for afterWrong.
+func eligibleConsolidationTarget(e *entry.Entry) bool {
+	return e != nil && e.MergedInto == "" && e.ValidTo == "" && (e.Status != entry.Retired || markedWrong(e))
+}
+
 // isCandidateFor reports whether existing entry e is in action a's candidatePool (single source of truth shared by
 // candidatePool and the streaming Daily cold pass so fuzzy matching and filing semantics stay 100% identical).
 func isCandidateFor(e, a *entry.Entry) bool {
-	if e == nil || a == nil || e.ID == a.ID || e.Facet != a.Facet || e.MergedInto != "" || e.ValidTo != "" ||
-		(e.Status == entry.Retired && !markedWrong(e)) {
+	if a == nil || !eligibleConsolidationTarget(e) || e.ID == a.ID || e.Facet != a.Facet {
 		return false
 	}
 	own := e.Origin != entry.Behavior && e.Origin != ""

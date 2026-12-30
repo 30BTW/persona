@@ -183,7 +183,7 @@ func SimulateDailyReadOnlyPassDetailed(s *store.State, day string) DailyReadOnly
 	}
 
 	matchEntry := func(e *entry.Entry) {
-		if e == nil || e.MergedInto != "" || e.ValidTo != "" || e.Status == entry.Retired {
+		if !eligibleConsolidationTarget(e) {
 			return
 		}
 		as := sampledByFacet[e.Facet]
@@ -407,7 +407,7 @@ func (acc *streamingRecallAcc) finalizeIDs(s *store.State) []string {
 // feedStreamingRecall scores one decoded entry against every action of its facet. The entry bigram set is
 // built once for all actions instead of once per action.
 func feedStreamingRecall(s *store.State, byFacet map[entry.Facet][]*streamingRecallAcc, e *entry.Entry) {
-	if e == nil || e.MergedInto != "" || e.ValidTo != "" || e.Status == entry.Retired {
+	if !eligibleConsolidationTarget(e) {
 		return
 	}
 	accs := byFacet[e.Facet]

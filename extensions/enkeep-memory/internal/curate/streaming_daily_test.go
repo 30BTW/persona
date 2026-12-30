@@ -536,6 +536,90 @@ func TestStreamingConsolidateEqualsFullAcquireCold(t *testing.T) {
 	}
 }
 
+func TestStreamingConsolidateRetainsRetiredWrongTarget(t *testing.T) {
+	t.Setenv("ENKEEP_COLD_TIER", "on")
+	const oldDay = "2026-08-01"
+	const day = "2026-12-02"
+	now := time.Date(2026, 12, 2, 18, 0, 0, 0, time.UTC)
+
+	for _, mode := range []string{"full", "streaming"} {
+		t.Run(mode, func(t *testing.T) {
+			st, err := store.Open(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			st.Lock()
+			defer st.Unlock()
+			c := &Curator{St: st, Cfg: Defaults(), Loc: time.UTC, Now: func() time.Time { return now }, Live: &Live{}}
+
+			wrong := synthTieredClass(entry.Interaction, "reporting", "Label the seed trays with a color", "preparing seed trays", "use color labels", "", entry.Stable, oldDay, 1)
+			st.S.Entries[wrong.ID] = wrong
+			if target, err := c.MarkWrongBy(wrong.ID, "assistant", "synthetic correction"); err != nil || target == nil || target.Status != entry.Retired {
+				t.Fatalf("expected a retired wrong target, got %v, %v", target, err)
+			}
+			retired := synthTieredClass(entry.Interaction, "reporting", "Number the packets before packing", "packing seeds", "use numbered packets", "", entry.Retired, oldDay, 1)
+			action := synthTieredAction(entry.Interaction, "reporting", "Add a date to the seed tray label", "preparing seed trays", "date labels", "", "chats/synthetic", day, entry.Candidate)
+			st.S.Entries[retired.ID], st.S.Entries[action.ID] = retired, action
+			if err := st.Retier(day); err != nil {
+				t.Fatal(err)
+			}
+			// The verdict keeps its target hot. The ordinary retired class supplies the unloaded cold tier.
+			if !st.HasColdTier() || st.ColdLoaded() || st.S.Entries[wrong.ID] == nil || st.S.Entries[retired.ID] != nil {
+				t.Fatal("expected a hot wrong target and an ordinary retired class in the unloaded cold tier")
+			}
+			streaming := mode == "streaming"
+			if !streaming {
+				release, err := st.AcquireCold()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer release()
+			}
+
+			stats := SimulateDailyReadOnlyPassDetailed(st.S, day)
+			wantHitSet := hashDailyHitSet([]string{action.ID}, map[string][]string{action.ID: {wrong.ID}})
+			if stats.Streaming != streaming || stats.PendingActions != 1 || stats.CandidateMatches != 1 || stats.HitSetSHA256 != wantHitSet {
+				t.Errorf("read-only pass did not match only the wrong target: %+v", stats)
+			}
+
+			m := &funcModel{answer: func(_ string, in map[string]any) any {
+				its, texts := items(in)
+				it := its[0]
+				candidates := it["candidates"].([]any)
+				if len(candidates) != 1 || texts[candidates[0].(string)] != wrong.Text {
+					t.Errorf("recall candidates = %v, want only %q", texts, wrong.Text)
+					return map[string]any{"decisions": []any{}}
+				}
+				return map[string]any{"decisions": []map[string]any{{
+					"item": it["id"], "action": "file", "entry": candidates[0],
+				}}}
+			}}
+			run := newRunT()
+			if err := c.Consolidate(context.Background(), m, day, run); err != nil {
+				t.Fatal(err)
+			}
+			if got := run.Counts["consolidate_after_wrong"]; got != 1 {
+				t.Fatalf("consolidate_after_wrong = %d, want 1", got)
+			}
+			target := st.S.Entries[wrong.ID]
+			if target == nil || target.Status != entry.Retired || len(target.Members) != 0 {
+				t.Fatalf("expected the wrong target to stay retired without new members, got %+v", target)
+			}
+			filed := st.S.Entries[action.ID]
+			if filed == nil {
+				t.Fatal("expected the filed observation")
+			}
+			parent := st.S.Entries[filed.Parent]
+			if parent == nil || !slices.Contains(parent.Flags, flagOnceWrong+wrong.ID) {
+				t.Fatalf("expected the observation to file beside the wrong target, got %+v", parent)
+			}
+			if streaming && st.ColdLoaded() {
+				t.Fatal("streaming consolidation loaded the cold tier")
+			}
+		})
+	}
+}
+
 // TestObserveAndRunDailyStreamingKeepsColdUnloaded verifies that Observe merges into an existing cold entry
 // without loading the whole cold tier and that RunDaily commits cleanly in streaming mode.
 func TestObserveAndRunDailyStreamingKeepsColdUnloaded(t *testing.T) {
