@@ -1213,4 +1213,57 @@ describe("close guard in task panel details footer", () => {
     await expect.poll(() => host.querySelector('[data-testid="task-glance-who"] p')?.textContent, { timeout: 5_000 })
       .toBe(t("task-glance.who_will", { who: "@dev · Codex · GPT-5.4 (Medium)" }));
   });
+
+  it("bounds and collapses the decision banner over the task chat, re-expanding on click or a new decision round (#50404)", async () => {
+    const decisionTodo: Todo = {
+      ...task([first]),
+      supervision: { supervisor: "example-conversation", state: "needs_user" },
+      ask: {
+        outcome: "decide",
+        asked_at: "2026-11-10T08:00:00Z",
+        verdict: "Needs your decision",
+        headline: "Confirm rollout checklist?",
+        options: [
+          { label: "Hold draft", leads_to: "" },
+          { label: "Proceed", leads_to: "" },
+        ],
+      },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+    };
+    await open({ kind: "task", todo: decisionTodo.id }, decisionTodo, [first]);
+    await expect.poll(() => host.querySelector("aside [data-decision-row]"), { timeout: 5_000 }).not.toBeNull();
+
+    const bannerContainer = host.querySelector("aside [data-decision-row]")!.closest("div.overflow-y-auto");
+    expect(bannerContainer?.className).toContain("max-h-[45vh]");
+
+    const collapse = host.querySelector<HTMLButtonElement>(`aside button[aria-label="${t("chat-interactions.decision_collapse")}"]`);
+    expect(collapse).not.toBeNull();
+    await act(async () => collapse!.click());
+    await settle();
+    expect(host.querySelector("aside [data-decision-row]")).toBeNull();
+
+    const fold = host.querySelector<HTMLButtonElement>("aside [data-chat-cards-fold]");
+    expect(fold).not.toBeNull();
+    expect(fold?.textContent).toContain("Confirm rollout checklist?");
+
+    await act(async () => fold!.click());
+    await settle();
+    await expect.poll(() => host.querySelector("aside [data-decision-row]"), { timeout: 5_000 }).not.toBeNull();
+
+    // Collapsing again auto-reopens when a newer round arrives.
+    const collapseAgain = host.querySelector<HTMLButtonElement>(`aside button[aria-label="${t("chat-interactions.decision_collapse")}"]`);
+    await act(async () => collapseAgain!.click());
+    await settle();
+    expect(host.querySelector("aside [data-decision-row]")).toBeNull();
+
+    servedTodo = {
+      ...decisionTodo,
+      updated_at: "2026-11-10T09:00:00Z",
+      ask: { ...decisionTodo.ask!, asked_at: "2026-11-10T09:00:00Z", headline: "Updated rollout checklist?" },
+    };
+    await act(async () => { await refreshTodos(); });
+    await settle();
+    await expect.poll(() => host.querySelector("aside [data-decision-row]"), { timeout: 5_000 }).not.toBeNull();
+    expect(host.querySelector("aside [data-decision-row]")?.textContent).toContain("Updated rollout checklist?");
+  });
 });

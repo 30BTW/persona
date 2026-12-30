@@ -555,7 +555,7 @@ export function heldCards(item: NeedsYouItem): Interaction[] {
   return ownerDeliveryApproval(todo) || isDecision(todo) || openAsk(todo) || reviewState(todo) === "user_check" ? [] : item.held;
 }
 
-export function NeedsYouBody({ item: row, nested = false, step = false, calmVerify = false, onOpenChat, tray = false }: { item: NeedsYouItem; nested?: boolean; /** A step whose title is not the expanded row's heading. */ step?: boolean; calmVerify?: boolean; onOpenChat?: () => void; /** Drawn by the Needs you tray: a decision offers Later and Don't handle only there (#24222). */ tray?: boolean }) {
+export function NeedsYouBody({ item: row, nested = false, step = false, calmVerify = false, onOpenChat, tray = false, collapsible = false }: { item: NeedsYouItem; nested?: boolean; /** A step whose title is not the expanded row's heading. */ step?: boolean; calmVerify?: boolean; onOpenChat?: () => void; /** Drawn by the Needs you tray: a decision offers Later and Don't handle only there (#24222). */ tray?: boolean; collapsible?: boolean }) {
   const rpgIcons = useRpgRoleIcons();
   // held cards are drawn as the row's asks are: each card itself decides whether it can be answered
   const held = heldCards(row);
@@ -634,7 +634,7 @@ export function NeedsYouBody({ item: row, nested = false, step = false, calmVeri
     return (
       <>{agentCards}
         <Suspense fallback={<div data-needs-row={rowKey} {...taskOpenAttr} className="truncate rounded-control bg-field px-3 py-2.5 text-label text-ink-2">{todo.title}</div>}>
-          <NeedsYouPart key={todo.id + (item.todo.supervision?.reviews?.at(-1)?.at || todo.decision_review?.review_at || ask?.asked_at)} rowKey={rowKey} hideTitle={nested && !(step && hasOptions)} decision={item.todo} onOpenChat={onOpenChat} aside={tray} />
+          <NeedsYouPart key={todo.id + (item.todo.supervision?.reviews?.at(-1)?.at || todo.decision_review?.review_at || ask?.asked_at)} rowKey={rowKey} hideTitle={nested && !(step && hasOptions)} decision={item.todo} onOpenChat={onOpenChat} aside={tray} collapsible={collapsible} />
         </Suspense>
       </>
     );
@@ -654,7 +654,7 @@ export function NeedsYouBody({ item: row, nested = false, step = false, calmVeri
   return (
     <>{agentCards}
       <Suspense fallback={<div data-needs-row={rowKey} {...taskOpenAttr} className={cx("truncate rounded-control px-3 py-2 text-sm", item.status === "failed" ? "bg-danger-wash" : "bg-field")}>{item.todo.title}</div>}>
-        <NeedsYouPart task={todo} status={status} delivery={delivery ? item.todo : undefined} rowKey={rowKey} hideTitle={nested && !(step && status === "interrupted")} countsOpenAttr={taskOpenAttr} onOpenChat={onOpenChat} aside={tray} />
+        <NeedsYouPart task={todo} status={status} delivery={delivery ? item.todo : undefined} rowKey={rowKey} hideTitle={nested && !(step && status === "interrupted")} countsOpenAttr={taskOpenAttr} onOpenChat={onOpenChat} aside={tray} collapsible={collapsible} />
       </Suspense>
     </>
   );

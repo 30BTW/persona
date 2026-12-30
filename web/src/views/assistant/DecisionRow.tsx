@@ -434,12 +434,17 @@ export function DecisionRow({ todo, ask, trayKeys = false, rowKey, admission, on
   // what makes it the owner's call, in the decision queue's words (todos.decision_queue_*)
   const mark = ask.why_owner === "irreversible" ? t("assistant-decisionrow.irreversible") : ask.why_owner === "visible_to_others" ? t("assistant-decisionrow.visible_to_others") : "";
 
+  const inlineCollapse = Boolean(hideTitle && collapse);
+  const questionEl = (
+    <div ref={questionClamp.ref} data-decision-question className={cx(`text-card-title leading-snug font-semibold select-text whitespace-pre-wrap [overflow-wrap:anywhere] [[data-assistant-tray=needs]_&]:text-[13.5px] [[data-assistant-tray=needs]_&]:font-medium${expanded || direct && !longQuestion ? "" : direct ? " line-clamp-[30]" : " line-clamp-2"}`, inlineCollapse && "min-w-0 flex-1")}>
+      <DecisionContent text={questionText} mid={mediaMachine} format="inline" />
+    </div>
+  );
+
   return (
     <div data-needs-row={rowKey} data-decision-row={ask.why_owner || ""} className={cx("@container/decision flex min-w-0 flex-col gap-1.5 px-3 py-2.5 [[data-assistant-tray=needs]_&]:bg-transparent [[data-assistant-tray=needs]_&]:shadow-none", dock ? "rounded-card bg-surface shadow-card" : "rounded-control bg-field")}>
       {!hideTitle && <CardHead word={t("assistant-tasks.review_needs_user")} name={todo.title} onName={open} nameTitle={t("assistant-brief.open_row", { title: todo.title })} right={collapse} wrapName={!collapse} />}
-      <div ref={questionClamp.ref} data-decision-question className={`text-card-title leading-snug font-semibold select-text whitespace-pre-wrap [overflow-wrap:anywhere] [[data-assistant-tray=needs]_&]:text-[13.5px] [[data-assistant-tray=needs]_&]:font-medium${expanded || direct && !longQuestion ? "" : direct ? " line-clamp-[30]" : " line-clamp-2"}`}>
-        <DecisionContent text={questionText} mid={mediaMachine} format="inline" />
-      </div>
+      {inlineCollapse ? <div className="flex min-w-0 items-start gap-2">{questionEl}{collapse}</div> : questionEl}
       {/* the owner's way in and the risk, directly under the decision itself: seen in the first second */}
       {(ask.link || ask.links?.length || mark || canExpand) && (
         <div data-decision-links className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

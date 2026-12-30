@@ -5963,7 +5963,7 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   // line gives the room back the same way — dismissing the keyboard, or opening it where the screen is merely short.
   const [unfoldedDecision, setUnfoldedDecision] = useState<string>();
   const foldDecision = short || (assistant && narrow);
-  const noCardRoom = keyboard || (foldDecision && unfoldedDecision !== decisionKeyHere);
+  const noCardRoom = keyboard || (foldDecision && unfoldedDecision !== decisionKeyHere) || (!assistant && Boolean(decisionKeyHere) && collapsedDecision === decisionKeyHere);
   useEffect(() => {
     if (!foldDecision && !keyboard) setUnfoldedDecision(undefined);
   }, [foldDecision, keyboard]);
@@ -5973,7 +5973,10 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
       detail={decisionAsk?.headline || decisionAsk?.question || decisionAsk?.verdict || ""}
       onClick={() => {
         if (keyboard) composerBox.current?.querySelector<HTMLElement>(COMPOSER_INPUT)?.blur();
-        else setUnfoldedDecision(decisionKeyHere);
+        else {
+          setCollapsedDecision(undefined);
+          setUnfoldedDecision(decisionKeyHere);
+        }
       }}
     />
   );
@@ -6772,7 +6775,7 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
         {showDecision && !noCardRoom && decisionTodo && (
           <Suspense fallback={null}>
             <TaskDecision key={`${decisionTodo.manager}/${decisionTodo.id}/${decisionTodo.ask?.asked_at}`} decision={decisionTodo} rowKey={`task:${decisionTodo.id}`} dock
-              aside={assistant} onCollapse={assistant ? () => setCollapsedDecision(decisionKeyHere) : undefined} />
+              aside={assistant} onCollapse={() => setCollapsedDecision(decisionKeyHere)} />
           </Suspense>
         )}
         {!assistant && session?.model_fallback && <Suspense fallback={null}><ModelFallbackCard session={session} headless={false} /></Suspense>}

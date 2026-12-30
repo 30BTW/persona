@@ -18,6 +18,7 @@ import { activeDecisionLater, askOptions, laterRound, openAsk, type Todo, type T
 import { personalVerificationAsk } from "../../lib/todos-ask";
 import { StatusMark } from "../../ui/StatusMark";
 import { Button, IconButton, Loading, toast } from "../../ui/atoms";
+import { FoldRow } from "../chat/FoldRow";
 import { AcceptRow } from "./Brief";
 import { BriefingMark } from "./BriefingMark";
 import { DecisionRow } from "./DecisionRow";
@@ -37,11 +38,12 @@ type Review = NonNullable<Todo["decision_review"]>;
 
 const SecondOpinionPanel = lazy(() => import("./SecondOpinionPanel"));
 
-export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, onCollapse, dock = false, aside = false }: { todo: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void; onCollapse?: () => void; /** Over the composer (#23243). */ dock?: boolean; /** Offer the Needs you actions, including Later and Don't handle (#24222, as on iOS). */ aside?: boolean }) {
+export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, onCollapse, collapsible = false, dock = false, aside = false }: { todo: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void; onCollapse?: () => void; collapsible?: boolean; /** Over the composer (#23243). */ dock?: boolean; /** Offer the Needs you actions, including Later and Don't handle (#24222, as on iOS). */ aside?: boolean }) {
   const ask = openAsk(todo);
   const detail = useTodoDetail(ask ? undefined : todo.id, todo.manager, todo.card_version);
   const review = latestReview(todoWithDetail(todo, detail).supervision);
   const round = decisionRound(todo);
+  const [foldedRound, setFoldedRound] = useState<string>();
   const [refused, setRefused] = useState<{ round: string; choice: string }>();
   const [blockedDeclinedRound, setBlockedDeclinedRound] = useState<string | null>(null);
   const kept = blockedChoice(ask) || (ask && refused?.round === ask.asked_at ? refused.choice : "");
@@ -139,7 +141,8 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, onCo
   const offersDismiss = aside && dismissOffer.offered;
   const offersBlockedDismiss = Boolean(ask) && dismissOffer.offered;
   const dismissBlocked = !kept && (declaresActions(ask?.card) ? dismissOffer.disabled : !round);
-  const collapse = onCollapse && <IconButton icon="chevron" label={t("chat-interactions.decision_collapse")} onClick={onCollapse} />;
+  const handleCollapse = onCollapse ?? (collapsible ? () => setFoldedRound(laterKey) : undefined);
+  const collapse = handleCollapse && <IconButton icon="chevron" label={t("chat-interactions.decision_collapse")} onClick={handleCollapse} />;
   const buttons = (offersLater || offersDismiss) && <>
     {offersLater && <Button className="min-h-11" disabled={busy} onClick={defer} testId="decision-later">{t("assistant-task-actions.later")}</Button>}
     {offersDismiss && <Button className="min-h-11" disabled={busy || dismissBlocked} busy={dismissing} onClick={dismiss} testId="decision-dismiss">{t("assistant-task-actions.dismiss_draft")}</Button>}
@@ -171,13 +174,25 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, onCo
   // row (#5802; always mounted here), answered through the to-do's manager as the row's own answers are
   // (kept by the decision's round: what Always made is not said under the to-do's next decision)
   const rule = { id: todo.id + (ask?.asked_at ?? ""), suggestion: ask?.suggestion, headers: { [MANAGER_HEADER]: manager } };
+  const expand = () => setFoldedRound(undefined);
+  if (collapsible && !onCollapse && foldedRound === laterKey) {
+    return (
+      <div className="flex flex-col">
+        <FoldRow
+          label={t("assistant-tasks.review_needs_user")}
+          detail={ask?.headline || ask?.question || ask?.verdict || todo.title}
+          onClick={expand}
+        />
+      </div>
+    );
+  }
   if (ask?.questions?.length) return <ExpiredQuestion key={ask.asked_at} todo={todo} ask={ask} rowKey={rowKey}
     onBusyChange={setBusy}
     laterAction={offersLater && <Button className="min-h-11" busy={decisionLater.busy} disabled={busy} onClick={defer} testId="decision-later">{t("assistant-task-actions.later")}</Button>} />;
   if (ask && askOptions(ask).length) return <><DecisionRow todo={todo} ask={ask} trayKeys={aside && !dock} rowKey={rowKey} hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} moreItems={moreItems} dock={dock} collapse={collapse} onBlockedChoice={(choice) => setRefused({ round: ask.asked_at, choice })} onDismiss={offersBlockedDismiss ? () => void dismiss() : undefined} dismissingBlocked={dismissing} blockedDone={blockedDeclinedRound === ask.asked_at} /><RuleSuggestionLine of={rule} /></>;
   return <><div data-needs-row={rowKey} className="flex min-w-0 flex-col gap-1.5 rounded-control bg-field px-3 py-2.5">
     {ask ? <><AcceptRow stacked hideTitle={hideTitle} admission={admission} onBusyChange={setBusy} blocked={busy} manager={todo.manager} visualAsk={ask} secondary={(buttons || collapse) && <span data-decision-actions className="contents">{buttons}{collapse}</span>} row={askRow(todo, ask)} />{ask.for_briefing && <BriefingMark />}</> : <>
-      <div className="flex min-w-0 items-center gap-2 text-sm"><button type="button" onClick={open} className="min-w-0 flex-1 truncate text-left font-medium hover:underline">{todo.title}</button><span className="shrink-0 text-xs text-ink-2">{t("assistant-tasks.review_needs_user")}</span></div>
+      <div className="flex min-w-0 items-center gap-2 text-sm"><button type="button" onClick={open} className="min-w-0 flex-1 truncate text-left font-medium hover:underline">{todo.title}</button><span className="shrink-0 text-xs text-ink-2">{t("assistant-tasks.review_needs_user")}</span>{collapse}</div>
       {(review?.reason || review?.note) && <p data-decision-legacy className="whitespace-pre-wrap text-sm select-text [overflow-wrap:anywhere]">{review.reason || review.note}</p>}
       {(review?.link || review?.links?.length) && (
         <div data-decision-links className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -216,11 +231,11 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, onCo
 
 export type NeedsYouPartProps =
   /** A task's decision in the tray. */
-  | { decision: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void; dock?: boolean; aside?: boolean; onCollapse?: () => void }
+  | { decision: Todo; rowKey?: string; hideTitle?: boolean; onOpenChat?: () => void; dock?: boolean; aside?: boolean; onCollapse?: () => void; collapsible?: boolean }
   /** A task's open acceptance ask in the tray. */
   | { accept: Todo; ask: TodoAsk; rowKey?: string; hideTitle?: boolean; countsOpenAttr: { "data-counts-open"?: string } }
   /** A task's decision, acceptance ask, personal verification, or other waiting state in the tray. */
-  | { task: Todo; status: TodoStatus; delivery?: Todo; rowKey?: string; hideTitle?: boolean; countsOpenAttr: { "data-counts-open"?: string }; onOpenChat?: () => void; aside?: boolean }
+  | { task: Todo; status: TodoStatus; delivery?: Todo; rowKey?: string; hideTitle?: boolean; countsOpenAttr: { "data-counts-open"?: string }; onOpenChat?: () => void; aside?: boolean; onCollapse?: () => void; collapsible?: boolean }
   /** A task whose Agent did not start, in the tray (#10365). */
   | { failed: Todo; rowKey: string; hideTitle?: boolean; countsOpenAttr: { "data-counts-open"?: string } }
   /** The suggested rule of a plan card or a passed-up question, under it. */
@@ -230,7 +245,7 @@ export type NeedsYouPartProps =
  *  (startup-preload's budget): a decision's row, an open acceptance ask's row, a failed start's row (#10365), or a
  *  suggested rule's line (#5802). One chunk behind one component, so the first screen names one file for all. */
 export default function NeedsYouParts(props: NeedsYouPartProps) {
-  if ("decision" in props) return <><TaskDecision todo={props.decision} rowKey={props.rowKey} hideTitle={props.hideTitle} onOpenChat={props.onOpenChat} dock={props.dock} aside={props.aside} onCollapse={props.onCollapse} /><CriterionSummary todo={props.decision} /></>;
+  if ("decision" in props) return <><TaskDecision todo={props.decision} rowKey={props.rowKey} hideTitle={props.hideTitle} onOpenChat={props.onOpenChat} dock={props.dock} aside={props.aside} onCollapse={props.onCollapse} collapsible={props.collapsible} /><CriterionSummary todo={props.decision} /></>;
   if ("accept" in props) return (
     <div data-needs-row={props.rowKey} {...props.countsOpenAttr} className="min-w-0 rounded-control bg-field px-3 py-2.5">
       <CriterionSummary todo={props.accept} />
@@ -238,7 +253,7 @@ export default function NeedsYouParts(props: NeedsYouPartProps) {
     </div>
   );
   if ("task" in props) {
-    const { task, rowKey, hideTitle, countsOpenAttr, onOpenChat, aside } = props;
+    const { task, rowKey, hideTitle, countsOpenAttr, onOpenChat, aside, onCollapse, collapsible } = props;
     const verifying = reviewState(task) === "user_check";
     const ask = verifying ? personalVerificationAsk(task) : openAsk(task);
     if (verifying && !ask) return (
@@ -253,7 +268,7 @@ export default function NeedsYouParts(props: NeedsYouPartProps) {
     );
     if (!verifying && (task.supervision?.state === "needs_user" || ask?.outcome === "decide")) {
       const round = task.supervision?.reviews?.at(-1)?.at || task.decision_review?.review_at || ask?.asked_at;
-      return <><TaskDecision key={task.id + round} todo={task} rowKey={rowKey} hideTitle={hideTitle} onOpenChat={onOpenChat} aside={aside} /><CriterionSummary todo={task} /></>;
+      return <><TaskDecision key={task.id + round} todo={task} rowKey={rowKey} hideTitle={hideTitle} onOpenChat={onOpenChat} aside={aside} onCollapse={onCollapse} collapsible={collapsible} /><CriterionSummary todo={task} /></>;
     }
     if (ask) return (
       <div data-needs-row={rowKey} {...countsOpenAttr} className="min-w-0 rounded-control bg-field px-3 py-2.5">

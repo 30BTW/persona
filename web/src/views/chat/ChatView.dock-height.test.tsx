@@ -233,6 +233,59 @@ describe("ChatView dock height cap", () => {
     expect(dockMax()).toBe(DOCK_MAX);
   });
 
+  it("collapses an Agent chat TaskDecision to a single-line FoldRow, restores DOCK_MAX, re-expands on click, and opens a new round (#50404)", async () => {
+    const baseTodo = {
+      id: "todo_collapse",
+      title: "Review rollout",
+      agents: [{ machine_id: "hub", session_id: "s1" }],
+      ask: {
+        outcome: "decide",
+        verdict: "Needs your decision",
+        headline: "Ship rollout now?",
+        asked_at: "2026-12-08T00:00:00Z",
+        options: [{ label: "Hold", leads_to: "" }, { label: "Ship", leads_to: "" }],
+      },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 },
+    } as unknown as Todo;
+    Object.assign(getState(), { todos: [baseTodo] });
+    act(() => root.render(<ChatView mid="hub" sid="s1" inPage onToggleSidebar={() => {}} />));
+    await act(() => vi.dynamicImportSettled());
+    await flush();
+    expect(host.querySelectorAll("[data-decision-row]")).toHaveLength(1);
+    expect(dockMax()).toBe(DESKTOP_CARD_DOCK_MAX);
+
+    const collapse = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.decision_collapse")}"]`);
+    expect(collapse).not.toBeNull();
+    await act(async () => collapse!.click());
+    await flush();
+    expect(host.querySelectorAll("[data-decision-row]")).toHaveLength(0);
+    expect(dockMax()).toBe(DOCK_MAX);
+    const fold = host.querySelector<HTMLButtonElement>("[data-chat-cards-fold]");
+    expect(fold).not.toBeNull();
+    expect(fold?.textContent).toContain("Ship rollout now?");
+
+    await act(async () => fold!.click());
+    await act(() => vi.dynamicImportSettled());
+    await flush();
+    expect(host.querySelectorAll("[data-decision-row]")).toHaveLength(1);
+    expect(dockMax()).toBe(DESKTOP_CARD_DOCK_MAX);
+
+    // Collapsing again stays folded until a newer decision round arrives.
+    const collapseAgain = host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.decision_collapse")}"]`);
+    await act(async () => collapseAgain!.click());
+    await flush();
+    expect(host.querySelectorAll("[data-decision-row]")).toHaveLength(0);
+
+    Object.assign(getState(), {
+      todos: [{ ...baseTodo, ask: { ...baseTodo.ask!, asked_at: "2026-12-09T00:00:00Z", headline: "Next round?" } }],
+    });
+    act(() => root.render(<ChatView mid="hub" sid="s1" inPage onToggleSidebar={() => {}} />));
+    await act(() => vi.dynamicImportSettled());
+    await flush();
+    expect(host.querySelectorAll("[data-decision-row]")).toHaveLength(1);
+    expect(dockMax()).toBe(DESKTOP_CARD_DOCK_MAX);
+  });
+
   it("relaxes to DESKTOP_CARD_DOCK_MAX in Persona Assistant chats when DecisionPager is open and returns to DOCK_MAX when collapsed or narrow", async () => {
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant onToggleSidebar={() => {}} />));
     await flush();

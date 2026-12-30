@@ -263,7 +263,7 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
   // Decisions opened in the task panel use the same complete, round-bound action as the tray (without tray-only deferral).
   const stepAction = hasStepAction ? (
     <div className="p-2.5">
-      <NeedsYouBody item={{ kind: "task", key: todo.id, todo, status: st.status, asks: [], countsOpen: true }} nested />
+      <NeedsYouBody item={{ kind: "task", key: todo.id, todo, status: st.status, asks: [], countsOpen: true }} nested collapsible={Boolean(target && !showDetails)} />
     </div>
   ) : null;
   const askRow = (place: string) => stepAction ? <div className={place}>{stepAction}</div> : ask && <TodoAskLine todo={todo} className={cx(place, "px-3 py-2.5")} />;
@@ -296,7 +296,7 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
       {pipelineRail}
       {detailFeedback}
       <TaskGlanceBand glance={glance} />
-      {askRow("border-b border-line bg-inset px-1")}
+      {askRow("max-h-[45vh] shrink-0 overflow-y-auto overscroll-contain border-b border-line bg-inset px-1")}
     </>
   );
   if (target && compact) {
