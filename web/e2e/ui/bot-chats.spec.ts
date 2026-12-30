@@ -387,6 +387,105 @@ test("a chat nobody has named is not called by Orca's word for it, and one someb
   await shot(page, "untitled");
 });
 
+// #50538: what the review of the bots' pages found, at both widths
+for (const [width, viewport] of [["wide", DESKTOP], ["phone", PHONE]] as const) {
+  const phone = width === "phone";
+
+  test(`a question's line has no menu of its own, and its bot keeps one (${width})`, async ({ openApp }) => {
+    const { state, options } = hub();
+    const page = await openApp({ ...options, viewport, path: "/s/studio/helper-a-home" });
+    if (phone) await openDrawer(page);
+    const question = sidebar(page).getByRole("link", { name: /Roll back or fix first\?/ }), own = sidebar(page).locator("a:has([data-bot-avatar])").filter({ hasText: "Frontend fix" });
+    const menu = page.getByRole("menu");
+    // a long press on a touch screen sends the same event as a right click
+    const ask = (row: typeof own) => (phone ? row.dispatchEvent("contextmenu", { bubbles: true, cancelable: true }) : row.click({ button: "right" }));
+    await ask(own);
+    await expect(menu.getByRole("menuitem").first()).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await ask(question);
+    await page.waitForTimeout(300);
+    await expect(menu).toHaveCount(0);
+    await question.click();
+    await at(page, "fix-login");
+    expect(state.posts).toEqual([]);
+  });
+
+  test(`New Agent's page keeps out of a bot's own folder (${width})`, async ({ openApp }) => {
+    const { state, options, pushSessions } = hub();
+    // a home the user moved out of the app's own directory: only the bot's session tells
+    const home = "/srv/helper";
+    state.sessions.find((s) => s.session_id === "helper-a-home")!.cwd = home;
+    state.sessions.push(
+      { ...chat("guest", "Read the notes", "", ""), bot: undefined, cwd: `${home}/notes`, updated_at: AT },
+      { ...chat("side", "Build the app", "b-helper-a", "Helper"), cwd: "/work/app" },
+      { ...chat("elsewhere", "The same path", "", ""), bot: undefined, machine_id: "attic", cwd: home },
+    );
+    const api: typeof options.api = (request) => {
+      if (/^\/machines\/[^/]+\/launchers$/.test(request.path)) return { body: { launchers: [{ name: "claude", agent: "claude", prompt_optional: true }] } };
+      if (/^\/machines\/[^/]+\/dirs$/.test(request.path)) {
+        const path = new URLSearchParams(request.search).get("path") || "/home/me";
+        return { body: { path, parent: "/", entries: [], recent: [{ path: home, name: "helper" }, { path: "/work/app", name: "app" }] } };
+      }
+      if (/^\/machines\/[^/]+\/stat$/.test(request.path)) return { body: { stats: [] } };
+      return options.api(request);
+    };
+    const page = await openApp({ ...options, api, viewport, path: "/agents/new", storage: { "new.machine": "studio", "new.cwd.studio": home } });
+    const folder = page.getByTestId("new-agent-folder-trigger"), reason = page.getByTestId("new-agent-start-reason"), start = page.getByTestId("new-agent-start");
+    await expect(folder).toContainText("app"); // not the last start's, nor where another Agent worked last
+    await page.locator("textarea[data-composer-input]").fill("Look around");
+    await expect(start).toBeEnabled();
+    const to = async (path: string) => {
+      if ((await folder.getAttribute("aria-expanded")) !== "true") await folder.click();
+      await page.getByPlaceholder("~/code/project").fill(path);
+    };
+    for (const path of [home, `${home}/notes`, "/home/me/.orca/bots/trip-planner"]) {
+      await to(path);
+      await expect(reason).toHaveAttribute("data-blocker-code", "bot_folder");
+      await expect(start).toBeDisabled();
+    }
+    await noOverflow(page);
+    await shot(page, `new-agent-bot-folder-${width}`);
+    await to("/srv/helper-app"); // a project beside it
+    await expect(reason).toHaveCount(0);
+    await expect(start).toBeEnabled();
+    // a bot starts there while the page is open
+    state.sessions.push(chat("late", "Newcomer", "b-late", "Newcomer", { cwd: "/srv/helper-app", bot: { id: "b-late", name: "Newcomer", home: true } }));
+    pushSessions();
+    await expect(reason).toHaveAttribute("data-blocker-code", "bot_folder");
+    await expect(start).toBeDisabled();
+    expect(state.posts).toEqual([]);
+  });
+
+  test(`a card whose chat gets another name keeps its place, the words typed and the caret (${width})`, async ({ openApp }) => {
+    const { state, options } = hub();
+    const answers: { path: string; body: unknown }[] = [];
+    const api: typeof options.api = (request) => {
+      if (request.method !== "POST" || !request.path.startsWith("/interactions/")) return options.api(request);
+      if (request.path.endsWith("/resolve")) answers.push(request);
+      return { body: { ok: true } };
+    };
+    const page = await openApp({ ...options, api, viewport, path: "/s/studio/fix-login" });
+    const owner = { id: "b-fix", name: "Frontend fix", home: false };
+    const first = question("i1", "fix-login", "Login page is blank", "Roll back or fix first?", ["Roll back", "Fix first"], owner);
+    await expect(card(page, "Fix first")).toBeVisible();
+    state.send!({ type: "interaction", interaction: { ...question("i4", "fix-login", "Login page is blank", "Tell the team?", ["Tell", "Not yet"], owner), created_at: new Date(NOW + 1000).toISOString() } });
+    const box = page.locator("[data-pending-card] textarea").first();
+    await box.fill("Neither, ask Mia");
+    const before = await box.boundingBox();
+    state.send!({ type: "interaction", interaction: { ...first, session_title: "Home", bot: { ...owner, untitled: true } } });
+    await page.waitForTimeout(500);
+    await expect(page.locator("[data-pending-card]").first()).toContainText("Roll back or fix first?");
+    await expect(box).toHaveValue("Neither, ask Mia");
+    await expect(box).toBeFocused();
+    expect(await box.boundingBox()).toEqual(before);
+    await box.press("Enter");
+    await expect.poll(() => answers.map((a) => a.path)).toEqual(["/interactions/i1/resolve"]);
+    expect(JSON.stringify(answers[0].body)).toContain("Neither, ask Mia");
+    expect(state.posts).toEqual([]);
+  });
+}
+
 async function openAll(openApp: OpenAppFn, options: Parameters<OpenAppFn>[0]) {
   const page = await openApp({ ...options, viewport: DESKTOP, path: "/inbox" });
   await expect(sidebar(page).locator("a:has([data-bot-avatar])")).toHaveCount(7);

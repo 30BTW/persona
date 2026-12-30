@@ -16,7 +16,7 @@ import type { NewAgentPreset } from "../../lib/new-agent";
 import { recentSetupsKey, type RecentSetup } from "../../lib/recent-setups";
 import { href, parse } from "../../lib/router";
 import { resetModelListsForTests } from "../../lib/session-models";
-import type { Machine } from "../../lib/types";
+import type { Machine, Session } from "../../lib/types";
 import type { PublicPlacements } from "../../lib/ui-placements-client";
 import {
   uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope,
@@ -27,6 +27,8 @@ const state = vi.hoisted(() => ({
   loaded: true,
   features: [] as string[],
   machines: [] as Machine[],
+  sessions: {} as Record<string, Session[]>,
+  sessionSummaries: [] as Session[],
   placements: undefined as PublicPlacements | undefined,
   compact: false,
 }));
@@ -119,6 +121,8 @@ beforeEach(() => {
     { id: "mac", name: "MacBook", online: true, home: "/Users/me", engine_hosts: ["herdr", "orca"], engine_default: "herdr" },
     { id: "server", name: "Build Server", online: true, home: "/srv/home", engine_hosts: ["herdr", "paseo"], engine_default: "herdr" },
   ];
+  state.sessions = {};
+  state.sessionSummaries = [];
   state.placements = undefined;
   state.compact = false;
   launched.length = 0;
@@ -700,5 +704,58 @@ describe("Staged /agents/new page, quick empty start, and sidebar preset handoff
     act(() => retryBtn.click());
     await flush();
     expect(q('[data-testid="new-agent-machine-recommendation"]')).toBeNull();
+  });
+});
+
+describe("a bot's own folder on the page (#50538)", () => {
+  // the first home is where the bots' app keeps them, the second is known only from the bot's own session
+  const bot = (cwd: string, home = true) => ({ machine_id: "mac", session_id: `bot-${cwd}`, title: "Helper", cwd, status: "idle", bot: { id: "b", name: "Helper", home } }) as Session;
+  const reason = () => q("#new-agent-start-reason");
+  const start = () => q<HTMLButtonElement>('[data-testid="new-agent-quick-start"], [data-testid="new-agent-start"]');
+  const folder = () => q('[data-testid="new-agent-folder-trigger"]')?.textContent ?? "";
+  const show = async (preset?: NewAgentPreset) => {
+    storeFirstMessageDraft("Look around");
+    act(() => root.render(<StagedNewAgentPage open preset={preset} />));
+    await flush();
+  };
+  const send = () => act(() => q<HTMLButtonElement>('[data-testid="new-agent-start"]')!.click());
+  const recent = (...paths: string[]) => {
+    const plain = fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => (String(input).includes("/dirs?")
+      ? json({ path: "/Users/me", parent: "/", entries: [], recent: paths.map((path) => ({ path, name: "" })) }) : plain(input, init))));
+  };
+  beforeEach(() => { state.sessions = { mac: [bot("/custom/bot"), bot("/work/app", false)] }; });
+
+  it.each(["/Users/me/.orca/bots/one", "/custom/bot", "/custom/bot/notes"])("starts nothing in %s and says why", async (cwd) => {
+    await show({ machineId: "mac", cwd });
+    expect(reason()?.dataset.blockerCode).toBe("bot_folder");
+    expect(reason()?.textContent).toContain(t("newagent.bot_folder"));
+    expect(start()?.disabled).toBe(true);
+    send();
+    expect(launched).toHaveLength(0);
+  });
+
+  it("reads the home from the sessions of a paged list too", async () => {
+    state.sessions = {};
+    state.sessionSummaries = [bot("/custom/bot")];
+    await show({ machineId: "mac", cwd: "/custom/bot" });
+    expect(reason()?.dataset.blockerCode).toBe("bot_folder");
+  });
+
+  it.each([["server", "/custom/bot"], ["mac", "/work/app"], ["mac", "/custom/bottle"]])("starts on %s in %s, which is no bot's home there", async (machineId, cwd) => {
+    await show({ machineId, cwd });
+    expect(reason()).toBeNull();
+    send();
+    expect(launched).toMatchObject([{ machineId, cwd }]);
+  });
+
+  it("does not come up with one by itself: not the last start's, a session's or the computer's newest", async () => {
+    localStorage.setItem("new.cwd.mac", "/custom/bot");
+    state.sessions.mac.push({ machine_id: "mac", session_id: "guest", title: "Notes", cwd: "/custom/bot", status: "idle", updated_at: "2026-12-02T12:00:00Z" } as Session);
+    recent("/custom/bot", "/Users/me/.orca/bots/two", "/work/app");
+    await show();
+    expect(folder()).toContain("app");
+    send();
+    expect(launched).toMatchObject([{ machineId: "mac", cwd: "/work/app" }]);
   });
 });

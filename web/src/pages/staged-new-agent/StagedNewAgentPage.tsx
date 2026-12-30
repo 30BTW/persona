@@ -37,7 +37,7 @@ import { formatFollowDetail, resolveFollowBinding, resolvedStartModel } from "..
 import { hostListChoice, hostListKey, listedHost } from "../../lib/new-agent-host";
 import { choiceCarries, type ModelChoice } from "../../lib/new-agent-panel";
 import {
-  firstStartBlocker, forgetMissingFolder, isResolvingTildeFolder, recentDirFolder, recentSessionFolder,
+  firstStartBlocker, forgetMissingFolder, isBotFolder, isResolvingTildeFolder, machineHistory, recentDirFolder, recentSessionFolder,
   usableProjectFolder, validAbsoluteFolder, type AdvancedBlockerField,
 } from "../../lib/new-agent-start";
 import { whenStarted } from "../../lib/new-agent-started";
@@ -517,20 +517,17 @@ export function StagedNewAgentPage({
   };
 
   const restoreMachineDefaultFolder = (machineId: string) => {
+    const storeState = getState();
+    const history = machineHistory(storeState, machineId);
     const saved = localStorage.getItem(`new.cwd.${machineId}`) ?? "";
-    if (saved.trim() && (!validAbsoluteFolder(saved) || usableProjectFolder(saved))) {
+    if (saved.trim() && !isBotFolder(saved, history) && (!validAbsoluteFolder(saved) || usableProjectFolder(saved))) {
       setCwd(saved);
       setCwdPicked(false);
       setCwdAuto(machineId, validAbsoluteFolder(saved) ? "saved" : "manual");
       followFilled(saved);
       return;
     }
-    const storeState = getState();
-    const machineSessions = [
-      ...(storeState.sessions?.[machineId] ?? []),
-      ...(storeState.sessionSummaries ?? []).filter((s) => s.machine_id === machineId),
-    ];
-    const fromSession = recentSessionFolder(machineSessions, machineId);
+    const fromSession = recentSessionFolder(history, machineId);
     const machineHome = validAbsoluteFolder(storeState.machines.find((m) => m.id === machineId)?.home);
     const initial = fromSession || machineHome;
     setCwd(initial);
@@ -750,6 +747,8 @@ export function StagedNewAgentPage({
     if (p?.mid === mid) presetCwd.current = null;
     const card = pendingSetup.current?.machine === mid ? pendingSetup.current : null;
     const saved = localStorage.getItem(`new.cwd.${mid}`) ?? "";
+    const storeState = getState();
+    const history = machineHistory(storeState, mid);
     if (card) {
       setCwd(card.cwd);
       setCwdPicked(Boolean(card.cwd));
@@ -760,18 +759,13 @@ export function StagedNewAgentPage({
       setCwdPicked(true);
       setCwdAuto(mid, "manual");
       followFilled(p.cwd);
-    } else if (saved.trim() && (!validAbsoluteFolder(saved) || usableProjectFolder(saved))) {
+    } else if (saved.trim() && !isBotFolder(saved, history) && (!validAbsoluteFolder(saved) || usableProjectFolder(saved))) {
       setCwd(saved);
       setCwdPicked(false);
       setCwdAuto(mid, validAbsoluteFolder(saved) ? "saved" : "manual");
       followFilled(saved);
     } else {
-      const storeState = getState();
-      const machineSessions = [
-        ...(storeState.sessions?.[mid] ?? []),
-        ...(storeState.sessionSummaries ?? []).filter((s) => s.machine_id === mid),
-      ];
-      const fromSession = recentSessionFolder(machineSessions, mid);
+      const fromSession = recentSessionFolder(history, mid);
       const machineHome = validAbsoluteFolder(storeState.machines.find((m) => m.id === mid)?.home);
       const initial = fromSession || machineHome;
       setCwd(initial);
@@ -1062,7 +1056,7 @@ export function StagedNewAgentPage({
           return;
         }
         if (candidate.stage === "saved") forgetMissingFolder(mid, cwd);
-        const recent = recentDirFolder(dirs?.recent?.filter((r) => directoryKey(r.path) !== directoryKey(path)));
+        const recent = recentDirFolder(dirs?.recent?.filter((r) => directoryKey(r.path) !== directoryKey(path)), machineHistory(getState(), mid));
         const home = validAbsoluteFolder(pickedMachine?.home) || (!listing ? validAbsoluteFolder(dirs?.path) : "");
         const fallback = recent || home;
         setCwd(fallback);
@@ -1099,7 +1093,7 @@ export function StagedNewAgentPage({
         setDirsPrefix(prefix);
         setResolvedFolder(prefix ? null : { key: folderRequestKey, path: nextDirs.path });
         if (cwdAutoRef.current.mid === mid && cwdAutoRef.current.stage !== "manual" && cwdAutoRef.current.stage !== "saved") {
-          const fromRecent = recentDirFolder(nextDirs.recent);
+          const fromRecent = recentDirFolder(nextDirs.recent, machineHistory(getState(), mid));
           if (fromRecent) {
             setCwd(fromRecent);
             setCwdPicked(false);
@@ -1267,6 +1261,8 @@ export function StagedNewAgentPage({
       && directoryKey(resolvedFolder.path) !== null ? resolvedFolder.path : "";
   const directoryBlocked = !desktopScratch && (!launchDirectory || checkDefault);
   const resolvingFolder = checkDefault || (directoryBlocked && isResolvingTildeFolder(cwd.trim(), following?.path, loadingDirs));
+  // read from the store as it changes: the sessions that name a bot's home can come after the folder
+  const botFolder = useStore((s) => !desktopScratch && isBotFolder(launchDirectory, machineHistory(s, mid)));
   const startBlocker = firstStartBlocker({
     hasPickedMachine: Boolean(pickedMachine),
     targetOnline,
@@ -1281,6 +1277,7 @@ export function StagedNewAgentPage({
     desktopScratch,
     cwd,
     directoryBlocked,
+    botFolder,
     waitingForDefaultFolder: cwdAutoStage !== "manual" && (loadingDirs || dirsSettledFor !== mid),
     resolvingFolder,
     needsFirst,

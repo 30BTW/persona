@@ -1636,7 +1636,8 @@ export const AgentRow = memo(function AgentRow({ s, reg, hover, active, go, pinn
   const unread = s.unreadCount > 0;
   const title = s.title || t("lib-format.untitled_session");
   return (
-    <div className="group/row relative" onContextMenu={(e) => {
+    // a question's line has an id of this page's own: the menu's pin, group and removal are the bot's, on its row
+    <div className="group/row relative" onContextMenu={s.question ? undefined : (e) => {
       e.preventDefault();
       onMenu(s, e.currentTarget);
     }}>

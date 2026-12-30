@@ -78,6 +78,17 @@ describe("recentSessionFolder", () => {
     ], "pc");
     expect(picked).toBe("/home/me/new-app");
   });
+
+  it("passes over a bot's home on that computer, whoever worked in it, and keeps the same path elsewhere (#50538)", () => {
+    const sessions = [
+      session({ session_id: "home", cwd: "/custom/bot", bot: { id: "b", name: "Helper", home: true } }),
+      session({ session_id: "guest", cwd: "/custom/bot/notes", updated_at: "2026-12-02T12:00:00Z" }),
+      session({ session_id: "work", cwd: "/work/app", updated_at: "2026-12-02T09:00:00Z" }),
+      session({ machine_id: "other", session_id: "same-path", cwd: "/custom/bot", updated_at: "2026-12-02T12:00:00Z" }),
+    ];
+    expect(recentSessionFolder(sessions, "pc")).toBe("/work/app");
+    expect(recentSessionFolder(sessions, "other")).toBe("/custom/bot");
+  });
 });
 
 describe("isResolvingTildeFolder", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AnsweredCard } from "../../lib/store";
 import type { Interaction } from "../../lib/types";
-import { ANSWERED_SHOWN_MS, answeredHideAt, answeredShown, answeredTally, keptAnswers, latestAnswer, nextRun, runPosition, tallyDetail } from "./card-stack";
+import { ANSWERED_SHOWN_MS, answeredHideAt, answeredShown, answeredTally, keepPlaces, keptAnswers, latestAnswer, nextRun, runPosition, tallyDetail } from "./card-stack";
 
 const ix = (id: string, kind: Interaction["kind"] = "permission") => ({ id, machine_id: "m", session_id: "s", kind }) as Interaction;
 const done = (id: string, kind: Interaction["kind"], resolution: AnsweredCard["resolution"], at?: number): AnsweredCard => ({ ix: ix(id, kind), resolution, at });
@@ -116,5 +116,31 @@ describe("keptAnswers", () => {
     const a = perm("a", true, 1);
     expect(keptAnswers([], [a])).toEqual([a]);
     expect(keptAnswers([], [])).toEqual([]);
+  });
+});
+
+describe("keepPlaces (#50538)", () => {
+  const card = (id: string, over: Partial<Interaction> = {}): Interaction => ({ id, machine_id: "m", session_id: "s", kind: "question", created_at: "2026-12-30T10:00:00Z", session_title: "Helper", bot: { id: "b", name: "Helper", home: true }, questions: [{ question: id, header: "", options: [] }], ...over }) as Interaction;
+  const [a, b, c] = [card("a"), card("b"), card("c")];
+  const renamed = { ...a, session_title: "Home", bot: { id: "b", name: "Helper", home: false, untitled: true } } as Interaction;
+  const ids = (list: readonly Interaction[]) => list.map((ix) => ix.id).join("");
+
+  it("holds a bot's card that comes again under another name where it was, with a new one after it", () => {
+    expect(keepPlaces([a, b], [b, renamed])).toEqual([renamed, b]);
+    expect(ids(keepPlaces([a, b], [b, renamed, c]))).toBe("abc");
+    expect(ids(keepPlaces([renamed, b, c], [c, renamed]))).toBe("ac"); // one was answered
+  });
+
+  it("is the same list while nothing changed, and settles after one pass", () => {
+    const shown = [a, b];
+    expect(keepPlaces(shown, [b, a])).toBe(shown);
+    const next = keepPlaces(shown, [b, card("n", { bot: undefined }), renamed]);
+    expect(keepPlaces(next, [b, next.find((ix) => ix.id === "n")!, renamed])).toBe(next);
+  });
+
+  it("makes room for the others as before: asked anew, another question, an answer on its way, any other Agent's card", () => {
+    for (const over of [{ created_at: "2026-12-30T11:00:00Z" }, { questions: [] }, { answer_delivery: "queued" }] as Partial<Interaction>[]) expect(ids(keepPlaces([a, b], [b, card("a", over)]))).toBe("ba");
+    const [x, y] = [card("x", { bot: undefined }), card("y", { bot: undefined })];
+    expect(ids(keepPlaces([x, y], [y, { ...x, session_title: "Other" }]))).toBe("yx");
   });
 });

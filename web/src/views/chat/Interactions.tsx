@@ -50,7 +50,7 @@ import { cardLine } from "./dock";
 import { ANSWERED_LIST_MAX, cardFold, nextWaiting, showsAnswered } from "./dock-cards";
 import { scrollBox, useCardCut, useFitsAboveRow } from "./card-cut";
 import { FoldRow } from "./FoldRow";
-import { answeredShown, answeredTally, keptAnswers, latestAnswer, nextRun, runPosition, tallyDetail, answeredHideAt } from "./card-stack";
+import { answeredShown, answeredTally, keepPlaces, keptAnswers, latestAnswer, nextRun, runPosition, tallyDetail, answeredHideAt } from "./card-stack";
 import { CardDetails, CardText, WholeText } from "./CardDetails";
 import { agentName, sessionAgent } from "../../lib/agent-kind";
 import { conversationRoute } from "../../lib/conversation-page";
@@ -2025,7 +2025,7 @@ export function revealPendingCard(bar: HTMLElement, id: string, keepBar: boolean
  * screen (#1996) they sit in a box that scrolls on its own; while the keyboard is up, one line for all of them (tapping
  * it puts the keyboard away), and on a phone on its side one line until tapped.
  */
-export function PendingCards({ interactions, answered, delegated = [], offerNext, narrow, short = false, keyboard, onDismissKeyboard, reveal, onOpenChange }: {
+export function PendingCards({ interactions: waiting, answered, delegated = [], offerNext, narrow, short = false, keyboard, onDismissKeyboard, reveal, onOpenChange }: {
   interactions: Interaction[];
   answered: Answered[];
   /** The questions the assistant answered for the user (#544): shown with the answered ones, until put away. */
@@ -2043,6 +2043,9 @@ export function PendingCards({ interactions, answered, delegated = [], offerNext
   onOpenChange?: (open: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [placed, setPlaced] = useState(waiting);
+  const interactions = keepPlaces(placed, waiting);
+  if (interactions !== placed) setPlaced(interactions); // as useRun: adjusted while rendering
   const count = interactions.length;
   // stamp the chat the dock belongs to before any card paints, so a card that arrives after opening is judged against
   // the open-grace rather than mistaken for the opening itself

@@ -64,6 +64,12 @@ export function validAbsoluteFolder(path: string | undefined): string {
   return trimmed && directoryKey(trimmed) !== null ? trimmed : "";
 }
 
+/** What this browser knows of a computer's sessions, a bot's among them. Another computer's are left out: the same path is
+ *  another folder there. */
+export function machineHistory(state: { sessions?: Record<string, Session[]>; sessionSummaries?: readonly Session[] | null }, machineId: string): Session[] {
+  return [...(state.sessions?.[machineId] ?? []), ...(state.sessionSummaries ?? []).filter((s) => s.machine_id === machineId)];
+}
+
 /** A bot's own folder, where Orca would take a new Agent for a chat of the bot's and give it the bot's context (#50239).
  *  By where Orca keeps them, as a recent or saved folder can outlive the bot's sessions, and by the open Home Chats, for
  *  one kept elsewhere. A project that a bot's other chat works in stays a project. */
@@ -76,19 +82,19 @@ export function isBotFolder(path: string, sessions: readonly Session[] = []): bo
   });
 }
 
-/** Whether a candidate folder is usable as an automatic project default. */
-export function usableProjectFolder(path: string | undefined): string {
+/** Whether a candidate folder is usable as an automatic project default, `history` being its computer's sessions. */
+export function usableProjectFolder(path: string | undefined, history?: readonly Session[]): string {
   const valid = validAbsoluteFolder(path);
   // A cache may be reclaimed between starts. An explicit selection remains valid.
   const canonical = directoryKey(valid);
-  if (!canonical || isBotFolder(valid) || canonical.split("/").includes(".cache")) return "";
+  if (!canonical || isBotFolder(valid, history) || canonical.split("/").includes(".cache")) return "";
   return !isCodexChatFolder(valid) ? valid : "";
 }
 
 /** Picks the best default folder from node-reported recent directories (primary project folders ahead of worktrees). */
-export function recentDirFolder(recent: readonly RecentFolder[] | undefined): string {
+export function recentDirFolder(recent: readonly RecentFolder[] | undefined, history?: readonly Session[]): string {
   for (const item of orderRecentFolders(recent)) {
-    const valid = usableProjectFolder(item.path);
+    const valid = usableProjectFolder(item.path, history);
     if (valid) return valid;
   }
   return "";
@@ -112,7 +118,7 @@ export function recentSessionFolder(sessions: readonly Session[], machineId: str
       return diff !== 0 ? diff : a.index - b.index;
     })
     .map(({ session }) => ({ path: session.cwd.trim(), name: "" }));
-  return recentDirFolder(candidates);
+  return recentDirFolder(candidates, sessions.filter((s) => s?.machine_id === machineId));
 }
 
 /** True while a user-entered tilde path (`~` or `~/...`) is still debouncing or awaiting its `/dirs` response. */

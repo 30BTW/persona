@@ -17,7 +17,7 @@ import { ForwardBar } from "./chat/ForwardBar";
 import { lazyPage } from "../lib/lazy-page";
 import { browserStartKeys, launchAgent, presetPrompt, type NewAgentPreset } from "../lib/new-agent";
 import {
-  firstStartBlocker, forgetMissingFolder, isBotFolder, isResolvingTildeFolder, recentDirFolder, recentSessionFolder, usableProjectFolder, validAbsoluteFolder,
+  firstStartBlocker, forgetMissingFolder, isBotFolder, isResolvingTildeFolder, machineHistory, recentDirFolder, recentSessionFolder, usableProjectFolder, validAbsoluteFolder,
   type AdvancedBlockerField,
 } from "../lib/new-agent-start";
 import { whenStarted } from "../lib/new-agent-started";
@@ -90,18 +90,6 @@ import { WorkSessionForm } from "./WorkSessionForm";
 import { NewAgentModel, useModelList } from "./NewAgentModel";
 import { ExecutionCheck } from "./execution/ExecutionCheck";
 import { useNewAgentSlotSurface } from "../core/new-agent-slot-surface";
-
-/** What this browser knows of the computer's sessions, a bot's among them. */
-function machineHistory(mid: string) {
-  const state = getState();
-  return [...(state.sessions?.[mid] ?? []), ...(state.sessionSummaries ?? []).filter((s) => s.machine_id === mid)];
-}
-
-/** The computer's newest folder that is not a bot's own. */
-function suggestedFolder(mid: string, recent: Dirs["recent"]) {
-  const history = machineHistory(mid);
-  return recentDirFolder(recent?.filter((r) => !isBotFolder(r.path, history)));
-}
 
 /** The folder list's two views, picked in a radio group (#24539: not a tab bar). */
 const FOLDER_VIEWS = ["browse", "recent"] as const;
@@ -833,7 +821,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       setCwdPicked(true);
       setCwdAuto(mid, "manual");
       followFilled(p.cwd);
-    } else if (saved.trim() && !isBotFolder(saved, machineHistory(mid)) && (!validAbsoluteFolder(saved) || usableProjectFolder(saved))) {
+    } else if (saved.trim() && !isBotFolder(saved, machineHistory(getState(), mid)) && (!validAbsoluteFolder(saved) || usableProjectFolder(saved))) {
       setCwd(saved);
       setCwdPicked(false);
       setCwdAuto(mid, validAbsoluteFolder(saved) ? "saved" : "manual");
@@ -843,7 +831,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       // history or the node-reported home directory so Start is ready without opening Advanced options; `/dirs` refines
       // this once loaded when the user has not edited the folder.
       const storeState = getState();
-      const fromSession = recentSessionFolder(machineHistory(mid), mid);
+      const fromSession = recentSessionFolder(machineHistory(getState(), mid), mid);
       const machineHome = validAbsoluteFolder(storeState.machines.find((m) => m.id === mid)?.home);
       const initial = fromSession || machineHome;
       setCwd(initial);
@@ -1151,7 +1139,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
           return;
         }
         if (candidate.stage === "saved") forgetMissingFolder(mid, cwd);
-        const recent = suggestedFolder(mid, dirs?.recent?.filter((r) => directoryKey(r.path) !== directoryKey(path)));
+        const recent = recentDirFolder(dirs?.recent?.filter((r) => directoryKey(r.path) !== directoryKey(path)), machineHistory(getState(), mid));
         const home = validAbsoluteFolder(pickedMachine?.home) || (!listing ? validAbsoluteFolder(dirs?.path) : "");
         const fallback = recent || home;
         setCwd(fallback);
@@ -1188,7 +1176,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
         setDirsPrefix(prefix);
         setResolvedFolder(prefix ? null : { key: folderRequestKey, path: dirs.path });
         if (cwdAutoRef.current.mid === mid && cwdAutoRef.current.stage !== "manual" && cwdAutoRef.current.stage !== "saved") {
-          const fromRecent = suggestedFolder(mid, dirs.recent);
+          const fromRecent = recentDirFolder(dirs.recent, machineHistory(getState(), mid));
           if (fromRecent) {
             setCwd(fromRecent);
             setCwdPicked(false);
@@ -1361,6 +1349,8 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       && directoryKey(resolvedFolder.path) !== null ? resolvedFolder.path : "";
   const directoryBlocked = !desktopScratch && (!launchDirectory || checkDefault);
   const resolvingFolder = checkDefault || (directoryBlocked && isResolvingTildeFolder(cwd.trim(), following?.path, loadingDirs));
+  // read from the store as it changes: the sessions that name a bot's home can come after the folder
+  const botFolder = useStore((s) => !desktopScratch && isBotFolder(launchDirectory, machineHistory(s, mid)));
   const startBlocker = firstStartBlocker({
     hasPickedMachine: Boolean(pickedMachine),
     targetOnline,
@@ -1375,7 +1365,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     desktopScratch,
     cwd,
     directoryBlocked,
-    botFolder: !desktopScratch && isBotFolder(launchDirectory, machineHistory(mid)),
+    botFolder,
     waitingForDefaultFolder: cwdAutoStage !== "manual" && (loadingDirs || dirsSettledFor !== mid),
     resolvingFolder,
     needsFirst,

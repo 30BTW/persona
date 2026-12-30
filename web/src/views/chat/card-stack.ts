@@ -6,6 +6,7 @@
 // it goes. PendingCards (Interactions.tsx) and AnsweredSummary draw them.
 import { t } from "../../i18n";
 import type { AnsweredCard } from "../../lib/store";
+import type { Interaction } from "../../lib/types";
 
 /** How long the answered line stays after the last answer, unless the pointer or the keyboard is on it, or it is open.
  *  The store keeps each answer longer (ANSWERED_MS): the agent's state lags behind it (answered-lookup.ts). */
@@ -20,6 +21,20 @@ export function nextRun(seen: readonly string[], waiting: readonly string[]): re
   if (!waiting.length) return seen.length ? [] : seen;
   const added = waiting.filter((id) => !seen.includes(id));
   return added.length ? [...seen, ...added] : seen;
+}
+
+const asks = (ix: Interaction) => JSON.stringify([ix.created_at, ix.answer_delivery, ix.questions]);
+
+/**
+ * The waiting cards in the order to draw them. The store puts a card that comes again last. A bot's card also comes again
+ * when only its chat has another name (#50482): asking the same, it keeps the place it had among `shown`, under the hand
+ * that answers it. One that asks something else, or whose answer is on its way, makes room as any other card.
+ */
+export function keepPlaces(shown: readonly Interaction[], waiting: Interaction[]): Interaction[] {
+  const stays = waiting.filter((ix) => ix.bot && shown.some((was) => was.id === ix.id && asks(was) === asks(ix)));
+  const order = shown.map((was) => stays.find((ix) => ix.id === was.id)).filter((ix) => ix !== undefined);
+  const out = waiting.map((ix) => (stays.includes(ix) ? order.shift()! : ix));
+  return out.length === shown.length && out.every((ix, i) => ix === shown[i]) ? (shown as Interaction[]) : out;
 }
 
 /** Where the first waiting card stands in the run: "position / total" (the run holds every waiting card). */
