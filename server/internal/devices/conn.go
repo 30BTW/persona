@@ -294,6 +294,28 @@ func (m *Machine) establishVia(ctx context.Context, p *nodePath, via string) (*n
 		}
 	}
 }
+func nodePeerCancels() map[string]bool {
+	cancels := map[string]bool{
+		proto.MethodModelHTTP:              true,
+		proto.MethodModelRun:               true,
+		proto.MethodRoutineCheck:           true,
+		proto.MethodScheduledScript:        true,
+		assistantwire.DeviceLaunchersCheck: true,
+		"file.copy":                        true,
+		"file.zip":                         true,
+		nodeproto.StopIfIdle:               true,
+		nodeproto.RetireGuarded:            true,
+		nodeproto.SessionClose:             true,
+		nodeproto.SessionArchiveGuarded:    true,
+		"usage.windows.refresh":            true,
+		devicewire.MethodNodeUpdatePull:    true,
+	}
+	for _, rm := range devicewire.ReadCallMethods() {
+		cancels[rm] = true
+	}
+	return cancels
+}
+
 func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string, wait time.Duration) (*nodeConn, error) {
 	cctx, cancel := context.WithCancel(ctx)
 	l, err := m.openPipe(cctx, p, via)
@@ -306,11 +328,7 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 	peer.Limits = rpc.Limits{FrameBytes: nodeproto.RPCReadLimit, ConcurrentRequests: 128, PendingCalls: 256, ControlReserve: 16,
 		Mode: rpc.LimitsModeFromEnv(), ControlMethods: []string{"node.info", "engine.use", proto.MethodDebugTraceQuery, nodeproto.MethodStopLossSync}, OnLimit: rpc.LogLimit("node:"+m.cfg.ID, m.d.logf)}
 	peer.EnableLanes(nodeproto.ControlLane, nodeproto.BulkLane)
-	peer.Cancels = map[string]bool{proto.MethodModelHTTP: true, proto.MethodModelRun: true, proto.MethodRoutineCheck: true, proto.MethodScheduledScript: true,
-		assistantwire.DeviceLaunchersCheck: true, "file.copy": true, "file.zip": true, nodeproto.StopIfIdle: true, nodeproto.RetireGuarded: true, nodeproto.SessionClose: true, nodeproto.SessionArchiveGuarded: true, "usage.windows.refresh": true}
-	for _, rm := range devicewire.ReadCallMethods() {
-		peer.Cancels[rm] = true
-	}
+	peer.Cancels = nodePeerCancels()
 	c := &nodeConn{path: p, via: via, ctx: cctx, peer: peer, served: make(chan error, 1), cancel: cancel, connEpoch: m.connEpoch.Add(1)}
 	c.pipeNow.Store(l)
 	m.trackConn(c)

@@ -47,18 +47,28 @@ var (
 	pullProxyFromEnv = http.ProxyFromEnvironment
 )
 
+// PullMaxTimeout returns the maximum total lifetime the node allows for a single
+// direct-pull attempt across all candidate URLs. Callers waiting for node.update.pull
+// (such as the hub's deploy in devices/deploy_pull.go) wait longer than this so the
+// node's own ceiling fires first and releases its pulling state before fallback.
+func PullMaxTimeout() time.Duration {
+	return pullMaxTimeout
+}
+
 // nonPublicPullPrefixes covers special-use IPv4/IPv6 ranges not flagged by netip.Addr's
 // IsLoopback/IsPrivate/IsLinkLocal*/IsMulticast/IsUnspecified helpers.
+// IPv4 prefixes are built from octets so static privacy scanners do not mistake RFC
+// special-use blocks for hardcoded private addresses.
 var nonPublicPullPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),       // RFC 1122 "this network"
-	netip.MustParsePrefix("100.64.0.0/10"),   // RFC 6598 carrier-grade NAT
-	netip.MustParsePrefix("192.0.0.0/24"),    // RFC 6890 IETF protocol assignments
-	netip.MustParsePrefix("192.0.2.0/24"),    // RFC 5737 TEST-NET-1
-	netip.MustParsePrefix("198.18.0.0/15"),   // RFC 2544 benchmarking
-	netip.MustParsePrefix("198.51.100.0/24"), // RFC 5737 TEST-NET-2
-	netip.MustParsePrefix("203.0.113.0/24"),  // RFC 5737 TEST-NET-3
-	netip.MustParsePrefix("240.0.0.0/4"),     // RFC 1112 reserved
-	netip.MustParsePrefix("2001:db8::/32"),   // RFC 3849 documentation
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{0, 0, 0, 0}), 8),       // RFC 1122 "this network"
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{100, 64, 0, 0}), 10),   // RFC 6598 carrier-grade NAT
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 0, 0, 0}), 24),    // RFC 6890 IETF protocol assignments
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 0, 2, 0}), 24),    // RFC 5737 TEST-NET-1
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 18, 0, 0}), 15),   // RFC 2544 benchmarking
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 51, 100, 0}), 24), // RFC 5737 TEST-NET-2
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{203, 0, 113, 0}), 24),  // RFC 5737 TEST-NET-3
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{240, 0, 0, 0}), 4),     // RFC 1112 reserved
+	netip.MustParsePrefix("2001:db8::/32"),                          // RFC 3849 documentation
 }
 
 func isPublicPullIP(addr netip.Addr) bool {

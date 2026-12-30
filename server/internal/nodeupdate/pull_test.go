@@ -124,6 +124,12 @@ func TestValidatePullURL(t *testing.T) {
 		"https://192.168.1.10/file.gz",
 		"https://169.254.169.254/latest/meta-data",
 		"https://100.64.0.1/file.gz",
+		"https://192.0.0.1/file.gz",
+		"https://192.0.2.1/file.gz",
+		"https://198.18.0.1/file.gz",
+		"https://198.51.100.1/file.gz",
+		"https://203.0.113.1/file.gz",
+		"https://240.0.0.1/file.gz",
 		"https://0.0.0.0/file.gz",
 		"https://224.0.0.1/file.gz",
 		"https://2001:db8::1/file.gz",
@@ -585,4 +591,76 @@ func TestPullRejectsInvalidAndCleansUp(t *testing.T) {
 		}
 		_ = fmt.Sprint(err)
 	})
+}
+
+func TestPullCancelReleasesPullingAndAllowsBegin(t *testing.T) {
+	raw := bytes.Repeat([]byte("persona-pull-cancel-"), 64)
+	gz, gzSHA, rawSHA := pullGzipFixture(t, raw)
+
+	started := make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+
+	m, _, _ := testManager(t)
+	withPullTestSeams(t, srv)
+
+	pullCtx, cancelPull := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.Pull(pullCtx, proto.NodeUpdatePullParams{
+			Version:      "next",
+			URLs:         []string{srv.URL + "/slow.gz"},
+			Size:         int64(len(gz)),
+			SHA256:       gzSHA,
+			BinarySHA256: rawSHA,
+		})
+		done <- err
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("pull request never reached test server")
+	}
+
+	cancelPull()
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("Pull err = %v, want context.Canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Pull did not abort promptly after context cancellation")
+	}
+
+	m.mu.Lock()
+	stillPulling := m.pulling
+	hasUpload := m.upload != nil
+	m.mu.Unlock()
+	if stillPulling || hasUpload {
+		t.Fatalf("Pull left dirty state after cancel: pulling=%v upload=%v", stillPulling, hasUpload)
+	}
+	if left := pullFiles(t, m.exe); len(left) != 0 {
+		t.Fatalf("Pull left temp files after cancel: %v", left)
+	}
+
+	br, err := m.Begin(proto.NodeUpdateBeginParams{
+		Size:    int64(len(raw)),
+		SHA256:  rawSHA,
+		Version: "next",
+	})
+	if err != nil {
+		t.Fatalf("Begin immediately after canceled Pull failed: %v", err)
+	}
+	if br.ID == "" {
+		t.Fatal("Begin returned empty transaction ID")
+	}
 }

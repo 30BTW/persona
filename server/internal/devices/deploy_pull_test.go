@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sessionhost"
@@ -602,3 +605,135 @@ func TestLinkedDeployDirectPullCommitBusyDoesNotLoopPull(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestNodeUpdatePullTimeoutCoversNodeCeiling(t *testing.T) {
+	if got, maxWait := nodeUpdatePullTimeout(), nodeupdate.PullMaxTimeout(); got <= maxWait {
+		t.Fatalf("hub pull timeout %s must exceed node PullMaxTimeout %s", got, maxWait)
+	}
+	if want := nodeupdate.PullMaxTimeout() + time.Minute; nodeUpdatePullCallTimeout != want {
+		t.Fatalf("nodeUpdatePullCallTimeout = %s, want %s", nodeUpdatePullCallTimeout, want)
+	}
+	prev := nodeUpdatePullCallTimeout
+	nodeUpdatePullCallTimeout = 0
+	t.Cleanup(func() { nodeUpdatePullCallTimeout = prev })
+	if got, maxWait := nodeUpdatePullTimeout(), nodeupdate.PullMaxTimeout(); got <= maxWait {
+		t.Fatalf("fallback hub pull timeout %s must exceed node PullMaxTimeout %s", got, maxWait)
+	}
+}
+
+func TestNodePeerCancelsIncludesNodeUpdatePull(t *testing.T) {
+	cancels := nodePeerCancels()
+	if !cancels[devicewire.MethodNodeUpdatePull] {
+		t.Fatalf("nodePeerCancels missing %q", devicewire.MethodNodeUpdatePull)
+	}
+}
+
+func TestLinkedDeployDirectPullTimeoutCancelsNodeAndAllowsBegin(t *testing.T) {
+	raw := bytes.Repeat([]byte("persona-pull-timeout-cancel-"), 64)
+	_, f := testGzipRelease(t, raw, "personad-linux-amd64.gz")
+
+	info := proto.NodeInfo{
+		OS: "linux", Arch: "amd64", Version: "v1.0.0", NodeUpdate: true,
+		Protocol:     nodeproto.Version,
+		Capabilities: []string{nodeproto.Sessions, nodeproto.NodeUpdate, nodeproto.NodeUpdatePull},
+	}
+	_, m, n := setupPullDeployFixture(t, info, "v1.2.3", false)
+	t.Setenv("PERSONA_HOME", t.TempDir())
+	m.peer.Cancels = nodePeerCancels()
+
+	pullStarted := make(chan struct{})
+	pullCanceled := make(chan struct{})
+	var (
+		stateMu sync.Mutex
+		pulling bool
+	)
+	baseHandle := n.handle
+	origPeer := m.peer
+	// Replace node handler with one that tracks pulling state under cancellation.
+	toNode, nodeIn := io.Pipe()
+	toHub, hubIn := io.Pipe()
+	m.peer = rpc.New("hub", nodeIn)
+	m.peer.Cancels = nodePeerCancels()
+	m.peer.OnEvent = m.onEvent
+	nodePeer := rpc.New("node", hubIn)
+	nodePeer.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
+		switch method {
+		case devicewire.MethodNodeUpdatePull:
+			stateMu.Lock()
+			if pulling {
+				stateMu.Unlock()
+				return nil, errors.New("another node update is in progress")
+			}
+			pulling = true
+			stateMu.Unlock()
+			close(pullStarted)
+			<-ctx.Done()
+			stateMu.Lock()
+			pulling = false
+			stateMu.Unlock()
+			close(pullCanceled)
+			return nil, ctx.Err()
+		case devicewire.MethodNodeUpdateBegin:
+			stateMu.Lock()
+			busy := pulling
+			stateMu.Unlock()
+			if busy {
+				return nil, errors.New("another node update is in progress")
+			}
+		}
+		return baseHandle(ctx, method, params)
+	}
+	serveCtx, cancelServe := context.WithCancel(context.Background())
+	t.Cleanup(func() { cancelServe(); toNode.Close(); toHub.Close() })
+	origPeer.Close(errors.New("replaced by cancel test peer"))
+	go m.peer.Serve(serveCtx, toHub)
+	go nodePeer.Serve(serveCtx, toNode)
+
+	prevTimeout := nodeUpdatePullCallTimeout
+	nodeUpdatePullCallTimeout = 80 * time.Millisecond
+	t.Cleanup(func() { nodeUpdatePullCallTimeout = prevTimeout })
+
+	bin := filepath.Join(t.TempDir(), "personad-linux-amd64")
+	if err := os.WriteFile(bin, raw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pkg := nodePackage{
+		Version: "v1.2.3", Program: nodeproto.ProgramPersonad,
+		goos: "darwin", arch: "arm64",
+		base: "https://dl.example.com/dl", dir: "v1.2.3", file: f,
+	}
+	params, _, ok := nodeUpdatePullParams(pkg)
+	if !ok {
+		t.Fatal("expected valid pull params")
+	}
+	record := nodeDeployRecord{Target: "v1.2.3", State: "queued"}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	_, _, _, _, pullErr := m.pullNodeUpdate(ctx, params, &record, nil)
+	if !errors.Is(pullErr, context.DeadlineExceeded) {
+		t.Fatalf("pullNodeUpdate err = %v, want context.DeadlineExceeded", pullErr)
+	}
+	select {
+	case <-pullStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("node.update.pull did not start")
+	}
+	select {
+	case <-pullCanceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("node.update.pull was not canceled after hub timeout")
+	}
+
+	// Immediately follow up with the RPC upload fallback (node.update.begin + chunk).
+	if _, _, _, abort, err := m.uploadNodeUpdateBinary(ctx, bin, &record, nil); err != nil {
+		t.Fatalf("fallback uploadNodeUpdateBinary after canceled pull failed: %v", err)
+	} else if abort != nil {
+		abort()
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if len(n.beginParams) != 1 {
+		t.Fatalf("begin calls = %d, want 1", len(n.beginParams))
+	}
+}
