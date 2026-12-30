@@ -6,10 +6,12 @@ import { briefCriteria, resultOf } from "./brief";
 import type { TodoJourney, TodoJourneyEvent, TodoServedStory, TodoStoryBlocker, TodoStoryChange, TodoStoryCriterion, TodoStoryEvidence, TodoStoryVerification } from "./task-story-journey";
 import type { TaskGlance } from "./task-glance";
 import { waitSummary } from "./state-label-more";
+import { waitName } from "./state-labels";
 import { checklist } from "./supervision-more";
-import { reviewState, type ChecklistEntry, type CheckMark } from "./supervision";
+import { reviewState, type ChecklistEntry, type CheckMark, type TaskReview } from "./supervision";
 import { taskWait } from "./task-wait-info";
 import { safeWebURL } from "./format";
+import { isMeaningfulTime, timeNs } from "./times";
 import { openAsk, PR_STATUS_FRESH_MS, type PRFacts, type Todo, type TodoAsk } from "./todos";
 
 export type StoryConfidence = "verified" | "reported" | "unknown";
@@ -72,6 +74,24 @@ export interface TaskStoryInput {
   /** Explicit enclosing-projection override. A served Journey Story's as_of takes precedence. */
   asOf?: string;
   merges?: readonly PRFacts[];
+  /** List rows only: also project the reviews the task holds in memory as recorded steps. The single-task view leaves it
+   *  out, so without a served Story it keeps naming a missing verified change as unknown (#40022). */
+  reviewSteps?: boolean;
+}
+
+/** A complete RFC3339 time in a believable range, at the wire's full precision; undefined for a date alone, a day or hour
+ *  that does not exist, a zero value or a time far ahead. Only such a time may outrank another. */
+function realInstant(value: string | null | undefined, now: number): bigint | undefined {
+  return isMeaningfulTime(value, now) ? timeNs(value) ?? undefined : undefined;
+}
+
+/** Whether a record is of the current round: made after the task was reopened, or at any time when it never was (or no
+ *  real time says when). Verified changes and recorded steps share this one boundary. */
+function inThisRound(at: string | null | undefined, reopenedAt: string | null | undefined, now: number): boolean {
+  const reopened = realInstant(reopenedAt, now);
+  if (reopened === undefined) return true;
+  const made = realInstant(at, now);
+  return made !== undefined && made > reopened;
 }
 
 function instant(value: string | null | undefined): number {
@@ -171,9 +191,9 @@ function mergedChange(id: string, title: string | undefined, at: string | undefi
   };
 }
 
-function summaryClaim(todo: Todo): StoryClaim | undefined {
+function summaryClaim(todo: Todo, now: number): StoryClaim | undefined {
   const progress = todo.story_progress;
-  if (!progress || !progress.criterion.trim() || instant(progress.at) <= instant(todo.reopened_at)) return;
+  if (!progress || !progress.criterion.trim() || realInstant(progress.at, now) === undefined || !inThisRound(progress.at, todo.reopened_at, now)) return;
   const { criterion, verification, at } = progress;
   if (verification !== "verified" && verification !== "reported") return;
   return {
@@ -188,7 +208,7 @@ function criterionChanges(criteria: StoryCriterion[], now: number, reopenedAt?: 
   for (const [index, criterion] of criteria.entries()) {
     const { entry } = criterion;
     if (entry.mark !== "met") continue;
-    if (reopenedAt && instant(entry.at) <= instant(reopenedAt)) continue;
+    if (!inThisRound(entry.at, reopenedAt, now)) continue;
     const deployArtifacts = supportingDeployArtifacts(entry, now);
     const artifact = deployArtifacts.find((item) => storyEvidenceURL(item.url)) ?? entry.artifacts?.find((item) => storyEvidenceURL(item.url));
     if (criterion.confidence === "verified") candidates.push({
@@ -212,13 +232,17 @@ function criterionChanges(criteria: StoryCriterion[], now: number, reopenedAt?: 
   return candidates;
 }
 
-function newestVerified(candidates: StoryClaim[]): StoryClaim | undefined {
-  return candidates.sort((a, b) => instant(b.at) - instant(a.at) || Number(b.id.startsWith("deploy:")) - Number(a.id.startsWith("deploy:")))[0];
+function newestVerified(candidates: StoryClaim[], now: number): StoryClaim | undefined {
+  const real = (claim: StoryClaim) => realInstant(claim.at, now) ?? -1n;
+  const later = (a: bigint, b: bigint) => a === b ? 0 : a > b ? -1 : 1;
+  const [newest] = candidates.sort((a, b) => later(real(a), real(b)) || instant(b.at) - instant(a.at) || Number(b.id.startsWith("deploy:")) - Number(a.id.startsWith("deploy:")));
+  // what is verified stands without a real time, but its age is then unknown
+  return newest && realInstant(newest.at, now) === undefined ? { ...newest, at: undefined } : newest;
 }
 
-function latestChange(todo: Todo, criteria: StoryCriterion[], journey: TodoJourney | null | undefined, now: number): StoryClaim | undefined {
+function latestChange(todo: Todo, criteria: StoryCriterion[], journey: TodoJourney | null | undefined, now: number, reviewSteps?: boolean): StoryClaim | undefined {
   const candidates: StoryClaim[] = [];
-  const progress = summaryClaim(todo);
+  const progress = summaryClaim(todo, now);
   if (progress?.confidence === "verified") candidates.push(progress);
   const prs = [todo.pr_status, ...(todo.other_prs ?? [])].filter((pr): pr is PRFacts => pr !== undefined);
   for (const pr of prs) {
@@ -226,7 +250,7 @@ function latestChange(todo: Todo, criteria: StoryCriterion[], journey: TodoJourn
   }
   candidates.push(...criterionChanges(criteria, now, todo.reopened_at));
   for (const [index, review] of (todo.supervision?.reviews ?? []).entries()) {
-    if (review.verdict !== "accepted") continue;
+    if (review.verdict !== "accepted" || reviewSteps && realInstant(review.at, now) === undefined) continue;
     candidates.push({
       id: `review:${index}:${review.at}`,
       text: t("task-story.work_accepted"),
@@ -259,7 +283,7 @@ function latestChange(todo: Todo, criteria: StoryCriterion[], journey: TodoJourn
       });
     }
   }
-  return newestVerified(candidates);
+  return newestVerified(candidates, now);
 }
 
 function progressEvidence(detail: string | undefined, displayed: string): string | undefined {
@@ -301,8 +325,8 @@ function claimedResult(todo: Todo): StoryClaim | undefined {
   return undefined;
 }
 
-function latestReported(todo: Todo, claimed: StoryClaim | undefined, journey: TodoJourney | null | undefined): StoryClaim | undefined {
-  const summary = summaryClaim(todo);
+function latestReported(todo: Todo, claimed: StoryClaim | undefined, journey: TodoJourney | null | undefined, now: number): StoryClaim | undefined {
+  const summary = summaryClaim(todo, now);
   if (summary?.confidence === "reported" && instant(summary.at) >= Math.max(instant(claimed?.at), instant(todo.supervision?.progress?.at))) return summary;
   if (claimed?.confidence === "reported") return claimed;
   const progress = todo.supervision?.progress;
@@ -428,6 +452,47 @@ function latestVerifiedJourneyChange(events: readonly TodoJourneyEvent[], delive
   return selected;
 }
 
+const RECORDED_REVIEW_CODES: Partial<Record<TaskReview["verdict"], TodoStoryChange["code"]>> = {
+  rework: "review_rework", parked: "parked", needs_user: "needs_user", cancelled: "cancelled",
+};
+
+/** What a park without words waits on, where its wire kind has a name; "someone else" and an unknown kind have none. */
+const PARK_WAITS: Partial<Record<NonNullable<TaskReview["waiting_on"]>, Parameters<typeof waitName>[0]>> = {
+  external_event: "external_event", date: "date", todo_handoff: "todo_handoff",
+};
+
+/** The newest review of this round that records a step without verifying work, for a row that has no Journey. Same
+ *  classes as the hub's Story (journey/events.go reviewEvent, journey/story.go storyEventVerification): only an accepted
+ *  review verifies, every other verdict is recorded. A verified change at the same instant or later supersedes it. Of two
+ *  steps at the same instant the later in the list wins. An agent report never hides it: that is a separate, weaker claim. */
+function latestRecorded(todo: Todo, verified: StoryClaim | undefined, now: number): StoryClaim | undefined {
+  let newest: { review: TaskReview; index: number; at: bigint } | undefined;
+  for (const [index, review] of (todo.supervision?.reviews ?? []).entries()) {
+    const at = realInstant(review.at, now);
+    if (review.verdict === "accepted" || at === undefined || !inThisRound(review.at, todo.reopened_at, now)) continue;
+    if (!newest || at >= newest.at) newest = { review, index, at };
+  }
+  const verifiedAt = realInstant(verified?.at, now);
+  if (!newest || verifiedAt !== undefined && verifiedAt >= newest.at) return undefined;
+  const { review, index } = newest;
+  const code = RECORDED_REVIEW_CODES[review.verdict] ?? "review";
+  // A review carries no question, and its waiting_on is a wire value: its own words fill those places in the sentence.
+  const said = review.reason?.trim() || review.note?.trim() || undefined;
+  const wait = review.waiting_on && PARK_WAITS[review.waiting_on];
+  const target = said ?? (wait && waitName(wait));
+  const wordless = review.verdict === "parked" && !target ? t("assistant-tasks.review_parked")
+    : review.verdict === "needs_user" && !said ? t("assistant-tasks.review_needs_user") : undefined;
+  return servedChangeClaim({
+    event_id: `supervision:review:${index}:${code}`,
+    code,
+    at: review.at,
+    text: wordless,
+    params: { verdict: review.verdict, reason: said, question: said, waiting_on: target },
+    verification: "recorded",
+    evidence: [review.link, ...(review.links ?? []).map((link) => link.url)].map((url) => ({ kind: "journey_event", ref: `review:${index}`, url })),
+  }, todo.delivery?.state ?? "");
+}
+
 function servedPriorDecisions(story: TodoServedStory): TodoJourneyEvent[] {
   return (Array.isArray(story.prior_decisions) ? story.prior_decisions : []).map((decision) => ({
     id: decision.id,
@@ -444,7 +509,7 @@ function servedTaskStory(todo: Todo, glance: TaskGlance | undefined, journey: To
   const change = story.latest_change ? servedChangeClaim(story.latest_change, story.current.delivery_state) : undefined;
   const criteria = servedCriteria(story);
   const verified = change?.confidence === "verified" ? change : latestVerifiedJourneyChange(journey.events, story.current.delivery_state);
-  const latestChange = verified ?? newestVerified(criterionChanges(criteria, now));
+  const latestChange = verified ?? newestVerified(criterionChanges(criteria, now), now);
   const latestReported = change?.confidence === "reported" ? change : undefined;
   const latestRecorded = change?.verification === "recorded" && change.confidence !== "reported" ? change : undefined;
   const pending = story.pending_decision ?? undefined;
@@ -498,12 +563,13 @@ const MATERIAL = new Set([
   "pr_merged", "pr_conflict", "lifecycle_observed", "run_failed", "run_finished",
 ]);
 
-export function taskStory({ todo, glance, journey, now, asOf, merges }: TaskStoryInput): TaskStory {
+export function taskStory({ todo, glance, journey, now, asOf, merges, reviewSteps }: TaskStoryInput): TaskStory {
   if (journey?.story) return servedTaskStory(todo, glance, journey, journey.story, now, asOf, merges);
   const ask = openAsk(todo);
   const decision = ask?.outcome === "decide" || reviewState(todo) === "needs_user" ? ask : undefined;
   const criteria = storyCriteria(todo);
   const claimed = claimedResult(todo);
+  const verified = latestChange(todo, criteria, journey, now, reviewSteps);
   const events = journey?.events ?? [];
   return {
     asOf,
@@ -522,8 +588,9 @@ export function taskStory({ todo, glance, journey, now, asOf, merges }: TaskStor
     claimedResult: claimed,
     whatToCheck: criteria.find((criterion) => criterion.entry.mark !== "met" && criterion.entry.mark !== "dropped")?.entry.criterion ??
       (criteria.length > 0 ? t("task-story.check_all", { count: criteria.filter((criterion) => criterion.entry.mark !== "dropped").length }) : undefined),
-    latestChange: latestChange(todo, criteria, journey, now),
-    latestReported: latestReported(todo, claimed, journey),
+    latestChange: verified,
+    latestRecorded: reviewSteps ? latestRecorded(todo, verified, now) : undefined,
+    latestReported: latestReported(todo, claimed, journey, now),
     resume: taskStoryResume(todo, now, merges),
     criteria,
     workers: (todo.agents ?? []).filter((agent) => !agent.released_at && !agent.dismissed_at && !agent.start_error).length,

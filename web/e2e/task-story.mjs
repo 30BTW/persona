@@ -115,6 +115,8 @@ async function runPanorama(browser, width, height, theme) {
   const plan = { id: "demo-plan", conversation: main, state: "started", created_at: AT, tasks: [
     { title: "Assistant layout · web", prompt: "Run synthetic checks", machine: "demo", cwd: "/demo", todo_id: "demo-task-0" },
     { title: "Release verification", prompt: "Verify the release", machine: "demo", cwd: "/demo", todo_id: "demo-task-2" },
+    { title: "Release notes draft", prompt: "Draft the notes", machine: "demo", cwd: "/demo", todo_id: "demo-task-3" },
+    { title: "Upgrade guide", prompt: "Revise the guide", machine: "demo", cwd: "/demo", todo_id: "demo-task-4" },
   ] };
   const working = {
     id: "demo-task-0", title: "Assistant layout · web", origin: main, plan_id: plan.id, created_at: AT, updated_at: NOW,
@@ -130,17 +132,32 @@ async function runPanorama(browser, width, height, theme) {
     decision_review: { review_at: AT },
     ask: { outcome: "decide", verdict: "Choose the demo rollout", question: "Use rollout A or B?", recommend: "Rollout A", cost_of_waiting: "Publishing waits a day", asked_at: AT, options: [{ label: "Rollout A", leads_to: "Publish to the synthetic canary" }, { label: "Rollout B", leads_to: "Keep the release parked" }] },
   };
-  const todos = [working, decision];
+  // Just started: nothing verified, recorded or reported, so its row has no Story line at all.
+  const fresh = {
+    id: "demo-task-3", title: "Release notes draft", origin: main, plan_id: plan.id, created_at: AT, updated_at: NOW,
+    agents: [{ machine_id: "demo", session_id: "worker-3", linked_at: AT }],
+  };
+  // Sent back once: the review the list already holds is a recorded step, never a verified one.
+  const rework = {
+    id: "demo-task-4", title: "Upgrade guide", origin: main, plan_id: plan.id, created_at: AT, updated_at: NOW,
+    agents: [{ machine_id: "demo", session_id: "worker-4", linked_at: AT }],
+    supervision: { supervisor: main, state: "rework", reviews: [{ verdict: "rework", at: AT, round: 1, note: "Add the rollback steps" }] },
+  };
+  const todos = [working, decision, fresh, rework];
   const sessions = [
     { machine_id: "demo", session_id: main, title: "Persona", state: "idle", status: "idle", updated_at: NOW },
     { machine_id: "demo", session_id: "worker-0a", title: "Layout lead", state: "working", status: "working", updated_at: NOW },
     { machine_id: "demo", session_id: "worker-0b", title: "Layout checks", state: "working", status: "working", updated_at: NOW },
     { machine_id: "demo", session_id: "worker-2", title: "Release worker", state: "needs_you", status: "needs_you", updated_at: NOW },
+    { machine_id: "demo", session_id: "worker-3", title: "Notes writer", state: "working", status: "working", updated_at: NOW },
+    { machine_id: "demo", session_id: "worker-4", title: "Guide writer", state: "working", status: "working", updated_at: NOW },
   ];
   const cards = plan.tasks.map((task, index) => ({ id: `plan:demo-plan:${index}`, plan_id: plan.id, index, todo_id: task.todo_id, at: AT, updated_at: NOW, state: "working" }));
+  const journeyReads = [];
   await context.route("**/api/v1/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname.replace(/^\/api\/v1/, "");
+    if (path.endsWith("/journey")) journeyReads.push(path);
     let body = {};
     if (path === "/navigation/placements") body = placements;
     else if (path === "/machines") body = { machines: [{ id: "demo", name: "Example computer", online: true, os: "linux" }] };
@@ -186,6 +203,12 @@ async function runPanorama(browser, width, height, theme) {
     assert(storyText.includes("Example release PR merged · not deployed"));
     assert(storyText.includes("2 workers"));
     assert(storyText.includes("Run the demo checks"));
+    await page.locator('[data-task-slot="plan:demo-plan:2"]').waitFor();
+    assert.equal(await page.locator('[data-task-story-row="demo-task-3"]').count(), 0, `${prefix}: no empty Story line`);
+    const reworkText = await page.locator('[data-task-story-row="demo-task-4"]').innerText();
+    assert(reworkText.includes("Latest recorded change: Changes requested — Add the rollback steps"));
+    assert.equal(await page.getByText("Latest verified change: unknown").count(), 0, `${prefix}: no unknown verified change in a list row`);
+    assert.deepEqual(journeyReads, [], `${prefix}: the list reads no Journey`);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth), false, `${prefix}: no horizontal overflow`);
     await page.screenshot({ path: join(shots, `${prefix}-running.png`) });
     assert.deepEqual(errors, [], `${prefix}: no page errors`);

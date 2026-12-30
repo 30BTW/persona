@@ -11,10 +11,13 @@ export function timeMs(at?: string | null): number {
   return Number.isNaN(ms) ? 0 : ms;
 }
 
-/** An RFC3339 instant at the wire's full nanosecond precision; null when it is absent or malformed. */
+/** An RFC3339 instant at the wire's full nanosecond precision; null when it is absent or malformed. A day or hour no
+ *  calendar or clock shows (November 31, 24:00) is malformed: Date.parse alone would carry it into the next one. */
 export function timeNs(at?: string | null): bigint | null {
   const match = at ? /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,9}))?(Z|[+-]\d\d:\d\d)$/.exec(at) : null;
   if (!match) return null;
+  const civil = Date.parse(match[1] + "Z");
+  if (Number.isNaN(civil) || new Date(civil).toISOString().slice(0, 19) !== match[1]) return null;
   const seconds = Date.parse(match[1] + match[3]) / 1000;
   if (!Number.isInteger(seconds)) return null;
   return BigInt(seconds) * 1_000_000_000n + BigInt((match[2] ?? "0").padEnd(9, "0"));

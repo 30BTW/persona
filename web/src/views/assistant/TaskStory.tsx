@@ -78,7 +78,13 @@ function ClaimEvidence({ todoId, claim, compact = false }: { todoId: string; cla
   return <span data-task-story-evidence-ref={claim.id} className="shrink-0 text-submeta text-ink-3">{t("task-story.evidence_recorded")}</span>;
 }
 
-/** One compact, read-only evidence line. The row that owns it retains all navigation and actions. */
+/** Whether a compact row has anything to say: it leaves an absent verified change out instead of naming it unknown. */
+export function hasTaskStoryLine(story: TaskStory): boolean {
+  return !!(story.latestChange || story.latestRecorded || story.latestReported) || story.workers > 1;
+}
+
+/** One compact, read-only evidence line. The row that owns it retains all navigation and actions. The full form names an
+ *  absent verified change as unknown (#40022); the compact one says only what is there. */
 export function TaskStoryLatestChange({ story, todo, now, compact = true, showReported = true }: {
   story: TaskStory;
   todo: Todo;
@@ -93,12 +99,14 @@ export function TaskStoryLatestChange({ story, todo, now, compact = true, showRe
   const change = story.latestChange;
   const recorded = story.latestRecorded;
   const shown = change ?? recorded;
-  const reported = showReported && story.latestReported && story.latestReported.text !== shown?.text ? story.latestReported : undefined;
+  // one event is said once; a report that merely reads the same as another record keeps its own source and time
+  const reported = showReported && story.latestReported && story.latestReported.id !== shown?.id ? story.latestReported : undefined;
+  if (compact && !hasTaskStoryLine(story)) return null;
   return (
     <div data-task-story-latest className={cx("min-w-0 text-label text-ink-2", compact ? "flex flex-wrap items-center gap-x-1.5 gap-y-0.5" : "space-y-1")}>
-      <span data-story-confidence={shown?.confidence ?? "unknown"} data-story-verification={shown?.verification} className={cx("min-w-0", compact && "truncate")}>
+      {(shown || !compact) && <span data-story-confidence={shown?.confidence ?? "unknown"} data-story-verification={shown?.verification} className={cx("min-w-0", compact && "truncate")}>
         {change ? t("task-story.latest_verified", { change: change.text }) : recorded ? t("task-story.latest_recorded", { change: recorded.text }) : t("task-story.latest_verified_unknown")}
-      </span>
+      </span>}
       {shown && <span className="shrink-0 text-submeta text-ink-3">{!compact && " "}
         {shown.at && Number.isFinite(Date.parse(shown.at))
           ? <time dateTime={shown.at} title={formatDate(shown.at, { dateStyle: "medium", timeStyle: "short" })}>{ago(shown.at, now)}</time>

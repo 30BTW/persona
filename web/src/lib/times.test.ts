@@ -31,7 +31,16 @@ describe("times compared as times (#3638)", () => {
     expect(timeNs("2026-11-06T18:00:05.000000001+08:00")).toBe(first);
     expect(timeNs("1969-12-31T23:59:59.123456789Z")).toBe(-876_543_211n);
     expect(timeNs("1970-01-01T00:00:00.000000001Z")).toBe(1n);
+    expect(timeNs("2024-02-29T23:59:59Z")).toBe(BigInt(Date.UTC(2024, 1, 29, 23, 59, 59)) * 1_000_000n);
+    expect(timeNs("2024-03-01T00:30:00+08:00")).toBe(BigInt(Date.UTC(2024, 1, 29, 16, 30)) * 1_000_000n);
     expect(timeNs("not a time")).toBeNull();
     expect(timeNs(undefined)).toBeNull();
+  });
+
+  it.each([
+    "2026-11-31T08:00:00Z", "2026-02-29T08:00:00Z", "2026-02-30T08:00:00+08:00", "2026-13-01T08:00:00Z", "2026-00-10T08:00:00Z",
+    "2026-11-00T08:00:00Z", "2026-12-22T24:00:00Z", "2026-12-22T24:00:00.5+08:00", "2026-12-22T23:60:00Z", "2026-12-22T23:59:60Z",
+  ])("reads no instant from %s, which no calendar or clock shows, instead of carrying it over", (time) => {
+    expect(timeNs(time)).toBeNull();
   });
 });
