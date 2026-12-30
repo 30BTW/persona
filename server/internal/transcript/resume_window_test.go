@@ -44,3 +44,41 @@ func TestPossibleRepeat(t *testing.T) {
 		})
 	}
 }
+
+func TestWithoutFinalNote(t *testing.T) {
+	pasted := "log" + ClipNote(50000) + "B"
+	for _, s := range []string{pasted, pasted + ClipNote(60000)} {
+		if got := withoutFinalNote(s); got != pasted {
+			t.Errorf("got %q, want %q", got, pasted)
+		}
+	}
+}
+
+// Parsing cuts at maxTextLen before a page shortens the blocks, so the real
+// final note names the source size and not FullSize.
+func TestPossibleRepeatParseClipped(t *testing.T) {
+	body := "hello " + strings.Repeat("x", 20000)
+	handoff := func(room int) string {
+		empty := len(prompts.RenderSegmentHandoff(prompts.SegmentHandoff{Summary: "z"})) - 1
+		return prompts.RenderSegmentHandoff(prompts.SegmentHandoff{Summary: strings.Repeat("z", maxTextLen-room-empty)})
+	}
+	for _, room := range []int{0, 1000} { // bytes of body the parser keeps
+		raw := handoff(room) + body
+		it := proto.Item{Role: "user", Kind: proto.KindText}
+		clipUserText(&it, raw)
+		clip := LightItem(it)
+		if !strings.HasSuffix(clip.Text, ClipNote(len(raw))) || clip.FullSize == len(raw) {
+			t.Fatalf("room %d: expected the parser's note, full size %d of %d", room, clip.FullSize, len(raw))
+		}
+		if !possibleRepeat(clip, body) {
+			t.Errorf("room %d: the hidden rest of the message cannot rule out a repeat", room)
+		}
+		if room > 0 && possibleRepeat(clip, "other "+body[6:]) {
+			t.Errorf("room %d: the visible words differ", room)
+		}
+	}
+}
+
+// PossibleRepeatForTest lets external tests use the production handoff
+// renderer, which itself imports transcript.
+var PossibleRepeatForTest = possibleRepeat
