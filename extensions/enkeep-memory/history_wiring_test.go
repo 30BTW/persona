@@ -913,6 +913,506 @@ func TestHistoryStateSinkPublishSurvivesExternalSaveAndEmptyCommit(t *testing.T)
 	}
 }
 
+func TestHistoryStateSinkProtectsDeletedRejectedEditedAndNewerLast(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	st.Lock()
+	st.S.Entries["h3-deleted"] = &entry.Entry{
+		ID: "h3-deleted", Facet: entry.World, Grain: entry.Action, Text: "Deleted fact.",
+		First: "2024-01-01", Last: "2024-01-01", Status: entry.Candidate, Deleted: true,
+		Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: "2024-01-01", Era: entry.EraHistory}},
+	}
+	st.S.Entries["h3-rejected"] = &entry.Entry{
+		ID: "h3-rejected", Facet: entry.World, Grain: entry.Action, Text: "Rejected fact.",
+		First: "2024-01-02", Last: "2024-01-02", Status: entry.Candidate,
+		Verdicts: []entry.Verdict{{Mark: "wrong", At: "2026-01-01T00:00:00Z", By: "user"}},
+		Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: "2024-01-02", Era: entry.EraHistory}},
+	}
+	st.S.Entries["h3-edited"] = &entry.Entry{
+		ID: "h3-edited", Facet: entry.World, Grain: entry.Action, Text: "Original fact.",
+		User:  &entry.UserEdit{Text: "User edited fact.", At: "2026-02-01T00:00:00Z"},
+		First: "2024-01-03", Last: "2024-01-03", Status: entry.Candidate,
+		Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: "2024-01-03", Era: entry.EraHistory}},
+	}
+	st.S.Entries["h3-newer-last"] = &entry.Entry{
+		ID: "h3-newer-last", Facet: entry.World, Grain: entry.Action, Text: "Updated date fact.",
+		First: "2024-01-04", Last: "2026-05-15", Count: 0, Status: entry.Candidate,
+		Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: "2024-01-04", Era: entry.EraHistory}},
+	}
+	st.S.Tombstones = append(st.S.Tombstones, entry.Tombstone{
+		Facet: entry.World, Key: "tombstonedfact", Text: "Tombstoned fact.", At: "2026-01-05T00:00:00Z",
+	})
+	st.Unlock()
+
+	a := &app{c: &curate.Curator{St: st}}
+	sink := &historyStateSink{a: a, publish: func() {}}
+	proj := &history.UnitProjection{
+		Entries: []*entry.Entry{
+			{
+				ID: "h3-deleted", Facet: entry.World, Grain: entry.Action, Text: "Deleted fact.",
+				First: "2024-01-01", Last: "2024-01-01", Count: 0, Status: entry.Candidate,
+				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: "2024-01-01", Era: entry.EraHistory}},
+			},
+			{
+				ID: "h3-rejected", Facet: entry.World, Grain: entry.Action, Text: "Rejected fact.",
+				First: "2024-01-02", Last: "2024-01-02", Count: 0, Status: entry.Candidate,
+				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: "2024-01-02", Era: entry.EraHistory}},
+			},
+			{
+				ID: "h3-edited", Facet: entry.World, Grain: entry.Action, Text: "Original fact.",
+				First: "2024-01-03", Last: "2024-01-03", Count: 0, Status: entry.Candidate,
+				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: "2024-01-03", Era: entry.EraHistory}},
+			},
+			{
+				ID: "h3-tombstoned", Facet: entry.World, Grain: entry.Action, Text: "Tombstoned fact.",
+				First: "2024-01-05", Last: "2024-01-05", Count: 0, Status: entry.Candidate,
+				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: "2024-01-05", Era: entry.EraHistory}},
+			},
+			{
+				ID: "h3-newer-last", Facet: entry.World, Grain: entry.Action, Text: "Updated date fact.",
+				First: "2024-01-04", Last: "2024-01-04", Count: 0, Status: entry.Candidate,
+				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: "2024-01-04", Era: entry.EraHistory}},
+			},
+			{
+				ID: "h3-fresh-fact", Facet: entry.World, Grain: entry.Action, Text: "Fresh history fact.",
+				First: "2024-01-06", Last: "2024-01-06", Count: 0, Status: entry.Candidate,
+				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: "2024-01-06", Era: entry.EraHistory}},
+			},
+		},
+	}
+
+	if err := sink.CommitHistoryUnit(context.Background(), proj, history.ModePilot); err != nil {
+		t.Fatalf("CommitHistoryUnit: %v", err)
+	}
+
+	st.Lock()
+	defer st.Unlock()
+	if e := st.S.Entries["h3-deleted"]; e == nil || !e.Deleted {
+		t.Errorf("deleted entry was resurrected: %+v", e)
+	}
+	if e := st.S.Entries["h3-rejected"]; e == nil || e.Live() {
+		t.Errorf("rejected entry was resurrected: %+v", e)
+	}
+	if e := st.S.Entries["h3-edited"]; e == nil || e.User == nil || e.User.Text != "User edited fact." {
+		t.Errorf("user-edited entry was overwritten: %+v", e)
+	}
+	if e := st.S.Entries["h3-tombstoned"]; e != nil {
+		t.Errorf("tombstoned entry was resurrected: %+v", e)
+	}
+	if e := st.S.Entries["h3-newer-last"]; e == nil || e.Last != "2026-05-15" || e.Count != 0 || e.Status != entry.Candidate {
+		t.Errorf("newer Last date or history invariants lost: %+v", e)
+	}
+	if e := st.S.Entries["h3-fresh-fact"]; e == nil || e.Status != entry.Candidate || e.Count != 0 {
+		t.Errorf("fresh history fact not committed properly: %+v", e)
+	}
+	// LastCommittedEntries must contain only actually written entries (excluding skipped/protected entries).
+	committed := sink.LastCommittedEntries()
+	if len(committed) != 1 || committed[0].ID != "h3-fresh-fact" {
+		t.Errorf("LastCommittedEntries = %+v, want only [h3-fresh-fact]", committed)
+	}
+}
+
+func TestHistoryStateSinkCrossIDProtectionPendingLiveDeltaAndLivePreservation(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// Seed a user-edited entry under an OLD fingerprint/index ID, plus a promoted live entry.
+	st.Lock()
+	st.S.Entries["h3-old-fp-edited"] = &entry.Entry{
+		ID: "h3-old-fp-edited", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:alpha",
+		Text:  "Project Alpha uses Postgres.",
+		User:  &entry.UserEdit{Text: "Project Alpha uses Postgres 16.", At: "2026-02-01T00:00:00Z"},
+		First: "2024-01-10", Last: "2024-01-10", Status: entry.Candidate,
+		Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c-alpha", Day: "2024-01-10", N: 2, Quote: "We use Postgres.", Era: entry.EraHistory}},
+	}
+	st.S.Entries["h3-promoted-live"] = &entry.Entry{
+		ID: "h3-promoted-live", Facet: entry.World, Grain: entry.Action, Text: "Live corroborated fact.",
+		First: "2025-01-01", Last: "2026-06-01", Count: 2, Status: entry.Stable,
+		Categories: []entry.Category{{Name: entry.CatFinance, By: "user"}},
+		Members:    []string{"child-1"},
+		Evidence: []entry.Evidence{
+			{Source: entry.SrcChat, Ref: "chats/live-a", Day: "2026-05-01", N: 1, Quote: "live 1"},
+			{Source: entry.SrcChat, Ref: "chats/live-b", Day: "2026-06-01", N: 2, Quote: "live 2"},
+		},
+	}
+	st.Unlock()
+
+	// Append an un-drained LiveDelta rejection tombstone (NOT yet in st.S.WrongLineages).
+	if _, _, err := st.LiveDelta().Append(store.LiveDeltaEvent{
+		Kind:        store.LiveDeltaMarkWrong,
+		At:          "2026-06-05T00:00:00Z",
+		Day:         "2026-06-05",
+		TargetIDs:   []string{"h3-pending-wrong"},
+		EvidenceIDs: []string{"h3-pending-wrong"},
+		MarkedBy:    "user",
+		Reason:      "synthetic pending rejection",
+	}); err != nil {
+		t.Fatalf("append LiveDelta tombstone: %v", err)
+	}
+
+	a := &app{c: &curate.Curator{St: st}}
+	sink := &historyStateSink{a: a, publish: func() {}}
+	proj := &history.UnitProjection{
+		Entries: []*entry.Entry{
+			// Different ID (simulating fingerprint change / array reorder) for the same user-edited content.
+			{
+				ID: "h3-new-fp-edited-same-text", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:alpha",
+				Text: "Project Alpha uses Postgres.", First: "2024-01-10", Last: "2024-01-10", Count: 0, Status: entry.Candidate,
+				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c-alpha", Day: "2024-01-10", N: 2, Quote: "We use Postgres.", Era: entry.EraHistory}},
+			},
+			// Different ID AND slightly rephrased text citing the exact same source line/subject/type as the user-edited entry.
+			{
+				ID: "h3-new-fp-edited-rephrased", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:alpha",
+				Text: "Project Alpha runs on Postgres database.", First: "2024-01-10", Last: "2024-01-10", Count: 0, Status: entry.Candidate,
+				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c-alpha", Day: "2024-01-10", N: 2, Quote: "We use Postgres.", Era: entry.EraHistory}},
+			},
+			// Suppressed only by pending LiveDelta ActiveTombstones.
+			{
+				ID: "h3-pending-wrong", Facet: entry.World, Grain: entry.Action, Text: "Pending rejected fact.",
+				First: "2024-02-01", Last: "2024-02-01", Count: 0, Status: entry.Candidate,
+				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c-alpha", Day: "2024-02-01", N: 3, Quote: "Pending rejected.", Era: entry.EraHistory}},
+			},
+			// Incoming older history row matching promoted live entry -> must preserve live evidence, Count, Status, Categories, Members, and newer Last.
+			{
+				ID: "h3-promoted-live", Facet: entry.World, Grain: entry.Action, Text: "Live corroborated fact.",
+				First: "2024-01-05", Last: "2024-01-05", Count: 0, Status: entry.Candidate,
+				Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/hist-a", Day: "2024-01-05", N: 4, Quote: "old hist quote", Era: entry.EraHistory}},
+			},
+		},
+	}
+
+	if err := sink.CommitHistoryUnit(context.Background(), proj, history.ModePilot); err != nil {
+		t.Fatalf("CommitHistoryUnit: %v", err)
+	}
+
+	st.Lock()
+	defer st.Unlock()
+	if st.S.Entries["h3-new-fp-edited-same-text"] != nil {
+		t.Error("cross-ID same-text user-edited entry was resurrected")
+	}
+	if st.S.Entries["h3-new-fp-edited-rephrased"] != nil {
+		t.Error("cross-ID same-evidence user-edited entry was resurrected")
+	}
+	if st.S.Entries["h3-pending-wrong"] != nil {
+		t.Error("pending LiveDelta rejected entry was resurrected")
+	}
+	live := st.S.Entries["h3-promoted-live"]
+	if live == nil || live.Count != 2 || live.Status != entry.Stable || live.Last != "2026-06-01" || live.First != "2024-01-05" {
+		t.Fatalf("promoted live entry invariants damaged: %+v", live)
+	}
+	if ev := st.S.EntryEvidence(live); len(ev) != 3 {
+		t.Fatalf("live evidence rows = %d, want 3 (2 live + 1 merged history): %+v", len(ev), ev)
+	}
+	if len(live.Categories) != 1 || len(live.Members) != 1 {
+		t.Fatalf("live Categories/Members lost: cats=%+v members=%v", live.Categories, live.Members)
+	}
+	committed := sink.LastCommittedEntries()
+	if len(committed) != 1 || committed[0].ID != "h3-promoted-live" {
+		t.Errorf("LastCommittedEntries = %+v, want only [h3-promoted-live]", committed)
+	}
+}
+
+func TestHistoryStateSinkColdCrossIDProtectionAndFailClosedOnColdReadError(t *testing.T) {
+	t.Setenv("ENKEEP_COLD_TIER", "on")
+	dir := t.TempDir()
+	st1, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed one hot entry and one retired entry that Retier moves to cold storage.
+	st1.Lock()
+	st1.S.ActiveDays = []string{"2024-01-01", "2026-12-02"}
+	st1.S.Entries["hot-anchor"] = &entry.Entry{
+		ID: "hot-anchor", Facet: entry.Interaction, Grain: entry.Action, Text: "Keep summaries concise.",
+		First: "2026-11-30", Last: "2026-11-30", Count: 1, Status: entry.Stable, Origin: entry.Behavior,
+		Evidence: []entry.Evidence{{Source: entry.SrcAssistant, Ref: "chats/persona-hot", Day: "2026-11-30", N: 1, Who: entry.WhoSelf, Quote: "keep concise"}},
+	}
+	st1.S.Entries["h3-cold-retired"] = &entry.Entry{
+		ID: "h3-cold-retired", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:cold",
+		Text:  "Cold protected fact.",
+		First: "2024-01-01", Last: "2024-01-01", Status: entry.Retired, ValidTo: "2025-01-01", Origin: entry.Behavior,
+		Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c-cold", Day: "2024-01-01", N: 1, Quote: "cold quote", Era: entry.EraHistory}},
+	}
+	if err := st1.Save(); err != nil {
+		st1.Unlock()
+		t.Fatal(err)
+	}
+	if err := st1.Retier("2026-12-02"); err != nil {
+		st1.Unlock()
+		t.Fatal(err)
+	}
+	st1.Unlock()
+	_ = st1.Close()
+
+	st2, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st2.Close()
+	if !st2.HasColdTier() || st2.ColdLoaded() || st2.S.Entries["h3-cold-retired"] != nil {
+		t.Fatalf("expected unloaded cold tier with h3-cold-retired demoted: hasCold=%v loaded=%v hot=%v",
+			st2.HasColdTier(), st2.ColdLoaded(), st2.S.Entries["h3-cold-retired"] != nil)
+	}
+
+	a := &app{c: &curate.Curator{St: st2}}
+	sink := &historyStateSink{a: a, publish: func() {}}
+	crossIDProj := &history.UnitProjection{
+		Entries: []*entry.Entry{{
+			ID: "h3-new-id-matching-cold", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:cold",
+			Text: "Cold protected fact.", First: "2024-01-01", Last: "2024-01-01", Count: 0, Status: entry.Candidate,
+			Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c-cold", Day: "2024-01-01", N: 1, Quote: "cold quote", Era: entry.EraHistory}},
+		}},
+	}
+	if err := sink.CommitHistoryUnit(context.Background(), crossIDProj, history.ModePilot); err != nil {
+		t.Fatalf("CommitHistoryUnit cold cross-ID check: %v", err)
+	}
+	st2.Lock()
+	if st2.S.Entries["h3-new-id-matching-cold"] != nil {
+		st2.Unlock()
+		t.Fatal("cold protected entry was resurrected under a new ID")
+	}
+	st2.Unlock()
+
+	// Corrupt the cold segment file(s) to inject a cold-store read error -> CommitHistoryUnit must fail closed.
+	var coldFiles []string
+	_ = filepath.WalkDir(filepath.Join(dir, store.ColdDirName), func(path string, d os.DirEntry, werr error) error {
+		if werr != nil || d.IsDir() || d.Name() == store.ColdManifestName {
+			return nil
+		}
+		coldFiles = append(coldFiles, path)
+		return nil
+	})
+	if len(coldFiles) == 0 {
+		t.Fatalf("could not locate cold segment files under %s/%s for fault injection", dir, store.ColdDirName)
+	}
+	for _, cf := range coldFiles {
+		if err := os.WriteFile(cf, []byte("{corrupt-cold-segment\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	faultProj := &history.UnitProjection{
+		Entries: []*entry.Entry{{
+			ID: "h3-cold-retired", Facet: entry.World, Grain: entry.Action, Text: "Unrelated fact.",
+			First: "2024-03-01", Last: "2024-03-01", Count: 0, Status: entry.Candidate,
+			Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c-other", Day: "2024-03-01", N: 1, Quote: "other", Era: entry.EraHistory}},
+		}},
+	}
+	if err := sink.CommitHistoryUnit(context.Background(), faultProj, history.ModePilot); err == nil {
+		t.Fatal("CommitHistoryUnit silently succeeded on cold-store read error; must fail closed")
+	}
+	st2.Lock()
+	if st2.S.Entries["h3-cold-retired"] != nil {
+		st2.Unlock()
+		t.Fatal("entry was committed despite cold-store read error")
+	}
+	st2.Unlock()
+}
+
+func TestHistoryStateSinkPendingLiveDeltaTombstoneBlocksCrossIDAndLineShift(t *testing.T) {
+	dir := t.TempDir()
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	// Seed a LIVE entry in main state whose rejection is still pending in LiveDelta (not yet drained).
+	st.Lock()
+	st.S.Entries["h3-pending-old-id"] = &entry.Entry{
+		ID: "h3-pending-old-id", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:delta",
+		Text: "Project Delta uses custom queues.", First: "2024-02-01", Last: "2024-02-01", Status: entry.Candidate,
+		Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c-delta", Day: "2024-02-01", N: 2, Quote: "We use custom queues.", Era: entry.EraHistory}},
+	}
+	st.Unlock()
+
+	if _, _, err := st.LiveDelta().Append(store.LiveDeltaEvent{
+		Kind:        store.LiveDeltaMarkWrong,
+		At:          "2026-06-10T00:00:00Z",
+		Day:         "2026-06-10",
+		TargetIDs:   []string{"h3-pending-old-id"},
+		EvidenceIDs: []string{"h3-pending-old-id"},
+		MarkedBy:    "user",
+		Reason:      "rejected pending drain",
+	}); err != nil {
+		t.Fatalf("append LiveDelta tombstone: %v", err)
+	}
+
+	a := &app{c: &curate.Curator{St: st}}
+	sink := &historyStateSink{a: a, publish: func() {}}
+	// New fingerprint + shifted line number (N=5 instead of N=2) + slightly rephrased claim.
+	proj := &history.UnitProjection{
+		Entries: []*entry.Entry{{
+			ID: "h3-pending-new-shifted-id", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:delta",
+			Text: "Project Delta relies on custom queue service.", First: "2024-02-01", Last: "2024-02-01", Count: 0, Status: entry.Candidate,
+			Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c-delta", Day: "2024-02-01", N: 5, Quote: "We use custom queues", Era: entry.EraHistory}},
+		}},
+	}
+	if err := sink.CommitHistoryUnit(context.Background(), proj, history.ModePilot); err != nil {
+		t.Fatalf("CommitHistoryUnit: %v", err)
+	}
+	st.Lock()
+	defer st.Unlock()
+	if st.S.Entries["h3-pending-new-shifted-id"] != nil {
+		t.Fatal("pending LiveDelta rejected entry was resurrected under a shifted cross-ID")
+	}
+}
+
+func TestHistoryStateSinkServeLazyPreserveAndSidecarErrorFailClosed(t *testing.T) {
+	dir := t.TempDir()
+	// Create a split-v5 store using production serve options (LazyEvidence + LazyMemberSummary + SlimServeEntries).
+	opts := serveStoreOpenOptions()
+	st1, err := store.OpenWithOptions(dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st1.Lock()
+	st1.S.Entries["h3-serve-live"] = &entry.Entry{
+		ID: "h3-serve-live", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:serve",
+		Text:       "Production serve lazy entry.",
+		First:      "2025-01-01",
+		Last:       "2026-06-01",
+		Count:      2,
+		Status:     entry.Stable,
+		ActiveDays: []string{"2026-05-01", "2026-06-01"},
+		Impact:     entry.Impact{Moment: "kb_lookup", Action: "preserve serve-slimmed action", Object: "Project Serve"},
+		MemberSummary: &entry.MemberSummary{
+			Resolved:     2,
+			AllTagged:    true,
+			BackfillCats: []string{entry.CatFinance},
+			LiveCounters: 1,
+		},
+		Categories: []entry.Category{{Name: entry.CatFinance, By: "user"}},
+		Origin:     entry.Behavior,
+		Evidence: []entry.Evidence{
+			{Source: entry.SrcChat, Ref: "chats/live-1", Day: "2026-05-01", N: 1, Quote: "serve live quote 1"},
+			{Source: entry.SrcChat, Ref: "chats/live-2", Day: "2026-06-01", N: 2, Quote: "serve live quote 2"},
+		},
+	}
+	if err := st1.Save(); err != nil {
+		st1.Unlock()
+		t.Fatal(err)
+	}
+	if _, err := st1.MigrateToSplit(store.SplitMigrateOptions{}); err != nil {
+		st1.Unlock()
+		t.Fatal(err)
+	}
+	st1.Unlock()
+	_ = st1.Close()
+
+	// Reopen with full production serve lazy options and confirm lazy dehydration is active.
+	st2, err := store.OpenWithOptions(dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st2.Lock()
+	pre := st2.S.Entries["h3-serve-live"]
+	if pre == nil || len(pre.ActiveDays) != 0 || pre.Impact.Action != "" || pre.MemberSummary != nil {
+		st2.Unlock()
+		t.Fatalf("expected serve-slim/lazy fields dehydrated on reopen: active_days=%v impact=%+v ms=%+v",
+			pre.ActiveDays, pre.Impact, pre.MemberSummary)
+	}
+	st2.Unlock()
+	a := &app{c: &curate.Curator{St: st2}}
+	sink := &historyStateSink{a: a, publish: func() {}}
+	mergeProj := &history.UnitProjection{
+		Entries: []*entry.Entry{{
+			ID: "h3-serve-live", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:serve",
+			Text: "Production serve lazy entry.", First: "2024-03-01", Last: "2024-03-01", Count: 0, Status: entry.Candidate,
+			Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/hist-1", Day: "2024-03-01", N: 3, Quote: "serve hist quote", Era: entry.EraHistory}},
+		}},
+	}
+	if err := sink.CommitHistoryUnit(context.Background(), mergeProj, history.ModePilot); err != nil {
+		t.Fatalf("CommitHistoryUnit under serve lazy options: %v", err)
+	}
+	if _, err := sink.FlushHistory(); err != nil {
+		t.Fatalf("FlushHistory: %v", err)
+	}
+	_ = st2.Close()
+
+	// Reopen eagerly and verify zero loss of ActiveDays, Impact.Action, MemberSummary, Count, Status, and all 3 evidence rows.
+	st3, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := st3.S.Entries["h3-serve-live"]
+	if got == nil {
+		t.Fatal("merged entry missing after reopen")
+	}
+	if got.Count != 2 || got.Status != entry.Stable || got.First != "2024-03-01" || got.Last != "2026-06-01" {
+		t.Fatalf("core invariants lost: count=%d status=%q first=%q last=%q", got.Count, got.Status, got.First, got.Last)
+	}
+	if len(got.ActiveDays) != 2 || got.Impact.Action != "preserve serve-slimmed action" {
+		t.Fatalf("serve-slimmed fields lost: active_days=%v impact=%+v", got.ActiveDays, got.Impact)
+	}
+	if got.MemberSummary == nil || got.MemberSummary.Resolved != 2 || got.MemberSummary.LiveCounters != 1 {
+		t.Fatalf("lazy MemberSummary lost: %+v", got.MemberSummary)
+	}
+	if ev := st3.S.EntryEvidence(got); len(ev) != 3 {
+		t.Fatalf("evidence rows = %d, want 3 (2 live + 1 history): %+v", len(ev), ev)
+	}
+	_ = st3.Close()
+
+	// Now reopen under serve lazy options and hide the evidence sidecar -> CommitHistoryUnit MUST fail closed.
+	st4, err := store.OpenWithOptions(dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st4.Close()
+	evSidecarFiles, err := filepath.Glob(filepath.Join(dir, store.EvidenceDirName, "hot-evidence-gen-*.jsonl"))
+	if err != nil || len(evSidecarFiles) == 0 {
+		t.Fatalf("no hot-evidence sidecar files found under %s/%s: %v", dir, store.EvidenceDirName, err)
+	}
+	for _, f := range evSidecarFiles {
+		if err := os.Rename(f, f+".hidden"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a4 := &app{c: &curate.Curator{St: st4}}
+	sink4 := &historyStateSink{a: a4, publish: func() {}}
+	secondHistProj := &history.UnitProjection{
+		Entries: []*entry.Entry{{
+			ID: "h3-serve-live", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:serve",
+			Text: "Production serve lazy entry.", First: "2023-01-01", Last: "2023-01-01", Count: 0, Status: entry.Candidate,
+			Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/hist-2", Day: "2023-01-01", N: 4, Quote: "second hist quote", Era: entry.EraHistory}},
+		}},
+	}
+	if err := sink4.CommitHistoryUnit(context.Background(), secondHistProj, history.ModePilot); err == nil {
+		t.Fatal("CommitHistoryUnit succeeded despite missing evidence sidecar; must fail closed")
+	}
+	// Restore evidence sidecar and hide hot-entries sidecar -> HydrateEntryFullStrictLocked MUST also fail closed.
+	for _, f := range evSidecarFiles {
+		if err := os.Rename(f+".hidden", f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hotSidecarFiles, err := filepath.Glob(filepath.Join(dir, store.EntriesDirName, "hot-entries-gen-*.jsonl"))
+	if err != nil || len(hotSidecarFiles) == 0 {
+		t.Fatalf("no hot-entries sidecar files found under %s/%s: %v", dir, store.EntriesDirName, err)
+	}
+	for _, f := range hotSidecarFiles {
+		if err := os.Rename(f, f+".hidden"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() {
+		for _, f := range hotSidecarFiles {
+			_ = os.Rename(f+".hidden", f)
+		}
+	}()
+	if err := sink4.CommitHistoryUnit(context.Background(), secondHistProj, history.ModePilot); err == nil {
+		t.Fatal("CommitHistoryUnit succeeded despite missing hot-entries sidecar; must fail closed")
+	}
+}
+
 func TestAppCloseDrainsHistoryRoundCheckpoint(t *testing.T) {
 	a, st := newQueuedH2App(t, curate.HistoryModeActive)
 	pinned := time.Date(2026, 12, 5, 2, 0, 0, 0, time.UTC)

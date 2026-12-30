@@ -145,6 +145,10 @@ type ExecConfig struct {
 	BlockChats      []string
 	BlockSenders    []string
 
+	// OwnerAliases supplements kb.owner for speaker attribution on fresh
+	// history extractions, matching the daily lane's OwnerAliases config.
+	OwnerAliases []string
+
 	// Pilot scope (ModePilot): only items whose month is in PilotMonths or
 	// whose chat is in PilotChats are processed. Empty lists mean no
 	// restriction on that dimension.
@@ -348,6 +352,14 @@ type HistorySink interface {
 	// NeedsHistoryPublish reports that at least one history commit remains unpublished
 	// even if an external save already made its bytes durable.
 	NeedsHistoryPublish() bool
+}
+
+// CommittedEntriesReporter is an optional HistorySink extension returning the
+// exact merged entries written by the most recent CommitHistoryUnit call so the
+// executor updates its round slot-population index strictly with entries that
+// actually entered state (excluding skipped/protected entries).
+type CommittedEntriesReporter interface {
+	LastCommittedEntries() []*entry.Entry
 }
 
 // SlotPopulationProvider supplies the existing entries (live lane plus
@@ -626,6 +638,7 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 	// planning scan, so they cause neither day reads nor archive replay and
 	// cannot consume an execution slot. They stay pending like source exclusions.
 	chatNames := newChatNameResolver(deps.KB)
+	speakerCtx := newSpeakerContextCache(deps.KB, cfg.OwnerAliases)
 	scoped, excludedByBlockedChat, excludedByChatMetaError := filterBlockedChats(ctx, scoped, cfg.BlockChats, chatNames)
 	rep.ExcludedByBlockedChat = excludedByBlockedChat
 	rep.ExcludedByChatMetaError = excludedByChatMetaError
@@ -745,16 +758,20 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 				continue
 			}
 			chatPrivate, _ := inputPrivacy.privateChatIdentity(it.Chat)
-			if removedLines > 0 || chatPrivate {
-				rec, has, lerr := done.Latest(it.Chat, it.Day, it.Fingerprint)
-				if lerr != nil {
-					addError("done lookup during privacy scan %s: %v", key, lerr)
-				} else if has && rec.PrivacyGuard != guardID {
-					// A legacy/differently guarded archive may contain the newly
-					// excluded line or private chat id. Move this decision into the
-					// scan so unsafe units cannot consume MaxUnitsPerRun slots.
-					// Display names are deliberately not considered: old requests
-					// never sent the readable display name as ChatName.
+			rec, has, lerr := done.Latest(it.Chat, it.Day, it.Fingerprint)
+			if lerr != nil {
+				addError("done lookup during privacy scan %s: %v", key, lerr)
+			} else if has && rec.PrivacyGuard != guardID {
+				unsafe := removedLines > 0 || chatPrivate
+				if !unsafe && rec.InputHasContext {
+					unsafe = archiveMetadataUnsafe(ctx, deps.Store, chatNames, speakerCtx, it, rec, inputPrivacy)
+				}
+				if unsafe {
+					// A legacy/differently guarded archive may contain newly
+					// excluded lines, a private chat id, or (for metadata-bearing
+					// archives) private ChatName/Owner/Known/Who metadata. Move
+					// this decision into the scan so unsafe units cannot consume
+					// MaxUnitsPerRun slots.
 					recordSkip(it, skipReasonUnsafeArchivedAnswer)
 					policySkipped[key] = true
 					scanUnsafeArchiveSkips++
@@ -968,30 +985,36 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 				return oc
 			}
 			chatPrivate, _ := privacy.privateChatIdentity(it.Chat)
-			if hadDone && existingRec.PrivacyGuard != guardID &&
-				(removedLines > 0 || chatPrivate) {
-				// The marker predates the exact active input guard (or was made
-				// without one), and this unit has content the old request may
-				// have included. Skip the whole unit rather than replaying that
-				// answer into state. A fresh filtered extraction is deliberately
-				// not attempted in this fail-closed branch. Display-name matches
-				// do not invalidate old archives because those requests never
-				// included the readable display name.
-				recordSkip(it, skipReasonUnsafeArchivedAnswer)
-				oc.Status = "skipped"
-				oc.Reason = skipReasonUnsafeArchivedAnswer
-				unsafeArchiveSkips.Add(1)
-				return oc
+			if hadDone && existingRec.PrivacyGuard != guardID {
+				unsafe := removedLines > 0 || chatPrivate
+				if !unsafe && existingRec.InputHasContext {
+					unsafe = archiveMetadataUnsafe(ctx, deps.Store, chatNames, speakerCtx, it, existingRec, privacy)
+				}
+				if unsafe {
+					// The marker predates the exact active input guard (or was made
+					// without one), and this unit has content or (for metadata-bearing
+					// archives) ChatName/Owner/Known/Who metadata the old request may
+					// have included. Skip fail-closed rather than replaying that answer.
+					recordSkip(it, skipReasonUnsafeArchivedAnswer)
+					oc.Status = "skipped"
+					oc.Reason = skipReasonUnsafeArchivedAnswer
+					unsafeArchiveSkips.Add(1)
+					return oc
+				}
 			}
 		}
 
 		// 1b. Zero-model archive replay, only after the safety checks above.
+		var archivedLineWho map[int]string
+		var archivedLineSpeaker map[int]string
 		if hadDone {
 			if archived, aerr := loadArchivedAnswer(deps.Store, existingRec.Month, existingRec.ArchiveKey); aerr == nil && archived.Text != "" {
 				raw = archived.Text
 				replayed = true
 				month = existingRec.Month
 				archiveKey = existingRec.ArchiveKey
+				archivedLineWho = archived.LineWho
+				archivedLineSpeaker = archived.LineSpeaker
 				// Preserve the answer's own prompt version. Missing legacy metadata stays
 				// empty (unknown) rather than being replaced by the current binary's prompt.
 				answerPrompt = archived.Prompt
@@ -1005,6 +1028,10 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 
 		// 2. Fresh contract extraction through the dual rate gate.
 		var prov *schema.Provenance
+		var freshLineWho map[int]string
+		var freshLineSpeaker map[int]string
+		var freshLineBody map[int]string
+		var freshInputMeta []string
 		if raw == "" {
 			if cfg.Model == nil {
 				oc.Status = "error"
@@ -1025,12 +1052,21 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 			// One shared provenance value feeds BOTH the model input and the
 			// archive row below (same source as the live evidence stamping).
 			prov = archiveProvenance(ctx, deps, it, day)
+			meta, _ := chatNames.resolveMeta(ctx, it.Chat)
 			if len(cfg.PrivacyKeywords) > 0 {
-				// Privacy-only runs do not prefetch the whole backlog's metadata.
-				// Resolve just for units reaching a fresh request, once per chat.
-				privacy.DisplayName = chatNames.name(ctx, it.Chat)
+				privacy.DisplayName = meta.Name
 			}
-			in := BuildDailyInput(it, day, "", cfg.Language, prov, privacy)
+			ictx := speakerCtx.resolveUnit(ctx, meta)
+			in := BuildDailyInputWithContext(it, day, ictx, cfg.Language, prov, privacy)
+			freshLineWho = make(map[int]string, len(in.Lines))
+			freshLineSpeaker = make(map[int]string, len(in.Lines))
+			freshLineBody = make(map[int]string, len(in.Lines))
+			for _, l := range in.Lines {
+				freshLineWho[l.N] = l.Who
+				freshLineSpeaker[l.N] = l.Speaker
+				freshLineBody[l.N] = l.Text
+			}
+			freshInputMeta = collectInputMeta(in)
 			req, rerr := RenderContractRequest(it, in)
 			if rerr != nil {
 				oc.Status = "error"
@@ -1050,8 +1086,11 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 				if err != nil {
 					return "", err
 				}
-				var out schema.DailyOutput
-				if json.Unmarshal([]byte(answer), &out) != nil || out.Observations == nil {
+				var head struct {
+					Observations []json.RawMessage `json:"observations"`
+					Facts        []json.RawMessage `json:"facts"`
+				}
+				if json.Unmarshal([]byte(extractContractJSON(answer)), &head) != nil || (head.Observations == nil && head.Facts == nil) {
 					return "", &model.UnreadableOutputError{Message: "invalid history extraction JSON"}
 				}
 				return answer, nil
@@ -1095,7 +1134,16 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 
 		// 3. Project (era stamping + entry/record build) before archiving fresh answers so
 		// unparseable or type-mismatched replies never land in history/raw/*.jsonl.gz.
-		p, perr := ProjectUnitWithPrompt(it, raw, nowRFCUnit, answerPrompt)
+		projOpts := ProjectOptions{PromptVersion: answerPrompt}
+		if replayed {
+			projOpts.LineWho = archivedLineWho
+			projOpts.LineSpeaker = archivedLineSpeaker
+		} else {
+			projOpts.LineWho = freshLineWho
+			projOpts.LineSpeaker = freshLineSpeaker
+			projOpts.LineBody = freshLineBody
+		}
+		p, perr := ProjectUnitWithOptions(it, raw, nowRFCUnit, projOpts)
 		if perr != nil {
 			oc.Status = "error"
 			oc.Error = "project answer: " + perr.Error()
@@ -1111,6 +1159,7 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 			if aerr := arch.Append(month, RawEntry{
 				Key: archiveKey, Chat: it.Chat, Day: it.Day, At: nowRFCUnit,
 				Step: "daily", Prompt: schema.DailyPrompt, Text: raw, Provenance: prov,
+				LineWho: freshLineWho, LineSpeaker: freshLineSpeaker, InputMeta: freshInputMeta,
 			}); aerr != nil {
 				oc.Status = "error"
 				oc.Error = "archive raw answer: " + aerr.Error()
@@ -1166,19 +1215,21 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 				donePrompt = existingRec.Prompt
 			}
 			guardForMarker := guardID
+			inputHasContext := true
 			if replayed {
 				// A mode-transition marker describes the archived answer, not a
 				// fresh request under this round's lists.
 				guardForMarker = existingRec.PrivacyGuard
+				inputHasContext = existingRec.InputHasContext
 			}
 			doneRec := ExtractDoneRecord{
 				Key: oc.Key, Chat: it.Chat, Day: it.Day, Fingerprint: it.Fingerprint,
 				Batch: it.Batch, Mode: string(cfg.Mode), Prompt: donePrompt, At: nowRFCUnit,
 				Month: month, ArchiveKey: archiveKey, AnswerBytes: len(raw),
-				Observations: p.Observations, NonRealFiltered: p.NonRealFiltered,
+				Observations: p.Observations, Facts: p.Facts, NonRealFiltered: p.NonRealFiltered,
 				Entries: len(p.Entries), Slots: len(p.SlotResults),
 				ModelCalls: oc.ModelCalls, Replayed: replayed,
-				PrivacyGuard: guardForMarker,
+				PrivacyGuard: guardForMarker, InputHasContext: inputHasContext,
 			}
 			if derr := done.Append(doneRec); derr != nil {
 				oc.Status = "error"
@@ -1208,7 +1259,11 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 			return oc
 		}
 		if popIdxLoaded {
-			popIdx.appendEntries(p.Entries)
+			toIndex := p.Entries
+			if repSink, ok := cfg.Sink.(CommittedEntriesReporter); ok {
+				toIndex = repSink.LastCommittedEntries()
+			}
+			popIdx.appendEntries(toIndex)
 		}
 		committedKeys[oc.Key] = true
 		committedUnits.Add(1)
@@ -1327,6 +1382,41 @@ dispatch:
 		return finish(), ctx.Err()
 	}
 	return finish(), nil
+}
+
+// archiveMetadataUnsafe evaluates whether a metadata-bearing archived answer
+// (InputHasContext == true) may contain metadata that now matches pf after a
+// privacy policy change. It checks BOTH the archived extraction-time metadata
+// snapshot (catching renamed or deleted chats/people/projects) and current KB
+// metadata strictly, failing closed whenever safety cannot be established.
+func archiveMetadataUnsafe(ctx context.Context, store *Store, chatNames *chatNameResolver, speakerCtx *speakerContextCache, it QueueItem, rec ExtractDoneRecord, pf InputPrivacy) bool {
+	if !pf.contentActive() || !rec.InputHasContext {
+		return false
+	}
+	archived, aerr := loadArchivedAnswer(store, rec.Month, rec.ArchiveKey)
+	if aerr != nil {
+		return true
+	}
+	if archivedMetadataMatchesPrivacy(archived, pf) {
+		return true
+	}
+	meta, merr := chatNames.resolveMeta(ctx, it.Chat)
+	if merr != nil {
+		if !errors.Is(merr, ErrKBChatNotFound) || len(archived.InputMeta) == 0 {
+			return true
+		}
+		return false
+	}
+	matched, serr := speakerCtx.contextHasPrivacyMatchStrict(ctx, meta, pf)
+	if matched {
+		return true
+	}
+	if serr != nil {
+		if !errors.Is(serr, kbsrc.ErrNotFound) || len(archived.InputMeta) == 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // loadArchivedAnswer streams one month archive and returns the last parseable

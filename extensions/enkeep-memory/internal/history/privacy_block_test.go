@@ -697,9 +697,28 @@ func TestPrivateDisplayNameDoesNotInvalidateLegacyArchive(t *testing.T) {
 	it := items[0]
 	kb.addDay(it.Chat, it.Day, []string{"09:00 Me: clean public line."}, "")
 	kb.metas[it.Chat] = KBMeta{ID: it.Chat, Name: "Secret Synthesis Room"}
-	seed := &fakeCaller{answer: synthEduAnswer}
-	if rep := runPrivacyTestRound(t, hs, kb, q, privacyTestConfig(ModeShadow, seed, nil)); rep.DoneMarked != 1 {
-		t.Fatalf("seed report = %+v", rep)
+
+	// Seed a true legacy archive (InputHasContext == false: pre-metadata format
+	// that never sent the readable display name as ChatName).
+	month := it.Day[:7]
+	archKey := ArchiveKeyFor(it.Chat, it.Day, it.Fingerprint)
+	arch, err := hs.RawArchive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := arch.Append(month, RawEntry{
+		Key: archKey, Chat: it.Chat, Day: it.Day, At: "2026-12-05T01:00:00Z",
+		Step: "daily", Text: synthEduAnswer,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hs.ExtractDone().Append(ExtractDoneRecord{
+		Key: QueueKey(it.Chat, it.Day, it.Fingerprint), Chat: it.Chat, Day: it.Day,
+		Fingerprint: it.Fingerprint, Batch: it.Batch, Mode: string(ModeShadow),
+		At: "2026-12-05T01:00:00Z", Month: month, ArchiveKey: archKey,
+		AnswerBytes: len(synthEduAnswer), Observations: 1, Entries: 1, Slots: 1, ModelCalls: 1,
+	}); err != nil {
+		t.Fatal(err)
 	}
 
 	caller := &fakeCaller{failIfCalled: true}

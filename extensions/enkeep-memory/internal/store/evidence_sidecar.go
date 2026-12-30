@@ -1599,6 +1599,34 @@ func (s *State) EntryEvidence(e *entry.Entry) []entry.Evidence {
 	return ev[:len(ev):len(ev)]
 }
 
+// EntryEvidenceStrict is EntryEvidence for fail-closed write paths: if e's full
+// evidence is lazily externalized and the sidecar read fails or the record is
+// missing, it returns an error instead of falling back to the single
+// representative row.
+func (s *State) EntryEvidenceStrict(e *entry.Entry) ([]entry.Evidence, error) {
+	if e == nil {
+		return nil, nil
+	}
+	if s == nil || s.evLazy == nil {
+		return e.Evidence, nil
+	}
+	meta, lazy := entryIsLazy(e, s.evLazy)
+	if !lazy || meta.count <= len(e.Evidence) {
+		return e.Evidence, nil
+	}
+	if s.evSidecar == nil {
+		return nil, fmt.Errorf("evidence sidecar missing for lazy entry %s", e.ID)
+	}
+	ev, ok, err := s.evSidecar.lookup(e.ID)
+	if err != nil {
+		return nil, fmt.Errorf("evidence sidecar read %s: %w", e.ID, err)
+	}
+	if !ok || len(ev) == 0 {
+		return nil, fmt.Errorf("evidence sidecar missing record %s", e.ID)
+	}
+	return ev[:len(ev):len(ev)], nil
+}
+
 // ForEachEntryEvidence visits every entry matching filter (nil means all non-nil entries) with its
 // complete evidence slice. Under lazy evidence mode, externalized entries are streamed in a single
 // sequential pass without building a large in-memory map, keeping peak heap minimal. If sidecar

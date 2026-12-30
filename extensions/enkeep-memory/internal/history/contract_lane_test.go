@@ -7,10 +7,15 @@ package history
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/model"
+	"github.com/nwverse/persona/sdk/go/ext"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 type laneCaptureModel struct {
@@ -105,4 +110,207 @@ func TestModelContractCallerDefaultCeilingAndErrors(t *testing.T) {
 	if _, err := (&ModelContractCaller{Model: errCap}).CallContract(context.Background(), ContractRequest{}); !errors.Is(err, wantErr) {
 		t.Errorf("model error not propagated: %v", err)
 	}
+}
+
+func TestModelContractCallerRecoversSingleMalformedFactThroughHub(t *testing.T) {
+	const partialValidReply = `{
+	  "summary": [],
+	  "facts": [
+	    {
+	      "claim": "Project Cedar runs nightly integration checks.",
+	      "about": "projects/cedar",
+	      "kind": "status",
+	      "moment": "kb_lookup",
+	      "impact": "remember Project Cedar CI cadence",
+	      "impact_object": "Project Cedar",
+	      "domain": "work",
+	      "confidence": "high",
+	      "evidence": [{"n": 1, "quote": "Project Cedar runs nightly integration checks.", "speaker": "Me"}]
+	    },
+	    {"claim": 12345}
+	  ],
+	  "mentions": [],
+	  "assertions": [],
+	  "observations": []
+	}`
+
+	for _, useRoute := range []bool{true, false} {
+		modeName := "legacy_purpose"
+		if useRoute {
+			modeName = "routed_lane"
+		}
+		t.Run(modeName, func(t *testing.T) {
+			hs, kb, q, items := setupExecutorStore(t, 1)
+			kb.addDay(items[0].Chat, items[0].Day, []string{"09:00 我: Project Cedar runs nightly integration checks."}, "")
+			now := time.Date(2026, 6, 8, 2, 0, 0, 0, time.UTC)
+			hub := model.Hub{
+				SupportsCandidateEffort: true,
+				TestCall: func(_ context.Context, _ any, _ any) error {
+					data, _ := json.Marshal(wire.ModelInvalidOutput{
+						Problem: "$.facts[1].claim: expected string",
+						Text:    partialValidReply,
+						Usage:   wire.ModelUsage{OutputTokens: 256},
+					})
+					return &ext.Error{
+						Code:    wire.ModelErrorCodeInvalidOutput,
+						Message: "model.complete: $.facts[1].claim: expected string",
+						Data:    data,
+					}
+				},
+			}
+			laneModel := ""
+			if useRoute {
+				hub.Route = &model.Route{
+					Short: "synth-lane",
+					Long:  "synth-lane",
+					Stats: model.OpenStats(t.TempDir(), now),
+					Now:   func() time.Time { return now },
+				}
+				laneModel = "synth-lane"
+			}
+
+			sink := &memorySink{}
+			cfg := DefaultExecConfig()
+			cfg.Mode = ModePilot
+			cfg.Now = fixedClock()
+			cfg.Model = &ModelContractCaller{Model: hub, LaneModel: laneModel, Effort: "high"}
+			cfg.Sink = sink
+			cfg.MemorySample = func() int64 { return 100 }
+
+			rep, err := RunExecute(context.Background(), ExecDeps{Store: hs, KB: kb, Queue: q, Config: cfg})
+			if err != nil {
+				t.Fatalf("RunExecute: %v", err)
+			}
+			if rep.Processed != 1 || rep.Archived != 1 || rep.Acked != 1 || rep.ModelCalls != 1 || rep.EntriesProduced != 1 {
+				t.Fatalf("unexpected recovery report: %+v", rep)
+			}
+			commits := sink.snapshot()
+			if len(commits) != 1 || len(commits[0].Entries) != 1 {
+				t.Fatalf("commits = %+v, want 1 recovered fact entry", commits)
+			}
+			got := commits[0].Entries[0]
+			if got.Facet != entry.World || got.Subject != "project:cedar" || got.Status != entry.Candidate || got.Count != 0 {
+				t.Fatalf("recovered fact wrong: %+v", got)
+			}
+			if len(got.Evidence) != 1 || got.Evidence[0].Era != entry.EraHistory || got.Evidence[0].Who != entry.WhoSelf {
+				t.Fatalf("recovered fact evidence wrong: %+v", got.Evidence)
+			}
+		})
+	}
+}
+
+func TestModelContractCallerRejectsTruncatedCompleteJSONAndSchemaInvalidFacts(t *testing.T) {
+	t.Run("truncated_complete_json_rejected", func(t *testing.T) {
+		const completeButTruncated = `{"summary":[],"facts":[{"claim":"Project Cedar runs nightly integration checks.","about":"projects/cedar","kind":"status","moment":"kb_lookup","impact":"remember CI","domain":"work","confidence":"high","evidence":[{"n":1,"quote":"Project Cedar runs nightly integration checks."}]}],"mentions":[],"assertions":[],"observations":[]}`
+		hs, kb, q, items := setupExecutorStore(t, 1)
+		kb.addDay(items[0].Chat, items[0].Day, []string{"09:00 我: Project Cedar runs nightly integration checks."}, "")
+		now := time.Date(2026, 6, 8, 2, 0, 0, 0, time.UTC)
+		hub := model.Hub{
+			SupportsCandidateEffort: true,
+			Route: &model.Route{
+				Short: "synth-lane",
+				Long:  "synth-lane",
+				Stats: model.OpenStats(t.TempDir(), now),
+				Now:   func() time.Time { return now },
+			},
+			TestCall: func(_ context.Context, _ any, _ any) error {
+				data, _ := json.Marshal(wire.ModelInvalidOutput{
+					Problem: "$.facts[0].kind: required (the reply was cut off at max_tokens)",
+					Text:    completeButTruncated,
+					Usage:   wire.ModelUsage{OutputTokens: 16384},
+				})
+				return &ext.Error{
+					Code:    wire.ModelErrorCodeInvalidOutput,
+					Message: "model.complete: the reply does not match json_schema: $.facts[0].kind: required (the reply was cut off at max_tokens)",
+					Data:    data,
+				}
+			},
+		}
+		sink := &memorySink{}
+		cfg := DefaultExecConfig()
+		cfg.Mode = ModePilot
+		cfg.Now = fixedClock()
+		cfg.Model = &ModelContractCaller{Model: hub, LaneModel: "synth-lane", Effort: "high"}
+		cfg.Sink = sink
+		cfg.MemorySample = func() int64 { return 100 }
+
+		rep, err := RunExecute(context.Background(), ExecDeps{Store: hs, KB: kb, Queue: q, Config: cfg})
+		if err != nil {
+			t.Fatalf("RunExecute: %v", err)
+		}
+		if rep.Archived != 0 || rep.Committed != 0 || rep.PendingOutput != 1 || len(sink.snapshot()) != 0 {
+			t.Fatalf("truncated reply must never be recovered or archived: %+v", rep)
+		}
+	})
+
+	t.Run("missing_required_fact_fields_dropped_in_recovery", func(t *testing.T) {
+		const mixedSchemaReply = `{
+		  "summary": [],
+		  "facts": [
+		    {
+		      "claim": "Project Cedar runs nightly integration checks.",
+		      "about": "projects/cedar",
+		      "kind": "status",
+		      "moment": "kb_lookup",
+		      "impact": "remember CI cadence",
+		      "domain": "work",
+		      "confidence": "high",
+		      "evidence": [{"n": 1, "quote": "Project Cedar runs nightly integration checks."}]
+		    },
+		    {
+		      "claim": "Missing confidence and kind fact.",
+		      "moment": "kb_lookup",
+		      "impact": "none",
+		      "domain": "work",
+		      "evidence": [{"n": 1, "quote": "Project Cedar runs nightly integration checks."}]
+		    },
+		    {
+		      "claim": "Invalid moment enum fact.",
+		      "kind": "status",
+		      "moment": "not_a_moment",
+		      "impact": "none",
+		      "domain": "work",
+		      "confidence": "high",
+		      "evidence": [{"n": 1, "quote": "Project Cedar runs nightly integration checks."}]
+		    }
+		  ],
+		  "mentions": [],
+		  "assertions": [],
+		  "observations": []
+		}`
+		hs, kb, q, items := setupExecutorStore(t, 1)
+		kb.addDay(items[0].Chat, items[0].Day, []string{"09:00 我: Project Cedar runs nightly integration checks."}, "")
+		hub := model.Hub{
+			TestCall: func(_ context.Context, _ any, _ any) error {
+				data, _ := json.Marshal(wire.ModelInvalidOutput{
+					Problem: "$.facts[1].kind: required",
+					Text:    mixedSchemaReply,
+					Usage:   wire.ModelUsage{OutputTokens: 256},
+				})
+				return &ext.Error{
+					Code:    wire.ModelErrorCodeInvalidOutput,
+					Message: "model.complete: $.facts[1].kind: required",
+					Data:    data,
+				}
+			},
+		}
+		sink := &memorySink{}
+		cfg := DefaultExecConfig()
+		cfg.Mode = ModePilot
+		cfg.Now = fixedClock()
+		cfg.Model = &ModelContractCaller{Model: hub}
+		cfg.Sink = sink
+		cfg.MemorySample = func() int64 { return 100 }
+
+		rep, err := RunExecute(context.Background(), ExecDeps{Store: hs, KB: kb, Queue: q, Config: cfg})
+		if err != nil {
+			t.Fatalf("RunExecute: %v", err)
+		}
+		if rep.Processed != 1 || rep.EntriesProduced != 1 {
+			t.Fatalf("expected only 1 schema-valid fact projected, got report=%+v", rep)
+		}
+		if got := sink.snapshot()[0].Entries[0].Text; got != "Project Cedar runs nightly integration checks." {
+			t.Fatalf("projected wrong fact: %q", got)
+		}
+	})
 }

@@ -31,6 +31,7 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/curate"
@@ -236,8 +237,10 @@ type historyStateSink struct {
 	needsPublish    bool
 	// flushing is set while a flush writes its snapshot outside the store lock; lateBytes counts the entry bytes
 	// committed meanwhile (the snapshot does not hold them).
-	flushing  bool
-	lateBytes int64
+	flushing      bool
+	lateBytes     int64
+	committedMu   sync.Mutex
+	lastCommitted []*entry.Entry
 }
 
 func (s *historyStateSink) store() (*store.Store, error) {
@@ -265,26 +268,163 @@ func (s *historyStateSink) CommitHistoryUnit(_ context.Context, p *history.UnitP
 	if err != nil {
 		return err
 	}
+	st.Lock()
+	defer st.Unlock()
+	s.setLastCommitted(nil)
 	if p == nil {
 		return nil
 	}
-	st.Lock()
-	defer st.Unlock()
 	s.observeExternalSaveLocked(st)
-	var (
-		commit []*entry.Entry
-		sizes  []int64
-	)
+
+	var pendingTombstones []entry.LineageTombstone
+	if snap := st.LiveDelta().Snapshot(); snap != nil {
+		pendingTombstones = snap.ActiveTombstones
+	}
+
+	candidates := make([]*entry.Entry, 0, len(p.Entries))
+	candFacets := make(map[entry.Facet]bool, len(p.Entries))
 	for _, e := range p.Entries {
 		if e == nil || len(e.Evidence) == 0 {
 			continue
 		}
-		b, merr := json.Marshal(e)
+		if store.IsEntrySuppressedByTombstones(e, e.ID, st.S.WrongLineages) ||
+			store.IsEntrySuppressedByTombstones(e, e.ID, pendingTombstones) {
+			continue
+		}
+		candidates = append(candidates, e)
+		candFacets[e.Facet] = true
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+
+	isProtected := func(cand *entry.Entry) bool {
+		if cand == nil {
+			return false
+		}
+		return history.IsProtectedHistoryEntry(cand) ||
+			store.IsEntrySuppressedByTombstones(cand, cand.ID, st.S.WrongLineages) ||
+			store.IsEntrySuppressedByTombstones(cand, cand.ID, pendingTombstones)
+	}
+
+	// Build exact-ID and cross-ID protection lookups across hot and cold entries
+	// so fingerprint changes, array reordering, line shifts, or pending LiveDelta
+	// rejections can never resurrect a deleted, rejected, pinned, or user-edited
+	// entry, and sidecar/cold read errors fail closed.
+	blocked := make([]bool, len(candidates))
+	existingByIdx := make([]*entry.Entry, len(candidates))
+	existingEvByIdx := make([][]entry.Evidence, len(candidates))
+	existingHot := make([]bool, len(candidates))
+	for i, e := range candidates {
+		if ex := st.S.Entries[e.ID]; ex != nil {
+			if isProtected(ex) {
+				blocked[i] = true
+				continue
+			}
+			ev, evErr := st.S.EntryEvidenceStrict(ex)
+			if evErr != nil {
+				return fmt.Errorf("read lazy evidence for history entry %s: %w", e.ID, evErr)
+			}
+			existingByIdx[i] = ex
+			existingEvByIdx[i] = ev
+			existingHot[i] = true
+		}
+	}
+	for _, hot := range st.S.Entries {
+		if hot == nil || !candFacets[hot.Facet] || !isProtected(hot) {
+			continue
+		}
+		hotEv, evErr := st.S.EntryEvidenceStrict(hot)
+		if evErr != nil {
+			return fmt.Errorf("read lazy evidence for protected entry %s: %w", hot.ID, evErr)
+		}
+		for i, e := range candidates {
+			if blocked[i] || hot.ID == e.ID {
+				continue
+			}
+			if history.MatchesHistoryConflict(e, hot, e.Evidence, hotEv) {
+				blocked[i] = true
+			}
+		}
+	}
+	if st.HasColdTier() && !st.ColdLoaded() {
+		for i, e := range candidates {
+			if blocked[i] || existingByIdx[i] != nil {
+				continue
+			}
+			coldOld, ok, cerr := st.LookupColdOnly(e.ID)
+			if cerr != nil {
+				return fmt.Errorf("lookup cold history entry %s: %w", e.ID, cerr)
+			}
+			if ok && coldOld != nil {
+				if isProtected(coldOld) {
+					blocked[i] = true
+					continue
+				}
+				existingByIdx[i] = coldOld
+				existingEvByIdx[i] = st.S.EntryEvidence(coldOld)
+			}
+		}
+		if serr := st.S.StreamColdEntryBatches(store.DefaultColdStreamBatchSize, true, func(batch []*entry.Entry) error {
+			for _, cold := range batch {
+				if cold == nil || !candFacets[cold.Facet] || !isProtected(cold) {
+					continue
+				}
+				coldEv := st.S.EntryEvidence(cold)
+				for i, e := range candidates {
+					if blocked[i] || cold.ID == e.ID {
+						continue
+					}
+					if history.MatchesHistoryConflict(e, cold, e.Evidence, coldEv) {
+						blocked[i] = true
+					}
+				}
+			}
+			return nil
+		}); serr != nil {
+			return fmt.Errorf("scan cold history entries for protected conflicts: %w", serr)
+		}
+	}
+
+	var (
+		commit []*entry.Entry
+		sizes  []int64
+	)
+	for i, e := range candidates {
+		if blocked[i] {
+			continue
+		}
+		merged, mergedEv, action := history.PrepareEntryForCommit(e, existingByIdx[i], e.Evidence, existingEvByIdx[i], st.S.Tombstones)
+		if action != history.CommitWrite {
+			continue
+		}
+		if existingHot[i] {
+			// Hydrate all lazy dimensions (Evidence, MemberSummary, and serve-slimmed
+			// cold fields such as ActiveDays and Impact.Action) strictly before writing
+			// so PutNewEntry's lazy-key cleanup can never drop unloaded fields.
+			fullEx, herr := st.HydrateEntryFullStrictLocked(e.ID)
+			if herr != nil {
+				return fmt.Errorf("hydrate existing entry %s before history merge: %w", e.ID, herr)
+			}
+			fullEv, evErr := st.S.EntryEvidenceStrict(fullEx)
+			if evErr != nil {
+				return fmt.Errorf("read hydrated evidence for entry %s: %w", e.ID, evErr)
+			}
+			merged, mergedEv, action = history.PrepareEntryForCommit(e, fullEx, e.Evidence, fullEv, st.S.Tombstones)
+			if action != history.CommitWrite {
+				continue
+			}
+		}
+		merged.Evidence = mergedEv
+		b, merr := json.Marshal(merged)
 		if merr != nil {
 			return fmt.Errorf("marshal history entry for checkpoint accounting: %w", merr)
 		}
-		commit = append(commit, e)
+		commit = append(commit, merged)
 		sizes = append(sizes, int64(len(b)))
+	}
+	if len(commit) == 0 {
+		return nil
 	}
 	// Staged durably first (history/staged-entries.jsonl): a crash before the next checkpoint save does not lose
 	// the unit's entries, and the store adds them back on open.
@@ -299,7 +439,25 @@ func (s *historyStateSink) CommitHistoryUnit(_ context.Context, p *history.UnitP
 		}
 		s.needsPublish = true
 	}
+	s.setLastCommitted(commit)
 	return nil
+}
+
+func (s *historyStateSink) setLastCommitted(entries []*entry.Entry) {
+	s.committedMu.Lock()
+	defer s.committedMu.Unlock()
+	if len(entries) == 0 {
+		s.lastCommitted = nil
+		return
+	}
+	s.lastCommitted = append([]*entry.Entry(nil), entries...)
+}
+
+// LastCommittedEntries implements history.CommittedEntriesReporter.
+func (s *historyStateSink) LastCommittedEntries() []*entry.Entry {
+	s.committedMu.Lock()
+	defer s.committedMu.Unlock()
+	return append([]*entry.Entry(nil), s.lastCommitted...)
 }
 
 // PendingHistoryBytes reports the serialized entry bytes staged since the last observed
@@ -578,6 +736,7 @@ func (a *app) RunHistoryExecute(ctx context.Context) (*history.ExecReport, error
 		PrivacyKeywords: append([]string(nil), cur.PrivateKeywords...),
 		BlockChats:      append([]string(nil), cur.BlockChats...),
 		BlockSenders:    append([]string(nil), cur.BlockSenders...),
+		OwnerAliases:    append([]string(nil), cur.OwnerAliases...),
 		Corrections:     corrections,
 		Aliases:         nil,
 		Sink:            sink,

@@ -42,6 +42,7 @@ type ReplayMonthReport struct {
 	Month          string            `json:"month"`
 	RawEntries     int               `json:"raw_entries"`
 	Projections    int               `json:"projections"`
+	Facts          int               `json:"facts,omitempty"`
 	Entries        int               `json:"entries"`
 	SlotResults    int               `json:"slot_results"`
 	CurrentValues  int               `json:"current_values"`
@@ -132,7 +133,11 @@ func ReplayArchiveMonth(ctx context.Context, hs *Store, month string, opts Repla
 				promptVersion = rec.Prompt
 			}
 		}
-		return ProjectUnitWithPrompt(item, e.Text, nowRFC, promptVersion)
+		return ProjectUnitWithOptions(item, e.Text, nowRFC, ProjectOptions{
+			PromptVersion: promptVersion,
+			LineWho:       e.LineWho,
+			LineSpeaker:   e.LineSpeaker,
+		})
 	}
 
 	asOf := asOfDay(opts.AsOf)
@@ -147,6 +152,7 @@ func ReplayArchiveMonth(ctx context.Context, hs *Store, month string, opts Repla
 		}
 		settleUnitProjectionWithIndex(p, popIdx, opts.Corrections, asOf, opts.Aliases)
 		rep.Projections++
+		rep.Facts += p.Facts
 		rep.Entries += len(p.Entries)
 		rep.SlotResults += len(p.SlotResults)
 		for _, sr := range p.SlotResults {
@@ -168,7 +174,7 @@ func ReplayArchiveMonth(ctx context.Context, hs *Store, month string, opts Repla
 func selectLastValidRawEntry(records []RawEntry) (RawEntry, error) {
 	var lastErr error
 	for i := len(records) - 1; i >= 0; i-- {
-		if _, _, err := parseContractObservations(records[i].Text); err == nil {
+		if _, err := parseContractAnswer(records[i].Text); err == nil {
 			return records[i], nil
 		} else if lastErr == nil {
 			lastErr = err

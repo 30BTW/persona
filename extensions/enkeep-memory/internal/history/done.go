@@ -37,6 +37,7 @@ type ExtractDoneRecord struct {
 	ArchiveKey      string `json:"archive_key"`
 	AnswerBytes     int    `json:"answer_bytes"`
 	Observations    int    `json:"observations"`
+	Facts           int    `json:"facts,omitempty"`
 	NonRealFiltered int    `json:"non_real_filtered,omitempty"`
 	Entries         int    `json:"entries"`
 	Slots           int    `json:"slots"`
@@ -49,6 +50,12 @@ type ExtractDoneRecord struct {
 	// answer. It contains no configured words and lets a later round distinguish
 	// a safe filtered archive from one that may include now-excluded text.
 	PrivacyGuard string `json:"privacy_guard,omitempty"`
+	// InputHasContext marks that the fresh extraction request included resolved
+	// chat/speaker metadata (ChatName, Owner, Known, or per-line Who). Legacy
+	// done records decode false (omitempty keeps legacy wire bytes unchanged) so
+	// policy-change replay distinguishes metadata-bearing archives from legacy
+	// archives that never sent display names or entity metadata.
+	InputHasContext bool `json:"input_has_context,omitempty"`
 }
 
 // ExtractDoneStore is the append-only extraction-done log with a folded

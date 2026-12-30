@@ -975,18 +975,30 @@ func (s *Store) propagateEntryLazyPtrLocked(id string, oldPtr, newPtr *entry.Ent
 // so a subsequent Save() refuses to overwrite on-disk cold fields or emit false tombstones.
 // Call with s.mu held.
 func (s *Store) HydrateEntryFullLocked(id string) {
+	_, _ = s.hydrateEntryFullLocked(id, false)
+}
+
+// HydrateEntryFullStrictLocked materializes all lazy fields of id (complete evidence,
+// MemberSummary, and serve-slimmed cold fields) into a CoW-safe entry pointer, returning any
+// sidecar read or missing-record error immediately without partial mutation so write callers
+// can abort fail-closed. Call with s.mu held.
+func (s *Store) HydrateEntryFullStrictLocked(id string) (*entry.Entry, error) {
+	return s.hydrateEntryFullLocked(id, true)
+}
+
+func (s *Store) hydrateEntryFullLocked(id string, strict bool) (*entry.Entry, error) {
 	if s == nil || s.S == nil {
-		return
+		return nil, nil
 	}
 	e := s.S.Entries[id]
 	if e == nil {
-		return
+		return nil, nil
 	}
 	evMeta, evLazy := entryIsLazy(e, s.S.evLazy)
 	_, msLazy := entryIsMSLazy(e, s.S.msLazy)
 	_, coldLazy := entryIsColdLazy(e, s.S.coldLazy)
 	if !evLazy && !msLazy && !coldLazy {
-		return
+		return e, nil
 	}
 
 	var (
@@ -1043,8 +1055,11 @@ func (s *Store) HydrateEntryFullLocked(id string) {
 			coldOK = true
 		}
 	}
+	if strict && failErr != nil {
+		return nil, failErr
+	}
 	if !evOK && !msOK && !coldOK {
-		return
+		return e, failErr
 	}
 
 	if s.publishedGen > 0 && e.Gen() <= s.publishedGen {
@@ -1069,6 +1084,7 @@ func (s *Store) HydrateEntryFullLocked(id string) {
 		restoreEntryColdFieldsInPlace(e, diskE)
 		s.deleteColdLazyKeyLocked(id)
 	}
+	return e, failErr
 }
 
 // HydrateAllEntriesLocked materializes all lazy evidence, MemberSummaries, and serve-slimmed cold fields back

@@ -373,3 +373,374 @@ func TestProjectUnitBoundsWorkflowStructure(t *testing.T) {
 		t.Fatalf("non-workflow entry carries workflow structure: %+v", other.WorkflowPatch())
 	}
 }
+
+func TestProjectUnitProjectsFactsAlongsideObservations(t *testing.T) {
+	answer := `{
+	  "summary": [],
+	  "observations": [
+	    {
+	      "facet": "interaction",
+	      "type": "communication",
+	      "text": "The user prefers concise weekly release summaries.",
+	      "domain": "work",
+	      "ctx": "real",
+	      "impact": {"moment": "report", "action": "keep weekly summaries concise"},
+	      "evidence": [{"n": 1, "quote": "Keep weekly summaries concise.", "speaker": "Me"}]
+	    }
+	  ],
+	  "facts": [
+	    {
+	      "claim": "Project Alpha uses Postgres for primary state storage.",
+	      "about": "projects/alpha",
+	      "when": "2024-03-10",
+	      "kind": "decision",
+	      "moment": "kb_lookup",
+	      "impact": "state the primary storage engine for Project Alpha",
+	      "impact_object": "Project Alpha",
+	      "domain": "work",
+	      "authority": "direct_self_statement",
+	      "confidence": "high",
+	      "evidence": [{"n": 2, "quote": "We settled on Postgres for Project Alpha.", "speaker": "Me"}]
+	    },
+	    "malformed-fact-entry",
+	    {
+	      "claim": "Hypothetical: what if Project Alpha moved to SQLite.",
+	      "kind": "status",
+	      "moment": "kb_lookup",
+	      "impact": "none",
+	      "domain": "work",
+	      "ctx": "hypothetical",
+	      "confidence": "low",
+	      "evidence": [{"n": 3, "quote": "what if we used SQLite", "speaker": "Me"}]
+	    },
+	    {
+	      "claim": "Bob Fixture leads the release automation rotation.",
+	      "about": "people/p-bob",
+	      "kind": "role",
+	      "moment": "reply_person",
+	      "impact": "route release rotation questions to Bob Fixture",
+	      "impact_object": "Bob Fixture",
+	      "domain": "work",
+	      "authority": "reported_by_other",
+	      "reported_by": "Carol Fixture",
+	      "confidence": "medium",
+	      "evidence": [{"n": 4, "quote": "Bob leads release automation now.", "speaker": "Carol Fixture"}]
+	    }
+	  ]
+	}`
+
+	item := QueueItem{Chat: "synth-group-1", Day: "2024-03-10", Fingerprint: "fp-facts"}
+	p, err := ProjectUnit(item, answer, "2026-12-05T02:00:00Z")
+	if err != nil {
+		t.Fatalf("ProjectUnit: %v", err)
+	}
+	if p.NonRealFiltered != 1 {
+		t.Errorf("NonRealFiltered = %d, want 1", p.NonRealFiltered)
+	}
+	if len(p.Entries) != 3 {
+		t.Fatalf("entries = %d, want 3 (1 observation + 2 valid real facts)", len(p.Entries))
+	}
+
+	seenIDs := map[string]bool{}
+	var factAlpha, factBob *entry.Entry
+	for _, e := range p.Entries {
+		if seenIDs[e.ID] {
+			t.Fatalf("duplicate projected entry ID: %s", e.ID)
+		}
+		seenIDs[e.ID] = true
+		if e.Status != entry.Candidate {
+			t.Errorf("entry %s Status = %q, want %q", e.ID, e.Status, entry.Candidate)
+		}
+		if e.Count != 0 {
+			t.Errorf("entry %s Count = %d, want 0", e.ID, e.Count)
+		}
+		if len(e.Evidence) != 1 || e.Evidence[0].Era != entry.EraHistory {
+			t.Errorf("entry %s evidence missing EraHistory: %+v", e.ID, e.Evidence)
+		}
+		switch e.Text {
+		case "Project Alpha uses Postgres for primary state storage.":
+			factAlpha = e
+		case "Bob Fixture leads the release automation rotation.":
+			factBob = e
+		}
+	}
+	if factAlpha == nil {
+		t.Fatal("missing projected Project Alpha fact entry")
+	}
+	if factAlpha.Facet != entry.World || factAlpha.Grain != entry.Action || factAlpha.Type != "decision" {
+		t.Errorf("factAlpha shape = facet=%q grain=%q type=%q", factAlpha.Facet, factAlpha.Grain, factAlpha.Type)
+	}
+	if factAlpha.Subject != "project:alpha" || factAlpha.ValidFrom != "2024-03-10" || factAlpha.Domain != entry.Work {
+		t.Errorf("factAlpha metadata = subject=%q valid_from=%q domain=%q", factAlpha.Subject, factAlpha.ValidFrom, factAlpha.Domain)
+	}
+	if factAlpha.Impact.Moment != "kb_lookup" || factAlpha.Impact.Object != "Project Alpha" || !factAlpha.SingleSource {
+		t.Errorf("factAlpha impact/single_source = %+v single=%v", factAlpha.Impact, factAlpha.SingleSource)
+	}
+	if factAlpha.First != item.Day || factAlpha.Last != item.Day {
+		t.Errorf("factAlpha First/Last = %q/%q, want %q", factAlpha.First, factAlpha.Last, item.Day)
+	}
+	if factBob == nil {
+		t.Fatal("missing projected Bob Fixture fact entry")
+	}
+	if factBob.Facet != entry.World || factBob.Subject != "person:p-bob" || factBob.Type != "role" {
+		t.Errorf("factBob shape = facet=%q subject=%q type=%q", factBob.Facet, factBob.Subject, factBob.Type)
+	}
+	if factBob.Evidence[0].Who != "" || factBob.Evidence[0].ReportedBy != "Carol Fixture" {
+		t.Errorf("factBob evidence attribution = %+v", factBob.Evidence[0])
+	}
+	// Legacy/no-LineWho projection degrades conservatively: never trusts model speaker "Me" as WhoSelf or direct_self_statement.
+	if factAlpha.Evidence[0].Who != "" || factAlpha.Evidence[0].Authority.IsDirectUser() {
+		t.Errorf("legacy no-LineWho fact must degrade conservatively, got %+v", factAlpha.Evidence[0])
+	}
+
+	// Deterministic IDs across replay timestamps.
+	p2, err := ProjectUnit(item, answer, "2027-02-01T00:00:00Z")
+	if err != nil {
+		t.Fatalf("second ProjectUnit: %v", err)
+	}
+	if len(p2.Entries) != len(p.Entries) {
+		t.Fatalf("second projection entries = %d, want %d", len(p2.Entries), len(p.Entries))
+	}
+	for i := range p.Entries {
+		if p2.Entries[i].ID != p.Entries[i].ID {
+			t.Fatalf("entry %d ID not deterministic: %s vs %s", i, p2.Entries[i].ID, p.Entries[i].ID)
+		}
+	}
+}
+
+func TestProjectUnitFactEvidenceValidityAndLineWhoVerification(t *testing.T) {
+	answer := `{
+	  "summary": [],
+	  "observations": [],
+	  "facts": [
+	    {
+	      "claim": "Empty object evidence must be rejected.",
+	      "kind": "status", "moment": "kb_lookup", "impact": "none", "domain": "work", "confidence": "high",
+	      "evidence": [{}]
+	    },
+	    {
+	      "claim": "Null evidence must be rejected.",
+	      "kind": "status", "moment": "kb_lookup", "impact": "none", "domain": "work", "confidence": "high",
+	      "evidence": [null, {"n": 0, "quote": "missing line number"}, {"n": 1, "quote": "   "}]
+	    },
+	    {
+	      "claim": "Missing required confidence must be rejected.",
+	      "kind": "status", "moment": "kb_lookup", "impact": "remember", "domain": "work",
+	      "evidence": [{"n": 1, "quote": "We use Postgres for Project Alpha.", "speaker": "Me"}]
+	    },
+	    {
+	      "claim": "Invalid enum kind must be rejected.",
+	      "kind": "not_a_fact_kind", "moment": "kb_lookup", "impact": "remember", "domain": "work", "confidence": "high",
+	      "evidence": [{"n": 1, "quote": "We use Postgres for Project Alpha.", "speaker": "Me"}]
+	    },
+	    {
+	      "claim": "Wrong-line quote misattribution must be rejected.",
+	      "kind": "status", "moment": "kb_lookup", "impact": "remember location", "domain": "life", "confidence": "high",
+	      "authority": "direct_self_statement",
+	      "evidence": [{"n": 1, "quote": "I moved to North Harbor.", "speaker": "Me"}]
+	    },
+	    {
+	      "claim": "Bob moved to North Harbor.",
+	      "about": "people/p-bob",
+	      "kind": "status", "moment": "kb_lookup", "impact": "remember Bob location", "domain": "life", "confidence": "high",
+	      "authority": "direct_self_statement",
+	      "evidence": [
+	        null,
+	        {"n": 99, "quote": "hallucinated line number", "speaker": "Me"},
+	        {"n": 2, "quote": "I moved to North Harbor.", "speaker": "Me"}
+	      ]
+	    },
+	    {
+	      "claim": "Owner chose Postgres for Project Alpha.",
+	      "about": "projects/alpha",
+	      "kind": "decision", "moment": "kb_lookup", "impact": "remember DB choice", "domain": "work", "confidence": "high",
+	      "authority": "direct_self_statement",
+	      "evidence": [{"n": 1, "quote": "We use Postgres for Project Alpha.", "speaker": "Me"}]
+	    }
+	  ]
+	}`
+	item := QueueItem{Chat: "synth-group-verify", Day: "2024-05-10", Fingerprint: "fp-verify"}
+	p, err := ProjectUnitWithOptions(item, answer, "2026-12-05T00:00:00Z", ProjectOptions{
+		PromptVersion: "daily/25",
+		LineWho: map[int]string{
+			1: entry.WhoSelf,
+			2: "person:p-bob",
+		},
+		LineSpeaker: map[int]string{
+			1: "Synthetic Owner",
+			2: "Bob Fixture",
+		},
+		LineBody: map[int]string{
+			1: "We use Postgres for Project Alpha.",
+			2: "I moved to North Harbor.",
+		},
+	})
+	if err != nil {
+		t.Fatalf("ProjectUnitWithOptions: %v", err)
+	}
+	if len(p.Entries) != 2 {
+		t.Fatalf("entries = %d, want 2 (empty/null/schema-invalid/wrong-line facts skipped, valid facts kept)", len(p.Entries))
+	}
+	bobFact := p.Entries[0]
+	if len(bobFact.Evidence) != 1 || bobFact.Evidence[0].N != 2 {
+		t.Fatalf("bobFact evidence = %+v, want single verified line 2", bobFact.Evidence)
+	}
+	if bobFact.Evidence[0].Who != "person:p-bob" || bobFact.Evidence[0].Speaker != "Bob Fixture" {
+		t.Errorf("bobFact attribution must follow actual line Who, got %+v", bobFact.Evidence[0])
+	}
+	if bobFact.Evidence[0].Authority != entry.AuthReportedByOther || !bobFact.Evidence[0].Reported {
+		t.Errorf("bobFact direct_self_statement must downgrade on non-self line, got %+v", bobFact.Evidence[0])
+	}
+	ownerFact := p.Entries[1]
+	if len(ownerFact.Evidence) != 1 || ownerFact.Evidence[0].Who != entry.WhoSelf ||
+		ownerFact.Evidence[0].Authority != entry.AuthDirectSelfStatement {
+		t.Errorf("ownerFact verified self attribution wrong: %+v", ownerFact.Evidence)
+	}
+}
+
+func TestIsProtectedHistoryConflictHandlesLineShift(t *testing.T) {
+	cand := &entry.Entry{
+		ID: "h3-old-line", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:alpha",
+		Text: "Project Alpha uses Postgres.",
+		User: &entry.UserEdit{Text: "Project Alpha uses Postgres 16.", At: "2026-02-01T00:00:00Z"},
+	}
+	candEv := []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c-alpha", Day: "2024-01-10", N: 2, Quote: "We use Postgres.", Era: entry.EraHistory}}
+
+	// Backfill shifted the message from line 2 to line 5 and rephrased the claim.
+	incoming := &entry.Entry{
+		ID: "h3-shifted-line", Facet: entry.World, Grain: entry.Action, Type: "decision", Subject: "project:alpha",
+		Text: "Project Alpha runs on PostgreSQL.",
+	}
+	incomingEv := []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c-alpha", Day: "2024-01-10", N: 5, Quote: "We use Postgres", Era: entry.EraHistory}}
+
+	if !IsProtectedHistoryConflict(incoming, cand, incomingEv, candEv) {
+		t.Fatal("line-shifted same-quote edit must still be detected as a protected conflict")
+	}
+}
+
+func TestPopulationSlotIndexReplacesExistingEntryByID(t *testing.T) {
+	initial := &entry.Entry{
+		ID: "h3-slot-1", Facet: entry.Persona, Grain: entry.Action, Kind: entry.KindState,
+		Subject: "self", Predicate: "bio.hometown", Target: "Old Hometown",
+		Status:   entry.Candidate,
+		Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: "2010-01-01", N: 1, Who: entry.WhoSelf, Role: "user", Era: entry.EraHistory}},
+	}
+	idx := indexPopulationBySlot([]*entry.Entry{initial})
+	if len(idx.bySlot["self|bio.hometown"]) != 1 {
+		t.Fatalf("initial slot count = %d, want 1", len(idx.bySlot["self|bio.hometown"]))
+	}
+
+	merged := initial.Clone()
+	merged.Evidence = append(merged.Evidence, entry.Evidence{Source: entry.SrcChat, Ref: "chats/c2", Day: "2012-01-01", N: 2, Who: entry.WhoSelf, Role: "user", Era: entry.EraHistory})
+	idx.appendEntries([]*entry.Entry{merged})
+
+	recs := idx.bySlot["self|bio.hometown"]
+	if len(recs) != 1 {
+		t.Fatalf("slot count after updating same entry ID = %d, want 1 (must replace, not duplicate)", len(recs))
+	}
+	if len(recs[0].Evs) != 2 {
+		t.Fatalf("replaced record evidence count = %d, want 2", len(recs[0].Evs))
+	}
+}
+
+func TestPrepareEntryForCommitInvariants(t *testing.T) {
+	base := func(id, text, first, last string) *entry.Entry {
+		return &entry.Entry{
+			ID: id, Facet: entry.World, Grain: entry.Action, Text: text,
+			First: first, Last: last, Count: 0, Status: entry.Candidate,
+			Origin:   entry.Behavior,
+			Evidence: []entry.Evidence{{Source: entry.SrcChat, Ref: "chats/c1", Day: last, N: 1, Quote: "q-" + last, Era: entry.EraHistory}},
+		}
+	}
+
+	// Deleted, rejected (last verdict wrong), retired, merged, user-edited, exit-edited, pinned, and tombstoned are never resurrected/overwritten.
+	blockedCases := []struct {
+		name       string
+		existing   *entry.Entry
+		tombstones []entry.Tombstone
+	}{
+		{name: "deleted", existing: func() *entry.Entry { e := base("h3-1", "fact", "2024-01-01", "2024-01-01"); e.Deleted = true; return e }()},
+		{name: "rejected", existing: func() *entry.Entry {
+			e := base("h3-1", "fact", "2024-01-01", "2024-01-01")
+			e.Verdicts = []entry.Verdict{{Mark: "wrong", At: "2026-01-01T00:00:00Z", By: "user"}}
+			return e
+		}()},
+		{name: "retired", existing: func() *entry.Entry {
+			e := base("h3-1", "fact", "2024-01-01", "2024-01-01")
+			e.Status = entry.Retired
+			return e
+		}()},
+		{name: "merged", existing: func() *entry.Entry {
+			e := base("h3-1", "fact", "2024-01-01", "2024-01-01")
+			e.MergedInto = "w-other"
+			return e
+		}()},
+		{name: "user_edited", existing: func() *entry.Entry {
+			e := base("h3-1", "fact", "2024-01-01", "2024-01-01")
+			e.User = &entry.UserEdit{Text: "Manual edit", At: "2026-01-01T00:00:00Z"}
+			return e
+		}()},
+		{name: "exit_user_edited", existing: func() *entry.Entry {
+			e := base("h3-1", "fact", "2024-01-01", "2024-01-01")
+			e.Export = &entry.ExportText{Text: "Exported", User: "Custom export", At: "2026-01-01T00:00:00Z"}
+			return e
+		}()},
+		{name: "pinned", existing: func() *entry.Entry { e := base("h3-1", "fact", "2024-01-01", "2024-01-01"); e.Pinned = true; return e }()},
+		{name: "tombstoned", tombstones: []entry.Tombstone{{Facet: entry.World, Key: "fact", Text: "fact"}}},
+	}
+	for _, tc := range blockedCases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := base("h3-1", "fact", "2024-01-01", "2024-01-01")
+			var exEv []entry.Evidence
+			if tc.existing != nil {
+				exEv = tc.existing.Evidence
+			}
+			got, _, action := PrepareEntryForCommit(in, tc.existing, in.Evidence, exEv, tc.tombstones)
+			if action != CommitSkip || got != nil {
+				t.Fatalf("PrepareEntryForCommit(%s) = (%+v, %v), want (nil, CommitSkip)", tc.name, got, action)
+			}
+		})
+	}
+
+	// Idempotent replay of an identical existing entry returns CommitUnchanged.
+	sameIn := base("h3-same", "fact", "2024-03-01", "2024-03-01")
+	sameEx := base("h3-same", "fact", "2024-03-01", "2024-03-01")
+	_, _, action := PrepareEntryForCommit(sameIn, sameEx, sameIn.Evidence, sameEx.Evidence, nil)
+	if action != CommitUnchanged {
+		t.Fatalf("identical replay action = %v, want CommitUnchanged", action)
+	}
+
+	// Existing promoted live entry preserves non-zero Count, Stable Status, multiple live evidence rows, Categories, Members, and newer Last.
+	incoming := base("h3-live", "fact", "2023-02-01", "2024-03-01")
+	existing := &entry.Entry{
+		ID: "h3-live", Facet: entry.World, Grain: entry.Action, Text: "fact",
+		First: "2024-01-01", Last: "2026-04-15", Count: 3, Status: entry.Stable,
+		StatusAt: "2026-04-01", Effective: "2026-04-02",
+		Categories: []entry.Category{{Name: entry.CatFinance, By: "user"}},
+		Members:    []string{"m-1", "m-2"},
+		Scopes:     []entry.Scope{{Kind: entry.ScopeProject, Name: "Alpha"}},
+		Origin:     entry.Behavior,
+		Evidence: []entry.Evidence{
+			{Source: entry.SrcChat, Ref: "chats/live-1", Day: "2026-04-10", N: 5, Quote: "live quote 1"},
+			{Source: entry.SrcChat, Ref: "chats/live-2", Day: "2026-04-15", N: 8, Quote: "live quote 2"},
+		},
+	}
+	merged, mergedEv, action := PrepareEntryForCommit(incoming, existing, incoming.Evidence, existing.Evidence, nil)
+	if action != CommitWrite || merged == nil {
+		t.Fatalf("expected live merge CommitWrite, got (%+v, %v)", merged, action)
+	}
+	if merged.First != "2023-02-01" || merged.Last != "2026-04-15" || merged.Count != 3 || merged.Status != entry.Stable {
+		t.Fatalf("live invariants lost: first=%q last=%q count=%d status=%q", merged.First, merged.Last, merged.Count, merged.Status)
+	}
+	if len(mergedEv) != 3 || mergedEv[0].Quote != "live quote 1" || mergedEv[1].Quote != "live quote 2" || mergedEv[2].Era != entry.EraHistory {
+		t.Fatalf("live evidence rows not preserved alongside new history row: %+v", mergedEv)
+	}
+	if len(merged.Categories) != 1 || merged.Categories[0].Name != entry.CatFinance ||
+		len(merged.Members) != 2 || len(merged.Scopes) != 1 || merged.Effective != "2026-04-02" {
+		t.Fatalf("existing live metadata lost during merge: cats=%+v members=%v scopes=%+v eff=%q",
+			merged.Categories, merged.Members, merged.Scopes, merged.Effective)
+	}
+	if incoming.Last != "2024-03-01" {
+		t.Fatalf("incoming entry mutated in place: last=%q", incoming.Last)
+	}
+}

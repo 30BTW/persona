@@ -1,14 +1,17 @@
 package history
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/schema"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/settle"
 )
@@ -75,6 +78,53 @@ type contractVTWire struct {
 	B string `json:"b,omitempty"`
 }
 
+type contractEvidenceWire struct {
+	N       int    `json:"n"`
+	Quote   string `json:"quote"`
+	Speaker string `json:"speaker,omitempty"`
+}
+
+// contractFactWire is the history projection wire shape for one daily schema
+// facts[] item (aligned with schema.Item and daily.schema.json $defs/fact).
+// Per-fact and per-evidence decoding keeps one malformed item from sinking the
+// batch.
+type contractFactWire struct {
+	Claim        string            `json:"claim"`
+	About        string            `json:"about"`
+	When         string            `json:"when"`
+	Scope        string            `json:"scope"`
+	Why          string            `json:"why"`
+	Kind         string            `json:"kind"` // decision | commitment | evaluation | status | role | relationship | term | dependency
+	Moment       string            `json:"moment"`
+	Impact       string            `json:"impact"`
+	ImpactObject string            `json:"impact_object"`
+	Domain       string            `json:"domain"`
+	Sensitive    string            `json:"sensitive"`
+	Authority    string            `json:"authority"`
+	ReportedBy   string            `json:"reported_by"`
+	Confidence   string            `json:"confidence"`
+	Evidence     []json.RawMessage `json:"evidence"`
+
+	// Optional contract v2 envelope fields when present on a fact row.
+	Vt   *contractVTWire `json:"vt,omitempty"`
+	Qual string          `json:"qual,omitempty"`
+	Ctx  string          `json:"ctx,omitempty"`
+	Chg  bool            `json:"chg,omitempty"`
+	Unc  bool            `json:"unc,omitempty"`
+}
+
+// ProjectOptions configures deterministic projection of a raw daily contract
+// answer. LineWho and LineSpeaker come from the rendered input lines when
+// available (fresh extraction or new archive with LineWho); when LineWho is
+// nil (legacy archive replay), fact attribution degrades conservatively without
+// trusting model-returned speaker strings as self.
+type ProjectOptions struct {
+	PromptVersion string
+	LineWho       map[int]string
+	LineSpeaker   map[int]string
+	LineBody      map[int]string
+}
+
 // SlotSettlement is one slot's pure settlement result for a unit/population.
 type SlotSettlement struct {
 	Slot     string          `json:"slot"`
@@ -92,6 +142,7 @@ type UnitProjection struct {
 	RawAnswer       string           `json:"-"`
 	AnswerBytes     int              `json:"answer_bytes"`
 	Observations    int              `json:"observations"`
+	Facts           int              `json:"facts,omitempty"`
 	NonRealFiltered int              `json:"non_real_filtered"`
 	Entries         []*entry.Entry   `json:"entries"`
 	SlotResults     []SlotSettlement `json:"slot_results,omitempty"`
@@ -132,6 +183,39 @@ func historyEntryID(item QueueItem, obsIndex int, text string) string {
 	_, _ = h.Write([]byte{0})
 	_, _ = h.Write([]byte(text))
 	return "h3-" + hex.EncodeToString(h.Sum(nil))[:24]
+}
+
+// historyFactEntryID builds the stable deterministic entry id for one fact.
+// A "fact" domain tag keeps fact IDs disjoint from observation IDs even when
+// an observation and a fact at the same index share identical text.
+func historyFactEntryID(item QueueItem, factIndex int, claim string) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte("fact"))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(QueueKey(item.Chat, item.Day, item.Fingerprint)))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(strconv.Itoa(factIndex)))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(claim))
+	return "h3-" + hex.EncodeToString(h.Sum(nil))[:24]
+}
+
+// normalizeFactSubject converts typed KB entity refs ("people/<id>",
+// "projects/<id>") into entry subject refs ("person:<id>", "project:<id>"),
+// matching curate.worldEntry.
+func normalizeFactSubject(about string) string {
+	subject := strings.TrimSpace(about)
+	if id, ok := strings.CutPrefix(subject, "people/"); ok {
+		if id = strings.TrimSpace(id); id != "" {
+			return "person:" + id
+		}
+	}
+	if id, ok := strings.CutPrefix(subject, "projects/"); ok {
+		if id = strings.TrimSpace(id); id != "" {
+			return "project:" + id
+		}
+	}
+	return subject
 }
 
 // mapFacet validates the model's facet token against the seven entry facets;
@@ -234,6 +318,381 @@ func projectObservation(item QueueItem, idx int, o contractObsWire, nowRFC, prom
 	return e
 }
 
+// validFactWire validates required fields and enum values of daily.schema.json
+// $defs/fact so a recovered partial reply never admits schema-invalid facts.
+func validFactWire(f contractFactWire) bool {
+	if strings.TrimSpace(f.Claim) == "" {
+		return false
+	}
+	if !slices.Contains(schema.FactKinds, strings.TrimSpace(f.Kind)) {
+		return false
+	}
+	if !slices.Contains(entry.Moments, strings.TrimSpace(f.Moment)) {
+		return false
+	}
+	if strings.TrimSpace(f.Impact) == "" {
+		return false
+	}
+	if mapDomain(f.Domain) == "" {
+		return false
+	}
+	if !slices.Contains([]string{"high", "medium", "low"}, strings.ToLower(strings.TrimSpace(f.Confidence))) {
+		return false
+	}
+	if s := strings.TrimSpace(f.Sensitive); s != "" && !slices.Contains(entry.Sensitives, s) {
+		return false
+	}
+	if a := strings.TrimSpace(f.Authority); a != "" {
+		if _, ok := entry.ParseSpeakerAuthority(a); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// projectFact builds one history World entry from a daily contract facts[] row
+// (or nil when the fact fails daily.schema.json required/enum validation or no
+// valid evidence row survives). Every evidence row requires a positive line
+// number and non-empty quote, is stamped EraHistory, verifies quote membership
+// against opts.LineBody when present, and verifies speaker attribution against
+// opts.LineWho / opts.LineSpeaker when present (degrading conservatively when
+// absent so model-returned speaker labels are never trusted as self).
+func projectFact(item QueueItem, idx int, f contractFactWire, nowRFC string, opts ProjectOptions) *entry.Entry {
+	if !validFactWire(f) {
+		return nil
+	}
+	claim := strings.TrimSpace(f.Claim)
+	reportedBy := strings.TrimSpace(f.ReportedBy)
+	parsedAuth, hasAuth := entry.ParseSpeakerAuthority(f.Authority)
+
+	evs := make([]entry.Evidence, 0, len(f.Evidence))
+	for _, rawEv := range f.Evidence {
+		trimmed := bytes.TrimSpace(rawEv)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+			continue
+		}
+		var ce contractEvidenceWire
+		if err := json.Unmarshal(trimmed, &ce); err != nil {
+			continue
+		}
+		quote := strings.TrimSpace(ce.Quote)
+		if ce.N <= 0 || quote == "" {
+			continue
+		}
+		if opts.LineBody != nil {
+			body, ok := opts.LineBody[ce.N]
+			if !ok {
+				continue
+			}
+			if hit, _ := norm.Match(quote, body); !hit {
+				// Reject wrong-line or hallucinated quotes so another speaker's
+				// words cannot inherit line N's WhoSelf or direct_self_statement.
+				continue
+			}
+		}
+
+		speakerLabel := strings.TrimSpace(ce.Speaker)
+		var who, role string
+		if opts.LineWho != nil {
+			verifiedWho, ok := opts.LineWho[ce.N]
+			if !ok {
+				// Cited line number was not part of the shown input; drop bad citation.
+				continue
+			}
+			who = verifiedWho
+			if actualSpeaker := strings.TrimSpace(opts.LineSpeaker[ce.N]); actualSpeaker != "" {
+				speakerLabel = actualSpeaker
+			}
+			switch {
+			case who == entry.WhoSelf:
+				role = "user"
+			case strings.HasPrefix(who, "person:"):
+				role = "other"
+			default:
+				_, labelRole := whoFromSpeaker(speakerLabel)
+				if labelRole == "assistant" {
+					role = "assistant"
+				}
+			}
+		} else {
+			// Legacy archive without verified input line attribution: never trust
+			// model-returned speaker labels to claim self authorship.
+			if actualSpeaker := strings.TrimSpace(opts.LineSpeaker[ce.N]); actualSpeaker != "" {
+				speakerLabel = actualSpeaker
+			}
+			_, labelRole := whoFromSpeaker(speakerLabel)
+			if labelRole == "assistant" {
+				role = "assistant"
+			}
+		}
+
+		ev := entry.Evidence{
+			Source:  entry.SrcChat,
+			Ref:     unitRef(item.Chat),
+			Day:     item.Day,
+			N:       ce.N,
+			Speaker: speakerLabel,
+			Who:     who,
+			Role:    role,
+			Quote:   ce.Quote,
+			Era:     entry.EraHistory, // stamp every history evidence row with EraHistory
+			Chg:     f.Chg,
+			Unc:     f.Unc,
+		}
+		if hasAuth {
+			if parsedAuth.IsDirectUser() {
+				if opts.LineWho != nil && who == entry.WhoSelf {
+					ev.Authority = parsedAuth
+				} else if strings.HasPrefix(who, "person:") {
+					ev.Authority = entry.AuthReportedByOther
+				}
+			} else {
+				ev.Authority = parsedAuth
+			}
+		} else if strings.HasPrefix(who, "person:") {
+			ev.Authority = entry.AuthReportedByOther
+		}
+		if reportedBy != "" {
+			ev.ReportedBy = reportedBy
+		}
+		if ev.Authority == entry.AuthReportedByOther || strings.HasPrefix(who, "person:") || (reportedBy != "" && who != entry.WhoSelf) {
+			ev.Reported = true
+		}
+		evs = append(evs, ev)
+	}
+	if len(evs) == 0 {
+		return nil
+	}
+	e := &entry.Entry{
+		ID:           historyFactEntryID(item, idx, claim),
+		Facet:        entry.World,
+		Grain:        entry.Action,
+		Type:         strings.TrimSpace(f.Kind),
+		Text:         claim,
+		Subject:      normalizeFactSubject(f.About),
+		Why:          strings.TrimSpace(f.Why),
+		SingleSource: true,
+		Domain:       mapDomain(f.Domain),
+		Sensitive:    strings.TrimSpace(f.Sensitive),
+		Impact: entry.Impact{
+			Moment: strings.TrimSpace(f.Moment),
+			Action: strings.TrimSpace(f.Impact),
+			Object: strings.TrimSpace(f.ImpactObject),
+		},
+		Evidence:      evs,
+		First:         item.Day,
+		Last:          item.Day,
+		Count:         0, // Count tracks live (non-history) sightings only.
+		Status:        entry.Candidate,
+		ValidFrom:     strings.TrimSpace(f.When),
+		Origin:        entry.Behavior,
+		OriginVersion: historyOriginVersion(opts.PromptVersion),
+		Updated:       nowRFC,
+	}
+	if f.Vt != nil && (strings.TrimSpace(f.Vt.F) != "" || strings.TrimSpace(f.Vt.T) != "") {
+		e.Vt = &entry.ValidTime{
+			F: strings.TrimSpace(f.Vt.F),
+			T: strings.TrimSpace(f.Vt.T),
+			P: strings.TrimSpace(f.Vt.P),
+			B: strings.TrimSpace(f.Vt.B),
+		}
+	}
+	e.Qual = strings.TrimSpace(f.Qual)
+	return e
+}
+
+// CommitAction describes what a sink should do with one prepared history entry.
+type CommitAction int
+
+const (
+	// CommitSkip means the incoming entry is blocked by a tombstone, deleted,
+	// rejected/non-live, pinned, or user-edited entry and must not be written.
+	CommitSkip CommitAction = iota
+	// CommitUnchanged means the existing live entry already covers the incoming
+	// dates and evidence idempotently; no store mutation is needed, preserving
+	// lazy-evidence sidecar indices untouched.
+	CommitUnchanged
+	// CommitWrite means the returned entry and merged evidence slice should be
+	// staged and persisted.
+	CommitWrite
+)
+
+// IsProtectedHistoryEntry reports whether an existing entry must never be
+// resurrected or overwritten by history-lane extraction or replay.
+func IsProtectedHistoryEntry(e *entry.Entry) bool {
+	if e == nil {
+		return false
+	}
+	if e.Deleted || !e.Live() || e.Pinned {
+		return true
+	}
+	if e.User != nil && strings.TrimSpace(e.User.Text) != "" {
+		return true
+	}
+	if e.Export != nil && strings.TrimSpace(e.Export.User) != "" {
+		return true
+	}
+	return false
+}
+
+// MatchesHistoryConflict reports whether cand represents the same extracted
+// content or source evidence as incoming across ID changes (day-fingerprint
+// changes, array reordering, or line-number shifts from backfilled messages).
+func MatchesHistoryConflict(incoming, cand *entry.Entry, incomingEv, candEv []entry.Evidence) bool {
+	if incoming == nil || cand == nil {
+		return false
+	}
+	if cand.Facet != incoming.Facet || cand.Person != incoming.Person {
+		return false
+	}
+	if inQ := norm.Q(incoming.Text); inQ != "" {
+		if norm.Q(cand.Text) == inQ {
+			return true
+		}
+		if cand.User != nil && norm.Q(cand.User.Text) == inQ {
+			return true
+		}
+	}
+	if sharesOriginEvidence(incomingEv, candEv) && cand.Subject == incoming.Subject && cand.Type == incoming.Type {
+		return true
+	}
+	return false
+}
+
+// IsProtectedHistoryConflict reports whether cand (which may have a different
+// ID after a day-fingerprint change, array reordering, or line shift) is a
+// protected entry representing the same extracted content or source evidence as
+// incoming.
+func IsProtectedHistoryConflict(incoming, cand *entry.Entry, incomingEv, candEv []entry.Evidence) bool {
+	if !IsProtectedHistoryEntry(cand) {
+		return false
+	}
+	return MatchesHistoryConflict(incoming, cand, incomingEv, candEv)
+}
+
+func sharesOriginEvidence(a, b []entry.Evidence) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return false
+	}
+	for _, ea := range a {
+		if ea.Ref == "" || ea.Day == "" {
+			continue
+		}
+		for _, eb := range b {
+			if ea.Ref != eb.Ref || ea.Day != eb.Day {
+				continue
+			}
+			if ea.N > 0 && eb.N > 0 && ea.N == eb.N {
+				return true
+			}
+			if sameEvidenceQuote(ea, eb) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func sameEvidenceQuote(a, b entry.Evidence) bool {
+	qa, qb := strings.TrimSpace(a.Quote), strings.TrimSpace(b.Quote)
+	if qa != "" && qb != "" {
+		if na, nb := norm.Q(qa), norm.Q(qb); na != "" && na == nb {
+			return true
+		}
+		return qa == qb
+	}
+	ra, rb := strings.TrimSpace(a.QuoteRef), strings.TrimSpace(b.QuoteRef)
+	if ra == "" && qa != "" {
+		ra = entry.QuoteRefFor(qa)
+	}
+	if rb == "" && qb != "" {
+		rb = entry.QuoteRefFor(qb)
+	}
+	return ra != "" && ra == rb
+}
+
+func evidenceQuoteKey(ev entry.Evidence) string {
+	if q := strings.TrimSpace(ev.Quote); q != "" {
+		return entry.QuoteRefFor(q)
+	}
+	return strings.TrimSpace(ev.QuoteRef)
+}
+
+func evidenceRowKey(ev entry.Evidence) string {
+	return ev.Source + "\x00" + ev.Ref + "\x00" + ev.Day + "\x00" + strconv.Itoa(ev.N) + "\x00" + evidenceQuoteKey(ev) + "\x00" + ev.Era
+}
+
+// PrepareEntryForCommit applies history-lane persistence invariants before an
+// entry is written into store state:
+//   - never resurrects a tombstoned, deleted, rejected/non-live, user-edited,
+//     or user-pinned entry;
+//   - when existing is a live entry, merges onto a clone of existing (preserving
+//     all existing live evidence, Count, Status, Categories, Members, Scopes,
+//     Claims, Verdicts, and metadata) or returns CommitUnchanged when existing
+//     already covers incoming idempotently;
+//   - preserves a newer Last date and an earlier First date.
+//
+// Evidence slices are passed and returned explicitly so callers reading hot
+// entries through store.State.EntryEvidence remain lazy-evidence-safe.
+func PrepareEntryForCommit(incoming, existing *entry.Entry, incomingEv, existingEv []entry.Evidence, tombstones []entry.Tombstone) (*entry.Entry, []entry.Evidence, CommitAction) {
+	if incoming == nil {
+		return nil, nil, CommitSkip
+	}
+	if key := norm.Q(incoming.Person + incoming.Text); key != "" {
+		if slices.ContainsFunc(tombstones, func(t entry.Tombstone) bool {
+			return t.Facet == incoming.Facet && t.Key == key
+		}) {
+			return nil, nil, CommitSkip
+		}
+	}
+	if existing == nil {
+		out := incoming.Clone()
+		if out.Status == "" {
+			out.Status = entry.Candidate
+		}
+		return out, append([]entry.Evidence(nil), incomingEv...), CommitWrite
+	}
+	if IsProtectedHistoryEntry(existing) {
+		return nil, nil, CommitSkip
+	}
+
+	seen := make(map[string]bool, len(existingEv))
+	for _, ev := range existingEv {
+		seen[evidenceRowKey(ev)] = true
+	}
+	var addedEv []entry.Evidence
+	for _, ev := range incomingEv {
+		k := evidenceRowKey(ev)
+		if !seen[k] {
+			seen[k] = true
+			addedEv = append(addedEv, ev)
+		}
+	}
+	newerLast := incoming.Last != "" && incoming.Last > existing.Last
+	earlierFirst := incoming.First != "" && (existing.First == "" || incoming.First < existing.First)
+	if len(addedEv) == 0 && !newerLast && !earlierFirst {
+		return existing, nil, CommitUnchanged
+	}
+
+	out := existing.Clone()
+	if out.Status == "" {
+		out.Status = entry.Candidate
+	}
+	if newerLast {
+		out.Last = incoming.Last
+	}
+	if earlierFirst {
+		out.First = incoming.First
+	}
+	if incoming.Updated != "" && incoming.Updated > out.Updated {
+		out.Updated = incoming.Updated
+	}
+	mergedEv := make([]entry.Evidence, 0, len(existingEv)+len(addedEv))
+	mergedEv = append(mergedEv, existingEv...)
+	mergedEv = append(mergedEv, addedEv...)
+	return out, mergedEv, CommitWrite
+}
+
 // extractContractJSON extracts the outermost balanced JSON object from a model
 // answer that may be wrapped in a ```json fence or surrounded by prose. It
 // scans from the first '{' and respects JSON strings, escapes and nested
@@ -291,24 +750,55 @@ func extractContractJSON(raw string) string {
 	return strings.TrimSpace(raw)
 }
 
-// parseContractObservations decodes the observations array leniently.
-func parseContractObservations(raw string) ([]contractObsWire, int, error) {
+type parsedContractAnswer struct {
+	Observations      []contractObsWire
+	TotalObservations int
+	Facts             []contractFactWire
+	TotalFacts        int
+}
+
+// parseContractAnswer decodes both observations[] and facts[] arrays leniently
+// so one malformed item in either array never sinks the batch.
+func parseContractAnswer(raw string) (parsedContractAnswer, error) {
 	var head struct {
 		Observations []json.RawMessage `json:"observations"`
+		Facts        []json.RawMessage `json:"facts"`
 	}
 	if err := json.Unmarshal([]byte(extractContractJSON(raw)), &head); err != nil {
-		return nil, 0, err
+		return parsedContractAnswer{}, err
 	}
-	out := make([]contractObsWire, 0, len(head.Observations))
+	out := parsedContractAnswer{
+		Observations:      make([]contractObsWire, 0, len(head.Observations)),
+		TotalObservations: len(head.Observations),
+		Facts:             make([]contractFactWire, 0, len(head.Facts)),
+		TotalFacts:        len(head.Facts),
+	}
 	for _, msg := range head.Observations {
 		var o contractObsWire
 		if err := json.Unmarshal(msg, &o); err != nil {
 			// Skip one malformed observation; the raw answer stays archived.
 			continue
 		}
-		out = append(out, o)
+		out.Observations = append(out.Observations, o)
 	}
-	return out, len(head.Observations), nil
+	for _, msg := range head.Facts {
+		var f contractFactWire
+		if err := json.Unmarshal(msg, &f); err != nil {
+			// Skip one malformed fact; the raw answer stays archived.
+			continue
+		}
+		out.Facts = append(out.Facts, f)
+	}
+	return out, nil
+}
+
+// parseContractObservations decodes the observations array leniently.
+func parseContractObservations(raw string) ([]contractObsWire, int, error) {
+	parsed, err := parseContractAnswer(raw)
+	if err != nil {
+		return nil, 0, err
+	}
+	return parsed.Observations, parsed.TotalObservations, nil
 }
 
 // historyOriginVersion labels a projected history entry with the prompt that actually
@@ -337,7 +827,13 @@ func ProjectUnit(item QueueItem, rawAnswer, nowRFC string) (*UnitProjection, err
 // excluded from entries exactly as the daily pipeline filters them; the raw answer
 // remains in the archive for audit.
 func ProjectUnitWithPrompt(item QueueItem, rawAnswer, nowRFC, promptVersion string) (*UnitProjection, error) {
-	obs, total, err := parseContractObservations(rawAnswer)
+	return ProjectUnitWithOptions(item, rawAnswer, nowRFC, ProjectOptions{PromptVersion: promptVersion})
+}
+
+// ProjectUnitWithOptions projects one raw contract answer with explicit prompt
+// version and optional verified input line attribution.
+func ProjectUnitWithOptions(item QueueItem, rawAnswer, nowRFC string, opts ProjectOptions) (*UnitProjection, error) {
+	parsed, err := parseContractAnswer(rawAnswer)
 	if err != nil {
 		return nil, err
 	}
@@ -346,10 +842,11 @@ func ProjectUnitWithPrompt(item QueueItem, rawAnswer, nowRFC, promptVersion stri
 		AsOf:         asOfDay(nowRFC),
 		RawAnswer:    rawAnswer,
 		AnswerBytes:  len(rawAnswer),
-		Observations: total,
+		Observations: parsed.TotalObservations,
+		Facts:        parsed.TotalFacts,
 		Entries:      []*entry.Entry{},
 	}
-	for i, o := range obs {
+	for i, o := range parsed.Observations {
 		if settle.IsNonRealContext(o.Ctx) {
 			p.NonRealFiltered++
 			continue
@@ -357,7 +854,19 @@ func ProjectUnitWithPrompt(item QueueItem, rawAnswer, nowRFC, promptVersion stri
 		if strings.TrimSpace(o.Text) == "" && len(o.Evidence) == 0 {
 			continue
 		}
-		p.Entries = append(p.Entries, projectObservation(item, i, o, nowRFC, promptVersion))
+		p.Entries = append(p.Entries, projectObservation(item, i, o, nowRFC, opts.PromptVersion))
+	}
+	for i, f := range parsed.Facts {
+		if settle.IsNonRealContext(f.Ctx) {
+			p.NonRealFiltered++
+			continue
+		}
+		if strings.TrimSpace(f.Claim) == "" {
+			continue
+		}
+		if fe := projectFact(item, i, f, nowRFC, opts); fe != nil {
+			p.Entries = append(p.Entries, fe)
+		}
 	}
 	return p, nil
 }
@@ -451,7 +960,22 @@ func (idx *populationSlotIndex) appendEntries(entries []*entry.Entry) {
 		if !ok {
 			continue
 		}
-		idx.bySlot[res.Slot] = append(idx.bySlot[res.Slot], historyEntryToRecord(e, res))
+		rec := historyEntryToRecord(e, res)
+		recs := idx.bySlot[res.Slot]
+		replaced := false
+		if rec.ID != "" {
+			for i := range recs {
+				if recs[i].ID == rec.ID {
+					recs[i] = rec
+					replaced = true
+					break
+				}
+			}
+		}
+		if !replaced {
+			recs = append(recs, rec)
+		}
+		idx.bySlot[res.Slot] = recs
 	}
 }
 

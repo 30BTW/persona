@@ -392,10 +392,12 @@ func (rt *Route) complete(ctx context.Context, r Request, call func(context.Cont
 		}
 		attempts = []Attempt{{Model: m, Reason: reason(e.Code, e.Message), Code: e.Code, Message: cut(e.Message, 160), Secs: secs}}
 		held, _ = pausedOf(e.Code, e.Message, e.Data, rt.now())
-		if e.Code == wire.ModelErrorCodeInvalidOutput && !r.RequireValidOutput {
+		if e.Code == wire.ModelErrorCodeInvalidOutput && (!r.RequireValidOutput || r.RecoverInvalidOutput != nil) {
 			if resp, ok := fromInvalidOutput(e.Data); ok {
-				resp.Model = cmpOr(resp.Model, m)
-				keptResp, hasKeptResp = resp, true
+				if !r.RequireValidOutput || (!isTruncatedProblem(resp.Nonconforming) && !isTruncatedProblem(e.Message) && r.RecoverInvalidOutput(resp.Text)) {
+					resp.Model = cmpOr(resp.Model, m)
+					keptResp, hasKeptResp = resp, true
+				}
 			}
 		}
 	}

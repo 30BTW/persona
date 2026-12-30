@@ -6,6 +6,9 @@ import (
 	"hash/fnv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/speaker"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 // History discovery layer: the read-only KB
@@ -49,12 +52,18 @@ type KBChat struct {
 	Updated time.Time
 }
 
-// KBMeta is the chat metadata read by kb.get: the authoritative source id, the cumulative
-// message count (the cheap growth signal) and the chat's last message time.
+// KBMeta is the chat metadata read by kb.get: the authoritative source id, display
+// name, conversation kind, members/projects/tags, cumulative message count (the cheap
+// growth signal) and the chat's last message time.
 type KBMeta struct {
 	ID       string
 	Name     string
+	Kind     string
 	Source   string
+	SourceID string
+	People   []string
+	Projects []string
+	Tags     []string
 	Messages int64
 	LastAt   time.Time
 }
@@ -63,8 +72,9 @@ type KBMeta struct {
 // curator later parses (speaker prefix included), so fingerprints stay aligned with the
 // content the history executor will consume.
 type KBMessage struct {
-	N    int
-	Text string
+	N               int
+	Text            string
+	AutomatedAuthor bool
 }
 
 // KBDay is one day's messages plus the prev/next day-chain links.
@@ -82,6 +92,17 @@ type KBReader interface {
 	ListChats(ctx context.Context) ([]KBChat, error)
 	GetChatMeta(ctx context.Context, chatID string) (KBMeta, error)
 	ReadDay(ctx context.Context, chatID, day string) (KBDay, error)
+}
+
+// SpeakerContextReader is an optional KBReader extension providing owner and
+// entity metadata so fresh history extractions resolve speaker attribution
+// (Who, Owner) and Known entities with the same semantics as the daily lane.
+// KBReaders that do not implement it degrade gracefully without error.
+type SpeakerContextReader interface {
+	GetOwner(ctx context.Context) (wire.KBOwner, error)
+	ListPeople(ctx context.Context) (map[string]string, error)
+	GetPerson(ctx context.Context, personID string) (speaker.Person, error)
+	GetProjectName(ctx context.Context, projectID string) (string, error)
 }
 
 // SourceAllowedFunc reports whether a KB source id is covered by the lane's source list.

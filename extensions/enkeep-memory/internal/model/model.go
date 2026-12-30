@@ -36,6 +36,11 @@ type Request struct {
 	Timeout   int             // seconds for the whole call; 0: by tier (callTimeout)
 	// RequireValidOutput requires a visible, complete answer and a successful schema check before accepting it.
 	RequireValidOutput bool
+	// RecoverInvalidOutput, when set alongside RequireValidOutput, lets a complete
+	// valid JSON object carried by wire.ModelErrorCodeInvalidOutput proceed to
+	// caller-side per-element recovery when this predicate returns true. Empty,
+	// truncated, non-JSON, refused, or non-matching replies remain *UnreadableOutputError.
+	RecoverInvalidOutput func(rawJSON string) bool `json:"-"`
 	// Models, when set, is the call's own chain of candidates in place of the route's (the primary models and the
 	// size's fallback): the periodic overview asks for named models only (internal/overview). A hub without
 	// "models" still runs the call on the purpose's model, as for every routed call, unless StrictModels is true.
@@ -310,9 +315,11 @@ func (h Hub) legacy(ctx context.Context, r Request) (Response, error) {
 			// The reply did not match the schema after the hub's second try (a model that leaves a field out, say).
 			// The curator checks every item of an answer on its own: take the reply when it is still a valid JSON
 			// object and let those checks keep what holds; empty, truncated, or non-JSON replies are unreadable.
-			if !r.RequireValidOutput {
+			if !r.RequireValidOutput || r.RecoverInvalidOutput != nil {
 				if resp, ok := fromInvalidOutput(e.Data); ok {
-					return resp, nil
+					if !r.RequireValidOutput || (!isTruncatedProblem(resp.Nonconforming) && !isTruncatedProblem(e.Message) && r.RecoverInvalidOutput(resp.Text)) {
+						return resp, nil
+					}
 				}
 			}
 			return Response{}, &UnreadableOutputError{Message: e.Message, Models: []string{"purpose"}}
@@ -434,6 +441,18 @@ func (m *Metered) CallsCount() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.Calls
+}
+
+// isTruncatedProblem reports whether a hub invalid_output problem or error
+// message explicitly states that the model reply was truncated at max_tokens.
+// Even when a truncated response happens to close its outer braces into valid
+// JSON, RecoverInvalidOutput must reject it as unreadable rather than silently
+// accepting partial output.
+func isTruncatedProblem(problem string) bool {
+	low := strings.ToLower(problem)
+	return strings.Contains(low, "cut off at max_tokens") ||
+		strings.Contains(low, "output token limit") ||
+		strings.Contains(low, "truncated")
 }
 
 // fromInvalidOutput is the reply an invalid_output error carries (wire.ModelInvalidOutput), only when
