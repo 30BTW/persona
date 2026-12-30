@@ -476,15 +476,14 @@ func absorbPendingOutageSiblingLocked(b *superviseBook, held superviseSignal) (s
 		return held, nil
 	}
 	var removed []string
-	for _, kind := range []string{sigInterrupted, sigUnjudged} {
-		id := held.Todo + "|" + kind
-		sibling, ok := b.pending[id]
-		if !ok || strings.HasPrefix(sibling.Key, "start-unknown@") {
+	for id, sibling := range b.pending {
+		if sibling.Todo != held.Todo || (sibling.Kind != sigInterrupted && sibling.Kind != sigUnjudged) || strings.HasPrefix(sibling.Key, "start-unknown@") {
 			continue
 		}
 		if !models.OutageCausedText(sibling.Detail) {
 			continue
 		}
+		kind := sibling.Kind
 		meta := &superviseOutage{
 			Suppressed:   1,
 			LatestKind:   kind,

@@ -558,10 +558,7 @@ func answerAsk(s *Service, id string, body map[string]string) *httptest.Response
 // signalled says the supervisor was or is about to be told signal kind of task id: it waits to go out, or a
 // supervision message with text went.
 func signalled(s *Service, f *fakeHub, id, kind, text string) bool {
-	b := &s.supervise
-	b.mu.Lock()
-	_, waiting := b.pending[id+"|"+kind]
-	b.mu.Unlock()
+	_, waiting := pendingSuperviseSignal(s, id, kind)
 	return waiting || slices.ContainsFunc(f.notices(), func(n string) bool { return strings.Contains(n, text) })
 }
 

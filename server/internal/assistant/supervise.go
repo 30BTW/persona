@@ -724,14 +724,12 @@ func (s *Service) startSupervisionRound(ctx context.Context, id string) {
 
 func (s *Service) dropPendingSignals(id string, kinds ...string) { // named in-process/durable pending keys
 	keys := make([]string, len(kinds))
-	b := &s.supervise
-	b.mu.Lock()
 	for i, kind := range kinds {
 		keys[i] = id + "|" + kind
-		delete(b.pending, keys[i])
 	}
-	b.mu.Unlock()
-	s.forgetSupervisePending(keys...)
+	s.supervise.mu.Lock()
+	forgetPendingLocked(s, keys...)
+	s.supervise.mu.Unlock()
 }
 func pendingSince(before, after string, since *time.Time, now time.Time) *time.Time {
 	return taskapp.PendingSince(before, after, since, now)

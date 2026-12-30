@@ -40,9 +40,7 @@ func unlinkedPaneFixture(t *testing.T, locale string) (*Service, *fakeHub, Todo,
 // Render through the same last-mile recipient check used by supervisor delivery.
 func unlinkedSupervisorMessage(t *testing.T, s *Service, todoID string) string {
 	t.Helper()
-	s.supervise.mu.Lock()
-	g := s.supervise.pending[todoID+"|"+sigUnjudged]
-	s.supervise.mu.Unlock()
+	g, _ := pendingSuperviseSignal(s, todoID, sigUnjudged)
 	message := s.agyRelayText(context.Background(), "server", "conv1", relayMsg{
 		Tool: superviseTool, Text: g.Detail, Signals: encodeDigestSignals([]superviseSignal{g}),
 	})

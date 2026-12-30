@@ -82,7 +82,7 @@
 (*Service).relayHasUnresolvedSupervision: Queue mu st tries
 (*Service).relayLaterOwnerOutcome: laterTrack mu
 (*Service).relayLaterSendFor: Later LaterSends mu st
-(*Service).relayLocked: Fanout Later LaterSends LegacyBackground Queue SupervisePending drainHolds holds loaded ownerTurns persisted quoted replacing retry rev roundsFrom rows sent st woke
+(*Service).relayLocked: Fanout Later LaterSends LegacyBackground Queue drainHolds holds loaded ownerTurns persisted quoted replacing retry rev roundsFrom rows sent st woke
 (*Service).relayRefund: mu sent
 (*Service).relayRefused: setup
 (*Service).relayReplacing: mu

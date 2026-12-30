@@ -225,17 +225,36 @@ func PublishRetirements[S any](pending, committed map[string]S, list []S, identi
 }
 
 // Ack removes the exact queued or delivered job and trims only that key
-// from the lineage of a replacement.
+// from the lineage of a replacement. When an agent-scoped signal matches a
+// pre-upgrade task-level slot belonging to the same signal identity, it
+// removes or trims that legacy slot as well.
 func Ack[S any](pending map[string]S, list []S, identity func(S) (string, string), same func(S, S) bool, remove func(S, []string) S) {
+	ackAt := func(slot, key string, g S, requireExactID bool, wantID string) {
+		cur, ok := pending[slot]
+		if !ok {
+			return
+		}
+		curID, current := identity(cur)
+		if requireExactID && curID != wantID {
+			return
+		}
+		if current == key {
+			if same(cur, g) {
+				delete(pending, slot)
+			}
+		} else {
+			pending[slot] = remove(cur, []string{key})
+		}
+	}
 	for _, g := range list {
 		id, key := identity(g)
-		if cur, ok := pending[id]; ok {
-			if _, current := identity(cur); current == key {
-				if same(cur, g) {
-					delete(pending, id)
-				}
-			} else {
-				pending[id] = remove(cur, []string{key})
+		ackAt(id, key, g, false, id)
+		if legacy := LegacyPendingSlot(id); legacy != "" && legacy != id {
+			ackAt(legacy, key, g, true, id)
+		}
+		for slot := range pending {
+			if slot != id && IsLegacySlotFor(slot, id) {
+				ackAt(slot, key, g, true, id)
 			}
 		}
 	}

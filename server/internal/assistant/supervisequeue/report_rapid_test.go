@@ -114,7 +114,7 @@ func TestRapidBoundReports(t *testing.T) {
 		tried := since.Add(time.Second)
 		task := rapid.SampledFrom([]string{"task", "task|b", "任务"}).Draw(t, "task")
 		old := rapid.SampledFrom([]string{"a", "a@1", "同文"}).Draw(t, "old")
-		base := ReportID(task, "blocked", old, "", "", nil)
+		base := ReportID(task, "blocked", old, "", "", "", "", nil)
 		event := func(row [3]string) StopReceipt {
 			return LeaderMember(row[0], row[1], row[2], since)
 		}
@@ -188,7 +188,7 @@ func TestRapidBoundReports(t *testing.T) {
 		var previous string
 		for i, key := range []string{"second", "third"} {
 			generation := ReportGeneration(task, base, key, lookup)
-			id := ReportID(task, "blocked", key, "", generation, nil)
+			id := ReportID(task, "blocked", key, "", generation, "", "", nil)
 			if (id != base) != held || i > 0 && (id != previous) != store.unreadable {
 				t.Fatalf("slot %q after %q, held=%v unreadable=%v", id, previous, held, store.unreadable)
 			}

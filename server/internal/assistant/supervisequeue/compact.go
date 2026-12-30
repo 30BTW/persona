@@ -190,46 +190,78 @@ func CompactSignals[S any](
 		outSeq = append(outSeq, seq)
 	}
 
-	latestSup := make(map[string]supersedingPoint)
-	for i, m := range outMeta {
-		if m.todo == "" || !IsSuperseding(m.kind, m.report) {
-			continue
-		}
-		seq := outSeq[i]
-		sup, ok := latestSup[m.todo]
+	latestTaskSup := make(map[string]supersedingPoint)
+	latestAgentSup := make(map[[2]string]supersedingPoint)
+	recordSup := func(dst map[string]supersedingPoint, k string, seq int, at time.Time) {
+		sup, ok := dst[k]
 		if !ok {
 			sup = supersedingPoint{maxSeq: seq, maxUntimestamped: -1}
 		}
 		if seq > sup.maxSeq {
 			sup.maxSeq = seq
 		}
-		if m.at.IsZero() {
+		if at.IsZero() {
 			if seq > sup.maxUntimestamped {
 				sup.maxUntimestamped = seq
 			}
-		} else if sup.maxAt.IsZero() || m.at.After(sup.maxAt) {
-			sup.maxAt = m.at
+		} else if sup.maxAt.IsZero() || at.After(sup.maxAt) {
+			sup.maxAt = at
 		}
-		latestSup[m.todo] = sup
+		dst[k] = sup
 	}
-	if len(latestSup) == 0 {
+	for i, m := range outMeta {
+		if m.todo == "" || !IsSuperseding(m.kind, m.report) {
+			continue
+		}
+		seq := outSeq[i]
+		if scope := AgentSlotScope(m.key); scope != "" {
+			key := [2]string{m.todo, scope}
+			sup, ok := latestAgentSup[key]
+			if !ok {
+				sup = supersedingPoint{maxSeq: seq, maxUntimestamped: -1}
+			}
+			if seq > sup.maxSeq {
+				sup.maxSeq = seq
+			}
+			if m.at.IsZero() {
+				if seq > sup.maxUntimestamped {
+					sup.maxUntimestamped = seq
+				}
+			} else if sup.maxAt.IsZero() || m.at.After(sup.maxAt) {
+				sup.maxAt = m.at
+			}
+			latestAgentSup[key] = sup
+			continue
+		}
+		recordSup(latestTaskSup, m.todo, seq, m.at)
+	}
+	if len(latestTaskSup) == 0 && len(latestAgentSup) == 0 {
 		return out, stats
 	}
 
+	coveredBy := func(sup supersedingPoint, m SignalMeta, seq int) bool {
+		if !m.at.IsZero() {
+			return (!sup.maxAt.IsZero() && !sup.maxAt.Before(m.at)) || sup.maxUntimestamped >= seq
+		}
+		return sup.maxSeq >= seq
+	}
 	pruned := make([]S, 0, len(out))
 	for i, m := range outMeta {
 		if m.todo != "" && IsSupersededTransient(m.kind, m.report, m.handoff) {
-			if sup, ok := latestSup[m.todo]; ok {
-				var superseded bool
-				if !m.at.IsZero() {
-					superseded = (!sup.maxAt.IsZero() && !sup.maxAt.Before(m.at)) || sup.maxUntimestamped >= outSeq[i]
-				} else {
-					superseded = sup.maxSeq >= outSeq[i]
+			superseded := false
+			if sup, ok := latestTaskSup[m.todo]; ok && coveredBy(sup, m, outSeq[i]) {
+				superseded = true
+			}
+			if !superseded {
+				if scope := AgentSlotScope(m.key); scope != "" {
+					if sup, ok := latestAgentSup[[2]string{m.todo, scope}]; ok && coveredBy(sup, m, outSeq[i]) {
+						superseded = true
+					}
 				}
-				if superseded {
-					stats.prunedSuperseded++
-					continue
-				}
+			}
+			if superseded {
+				stats.prunedSuperseded++
+				continue
 			}
 		}
 		pruned = append(pruned, out[i])

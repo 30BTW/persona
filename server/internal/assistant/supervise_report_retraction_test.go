@@ -62,7 +62,7 @@ func TestSuperviseReportAgentSendSuppressesLateIdleSameTurn(t *testing.T) {
 			if _, err := s.reportToSupervisor(ctx, a.MachineID, a.SessionID, args, reportAt); err != nil {
 				t.Fatalf("reportToSupervisor: %v", err)
 			}
-			reportSlot := todo.ID + "|" + sigReport + ":" + upReportBlocked
+			reportSlot := superviseSignal{Todo: todo.ID, Kind: sigReport, Report: upReportBlocked, Machine: a.MachineID, Session: a.SessionID}.id()
 			if got := storedSupervisePending(t, s)[reportSlot]; got.Todo != todo.ID {
 				t.Fatalf("expected pending sigReport before agent_send, got %+v", storedSupervisePending(t, s))
 			}

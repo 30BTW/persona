@@ -303,6 +303,9 @@ func (w *releaseScopeWorld) pendingReportNotBefore(kind string) (time.Time, bool
 	w.t.Helper()
 	var relay struct {
 		SupervisePending map[string]struct {
+			Todo      string
+			Kind      string
+			Report    string
 			NotBefore time.Time
 		} `json:"supervise_pending"`
 	}
@@ -313,8 +316,12 @@ func (w *releaseScopeWorld) pendingReportNotBefore(kind string) (time.Time, bool
 	if err := json.Unmarshal(raw, &relay); err != nil {
 		w.t.Fatalf("unmarshal relay_queue: %v", err)
 	}
-	entry, ok := relay.SupervisePending[stopTask+"|report:"+kind]
-	return entry.NotBefore, ok
+	for _, entry := range relay.SupervisePending {
+		if entry.Todo == stopTask && entry.Kind == "report" && entry.Report == kind {
+			return entry.NotBefore, true
+		}
+	}
+	return time.Time{}, false
 }
 
 func (w *releaseScopeWorld) seedOwedJudgment(machine, session, turnKey string, work, ended time.Time, check map[string]any) {

@@ -101,9 +101,20 @@ func QueueHasSignal[M any, S any](
 	msgSignals func(M) ([]S, bool),
 	sigID func(S) string,
 ) bool {
+	legacy := LegacyPendingSlot(id)
 	for _, pend := range []map[string]S{pending, live} {
 		if p, ok := pend[id]; ok && sigKey(p) == key && sigFor(p, target) {
 			return true
+		}
+		if legacy != "" && legacy != id {
+			if p, ok := pend[legacy]; ok && sigID(p) == id && sigKey(p) == key && sigFor(p, target) {
+				return true
+			}
+		}
+		for slot, p := range pend {
+			if slot != id && IsLegacySlotFor(slot, id) && sigID(p) == id && sigKey(p) == key && sigFor(p, target) {
+				return true
+			}
 		}
 	}
 	for _, m := range q {

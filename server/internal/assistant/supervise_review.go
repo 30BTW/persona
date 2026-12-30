@@ -1341,16 +1341,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	b.init()
 	var keys []string
 	for _, k := range []string{sigAcceptanceRecheck, sigReview, sigReviewNudge, sigIdle, sigUnjudged, sigOutageRecovery, sigNeedsYou, sigStalled, sigNoProgress, sigAllStopped, sigTimedOut, sigOrphaned, sigRecovered, sigOverdue, sigEstimateDue, sigRecheck, sigUndecidable, sigDeliveryHold, sigOwnerCannot, sigParkedDue, sigCardlessWait, sigFailed, sigStuck, sigStuckEscalated} {
-		key := t.ID + "|" + k
-		delete(b.pending, key) // reviewed: what waited is answered
-		keys = append(keys, key)
+		keys = append(keys, t.ID+"|"+k)
 	}
 	if verdict == reviewAccepted || verdict == reviewCancelled {
 		// Closed: a decision that ended a parking has nothing left to move. A review that leaves the task open, parking
 		// it again included, does not say its supervisor heard of the decision: that waits for its message (decidedPark).
-		key := t.ID + "|" + sigParkDecided
-		delete(b.pending, key)
-		keys = append(keys, key)
+		keys = append(keys, t.ID+"|"+sigParkDecided)
 	}
 	extPrefix := t.ID + "|" + sigNeedsUserExternalInfo + "@"
 	for k := range b.pending {
@@ -1358,7 +1354,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			delete(b.pending, k)
 		}
 	}
-	s.forgetSupervisePending(keys...)
+	forgetPendingLocked(s, keys...)
 	s.forgetSupervisePendingPrefix(extPrefix)
 	b.mu.Unlock()
 	if verdict == reviewAccepted || verdict == reviewCancelled {

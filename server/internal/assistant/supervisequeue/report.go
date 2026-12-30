@@ -31,8 +31,10 @@ func CriteriaWords(list []string) string {
 }
 
 // ReportID keeps the original queue slot stable for a prepared leader request.
+// When both machine and session identify a single source agent, the slot is scoped
+// to that agent so concurrent same-kind reports on one task stay isolated.
 // A successor group retains its own slot across checkpoint, retry and compaction.
-func ReportID(todo, report, key, association, generation string, normalize func(string) string) string {
+func ReportID(todo, report, key, association, generation, machine, session string, normalize func(string) string) string {
 	id := todo + "|report:" + report
 	switch {
 	case strings.HasPrefix(key, "promise:"), strings.HasPrefix(key, "wait-until-dialog@"):
@@ -40,10 +42,14 @@ func ReportID(todo, report, key, association, generation string, normalize func(
 	case strings.HasPrefix(key, ReadonlyStopKey):
 		id += "@readonly-stop"
 	case association != "":
-		id += "@delivery-association:" + normalize(association)
+		if normalize != nil {
+			association = normalize(association)
+		}
+		id += "@delivery-association:" + association
 	case strings.HasPrefix(key, "missing-delivery-pr:"):
 		id += "@missing-delivery-pr"
 	}
+	id = ScopeAgentSlot(id, machine, session)
 	return reportSlot(id, generation)
 }
 

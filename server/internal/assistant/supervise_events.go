@@ -265,13 +265,16 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 	if err != nil {
 		s.logf("task %s: judged %s (%s)", t.ID, "error", clip(oneLine(err.Error()), 200))
 		detail := taskapp.FormatJudgeErrorDetail(ai.IsNotConfigured(err), errors.Is(err, errTaskDoneJudgeExhausted), taskDoneDeferredRetries)
-		s.signalOutageAware(ctx, t, superviseSignal{Todo: t.ID, Kind: sigUnjudged, Key: key, Detail: detail, JudgeDown: true}, err, outageUnjudged)
+		g := superviseSignal{Todo: t.ID, Kind: sigUnjudged, Key: key, Detail: detail, JudgeDown: true}
+		g.Machine, g.Session, _ = s.noticeTurnSource(ctx, g)
+		s.signalOutageAware(ctx, t, g, err, outageUnjudged)
 		return
 	}
 	s.logf("task %s: judged %s (%s)", t.ID, cmp.Or(c.Verdict, "unknown"), clip(oneLine(c.Reason), 200))
 	if c.Verdict == verdictUnsure { // no word on it either way: not "stopped short" (#3111)
 		detail := taskapp.FormatJudgeStopDetail(verdictWords[c.Verdict], c.Reason, c.reasonKey == checkReasonNoReply || len(c.unlinked) != 0, false, "", "")
 		g := superviseSignal{Todo: t.ID, Kind: sigUnjudged, Key: key, Detail: detail, Unlinked: c.unlinked}
+		g.Machine, g.Session, _ = s.noticeTurnSource(ctx, g)
 		s.signalOutageAware(ctx, t, g, nil, outageUnjudged)
 		return
 	}
@@ -478,10 +481,7 @@ func (s *Service) supervisedWorking(ctx context.Context, t Todo) {
 	if p := t.Supervision.parking(); p == nil || p.AgentWait == nil || p.AgentWait.Outcome != agentWaitOutcomeTimeout || !p.DueAt.IsZero() || !p.DueDeliveredAt.IsZero() {
 		keys = append(keys, t.ID+"|"+sigParkedDue)
 	}
-	for _, key := range keys {
-		delete(b.pending, key)
-	}
-	s.forgetSupervisePending(keys...)
+	forgetPendingLocked(s, keys...)
 	b.mu.Unlock()
 	if t.Supervision != nil && t.Supervision.Investigation != nil {
 		if _, _, err := s.updateSupervisionGuarded(ctx, t.ID, func(cur Todo) bool { return cur.DoneAt == nil }, func(v *Supervision) bool {

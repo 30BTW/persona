@@ -63,7 +63,7 @@ func TestReportAndStopOfOneTurnAreOneMessage(t *testing.T) {
 	if res := s.agentTool(ctx, "box", sid, "report_to_supervisor", json.RawMessage(`{"kind":"done","text":"PR 已合并","evidence":["https://example.com/pr/7"]}`)); res.IsError {
 		t.Fatalf("report: %+v", res)
 	}
-	reportID := todo.ID + "|" + sigReport + ":" + upReportDone
+	reportID := superviseSignal{Todo: todo.ID, Kind: sigReport, Report: upReportDone, Machine: "box", Session: sid}.id()
 	waitFor(t, "the report held for the stop", func() bool {
 		s.supervise.mu.Lock()
 		defer s.supervise.mu.Unlock()

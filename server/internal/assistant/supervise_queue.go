@@ -706,6 +706,9 @@ func (s *Service) raiseRewound(ctx context.Context, _ string, raw json.RawMessag
 	if t, _ := s.todoNow(g.Todo); s.agentAway(ctx, t, g) {
 		return false
 	}
+	if g.Machine != "" {
+		g.Machine = s.canonical(g.Machine)
+	}
 	s.restoreSupervisePending(ctx)
 	waits := false
 	loaded := s.superviseOutbox().Read(ctx, func(queues map[string][]relayMsg, pending map[string]superviseSignal) {

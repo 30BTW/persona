@@ -51,7 +51,7 @@ func TestRuntimeSupervisorHandoffWakesImmediately(t *testing.T) {
 				t.Fatal("supervisor handoff was left in an external wait")
 			}
 			s.supervise.mu.Lock()
-			g := s.supervise.pending[task.ID+"|"+sigReport+":"+upReportBlocked]
+			g := s.supervise.pending[superviseSignal{Todo: task.ID, Kind: sigReport, Report: upReportBlocked, Machine: c.MachineID, Session: c.SessionID}.id()]
 			s.supervise.mu.Unlock()
 			if g.Report != upReportBlocked || !g.immediate() || !g.NotBefore.IsZero() || !strings.Contains(g.Detail, tc.reason) {
 				t.Fatalf("no immediate actionable supervisor report: %+v", g)
@@ -306,9 +306,7 @@ func TestStoppedReportedBlockReachesDirectionSupervisor(t *testing.T) {
 			if _, err := s.reportToSupervisor(ctx, c.MachineID, c.SessionID, raw, at); err != nil {
 				t.Fatal(err)
 			}
-			s.supervise.mu.Lock()
-			report := s.supervise.pending[task.ID+"|"+sigReport+":"+upReportBlocked]
-			s.supervise.mu.Unlock()
+			report, _ := pendingSuperviseSignal(s, task.ID, sigReport+":"+upReportBlocked)
 			if report.Report != upReportBlocked || report.NotBefore.IsZero() != tc.immediate {
 				t.Fatalf("blocked report was not queued with the expected hold: %+v", report)
 			}
