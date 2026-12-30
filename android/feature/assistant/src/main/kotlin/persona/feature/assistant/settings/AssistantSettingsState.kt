@@ -8,11 +8,13 @@ import persona.core.contracts.Machine
 import persona.core.contracts.api.AssistantConfig
 import persona.core.contracts.api.AssistantConfigUpdate
 import persona.core.contracts.api.AssistantGovernanceBounds
+import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.AutoSupervisionMode
 import persona.core.contracts.api.DefaultRepositoryProviders
 import persona.core.contracts.api.DirectionLeader
 import persona.core.contracts.api.DirectionNotesConflictException
 import persona.core.contracts.api.DirectionNotesResult
+import persona.core.contracts.api.ManagerRoster
 import persona.core.contracts.api.OrchestrationPolicy
 import persona.core.contracts.api.RepositoryBinding
 import persona.core.contracts.api.RepositoryCatalog
@@ -124,12 +126,39 @@ internal interface TimezoneChoice {
     var followPhone: Boolean
 }
 
+internal fun timezoneFollowPhoneKey(choice: AssistantManagerChoice.Choice): String? {
+    val hub = choice.hubId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val manager = timezoneChoiceManager(choice)
+    return "timezone.follow_phone.v2.${hub.length}:$hub.${manager.length}:$manager"
+}
+
+private fun timezoneChoiceManager(choice: AssistantManagerChoice.Choice): String =
+    choice.shown.trim().ifBlank {
+        choice.defaultId.trim().ifBlank { ManagerRoster.ASSISTANT_MANAGER }
+    }
+
 internal class StoredTimezoneChoice(context: Context) : TimezoneChoice {
     private val preferences = context.applicationContext.getSharedPreferences("persona-assistant", Context.MODE_PRIVATE)
+    @Volatile private var unscoped: Pair<Pair<Long, String>, Boolean>? = null
+
     override val phoneZone: String get() = TimeZone.getDefault().id
     override var followPhone: Boolean
-        get() = preferences.getBoolean("timezone.follow_phone", true)
-        set(value) { preferences.edit().putBoolean("timezone.follow_phone", value).apply() }
+        get() {
+            val choice = AssistantManagerChoice.current.value
+            val key = timezoneFollowPhoneKey(choice)
+            if (key != null) return preferences.getBoolean(key, true)
+            val saved = unscoped
+            return if (saved != null && saved.first == (choice.generation to timezoneChoiceManager(choice))) saved.second else true
+        }
+        set(value) {
+            val choice = AssistantManagerChoice.current.value
+            val key = timezoneFollowPhoneKey(choice)
+            if (key != null) {
+                preferences.edit().putBoolean(key, value).apply()
+            } else {
+                unscoped = (choice.generation to timezoneChoiceManager(choice)) to value
+            }
+        }
 }
 
 /** The zone to send so the hub follows the phone; null when it already does or the user picked one. */
