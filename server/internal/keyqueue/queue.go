@@ -7,11 +7,16 @@ package keyqueue
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"sync"
 	"sync/atomic"
 )
+
+// ErrReleased is returned by a Reserve wait function when the reservation was
+// already released before wait acquired the slot.
+var ErrReleased = errors.New("keyqueue: reservation released")
 
 // Queue serializes operations per key. Its mutex protects only the chain of
 // completions. Different keys never wait for one another's work.
@@ -54,14 +59,21 @@ func (q *Queue) TryTakeIfUnchanged(id string, seq uint64) (func(), bool) {
 	q.gen[stripe]++
 	mine := make(chan struct{})
 	q.tail[id] = mine
+	return q.newRelease(id, mine), true
+}
+
+func (q *Queue) newRelease(id string, mine chan struct{}) func() {
+	var once sync.Once
 	return func() {
-		q.mu.Lock()
-		if q.tail[id] == mine {
-			delete(q.tail, id)
-		}
-		close(mine)
-		q.mu.Unlock()
-	}, true
+		once.Do(func() {
+			q.mu.Lock()
+			defer q.mu.Unlock()
+			if q.tail[id] == mine {
+				delete(q.tail, id)
+			}
+			close(mine)
+		})
+	}
 }
 
 // Tail returns the channel that closes when the last slot for id finishes, or nil
@@ -81,39 +93,67 @@ func (q *Queue) Take(id string) func() {
 func (q *Queue) Pending(id string) bool { return q.Tail(id) != nil }
 
 // Reserve claims id's next FIFO slot synchronously. Wait blocks until earlier
-// slots release (or ctx cancels); release is safe with defer even if wait fails
-// due to cancellation, and may be called after wait returns nil (or instead of wait
-// when no earlier slot is ahead).
+// slots release (or ctx cancels); release is safe with defer even before wait
+// runs or after wait fails due to cancellation. An abandoned or cancelled
+// reservation waits for any earlier slot before unblocking successors so mutual
+// exclusion, Pending, Wait, and FIFO ordering are always preserved.
 func (q *Queue) Reserve(id string) (func(context.Context) error, func()) {
-	rawRelease, ahead := q.reserve(id, true)
-	var once sync.Once
-	releaseOnce := func() { once.Do(rawRelease) }
-	var waitCancelled atomic.Bool
+	releaseOnce, ahead := q.reserve(id, true)
+	releasedCh := make(chan struct{})
+	var handoffOnce sync.Once
+	// 0 = pending, 1 = acquired by wait, 2 = released/abandoned.
+	var state atomic.Int32
+	handoff := func() {
+		handoffOnce.Do(func() {
+			state.Store(2)
+			close(releasedCh)
+			if ahead != nil {
+				select {
+				case <-ahead:
+				default:
+					// An abandoned or cancelled middle reservation cannot let
+					// its successors overtake the still-active predecessor.
+					go func() { <-ahead; releaseOnce() }()
+					return
+				}
+			}
+			releaseOnce()
+		})
+	}
 	wait := func(ctx context.Context) error {
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		switch state.Load() {
+		case 1:
+			return nil
+		case 2:
+			return ErrReleased
+		}
+		if err := ctx.Err(); err != nil {
+			handoff()
+			return err
+		}
 		if ahead != nil {
 			select {
 			case <-ahead:
+			case <-releasedCh:
+				return ErrReleased
 			case <-ctx.Done():
-				waitCancelled.Store(true)
-				// A cancelled middle request cannot let its successors overtake.
-				go func() { <-ahead; releaseOnce() }()
+				handoff()
 				return ctx.Err()
 			}
 		}
 		if err := ctx.Err(); err != nil {
-			waitCancelled.Store(true)
-			releaseOnce()
+			handoff()
 			return err
 		}
-		return nil
-	}
-	release := func() {
-		if waitCancelled.Load() {
-			return
+		if state.CompareAndSwap(0, 1) || state.Load() == 1 {
+			return nil
 		}
-		releaseOnce()
+		return ErrReleased
 	}
-	return wait, release
+	return wait, handoff
 }
 
 // Wait returns once everything queued now, for any key, is done.
@@ -144,17 +184,16 @@ func (q *Queue) reserve(id string, wait bool) (func(), chan struct{}) {
 	q.gen[keyStripe(id)]++
 	mine := make(chan struct{})
 	q.tail[id] = mine
-	return func() {
-		q.mu.Lock()
-		if q.tail[id] == mine {
-			delete(q.tail, id)
-		}
-		close(mine)
-		q.mu.Unlock()
-	}, ahead
+	return q.newRelease(id, mine), ahead
 }
 
 func (q *Queue) Enter(ctx context.Context, id string) (func(), error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	release, ahead := q.reserve(id, true)
 	if ahead != nil {
 		select {

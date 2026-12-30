@@ -421,3 +421,373 @@ func TestQueueSnapshotAndTryTakeIfUnchanged(t *testing.T) {
 		t.Fatal("TryTakeIfUnchanged must fail while key is held")
 	}
 }
+
+func TestReserveEarlyReleasePreservesMutualExclusionAndWait(t *testing.T) {
+	t.Run("two_slot_early_release_keeps_predecessor_protected", func(t *testing.T) {
+		var q Queue
+		rel1 := q.Take("k")
+		defer rel1()
+
+		_, rel2 := q.Reserve("k")
+		// Caller 2 abandons its reservation before calling wait (e.g. defer on early error).
+		rel2()
+
+		if !q.Pending("k") {
+			t.Fatal("Pending(k) = false while predecessor still holds k")
+		}
+		if relDup, ok := q.TryTake("k"); ok {
+			relDup()
+			t.Fatal("TryTake(k) acquired key while predecessor still held k")
+		}
+
+		waitDone := make(chan struct{})
+		go func() {
+			q.Wait()
+			close(waitDone)
+		}()
+		select {
+		case <-waitDone:
+			t.Fatal("Wait returned while predecessor still held k")
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		rel1()
+		select {
+		case <-waitDone:
+		case <-time.After(time.Second):
+			t.Fatal("Wait did not unblock after predecessor released")
+		}
+		if q.Pending("k") {
+			t.Fatal("Pending(k) = true after predecessor released")
+		}
+		relAfter, ok := q.TryTake("k")
+		if !ok {
+			t.Fatal("TryTake(k) failed after queue drained")
+		}
+		relAfter()
+	})
+
+	t.Run("three_slot_early_release_blocks_successor_until_predecessor_done", func(t *testing.T) {
+		var q Queue
+		rel1 := q.Take("k")
+		defer rel1()
+
+		_, rel2 := q.Reserve("k")
+		wait3, rel3 := q.Reserve("k")
+		defer rel3()
+
+		entered3 := make(chan error, 1)
+		go func() {
+			entered3 <- wait3(t.Context())
+		}()
+
+		// Middle reservation abandons before calling wait; slot 3 must not overtake slot 1.
+		rel2()
+		select {
+		case err := <-entered3:
+			t.Fatalf("slot 3 unblocked (err=%v) while slot 1 still held k", err)
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		rel1()
+		select {
+		case err := <-entered3:
+			if err != nil {
+				t.Fatalf("slot 3 wait failed: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("slot 3 did not unblock after slot 1 released")
+		}
+		rel3()
+		q.Wait()
+	})
+
+	t.Run("wait_after_or_during_release_fails_without_claiming_ownership", func(t *testing.T) {
+		var q Queue
+		rel1 := q.Take("k")
+		defer rel1()
+
+		wait2, rel2 := q.Reserve("k")
+		rel2()
+		wait2Ctx, cancelWait2 := context.WithTimeout(t.Context(), 200*time.Millisecond)
+		defer cancelWait2()
+		if err := wait2(wait2Ctx); !errors.Is(err, ErrReleased) {
+			t.Fatalf("wait2 after rel2 = %v, want ErrReleased", err)
+		}
+
+		// Concurrent release while wait is blocked on predecessor must wake wait with error
+		// without letting slot 4 overtake slot 1.
+		wait3, rel3 := q.Reserve("k")
+		wait4, rel4 := q.Reserve("k")
+		defer rel4()
+
+		wait3Err := make(chan error, 1)
+		go func() {
+			wait3Err <- wait3(t.Context())
+		}()
+		wait4Err := make(chan error, 1)
+		go func() {
+			wait4Err <- wait4(t.Context())
+		}()
+
+		rel3()
+		select {
+		case err := <-wait3Err:
+			if !errors.Is(err, ErrReleased) {
+				t.Fatalf("wait3 after concurrent rel3 = %v, want ErrReleased", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("wait3 did not unblock after concurrent rel3")
+		}
+		select {
+		case err := <-wait4Err:
+			t.Fatalf("slot 4 unblocked (err=%v) while slot 1 still held k", err)
+		case <-time.After(30 * time.Millisecond):
+		}
+
+		rel1()
+		select {
+		case err := <-wait4Err:
+			if err != nil {
+				t.Fatalf("slot 4 wait failed: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("slot 4 did not unblock after slot 1 released")
+		}
+		rel4()
+		q.Wait()
+	})
+}
+
+func TestReleaseIdempotentAcrossAllAcquirers(t *testing.T) {
+	acquirers := []struct {
+		name string
+		take func(q *Queue, key string) func()
+	}{
+		{"Take", func(q *Queue, key string) func() { return q.Take(key) }},
+		{"TryTake", func(q *Queue, key string) func() {
+			rel, ok := q.TryTake(key)
+			if !ok {
+				t.Fatalf("TryTake(%s) failed", key)
+			}
+			return rel
+		}},
+		{"TryTakeIfUnchanged", func(q *Queue, key string) func() {
+			seq, busy := q.Snapshot(key)
+			if busy {
+				t.Fatalf("Snapshot(%s) busy", key)
+			}
+			rel, ok := q.TryTakeIfUnchanged(key, seq)
+			if !ok {
+				t.Fatalf("TryTakeIfUnchanged(%s) failed", key)
+			}
+			return rel
+		}},
+		{"Enter", func(q *Queue, key string) func() {
+			rel, err := q.Enter(t.Context(), key)
+			if err != nil {
+				t.Fatalf("Enter(%s): %v", key, err)
+			}
+			return rel
+		}},
+		{"Reserve", func(q *Queue, key string) func() {
+			wait, rel := q.Reserve(key)
+			if err := wait(t.Context()); err != nil {
+				t.Fatalf("Reserve.wait(%s): %v", key, err)
+			}
+			return rel
+		}},
+	}
+
+	for _, tc := range acquirers {
+		t.Run(tc.name, func(t *testing.T) {
+			var q Queue
+			rel := tc.take(&q, "k")
+			rel()
+
+			// Acquire a new slot, then call the stale release again — must not panic or clear next holder.
+			next := q.Take("k")
+			defer next()
+			rel()
+			if !q.Pending("k") {
+				t.Fatal("stale duplicate release cleared subsequent holder")
+			}
+			if _, ok := q.TryTake("k"); ok {
+				t.Fatal("stale duplicate release allowed concurrent acquisition")
+			}
+		})
+	}
+}
+
+func TestPreCanceledEnterDoesNotMutateQueueOrStripe(t *testing.T) {
+	var q Queue
+	seq, busy := q.Snapshot("k")
+	if busy {
+		t.Fatal("expected idle key")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if rel, err := q.Enter(ctx, "k"); !errors.Is(err, context.Canceled) || rel != nil {
+		t.Fatalf("pre-canceled Enter = (relNil=%v, err=%v), want (true, context.Canceled)", rel == nil, err)
+	}
+	seq2, busy2 := q.Snapshot("k")
+	if seq2 != seq || busy2 {
+		t.Fatalf("pre-canceled Enter mutated stripe/tail: before=(%d,%v) after=(%d,%v)", seq, busy, seq2, busy2)
+	}
+	rel, ok := q.TryTakeIfUnchanged("k", seq)
+	if !ok || rel == nil {
+		t.Fatal("TryTakeIfUnchanged failed after pre-canceled Enter")
+	}
+	rel()
+}
+
+func TestNilContextDefaultsToBackground(t *testing.T) {
+	var q Queue
+	//nolint:staticcheck // intentionally testing nil context handling
+	rel, err := q.Enter(nil, "k")
+	if err != nil || rel == nil {
+		t.Fatalf("Enter(nil) = (relNil=%v, err=%v)", rel == nil, err)
+	}
+	rel()
+
+	wait, rel2 := q.Reserve("k")
+	defer rel2()
+	if err := wait(nil); err != nil {
+		t.Fatalf("Reserve.wait(nil) = %v", err)
+	}
+}
+
+// TestRapidQueueReserveEarlyAbandonmentAndIdempotency verifies strict mutual
+// exclusion, FIFO order, Wait draining, and duplicate-release safety when
+// randomized reservations mix normal execution, context cancellation, and
+// pre-wait release abandonment.
+func TestRapidQueueReserveEarlyAbandonmentAndIdempotency(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		var q Queue
+		keys := []string{"a", "b", "c"}
+		n := rapid.IntRange(3, 24).Draw(rt, "ops")
+
+		type slot struct {
+			key          string
+			seq          int
+			mode         int // 0=normal, 1=abandon before wait, 2=cancel wait
+			extraRelease bool
+			wait         func(context.Context) error
+			release      func()
+			ctx          context.Context
+			cancelFn     context.CancelFunc
+		}
+
+		nextSeq := map[string]int{}
+		slots := make([]*slot, 0, n)
+		for range n {
+			key := rapid.SampledFrom(keys).Draw(rt, "key")
+			seq := nextSeq[key]
+			nextSeq[key] = seq + 1
+			mode := rapid.IntRange(0, 2).Draw(rt, "mode")
+			extraRelease := rapid.Bool().Draw(rt, "extraRelease")
+			ctx, cancelFn := context.WithCancel(context.Background())
+			wait, release := q.Reserve(key)
+			slots = append(slots, &slot{
+				key:          key,
+				seq:          seq,
+				mode:         mode,
+				extraRelease: extraRelease,
+				wait:         wait,
+				release:      release,
+				ctx:          ctx,
+				cancelFn:     cancelFn,
+			})
+		}
+
+		var mu sync.Mutex
+		active := map[string]int{}
+		executed := map[string][]int{}
+		wantNormal := map[string][]int{}
+		for _, s := range slots {
+			if s.mode == 0 {
+				wantNormal[s.key] = append(wantNormal[s.key], s.seq)
+			}
+		}
+
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for _, s := range slots {
+			wg.Add(1)
+			go func(s *slot) {
+				defer wg.Done()
+				defer s.cancelFn()
+				<-start
+
+				if s.mode == 1 {
+					// Abandon before calling wait; duplicate release and subsequent wait must be safe.
+					s.release()
+					if s.extraRelease {
+						s.release()
+					}
+					if err := s.wait(s.ctx); !errors.Is(err, ErrReleased) {
+						t.Errorf("abandoned slot %s#%d wait = %v, want ErrReleased", s.key, s.seq, err)
+					}
+					return
+				}
+
+				if s.mode == 2 {
+					s.cancelFn()
+				}
+				if err := s.wait(s.ctx); err != nil {
+					if s.mode == 0 {
+						t.Errorf("normal slot %s#%d failed wait: %v", s.key, s.seq, err)
+					}
+					s.release()
+					return
+				}
+
+				mu.Lock()
+				active[s.key]++
+				if active[s.key] > 1 {
+					t.Errorf("key %s mutual exclusion violated: active=%d", s.key, active[s.key])
+				}
+				executed[s.key] = append(executed[s.key], s.seq)
+				mu.Unlock()
+
+				runtime.Gosched()
+
+				mu.Lock()
+				active[s.key]--
+				mu.Unlock()
+
+				s.release()
+				if s.extraRelease {
+					s.release()
+				}
+			}(s)
+		}
+
+		close(start)
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			q.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			rt.Fatal("rapid early-abandonment workload deadlocked")
+		}
+
+		for _, key := range keys {
+			if q.Pending(key) {
+				rt.Fatalf("Pending(%s) = true after Wait", key)
+			}
+			got := executed[key]
+			if !slices.IsSorted(got) {
+				rt.Fatalf("key %s out of FIFO order: %v", key, got)
+			}
+			if !slices.Equal(got, wantNormal[key]) {
+				rt.Fatalf("key %s executed %v, want %v", key, got, wantNormal[key])
+			}
+		}
+	})
+}
