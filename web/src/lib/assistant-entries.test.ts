@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../../spec/fixtures/entries/cases.json";
-import { assistantEntries, decisionLaterKey, isRunningItemActive, taskRequestRouting, type AssistantEntriesInput, type NeedsYouItem, type RunningItem } from "./assistant-entries";
+import { assistantEntries, decisionLaterKey, isRunningItemActive, taskRequestRouting, visibleWaitingParent, type AssistantEntriesInput, type NeedsYouItem, type RunningItem } from "./assistant-entries";
 import { needsYouBySupervisor } from "./assistant-entries-tray";
 import { buildRowSteps } from "./assistant-overview";
 import { computeConversationSubtaskStatuses, mergeLeaderCountsWithSubtasks } from "./conversation-subtask-status";
 import { parkedTaskRoots } from "./parked-task-roots";
 import { backgroundSupervisorTitle } from "./background-supervisor";
 import { directUserWaiting, projectDirectWaiting } from "./direct-waiting";
-import { ownerBadge, triageTodos } from "./todo-triage";
+import { ownerBadge, openByView, triageTodos } from "./todo-triage";
 import { makeSessionLookup } from "./todos";
 import { isAgentTask } from "./todo-lines";
 import type { FeedItem, TaskPlan } from "./feed";
@@ -459,6 +459,20 @@ describe("steps carried by an open request", () => {
     expect(needsYouBySupervisor(mainEntries.needsYou, "main", true)).toEqual([
       { supervisor: "main", items: mainEntries.needsYou },
     ]);
+  });
+
+  it("recognizes a parent-carried can_wait-section step only when Can wait steps are included", () => {
+    const canWaitStep: Todo = {
+      ...confirmation, agents: [], part_of: parent.id,
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: at, for_briefing: true },
+      view: { phase: "needs_you", section: "can_wait", reason: "can_wait", rank: 0 },
+    };
+    const byTodo = new Map([[parent.id, parent], [canWaitStep.id, canWaitStep]]);
+    const open = openByView([parent, canWaitStep]);
+    const slotIds = new Set([parent.id, canWaitStep.id]);
+    const canCarry = () => true;
+    expect(visibleWaitingParent(canWaitStep, slotIds, byTodo, open, canCarry)).toBeUndefined();
+    expect(visibleWaitingParent(canWaitStep, slotIds, byTodo, open, canCarry, { includeCanWait: true })).toBe(parent.id);
   });
 });
 

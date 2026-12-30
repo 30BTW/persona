@@ -663,6 +663,7 @@ function localDeferredState(todo: Todo, convId: string, deferred: Record<string,
   if (ask && !(ask.outcome === "decide" && ask.for_briefing === true)) return "excluded";
   if (todo.supervision?.state && todo.supervision.state !== "needs_user") return "excluded";
   if (todo.phase && todo.phase !== "needs_you") return "excluded";
+  if (todo.needs?.kind && todo.needs.kind !== "decision") return "excluded";
   return "unknown";
 }
 
@@ -694,11 +695,12 @@ export function conversationCanWaitTodos(input: ConversationCanWaitInput): Todo[
   const slotIds = new Set(slots.map((card) => card.todo_id));
   const canCarry = (todo: Todo) => !ownerRequestElsewhere(todo, conversation, isMain) &&
     (!heldForBriefing(todo) || ownerDeliveryApproval(todo));
-  return todos.filter((todo) => {
+  const held = todos.filter((todo) => {
     if (!isMain && !taskInConversation(todo, conversation)) return false;
     if (!deferredTodo(todo, conversation, deferred)) return false;
     return !visibleWaitingParent(todo, slotIds, byTodo, openOf, canCarry);
   });
+  return held.filter((todo) => !visibleWaitingParent(todo, slotIds, byTodo, openOf, canCarry, { includeCanWait: true }));
 }
 
 /** Pure, deterministic rollup of every non-main conversation's active subtask status. */
@@ -845,7 +847,7 @@ export function computeConversationSubtaskStatuses(input: ConversationSubtaskInp
     const trayCanCarry = (parent: Todo) => !ownerRequestElsewhere(parent, convId, convId === input.mainId) &&
       (!heldForBriefing(parent) || ownerDeliveryApproval(parent));
     const carriedByParent = (todo: Todo | undefined): boolean =>
-      Boolean(todo && visibleWaitingParent(todo, candidateIds, todosById, openOf, trayCanCarry));
+      Boolean(todo && visibleWaitingParent(todo, candidateIds, todosById, openOf, trayCanCarry, { includeCanWait: true }));
     const parentCarries = (parentId: string): boolean => {
       const parent = todosById.get(parentId);
       return Boolean(parent && openOf(parent.id) && trayCanCarry(parent) &&
@@ -995,7 +997,7 @@ export function computeConversationSubtaskStatuses(input: ConversationSubtaskInp
       const rootId = rootOf(item.id);
       const todo = item.todo;
       if (item.id === rootId && todo && isPlaceholderIdle(todo)) continue;
-      if (todo && visibleWaitingParent(todo, candidateIds, todosById, openOf, trayCanCarry)) continue;
+      if (todo && visibleWaitingParent(todo, candidateIds, todosById, openOf, trayCanCarry, { includeCanWait: true })) continue;
       groupedRequestCounts.set(rootId, (groupedRequestCounts.get(rootId) ?? 0) + 1);
     }
 

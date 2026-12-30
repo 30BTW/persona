@@ -7,7 +7,7 @@ import { decisionDismissed, linkedParkInteraction, reviewState, withoutParkInter
 import { rolePipelineDockOwnsCount, rolePipelineNeedsOwner } from "./role-pipeline-attention";
 import { isFinishedCleared } from "./finished-cleared";
 import { finishedAt, hasActiveAgentWork, hubNeedsYou, hubNeedsYouSection, JUST_DONE_MS, openByView, ownerDeliveryApproval, ownerRequestElsewhere, quietOwnerRequestSupervisor, recheckDecision, supersededFailedStarts, triage } from "./todo-triage";
-import { activeDecisionLater, activeSubtaskStatus, awaitsReview, dockAgents, heldForBriefing, heldForSupervisor, isCancelled, isClosedForHistory, isSupersededFailedStart, makeSessionLookup, openAsk, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
+import { activeDecisionLater, activeSubtaskStatus, awaitsReview, dockAgents, heldForBriefing, heldForSupervisor, isCancelled, isClosedForHistory, isSupersededFailedStart, makeSessionLookup, openAsk, readableTodoView, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
 import { byTime } from "./times";
 import { homeSessionKey, requestHome, sessionKey as pairKey, sessionRowKey } from "./child-sessions";
 import { homeKey } from "./folded-rows";
@@ -361,10 +361,16 @@ export function isRunningItemActive(item: RunningItem, lookup: SessionLookup, pl
 
 /** The tray renders one level of steps. Attach each request to its highest visible open carrier, even across
  *  conversations, so an intermediate step never hides a grandchild's approval. */
-export function visibleWaitingParent(step: Todo, slotIds: ReadonlySet<string | undefined>, byTodo: ReadonlyMap<string, Todo>, open: ReturnType<typeof openByView>, canCarry: (parent: Todo) => boolean): string | undefined {
+export interface VisibleWaitingParentOptions {
+  /** Also treat a step projected into the Can wait section as a waiting step for parent-carried reconciliation. */
+  includeCanWait?: boolean;
+}
+
+export function visibleWaitingParent(step: Todo, slotIds: ReadonlySet<string | undefined>, byTodo: ReadonlyMap<string, Todo>, open: ReturnType<typeof openByView>, canCarry: (parent: Todo) => boolean, options: VisibleWaitingParentOptions = {}): string | undefined {
   if (!step.part_of || step.id.startsWith("todo_od_") || isClosedForHistory(step)) return;
   const projected = hubNeedsYouSection(step);
-  const waits = projected !== false && (taskAwaitsDecision(step) || (projected === true && !!step.view));
+  const canWait = options.includeCanWait === true && readableTodoView(step.view)?.section === "can_wait";
+  const waits = canWait || (projected !== false && (taskAwaitsDecision(step) || (projected === true && !!step.view)));
   if (!waits && !ownerDeliveryApproval(step)) return;
   const seen = new Set([step.id]);
   let root: string | undefined;

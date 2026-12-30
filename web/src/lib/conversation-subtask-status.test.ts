@@ -171,6 +171,67 @@ describe("computeConversationSubtaskStatuses", () => {
     expect(a?.deferredItems).toEqual([]);
   });
 
+  it("excludes parent-carried can_wait-section steps from deferred rows and counts", () => {
+    const parent = makeTodo({
+      id: "t-parent", title: "Parent task", origin: "dir-a", direction_id: "dir-a",
+      ask: { outcome: "decide", verdict: "Choose", asked_at: AT } as Todo["ask"],
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0, steps: { total: 1, done: 0 } },
+    });
+    const step = makeTodo({
+      id: "t-can-wait-step", title: "Can wait step", origin: "dir-a", direction_id: "dir-a", part_of: "t-parent",
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: AT, for_briefing: true } as Todo["ask"],
+      view: { phase: "needs_you", section: "can_wait", reason: "can_wait", rank: 0 },
+    });
+    const tree: DirectionTree = {
+      directions: [{
+        id: "dir-a", name: "A", running: false,
+        counts: { working: 0, needs_you: 1, stuck: 0, review: 0, can_wait: 1 },
+        tasks: [{ id: "t-parent", title: "Parent task", state: "needs_you" }],
+        deferred_tasks: [{ id: "t-can-wait-step", title: "Can wait step" }],
+      }],
+    };
+    const a = computeConversationSubtaskStatuses({
+      directionTree: tree,
+      todos: [parent, step],
+      knownConversationIds: new Set(["dir-a"]),
+      mainId: "main",
+      now: Date.parse("2026-12-22T10:01:00Z"),
+    }).get("dir-a");
+    expect(a).toMatchObject({ phase: "needs_you", needsYou: 1, deferred: 0 });
+    expect(a?.deferredItems).toEqual([]);
+  });
+
+  it("excludes a Core summary needs_you row with non-decision needs from hub deferred rows and counts", () => {
+    const tool = makeTodo({
+      id: "t-core-tool", title: "Run a tool", origin: "dir-a", direction_id: "dir-a",
+      phase: "needs_you", needs: { kind: "tool" },
+    });
+    const decision = makeTodo({
+      id: "t-core-decision", title: "Pick an option", origin: "dir-a", direction_id: "dir-a",
+      phase: "needs_you", needs: { kind: "decision" },
+    });
+    const tree: DirectionTree = {
+      directions: [{
+        id: "dir-a", name: "A", running: false,
+        counts: { working: 0, needs_you: 2, stuck: 0, review: 0, can_wait: 2 },
+        tasks: [],
+        deferred_tasks: [
+          { id: "t-core-tool", title: "Run a tool" },
+          { id: "t-core-decision", title: "Pick an option" },
+        ],
+      }],
+    };
+    const a = computeConversationSubtaskStatuses({
+      directionTree: tree,
+      todos: [tool, decision],
+      knownConversationIds: new Set(["dir-a"]),
+      mainId: "main",
+      now: Date.parse("2026-12-22T10:01:00Z"),
+    }).get("dir-a");
+    expect(a).toMatchObject({ needsYou: 2, deferred: 1 });
+    expect(a?.deferredItems).toEqual([{ key: "task:t-core-decision", title: "Pick an option" }]);
+  });
+
   it("reports a dispatched subtask entering startup immediately before any agent is working", () => {
     const todos: Todo[] = [
       makeTodo({

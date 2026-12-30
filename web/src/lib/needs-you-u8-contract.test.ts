@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { assistantEntries, directUserInteraction } from "./assistant-entries";
-import { computeConversationSubtaskStatuses, isSupervisedClosedFailedStart, suppressedStepRollups } from "./conversation-subtask-status";
+import { computeConversationSubtaskStatuses, conversationCanWaitTodos, isSupervisedClosedFailedStart, suppressedStepRollups } from "./conversation-subtask-status";
 import { agentsNeedsYouCount, parseCountsView, todosNeedsYouCount } from "./counts-view";
 import { directUserWaiting, directWaitingCount } from "./direct-waiting";
 import type { Direction, DirectionTask } from "./direction-tree";
@@ -724,5 +724,26 @@ describe("U8 needs-you cross-surface conservation contract (Web)", () => {
     for (const { name, todo } of cases) expect(project(todo), name).toEqual({ tray: 1, dock: 0, total: 1 });
     const plain: Todo = { ...base, id: "dock-plain", phase: "working", working: { reason: "running", since: AT } };
     expect(project(plain)).toEqual({ tray: 0, dock: 1, total: 1 });
+  });
+
+  it("excludes an open parent's carried can_wait-section step from deferred rows and the Can wait capsule", () => {
+    const parent: Todo = {
+      id: "carried-parent", title: "Parent task", created_at: AT, updated_at: AT, origin: D1, direction_id: D1,
+      effective_direction_id: D1,
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0, steps: { total: 1, done: 0 } },
+      ask: { outcome: "decide", verdict: "Choose", asked_at: AT },
+    };
+    const step: Todo = {
+      id: "carried-step", title: "Can wait step", created_at: AT, updated_at: AT, origin: D1, direction_id: D1,
+      effective_direction_id: D1, part_of: parent.id,
+      view: { phase: "needs_you", section: "can_wait", reason: "can_wait", rank: 0 },
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: AT, for_briefing: true },
+    };
+    expect(conversationCanWaitTodos({ conversation: D1, main: MAIN, todos: [parent, step] })).toEqual([]);
+    const status = computeConversationSubtaskStatuses({
+      todos: [parent, step], knownConversationIds: new Set([D1]), mainId: MAIN, now: NOW,
+    }).get(D1);
+    expect(status).toMatchObject({ needsYou: 1, deferred: 0 });
+    expect(status?.deferredItems).toEqual([]);
   });
 });
