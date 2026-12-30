@@ -1070,3 +1070,56 @@ func TestRapidTranscriptTurnResumeInvariants(t *testing.T) {
 		}
 	})
 }
+
+// A delivery ID overrides text ambiguity. Without one, only a unique
+// admissible prompt can own an answer or a withdrawal.
+func TestRapidResumeAdmissionAndRewording(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		at := time.Unix(1700000000, 0)
+		text := rapidTRText(rt, "prompt")
+		hash := sha256.Sum256([]byte(text))
+		offset := time.Duration(rapid.IntRange(-8, 8).Draw(rt, "seconds")) * time.Second
+		input := proto.Item{ID: "input", Seq: 2, Role: "user", Kind: proto.KindText, Text: text, TS: at.Add(offset)}
+		if rapid.Bool().Draw(rt, "undated") {
+			input.TS = time.Time{}
+		}
+		answer := proto.Item{ID: "answer", Seq: 3, Role: "assistant", Kind: proto.KindText, Text: "Finished.", TS: at.Add(time.Minute)}
+		check := func(items []proto.Item, want TurnResumeReason) {
+			_, got := AssessTurnResumeWithCause(items, rapidTROwnerID, hash[:], proto.StopRestart, true, at)
+			if got != want {
+				rt.Fatalf("admission offset %v: got %s, want %s", offset, got, want)
+			}
+		}
+		want := TurnResumeEligible
+		if !input.TS.IsZero() && offset < -5*time.Second {
+			want = TurnResumeNoOwner
+		}
+		check([]proto.Item{input}, want)
+		repeat := input
+		repeat.ID, repeat.Seq = "repeat", 1
+		check([]proto.Item{repeat, input}, TurnResumeNoOwner)
+		answered, withdrawn := TurnResumeAlreadyAnswered, TurnResumeStopped
+		if input.TS.Before(at) {
+			answered, withdrawn = TurnResumeNoOwner, TurnResumeNoOwner
+		}
+		check([]proto.Item{input, answer}, answered)
+		input.Withdrawn = true
+		check([]proto.Item{input}, withdrawn)
+		input.Withdrawn, input.ClientMsgID = false, rapidTROwnerID
+		check([]proto.Item{repeat, input, answer}, TurnResumeAlreadyAnswered)
+
+		input.ClientMsgID, input.Text = "", "edited "+text
+		items := []proto.Item{input, answer}
+		if got := AnsweredRewordedInput(items, at, hash[:]); got != input.TS.After(at) {
+			rt.Fatalf("unexpected reworded answer %v for %v", got, input.TS)
+		}
+		input.TS = at.Add(time.Second)
+		repeat.TS = at.Add(time.Nanosecond)
+		if rapid.Bool().Draw(rt, "second edit") {
+			repeat.Text = "another edit"
+		}
+		if AnsweredRewordedInput([]proto.Item{repeat, input, answer}, at, hash[:]) {
+			rt.Fatal("ambiguous answer suppressed the notice")
+		}
+	})
+}

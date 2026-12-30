@@ -163,7 +163,8 @@ func (c *Component) readResumePage(ctx context.Context, machineID, session strin
 
 // fetchScope keeps a contiguous suffix. The second result marks a window
 // that ran out of pages before finding an exact delivery ID.
-func (c *Component) fetchScope(ctx context.Context, machineID, physicalSession, inputID string) ([]proto.Item, bool, bool) {
+func (c *Component) fetchScope(ctx context.Context, machineID, physicalSession string, t db.TurnExecution) ([]proto.Item, bool, bool) {
+	inputID := strings.TrimPrefix(t.ClientMsgID, transcript.SystemTurnClientIDPrefix)
 	var merged []proto.Item
 	seenID := map[string]bool{}
 	beforeSeq := 0
@@ -219,16 +220,21 @@ func (c *Component) fetchScope(ctx context.Context, machineID, physicalSession, 
 		if gap {
 			break
 		}
-		if legacy && beforeSeq > 0 {
-			if remaining == 1 {
-				break
-			}
+		sort.SliceStable(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
+		// A clipped prompt cannot prove ownership of a bounded suffix.
+		// Resolve it before ResumeWindow, then verify that the tail (including
+		// its generation) did not change during the separate item reads.
+		hydrated := more && len(t.OwnerTextHash) == sha256.Size && !transcript.IsSystemTurnID(t.ClientMsgID) &&
+			c.hydrateTruncatedUserItems(ctx, machineID, physicalSession, merged, true)
+		if legacy && beforeSeq > 0 && remaining == 1 {
+			break
+		}
+		if hydrated || legacy && beforeSeq > 0 {
 			current, ok := c.readResumePage(ctx, machineID, physicalSession, 0)
 			if !ok || !reflect.DeepEqual(current, tail) {
 				break
 			}
 		}
-		sort.SliceStable(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
 		return merged, more, true
 	}
 	return nil, false, false
@@ -327,7 +333,7 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 	if listed && cause != proto.StopRestart {
 		failure, failureKind = turnerr.LatestTurnError(row)
 	}
-	pageItems, limited, pageOK := c.fetchScope(ctx, active.MachineID, active.SessionID, strings.TrimPrefix(t.ClientMsgID, transcript.SystemTurnClientIDPrefix))
+	pageItems, limited, pageOK := c.fetchScope(ctx, active.MachineID, active.SessionID, t)
 	if limited {
 		pageItems, pageOK = transcript.ResumeWindow(pageItems, t.ClientMsgID, t.OwnerTextHash, t.CreatedAt)
 	}
@@ -360,7 +366,7 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 		// A successful empty history has no input yet, not a truncated turn.
 		reason = transcript.TurnResumeNoOwner
 	}
-	if reason == transcript.TurnResumeNoOwner && len(t.OwnerTextHash) == 32 && c.hydrateTruncatedUserItems(ctx, active.MachineID, active.SessionID, pageItems, !transcript.IsSystemTurnID(t.ClientMsgID)) {
+	if !limited && reason == transcript.TurnResumeNoOwner && len(t.OwnerTextHash) == 32 && c.hydrateTruncatedUserItems(ctx, active.MachineID, active.SessionID, pageItems, !transcript.IsSystemTurnID(t.ClientMsgID)) {
 		boundary, reason = assess(pageItems)
 	}
 	if answerOnly && reason != transcript.TurnResumeAlreadyAnswered {
@@ -667,7 +673,13 @@ func (c *Component) awaitInput(ctx context.Context, t db.TurnExecution, items []
 		return
 	}
 	if t.Reason == inputMissing || t.HistoryWaitAt != nil {
-		if t.HistoryWaitAt == nil && time.Since(t.UpdatedAt) < turnResumeInputGrace {
+		// Concurrent scans can persist both waits. Neither write restarts
+		// the grace period that the first one opened.
+		since := t.UpdatedAt
+		if t.HistoryWaitAt != nil && (t.Reason != inputMissing || t.HistoryWaitAt.Before(since)) {
+			since = *t.HistoryWaitAt
+		}
+		if time.Since(since) < turnResumeInputGrace {
 			return
 		}
 		if transcript.AnsweredRewordedInput(items, t.CreatedAt, t.OwnerTextHash) {
@@ -936,7 +948,11 @@ func (c *Component) hydrateTruncatedUserItems(ctx context.Context, machineID, ph
 			continue
 		}
 		var full proto.Item
-		if json.Unmarshal(raw, &full) != nil || full.Text == "" {
+		if json.Unmarshal(raw, &full) != nil || full.Text == "" || full.FullSize != 0 ||
+			full.ID != it.ID || full.Seq != it.Seq || full.SourceFingerprint != it.SourceFingerprint ||
+			full.Role != it.Role || full.Kind != it.Kind || full.ClientMsgID != it.ClientMsgID || full.Withdrawn != it.Withdrawn ||
+			!full.TS.Equal(it.TS) || full.From != it.From || full.ToolUseID != it.ToolUseID || full.Wake != it.Wake ||
+			!reflect.DeepEqual(full.Source, it.Source) || !reflect.DeepEqual(full.Injected, it.Injected) {
 			continue
 		}
 		items[i].Text = full.Text
