@@ -193,7 +193,8 @@ export function findPlanScroller(origin: HTMLElement | null): HTMLElement | null
   if (direct) return direct;
   const dock = origin.closest<HTMLElement>("[data-chat-dock]");
   const sibling = dock?.parentElement?.querySelector<HTMLElement>(SCROLLER) ?? null;
-  return sibling ?? document.querySelector<HTMLElement>(SCROLLER);
+  if (sibling) return sibling;
+  return typeof document === "undefined" ? null : document.querySelector<HTMLElement>(SCROLLER);
 }
 
 const FOCUSABLE_SELECTOR =
@@ -219,6 +220,7 @@ export function restorePlanFocus(anchor: PlanStepAnchor, origin: HTMLElement | n
   const started = Date.now();
   let attempts = 0;
   const tick = () => {
+    if (typeof document === "undefined" || (origin && !origin.isConnected)) return;
     const target = planLandingTarget(anchor, origin);
     if (target) {
       if (target.matches(FOCUSABLE_SELECTOR) && document.activeElement === origin) target.focus();
