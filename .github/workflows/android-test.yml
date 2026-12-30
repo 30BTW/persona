@@ -32,15 +32,15 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 11
+      max-parallel: 16
       matrix:
-        # Eleven lanes balanced by task time; each runs its share in one Gradle invocation (scripts/ci/android-shards.py).
-        lane: [lint-core-module, lint-feature, lint-app-platform, build-checks, test-feature-chat, test-feature-settings, test-feature-other, test-core-module, test-app-platform, core-alone, hub-editions]
+        # Sixteen lanes balanced by task time; each runs its share in one Gradle invocation (scripts/ci/android-shards.py).
+        lane: [lint-core-module, lint-feature-heavy, lint-feature-other, lint-app, lint-platform-spacepro, build-checks, test-feature-chat, test-feature-settings, test-feature-assistant-agents, test-feature-other, test-core-module, test-app, test-platform-spacepro, core-alone-test, core-alone-lint, hub-editions]
     env:
       # Heavy self-hosted runners (10–30 vCPU, 28–110 GB RAM) can safely raise Gradle workers, daemon heaps,
       # and intra-module test forks above the 16 GB local defaults in android/gradle.properties.
       ANDROID_CI_MAX_WORKERS: '8'
-      ANDROID_CI_TEST_FORKS: '4'
+      ANDROID_CI_TEST_FORKS: '6'
       ANDROID_CI_GRADLE_JVMARGS: '-Xmx12g -Xss2m -Dfile.encoding=UTF-8'
       ANDROID_CI_KOTLIN_JVMARGS: '-Xmx10g -Xss2m'
     outputs:
@@ -59,6 +59,8 @@ jobs:
           persist-credentials: false
       - id: preinstalled
         name: Detect preinstalled Android toolchain and caches
+        env:
+          LANE: ${{ matrix.lane }}
         run: |
           set -euo pipefail
           has_jdk=false
@@ -95,24 +97,35 @@ jobs:
           fi
           printf 'rust=%s\n' "$has_rust" >> "$GITHUB_OUTPUT"
 
+          # Only unit-test lanes execute Robolectric. Robolectric 4.x resolves android-all-instrumented
+          # and nativeruntime-dist-compat (not legacy android-all); require verified jars for API 35 and 36.
+          needs_robolectric=false
+          case "$LANE" in
+            test-*|core-alone-test) needs_robolectric=true ;;
+          esac
           has_robolectric=false
-          if [[ -d "$HOME/.m2/repository/org/robolectric/android-all" &&
-                -d "$HOME/.m2/repository/org/robolectric/android-all-instrumented" &&
-                -d "$HOME/.m2/repository/org/robolectric/nativeruntime-dist-compat" ]] &&
-             find "$HOME/.m2/repository/org/robolectric/android-all-instrumented" -name '*.jar' -print -quit | grep -q . &&
-             find "$HOME/.m2/repository/org/robolectric/nativeruntime-dist-compat" -name '*.jar' -print -quit | grep -q .; then
+          if [[ "$needs_robolectric" != true ]]; then
+            has_robolectric=true
+          elif [[ -d "$HOME/.m2/repository/org/robolectric/android-all-instrumented" &&
+                  -d "$HOME/.m2/repository/org/robolectric/nativeruntime-dist-compat" ]] &&
+               find "$HOME/.m2/repository/org/robolectric/android-all-instrumented" -name 'android-all-instrumented-15-robolectric-*.jar' -size +1M -print -quit | grep -q . &&
+               find "$HOME/.m2/repository/org/robolectric/android-all-instrumented" -name 'android-all-instrumented-16-robolectric-*.jar' -size +1M -print -quit | grep -q . &&
+               find "$HOME/.m2/repository/org/robolectric/nativeruntime-dist-compat" -name 'nativeruntime-dist-compat-*.jar' -size +1M -print -quit | grep -q .; then
             has_robolectric=true
           fi
           printf 'robolectric=%s\n' "$has_robolectric" >> "$GITHUB_OUTPUT"
 
-          has_gradle_wrapper=false
-          if [[ -d "$HOME/.gradle/wrapper/dists" && -d "$HOME/.gradle/caches/modules-2" ]] &&
+          # When the runner already has the Gradle 9.8.2 wrapper and remote HTTP build-cache init script,
+          # skip setup-gradle's heavy multi-minute full-home cache restore/post-save and restore only
+          # downloaded dependency JARs (~/.gradle/caches/modules-2/files-2.1).
+          has_remote_gradle_cache=false
+          if [[ -d "$HOME/.gradle/wrapper/dists" ]] &&
              find "$HOME/.gradle/wrapper/dists" -name 'gradle-9.8.2-bin*' -print -quit | grep -q . &&
              [[ -d "$HOME/.gradle/init.d" ]] &&
              find "$HOME/.gradle/init.d" -name '*.gradle*' -print -quit | grep -q .; then
-            has_gradle_wrapper=true
+            has_remote_gradle_cache=true
           fi
-          printf 'gradle=%s\n' "$has_gradle_wrapper" >> "$GITHUB_OUTPUT"
+          printf 'remote_gradle_cache=%s\n' "$has_remote_gradle_cache" >> "$GITHUB_OUTPUT"
       - if: steps.preinstalled.outputs.jdk != 'true'
         uses: actions/setup-java@v4
         with:
@@ -138,10 +151,21 @@ jobs:
       - name: Install Rust Android targets
         if: steps.preinstalled.outputs.rust != 'true'
         run: rustup target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android
-      - if: steps.preinstalled.outputs.gradle != 'true'
-        uses: gradle/actions/setup-gradle@v4
+      - name: Restore lightweight Gradle dependency JAR cache
+        id: gradle-deps
+        if: steps.preinstalled.outputs.remote_gradle_cache == 'true'
+        uses: actions/cache/restore@v4
         with:
-          # Only a manual main run may populate caches; PRs and other refs only restore.
+          path: ~/.gradle/caches/modules-2/files-2.1
+          key: ${{ runner.os }}-gradle-deps-v1-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-deps-v1-
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          # When cluster-internal remote HTTP Build Cache is active, disable setup-gradle's slow full-home
+          # cache packing/cleanup and rely on the remote build cache + lightweight modules-2 JAR cache.
+          cache-disabled: ${{ steps.preinstalled.outputs.remote_gradle_cache == 'true' }}
+          # Only a manual main run may populate fallback setup-gradle caches; PRs and other refs only restore.
           cache-read-only: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' }}
       - name: Restore public Robolectric runtime dependencies
         id: robolectric
@@ -161,6 +185,12 @@ jobs:
       - name: Android checks
         id: checks
         run: scripts/ci/android.sh --lane '${{ matrix.lane }}' --profile
+      - name: Save lightweight Gradle dependency JAR cache
+        if: success() && steps.preinstalled.outputs.remote_gradle_cache == 'true' && matrix.lane == 'build-checks' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.gradle-deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.gradle/caches/modules-2/files-2.1
+          key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
       - name: Save public Robolectric runtime dependencies
         if: success() && steps.preinstalled.outputs.robolectric != 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.robolectric.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

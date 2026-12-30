@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 usage() {
   printf '%s\n' \
-    'Usage: scripts/ci/android.sh [--lane full|lint-core-module|lint-feature|lint-app-platform|build-checks|test-feature-chat|test-feature-settings|test-feature-other|test-core-module|test-app-platform|core-alone|hub-editions|compile-release] [--profile]' \
+    'Usage: scripts/ci/android.sh [--lane full|lint-core-module|lint-feature-heavy|lint-feature-other|lint-app|lint-platform-spacepro|build-checks|test-feature-chat|test-feature-settings|test-feature-assistant-agents|test-feature-other|test-core-module|test-app|test-platform-spacepro|core-alone-test|core-alone-lint|hub-editions|compile-release] [--profile]' \
     '       scripts/ci/android.sh --help' \
     'Requires Bash, Python 3, timeout (or gtimeout), JAVA_HOME pointing to JDK 21,' \
     'and ANDROID_HOME (or ANDROID_SDK_ROOT) pointing to an installed Android SDK.' \
@@ -17,15 +17,13 @@ usage() {
     'Install the Android Rust targets: rustup target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android' \
     'Accept SDK licenses using sdkmanager --licenses if required by your SDK tools.' \
     'Toolchain versions are read from android/gradle/libs.versions.toml.' \
-    'No arguments runs the original complete verification. Eleven CI lanes partition every check cleanly:' \
-    'lint-core-module, lint-feature, and lint-app-platform cover every Android module lint task;' \
-    'build-checks owns checker tests, translation/token/motion/Compose/domain checks, build-logic :convention:test,' \
-    'the debug APK, and :app:moduleGuard; test-feature-chat and test-feature-settings isolate the two heaviest' \
-    'Robolectric feature modules; test-feature-other runs the remaining :feature:* tests; test-core-module runs' \
-    ':core:* and :module:* tests; test-app-platform runs :app, :platform:*, :spacepro and fallback tests;' \
-    'core-alone runs the app with an empty module list (-Ppersona.modules=: app unit tests and lint);' \
-    'hub-editions runs the production Android hub client against disposable core-only and full hubs.' \
-    'Together the eleven lanes run every included module test once (release unit tests included) and every Android module lint once.' \
+    'No arguments runs the original complete verification. Sixteen CI lanes partition every check cleanly:' \
+    'five disjoint lint lanes (lint-core-module, lint-feature-heavy, lint-feature-other, lint-app, lint-platform-spacepro);' \
+    'build-checks (parallel checker tests and guards, build-logic :convention:test, debug APK, :app:moduleGuard);' \
+    'seven disjoint unit-test lanes (test-feature-chat, test-feature-settings, test-feature-assistant-agents,' \
+    'test-feature-other, test-core-module, test-app, test-platform-spacepro); split empty-module-list lanes' \
+    '(core-alone-test and core-alone-lint); and hub-editions (disposable real-hub client check).' \
+    'Together the sixteen lanes run every included module test once (release unit tests included) and every Android module lint once.' \
     'compile-release compiles only the Kotlin the release APK compiles (:app:compileReleaseKotlin and the' \
     'modules it depends on), as the PR-time check does (#27133): no NDK, Rust, lint, tests or signing.' \
     '--profile writes Gradle timing reports to android/build/reports/profile/.' \
@@ -44,7 +42,8 @@ usage() {
 LANE=full
 PROFILE=()
 # Dedicated lanes for empty-module-list app checks, disposable real-hub checks, and Python/resource checkers.
-CORE_ALONE_LANE=core-alone
+CORE_ALONE_TEST_LANE=core-alone-test
+CORE_ALONE_LINT_LANE=core-alone-lint
 HUB_EDITIONS_LANE=hub-editions
 CHECKS_LANE=build-checks
 while [[ $# -gt 0 ]]; do
@@ -60,7 +59,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 case $LANE in
-  full|lint-core-module|lint-feature|lint-app-platform|build-checks|test-feature-chat|test-feature-settings|test-feature-other|test-core-module|test-app-platform|core-alone|hub-editions|compile-release) ;;
+  full|lint-core-module|lint-feature-heavy|lint-feature-other|lint-app|lint-platform-spacepro|build-checks|test-feature-chat|test-feature-settings|test-feature-assistant-agents|test-feature-other|test-core-module|test-app|test-platform-spacepro|core-alone-test|core-alone-lint|hub-editions|compile-release) ;;
   *) usage >&2; exit 2 ;;
 esac
 
@@ -282,7 +281,15 @@ fi
 
 # Persona Core alone (docs/android/android.md "Modules"): the app with an empty module list must still pass its unit
 # tests and lint. Its own Gradle run, since -Ppersona.modules changes the app's dependencies and BuildConfig.
-if [[ $LANE == full || $LANE == "$CORE_ALONE_LANE" ]]; then
+CORE_ALONE_TASKS=()
+if [[ $LANE == full ]]; then
+  CORE_ALONE_TASKS=(:app:testDebugUnitTest :app:lintDebug)
+elif [[ $LANE == "$CORE_ALONE_TEST_LANE" ]]; then
+  CORE_ALONE_TASKS=(:app:testDebugUnitTest)
+elif [[ $LANE == "$CORE_ALONE_LINT_LANE" ]]; then
+  CORE_ALONE_TASKS=(:app:lintDebug)
+fi
+if [[ ${#CORE_ALONE_TASKS[@]} -gt 0 ]]; then
   run_check 'Persona Core alone (empty module list)' bash ./gradlew \
     --no-daemon --no-watch-fs --console=plain --stacktrace --continue \
     --max-workers="$WORKERS" \
@@ -292,7 +299,7 @@ if [[ $LANE == full || $LANE == "$CORE_ALONE_LANE" ]]; then
     -PpersonaRepoRoot="$ROOT" \
     -PpersonaBuildCommit="$BUILD_COMMIT" \
     -Ppersona.modules= \
-    ${PROFILE[@]+"${PROFILE[@]}"} :app:testDebugUnitTest :app:lintDebug
+    ${PROFILE[@]+"${PROFILE[@]}"} "${CORE_ALONE_TASKS[@]}"
 fi
 
 # Real hub integration (#16786): the default app build pairs and reads the live hello on both editions. Its own
