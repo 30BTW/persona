@@ -5,6 +5,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.*
@@ -362,6 +363,26 @@ class TaskLaunchReconciliationTest {
         assertEquals(key, store.lead(linked, emptyList())?.key)
         assertEquals("offline", store.agentLookupFailures.value[key]?.message)
         assertEquals(0, api.retries)
+    }
+
+    @Test fun followedSessionsAreReadOnlyWhileCollectedAndAgainOnAHint() = runTest {
+        // only an exact read gives a session an Agent-folder rule hides
+        val hidden = running.copy(hiddenByDirectory = true)
+        var reads = 0
+        val api = Api().apply { lookup = { reads++; hidden } }
+        val connection = Connection()
+        val store = TasksStore(api, connection, backgroundScope)
+        val got = mutableListOf<Map<SessionKey, Session>>()
+        val following = backgroundScope.launch { store.follow(setOf(key)).collect(got::add) }; runCurrent()
+        assertEquals(listOf(mapOf(key to hidden)), got)
+        api.lookup = { reads++; running }
+        connection.events.emit(SessionsListEvent("r2")); runCurrent()
+        assertEquals(listOf(mapOf(key to hidden), mapOf(key to running)), got)
+        assertTrue("the visible conversation's bound agents are their own", store.agentSessions.value.isEmpty())
+        following.cancel(); runCurrent()
+        val before = reads
+        connection.events.emit(SessionsListEvent("r3")); runCurrent()
+        assertEquals(before, reads)
     }
 
     @Test fun lookupInvalidationsRefreshWithoutChangingBoundIdentityAndRejectLateUnwatchedRows() = runTest {

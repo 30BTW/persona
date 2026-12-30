@@ -1780,6 +1780,7 @@
 1. **Client changes** (`sync-fix`):
    - List a card passed up to the owner (no longer `delegating`, with `delegate` words) from another Persona conversation in the main chat's Needs you, count it once and answer it in place.
    - Keep a card its reviewer still holds, and a question asked of the owner in that conversation, out of the main chat.
+   - Keep out a card whose asking session is muted, by itself or with its space, or hidden, by an Agent-folder rule or by hand, as `persona_cards` does.
 2. **Impact**: A direction's question no longer waits unseen after the main chat was told that the user is asked.
 3. **Rollout**: The rule reads existing wire fields, so no hub change is needed and older clients keep today's behavior.
 4. **Client status**:

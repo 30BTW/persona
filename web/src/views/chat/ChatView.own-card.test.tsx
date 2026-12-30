@@ -29,7 +29,7 @@ vi.mock("../../lib/router", async (importOriginal) => ({ ...await importOriginal
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
 
 const { ChatView } = await import("../shell/chat/ChatView");
-const { getState, reset, upsertSession } = await import("../../lib/store");
+const { getState, reset, saveMutes, upsertSession } = await import("../../lib/store");
 const { t } = await import("../../i18n");
 const { ago } = await import("../../lib/format");
 const { loadPages } = await import("../../lib/lazy-page");
@@ -818,5 +818,25 @@ describe("a card passed up from another conversation in main chat", () => {
     expect(card("ix_held")).toBeNull();
     await show("other", [passedUp]);
     expect(card(passedUp.id)).toBeNull();
+  });
+
+  it("takes the card out while the direction is muted or hidden, and keeps it in the direction", async () => {
+    const entry = () => tray()?.querySelector('[data-tray-entry="needs"] [data-tray-entry-count]')?.textContent;
+    const mute = async (...sessions: string[]) => { act(() => void saveMutes({ spaces: [], sessions })); await flush(); };
+    await show("c1", [passedUp]);
+    await mute("hub/lead1");
+    expect(card(passedUp.id)).toBeNull();
+    expect(entry()).toBeUndefined();
+    await mute();
+    expect(card(passedUp.id)).not.toBeNull();
+    expect(entry()).toBe("1");
+    act(() => upsertSession({ ...lead, hidden_by_directory: true }));
+    await flush();
+    expect(card(passedUp.id)).toBeNull();
+    await mute("hub/lead1");
+    act(() => root.render(<ChatView mid="hub" sid="lead1" assistant onToggleSidebar={() => {}} />));
+    await flush();
+    expect(card(passedUp.id)).not.toBeNull();
+    await mute();
   });
 });

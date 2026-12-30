@@ -2283,3 +2283,8 @@ Earlier fixes each admitted one kind of asker: a task's Agent, the background su
   added, check every Needs you surface, on every client, for at least one place that lists it.
 - Compare a tray with the hub's count for the same thing. `persona_cards` already counted this card, so Android drew a
   number on the tab over an empty tray.
+- Copy the count's exclusions with its rule. The first fix listed the cards `persona_cards` counts but not the ones it
+  leaves out, so a direction the user had muted, or an Agent a folder rule hides, reached the main chat after all. A
+  tray that starts to take cards from other sessions needs the mutes and the hide rules it could do without before.
+  Read the exclusions in the code that feeds the count, not only in its core or its doc: `visiblePendingCards` drops a
+  hand-hidden Agent's cards before `fleetcount` sees them.

@@ -25,6 +25,7 @@ import persona.core.contracts.FeedItem
 import persona.core.contracts.FeedResponse
 import persona.core.contracts.HubScope
 import persona.core.contracts.ServerEvent
+import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.TaskPlan
 import persona.core.contracts.Todo
@@ -35,9 +36,12 @@ import persona.core.contracts.api.ComposerDelivery
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.DraftSnapshot
 import persona.core.contracts.api.HubConnection
+import persona.core.contracts.api.HubPreferenceSet
+import persona.core.contracts.api.HubPreferencesSnapshot
 import persona.core.contracts.api.MainConversationSender
 import persona.core.contracts.api.OutboxMessage
 import persona.core.contracts.api.TasksApi
+import persona.core.domain.sort.AgentPreferences
 import persona.core.domain.tasks.TasksStore
 import persona.feature.chat.ChatAppBindings
 import persona.feature.chat.TodoRestores
@@ -79,11 +83,31 @@ class StoreMainChatTrayTest {
         assertEquals(null, tray.tray.value)
     }
 
-    private fun tray(wiring: MutableStateFlow<ChatAppBindings?>) = StoreMainChatTray(wiring, object : AssistantInboxTrays {
+    @Test fun theWidgetGoesByTheOwnersMutes() {
+        val preferences = MutableStateFlow(HubPreferencesSnapshot())
+        val tray = tray(MutableStateFlow(Hub("hub-a").bindings), preferences)
+        assertEquals(AgentPreferences(), tray.tray.value?.mutes)
+        preferences.value = HubPreferencesSnapshot(mutes = HubPreferenceSet(listOf("hub/yard"), listOf("hub/garden"), setOf("hub/shed")))
+        assertEquals(AgentPreferences(listOf("hub/yard"), listOf("hub/garden"), setOf("hub/shed")), tray.tray.value?.mutes)
+    }
+
+    @Test fun theWidgetReadsWhoAskedAPassedUpCard() {
+        val hub = Hub("hub-a")
+        val tray = tray(MutableStateFlow(hub.bindings))
+        assertEquals(emptyList<Session>(), tray.tray.value?.askers)
+        tray.follow(setOf(SessionKey("box", "helper")))
+        assertEquals(listOf(hub.helper), tray.tray.value?.askers)
+        tray.follow(emptySet())
+        assertEquals(emptyList<Session>(), tray.tray.value?.askers)
+    }
+
+    private fun tray(
+        wiring: MutableStateFlow<ChatAppBindings?>, preferences: Flow<HubPreferencesSnapshot> = flowOf(HubPreferencesSnapshot()),
+    ) = StoreMainChatTray(wiring, object : AssistantInboxTrays {
         override fun drafts(scope: String): Flow<List<AssistantInboxDraft>> = flowOf(emptyList())
         override suspend fun send(scope: String, draft: AssistantInboxDraft, clientId: String) = error("unused")
         override suspend fun refresh(scope: String) = Unit
-    }, TodoRestores(ApplicationProvider.getApplicationContext()), scope)
+    }, TodoRestores(ApplicationProvider.getApplicationContext()), preferences, scope)
 
     private class Connection : HubConnection {
         override val state = MutableStateFlow(ConnectionState.WaitingForNetwork)
@@ -96,7 +120,9 @@ class StoreMainChatTrayTest {
     private inner class Hub(id: String) {
         val asked = mutableListOf<String>()
         val connection = Connection()
+        val helper = Session("box", "helper", hiddenByDirectory = true)
         val store = TasksStore(object : TasksApi {
+            override suspend fun taskAgent(key: SessionKey): Session? = helper.takeIf { it.key == key }
             override suspend fun todos(): List<Todo> = emptyList()
             override suspend fun feed(conversation: String, since: String?): FeedResponse {
                 asked += conversation

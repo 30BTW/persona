@@ -60,6 +60,10 @@ import persona.core.domain.sort.isFoldedSide
 import persona.core.domain.sort.ownQueued
 import persona.core.domain.sort.sideHome
 import persona.core.domain.sort.shownCloseout
+import persona.core.domain.tasks.PassedUpFrom
+import persona.core.domain.tasks.otherConversations
+import persona.core.domain.tasks.passedUpAskers
+import persona.core.domain.tasks.passedUpFrom
 import persona.feature.chat.media.ChatImageViewer
 import persona.core.domain.rewind.Rewind
 import dagger.hilt.android.EntryPointAccessors
@@ -169,9 +173,14 @@ internal fun rememberChatPageRequests(key: SessionKey, chrome: ChatChromeBinding
     // direction may be known before its row is read.
     val main by (tasks?.mainConversation ?: remember { kotlinx.coroutines.flow.MutableStateFlow<String?>(null) }).collectAsStateWithLifecycle()
     val isMain = key.sessionId == (main ?: chrome.mainConversation)
-    val passedUpFrom = remember(isMain, sessionList, session?.manager, chrome.leaderConversations, key) {
-        if (!isMain) emptySet() else persona.core.domain.tasks.otherConversations(sessionList, key.sessionId, session?.manager, null) +
-            (chrome.leaderConversations - key.sessionId)
+    val conversations = remember(isMain, sessionList, session?.manager, chrome.leaderConversations, key) {
+        if (!isMain) emptySet() else otherConversations(sessionList, key.sessionId, session?.manager, null, chrome.leaderConversations)
+    }
+    val askers = remember(conversations, allRequests, key) { passedUpAskers(allRequests, key, conversations) }
+    val askerRows by remember(tasks, askers) { tasks?.follow(askers) ?: kotlinx.coroutines.flow.flowOf(emptyMap()) }
+        .collectAsStateWithLifecycle(emptyMap())
+    val passedUpFrom = remember(conversations, sessionList, chrome.mutes, key, askerRows) {
+        passedUpFrom(conversations, sessionList, key, chrome.mutes, askerRows.values)
     }
     val decisions = remember(assistantChat, requests, taps, allRequests, key, taskKeys, taskTodos, sessionList, passedUpFrom) {
         if (!assistantChat) emptyList() else toDecideCards(
@@ -215,8 +224,8 @@ internal class ChatPageRequests(
     val requests: List<Interaction>,
     val assistantChat: Boolean,
     val decisions: List<ToDecideCard>,
-    /** The Persona conversations whose passed-up cards the main conversation shows too; empty in any other. */
-    val passedUpFrom: Set<String>,
+    /** Whose passed-up cards the main conversation shows too; nobody's in any other. */
+    val passedUpFrom: PassedUpFrom,
     val messages: List<OutboxMessage>,
     val composerDeliveries: State<Map<String, ComposerDelivery>>,
 )

@@ -25,6 +25,7 @@ import persona.core.contracts.Todo
 import persona.core.contracts.api.AssistantInboxDraft
 import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.AssistantSnapshot
+import persona.core.domain.sort.AgentPreferences
 import persona.core.domain.tasks.TrayNeedsYouRow
 import persona.core.navigation.HubLinks
 import persona.core.navigation.HubPage
@@ -125,15 +126,25 @@ class MainChatWidgetTrayTest {
     }
 
     @Test fun aCardPassedUpFromADirectionIsOnTheWidgetAsInTheApp() {
-        val lead = Session(machineId = "hub", sessionId = "garden", title = "Garden", cwd = "/", state = "needs_you", status = "blocked",
-            assistant = true, manager = main.manager)
+        val lead0 = Session(machineId = "hub", sessionId = "garden", title = "Garden", cwd = "/", state = "needs_you", status = "blocked",
+            assistant = true, manager = main.manager, spaceName = "yard")
         val up = Interaction("budget", "hub", "garden", kind = "question", delegate = Delegate(reason = "Only the owner knows."),
             manager = main.manager, createdAt = at)
-        fun shown(card: Interaction) = MainChatWidgetState.mainTrayNeedsYou(mainKey, main, listOf(main, lead), listOf(card), MainChatTray(), now, manager)
+        fun shown(card: Interaction, mutes: AgentPreferences = AgentPreferences(), lead: Session = lead0, askers: List<Session> = emptyList()) =
+            MainChatWidgetState.mainTrayNeedsYou(mainKey, main, listOf(main, lead), listOf(card), MainChatTray(mutes = mutes, askers = askers), now, manager)
         assertEquals(listOf("budget"), shown(up).own.map { it.id })
         assertEquals(1, shown(up).count)
         assertEquals(0, shown(up.copy(delegating = true)).count)
         assertEquals(0, shown(up.copy(delegate = null)).count)
+        // a direction the owner muted, alone or with its space, or an Agent-folder rule hides keeps its cards to itself
+        assertEquals(0, shown(up, AgentPreferences(sessions = listOf("hub/garden"))).count)
+        assertEquals(0, shown(up, AgentPreferences(spaces = listOf("hub/yard"))).count)
+        assertEquals(1, shown(up, AgentPreferences(spaces = listOf("hub/yard"), allowed = setOf("hub/garden"))).count)
+        assertEquals(0, shown(up, lead = lead0.copy(hiddenByDirectory = true)).count)
+        val helper = up.copy(sessionId = "helper", foldedUnder = "garden")
+        assertEquals(1, shown(helper).count)
+        assertEquals(0, shown(helper, askers = listOf(Session("hub", "helper", hiddenByDirectory = true))).count)
+        assertEquals(0, shown(helper, askers = listOf(Session("hub", "helper", sessionHidden = true))).count)
     }
 
     @Test fun eachRowOpensItsOwnPlace() {

@@ -43,7 +43,7 @@ export function AssistantFace({ session, last }: { session?: Session; last?: Pic
     return s.interactions.filter((i) =>
       (i.machine_id === session.machine_id && i.session_id === session.session_id) ||
       (isMainSession && isBackgroundSupervisorInteraction(s.assistant, i, session.manager)),
-    ).length + (isMainSession ? passedUpCards(s.assistant, s.interactions, session.manager).length : 0);
+    ).length + (isMainSession ? passedUpCards(s.assistant, s.interactions, s.mutes, session.manager).length : 0);
   });
   if (!persona.info && !persona.mochi) return null;
   const state = personaState({ online: conn === "online", machineOnline, state: session?.state, interactions: waiting, last });

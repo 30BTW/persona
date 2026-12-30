@@ -22,6 +22,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.api.ChatRepository
 import persona.core.contracts.api.ChatSnapshot
 import persona.core.contracts.parseTime
+import persona.core.domain.tasks.PassedUpFrom
 import persona.core.domain.tasks.isPassedUpFrom
 import persona.core.navigation.DecisionSource
 import persona.core.navigation.MessageJumps
@@ -35,11 +36,11 @@ private val TaskDecisionKinds = setOf("question", "plan", "permission", "screen"
 
 /**
  * Preserve the conversation's own order and use stable oldest-first order for its tasks. The cards passed up to the owner
- * from the conversations of [passedUpFrom] ([isPassedUpFrom]) come with the tasks': another session asks them too. One
+ * of [passedUpFrom] ([isPassedUpFrom]) come with the tasks': another session asks them too. One
  * with a display copy among [own] is shown once, as the original, which is the card the tray lists.
  */
 internal fun toDecideCards(
-    own: List<Interaction>, requests: List<Interaction>, taskKeys: Set<SessionKey>, passedUpFrom: Set<String> = emptySet(),
+    own: List<Interaction>, requests: List<Interaction>, taskKeys: Set<SessionKey>, passedUpFrom: PassedUpFrom = PassedUpFrom(),
     taskTitle: (Interaction) -> String?,
 ): List<ToDecideCard> {
     val passedUp = requests.filter { it.isPassedUpFrom(passedUpFrom) }.mapTo(HashSet()) { it.id }

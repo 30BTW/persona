@@ -14,6 +14,7 @@ import persona.core.contracts.JsonCodec
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.domain.FixtureReader
+import persona.core.domain.sort.AgentPreferences
 
 /** Where a card passed up to the owner is listed, against spec/fixtures/passed-up-cards, which the web app reads too. */
 @RunWith(Parameterized::class)
@@ -24,11 +25,12 @@ class PassedUpCardsFixtureTest(private val name: String, private val fixture: Fi
         val main = input.text("main")
         val manager = input.text("manager")
         val sessions = input.getValue("sessions").jsonArray.map { JsonCodec.decodeFromJsonElement<Session>(it) }
+        val mutes = input["mutes"]?.jsonObject.let { AgentPreferences(it.list("spaces"), it.list("sessions"), it.list("allowed").toSet()) }
         val cards = input.getValue("interactions").jsonArray.map { JsonCodec.decodeFromJsonElement<Interaction>(it) }
 
         fun own(conversation: String): List<String> {
             val isMain = conversation == main
-            val passedUpFrom = if (isMain) otherConversations(sessions, main, manager, manager) else emptySet()
+            val passedUpFrom = if (!isMain) PassedUpFrom() else passedUpFrom(otherConversations(sessions, main, manager, manager), sessions, SessionKey("hub", main), mutes)
             val requests = trayRequests(SessionKey("hub", conversation), cards, sessions, emptySet(), manager, manager,
                 includeSessionlessOwnerCards = isMain, passedUpFrom = passedUpFrom)
             val entries = assistantEntries(conversation, main, emptyList(), sessions, requests, emptyList(), emptyList(), now = 0L)
@@ -42,6 +44,7 @@ class PassedUpCardsFixtureTest(private val name: String, private val fixture: Fi
     }
 
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
+    private fun JsonObject?.list(key: String) = this?.get(key)?.jsonArray.orEmpty().map { it.jsonPrimitive.content }
     private fun JsonObject.ids(key: String) = getValue(key).jsonArray.map { it.jsonPrimitive.content }
 
     companion object {

@@ -240,6 +240,7 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                     handoffTasks = wiring?.tasks,
                     handoffManager = managerId.orEmpty(),
                     leaderConversations = assistantSnapshot.leaders.toSet(),
+                    mutes = agentPreferences.mutes,
                     onOpenSession = { navigator.navigate(ChatRoute(it.machineId, it.sessionId)) },
                     onOpenSubagent = { navigator.navigate(ChatRoute(it.machineId, it.sessionId, ConversationKind.Agent, subagentDetail = true)) },
                     openSubagents = route.openSubagents,

@@ -28,6 +28,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
+import persona.core.contracts.Delegate
 import persona.core.contracts.FleetState
 import persona.core.contracts.Interaction
 import persona.core.contracts.Machine
@@ -67,6 +68,7 @@ class SurfacesRuntimeWidgetDedupTest {
         val runtimeScope: CoroutineScope,
         initialPaired: Boolean = true,
         val hooks: WidgetRefreshHooks,
+        mainChatTray: MainChatTraySource = MainChatTraySource.None,
     ) {
         val pairedFlow = MutableStateFlow(initialPaired)
         val connectionState = MutableStateFlow(ConnectionState.Online)
@@ -111,6 +113,7 @@ class SurfacesRuntimeWidgetDedupTest {
             sessions = sessions,
             assistant = assistant,
             interactions = interactions,
+            mainChatTray = mainChatTray,
             onlineWarmupGraceMillis = 100L,
             redrawDebounceMillis = SurfacesRuntime.REDRAW_DEBOUNCE_MILLIS,
             scope = runtimeScope,
@@ -167,6 +170,35 @@ class SurfacesRuntimeWidgetDedupTest {
             harness.pairedFlow.value = true
             advanceTimeBy(redrawTime)
             assertEquals(1, calls.count { it == "ask persona" })
+        } finally {
+            harness.runtime.stop()
+        }
+    }
+
+    /** The session list may leave out who asked a card passed up to the owner, so the widget has their rows read. */
+    @Test
+    fun followsWhoAskedTheCardsPassedUpToTheOwner() = runTest {
+        val followed = mutableListOf<Set<SessionKey>>()
+        val tray = object : MainChatTraySource by MainChatTraySource.None {
+            override fun follow(askers: Set<SessionKey>) { if (askers != followed.lastOrNull()) followed += askers }
+        }
+        val harness = Harness(context, pairingScope, backgroundScope, hooks = WidgetRefreshHooks(
+            saveMainChatSnapshot = { _, _, _, _ -> }, clearMainChatSnapshots = {}, refreshMainChat = {}, refreshPersona = {},
+            refreshAskPersona = {}, refreshTile = {},
+        ), mainChatTray = tray)
+        try {
+            harness.assistantFlow.value = AssistantSnapshot(mainSession = SessionKey("hub", "main"))
+            harness.sessionsFlow.value = listOf(Session("hub", "main", assistant = true), Session("hub", "garden", assistant = true))
+            harness.runtime.start()
+            runCurrent()
+            val up = Interaction("budget", "hub", "helper", kind = "question", foldedUnder = "garden", delegate = Delegate(reason = "Only the owner knows."))
+            harness.interactionsFlow.value = listOf(up, up.copy(id = "held", sessionId = "other", delegating = true),
+                up.copy(id = "no-conversation", sessionId = "loose", foldedUnder = null))
+            runCurrent()
+            assertEquals(listOf(emptySet(), setOf(SessionKey("hub", "helper"))), followed)
+            harness.pairedFlow.value = false
+            runCurrent()
+            assertEquals("nothing of an unpaired hub", emptySet<SessionKey>(), followed.last())
         } finally {
             harness.runtime.stop()
         }

@@ -147,6 +147,7 @@ class SurfacesRuntime internal constructor(
                         loadedFeed = null
                         repoReadiness = MainChatWidgetState.MainChatRepoReadiness()
                         mutableMainChatLivePairing.value = null
+                        mainChatTray.follow(emptySet())
                         refreshHooks.clearMainChatSnapshots(context)
                         return@onEach
                     }
@@ -158,6 +159,7 @@ class SurfacesRuntime internal constructor(
                             mainChatTray.load(main)
                         }
                     }
+                    mainChatTray.follow(MainChatWidgetState.passedUpAskers(obs.assistant, obs.sessions, obs.interactions))
                     val activePairing = obs.activePairing
                     if (activePairing != observedPairing) {
                         warmupJob?.cancel()

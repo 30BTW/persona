@@ -20,6 +20,7 @@ import persona.core.contracts.ScreenDialog
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.ChatSnapshot
 import persona.core.designsystem.DecisionKind
+import persona.core.domain.tasks.PassedUpFrom
 
 class ToDecideTest {
     @Test fun ownCardsLeadThenTaskCardsAreOldestFirstWithoutDuplicates() {
@@ -45,11 +46,14 @@ class ToDecideTest {
         val held = card("held", "lead", "permission", 1).copy(delegating = true)
         val direct = card("direct", "lead", "question", 1)
         val requests = listOf(write, copy, budget, held, direct)
-        val cards = toDecideCards(listOf(copy), requests, emptySet(), passedUpFrom = setOf("lead")) { "Garden" }
+        val cards = toDecideCards(listOf(copy), requests, emptySet(), passedUpFrom = PassedUpFrom(setOf("lead"))) { "Garden" }
         assertEquals(listOf("budget", "write"), cards.map { it.id })
         // Another session asks it, so its own chat says whether it can be answered and where it came from.
         assertTrue(cards.all { it.task && it.title == "Garden" })
         assertEquals(listOf("write-copy"), toDecideCards(listOf(copy), requests, emptySet()) { "Garden" }.map { it.id })
+        // Once the owner mutes or hides that conversation, only the display copy made for this one is left here.
+        val silenced = PassedUpFrom(setOf("lead"), silenced = setOf(budget.sessionKey.path))
+        assertEquals(listOf("write-copy"), toDecideCards(listOf(copy), requests, emptySet(), passedUpFrom = silenced) { "Garden" }.map { it.id })
     }
 
     @Test fun arrivalsKeepTheShownCardAndAnswersAdvanceInPlace() {

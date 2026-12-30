@@ -76,7 +76,9 @@ export function useMainWaiting(main?: Session) {
       isBackgroundSupervisorInteraction(assistantInfo, ix, manager));
   }, [main, interactions, assistantInfo, manager]);
   const directAsks = useMemo(() => ownInteractions.filter(directUserInteraction), [ownInteractions]);
-  const ownAsks = useMemo(() => main ? [...directAsks, ...passedUpCards(assistantInfo, interactions, manager)] : EMPTY_ASKS, [main, directAsks, assistantInfo, interactions, manager]);
+  // read from the store, not memoized: a mute, or the asking session's row, can change while the cards stay the same
+  const passedUp = useStore((s) => main ? passedUpCards(s.assistant, s.interactions, s.mutes, manager) : EMPTY_ASKS);
+  const ownAsks = useMemo(() => main ? [...directAsks, ...passedUp] : EMPTY_ASKS, [main, directAsks, passedUp]);
   const projectedCount = directWaitingCount(waiting, ownAsks);
   // Older hubs and the first snapshot may expose only a scalar. Once cards are
   // available, never let that scalar override the direct-user projection.

@@ -118,17 +118,17 @@ class PersonaShellOverlayTest {
         override fun reconnect() = Unit
         override fun send(message: JsonObject) = true
     }
+    private val hub = object : HubPreferences {
+        override val preferences = agentMarks
+        override suspend fun refresh() = Unit
+        override suspend fun togglePin(path: String, space: Boolean) = Unit
+        override suspend fun toggleMute(path: String, space: Boolean) = Unit
+        override suspend fun markSeen(session: SessionKey, version: String) = Unit
+    }
     private fun preferences(): AgentsPreferences {
         val store = object : DataStore<Preferences> {
             override val data = MutableStateFlow<Preferences>(emptyPreferences())
             override suspend fun updateData(transform: suspend (Preferences) -> Preferences) = transform(data.value).also { data.value = it }
-        }
-        val hub = object : HubPreferences {
-            override val preferences = agentMarks
-            override suspend fun refresh() = Unit
-            override suspend fun togglePin(path: String, space: Boolean) = Unit
-            override suspend fun toggleMute(path: String, space: Boolean) = Unit
-            override suspend fun markSeen(session: SessionKey, version: String) = Unit
         }
         return AgentsPreferences(store, hub)
     }
@@ -957,6 +957,7 @@ class PersonaShellOverlayTest {
                 override suspend fun refresh(scope: String) = Unit
             }
             override fun assistantRepository() = assistant
+            override fun hubPreferences() = hub
         }
         val preferences = preferences()
         if (groupByTodo) kotlinx.coroutines.runBlocking { preferences.grouping(persona.core.domain.sort.AgentGrouping.Todo) }

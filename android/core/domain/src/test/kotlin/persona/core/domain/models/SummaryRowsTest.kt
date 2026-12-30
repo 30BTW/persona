@@ -341,7 +341,7 @@ class SummaryRowsTest {
             // Identity, ownership, host, and capabilities
             "machineId", "sessionId", "manager", "executionMachineId", "host", "driver", "bot",
             "capabilities", "attached", "canFork", "startedByPersona", "assistant",
-            "hiddenByDirectory", "hiddenInAgents", "unlisted", "archived", "archiveChangedAt", "archiveSource", "deleted",
+            "hiddenByDirectory", "sessionHidden", "hiddenInAgents", "unlisted", "archived", "archiveChangedAt", "archiveSource", "deleted",
             "space", "origin", "originRef", "openedBy", "readOnlyReason",
             // Display, workspace, and grouping
             "title", "cwd", "workspaceCwd", "repoRoot", "worktree", "branch",

@@ -1,17 +1,29 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import fixture from "../../../spec/fixtures/passed-up-cards/cases.json";
 import { isPassedUpCard, mainChatCards, passedUpCards } from "./main-chat-cards";
 import { requestHome } from "./child-sessions";
 import { projectDirectWaiting } from "./direct-waiting";
+import type { AgentMutes } from "./agent-groups";
+import { getState } from "./store";
 import type { Interaction, Session } from "./types";
 
-type Case = { name: string; input: { main: string; lead: string; manager: string; sessions: Session[]; interactions: Interaction[] }; expected: { main: string[]; lead: string[] } };
+type Case = { name: string; input: { main: string; lead: string; manager: string; mutes?: AgentMutes; sessions: Session[]; interactions: Interaction[] }; expected: { main: string[]; lead: string[] } };
+
+const NONE: AgentMutes = { spaces: [], sessions: [] };
+/** The rows the asking session is looked up in. */
+const rows = (...all: Session[]) => {
+  const sessions: Record<string, Session[]> = {};
+  for (const s of all) (sessions[s.machine_id] ??= []).push(s);
+  Object.assign(getState(), { sessions });
+};
+afterEach(() => rows());
 
 describe("cards passed up from another conversation (spec/fixtures/passed-up-cards)", () => {
   it.each((fixture.cases as unknown as Case[]).map((c) => [c.name, c] as const))("%s", (_, { input, expected }) => {
+    rows(...input.sessions);
     const assistant = { main: input.main, conversations: input.sessions.filter((s) => s.assistant) };
     const listed = (cards: Interaction[]) => projectDirectWaiting([], cards.filter((ix) => ix.kind === "question" || !ix.delegating)).ownAsks.map((ix) => ix.mirror_of ?? ix.id);
-    const own = [...input.interactions.filter((ix) => ix.session_id === input.main), ...passedUpCards(assistant, input.interactions, input.manager)];
+    const own = [...input.interactions.filter((ix) => ix.session_id === input.main), ...passedUpCards(assistant, input.interactions, input.mutes ?? NONE, input.manager)];
     expect(listed(mainChatCards(assistant, own, input.main, "hub", input.manager)).sort()).toEqual([...expected.main].sort());
     // the counting path reads the cards before the dock wraps them: the same requests, each once
     expect(listed(own)).toHaveLength(expected.main.length);
@@ -28,10 +40,22 @@ describe("cards passed up from another conversation (spec/fixtures/passed-up-car
     expect(isPassedUpCard(undefined, up)).toBe(false);
   });
 
+  it("leaves out a card whose asking session is muted before its row is read, or hidden by hand", () => {
+    const assistant = { main: "main", leaders: ["garden"] };
+    const inYard: AgentMutes = { spaces: ["studio/yard"], sessions: [] };
+    expect(passedUpCards(assistant, [up], { spaces: [], sessions: ["studio/garden"] })).toEqual([]);
+    expect(passedUpCards(assistant, [up], inYard)).toEqual([up]); // its space is not known yet
+    rows({ ...garden, space_name: "yard" });
+    expect(passedUpCards(assistant, [up], inYard)).toEqual([]);
+    expect(passedUpCards(assistant, [up], NONE)).toEqual([up]);
+    rows({ ...garden, session_hidden: true });
+    expect(passedUpCards(assistant, [up], NONE)).toEqual([]);
+  });
+
   it("leaves the background supervisor's own cards to the rule that already shows them", () => {
     const assistant = { main: "main", background_supervisor: "garden", conversations: [garden] };
     expect(isPassedUpCard(assistant, up)).toBe(true);
-    expect(passedUpCards(assistant, [up])).toEqual([]);
+    expect(passedUpCards(assistant, [up], NONE)).toEqual([]);
     expect(mainChatCards(assistant, [up], "main", "hub")).toHaveLength(1);
   });
 
@@ -49,7 +73,7 @@ describe("cards passed up from another conversation (spec/fixtures/passed-up-car
     const own = { ...up, id: "own", machine_id: "hub", session_id: "main" } as Interaction;
     const assistant = { main: "main", conversations: [main, garden] };
     expect(isPassedUpCard(assistant, own)).toBe(false);
-    expect(passedUpCards(assistant, [own])).toEqual([]);
+    expect(passedUpCards(assistant, [own], NONE)).toEqual([]);
     expect(mainChatCards(assistant, [own], "main", "hub")[0]).toBe(own);
   });
 

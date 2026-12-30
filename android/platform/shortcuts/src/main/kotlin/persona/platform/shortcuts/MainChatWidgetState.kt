@@ -32,6 +32,8 @@ import persona.core.domain.tasks.TrayNeedsYouRow
 import persona.core.domain.tasks.assistantEntries
 import persona.core.domain.tasks.conversationTaskKeys
 import persona.core.domain.tasks.otherConversations
+import persona.core.domain.tasks.passedUpAskers
+import persona.core.domain.tasks.passedUpFrom
 import persona.core.domain.tasks.trayNeedsYou
 import persona.core.domain.tasks.trayRequests
 import java.time.Instant
@@ -155,9 +157,7 @@ object MainChatWidgetState {
 
         val liveByKey = sessions.associateBy { it.key }
         val mainKey = assistant.mainSession
-        val mainSession = mainKey?.let { key ->
-            liveByKey[key] ?: assistant.conversations.firstOrNull { it.key == key }
-        }
+        val mainSession = mainKey?.let { key -> liveByKey[key] ?: assistant.conversation(key) }
 
         val tree = assistant.directionTree
         val hasSelectedGroupAnchor = mainKey != null ||
@@ -300,6 +300,21 @@ object MainChatWidgetState {
         )
     }
 
+    private fun AssistantSnapshot.conversation(key: SessionKey) = conversations.firstOrNull { it.key == key }
+
+    /** Who asked the cards passed up to the owner that the main conversation's tray may show, by their hub's own ids. */
+    internal fun passedUpAskers(
+        assistant: AssistantSnapshot, sessions: List<Session>, interactions: List<Interaction>,
+        manager: AssistantManagerChoice.Choice = AssistantManagerChoice.current.value,
+    ): Set<SessionKey> {
+        val main = assistant.mainSession ?: return emptySet()
+        val row = sessions.firstOrNull { it.key == main } ?: assistant.conversation(main)
+        return passedUpAskers(interactions, main, passedUpConversations(main, row, sessions, manager))
+    }
+
+    private fun passedUpConversations(mainKey: SessionKey, mainSession: Session?, sessions: List<Session>, manager: AssistantManagerChoice.Choice) =
+        otherConversations(sessions, mainKey.sessionId, mainSession?.manager ?: manager.shown, manager.defaultId)
+
     /**
      * The main conversation's Needs you exactly as its chat page builds it (ChatScreen's tray): the cards it may show
      * ([trayRequests]), the tasks' entries ([assistantEntries]) and the Inbox's drafts of the manager it belongs to. The
@@ -316,7 +331,7 @@ object MainChatWidgetState {
     ): TrayNeedsYou {
         val conversation = mainKey.sessionId
         val owner = mainSession?.manager ?: manager.shown
-        val passedUpFrom = otherConversations(sessions, conversation, owner, manager.defaultId)
+        val passedUpFrom = passedUpFrom(passedUpConversations(mainKey, mainSession, sessions, manager), sessions, mainKey, tray.mutes, tray.askers)
         val requests = trayRequests(mainKey, interactions, sessions, conversationTaskKeys(tray.todos, mainKey), owner,
             manager.defaultId, includeSessionlessOwnerCards = true, passedUpFrom = passedUpFrom)
         val feed = tray.feeds[conversation].orEmpty().filterNot { it.id in tray.later }

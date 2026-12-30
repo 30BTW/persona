@@ -4,6 +4,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.api.ChatActions
 import persona.core.contracts.api.HubConnection
 import persona.core.contracts.api.SessionFiles
+import persona.core.domain.sort.AgentPreferences
 import persona.core.domain.sort.SessionRenamer
 import persona.core.navigation.DecisionSource
 import dagger.hilt.EntryPoint
@@ -89,6 +90,8 @@ data class ChatChromeBindings(
      * rounds fold like the main conversation's. Empty from an older hub or a non-assistant surface.
      */
     val leaderConversations: Set<String> = emptySet(),
+    /** The owner's muted sessions and spaces: a card a muted conversation passed up stays out of the main chat. */
+    val mutes: AgentPreferences = AgentPreferences(),
     /** Parent/child rows resolved for a cold link outside the root page; not list membership. */
     val lookupRows: List<persona.core.contracts.Session> = emptyList(),
     /** Fork copies into a new session without mutating the source, so a stopped history preview may still provide it. */

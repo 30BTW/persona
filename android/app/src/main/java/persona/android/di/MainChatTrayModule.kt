@@ -17,9 +17,15 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import persona.android.PersonaApp
+import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AssistantInboxTrays
+import persona.core.contracts.api.HubPreferences
+import persona.core.contracts.api.HubPreferencesSnapshot
+import persona.core.domain.sort.AgentPreferences
 import persona.feature.chat.ChatAppBindings
 import persona.feature.chat.TodoRestores
 import persona.platform.shortcuts.MainChatTray
@@ -28,14 +34,15 @@ import javax.inject.Singleton
 
 /**
  * The main chat widget's Needs you inputs (#23995): the selected group's tasks store (the one the chat page's tray reads),
- * the Inbox's drafts for that pairing and this device's restored to-dos, so the widget counts what the tray counts.
+ * the Inbox's drafts for that pairing, this device's restored to-dos and the owner's mutes, so the widget counts what the
+ * tray counts.
  */
 @Module
 @InstallIn(SingletonComponent::class)
 object MainChatTrayModule {
     @Provides @Singleton
-    fun mainChatTray(application: Application, owner: ChatDataOwner, inbox: AssistantInboxTrays): MainChatTraySource =
-        StoreMainChatTray(owner.wiring, inbox, TodoRestores(application), (application as PersonaApp).scope)
+    fun mainChatTray(application: Application, owner: ChatDataOwner, inbox: AssistantInboxTrays, preferences: HubPreferences): MainChatTraySource =
+        StoreMainChatTray(owner.wiring, inbox, TodoRestores(application), preferences.preferences, (application as PersonaApp).scope)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -43,6 +50,7 @@ internal class StoreMainChatTray(
     private val wiring: StateFlow<ChatAppBindings?>,
     inbox: AssistantInboxTrays,
     restores: TodoRestores,
+    preferences: Flow<HubPreferencesSnapshot>,
     scope: CoroutineScope,
 ) : MainChatTraySource {
     private val restored: Flow<Map<String, Long>> = callbackFlow {
@@ -51,8 +59,12 @@ internal class StoreMainChatTray(
         awaitClose { unregister() }
     }
 
+    private val mutes = preferences.map { AgentPreferences(it.mutes.spaces, it.mutes.sessions, it.mutes.allowed) }.distinctUntilChanged()
+
     /** The pairing and the main conversation of the last [load]. */
     private val main = MutableStateFlow<Pair<String, String>?>(null)
+
+    private val askers = MutableStateFlow(emptySet<SessionKey>())
 
     override val tray: StateFlow<MainChatTray?> = wiring.flatMapLatest { bindings ->
         val tasks = bindings?.tasks ?: return@flatMapLatest flowOf(null)
@@ -64,10 +76,13 @@ internal class StoreMainChatTray(
         val lists = combine(tasks.todos, tasks.plans, held, tasks.later, features) { todos, plans, feeds, later, hub ->
             MainChatTray(todos, plans.values, feeds, later, hierarchy = "sessions_hierarchy" in hub)
         }
-        combine(lists, inbox.drafts(bindings.scope.path), restored) { base, drafts, restoredMap ->
-            base.copy(inboxDrafts = drafts, restored = restoredMap)
+        val asking = askers.flatMapLatest(tasks::follow).onStart { emit(emptyMap()) }
+        combine(lists, inbox.drafts(bindings.scope.path), restored, mutes, asking) { base, drafts, restoredMap, muted, rows ->
+            base.copy(inboxDrafts = drafts, restored = restoredMap, mutes = muted, askers = rows.values.toList())
         }
     }.distinctUntilChanged().stateIn(scope, SharingStarted.Eagerly, null)
+
+    override fun follow(askers: Set<SessionKey>) { this.askers.value = askers }
 
     override fun load(conversation: String) {
         val bindings = wiring.value ?: return

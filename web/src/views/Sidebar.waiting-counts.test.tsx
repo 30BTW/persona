@@ -25,7 +25,7 @@ import { writeSidebarConversationTreeEnabled } from "../lib/sidebar-conversation
 import { resetLocalEnabledNavPages, restoreLocalEnabledNavPages } from "../lib/sidebar-display";
 import { resetSidebarPrefs, setPageShown } from "../lib/sidebar-pages";
 import { setRecentCount } from "../lib/sidebar-recent";
-import { cardWithdrawn, connect, dropSession, endInteraction, flushPushes, getState, refresh, refreshAssistant, refreshTodos, reset, subscribe, upsertSession, useStore } from "../lib/store";
+import { cardWithdrawn, connect, dropSession, endInteraction, flushPushes, getState, refresh, refreshAssistant, refreshTodos, reset, saveMutes, subscribe, upsertSession, useStore } from "../lib/store";
 import { taskID, taskManagerID } from "../lib/task-core-wire";
 import { taskDetailToTodoRow, taskSummaryToTodo } from "../lib/todo-domain-wire";
 import type { Todo } from "../lib/todos";
@@ -1752,6 +1752,13 @@ describe("sidebar waiting counts and cross-surface agreement", () => {
     act(() => host.querySelector<HTMLButtonElement>('[data-assistant-actionbar] [data-tray-entry="needs"]')!.click());
     await flush();
     expect(host.querySelector('[data-own-ask="budget"]')?.textContent).toContain("Which budget?");
+    // once the direction is muted its card is no longer Main's to count
+    act(() => void saveMutes({ spaces: [], sessions: ["hub/garden"] }));
+    await flush();
+    expect(host.querySelector("[data-main-waiting]")).toBeNull();
+    act(() => void saveMutes({ spaces: [], sessions: [] }));
+    await flush();
+    expect(host.querySelector("[data-main-waiting]")?.getAttribute("data-main-waiting")).toBe(badge);
   });
 
   it("sums only visible rows in the Persona chats header, excluding hidden directions, main plans, and folded recent rows", async () => {

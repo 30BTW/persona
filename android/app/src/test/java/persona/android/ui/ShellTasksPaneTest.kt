@@ -229,6 +229,7 @@ class ShellTasksPaneTest {
                 override suspend fun refresh(scope: String) = Unit
             }
             override fun assistantRepository() = assistant
+            override fun hubPreferences() = hubPrefs
         }
 
         val shellSession = ShellSession(hubScope.path, connection, sessionsRepo, chats, interactions, sender, assistant, inbox, preferences)

@@ -72,6 +72,7 @@ import persona.core.domain.tasks.hold
 import persona.core.domain.tasks.TriageStatus
 import persona.core.domain.tasks.NeedsYouEntry
 import persona.core.domain.tasks.NeedsYouGroup
+import persona.core.domain.tasks.PassedUpFrom
 import persona.core.domain.tasks.TrayDraft
 import persona.core.domain.tasks.trayNeedsYou
 import persona.core.domain.tasks.RunningEntry
@@ -302,8 +303,8 @@ internal fun AssistantTrays(host: AssistantTaskHost, state: AssistantTrayState,
     modifier: Modifier = Modifier,
     backgroundRecords: Boolean = false, onBackground: (() -> Unit)? = null,
     onPlan: (TaskPlan) -> Unit = {},
-    /** The other Persona conversations whose cards, once passed up to the owner, are listed with this one's own. */
-    passedUpFrom: Set<String> = emptySet(),
+    /** Whose cards, once passed up to the owner, are listed with this conversation's own. */
+    passedUpFrom: PassedUpFrom = PassedUpFrom(),
     /** The main conversation folds background rounds (#4314): Needs you groups its rows by supervising conversation. */
     groupByOrigin: Boolean = false,
     /** To Decide shares the footer bar but keeps its card count separate from the tray's rows. */

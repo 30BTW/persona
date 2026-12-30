@@ -174,10 +174,12 @@ rule below. Native clients keep their existing two-entry presentation until they
   with `ask_escalate`. By its session alone it would be listed only there, while the main chat was told "The user is
   asked now". So the main chat lists it with its own cards, counts it and answers it in place. The rule is the
   hand-over: the card is no longer `delegating` and carries the `delegate` words. One still held by its reviewer is
-  nobody's row, and a question asked of the owner directly in that conversation stays there. The asking conversation
-  keeps the card, and the Agents tab never lists it. On the web the sidebar counts it on the asking conversation's row
-  while that row is shown, else on the main chat's. `spec/fixtures/passed-up-cards` pins it. iOS and HarmonyOS do not
-  follow it yet.
+  nobody's row, and a question asked of the owner directly in that conversation stays there. So does a card whose
+  asking session is muted, by itself or with its space, or hidden, by an Agent-folder rule or by hand: the main chat
+  neither lists nor counts it, as `persona_cards` leaves it out. The session that asked decides, never the one it
+  folds under. The asking conversation keeps the card, and the Agents tab never lists it. On the web the sidebar
+  counts it on the asking conversation's row while that row is shown, else on the main chat's.
+  `spec/fixtures/passed-up-cards` pins it. iOS and HarmonyOS do not follow it yet.
 - **A supervisor's review is not the owner's.** A supervised task judged finished waits in `pending_review` for its
   supervisor (the background supervisor, a leader, or the conversation that handed it out; "Supervision" and
   "Background supervisor" below), who closes it with `task_review`. That review is Persona's to do, so the Needs you

@@ -31,6 +31,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotApplyConflictException
 import persona.core.contracts.api.*
+import persona.core.domain.sort.AgentPreferences
 import persona.core.navigation.SettingsPageRoute
 import persona.core.navigation.SettingsPage
 import persona.core.navigation.ChatRoute
@@ -53,6 +54,8 @@ interface ChatServices {
     fun inboxTrays(): AssistantInboxTrays
     /** The current assistant's snapshot, whose `leaders` drive the leader-conversation background fold (#6595). */
     fun assistantRepository(): AssistantRepository
+    /** The owner's mutes, over every paired hub. */
+    fun hubPreferences(): HubPreferences
 }
 
 /** Every service in a binding belongs to the same pairing generation. */
@@ -264,6 +267,8 @@ fun ChatDestination(
     // The hub's leader conversations fold their background rounds in the Assistant tab too (#6595): the repository's
     // snapshot follows the selected manager, the same one this assistant surface belongs to.
     val assistantSnapshot by services.assistantRepository().assistant.collectAsStateWithLifecycle()
+    val hubPreferences by services.hubPreferences().preferences.collectAsStateWithLifecycle()
+    val mutes = remember(hubPreferences.mutes) { hubPreferences.mutes.run { AgentPreferences(spaces, sessions, allowed) } }
     val selectedWiring by source.current.collectAsStateWithLifecycle()
     val machines by services.sessions().machines.collectAsStateWithLifecycle()
     val roleSession = shownSession ?: historySession?.takeIf { it.key == session }
@@ -422,6 +427,7 @@ fun ChatDestination(
                     execution = executionConfig,
                     mainConversation = assistantSnapshot.mainSession?.sessionId,
                     leaderConversations = assistantSnapshot.leaders.toSet(),
+                    mutes = mutes,
                     agentShares = sharing.takeUnless { historyOnly },
                     inboxTrays = services.inboxTrays(), inboxScope = wiring?.scope?.path,
                     waiting = elsewhere?.waiting.orEmpty(), onOpenRequest = elsewhere?.open,
