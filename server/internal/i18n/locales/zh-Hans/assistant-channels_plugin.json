@@ -2,6 +2,8 @@
   "extra_images": "更多的图片",
   "image_too_large": "一张太大、没能缩小的图片",
   "image_link": "图片：{alt} {url}",
+  "file_link": "文件：{name}（{path}）",
+  "file_link_machine": "文件：{name}（在 {machine} 上：{path}）",
   "unnamed": "未命名",
   "unsupported_file": "文件「{name}」",
   "not_sent": "没发出去：{error}",

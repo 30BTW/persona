@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelimages"
+	"github.com/nwverse/persona/server/internal/assistant/channelimages/channelfiles"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -34,12 +37,16 @@ func sendPictures(t *testing.T, text, kind string, imagesOut, fetchImages bool) 
 	t.Helper()
 	var sends []map[string]any
 	var fetched []string
-	collect := func(text string) (string, []channel.Blob) {
+	collect := func(text string) (string, []channel.Blob, []channel.Blob) {
+		if !imagesOut {
+			return text, nil, nil
+		}
 		get := pictureFetcher(&fetched)
 		if !fetchImages {
 			get = nil
 		}
-		return channelimages.Collect(t.Context(), "examplechat", text, "zh-Hans", channelimages.Root{}, nil, get, t.Logf)
+		clean, images := channelimages.Collect(t.Context(), "examplechat", text, "zh-Hans", channelimages.Root{}, nil, get, t.Logf)
+		return clean, images, nil
 	}
 	view := channel.View{ID: "examplechat", Capabilities: channel.Capabilities{MaxText: 3500, ImagesOut: imagesOut}}
 	reply := channel.SendParams{Text: text, Kind: kind, ReplyTo: "m1", Ref: "run-1"}
@@ -146,4 +153,131 @@ func TestChannelAnswerNamesEveryPictureWhenNoneIsSent(t *testing.T) {
 			t.Fatalf("sent %v with fetcher available=%t", got, fetchImages)
 		}
 	}
+}
+
+func TestChannelAnswerSendsEachFileInItsOwnFrame(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, ".persona", "assistant")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	mp3Path := filepath.Join(dir, "track 1.mp3")
+	pdfPath := filepath.Join(dir, "summary.pdf")
+	if err := os.WriteFile(mp3Path, []byte("ID3mp3"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(pdfPath, []byte("%PDF-1.7"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := channelfiles.NewRoot(dir, home)
+
+	t.Run("text plus images plus two files split into per-file frames", func(t *testing.T) {
+		var sends []map[string]any
+		var fetched []string
+		view := channel.View{ID: "wechat", Kind: channel.KindIM, Capabilities: channel.Capabilities{MaxText: 3500, ImagesOut: true, FilesOut: true}}
+		reply := channel.SendParams{
+			Ref:     "run-42",
+			Kind:    channel.OutAnswer,
+			ReplyTo: "m1",
+			Text: strings.Join([]string{
+				"Here are the results.",
+				"",
+				"![chart](https://pics.example/chart.png)",
+				"",
+				"[Track 1](<" + mp3Path + ">)",
+				"",
+				"[Summary](" + pdfPath + ")",
+			}, "\n"),
+		}
+		collect := func(text string) (string, []channel.Blob, []channel.Blob) {
+			clean, images := channelimages.Collect(t.Context(), "wechat", text, "en", channelimages.Root{}, nil, pictureFetcher(&fetched), t.Logf)
+			clean, files := channelfiles.Collect("wechat", clean, "en", view.Capabilities.FilesOut, root, "Studio Mac", t.Logf)
+			return clean, images, files
+		}
+		if err := channelroute.SendPieces(view, reply, proto.ToneCardRef{}, collect, func(params map[string]any) error {
+			sends = append(sends, params)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(sends) != 3 {
+			t.Fatalf("got %d frames, want 3 (1 text+image + 2 file frames): %+v", len(sends), sends)
+		}
+		if sends[0]["ref"] != "run-42" || sends[0]["text"] != "Here are the results." || sends[0]["files"] != nil {
+			t.Fatalf("unexpected first frame: %+v", sends[0])
+		}
+		if imgs, _ := sends[0]["images"].([]channel.Blob); len(imgs) != 1 {
+			t.Fatalf("expected 1 image on first frame, got %+v", imgs)
+		}
+		for i, wantName := range []string{"track 1.mp3", "summary.pdf"} {
+			frame := sends[i+1]
+			wantRef := fmt.Sprintf("run-42#file-%d", i+1)
+			if frame["ref"] != wantRef || frame["text"] != "" || frame["images"] != nil {
+				t.Fatalf("file frame %d mismatch: %+v", i+1, frame)
+			}
+			gotFiles, _ := frame["files"].([]channel.Blob)
+			if len(gotFiles) != 1 || gotFiles[0].Name != wantName {
+				t.Fatalf("file frame %d files=%+v, want %q", i+1, gotFiles, wantName)
+			}
+		}
+	})
+
+	t.Run("files only skips empty text frame and keeps stable refs", func(t *testing.T) {
+		var sends []map[string]any
+		view := channel.View{ID: "wechat", Kind: channel.KindIM, Capabilities: channel.Capabilities{MaxText: 3500, FilesOut: true}}
+		reply := channel.SendParams{
+			Ref:     "run-99",
+			Kind:    channel.OutAnswer,
+			ReplyTo: "m2",
+			Text:    "[Track 1](<" + mp3Path + ">)",
+		}
+		collect := func(text string) (string, []channel.Blob, []channel.Blob) {
+			clean, files := channelfiles.Collect("wechat", text, "en", true, root, "Studio Mac", t.Logf)
+			return clean, nil, files
+		}
+		if err := channelroute.SendPieces(view, reply, proto.ToneCardRef{}, collect, func(params map[string]any) error {
+			sends = append(sends, params)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if len(sends) != 1 {
+			t.Fatalf("got %d frames, want 1: %+v", len(sends), sends)
+		}
+		if sends[0]["ref"] != "run-99#file-1" || sends[0]["text"] != "" {
+			t.Fatalf("unexpected file-only frame: %+v", sends[0])
+		}
+		if gotFiles, _ := sends[0]["files"].([]channel.Blob); len(gotFiles) != 1 || gotFiles[0].MIME != "audio/mpeg" {
+			t.Fatalf("unexpected files payload: %+v", gotFiles)
+		}
+	})
+
+	t.Run("push and mention never attach files", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			viewKind channel.Kind
+			kind     string
+		}{
+			{"push", channel.KindIM, channel.OutPush},
+			{"mention", channel.KindMention, channel.OutAnswer},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var sends []map[string]any
+				view := channel.View{ID: "wechat", Kind: tc.viewKind, Capabilities: channel.Capabilities{MaxText: 3500, FilesOut: true}}
+				reply := channel.SendParams{Ref: "run-block", Kind: tc.kind, Text: "Hello"}
+				collect := func(text string) (string, []channel.Blob, []channel.Blob) {
+					return text, nil, []channel.Blob{{Name: "track 1.mp3", MIME: "audio/mpeg", Data: []byte("ID3")}}
+				}
+				if err := channelroute.SendPieces(view, reply, proto.ToneCardRef{}, collect, func(params map[string]any) error {
+					sends = append(sends, params)
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if len(sends) != 1 || sends[0]["files"] != nil {
+					t.Fatalf("unexpected file dispatch on %s: %+v", tc.name, sends)
+				}
+			})
+		}
+	})
 }

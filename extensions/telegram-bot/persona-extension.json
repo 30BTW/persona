@@ -29,6 +29,7 @@
         "images_in": true,
         "images_out": true,
         "files_in": true,
+        "files_out": true,
         "format": "plain",
         "max_text": 4000,
         "asks": "buttons",

@@ -1908,6 +1908,10 @@ export interface ChannelCapabilities {
    */
   images_out?: boolean;
   files_in?: boolean;
+  /**
+   * It can send files: the hub puts an answer's local files in channel.send's files instead of leaving them as text.
+   */
+  files_out?: boolean;
   voice_in?: boolean;
   format?: string;
   max_text?: number;
@@ -9249,6 +9253,12 @@ export interface ChannelSendParams {
    * MB each. text may then be empty. They belong to this ref: sent once with it, like the text.
    */
   images?: ChannelBlob[];
+  /**
+   * Files to send after text and images, in order, to a channel with capabilities.files_out only: at most 4 files per
+   * answer and at most 16 MiB each. text may then be empty. They belong to this ref: sent once with it, like the
+   * text.
+   */
+  files?: ChannelBlob[];
   /**
    * The buttons under a question (kind ask), to a channel with capabilities.asks buttons only. text asks the question
    * in full, so it still reads without them.

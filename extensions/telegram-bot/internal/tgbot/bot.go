@@ -49,6 +49,7 @@ func Channel() wire.ChannelItem {
 			ImagesIn:  true,
 			ImagesOut: true,
 			FilesIn:   true,
+			FilesOut:  true,
 			Format:    "plain",
 			MaxText:   MaxText,
 			Asks:      "buttons",

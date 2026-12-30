@@ -257,16 +257,12 @@ func TestGoldenChannelMessage(t *testing.T) {
 	golden(t, "channel_answer_again.feishu", prompts.RenderChannelAnswerAgain(prompts.ChannelAnswerAgain{Name: "飞书"}))
 	golden(t, "channel_message.only_unsupported", prompts.RenderChannelMessage(prompts.ChannelMessage{Persona: true, Name: "微信", Plain: true,
 		Asks: true, Unsupported: []string{"一段没有转写的语音"}}))
-	// A plain channel that sends pictures (#11986): the model may put a picture on a line of its own, in every language.
+	// Plain channels with images_out / local images / files_out (#11986, #12158, #14462), across all three languages.
 	for _, l := range []struct{ name, language string }{{"zh-Hans", ""}, {"en", "English"}, {"ja", "日本語"}} {
-		golden(t, "channel_message.images_out."+l.name, prompts.RenderChannelMessage(prompts.ChannelMessage{Persona: true, Name: "WeChat",
-			Plain: true, Asks: true, ImagesOut: true, Language: l.language, Text: "Show me the chart"}))
-		// The same for a public mention on a plain channel that sends pictures (review of #12158).
-		golden(t, "channel_mention_message.images_out."+l.name, prompts.RenderChannelMessage(prompts.ChannelMessage{Persona: true,
-			Name: "Example Chat", Public: true, Plain: true, ImagesOut: true, Language: l.language, Text: "Show me the chart"}))
-		// A conversation on the manager's own computer may also name a file in its working directory (#14462).
-		golden(t, "channel_message.images_out_local."+l.name, prompts.RenderChannelMessage(prompts.ChannelMessage{Persona: true,
-			Name: "WeChat", Plain: true, Asks: true, ImagesOut: true, LocalImages: true, Language: l.language, Text: "Show me the chart"}))
+		golden(t, "channel_message.images_out."+l.name, prompts.RenderChannelMessage(prompts.ChannelMessage{Persona: true, Name: "WeChat", Plain: true, Asks: true, ImagesOut: true, Language: l.language, Text: "Show me the chart"}))
+		golden(t, "channel_mention_message.images_out."+l.name, prompts.RenderChannelMessage(prompts.ChannelMessage{Persona: true, Name: "Example Chat", Public: true, Plain: true, ImagesOut: true, Language: l.language, Text: "Show me the chart"}))
+		golden(t, "channel_message.images_out_local."+l.name, prompts.RenderChannelMessage(prompts.ChannelMessage{Persona: true, Name: "WeChat", Plain: true, Asks: true, ImagesOut: true, LocalImages: true, Language: l.language, Text: "Show me the chart"}))
+		golden(t, "channel_message.files_out_local."+l.name, prompts.RenderChannelMessage(prompts.ChannelMessage{Persona: true, Name: "WeChat", Plain: true, Asks: true, ImagesOut: true, LocalImages: true, LocalFiles: true, Language: l.language, Text: "Send the audio file"}))
 	}
 }
 

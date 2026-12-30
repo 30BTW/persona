@@ -360,6 +360,12 @@ func sendKey(gen uint64, p wire.ChannelSendParams) string {
 		writeLenField(h, img.Mime)
 		writeLenField(h, img.Data)
 	}
+	writeLenField(h, strconv.Itoa(len(p.Files)))
+	for _, f := range p.Files {
+		writeLenField(h, f.Name)
+		writeLenField(h, f.Mime)
+		writeLenField(h, f.Data)
+	}
 	if p.Ask != nil {
 		ask, _ := json.Marshal(p.Ask)
 		writeLenField(h, string(ask))

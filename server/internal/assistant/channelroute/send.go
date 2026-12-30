@@ -16,14 +16,22 @@ var (
 	channelObserveLogf = log.Printf
 )
 
-// SendPieces delivers the answer in the pieces the channel can hold and attaches images to the last piece.
-func SendPieces(view channel.View, reply channel.SendParams, card proto.ToneCardRef, collectImages func(string) (string, []channel.Blob), send func(map[string]any) error) error {
+// SendPieces delivers the answer in the pieces the channel can hold, attaches images to the last text piece,
+// and emits each outbound file in its own follow-up channel.send frame (ref#file-1, ref#file-2, ...) so each
+// large attachment stays below RPC frame limits and gets its own upload timeout and idempotent retry budget.
+func SendPieces(view channel.View, reply channel.SendParams, card proto.ToneCardRef, collectMedia func(string) (string, []channel.Blob, []channel.Blob), send func(map[string]any) error) error {
 	text := channel.TrimAnswer(reply.Text)
-	var images []channel.Blob
-	if view.Capabilities.ImagesOut && (reply.Kind == channel.OutAnswer || reply.Kind == channel.OutPush) {
-		text, images = collectImages(text)
+	var images, files []channel.Blob
+	if collectMedia != nil && (reply.Kind == channel.OutAnswer || reply.Kind == channel.OutPush) {
+		text, images, files = collectMedia(text)
 	}
-	if text == "" && len(images) == 0 {
+	if !view.Capabilities.ImagesOut {
+		images = nil
+	}
+	if !view.Capabilities.FilesOut || reply.Kind != channel.OutAnswer || view.Kind == channel.KindMention {
+		files = nil
+	}
+	if text == "" && len(images) == 0 && len(files) == 0 {
 		return nil
 	}
 	// Evaluate Layer 1 visible-write observation once on the full unsplit text before channel.Split
@@ -33,15 +41,31 @@ func SendPieces(view channel.View, reply channel.SendParams, card proto.ToneCard
 	if view.Kind != channel.KindMention && reply.Kind == channel.OutAnswer && text != "" {
 		obsPrep = ObserveReplyEnvelope(text, nil, nil)
 	}
-	pieces := channel.Split(text, view.Capabilities.MaxText)
-	for index, piece := range pieces {
-		ref := reply.Ref
-		if len(pieces) > 1 {
-			ref = fmt.Sprintf("%s#%d", ref, index)
+	if text != "" || len(images) > 0 {
+		pieces := channel.Split(text, view.Capabilities.MaxText)
+		for index, piece := range pieces {
+			ref := reply.Ref
+			if len(pieces) > 1 {
+				ref = fmt.Sprintf("%s#%d", ref, index)
+			}
+			params := map[string]any{"channel": view.ID, "ref": ref, "text": piece, "kind": reply.Kind, "reply_to": reply.ReplyTo, "tone_card": card}
+			if index == len(pieces)-1 && len(images) > 0 {
+				params["images"] = images
+			}
+			if err := send(params); err != nil {
+				return err
+			}
 		}
-		params := map[string]any{"channel": view.ID, "ref": ref, "text": piece, "kind": reply.Kind, "reply_to": reply.ReplyTo, "tone_card": card}
-		if index == len(pieces)-1 && len(images) > 0 {
-			params["images"] = images
+	}
+	for index, file := range files {
+		params := map[string]any{
+			"channel":   view.ID,
+			"ref":       fmt.Sprintf("%s#file-%d", reply.Ref, index+1),
+			"text":      "",
+			"kind":      reply.Kind,
+			"reply_to":  reply.ReplyTo,
+			"tone_card": card,
+			"files":     []channel.Blob{file},
 		}
 		if err := send(params); err != nil {
 			return err

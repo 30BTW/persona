@@ -1,4 +1,5 @@
 {
+  "chat.files_not_sent": "以下文件没发出去：{names}。",
   "chat.hub_error": "没交给 Persona：hub 那边出错了，等一下再发。",
   "chat.images_not_sent": "有 {count} 张图片没发出去。",
   "chat.send_context": "微信拒收了这条消息。用已绑定的微信账号给机器人发一条新消息后，可以再试。",

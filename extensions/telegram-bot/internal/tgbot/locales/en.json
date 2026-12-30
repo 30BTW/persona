@@ -8,6 +8,7 @@
   "bot.via": "Telegram Bot API",
   "button.confirm": "Tap again: {title}",
   "button.yes": "Yes",
+  "chat.files_not_sent": "Couldn't send {count} file(s).",
   "chat.hub_error": "Didn't reach Persona: something went wrong on the hub. Send it again in a bit.",
   "chat.images_not_sent": "Couldn't send {count} picture(s).",
   "chat.press_again": "Tap the same button again to confirm.",

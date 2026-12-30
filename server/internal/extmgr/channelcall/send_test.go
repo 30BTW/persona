@@ -74,15 +74,33 @@ func TestSendAgain(t *testing.T) {
 	}
 }
 
-// A channel gets only what it says it takes (#11986 for pictures).
+// A channel gets only what it says it takes (#11986 for pictures, #14462 for files).
 func TestSendGivesWhatTheChannelTakes(t *testing.T) {
-	p := channel.SendParams{Ref: "r", Text: "look", Images: []channel.Blob{{MIME: "image/png"}}, Ask: ask}
-	for _, caps := range []channel.Capabilities{{Asks: channel.AsksText}, {Asks: channel.AsksText, ImagesOut: true}, {Asks: channel.AsksButtons}, buttons} {
+	p := channel.SendParams{
+		Ref:    "r",
+		Text:   "look",
+		Images: []channel.Blob{{MIME: "image/png"}},
+		Files:  []channel.Blob{{Name: "track.mp3", MIME: "audio/mpeg", Data: []byte("ID3")}},
+		Ask:    ask,
+	}
+	all := buttons
+	all.FilesOut = true
+	for _, caps := range []channel.Capabilities{
+		{Asks: channel.AsksText},
+		{Asks: channel.AsksText, ImagesOut: true},
+		{Asks: channel.AsksText, FilesOut: true},
+		{Asks: channel.AsksButtons},
+		buttons,
+		all,
+	} {
 		f := &failing{}
 		if _, err := Send(t.Context(), f.call, caps, p); err != nil {
 			t.Fatal(err)
 		}
-		if got := f.got[0].(channel.SendParams); (len(got.Images) == 1) != caps.ImagesOut || (got.Ask != nil) != (caps.Asks == channel.AsksButtons) || got.Text != "look" {
+		if got := f.got[0].(channel.SendParams); (len(got.Images) == 1) != caps.ImagesOut ||
+			(len(got.Files) == 1) != caps.FilesOut ||
+			(got.Ask != nil) != (caps.Asks == channel.AsksButtons) ||
+			got.Text != "look" {
 			t.Errorf("%+v got %+v", caps, got)
 		}
 	}

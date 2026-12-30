@@ -58,6 +58,9 @@ func Send(ctx context.Context, program Program, caps channel.Capabilities, p cha
 	if !caps.ImagesOut {
 		p.Images = nil // only a channel that says it sends pictures gets them (#11986)
 	}
+	if !caps.FilesOut {
+		p.Files = nil // only a channel that says it sends files gets them (#14462)
+	}
 	if caps.Asks != channel.AsksButtons {
 		p.Ask = nil
 	}

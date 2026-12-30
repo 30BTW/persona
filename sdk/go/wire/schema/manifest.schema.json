@@ -1749,6 +1749,7 @@
         "images_in": {"type": "boolean"},
         "images_out": {"type": "boolean", "description": "It can send pictures: the hub puts an answer's pictures in channel.send's images instead of leaving them as Markdown in the text."},
         "files_in": {"type": "boolean"},
+        "files_out": {"type": "boolean", "description": "It can send files: the hub puts an answer's local files in channel.send's files instead of leaving them as text."},
         "voice_in": {"type": "boolean"},
         "format": {"type": "string", "enum": ["markdown", "plain"]},
         "max_text": {"type": "integer", "minimum": 0},

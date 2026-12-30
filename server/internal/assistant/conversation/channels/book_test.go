@@ -428,7 +428,7 @@ func TestAWorkReceiptIsKeptUntilItsWorkIsOver(t *testing.T) {
 		t.Helper()
 		b.Report() // reads the state
 		if err := b.SendPieces(t.Context(), work, call, im, channel.SendParams{Ref: ref, Text: "On it.", Kind: channel.OutAnswer, ReplyTo: ref},
-			"s", proto.ToneCardRef{}, func(_ channel.View, text string) (string, []channel.Blob) { return text, nil }, nil, nil); err != nil {
+			"s", proto.ToneCardRef{}, func(_ channel.View, text string) (string, []channel.Blob, []channel.Blob) { return text, nil, nil }, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

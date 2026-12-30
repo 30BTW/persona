@@ -8,6 +8,7 @@
   "bot.via": "Telegram Bot API",
   "button.confirm": "再点一次确认：{title}",
   "button.yes": "确定",
+  "chat.files_not_sent": "有 {count} 个文件没发出去。",
   "chat.hub_error": "没交给 Persona：hub 那边出错了，等一下再发。",
   "chat.images_not_sent": "有 {count} 张图片没发出去。",
   "chat.press_again": "再点一次同一个按钮确认。",

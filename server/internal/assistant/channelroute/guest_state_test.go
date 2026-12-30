@@ -459,7 +459,7 @@ func TestSendPiecesEmptyMultiPieceImagesAndMidStreamFailure(t *testing.T) {
 			view,
 			channel.SendParams{Ref: "ans-1", Text: "First piece.\nSecond piece.\nThird piece.", Kind: channel.OutAnswer, ReplyTo: "m1"},
 			proto.ToneCardRef{},
-			func(text string) (string, []channel.Blob) { return text, blobs },
+			func(text string) (string, []channel.Blob, []channel.Blob) { return text, blobs, nil },
 			func(params map[string]any) error {
 				sent = append(sent, params)
 				return nil

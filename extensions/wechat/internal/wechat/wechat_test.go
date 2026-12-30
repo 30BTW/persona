@@ -86,6 +86,8 @@ type fakeILink struct {
 	uploadReq  []map[string]any  // getuploadurl's requests
 	uploads    map[string][]byte // what the CDN took, by the download reference it answered
 	pictures   []sentPicture
+	files      []sentFile
+	videos     []sentVideo
 	// failUploads: how many CDN uploads to answer HTTP 500, once okUploads uploads were kept.
 	failUploads int
 	okUploads   int
@@ -114,6 +116,19 @@ type sentPicture struct {
 	To, Context, Query, AESKey string
 	ItemKey                    string // the image_item's own aeskey: the hex key
 	EncryptType, MidSize       float64
+}
+
+// sentFile is a file_item the bot sent.
+type sentFile struct {
+	To, Context, Query, AESKey string
+	FileName, Len              string
+	EncryptType                float64
+}
+
+// sentVideo is a video_item the bot sent.
+type sentVideo struct {
+	To, Context, Query, AESKey string
+	EncryptType, VideoSize     float64
 }
 
 func newFakeILink(t *testing.T) *fakeILink {
@@ -213,6 +228,17 @@ func (f *fakeILink) serve(w http.ResponseWriter, r *http.Request) {
 				f.pictures = append(f.pictures, sentPicture{To: msg["to_user_id"].(string), Context: msg["context_token"].(string),
 					Query: media["encrypt_query_param"].(string), AESKey: media["aes_key"].(string), ItemKey: fmt.Sprint(pic["aeskey"]),
 					EncryptType: media["encrypt_type"].(float64), MidSize: pic["mid_size"].(float64)})
+			} else if fileItem, ok := item["file_item"].(map[string]any); ok {
+				media := fileItem["media"].(map[string]any)
+				f.files = append(f.files, sentFile{To: msg["to_user_id"].(string), Context: msg["context_token"].(string),
+					Query: media["encrypt_query_param"].(string), AESKey: media["aes_key"].(string),
+					FileName: fileItem["file_name"].(string), Len: fileItem["len"].(string),
+					EncryptType: media["encrypt_type"].(float64)})
+			} else if vidItem, ok := item["video_item"].(map[string]any); ok {
+				media := vidItem["media"].(map[string]any)
+				f.videos = append(f.videos, sentVideo{To: msg["to_user_id"].(string), Context: msg["context_token"].(string),
+					Query: media["encrypt_query_param"].(string), AESKey: media["aes_key"].(string),
+					EncryptType: media["encrypt_type"].(float64), VideoSize: vidItem["video_size"].(float64)})
 			} else {
 				f.sent = append(f.sent, sentText{To: msg["to_user_id"].(string), Context: msg["context_token"].(string),
 					Text: item["text_item"].(map[string]any)["text"].(string)})

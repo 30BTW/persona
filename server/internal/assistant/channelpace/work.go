@@ -41,7 +41,7 @@ type WorkPort interface {
 
 // SendPieces covers both the automatic turn answer and an explicitly anchored reply. Only
 // channels returning a receipt opt into settlement. Neither the task list nor the session ID leaves the manager.
-func SendPieces(ctx context.Context, p WorkPort, call channelroute.ChannelsCall, id string, reply channel.SendParams, session string, card proto.ToneCardRef, collect func(channel.View, string) (string, []channel.Blob), current func() bool, into func(map[string]any) bool) error {
+func SendPieces(ctx context.Context, p WorkPort, call channelroute.ChannelsCall, id string, reply channel.SendParams, session string, card proto.ToneCardRef, collect func(channel.View, string) (string, []channel.Blob, []channel.Blob), current func() bool, into func(map[string]any) bool) error {
 	v, ok, err := p.PluginView(ctx, id)
 	if err != nil {
 		return err
@@ -57,7 +57,11 @@ func SendPieces(ctx context.Context, p WorkPort, call channelroute.ChannelsCall,
 		p.Unlock()
 	}
 	var receipt string
-	err = channelroute.SendPieces(v, reply, card, func(text string) (string, []channel.Blob) { return collect(v, text) }, func(params map[string]any) error {
+	var collectMedia func(string) (string, []channel.Blob, []channel.Blob)
+	if collect != nil {
+		collectMedia = func(text string) (string, []channel.Blob, []channel.Blob) { return collect(v, text) }
+	}
+	err = channelroute.SendPieces(v, reply, card, collectMedia, func(params map[string]any) error {
 		if current != nil && !current() {
 			return ErrAdmissionChanged
 		}

@@ -18,6 +18,9 @@ func TestPublishedManifestMatchesRuntime(t *testing.T) {
 	if m.ID != tgbot.ExtID || m.Version != program().Version || version != m.Version {
 		t.Fatal("manifest/runtime identity mismatch")
 	}
+	if len(m.Contributes.Channel) != 1 || !m.Contributes.Channel[0].Capabilities.FilesOut || !tgbot.Channel().Capabilities.FilesOut {
+		t.Fatal("files_out must be enabled in both manifest and runtime")
+	}
 	if !reflect.DeepEqual(m.Contributes.Connectors, []wire.ConnectorItem{tgbot.Item()}) ||
 		!reflect.DeepEqual(m.Contributes.Channel, []wire.ChannelItem{tgbot.Channel()}) {
 		t.Fatal("manifest/runtime contributions differ")

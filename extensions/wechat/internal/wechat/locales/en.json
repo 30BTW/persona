@@ -1,4 +1,5 @@
 {
+  "chat.files_not_sent": "Couldn't send file(s): {names}.",
   "chat.hub_error": "Didn't reach Persona: something went wrong on the hub. Send it again in a bit.",
   "chat.images_not_sent": "Couldn't send {count} picture(s).",
   "chat.send_context": "WeChat refused this message. Sending a new message to the bot from the bound WeChat account may restore delivery.",

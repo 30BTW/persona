@@ -2,6 +2,8 @@
   "extra_images": "additional images",
   "image_too_large": "an image too large to scale down",
   "image_link": "Image: {alt} {url}",
+  "file_link": "File: {name} ({path})",
+  "file_link_machine": "File: {name} (on {machine}: {path})",
   "unnamed": "unnamed",
   "unsupported_file": "file “{name}”",
   "not_sent": "Not sent: {error}",

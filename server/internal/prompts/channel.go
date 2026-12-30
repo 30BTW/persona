@@ -40,6 +40,9 @@ type ChannelMessage struct {
 	// LocalImages: with ImagesOut, a picture may also be a file in the conversation's working directory, named by its
 	// absolute path (#14462): the conversation runs on the manager's own computer.
 	LocalImages bool
+	// LocalFiles: with FilesOut, a private reply on the manager's own computer may attach local files from the
+	// conversation's working directory on standalone lines as [label](/abs/path) (#14462).
+	LocalFiles bool
 	// ToneCard is a public mention's tone card block (RenderToneCard, as the owner; docs/assistant/tone-cards.md), shown
 	// after the public caution, which wins over it; "" (no card, or a private message) adds nothing.
 	ToneCard string

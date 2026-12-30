@@ -97,7 +97,7 @@ func TestUploadImageAndSendImage(t *testing.T) {
 	if plain, err := DecryptECB(cdn.body, key); err != nil || !bytes.Equal(plain, pic) {
 		t.Fatalf("the CDN got something else: %v", err)
 	}
-	if up != (Uploaded{Query: "DL", KeyHex: req["aeskey"].(string), CipherSize: len(cdn.body)}) {
+	if up != (Uploaded{Query: "DL", KeyHex: req["aeskey"].(string), RawSize: len(pic), CipherSize: len(cdn.body)}) {
 		t.Fatalf("uploaded %+v", up)
 	}
 

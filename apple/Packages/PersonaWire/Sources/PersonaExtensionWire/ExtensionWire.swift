@@ -3486,6 +3486,9 @@ public struct ExtensionChannelCapabilities: Codable, Hashable, Sendable, LossyDe
     /// Markdown in the text.
     @LossyOptional public var imagesOut: Bool?
     @LossyOptional public var filesIn: Bool?
+    /// It can send files: the hub puts an answer's local files in channel.send's files instead of leaving them as
+    /// text.
+    @LossyOptional public var filesOut: Bool?
     @LossyOptional public var voiceIn: Bool?
     @LossyOptional public var format: String?
     @LossyOptional public var maxText: Int?
@@ -3498,10 +3501,11 @@ public struct ExtensionChannelCapabilities: Codable, Hashable, Sendable, LossyDe
     @LossyOptional public var progress: Bool?
     @LossyOptional public var threads: Bool?
 
-    public init(imagesIn: Bool? = nil, imagesOut: Bool? = nil, filesIn: Bool? = nil, voiceIn: Bool? = nil, format: String? = nil, maxText: Int? = nil, asks: String? = nil, push: Bool? = nil, replyOnly: Bool? = nil, typing: Bool? = nil, progress: Bool? = nil, threads: Bool? = nil) {
+    public init(imagesIn: Bool? = nil, imagesOut: Bool? = nil, filesIn: Bool? = nil, filesOut: Bool? = nil, voiceIn: Bool? = nil, format: String? = nil, maxText: Int? = nil, asks: String? = nil, push: Bool? = nil, replyOnly: Bool? = nil, typing: Bool? = nil, progress: Bool? = nil, threads: Bool? = nil) {
         self._imagesIn = LossyOptional(wrappedValue: imagesIn)
         self._imagesOut = LossyOptional(wrappedValue: imagesOut)
         self._filesIn = LossyOptional(wrappedValue: filesIn)
+        self._filesOut = LossyOptional(wrappedValue: filesOut)
         self._voiceIn = LossyOptional(wrappedValue: voiceIn)
         self._format = LossyOptional(wrappedValue: format)
         self._maxText = LossyOptional(wrappedValue: maxText)
@@ -3517,6 +3521,7 @@ public struct ExtensionChannelCapabilities: Codable, Hashable, Sendable, LossyDe
         case imagesIn = "images_in"
         case imagesOut = "images_out"
         case filesIn = "files_in"
+        case filesOut = "files_out"
         case voiceIn = "voice_in"
         case format
         case maxText = "max_text"

@@ -151,6 +151,7 @@
         "reply_to": {"type": "string", "description": "The owner's message it answers (ChannelMessage.id)."},
         "work_pending": {"type": "boolean", "description": "Experimental. This answer reports progress while the conversation still supervises open work."},
         "images": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/ChannelBlob"}, "description": "Pictures to send after text, in order, to a channel with capabilities.images_out only: JPEG or PNG of at most 3 MB each. text may then be empty. They belong to this ref: sent once with it, like the text."},
+        "files": {"type": "array", "maxItems": 4, "items": {"$ref": "#/$defs/ChannelBlob"}, "description": "Files to send after text and images, in order, to a channel with capabilities.files_out only: at most 4 files per answer and at most 16 MiB each. text may then be empty. They belong to this ref: sent once with it, like the text."},
         "ask": {"$ref": "#/$defs/ChannelAsk", "description": "The buttons under a question (kind ask), to a channel with capabilities.asks buttons only. text asks the question in full, so it still reads without them."}
       },
       "required": ["contribution", "ref", "text", "kind"]

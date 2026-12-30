@@ -163,7 +163,7 @@ func TestSendStopsOnSameAccountCredentialRotationAndResumesWithNewClient(t *test
 	pr, kept := bot.progress[p.Ref]
 	bot.mu.Unlock()
 	parts := splitText(p.Text)
-	ids := sendIDsOf(p.Ref, credsA.UserID, 1, messageSum(parts, nil), len(parts), 0)
+	ids := sendIDsOf(p.Ref, credsA.UserID, 1, messageSum(parts, nil), len(parts), 0, 0)
 	if !kept || len(pr.done) != 1 || !pr.done[ids.parts[0]] || pr.done[ids.parts[1]] {
 		t.Fatalf("progress across same-account rotation = %+v (kept=%v), want only the first piece confirmed", pr, kept)
 	}

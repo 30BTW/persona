@@ -240,19 +240,20 @@ func (b *Bot) sendStillBound(c *ilink.Client, creds *ilink.Credentials) bool {
 }
 
 // sendIn is the hub's channel.send that came in during sending generation gen (Bot.sendGen): text to the owner, in the
-// chat of their latest message, then its pictures. Before the owner has written to the bot there is no context token,
-// and nothing can be sent: errCannotSend. A send that starts after the binding changed (it waited for an earlier send of
-// its ref) was for a WeChat no longer bound, and sends nothing: errRebound.
+// chat of their latest message, then its pictures and files. Before the owner has written to the bot there is no
+// context token, and nothing can be sent: errCannotSend. A send that starts after the binding changed (it waited for
+// an earlier send of its ref) was for a WeChat no longer bound, and sends nothing: errRebound.
 //
-// A picture that cannot be sent (not a picture, too large, or refused by WeChat in a way that does not pass) is skipped
-// and the pictures after it go on; a last text then tells the owner how many were not sent. A failure that may pass
+// A picture or file that cannot be sent (invalid payload, too large, or refused by WeChat in a way that does not pass)
+// is skipped and the items after it go on; a last text then tells the owner what was not sent. A failure that may pass
 // stops the send (sendFailed), and so does sendDeadline: the hub sends the same ref again, and what WeChat confirmed of
-// it is remembered by ref (sendProgress), so the next send of the ref goes on from the piece or picture that failed.
+// it is remembered by ref (sendProgress), so the next send of the ref goes on from the piece, picture or file that
+// failed.
 func (b *Bot) sendIn(ctx context.Context, gen uint64, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
 	parts := splitText(p.Text)
 	sum := ""
 	if p.Ref != "" {
-		sum = messageSum(parts, p.Images)
+		sum = messageSum(parts, p.Images, p.Files...)
 	}
 	b.mu.Lock()
 	if gen != b.sendGen {
@@ -317,11 +318,42 @@ func (b *Bot) sendIn(ctx context.Context, gen uint64, p wire.ChannelSendParams) 
 		}
 		return serverID, err
 	}
-	ids := sendIDsOf(p.Ref, peer, round, sum, len(parts), len(p.Images))
+	sendFileMsg := func(id, fileName string, upload ilink.Uploaded) (string, error) {
+		if !b.sendStillBound(c, creds) {
+			return "", errSendBindingChanged
+		}
+		serverID, err := c.SendFile(ctx, peer, contextToken, id, fileName, upload)
+		if refreshContext(err) {
+			if !b.sendStillBound(c, creds) {
+				return "", errSendBindingChanged
+			}
+			return c.SendFile(ctx, peer, contextToken, id, fileName, upload)
+		}
+		return serverID, err
+	}
+	sendVideoMsg := func(id string, upload ilink.Uploaded) (string, error) {
+		if !b.sendStillBound(c, creds) {
+			return "", errSendBindingChanged
+		}
+		serverID, err := c.SendVideo(ctx, peer, contextToken, id, upload)
+		if refreshContext(err) {
+			if !b.sendStillBound(c, creds) {
+				return "", errSendBindingChanged
+			}
+			return c.SendVideo(ctx, peer, contextToken, id, upload)
+		}
+		return serverID, err
+	}
+	ids := sendIDsOf(p.Ref, peer, round, sum, len(parts), len(p.Images), len(p.Files))
 	pr := b.resume(p.Ref, gen, ids)
-	if textDone, imagesDone := countIn(pr.done, ids.parts), countIn(pr.done, ids.images); textDone > 0 || imagesDone > 0 {
-		log.Printf("wechat: send reply_to=%q ref=%q resume text=%d/%d image=%d/%d",
-			p.ReplyTo, p.Ref, textDone, len(parts), imagesDone, len(p.Images))
+	if textDone, imagesDone, filesDone := countIn(pr.done, ids.parts), countIn(pr.done, ids.images), countIn(pr.done, ids.files); textDone > 0 || imagesDone > 0 || filesDone > 0 {
+		if len(p.Files) > 0 {
+			log.Printf("wechat: send reply_to=%q ref=%q resume text=%d/%d image=%d/%d file=%d/%d",
+				p.ReplyTo, p.Ref, textDone, len(parts), imagesDone, len(p.Images), filesDone, len(p.Files))
+		} else {
+			log.Printf("wechat: send reply_to=%q ref=%q resume text=%d/%d image=%d/%d",
+				p.ReplyTo, p.Ref, textDone, len(parts), imagesDone, len(p.Images))
+		}
 	}
 	failed := func(cause error) (wire.ChannelSendResult, error) {
 		b.keep(p.Ref, gen, pr)
@@ -371,7 +403,11 @@ func (b *Bot) sendIn(ctx context.Context, gen uint64, p wire.ChannelSendParams) 
 		}
 		pr.done[id] = true
 	}
-	if n := countIn(pr.skipped, ids.images); n > 0 {
+	for i, f := range p.Files {
+		id := ids.files[i]
+		if pr.done[id] {
+			continue
+		}
 		if b.sendGeneration() != gen {
 			log.Printf("wechat: send reply_to=%q ref=%q stopped: the WeChat it came in for is no longer bound", p.ReplyTo, p.Ref)
 			return wire.ChannelSendResult{}, errRebound
@@ -379,9 +415,55 @@ func (b *Bot) sendIn(ctx context.Context, gen uint64, p wire.ChannelSendParams) 
 		if !b.sendStillBound(c, creds) {
 			return failed(nil)
 		}
-		note := t(b.lang(), "chat.images_not_sent", "count", strconv.Itoa(n))
-		if err := b.sendPiece(ctx, sendText, gen, true, peer, p.ReplyTo, p.Ref, "note", ids.note(n), note); err != nil {
-			return failed(err)
+		up := pr.uploaded(id)
+		result, cause := b.sendFile(ctx, c, sendFileMsg, sendVideoMsg, func() bool { return b.sendStillBound(c, creds) }, gen, peer, p.ReplyTo, p.Ref, id, i, len(p.Files), f, &up)
+		switch result {
+		case imageFailed:
+			pr.upload, pr.uploadOf = up, id
+			return failed(cause)
+		case imageSkipped:
+			pr.skipped[id] = true
+		}
+		pr.done[id] = true
+	}
+	if n := countIn(pr.skipped, ids.images); n > 0 {
+		noteID := ids.note(n)
+		if !pr.done[noteID] {
+			if b.sendGeneration() != gen {
+				log.Printf("wechat: send reply_to=%q ref=%q stopped: the WeChat it came in for is no longer bound", p.ReplyTo, p.Ref)
+				return wire.ChannelSendResult{}, errRebound
+			}
+			if !b.sendStillBound(c, creds) {
+				return failed(nil)
+			}
+			note := t(b.lang(), "chat.images_not_sent", "count", strconv.Itoa(n))
+			if err := b.sendPiece(ctx, sendText, gen, true, peer, p.ReplyTo, p.Ref, "note", noteID, note); err != nil {
+				return failed(err)
+			}
+			pr.done[noteID] = true
+		}
+	}
+	var skippedFiles []string
+	for i, f := range p.Files {
+		if pr.skipped[ids.files[i]] {
+			skippedFiles = append(skippedFiles, outboundFileName(f, isVideoMIME(f.Mime)))
+		}
+	}
+	if len(skippedFiles) > 0 {
+		noteID := ids.fileNote(len(skippedFiles))
+		if !pr.done[noteID] {
+			if b.sendGeneration() != gen {
+				log.Printf("wechat: send reply_to=%q ref=%q stopped: the WeChat it came in for is no longer bound", p.ReplyTo, p.Ref)
+				return wire.ChannelSendResult{}, errRebound
+			}
+			if !b.sendStillBound(c, creds) {
+				return failed(nil)
+			}
+			note := t(b.lang(), "chat.files_not_sent", "names", strings.Join(skippedFiles, ", "))
+			if err := b.sendPiece(ctx, sendText, gen, true, peer, p.ReplyTo, p.Ref, "file_note", noteID, note); err != nil {
+				return failed(err)
+			}
+			pr.done[noteID] = true
 		}
 	}
 	b.forget(p.Ref, gen)
@@ -404,28 +486,31 @@ var sendDeadline = 100 * time.Second
 // answer's pictures again each time it sends the answer, and a picture it could not fetch stays a link in the text:
 // its retry of an answer may differ.) Without a ref the ids are random.
 type sendIDs struct {
-	ref, peer, sum string
-	round          int
-	parts, images  []string
+	ref, peer, sum       string
+	round                int
+	parts, images, files []string
 }
 
-// newSendIDs are the ids of parts and images sent to peer under ref in round.
-func newSendIDs(ref, peer string, round int, parts []string, images []wire.ChannelBlob) sendIDs {
+// newSendIDs are the ids of parts, images and optional files sent to peer under ref in round.
+func newSendIDs(ref, peer string, round int, parts []string, images []wire.ChannelBlob, files ...wire.ChannelBlob) sendIDs {
 	sum := ""
 	if ref != "" {
-		sum = messageSum(parts, images)
+		sum = messageSum(parts, images, files...)
 	}
-	return sendIDsOf(ref, peer, round, sum, len(parts), len(images))
+	return sendIDsOf(ref, peer, round, sum, len(parts), len(images), len(files))
 }
 
-// sendIDsOf are the ids of n text pieces and m pictures whose digest is sum (messageSum).
-func sendIDsOf(ref, peer string, round int, sum string, n, m int) sendIDs {
+// sendIDsOf are the ids of n text pieces, m pictures and k files whose digest is sum (messageSum).
+func sendIDsOf(ref, peer string, round int, sum string, n, m, k int) sendIDs {
 	ids := sendIDs{ref: ref, peer: peer, sum: sum, round: round}
 	for i := range n {
 		ids.parts = append(ids.parts, ids.id("text", i))
 	}
 	for i := range m {
 		ids.images = append(ids.images, ids.id("image", i))
+	}
+	for i := range k {
+		ids.files = append(ids.files, ids.id("file", i))
 	}
 	return ids
 }
@@ -476,11 +561,11 @@ func (b *Bot) roundLocked(ref, sum string) int {
 // the call came in (Bot.sendGen) and the message's content, so a send to a WeChat bound later is not answered with
 // what was sent to one before.
 func sendKey(gen uint64, p wire.ChannelSendParams) string {
-	return strconv.FormatUint(gen, 10) + ":" + messageSum(splitText(p.Text), p.Images)
+	return strconv.FormatUint(gen, 10) + ":" + messageSum(splitText(p.Text), p.Images, p.Files...)
 }
 
-// messageSum is a digest of a send's text pieces and pictures: what tells one message under a ref from another.
-func messageSum(parts []string, images []wire.ChannelBlob) string {
+// messageSum is a digest of a send's text pieces, pictures and files: what tells one message under a ref from another.
+func messageSum(parts []string, images []wire.ChannelBlob, files ...wire.ChannelBlob) string {
 	h := sha256.New()
 	for _, part := range parts {
 		_, _ = fmt.Fprintf(h, "text %d\n", len(part))
@@ -490,11 +575,22 @@ func messageSum(parts []string, images []wire.ChannelBlob) string {
 		_, _ = fmt.Fprintf(h, "image %d\n", len(img.Data))
 		_, _ = io.WriteString(h, img.Data)
 	}
+	for _, f := range files {
+		_, _ = fmt.Fprintf(h, "file %d %d %d\n", len(f.Name), len(f.Mime), len(f.Data))
+		_, _ = io.WriteString(h, f.Name)
+		_, _ = io.WriteString(h, "\x00")
+		_, _ = io.WriteString(h, f.Mime)
+		_, _ = io.WriteString(h, "\x00")
+		_, _ = io.WriteString(h, f.Data)
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
 // note is the client_id of the text that says n pictures were not sent.
 func (s sendIDs) note(n int) string { return s.id("note", n) }
+
+// fileNote is the client_id of the text that lists n files that were not sent.
+func (s sendIDs) fileNote(n int) string { return s.id("file_note", n) }
 
 // id is the client_id of the piece of kind at place i; random without a ref.
 func (s sendIDs) id(kind string, i int) string {
@@ -683,6 +779,84 @@ func (b *Bot) sendImage(ctx context.Context, c *ilink.Client, send func(string, 
 		return imageSkipped, nil
 	}
 	log.Printf("%s result=failure duration=%s error_type=%s error=%v", head, took, ilink.ErrorType(err), err)
+	return imageFailed, err
+}
+
+func isVideoMIME(mime string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(mime)), "video/")
+}
+
+func outboundFileName(blob wire.ChannelBlob, isVideo bool) string {
+	if name := sanitizeFileName(blob.Name); name != "" {
+		return name
+	}
+	if isVideo {
+		return "video.mp4"
+	}
+	return "file"
+}
+
+// sendFile uploads one of the hub's file attachments (the i-th of n) to WeChat's CDN and sends it as a video_item
+// (for video/* MIME types) or file_item (all other types) with id as its client_id. *upload caches the CDN upload
+// across retries so a retry after sendmessage fails does not re-upload the payload. Permanent rejections skip only
+// that file; retryable failures, binding changes and -2 context rejections stop the send so the hub retries.
+func (b *Bot) sendFile(ctx context.Context, c *ilink.Client, sendFile func(string, string, ilink.Uploaded) (string, error), sendVideo func(string, ilink.Uploaded) (string, error), bound func() bool, gen uint64, peer, replyTo, ref, id string, i, n int, blob wire.ChannelBlob, upload *ilink.Uploaded) (imageResult, error) {
+	started := time.Now()
+	isVideo := isVideoMIME(blob.Mime)
+	kind := string(ilink.MediaFile)
+	if isVideo {
+		kind = string(ilink.MediaVideo)
+	}
+	name := outboundFileName(blob, isVideo)
+	head := fmt.Sprintf("wechat: send reply_to=%q ref=%q file=%d/%d kind=%s", replyTo, ref, i+1, n, kind)
+	data, err := base64.StdEncoding.DecodeString(blob.Data)
+	if err != nil || len(data) == 0 || len(data) > ilink.MaxFile {
+		reason := "not_base64"
+		switch {
+		case err == nil && len(data) == 0:
+			reason = "empty"
+		case err == nil:
+			reason = "too_large"
+		}
+		log.Printf("%s size=%d result=skipped reason=%s duration=%s", head, len(data), reason, time.Since(started))
+		return imageSkipped, nil
+	}
+	var serverID string
+	err = retry(ctx, func() (err error) {
+		if !bound() {
+			return errSendBindingChanged
+		}
+		if upload.Query == "" {
+			if isVideo {
+				*upload, err = c.UploadVideo(ctx, peer, data)
+			} else {
+				*upload, err = c.UploadFile(ctx, peer, data)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if isVideo {
+			serverID, err = sendVideo(id, *upload)
+		} else {
+			serverID, err = sendFile(id, name, *upload)
+		}
+		return err
+	})
+	took := time.Since(started)
+	switch {
+	case err == nil:
+		log.Printf("%s size=%d result=success duration=%s", head, len(data), took)
+		b.rememberOutbound(gen, true, peer, serverID, "", []quoteMedia{{Kind: kind, Name: name, Size: int64(len(data))}})
+		return imageSent, nil
+	case errors.Is(err, ilink.ErrSendContextRejected), errors.Is(err, errSendBindingChanged):
+		log.Printf("%s size=%d result=failure duration=%s error_type=%s error=%v", head, len(data), took, ilink.ErrorType(err), err)
+		return imageFailed, err
+	case !ilink.Retryable(err):
+		log.Printf("%s size=%d result=skipped reason=refused duration=%s error_type=%s error=%v", head, len(data), took, ilink.ErrorType(err), err)
+		return imageSkipped, nil
+	}
+	log.Printf("%s size=%d result=failure duration=%s error_type=%s error=%v", head, len(data), took, ilink.ErrorType(err), err)
 	return imageFailed, err
 }
 

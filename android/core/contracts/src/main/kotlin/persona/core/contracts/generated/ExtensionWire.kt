@@ -2662,6 +2662,11 @@ data class ExtensionChannelCapabilities(
      */
     @SerialName("images_out") val imagesOut: Boolean? = null,
     @SerialName("files_in") val filesIn: Boolean? = null,
+    /**
+     * It can send files: the hub puts an answer's local files in channel.send's files instead of leaving them as
+     * text.
+     */
+    @SerialName("files_out") val filesOut: Boolean? = null,
     @SerialName("voice_in") val voiceIn: Boolean? = null,
     val format: String? = null,
     @SerialName("max_text") val maxText: Int? = null,

@@ -2,6 +2,8 @@
   "extra_images": "その他の画像",
   "image_too_large": "縮小できなかった大きすぎる画像",
   "image_link": "画像：{alt} {url}",
+  "file_link": "ファイル：{name}（{path}）",
+  "file_link_machine": "ファイル：{name}（{machine} 上：{path}）",
   "unnamed": "名前なし",
   "unsupported_file": "ファイル「{name}」",
   "not_sent": "送信できませんでした：{error}",

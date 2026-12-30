@@ -62,8 +62,14 @@ func (p Progress) Into(ctx context.Context, ref string, took time.Duration) func
 	ended := false
 	return func(params map[string]any) bool {
 		text, _ := params["text"].(string)
-		if _, pictures := params["images"]; params["ref"] == ref && !pictures {
-			return p.edit(ctx, text)
+		_, pictures := params["images"]
+		_, files := params["files"]
+		if params["ref"] == ref && !pictures && !files {
+			if p.edit(ctx, text) {
+				ended = true
+				return true
+			}
+			return false
 		}
 		if !ended {
 			ended = true

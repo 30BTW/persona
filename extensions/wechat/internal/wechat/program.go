@@ -33,12 +33,12 @@ var Network = []string{"*.weixin.qq.com", "*.wechat.com"}
 
 // Channel is the channel it contributes (docs/extensions/channels.md): pictures, documents, videos and voice (WeChat's
 // own transcript, or decrypted audio delivered as a file when WeChat sends no transcript) come in, plain text goes out
-// in pieces WeChat takes and an answer's pictures as WeChat pictures, what agents ask is answered in text, "typing…"
-// while a turn goes on.
+// in pieces WeChat takes and an answer's pictures and files as WeChat media, what agents ask is answered in text,
+// "typing…" while a turn goes on.
 func Channel() wire.ChannelItem {
 	return wire.ChannelItem{ID: ID, Name: Name, Kind: "im", Connector: ID, Bind: "qr",
-		Description: "在个人微信里私聊机器人：扫码绑定，消息进主对话，回答以文字和图片发回", // i18n-ignore: as the hub registers it
-		Capabilities: wire.ChannelCapabilities{ImagesIn: true, ImagesOut: true, FilesIn: true, VoiceIn: true, Format: "plain",
+		Description: "在个人微信里私聊机器人：扫码绑定，消息进主对话，回答以文字、图片和文件发回", // i18n-ignore: as the hub registers it
+		Capabilities: wire.ChannelCapabilities{ImagesIn: true, ImagesOut: true, FilesIn: true, FilesOut: true, VoiceIn: true, Format: "plain",
 			MaxText: MaxText, Asks: "text", Push: true, Typing: true}}
 }
 

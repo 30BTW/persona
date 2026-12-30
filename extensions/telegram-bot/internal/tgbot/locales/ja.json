@@ -8,6 +8,7 @@
   "bot.via": "Telegram Bot API",
   "button.confirm": "もう一度押して確定：{title}",
   "button.yes": "はい",
+  "chat.files_not_sent": "{count} 件のファイルを送信できませんでした。",
   "chat.hub_error": "Persona に渡せませんでした: hub 側でエラーが発生しました。少し待ってから再送してください。",
   "chat.images_not_sent": "{count} 枚の画像を送信できませんでした。",
   "chat.press_again": "同じボタンをもう一度押すと確定します。",

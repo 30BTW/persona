@@ -134,10 +134,12 @@ func BuildChannelTurn(ctx context.Context, p TurnPort, binding Binding, v channe
 	// Files are offered where an answer's are read: in a private reply, from a conversation in the assistant directory
 	// (a new one starts there).
 	ext, root := m.PluginRunExt(v), p.LocalRoot(ctx, rt.Machine())
-	local := caps.ImagesOut && channel.PrivateReply(ext) && root.Reads() && (rt.IsNew() || root.IsDir(rt.Session().Cwd))
+	privateLocal := channel.PrivateReply(ext) && root.Reads() && (rt.IsNew() || root.IsDir(rt.Session().Cwd))
+	local := caps.ImagesOut && privateLocal
+	localFiles := caps.FilesOut && privateLocal
 	toneBlock, toneCard := p.MentionBlock(ctx, v.Kind == channel.KindMention, v.ID, string(m.ChatKind), m.ChatID, m.ChatMembers)
 	in := prompts.ChannelMessage{Persona: true, Name: v.Name, Owner: strings.TrimSpace(owner), Assistant: assistantName, Plain: caps.Format == channel.FormatPlain,
-		Asks: caps.Asks != channel.AsksNone, ImagesOut: caps.ImagesOut, LocalImages: local, Public: v.Kind == channel.KindMention,
+		Asks: caps.Asks != channel.AsksNone, ImagesOut: caps.ImagesOut, LocalImages: local, LocalFiles: localFiles, Public: v.Kind == channel.KindMention,
 		OwnerReply: prompts.OwnerReplyFor(id, v.OwnerReply), SendTools: slices.Clone(v.SendTools), Language: p.AnswerLanguage(locale),
 		Chat: m.Chat, Topic: m.Topic, Context: m.Context, Text: strings.TrimSpace(m.Text), Quote: m.Quote, Forward: m.Forward, Anchor: channelroute.AnchorID(id, m.ID),
 		Unsupported: slices.Clone(m.Unsupported), ToneCard: toneBlock}

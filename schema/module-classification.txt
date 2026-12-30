@@ -216,6 +216,7 @@ go server/internal/assistant/conversation/cardroute core
 go server/internal/assistant/cardreceipt core
 go server/internal/assistant/cardreport core
 go server/internal/assistant/channelimages core
+go server/internal/assistant/channelimages/channelfiles core
 go server/internal/assistant/channelpace core
 go server/internal/assistant/channelpace/integration core
 go server/internal/assistant/channelroute core

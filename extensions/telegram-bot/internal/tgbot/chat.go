@@ -408,6 +408,50 @@ func (b *Bot) sendIn(ctx context.Context, gen uint64, p wire.ChannelSendParams) 
 	if failedImages > 0 && ctx.Err() == nil && b.sendGeneration() == gen {
 		_, _ = c.SendMessage(ctx, creds.ChatID, t(b.lang(), "chat.images_not_sent", "count", strconv.Itoa(failedImages)), 0)
 	}
+	failedFiles := 0
+	for _, f := range p.Files {
+		if err := ctx.Err(); err != nil {
+			return wire.ChannelSendResult{}, err
+		}
+		if b.sendGeneration() != gen {
+			return wire.ChannelSendResult{}, errRebound
+		}
+		raw, derr := base64.StdEncoding.DecodeString(f.Data)
+		if derr != nil || len(raw) == 0 {
+			failedFiles++
+			continue
+		}
+		var (
+			id   int64
+			serr error
+		)
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(f.Mime)), "video/") {
+			name := sanitizeFileName(f.Name, "video.mp4")
+			id, serr = c.SendVideo(ctx, creds.ChatID, name, f.Mime, raw, replyTo)
+		} else {
+			name := sanitizeFileName(f.Name, "file")
+			id, serr = c.SendDocument(ctx, creds.ChatID, name, f.Mime, raw, replyTo)
+		}
+		if serr != nil {
+			log.Printf("telegram-bot: send file failed: %v", serr)
+			if b.sendGeneration() != gen {
+				return wire.ChannelSendResult{}, errRebound
+			}
+			if cerr := ctx.Err(); cerr != nil {
+				return wire.ChannelSendResult{}, cerr
+			}
+			if errors.Is(serr, context.Canceled) || errors.Is(serr, context.DeadlineExceeded) {
+				return wire.ChannelSendResult{}, serr
+			}
+			failedFiles++
+			continue
+		}
+		lastMsgID = id
+		replyTo = 0
+	}
+	if failedFiles > 0 && ctx.Err() == nil && b.sendGeneration() == gen {
+		_, _ = c.SendMessage(ctx, creds.ChatID, t(b.lang(), "chat.files_not_sent", "count", strconv.Itoa(failedFiles)), 0)
+	}
 	if lastMsgID > 0 {
 		return wire.ChannelSendResult{MessageID: strconv.FormatInt(lastMsgID, 10)}, nil
 	}
