@@ -112,7 +112,7 @@ func TestWeeklyManagerRollbackAndCleanReinstall(test *testing.T) {
 		if adopted != old.ID {
 			test.Fatal("failed review lost its booking")
 		}
-		checkWeekly(test, client.Switch(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"))
+		checkWeekly(test, client.manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"))
 		client.checkAlias(test, true)
 		client.rejectForeignRead(test)
 		client.send(test, "PUT", weeklySettingsPath, strings.Replace(custom, "14:30", "16:20", 1), "full", 200)

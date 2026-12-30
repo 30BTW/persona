@@ -28,7 +28,9 @@ import (
 func loadBuiltins(t *testing.T, store *db.DB, ids ...string) *extension.Registry {
 	t.Helper()
 	reg := extension.NewRegistry(t.TempDir(), store, nil, 0)
-	reg.Bootstraps = settings.BuiltinBootstraps(reviews.WeeklyBootstrap(time.UTC))
+	reg.Bootstraps = settings.BuiltinBootstraps(map[string]extension.BuiltinBootstrap{
+		reviews.WeeklyID: reviews.WeeklyBootstrap(time.UTC),
+	})
 	var called []string
 	for id, bootstrap := range reg.Bootstraps {
 		reg.Bootstraps[id] = func(ctx context.Context, store extension.Store, row extension.Record, compiled bool, check func() error) (bool, bool, error) {

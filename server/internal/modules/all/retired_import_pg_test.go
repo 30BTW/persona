@@ -37,7 +37,9 @@ func mustImport(t *testing.T, err error) {
 func importRegistry(t *testing.T, d *db.DB, dir string) *extension.Registry {
 	t.Helper()
 	r := extension.NewRegistry(dir, d, nil, 0)
-	r.Bootstraps = settings.BuiltinBootstraps(reviews.WeeklyBootstrap(time.UTC))
+	r.Bootstraps = settings.BuiltinBootstraps(map[string]extension.BuiltinBootstrap{
+		reviews.WeeklyID: reviews.WeeklyBootstrap(time.UTC),
+	})
 	sw, err := settings.ReadModuleSwitch(t.Context(), d)
 	mustImport(t, err)
 	for _, id := range sw.Off(nil) {

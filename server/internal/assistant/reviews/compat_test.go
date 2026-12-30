@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/appointments"
 	"github.com/nwverse/persona/server/internal/assistant/integrationcatalog"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -190,6 +191,7 @@ const (
 
 type weeklyClient struct {
 	WeeklyCompat
+	manager     *extmgr.Manager
 	mux         *http.ServeMux
 	unavailable atomic.Bool
 }
@@ -256,6 +258,7 @@ func startWeeklyAt(test *testing.T, database *db.DB, zone *time.Location, assist
 		test.Fatal("manager did not start")
 	}
 	client.WeeklyCompat = NewWeeklyCompat(host)
+	client.manager = host
 	BindWeekly(func() WeeklyCompat { return client.WeeklyCompat }, func(pattern string, handler http.HandlerFunc) { client.mux.HandleFunc(pattern, handler) }, func() platform.Store { return database })
 	return client
 }
@@ -274,11 +277,17 @@ func (client *weeklyClient) send(test *testing.T, method, path, body, role strin
 
 func (client *weeklyClient) checkAlias(test *testing.T, enabled bool) {
 	test.Helper()
-	view := assistantwire.ModuleSwitchView{Disabled: []string{WeeklyID}, Loaded: []string{"other"}}
-	features, err := client.Project(test.Context(), &view, []string{"module." + WeeklyID, "module.other"})
-	if err != nil || !slices.Contains(view.HotReload, WeeklyID) || slices.Contains(view.Disabled, WeeklyID) == enabled ||
-		slices.Contains(view.Loaded, WeeklyID) != enabled || slices.Contains(features, "module."+WeeklyID) != enabled || !slices.Contains(features, "module.other") {
-		test.Fatalf("alias: %+v %v %v", view, features, err)
+	view := assistantwire.ModuleSwitchView{
+		Disabled: []string{WeeklyID}, Loaded: []string{"other"}, OptIn: settings.ModuleOptIns(nil),
+	}
+	checkWeekly(test, client.manager.ProjectModuleAliases(test.Context(), &view))
+	changes := settings.NewModuleChanges(nil)
+	changes.BindAliases(client.manager)
+	features := changes.Features(test.Context(), []string{"module.other"})
+	if !slices.Contains(view.HotReload, WeeklyID) || slices.Contains(view.Disabled, WeeklyID) == enabled ||
+		slices.Contains(view.Enabled, WeeklyID) != enabled || slices.Contains(view.Loaded, WeeklyID) != enabled ||
+		slices.Contains(features, "module."+WeeklyID) != enabled || !slices.Contains(features, "module.other") {
+		test.Fatalf("alias: %+v %v", view, features)
 	}
 	input := integrationcatalog.NewInput(integrationcatalog.Read(client.host.CapabilityExtensions(test.Context())), integrationcatalog.Source[channel.View]{},
 		integrationcatalog.Source[assistantwire.IntegrationConnectorRead]{}, integrationcatalog.Source[assistantwire.IntegrationSubscriptionRead]{}, nil)
@@ -357,7 +366,7 @@ func TestWeeklyCompatArchiveAndRoutes(test *testing.T) {
 	if err := database.QueryRow(ctx, `SELECT runtime FROM extension_storage_spaces WHERE plugin=$1`, WeeklyID).Scan(&runtime); err != nil || runtime != "" {
 		test.Fatalf("archive started runtime: %q %v", runtime, err)
 	}
-	if err := client.Switch(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"); err != nil {
+	if err := client.manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"); err != nil {
 		test.Fatal(err)
 	}
 	client.checkAlias(test, true)
@@ -404,7 +413,7 @@ func TestWeeklyCompatArchiveAndRoutes(test *testing.T) {
 	if err != nil {
 		test.Fatal(err)
 	}
-	if err := client.Switch(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "disabled"}, "test"); err != nil {
+	if err := client.manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "disabled"}, "test"); err != nil {
 		test.Fatal(err)
 	}
 	client.checkAlias(test, false)
@@ -412,7 +421,7 @@ func TestWeeklyCompatArchiveAndRoutes(test *testing.T) {
 	if err := slot.SetEnabled(ctx, true, "test"); err == nil {
 		test.Fatal("stale alias re-enabled a newer installation state")
 	}
-	if err := client.Switch(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"); err != nil {
+	if err := client.manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"); err != nil {
 		test.Fatal(err)
 	}
 	req := httptest.NewRequest("GET", collection, nil)

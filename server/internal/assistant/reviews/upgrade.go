@@ -56,6 +56,13 @@ func WeeklyBootstrap(zone *time.Location) extension.BuiltinBootstrap {
 	}, retireWeekly)
 }
 
+// WeeklyBootstraps is the composition-root initial bootstrap table for the
+// weekly review; the settings table preserves this dedicated importer and
+// never substitutes a generic one.
+func WeeklyBootstraps(zone *time.Location) map[string]extension.BuiltinBootstrap {
+	return map[string]extension.BuiltinBootstrap{WeeklyID: WeeklyBootstrap(zone)}
+}
+
 func retireWeekly(ctx context.Context, tx pgx.Tx) error {
 	_, err := tx.Exec(ctx, `WITH retired AS (
 		DELETE FROM settings WHERE starts_with(key, $2) RETURNING key, value

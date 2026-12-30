@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 )
@@ -39,12 +38,6 @@ func TestWeeklyCompatMissingInstallation(test *testing.T) {
 	host.ready = true
 	if bridge.Enabled(ctx) || len(host.lookups) != 1 || host.lookups[0] != WeeklyID {
 		test.Fatalf("missing installation: %v", host.lookups)
-	}
-	if _, err := bridge.Project(ctx, &assistantwire.ModuleSwitchView{}, nil); !errors.Is(err, extension.ErrIdentity) {
-		test.Fatalf("missing alias: %v", err)
-	}
-	if err := bridge.Switch(ctx, assistantwire.ModuleSwitchUpdate{Module: "other", State: "enabled"}, "phone"); !errors.Is(err, extension.ErrIdentity) || len(host.lookups) != 1 {
-		test.Fatalf("foreign switch: %v, lookups: %v", err, host.lookups)
 	}
 	if _, err := bridge.PrepareSetting(ctx, nil); !errors.Is(err, storage.ErrUnavailable) {
 		test.Fatalf("preview without an installation: %v", err)

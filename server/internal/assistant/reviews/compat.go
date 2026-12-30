@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -372,46 +371,4 @@ func (change weeklyChange) Apply(ctx context.Context) (string, error) {
 	}
 	result, _ := json.Marshal(saved)
 	return string(result), nil
-}
-
-func (bridge WeeklyCompat) Switch(ctx context.Context, change assistantwire.ModuleSwitchUpdate, actor string) error {
-	if bridge.host == nil || change.Module != WeeklyID || !change.State.Valid() {
-		return extension.ErrIdentity
-	}
-	slot, err := bridge.host.BuiltinInstallation(ctx, WeeklyID)
-	if err != nil {
-		return err
-	}
-	return slot.SetEnabled(ctx, change.State == assistantwire.ModuleSwitchStateEnabled, actor)
-}
-
-func (bridge WeeklyCompat) Project(ctx context.Context, view *assistantwire.ModuleSwitchView, features []string) ([]string, error) {
-	if bridge.host == nil {
-		return nil, extension.ErrIdentity
-	}
-	rows, err := bridge.host.CapabilityExtensions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, row := range rows {
-		if row.ID != WeeklyID || row.Provider.Module != WeeklyID || !row.Provider.HotAlias {
-			continue
-		}
-		loaded := row.Provider.Loaded
-		view.Loaded = withAlias(view.Loaded, WeeklyID, loaded)
-		view.HotReload = withAlias(view.HotReload, WeeklyID, true)
-		view.Disabled = withAlias(view.Disabled, WeeklyID, !loaded)
-		view.Enabled = withAlias(view.Enabled, WeeklyID, loaded)
-		return withAlias(features, "module."+WeeklyID, loaded), nil
-	}
-	return nil, extension.ErrIdentity
-}
-
-func withAlias(values []string, id string, present bool) []string {
-	result := slices.DeleteFunc(slices.Clone(values), func(value string) bool { return value == id })
-	if present {
-		result = append(result, id)
-		slices.Sort(result)
-	}
-	return result
 }

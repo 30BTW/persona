@@ -18,7 +18,11 @@ func loadOneImport(t *testing.T, d *db.DB, dir, id string) {
 	t.Helper()
 	r := importRegistry(t, d, dir)
 	holdRetiredDefaults(r)
-	r.Bootstraps = map[string]extension.BuiltinBootstrap{id: r.Bootstraps[id]}
+	importer := r.Bootstraps[id]
+	if importer == nil {
+		t.Fatalf("missing non-empty bootstrap importer for %s", id)
+	}
+	r.Bootstraps = map[string]extension.BuiltinBootstrap{id: importer}
 	mustImport(t, r.Load(t.Context()))
 }
 

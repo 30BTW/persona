@@ -12,21 +12,19 @@ import (
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 // ModuleSwitch is the saved choice of which modules to run.
 type ModuleSwitch db.ModuleSwitch
 
-const (
-	cacheMonitorAlias = "cache-monitor"
-	weeklyReviewAlias = "weekly-review"
-	externalReviewID  = "external-review"
-)
+const externalReviewID = "external-review"
 
 func BuiltinModuleAliases() []string {
 	var ids []string
@@ -36,23 +34,58 @@ func BuiltinModuleAliases() []string {
 	return ids
 }
 
-func BuiltinBootstraps(weekly extension.BuiltinBootstrap) map[string]extension.BuiltinBootstrap {
-	bootstraps := map[string]extension.BuiltinBootstrap{
-		cacheMonitorAlias:   db.BootstrapOptInBuiltin,
-		"second-opinion":    db.BootstrapDefaultOnBuiltin,
-		"web-publishing":    db.BootstrapDefaultOnBuiltin,
-		"briefing":          db.BootstrapDefaultOnBuiltin,
-		"knowledge-history": db.BootstrapDefaultOnBuiltin,
+// BuiltinBootstraps returns the legacy importer table for host-owned aliases.
+// Dedicated importers in dst (the composition root's weekly review migration)
+// win. Legacy opt-in aliases stay registered even when their program is
+// absent; whether they run is decided by the registry provider and the
+// retired-evidence list. The weekly review has no generic importer: without a
+// dedicated dst entry it is never registered. Default-on entries follow only
+// the programs compiled into this build.
+func BuiltinBootstraps(dst map[string]extension.BuiltinBootstrap) map[string]extension.BuiltinBootstrap {
+	if dst == nil {
+		dst = map[string]extension.BuiltinBootstrap{}
 	}
-	if weekly != nil {
-		bootstraps[weeklyReviewAlias] = weekly
+	weeklyID := string(modapi.WeeklyReviewID)
+	for _, alias := range modapi.ExtensionAliases() {
+		if !alias.LegacyOptIn {
+			continue
+		}
+		id := string(alias.ID)
+		if _, exists := dst[id]; exists {
+			continue
+		}
+		if id == weeklyID {
+			continue
+		}
+		dst[id] = db.BootstrapOptInBuiltin
 	}
-	return bootstraps
+	aliases := BuiltinModuleAliases()
+	for _, desc := range builtinext.StandardExtensions(moduleswitch.Set{}) {
+		id := desc.Module
+		if id == "" || !slices.Contains(aliases, id) || !desc.EnabledByDefault {
+			continue
+		}
+		if _, exists := dst[id]; exists || id == weeklyID {
+			continue
+		}
+		dst[id] = db.BootstrapDefaultOnBuiltin
+	}
+	return dst
 }
 
-// ModuleOptIns combines the opt-ins known by every build with those declared by its modules.
+// ModuleOptIns combines the legacy opt-in aliases, the external review module
+// and every build-declared opt-in. Only the fixed legacy prefix is sorted; the
+// remaining lists keep declared order and duplicates are removed.
 func ModuleOptIns(extra []string) []string {
-	out := append([]string{cacheMonitorAlias, externalReviewID, weeklyReviewAlias}, modapi.OptInModules()...)
+	var legacy []string
+	for _, alias := range modapi.ExtensionAliases() {
+		if alias.LegacyOptIn {
+			legacy = append(legacy, string(alias.ID))
+		}
+	}
+	legacy = append(legacy, externalReviewID)
+	slices.Sort(legacy)
+	out := append(legacy, modapi.OptInModules()...)
 	for _, id := range extra {
 		if id != "" && !slices.Contains(out, id) {
 			out = append(out, id)

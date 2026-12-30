@@ -312,6 +312,9 @@ type ExtensionModule struct {
 	// HelloCapabilities lists the manager hello capabilities this module owns. The Hub uses it to tell an explicit
 	// disablement report apart from a module still loading without naming the extension id in Core logic.
 	HelloCapabilities []string
+	// LegacyOptIn marks old settings switches that stay importable after
+	// their program retires. Only the host table sets it.
+	LegacyOptIn bool
 }
 
 // ModuleIDForHelloCapability returns the extension module that owns a manager hello capability, if any.
@@ -324,13 +327,16 @@ func ModuleIDForHelloCapability(capability string) (ModuleID, bool) {
 	return "", false
 }
 
+// WeeklyReviewID is the host-owned legacy weekly review switch id.
+const WeeklyReviewID ModuleID = "weekly-review"
+
 // ExtensionAliases are the existing settings switches backed directly by an
 // installation. Unlike ExtensionModules they have no independent module flag.
 // Keep the host's required contributions available on builds without the programs.
 func ExtensionAliases() []ExtensionModule {
 	return []ExtensionModule{
-		{ID: "weekly-review", Contributions: []string{"ui/reviews"}, RequiresHTTP: true},
-		{ID: "cache-monitor", Contributions: []string{"ui/cache", "ui/summary"}},
+		{ID: "weekly-review", Contributions: []string{"ui/reviews"}, RequiresHTTP: true, LegacyOptIn: true},
+		{ID: "cache-monitor", Contributions: []string{"ui/cache", "ui/summary"}, LegacyOptIn: true},
 		{ID: "second-opinion", Contributions: []string{"mcp_tools/secondopinion_review"}, RequiresHTTP: true},
 		{ID: "web-publishing", Contributions: []string{"mcp_tools/webpublishing_publish", "mcp_tools/webpublishing_shares_list", "mcp_tools/webpublishing_comments_get"}, RequiresHTTP: true},
 		{ID: "knowledge-history", Contributions: []string{"api/knowledge-history"}, RequiresHTTP: true},

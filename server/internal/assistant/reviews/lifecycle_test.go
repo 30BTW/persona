@@ -234,7 +234,7 @@ func TestWeeklyMarketLifecycle(test *testing.T) {
 		client.admin(test, "POST", weeklyAdmin+"rollback", `{}`, 200)
 		rolledBack := checkLive(extension.SourceBuiltin, "16:20")
 		checkRetired(test, database, installed)
-		checkWeekly(test, client.Switch(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "disabled"}, "test"))
+		checkWeekly(test, client.manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "disabled"}, "test"))
 		checkRetired(test, database, rolledBack)
 		for _, source := range []string{extension.SourceBuiltin, extension.SourceInstalled} {
 			if source == extension.SourceInstalled {
@@ -276,7 +276,7 @@ func TestWeeklyMarketLifecycle(test *testing.T) {
 			test.Fatal("restore changed the saved entries or oversized pages")
 		}
 		client.admin(test, "PUT", weeklyAdmin+"sandbox", `{"enabled":false}`, 200)
-		checkWeekly(test, client.Switch(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"))
+		checkWeekly(test, client.manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"))
 		checkSettings("16:20")
 		checkHistory()
 		client.readyReview(test, started.ID.String())
@@ -301,7 +301,7 @@ func TestWeeklyMarketLifecycle(test *testing.T) {
 		}
 		client.handoff(test)
 		client.admin(test, "PUT", weeklyAdmin+"sandbox", `{"enabled":false}`, 200)
-		checkWeekly(test, client.Switch(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"))
+		checkWeekly(test, client.manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"))
 		weeklyRow(test, database, extension.SourceInstalled, true)
 		var list assistantwire.WeeklyReviewList
 		var settings assistantwire.WeeklyReviewSettings
@@ -356,7 +356,7 @@ func TestWeeklyMarketRollbackDuringCall(test *testing.T) {
 	}
 	client := startWeeklyAt(test, database, time.UTC, request, weeklyHome(test), ca)
 	client.handoff(test)
-	checkWeekly(test, client.Switch(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"))
+	checkWeekly(test, client.manager.SwitchModuleAlias(ctx, assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"))
 	var call admittedCall
 	select {
 	case call = <-accepted:
@@ -468,7 +468,7 @@ func TestWeeklyPurgeRetainedOffline(test *testing.T) {
 					client.handoff(test)
 					offline()
 					client.admin(test, "PUT", weeklyAdmin+"sandbox", `{"enabled":false}`, 200)
-					checkWeekly(test, client.Switch(test.Context(), assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"))
+					checkWeekly(test, client.manager.SwitchModuleAlias(test.Context(), assistantwire.ModuleSwitchUpdate{Module: WeeklyID, State: "enabled"}, "test"))
 					client.send(test, "PUT", weeklySettingsPath, custom, "full", 200)
 					live := weeklyRow(test, database, extension.SourceInstalled, true)
 					scope := weeklyScope(test, database, live)
