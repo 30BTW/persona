@@ -140,7 +140,7 @@ func TestInboxReplayOnlyHandsSelectedLarkBotMentionToMain(t *testing.T) {
 	h.Service.inbox.Release()
 
 	err := h.Service.InboxCollected(context.Background(), assistantwire.InboxRound{Round: roundPoll, Replay: true,
-		Sources: []assistantwire.InboxSource{{ID: "larkcli", Name: "Lark", Things: []connector.InboxThing{{
+		Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: true, Name: "Lark", Things: []connector.InboxThing{{
 			Thread: "thread:selected", Last: "last:selected", At: now,
 		}}}},
 	})
@@ -268,7 +268,7 @@ func TestRecoveredReplayDoesNothingWhenTwinIsDisabled(t *testing.T) {
 }
 
 func replayScopeItem(id, source, thread, last, name string, at time.Time) *record.InboxItem {
-	return &record.InboxItem{ID: id, Source: source, Account: source, AccountName: name, Kind: "build", Last: last,
+	return &record.InboxItem{ID: id, Source: source, Account: source, AccountName: name, Kind: "build", Last: last, SourceTrusted: boolPtr(source == "larkcli"),
 		StartedAt: at, UpdatedAt: at, Count: 1, Tier: record.TierAction,
 		Connector: &InboxConnector{Thread: thread, Tags: []connector.Tag{{Key: connector.TagRepo, Value: "org/private", Name: "org/private"}}}}
 }

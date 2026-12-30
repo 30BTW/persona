@@ -90,7 +90,7 @@ func freshOncallInput(key string, sev connectorwire.OncallSeverity, sentAt time.
 	return assistantwire.UrgentCallOncallInput{
 		ItemKey: key, Source: "larkcli", Title: "Example alert", Summary: "Example service errors",
 		SenderApp: "cli_example_oncall", Chat: "oc_oncall", ChatName: "Example Oncall",
-		Severity: sev, Assigned: true, SentAt: sentAt,
+		Severity: sev, Assigned: true, SentAt: sentAt, Trusted: true,
 	}
 }
 
@@ -569,7 +569,7 @@ func TestPGOncallGatesAndZeroSentAtPushesOnly(t *testing.T) {
 			tr.TrustedChats = []string{"oc_example_oncall_room"}
 			s.Triggers[assistantwire.UrgentTriggerOncall] = tr
 		}, at: day},
-		{name: "external connector source", in: func(in *assistantwire.UrgentCallOncallInput) { in.Source = "lark" }, at: day},
+		{name: "external connector source", in: func(in *assistantwire.UrgentCallOncallInput) { in.Source = "lark"; in.Trusted = false }, at: day},
 		{name: "P1 below min severity P0", mut: func(s *CallSettings) {
 			tr := s.OncallTrigger()
 			tr.MinSeverity = connectorwire.OncallSeverityP0

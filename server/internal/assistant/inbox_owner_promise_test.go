@@ -44,7 +44,7 @@ func TestOwnerPromisePrivateReminderAndActions(t *testing.T) {
 		OwnerPromise: p, Tags: []connectorwire.Tag{{Key: connectorwire.TagChat, Value: string(p.ChatID)}},
 	}
 	makeRound := func(extension bool, things ...connector.InboxThing) assistantwire.InboxRound {
-		return assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{ID: "larkcli", Name: "Example Lark", Extension: extension, Things: things}}}
+		return assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: !extension, Name: "Example Lark", Extension: extension, Things: things}}}
 	}
 	collect := func(r assistantwire.InboxRound) {
 		t.Helper()
@@ -150,7 +150,7 @@ func TestOwnerPromiseOneClickOnPostgres(t *testing.T) {
 		At: time.Now().Add(-17 * time.Minute), Tags: []connectorwire.Tag{{Key: connectorwire.TagChat, Value: string(p.ChatID)}}}
 	ignored := thing
 	ignored.Last, ignored.Thread = "om_example_ignore", "owner-promise:ignore"
-	round := assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{ID: "larkcli", Things: []connector.InboxThing{thing, ignored}}}}
+	round := assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: true, Things: []connector.InboxThing{thing, ignored}}}}
 	if err := s.InboxCollected(ctx, round); err != nil {
 		t.Fatal(err)
 	}
@@ -198,7 +198,7 @@ func TestOwnerPromiseBorderlineClassificationUsesBoundedInput(t *testing.T) {
 	thing := connector.InboxThing{Thread: "owner-promise:example", Kind: connectorwire.OwnerPromiseKind,
 		Last: "om_example_promise", OwnerPromise: p, Preview: "I've asked my AI to check.", Context: "Could you check this?",
 		At: time.Now().Add(-17 * time.Minute), Tags: []connectorwire.Tag{{Key: connectorwire.TagChat, Value: string(p.ChatID)}}}
-	round := assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{ID: "larkcli", Things: []connector.InboxThing{thing}}}}
+	round := assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: true, Things: []connector.InboxThing{thing}}}}
 	for range 2 {
 		if err := s.InboxCollected(ctx, round); err != nil {
 			t.Fatal(err)

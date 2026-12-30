@@ -1171,5 +1171,6 @@
   "error": "Error-1279",
   "at": "2026-01-03T00:24:05Z"
  },
- "mail_body_truncated": true
+ "mail_body_truncated": true,
+ "source_trusted": true
 }

@@ -326,6 +326,7 @@ the node's confirmation path for suspected outbound writes.
 | --- | --- | --- | --- |
 | B-L01 | connector/larkcli/larkcli.go | New, NewWithRunner, Connector.ID, Connector.Name, Connector.DisplayName, Connector.Profile, Connector.Manifest | Use one connector and manifest per effective profile. |
 | B-L01 | connector/larkcli/larkcli.go | Connector.Tools, Connector.Call | Offer three read tools on the selected profile. |
+| B-L01 | connector/larkcli/larkcli.go | Connector.TrustedInbox | Marker that the built-in connector carries verified privileged Inbox fields; an in-process declaration, not a manifest capability. |
 | B-L01 | connector/larkcli/larkcli.go | Call/larkcli_chats, Call/lark_chats, Call/larkcli_messages, Call/lark_messages, Call/larkcli_search, Call/lark_search | Each legacy alias reaches the same chat, message or search reader. |
 | A-L04 | connector/larkcli/larkcli.go | Connector.Status, Connector.LoginStep, Connector.Run, Connector.Logout | One pending CLI device login. Stop it on shutdown or logout. |
 | A-L05 | extensions/lark/formats/applink.go | ThreadAppLink, SourceAppLink, ThreadMessageChatID | Build new topic links and read existing links without rewriting them. |

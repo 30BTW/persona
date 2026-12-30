@@ -38,7 +38,7 @@ func TestInboxReplayRetainsSelectionBesideOlderOrNewerThreadRow(t *testing.T) {
 			selected.At = at
 			for attempt := 0; attempt < 2; attempt++ {
 				if err := h.Service.InboxCollected(ctx, assistantwire.InboxRound{Replay: true,
-					Sources: []assistantwire.InboxSource{{ID: "larkcli", Things: []connector.InboxThing{selected}}},
+					Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: true, Things: []connector.InboxThing{selected}}},
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -95,7 +95,7 @@ func TestInboxOrdinaryCollectionAdvancesLatestStoredReplay(t *testing.T) {
 	third := replayWriteFailureThing(thread, "om_third", "mention", connector.TierAction)
 	third.At = at.Add(2 * time.Second)
 	third.Tags = []connector.Tag{{Key: connector.TagSender, Value: "ou_example_third"}}
-	round := assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{ID: "larkcli",
+	round := assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: true,
 		Things: []connector.InboxThing{first, second},
 	}}}
 	if err := h.Service.InboxCollected(ctx, round); err != nil {
@@ -154,7 +154,7 @@ func TestInboxReplayDoesNotEscalateOrdinaryFollowup(t *testing.T) {
 			t.Fatal(err)
 		}
 		round := assistantwire.InboxRound{
-			Sources: []assistantwire.InboxSource{{ID: "larkcli", Things: []connector.InboxThing{followup}}},
+			Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: true, Things: []connector.InboxThing{followup}}},
 		}
 		if err := h.Service.InboxCollected(ctx, round); err != nil {
 			t.Fatal(err)

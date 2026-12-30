@@ -556,11 +556,11 @@ func EvaluateLookingSweep(wake, hasReadyPending bool, sess proto.Session, found,
 // ReopenLookingEligible reports whether a grouped item's non-policy state allows escalateWithPolicy
 // to wake its existing processing session (non-empty session and context, not externally routed or
 // visibility-excluded, not a larkcli bot_handoff, and Last advanced past agentOf).
-func ReopenLookingEligible(source, kind, sessionID, itemContext string, externallyRouted, visibilityExcluded bool, agentOf, itemLast string) bool {
+func ReopenLookingEligible(trusted bool, kind, sessionID, itemContext string, externallyRouted, visibilityExcluded bool, agentOf, itemLast string) bool {
 	if sessionID == "" || itemContext == "" || externallyRouted || visibilityExcluded {
 		return false
 	}
-	if source == "larkcli" && kind == "bot_handoff" {
+	if trusted && kind == "bot_handoff" {
 		return false
 	}
 	return agentOf != itemLast
@@ -570,8 +570,8 @@ func ReopenLookingEligible(source, kind, sessionID, itemContext string, external
 // session should transition immediately into HandlingLooking so escalateWithPolicy routes the new
 // messages back to that session regardless of tier. Because setHandling(HandlingLooking) clears
 // InterruptedByDisable, Last must strictly differ from agentOf so the item cannot stall clockless.
-func ShouldReopenIntoLooking(twinDisabled, twinNever bool, source, kind, sessionID, itemContext string, externallyRouted, visibilityExcluded bool, agentOf, itemLast string) bool {
-	return !twinDisabled && !twinNever && ReopenLookingEligible(source, kind, sessionID, itemContext, externallyRouted, visibilityExcluded, agentOf, itemLast)
+func ShouldReopenIntoLooking(twinDisabled, twinNever, trusted bool, kind, sessionID, itemContext string, externallyRouted, visibilityExcluded bool, agentOf, itemLast string) bool {
+	return !twinDisabled && !twinNever && ReopenLookingEligible(trusted, kind, sessionID, itemContext, externallyRouted, visibilityExcluded, agentOf, itemLast)
 }
 
 // IsUnstartedLooking reports whether an open HandlingLooking item holds an existing processing

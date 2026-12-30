@@ -24,7 +24,7 @@ func (it *InboxItem) StartQueued(policy *assistantwire.InboxReplyPolicyConfig, n
 	}
 	compiled := CompileReplyPolicy(policy)
 	pending := ReplyPolicyQueuePending(it, policy)
-	ineligible := unstarted && !inboxreconcile.ReopenLookingEligible(it.Source, it.Kind, a.SessionID, it.Context, it.ExternallyRouted(), it.VisibilityExcluded, a.Of, it.Last)
+	ineligible := unstarted && !inboxreconcile.ReopenLookingEligible(it.FromTrustedSource(), it.Kind, a.SessionID, it.Context, it.ExternallyRouted(), it.VisibilityExcluded, a.Of, it.Last)
 	if key := inboxreconcile.QueuePolicyReleaseKey(never, ReplyPolicyQueueBlocked(it, policy), pending,
 		unstarted && CompiledReplyPolicyPending(it, compiled), ReplyPolicyAllowsQueue(it, compiled), ineligible); key != "" {
 		return key, false

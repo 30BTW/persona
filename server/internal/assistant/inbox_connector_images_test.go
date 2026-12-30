@@ -15,15 +15,15 @@ func TestConnectorSameMoveGainsPreviewImageWithoutRecount(t *testing.T) {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
 	move := thing("image", now)
-	h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
+	h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now, false)
 	item := openItems(h)[0]
 	count := item.Count
 	move.PreviewMedia = []connectorwire.ThreadMedia{{Kind: "image", Ref: "om_example/img_example"}}
-	changed := h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
+	changed := h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now, false)
 	if len(changed) != 1 || len(item.Connector.PreviewMedia) != 1 || item.Count != count {
 		t.Fatalf("changed=%d item=%+v", len(changed), item)
 	}
-	if changed = h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now); len(changed) != 0 {
+	if changed = h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now, false); len(changed) != 0 {
 		t.Fatal("same media changed again")
 	}
 }
@@ -34,19 +34,19 @@ func TestCompletedConnectorMoveGainsPreviewWithoutReopening(t *testing.T) {
 	h.Service.inbox.Hold()
 	defer h.Service.inbox.Release()
 	move := thing("om_example", now.Add(-time.Hour))
-	h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
+	h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now, false)
 	item := openItems(h)[0]
 	item.Done(now, "user")
 	beforeCount, beforeRead, beforeDone, beforeLast := item.Count, item.Read, *item.DoneAt, item.Last
 	move.PreviewMedia = []connectorwire.ThreadMedia{{Kind: "image", Ref: "om_example/img_example"}}
-	changed := h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
+	changed := h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now, false)
 	if len(changed) != 1 || len(item.Connector.PreviewMedia) != 1 {
 		t.Fatalf("completed row lost media: changed=%d media=%+v", len(changed), item.Connector.PreviewMedia)
 	}
 	if item.DoneAt == nil || !item.DoneAt.Equal(beforeDone) || item.Count != beforeCount || item.Read != beforeRead || item.Last != beforeLast || len(openItems(h)) != 0 {
 		t.Fatal("enrichment changed completion, count, unread or identity")
 	}
-	if changed = h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now); len(changed) != 0 {
+	if changed = h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now, false); len(changed) != 0 {
 		t.Fatal("same completed media changed again")
 	}
 }
@@ -60,7 +60,7 @@ func TestConnectorImageDoneDelivery(t *testing.T) {
 				h.Service.inbox.Hold()
 				defer h.Service.inbox.Release()
 				move := thing("om_example", now.Add(-time.Hour))
-				h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
+				h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now, false)
 				item := openItems(h)[0]
 				if alreadyDone {
 					item.Done(now.Add(-time.Minute), "user")
@@ -72,7 +72,7 @@ func TestConnectorImageDoneDelivery(t *testing.T) {
 				}
 				move.Done = incomingDone
 				move.PreviewMedia = []connectorwire.ThreadMedia{{Kind: "image", Ref: "om_example/img_example"}}
-				changed := h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now)
+				changed := h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now, false)
 				if len(changed) != 1 || changed[0] != item || len(item.Connector.PreviewMedia) != 1 {
 					t.Fatalf("Done delivery lost media: changed=%d media=%+v", len(changed), item.Connector.PreviewMedia)
 				}
@@ -82,7 +82,7 @@ func TestConnectorImageDoneDelivery(t *testing.T) {
 				if alreadyDone && (!item.DoneAt.Equal(doneAt) || item.Read != read) {
 					t.Fatal("completed receipt was changed")
 				}
-				if got := h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now); len(got) != 0 {
+				if got := h.Service.inbox.bare().ApplyConnector("example", "Example", []connectorwire.InboxThing{move}, now, false); len(got) != 0 {
 					t.Fatal("same Done delivery changed again")
 				}
 			})

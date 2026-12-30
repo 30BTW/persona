@@ -139,7 +139,7 @@ func TestInboxReplyPolicyCollectionFollowMergedAppliesBothMembersNewestFirst(t *
 	changed := h.Service.inbox.bare().ApplyConnector("synthetic", "Synthetic", []connector.InboxThing{
 		{Thread: "new-member", Last: "new-1", At: base.Add(2 * time.Minute), Context: "Restricted newest member update"},
 		{Thread: "old-member", Last: "old-1", At: base.Add(time.Minute), Context: "Restricted older member update"},
-	}, time.Now())
+	}, time.Now(), false)
 	h.Service.inbox.FollowMerged(changed, time.Now())
 	h.Service.inbox.Release()
 	if survivor.Count != 3 || !survivor.UpdatedAt.Equal(base.Add(2*time.Minute)) {

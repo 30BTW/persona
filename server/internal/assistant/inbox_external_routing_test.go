@@ -112,7 +112,7 @@ func TestExternalInboxLarkTopicKeepsNativeOwnerMessageAndRoutesNewUpdatesOnce(t 
 	f.policy(t, ref, externalRealtime())
 	f.bind(t, ref, target, w.ExternalPolicy{})
 	collect := func(id, sender string) time.Time {
-		return f.collect(t, w.InboxSource{ID: "larkcli", Things: []connector.InboxThing{{
+		return f.collect(t, w.InboxSource{ID: "larkcli", Trusted: true, Things: []connector.InboxThing{{
 			Thread: "larkcli:chat:" + testChat + ":thread:" + testThread, Last: id,
 			Title: "Topic update", Preview: id, At: time.Now(),
 			Tags: []connector.Tag{{Key: connector.TagSender, Value: sender}},
@@ -438,7 +438,7 @@ func TestCommandFilterControlsFirstExternalCapture(t *testing.T) {
 		{"escalate", "", connector.TierAction, true, true},
 	} {
 		thing := connector.InboxThing{Kind: "command", Thread: tc.name, Last: tc.name, At: now, Done: tc.done, Tier: tc.tier, Why: "Checked"}
-		got := b.bare().ApplyConnector("command", "Updates", []connector.InboxThing{thing}, now)
+		got := b.bare().ApplyConnector("command", "Updates", []connector.InboxThing{thing}, now, false)
 		if len(got) != 1 || got[0].Open() != tc.wantOpen || (len(got[0].CapturedMoves()) > 0) != tc.wantEvent || got[0].Reason != "Checked" {
 			t.Fatalf("%s: unexpected first capture: %+v", tc.name, got)
 		}
@@ -521,11 +521,11 @@ func TestExternalSupervisorFirstScreening(t *testing.T) {
 func TestCommandFilterConcurrentCollectionWins(t *testing.T) {
 	b, now := newHeldInbox(), time.Now()
 	thing := connector.InboxThing{Kind: "command", Thread: "source/move", Last: "move", At: now, Tier: connector.TierAction, Why: "Already reviewed"}
-	it := b.bare().ApplyConnector("command", "Updates", []connector.InboxThing{thing}, now)[0]
+	it := b.bare().ApplyConnector("command", "Updates", []connector.InboxThing{thing}, now, false)[0]
 	thing.Tier, thing.Why = connector.TierFYI, "Stale script decision"
 	for _, done := range []string{"", connector.DoneRead} {
 		thing.Done = done
-		b.bare().ApplyConnector("command", "Updates", []connector.InboxThing{thing}, now)
+		b.bare().ApplyConnector("command", "Updates", []connector.InboxThing{thing}, now, false)
 		if !it.Open() || it.Tier != record.TierAction || it.Reason != "Already reviewed" {
 			t.Fatalf("overwrote existing item: %+v", it)
 		}

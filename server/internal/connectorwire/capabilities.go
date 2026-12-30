@@ -98,6 +98,13 @@ type InboxSettler interface {
 	Settle(ctx context.Context, threads []string) map[string]string
 }
 
+// TrustedInboxSource is an in-process marker by a built-in connector that its verified cards and hand-offs may carry
+// the privileged Inbox fields. The method has no return value: presence of the marker is the trust declaration. It is
+// not a manifest or thing capability: an extension cannot declare it.
+type TrustedInboxSource interface {
+	TrustedInbox()
+}
+
 // Catalog is an optional collection of subscribable read-only sources. Find it
 // through ReadCatalog and dispatch through CallCatalog, which also serve older
 // connectors' declared ReadTools without exposing any Actions.

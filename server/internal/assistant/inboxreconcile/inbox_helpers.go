@@ -526,7 +526,7 @@ func AdmitDeferredNoteTransition(
 
 // EscalationSkipped reports whether an open, non-excluded inbox item must be skipped during escalation.
 func EscalationSkipped(
-	source, kind, itemLast string,
+	trusted bool, kind, itemLast string,
 	hasAgent bool,
 	agentOf, agentSessionID string,
 	agentSavingRetry, agentHasStartedAt, agentWake, agentHasReadyPending bool,
@@ -535,7 +535,7 @@ func EscalationSkipped(
 	handlesNewMessages, tiered, handled, tierAction, autoEscalate bool,
 	updatedAfterSince bool,
 ) bool {
-	if source == "larkcli" && kind == "bot_handoff" {
+	if trusted && kind == "bot_handoff" {
 		return true
 	}
 	if hasAgent && IsUnstartedLooking(true, looking, agentSessionID, agentOf, itemLast, agentHasStartedAt, agentWake, agentHasReadyPending, agentSavingRetry) &&

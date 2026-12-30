@@ -64,7 +64,7 @@ func replayMuteRound(things []connectorwire.InboxThing) assistantwire.InboxRound
 	return assistantwire.InboxRound{
 		Replay: true, Epoch: "synthetic-replay-epoch", Seq: 1, Round: assistantwire.RoundPoll,
 		Names:   map[string]string{replayMuteSource: "Example Connector"},
-		Sources: []assistantwire.InboxSource{{ID: replayMuteSource, Name: "Example Connector", Things: things}},
+		Sources: []assistantwire.InboxSource{{ID: replayMuteSource, Name: "Example Connector", Trusted: true, Things: things}},
 	}
 }
 

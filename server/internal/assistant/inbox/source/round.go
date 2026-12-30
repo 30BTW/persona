@@ -31,7 +31,7 @@ func (d *Desk) Gather(r assistantwire.InboxRound, changed []*record.InboxItem, n
 			for _, src := range r.Sources {
 				for _, thing := range src.Things {
 					b.Each(func(it *record.InboxItem) {
-						if it.Open() && it.Source == src.ID && it.Connector != nil && it.Connector.Thread == thing.Thread && it.HoldsLast(thing.Last) {
+						if it.Open() && it.Source == src.ID && sameTrust(it, src.Trusted) && it.Connector != nil && it.Connector.Thread == thing.Thread && it.HoldsLast(thing.Last) {
 							round.Select(it.ID)
 						}
 					})
@@ -143,7 +143,7 @@ func (b *Pass) LetIn(changed []*record.InboxItem, now time.Time) (kept, waiting 
 func (d *Desk) Synthetic(from string, thing connector.InboxThing, captures bool) (changed []*record.InboxItem) {
 	d.Begin(true, captures, EntityStates{})
 	d.aside(func(b *Pass) {
-		changed = b.ApplyConnector(from, d.Said(from), []connector.InboxThing{thing}, thing.At)
+		changed = b.ApplyConnector(from, d.Said(from), []connector.InboxThing{thing}, thing.At, false)
 		for _, it := range changed {
 			b.Round().Select(it.ID)
 		}
@@ -183,7 +183,7 @@ func (d *Desk) Recorded(id string) (there bool) {
 // Replayed are copies of the items whose newest message is one of those wanted of the chat base names.
 func (d *Desk) Replayed(base string, wanted map[string]struct{}) []record.InboxItem {
 	return d.copies(func(it *record.InboxItem) bool {
-		if it.Source != "larkcli" || it.Connector == nil {
+		if !it.FromTrustedSource() || it.Connector == nil {
 			return false
 		}
 		_, ok := wanted[inboxview.LarkReplayMessage(base, it.Connector.Thread, it.Last)]
@@ -194,7 +194,7 @@ func (d *Desk) Replayed(base string, wanted map[string]struct{}) []record.InboxI
 // BotMentions are copies of the open items that hand a mention of the user's bot over, those among only (all when empty).
 func (d *Desk) BotMentions(only []string) []record.InboxItem {
 	return d.copies(func(it *record.InboxItem) bool {
-		if !((len(only) == 0 || slices.Contains(only, it.ID)) && it.Source == "larkcli" && it.Kind == "bot_handoff" && it.Open() && it.Context != "") {
+		if !((len(only) == 0 || slices.Contains(only, it.ID)) && it.FromTrustedSource() && it.Kind == "bot_handoff" && it.Open() && it.Context != "") {
 			return false
 		}
 		// A user merge with another source appends that source's text to Context; automatic handoff must not forward

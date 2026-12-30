@@ -41,6 +41,7 @@ func TestUrgentRetryHonorsOncallP0BreakQuiet(t *testing.T) {
 		c.ObserveOncallInbox(ctx, []assistantwire.UrgentCallOncallInput{{
 			ItemKey:   "lark:oc_oncall:p0-retry",
 			Source:    "larkcli",
+			Trusted:   true,
 			Title:     "P0 outage",
 			Summary:   "Checkout failing",
 			SenderApp: "cli_example_oncall",

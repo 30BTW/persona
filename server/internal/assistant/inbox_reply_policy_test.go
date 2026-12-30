@@ -3038,7 +3038,7 @@ func TestInboxReplyPolicyMetadataOnlyMemberUpdateDoesNotReopenSurvivor(t *testin
 		Tier: record.TierAction, TriagedAt: "member-1", MergedInto: survivor.ID, Connector: &InboxConnector{Thread: "member"}}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[survivor.ID], h.Service.inbox.look().Items()[member.ID] = survivor, member
-	changed := h.Service.inbox.bare().ApplyConnector("synthetic", "Renamed connector", nil, time.Now())
+	changed := h.Service.inbox.bare().ApplyConnector("synthetic", "Renamed connector", nil, time.Now(), false)
 	if !source.Contains(changed, survivor) || !source.Contains(changed, member) || member.TakeReceived() {
 		h.Service.inbox.Release()
 		t.Fatalf("test setup did not create a metadata-only update for both rows: changed=%+v", changed)
@@ -3078,7 +3078,7 @@ func TestInboxReplyPolicyClippedSurvivorRefreshStaysTruncated(t *testing.T) {
 		h.Service.inbox.Hold()
 		defer h.Service.inbox.Release()
 		h.Service.inbox.bare().ApplyConnector("synthetic", "", []connector.InboxThing{{Thread: "survivor", Kind: KindDM, Title: "Synthetic thread",
-			Sender: "Example contact", Preview: context, Context: context, At: at, Last: last}}, time.Now())
+			Sender: "Example contact", Preview: context, Context: context, At: at, Last: last}}, time.Now(), false)
 		if survivor.Last != last || !strings.HasPrefix(survivor.Context, member.Context) {
 			t.Fatalf("test setup: the survivor was not refreshed to %s with its member text first: last=%s", last, survivor.Last)
 		}

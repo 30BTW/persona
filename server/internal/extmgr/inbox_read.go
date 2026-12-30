@@ -275,13 +275,13 @@ func (h *Manager) readConnectors(ctx context.Context, only ...string) []assistan
 	return out
 }
 
-// withAbilities gives a connector's round entry what the Inbox does with its things besides taking them: grouping
-// (group, meta), settling, and its kinds as it describes them. A built-in read through its default subscription
-// gets the same (#6381), so nothing it does is lost at the switch.
+// withAbilities gives a connector's round entry its grouping/meta, settling, kinds and host trust declaration; a
+// built-in read through its default subscription gets the same (#6381).
 func withAbilities(src *assistantwire.InboxSource, c connector.Connector) {
 	_, src.Group = connector.As[connector.Grouper](c)
 	_, src.Meta = connector.As[connector.EventWriter](c)
 	src.MetaDescription = strings.TrimSpace(c.Manifest().MetaDescription)
+	_, src.Trusted = c.(connector.TrustedInboxSource)
 	_, src.Settles = connector.As[connector.InboxSettler](c)
 	for _, kind := range c.Manifest().Kinds {
 		if d, ok := extensionKinds.Load(c.ID() + "/" + kind); ok {

@@ -89,6 +89,7 @@ func TestDeferOrFallbackDueRespectsConcurrentRemovalAndHandledPresence(t *testin
 		return assistantwire.UrgentCallOncallInput{
 			ItemKey:   key,
 			Source:    "larkcli",
+			Trusted:   true,
 			Title:     "P0 outage",
 			Summary:   "Checkout 5xx spike",
 			SenderApp: "cli_example_oncall",
@@ -251,6 +252,7 @@ func TestPendingEscalationWaitsForConfirmedInboxRead(t *testing.T) {
 	c.ObserveOncallInbox(ctx, []assistantwire.UrgentCallOncallInput{{
 		ItemKey:   key,
 		Source:    "larkcli",
+		Trusted:   true,
 		Title:     "Example alert",
 		SenderApp: "cli_example_oncall",
 		Chat:      "oc_oncall",

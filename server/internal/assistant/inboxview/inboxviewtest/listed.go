@@ -35,6 +35,7 @@ var ListedDrops = map[string]string{
 	"reply_content_sources":   "#11901: internal member-text provenance for reply-policy scope after merge and Undo",
 	"reply_context_truncated": "#11901: internal incomplete-classification-input marker, not client content",
 	"mail_body_truncated":     "#11901: persisted mail-body clipping state, not client content",
+	"source_trusted":          "internal host-derived source trust marker; never reaches clients or extension slots",
 	"reply_instruction":       "#11901: durable owner rewrite provenance, not another client-visible chain entry",
 	"rejected_reply_draft":    "#11901: rejected on-demand exact-text provenance, not a client draft",
 	"rejected_reply_drafts":   "#11901: every rejected on-demand exact text, not client drafts",

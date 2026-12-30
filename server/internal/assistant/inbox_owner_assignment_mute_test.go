@@ -47,7 +47,7 @@ func ownerAssignmentRoundMode(source string, seq uint64, replay bool, things ...
 	return assistantwire.InboxRound{
 		Replay: replay, Epoch: "synthetic-owner-assignment-epoch", Seq: seq, Round: assistantwire.RoundPoll,
 		Names:   map[string]string{source: "Example Connector"},
-		Sources: []assistantwire.InboxSource{{ID: source, Name: "Example Connector", Things: things}},
+		Sources: []assistantwire.InboxSource{{ID: source, Name: "Example Connector", Trusted: source == "larkcli", Things: things}},
 	}
 }
 

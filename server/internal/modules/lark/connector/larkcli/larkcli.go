@@ -129,6 +129,12 @@ func (c *Connector) Profile() string {
 	return ""
 }
 
+// TrustedInbox declares that this built-in connector's verified cards and hand-offs carry the privileged Inbox fields.
+// Extensions cannot declare this in a manifest; the host stamps only a connector implementing it.
+func (c *Connector) TrustedInbox() {}
+
+var _ connectorwire.TrustedInboxSource = (*Connector)(nil)
+
 func (c *Connector) Manifest() connectorwire.Manifest {
 	return connectorwire.Manifest{
 		Capabilities:   []connectorwire.Capability{connectorwire.CapStatus, connectorwire.CapTools, connectorwire.CapEvents, connectorwire.CapInbox, connectorwire.CapOptions, connectorwire.CapLogin, connectorwire.CapThreads, connectorwire.CapInboxVisibility, connectorwire.CapOutboundSend},

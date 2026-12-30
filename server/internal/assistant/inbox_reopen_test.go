@@ -53,7 +53,7 @@ func TestReopenedItemDoesNotTakeTheThread(t *testing.T) {
 			cur := &record.InboxItem{ID: "gh:new", Source: "github", UpdatedAt: now.Add(-time.Hour), Last: "m2", Count: 1,
 				Connector: &InboxConnector{Thread: "t1"}}
 			b.look().Items()[old.ID], b.look().Items()[cur.ID] = old, cur
-			b.bare().ApplyConnector("github", "GitHub", []connector.InboxThing{{Thread: "t1", Last: "m3", At: now}}, now)
+			b.bare().ApplyConnector("github", "GitHub", []connector.InboxThing{{Thread: "t1", Last: "m3", At: now}}, now, false)
 			if old.Last != "m1" || old.Count != 1 || cur.Last != "m3" || cur.Count != 2 {
 				t.Fatalf("moved-back at %q (%d), newer at %q (%d); want m1 (1), m3 (2)", old.Last, old.Count, cur.Last, cur.Count)
 			}

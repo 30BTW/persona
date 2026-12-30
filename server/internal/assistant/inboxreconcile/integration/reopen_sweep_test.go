@@ -138,7 +138,7 @@ func TestShouldReopenIntoLooking(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got := inboxreconcile.ShouldReopenIntoLooking(
-				tc.twinDisabled, tc.twinNever, tc.source, tc.kind,
+				tc.twinDisabled, tc.twinNever, tc.source == "larkcli", tc.kind,
 				tc.sessionID, tc.itemCtx, tc.externallyRouted, tc.visibilityExcluded,
 				tc.agentOf, tc.itemLast,
 			)

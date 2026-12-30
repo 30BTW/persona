@@ -41,7 +41,7 @@ func TestLarkCLIDMTriageSeparatesLatestMessageFromResolvedHistory(t *testing.T) 
 				h.Service.inbox.Hold()
 				h.Service.inbox.bare().ApplyConnector("larkcli", "Lark", []connector.InboxThing{
 					thing("om_old", "Thanks, I can see it.", history, now.Add(-time.Hour)),
-				}, now)
+				}, now, true)
 				it := openItems(h)[0]
 				h.Service.inbox.Release()
 				h.in.model, _ = captureModel(t, `{"tier":"fyi","summary":"The report was received","reason":"Earlier exchange resolved"}`)
@@ -52,7 +52,7 @@ func TestLarkCLIDMTriageSeparatesLatestMessageFromResolvedHistory(t *testing.T) 
 				h.Service.inbox.Hold()
 				h.Service.inbox.bare().ApplyConnector("larkcli", "Lark", []connector.InboxThing{
 					thing("om_new", tc.latest, history+"\nExample peer: "+tc.latest, now),
-				}, now)
+				}, now, true)
 				items := openItems(h)
 				h.Service.inbox.Release()
 				if len(items) != 1 || items[0] != it || it.Last != "om_new" || it.TriagedAt == it.Last {

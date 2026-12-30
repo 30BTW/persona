@@ -59,7 +59,7 @@ func BenchmarkInboxApply(b *testing.B) {
 	})
 	b.Run("connector", func(b *testing.B) {
 		for b.Loop() {
-			ib.bare().ApplyConnector("github", "GitHub", threads, now)
+			ib.bare().ApplyConnector("github", "GitHub", threads, now, false)
 		}
 	})
 }

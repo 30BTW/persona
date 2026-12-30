@@ -101,7 +101,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 		if it.Connector.Oncall != nil {
 			oncallInputs = append(oncallInputs, urgentcall.NewOncallInput(it.ID, it.Source, it.Title, it.Summary, it.Preview, it.Connector.Oncall,
 				it.Connector.OwnerAssigned, it.Connector.Oncall.Mentioned,
-				it.DoneAt != nil || it.Read || it.OwnerResponse != nil || it.SettledOf != ""))
+				it.DoneAt != nil || it.Read || it.OwnerResponse != nil || it.SettledOf != "", it.FromTrustedSource()))
 		}
 	}
 	if len(oncallCandidates) > 0 {
@@ -236,7 +236,7 @@ func (s *Service) collectSource(ctx context.Context, src assistantwire.InboxSour
 	if !src.Counts {
 		things = inboxview.WithoutCounts(things)
 	}
-	changed = append(changed, b.sources.Things(src.ID, src.Name, things, own, time.Now())...)
+	changed = append(changed, b.sources.Things(src.ID, src.Name, things, own, time.Now(), src.Trusted)...)
 	if src.Settles {
 		changed = append(changed, s.settleConnector(ctx, src.ID)...)
 	}

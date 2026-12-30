@@ -57,7 +57,7 @@ func TestInboxReplayToolReadOnlyFiltersExactRetainedItems(t *testing.T) {
 	}
 	base := "larkcli:chat:oc_example_chat"
 	add := func(id, source, thread, last, body string) {
-		h.Service.inbox.look().Items()[id] = &record.InboxItem{ID: id, Source: source, Last: last, Context: body,
+		h.Service.inbox.look().Items()[id] = &record.InboxItem{ID: id, Source: source, Last: last, Context: body, SourceTrusted: boolPtr(source == "larkcli"),
 			UpdatedAt: time.Now(), Connector: &InboxConnector{Thread: thread}}
 	}
 	h.Service.inbox.Hold()

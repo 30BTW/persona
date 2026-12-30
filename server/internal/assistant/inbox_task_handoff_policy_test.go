@@ -24,7 +24,7 @@ func TestInboxTaskOwnerBotHandoffPolicy(t *testing.T) {
 		{"another connector's kind", "example", "bot_handoff", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			it := &record.InboxItem{Source: tc.source, Kind: tc.kind, Connector: taskNotification("ou_example")}
+			it := &record.InboxItem{Source: tc.source, Kind: tc.kind, SourceTrusted: boolPtr(tc.source == "larkcli"), Connector: taskNotification("ou_example")}
 			if got := it.TaskLinkEligible(); got != tc.want {
 				t.Fatalf("eligibility = %v, want %v", got, tc.want)
 			}
@@ -38,7 +38,7 @@ func TestInboxTaskOwnerBotHandoffSkipsBothRouters(t *testing.T) {
 	h.Service.todos.mu.Lock()
 	h.Service.todos.todos[todo.ID].PRURL = pr
 	h.Service.todos.mu.Unlock()
-	it.Source, it.Kind, it.Connector = "larkcli", "bot_handoff", taskNotification("ou_example")
+	it.Source, it.Kind, it.Connector, it.SourceTrusted = "larkcli", "bot_handoff", taskNotification("ou_example"), boolPtr(true)
 	it.Context = pr
 	model, calls := captureModel(t, `{"task_id":"`+todo.ID+`","evidence":"`+todo.Title+`"}`)
 	h.in.setModel(model)
@@ -59,7 +59,7 @@ func TestInboxTaskOwnerBotHandoffSkipsBothRouters(t *testing.T) {
 
 func TestInboxTaskOwnerBotHandoffClearsStoredLinkOnly(t *testing.T) {
 	h, todo, it := taskRecheckHub(t)
-	it.Source, it.Kind, it.Connector = "larkcli", "bot_handoff", taskNotification("ou_example")
+	it.Source, it.Kind, it.Connector, it.SourceTrusted = "larkcli", "bot_handoff", taskNotification("ou_example"), boolPtr(true)
 	it.Agent.TodoID = todo.ID
 	it.Handoffs = []InboxHandoff{{MachineID: "box", SessionID: "main", At: time.Now().UTC()}}
 	before := *it.Agent
@@ -95,7 +95,7 @@ func TestInboxTaskOwnerBotHandoffStaleLinkDoesNotSignal(t *testing.T) {
 	turnInboxSignalsOn(t, s)
 	todo := supervisedTodo(t, s, "Restore the terminal entry")
 	it := linkedItem(s, "larkcli:owner-request", todo.ID, "message", "Check account limits", 1)
-	it.Source, it.Kind, it.Connector = "larkcli", "bot_handoff", taskNotification("ou_example")
+	it.Source, it.Kind, it.Connector, it.SourceTrusted = "larkcli", "bot_handoff", taskNotification("ou_example"), boolPtr(true)
 
 	s.superviseInbox(context.Background(), []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
 	if signal, ok := pendingInbox(s, todo.ID); ok {
@@ -114,7 +114,7 @@ func TestInboxTaskOwnerBotHandoffDoesNotFollowContinuation(t *testing.T) {
 	continuesTask(t, s, next.ID, previous.ID)
 	it := heldItem(s, previous.ID)
 	s.inbox.Hold()
-	it.Source, it.Kind, it.Connector = "larkcli", "bot_handoff", taskNotification("ou_example")
+	it.Source, it.Kind, it.Connector, it.SourceTrusted = "larkcli", "bot_handoff", taskNotification("ou_example"), boolPtr(true)
 	s.inbox.Release()
 
 	s.superviseInbox(context.Background(), []*record.InboxItem{it}, nil)

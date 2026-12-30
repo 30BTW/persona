@@ -438,6 +438,9 @@ type InboxSource struct {
 	// Extension: a plugin provides it (installed, or hub.json's; not a built-in one's): its new items are triaged
 	// before they enter, and without a model and a fallback they wait.
 	Extension bool `json:"extension,omitempty"`
+	// Trusted: the connector is an in-process built-in that declared the privileged inbox fields
+	// (connectorwire.TrustedInboxSource). Set by the manager only; internal bus state, never client data.
+	Trusted bool `json:"trusted,omitempty"`
 	// Migrated: it took one of the hub's own connectors over (connectorwire.MigratableConnectors): its things with extra
 	// keep the items' own blocks.
 	Migrated bool `json:"migrated,omitempty"`

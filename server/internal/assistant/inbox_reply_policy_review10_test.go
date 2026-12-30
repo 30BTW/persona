@@ -225,7 +225,7 @@ func TestInboxReplyPolicyFollowMergedLaterRoundIncludesOlderMemberEvidenceLegacy
 	h.Service.inbox.look().Items()[survivor.ID], h.Service.inbox.look().Items()[member.ID] = survivor, member
 	changed := h.Service.inbox.bare().ApplyConnector("synthetic", "Synthetic", []connector.InboxThing{
 		{Thread: "member-later", Kind: KindDM, Last: "member-1", At: base.Add(time.Minute), Context: memberMarker},
-	}, time.Now())
+	}, time.Now(), false)
 	memberChanged, survivorChanged := false, false
 	for _, it := range changed {
 		memberChanged = memberChanged || it == member
@@ -262,7 +262,7 @@ func TestInboxReplyPolicyFollowMergedOlderMemberPreservesSurvivorDisplay(t *test
 	changed := h.Service.inbox.bare().ApplyConnector("synthetic", "Synthetic", []connector.InboxThing{
 		{Thread: "survivor-display", Kind: KindDM, Last: "survivor-1", At: newestDisplay, Context: "Newest survivor display event", Preview: "newest survivor preview", Sender: "survivor sender"},
 		{Thread: "member-display", Kind: KindDM, Last: "member-1", At: base.Add(time.Minute), Context: memberMarker, Preview: "older member preview", Sender: "older member sender"},
-	}, time.Now())
+	}, time.Now(), false)
 	h.Service.inbox.FollowMerged(changed, time.Now())
 	h.Service.inbox.Release()
 	if !strings.Contains(survivor.Context, memberMarker) {
@@ -644,7 +644,7 @@ func TestInboxReplyPolicyFollowMergedLaterRoundIncludesOlderMemberEvidence(t *te
 	h.Service.inbox.look().Items()[survivor.ID], h.Service.inbox.look().Items()[member.ID] = survivor, member
 	changed := h.Service.inbox.bare().ApplyConnector("synthetic", "Synthetic", []connector.InboxThing{
 		{Thread: "member-later", Kind: KindDM, Last: "member-1", At: base.Add(time.Minute), Context: memberMarker},
-	}, time.Now())
+	}, time.Now(), false)
 	memberChanged, survivorChanged := false, false
 	for _, it := range changed {
 		memberChanged = memberChanged || it == member

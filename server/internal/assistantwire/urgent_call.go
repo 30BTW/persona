@@ -129,6 +129,9 @@ type UrgentCallOncallInput struct {
 	SentAt       time.Time                    `json:"sent_at,omitzero"`
 	Conversation wireids.ConversationID       `json:"conversation_id,omitempty"`
 	Machine      wireids.MachineID            `json:"machine_id,omitempty"`
+	// Trusted is the host source-trust marker for the inbox item. Internal and not persisted; pending records keep
+	// their format and the restart rebuild sets it from verified stored records.
+	Trusted bool `json:"-"`
 }
 
 // UrgentCallFeedbackResponse is the JSON response from POST /api/v1/assistant/calls/{id}/feedback.

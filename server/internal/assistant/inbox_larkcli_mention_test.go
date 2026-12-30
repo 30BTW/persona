@@ -24,7 +24,7 @@ func TestLarkCLIFYIItemIsAskedAgainWhenTheOwnerIsMentioned(t *testing.T) {
 	}
 	update := "Example peer（@所有人）: @_all the release went out"
 	h.Service.inbox.Hold()
-	h.Service.inbox.bare().ApplyConnector("larkcli", "Lark", []connector.InboxThing{larkThing("om_1", update, now.Add(-time.Hour))}, now)
+	h.Service.inbox.bare().ApplyConnector("larkcli", "Lark", []connector.InboxThing{larkThing("om_1", update, now.Add(-time.Hour))}, now, true)
 	it := openItems(h)[0]
 	h.Service.inbox.Release()
 
@@ -35,7 +35,7 @@ func TestLarkCLIFYIItemIsAskedAgainWhenTheOwnerIsMentioned(t *testing.T) {
 
 	request := update + "\nExample peer（@了我）: @Example user can you approve the budget today?"
 	h.Service.inbox.Hold()
-	h.Service.inbox.bare().ApplyConnector("larkcli", "Lark", []connector.InboxThing{larkThing("om_2", request, now)}, now)
+	h.Service.inbox.bare().ApplyConnector("larkcli", "Lark", []connector.InboxThing{larkThing("om_2", request, now)}, now, true)
 	open := openItems(h)
 	h.Service.inbox.Release()
 	if len(open) != 1 || open[0] != it || it.Last != "om_2" || it.Context != request {

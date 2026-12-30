@@ -61,7 +61,7 @@ func TestConnectorThingChannelIsKept(t *testing.T) {
 	apply := func(things ...connector.InboxThing) {
 		h.Service.inbox.Hold()
 		defer h.Service.inbox.Release()
-		h.Service.inbox.bare().ApplyConnector("example", "Example", things, now)
+		h.Service.inbox.bare().ApplyConnector("example", "Example", things, now, false)
 	}
 	apply(
 		channelThing("t1", &connectorwire.ThingChannel{ID: "room-1", Kind: "group", Name: " Release room "}, now.Add(-time.Hour)),
@@ -118,7 +118,7 @@ func TestInboxScopedList(t *testing.T) {
 		channelThing("t1", &connectorwire.ThingChannel{ID: "room-1", Kind: "group", Name: "Release room"}, now.Add(-time.Hour)),
 		channelThing("t2", &connectorwire.ThingChannel{ID: "room-2", Kind: "direct"}, now.Add(-time.Hour)),
 		channelThing("t3", nil, now.Add(-time.Hour)),
-	}, now)
+	}, now, false)
 	h.Service.inbox.Release()
 
 	const id = "ext/agents/agent:reviewer"

@@ -19,6 +19,8 @@ func (botMentionCore) Now() time.Time        { return time.Now() }
 func (botMentionCore) Lang() i18n.Lang       { return i18n.Lang("en") }
 func (botMentionCore) Logf(string, ...any)   {}
 
+func bmBool(v bool) *bool { return &v }
+
 func botMentionsDesk(items ...*record.InboxItem) *Desk {
 	book := ledger.New(botMentionCore{}, nil, nil, nil, nil, nil, nil)
 	for _, it := range items {
@@ -30,19 +32,26 @@ func botMentionsDesk(items ...*record.InboxItem) *Desk {
 func botMentionItem(id string) *record.InboxItem {
 	return &record.InboxItem{
 		ID: id, Source: "larkcli", Kind: "bot_handoff", Context: "mention",
-		Connector: &assistantwire.InboxConnector{Thread: "chat:1"},
+		SourceTrusted: bmBool(true),
+		Connector:     &assistantwire.InboxConnector{Thread: "chat:1"},
 	}
 }
 
-// Automatic hand-off selection excludes items whose content provenance includes another source, including after Undo
-// (the foreign text and its source provenance stay on the survivor). Merges within one source stay eligible.
-func TestBotMentionsExcludesMixedSourceContent(t *testing.T) {
+// Automatic hand-off selection requires the trusted Lark source and excludes items whose content provenance includes
+// another source, including after Undo (the foreign text and its source provenance stay on the survivor). Merges within
+// one source stay eligible.
+func TestBotMentionsSelection(t *testing.T) {
 	cases := []struct {
 		name string
 		it   func() *record.InboxItem
 		want bool
 	}{
-		{"plain larkcli", func() *record.InboxItem { return botMentionItem("plain") }, true},
+		{"plain trusted larkcli", func() *record.InboxItem { return botMentionItem("plain") }, true},
+		{"untrusted same-name row", func() *record.InboxItem {
+			it := botMentionItem("untrusted")
+			it.SourceTrusted = bmBool(false)
+			return it
+		}, false},
 		{"merged foreign source", func() *record.InboxItem {
 			it := botMentionItem("merged")
 			it.MergedFrom = []assistantwire.InboxMergeRef{{ID: "old", Source: "example-plugin"}}
@@ -59,9 +68,10 @@ func TestBotMentionsExcludesMixedSourceContent(t *testing.T) {
 			it.ReplyContentSources = []string{"larkcli"}
 			return it
 		}, true},
-		{"other source kind", func() *record.InboxItem {
+		{"other untrusted source", func() *record.InboxItem {
 			it := botMentionItem("other")
 			it.Source = "example-plugin"
+			it.SourceTrusted = bmBool(false)
 			return it
 		}, false},
 	}

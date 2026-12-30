@@ -60,7 +60,7 @@ func (it *InboxItem) Escalates(policy ReplyPolicySpec, raw *assistantwire.InboxR
 	if a != nil {
 		of, session, started, wake, ready = a.Of, a.SessionID, a.StartedAt != nil, a.Wake, a.HasReadyPending()
 	}
-	return !inboxreconcile.EscalationSkipped(it.Source, it.Kind, it.Last, a != nil, of, session,
+	return !inboxreconcile.EscalationSkipped(it.FromTrustedSource(), it.Kind, it.Last, a != nil, of, session,
 		false, started, wake, ready, it.Handling != nil && it.Handling.State == HandlingLooking,
 		never, first, ReplyPolicyQueueBlocked(it, raw), ReplyPolicyQueuePending(it, raw), ReplyPolicyAllowsQueue(it, policy),
 		it.HandlesNewMessages(), it.Tiered(), it.Handled(), it.Tier == TierAction, inboxautoagent.ShouldAutoEscalate(it.ResponseTier, twin, it.HandlesNewMessages(), asked),

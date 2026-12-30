@@ -32,7 +32,7 @@ func TestApplyFindsThreads(t *testing.T) {
 			{Thread: "t1", Last: "m1", At: now},
 			{Thread: "t1", Last: "m2", At: now.Add(time.Second)},
 			{Thread: "t2", Last: "m1", At: now},
-		}, now)
+		}, now, false)
 		var t1 []*record.InboxItem
 		for _, it := range b.look().Items() {
 			if it.Source == "github" && it.Connector.Thread == "t1" {

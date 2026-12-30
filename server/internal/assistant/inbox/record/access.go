@@ -225,12 +225,12 @@ func (it *InboxItem) ResetJudgment() {
 // MuteSkipsSender reports whether a mute match must not use the sender tag for this item: an assigned owner bot's
 // direct chat is matched by its chat, not its sender.
 func (it *InboxItem) MuteSkipsSender() bool {
-	return it.Source == "larkcli" && it.Connector != nil && it.Connector.OwnerAssigned
+	return it.FromTrustedSource() && it.Connector != nil && it.Connector.OwnerAssigned
 }
 
 // PolicyTierApplies reports whether a policy that sets a tier may apply to the item: a main-chat hand-off is no request.
 func (it *InboxItem) PolicyTierApplies() bool {
-	return !(it.Source == "larkcli" && it.Kind == "bot_handoff")
+	return !(it.FromTrustedSource() && it.Kind == "bot_handoff")
 }
 
 // OwnerPromiseKeepsTwin reports whether a connector's owner promise keeps the item's handling theirs.

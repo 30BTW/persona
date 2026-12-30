@@ -299,7 +299,7 @@ func testPureCoreLarkInbox(t *testing.T) {
 	}
 	ref := assistantwire.ExternalRef{Provider: "lark", Container: inboxview.ExternalNode("chat", chat), Item: inboxview.ExternalNode("thread", thread)}
 	f.bind(t, ref, target, externalRealtime())
-	source := assistantwire.InboxSource{ID: "larkcli", Things: []connector.InboxThing{{
+	source := assistantwire.InboxSource{ID: "larkcli", Trusted: true, Things: []connector.InboxThing{{
 		Thread: "larkcli:chat:" + chat + ":thread:" + thread, Last: "om_release_update",
 		Title: "Release update", Preview: "The release needs a decision", At: time.Now(),
 		Tags: []connector.Tag{{Key: connector.TagSender, Value: "ou_reviewer"}},

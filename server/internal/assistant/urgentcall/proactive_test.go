@@ -155,6 +155,7 @@ func TestEvaluateOncallGates(t *testing.T) {
 		return assistantwire.UrgentCallOncallInput{
 			ItemKey:   "lark:oc_oncall:100",
 			Source:    "larkcli",
+			Trusted:   true,
 			Title:     "Oncall Notice",
 			Summary:   "Example service 5xx spike",
 			SenderApp: "cli_example_oncall",
@@ -275,8 +276,15 @@ func TestEvaluateOncallGates(t *testing.T) {
 
 		external := baseIn()
 		external.Source = "lark"
+		external.Trusted = false
 		if ok, why := EvaluateOncall(set, external, assistantwire.UrgentCallPresence{}, nil, daytime, loc); ok || why != SkipNoRule {
-			t.Fatalf("non-larkcli external source got ok=%v why=%q, want %s", ok, why, SkipNoRule)
+			t.Fatalf("untrusted marker source got ok=%v why=%q, want %s", ok, why, SkipNoRule)
+		}
+
+		renamed := baseIn()
+		renamed.Source = "example-successor"
+		if ok, why := EvaluateOncall(set, renamed, assistantwire.UrgentCallPresence{}, nil, daytime, loc); why == SkipNoRule {
+			t.Fatalf("trusted marker with a renamed source must pass the source gate: ok=%v why=%q", ok, why)
 		}
 
 		stale := baseIn()
@@ -320,6 +328,7 @@ func TestOncallPushWindowAndEscalationLifecycle(t *testing.T) {
 	c.ObserveOncallInbox(ctx, []assistantwire.UrgentCallOncallInput{{
 		ItemKey:   "lark:oc_idx:42",
 		Source:    "larkcli",
+		Trusted:   true,
 		Title:     "Oncall Notice",
 		Summary:   "High error rate https://internal.invalid/alert/42 by Alice",
 		SenderApp: "cli_example_oncall",
@@ -368,6 +377,7 @@ func TestOncallPushWindowAndEscalationLifecycle(t *testing.T) {
 	c.ObserveOncallInbox(ctx, []assistantwire.UrgentCallOncallInput{{
 		ItemKey:   "lark:oc_idx:43",
 		Source:    "larkcli",
+		Trusted:   true,
 		SenderApp: "cli_example_oncall",
 		Chat:      "oc_idx",
 		ChatName:  "Oncall Notice",

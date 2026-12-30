@@ -127,7 +127,7 @@ func TestTaskPlanInboxRejectsInvalidSources(t *testing.T) {
 			case "bot":
 				it.Kind = KindBot
 			case "owner bot":
-				it.Source, it.Kind = "larkcli", "bot_handoff"
+				it.Source, it.Kind, it.SourceTrusted = "larkcli", "bot_handoff", boolPtr(true)
 			}
 			s.inbox.Release()
 			if _, err := s.toolTaskPlanFrom(context.Background(), "box", "c1x1x1", taskInboxArgs(it.ID)); err == nil {

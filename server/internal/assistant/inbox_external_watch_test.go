@@ -506,7 +506,7 @@ func TestInboxConnectorEventCarriesTheNewestMessageFullTextOnce(t *testing.T) {
 		thing := connector.InboxThing{Thread: "oc_example", Kind: KindGroup, Title: "Ops chat", Preview: clipRunesTo(long, 200),
 			LastText: lastText, Mentioned: true, Last: "om_1", At: time.Now(), Tags: []connector.Tag{{Key: connector.TagChat, Value: "oc_example"}}}
 		h.Service.inbox.Hold()
-		h.Service.inbox.bare().ApplyConnector("larkx", "LarkX", []connector.InboxThing{thing}, time.Now())
+		h.Service.inbox.bare().ApplyConnector("larkx", "LarkX", []connector.InboxThing{thing}, time.Now(), false)
 		it := h.Service.inbox.look().Items()[source.ItemID("larkx", thing.Thread, thing.Last)]
 		h.Service.inbox.Release()
 		if it == nil || len(it.CapturedMoves()) != 1 || it.CapturedMoves()[0].Body != lastText || it.CapturedMoves()[0].Summary != thing.Preview || !slices.Equal(it.CapturedMoves()[0].Mentions, []string{w.ExternalMentionMe}) {

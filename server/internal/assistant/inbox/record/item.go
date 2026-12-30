@@ -212,6 +212,16 @@ type InboxItem struct {
 	// a clipped body from formatted headers for the reply policy. Persisted; the list leaves it out, and the item's
 	// own page carries what ShownMailBodyTruncated makes of it, beside the context it describes.
 	MailBodyTruncated *bool `json:"mail_body_truncated,omitempty"`
+	// SourceTrusted is the host-derived trust marker for the source that reported the item. nil means a row stored
+	// before the marker existed; the host backfills legacy rows once. It is internal and never reaches a client or
+	// extension-slot projection.
+	SourceTrusted *bool `json:"source_trusted,omitempty"`
+}
+
+// FromTrustedSource reports whether the host stamped the source trusted. A nil marker (pre-marker row) reads as false
+// until Book.Stored backfills qualifying legacy rows.
+func (it *InboxItem) FromTrustedSource() bool {
+	return it.SourceTrusted != nil && *it.SourceTrusted
 }
 
 type InboxTaskEventMark struct {
@@ -305,6 +315,7 @@ func (it *InboxItem) SourceCopy() InboxItem {
 // caller stored on a suggestion and its frozen proposals. Under b.mu.
 func (it *InboxItem) ExtensionSlotCopy() InboxItem {
 	c := it.SourceCopy()
+	c.SourceTrusted = nil // the extension slot never receives the host marker
 	if g := c.Suggestion; g != nil {
 		g.onDemandExtension, g.onDemandExtensionName = "", ""
 	}
@@ -319,6 +330,7 @@ func (it *InboxItem) ExtensionSlotCopy() InboxItem {
 // Listed is the item as the list shows it (no context), returned as an independent read-only clone via inboxread.Clone.
 func (it *InboxItem) Listed() InboxItem {
 	c := *it
+	c.SourceTrusted = nil // internal marker never in client data
 	c.SuggestionAttempts = ListedSuggestionAttempts(it.SuggestionAttempts)
 	c.Context, c.Last, c.TriagedAt, c.BodyOf, c.JudgedAt, c.Rules, c.ArrivedOf, c.FolderOf = "", "", "", "", "", "", "", ""
 	c.LastAlias = ""

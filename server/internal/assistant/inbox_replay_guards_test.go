@@ -42,7 +42,7 @@ func TestInboxReplayRetainsEqualTimestampWithoutReplacingUnselectedMove(t *testi
 			thing := replayWriteFailureThing(thread, "om_recovered", "mention", connector.TierAction)
 			thing.At, thing.Context = at, "Selected activity at the same source timestamp"
 			round := assistantwire.InboxRound{Replay: true,
-				Sources: []assistantwire.InboxSource{{ID: "larkcli", Name: "Recovered source", Things: []connector.InboxThing{thing}}},
+				Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: true, Name: "Recovered source", Things: []connector.InboxThing{thing}}},
 			}
 			id := replayWriteFailureItemID(thing)
 			for attempt := 0; attempt < 2; attempt++ {

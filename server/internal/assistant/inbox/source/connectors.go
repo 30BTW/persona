@@ -17,10 +17,14 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
+// sameTrust keeps one collection from merging an item whose host trust state differs. Rows written before the marker
+// read as untrusted; Book.Stored backfills the qualifying built-in Lark CLI rows first.
+func sameTrust(it *record.InboxItem, trusted bool) bool { return it.FromTrustedSource() == trusted }
+
 // applyConnector turns a connector's things into items: one open item per thread gathers its later
 // moves until it is done; an exact-ID recovery retains its selected moves separately. A move after done starts
 // a new item; a thing that is over closes its open item.
-func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, now time.Time) []*record.InboxItem {
+func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, now time.Time, trusted bool) []*record.InboxItem {
 	rc := b.roundEntityRecon()
 	var changed, renamed []*record.InboxItem
 	changed = append(changed, b.migrateReleaseThreads(id, things)...)
@@ -48,7 +52,7 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 		}
 	}
 	b.Each(func(it *record.InboxItem) {
-		if it.Source != id || it.Connector == nil || (!scoped && !it.Connector.Replay) {
+		if it.Source != id || it.Connector == nil || !sameTrust(it, trusted) || (!scoped && !it.Connector.Replay) {
 			return
 		}
 		thread := it.Connector.Thread
@@ -63,7 +67,7 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 		}
 	})
 	index := b.Threads(func(it *record.InboxItem) (string, bool) {
-		if it.Source != id || it.Connector == nil {
+		if it.Source != id || it.Connector == nil || !sameTrust(it, trusted) {
 			return "", false
 		}
 		if scoped {
@@ -84,7 +88,7 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 		migratedDuplicate := false
 		if t.ReleaseEntity.Key() != "" {
 			b.Each(func(it *record.InboxItem) {
-				if it.Source == id && it.Connector != nil && it.HoldsLast(t.Last) && it.Connector.ReleaseEntity.Key() == t.ReleaseEntity.Key() && slices.Contains(t.ReleaseLegacyThreads, it.Connector.Thread) {
+				if it.Source == id && it.Connector != nil && sameTrust(it, trusted) && it.HoldsLast(t.Last) && it.Connector.ReleaseEntity.Key() == t.ReleaseEntity.Key() && slices.Contains(t.ReleaseLegacyThreads, it.Connector.Thread) {
 					migratedDuplicate = true
 				}
 			})
@@ -250,6 +254,8 @@ func (b *Pass) ApplyConnector(id, name string, things []connector.InboxThing, no
 			continue // this move started an item already (one handled since): adding it again would replace that item
 		}
 		it := &record.InboxItem{ID: itemID, Source: id, Account: id, AccountName: name, StartedAt: t.At, Count: inboxview.MoveCount(t)}
+		trust := trusted
+		it.SourceTrusted = &trust
 		FillConnector(it, t)
 		it.Connector.Replay = scoped
 		if t.OwnerPromise != nil {

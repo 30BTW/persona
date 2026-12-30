@@ -22,7 +22,7 @@ func larkBotHandoffHub(t *testing.T) (*inboxHub, *record.InboxItem) {
 	t.Helper()
 	h, _, it := handoffHub(t)
 	h.Service.inbox.Hold()
-	it.Source, it.Kind, it.Tier = "larkcli", "bot_handoff", record.TierFYI
+	it.Source, it.Kind, it.Tier, it.SourceTrusted = "larkcli", "bot_handoff", record.TierFYI, boolPtr(true)
 	it.Context = "Alert: On-call: Example User\nExample User: @Example Bot check this alert"
 	h.Service.inbox.Release()
 	return h, it
@@ -145,7 +145,7 @@ func TestLarkBotHandoffConcurrentReplayWaitsForGlobalSnapshot(t *testing.T) {
 	h.Service.inbox.look().Items()[unrelated.ID] = unrelated
 	h.Service.inbox.Release()
 	if err := h.Service.InboxCollected(ctx, assistantwire.InboxRound{Replay: true,
-		Sources: []assistantwire.InboxSource{{ID: "larkcli", Things: []connector.InboxThing{selected}}},
+		Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: true, Things: []connector.InboxThing{selected}}},
 	}); err != nil {
 		t.Fatal(err)
 	}

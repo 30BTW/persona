@@ -134,9 +134,9 @@ func (d *Directory) RuleTier(it *record.InboxItem) string {
 
 // Things takes a connector's things: moved are a migrated connector's that keep the items' own blocks, the others become
 // generic items.
-func (d *Desk) Things(source, name string, things, moved []connector.InboxThing, now time.Time) (changed []*record.InboxItem) {
+func (d *Desk) Things(source, name string, things, moved []connector.InboxThing, now time.Time, trusted bool) (changed []*record.InboxItem) {
 	d.collect(func(b *Pass) {
-		changed = append(b.ApplyConnector(source, name, things, now), b.ApplyMigrated(source, moved, now)...)
+		changed = append(b.ApplyConnector(source, name, things, now, trusted), b.ApplyMigrated(source, moved, now)...)
 	})
 	return changed
 }

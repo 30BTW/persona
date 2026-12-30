@@ -78,6 +78,7 @@ type (
 	Inbox                 = connectorwire.Inbox
 	RefInbox              = connectorwire.RefInbox
 	InboxSettler          = connectorwire.InboxSettler
+	TrustedInboxSource    = connectorwire.TrustedInboxSource
 	Catalog               = connectorwire.Catalog
 	CatalogSource         = connectorwire.CatalogSource
 	CatalogTool           = connectorwire.CatalogTool

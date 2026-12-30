@@ -113,7 +113,7 @@ func (s *Service) prepareOwnerPromises(ctx context.Context, src assistantwire.In
 			out = append(out, t)
 			continue
 		}
-		if src.ID != "larkcli" || src.Extension || p == nil || t.Kind != connectorwire.OwnerPromiseKind ||
+		if !src.Trusted || p == nil || t.Kind != connectorwire.OwnerPromiseKind ||
 			p.ChatID == "" || p.TopicID == "" || !strings.HasPrefix(t.Thread, "owner-promise:") || t.Last == "" {
 			continue
 		}

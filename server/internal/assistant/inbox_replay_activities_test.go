@@ -82,7 +82,7 @@ func TestInboxReplayRetainsEachSelectedMoveForReadOnlyReceipt(t *testing.T) {
 			ids := check()
 			// Exact-ID recovery remains stable even if the caller reverses its selection.
 			if err := h.Service.InboxCollected(ctx, assistantwire.InboxRound{Replay: true,
-				Sources: []assistantwire.InboxSource{{ID: "larkcli", Things: []connector.InboxThing{things[1], things[0]}}},
+				Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: true, Things: []connector.InboxThing{things[1], things[0]}}},
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -101,7 +101,7 @@ func TestInboxReplayRetainsEachSelectedMoveForReadOnlyReceipt(t *testing.T) {
 				t.Fatalf("could not save synthetic handled item: %v", failed)
 			}
 			if err := h.Service.InboxCollected(ctx, assistantwire.InboxRound{Replay: true,
-				Sources: []assistantwire.InboxSource{{ID: "larkcli", Things: things}},
+				Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: true, Things: things}},
 			}); err != nil {
 				t.Fatal(err)
 			}

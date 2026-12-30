@@ -37,7 +37,7 @@ func TestInboxTriageRulesPerSource(t *testing.T) {
 	things := []connector.InboxThing{own, plain}
 	vetThings(things)
 	h.Service.inbox.Hold()
-	items := h.Service.inbox.bare().ApplyConnector("example", "Example", things, now)
+	items := h.Service.inbox.bare().ApplyConnector("example", "Example", things, now, false)
 	h.Service.inbox.Release()
 	for _, it := range items {
 		if !h.Service.triageOne(ctx, it) || it.Tier != record.TierFYI {

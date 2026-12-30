@@ -151,6 +151,7 @@ func version(b *ledger.Step, ids []string) string {
 		// Linking changes Agent, not the source evidence. Keep retries idempotent while ownership is checked separately.
 		it.Agent = nil
 		it.Related = nil
+		it.SourceTrusted = nil // internal marker is not part of the soft-match version
 		it.ArrivedOf, it.ArrivedAt = "", time.Time{}
 		raw, _ := json.Marshal(it)
 		h.Write(raw)

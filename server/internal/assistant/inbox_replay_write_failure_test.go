@@ -28,7 +28,7 @@ func replayWriteFailureThing(thread, last, kind string, tier connector.Tier) con
 func replayWriteFailureRound(things ...connector.InboxThing) assistantwire.InboxRound {
 	return assistantwire.InboxRound{
 		Epoch: "test-epoch", Seq: 1, Round: roundPoll, Replay: true,
-		Sources: []assistantwire.InboxSource{{ID: "larkcli", Name: "Synthetic connector", Things: things}},
+		Sources: []assistantwire.InboxSource{{ID: "larkcli", Trusted: true, Name: "Synthetic connector", Things: things}},
 	}
 }
 
@@ -36,7 +36,7 @@ func replayWriteFailureSeed(t *testing.T, h *inboxHub, thread, last, kind, tier 
 	t.Helper()
 	sum := sha1.Sum([]byte(thread + "\n" + last))
 	it := &record.InboxItem{
-		ID: "larkcli:" + hex.EncodeToString(sum[:8]), Source: "larkcli", Kind: kind,
+		ID: "larkcli:" + hex.EncodeToString(sum[:8]), Source: "larkcli", Kind: kind, SourceTrusted: boolPtr(true),
 		Title: "Synthetic inbox item", Sender: "Synthetic sender", Preview: "Synthetic message",
 		Last: last, Count: 1, Tier: tier, TriagedAt: last, Context: "A synthetic message for a focused test.",
 		UpdatedAt: time.Now().Add(-time.Minute), Connector: &InboxConnector{Thread: thread},

@@ -129,7 +129,7 @@ func TestTaskPlanInboxExplicitSourceRespectsHandoffPolicy(t *testing.T) {
 				for _, kind := range kinds {
 					it := taskInboxItem(t, s, "example:"+kind, "box", conversation)
 					s.inbox.Hold()
-					it.Source, it.Kind = "larkcli", kind
+					it.Source, it.Kind, it.SourceTrusted = "larkcli", kind, boolPtr(true)
 					it.Connector = taskNotification("cli_example")
 					s.inbox.Release()
 					excluded = append(excluded, it)
@@ -140,7 +140,7 @@ func TestTaskPlanInboxExplicitSourceRespectsHandoffPolicy(t *testing.T) {
 					want = it.ID
 					if eligible == "legacy human" {
 						s.inbox.Hold()
-						it.Source, it.Kind, it.Connector = "larkcli", KindBot, taskNotification("ou_example")
+						it.Source, it.Kind, it.Connector, it.SourceTrusted = "larkcli", KindBot, taskNotification("ou_example"), boolPtr(true)
 						s.inbox.Release()
 					}
 				}
@@ -183,7 +183,7 @@ func TestTaskPlanInboxExplicitSourceRetainsStartChecks(t *testing.T) {
 			if why == "filed" {
 				it.DoneAt = new(time.Now())
 			} else {
-				it.Source, it.Kind = "larkcli", "bot_handoff"
+				it.Source, it.Kind, it.SourceTrusted = "larkcli", "bot_handoff", boolPtr(true)
 			}
 			s.inbox.Release()
 			started, err := s.startPlan(t.Context(), planOf(t, s, conversation).ID, nil, false)

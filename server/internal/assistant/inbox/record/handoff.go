@@ -41,7 +41,7 @@ func (it *InboxItem) LinksToTask() bool {
 // when a person writes in it.
 func (it *InboxItem) TaskLinkEligible() bool {
 	c := it.Connector
-	if it.Source == "larkcli" && (it.Kind == "bot_handoff" || it.Promised()) {
+	if it.FromTrustedSource() && (it.Kind == "bot_handoff" || it.Promised()) {
 		return false
 	}
 	if it.Kind != "bot" {

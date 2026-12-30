@@ -946,7 +946,7 @@ func TestInboxRoundRollsBackFailedRows(t *testing.T) {
 		old := thing("a", now)
 		old.Thread, old.Tier = "old:1", record.TierFYI
 		h.Service.inbox.Hold()
-		h.Service.inbox.bare().ApplyConnector("example", "Example", []connector.InboxThing{old}, now)
+		h.Service.inbox.bare().ApplyConnector("example", "Example", []connector.InboxThing{old}, now, false)
 		h.Service.inbox.Release()
 		it := itemOf(h, "example", old.Thread)
 		before := stateOf(h, it)

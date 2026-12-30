@@ -205,7 +205,7 @@ func TestOwnerReplyReportedAgainChangesNothing(t *testing.T) {
 	if it.OwnerResponse == nil {
 		t.Fatal("the reply was not held")
 	}
-	if changed := h.Service.inbox.bare().ApplyConnector("example", "", []connector.InboxThing{again}, time.Now()); len(changed) != 0 {
+	if changed := h.Service.inbox.bare().ApplyConnector("example", "", []connector.InboxThing{again}, time.Now(), false); len(changed) != 0 {
 		t.Fatalf("the same reply changed %d items", len(changed))
 	}
 	if !it.Open() {

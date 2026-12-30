@@ -199,7 +199,7 @@ func TestConnectorItemWhere(t *testing.T) {
 		defer h.Service.inbox.Release()
 		th := thing(last, now)
 		th.Tags = tags
-		h.Service.inbox.bare().ApplyConnector("example", "Example", []connector.InboxThing{th}, now)
+		h.Service.inbox.bare().ApplyConnector("example", "Example", []connector.InboxThing{th}, now, false)
 		return openItems(h)[0]
 	}
 	repo := func(name string) []connector.Tag {
