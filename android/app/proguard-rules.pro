@@ -35,6 +35,7 @@
 # annotation removed") before signing.
 -keepnames class persona.core.data.RealInboxRepository
 -keepnames class persona.core.designsystem.MarkdownRenderer
+-keepnames class persona.core.domain.tasks.TasksStore
 -keepnames class persona.core.hub.HttpChatComposerService
 -keepnames class persona.feature.agents.AgentsViewModel
 -keepnames class persona.feature.files.DocumentText
