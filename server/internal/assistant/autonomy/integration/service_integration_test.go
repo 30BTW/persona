@@ -1372,10 +1372,8 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 			t.Fatalf("expected 3 redacted audit entries, got %+v err=%v", list, err)
 		}
 
-		// 3b. Incomplete, truncated or everyone-mentioning previews and full-review cards fail the
-		// autonomous revalidation: the fake executor refuses before counting a send, and the call errors
-		// instead of executing. These attempts record failed audit entries, so they run after the exact
-		// three-success audit assertion above.
+		// 3b. An outward card the write would refuse an autonomous Allow for goes to the owner, from the
+		// prepared-card path and from the hub's own ask, and sends nothing by itself.
 		autonomousYes := true
 		autonomousResolution := proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, Reason: "autonomous", Allow: &autonomousYes}
 		for _, tc := range []struct {
@@ -1403,19 +1401,44 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 					t.Fatalf("%s must fail autonomous revalidation", tc.name)
 				}
 				sends := 0
-				outcome, err := svc.AskPreparedCard(ctx, badIx, approval.Operation{Apply: func(_ context.Context, r proto.Resolution) (string, error) {
-					if !proto.AutonomousAllowed(badIx, r, time.Now()) {
-						return "", errors.New("outward write failed autonomous revalidation")
+				for _, path := range []struct {
+					name string
+					ask  func(context.Context, proto.Interaction) error
+				}{
+					{"prepared", func(ctx context.Context, ix proto.Interaction) error {
+						ix.EnforceMessagePreviewReviewFloor() // as the prepared writes mark their own cards
+						_, err := svc.AskPreparedCard(ctx, ix, approval.Operation{Apply: func(context.Context, proto.Resolution) (string, error) {
+							sends++
+							return "sent", nil
+						}})
+						return err
+					}},
+					{"hub", func(ctx context.Context, ix proto.Interaction) error {
+						_, err := svc.AskCard(ctx, ix)
+						return err
+					}},
+				} {
+					ix := badIx
+					ix.ID += "_" + path.name
+					callCtx, cancel := context.WithCancel(ctx)
+					defer cancel()
+					done := make(chan error, 1)
+					go func() { done <- path.ask(callCtx, ix) }()
+					select {
+					case c := <-hub.cards:
+						if c.ID != ix.ID {
+							t.Fatalf("%s: card %q, want %q", path.name, c.ID, ix.ID)
+						}
+					case err := <-done:
+						t.Fatalf("%s: settled without the owner's card: %v", path.name, err)
+					case <-time.After(3 * time.Second):
+						t.Fatalf("%s: no owner card", path.name)
 					}
-					sends++
-					return "sent", nil
-				}})
-				if err == nil || sends != 0 || outcome.Text == "sent" {
-					t.Fatalf("%s: err=%v sends=%d outcome=%+v, want revalidation failure with zero sends", tc.name, err, sends, outcome)
+					cancel()
+					<-done
 				}
-				// A failed autonomous attempt must not have reached the owner queue either.
-				if hub.cardCount() != 0 {
-					t.Fatalf("%s: unexpected owner card after rejected autonomous attempt", tc.name)
+				if sends != 0 {
+					t.Fatalf("sent %d times without the owner's answer", sends)
 				}
 			})
 		}

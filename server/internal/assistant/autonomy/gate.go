@@ -206,6 +206,9 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 	if reason := denyOutboundSender(ix, caller.userSends); reason != "" {
 		return denyGate(reason)
 	}
+	if outwardNeedsOwnerReview(ix) {
+		return denyGate("outward_review_required")
+	}
 	switch strings.ToLower(canonicalInnerTool(ix.ToolName)) {
 	case "":
 		return denyGate("missing_tool_name")
@@ -290,6 +293,9 @@ func EvaluateHubCard(caller TrustDecision, ix proto.Interaction, hasAuthLink boo
 	}
 	if reason := denyOutboundSender(ix, false); reason != "" {
 		return denyGate(reason)
+	}
+	if outwardNeedsOwnerReview(ix) {
+		return denyGate("outward_review_required")
 	}
 	inner := strings.ToLower(canonicalInnerTool(ix.ToolName))
 	if inner == "" {

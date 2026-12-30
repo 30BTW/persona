@@ -78,6 +78,23 @@ func denyOutboundSender(ix proto.Interaction, allowUserSender bool) string {
 	return senderOptionsAllowAutonomous(ix.SenderOptions, ix.DefaultSender, requireOptions, allowUserSender && requireOptions)
 }
 
+// outwardNeedsOwnerReview reports an outward card whose write refuses an autonomous Allow: its asker marked it for
+// full review (no usable preview), or it names everyone. Let through here, it would show no card and send nothing.
+// message_send marks every card and checks its own preparation when it sends.
+func outwardNeedsOwnerReview(ix proto.Interaction) bool {
+	if !ix.IsOutwardCard() {
+		return false
+	}
+	if ix.RequiresReview && strings.ToLower(canonicalInnerTool(ix.ToolName)) != "message_send" {
+		return true
+	}
+	if p := ix.MessagePreview; p != nil && (p.Truncated || strings.TrimSpace(p.Body) == "") {
+		return true
+	}
+	return proto.MessagePreviewMentionsEveryone(ix.MessagePreview) ||
+		proto.MessagePreviewMentionsEveryone(&proto.ApprovalMessagePreview{Body: ix.EditableText})
+}
+
 // isPreExecutionPersonaMessageSendPrompt reports whether ix is a non-Claude runtime's
 // pre-execution MCP permission prompt for Persona's own message_send tool before toolMessageSend
 // runs. Runtime permission prompts strip SenderOptions and carry OutwardWrite=false and

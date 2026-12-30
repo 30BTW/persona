@@ -103,6 +103,9 @@ func ExecuteHubCard(ctx context.Context, engine *Engine, st SettingStore, caller
 	if lcu && (!caller.Allowed() || !ix.ExpiresAt.IsZero() && !time.Now().Before(ix.ExpiresAt)) {
 		return proto.Resolution{}, false
 	}
+	if ix.IsOutwardCard() && ix.MessagePreview == nil {
+		return proto.Resolution{}, false // the asker's own check refuses an autonomous Allow without a preview, and the card is marked for review only later
+	}
 	gate := EvaluateHubCard(caller, ix, hasAuthLink, privacySpace)
 	if !gate.Allowed() {
 		return proto.Resolution{}, false
