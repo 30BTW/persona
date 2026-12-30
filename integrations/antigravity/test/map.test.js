@@ -1092,6 +1092,16 @@ describe('antigravity transcript and tool mapping', () => {
         'Showing lines 1-3\nOutput:\nkeep me',
       ],
       [
+        '2-line header with Duration line and body',
+        'Created At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\nDuration: 4.12s\n' + receipt,
+        receipt,
+      ],
+      [
+        '2-line header with Duration and Output marker',
+        'Created At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\nDuration: 150ms\nOutput:\nExit code: 0\n',
+        'Exit code: 0\n',
+      ],
+      [
         '2-line header followed by ordinary Created At text keeps ordinary text',
         'Created At: 2026-11-23T16:10:40+08:00\nCompleted At: 2026-11-23T16:10:44+08:00\nCreated At: yesterday\nNotes',
         'Created At: yesterday\nNotes',
@@ -2208,5 +2218,65 @@ describe('antigravity transcript and tool mapping', () => {
       cleanAssistantText('[token](file:///home/demo/.persona/agy-profiles/oauth/home/.gemini/antigravity-cli/antigravity-oauth-token-unified)'),
       '[token](/home/demo/.persona/agy-profiles/oauth/home/.gemini/antigravity-cli/antigravity-oauth-token-unified)',
     )
+  })
+
+  it('clearItemsStateCache(brainDir, keepPrefix) preserves immutable-prefix checkpoints and cross-epoch projected keys reuse prefix cache', async () => {
+    const { clearItemsStateCache, itemsStateCacheStats, hasCachedItems } = await import('../lib/map.js')
+    const brainDir = '/tmp/agy-test-cache-prefix-preserve'
+    clearItemsStateCache()
+    const baseMs = Date.parse('2026-01-01T00:00:00Z')
+    const prefix = Array.from({ length: 600 }, (_, i) => {
+      const iso = new Date(baseMs + i * 1000).toISOString()
+      return i % 2 === 0
+        ? { step_index: i, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: iso, content: `Prompt ${i}` }
+        : { step_index: i, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: iso, content: `Reply ${i}` }
+    })
+    const tail = [
+      { step_index: 600, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-01-01T00:20:00Z', content: 'Tail prompt' },
+      { step_index: 601, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-01-01T00:20:01Z', content: 'Tail reply' },
+    ]
+    const allSteps = [...prefix, ...tail]
+    const slot = `${brainDir}|0|1`
+    const epochA = `${brainDir}|0|1|h1:projected:aaaa1111|m1`
+    const epochB = `${brainDir}|0|1|h1:projected:bbbb2222|m1`
+    const epochOtherVer = `${brainDir}|0|1|h1:projected:cccc3333|m2`
+
+    // 1) Populate itemsStateCache via a windowed (minSeq > 0) read across 602 steps (checkpoints at 512 and 602).
+    const winA = stepsToItems(allSteps, { brainDir, full: false, cacheKey: epochA, cacheSlot: slot, immutablePrefix: allSteps.length, minSeq: 580 })
+    assert.ok(winA.items.some((it) => it.text === 'Tail reply'))
+    assert.equal(itemsStateCacheStats().count, 1, 'itemsStateCache populated for >512 steps')
+    const beforeBytes = itemsStateCacheStats().bytes
+
+    // Partial trim keeps the 512-step immutable prefix checkpoint while dropping the 602-step tail checkpoint.
+    clearItemsStateCache(brainDir, 600)
+    assert.equal(itemsStateCacheStats().count, 1, 'immutable-prefix state checkpoint must survive tail trim')
+    assert.ok(itemsStateCacheStats().bytes < beforeBytes, 'trimmed state entry should drop tail stepIds and checkpoint')
+
+    // Cross-epoch windowed read reuses the trimmed state cache across :projected:<token> without re-scanning 0..512.
+    const nextTail = [
+      ...prefix,
+      { step_index: 600, source: 'USER_EXPLICIT', type: 'USER_INPUT', status: 'DONE', created_at: '2026-01-01T00:20:00Z', content: 'Tail prompt' },
+      { step_index: 601, source: 'MODEL', type: 'PLANNER_RESPONSE', status: 'DONE', created_at: '2026-01-01T00:20:02Z', content: 'Tail reply v2' },
+    ]
+    const winB = stepsToItems(nextTail, { brainDir, full: false, cacheKey: epochB, cacheSlot: slot, immutablePrefix: nextTail.length, minSeq: 580 })
+    assert.equal(winB.items.at(-1).text, 'Tail reply v2')
+    assert.equal(itemsStateCacheStats().count, 1, 'slot replacement keeps a single state cache entry')
+
+    // 2) Full itemsCache cross-epoch reuse: a live turn caches its immutable prefix (600 steps) under epochA,
+    // and even if the epoch rotates to epochB with different tail steps, prefix items 0..599 are reused by identity.
+    const first = stepsToItems(allSteps, { brainDir, full: false, cacheKey: epochA, cacheSlot: slot, immutablePrefix: prefix.length })
+    assert.equal(hasCachedItems(epochA), true)
+    const reused = stepsToItems(nextTail, { brainDir, full: false, cacheKey: epochB, cacheSlot: slot, immutablePrefix: nextTail.length })
+    assert.equal(reused.items[0], first.items[0], 'cross-epoch :projected:<token> must reuse immutable prefix item objects')
+    assert.equal(reused.items[599], first.items[599])
+    assert.equal(reused.items.at(-1).text, 'Tail reply v2')
+
+    // Different sentMsgVersion (m2 vs m1) must NOT cross-reuse prefix cache.
+    const isolated = stepsToItems(nextTail, { brainDir, full: false, cacheKey: epochOtherVer, cacheSlot: slot, immutablePrefix: prefix.length })
+    assert.notEqual(isolated.items[0], reused.items[0], 'different sentMsgVersion must not cross-reuse prefix items')
+
+    // Full clear without keepPrefix still wipes the session's state cache.
+    clearItemsStateCache(brainDir)
+    assert.equal(itemsStateCacheStats().count, 0)
   })
 })

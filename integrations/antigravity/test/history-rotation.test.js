@@ -1502,3 +1502,451 @@ test('checkpoint-served pages and session.item preserve adopted handoff IDs from
   const fullCacheKey = `${brainDir}|0|1|${live.history}|m1`
   assert.equal(hasCachedItems(fullCacheKey), false, 'cached baseSteps checkpoint queries must not fall back to loadItemsSnapshot')
 })
+
+test('inserted SYSTEM_MESSAGE and CHECKPOINT steps adopt shifted live IDs without rotation and still rotate on real divergence (#35542, #50008)', async (t) => {
+  const sysNotice = '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-01-01T00:00:05Z sender=agy/task-7 content=Task id "agy/task-7" finished with result:\nCommand exited with code 0.\n</SYSTEM_MESSAGE>'
+
+  // 1. USER_INPUT -> SYSTEM_MESSAGE -> PLANNER_RESPONSE (thinking + tool_call + result + reply)
+  // adopts shifted live IDs (e.g. 4@<hash>#0 at seq 5), delivers the inserted notice, and survives restart.
+  {
+    const f = await fixture(t)
+    writeTranscript(f.directory, seedSteps)
+    await f.node.peer.call('session.items', { session_id: SESSION })
+    const seedRot = f.rotations().length
+
+    await f.node.peer.call('session.send', { session_id: SESSION, text: 'Run shifted tool check', client_msg_id: 'msg-shift-sys-1' })
+    await until('prompt started', () => f.calls().some((c) => c.method === 'session/prompt'))
+    f.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Inspecting workspace' } })
+    f.update({ sessionUpdate: 'tool_call', toolCallId: 'shift-tc1', title: 'view_file', rawInput: { AbsolutePath: '/tmp/shifted.txt' } })
+    f.update({ sessionUpdate: 'tool_call_update', toolCallId: 'shift-tc1', status: 'completed', rawOutput: 'shifted output' })
+    f.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Shifted check done.' } })
+    f.update({ end: true })
+
+    const live = await until('live shifted turn settled', async () => {
+      const p = await f.node.peer.call('session.items', { session_id: SESSION })
+      return p.items.some((i) => i.text === 'Shifted check done.') ? p : null
+    })
+    const liveUser = live.items.find((i) => i.text === 'Run shifted tool check')
+    const liveThought = live.items.find((i) => i.kind === 'thinking' && i.text === 'Inspecting workspace')
+    const liveUse = live.items.find((i) => i.kind === 'tool_use')
+    const liveRes = live.items.find((i) => i.kind === 'tool_result' && i.text === 'shifted output')
+    const liveReply = live.items.find((i) => i.text === 'Shifted check done.')
+    assert.ok(liveUser && liveThought && liveUse && liveRes && liveReply)
+
+    const uTs = wholeSecondLater(liveUser.ts)
+    const sysTs = wholeSecondLater(uTs)
+    const pTs = wholeSecondLater(sysTs)
+    const rTs = wholeSecondLater(pTs)
+    const fTs = wholeSecondLater(rTs)
+    writeTranscript(f.directory, [
+      ...seedSteps,
+      userStep(2, 'Run shifted tool check', uTs),
+      { step_index: 3, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', created_at: sysTs, content: sysNotice },
+      toolStep(4, pTs, [viewFile('/tmp/shifted.txt')], { thinking: 'Inspecting workspace' }),
+      resultStep(5, 'shifted output', rTs),
+      replyStep(6, 'Shifted check done.', fTs),
+    ])
+
+    const settled = await until('SYSTEM_MESSAGE shift handed off cleanly', async () => {
+      const p = await f.node.peer.call('session.items', { session_id: SESSION })
+      return p.committed_to_seq === undefined && p.items.some((i) => i.kind === 'notice' && i.task) ? p : null
+    })
+    assert.equal(settled.history, live.history)
+    assert.deepEqual(f.rotations().slice(seedRot), [])
+    const sThought = settled.items.find((i) => i.id === liveThought.id)
+    const sUse = settled.items.find((i) => i.id === liveUse.id)
+    const sRes = settled.items.find((i) => i.id === liveRes.id)
+    const sReply = settled.items.find((i) => i.id === liveReply.id)
+    assert.ok(sThought && sUse && sRes && sReply, 'all shifted live item IDs must be preserved')
+    assert.equal(sThought.seq, liveThought.seq + 1)
+    assert.equal(sUse.seq, liveUse.seq + 1)
+    assert.equal(sRes.seq, liveRes.seq + 1)
+    assert.equal(sReply.seq, liveReply.seq + 1)
+    assert.equal(new Set(settled.items.map((i) => i.id)).size, settled.items.length, 'no duplicate item IDs')
+
+    // Verify shifted handoff IDs survive restart via .persona-handoff-ids.json.
+    await f.runtime.stop()
+    const node2 = await startFakeNode(t)
+    const runtime2 = createAgyRuntime({
+      agyBin: join(f.directory, 'missing-agy'),
+      agyDir: join(f.directory, 'config'),
+      home: f.directory,
+      socketPath: node2.path,
+      refreshMs: 0,
+      maxSessions: 0,
+      log: () => {},
+    })
+    t.after(() => runtime2.stop())
+    runtime2.start()
+    await node2.ready
+    await until('restarted shifted session listed', () => node2.last('runtime.sessions')?.sessions.some((r) => r.session_id === SESSION))
+    const reloaded = await node2.peer.call('session.items', { session_id: SESSION })
+    assert.equal(reloaded.history, live.history)
+    assert.equal(reloaded.items.find((i) => i.id === liveThought.id)?.seq, liveThought.seq + 1)
+    assert.equal(reloaded.items.find((i) => i.id === liveReply.id)?.seq, liveReply.seq + 1)
+  }
+
+  // 2. USER_INPUT -> CHECKPOINT / CORTEX_STEP_TYPE_CHECKPOINT -> PLANNER_RESPONSE (tool-only #1) hands off cleanly without field=id rotation.
+  for (const cpType of ['CHECKPOINT', 'CORTEX_STEP_TYPE_CHECKPOINT']) {
+    const f = await fixture(t)
+    writeTranscript(f.directory, seedSteps)
+    await f.node.peer.call('session.items', { session_id: SESSION })
+    const seedRot = f.rotations().length
+
+    await f.node.peer.call('session.send', { session_id: SESSION, text: 'Run after checkpoint', client_msg_id: `msg-shift-${cpType}` })
+    await until('prompt started', () => f.calls().some((c) => c.method === 'session/prompt'))
+    f.update({ sessionUpdate: 'tool_call', toolCallId: 'cp-tc1', title: 'view_file', rawInput: { AbsolutePath: '/tmp/cp.txt' } })
+    f.update({ sessionUpdate: 'tool_call_update', toolCallId: 'cp-tc1', status: 'completed', rawOutput: 'cp data' })
+    f.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Checkpoint turn done.' } })
+    f.update({ end: true })
+
+    const live = await until('live cp turn settled', async () => {
+      const p = await f.node.peer.call('session.items', { session_id: SESSION })
+      return p.items.some((i) => i.text === 'Checkpoint turn done.') ? p : null
+    })
+    const liveUser = live.items.find((i) => i.text === 'Run after checkpoint')
+    const liveUse = live.items.find((i) => i.kind === 'tool_use')
+    const uTs = wholeSecondLater(liveUser.ts)
+    const cpTs = wholeSecondLater(uTs)
+    const pTs = wholeSecondLater(cpTs)
+    const rTs = wholeSecondLater(pTs)
+    const fTs = wholeSecondLater(rTs)
+    writeTranscript(f.directory, [
+      ...seedSteps,
+      userStep(2, 'Run after checkpoint', uTs),
+      { step_index: 3, source: 'SYSTEM', type: cpType, status: 'DONE', created_at: cpTs },
+      toolStep(4, pTs, [viewFile('/tmp/cp.txt')]),
+      resultStep(5, 'cp data', rTs),
+      replyStep(6, 'Checkpoint turn done.', fTs),
+    ])
+
+    const settled = await until(`${cpType} shift handed off cleanly`, async () => {
+      const p = await f.node.peer.call('session.items', { session_id: SESSION })
+      return p.committed_to_seq === undefined && p.items.some((i) => i.id === liveUse.id && i.seq === liveUse.seq + 1) ? p : null
+    })
+    assert.equal(settled.history, live.history)
+    assert.deepEqual(f.rotations().slice(seedRot), [])
+    assert.equal(settled.items.find((i) => i.id === liveUse.id)?.seq, liveUse.seq + 1)
+    if (cpType === 'CHECKPOINT') {
+      assert.equal(settled.items.some((i) => i.kind === 'notice' && i.text === '上下文已压缩'), true)
+    }
+  }
+
+  // 3. SYSTEM_MESSAGE inserted before USER_INPUT (text/notice shift) hands off cleanly; real divergence after SYSTEM_MESSAGE still rotates.
+  {
+    const f = await fixture(t)
+    writeTranscript(f.directory, seedSteps)
+    await f.node.peer.call('session.items', { session_id: SESSION })
+    const seedRot = f.rotations().length
+
+    await f.node.peer.call('session.send', { session_id: SESSION, text: 'User after sys notice', client_msg_id: 'msg-shift-user' })
+    await until('prompt started', () => f.calls().some((c) => c.method === 'session/prompt'))
+    f.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Ack.' } })
+    f.update({ end: true })
+
+    const live = await until('live user-shift turn settled', async () => {
+      const p = await f.node.peer.call('session.items', { session_id: SESSION })
+      return p.items.some((i) => i.text === 'Ack.') ? p : null
+    })
+    const liveUser = live.items.find((i) => i.text === 'User after sys notice')
+    const liveReply = live.items.find((i) => i.text === 'Ack.')
+    const sysTs = wholeSecondLater(liveUser.ts)
+    const uTs = wholeSecondLater(sysTs)
+    const rTs = wholeSecondLater(uTs)
+    writeTranscript(f.directory, [
+      ...seedSteps,
+      { step_index: 2, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', created_at: sysTs, content: sysNotice },
+      userStep(3, 'User after sys notice', uTs),
+      replyStep(4, 'Ack.', rTs),
+    ])
+
+    const settled = await until('pre-user SYSTEM_MESSAGE handed off cleanly', async () => {
+      const p = await f.node.peer.call('session.items', { session_id: SESSION })
+      return p.committed_to_seq === undefined && p.items.some((i) => i.kind === 'notice' && i.task) ? p : null
+    })
+    assert.equal(settled.history, live.history)
+    assert.deepEqual(f.rotations().slice(seedRot), [])
+    assert.equal(settled.items.find((i) => i.id === liveUser.id)?.seq, liveUser.seq + 1)
+    assert.equal(settled.items.find((i) => i.id === liveReply.id)?.seq, liveReply.seq + 1)
+  }
+
+  // 4. Genuine divergence after an inserted SYSTEM_MESSAGE (thinking vs text) must still rotate.
+  {
+    const f = await fixture(t)
+    writeTranscript(f.directory, seedSteps)
+    await f.node.peer.call('session.items', { session_id: SESSION })
+    const seedRot = f.rotations().length
+
+    await f.node.peer.call('session.send', { session_id: SESSION, text: 'Real mismatch after sys', client_msg_id: 'msg-shift-real-div' })
+    await until('prompt started', () => f.calls().some((c) => c.method === 'session/prompt'))
+    f.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Expected thought' } })
+    f.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Expected reply' } })
+    f.update({ end: true })
+
+    const live = await until('live real-div turn settled', async () => {
+      const p = await f.node.peer.call('session.items', { session_id: SESSION })
+      return p.items.some((i) => i.text === 'Expected reply') ? p : null
+    })
+    const liveUser = live.items.find((i) => i.text === 'Real mismatch after sys')
+    const uTs = wholeSecondLater(liveUser.ts)
+    const sysTs = wholeSecondLater(uTs)
+    const rTs = wholeSecondLater(sysTs)
+    writeTranscript(f.directory, [
+      ...seedSteps,
+      userStep(2, 'Real mismatch after sys', uTs),
+      { step_index: 3, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', created_at: sysTs, content: sysNotice },
+      replyStep(4, 'Expected reply', rTs),
+    ])
+
+    const rotated = await until('genuine divergence after SYSTEM_MESSAGE rotates', async () => {
+      const p = await f.node.peer.call('session.items', { session_id: SESSION })
+      return p.committed_to_seq === undefined && p.history !== live.history ? p : null
+    })
+    assert.equal(rotated.items.some((i) => i.text === 'Expected reply'), true)
+    assert.equal(f.rotations().slice(seedRot).length, 1)
+    assert.match(f.rotations().slice(seedRot)[0], /field=kind kinds=thinking\/text/)
+  }
+})
+
+test('parallel tool calls where tool 1 finishes before tool 2 arrives stay on one PLANNER_RESPONSE without field=id rotation (#50008)', async (t) => {
+  const f = await fixture(t)
+  writeTranscript(f.directory, seedSteps)
+  await f.node.peer.call('session.items', { session_id: SESSION })
+  const seedRot = f.rotations().length
+
+  await f.node.peer.call('session.send', { session_id: SESSION, text: 'Update steps and run command', client_msg_id: 'msg-parallel-1' })
+  await until('prompt started', () => f.calls().some((c) => c.method === 'session/prompt'))
+
+  const stepArgs = { steps: [{ title: 'Check status', status: 'in_progress' }] }
+  const cmdArgs = { CommandLine: 'echo ok', WaitMsBeforeAsync: 5000 }
+  const uTs = '2026-01-01T00:01:00Z'
+  const pTs = '2026-01-01T00:01:01Z'
+  const g1Ts = '2026-01-01T00:01:02Z'
+  const g2Ts = '2026-01-01T00:01:03Z'
+  const rTs = '2026-01-01T00:01:04Z'
+
+  // Export already holds the single PLANNER_RESPONSE with both parallel tool calls before ACP sends tool 2.
+  const plannerLine = toolStep(3, pTs, [
+    { name: 'update_steps', args: stepArgs },
+    { name: 'run_command', args: cmdArgs },
+  ])
+  writeTranscript(f.directory, [
+    ...seedSteps,
+    userStep(2, 'Update steps and run command', uTs),
+    plannerLine,
+  ])
+
+  f.update({ sessionUpdate: 'tool_call', toolCallId: 'par-1', _meta: { toolName: 'update_steps' }, rawInput: stepArgs })
+  f.update({ sessionUpdate: 'tool_call_update', toolCallId: 'par-1', status: 'completed', content: [], rawOutput: {} })
+  // Tool 1 completed before tool 2 arrives over ACP!
+  f.update({ sessionUpdate: 'tool_call', toolCallId: 'par-2', _meta: { toolName: 'run_command' }, rawInput: cmdArgs })
+  f.update({ sessionUpdate: 'tool_call_update', toolCallId: 'par-2', status: 'completed', rawOutput: 'ok\n' })
+  f.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Parallel round complete.' } })
+  f.update({ end: true })
+
+  const live = await until('parallel live turn settled', async () => {
+    const p = await f.node.peer.call('session.items', { session_id: SESSION })
+    return p.items.some((i) => i.text === 'Parallel round complete.') ? p : null
+  })
+  const uses = live.items.filter((i) => i.kind === 'tool_use')
+  assert.equal(uses.length, 2)
+  assert.equal(uses[0].seq, uses[1].seq, 'both parallel tool_use items must share one PLANNER_RESPONSE seq')
+
+  writeTranscript(f.directory, [
+    ...seedSteps,
+    userStep(2, 'Update steps and run command', uTs),
+    plannerLine,
+    resultStep(4, '{}', g1Ts),
+    resultStep(5, 'Created At: 2026-01-01T00:01:02Z\nCompleted At: 2026-01-01T00:01:03Z\nDuration: 1.0s\nOutput:\nok\n', g2Ts),
+    replyStep(6, 'Parallel round complete.', rTs),
+  ])
+
+  const settled = await until('parallel turn handed off cleanly', async () => {
+    const p = await f.node.peer.call('session.items', { session_id: SESSION })
+    return p.committed_to_seq === undefined && p.items.some((i) => i.text === 'Parallel round complete.') ? p : null
+  })
+  assert.equal(settled.history, live.history)
+  assert.deepEqual(f.rotations().slice(seedRot), [])
+  assert.equal(settled.items.filter((i) => i.kind === 'tool_use').length, 2)
+  assert.equal(settled.items.filter((i) => i.kind === 'tool_result').length, 2)
+})
+
+test('GENERIC tool_result handoff updates text, external_output, and is_error in place without rotation (#50008)', async (t) => {
+  // 1. RUNNING Created At header, spilled output.txt (external_output), and backgrounded failed->RUNNING is_error
+  // all hand off cleanly with 0 rotations and push updated tool_result fields in place.
+  const f = await fixture(t)
+  writeTranscript(f.directory, seedSteps)
+  await f.node.peer.call('session.items', { session_id: SESSION })
+  const seedRot = f.rotations().length
+
+  await f.node.peer.call('session.send', { session_id: SESSION, text: 'Run checks', client_msg_id: 'msg-gen-1' })
+  await until('prompt started', () => f.calls().some((c) => c.method === 'session/prompt'))
+
+  const bgOut = 'Tool is running as a background task with task id: sess/task-9\nLog output:\nstarting...\n'
+  f.update({ sessionUpdate: 'tool_call', toolCallId: 'gen-1', _meta: { toolName: 'run_command' }, rawInput: { CommandLine: 'npm test', WaitMsBeforeAsync: 5000 } })
+  // ACP sends status: "failed" alongside a background notice — live must treat it as running (not is_error).
+  f.update({ sessionUpdate: 'tool_call_update', toolCallId: 'gen-1', status: 'failed', rawOutput: bgOut })
+  f.update({ sessionUpdate: 'tool_call', toolCallId: 'gen-2', _meta: { toolName: 'run_command' }, rawInput: { CommandLine: 'cat big.log', WaitMsBeforeAsync: 5000 } })
+  f.update({ sessionUpdate: 'tool_call_update', toolCallId: 'gen-2', status: 'completed', rawOutput: 'short preview' })
+  f.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Checks launched.' } })
+  f.update({ end: true })
+
+  const live = await until('live generic turn settled', async () => {
+    const p = await f.node.peer.call('session.items', { session_id: SESSION })
+    return p.items.some((i) => i.text === 'Checks launched.') ? p : null
+  })
+  const liveResults = live.items.filter((i) => i.kind === 'tool_result')
+  assert.equal(liveResults.length, 2)
+  assert.equal(liveResults[0].is_error, false, 'backgrounded tool with ACP status=failed must not set is_error')
+
+  // Write a real spilled output.txt for step 5 so disk emits external_output metadata and full_size.
+  const brainDir = join(f.directory, 'config', 'brain', RAW)
+  const spillDir = join(brainDir, '.system_generated', 'steps', '5')
+  mkdirSync(spillDir, { recursive: true })
+  const spillFile = join(spillDir, 'output.txt')
+  writeFileSync(spillFile, 'X'.repeat(4096))
+  const spillNotice = `The tool's output was truncated due to being too long. You can find the full output in a file at ${spillFile}.`
+
+  const liveUser = live.items.find((i) => i.text === 'Run checks')
+  const uTs = wholeSecondLater(liveUser.ts)
+  const p1Ts = wholeSecondLater(uTs)
+  const g1Ts = wholeSecondLater(p1Ts)
+  const p2Ts = wholeSecondLater(g1Ts)
+  const g2Ts = wholeSecondLater(p2Ts)
+  const rTs = wholeSecondLater(g2Ts)
+
+  // Disk has:
+  // - step 4 (GENERIC RUNNING): Created At without Completed At + more log lines + CANCELED/RUNNING status
+  // - step 6 (GENERIC DONE): spilled output.txt (external_output) + different text + CANCELED (is_error: true)
+  const spillDir6 = join(brainDir, '.system_generated', 'steps', '6')
+  mkdirSync(spillDir6, { recursive: true })
+  const spillFile6 = join(spillDir6, 'output.txt')
+  writeFileSync(spillFile6, 'Y'.repeat(8192))
+  const spillNotice6 = `The tool's output was truncated due to being too long. You can find the full output in a file at ${spillFile6}.`
+
+  writeTranscript(f.directory, [
+    ...seedSteps,
+    userStep(2, 'Run checks', uTs),
+    toolStep(3, p1Ts, [{ name: 'run_command', args: { CommandLine: 'npm test', WaitMsBeforeAsync: 5000 } }]),
+    {
+      step_index: 4, source: 'MODEL', type: 'GENERIC', status: 'RUNNING', created_at: g1Ts,
+      content: `Created At: ${g1Ts}\n${bgOut}more log lines...\n`,
+    },
+    toolStep(5, p2Ts, [{ name: 'run_command', args: { CommandLine: 'cat big.log', WaitMsBeforeAsync: 5000 } }]),
+    {
+      step_index: 6, source: 'MODEL', type: 'GENERIC', status: 'DONE', created_at: g2Ts,
+      content: `Created At: ${g2Ts}\nCompleted At: ${g2Ts}\nDuration: 0.4s\n${spillNotice6}`,
+      truncated_fields: ['content'],
+    },
+    replyStep(7, 'Checks launched.', rTs),
+  ])
+
+  const settled = await until('GENERIC text/external_output/is_error handed off cleanly', async () => {
+    const p = await f.node.peer.call('session.items', { session_id: SESSION })
+    return p.committed_to_seq === undefined && p.items.some((i) => i.kind === 'tool_result' && i.full_size === 8192) ? p : null
+  })
+  assert.equal(settled.history, live.history)
+  assert.deepEqual(f.rotations().slice(seedRot), [])
+  const settledResults = settled.items.filter((i) => i.kind === 'tool_result')
+  assert.equal(settledResults[0].id, liveResults[0].id)
+  assert.match(settledResults[0].text, /more log lines/)
+  assert.equal(settledResults[1].id, liveResults[1].id)
+  assert.equal(settledResults[1].full_size, 8192)
+
+  // 2. Live ACP status=failed (is_error: true) -> disk GENERIC status=CANCELED (is_error: false) updates in place.
+  const f2 = await fixture(t)
+  writeTranscript(f2.directory, seedSteps)
+  await f2.node.peer.call('session.items', { session_id: SESSION })
+  const seedRot2 = f2.rotations().length
+
+  await f2.node.peer.call('session.send', { session_id: SESSION, text: 'Run cancelable tool', client_msg_id: 'msg-gen-err' })
+  await until('prompt 2 started', () => f2.calls().some((c) => c.method === 'session/prompt'))
+  f2.update({ sessionUpdate: 'tool_call', toolCallId: 'gen-err-1', title: 'view_file', rawInput: { AbsolutePath: '/tmp/a.txt' } })
+  f2.update({ sessionUpdate: 'tool_call_update', toolCallId: 'gen-err-1', status: 'failed', rawOutput: 'cancelled by user' })
+  f2.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done 2.' } })
+  f2.update({ end: true })
+
+  const live2 = await until('live err turn settled', async () => {
+    const p = await f2.node.peer.call('session.items', { session_id: SESSION })
+    return p.items.some((i) => i.text === 'Done 2.') ? p : null
+  })
+  const liveRes2 = live2.items.find((i) => i.kind === 'tool_result')
+  assert.equal(liveRes2.is_error, true)
+  const u2Ts = wholeSecondLater(live2.items.find((i) => i.text === 'Run cancelable tool').ts)
+  const p2bTs = wholeSecondLater(u2Ts)
+  const g2bTs = wholeSecondLater(p2bTs)
+  const r2Ts = wholeSecondLater(g2bTs)
+  writeTranscript(f2.directory, [
+    ...seedSteps,
+    userStep(2, 'Run cancelable tool', u2Ts),
+    toolStep(3, p2bTs, [viewFile('/tmp/a.txt')]),
+    { step_index: 4, source: 'MODEL', type: 'GENERIC', status: 'CANCELED', created_at: g2bTs, content: 'cancelled by user' },
+    replyStep(5, 'Done 2.', r2Ts),
+  ])
+
+  const settled2 = await until('GENERIC is_error handed off in place', async () => {
+    const p = await f2.node.peer.call('session.items', { session_id: SESSION })
+    return p.committed_to_seq === undefined && p.items.some((i) => i.id === liveRes2.id && i.is_error === false) ? p : null
+  })
+  assert.equal(settled2.history, live2.history)
+  assert.deepEqual(f2.rotations().slice(seedRot2), [])
+})
+
+test('tail handoff identity adoption preserves immutable-prefix itemsStateCache checkpoints (#50008)', async (t) => {
+  const { clearItemsStateCache, itemsStateCacheStats, stepsToItems } = await import('../lib/map.js')
+  const f = await fixture(t)
+  const brainDir = join(f.directory, 'config', 'brain', RAW)
+  clearItemsStateCache()
+
+  const baseMs = Date.parse('2026-01-01T00:00:00Z')
+  const priorSteps = Array.from({ length: 520 }, (_, i) => {
+    const iso = new Date(baseMs + i * 1000).toISOString()
+    return i % 2 === 0 ? userStep(i, `Seed ${i}`, iso) : replyStep(i, `Ans ${i}`, iso)
+  })
+  writeTranscript(f.directory, priorSteps)
+  const seeded = await f.node.peer.call('session.items', { session_id: SESSION })
+  const seedRot = f.rotations().length
+
+  // Seed itemsStateCache for this brainDir across the 520 immutable prefix steps (checkpoint at 512).
+  stepsToItems(priorSteps, {
+    brainDir,
+    full: false,
+    cacheKey: `${brainDir}|0|1|${seeded.history}|m0`,
+    cacheSlot: `${brainDir}|0|1`,
+    immutablePrefix: priorSteps.length,
+    minSeq: 500,
+  })
+  assert.equal(itemsStateCacheStats().count, 1, 'itemsStateCache seeded before live turn')
+
+  await f.node.peer.call('session.send', { session_id: SESSION, text: 'Tail shift prompt', client_msg_id: 'msg-tail-cache' })
+  await until('prompt started', () => f.calls().some((c) => c.method === 'session/prompt'))
+  f.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Tail shift reply' } })
+  f.update({ end: true })
+
+  const live = await until('live tail shift reply visible', async () => {
+    const p = await f.node.peer.call('session.items', { session_id: SESSION })
+    return p.items.some((i) => i.text === 'Tail shift reply') ? p : null
+  })
+  const liveUser = live.items.find((i) => i.text === 'Tail shift prompt')
+  const liveReply = live.items.find((i) => i.text === 'Tail shift reply')
+  const uTs = wholeSecondLater(liveUser.ts)
+  const sysTs = wholeSecondLater(uTs)
+  const rTs = wholeSecondLater(sysTs)
+  writeTranscript(f.directory, [
+    ...priorSteps,
+    userStep(520, 'Tail shift prompt', uTs),
+    {
+      step_index: 521, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', created_at: sysTs,
+      content: '<SYSTEM_MESSAGE>\n[Message] timestamp=2026-01-01T00:10:00Z sender=agy/task-1 content=Task id "agy/task-1" finished with result:\nok\n</SYSTEM_MESSAGE>',
+    },
+    replyStep(522, 'Tail shift reply', rTs),
+  ])
+
+  const settled = await until('tail shift adopted cleanly', async () => {
+    const p = await f.node.peer.call('session.items', { session_id: SESSION })
+    return p.committed_to_seq === undefined && p.items.some((i) => i.id === liveReply.id && i.seq === liveReply.seq + 1) ? p : null
+  })
+  assert.equal(settled.history, live.history)
+  assert.deepEqual(f.rotations().slice(seedRot), [])
+  assert.ok(itemsStateCacheStats().count >= 1, 'tail handoff adoption must preserve immutable-prefix itemsStateCache checkpoints')
+})
