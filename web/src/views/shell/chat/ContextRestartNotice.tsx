@@ -85,16 +85,23 @@ export function useContinueInNewChat(session: Session, assistant: boolean | unde
   return { start, starting };
 }
 
-export function ContextRestartNotice({ session, assistant, isMain, isDirectionLeader }: {
+export function ContextRestartNotice({ session, assistant, isMain, isDirectionLeader, embedded }: {
   session: Session;
   assistant?: boolean;
   isMain: boolean;
   isDirectionLeader?: boolean;
+  embedded?: boolean;
 }) {
   // The menu owns the in-place dialog. A newer hub alone cannot supply the client action.
-  const canNewSegment = useStore((s) => isDirectionLeader && hubHas(s.features, "assistant_new_segment"));
-  const { newSegment, dialogs } = useAssistantMenu(canNewSegment ? session : undefined);
-  const onNewSegment = canNewSegment ? newSegment?.open : undefined;
+  const assistantNewSegmentEligible = useStore((s) => Boolean(
+    !isMain && !embedded && !s.readOnlySession && !session.archived && !session.guest && !session.unlisted &&
+    !session.read_only_reason && !session.pane_id && session.space !== "health" &&
+    !isBackgroundSupervisor(s.assistant, session.session_id) &&
+    (isDirectionLeader || (assistant && session.assistant && s.assistant)) &&
+    hubHas(s.features, "assistant_new_segment"),
+  ));
+  const { newSegment, dialogs } = useAssistantMenu(assistantNewSegmentEligible ? session : undefined);
+  const onNewSegment = assistantNewSegmentEligible ? newSegment?.open : undefined;
   const isSupervisor = useStore((s) => isBackgroundSupervisor(s.assistant, session.session_id));
   const supervisor = isSupervisor || Boolean(session.unlisted);
   const canNewMain = useStore((s) => hubHas(s.features, NEW_MAIN_FEATURE));
@@ -112,14 +119,16 @@ export function ContextRestartNotice({ session, assistant, isMain, isDirectionLe
       session.space === "health" || supervisor ||
       session.compaction?.state === "running" || (isMain && !canNewMain)) return null;
 
-  const start = isMain ? () => setNewMain(true) : isDirectionLeader ? onNewSegment : continueInNewChat;
-  const starting = isDirectionLeader ? !onNewSegment || newSegment?.disabled : continuing;
+  const useNewSegment = Boolean(isDirectionLeader || onNewSegment);
+  const start = isMain ? () => setNewMain(true) : useNewSegment ? onNewSegment : continueInNewChat;
+  const starting = useNewSegment ? !onNewSegment || newSegment?.disabled : continuing;
   const action = isMain ? t("assistant-assistantchat.new_main_ellipsis")
-    : isDirectionLeader ? t("chat-contextrestart.new_segment")
+    : useNewSegment ? t("chat-contextrestart.new_segment")
     : starting ? t("chat-contextrestart.starting") : t("chat-contextrestart.continue");
   const message = isMain ? t("chat-contextrestart.main")
-    : !isDirectionLeader ? t("chat-contextrestart.regular")
-    : onNewSegment ? t("chat-contextrestart.direction") : t("chat-contextrestart.direction_unavailable");
+    : !useNewSegment ? t("chat-contextrestart.regular")
+    : onNewSegment ? t(isDirectionLeader ? "chat-contextrestart.direction" : "chat-contextrestart.assistant_segment")
+    : t("chat-contextrestart.direction_unavailable");
 
   return (
     <>

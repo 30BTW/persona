@@ -117,6 +117,52 @@ describe("post-compaction context usage notice", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it("opens an in-place segment dialog for ordinary assistant chats when eligible", async () => {
+    getState().features = ["assistant_new_segment"];
+    getState().assistant = { machine_id: "hub", main: "main", conversations: [] };
+    const ordinary = { ...main, session_id: "ordinary", assistant: true };
+    segment.disabled = true;
+    await show(ordinary, true, false);
+    const start = () => action(t("chat-contextrestart.new_segment"));
+    expect(notice()?.textContent).toContain(t("chat-contextrestart.assistant_segment"));
+    expect(action(t("chat-contextrestart.continue"))).toBeUndefined();
+    expect(start().disabled).toBe(true);
+    segment.disabled = false;
+    await show(ordinary, true, false);
+    await act(async () => start().click());
+    expect(segment.open).toHaveBeenCalledOnce();
+    expect(host.querySelector("[data-segment-host]")).not.toBeNull();
+    expect(apiOp).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("falls back to continue-in-new-chat for guest, embedded, read-only-session, or older-hub ordinary assistant chats", async () => {
+    getState().features = ["assistant_new_segment"];
+    getState().assistant = { machine_id: "hub", main: "main", conversations: [] };
+    const ordinary = { ...main, session_id: "ordinary", assistant: true };
+
+    await show({ ...ordinary, guest: true }, true, false);
+    expect(action(t("chat-contextrestart.continue"))).toBeDefined();
+    expect(action(t("chat-contextrestart.new_segment"))).toBeUndefined();
+
+    await act(async () => root.render(
+      <ContextRestartNotice key="emb" session={ordinary} assistant isMain={false} embedded />,
+    ));
+    expect(action(t("chat-contextrestart.continue"))).toBeDefined();
+    expect(action(t("chat-contextrestart.new_segment"))).toBeUndefined();
+
+    getState().readOnlySession = true;
+    await show({ ...ordinary, session_id: "ro-ordinary" }, true, false);
+    expect(action(t("chat-contextrestart.continue"))).toBeDefined();
+    expect(action(t("chat-contextrestart.new_segment"))).toBeUndefined();
+
+    getState().readOnlySession = false;
+    segment.available = false;
+    await show({ ...ordinary, session_id: "no-client-seg" }, true, false);
+    expect(action(t("chat-contextrestart.continue"))).toBeDefined();
+    expect(action(t("chat-contextrestart.new_segment"))).toBeUndefined();
+  });
+
   it.each([true, false])("carries a side chat or Agent in one click (assistant=%s)", async (assistant) => {
     history.replaceState(null, "", assistant ? "/persona/source" : "/s/hub/source");
     const side = { ...main, session_id: "source", assistant };

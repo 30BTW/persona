@@ -1005,6 +1005,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [mid, sid, sessionClearScope, clearPanelKind, live]);
   const isDirectionLeader = Boolean(assistant && !isMain && assistantInfo?.leaders?.includes(sid));
   const isPersistentAssistant = isMain || isDirectionLeader;
+  const isNonMainAssistant = Boolean(assistant && !isMain);
+  const remembersAssistantPlace = Boolean(assistant && !embedded && !chrome && (isMain || isNonMainAssistant));
   // With its Labs switch on (off by default), a direction's conversation and the main one carry the question outline.
   const directionOutlineOn = useDirectionOutlineLab();
   const freshSession = Boolean(assistant && !embedded && !chrome && !readOnlySession && !isMain && !session?.unlisted &&
@@ -1944,7 +1946,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, []);
   // Keep a return position once per conversation opening. A direct message or source link takes priority.
   const sessionKey = `${mid}/${sid}`;
-  const directionKey = isDirectionLeader && !embedded && !chrome
+  const directionKey = isNonMainAssistant && !embedded && !chrome
     ? JSON.stringify([cache?.scope, cache?.manager ?? skillManager, sessionKey]) : undefined;
   const targetOnOpen = useMemo(() => landAt || peekJump(mid, sid), [mid, sid, landAt]);
   const opensAtMessage = Boolean(targetOnOpen || findSource);
@@ -1953,7 +1955,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const saved = assistant && !embedded && !opensAtMessage ? chatPlaceIn() : undefined;
     const remembered = directionKey && !opensAtMessage ? directionPlaces.get(directionKey) : undefined;
     const place = saved?.end ? undefined : saved?.line ? { line: saved.line, offset: saved.offset } : remembered;
-    const offer = isPersistentAssistant && mainChatReturnPosition() === "latest";
+    const offer = (isPersistentAssistant || Boolean(remembered)) && mainChatReturnPosition() === "latest";
     const back = Boolean(place && !offer);
     kept.current = {
       key: sessionKey, place: offer ? undefined : place, offer: offer ? place : undefined, back,
@@ -2477,7 +2479,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       if (!place) return;
       kept.current.place = undefined;
       const el = scroller.current;
-      if (isPersistentAssistant && chatLineRow(el, place.line)) return;
+      if (remembersAssistantPlace && chatLineRow(el, place.line)) return;
       follow(true);
       if (el) setScrollTop(el, el.scrollHeight);
     }, GIVE_UP_MS * 2);
@@ -2485,15 +2487,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       clearTimeout(keptLateTimer.current);
       keptLateTimer.current = 0;
     };
-  }, [mid, sid, follow, isPersistentAssistant, setScrollTop]);
+  }, [mid, sid, follow, remembersAssistantPlace, setScrollTop]);
 
   useEffect(() => {
     const place = kept.current.place;
-    if (!isPersistentAssistant || opensAtMessage || !place || !live.firstRead || live.replacing) return;
+    if (!remembersAssistantPlace || opensAtMessage || !place || !live.firstRead || live.replacing) return;
     let disposed = false;
     void pageToReadingLine(place.line, () => disposed || kept.current.place !== place);
     return () => { disposed = true; };
-  }, [mid, sid, isPersistentAssistant, opensAtMessage, live.firstRead, live.replacing, pageToReadingLine]);
+  }, [mid, sid, remembersAssistantPlace, opensAtMessage, live.firstRead, live.replacing, pageToReadingLine]);
 
   const lastId = live.items.at(-1)?.id;
   useEffect(() => {
@@ -2896,7 +2898,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const loadEarlierNearTop = (scrollingUp = false) => {
     const el = scroller.current;
     // A pending return starts at scrollTop 0. Let pageToReadingLine own paging until it lands or is cancelled.
-    if (!el || collapsed || (isPersistentAssistant && kept.current.place)) return;
+    if (!el || collapsed || (remembersAssistantPlace && kept.current.place)) return;
     const saved = matchEarlierRead(el, scopeNow.current);
     if (
       !canAutoLoadEarlier({
@@ -4582,7 +4584,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       earlierRead.current = null;
       // A conversation can land on its cached row before the newest read. That read can replace a disjoint tail.
       // Keep the target until then so the older page can still be found if the cached row disappears.
-      if (!isPersistentAssistant || live.firstRead) clearKeptPlace();
+      if (!remembersAssistantPlace || live.firstRead) clearKeptPlace();
       alignRow(row, place.offset);
       first.current = false;
       follow(false);
@@ -4630,7 +4632,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     } else if (!readingAnchor.current || readingAnchor.current.session !== sessionKey) {
       captureReadingAnchor(el);
     }
-  }, [scrollEl, tr.items, assistant, assistantLines, collapsed, earlier.stretches, earlier.projectedLivePage, earlier.projectedOtherPage, earlier.hasMore, pending, shownPending.length, outbox, renderedOutbox.length, placedUndelivered, outgoing, replyPreview, streaming, streamEnded, lastLive, busySegment, lines, interactions.length, historyScope, historyNow, firstLiveSeq, hasStretches, sessionKey, tr.replaceEpoch, tr.reconcileEpoch, tr.anchored, follow, land, landCarried, holdLanding, captureReadingAnchor, keepReadingRow, moveView, setScrollTop, stopGlide, clearKeptPlace, opensAtMessage, isPersistentAssistant, live.firstRead]);
+  }, [scrollEl, tr.items, assistant, assistantLines, collapsed, earlier.stretches, earlier.projectedLivePage, earlier.projectedOtherPage, earlier.hasMore, pending, shownPending.length, outbox, renderedOutbox.length, placedUndelivered, outgoing, replyPreview, streaming, streamEnded, lastLive, busySegment, lines, interactions.length, historyScope, historyNow, firstLiveSeq, hasStretches, sessionKey, tr.replaceEpoch, tr.reconcileEpoch, tr.anchored, follow, land, landCarried, holdLanding, captureReadingAnchor, keepReadingRow, moveView, setScrollTop, stopGlide, clearKeptPlace, opensAtMessage, remembersAssistantPlace, live.firstRead]);
 
   const handoffGroupState = useMemo(() => new Map<string, boolean>(), [mid, sid]);
   const linesNow = useRef(lines);
@@ -5208,7 +5210,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // it); not reached, the chat stays where it opened and says the message is further up.
   useEffect(() => {
     const target = pendingTarget.current;
-    if (!target || tr.loading || (isDirectionLeader || live.clearFloorSeq !== undefined || target.startsWith("star:")) && !tr.firstRead) return;
+    if (!target || tr.loading || (isNonMainAssistant || live.clearFloorSeq !== undefined || target.startsWith("star:")) && !tr.firstRead) return;
     pendingTarget.current = undefined;
     const expectedAt = requestedAt;
     const current = beginNavigation();
@@ -5216,7 +5218,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       if (expectedAt && current()) clearAtQuery(undefined, expectedAt, syncRouteAfterReplace);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new landing is a new item asked for, not the items changing
-  }, [mid, sid, tr.loading, tr.firstRead, landAt, beginNavigation, landTarget, isDirectionLeader, live.clearFloorSeq]);
+  }, [mid, sid, tr.loading, tr.firstRead, landAt, beginNavigation, landTarget, isNonMainAssistant, live.clearFloorSeq]);
   const rounds = useMemo(() => segs.filter((x) => x.user).length, [segs]);
 
   // the newest plan of the chat (its header's chip, PlanCard.tsx PlanChip): while that chip is out of view, a pill above
@@ -6151,9 +6153,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
 
   // Runtime status portals into Header's title row via a stable ref callback so Header's memo stays intact on transcript updates.
   const [runtimeSlot, setRuntimeSlot] = useState<HTMLSpanElement | null>(null);
-  const persistentStatus = isPersistentAssistant && !embedded && !notFound && (
+  const persistentStatus = (isMain || isNonMainAssistant) && !embedded && !notFound && (
     <PersistentAssistantStatus sid={sid} manager={session?.manager ?? assistantManager}
-      direction={isDirectionLeader ? session : undefined} section={section?.kind === "auto" ? section.ordinal : undefined}
+      direction={isNonMainAssistant ? session : undefined} section={section?.kind === "auto" ? section.ordinal : undefined}
       showRuntime={chromePlacements.showRunningStatusBar} runtimePortal={runtimeSlot} />
   );
 
@@ -6211,7 +6213,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         onContinueTakeover={hasTakeoverController && (!claudeTakeover || session?.can_fork) ? triggerContinueTakeover : undefined}
         takeoverBusy={takeoverPending}
         foldLogToggle={foldLogToggle}
-        runtimeSlot={isPersistentAssistant && !notFound ? setRuntimeSlot : undefined}
+        runtimeSlot={(isMain || isNonMainAssistant) && !notFound ? setRuntimeSlot : undefined}
         swarmMid={!notFound ? mid : undefined}
         swarmSid={!notFound ? sid : undefined}
         swarmManager={session?.manager ?? assistantManager}
@@ -6741,7 +6743,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         {session && (assistant || session.compaction) && <CompactionStrip session={session} showAssistantNotices={Boolean(assistant)} />}
         {session?.context_restart_recommended && !archivedHere && (
           <Suspense fallback={null}>
-            <ContextRestartNotice key={JSON.stringify([session.manager, mid, sid])} session={session} assistant={assistant} isMain={isMain} isDirectionLeader={isDirectionLeader} />
+            <ContextRestartNotice key={JSON.stringify([session.manager, mid, sid])} session={session} assistant={assistant} isMain={isMain} isDirectionLeader={isDirectionLeader} embedded={embedded} />
           </Suspense>
         )}
         {/* the failed bubble above has the one Retry; the card says what to set up first */}

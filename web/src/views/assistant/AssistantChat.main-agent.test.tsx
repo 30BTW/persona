@@ -257,10 +257,13 @@ describe("persistent direction notices", () => {
       });
     };
     await draw(<PersistentAssistantStatus sid={s.session_id} direction={s} showRuntime section={3} />);
-    expect(host.querySelector("[data-main-runtime]")?.textContent).toContain(t("lib-state-labels.working"));
+    expect(host.querySelector("[data-main-runtime]")?.textContent).toBe(t("lib-state-labels.working"));
     expect(host.textContent).toContain(t("assistant-assistantchat.fresh_section_notice", { number: 3 }));
     expect(host.querySelector("a")).toBeNull();
     expect(fetchCalls.some(({ url }) => url.includes("view=main-runtime"))).toBe(false);
+    await draw(<PersistentAssistantStatus sid={s.session_id} direction={{ ...s, state: "idle", status: "idle" }} showRuntime section={3} />);
+    expect(host.querySelector("[data-main-runtime]")).toBeNull();
+    expect(host.textContent).toContain(t("assistant-assistantchat.fresh_section_notice", { number: 3 }));
     await draw(<PersistentAssistantStatus sid={s.session_id} direction={s} showRuntime={false} section={3} />);
     expect(host.querySelector("[data-main-runtime]")).toBeNull();
     expect(host.textContent).toContain(t("assistant-assistantchat.fresh_section_notice", { number: 3 }));

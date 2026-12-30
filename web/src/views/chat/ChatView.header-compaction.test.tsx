@@ -11,7 +11,6 @@ import { initI18n, t } from "../../i18n";
 import { openFirstScreenGate } from "../../lib/first-screen-gate";
 import type { Item, Session } from "../../lib/types";
 import { PersistentAssistantStatus } from "../assistant/MainRuntimeSlot";
-import { key as workspaceKey, listeners as workspaceListeners } from "../../lib/project-workspace";
 
 const media = vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -72,14 +71,6 @@ const flush = async () => {
   for (let i = 0; i < 6; i++) {
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
   }
-};
-
-const setWorkspaceTrial = async (on: boolean | null) => {
-  await act(async () => {
-    if (on === null) localStorage.removeItem(workspaceKey);
-    else localStorage.setItem(workspaceKey, on ? "1" : "0");
-    workspaceListeners.forEach((listener) => listener());
-  });
 };
 
 const mainSession: Session = {
@@ -207,7 +198,7 @@ describe("ChatView inline runtime status", () => {
     const status = header!.querySelector<HTMLElement>('[data-chat-title-row] [role="status"][aria-live="polite"]');
     const runtime = status?.querySelector<HTMLButtonElement>("button[data-main-runtime]");
     expect(runtime).not.toBeNull();
-    const expected = t("main-runtime.direction_state", { state: t("lib-state-labels.working") });
+    const expected = t("lib-state-labels.working");
     expect(runtime?.getAttribute("aria-label")).toBe(expected);
     expect(host.querySelectorAll("[data-main-runtime]")).toHaveLength(1);
     // No role="status" banner remains beneath the header.
@@ -257,54 +248,54 @@ describe("ChatView inline runtime status", () => {
     }
   });
 
-  it("swaps the idle direction pill for a neutral title icon only while the project workspace trial is on", async () => {
+  it("hides the header status pill while idle, offline, or unknown and renders concise active states for ordinary assistant chats too", async () => {
     const slot = document.createElement("span");
     document.body.append(slot);
     const idle: Session = { ...directionSession, status: "idle", state: "idle" };
+    const stopped: Session = { ...directionSession, status: "offline", state: "offline", view: undefined };
+    const unknown: Session = { ...directionSession, status: "idle", state: "unknown", view: undefined };
+    const starting: Session = { ...directionSession, starting: true, status: "idle", state: "idle" };
+    const needsYou: Session = { ...directionSession, status: "blocked", state: "needs_you" };
     try {
-      // Default off: the idle summary pill stays.
-      await act(async () => {
-        root.render(<PersistentAssistantStatus sid="dir-1" direction={idle} showRuntime runtimePortal={slot} />);
-      });
-      await flush();
-      expect(slot.querySelector("[data-direction-idle-icon]")).toBeNull();
-      expect(slot.querySelector("button[data-main-runtime]")).not.toBeNull();
+      for (const quiet of [idle, stopped, unknown]) {
+        await act(async () => {
+          root.render(<PersistentAssistantStatus sid="dir-1" direction={quiet} showRuntime runtimePortal={slot} />);
+        });
+        await flush();
+        expect(slot.innerHTML).toBe("");
+        expect(slot.querySelector("button[data-main-runtime]")).toBeNull();
+        expect(slot.querySelector("[data-direction-idle-icon]")).toBeNull();
+      }
 
-      await setWorkspaceTrial(true);
       await act(async () => {
-        root.render(<PersistentAssistantStatus sid="dir-1" direction={idle} showRuntime runtimePortal={slot} />);
+        root.render(<PersistentAssistantStatus sid="dir-1" direction={starting} showRuntime runtimePortal={slot} />);
       });
       await flush();
-      const icon = slot.querySelector("[data-direction-idle-icon]");
-      expect(icon).not.toBeNull();
-      expect(icon?.getAttribute("aria-label")).toBe(t("sidebar.direction_badge"));
-      expect(slot.querySelector("button[data-main-runtime]")).toBeNull();
+      expect(slot.querySelector("button[data-main-runtime]")?.getAttribute("aria-label")).toBe(t("main-runtime.active_starting"));
 
-      const stopped: Session = { ...directionSession, state: "offline", view: undefined };
       await act(async () => {
-        root.render(<PersistentAssistantStatus sid="dir-1" direction={stopped} showRuntime runtimePortal={slot} />);
+        root.render(<PersistentAssistantStatus sid="dir-1" direction={needsYou} showRuntime runtimePortal={slot} />);
       });
       await flush();
-      expect(slot.querySelector("[data-direction-idle-icon]")?.getAttribute("title")).toContain(t("lib-state-labels.offline"));
-      expect(slot.querySelector("button[data-main-runtime]")).toBeNull();
+      expect(slot.querySelector("button[data-main-runtime]")?.getAttribute("aria-label")).toBe(t("lib-state-labels.needs_you"));
 
-      // Working and other live states keep the status pill.
+      // Ordinary non-main assistant conversation gets the same active pill and renders nothing while idle.
+      const ordinaryActive: Session = { ...directionSession, session_id: "ord-1", title: "Trip planning", status: "working", state: "working" };
+      upsertSession(ordinaryActive);
       await act(async () => {
-        root.render(<PersistentAssistantStatus sid="dir-1" direction={directionSession} showRuntime runtimePortal={slot} />);
+        root.render(<ChatView mid="hub" sid="ord-1" assistant onToggleSidebar={noop} />);
       });
       await flush();
-      expect(slot.querySelector("[data-direction-idle-icon]")).toBeNull();
-      expect(slot.querySelector("button[data-main-runtime]")).not.toBeNull();
+      const ordPill = host.querySelector<HTMLButtonElement>('[data-chat-title-row] button[data-main-runtime]');
+      expect(ordPill?.getAttribute("aria-label")).toBe(t("lib-state-labels.working"));
 
-      await setWorkspaceTrial(false);
+      upsertSession({ ...ordinaryActive, status: "idle", state: "idle" });
       await act(async () => {
-        root.render(<PersistentAssistantStatus sid="dir-1" direction={idle} showRuntime runtimePortal={slot} />);
+        root.render(<ChatView mid="hub" sid="ord-1" assistant onToggleSidebar={noop} />);
       });
       await flush();
-      expect(slot.querySelector("[data-direction-idle-icon]")).toBeNull();
-      expect(slot.querySelector("button[data-main-runtime]")).not.toBeNull();
+      expect(host.querySelector('[data-chat-title-row] button[data-main-runtime]')).toBeNull();
     } finally {
-      await setWorkspaceTrial(null);
       slot.remove();
     }
   });

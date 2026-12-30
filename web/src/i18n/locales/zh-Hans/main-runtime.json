@@ -10,7 +10,5 @@
   "interactive": "{harness}（交互式）",
   "print": "{harness}（打印模式）",
   "print_note": "交互式 Claude Code 启动失败：{reason}",
-  "direction_starting": "方向 · 启动中…",
-  "direction_state": "方向 · {state}",
-  "ready": "就绪"
+  "active_starting": "启动中…"
 }
