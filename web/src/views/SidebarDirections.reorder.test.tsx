@@ -323,7 +323,8 @@ describe("SidebarDirectionsSection direct drag-and-drop reordering", () => {
     // Dragging on an expanded child row never starts a direction drag.
     const childRow = host.querySelector<HTMLElement>('[data-direction="lead-a"] [data-direction-queued-task="t-1"], [data-direction="lead-a"] [data-conversation-agent]')!;
     expect(childRow).not.toBeNull();
-    expect(host.querySelector('[data-direction="lead-a"] a[href^="/todos?id="]')).toBeNull();
+    expect(childRow.tagName).toBe("A");
+    expect(childRow.getAttribute("href")).toBe("/todos?id=t-1");
     const itemB = host.querySelector<HTMLElement>('[data-direction-drag-item="lead-b"]')!;
     mockBox(itemB, 40, 40);
     act(() => { childRow.dispatchEvent(dragEvent("dragstart")); });

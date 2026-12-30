@@ -767,6 +767,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
         { id: "core/navigation.conversation-row-secondary-hints", visibility: "pinned" },
         { id: "core/navigation.conversation-row-direction-badge", visibility: "hidden" },
         { id: "core/navigation.conversation-create-direction", visibility: "hidden" },
+        { id: "core/navigation.conversation-direction-todo-tree", visibility: "hidden" },
       ],
     },
     "web:regular": {
@@ -794,6 +795,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
         { id: "core/navigation.conversation-row-secondary-hints", visibility: "pinned" },
         { id: "core/navigation.conversation-row-direction-badge", visibility: "hidden" },
         { id: "core/navigation.conversation-create-direction", visibility: "hidden" },
+        { id: "core/navigation.conversation-direction-todo-tree", visibility: "hidden" },
       ],
     },
   },

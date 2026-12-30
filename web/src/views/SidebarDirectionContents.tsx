@@ -1,7 +1,8 @@
 // Content below a direction/conversation disclosure, loaded only when opened.
-// Renders flattened sub-Agent rows directly (no intermediate to-do hierarchy, no todo checkboxes, no inline chat icons,
-// and no bottom "Direction details" footer link — Direction details now lives in the chat header overflow menu).
-import { memo, useMemo } from "react";
+// Default (#45605 + #45707): flattened sub-Agent rows plus clickable queued task rows (reusing ConversationAgentRow).
+// Opt-in (`core/navigation.conversation-direction-todo-tree`, hidden by default): lazy-loads SidebarDirectionTodoTree
+// for the pre-#45605 to-do tree with filed sessions and the bottom "Direction details" footer link (#45815).
+import { lazy, memo, Suspense, useMemo } from "react";
 import { archivedNow, useArchivedRev } from "../lib/agent-archive-state";
 import { sessionKey, sessionRowKey } from "../lib/child-sessions";
 import { t } from "../i18n";
@@ -13,17 +14,22 @@ import {
 } from "../lib/direction-sessions";
 import { directionAgentNodes } from "../lib/direction-agent-tree";
 import type { Direction, DirectionFiledSession, DirectionTask } from "../lib/direction-tree";
-import { href } from "../lib/router";
+import { href, type Route } from "../lib/router";
 import { stateName } from "../lib/state-labels";
 import { useStore } from "../lib/store";
 import type { TreeAgent } from "../lib/todo-tree";
 import type { Session } from "../lib/types";
+import { usePublicUIPlacements, type PublicPlacements } from "../lib/ui-placements-client";
+import { NARROW, useMedia } from "../lib/viewport";
 import { cx } from "../ui/atoms";
 import { useRpgRoleIcons } from "../ui/RpgRoleIcon";
 import { StatusMark } from "../ui/StatusMark";
-import { DirectionStateText } from "./DirectionMarks";
 import type { GoFn, RegFn } from "./SidebarParts";
+import { SidebarFooterLink } from "./shell/navigation/SidebarRows";
+import { NAV_CONVERSATION_DIRECTION_TODO_TREE, projectSidebarConversations } from "./sidebar-placements";
 import { ConversationAgentRow } from "./SidebarTree";
+
+const SidebarDirectionTodoTree = lazy(() => import("./SidebarDirectionTodoTree"));
 
 const NO_CONVERSATIONS: readonly Session[] = [];
 
@@ -51,33 +57,10 @@ function flattenTreeAgents(nodes: readonly TreeAgent[], needsYou: boolean): { ke
   return out;
 }
 
-const QueuedTaskPlaceholderRow = memo(function QueuedTaskPlaceholderRow({
-  task,
-  alignDirectionEnd,
-}: {
-  task: DirectionTask;
-  alignDirectionEnd: boolean;
-}) {
-  return (
-    <div
-      data-direction-queued-task={task.id}
-      className={cx(
-        "sidebar-row relative z-10 flex min-w-0 select-none items-center gap-1.5 rounded-control text-label text-ink-3 [@media(pointer:coarse)]:min-h-11",
-        alignDirectionEnd ? "pl-2 sidebar-direction-end" : "px-2",
-      )}
-    >
-      <span className="inline-flex size-4.5 shrink-0 items-center justify-center">
-        <StatusMark state="idle" size="sm" label={false} />
-      </span>
-      <span className="min-w-0 flex-1 truncate">{task.title}</span>
-      <DirectionStateText state={task.state} waitKind={task.wait_kind} />
-    </div>
-  );
-});
-
 const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
   directionId,
   hasAbove,
+  todoTree = false,
   sessions,
   agentSessions,
   reg,
@@ -86,6 +69,7 @@ const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
 }: {
   directionId: string;
   hasAbove: boolean;
+  todoTree?: boolean;
   sessions: readonly DirectionFiledSession[];
   agentSessions: readonly Session[];
   reg: RegFn;
@@ -127,12 +111,17 @@ const SidebarDirectionFiled = memo(function SidebarDirectionFiled({
             onMouseEnter={() => hover(rowK)}
             data-direction-filed={key}
             aria-label={word ? `${title}, ${word}` : title}
-            className="sidebar-row relative z-10 flex items-center gap-1.5 rounded-control pl-2 sidebar-direction-end text-label text-ink-2 transition-colors hover:bg-hover hover:text-ink focus-visible:text-ink focus-visible:outline-2 focus-visible:outline-accent [@media(pointer:coarse)]:min-h-11"
+            className={cx(
+              "relative z-10 flex items-center rounded-control sidebar-direction-end transition-colors hover:bg-hover focus-visible:text-ink focus-visible:outline-2 focus-visible:outline-accent [@media(pointer:coarse)]:min-h-11",
+              todoTree
+                ? "min-h-[var(--sidebar-row)] gap-2 py-1 pl-6 text-tree-row text-ink"
+                : "sidebar-row gap-1.5 pl-2 text-label text-ink-2 hover:text-ink",
+            )}
           >
-            <span className="relative inline-flex size-4.5 shrink-0 items-center justify-center">
+            <span className={cx("relative inline-flex shrink-0 items-center justify-center", todoTree ? "size-5" : "size-4.5")}>
               {rpgIcons ? (
                 <>
-                  <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(live)} size={16} />
+                  <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(live)} size={todoTree ? 20 : 16} />
                   {standing.dot !== "idle" && (
                     <span data-conversation-agent-status={standing.dot} className="absolute -bottom-0.5 -right-0.5 flex rounded-full bg-canvas p-px">
                       <StatusMark state={standing.dot} size="sm" label={false} />
@@ -161,22 +150,34 @@ export default function SidebarDirectionContents({
   mode,
   agentSessions,
   showDetailLink,
+  showDirectionDetails,
+  placements,
   isHiddenFiledSession,
   reg,
   hover,
   go,
+  onNavigate,
 }: {
   node: Direction;
   mode: "pinned" | "main" | "conversation";
   agentSessions: readonly Session[];
   showDetailLink: boolean;
   showDirectionDetails?: boolean;
+  placements?: PublicPlacements;
   isHiddenFiledSession?: (filed: Pick<DirectionFiledSession, "machine_id" | "session_id" | "assistant">) => boolean;
   reg: RegFn;
   hover: (k: string | null) => void;
   go: GoFn;
   onNavigate?: () => void;
 }) {
+  const publicPlacements = usePublicUIPlacements();
+  const narrow = useMedia(NARROW);
+  const convPlacement = useMemo(
+    () => projectSidebarConversations(placements ?? publicPlacements, narrow ? "compact" : "regular"),
+    [placements, publicPlacements, narrow],
+  );
+  const showTodoTree = convPlacement.showDirectionTodoTree;
+  const detailsEnabled = showDirectionDetails ?? convPlacement.showDirectionDetails;
   const archivedRev = useArchivedRev();
   const visibleSessions = useMemo(() => {
     void archivedRev;
@@ -194,8 +195,8 @@ export default function SidebarDirectionContents({
       if (agents.length > 0) {
         rows.push(...agents);
       } else {
-        // Tasks that have not created a sub-Agent yet (e.g. queued/planned/starting) remain visible as quiet non-todo
-        // placeholder rows without a checkbox icon so the disclosure arrow never expands to an empty container.
+        // Tasks that have not created a sub-Agent yet (e.g. queued/planned/starting) remain visible as clickable
+        // task rows so the disclosure arrow never expands to an empty container and waiting tasks can be inspected.
         rows.push({ key: `pending:${td.id}`, session: null, task: td });
       }
     }
@@ -209,37 +210,74 @@ export default function SidebarDirectionContents({
 
   const alignDirectionEnd = mode === "pinned";
   const row = { keyPrefix: `d:${node.id}:`, reg, hover, go };
-  const agentRows = useMemo(
-    () => [
-      ...todos.filter((td): td is Extract<FlatTaskRow, { session: Session }> => td.session !== null),
-      ...direct,
-    ],
-    [direct, todos],
+  const rows = useMemo<readonly FlatTaskRow[]>(
+    () => (showTodoTree
+      ? direct
+      : [
+          ...todos.filter((td): td is Extract<FlatTaskRow, { session: Session }> => td.session !== null),
+          ...direct,
+          ...todos.filter((td): td is Extract<FlatTaskRow, { session: null }> => td.session === null),
+        ]),
+    [direct, showTodoTree, todos],
   );
-  const queuedTasks = useMemo(
-    () => todos.filter((td): td is Extract<FlatTaskRow, { session: null }> => td.session === null),
-    [todos],
-  );
+  const filedSessions = showTodoTree ? visibleSessions : unplacedFiled;
+  const detailRoute: Route = { name: "todos", direction: node.id };
+  const viewAllKey = `d:${node.id}:all`;
 
-  return (
+  const body = (
     <>
-      {agentRows.map(({ key, session, needsYou }) => (
-        <ConversationAgentRow key={key} session={session} needsYou={needsYou} {...row} />
-      ))}
-      {queuedTasks.map(({ key, task }) => (
-        <QueuedTaskPlaceholderRow key={key} task={task} alignDirectionEnd={alignDirectionEnd} />
+      {convPlacement.showDirectionTodoTree && (
+        <Suspense fallback={null}>
+          <SidebarDirectionTodoTree
+            node={node}
+            mode={mode}
+            agentSessions={agentSessions}
+            placements={placements}
+            reg={reg}
+            hover={hover}
+            go={go}
+            onNavigate={onNavigate}
+          />
+        </Suspense>
+      )}
+      {rows.map((entry) => (
+        <ConversationAgentRow
+          key={entry.key}
+          session={entry.session}
+          needsYou={entry.session ? entry.needsYou : undefined}
+          queuedTask={entry.session ? undefined : entry.task}
+          alignDirectionEnd={alignDirectionEnd}
+          {...row}
+        />
       ))}
       {showDetailLink && (
         <SidebarDirectionFiled
           directionId={node.id}
-          hasAbove={todos.length > 0}
-          sessions={unplacedFiled}
+          hasAbove={(node.tasks?.length ?? 0) > 0}
+          todoTree={showTodoTree}
+          sessions={filedSessions}
           agentSessions={agentSessions}
           reg={reg}
           hover={hover}
           go={go}
         />
       )}
+      {convPlacement.showDirectionTodoTree && showDetailLink && detailsEnabled && (
+        <SidebarFooterLink
+          ref={reg(viewAllKey)}
+          href={href(detailRoute)}
+          onClick={go(detailRoute)}
+          onMouseEnter={() => hover(viewAllKey)}
+          data-direction-view-all={node.id}
+          data-ui-placement={NAV_CONVERSATION_DIRECTION_TODO_TREE}
+          align="branch"
+          label={t("external-sources.direction_details")}
+        />
+      )}
     </>
   );
+
+  return showTodoTree
+    ? <div data-direction-todo-tree className="flex flex-col gap-px">{body}</div>
+    : body;
 }

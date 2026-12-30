@@ -66,6 +66,7 @@ export const NAV_CONVERSATION_RECENT_SECTION = "core/navigation.conversation-rec
 export const NAV_CONVERSATION_DIRECTION_TODOS = "core/navigation.conversation-direction-todos" satisfies WebUIPlacementEntryID;
 export const NAV_CONVERSATION_DIRECTION_DETAILS = "core/navigation.conversation-direction-details" satisfies WebUIPlacementEntryID;
 export const NAV_CONVERSATION_CREATE_DIRECTION = "core/navigation.conversation-create-direction" satisfies WebUIPlacementEntryID;
+export const NAV_CONVERSATION_DIRECTION_TODO_TREE = "core/navigation.conversation-direction-todo-tree" satisfies WebUIPlacementEntryID;
 
 type RowDecorationID = Extract<ShellContribution, {
   role: "row-decoration"; region: typeof SIDEBAR_CONVERSATIONS_REGION;
@@ -123,6 +124,7 @@ export const sidebarConversationsPlacementBinding = {
     [NAV_CONVERSATION_ROW_SECONDARY_HINTS]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [NAV_CONVERSATION_ROW_DIRECTION_BADGE]: { defaultVisibility: "hidden" as UIPlacementVisibility },
     [NAV_CONVERSATION_CREATE_DIRECTION]: { defaultVisibility: "hidden" as UIPlacementVisibility },
+    [NAV_CONVERSATION_DIRECTION_TODO_TREE]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 
@@ -302,6 +304,7 @@ export interface ProjectedSidebarConversations {
   showDirectionTodos: boolean;
   showDirectionDetails: boolean;
   showCreateDirection: boolean;
+  showDirectionTodoTree: boolean;
   rowDisplay: SidebarRowDisplayPrefs;
   /** Effective Recent conversations count (`MAX_SAFE_INTEGER` when placement limit is `0`). */
   recentLimit: number;
@@ -328,6 +331,7 @@ export const DEFAULT_SIDEBAR_CONVERSATIONS: ProjectedSidebarConversations = {
   showDirectionTodos: true,
   showDirectionDetails: true,
   showCreateDirection: false,
+  showDirectionTodoTree: false,
   rowDisplay: DEFAULT_ROW_DISPLAY,
   recentLimit: RECENT_DEFAULT,
   variant: "default",
@@ -386,6 +390,7 @@ export function projectSidebarConversations(
     showDirectionTodos: on(NAV_CONVERSATION_DIRECTION_TODOS),
     showDirectionDetails: on(NAV_CONVERSATION_DIRECTION_DETAILS),
     showCreateDirection: visById.get(NAV_CONVERSATION_CREATE_DIRECTION) === "pinned",
+    showDirectionTodoTree: visById.get(NAV_CONVERSATION_DIRECTION_TODO_TREE) === "pinned",
     rowDisplay: {
       todoTag: on(NAV_CONVERSATION_ROW_TODO_TAG),
       directionBadge: pinnedOnly(NAV_CONVERSATION_ROW_DIRECTION_BADGE),

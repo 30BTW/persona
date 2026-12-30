@@ -297,8 +297,10 @@ describe("the leader conversations in the sidebar", () => {
     expect(localStorage.getItem("fold:direction:direction-outside")).toBe("0");
     expect(localStorage.getItem("fold:direction:agent-7")).toBeNull();
     await act(async () => { await vi.dynamicImportSettled(); });
-    expect(outside.querySelector('[data-direction-queued-task="todo-outside"]')).not.toBeNull();
-    expect(outside.querySelector('a[href^="/todos?id=todo-outside"]')).toBeNull();
+    const queuedOutside = outside.querySelector<HTMLAnchorElement>('[data-direction-queued-task="todo-outside"]');
+    expect(queuedOutside).not.toBeNull();
+    expect(queuedOutside?.tagName).toBe("A");
+    expect(queuedOutside?.getAttribute("href")).toBe("/todos?id=todo-outside");
     act(() => outsideLink.click());
     await flush();
     expect(location.pathname).toBe("/s/mac/agent-7");

@@ -786,6 +786,8 @@
   "item_sidebar_collapse_desc": "Fold the sidebar into a compact icon rail and expand it again.",
   "item_sidebar_conv_direction_details": "Direction Details Link",
   "item_sidebar_conv_direction_details_desc": "Show the Direction details footer link inside an expanded direction subtree.",
+  "item_sidebar_conv_direction_todo_tree": "Direction To-do Tree",
+  "item_sidebar_conv_direction_todo_tree_desc": "Group expanded direction tasks as a to-do tree with sub-Agent shortcuts and a bottom Direction details link instead of flat sub-Agent rows.",
   "item_sidebar_conv_direction_todos": "Direction Bound To-dos",
   "item_sidebar_conv_direction_todos_desc": "Allow expanding directions to inspect linked to-dos and filed sessions.",
   "item_sidebar_conv_hover_card": "Hover Preview Card",

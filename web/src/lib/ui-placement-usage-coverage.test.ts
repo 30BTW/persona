@@ -224,6 +224,7 @@ const CORE_REGION_CLASSIFICATION: Record<
       "core/navigation.conversation-recent-section",
       "core/navigation.conversation-direction-todos",
       "core/navigation.conversation-direction-details",
+      "core/navigation.conversation-direction-todo-tree",
       "core/navigation.conversation-row-todo-tag",
       "core/navigation.conversation-row-machine",
       "core/navigation.conversation-row-origin",

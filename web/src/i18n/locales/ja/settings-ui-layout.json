@@ -780,6 +780,8 @@
   "item_sidebar_collapse_desc": "サイドバーをアイコンレールに折りたたんだり展開したりします。",
   "item_sidebar_conv_direction_details": "ディレクション詳細リンク",
   "item_sidebar_conv_direction_details_desc": "展開したディレクション配下のフッターに「詳細」リンクを表示します。",
+  "item_sidebar_conv_direction_todo_tree": "ディレクション To-Do ツリー",
+  "item_sidebar_conv_direction_todo_tree_desc": "展開したディレクションのタスクを、フラットなサブ Agent 一覧の代わりに To-Do ツリー（サブ Agent ショートカットと下部「ディレクション詳細」リンク付き）で表示します。",
   "item_sidebar_conv_direction_todos": "ディレクション関連 To-Do",
   "item_sidebar_conv_direction_todos_desc": "方向を展開して関連 To-Do と整理済みセッションを表示します。",
   "item_sidebar_conv_hover_card": "ホバープレビューカード",

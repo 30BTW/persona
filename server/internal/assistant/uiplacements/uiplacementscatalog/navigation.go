@@ -110,6 +110,7 @@ func navigationRegionDecls() []regionDecl {
 				webEntry("core/navigation.conversation-row-secondary-hints", pinned),
 				hostedEntry("core/navigation.conversation-row-direction-badge", hidden, "web", "android", "harmony", "ios", "macos"),
 				webEntry("core/navigation.conversation-create-direction", hidden),
+				webEntry("core/navigation.conversation-direction-todo-tree", hidden),
 			},
 		},
 		{

@@ -212,9 +212,11 @@ describe("Sidebar decoupled Directions & Pinned sections (#31269)", () => {
 
     await renderSidebar();
 
-    // Queued task stays visible as a quiet non-todo placeholder while filed session already in Pinned is not duplicated.
-    expect(host.querySelector('[data-direction-queued-task="todo-1"]')).not.toBeNull();
-    expect(host.querySelector('a[href^="/todos?id=todo-1"]')).toBeNull();
+    // Queued task stays visible as a clickable link while filed session already in Pinned is not duplicated.
+    const queued1 = host.querySelector<HTMLAnchorElement>('[data-direction-queued-task="todo-1"]');
+    expect(queued1).not.toBeNull();
+    expect(queued1?.tagName).toBe("A");
+    expect(queued1?.getAttribute("href")).toBe("/todos?id=todo-1");
     expect(personaRowHrefs().filter((h) => h === "/persona/pin-filed")).toHaveLength(1);
   });
 
@@ -300,9 +302,12 @@ describe("Sidebar decoupled Directions & Pinned sections (#31269)", () => {
     // Inline direction badges are retired (#44826) while expanded disclosure contents stay visible in both Pinned and Recent.
     expect(box.querySelectorAll("[data-direction-indicator]")).toHaveLength(0);
     expect(recentSection.querySelectorAll("[data-direction-indicator]")).toHaveLength(0);
-    expect(host.querySelector('[data-direction-queued-task="todo-pinned"]')).not.toBeNull();
-    expect(host.querySelector('[data-direction-queued-task="todo-recent"]')).not.toBeNull();
-    expect(host.querySelector('a[href^="/todos?id="]')).toBeNull();
+    for (const id of ["todo-pinned", "todo-recent"]) {
+      const queued = host.querySelector<HTMLAnchorElement>(`[data-direction-queued-task="${id}"]`);
+      expect(queued).not.toBeNull();
+      expect(queued?.tagName).toBe("A");
+      expect(queued?.getAttribute("href")).toBe(`/todos?id=${id}`);
+    }
 
     // Every conversation renders at most once across the entire sidebar.
     expect(personaRowHrefs().filter((h) => h === "/persona/dir-1")).toHaveLength(1);

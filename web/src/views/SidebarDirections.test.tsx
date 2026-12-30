@@ -27,7 +27,7 @@ import type { Session } from "../lib/types";
 import { Sidebar } from "./shell/navigation/Sidebar";
 import { SidebarDirectionsSection } from "./SidebarDirections";
 import { SessionRow } from "./shell/navigation/SidebarRows";
-import { NAV_CONVERSATION_CREATE_DIRECTION, SIDEBAR_CONVERSATIONS_REGION } from "./sidebar-placements";
+import { NAV_CONVERSATION_CREATE_DIRECTION, NAV_CONVERSATION_DIRECTION_TODO_TREE, SIDEBAR_CONVERSATIONS_REGION } from "./sidebar-placements";
 import type { PublicPlacements } from "../lib/ui-placements-client";
 import { uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope } from "../lib/ui-placements-wire";
 
@@ -157,8 +157,8 @@ describe("the 常驻 rows' disclosure", () => {
     expect(localStorage.getItem("fold:direction:lead-a")).toBe("0");
     const open = direction("lead-a")!;
     await act(async () => { await vi.dynamicImportSettled(); });
-    // No to-do hierarchy links, no todo checkboxes, no inline chat icons, and no bottom "Direction details" link.
-    expect(open.querySelector('a[href^="/todos?id="]')).toBeNull();
+    // No to-do hierarchy checkboxes, no inline chat icons, and no bottom "Direction details" link in default flat mode.
+    expect(open.querySelector('a[href^="/todos?id=t-ask"]')).toBeNull();
     expect(open.querySelector("[data-conversation-agent-todo]")).toBeNull();
     expect(open.querySelector("[data-direction-view-all]")).toBeNull();
     expect(open.querySelector("[data-tree-branch-row]")).toBeNull();
@@ -169,12 +169,14 @@ describe("the 常驻 rows' disclosure", () => {
     ]);
     expect(open.querySelector('a[href="/s/mac/s1"]')!.textContent).toContain("Icon work");
     expect(open.querySelector('a[href="/s/mac/s2"]')!.textContent).toContain("Sub agent");
-    // Tasks with zero created agents still render as quiet non-todo placeholders so the arrow never expands empty.
-    const queued = open.querySelector<HTMLElement>('[data-direction-queued-task="t-run"]');
+    // Tasks with zero created agents still render as clickable links to /todos?id=... so waiting tasks can be inspected.
+    const queued = open.querySelector<HTMLAnchorElement>('[data-direction-queued-task="t-run"]');
     expect(queued).not.toBeNull();
+    expect(queued?.tagName).toBe("A");
+    expect(queued?.getAttribute("href")).toBe("/todos?id=t-run");
     expect(queued?.textContent).toContain("Write tests");
     expect(queued?.querySelector("[data-task-state]")?.textContent).toBe("进行中");
-    expect(queued?.querySelector("a")).toBeNull();
+    expect(queued?.querySelector("svg")).toBeNull();
   });
 
   it("drops archived linked agents immediately instead of rendering ghost stand-in rows, promoting live children", async () => {
@@ -319,7 +321,8 @@ describe("direction_sessions filed rows without sidebar details link (#24314)", 
     act(() => disclosure("lead-a").click());
     await vi.waitFor(() => expect(direction("lead-a")!.querySelector("[data-direction-filed]")).not.toBeNull());
     const leadA = direction("lead-a")!;
-    expect(leadA.querySelector('a[href^="/todos?id="]')).toBeNull();
+    expect(leadA.querySelector('a[href^="/todos?id=t-ask"]')).toBeNull();
+    expect(leadA.querySelector<HTMLAnchorElement>('[data-direction-queued-task="t-run"]')?.getAttribute("href")).toBe("/todos?id=t-run");
     expect(leadA.querySelector("[data-direction-view-all]")).toBeNull();
     expect([...leadA.querySelectorAll<HTMLAnchorElement>("[data-conversation-agent]")].map((a) => a.getAttribute("href"))).toEqual([
       "/s/mac/s1",
@@ -1034,12 +1037,88 @@ describe("ordinary conversation disclosure", () => {
       "/s/mac/extra-filed",
     ]);
     expect(leadA.querySelector('[href*="sub-1"]')).toBeNull();
-    const queued = leadA.querySelector<HTMLElement>('[data-direction-queued-task="t-queued"]')!;
+    const queued = leadA.querySelector<HTMLAnchorElement>('[data-direction-queued-task="t-queued"]')!;
     expect(queued).not.toBeNull();
+    expect(queued.tagName).toBe("A");
+    expect(queued.getAttribute("href")).toBe("/todos?id=t-queued");
     expect(queued.querySelector("svg")).toBeNull();
-    expect(queued.querySelector("a")).toBeNull();
-    expect(leadA.querySelector('a[href^="/todos"]')).toBeNull();
+    expect(leadA.querySelector('a[href^="/todos?id=t-shared"]')).toBeNull();
     expect(leadA.querySelector("[data-direction-view-all]")).toBeNull();
+  });
+
+  it("lazy-loads the pre-#45605 to-do tree and Direction details footer when core/navigation.conversation-direction-todo-tree is pinned (#45815)", async () => {
+    const withSessions: DirectionTree = {
+      directions: [
+        {
+          id: "lead-a",
+          name: "Product",
+          counts: counts(1, 0),
+          running: true,
+          tasks: [
+            { id: "t-run", title: "Write tests", state: "working", agents: [{ machine_id: "mac", session_id: "s1", title: "Worker 1", state: "working" }] },
+          ],
+          sessions: [
+            { machine_id: "mac", session_id: "extra-filed", title: "Direct filed worker", source: "owner", state: "idle" },
+          ],
+        },
+        SECRETARY,
+      ],
+    };
+    const todoTreeBucket = {
+      scope: uIPlacementScope("web:regular"),
+      region_id: uIPlacementRegionID(SIDEBAR_CONVERSATIONS_REGION),
+      entries: [
+        { id: uIPlacementID(NAV_CONVERSATION_DIRECTION_TODO_TREE), visibility: "pinned" as const, binding: { hosts: ["web"] } },
+      ],
+    };
+    const todoTreePlacements: PublicPlacements = {
+      layout: {
+        owner: { kind: "hub_public", hub_scope: "hub", manager_id: uIPlacementManagerID("assistant") },
+        revision: uIPlacementRevision("rev-todo-tree"),
+        baseline: [todoTreeBucket],
+        overrides: [],
+      },
+      recommendation: { digest: "d1", baseline: [todoTreeBucket] },
+    };
+    const navigated: string[] = [];
+    act(() => {
+      root.render(
+        <SidebarDirectionsSection
+          directions={[{ id: "lead-a", conversation: conversation("lead-a", "Product") }]}
+          nameOf={(d) => d.conversation?.title ?? d.id}
+          renderRow={(d) => <span>{d.conversation?.title}</span>}
+          reg={() => () => {}}
+          hover={() => {}}
+          go={(to) => (e) => {
+            e.preventDefault();
+            navigated.push(to.name === "todos" ? `${to.name}:${to.direction ?? to.id ?? ""}` : to.name);
+          }}
+          directionTree={withSessions}
+          agentSessions={[]}
+          features={[DIRECTION_SESSIONS_FEATURE]}
+          placements={todoTreePlacements}
+        />,
+      );
+    });
+    await flush();
+    act(() => disclosure("lead-a").click());
+    await vi.waitFor(() => expect(direction("lead-a")!.querySelector("[data-tree-branch-row]")).not.toBeNull());
+    const leadA = direction("lead-a")!;
+    expect(leadA.querySelector("[data-direction-todo-tree]")).not.toBeNull();
+    expect(leadA.querySelector('a[href^="/todos?id=t-run"]')).not.toBeNull();
+    expect(leadA.querySelector('[data-direction-filed="mac/extra-filed"]')).not.toBeNull();
+    const details = leadA.querySelector<HTMLAnchorElement>("[data-direction-view-all]");
+    expect(details).not.toBeNull();
+    expect(details?.getAttribute("href")).toBe("/todos?direction=lead-a");
+    expect(details?.getAttribute("data-ui-placement")).toBe(NAV_CONVERSATION_DIRECTION_TODO_TREE);
+    expect(details?.textContent).toContain(t("external-sources.direction_details"));
+    act(() => details!.click());
+    expect(navigated).toContain("todos:lead-a");
+    const children = leadA.querySelector(".sidebar-direction-children")!;
+    expect(children.querySelector(":scope > [data-direction-todo-tree]")).not.toBeNull();
+    const stylesCss = readFileSync(join(__dirname, "../styles.css"), "utf8");
+    expect(stylesCss).toContain(".sidebar-direction-children:has(> [data-direction-todo-tree]) { padding-inline-start: 0; }");
+    expect(stylesCss).toContain(".sidebar-direction-children:has(> [data-direction-todo-tree])::before { display: none; }");
   });
 });
 

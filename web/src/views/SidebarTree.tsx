@@ -47,6 +47,7 @@ import { WindowedRows } from "./WindowedRows";
 import { workspacePin, type WorkspaceTarget } from "../lib/workspace-catalog";
 import { selectWorkspace, useWorkspaceSelection } from "../lib/workspace-selection";
 import { DirectionCountsText, DirectionStateText } from "./DirectionMarks";
+import { DIRECTION_STATE_TONE, directionStateName, type DirectionTask } from "../lib/direction-tree";
 
 export const TREE_BRANCH_ROW_BASE = "relative z-10 flex w-full min-w-0 select-none items-center rounded-control py-1 text-label text-ink-2 hover:bg-hover [@media(pointer:coarse)]:min-h-11";
 import { storedValue, storeValue } from "../lib/compatibility";
@@ -271,7 +272,7 @@ const LooseBranch = memo(function LooseBranch({ g, section, ...p }: { g: LooseGr
 
 /** One todo and its agents under its own folding line (`top`: at the list's top level, "By to-do"); a direction tree's
  *  task (#4352) says its task state. */
-export const TreeTodoRows = memo(function TreeTodoRows({ td, top, alignDirectionEnd, standaloneTodo, ...p }: { td: TreeTodo; top?: boolean; alignDirectionEnd?: boolean; standaloneTodo?: boolean } & TreeRowProps) {
+export const TreeTodoRows = memo(function TreeTodoRows({ td, top, alignDirectionEnd, standaloneTodo, ...p }: { td: TreeTodo; top?: boolean; alignDirectionEnd?: boolean; standaloneTodo?: boolean; "data-ui-placement"?: string } & TreeRowProps) {
   const [folded, toggle] = useFolded(td.key, td.folded, { follow: true, holds: holdsRow(td.sessions, p.activeKey) });
   const count = td.sessions.length;
   const single = td.taskState && count === 1 ? td.sessions[0] : undefined;
@@ -341,42 +342,58 @@ function keepPlaceGo(go: GoFn, s: Session): GoFn {
   };
 }
 
-/** A single Agent is the conversation's child. */
-export function ConversationAgentRow({ session, needsYou, keyPrefix, reg, hover, go }: {
-  session: Session;
+/** A single Agent (or a queued direction task without a live Agent yet) is the conversation's child. */
+export function ConversationAgentRow({ session, queuedTask, needsYou, alignDirectionEnd, keyPrefix, reg, hover, go }: {
+  session?: Session | null;
+  queuedTask?: DirectionTask;
   needsYou?: boolean;
+  alignDirectionEnd?: boolean;
 } & Pick<TreeRowProps, "keyPrefix" | "reg" | "hover" | "go">) {
   const conversations = useStore((s) => s.assistant?.conversations);
   const rpgIcons = useRpgRoleIcons();
-  const to = filedSessionRoute(session, session, conversations);
-  const key = `${keyPrefix}${sessionRowKey(session.machine_id, session.session_id)}`;
+  const to: Route = session ? filedSessionRoute(session, session, conversations) : { name: "todos", id: queuedTask!.id };
+  const key = session ? `${keyPrefix}${sessionRowKey(session.machine_id, session.session_id)}` : `${keyPrefix}q:${queuedTask!.id}`;
   const ref = useMemo(() => reg(key), [reg, key]);
-  const state = needsYou ? "needs_you" : activityOf(session);
-  const title = sessionTitle(session);
+  const state = session ? (needsYou ? "needs_you" : activityOf(session)) : (queuedTask!.state === "needs_you" ? "needs_you" : "idle");
+  const title = session ? sessionTitle(session) : queuedTask!.title;
+  const queuedState = queuedTask ? directionStateName(queuedTask.state, queuedTask.wait_kind) : "";
+  const queuedTone = queuedTask ? DIRECTION_STATE_TONE[queuedTask.state] : "";
 
   return (
     <div className="relative z-10 flex min-w-0 items-center rounded-control text-label hover:bg-hover" ref={ref} onMouseEnter={() => hover(key)}>
       <a
-        data-conversation-agent
+        data-conversation-agent={session ? "" : undefined}
+        data-direction-queued-task={queuedTask?.id}
         href={href(to)}
         onClick={(e) => {
-          if (to.name === "session") rememberSessionRow(session);
-          keepPlaceGo(go, session)(to)(e);
+          if (session) {
+            if (to.name === "session") rememberSessionRow(session);
+            keepPlaceGo(go, session)(to)(e);
+          } else {
+            go(to)(e);
+          }
         }}
         onFocus={() => hover(key)}
         onBlur={() => hover(null)}
-        className="sidebar-row flex min-w-0 flex-1 items-center gap-1.5 rounded-control px-2 text-ink-2 hover:text-ink [@media(pointer:coarse)]:min-h-11"
+        className={cx(
+          "sidebar-row flex min-w-0 flex-1 items-center gap-1.5 rounded-control text-label hover:text-ink focus-visible:text-ink focus-visible:outline-2 focus-visible:outline-accent [@media(pointer:coarse)]:min-h-11",
+          session ? "px-2 text-ink-2" : cx("select-none text-ink-3", alignDirectionEnd ? "pl-2 sidebar-direction-end" : "px-2"),
+        )}
       >
-        <span data-conversation-agent-icon className="relative inline-flex size-4.5 shrink-0 items-center justify-center">
-          {rpgIcons ? <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(session)} size={16} decorative /> : <CodingAgentAvatar session={session} size={15} markSize={14} ring="canvas" showEngineBadge={state === "idle"} decorative />}
-          {state !== "idle" && (
-            <span data-conversation-agent-status={state} className="absolute -bottom-0.5 -right-0.5 flex rounded-full bg-canvas p-px">
+        <span data-conversation-agent-icon={session ? "" : undefined} className="relative inline-flex size-4.5 shrink-0 items-center justify-center">
+          {session && (rpgIcons ? <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(session)} size={16} decorative /> : <CodingAgentAvatar session={session} size={15} markSize={14} ring="canvas" showEngineBadge={state === "idle"} decorative />)}
+          {(!session || state !== "idle") && (
+            <span data-conversation-agent-status={session ? state : undefined} className={session ? "absolute -bottom-0.5 -right-0.5 flex rounded-full bg-canvas p-px" : "inline-flex items-center justify-center"}>
               <StatusMark state={state} size="sm" label={false} />
             </span>
           )}
         </span>
         <span className="min-w-0 flex-1 truncate">{title}</span>
-        <span className={cx("shrink-0 whitespace-nowrap text-submeta", state === "working" ? "text-orange" : state === "needs_you" ? "text-status-needs-ink" : "text-ink-3")}>{stateName(state)}</span>
+        {session ? (
+          <span className={cx("shrink-0 whitespace-nowrap text-submeta", state === "working" ? "text-orange" : state === "needs_you" ? "text-status-needs-ink" : "text-ink-3")}>{stateName(state)}</span>
+        ) : (
+          <span data-task-state={queuedTask!.state} className={cx("shrink-0 whitespace-nowrap text-[11px] font-semibold", queuedTone)}>{queuedState}</span>
+        )}
       </a>
     </div>
   );

@@ -780,6 +780,8 @@
   "item_sidebar_collapse_desc": "将侧边栏折叠为窄轨图标栏或重新展开。",
   "item_sidebar_conv_direction_details": "方向详情入口",
   "item_sidebar_conv_direction_details_desc": "在展开的方向子树底部显示“方向详情”链接。",
+  "item_sidebar_conv_direction_todo_tree": "方向待办树视图",
+  "item_sidebar_conv_direction_todo_tree_desc": "展开方向时按待办树分组显示任务、子 Agent 快捷入口与底部“方向详情”链接，替代扁平子 Agent 列表。",
   "item_sidebar_conv_direction_todos": "方向关联待办子树",
   "item_sidebar_conv_direction_todos_desc": "允许展开方向，查看关联待办和归入的会话。",
   "item_sidebar_conv_hover_card": "悬停预览卡片",

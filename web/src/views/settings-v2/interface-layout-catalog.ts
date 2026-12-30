@@ -485,6 +485,13 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
         icon: "plus",
         defaultVisibility: "hidden",
       },
+      {
+        id: "core/navigation.conversation-direction-todo-tree",
+        titleKey: "settings-ui-layout.item_sidebar_conv_direction_todo_tree",
+        descKey: "settings-ui-layout.item_sidebar_conv_direction_todo_tree_desc",
+        icon: "todo",
+        defaultVisibility: "hidden",
+      },
     ],
   },
   {

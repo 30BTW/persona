@@ -1138,6 +1138,9 @@ body {
 [data-conv-indent="dot"] .sidebar-direction-children { padding-inline-start: calc(var(--sidebar-disclosure) + --spacing(2)); }
 [data-conv-indent="dot"] .sidebar-conversation-children::before,
 [data-conv-indent="dot"] .sidebar-direction-children::before { inset-inline-start: calc(8px - var(--sidebar-disclosure) / 2); }
+/* When core/navigation.conversation-direction-todo-tree restores the pre-#45605 to-do tree, let TreeBranch own its own indent without a duplicate vertical guide. */
+.sidebar-direction-children:has(> [data-direction-todo-tree]) { padding-inline-start: 0; }
+.sidebar-direction-children:has(> [data-direction-todo-tree])::before { display: none; }
 /* The sidebar's top-level headings (#10637): Pages, Persona chats, Personal Agents and Agents each take a box this tall,
    whatever they carry beside their title, so they stand evenly apart, folded or not (iOS's SidebarHeadingBox, #10561).
    24px is the tallest control a heading carries, the Agents title row's fold-all button (`size-6`); a touch screen's 44
