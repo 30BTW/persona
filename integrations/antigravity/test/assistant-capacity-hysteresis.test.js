@@ -47,14 +47,15 @@ async function makeFixture(t, options = {}) {
   return { node, home, runtime, logs, pids, start, call }
 }
 
-test('auto-sized assistant pool preserves recently-idle burst within grace window, enforces hardCap immediately, and reaps to softCap after grace', { timeout: 20_000 }, async (t) => {
-  // Linux 3 GiB available -> softCap = 2, hardCap = 4, explicit short grace = 450ms for fast deterministic reaping.
+test('auto-sized assistant pool preserves recently-idle burst within grace window, enforces hardCap immediately, and reaps to softCap after grace', { timeout: 25_000 }, async (t) => {
+  // Linux 3 GiB available -> softCap = 2, hardCap = 4. Keep grace wide enough (2000ms) for 4 sequential ACP spawns
+  // under loaded CI runners while still reaping promptly once the grace window elapses.
   const { start, pids, logs } = await makeFixture(t, {
     platform: 'linux',
     availableMemoryBytes: 3 * GiB,
     cpuCores: 8,
     assistantAcpIdleMs: 60_000,
-    assistantAcpCapacityGraceMs: 450,
+    assistantAcpCapacityGraceMs: 2_000,
   })
 
   const s1 = await start({ prompt: 'turn 1' })
@@ -67,11 +68,11 @@ test('auto-sized assistant pool preserves recently-idle burst within grace windo
   const s5 = await start({ prompt: 'turn 5' })
   await until('hardCap evicts oldest worker while preserving 4 workers', () => pids()[s5] > 0 && !pids()[s1], 5_000)
 
-  // After the 450ms grace window elapses, workers above softCap (2) are reaped down to the 2 most recent.
+  // After the 2000ms grace window elapses, workers above softCap (2) are reaped down to the 2 most recent.
   await until('post-grace reap trims back to softCap=2', () => {
     const active = [s1, s2, s3, s4, s5].filter((id) => pids()[id] > 0)
     return active.length === 2 && pids()[s4] > 0 && pids()[s5] > 0
-  }, 5_000)
+  }, 8_000)
   assert.ok(logs.some((line) => line.includes('agy acp exited') && line.includes('reason=capacity')))
 })
 

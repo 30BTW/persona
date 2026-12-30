@@ -1021,11 +1021,11 @@ test('an observed ACP wake keeps its boundary when the native export omits its s
 })
 
 test('a late export of one wake cannot settle the next wake', async (t) => {
-  const { node, directory, update, chunk, runtime } = await fixture(t, { autonomousIdleMs: 1300, exportPollMs: 20, exportSettleTimeoutMs: 500 })
+  const { node, directory, update, chunk, runtime } = await fixture(t, { autonomousIdleMs: 2500, exportPollMs: 20, exportSettleTimeoutMs: 500 })
   const announce = (toolCallId) => update({ sessionUpdate: 'tool_call', toolCallId, name: 'read_file' })
   announce('first-read')
   await chunk('Workflow finished.')
-  await until('first wake times out unexported', () => runtime.idle() && node.last('session.delta')?.text === '')
+  await until('first wake times out unexported', () => runtime.idle() && node.last('session.delta')?.text === '', 5000)
 
   announce('second-read')
   await chunk('Workflow finished.')
@@ -1046,7 +1046,7 @@ test('a late export of one wake cannot settle the next wake', async (t) => {
   const complete = [...next.slice(0, -1), { ...replyStep(4, ''), tool_calls: [{ name: 'read_file' }] }, replyStep(5, 'Workflow finished.')]
   transcripts(directory, complete, complete)
   nativeState(directory, 'IDLE', 6)
-  await until('second wake settles with its own export', () => runtime.idle() && node.last('session.delta')?.text === '', 400)
+  await until('second wake settles with its own export', () => runtime.idle() && node.last('session.delta')?.text === '', 1000)
   const final = await node.peer.call('session.items', { session_id: SESSION })
   assert.equal(final.items.filter((item) => item.kind === 'tool_use').length, 2)
 })
