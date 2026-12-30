@@ -1,14 +1,17 @@
 // One list of extension places per manager. The feed cache supplies the hub and sign-in partition.
 // A known manager can draw its snapshot before hello, then refresh on reconnect or when its places change.
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
+import { accessLost } from "./extension-visit";
 import { credentialOwner, subscribeCredentialOwner } from "./api";
 import { extIdOf, hubHasExt } from "./extension-api";
 import { applyBadge, inboxItemPlace, placeOf, placesOf, uiPlaces, type BadgeEvent, type SlotName, type UIPlace } from "./extension-ui-slots";
 import { feedCacheScope, scopedKey } from "./feed-cache";
 import { knownDefaultManager, messageManager, useKnownDefault } from "./manager-choice";
 import { isResumed } from "./reconnect";
+import { signInPreservationState, subscribeSignInPreservation } from "./sign-in-preservation";
 import { safeUiPage } from "./settings/safe-ui";
-import { getState, onHubEvent, useStore } from "./store";
+import { getState, onAppSocket, onHubEvent, useStore } from "./store";
 
 /** Whether the hub has UI slots: extension_ui_slots (#1844), or plugin_ui_slots before it. */
 export const hasSlots = (features: string[]) => !safeUiPage && hubHasExt(features, "ui_slots");
@@ -16,6 +19,7 @@ export const hasSlots = (features: string[]) => !safeUiPage && hubHasExt(feature
 interface SlotSnapshot {
   places: UIPlace[];
   loaded: boolean;
+  installation?: number;
 }
 
 interface Bucket {
@@ -31,6 +35,23 @@ const buckets = new Map<string, Bucket>();
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((listener) => listener());
 let started = false;
+let installation = 0;
+let hidden = false;
+let disconnected = false;
+let authRequired = false;
+
+// Discovery carries no installation id. A registry change (assistant_pages) retires the
+// whole manager generation before any replacement read, even for a same-version reinstall.
+function retire(bucket: Bucket) {
+  bucket.pending = undefined;
+  bucket.snapshot = EMPTY;
+  try { if (bucket.key) localStorage.removeItem(bucket.key); } catch { /* storage disabled */ }
+}
+
+function suspend() {
+  for (const bucket of buckets.values()) retire(bucket);
+  flushSync(emit);
+}
 
 function keptPlaces(key: string | null): UIPlace[] {
   if (!key) return EMPTY.places;
@@ -64,7 +85,13 @@ function publish(bucket: Bucket, snapshot: SlotSnapshot) {
   emit();
 }
 
-function refreshBucket(manager: string, bucket: Bucket) {
+function refreshBucket(manager: string, bucket: Bucket, changed = false) {
+  if (hidden || disconnected || authRequired || globalThis.navigator?.onLine === false) return;
+  if (changed) {
+    retire(bucket);
+    bucket.askedAt = Date.now();
+    emit();
+  }
   const { features } = getState();
   if (!hasSlots(features)) {
     if (features.length && bucket.snapshot !== UNSUPPORTED) {
@@ -83,18 +110,23 @@ function refreshBucket(manager: string, bucket: Bucket) {
       if (bucket.pending !== pending || owner !== credentialOwner()) return;
       bucket.pending = undefined;
       // Pushes received during this read are newer than the list the request started from.
-      publish(bucket, { places: pending.badges.reduce(applyBadge, list), loaded: true });
+      publish(bucket, { places: pending.badges.reduce(applyBadge, list), loaded: true,
+        installation: bucket.snapshot.installation ?? ++installation });
     },
-    () => {
-      if (bucket.pending === pending) bucket.pending = undefined;
-      // Keep the last snapshot. A reconnect or refresh can ask again.
+    (error) => {
+      if (bucket.pending !== pending) return;
+      bucket.pending = undefined;
+      if (accessLost(error)) {
+        retire(bucket);
+        emit();
+      }
     },
   );
 }
 
 /** Refreshes every requested manager, including those whose first read is still in flight. */
 export function refreshExtensionPlaces() {
-  for (const [manager, bucket] of buckets) refreshBucket(manager, bucket);
+  for (const [manager, bucket] of buckets) refreshBucket(manager, bucket, true);
 }
 
 function start() {
@@ -102,15 +134,44 @@ function start() {
   started = true;
   credentialOwner();
   subscribeCredentialOwner(() => {
+    for (const bucket of buckets.values()) retire(bucket);
     buckets.clear();
     emit();
   });
+  window.addEventListener("pagehide", () => { hidden = true; suspend(); });
+  window.addEventListener("offline", suspend);
+  function requireSignIn() {
+    authRequired = true;
+    suspend();
+  }
+  function signedIn() {
+    if (!authRequired) return;
+    authRequired = false;
+    refreshExtensionPlaces();
+  }
+  window.addEventListener("persona:edge-auth-expired", requireSignIn);
+  window.addEventListener("persona:edge-auth-recovered", signedIn);
+  subscribeSignInPreservation(() => {
+    if (signInPreservationState().required) requireSignIn();
+  });
+  window.addEventListener("online", refreshExtensionPlaces);
+  window.addEventListener("pageshow", (event) => {
+    if (!hidden && !event.persisted) return;
+    hidden = false;
+    refreshExtensionPlaces();
+  });
+  onAppSocket((connected) => {
+    disconnected = !connected;
+    if (disconnected) suspend();
+  });
   let helloVersion = getState().version;
   onHubEvent("hello", (msg) => {
+    disconnected = false;
+    authRequired = false;
     const version = String(msg.server_version ?? "");
     const same = version === helloVersion;
     helloVersion = version;
-    if (!isResumed(msg) || !same) refreshExtensionPlaces();
+    if (!isResumed(msg) || !same || [...buckets.values()].some((bucket) => !bucket.snapshot.loaded)) refreshExtensionPlaces();
   });
   const badge = (msg: Record<string, unknown>) => {
     if (msg.invalidate) return;
@@ -125,7 +186,12 @@ function start() {
   onHubEvent("assistant_pages", (msg) => {
     const manager = messageManager(msg);
     const bucket = buckets.get(manager);
-    if (bucket) refreshBucket(manager, bucket);
+    if (bucket) refreshBucket(manager, bucket, true);
+  });
+  onHubEvent("extension_auth", (msg) => {
+    const manager = messageManager(msg);
+    const bucket = buckets.get(manager);
+    if (bucket?.snapshot.places.some((p) => p.extension === extIdOf(msg))) refreshBucket(manager, bucket, true);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
@@ -185,8 +251,14 @@ export function useExtensionPlace(extension: string, id: string, manager?: strin
 
 /** Full discovery, including subpages that have no sidebar entry. */
 export function useExtensionPlaceLookup(manager?: string) {
-  const { places } = useSlotSnapshot(manager);
-  return useCallback((extension: string, id: string) => places.find((u) => u.extension === extension && u.id === id), [places]);
+  const { places, installation } = useSlotSnapshot(manager);
+  // Keep the generation next to discovery, never in persisted or extension-supplied metadata.
+  return useMemo(() => {
+    function find(extension: string, id: string) {
+      return places.find((u) => u.extension === extension && u.id === id);
+    }
+    return Object.assign(find, { installation });
+  }, [places, installation]);
 }
 
 /** Whether the hub has answered for this manager, or announced that it has no UI slots. */

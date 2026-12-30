@@ -129,6 +129,8 @@ describe("ExtensionUI answers out of order", () => {
   it("opens one scoped draft, ignores superseded selections and fences a departed route", async ({ onTestFinished }) => {
     const features = getState().features;
     getState().features = ["extension_ui_conversation_v1"];
+    vi.stubGlobal("fetch", async () => Response.json({ status: "unbound", revision: 0, start_available: true }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     onTestFinished(() => { getState().features = features; });
     function Hosted() {
       useSidePanelHost();

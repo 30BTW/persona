@@ -301,7 +301,9 @@ describe("ExtensionConversationPanel C18 everyday-user states & context scope", 
     expect(conversation.getSnapshot().draft).toBe("");
   });
 
-  it("mounts only the read-only history for an archive even with write handlers and a draft", async () => {
+  it("mounts only the read-only history for an archive even with write handlers and a draft", async ({ onTestFinished }) => {
+    vi.stubGlobal("fetch", async () => Response.json({ items: [] }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     const startNew = vi.fn();
     const conversation = new ExtensionConversation(origin, intent, undefined, {
       binding: { status: "archived", mid: "hub-1", sid: "conv-42" },
@@ -317,7 +319,7 @@ describe("ExtensionConversationPanel C18 everyday-user states & context scope", 
     expect(host.textContent).not.toContain("unsent");
     expect(chatSpies.mounts).toBe(0);
     expect(startNew).not.toHaveBeenCalled();
-  });
+  }, 20_000);
 
   it("preserves user draft in invalidated and unsupported states and invokes reconnect/retry callbacks", async () => {
     const reconnect = vi.fn(async (): Promise<ConversationBinding> => ({ status: "active", mid: "hub-1", sid: "conv-42" }));

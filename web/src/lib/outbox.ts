@@ -1,3 +1,4 @@
+import { ephemeralChat } from "./ephemeral-chat";
 import { conversationDeleted, conversationKeyDeleted, onConversationDeleted } from "./conversation-deleted";
 // Messages other pages send for a conversation ("Ask Persona" from "Knowledge", "Hand to AI" from the inbox, a new Persona conversation):
 // the page moves to the conversation at once and the message shows there as a sending bubble until the transcript has
@@ -442,6 +443,7 @@ export function list(key: string): OutboxEntry[] {
 
 /** Keep messages until their transcript copy arrives, they expire, or the user deletes them. */
 export function write(key: string, next: OutboxEntry[]) {
+  if (ephemeralChat(key)) return;
   if (conversationKeyDeleted(key)) return;
   const before = list(key);
   setOutbox(key, next);
@@ -719,6 +721,7 @@ const lastRestore = new Map<string, { revision: number; entries: OutboxEntry[] |
  *  memory for same-tab navigation and is also written to IndexedDB, so an in-flight image survives a full reload when
  *  storage is available; it never fills the localStorage quota. */
 export function keepOutgoing(key: string, e: Outgoing) {
+  if (ephemeralChat(key)) return;
   if (conversationKeyDeleted(key)) return;
   keptRevision++;
   const hasText = Boolean(e.text.trim());

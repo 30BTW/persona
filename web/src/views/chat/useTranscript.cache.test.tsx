@@ -2372,3 +2372,21 @@ describe("Phase 2 fold_background=1, background fold lazy expansion, and continu
     expect(cachedStep8?.protectedSpan).toBeDefined();
   });
 });
+
+it.each([true, false])("isolates workspace reads and saves from the shared transcript cache (archive %s)", async (readOnly) => {
+  const { api } = await import("../../lib/api");
+  writeMemoryPage(scope, saved({ sessionID: "workspace", coveredSeq: 11 }));
+  expect(readMemoryPage(scope, "m", "workspace")).not.toBeNull();
+  const ephemeral = { draftKey: "ephemeral:one", request: api, signal: new AbortController().signal };
+  function PrivatePage() {
+    shown = useTranscript("m", "workspace", { ephemeral, readOnly, assistant: true });
+    return null;
+  }
+  act(() => root.render(<PrivatePage />));
+  expect(ids()).toEqual([]);
+  await answer({ items: [item("private", 1)], to_seq: 1, has_more: false });
+  expect(ids()).toEqual(["private"]);
+  act(() => root.render(null));
+  expect(readMemoryPage(scope, "m", "workspace")?.items.map((row) => row.id)).toEqual(["question", "answer"]);
+  expect(JSON.stringify(localStorage)).not.toContain("private");
+});

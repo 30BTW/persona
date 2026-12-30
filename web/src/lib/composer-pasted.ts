@@ -1,3 +1,4 @@
+import { expiredChat, onEphemeralEnd } from "./ephemeral-chat";
 import { useSyncExternalStore } from "react";
 import { credentialOwner, onCredentialChange, subscribeCredentialOwner } from "./api";
 import { conversationDeletionScope, conversationKeyDeleted, onConversationDeleted } from "./conversation-deleted";
@@ -45,7 +46,7 @@ function put(key: string, blocks: PastedBlock[]) {
 }
 
 export function addComposerPasted(key: string, text: string): PastedBlock | null {
-  if (!text || conversationKeyDeleted(key)) return null;
+  if (!text || expiredChat(key) || conversationKeyDeleted(key)) return null;
   const block = { id: uuid(), text };
   put(key, [...getComposerPasted(key), block]);
   return block;
@@ -81,14 +82,15 @@ export function takeComposerPasted(key: string, sent: readonly PastedBlock[]): (
   };
 }
 
-onConversationDeleted((mid, sid) => {
-  const key = `${mid}/${sid}`;
+function clearDraftKey(key: string) {
   let changed = drafts.delete(key);
   for (const send of sending) {
     if (send.key === key) changed = sending.delete(send);
   }
   if (changed) emit();
-});
+}
+onConversationDeleted((mid, sid) => clearDraftKey(`${mid}/${sid}`));
+onEphemeralEnd(clearDraftKey);
 
 function clearOwner() {
   const changed = drafts.size || sending.size;

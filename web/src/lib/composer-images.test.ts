@@ -462,3 +462,34 @@ describe("composer image draft persistence", () => {
     expect(images.getComposerImages(key)).toEqual([]);
   });
 });
+
+it("keeps private attachments, quote images and outgoing payloads off disk even on a hide flush", async () => {
+  const { beginEphemeralChat } = await import("./ephemeral-chat");
+  const { addQuote, getQuotes, flushQuotePayloads, storeDraft, storePageDraft } = await import("./drafts");
+  const { flushPayloadImages } = await import("./payload-images");
+  const { keepOutgoing, write, list } = await import("./outbox");
+  const controller = new AbortController();
+  const key = beginEphemeralChat(controller.signal);
+  const writes = vi.spyOn(IDBObjectStore.prototype, "put");
+  const photo = { id: "one", name: "private.png", mime: "image/png", data: "QUJD" };
+  storeDraft(key, "private words");
+  storePageDraft(key, "private page draft");
+  addQuote(key, { text: "private quote", images: [photo] });
+  images.setComposerImages(key, [picture()]);
+  images.flushComposerImages(key);
+  flushQuotePayloads(key);
+  const entry = { id: "send", text: "private message", images: [photo], at: Date.now() };
+  keepOutgoing(key, entry);
+  write(key, [{ ...entry, state: "failed" }]);
+  expect(list(key)).toEqual([]);
+  expect(images.getComposerImages(key)).toHaveLength(1);
+  expect(getQuotes(key).list[0].text).toBe("private quote");
+  controller.abort();
+  addQuote(key, { text: "private late answer" });
+  expect(images.getComposerImages(key)).toEqual([]);
+  expect(getQuotes(key).list).toEqual([]);
+  await flushPayloadImages();
+  expect(writes).not.toHaveBeenCalled();
+  expect(hasImageDraft(key)).toBe(false);
+  expect(JSON.stringify(localStorage)).not.toContain("private");
+});

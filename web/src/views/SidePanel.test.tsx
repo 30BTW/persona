@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { initI18n, t } from "../i18n";
 import { PanelHeader } from "../ui/PanelHeader";
 
@@ -36,7 +36,7 @@ vi.mock("./chat/BackgroundPanel", async () => {
 });
 import { registerComposer } from "../lib/links";
 import { closePanel, getPanel, getPanelHistory, openPanel, useSidePanelHost, type Panel } from "../lib/panel";
-import { readConversation } from "../lib/extension-conversation";
+import { ExtensionConversation, readConversation } from "../lib/extension-conversation";
 import { getState } from "../lib/store";
 import { useExtensionConversation } from "./settings/use-extension-conversation";
 import { CHAT_MIN, panelWidth, SidePanel, type SidePanelDeps } from "./shell/overlays/SidePanel";
@@ -64,8 +64,36 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("Side panel exit motion", () => {
+  it.each([false, true])("removes the entire private subtree before the first animation frame (narrow %s)", (narrow) => {
+    const frames: string[] = [];
+    const animate = function (this: HTMLElement) {
+      if (this.matches("aside[inert]")) frames.push(this.innerHTML);
+      return { cancel() {}, finished: new Promise(() => {}) };
+    };
+    Object.defineProperty(HTMLElement.prototype, "animate", { value: animate, configurable: true });
+    onTestFinished(() => { Reflect.deleteProperty(HTMLElement.prototype, "animate"); });
+    const conversation = new ExtensionConversation({ manager: "work", extension: "example", ui: "page" },
+      readConversation({ conversation: { scope: "list", object_ref: "obj_aaaa" } })!);
+    act(() => root.render(<SidePanel deps={{
+      narrow, room: 1200,
+      renderPanel: () => <section>private-message<textarea defaultValue="private-draft" /></section>,
+    }} />));
+    act(() => openPanel({ kind: "extension-conversation", conversation }));
+    expect(host.textContent).toContain("private-message");
+    act(() => closePanel());
+    expect(frames).toEqual([""]);
+    expect(host.querySelector("aside[inert]")?.childNodes.length).toBe(0);
+    act(() => openPanel({ kind: "usage" }));
+    act(() => closePanel());
+    expect(host.querySelector("aside[inert] textarea")).not.toBeNull();
+  });
+});
+
 describe("侧边面板按需加载", () => {
-  it("keeps drafts on close and removes a departed extension visit even from panel history", async ({ onTestFinished }) => {
+  it("clears drafts on close and never pushes an extension visit into panel history", async ({ onTestFinished }) => {
+    vi.stubGlobal("fetch", async () => Response.json({ status: "unbound", revision: 0, start_available: true }));
+    onTestFinished(() => { vi.unstubAllGlobals(); });
     const features = getState().features;
     getState().features = ["extension_ui_conversation_v1"];
     onTestFinished(() => { getState().features = features; });
@@ -85,7 +113,8 @@ describe("侧边面板按需加载", () => {
     act(() => panel.conversation.setDraft("unsent"));
     act(() => closePanel());
     act(() => open!(first));
-    expect(host.querySelector("textarea")?.value).toBe("unsent");
+    expect(panel.conversation.getSnapshot().draft).toBe("");
+    expect(host.querySelector("textarea")?.value).toBe("");
     act(() => open!(second));
     expect(host.querySelector("textarea")?.value).toBe("");
     expect(getPanelHistory()).toEqual([]);
@@ -96,7 +125,7 @@ describe("侧边面板按需加载", () => {
     act(() => open!(first));
     expect(host.querySelector("textarea")?.value).toBe("");
     act(() => openPanel({ kind: "usage" }, { push: true }));
-    expect(getPanelHistory()).toHaveLength(1);
+    expect(getPanelHistory()).toHaveLength(0);
     act(() => root.render(<Page manager="two" extension="another" />));
     expect(getPanel()?.kind).toBe("usage");
     expect(getPanelHistory()).toEqual([]);

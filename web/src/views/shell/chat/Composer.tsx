@@ -1,6 +1,6 @@
 import { countUse, withUse } from "../../../lib/ui-placement-activation";
 import { conversationDeletionScope, conversationKeyDeleted } from "../../../lib/conversation-deleted";
-import { storedValue } from "../../../lib/compatibility";
+import { ephemeralChat, expiredChat } from "../../../lib/ephemeral-chat";
 // Beautiful UI's Prompt Bar, wired to a session: multi-line input, / commands, @ files and sessions, image attachments
 // (paste, drop, pick; click one to mark it up), files uploaded to the session's machine, send — and stop while the
 // agent works and nothing is typed. Quotes, edits and edited images from the chat arrive as draft events (drafts.ts).
@@ -288,9 +288,9 @@ function ComposerBody({
   // Deferred saves and failed sends still belong to this account and conversation after unmount.
   const canWriteDraft = useMemo(() => {
     const owner = credentialOwner(), scope = conversationDeletionScope();
-    return () => owner === credentialOwner() && scope === conversationDeletionScope() && !conversationKeyDeleted(draftKey);
+    return () => !expiredChat(draftKey) && owner === credentialOwner() && scope === conversationDeletionScope() && !conversationKeyDeleted(draftKey);
   }, [draftKey]);
-  const [chatDraft, setDraft] = useState<InlineDocument>(() => editor ? [] : readInlineDraft(splitSkillDraft(storedValue(`draft:${draftKey}`) ?? "").text));
+  const [chatDraft, setDraft] = useState<InlineDocument>(() => editor ? [] : readInlineDraft(splitSkillDraft(storedPageDraft(draftKey)).text));
   const promptDoc = useMemo(() => readInlineDraft(editor?.text ?? ""), [editor?.text]);
   const doc = editor ? promptDoc : chatDraft;
   const draft = useMemo(() => editorText(doc), [doc]);
@@ -412,7 +412,7 @@ function ComposerBody({
     },
     setCaret,
     input,
-    disabled: disabled || !!editor,
+    disabled: disabled || !!editor || ephemeralChat(draftKey),
   });
   const recall = history.recall;
   const skillEnvironment = editingPrompt && !mention ? "" : JSON.stringify([machineId, mention?.cwd, mention?.skills]);
@@ -548,7 +548,7 @@ function ComposerBody({
     }
     if (switched || !didInitDraft.current || prevEditing) {
       didInitDraft.current = true;
-      const restored = restoreSkills(storedValue(`draft:${draftKey}`) ?? "");
+      const restored = restoreSkills(storedPageDraft(draftKey));
       const synced = skillDraft(getContexts(draftKey), writeInlineDraft(restored));
       persistedDraft.current = { key: draftKey, text: synced };
       awaitingSync.current = synced !== storedTextRef.current ? { key: draftKey, text: synced } : null;

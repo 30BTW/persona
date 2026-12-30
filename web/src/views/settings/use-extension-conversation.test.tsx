@@ -91,3 +91,58 @@ describe("useExtensionConversation", () => {
     }
   });
 });
+
+it.each(["route", "unmount", "manager", "extension", "ui", "page", "scope", "object", "account", "hub"])(
+  "fences delayed resolution and clears references after changing %s", async (dimension) => {
+    const { setPairedToken } = await import("../../lib/api");
+    const { syncRouteAfterReplace } = await import("../../lib/router");
+    const mesh = getState().mesh;
+    const url = location.href;
+    let open: ReturnType<typeof useExtensionConversation>;
+    function Page({ next = false }) {
+      useSidePanelHost();
+      const changed = (key: string) => next && dimension === key;
+      open = useExtensionConversation(changed("manager") ? "other" : "work", changed("extension") ? "other" : "example",
+        changed("ui") ? "detail" : "main", changed("page") ? "two" : "one", true, true);
+      return null;
+    }
+    let finish!: (value: Response) => void;
+    vi.stubGlobal("fetch", () => new Promise<Response>((resolve) => { finish = resolve; }));
+    try {
+      act(() => root.render(<Page />));
+      act(() => open!(intent));
+      const panel = getPanel();
+      if (panel?.kind !== "extension-conversation") throw new Error("Missing workspace");
+      const old = panel.conversation;
+      old.setDraft("private");
+      old.setContext({ title: "private" });
+      const answer = finish;
+      act(() => {
+        if (dimension === "route") {
+          history.replaceState({}, "", "/persona");
+          syncRouteAfterReplace();
+        } else if (dimension === "unmount") root.render(null);
+        else if (dimension === "scope") open!(readConversation({ conversation: { ...intent, scope: "document" } })!);
+        else if (dimension === "object") open!(readConversation({ conversation: { ...intent, object_ref: "obj_bbbb" } })!);
+        else if (dimension === "account") setPairedToken("synthetic-pairing");
+        else {
+          if (dimension === "hub") getState().mesh = [{ self: true, hub_id: "second" }] as typeof mesh;
+          root.render(<Page next />);
+        }
+      });
+      expect(old.signal.aborted).toBe(true);
+      await act(async () => answer(Response.json({ status: "active", revision: 1, conversation: { mid: "old", sid: "old" } })));
+      old.setDraft("late");
+      old.applyBinding({ status: "unbound" });
+      expect(old.getSnapshot()).toEqual({ draft: "", binding: { status: "revoked" } });
+      expect(old.getContext()).toBeUndefined();
+      expect(old.getReturnTarget()).toBeUndefined();
+      expect(old.getActions()).toBeUndefined();
+    } finally {
+      getState().mesh = mesh;
+      history.replaceState({}, "", url);
+      vi.unstubAllGlobals();
+      if (dimension === "account") act(() => setPairedToken(""));
+    }
+  },
+);

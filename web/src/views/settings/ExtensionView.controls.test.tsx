@@ -101,6 +101,8 @@ const open = async (view: unknown, manager?: string) => {
 it("returns a conversation to the control and scroll position from before the reply", async ({ onTestFinished }) => {
   const features = getState().features;
   getState().features = ["extension_ui_conversation_v1"];
+  vi.stubGlobal("fetch", async () => Response.json({ status: "unbound", revision: 0, start_available: true }));
+  onTestFinished(() => { vi.unstubAllGlobals(); });
   onTestFinished(() => { getState().features = features; });
   function Hosted() {
     useSidePanelHost();

@@ -1,3 +1,4 @@
+import { ephemeralChat, expiredChat, onEphemeralEnd } from "./ephemeral-chat";
 import { conversationKeyDeleted, onConversationDeleted } from "./conversation-deleted";
 import { APP_SCHEMES, assistantPath } from "./compatibility";
 // Where a link opens (CLAUDE.md "Links open inside the app", docs/web/web.md "Links"). In a browser the browser is the app:
@@ -494,6 +495,7 @@ function validContext(value: unknown): value is ContextRef {
 }
 
 function persistContexts(key: string, refs: readonly ContextRef[]) {
+  if (ephemeralChat(key)) return;
   try {
     const storageKey = CONTEXT_PREFIX + key;
     if (refs.length) storeValue(storageKey, JSON.stringify(refs));
@@ -504,6 +506,7 @@ function persistContexts(key: string, refs: readonly ContextRef[]) {
 }
 
 function loadContexts(key: string) {
+  if (ephemeralChat(key)) return;
   if (loaded.has(key)) return;
   loaded.add(key);
   try {
@@ -530,6 +533,7 @@ export function flushContexts(key: string) {
 }
 
 export function addContext(key: string, ref: ContextRef) {
+  if (expiredChat(key)) return;
   if (conversationKeyDeleted(key)) return;
   const cur = getContexts(key);
   // the same passage of the same page once
@@ -611,13 +615,14 @@ export function activateComposer(h: ComposerHandle) {
   if (composers.includes(h)) composers = [...composers.filter((c) => c !== h), h];
 }
 
-onConversationDeleted((mid, sid) => {
-  const key = `${mid}/${sid}`;
+function clearDraftKey(key: string) {
   pending.delete(key);
   loaded.delete(key);
   persistContexts(key, []);
   emitContexts();
-});
+}
+onConversationDeleted((mid, sid) => clearDraftKey(`${mid}/${sid}`));
+onEphemeralEnd(clearDraftKey);
 
 registerSignInPreserver({
   flush() {

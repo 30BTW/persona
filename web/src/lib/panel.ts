@@ -293,6 +293,11 @@ export function preloadSideQuestionPanels(): unknown {
 }
 
 export function openPanel(p: Panel | null, options?: OpenPanelOptions) {
+  if (current?.kind === "extension-conversation" &&
+      (p?.kind !== current.kind || current.conversation !== p.conversation)) {
+    current.conversation.dispose();
+    current = null; // A private visit must never enter back history.
+  }
   if (p) preloadSidePanel();
   pendingVideo = p?.kind === "file" && options?.playVideo ? p : null;
   // a subagent's conversation is not opened (#5030): its parent's chat, at the subagent's card
@@ -349,6 +354,7 @@ export function popPanel(): boolean {
     if (current) closePanel();
     return false;
   }
+  if (current?.kind === "extension-conversation") current.conversation.dispose();
   pendingVideo = null;
   current = history[history.length - 1];
   history = history.slice(0, -1);

@@ -3,6 +3,7 @@
 // fork, rewind, rename, archive or delete action is mounted. Transcript rows and ChatSearch stay the real ones.
 // A message link's `landAt` (`?at=`) lands through the same lib/land-message as the writer chat, read-only.
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { EphemeralChat } from "../../lib/ephemeral-chat";
 import { lineItemIds, lineOfItem, type ChatSearchHit } from "../../lib/chat-search";
 import { useShownManager } from "../../lib/manager-choice";
 import { SEARCH_PAGES } from "../../lib/chat-search-history";
@@ -27,13 +28,14 @@ import { t } from "../../i18n";
 // reader to a message they already moved away from.
 const CANCEL_EVENTS = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
 
-export function ReadOnlyChatView({ mid, sid, landAt, onToggleSidebar, headerActions, embedded }: {
+export function ReadOnlyChatView({ mid, sid, landAt, onToggleSidebar, headerActions, embedded, ephemeral }: {
+  ephemeral?: EphemeralChat;
   mid: string; sid: string; landAt?: string; headerActions?: React.ReactNode;
 } & ({ embedded: true; onToggleSidebar?: never } | { embedded?: false; onToggleSidebar: () => void })) {
   const session = useStore((s) => (s.sessions[mid] ?? []).find((x) => x.session_id === sid));
   const shownManager = useShownManager();
   const collaborationRoles = useStore((s) => collaborationRolesEnabled(s.assistant, session?.manager ?? s.machines.find((m) => m.id === mid)?.manager ?? shownManager));
-  const tr = useTranscript(mid, sid, { assistant: true, readOnly: true, updatedAt: session?.updated_at, rev: session?.rev });
+  const tr = useTranscript(mid, sid, { ephemeral, assistant: true, readOnly: true, updatedAt: session?.updated_at, rev: session?.rev });
   const lines = useMemo(() => chatLines(tr.items, { collaborationRoles }), [tr.items, collaborationRoles]);
   const [search, setSearch] = useState({ open: false, query: "" });
   const scroller = useRef<HTMLDivElement>(null);

@@ -5,10 +5,29 @@ import { afterEach, expect, it, vi } from "vitest";
 import { extensionConversationPlacement, setDiscussionEnabled } from "../../lib/extension-conversation-placement";
 import { extensionConversationSource } from "../../lib/labs-extension-conversation";
 import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
+import { refreshExtensionPlaces } from "../../lib/extension-slots";
 import { closePanel, getPanel, useSidePanelHost } from "../../lib/panel";
 import { getState } from "../../lib/store";
 import { SidePanel } from "../shell/overlays/SidePanel";
 import { ExtensionNavPage } from "./ExtensionSlots";
+
+const events = vi.hoisted(() => ({
+  hub: new Map<string, Set<(msg: Record<string, unknown>) => void>>(),
+  socket: new Set<(connected: boolean) => void>(),
+}));
+vi.mock("../../lib/store", async (original) => ({
+  ...await original<typeof import("../../lib/store")>(), appSocketReady: () => true,
+  onHubEvent(type: string, listener: (msg: Record<string, unknown>) => void) {
+    const listeners = events.hub.get(type) ?? new Set();
+    events.hub.set(type, listeners);
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+  onAppSocket(listener: (connected: boolean) => void) {
+    events.socket.add(listener);
+    return () => events.socket.delete(listener);
+  },
+}));
 
 const place = { id: "library", placement: "nav_page", extension: "example", title: "Library" };
 const features = getState().features;
@@ -72,6 +91,8 @@ it("opts in from Labs, keeps the page across split and modal layouts, and releas
         id: "extension-conversation", revision: "false", schema_version: 1, changes: { extension_conversation: true },
       });
     });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(discuss()).toBeDefined();
     expect(draws.at(-1)).toEqual(["panel"]);
     expect(header()).toBeNull();
     await act(async () => discuss().click());
@@ -100,3 +121,116 @@ it("opts in from Labs, keeps the page across split and modal layouts, and releas
     host.remove();
   }
 }, 30_000);
+
+it.each(["pagehide", "offline", "edge", "socket", "uninstall", "auth", "reinstall", "403", "404", "slot denial", "action denial"])(
+  "retires the dashboard, panel and pending reads on %s", async (event) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const intent = { scope: "list", object_ref: "obj_aaaa" };
+    let finish!: (r: Response) => void;
+    let deny = false;
+    let removed = false;
+    const stale = new Promise<Response>((resolve) => { finish = resolve; });
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      if (path.startsWith("/api/v1/extensions/-/ui?")) {
+        if (deny && event === "slot denial") return Response.json({}, { status: 403 });
+        return Response.json({ ui: removed ? [] : [place] });
+      }
+      if (path.endsWith("/conversation/resolve")) return stale;
+      if (!path.endsWith("/ui/library")) return Response.json({});
+      if (JSON.parse(String(init.body)).action) {
+        if (deny) return Response.json({}, { status: 404 });
+        return Response.json({ conversation: intent });
+      }
+      return Response.json({ view: { sections: [{ items: [
+        { type: "button", title: "Private selection", action: { id: "discuss" } },
+      ] }] } });
+    });
+    const button = () => [...host.querySelectorAll("main button")].find((b) => b.textContent === "Private selection") as HTMLButtonElement;
+    getState().features = ["extension_ui_slots", "extension_ui_conversation_v1"];
+    setRosterDefault("work");
+    setDiscussionEnabled(true);
+    history.replaceState({}, "", "/extension/example/library");
+    try {
+      await act(async () => {
+        refreshExtensionPlaces();
+        root.render(<Host narrow={false} />);
+      });
+      await act(async () => { await vi.dynamicImportSettled(); });
+      await act(async () => button().click());
+      await act(async () => { await vi.dynamicImportSettled(); });
+      const panel = getPanel();
+      if (panel?.kind !== "extension-conversation") throw new Error("No workspace");
+      const old = panel.conversation;
+      act(() => old.setDraft("private-draft"));
+      expect(host.querySelector("textarea")?.value).toBe("private-draft");
+      const prior = button();
+      deny = true;
+      if (event === "403" || event === "404") {
+        await act(async () => finish(Response.json({}, { status: Number(event) })));
+      } else if (event === "action denial") {
+        await act(async () => prior.click());
+      } else {
+        act(() => {
+          if (event === "pagehide") window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+          else if (event === "offline") window.dispatchEvent(new Event("offline"));
+          else if (event === "edge") window.dispatchEvent(new Event("persona:edge-auth-expired"));
+          else if (event === "socket") events.socket.forEach((listener) => listener(false));
+          else {
+            removed = event === "uninstall";
+            events.hub.get(event === "auth" ? "extension_auth" : "assistant_pages")!.forEach((listener) =>
+              listener({ extension: "example", manager: "work" }));
+          }
+        });
+      }
+      expect(prior.isConnected).toBe(false);
+      expect(host.querySelector("textarea,[data-extension-conversation-panel]")).toBeNull();
+      expect(getPanel()).toBeNull();
+      expect(old.signal.aborted).toBe(true);
+      expect(old.getSnapshot()).toEqual({ draft: "", binding: { status: "revoked" } });
+      await act(async () => finish(Response.json({ status: "active", revision: 1, conversation: { mid: "old", sid: "old" } })));
+      expect(old.getSnapshot().binding.status).toBe("revoked");
+      if (event === "reinstall" || event === "auth") expect(button()).toBeDefined();
+      else expect(button()).toBeUndefined();
+      if (event === "pagehide") {
+        await act(async () => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+        expect(button()).toBeDefined();
+        expect(getPanel()).toBeNull();
+      }
+      expect(JSON.stringify(localStorage)).not.toContain("Private selection");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      if (event === "socket") events.socket.forEach((listener) => listener(true));
+      if (event === "edge") window.dispatchEvent(new Event("persona:edge-auth-recovered"));
+      if (event === "pagehide") window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    }
+  }, 20_000,
+);
+
+it("also retires a no-cache dashboard when the discussion placement is hidden", async () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  getState().features = ["extension_ui_slots", "extension_ui_conversation_v1"];
+  setRosterDefault("work");
+  setDiscussionEnabled(false);
+  vi.stubGlobal("fetch", async (path: string) => {
+    if (path.startsWith("/api/v1/extensions/-/ui?")) return Response.json({ ui: [place] });
+    return Response.json({ view: { no_cache: true, sections: [{ items: [{ type: "row", title: "Protected dashboard" }] }] } });
+  });
+  try {
+    await act(async () => {
+      refreshExtensionPlaces();
+      root.render(<Host narrow={false} />);
+    });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(host.textContent).toContain("Protected dashboard");
+    act(() => { window.dispatchEvent(new Event("offline")); });
+    expect(host.textContent).not.toContain("Protected dashboard");
+    expect(JSON.stringify(localStorage)).not.toContain("Protected dashboard");
+  } finally {
+    act(() => root.unmount());
+  }
+});

@@ -1,5 +1,6 @@
 // Actual extension-page navigation, with owner-bound socket sessions retained below the top of the stack.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { ExtensionVisit } from "../../lib/extension-visit";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { LegacyExtensionUI } from "./ExtensionView";
 import { composeAssistant, openOwnExtensionSettings, pageHref, useInvalidate } from "./ExtensionView";
 import { useExtensionConversation } from "./use-extension-conversation";
@@ -33,6 +34,7 @@ export function NativeExtensionUI({ openPage, readRememberedState, ...props }: P
   onLegacyFallback?: () => void;
   readRememberedState?: (manager: string) => string | undefined;
 }) {
+  const workspace = useContext(ExtensionVisit);
   const [manager, setManager] = useState<string | undefined>(() => props.manager ?? confirmedDefaultManager());
   const [unavailable, setUnavailable] = useState(false);
   const [stack, setStack] = useState<Page[]>(() => [{ key: uuid(), ui: props.ui, state: props.state, title: props.title }]);
@@ -110,7 +112,7 @@ export function NativeExtensionUI({ openPage, readRememberedState, ...props }: P
   if (unavailable) return props.legacy({ ...props, openPage });
   if (!manager) return props.placeholder ?? <Loading />;
   // only the first page has a last view (ExtensionUI's `remember`)
-  return <>{stack.map((page, index) => <div key={page.key} hidden={index !== stack.length - 1}>
+  return <>{stack.map((page, index) => workspace && index !== stack.length - 1 ? null : <div key={page.key} hidden={index !== stack.length - 1}>
     <ConnectedPage
       {...props}
       placeholder={index ? undefined : props.placeholder}
@@ -179,14 +181,17 @@ function ConnectedPage(props: Props & {
   const confirmationRef = useRef(confirmation); confirmationRef.current = confirmation;
   const [identity] = useState<StreamPageIdentity>(() => ({ owner: credentialOwner(), hubGroup: getState().mesh.find((h) => h.self)?.hub_id || location.origin, extension: props.extension, contribution: props.page.ui, navigation: props.page.key }));
   const contextKey = JSON.stringify([props.context ?? {}, currentLanguage()]);
+  const workspace = useContext(ExtensionVisit);
+  const currentWorkspace = useRef(workspace);
+  currentWorkspace.current = workspace;
   const openConversation = useExtensionConversation(props.manager, props.extension, props.page.ui, JSON.stringify([props.page.key, contextKey, openState]), props.active && !fallback, props.conversationBindingReady);
   const conversationPanel = !!openConversation;
   const currentOpen = useRef(openConversation);
   useLayoutEffect(() => {
     currentOpen.current = openConversation;
-    return () => adapter?.discardPendingEffects();
+    return () => { currentOpen.current = undefined; adapter?.discardPendingEffects(); };
   }, [adapter, openConversation, props.active]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (props.page.legacy) return;
     setFallback(false);
     const page = appUIStreamPage({
@@ -224,6 +229,10 @@ function ConnectedPage(props: Props & {
         if (result.pop) callbacks.current.pop();
       },
       (error, legacy) => {
+        if (currentWorkspace.current && "code" in error &&
+            ["inactive", "forbidden", "not_found", "manager_unavailable", "unauthorized"].includes(String(error.code))) {
+          return currentWorkspace.current.revoke();
+        }
         if (legacy) { setFallback(true); return; }
         if (effectiveRemembered && !hasSnapshot.current) {
           callbacks.current.onRememberedStateFailed?.(props.manager);

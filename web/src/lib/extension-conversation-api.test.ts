@@ -99,7 +99,7 @@ it("keeps the draft on 503 and refuses starts until resolve advertises availabil
   expect(requests.filter((r) => r.path.endsWith("/send"))).toHaveLength(1);
 });
 
-it.each([403, 404])("discards local content on %i during resolution, send or polling", async (status) => {
+it.each([401, 403, 404])("discards local content on %i during resolution, send or polling", async (status) => {
   for (const replies of [[], [unbound], [unbound, admitted]]) {
     requests.length = 0;
     page = new ExtensionConversation(origin, intent);
@@ -139,4 +139,25 @@ it("does not install a late response from an abandoned visit", async () => {
   mock(() => { controller.abort(); return Response.json(active); });
   await connect();
   expect(page.getSnapshot().binding.status).toBe("unsupported");
+});
+
+it("drops a disconnected initial write without queuing a replay", async () => {
+  mock(unbound, () => { throw new TypeError("Failed to fetch"); });
+  await connect();
+  await send();
+  expect(page.getSnapshot()).toEqual({ binding: { status: "revoked" }, draft: "" });
+  expect(requests.map((r) => r.path)).toEqual([root + "resolve", root + "send"]);
+});
+
+it("ignores a late receipt and only reads the original operation when reopened", async () => {
+  mock(unbound, admitted, () => { page.dispose(); return done(); }, done, active);
+  await connect();
+  await send();
+  expect(page.getSnapshot()).toEqual({ binding: { status: "revoked" }, draft: "" });
+  const reopened = new ExtensionConversation(origin, intent);
+  await connectExtensionConversation(reopened, reopened.signal, id());
+  expect(reopened.getSnapshot().binding).toMatchObject({ status: "active", ...conversation });
+  expect(requests.filter((r) => r.path.endsWith("/send"))).toHaveLength(1);
+  expect(requests.at(-2)?.path).toBe("/api/v1/assistant/turns/" + id());
+  reopened.dispose();
 });

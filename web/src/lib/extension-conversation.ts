@@ -1,3 +1,4 @@
+import { beginEphemeralChat } from "./ephemeral-chat";
 import { $defs } from "../../../schema/extension/workspace.schema.json";
 import { isObject } from "./is-object";
 import { WORKSPACE_PRESENTATIONS, type ConversationIntent } from "./extension-wire";
@@ -24,7 +25,10 @@ export function pageOutcome(result: UIActionResult, item?: string, extension?: s
   return { view: result.view, items: result.items, toast: result.toast, reload: false, conversation: readConversation(result) };
 }
 
-export type ConversationOrigin = { manager: string; extension: string; ui: string };
+export type ConversationOrigin = {
+  manager: string; extension: string; ui: string;
+  owner?: string; hub?: string; installation?: number; visit?: number;
+};
 
 export interface ConversationContextSummary {
   /** Plain-language title of the item or page being discussed. */
@@ -70,6 +74,7 @@ export interface ExtensionConversationOptions {
   context?: ConversationContextSummary;
   actions?: ExtensionConversationActions;
   returnTarget?: ConversationReturnTarget;
+  onRevoked?: () => void;
 }
 
 export function hasBoundConversation(
@@ -115,6 +120,10 @@ export function captureReturnTarget(source?: Element | null): ConversationReturn
 
 export class ExtensionConversation {
   readonly key: string;
+  private readonly controller = new AbortController();
+  readonly signal = this.controller.signal;
+  readonly draftKey = beginEphemeralChat(this.signal);
+  private onRevoked?: () => void;
   private snapshot: { draft: string; binding: ConversationBinding };
   private context?: ConversationContextSummary;
   private actions?: ExtensionConversationActions;
@@ -128,7 +137,9 @@ export class ExtensionConversation {
     previous?: ExtensionConversation,
     options?: ExtensionConversationOptions,
   ) {
-    this.key = JSON.stringify([origin.manager, origin.extension, origin.ui, intent.scope, intent.object_ref]);
+    this.onRevoked = options?.onRevoked;
+    this.key = JSON.stringify([origin.owner, origin.hub, origin.manager, origin.extension, origin.installation,
+      origin.ui, intent.scope, intent.object_ref, origin.visit]);
     this.snapshot = {
       draft: previous?.key === this.key ? previous.snapshot.draft : "",
       binding: options?.binding ?? { status: "unsupported" },
@@ -149,6 +160,7 @@ export class ExtensionConversation {
   };
 
   private update(change: Partial<typeof this.snapshot>) {
+    if (this.signal.aborted) return;
     this.snapshot = { ...this.snapshot, ...change };
     this.listeners.forEach((listener) => listener());
   }
@@ -156,33 +168,48 @@ export class ExtensionConversation {
   setDraft = (draft: string) => this.update({ draft });
 
   setContext = (context: ConversationContextSummary | undefined) => {
+    if (this.signal.aborted) return;
     this.context = context;
     this.update({});
   };
 
   setActions = (actions: ExtensionConversationActions | undefined) => {
+    if (this.signal.aborted) return;
     this.actions = actions;
     this.update({});
   };
 
   setReturnTarget = (returnTarget: ConversationReturnTarget | undefined) => {
+    if (this.signal.aborted) return;
     this.returnTarget = returnTarget;
   };
 
-  applyBinding = (binding: ConversationBinding) => {
+  dispose = () => {
+    if (this.signal.aborted) return;
     ++this.generation;
-    if (binding.status === "revoked") {
-      this.actions = undefined;
-      this.context = undefined;
-      this.update({ binding, draft: "" });
-      return;
-    }
+    this.controller.abort();
+    this.actions = this.context = this.returnTarget = this.onRevoked = undefined;
+    this.snapshot = { binding: { status: "revoked" }, draft: "" };
+    this.listeners.forEach((listener) => listener());
+    this.listeners.clear();
+  };
+
+  revoke = () => {
+    const notify = this.onRevoked;
+    this.dispose();
+    notify?.();
+  };
+
+  applyBinding = (binding: ConversationBinding) => {
+    if (this.signal.aborted) return;
+    if (binding.status === "revoked") return this.revoke();
+    ++this.generation;
     this.update({ binding });
   };
 
   async resolve(lookup: (origin: ConversationOrigin, intent: ConversationIntent) => Promise<ConversationBinding>) {
     const request = ++this.generation;
     const binding = await lookup(this.origin, this.intent);
-    if (request === this.generation) this.update({ binding });
+    if (request === this.generation) this.applyBinding(binding);
   }
 }

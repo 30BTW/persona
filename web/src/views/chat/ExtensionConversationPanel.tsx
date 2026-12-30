@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { t } from "../../i18n";
 import {
   hasBoundConversation,
@@ -6,10 +6,11 @@ import {
   type ConversationContextSummary,
   type ExtensionConversation,
 } from "../../lib/extension-conversation";
+import { createEphemeralChat } from "../../lib/extension-conversation-api";
 import { sessionTitle } from "../../lib/format";
 import { useComposition } from "../../lib/ime";
 import { getSession, useStore } from "../../lib/store";
-import { Button, Collapse, Loading } from "../../ui/atoms";
+import { Button, Collapse, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { PanelHeader } from "../../ui/PanelHeader";
 import "./ExtensionConversationPanel.css";
@@ -117,6 +118,7 @@ export default function ExtensionConversationPanel({
   renderChat,
 }: ExtensionConversationPanelProps) {
   const { draft, binding } = useSyncExternalStore(conversation.subscribe, conversation.getSnapshot);
+  const ephemeral = useMemo(() => createEphemeralChat(conversation, () => toast(t("lib-api.turn_outcome_uncertain"), "error")), [conversation]);
   const bound = hasBoundConversation(binding) ? binding : null;
   const session = useStore(() => (bound ? getSession(bound.mid, bound.sid) : undefined));
   const archived = bound?.status === "archived" || session?.archived === true;
@@ -251,7 +253,8 @@ export default function ExtensionConversationPanel({
       ) : (
         <Suspense fallback={<div className="ext-collab-chat-loading"><Loading /></div>}>
           <Transcript
-            key={JSON.stringify([bound.mid, bound.sid])}
+            key={JSON.stringify([conversation.draftKey, bound.mid, bound.sid])}
+            ephemeral={ephemeral}
             mid={bound.mid}
             sid={bound.sid}
             embedded
@@ -420,6 +423,7 @@ export default function ExtensionConversationPanel({
             <div className="ext-collab-composer">
               <label className="sr-only" htmlFor={draftId}>{t("sidepanel.ext_draft_label")}</label>
               <textarea
+                autoComplete="off"
                 id={draftId}
                 className="ext-collab-textarea"
                 rows={3}

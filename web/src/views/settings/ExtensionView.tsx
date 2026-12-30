@@ -8,10 +8,11 @@
 // refresh_after is drawn again while it is on screen. Logic in lib/extension-ui.ts.
 import { pickFiles, uploadFiles, uploadProblem, type UploadProgress } from "../../lib/extension-upload";
 import { knownPlace } from "../../lib/extension-slots";
-import { Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ApiError, credentialOwner, errorText, getToken, onCredentialChange, subscribeCredentialOwner } from "../../lib/api";
 import { browserStorage } from "../../lib/compatibility";
 import { BASE, stripBase } from "../../lib/base";
+import { currentRoster, onRoster } from "../../lib/managers";
 import type { ScopedAssistantClient } from "../../lib/scoped-assistant-api";
 import { extIdOf } from "../../lib/extension-api";
 import { uuid } from "../../lib/format";
@@ -49,7 +50,8 @@ import { PageBoundary } from "../PageBoundary";
 import { sendDraft } from "../../lib/drafts";
 import { feedCacheScope } from "../../lib/feed-cache";
 import { confirmedDefaultManager, defaultKnown, defaultManager, messageManager, otherManager, useKnownDefault, useLinkManager } from "../../lib/manager-choice";
-import { clearKeptState, keepView, NATIVE_UI_VERSION, readKeptState, readKeptView } from "../../lib/extension-view-cache";
+import { accessLost, ExtensionVisit } from "../../lib/extension-visit";
+import { clearKeptState, forgetExtensionView, keepView, NATIVE_UI_VERSION, readKeptState, readKeptView } from "../../lib/extension-view-cache";
 import type { UIRowControl } from "../../lib/extension-ui-v6";
 import { ExtensionSetupNotice } from "./ExtensionSetupNotice";
 import { useExtensionConversation } from "./use-extension-conversation";
@@ -211,7 +213,51 @@ type ExtensionUIProps = Parameters<typeof LegacyExtensionUI>[0] & {
   onFullViewport?: (active: boolean) => void;
 };
 
-export function ExtensionUI({ client, manager, webBundlePlace, onFullViewport, ...props }: ExtensionUIProps) {
+type WorkspaceAccess = {
+  navPage: boolean;
+  discussion: boolean;
+  installation?: number;
+};
+
+export function ExtensionUI({ workspace, ...props }: ExtensionUIProps & { workspace?: WorkspaceAccess }) {
+  return workspace ? <ExtensionWorkspace {...props} access={workspace} /> : <ExtensionSurface {...props} />;
+}
+
+function ExtensionWorkspace({ access, ...props }: ExtensionUIProps & { access: WorkspaceAccess }) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "offline");
+  const hub = useStore((s) => s.mesh?.find((h) => h.self)?.hub_id);
+  const ready = useSyncExternalStore(onAppSocket, appSocketReady, () => false);
+  const roster = useSyncExternalStore(onRoster, currentRoster, currentRoster);
+  const manager = roster?.managers.find((m) => m.id === props.setupOwner);
+  const installation = access.navPage ? access.installation : undefined;
+  const page = JSON.stringify([owner, props.setupOwner, props.extension, props.ui, props.state]);
+  const identity = JSON.stringify([page, hub, manager?.since, installation]);
+  const [denied, deny] = useState<string>();
+  const [protectedPage, setProtectedPage] = useState<{ page: string; identity: string }>();
+  const reportView = props.onView;
+  // A normal page can become private in an action response. Keep that result
+  // mounted for this visit until its access changes.
+  const onView = useCallback<NonNullable<ExtensionUIProps["onView"]>>(function trackView(view, ...args) {
+    if (view.no_cache && access.navPage) setProtectedPage({ page, identity });
+    reportView?.(view, ...args);
+  }, [page, identity, access.navPage, reportView]);
+  const protectedResult = protectedPage?.page === page;
+  const workspace = access.discussion || protectedResult;
+  const visit = useMemo(() => workspace && installation ? {
+    installation, revoke: () => deny(identity),
+  } : undefined, [workspace, identity, installation]);
+  if (workspace && (!ready || (roster && !manager?.online) || !visit || identity === denied ||
+      (!access.discussion && protectedResult && protectedPage.identity !== identity))) {
+    return props.missingView ?? null;
+  }
+  return (
+    <ExtensionVisit.Provider key={access.discussion ? identity : undefined} value={visit}>
+      <ExtensionSurface {...props} remember={props.remember && !workspace} onView={onView} />
+    </ExtensionVisit.Provider>
+  );
+}
+
+function ExtensionSurface({ client, manager, webBundlePlace, onFullViewport, ...props }: ExtensionUIProps) {
   const defaultId = useKnownDefault();
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "offline");
   const explicit = client?.managerId ?? manager;
@@ -251,6 +297,10 @@ export function ExtensionUI({ client, manager, webBundlePlace, onFullViewport, .
 }
 
 function ExtensionView({ remember, target, partition, onView: onViewProp, ...props }: ExtensionUIProps & { target?: string; partition: string }) {
+  const workspace = useContext(ExtensionVisit);
+  useLayoutEffect(() => {
+    if (workspace) forgetExtensionView({ extension: props.extension, ui: props.ui });
+  }, [workspace, props.extension, props.ui]);
   const supported = useStore((s) => canTryUIStream(s.features));
   const known = useStore((s) => s.features.length > 0);
   const group = useStore((s) => s.mesh?.find((h) => h.self)?.hub_id) ?? (typeof location !== "undefined" ? location.origin : "offline");
@@ -489,6 +539,9 @@ export function LegacyExtensionUI({
   pageKeyRef.current = pageKey;
   const ctxKey = `${placement?.launcher ?? ""}\n${placement?.machine ?? ""}\n${placement?.item ?? ""}\n${placement?.size ?? ""}`;
   const targetKey = `${extension}\0${pageKey}\0${ctxKey}\0${client?.key ?? manager ?? ""}`;
+  const workspace = useContext(ExtensionVisit);
+  const currentWorkspace = useRef(workspace);
+  currentWorkspace.current = workspace;
   const openConversation = useExtensionConversation(manager ?? defaultId, extension, top.ui, targetKey, active, conversationBindingReady);
   const conversationPanel = !!openConversation;
   const context = { ...placement, conversationPanel };
@@ -570,7 +623,7 @@ export function LegacyExtensionUI({
     && pageKeyRef.current === expectedKey
     && stackRef.current.at(-1)?.id === expectedId;
   const mode = pages ?? (compact || embedded ? "open" : "stack");
-  useEffect(() => {
+  useLayoutEffect(() => {
     mountedRef.current = true;
     const live = flight.current;
     return () => {
@@ -676,7 +729,9 @@ export function LegacyExtensionUI({
       .then((v) => mine === asked.current && isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)
         && show(v, drawManager, keep === true, expectedKey, expectedId, expectedVisit, expectedTarget, cacheOwner))
       .catch((e) => {
-        if (mine !== asked.current || !isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) return;
+        if (!isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) return;
+        if (currentWorkspace.current && accessLost(e)) return currentWorkspace.current.revoke();
+        if (mine !== asked.current) return;
         if (
           !drawnRef.current && depth === 1 && usedRememberedRef.current && !retriedWithoutRememberedRef.current
           && !isUnsupported(e) && shouldFallbackFromRememberedState(e)
@@ -887,6 +942,7 @@ export function LegacyExtensionUI({
     try {
       ids = await uploadFiles(extension, top.ui, files, { manager: viewManager, onProgress: (p) => { if (mountedRef.current) setUploading(p); } });
     } catch (e) {
+      if (workspace && mountedRef.current && accessLost(e)) { workspace.revoke(); return false; }
       if (mountedRef.current) toast(t("settings-extensionview.upload_failed", { error: errorText(e) }), "error");
       return false;
     } finally {
@@ -970,6 +1026,7 @@ export function LegacyExtensionUI({
       return true;
     } catch (e) {
       if (!isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) return false;
+      if (workspace && accessLost(e)) { workspace.revoke(); return false; }
       // an older one's "unsupported" does not take away a view drawn since; a press that failed still says so
       if (isUnsupported(e)) {
         if (mine === asked.current) showUnsupported(e);
@@ -997,6 +1054,10 @@ export function LegacyExtensionUI({
         if (r.toast) toast(r.toast, "ok");
         return r;
       } catch (e) {
+        if (currentWorkspace.current && accessLost(e) && isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) {
+          currentWorkspace.current.revoke();
+          return null;
+        }
         if (isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) toast(t("settings-extensionview.action_failed", { error: errorText(e) }), "error");
         return null;
       }
@@ -1033,6 +1094,7 @@ export function LegacyExtensionUI({
     if (flight.current.get(c.name) === entry) flight.current.delete(c.name);
     if (!isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) return;
     setSlow((x) => without(x, c.name));
+    if (workspace && accessLost(failed)) return workspace.revoke();
     if (failed !== null) toast(t("settings-extensionview.action_failed", { error: errorText(failed) }), "error");
     // changed again while this one was on its way: the latest goes now, and stays shown (unless leaving this page)
     if (entry.queued && !r?.push && !r?.pop) void sendControl(entry.queued.c, entry.queued.value);

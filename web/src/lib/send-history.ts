@@ -1,3 +1,4 @@
+import { ephemeralChat } from "./ephemeral-chat";
 import { credentialOwner, getToken, onCredentialChange } from "./api";
 import { BASE } from "./base";
 import { browserStorage, storedCredentials } from "./compatibility";
@@ -62,7 +63,7 @@ if (typeof window !== "undefined") window.addEventListener("storage", historySco
 
 /** The conversation's sent messages, oldest first. */
 export function readHistory(draftKey: string, store: HistoryStore | undefined = browserStore()): SentEntry[] {
-  if (conversationKeyDeleted(draftKey)) return [];
+  if (ephemeralChat(draftKey) || conversationKeyDeleted(draftKey)) return [];
   try {
     const v: unknown = JSON.parse(store!.getItem(historyScopePrefix() + draftKey)!);
     return Array.isArray(v)
@@ -81,7 +82,7 @@ export function withSent(list: SentEntry[], text: string, at: number): SentEntry
 
 /** Remembers a message that went out. A full or blocked storage loses the entry, never the send. */
 export function recordSent(draftKey: string, text: string, store: HistoryStore | undefined = browserStore(), at: number = Date.now()): SentEntry[] {
-  if (conversationKeyDeleted(draftKey)) return [];
+  if (ephemeralChat(draftKey) || conversationKeyDeleted(draftKey)) return [];
   const next = withSent(readHistory(draftKey, store), text, at);
   try { store?.setItem(historyScopePrefix() + draftKey, JSON.stringify(next)); } catch {}
   return next;

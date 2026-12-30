@@ -4,7 +4,6 @@
 // loads with those pages.
 import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { PAGES_INDEX, PAGES_UI, uiIcon, type UIIcon, type UITone } from "../../lib/extension-ui-slots";
-import type { UIPush } from "../../lib/extension-ui";
 import { useExtensionPlaceLookup, useExtensionSlot } from "../../lib/extension-slots";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { navigate, routeAt, stripExtensionState, type Route } from "../../lib/router";
@@ -12,9 +11,8 @@ import { extensionConversationPlacement, useDiscussionPlacement } from "../../li
 import { closePanel, isExtensionPanel, toggleExtensionPanel, usePanel } from "../../lib/panel";
 import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { t } from "../../i18n";
-import { Button, cx, IconButton, Loading } from "../../ui/atoms";
+import { Button, IconButton, Loading } from "../../ui/atoms";
 import type { IconName } from "../../ui/icons";
-import { Empty } from "../../ui/Empty";
 import { lazyPage } from "../../lib/lazy-page";
 import { ROW_ICON } from "./icon-map";
 import { NavPageIcon } from "./NavPageIcon";
@@ -25,7 +23,10 @@ export { NavPageIcon, type NavPageIconProps } from "./NavPageIcon";
 // titles, and the first screen draws no extension UI. A page, a card and a section (ExtensionPlaces.tsx) each wait under
 // their own Suspense (the page keeps its top bar) with the Loading that ExtensionUI shows while it asks for its view. Not
 // a `page`: the side panel (ExtensionSidePanel.tsx) draws it beside the conversation.
-export const ExtensionUI = lazyPage(() => import("../settings/ExtensionView").then((m) => m.ExtensionUI), { routes: ["extension"], page: false });
+export const ExtensionUI = lazyPage(() => import("../settings/ExtensionView").then((m) => m.ExtensionUI));
+const ExtensionPageViewport = lazyPage(() => Promise.all([
+  import("./ExtensionPageViewport"), ExtensionUI.preload(),
+]).then(([m]) => m.ExtensionPageViewport), { routes: ["extension"], page: false });
 
 /** A nav_page's icon from the fixed vocabulary, as one of the web's icons: the glyph a row draws for the name (#16281),
  *  and `map`; unknown: the extension's. */
@@ -91,7 +92,8 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
   const pages = extension === PAGES_UI;
   const owned = pages && ui !== PAGES_INDEX;
   const isNavPage = place?.placement === "nav_page" || (pages && ui === PAGES_INDEX) || navPages.some((p) => p.extension === extension && p.id === ui);
-  const conversationBindingReady = isNavPage && !extension.startsWith("-") && discussionPlacement === "pinned";
+  const discussion = !extension.startsWith("-") && discussionPlacement === "pinned";
+  const conversationBindingReady = discussion && isNavPage;
   const fallbackUi = place?.fallback_ui && place.fallback_ui !== ui ? place.fallback_ui : undefined;
   const parentUi = fallbackUi ?? navPages.find((p) => p.extension === extension && p.id !== ui)?.id;
   const isSubpage = !isNavPage && (place?.placement === "extension_page" || place?.placement === "plugin_page" || Boolean(parentUi));
@@ -113,47 +115,14 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
   const name = owned ? undefined : nameBesideTitle(place?.extension_name, title);
   // one heading, under which a Dashboards page adds its ownership line
   const heading = <h1 className="min-w-0 truncate text-[14px] font-semibold text-ink">{title}</h1>;
-  // Custom bundles and full-page links to a Dashboards page use the full page route; sheets stay in-place overlays.
-  const openPage = useCallback(
-    (p: UIPush) => {
-      if (!p.ui || p.ui === ui) return false;
-      const isBundle = Boolean(findPlace(extension, p.ui)?.web_bundle);
-      if (p.presentation === "sheet" && !isBundle) return false;
-      if (pages ? p.state : !isBundle) return false;
-      navigate(pageRoute(extension, p.ui, p.state));
-      return true;
-    },
-    [extension, ui, pages, findPlace],
-  );
-  // a code review or a file browser (UI version 4), a dashboard of columns (8), and interactive canvases (10–12: graph,
-  // scene, map) take the page's whole width; everything else stays a column
-  const [wideAt, setWideAt] = useState<{ at: string; wide: boolean }>();
-  const onWide = useCallback((next: boolean) => setWideAt({ at, wide: next }), [at]);
-  const wide = wideAt?.at === at && wideAt.wide;
-  // an authorized custom Web bundle host fills the available workspace below the header; its risk card, loading, and
-  // error states stay in the centered reading column
-  const [fullViewportAt, setFullViewportAt] = useState<{ at: string; active: boolean }>();
-  const onFullViewport = useCallback((active: boolean) => {
-    setFullViewportAt((prev) => {
-      if (!active && prev && prev.at !== at) return prev;
-      return prev?.at === at && prev.active === active ? prev : { at, active };
-    });
-  }, [at]);
-  const fullViewport = fullViewportAt?.at === at && fullViewportAt.active;
-  const missingView = (
-    <div role="status">
-      <Empty
-        icon="extension"
-        title={t("extensions-extensionslots.page_unavailable")}
-        action={<Button tone="secondary" icon="home" onClick={() => navigate({ name: "persona" })}>{t("extensions-extensionslots.back_to_main")}</Button>}
-      />
-    </div>
+  const backToMain = (label: string) => (
+    <Button tone="secondary" icon="home" onClick={() => navigate({ name: "persona" })}>{label}</Button>
   );
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
-        <IconButton icon="sidebar" label={t("extensions-extensionslots.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
-        {isSubpage && <IconButton icon="arrowLeft" label={t("extensions-extensionslots.back")} onClick={goBack} />}
+        <IconButton icon="sidebar" label={t("app.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
+        {isSubpage && <IconButton icon="arrowLeft" label={t("sidepanel.back")} onClick={goBack} />}
         <span className="flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-field text-ink-2">
           <NavPageIcon
             icon={navIcon(place?.icon ?? (pages ? "chart" : undefined))}
@@ -192,42 +161,33 @@ export function ExtensionNavPage({ extension, ui, state: routeState, onToggleSid
         )}
         <IconButton icon="retry" label={t("extensions-extensionslots.redraw")} onClick={() => setN((x) => x + 1)} />
       </header>
-      <div
-        data-extension-page-viewport={fullViewport ? "full" : undefined}
-        className={cx("min-h-0 flex-1", fullViewport ? "flex flex-col overflow-hidden" : "overflow-y-auto")}
-      >
-        <div
-          data-extension-page-container
-          data-extension-page-layout={fullViewport ? "full-viewport" : wide ? "wide" : "reading"}
-          className={cx(
-            "flex flex-col",
-            fullViewport
-              ? "min-h-0 w-full flex-1"
-              : cx("mx-auto px-4 py-6 sm:px-8", wide ? "max-w-[1680px]" : "max-w-[880px]"),
+      <Suspense fallback={<Loading />}>
+        <ExtensionPageViewport page={at} extension={extension} ui={ui} findPlace={findPlace} backToMain={backToMain}>
+          {({ onWide, onFullViewport, openPage, missingView }) => (
+            <Suspense fallback={<Loading />}>
+              <ExtensionUI
+                key={JSON.stringify([extension, ui, owner, switchKey, n])}
+                manager={slotManager}
+                setupOwner={active}
+                conversationBindingReady={conversationBindingReady}
+                workspace={{ navPage: isNavPage, discussion: discussion && (!place || isNavPage), installation: findPlace.installation }}
+                extension={extension}
+                ui={ui}
+                title={title}
+                bare
+                state={state}
+                webBundlePlace={place}
+                missingView={missingView}
+                onWide={onWide}
+                onFullViewport={onFullViewport}
+                remember
+                openPage={openPage}
+                onTitle={pages ? onTitle : undefined}
+              />
+            </Suspense>
           )}
-        >
-          <Suspense fallback={<Loading />}>
-            <ExtensionUI
-              key={JSON.stringify([extension, ui, owner, switchKey, n])}
-              manager={slotManager}
-              setupOwner={active}
-              conversationBindingReady={conversationBindingReady}
-              extension={extension}
-              ui={ui}
-              title={title}
-              bare
-              state={state}
-              webBundlePlace={place}
-              missingView={missingView}
-              onWide={onWide}
-              onFullViewport={onFullViewport}
-              remember
-              openPage={openPage}
-              onTitle={pages ? onTitle : undefined}
-            />
-          </Suspense>
-        </div>
-      </div>
+        </ExtensionPageViewport>
+      </Suspense>
     </div>
   );
 }

@@ -156,6 +156,55 @@ afterEach(() => {
 });
 
 describe("ChatView + real Composer edge-auth recovery", () => {
+  it.each([200, 403, 503])("isolates a workspace composer and send across a %i response", async (status) => {
+    const { ExtensionConversation, readConversation } = await import("../../lib/extension-conversation");
+    const { createEphemeralChat } = await import("../../lib/extension-conversation-api");
+    const { getQuotes } = await import("../../lib/drafts");
+    const visit = new ExtensionConversation({ manager: "work", extension: "sample", ui: "main" },
+      readConversation({ conversation: { scope: "list", object_ref: "obj_aaaa" } })!);
+    const { draftKey, signal } = visit;
+    const posted: string[] = [];
+    const onUncertain = vi.fn();
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+      if (!path.endsWith("/messages")) return json({ items: [] });
+      posted.push(String(init.body));
+      return json({ delivered: status === 200 }, status);
+    });
+    storeDraft("hub/c1", "regular draft");
+    const writes = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      act(() => root.render(<ChatView mid="hub" sid="c1" assistant embedded
+        ephemeral={createEphemeralChat(visit, onUncertain)} />));
+      await flush();
+      expect(textarea().value).toBe("");
+      act(() => {
+        addQuote(draftKey, { text: "private-quote" });
+        addContext(draftKey, newContext("context", "Note", "/notes/example", "private-context"));
+        restoreFiles(draftKey, [{ kind: "file", path: "/uploads/private-file", name: "private-file", size: 20 }]);
+      });
+      typeText("private-body");
+      act(() => window.dispatchEvent(new Event("pagehide")));
+      await act(async () => { sendButton().click(); });
+      await flush();
+      expect(posted).toHaveLength(1);
+      for (const word of ["private-body", "private-quote", "private-context", "private-file"]) expect(posted[0]).toContain(word);
+      expect(signal.aborted).toBe(status === 403);
+      expect(onUncertain).toHaveBeenCalledTimes(status === 503 ? 1 : 0);
+      if (status === 503) expect(textarea().value).toContain("private-body");
+      expect(getState().outbox["hub/c1"] ?? []).toEqual([]);
+      expect(localStorage.getItem("draft:hub/c1")).toBe("regular draft");
+      expect(JSON.stringify(writes.mock.calls)).not.toContain("private-");
+      act(() => { visit.dispose(); root.render(null); });
+      expect(getQuotes(draftKey).list).toEqual([]);
+      expect(getContexts(draftKey)).toEqual([]);
+      expect(getComposerFiles(draftKey)).toEqual([]);
+      expect(JSON.stringify([localStorage, sessionStorage])).not.toContain("private-");
+    } finally {
+      writes.mockRestore();
+      act(() => visit.dispose());
+    }
+  });
+
   it("keeps plain-text sends out of the failed outbox and immediately restores them to the real composer and storage", async () => {
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) =>
       String(input).endsWith("/messages") ? Promise.resolve(new Response(null, { status: 302 })) : Promise.resolve(json({}))));

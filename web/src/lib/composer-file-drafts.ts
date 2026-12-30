@@ -1,3 +1,4 @@
+import { ephemeralChat, expiredChat, onEphemeralEnd } from "./ephemeral-chat";
 // The input reads the same draft before, during and after an upload. Keeping this store synchronous
 // lets the composer restore tiles and guard Send without loading the upload queue on first paint.
 import { useEffect, useSyncExternalStore } from "react";
@@ -66,6 +67,7 @@ function emit() {
 }
 
 function persist(key: string, list: readonly ComposerFile[]) {
+  if (ephemeralChat(key)) return;
   try {
     const ready = list.filter((file) => file.file).map((file) => ({ ...file, state: "ready" as const }));
     const storageKey = STORAGE_PREFIX + key;
@@ -77,7 +79,7 @@ function persist(key: string, list: readonly ComposerFile[]) {
 }
 
 function set(key: string, list: ComposerFile[]) {
-  if (conversationKeyDeleted(key)) list = [];
+  if (expiredChat(key) || conversationKeyDeleted(key)) list = [];
   loaded.add(key);
   if (list.length) { lists.set(key, list); owners.set(key, currentOwner()); }
   else { lists.delete(key); owners.delete(key); }
@@ -86,7 +88,7 @@ function set(key: string, list: ComposerFile[]) {
 }
 
 function load(key: string) {
-  if (loaded.has(key)) return;
+  if (ephemeralChat(key) || loaded.has(key)) return;
   loaded.add(key);
   try {
     const raw = localStorage.getItem(STORAGE_PREFIX + key);
@@ -218,8 +220,7 @@ export function withFiles(text: string, files: AttachedFile[]): string {
 }
 
 // Retire the picked blobs as well as their tiles; an ignored abort must not restore the old conversation.
-onConversationDeleted((mid, sid) => {
-  const key = `${mid}/${sid}`;
+function clearDraftKey(key: string) {
   for (const [id, job] of jobs) {
     if (job.key === key) {
       job.ctl?.abort();
@@ -231,7 +232,10 @@ onConversationDeleted((mid, sid) => {
     }
   }
   set(key, []);
-});
+  loaded.delete(key);
+}
+onConversationDeleted((mid, sid) => clearDraftKey(`${mid}/${sid}`));
+onEphemeralEnd(clearDraftKey);
 const noteCredentialPublication = credentialChangeTracker();
 onCredentialChange(() => {
   const changed = noteCredentialPublication();

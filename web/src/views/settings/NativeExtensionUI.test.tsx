@@ -137,6 +137,7 @@ describe("native navigation repairs", () => {
   });
 
   it.each(["current", "departed", "conflict"])("presents a %s conversation receipt at most once on the originating visit", async (scenario) => {
+    vi.stubGlobal("fetch", async () => Response.json({ status: "unbound", revision: 0, start_available: true }));
     seam.views = [{ sections: [{ key: "section", items: [{ type: "button", key: "open", title: "Discuss", action: { id: "open" } }] }] }];
     const entry = await hostedPage(["extension_ui_conversation_v1"], true);
     await flushSnapshots();

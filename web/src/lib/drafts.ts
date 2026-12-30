@@ -1,3 +1,4 @@
+import { ephemeralChat, expiredChat, onEphemeralEnd } from "./ephemeral-chat";
 import { conversationKeyDeleted, onConversationDeleted } from "./conversation-deleted";
 import { canonicalStorageKey, storedKeyAlias, storedValue, storeValue, removeStoredValue } from "./compatibility";
 // Changes to a composer's draft from outside it: the message menu's "Quote" / "Edit", a queued message pulled back, an
@@ -165,7 +166,7 @@ function validQuote(q: unknown): q is DraftQuote {
 
 /** The quotes kept for a composer's draft key (read on mount, like the draft). An older build kept just one object. */
 export function storedQuotes(key: string): DraftQuote[] {
-  if (conversationKeyDeleted(key)) return [];
+  if (ephemeralChat(key) || conversationKeyDeleted(key)) return [];
   try {
     const v: unknown = JSON.parse(localStorage.getItem(quoteKey(key)) ?? "null");
     return (Array.isArray(v) ? v : [v]).filter(validQuote).map((q) => (q.id ? q : { ...q, id: uuid() }));
@@ -175,6 +176,7 @@ export function storedQuotes(key: string): DraftQuote[] {
 }
 
 export function storeQuotes(key: string, list: readonly DraftQuote[]) {
+  if (ephemeralChat(key)) return;
   if (conversationKeyDeleted(key)) list = [];
   const stored = quoteKey(key);
   if (list.length) safeDraftWrite(stored, () => localStorage.setItem(stored, JSON.stringify(list.map((q) => q.images ? { ...q, images: undefined } : q))));
@@ -222,6 +224,7 @@ export function trimQuoteMemory(
 
 /** The composer's quotes (memory, filled from the stored ones the first time a key is asked for). */
 export function getQuotes(key: string): QuoteState {
+  if (expiredChat(key)) return EMPTY;
   let st = quoteStates.get(key);
   if (!st) {
     const list = storedQuotes(key);
@@ -239,6 +242,7 @@ const hydratingQuoteImages = new Set<string>();
 const explicitlyClearedImages = new Set<string>();
 
 function saveQuoteImages(key: string, id: string, images: readonly CommentImage[]) {
+  if (ephemeralChat(key)) return;
   explicitlyClearedImages.delete(quoteImageRecord(key, id));
   void savePayloadImages(quoteImageNamespace(key), id, images);
 }
@@ -311,12 +315,13 @@ export function resetDraftStoresForTests() {
 }
 
 export function putQuotes(key: string, st: QuoteState) {
+  if (expiredChat(key)) return;
   if (conversationKeyDeleted(key)) st = EMPTY;
   const previous = quoteStates.get(key)?.list ?? [];
   quoteStates.delete(key); // insertion order is the memory LRU
   quoteStates.set(key, st.list.length ? st : EMPTY);
   storeQuotes(key, st.list);
-  syncQuoteImages(key, previous, st.list);
+  if (!ephemeralChat(key)) syncQuoteImages(key, previous, st.list);
   trimQuoteMemory(MAX_MEMORY_QUOTE_KEYS, MAX_MEMORY_QUOTE_CHARS, key);
   quoteListeners.forEach((l) => l());
 }
@@ -504,6 +509,7 @@ function hasDraftContent(raw: string): boolean {
 }
 
 export function storeDraft(key: string, text: string) {
+  if (ephemeralChat(key)) return;
   if (conversationKeyDeleted(key) || !hasDraftContent(text)) text = "";
   const stored = `${DRAFT_PREFIX}${key}`;
   if (text) safeDraftWrite(stored, () => storeValue(stored, text));
@@ -625,10 +631,12 @@ export function safeDraftRemove(storedKey: string) {
 /** Words of a composer that belongs to no conversation row (the Agents page box): kept under a key the sidebar
  *  never asks useLeftDraft for, so a half-written instruction never marks a row, but a reload still restores it. */
 export function storedPageDraft(key: string): string {
+  if (ephemeralChat(key)) return "";
   return storedValue(`draft:${key}`) ?? "";
 }
 
 export function storePageDraft(key: string, text: string) {
+  if (ephemeralChat(key)) return;
   const stored = `draft:${key}`;
   // route through the quota-safe path so a full localStorage cannot throw inside the composer
   if (hasDraftContent(text)) safeDraftWrite(stored, () => storeValue(stored, text));
@@ -649,6 +657,7 @@ export function useLeftDraft(key: string | null): { text: string; quoted: boolea
 /** Sends an event to the composer of `key`. Images and focus requests need a mounted listener. */
 export function sendDraft(key: string, e: DraftEvent): boolean {
   if (conversationKeyDeleted(key)) return false;
+  if (expiredChat(key)) return false;
   const ls = listeners.get(key);
   if (ls?.size) {
     ls.forEach((l) => l(e));
@@ -680,6 +689,11 @@ export function recoverUnsentDraft(key: string, text: string): boolean {
   }
   return sendDraft(key, { type: "unsent", text });
 }
+
+onEphemeralEnd((key) => {
+  quoteStates.delete(key);
+  listeners.delete(key);
+});
 
 onConversationDeleted((mid, sid) => {
   const key = `${mid}/${sid}`;

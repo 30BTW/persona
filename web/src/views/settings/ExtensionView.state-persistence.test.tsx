@@ -33,8 +33,8 @@ vi.mock("../../lib/store", async (original) => {
 });
 
 vi.mock("../../lib/extension-slots", () => ({
-  useExtensionPlaceLookup: () => (extension: string, id: string) =>
-    harness.places.find((p) => p.extension === extension && p.id === id),
+  useExtensionPlaceLookup: () => Object.assign((extension: string, id: string) =>
+    harness.places.find((p) => p.extension === extension && p.id === id), { installation: 1 }),
   useExtensionSlot: (slot: string) => harness.places.filter((p) => p.placement === slot),
 }));
 

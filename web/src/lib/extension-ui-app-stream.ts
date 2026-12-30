@@ -131,7 +131,7 @@ export class AppUIStreamPage {
           }
         }
         if (!pending) return;
-        const error = new Error(frame.error.message || frame.error.code);
+        const error = Object.assign(new Error(frame.error.message || frame.error.code), { code: frame.error.code });
         this.settle(frame.request_id, error);
         const request = pending.request;
         if ((request.request === "resume" || request.request === "snapshot") && frame.error.code === "expired" && current?.session === request.session && current.epoch === request.epoch) {
@@ -146,7 +146,7 @@ export class AppUIStreamPage {
         if (current?.session === frame.session && pending?.request.request === "suspend") this.settle(frame.request_id);
       } else if (frame.kind === "closed" && current?.session === frame.session) {
         this.settle(frame.request_id);
-        if (this.session.getState().phase !== "closed") { this.failed(new Error("Stream session closed"), true); this.dispose(); }
+        if (this.session.getState().phase !== "closed") { this.failed(Object.assign(new Error("Stream session closed"), { code: "inactive" }), true); this.dispose(); }
       }
       this.flush();
     } catch (error) {
