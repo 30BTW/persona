@@ -36,7 +36,7 @@ func TestHistoryHandoffPostgres(t *testing.T) {
 	lease, err := store.AcquireManagerWriterLease(ctx, "history-test", 15*time.Minute)
 	check(err)
 	store.SetWriterLease(lease)
-	h.build.Number = 202612300000
+	h.build.Number = 202612301200
 	startTestExtensions(t, h)
 	h.extensions.sandboxes.noDefault = false
 	reg := h.extensions.reg

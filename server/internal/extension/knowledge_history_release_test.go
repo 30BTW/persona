@@ -31,7 +31,8 @@ func TestKnowledgeHistoryReleaseSelectionByHubBuild(t *testing.T) {
 		build   int64
 		version string
 	}{
-		{202612291201, "1.0.0"}, {202612299999, "1.0.0"}, {202612300000, "2.0.0"},
+		{202612291201, "1.0.0"}, {202612299999, "1.0.0"},
+		{202612300000, "1.0.0"}, {202612300703, "1.0.0"}, {202612301200, "2.0.1"},
 	} {
 		ix, _, err := ParseIndexForBuild(catalog, tc.build)
 		if err != nil || len(ix.Extensions) != 1 {

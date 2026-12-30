@@ -2,14 +2,14 @@
   "manifest_version": 1,
   "id": "knowledge-history",
   "name": "Chat history import",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "icon": "assets/icon.png",
   "description": "Import earlier conversations you choose into your knowledge base.",
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona-extensions/tree/main/extensions/knowledge-history",
   "engines": {
     "extension_protocol": 1,
-    "persona": ">=202612300000"
+    "persona": ">=202612301200"
   },
   "runtime": {
     "command": {

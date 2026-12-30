@@ -591,7 +591,8 @@ func TestVoiceAuthorizedSwitchPostgres(t *testing.T) {
 	owner(true)
 	// The previous package is the first rollback target. Its own
 	// predecessor remains the built-in even after two further updates.
-	for _, version := range []string{"1.6.1", "1.6.2"} {
+	// The two published releases must stay above the manifest under test.
+	for _, version := range []string{"1.6.3", "1.6.4"} {
 		publish([]byte(strings.Replace(string(raw), m.Version, version, 1)))
 		restart()
 		pv := call("POST", "-/catalog/preview", request, 200)

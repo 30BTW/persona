@@ -230,7 +230,7 @@ func TestVoiceEntryListUpgrade(t *testing.T) {
 		return MarketRelease{Manifest: manifest, Packages: []MarketPackage{{URL: archive, SHA256: strings.Repeat("a", 64)}}}
 	}
 	previous := release(legacy, "voice-1.5.1.tar.gz")
-	current := release(raw, "voice-1.6.0.tar.gz")
+	current := release(raw, "voice-1.6.2.tar.gz")
 	both := releaseCatalog(t, previous, current)
 	// A published catalog keeps only the compatibility release and the latest.
 	floor := testMarketRelease(t, "1.0.1", ">=202611281613", func(m map[string]any) { m["id"] = old["id"] })
@@ -243,9 +243,14 @@ func TestVoiceEntryListUpgrade(t *testing.T) {
 		{both, 202612290529, "1.5.1"},
 		{published, 202612290529, "1.0.1"},
 		{published, 202612291201, "1.0.1"},
-		{published, 202612300000, "1.6.0"},
-		{both, 202612300000, "1.6.0"},
-		{releaseCatalog(t, previous), 202612300000, "1.5.1"},
+		{published, 202612300000, "1.0.1"},
+		{published, 202612300703, "1.0.1"},
+		{published, 202612301200, "1.6.2"},
+		{both, 202612300000, "1.5.1"},
+		{both, 202612300703, "1.5.1"},
+		{both, 202612301200, "1.6.2"},
+		{releaseCatalog(t, previous), 202612300703, "1.5.1"},
+		{releaseCatalog(t, previous), 202612301200, "1.5.1"},
 	} {
 		ix, warnings, err := ParseIndexForBuild(tc.index, tc.build)
 		if err != nil || len(ix.Extensions) != 1 || len(warnings) != 0 {
