@@ -17,6 +17,7 @@ beside the heavy-build slots' directory:
 """
 from __future__ import annotations
 
+from concurrent.futures import CancelledError
 import hashlib
 import json
 import os
@@ -119,7 +120,7 @@ class BaseResults:
             pass
         return None
 
-    def run(self, commit, module, argv, compute):
+    def run(self, commit, module, argv, compute, cancel=None):
         """compute()'s (exit code, output), or the kept answer when another caller has it."""
         path = self.path(commit, module, argv)
         if path is None or self.env.get("PERSONA_HEAVY_SLOT_HELD"):
@@ -132,7 +133,18 @@ class BaseResults:
                   file=sys.stderr)
             return compute()
         with lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            # A signal interrupts only the main thread. A worker waiting on another worktree must be able to
+            # leave before the main thread removes its checkout, even if that other worktree is still running.
+            if cancel is None:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+            else:
+                while True:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        if cancel.wait(0.2):
+                            raise CancelledError
             found = self.find(commit, module, argv)
             if found:
                 return found

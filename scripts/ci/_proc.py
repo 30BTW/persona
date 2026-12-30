@@ -5,6 +5,7 @@ The Go toolchain starts compilers and test binaries below the direct ``go`` proc
 leaves those descendants reparented and running.  ``run`` therefore starts a new POSIX session, forwards timeout and
 termination to the whole group, and restores the caller's signal handlers before it returns.
 """
+from concurrent.futures import CancelledError
 import os
 import select
 import selectors
@@ -187,12 +188,13 @@ def _drain(process):
         return partial.output, partial.stderr
 
 
-def run(args, *, input=None, capture_output=False, timeout=None, check=False, grace=TERM_GRACE_SECONDS,
+def run(args, *, input=None, capture_output=False, timeout=None, check=False, grace=TERM_GRACE_SECONDS, cancel=None,
         **popen_kwargs):
     """A subprocess.run-compatible runner that reaps the child's whole process group on exit.
 
     ``grace`` is the SIGTERM-to-SIGKILL window.  Signal handlers are installed only for this call and restored before
-    the normal result, timeout error, or propagated termination is returned to the caller.
+    the normal result, timeout error, or propagated termination is returned to the caller. A worker thread can
+    receive a cancellation from the main thread through a threading.Event, even though it gets no signals.
     """
     if capture_output:
         if popen_kwargs.get("stdout") is not None or popen_kwargs.get("stderr") is not None:
@@ -208,6 +210,8 @@ def run(args, *, input=None, capture_output=False, timeout=None, check=False, gr
     previous = _install_signal_handlers(state)
     deadline = None if timeout is None else time.monotonic() + timeout
     try:
+        if cancel is not None and cancel.is_set():
+            raise CancelledError
         if state["signum"] is not None:
             raise InterruptedError
         with subprocess.Popen(args, start_new_session=POSIX_GROUP, **popen_kwargs) as process:
@@ -226,6 +230,8 @@ def run(args, *, input=None, capture_output=False, timeout=None, check=False, gr
                     input = None
 
                 while True:
+                    if cancel is not None and cancel.is_set():
+                        raise CancelledError
                     remaining = POLL_SECONDS if deadline is None else deadline - time.monotonic()
                     if state["signum"] is not None or remaining <= 0 or process.poll() is not None:
                         # An exited leader may have left descendants holding captured streams open.

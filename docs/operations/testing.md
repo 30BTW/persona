@@ -1572,6 +1572,13 @@ With `--compare-main`, a run that failed then reruns only those failures at the 
 
 `--compare-tip` also reruns the `ALREADY` ones at the base ref's tip: `TIP-PASS` means main fixed it after the merge base (merge it), `TIP-FAIL` that it still fails, `TIP-?` that the tip gave no answer (a timeout, no such test there). The rules are the PR watcher's (only named tests are compared; no attribution when the change edits the test), kept in `scripts/ci/check_fast_compare.py`, which does not import the watcher. A guard command is compared by its exit code, and its line names the output lines the base's run does not have, since a change can add to a failure main already has. A go command's package patterns whose directory the base does not have (`./internal/<new>/...`) are left out of its rerun there, since go fails on such a pattern before it checks anything: the Windows vet of a new package and an existing group compares the existing group alone. Go tests rerun with `-count=1` in a go slot, each rerun under its check's timeout. Nothing is decided from hosted CI, whose main runs are hours old. The exit code stays the run's: a failure main already has is still a failure, and the verdict is what to say about it in the PR. `--all --compare-main` finds the merge base and the changed files as diff mode does.
 
+Independent packages, suites and guard commands such as `go vet` can rerun together (#50408). Each comparison uses at
+most one worker per four available CPUs, with a minimum of one. A smaller positive Go or total slot count limits it
+further. Each Go command still takes its own slot. Inside a held slot the comparison runs serially.
+`PERSONA_HEAVY_SLOTS=0` leaves the CPU bound in place. Results and numbered logs follow the original order within
+each group of cached answers or reruns. When parallel checks in the working tree leave a possible `NEW`, including
+an inconclusive rerun, the helper waits for all of them to finish and retries just those subjects one command at a time.
+
 **Answers at a commit are shared between worktrees** (#42752, `scripts/ci/base_results.py`). A commit never changes, so the
 worktrees of one machine run the same named Go tests at the same commit once. To ask about tests you ran by hand, without
 a check-fast run:
@@ -1586,7 +1593,8 @@ python3 scripts/ci/check_fast_compare.py tests ./internal/hub TestName [TestOthe
   build settings, and the environment variables tests read from their caller, among them the database address,
   `CI_BASE_SHA`, any name with `UPDATE` in it (such a switch writes the golden file and passes) and the ones that turn
   on live tests. Any difference is a new run. A test that reads a new switch without `PERSONA_` or `UPDATE` in its name
-  adds it to `NAMES` or `PREFIXES` there.
+  adds it to `NAMES` or `PREFIXES` there. The comparison sorts the names in its `-run` argument so the same set of
+  tests shares one answer even when parallel tests finish in a different order.
 - **What is kept**: a pass, or a failure that repeats at once in a second run. A timeout, an interruption, a build
   failure, a panic or a skip is never kept.
 - **Flaky tests**: a failure that does not repeat is not kept, and every answer expires after 24 hours. A pass at the base

@@ -1,5 +1,6 @@
 """base_results.py: which answers of a go test command at a commit are kept, who may use them, and that callers at the
 same time run it once (#42752)."""
+from concurrent.futures import CancelledError, ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from unittest import mock
@@ -192,6 +194,29 @@ class BaseResultsTests(unittest.TestCase):
             self.assertEqual(1, inside.runs)
             return PASS
         self.ask(holder)
+
+    def test_a_cancelled_worker_leaves_a_lock_held_by_another_worktree(self):
+        waiting, cancel = threading.Event(), threading.Event()
+        other = self.worktree()
+        compute = Compute(PASS)
+        wait = cancel.wait
+
+        def blocked(timeout):
+            waiting.set()
+            return wait(timeout)
+
+        def holder():
+            with mock.patch.object(cancel, "wait", blocked):
+                future = pool.submit(other.run, COMMIT, "server", ARGV, compute, cancel=cancel)
+                self.assertTrue(waiting.wait(5))
+                cancel.set()
+                with self.assertRaises(CancelledError):
+                    future.result(timeout=5)
+            return PASS
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            self.ask(holder)
+        self.assertEqual(0, compute.runs)
 
     def test_callers_at_the_same_time_run_the_command_once(self):
         runs = self.directory.parent / "runs"

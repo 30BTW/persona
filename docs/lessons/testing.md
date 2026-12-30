@@ -1,5 +1,10 @@
 # Lessons: testing and validation
 
+- Parallel Go tests can print their failures in different orders (#50408). Two runs with the same seven
+  `archguard` failures wrote separate cache entries because the order became part of `-run`. Sort names when
+  building the comparison command and keep the original order for reporting. For a possible regression under
+  load, wait for the other reruns to finish before confirming it.
+
 - One package-level map keyed by the assistant's Service kept every service the root package's tests made, and a full run
   grew to 30.9 GB (#44525). A constructor that needs one component per service stores it on the service. The rest were
   timers hours away and channel run watchers, which `endLoops` (`fake_test.go`) ends with each test.

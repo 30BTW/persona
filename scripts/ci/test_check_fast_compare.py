@@ -4,11 +4,15 @@ helper is tested end to end in scripts/test/test_check_fast.py."""
 import ast
 import contextlib
 import io
+import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -240,7 +244,9 @@ class CompareTests(HelperTestCase):
                 return 1, "--- FAIL: TestRedOnMain (0.01s)\n--- PASS: TestMine (0.00s)\nFAIL\n"
             return 0, "=== RUN   TestOther\n--- PASS: TestOther (0.00s)\nok\n"
         runner = FakeRunner(answer, files=("server/internal/assistant/a.go", "server/internal/other/o.go"))
-        counts = self.comparison([self.go_step()], runner).compare()
+        comparison = self.comparison([self.go_step()], runner)
+        comparison.workers = 1  # verify the exact sequence on a machine with only one slot
+        counts = comparison.compare()
         lines = self.lines()
         self.assertIn("ALREADY  server/internal/assistant TestRedOnMain: also fails at bbbbbbbbbb (merge base with "
                       "origin/main)", lines)
@@ -255,7 +261,7 @@ class CompareTests(HelperTestCase):
                                            counts["UNKNOWN"]))
         checkout = self.work / "compare/base"
         self.assertEqual([
-            ["go", "test", "-count=1", "-v", "-timeout", "290s", "-run", "^(TestRedOnMain|TestMine)$",
+            ["go", "test", "-count=1", "-v", "-timeout", "290s", "-run", "^(TestMine|TestRedOnMain)$",
              "./internal/assistant"],
             ["go", "test", "-count=1", "-v", "-timeout", "290s", "-run", "^(TestOther)$", "./internal/other"],
             # Here, only what passed at the base.
@@ -516,7 +522,9 @@ class CompareTests(HelperTestCase):
                            "--- FAIL: TestRedOnMain (0.0s)\n--- PASS: TestMine (0.0s)\n")
             return 1, "--- FAIL: TestOther (0.0s)\n"
         runner = FakeRunner(answer, files=("server/internal/assistant/a.go", "server/internal/other/o.go"))
-        counts = self.comparison([self.go_step()], runner, tip=tip).compare()
+        comparison = self.comparison([self.go_step()], runner, tip=tip)
+        comparison.workers = 1
+        counts = comparison.compare()
         lines = self.lines()
         self.assertIn("TIP-PASS server/internal/assistant TestRedOnMain: passes at cccccccccc (tip of origin/main): "
                       "main fixed it after the merge base, so merging origin/main brings the fix", lines)
@@ -576,6 +584,135 @@ class CompareTests(HelperTestCase):
         self.assertEqual(b"# go test ./internal/assistant\n--- FAIL: TestMine\nok\n", path.read_bytes())
 
 
+class ParallelTests(HelperTestCase):
+    def test_cpu_and_slot_limits(self):
+        slots = compare.slot_helper()
+        env = {"PERSONA_HEAVY_SLOT_DIR": str(self.work)}
+        with mock.patch.object(slots, "cores", return_value=2):
+            self.assertEqual(1, compare.worker_count(env))
+            self.assertEqual(1, compare.worker_count(dict(env, PERSONA_HEAVY_SLOTS_GO="80")))
+            self.assertEqual(1, compare.worker_count(dict(env, PERSONA_HEAVY_SLOTS="0")))
+        (self.work / "config.json").write_text('{"go": 3, "total": 2}')
+        with mock.patch.object(slots, "cores", return_value=16):
+            self.assertEqual(2, compare.worker_count(env))
+            self.assertEqual(1, compare.worker_count(dict(env, PERSONA_HEAVY_SLOTS_GO="1")))
+            self.assertEqual(3, compare.worker_count(dict(env, PERSONA_HEAVY_SLOTS_TOTAL="0")))
+            self.assertEqual(4, compare.worker_count(dict(env, PERSONA_HEAVY_SLOTS="0")))
+            self.assertEqual(1, compare.worker_count(dict(env, PERSONA_HEAVY_SLOT_HELD="go:1")))
+
+    def test_parallel_base_vet_confirm_and_tip_keep_order_and_recheck_suspects_alone(self):
+        # The first two commands must overlap in all three phases. One confirmation fails only under load,
+        # and a timeout (also a potential NEW) must get a second chance too.
+        steps = [self.step("FAIL", "server", "", "go", "vet", "./...", description="go vet"),
+                 self.step("FAIL", ".", "", "python3", "edited.py", description="edited")]
+        together = threading.Barrier(2, timeout=10)
+        finished = set()
+
+        def answer(argv, cwd):
+            vet = argv[1] == "vet"
+            if "base" in cwd.parts:
+                if vet or argv[-1] == "./internal/assistant":
+                    together.wait()
+                if vet:
+                    return 1, "vet failed\n"
+                if argv[-1] == "./internal/other":
+                    return 0, "--- PASS: TestOther\n"
+                return 1, ("--- FAIL: TestFixed\n--- FAIL: TestStill\n--- SKIP: TestSkip\n"
+                           "--- PASS: TestLoad\n--- PASS: TestPass\n--- PASS: TestNew\n")
+            if "tip" in cwd.parts:
+                together.wait()
+                return (124, "vet timed out\n") if vet else (1, "--- FAIL: TestStill\n--- PASS: TestFixed\n")
+            if threading.current_thread() is not threading.main_thread():
+                together.wait()
+                finished.add(argv[-1])
+                if argv[-1] == "./internal/other":
+                    return 124, "timeout under load\n"
+                return 1, "--- FAIL: TestLoad\n--- FAIL: TestNew\n--- PASS: TestPass\n"
+            self.assertEqual({"./internal/assistant", "./internal/other"}, finished)
+            if argv[-1] == "./internal/other":
+                return 0, "--- PASS: TestOther\n"
+            self.assertEqual("^(TestLoad|TestNew)$", argv[-2])
+            return 1, "--- PASS: TestLoad\n--- FAIL: TestNew\n"
+
+        runner = FakeRunner(answer, files=("server/internal/assistant/a.go", "server/internal/other/b.go"))
+        comparison = self.comparison(steps, runner, changed=["edited.py"], tip="c" * 40)
+        comparison.workers = 2
+        names = ["TestFixed", "TestStill", "TestSkip", "TestLoad", "TestPass", "TestNew"]
+        comparison.failures.insert(0, compare.GoTests("server", "./internal/assistant", names))
+        comparison.failures.append(compare.GoTests("server", "./internal/other", ["TestOther"]))
+        self.assertEqual({"ALREADY": 3, "NEW": 1, "FLAKY": 3, "EDITED": 1, "UNKNOWN": 1,
+                          "TIP-PASS": 1, "TIP-FAIL": 1, "TIP-?": 1}, comparison.compare())
+        self.assertEqual(["EDITED edited", "ALREADY TestFixed", "ALREADY TestStill", "UNKNOWN TestSkip",
+                          "ALREADY vet", "FLAKY TestLoad", "FLAKY TestPass", "NEW TestNew", "FLAKY TestOther",
+                          "TIP-PASS TestFixed", "TIP-FAIL TestStill", "TIP-? vet"],
+                         [v.kind + " " + v.subject.split()[-1] for v in comparison.verdicts])
+        self.assertEqual({"go"}, {slot for argv, _, _, slot in runner.calls if argv[0] == "go"})
+        logs = self.work / "compare"
+        self.assertEqual(["TestFixed", "vet", "TestOther", "TestLoad", "TestOther", "TestLoad", "TestOther",
+                          "TestFixed", "vet"],
+                         [(logs / ("rerun.%d.log" % n)).read_text().splitlines()[0].split()[-1] for n in range(1, 10)])
+        self.assertIn("log: %s" % (logs / "rerun.9.log"), comparison.verdicts[-1].text)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("git"), "requires POSIX signals and git")
+    def test_term_stops_parallel_slot_children_and_discards_queued_work_before_removing_checkout(self):
+        def git(*args):
+            return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                                            *args], cwd=self.root, text=True)
+
+        git("init", "-q")
+        git("add", "server/go.mod")
+        git("commit", "-q", "-m", "base")
+        (self.work / "changed.txt").touch()
+        executable = self.work / "go"
+        executable.write_text("#!/usr/bin/env python3\n"
+                              "import os, signal, sys\n"
+                              "from pathlib import Path\n"
+                              "marker = Path(os.environ['MARKERS']) / sys.argv[-1]\n"
+                              "marker.with_suffix('.tmp').write_text(str(os.getpid()))\n"
+                              "marker.with_suffix('.tmp').replace(marker)\n"
+                              "signal.pause()\n")
+        executable.chmod(0o755)
+        for job, name in enumerate(("one", "two", "queued")):
+            record(self.work, job, 1, "FAIL", 1, "server", 0, 0, name, "go", "vet", name)
+        env = dict(os.environ, PATH=str(self.work) + os.pathsep + os.environ["PATH"], MARKERS=str(self.work),
+                   CHECK_FAST_BASE_RESULTS="0", PERSONA_HEAVY_SLOTS="1", PERSONA_HEAVY_SLOTS_GO="2",
+                   PERSONA_HEAVY_SLOTS_TOTAL="2", PERSONA_HEAVY_SLOTS_LOAD="0", PERSONA_HEAVY_SLOT_HELD="",
+                   PERSONA_HEAVY_SLOT_DIR=str(self.work / "slots"))
+        script = ("import sys; sys.path.insert(0, sys.argv.pop(1)); import check_fast_compare as c; "
+                  "c.slot_helper().cores = lambda: 8; sys.exit(c.main())")
+        args = [sys.executable, "-B", "-c", script, str(Path(compare.__file__).parent), "compare",
+                "--root", str(self.root), "--work", str(self.work), "--base", git("rev-parse", "HEAD").strip(),
+                "--changed", str(self.work / "changed.txt")]
+        timeout = shutil.which("timeout") or shutil.which("gtimeout")
+        if timeout:
+            args.extend(["--timeout-bin", timeout])
+        with subprocess.Popen(args, cwd=self.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True) as proc:
+            try:
+                deadline = time.monotonic() + 30
+                while not all((self.work / name).is_file() for name in ("one", "two")):
+                    if proc.poll() is not None:
+                        self.fail(proc.stdout.read())
+                    self.assertLess(time.monotonic(), deadline, "the two children never overlapped")
+                    threading.Event().wait(0.05)
+                proc.send_signal(signal.SIGTERM)
+                output, _ = proc.communicate(timeout=20)
+                self.assertEqual(143, proc.returncode, output)
+                self.assertFalse((self.work / "queued").exists())
+                self.assertFalse((self.work / "compare/base").exists())
+                self.assertEqual(1, git("worktree", "list", "--porcelain").count("worktree "))
+                for name in ("one", "two"):
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(int((self.work / name).read_text()), 0)
+            except BaseException:
+                if proc.poll() is None:
+                    proc.kill()
+                for name in ("one", "two", "queued"):
+                    with contextlib.suppress(FileNotFoundError, ProcessLookupError):
+                        os.kill(int((self.work / name).read_text()), signal.SIGKILL)
+                raise
+
+
 @unittest.skipIf(base_results.fcntl is None, "answers are shared only where fcntl is")
 class SharedAnswerTests(HelperTestCase):
     """The merge base's answers another worktree of this machine already has (base_results.py, #42752)."""
@@ -615,6 +752,23 @@ class SharedAnswerTests(HelperTestCase):
         self.run_once(tip="c" * 40)
         second, _ = self.run_once(tip="c" * 40)
         self.assertEqual([], second.worktree_calls())
+
+    def test_parallel_cache_hits_survive_reordered_fail_lines_and_keep_current_report_order(self):
+        def answer(argv, cwd):
+            return 1, "--- FAIL: TestA\n--- FAIL: TestB\n"
+
+        for names, expected_calls in ((["TestB", "TestA"], 4), (["TestA", "TestB"], 0)):
+            runner = FakeRunner(answer, files=("server/internal/assistant/a.go", "server/internal/other/b.go"))
+            comparison = self.comparison([], runner)
+            comparison.workers = 2
+            comparison.results = self.results
+            comparison.failures = [compare.GoTests("server", package, names, ["env", "CI_BASE_SHA=abc"])
+                                   for package in ("./internal/assistant", "./internal/other")]
+            self.assertEqual(4, comparison.compare()["ALREADY"])
+            self.assertEqual(names * 2, [v.subject.split()[-1] for v in comparison.verdicts])
+            self.assertEqual(expected_calls, len(runner.commands()))
+            if not expected_calls:
+                self.assertEqual([], runner.worktree_calls())
 
     def test_a_timeout_at_the_base_is_asked_again(self):
         self.run_once(lambda argv, cwd: (124, ""))

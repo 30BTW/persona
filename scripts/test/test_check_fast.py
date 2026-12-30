@@ -192,7 +192,7 @@ class CheckFastCompareTests(ScriptsRepoTestCase):
         calls = self.go_log.read_text().splitlines()
         reruns = [line for line in calls if "/compare/base/" in line]
         self.assertEqual(1, len(reruns), reruns)
-        self.assertIn("|test -count=1 -v -timeout 290s -run ^(TestRed|TestMine)$ ./internal/foo", reruns[0])
+        self.assertIn("|test -count=1 -v -timeout 290s -run ^(TestMine|TestRed)$ ./internal/foo", reruns[0])
         # TestMine passed at the base, so it ran once more here, on its own, before being called this change's.
         here = [line for line in calls if "/compare/" not in line and " -v " in line]
         self.assertEqual(1, len(here), calls)
