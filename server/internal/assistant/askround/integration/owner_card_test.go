@@ -56,6 +56,57 @@ func TestOwnerCardLifecycle(t *testing.T) {
 	}
 }
 
+func TestOwnPendingAskUserSummaryInContextAndWithdraw(t *testing.T) {
+	e := newAskerEnv(t)
+	res := e.s.Tool(t.Context(), assistant.ToolCall{
+		Name:      "ask_user",
+		MachineID: "server",
+		SessionID: "c1x1x1",
+		Arguments: json.RawMessage(ownerCard),
+	})
+	if res.IsError || len(res.Content) == 0 {
+		t.Fatalf("ask_user wait:false failed: %+v", res)
+	}
+	ix := e.hub.nextCard(t)
+	toolText := res.Content[0].Text
+	for _, want := range []string{ix.ID, "ask_user_withdraw", "tool search", "clarifying question"} {
+		if !strings.Contains(toolText, want) {
+			t.Errorf("ask_user wait:false result missing %q:\n%s", want, toolText)
+		}
+	}
+
+	ownCtx := e.s.Context(t.Context(), assistant.ContextParams{MachineID: "server", SessionID: "c1x1x1"})
+	for _, want := range []string{ix.ID, "Ship now?", "ask_user_withdraw", "tool search"} {
+		if !strings.Contains(ownCtx.Text, want) {
+			t.Errorf("own context missing %q:\n%s", want, ownCtx.Text)
+		}
+	}
+	otherSession := e.s.Context(t.Context(), assistant.ContextParams{MachineID: "server", SessionID: "other"})
+	if strings.Contains(otherSession.Text, ix.ID) {
+		t.Fatalf("other session context leaked %s:\n%s", ix.ID, otherSession.Text)
+	}
+	otherMachine := e.s.Context(t.Context(), assistant.ContextParams{MachineID: "other-mac", SessionID: "c1x1x1"})
+	if strings.Contains(otherMachine.Text, ix.ID) {
+		t.Fatalf("other machine context leaked %s:\n%s", ix.ID, otherMachine.Text)
+	}
+
+	// Survives manager restart via persisted assistant.ask_later.
+	restarted := e.again()
+	restartedCtx := restarted.s.Context(t.Context(), assistant.ContextParams{MachineID: "server", SessionID: "c1x1x1"})
+	if !strings.Contains(restartedCtx.Text, ix.ID) || !strings.Contains(restartedCtx.Text, "ask_user_withdraw") {
+		t.Fatalf("restarted context missing pending ask_user %s:\n%s", ix.ID, restartedCtx.Text)
+	}
+
+	// Disappears immediately once withdrawn by the originating conversation.
+	if err := e.cardError("ask_user_withdraw", `{"interaction_id":"`+ix.ID+`","reason":"User decided in chat"}`); err != "" {
+		t.Fatalf("withdraw failed: %s", err)
+	}
+	afterCtx := e.s.Context(t.Context(), assistant.ContextParams{MachineID: "server", SessionID: "c1x1x1"})
+	if strings.Contains(afterCtx.Text, ix.ID) || strings.Contains(afterCtx.Text, "Pending ask_user cards") {
+		t.Fatalf("context still shows withdrawn ask_user %s:\n%s", ix.ID, afterCtx.Text)
+	}
+}
+
 func TestConcurrentOwnerCards(t *testing.T) {
 	e := newAskerEnv(t)
 	var wg sync.WaitGroup

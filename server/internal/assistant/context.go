@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/clientapps"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
@@ -210,6 +211,7 @@ func (s *Service) contextResult(ctx context.Context, p ContextParams, text, back
 	contextbudget.Step(ctx, "receipts and recovery")
 	if !cleanRound && p.MachineID != "" && p.SessionID != "" {
 		text = appendSnapshotSection(text, s.approvalDurable().FormatOwnPendingMessageSends(ctx, p.MachineID, p.SessionID, s.physicalAliases))
+		text = appendSnapshotSection(text, askround.FormatOwnPendingAskUsers(ctx, s, &s.askLaters, p.MachineID, p.SessionID))
 	}
 	errs, receipts := s.viewErrors(ctx, p)
 	if backgroundStarted != "" {
