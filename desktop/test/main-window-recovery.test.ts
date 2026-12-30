@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { Worker } from "node:worker_threads";
 import {
+  DEFAULT_MAX_FALLBACK_REBUILDS,
   MainWindowRecoveryController,
   RECOVERY_FALLBACK_PARTITION,
   RECOVERY_RELOAD_URL,
@@ -21,6 +22,7 @@ import {
   type RecoveryAttemptRequest,
   type RecoveryTrigger,
 } from "../src/main-window-recovery.js";
+import { appPairingURL } from "../src/pairing.js";
 import { hubPartition } from "../src/sessions.js";
 import { loadStrings } from "../src/strings.js";
 import { openDesktop } from "../src/tray-menu.js";
@@ -165,14 +167,27 @@ test("recovery fallback page is offline, zero-script, XSS-escaped, light/dark-aw
 
   const hub = parseHubAddress("https://hub.example/persona/");
   assert.equal(
-    sanitizeRecoveryURL("https://hub.example/persona/s/box/chat?view=chat", hub.url.href, url => inHub(hub, url)),
-    "https://hub.example/persona/s/box/chat?view=chat",
+    sanitizeRecoveryURL("https://hub.example/persona/s/box/chat?view=chat&next_token=1#section", hub.url.href, url => inHub(hub, url)),
+    "https://hub.example/persona/s/box/chat?view=chat&next_token=1#section",
   );
-  assert.equal(
-    sanitizeRecoveryURL("https://hub.example/persona/#token=secret", hub.url.href, url => inHub(hub, url)),
-    hub.url.href,
-    "one-time sign-in token fragments must never be replayed during crash recovery",
-  );
+  const pairingHref = appPairingURL(hub, "persona://pair?url=https%3A%2F%2Fhub.example%2Fpersona%2F&token=pair-secret");
+  assert.ok(pairingHref?.includes("?token="), "appPairingURL emits a query token parameter");
+  for (const sensitive of [
+    pairingHref!,
+    "https://hub.example/persona/s/box?view=chat&TOKEN=upper-secret",
+    "https://hub.example/persona/?%74oken=encoded-secret",
+    "https://hub.example/persona/?token",
+    "https://hub.example/persona/#token=secret",
+    "https://hub.example/persona/#foo=1&TOKEN=upper-hash-secret",
+    "https://hub.example/persona/#/s/box?token=hash-route-secret",
+    "https://hub.example/persona/#%74oken=encoded-hash-secret",
+  ]) {
+    assert.equal(
+      sanitizeRecoveryURL(sensitive, hub.url.href, url => inHub(hub, url)),
+      hub.url.href,
+      `one-time sign-in token URL must never be replayed during crash recovery: ${sensitive}`,
+    );
+  }
   assert.equal(
     sanitizeRecoveryURL("https://evil.example/persona/", hub.url.href, url => inHub(hub, url)),
     hub.url.href,
@@ -412,12 +427,99 @@ test("powerMonitor wake and unresponsive boundaries preserve healthy pages and d
   assert.equal(ctrl.phase, "healthy");
 });
 
+test("recovery controller fires onRecoveryHealthy only after healthy, guards late did-finish-load, and bounds fallback view crashes", async () => {
+  const clock = new FakeClock();
+  let usable = false;
+  let recoveryOutcome = true;
+  let showFallbackCalls = 0;
+  let unavailableCalls = 0;
+  const clearArgs: Array<boolean | undefined> = [];
+  const healthyHookPhases: string[] = [];
+  let pendingLink: string | undefined = "persona://open/s/auto";
+  const deliveredLinks: string[] = [];
+
+  const ctrl = new MainWindowRecoveryController({
+    hasWindow: () => true,
+    isWindowUsable: () => usable,
+    isWindowVisible: () => true,
+    performRecovery: async () => {
+      if (recoveryOutcome) usable = true;
+      return recoveryOutcome;
+    },
+    onRecoveryHealthy: () => {
+      healthyHookPhases.push(ctrl.phase);
+      if (pendingLink && ctrl.phase === "healthy") {
+        deliveredLinks.push(pendingLink);
+        pendingLink = undefined;
+      }
+    },
+    showFallback: () => { showFallbackCalls++; },
+    clearFallback: restoreForeground => { clearArgs.push(restoreForeground); },
+    onFallbackUnavailable: () => { unavailableCalls++; },
+    now: clock.now,
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    maxAutoRetries: 1,
+    maxFallbackRebuilds: DEFAULT_MAX_FALLBACK_REBUILDS,
+    backoffBaseMs: 500,
+  });
+
+  // 1. Auto recovery (focusAfter = false) fires onRecoveryHealthy AFTER phase becomes "healthy".
+  ctrl.onRenderProcessGone("crashed");
+  clock.advanceBy(500);
+  await flushMicrotasks();
+  assert.deepEqual(healthyHookPhases, ["healthy"]);
+  assert.deepEqual(deliveredLinks, ["persona://open/s/auto"]);
+
+  // 2. Manual recovery (focusAfter = true) also fires onRecoveryHealthy AFTER phase becomes "healthy".
+  usable = false;
+  pendingLink = "persona://open/s/manual";
+  ctrl.onUserActivate();
+  await flushMicrotasks();
+  assert.deepEqual(healthyHookPhases, ["healthy", "healthy"]);
+  assert.deepEqual(deliveredLinks, ["persona://open/s/auto", "persona://open/s/manual"]);
+
+  // 3. Enter fallback, verify crashed late did-finish-load is ignored, and fallback crash rebuilds once then escalates.
+  usable = false;
+  recoveryOutcome = false;
+  ctrl.onRenderProcessGone("oom");
+  await flushMicrotasks();
+  assert.equal(ctrl.phase, "fallback");
+  assert.equal(showFallbackCalls, 1);
+
+  const clearsBeforeLateLoad = clearArgs.length;
+  ctrl.onLoadSucceeded();
+  assert.equal(ctrl.phase, "fallback", "unusable view must not clear fallback via late did-finish-load");
+  assert.equal(clearArgs.length, clearsBeforeLateLoad);
+
+  ctrl.onFallbackRenderProcessGone();
+  assert.equal(ctrl.phase, "fallback");
+  assert.equal(ctrl.fallbackRebuilds, 1);
+  assert.equal(showFallbackCalls, 2, "first fallback crash performs one bounded rebuild");
+  assert.equal(unavailableCalls, 0);
+
+  ctrl.onFallbackRenderProcessGone();
+  ctrl.onFallbackRenderProcessGone();
+  assert.equal(showFallbackCalls, 2, "subsequent fallback crashes must not loop");
+  assert.equal(unavailableCalls, 1, "exhausting fallback rebuilds escalates once");
+
+  // 4. Genuine late did-finish-load on a usable view clears fallback with restoreForeground = true.
+  usable = true;
+  pendingLink = "persona://open/s/late";
+  ctrl.onLoadSucceeded();
+  assert.equal(ctrl.phase, "healthy");
+  assert.equal(ctrl.fallbackRebuilds, 0);
+  assert.equal(clearArgs.at(-1), true);
+  assert.equal(deliveredLinks.at(-1), "persona://open/s/late");
+});
+
 // ---------------------------------------------------------------------------
 // 3. Bounded deterministic seeded FSM interleaving model test (REVIEW.md:56-61)
 // ---------------------------------------------------------------------------
 
 test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preserve all invariants with non-vacuity branch coverage", async () => {
   const MAX_AUTO_RETRIES = 3;
+  const MAX_FALLBACK_REBUILDS = DEFAULT_MAX_FALLBACK_REBUILDS;
   const coverage = {
     abnormalRenderGone: 0,
     cleanExitIgnored: 0,
@@ -426,9 +528,14 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
     backoffFired: 0,
     recoverySucceeded: 0,
     recoveryFailed: 0,
+    recoveryHealthyDelivered: 0,
     crashDuringRecovery: 0,
     staleRecoverySettled: 0,
     enteredFallback: 0,
+    fallbackRebuilt: 0,
+    fallbackEscalated: 0,
+    lateLoadRestoredForeground: 0,
+    unusableLoadIgnored: 0,
     manualReloadFromFallback: 0,
     activateUnhealthy: 0,
     activateHealthy: 0,
@@ -454,11 +561,14 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
     let visible = true;
     let loading = false;
     let quitting = false;
+    let foregroundVisible = true;
+    let pendingDeepLink: string | undefined;
     let hubGen = 1;
     let activeRecoveriesInGen = 0;
     let recoveryStarts = 0;
     let recoveryStartsAfterQuit = 0;
     let fallbacksAfterQuit = 0;
+    let unavailableAfterQuit = 0;
     let probesAfterQuit = 0;
     let showAndFocusCount = 0;
     let burstAutoAttempts = 0;
@@ -484,6 +594,13 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
       isWindowVisible: () => visible,
       isWindowLoading: () => loading,
       showAndFocus: () => { showAndFocusCount++; },
+      onRecoveryHealthy: () => {
+        if (ctrl.phase !== "healthy") violations.push(`onRecoveryHealthy invoked in phase=${ctrl.phase}`);
+        if (pendingDeepLink) {
+          pendingDeepLink = undefined;
+          coverage.recoveryHealthyDelivered++;
+        }
+      },
       repaint: () => {},
       probeHealth: () => {
         if (quitting) probesAfterQuit++;
@@ -512,13 +629,21 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
       },
       showFallback: () => {
         if (quitting) fallbacksAfterQuit++;
+        foregroundVisible = false;
         coverage.enteredFallback++;
       },
-      clearFallback: () => {},
+      clearFallback: restoreForeground => {
+        if (restoreForeground !== false && usable && !quitting) foregroundVisible = true;
+      },
+      onFallbackUnavailable: () => {
+        if (quitting) unavailableAfterQuit++;
+        coverage.fallbackEscalated++;
+      },
       now: clock.now,
       setTimer: clock.setTimer,
       clearTimer: clock.clearTimer,
       maxAutoRetries: MAX_AUTO_RETRIES,
+      maxFallbackRebuilds: MAX_FALLBACK_REBUILDS,
       backoffBaseMs: 500,
       backoffMaxMs: 4_000,
       cooldownMs: 30_000,
@@ -531,29 +656,35 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
       assert.ok(activeRecoveriesInGen <= 1, `seed=${seed} ${stepLabel}: concurrent recoveries (${activeRecoveriesInGen})`);
       assert.equal(ctrl.inFlight, ctrl.phase === "recovering", `seed=${seed} ${stepLabel}: inFlight drifted from phase`);
       assert.ok(ctrl.attempts >= 0 && ctrl.attempts <= MAX_AUTO_RETRIES, `seed=${seed} ${stepLabel}: attempts out of bounds (${ctrl.attempts})`);
+      assert.ok(ctrl.fallbackRebuilds >= 0 && ctrl.fallbackRebuilds <= MAX_FALLBACK_REBUILDS, `seed=${seed} ${stepLabel}: fallbackRebuilds out of bounds (${ctrl.fallbackRebuilds})`);
+      if (ctrl.phase === "healthy" && usable && !quitting) {
+        assert.equal(foregroundVisible, true, `seed=${seed} ${stepLabel}: healthy usable view left hidden after fallback`);
+      }
       if (quitting) {
         assert.equal(ctrl.phase, "quitting", `seed=${seed} ${stepLabel}: exited quitting phase`);
         assert.equal(clock.timers.size, 0, `seed=${seed} ${stepLabel}: leaked timers after quit`);
         assert.equal(recoveryStartsAfterQuit, 0, `seed=${seed} ${stepLabel}: started recovery after quit`);
         assert.equal(fallbacksAfterQuit, 0, `seed=${seed} ${stepLabel}: showed fallback after quit`);
+        assert.equal(unavailableAfterQuit, 0, `seed=${seed} ${stepLabel}: escalated fallback after quit`);
         assert.equal(probesAfterQuit, 0, `seed=${seed} ${stepLabel}: started probe after quit`);
       }
     };
 
     for (let step = 0; step < 60; step++) {
-      const action = next(16);
+      const action = next(17);
       const label = `step=${step} action=${action}`;
 
       if (quitting) {
         // Post-quit fuzzing: verify every event is strictly ignored once quitting.
         coverage.quittingBlocked++;
-        switch (action % 6) {
+        switch (action % 7) {
           case 0: ctrl.onRenderProcessGone("crashed"); break;
           case 1: ctrl.onChildProcessGone("GPU", "crashed"); break;
           case 2: ctrl.onUserActivate(); break;
           case 3: ctrl.onManualReload(); break;
           case 4: ctrl.onPowerWake("resume"); break;
           case 5: ctrl.onUnresponsive(); break;
+          case 6: ctrl.onFallbackRenderProcessGone(); break;
         }
         assertInvariants(label);
         continue;
@@ -561,8 +692,14 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
 
       switch (action) {
         case 0: {
-          // Abnormal render-process-gone
+          // Abnormal render-process-gone (main view, or mounted fallback view while in fallback)
           const reasons = ["crashed", "oom", "killed", "abnormal-exit"] as const;
+          if (ctrl.phase === "fallback" && next(2) === 0) {
+            const beforeRebuilds = ctrl.fallbackRebuilds;
+            ctrl.onFallbackRenderProcessGone();
+            if (ctrl.fallbackRebuilds > beforeRebuilds) coverage.fallbackRebuilt++;
+            break;
+          }
           usable = false;
           if (ctrl.phase === "recovering") coverage.crashDuringRecovery++;
           coverage.abnormalRenderGone++;
@@ -645,8 +782,14 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
           break;
         }
         case 7: {
-          // did-finish-load (onLoadSucceeded)
-          if (ctrl.phase !== "recovering") {
+          // did-finish-load (onLoadSucceeded): usable recovers foreground; unusable must be ignored.
+          const beforePhase = ctrl.phase;
+          if (ctrl.phase !== "recovering" && !usable && next(2) === 0) {
+            ctrl.onLoadSucceeded();
+            coverage.unusableLoadIgnored++;
+            assert.equal(ctrl.phase, beforePhase, `seed=${seed} ${label}: unusable onLoadSucceeded changed phase`);
+          } else if (ctrl.phase !== "recovering") {
+            const wasFallback = ctrl.phase === "fallback";
             usable = true;
             ctrl.onLoadSucceeded();
             assert.equal(ctrl.phase, "healthy", `seed=${seed} ${label}: onLoadSucceeded must return to healthy`);
@@ -654,6 +797,10 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
             assert.equal(ctrl.hasPendingUnresponsiveTimer, false, `seed=${seed} ${label}: onLoadSucceeded must clear unresponsive timer`);
             assert.equal(ctrl.isFallbackActive, false, `seed=${seed} ${label}: onLoadSucceeded must clear fallback`);
             assert.equal(ctrl.pendingVisibilityProbe, false, `seed=${seed} ${label}: onLoadSucceeded must clear deferred probe`);
+            if (wasFallback) {
+              coverage.lateLoadRestoredForeground++;
+              assert.equal(foregroundVisible, true, `seed=${seed} ${label}: late onLoadSucceeded must restore foreground visibility`);
+            }
           } else {
             ctrl.onLoadSucceeded();
           }
@@ -672,11 +819,12 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
           break;
         }
         case 9: {
-          // Tray openDesktop / second-instance activation
+          // Tray openDesktop / second-instance / deep-link activation
           const beforeFocus = showAndFocusCount;
           const beforeStarts = recoveryStarts;
           const wasHealthyUsable = ctrl.phase === "healthy" && hasWindow && usable;
           const wasRecovering = ctrl.phase === "recovering";
+          if (!wasHealthyUsable && next(2) === 0) pendingDeepLink = "persona://open/s/queued";
           ctrl.onUserActivate();
           await flushMicrotasks();
           if (wasHealthyUsable) {
@@ -752,6 +900,7 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
             hubGen++;
             activeRecoveriesInGen = 0;
             usable = true;
+            foregroundVisible = true;
             burstAutoAttempts = 0;
             ctrl.resetForHubChange();
             assert.equal(ctrl.phase, "healthy");
@@ -786,6 +935,22 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
           }
           break;
         }
+        case 16: {
+          // Isolated fallback view renderer crash: bounded rebuild in fallback, then escalate; no-op outside fallback.
+          const beforePhase = ctrl.phase;
+          const hits = beforePhase === "fallback" && next(2) === 0 ? 2 : 1;
+          for (let i = 0; i < hits; i++) {
+            const beforeRebuilds = ctrl.fallbackRebuilds;
+            ctrl.onFallbackRenderProcessGone();
+            if (beforePhase === "fallback" && ctrl.fallbackRebuilds > beforeRebuilds) {
+              coverage.fallbackRebuilt++;
+            }
+          }
+          if (beforePhase !== "fallback") {
+            assert.equal(ctrl.phase, beforePhase, `seed=${seed} ${label}: fallback crash outside fallback changed phase`);
+          }
+          break;
+        }
       }
 
       assertInvariants(label);
@@ -816,11 +981,14 @@ test("bounded seeded recovery FSM model: 300 seeds x 60 interleaved steps preser
 
 interface RecoveryMainResult {
   readonly loadCounts: Record<string, number>;
-  readonly liveHubViews: ReadonlyArray<{ readonly url: string; readonly partition: string | undefined; readonly visible: boolean }>;
+  readonly liveHubViews: ReadonlyArray<{ readonly url: string; readonly partition: string | undefined; readonly visible: boolean; readonly boundsCalls: number }>;
   readonly fallbackViewsCount: number;
   readonly fallbackLiveCount: number;
   readonly fallbackWebPrefs?: Record<string, unknown>;
   readonly fallbackBlockedExternal?: boolean;
+  readonly setupWindowsTotalCount: number;
+  readonly setupWindowsLiveCount: number;
+  readonly sentNotifications: ReadonlyArray<string>;
   readonly hostVisible: boolean;
   readonly themeListeners: number;
   readonly invalidateCalls: number;
@@ -837,6 +1005,7 @@ import { parentPort, workerData } from "node:worker_threads";
 
 const { userData, localesDir, mainUrl, scenario } = workerData;
 const HUB_A = "https://hub-a.example.test/";
+const HUB_B = "https://hub-b.example.test/";
 
 const state = {
   startupErrors: [],
@@ -853,6 +1022,7 @@ const state = {
   executeJsMode: "healthy",
   quitCalls: 0,
   focusCalls: 0,
+  sentNotifications: [],
   fallbackBeforeRequest: null,
   fallbackWebPrefs: undefined,
 };
@@ -925,7 +1095,9 @@ class FakeWebContents extends EventEmitter {
     if (state.executeJsMode === "false") return false;
     return true;
   }
-  send() {}
+  send(channel, ...args) {
+    if (channel === "desktop:notification-open") state.sentNotifications.push(String(args[0]));
+  }
   focus() { state.focusCalls++; }
   openDevTools() {}
   async loadURL(url) {
@@ -1011,12 +1183,13 @@ class FakeWebContentsView {
     }
     this.webContents = new FakeWebContents(this.partition);
     this._visible = true;
+    this._boundsCalls = 0;
     state.views.push(this);
   }
   setBackgroundColor() {}
   setVisible(value) { this._visible = Boolean(value); }
   getVisible() { return this._visible; }
-  setBounds() {}
+  setBounds() { this._boundsCalls++; }
 }
 
 class FakeBrowserWindow extends EventEmitter {
@@ -1180,6 +1353,69 @@ if (scenario === "render-process-gone-and-clean-exit") {
   fb.webContents.emit("will-navigate", { preventDefault() { prevented = true; } }, "${RECOVERY_RELOAD_URL}?");
   if (!prevented) throw new Error("fallback will-navigate did not preventDefault");
   await waitFor(() => fallbackViewsLive().length === 0 && hubViewsLive().length === 1 && hubViewsLive()[0] !== initialView && hubViewsLive()[0].getVisible(), "recovered from manual Reload click");
+  // Intentional teardown firing a trailing render-process-gone must never rebuild fallback or open setup.
+  fb.webContents.emit("render-process-gone", {}, { reason: "clean-exit", exitCode: 0 });
+} else if (scenario === "deep-link-delivered-after-recovery-healthy") {
+  initialView.webContents._crashed = true;
+  initialView.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  app.emit("open-url", { preventDefault() {} }, "persona://open/s/box/chat");
+  const recovered = await waitFor(() => hubViewsLive().find(v => v !== initialView && v.getVisible()), "recovered view for deep link");
+  recovered.webContents.ipc.emit("desktop:notification-listening", { sender: recovered.webContents, senderFrame: recovered.webContents.mainFrame });
+  await waitFor(() => state.sentNotifications.includes("/s/box/chat"), "queued deep link delivered after healthy");
+  await new Promise(resolve => setTimeout(resolve, 200));
+} else if (scenario === "background-hub-clean-exit-evicted") {
+  const switchToB = await initialView.webContents.ipc._handlers.get("desktop:switch-hub")(
+    { sender: initialView.webContents, senderFrame: initialView.webContents.mainFrame },
+    HUB_B,
+  );
+  if (!switchToB?.ok) throw new Error("switch to hub B failed: " + JSON.stringify(switchToB));
+  const hubBView = await waitFor(() => hubViewsLive().find(v => v.webContents.getURL() === HUB_B && v.getVisible()), "hub B active");
+  initialView.webContents.emit("render-process-gone", {}, { reason: "clean-exit", exitCode: 0 });
+  if (!initialView.webContents.isDestroyed()) throw new Error("background hub A clean-exit was not evicted/disposed");
+  if ((state.loadCounts.get(HUB_B) ?? 0) !== 1) throw new Error("background clean-exit unexpectedly reloaded foreground hub B");
+  const switchBackA = await hubBView.webContents.ipc._handlers.get("desktop:switch-hub")(
+    { sender: hubBView.webContents, senderFrame: hubBView.webContents.mainFrame },
+    HUB_A,
+  );
+  if (!switchBackA?.ok) throw new Error("switch back to hub A failed: " + JSON.stringify(switchBackA));
+  await waitFor(() => hubViewsLive().find(v => v.webContents.getURL() === HUB_A && v !== initialView && v.getVisible()), "fresh hub A rebuilt after background clean-exit");
+} else if (scenario === "pairing-query-token-not-replayed-on-recovery") {
+  initialView.webContents._url = HUB_A + "?token=one-time-pair-secret";
+  initialView.webContents._crashed = true;
+  initialView.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  await waitFor(() => (state.loadCounts.get(HUB_A) ?? 0) === 2 && hubViewsLive().length === 1 && hubViewsLive()[0] !== initialView, "recovered to sanitized hub root");
+} else if (scenario === "late-did-finish-load-restores-foreground-visibility") {
+  state.loadBehavior.set(HUB_A, async () => { throw new Error("ERR_CONNECTION_REFUSED"); });
+  initialView.webContents._crashed = true;
+  initialView.webContents.emit("render-process-gone", {}, { reason: "oom", exitCode: 137 });
+  await waitFor(() => fallbackViewsLive().length === 1, "fallback mounted before late load", 7000);
+  if (initialView.getVisible()) throw new Error("foreground view should be hidden while fallback is mounted");
+
+  // Crashed view emitting a spurious did-finish-load must be ignored.
+  initialView.webContents.emit("did-finish-load");
+  if (fallbackViewsLive().length !== 1 || initialView.getVisible()) {
+    throw new Error("crashed view did-finish-load unexpectedly cleared fallback");
+  }
+
+  // Genuine late did-finish-load on a live view clears fallback and restores visibility + layout.
+  const boundsBefore = initialView._boundsCalls;
+  initialView.webContents._crashed = false;
+  initialView.webContents.emit("did-finish-load");
+  await waitFor(() => fallbackViewsLive().length === 0 && initialView.getVisible() && initialView._boundsCalls > boundsBefore, "late did-finish-load restored foreground view");
+} else if (scenario === "fallback-view-crash-bounded-rebuild-and-escalation") {
+  state.loadBehavior.set(HUB_A, async () => { throw new Error("ERR_CONNECTION_REFUSED"); });
+  initialView.webContents._crashed = true;
+  initialView.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  const fb1 = await waitFor(() => fallbackViewsLive()[0], "first fallback view mounted", 7000);
+
+  // First fallback crash triggers bounded rebuild.
+  fb1.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  const fb2 = await waitFor(() => fallbackViewsLive().find(v => v !== fb1), "rebuilt fallback view mounted");
+  if (state.setupWindows.length !== 0) throw new Error("setup should not open while bounded fallback rebuild succeeds");
+
+  // Second fallback crash hits cap -> stops looping, hides blank host, opens setup recovery entry.
+  fb2.webContents.emit("render-process-gone", {}, { reason: "oom", exitCode: 137 });
+  await waitFor(() => fallbackViewsLive().length === 0 && state.setupWindows.some(w => !w.isDestroyed() && w.isVisible()), "escalated to setup after fallback rebuild cap");
 } else if (scenario === "tray-and-second-instance-after-close-to-tray") {
   // Close to tray hides host; crash while hidden; tray click must recover immediately and show new view.
   const host = state.hosts[0];
@@ -1231,11 +1467,14 @@ if (scenario === "render-process-gone-and-clean-exit") {
 
 parentPort.postMessage({
   loadCounts: Object.fromEntries(state.loadCounts),
-  liveHubViews: hubViewsLive().map(v => ({ url: v.webContents.getURL(), partition: v.partition, visible: v.getVisible() })),
+  liveHubViews: hubViewsLive().map(v => ({ url: v.webContents.getURL(), partition: v.partition, visible: v.getVisible(), boundsCalls: v._boundsCalls })),
   fallbackViewsCount: fallbackViewsAll().length,
   fallbackLiveCount: fallbackViewsLive().length,
   fallbackWebPrefs: state.fallbackWebPrefs,
   fallbackBlockedExternal,
+  setupWindowsTotalCount: state.setupWindows.length,
+  setupWindowsLiveCount: state.setupWindows.filter(w => !w.isDestroyed() && w.isVisible()).length,
+  sentNotifications: state.sentNotifications,
   hostVisible: state.hosts.some(h => h.isVisible()),
   themeListeners: nativeTheme.listenerCount("updated"),
   invalidateCalls: state.invalidateCalls,
@@ -1344,4 +1583,53 @@ test("real main.ts: before-quit cancels pending recovery and never reloads after
   assert.equal(res.liveHubViews.length, 0);
   assert.equal(res.fallbackLiveCount, 0);
   assert.equal(res.themeListeners, 0);
+});
+
+test("real main.ts: queued pendingDeepLink is delivered after recovery enters healthy without re-queueing", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const res = await runRecoveryMainScenario("deep-link-delivered-after-recovery-healthy");
+  assert.equal(res.loadCounts[hubA], 2, "must not re-trigger a second recovery while flushing queued deep link");
+  assert.deepEqual(res.sentNotifications, ["/s/box/chat"]);
+  assert.equal(res.liveHubViews.length, 1);
+  assert.equal(res.liveHubViews[0]?.visible, true);
+  assert.equal(res.themeListeners, 1);
+});
+
+test("real main.ts: background Hub view clean-exit still evicts and disposes so switching back rebuilds cleanly", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const hubB = "https://hub-b.example.test/";
+  const res = await runRecoveryMainScenario("background-hub-clean-exit-evicted");
+  assert.equal(res.loadCounts[hubA], 2, "switching back after background clean-exit must create a fresh Hub A view");
+  assert.equal(res.loadCounts[hubB], 1, "background clean-exit must not reload foreground Hub B");
+  assert.equal(res.liveHubViews.find(v => v.url === hubA)?.visible, true);
+  assert.equal(res.themeListeners, 2);
+});
+
+test("real main.ts: crash recovery sanitizes ?token= pairing URLs back to Hub root", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const res = await runRecoveryMainScenario("pairing-query-token-not-replayed-on-recovery");
+  assert.equal(res.loadCounts[hubA], 2);
+  assert.equal(res.loadCounts[`${hubA}?token=one-time-pair-secret`], undefined);
+  assert.equal(res.liveHubViews.length, 1);
+  assert.equal(res.liveHubViews[0]?.url, hubA);
+  assert.equal(res.liveHubViews[0]?.visible, true);
+});
+
+test("real main.ts: late did-finish-load ignores crashed views and restores foreground visibility when live", async () => {
+  const res = await runRecoveryMainScenario("late-did-finish-load-restores-foreground-visibility");
+  assert.equal(res.fallbackViewsCount, 1);
+  assert.equal(res.fallbackLiveCount, 0);
+  assert.equal(res.liveHubViews.length, 1);
+  assert.equal(res.liveHubViews[0]?.visible, true);
+  assert.ok((res.liveHubViews[0]?.boundsCalls ?? 0) >= 2);
+  assert.equal(res.themeListeners, 1);
+});
+
+test("real main.ts: fallback view render-process-gone rebuilds within bound then escalates to setup without blank host", async () => {
+  const res = await runRecoveryMainScenario("fallback-view-crash-bounded-rebuild-and-escalation");
+  assert.equal(res.fallbackViewsCount, 2, "initial fallback plus one bounded rebuild");
+  assert.equal(res.fallbackLiveCount, 0);
+  assert.equal(res.hostVisible, false, "empty buttonless host window must be hidden after fallback exhaustion");
+  assert.equal(res.setupWindowsLiveCount, 1, "setup recovery entry must open when fallback cannot stay alive");
+  assert.equal(res.themeListeners, 1, "disposed fallback views must not leak nativeTheme listeners");
 });

@@ -12,6 +12,7 @@ export const DEFAULT_BACKOFF_MAX_MS = 8_000;
 export const DEFAULT_COOLDOWN_MS = 30_000;
 export const DEFAULT_PROBE_TIMEOUT_MS = 5_000;
 export const DEFAULT_UNRESPONSIVE_GRACE_MS = 15_000;
+export const DEFAULT_MAX_FALLBACK_REBUILDS = 1;
 
 export type RecoveryPhase = "healthy" | "backing_off" | "recovering" | "fallback" | "quitting";
 
@@ -46,15 +47,18 @@ export interface MainWindowRecoveryDeps {
   readonly isWindowLoading?: () => boolean;
   readonly isRecoveryBlocked?: () => boolean;
   readonly showAndFocus?: () => void;
+  readonly onRecoveryHealthy?: () => void;
   readonly repaint?: () => void;
   readonly probeHealth?: () => Promise<HealthProbeOutcome>;
   readonly performRecovery: (request: RecoveryAttemptRequest) => Promise<boolean>;
   readonly showFallback: (trigger: RecoveryTrigger, shouldFocus: boolean) => void | Promise<void>;
-  readonly clearFallback?: () => void;
+  readonly clearFallback?: (restoreForeground?: boolean) => void;
+  readonly onFallbackUnavailable?: (trigger: RecoveryTrigger) => void | Promise<void>;
   readonly now?: () => number;
   readonly setTimer?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
   readonly clearTimer?: (handle: ReturnType<typeof setTimeout>) => void;
   readonly maxAutoRetries?: number;
+  readonly maxFallbackRebuilds?: number;
   readonly backoffBaseMs?: number;
   readonly backoffMaxMs?: number;
   readonly cooldownMs?: number;
@@ -112,8 +116,9 @@ export function allowFallbackSessionRequest(rawURL: string, authorizedDataURL: s
 }
 
 /**
- * Preserve the last in-hub route across view rebuilds without replaying sensitive sign-in token fragments.
- * Returns `fallbackHref` whenever `currentURL` is empty, malformed, outside the Hub, or carries a `#token=` fragment.
+ * Preserve the last in-hub route across view rebuilds without replaying sensitive sign-in tokens.
+ * Returns `fallbackHref` whenever `currentURL` is empty, malformed, outside the Hub, or carries a
+ * `token` query parameter (`?token=`) or `#token=` fragment.
  */
 export function sanitizeRecoveryURL(
   currentURL: string | undefined,
@@ -123,7 +128,13 @@ export function sanitizeRecoveryURL(
   if (!currentURL || !isAllowedInHub(currentURL)) return fallbackHref;
   try {
     const parsed = new URL(currentURL);
-    if (/(?:^|[#&])token=/i.test(parsed.hash)) return fallbackHref;
+    for (const key of parsed.searchParams.keys()) {
+      if (key.toLowerCase() === "token") return fallbackHref;
+    }
+    if (/(?:^|[#&?])token=/i.test(parsed.hash)) return fallbackHref;
+    for (const key of new URLSearchParams(parsed.hash.replace(/^#/, "")).keys()) {
+      if (key.toLowerCase() === "token") return fallbackHref;
+    }
     return parsed.href;
   } catch {
     return fallbackHref;
@@ -222,6 +233,7 @@ export function encodeRecoveryFallbackDataURL(copy: RecoveryFallbackCopy, locale
  */
 export class MainWindowRecoveryController {
   readonly maxAutoRetries: number;
+  readonly maxFallbackRebuilds: number;
   readonly backoffBaseMs: number;
   readonly backoffMaxMs: number;
   readonly cooldownMs: number;
@@ -242,6 +254,9 @@ export class MainWindowRecoveryController {
   #pendingVisibilityProbe = false;
   #probing = false;
   #probeSeq = 0;
+  #fallbackTrigger: RecoveryTrigger | undefined;
+  #fallbackRebuilds = 0;
+  #fallbackUnavailableNotified = false;
 
   #backoffTimer: ReturnType<typeof setTimeout> | undefined;
   #cooldownTimer: ReturnType<typeof setTimeout> | undefined;
@@ -250,6 +265,7 @@ export class MainWindowRecoveryController {
 
   constructor(private readonly deps: MainWindowRecoveryDeps) {
     this.maxAutoRetries = Math.max(1, Math.floor(deps.maxAutoRetries ?? DEFAULT_MAX_AUTO_RETRIES));
+    this.maxFallbackRebuilds = Math.max(0, Math.floor(deps.maxFallbackRebuilds ?? DEFAULT_MAX_FALLBACK_REBUILDS));
     this.backoffBaseMs = Math.max(0, Math.floor(deps.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS));
     this.backoffMaxMs = Math.max(this.backoffBaseMs, Math.floor(deps.backoffMaxMs ?? DEFAULT_BACKOFF_MAX_MS));
     this.cooldownMs = Math.max(0, Math.floor(deps.cooldownMs ?? DEFAULT_COOLDOWN_MS));
@@ -268,6 +284,7 @@ export class MainWindowRecoveryController {
   get hasPendingBackoff(): boolean { return this.#backoffTimer !== undefined; }
   get hasPendingUnresponsiveTimer(): boolean { return this.#unresponsiveTimer !== undefined; }
   get isFallbackActive(): boolean { return this.#phase === "fallback"; }
+  get fallbackRebuilds(): number { return this.#fallbackRebuilds; }
 
   /** Main-window renderer exited. `clean-exit` and quitting states never trigger recovery. */
   onRenderProcessGone(reason: string | undefined): void {
@@ -377,21 +394,44 @@ export class MainWindowRecoveryController {
     this.#startManualRecovery("manual_reload");
   }
 
+  /**
+   * The isolated recovery fallback view's renderer exited unexpectedly while mounted.
+   * Performs bounded rebuilds while still in `fallback`; once exhausted, escalates to
+   * `onFallbackUnavailable` so the user is never stranded with an empty buttonless host window.
+   */
+  onFallbackRenderProcessGone(): void {
+    if (this.#phase !== "fallback" || !this.deps.hasWindow()) return;
+    if (this.deps.isRecoveryBlocked?.()) return;
+    const trigger = this.#fallbackTrigger ?? "render_process_gone";
+    if (this.#fallbackRebuilds < this.maxFallbackRebuilds) {
+      this.#fallbackRebuilds++;
+      this.#safeShowFallback(trigger, false);
+      return;
+    }
+    if (this.#fallbackUnavailableNotified) return;
+    this.#fallbackUnavailableNotified = true;
+    this.#safeOnFallbackUnavailable(trigger);
+  }
+
   /** Foreground Hub view finished loading cleanly (`did-finish-load`). */
   onLoadSucceeded(): void {
     if (this.#phase === "quitting") return;
-    this.#clearUnresponsiveTimer();
-    this.#pendingVisibilityProbe = false;
-    this.#cancelProbe();
     if (this.#phase === "recovering") {
       // Wait for the in-flight recovery promise to settle so single-flight ownership stays atomic.
       return;
     }
+    if (!this.deps.hasWindow() || !this.deps.isWindowUsable()) return;
+    this.#clearUnresponsiveTimer();
+    this.#pendingVisibilityProbe = false;
+    this.#cancelProbe();
     const wasFallback = this.#phase === "fallback";
+    const wasUnhealthyPhase = wasFallback || this.#phase === "backing_off";
     this.#clearBackoffTimer();
+    this.#resetFallbackState();
     this.#phase = "healthy";
-    if (wasFallback) this.#safeClearFallback();
+    if (wasFallback) this.#safeClearFallback(true);
     this.#markHealthyNow();
+    if (wasUnhealthyPhase) this.#safeOnRecoveryHealthy();
   }
 
   /** Called when an external blocker (such as an active multi-hub switch) ends without replacing the Hub. */
@@ -412,11 +452,12 @@ export class MainWindowRecoveryController {
     this.#attempts = 0;
     this.#healthySince = undefined;
     this.#pendingVisibilityProbe = false;
+    this.#resetFallbackState();
     this.#clearAllTimers();
     this.#cancelProbe();
     const wasFallback = this.#phase === "fallback";
     this.#phase = "healthy";
-    if (wasFallback) this.#safeClearFallback();
+    if (wasFallback) this.#safeClearFallback(false);
   }
 
   /** Terminal quit transition: cancels all timers and prevents any further reloads, probes, or fallbacks. */
@@ -428,6 +469,7 @@ export class MainWindowRecoveryController {
     this.#crashedDuringRecovery = false;
     this.#focusPending = false;
     this.#pendingVisibilityProbe = false;
+    this.#resetFallbackState();
     this.#clearAllTimers();
     this.#cancelProbe();
   }
@@ -474,6 +516,7 @@ export class MainWindowRecoveryController {
     this.#clearUnresponsiveTimer();
     this.#pendingVisibilityProbe = false;
     this.#cancelProbe();
+    this.#resetFallbackState();
     this.#attempts = 0;
     this.#healthySince = undefined;
     this.#focusPending = true;
@@ -518,12 +561,14 @@ export class MainWindowRecoveryController {
     if (cleanSuccess) {
       const focusAfter = this.#focusPending;
       this.#focusPending = false;
+      this.#resetFallbackState();
       this.#phase = "healthy";
       this.#pendingVisibilityProbe = false;
       this.#clearUnresponsiveTimer();
-      this.#safeClearFallback();
+      this.#safeClearFallback(true);
       this.#markHealthyNow();
       if (focusAfter) this.deps.showAndFocus?.();
+      this.#safeOnRecoveryHealthy();
       return;
     }
 
@@ -551,11 +596,10 @@ export class MainWindowRecoveryController {
     const shouldFocus = this.#focusPending;
     this.#phase = "fallback";
     this.#focusPending = false;
-    try {
-      void Promise.resolve(this.deps.showFallback(trigger, shouldFocus)).catch(() => {});
-    } catch {
-      // Fallback presentation is best-effort and must never throw synchronously out of state transitions.
-    }
+    this.#fallbackTrigger = trigger;
+    this.#fallbackRebuilds = 0;
+    this.#fallbackUnavailableNotified = false;
+    this.#safeShowFallback(trigger, shouldFocus);
   }
 
   #startHealthProbe(): void {
@@ -639,12 +683,38 @@ export class MainWindowRecoveryController {
     this.#clearProbeTimer();
   }
 
+  #resetFallbackState(): void {
+    this.#fallbackTrigger = undefined;
+    this.#fallbackRebuilds = 0;
+    this.#fallbackUnavailableNotified = false;
+  }
+
+  #safeShowFallback(trigger: RecoveryTrigger, shouldFocus: boolean): void {
+    try {
+      void Promise.resolve(this.deps.showFallback(trigger, shouldFocus)).catch(() => {});
+    } catch {
+      // Fallback presentation is best-effort and must never throw synchronously out of state transitions.
+    }
+  }
+
+  #safeOnFallbackUnavailable(trigger: RecoveryTrigger): void {
+    try {
+      void Promise.resolve(this.deps.onFallbackUnavailable?.(trigger)).catch(() => {});
+    } catch {
+      // Escalation is best-effort and must never throw synchronously out of state transitions.
+    }
+  }
+
+  #safeOnRecoveryHealthy(): void {
+    try { this.deps.onRecoveryHealthy?.(); } catch { /* Best-effort post-recovery hook. */ }
+  }
+
   #safeRepaint(): void {
     try { this.deps.repaint?.(); } catch { /* Best-effort compositor repaint. */ }
   }
 
-  #safeClearFallback(): void {
-    try { this.deps.clearFallback?.(); } catch { /* Best-effort fallback teardown. */ }
+  #safeClearFallback(restoreForeground = true): void {
+    try { this.deps.clearFallback?.(restoreForeground); } catch { /* Best-effort fallback teardown. */ }
   }
 
   #clearBackoffTimer(): void {
