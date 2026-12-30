@@ -16,30 +16,37 @@ var rapidStrictAllowedKeys = []string{"id", "chat", "before", "limit", "cursor",
 var rapidEnvelopeAllowedKeys = []string{"contribution", "source", "machine", "keep"}
 
 type strictJSONCoverage struct {
-	validObjects   int
-	nestedObjects  int
-	arrayValues    int
-	unknownObjects int
-	emptyObjects   int
-	truncated      int
-	badTokens      int
-	invalidUTF8    int
-	trailing       int
-	nonObject      int
-	depthOver      int
-	depthUnder     int
-	sizeOver       int
-	sizeUnder      int
-	dupExact       int
-	dupFold        int
-	dupNested      int
-	nullAccepted   int
-	nullRejected   int
-	nullMalformed  int
-	nullTrailing   int
-	emptyAccepted  int
-	emptyRejected  int
-	randomBytes    int
+	validObjects         int
+	nestedObjects        int
+	arrayValues          int
+	unknownObjects       int
+	emptyObjects         int
+	truncated            int
+	badTokens            int
+	invalidUTF8          int
+	trailing             int
+	nonObject            int
+	depthOver            int
+	depthUnder           int
+	sizeOver             int
+	sizeUnder            int
+	dupExact             int
+	dupFold              int
+	dupNested            int
+	nullAccepted         int
+	nullRejected         int
+	nullMalformed        int
+	nullTrailing         int
+	emptyAccepted        int
+	emptyRejected        int
+	randomBytes          int
+	escapedStrings       int
+	surrogatePairs       int
+	loneHighRejected     int
+	loneLowRejected      int
+	escapedBackslash     int
+	nonSurrogateEscaped  int
+	randomEscapePayloads int
 }
 
 func rapidJSONValue(rt *rapid.T, depth int) any {
@@ -125,12 +132,37 @@ func assertCoverage(t *testing.T, cov strictJSONCoverage, want map[string]int) {
 			got = cov.emptyRejected
 		case "randomBytes":
 			got = cov.randomBytes
+		case "escapedStrings":
+			got = cov.escapedStrings
+		case "surrogatePairs":
+			got = cov.surrogatePairs
+		case "loneHighRejected":
+			got = cov.loneHighRejected
+		case "loneLowRejected":
+			got = cov.loneLowRejected
+		case "escapedBackslash":
+			got = cov.escapedBackslash
+		case "nonSurrogateEscaped":
+			got = cov.nonSurrogateEscaped
+		case "randomEscapePayloads":
+			got = cov.randomEscapePayloads
 		default:
 			t.Fatalf("unknown coverage field %q", name)
 		}
 		if got < min {
 			t.Fatalf("anti-vacuity: %s = %d, want >= %d (coverage=%+v)", name, got, min, cov)
 		}
+	}
+}
+
+// rapidMultiSeed runs prop under several independent rapid seeds (when -rapid.seed is unset each rapid.Check
+// derives a fresh seed), so the properties do not depend on one PRNG stream.
+func rapidMultiSeed(t *testing.T, prop func(*rapid.T)) {
+	t.Helper()
+	for i := range 3 {
+		t.Run(fmt.Sprintf("seed-%d", i), func(t *testing.T) {
+			rapid.Check(t, prop)
+		})
 	}
 }
 
@@ -141,7 +173,7 @@ func TestStrictJSONRapidValidObjects(t *testing.T) {
 	opts := strictOptions{AllowEmpty: true, AllowedTopLevel: rapidStrictAllowedKeys}
 	envelope := strictOptions{AllowEmpty: true, AllowUnknown: true, AllowedTopLevel: rapidEnvelopeAllowedKeys}
 
-	rapid.Check(t, func(rt *rapid.T) {
+	rapidMultiSeed(t, func(rt *rapid.T) {
 		// A flat object using a random subset of canonical keys.
 		flat := map[string]any{}
 		for _, key := range rapidStrictAllowedKeys {
@@ -222,7 +254,7 @@ func TestStrictJSONRapidMalformedInputs(t *testing.T) {
 	trailingValues := []string{"1", `"x"`, "true", "null", "[]", "{}"}
 	nonObjects := []string{"[1,2]", `"hello"`, "123", "true", "false"}
 
-	rapid.Check(t, func(rt *rapid.T) {
+	rapidMultiSeed(t, func(rt *rapid.T) {
 		// Truncated valid object: any non-empty prefix before the final brace is malformed.
 		base, _ := json.Marshal(map[string]any{"chat": rapid.String().Draw(rt, "chat")})
 		cut := rapid.IntRange(1, len(base)-1).Draw(rt, "cut")
@@ -297,14 +329,14 @@ func TestStrictJSONRapidDuplicateKeys(t *testing.T) {
 	var cov strictJSONCoverage
 	envelope := strictOptions{AllowEmpty: true, AllowUnknown: true, AllowedTopLevel: rapidEnvelopeAllowedKeys}
 	foldPairs := [][2]string{
-		{"keep", "Keep"},     // Kelvin sign K
-		{"source", "ſource"}, // Latin long s
+		{"keep", string(rune(0x212A)) + "eep"},     // Kelvin sign K
+		{"source", string(rune(0x017F)) + "ource"}, // Latin long s
 		{"source", "SOURCE"},
 		{"machine", "MACHINE"},
 		{"contribution", "Contribution"},
 	}
 
-	rapid.Check(t, func(rt *rapid.T) {
+	rapidMultiSeed(t, func(rt *rapid.T) {
 		value := rapidJSONValue(rt, 1)
 		valueJSON, err := json.Marshal(value)
 		if err != nil {
@@ -340,7 +372,7 @@ func TestStrictJSONRapidDepthAndSize(t *testing.T) {
 	var cov strictJSONCoverage
 	envelope := strictOptions{AllowUnknown: true, AllowedTopLevel: rapidEnvelopeAllowedKeys}
 
-	rapid.Check(t, func(rt *rapid.T) {
+	rapidMultiSeed(t, func(rt *rapid.T) {
 		// Randomized depth on both sides of the fixed limit in every iteration.
 		underDepth := rapid.IntRange(1, maxNestDepth).Draw(rt, "depth-under")
 		overDepth := maxNestDepth + rapid.IntRange(1, 6).Draw(rt, "depth-over")
@@ -399,7 +431,7 @@ func TestStrictJSONRapidNullAndEmptyVariants(t *testing.T) {
 	nullCasings := []string{"NULL", "Null", "nuLL", "nul", "nullx"}
 	trailingValues := []string{"1", `"x"`, "{}", "[]", "true"}
 
-	rapid.Check(t, func(rt *rapid.T) {
+	rapidMultiSeed(t, func(rt *rapid.T) {
 		ws := wsChars[rapid.IntRange(0, len(wsChars)-1).Draw(rt, "ws")]
 		nullRaw := ws + "null" + ws
 		nullOpts := strictOptions{AllowEmpty: true, AllowNull: true, AllowUnknown: true}
@@ -446,5 +478,120 @@ func TestStrictJSONRapidNullAndEmptyVariants(t *testing.T) {
 	assertCoverage(t, cov, map[string]int{
 		"nullAccepted": 10, "nullRejected": 10, "nullMalformed": 10,
 		"nullTrailing": 10, "emptyAccepted": 10, "emptyRejected": 10,
+	})
+}
+
+// TestStrictJSONRapidUnicodeEscapes checks that valid \uXXXX and surrogate-pair escapes are accepted and decoded
+// correctly, while every unpaired surrogate escape (high or low, key or value, nested) is rejected.
+func TestStrictJSONRapidUnicodeEscapes(t *testing.T) {
+	var cov strictJSONCoverage
+	backslash := string(rune(0x5C))
+	uEscape := func(r rune) string { return fmt.Sprintf(backslash+"u%04x", r) }
+	pairEscape := func(r rune) string {
+		v := r - 0x10000
+		return uEscape(0xD800+(v>>10)) + uEscape(0xDC00+(v&0x3FF))
+	}
+	alphabet := []rune{'a', 'Z', '0', '_', rune(0x4E2D), rune(0xE9), rune(0x1F600), rune(0x20000)}
+	opts := strictOptions{AllowEmpty: true, AllowedTopLevel: []string{"chat", "query"}}
+
+	rapidMultiSeed(t, func(rt *rapid.T) {
+		n := rapid.IntRange(1, 8).Draw(rt, "length")
+		var rawJSON, want strings.Builder
+		for i := 0; i < n; i++ {
+			r := alphabet[rapid.IntRange(0, len(alphabet)-1).Draw(rt, "rune")]
+			mode := rapid.IntRange(0, 2).Draw(rt, "mode")
+			switch {
+			case r > 0xFFFF && mode != 0:
+				rawJSON.WriteString(pairEscape(r))
+				cov.surrogatePairs++
+			case r <= 0xFFFF && mode == 1:
+				rawJSON.WriteString(uEscape(r))
+				cov.nonSurrogateEscaped++
+			default:
+				rawJSON.WriteString(string(r))
+			}
+			want.WriteRune(r)
+		}
+		raw := `{"chat":"` + rawJSON.String() + `"}`
+		var dst struct {
+			Chat string `json:"chat"`
+		}
+		if err := strictDecodeObject([]byte(raw), &dst, opts); err != nil {
+			rt.Fatalf("valid escaped string rejected: %v (%s)", err, raw)
+		}
+		if dst.Chat != want.String() {
+			rt.Fatalf("decoded %q, want %q (%s)", dst.Chat, want.String(), raw)
+		}
+		cov.escapedStrings++
+
+		// A lone high or low surrogate escape is rejected wherever it appears.
+		high := uEscape(0xD800 + rune(rapid.IntRange(0, 0x3FF).Draw(rt, "high")))
+		low := uEscape(0xDC00 + rune(rapid.IntRange(0, 0x3FF).Draw(rt, "low")))
+		for _, raw := range []string{
+			`{"chat":"a` + high + `b"}`,
+			`{"chat":["` + high + `"]}`,
+			`{"` + high + `":1}`,
+			`{"chat":"` + high + high + `"}`,
+		} {
+			if err := strictValidateObject([]byte(raw), opts); !errors.Is(err, strictErrInvalidJSON) {
+				rt.Fatalf("unpaired high surrogate %s = %v, want invalid JSON", raw, err)
+			}
+			cov.loneHighRejected++
+		}
+		for _, raw := range []string{
+			`{"chat":"a` + low + `b"}`,
+			`{"chat":["` + low + `"]}`,
+			`{"` + low + `":1}`,
+			`{"chat":"` + low + high + `"}`,
+		} {
+			if err := strictValidateObject([]byte(raw), opts); !errors.Is(err, strictErrInvalidJSON) {
+				rt.Fatalf("unpaired low surrogate %s = %v, want invalid JSON", raw, err)
+			}
+			cov.loneLowRejected++
+		}
+
+		// An escaped backslash followed by "uD800" is literal text, not an escape.
+		escaped := `{"chat":"` + backslash + backslash + `uD800"}`
+		var lit struct {
+			Chat string `json:"chat"`
+		}
+		if err := strictDecodeObject([]byte(escaped), &lit, opts); err != nil {
+			rt.Fatalf("escaped backslash string rejected: %v (%s)", err, escaped)
+		}
+		if lit.Chat != backslash+"uD800" {
+			rt.Fatalf("escaped backslash decoded %q, want %q", lit.Chat, backslash+"uD800")
+		}
+		cov.escapedBackslash++
+
+		// Random payloads mixing valid and lone escapes never panic and only return declared sentinels.
+		var b strings.Builder
+		b.WriteString(`{"chat":"`)
+		for i := 0; i < rapid.IntRange(0, 6).Draw(rt, "escapes"); i++ {
+			switch rapid.IntRange(0, 4).Draw(rt, "escape-kind") {
+			case 0:
+				b.WriteString(uEscape(rune(rapid.IntRange(0, 0xFFFF).Draw(rt, "code-unit"))))
+			case 1:
+				b.WriteString(uEscape(rune(rapid.IntRange(0xD800, 0xDFFF).Draw(rt, "surrogate"))))
+			case 2:
+				b.WriteString(backslash + backslash)
+			case 3:
+				b.WriteString(backslash + `"`)
+			default:
+				b.WriteString("x")
+			}
+		}
+		b.WriteString(`"}`)
+		payload := []byte(b.String())
+		err := strictValidateObject(payload, opts)
+		if err != nil && !errors.Is(err, strictErrInvalidJSON) && !errors.Is(err, strictErrDuplicateKey) {
+			rt.Fatalf("random escape payload %s returned undeclared error %v", payload, err)
+		}
+		cov.randomEscapePayloads++
+	})
+
+	assertCoverage(t, cov, map[string]int{
+		"escapedStrings": 10, "surrogatePairs": 5, "loneHighRejected": 20,
+		"loneLowRejected": 20, "escapedBackslash": 10, "nonSurrogateEscaped": 5,
+		"randomEscapePayloads": 10,
 	})
 }

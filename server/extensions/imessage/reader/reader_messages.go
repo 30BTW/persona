@@ -209,8 +209,7 @@ WHERE j.chat_id = %d AND m.associated_message_type = 0%s ORDER BY j.message_date
 // message turns a row into what the app shows.
 func message(m msgRow, names *contacts, handles map[int64]string, files []Attachment) Message {
 	out := Message{ID: wire.MessageID(strconv.FormatInt(m.RowID, 10)), At: appleTime(m.Date), Kind: "message", FromMe: m.FromMe == 1,
-		Service: str(m.Service), Edited: m.Edited != 0, Unsent: m.Retracted != 0, Unread: m.FromMe == 0 && m.Read == 0,
-		Attachments: files}
+		Service: str(m.Service), Edited: m.Edited != 0, Unsent: m.Retracted != 0, Unread: m.FromMe == 0 && m.Read == 0}
 	if !out.FromMe {
 		if h, ok := handles[m.Handle]; ok {
 			out.Sender = &Person{Handle: h, Name: names.name(h)}
@@ -265,6 +264,8 @@ func message(m msgRow, names *contacts, handles map[int64]string, files []Attach
 	if out.Unsent {
 		return out
 	}
+	// Attachments belong only to visible messages: recalled messages and group-event lines never carry them.
+	out.Attachments = files
 	text, ok := m.text()
 	out.Text = text
 	out.Undecoded = !ok

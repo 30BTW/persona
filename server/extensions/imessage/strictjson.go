@@ -1,9 +1,10 @@
 // strictJSON provides strict single-object JSON validation and decoding for the imessage extension.
 //
 // It rejects non-object values, trailing tokens, excessive nesting or payload sizes, invalid UTF-8,
-// and duplicate object keys at any nesting level using Unicode simple case folding (unicode.SimpleFold),
-// matching Go's encoding/json struct field matching so alternate case or Unicode-folded variants
-// (such as U+017F Latin small letter long s or U+212A Kelvin sign) cannot duplicate or shadow keys.
+// unpaired UTF-16 surrogate escapes inside strings, and duplicate object keys at any nesting level using Unicode
+// simple case folding (unicode.SimpleFold), matching Go's encoding/json struct field matching so alternate case
+// or Unicode-folded variants (such as U+017F Latin small letter long s or U+212A Kelvin sign) cannot duplicate
+// or shadow keys.
 package imessage
 
 import (
@@ -22,7 +23,7 @@ const (
 )
 
 var (
-	// strictErrInvalidJSON reports malformed JSON, invalid UTF-8, or nesting depth overflow.
+	// strictErrInvalidJSON reports malformed JSON, invalid UTF-8, unpaired UTF-16 surrogate escapes, or nesting depth overflow.
 	strictErrInvalidJSON = errors.New("invalid JSON")
 	// strictErrNotObject reports a JSON value whose top-level token is not an object.
 	strictErrNotObject = errors.New("JSON value must be an object")
@@ -96,6 +97,9 @@ func strictValidateObject(raw []byte, opts strictOptions) error {
 	}
 	if !utf8.Valid(raw) {
 		return strictErrInvalidJSON
+	}
+	if err := validateUnicodeEscapes(raw); err != nil {
+		return err
 	}
 
 	knownByFolded := make(map[string]string, len(opts.AllowedTopLevel))
@@ -220,6 +224,84 @@ func strictValidateObject(raw []byte, opts strictOptions) error {
 			top.expectKey = true
 		}
 	}
+}
+
+// validateUnicodeEscapes rejects unpaired UTF-16 surrogate escapes inside JSON strings. Go's encoding/json
+// silently replaces a lone \uD800-\uDFFF escape with U+FFFD, so distinct wire payloads (a lone surrogate and a
+// literal replacement character) would decode to the same Go string. Surrogate pairs and all other escapes stay
+// valid; malformed escapes are left for the JSON decoder to report.
+func validateUnicodeEscapes(raw []byte) error {
+	inString := false
+	for i := 0; i < len(raw); {
+		c := raw[i]
+		if !inString {
+			if c == '"' {
+				inString = true
+			}
+			i++
+			continue
+		}
+		if c == '"' {
+			inString = false
+			i++
+			continue
+		}
+		if c != '\\' {
+			i++
+			continue
+		}
+		if i+1 >= len(raw) {
+			return nil
+		}
+		if raw[i+1] != 'u' {
+			i += 2
+			continue
+		}
+		u, ok := hex4(raw, i+2)
+		if !ok {
+			return nil
+		}
+		i += 6
+		switch {
+		case u >= 0xD800 && u <= 0xDBFF:
+			if i+6 > len(raw) || raw[i] != '\\' || raw[i+1] != 'u' {
+				return strictErrInvalidJSON
+			}
+			low, ok := hex4(raw, i+2)
+			if !ok {
+				return nil
+			}
+			if low < 0xDC00 || low > 0xDFFF {
+				return strictErrInvalidJSON
+			}
+			i += 6
+		case u >= 0xDC00 && u <= 0xDFFF:
+			return strictErrInvalidJSON
+		}
+	}
+	return nil
+}
+
+// hex4 decodes the four hex digits at raw[at:at+4].
+func hex4(raw []byte, at int) (uint32, bool) {
+	if at < 0 || at+4 > len(raw) {
+		return 0, false
+	}
+	var v uint32
+	for _, c := range raw[at : at+4] {
+		v <<= 4
+		switch {
+		case c >= '0' && c <= '9':
+			v |= uint32(c - '0')
+		case c >= 'a' && c <= 'f':
+			v |= uint32(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			v |= uint32(c-'A') + 10
+		default:
+			return 0, false
+		}
+	}
+	return v, true
 }
 
 // strictDecodeObject validates raw with strictValidateObject and, when non-empty and out is non-nil,

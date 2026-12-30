@@ -37,11 +37,12 @@ func safeSMSHandle(h string) string {
 	return h
 }
 
-// sanitizeDisplayName removes control characters, line breaks, and bidirectional format characters from an
+// sanitizeDisplayName removes control characters, line breaks (including U+2028 LINE SEPARATOR and U+2029
+// PARAGRAPH SEPARATOR, which are not control characters), and bidirectional format characters from an
 // external machine display name and trims surrounding whitespace.
 func sanitizeDisplayName(s string) string {
 	cleaned := strings.Map(func(r rune) rune {
-		if r == '\r' || r == '\n' || r == '\t' {
+		if r == '\r' || r == '\n' || r == '\t' || r == 0x2028 || r == 0x2029 {
 			return ' '
 		}
 		if unicode.IsControl(r) || isBidiFormat(r) {

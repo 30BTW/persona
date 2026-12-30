@@ -24,14 +24,15 @@ func decodeSelectedMachine(raw json.RawMessage) (string, bool) {
 	return cfg.Machines[0], true
 }
 
-// isValidMachineID rejects empty values, surrounding whitespace, and control/space runes so a machine id
-// cannot smuggle command-line options or control characters into later host calls.
+// isValidMachineID admits only printable, whitespace-free machine identifiers. Machine ids are echoed in status
+// and error text, so control characters, Unicode format characters (bidirectional overrides, zero-width joiners)
+// and line/paragraph separators are rejected before they can spoof that text.
 func isValidMachineID(id string) bool {
 	if id == "" || strings.TrimSpace(id) != id {
 		return false
 	}
 	for _, r := range id {
-		if unicode.IsControl(r) || unicode.IsSpace(r) {
+		if unicode.IsSpace(r) || !unicode.IsPrint(r) {
 			return false
 		}
 	}
