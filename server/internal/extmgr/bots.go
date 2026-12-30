@@ -477,10 +477,14 @@ func (h *Manager) botTargetLocked() botlink.Target {
 		}
 		return botlink.TargetOf(nil, false)
 	}
+	return botlink.TargetOf(h.botClientLocked(appID, secret, domain), true)
+}
+
+func (h *Manager) botClientLocked(appID, secret, domain string) botport.Client {
 	if provider, ok := h.botTokenProviderLocked(); ok {
-		return botlink.TargetOf(botport.NewWithTokens(appID, h.botTokenSource(provider, appID, domain), domain, nil), true)
+		return botport.NewWithTokens(appID, h.botTokenSource(provider, appID, domain), domain, nil)
 	}
-	return botlink.TargetOf(botport.New(appID, secret, domain), true)
+	return botport.New(appID, secret, domain)
 }
 
 // botTarget re-reads the target under bots.mu after the old connection exits.

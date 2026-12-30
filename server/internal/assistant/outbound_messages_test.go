@@ -1383,7 +1383,7 @@ func TestOutboundStandingBotGroupReplyVerificationAndFailClosed(t *testing.T) {
 		})
 		send := botConn.sendFn
 		botConn.sendFn = func(ctx context.Context, req connector.OutboundSend) (connector.OutboundSendResult, error) {
-			if outboundvoice.AllowsDispatch(ctx, botConn.ID(), req.OptionKey, true) {
+			if outboundvoice.AllowsDispatch(ctx, botConn.ID(), req.OptionKey, nil) {
 				t.Error("standing grant lost its host-only restriction before dispatch")
 			}
 			return send(ctx, req)

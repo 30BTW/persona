@@ -112,10 +112,10 @@ func TestFeishuQuoteReplyToOwnNotificationKeepsSourceAndQuote(t *testing.T) {
 		ids = ids[1:]
 		return map[string]any{"message_id": id}, nil
 	})
-	if err := e.s.feishuPushTold(context.Background(), "server", "m1", "First notification", "First original body", "", nil); err != nil {
+	if err := e.s.feishuPushToldFor(context.Background(), "", "server", "m1", "First notification", "First original body", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.s.feishuPushTold(context.Background(), "server", "c1x1x1", "Second notification", "Second original body", "", nil); err != nil {
+	if err := e.s.feishuPushToldFor(context.Background(), "", "server", "c1x1x1", "Second notification", "Second original body", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	target := e.s.larkModule().Route("", "om_notice_work")

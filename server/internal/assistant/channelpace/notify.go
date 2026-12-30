@@ -38,7 +38,7 @@ type NotifyPort interface {
 	// IsMainOn reports whether machine/session is the assistant's main conversation.
 	IsMainOn(ctx context.Context, machine, session string) bool
 	// TaskOfConversation names the scheduled task whose own conversation this is ("" when none).
-	TaskOfConversation(ctx context.Context, machine, session string) string
+	TaskOfConversation(ctx context.Context, machine, session string) (label, groupChannel string)
 	// QuietTaskTurn reports a quiet task agent's turn that must not reach channels.
 	QuietTaskTurn(ctx context.Context, machine, session string) bool
 	// Session reads one conversation row from the hub.
@@ -61,8 +61,7 @@ type NotifyPort interface {
 	Logf(format string, args ...any)
 }
 
-// PushTold sends a push to every eligible channel, reporting each copy to r. It is the moved body of the root
-// channelPushTold, with the root effects behind p. The caller owns the parent timeout and the report's lifecycle.
+// PushTold reports one copy per eligible destination. An addressed group job never becomes a private copy.
 func PushTold(parent context.Context, p NotifyPort, machine, session, title, body, ref string, took func(id string) bool,
 	r *pushgrade.CopyReport) (map[string]error, error) {
 	ctx, cancel := context.WithTimeout(parent, 30*time.Second)
@@ -71,10 +70,11 @@ func PushTold(parent context.Context, p NotifyPort, machine, session, title, bod
 		r.Going()
 		return nil, err
 	}
+	_, group := p.TaskOfConversation(ctx, machine, session)
 	var to []string
 	var copies []pushgrade.Copy
 	for _, v := range p.TextChannels(ctx) {
-		if v.Capabilities.Push && FeatureOn(v, channel.FeaturePushes) && (took == nil || !took(v.ID)) {
+		if v.ID != group && v.Capabilities.Push && FeatureOn(v, channel.FeaturePushes) && (took == nil || !took(v.ID)) {
 			to = append(to, v.ID)
 			copies = append(copies, pushgrade.Copy{Channel: v.ID, Name: cmp.Or(v.Name, v.ID)})
 		}
@@ -117,7 +117,7 @@ func MirrorChecked(ctx context.Context, p NotifyPort, machine, session string, q
 		return
 	}
 	main := p.IsMainOn(ctx, machine, session)
-	task := p.TaskOfConversation(ctx, machine, session)
+	task, group := p.TaskOfConversation(ctx, machine, session)
 	if !main && task == "" {
 		return
 	}
@@ -138,6 +138,8 @@ func MirrorChecked(ctx context.Context, p NotifyPort, machine, session string, q
 	var ids []string
 	for _, v := range to {
 		switch {
+		case v.ID == group:
+			continue // an explicit group target never becomes a private copy
 		case p.RepliedLately(v.ID, machine, session):
 			continue // channel_reply already answered this channel
 		case FeatureOn(v, channel.FeaturePushes) && p.PushedLately(v.ID, machine, session):

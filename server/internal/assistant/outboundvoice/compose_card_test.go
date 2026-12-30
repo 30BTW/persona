@@ -1,8 +1,10 @@
 package outboundvoice
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"strings"
 	"testing"
 	"unicode"
@@ -935,6 +937,30 @@ func TestSendCapabilityDoesNotAuthorizeGroupBot(t *testing.T) {
 				o.OptionKey = "bot_invite"
 			}
 			check(o)
+		}
+	})
+}
+
+func TestRapidGrantCannotOutliveItsDispatchOwner(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		kind := rapid.SampledFrom([]string{"standing_authorization", KindCompositeOneShot}).Draw(rt, "approval")
+		held := capabilitywire.FirstTenure()
+		ctx := WithApprovalKind(context.Background(), kind, nil)
+		for step := range rapid.IntRange(1, 20).Draw(rt, "changes") {
+			if step > 0 {
+				held.Generation++
+				if step%2 == 1 {
+					held.Owner, held.Extension = capabilitywire.OwnerExtension, "successor"
+				} else {
+					held.Owner, held.Extension = capabilitywire.OwnerBuiltin, ""
+				}
+			}
+			verified := rapid.Bool().Draw(rt, "verified")
+			option := rapid.SampledFrom([]string{"bot", GroupBotPrefix + strings.Repeat("a", 32), "bot_invite"}).Draw(rt, "option")
+			allowed := AllowsDispatch(ctx, "larkcli", option, func(before capabilitywire.Tenure) bool { return verified && before == held })
+			if allowed != (step == 0 && verified && option != "bot_invite") {
+				rt.Fatalf("authorization changed after %d transfers", step)
+			}
 		}
 	})
 }

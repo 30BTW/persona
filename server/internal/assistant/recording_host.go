@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -149,10 +150,10 @@ func (h recordingHost) ChannelsPushed(machine, session, title, body string) {
 	h.s.channelsPushed(machine, session, title, body)
 }
 func (h recordingHost) FeishuPushKeyed(ctx context.Context, machine, session, title, body, key string) error {
-	return h.s.feishuPushKeyed(ctx, machine, session, title, body, key)
+	return h.s.feishuPushToldFor(ctx, "", machine, session, title, body, key, nil)
 }
 func (h recordingHost) ChannelPushTo(ctx context.Context, machine, session, title, body, ref string, took func(id string) bool) (map[string]error, error) {
-	return h.s.channelPushTo(ctx, machine, session, title, body, ref, took)
+	return channelpace.PushTold(ctx, channelPorts{h.s}, machine, session, title, body, ref, took, nil)
 }
 
 func (h recordingHost) ApplyModel(ctx context.Context, purpose string, params map[string]any) error {

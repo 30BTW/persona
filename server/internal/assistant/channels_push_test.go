@@ -24,7 +24,7 @@ func TestFeishuPushesAreSkippedWithoutTheLarkModule(t *testing.T) {
 	ctx := context.Background()
 
 	report := pushgrade.NewCopyReport(1)
-	if err := s.feishuPushTold(ctx, "m1", "s1", "title", "body", "", report); err != nil {
+	if err := s.feishuPushToldFor(ctx, "", "m1", "s1", "title", "body", "", report); err != nil {
 		t.Fatalf("pushTold: %v", err)
 	}
 	copies := report.Answer()
@@ -54,7 +54,7 @@ func TestFeishuPushWithTheModuleOnIsNotSkipped(t *testing.T) {
 	needsLarkLayer(t)
 	s := newTestService(t, newFakeHub())
 	report := pushgrade.NewCopyReport(1)
-	_ = s.feishuPushTold(t.Context(), "m1", "s1", "title", "body", "", report)
+	_ = s.feishuPushToldFor(t.Context(), "", "m1", "s1", "title", "body", "", report)
 	for _, copy := range report.Answer() {
 		if copy.State == pushgrade.CopySkipped {
 			t.Fatalf("skipped with the module on: %+v", copy)

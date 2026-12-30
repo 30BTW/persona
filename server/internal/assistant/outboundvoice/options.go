@@ -9,38 +9,57 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/cliwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Only this host-owned sender participates in group grants. Dispatch also
-// verifies the installed implementation. A manifest cannot extend this policy.
-var hostGroupBot = assistantwire.InboxOutboundOption{
+// This is the durable route a grant names. A grant survives handover, but
+// each attempt is bound to the verified sender serving that route.
+var groupGrant = assistantwire.InboxOutboundOption{
 	Connector: cliwire.ConnectorID, OptionKey: "bot", Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup,
 }
 
 // AuthorizedBotGroup checks the exact route for a standing or composite send.
 func AuthorizedBotGroup(channel, target, identity string) bool {
-	return channel == hostGroupBot.Connector && identity == string(hostGroupBot.Identity) && ValidMessageChat(target)
+	return channel == groupGrant.Connector && identity == string(groupGrant.Identity) && ValidMessageChat(target)
 }
 
-type approvalKindKey struct{}
+type dispatchOwnerKey struct{}
 
-// WithApprovalKind carries just the approval kind to the local dispatch check.
-func WithApprovalKind(ctx context.Context, kind string) context.Context {
-	return context.WithValue(ctx, approvalKindKey{}, kind)
-}
-
-// AllowsDispatch checks the current registration after a grant's read-only
-// probe. Installed programs cannot inherit a host sender by replacing it.
-func AllowsDispatch(ctx context.Context, source, option string, proxy bool) bool {
-	kind, _ := ctx.Value(approvalKindKey{}).(string)
+// WithApprovalKind takes the ownership snapshot before authorization. Only
+// the local hand-off to the manager sees it. The grant itself never changes.
+func WithApprovalKind(ctx context.Context, kind string, store any) context.Context {
 	if kind != "standing_authorization" && kind != KindCompositeOneShot {
+		return ctx
+	}
+	held := capabilitywire.FirstTenure()
+	if reader, ok := store.(capabilitywire.TenureReader); ok {
+		if hold := botport.ChannelHold(channel.Feishu, 0); hold != nil {
+			var err error
+			held, err = reader.CapabilityTenure(ctx, hold.Capability)
+			if err != nil {
+				held = capabilitywire.Tenure{}
+			}
+		}
+	}
+	return context.WithValue(ctx, dispatchOwnerKey{}, held)
+}
+
+// AllowsDispatch checks an automatic send immediately before dispatch.
+func AllowsDispatch(ctx context.Context, source, option string, verify func(capabilitywire.Tenure) bool) bool {
+	held, automatic := ctx.Value(dispatchOwnerKey{}).(capabilitywire.Tenure)
+	if !automatic {
 		return true
 	}
-	return !proxy && source == hostGroupBot.Connector && option == hostGroupBot.OptionKey
+	if source != groupGrant.Connector || option != groupGrant.OptionKey && !IsGroupBotKey(proto.SenderKey(source+":"+option)) {
+		return false
+	}
+	return held.Generation > 0 && verify != nil && verify(held)
 }
 
 // GroupBotPrefix keeps the existing grant channel, but binds the prepared sender
@@ -70,15 +89,19 @@ func validGroupRequest(target, account, reply string, thread bool) bool {
 // never an alias for the group the owner authorized.
 func verifiedGroupRoute(o assistantwire.InboxOutboundOption, target string) bool {
 	return !o.Disabled && AuthorizedBotGroup(o.Connector, target, string(o.Identity)) &&
-		o.ChatScope == hostGroupBot.ChatScope && string(o.Key) == o.Connector+":"+o.OptionKey &&
+		o.ChatScope == groupGrant.ChatScope && string(o.Key) == o.Connector+":"+o.OptionKey &&
 		(o.DispatchTarget == "" || o.DispatchTarget == target) && (o.ResolvedTarget == "" || o.ResolvedTarget == target)
 }
 
-// CompositeBotOption admits only the host's verified ordinary group bot.
+// CompositeBotOption selects the approved bot for one exact group.
 func CompositeBotOption(options []assistantwire.InboxOutboundOption, target string) (*assistantwire.InboxOutboundOption, bool) {
+	if len(options) == 1 && IsGroupBotKey(options[0].Key) {
+		o := &options[0]
+		return o, o.DispatchTarget == target && o.ResolvedTarget == target && verifiedGroupRoute(*o, target)
+	}
 	for i := range options {
 		o := &options[i]
-		if o.Connector == hostGroupBot.Connector && o.OptionKey == hostGroupBot.OptionKey {
+		if o.Connector == groupGrant.Connector && o.OptionKey == groupGrant.OptionKey {
 			if !verifiedGroupRoute(*o, target) {
 				return nil, false
 			}
@@ -94,14 +117,13 @@ func StandingBotOption(options []assistantwire.InboxOutboundOption, target, gran
 	if grantTarget != "" && grantTarget != target {
 		return nil
 	}
-	if len(options) == 1 && IsGroupBotKey(options[0].Key) {
-		o := &options[0]
-		if grantTarget == target && o.DispatchTarget == target && o.ResolvedTarget == target && verifiedGroupRoute(*o, target) {
-			return o
-		}
+	if len(options) == 1 && IsGroupBotKey(options[0].Key) && grantTarget != target {
 		return nil
 	}
-	o, _ := CompositeBotOption(options, target)
+	o, ok := CompositeBotOption(options, target)
+	if !ok {
+		return nil
+	}
 	return o
 }
 

@@ -693,7 +693,7 @@ func TestCompositeOneShotPreparedOutboundGroupAndDMGuard(t *testing.T) {
 					id: "larkcli", name: "Lark via lark-cli",
 					prepareFn: tc.prepareFn,
 					sendFn: func(ctx context.Context, req connector.OutboundSend) (connector.OutboundSendResult, error) {
-						if outboundvoice.AllowsDispatch(ctx, "larkcli", req.OptionKey, true) {
+						if outboundvoice.AllowsDispatch(ctx, "larkcli", req.OptionKey, nil) {
 							t.Error("one-shot grant lost its host-only restriction before dispatch")
 						}
 						return connector.OutboundSendResult{

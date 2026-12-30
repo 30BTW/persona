@@ -182,6 +182,7 @@ func (s Sender) SendBot(ctx context.Context, chosen *assistantwire.InboxOutbound
 	if err != nil {
 		return false, err
 	}
+	ctx = outboundvoice.WithApprovalKind(ctx, "standing_authorization", s.base.Store())
 	grant, err := MatchMessage(ctx, s.base, channel, target, a.Scenario, identity)
 	if err != nil {
 		return false, err
@@ -287,7 +288,7 @@ func (s Sender) SendPreparedOutbound(ctx context.Context, chosen *assistantwire.
 		}
 		var out assistantwire.InboxOutboundSendResult
 		params := outboundvoice.PreparedSendParams(*chosen, sendID, channel, dispatchTarget, sendText, mentions, replyTo, replyInThread, sendApproval.AccountScope)
-		if callErr := s.base.AppCall(outboundvoice.WithApprovalKind(ctx, sendApproval.Kind), assistantwire.AppInbox, assistantwire.InboxOutboundSend, params, &out); callErr != nil {
+		if callErr := s.base.AppCall(ctx, assistantwire.AppInbox, assistantwire.InboxOutboundSend, params, &out); callErr != nil {
 			return approvaldurable.AuditedSendSettlement{}, callErr
 		}
 		if out.Outcome == connectorwire.OutboundOutcomeUnavailable && outboundvoice.IsGroupBotKey(chosen.Key) {

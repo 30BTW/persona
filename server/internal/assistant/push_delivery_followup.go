@@ -135,6 +135,9 @@ func (s *Service) runP0FeishuFallback(ctx context.Context, rec assistantwire.Not
 		s.logf("assistant: P0 Feishu fallback skipped duplicate send for %s (already copied to Feishu)", rec.ID)
 		return assistantwire.PushFallbackSent, ""
 	}
+	if _, ok := s.pluginChannel(ctx, channel.Feishu); ok {
+		return assistantwire.PushFallbackNotConfigured, ""
+	}
 	if s.larkAbsent() {
 		return assistantwire.PushFallbackNotConfigured, ""
 	}

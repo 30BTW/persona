@@ -31,7 +31,7 @@ func (s *Service) urgentcall() *urgentcall.Component {
 	s.urgentcallComponent.CompareAndSwap(nil, assembly.NewUrgentCall(s, s, assembly.UrgentCallPorts{
 		Presence: s.urgentCallPresence,
 		ChannelsCopied: func(machine, session, title, body string) {
-			s.channelsCopied(machine, session, title, body)
+			s.channelsCopiedFor("", machine, session, title, body)
 		},
 		ChannelsPushed: s.channelsPushed,
 		ExitRedacts:    s.exitRedacts,

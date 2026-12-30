@@ -23,15 +23,13 @@ import (
 func (s *Service) feishuPush(machine, session, title, body string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	_ = s.feishuPushKeyed(ctx, machine, session, title, body, "")
-}
-func (s *Service) feishuPushKeyed(ctx context.Context, machine, session, title, body, key string) error {
-	return s.feishuPushTold(ctx, machine, session, title, body, key, nil)
-}
-func (s *Service) feishuPushTold(ctx context.Context, machine, session, title, body, key string, r *pushgrade.CopyReport) error {
-	return s.feishuPushToldFor(ctx, "", machine, session, title, body, key, r)
+	_ = s.feishuPushToldFor(ctx, "", machine, session, title, body, "", nil)
 }
 func (s *Service) feishuPushToldFor(ctx context.Context, notifID, machine, session, title, body, key string, r *pushgrade.CopyReport) error {
+	if _, ok := s.pluginChannel(ctx, channel.Feishu); ok {
+		r.Going()
+		return nil
+	}
 	if s.larkAbsent() {
 		r.Skipped(channel.Feishu)
 		return nil
@@ -95,6 +93,9 @@ func (s *Service) feishuMirror(ctx context.Context, machine, session string) {
 	s.feishuMirrorChecked(ctx, machine, session, false)
 }
 func (s *Service) feishuMirrorChecked(ctx context.Context, machine, session string, quietCleared bool) {
+	if _, ok := s.pluginChannel(ctx, channel.Feishu); ok {
+		return
+	}
 	if s.meetingHooks().JustMeNow(machine, session) {
 		return
 	}

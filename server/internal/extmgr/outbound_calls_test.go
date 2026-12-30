@@ -269,7 +269,7 @@ func TestExtmgrOutboundSendSingleChannelAndNoFallback(t *testing.T) {
 
 	// A plugin that claims the host route may still offer a manual send.
 	for _, kind := range []string{"standing_authorization", outboundvoice.KindCompositeOneShot} {
-		ctx := outboundvoice.WithApprovalKind(t.Context(), kind)
+		ctx := outboundvoice.WithApprovalKind(t.Context(), kind, nil)
 		res, err := m.outboundSend(ctx, assistantwire.InboxOutboundSendParams{Connector: "larkcli", OptionKey: "bot", RequestKey: "grant", Channel: "larkcli", Target: "oc_example_group", Text: "approved"})
 		if err != nil || res.Outcome != connector.OutboundOutcomeUnavailable || botConn.sendCalls.Load() != 0 || plugConn.sendCalls.Load() != 0 {
 			t.Fatalf("misdirected %s: %+v, %v", kind, res, err)
@@ -1428,7 +1428,7 @@ func TestSendCapabilityAloneCannotExecuteGrant(t *testing.T) {
 				rt.Fatalf("probe %s: %+v, %v", id, prep, err)
 			}
 			if id == "larkcli" {
-				ctx := outboundvoice.WithApprovalKind(t.Context(), "standing_authorization")
+				ctx := outboundvoice.WithApprovalKind(t.Context(), "standing_authorization", nil)
 				if out, err := m.outboundSend(ctx, p); err != nil || out.Outcome != connector.OutboundOutcomeSent {
 					rt.Fatalf("host sender rejected: %+v, %v", out, err)
 				}
@@ -1438,7 +1438,7 @@ func TestSendCapabilityAloneCannotExecuteGrant(t *testing.T) {
 				rt.Fatal(err)
 			}
 			for _, kind := range []string{"standing_authorization", outboundvoice.KindCompositeOneShot} {
-				ctx := outboundvoice.WithApprovalKind(t.Context(), kind)
+				ctx := outboundvoice.WithApprovalKind(t.Context(), kind, nil)
 				out, err := m.outboundSend(ctx, p)
 				if err != nil || out.Outcome != connector.OutboundOutcomeUnavailable || out.Reason != "" {
 					rt.Fatalf("replacement %s used %s: %+v, %v", id, kind, out, err)

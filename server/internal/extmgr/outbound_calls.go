@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -401,7 +402,7 @@ func (h *Manager) outboundSend(ctx context.Context, p assistantwire.InboxOutboun
 		}, nil
 	}
 
-	if !outboundvoice.AllowsDispatch(ctx, connID, optKey, c.Manifest().Proxy) {
+	if !outboundvoice.AllowsDispatch(ctx, connID, optKey, func(held capabilitywire.Tenure) bool { return h.groupOwner(ctx, c) == held }) {
 		return assistantwire.InboxOutboundSendResult{Outcome: connectorwire.OutboundOutcomeUnavailable}, nil
 	}
 

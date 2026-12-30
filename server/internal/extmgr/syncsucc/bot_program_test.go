@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,9 +19,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/capabilitywire"
+	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/serve"
@@ -108,11 +113,13 @@ func (p *program) say(t *testing.T, method, params string) spoken {
 // botStore is the database with saves of the bot's settings, and reads of its owner, that can fail.
 type botStore struct {
 	*db.DB
-	url    string
-	fail   atomic.Bool
-	unread atomic.Bool
-	asked  atomic.Int32           // reads of the owner that failed
-	after  atomic.Pointer[func()] // done once the owner was asked for alone
+	config     extmgr.FeishuBotConfig
+	unverified bool
+	url        string
+	fail       atomic.Bool
+	unread     atomic.Bool
+	asked      atomic.Int32           // reads of the owner that failed
+	after      atomic.Pointer[func()] // done once the owner was asked for alone
 }
 
 func (s *botStore) CapabilityTenure(ctx context.Context, capability string) (capabilitywire.Tenure, error) {
@@ -234,6 +241,9 @@ func startSuccessor(t *testing.T, store *botStore) *successor {
 	now := time.Now().UTC()
 	row := extension.Record{Granted: extension.Permissions{Storage: &extension.StoragePermission{Records: []string{"chat"}}}, ID: "lark", Source: extension.SourceInstalled, Origin: extension.MarketOrigin(extension.MarketID(spec), "lark"),
 		MarketKey: extension.Official.SigningKey, Version: "1.0.0", Manifest: json.RawMessage(files[extension.ManifestFile]), Enabled: true, InstalledAt: now, UpdatedAt: now}
+	if store.unverified {
+		row.MarketKey = ""
+	}
 	for name, body := range files {
 		path := filepath.Join(dir, "home", "extensions", "installed", row.StorageKey(), row.Version, name)
 		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(body), 0o755)); err != nil {
@@ -244,7 +254,7 @@ func startSuccessor(t *testing.T, store *botStore) *successor {
 		t.Fatal(err)
 	}
 	s.manager = extmgr.New(extmgr.Options{Dir: filepath.Join(dir, "home"), Store: store, Lang: func() i18n.Lang { return i18n.En },
-		Config: &extmgr.Config{Listen: ":18660", Token: "synthetic", PublicURL: "http://hub.example:18660"},
+		Config: &extmgr.Config{Bots: extmgr.BotsConfig{Feishu: store.config}, Listen: ":18660", Token: "synthetic", PublicURL: "http://hub.example:18660"},
 		Assistant: func(_ context.Context, method string, params json.RawMessage) (json.RawMessage, error) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -705,5 +715,109 @@ func TestProgramMustUseTheSavedChat(t *testing.T) {
 	}
 	if len(s.took(assistantwire.MethodChannelReceive)) != 0 {
 		t.Fatal("unverified owner message delivered")
+	}
+}
+
+type grantStore struct{ store *botStore }
+
+func (g grantStore) Store() platform.Store { return g.store }
+func (grantStore) Call(context.Context, string, string, any, any) error {
+	return errors.New("unexpected device call while matching grant")
+}
+
+func TestGroupGrantFollowsOnlyVerifiedBot(t *testing.T) {
+	store := successorStore(t)
+	var sent atomic.Int32
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			fmt.Fprint(w, `{"code":0,"tenant_access_token":"example","expire":7200}`)
+		case "/open-apis/im/v1/chats/oc_group":
+			fmt.Fprint(w, `{"code":0,"data":{"chat_mode":"group"}}`)
+		case "/open-apis/im/v1/chats/oc_group/members/is_in_chat":
+			fmt.Fprint(w, `{"code":0,"data":{"is_in_chat":true}}`)
+		case "/open-apis/im/v1/messages":
+			var body struct {
+				ID string `json:"receive_id"`
+			}
+			if json.NewDecoder(r.Body).Decode(&body) != nil || body.ID != "oc_group" {
+				t.Errorf("wrong target %q", body.ID)
+			}
+			sent.Add(1)
+			fmt.Fprint(w, `{"code":0,"data":{"message_id":"om_sent"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(platform.Close)
+	store.config = extmgr.FeishuBotConfig{AppID: "cli_example", AppSecret: "example", Domain: platform.URL}
+	settings := strings.Replace(groupBot, `"app_id":"cli_example","token_source":"extension","token_provider":"example/tokens","domain":"http://127.0.0.1:1"`, `"topic_chats":[{"chat_id":"oc_group"}]`, 1)
+	if err := store.PutSetting(t.Context(), "bots.feishu", json.RawMessage(settings)); err != nil {
+		t.Fatal(err)
+	}
+	p := assistantwire.InboxOutboundPrepareParams{Connector: "larkcli", Channel: "larkcli", Target: "oc_group", Text: "Update", IncludeGroupBot: true, DefaultIdentity: connectorwire.OutboundIdentityBot}
+	grant := standing.StandingAuthorization{ID: "sa_updates", Actions: []string{"send"}, Source: "settings", Quote: "Send updates in the example group.", GrantedAt: time.Now().UTC(), Reversible: true, Messages: &standing.MessageAuthorization{Channel: p.Channel, Target: p.Target, Scenario: "assistant_message", Identity: "bot"}}
+	if err := store.PutSetting(t.Context(), standing.Key, standing.StandingAuthorizations{Revision: 1, Authorizations: []standing.StandingAuthorization{grant}}); err != nil {
+		t.Fatal(err)
+	}
+	var initial string
+	var stale context.Context
+	var want int32
+	for i, to := range []capabilitywire.Owner{capabilitywire.OwnerBuiltin, capabilitywire.OwnerExtension, capabilitywire.OwnerBuiltin, capabilitywire.OwnerExtension} {
+		if i != 0 {
+			store.hand(t, to)
+		}
+		for _, scope := range [][3]string{{p.Target, "assistant_message", "bot"}, {p.Target + "_other", "assistant_message", "bot"}, {p.Target, "inbox_reply", "bot"}, {p.Target, "assistant_message", "user"}} {
+			match, err := standing.MatchMessage(t.Context(), grantStore{store}, p.Channel, scope[0], scope[1], scope[2])
+			exact := scope[0] == p.Target && scope[1] == "assistant_message" && scope[2] == "bot"
+			if err != nil || (match != nil) != exact || match != nil && match.ID != grant.ID {
+				t.Fatalf("step %d scope %v matched %+v err=%v", i, scope, match, err)
+			}
+		}
+		store.unverified = i == 3
+		s := startSuccessor(t, store)
+		if !store.unverified {
+			s.program()
+		}
+		res, err := extmgr.OutboundPreparer(s.manager)(t.Context(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opt := outboundvoice.StandingBotOption(res.Options, p.Target, p.Target)
+		if store.unverified {
+			if opt != nil {
+				t.Fatal("unverified installation offered a grant")
+			}
+			s.stop()
+			break
+		}
+		if opt == nil || i != 0 && initial != opt.OptionKey {
+			t.Fatalf("changed sender after handover %d: %+v", i, res.Options)
+		}
+		initial = opt.OptionKey
+		send := func(ctx context.Context, allowed bool) {
+			params := outboundvoice.PreparedSendParams(*opt, fmt.Sprintf("outbound:%d-%d-%v", i, want, allowed), p.Channel, p.Target, p.Text, nil, "", false, "default")
+			raw, _ := json.Marshal(params)
+			result, handled, err := s.manager.AppCall(ctx, assistantwire.AppCall{AppID: assistantwire.AppInbox, Method: assistantwire.InboxOutboundSend, Params: raw})
+			var got assistantwire.InboxOutboundSendResult
+			if allowed {
+				want++
+			}
+			if err != nil || !handled || json.Unmarshal(result, &got) != nil || (got.Outcome == connectorwire.OutboundOutcomeSent) != allowed || sent.Load() != want {
+				t.Fatalf("step %d allowed=%t result=%s err=%v writes=%d want=%d", i, allowed, result, err, sent.Load(), want)
+			}
+		}
+		if stale != nil {
+			send(stale, false)
+		}
+		for _, kind := range []string{"standing_authorization", outboundvoice.KindCompositeOneShot} {
+			stale = outboundvoice.WithApprovalKind(t.Context(), kind, store)
+			send(stale, true)
+		}
+		store.unread.Store(true)
+		send(stale, false)
+		store.unread.Store(false)
+		s.stop()
 	}
 }

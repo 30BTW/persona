@@ -618,6 +618,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 				}
 				if !needsPrivacyReview && !hasVoiceHardBlocks {
 					sendApproval := a
+					ctx := outboundvoice.WithApprovalKind(ctx, outboundvoice.KindCompositeOneShot, s.store())
 					curIdentity, hasConsumed, consumeErr := sender.ConsumeBot(ctx, compositeMatcher, machine, session, in.Channel, in.Target, payloadHash, &sendApproval)
 					if consumeErr != nil {
 						return "", consumeErr

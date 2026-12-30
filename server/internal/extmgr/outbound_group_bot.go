@@ -2,16 +2,15 @@ package extmgr
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/cliwire"
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/extmgr/botguard"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -24,59 +23,65 @@ func (h *Manager) offerGroupBot(p assistantwire.InboxOutboundPrepareParams, filt
 		(h.connectorOf(cliwire.ConnectorID) == nil || !h.connectors.Enabled(cliwire.ConnectorID))
 }
 
-// groupBotSnapshot applies the scheduled delivery allowlist to a group only.
-// A connection, a pairing and the owner's opt-in are all necessary. Do not
-// hold the settings lock over the network reads or the actual write.
-func (h *Manager) groupBotSnapshot(chat string) (botport.Client, string) {
-	// A late approval cannot retain a fallback that a fresh prepare would
-	// no longer offer. Do not redirect its payload to the newly enabled CLI.
-	if h.connectors.Get(cliwire.ConnectorID) != nil && h.connectors.Enabled(cliwire.ConnectorID) {
-		return nil, ""
+// groupOwner verifies the registered implementation, including its active
+// process. A connector cannot make itself the successor by declaring an id.
+func (h *Manager) groupOwner(ctx context.Context, c connector.Connector) capabilitywire.Tenure {
+	rule := h.successorRule()
+	held, err := rule.Holder(ctx, h.store, "channel")
+	if err != nil {
+		return capabilitywire.Tenure{}
 	}
-	if h.cfg == nil || !botport.Available(h.modules()) || h.drQuarantined() ||
+	proxy := c != nil && c.Manifest().Proxy
+	if held.Owner == capabilitywire.OwnerBuiltin && !proxy {
+		return held
+	}
+	id, ok := rule.IDFor("channel")
+	if !ok || h.extensions == nil || !rule.MayRegister("channel", id, string(held.Extension), held, h.extensions.reg) {
+		return capabilitywire.Tenure{}
+	}
+	hp := h.extensions.runtimeAt(string(held.Extension))
+	if hp == nil || hp.proc == nil || hp.botOwner.Generation(hp.proc.Run()) != held.Generation || proxy && h.extensions.ownerOf(c) != hp {
+		return capabilitywire.Tenure{}
+	}
+	return held
+}
+
+func (h *Manager) groupBotSnapshot(chat string, held capabilitywire.Tenure) (botport.Client, string) {
+	if held.Generation == 0 || h.connectors.Get(cliwire.ConnectorID) != nil && h.connectors.Enabled(cliwire.ConnectorID) || h.cfg == nil || !botport.Available(h.modules()) || h.drQuarantined() ||
 		outboundvoice.TargetExcludedByVisibility(h.cfg.Inbox.Visibility, cliwire.ConnectorID, "lark", chat, chat, chat, connectorwire.OutboundChatScopeGroup) {
 		return nil, ""
 	}
 	b := &h.bots
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	set, api := b.set, h.bots.link.Client()
-	if !b.loaded || !set.Enabled || api == nil || !h.bots.link.Status().Connected() ||
-		b.base == nil || b.base.Err() != nil || set.Owner == nil || set.Owner.OpenID == "" || set.Owner.At.IsZero() ||
-		set.Owner.ChatID == chat || !botChatAllowed(set, chat) || set.groupChatBlocked(chat) {
+	s := b.set
+	if !b.loaded || b.owner != held || !s.Enabled || b.base == nil || b.base.Err() != nil || h.isMember() || s.Owner == nil || s.Owner.OpenID == "" || s.Owner.At.IsZero() ||
+		s.Owner.ChatID == chat || !botChatAllowed(s, chat) || s.groupChatBlocked(chat) {
 		return nil, ""
 	}
-	// Pin the app, pairing generation and destination without exposing account
-	// metadata on approval cards. This is an identity, never an authorization.
-	sum := sha256.Sum256([]byte(api.Domain() + "\x00" + api.AppID() + "\x00" + set.Owner.OpenID + "\x00" + set.Owner.At.UTC().Format(time.RFC3339Nano) + "\x00" + chat))
-	return api, outboundvoice.GroupBotPrefix + hex.EncodeToString(sum[:16])
+	app, secret, domain, _, err := h.botCredentialsLocked()
+	if err != nil || app == "" {
+		return nil, ""
+	}
+	api := h.botClientLocked(app, secret, domain)
+	return api, botguard.GroupBinding(api, s.Owner.OpenID, s.Owner.At, chat)
 }
 
-// verifiedGroupBot is used both to offer the choice and at dispatch, even
-// for a recovered card. A readable chat or a saved enrollment is insufficient.
+// Recheck authorization after the last platform read. A new tenure can
+// retain the same app and pairing but cannot finish this attempt.
 func (h *Manager) verifiedGroupBot(ctx context.Context, chat, reply, expected string) (botport.Client, string) {
 	ctx, cancel := context.WithTimeout(ctx, outboundPrepareTimeout)
 	defer cancel()
-	api, key := h.groupBotSnapshot(chat)
-	if api == nil || expected != "" && expected != key || ctx.Err() != nil {
+	held := h.groupOwner(ctx, nil)
+	api, key := h.groupBotSnapshot(chat, held)
+	if api == nil || expected != "" && expected != key || !botguard.GroupMember(ctx, api, chat, reply) {
 		return nil, ""
 	}
-	mode, _, err := api.ChatKind(ctx, chat)
-	if err != nil || (mode != "group" && mode != "topic") {
+	_, binding := h.groupBotSnapshot(chat, held)
+	if key != binding || h.groupOwner(ctx, nil) != held || ctx.Err() != nil {
 		return nil, ""
 	}
-	if reply != "" {
-		items, err := api.Message(ctx, reply)
-		if err != nil || len(items) != 1 || items[0].Deleted || items[0].MessageID != reply || items[0].ChatID != chat {
-			return nil, ""
-		}
-	}
-	in, err := api.InChat(ctx, chat)
-	if err != nil || !in {
-		return nil, ""
-	}
-	current, binding := h.groupBotSnapshot(chat)
-	if current != api || key != binding || ctx.Err() != nil {
+	if expected != "" && !outboundvoice.AllowsDispatch(ctx, cliwire.ConnectorID, key, func(before capabilitywire.Tenure) bool { return before == held }) {
 		return nil, ""
 	}
 	return api, key
@@ -110,16 +115,5 @@ func (h *Manager) sendGroupBot(ctx context.Context, p assistantwire.InboxOutboun
 	if api == nil {
 		return unavailable
 	}
-	content := botcard.TextContent(p.Text)
-	var id string
-	var err error
-	if p.ReplyTo != "" {
-		id, err = api.Reply(ctx, p.ReplyTo, botcard.TypeText, content, p.RequestKey, p.ReplyInThread)
-	} else {
-		id, err = api.Send(ctx, "chat_id", p.Target, botcard.TypeText, content, p.RequestKey)
-	}
-	if err != nil || !outboundvoice.ValidLarkReplyMessageID(id) {
-		return assistantwire.InboxOutboundSendResult{Outcome: connectorwire.OutboundOutcomeUnknown}
-	}
-	return assistantwire.InboxOutboundSendResult{Outcome: connectorwire.OutboundOutcomeSent, MessageRef: id}
+	return botguard.SendGroup(ctx, api, p)
 }
