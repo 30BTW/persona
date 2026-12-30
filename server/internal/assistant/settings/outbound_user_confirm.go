@@ -10,8 +10,9 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// OutboundUserConfirmKey keeps a card of its own for every message sent as the owner (via gated commands
-// or message_send), also under autonomous orchestration. It is on until the owner turns it off (#40278).
+// OutboundUserConfirmKey keeps a card of its own for every message sent as the owner (via gated commands,
+// message_send, or human_external extension mcp_tools writes), also under autonomous orchestration. It is on until
+// the owner turns it off (#40278).
 const OutboundUserConfirmKey = "assistant.outbound_user_confirm"
 
 // OutboundUserConfirm reports whether messages sent as the owner keep their card. Only a saved false turns that off:
@@ -25,6 +26,25 @@ func OutboundUserConfirm(ctx context.Context, st interface {
 	var on *bool
 	found, err := st.Setting(ctx, OutboundUserConfirmKey, &on)
 	return err != nil || !found || on == nil || *on
+}
+
+// ApprovalInlinePreviewEnabled reports whether assistant.approval_inline_preview is on in the persisted assistant
+// profile. It defaults to true when the profile or field is unset, and fails closed to false on a nil store, a read
+// error, or an explicit saved false.
+func ApprovalInlinePreviewEnabled(ctx context.Context, st interface {
+	Setting(ctx context.Context, key string, out any) (bool, error)
+}) bool {
+	if st == nil {
+		return false
+	}
+	var profile struct {
+		ApprovalInlinePreview *bool `json:"approval_inline_preview"`
+	}
+	found, err := st.Setting(ctx, "assistant", &profile)
+	if err != nil {
+		return false
+	}
+	return !found || profile.ApprovalInlinePreview == nil || *profile.ApprovalInlinePreview
 }
 
 // OutboundUserConfirmGet reads the value in effect, so an unreadable one shows as the true it counts as.

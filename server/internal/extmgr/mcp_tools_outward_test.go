@@ -110,7 +110,7 @@ func TestOutwardWriteTakesOwnerAnswerWithEditableTextAndAudit(t *testing.T) {
 	res, handled := h.CallTool(t.Context(), "server", "sess-outward", "mcptest_send", json.RawMessage(`{"to":"design","text":"Plan B."}`), true)
 	requireOutward(t, handled && !res.IsError, "outward write = handled:%v %+v", handled, res)
 	requireOutward(t, got.OutwardWrite && got.EditableText == "Plan B." && got.DecisionClass == proto.DecisionOutward && got.MessagePreview != nil && got.MessagePreview.Body == "Plan B." && got.MessagePreview.BodySHA256 == proto.DraftSHA256("Plan B.") && got.MessagePreview.OriginalRunes == len("Plan B.") && got.RequiresReview, "outward card = %+v review:%v", got, got.RequiresReview)
-	requireOutward(t, gotOp.OwnerOnly && gotOp.InitialWait == mcpOutwardInitialWait, "outward operation OwnerOnly=%v InitialWait=%v", gotOp.OwnerOnly, gotOp.InitialWait)
+	requireOutward(t, gotOp.OwnerOnly && gotOp.OutwardUserConfirmable && gotOp.InitialWait == mcpOutwardInitialWait, "outward operation OwnerOnly=%v Confirmable=%v InitialWait=%v", gotOp.OwnerOnly, gotOp.OutwardUserConfirmable, gotOp.InitialWait)
 	ttl := got.ExpiresAt.Sub(got.CreatedAt)
 	requireOutward(t, ttl == mcpWriteCardTTL, "outward card TTL = %v, want %v", ttl, mcpWriteCardTTL)
 	text := mcpToolResultText(res)
@@ -124,7 +124,7 @@ func TestOutwardWriteTakesOwnerAnswerWithEditableTextAndAudit(t *testing.T) {
 	// Ordinary writes keep the non-outward path and add no audit row.
 	got, gotOp = proto.Interaction{}, approval.Operation{}
 	res, _ = h.CallTool(t.Context(), "server", "sess-outward", "mcptest_save", json.RawMessage(`{"title":"note"}`), true)
-	requireOutward(t, !res.IsError && !got.OutwardWrite && got.MessagePreview == nil && got.EditableText == "" && !got.RequiresReview && !gotOp.OwnerOnly && gotOp.InitialWait == 0, "ordinary write changed outward behavior: result=%+v card=%+v op=%+v", res, got, gotOp)
+	requireOutward(t, !res.IsError && !got.OutwardWrite && got.MessagePreview == nil && got.EditableText == "" && !got.RequiresReview && !gotOp.OwnerOnly && !gotOp.OutwardUserConfirmable && gotOp.InitialWait == 0, "ordinary write changed outward behavior: result=%+v card=%+v op=%+v", res, got, gotOp)
 	audit.mu.Lock()
 	ordinaryRows := len(audit.rows)
 	audit.mu.Unlock()
@@ -142,23 +142,33 @@ func TestOutwardWriteTakesOwnerAnswerWithEditableTextAndAudit(t *testing.T) {
 	requireOutward(t, res.IsError && got.ID == "" && strings.Contains(strings.ToLower(mcpToolResultText(res)), "structure"), "structured field rejection: result=%+v card=%+v", res, got)
 }
 
-// On the legacy one-shot path (no AskPrepared), an outward write runs only on the owner's own answer: an autonomous
-// allow is treated as unanswered and the do never runs.
+// Legacy Ask refuses autonomous allow by default, allows it with outbound_user_confirm=false, and blocks when preview is off.
 func TestOutwardWriteLegacyAskRefusesAutonomousAllow(t *testing.T) {
 	h, audit := installMCPOutwardExtension(t)
 	h.opts.AskPrepared = nil
-	asked := 0
-	h.opts.Ask = func(_ context.Context, ix proto.Interaction) (proto.Resolution, error) {
-		asked++
-		allow := true
-		return proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByAssistant, Reason: "autonomous"}, nil
+	yes, asked := true, 0
+	auto := proto.Resolution{Allow: &yes, AnsweredBy: proto.AnsweredByAssistant, Reason: "autonomous"}
+	h.opts.Ask = func(context.Context, proto.Interaction) (proto.Resolution, error) { asked++; return auto, nil }
+	call := func(msg string) proto.ToolResult {
+		r, _ := h.CallTool(t.Context(), "server", "sess-legacy", "mcptest_send", json.RawMessage(`{"to":"design","text":"`+msg+`"}`), true)
+		return r
 	}
-	res, handled := h.CallTool(t.Context(), "server", "sess-legacy", "mcptest_send", json.RawMessage(`{"to":"design","text":"Plan B."}`), true)
-	requireOutward(t, handled && res.IsError && asked == 1, "legacy outward write must refuse an autonomous allow: handled:%v asked:%d %+v", handled, asked, res)
+	if r := call("Plan B."); !r.IsError || asked != 1 {
+		t.Fatalf("default auto allow = asked:%d %+v", asked, r)
+	}
+	_ = audit.PutSetting(t.Context(), "assistant.outbound_user_confirm", false)
+	if r := call("Plan B."); r.IsError {
+		t.Fatalf("confirm=false auto allow failed: %+v", r)
+	}
+	_ = audit.PutSetting(t.Context(), "assistant", map[string]any{"approval_inline_preview": false})
+	if r := call("Plan C."); !r.IsError {
+		t.Fatalf("preview=false auto allow unexpectedly succeeded: %+v", r)
+	}
 	audit.mu.Lock()
 	defer audit.mu.Unlock()
-	if len(audit.rows) != 0 {
-		t.Fatalf("an unapproved outward write left sent-as-user rows: %+v", audit.rows)
+	var th map[string]any
+	if len(audit.rows) != 1 || json.Unmarshal(audit.rows[0].LetThrough, &th) != nil || th["kind"] != "autonomous" || audit.outcomes[1] != "sent" {
+		t.Fatalf("audit rows=%+v outcomes=%+v", audit.rows, audit.outcomes)
 	}
 }
 
@@ -315,32 +325,19 @@ func TestOutwardWriteEditLintAndAuditRow(t *testing.T) {
 	}
 	exttools.LintOutwardIngress(&ix, nil, proto.OutboundVoiceGateModeStrict, i18n.En, ix.EditableText)
 
-	edited, editedFrom, err := effectiveOutwardWriteText(ix, proto.Resolution{
-		EditedText: "Agree with plan B, ETA Friday.",
-	}, "")
-	if err != nil {
-		t.Fatalf("effectiveOutwardWriteText: %v", err)
+	edited, editedFrom, err := effectiveOutwardWriteText(ix, proto.Resolution{EditedText: "Agree with plan B, ETA Friday."}, "")
+	if err != nil || edited != "Agree with plan B, ETA Friday." || editedFrom != "Agree with plan B." {
+		t.Fatalf("effectiveOutwardWriteText = edited:%q from:%q err:%v", edited, editedFrom, err)
 	}
-	if edited != "Agree with plan B, ETA Friday." || editedFrom != "Agree with plan B." {
-		t.Fatalf("unexpected edit resolution: edited=%q from=%q", edited, editedFrom)
-	}
-
-	row := buildOutwardWriteAuditRow(
-		ix.ID, "server", "c-main", "example-im", "exampleim_send",
-		edited, ix.EditableText, editedFrom,
-		connectorwire.SentOriginMain, ix.LintReport, "", proto.ToneCardRef{}, now,
-	)
+	row := buildOutwardWriteAuditRow(ix.ID, "server", "c-main", "example-im", "exampleim_send", edited, ix.EditableText, editedFrom, connectorwire.SentOriginMain, ix.LintReport, "", proto.ToneCardRef{}, now)
 	if row.Connector != "example-im" || row.Action != "exampleim_send" || !strings.Contains(row.Text, "Agree with plan B, ETA Friday.") {
 		t.Fatalf("unexpected SentAsUser audit row: %+v", row)
 	}
 	if row.Authored != proto.SentAuthoredModelEdited || row.OriginKind != connectorwire.SentOriginMain {
 		t.Fatalf("audit row authorship/origin = %q/%q, want model_edited/main", row.Authored, row.OriginKind)
 	}
-	var through struct { // the fields this card sets; the row carries others besides
-		InteractionID string `json:"interaction_id"`
-		EditedFrom    string `json:"edited_from"`
-	}
-	if err := json.Unmarshal(row.LetThrough, &through); err != nil || through.InteractionID != ix.ID || through.EditedFrom != "Agree with plan B." {
+	var through map[string]any
+	if err := json.Unmarshal(row.LetThrough, &through); err != nil || through["interaction_id"] != ix.ID || through["edited_from"] != "Agree with plan B." {
 		t.Fatalf("audit row let_through = %s (err %v), want the card and the draft the owner changed", row.LetThrough, err)
 	}
 

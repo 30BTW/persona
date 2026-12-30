@@ -586,7 +586,7 @@
   "title_outbound_doc_brief_mode": "Proposal decision brief",
   "change_outbound_doc_brief_mode": "“Proposal decision brief”: {before} → {after}",
   "title_outbound_user_confirm": "Ask before each message sent as you",
-  "change_outbound_user_confirm_off": "Stop asking before each message sent as you. With Full autonomy on, one message or reply sent via a gated command whose full text can be shown—or a message_send with a unique enabled personal sender—goes out without a card, and each one is recorded. Scripts, commands that cannot be read in full, mentions of everyone, ambiguous senders, comments, mail and every other outward action still ask you.",
+  "change_outbound_user_confirm_off": "Stop asking before each message or outward extension send as you. With Full autonomy on, one message or reply sent via a gated command whose full text can be shown, a message_send with a unique enabled personal sender, or an outward extension write with a full non-truncated preview goes out without a card, and each one is recorded. Scripts, truncated or incomplete previews, mentions of everyone, ambiguous senders, credential or lock actions, comments, mail and every other outward action still ask you.",
   "change_outbound_user_confirm_on": "Ask you before each message sent as you.",
   "title_hide_dispatched_agents": "Show dispatched Agents only under their conversations",
   "change_hide_dispatched_agents": "“Show dispatched Agents only under their conversations”: {before} → {after}. Conversation-dispatched Agents stay attached under their owning conversations and tasks, and are hidden from the Agents list when enabled; standalone manually opened Agents are unchanged.",

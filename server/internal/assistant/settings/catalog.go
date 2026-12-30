@@ -161,12 +161,14 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		OutboundUserConfirmKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_outbound_user_confirm"),
-			About: "on (the default): under autonomous orchestration, every message sent as the owner (via gated commands or " +
-				"message_send) waits for the owner's card. off: a gated command that is exactly one send or reply whose whole " +
-				"text the card could show, or a message_send resolving to a unique enabled personal (user) sender, goes through " +
-				"the same autonomous checks and leaves the same audit and sent-as-user entries. Scripts, several calls in one " +
-				"command, text past the preview limit, mentions of everyone, bot_invite, ambiguous senders, comments, mail, " +
-				"reactions, privacy-reviewed sends, and every other outward write keep their card (and every message asks while " +
+			About: "on (the default): under autonomous orchestration, every message or outward extension write sent as the owner " +
+				"(via gated commands, message_send, or human_external extension mcp_tools writes) waits for the owner's card. " +
+				"off: a gated command that is exactly one send or reply whose whole text the card could show, a message_send " +
+				"resolving to a unique enabled personal (user) sender, or a human_external extension write with a complete " +
+				"non-truncated preview goes through the same autonomous checks and leaves the same redacted audit and " +
+				"sent-as-user entries. Scripts, several calls in one command, text past the preview limit, mentions of " +
+				"everyone, bot_invite, ambiguous senders, comments, mail, reactions, privacy-reviewed sends, credential/lock " +
+				"writes, and every other outward write keep their card (and every send asks while " +
 				"assistant.approval_inline_preview is off). Only the owner can change this key: even in autonomous mode " +
 				"persona_settings asks for the owner's card",
 			Value: "true or false (default true)",

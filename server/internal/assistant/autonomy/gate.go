@@ -191,8 +191,12 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 	if privacySpaceOutbound() {
 		return denyGate("privacy_space_outbound_protected")
 	}
-	if len(prepared) == 1 && prepared[0].OwnerOnly {
+	outwardMCPAuto := len(prepared) == 1 && prepared[0].OutwardUserConfirmable && ix.OutwardWrite && caller.userSends
+	if len(prepared) == 1 && prepared[0].OwnerOnly && !outwardMCPAuto {
 		return denyGate("owner_approval_required")
+	}
+	if len(prepared) == 1 && prepared[0].OutwardUserConfirmable && ix.OutwardWrite && ix.MessagePreview == nil {
+		return denyGate("outward_review_required")
 	}
 	// A setting changed by a tool of its own, whose card does not name it, and an extension's runtime settings.
 	narrows := len(prepared) == 1 && prepared[0].NarrowsStanding
@@ -206,7 +210,7 @@ func EvaluatePreparedCard(caller TrustDecision, ix proto.Interaction, privacySpa
 	if reason := denyOutboundSender(ix, caller.userSends); reason != "" {
 		return denyGate(reason)
 	}
-	if outwardNeedsOwnerReview(ix) {
+	if outwardNeedsOwnerReview(ix, outwardMCPAuto) {
 		return denyGate("outward_review_required")
 	}
 	switch strings.ToLower(canonicalInnerTool(ix.ToolName)) {
@@ -294,7 +298,7 @@ func EvaluateHubCard(caller TrustDecision, ix proto.Interaction, hasAuthLink boo
 	if reason := denyOutboundSender(ix, false); reason != "" {
 		return denyGate(reason)
 	}
-	if outwardNeedsOwnerReview(ix) {
+	if outwardNeedsOwnerReview(ix, caller.userSends && ix.OutwardWrite) {
 		return denyGate("outward_review_required")
 	}
 	inner := strings.ToLower(canonicalInnerTool(ix.ToolName))

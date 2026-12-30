@@ -2,7 +2,6 @@ package extmgr
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extmgr/outwardwrite"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
@@ -28,8 +28,13 @@ import (
 // Outward extension writes: a contributes.mcp_tools write (access write or mixed) whose manifest declares audience
 // human_external sends text to people outside the owner's own space. callMCPWrite holds every one of them to one rule,
 // read from the manifest and never from a tool's name:
-//   - the owner answers its card themselves, even under autonomous policy (approval.Operation.OwnerOnly; the legacy
-//     one-shot path asks the owner, autonomy.ExecuteHubCard, and refuses an answer that is not theirs, waitPrepared);
+//   - by default the owner answers its card themselves, even under autonomous policy (approval.Operation.OwnerOnly;
+//     the legacy one-shot path asks the owner, autonomy.ExecuteHubCard, and refuses an answer that is not theirs,
+//     waitPrepared). When the owner enables autonomous orchestration, explicitly sets assistant.outbound_user_confirm
+//     to false, and keeps assistant.approval_inline_preview enabled, an outward extension write that passes every hard
+//     boundary (trusted caller, full non-truncated preview, no voice-lint hard blocks, no everyone mentions, not a
+//     credential/lock tool, no privacy space) may execute autonomously (approval.Operation.OutwardUserConfirmable) and
+//     record both redacted autonomous audit and a sent-as-user row marked kind "autonomous";
 //   - the card carries the call's canonical arguments (mcpOutwardArgs: on the way to each text the call sends, no name
 //     written twice, even in other capitals, and each field spelled as the tool defines it) and the text the owner may
 //     edit (the first of its visible_text_fields that is a top-level string), and the edited arguments are what the
@@ -320,6 +325,10 @@ type mcpOutwardAuditStore interface {
 // (an unacknowledged hard block, a bad edit reason) runs nothing.
 func (h *Manager) mcpOutwardApply(ctx context.Context, by asker, t offeredTool, ix proto.Interaction, res proto.Resolution, args json.RawMessage, field string) (json.RawMessage, func(bool), error) {
 	card, mode, linted := exttools.OutwardCardOf(ctx, ix)
+	autonomous, err := outwardwrite.AuthorizeApply(ctx, h.store, card, res, time.Now())
+	if err != nil {
+		return nil, nil, err
+	}
 	draft := mcpOutwardSentText(t.item, args)
 	if field != "" {
 		text, from, err := effectiveOutwardWriteText(card, res, "")
@@ -333,6 +342,9 @@ func (h *Manager) mcpOutwardApply(ctx context.Context, by asker, t offeredTool, 
 		}
 	}
 	sent := mcpOutwardSentText(t.item, args)
+	if autonomous && outwardwrite.MentionsEveryone(sent) {
+		return nil, nil, errors.New("outward extension write mentioning everyone requires owner approval")
+	}
 	hits, err := outwardSentLint(card, mode, linted, res, sent)
 	if err != nil {
 		return nil, nil, err
@@ -346,9 +358,9 @@ func (h *Manager) mcpOutwardApply(ctx context.Context, by asker, t offeredTool, 
 		return args, func(bool) {}, nil
 	}
 	audit := func(s string) string { return cutRunes(cleanText(s), connector.SentTextMost) }
-	row := buildOutwardWriteAuditRow(ix.ID, by.machine, by.session, string(t.ext.Record.ID), string(t.item.ID),
+	row := outwardwrite.BuildAuditRow(ix.ID, by.machine, by.session, string(t.ext.Record.ID), string(t.item.ID),
 		audit(sent), audit(draft), audit(editedFrom), connectorwire.SentOriginAPI, hits, outboundvoice.AttestedEditReason(card.EditableText, &res),
-		proto.ToneCardRef{}, time.Now())
+		proto.ToneCardRef{}, time.Now(), autonomous)
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	id, err := st.RecordSentAsUser(rctx, row)
@@ -430,9 +442,7 @@ func effectiveOutwardWriteText(ix proto.Interaction, res proto.Resolution, sourc
 	return strings.TrimSpace(ix.EditableText), "", nil
 }
 
-// buildOutwardWriteAuditRow is the sent-as-user row of an approved outward write: the extension (connector) and tool
-// (action) that sent it, the conversation that asked, the card that let it through with the draft the owner changed,
-// and the text that went out, stamped with the voice meta and authorship every audited outward write carries.
+// buildOutwardWriteAuditRow delegates to outwardwrite.BuildAuditRow.
 func buildOutwardWriteAuditRow(
 	cardID, machine, session, extension, action, sentText, rawDraft, editedFrom string,
 	originKind connectorwire.SentOriginKind,
@@ -441,33 +451,8 @@ func buildOutwardWriteAuditRow(
 	toneCard proto.ToneCardRef,
 	now time.Time,
 ) connectorwire.SentAsUser {
-	identity := string(connectorwire.OutboundIdentityUser)
-	through := outboundvoice.AuditThrough("card", cardID, "app", action, "", editedFrom, "approved", "")
-	// The boot the write went out in: recovery takes a pending row of this boot for a send still running, as it does
-	// every pre-send row (approvaldurable.ReconcileInterruptedSends).
-	through["boot_epoch"] = outboundvoice.ProcessBootEpoch()
-	letThrough, _ := json.Marshal(through)
-	target, _ := json.Marshal(outboundvoice.AuditTarget(extension, "", identity, "", "", "", "", false))
-	origin := map[string]string{}
-	if machine != "" {
-		origin["machine_id"] = machine
-	}
-	if session != "" {
-		origin["session_id"] = session
-	}
-	originJSON, _ := json.Marshal(origin)
-	row := connectorwire.SentAsUser{
-		At:         now.UTC(),
-		Connector:  extension,
-		Action:     action,
-		Target:     target,
-		Text:       sentText,
-		Origin:     originJSON,
-		LetThrough: letThrough,
-	}
-	outboundvoice.StampSentVoiceMeta(&row, identity, originKind, machine, "", lintReport, editReason)
-	outboundvoice.StampSentAuthorship(&row, identity, "approval", "app", sentText, toneCard, rawDraft, editedFrom)
-	return row
+	return outwardwrite.BuildAuditRow(cardID, machine, session, extension, action, sentText, rawDraft, editedFrom,
+		originKind, lintReport, editReason, toneCard, now, false)
 }
 
 // mcpOutwardCard marks ix as an outward write's card when item is one, with the text its owner may edit, and returns
@@ -481,22 +466,9 @@ func mcpOutwardCard(ix *proto.Interaction, item wire.MCPToolItem, args json.RawM
 	return field
 }
 
-// mcpOutwardPreview builds the preview from frozen approved args; complete=false means extraction was incomplete.
+// mcpOutwardPreview builds the preview from frozen approved args via outwardwrite.Preview.
 func mcpOutwardPreview(name, extName string, item wire.MCPToolItem, args json.RawMessage, textField string) (*proto.ApprovalMessagePreview, bool) {
-	values, complete := visiblewrite.ExtractFieldValuesWithCompleteness(args, mcpOutwardFields(item))
-	body := strings.Join(values, "\n")
-	if body == "" && complete {
-		return nil, true
-	}
-	reason := ""
-	if !complete {
-		reason = proto.MessagePreviewTruncationPreview
-	}
-	return &proto.ApprovalMessagePreview{
-		Channel: "mcp_outward", Operation: "write", TargetName: cmp.Or(extName, name), TargetID: proto.ApprovalMessageTargetID(name),
-		SenderIdentity: "user", BodyFormat: "plain", Body: body, BodySHA256: proto.DraftSHA256(body),
-		Editable: textField != "", OriginalRunes: len([]rune(body)), Truncated: !complete, TruncationReason: reason,
-	}, complete
+	return outwardwrite.Preview(name, extName, args, mcpOutwardFields(item), textField)
 }
 
 // OutwardWrite reports whether name is an outward write offered to assistant conversations (mcpOutward) and, when it

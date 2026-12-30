@@ -29,7 +29,9 @@ import (
 // after the owner approves runs mcp_tools.do once with a fresh hub request_id. When the owner opts in per extension
 // (PUT /api/v1/extensions/{id}/-/write-approval, extension_write_approval.go), non-outward write tools run the same
 // describe → recheckMCPWriteOffer → payload-hash → one-shot mcp_tools.do path without an approval card; outward writes
-// (audience: human_external, mcpOutward) always remain owner-gated. Extensions cannot declare themselves auto-approved
+// (audience: human_external, mcpOutward) never skip via per-extension write-approval and remain owner-gated by default,
+// following global autonomous orchestration + assistant.outbound_user_confirm=false (+ approval_inline_preview and all
+// hard boundaries). Extensions cannot declare themselves auto-approved
 // in their manifest; a denial, an expired card or a failed do is reported and the call is never retried
 // (docs/extensions/extensions.md "Assistant tools (`mcp_tools`, #13401)", "Serving the write tools"). Write tools never
 // reach coding Agents: offeredTools forces their effective Agents flag off, so this path is reached from assistant
@@ -129,8 +131,8 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 		CreatedAt:     now,
 		ExpiresAt:     now.Add(mcpWriteCardTTL),
 	}
-	// An outward write (audience human_external) takes the owner's own answer with its text editable on the card
-	// (mcp_tools_outward.go).
+	// An outward write (audience human_external) keeps an owner-only card by default with its text editable on the
+	// card (mcp_tools_outward.go), and follows assistant.outbound_user_confirm under autonomous orchestration.
 	outward, textField := mcpOutward(t.item), mcpOutwardCard(&ix, t.item, approvedArgs)
 	if outward {
 		preview, complete := mcpOutwardPreview(name, extName, t.item, approvedArgs, textField)
@@ -169,10 +171,11 @@ func (h *Manager) callMCPWrite(ctx context.Context, by asker, t offeredTool, arg
 	callScope := mcpCallScopeOf(ctx)
 
 	op := approval.Operation{
-		Replacement: repScope,
-		Denied:      mcpWriteDeniedText,
-		Unanswered:  unansweredText,
-		OwnerOnly:   outward,
+		Replacement:            repScope,
+		Denied:                 mcpWriteDeniedText,
+		Unanswered:             unansweredText,
+		OwnerOnly:              outward,
+		OutwardUserConfirmable: outward,
 		Apply: func(actx context.Context, res proto.Resolution) (string, error) {
 			recordApply(func() { applyRan = true })
 			// approval.Operation requires Apply to recheck current state immediately before changing anything. The

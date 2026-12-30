@@ -53,6 +53,11 @@ type Operation struct {
 	// and skipped autonomous-only privacy screening). Never serialized.
 	OwnerOnly bool `json:"-"`
 
+	// OutwardUserConfirmable marks an OwnerOnly outward extension write (audience: human_external)
+	// whose owner-only hold follows assistant.outbound_user_confirm under autonomous orchestration
+	// (while assistant.approval_inline_preview is enabled and every hard boundary passes). Never serialized.
+	OutwardUserConfirmable bool `json:"-"`
+
 	// Replacement identifies equivalent proposals within a conversation. A new
 	// operation replaces an older one only after that older card is Clarifying.
 	Replacement string

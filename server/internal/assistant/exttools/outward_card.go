@@ -14,8 +14,10 @@ import (
 
 // An outward extension write is a contributes.mcp_tools write whose manifest declares audience human_external: its
 // text reaches people outside the owner's own space. The extension manager (internal/extmgr) puts its card up with the
-// text the owner may edit (EditableText) and the OwnerOnly operation; the helpers below are the card's lint and the
-// card as the owner saw it, which the write's Apply checks the text it sends against (extmgr outwardSentLint).
+// text the owner may edit (EditableText) and the OwnerOnly + OutwardUserConfirmable operation (waiting for the owner
+// by default, and following assistant.outbound_user_confirm under autonomous orchestration); the helpers below are the
+// card's lint and the card as the owner saw it, which the write's Apply checks the text it sends against
+// (extmgr outwardSentLint).
 
 // LintOutwardIngress lints an outward extension write card on the extensions' prepared-card bridge, after
 // ScrubIngress has dropped whatever lint the card carried in. text is everything the write sends to people (every

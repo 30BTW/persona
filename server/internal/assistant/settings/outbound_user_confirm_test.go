@@ -98,3 +98,31 @@ func TestOutboundUserConfirmIsTheOwnersToChange(t *testing.T) {
 		t.Error("must never be approved automatically")
 	}
 }
+
+func TestApprovalInlinePreviewEnabledFailsClosed(t *testing.T) {
+	st := &platformtest.MemStore{}
+	if !ApprovalInlinePreviewEnabled(t.Context(), st) {
+		t.Fatal("unset assistant profile should default approval_inline_preview to true")
+	}
+	if err := st.PutSetting(t.Context(), "assistant", map[string]any{"approval_inline_preview": true}); err != nil {
+		t.Fatal(err)
+	}
+	if !ApprovalInlinePreviewEnabled(t.Context(), st) {
+		t.Fatal("explicit true should return true")
+	}
+	if err := st.PutSetting(t.Context(), "assistant", map[string]any{"approval_inline_preview": false}); err != nil {
+		t.Fatal(err)
+	}
+	if ApprovalInlinePreviewEnabled(t.Context(), st) {
+		t.Fatal("explicit false should return false")
+	}
+	if ApprovalInlinePreviewEnabled(t.Context(), nil) {
+		t.Fatal("nil store must fail closed to false")
+	}
+	if ApprovalInlinePreviewEnabled(t.Context(), brokenStore{""}) {
+		t.Fatal("read error must fail closed to false")
+	}
+	if ApprovalInlinePreviewEnabled(t.Context(), brokenStore{`{"approval_inline_preview":"yes"}`}) {
+		t.Fatal("malformed JSON must fail closed to false")
+	}
+}

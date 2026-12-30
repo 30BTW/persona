@@ -220,8 +220,8 @@ type OutwardWriter interface {
 	OutwardWrite(name string, args json.RawMessage) (outward bool, lintText string)
 }
 
-// OwnerOnlyWrite reports whether name is an offered outward write: its card is the owner's own to answer, whatever
-// the autonomous policy allows.
+// OwnerOnlyWrite reports whether name is an offered outward write (audience: human_external): its card waits for the
+// owner by default, and follows assistant.outbound_user_confirm under autonomous orchestration.
 func OwnerOnlyWrite(owner any, name string) bool {
 	w, _ := owner.(OutwardWriter)
 	if w == nil {

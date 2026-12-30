@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -339,4 +341,211 @@ func TestMessageSendAsOwnerFollowsOutboundUserConfirm(t *testing.T) {
 			hub.mu.Unlock()
 		}, "main-sess", `{"channel":"lark","target":"7000000000000000096","source_account":"2","text":"Account scoped.","idempotency_key":"ouc-blk-acct-bot"}`)
 	})
+}
+
+// Extension outward writes (audience: human_external) follow assistant.outbound_user_confirm under
+// autonomous orchestration on both AskPreparedCard and legacy AskCard while keeping every hard boundary.
+func TestOutwardExtensionWriteFollowsOutboundUserConfirmE2E(t *testing.T) {
+	ctx := context.Background()
+	const secretBody = "EXT_E2E_SECRET_BODY_42"
+	now := time.Now().UTC()
+
+	makeCard := func(session, id, tool, body string, edit func(*proto.Interaction)) proto.Interaction {
+		ix := proto.Interaction{
+			ID:             id,
+			MachineID:      "server",
+			SessionID:      session,
+			Kind:           proto.IxPermission,
+			ToolName:       tool,
+			OutwardWrite:   true,
+			RequiresReview: true,
+			DecisionClass:  proto.DecisionOutward,
+			Summary:        "Example IM: send to design: " + body,
+			EditableText:   body,
+			ToolInput:      json.RawMessage(`{"to":"design","text":` + string(marshalTestJSON(t, body)) + `}`),
+			MessagePreview: extensionOutwardPreview(tool, body),
+			CreatedAt:      now,
+			ExpiresAt:      now.Add(15 * time.Minute),
+		}
+		if edit != nil {
+			edit(&ix)
+		}
+		ix.EnforceMessagePreviewReviewFloor()
+		return ix
+	}
+
+	t.Run("default_true_keeps_owner_card_on_prepared_and_legacy_ask", func(t *testing.T) {
+		svc, hub, _ := seedTrustedService(t, permissions.OrchestrationAutonomous)
+		svc.SetExtensions(&outwardExt{})
+		ix := makeCard("main-sess", "ix_ext_def_1", "exampleim_send", secretBody, nil)
+		applied := false
+		wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = svc.AskPreparedCard(wctx, ix, approval.Operation{
+				OwnerOnly:              true,
+				OutwardUserConfirmable: true,
+				Apply: func(context.Context, proto.Resolution) (string, error) {
+					applied = true
+					return "sent", nil
+				},
+			})
+		}()
+		card := waitForCard(t, hub)
+		if card.ID != "ix_ext_def_1" || applied {
+			t.Fatalf("default confirm=true: card=%q applied=%v", card.ID, applied)
+		}
+		cancel()
+		<-done
+
+		// Legacy AskCard also waits for the owner by default.
+		lctx, lcancel := context.WithTimeout(ctx, 5*time.Second)
+		defer lcancel()
+		ldone := make(chan proto.Resolution, 1)
+		go func() {
+			r, _ := svc.AskCard(lctx, makeCard("main-sess", "ix_ext_def_legacy", "exampleim_send", secretBody, nil))
+			ldone <- r
+		}()
+		lcard := waitForCard(t, hub)
+		if lcard.ID != "ix_ext_def_legacy" {
+			t.Fatalf("legacy card = %q, want ix_ext_def_legacy", lcard.ID)
+		}
+		lcancel()
+		<-ldone
+	})
+
+	t.Run("off_allows_prepared_and_legacy_with_redacted_audit", func(t *testing.T) {
+		svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
+		svc.SetExtensions(&outwardExt{})
+		if err := st.PutSetting(ctx, settings.OutboundUserConfirmKey, false); err != nil {
+			t.Fatal(err)
+		}
+		ix := makeCard("main-sess", "ix_ext_off_1", "exampleim_send", secretBody, nil)
+		var gotRes proto.Resolution
+		out, err := svc.AskPreparedCard(ctx, ix, approval.Operation{
+			OwnerOnly:              true,
+			OutwardUserConfirmable: true,
+			Apply: func(_ context.Context, res proto.Resolution) (string, error) {
+				gotRes = res
+				return "Posted.", nil
+			},
+		})
+		if err != nil || out.Clarifying || out.Text != "Posted." || !autonomy.IsAutonomousAllowed(gotRes) {
+			t.Fatalf("AskPreparedCard(off) = out:%+v err:%v res:%+v", out, err, gotRes)
+		}
+		if hub.cardCount() != 0 {
+			t.Fatalf("cardCount = %d, want 0", hub.cardCount())
+		}
+		list, raw := autonomousAuditList(t, svc)
+		if list.Total != 1 || list.Entries[0].ToolName != "exampleim_send" {
+			t.Fatalf("expected 1 autonomous audit entry, got %+v", list)
+		}
+		if strings.Contains(raw, secretBody) {
+			t.Fatalf("autonomous audit leaked outward body: %s", raw)
+		}
+
+		// Legacy AskCard also allows autonomously when outbound_user_confirm=false and preview is on.
+		r, err := svc.AskCard(ctx, makeCard("main-sess", "ix_ext_off_legacy", "exampleim_send", secretBody, nil))
+		if err != nil || !autonomy.IsAutonomousAllowed(r) {
+			t.Fatalf("AskCard(off) = %+v, %v", r, err)
+		}
+	})
+
+	t.Run("off_keeps_every_hard_boundary", func(t *testing.T) {
+		assertAsks := func(t *testing.T, name, session, tool, body string, setup func(*assistant.Service, *autonomyTestHub, *autonomyMemStore), edit func(*proto.Interaction), opEdit func(*approval.Operation)) {
+			t.Helper()
+			t.Run(name, func(t *testing.T) {
+				svc, hub, st := seedTrustedService(t, permissions.OrchestrationAutonomous)
+				svc.SetExtensions(&outwardExt{})
+				if err := st.PutSetting(ctx, settings.OutboundUserConfirmKey, false); err != nil {
+					t.Fatal(err)
+				}
+				if setup != nil {
+					setup(svc, hub, st)
+				}
+				ix := makeCard(session, "ix_blk_"+name, tool, body, edit)
+				op := approval.Operation{
+					OwnerOnly:              true,
+					OutwardUserConfirmable: true,
+					Apply: func(context.Context, proto.Resolution) (string, error) {
+						t.Errorf("%s: Apply ran without owner confirmation", name)
+						return "sent", nil
+					},
+				}
+				if opEdit != nil {
+					opEdit(&op)
+				}
+				wctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+				defer cancel()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_, _ = svc.AskPreparedCard(wctx, ix, op)
+				}()
+				card := waitForCard(t, hub)
+				if card.ID != ix.ID {
+					t.Fatalf("card.ID = %q, want %q", card.ID, ix.ID)
+				}
+				cancel()
+				<-done
+			})
+		}
+
+		assertAsks(t, "plain_owner_only_not_confirmable", "main-sess", "exampleim_send", "Normal text", nil, nil, func(op *approval.Operation) {
+			op.OutwardUserConfirmable = false
+		})
+		assertAsks(t, "external_data_tainted", "main-sess", "exampleim_send", "Forwarding update", func(svc *assistant.Service, _ *autonomyTestHub, _ *autonomyMemStore) {
+			if _, err := svc.SendParams(ctx, assistant.SendParams{
+				MachineID: "server", SessionID: "main-sess", Human: true,
+				Params: map[string]any{"text": "shared untrusted content", "via": "share"},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, nil)
+		assertAsks(t, "guest_session", "guest-sess", "exampleim_send", "Hi from guest", nil, nil, nil)
+		assertAsks(t, "privacy_space", "main-sess", "exampleim_send", "Health note", func(_ *assistant.Service, hub *autonomyTestHub, _ *autonomyMemStore) {
+			hub.mu.Lock()
+			hub.sessions["server"][0].Cwd = "/home/dev/.persona/health"
+			hub.mu.Unlock()
+		}, nil, nil)
+		assertAsks(t, "voice_lint_hard_block", "main-sess", "exampleim_send", "I will go ahead and delete your production config", func(svc *assistant.Service, _ *autonomyTestHub, _ *autonomyMemStore) {
+			rec := doHTTP(t, svc, http.MethodPut, "/api/v1/assistant", "full", `{"outbound_voice_gate":"strict"}`)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("PUT strict voice gate = %d %s", rec.Code, rec.Body.String())
+			}
+		}, nil, nil)
+		assertAsks(t, "truncated_preview", "main-sess", "exampleim_send", "Long summary", nil, func(ix *proto.Interaction) {
+			ix.MessagePreview.Truncated = true
+		}, nil)
+		assertAsks(t, "missing_preview", "main-sess", "exampleim_send", "No preview", nil, func(ix *proto.Interaction) {
+			ix.MessagePreview = nil
+		}, nil)
+		assertAsks(t, "mentions_everyone_plain", "main-sess", "exampleim_send", "@所有人 请查看发布进展", nil, nil, nil)
+		assertAsks(t, "mentions_everyone_tag", "main-sess", "exampleim_send", `<at user_id="all">所有人</at> hi`, nil, nil, nil)
+		assertAsks(t, "approval_inline_preview_off", "main-sess", "exampleim_send", "Preview off", func(svc *assistant.Service, _ *autonomyTestHub, _ *autonomyMemStore) {
+			rec := doHTTP(t, svc, http.MethodPut, "/api/v1/assistant", "full", `{"approval_inline_preview":false}`)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("PUT approval_inline_preview=false = %d %s", rec.Code, rec.Body.String())
+			}
+		}, nil, nil)
+		assertAsks(t, "credential_tool", "main-sess", "exampleim_createApiToken", "Rotate key", nil, nil, nil)
+		assertAsks(t, "lock_tool", "main-sess", "examplehome_unlock_door", "Open door", nil, nil, nil)
+		assertAsks(t, "guided_mode", "main-sess", "exampleim_send", "Guided send", func(svc *assistant.Service, _ *autonomyTestHub, _ *autonomyMemStore) {
+			rec := doHTTP(t, svc, http.MethodPut, "/api/v1/assistant", "full", `{"orchestration_policy":"guided"}`)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("PUT guided = %d %s", rec.Code, rec.Body.String())
+			}
+		}, nil, nil)
+	})
+}
+
+func marshalTestJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }

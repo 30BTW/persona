@@ -91,11 +91,15 @@ func NewCaptureHooks(
 
 // ExecuteHubCard evaluates and executes an askHub/AskSetting autonomous cardless permission,
 // recording a structured (redacted where required) audit entry when allowed. The card of an outward write among
-// extensions' offered tools (exttools.OwnerOnlyWrite; its prepared operation is approval.Operation.OwnerOnly) is the
-// owner's own to answer: it is never allowed here and leaves no audit entry, so it goes up to the owner.
+// extensions' offered tools (exttools.OwnerOnlyWrite; its prepared operation is approval.Operation.OwnerOnly) waits
+// for the owner by default, and may execute autonomously only when the owner explicitly turned off
+// settings.OutboundUserConfirmKey while assistant.approval_inline_preview is enabled and every hard boundary passes.
 func ExecuteHubCard(ctx context.Context, engine *Engine, st SettingStore, caller TrustDecision, ix proto.Interaction, hasAuthLink bool, privacySpace func() bool, extensions any) (proto.Resolution, bool) {
 	if exttools.OwnerOnlyWrite(extensions, ix.ToolName) {
-		return proto.Resolution{}, false
+		if settings.OutboundUserConfirm(ctx, st) || !settings.ApprovalInlinePreviewEnabled(ctx, st) {
+			return proto.Resolution{}, false
+		}
+		caller = caller.WithUserSends(true)
 	}
 	// LCU can control a device even when its localized tool name looks like
 	// an internal action. Never grant it the low-risk tainted-turn exception.
@@ -254,7 +258,8 @@ func ExecuteRoutineCheck(ctx context.Context, engine *Engine, st SettingStore, c
 }
 
 // TryPreparedCard evaluates and, when allowed, executes a prepared confirmation card autonomously.
-// For message_send cards that are not OwnerOnly, it honors settings.OutboundUserConfirmKey.
+// For message_send cards that are not OwnerOnly and for OutwardUserConfirmable extension outward writes,
+// it honors settings.OutboundUserConfirmKey (alongside assistant.approval_inline_preview for outward extension writes).
 func TryPreparedCard(
 	ctx context.Context,
 	engine *Engine,
@@ -266,7 +271,10 @@ func TryPreparedCard(
 	routineCommandRisk func(string) string,
 	hooks CaptureHooks,
 ) (approvalops.Outcome, bool, error) {
-	if strings.EqualFold(ix.ToolName, "message_send") && !op.OwnerOnly && !settings.OutboundUserConfirm(ctx, st) {
+	switch {
+	case strings.EqualFold(ix.ToolName, "message_send") && !op.OwnerOnly && !settings.OutboundUserConfirm(ctx, st):
+		caller = caller.WithUserSends(true)
+	case op.OutwardUserConfirmable && ix.OutwardWrite && !settings.OutboundUserConfirm(ctx, st) && settings.ApprovalInlinePreviewEnabled(ctx, st):
 		caller = caller.WithUserSends(true)
 	}
 	gate := EvaluatePreparedCard(caller, *ix, privacySpaceOutbound, routineCommandRisk, op)

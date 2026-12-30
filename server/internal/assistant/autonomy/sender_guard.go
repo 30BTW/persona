@@ -80,13 +80,18 @@ func denyOutboundSender(ix proto.Interaction, allowUserSender bool) string {
 
 // outwardNeedsOwnerReview reports an outward card whose write refuses an autonomous Allow: its asker marked it for
 // full review (no usable preview), or it names everyone. Let through here, it would show no card and send nothing.
-// message_send marks every card and checks its own preparation when it sends.
-func outwardNeedsOwnerReview(ix proto.Interaction) bool {
+// message_send and outward mcp_tools cards mark RequiresReview=true for UI quick-allow protection; when an
+// mcp_outward card carries a complete, non-empty, non-truncated preview and the caller opted into user sends, the
+// preview checks below govern autonomous eligibility (matching message_send).
+func outwardNeedsOwnerReview(ix proto.Interaction, allowOutwardMCPReview bool) bool {
 	if !ix.IsOutwardCard() {
 		return false
 	}
 	if ix.RequiresReview && strings.ToLower(canonicalInnerTool(ix.ToolName)) != "message_send" {
-		return true
+		if !(allowOutwardMCPReview && ix.MessagePreview != nil && ix.MessagePreview.Channel == "mcp_outward" &&
+			!ix.MessagePreview.Truncated && strings.TrimSpace(ix.MessagePreview.Body) != "") {
+			return true
+		}
 	}
 	if p := ix.MessagePreview; p != nil && (p.Truncated || strings.TrimSpace(p.Body) == "") {
 		return true
