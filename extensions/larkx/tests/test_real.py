@@ -591,7 +591,7 @@ class OwnerReactionsTest(unittest.TestCase):
         backend._client.api.assert_called_once_with(
             "reactions.PullReactionsRequest", {"messageIds": ["m1", "m2", "m3"], "fetchUsers": True})
 
-    def test_typing_pseudo_reaction_is_not_a_reaction(self):
+    def test_typing_standard_reaction_is_included_for_counts_and_owner_only(self):
         backend = RealBackend(ROOT, "", "test")
         backend._auth = mock.Mock(user_id="u")
         backend._client = mock.Mock()
@@ -599,11 +599,60 @@ class OwnerReactionsTest(unittest.TestCase):
             {"messageId": "m1", "reactions": [{"type": "Typing", "count": 1, "userIds": ["u"]},
                                               {"type": "OK", "count": 2, "userIds": ["u"]},
                                               {"type": "DONE", "userIds": ["u"]}]},
+            {"messageId": "m2", "reactions": [{"type": "Typing", "count": 1, "userIds": ["bot_1"]}]},
         ]}
         mine = {}
-        self.assertEqual(backend.reaction_counts(["m1"], mine), {"m1": {"OK": 2}})
-        self.assertEqual(mine, {"m1": ["OK"]})
-        self.assertEqual(backend.owner_reactions(["m1"]), {"m1": ["OK", "DONE"]})
+        self.assertEqual(backend.reaction_counts(["m1", "m2"], mine),
+                         {"m1": {"Typing": 1, "OK": 2}, "m2": {"Typing": 1}})
+        self.assertEqual(mine, {"m1": ["Typing", "OK"]})
+        self.assertEqual(backend.owner_reactions(["m1", "m2"]),
+                         {"m1": ["Typing", "OK", "DONE"], "m2": []})
+
+    def test_pull_reactions_ignores_malformed_user_ids_while_keeping_valid_counts(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._auth = mock.Mock(user_id="7001")
+        backend._client = mock.Mock()
+        for bad_users in ([7001], {"7001": False}, ["7001", None], ["7001", ""], "7001"):
+            with self.subTest(bad_users=bad_users):
+                backend._client.api.return_value = {"messageReactions": [
+                    {"messageId": "m1", "reactions": [{"type": "Typing", "count": 2, "userIds": bad_users}]},
+                ]}
+                mine = {}
+                self.assertEqual(backend.reaction_counts(["m1"], mine), {"m1": {"Typing": 2}})
+                self.assertEqual(mine, {})
+                self.assertEqual(backend.owner_reactions(["m1"]), {"m1": []})
+        for bad_me in ("", "0", 0, False, True, None):
+            with self.subTest(bad_me=bad_me):
+                backend._auth = mock.Mock(user_id=bad_me)
+                backend._client.api.return_value = {"messageReactions": [
+                    {"messageId": "m1", "reactions": [{"type": "Typing", "count": 1, "userIds": ["7001", "0"]}]},
+                ]}
+                mine = {}
+                self.assertEqual(backend.reaction_counts(["m1"], mine), {"m1": {"Typing": 1}})
+                self.assertEqual(mine, {})
+                self.assertEqual(backend.owner_reactions(["m1"]), {"m1": []})
+
+    def test_own_reaction_times_includes_owner_typing_and_excludes_other_users(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._auth = mock.Mock(user_id="7001")
+        backend._api_call = mock.Mock(return_value={"messageReactions": [
+            {"messageId": "m1", "reactions": [
+                {"type": "VRHeadset", "count": 2, "userIds": ["7002", "7001"],
+                 "nanoUpdateTimes": {"7002": 1793000001 * 10 ** 9, "7001": 1793000005 * 10 ** 9}},
+                {"type": "Typing", "count": 1, "userIds": ["7001"],
+                 "nanoUpdateTimes": {"7001": 1793000003 * 10 ** 9}},
+            ]},
+            {"messageId": "m2", "reactions": [
+                {"type": "OK", "count": 1, "userIds": ["7002"],
+                 "nanoUpdateTimes": {"7002": 1793000002 * 10 ** 9}},
+                {"type": "Typing", "count": 1, "userIds": ["bot_1"],
+                 "nanoUpdateTimes": {"bot_1": 1793000004 * 10 ** 9}},
+            ]},
+        ]})
+        self.assertEqual(backend.own_reaction_times(["m1", "m2"]), [
+            {"message": "m1", "key": "VRHeadset", "at": 1793000005.0, "user": "7001"},
+            {"message": "m1", "key": "Typing", "at": 1793000003.0, "user": "7001"},
+        ])
 
     def test_an_empty_answer_is_no_reactions(self):
         backend = RealBackend(ROOT, "", "test")
@@ -3180,10 +3229,11 @@ class RealTest(unittest.TestCase):
         return reactions, messages
 
     def reaction_push(self):
-        """Two people have VRHeadset on m1, somebody else has OK on m2, and m1 is being answered (Typing)."""
+        """Two people have VRHeadset on m1, the owner has Typing on m1, and another user/bot has OK and Typing on m2."""
         push = self.full_lark.reactions.PushReactions()
         for mid, key, users in (("m1", "VRHeadset", {"7002": 1793000001, "7001": 1793000005}),
-                                ("m2", "OK", {"7002": 1793000002}), ("m1", "Typing", {"7001": 1793000003})):
+                                ("m2", "OK", {"7002": 1793000002}), ("m1", "Typing", {"7001": 1793000003}),
+                                ("m2", "Typing", {"7002": 1793000004})):
             item = push.messageReactions.add(messageId=mid)
             reaction = item.reactions.add(type=key, count=len(users))
             for user, at in users.items():
@@ -3191,17 +3241,21 @@ class RealTest(unittest.TestCase):
                 reaction.nanoUpdateTimes[user] = at * 10 ** 9
         return push
 
-    def reaction_status(self, user, cancelled=False):
+    def reaction_status(self, user, cancelled=False, key="VRHeadset"):
         push = self.full_lark.reactions.PushReactionStatus()
-        push.userReactionStatus.add(userId=user, messageId="m1", reactionType="VRHeadset", isCancelled=cancelled,
+        push.userReactionStatus.add(userId=user, messageId="m1", reactionType=key, isCancelled=cancelled,
                                     nanoUpdateTime=1793000005 * 10 ** 9)
         return push
 
     def test_ws_reaction_pushes_hand_on_only_the_users_own(self):
         mine = [{"message": "m1", "key": "VRHeadset", "at": 1793000005.0, "user": "7001"}]
+        mine_push = mine + [{"message": "m1", "key": "Typing", "at": 1793000003.0, "user": "7001"}]
+        mine_typing = [{"message": "m1", "key": "Typing", "at": 1793000005.0, "user": "7001"}]
         backend = self.ws_backend()
-        for cmd, push, expected in ((27, self.reaction_push(), mine), (137, self.reaction_status("7001"), mine),
+        for cmd, push, expected in ((27, self.reaction_push(), mine_push), (137, self.reaction_status("7001"), mine),
+                                    (137, self.reaction_status("7001", key="Typing"), mine_typing),
                                     (137, self.reaction_status("7002"), []),
+                                    (137, self.reaction_status("7002", key="Typing"), []),
                                     (137, self.reaction_status("7001", cancelled=True), [])):
             with self.subTest(cmd=cmd, expected=len(expected)):
                 client = _WsClient({})
@@ -3227,7 +3281,10 @@ class RealTest(unittest.TestCase):
         raw = self.ws_frame(self.ws_packet(6000, inner.SerializeToString(), sid="outer"))
         client = _WsClient({"improto.PullPacketsBySidsRequest": protobuf_to_dict(response)})
         reactions, messages = self.ws_reactions(self.ws_backend(), raw, client)
-        self.assertEqual([e["message"] for e in reactions], ["m1"])
+        self.assertEqual(reactions, [
+            {"message": "m1", "key": "VRHeadset", "at": 1793000005.0, "user": "7001"},
+            {"message": "m1", "key": "Typing", "at": 1793000003.0, "user": "7001"},
+        ])
         self.assertEqual(messages, [])
 
     def test_pulled_reactions_carry_the_users_own_time(self):
@@ -3236,8 +3293,10 @@ class RealTest(unittest.TestCase):
         response.messageReactions.extend(self.reaction_push().messageReactions)
         backend = self.ws_backend()
         backend._client = _WsClient({"reactions.PullReactionsRequest": protobuf_to_dict(response)})
-        self.assertEqual(backend.own_reaction_times(["m1", "m2"]),
-                         [{"message": "m1", "key": "VRHeadset", "at": 1793000005.0, "user": "7001"}])
+        self.assertEqual(backend.own_reaction_times(["m1", "m2"]), [
+            {"message": "m1", "key": "VRHeadset", "at": 1793000005.0, "user": "7001"},
+            {"message": "m1", "key": "Typing", "at": 1793000003.0, "user": "7001"},
+        ])
         self.assertEqual(backend._client.calls,
                          [("reactions.PullReactionsRequest", {"messageIds": ["m1", "m2"], "fetchUsers": True})])
         self.assertEqual(backend.own_reaction_times([]), [])

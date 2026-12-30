@@ -56,7 +56,8 @@ CREATE TABLE IF NOT EXISTS command_threads (
   command_group TEXT NOT NULL, chat TEXT NOT NULL, thread TEXT NOT NULL, created_at REAL NOT NULL,
   PRIMARY KEY (command_group, chat));
 CREATE TABLE IF NOT EXISTS reactions (
-  id TEXT PRIMARY KEY, mine TEXT NOT NULL DEFAULT '[]', checked_at REAL NOT NULL DEFAULT 0);
+  account TEXT NOT NULL DEFAULT '', id TEXT NOT NULL, mine TEXT NOT NULL DEFAULT '[]',
+  checked_at REAL NOT NULL DEFAULT 0, PRIMARY KEY (account, id));
 """
 
 
@@ -222,6 +223,15 @@ class Store:
         columns = {r["name"] for r in self._db.execute("PRAGMA table_info(reaction_triggers)")}
         if "chat" not in columns:
             self._db.execute("ALTER TABLE reaction_triggers ADD COLUMN chat TEXT NOT NULL DEFAULT ''")
+        columns = {r["name"] for r in self._db.execute("PRAGMA table_info(reactions)")}
+        if "account" not in columns:
+            # Pre-isolation reactions rows have no owning account and cannot safely be attributed to any account.
+            self._db.execute("DROP TABLE reactions")
+            self._db.execute(
+                "CREATE TABLE reactions ("
+                "account TEXT NOT NULL DEFAULT '', id TEXT NOT NULL, mine TEXT NOT NULL DEFAULT '[]', "
+                "checked_at REAL NOT NULL DEFAULT 0, PRIMARY KEY (account, id))"
+            )
         # 0.1 named a direct chat it saw only through the user's own messages 私聊 ("direct chat") for good.
         self._db.execute("UPDATE chats SET name = '' WHERE kind = 'dm' AND name = '私聊'")
         self._db.commit()
@@ -627,17 +637,31 @@ class Store:
                 self._db.execute("VACUUM")
             return gone
 
-    def owner_reactions(self, ids):
-        """The user's own reactions last read for messages ids: {id: (reaction types, when read)}; unread ids are absent."""
-        if not ids:
+    def owner_reactions(self, ids, account=""):
+        """The account's own reactions last read for messages ids: {id: (reaction types, when read)}.
+        Unread ids and rows without a verified owning account are absent."""
+        acct = str(account or "")
+        if not ids or not acct:
             return {}
-        rows = self._all("SELECT * FROM reactions WHERE id IN (%s)" % ",".join("?" * len(ids)), *ids)
+        rows = self._all(
+            "SELECT * FROM reactions WHERE account = ? AND id IN (%s)" % ",".join("?" * len(ids)),
+            acct, *ids,
+        )
         return {r["id"]: (owner_reaction_keys(json.loads(r["mine"] or "[]")), r["checked_at"]) for r in rows}
 
-    def set_owner_reactions(self, msg_id, types, checked_at):
-        self._do("INSERT INTO reactions (id, mine, checked_at) VALUES (?, ?, ?)"
-                 " ON CONFLICT (id) DO UPDATE SET mine = excluded.mine, checked_at = excluded.checked_at",
-                 msg_id, json.dumps(owner_reaction_keys(types), ensure_ascii=False), checked_at)
+    def set_owner_reactions(self, msg_id, types, checked_at, account=""):
+        acct = str(account or "")
+        if not acct:
+            return
+        self._do("INSERT INTO reactions (account, id, mine, checked_at) VALUES (?, ?, ?, ?)"
+                 " ON CONFLICT (account, id) DO UPDATE SET mine = excluded.mine, checked_at = excluded.checked_at",
+                 acct, msg_id, json.dumps(owner_reaction_keys(types), ensure_ascii=False), checked_at)
+
+    def clear_owner_reactions(self, account=None):
+        if account is None:
+            self._do("DELETE FROM reactions")
+        else:
+            self._do("DELETE FROM reactions WHERE account = ?", str(account))
 
     def name(self, key):
         row = self._one("SELECT name FROM names WHERE id = ?", key)

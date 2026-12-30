@@ -34,7 +34,7 @@ from .reaction_triggers import (
     resolve_consistent_chat_kind,
 )
 from .real import (
-    PinPreparationError, TYPING_REACTION, HistoryUnreadableError, RateLimitedError, SendPreparationError,
+    PinPreparationError, HistoryUnreadableError, RateLimitedError, SendPreparationError,
     SendRejectedError, UploadError, AT_ALL_NAME, _post_blocks, normalize_at_all_text, owner_reaction_keys,
     parse_markdown_rich_text,
 )
@@ -5119,6 +5119,9 @@ class Connector:
                 done = self._claim(key)
                 if done:
                     return {"text": done}
+                with self._lock:
+                    gen = self._account_gen
+                    account = self._account_id
                 if active:
                     self._note_own_reaction(mid, kind)
                 (self.backend.react if active else self.backend.unreact)(mid, kind)
@@ -5126,7 +5129,9 @@ class Connector:
                 current = self.backend.owner_reactions([mid]).get(mid)
                 if current is None or (kind in current) != active:
                     raise RpcError("Reaction change not confirmed.")
-                self.store.set_owner_reactions(mid, current, time.time())
+                with self._lock:
+                    if account and self._signed_in and self._account_gen == gen and self._account_id == account:
+                        self.store.set_owner_reactions(mid, current, time.time(), account=account)
                 result = "Reaction added" if active else "Reaction removed"
                 self.store.finish_send(key, result)
                 return {"text": result}
@@ -5390,7 +5395,7 @@ class Connector:
                 self._log("looking for your reactions failed: %s" % type(error).__name__)
         return {"things": things}
 
-    def _read_owner_reactions(self, msgs, now, *, drop_stale=False):
+    def _read_owner_reactions(self, msgs, now, *, drop_stale=False, session=None):
         """Read the signed-in user's own reaction keys for msgs from local SQLite, refreshing stale or missing
         entries when signed in under the shared REACTION_LOOKUP_MOST cap, freshness intervals, and failure backoff.
         When drop_stale is True (inbox settlement evidence), unrefreshed stale entries are omitted; when False
@@ -5406,8 +5411,16 @@ class Connector:
         if not eligible:
             return {}
         ids = [str(m["id"]) for m in eligible]
-        known = {i: (owner_reaction_keys(types), checked_at)
-                 for i, (types, checked_at) in self.store.owner_reactions(ids).items()}
+        with self._lock:
+            account = self._account_id
+            signed_in = self._signed_in
+            gen = self._account_gen
+            if not account:
+                return {}
+            if session is not None and (gen != session[0] or account != session[1]):
+                return {}
+            known = {i: (owner_reaction_keys(types), checked_at)
+                     for i, (types, checked_at) in self.store.owner_reactions(ids, account=account).items()}
         sent = {str(m["id"]): m.get("at") or 0 for m in eligible}
         positions = {str(m["id"]): int(m.get("position") or 0) for m in eligible}
 
@@ -5417,13 +5430,11 @@ class Connector:
 
         stale = [i for i in ids if due(i)]
         lookup = getattr(self.backend, "owner_reactions", None)
-        if stale and self._signed_in and lookup:
+        if stale and signed_in and lookup:
             # The longest unread first (never read before anything), newer messages before older ones: a bounded
             # request per poll then reaches every candidate in turn instead of the same first ones each time.
             stale.sort(key=lambda i: (known.get(i, ([], 0))[1], -sent[i], -positions[i]))
             stale = stale[:REACTION_LOOKUP_MOST]
-            with self._lock:
-                gen = self._account_gen
             if self._reaction_blocked(gen, now):
                 if drop_stale:
                     for i in stale:
@@ -5431,20 +5442,27 @@ class Connector:
             else:
                 try:
                     read = lookup(stale) or {}
-                    for i in stale:
-                        types = owner_reaction_keys(read.get(i))
-                        self.store.set_owner_reactions(i, types, now)
-                        known[i] = (types, now)
-                    self._reaction_recovered(gen)
                 except Exception as e:
                     self._reaction_failed(e, gen, now)
                     if drop_stale:
                         for i in stale:
                             known.pop(i, None)
+                else:
+                    with self._lock:
+                        if not self._signed_in or self._account_gen != gen or self._account_id != account:
+                            return {}
+                        for i in stale:
+                            types = owner_reaction_keys(read.get(i))
+                            self.store.set_owner_reactions(i, types, now, account=account)
+                            known[i] = (types, now)
+                    self._reaction_recovered(gen)
         elif drop_stale:
             for i in stale:
                 known.pop(i, None)
-        return known
+        with self._lock:
+            if self._account_gen != gen or self._account_id != account:
+                return {}
+            return dict(known)
 
     def _reaction_blocked(self, gen, now):
         """Whether reaction lookups are cooling down after a failure of this session."""
@@ -5520,16 +5538,25 @@ class Connector:
         from the store, refreshed when stale (older messages less often), in one bounded request per poll that takes the
         longest unread first. Failed requests are classified and cooled down so a broken upstream does not get queried on
         every inbox poll."""
-        known = self._read_owner_reactions([m for _, msgs in asking for m in msgs], now, drop_stale=True)
+        with self._lock:
+            session = (self._account_gen, self._account_id)
+        if not session[1]:
+            return
+        known = self._read_owner_reactions(
+            [m for _, msgs in asking for m in msgs], now, drop_stale=True, session=session
+        )
         if not known:
             return
-        for thing, msgs in asking:
-            for m in msgs:
-                types = known.get(m["id"], ([], 0))[0]
-                if types:
-                    thing["owner_response"] = {"kind": "reaction", "reaction": types[0], "on": m["id"],
-                                               "position": "reaction:%s:%s" % (m["id"], types[0])}
-                    break
+        with self._lock:
+            if self._account_gen != session[0] or self._account_id != session[1]:
+                return
+            for thing, msgs in asking:
+                for m in msgs:
+                    types = known.get(m["id"], ([], 0))[0]
+                    if types:
+                        thing["owner_response"] = {"kind": "reaction", "reaction": types[0], "on": m["id"],
+                                                   "position": "reaction:%s:%s" % (m["id"], types[0])}
+                        break
 
     def _thing(self, chat, root, recent):
         if not recent:
@@ -6383,6 +6410,24 @@ class Connector:
         with self._session_lock, self._history_lock:
             return self._login_step(p)
 
+    def _invalidate_session(self, *, clear_reactions=False):
+        """Atomically fence off the active session under self._lock before sign-out or account switch."""
+        with self._lock:
+            self._signed_in = False
+            self._expired = False
+            self._link_up = False
+            self._account = ""
+            self._account_id = ""
+            self._own_chats = {}
+            self._members_cache = {}
+            self._member_counts = {}
+            self._open_chat_ids = {}
+            self._history_chats_synced_at = 0.0
+            self._account_gen += 1
+            self._reaction_failure = None
+            if clear_reactions:
+                self.store.clear_owner_reactions()
+
     def _login_step(self, p):
         if not p.get("step"):
             return self._new_qr()
@@ -6395,6 +6440,10 @@ class Connector:
             return self._qr_prompt(self.backend.login_qr())
         if state == "expired":
             return self._new_qr()
+        # Fence off any previously signed-in session before backend.login_finish() mutates backend auth/client,
+        # so no concurrent reaction lookup or cache write can attribute the incoming account's data to the previous one.
+        self._stop.set()
+        self._invalidate_session(clear_reactions=False)
         try:
             account, saved = self.backend.login_finish()
         except self.backend.Expired:
@@ -6422,21 +6471,9 @@ class Connector:
         self._restore_cancel.set()
         with self._session_lock, self._history_lock:
             self._stop.set()
+            self._invalidate_session(clear_reactions=True)
             self.backend.logout()
             self.hub.call(SECRETS + "delete", {"contribution": ID})
-            with self._lock:
-                self._signed_in = False
-                self._expired = False
-                self._link_up = False
-                self._account = ""
-                self._account_id = ""
-                self._own_chats = {}
-                self._members_cache = {}
-                self._member_counts = {}
-                self._open_chat_ids = {}
-                self._history_chats_synced_at = 0.0
-                self._account_gen += 1
-                self._reaction_failure = None
             self._clear_guest_progress()
             if self.guest_pace is not None:
                 self.guest_pace.forget()
@@ -6582,7 +6619,7 @@ def inbox_chat_hints(config, triage_chats, exclude_chats):
 
 def normalize_auto_react_emoji(value):
     """Feishu emoji key for opt-in auto acknowledgement reactions (defaults to OK)."""
-    s = str(value or "").strip()
+    s = value.strip() if isinstance(value, str) else ""
     return s if re.fullmatch(r"[a-zA-Z0-9_+-]{1,64}", s) else "OK"
 
 
@@ -6997,7 +7034,7 @@ def _message_line(m, owner_reactions=(), replies=None):
         meta.append("replies=%d" % replies)
     reactions = list(dict.fromkeys(
         k for k in (owner_reactions or ())
-        if isinstance(k, str) and k != TYPING_REACTION and re.fullmatch(r"[a-zA-Z0-9_+-]{1,64}", k)
+        if isinstance(k, str) and re.fullmatch(r"[a-zA-Z0-9_+-]{1,64}", k)
     ))
     if reactions:
         meta.append("my_reactions=%s" % ",".join(reactions))

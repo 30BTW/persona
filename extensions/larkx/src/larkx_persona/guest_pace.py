@@ -709,10 +709,18 @@ class GuestPace:
 
     def _by_owner(self, ident, keys):
         """The account's reactions on a message that are the owner's: larkx's own automatic one is not."""
-        keys = set(keys or ()) - {"Typing"}
-        keys.discard(self.host._guest_markers.get(ident))
-        auto = self.host.store.send_result("auto-react:" + ident) if keys else None
-        return sorted(keys - {self.host.auto_react_emoji if auto == "" else auto})
+        raw = [k for k in (keys or ()) if isinstance(k, str) and k]
+        if not raw:
+            return []
+        ignored = set()
+        marker = self.host._guest_markers.get(ident)
+        if isinstance(marker, str) and marker:
+            ignored.add(marker.casefold())
+        auto = self.host.store.send_result("auto-react:" + ident)
+        auto_key = self.host.auto_react_emoji if auto == "" else auto
+        if isinstance(auto_key, str) and auto_key:
+            ignored.add(auto_key.casefold())
+        return sorted({k for k in raw if k.casefold() not in ignored})
 
     # Running
 

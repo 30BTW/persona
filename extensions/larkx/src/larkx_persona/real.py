@@ -38,10 +38,6 @@ EMOJI_LABEL_MOST = 80
 QUICK_REACTIONS_MOST = 12
 EMOJI_KEY = re.compile(r"[a-zA-Z0-9_+-]{1,64}")
 
-# Feishu reports a message's typing status in the reaction list under this pseudo type; it is not an emoji reaction.
-TYPING_REACTION = "Typing"
-
-
 # The long connection's frames that say who reacted to what: reactions.PushReactions (a message's reactions as they are
 # now) and reactions.PushReactionStatus (one user's reaction put on or taken off).
 PUSH_REACTIONS = 27
@@ -49,8 +45,8 @@ PUSH_REACTION_STATUS = 137
 
 
 def owner_reaction_keys(types):
-    """The signed-in user's own reaction keys, without Feishu's Typing pseudo-reaction."""
-    return [str(t) for t in types or [] if t and str(t) != TYPING_REACTION]
+    """The signed-in user's own reaction keys."""
+    return [str(t) for t in types or [] if t]
 
 
 def reaction_seconds(value):
@@ -85,7 +81,7 @@ def _wire_users(value):
 
 def _reaction_event(message, key, at, user):
     message = _wire_id(message)
-    if not message or not isinstance(key, str) or not EMOJI_KEY.fullmatch(key) or key == TYPING_REACTION:
+    if not message or not isinstance(key, str) or not EMOJI_KEY.fullmatch(key):
         return None
     return {"message": message, "key": key, "at": reaction_seconds(at), "user": user}
 
@@ -2539,39 +2535,56 @@ class RealBackend:
         """Takes the user's reaction key off a message (DELETE_REACTION)."""
         self._reaction(26, "DeleteReactionRequest", msg_id, key)
 
+    def _me_wire_id(self):
+        raw = getattr(self._auth, "user_id", None)
+        if type(raw) is int:
+            raw = str(raw)
+        return _wire_id(raw)
+
     def reaction_counts(self, msg_ids, mine=None):
         """Only request membership when the caller wants the signed-in user's own keys."""
-        me = str(self._auth.user_id) if mine is not None else None
+        me = self._me_wire_id() if mine is not None else ""
         ids = set(msg_ids)
         resp = self._client.api("reactions.PullReactionsRequest", {"messageIds": list(msg_ids), "fetchUsers": mine is not None})
         out = {}
         for item in (resp or {}).get("messageReactions") or []:
-            mid = str(item.get("messageId") or "")
+            if not isinstance(item, Mapping):
+                continue
+            mid = _wire_id(item.get("messageId"))
             if mid not in ids:
                 continue
-            for reaction in item.get("reactions") or []:
-                key = str(reaction.get("type") or "")
+            for reaction in _wire_items(item.get("reactions")):
+                if not isinstance(reaction, Mapping):
+                    continue
+                key = reaction.get("type")
                 count = reaction.get("count")
-                if (key != TYPING_REACTION and re.fullmatch(r"[a-zA-Z0-9_+-]{1,64}", key)
+                if (isinstance(key, str) and EMOJI_KEY.fullmatch(key)
                         and type(count) is int and count > 0):
                     out.setdefault(mid, {})[key] = count
-                    if me and me in (str(uid) for uid in reaction.get("userIds") or []):
+                    if me and me in _wire_users(reaction.get("userIds")):
                         mine.setdefault(mid, []).append(key)
         return out
 
     def owner_reactions(self, msg_ids):
         """The user's own reactions on messages (PULL_REACTIONS): {message id: [reaction types]}, every asked id present.
         Only reactions the user has on now count: Feishu lists a reaction's current users, a cancelled one is gone."""
-        me = str(self._auth.user_id)
+        me = self._me_wire_id()
         out = {str(i): [] for i in msg_ids}
+        if not me:
+            return out
         resp = self._client.api("reactions.PullReactionsRequest", {"messageIds": list(out), "fetchUsers": True})
         for item in (resp or {}).get("messageReactions") or []:
-            msg_id = str(item.get("messageId") or "")
+            if not isinstance(item, Mapping):
+                continue
+            msg_id = _wire_id(item.get("messageId"))
             if msg_id not in out:
                 continue
-            for r in item.get("reactions") or []:
-                kind = str(r.get("type") or "")
-                if (kind and kind != TYPING_REACTION and me in [str(u) for u in r.get("userIds") or []]
+            for r in _wire_items(item.get("reactions")):
+                if not isinstance(r, Mapping):
+                    continue
+                kind = r.get("type")
+                if (isinstance(kind, str) and EMOJI_KEY.fullmatch(kind)
+                        and me in _wire_users(r.get("userIds"))
                         and kind not in out[msg_id]):
                     out[msg_id].append(kind)
         return out

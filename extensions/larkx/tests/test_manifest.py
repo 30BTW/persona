@@ -1,4 +1,5 @@
 import json
+import sys
 import unittest
 from pathlib import Path
 
@@ -6,7 +7,11 @@ from pathlib import Path
 class ManifestTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        path = Path(__file__).resolve().parents[1] / "persona-extension.json"
+        root = Path(__file__).resolve().parents[1]
+        src = str(root / "src")
+        if src not in sys.path:
+            sys.path.insert(0, src)
+        path = root / "persona-extension.json"
         cls.manifest = json.loads(path.read_text(encoding="utf-8"))
 
     def test_persona_floor_supports_configuration_sections(self):
@@ -331,10 +336,11 @@ class ManifestTest(unittest.TestCase):
                 if base_field is not None:
                     self.assertEqual(config_form.value_error(base_field, cfg), "")
                 self.assertEqual(config_form.value_error(head_field, cfg), "")
-        self.assertEqual(
-            config_form.value_error(head_field, [{"emoji": "Pin", "reply_target": "source_chat"}]),
-            "",
-        )
+        for active_cfg in (
+            [{"emoji": "Pin", "reply_target": "source_chat"}],
+            [{"emoji": "Typing", "reply_target": "source_chat", "prompt": "follow up"}],
+        ):
+            self.assertEqual(config_form.value_error(head_field, active_cfg), "")
 
     def test_reaction_triggers_share_the_main_larkx_channel(self):
         channels = {c["id"]: c for c in self.manifest["contributes"]["channel"]}
