@@ -1,9 +1,10 @@
 // Several Feishu accounts on the hub's Lark gateway (docs/extensions/feishu.md "Multiple accounts", iOS LarkAccounts.swift). A request about
 // another account than the hub's own (lark.account) names it with `ol_account`; the media URLs the hub hands out for
-// such an account already carry it. The "Messages" page shows one account's chats at a time: the choice is kept per browser.
+// such an account already carry it. The "Messages" page shows one account's chats at a time: the choice is kept per hub and sign-in scope.
 import { t } from "../i18n";
 import { useSyncExternalStore } from "react";
-import { api, ApiError } from "./api";
+import { api, ApiError, credentialOwner, onCredentialChange } from "./api";
+import { feedCacheScope, scopedKey } from "./feed-cache";
 
 /** GET /api/v1/lark/accounts: one account signed in on the hub's Lark gateway. */
 export interface LarkAccount {
@@ -38,6 +39,90 @@ export function olAccount(v: unknown): number | undefined {
 
 const CHOICE_KEY = "lark.account";
 
+function accountChoiceKey(): string | null {
+  try {
+    return scopedKey(feedCacheScope(), CHOICE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function readCredentialOwner(): string {
+  try {
+    return typeof credentialOwner === "function" ? credentialOwner() : "";
+  } catch {
+    return "";
+  }
+}
+
+function readFeedScope(): string | null {
+  try {
+    return feedCacheScope();
+  } catch {
+    return null;
+  }
+}
+
+function removeStoredKey(key: string | null): void {
+  if (!key) return;
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Storage disabled or blocked: cleanup is best-effort.
+  }
+}
+
+const liveCredentialChecks = new Set<() => void>();
+
+function subscribeLiveCredentials(onChange: () => void): () => void {
+  // Anchor the current credential owner and scope before registering listeners so a normal cold start
+  // does not fire a synthetic reset.
+  let owner = readCredentialOwner();
+  let scope = readFeedScope();
+  let key = accountChoiceKey();
+
+  const handleChange = () => {
+    const prevKey = key;
+    owner = readCredentialOwner();
+    scope = readFeedScope();
+    key = accountChoiceKey();
+    removeStoredKey(CHOICE_KEY);
+    removeStoredKey(prevKey);
+    onChange();
+  };
+
+  const stopApi = typeof onCredentialChange === "function"
+    ? onCredentialChange(() => {
+        handleChange();
+      })
+    : () => {};
+
+  const check = () => {
+    const beforeOwner = owner;
+    const nextOwner = readCredentialOwner();
+    if (nextOwner !== beforeOwner) {
+      if (owner === beforeOwner) handleChange();
+      return;
+    }
+    const nextScope = readFeedScope();
+    if (nextScope !== scope) {
+      handleChange();
+    }
+  };
+
+  liveCredentialChecks.add(check);
+  const hasWindow = typeof window !== "undefined" && typeof window.addEventListener === "function";
+  if (hasWindow) window.addEventListener("storage", check);
+
+  return () => {
+    liveCredentialChecks.delete(check);
+    stopApi();
+    if (hasWindow && typeof window.removeEventListener === "function") {
+      window.removeEventListener("storage", check);
+    }
+  };
+}
+
 export interface LarkAccountsState {
   /** Signed-in accounts in the Lark gateway's order; empty from a hub that has no account list (one account). */
   accounts: LarkAccount[];
@@ -54,24 +139,35 @@ export interface LarkAccountsDeps {
   list: () => Promise<LarkAccountList>;
   load: () => number | undefined;
   save: (id: number | undefined) => void;
+  subscribeCredentials?: (onChange: () => void) => () => void;
+  syncCredentials?: () => void;
 }
 
 export const liveAccountsDeps: LarkAccountsDeps = {
   list: () => api<LarkAccountList>("/lark/accounts"),
   load: () => {
+    const key = accountChoiceKey();
+    if (!key) return undefined;
     try {
-      return olAccount(Number(localStorage.getItem(CHOICE_KEY)));
+      const raw = localStorage.getItem(key);
+      return raw === null ? undefined : olAccount(Number(raw));
     } catch {
       return undefined;
     }
   },
   save: (id) => {
+    const key = accountChoiceKey();
+    if (!key) return;
     try {
-      if (id === undefined) localStorage.removeItem(CHOICE_KEY);
-      else localStorage.setItem(CHOICE_KEY, String(id));
+      if (id === undefined) localStorage.removeItem(key);
+      else localStorage.setItem(key, String(id));
     } catch {
       // a browser that keeps nothing: the choice lasts this tab
     }
+  },
+  subscribeCredentials: subscribeLiveCredentials,
+  syncCredentials: () => {
+    liveCredentialChecks.forEach((check) => check());
   },
 };
 
@@ -84,7 +180,12 @@ export class LarkAccountsStore {
   /** Reads of the list, numbered: the latest sent and the latest applied. */
   private asked = 0;
   private applied = 0;
+  private credentialGeneration = 0;
+  private stopCredentials?: () => void;
   constructor(private deps: LarkAccountsDeps = liveAccountsDeps) {
+    this.stopCredentials = deps.subscribeCredentials?.(() => {
+      this.resetForCredential();
+    });
     this.chosen = deps.load();
   }
 
@@ -97,6 +198,20 @@ export class LarkAccountsStore {
       this.listeners.delete(l);
     };
   };
+
+  dispose() {
+    this.stopCredentials?.();
+    this.stopCredentials = undefined;
+  }
+
+  private resetForCredential() {
+    this.credentialGeneration++;
+    this.applied = ++this.asked;
+    this.chosen = undefined;
+    this.list = [];
+    this.def = undefined;
+    this.publish();
+  }
 
   private publish() {
     const selected = this.chosen !== undefined && this.list.some((a) => a.id === this.chosen) ? this.chosen : this.def;
@@ -115,6 +230,9 @@ export class LarkAccountsStore {
 
   select(id: number) {
     if (id === this.s.selected) return;
+    const gen = this.credentialGeneration;
+    this.deps.syncCredentials?.();
+    if (this.credentialGeneration !== gen) return;
     this.chosen = id;
     this.deps.save(id);
     this.publish();
@@ -123,16 +241,20 @@ export class LarkAccountsStore {
   /** Reads the list again (unread counts change with every message). A hub from before several accounts answers 404:
    * no chips, the hub's own account. Other failures keep the last list. */
   async refresh(): Promise<void> {
+    this.deps.syncCredentials?.();
     // an answer to a read sent before the one already applied is older (bursts of pushes overlap): it keeps out
+    const gen = this.credentialGeneration;
     const mine = ++this.asked;
     try {
       const r = await this.deps.list();
-      if (mine < this.applied) return;
+      this.deps.syncCredentials?.();
+      if (mine < this.applied || this.credentialGeneration !== gen) return;
       this.applied = mine;
       this.list = (r.accounts ?? []).filter((a) => a.signed_in && !a.quarantined);
       this.def = r.default;
     } catch (e) {
-      if (!(e instanceof ApiError && e.status === 404) || mine < this.applied) return;
+      this.deps.syncCredentials?.();
+      if (!(e instanceof ApiError && e.status === 404) || mine < this.applied || this.credentialGeneration !== gen) return;
       this.applied = mine;
       this.list = [];
       this.def = undefined;
