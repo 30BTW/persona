@@ -91,9 +91,24 @@ func TestListStartedBoundsListPushWait(t *testing.T) {
 	listPushWait = 40 * time.Millisecond
 	t.Cleanup(func() { listPushWait = oldWait })
 
-	// Hold the offline scan so the list build stays in flight while listStarted waits only briefly.
-	offlineCache.Lock()
-	t.Cleanup(offlineCache.Unlock)
+	// Start a real in-flight build so listStarted must wait at most listPushWait and queue a coalesced follow-up.
+	startedBuild := make(chan struct{})
+	releaseBuild := make(chan struct{})
+	n.listPush.Run(func(bool) {
+		select {
+		case <-startedBuild:
+		default:
+			close(startedBuild)
+		}
+		<-releaseBuild
+	}, false)
+	<-startedBuild
+	t.Cleanup(func() {
+		_ = c1.Close()
+		_ = c2.Close()
+		close(releaseBuild)
+		n.listPush.Drain()
+	})
 
 	start := time.Now()
 	started, err := n.listStartedAtGen(h, h.currentProfileGen(), proto.Session{

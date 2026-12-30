@@ -102,7 +102,10 @@ func (n *Node) rememberAssistantExitError(id, text, kind string, retiring *nodea
 	if retiring == nil && n.peer != nil && !n.botmuxPending() && n.canPublishSessionList() {
 		n.sent.SendExit(n.peer, func() []proto.Session {
 			probe, at := n.inventory.Probe()
-			if at.IsZero() || n.exitErrors[id].text != text || n.processes.Session(id) != nil || n.recoveries().Of(id) != nil {
+			n.mu.Lock()
+			same := n.exitErrors[id].text == text
+			n.mu.Unlock()
+			if at.IsZero() || !same || n.processes.Session(id) != nil || n.recoveries().Of(id) != nil {
 				return nil
 			}
 			return probe
