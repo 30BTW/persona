@@ -24,13 +24,22 @@ func Within[T any](ctx context.Context, wait time.Duration, read func(context.Co
 	return got, false
 }
 
-// Digest is the knowledge digest for a new reading: the one read returns or, when that takes longer than digestWait,
-// the one in last. A last reading older than stale is not used: then read has until ctx ends.
-func Digest(ctx context.Context, last Reading, stale time.Duration, read func(context.Context) string) string {
+// Digest is the knowledge digest for a new reading: the one read returns or, when that takes longer than digestWait or
+// the read before it still runs, the one in the last reading. A last reading older than stale is not used: then read
+// has until ctx ends.
+func (c *Cache) Digest(ctx context.Context, stale time.Duration, read func(context.Context) string) string {
+	last := c.Read()
 	if last.snap == nil || time.Since(last.snap.Now) > stale {
 		return read(ctx)
 	}
-	if digest, ok := Within(ctx, digestWait, read); ok {
+	if !c.digesting.CompareAndSwap(false, true) {
+		return last.snap.KB
+	}
+	digest, ok := Within(ctx, digestWait, func(ctx context.Context) string {
+		defer c.digesting.Store(false)
+		return read(ctx)
+	})
+	if ok {
 		return digest
 	}
 	return last.snap.KB

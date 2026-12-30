@@ -461,7 +461,7 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 	wg.Go(func() { snap.Plans, snap.PlansTotal = s.snapshotPlans(ctx, loc, now) })
 	wg.Go(func() { snap.MatterHealth = s.snapshotMatterHealth(ctx, now, web) })
 	wg.Go(func() { // it looks at every chat and project: slow on a busy or just woken computer
-		snap.KB = livesnapshot.Digest(ctx, s.live.cache.Read(), snapshotStale, func(ctx context.Context) string {
+		snap.KB = s.live.cache.Digest(ctx, snapshotStale, func(ctx context.Context) string {
 			if e, err := s.knowledge.Get(ctx); err == nil {
 				return e.PromptContext(ctx, 6, 8)
 			}

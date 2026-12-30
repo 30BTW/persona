@@ -2,6 +2,7 @@ package livesnapshot
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -37,6 +38,8 @@ type Cache struct {
 	mu       sync.Mutex
 	last     Reading
 	snapping chan struct{} // closed when the snapshot being taken is in
+
+	digesting atomic.Bool // Digest's read is still running
 }
 
 // Read is the last reading.

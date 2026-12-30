@@ -23,13 +23,13 @@ func TestDigestWaitsOnlyWithoutAUsableOne(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) { // the waits pass on the bubble's clock
-				var last Reading
+				var c Cache
 				if tc.age > 0 {
-					last.snap = &prompts.Snapshot{Now: time.Now().Add(-tc.age), KB: "last"}
+					c.last.snap = &prompts.Snapshot{Now: time.Now().Add(-tc.age), KB: "last"}
 				}
 				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 				finished := false
-				got := Digest(ctx, last, stale, func(ctx context.Context) string {
+				got := c.Digest(ctx, stale, func(ctx context.Context) string {
 					time.Sleep(tc.takes) // sleep-ok: the read's own time, on the bubble's clock
 					finished = ctx.Err() == nil
 					return "new"
@@ -46,4 +46,31 @@ func TestDigestWaitsOnlyWithoutAUsableOne(t *testing.T) {
 			})
 		})
 	}
+}
+
+// While a slow digest is still being read, the next snapshot does not start a second read; the one after it does.
+func TestDigestReadsOnceAtATime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { // the waits pass on the bubble's clock
+		c, reads := Cache{last: Reading{snap: &prompts.Snapshot{Now: time.Now(), KB: "last"}}}, 0
+		digest := func() string {
+			return c.Digest(t.Context(), time.Hour, func(context.Context) string {
+				reads++
+				time.Sleep(time.Minute) // sleep-ok: the read's own time, on the bubble's clock
+				return "new"
+			})
+		}
+		a, b := digest(), digest()
+		synctest.Wait()
+		if a != "last" || b != "last" || reads != 1 {
+			t.Fatalf("got %q and %q from %d reads, want the last digest twice from one read", a, b, reads)
+		}
+		time.Sleep(time.Minute) // sleep-ok: as above
+		synctest.Wait()
+		digest()
+		synctest.Wait()
+		if reads != 2 {
+			t.Fatalf("%d reads after the first one ended, want 2", reads)
+		}
+		time.Sleep(time.Minute) // sleep-ok: as above
+	})
 }
