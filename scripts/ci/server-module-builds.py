@@ -15,8 +15,8 @@ import sys
 import time
 
 
-DEFAULT_JOBS = 4
-DEFAULT_GO_PROCS = 4
+DEFAULT_JOBS = 6
+DEFAULT_GO_PROCS = 6
 
 
 def parse_positive_int(raw, name, default):

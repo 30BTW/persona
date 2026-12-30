@@ -28,6 +28,7 @@ temporary home. Prints one verdict line: PASS, FAIL or TIMEOUT.
 Needs Go, Docker (DOCKER names another client, e.g. a wrapper), git and Python 3; no private configuration.
 """
 import argparse
+import concurrent.futures
 import datetime
 import hashlib
 import http.server
@@ -105,7 +106,7 @@ def docker(*args, timeout=120):
     return run([DOCKER, *args], timeout)
 
 
-def wait_for(what, seconds, probe):
+def wait_for(what, seconds, probe, interval=0.3):
     deadline = time.monotonic() + seconds
     while True:
         got = probe()
@@ -113,7 +114,7 @@ def wait_for(what, seconds, probe):
             return got
         if time.monotonic() > deadline:
             raise TimedOut(what)
-        time.sleep(1)
+        time.sleep(interval)
 
 
 def sha256(path):
@@ -174,20 +175,40 @@ def build_packages(work, env, update_url):
     tags = (SERVER / "build-tags.txt").read_text().strip()
     full, core = work / "full/bin", work / "core"
     full.mkdir(parents=True)
-    # The full edition: publish.sh's go build line.
-    for program in PROGRAMS:
-        must(["go", "build", "-tags", tags, "-trimpath", "-ldflags", ldflags, "-o", str(full / f"{program}-{PLAT}"), f"./cmd/{program}"],
-             900, f"build {program} (full)", cwd=SERVER, env=dict(env, CGO_ENABLED="0", GOOS="linux", GOARCH=ARCH))
-    for binary in sorted(full.iterdir()):
-        must(["gzip", "-n", "-9", "-k", str(binary)], 300, "gzip")
-    host = str(full / f"personad-{PLAT}")
-    # Informal CI install harness (v0.0.0-ci-* packages), not a release path:
-    # it does not run `personad release policy-check` or publish.sh's gates.
-    must([host, "release", "manifest", "--dir", str(full), "--version", version, "--build", build, "--commit", commit,
-          "--out", str(full / "latest.json")], 300, "the full manifest", cwd=ROOT, env=env)
-    # The core edition: the release's own script, which also checks the two editions against each other.
-    must([str(ROOT / "scripts/release/core_edition.sh"), "build", str(core), f"linux/{ARCH}"], 900, "build the core edition",
-         cwd=ROOT, env=dict(env, LDFLAGS=ldflags))
+    full_env = dict(env, CGO_ENABLED="0", GOOS="linux", GOARCH=ARCH)
+    core_env = dict(env, LDFLAGS=ldflags)
+
+    # Build the full edition (publish.sh's go build line) and the core edition concurrently.
+    # Passing all ./cmd/<program> targets to one `go build -o <dir>/` invocation shares the Go package graph load and
+    # compiles and links every full binary in parallel; core_edition.sh builds the core-tagged binaries alongside it.
+    def build_full():
+        stage = work / "full/stage"
+        stage.mkdir(parents=True)
+        must(["go", "build", "-tags", tags, "-trimpath", "-ldflags", ldflags, "-o", str(stage) + "/",
+              *(f"./cmd/{program}" for program in PROGRAMS)],
+             900, "build full edition programs", cwd=SERVER, env=full_env)
+        for program in PROGRAMS:
+            shutil.move(str(stage / program), str(full / f"{program}-{PLAT}"))
+        binaries = sorted(full.iterdir())
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(binaries)) as gz_pool:
+            list(gz_pool.map(lambda binary: must(["gzip", "-n", "-9", "-k", str(binary)], 300, "gzip"), binaries))
+        host = str(full / f"personad-{PLAT}")
+        # Informal CI install harness (v0.0.0-ci-* packages), not a release path:
+        # it does not run `personad release policy-check` or publish.sh's gates.
+        must([host, "release", "manifest", "--dir", str(full), "--version", version, "--build", build, "--commit", commit,
+              "--out", str(full / "latest.json")], 300, "the full manifest", cwd=ROOT, env=env)
+
+    def build_core():
+        # The core edition: the release's own script, which also checks the two editions against each other.
+        must([str(ROOT / "scripts/release/core_edition.sh"), "build", str(core), f"linux/{ARCH}"], 900,
+             "build the core edition", cwd=ROOT, env=core_env)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        full_future = pool.submit(build_full)
+        core_future = pool.submit(build_core)
+        full_future.result()
+        core_future.result()
+
     must([str(ROOT / "scripts/release/core_edition.sh"), "pack", str(core), version, build, commit, "release", str(full)],
          600, "pack the core edition", cwd=ROOT, env=env)
     # One flat directory, as the site serves it.
@@ -444,25 +465,36 @@ def main():
         site = Site(work / "site", gateway)
         site_url = f"http://{gateway}:{site.port}"
         (work / "site").rmdir()
-        release = build_packages(work, env, site_url + "/dl")
+        # Start Postgres and both clean containers concurrently with package builds so container image pulls and
+        # Postgres init overlap with Go compilation instead of sitting on the critical path.
+        password = secrets.token_hex(8)
+        database = lambda name: f"postgres://persona:{password}@{pg}:5432/{name}?sslmode=disable"  # noqa: E731
+
+        def prepare_containers():
+            r = docker("run", "--detach", "--name", pg, "--network", network, "-e", "POSTGRES_USER=persona",
+                       "-e", f"POSTGRES_PASSWORD={password}", "-e", "POSTGRES_DB=persona", POSTGRES,
+                       "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", timeout=300)
+            check(r.returncode == 0, f"postgres container: {r.stderr.strip()}")
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as mpool:
+                core_f = mpool.submit(Machine, f"{prefix}-core", network)
+                full_f = mpool.submit(Machine, f"{prefix}-full", network)
+                wait_for("Postgres readiness", 90, lambda: docker(
+                    "exec", pg, "psql", "-h", "127.0.0.1", "-U", "persona", "-d", "persona", "-c", "select 1", timeout=10).returncode == 0)
+                must([DOCKER, "exec", pg, "createdb", "-h", "127.0.0.1", "-U", "persona", "persona_full"], 30, "the full edition's database")
+                return core_f.result(), full_f.result()
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as prep_pool:
+            pkg_future = prep_pool.submit(build_packages, work, env, site_url + "/dl")
+            ctr_future = prep_pool.submit(prepare_containers)
+            release = pkg_future.result()
+            core, full = ctr_future.result()
+        machines.extend((core, full))
         for program in PROGRAMS:
             check(has_core_tag(release["core"] / f"{program}-{PLAT}", env), f"the core edition's {program} lacks {CORE_TAG}")
             check(not has_core_tag(release["full"] / f"{program}-{PLAT}", env), f"the full edition's {program} has {CORE_TAG}")
         print(f"packages: {release['version']} for {PLAT}, both editions, served at {site_url}", flush=True)
 
-        password = secrets.token_hex(8)
-        r = docker("run", "--detach", "--name", pg, "--network", network, "-e", "POSTGRES_USER=persona",
-                   "-e", f"POSTGRES_PASSWORD={password}", "-e", "POSTGRES_DB=persona", POSTGRES,
-                   "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", timeout=300)
-        check(r.returncode == 0, f"postgres container: {r.stderr.strip()}")
-        wait_for("Postgres readiness", 90, lambda: docker(
-            "exec", pg, "psql", "-h", "127.0.0.1", "-U", "persona", "-d", "persona", "-c", "select 1", timeout=10).returncode == 0)
-        must([DOCKER, "exec", pg, "createdb", "-h", "127.0.0.1", "-U", "persona", "persona_full"], 30, "the full edition's database")
-        database = lambda name: f"postgres://persona:{password}@{pg}:5432/{name}?sslmode=disable"  # noqa: E731
-
         # 1. The core edition, by the document.
-        core = Machine(f"{prefix}-core", network)
-        machines.append(core)
         mark = site.mark()
         out, head = install(core, blocks, site_url, database("persona"), "core edition")
         asked = site.since(mark)
@@ -552,8 +584,6 @@ def main():
 
         # 4. The full edition from the same directory: the same commands without --core.
         shutil.copy2(release["full"] / "latest.json", dl / "latest.json")
-        full = Machine(f"{prefix}-full", network)
-        machines.append(full)
         mark = site.mark()
         install(full, blocks, site_url, database("persona_full"), "full edition", edit=lambda s: s.replace(" --core", ""))
         asked = site.since(mark)
@@ -587,7 +617,7 @@ def main():
         if args.keep:
             print(f"kept: {work}, containers and network {prefix}-*", file=sys.stderr)
         else:
-            for name in [m.name for m in machines] + [pg]:
+            for name in {m.name for m in machines} | {f"{prefix}-core", f"{prefix}-full", pg}:
                 docker("rm", "--force", "--volumes", name, timeout=60)
             docker("network", "rm", network, timeout=60)
             shutil.rmtree(work, ignore_errors=True)

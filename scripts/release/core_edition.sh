@@ -37,13 +37,21 @@ build)
   tags="$(cat server/build-tags.txt),$CORE_TAG"
   mkdir -p "$out/bin"
   for t in "$@"; do
-    programs="personad persona-link persona-node persona-hub persona-manager" ext=""
-    if [ "${t%/*}" = windows ]; then programs="personad persona-link persona-node" ext=.exe; fi
-    if [ "${t%/*}" = linux ]; then programs="$programs persona-sandbox-init"; fi
-    for p in $programs; do
-      (cd server && GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build -tags "$tags" -trimpath -ldflags "${LDFLAGS:?}" \
-        -o "$out/bin/$p-${t%/*}-${t#*/}$ext" "./cmd/$p")
+    os="${t%/*}" arch="${t#*/}" ext=""
+    programs=(personad persona-link persona-node persona-hub persona-manager)
+    if [ "$os" = windows ]; then programs=(personad persona-link persona-node) ext=.exe; fi
+    if [ "$os" = linux ]; then programs+=(persona-sandbox-init); fi
+    stage="$out/.stage-$os-$arch"
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    targets=()
+    for p in "${programs[@]}"; do targets+=("./cmd/$p"); done
+    (cd server && GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 go build -tags "$tags" -trimpath -ldflags "${LDFLAGS:?}" \
+      -o "$stage/" "${targets[@]}")
+    for p in "${programs[@]}"; do
+      mv "$stage/$p$ext" "$out/bin/$p-$os-$arch$ext"
     done
+    rmdir "$stage"
   done
   ;;
 pack)
@@ -63,7 +71,14 @@ pack)
       || { echo "the core edition's $name is not the same build as its personad" >&2; exit 1; }
   done
   rm -f "$out/bin"/*.gz "$out/bin/latest.json"
-  for bin in "$out/bin"/*; do gzip -n -9 -c "$bin" > "$bin.gz"; done
+  gz_pids=()
+  for bin in "$out/bin"/*; do
+    gzip -n -9 -c "$bin" > "$bin.gz" &
+    gz_pids+=($!)
+  done
+  for pid in "${gz_pids[@]}"; do
+    wait "$pid"
+  done
   notes=""
   if [ -n "${PERSONA_RELEASE_PLAN:-}" ]; then
     notes="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("changelog",""))' "$PERSONA_RELEASE_PLAN")"

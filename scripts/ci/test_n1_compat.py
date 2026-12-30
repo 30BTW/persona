@@ -43,7 +43,7 @@ class WorkflowTagTests(unittest.TestCase):
             names = [step.get("name") for step in steps]
             at = names.index("Fetch the latest stable release tags for the N-1 check")
             self.assertLess(at, names.index("Server checks"))
-            self.assertEqual(steps[at]["if"], "matrix.shard == 'build'")
+            self.assertEqual(steps[at]["if"], "matrix.shard == 'build-n1'")
             yield name, steps[at]["run"]
 
     def test_the_build_shards_fetch_the_previous_stable_release_into_a_shallow_checkout(self):

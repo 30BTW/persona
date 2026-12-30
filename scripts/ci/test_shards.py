@@ -782,8 +782,11 @@ class ShardTests(unittest.TestCase):
         # Every shard in both configurations, and every lane's checks beside them (scripts/ci/server.sh, CI_SERVER_TESTS).
         shards = [*server.SHARDS, *("core-" + shard for shard in server.SHARDS)]
         self.assertIn(f"shard: [{', '.join(shards)}]", workflow)
-        self.assertIn("""fromJSON(inputs.tests && '["build", "node", "managers", "other", "core-node", "core-other"]' || """
-                      """'["build", "core-other"]')""", workflow)
+        self.assertIn(
+            """fromJSON(inputs.tests && '["build-compile", "build-windows", "build-modules", "build-smoke", "build-samples", "build-n1", "node", "managers", "other", "core-node", "core-other"]' || """
+            """'["build-compile", "build-windows", "build-modules", "build-smoke", "build-samples", "build-n1", "core-other"]')""",
+            workflow,
+        )
         self.assertIn("      CI_SERVER_TESTS: only\n      PERSONA_CI_SERVER_VETTED: '1'\n", workflow)
         self.assertIn("fail-fast: false", workflow)
         self.assertIn('scripts/ci/server.sh "$CI_SERVER_SHARD"', workflow)
@@ -869,9 +872,10 @@ class ShardTests(unittest.TestCase):
         bounded = server.diagnostic_tail("x" * 10000, max_lines=40, max_chars=500)
         self.assertLessEqual(len(bounded), 500 + len("…[earlier output truncated]…\n"))
 
-    def test_server_go_cache_is_saved_only_by_main_dispatches(self):
-        # actions/cache saves on every ref; branch entries pushed main's out of the 10 GB repository cache.
-        # One writer per key: the checks job's build and core-other lanes. The test shards only restore build's.
+    def test_server_go_cache_is_saved_only_by_main_dispatches_and_pushes(self):
+        # actions/cache saves on every ref; branch entries pushed main's out of the repository cache.
+        # One writer per key: build-compile (build), build-windows (build-windows), and core-other (core-other).
+        # The test shards only restore build's.
         workflow = (ROOT / ".github/workflows/server-test.yml").read_text()
         self.assertNotIn("actions/cache@", workflow)
         tests, checks = workflow.split("\njobs:\n", 1)[1].split("\n  build:\n")
@@ -880,16 +884,23 @@ class ShardTests(unittest.TestCase):
         save = checks.split("- name: Save shard Go caches", 1)[1]
         # Whatever the checks said: saved after a pass only, a cold build lane that outlasts a limit never left a cache,
         # so every later run was as cold (four daily runs in a row, 28 of 28 jobs).
-        self.assertIn("if: always() && matrix.shard == env.CI_GO_CACHE && github.event_name == 'workflow_dispatch' "
-                      "&& github.ref == 'refs/heads/main'", save)
+        self.assertIn(
+            "if: always() && (matrix.shard == 'build-compile' || matrix.shard == 'build-windows' || matrix.shard == 'core-other') "
+            "&& (github.event_name == 'workflow_dispatch' || github.event_name == 'push') "
+            "&& github.ref == 'refs/heads/main'",
+            save,
+        )
         self.assertIn("key: ${{ steps.go-cache.outputs.cache-primary-key }}", save)
-        self.assertIn("CI_GO_CACHE: ${{ matrix.shard == 'core-other' && 'core-other' || 'build' }}\n", checks)
+        self.assertIn(
+            "CI_GO_CACHE: ${{ matrix.shard == 'core-other' && 'core-other' || (matrix.shard == 'build-windows' && 'build-windows' || 'build') }}\n",
+            checks,
+        )
 
         def restored(text):
             step = text.split("uses: actions/cache/restore@v4", 1)[1].split("\n      - ", 1)[0]
             return re.findall(r"server-go-\S.*", step)
 
-        self.assertEqual(restored(tests), [key.replace("${{ env.CI_GO_CACHE }}", "build") for key in restored(checks)])
+        self.assertEqual(restored(tests), [key.replace("${{ env.CI_GO_CACHE }}", "build") for key in restored(checks)[:3]])
         self.assertEqual(len(restored(tests)), 3)
         guards = (ROOT / ".github/workflows/pr-fast-guards.yml").read_text()
         self.assertEqual(restored(guards)[:2], restored(tests)[:2])

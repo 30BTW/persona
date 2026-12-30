@@ -2,9 +2,9 @@
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 lane="${1:-all}"
-usage='Usage: scripts/ci/server.sh [all|compile|build|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other]'
+usage='Usage: scripts/ci/server.sh [all|compile|build|build-compile|build-windows|build-modules|build-smoke|build-samples|build-n1|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other]'
 [ "$#" -le 1 ] || { printf '%s\n' "$usage" >&2; exit 2; }
-case "$lane" in all|compile|build|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other) ;; *) printf 'Unknown server lane: %s\n%s\n' "$lane" "$usage" >&2; exit 2 ;; esac
+case "$lane" in all|compile|build|build-compile|build-windows|build-modules|build-smoke|build-samples|build-n1|node|managers|managers-large|other|core-node|core-managers|core-managers-large|core-other) ;; *) printf 'Unknown server lane: %s\n%s\n' "$lane" "$usage" >&2; exit 2 ;; esac
 # Go's build cache key holds each package's directory unless -trimpath is set: add it, so checkouts and worktrees
 # share compiled packages (#10614). The helper keeps the caller's GOFLAGS; vet clears -ldflags on its command line.
 GOFLAGS=$(sh scripts/test/go_trimpath.sh)
@@ -17,38 +17,55 @@ export GOFLAGS
 # CI_VET_SECONDS: the two vet steps' budget (600 s unless set). With no cache on a hosted runner, Server vet took
 # 248-373 s and Windows node build and vet 256-387 s in three runs of 2026-12-10 (#28437); before #28554 a cold vet
 # took 576 s or more and the compile-only job had 1800 s (#28111).
-compile_steps() {
+compile_host_steps() {
   local vet_seconds="${CI_VET_SECONDS:-600}"
   ci_run 'Server vet' "$vet_seconds" bash -c 'cd server && go vet -ldflags= ./...'
   ci_run 'Server build' 600 bash -c 'cd server && go build ./...'
+}
+
+compile_windows_step() {
+  local vet_seconds="${CI_VET_SECONDS:-600}"
   ci_run 'Windows node build and vet' "$vet_seconds" bash -c 'cd server && GOOS=windows GOARCH=amd64 go build ./... && GOOS=windows GOARCH=amd64 go vet -ldflags= ./...'
+}
+
+compile_gofmt_step() {
   # Last: an unformatted file ends the lane, and before the compile it left the hosted cache with nothing to save.
   ci_run 'Go formatting' 120 python3 scripts/ci/gofmt.py server sdk/go
 }
 
-if [ "$lane" = all ] || [ "$lane" = build ] || [ "$lane" = compile ]; then
-  compile_steps
-fi
-if [ "$lane" = compile ]; then exit 0; fi
+compile_steps() {
+  compile_host_steps
+  compile_windows_step
+  compile_gofmt_step
+}
 
-if [ "$lane" = all ] || [ "$lane" = build ]; then
+build_tags_steps() {
   # Build release-tagged programs for the current Go target and darwin/arm64. The tunnel tests exercise
   # the tailscale.com subset selected by server/build-tags.txt.
   ci_run 'Server programs with build-tags.txt' 600 bash -c 'cd server && t="$(cat build-tags.txt)" && go build -tags "$t" ./cmd/... && GOOS=darwin GOARCH=arm64 go build -tags "$t" ./cmd/...'
   ci_run 'Tunnel tests with build-tags.txt' 300 bash -c 'cd server && go test -tags "$(cat build-tags.txt)" -count=1 -timeout=4m ./internal/buildtags/... ./internal/tunnel/...'
+}
+
+build_smoke_steps() {
   # The core alone runs (#13978): a persona_core_only hub and manager start against a disposable Postgres, the manager
   # loads no module, every module's program, extension and route is absent, and both stop cleanly.
   ci_run 'Core-only hub smoke' 900 python3 scripts/ci/core-only-smoke.py
-  # Each module left out on its own (server/internal/modules/<id>/module.json, so a module that moves is covered with no
-  # edit here; a "-" in the id is "_" in its tag): the server builds and the module list passes with bounded concurrency
-  # (CI_SERVER_MODULE_JOBS, default 4 workers x -p 4, ordered output replay, strict failure aggregation). The guards
-  # (internal/archguard) pass once, untagged, after the parallel module builds: no tag changes them (#30089).
-  ci_run 'Builds without each module' 900 python3 scripts/ci/server-module-builds.py
   ci_run 'Extension schema and SDK bundle' 300 bash -c 'python3 scripts/test/test_extension_schema.py && python3 scripts/test/test_module_schema.py && python3 scripts/test/test_template_schema.py && python3 scripts/test/test_sdk_bundle.py'
   ci_run 'Go SDK tests' 300 bash -c 'cd sdk/go && go test -count=1 -timeout=4m ./...'
   # The sample extensions' own tests: gofmt over every sample, then go vet and go test in each sample module
   # (quicknotes: a page/route/flag sample; reminders: scheduled jobs and a switchable alert category, #13402).
   ci_run 'Sample extension tests' 300 bash -c 'test -z "$(gofmt -l sdk/examples)" && for d in quicknotes reminders; do (cd "sdk/examples/$d" && go vet ./... && go test -count=1 -timeout=4m ./...) || exit 1; done'
+}
+
+build_modules_steps() {
+  # Each module left out on its own (server/internal/modules/<id>/module.json, so a module that moves is covered with no
+  # edit here; a "-" in the id is "_" in its tag): the server builds and the module list passes with bounded concurrency
+  # (CI_SERVER_MODULE_JOBS, default 6 workers x -p 6, ordered output replay, strict failure aggregation). The guards
+  # (internal/archguard) pass once, untagged, after the parallel module builds: no tag changes them (#30089).
+  ci_run 'Builds without each module' 900 python3 scripts/ci/server-module-builds.py
+}
+
+build_samples_steps() {
   # The Quick notes sample on a persona_core_only hub with a disposable Postgres: absent, installed (flag, navigation
   # entry, route, stored value), switched off (entry points gone, stored file unchanged), on again and uninstalled.
   ci_run 'Core-only sample extension' 900 python3 scripts/ci/core-sample.py
@@ -57,8 +74,51 @@ if [ "$lane" = all ] || [ "$lane" = build ]; then
   # an interrupted mid-run occurrence at attempt 2 with the same run id, a switched-off category answers muted,
   # uninstall deletes the schedule rows, and start delay / run time / alert handoff are measured into evidence.
   ci_run 'Scheduled job sample' 900 python3 scripts/ci/schedule-sample.py
+}
+
+build_n1_steps() {
   # The previous stable release opens and reads a database migrated by this checkout (docs/operations/n1-compatibility.md).
   ci_run 'N-1 compatibility' 1200 python3 scripts/ci/n1_compat.py
+}
+
+if [ "$lane" = all ] || [ "$lane" = build ] || [ "$lane" = compile ]; then
+  compile_steps
+fi
+if [ "$lane" = compile ]; then exit 0; fi
+
+if [ "$lane" = build-compile ]; then
+  compile_host_steps
+  compile_gofmt_step
+  exit 0
+fi
+if [ "$lane" = build-windows ]; then
+  compile_windows_step
+  build_tags_steps
+  exit 0
+fi
+if [ "$lane" = build-modules ]; then
+  build_modules_steps
+  exit 0
+fi
+if [ "$lane" = build-smoke ]; then
+  build_smoke_steps
+  exit 0
+fi
+if [ "$lane" = build-samples ]; then
+  build_samples_steps
+  exit 0
+fi
+if [ "$lane" = build-n1 ]; then
+  build_n1_steps
+  exit 0
+fi
+
+if [ "$lane" = all ] || [ "$lane" = build ]; then
+  build_tags_steps
+  build_smoke_steps
+  build_modules_steps
+  build_samples_steps
+  build_n1_steps
 fi
 if [ "$lane" = build ]; then exit 0; fi
 # From here, the steps that build internal/assistant's test binary (the five below that test it with a

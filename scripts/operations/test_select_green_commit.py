@@ -75,7 +75,12 @@ class SelectGreenCommitTests(unittest.TestCase):
         jobs = [job for job in make_full_green_jobs() if not job["name"].startswith("server / ")]
         jobs += [
             {"name": "server / Server ${{ matrix.shard }}", "status": "completed", "conclusion": "skipped"},
-            {"name": "server / Server build (no tests)", "status": "completed", "conclusion": "success"},
+            {"name": "server / Server build-compile (no tests)", "status": "completed", "conclusion": "success"},
+            {"name": "server / Server build-windows (no tests)", "status": "completed", "conclusion": "success"},
+            {"name": "server / Server build-modules (no tests)", "status": "completed", "conclusion": "success"},
+            {"name": "server / Server build-smoke (no tests)", "status": "completed", "conclusion": "success"},
+            {"name": "server / Server build-samples (no tests)", "status": "completed", "conclusion": "success"},
+            {"name": "server / Server build-n1 (no tests)", "status": "completed", "conclusion": "success"},
             {"name": "server / Server core-other (no tests)", "status": "completed", "conclusion": "success"},
         ]
         self.assertFalse(selector.is_full_green_run(make_run(210, SHA_NEW_GREEN), jobs))

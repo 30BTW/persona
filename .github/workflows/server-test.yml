@@ -54,8 +54,8 @@ jobs:
         with:
           go-version-file: server/go.mod
           cache: false
-      # Restored only: the checks job's build lane compiles every package and saves the cache all of them share. A cache
-      # per shard would not fit the repository's 10 GB, nor last there from one day's run to the next.
+      # Restored only: the checks job's build-compile lane compiles every package and saves the cache all of them share.
+      # A cache per shard would not fit the repository's 10 GB, nor last there from one day's run to the next.
       - name: Restore the build lane's Go cache
         uses: actions/cache/restore@v4
         with:
@@ -105,23 +105,25 @@ jobs:
 
   # The lanes' checks without a test shard. With tests they are a job of their own, so that a failing check hides no test
   # result and neither takes the other's time. CI's routine dispatch passes tests: false (ci.yml's server_tests): then only
-  # the build lane (Windows build and vet, the build-tags programs, a build without each module, the core-only hub smoke
-  # and the sample extensions) and the core-only install from packages run, every time. The test shards run on a direct
-  # dispatch of this workflow (tests defaults to true) or with ci.yml's server_tests.
+  # the parallel build sub-lanes (build-compile, build-windows, build-modules, build-smoke, build-samples, build-n1) and
+  # the core-only install from packages (core-other) run, keeping every PR job under 4 minutes on warm caches while
+  # preserving 100% check coverage. The test shards run on a direct dispatch of this workflow (tests defaults to true)
+  # or with ci.yml's server_tests.
   build:
     name: Server ${{ matrix.shard }} (no tests)
     runs-on: persona-linux-heavy
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 11
       matrix:
-        shard: ${{ fromJSON(inputs.tests && '["build", "node", "managers", "other", "core-node", "core-other"]' || '["build", "core-other"]') }}
+        shard: ${{ fromJSON(inputs.tests && '["build-compile", "build-windows", "build-modules", "build-smoke", "build-samples", "build-n1", "node", "managers", "other", "core-node", "core-other"]' || '["build-compile", "build-windows", "build-modules", "build-smoke", "build-samples", "build-n1", "core-other"]') }}
     env:
       CI_SERVER_SHARD: ${{ matrix.shard }}
       CI_SERVER_TESTS: '0'
-      # Two caches: core-other's release programs (no cgo, release tags) share little with the other lanes' builds.
-      CI_GO_CACHE: ${{ matrix.shard == 'core-other' && 'core-other' || 'build' }}
+      # Three caches: build (Linux compile/vet/tests, written by build-compile), build-windows (windows/darwin cross-builds,
+      # written by build-windows), and core-other (CGO_ENABLED=0 release programs, written by core-other). Each has one writer.
+      CI_GO_CACHE: ${{ matrix.shard == 'core-other' && 'core-other' || (matrix.shard == 'build-windows' && 'build-windows' || 'build') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -142,6 +144,7 @@ jobs:
           restore-keys: |
             server-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
             server-go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.CI_GO_CACHE }}-
+            ${{ matrix.shard == 'build-windows' && format('server-go-build-v1-{0}-{1}-{2}-build-{3}-', runner.os, runner.arch, steps.go.outputs.go-version, hashFiles('server/go.sum', 'sdk/go/go.sum')) || '' }}
       - uses: oven-sh/setup-bun@v2
         if: matrix.shard == 'core-other'
         with:
@@ -164,12 +167,12 @@ jobs:
             sudo apparmor_parser -r "${profiles[0]}"
           fi
       - name: Cache standalone extension dependencies for offline tests
-        if: matrix.shard == 'build'
+        if: matrix.shard == 'build-modules'
         run: bash scripts/ci/cache-extension-deps.sh
       # scripts/ci/n1_compat.py needs the previous stable release's commit, and the checkout above has no tags. Two tags,
       # because it skips one that points at HEAD.
       - name: Fetch the latest stable release tags for the N-1 check
-        if: matrix.shard == 'build'
+        if: matrix.shard == 'build-n1'
         shell: bash
         run: |
           git ls-remote --tags --refs --sort=-v:refname origin 'v*' |
@@ -181,14 +184,15 @@ jobs:
       # Saved whatever the checks said, a job stopped at its limit included: Go names each entry after its inputs, so what
       # a failed or stopped run compiled is as good as any. Saved after a pass only, the build lane's cache never came to
       # be: from nothing its vet outlasts its 600 s, so every run started from nothing again.
+      # Refresh on both main push and main workflow_dispatch so PRs always restore fresh main Go caches.
       # The restored entries this run did not use stay out of the saved cache, or it grows with every run.
       - name: Drop unused Go cache entries
-        if: always() && matrix.shard == env.CI_GO_CACHE && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        if: always() && (matrix.shard == 'build-compile' || matrix.shard == 'build-windows' || matrix.shard == 'core-other') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         timeout-minutes: 5
         run: scripts/ci/trim-go-cache.sh
       - name: Save shard Go caches
-        if: always() && matrix.shard == env.CI_GO_CACHE && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        if: always() && (matrix.shard == 'build-compile' || matrix.shard == 'build-windows' || matrix.shard == 'core-other') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |

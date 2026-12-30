@@ -101,9 +101,13 @@ ci_run_step() {
                                          "./internal/mailwire/...", "./internal/extmgr/mailhost/..."):
                             self.assertIn(required, cmd)
                     self.assertEqual(where["Builds without the speech modules"], "core-node")
-                    self.assertEqual(where["Core-only hub smoke"], "build")
+                    self.assertEqual(where["Core-only hub smoke"], "build-smoke")
                     self.assertEqual(where["Core-only install from packages"], "core-other")
-                    self.assertEqual(where["Builds without each module"], "build")
+                    self.assertEqual(where["Builds without each module"], "build-modules")
+                    self.assertEqual(where["Server vet"], "build-compile")
+                    self.assertEqual(where["Windows node build and vet"], "build-windows")
+                    self.assertEqual(where["Core-only sample extension"], "build-samples")
+                    self.assertEqual(where["N-1 compatibility"], "build-n1")
                     self.assertEqual(where["Non-root extension container isolation"], "other")
                     node_step = "Builds without the node modules"
                     self.assertEqual(where.get(node_step), "node")

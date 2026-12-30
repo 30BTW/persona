@@ -218,8 +218,55 @@ class ServerModuleBuildsTests(unittest.TestCase):
             finally:
                 os.chdir(prev_cwd)
 
-            self.assertEqual(rc, 1)
-            self.assertFalse(any("./internal/archguard" in cmd for cmd in seen))
+        self.assertEqual(rc, 1)
+        self.assertFalse(any("./internal/archguard" in cmd for cmd in seen))
+
+
+class ServerBuildSubLanesTests(unittest.TestCase):
+    def test_build_sub_lanes_partition_build_steps_exactly_once(self):
+        with tempfile.TemporaryDirectory(prefix="persona-server-sublanes-") as tmp_str:
+            root = Path(tmp_str)
+            for rel in ("scripts/ci/server.sh", "scripts/test/go_trimpath.sh"):
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(ROOT / rel, root / rel)
+            steps = root / "steps.log"
+            (root / "scripts/ci/common.sh").write_text(
+                'ci_run() { printf "%s\\t%s\\t%s\\n" "$1" "$2" "${*:3}" >> "$TEST_STEPS"; }\n',
+                encoding="utf-8",
+            )
+            env = dict(os.environ, TEST_STEPS=str(steps), GOFLAGS="-mod=readonly")
+
+            def trace(lane):
+                steps.write_text("", encoding="utf-8")
+                proc = subprocess.run(
+                    [host_bash.bash(), str(root / "scripts/ci/server.sh"), lane],
+                    cwd=root,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                return [line.split("\t", 2) for line in steps.read_text(encoding="utf-8").splitlines()]
+
+            full_build = trace("build")
+            sub_lanes = ("build-compile", "build-windows", "build-modules", "build-smoke", "build-samples", "build-n1")
+            split_rows = []
+            for sub in sub_lanes:
+                rows = trace(sub)
+                self.assertTrue(rows, f"{sub} scheduled no steps")
+                split_rows.extend(rows)
+
+            self.assertEqual(sorted(split_rows), sorted(full_build))
+            self.assertEqual(len(split_rows), len(full_build))
+            self.assertEqual(len({row[0] for row in split_rows}), len(split_rows))
+
+    def test_core_install_uses_parallel_full_build_and_gzip(self):
+        text = (ROOT / "scripts/ci/core-install.py").read_text(encoding="utf-8")
+        self.assertIn("concurrent.futures.ThreadPoolExecutor", text)
+        self.assertIn('*(f"./cmd/{program}" for program in PROGRAMS)', text)
+        self.assertIn("prepare_containers", text)
+        self.assertIn("core_edition.sh", text)
 
 
 if __name__ == "__main__":
