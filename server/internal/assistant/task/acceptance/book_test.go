@@ -589,3 +589,20 @@ func TestRapidBlockedWaitsAndSupersede(t *testing.T) {
 		}
 	})
 }
+
+// A rework is given the whole wait its caller asks for, whatever the caller's own context allows, and still ends when a
+// newer decision takes over.
+func TestStartReworkKeepsTheWholeWait(t *testing.T) {
+	b := NewBook(nil, new(roundbind.Judging), t.Logf)
+	caller, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	ctx, stop := b.StartRework(caller, "todo_1", 21*time.Minute)
+	defer stop()
+	if end, ok := ctx.Deadline(); !ok || time.Until(end) < 20*time.Minute {
+		t.Fatalf("the rework ends in %s, want 21m", time.Until(end))
+	}
+	b.CancelRework("todo_1")
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		t.Fatalf("after a newer decision the rework's context = %v, want canceled", ctx.Err())
+	}
+}

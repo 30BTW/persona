@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
@@ -286,6 +287,7 @@ func (s *Service) toolTodoGet(ctx context.Context, machine, self string, args js
 	}
 	if t.Supervision != nil {
 		fmt.Fprintf(&b, "supervision.state: %s\n", t.Supervision.state(t))
+		b.WriteString(s.reworkReceipts(ctx, t, false))
 		if t.Supervision.AutoReview != nil {
 			b.WriteString(codereview.FormatTodoGetSection(t.Supervision.AutoReview.viewInput(t.ID, now.UTC()), loc, codereview.BudgetLimits(s.reviewConfig(ctx)).MaxDuration))
 		}
@@ -1194,4 +1196,16 @@ func (s *Service) todoMatchesConversation(ctx context.Context, t Todo, convID st
 		}
 	}
 	return false
+}
+
+func (s *Service) reworkReceipts(ctx context.Context, t Todo, warning bool) string {
+	if t.Supervision == nil {
+		return ""
+	}
+	var b strings.Builder
+	for i, r := range t.Supervision.Reviews {
+		retry := i == len(t.Supervision.Reviews)-1 && t.DoneAt == nil && t.Supervision.State == reviewRework && r.Round == t.Supervision.Round && (t.ReopenedAt == nil || !r.At.Before(*t.ReopenedAt))
+		b.WriteString(reworkescalation.ReworkReceipt(s.lang(ctx), r.Round, r.Delivery, retry, warning))
+	}
+	return b.String()
 }

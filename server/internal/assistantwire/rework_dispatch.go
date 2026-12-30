@@ -70,3 +70,23 @@ func (r ReworkState) ConfirmedTarget() (machine, session string, since time.Time
 	}
 	return r.ReworkTargetMachine, r.ReworkTargetSession, r.ReworkDispatchedAt, true
 }
+
+// ReworkDeliveryState says whether a manual rework instruction reached its agent.
+type ReworkDeliveryState string
+
+const (
+	ReworkNotSent ReworkDeliveryState = "not_sent"
+	ReworkSent    ReworkDeliveryState = "sent"
+	// ReworkUnknown means the instruction may have arrived, so it must not be sent again blindly.
+	ReworkUnknown ReworkDeliveryState = "unknown"
+)
+
+// ManualRework is stored in the review JSON alongside its note and checks.
+// An empty value means this review predates receipts or uses a different route.
+type ManualRework struct {
+	Attempt string              `json:"attempt"`
+	State   ReworkDeliveryState `json:"state"`
+	Machine string              `json:"machine,omitempty"`
+	Session string              `json:"session,omitempty"`
+	Reason  string              `json:"reason,omitempty"`
+}

@@ -520,3 +520,44 @@ func TestTodoHistoryEmptyAutoReview(t *testing.T) {
 		t.Fatal("empty run ids authorized a rollback")
 	}
 }
+
+func TestReworkRetryLoadsOversizedChecksFromArchive(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	row := historyLedger(t, d)
+	row.State, row.Round = "rework", 1
+	at := row.UpdatedAt
+	checks := []string{strings.Repeat("x", 270000), "last check"}
+	row.Reviews = historyJSON(t, []historyItem{{"at": at, "verdict": "rework", "round": 1, "quality_defect": true, "rework_kind": "substantive_new", "rework_delivery": historyItem{"state": "not_sent", "attempt": "initial"}, "note": "Repair totals", "checks": checks}})
+	if err := d.PutTodoSupervision(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"initial", "retry"} {
+		rows, err := d.ListTodoSupervision(ctx)
+		if err != nil || len(rows) != 1 {
+			t.Fatal(err)
+		}
+		var hot []historyItem
+		if json.Unmarshal(rows[0].Reviews, &hot) != nil || len(hot) != 1 || hot[0]["note"] != nil || hot[0]["checks"] != nil || hot[0]["quality_defect"] != true {
+			t.Fatal("invalid preview")
+		}
+		receipt, ok := hot[0]["rework_delivery"].(map[string]any)
+		if !ok || receipt["attempt"] != key {
+			t.Fatal(receipt)
+		}
+		note, got, err := records.ReworkInstructions[string](ctx, d, row.TodoID, at, 1, "", nil)
+		if err != nil || note != "Repair totals" || !slices.Equal(got, checks) {
+			t.Fatal("missing archived instructions", err)
+		}
+		if key == "initial" {
+			receipt["attempt"] = "retry"
+			row.Reviews = historyJSON(t, hot)
+			row.UpdatedAt = at.Add(time.Second)
+			if err := d.PutTodoSupervision(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, _, err := records.ReworkInstructions[string](ctx, d, row.TodoID, at, 2, "", nil); err == nil {
+		t.Fatal("used the wrong review")
+	}
+}

@@ -1,4 +1,9 @@
 {
+  "rework_delivery_failed": "第 {round} 回の修正依頼を記録しましたが、指示は Agent に届きませんでした。理由：{reason}。todo_get で確認し、修正依頼の配信結果に delivery_review_key が表示された場合のみ、その値を task_review（verdict=rework）に渡して同じ回の指示を一度だけ再送できます。",
+  "rework_delivery_retry": "第 {round} 回の修正依頼を記録しましたが、指示は Agent に届きませんでした。理由：{reason}。タスクと Agent の状態を確認し、タスクが進行中なら task_review（verdict=rework、delivery_review_key={key}）で同じ回の指示を一度だけ再送してください。",
+  "rework_delivery_stale": "この再送キーは無効か、現在の修正依頼とは異なる回のものです。todo_get で最新の配信状況を確認してください。",
+  "rework_delivery_warning": "第 {round} 回の修正指示が届いたか確認できません。Agent の会話を確認し、再送しないでください。",
+  "rework_delivery_unknown": "第 {round} 回の修正依頼を記録しましたが、指示が届いたか確認できません。理由：{reason}。まず Agent の会話とタスクの状態を確認してください。届いたかどうかが分かるまでは、再送や再度の差し戻しをしないでください。",
   "review_permissions": "タスクを開始する前に権限を確認してください。",
   "result_waiting": "結果が出ました。エージェントにメッセージを送ったばかりなので、結果は後ほど届きます。",
   "result_owner_only": "タスクの結果を送信できるのはオーナーだけです。",

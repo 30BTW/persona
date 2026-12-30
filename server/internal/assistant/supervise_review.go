@@ -253,7 +253,7 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 	}
 	a.Outcome = strings.TrimSpace(a.Outcome)
 	reworkHasUnmet := slices.ContainsFunc(a.Checks, func(c ReviewCheck) bool { return !c.Met })
-	if err := supervisepure.ValidateReviewPreDecision(a.Verdict, a.Outcome, a.CoveredByTodoID, coverEnabled, a.Note != "", reworkHasUnmet); err != nil {
+	if err := supervisepure.ValidateReviewPreDecision(a.Verdict, a.Outcome, a.CoveredByTodoID, coverEnabled, a.Note != "" || reworkescalation.RetryKey(a.Verdict, a.DeliveryReviewKey) != "", reworkHasUnmet); err != nil {
 		return taskReviewCall{}, err
 	}
 	// A needs_user is a decision the owner can answer, or it is refused (#3804). A rework past its rounds becomes one
@@ -404,6 +404,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return "", taskapp.NotHandedOutError(t.ID)
 		}
 	}
+	if retry := reworkescalation.RetryKey(a.Verdict, a.DeliveryReviewKey); retry != "" {
+		if t.Supervision == nil {
+			return "", reworkescalation.StaleRetry(s.lang(ctx), retry, db.ErrTodoSupervisionChanged)
+		}
+		return s.sendReviewRework(context.WithValue(ctx, reworkReviewerKey{}, beginResumeReview(self)), turn, t, *t.Supervision, retry, false, "", nil)
+	}
 	if a.Verdict == taskapp.ReviewStageResult {
 		return rolepipeline.SupervisorResult(ctx, s.rolePipelineManagerHost(), t.ID, self, a.StageResult, s.reviewsNow(ctx, self, t.ID), time.Now())
 	}
@@ -489,7 +495,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		plan, _, _ := s.taskTerminalPlan(ctx, t)
 		if plan.CloseTabOnAccept || plan.TerminalCleanup != "" {
 			s.sendsAccepted(ctx, t.ID, time.Now())
-			return fmt.Sprintf("Task %s is already accepted and closed.", t.ID) + terminalCleanupWords(terminalCleanupStatus(plan)), nil
+			return fmt.Sprintf("Task %s is already accepted and closed.", t.ID) + terminalCleanupWords(terminalCleanupStatus(plan)) + s.reworkReceipts(ctx, t, true), nil
 		}
 	}
 	structuredDrop := hasFindingDropOption(decision.Options)
@@ -1173,6 +1179,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			if verdict == reviewRework {
 				round, stalled := v.applyReworkAccounting(a.ReworkKind)
 				r.Round, r.ReworkKind, r.StalledReworkRounds, r.QualityDefect = round, a.ReworkKind, stalled, a.QualityDefect
+				if pipelineCommit == nil || !pipelineCommit.Plan.Sync.Rerouted && !pipelineCommit.Plan.Sync.ReadOnlyBlocked {
+					r.Delivery = assistantwire.ManualRework{Attempt: randomHex(12), State: assistantwire.ReworkNotSent}
+				}
 			}
 			if pipelineWrite != nil && verdict != pipelinePlannedVerdict {
 				pipelineWrite.Pipeline = nil
@@ -1485,7 +1494,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if gaps := result.Unsettled(); len(gaps) > 0 {
 			against += " You accepted it with criteria of its brief not shown met: if one no longer applies, say so with task_scope before accepting next time."
 		}
-		against += backlogHint
+		against += backlogHint + s.reworkReceipts(ctx, t, true)
 		verifiedBySup := false
 		if withdraw {
 			s.todoPushOver(t.ID) // the next push about the to-do may ring again; nothing new goes out now
@@ -1620,12 +1629,6 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		return ans, nil
 	}
 	s.clearBacklogHintForTask(self, t.ID)
-	displayMax := maxTotalReworkRounds
-	if reworkescalation.IsStalledKind(a.ReworkKind) && v.Round <= reworkCap {
-		displayMax = reworkCap
-	}
-	boundedNote := agentdelivery.BoundDiagnosticExcerpt(note, "", "rework note", 4000)
-	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: v.Round, Max: displayMax, Checks: taskapp.ReworkChecks(checks), Note: boundedNote})
 	if pipelineSync.Rerouted || pipelineSync.ReadOnlyBlocked {
 		reason := "routed to the collaboration pipeline's writable producing stage"
 		stalled := v.stalledReworkRounds()
@@ -1633,17 +1636,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	// The task's origin still owns delivery. Attribute an owner-only refusal to the supervisor who tried this rework.
 	deliveryCtx := context.WithValue(ctx, reworkReviewerKey{}, beginResumeReview(self))
-	action, handled, retryCtx := s.reworkEscalate(deliveryCtx, t, v, reworkescalation.LadderKind(a.ReworkKind, a.QualityDefect), text)
-	if handled {
-		stalled := v.stalledReworkRounds()
-		return reworkescalation.Reply(v.Round, reworkCap, maxTotalReworkRounds, reworkescalation.SentNote(action), a.ReworkKind, stalled, modelLed), nil
-	}
-	sent, err := s.sendReviewRework(retryCtx, t, text)
-	if err != nil {
-		return "", fmt.Errorf("recorded rework round %d, but sending it to the agent failed: %v (send it with agent_send)", v.Round, err)
-	}
-	stalled := v.stalledReworkRounds()
-	return reworkescalation.Reply(v.Round, reworkCap, maxTotalReworkRounds, sent, a.ReworkKind, stalled, modelLed), nil
+	return s.sendReviewRework(deliveryCtx, turn, t, v, "", false, note, checks)
 }
 
 // reworkEscalate reports the ladder action taken, whether it handled delivery or an owner handoff,
@@ -1948,6 +1941,7 @@ func (s *Service) reviewDoneTodoLocked(ctx context.Context, id string, close *ta
 		item := feedwindow.FeedRowOfItem(*d.notice)
 		notice = &item
 	}
+	s.accept.CancelRework(id)
 	if persisted {
 		var review *db.TodoSupervisionRow
 		if ledger != nil {
@@ -2070,11 +2064,9 @@ func (s *Service) afterReviewClose(ctx context.Context, before Todo, row db.Todo
 // agentpick component so the root package only shrinks.
 func pickTaskAgent(agents []proto.Session) proto.Session { return agentpick.Pick(agents) }
 
-// sendToTask sends text to task t's agent (pickTaskAgent) and keeps it in the conversation's feed as Persona's
-// (routedFromAssistant); an agent closed after a stretch of work is resumed first (that can take minutes: it goes on in
-// the background). What it says about it: "sent to the agent" or "being sent".
+// A manual retry waits for the worker on a task-owned context outside the review turn.
 func (s *Service) sendToTask(ctx context.Context, t Todo, text string) (string, error) {
-	return s.sendTaskInput(ctx, t, text, false, nil, true, nil)
+	return s.sendTaskInput(ctx, t, text, true, nil, true, nil)
 }
 
 // sendToTaskAs is sendToTask; with wait, a closed agent's resume and send is waited for too (up to 5 minutes), so the
@@ -2084,43 +2076,26 @@ func (s *Service) sendToTaskAs(ctx context.Context, t Todo, text string, wait bo
 }
 
 func (s *Service) sendTaskInput(ctx context.Context, t Todo, text string, wait bool, event *taskInboxEvent, rework bool, beforeSend func(context.Context) error) (string, error) {
-	agents := s.taskAgents(ctx, t)
-	if len(agents) == 0 {
-		return "", errors.New("the task has no agent")
-	}
+	var machine, session string
 	if event != nil && event.Retried {
-		agents = slices.DeleteFunc(agents, func(c proto.Session) bool {
-			return c.MachineID != event.Machine || c.SessionID != event.Session
-		})
-		if len(agents) == 0 {
-			return "", errors.New("the event's agent is no longer available")
-		}
+		machine, session = event.Machine, event.Session
 	}
-	live, _ := liveTaskAgents(agents)
-	resumeStopped := false
-	if len(live) == 0 {
-		if event != nil && event.Retried {
-			return "", errors.New("the event's agent is stopped and read-only")
-		}
+	c, resumeStopped, err := agentdelivery.TaskRecipient(s.taskAgents(ctx, t), event != nil && event.Retried, machine, session)
+	if err != nil {
+		return "", err
+	}
+	if resumeStopped {
 		if !rework {
-			return "", errTaskAgentsStopped // relays, digests and external events never resume a stopped Agent
+			return "", errTaskAgentsStopped
 		}
 		if _, ok := s.taskSpaceOf(ctx, t.ID); !ok {
-			return "", errTaskAgentsStopped // other stopped tasks' follow-ups still start nothing (tasks_successor.go)
+			return "", errTaskAgentsStopped
 		}
-		resumeStopped = true
-	}
-	c := pickTaskAgent(agents)
-	if len(live) > 0 {
-		c = pickTaskAgent(live)
 	}
 	if err := codereview.NotifyReworkTargetBound(ctx, c.MachineID, c.SessionID); err != nil {
 		return "", err // rework pending registration failed: never send unregistered
 	}
 	if resumeStopped {
-		if _, ok, err := s.deviceWithErr(ctx, c.MachineID); err != nil || !ok {
-			return "", cmp.Or(err, errors.New("its machine is offline"))
-		}
 		sent, err := s.resumeStoppedTaskAgent(ctx, t, c, text, "")
 		if err == nil {
 			codereview.NotifyReworkDelivered(ctx, c)
@@ -2160,6 +2135,7 @@ func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, 
 				return nil
 			}
 		}
+		codereview.MarkReworkWrite(ctx)
 		if err := s.call(ctx, c.MachineID, DeviceSessionSend, map[string]any{"session_id": c.SessionID, "text": text, "message_source": prompts.TaskInputSource(cmp.Or(t.Origin, supervisorOf(t)), text)}, nil); err != nil { // Persona's words, not the owner typing there (#28883)
 			return err
 		}
@@ -2174,38 +2150,7 @@ func (s *Service) sendTaskInputTo(ctx context.Context, t Todo, c proto.Session, 
 		}
 		return err
 	}
-	if beforeSend != nil {
-		// A bounded source sweep must keep its deadline even if the session needs to resume.
-		if err := send(ctx); err != nil {
-			return "", err
-		}
-		return "sent to the agent", nil
-	}
-	if c.Status == proto.StatusOffline && wait {
-		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-		defer cancel()
-		if err := send(sctx); err != nil {
-			return "", err
-		}
-		return "sent to the agent after resuming it", nil
-	}
-	if c.Status == proto.StatusOffline {
-		go func() {
-			sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
-			defer cancel()
-			if err := send(sctx); err != nil {
-				s.logf("task %s: rework: %v", t.ID, err)
-				codereview.NotifyReworkSendFailed(sctx, c, err)
-			}
-		}()
-		return "being sent: its agent was closed and is resuming first", nil
-	}
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
-	defer cancel()
-	if err := send(sctx); err != nil {
-		return "", err
-	}
-	return "sent to the agent", nil
+	return agentdelivery.SendTaskInput(ctx, c.Status == proto.StatusOffline, wait, rework, beforeSend != nil, send, func(err error) { s.logf("task %s: relay: %v", t.ID, err) })
 }
 
 // resumeStoppedTaskAgent resumes only an explicit rework of a recorded herdr leader task. The ordinary guarded

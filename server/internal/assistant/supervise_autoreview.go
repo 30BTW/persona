@@ -14,7 +14,11 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/records"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -954,46 +958,68 @@ func (s *Service) updateReviewRework(ctx context.Context, todoID string, change 
 	}
 }
 
-func (s *Service) sendReviewRework(ctx context.Context, t Todo, text string) (string, error) {
-	token := randomHex(12)
-	var boundMachine, boundSession string
-	isRework := func(v *Supervision, a *AutoReview) bool {
-		return v.State == reviewRework && v.Round > a.Round && (a.State == autoBlocking || a.State == autoFailed)
+func (s *Service) sendReviewRework(ctx context.Context, turn *acceptance.Turn, t Todo, v Supervision, retry string, leader bool, note string, checks []ReviewCheck) (string, error) {
+	if t.DoneAt != nil || len(v.Reviews) == 0 {
+		return "", db.ErrTodoCompleted
 	}
-	cleanup := func(cctx context.Context, machine, session string) {
-		s.updateReviewRework(cctx, t.ID, func(v *Supervision, a *AutoReview) bool {
-			return codereview.CancelReworkDispatchAttempt(&a.ReworkState, token, a.ID, a.Round, machine, session)
-		})
+	r := v.Reviews[len(v.Reviews)-1]
+	if v.State != reviewRework || r.Verdict != reviewRework || r.Round != v.Round ||
+		r.Delivery.State != assistantwire.ReworkNotSent || r.Delivery.Attempt == "" || retry != "" && retry != reworkescalation.DeliveryKey(r.Delivery.Attempt) ||
+		t.ReopenedAt != nil && r.At.Before(*t.ReopenedAt) {
+		return "", reworkescalation.StaleRetry(s.lang(ctx), retry, db.ErrTodoSupervisionChanged)
 	}
-	sendCtx := codereview.WithReworkTargetBound(ctx, func(bctx context.Context, machine, session string) error {
-		boundMachine, boundSession = machine, session
-		var reject error
-		_, _, err := s.updateSupervisionGuarded(bctx, t.ID, func(cur Todo) bool { return cur.DoneAt == nil }, func(v *Supervision) bool {
-			if v.AutoReview == nil || !isRework(v, v.AutoReview) {
-				return false
-			}
-			if !codereview.BeginManualReworkDispatch(&v.AutoReview.ReworkState, time.Now().UTC(), v.AutoReview.ID, v.AutoReview.Round, token, machine, session) {
-				reject = db.ErrTodoSupervisionChanged // tracking expected but the attempt was rejected
-				return false
-			}
-			return true
-		})
+	ctx, stop := s.accept.StartRework(ctx, t.ID, codereview.ResumeWait+compactSendWait+time.Minute) // the longest resume, then its receipt
+	defer stop()
+	if retry != "" {
+		var err error
+		note, checks, err = records.ReworkInstructions(ctx, s.store(), t.ID, r.At, r.Round, r.Note, r.Checks)
 		if err != nil {
-			return err // persistence failure: never send unregistered
+			return "", reworkescalation.DeliveryError(s.lang(ctx), r.Round, err, false, r.Delivery.Attempt)
 		}
-		return reject
-	})
-	sendCtx = codereview.WithReworkDelivered(sendCtx, func(cctx context.Context, c proto.Session) {
-		s.updateReviewRework(cctx, t.ID, func(v *Supervision, a *AutoReview) bool {
-			return isRework(v, a) && codereview.ConfirmReworkDispatch(&a.ReworkState, time.Now().UTC(), token, a.ID, a.Round, c.MachineID, c.SessionID)
-		})
-	})
-	sendCtx = codereview.WithReworkSendFailed(sendCtx, func(cctx context.Context, c proto.Session, _ error) { cleanup(cctx, c.MachineID, c.SessionID) })
-	sent, err := s.sendToTask(sendCtx, t, text)
-	if err != nil {
-		cleanup(ctx, boundMachine, boundSession)
 	}
-	return sent, err
+	token := randomHex(12)
+	edit := func(c context.Context, key string, active bool, change func(*assistantwire.ManualRework, *assistantwire.ReworkState, string, int) bool) error {
+		_, ok, err := s.updateSupervisionGuarded(c, t.ID, func(cur Todo) bool {
+			return !active || cur.DoneAt == nil && c.Err() == nil && taskapp.SameOptionalTime(t.ReopenedAt, cur.ReopenedAt)
+		}, func(cur *Supervision) bool {
+			i := slices.IndexFunc(cur.Reviews, func(r TaskReview) bool { return r.Delivery.Attempt == key })
+			current := cur.State == reviewRework && cur.Round == r.Round && i == len(cur.Reviews)-1
+			if i < 0 || active && !current {
+				return false
+			}
+			d := &cur.Reviews[i].Delivery
+			if a := cur.AutoReview; current && a != nil && cur.Round > a.Round && (a.State == autoBlocking || a.State == autoFailed) {
+				return change(d, &a.ReworkState, a.ID, a.Round)
+			}
+			return change(d, nil, "", 0)
+		})
+		if !ok {
+			return cmp.Or(err, db.ErrTodoSupervisionChanged)
+		}
+		return err
+	}
+	if err := codereview.ClaimManual(ctx, r.Delivery.Attempt, token, edit); err != nil {
+		return "", err
+	}
+	cap, modelLed := s.maxReworkRounds(ctx), s.autonomousOrchestration(ctx)
+	text := agentdelivery.ReworkText(r.Round, cap, maxTotalReworkRounds, r.ReworkKind, checks, note, leader)
+	reply := reworkescalation.ManualReply(leader)
+	if retry == "" {
+		action, handled, retryCtx := s.reworkEscalate(ctx, t, v, reworkescalation.LadderKind(r.ReworkKind, r.QualityDefect), text)
+		if handled {
+			if err := codereview.RoutedManual(ctx, token, edit); err != nil {
+				s.logf("task %s: routed rework: %v", t.ID, err)
+			}
+			return reply(v.Round, cap, maxTotalReworkRounds, reworkescalation.SentNote(action), r.ReworkKind, v.stalledReworkRounds(), modelLed), nil
+		}
+		ctx = retryCtx
+	}
+	turn.End()
+	sent, key, err := codereview.DeliverManual(ctx, token, randomHex(12), edit, func(c context.Context) (string, error) { return s.sendToTask(c, t, text) }, sendUnknown, s.logf)
+	if err != nil {
+		return "", reworkescalation.DeliveryError(s.lang(ctx), v.Round, err, sendUnknown(err), key)
+	}
+	return reply(v.Round, cap, maxTotalReworkRounds, sent, r.ReworkKind, v.stalledReworkRounds(), modelLed), nil
 }
 
 // ---- the tick ----

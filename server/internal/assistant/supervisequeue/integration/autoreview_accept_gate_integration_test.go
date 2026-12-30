@@ -105,10 +105,12 @@ func (s *autoReviewStore) ReviewTodo(ctx context.Context, id, reason string, acc
 	var row db.TodoRow
 	for i := range s.todos {
 		if s.todos[i].ID == id {
+			// Match db.reviewDoneTodo: both verdicts commit a terminal row.
+			by := db.DoneByCancelled
 			if accepted {
-				done := now
-				s.todos[i].DoneAt, s.todos[i].DoneBy, s.todos[i].DoneReason = &done, db.DoneByReview, reason
+				by = db.DoneByReview
 			}
+			s.todos[i].DoneAt, s.todos[i].DoneBy, s.todos[i].DoneReason = &now, by, reason
 			if target := strings.TrimSpace(expected.CoveredBy); target != "" {
 				s.todos[i].CoveredBy = target
 			}

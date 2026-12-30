@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
@@ -825,31 +826,38 @@ func (s *Service) leaderTaskReview(ctx context.Context, machine, session string,
 // and no other task is reachable: it is the leader's direct worker (its ledger names this leader) or nothing.
 func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.RawMessage) (string, error) {
 	var a struct {
-		TodoID           string                                 `json:"todo_id"`
-		Verdict          string                                 `json:"verdict"`
-		ReworkKind       string                                 `json:"rework_kind"`
-		QualityDefect    bool                                   `json:"quality_defect"`
-		Checks           []ReviewCheck                          `json:"checks"`
-		Note             string                                 `json:"note"`
-		Reason           string                                 `json:"reason"`
-		Headline         string                                 `json:"headline"`
-		Options          []DecisionOption                       `json:"options"`
-		Recommend        string                                 `json:"recommend"`
-		Findings         *findingReview                         `json:"findings_review"`
-		AutoReviewWaiver *assistantwire.AutoReviewWaiver        `json:"auto_review_waiver"`
-		StageResult      *assistantwire.RolePipelineStageResult `json:"stage"`
+		TodoID            string                                 `json:"todo_id"`
+		Verdict           string                                 `json:"verdict"`
+		DeliveryReviewKey string                                 `json:"delivery_review_key"`
+		ReworkKind        string                                 `json:"rework_kind"`
+		QualityDefect     bool                                   `json:"quality_defect"`
+		Checks            []ReviewCheck                          `json:"checks"`
+		Note              string                                 `json:"note"`
+		Reason            string                                 `json:"reason"`
+		Headline          string                                 `json:"headline"`
+		Options           []DecisionOption                       `json:"options"`
+		Recommend         string                                 `json:"recommend"`
+		Findings          *findingReview                         `json:"findings_review"`
+		AutoReviewWaiver  *assistantwire.AutoReviewWaiver        `json:"auto_review_waiver"`
+		StageResult       *assistantwire.RolePipelineStageResult `json:"stage"`
 	}
 	if err := reqbody.DecodeTaskArgsWithAlias(args, &a, "todo_id", "id", ""); err != nil {
-		return "", reqbody.FormatTaskArgsError("a task leader's task_review takes only the fields its schema lists", err, "todo_id*, verdict*, rework_kind, quality_defect, checks, note, headline, reason, recommend, options, findings_review, stage")
+		return "", reqbody.FormatTaskArgsError("a task leader's task_review takes only the fields its schema lists", err, "todo_id*, verdict*, delivery_review_key, rework_kind, quality_defect, checks, note, headline, reason, recommend, options, findings_review, stage")
 	}
 	a.Note = strings.TrimSpace(a.Note)
 	a.ReworkKind = strings.TrimSpace(a.ReworkKind)
 	unmet := slices.ContainsFunc(a.Checks, func(c ReviewCheck) bool { return !c.Met })
-	if err := taskapp.ValidateLeaderVerdict(a.Verdict, a.ReworkKind, a.Note, a.QualityDefect, unmet); err != nil {
+	if err := taskapp.ValidateLeaderVerdict(a.Verdict, a.ReworkKind, cmp.Or(a.Note, reworkescalation.RetryKey(a.Verdict, a.DeliveryReviewKey)), a.QualityDefect, unmet); err != nil {
 		return "", err
 	}
 	if err := codereview.NormalizeAutoReviewWaiver(a.Verdict, a.AutoReviewWaiver); err != nil {
 		return "", err
+	}
+	var turn *acceptance.Turn
+	// Serialize the review and delivery claim, then release the turn before contacting the worker.
+	if a.Verdict == reviewRework || a.Verdict == reviewAccepted || a.Verdict == reviewCancelled {
+		turn = s.accept.BeginTurn(strings.TrimSpace(a.TodoID))
+		defer turn.End()
 	}
 	t, ok := s.todoNow(strings.TrimSpace(a.TodoID))
 	if !ok {
@@ -861,6 +869,12 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	}
 	if !leads(t) {
 		return "", fmt.Errorf("task %s is not one of your workers: you review the workers you handed out with task_plan, nothing else", t.ID)
+	}
+	if retry := reworkescalation.RetryKey(a.Verdict, a.DeliveryReviewKey); retry != "" {
+		if t.Supervision == nil {
+			return "", reworkescalation.StaleRetry(s.lang(ctx), retry, db.ErrTodoSupervisionChanged)
+		}
+		return s.sendReviewRework(ctx, turn, t, *t.Supervision, retry, true, "", nil)
 	}
 	if a.Verdict == taskapp.ReviewStageResult {
 		return rolepipeline.SupervisorResult(ctx, s.rolePipelineManagerHost(), t.ID, lead.SessionID, a.StageResult, func() bool { cur, ok := s.todoNow(t.ID); return ok && leads(cur) }, time.Now())
@@ -1047,6 +1061,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		if verdict == reviewRework {
 			round, stalled := v.applyReworkAccounting(a.ReworkKind)
 			r.Round, r.ReworkKind, r.StalledReworkRounds, r.QualityDefect = round, a.ReworkKind, stalled, a.QualityDefect
+			r.Delivery = assistantwire.ManualRework{Attempt: randomHex(12), State: assistantwire.ReworkNotSent}
 		}
 		if verdict == reviewAccepted && len(s.investigationReceivedFindings(t.ID)) > 0 {
 			v.applyChecks(checks, r.At, "supervisor:"+lead.SessionID)
@@ -1118,7 +1133,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 				"and the user has been inactive for 10 minutes, then it is stopped and archived (its terminal stays).", t.ID), nil
 		}
 		return fmt.Sprintf("Worker task %s is accepted and closed; its agent is stopped once it stays still (its terminal stays).", t.ID) +
-			deliveryverify.UncheckedNotice(s.lang(ctx), reviewEvidence) + acceptedGaps.SkippedNote(), nil
+			deliveryverify.UncheckedNotice(s.lang(ctx), reviewEvidence) + acceptedGaps.SkippedNote() + s.reworkReceipts(ctx, t, true), nil
 	case reviewNeedsUser:
 		why := cmp.Or(clip(oneLine(a.Headline), 200), clip(oneLine(a.Reason), 200), clip(oneLine(note), 200))
 		if len(a.Options) > 0 {
@@ -1146,22 +1161,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 		return fmt.Sprintf("Worker task %s waits for a decision, which went up to whoever handed you your task. You are told what "+
 			"they decide; no card went to the user.", t.ID), nil
 	}
-	displayMax := maxTotalReworkRounds
-	if reworkescalation.IsStalledKind(a.ReworkKind) && v.Round <= reworkCap {
-		displayMax = reworkCap
-	}
-	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: v.Round, Max: displayMax, Checks: taskapp.ReworkChecks(checks), Note: note})
-	action, handled, retryCtx := s.reworkEscalate(ctx, t, v, reworkescalation.LadderKind(a.ReworkKind, a.QualityDefect), text)
-	if handled {
-		stalled := v.stalledReworkRounds()
-		return reworkescalation.LeaderReply(v.Round, reworkCap, maxTotalReworkRounds, reworkescalation.SentNote(action), a.ReworkKind, stalled, modelLed), nil
-	}
-	sent, err := s.sendReviewRework(retryCtx, t, text)
-	if err != nil {
-		return "", fmt.Errorf("recorded rework round %d, but sending it to the worker failed: %v", v.Round, err)
-	}
-	stalled := v.stalledReworkRounds()
-	return reworkescalation.LeaderReply(v.Round, reworkCap, maxTotalReworkRounds, sent, a.ReworkKind, stalled, modelLed), nil
+	return s.sendReviewRework(ctx, turn, t, v, "", true, note, checks)
 }
 
 // agentSupervisedSession: the open task agent machine/session works for is supervised by a task leader's agent.

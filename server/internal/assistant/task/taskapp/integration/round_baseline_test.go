@@ -384,7 +384,7 @@ func TestEndWrittenBeforeAReworkNeverStandsForTheNextRound(t *testing.T) {
 		pHist := exitedRow("box", parentID, "Codex parent", "codex", "codex_history", false, "", proto.SessionCapabilities{Read: true}, t1b, 12)
 		hub.setSessions("box", pHist)
 		hub.setRetainedOffline("box", true)
-		reworkTask(t, s, todoID, "Rework: fix the missing validation")
+		recordDisconnectedRework(t, s, todoID, "Rework: fix the missing validation")
 		hub.setRetainedOffline("box", false)
 		hub.setConnectedAt("box", time.Now().UTC())
 
@@ -435,7 +435,7 @@ func TestEndWrittenBeforeAReworkNeverStandsForTheNextRound(t *testing.T) {
 		pHist := exitedRow("box", parentID, "Codex parent", "codex", "codex_history", false, "", proto.SessionCapabilities{Read: true}, t1b, 12)
 		hub.setSessions("box", pHist)
 		hub.setRetainedOffline("box", true)
-		reworkTask(t, s, todoID, "Rework needed on box2")
+		recordDisconnectedRework(t, s, todoID, "Rework needed on box2")
 		hub.setRetainedOffline("box", false)
 		hub.setConnectedAt("box", time.Now().UTC())
 		rr5NodeSessions(s, "box", pHist)
@@ -980,5 +980,18 @@ func TestParentEndStandsAcrossARestartMidRound(t *testing.T) {
 	judgedOnce(t, s, hub, database, todoID, callsBefore, "Round 2 parent clean exit")
 	if !receiptNames(t, database, todoID, "Round 2 parent clean exit", "Spawned child") {
 		t.Fatalf("done receipt does not carry the parent's reply and name the aborted sub-agent: %+v", readTodoReceipts(t, database, todoID))
+	}
+}
+
+// The round still opens when the disconnected parent refuses delivery.
+// Keep the original round-boundary assertions and require explicit feedback.
+func recordDisconnectedRework(t *testing.T, s *assistant.Service, todoID, note string) {
+	t.Helper()
+	msg, err := runToolOn(t, s, "server", "main0001", "task_review", map[string]any{"todo_id": todoID, "verdict": "rework", "note": note})
+	if err == nil || !strings.Contains(msg, "did not receive") || !strings.Contains(msg, "node box disconnected") || !strings.Contains(msg, "delivery_review_key=") {
+		t.Fatalf("missing disconnected worker feedback: %s", msg)
+	}
+	if cur := readStaleTodo(t, s, todoID); cur.Supervision == nil || cur.Supervision.State != "rework" {
+		t.Fatalf("rework was not recorded: %+v", cur.Supervision)
 	}
 }

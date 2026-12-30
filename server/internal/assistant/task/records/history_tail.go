@@ -180,3 +180,26 @@ func ScopeChanges[T any](log []T, kind func(T) string) int {
 }
 
 func RoundRecorded(err error) bool { return errors.Is(err, todohistory.ErrRoundRecorded) }
+
+// ReworkInstructions reads only the immutable content of an oversized review.
+// The mutable attempt and its retry key always come from the current ledger.
+func ReworkInstructions[T any](ctx context.Context, store any, id string, at time.Time, round int, note string, checks []T) (string, []T, error) {
+	if note != "" || len(checks) != 0 {
+		return note, checks, nil
+	}
+	var reviews []struct {
+		At     time.Time `json:"at"`
+		Round  int       `json:"round"`
+		Note   string    `json:"note"`
+		Checks []T       `json:"checks"`
+	}
+	if err := ReviewTimeline(ctx, store, id, &reviews); err != nil {
+		return "", nil, err
+	}
+	for _, r := range slices.Backward(reviews) {
+		if r.Round == round && r.At.Equal(at) && (r.Note != "" || len(r.Checks) != 0) {
+			return r.Note, r.Checks, nil
+		}
+	}
+	return "", nil, db.ErrTodoSupervisionChanged
+}

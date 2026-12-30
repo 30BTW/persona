@@ -378,6 +378,9 @@ func (s *Service) editTodoIn(ctx context.Context, id string, e db.TodoEdit, chec
 	if e.Title != nil || e.Project != nil {
 		categoryBefore, _ = s.todoNow(id)
 	}
+	if e.Done != nil && *e.Done {
+		s.accept.CancelRework(id)
+	}
 	var row *db.TodoRow
 	if st := s.todoDB(); st != nil {
 		var err error

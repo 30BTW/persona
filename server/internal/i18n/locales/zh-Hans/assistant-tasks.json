@@ -1,4 +1,9 @@
 {
+  "rework_delivery_failed": "已记录第 {round} 轮返工，但 Agent 未收到说明。原因：{reason}。请用 todo_get 核对，只有返工回执提供 delivery_review_key 时才可将该值传给 task_review（verdict=rework），在同一轮补发一次。",
+  "rework_delivery_retry": "已记录第 {round} 轮返工，但 Agent 未收到说明。原因：{reason}。请核对任务和 Agent 状态。若任务仍未关闭，用 task_review（verdict=rework，delivery_review_key={key}）补发本轮说明一次，不要重新打回。",
+  "rework_delivery_stale": "该补发键已失效或不属于当前轮次。请用 todo_get 查看最新送达状态。",
+  "rework_delivery_warning": "第 {round} 轮返工说明是否送达未知。请核对 Agent 对话，不要重发。",
+  "rework_delivery_unknown": "已记录第 {round} 轮返工，无法确认说明是否送达。原因：{reason}。请先核对 Agent 对话和任务状态。送达情况未查明前，请勿重发或重复打回。",
   "review_permissions": "请先核对这些任务的权限，再启动。",
   "result_waiting": "结果已准备好。你刚给 Agent 发过消息，结果会稍后发回。",
   "result_owner_only": "只有本人可以发回任务结果。",

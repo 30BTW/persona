@@ -279,6 +279,7 @@ type autoReviewHub struct {
 	releaseSnapshot chan struct{}
 	nextStartSeq    int
 	closedSessions  map[string]bool
+	beforeSend      func(context.Context, string, json.RawMessage) error
 	onSendAccepted  func(string)
 }
 
@@ -429,6 +430,14 @@ func (h *autoReviewHub) DeviceCall(ctx context.Context, call assistant.DeviceCal
 			Text      string `json:"text"`
 		}
 		_ = json.Unmarshal(call.Params, &in)
+		if hook := h.beforeSend; hook != nil {
+			h.mu.Unlock()
+			err := hook(ctx, in.SessionID, call.Params)
+			h.mu.Lock()
+			if err != nil {
+				return nil, err
+			}
+		}
 		if h.sendErr != nil {
 			return nil, h.sendErr
 		}

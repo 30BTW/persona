@@ -247,24 +247,6 @@ func NotifyReworkTargetBound(ctx context.Context, machine, session string) error
 	return nil
 }
 
-type reworkSendFailedKey struct{}
-
-// WithReworkSendFailed carries a callback for an asynchronous (offline/resume) send failure that the synchronous
-// caller cannot observe, so the rework attempt can be conditionally cleaned up.
-func WithReworkSendFailed(ctx context.Context, fn func(context.Context, proto.Session, error)) context.Context {
-	if fn == nil {
-		return ctx
-	}
-	return context.WithValue(ctx, reworkSendFailedKey{}, fn)
-}
-
-// NotifyReworkSendFailed invokes the async send-failure callback when present.
-func NotifyReworkSendFailed(ctx context.Context, c proto.Session, err error) {
-	if fn, _ := ctx.Value(reworkSendFailedKey{}).(func(context.Context, proto.Session, error)); fn != nil {
-		fn(ctx, c, err)
-	}
-}
-
 type reworkDeliveredKey struct{}
 
 // WorkerTurn is the eligibility view of one task agent for a rework turn check. Fields stay unexported so the

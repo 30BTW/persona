@@ -234,10 +234,19 @@ func preview(raw json.RawMessage, budget int) (json.RawMessage, error) {
 		return nil, err
 	}
 	out := map[string]json.RawMessage{}
-	for _, key := range []string{"verdict", "kind", "at", "by", "round", "round_id", "todo_id", "user_check", "waiting_on", "until", "decided", "decided_told", "outward_previous_state", "decision_key", "delivery_recheck", "agent_wait", "stalled_rework_rounds", "rework_kind", "work_mode", "completion_mode", "expect_minutes", "estimate_source", "done_when", "approval"} {
+	for _, key := range []string{"verdict", "rework_delivery", "quality_defect", "kind", "at", "by", "round", "round_id", "todo_id", "user_check", "waiting_on", "until", "decided", "decided_told", "outward_previous_state", "decision_key", "delivery_recheck", "agent_wait", "stalled_rework_rounds", "rework_kind", "work_mode", "completion_mode", "expect_minutes", "estimate_source", "done_when", "approval"} {
 		if v, ok := fields[key]; ok && len(v)+len(key)+6 <= budget {
 			out[key] = v
 			budget -= len(v) + len(key) + 6
+		}
+	}
+	// Keep a small instruction intact. A missing note signals that a retry
+	// needs the archived event, never a partial set of checks.
+	if out["rework_delivery"] != nil && len(fields["note"])+len(fields["checks"])+24 <= budget {
+		for _, key := range []string{"note", "checks"} {
+			if v := fields[key]; v != nil {
+				out[key] = v
+			}
 		}
 	}
 	return json.Marshal(out)

@@ -1,6 +1,7 @@
 package codereview
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -298,5 +299,19 @@ func TestEscalationWatchJoinsCachedFirstTurnAndRejectsStale(t *testing.T) {
 	}
 	if r3.ReworkDispatch.AttemptToken != "tok-late" || r3.Escalation == nil {
 		t.Fatalf("newer pending/watch must survive stale bind: %+v", r3)
+	}
+}
+
+func TestReworkResumeKeepsTaskCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ordinary, closeOrdinary := ResumeContext(ctx, time.Minute)
+	defer closeOrdinary()
+	bound := WithReworkTargetBound(ctx, func(context.Context, string, string) error { return nil })
+	manual, closeManual := ResumeContext(bound, time.Minute)
+	defer closeManual()
+	cancel()
+	if manual.Err() != context.Canceled || ordinary.Err() != nil {
+		t.Fatalf("rework=%v ordinary=%v", manual.Err(), ordinary.Err())
 	}
 }
