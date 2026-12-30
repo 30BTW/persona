@@ -39,11 +39,17 @@ enum SecondaryLayoutPage: String, CaseIterable, Identifiable {
 
 struct SecondaryLayoutPageView: View {
     let page: SecondaryLayoutPage
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.duoRegularWindow) private var duoRegularWindow
 
     var body: some View {
         SettingsForm {
             Section {
-                ForEach(page.regions, id: \.self) { region in
+                ForEach(SecondaryLayoutWindow.visibleRegions(
+                    in: page,
+                    horizontalSizeClass: horizontalSizeClass,
+                    duoRegularWindow: duoRegularWindow
+                ), id: \.self) { region in
                     NavigationLink {
                         SecondaryLayoutRegionView(region: region)
                     } label: {
@@ -77,17 +83,55 @@ enum DirectionBadgeSettingsState {
     }
 }
 
-struct SecondaryLayoutRegionView: View {
-    /// Actions whose native surface is regular width only; omitted from iPhone settings.
-    private static let regularOnlyRowIDs: Set<String> = [
+/// Window-width visibility for the secondary (Other Pages) layout settings.
+///
+/// The page entry and the region editor both derive their rows from `visibleRows`, so an entry
+/// can never open a region whose controls are all hidden on the current window (#50023).
+enum SecondaryLayoutWindow {
+    /// Actions whose native surface is regular width only; omitted from compact-window settings.
+    static let regularOnlyRowIDs: Set<String> = [
         "core/tasks.list-complete", "core/tasks.list-delete", "core/tasks.list-open",
         "core/tasks.rename", "core/tasks.link-agent",
     ]
 
+    static func visibleRows(in region: SecondaryPlacementRegion,
+                            horizontalSizeClass: UserInterfaceSizeClass?,
+                            duoRegularWindow: Bool) -> [LayoutAction] {
+        region.rows.filter { row in
+            ApplePlacementWindowGate.shows(
+                id: row.id.rawValue,
+                regularOnlyIDs: Self.regularOnlyRowIDs,
+                localHorizontalSizeClassRegular: horizontalSizeClass == .regular,
+                duoRegularWindow: duoRegularWindow
+            )
+        }
+    }
+
+    /// Page regions that have at least one visible row for the current window, in catalog order.
+    static func visibleRegions(in page: SecondaryLayoutPage,
+                               horizontalSizeClass: UserInterfaceSizeClass?,
+                               duoRegularWindow: Bool) -> [SecondaryPlacementRegion] {
+        page.regions.filter { region in
+            !visibleRows(in: region,
+                        horizontalSizeClass: horizontalSizeClass,
+                        duoRegularWindow: duoRegularWindow).isEmpty
+        }
+    }
+}
+
+struct SecondaryLayoutRegionView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.duoRegularWindow) private var duoRegularWindow
     let region: SecondaryPlacementRegion
+
+    private var visibleRows: [LayoutAction] {
+        SecondaryLayoutWindow.visibleRows(
+            in: region,
+            horizontalSizeClass: horizontalSizeClass,
+            duoRegularWindow: duoRegularWindow
+        )
+    }
 
     var body: some View {
         let reader = model.hub?.uiPlacementEditor
@@ -97,13 +141,7 @@ struct SecondaryLayoutRegionView: View {
         SettingsForm {
             Section("Visibility [Interface Layout]") {
                 LayoutPlacementStatus(editor: editor, id: "interface-layout-status")
-                ForEach(region.rows.filter { row in
-                    ApplePlacementWindowGate.shows(
-                        id: row.id.rawValue,
-                        regularOnlyIDs: Self.regularOnlyRowIDs,
-                        localHorizontalSizeClassRegular: horizontalSizeClass == .regular,
-                        duoRegularWindow: duoRegularWindow)
-                }, id: \.id) { row in
+                ForEach(visibleRows, id: \.id) { row in
                     let isDirectionBadge = row.id == SidebarConversationPlacement.directionBadge.id
                     let prerequisiteReason = isDirectionBadge
                         ? DirectionBadgeSettingsState.unavailableReason(orthogonalPinsAvailable: orthogonalPinsAvailable)
