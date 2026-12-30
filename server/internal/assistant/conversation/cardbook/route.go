@@ -142,6 +142,9 @@ func (b *Book) RouteReview(ix proto.Interaction, r Review, now time.Time) (proto
 		until = now.Add(min(r.hold, left/2))
 	}
 	route := cardroute.Internal(r.todo, r.home, r.reviewer, until, now)
+	if r.bounded {
+		route.MarkBounded()
+	}
 	if r.unattended {
 		route.MarkUnattended()
 	}
@@ -275,7 +278,14 @@ func (c *Card) advanceLocked(out *Overdue, now time.Time, h Holds, states map[[2
 		r.BecomeStandalone(now) // nobody can review it: its hold ends here, below, without a push
 	}
 	if until := r.StandaloneUntil(); !until.IsZero() {
-		if !now.Before(until) && now.Before(c.ix.ExpiresAt) {
+		at, machine := r.At(), r.MachineAt()
+		published, hasPublished := states[[2]string{machine, at}]
+		busy := hasPublished && published == stateWorking
+		if busy && !dead(at) && now.Sub(r.Held()) < h.busy && now.Before(c.ix.ExpiresAt) &&
+			r.PauseStandalone(now, h.busy, c.ix.ExpiresAt, cardpolicy.ChainExpirySafety) {
+			return
+		}
+		if r.StandaloneDue(now, c.ix.ExpiresAt, cardpolicy.ChainExpirySafety, busy) && now.Before(c.ix.ExpiresAt) {
 			out.Shown = append(out.Shown, c.unrouteLocked())
 		}
 		return

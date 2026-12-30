@@ -28,8 +28,11 @@ type Route struct {
 	inTurn           time.Time // held when this rung was shown the card in its turn (ShownInTurn)
 	wakeInFlight     bool      // true while an A2A assistant wake carrying this card in-turn is in flight
 	// unattended: an unattended permission stays held through expiry unless its reviewer fails.
-	unattended      bool
-	standaloneUntil time.Time // when a permission with no open to-do becomes answerable in the app
+	unattended         bool
+	standaloneUntil    time.Time     // base time when a no-to-do permission becomes answerable in the app
+	standaloneBounded  bool          // true when RouteReview was created with For(hold, least)
+	standaloneReleased bool          // true once explicitly released (failed unattended turn or dead reviewer)
+	pauseShift         time.Duration // busy-pause extension added to standaloneUntil; ignored by Restore
 	// A card that runs past its last rung goes back to its task's supervisor (reminded) and stays there (parked) until
 	// the owner decides.
 	reminded, parked bool
@@ -55,6 +58,9 @@ func Internal(todo, home, rung string, until, now time.Time) *Route {
 
 // MarkUnattended marks the route as an unattended permission that stays held through expiry unless its reviewer fails.
 func (r *Route) MarkUnattended() { r.unattended = true }
+
+// MarkBounded marks the standalone route as bounded by a review hold window that may pause while the reviewer works.
+func (r *Route) MarkBounded() { r.standaloneBounded = true }
 
 // Chain is a dispatched agent's card climbing its custody chain. work is the task the owner's answer is recorded as;
 // tasks is the per-rung A2A task ("" for a conversation rung).
@@ -163,8 +169,13 @@ func (r *Route) Delivered() bool { return r.delivered }
 // WakeInFlight reports whether an in-turn wake carrying the card is in flight.
 func (r *Route) WakeInFlight() bool { return r.wakeInFlight }
 
-// StandaloneUntil is when a no-to-do permission becomes answerable in the app.
-func (r *Route) StandaloneUntil() time.Time { return r.standaloneUntil }
+// StandaloneUntil is when a no-to-do permission becomes answerable in the app, including any busy-pause extension.
+func (r *Route) StandaloneUntil() time.Time {
+	if r == nil || r.standaloneUntil.IsZero() {
+		return time.Time{}
+	}
+	return r.standaloneUntil.Add(r.pauseShift)
+}
 
 // DeliveryFailedAt is the time the current rung's relay failed to queue; equal to Held while the rung is unchanged.
 func (r *Route) DeliveryFailedAt() time.Time { return r.deliveryFailedAt }

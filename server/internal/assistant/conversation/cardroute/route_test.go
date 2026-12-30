@@ -262,3 +262,59 @@ func TestClimbTaskLadderExtendsAndAdvances(t *testing.T) {
 		t.Fatal("new rung machine wrong")
 	}
 }
+
+func TestRestoreAllowsStandalonePauseOnly(t *testing.T) {
+	now := time.Now()
+	r := Internal("", "h", "a", now.Add(5*time.Minute), now)
+	r.MarkBounded()
+	before := r.Snapshot()
+	r.MoveRung("b", "h")
+	left := r.Snapshot()
+	if !r.PauseStandalone(now.Add(2*time.Minute), time.Hour, now.Add(2*time.Hour), 2*time.Minute) {
+		t.Fatal("PauseStandalone should pause a bounded standalone route")
+	}
+	if !r.Restore(before, left) {
+		t.Fatal("Restore must accept PauseStandalone clock shift")
+	}
+
+	r2 := Internal("", "h", "a", now.Add(5*time.Minute), now)
+	r2.MarkBounded()
+	before2 := r2.Snapshot()
+	r2.MoveRung("b", "h")
+	left2 := r2.Snapshot()
+	r2.BecomeStandalone(now.Add(time.Minute))
+	if r2.Restore(before2, left2) {
+		t.Fatal("Restore must reject explicit BecomeStandalone release")
+	}
+}
+
+func TestBindsWakeUsesExtendedStandaloneUntilAndMonotonicSince(t *testing.T) {
+	now := time.Now()
+	r := Internal("", "h", "a", now.Add(5*time.Minute), now)
+	r.MarkBounded()
+
+	// Pause at +2m extends effective deadline from +5m to +7m.
+	if !r.PauseStandalone(now.Add(2*time.Minute), time.Hour, now.Add(2*time.Hour), 2*time.Minute) {
+		t.Fatal("PauseStandalone at +2m should pause")
+	}
+	if !r.BindsWake("a", now, false, now.Add(6*time.Minute)) {
+		t.Fatal("BindsWake must stay valid during extended pause window (+6m < +7m)")
+	}
+	if r.BindsWake("a", now, false, now.Add(7*time.Minute)) {
+		t.Fatal("BindsWake must expire at extended deadline (+7m)")
+	}
+
+	// Out-of-order (+1m) and duplicate (+2m) ticks must not rewind since or inflate hold.
+	if !r.PauseStandalone(now.Add(time.Minute), time.Hour, now.Add(2*time.Hour), 2*time.Minute) {
+		t.Fatal("out-of-order PauseStandalone should be idempotent")
+	}
+	if !r.PauseStandalone(now.Add(2*time.Minute), time.Hour, now.Add(2*time.Hour), 2*time.Minute) {
+		t.Fatal("duplicate PauseStandalone should be idempotent")
+	}
+	if !r.PauseStandalone(now.Add(3*time.Minute), time.Hour, now.Add(2*time.Hour), 2*time.Minute) {
+		t.Fatal("PauseStandalone at +3m should extend by 1m to +8m")
+	}
+	if want := now.Add(8 * time.Minute); !r.StandaloneUntil().Equal(want) {
+		t.Fatalf("StandaloneUntil after 2m->1m->2m->3m = %v, want %v", r.StandaloneUntil(), want)
+	}
+}
