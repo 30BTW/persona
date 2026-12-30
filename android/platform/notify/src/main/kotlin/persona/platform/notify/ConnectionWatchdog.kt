@@ -34,7 +34,7 @@ open class ConnectionWatchdog(context: Context, parameters: WorkerParameters) : 
                     preferences::refreshPreferences, notifier::deliveredRequests, preferences::desktopOnline,
                     catchUpPreferences = preferences::refreshPreferencesForCatchUp,
                     retractOccurrence = { id, occurrence -> notifier.retract(id, occurrence) },
-                    notifiedOccurrences = notifier::deliveredOccurrences).catchUp()
+                    notifiedOccurrences = notifier::deliveredOccurrences, retitle = notifier::retitle).catchUp()
             },
         )
     }

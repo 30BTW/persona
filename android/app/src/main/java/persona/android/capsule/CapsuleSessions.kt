@@ -115,7 +115,7 @@ internal fun capsuleInbox(snapshot: InboxSnapshot): CapsuleInbox {
             targets[id] = CapsuleInboxTarget.Request(SessionKey(request.machineId, request.sessionId), request.id)
             val preview = listOfNotNull(request.title.takeIf { it.isNotBlank() }, request.summary?.takeIf { it.isNotBlank() })
                 .distinct().joinToString(" · ")
-            CapsuleEntry(id, request.sessionTitle.ifBlank { request.title }, preview, CapsuleState.NeedsYou)
+            CapsuleEntry(id, request.sessionTitle.ifBlank { request.bot?.name ?: request.title }, preview, CapsuleState.NeedsYou)
         }
     } }
     return CapsuleInbox(entries, targets)

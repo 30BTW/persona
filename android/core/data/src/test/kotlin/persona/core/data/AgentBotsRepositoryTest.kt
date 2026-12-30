@@ -124,6 +124,38 @@ class AgentBotsRepositoryTest {
         repository.awaitBots(emptyList())
     }
 
+    /** A chat's name taken back by an event, or while the phone was away, is gone from the rows and from what is kept of them. */
+    @Test fun aNameTakenBackIsKeptNowhere() = scoped { scope ->
+        fun rows(title: String) = AgentBot.decodeList("""{"sessions":[${listOf("studio" to title, "laptop" to ""","chatTitle":"Paint"""").joinToString { (machine, named) ->
+            """{"id":"bot_a:endpoint","title":"Helper","bot":{"botId":"b-1","machineId":"$machine","status":"needs_you","needsYou":1,"waiting":[{"id":"q1","sessionId":"side","ask":"Which one?"$named}]}}""" }}]}""")
+        val named = rows(""","chatTitle":"Paint"""")
+        val kept = rows("")
+        assertEquals("only that name differs", named.map { bot -> bot.copy(waiting = bot.waiting.map { if (bot.machineId == "studio") it.copy(chatTitle = null) else it }) }, kept)
+        val disk = ListSnapshotStore(temporary.newFolder())
+        suspend fun onDisk(expected: List<AgentBot>) = withTimeout(5_000) { while (disk.restore<List<AgentBot>>(AgentBotsRepository.SNAPSHOT_KEY) != expected) delay(5) }
+        val connection = Connection()
+        val api = Api { named }
+        val repository = AgentBotsRepository(api, connection, scope, disk, gapMillis = 0)
+        val following = scope.launch { repository.follow() }
+        repository.awaitBots(named); onDisk(named)
+        api.answer = { kept }
+        connection.events.emit(AgentsChangedEvent)
+        repository.awaitBots(kept); onDisk(kept)
+        api.answer = { named }
+        connection.events.emit(Hello(resumed = false))
+        repository.awaitBots(named); onDisk(named)
+        following.cancelAndJoin()
+        // Taken back while this phone was away: the first answer after it replaces the rows of the last start, and the next start has those.
+        val next = AgentBotsRepository(Api { kept }, Connection(), scope, disk, gapMillis = 0)
+        withTimeout(5_000) { next.restored.first { it } }
+        val again = scope.launch { next.follow() }
+        next.awaitBots(kept); onDisk(kept)
+        again.cancelAndJoin()
+        val offline = AgentBotsRepository(Api { throw IOException("offline") }, Connection(), scope, disk, gapMillis = 0)
+        withTimeout(5_000) { offline.restored.first { it } }
+        assertEquals(kept, offline.bots.first())
+    }
+
     @Test fun aPinThatCannotBeReadKeepsTheOrderAsItWas() = scoped { scope ->
         val connection = Connection()
         val api = Api { listOf(idle) }.apply { pinned = { setOf(idle.id, "lark:one") } }

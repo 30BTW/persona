@@ -3,6 +3,9 @@ package persona.core.domain.sort
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import persona.core.contracts.CoreText
+import persona.core.contracts.GroupKeys
+import persona.core.contracts.Interaction
 import persona.core.contracts.Session
 import persona.core.contracts.SessionBot
 import persona.core.contracts.SessionKey
@@ -62,5 +65,38 @@ class BotChatsTest {
         assertNull(goes(sessions = listOf(closed, home("new", machine = "laptop"), home("new", bot = "b-2"))))
         assertEquals(main.key, goes(sessions = listOf(closed, main, home("there", machine = "laptop")), bots = listOf(row("there", machine = "laptop"), row("new"))))
         assertNull("no bot's chat", goes(chat = closed.copy(bot = null)))
+    }
+
+    /** The same listed session, named "Trip", and cards the hub gives a title, a general word or none. */
+    @Test fun aCardIsCalledWhatTheHubPutsOnItAndNothingElse() {
+        val side = SessionBot("b-1", "Helper")
+        val row = Session("studio", "side", title = "Trip", bot = side)
+        val card = Interaction("q1", machineId = "studio", sessionId = "side", sessionTitle = "Trip", kind = "question", bot = side)
+        fun called(card: Interaction, row: Session?) = card.named(row).let { listOf(it.bot?.name, it.sessionTitle) } to card.botCardName(row)
+        fun name(title: String?) = listOf("Helper", title) to (title ?: "Helper")
+        assertEquals(name("Trip"), called(card, row))
+        assertEquals("its own, not the list's", name("Colors"), called(card.copy(sessionTitle = "Colors"), row))
+        for (none in listOf(null, "", "Persona", "Claude Code")) {
+            assertEquals("$none", name(null), called(card.copy(sessionTitle = none), row))
+            assertEquals("$none, not listed", name(null), called(card.copy(sessionTitle = none), null))
+            assertEquals("$none, on an older hub's card that names no bot", name(null), called(card.copy(sessionTitle = none, bot = null), row))
+        }
+        // The word for a chat nobody has named is this app's own, by whether the listed session is open.
+        val unnamed = side.copy(untitled = true)
+        val fresh = CoreText.of(CoreText.Key.BotChatNew).shown
+        assertEquals(name(fresh), called(card.copy(sessionTitle = "Home"), row.copy(title = "", status = "idle", bot = unnamed)))
+        assertEquals("the card knows it first", name(fresh), called(card.copy(sessionTitle = null, bot = unnamed), row.copy(status = "idle")))
+        assertEquals(name(CoreText.of(CoreText.Key.BotChatEarlier).shown), called(card, row.copy(title = "", status = "offline", bot = unnamed)))
+        assertEquals("nothing is known of its chat", name(null), called(card.copy(sessionTitle = null, bot = unnamed), null))
+        // Main or not, the listed session says; a chat its owner called Home keeps the name.
+        assertEquals(true, card.copy(sessionTitle = "Helper").named(row.copy(bot = side.copy(home = true))).bot?.home)
+        assertEquals(name("Home"), called(card.copy(sessionTitle = "Home", bot = side.copy(home = true)), row.copy(title = "Home")))
+        // A session of the same id on another computer says nothing about this card; the same one of a paired hub does.
+        assertEquals(name(null), called(card.copy(sessionTitle = null), row.copy(machineId = "laptop", bot = SessionBot("b-1", "Other"))))
+        assertEquals("Helper", card.copy(machineId = GroupKeys.machine("studio", "g1234abcd"), bot = null).named(row).bot?.name)
+        // Any other card is as it was.
+        val plain = card.copy(sessionTitle = null, bot = null)
+        assertEquals(plain, plain.named(row.copy(bot = null)))
+        assertNull(plain.botCardName(row.copy(bot = null)))
     }
 }

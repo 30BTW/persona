@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.map
 import persona.core.contracts.GroupKeys
 import persona.core.contracts.Interaction
 
@@ -38,4 +40,14 @@ internal class InteractionNotificationReconciler(
         fun stale(showing: Set<String>, pending: Set<String>, groups: Set<String?>): Set<String> =
             showing.filterTo(HashSet()) { it !in pending && GroupKeys.namespaceOf(it) in groups }
     }
+}
+
+/**
+ * Gives [retitle] the bots' waiting requests whenever one of them is called something else: told by an event, or found in the
+ * list after a reconnect or a restart that missed it.
+ */
+internal suspend fun followRequestTitles(pending: Flow<List<Interaction>>, retitle: (List<Interaction>) -> Unit) {
+    pending.map { list -> list.filter { it.bot != null } }
+        .distinctUntilChangedBy { list -> list.map { listOf(it.id, it.createdAt, it.sessionTitle, it.bot?.name) } }
+        .collect(retitle)
 }

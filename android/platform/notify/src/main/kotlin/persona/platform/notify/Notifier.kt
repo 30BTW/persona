@@ -211,21 +211,19 @@ class Notifier @Inject constructor(
         note: String?,
         hushed: Boolean = false,
         deliveryPreferences: DeviceNotificationPreferences? = null,
+        postedAt: Long? = null,
     ): Boolean {
         val settings = deliveryPreferences ?: preferences.preferences.value
         if (settings?.input != true) return false
         if (NotificationPolicy.expired(ix)) { retract(ix.id, ix.createdAt); return false }
-        val assistant = isAssistant(ix.sessionKey)
-        val title = if (assistant == true && ix.kind == "question") context.getString(R.string.notify_title_assistant_asks)
-            else (ix.sessionTitle ?: ix.bot?.name)?.takeIf { it.isNotBlank() } ?: context.getString(R.string.notify_title_needs_you)
         val (line, detail) = requestCopy(context, ix).let { (line, detail) ->
             if (note == null) line to detail else note to "$note\n$detail"
         }
-        val builder = base(CH_INPUT, settings.lockDetails).forSession(ix.sessionKey).setContentTitle(title).setContentText(line)
+        val builder = base(CH_INPUT, settings.lockDetails).forSession(ix.sessionKey).setContentTitle(requestTitle(ix)).setContentText(line)
             .addExtras(android.os.Bundle().apply {
                 putBoolean(EXTRA_REQUEST, true)
                 putString(ActionReceiver.EXTRA_CREATED_AT, ix.createdAt)
-                if (note != null) putBoolean(EXTRA_OCCURRENCE_GUARD, true)
+                if (note != null) { putBoolean(EXTRA_OCCURRENCE_GUARD, true); putString(EXTRA_NOTE, note) }
             })
             .setStyle(NotificationCompat.BigTextStyle().bigText(detail.take(2000)))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -237,9 +235,32 @@ class Notifier @Inject constructor(
         ix.expiresAt?.let { deadline ->
             builder.setTimeoutAfter((Instant.parse(deadline).toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(1))
         }
+        postedAt?.let(builder::setWhen)
         NotificationPolicy.actions(ix).forEach { action -> builder.addAction(action(ix, action)) }
         post(interactionTag(ix.id), EVENT_ID, builder.build(), retryOnFailure = deliveryPreferences != null)
         return true
+    }
+
+    private fun requestTitle(ix: Interaction): String =
+        if (ix.kind == "question" && isAssistant(ix.sessionKey) == true) context.getString(R.string.notify_title_assistant_asks)
+        else (ix.sessionTitle ?: ix.bot?.name)?.takeIf { it.isNotBlank() } ?: context.getString(R.string.notify_title_needs_you)
+
+    /**
+     * What the hub calls a bot's waiting request can change, or be taken back, while its notification is on the shade: that one
+     * is drawn again with the title [requests] have now, silently and as old as it was. One no longer there is not brought back.
+     */
+    fun retitle(requests: List<Interaction>) {
+        val shown = runCatching { context.getSystemService(NotificationManager::class.java).activeNotifications }.getOrNull().orEmpty()
+            .filter { it.id == EVENT_ID && it.notification.extras.getBoolean(EXTRA_REQUEST) }.associateBy({ it.tag }, { it.notification })
+        for (ix in requests) {
+            val notice = shown[interactionTag(ix.id)] ?: continue
+            if (ix.bot == null || notice.extras.getString(ActionReceiver.EXTRA_CREATED_AT) != ix.createdAt ||
+                notice.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() == requestTitle(ix)) continue
+            // Unknown during a reconnect, just when a missed change is found: it is drawn all the same, private on the lock screen.
+            val settings = preferences.preferences.value ?: DeviceNotificationPreferences()
+            try { postInteraction(ix, notice.extras.getString(EXTRA_NOTE), hushed = true, deliveryPreferences = settings, postedAt = notice.`when`) }
+            catch (_: RuntimeException) { /* The system took no notification just now: this one waits for the next change. */ }
+        }
     }
 
     private fun action(ix: Interaction, action: NotificationAction): NotificationCompat.Action {
@@ -536,5 +557,6 @@ class Notifier @Inject constructor(
         private fun interactionTag(id: String) = "$INTERACTION_PREFIX$id"
         private const val EXTRA_REQUEST = "persona.request"
         private const val EXTRA_OCCURRENCE_GUARD = "persona.occurrence_guard"
+        private const val EXTRA_NOTE = "persona.note"
     }
 }

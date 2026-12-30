@@ -49,6 +49,7 @@ import persona.core.domain.lines.isLiveStatus
 import persona.core.domain.lines.placeFailed
 import persona.core.domain.sort.READ_ONLY
 import persona.core.domain.sort.canApprove
+import persona.core.domain.sort.botCardName
 import persona.core.domain.sort.canChangeEffortOnly
 import persona.core.domain.sort.canChangeModes
 import persona.core.domain.sort.canInterrupt
@@ -190,9 +191,10 @@ internal fun rememberChatPageRequests(key: SessionKey, chrome: ChatChromeBinding
             taps.shown(allRequests).filter { GroupKeys.namespaceOf(it.machineId) == GroupKeys.namespaceOf(key.machineId) }, taskKeys, passedUpFrom,
         ) { card ->
             val raw = GroupKeys.rawKey(card.sessionKey)
+            val asker = sessionList.firstOrNull { it.key == card.sessionKey }
             taskTodos.firstOrNull { todo -> todo.activeAgents.any { it.key == raw } }?.title?.takeIf(String::isNotBlank)
-                ?: card.taskTitle?.takeIf(String::isNotBlank) ?: card.sessionTitle?.takeIf(String::isNotBlank)
-                ?: sessionList.firstOrNull { it.key == card.sessionKey }?.displayTitle
+                ?: card.taskTitle?.takeIf(String::isNotBlank) ?: card.botCardName(asker) ?: card.sessionTitle?.takeIf(String::isNotBlank)
+                ?: asker?.displayTitle
         }
     }
     val queued = remember(session?.queued, session?.queuedRelayed) {

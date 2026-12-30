@@ -10,12 +10,15 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import kotlinx.serialization.json.JsonObject
 
 /** A request the hub pushes that no card showed yet is an arrival, which the app plays attention for (#4209, iOS `Delegated.announces`). */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ArrivingRequestsTest {
+    @get:Rule val temporary = TemporaryFolder()
     private val card = Interaction("ix1", "mac", "a", kind = "permission")
 
     @Test fun onlyANewCardPushedLiveArrives() = runTest {
@@ -87,6 +90,24 @@ class ArrivingRequestsTest {
         runCurrent()
         assertEquals(listOf(second, elsewhere, anew), center.pending.value)
         assertEquals(listOf("ix1"), arrived)
+    }
+
+    /** The change was missed while the phone was away: the list kept on disk loses the title with the first one read again. */
+    @Test fun aTitleTakenBackWhileAwayLeavesTheKeptListTooAndIsNoArrival() = runTest {
+        val side = SessionBot("b-1", "Helper")
+        val allowed = Interaction("ix1", "mac", "side", sessionTitle = "Trip", kind = "question", createdAt = "2026-12-30T09:00:00Z", bot = side)
+        // The like-named bot of the same id on another computer keeps the title its own card has.
+        val elsewhere = allowed.copy(id = "ix2", machineId = "laptop")
+        val disk = ListSnapshotStore(temporary.newFolder())
+        disk.save("interactions", listOf(allowed, elsewhere))
+        val kept = allowed.copy(sessionTitle = null)
+        val center = HubInteractionCenter(Transport(listOf(kept, elsewhere)), Connection(), backgroundScope, disk)
+        val arrived = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { center.arrivals.collect { arrived += it.id } }
+        center.refresh()
+        assertEquals(listOf(kept, elsewhere), center.pending.value)
+        assertEquals(listOf(kept, elsewhere), disk.restore<List<Interaction>>("interactions"))
+        assertEquals(emptyList<String>(), arrived)
     }
 
     @Test fun aDisplayCopyStaysInConversationsWithoutASecondArrival() = runTest {

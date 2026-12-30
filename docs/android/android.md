@@ -613,11 +613,21 @@ Who it serves: the same people, once a bot talks to them in more than one chat.
 
 - **Whose chat it is**: the header of a bot's chat is titled by the bot, and the line under it names the chat: Main chat, or the
   chat's own title, then the computer (`Session.botName`, `SessionBot.chatLabel`). Its cards say the same in Needs you, the
-  Inbox and notifications: "Helper asks you a question", then the chat. The listed session says whose and which chat it is: a card
-  keeps what it was sent with, so it still calls a replaced main chat by its old name, and an older hub's names no bot. Only for a
-  chat outside the listed page does the card's own `Interaction.bot` say it.
-  A newer hub sends a waiting card again when its chat's name changes: it is replaced where it stands (the same id and
-  `created_at`), alerts nobody, and what is being written in it stays, also on a page that keeps no drafts.
+  Inbox and notifications: "Helper asks you a question", then the chat. The listed session says whose chat it is and whether it is
+  the main one; only for a chat outside the listed page does the card's own `Interaction.bot` say it.
+- **What a card calls the chat**: the title on the hub's present card and nothing else. The hub decides what a card may say, so a
+  chat the lists name can have a card without a title, or with a general word for one ("Persona", "Claude Code"), which is dropped
+  where the card is read. The card then says the bot's name alone: no screen takes the session's title, the picker's or an earlier card's in
+  its place. `Interaction.named` and `botCardName` in `core:domain` are that rule for Needs you, the Inbox, the blank page, the request
+  form, the assistant's trays, the capsule and the headset's overview. The line of a question under its bot has the name
+  the bot's present row gives the chat (`waiting[].chatTitle`), or says "Asked in another chat": the hub takes that name back by the
+  same policy, and no session, picker, card or earlier row stands in for it. A card without a title takes it away too, for a hub that does
+  not do so in the row yet. Notifications and shortcuts show the hub's card as it is.
+  Other agents' cards are named as before.
+- **A card that comes again**: the hub sends a waiting card again when what it is called changes. It is replaced where it stands (the
+  same id and `created_at`), alerts nobody, and what is being written in it stays, also on a page that keeps no drafts. An open sheet
+  and the kept list follow it, and a notification on the shade is drawn again silently (`Notifier.retitle`), also after a
+  reconnect that missed the change. One the user has dismissed stays gone.
 - **A new main chat**: when the bot starts another main chat, the page of the old one stays where it is, with its draft, and a
   notice under the header says so with **Open new main chat** (`rememberChatBot`, `replacedHome`). Nothing is retargeted. The page
   remembers that it showed the main chat over a rotation and a restart. The hub then folds the old chat under the new one,
@@ -634,7 +644,7 @@ Who it serves: the same people, once a bot talks to them in more than one chat.
   either, on any page (`AgentBots.reopening`).
 - **A chat nobody has named** (`bot.untitled`): its title is only the word its app shows, "Home" or "Grok Chat". It is dropped where
   a session or a card is read, so no list, search, rename or export takes it for a name, and `Session.displayTitle` says New chat, or
-  Earlier chat once it is closed. The app never compares titles: a chat its owner called Home keeps that name, and an older hub's
+  Earlier chat once it is closed. The app never compares a session's title: a chat its owner called Home keeps that name, and an older hub's
   titles are shown as they are. The picker shows the last words asked in such a chat, which the hub lists for it.
 - **Bot chats** (`core/conversation.bot-chats`, `ConversationHeaderAction.BotChats`): the picker of one bot's chats, **off by
   default**. **Settings › Appearance › Interface layout › Conversation header › Bot chats** puts it in the header or in ⋯. It is

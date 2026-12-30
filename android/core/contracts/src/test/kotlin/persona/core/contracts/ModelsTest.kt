@@ -547,6 +547,15 @@ class ModelsTest {
         assertEquals(listOf(null, "Home", "Home"), listOf(card(""","untitled":true"""), card(""), card(""","untitled":"yes"""")))
     }
 
+    /** The hub's word for "no title" is none: every screen then says whose chat it is, and none of them has to know the words. */
+    @Test fun aBotsCardWithoutATitleOfItsOwnHasNone() {
+        fun title(sent: String?, bot: String? = """{"id":"b-1","name":"Helper"}""") = JsonCodec.decodeFromString<Interaction>(
+            """{"id":"q1","machine_id":"studio","session_id":"side"${sent?.let { ",\"session_title\":\"$it\"" }.orEmpty()}${bot?.let { ",\"bot\":$it" }.orEmpty()}}""").sessionTitle
+        for (none in listOf(null, "", " ", ".", "Persona", "persona", "Claude Code", " claude code ", "Assistant")) assertEquals("'$none'", null, title(none))
+        for (own in listOf("Colors", "Home", "Persona notes")) assertEquals(own, title(own))
+        assertEquals("another agent's card reads as before", "Claude Code", title("Claude Code", bot = null))
+    }
+
     @Test fun sessionBotDecodesRoundTripsAndTreatsUnknownOrMalformedAsNone() {
         val homeChat = JsonCodec.decodeFromString<Session>(
             """{"machine_id":"laptop","session_id":"s-home","title":"Review Bot","state":"working","bot":{"id":"bot-1","name":"Review Bot","home":true,"future":42}}""",

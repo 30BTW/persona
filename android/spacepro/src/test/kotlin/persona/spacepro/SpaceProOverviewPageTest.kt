@@ -14,6 +14,7 @@ import persona.core.contracts.Interaction
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
+import persona.core.contracts.SessionBot
 import persona.core.contracts.SessionKey
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAsk
@@ -152,6 +153,16 @@ class SpaceProOverviewPageTest {
         assertEquals(listOf(mail), result.inbox)
         assertNull(first.copy(secret = true).overviewTitle(waiting))
         assertNull(first.copy(sessionTitle = first.sessionId).overviewTitle(null))
+    }
+
+    @Test fun aBotsRequestIsCalledWhatTheHubPutsOnItAndElseByItsBot() {
+        val bot = SessionBot("b-1", "Helper")
+        val row = waiting.copy(title = "Trip", bot = bot)
+        val request = first.copy(sessionTitle = "Trip", bot = bot)
+        assertEquals("Trip", request.overviewTitle(row))
+        assertEquals("Helper", request.copy(sessionTitle = null).overviewTitle(row))
+        assertEquals("an older hub's card names no bot", "Helper", request.copy(sessionTitle = null, bot = null).overviewTitle(row))
+        assertEquals("another agent's reads as before", waiting.title, first.copy(sessionTitle = null).overviewTitle(waiting))
     }
 
     @Test fun overviewIsASecondaryPageAndAChildPageReturnsToItWithoutTouchingTheDraft() {

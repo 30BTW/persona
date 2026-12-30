@@ -117,6 +117,8 @@ internal class NotificationDelivery(
     private val acknowledge: (String) -> Boolean = { false },
     private val groupPreferences: suspend (String?) -> DeviceNotificationPreferences? = { preferences() },
     private val postWithPreferences: (NotifyEvent, DeviceNotificationPreferences) -> Unit = { event, _ -> postNotify(event) },
+    /** Draws the ones of these requests that are on the shade again where they are called something else by now. */
+    private val retitle: (List<Interaction>) -> Unit = {},
 ) {
     private fun retractCard(id: String, createdAt: String?) {
         if (createdAt != null && retractOccurrence != null) retractOccurrence.invoke(id, createdAt) else retract(id)
@@ -189,6 +191,7 @@ internal class NotificationDelivery(
                 "Notification preferences are not ready for the request's hub group"
             }
         }
+        retitle(pending.map { it.first })
         val alreadyNotified = notified()
         val occurrences = notifiedOccurrences()
         val pendingIds = pending.mapTo(HashSet()) { it.first.id }

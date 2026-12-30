@@ -76,7 +76,17 @@ class PendingRequestCatchUpTest {
             desktopOnline = { desktops[it] },
             now = { this@PendingRequestCatchUpTest.now },
             catchUpPreferences = { settings },
+            retitle = { requests -> retitled += requests.map { it.id to it.sessionTitle } },
         )
+        val retitled = mutableListOf<Pair<String, String?>>()
+    }
+
+    /** What a card shown before is called now is for its notification alone: it is not posted as a new one. */
+    @Test fun aRequestShownBeforeGetsItsPresentTitleWithoutAnotherAlert() = runBlocking {
+        val fixture = Fixture(listOf(request.copy(sessionTitle = null), request.copy(id = "display", mirrorOf = "request")), emptyList(), notified = mutableSetOf("request"))
+        fixture.delivery.catchUp()
+        assertEquals(listOf("request" to null), fixture.retitled)
+        assertTrue(fixture.posted.isEmpty())
     }
 
     @Test fun disabledOrUnavailablePreferencesNeverTurnIntoAnEmptySuccessfulFetch() = runBlocking {

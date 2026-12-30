@@ -74,7 +74,7 @@ data class InboxInteraction(
     val kind: String = "",
     /** Concise line of what the card asks (plan heading, first question, command), falling back to [summary]. */
     val askLine: String? = null,
-    /** The bot whose chat asks; [sessionTitle] is then that chat's. */
+    /** The bot whose chat asks; [sessionTitle] is then what its card calls that chat, blank when the hub gives it no title. */
     val bot: persona.core.contracts.SessionBot? = null,
     /** The chat is folded under another one, whose page a plain link would open first. */
     val side: Boolean = false,

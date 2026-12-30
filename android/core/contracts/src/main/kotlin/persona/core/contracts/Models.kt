@@ -2273,9 +2273,16 @@ object DialogOptionSerializer : WireSerializer<DialogOption>(DialogOption.genera
 object ScreenDialogSerializer : WireSerializer<ScreenDialog>(ScreenDialog.generatedSerializer())
 object DelegateSerializer : WireSerializer<Delegate>(Delegate.generatedSerializer())
 object InteractionSerializer : WireSerializer<Interaction>(Interaction.generatedSerializer()) {
-    /** As for the session itself: the title of a bot's chat that nobody has named is no name. */
-    override fun deserialize(decoder: kotlinx.serialization.encoding.Decoder): Interaction =
-        super.deserialize(decoder).let { if (it.bot?.untitled == true && !it.bot.home) it.copy(sessionTitle = null) else it }
+    /**
+     * As for the session itself: the title of a bot's chat that nobody has named is no name. Nor is the general word a card has
+     * when the hub gives it no title: a bot's card then has none, and says whose it is.
+     */
+    override fun deserialize(decoder: kotlinx.serialization.encoding.Decoder): Interaction = super.deserialize(decoder).let {
+        if (it.bot != null && (it.bot.untitled && !it.bot.home || isGenericTitle(it.sessionTitle))) it.copy(sessionTitle = null) else it
+    }
 }
+/** What the hub calls a session it gives no title for (its `fleetinventory.GenericTitle`). */
+private val genericTitles = setOf("", ".", "persona", "claude code", "assistant")
+fun isGenericTitle(title: String?): Boolean = title == null || title.trim().lowercase(java.util.Locale.ROOT) in genericTitles
 object InteractionFieldSerializer : WireSerializer<InteractionField>(InteractionField.generatedSerializer())
 object SenderOptionSerializer : WireSerializer<SenderOption>(SenderOption.generatedSerializer())

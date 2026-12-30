@@ -51,19 +51,26 @@ class ShellNeedsYouTest {
         assertEquals("loose", (lines[2] as NeedsYouLine.Agent).requestId)
     }
 
-    @Test fun aBotsLineGoesByTheSessionsWordForItsChat() {
+    @Test fun aBotsLineIsCalledWhatTheHubPutsOnItsCard() {
         val home = SessionBot("b-1", "Helper", home = true)
-        // Sent while its chat was the main one; the session has moved on.
+        val side = SessionBot("b-1", "Helper")
         val request = card("q", "old", "2026-11-12T08:00:00Z", kind = "question", title = "Helper").copy(bot = home)
-        fun who(row: Session?) = needsYouBySession(needsYouRows(listOf(request), emptyList()), listOfNotNull(row), emptyList()).single().who to
-            needsYou(listOf(request), listOfNotNull(row), AgentPreferences(), emptyList()).lines.single().who
-        fun both(name: String) = name to name
+        fun who(row: Session?, card: Interaction = request) = (needsYouBySession(needsYouRows(listOf(card), emptyList()), listOfNotNull(row), emptyList()) +
+            needsYou(listOf(card), listOfNotNull(row), AgentPreferences(), emptyList()).lines).map { it.who }.distinct().single()
         val row = Session("m", "old", title = "Helper", bot = home)
-        assertEquals(both("Helper"), who(row))
+        assertEquals("Helper", who(row))
+        assertEquals("no row: the card's own words", "Helper", who(null))
+        // Sent while its chat was the main one; the session has moved on, and nobody has named it.
         val earlier = CoreText.of(CoreText.Key.BotChatEarlier).shown
-        assertEquals(both("Helper · $earlier"), who(row.copy(title = "", status = "offline", bot = SessionBot("b-1", "Helper", untitled = true))))
-        assertEquals("a name its owner gave", both("Helper · Home"), who(row.copy(title = "Home", status = "offline", bot = SessionBot("b-1", "Helper"))))
-        assertEquals("no row: the card's own words", both("Helper"), who(null))
+        assertEquals("Helper · $earlier", who(row.copy(title = "", status = "offline", bot = side.copy(untitled = true))))
+        // The list still names the chat. Its card does only while the hub puts that on it.
+        val named = row.copy(title = "Trip", bot = side)
+        val allowed = request.copy(bot = side, sessionTitle = "Trip")
+        assertEquals("Helper · Trip", who(named, allowed))
+        assertEquals("Helper", who(named, allowed.copy(sessionTitle = null)))
+        assertEquals("an older hub's card names no bot", "Helper", who(named, allowed.copy(sessionTitle = "Claude Code", bot = null)))
+        assertEquals("nor by a bot without a name", "files", who(named.copy(cwd = "/srv/files", bot = SessionBot("b-1")), allowed.copy(sessionTitle = null, bot = SessionBot("b-1"))))
+        assertEquals("another agent's card reads as before", "Fix login", who(Session("m", "old", title = "Fix login"), request.copy(sessionTitle = null, bot = null)))
     }
 
     @Test fun aQuestionSentAsMarkdownReadsAsPlainWords() {

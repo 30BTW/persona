@@ -11,6 +11,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.Todo
 import persona.core.contracts.api.ConnectionState
 import persona.core.domain.sort.AgentPreferences
+import persona.core.domain.sort.botCardName
 import persona.core.domain.sort.canRead
 import persona.core.domain.tasks.OverviewActiveItem
 import persona.core.domain.tasks.OverviewDecisionItem
@@ -68,7 +69,8 @@ internal fun SpatialUiState.canOpenOverviewRequest(request: Interaction): Boolea
 /** The same redaction policy applies to the small glance and the main page. */
 internal fun Interaction.overviewTitle(session: Session?): String? {
     if (secret == true || isSecretRun || isSecretHandoff || fields.orEmpty().any { it.secret }) return null
-    return sequenceOf(taskTitle, sessionTitle, session?.title).mapNotNull { it?.substringBefore('\n')?.trim() }
+    val named = botCardName(session)?.let { sequenceOf(it) } ?: sequenceOf(sessionTitle, session?.title)
+    return (sequenceOf(taskTitle) + named).mapNotNull { it?.substringBefore('\n')?.trim() }
         .firstOrNull { it.isNotBlank() && it != sessionId && it != machineId && it != cwd }
 }
 

@@ -1,14 +1,17 @@
 package persona.core.domain.sort
 
+import persona.core.contracts.CoreText
+import persona.core.contracts.GroupKeys
 import persona.core.contracts.Interaction
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentBot
 import persona.core.contracts.api.AgentBotStatus
 import persona.core.contracts.api.BotChat
+import persona.core.contracts.isGenericTitle
 
-// One bot's chats (docs/android/android.md "A bot's chats"): how the picker groups them, and what became of an open
-// main chat its bot has left.
+// One bot's chats (docs/android/android.md "A bot's chats"): how the picker groups them, what a card from one is called, and
+// what became of an open main chat its bot has left.
 
 /** [open] stands first, its main chat on top; what the bot ran by itself and what was closed are folded below. */
 data class BotChatGroups(val open: List<BotChat>, val automatic: List<BotChat>, val closed: List<BotChat>)
@@ -53,3 +56,22 @@ fun mainChatAnsweredFor(chat: Session?, bots: List<AgentBot>, sessions: List<Ses
 fun Interaction.answeredInMainChat(bots: List<AgentBot>, sessions: List<Session>, reopening: Set<SessionKey>): SessionKey? =
     if (kind != "question" || isTerminalOnly || sessionKey in reopening) null
     else mainChatAnsweredFor(sessions.firstOrNull { it.key == sessionKey }, bots, sessions)
+
+/**
+ * A bot's waiting card as every screen names it; any other card as it is. Whose chat asks, whether it is the main one and
+ * whether anybody has named it, the chat's own [row] in the live list says best. What it is called, only the hub's present
+ * card may say: the hub can keep off a card a title the lists have, so the row's never stands in for it. For the eye only:
+ * an answer is given to the hub's own card.
+ */
+fun Interaction.named(row: Session?): Interaction {
+    val listed = row?.takeIf { GroupKeys.rawKey(it.key) == GroupKeys.rawKey(sessionKey) && it.bot != null }
+    val bot = listed?.bot ?: bot ?: return this
+    val unnamed = !bot.home && (bot.untitled || this.bot?.untitled == true)
+    return copy(bot = bot, sessionTitle = when {
+        unnamed -> listed?.let { CoreText.of(if (it.isLive) CoreText.Key.BotChatNew else CoreText.Key.BotChatEarlier).shown }
+        else -> sessionTitle?.takeUnless(::isGenericTitle)
+    })
+}
+
+/** What one line calls a bot's card: its chat by the card's title, without one the bot. Null only for a card that is no bot's. */
+fun Interaction.botCardName(row: Session?): String? = named(row).let { card -> card.bot?.let { card.sessionTitle ?: it.name } }

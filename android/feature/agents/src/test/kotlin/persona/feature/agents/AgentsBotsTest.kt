@@ -264,6 +264,11 @@ class AgentsBotsTest {
         val held = feedPage(feedSession("a")).withBots(listOf(asks, mine))
         val more = asks.copy(needsYou = 3, waiting = asks.waiting + BotQuestion("q4", "other"))
         assertEquals(more, landCritical(held, feedPage(feedSession("a")).withBots(listOf(more, mine))).bots!!.rows.first())
+        // A chat's name that the hub takes back does not wait for the finger either.
+        val named = asks.copy(waiting = asks.waiting.map { it.copy(chatTitle = "Paint") })
+        val unnamed = asks.copy(waiting = asks.waiting.map { it.copy(chatTitle = null) })
+        val shown = feedPage(feedSession("a")).withBots(listOf(named, mine))
+        assertEquals(unnamed, landCritical(shown, feedPage(feedSession("a")).withBots(listOf(unnamed, mine))).bots!!.rows.first())
     }
 
     @Test fun theRowAChatWasOpenedFromIsTheOneLit() = runTest {

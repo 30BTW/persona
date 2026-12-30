@@ -101,6 +101,7 @@ import persona.core.domain.tasks.HeldPushDestination
 import persona.core.domain.tasks.heldPushDestination
 import kotlinx.coroutines.delay
 import persona.core.domain.sort.canApprove
+import persona.core.domain.sort.botCardName
 
 /** The entries above the Assistant's composer (#3387): Needs you, everything waiting on the user, and In progress,
  *  everything running that does not; each thing in one of them only (`persona.core.domain.tasks.assistantEntries`).
@@ -905,7 +906,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.needsYouTrayItems(
         items(asking.filter(group::has), key = { it.key }) { entry ->
             val (title, asks, tag) = when (entry) {
                 is NeedsYouEntry.Task -> Triple(entry.todo.title, entry.asks, "assistant-needs-task-${entry.todo.id}")
-                is NeedsYouEntry.Agent -> Triple(entry.session.displayTitle, entry.asks, "assistant-needs-agent-${entry.session.sessionId}")
+                is NeedsYouEntry.Agent -> Triple(entry.asks.first().botCardName(entry.session) ?: entry.session.displayTitle, entry.asks, "assistant-needs-agent-${entry.session.sessionId}")
                 else -> return@items
             }
             // one row for the task or Agent: its oldest card, the next one once that is answered
@@ -920,7 +921,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.needsYouTrayItems(
         }
         items(own.takeIf { group.conversation == host.conversation }.orEmpty(), key = { "request:${it.id}" }) { request ->
             val approval = trayApproval(request, bySession[GroupKeys.rawKey(request.sessionKey)])
-            TrayDecisionRow(request.sessionTitle ?: bySession[GroupKeys.rawKey(request.sessionKey)]?.displayTitle ?: request.headline.shown,
+            val asker = bySession[GroupKeys.rawKey(request.sessionKey)]
+            TrayDecisionRow(request.botCardName(asker) ?: request.sessionTitle ?: asker?.displayTitle ?: request.headline.shown,
                 request.headline.shown, if (approval != null) R.string.chat_tray_approve else R.string.chat_tray_review,
                 "assistant-decision-${request.id}", enabled && !busy, onOpen = { onReview(request) }) {
                 if (approval != null) onApprove(listOf(request to approval)) else onReview(request)

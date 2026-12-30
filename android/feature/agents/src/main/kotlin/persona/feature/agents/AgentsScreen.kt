@@ -703,7 +703,7 @@ internal fun AgentsScreen(
             }
             if (closeSpace?.pendingUndo != null) item("close-space-undo") { CloseSpaceUndoBanner(closeSpace, Modifier.padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.xs)) }
             agentsBotsItems(bots, now, detail.takeIf { litBot || treeSelection == null }, computer = { names[it.machineId] ?: it.machineName },
-                chatRow = { chat -> everySession.firstOrNull { it.key == chat } }, model::foldBots,
+                everySession, everyRequest, model::foldBots,
                 onOpen = { bot -> model.openBot(bot, names[bot.machineId])?.let { navigator.navigate(ChatRoute(it.machineId, it.sessionId, kind = ConversationKind.Agent)) } },
                 onQuestion = { bot, question -> model.openQuestion(bot, question)?.let { chat -> navigator.navigate(questionRoute(chat, question, everySession.firstOrNull { it.key == chat })) } })
             if (firstPageIncomplete) item("initial-state") {

@@ -29,6 +29,7 @@ import persona.core.domain.inbox.orderHubInbox
 import persona.core.domain.plainMarkdown
 import persona.core.domain.sort.AgentPreferences
 import persona.core.domain.sort.NeedsYouRow
+import persona.core.domain.sort.named
 import persona.core.domain.sort.sideHome
 import persona.core.domain.tasks.ownerPendingCards
 
@@ -168,11 +169,10 @@ private fun agentName(request: Interaction, session: Session?): String =
 
 /** A bot's card by the bot, with the chat it asks in unless that is its main one; null for any other card. */
 private fun Interaction.botName(session: Session?): String? {
-    // The session's own word first: a card keeps what it was sent with.
-    val own = session?.takeIf { it.key == sessionKey && it.bot != null }
-    val bot = (own?.bot ?: bot)?.takeIf { it.name.isNotBlank() } ?: return null
-    val chat = (own?.displayTitle ?: sessionTitle)?.trim()?.takeIf { it.isNotEmpty() && it != bot.name && !bot.home }
-    return listOfNotNull(bot.name, chat).joinToString(" · ")
+    val card = named(session)
+    val bot = card.bot ?: return null
+    val chat = card.sessionTitle?.trim()?.takeIf { it != bot.name && !bot.home }
+    return listOfNotNull(bot.name, chat).filter(String::isNotBlank).joinToString(" · ").ifEmpty { agentName(null, cwd ?: session?.cwd, null) }
 }
 
 private fun agentName(title: String?, cwd: String?, session: Session?): String =

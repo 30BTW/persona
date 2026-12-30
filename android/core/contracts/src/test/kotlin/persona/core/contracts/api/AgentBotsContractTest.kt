@@ -57,6 +57,16 @@ class AgentBotsContractTest {
         assertNull(older.target)
     }
 
+    /** A name the hub keeps back is left out of the question, or empty; the question is the same one in the same place. */
+    @Test fun aQuestionWithoutAChatTitleIsTheSameQuestion() {
+        fun asked(title: String) = AgentBot.decodeList("""{"sessions":[{"id":"a","title":"Helper","bot":{"machineId":"m1","status":"needs_you","waiting":[
+            {"id":"q1","sessionId":"side1","ask":"Choose a color?"$title},{"id":"q2","sessionId":"side2","chatTitle":"Sketch"}]}}]}""").single().waiting
+        val named = asked(""","chatTitle":"Paint"""")
+        assertEquals(listOf("Paint", "Sketch"), named.map { it.chatTitle })
+        for (gone in listOf("", ""","chatTitle":""""", ""","chatTitle":"  """", ""","chatTitle":null"""))
+            assertEquals(gone, listOf(named.first().copy(chatTitle = null), named.last()), asked(gone))
+    }
+
     @Test fun twoComputersMayEachHaveARowOfOneId() {
         val row = { machine: String -> """{"id":"a","title":"Helper","bot":{"machineId":"$machine"}}""" }
         assertEquals(listOf("m1", "m2"), AgentBot.decodeList("""{"sessions":[${row("m1")},${row("m2")},${row("m1")}]}""").map { it.machineId })
