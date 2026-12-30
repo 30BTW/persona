@@ -75,6 +75,10 @@ func wantTold(t *testing.T, h *Manager, seen *int, what string, want ...string) 
 func TestOrcaBotRowsComeFromTheRoster(t *testing.T) {
 	h, peer := orcaBotsManager(t, true)
 	peer.set(func(p *orcaBotsPeer) { p.roster = twoBots() })
+	blocked := false
+	h.opts.BlocksAgentSession = func(machine, _, folder string) bool {
+		return blocked && machine == "machine-b" && strings.HasSuffix(folder, "/bots/helper")
+	}
 	h.initAgents()
 	mux := http.NewServeMux()
 	h.agentRoutes(mux)
@@ -115,6 +119,17 @@ func TestOrcaBotRowsComeFromTheRoster(t *testing.T) {
 	if !handled || res.IsError || json.Unmarshal([]byte(res.Content[0].Text), &told) != nil || len(told.Bots) != 2 ||
 		told.Bots[0].HomeChat != "Helper" || told.Bots[1].HomeChat != "Nightly" || told.Bots[0].NeedsYou != 1 || told.Bots[0].Open != 2 {
 		t.Errorf("the assistant's list: %+v %+v", res, told)
+	}
+
+	// A computer that leaves nothing out, as an older one does: once the bot's folder is blocked no answer has what its chats say.
+	blocked = true
+	h.NodeEvent("machine-b", proto.EventOrcaBotsChanged, nil)
+	peer.set(func(p *orcaBotsPeer) { p.roster.Bots[0].HomeTitle = "The fix" })
+	res, _ = h.CallTool(t.Context(), "machine-a", "conv-1", orcaBotListTool, json.RawMessage(`{}`), true)
+	_, out = do(t, mux, "GET", "/api/v1/agents/sessions", "")
+	leaks := func(words string) bool { return strings.Contains(string(mustJSON(out))+res.Content[0].Text, words) }
+	if row := botRows(t, mux, "/api/v1/agents/sessions")["Helper"]["bot"].(map[string]any); row["needsYou"] != 1.0 || slices.ContainsFunc([]string{"fix", "Merge", "persona-1", "persona-3"}, leaks) || !leaks("Looking.") {
+		t.Errorf("a blocked bot is told as %s and %s", mustJSON(out), res.Content[0].Text)
 	}
 }
 
@@ -282,20 +297,5 @@ func TestOrcaBotRegisteredByHandHasTheSameRow(t *testing.T) {
 	h.discoverOrcaBots(t.Context())
 	if done.Err() != nil || slices.ContainsFunc(peer.calls, func(c string) bool { return strings.HasPrefix(c, "agentbot.roster") }) {
 		t.Fatalf("with discovery off and no bot registered the computer was asked: %v", peer.calls)
-	}
-}
-
-// An older node's roster has none of the new facts: its bots' rows say what it knows, and no more.
-func TestOrcaBotRowsWithAnOlderNode(t *testing.T) {
-	h, _ := orcaBotsManager(t, true) // helperRoster is what a node before #41188 answers
-	h.initAgents()
-	h.discoverOrcaBots(t.Context())
-	list, err := h.agents.Sessions(t.Context(), "", "")
-	if err != nil || len(list) != 1 || list[0].Bot == nil {
-		t.Fatalf("rows %+v %v", list, err)
-	}
-	if got, want := string(mustJSON(list[0].Bot)), `{"botId":"bot-1","machineId":"machine-b","machineName":"Machine B","agent":"claude","purpose":"Tidies the workspace.",`+
-		`"status":"needs_you","needsYou":1,"openItems":1}`; got != want {
-		t.Errorf("bot %s, want %s", got, want)
 	}
 }

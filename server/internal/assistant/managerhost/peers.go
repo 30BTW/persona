@@ -60,6 +60,7 @@ type Peers struct {
 	report     func(error)
 	runDevices func(context.Context) error
 	agentDirs  func(ctx context.Context, machine string) ([]proto.HiddenAgentDir, string, error)
+	blocks     agents.BlocksSession
 	startGate  <-chan struct{}
 }
 
@@ -78,7 +79,7 @@ type generation struct {
 func New(opts devices.Options, report func(error)) (*Peers, *devices.Devices) {
 	peers := &Peers{report: report}
 	fleet := devices.New(peers.devices(opts))
-	peers.runDevices, peers.agentDirs = fleet.Run, fleet.HiddenAgentDirs
+	peers.runDevices, peers.agentDirs, peers.blocks = fleet.Run, fleet.HiddenAgentDirs, fleet.BlocksAgentSession
 	return peers, fleet
 }
 
@@ -88,7 +89,7 @@ func (peers *Peers) NewExtensions(opts extmgr.Options, bus LocalBus, assistant A
 	opts.DispatchCollabTurn = assistant.DispatchCollabTurn
 	opts.Ask, opts.AskPrepared = assistant.AskCard, assistant.AskPreparedCard
 	opts.SecretFillReady, opts.ApproveSecretFill = assistant.SecretFillReady, assistant.ApproveSecretFill
-	opts.AssistantSocket = assistant.ServeSocket
+	opts.AssistantSocket, opts.BlocksAgentSession = assistant.ServeSocket, peers.blocks
 	if policy, ok := assistant.(titlePolicy); ok {
 		opts.KeepsChatTitle = keepsChatTitle(policy, peers.agentDirs)
 	}

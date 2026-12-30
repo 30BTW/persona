@@ -16,6 +16,10 @@ import (
 // its node lists it under.
 type OrcaRef string
 
+// OrcaHomeWithheld is the HomeSessionID of a bot that has a Home Chat open in a blocked Agent folder: it has one, and not
+// which.
+const OrcaHomeWithheld OrcaRef = "withheld"
+
 // OrcaBotRoster is what agentbot.roster answers: the bots of the computer's Orca. Running is false when Orca is not
 // running there (no bots then, and nothing failed). Chats says that the node answers agentbot.chats, agentbot.chat.open
 // and agentbot.chat.start now: it lists Orca's chats as sessions, so there is somewhere to go to. An older node leaves
@@ -30,7 +34,8 @@ type OrcaBotRoster struct {
 // HomeSessionID is the Orca session of its open Home Chat, empty while it has none; every read and send of the bot
 // resolves it again, so a bot that started a new Home Chat is followed there (bots.chats). Folder is the bot's home
 // folder on the computer (where its Home Chat runs), empty while that chat is not listed. NeedsYou and Open count its
-// items waiting on the owner and still open. An older node leaves out what follows Open.
+// items waiting on the owner and still open. An older node leaves out what follows Open. A bot whose home folder is a
+// blocked Agent folder is told without what its chats say and which sessions they are (agents.WithoutBlockedChats).
 type OrcaBot struct {
 	BotID         OrcaRef `json:"bot_id"`
 	Name          string  `json:"name"`
@@ -60,6 +65,9 @@ type OrcaBot struct {
 	Waiting []OrcaBotWaiting `json:"waiting,omitempty"`
 }
 
+// OrcaWaitingChat starts the ID of an OrcaBotWaiting that is a chat standing on a request; the rest is the chat.
+const OrcaWaitingChat = "chat/"
+
 // OrcaBotWaitingMax bounds OrcaBot.Waiting. NeedsYou counts the items it leaves out too.
 const OrcaBotWaitingMax = 20
 
@@ -67,7 +75,8 @@ const OrcaBotWaitingMax = 20
 // SessionID is the Persona session whose chat has its card: the chat it was raised in, also while that one is closed, or
 // the bot's open Home Chat when no list has it; empty when that has none either. ChatTitle is what the chat it was raised
 // in is called and Ask the question, cut short, with its Markdown; both are empty when there is none. Closed: the
-// session is of a chat Orca has closed. OnlyInOrca: only Orca's own apps take the answer.
+// session is of a chat Orca has closed. OnlyInOrca: only Orca's own apps take the answer, also once its card was handed
+// back or ran out, which is not put up again.
 type OrcaBotWaiting struct {
 	ID           OrcaRef           `json:"id"`
 	SessionID    wireids.SessionID `json:"session_id,omitempty"`
@@ -116,7 +125,8 @@ type OrcaBotChat struct {
 	LastActiveMs int64             `json:"last_active_ms,omitempty"`
 }
 
-// OrcaBotChatRequest is what agentbot.chats (BotID alone), agentbot.chat.open (ChatID) and agentbot.chat.start take. A
+// OrcaBotChatRequest is what agentbot.chats (BotID; OperationID too when it is read for a start, which has to tell the
+// chats there are from the one it makes), agentbot.chat.open (ChatID) and agentbot.chat.start take. A
 // start is one operation (OperationID) however often it is asked for: Orca keeps no such id for a bot's owner, so Retry
 // says that an earlier ask may have reached it, and Known are the chats the bot had before the first one.
 type OrcaBotChatRequest struct {

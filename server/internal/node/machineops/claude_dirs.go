@@ -418,6 +418,13 @@ func (c *ClaudeDirs) AgentPathBlocked(cwd string) bool {
 	return c.dirMatches(cwd, patterns)
 }
 
+// BlocksAgents reports whether any Agent folder is blocked.
+func (c *ClaudeDirs) BlocksAgents() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.agentBlocked) > 0
+}
+
 // CwdBlocked reports whether cwd is kept out by a blocked Agent folder or a blocked Claude config folder.
 func (c *ClaudeDirs) CwdBlocked(cwd string) bool {
 	if cwd == "" {

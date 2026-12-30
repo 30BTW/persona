@@ -13,11 +13,11 @@ import (
 
 // Blocked Agent folders (node.configure agent_dirs_blocked, nodeproto.AgentDirsBlocked, #10053): the Agent folder rules
 // set to Block. A session whose working folder matches is kept out of Persona on this computer, whatever runtime runs
-// it: it is in no list (sessions.go, sessions_offline.go), and nothing of it is sent (events, interaction cards,
-// notifications); a permission, question or plan it asks for gets no decision at once, so the agent asks in its own
-// interface. The assistant's own conversations and the sessions the hub keeps are never blocked. The rules set to Hide
-// are the manager's alone: the node is not told of them. The patterns and their shared directory matcher live in the
-// machineops ClaudeDirs owner; this file keeps the session-level exemptions and the on-disk fallback.
+// it: it is in no list (sessions.go, sessions_offline.go), and nothing of it is sent (events, interaction cards, notifications,
+// or with the Orca bot it is a chat of, orcahost/bots_withheld.go); a permission, question or plan it asks for gets no
+// decision at once, so the agent asks in its own interface. The assistant's own conversations and the sessions the hub keeps
+// are never blocked. The rules set to Hide are the manager's alone: the node is not told of them. The patterns and their
+// matcher live in the machineops ClaudeDirs owner; this file keeps the session-level exemptions and the on-disk fallback.
 
 // sessionBlocked: the session is kept out by a blocked Agent folder, with the exemptions the list makes (the assistant's
 // conversations, the sessions the hub keeps). cwd is the session's working folder as the caller knows it.

@@ -12,9 +12,10 @@ import (
 // HeldBots keeps the bots as their computers' rosters last had them, for the manager's sources to make their rows from
 // (BotLookup): a list asks no computer. The zero value keeps none.
 type HeldBots struct {
-	mu    sync.Mutex
-	bots  map[heldBotRef]heldBot
-	keeps KeepsChatTitle // nil: every title is kept back
+	mu     sync.Mutex
+	bots   map[heldBotRef]heldBot
+	keeps  KeepsChatTitle // nil: every title is kept back
+	blocks BlocksSession  // nil: nothing is blocked (bot_withheld.go)
 }
 
 // KeepsChatTitle is the title policy, the one that decides about the title of a card (#50636): whether the title of the chat
@@ -38,9 +39,10 @@ type heldBotRef struct {
 
 // heldBot is a bot as last read and what its row says of it. away: at the last look its computer was offline, its Orca
 // did not run, or Orca no longer had it. chats: its node lists, opens and starts its chats (proto.OrcaBotRoster.Chats).
-// sources are the names of its sources, on the computer called machineName.
+// sources are the names of its sources, on the computer called machineName. folder is where its chats run, as last known.
 type heldBot struct {
 	bot         proto.OrcaBot
+	folder      string
 	away, chats bool
 	machineName string
 	sources     []string
@@ -68,6 +70,7 @@ func (h *HeldBots) Hold(machine, machineName string, roster proto.OrcaBotRoster,
 			now.away = true
 		}
 		now.machineName, now.sources = machineName, names
+		now.bot, now.folder = h.withoutBlocked(machine, now.bot, old.folder)
 		now.row = h.rowOf(machine, now)
 		if h.bots[ref] = now; !known || !now.row.Same(old.row) {
 			changed = append(changed, names...) // one found just now has no source yet: adding it tells the apps
@@ -88,11 +91,12 @@ func (h *HeldBots) rowOf(machine string, held heldBot) BotRow {
 			row.bot.Waiting[i].ChatTitle = ""
 		}
 	}
+	row.folder = held.folder
 	return row
 }
 
-// Retitle asks the title policy again for the bots kept of machine, whose computer is not asked, and answers the sources
-// whose rows changed.
+// Retitle asks the title policy and the folder rules again for the bots kept of machine, whose computer is not asked, and
+// answers the sources whose rows changed.
 func (h *HeldBots) Retitle(machine string) (changed []string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -100,9 +104,10 @@ func (h *HeldBots) Retitle(machine string) (changed []string) {
 		if ref.machine != machine {
 			continue
 		}
-		if row := h.rowOf(machine, held); !row.Same(held.row) {
-			held.row = row
-			h.bots[ref] = held
+		before := held.row
+		held.bot, held.folder = h.withoutBlocked(machine, held.bot, held.folder)
+		held.row = h.rowOf(machine, held)
+		if h.bots[ref] = held; !held.row.Same(before) {
 			changed = append(changed, held.sources...)
 		}
 	}

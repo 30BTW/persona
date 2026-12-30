@@ -125,7 +125,12 @@ func (m *Machine) editHiddenAgentDirs(ctx context.Context, edit func([]proto.Hid
 	m.d.logf("[%s] agent folder rules: %v", m.cfg.ID, next)
 	// The node keeps blocked folders out itself: it is told, and lists again without them (or with them, unblocked).
 	if !slices.Equal(blockedBefore, proto.BlockedAgentDirPatterns(next)) {
-		go m.reconfigureClaudeDirs(ctx)
+		go func() {
+			m.reconfigureClaudeDirs(ctx)
+			if f := m.d.opts.OnEvent; f != nil {
+				f(m.cfg.ID, proto.EventOrcaBotsChanged, nil) // what the node says of its Orca bots goes by them too
+			}
+		}()
 	}
 	if f := m.d.opts.HiddenAgentDirsChanged; f != nil {
 		f(m.cfg.ID)
@@ -168,6 +173,36 @@ func (d *Devices) EditHiddenAgentDirs(ctx context.Context, id string, edit func(
 		return nil, errUnknownMachine
 	}
 	return m.editHiddenAgentDirs(ctx, edit)
+}
+
+// blockedAgentDirsWait bounds BlocksAgentSession's read of the rules, which are in memory after the first.
+const blockedAgentDirsWait = 2 * time.Second
+
+// BlocksAgentSession: a rule of machine id's that blocks keeps out session (a Persona session), which works in dir. Its node
+// decides the same for what it sends, links followed too (node/agentdirs.go); this is for what an older node sends, and for
+// what is here already. The sessions the node lists whatever the rules say (SetKeep) are never kept out. While the rules
+// cannot be read, or it is not known where the session works and some folder is blocked, it is.
+func (d *Devices) BlocksAgentSession(id, session, dir string) bool {
+	m := d.machineByID(id)
+	if m == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), blockedAgentDirsWait)
+	defer cancel()
+	rules, err := m.hiddenAgentDirs(ctx)
+	patterns := proto.BlockedAgentDirPatterns(rules)
+	if err == nil && len(patterns) == 0 {
+		return false
+	}
+	if session != "" {
+		if kept, _ := d.keptOn(id); slices.Contains(kept, session) {
+			return false
+		}
+	}
+	m.mu.Lock()
+	home, real := m.info.Home, m.info.HomeReal
+	m.mu.Unlock()
+	return err != nil || dir == "" || proto.DirPatternMatchedOn(dir, home, real, patterns) != ""
 }
 
 // blockedAgentDirsParam is node.configure's agent_dirs_blocked: the patterns of the rules that block ([] when none

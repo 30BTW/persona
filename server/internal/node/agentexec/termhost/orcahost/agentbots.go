@@ -132,7 +132,8 @@ func agentBotRosterError(err error) error {
 // agentBotPageWithFence carries the write fence out of band; it is not exposed in personal-Agent messages.
 type agentBotPageWithFence struct {
 	agents.BotPage
-	Fence int64 `json:"-"`
+	Fence  int64  `json:"-"`
+	folder string // where the chat runs
 }
 
 func agentBotRead(ctx context.Context, c *orcart.Client, sessionID, cursor string, limit int) (*agentBotPageWithFence, error) {
@@ -144,6 +145,7 @@ func agentBotRead(ctx context.Context, c *orcart.Client, sessionID, cursor strin
 		return nil, err
 	}
 	var bound *orcart.AgentRow
+	folder := ""
 	for _, tree := range trees {
 		if tree.HostID != "" && tree.HostID != "local" {
 			continue
@@ -157,7 +159,7 @@ func agentBotRead(ctx context.Context, c *orcart.Client, sessionID, cursor strin
 			if bound != nil {
 				return nil, agentBotRPCError("conflict", "bot session binding is ambiguous")
 			}
-			bound = row
+			bound, folder = row, tree.Path
 		}
 	}
 	if bound == nil {
@@ -177,7 +179,7 @@ func agentBotRead(ctx context.Context, c *orcart.Client, sessionID, cursor strin
 		rows, older, next = append(ownRows(more.Items), rows...), more.HasOlder, more.NextCursor
 	}
 	page := &agentBotPageWithFence{BotPage: agents.BotPage{CanSend: true, Working: history.Working, RankTimeMs: bound.UpdatedAt,
-		Messages: botMessages(rows, older), HasMore: older, NextCursor: next, SessionID: sessionID}, Fence: history.Fence}
+		Messages: botMessages(rows, older), HasMore: older, NextCursor: next, SessionID: sessionID}, Fence: history.Fence, folder: folder}
 	for _, m := range page.Messages {
 		page.RankTimeMs = max(page.RankTimeMs, m.CreateTimeMs)
 	}

@@ -66,6 +66,22 @@ func TestBotRowShape(t *testing.T) {
 	}
 }
 
+// An older node's roster has none of the newer facts: its bots' rows say what it knows, and no more.
+func TestBotRowWithAnOlderNode(t *testing.T) {
+	bot := proto.OrcaBot{BotID: "bot-1", Name: "Helper", Agent: "claude", Specialty: "Tidies the workspace.", HomeSessionID: "chat-home", HomeTitle: "Home",
+		LastActiveMs: 1795756238978, Folder: "/home/example/.orca/bots/helper", NeedsYou: 1, Open: 1}
+	src, _ := lastRead(t, bot, "Machine B", true)
+	list, err := src.Sessions(t.Context())
+	if err != nil || len(list) != 1 || list[0].Bot == nil {
+		t.Fatalf("rows %+v %v", list, err)
+	}
+	raw, _ := json.Marshal(list[0].Bot)
+	if want := `{"botId":"bot-1","machineId":"studio","machineName":"Machine B","agent":"claude","purpose":"Tidies the workspace.",` +
+		`"status":"needs_you","needsYou":1,"openItems":1}`; string(raw) != want {
+		t.Errorf("bot %s, want %s", raw, want)
+	}
+}
+
 // The cases every client decodes (spec/fixtures/agent-bots): a bot as its computer's roster has it, and what its row
 // says. What is not known is left out, not sent empty; the counts and the status always go. Every status has a case.
 func TestBotRowFixtures(t *testing.T) {

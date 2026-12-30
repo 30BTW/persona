@@ -31,7 +31,7 @@ func (h *Manager) initAgents() {
 		}
 		return m.call(ctx, method, params, out)
 	}))
-	registry.UseLookup(h.orcaBots.held.UseTitles(h.opts.KeepsChatTitle))
+	registry.UseHeld(&h.orcaBots.held, h.opts.KeepsChatTitle, h.opts.BlocksAgentSession)
 	h.orcaBots.setRegistry(registry)
 	for _, registration := range h.cfg.Bots.Endpoints {
 		src, err := registry.Source(registration)

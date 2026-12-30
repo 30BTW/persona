@@ -33,7 +33,7 @@ func (n *nodeOfBridge) call(method string, req proto.OrcaBotChatRequest, out any
 		close(done)
 		return done
 	}
-	got, err := n.bots.Handle(n.t.Context(), method, raw, func() *orcahost.Runtime { return &orcart.Client{MetaPath: n.o.Fake.MetaPath} }, nil, nil, n.list, pushed)
+	got, err := n.bots.Handle(n.t.Context(), method, raw, func() *orcahost.Runtime { return &orcart.Client{MetaPath: n.o.Fake.MetaPath} }, nil, nil, n.list, pushed, nil)
 	if err != nil {
 		return err
 	}

@@ -35,13 +35,15 @@ type BotRegistration struct {
 }
 
 // BotHistoryRequest and BotSendRequest are internal manager → node calls, never public HTTP chat endpoints. A request
-// names an exact session, or a bot (BotID) whose open Home Chat the node resolves. A send that names a bot names the
+// names an exact session, or a bot (BotID) whose open Home Chat the node resolves. Row: it is read for a list, which shows
+// neither the chat's words nor its session. A send that names a bot names the
 // session too: the chat the manager resolved and fixed the operation for, which must still be the bot's Home Chat.
 type BotHistoryRequest struct {
 	SessionID string `json:"session_id,omitempty"`
 	BotID     string `json:"bot_id,omitempty"`
 	Cursor    string `json:"cursor,omitempty"`
 	Limit     int    `json:"limit,omitempty"`
+	Row       bool   `json:"row,omitempty"`
 }
 
 type BotSendRequest struct {
@@ -79,6 +81,7 @@ type BotRegistry struct {
 	caller BotCaller
 	ops    *botOperationBook
 	last   BotLookup // the bots as last read (bot_row.go); nil: every row asks the computer
+	blocks BlocksSession
 }
 
 func NewBotRegistry(kv KV, caller BotCaller) *BotRegistry {
@@ -99,7 +102,7 @@ func (r *BotRegistry) Source(reg BotRegistration) (*BotSource, error) {
 		len(reg.SessionID) > 512 || len(reg.BotID) > 200 {
 		return nil, fail(http.StatusBadRequest, "agents: incomplete bot registration")
 	}
-	return &BotSource{reg: reg, caller: r.caller, ops: r.ops, last: r.last}, nil
+	return &BotSource{reg: reg, caller: r.caller, ops: r.ops, last: r.last, blocks: r.blocks}, nil
 }
 
 // DiscoveredBot is the registration of an Orca bot the manager found on a computer (agentbot.roster, #16891): bound
@@ -124,6 +127,7 @@ type BotSource struct {
 	caller BotCaller
 	ops    *botOperationBook
 	last   BotLookup
+	blocks BlocksSession // nil: nothing is blocked
 }
 
 func (s *BotSource) Name() string { return "bot_" + s.reg.ID }
@@ -138,9 +142,9 @@ func (s *BotSource) call(ctx context.Context, method string, params, out any) er
 	return nil
 }
 
-func (s *BotSource) page(ctx context.Context, method, cursor string, limit int) (*BotPage, error) {
+func (s *BotSource) page(ctx context.Context, method string, req BotHistoryRequest) (*BotPage, error) {
 	var page BotPage
-	req := BotHistoryRequest{SessionID: s.reg.SessionID, BotID: s.reg.BotID, Cursor: cursor, Limit: limit}
+	req.SessionID, req.BotID = s.reg.SessionID, s.reg.BotID
 	if err := s.call(ctx, method, req, &page); err != nil {
 		return nil, err
 	}
@@ -154,7 +158,7 @@ func (s *BotSource) binding(ctx context.Context) (BotRegistration, error) {
 	if s.reg.BotID == "" {
 		return s.reg, nil
 	}
-	page, err := s.page(ctx, "agentbot.describe", "", 1)
+	page, err := s.page(ctx, "agentbot.describe", BotHistoryRequest{Limit: 1})
 	if err != nil {
 		return BotRegistration{}, err
 	}
@@ -205,7 +209,7 @@ func (s *BotSource) Sessions(ctx context.Context) ([]Session, error) {
 	if row, ok := s.row(); ok {
 		return []Session{row}, nil
 	}
-	page, err := s.page(ctx, "agentbot.describe", "", 1)
+	page, err := s.page(ctx, "agentbot.describe", BotHistoryRequest{Limit: 1, Row: true})
 	if err != nil {
 		return nil, err
 	}
@@ -225,7 +229,7 @@ func (s *BotSource) Messages(ctx context.Context, key, cursor string, limit int)
 	if limit < 1 || limit > 200 {
 		return nil, fail(http.StatusBadRequest, "agents: invalid history limit")
 	}
-	page, err := s.page(ctx, "agentbot.history", cursor, limit)
+	page, err := s.page(ctx, "agentbot.history", BotHistoryRequest{Cursor: cursor, Limit: limit})
 	if err != nil {
 		return nil, err
 	}

@@ -60,6 +60,8 @@ type cardHub struct {
 	cards []proto.Interaction
 	ends  []chan cardEnd // by card
 	gone  []string       // the ids the bridge took back
+	// bridge is the one that runs.
+	bridge *Bridge
 }
 
 // cardEnd is how a card ends: what was answered, or an error of the call.
@@ -112,10 +114,10 @@ func runCards(t *testing.T, o *orcaisotest.Chats) *cardHub {
 	}
 	ended := make(chan struct{})
 	go func() { _ = peer.Serve(ctx, hubEnd) }()
+	h.bridge = NewBridge(&orcart.Client{MetaPath: o.Fake.MetaPath}, bridgeEnd, chatsLocal{}, t.Logf)
 	go func() {
 		defer close(ended)
-		b := NewBridge(&orcart.Client{MetaPath: o.Fake.MetaPath}, bridgeEnd, chatsLocal{}, t.Logf)
-		_ = b.Run(ctx, "test", "instance", 15*time.Millisecond, 15*time.Millisecond, time.Hour)
+		_ = h.bridge.Run(ctx, "test", "instance", 15*time.Millisecond, 15*time.Millisecond, time.Hour)
 	}()
 	t.Cleanup(func() { cancel(); _ = hubEnd.Close(); <-ended })
 	return h
@@ -259,6 +261,32 @@ func TestOrcaRefusedAnswerTeachesTheBridge(t *testing.T) {
 	if third.TerminalOnly || third.ID == second.ID {
 		t.Fatalf("card %+v on an Orca that takes answers", third)
 	}
+}
+
+// A card that was handed back, or ran out, is not put up again while Orca still waits, so what waits on the bot's owner says
+// that only Orca takes the answer. While the card is up it does not, and neither does another chat's.
+func TestAnApprovalHandedBackIsAnsweredInOrca(t *testing.T) {
+	o := orcaisotest.NewChats(t)
+	o.Set("blocked", aBashRequest)
+	h := runCards(t, o)
+	h.card(1)
+	waits := func() (own, other bool) {
+		roster := &proto.OrcaBotRoster{Bots: []proto.OrcaBot{{BotID: "a", Waiting: []proto.OrcaBotWaiting{
+			{ID: proto.OrcaWaitingChat + orcaisotest.ChatID}, {ID: proto.OrcaWaitingChat + "another"}, {ID: orcaisotest.ChatID}}}}}
+		h.bridge.handedBack(roster)
+		w := roster.Bots[0].Waiting
+		return w[0].OnlyInOrca, w[1].OnlyInOrca || w[2].OnlyInOrca
+	}
+	if own, other := waits(); own || other {
+		t.Errorf("while the card is up: %t, another's %t", own, other)
+	}
+	h.end(1, proto.Resolution{Dismiss: true}, nil)
+	h.eventually("the request to be Orca's alone", func() bool { own, _ := waits(); return own })
+	if _, other := waits(); other {
+		t.Error("another chat's request is said to be Orca's alone")
+	}
+	h.card(1)                                         // and none more
+	(*Bridge)(nil).handedBack(&proto.OrcaBotRoster{}) // no bridge runs
 }
 
 // The hub went away under a card to read: it is asked again under its id, so the node's CardTimes keeps its first
@@ -411,5 +439,51 @@ func TestOrcaCardToReadKeepsChatAndBotWaitingUntilAnsweredInOrca(t *testing.T) {
 	}
 	if st := botStatus(got.Bots[0]); st != proto.BotWorking {
 		t.Fatalf("working bot row: botStatus=%q, want working", st)
+	}
+}
+
+// The node's roster says it too, of a bot whose Home Chat stands on a request that was handed back.
+func TestTheRosterSaysWhatWasHandedBack(t *testing.T) {
+	o := orcaisotest.NewBots(t)
+	o.Set(func(b *orcaisotest.Bots) { b.Status, b.Question = "done", "" })
+	o.Fake.SetWorktrees(map[string]any{"worktreeId": "repo::" + orcaisotest.BotFolder, "path": orcaisotest.BotFolder, "hostId": "local",
+		"agents": []any{map[string]any{"paneKey": "structured-agent-session-" + orcaisotest.BotHome + ":aa", "agentType": "claude",
+			"state": "blocked", "mainAgent": map[string]any{"state": "blocked"}, "updatedAt": 1795756239000}}})
+	request := &orcaAsk{orca: orcaisotest.BotHome}
+	var n NodeBots
+	defer n.Runs(&Bridge{asks: map[string]*orcaAsk{"r": request}})()
+	for _, back := range []bool{false, true} {
+		request.back = back
+		got, err := n.Handle(t.Context(), "agentbot.roster", nil, func() *Runtime { return &orcart.Client{MetaPath: o.Fake.MetaPath} },
+			map[string]string{orcaisotest.BotHome: orcaisotest.BotHomeUUID}, nil, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := got.(*proto.OrcaBotRoster).Bots[0].Waiting; len(w) != 1 || w[0].OnlyInOrca != back || w[0].SessionID != orcaisotest.BotHomeUUID {
+			t.Errorf("handed back %t: %+v", back, w)
+		}
+	}
+}
+
+// A question whose card was handed back, or ran out, is not put up again: what waits says that only Orca takes the answer. One
+// whose card is up, or that has none yet, does not.
+func TestBotRosterSaysWhichQuestionsHaveNoCardAnyMore(t *testing.T) {
+	f := newRosterFake(t)
+	var r BotRoster
+	for _, tc := range []struct {
+		what string
+		kept []orcawire.BotQuestion
+		want bool
+	}{
+		{"not put up yet", nil, false},
+		{"its card is up", []orcawire.BotQuestion{{Key: "fix/e4", Bot: "asks", Card: "orcaitem_1", Session: "persona-asks"}}, false},
+		{"handed back", []orcawire.BotQuestion{{Key: "fix/e4", Bot: "asks", Done: true}}, true},
+		{"another question was", []orcawire.BotQuestion{{Key: "fix/e3", Bot: "asks", Done: true}}, false},
+	} {
+		f.kept = tc.kept
+		bots, _ := f.read(t, &r, map[string]string{"asks-home": "persona-asks"})
+		if w := bots["asks"].Waiting; len(w) != 1 || w[0].OnlyInOrca != tc.want || w[0].Ask != "Merge it today?" || w[0].SessionID != "persona-asks" {
+			t.Errorf("%s: %+v", tc.what, w)
+		}
 	}
 }

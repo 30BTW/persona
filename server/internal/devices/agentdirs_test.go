@@ -297,3 +297,68 @@ func TestHiddenAgentDirsConditionalReplacement(t *testing.T) {
 		t.Fatal(final)
 	}
 }
+
+// BlocksAgentSession says of a session what its node says when it blocks: a rule that is on and blocks keeps out what works in
+// its folder, under either name of the home; a rule that hides, or is off, does not, and the sessions the node lists whatever
+// the rules say are never kept out. What cannot be told is kept out while something may be.
+func TestBlocksAgentSession(t *testing.T) {
+	h, st, m, mux, _ := hiddenDirsHub(t)
+	if h.BlocksAgentSession("m1", "", "") || h.BlocksAgentSession("nope", "s", "/work/bots") {
+		t.Error("kept out without a rule")
+	}
+	connectDirsNode(t, m)
+	m.mu.Lock()
+	m.info.HomeReal = "/data/home/me"
+	m.mu.Unlock()
+	if code, out := put(t, mux, "/api/v1/machines/m1/agent-dirs/hidden", `{"rules":[{"pattern":"~/.orca/bots","enabled":true,"action":"block"},
+		{"pattern":"/work/hidden","enabled":true,"action":"hide"},{"pattern":"/work/off","enabled":false,"action":"block"}]}`); code != 200 {
+		t.Fatalf("PUT = %d %v", code, out)
+	}
+	h.SetKeep(map[string][]string{"m1": {"kept"}, "m2": {"elsewhere"}})
+	for _, tc := range []struct {
+		session, dir string
+		want         bool
+	}{
+		{"s", "/home/me/.orca/bots/helper", true}, {"s", "/data/home/me/.orca/bots/helper", true}, {"", "/home/me/.orca/bots", true},
+		{"elsewhere", "/home/me/.orca/bots/helper", true}, {"kept", "/home/me/.orca/bots/helper", false}, {"kept", "", false},
+		{"s", "/work/hidden/x", false}, {"s", "/work/off/x", false}, {"s", "/home/me/.orca/bots-2", false}, {"s", "", true}, {"", "", true},
+	} {
+		if got := h.BlocksAgentSession("m1", tc.session, tc.dir); got != tc.want {
+			t.Errorf("%q in %q is kept out: %t, want %t", tc.session, tc.dir, got, tc.want)
+		}
+	}
+	h2 := newTestDevices(t) // started again, while the store does not answer
+	h2.opts.Store = dirsStore{st}
+	h2.addEntry(newMachine(h2, MachineConfig{ID: "m1", Name: "box"}))
+	st.mu.Lock()
+	st.vals[hiddenAgentDirsKey("m1")] = []byte("{")
+	st.mu.Unlock()
+	if !h2.BlocksAgentSession("m1", "s", "/work/app") {
+		t.Error("the rules cannot be read, and it is told")
+	}
+}
+
+// Once the node has a changed block it is asked for its bots again: what it says of them goes by the block too, and an older
+// node does not tell that it changed. A rule that only hides changes nothing there.
+func TestAChangedBlockHasTheBotsReadAgain(t *testing.T) {
+	h, _, m, mux, _ := hiddenDirsHub(t)
+	connectDirsNode(t, m)
+	told := make(chan string, 4)
+	h.opts.OnEvent = func(machine, event string, _ json.RawMessage) bool { told <- machine + " " + event; return true }
+	for _, action := range []string{"hide", "block"} {
+		if code, out := put(t, mux, "/api/v1/machines/m1/agent-dirs/hidden", `{"rules":[{"pattern":"/work/bots","enabled":true,"action":"`+action+`"}]}`); code != 200 {
+			t.Fatalf("PUT = %d %v", code, out)
+		}
+	}
+	select {
+	case got := <-told:
+		if got != "m1 "+proto.EventOrcaBotsChanged {
+			t.Errorf("told %q", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the bots are not read again")
+	}
+	if len(told) != 0 {
+		t.Errorf("told once more: %q", <-told)
+	}
+}

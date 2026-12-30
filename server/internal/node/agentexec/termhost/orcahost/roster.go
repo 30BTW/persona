@@ -34,6 +34,8 @@ type BotRoster struct {
 	mu    sync.Mutex
 	items map[proto.OrcaRef]botItemsRead
 	words map[proto.OrcaRef]botWordsRead
+	// folders are the bots' home folders (noteFolder).
+	folders map[proto.OrcaRef]string
 	// asked is the runtime last asked whether it takes the answer to a chat's request from here, and takes what it said.
 	asked string
 	takes bool
@@ -107,6 +109,7 @@ func (r *BotRoster) Read(ctx context.Context, c *orcart.Client, sessions map[str
 			b.HomeSessionID, b.HomeTitle, b.LastActiveMs = home, title, active
 		}
 		changed, blocked := chats.describe(b, homes[b.BotID], sessions)
+		r.noteFolder(b, homes[b.BotID], trees)
 		if home, ok := chats.bySession[string(b.HomeSessionID)]; ok && agents.SilentReply(b.LastSaid) {
 			b.LastSaid = r.lastWords(ctx, c, b.BotID, home)
 		}
@@ -117,6 +120,11 @@ func (r *BotRoster) Read(ctx context.Context, c *orcart.Client, sessions map[str
 			}
 		}
 		b.Waiting = chats.place(append(waits, blocked...), sessions, string(b.HomeSessionID))
+		for i, w := range b.Waiting {
+			if slices.ContainsFunc(kept, func(q orcawire.BotQuestion) bool { return q.Key == string(w.ID) && q.Done && !q.Reached }) {
+				b.Waiting[i].OnlyInOrca = true // its card was handed back or ran out, and is not put up again
+			}
+		}
 	}
 	r.forget(bots)
 	slices.SortStableFunc(bots, func(a, b proto.OrcaBot) int { return strings.Compare(a.Name, b.Name) })
@@ -238,6 +246,7 @@ func (r *BotRoster) forget(bots []proto.OrcaBot) {
 	defer r.mu.Unlock()
 	maps.DeleteFunc(r.items, func(id proto.OrcaRef, _ botItemsRead) bool { return gone(id) })
 	maps.DeleteFunc(r.words, func(id proto.OrcaRef, _ botWordsRead) bool { return gone(id) })
+	maps.DeleteFunc(r.folders, func(id proto.OrcaRef, _ string) bool { return gone(id) })
 }
 
 // waitingItems are those of items that wait on the owner now, and the newest question among them: what it asks to decide,
@@ -308,7 +317,7 @@ func (chats botChats) describe(b *proto.OrcaBot, space string, sessions map[stri
 		switch state := botStateOfStatus(orcaChatStatus(*c.row)); state {
 		case proto.OrcaBotStateBlocked:
 			b.State = proto.OrcaBotStateBlocked
-			blocked = append(blocked, botWait{chat: c.orca, OrcaBotWaiting: proto.OrcaBotWaiting{ID: proto.OrcaRef(blockedChat + c.orca),
+			blocked = append(blocked, botWait{chat: c.orca, OrcaBotWaiting: proto.OrcaBotWaiting{ID: proto.OrcaRef(proto.OrcaWaitingChat + c.orca),
 				ChatTitle: textfmt.Cut(c.title(), botTextMax), LastActiveMs: cmp.Or(c.row.StateStartedAt, c.rev)}})
 		case proto.OrcaBotStateWorking:
 			if b.State != proto.OrcaBotStateBlocked {
@@ -323,9 +332,6 @@ func (chats botChats) describe(b *proto.OrcaBot, space string, sessions map[stri
 	return changed, blocked
 }
 
-// blockedChat starts the id of a botWait that is a chat standing on a request; the rest is the chat.
-const blockedChat = "chat/"
-
 // cardSession is the Persona session whose chat holds the card of something raised in the Orca chat raised: that chat's
 // own while a list has it, open or closed, else the bot's open Home Chat's; "" while neither is listed. The bridge puts
 // the cards there (readBots), and the roster says so.
@@ -339,7 +345,7 @@ func (chats botChats) place(waits []botWait, sessions map[string]string, home st
 	raised := map[string]bool{}
 	var out []proto.OrcaBotWaiting
 	for _, w := range waits {
-		if string(w.ID) == blockedChat+w.chat && raised[w.chat] {
+		if string(w.ID) == proto.OrcaWaitingChat+w.chat && raised[w.chat] {
 			continue
 		}
 		raised[w.chat] = true

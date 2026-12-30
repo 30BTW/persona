@@ -78,10 +78,11 @@ func (s *Service) BotChats(ctx context.Context, id string, mayStart bool) (*prot
 	}
 	ctx, cancel := context.WithTimeout(ctx, botChatsTimeout)
 	defer cancel()
-	chats, err := bot.chats(ctx)
+	chats, err := bot.chats(ctx, "")
 	if err != nil {
 		return nil, err
 	}
+	chats.Chats = slices.DeleteFunc(chats.Chats, func(c proto.OrcaBotChat) bool { return bot.keepsOut(c.SessionID) })
 	shown := chats.Chats[:min(len(chats.Chats), proto.SessionBotChatsMax)]
 	out := &proto.SessionBotChats{MachineID: wireids.MachineID(bot.reg.MachineID), BotID: proto.OrcaRef(bot.reg.BotID),
 		CanCreate: chats.CanCreate && mayStart, Chats: make([]proto.SessionBotChat, 0, len(shown))}
@@ -156,9 +157,10 @@ func (t botChatTarget) receipt(chat proto.OrcaRef, session wireids.SessionID) (*
 	return &proto.SessionBotChatReceipt{MachineID: t.machine, BotID: t.bot, ChatID: chat, SessionID: session}, nil
 }
 
-func (s *BotSource) chats(ctx context.Context) (*proto.OrcaBotChats, error) {
+// chats are the bot's chats, for the list or for start, the request that starts another ("": none).
+func (s *BotSource) chats(ctx context.Context, start proto.ClientOpID) (*proto.OrcaBotChats, error) {
 	var out proto.OrcaBotChats
-	if err := s.chatCall(ctx, "agentbot.chats", proto.OrcaBotChatRequest{BotID: proto.OrcaRef(s.reg.BotID)}, &out); err != nil {
+	if err := s.chatCall(ctx, "agentbot.chats", proto.OrcaBotChatRequest{BotID: proto.OrcaRef(s.reg.BotID), OperationID: start}, &out); err != nil {
 		return nil, botChatCallError(err)
 	}
 	return &out, nil
@@ -302,7 +304,7 @@ func (b *botChatStartBook) run(ctx context.Context, target botChatTarget, client
 	case err != nil:
 		return nil, err
 	case !tried:
-		chats, err := bot.chats(ctx)
+		chats, err := bot.chats(ctx, clientID)
 		if err != nil {
 			return nil, err
 		}

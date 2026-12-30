@@ -27,8 +27,17 @@ func (n *NodeBots) Runs(b *Bridge) (ended func()) {
 
 // Handle answers a call. chats are the Orca chats the node lists (Orca session → Persona session) and kept what is kept of
 // the bots' questions, for the roster. published are the sessions the hub last got from the node, and push has it sent
-// them anew and is done when they were.
+// them anew and is done when they were. blocked is asked once the answer is there, of what a list would say.
 func (n *NodeBots) Handle(ctx context.Context, method string, raw json.RawMessage, client func() *Runtime, chats map[string]string,
+	kept []orcawire.BotQuestion, published func() ([]proto.Session, time.Time), push func() <-chan struct{}, blocked BlocksChat) (any, error) {
+	answer, err := n.answer(ctx, method, raw, client, chats, kept, published, push)
+	if err != nil {
+		return nil, err
+	}
+	return n.withoutBlocked(method, raw, answer, chats, blocked), nil
+}
+
+func (n *NodeBots) answer(ctx context.Context, method string, raw json.RawMessage, client func() *Runtime, chats map[string]string,
 	kept []orcawire.BotQuestion, published func() ([]proto.Session, time.Time), push func() <-chan struct{}) (any, error) {
 	now := n.bridge.Load()
 	switch method {
@@ -38,6 +47,7 @@ func (n *NodeBots) Handle(ctx context.Context, method string, raw json.RawMessag
 			return nil, err
 		}
 		roster.Chats = roster.Running && now != nil
+		now.handedBack(roster)
 		return roster, nil
 	case "agentbot.chats", "agentbot.chat.open", "agentbot.chat.start":
 		rows, _ := published()

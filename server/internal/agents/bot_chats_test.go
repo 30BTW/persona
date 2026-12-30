@@ -26,6 +26,8 @@ type chatComputer struct {
 	start  func(req proto.OrcaBotChatRequest) (proto.OrcaBotChatOpened, error)
 	calls  []string
 	starts []proto.OrcaBotChatRequest
+	// listedFor are the starts the chats were read for, "" for a list.
+	listedFor []proto.ClientOpID
 }
 
 func (c *chatComputer) CallBot(_ context.Context, machine, method string, params, out any) error {
@@ -37,6 +39,8 @@ func (c *chatComputer) CallBot(_ context.Context, machine, method string, params
 	start := c.start
 	if method == "agentbot.chat.start" {
 		c.starts = append(c.starts, req)
+	} else if method == "agentbot.chats" {
+		c.listedFor = append(c.listedFor, req.OperationID)
 	}
 	chats := c.chats
 	c.mu.Unlock()

@@ -216,6 +216,7 @@ type orcaAsk struct {
 	byReply bool // an asynchronous question answered with an owner message
 	toRead  bool // its card is one to read: this Orca takes the answer only in its own apps (answers.go)
 	atOnce  int  // how many times in a row its card to read ended at once
+	back    bool // its card was handed back or ran out: Orca's own window has it, and it is not put up again
 }
 
 func NewBridge(c *orcart.Client, conn io.ReadWriteCloser, local BridgeLocal, logf func(string, ...any)) *Bridge {
@@ -846,6 +847,8 @@ func (b *Bridge) ask(ctx context.Context, mine *orcaAsk, persona string, prompt 
 			if toRead { // nobody can answer or hand it back: it ran out, or the hub did not put it up
 				_ = b.peer.Notify("interaction.cancel", interactionCancelParams{ID: ix.ID})
 				again(func(a *orcaAsk) { a.readAgain(b.now().Sub(up), b.now()) })
+			} else {
+				again(func(a *orcaAsk) { a.back = true })
 			}
 			return // else handed back to the computer: Orca's own window answers it
 		}
