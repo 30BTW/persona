@@ -101,9 +101,13 @@ describe("workspace", () => {
   it("closes the temporary tab with the panel, and goes back to the last fixed tab when it is closed", () => {
     openPanel(files);
     openPanel(link, { push: false });
-    closeTempTab(page, own, true);
+    expect(closeTempTab(page, own, true)).toBe(true);
     expect(getPanel()).toEqual(files);
     expect(workspaceOf(page)).toMatchObject({ active: "files", temp: undefined });
+    // closing when the temporary tab is not active reports false without changing the active panel
+    expect(closeTempTab(page, own, false)).toBe(false);
+    expect(getPanel()).toEqual(files);
+    expect(closeTempTab({ mid: "m1", sid: "s-empty" }, () => undefined, false)).toBe(false);
     openPanel(link, { push: false });
     closePanel();
     expect(workspaceOf(page)).toMatchObject({ active: "files", temp: undefined });

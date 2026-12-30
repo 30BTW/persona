@@ -334,11 +334,8 @@ export function useWorkspaceRow(panel: Panel | null, narrow: boolean, sidebarExp
   const pickerFor = persona && subject && agents.length
     ? (p: Panel) => (belongs(p) ? <Suspense fallback={null}><SubjectPicker agents={agents} shown={followed} fallback={pickerFallback} onPick={pick} /></Suspense> : undefined)
     : undefined;
-  const closeTemp = !narrow && value === "temp"
-    ? () => {
-        closeTempTab(page, (id) => own[id], false);
-        return true;
-      }
+  const closeTemp = !narrow && ws?.active === "temp"
+    ? () => workspaceOf(page).active === "temp" && closeTempTab(page, (id) => own[id], false)
     : undefined;
   return { row, newTab, closeTemp, terminal: ws?.terminal, screen: ws?.screen, pickerFor };
 }

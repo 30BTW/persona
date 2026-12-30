@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleDesktopCloseRequest } from "../lib/desktop-close";
 import { getLayout, toggleMaximized } from "../lib/layout";
 import { closePanel, getPanel, openPanel } from "../lib/panel";
+import { navigate } from "../lib/router";
 import { collectPanes, getSplitStageState, resetSplitStageForTests } from "../lib/split-stage";
 import { getState } from "../lib/store";
 import type { Session } from "../lib/types";
-import { resetWorkspace, WORKSPACE_LAB_KEY } from "../lib/workspace";
+import { resetWorkspace, workspaceOf, WORKSPACE_LAB_KEY } from "../lib/workspace";
 import { SidePanel } from "./shell/overlays/SidePanel";
 import { SplitStage } from "./shell/overlays/SplitStage";
 
@@ -203,6 +204,47 @@ describe("SidePanel macOS Cmd+W close request handling", () => {
     expect(getPanel()).toBeNull();
 
     // Third Cmd+W falls through to close the window.
+    expect(handleDesktopCloseRequest()).toBe(false);
+  });
+
+  it("closes an ownerless link panel on Cmd+W after navigating to an Agent chat with no active workspace tab", () => {
+    localStorage.setItem(WORKSPACE_LAB_KEY, "1");
+    resetWorkspace();
+    navigate({ name: "session", mid: "m1", sid: "s1" });
+    getState().sessions.m1 = [
+      { machine_id: "m1", session_id: "s1", cwd: "/repo", status: "idle", title: "Agent A" } as Session,
+      { machine_id: "m1", session_id: "s2", cwd: "/repo", status: "idle", title: "Agent B" } as Session,
+    ];
+
+    act(() => {
+      root.render(
+        <SidePanel
+          deps={{
+            narrow: false,
+            room: 1200,
+            renderPanel: (panel) => <div>{panel.kind}</div>,
+          }}
+        />,
+      );
+    });
+
+    // Open an ownerless link panel on Agent A, then navigate to Agent B which has no stored panel.
+    act(() => openPanel({ kind: "link", url: "https://example.com" }, { push: false }));
+    expect(workspaceOf({ mid: "m1", sid: "s1" }).active).toBe("temp");
+
+    act(() => navigate({ name: "session", mid: "m1", sid: "s2" }));
+    expect(getPanel()?.kind).toBe("link");
+    expect(workspaceOf({ mid: "m1", sid: "s2" }).active).toBeUndefined();
+
+    // First Cmd+W must close the visible link panel instead of swallowing the shortcut.
+    let handled = false;
+    act(() => {
+      handled = handleDesktopCloseRequest();
+    });
+    expect(handled).toBe(true);
+    expect(getPanel()).toBeNull();
+
+    // Next Cmd+W falls through to close the window.
     expect(handleDesktopCloseRequest()).toBe(false);
   });
 
