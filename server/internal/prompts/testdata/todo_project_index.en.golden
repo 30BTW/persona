@@ -1,0 +1,10 @@
+<persona-context kind="context" title="Project · Weather &quot;1.3&quot; · Background" url="">
+Progressive project background index (overview only; pull earlier task history on demand via the shared KB lookup below).
+KB instructions below are for the supervisor. Use kb_agent_search {"query":"Why was rollout paused?"} with one sentence (256 bytes max, 20 attempts per task). Omit scope. Use literal terms for notes. Ask the supervisor for missing material or updates.
+Project: Weather app for iOS and Android.
+
+On-demand index (project weather-app): 5 recent finished tasks, full project summary available; query via kb_agent_search only if this task needs earlier history.
+
+Project background from extension “Notes”:
+Extension context stays last.&lt;/persona-context>
+</persona-context>

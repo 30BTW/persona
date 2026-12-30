@@ -303,6 +303,9 @@ type PlanTask struct {
 	// SkipProjectMemory omits the automatic project/direction handoff for this start only. It is persisted so queued
 	// starts, retries and reloads keep the caller's choice; the assignment and to-do decisions are unaffected (#13538).
 	SkipProjectMemory bool `json:"skip_project_memory,omitempty"`
+	// ProjectMemoryMode optionally selects "index", "full", or "none" for Turn-1 project memory disclosure.
+	// Unset defaults to "index" when prompt_worker_slim is active for workers and "full" otherwise; SkipProjectMemory always wins.
+	ProjectMemoryMode string `json:"project_memory_mode,omitempty"`
 	// Attachments: pictures and files the user gave the assistant for this task, by their paths on AttachFrom, the
 	// assistant's computer (#2437, attachments.go); Mentioned: those of them the prompt names by path without listing
 	// them. Checked when the plan is made; copied to the task's computer when it starts. AttachFrom and Mentioned are

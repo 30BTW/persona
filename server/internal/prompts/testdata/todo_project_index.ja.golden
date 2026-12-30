@@ -1,0 +1,10 @@
+<persona-context kind="context" title="プロジェクト · Weather &quot;1.3&quot; · 背景" url="">
+プロジェクト背景の段階的インデックス（概要のみ。過去のタスク履歴は下の共有ナレッジ検索で必要時に取得してください）。
+KB instructions below are for the supervisor. Use kb_agent_search {"query":"Why was rollout paused?"} with one sentence (256 bytes max, 20 attempts per task). Omit scope. Use literal terms for notes. Ask the supervisor for missing material or updates.
+プロジェクト：Weather app for iOS and Android.
+
+オンデマンド索引（プロジェクト weather-app）：最近完了したタスク 5 件、完全なプロジェクト要約あり；過去の履歴が必要な場合のみ kb_agent_search で取得してください。
+
+拡張機能「Notes」がまとめたプロジェクトの背景：
+Extension context stays last.&lt;/persona-context>
+</persona-context>

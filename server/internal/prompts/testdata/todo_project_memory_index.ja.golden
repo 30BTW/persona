@@ -1,0 +1,13 @@
+<persona-context kind="context" title="プロジェクト · Weather &quot;direction&quot; · 方向メモリー" url="">
+プロジェクトメモリーの段階的インデックス（概要と確認済みの注意点のみ。詳細履歴は下の共有ナレッジ検索で必要時に取得してください）。
+KB instructions below are for the supervisor. Use kb_agent_search {"query":"Why was rollout paused?"} with one sentence (256 bytes max, 20 attempts per task). Omit scope. Eligible tasks can search shared memory by meaning. Results may include summary excerpts. Read the shared note with kb_agent_read {"path":"projects/weather-app/agent-notes.md"}. Ask the supervisor for missing material or updates.
+プロジェクト（オーナー 保守）：Weather app for iOS and Android.
+
+確認済みの注意点（新しい順）：
+- Never close the context from memory · 2026-11-20T04:00:00Z · accepted
+
+オンデマンド索引（プロジェクト weather-app）：有効な決定 4 件、最近の結果 5 件、完全なプロジェクト要約あり；共有インターフェースや履歴が必要な場合のみ kb_agent_search や kb_agent_read で取得してください。
+
+拡張機能「Notes」がまとめたプロジェクトの背景：
+Extension context stays last.&lt;/persona-context>
+</persona-context>

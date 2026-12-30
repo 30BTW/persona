@@ -793,15 +793,13 @@ func outcomeLogLine(o taskOutcome) string {
 	return prefix + text + " " + strings.Join(links, " ")
 }
 
-// projectOutcomesMost is how many finished outcomes a new agent for a project is handed; projectDecisionsMost and
-// projectPitfallsMost bound its effective decisions and pitfalls. projectContextMost bounds the projects in one prompt.
+// projectDecisionsMost and projectPitfallsMost bound leader memory reads; projectContextMost bounds the projects in
+// one prompt; projectSummaryLongRunes is the full-mode rune ceiling for long projects.
 const (
-	projectOutcomesMost      = 5
-	projectDecisionsMost     = 5
-	projectPitfallsMost      = 3
-	projectContextMost       = 2
-	projectSummaryShortRunes = 1500
-	projectSummaryLongRunes  = 2500
+	projectDecisionsMost    = 5
+	projectPitfallsMost     = 3
+	projectContextMost      = 2
+	projectSummaryLongRunes = 2500
 )
 
 // projectContext is the <persona-context> a new agent working in dir on machine gets before its first prompt: each of
@@ -821,7 +819,8 @@ func (s *Service) projectContextSlugs(ctx context.Context, machine, dir string) 
 	if err != nil || e == nil {
 		return "", nil
 	}
-	return s.renderProjectContexts(ctx, e, e.ProjectsForWork(machine, dir))
+	cfg := s.settings(ctx)
+	return s.renderProjectContexts(ctx, e, e.ProjectsForWork(machine, dir), cfg.Prompt.WorkerSlim(cfg.Permissions.SavedAutonomous()))
 }
 
 // projectContextForTodoSlugs applies task ownership before directory inference. It is the read counterpart of the
@@ -831,10 +830,11 @@ func (s *Service) projectContextForTodoSlugs(ctx context.Context, machine, dir s
 	if err != nil || e == nil {
 		return "", nil
 	}
-	return s.renderProjectContexts(ctx, e, s.projectsForTask(ctx, e, t, machine, dir))
+	cfg := s.settings(ctx)
+	return s.renderProjectContexts(ctx, e, s.projectsForTask(ctx, e, t, machine, dir), cfg.Prompt.WorkerSlim(cfg.Permissions.SavedAutonomous()))
 }
 
-func (s *Service) renderProjectContexts(ctx context.Context, e *kb.Engine, projects []*kb.Project) (string, []string) {
+func (s *Service) renderProjectContexts(ctx context.Context, e *kb.Engine, projects []*kb.Project, slimIndex bool) (string, []string) {
 	if len(projects) == 0 {
 		return "", nil
 	}
@@ -844,13 +844,10 @@ func (s *Service) renderProjectContexts(ctx context.Context, e *kb.Engine, proje
 	}
 	fromExtensions := s.projectExtensionContext(ctx, slugs)
 	language := answerLanguage(s.hello(ctx).Locale)
+	memoryOn, backgroundOn := s.workerMemoryEnabled(ctx), s.settings(ctx).Knowledge.BackgroundSearch()
 	var blocks []string
 	for _, p := range projects {
-		lookup := s.knowledge.WorkerLookup(p.Slug, s.workerMemoryEnabled(ctx), s.settings(ctx).Knowledge.BackgroundSearch())
-		block := s.renderProjectMemory(ctx, e, p, language, fromExtensions[p.Slug], lookup)
-		if block == "" {
-			block = s.renderLegacyProject(e, p, language, fromExtensions[p.Slug], lookup)
-		}
+		block := s.knowledge.RenderProjectBackground(e, p, language, fromExtensions[p.Slug], memoryOn, backgroundOn, slimIndex)
 		if lessons := s.renderProjectLessons(ctx, e, p, language); lessons != "" {
 			block = strings.TrimSpace(block + "\n\n" + lessons)
 		}
@@ -862,65 +859,6 @@ func (s *Service) renderProjectContexts(ctx context.Context, e *kb.Engine, proje
 		}
 	}
 	return strings.Join(blocks, "\n\n"), slugs
-}
-
-func (s *Service) renderLegacyProject(e *kb.Engine, p *kb.Project, language string, extensions []prompts.ExtensionContext, lookup prompts.WorkerLookup) string {
-	d := prompts.TodoProject{Language: language, Lookup: lookup, Name: contextText(oneLine(p.Name)),
-		OneLine: contextText(oneLine(p.OneLine)), Extensions: extensions}
-	for _, o := range e.Store.TodoOutcomes(p.Slug, projectOutcomesMost) {
-		d.Outcomes = append(d.Outcomes, prompts.TodoProjectOutcome{When: o.When, Title: contextText(o.Title), Text: contextText(o.Text)})
-	}
-	return prompts.RenderTodoProject(d)
-}
-
-func (s *Service) renderProjectMemory(ctx context.Context, e *kb.Engine, p *kb.Project, language string, extensions []prompts.ExtensionContext, lookup prompts.WorkerLookup) string {
-	memory, ok := e.ProjectMemoryForDispatch(p.Slug, projectOutcomesMost, projectDecisionsMost, projectPitfallsMost)
-	if !ok {
-		return ""
-	}
-	d := prompts.TodoProjectMemory{Language: language, Lookup: lookup, Name: contextText(oneLine(p.Name)), Owner: e.Owner,
-		Summary: e.Store.ProjectSummary(p.Slug, projectSummaryRunes(p)), Extensions: extensions}
-	if strings.TrimSpace(d.Summary) == "" {
-		d.Summary = contextText(oneLine(p.OneLine))
-	}
-	for _, r := range memory.Outcomes {
-		verification, unaccepted := memoryVerification(r)
-		d.Outcomes = append(d.Outcomes, prompts.TodoProjectMemoryOutcome{
-			Text: contextText(r.Conclusion), Links: r.Links, When: contextText(r.RecordedAt),
-			Verification: contextText(verification), Unaccepted: unaccepted,
-		})
-	}
-	for _, r := range memory.Decisions {
-		verification, unaccepted := memoryVerification(r)
-		d.Decisions = append(d.Decisions, prompts.TodoProjectMemoryDecision{
-			ID: contextText(r.ID), Question: contextText(r.Question), Choice: contextText(r.Decision),
-			Reason: contextText(r.Reason), When: contextText(r.RecordedAt),
-			Verification: contextText(verification), Unaccepted: unaccepted,
-		})
-	}
-	for _, r := range memory.Pitfalls {
-		verification, unaccepted := memoryVerification(r)
-		d.Pitfalls = append(d.Pitfalls, prompts.TodoProjectMemoryPitfall{
-			Text: contextText(r.Conclusion), When: contextText(r.RecordedAt),
-			Verification: contextText(verification), Unaccepted: unaccepted,
-		})
-	}
-	return prompts.RenderTodoProjectMemory(d)
-}
-
-func projectSummaryRunes(p *kb.Project) int {
-	if p != nil && p.Kind == "long" {
-		return projectSummaryLongRunes
-	}
-	return projectSummaryShortRunes
-}
-
-func memoryVerification(r kb.ProjectMemoryRecord) (string, bool) {
-	verification := r.Verification
-	if verification == "" {
-		verification = kb.ProjectMemoryAgentReported
-	}
-	return verification, verification == kb.ProjectMemoryAgentReported
 }
 
 // withProjectContext puts the project background of dir on machine before a new agent's first prompt, and the notes
@@ -962,16 +900,23 @@ func (s *Service) projectHandoffContext(ctx context.Context, machine, dir, lead 
 }
 
 func (s *Service) projectHandoffContextForTodo(ctx context.Context, machine, dir, lead string, t Todo) string {
+	cfg := s.settings(ctx)
+	return s.projectHandoffContextForTodoMode(ctx, machine, dir, lead, t, cfg.Prompt.WorkerSlim(cfg.Permissions.SavedAutonomous()))
+}
+
+func (s *Service) projectHandoffContextForTodoMode(ctx context.Context, machine, dir, lead string, t Todo, slimIndex bool) string {
 	if id, _, ok := s.directionForTodo(ctx, t); ok {
 		lead = id
 	}
 	var parts []string
 	var block string
 	var slugs []string
-	if t.ID != "" || t.Project != "" || t.Supervision != nil {
-		block, slugs = s.projectContextForTodoSlugs(ctx, machine, dir, t)
-	} else {
-		block, slugs = s.projectContextSlugs(ctx, machine, dir)
+	if e, err := s.knowledge.Get(ctx); err == nil && e != nil {
+		if t.ID != "" || t.Project != "" || t.Supervision != nil {
+			block, slugs = s.renderProjectContexts(ctx, e, s.projectsForTask(ctx, e, t, machine, dir), slimIndex)
+		} else if strings.TrimSpace(dir) != "" {
+			block, slugs = s.renderProjectContexts(ctx, e, e.ProjectsForWork(machine, dir), slimIndex)
+		}
 	}
 	if d := s.directionContext(ctx, lead, slugs); d != "" {
 		parts = append(parts, d)

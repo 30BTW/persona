@@ -1,0 +1,10 @@
+<persona-context kind="context" title="项目 · Weather &quot;1.3&quot; · 背景" url="">
+项目背景精简索引（首轮仅提供一句话定位；如需历史任务记录，请按下方共享知识库方式按需检索）。
+KB instructions below are for the supervisor. Use kb_agent_search {"query":"Why was rollout paused?"} with one sentence (256 bytes max, 20 attempts per task). Omit scope. Use literal terms for notes. Ask the supervisor for missing material or updates.
+项目：Weather app for iOS and Android.
+
+按需检索索引（项目 weather-app）：5 条近期已完成任务、完整项目摘要可查；仅在需要历史背景时通过 kb_agent_search 按需拉取。
+
+扩展「Notes」为这个项目整理的背景：
+Extension context stays last.&lt;/persona-context>
+</persona-context>

@@ -218,6 +218,8 @@ type WorkerLookup struct {
 
 // TodoProject is the <persona-context> a new agent gets before its first prompt when its directory belongs to a
 // project (todo/project, #2820): the project's one line and the outcomes of its latest finished todos, newest first.
+// When IndexOnly is set (slim worker progressive disclosure), the block emits the concise one-line overview and an
+// on-demand index pointing to Lookup instead of eagerly listing recent outcomes.
 // The caller leaves out "</persona-context>" from the texts.
 type TodoProject struct {
 	Language      string
@@ -227,6 +229,11 @@ type TodoProject struct {
 	// Extensions are what extensions wrote for this project (contributes.prompts project_context), each under its
 	// extension's name.
 	Extensions []ExtensionContext
+	// IndexOnly switches rendering to progressive index disclosure for slim workers.
+	IndexOnly      bool
+	Slug           string
+	RecentOutcomes int
+	HasFullSummary bool
 }
 
 // ExtensionContext is one extension's text for a prompt: Name is the extension's, Text what it wrote (cleaned and
@@ -240,8 +247,10 @@ type TodoProjectOutcome struct {
 	When, Title, Text string
 }
 
-// TodoProjectMemory is the memory-aware project background for a dispatch. Its sections always render in this order:
-// bounded summary, outcomes, effective decisions with reasons, pitfalls, then extension-provided context.
+// TodoProjectMemory is the memory-aware project background for a dispatch. In full mode (IndexOnly=false) its sections
+// always render in this order: bounded summary, outcomes, effective decisions with reasons, pitfalls, then
+// extension-provided context. In progressive index mode (IndexOnly=true) it renders a concise overview, verified
+// pitfalls, an on-demand index referencing Lookup, then extension-provided context.
 type TodoProjectMemory struct {
 	Language, Name, Summary, Owner string
 	Lookup                         WorkerLookup
@@ -249,6 +258,12 @@ type TodoProjectMemory struct {
 	Decisions                      []TodoProjectMemoryDecision
 	Pitfalls                       []TodoProjectMemoryPitfall
 	Extensions                     []ExtensionContext
+	// IndexOnly switches rendering to progressive index disclosure for slim workers.
+	IndexOnly       bool
+	Slug            string
+	ActiveDecisions int
+	RecentOutcomes  int
+	HasFullSummary  bool
 }
 
 type TodoProjectMemoryOutcome struct {
@@ -272,16 +287,18 @@ type TodoProjectMemoryPitfall struct {
 // fallback for projects without them.
 func RenderTodoProjectMemory(p TodoProjectMemory) string {
 	p.Owner = displayOwner(p.Language, p.Owner)
-	if p.Summary == "" && len(p.Outcomes) == 0 && len(p.Decisions) == 0 && len(p.Pitfalls) == 0 && len(p.Extensions) == 0 {
+	hasIndex := p.IndexOnly && (p.ActiveDecisions > 0 || p.RecentOutcomes > 0 || p.HasFullSummary)
+	if p.Summary == "" && len(p.Outcomes) == 0 && len(p.Decisions) == 0 && len(p.Pitfalls) == 0 && len(p.Extensions) == 0 && !hasIndex {
 		return ""
 	}
 	return render("todo/project_memory", p)
 }
 
 // RenderTodoProject is the block; empty when there is nothing to say (no one line, no outcomes, nothing from an
-// extension).
+// extension, and no progressive index counts).
 func RenderTodoProject(p TodoProject) string {
-	if p.OneLine == "" && len(p.Outcomes) == 0 && len(p.Extensions) == 0 {
+	hasIndex := p.IndexOnly && (p.RecentOutcomes > 0 || p.HasFullSummary)
+	if p.OneLine == "" && len(p.Outcomes) == 0 && len(p.Extensions) == 0 && !hasIndex {
 		return ""
 	}
 	return render("todo/project", p)

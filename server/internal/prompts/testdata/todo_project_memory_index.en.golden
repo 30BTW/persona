@@ -1,0 +1,13 @@
+<persona-context kind="context" title="Project · Weather &quot;direction&quot; · Direction memory" url="">
+Progressive project memory index (overview and verified pitfalls only; pull deeper history on demand via the shared KB lookup below).
+KB instructions below are for the supervisor. Use kb_agent_search {"query":"Why was rollout paused?"} with one sentence (256 bytes max, 20 attempts per task). Omit scope. Eligible tasks can search shared memory by meaning. Results may include summary excerpts. Read the shared note with kb_agent_read {"path":"projects/weather-app/agent-notes.md"}. Ask the supervisor for missing material or updates.
+Project (maintained by the owner): Weather app for iOS and Android.
+
+Verified pitfalls (newest first):
+- Never close the context from memory · 2026-11-20T04:00:00Z · accepted
+
+On-demand index (project weather-app): 4 active decisions, 5 recent outcomes, full project summary available; query via kb_agent_search or kb_agent_read only if this task touches shared interfaces or history.
+
+Project background from extension “Notes”:
+Extension context stays last.&lt;/persona-context>
+</persona-context>
