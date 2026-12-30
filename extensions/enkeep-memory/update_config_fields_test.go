@@ -60,13 +60,14 @@ func TestUpdateConfigFields(t *testing.T) {
 	hot := `ReviewArchiveDays ReviewArchiveThrough DailyAt WeeklyAt CurationConcurrency PauseBackground SettleV2 ApplicabilityMergeCoercedFromConfig
 		StanceV2Mode StanceV2 HistoryLane ModelRoute ModelPrimary ModelLong ModelShort
 		ModelFallback ModelLongAbove ModelTimeout ModelEffort
-		Sources FastIncludeAgents IncludeMachines ExcludeMachines`
+		Sources FastIncludeAgents FastMinutes IncludeMachines ExcludeMachines`
 	// Keep the existing startup-only contract for proposal policy, extraction
-	// and triage, graph schema, replay planning, weekly aging and fast cadence.
+	// and triage, graph schema, replay planning, weekly aging. FastMinutes is hot
+	// so the 0 -> enabled transition can arm the no-backfill watermark immediately.
 	restart := `Mode ShadowDays AutoApplyMinPrecision ProposalExpiryDays
 		DailyTier WeeklyTier ActivityDays Tiers EngagedDays NoiseMembers MentionWindow
 		AdmitAllBelowTokens AIMinRelevance PinChats BlockChats BlockSenders BulkDomains
-		OwnerAliases Graph CustomTypes CustomPredicates BackfillDays RerunRange StaleDays FastMinutes`
+		OwnerAliases Graph CustomTypes CustomPredicates BackfillDays RerunRange StaleDays`
 
 	check := func(typ reflect.Type, names []string) {
 		t.Helper()

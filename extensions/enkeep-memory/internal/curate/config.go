@@ -141,8 +141,10 @@ type Config struct {
 	// ResidentBytes is the room the standing set is chosen for (0.2.0-beta.52): the hub's standing room for the
 	// extension, 1400 while the hub gives 1536 after its ledger; raise it when the hub gives more.
 	ResidentBytes int `json:"resident_bytes"` // 1400
-	// FastMinutes is how often the correction fast path looks at today's assistant conversations (RunFast); 0: off.
-	FastMinutes int `json:"fast_minutes"` // 10
+	// FastMinutes is how often the correction fast path looks at today's assistant conversations (RunFast).
+	// 0 (default) is off. Enable only after the resident pending-correction section ships; enabling starts
+	// a new watermark and never backfills earlier messages. pause_background does not stop this path.
+	FastMinutes int `json:"fast_minutes"`
 	// FastIncludeAgents: the fast path looks at the other agents' sessions (S3) too; nil: true.
 	FastIncludeAgents *bool `json:"fast_include_agents,omitempty"`
 
@@ -448,7 +450,7 @@ func Defaults() Config {
 		StanceLayer:         StanceLayerOff,
 		StanceV2Mode:        StanceV2Shadow,
 		StanceV2:            StanceV2Config{Mode: StanceV2Shadow},
-		StaleDays:           30, ResidentBytes: 1400, FastMinutes: 10,
+		StaleDays:           30, ResidentBytes: 1400, FastMinutes: 0,
 		ModelRoute: "chain", ModelLong: "",
 		ModelShort: "", ModelLongAbove: 16000, ModelTimeout: 180, ModelEffort: "",
 		HistoryLane: DefaultHistoryLane(),

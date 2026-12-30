@@ -548,9 +548,9 @@
       },
       "fast_minutes": {
         "type": "integer",
-        "title": "纠正快通道间隔（分钟）",
-        "description": "每隔这么久看一眼今天和助手的对话，用户纠正了助手就马上整理进记忆；0 关闭",
-        "default": 10,
+        "title": "当场要求快通道间隔（分钟）",
+        "description": "默认 0（关闭）。开启后，核实为本人且模型判定为要求的新话会进入待归类，由主管定去向；不自动进入长期名单。只看启用之后的新话，不补旧账；后台总暂停不影响本通道。须等常驻名单的「没归类纠正」段上线后再开启；在平台把该只读列表限制为主对话和主管可用之前也不要开启，因为列表可能包含健康或受限空间的原话。 / Default 0 (off). When enabled, new verified owner statements judged to be requirements enter pending disposition; they do not enter long-term rules automatically. No backfill: only messages after enabling are read. Independent of pause_background. Enable only after the resident pending-correction section ships, and keep it off until the platform restricts this read-only list to the main conversation and supervisors, because it can contain health or restricted-space quotes.",
+        "default": 0,
         "minimum": 0,
         "maximum": 120
       },

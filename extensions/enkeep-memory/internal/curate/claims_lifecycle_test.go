@@ -1252,17 +1252,13 @@ func TestClaimsLiveDeltaClearEpochsDefersWhileFastMuHeld(t *testing.T) {
 }
 
 func TestClaimsRoundCloseClearsAuthoritativeReadEpochsWithoutFastPath(t *testing.T) {
-	// 1. Two consecutive daily rounds with fast-path capped (never reaching tryDrainFastRun)
-	//    plus a no-model round: state.json must omit authoritative_read_epochs after each round,
+	// 1. Two consecutive daily rounds with no fast-path observations plus a no-model round:
+	//    state.json must omit authoritative_read_epochs after each round,
 	//    the table must never accumulate across rounds, and forget_epoch stays monotonic.
 	t.Run("no_fast_path_clears_each_round_and_never_grows", func(t *testing.T) {
 		c, _ := newCurator(t, &stub.Model{}, "shadow")
 		c.Live = &Live{}
 		c.St.Lock()
-		c.St.S.FastSeen = map[string]int{
-			"@reads@2026-11-03": fastMost,
-			"@reads@2026-11-04": fastMost,
-		}
 		c.Publish()
 		c.St.Unlock()
 

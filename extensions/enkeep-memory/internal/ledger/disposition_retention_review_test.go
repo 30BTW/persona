@@ -19,6 +19,7 @@ func TestDispositionOpsSurviveOrdinaryRetentionAndStayOutOfRecentUndo(t *testing
 			for i := 0; i <= MaxRetirementOps; i++ {
 				s.RetirementOps = append(s.RetirementOps, RetirementOperation{
 					ID: fmt.Sprintf("disp-%d", i), Kind: DispositionKind, UndoneAt: tc.undoneAt,
+					Disposition: &DispositionState{CorrectionIDs: []string{"i-synthetic"}},
 				})
 			}
 			s.pruneRetirementOpsExcept("", tc.allowFallback)

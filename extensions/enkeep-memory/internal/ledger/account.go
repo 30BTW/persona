@@ -14,7 +14,6 @@ import (
 
 // Accounting thresholds.
 const (
-	PromoteActiveMinDays     = 2  // extracted rules auto-promote proposed -> active at >= 2 distinct days
 	RecentViolationDays      = 14 // rolling window (inclusive) for RecentViol14d
 	PromoteHardRecentViol    = 2  // RecentViol14d >= 2 triggers rule_promote_hard / rule_sharpen
 	PromoteHardTotalViol     = 3  // ViolationCount >= 3 across >= 2 days also triggers rule_promote_hard

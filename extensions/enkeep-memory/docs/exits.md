@@ -101,8 +101,11 @@ Since beta.52 the extension picks the standing set itself, by leverage, to fit:
   decisions_query tags.
 - **The room** is the `resident_bytes` setting (1400 by default, 800–16384 so the hub's 4, 8 and 16 KB rooms all
   fit), one more line per 120 bytes beyond it.
-- **Fast path.** Every `fast_minutes`, today's assistant conversations with a new correction are read at once and
-  the set is chosen again, without waiting for the night.
+- **Fast path.** `fast_minutes` defaults to `0` (off). When enabled, newly seen owner-attributed statements are
+  read without waiting for the night; the model decides whether each is a requirement. Verified requirements
+  become pending disposition items, not automatic long-term rules. Enabling starts a watermark and does not
+  backfill earlier messages; unfinished previous-day units are finished after midnight. The lane has its own
+  switch and continues while background curation is paused.
 
 The curated entries are an index that can be rebuilt from the kept sources: nothing above changes `state.json`'s
 existing fields, and a rerun reads the days again.

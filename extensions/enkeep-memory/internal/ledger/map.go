@@ -83,8 +83,9 @@ type MapResult struct {
 	Calls              int
 	SkippedUnchanged   bool
 	Proposals          []RuleProposal
-	LinkedRefs         map[string]string        // entry ID -> LedgerRule ID to sync back under store lock
-	ShadowManifest     *ShadowPromotionManifest // full shadow/active promotion audit manifest
+	LinkedRefs         map[string]string                    // entry ID -> LedgerRule ID to sync back under store lock
+	Suggestions        map[string]entry.LedgerMapSuggestion // entry ID -> actual daily-map judgment
+	ShadowManifest     *ShadowPromotionManifest             // full shadow/active promotion audit manifest
 }
 
 type (
@@ -248,6 +249,21 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 		}
 	}
 
+	recordSuggestion := func(e *entry.Entry, action, ruleID, scope string) {
+		if e == nil || e.ID == "" {
+			return
+		}
+		sug := entry.LedgerMapSuggestion{Action: action, RuleID: ruleID, Scope: scope, Day: dayPrefix(asOf)}
+		if res.Suggestions == nil {
+			res.Suggestions = map[string]entry.LedgerMapSuggestion{}
+		}
+		res.Suggestions[e.ID] = sug
+		if !opt.ReadOnlyEntries {
+			cp := sug
+			e.MapSuggestion = &cp
+		}
+	}
+
 	accountDeterministic := func(e *entry.Entry) {
 		if e == nil {
 			return
@@ -256,12 +272,21 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 		// do not preempt later model curation; model-assisted paths fall back to L0 tags
 		// only when the model omits them.
 		ar := accountFromEntryWithPolicyOpts(s, st, e, "", asOf, pol, false)
+		recordSuggestion(e, "", "", "")
 		if ar.Tombstoned {
 			res.Skipped++
 			return
 		}
 		if ar.RuleID != "" {
 			recordLink(e, ar.RuleID)
+			action, scope := "attach", ""
+			if ar.Created {
+				action = "new"
+				if r := s.Resolve(ar.RuleID); r != nil {
+					scope = r.Scope
+				}
+			}
+			recordSuggestion(e, action, ar.RuleID, scope)
 		}
 		if ar.Created {
 			res.Created++
@@ -420,6 +445,10 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 				continue
 			}
 			handled[e.ID] = true
+			// Clear any previous occurrence's suggestion before branching.
+			// attach/new/skip below replace this with the actual judgment; early
+			// continues must not leave a stale destination visible.
+			recordSuggestion(e, "", "", "")
 			switch m.Action {
 			case "skip":
 				if !opt.ReadOnlyEntries {
@@ -430,6 +459,7 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 					}
 				}
 				res.Skipped++
+				recordSuggestion(e, "skip", "", "")
 			case "attach":
 				if m.IsAdhocShell || strings.EqualFold(strings.TrimSpace(m.MemoryClass), string(entry.ClassEphemeral)) {
 					if !opt.ReadOnlyEntries {
@@ -500,6 +530,7 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 						}
 					}
 					recordLink(e, targetID)
+					recordSuggestion(e, "attach", targetID, "")
 					res.Attached++
 					enrichSharpenProposals(ar.Proposals, tr, situation, counterAction)
 					res.Proposals = append(res.Proposals, ar.Proposals...)
@@ -564,6 +595,11 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 				}
 				if ar.RuleID != "" {
 					recordLink(e, ar.RuleID)
+					action, sugScope := "attach", ""
+					if ar.Created {
+						action, sugScope = "new", scope
+					}
+					recordSuggestion(e, action, ar.RuleID, sugScope)
 					if r := s.Resolve(ar.RuleID); r != nil {
 						res.ScriptContaminated += metaContam
 						HydrateFromEntry(r, st, e)

@@ -140,12 +140,16 @@ type Curator struct {
 	// Fast-Path (RunFast) and mark_wrong/restore append to live-delta.jsonl WITHOUT acquiring runMu.
 	runMu sync.Mutex
 	// fastMu serializes concurrent RunFast invocations against each other without ever contending on runMu.
-	fastMu         sync.Mutex
-	forgetMu       sync.Mutex
-	forgetEpoch    uint64
-	forgottenEpoch map[string]uint64
-	authReadEpoch  map[string]uint64
-	hooksMu        sync.RWMutex
+	fastMu          sync.Mutex
+	fastOuterMu     sync.Mutex   // serializes the optional yesterday + today RunFast sequence
+	fastArmRequired atomic.Bool  // one 0 -> enabled transition advances existing cursors without model calls
+	fastPending     atomic.Int64 // owner-speaking units left for the next fast run
+	fastSweptDay    string       // previous day whose unfinished fast units were checked in this process
+	forgetMu        sync.Mutex
+	forgetEpoch     uint64
+	forgottenEpoch  map[string]uint64
+	authReadEpoch   map[string]uint64
+	hooksMu         sync.RWMutex
 	// cfgMu is a leaf lock protecting concurrent reads and hot-reload updates to Cfg.
 	// Invariants:
 	//   - Never acquire any other lock or invoke external callbacks while holding cfgMu.

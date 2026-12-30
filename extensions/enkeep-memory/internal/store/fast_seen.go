@@ -10,7 +10,35 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 )
+
+// FastSeenKeyRetained keeps cursor keys for the processed day and its two
+// adjacent dates. The fast lane may finish yesterday after midnight while also
+// retaining today's cursors; older day keys can be dropped.
+func FastSeenKeyRetained(key, day string) bool {
+	if key == "" {
+		return true
+	}
+	at := strings.LastIndex(key, "@")
+	if at < 0 {
+		return true
+	}
+	stamp := key[at+1:]
+	if _, err := time.Parse("2006-01-02", stamp); err != nil {
+		return true // control key without a day suffix
+	}
+	d, err := time.Parse("2006-01-02", day)
+	if err != nil {
+		return stamp == day
+	}
+	for delta := -1; delta <= 1; delta++ {
+		if stamp == d.AddDate(0, 0, delta).Format("2006-01-02") {
+			return true
+		}
+	}
+	return false
+}
 
 // FastSeenFile is the lightweight atomic cursor & cue-stat sidecar beside state.json.
 // Pure cursor updates from RunFast (0 LiveDeltaFastObserve entries) persist here (~a few KB) instead of
@@ -180,7 +208,7 @@ func (s *Store) RecordFastSeenWithReset(day string, reset []string, updates map[
 	changed := false
 	if day != "" && len(fs.seen) > 0 {
 		for k := range fs.seen {
-			if !strings.HasSuffix(k, "@"+day) && strings.Contains(k, "@") {
+			if !FastSeenKeyRetained(k, day) && strings.Contains(k, "@") {
 				delete(fs.seen, k)
 				changed = true
 			}
@@ -188,7 +216,7 @@ func (s *Store) RecordFastSeenWithReset(day string, reset []string, updates map[
 	}
 	if day != "" && len(fs.reset) > 0 {
 		for k := range fs.reset {
-			if !strings.HasSuffix(k, "@"+day) && strings.Contains(k, "@") {
+			if !FastSeenKeyRetained(k, day) && strings.Contains(k, "@") {
 				delete(fs.reset, k)
 				changed = true
 			}
@@ -196,7 +224,7 @@ func (s *Store) RecordFastSeenWithReset(day string, reset []string, updates map[
 	}
 	if day != "" && len(fs.syncedResets) > 0 {
 		for k := range fs.syncedResets {
-			if !strings.HasSuffix(k, "@"+day) && strings.Contains(k, "@") {
+			if !FastSeenKeyRetained(k, day) && strings.Contains(k, "@") {
 				delete(fs.syncedResets, k)
 			}
 		}
@@ -374,7 +402,7 @@ func (s *Store) syncFastSeenBeforeSaveLocked() uint64 {
 	}
 	if fs.day != "" && len(s.S.FastSeen) > 0 {
 		for k := range s.S.FastSeen {
-			if !strings.HasSuffix(k, "@"+fs.day) && strings.Contains(k, "@") {
+			if !FastSeenKeyRetained(k, fs.day) && strings.Contains(k, "@") {
 				delete(s.S.FastSeen, k)
 			}
 		}

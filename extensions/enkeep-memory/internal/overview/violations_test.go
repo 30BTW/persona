@@ -51,6 +51,33 @@ func TestContractViolationsWindowAndRate(t *testing.T) {
 	}
 }
 
+func TestContractViolations_PlainFastHotNotCounted(t *testing.T) {
+	e := &entry.Entry{
+		ID: "e-calm", Facet: entry.Interaction, Grain: entry.Action, Type: "rule",
+		Text: "End the reply after the result", Status: entry.Candidate, Origin: entry.Behavior,
+		Flags: []string{"fast_hot:2026-12-01", "durable"},
+		Evidence: []entry.Evidence{
+			{Source: entry.SrcAssistant, Ref: "chat/1201", Day: "2026-12-01", Who: entry.WhoSelf,
+				Authority: entry.AuthDirectSelfStatement, Quote: "End after the result"},
+			{Source: entry.SrcAssistant, Ref: "chat/1202", Day: "2026-12-02", Who: entry.WhoSelf,
+				Authority: entry.AuthDirectSelfStatement, Quote: "End after the result again"},
+		},
+	}
+	real := &entry.Entry{
+		ID: "e-real", Facet: entry.Interaction, Grain: entry.Action, Type: "correction",
+		Text: "Do not add a follow-up hook", Status: entry.Candidate, Origin: entry.Behavior,
+		Flags: []string{"fast_hot:2026-12-01"},
+		Evidence: []entry.Evidence{
+			{Source: entry.SrcAssistant, Ref: "chat/1203", Day: "2026-12-03", Who: entry.WhoSelf,
+				Authority: entry.AuthDirectSelfStatement, Quote: "Do not add a hook"},
+		},
+	}
+	got := ContractViolations(state(e, real), newState(), "2026-12-01", "2026-12-10", 0)
+	if len(got) != 1 || got[0].ID != real.ID || got[0].Recurrences != 1 {
+		t.Fatalf("only the real correction may enter weekly violation stats: %+v", got)
+	}
+}
+
 func TestContractViolations_IgnoresNonCorrectionWithRejectedField(t *testing.T) {
 	eRejOnly := &entry.Entry{
 		ID:       "e-rej-only",

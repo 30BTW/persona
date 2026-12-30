@@ -75,6 +75,7 @@ func TestEntryCloneDeepIsolation(t *testing.T) {
 		Leverage:        &Leverage{Reach: ReachProject, Horizon: HorizonMonths, Principle: "prevent avoidable outages"},
 		Clock:           ClockGuardrail,
 		LedgerRef:       "rule:L-001",
+		MapSuggestion:   &LedgerMapSuggestion{Action: "attach", RuleID: "rule:L-001", Day: "2026-11-10"},
 		Pinned:          true,
 		Deleted:         false,
 		MergedInto:      "",

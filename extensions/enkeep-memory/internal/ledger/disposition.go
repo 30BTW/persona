@@ -67,7 +67,7 @@ func cloneDispositionState(in *DispositionState) *DispositionState {
 
 // DispositionOperation returns a cloned supervisor operation.
 func (s *State) DispositionOperation(id string) (RetirementOperation, bool) {
-	if idx := s.findRetirementOpIndex(strings.TrimSpace(id)); idx >= 0 {
+	if idx := s.findRetirementOpIndex(strings.TrimSpace(id)); idx >= 0 && s.RetirementOps[idx].Kind == DispositionKind && s.RetirementOps[idx].Disposition != nil {
 		return s.RetirementOps[idx].Clone(), true
 	}
 	return RetirementOperation{}, false

@@ -361,7 +361,7 @@ func TestRunFastLinePrivacy(t *testing.T) {
 
 	t.Run("cue on a private line cannot admit an otherwise quiet unit", func(t *testing.T) {
 		c, recorder := newFastPrivacyCurator(t, []fastPrivacyLine{
-			{self: true, text: "synthetic ordinary context before the private correction"},
+			{self: false, text: "synthetic ordinary context before the private correction"},
 			{self: true, text: "I already told you to hide " + syntheticPrivacyMarker + " from the model"},
 			{self: false, text: "synthetic ordinary acknowledgement after the private correction"},
 		}, private)

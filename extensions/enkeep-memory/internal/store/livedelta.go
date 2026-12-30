@@ -987,7 +987,7 @@ func ApplyLiveDeltaOverlay(base *State, snap *LiveDeltaSnapshot) (*State, []entr
 				mergeOverlayEntry(old, cand, ev.Day, ev.FastHot, authFilteredObs, origObsLen > 0, base.AuthoritativeReadEpochs, ev.BaseForgetEpoch, base.QuoteHintLookup())
 			} else {
 				applyOverlayNewEntryClaims(cand, authFilteredObs, origObsLen > 0, base.ForgottenSources, base.AuthoritativeReadEpochs, ev.BaseForgetEpoch)
-				if ev.FastHot && entry.PassesBand0SecondaryGate(cand) && ev.Day != "" {
+				if ev.FastHot && ev.Day != "" {
 					entry.SetFastHot(cand, ev.Day)
 				}
 				out.Entries[cand.ID] = cand
@@ -1259,7 +1259,7 @@ func mergeOverlayEntry(old, e *entry.Entry, day string, fastHot bool, filteredOb
 	}
 	old.MergeCategories(e)
 	old.MergeLeverage(e.Leverage)
-	if fastHot && entry.PassesBand0SecondaryGate(old) && day != "" {
+	if fastHot && day != "" {
 		entry.SetFastHot(old, day)
 	}
 	if e.Claims != nil && e.Claims.Rejected() {

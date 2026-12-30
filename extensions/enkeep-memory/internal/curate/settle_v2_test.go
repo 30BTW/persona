@@ -573,9 +573,9 @@ func TestFastFactCorrectionEvents(t *testing.T) {
 	}
 }
 
-// RunFast integration: the fact-cue line admits the unit only when settle_v2
-// is active; in off mode the same line is invisible to the fast trigger.
-func TestRunFastFactCueGatedByMode(t *testing.T) {
+// RunFast integration: a new owner statement admits the unit in every settle_v2
+// mode. Wording and the fact classifier no longer gate fast-unit admission.
+func TestRunFastOwnerStatementIgnoresWordingGate(t *testing.T) {
 	build := func(t *testing.T, mode string) (*Curator, *store.Store, *stub.Model) {
 		t.Helper()
 		dir := t.TempDir()
@@ -613,14 +613,14 @@ func TestRunFastFactCueGatedByMode(t *testing.T) {
 		return c, st, m
 	}
 
-	// off: the fact line is not a legacy cue and the fact expansion is disabled.
+	// off: the owner statement is still digested; fact derivation stays disabled.
 	cOff, _, mOff := build(t, SettleV2Off)
 	nOff, err := cOff.RunFast(context.Background())
 	if err != nil {
 		t.Fatalf("off RunFast: %v", err)
 	}
-	if nOff != 0 || mOff.Calls["daily"] != 0 {
-		t.Fatalf("off mode must not trigger fast digestion for the fact line: n=%d calls=%v", nOff, mOff.Calls)
+	if nOff < 1 || mOff.Calls["daily"] == 0 {
+		t.Fatalf("off mode should digest the owner statement: n=%d calls=%v", nOff, mOff.Calls)
 	}
 
 	// shadow: the fact cue admits the unit and the model digest runs.

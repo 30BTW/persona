@@ -1305,6 +1305,10 @@ func (a *app) UpdateConfig(raw json.RawMessage) error {
 	a.c.SetPauseBackground(cfg.PauseBackground)
 	a.mu.Lock()
 	old := a.cfg()
+	fastMinutesChanged := old.FastMinutes != cfg.FastMinutes
+	if old.FastMinutes == 0 && cfg.FastMinutes > 0 {
+		a.c.ArmFastNextRun()
+	}
 	dailyAtChanged := old.DailyAt != cfg.DailyAt
 	curationConcurrencyChanged := old.CurationConcurrency != cfg.CurationConcurrency
 	languageChanged := old.Language != cfg.Language
@@ -1398,6 +1402,7 @@ func (a *app) UpdateConfig(raw json.RawMessage) error {
 		cf.ModelEffort = cfg.ModelEffort
 		cf.Sources = cfg.Sources
 		cf.FastIncludeAgents = cfg.FastIncludeAgents
+		cf.FastMinutes = cfg.FastMinutes
 		cf.IncludeMachines = cfg.IncludeMachines
 		cf.ExcludeMachines = cfg.ExcludeMachines
 	})
@@ -1406,6 +1411,10 @@ func (a *app) UpdateConfig(raw json.RawMessage) error {
 	}
 	if timezoneChanged {
 		a.readLoc.Store(readLoc)
+	}
+	if fastMinutesChanged {
+		a.fastFailures = 0
+		a.fastBackoffUntil = time.Time{}
 	}
 	if dailyAtChanged || (wasPaused && !cfg.PauseBackground) {
 		clear(a.dailyBackoff)
@@ -1721,7 +1730,11 @@ func (a *app) ensurePostWeeklyHooks() {
 
 func (a *app) tick(ctx context.Context) {
 	c := a.c
-	if c == nil || a.backgroundPaused() {
+	if c == nil {
+		return
+	}
+	backgroundPaused := a.backgroundPaused()
+	if backgroundPaused && c.Config().FastMinutes <= 0 {
 		return
 	}
 	if ctx == nil {
@@ -1775,7 +1788,9 @@ func (a *app) tick(ctx context.Context) {
 		return
 	}
 	startupYield := firstTick && a.startupDailyShouldYield(now, yesterday)
-	a.retryAfterPause()
+	if !backgroundPaused {
+		a.retryAfterPause()
+	}
 	// Fast-Path runs lock-free via LiveDelta / fast-seen.json and MUST NOT be blocked by Daily/Weekly/Backfill.
 	if every := time.Duration(c.Config().FastMinutes) * time.Minute; every > 0 {
 		a.mu.Lock()
@@ -1797,6 +1812,10 @@ func (a *app) tick(ctx context.Context) {
 			}
 			a.scheduleFast(ctx, delay)
 		}
+	}
+	if backgroundPaused {
+		// Only the independent fast correction lane runs while paused; every primary pass stays stopped.
+		return
 	}
 	// Only one primary pass may run at a time; return immediately while a primary pass is active so schedule()
 	// never blocks on a.c.St.Lock() and keeps firing RunFast on cadence.
@@ -4050,6 +4069,18 @@ func (a *app) runLedgerMap(ctx context.Context, asOfDay string, skipModel bool, 
 			if live := a.c.St.S.Entries[id]; live != nil && live.LedgerRef != ref {
 				live = a.c.St.MutateEntry(id)
 				live.LedgerRef = ref
+				changed = true
+			}
+		}
+		for id, sug := range res.Suggestions {
+			live := a.c.St.S.Entries[id]
+			if live == nil {
+				continue
+			}
+			if old := live.MapSuggestion; old == nil || *old != sug {
+				live = a.c.St.MutateEntry(id)
+				cp := sug
+				live.MapSuggestion = &cp
 				changed = true
 			}
 		}

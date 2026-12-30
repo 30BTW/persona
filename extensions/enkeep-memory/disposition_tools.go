@@ -62,27 +62,43 @@ type dispositionArgs struct {
 func correctionEntryID(id string) string { return stripMemoryIDPrefix(strings.TrimSpace(id)) }
 
 func (a *app) dispositionSnapshot() *store.State {
+	base := a.c.St.S
 	if snap := a.c.Live.Snapshot(); snap != nil && snap.State != nil {
-		return snap.State
+		base = snap.State
 	}
-	return a.c.St.S
+	st, _, _ := a.c.EffectiveState(base)
+	return st
 }
 
 func ruleForCorrection(ls *ledger.State, e *entry.Entry) *ledger.LedgerRule {
 	if ls == nil || e == nil {
 		return nil
 	}
-	if r := ls.Resolve(e.LedgerRef); r != nil {
+	if r := ls.Resolve(e.LedgerRef); r != nil && r.Status != ledger.StatusRetired && r.MergedInto == "" {
 		return r
 	}
+	best := ""
 	for _, r := range ls.Rules {
+		matched := false
 		for _, evidenceID := range r.EvidenceIDs {
 			if evidenceID == e.ID || ledger.BaseEntryID(evidenceID) == e.ID {
-				return r
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		if cur := ls.Resolve(r.ID); cur != nil && cur.Status != ledger.StatusRetired && cur.MergedInto == "" {
+			if best == "" || cur.ID < best {
+				best = cur.ID
 			}
 		}
 	}
-	return nil
+	if best == "" {
+		return nil
+	}
+	return ls.Rules[best]
 }
 
 func originalCorrectionQuote(st *store.State, e *entry.Entry) (string, bool) {
@@ -98,6 +114,62 @@ func originalCorrectionQuote(st *store.State, e *entry.Entry) (string, bool) {
 func dispositionJSON(v any) (string, error) {
 	b, err := json.Marshal(v)
 	return string(b), err
+}
+
+func correctionDailySuggestion(e *entry.Entry, ls *ledger.State) (map[string]any, string) {
+	if e == nil {
+		return nil, "daily mapping has not processed this correction yet"
+	}
+	sug := e.MapSuggestion
+	pendingDay := entry.FastHotDay(e)
+	fresh := sug != nil && sug.Day != "" && sug.Day >= pendingDay
+	if !fresh {
+		if d := e.LatestDisposition(); d != nil && (d.Action == "discard" || d.Action == "route") && d.PendingDay < pendingDay {
+			return nil, fmt.Sprintf("last disposition on %s was %s; the correction was mentioned again later, so its old rule is not suggested", d.PendingDay, d.Action)
+		}
+	}
+	var target *ledger.LedgerRule
+	if fresh && sug.Action == "attach" {
+		target = ls.Resolve(sug.RuleID)
+		if target == nil {
+			return nil, "daily mapping referenced a rule that is no longer available"
+		}
+	} else if !fresh || sug.Action == "new" {
+		target = ruleForCorrection(ls, e)
+	}
+	if target != nil {
+		if fresh && sug.Action == "new" && target.Status == ledger.StatusProposed && !target.UserEdited {
+			return map[string]any{"action": "new", "rule_id": target.ID}, ""
+		}
+		if err := dispositionMergeTarget(ls, target.ID); err != nil {
+			return nil, err.Error()
+		}
+		out := map[string]any{"action": "merge", "rule_id": target.ID}
+		if fresh && sug.Action == "attach" {
+			out["day"] = sug.Day
+		}
+		return out, ""
+	}
+	if !fresh {
+		return nil, "daily mapping has not processed this correction occurrence yet"
+	}
+	switch sug.Action {
+	case "skip":
+		// map.md uses skip for one-off shells, env runbooks and non-constraining
+		// observations alike; it is not proof that the line is not a requirement.
+		return nil, "daily mapping skipped this entry; skip is not a judgment that it is not a requirement"
+	case "new":
+		if err := checkNewCorrectionRule(ls, e); err != nil {
+			return nil, err.Error()
+		}
+		out := map[string]any{"action": "new", "day": sug.Day}
+		if scope := strings.TrimSpace(sug.Scope); scope != "" && scope != "global" {
+			out["scope"] = scope
+		}
+		return out, ""
+	default:
+		return nil, "daily mapping produced no usable destination suggestion"
+	}
 }
 
 func (a *app) correctionListTool(raw json.RawMessage) (string, error) {
@@ -192,6 +264,11 @@ func (a *app) correctionListTool(raw json.RawMessage) (string, error) {
 			item["day"] = d.PendingDay
 			item["decided_at"], item["op_id"], item["action"] = d.At, d.OpID, d.Action
 			item["destination"], item["target"], item["reason"], item["landed"] = d.Destination, d.Target, d.Reason, d.Landed
+		} else if suggestion, reason := correctionDailySuggestion(e, ls); suggestion != nil {
+			item["suggestion"] = suggestion
+		} else {
+			item["suggestion"] = nil
+			item["suggestion_reason"] = reason
 		}
 		out = append(out, item)
 	}
@@ -213,7 +290,62 @@ func dispositionNamedRule(ls *ledger.State, id string) (*ledger.LedgerRule, erro
 	return r, nil
 }
 
+func dispositionRuleWritable(r *ledger.LedgerRule, action string) error {
+	if r.UserEdited {
+		return fmt.Errorf("rule %s was personally edited by the user", r.ID)
+	}
+	if r.Status != ledger.StatusActive && r.Status != ledger.StatusHard {
+		return fmt.Errorf("rule %s is %s; it must be active or hard before %s; use catalog or harden first", r.ID, r.Status, action)
+	}
+	return nil
+}
+
+func dispositionMergeTarget(ls *ledger.State, id string) error {
+	r, err := dispositionNamedRule(ls, id)
+	if err != nil {
+		return err
+	}
+	return dispositionRuleWritable(r, "merge")
+}
+
+func checkNewCorrectionRule(ls *ledger.State, e *entry.Entry) error {
+	if e.LedgerRef != "" {
+		return fmt.Errorf("correction %s already belongs to rule %s; retry with rule_id", e.ID, e.LedgerRef)
+	}
+	if r := ruleForCorrection(ls, e); r != nil {
+		return fmt.Errorf("correction %s already belongs to rule %s; retry with rule_id", e.ID, r.ID)
+	}
+	return nil
+}
+
+func (a *app) undrainedCorrectionEvent(st *store.State, ids []string) error {
+	snap := a.c.St.LiveDelta().Snapshot()
+	if st == nil || len(ids) == 0 || snap == nil {
+		return nil
+	}
+	for _, ev := range snap.Events {
+		if st.AppliedLiveDelta[ev.EventID] != "" {
+			continue
+		}
+		rawIDs := slices.Concat(ev.TargetIDs, ev.EvidenceIDs)
+		if ev.Entry != nil {
+			rawIDs = append(rawIDs, ev.Entry.ID)
+		}
+		for _, raw := range rawIDs {
+			for _, rawID := range ids {
+				if ledger.BaseEntryID(correctionEntryID(raw)) == correctionEntryID(rawID) {
+					return fmt.Errorf("correction %s is not persisted yet; retry shortly", correctionEntryID(rawID))
+				}
+			}
+		}
+	}
+	return nil
+}
+
 func (a *app) validateDispositions(ls *ledger.State, st *store.State, ds []dispositionDecision) error {
+	if err := a.undrainedCorrectionEvent(st, allCorrectionIDs(ds)); err != nil {
+		return err
+	}
 	if len(ds) == 0 || len(ds) > 50 {
 		return errors.New("decisions: 1..50 required")
 	}
@@ -248,10 +380,11 @@ func (a *app) validateDispositions(ls *ledger.State, st *store.State, ds []dispo
 			if err != nil {
 				return err
 			}
-			if (d.Action == "rewrite" || d.Action == "who" || d.Action == "merge") && r.Status != ledger.StatusActive && r.Status != ledger.StatusHard {
-				return fmt.Errorf("rule %s must be active or hard before %s; use catalog or harden first", r.ID, d.Action)
-			}
-			if r.UserEdited {
+			if d.Action == "merge" || d.Action == "rewrite" || d.Action == "who" {
+				if err := dispositionRuleWritable(r, d.Action); err != nil {
+					return err
+				}
+			} else if r.UserEdited {
 				return fmt.Errorf("rule %s was personally edited by the user", r.ID)
 			}
 			if d.Action != "merge" {
@@ -268,11 +401,8 @@ func (a *app) validateDispositions(ls *ledger.State, st *store.State, ds []dispo
 				}
 				for _, cid := range d.CorrectionIDs {
 					e := st.Entries[correctionEntryID(cid)]
-					if e.LedgerRef != "" {
-						return fmt.Errorf("correction %s already belongs to rule %s; retry with rule_id", e.ID, e.LedgerRef)
-					}
-					if r := ruleForCorrection(ls, e); r != nil {
-						return fmt.Errorf("correction %s already belongs to rule %s; retry with rule_id", e.ID, r.ID)
+					if err := checkNewCorrectionRule(ls, e); err != nil {
+						return err
 					}
 				}
 			}
@@ -568,6 +698,9 @@ func (a *app) undoDispositionLocked(h *ledger.Holder, id string) (string, error)
 	op, ok := h.Snapshot().DispositionOperation(id)
 	if !ok {
 		return "", errors.New("disposition operation not found")
+	}
+	if err := a.undrainedCorrectionEvent(a.c.St.S, op.Disposition.CorrectionIDs); err != nil {
+		return "", err
 	}
 	if op.UndoneAt == "" {
 		st := a.c.St.S

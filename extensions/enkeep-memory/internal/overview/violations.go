@@ -67,7 +67,7 @@ func ContractViolations(st *store.State, s *State, from, to string, cards int) [
 			continue
 		}
 		hotDay := entry.FastHotDay(e)
-		if hotDay == "" {
+		if hotDay == "" || !st.EntryIsCorrectionForCount(e) {
 			continue
 		}
 		if (from != "" && hotDay < from) || (to != "" && hotDay > to) {
@@ -118,7 +118,7 @@ func countCorrectionsInRange(st *store.State, ids []string, from, to string) (re
 		}
 		seenEntry[e.ID] = true
 		isCorr := (e.Facet == entry.Interaction || e.Facet == entry.Tools) &&
-			(strings.EqualFold(e.Type, "correction") || entry.FastHotDay(e) != "")
+			st.EntryIsCorrectionForCount(e)
 		if isCorr {
 			for _, ev := range st.EntryEvidence(e) {
 				if ev.Day == "" || (from != "" && ev.Day < from) || (to != "" && ev.Day > to) {

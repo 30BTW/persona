@@ -298,6 +298,15 @@ type Verdict struct {
 	Disposition *DispositionRecord `json:"disposition,omitempty"`
 }
 
+// LedgerMapSuggestion records what one daily ledger-map pass actually decided
+// about an entry. Action is attach, new, or skip; Day is the map as-of day.
+type LedgerMapSuggestion struct {
+	Action string `json:"action"`
+	RuleID string `json:"rule_id,omitempty"`
+	Scope  string `json:"scope,omitempty"`
+	Day    string `json:"day,omitempty"`
+}
+
 // DispositionRecord records where one correction was sent and the operation
 // that decided it. Landed is the supervisor's confirmation of the actual
 // destination write, never a claim that this extension wrote it.
@@ -530,7 +539,11 @@ type Entry struct {
 	Clock           ClockKind `json:"clock,omitempty"`
 	GuardrailExempt bool      `json:"guardrail_exempt,omitempty"`
 	LedgerRef       string    `json:"ledger_ref,omitempty"`
-	TrustLevel      string    `json:"trust_level,omitempty"`
+	// MapSuggestion is a recomputable daily-map cache, not part of the lossless
+	// event/compact commitment. If absent after replay or compaction, the list
+	// reports that daily mapping has not produced a suggestion yet.
+	MapSuggestion *LedgerMapSuggestion `json:"ledger_map_suggestion,omitempty"`
+	TrustLevel    string               `json:"trust_level,omitempty"`
 
 	// v0.6 forward-compatible classification and persisted provenance sets (all omitempty; never mutates 0.5.4 MemoryClass).
 	MemoryClassV06     MemoryClass `json:"memory_class_v06,omitempty"`

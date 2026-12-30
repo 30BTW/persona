@@ -68,6 +68,10 @@ func (e *Entry) Clone() *Entry {
 	if e.Kinds != nil {
 		cp.Kinds = slices.Clone(e.Kinds)
 	}
+	if e.MapSuggestion != nil {
+		sug := *e.MapSuggestion
+		cp.MapSuggestion = &sug
+	}
 	if e.Seed != nil {
 		sd := *e.Seed
 		cp.Seed = &sd

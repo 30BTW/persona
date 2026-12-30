@@ -1498,7 +1498,7 @@ func recentExplicitCorrectionRecallResolved(st *store.State, e *entry.Entry, asO
 	}
 	fastDay := entry.FastHotDay(e)
 	isCorrection := strings.EqualFold(strings.TrimSpace(e.Type), "correction")
-	if fastDay == "" && !isCorrection {
+	if !st.EntryIsCorrectionForCount(e) {
 		return 0, false
 	}
 	if slices.ContainsFunc(e.Flags, func(f string) bool {

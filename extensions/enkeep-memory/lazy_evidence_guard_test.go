@@ -238,9 +238,6 @@ func TestNoDirectLazyEvidenceAccess(t *testing.T) {
 		"internal/curate/entries.go": {
 			"observePrimaryWithClaimsLocked": "computes Clock on freshly constructed or hydrated entry",
 		},
-		"internal/curate/fast.go": {
-			"RunFast": "evaluates freshly constructed fast-pass candidate before insertion",
-		},
 		"internal/curate/observe.go": {
 			"checkObservation": "evaluates freshly constructed observation Entry before insertion",
 		},

@@ -32,7 +32,7 @@ func refRecentExplicitCorrectionRecall(st *store.State, e *entry.Entry, today st
 	}
 	fastDay := entry.FastHotDay(e)
 	isCorrection := strings.EqualFold(strings.TrimSpace(e.Type), "correction")
-	if fastDay == "" && !isCorrection {
+	if !st.EntryIsCorrectionForCount(e) {
 		return 0, false
 	}
 	todayDay, _ := resolveAsOf(today)

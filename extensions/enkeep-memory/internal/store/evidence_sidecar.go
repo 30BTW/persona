@@ -1812,6 +1812,23 @@ func (s *State) EntryPassesBand0SecondaryGate(e *entry.Entry) bool {
 	return s.EntryBand0ExclusionReason(e) == ""
 }
 
+// EntryIsCorrectionForCount preserves the pre-relaxation correction meaning
+// for violation counts, hard promotion and weekly reports. A fast_hot marker
+// only means "requirement pending disposition"; durable calm statements also
+// need direct self-correction evidence before they count as corrections.
+func (s *State) EntryIsCorrectionForCount(e *entry.Entry) bool {
+	if e == nil {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(e.Type), "correction") {
+		return true
+	}
+	if entry.FastHotDay(e) == "" || s == nil {
+		return false
+	}
+	return s.EntryPassesBand0SecondaryGate(e) && s.EntryHasDirectSelfCorrection(e)
+}
+
 // EntryAllHistoryEvidence reports whether e has at least one evidence row and every row has Era == EraHistory,
 // in O(1) without reading the evidence sidecar on disk.
 func (s *State) EntryAllHistoryEvidence(e *entry.Entry) bool {

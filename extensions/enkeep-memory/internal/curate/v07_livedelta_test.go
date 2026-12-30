@@ -905,7 +905,7 @@ func TestV07Band0SecondaryGateAndFastCuePrecisionBreaker(t *testing.T) {
 		}
 	})
 
-	t.Run("fast_cue_precision_below_30pct_auto_retracts_expanded_cues", func(t *testing.T) {
+	t.Run("historical_precision_report_does_not_gate_owner_statements", func(t *testing.T) {
 		dir := t.TempDir()
 		st, err := store.Open(dir)
 		if err != nil {
@@ -985,22 +985,16 @@ func TestV07Band0SecondaryGateAndFastCuePrecisionBreaker(t *testing.T) {
 			t.Fatalf("expected ExpandedDisabled=true for 2/10 (20%%), got %+v", rep)
 		}
 
-		// RunFast should skip persona-expanded (expanded cues auto-disabled) and digest ONLY persona-base!
+		// Wording precision no longer gates admission: both owner-speaking units are digested.
 		n, err := c.RunFast(context.Background())
 		if err != nil {
 			t.Fatalf("RunFast: %v", err)
 		}
-		if n != 1 || mock.CallCount("daily") != 1 {
-			t.Fatalf("expected exactly 1 base-cue digest (expanded cue retracted), got n=%d calls=%d", n, mock.CallCount("daily"))
-		}
-		st.Lock()
-		todayStat := st.S.FastCueTelemetry[day]
-		st.Unlock()
-		if todayStat == nil || todayStat.CueHits != 1 || todayStat.ObsKept != 1 || todayStat.ExpandedCueHits != 0 {
-			t.Fatalf("unexpected today telemetry: %+v", todayStat)
+		if n != 2 || mock.CallCount("daily") != 2 {
+			t.Fatalf("expected 2 owner-statement digests, got n=%d calls=%d", n, mock.CallCount("daily"))
 		}
 
-		// Advance clock 8 days so noisy days roll out of the 7-day window -> expanded cues auto-recover!
+		// Advance clock 8 days so noisy days roll out of the 7-day window; the historical report still recovers.
 		futureDay := "2026-12-10"
 		futureNow := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
 		c.Now = func() time.Time { return futureNow }
@@ -1025,14 +1019,8 @@ func TestV07Band0SecondaryGateAndFastCuePrecisionBreaker(t *testing.T) {
 		if err != nil {
 			t.Fatalf("RunFast after recovery: %v", err)
 		}
-		if n2 != 1 {
-			t.Fatalf("expected recovered expanded cue to trigger RunFast (n=1), got %d", n2)
-		}
-		st.Lock()
-		futureStat := st.S.FastCueTelemetry[futureDay]
-		st.Unlock()
-		if futureStat == nil || futureStat.ExpandedCueHits != 1 || futureStat.ExpandedObsKept != 1 {
-			t.Fatalf("expected expanded cue hit+kept recorded on recovery day: %+v", futureStat)
+		if n2 != 2 {
+			t.Fatalf("expected both owner-speaking units on recovery day, got %d", n2)
 		}
 	})
 }

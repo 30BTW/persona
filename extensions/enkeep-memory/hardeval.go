@@ -66,6 +66,9 @@ const (
 	heBatch          = 15
 	heTight          = 1400  // bytes: the hub's standing room for the extension
 	heWide           = 18000 // bytes: about 6000 characters of Chinese, the forward check's budget
+	// Legacy evidence_auto promotions needed two distinct days. This is used only
+	// to reconstruct historical hard-evaluation slices, not by live promotion.
+	heReplayActiveMinDays = 2
 )
 
 // heQuestion is one held-out choice.
@@ -922,7 +925,7 @@ func sliceLedgerBeforeAsOf(ls *ledger.State, fullSt *store.State, f heFilter, cu
 			// stripped below the minimum no longer stands. Either way StandingQualified re-judges it on daySt.
 			if cp.Status == ledger.StatusActive && cp.ConfirmedBy == "evidence_auto" {
 				ca := heDay(r.ConfirmedAt)
-				if (ca != "" && ca >= cutoff) || (daysStripped && len(cp.DistinctDays) < ledger.PromoteActiveMinDays) {
+				if (ca != "" && ca >= cutoff) || (daysStripped && len(cp.DistinctDays) < heReplayActiveMinDays) {
 					cp.Status = ledger.StatusProposed
 				}
 			}
