@@ -159,18 +159,21 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		return nil, err
 	}
 	radar, radarErr := c.radar(ctx, st.Owner, st.Repo)
-	return listView(r, st, items, radar, radarErr == nil), nil
+	train, trainErr := c.train(ctx, st.Owner, st.Repo)
+	return listView(r, st, items, radar, radarErr == nil, train, trainErr == nil), nil
 }
 
 const (
 	// maxViewItems keeps every view comfortably under the Hub's 300-component limit.
 	maxViewItems    = 240
 	maxRadarRows    = 20
+	maxDanglingRows = 8
+	maxTrainRows    = 12
 	maxOpenPRRows   = 180
 	maxCommentItems = 140
 )
 
-func listView(r *ext.UIRequest, st pageState, items []pullRequest, radar radarReport, hasRadar bool) *wire.View {
+func listView(r *ext.UIRequest, st pageState, items []pullRequest, radar radarReport, hasRadar bool, train trainReport, hasTrain bool) *wire.View {
 	t := textsFor(r.Locale)
 	v := &wire.View{
 		Title:  t.title,
@@ -181,9 +184,9 @@ func listView(r *ext.UIRequest, st pageState, items []pullRequest, radar radarRe
 		var rItems []wire.Component
 		rItems = append(rItems, wire.Component{
 			Type: wire.ComponentText,
-			Text: clipText(fmt.Sprintf("%s: %d · %s: %d · %s: %d",
+			Text: clipText(fmt.Sprintf("%s: %d · %s: %d · %s: %d · %s: %d",
 				t.activeChanges, radar.ActiveChanges, t.overlaps, len(radar.PairOverlaps),
-				t.hotspots, len(radar.HotspotContention)), 1800),
+				t.hotspots, len(radar.HotspotContention), t.danglingDeletions, len(radar.DanglingDeletions)), 1800),
 		})
 		for i, p := range radar.PairOverlaps {
 			if i >= maxRadarRows {
@@ -199,10 +202,42 @@ func listView(r *ext.UIRequest, st pageState, items []pullRequest, radar radarRe
 				Style: wire.TextStyleSecondary,
 			})
 		}
-		if len(radar.PairOverlaps) == 0 {
+		for i, d := range radar.DanglingDeletions {
+			if i >= maxDanglingRows {
+				break
+			}
+			rItems = append(rItems, wire.Component{
+				Type:  wire.ComponentText,
+				Text:  clipText(fmt.Sprintf("%s: #%d %s ← #%d", t.danglingDeletions, d.DeletedBy, d.DeletedPath, d.ReferencedBy), 1800),
+				Style: wire.TextStyleSecondary,
+			})
+		}
+		if len(radar.PairOverlaps) == 0 && len(radar.DanglingDeletions) == 0 {
 			rItems = append(rItems, wire.Component{Type: wire.ComponentText, Text: t.noOverlaps, Style: wire.TextStyleSecondary})
 		}
 		v.Sections = append(v.Sections, wire.Section{Title: t.radar, Items: rItems})
+	}
+	if hasTrain {
+		var tItems []wire.Component
+		summary := fmt.Sprintf("%s: %d · %s: %d", t.trainClean, train.CleanCount, t.trainBlocked, train.BlockedCount)
+		if train.FinalTreeOID != "" {
+			summary += " · tree=" + shortOID(train.FinalTreeOID)
+		}
+		tItems = append(tItems, wire.Component{Type: wire.ComponentText, Text: clipText(summary, 1800)})
+		for i, e := range train.Entries {
+			if i >= maxTrainRows {
+				break
+			}
+			tItems = append(tItems, wire.Component{
+				Type:  wire.ComponentText,
+				Text:  clipText(fmt.Sprintf("[%s] #%d %s", trainStatusTag(e), e.ChangeNumber, e.Title), 1800),
+				Style: wire.TextStyleSecondary,
+			})
+		}
+		if len(train.Entries) == 0 {
+			tItems = append(tItems, wire.Component{Type: wire.ComponentText, Text: t.noTrainEntries, Style: wire.TextStyleSecondary})
+		}
+		v.Sections = append(v.Sections, wire.Section{Title: t.train, Items: tItems})
 	}
 
 	section := wire.Section{Title: t.open}

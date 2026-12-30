@@ -284,6 +284,15 @@ func (c *client) radar(ctx context.Context, owner, repo string) (radarReport, er
 	return out, err
 }
 
+func (c *client) train(ctx context.Context, owner, repo string) (trainReport, error) {
+	var out trainReport
+	if err := validRepo(owner, repo); err != nil {
+		return out, err
+	}
+	err := c.do(ctx, http.MethodGet, repoPath(owner, repo)+"/train", nil, nil, &out)
+	return out, err
+}
+
 func (c *client) shadowReport(ctx context.Context, owner, repo string) (shadowReport, error) {
 	var out shadowReport
 	if err := validRepo(owner, repo); err != nil {

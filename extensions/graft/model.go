@@ -123,15 +123,57 @@ type budgetAlert struct {
 	Summary   string  `json:"summary"`
 }
 
+type danglingDeletionReason struct {
+	Kind            string `json:"kind"`
+	ReferencingPath string `json:"referencing_path,omitempty"`
+}
+
+type danglingDeletionAlert struct {
+	DeletedPath  string                 `json:"deleted_path"`
+	DeletedBy    int64                  `json:"deleted_by"`
+	ReferencedBy int64                  `json:"referenced_by"`
+	Reason       danglingDeletionReason `json:"reason"`
+}
+
 type radarReport struct {
-	Repo              string              `json:"repo"`
-	BaseBranch        string              `json:"base_branch"`
-	BaseOID           string              `json:"base_oid"`
-	ActiveChanges     int64               `json:"active_changes"`
-	PairOverlaps      []pairOverlap       `json:"pair_overlaps"`
-	HotspotContention []hotspotContention `json:"hotspot_contention"`
-	BudgetAlerts      []budgetAlert       `json:"budget_alerts"`
-	GeneratedAt       string              `json:"generated_at,omitempty"`
+	Repo              string                  `json:"repo"`
+	BaseBranch        string                  `json:"base_branch"`
+	BaseOID           string                  `json:"base_oid"`
+	ActiveChanges     int64                   `json:"active_changes"`
+	PairOverlaps      []pairOverlap           `json:"pair_overlaps"`
+	HotspotContention []hotspotContention     `json:"hotspot_contention"`
+	DanglingDeletions []danglingDeletionAlert `json:"dangling_deletions,omitempty"`
+	BudgetAlerts      []budgetAlert           `json:"budget_alerts"`
+	GeneratedAt       string                  `json:"generated_at,omitempty"`
+}
+
+type trainEntry struct {
+	Position             int64    `json:"position"`
+	ChangeNumber         int64    `json:"change_number"`
+	ChangeID             string   `json:"change_id"`
+	Title                string   `json:"title"`
+	BaseOID              string   `json:"base_oid"`
+	HeadOID              string   `json:"head_oid"`
+	Status               string   `json:"status"`
+	CumulativeTreeOID    string   `json:"cumulative_tree_oid,omitempty"`
+	SpeculativeCommitOID string   `json:"speculative_commit_oid,omitempty"`
+	ConflictPaths        []string `json:"conflict_paths,omitempty"`
+	MechanicalOnly       bool     `json:"mechanical_only,omitempty"`
+	AutoResolvedPaths    []string `json:"auto_resolved_paths,omitempty"`
+	HotspotHits          []string `json:"hotspot_hits,omitempty"`
+	Reason               string   `json:"reason,omitempty"`
+}
+
+type trainReport struct {
+	Repo               string             `json:"repo"`
+	BaseBranch         string             `json:"base_branch"`
+	BaseOID            string             `json:"base_oid"`
+	FinalTreeOID       string             `json:"final_tree_oid"`
+	CleanCount         int64              `json:"clean_count"`
+	BlockedCount       int64              `json:"blocked_count"`
+	CumulativeHotspots map[string][]int64 `json:"cumulative_hotspots,omitempty"`
+	Entries            []trainEntry       `json:"entries"`
+	GeneratedAt        string             `json:"generated_at,omitempty"`
 }
 
 type observationBasis struct {

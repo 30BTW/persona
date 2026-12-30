@@ -148,7 +148,60 @@ func newFakeGraft(t *testing.T) *fakeGraft {
 					MergeConflict: true,
 				}},
 				HotspotContention: []hotspotContention{{Hotspot: "server/internal/hub/selfupdate.go", Changes: []int64{28348, 39756}}},
-				BudgetAlerts:      []budgetAlert{{Kind: "cumulative_touched_paths", Target: "repo", Current: 80, Threshold: 50, Summary: "active changes touch 80 paths"}},
+				DanglingDeletions: []danglingDeletionAlert{{
+					DeletedPath:  "server/internal/legacy/old.go",
+					DeletedBy:    28348,
+					ReferencedBy: 39756,
+					Reason:       danglingDeletionReason{Kind: "content_reference", ReferencingPath: "server/internal/hub/caller.go"},
+				}},
+				BudgetAlerts: []budgetAlert{{Kind: "cumulative_touched_paths", Target: "repo", Current: 80, Threshold: 50, Summary: "active changes touch 80 paths"}},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/acme/app/train":
+			_ = json.NewEncoder(w).Encode(trainReport{
+				Repo:         "acme/app",
+				BaseBranch:   "main",
+				BaseOID:      "10ea288e1f710f71a2443e6a73a206fffcacfceb",
+				FinalTreeOID: "f5515f60d21a979bb35110ebfea614abb0f92241",
+				CleanCount:   2,
+				BlockedCount: 1,
+				CumulativeHotspots: map[string][]int64{
+					"schema/module-classification.txt": {28348, 28350},
+				},
+				Entries: []trainEntry{
+					{
+						Position:          1,
+						ChangeNumber:      28348,
+						ChangeID:          "gh-pr-28348",
+						Title:             "fix(release): restore Hub changelog after GitHub upgrades",
+						BaseOID:           "10ea288e1f710f71a2443e6a73a206fffcacfceb",
+						HeadOID:           "da43225cda0f8d7493f8e25007be525dedc3438d",
+						Status:            "clean",
+						CumulativeTreeOID: "ceaf469863ff10745979911844df22a426498e33",
+					},
+					{
+						Position:          2,
+						ChangeNumber:      28350,
+						ChangeID:          "gh-pr-28350",
+						Title:             "chore(baseline): sort module classification",
+						BaseOID:           "10ea288e1f710f71a2443e6a73a206fffcacfceb",
+						HeadOID:           "9999999999999999999999999999999999999999",
+						Status:            "clean",
+						CumulativeTreeOID: "f5515f60d21a979bb35110ebfea614abb0f92241",
+						AutoResolvedPaths: []string{"schema/module-classification.txt"},
+					},
+					{
+						Position:       0,
+						ChangeNumber:   28349,
+						ChangeID:       "gh-pr-28349",
+						Title:          "fix(sync): resolve overlapping lock order",
+						BaseOID:        "10ea288e1f710f71a2443e6a73a206fffcacfceb",
+						HeadOID:        "ab12cd34ef5678901234567890abcdef12345678",
+						Status:         "blocked",
+						MechanicalOnly: true,
+						ConflictPaths:  []string{"server/internal/hub/selfupdate.go"},
+						Reason:         "merge conflict",
+					},
+				},
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/repos/acme/app/shadow/report":
 			_ = json.NewEncoder(w).Encode(shadowReport{
@@ -205,7 +258,8 @@ func TestReadToolsAndStatus(t *testing.T) {
 			"Merge proof: base=10ea288e1f71 head=ab12cd34ef56 policy=b756b9e2f764770a",
 		}},
 		{"graft_pr", `{"owner":"acme","repo":"app","number":28348}`, []string{"Merge proof: base=10ea288e1f71", "merge_tree=ceaf469863ff", "Blast modules:", "Looks clean.", "https://github.com/nwverse/persona/pull/28348"}},
-		{"graft_radar", `{"owner":"acme","repo":"app"}`, []string{"Conflict radar for acme/app", "#28348 <-> #39756 [MERGE_CONFLICT]", "Hotspot contention (1)", "Budget alert"}},
+		{"graft_radar", `{"owner":"acme","repo":"app"}`, []string{"Conflict radar for acme/app", "#28348 <-> #39756 [MERGE_CONFLICT]", "Hotspot contention (1)", "Dangling deletions (1):", "#28348 deleted server/internal/legacy/old.go referenced by #39756 [content_reference in server/internal/hub/caller.go]", "Budget alert"}},
+		{"graft_train", `{"owner":"acme","repo":"app"}`, []string{"Speculative merge train for acme/app", "clean=2, blocked=1, final_tree=f5515f60d21a", "[clean] #1 PR #28348:", "[clean/auto-resolved] #2 PR #28350:", "auto_resolved: schema/module-classification.txt", "[blocked/mechanical] - PR #28349:", "conflicts: server/internal/hub/selfupdate.go", "Cumulative hotspots (1):"}},
 		{"graft_shadow_report", `{"owner":"acme","repo":"app"}`, []string{"observation_basis: passive_shadow_correlation", "all_followups=34.6%", "causal_early_interception: 0.0% (0/500)"}},
 	} {
 		out, err := a.callTool(t.Context(), tc.name, json.RawMessage(tc.args))
@@ -282,6 +336,9 @@ func TestPageViewsPassCheckViewAcrossLocales(t *testing.T) {
 		}})
 		if err != nil || scoped.View == nil || wire.CheckView(scoped.View) != nil {
 			t.Fatalf("list view (%s) failed: %v / %v", loc, err, wire.CheckView(scoped.View))
+		}
+		if len(scoped.View.Sections) != 3 {
+			t.Fatalf("list view (%s) sections=%d, want 3 (radar, train, open PRs)", loc, len(scoped.View.Sections))
 		}
 		detail, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
 			Locale: loc, UIVersion: 6, Action: "detail", State: scoped.View.State, Values: map[string]string{"id": "28348"},

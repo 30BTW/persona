@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -49,7 +50,19 @@ var readTools = []tool{
 	},
 	{
 		Name:        "graft_radar",
-		Description: "Read Graft Conflict Radar for an exact owner/repository: active PR pairwise file overlaps, merge conflicts, hotspot contention, and budget alerts.",
+		Description: "Read Graft Conflict Radar for an exact owner/repository: active PR pairwise file overlaps, merge conflicts, hotspot contention, dangling deletion references, and budget alerts.",
+		InputSchema: map[string]any{
+			"type":     "object",
+			"required": []string{"owner", "repo"},
+			"properties": map[string]any{
+				"owner": repoSchema,
+				"repo":  repoSchema,
+			},
+		},
+	},
+	{
+		Name:        "graft_train",
+		Description: "Read Graft Speculative Merge Train for an exact owner/repository: cumulative clean and blocked PR slots, final speculative tree OID, conflict/auto-resolved paths, mechanical-only flags, and cumulative hotspots.",
 		InputSchema: map[string]any{
 			"type":     "object",
 			"required": []string{"owner", "repo"},
@@ -152,6 +165,13 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			return "", err
 		}
 		return clipText(formatRadar(rep), 90000), nil
+	case "graft_train":
+		rep, err := c.train(ctx, in.Owner, in.Repo)
+		a.record(gen, err)
+		if err != nil {
+			return "", err
+		}
+		return clipText(formatTrain(rep), 90000), nil
 	case "graft_shadow_report":
 		rep, err := c.shadowReport(ctx, in.Owner, in.Repo)
 		a.record(gen, err)
@@ -245,8 +265,91 @@ func formatRadar(rep radarReport) string {
 			fmt.Fprintf(&b, "  - %s (%d PRs)\n", clipText(h.Hotspot, 200), len(h.Changes))
 		}
 	}
+	if len(rep.DanglingDeletions) > 0 {
+		fmt.Fprintf(&b, "  Dangling deletions (%d):\n", len(rep.DanglingDeletions))
+		for i, d := range rep.DanglingDeletions {
+			if i >= 30 {
+				fmt.Fprintf(&b, "  ... (%d more dangling deletions omitted)\n", len(rep.DanglingDeletions)-i)
+				break
+			}
+			why := d.Reason.Kind
+			if d.Reason.ReferencingPath != "" {
+				why += " in " + clipText(d.Reason.ReferencingPath, 200)
+			}
+			fmt.Fprintf(&b, "  - #%d deleted %s referenced by #%d [%s]\n",
+				d.DeletedBy, clipText(d.DeletedPath, 200), d.ReferencedBy, clipText(why, 240))
+		}
+	}
 	for _, al := range rep.BudgetAlerts {
 		fmt.Fprintf(&b, "  Budget alert [%s]: %s\n", clipText(al.Kind, 64), clipText(al.Summary, 300))
+	}
+	return b.String()
+}
+
+func trainStatusTag(e trainEntry) string {
+	switch {
+	case e.Status == "clean" && len(e.AutoResolvedPaths) > 0:
+		return "clean/auto-resolved"
+	case e.Status == "blocked" && e.MechanicalOnly:
+		return "blocked/mechanical"
+	case e.Status != "":
+		return e.Status
+	default:
+		return "unknown"
+	}
+}
+
+func formatTrain(rep trainReport) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Speculative merge train for %s (base=%s@%s, clean=%d, blocked=%d",
+		clipText(rep.Repo, 256), clipText(rep.BaseBranch, 128), shortOID(rep.BaseOID), rep.CleanCount, rep.BlockedCount)
+	if rep.FinalTreeOID != "" {
+		fmt.Fprintf(&b, ", final_tree=%s", shortOID(rep.FinalTreeOID))
+	}
+	b.WriteString(")\n")
+	if len(rep.Entries) == 0 {
+		b.WriteString("  Entries: none\n")
+	} else {
+		fmt.Fprintf(&b, "  Entries (%d):\n", len(rep.Entries))
+		for i, e := range rep.Entries {
+			if i >= 50 {
+				fmt.Fprintf(&b, "  ... (%d more entries omitted)\n", len(rep.Entries)-i)
+				break
+			}
+			pos := "-"
+			if e.Position > 0 {
+				pos = fmt.Sprintf("#%d", e.Position)
+			}
+			fmt.Fprintf(&b, "  - [%s] %s PR #%d: %s", trainStatusTag(e), pos, e.ChangeNumber, clipText(e.Title, 240))
+			if e.CumulativeTreeOID != "" {
+				fmt.Fprintf(&b, " (tree=%s)", shortOID(e.CumulativeTreeOID))
+			}
+			b.WriteByte('\n')
+			if len(e.AutoResolvedPaths) > 0 {
+				fmt.Fprintf(&b, "    auto_resolved: %s\n", clipText(strings.Join(e.AutoResolvedPaths, ", "), 300))
+			}
+			if len(e.ConflictPaths) > 0 {
+				fmt.Fprintf(&b, "    conflicts: %s\n", clipText(strings.Join(e.ConflictPaths, ", "), 300))
+			}
+			if e.Reason != "" {
+				fmt.Fprintf(&b, "    reason: %s\n", clipText(e.Reason, 240))
+			}
+		}
+	}
+	if len(rep.CumulativeHotspots) > 0 {
+		keys := make([]string, 0, len(rep.CumulativeHotspots))
+		for k := range rep.CumulativeHotspots {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		fmt.Fprintf(&b, "  Cumulative hotspots (%d):\n", len(keys))
+		for i, k := range keys {
+			if i >= 30 {
+				fmt.Fprintf(&b, "  ... (%d more hotspots omitted)\n", len(keys)-i)
+				break
+			}
+			fmt.Fprintf(&b, "  - %s (%d PRs)\n", clipText(k, 200), len(rep.CumulativeHotspots[k]))
+		}
 	}
 	return b.String()
 }
