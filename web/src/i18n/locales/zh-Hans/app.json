@@ -29,6 +29,7 @@
   "offline_detail": "无法连接 Persona 服务器，请检查网络并确认运行 Persona 服务器的电脑已开机。",
   "connecting": "正在连接…",
   "retry": "重试",
+  "first_screen_stall_detail": "主界面加载时间较长，请重新加载后再试。",
   "tab_gone": "该标签页已不存在",
   "joining": "正在连接 Persona…",
   "session_choices_one": "有 {count} 个会话的 ID 以 {sid} 开头，请选择一个打开",

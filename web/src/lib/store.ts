@@ -1410,6 +1410,7 @@ const hubListeners = new Map<string, Set<HubListener>>();
 const privateStreamListeners = new Set<(raw: string) => void>();
 const uiPlacementListeners = new Set<HubListener>();
 const socketListeners = new Set<(connected: boolean, code: number | undefined, heardAt: number) => void>();
+const socketOpenListeners = new Set<() => void>();
 export function onPrivateUIStream(listener: (raw: string) => void) {
   privateStreamListeners.add(listener);
   return () => { privateStreamListeners.delete(listener); };
@@ -1424,6 +1425,11 @@ export function onUIPlacementMessage(listener: HubListener) {
 export function onAppSocket(listener: (connected: boolean, code: number | undefined, heardAt: number) => void) {
   socketListeners.add(listener);
   return () => { socketListeners.delete(listener); };
+}
+/** Socket-open transition before authenticated hello; onAppSocket(true) still means hello. */
+export function onAppSocketOpen(listener: () => void) {
+  socketOpenListeners.add(listener);
+  return () => { socketOpenListeners.delete(listener); };
 }
 let receiptOwner: string | undefined;
 function socketChanged(connected: boolean, code?: number) {
@@ -1577,6 +1583,7 @@ export function connect() {
   let opened = false; // the handshake went through: a close before the hello is no refusal
   sock.onopen = () => {
     opened = true;
+    socketOpenListeners.forEach((listener) => listener());
     socketOpenedAt = Date.now(); // a direction tree read since then serves this hello (lib/direction-tree.ts)
     sendHello(sock);
     lastMessage = Date.now();

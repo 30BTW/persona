@@ -241,3 +241,77 @@ func TestWebBootLimiterEvictsBoundedSources(t *testing.T) {
 		t.Fatalf("buckets len = %d, exceeds cap %d", len(lim.buckets), webBootErrorMaxSources)
 	}
 }
+
+func TestWebBootErrorsAcceptFirstScreenStall(t *testing.T) {
+	var logs []string
+	h := newWebBootErrorHandler(
+		func(*http.Request) string { return "198.51.100.11" },
+		func(*http.Request) string { return "198.51.100.0/24" },
+		func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) },
+		time.Now,
+	)
+	body := `{"reason":"first_screen_stall","phase":"ws_open_no_hello","nav_id":"nav-0123456789abcdef"}`
+	req := httptest.NewRequest(http.MethodPost, "https://hub.example.test/api/v1/web-boot-errors", strings.NewReader(body))
+	req.Host = "hub.example.test"
+	req.Header.Set("Origin", "https://hub.example.test")
+	req.Header.Set("Content-Type", "application/json")
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204; body=%q", rec.Code, rec.Body.String())
+	}
+	if len(logs) != 1 {
+		t.Fatalf("logs len = %d, want 1", len(logs))
+	}
+	for _, want := range []string{
+		"reason=first_screen_stall",
+		"phase=ws_open_no_hello",
+		`nav="nav-0123456789abcdef"`,
+	} {
+		if !strings.Contains(logs[0], want) {
+			t.Errorf("log %q missing %q", logs[0], want)
+		}
+	}
+}
+
+func TestFirstScreenStallPhaseAllowlist(t *testing.T) {
+	for _, phase := range []string{"lazy_route", "ws_not_open", "ws_open_no_hello", "initial_data_pending"} {
+		if got := normalizeBootPhase(phase); got != phase {
+			t.Errorf("normalizeBootPhase(%q) = %q, want %q", phase, got, phase)
+		}
+	}
+	if got := normalizeBootPhase(" WS_NOT_OPEN "); got != "ws_not_open" {
+		t.Errorf("uppercase phase = %q, want ws_not_open", got)
+	}
+	for _, invalid := range []string{"", "ready", "ws_open", "../lazy_route", "lazy_route?token=secret"} {
+		if got := normalizeBootPhase(invalid); got != "unknown" {
+			t.Errorf("normalizeBootPhase(%q) = %q, want unknown", invalid, got)
+		}
+	}
+	if got := normalizeBootReason(" FIRST_SCREEN_STALL "); got != "first_screen_stall" {
+		t.Errorf("normalizeBootReason(first_screen_stall) = %q", got)
+	}
+}
+
+func TestFirstScreenStallNavIDBoundary(t *testing.T) {
+	valid := strings.Repeat("a", webBootErrorMaxNavIDLen)
+	if got := normalizeBootNavID(valid); got != valid {
+		t.Errorf("exactly %d characters rejected", webBootErrorMaxNavIDLen)
+	}
+	for _, invalid := range []string{
+		strings.Repeat("a", webBootErrorMaxNavIDLen+1),
+		"/persona/session-1",
+		"nav?token=secret",
+		"nav id",
+		"nav\nid",
+		"",
+	} {
+		if got := normalizeBootNavID(invalid); got != "" {
+			t.Errorf("normalizeBootNavID(%q) = %q, want empty", invalid, got)
+		}
+	}
+	if got := normalizeBootNavID("NAV-0123_abc"); got != "nav-0123_abc" {
+		t.Errorf("normalized navigation id = %q", got)
+	}
+}

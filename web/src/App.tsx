@@ -8,6 +8,7 @@ import { useCloseOnBack } from "./lib/back-close";
 import { SCRIM_FADE, useLingers } from "./lib/lingers";
 import { PersonalTodosGate, TodosSplitGate } from "./views/TodosSplitGate";
 import { PageBoundary } from "./views/PageBoundary";
+import { useFirstScreenStall } from "./lib/use-first-screen-stall";
 import { PerAssistant } from "./views/PerAssistant";
 import { lazyDialog, OverlayBoundary, useOpened } from "./views/LazyOverlay";
 import { SplitDropZones } from "./views/after-paint";
@@ -566,6 +567,22 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   // the conversation on the page: a session's (`/s/…`), or the pane a tab (`/t/…`) opens on
   const target = useStore((s) => pageTarget(s, route));
   const loaded = useStore((s) => s.loaded);
+  const routeKey = href(route);
+  const [committedRoute, setCommittedRoute] = useState<string | null>(null);
+  const [failedRoute, setFailedRoute] = useState<string | null>(null);
+  const routeReady = committedRoute === routeKey;
+  const routeError = failedRoute === routeKey;
+  const markRouteReady = useCallback((key: string) => {
+    setCommittedRoute(key);
+    // A successful commit clears an earlier failure for this route; otherwise coming back to it would keep the
+    // watchdog disabled forever.
+    setFailedRoute((prev) => (prev === key ? null : prev));
+  }, []);
+  const markRouteError = useCallback(() => setFailedRoute(routeKey), [routeKey]);
+  useEffect(() => {
+    // The failure belongs to one visit: dropping a stale key when the address changes lets a later visit start fair.
+    setFailedRoute((prev) => (prev === routeKey ? prev : null));
+  }, [routeKey]);
   const tabLinkPath = target?.to ?? "";
   const linkAt = route.name === "session" || route.name === "tab" ? route.at : undefined;
   const linkParent = target?.parent;
@@ -835,6 +852,12 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   const reportWorkPane = useCallback((available?: { mid: string; sid: string }) => { workPane.current = available; }, []);
   const workPaneAvailable = (at: { mid: string; sid: string }) => workPane.current?.mid === at.mid && workPane.current?.sid === at.sid;
   const offline = useHubUnreachable();
+  const firstScreenStall = useFirstScreenStall({
+    enabled: !offline && !routeError,
+    routeKey,
+    routeReady,
+    criticalDataReady: loaded,
+  });
   const personaMain = useStore((s) => s.assistant?.main ?? "");
   const personaShown = route.name === "persona" ? (route.sid || personaMain) : "";
   const shownListed = useStore((s) => routeSessionStatus(s, pane ?? (route.name === "persona" ? { mid: route.mid, sid: route.sid, persona: true, manager: route.manager } : {})));
@@ -1180,8 +1203,8 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
             <ConnectionPill />
           </div>
         </Collapse>
-        <div className="relative min-h-0 flex-1">
-          <PageBoundary page={href(route)}><Suspense fallback={<PageLoading />}><PerAssistant route={route}>{main}</PerAssistant></Suspense></PageBoundary>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <PageBoundary page={routeKey} onError={markRouteError} stalledPhase={firstScreenStall}><Suspense fallback={<PageLoading />}><PerAssistant route={route} commitRouteKey={routeKey} onRouteCommit={markRouteReady}>{main}</PerAssistant></Suspense></PageBoundary>
           {!narrow && route.name === "session" && <SingleChatSplitDropDock mid={route.mid} sid={route.sid} />}
         </div>
         {/* Settings › Advanced › Appearance › Phone navigation: Tab bar puts the four main places along the bottom (#16761) */}
