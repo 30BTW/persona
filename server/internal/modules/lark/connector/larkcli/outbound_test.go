@@ -304,8 +304,29 @@ func TestLarkCLIOutboundPrepareOptionsAndVisibility(t *testing.T) {
 		t.Fatalf("send_as_user prepare = %+v, err=%v", withUserEnabled, err)
 	}
 	if u := withUserEnabled.Options[1]; u.OptionKey != "user" || u.Disabled || u.Identity != connectorwire.OutboundIdentityUser ||
-		u.ChatScope != connectorwire.OutboundChatScopeOwnerDM || !strings.Contains(u.Label, "Example Owner") {
+		u.ChatScope != connectorwire.OutboundChatScopeOwnerDM ||
+		u.Label != i18n.T(i18n.ZhHans, "assistant-outbound.sender_user_label_named", i18n.Args{"name": "Example Owner"}) ||
+		u.Hint != i18n.T(i18n.ZhHans, "assistant-outbound.sender_user_app_badge_hint") {
 		t.Fatalf("enabled user option = %+v", u)
+	}
+	for _, tc := range []struct {
+		lang       i18n.Lang
+		wantLabel  string
+		wantSubstr string
+	}{
+		{i18n.En, "Me (Example Owner · via app)", "app-source label"},
+		{i18n.ZhHans, "本人（Example Owner · 应用代发）", "应用来源标识"},
+		{i18n.Ja, "本人（Example Owner・アプリ経由）", "アプリ送信元ラベル"},
+	} {
+		prepLang, err := c2.PrepareOutbound(i18n.With(context.Background(), tc.lang), connectorwire.OutboundPrepare{
+			Channel: "lark", Target: "oc_example_owner_dm", Text: "hello",
+		})
+		if err != nil || len(prepLang.Options) != 2 {
+			t.Fatalf("lang=%s prepare = %+v, err=%v", tc.lang, prepLang, err)
+		}
+		if u := prepLang.Options[1]; u.Label != tc.wantLabel || !strings.Contains(u.Hint, tc.wantSubstr) {
+			t.Fatalf("lang=%s user option = %+v, want label=%q hint containing %q", tc.lang, u, tc.wantLabel, tc.wantSubstr)
+		}
 	}
 
 	// Excluded chat under visibility rules must NOT expose chat name or chat scope.
@@ -416,9 +437,12 @@ func TestLarkCLIOutboundReplyAndThreadFidelity(t *testing.T) {
 		t.Fatalf("non-oc prepare must make zero CLI calls, got log: %q", string(raw))
 	}
 
-	// 2. Native om_ reply (plain and thread) keeps options enabled with NO cross-channel hint.
+	// 2. Native om_ reply (plain and thread) keeps options enabled with NO cross-channel hint
+	// (user option carries only its app-source attribution hint).
+	enCtx := i18n.With(context.Background(), i18n.En)
+	wantUserBadgeHint := i18n.T(i18n.En, "assistant-outbound.sender_user_app_badge_hint")
 	for _, inThread := range []bool{false, true} {
-		native, err := c.PrepareOutbound(context.Background(), connectorwire.OutboundPrepare{
+		native, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
 			Channel: "lark", Target: "oc_example_group", Text: "hi",
 			ReplyTo: "om_example_parent_1", ReplyInThread: inThread,
 		})
@@ -426,15 +450,18 @@ func TestLarkCLIOutboundReplyAndThreadFidelity(t *testing.T) {
 			t.Fatalf("native prepare (inThread=%v) = %+v, err=%v", inThread, native, err)
 		}
 		for _, opt := range native.Options {
-			if opt.Disabled || opt.Hint != "" {
-				t.Fatalf("native om_ option (inThread=%v) should be enabled without hint: %+v", inThread, opt)
+			wantHint := ""
+			if opt.OptionKey == "user" {
+				wantHint = wantUserBadgeHint
+			}
+			if opt.Disabled || opt.Hint != wantHint {
+				t.Fatalf("native om_ option (inThread=%v) = %+v, want enabled with hint %q", inThread, opt, wantHint)
 			}
 		}
 	}
 
 	// 3. Cross-channel non-om_ plain quote-reply: enabled options stay enabled with explicit Hint;
 	// already-disabled options (bot not in chat) keep their primary reason without misleading Hint.
-	enCtx := i18n.With(context.Background(), i18n.En)
 	crossQuote, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
 		Channel: "lark", Target: "oc_example_nobot_group", Text: "hi",
 		ReplyTo: "700987654", ReplyInThread: false,
@@ -446,9 +473,12 @@ func TestLarkCLIOutboundReplyAndThreadFidelity(t *testing.T) {
 		botOpt.UnavailableReason != i18n.T(i18n.En, "assistant-outbound.bot_not_in_chat") {
 		t.Fatalf("disabled bot option on cross-channel quote = %+v", botOpt)
 	}
-	if userOpt := crossQuote.Options[1]; userOpt.Disabled ||
-		userOpt.Hint != i18n.T(i18n.En, "assistant-outbound.larkcli_cross_channel_reply_as_new") {
-		t.Fatalf("enabled user option on cross-channel quote = %+v", userOpt)
+	wantCrossUserHint := appendLarkCLIHint(
+		wantUserBadgeHint,
+		i18n.T(i18n.En, "assistant-outbound.larkcli_cross_channel_reply_as_new"),
+	)
+	if userOpt := crossQuote.Options[1]; userOpt.Disabled || userOpt.Hint != wantCrossUserHint {
+		t.Fatalf("enabled user option on cross-channel quote = %+v, want hint %q", userOpt, wantCrossUserHint)
 	}
 
 	// 4. Cross-channel non-om_ thread reply (or empty reply_to with reply_in_thread): FAIL CLOSED!
@@ -1079,16 +1109,21 @@ func TestLarkCLIOutboundPrepareMentionDegradationHints(t *testing.T) {
 		if err != nil || len(prep.Options) != 2 {
 			t.Fatalf("lang=%s prepare = %+v, err=%v", tc.lang, prep, err)
 		}
+		wantUserBadge := i18n.T(tc.lang, "assistant-outbound.sender_user_app_badge_hint")
 		for _, opt := range prep.Options {
 			if opt.Disabled {
 				t.Fatalf("lang=%s option unexpectedly disabled: %+v", tc.lang, opt)
 			}
-			if opt.Hint != tc.want {
-				t.Fatalf("lang=%s option %s hint = %q, want %q", tc.lang, opt.OptionKey, opt.Hint, tc.want)
+			wantHint := tc.want
+			if opt.OptionKey == "user" {
+				wantHint = appendLarkCLIHint(wantUserBadge, tc.want)
+			}
+			if opt.Hint != wantHint {
+				t.Fatalf("lang=%s option %s hint = %q, want %q", tc.lang, opt.OptionKey, opt.Hint, wantHint)
 			}
 		}
 
-		// Native ou_/all only -> no degradation hint.
+		// Native ou_/all only -> no degradation hint (user keeps only its app-source attribution hint).
 		cleanPrep, err := c.PrepareOutbound(ctx, connectorwire.OutboundPrepare{
 			Channel: "larkcli",
 			Target:  "oc_example_group",
@@ -1102,8 +1137,12 @@ func TestLarkCLIOutboundPrepareMentionDegradationHints(t *testing.T) {
 			t.Fatalf("lang=%s clean prepare err = %v", tc.lang, err)
 		}
 		for _, opt := range cleanPrep.Options {
-			if opt.Hint != "" {
-				t.Fatalf("lang=%s ou_/all option unexpectedly had hint %q", tc.lang, opt.Hint)
+			wantClean := ""
+			if opt.OptionKey == "user" {
+				wantClean = wantUserBadge
+			}
+			if opt.Hint != wantClean {
+				t.Fatalf("lang=%s ou_/all option %s hint = %q, want %q", tc.lang, opt.OptionKey, opt.Hint, wantClean)
 			}
 		}
 	}

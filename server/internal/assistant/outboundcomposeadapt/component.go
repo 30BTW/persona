@@ -493,6 +493,12 @@ func extractMeLabelName(label string) string {
 	} {
 		if strings.HasPrefix(s, pair[0]) && strings.HasSuffix(s, pair[1]) {
 			inner := strings.TrimSpace(s[len(pair[0]) : len(s)-len(pair[1])])
+			for _, sep := range []string{" · ", "・"} {
+				if head, _, ok := strings.Cut(inner, sep); ok {
+					inner = strings.TrimSpace(head)
+					break
+				}
+			}
 			if inner != "" && !strings.EqualFold(inner, "lark-cli") && !strings.EqualFold(inner, "plugin") {
 				return inner
 			}

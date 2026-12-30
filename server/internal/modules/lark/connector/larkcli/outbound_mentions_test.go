@@ -197,9 +197,14 @@ func TestLarkCLIRealMentionResolutionPrepareSendAndReply(t *testing.T) {
 		if err != nil || len(prepOK.Options) != 2 {
 			t.Fatalf("prepOK = %+v, err=%v", prepOK, err)
 		}
+		wantUserBadgeHint := i18n.T(i18n.En, "assistant-outbound.sender_user_app_badge_hint")
 		for _, opt := range prepOK.Options {
-			if opt.Disabled || opt.Hint != "" {
-				t.Fatalf("all-resolved option %s should be enabled with empty hint: %+v", opt.OptionKey, opt)
+			wantHint := ""
+			if opt.OptionKey == "user" {
+				wantHint = wantUserBadgeHint
+			}
+			if opt.Disabled || opt.Hint != wantHint {
+				t.Fatalf("all-resolved option %s = %+v, want enabled with hint %q", opt.OptionKey, opt, wantHint)
 			}
 		}
 

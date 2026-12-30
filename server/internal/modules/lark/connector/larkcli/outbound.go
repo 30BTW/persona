@@ -243,6 +243,8 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		case !adapter.HasSendAsUserScopes(auth.GrantedScopes):
 			userOpt.Disabled = true
 			userOpt.UnavailableReason = i18n.T(lang, "assistant-outbound.larkcli_missing_send_as_user")
+		default:
+			userOpt.Hint = i18n.T(lang, "assistant-outbound.sender_user_app_badge_hint")
 		}
 		options = append(options, userOpt)
 	}
@@ -271,6 +273,7 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 				if !options[i].Disabled {
 					options[i].Disabled = true
 					options[i].UnavailableReason = reason
+					options[i].Hint = ""
 				}
 			}
 		} else {

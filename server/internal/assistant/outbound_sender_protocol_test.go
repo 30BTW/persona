@@ -1458,9 +1458,20 @@ esac
 			"idempotency_key": "real-cli-all-resolved",
 		})
 		card, done := startOutboundSendForTest(t, h, raw)
+		wantUserAppHint := i18n.T(i18n.En, "assistant-outbound.sender_user_app_badge_hint")
 		for _, opt := range card.SenderOptions {
-			if opt.Connector == "larkcli" && !opt.Disabled && opt.Hint != "" {
-				t.Fatalf("all-resolved larkcli option %s got false hint %q", opt.Key, opt.Hint)
+			if opt.Connector != "larkcli" || opt.Disabled {
+				continue
+			}
+			wantHint := ""
+			if opt.Identity == proto.OutboundIdentityUser {
+				wantHint = wantUserAppHint
+				if opt.Label != "Me (Synthetic Owner · via app)" {
+					t.Fatalf("larkcli user label = %q, want distinct via-app label", opt.Label)
+				}
+			}
+			if opt.Hint != wantHint {
+				t.Fatalf("all-resolved larkcli option %s hint = %q, want %q", opt.Key, opt.Hint, wantHint)
 			}
 		}
 		if !strings.Contains(card.Summary, "Mentions: @Alice Chen, @Bob") || strings.Contains(card.Summary, "Plain-text @") {

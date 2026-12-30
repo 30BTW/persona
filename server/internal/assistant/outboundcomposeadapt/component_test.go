@@ -384,6 +384,28 @@ func TestResolveInboxShadowTargetPreservesNonLarkThreads(t *testing.T) {
 	}
 }
 
+func TestExtractMeLabelNameStripsAppQualifier(t *testing.T) {
+	for _, tc := range []struct {
+		label string
+		want  string
+	}{
+		{"Me (Alice)", "Alice"},
+		{"Me (Alice · via app)", "Alice"},
+		{"本人（Alice）", "Alice"},
+		{"本人（Alice · 应用代发）", "Alice"},
+		{"本人(Alice · 应用代发)", "Alice"},
+		{"本人（Alice・アプリ経由）", "Alice"},
+		{"Me (lark-cli)", ""},
+		{"本人（lark-cli）", ""},
+		{"Me (plugin)", ""},
+		{"Bot (lark-cli)", ""},
+	} {
+		if got := extractMeLabelName(tc.label); got != tc.want {
+			t.Errorf("extractMeLabelName(%q) = %q, want %q", tc.label, got, tc.want)
+		}
+	}
+}
+
 func runtimeYield() {
 	// Non-sleep cooperative yield used only while waiting for background file close after completer returned.
 	ch := make(chan struct{})
