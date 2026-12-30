@@ -218,14 +218,20 @@ func (c *Component) validateTaskModel(ctx context.Context, taskID string, launch
 	return err
 }
 
-// validateDraftTaskModel checks a new task's explicit model against its launcher before the task is first saved.
+// validateDraftTaskModel checks a new task's launcher and model before the task is first saved.
 // The existing SetTaskModel call remains the full validation and persistence point.
 func (c *Component) validateDraftTaskModel(ctx context.Context, machine string, launcher, model *string) error {
-	if model == nil || *model == "" {
+	if !nonEmpty(launcher) && !nonEmpty(model) {
 		return nil
 	}
-	b := assistantwire.ModelBinding{Model: *model}
-	if launcher != nil && *launcher != "" {
+	var b assistantwire.ModelBinding
+	if nonEmpty(model) {
+		b.Model = *model
+	}
+	if nonEmpty(launcher) {
+		if !validTaskLauncherName(*launcher) {
+			return i18n.Err("assistant-schedule.bad_launcher", i18n.Args{"launcher": strconv.Quote(*launcher)})
+		}
 		b.Provider = models.LauncherProvider(*launcher)
 	} else {
 		base, err := c.TaskModelBaseline(ctx, "", machine)
@@ -233,6 +239,9 @@ func (c *Component) validateDraftTaskModel(ctx context.Context, machine string, 
 			return err
 		}
 		b.Provider = base.Provider
+	}
+	if err := c.checkTaskLauncherPurpose(ctx, machine, b.Provider); err != nil {
+		return err
 	}
 	return c.host.Models().ValidateLauncherModel(models.WithLauncherPurpose(ctx, "assistant"), machine, b)
 }

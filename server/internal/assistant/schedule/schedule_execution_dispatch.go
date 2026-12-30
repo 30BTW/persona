@@ -324,7 +324,8 @@ func (c *Component) failTaskRun(ctx context.Context, t Task, run ScheduleRun, er
 			c.SettleFailureNoticeFailure(ctx, t, run, run.Error, streak)
 		}
 		c.oneOffNotStarted(ctx, t, run, err)
-		if reran, escalated := c.fallBackOrEscalate(ctx, t, run, run.MachineID, run.Error, !models.LocalNodeRefused(err)); !reran && !escalated {
+		canFallBack := !models.LocalNodeRefused(err) && !errors.Is(err, models.ErrScheduledLauncherUnsupported)
+		if reran, escalated := c.fallBackOrEscalate(ctx, t, run, run.MachineID, run.Error, canFallBack); !reran && !escalated {
 			c.relayConclusion(ctx, t, run, run.MachineID, proto.Session{}, run.Error)
 		}
 	}
@@ -334,6 +335,9 @@ func (c *Component) failTaskRun(ctx context.Context, t Task, run ScheduleRun, er
 // Only structured parameter refusals stop the automatic retry. Provider configuration can change between
 // admission and request preparation, so provider/RPC/discovery errors retain their existing recovery path.
 func taskConfigurationRefusal(err error) bool {
+	if errors.Is(err, models.ErrScheduledLauncherUnsupported) {
+		return true
+	}
 	var message *i18n.Message
 	if !errors.As(err, &message) {
 		return false

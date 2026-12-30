@@ -534,6 +534,19 @@ func (c *Component) launcherPermissionModeDetails(ctx context.Context, machine, 
 	return agent, listed
 }
 
+// ErrScheduledLauncherUnsupported is a configuration refusal before the task can send.
+var ErrScheduledLauncherUnsupported = i18n.Err("assistant-models.err_provider_unsupported")
+
+func scheduledLauncherPurpose(id string) bool {
+	return IsTaskPurpose(id) || id == PurposeScheduleDefault || id == PurposeWorkoutReport
+}
+
+// ScheduledLauncherTypeUnsupported uses a launcher's known kind when its live catalog is unavailable.
+func (c *Component) ScheduledLauncherTypeUnsupported(ctx context.Context, machine, name string) bool {
+	return proto.IsExternalLauncher(name) || name != "" && name != "claude" &&
+		c.MainChatLauncherKind(ctx, machine, name) == "cursor" && !dispatchcap.CursorAssistantPurpose(PurposeScheduleDefault)
+}
+
 func purposeUnsupportedError(purposeID string) error {
 	switch purposeID {
 	case PurposeAgent:
@@ -764,6 +777,13 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 			fitCtx = context.WithValue(ctx, InboxAssistantFitKey{}, true)
 		}
 		r := s.MainChatFitState(fitCtx, p.MachineID, name, false)
+		if scheduledLauncherPurpose(p.ID) {
+			i := slices.IndexFunc(r.Launchers, func(l assistantwire.ConfiguredLauncher) bool { return l.Name == name })
+			if i >= 0 && !s.ModelLauncherCompatible(p, r.Launchers[i], s.StoredLaunchers(ctx)) ||
+				i < 0 && r.Fit == MainChatFits && s.ScheduledLauncherTypeUnsupported(ctx, p.MachineID, name) {
+				return ErrScheduledLauncherUnsupported
+			}
+		}
 		// An older node treats a roles-only check as --model "". Never send
 		// one to a shell wrapper, even if it reports an Antigravity agent.
 		if roles != nil && b.Model == "" && !slices.ContainsFunc(r.Launchers, func(l assistantwire.ConfiguredLauncher) bool {

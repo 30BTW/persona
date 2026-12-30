@@ -372,6 +372,11 @@ func (c *Component) patchTaskExecution(ctx context.Context, t *Task, raw map[str
 				return nil, err
 			}
 			if models.MergeModel(base, b) == models.MergeModel(base, old.Binding) {
+				if patch.Provider != nil {
+					if err := c.checkTaskLauncherPurpose(ctx, c.TaskMachine(ctx, *t), b.Provider); err != nil {
+						return nil, err
+					}
+				}
 				b = old.Binding
 			}
 		}
@@ -498,6 +503,9 @@ func (c *Component) validateTaskExecutionModel(ctx context.Context, p models.Mod
 func (c *Component) CheckTaskLauncher(ctx context.Context, machine, name string, previous ...*TaskExecution) (known bool, err error) {
 	picker, fits, known := c.taskLauncherCatalog(ctx, machine, name)
 	if !known {
+		if c.host.Models().ScheduledLauncherTypeUnsupported(ctx, machine, name) {
+			return false, models.ErrScheduledLauncherUnsupported
+		}
 		return false, nil
 	}
 	named := func(l assistantwire.ConfiguredLauncher) bool { return l.Name == name }
@@ -513,9 +521,27 @@ func (c *Component) CheckTaskLauncher(ctx context.Context, machine, name string,
 			d, _ := c.host.Device(ctx, machine)
 			return true, i18n.Err("assistant-schedule.execution_antigravity_unavailable", i18n.Args{"machine": textfmt.FirstNonEmpty(d.Name, machine)})
 		}
-		return true, c.host.Models().MainChatRefusal(ctx, machine, name, "")
+		m := c.host.Models()
+		main, _ := m.ModelPurposeDef(ctx, "assistant")
+		main.MachineID = machine
+		if m.ModelLauncherCompatible(main, picker[i], m.StoredLaunchers(ctx)) || m.ScheduledLauncherTypeUnsupported(ctx, machine, name) {
+			return true, models.ErrScheduledLauncherUnsupported
+		}
+		return true, m.MainChatRefusal(ctx, machine, name, "")
+	}
+	if c.host.Models().ScheduledLauncherTypeUnsupported(ctx, machine, name) {
+		return true, models.ErrScheduledLauncherUnsupported
 	}
 	return true, i18n.Err("assistant-models.err_provider_missing")
+}
+
+// Draft and legacy edit checks enforce purpose eligibility while leaving availability to the existing save checks.
+func (c *Component) checkTaskLauncherPurpose(ctx context.Context, machine, provider string) error {
+	_, err := c.CheckTaskLauncher(ctx, machine, strings.TrimPrefix(provider, "launcher."))
+	if errors.Is(err, models.ErrScheduledLauncherUnsupported) {
+		return err
+	}
+	return nil
 }
 
 // taskLauncherCatalog takes one authoritative snapshot for a direct launcher or all candidates
@@ -531,7 +557,7 @@ func (c *Component) taskLauncherCatalog(ctx context.Context, machine string, nam
 	if err != nil || !known {
 		return nil, nil, false
 	}
-	fits, err = c.host.Models().AssistantLaunchersOf(ctx, machine, picker)
+	fits, err = c.host.Models().ScheduledLaunchersOf(ctx, machine, picker)
 	if err != nil {
 		return nil, nil, false
 	}

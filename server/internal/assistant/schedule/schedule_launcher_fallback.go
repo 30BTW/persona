@@ -279,7 +279,8 @@ func (c *Component) FallbackLaunchers(ctx context.Context, tier, machine string)
 	if len(candidates) == 0 {
 		return nil
 	}
-	list, err := c.TaskTierCandidates(models.WithLauncherPurpose(ctx, "assistant"), cmp.Or(roleName, "assistant"), machine, candidates, false)
+	// A replacement needs a verified scheduled-task route even if the original launcher's catalog was unavailable.
+	list, err := c.TaskTierCandidates(models.WithLauncherPurpose(ctx, "assistant"), cmp.Or(roleName, "assistant"), machine, candidates, true)
 	if err != nil {
 		return nil
 	}

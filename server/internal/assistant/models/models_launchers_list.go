@@ -679,6 +679,11 @@ func (c *Component) AssistantLaunchersOf(ctx context.Context, machine string, pi
 	return c.purposeLaunchersOf(ctx, machine, "assistant", picker)
 }
 
+// ScheduledLaunchersOf filters the merged picker to launchers that can run scheduled tasks on machine.
+func (c *Component) ScheduledLaunchersOf(ctx context.Context, machine string, picker []assistantwire.ConfiguredLauncher) ([]assistantwire.ConfiguredLauncher, error) {
+	return c.purposeLaunchersOf(ctx, machine, PurposeScheduleDefault, picker)
+}
+
 // inboxLaunchersOf filters picker to launchers that satisfy inbox.agent (origin:inbox) on machine.
 func (c *Component) inboxLaunchersOf(ctx context.Context, machine string, picker []assistantwire.ConfiguredLauncher) ([]assistantwire.ConfiguredLauncher, error) {
 	return c.purposeLaunchersOf(ctx, machine, PurposeAgent, picker)
