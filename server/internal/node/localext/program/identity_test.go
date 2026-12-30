@@ -186,3 +186,93 @@ func TestPluginIdentityRejectsForeignSlotAndLateRun(t *testing.T) {
 	delete(h.running, "notes")
 	h.mu.Unlock()
 }
+
+// Uninstalled with its data kept, a slot loses its packages and its program whether or not it is bound, and keeps data.
+// Without the field (an older hub, or this sync as an older node reads it) a bound slot keeps its packages too.
+func TestRetainedSlotKeepsDataOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name             string
+		bound, retained  bool
+		packagesExpected bool
+	}{{"unbound", false, true, false}, {"bound", true, true, false}, {"bound, older", true, false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := testHost(t)
+			prog, pkg := testPackage(t, "1.0.0")
+			start := startParams("1.0.0", "rpc")
+			sync := proto.PluginNodeSync{Identity: true, Installed: []string{"notes"}}
+			if tc.bound {
+				identity := proto.PluginNodeIdentity{ID: "notes", StorageID: "notes", Revision: 2, InstalledAt: 1}
+				if err := h.applyIdentities([]proto.PluginNodeIdentity{identity}); err != nil {
+					t.Fatal(err)
+				}
+				prog.StorageID, prog.Revision = identity.StorageID, identity.Revision
+				start.StorageID, start.Revision = identity.StorageID, identity.Revision
+				sync.Revision, sync.InstalledSlots = identity.Revision, []proto.PluginNodeIdentity{identity}
+			}
+			if tc.retained {
+				sync.Retained = []string{"notes"}
+			}
+			if err := put(t, h, prog, pkg); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { h.stop("notes") })
+			if st, err := h.start(context.Background(), start); err != nil || st.State != "running" {
+				t.Fatalf("start: %+v %v", st, err)
+			}
+			work := filepath.Join(h.dataDir("notes"), "work")
+			if err := os.WriteFile(work, []byte("kept"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			states, err := h.syncRequest(sync)
+			if err != nil || len(states.Programs) != 0 {
+				t.Fatalf("sync: %+v %v", states, err)
+			}
+			if got, err := os.ReadFile(work); err != nil || string(got) != "kept" {
+				t.Fatalf("data: %q %v", got, err)
+			}
+			if h.has(prog) != tc.packagesExpected {
+				t.Fatalf("package on the computer: %v", h.has(prog))
+			}
+		})
+	}
+}
+
+// The node says which slots it has files in, and refuses to answer when it cannot look.
+func TestIdentityReplyListsOwnedSlots(t *testing.T) {
+	h, _ := testHost(t)
+	owned := func() []proto.PluginNodeStorageID {
+		t.Helper()
+		reply, err := pluginCall(t, h, "plugin.node.identity", proto.PluginNodeIdentityRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply.(proto.PluginNodeIdentityReply).OwnedSlots
+	}
+	if got := owned(); got == nil || len(got) != 0 {
+		t.Fatalf("a computer without programs: %#v", got)
+	}
+	raw, _ := json.Marshal(proto.PluginNodeIdentityReply{OwnedSlots: owned()})
+	var back proto.PluginNodeIdentityReply
+	if err := json.Unmarshal(raw, &back); err != nil || back.OwnedSlots == nil {
+		t.Fatalf("no slots and an older node look the same on the wire: %s %v", raw, err)
+	}
+	if err := h.own("notes"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(h.dir, "foreign"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := owned(); len(got) != 1 || got[0] != "notes" {
+		t.Fatalf("owned slots: %v", got)
+	}
+	if os.Getuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	if err := os.Chmod(filepath.Join(h.dir, "notes"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(h.dir, "notes"), 0o700) })
+	if reply, err := pluginCall(t, h, "plugin.node.identity", proto.PluginNodeIdentityRequest{}); err == nil {
+		t.Fatalf("an unreadable slot was reported as %+v", reply)
+	}
+}

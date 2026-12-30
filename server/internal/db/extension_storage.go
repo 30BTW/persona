@@ -841,6 +841,52 @@ func (d *DB) PurgeExtensionRetention(ctx context.Context, id string, install []e
 	return found || len(spaceIDs) != 0 || sources.RowsAffected() != 0, extensionCommitResult(tx.Commit(ctx))
 }
 
+// ExtensionNodeData is one installation's data on computers.
+type ExtensionNodeData struct {
+	InstalledAt time.Time
+	// Since is the InstalledAt of the installation the data continues from (plugins.node_data_since); zero: unknown.
+	Since time.Time
+}
+
+// ExtensionNodeSlot is what is installed in one storage slot and what is kept in it for a reinstall. A built-in can
+// have a slot back while its package's data is kept there.
+type ExtensionNodeSlot struct {
+	Installed, Retained *ExtensionNodeData
+}
+
+// ExtensionNodeSlots are the slots whose data must stay on the computers. One statement reads installations and
+// retentions together: an uninstall or a reinstall moves a slot from one to the other in a transaction, so no
+// snapshot misses it.
+func (d *DB) ExtensionNodeSlots(ctx context.Context) (map[string]ExtensionNodeSlot, error) {
+	rows, err := d.pool.Query(WithRole(ctx, PoolExtension), `SELECT id, installed_at, node_data_since, false FROM plugins
+		UNION ALL SELECT storage_id, installed_at, node_data_since, true FROM extension_retained_settings`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]ExtensionNodeSlot{}
+	for rows.Next() {
+		var id string
+		var data ExtensionNodeData
+		var since *time.Time
+		var retained bool
+		if err := rows.Scan(&id, &data.InstalledAt, &since, &retained); err != nil {
+			return nil, err
+		}
+		if since != nil {
+			data.Since = *since
+		}
+		slot := out[id]
+		if retained {
+			slot.Retained = &data
+		} else {
+			slot.Installed = &data
+		}
+		out[id] = slot
+	}
+	return out, rows.Err()
+}
+
 // Only import slots defer the removal receipt until the owner discards
 // the retained data. Other retired slots already record it at uninstall.
 // A rename can free two distinct import slots, each with its own retention.
@@ -952,8 +998,8 @@ func (d *DB) uninstallExtension(ctx context.Context, row extension.Record, keepD
 			return extension.ErrStorageQuota
 		}
 		provider := row.DataProvider()
-		if _, err = tx.Exec(ctx, `INSERT INTO extension_retained_settings(storage_id,extension_key,installed_at,provider,version,config)
-			VALUES($1,$2,$3,$4,$5,coalesce($6::jsonb,'{}'::jsonb))`, row.StorageKey(), row.ID, row.InstalledAt, provider, row.Version, []byte(row.Config)); err != nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO extension_retained_settings(storage_id,extension_key,installed_at,provider,version,config,node_data_since)
+			VALUES($1,$2,$3,$4,$5,coalesce($6::jsonb,'{}'::jsonb),(SELECT node_data_since FROM plugins WHERE id=$1))`, row.StorageKey(), row.ID, row.InstalledAt, provider, row.Version, []byte(row.Config)); err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, `UPDATE extension_import_sources SET retained_installed_at=$2

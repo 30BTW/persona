@@ -1,0 +1,154 @@
+# 2026/12/30 10:48:51.129834 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw older node: false
+# 2026/12/30 10:48:51.131615 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw action: "change and connect"
+# 2026/12/30 10:48:51.131628 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw id: "alpha"
+# 2026/12/30 10:48:51.131633 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw owner: "install"
+# 2026/12/30 10:48:51.131636 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw source: "one"
+# 2026/12/30 10:48:51.132498 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw quiet: true
+# 2026/12/30 10:48:51.137155 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw action: "owner"
+# 2026/12/30 10:48:51.137160 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw id: "alpha"
+# 2026/12/30 10:48:51.137162 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw owner: "rename"
+# 2026/12/30 10:48:51.138097 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw action: "connect"
+# 2026/12/30 10:48:51.138125 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw quiet: true
+# 2026/12/30 10:48:51.140791 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw action: "owner"
+# 2026/12/30 10:48:51.140795 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw id: "beta"
+# 2026/12/30 10:48:51.140797 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw owner: "keep"
+# 2026/12/30 10:48:51.142256 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw action: "change and connect"
+# 2026/12/30 10:48:51.142261 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw id: "alpha"
+# 2026/12/30 10:48:51.142262 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw owner: "develop"
+# 2026/12/30 10:48:51.142266 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw quiet: false
+# 2026/12/30 10:48:51.142271 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw disturb plugin.node.identity: 2
+# 2026/12/30 10:48:51.142319 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw disturb plugin.node.stop: 0
+# 2026/12/30 10:48:51.142335 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw plugin.node.stop: "owner"
+# 2026/12/30 10:48:51.142336 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw id: "beta"
+# 2026/12/30 10:48:51.142337 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw owner: "older install"
+# 2026/12/30 10:48:51.142347 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw source: "two"
+# 2026/12/30 10:48:51.142496 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw disturb read: 1
+# 2026/12/30 10:48:51.142606 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw disturb plugin.node.identity: 1
+# 2026/12/30 10:48:51.143860 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw disturb plugin.node.identity: 0
+# 2026/12/30 10:48:51.143864 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw plugin.node.identity: "owner"
+# 2026/12/30 10:48:51.143866 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw id: "alpha"
+# 2026/12/30 10:48:51.143868 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw owner: "develop"
+# 2026/12/30 10:48:51.145665 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw action: "change and connect"
+# 2026/12/30 10:48:51.145670 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw id: "beta"
+# 2026/12/30 10:48:51.145675 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw owner: "older install"
+# 2026/12/30 10:48:51.145677 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw source: "two"
+# 2026/12/30 10:48:51.145871 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw quiet: false
+# 2026/12/30 10:48:51.145885 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw disturb plugin.node.identity: 2
+# 2026/12/30 10:48:51.145951 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw disturb read: 1
+# 2026/12/30 10:48:51.146507 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw disturb plugin.node.identity: 2
+# 2026/12/30 10:48:51.148304 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw disturb plugin.node.identity: 0
+# 2026/12/30 10:48:51.148309 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw plugin.node.identity: "owner"
+# 2026/12/30 10:48:51.148311 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw id: "beta"
+# 2026/12/30 10:48:51.148313 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw owner: "install"
+# 2026/12/30 10:48:51.148315 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw source: "one"
+# 2026/12/30 10:48:51.152325 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw action: "change and connect"
+# 2026/12/30 10:48:51.152330 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw id: "alpha"
+# 2026/12/30 10:48:51.152332 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw owner: "stop developing"
+# 2026/12/30 10:48:51.152334 [TestComputersKeepWhatTheOwnerKeeps] [rapid] draw quiet: true
+# 2026/12/30 10:48:51.157210 [TestComputersKeepWhatTheOwnerKeeps] beta of 2026-12-01 00:00:07 +0000 UTC reads alpha/file4, which the owner removed
+# 
+v0.4.8#17027457485606483091
+0x0
+0x1084210842108
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x0
+0x1
+0x1084210842108
+0x38e38e38e38e4
+0x3
+0x0
+0x0
+0x6b74f03291620
+0x6
+0x1084210842108
+0x0
+0x1
+0x1
+0x1084210842108
+0x38e38e38e38e4
+0x3
+0x0
+0x1
+0x0
+0x0
+0x1084210842108
+0x1e817e140da606
+0x0
+0x138404e47479bc
+0x0
+0x18af28a09b282c
+0x7
+0x0
+0x136b27659d45e1
+0x180c050f788e9d
+0x2
+0xf3247ba684268
+0x1cb8edd57ec386
+0x0
+0x86547b7f056b2
+0x1
+0x1ed7119c9cbc99
+0x1
+0x86f62f56b6acf
+0x5
+0x17fdb867a65f49
+0x1
+0x29373242ee86
+0x93d9ee2a56807
+0x1
+0x511fc1f51b07d
+0x5413de2824025
+0x1
+0xc719e2cb233ec
+0x24c1be3f53876
+0x0
+0x1d00c0d55fed5c
+0x1
+0x397746fb6002c
+0x0
+0x309529204cb9d
+0x0
+0x1329a1f0e9ce8a
+0x1c9e6fa206c27
+0x0
+0x721fa39549d78
+0x1
+0x1bf9b5a4d4c9f9
+0x5
+0x555610bcacba6
+0x1
+0x0
+0x92e6aa878d594
+0x9f11674de3662
+0x2
+0x12b288a5518d3a
+0x1a05133cd5e0d3
+0x1
+0x5f8ae7fa6fa2f
+0x16ee73d1a313c9
+0x2
+0x77389f2d5d186
+0x1582ba7e1db12e
+0x0
+0x1e74baed4d8850
+0x1
+0x121b06c56eedd6
+0x1
+0xbee548e287412
+0x2
+0xf9af28198db5
+0x0
+0xc7b1afb88c541
+0x140ed4d7c420f2
+0x0
+0x197825563c6936
+0x0
+0x1dadcc9c6c3a57
+0x1
+0x1

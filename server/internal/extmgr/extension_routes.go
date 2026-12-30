@@ -373,6 +373,9 @@ func (ps *extensions) purgeMissing(w http.ResponseWriter, r *http.Request, id, a
 	ps.packageMu.Lock()
 	defer ps.packageMu.Unlock()
 	warnings, err := leftover(ps.reg.PurgeRetained(r.Context(), id, actor), nil)
+	if err == nil {
+		ps.h.syncExtensionNodesEverywhere(ps.runtimeContext(r.Context())) // its files on the computers go too
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		writeExtensionResponseError(w, r, http.StatusNotFound, "not_found", errNoExtension)

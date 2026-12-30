@@ -8,6 +8,7 @@
   "rollback_digest_mismatch": "The files of the previous version {version} changed after it was installed, so Persona cannot safely roll back. The current version was left unchanged.",
   "rollback_digest_missing": "The previous official version {version} has no saved package fingerprint, so Persona cannot safely verify a rollback. Reinstall a verified previous version or keep the current one.",
   "node_required": "Update Persona on this computer before changing the extension identity. Its existing data is preserved.",
+  "files_unknown": "Persona can't tell which installation the files on this computer belong to, so they were kept and the extension was not started here. To start over, uninstall it and delete its data while this computer is online, then install it again.",
   "node_unreachable_one": "Can't reach {machines}. Connect it, or remove it from this extension's computers, before changing the extension identity. Existing data is preserved.",
   "node_unreachable_other": "Can't reach {machines}. Connect them, or remove them from this extension's computers, before changing the extension identity. Existing data is preserved.",
   "node_outdated": "Update Persona on {machines} before changing the extension identity. Existing data is preserved.",

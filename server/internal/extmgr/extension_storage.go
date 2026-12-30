@@ -170,7 +170,10 @@ func (h *Manager) storageRoutes(api *http.ServeMux) {
 		defer ps.packageMu.Unlock()
 		purged, err := ps.reg.PurgeRetainedSpace(r.Context(), scope, in.Source, actorOr(r, "owner"))
 		var left *extension.LeftoverError
-		if errors.As(err, &left) {
+		if err == nil || errors.As(err, &left) {
+			h.syncExtensionNodesEverywhere(ps.runtimeContext(r.Context())) // its files on the computers go too
+		}
+		if left != nil {
 			h.logf("extensions: removing retained files in %s: %v", left.Path, left.Err)
 			writeExtensionResponseError(w, r, http.StatusInternalServerError, "cleanup_failed",
 				i18n.Err("extension-storage.cleanup_failed", i18n.Args{"path": left.Path}))

@@ -201,8 +201,8 @@ func putExtension(ctx context.Context, executor extensionExecutor, r extension.R
 		expectedUpdatedAt = &truncated
 	}
 	err = executor.QueryRow(ctx, `INSERT INTO plugins (id, source, origin, version, previous_version, manifest, granted, granted_digest, enabled,
-		config, remote, installed_at, updated_at, disabled_contributions, market_key, previous_origin, previous_market_key, public_id, previous_id, pack_off, builtin_predecessor, web_bundle_lineage, package_digest, previous_package_digest, legacy_data_owner)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $23, $24, $26, $27, $28, $31)
+		config, remote, installed_at, updated_at, disabled_contributions, market_key, previous_origin, previous_market_key, public_id, previous_id, pack_off, builtin_predecessor, web_bundle_lineage, package_digest, previous_package_digest, legacy_data_owner, node_data_since)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $23, $24, $26, $27, $28, $31, $12)
 		ON CONFLICT (id) DO UPDATE SET source = $2, origin = $3, version = $4, previous_version = $5, manifest = $6, granted = $7,
 		granted_digest = $8, enabled = $9, config = $10, remote = $11, updated_at = GREATEST($13, plugins.updated_at + interval '1 microsecond'), disabled_contributions = $14, market_key = $15,
 		previous_origin = $16, previous_market_key = $17, public_id = $18, previous_id = $19, pack_off = $23, builtin_predecessor = $24, web_bundle_lineage = $26, package_digest = $27,
@@ -226,14 +226,20 @@ func putExtension(ctx context.Context, executor extensionExecutor, r extension.R
 	}
 	if r.Source == extension.SourceInstalled && (r.NewInstallation || !r.ExpectedRetention.IsZero()) {
 		var matches bool
+		var since time.Time
 		err := executor.QueryRow(ctx, `DELETE FROM extension_retained_settings WHERE storage_id=$1 OR extension_key=$2
-			RETURNING storage_id=$1 AND extension_key=$2 AND installed_at=$3 AND provider=$4`,
-			r.StorageKey(), r.ID, r.ExpectedRetention, r.DataProvider()).Scan(&matches)
+			RETURNING storage_id=$1 AND extension_key=$2 AND installed_at=$3 AND provider=$4, coalesce(node_data_since, installed_at)`,
+			r.StorageKey(), r.ID, r.ExpectedRetention, r.DataProvider()).Scan(&matches, &since)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
 		if err == nil && !matches || err != nil && !r.ExpectedRetention.IsZero() {
 			return extension.ErrIdentity
+		}
+		if matches { // the data it takes back is as old as it was: a computer may have missed any number of reinstalls
+			if _, err := executor.Exec(ctx, `UPDATE plugins SET node_data_since=$2 WHERE id=$1`, r.StorageKey(), since); err != nil {
+				return err
+			}
 		}
 	}
 	names := append(slices.Clone(r.Aliases), r.ID)

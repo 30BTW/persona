@@ -355,6 +355,18 @@ A working supervisor started with the legacy complete policy keeps that exact po
 
 A manager downgrade while a role-filtered supervisor is working is a deliberate compatibility limit, not a seamless policy switch. The older manager presents the legacy complete fingerprint, so the node keeps the running process and its policy unchanged and refuses that send as busy; existing supervision delivery retry waits for idle, while a direct follow-up can receive the busy response. Once idle, the older manager's complete policy can be accepted normally. The node's supervision-policy fingerprint and busy guard are not relaxed for this downgrade case.
 
+### Extension data kept on computers (#50017)
+
+`plugin.node.sync` gains the optional `retained`, and the `plugin.node.identity` reply the optional `owned_slots`. Neither announces a capability or raises a protocol floor. The manager binds every installation on nodes with `plugin.node.identity` (v0.10.1 on), where it bound only renamed ones before.
+
+| Pair | What happens |
+| --- | --- |
+| New manager and new node | Slots uninstalled with their data kept are in `installed` and in `retained`: packages go, `data` stays. |
+| New manager, older node | `data` stays because the slot is in `installed`. The node keeps the packages of a bound slot until it is updated. It does not say which slots have files, so an unbound slot is used by name, as before: if the computer missed both a removal and a new installation, that installation can read the removed files. |
+| Older manager, new node | An older manager lists only installed extensions, so its sync still deletes the data of an uninstalled one. Upgrade the manager to keep it. |
+| Installation made by an older manager | It has no `node_data_since`. Unbound files are taken as its own. Files bound to another installation stay, and the program is not started on them. |
+| Reinstall made by an older manager while the computer was away, then another by the new one | The data is counted from the older manager's reinstall, so files bound to an installation before that are emptied. |
+
 ### Assistant command-gate rules and invalidation (#18457)
 
 `assistant.gate_rules` is an optional manager-to-extension call. It adds no manifest or gate-file field and does not raise the node protocol floor. An older extension's `unknown_method` or `no_contribution` answer leaves its static gate unchanged. A new manager still sends the merged static and dynamic rules through the existing `assistant.lark` response, so an older node can consume them on its normal lazy refresh.

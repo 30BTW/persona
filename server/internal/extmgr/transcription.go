@@ -18,6 +18,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/nodeslots"
 	"github.com/nwverse/persona/server/internal/extwire"
 )
 
@@ -136,7 +137,7 @@ func transcriptionInstallOf(r extension.Record) string {
 	case extension.SourceBuiltin, extension.SourceHubJSON:
 		return r.Source + ":" + r.ID
 	}
-	return r.Source + ":" + r.StorageKey() + "@" + strconv.FormatInt(extensionIdentityTimestamp(r.InstalledAt), 10)
+	return r.Source + ":" + r.StorageKey() + "@" + strconv.FormatInt(nodeslots.Stamp(r.InstalledAt), 10)
 }
 
 // transcriptionRef is the extension and contribution ref names: "" the built-in voice extension's (its

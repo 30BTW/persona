@@ -41,6 +41,28 @@ func (h *Host) owns(id string) bool {
 	return Owns(h.dir, id)
 }
 
+// ownedSlots are the slots with a directory this node made. A directory it cannot look into is an error, not an absent
+// one: the hub binds and starts an installation by it. Called with lifecycle held.
+func (h *Host) ownedSlots() ([]proto.PluginNodeStorageID, error) {
+	entries, err := os.ReadDir(h.dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	out := []proto.PluginNodeStorageID{}
+	for _, e := range entries {
+		if !e.IsDir() || !extension.ValidID(e.Name()) {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(h.dir, e.Name(), ownMark)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
+		if h.owns(e.Name()) {
+			out = append(out, proto.PluginNodeStorageID(e.Name()))
+		}
+	}
+	return out, nil
+}
+
 // has: the package of that version is here, and is the one with that digest.
 func (h *Host) has(p proto.PluginNodeProgram) bool {
 	h.lifecycle.Lock()

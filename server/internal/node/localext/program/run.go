@@ -366,8 +366,10 @@ func (h *Host) Handle(ctx context.Context, method string, raw json.RawMessage, s
 		for _, slot := range h.identities {
 			reply.Slots = append(reply.Slots, slot)
 		}
+		var err error
+		reply.OwnedSlots, err = h.ownedSlots()
 		h.lifecycle.Unlock()
-		return reply, nil
+		return reply, err
 	case "plugin.node.have":
 		var p proto.PluginNodeProgram
 		if err := json.Unmarshal(raw, &p); err != nil {

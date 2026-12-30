@@ -93,6 +93,9 @@ type PluginNodeIdentityReply struct {
 	Revision  int64                `json:"revision,omitempty"`
 	Slots     []PluginNodeIdentity `json:"slots,omitempty"`
 	Supported bool                 `json:"supported"`
+	// OwnedSlots are the slots the node has a directory of its own for: empty when there is none, absent from a node
+	// that does not say.
+	OwnedSlots []PluginNodeStorageID `json:"owned_slots,omitzero"`
 }
 
 func (p PluginNodeProgram) StorageKey() string {
@@ -150,8 +153,11 @@ type PluginNodeStart struct {
 }
 
 // PluginNodeSync: plugin.node.sync, everything that should run on the machine; the node stops the rest and removes
-// their packages, and the data of plugins no longer installed at all (not in Installed).
+// their packages, and the data of slots that are neither installed nor kept for a reinstall (not in Installed).
 type PluginNodeSync struct {
+	// Retained are the slots of Installed whose data alone stays: uninstalled with their data kept, or with no program
+	// to run here. A node that does not know the field keeps the packages of an identity-bound slot.
+	Retained []string `json:"retained,omitempty"`
 	// Revision fences even an empty uninstall snapshot against a newer installed run.
 	Revision       int64                `json:"revision,omitempty"`
 	Identity       bool                 `json:"identity,omitempty"`
@@ -217,6 +223,13 @@ type PluginNodeEvent struct {
 	Event    string                `json:"event"`
 	Params   PluginNodeEventParams `json:"params,omitempty"`
 }
+
+const (
+	// MethodPluginNodeIdentity binds installations to slots on a node, or asks what it has bound (PluginNodeIdentityRequest).
+	MethodPluginNodeIdentity = "plugin.node.identity"
+	// MethodPluginNodeStop stops one extension's program on a node; one that does not run is no error.
+	MethodPluginNodeStop = "plugin.node.stop"
+)
 
 // MethodPluginNodeHubCall is a node's request plugin.node.hub_call: a program on that computer calls one of the hub's
 // methods for extensions (docs/extensions/extensions.md "Programs running on computers"). The manager answers only

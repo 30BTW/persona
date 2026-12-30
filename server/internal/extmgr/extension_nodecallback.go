@@ -12,6 +12,7 @@ import (
 	contract "github.com/nwverse/persona/server/internal/extension/hostmodule"
 	"github.com/nwverse/persona/server/internal/extmgr/hostmodule"
 	"github.com/nwverse/persona/server/internal/extmgr/nodecallback"
+	"github.com/nwverse/persona/server/internal/extmgr/nodeslots"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -156,7 +157,7 @@ func (h *Manager) BindNodeStorageRun(ctx context.Context, machineID, extensionID
 		machineID,
 		pl.Record.StorageKey(),
 		pl.Record.InstalledAt,
-		extensionIdentityTimestamp(pl.Record.UpdatedAt),
+		nodeslots.Stamp(pl.Record.UpdatedAt),
 		processRun,
 	)
 	if err != nil {
@@ -215,7 +216,7 @@ func (h *Manager) routeNodeProgramHubCall(ctx context.Context, machineID string,
 		if pl != nil {
 			storageKey = pl.Record.StorageKey()
 			installed = pl.Record.InstalledAt
-			updatedAt = extensionIdentityTimestamp(pl.Record.UpdatedAt)
+			updatedAt = nodeslots.Stamp(pl.Record.UpdatedAt)
 			enabled = pl.Record.Enabled
 			publicRun = pl.Record.UsesPublicRuntime()
 			hasStorage = pl.Record.Granted.Storage != nil

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/hostmodule"
 	"github.com/nwverse/persona/server/internal/extmgr/nodecallback"
+	"github.com/nwverse/persona/server/internal/extmgr/nodeslots"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -101,7 +102,7 @@ func setupNodeCallbackFixture(t *testing.T, storagePerm *extension.StoragePermis
 			}
 		}
 	}
-	rev := extensionNodeRevision(reg.SnapshotExact("example-helper"))
+	rev := nodeslots.Revision(reg.SnapshotExact("example-helper"))
 	return h, mem, clock, rev
 }
 

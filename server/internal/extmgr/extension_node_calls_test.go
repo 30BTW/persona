@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/nodeslots"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -60,7 +61,7 @@ func TestNodeProgramHubCallScopes(t *testing.T) {
 	}
 	h.syncExtensionNodes(ctx, box)
 	reg.Get("example-helper").Record.Granted = extension.Permissions{Hub: []string{extension.ScopeKBWrite}} // write only
-	rev := extensionNodeRevision(reg.GetExact("example-helper"))
+	rev := nodeslots.Revision(reg.GetExact("example-helper"))
 
 	call := func(machine, method string, revision int64, params string) (json.RawMessage, error) {
 		raw, _ := json.Marshal(proto.PluginNodeHubCall{ID: proto.PluginNodeExtensionID("example-helper"), Revision: revision, Method: method, Params: proto.PluginNodeHubCallParams(params)})

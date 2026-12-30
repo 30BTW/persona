@@ -6986,7 +6986,13 @@ and the node follows (`node/localext/program/host.go`). Reconciliation runs on c
   Env vars `PERSONA_EXTENSION_ID`, `PERSONA_EXTENSION_DIR`, `PERSONA_EXTENSION_DATA` (also `PERSONA_EXTENSION_SOCKET` with `http`), clean environment (like installed hub extensions).
   If identical to the running program (version, config, secrets), leave it alone; stop the old version before changing versions; if the new version fails to start within 30 seconds, stop it, restart the previous version and report the error to the hub.
 - **Reconcile**: `plugin.node.sync` carries all desired `{id, version, digest}` and ids of hub-installed extensions: stop unwanted programs and delete their packages; keep current and previous versions for wanted programs (rollback);
-  delete data too when uninstalled on the hub, preserve data when merely disabled on this computer.
+  preserve data when merely disabled on this computer, and when uninstalled with **Keep its data** (packages go, `data` stays). Delete data only once the owner removed it.
+  The hub reads what is installed and what is kept from Postgres in one statement at every sync, so a computer that was away needs no uninstall message. If that read fails, no sync is sent.
+  Every installation is bound on the computer (`plugin.node.identity`) before its program first runs, one under development too. `node_data_since` on the installation and on what is kept says which installation the data continues from:
+  itself when new, or the one whose data a compatible reinstall took back. Files bound to an earlier installation were removed by the owner, and the slot is emptied before the program starts.
+  Files whose installation cannot be told stay, the program does not start there, and the extension's page says so (`server/internal/extmgr/nodeslots`).
+  An extension under development uses what is kept under its ID. With nothing kept it is a new installation from its first load on: a reload keeps its files, stopping development removes them.
+  Before the read, programs that are uninstalled, off or not picked for the computer are sent `plugin.node.stop`, so they stop even when the read fails.
 - **Lease**: the hub renews every 10 minutes (`plugin.node.renew`, 30 minutes); after 30 minutes without renewal, the node stops `keep_running: "lease"` programs (`lease_expired`),
   restarting when the hub returns. The hub checks `plugin.node.status` after a gap in its lease records, including a manager restart.
   If the expiry notification was lost, the next successful check triggers the same reconciliation as a reconnect, using the current installation, settings and selected computers.

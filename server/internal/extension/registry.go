@@ -160,6 +160,8 @@ type Extension struct {
 	problemErr error
 	// Legacy is a hub.json plugin's entry, as written (its command is a path on the machine, not in a package).
 	Legacy any
+	// DevelopedSince is when a SourceDev one was first loaded. A reload is an installation of its own and keeps this.
+	DevelopedSince time.Time
 }
 
 // WebBundleSnapshot returns a verified page from the installed package, when present.

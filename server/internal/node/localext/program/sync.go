@@ -12,7 +12,7 @@ import (
 )
 
 // sync stops what should not run here and removes its packages: of a plugin still to run, the version to run and
-// the one before it (what an upgrade falls back to); of one not installed any more, its data too. It removes only what
+// the one before it (what an upgrade falls back to); of one neither installed nor kept, its data too. It removes only what
 // this node made (owns): a directory without its mark is left alone, whatever its name (#1933).
 func (h *Host) identityRevision() int64 {
 	var revision int64
@@ -81,6 +81,10 @@ func (h *Host) syncRequest(p proto.PluginNodeSync) (proto.PluginNodeStates, erro
 		}
 		version, wanted := want[id]
 		if !wanted {
+			if slices.Contains(p.Retained, id) {
+				h.prune(id, "") // Uninstalled with its data kept: there is nothing to roll back to.
+				continue
+			}
 			if slices.ContainsFunc(p.InstalledSlots, func(s proto.PluginNodeIdentity) bool { return s.StorageID.String() == id }) {
 				// Disabled migrated installations retain rollback packages as well as data.
 				continue
