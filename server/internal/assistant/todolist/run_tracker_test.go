@@ -234,19 +234,27 @@ func TestRouteCardStateChangeAndHelpers(t *testing.T) {
 	var tracker todolist.RunTracker
 	var marked []string
 	treeRefreshed := 0
-	events := todolist.RunEvents[fakeTodo]{
-		Tracker:     &tracker,
-		Canonical:   func(m string) string { return m },
-		FoldedUnder: func(mid, sid string) (string, string, string, string) { return "", "", "", "" },
-		ReadRuns: func(fn func(map[[2]string]string, map[string]*fakeTodo)) {
-			fn(active, todos)
-		},
-		Meta:              func(f *fakeTodo) (*time.Time, string) { return f.seenAt, f.partOf },
-		ParkedInteraction: func(f *fakeTodo) string { return f.parkedID },
-		Mark:              func(m string, _ bool) { marked = append(marked, m) },
-		IsTreeMachine:     func(m string) bool { return m == "tree-box" },
-		RefreshTree:       func() { treeRefreshed++ },
+	foldPlace := func(mid, sid string) (string, string, string, string, []string) {
+		switch sid {
+		case "nested-leaf":
+			return "", "top-unrelated", "", "", []string{"run-child"}
+		case "side-leaf":
+			return "", "top-unrelated", "", "run-child", nil
+		default:
+			return "", "", "", "", nil
+		}
 	}
+	events := todolist.NewRunEvents(
+		&tracker,
+		func(m string) string { return m },
+		foldPlace,
+		func(fn func(map[[2]string]string, map[string]*fakeTodo)) { fn(active, todos) },
+		func(f *fakeTodo) (*time.Time, string) { return f.seenAt, f.partOf },
+		func(f *fakeTodo) string { return f.parkedID },
+		func(m string, _ bool) { marked = append(marked, m) },
+		func(m string) bool { return m == "tree-box" },
+		func() { treeRefreshed++ },
+	)
 
 	// Unrelated session on non-tree machine: neither marks nor refreshes tree.
 	events.CardStateChanged(proto.Interaction{ID: "ix-1", MachineID: "box", SessionID: "unrelated"})
@@ -267,6 +275,29 @@ func TestRouteCardStateChangeAndHelpers(t *testing.T) {
 	})
 	if len(marked) != 2 || marked[0] != "box" || marked[1] != "parent-box" {
 		t.Fatalf("linked folded card expected [box parent-box], got %v", marked)
+	}
+
+	// Nested folded card whose intermediate via ancestor is bound to a task must mark mid.
+	marked = nil
+	events.CardStateChanged(proto.Interaction{ID: "ix-via", MachineID: "box", SessionID: "nested-leaf"})
+	if len(marked) != 1 || marked[0] != "box" {
+		t.Fatalf("via-ancestor folded card expected [box], got %v", marked)
+	}
+
+	// Folded card whose explicit FoldedUnder diverges from current foldPlacement skips stale via rows.
+	marked = nil
+	events.CardStateChanged(proto.Interaction{
+		ID: "ix-via-diverged", MachineID: "box", SessionID: "nested-leaf", FoldedUnder: "other-parent",
+	})
+	if len(marked) != 0 {
+		t.Fatalf("diverged FoldedUnder unexpectedly marked %v", marked)
+	}
+
+	// Folded card whose inferred side from foldPlacement is bound to a task must mark mid.
+	marked = nil
+	events.CardStateChanged(proto.Interaction{ID: "ix-side", MachineID: "box", SessionID: "side-leaf"})
+	if len(marked) != 1 || marked[0] != "box" {
+		t.Fatalf("inferred-side folded card expected [box], got %v", marked)
 	}
 
 	// Parked interaction evidence ID also triggers mark on the interaction's machine.

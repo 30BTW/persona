@@ -116,18 +116,15 @@ func (b *todoBook) withActiveRunsRead(fn func(map[[2]string]string, map[string]*
 }
 
 func (s *Service) todoRunEvents() todolist.RunEvents[Todo] {
-	return todolist.RunEvents[Todo]{
-		Tracker: &s.todoListResponses.runTracker, Canonical: s.canonical, ReadRuns: s.todos.withActiveRunsRead,
-		Meta:        func(t *Todo) (*time.Time, string) { return t.SeenAt, t.PartOf },
-		FoldedUnder: s.foldedUnderWithMachine,
-		ParkedInteraction: func(t *Todo) string {
+	return todolist.NewRunEvents(&s.todoListResponses.runTracker, s.canonical, s.foldPlacement, s.todos.withActiveRunsRead,
+		func(t *Todo) (*time.Time, string) { return t.SeenAt, t.PartOf },
+		func(t *Todo) string {
 			if t.DoneAt == nil && hasParkInteractionLink(t.Supervision) {
 				return t.Supervision.Parked.Evidence.InteractionID
 			}
 			return ""
 		},
-		Mark: s.markTodoRunsChanged, IsTreeMachine: s.directionTreeMachine, RefreshTree: func() { s.refreshDirectionTree(false) },
-	}
+		s.markTodoRunsChanged, s.directionTreeMachine, func() { s.refreshDirectionTree(false) })
 }
 
 func todoRunsChangedForSessions(s *Service, source, machine string, sessions []proto.Session, refreshTree bool) bool {

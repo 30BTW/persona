@@ -62,13 +62,13 @@ func applyWorkspaceTerminalSection(row *listedTodo, phase assistantwire.CoreTask
 func (port briefTodoPort) WorkspaceBoardRevision(ctx context.Context, query modapi.WorkspaceBoardQuery) (string, error) {
 	s := port.s
 	views, known := s.viewBook.Views()
-	_, _, stale := s.viewBook.TaskFingerprints(&s.revision, 0)
+	taskFPs, _, stale := s.viewBook.TaskFingerprints(&s.revision, 0)
 	if query.StaleAfter != 0 || !known || stale {
 		return "", nil
 	}
 	cfg := s.todoListSettings(ctx)
 	return workspace.BoardRevisionDigest(ctx, s.todoListSource(ctx),
-		s.revision.Instance(), s.viewBook.Now(), cfg.Zone.Location(), todoRevisionPrefsOf(cfg), s.todoDirectionLabels(ctx, cfg), views)
+		s.revision.Instance(), s.viewBook.Now(), cfg.Zone.Location(), todoRevisionPrefsOf(cfg), s.todoDirectionLabels(ctx, cfg), views, taskFPs)
 }
 
 func (port briefTodoPort) WorkspaceBoard(ctx context.Context, query modapi.WorkspaceBoardQuery) (*modapi.WorkspaceBoard, error) {

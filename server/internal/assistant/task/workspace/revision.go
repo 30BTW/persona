@@ -1,11 +1,13 @@
 package workspace
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +28,7 @@ func BoardRevisionDigest(
 	prefs any,
 	labels map[string]string,
 	views projection.RevisionViews,
+	taskFPs [][32]byte,
 ) (string, error) {
 	sourceKey, _, ok, err := source.ValidatorSnapshot(ctx)
 	if err != nil || !ok {
@@ -49,8 +52,16 @@ func BoardRevisionDigest(
 		Labels:   labels,
 		Views:    views,
 	})
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:16]), nil
+	digest := sha256.New()
+	digest.Write(raw)
+	if len(taskFPs) > 0 {
+		sorted := slices.Clone(taskFPs)
+		slices.SortFunc(sorted, func(a, b [32]byte) int { return bytes.Compare(a[:], b[:]) })
+		for _, fp := range sorted {
+			digest.Write(fp[:])
+		}
+	}
+	return hex.EncodeToString(digest.Sum(nil)[:16]), nil
 }
 
 // StaleBoardExcluded reports whether an open board row is still fresh relative to staleAfter

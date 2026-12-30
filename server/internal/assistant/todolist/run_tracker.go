@@ -231,60 +231,95 @@ func ActiveRunTodoIDs(machines map[string]bool, activeBySession map[[2]string]st
 
 // RunEvents adapts the host's task index and notification hooks for run/card change filtering.
 type RunEvents[T any] struct {
-	Tracker           *RunTracker
-	Canonical         func(string) string
-	FoldedUnder       func(mid, sid string) (underMid, under, as, side string)
-	ReadRuns          func(func(activeBySession map[[2]string]string, todos map[string]*T))
-	Meta              func(*T) (*time.Time, string)
-	ParkedInteraction func(*T) string
-	Mark              func(machine string, refreshTree bool)
-	IsTreeMachine     func(machine string) bool
-	RefreshTree       func()
+	tracker           *RunTracker
+	canonical         func(string) string
+	foldPlacement     func(mid, sid string) (underMid, under, as, side string, via []string)
+	readRuns          func(func(activeBySession map[[2]string]string, todos map[string]*T))
+	meta              func(*T) (*time.Time, string)
+	parkedInteraction func(*T) string
+	mark              func(machine string, refreshTree bool)
+	isTreeMachine     func(machine string) bool
+	refreshTree       func()
+}
+
+// NewRunEvents builds a RunEvents router from host callbacks.
+func NewRunEvents[T any](
+	tracker *RunTracker,
+	canonical func(string) string,
+	foldPlacement func(mid, sid string) (underMid, under, as, side string, via []string),
+	readRuns func(func(activeBySession map[[2]string]string, todos map[string]*T)),
+	meta func(*T) (*time.Time, string),
+	parkedInteraction func(*T) string,
+	mark func(machine string, refreshTree bool),
+	isTreeMachine func(machine string) bool,
+	refreshTree func(),
+) RunEvents[T] {
+	return RunEvents[T]{
+		tracker:           tracker,
+		canonical:         canonical,
+		foldPlacement:     foldPlacement,
+		readRuns:          readRuns,
+		meta:              meta,
+		parkedInteraction: parkedInteraction,
+		mark:              mark,
+		isTreeMachine:     isTreeMachine,
+		refreshTree:       refreshTree,
+	}
 }
 
 // SessionsChanged marks machine only when a linked task run changed in a task-list-visible way.
 func (r RunEvents[T]) SessionsChanged(source, machine string, sessions []proto.Session, refreshTree bool) bool {
-	machine = r.Canonical(machine)
+	machine = r.canonical(machine)
 	var watched map[string][]time.Time
-	r.ReadRuns(func(active map[[2]string]string, todos map[string]*T) {
-		watched = WatchedRunsOn(machine, active, todos, r.Meta)
+	r.readRuns(func(active map[[2]string]string, todos map[string]*T) {
+		watched = WatchedRunsOn(machine, active, todos, r.meta)
 	})
-	if !r.Tracker.Changed(source, machine, watched, sessions) {
+	if !r.tracker.Changed(source, machine, watched, sessions) {
 		return false
 	}
-	r.Mark(machine, refreshTree)
+	r.mark(machine, refreshTree)
 	return true
 }
 
 // CardStateChanged marks linked task machines and refreshes the direction tree as needed for ix.
 func (r RunEvents[T]) CardStateChanged(ix proto.Interaction) {
-	mid := r.Canonical(ix.MachineID)
-	underMid, under, _, _ := r.FoldedUnder(mid, ix.SessionID)
-	if under == "" && ix.FoldedUnder != "" {
-		under, underMid = ix.FoldedUnder, ix.FoldedUnderMachineID
+	mid := r.canonical(ix.MachineID)
+	underMid, under, _, side, via := r.foldPlacement(mid, ix.SessionID)
+	foldedUnder, foldedUnderMid, foldedSide := ix.FoldedUnder, ix.FoldedUnderMachineID, ix.FoldedSide
+	if foldedUnder == "" && under != "" {
+		foldedUnder, foldedUnderMid, foldedSide = under, underMid, side
 	}
 	parentMid := ""
-	if under != "" {
-		if underMid != "" {
-			parentMid = r.Canonical(underMid)
+	if foldedUnder != "" {
+		if foldedUnderMid != "" {
+			parentMid = r.canonical(foldedUnderMid)
 		} else {
-			parentMid = r.Canonical(mid)
+			parentMid = mid
 		}
 	}
 	linked := func(machine, sid, side, ixID string) (ok bool) {
-		r.ReadRuns(func(active map[[2]string]string, todos map[string]*T) {
-			ok = CardLinkedToRun(machine, sid, side, ixID, active, todos, r.ParkedInteraction)
+		r.readRuns(func(active map[[2]string]string, todos map[string]*T) {
+			ok = CardLinkedToRun(machine, sid, side, ixID, active, todos, r.parkedInteraction)
 		})
 		return ok
 	}
-	notifyMid, notifyParent := CardNotifyMachines(mid, parentMid, ix.SessionID, under, ix.FoldedSide, ix.ID, linked)
+	notifyMid, notifyParent := CardNotifyMachines(mid, parentMid, ix.SessionID, foldedUnder, foldedSide, ix.ID, linked)
+	// Match fleetinventory.FileCards: folded cards are also filed under every intermediate via ancestor on mid.
+	if !notifyMid && mid != "" && under != "" && foldedUnder == under {
+		for _, row := range via {
+			if linked(mid, row, "", "") {
+				notifyMid = true
+				break
+			}
+		}
+	}
 	if notifyMid {
-		r.Mark(mid, true)
+		r.mark(mid, true)
 	}
 	if notifyParent {
-		r.Mark(parentMid, true)
+		r.mark(parentMid, true)
 	}
-	if !notifyMid && !notifyParent && (r.IsTreeMachine(mid) || (parentMid != "" && r.IsTreeMachine(parentMid))) {
-		r.RefreshTree()
+	if !notifyMid && !notifyParent && (r.isTreeMachine(mid) || (parentMid != "" && r.isTreeMachine(parentMid))) {
+		r.refreshTree()
 	}
 }
