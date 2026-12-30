@@ -1106,13 +1106,13 @@ func (s *Service) cleanAutoReview(ctx context.Context, a AutoReview) {
 // reviewerSessions are the reviewers linked to the todos (machine, session): hidden from the session lists, quiet.
 func (s *Service) reviewerSessions() map[[2]string]bool {
 	rev, keys := s.sessionReviewComp().ReviewerKeys(context.Background())
-	return s.todos.indexCache.Reviewers(s.todos.gen.Load(), rev, keys, s.withTodoIndexSnapshot)
+	return s.todos.reviewers(rev, keys)
 }
 
 // reviewerSessionsLocked is reviewerSessions with s.todos.mu held.
 func (s *Service) reviewerSessionsLocked() map[[2]string]bool {
 	rev, keys := s.sessionReviewComp().ReviewerKeys(context.Background())
-	return s.todos.indexCache.ReviewersLocked(s.todos.gen.Load(), rev, keys, s.buildTodoIndexSnapshotLocked)
+	return s.todos.indexCache.ReviewersLocked(s.todos.gen.Load(), rev, keys, s.todos.buildIndexLocked)
 }
 
 // mustSessionReviews returns the persisted explicit-review records when the store can be read, otherwise none.

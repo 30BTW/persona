@@ -472,24 +472,7 @@ func (s *Service) supervisedTurn(machine, session string, start time.Time) bool 
 	if s.ensureTodosLoaded(context.Background()) != nil {
 		return false // the to-dos cannot be read: pushed as ever
 	}
-	key := [2]string{s.canonical(machine), session}
-	supervised := func(t *Todo) bool { return t.Supervision != nil && t.Supervision.Supervisor != "" }
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	if t := s.todos.todos[s.todos.activeBySession[key]]; t != nil && t.DoneAt == nil {
-		return supervised(t)
-	}
-	for _, t := range s.todos.todos {
-		if t.DoneAt == nil || start.IsZero() || t.DoneAt.Before(start) || !supervised(t) {
-			continue
-		}
-		for _, a := range t.Agents {
-			if a.MachineID == key[0] && a.SessionID == key[1] && a.ReleasedAt == nil && a.DismissedAt == nil {
-				return true
-			}
-		}
-	}
-	return false
+	return s.todos.turnSupervised([2]string{s.canonical(machine), session}, start)
 }
 
 // chatBridgeFinish: sess runs in a Lark chat bridge (sessionorigin.ChatBridge: its own pane, the Agents rows' "Lark

@@ -73,7 +73,7 @@ func (s *Service) waitUntilCaller(ctx context.Context, machine, session string) 
 		return Todo{}, false
 	}
 	canon := s.canonical(machine)
-	t, ok := s.openTodoOfAgent(canon, session)
+	t, ok := s.todos.activeTodo([2]string{canon, session})
 	if !ok || t.DoneAt != nil {
 		return Todo{}, false
 	}

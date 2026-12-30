@@ -23,10 +23,6 @@ const compactRecoveryBytes = 6 * 1024
 
 type compactRecoveryData = prompts.CompactRecovery
 
-func recoveryTodoInScope(t Todo, session string, main bool) bool {
-	return main || truth.InScope(session, "", t.Origin, t.DirectionID, t.ConversationID) || t.Supervision != nil && t.Supervision.Supervisor == session
-}
-
 // compactRecoverySource reads only records in this managed conversation's scope. Agent outcomes are deliberately
 // excluded from user decisions. Thread/card/manual choices retain their own durable provenance.
 func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) compactRecoveryData {
@@ -38,7 +34,7 @@ func (s *Service) compactRecoverySource(ctx context.Context, p ContextParams) co
 	main := cfg.Main == p.SessionID && cfg.mainRouteMachine() == p.MachineID
 	leader := s.runtimeLeadEligible(ctx, p.SessionID) && s.sameMachine(p.MachineID, s.directionMachine(ctx, cfg, p.SessionID))
 	loadErr := s.ensureTodosLoaded(ctx)
-	worker, isWorker := s.openTodoOfAgent(p.MachineID, p.SessionID)
+	worker, isWorker := s.todos.activeTodo([2]string{p.MachineID, p.SessionID})
 	// The owner's other conversations read their own scope, as a leader does, once the budget admits them (#24669).
 	if !main && !leader && !isWorker && s.compactRecoveryBudget(ctx, p) == 0 {
 		return out
@@ -187,7 +183,7 @@ func (s *Service) compactRecoveryBudget(ctx context.Context, p ContextParams) in
 		return compactRecoveryBytes
 	}
 	if s.ensureTodosLoaded(ctx) == nil {
-		if _, ok := s.openTodoOfAgent(p.MachineID, p.SessionID); ok {
+		if _, ok := s.todos.activeTodo([2]string{p.MachineID, p.SessionID}); ok {
 			return 3 * 1024
 		}
 	}
@@ -370,14 +366,7 @@ func (h waitHost) ReadWaits(ctx context.Context, p *truth.Projection) {
 }
 
 func (s *Service) recoveryTodos(ctx context.Context, sid string, main bool, worker Todo, isWorker bool) ([]Todo, map[string]bool) {
-	var todos []Todo
-	s.todos.mu.RLock()
-	for _, t := range s.todos.todos {
-		if isWorker && t.ID == worker.ID || !isWorker && recoveryTodoInScope(*t, sid, main) {
-			todos = append(todos, copyTodoLocked(t))
-		}
-	}
-	s.todos.mu.RUnlock()
+	todos := s.todos.recoveryTasks(sid, main, worker.ID, isWorker)
 	hidden := s.privateSeats(ctx, sid)
 	todos = slices.DeleteFunc(todos, func(t Todo) bool {
 		return hidden[t.Origin] || hidden[t.DirectionID] || hidden[t.ConversationID] || t.Supervision != nil && hidden[t.Supervision.Supervisor]

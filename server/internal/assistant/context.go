@@ -44,7 +44,7 @@ func (s *Service) ackViewErrors(ctx context.Context, p ContextParams) {
 
 func (s *Service) compactionProfile(ctx context.Context, p ContextParams) compaction.CompactionProfile {
 	_ = s.ensureTodosLoaded(ctx)
-	_, worker := s.openTodoOfAgent(p.MachineID, p.SessionID)
+	_, worker := s.todos.activeTodo([2]string{p.MachineID, p.SessionID})
 	seat, ok := s.activeSupervisor(ctx, p.SessionID)
 	return compaction.Select(worker || (ok && seat.IsSpace()) || s.settings(ctx).Lists.Has(p.SessionID) || s.isMain(ctx, p.SessionID) || s.isLeader(ctx, p.SessionID) || s.isBackgroundSession(ctx, p.SessionID) || s.ordinarySideEligible(ctx, p.SessionID))
 }

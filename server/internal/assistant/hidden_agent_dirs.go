@@ -104,11 +104,8 @@ func (s *Service) directorySessionSupervised(machine, sid string) bool {
 	if loaded {
 		s.logicalHistory().InOrder(func() { s.syncLinkedTodoTokens(); s.sweepSourceReports() })
 	}
-	key := [2]string{s.canonical(machine), sid}
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	t := s.todos.todos[s.todos.activeBySession[key]]
-	return t != nil && t.DoneAt == nil && t.Supervision != nil && t.Supervision.Supervisor != ""
+	supervised, _ := s.todos.supervisionStatus([2]string{s.canonical(machine), sid})
+	return supervised
 }
 
 // hiddenDirSetting is persona_settings agents.hidden_dirs, the same get / add / remove as

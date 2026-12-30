@@ -384,10 +384,8 @@ func (s *Service) deleteConversationWithOptions(ctx context.Context, machine, id
 		return false, err
 	}
 	visitOpenTodos := func(yield func(origin, supervisor string) bool) {
-		s.todos.mu.RLock()
-		defer s.todos.mu.RUnlock()
-		for _, task := range s.todos.todos {
-			if task.DoneAt == nil && !task.Cancelled() && !yield(task.Origin, supervisorOf(*task)) {
+		for _, p := range s.todos.parties() {
+			if p.open && !p.cancelled && !yield(p.origin, p.supervisor) {
 				return
 			}
 		}

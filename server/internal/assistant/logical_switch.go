@@ -1809,22 +1809,11 @@ func (s *Service) segmentTodos(ctx context.Context, sid, machine, summary string
 	if sid == "" || s.ensureTodosLoaded(ctx) != nil {
 		return receipts
 	}
-	var todos []Todo
 	hidden := s.privateSeats(ctx, sid)
 	if hidden == nil {
 		return receipts
 	}
-	s.todos.mu.RLock()
-	for _, t := range s.todos.todos {
-		sup := ""
-		if t.Supervision != nil {
-			sup = t.Supervision.Supervisor
-		}
-		if !hidden[sup] && !hidden[t.Origin] && !hidden[t.DirectionID] && !hidden[t.ConversationID] && truth.InScope(sid, sup, t.Origin, t.DirectionID, t.ConversationID) {
-			todos = append(todos, copyTodoLocked(t))
-		}
-	}
-	s.todos.mu.RUnlock()
+	todos := s.todos.segmentTasks(sid, hidden)
 	waits := truth.Read(ctx, waitHost{s, todos, machine, sid, nil, hidden, nil})
 	waits.AuditSummary(summary, s.logf)
 	var ptrs []segmentrotate.OpenTodoPointer

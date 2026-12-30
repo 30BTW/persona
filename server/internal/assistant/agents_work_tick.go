@@ -135,7 +135,7 @@ func (s *Service) workGuard(v *workView, e db.SessionWork, ownCard bool) (proto.
 		return c, "held: its task is parked" // a turn of its agent would end the parking (parked.go)
 	}
 	if why := turnrecovery.WorkGuardSessionReason(c, ok, e.Work, e.InteractionID, ownCard, sameTurn(c, e.TurnAt), turnread.OwnerQueuedInput(c), models.SessionTurnErrorCode(c), func() bool {
-		_, open := s.openTodoOfAgent(e.MachineID, e.SessionID)
+		_, open := s.todos.activeTodo([2]string{e.MachineID, e.SessionID})
 		protected := !e.Work.ResetsAt.IsZero() && s.protectedQuotaWait(v.ctx, e.MachineID, c)
 		return turnread.MechanicalWakeSurvivesIdle(e.Work, protected, open)
 	}); why != "" {
@@ -146,7 +146,7 @@ func (s *Service) workGuard(v *workView, e db.SessionWork, ownCard bool) (proto.
 		if !allow {
 			return c, why
 		}
-		if _, linked := s.openTodoOfAgent(e.MachineID, c.SessionID); !turnrecovery.OwnsTransientRetry(c, inbox, linked) {
+		if _, linked := s.todos.activeTodo([2]string{e.MachineID, c.SessionID}); !turnrecovery.OwnsTransientRetry(c, inbox, linked) {
 			return c, "unmanaged session"
 		}
 	}
@@ -230,7 +230,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 	retrySess := c
 	if e.Work.On == proto.WaitTransient {
 		if !c.Assistant && sw.transientOn() {
-			if todo, open := s.openTodoOfAgent(k[0], k[1]); open && s.tasks.starts.TaskStartOnWay(todo.ID) {
+			if todo, open := s.todos.activeTodo([2]string{k[0], k[1]}); open && s.tasks.starts.TaskStartOnWay(todo.ID) {
 				return
 			}
 			if e.Retries == 0 && !e.Turn1FailoverDone && len(c.Queued) == 0 && c.QueuedRelayed == 0 {

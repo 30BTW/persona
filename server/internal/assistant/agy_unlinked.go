@@ -5,10 +5,8 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -82,28 +80,16 @@ func (s *Service) agyUnlinkedDetail(ctx context.Context, t Todo, panes []turns.U
 			pane.HiddenByDirectory() || pane.IsDeleted() || pane.Archived || runSpace(pane) != space {
 			continue
 		}
-		s.todos.mu.RLock()
-		active := s.todos.todos[t.ID]
-		var link *TodoAgent
-		if active != nil {
-			for i := range active.Agents {
-				a := &active.Agents[i]
-				if a.MachineID == ref.MachineID && a.SessionID == ref.SessionID && a.LinkedAt.Truncate(time.Microsecond).Equal(ref.LinkedAt.Truncate(time.Microsecond)) && a.ReleasedAt == nil && a.DismissedAt == nil {
-					link = a
-					break
-				}
-			}
+		linkCwd, linked, held := s.todos.paneClaims(t.ID, [2]string{ref.MachineID, ref.SessionID}, ref.LinkedAt)
+		if !linked {
+			continue
 		}
-		if link != nil {
-			dir := cmp.Or(sessionDir(pane), link.Cwd)
-			p := prompts.AgyUnlinkedPane{}
-			if !ref.LinkedAt.IsZero() && proto.NodeAbs(dir) {
-				p.Pane = ref.MachineID + "/" + pane.SessionID
-				p.Candidates = s.agyCandidatesLocked(t.ID, ref, proto.NodeKey(dir), space, l.list)
-			}
-			detail.Panes = append(detail.Panes, p)
+		p := prompts.AgyUnlinkedPane{}
+		if dir := cmp.Or(sessionDir(pane), linkCwd); !ref.LinkedAt.IsZero() && proto.NodeAbs(dir) {
+			p.Pane = ref.MachineID + "/" + pane.SessionID
+			p.Candidates = s.agyCandidates(ref, proto.NodeKey(dir), space, l.list, held)
 		}
-		s.todos.mu.RUnlock()
+		detail.Panes = append(detail.Panes, p)
 	}
 	if len(detail.Panes) == 0 {
 		return shortReason
@@ -111,19 +97,11 @@ func (s *Service) agyUnlinkedDetail(ctx context.Context, t Todo, panes []turns.U
 	return strings.TrimSpace(prompts.RenderAgyUnlinked(detail))
 }
 
-// agyCandidatesLocked reads retained links and current responsibilities together with the live task link.
-func (s *Service) agyCandidatesLocked(todo string, ref turns.UnlinkedPane, dir, space string, list []proto.Session) []string {
+// agyCandidates are the listed panes in dir and space that no other to-do holds.
+func (s *Service) agyCandidates(ref turns.UnlinkedPane, dir, space string, list []proto.Session, held []SessionRef) []string {
 	taken := map[string]bool{}
-	for _, t := range s.todos.todos {
-		if t.ID == todo {
-			continue
-		}
-		for _, a := range t.Agents {
-			if a.MachineID == ref.MachineID && a.ReleasedAt == nil && a.DismissedAt == nil {
-				taken[a.SessionID] = true
-			}
-		}
-		if r := t.Responsible; t.DoneAt == nil && r != nil && r.Kind == db.ResponsibleSession && (r.MachineID == "" || s.sameMachine(r.MachineID, ref.MachineID)) {
+	for _, r := range held {
+		if r.MachineID == "" || s.sameMachine(r.MachineID, ref.MachineID) {
 			taken[r.SessionID] = true
 		}
 	}

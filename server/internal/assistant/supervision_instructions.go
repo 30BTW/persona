@@ -121,7 +121,7 @@ func (h *supervisionPolicyHost) AgentCallTarget(ctx context.Context, cm, cs, m, 
 	if err != nil {
 		return supervisionpolicy.AgentCallTarget{}, false, nil
 	}
-	t, open := h.s.openTodoOfAgent(am.ID, c.SessionID)
+	t, open := h.s.todos.activeTodo([2]string{am.ID, c.SessionID})
 	if !open {
 		t, open = h.s.closedTodoOfAgent(am.ID, c.SessionID) // its bool means "found"; Open below reads the ledger
 	}

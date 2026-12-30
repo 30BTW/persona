@@ -119,18 +119,6 @@ func withClubAgentTodoArgs(tools []proto.Tool) []proto.Tool {
 	return tools
 }
 
-// clubAgentRunOf is the open to-do that follows personal Agent session key.
-func (s *Service) clubAgentRunOf(key string) (Todo, bool) {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	for _, t := range s.todos.todos {
-		if t.DoneAt == nil && t.ExternalRun != nil && t.ExternalRun.Source == clubAgentRunSource && string(t.ExternalRun.RunID) == key {
-			return copyTodoLocked(t), true
-		}
-	}
-	return Todo{}, false
-}
-
 // clubAgentTracked follows a club write that went through on a to-do and returns res with a line saying which. The tool's
 // own result is never turned into a failure: a run Persona cannot follow is only logged.
 func (s *Service) clubAgentTracked(ctx context.Context, session, name string, args json.RawMessage, b clubAgentBinding, res proto.ToolResult) proto.ToolResult {
@@ -156,7 +144,7 @@ func (s *Service) clubAgentTracked(ctx context.Context, session, name string, ar
 	}
 	var todo Todo
 	created := false
-	switch linked, ok := s.clubAgentRunOf(key); {
+	switch linked, ok := s.todos.clubRun(key); {
 	case b.todoID != "":
 		t, ok := s.todoNow(b.todoID)
 		if !ok || t.DoneAt != nil {
@@ -253,15 +241,7 @@ func (s *Service) pollClubAgentRuns(ctx context.Context, now time.Time) {
 	if s.ext == nil || !s.externalRunSupervisionEnabled(ctx) {
 		return
 	}
-	var ids []string
-	s.todos.mu.RLock()
-	for id, t := range s.todos.todos {
-		if t.DoneAt == nil && t.ExternalRun != nil && t.ExternalRun.Source == clubAgentRunSource {
-			ids = append(ids, id)
-		}
-	}
-	s.todos.mu.RUnlock()
-	s.clubAgents.Poll(ctx, clubAgentHost{s}, ids, now)
+	s.clubAgents.Poll(ctx, clubAgentHost{s}, s.todos.clubRunIDs(), now)
 }
 
 // clubAgentHost is the Service as the personal Agent follower sees it.

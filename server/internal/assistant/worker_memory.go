@@ -650,30 +650,13 @@ func (s *Service) retryWorkerOutcomes() {
 // workerTodoOf is the open todo a worker belongs to, or its most recently completed one after triage closed it. Project
 // ownership comes from that todo, never from its title. Released and dismissed agents no longer confer ownership.
 func (s *Service) workerTodoOf(ctx context.Context, machine, session string) (Todo, bool) {
-	if t, ok := s.openTodoOfAgent(machine, session); ok {
+	if t, ok := s.todos.activeTodo([2]string{machine, session}); ok {
 		return t, true
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return Todo{}, false
 	}
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	var found *Todo
-	for _, t := range s.todos.todos {
-		if t.DoneAt == nil || found != nil && !t.DoneAt.After(*found.DoneAt) {
-			continue
-		}
-		for _, a := range t.Agents {
-			if a.MachineID == machine && a.SessionID == session && a.ReleasedAt == nil && a.DismissedAt == nil {
-				found = t
-				break
-			}
-		}
-	}
-	if found == nil {
-		return Todo{}, false
-	}
-	return copyTodoLocked(found), true
+	return s.todos.lastFinishedWork([2]string{machine, session})
 }
 
 // workerPinnedCwd uses the directory already recorded on the todo's agent. It avoids a synchronous node read on the

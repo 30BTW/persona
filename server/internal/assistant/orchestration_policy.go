@@ -247,7 +247,7 @@ func (s *Service) tryAutonomousPreparedCard(ctx context.Context, ix *proto.Inter
 		return s.autonomyEngine().PrepareSwitch(ctx, s.store(), *ix, operation, func(ctx context.Context) (autonomy.TrustDecision, string, bool) {
 			caller := s.autonomousCaller(ctx, ix.MachineID, ix.SessionID)
 			valid := !s.isPrivacySpaceOutbound(ctx, *ix) && s.ensureTodosLoaded(ctx) == nil
-			t, open := s.openTodoOfAgent(ix.MachineID, ix.SessionID)
+			t, open := s.todos.activeTodo([2]string{ix.MachineID, ix.SessionID})
 			if !open || !valid {
 				return caller, "", valid
 			}

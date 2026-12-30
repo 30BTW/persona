@@ -17,8 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const highlightsUrgentDueWindow = 24 * time.Hour
-
 func (s *Service) agentsHighlightsRoutes() {
 	s.handle("GET /api/v1/agents/highlights", func(w http.ResponseWriter, r *http.Request) {
 		apierr.WriteJSON(w, s.agentsHighlightsAt(r.Context(), time.Now().UTC(), clock.System{}.Now()))
@@ -153,27 +151,7 @@ func (s *Service) agentsHighlightsAt(ctx context.Context, nowTime time.Time, now
 
 func (s *Service) highlightsTodoIndex(ctx context.Context, now time.Time) (map[string]highlightsTodoInfo, map[[2]string]string) {
 	_, _ = s.loadTodoInventory(ctx)
-	t := &s.todos
-	t.mu.RLock()
-	defer t.mu.RUnlock()
-	byID := make(map[string]highlightsTodoInfo, len(t.todos))
-	for id, td := range t.todos {
-		if td == nil || td.DoneAt != nil || td.Quiet {
-			continue
-		}
-		byID[id] = highlightsTodoInfo{
-			title:       strings.TrimSpace(td.Title),
-			urgent:      todoIsUrgent(td, now),
-			directionID: strings.TrimSpace(td.DirectionID),
-		}
-	}
-	bySession := make(map[[2]string]string, len(t.activeBySession))
-	for k, id := range t.activeBySession {
-		if _, ok := byID[id]; ok {
-			bySession[k] = id
-		}
-	}
-	return byID, bySession
+	return s.todos.highlights(now)
 }
 
 func todoIDForSession(sess *proto.Session, activeID string) string {
@@ -181,24 +159,6 @@ func todoIDForSession(sess *proto.Session, activeID string) string {
 		return sess.Todo.ID
 	}
 	return activeID
-}
-
-func todoIsUrgent(td *Todo, now time.Time) bool {
-	if strings.EqualFold(td.Priority, "high") || strings.EqualFold(td.Priority, "urgent") {
-		return true
-	}
-	if td.DueAt != nil && !td.DueAt.IsZero() && !td.DueAt.After(now.Add(highlightsUrgentDueWindow)) {
-		return true
-	}
-	if td.DueDate != "" {
-		if day, err := time.Parse("2006-01-02", td.DueDate); err == nil {
-			endOfDay := day.Add(24*time.Hour - time.Second)
-			if !endOfDay.After(now.Add(highlightsUrgentDueWindow)) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (s *Service) highlightsDirectionSessions(ctx context.Context, cfg Settings, currentDir func(string) bool) map[[2]string]string {

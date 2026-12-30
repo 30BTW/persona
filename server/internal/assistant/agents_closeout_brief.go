@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 
-	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -91,15 +90,8 @@ func (s *Service) reviewWorktree(machine, cwd string) bool {
 	if cwd == "" {
 		return false
 	}
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	for _, t := range s.todos.todos {
-		if t.Supervision == nil {
-			continue
-		}
-		if a := t.Supervision.AutoReview; a != nil && a.State == todobook.AutoRunning && a.MachineID == machine && a.Worktree == cwd {
-			return true
-		}
+	if s.todos.reviewsIn(machine, cwd) {
+		return true
 	}
 	for _, e := range mustSessionReviews(s) {
 		if e.MachineID == machine && e.Worktree != "" && e.Worktree == cwd {

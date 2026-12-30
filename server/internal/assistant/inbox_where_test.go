@@ -118,19 +118,6 @@ func TestMigratedInboxWhere(t *testing.T) {
 	}
 }
 
-// The mute menu's chat entry is named by where the item happens (the chat's name), the title only when there is none:
-// what it mutes by (tag and value) does not change.
-func TestMutesOfWhere(t *testing.T) {
-	it := &record.InboxItem{Source: "lark", Title: "Latest message", Where: "Example Group", Lark: &InboxLark{FeedID: "f1"}}
-	if got := fmt.Sprint(record.MutesOf(it)); got != "[{chat f1 Example Group}]" {
-		t.Fatalf("mutes: %s", got)
-	}
-	it.Where = ""
-	if got := fmt.Sprint(record.MutesOf(it)); got != "[{chat f1 Latest message}]" {
-		t.Fatalf("without a where the title names the chat: %s", got)
-	}
-}
-
 // GET /api/v1/inbox lists where, and the mute menu it sends names the chat by where, not by the newest message's title.
 // Muting by that entry still mutes the chat's id, as before.
 func TestInboxWhereListed(t *testing.T) {

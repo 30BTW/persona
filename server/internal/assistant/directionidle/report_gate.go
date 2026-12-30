@@ -16,16 +16,19 @@ type ReportGate struct {
 	leads   []string
 }
 
-// Unchanged reports whether todoGen and leads match the last recorded clean pass.
-// A zero todoGen never matches so in-memory test fixtures that mutate to-dos
-// directly without bumping the generation are never skipped.
-func (g *ReportGate) Unchanged(todoGen uint64, leads []string) bool {
-	if g == nil || todoGen == 0 {
-		return false
+// CleanAt is the generation of the last clean pass, while it was made for leads: a book
+// still at it has nothing new. It is never zero, so in-memory test fixtures that mutate
+// to-dos directly without bumping the generation are never skipped.
+func (g *ReportGate) CleanAt(leads []string) (todoGen uint64, ok bool) {
+	if g == nil {
+		return 0, false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.valid && g.todoGen == todoGen && slices.Equal(g.leads, leads)
+	if !g.valid || !slices.Equal(g.leads, leads) {
+		return 0, false
+	}
+	return g.todoGen, true
 }
 
 // Mark records a clean pass for todoGen and leads.

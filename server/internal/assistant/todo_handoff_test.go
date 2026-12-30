@@ -84,7 +84,7 @@ func TestTaskHandoffInboxStaysWithOrigin(t *testing.T) {
 				origin.Agents = receiving.Agents
 				assertExistingInboxLink(t, next, it.ID, origin)
 			}
-			if current, ok := s.openTodoOfAgent("box", session); !ok || current.ID != receiving.ID {
+			if current, ok := s.todos.activeTodo([2]string{"box", session}); !ok || current.ID != receiving.ID {
 				t.Fatal("handoff changed the receiver's owning task", current.ID)
 			}
 		})

@@ -41,14 +41,7 @@ func (s *Service) interactionSessionIsAssistant(machine string, sess proto.Sessi
 
 // cachedDirectorySessionSupervised checks active task supervision strictly from loaded in-memory todo state (zero DB).
 func (s *Service) cachedDirectorySessionSupervised(machine, sid string) (supervised, loaded bool) {
-	key := [2]string{s.canonical(machine), sid}
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	if !s.todos.loaded {
-		return false, false
-	}
-	t := s.todos.todos[s.todos.activeBySession[key]]
-	return t != nil && t.DoneAt == nil && t.Supervision != nil && t.Supervision.Supervisor != "", true
+	return s.todos.supervisionStatus([2]string{s.canonical(machine), sid})
 }
 
 // cachedHiddenByDirectory evaluates agents.hidden_dirs strictly from in-memory caches (zero DB, zero hub RPC).

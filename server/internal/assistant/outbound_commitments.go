@@ -561,7 +561,7 @@ func (s *Service) outboundRunReply(ctx context.Context, r *channel.Run, text str
 		URL: outboundTopicURL(chat, thread, r.ReplyTo), Text: text, Origin: r.SessionID}
 	if t, ok := s.taskOf(ctx, r.MachineID, r.SessionID); ok {
 		out.TodoID = t.ID
-	} else if t, ok := s.todoOfThread(TodoThread{Channel: channel.Feishu, ChatID: chat, ThreadID: thread}); ok {
+	} else if t, ok := s.todos.todoInThread(TodoThread{Channel: channel.Feishu, ChatID: chat, ThreadID: thread}); ok {
 		out.TodoID = t.ID
 	}
 	return out

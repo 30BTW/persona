@@ -25,7 +25,7 @@ func TestALeadResumesAFinishedAgentOfAnotherDirection(t *testing.T) {
 	if len(startCalls(f)) != 1 || !strings.Contains(res, "Resumed done0001 on box") {
 		t.Fatalf("%s %v", res, startCalls(f))
 	}
-	now, ok := s.openTodoOfAgent("box", "done0001")
+	now, ok := s.todos.activeTodo([2]string{"box", "done0001"})
 	if !ok || now.ID == earlier.ID || now.Origin != "lead0001" || now.Supervision == nil || now.Supervision.Supervisor != "lead0001" {
 		t.Fatalf("not the lead's task: %+v", now)
 	}
@@ -106,7 +106,7 @@ func TestALeadAdoptsItsOwnAgents(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", sid, err)
 		}
-		todo, ok := s.openTodoOfAgent("box", sid)
+		todo, ok := s.todos.activeTodo([2]string{"box", sid})
 		if !ok || todo.Supervision == nil || todo.Supervision.Supervisor != "lead0001" || !strings.Contains(res, todo.ID) {
 			t.Fatalf("%s: %q %+v", sid, res, todo)
 		}
@@ -125,7 +125,7 @@ func TestTheMainConversationKeepsAdoptingAsBefore(t *testing.T) {
 		if _, err := runJSON(t, s, "conv1", "agent_supervise", map[string]any{"machine": "box", "session_id": sid}); err != nil {
 			t.Fatalf("%s: %v", sid, err)
 		}
-		if todo, ok := s.openTodoOfAgent("box", sid); !ok || todo.Supervision == nil || todo.Supervision.Supervisor != "conv1" {
+		if todo, ok := s.todos.activeTodo([2]string{"box", sid}); !ok || todo.Supervision == nil || todo.Supervision.Supervisor != "conv1" {
 			t.Fatalf("%s: %+v", sid, todo)
 		}
 	}

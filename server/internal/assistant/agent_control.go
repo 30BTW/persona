@@ -59,7 +59,7 @@ func (s *Service) externalSessionRefusal(ctx context.Context, self string, am De
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return fmt.Errorf("cannot verify the open task assignment of %s on %s (external runtime session, source_kind=%s): %w. Use agent_read instead", agentLabel(c), am.Name, c.SourceKind, err)
 	}
-	if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); ok && self != "" && (t.Origin == self || supervisorOf(t) == self || s.backgroundSupervises(ctx, self, t)) {
+	if t, ok := s.todos.activeTodo([2]string{am.ID, c.SessionID}); ok && self != "" && (t.Origin == self || supervisorOf(t) == self || s.backgroundSupervises(ctx, self, t)) {
 		return nil
 	}
 	if self != "" && s.sessionInOwnedTaskWorkspace(ctx, self, am.ID, c) {
@@ -419,7 +419,7 @@ func (s *Service) sideOwnsAgent(ctx context.Context, self, machineID, sessionID 
 	if self == "" || s.ensureTodosLoaded(ctx) != nil {
 		return false
 	}
-	if t, ok := s.openTodoOfAgent(machineID, sessionID); ok {
+	if t, ok := s.todos.activeTodo([2]string{machineID, sessionID}); ok {
 		return s.canGovern(ctx, self, supervisionstore.NewTarget("", t.Origin, supervisorOf(t))) && cmp.Or(supervisorOf(t), t.Origin) == self
 	}
 	if prev, ok := s.closedTodoOfAgent(machineID, sessionID); ok {
@@ -470,7 +470,7 @@ func (s *Service) adoptAgentFor(ctx context.Context, self, supervisor string, am
 	if err := opts.recipient.Check(ctx, am, c); err != nil {
 		return Todo{}, false, err
 	}
-	t, open := s.openTodoOfAgent(am.ID, c.SessionID)
+	t, open := s.todos.activeTodo([2]string{am.ID, c.SessionID})
 	if err := opts.recipient.CheckTask(t.ID); err != nil {
 		return Todo{}, false, err
 	}
@@ -626,7 +626,7 @@ func (s *Service) leadTakeAllowed(ctx context.Context, self string, am Device, c
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return err
 	}
-	if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); ok {
+	if t, ok := s.todos.activeTodo([2]string{am.ID, c.SessionID}); ok {
 		if t.Origin == "" {
 			return othersTask(c, t, self)
 		}
@@ -690,7 +690,7 @@ func (s *Service) sendTaskAllowed(ctx context.Context, self string, am Device, c
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return err
 	}
-	t, ok := s.openTodoOfAgent(am.ID, c.SessionID)
+	t, ok := s.todos.activeTodo([2]string{am.ID, c.SessionID})
 	if err := taskapp.CheckSendTaskPreconditions(agentLabel(c), c, stoppedAgent(c), ok, task.CreateOnly, true); err != nil {
 		return err
 	}
@@ -929,42 +929,13 @@ func machineHandoffOwnsAgent(todo Todo, machine, session string) bool {
 	return dc.OwnsAgent(todo.DoneAt != nil, settledTodoView(todo).Agents(), machine, session)
 }
 
-// openTodoOfAgent is the open todo agent mid/sid is active on, whoever opened it (taskOf: only an assistant
-func (s *Service) openTodoOfAgent(mid, sid string) (Todo, bool) {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	t := s.todos.todos[s.todos.activeBySession[[2]string{mid, sid}]]
-	if t == nil || t.DoneAt != nil && !t.FollowUpStartFailed() {
-		return Todo{}, false
-	}
-	return copyTodoLocked(t), true
-}
-
 // closedTodoOfAgent is the latest assistant task this agent carried before its new card. It supplies the source of a
 func (s *Service) closedTodoOfAgent(mid, sid string) (Todo, bool) {
 	defer s.todos.window.Pin()()
 	if s.todos.window.EnsureSession(s.runCtx(), mid, sid) != nil {
 		return Todo{}, false
 	}
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	var best Todo
-	found := false
-	for _, t := range s.todos.todos {
-		if t.DoneAt == nil || t.Origin == "" {
-			continue
-		}
-		for _, a := range t.Agents {
-			if a.MachineID != mid || a.SessionID != sid {
-				continue
-			}
-			if !found || t.DoneAt.After(*best.DoneAt) || t.DoneAt.Equal(*best.DoneAt) && t.UpdatedAt.After(best.UpdatedAt) {
-				best, found = copyTodoLocked(t), true
-			}
-			break
-		}
-	}
-	return best, found
+	return s.todos.lastClosedTask([2]string{mid, sid})
 }
 
 // criteriaWords is done_when as the tool's answer says it: the new list, else the ledger's, else that there is none.

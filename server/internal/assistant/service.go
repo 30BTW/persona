@@ -768,7 +768,7 @@ func newMachineHandoffPorts(s *Service) assembly.MachineHandoffPorts {
 			return nil
 		},
 		HandoffTodo: func(machine, session string) (id, title string, ok bool) {
-			t, ok := s.openTodoOfAgent(machine, session)
+			t, ok := s.todos.activeTodo([2]string{machine, session})
 			if !ok || !machineHandoffOwnsAgent(t, machine, session) {
 				return "", "", false
 			}

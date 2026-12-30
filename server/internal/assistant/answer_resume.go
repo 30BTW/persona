@@ -63,7 +63,10 @@ func (s *Service) resumeForOwnerAnswer(ctx context.Context, t Todo, c proto.Sess
 	}
 	relinkedAt, relinked, linkErr := agentdelivery.EnsureOwnerAnswerLink(ctx, t.ID, c.MachineID, c.SessionID, entity, msgKey, link.LinkedAt, link.ReleasedAt,
 		agentdelivery.DecisionEntityAddresses(s.decisionRecipientSessions(ctx, am.ID), am.ID, c.SessionID, entity, c.Aliases()...),
-		func(addr string) (string, bool) { cur, ok := s.openTodoOfAgent(am.ID, addr); return cur.ID, ok },
+		func(addr string) (string, bool) {
+			cur, ok := s.todos.activeTodo([2]string{am.ID, addr})
+			return cur.ID, ok
+		},
 		func() error { return s.verifyOwnerAnswerRelinkLocked(ctx, t.ID, c, entity, link) },
 		func() bool { return s.verifyDecisionEntityOwned(ctx, t.ID, c, entity, link.LinkedAt) },
 		func(at time.Time) (time.Time, error) { return s.relinkAgentForOwnerAnswer(ctx, t, c, link, entity, at) },
@@ -190,7 +193,7 @@ func (s *Service) relinkAgentForOwnerAnswer(ctx context.Context, t Todo, c proto
 	var relinkedAt time.Time
 	err := s.linkTodoAgentMembership(ctx, t.ID, c.MachineID, c.SessionID, link.Title, link.Cwd, cmp.Or(c.Agent, link.Agent), "", "answer_resume", "resume", todoAgentLinkMode{
 		beforeWrite: func() error {
-			if cur, open := s.openTodoOfAgent(c.MachineID, c.SessionID); open {
+			if cur, open := s.todos.activeTodo([2]string{c.MachineID, c.SessionID}); open {
 				if cur.ID != t.ID && !agentdelivery.IsAGYDecisionAddress(c.SessionID) {
 					return agentdelivery.MarkResumePreflight(fmt.Errorf("%s is already active on another open task %s", agentLabel(c), cur.ID))
 				}
@@ -256,7 +259,7 @@ func (s *Service) preflightUnlistedRefusal(ctx context.Context, t Todo, a *accep
 	ownerCtx := s.withDecisionLink(ctx, t.ID, pinned, link)
 	resumable := false
 	err = agentdelivery.PreflightLocalRefusal(ownerCtx, worker, r.ProbeSession, r.ProbeID, func(p proto.Session) error {
-		if cur, open := s.openTodoOfAgent(am.ID, p.SessionID); open && cur.ID != t.ID {
+		if cur, open := s.todos.activeTodo([2]string{am.ID, p.SessionID}); open && cur.ID != t.ID {
 			return fmt.Errorf("%s is already active on another open task %s", agentLabel(p), cur.ID)
 		}
 		if err := s.resumeAllowed(ownerCtx, t.Origin, am, p, i18n.T(s.lang(ownerCtx), "assistant-tasks.answer_resume_why"), nil, resumeReview{}); err != nil {

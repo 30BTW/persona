@@ -192,10 +192,7 @@ func (h ownerWordsHost) TaskViews(ctx context.Context, ids map[string]bool) (map
 	if err := h.s.ensureTodosLoaded(ctx); err != nil || len(ids) == 0 {
 		return nil, nil, err
 	}
-	h.s.todos.mu.RLock()
-	around := h.s.todosAroundLocked(ids)
-	h.s.todos.mu.RUnlock()
-	p, err := h.s.todoViewsOf(ctx, around, h.s.viewBook.Now())
+	p, err := h.s.todoViewsOf(ctx, h.s.todos.aroundIDs(ids), h.s.viewBook.Now())
 	return p.byID(), h.s.fleet.live.trays.RunningOf(h.s.settings(ctx).Main), err
 }
 

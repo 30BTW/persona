@@ -21,7 +21,7 @@ func (s *Service) foldPlacement(machine, sid string) (underMachine, under, as, s
 
 func (s *Service) reviewerHiddenFor(machine string) map[string]bool {
 	rev, keys := s.sessionReviewComp().ReviewerKeys(context.Background())
-	return s.todos.indexCache.ReviewersForMachine(s.todos.gen.Load(), rev, machine, keys, s.withTodoIndexSnapshot)
+	return s.todos.reviewersOn(machine, rev, keys)
 }
 
 // foldSeedMachine builds lightweight fold entries for another machine that has not yet entered foldMeta (for instance
@@ -158,7 +158,7 @@ func (s *Service) foldInventoryWithRetained(machine string, list []proto.Session
 	s.agentPrefs().ApplyHiddenSessions(machine, list)
 	hidden := s.reviewerHiddenFor(machine)
 	crossRefs := fleetinventory.CrossParentMachines(machine, list)
-	todoOrigins := s.todos.indexCache.Snapshot(s.todos.gen.Load(), s.withTodoIndexSnapshot).Origins()
+	todoOrigins := s.todos.sessionIndex().Origins()
 
 	s.fleet.foldMu.Lock()
 	participates := len(crossRefs) > 0 || len(s.fleet.crossParents[machine]) > 0 || len(s.fleet.crossChildren[machine]) > 0

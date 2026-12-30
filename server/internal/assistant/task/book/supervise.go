@@ -105,7 +105,7 @@ type TaskProgress struct {
 	Step     int      `json:"step,omitempty"`
 	Steps    int      `json:"steps,omitempty"`
 	Text     string   `json:"text"`
-	// Line: the report paraphrased in one sentence in the user's language (report_line.go), for the Progress row; ""
+	// Line: the report paraphrased in one sentence in the user's language (reports.go), for the Progress row; ""
 	// until the model wrote it, and for good when there is no model or it failed (the apps show Text).
 	Line string `json:"line,omitempty"`
 	// Detail: the report as the agent wrote it (Markdown, at most 2000 characters), for the task's details; "" when it

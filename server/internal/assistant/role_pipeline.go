@@ -867,7 +867,7 @@ func (h personalHost) TargetSessionLink(_ context.Context, m assistantwire.RoleP
 	if !found {
 		return time.Time{}, false, false
 	}
-	if cur, ok := h.s.openTodoOfAgent(string(m), string(s)); !ok || cur.ID != t.ID {
+	if cur, ok := h.s.todos.activeTodo([2]string{string(m), string(s)}); !ok || cur.ID != t.ID {
 		return time.Time{}, false, true
 	}
 	at, active := rolepipeline.ActiveLinkTime(t.Agents, func(a TodoAgent) (time.Time, bool) {

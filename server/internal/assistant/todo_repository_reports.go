@@ -204,7 +204,7 @@ func (s *Service) agentRepositoryTool(ctx context.Context, machine, session, nam
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return "", err
 	}
-	todo, ok := s.openTodoOfAgent(machine, session)
+	todo, ok := s.todos.activeTodo([2]string{machine, session})
 	if !ok {
 		return "", errors.New("you are not working on an open todo")
 	}
@@ -433,7 +433,7 @@ func (s *Service) ownedTaskRepositoryLinkInputs(ctx context.Context, todo Todo, 
 	if len(owned) == 0 {
 		return nil, proofErr
 	}
-	current, active := s.openTodoOfAgent(machine, session)
+	current, active := s.todos.activeTodo([2]string{machine, session})
 	if !active || current.ID != todo.ID || !todobook.TaskRepositoryAgentLinkedAt(current, machine, session).Equal(linked) {
 		return nil, nil
 	}
@@ -571,7 +571,7 @@ func (s *Service) importTaskRepositoryArtifacts(ctx context.Context, e db.Sessio
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return err
 	}
-	todo, ok := s.openTodoOfAgent(e.MachineID, e.SessionID)
+	todo, ok := s.todos.activeTodo([2]string{e.MachineID, e.SessionID})
 	if !ok {
 		return nil
 	}

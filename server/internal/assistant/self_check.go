@@ -360,16 +360,9 @@ func (s *Service) collectSelfCheckStalled(ctx context.Context, now time.Time) as
 		summary.Unknown = true
 		return summary
 	}
-	s.todos.mu.RLock()
-	for _, t := range s.todos.todos {
-		if t == nil || t.DoneAt != nil || t.CancelledAt != nil || t.SomedayUntil != nil || t.IsConcern() {
-			continue
-		}
-		if t.Supervision == nil {
-			continue
-		}
+	for _, t := range s.todos.stalledTasks() {
 		var stalledState assistantwire.StalledTodoState
-		switch t.Supervision.State {
+		switch t.state {
 		case todobook.ReviewParked:
 			summary.Parked++
 			stalledState = assistantwire.StalledStateParked
@@ -379,28 +372,18 @@ func (s *Service) collectSelfCheckStalled(ctx context.Context, now time.Time) as
 		case todobook.ReviewPending:
 			summary.PendingReview++
 			continue
-		default:
-			continue
-		}
-		refAt := t.Supervision.UpdatedAt
-		if refAt.IsZero() {
-			refAt = t.UpdatedAt
-		}
-		if refAt.IsZero() {
-			refAt = t.CreatedAt
 		}
 		ageHours := 0
-		if !refAt.IsZero() && now.After(refAt) {
-			ageHours = int(now.Sub(refAt) / time.Hour)
+		if !t.since.IsZero() && now.After(t.since) {
+			ageHours = int(now.Sub(t.since) / time.Hour)
 		}
 		summary.Samples = append(summary.Samples, assistantwire.SelfCheckStalledTask{
-			TodoID:   wireids.TodoID(t.ID),
-			Title:    textfmt.Clip(textfmt.OneLine(t.Title), 60),
+			TodoID:   wireids.TodoID(t.id),
+			Title:    textfmt.Clip(textfmt.OneLine(t.title), 60),
 			State:    stalledState,
 			AgeHours: ageHours,
 		})
 	}
-	s.todos.mu.RUnlock()
 
 	summary.Total = summary.Parked + summary.NeedsUser
 	unattended := s.unattendedHandedOut()
@@ -509,28 +492,19 @@ func (s *Service) collectSelfCheckAutoReviewBlocked(ctx context.Context, since, 
 	}
 	count := 0
 	var latestBlocked, latestSuccess time.Time
-	s.todos.mu.RLock()
-	for _, t := range s.todos.todos {
-		if t == nil || t.IsConcern() || t.Supervision == nil || t.Supervision.AutoReview == nil {
-			continue
-		}
-		a := t.Supervision.AutoReview
-		if a.EndedAt == nil || a.EndedAt.Before(since) || !a.EndedAt.Before(until) {
-			continue
-		}
+	for _, r := range s.todos.reviewsEndedIn(since, until) {
 		switch {
-		case a.State == autoFailed && codereview.IsAutoReviewPermissionBlockError(a.Error):
+		case r.State == autoFailed && codereview.IsAutoReviewPermissionBlockError(r.Error):
 			count++
-			if a.EndedAt.After(latestBlocked) {
-				latestBlocked = *a.EndedAt
+			if r.EndedAt.After(latestBlocked) {
+				latestBlocked = *r.EndedAt
 			}
-		case a.State == autoClean || a.State == autoBlocking:
-			if a.EndedAt.After(latestSuccess) {
-				latestSuccess = *a.EndedAt
+		case r.State == autoClean || r.State == autoBlocking:
+			if r.EndedAt.After(latestSuccess) {
+				latestSuccess = *r.EndedAt
 			}
 		}
 	}
-	s.todos.mu.RUnlock()
 	if count == 0 || (!latestSuccess.IsZero() && latestSuccess.After(latestBlocked)) {
 		return 0, ""
 	}

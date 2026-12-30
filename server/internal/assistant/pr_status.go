@@ -149,18 +149,7 @@ func (s *Service) sweepPRStatuses(ctx context.Context, now time.Time) {
 		return
 	}
 	s.followLinkedDeliveryPRs(ctx, now) // delivery PRs only in repository links (#14049)
-	s.todos.mu.RLock()
-	var tasks []Todo
-	for _, t := range s.todos.todos {
-		if isAskTodo(t.ID) {
-			continue
-		}
-		if t.DoneAt == nil && (t.PRURL != "" || len(t.PRs) > 0 || todobook.ExternalParkPRURL(todobook.TodoParking(*t)) != "") ||
-			t.DoneAt != nil && prsStillFollowed(*t, now) && (t.PRURL != "" || len(t.PRs) > 0) {
-			tasks = append(tasks, copyTodoLocked(t))
-		}
-	}
-	s.todos.mu.RUnlock()
+	tasks := s.todos.polledPRTasks(now)
 	// Rotate once per recheck window, even if the previous read failed.
 	round := uint64(now.Unix()) / uint64(deployRecheck/time.Second)
 	for _, t := range tasks {
@@ -273,21 +262,7 @@ func (s *Service) sweepPRStatuses(ctx context.Context, now time.Time) {
 
 // mergedPRsSince counts unique merged PRs across open and closed to-dos whose merged_at lies in (since, now].
 func (s *Service) mergedPRsSince(since, now time.Time) int {
-	var records []prfacts.MergedRecord
-	s.todos.mu.RLock()
-	for _, t := range s.todos.todos {
-		if t == nil {
-			continue
-		}
-		if t.PRStatus != nil {
-			records = append(records, prfacts.NewMergedRecord(t.PRStatus.URL, t.PRStatus.State, t.PRStatus.MergedAt))
-		}
-		for _, p := range t.OtherPRs {
-			records = append(records, prfacts.NewMergedRecord(p.URL, p.State, p.MergedAt))
-		}
-	}
-	s.todos.mu.RUnlock()
-	return prfacts.CountMergedSince(records, since, now, triageNormalizePRURL)
+	return prfacts.CountMergedSince(s.todos.mergeRecords(), since, now, triageNormalizePRURL)
 }
 
 const prFinalLookWindow = prfacts.FinalLookWindow

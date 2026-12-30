@@ -138,7 +138,7 @@ func (s *Service) superviseOpenTodoOf(ctx context.Context, machine, session stri
 	if !s.agentTasks(ctx) {
 		return Todo{}, false
 	}
-	t, ok := s.openTodoOfAgent(machine, session)
+	t, ok := s.todos.activeTodo([2]string{machine, session})
 	if !ok {
 		return Todo{}, false
 	}

@@ -143,7 +143,7 @@ func (b *todoBook) runsOn(machine string) bool {
 
 // todosOnRuns are the to-dos whose views a change of the runs on machines can change: the open ones with an active
 // run there (activeBySession; a failed start's runs never ran, and it holds none), with what their views read
-// (todosAroundLocked). The to-dos are let go before any session is read.
+// (todobook.AroundIDs). The to-dos are let go before any session is read.
 func (s *Service) todosOnRuns(machines map[string]bool) map[string]bool {
 	return s.todos.affectedByMachines(machines)
 }
@@ -158,17 +158,6 @@ func (b *todoBook) aroundIDs(heads map[string]bool) map[string]bool {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return todobook.AroundIDs(b.todos, b.childrenByTodo, heads)
-}
-
-// A change can affect any ancestor that rolls it up. Read each such row's whole
-// bounded subtree, including competing steps on other branches (s.todos.mu held).
-func (s *Service) todosAroundLocked(heads map[string]bool) map[string]bool {
-	return projection.RecheckRows(heads, s.todos.childrenByTodo, func(id string) string {
-		if t := s.todos.todos[id]; t != nil && s.todos.todos[t.PartOf] != nil {
-			return t.PartOf
-		}
-		return ""
-	})
 }
 
 // todoViewsCheck works out the views of ids (todoViewsOf) at now from to-dos read while gen pushes had gone out, and
@@ -187,7 +176,7 @@ func (s *Service) todoViewsCheck(gen, writes uint64, ids map[string]bool, now ti
 }
 
 // todoViewsOf are the views of the to-dos ids at now as a list read works them out; ids hold every to-do their views
-// read (todosAroundLocked). Only their rows and their runs' sessions are read. Legacy failed starts look up
+// read (todobook.AroundIDs). Only their rows and their runs' sessions are read. Legacy failed starts look up
 // related-work keys in the book so they read as the whole list has them.
 func (s *Service) todoViewsOf(ctx context.Context, ids map[string]bool, now time.Time) (todoProjection, error) {
 	cfg, _ := s.settingsLastGood(ctx)

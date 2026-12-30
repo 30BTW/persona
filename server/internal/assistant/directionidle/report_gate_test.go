@@ -9,38 +9,35 @@ func TestReportGateCoalescesAndInvalidatesOnChange(t *testing.T) {
 	var g ReportGate
 	leads := []string{"dir-a", "dir-b"}
 
-	if g.Unchanged(1, leads) {
-		t.Fatal("unmarked gate reported unchanged")
+	if _, ok := g.CleanAt(leads); ok {
+		t.Fatal("unmarked gate reported a clean pass")
 	}
 	// Zero generation never skips so direct test mutations without gen bumps stay visible.
 	g.Mark(0, leads)
-	if g.Unchanged(0, leads) {
-		t.Fatal("zero todoGen must never report unchanged")
+	if _, ok := g.CleanAt(leads); ok {
+		t.Fatal("a pass at generation zero must never count as clean")
 	}
 
 	g.Mark(7, leads)
-	if !g.Unchanged(7, []string{"dir-a", "dir-b"}) {
-		t.Fatal("matching (todoGen, leads) should report unchanged")
+	if gen, ok := g.CleanAt([]string{"dir-a", "dir-b"}); !ok || gen != 7 {
+		t.Fatalf("clean pass at 7 = %d, %v", gen, ok)
 	}
 	// Mutating caller slice must not corrupt stored leads.
 	leads[0] = "mutated"
-	if !g.Unchanged(7, []string{"dir-a", "dir-b"}) {
+	if gen, ok := g.CleanAt([]string{"dir-a", "dir-b"}); !ok || gen != 7 {
 		t.Fatal("caller slice mutation affected stored leads")
 	}
 
-	// Bumping todoGen or changing active supervisors invalidates immediately.
-	if g.Unchanged(8, []string{"dir-a", "dir-b"}) {
-		t.Fatal("new todoGen should invalidate gate")
-	}
-	if g.Unchanged(7, []string{"dir-a"}) {
+	// Changing active supervisors invalidates immediately.
+	if _, ok := g.CleanAt([]string{"dir-a"}); ok {
 		t.Fatal("changed lead count should invalidate gate")
 	}
-	if g.Unchanged(7, []string{"dir-b", "dir-a"}) {
+	if _, ok := g.CleanAt([]string{"dir-b", "dir-a"}); ok {
 		t.Fatal("reordered leads should invalidate gate")
 	}
 
 	g.Invalidate()
-	if g.Unchanged(7, []string{"dir-a", "dir-b"}) {
+	if _, ok := g.CleanAt([]string{"dir-a", "dir-b"}); ok {
 		t.Fatal("explicit Invalidate did not clear gate")
 	}
 }
@@ -56,7 +53,7 @@ func TestReportGateConcurrentRace(t *testing.T) {
 			for n := uint64(1); n <= 200; n++ {
 				switch (id + int(n)) % 3 {
 				case 0:
-					_ = g.Unchanged(n, leads)
+					_, _ = g.CleanAt(leads)
 				case 1:
 					g.Mark(n, leads)
 				default:
@@ -113,14 +110,14 @@ func TestLazyLookupMaskStuckDetailAndRunIf(t *testing.T) {
 	}
 }
 
-func BenchmarkReportGateUnchanged(b *testing.B) {
+func BenchmarkReportGateCleanAt(b *testing.B) {
 	var g ReportGate
 	leads := []string{"dir-a", "dir-b", "dir-c", "dir-d", "dir-e"}
 	g.Mark(42, leads)
 	b.ReportAllocs()
 	for b.Loop() {
-		if !g.Unchanged(42, leads) {
-			b.Fatal("expected unchanged")
+		if _, ok := g.CleanAt(leads); !ok {
+			b.Fatal("expected a clean pass")
 		}
 	}
 }

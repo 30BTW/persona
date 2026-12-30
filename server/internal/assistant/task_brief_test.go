@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -989,24 +988,5 @@ func TestReceiptListsTheBriefsCriteria(t *testing.T) {
 		if raw, _ := json.Marshal(s.conclusionCard(ctx, todoNow(s, todo.ID), decide)); strings.Contains(string(raw), "PR 合并到 master") {
 			t.Errorf("a decision's card lists the result:\n%s", raw)
 		}
-	}
-}
-
-// The card's one line for a shortfall: only criteria not met, the first three and how many more; nothing when all
-// were met or only some were not checked (#10380).
-func TestNotMetLine(t *testing.T) {
-	r := &briefs.BriefResult{Criteria: []briefs.BriefCriterion{{Criterion: "PR merged", State: "met"},
-		{Criterion: "a test covers it", State: "not_met"}, {Criterion: "changelog", State: "unchecked"}}}
-	if got, want := briefs.NotMetLine(i18n.En, r), "**Not met**: a test covers it"; got != want {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-	for _, c := range []string{"b", "c", "d", "e"} {
-		r.Criteria = append(r.Criteria, briefs.BriefCriterion{Criterion: c, State: "not_met"})
-	}
-	if got, want := briefs.NotMetLine(i18n.En, r), "**Not met**: a test covers it; b; c and 2 more"; got != want {
-		t.Fatalf("got %q, want %q", got, want)
-	}
-	if briefs.NotMetLine(i18n.En, nil) != "" || briefs.NotMetLine(i18n.En, &briefs.BriefResult{Criteria: []briefs.BriefCriterion{{Criterion: "x", State: "unchecked"}}}) != "" {
-		t.Fatal("a line with nothing missed")
 	}
 }

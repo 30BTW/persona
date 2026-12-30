@@ -554,7 +554,7 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 	addPrivacyID := func(id string) bool { privacyIDs = append(privacyIDs, id); return false }
 	sidebar.VisitTreeRows(out.Directions, nil, addPrivacyID)
 	sidebar.VisitTreeRows(out.Conversations, nil, addPrivacyID)
-	if snap := s.todos.indexCache.Snapshot(s.todos.gen.Load(), s.withTodoIndexSnapshot); snap.HasClosedAgentIndex() {
+	if snap := s.todos.sessionIndex(); snap.HasClosedAgentIndex() {
 		var closedIDs map[string]bool
 		noteSess := func(sid string) bool {
 			for _, cid := range snap.ClosedTodosForSession(sid) {

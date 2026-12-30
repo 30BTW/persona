@@ -35,21 +35,8 @@ func (s *Service) knownTodoSessionIDs(ctx context.Context, machine string) (map[
 		return nil, false
 	}
 	eff := s.effectiveBoardMachine(machine)
-	var pairs [][2]string
-	s.todos.mu.RLock()
-	for key := range s.todos.activeBySession {
-		pairs = append(pairs, key)
-	}
-	for _, td := range s.todos.todos {
-		for _, a := range td.Agents {
-			if a.SessionID != "" {
-				pairs = append(pairs, [2]string{a.MachineID, a.SessionID})
-			}
-		}
-	}
-	s.todos.mu.RUnlock()
 	out := make(map[string]bool)
-	for _, p := range pairs {
+	for _, p := range s.todos.knownSessions() {
 		if p[0] == machine || s.effectiveBoardMachine(p[0]) == eff {
 			out[p[1]] = true
 		}

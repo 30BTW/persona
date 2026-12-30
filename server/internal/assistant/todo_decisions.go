@@ -306,7 +306,7 @@ func (s *Service) agentDecisionTool(ctx context.Context, machine, session, name 
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return "", errTodosUnavailable
 	}
-	t, ok := s.openTodoOfAgent(machine, session)
+	t, ok := s.todos.activeTodo([2]string{machine, session})
 	if name == "todo_visual" {
 		return visual.AgentTool(ctx, st, t, ok, machine, session, args, now)
 	}

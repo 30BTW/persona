@@ -65,15 +65,7 @@ func (s *Service) sweepTopicFollowupsBounded(now time.Time) {
 	if s.ensureTodosLoaded(ctx) != nil {
 		return
 	}
-	var tasks []Todo
-	s.todos.mu.RLock()
-	for _, t := range s.todos.todos {
-		if taskOpen(*t) && t.Thread != nil && t.Thread.Channel == "feishu" &&
-			parkReplyID(t.Thread.ChatID) && parkReplyID(t.Thread.ThreadID) {
-			tasks = append(tasks, copyTodoLocked(t))
-		}
-	}
-	s.todos.mu.RUnlock()
+	tasks := s.todos.topicTasks()
 	if b.asked == nil {
 		b.asked = map[string]time.Time{}
 	}

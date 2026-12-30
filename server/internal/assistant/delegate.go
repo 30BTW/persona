@@ -87,11 +87,11 @@ func (s *Service) delegatePolicyBlocked(ctx context.Context, ix proto.Interactio
 		return true
 	}
 	machine := s.canonical(ix.MachineID)
-	if t, open := s.openTodoOfAgent(machine, ix.SessionID); open && s.todoPolicyBlocked(ctx, machine, t) {
+	if t, open := s.todos.activeTodo([2]string{machine, ix.SessionID}); open && s.todoPolicyBlocked(ctx, machine, t) {
 		return true
 	}
 	if ix.MachineID != "" && ix.MachineID != machine {
-		if t, open := s.openTodoOfAgent(ix.MachineID, ix.SessionID); open && s.todoPolicyBlocked(ctx, ix.MachineID, t) {
+		if t, open := s.todos.activeTodo([2]string{ix.MachineID, ix.SessionID}); open && s.todoPolicyBlocked(ctx, ix.MachineID, t) {
 			return true
 		}
 	}

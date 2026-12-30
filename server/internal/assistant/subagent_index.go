@@ -54,38 +54,21 @@ func (s *Service) ensureLegacySubagentsLoaded(ctx context.Context) {
 	// run todo startup side effects (supervision backfills, session-list republishing) nor pull
 	// ensureTodosLoaded into decorateInventory's static call-graph SCC (which causes escape
 	// analysis to spill listedSession's single-row []proto.Session{row} onto the heap).
+	links, todosLoaded := s.todos.agentLinks()
 	todosOK := false
-	s.todos.mu.RLock()
-	todosLoaded := s.todos.loaded
-	if todosLoaded {
-		for _, td := range s.todos.todos {
-			for _, a := range td.Agents {
-				addSpawned(a.MachineID, a.SessionID, a.Source, a.Via)
-			}
+	st := s.todoDB()
+	if todosLoaded || st == nil {
+		for _, l := range links {
+			addSpawned(l.MachineID, l.SessionID, l.Source, l.Via)
 		}
 		todosOK = true
-	}
-	s.todos.mu.RUnlock()
-	if !todosLoaded {
-		if st := s.todoDB(); st != nil {
-			if alist, err := st.ListAllTodoAgents(ctx); err != nil {
-				s.logf("subagent index: load legacy todo agents: %v", err)
-			} else {
-				for _, a := range alist {
-					addSpawned(a.MachineID, a.SessionID, a.Source, a.Via)
-				}
-				todosOK = true
-			}
-		} else {
-			s.todos.mu.RLock()
-			for _, td := range s.todos.todos {
-				for _, a := range td.Agents {
-					addSpawned(a.MachineID, a.SessionID, a.Source, a.Via)
-				}
-			}
-			s.todos.mu.RUnlock()
-			todosOK = true
+	} else if alist, err := st.ListAllTodoAgents(ctx); err != nil {
+		s.logf("subagent index: load legacy todo agents: %v", err)
+	} else {
+		for _, a := range alist {
+			addSpawned(a.MachineID, a.SessionID, a.Source, a.Via)
 		}
+		todosOK = true
 	}
 	for _, item := range legacy {
 		idx.MergeLegacy(item.machine, item.session, item.parentMachine, item.parentSession, item.taskID, item.origin)

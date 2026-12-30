@@ -138,7 +138,7 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 	switch w.On {
 	case proto.WaitTransient:
 		inbox, _, originErr := s.inboxSessionInfo(ctx, machine, c)
-		_, linked := s.openTodoOfAgent(machine, c.SessionID)
+		_, linked := s.todos.activeTodo([2]string{machine, c.SessionID})
 		if originErr || !sw.transientOn() || !turnrecovery.OwnsTransientRetry(c, inbox, linked) {
 			w.Line = stoppedTransientLine(l, c, w.Wait, false)
 			clearWorkWake(e)
@@ -240,7 +240,7 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 		return
 	}
 	if w.Closeout != nil && w.Link == nil { // supervisor holds it (#13191) or background work runs (#35740): no generic card
-		t, open := s.openTodoOfAgent(machine, c.SessionID)
+		t, open := s.todos.activeTodo([2]string{machine, c.SessionID})
 		if cardpolicy.CloseoutOwnerCardSuppressed(w.Closeout, w.Link, open && t.Supervision != nil && t.Supervision.Supervisor != "", runningInBackground(c) > 0) {
 			return
 		}
@@ -350,7 +350,7 @@ func (s *Service) canHandoffBrokenModel(ctx context.Context, ix proto.Interactio
 	if !broken {
 		return Todo{}, proto.Session{}, false, false
 	}
-	t, open := s.openTodoOfAgent(ix.MachineID, ix.SessionID)
+	t, open := s.todos.activeTodo([2]string{ix.MachineID, ix.SessionID})
 	if !open || t.Supervision == nil {
 		return Todo{}, sess, false, true
 	}

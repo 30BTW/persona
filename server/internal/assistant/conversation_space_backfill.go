@@ -164,22 +164,16 @@ func (s *Service) originMachines(ctx context.Context, ids []string) map[string]s
 func (s *Service) spaceKeep(ctx context.Context, v Settings) ([]SessionRef, bool) {
 	s.spaceBackfillScanSoon(v)
 	seen := map[SessionRef]bool{}
-	s.todos.mu.RLock()
-	for _, t := range s.todos.todos {
-		if t.DoneAt != nil {
+	for _, p := range s.todos.parties() {
+		if !p.open {
 			continue
 		}
-		refs := []string{t.Origin}
-		if t.Supervision != nil {
-			refs = append(refs, t.Supervision.Supervisor)
-		}
-		for _, ref := range refs {
+		for _, ref := range []string{p.origin, p.supervisor} {
 			if machine, sid, ok := parseLeaderRef(ref); ok {
 				seen[SessionRef{MachineID: s.canonical(machine), SessionID: sid}] = true
 			}
 		}
 	}
-	s.todos.mu.RUnlock()
 	machines := spaceBackfillMachines(v)
 	b := &s.spaceFill
 	b.mu.Lock()
@@ -274,20 +268,10 @@ func (s *Service) spaceBackfillScan(ctx context.Context, v Settings) bool {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return false // tried again with a later profile
 	}
-	type named struct {
-		open bool
-		refs []string
+	todos := map[string]todoParties{}
+	for _, p := range s.todos.parties() {
+		todos[p.todo] = p
 	}
-	todos := map[string]named{}
-	s.todos.mu.RLock()
-	for id, t := range s.todos.todos {
-		n := named{open: t.DoneAt == nil, refs: []string{t.Origin}}
-		if t.Supervision != nil {
-			n.refs = append(n.refs, t.Supervision.Supervisor)
-		}
-		todos[id] = n
-	}
-	s.todos.mu.RUnlock()
 	ids := slices.Sorted(func(yield func(string) bool) {
 		for id := range todos {
 			if !yield(id) {
@@ -302,9 +286,9 @@ func (s *Service) spaceBackfillScan(ctx context.Context, v Settings) bool {
 	}
 	var open, done []string
 	for _, id := range ids {
-		n := todos[id]
-		refs := slices.Concat(n.refs, feed[id])
-		if n.open {
+		p := todos[id]
+		refs := append([]string{p.origin, p.supervisor}, feed[id]...)
+		if p.open {
 			open = append(open, refs...)
 		} else {
 			done = append(done, refs...)

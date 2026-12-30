@@ -90,7 +90,7 @@ func (s *Service) observeSettledToolItems(parent context.Context, machine, sessi
 	}
 	dc.ObserveSettled(parent, s.store(), machine, session, s.followed(machine, session),
 		func(m, sid string) (dc.SettledTodo, bool) {
-			t, ok := s.openTodoOfAgent(m, sid)
+			t, ok := s.todos.activeTodo([2]string{m, sid})
 			return settledTodoView(t), ok
 		},
 		func(ctx context.Context, m, sid string) (dc.SettledPage, error) {

@@ -44,7 +44,7 @@ func TestAgentSendUncertainResume(t *testing.T) {
 			if starts, sends := len(startCalls(f)), sessionSends(f); starts != 1 || (sends == 1) != (tc.failedCall == DeviceSessionSend) || sends > 1 {
 				t.Fatalf("starts = %d, sends = %d", starts, sends)
 			}
-			if _, kept := s.openTodoOfAgent("box", row.SessionID); !kept {
+			if _, kept := s.todos.activeTodo([2]string{"box", row.SessionID}); !kept {
 				t.Fatal("lost supervision of the possibly resumed agent")
 			}
 		})

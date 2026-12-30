@@ -696,7 +696,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 				s.logf(droppedClosedEnd, closed.ID, machine, short(sid))
 			}
 		} else if unheard == "" {
-			if open, found := s.openTodoOfAgent(machine, sid); found && open.Origin == "" && taskReportedDoneProgress(open) {
+			if open, found := s.todos.activeTodo([2]string{machine, sid}); found && open.Origin == "" && taskReportedDoneProgress(open) {
 				s.logf("task %s: settle skipped for %s/%s: origin empty", open.ID, machine, short(sid))
 			}
 		}

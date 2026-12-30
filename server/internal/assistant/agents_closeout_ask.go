@@ -72,7 +72,7 @@ func closeoutAskable(machine string, c proto.Session, s *Service) bool {
 	if !c.StartedByPersona {
 		return false // a session the user started by hand in a terminal is theirs: nothing is typed into it unasked
 	}
-	t, ok := s.openTodoOfAgent(machine, c.SessionID)
+	t, ok := s.todos.activeTodo([2]string{machine, c.SessionID})
 	return !ok || t.Supervision == nil || t.Supervision.Supervisor == ""
 }
 

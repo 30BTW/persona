@@ -43,7 +43,7 @@ func TestCompletedTodoOwnershipDoesNotBecomeActiveWork(t *testing.T) {
 		report.Completed[1].Cancelled || !report.Completed[1].Task { // a conversation opened it: hide_dispatched_agents asks (#40716)
 		t.Fatalf("completed ownership: %+v", report.Completed)
 	}
-	if _, ok := e.s.openTodoOfAgent("box", "history"); ok {
+	if _, ok := e.s.todos.activeTodo([2]string{"box", "history"}); ok {
 		t.Fatal("display-only ownership became supervised work")
 	}
 	if len(report.Quiet) != 1 || report.Quiet[0].SessionID != "history" {

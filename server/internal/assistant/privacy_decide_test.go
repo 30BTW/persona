@@ -77,7 +77,7 @@ func TestPrivacyDecideSpaceTimeoutAndCustodyBoundary(t *testing.T) {
 	checks.CheckTaskRelays(t, ctx, func(machine, sid, space, origin string) bool {
 		link := TodoSpace{MachineID: machine, Space: space}
 		putTodo(s, Todo{ID: sid, Origin: origin, Spaces: []TodoSpace{link}, Agents: []TodoAgent{{MachineID: machine, SessionID: sid}}})
-		task, open := s.openTodoOfAgent(machine, sid)
+		task, open := s.todos.activeTodo([2]string{machine, sid})
 		return open && task.ID == sid && len(task.Spaces) == 1 && task.Spaces[0] == link
 	})
 	checks.CheckGrid(t, ctx, withOutwardReader(ctx), "every fact readable")

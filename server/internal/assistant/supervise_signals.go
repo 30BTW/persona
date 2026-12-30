@@ -537,7 +537,7 @@ type superviseBook struct {
 	retryReceipts supervisequeue.RetryReceipts
 	// closeoutScanned bounds startup reconciliation; durable Automatic.Turn prevents replay across restarts.
 	closeoutScanned map[string]bool
-	// lines are the reports being paraphrased for the Progress row (report_line.go; the tests wait on them), paced
+	// lines are the reports being paraphrased for the Progress row (reports.go; the tests wait on them), paced
 	// by reportLines.
 	lines       sync.WaitGroup
 	reportLines reportline.Lines

@@ -78,28 +78,6 @@ func TestTaskPlanAutomaticEstimateSource(t *testing.T) {
 	})
 }
 
-func TestAutomaticEstimateTracksPlanEdits(t *testing.T) {
-	cases := []struct {
-		name        string
-		minutes     int
-		source      string
-		wantMinutes int
-		wantSource  string
-	}{
-		{name: "default changed becomes override", minutes: 90, source: briefs.EstimateSystemDefault, wantMinutes: 90, wantSource: briefs.EstimateOverride},
-		{name: "cleared override returns to default", minutes: 0, source: briefs.EstimateOverride, wantMinutes: briefs.DefaultEstimateMinutes, wantSource: briefs.EstimateSystemDefault},
-		{name: "explicitly choosing default stays override", minutes: briefs.DefaultEstimateMinutes, source: briefs.EstimateOverride, wantMinutes: briefs.DefaultEstimateMinutes, wantSource: briefs.EstimateOverride},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			minutes, source := briefs.AutomaticEstimate(tc.minutes, tc.source)
-			if minutes != tc.wantMinutes || source != tc.wantSource {
-				t.Fatalf("briefs.AutomaticEstimate = %d/%q, want %d/%q", minutes, source, tc.wantMinutes, tc.wantSource)
-			}
-		})
-	}
-}
-
 func TestManualAndLegacyTasksStayOutsideAutomaticEstimate(t *testing.T) {
 	s, f := newQuietService(t)
 	ctx := t.Context()

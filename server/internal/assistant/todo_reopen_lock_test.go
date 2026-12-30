@@ -4,11 +4,15 @@ package assistant
 
 import (
 	"context"
+	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -148,22 +152,11 @@ func TestMergedTodoReadsSeeOneState(t *testing.T) {
 		b.activeBySession[ref] = "t" + open
 	}
 	assign("1", "2")
-	stop, stopped := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(stopped)
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-				assign("2", "1")
-				assign("1", "2")
-			}
-		}
-	}()
-	defer func() { close(stop); <-stopped }()
 	same := func(a, b string) bool { return a == b }
-	for range 3000 {
+	whileWriting(3000, func(int) {
+		assign("2", "1")
+		assign("1", "2")
+	}, func(int) {
 		if id, parent, bound := b.sessionWork(ref[0], ref[1]); !bound || parent != "lead"+id[1:] {
 			t.Fatalf("session work: %s reports to %q", id, parent)
 		}
@@ -179,7 +172,7 @@ func TestMergedTodoReadsSeeOneState(t *testing.T) {
 				t.Fatalf("orphan inputs: %s is both open and accepted", row.ID)
 			}
 		}
-	}
+	})
 }
 
 // Resolving a machine's alias can read the store, so no query may do it while it holds the to-dos' lock.
@@ -204,5 +197,114 @@ func TestTodoQueriesResolveAliasesOutsideTheLock(t *testing.T) {
 	closed := b.closedDirectionRows(todobook.TodoIndexSnapshot(b.todos), map[string]bool{"work": true}, canonical)
 	if tree := b.directionTreeRows(canonical); len(tree) != 2 || len(closed) != 2 || asked != 6 {
 		t.Fatalf("leader named by an alias: tree %d rows, closed %d rows, %d lookups", len(tree), len(closed), asked)
+	}
+}
+
+// whileWriting runs write over and over beside n calls of read.
+func whileWriting(n int, write, read func(i int)) {
+	var stop atomic.Bool
+	var writer sync.WaitGroup
+	writer.Go(func() {
+		for i := 0; !stop.Load(); i++ {
+			write(i)
+		}
+	})
+	defer func() { stop.Store(true); writer.Wait() }()
+	for i := range n {
+		read(i)
+	}
+}
+
+// A to-do is bound to its session until the write that closes it. A reader that looked at the binding and at the closed
+// to-dos in two turns of the lock could find it in neither.
+func TestTurnSupervisedSeesATaskOpenOrClosed(t *testing.T) {
+	key, now := [2]string{"box", "s1"}, time.Now()
+	task := &Todo{ID: "t", Supervision: &Supervision{Supervisor: "lead"}, Agents: []TodoAgent{{MachineID: key[0], SessionID: key[1]}}}
+	b := &todoBook{todos: map[string]*Todo{"t": task}, activeBySession: map[[2]string]string{key: "t"}}
+	whileWriting(50000, func(i int) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if i%2 == 0 {
+			task.DoneAt = &now
+			delete(b.activeBySession, key)
+		} else {
+			task.DoneAt = nil
+			b.activeBySession[key] = "t"
+		}
+	}, func(int) {
+		if !b.turnSupervised(key, now.Add(-time.Hour)) {
+			t.Fatal("the task was neither open nor closed since the turn started")
+		}
+	})
+}
+
+// A line is written for one report. A writer that checked the report in one turn of the lock and wrote in the next could
+// put it on the report that came between.
+func TestProgressLineStaysWithItsReport(t *testing.T) {
+	b := &todoBook{todos: map[string]*Todo{"t": {ID: "t", Supervision: &Supervision{Progress: &TaskProgress{}}}}}
+	report := func() TaskProgress {
+		b.mu.RLock()
+		defer b.mu.RUnlock()
+		return *b.todos["t"].Supervision.Progress
+	}
+	whileWriting(50000, func(i int) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.todos["t"].Supervision = &Supervision{Progress: &TaskProgress{At: time.Unix(int64(i), 0)}}
+	}, func(int) {
+		at := report().At
+		b.setProgressLine("t", at, at.String())
+		if p := report(); p.Line != "" && p.Line != p.At.String() {
+			t.Fatalf("the report of %v carries the line of %s", p.At, p.Line)
+		}
+	})
+	wrote := b.setProgressLine("gone", time.Time{}, "x")
+	if gen := b.gen.Load(); gen != 0 || wrote {
+		t.Fatalf("a line moved the generation to %d, or was written on a to-do that is gone", gen)
+	}
+}
+
+// A leader pass skips a book still at the generation of its last clean pass, never one with a review half put in.
+func TestLeaderTasksSkipOnlyAnUnchangedBook(t *testing.T) {
+	b := &todoBook{todos: map[string]*Todo{"t": {ID: "t", PRs: []string{"pr"}, Supervision: &Supervision{Supervisor: "lead"}}}}
+	lead := []string{"lead"}
+	var put atomic.Uint64
+	whileWriting(50000, func(i int) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.todos["t"].Supervision = &Supervision{Supervisor: "lead", Round: i}
+		put.Add(1)
+		runtime.Gosched()
+		b.gen.Add(1)
+	}, func(int) {
+		clean, reviews := b.gen.Load(), put.Load()
+		if _, _, skipped := b.leaderTasks(lead, true, time.Time{}, true, clean); skipped && reviews > clean {
+			t.Fatalf("skipped at generation %d with review %d put in", clean, reviews)
+		}
+	})
+	gen := b.gen.Load()
+	if tasks, _, skipped := b.leaderTasks(lead, true, time.Time{}, true, gen); !skipped || tasks != nil {
+		t.Fatal("an unchanged book was read again")
+	}
+	tasks, got, skipped := b.leaderTasks(lead, true, time.Time{}, false, gen)
+	if skipped || got != gen || len(tasks) != 1 {
+		t.Fatalf("a pass that may not skip: %v, %d of %d, %d tasks", skipped, got, gen, len(tasks))
+	}
+	tasks[0].PRs[0], tasks[0].Supervision.Supervisor = "edited", "edited"
+	if again, _, _ := b.leaderTasks(lead, true, time.Time{}, false, 0); len(again) != 1 || again[0].PRs[0] != "pr" || again[0].Supervision.Supervisor != "lead" {
+		t.Fatal("editing a task that was read changed the book")
+	}
+}
+
+func TestBookWritesOfAMissingRow(t *testing.T) {
+	b := &todoBook{todos: map[string]*Todo{}}
+	b.setOrigin("gone", "conv2")
+	b.setStage("gone", stages.TodoStage{Stage: "review"})
+	if b.gen.Load() != 2 || len(b.todos) != 0 {
+		t.Fatalf("generation %d, rows %v", b.gen.Load(), b.todos)
+	}
+	b.setFollowedPRs("gone", stages.TodoStage{})
+	if b.gen.Load() != 2 {
+		t.Fatal("followed PRs moved the generation")
 	}
 }

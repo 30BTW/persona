@@ -325,7 +325,7 @@ func TestManagerStopDisarmsReportTimersAndCancelsPostReportAsks(t *testing.T) {
 	})
 }
 
-// TestManagerStopDrainsReportLineAndCancelsModelCall proves that report_line.go goReportLine cancels its setting read
+// TestManagerStopDrainsReportLineAndCancelsModelCall proves that reports.go goReportLine cancels its setting read
 // (reportLines.Report) and model paraphrase call on stop and is drained by drainInflight before BusHub.Run returns.
 func TestManagerStopDrainsReportLineAndCancelsModelCall(t *testing.T) {
 	restore := assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond)
@@ -340,7 +340,7 @@ func TestManagerStopDrainsReportLineAndCancelsModelCall(t *testing.T) {
 	_ = createStopGateTodo(t, s0, hub, "01a27901-rline-a", "Report line drain task")
 	s0.Close()
 
-	// Hold Setting("assistant.report_lines") inside reportLines.Report: on merge base report_line.go passes
+	// Hold Setting("assistant.report_lines") inside reportLines.Report: on merge base reports.go passes
 	// context.Background() so stopTasks never cancels it; on head judging.Ctx cancels it immediately.
 	entered, release := make(chan struct{}), make(chan struct{})
 	var enteredOnce, releaseOnce sync.Once

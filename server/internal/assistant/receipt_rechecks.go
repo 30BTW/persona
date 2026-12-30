@@ -196,7 +196,7 @@ func (s *Service) afterReceiptRecheck(d time.Duration, fn func(context.Context))
 func (s *Service) stopReceiptRechecks() {
 	stopTaskTimers(s)
 	waitTaskTimers(s)
-	s.supervise.reportLines.Stop() // the paced summaries waiting for their window (report_line.go)
+	s.supervise.reportLines.Stop() // the paced summaries waiting for their window (reports.go)
 }
 
 // waitTaskTimers waits for the receipt rechecks, settle timers and report timers under way once stopTaskTimers disarmed them.

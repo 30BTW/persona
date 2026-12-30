@@ -770,7 +770,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		var inboxTodo Todo
 		if source.InboxItem != "" {
 			var onTask bool
-			inboxTodo, onTask = s.openTodoOfAgent(am.ID, c.SessionID)
+			inboxTodo, onTask = s.todos.activeTodo([2]string{am.ID, c.SessionID})
 			mayLink := a.Task != nil || onTask && othersTask(c, inboxTodo, self) == nil
 			if needsReopen {
 				inboxTodo, mayLink = pendingReopenTodo, true
@@ -825,7 +825,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		var desktop *proto.Session
 		var recipient *outboundonce.Recipient
 		if a.Task != nil {
-			current, _ := s.openTodoOfAgent(am.ID, c.SessionID)
+			current, _ := s.todos.activeTodo([2]string{am.ID, c.SessionID})
 			recipient, err = outboundonce.Bind(ctx, am, c, current.ID, resume != "", outboundonce.NewSessionLookup(s.session, s.fleetOn(), s.decoratedSession, s.sessions))
 			if err != nil {
 				return "", err
@@ -962,7 +962,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			if err := recipient.Check(ctx, am, c); err != nil || recipient == nil {
 				return rpc.NotSent(err)
 			}
-			now, _ := s.openTodoOfAgent(am.ID, c.SessionID)
+			now, _ := s.todos.activeTodo([2]string{am.ID, c.SessionID})
 			return rpc.NotSent(recipient.CheckAssignment(now.ID, task.todo.ID))
 		}
 		priorEffort, priorPending := agentwait.PriorEffortSnapshot(c)

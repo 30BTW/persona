@@ -163,7 +163,7 @@ func TestClubAgentStartFollowsATodoAndWakesSupervision(t *testing.T) {
 	if len(sent) != 1 || strings.Contains(string(sent[0]), "todo_") {
 		t.Fatalf("the connector got %s", sent)
 	}
-	todo, ok := s.clubAgentRunOf(clubTestKey)
+	todo, ok := s.todos.clubRun(clubTestKey)
 	if !ok || todo.Title != "Port the parser to Go" || todo.ExternalRun.Status != assistantwire.TodoExternalRunStatusRunning {
 		t.Fatalf("followed to-do = %+v (%v)", todo, ok)
 	}
@@ -285,7 +285,7 @@ func TestClubAgentTrackingIsOptional(t *testing.T) {
 	ext.fail = true
 	ext.mu.Unlock()
 	clubCallTool(t, s, clubAgentStartTool, map[string]any{"account_id": "acc_1", "text": "Do it"})
-	if _, ok := s.clubAgentRunOf(clubTestKey); ok || len(s.todosOf(context.Background(), "*")) != 0 {
+	if _, ok := s.todos.clubRun(clubTestKey); ok || len(s.todosOf(context.Background(), "*")) != 0 {
 		t.Fatalf("an untracked call made a to-do: %+v", s.todosOf(context.Background(), "*"))
 	}
 
@@ -306,7 +306,7 @@ func TestClubAgentTrackingIsOptional(t *testing.T) {
 	ext.fail = false
 	ext.mu.Unlock()
 	clubCallTool(t, s, clubAgentStartTool, map[string]any{"account_id": "acc_1", "text": "Do it"})
-	if _, ok := s.clubAgentRunOf(clubTestKey); !ok {
+	if _, ok := s.todos.clubRun(clubTestKey); !ok {
 		t.Fatal("a saved Labs opt-out blocked default tracking")
 	}
 }
@@ -335,7 +335,7 @@ func TestClubAgentAsyncAnswerAfterAcknowledgementWakesAgain(t *testing.T) {
 	s, ext := clubService(t)
 	ctx, now := context.Background(), time.Now()
 	clubCallTool(t, s, clubAgentStartTool, map[string]any{"account_id": "acc_1", "text": "Write the plan"})
-	todo, _ := s.clubAgentRunOf(clubTestKey)
+	todo, _ := s.todos.clubRun(clubTestKey)
 	supervised(t, s, todo.ID)
 	stretch := todoNow(s, todo.ID).ExternalRun.UpdatedAt
 	ack := clubMsg{Role: "assistant", At: stretch.Add(10 * time.Second).Format(time.RFC3339), Text: "好，就按你给的这份资料来做方案，不读仓库。"} // i18n-ignore

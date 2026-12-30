@@ -37,6 +37,19 @@ func TestMutesOf(t *testing.T) {
 	}
 }
 
+// The mute menu's chat entry is named by where the item happens (the chat's name), the title only when there is none:
+// what it mutes by (tag and value) does not change.
+func TestMutesOfWhere(t *testing.T) {
+	it := &InboxItem{Source: "lark", Title: "Latest message", Where: "Example Group", Lark: &assistantwire.InboxLark{FeedID: "f1"}}
+	if got := fmt.Sprint(MutesOf(it)); got != "[{chat f1 Example Group}]" {
+		t.Fatalf("mutes: %s", got)
+	}
+	it.Where = ""
+	if got := fmt.Sprint(MutesOf(it)); got != "[{chat f1 Latest message}]" {
+		t.Fatalf("without a where the title names the chat: %s", got)
+	}
+}
+
 func TestVisibilityMatches(t *testing.T) {
 	newItem := func(chat string, direct bool) *InboxItem {
 		return &InboxItem{Source: "lark", Kind: "dm", Lark: &assistantwire.InboxLark{FeedID: chat, IsGroup: !direct}}

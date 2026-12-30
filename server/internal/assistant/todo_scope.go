@@ -768,14 +768,14 @@ func (s *Service) todoPolicyBlocked(ctx context.Context, hintMachine string, t T
 
 // openTaskRestricted is todoPolicyBlocked of the open task Agent or conversation machine/session is on; false with none.
 func (s *Service) openTaskRestricted(ctx context.Context, home, machine, session string, toMain bool) bool {
-	t, open := s.openTodoOfAgent(machine, session)
+	t, open := s.todos.activeTodo([2]string{machine, session})
 	return open && s.todoPolicyBlocked(ctx, home, t, toMain)
 }
 
 // followsOpenTask says whether conversation follows up the open task machine/session is on, and whether there is one. A
 // task no conversation opened is nobody's.
 func (s *Service) followsOpenTask(conversation, machine, session string) (follows, open bool) {
-	t, open := s.openTodoOfAgent(machine, session)
+	t, open := s.todos.activeTodo([2]string{machine, session})
 	return open && t.Origin != "" && cmp.Or(supervisorOf(t), t.Origin) == conversation, open
 }
 

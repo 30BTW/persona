@@ -18,7 +18,7 @@ func TestResumeStoppedAgentOntoItsOpenTodo(t *testing.T) {
 	resumingNode(f)
 	todo := onBoxTask(t, s, "back0001", "conv1", false, "the document gains the new section")
 	releaseBoxLink(t, s, todo.ID, "back0001")
-	if _, ok := s.openTodoOfAgent("box", "back0001"); ok {
+	if _, ok := s.todos.activeTodo([2]string{"box", "back0001"}); ok {
 		t.Fatal("the released agent must read as on no open task before the resume")
 	}
 	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{"machine": "box", "session_id": "back0001",
@@ -30,7 +30,7 @@ func TestResumeStoppedAgentOntoItsOpenTodo(t *testing.T) {
 	if len(startCalls(f)) != 1 || !strings.Contains(res, "Resumed back0001 on box") || !strings.Contains(res, todo.ID) {
 		t.Fatalf("resume receipt = %q, starts = %d", res, len(startCalls(f)))
 	}
-	got, ok := s.openTodoOfAgent("box", "back0001")
+	got, ok := s.todos.activeTodo([2]string{"box", "back0001"})
 	if !ok || got.ID != todo.ID {
 		t.Fatalf("agent not back on its to-do: %+v ok=%v", got, ok)
 	}
@@ -109,7 +109,7 @@ func TestResumeOntoTodoRefusesOutsideTheBoundary(t *testing.T) {
 			if starts := startCalls(f); len(starts) != 0 {
 				t.Fatalf("nothing may start on a refusal, got %d", len(starts))
 			}
-			if _, ok := s.openTodoOfAgent("box", row.SessionID); ok {
+			if _, ok := s.todos.activeTodo([2]string{"box", row.SessionID}); ok {
 				t.Fatal("a refused resume must leave the agent unlinked")
 			}
 		})
@@ -156,7 +156,7 @@ func TestResumeOntoTodoRollsBackWhenTheResumeIsRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "user's Resume") {
 		t.Fatalf("err = %v, want the owner-only stop refusal", err)
 	}
-	if _, ok := s.openTodoOfAgent("box", "userstop1"); ok {
+	if _, ok := s.todos.activeTodo([2]string{"box", "userstop1"}); ok {
 		t.Fatal("the re-link must be rolled back after the resume guard refused")
 	}
 	now, _ := s.todoNow(todo.ID)
@@ -193,7 +193,7 @@ func TestResumeOntoTodoRefusesWhileAgentStaysOnAnotherOpenTodo(t *testing.T) {
 	if starts := startCalls(f); len(starts) != 0 {
 		t.Fatalf("nothing may start on a refusal, got %d", len(starts))
 	}
-	got, ok := s.openTodoOfAgent("box", "both0001")
+	got, ok := s.todos.activeTodo([2]string{"box", "both0001"})
 	if !ok || got.ID != second.ID {
 		t.Fatalf("the other to-do must keep its Agent: %+v ok=%v", got, ok)
 	}
@@ -214,7 +214,7 @@ func TestALeadResumesItsAgentOntoItsOwnTodo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, ok := s.openTodoOfAgent("box", "leadback1")
+	got, ok := s.todos.activeTodo([2]string{"box", "leadback1"})
 	if !ok || got.ID != todo.ID || got.Origin != "lead0001" {
 		t.Fatalf("not back on the lead's to-do: %+v ok=%v", got, ok)
 	}

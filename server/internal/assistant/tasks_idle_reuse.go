@@ -28,7 +28,7 @@ func (s *Service) idlePlanReuse(space string, tasks []PlanTask, sessions []proto
 			if !samePlanCheckout(task, agent) {
 				continue
 			}
-			if _, busy := s.openTodoOfAgent(agent.MachineID, agent.SessionID); busy {
+			if _, busy := s.todos.activeTodo([2]string{agent.MachineID, agent.SessionID}); busy {
 				continue
 			}
 			if len(seen) == 0 {

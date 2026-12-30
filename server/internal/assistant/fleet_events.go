@@ -355,7 +355,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if err := s.ensureTodosLoaded(ctx); err != nil {
 			return nil, true, err
 		}
-		t, ok := s.openTodoOfAgent(machine, q.SessionID.String())
+		t, ok := s.todos.activeTodo([2]string{machine, q.SessionID.String()})
 		waiting, _ := s.sessionGoalWait(t, s.canonical(machine), q.SessionID.String())
 		return assistantwire.GoalWaitReply{Waiting: ok && waiting}, true, nil
 	case "direction.create":

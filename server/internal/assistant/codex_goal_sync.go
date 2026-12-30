@@ -324,7 +324,7 @@ func (s *Service) goalWakeBeforeSend(ctx context.Context, device, method string,
 			return nil
 		}
 	}
-	t, ok := s.openTodoOfAgent(machine, sid)
+	t, ok := s.todos.activeTodo([2]string{machine, sid})
 	if !ok {
 		return nil
 	}

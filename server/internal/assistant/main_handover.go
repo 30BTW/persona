@@ -206,11 +206,7 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, at 
 			s.logf("task %s: hand over to the main conversation: origin: %v", t.ID, err)
 			return false
 		}
-		s.todos.mu.Lock() // the stored row moved; memory follows (setTodoRow leaves the origin alone for every other writer)
-		if m := s.todos.todos[t.ID]; m != nil {
-			m.Origin = to
-		}
-		s.todos.unlockMutated(t.ID)
+		s.todos.setOrigin(t.ID, to) // the stored row moved; memory follows
 		s.todosChanged(ctx)
 		moved = true
 	}

@@ -30,7 +30,7 @@ func (s *Service) transferCardBelongsToTodo(tid, machine, session string) bool {
 		return false
 	}
 	canon := s.canonical(machine)
-	if t, ok := s.openTodoOfAgent(canon, session); ok && t.ID == tid {
+	if t, ok := s.todos.activeTodo([2]string{canon, session}); ok && t.ID == tid {
 		return true // precise active session->task binding
 	}
 	t, ok := s.todoNow(tid)

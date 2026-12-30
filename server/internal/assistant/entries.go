@@ -153,9 +153,7 @@ func (h *entrySourcesHost) RecallExtensionMemoryQuery(ctx context.Context, machi
 func (h *entrySourcesHost) CardTodoScope(ctx context.Context, todo, machine, session string) (id, project, supervisor, direction string) {
 	s := h.s
 	if todo == "" && machine != "" && session != "" {
-		s.todos.mu.RLock()
-		todo = strings.TrimSpace(s.todos.activeBySession[[2]string{machine, session}])
-		s.todos.mu.RUnlock()
+		todo = strings.TrimSpace(s.todos.activeTodoID([2]string{machine, session}))
 	}
 	if todo == "" {
 		return "", "", "", ""

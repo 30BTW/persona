@@ -610,7 +610,7 @@ func (s *Service) outboundCardTarget(ctx context.Context, ix proto.Interaction, 
 		return prompts.OutboundCardTarget{}
 	}
 	target := prompts.OutboundCardTarget{Machine: address.Machine, SessionID: address.SessionID}
-	todo, open := s.openTodoOfAgent(s.canonical(address.Machine), address.SessionID)
+	todo, open := s.todos.activeTodo([2]string{s.canonical(address.Machine), address.SessionID})
 	if !open {
 		return target
 	}

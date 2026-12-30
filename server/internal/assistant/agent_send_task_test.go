@@ -267,7 +267,7 @@ func TestAgentSendTaskFailedSend(t *testing.T) {
 	if n := len(s.todosOf(t.Context(), "*")); n != 0 {
 		t.Fatalf("%d todos", n)
 	}
-	if _, ok := s.openTodoOfAgent("box", "sec00001"); ok || feedKinds(s, "conv1") != "" {
+	if _, ok := s.todos.activeTodo([2]string{"box", "sec00001"}); ok || feedKinds(s, "conv1") != "" {
 		t.Fatalf("left behind: feed %q", feedKinds(s, "conv1"))
 	}
 
@@ -314,7 +314,7 @@ func TestAgentSendReportsUncertainDelivery(t *testing.T) {
 				if n := sessionSends(f); n != 1 {
 					t.Errorf("sent %d times", n)
 				}
-				_, kept := s.openTodoOfAgent("box", "sec00001")
+				_, kept := s.todos.activeTodo([2]string{"box", "sec00001"})
 				if want := handoff && tc.uncertain; kept != want || (feedKinds(s, "conv1") == "task") != want {
 					t.Errorf("handoff kept = %v, feed = %q; want card = %v", kept, feedKinds(s, "conv1"), want)
 				}
@@ -507,7 +507,7 @@ func TestAgentSendTaskWithAnyFieldIsAHandOff(t *testing.T) {
 
 		res, err := s.runTool(ctx, "server", "conv1", "agent_send", sendArgs(free, "Pull the weekly numbers", task))
 		s.todos.titling.Wait()
-		todo, ok := s.openTodoOfAgent("box", free)
+		todo, ok := s.todos.activeTodo([2]string{"box", free})
 		if err != nil || !ok || todo.Origin != "conv1" || todo.Supervision == nil || todo.Supervision.Supervisor != "conv1" {
 			t.Fatalf("%s: %q %v, %+v", task, res, err, todo)
 		}
@@ -535,7 +535,7 @@ func TestAgentSendTaskWithAnyFieldIsAHandOff(t *testing.T) {
 // onlyOpen is the open todo agent sid of box is on.
 func onlyOpen(t *testing.T, s *Service, sid string) Todo {
 	t.Helper()
-	todo, ok := s.openTodoOfAgent("box", sid)
+	todo, ok := s.todos.activeTodo([2]string{"box", sid})
 	if !ok || todo.Supervision == nil {
 		t.Fatalf("%s: no supervised task: %+v", sid, todo)
 	}

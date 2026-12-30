@@ -69,7 +69,7 @@ func (s *Service) resumeAllowed(ctx context.Context, self string, am Device, c p
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return err
 	}
-	t, ok := s.openTodoOfAgent(am.ID, c.SessionID)
+	t, ok := s.todos.activeTodo([2]string{am.ID, c.SessionID})
 	if !ok {
 		closedID := ""
 		if closed, has := s.closedTodoOfAgent(am.ID, c.SessionID); has && (closed.Origin == self || supervisorOf(closed) == self) {
@@ -118,7 +118,7 @@ func (s *Service) checkResumeTodo(ctx context.Context, self string, am Device, c
 		return Todo{}, taskapp.ResumeTodoCandidate{}, false, fmt.Errorf("todo_id %s: there is no such to-do", id)
 	}
 	otherID := ""
-	if other, ok := s.openTodoOfAgent(am.ID, c.SessionID); ok {
+	if other, ok := s.todos.activeTodo([2]string{am.ID, c.SessionID}); ok {
 		otherID = other.ID
 	}
 	picked, needsReopen, err := taskapp.CheckResumeTodoAgent(
@@ -316,7 +316,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	full := contextFull(c) // resumeAllowed let only a compactable one through
 	goalBeforeText := c.Agent == "codex" && c.Goal != nil
 	if c.Agent == "codex" {
-		if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); ok {
+		if t, ok := s.todos.activeTodo([2]string{am.ID, c.SessionID}); ok {
 			wake, wakeErr := s.goalWakeBeforeText(sctx, t, am.ID, c.SessionID, c.Goal != nil && c.Goal.Status == proto.GoalPaused)
 			if wakeErr != nil {
 				return "", task.sendFailed(sctx, s, wakeErr)
@@ -348,7 +348,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 		if len(task.todo.ToolEnv) > 0 {
 			startParams["tool_env"] = maps.Clone(task.todo.ToolEnv)
 		}
-	} else if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); ok {
+	} else if t, ok := s.todos.activeTodo([2]string{am.ID, c.SessionID}); ok {
 		resumeTodoID = t.ID
 		if len(t.ToolEnv) > 0 {
 			startParams["tool_env"] = maps.Clone(t.ToolEnv)
@@ -428,7 +428,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 		if err := s.clearTimedOut(sctx, task.todo.ID); err != nil {
 			s.logf("task %s: clear timed_out on resume: %v", task.todo.ID, err)
 		}
-	} else if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); ok {
+	} else if t, ok := s.todos.activeTodo([2]string{am.ID, c.SessionID}); ok {
 		s.ensureSupervisor(sctx, t.ID) // its task goes on with a supervisor, as a successor's does (tasks_successor.go)
 		s.releaseHold(sctx, t.ID)      // its supervisor sent it on: follow-ups go again (decision.go)
 		if t.Supervision != nil && t.Supervision.StateOf(t) == reviewTimedOut {

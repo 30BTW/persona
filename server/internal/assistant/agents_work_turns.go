@@ -303,7 +303,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return
 	}
-	task, linked := s.openTodoOfAgent(machine, c.SessionID)
+	task, linked := s.todos.activeTodo([2]string{machine, c.SessionID})
 	if retryCandidate && w.On == proto.WaitUser && turnrecovery.OwnsTransientRetry(c, inbox, linked) {
 		w = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, Line: workT(s.lang(ctx), "upstream_invalid_argument_retrying"),
 			Wait: clip(oneLine(c.TurnError), 200)}

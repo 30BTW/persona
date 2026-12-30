@@ -353,7 +353,7 @@ func TestBriefingHoldChangesReachCountedWork(t *testing.T) {
 	} {
 		s, _, todo := decisionAgentReplyService(t)
 		work := func() string {
-			return fmt.Sprint(s.todos.workCache.TodoWorkCached(time.Now(), s.todos.gen.Load(), s.withTodoWorkSource))
+			return fmt.Sprint(s.todos.originWork(time.Now(), s.briefingHolds))
 		}
 		acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) {
 			a.ForBriefing, a.NoCard, a.AskedAt = true, true, time.Now().Add(-30*time.Hour) // held under the 48-hour default

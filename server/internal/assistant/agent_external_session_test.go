@@ -65,7 +65,7 @@ func TestExternalRuntimeSessionControl(t *testing.T) {
 								t.Fatalf("interruption or redirect was not delivered: %s", result)
 							}
 						case "agent_supervise":
-							task, ok := s.openTodoOfAgent("box", c.SessionID)
+							task, ok := s.todos.activeTodo([2]string{"box", c.SessionID})
 							if !ok || supervisorOf(task) != "conv1" {
 								t.Fatalf("task was not supervised: %s, %+v", result, task)
 							}

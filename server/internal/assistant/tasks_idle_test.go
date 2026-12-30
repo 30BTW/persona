@@ -165,14 +165,14 @@ func TestDoneCloseOnParkedTodoLeavesNoOrphan(t *testing.T) {
 	f.setSessions("box", row)
 	s.closeIdleAgents(ctx, taskCloseRefused{}, nil, idleSeen{key: old, idlePrimed("box"): now})
 	assertFakeRetired(t, f, "session-a")
-	if cur, ok := s.openTodoOfAgent("box", "session-a"); !ok || cur.ID != todo.ID {
+	if cur, ok := s.todos.activeTodo([2]string{"box", "session-a"}); !ok || cur.ID != todo.ID {
 		t.Fatalf("retirement cut the resume link: todo=%q active=%v", todo.ID, ok)
 	}
 	row.Status, row.PaneID = proto.StatusOffline, ""
 	row.Capabilities = &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopIdle}
 	f.setSessions("box", row)
 	s.orphanWatch(ctx, now.Add(3*time.Minute))
-	cur, _ := s.openTodoOfAgent("box", "session-a")
+	cur, _ := s.todos.activeTodo([2]string{"box", "session-a"})
 	if o, ok := s.orphans.Snapshot(todo.ID); ok {
 		t.Fatalf("orphan watch recorded a false orphan: %+v", o)
 	}

@@ -86,7 +86,7 @@ func turnWithRecordedDeployment(t *testing.T, s *Service, f *fakeHub) {
 	if s.deploy.forge == nil {
 		s.deploy.forge = &fakeForge{merged: true, sha: mergeSHA}
 	}
-	if todo, ok := s.openTodoOfAgent("box", "s1"); ok && todo.PRURL == "" {
+	if todo, ok := s.todos.activeTodo([2]string{"box", "s1"}); ok && todo.PRURL == "" {
 		s.setTaskStage(t.Context(), todo.ID, "", "https://github.com/o/r/pull/9")
 	}
 	agentTurn(s, f, proto.StatusDone, deployedReply, 0)

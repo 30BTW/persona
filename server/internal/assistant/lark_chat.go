@@ -453,7 +453,7 @@ func (h larkHost) ApprovalNudgeDeadline(ix proto.Interaction) (time.Time, bool) 
 func (h larkHost) EnsureTodosLoaded(ctx context.Context) error { return h.s.ensureTodosLoaded(ctx) }
 
 func (h larkHost) TodoOfThread(chatID, threadID string) (assistantwire.ChatTodo, bool) {
-	t, ok := h.s.todoOfThread(TodoThread{Channel: channel.Feishu, ChatID: chatID, ThreadID: threadID})
+	t, ok := h.s.todos.todoInThread(TodoThread{Channel: channel.Feishu, ChatID: chatID, ThreadID: threadID})
 	if !ok {
 		return assistantwire.ChatTodo{}, false
 	}

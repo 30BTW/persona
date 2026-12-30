@@ -24,15 +24,7 @@ func (s *Service) followLinkedDeliveryPRs(ctx context.Context, now time.Time) {
 	if _, ok := s.store().(todoRepositoryStore); !ok {
 		return
 	}
-	s.todos.mu.RLock()
-	var tasks []Todo
-	for _, t := range s.todos.todos {
-		if prsStillFollowed(*t, now) && (t.Supervision != nil || t.IsConcern()) && !isAskTodo(t.ID) {
-			tasks = append(tasks, copyTodoLocked(t))
-		}
-	}
-	s.todos.mu.RUnlock()
-	for _, t := range tasks {
+	for _, t := range s.todos.linkedPRTasks(now) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -80,11 +72,7 @@ func (s *Service) linkReadDue(id string, now time.Time) bool {
 // status sweep reads them.
 func (s *Service) followStagePRs(ctx context.Context, id string, urls []string) {
 	s.stages().FollowPRs(ctx, id, urls, func(st stages.TodoStage) {
-		s.todos.mu.Lock()
-		if t := s.todos.todos[id]; t != nil {
-			t.PRs, t.OtherPRs = st.PRs, st.OtherPRFacts()
-		}
-		s.todos.mu.Unlock()
+		s.todos.setFollowedPRs(id, st)
 		s.todosChanged(ctx)
 	})
 }

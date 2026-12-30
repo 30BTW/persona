@@ -283,17 +283,7 @@ func (s *Service) directionTodoOps() convpins.DirectionTodoOps {
 			}
 			return out
 		},
-		func(id string) []string {
-			var ids []string
-			s.todos.mu.RLock()
-			for _, t := range s.todos.todos {
-				if t != nil && !isAskTodo(t.ID) && !t.ClosedForGood() && supervisorOf(*t) == "" && t.DirectionID == id {
-					ids = append(ids, t.ID)
-				}
-			}
-			s.todos.mu.RUnlock()
-			return ids
-		},
+		s.todos.unsupervisedIn,
 		func(tid, dir string) bool {
 			cur, ok := s.todoNow(tid)
 			return ok && !cur.ClosedForGood() && supervisorOf(cur) == "" && cur.DirectionID == dir
@@ -615,15 +605,11 @@ func (h directionHandoffHost) TransferSupervision(ctx context.Context, oldID, ne
 		s.ensureTodosLoaded,
 		func() []convpins.HandoffTransferTask {
 			var out []convpins.HandoffTransferTask
-			s.todos.mu.RLock()
-			for _, t := range s.todos.todos {
-				sup := supervisorOf(*t)
-				if !isAskTodo(t.ID) && !t.ClosedForGood() && !t.Cancelled() &&
-					(sup == oldID || (t.Origin == oldID && sup == "") || ((t.DirectionID == oldID || t.ConversationID == oldID) && (sup == "" || s.agentSupervised(*t)))) {
-					out = append(out, toTask(copyTodoLocked(t)))
+			for _, t := range s.todos.handoffTasks(oldID) {
+				if sup := supervisorOf(t); sup == oldID || sup == "" || s.agentSupervised(t) {
+					out = append(out, toTask(t))
 				}
 			}
-			s.todos.mu.RUnlock()
 			return out
 		},
 		s.supervise.routingMu.Lock, s.supervise.routingMu.Unlock,
@@ -668,11 +654,7 @@ func (h directionHandoffHost) TransferSupervision(ctx context.Context, oldID, ne
 				return err
 			}
 			if setOrigin {
-				s.todos.mu.Lock()
-				if m := s.todos.todos[taskID]; m != nil {
-					m.Origin = newID
-				}
-				s.todos.unlockMutated(taskID)
+				s.todos.setOrigin(taskID, newID)
 				s.todosChanged(ctx)
 			}
 			return nil

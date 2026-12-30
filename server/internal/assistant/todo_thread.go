@@ -201,7 +201,7 @@ func (s *Service) agentThreadTool(ctx context.Context, machine, session string, 
 	if err := json.Unmarshal(args, &a); err != nil {
 		return "", fmt.Errorf("arguments: %v", err)
 	}
-	t, ok := s.openTodoOfAgent(machine, session)
+	t, ok := s.todos.activeTodo([2]string{machine, session})
 	if !ok {
 		return "You are not working on an open todo: there is nothing to bind a thread to.", nil
 	}

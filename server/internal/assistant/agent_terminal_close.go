@@ -100,7 +100,7 @@ func (s *Service) closeEndedAgentTerminals(ctx context.Context, seen endedSeen) 
 				if err := s.ensureTodosLoaded(ctx); err != nil {
 					continue
 				}
-				if _, active := s.openTodoOfAgent(d.ID, c.SessionID); active {
+				if _, active := s.todos.activeTodo([2]string{d.ID, c.SessionID}); active {
 					s.logf("ended agent %s/%s: kept its terminal for the open task (unknown stop cause)", d.ID, short(c.SessionID))
 					continue
 				}

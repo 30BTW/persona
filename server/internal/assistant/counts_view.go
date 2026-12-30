@@ -228,36 +228,14 @@ func (s *Service) countTodosLight(ctx context.Context) error {
 	lister, _ := s.store().(traytell.CanonicalLifecycleLister)
 	stateLister, _ := s.store().(traytell.TodoStateLister)
 	nonClosed, err := traytell.LoadNonClosedLifecycles(ctx, lister, stateLister, func() []string {
-		s.todos.mu.RLock()
-		defer s.todos.mu.RUnlock()
-		return traytell.ColdLifecycleCandidates(len(s.todos.todos), now, func(yield func(string, bool, *time.Time)) {
-			for _, t := range s.todos.todos {
-				if t != nil {
-					yield(t.ID, t.ClosedForGood(), t.DoneAt)
-				}
-			}
-		})
+		return s.todos.coldCandidates(now)
 	})
 	if err != nil {
 		return err
 	}
-	s.todos.mu.RLock()
-	countMissing := s.todos.window.ColdCountLocked()
-	liveIDs, coldDone := traytell.SelectLiveIDs(len(s.todos.todos), now, func(yield func(string, bool, *time.Time, string, bool, string, []string)) {
-		for _, t := range s.todos.todos {
-			if t != nil {
-				yield(t.ID, traytell.CanonicalClosed(nonClosed[t.ID], t.ClosedForGood()), t.DoneAt, t.Origin, len(t.Agents) > 0, t.PartOf, t.After)
-			}
-		}
-	})
-	list := make([]listedTodo, 0, len(liveIDs))
-	for id := range liveIDs {
-		if t := s.todos.todos[id]; t != nil {
-			list = append(list, listedTodo{Todo: formatOwnedTodo(copyTodoLocked(t)), hasChildren: len(s.todos.childrenByTodo[id]) > 0})
-		}
-	}
-	s.todos.mu.RUnlock()
-	absent, err := countMissing(ctx)
+	live := s.todos.liveTodos(now, nonClosed)
+	list, liveIDs := live.rows, live.ids
+	absent, err := live.countAbsent(ctx)
 	if err != nil {
 		return err
 	}
@@ -281,7 +259,7 @@ func (s *Service) countTodosLight(ctx context.Context) error {
 	if p.taskListErr == nil && writes == s.revision.Writes() && gen == s.viewBook.Gen() {
 		counts := p.counts()
 		// Every excluded cold row is closed-for-good beyond LiveWindow with no live parent/dep/agent link, so it belongs strictly to Sections.Done.
-		counts.Sections.Done += coldDone + absent
+		counts.Sections.Done += live.coldDone + absent
 		s.todosCountedWith(gen, writes, counts, p, list, now)
 	}
 	return nil

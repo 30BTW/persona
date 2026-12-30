@@ -90,21 +90,11 @@ func (s *Service) leaderReportsSync(ctx context.Context, now time.Time, stuckToo
 		return
 	}
 	plansDue := stuckToo || s.directions().PlansDue() // a plan waits rarely: the loop's, or right after task_plan made one
-	s.todos.mu.RLock()
-	todoGen := s.todos.gen.Load()
-	if !plansDue && b.gate.Unchanged(todoGen, leads) {
-		s.todos.mu.RUnlock()
+	cleanGen, clean := b.gate.CleanAt(leads)
+	tasks, todoGen, skipped := s.todos.leaderTasks(leads, stuckToo, from, clean && !plansDue, cleanGen)
+	if skipped {
 		return
 	}
-	var tasks []Todo
-	for _, t := range s.todos.todos {
-		if t.Supervision != nil && slices.Contains(leads, t.Supervision.Supervisor) {
-			if r := triageLatestReview(t.Supervision); stuckToo || r != nil && !r.At.Before(from) {
-				tasks = append(tasks, copyTodoLocked(t))
-			}
-		}
-	}
-	s.todos.mu.RUnlock()
 	var plans []leaderPlan
 	if plansDue {
 		plans = s.leaderPlans(ctx, cfg.Main, leads, now)

@@ -300,34 +300,10 @@ func (s *Service) ciClosedTodo(ctx context.Context, machine, sid, existingProof 
 	s.work.mu.Lock()
 	started := s.work.started[key]
 	s.work.mu.Unlock()
-	s.todos.mu.RLock()
-	if id, open := s.todos.activeBySession[key]; open {
-		t := s.todos.todos[id]
-		held := t != nil && (t.Supervision.StateOf(*t) == reviewTimedOut || t.Supervision.StateOf(*t) == reviewClosing)
-		s.todos.mu.RUnlock()
-		return held, "", nil
+	bound, state, identities, latest := s.todos.closedWork(key)
+	if bound {
+		return state == reviewTimedOut || state == reviewClosing, "", nil
 	}
-	var identities []string
-	var latest time.Time
-	for _, todo := range s.todos.todos {
-		if todo.DoneAt == nil {
-			continue
-		}
-		for _, agent := range todo.Agents {
-			if agent.MachineID == machine && agent.SessionID == sid && agent.ReleasedAt == nil && agent.DismissedAt == nil {
-				reopened := ""
-				if todo.ReopenedAt != nil {
-					reopened = todo.ReopenedAt.UTC().Format(time.RFC3339Nano)
-				}
-				identities = append(identities, fmt.Sprintf("%q:%s:%s", todo.ID, todo.DoneAt.UTC().Format(time.RFC3339Nano), reopened))
-				if todo.DoneAt.After(latest) {
-					latest = *todo.DoneAt
-				}
-				break
-			}
-		}
-	}
-	s.todos.mu.RUnlock()
 	if len(identities) == 0 {
 		return false, "", nil
 	}
