@@ -433,7 +433,7 @@ func TestMCPToolsAgentEligibility(t *testing.T) {
 }
 
 // The host-managed tool owner may carry the reserved name in its manifest for
-// older managers; every other package, and a non-owned sibling, stays refused.
+// older managers; a sibling needs a protected-space engine floor.
 func TestMCPToolsHostManagedOwnerMayDeclareReservedName(t *testing.T) {
 	ctx := context.Background()
 	previewPackage := func(t *testing.T, r *Registry, extID, toolID string) error {
@@ -476,13 +476,13 @@ func TestMCPToolsHostManagedOwnerMayDeclareReservedName(t *testing.T) {
 		}
 	})
 
-	t.Run("owner non-owned sibling refused", func(t *testing.T) {
+	t.Run("owner sibling without engine floor refused", func(t *testing.T) {
 		r := newRegistry(t, func(m *Manifest, _ Source, _ bool, point, id string) bool {
 			return point == "mcp_tools" && m.ID == "health" && id == "health_devices_query"
 		})
 		err := previewPackage(t, r, "health", "health_evil")
 		if err == nil || !strings.Contains(err.Error(), `starts like the hub's own tools`) {
-			t.Fatalf("owner must not claim a different family member, got: %v", err)
+			t.Fatalf("owner needs a safe engine floor for new names, got: %v", err)
 		}
 	})
 
@@ -495,10 +495,8 @@ func TestMCPToolsHostManagedOwnerMayDeclareReservedName(t *testing.T) {
 	})
 }
 
-// TestPublishedHealthManifestPassesOnHubsWithoutOwnerSeam pins the P0 compatibility contract: the shipped Health
-// manifest leaves the five host-managed device names out of mcp_tools, so a hub that predates the generic
-// HostManagedTool exemption (including the f26b5b74 build) still previews and installs it. The engines floor is
-// what keeps hubs without HostTools from taking this release.
+// The current release remains installable on older managers. A future
+// release carrying private tools must be refused before offer discovery.
 func TestPublishedHealthManifestPassesOnHubsWithoutOwnerSeam(t *testing.T) {
 	raw, err := os.ReadFile("../../../extensions/health/persona-extension.json")
 	if err != nil {
@@ -508,15 +506,101 @@ func TestPublishedHealthManifestPassesOnHubsWithoutOwnerSeam(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names := m.Items("mcp_tools"); len(names) != 0 {
-		t.Fatalf("health manifest mcp_tools = %v, want no host-managed declarations", names)
-	}
 	r, _, _ := newTestRegistry(t)
-	// The assistant reserves the device family before installation discovery.
-	r.Reserve("mcp_tools", "health_devices_query", "health_tell_list", "health_tell_receive",
-		"health_workout_receipt", "health_workout_report", "health_intake")
-	r.HostClaim = nil // an older hub has no owner exemption callback
-	if err := r.conflictsCandidates(m, nil, Source{}, false); err != nil {
-		t.Fatalf("the host-managed Health release must pass conflict checks on a pre-exemption hub: %v", err)
+	r.Reserve("mcp_tools", "health_intake")
+	conflict := r.conflictsCandidates(m, nil, Source{}, false)
+	if len(m.Items("mcp_tools")) == 0 {
+		if conflict != nil {
+			t.Fatal(conflict)
+		}
+		return
+	}
+	if _, err := CheckEngines(m, 202612302359); err == nil || conflict == nil {
+		t.Fatal("a pre-gate hub must reject the new release by both build and reserved family")
+	}
+}
+
+func ownsNotesTool(m *Manifest, _ Source, _ bool, point, name string) bool {
+	return point == "mcp_tools" && m.ID == "example-notes" && name == "examplenotes_host"
+}
+
+func TestProtectedOwnerToolAdmission(t *testing.T) {
+	const floor = ">=202612310000"
+	for _, tc := range []struct {
+		id, name, bounds string
+		allow            bool
+	}{
+		{"example-notes", "examplenotes_find", floor, true},
+		{"example-notes", "examplenotes_find", ">=1 <202701010000 >=202612310001", true},
+		{"example-notes", "examplenotes_find", "", false},
+		{"example-notes", "examplenotes_find", ">=202612302359", false},
+		{"example-notes", "examplenotes_find", "<202612310002", false},
+		{"example-notes", "examplenotes_find", floor + " <202612310000", false},
+		{"example-notes", "examplenotes_host", floor, false},
+		{"example-notes", "examplenotes_builtin", floor, false},
+		{"examplenotes", "examplenotes_find", floor, false},
+		{"example-notes", "examplenotes_", floor, false},
+		{"example-notes", "foreign_read", floor, false},
+	} {
+		t.Run(tc.id+"/"+tc.name+"/"+tc.bounds, func(t *testing.T) {
+			r, _, _ := newTestRegistry(t)
+			r.build = 202612310001
+			r.Reserve("mcp_tools", "examplenotes_builtin", "examplenotes_host")
+			r.HostClaim = ownsNotesTool
+			dir := t.TempDir()
+			writePackage(t, dir, func(m map[string]any) {
+				m["id"] = tc.id
+				m["engines"] = map[string]any{"extension_protocol": 1, "persona": tc.bounds}
+				m["contributes"] = map[string]any{"mcp_tools": []any{
+					mcpTool(func(it map[string]any) { it["id"] = tc.name }),
+				}}
+			})
+			pv, err := r.Preview(t.Context(), dir, "")
+			if (err == nil) != tc.allow {
+				t.Fatalf("preview: %v, want allow=%v", err, tc.allow)
+			}
+			if !tc.allow {
+				return
+			}
+			p, err := r.Install(t.Context(), pv.ID, pv.Digest, "owner")
+			if err != nil || p.Problem != "" {
+				t.Fatalf("install: %v %v", p, err)
+			}
+			if got := r.fromRow(p.Record); got.Problem != "" {
+				t.Fatal(got.Problem)
+			}
+			other := p.Record
+			other.ID, other.Remote = "examplenotes", &Remote{}
+			if got := r.fromRow(other); got.Problem == "" {
+				t.Fatal("manifest owner did not match the installed id")
+			}
+			r.HostClaim = nil
+			if got := r.fromRow(p.Record); got.Problem == "" {
+				t.Fatal("restore accepted a family after ownership was withdrawn")
+			}
+			r.build = 202612302359
+			r.HostClaim = ownsNotesTool
+			if got := r.fromRow(p.Record); got.Problem == "" {
+				t.Fatal("old build restored protected tools")
+			}
+		})
+	}
+}
+
+func TestProtectedToolsMarketBuildBoundary(t *testing.T) {
+	base := testMarketRelease(t, "1.0.0", "", nil)
+	next := testMarketRelease(t, "1.1.0", ">=202612310000", func(m map[string]any) {
+		m["contributes"] = map[string]any{"mcp_tools": []any{mcpTool(nil)}}
+	})
+	catalog := releaseCatalog(t, base, next)
+	for build, version := range map[int64]string{202612302359: "1.0.0", 202612310000: "1.1.0"} {
+		index, _, err := ParseIndexForBuild(catalog, build)
+		if err != nil || len(index.Extensions) != 1 {
+			t.Fatalf("build %d: %v, %v", build, index, err)
+		}
+		entry := index.Extensions[0]
+		if entry.Parsed.Version != version || entry.EngineProblem(build) != nil || len(entry.Packages) != 1 || entry.Packages[0].URL != version+".tar.gz" {
+			t.Fatalf("build %d selected the wrong package: %+v", build, entry)
+		}
 	}
 }

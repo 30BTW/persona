@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/hostmodule"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -127,5 +128,29 @@ func TestMissingClaimPolicyCannotFallBackToTrack(t *testing.T) {
 	p.Manifest = &extension.Manifest{}
 	if !(Gate{}).Protected(p, "read") || TrackAllows(p, b) {
 		t.Fatal("disabled track escaped protection")
+	}
+}
+
+func TestHostFamilyWithoutClaimCannotFallBackToMainOrTrack(t *testing.T) {
+	r, b := spaceBindingFixture()
+	p := spaceOfferFixture(r)
+	g := Gate{hostTools: func(string) []hostmodule.HostToolDecl {
+		return []hostmodule.HostToolDecl{{ID: "samplex_host"}}
+	}}
+	c := exttools.NewSpaceCall(true, b.Space(), true, "c", false, false)
+	if _, ok := g.Admit(t.Context(), p, "samplex_find", c, b); ok {
+		t.Fatal("track substituted for the missing claim")
+	}
+	p.Manifest = &extension.Manifest{}
+	if _, ok := g.Dispatch(t.Context(), Scope{}, p, "samplex_find", true, "c"); ok {
+		t.Fatal("unscoped call reached an unclaimed family")
+	}
+	g.bound = func(string, string) bool { return true }
+	g.admit = func(context.Context, string, string, exttools.SpaceCall, connector.SpaceBinding) bool { return true }
+	if _, ok := g.Admit(t.Context(), p, "samplex_find", c, b); ok {
+		t.Fatal("legacy host callback admitted a new tool")
+	}
+	if _, ok := g.Admit(t.Context(), p, "samplex_host", c, b); !ok {
+		t.Fatal("legacy host offer lost its admission callback")
 	}
 }

@@ -3,12 +3,16 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
+	"github.com/nwverse/persona/server/internal/assistant/exttools/exttoolstest"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension/host"
@@ -146,7 +150,7 @@ func TestProtectedToolClaimSnapshot(t *testing.T) {
 	provider.Identity.Run = strconv.FormatUint(hp.proc.Generation(), 10)
 	c := &spaceClaim{&testClaimedPolicy{contract: modapi.ClaimedModuleContract{ID: "mcptest"}},
 		modapi.InstallationProviderStatus{Authority: modapi.ModuleOwnershipClaimed, Epoch: 1, Matched: true, Enabled: true, Active: true, Provider: provider}}
-	gate := spacetools.New(c, c, nil, nil, h.currentToolProcess)
+	gate := spacetools.New(c, c, nil, nil, h.currentToolProcess, nil)
 	b := connector.NewSpaceBinding("vault", "vault", p.Record.ID, provider.Identity.InstallationScope)
 	scope := spacetools.FromContext(connector.WithSpaceToolCallScope(ctx, true, "vault", true, false, "c", b), true)
 	if _, ok := gate.Dispatch(ctx, scope, p, "mcptest_missing", true, "c"); ok {
@@ -202,11 +206,49 @@ func TestProtectedToolClaimSnapshot(t *testing.T) {
 	}
 }
 
+func TestSignedOwnerReservedFamilyTools(t *testing.T) {
+	h := newTestManager(t)
+	store := &claimedSpaceStore{newExtensionStore(), "storage"}
+	h.store, h.opts.Store = store, store
+	claim := &spaceClaim{testClaimedPolicy: &testClaimedPolicy{contract: modapi.ClaimedModuleContract{ID: "mcptest"}}}
+	h.opts.ClaimedModule = claim
+	h.opts.HostTools = func(id string) []HostToolDecl {
+		if id == "mcptest" {
+			return []HostToolDecl{{ID: "mcptest_host", Access: wire.MCPToolAccessRead}}
+		}
+		return nil
+	}
+	startTestExtensions(t, h)
+	key := newMarketKey(t)
+	useOfficialMarket(t, "github:example/plugins", key.text)
+	manifest := strings.Replace(mcpToolsTestManifest(runtime.GOOS+"-"+runtime.GOARCH), `"plugin_protocol": 1`, `"extension_protocol":1,"persona":">=202612310000"`, 1)
+	dir := declarativePackage(t, strings.Replace(manifest, "mcptest_err", "mcptest_project_projection", 1))
+	log := filepath.Join(t.TempDir(), "calls")
+	exttoolstest.WriteMCPLauncher(t, dir, log, mcpWriteDoLogPath(log), "")
+	p := installSignedDir(t, h, key, "mcptest", dir)
+	waitLong(t, "installed runtime", func() bool { return h.extensions.runtimeAt("mcptest") != nil })
+	proc := h.extensions.runtimeAt("mcptest").proc
+	release := proc.Hold()
+	defer release()
+	waitLong(t, "ready runtime", proc.Ready)
+	claim.ownership = modapi.ModuleOwnership{State: modapi.ModuleOwnershipClaimed, Epoch: 1,
+		Target:   modapi.ClaimedInstallationTarget{Extension: "mcptest", StorageKey: p.Record.StorageKey(), SpaceID: "storage", InstallationGeneration: p.Record.InstalledAt.UnixMicro()},
+		Evidence: modapi.PackageEvidence{PackageVersion: p.Record.Version, PackageDigest: p.Record.PackageDigest}}
+	if status, err := h.ModuleProviderStatus(t.Context()); err != nil || !status.Writes() {
+		t.Fatalf("unverified installation: %+v %v", status, err)
+	}
+	if rows, err := h.WorkspacePublications(t.Context()); err != nil || len(rows) != 0 {
+		t.Fatalf("private workspace projection escaped: %v %v", rows, err)
+	}
+	scope, _ := h.InstallationScope("mcptest")
+	checkProtectedCalls(t, h, log, connector.NewSpaceBinding("vault", "vault", "mcptest", scope), func() { claim.ownership.Epoch++ })
+}
+
 func TestProtectedManifestToolCalls(t *testing.T) {
 	h, _ := extensionTestHub(t)
 	log := installMCPToolsExtension(t, h)
 	ctx := t.Context()
-	p, epoch := h.extensions.reg.SnapshotExactWithSettingsEpoch("mcptest")
+	p := h.extensions.reg.SnapshotExact("mcptest")
 	if err := h.extensions.setWriteApproval(ctx, p, true, "owner"); err != nil {
 		t.Fatal(err)
 	}
@@ -220,6 +262,13 @@ func TestProtectedManifestToolCalls(t *testing.T) {
 	h.opts.HostSpaceAdmit = func(_ context.Context, id, name string, call exttools.SpaceCall, b connector.SpaceBinding) bool {
 		return live && b == binding && call.SessionID() == "c"
 	}
+	checkProtectedCalls(t, h, log, binding, func() { live = false })
+}
+
+func checkProtectedCalls(t *testing.T, h *Manager, log string, binding connector.SpaceBinding, revoke func()) {
+	t.Helper()
+	ctx := t.Context()
+	p, epoch := h.extensions.reg.SnapshotExactWithSettingsEpoch("mcptest")
 	owner := connector.WithSpaceToolCallScope(ctx, true, "vault", true, false, "c", binding)
 	for _, other := range []context.Context{ctx,
 		connector.WithSpaceToolCallScope(ctx, true, "", true, false, "c", binding),
@@ -229,12 +278,17 @@ func TestProtectedManifestToolCalls(t *testing.T) {
 		connector.WithSpaceToolCallScope(ctx, true, "vault", false, false, "c", binding),
 	} {
 		agents, private := h.AgentTools(other, true)
-		if mcpTestHasTool(agents, "mcptest_find") || mcpTestHasTool(private, "mcptest_find") {
-			t.Fatal("unauthorized listing")
+		for _, name := range []string{"mcptest_find", "mcptest_shared", "mcptest_save"} {
+			if mcpTestHasTool(agents, name) || mcpTestHasTool(private, name) {
+				t.Fatalf("unauthorized listing of %s", name)
+			}
+			if res, ok := h.CallTool(other, "server", "c", name, json.RawMessage(`{}`), true); !ok || !res.IsError {
+				t.Fatalf("unauthorized call to %s", name)
+			}
 		}
-		if res, ok := h.CallTool(other, "server", "c", "mcptest_find", json.RawMessage(`{}`), true); !ok || !res.IsError {
-			t.Fatal("unauthorized call")
-		}
+	}
+	if _, handled := h.CallTool(owner, "node", "c", "mcptest_shared", nil, false); handled {
+		t.Fatal("agent received a protected agents:true tool")
 	}
 	_, listed := h.AgentTools(owner, true)
 	if !mcpTestHasTool(listed, "mcptest_find") || !mcpTestHasTool(listed, "mcptest_save") {
@@ -263,7 +317,7 @@ func TestProtectedManifestToolCalls(t *testing.T) {
 			t.Fatal("protected card may be auto-approved")
 		}
 		if cards == 5 {
-			live = false
+			revoke()
 		}
 		allow := true
 		answer := proto.Resolution{Allow: &allow, Remembered: cards == 3}

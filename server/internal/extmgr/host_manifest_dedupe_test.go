@@ -4,13 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
+	"github.com/nwverse/persona/server/internal/assistant/exttools/exttoolstest"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -42,18 +43,33 @@ func healthManifestWithTools(platform string) string {
   "engines": {"plugin_protocol": 1},
   "runtime": {"command": {%q: "mcptest"}},
   "contributes": {"mcp_tools": [%s]}
-}`, platform, joinJSON(tools))
+}`, platform, strings.Join(tools, ","))
 }
 
-func joinJSON(parts []string) string {
-	out := ""
-	for i, p := range parts {
-		if i > 0 {
-			out += ","
+func legacyDeviceTools(extensionID string) []HostToolDecl {
+	if extensionID != healthhost.ProviderID {
+		return nil
+	}
+	out := make([]HostToolDecl, 0, len(healthhost.DeviceToolNames()))
+	for _, name := range healthhost.DeviceToolNames() {
+		access := wire.MCPToolAccessRead
+		if healthhost.DeviceWriteTool(name) {
+			access = wire.MCPToolAccessWrite
 		}
-		out += p
+		out = append(out, HostToolDecl{ID: hostmodule.HostToolID(name), Access: access})
 	}
 	return out
+}
+
+func installLegacyHostTools(t *testing.T, h *Manager) {
+	t.Helper()
+	dir := declarativePackage(t, healthManifestWithTools(runtime.GOOS+"-"+runtime.GOARCH))
+	exttoolstest.WriteMCPLauncher(t, dir, "", "", "")
+	installForTest(t, h, dir)
+	waitLong(t, "health extension registered", func() bool {
+		hp := h.extensions.get(healthhost.ProviderID)
+		return hp != nil && hp.proc != nil
+	})
 }
 
 // TestHostToolsDeduplicateRestoredManifestDeclarations proves the mixed-version
@@ -65,20 +81,7 @@ func TestHostToolsDeduplicateRestoredManifestDeclarations(t *testing.T) {
 
 	// Host seam is configured before preview/install: the registry lets the
 	// implementing health extension carry the reserved names for old managers.
-	h.opts.HostTools = func(extensionID string) []HostToolDecl {
-		if extensionID != healthhost.ProviderID {
-			return nil
-		}
-		out := make([]HostToolDecl, 0, len(healthhost.DeviceToolNames()))
-		for _, name := range healthhost.DeviceToolNames() {
-			access := wire.MCPToolAccessRead
-			if healthhost.DeviceWriteTool(name) {
-				access = wire.MCPToolAccessWrite
-			}
-			out = append(out, HostToolDecl{ID: hostmodule.HostToolID(name), Access: access})
-		}
-		return out
-	}
+	h.opts.HostTools = legacyDeviceTools
 	h.opts.HostSpaceBound = func(extensionID, toolID string) bool {
 		return extensionID == healthhost.ProviderID && slices.Contains(healthhost.DeviceToolNames(), toolID)
 	}
@@ -91,20 +94,7 @@ func TestHostToolsDeduplicateRestoredManifestDeclarations(t *testing.T) {
 			got.Space() == identity.SpaceHealth && admit
 	}
 
-	dir := declarativePackage(t, healthManifestWithTools(runtime.GOOS+"-"+runtime.GOARCH))
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	launcher := fmt.Sprintf("#!/bin/sh\nPERSONA_TEST_PLUGIN=mcptools exec %q \"$@\"\n", self)
-	if err := os.WriteFile(filepath.Join(dir, "mcptest"), []byte(launcher), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	installForTest(t, h, dir)
-	waitLong(t, "health extension registered", func() bool {
-		hp := h.extensions.get(healthhost.ProviderID)
-		return hp != nil && hp.proc != nil
-	})
+	installLegacyHostTools(t, h)
 
 	// Exactly one offer per name, and it is the host-managed one.
 	seen := map[string]offeredTool{}
@@ -188,40 +178,14 @@ func TestHostToolsDeduplicateRestoredManifestDeclarations(t *testing.T) {
 // contribution was restored: the resolved offer is host-managed and bound.
 func TestHostDedupeDispatchGateRejectsUnauthorizedScope(t *testing.T) {
 	h, _ := extensionTestHub(t)
-	h.opts.HostTools = func(extensionID string) []HostToolDecl {
-		if extensionID != healthhost.ProviderID {
-			return nil
-		}
-		out := make([]HostToolDecl, 0, len(healthhost.DeviceToolNames()))
-		for _, name := range healthhost.DeviceToolNames() {
-			access := wire.MCPToolAccessRead
-			if healthhost.DeviceWriteTool(name) {
-				access = wire.MCPToolAccessWrite
-			}
-			out = append(out, HostToolDecl{ID: hostmodule.HostToolID(name), Access: access})
-		}
-		return out
-	}
+	h.opts.HostTools = legacyDeviceTools
 	h.opts.HostSpaceBound = func(extensionID, toolID string) bool {
 		return extensionID == healthhost.ProviderID && toolID == healthhost.TellListTool
 	}
 	h.opts.HostSpaceAdmit = func(context.Context, string, string, exttools.SpaceCall, exttools.SpaceBinding) bool {
 		return true
 	}
-	dir := declarativePackage(t, healthManifestWithTools(runtime.GOOS+"-"+runtime.GOARCH))
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	launcher := fmt.Sprintf("#!/bin/sh\nPERSONA_TEST_PLUGIN=mcptools exec %q \"$@\"\n", self)
-	if err := os.WriteFile(filepath.Join(dir, "mcptest"), []byte(launcher), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	installForTest(t, h, dir)
-	waitLong(t, "health extension registered", func() bool {
-		hp := h.extensions.get(healthhost.ProviderID)
-		return hp != nil && hp.proc != nil
-	})
+	installLegacyHostTools(t, h)
 
 	provider := h.extensions.reg.SnapshotExact(healthhost.ProviderID)
 	scope := db.ExtensionInstallationScope(provider.Record.StorageKey(), provider.Record.InstalledAt)
@@ -252,21 +216,7 @@ func TestHostDedupeDispatchGateRejectsUnauthorizedScope(t *testing.T) {
 // effective manifest, so it has to honor DisabledContributions explicitly.
 func TestHostToolsHonorDisabledContributionSwitch(t *testing.T) {
 	h, _ := extensionTestHub(t)
-	hostDecls := func(extensionID string) []HostToolDecl {
-		if extensionID != healthhost.ProviderID {
-			return nil
-		}
-		out := make([]HostToolDecl, 0, len(healthhost.DeviceToolNames()))
-		for _, name := range healthhost.DeviceToolNames() {
-			access := wire.MCPToolAccessRead
-			if healthhost.DeviceWriteTool(name) {
-				access = wire.MCPToolAccessWrite
-			}
-			out = append(out, HostToolDecl{ID: hostmodule.HostToolID(name), Access: access})
-		}
-		return out
-	}
-	h.opts.HostTools = hostDecls
+	h.opts.HostTools = legacyDeviceTools
 	h.opts.HostSpaceBound = func(extensionID, toolID string) bool {
 		return extensionID == healthhost.ProviderID &&
 			slices.Contains(healthhost.DeviceToolNames(), toolID)
@@ -275,20 +225,7 @@ func TestHostToolsHonorDisabledContributionSwitch(t *testing.T) {
 		return true
 	}
 
-	dir := declarativePackage(t, healthManifestWithTools(runtime.GOOS+"-"+runtime.GOARCH))
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	launcher := fmt.Sprintf("#!/bin/sh\nPERSONA_TEST_PLUGIN=mcptools exec %q \"$@\"\n", self)
-	if err := os.WriteFile(filepath.Join(dir, "mcptest"), []byte(launcher), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	installForTest(t, h, dir)
-	waitLong(t, "health extension registered", func() bool {
-		hp := h.extensions.get(healthhost.ProviderID)
-		return hp != nil && hp.proc != nil
-	})
+	installLegacyHostTools(t, h)
 
 	if known, _ := h.ToolAccess(healthhost.TellListTool); !known {
 		t.Fatal("host tool must be offered before the contribution switch is turned off")

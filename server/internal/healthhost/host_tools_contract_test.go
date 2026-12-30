@@ -7,14 +7,14 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 // TestDeviceToolNamesMatchOwnerData pins the host-owned tool set between the Go
 // offer the assistant wires into extmgr HostTools and the Python hub-tools
 // ownership data the extension CI checks against the hub's reserved families.
-// The extension manifest deliberately does not declare the names: a
-// declaration conflicts on hubs without the owner exemption and exposes
-// per-tool switches the host offer does not own.
+// Host names must never acquire a second switch. New tools need the
+// protected-space manager and cannot shadow any built-in prompt.
 func TestDeviceToolNamesMatchOwnerData(t *testing.T) {
 	want := slices.Clone(DeviceToolNames())
 	slices.Sort(want)
@@ -27,9 +27,20 @@ func TestDeviceToolNamesMatchOwnerData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifestTools := manifest.Items("mcp_tools")
-	if len(manifestTools) != 0 {
-		t.Fatalf("manifest mcp_tools = %v, want no host-managed declarations; they are served by HostTools", manifestTools)
+	if manifest.ID != ProviderID {
+		t.Fatalf("unexpected owner %q", manifest.ID)
+	}
+	// Parse already checks the id-derived prefix, suffix and legacy aliases.
+	if tools := manifest.Items("mcp_tools"); len(tools) != 0 {
+		if err := extension.CheckProtectedToolEngines(manifest); err != nil {
+			t.Fatal(err)
+		}
+		reserved := slices.Concat(want, prompts.ToolNames())
+		for _, name := range tools {
+			if slices.Contains(reserved, name) {
+				t.Errorf("manifest duplicates host tool %q", name)
+			}
+		}
 	}
 
 	ownerRaw, err := os.ReadFile("../../../scripts/extensions/hub-host-tools.json")

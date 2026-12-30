@@ -65,10 +65,15 @@ func providerManifest(t *testing.T, id string) []byte {
 // provenance. No process is started by the registry in these contract tests.
 func signedProvider(t *testing.T, h *Manager, key marketKey, id, version string, manifest []byte) *extension.Extension {
 	t.Helper()
-	ctx, reg := t.Context(), h.extensions.reg
 	dir := declarativePackage(t, string(manifest))
 	writePackageFile(t, dir, id, "#!/bin/sh\nexit 0\n")
 	setVersion(t, dir, version)
+	return installSignedDir(t, h, key, id, dir)
+}
+
+func installSignedDir(t *testing.T, h *Manager, key marketKey, id, dir string) *extension.Extension {
+	t.Helper()
+	ctx, reg := t.Context(), h.extensions.reg
 	pkg := tarDir(t, dir)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(pkg) }))
 	t.Cleanup(server.Close)

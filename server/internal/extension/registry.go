@@ -720,8 +720,13 @@ func (r *Registry) fromRow(row Record) *Extension {
 	official := row.Remote == nil && row.hasOfficialMarketKey()
 	source, _ := ProvenanceOf(p)
 	m, err := ParseStored(row.Manifest)
+	if err == nil && m.ID != row.ID && len(m.MCPTools()) != 0 {
+		// Admission uses the manifest id, while dispatch uses the installed id.
+		err = ErrIdentity
+	}
 	if err == nil {
-		err = errors.Join(checkReservedRepositoryHosts(m, official), r.checkReservedChannels(m, source, official))
+		err = errors.Join(checkReservedRepositoryHosts(m, official), r.checkReservedChannels(m, source, official),
+			errors.Join(r.mcpToolFamilyClashes(m, source, official)...))
 	}
 	if err != nil {
 		var loose Manifest

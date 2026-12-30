@@ -18,6 +18,7 @@ from unittest import mock
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import hub_tools  # noqa: E402
+from test_hub_tools import ProtectedOwnerTests  # noqa: E402,F401
 
 spec = importlib.util.spec_from_file_location('manifest', HERE / 'manifest.py')
 manifest = importlib.util.module_from_spec(spec)
@@ -103,11 +104,11 @@ class RulesTests(unittest.TestCase):
         self.assertEqual(
             hub_tools.check_manifest('health', with_tools('health', *self.HEALTH_NAMES), tools, owners), [])
 
-    def test_host_owner_still_cannot_declare_an_unowned_family_member(self):
+    def test_host_owner_cannot_declare_a_sibling_without_a_safe_floor(self):
         owners = {'health': list(self.HEALTH_NAMES)}
         bad = hub_tools.check_manifest('health', with_tools('health', 'health_evil'), ['health_intake'], owners)
         self.assertEqual(len(bad), 1, bad)
-        self.assertIn("'health_evil' starts like the hub's own tools (health_intake)", bad[0])
+        self.assertIn("engines.persona", bad[0])
         # Ownership explains the prefix collision, so the generic "the id must change" line must not be raised.
         self.assertFalse(any('must change' in line for line in bad), bad)
 
@@ -251,6 +252,12 @@ class RepositoryTests(unittest.TestCase):
         for extension_id in manifest.ids():
             self.assertEqual(
                 hub_tools.check_manifest(extension_id, manifest.load(extension_id), tools, owners), [], extension_id)
+
+    def test_manifest_check_refuses_legacy_host_names_even_without_a_floor(self):
+        self.make_ext("health", with_tools("health", "health_devices_query"))
+        with redirect_stderr(io.StringIO()) as stderr:
+            self.assertFalse(manifest.check())
+        self.assertIn("already offered by the hub", stderr.getvalue())
 
     def test_manifest_check_refuses_a_hub_family(self):
         # What #1807 merged: scripts/manifest.py check (run by scripts/ci.sh) now fails on it.

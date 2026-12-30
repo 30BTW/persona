@@ -821,7 +821,7 @@ def check():
         previous = {entry["manifest"]["id"]: entry for entry in market["extensions"]}
     import hub_tools  # here, not at the top: scripts/package.sh's copies of this file (and their tests) never check
     try:
-        tools = hub_tools.load()
+        tools = hub_tools.current_tools()
         host_owners = hub_tools.load_host_tools()
     except (ValueError, OSError) as error:
         print(f"could not read the hub's tool ownership data (scripts/hub-tools.json, hub-host-tools.json): {error}",
@@ -873,7 +873,7 @@ def check():
         bad += check_files(id, m) + check_pack(id, m) + check_junk(id) + check_features(id, m) + check_reserved(id, m)
         # A hub refuses these at install (HTTP 400), after the package is built and published (nwverse/persona
         # server/internal/extension/mcp_tools.go): catch them before merge.
-        bad += hub_tools.check_manifest(id, m, tools, host_owners)
+        bad += hub_tools.check_manifest(id, m, tools, host_owners, publishing=True)
     bad += check_codeowners()
     try:
         icons.validate_registry(ROOT, sources)

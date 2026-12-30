@@ -63,7 +63,7 @@ func (h *Manager) DomainTrackKindsJSON(context.Context) (json.RawMessage, error)
 }
 
 func (h *Manager) toolGate() spacetools.Gate {
-	return spacetools.New(h.opts.ClaimedModule, h, h.opts.HostSpaceBound, h.opts.HostSpaceAdmit, h.currentToolProcess)
+	return spacetools.New(h.opts.ClaimedModule, h, h.opts.HostSpaceBound, h.opts.HostSpaceAdmit, h.currentToolProcess, h.opts.HostTools)
 }
 
 func (h *Manager) currentToolProcess(p *extension.Extension, name string) *host.Proc {

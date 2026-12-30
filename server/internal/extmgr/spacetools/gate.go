@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extension/hostmodule"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -25,17 +26,18 @@ type spacePolicy interface {
 // Gate uses the configured owner even when its claim cannot currently be
 // verified. A failed claim must never turn a private tool into a main tool.
 type Gate struct {
-	policy  modapi.ClaimedModulePolicy
-	source  modapi.InstallationProviderSource
-	bound   func(string, string) bool
-	admit   func(context.Context, string, string, exttools.SpaceCall, connector.SpaceBinding) bool
-	current func(*extension.Extension, string) *host.Proc
+	hostTools func(string) []hostmodule.HostToolDecl
+	policy    modapi.ClaimedModulePolicy
+	source    modapi.InstallationProviderSource
+	bound     func(string, string) bool
+	admit     func(context.Context, string, string, exttools.SpaceCall, connector.SpaceBinding) bool
+	current   func(*extension.Extension, string) *host.Proc
 }
 
 func New(policy modapi.ClaimedModulePolicy, source modapi.InstallationProviderSource,
 	bound func(string, string) bool, admit func(context.Context, string, string, exttools.SpaceCall, connector.SpaceBinding) bool,
-	current func(*extension.Extension, string) *host.Proc) Gate {
-	return Gate{policy, source, bound, admit, current}
+	current func(*extension.Extension, string) *host.Proc, hostTools func(string) []hostmodule.HostToolDecl) Gate {
+	return Gate{hostTools, policy, source, bound, admit, current}
 }
 
 func (g Gate) claimed(id string) bool {
@@ -46,10 +48,26 @@ func (g Gate) HostBound(id, name string) bool {
 	return g.claimed(id) || g.bound != nil && g.bound(id, name)
 }
 
+// A manager without a claim policy may still serve the legacy host catalog
+// through its own admission callback. New sibling tools cannot use that fallback.
+func (g Gate) needsClaim(id, name string) bool {
+	if g.hostTools == nil {
+		return false
+	}
+	tools := g.hostTools(id)
+	for _, tool := range tools {
+		if string(tool.ID) == name {
+			return false
+		}
+	}
+	return len(tools) > 0
+}
+
 // Protected consults the full manifest too. Switching off the last kind
 // withdraws access instead of moving the extension into the main chat.
 func (g Gate) Protected(p *extension.Extension, name string) bool {
-	return p != nil && (g.HostBound(p.Record.ID, name) || p.Manifest != nil && len(p.Manifest.TrackKinds()) > 0 || p.Full != nil && len(p.Full.TrackKinds()) > 0)
+	return p != nil && (g.HostBound(p.Record.ID, name) || g.needsClaim(p.Record.ID, name) ||
+		p.Manifest != nil && len(p.Manifest.TrackKinds()) > 0 || p.Full != nil && len(p.Full.TrackKinds()) > 0)
 }
 
 func matches(r extension.Record, b connector.SpaceBinding) bool {
@@ -140,6 +158,9 @@ func (g Gate) Admit(ctx context.Context, p *extension.Extension, name string, c 
 			return Run{}, false
 		}
 		return Run{proc, gen, status.Epoch, provider.SpaceID}, true
+	}
+	if g.needsClaim(id, name) {
+		return Run{}, false
 	}
 	if g.HostBound(id, name) {
 		return Run{}, g.admit != nil && g.admit(ctx, id, name, c, b)

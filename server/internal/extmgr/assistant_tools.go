@@ -102,13 +102,8 @@ func (h *Manager) offeredTools(ctx context.Context) []offeredTool {
 		return assistantNames[name]
 	}
 	taken := map[string]bool{}
-	// Host-managed declarations win over a same-named manifest contribution: the
-	// composition owns the definition and the shared claim/space authorization,
-	// while the manifest copy exists only so older managers without HostTools can
-	// still discover the tool. Ownership is evaluated for the exact record
-	// snapshot MCPToolOffers walks (never cached from a separate List() call), so
-	// a contribution enabled between the two registry reads cannot leak its
-	// manifest copy as a non-host offer.
+	// Deduplicate legacy host declarations against the same record snapshot as
+	// the manifest offer, including concurrent contribution switches.
 	hostEligible := func(p *extension.Extension) bool {
 		return p != nil && p.Record.Enabled && p.Problem == "" && p.Record.Remote == nil &&
 			p.Record.UsesPublicRuntime() && h.claimedModuleContributes(p.Record.ID)
@@ -188,7 +183,8 @@ func (h *Manager) WorkspacePublications(ctx context.Context) ([]kbwire.Workspace
 		return nil, nil
 	}
 	allowed := func(p *extension.Extension) bool {
-		return agentSkillsAllowed(p, h.marketSpec) && h.moduleCallAllowed(ctx, p, false)
+		return !h.toolGate().Protected(p, extension.MCPToolPrefix(p.Record.ID)+"project_projection") &&
+			agentSkillsAllowed(p, h.marketSpec) && h.moduleCallAllowed(ctx, p, false)
 	}
 	return host.WorkspacePublications(ctx, h.extensions.reg, allowed, func(p *extension.Extension) *host.Proc {
 		hp := h.extensions.runtimeAt(p.Record.ID)
