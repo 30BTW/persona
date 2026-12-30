@@ -390,11 +390,32 @@ final class TasksStore {
                     loading[conversation] = nil
                 }
             }
-            guard !isForgotten(conversation, group: group),
-                  conversationGenerations[conversation, default: 0] == conversationGeneration else { return }
+            @MainActor func isCurrent() -> Bool {
+                !Task.isCancelled && generation == ticket && feedWindows[conversation] == window
+                    && conversationGenerations[conversation, default: 0] == conversationGeneration
+                    && !isForgotten(conversation, group: group)
+            }
+            guard isCurrent() else { return }
             var since = first
             var cursor = feedCursors[conversation]
             var pager = CursorPager(maxPages: FeedPaging.maxPages, initialCursor: cursor)
+            // Keep plan and view receipts in wire order. Only rebuild the sorted feed and timeline once per
+            // bounded batch. A push or Undo during a later request still wins over every buffered page.
+            var pages: [(items: [FeedItem], writes: [String: UInt])] = []
+            var entries: [TimelineEntryMeta] = []
+            @MainActor func flush() {
+                guard !pages.isEmpty, isCurrent() else { return }
+                let items = pages.flatMap { page in
+                    page.items.filter { page.writes[$0.id] == messageWrites[$0.id] }
+                }
+                recordTimelineEntries(entries, for: conversation, group: group)
+                merge(items, into: conversation, group: group)
+                pages.removeAll()
+                entries.removeAll()
+                // Only checkpoint pages that have actually reached the feed.
+                feedCursors[conversation] = cursor
+            }
+            defer { flush() }
             for _ in 0..<FeedPaging.maxPages {
                 let writes = messageWrites
                 let res: APIClient.FeedResponse
@@ -403,21 +424,21 @@ final class TasksStore {
                     res = try await api.feed(conversation: conversation, since: since, cursor: cursor,
                                              timelineMeta: wantTimelineMeta)
                 } catch let error as APIError where error.status == 400 && cursor != nil {
-                    guard !Task.isCancelled, generation == ticket, feedWindows[conversation] == window,
-                          conversationGenerations[conversation, default: 0] == conversationGeneration,
-                          !isForgotten(conversation, group: group) else { return }
+                    guard isCurrent() else { return }
                     // A cursor from before a remote clear is invalid at the hub. Read a fresh window.
+                    pages.removeAll()
+                    entries.removeAll()
                     cursor = nil
                     since = nil
                     feedCursors[conversation] = nil
                     pager.reset()
                     continue
                 } catch { return }
-                guard !Task.isCancelled, generation == ticket, feedWindows[conversation] == window,
-                      conversationGenerations[conversation, default: 0] == conversationGeneration,
-                      !isForgotten(conversation, group: group) else { return }
+                guard isCurrent() else { return }
                 if let floor = res.clearFloorAt, floor != feedFloors[conversation] {
                     guard floor >= (feedFloors[conversation] ?? .distantPast) else { return }
+                    pages.removeAll()
+                    entries.removeAll()
                     ChatTimelineU7Store.shared.recordClearBoundary(
                         conversation, clearFloorSeq: res.clearFloorSeq, clearFloorAt: floor
                     )
@@ -448,29 +469,28 @@ final class TasksStore {
                 for item in items { viewStore.receive(item, group: group) }
                 mergePlans(res, conversation: conversation, group: group, manager: planManager,
                            writes: &readingPlans, beforeClear: false)
-                recordTimelineEntries(res.timelineEntries, for: conversation, group: group)
-                merge(items, into: conversation, group: group)
+                pages.append((items, writes))
+                if let metadata = res.timelineEntries { entries.append(contentsOf: metadata) }
                 if let next = res.nextCursor {
                     guard !next.isEmpty else {
-                        feedCursors[conversation] = nil
+                        cursor = nil
                         feedRecoveryPending.remove(conversation)
                         return
                     }
-                    feedRecoveryPending.insert(conversation)
+                    if !feedRecoveryPending.contains(conversation) { feedRecoveryPending.insert(conversation) }
                     guard next != cursor, pager.markVisited(next) else {
-                        feedCursors[conversation] = nil
+                        cursor = nil
                         incompleteFeed()
                         return
                     }
                     cursor = next
-                    feedCursors[conversation] = next
-                    continue
-                }
-                guard let next = FeedPaging.next(after: res.items, since: since) else {
+                } else if let next = FeedPaging.next(after: res.items, since: since) {
+                    since = next
+                } else {
                     feedRecoveryPending.remove(conversation)
                     return
                 }
-                since = next
+                if pages.count == FeedPaging.batchSize { flush() }
             }
             if cursor != nil { incompleteFeed() }
         }
@@ -1749,6 +1769,7 @@ final class TasksStore {
 /// 500, and the first push after it moved `since` past the rest for good.
 nonisolated enum FeedPaging {
     static let pageSize = 500
+    static let batchSize = 4
     /// A bound on one load: a hub that kept answering full pages does not keep it going forever.
     static let maxPages = 40
 

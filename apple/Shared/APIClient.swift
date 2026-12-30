@@ -290,7 +290,13 @@ nonisolated struct APIClient: Sendable {
     var extensionsAPI = false
     /// Task and module route features the hub's authenticated hello aggregates (its default target before a manager
     /// roster is read, or an older hub's only answer).
-    var helloTaskRouteFeatures = TaskRouteFeatures()
+    /// Until this connection supplies a hello, even the default target is unknown (#50401).
+    /// Assigning a real hello, including an empty feature set, replaces this initial state.
+    var helloTaskRouteFeatures: TaskRouteFeatures = {
+        var pending = TaskRouteFeatures()
+        pending.targetUnknown = true
+        return pending
+    }()
     /// Each Manager's own route features from `GET /api/v1/managers`, by Manager id. A request targeting a Manager is
     /// gated by that Manager's entry rather than the hub-wide hello aggregate (#34278).
     var managerTaskRouteFeatures: [String: TaskRouteFeatures] = [:]

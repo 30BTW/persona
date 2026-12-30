@@ -77,7 +77,7 @@ struct TaskRouteMigrationTests {
     }
 
     @Test func taskWritesUseTheCanonicalRoutesWithTheCapability() async throws {
-        let hub = capableHub([write])
+        let hub = capableHub([write, TaskRouteCapabilities.coreReadFeature])
         hub.on("POST", "/api/v1/tasks/t1/accept", json: #"{"ok":true}"#)
         hub.on("POST", "/api/v1/tasks/t1/decision-dismiss", json: #"{"review_at":"\#(round)","dismissal_id":"d1"}"#)
         hub.on("POST", "/api/v1/tasks/t1/decision-undo-dismiss", json: #"{"review_at":"\#(round)"}"#)
@@ -202,7 +202,7 @@ struct TaskRouteMigrationTests {
     /// missing; without the capability it uses the legacy route directly.
     @Test func decisionsReadUsesCapabilityAndReadFallback() async throws {
         let list = #"{"decisions":[{"id":"d1","todo_id":"t1","question":"Q","choice":"C"}]}"#
-        let hub = capableHub([write])
+        let hub = capableHub([write, TaskRouteCapabilities.coreReadFeature])
         hub.on("GET", "/api/v1/tasks/t1/decisions", json: list)
         hub.on("POST", "/api/v1/tasks/t1/decisions", json: #"{"decision":{"id":"d2","question":"Q2","choice":"C2"}}"#)
         hub.on("PATCH", "/api/v1/tasks/t1/decisions/d2", json: #"{"decision":{"id":"d2","question":"Q2","choice":"C2"}}"#)
@@ -216,7 +216,7 @@ struct TaskRouteMigrationTests {
         #expect(hub.requests.filter { $0.path.hasPrefix("/api/v1/todos") }.isEmpty)
 
         // Capability advertised, but the route is missing on this Hub: a GET falls back safely.
-        let missing = capableHub([write])
+        let missing = capableHub([write, TaskRouteCapabilities.coreReadFeature])
         missing.on("GET", "/api/v1/todos/t1/decisions", json: list)
         #expect(try await missing.client.todoDecisions(todoID: "t1").map(\.id) == ["d1"])
         #expect(missing.sent("GET", "/api/v1/tasks/t1/decisions").count == 1)
@@ -636,8 +636,8 @@ struct TaskRouteMigrationTests {
                                     TodoAskAnswer(option: "Yes"), opID: opID)
         let taskAsk = try #require(hub.sent("POST", "/api/v1/tasks/t1/asks/ask%2F1/answer").first)
         let legacyAsk = try #require(hub.sent("POST", "/api/v1/todos/t1/asks/ask%2F1/answer").first)
-        #expect(taskAsk.headers["X-Persona-Op-Id"] == opID.uuidString)
-        #expect(legacyAsk.headers["X-Persona-Op-Id"] == opID.uuidString)
+        #expect(taskAsk.headers[OpRetry.header] == opID.uuidString.lowercased())
+        #expect(legacyAsk.headers[OpRetry.header] == opID.uuidString.lowercased())
     }
 
     /// A handler business refusal on an unknown Manager target is never replayed under the legacy route.
@@ -671,6 +671,14 @@ struct TaskRouteMigrationTests {
         #expect(hub.sent("POST", "/api/v1/todos").count == 1)
     }
 
+    private func taskReceipt(_ id: String, done: Bool = false, priority: CoreTaskPriority? = nil) throws -> Data {
+        let updated = "2026-12-22T08:00:00Z"
+        let task = TaskWritten(id: .init(id), manager: .init("ghost"), title: .init("Ship"),
+                               createdAt: "2026-12-20T08:00:00Z", updatedAt: updated,
+                               doneAt: done ? updated : nil, priority: priority)
+        return try JSON.encoder.encode(["task": task])
+    }
+
     /// Direct write without a domain on an unknown target reads the task detail first, then patches the task route
     /// exactly once instead of guessing Personal and losing the tick to a module 404.
     @Test func unknownTargetUnknownOwnershipTaskTickResolvesOnce() async throws {
@@ -679,8 +687,7 @@ struct TaskRouteMigrationTests {
         hub.taskRouteDefaultManager = "home"
         hub.on("GET", "/api/v1/tasks/t1",
                json: #"{"task":{"id":"t1","title":"Ship","phase":"idle","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-22T08:00:00Z"}}"#)
-        hub.on("PATCH", "/api/v1/tasks/t1",
-               json: #"{"task":{"id":"t1","title":"Ship","phase":"done","done_at":"2026-12-22T08:00:00Z","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-22T08:00:00Z"}}"#)
+        hub.on("PATCH", "/api/v1/tasks/t1") { _ in try taskReceipt("t1", done: true) }
 
         let api = hub.client.manager("ghost")
         let reply = try await api.setTodoDoneReply(id: "t1", done: true, opID: UUID(), domain: nil)
@@ -699,16 +706,17 @@ struct TaskRouteMigrationTests {
         hub.taskRouteDefaultManager = "home"
         hub.on("GET", "/api/v1/tasks/t1",
                json: #"{"task":{"id":"t1","title":"Ship","phase":"idle","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-22T08:00:00Z"}}"#)
-        hub.on("PATCH", "/api/v1/tasks/t1",
-               json: #"{"task":{"id":"t1","title":"Ship","phase":"done","done_at":"2026-12-22T08:00:00Z","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-22T08:00:00Z"}}"#)
+        hub.on("PATCH", "/api/v1/tasks/t1") { _ in try taskReceipt("t1", done: true) }
         let api = hub.client.manager("ghost")
 
         let store = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {},
+                              managers: .init(scope: { nil }, naming: { $0 }),
                               read: { _, _ in TodosPage(list: []) },
                               v1: .on(features: TodoFeatures()), pushes: .immediate)
         defer { store.forget() }
-        _ = try await store.write(.done(true), todo: "t1", manager: nil, opID: UUID(), api: api)
+        _ = try await store.write(.done(true), todo: "t1", manager: "ghost", opID: UUID(), api: api)
 
+        #expect(hub.sent("GET", "/api/v1/tasks/t1").first?.headers[APIClient.managerHeader] == "ghost")
         #expect(hub.sent("GET", "/api/v1/tasks/t1").count == 1)
         #expect(hub.sent("PATCH", "/api/v1/tasks/t1").count == 1)
         #expect(hub.requests.filter { $0.path.hasPrefix("/api/v1/modules") }.isEmpty)
@@ -730,25 +738,25 @@ struct TaskRouteMigrationTests {
             }
             return Data(#"{"task":{"id":"t1","title":"Ship","phase":"idle","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-22T08:00:00Z"}}"#.utf8)
         }
-        hub.on("PATCH", "/api/v1/tasks/t1",
-               json: #"{"task":{"id":"t1","title":"Ship","phase":"done","done_at":"2026-12-22T08:00:00Z","created_at":"2026-12-20T08:00:00Z","updated_at":"2026-12-22T08:00:00Z"}}"#)
+        hub.on("PATCH", "/api/v1/tasks/t1") { _ in try taskReceipt("t1", done: true) }
         let api = hub.client.manager("ghost")
 
         let store = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {},
+                              managers: .init(scope: { nil }, naming: { $0 }),
                               read: { _, _ in TodosPage(list: []) },
                               v1: .on(features: TodoFeatures()), pushes: .immediate)
         defer { store.forget() }
         let write = TodoOutbox.Write.done(true)
 
         do {
-            _ = try await store.write(write, todo: "t1", manager: nil, opID: UUID(), api: api)
+            _ = try await store.write(write, todo: "t1", manager: "ghost", opID: UUID(), api: api)
             Issue.record("the 503 detail read should fail the write before any PATCH")
         } catch {
             #expect(TodoOutbox.outcome(error, of: write) == .notSent)
         }
         #expect(hub.sent("PATCH", "/api/v1/tasks/t1").isEmpty)
 
-        _ = try await store.write(write, todo: "t1", manager: nil, opID: UUID(), api: api)
+        _ = try await store.write(write, todo: "t1", manager: "ghost", opID: UUID(), api: api)
         #expect(hub.sent("GET", "/api/v1/tasks/t1").count == 2)
         #expect(hub.sent("PATCH", "/api/v1/tasks/t1").count == 1)
     }
@@ -766,12 +774,13 @@ struct TaskRouteMigrationTests {
         let api = hub.client.manager("ghost")
 
         let store = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {},
+                              managers: .init(scope: { nil }, naming: { $0 }),
                               read: { _, _ in TodosPage(list: []) },
                               v1: .on(features: TodoFeatures()), pushes: .immediate)
         defer { store.forget() }
         let answer = TodoOutbox.AskAnswer(ask: "", kind: "decision",
                                          round: "2026-11-12T01:02:03Z", option: "Yes", response: nil, label: "Yes")
-        try await store.write(.answer(answer), todo: "t1", manager: nil, opID: UUID(), api: api)
+        _ = try await store.write(.answer(answer), todo: "t1", manager: "ghost", opID: UUID(), api: api)
 
         #expect(hub.sent("GET", "/api/v1/tasks/t1").isEmpty)
         #expect(hub.sent("POST", "/api/v1/tasks/t1/accept").count == 1)
@@ -801,8 +810,7 @@ struct TaskRouteMigrationTests {
         hub.taskRouteDefaultManager = "home"
         hub.on("PATCH", "/api/v1/todos/t1",
                json: #"{"todo":{"id":"t1","title":"Ship"}}"#)
-        hub.on("PATCH", "/api/v1/tasks/t1",
-               json: #"{"task":{"id":"t1","title":"Ship","priority":"high"}}"#)
+        hub.on("PATCH", "/api/v1/tasks/t1") { _ in try taskReceipt("t1", priority: .high) }
         let api = hub.client.manager("ghost")
 
         let due = APIClient.TodoPlanChange(due: .day("2026-12-24"))
@@ -823,8 +831,7 @@ struct TaskRouteMigrationTests {
         hub.taskRouteDefaultManager = "home"
         hub.on("POST", "/api/v1/todos",
                json: #"{"todo":{"id":"t1","title":"Ship"}}"#)
-        hub.on("POST", "/api/v1/tasks",
-               json: #"{"task":{"id":"t2","title":"Ship"}}"#)
+        hub.on("POST", "/api/v1/tasks") { _ in try taskReceipt("t2") }
         let api = hub.client.manager("ghost")
 
         let dated = try await api.createTodo(title: "Ship", notes: nil, dueDate: "2026-12-24",

@@ -12,6 +12,145 @@ struct TasksFeedPagesTests {
         TasksStore(todoStore: TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {}), viewStore: AssistantViewsStore())
     }
 
+    @Test func feedUsesTheOffMainDecoderAndKeepsRequestOptions() async throws {
+        nonisolated struct Probe: Decodable, Sendable {
+            let onMain: Bool
+            init(from decoder: Decoder) throws {
+                onMain = Thread.isMainThread
+                _ = try APIClient.FeedResponse(from: decoder)
+            }
+        }
+        let hub = FakeHub()
+        hub.on("GET", Self.route, json: #"{"items":[],"next_cursor":""}"#)
+        let probe = try await hub.client.getDecodedOffMain(Self.route, as: Probe.self)
+        #expect(!probe.onMain)
+        let page = try await hub.client.feed(conversation: "conversation", cursor: "token", beforeClear: true, timelineMeta: true)
+        #expect(page.nextCursor == "")
+        let request = try #require(hub.sent("GET", Self.route).last)
+        #expect(request.query == ["cursor": "token", "before_clear": "1", "timeline_meta": "1"])
+        #expect(request.headers["X-Persona-Features"] == APIClient.feedFullFeature)
+
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appending(path: "Shared/Tasks.swift"), encoding: .utf8)
+        let start = try #require(source.range(of: "func feed(conversation:"))
+        let body = try #require(source[start.upperBound...].components(separatedBy: "\n    }").first)
+        #expect(body.contains("getDecodedOffMain("))
+    }
+
+    private func page(_ id: String, next: String, floor: Bool = false) -> Data {
+        let boundary = floor ? #","clear_floor_at":"2026-01-01T00:00:00Z","clear_floor_seq":42"# : ""
+        return Data(#"""
+        {"items":[{"id":"\#(id)","conversation":"conversation","kind":"message","at":"2026-01-02T00:00:00Z"}],
+         "timeline_entries":[{"id":"\#(id)"}],"next_cursor":"\#(next)"\#(boundary)}
+        """#.utf8)
+    }
+
+    @Test func cursorCatchUpPublishesOneFeedAndMetadataRevision() async {
+        let hub = FakeHub()
+        let tasks = store()
+        hub.on("GET", Self.route) { request in
+            #expect(tasks.feed("conversation").isEmpty)
+            switch request.query["cursor"] {
+            case nil: return page("a", next: "second")
+            case "second": return page("b", next: "third")
+            default: return page("c", next: "")
+            }
+        }
+        await tasks.load("conversation", refreshTodos: false, api: hub.client)?.value
+        #expect(tasks.feed("conversation").map(\.id) == ["a", "b", "c"])
+        #expect(tasks.feedRevision(for: "conversation").current == 1)
+        #expect(tasks.timelineEntries(for: "conversation").map(\.id.rawValue) == ["a", "b", "c"])
+        #expect(tasks.timelineEntriesVersion(for: "conversation") == 1)
+    }
+
+    @Test func laterPushWinsOverAnEarlierBufferedPage() async {
+        let hub = FakeHub()
+        let tasks = store()
+        let push = FeedItem(id: "a", conversation: "conversation", at: Date(timeIntervalSince1970: 1_800_000_000),
+                            kind: .message, ref: "new")
+        hub.on("GET", Self.route) { request in
+            if request.query["cursor"] == nil { return page("a", next: "second") }
+            tasks.received(push)
+            return page("b", next: "")
+        }
+        await tasks.load("conversation", refreshTodos: false, api: hub.client)?.value
+        #expect(tasks.feed("conversation").last == push)
+    }
+
+    @Test(arguments: [true, false])
+    func newFloorOrRejectedCursorDropsBufferedHistory(rejected: Bool) async {
+        let hub = FakeHub()
+        let tasks = store()
+        var calls = 0
+        hub.on("GET", Self.route) { request in
+            calls += 1
+            if calls == 1 { return page("old", next: "second") }
+            if calls == 2 {
+                #expect(request.query["cursor"] == "second")
+                if rejected { throw APIError(status: 400, message: "invalid cursor") }
+                return page("stale", next: "", floor: true)
+            }
+            #expect(request.query["cursor"] == nil && request.query["since"] == nil)
+            return page("new", next: "", floor: !rejected)
+        }
+        await tasks.load("conversation", refreshTodos: false, api: hub.client)?.value
+        #expect(calls == 3)
+        #expect(tasks.feed("conversation").map(\.id) == ["new"])
+        #expect(tasks.timelineEntries(for: "conversation").map(\.id.rawValue) == ["new"])
+        if !rejected { #expect(tasks.feedClearFloorSeq(for: "conversation") == 42) }
+    }
+
+    @Test func legacyCursorResponseIsIgnoredAndTimestampReadRestarts() async {
+        let hub = FakeHub()
+        let tasks = store()
+        var calls = 0
+        hub.on("GET", Self.route) { request in
+            calls += 1
+            if calls == 1 { return page("a", next: "second") }
+            if calls == 2 {
+                return Data(#"{"items":[{"id":"wrong","conversation":"conversation","kind":"message","at":"2026-01-02T00:00:00Z"}]}"#.utf8)
+            }
+            #expect(request.query["cursor"] == nil && request.query["paginate"] == "1")
+            return page("b", next: "")
+        }
+        await tasks.load("conversation", refreshTodos: false, api: hub.client)?.value
+        #expect(calls == 3)
+        #expect(tasks.feed("conversation").map(\.id) == ["a", "b"])
+    }
+
+    @Test func interruptedCatchUpPublishesAndResumesOnlyTheAcceptedPages() async {
+        let hub = FakeHub()
+        let tasks = store()
+        hub.on("GET", Self.route) { request in
+            if request.query["cursor"] == nil { return page("a", next: "second") }
+            throw URLError(.notConnectedToInternet)
+        }
+        await tasks.load("conversation", refreshTodos: false, api: hub.client)?.value
+        #expect(tasks.feed("conversation").map(\.id) == ["a"])
+        #expect(tasks.feedRecoveryPending.contains("conversation"))
+        hub.on("GET", Self.route) { request in
+            #expect(request.query["cursor"] == "second")
+            return page("b", next: "")
+        }
+        await tasks.load("conversation", refreshTodos: false, api: hub.client)?.value
+        #expect(tasks.feed("conversation").map(\.id) == ["a", "b"])
+        #expect(tasks.feedRecoveryPending.isEmpty)
+    }
+
+    @Test func forgettingDuringCatchUpDoesNotPublishBufferedPages() async {
+        let hub = FakeHub()
+        let tasks = store()
+        hub.on("GET", Self.route) { request in
+            if request.query["cursor"] == nil { return page("a", next: "second") }
+            tasks.forget()
+            return page("b", next: "")
+        }
+        await tasks.load("conversation", refreshTodos: false, api: hub.client)?.value
+        #expect(tasks.feeds["conversation"] == nil)
+        #expect(tasks.timelineEntries(for: "conversation").isEmpty)
+        #expect(tasks.feedRecoveryPending.isEmpty)
+    }
+
     @Test func aColdStartReadsEveryPage() async {
         let hub = FakeHub()
         let feed = FakeFeed(count: 1201)

@@ -2111,9 +2111,8 @@ nonisolated extension APIClient {
         }
         if beforeClear { query["before_clear"] = "1" }
         if timelineMeta { query["timeline_meta"] = "1" }
-        let data = try await request("GET", "/api/v1/assistant/conversations/\(id)/feed", query: query,
-                                     extraHeaders: ["X-Persona-Features": Self.feedFullFeature])
-        return try JSON.decoder.decode(FeedResponse.self, from: data)
+        return try await getDecodedOffMain("/api/v1/assistant/conversations/\(id)/feed", query: query,
+                                           extraHeaders: ["X-Persona-Features": Self.feedFullFeature])
     }
 
     /// The list. A hub advertising Core Task reads (`tasks_contracts_v1`) is read by domain: Core `/api/v1/tasks`
@@ -2311,12 +2310,14 @@ nonisolated extension APIClient {
     private func legacyTodos(etag: String?) async throws -> TodosPage {
         // The merged multi-manager envelope has only one cursor. Never truncate that read.
         let scoped = managerID?.isEmpty == false || managerTaskRouteFeatures.count == 1
+        // Before the roster arrives, read all open rows but do not walk an unscoped closed-history cursor.
+        let boundClosed = scoped || managerTaskRouteFeatures.isEmpty
         let headers = [Self.todoRevisionHeader, Self.todoWriteSeqHeader]
         let answer: (data: Data?, etag: String?, headers: [String: String])
         do {
-            answer = try await conditionalGet("/api/v1/todos", query: scoped ? ["closed_limit": "50"] : [:],
+            answer = try await conditionalGet("/api/v1/todos", query: boundClosed ? ["closed_limit": "50"] : [:],
                                               etag: etag, headers: headers)
-        } catch let error as APIError where scoped && error.status == 400 && error.fields["code"] == "invalid_todo_closed_limit" {
+        } catch let error as APIError where boundClosed && error.status == 400 && error.fields["code"] == "invalid_todo_closed_limit" {
             answer = try await conditionalGet("/api/v1/todos", query: [:], etag: etag, headers: headers)
         }
         let writeSeq = answer.headers[Self.todoWriteSeqHeader].flatMap { UInt64($0) }
@@ -2341,8 +2342,10 @@ nonisolated extension APIClient {
             read.cursor = page.cursor
             read.hasMore = page.hasMore
         }
+        // A partial startup window must not validate a later full ledger with a 304.
+        let complete = seen.isEmpty && !read.hasMore && read.cursor?.isEmpty != false
         return TodosPage(list: read.todos, views: read.views, counts: read.counts, due: read.due,
-                         etag: seen.isEmpty ? answer.etag : nil, revision: seen.isEmpty ? answer.headers[Self.todoRevisionHeader] : nil,
+                         etag: complete ? answer.etag : nil, revision: complete ? answer.headers[Self.todoRevisionHeader] : nil,
                          writeSeq: writeSeq ?? read.todoWriteSeq)
     }
 

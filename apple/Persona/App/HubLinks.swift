@@ -218,7 +218,8 @@ final class HubLink: Identifiable {
     /// A new socket must supply its own grants, even when it reuses the same credential.
     private var awaitingHello = true
     var isAwaitingHello: Bool { awaitingHello }
-    var currentFeatures: Set<String> { !awaitingHello && surfaceCapabilitiesConfig == config ? features : [] }
+    private var hasCurrentHello: Bool { !awaitingHello && surfaceCapabilitiesConfig == config }
+    var currentFeatures: Set<String> { hasCurrentHello ? features : [] }
 
     func awaitModuleHello() -> Bool {
         guard !awaitingHello else { return false }
@@ -232,10 +233,9 @@ final class HubLink: Identifiable {
         var c = APIClient(config: config, group: group)
         c.requestRoute = { [weak live] in try await live?.waitForRoute() }
         c.extensionsAPI = hello.features.isEmpty ? Self.remembersExtensions(group) : features.contains("extensions")
-        let helloRoutes = TaskRouteFeatures(features)
-        c.helloTaskRouteFeatures = helloRoutes
+        if hasCurrentHello { c.helloTaskRouteFeatures = TaskRouteFeatures(features) }
         if let roster = managerRoster() {
-            let routes = roster.taskRouteFeatures(hello: helloRoutes)
+            let routes = roster.taskRouteFeatures(hello: c.helloTaskRouteFeatures)
             TaskRouteCapabilities.apply(managers: routes.managers, defaultManager: routes.defaultManager, to: &c)
         }
         c.sessionLookup = features.contains("sessions_lookup")
