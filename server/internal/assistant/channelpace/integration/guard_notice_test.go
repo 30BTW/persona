@@ -413,6 +413,9 @@ func (l *noticeLedger) RecoverableTurns(context.Context, string, string, int) ([
 func (l *noticeLedger) InterruptedTurns(context.Context, time.Time, db.TurnExecution, int) ([]db.TurnExecution, error) {
 	return nil, nil
 }
+func (l *noticeLedger) StartTurnHistoryWait(context.Context, db.TurnExecution) error {
+	return nil
+}
 func (l *noticeLedger) HoldTurn(context.Context, db.TurnExecution, string) (bool, error) {
 	return false, nil
 }

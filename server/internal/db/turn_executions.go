@@ -38,6 +38,7 @@ type TurnExecution struct {
 	Attempt, AutoResumeCount       int
 	ClaimToken                     string
 	ClaimExpiresAt                 *time.Time
+	HistoryWaitAt                  *time.Time
 	CreatedAt, UpdatedAt           time.Time
 	DispatchedAt, FinishedAt       *time.Time
 }
@@ -106,7 +107,7 @@ func (t TurnExecution) ResumeSpent() bool {
 
 func scanTurnExecution(row pgx.Row) (*TurnExecution, error) {
 	var t TurnExecution
-	err := row.Scan(&t.Machine, &t.Session, &t.ClientMsgID, &t.Epoch, &t.SegmentID,
+	err := row.Scan(&t.HistoryWaitAt, &t.Machine, &t.Session, &t.ClientMsgID, &t.Epoch, &t.SegmentID,
 		&t.SegmentMachine, &t.SegmentSession, &t.OwnerGeneration, &t.OwnerTextHash, &t.StopGeneration,
 		&t.InputSeq, &t.CheckpointSeq, &t.CheckpointRef, &t.ConfigFingerprint,
 		&t.State, &t.Reason, &t.Attempt, &t.AutoResumeCount, &t.ClaimToken,
@@ -117,7 +118,7 @@ func scanTurnExecution(row pgx.Row) (*TurnExecution, error) {
 	return &t, err
 }
 
-const turnExecutionColumns = `logical_machine,logical_session,client_msg_id,epoch,segment_id,
+const turnExecutionColumns = `history_wait_at,logical_machine,logical_session,client_msg_id,epoch,segment_id,
  segment_machine,segment_session,owner_generation,owner_text_hash,stop_generation,input_seq,checkpoint_seq,
  checkpoint_ref,config_fingerprint,state,reason,attempt,auto_resume_count,claim_token,
  claim_expires_at,created_at,updated_at,dispatched_at,finished_at`
@@ -352,6 +353,19 @@ func (d *DB) InterruptedTurns(ctx context.Context, started time.Time, after Turn
 	return out, rows.Err()
 }
 
+// StartTurnHistoryWait records only the first failed read of this dispatch.
+// Keep updated_at intact: it dates the claim and orders the recovery scan.
+func (d *DB) StartTurnHistoryWait(ctx context.Context, t TurnExecution) error {
+	_, err := d.pool.Exec(ctx, `UPDATE conversation_turn_executions SET history_wait_at=now()
+	 WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 AND epoch=$4
+	   AND owner_generation=$5 AND stop_generation=$6 AND claim_token=$7 AND state=$8
+	   AND state IN ('pending','running','recoverable','resuming')
+	   AND attempt=$9 AND history_wait_at IS NULL`,
+		t.Machine, t.Session, t.ClientMsgID, t.Epoch, t.OwnerGeneration, t.StopGeneration,
+		t.ClaimToken, t.State, t.Attempt)
+	return err
+}
+
 // HoldTurn records why an unfinished, unclaimed turn is left open. Its update time then says
 // since when, so recording the same reason again changes nothing.
 func (d *DB) HoldTurn(ctx context.Context, t TurnExecution, reason string) (bool, error) {
@@ -382,7 +396,7 @@ func (d *DB) ConversationTurnControls(ctx context.Context, machine, session stri
 // the claim is gone.
 func (d *DB) ReopenRefusedTurn(ctx context.Context, t TurnExecution) (bool, error) {
 	tag, err := d.pool.Exec(ctx, `UPDATE conversation_turn_executions
-	 SET state='recoverable',reason=$5,claim_token='',claim_expires_at=NULL,updated_at=now()
+	 SET state='recoverable',reason=$5,history_wait_at=NULL,claim_token='',claim_expires_at=NULL,updated_at=now()
 	 WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3
 	   AND state='resuming' AND claim_token=$4 AND claim_token<>'' AND reason<>$6
 	   AND attempt <= CASE WHEN dispatched_at IS NULL THEN 1 ELSE 2 END`,
@@ -509,7 +523,7 @@ func (d *DB) ClaimTurnResume(ctx context.Context, f TurnResumeFence, token strin
 			next++
 		}
 		_, err = tx.Exec(ctx, `UPDATE conversation_turn_executions
-		 SET state='resuming',auto_resume_count=1,attempt=$7,
+		 SET state='resuming',auto_resume_count=1,attempt=$7,history_wait_at=NULL,
 		     claim_token=$4,claim_expires_at=$5,updated_at=now(),reason=$6
 		 WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3`,
 			f.Machine, f.Session, f.ClientMsgID, token, expires, claimed, next)
@@ -517,7 +531,7 @@ func (d *DB) ClaimTurnResume(ctx context.Context, f TurnResumeFence, token strin
 			return err
 		}
 		row.State, row.Reason, row.AutoResumeCount, row.Attempt = TurnResuming, claimed, 1, next
-		row.ClaimToken, row.ClaimExpiresAt = token, &expires
+		row.ClaimToken, row.ClaimExpiresAt, row.HistoryWaitAt = token, &expires, nil
 		result = &TurnResumeClaim{Turn: row}
 		return nil
 	})

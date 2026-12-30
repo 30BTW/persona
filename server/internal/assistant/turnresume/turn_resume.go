@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -134,8 +135,10 @@ func (c *Component) Sweep(ctx context.Context, started time.Time) {
 }
 
 type turnResumePage struct {
-	Items   []proto.Item `json:"items"`
-	HasMore bool         `json:"has_more"`
+	History    string       `json:"history"`
+	NextBefore int          `json:"next_before_seq"`
+	Items      []proto.Item `json:"items"`
+	HasMore    bool         `json:"has_more"`
 }
 
 // turnResumeScopePages bounds how many exchange pages the recovery reads to find the owner's
@@ -143,27 +146,44 @@ type turnResumePage struct {
 // were inserted after the kill.
 const turnResumeScopePages = 6
 
-// fetchTurnResumeScope reads exchange pages from the tail until the owner's delivery id (or its
-// hash-verified text) is in scope or the page history is exhausted. A single turns:1 page can be
-// entirely an inserted supervisor round and hide the interrupted owner turn.
+func (c *Component) readResumePage(ctx context.Context, machineID, session string, before int) (turnResumePage, bool) {
+	params := map[string]any{
+		"session_id": session, "turns": 3, "lazy_images": true, "fold_work": false,
+	}
+	if before > 0 {
+		params["before_seq"] = before
+	}
+	raw, err := c.host.ReadOnlyPhysical(ctx, machineID, assistantwire.DeviceSessionItems, params)
+	var page turnResumePage
+	if err != nil || json.Unmarshal(raw, &page) != nil || page.Items == nil {
+		return turnResumePage{}, false
+	}
+	return page, true
+}
+
+// fetchScope keeps a contiguous suffix. The second result marks a window
+// that ran out of pages before finding an exact delivery ID.
 func (c *Component) fetchScope(ctx context.Context, machineID, physicalSession, inputID string) ([]proto.Item, bool, bool) {
 	var merged []proto.Item
 	seenID := map[string]bool{}
 	beforeSeq := 0
-	for range turnResumeScopePages {
-		params := map[string]any{
-			"session_id": physicalSession, "turns": 3, "lazy_images": true, "fold_work": false,
-		}
-		if beforeSeq > 0 {
-			params["before_seq"] = beforeSeq
-		}
-		raw, err := c.host.ReadOnlyPhysical(ctx, machineID, assistantwire.DeviceSessionItems, params)
-		if err != nil {
+	var tail turnResumePage
+	gap := false
+	for remaining := turnResumeScopePages; remaining > 0; remaining-- {
+		page, ok := c.readResumePage(ctx, machineID, physicalSession, beforeSeq)
+		if !ok {
 			return nil, false, false
 		}
-		var page turnResumePage
-		if json.Unmarshal(raw, &page) != nil || len(page.Items) == 0 {
-			return nil, false, false
+		if beforeSeq == 0 {
+			tail = page
+		} else if page.History != tail.History {
+			// A rewrite can replace the answer at the same sequence. Restart
+			// from the tail within the original read budget.
+			merged = nil
+			clear(seenID)
+			beforeSeq = 0
+			gap = false
+			continue
 		}
 		foundInput := false
 		for _, it := range page.Items {
@@ -179,19 +199,39 @@ func (c *Component) fetchScope(ctx context.Context, machineID, physicalSession, 
 			foundInput = foundInput || inputID != "" && it.ClientMsgID == inputID && it.Role == "user" &&
 				(it.Kind == proto.KindText || it.Kind == proto.KindImage)
 		}
-		if foundInput || !page.HasMore {
-			sort.SliceStable(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
-			return merged, page.HasMore, true
+		next := page.NextBefore
+		if len(page.Items) > 0 {
+			next = page.Items[0].Seq
+		} else if page.HasMore {
+			// An empty bounded page can skip an oversized line, even an answer.
+			gap = true
 		}
-		oldest := page.Items[0].Seq
-		if oldest <= 0 || (beforeSeq > 0 && oldest >= beforeSeq) {
-			sort.SliceStable(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
-			return merged, true, true
+		more := !foundInput && page.HasMore
+		if more && (next <= 0 || beforeSeq > 0 && next >= beforeSeq) {
+			break
 		}
-		beforeSeq = oldest
+		// Reserve the final request for a tail check on unversioned nodes.
+		legacy := tail.History == "" && !gap
+		if more && remaining > 1 && !(legacy && remaining == 2) {
+			beforeSeq = next
+			continue
+		}
+		if gap {
+			break
+		}
+		if legacy && beforeSeq > 0 {
+			if remaining == 1 {
+				break
+			}
+			current, ok := c.readResumePage(ctx, machineID, physicalSession, 0)
+			if !ok || !reflect.DeepEqual(current, tail) {
+				break
+			}
+		}
+		sort.SliceStable(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
+		return merged, more, true
 	}
-	sort.SliceStable(merged, func(i, j int) bool { return merged[i].Seq < merged[j].Seq })
-	return merged, true, true
+	return nil, false, false
 }
 
 func (c *Component) RecoverOne(ctx context.Context, t db.TurnExecution) {
@@ -287,8 +327,14 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 	if listed && cause != proto.StopRestart {
 		failure, failureKind = turnerr.LatestTurnError(row)
 	}
-	pageItems, _, pageOK := c.fetchScope(ctx, active.MachineID, active.SessionID, strings.TrimPrefix(t.ClientMsgID, transcript.SystemTurnClientIDPrefix))
+	pageItems, limited, pageOK := c.fetchScope(ctx, active.MachineID, active.SessionID, strings.TrimPrefix(t.ClientMsgID, transcript.SystemTurnClientIDPrefix))
+	if limited {
+		pageItems, pageOK = transcript.ResumeWindow(pageItems, t.ClientMsgID, t.OwnerTextHash, t.CreatedAt)
+	}
 	if !pageOK {
+		if !endEvent && !answerOnly && execution.State == proto.ExecutionStopped {
+			c.awaitHistory(ctx, t, nil)
+		}
 		return
 	}
 	assess := func(items []proto.Item) (transcript.TurnResumeBoundary, transcript.TurnResumeReason) {
@@ -305,6 +351,10 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 		return transcript.AssessTurnResumeWithCause(items, t.ClientMsgID, t.OwnerTextHash, cause, settled)
 	}
 	boundary, reason := assess(pageItems)
+	if len(pageItems) == 0 && t.State != db.TurnResuming {
+		// A successful empty history has no input yet, not a truncated turn.
+		reason = transcript.TurnResumeNoOwner
+	}
 	if reason == transcript.TurnResumeNoOwner && len(t.OwnerTextHash) == 32 && c.hydrateTruncatedUserItems(ctx, active.MachineID, active.SessionID, pageItems, !transcript.IsSystemTurnID(t.ClientMsgID)) {
 		boundary, reason = assess(pageItems)
 	}
@@ -373,6 +423,13 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 		return
 	}
 	if reason == transcript.TurnResumeNoOwner {
+		if execution.State == proto.ExecutionOffline {
+			return
+		}
+		if t.Reason == db.TurnResumeRefused || t.HistoryWaitAt != nil {
+			c.awaitHistory(ctx, t, pageItems)
+			return
+		}
 		c.awaitInput(ctx, t, pageItems)
 		return
 	}
@@ -574,6 +631,29 @@ const failedTurn = "runtime turn failed before restart"
 // owner may have moved on, so it is never continued, only reported.
 const idleTurn = "the turn was idle too long before the restart to continue it"
 
+// awaitHistory bounds unreadable scans without consuming a refused retry or
+// changing the claim clock. Always try the read before checking this deadline.
+func (c *Component) awaitHistory(ctx context.Context, t db.TurnExecution, items []proto.Item) {
+	if ctx.Err() != nil {
+		return
+	}
+	if t.Reason == inputMissing {
+		c.awaitInput(ctx, t, items)
+		return
+	}
+	if t.HistoryWaitAt == nil {
+		if err := c.ledger().StartTurnHistoryWait(ctx, t); err != nil {
+			c.host.Logf("turn resume %s: cannot record history wait: %v", shortID(t.Session), err)
+		}
+		return
+	}
+	if time.Since(*t.HistoryWaitAt) < turnResumeInputGrace ||
+		t.State == db.TurnResuming && (t.ClaimExpiresAt == nil || time.Now().Before(*t.ClaimExpiresAt)) {
+		return
+	}
+	c.awaitInput(ctx, t, items)
+}
+
 // awaitInput gives an input that the transcript lacks time to be delivered: the runtime
 // may have accepted it without reading it, and it can be sent again after a restart. The
 // wait starts when the ledger first records it, so later restarts do not extend it.
@@ -581,8 +661,8 @@ func (c *Component) awaitInput(ctx context.Context, t db.TurnExecution, items []
 	if c.abandoned(ctx, t, t.CreatedAt) {
 		return
 	}
-	if t.Reason == inputMissing {
-		if time.Since(t.UpdatedAt) < turnResumeInputGrace {
+	if t.Reason == inputMissing || t.HistoryWaitAt != nil {
+		if t.HistoryWaitAt == nil && time.Since(t.UpdatedAt) < turnResumeInputGrace {
 			return
 		}
 		if transcript.AnsweredSince(items, t.CreatedAt) {
