@@ -31,7 +31,7 @@ import { resetManagerChoice } from "../lib/manager-choice";
 import { currentRoster, onRoster, resetRoster, setRoster } from "../lib/managers";
 import { resetNavHistory } from "../lib/nav-stack";
 import { navigate, useRoute } from "../lib/router";
-import { clearSidebarLocate, holdSidebarScroll, locateInSidebar, type SidebarLocateRequest } from "../lib/sidebar-api";
+import { clearSidebarLocate, holdSidebarScroll, locateInSidebar, openSidebarTodoRoute, type SidebarLocateRequest } from "../lib/sidebar-api";
 import { SidebarLocateContext } from "../lib/sidebar-locate";
 import { getState, reset, subscribe } from "../lib/store";
 import { openTodoFromTag, type Todo } from "../lib/todos";
@@ -180,6 +180,13 @@ function Harness({
           onClick={() => openTodoFromTag(legacy ? "todo-legacy" : "todo-b", navigate)}
         >
           Open from tag
+        </button>
+        <button
+          type="button"
+          data-open-direct-task
+          onClick={() => openSidebarTodoRoute({ name: "tasks", id: "todo-b", manager: "current" }, navigate)}
+        >
+          Open direct task
         </button>
         <DispatchedTasksPanel model={model} activeKey={activeKey} />
       </div>
@@ -483,6 +490,96 @@ describe("non-regressions: direct navigation, Locate, Agent rows, and Labs keep-
     await act(async () => { navigate({ name: "todos", id: "todo-personal", manager: "current" }); });
     await flushPaint();
     expect(location.pathname).toBe("/personal-todos/items/todo-personal");
+    expect(scrollTop()).toBe(0);
+  });
+
+  it("clears the carried hold as soon as a direct navigation starts after a sidebar redirect completes", async () => {
+    let resolvePersonal!: (res: Response) => void;
+    let fakeNow = 200_000;
+    vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
+
+    stubHubFetch({
+      personalItem: (id) => id === "todo-personal"
+        ? new Promise<Response>((resolve) => { resolvePersonal = resolve; })
+        : new Response(JSON.stringify({ code: "not_found" }), { status: 404 }),
+    });
+
+    await mountApp("/");
+    await scrollListByUser(320);
+
+    // 1. Sidebar click redirects /todos -> /tasks/todo-b; scroll stays put.
+    await act(async () => { host.querySelector<HTMLAnchorElement>('[data-task-row="task-b"]')!.click(); });
+    await flushPaint();
+    expect(location.pathname).toBe("/tasks/todo-b");
+    expect(scrollTop()).toBe(320);
+
+    // Within the 2s TTL, an unrelated direct/⌘K navigation to Personal To-dos must reveal its row.
+    fakeNow += 100;
+    await act(async () => { navigate("/personal-todos"); });
+    await flushPaint();
+    expect(location.pathname).toBe("/personal-todos");
+    expect(scrollTop()).toBe(0);
+
+    // 2. Slow (>2s) sidebar click redirects /todos -> /personal-todos/items/todo-personal; scroll stays put.
+    await act(async () => { navigate("/"); });
+    await flushPaint();
+    await scrollListByUser(320);
+
+    await act(async () => { host.querySelector<HTMLAnchorElement>('[data-task-row="task-personal"]')!.click(); });
+    await flushPaint();
+    fakeNow += 3_500;
+    await act(async () => {
+      resolvePersonal(Response.json({ item: { id: "todo-personal", schedule_only: false } }));
+    });
+    await flushPaint();
+    expect(location.pathname).toBe("/personal-todos/items/todo-personal");
+    expect(scrollTop()).toBe(320);
+
+    // Immediately afterward (within 2s of carry), direct/⌘K navigation to Tasks must reveal Tasks.
+    fakeNow += 100;
+    await act(async () => { navigate("/tasks"); });
+    await flushPaint();
+    expect(location.pathname).toBe("/tasks");
+    expect(scrollTop()).toBe(0);
+  });
+
+  it("binds a direct sidebar tasks hold to its entry and clears it on any subsequent direct navigation", async () => {
+    let fakeNow = 300_000;
+    vi.spyOn(Date, "now").mockImplementation(() => fakeNow);
+    stubHubFetch();
+
+    await mountApp("/");
+    await scrollListByUser(320);
+
+    // Direct open of /tasks/todo-b from sidebar holds scroll.
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-open-direct-task]")!.click(); });
+    await flushPaint();
+    expect(location.pathname).toBe("/tasks/todo-b");
+    expect(scrollTop()).toBe(320);
+
+    // Within 2s, navigating directly to Personal To-dos must clear the hold and reveal its row.
+    fakeNow += 100;
+    await act(async () => { navigate("/personal-todos"); });
+    await flushPaint();
+    expect(location.pathname).toBe("/personal-todos");
+    expect(scrollTop()).toBe(0);
+
+    // Same when leaving a direct tasks open to another page and immediately opening Tasks via ⌘K/direct link.
+    await act(async () => { navigate("/"); });
+    await flushPaint();
+    await scrollListByUser(320);
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-open-direct-task]")!.click(); });
+    await flushPaint();
+    expect(scrollTop()).toBe(320);
+
+    fakeNow += 100;
+    await act(async () => { navigate("/overview"); });
+    await flushPaint();
+    await scrollListByUser(320);
+    fakeNow += 100;
+    await act(async () => { navigate("/tasks"); });
+    await flushPaint();
+    expect(location.pathname).toBe("/tasks");
     expect(scrollTop()).toBe(0);
   });
 

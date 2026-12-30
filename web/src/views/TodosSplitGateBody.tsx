@@ -38,8 +38,7 @@ export function TodosSplitGateBody({ route, onToggleSidebar }: { route: TodosRou
   routeRef.current = route;
   useEffect(() => {
     if (!url) return;
-    carrySidebarTodoScrollHold(routeRef.current);
-    navigate(url, true);
+    carrySidebarTodoScrollHold(routeRef.current, () => navigate(url, true));
   }, [url]);
 
   if (destination.kind === "legacy") {

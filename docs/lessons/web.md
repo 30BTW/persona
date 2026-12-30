@@ -8,9 +8,9 @@
   top. Map split transit routes to their destination sidebar key using read-only roster/store state (`useTodosSplitReadOnly`,
   zero fetches).
 - A fixed 2 s `holdSidebarScroll` expires when `readPersonalItem` takes longer than 2 s before redirecting to Personal
-  To-dos. Bind the pending `/todos` transit to its `nav-stack` entry (`openSidebarTodoRoute` + `carrySidebarTodoScrollHold`),
-  clear both the pending carry and its hold as soon as navigation leaves that entry, and carry it only inside the matching
-  redirect so direct links, notifications, `⌘K`, and Locate still reveal their row.
+  To-dos, yet an unbound re-armed hold (or a direct `tasks` open) can also leak onto a later `⌘K` or direct link within
+  the 2 s window. Bind the hold to its `nav-stack` entry on initial open and again on the replaced destination inside
+  `carrySidebarTodoScrollHold`, clearing the hold as soon as any later navigation leaves that entry.
 
 ## A single edit and a replaced layout have different undo lifetimes (#45093)
 

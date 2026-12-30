@@ -216,25 +216,28 @@ export function stepSidebarRow(dir: 1 | -1, root: ParentNode = document): boolea
 
 export const TODO_SIDEBAR_KEYS: readonly string[] = ["todos", "tasks", PERSONAL_TODOS_PAGE];
 
+type SidebarHold = { keys: ReadonlySet<string>; until: number };
+
 // A move that leaves the sidebar's scroll where it is (the pinned Agents' chip, a bot row, Labs keep-place, or a
 // sidebar todo/task link): for a moment the newly open row of these keys is not brought into view. Keyed and timed
 // rather than taken once, as more than one list follows the open row.
-let held: { keys: ReadonlySet<string>; until: number } | null = null;
-// Pending `/todos` transit opened from the sidebar, bound to its nav-stack entry so a slow split redirect (>2s network
-// read in `TodosSplitGateBody`) still holds scroll without leaking onto unrelated navigations (links, notifications, ⌘K, Back/Forward).
-let pendingTodoRedirect: {
-  id: string;
+let held: SidebarHold | null = null;
+// Active sidebar-initiated todo/task scroll hold bound to its nav-stack entry so any subsequent navigation (links,
+// notifications, ⌘K, Back/Forward) clears it immediately instead of leaking across the 2s TTL. `redirectId` is set
+// only while on the initial `/todos` transit so `TodosSplitGateBody` can carry the hold past a >2s read.
+let boundTodoHold: {
+  redirectId: string | null;
   navIdx: number;
   path: string;
-  hold: { keys: ReadonlySet<string>; until: number };
+  hold: SidebarHold;
 } | null = null;
-let unsubTodoRedirect: (() => void) | null = null;
+let unsubTodoHold: (() => void) | null = null;
 
-function clearPendingTodoRedirect(dropHold = false) {
-  const prev = pendingTodoRedirect;
-  pendingTodoRedirect = null;
-  unsubTodoRedirect?.();
-  unsubTodoRedirect = null;
+function clearBoundTodoHold(dropHold = false) {
+  const prev = boundTodoHold;
+  boundTodoHold = null;
+  unsubTodoHold?.();
+  unsubTodoHold = null;
   if (dropHold && prev && held === prev.hold) held = null;
 }
 
@@ -242,10 +245,24 @@ function currentNavPath(snap = navHistorySnapshot()): string {
   return snap.entries.find((entry) => entry.idx === snap.current)?.path ?? "";
 }
 
+function bindTodoHold(hold: SidebarHold, redirectId: string | null) {
+  if (held !== hold) return;
+  clearBoundTodoHold();
+  const snap = navHistorySnapshot();
+  boundTodoHold = { redirectId, navIdx: snap.current, path: currentNavPath(snap), hold };
+  unsubTodoHold = subscribeNavHistory(() => {
+    if (!boundTodoHold) return;
+    const next = navHistorySnapshot();
+    if (next.current !== boundTodoHold.navIdx || currentNavPath(next) !== boundTodoHold.path) {
+      clearBoundTodoHold(true);
+    }
+  });
+}
+
 export function holdSidebarScroll(key: string | readonly string[], now = Date.now()) {
   const keys = typeof key === "string" ? [key] : key;
   held = { keys: new Set(keys), until: now + 2000 };
-  clearPendingTodoRedirect();
+  clearBoundTodoHold();
 }
 
 export function sidebarScrollHeld(key: string, now = Date.now()): boolean {
@@ -257,39 +274,31 @@ export function holdSidebarTodoScroll(now = Date.now()) {
   holdSidebarScroll(TODO_SIDEBAR_KEYS, now);
 }
 
-/** Bind a sidebar-opened `/todos` route to the current nav-stack entry so `TodosSplitGateBody` can carry the hold
- *  across an async redirect that outlasts the 2s hold window, while any navigation away clears it immediately. */
-function noteSidebarTodoRedirect(route: Route, hold: { keys: ReadonlySet<string>; until: number }) {
-  clearPendingTodoRedirect();
-  if (route.name !== "todos") return;
+/** Run `TodosSplitGateBody`'s `replace` navigation and, when the `/todos` transit entry still matches the sidebar
+ *  click that opened it, carry the scroll hold onto the destination entry (still clearing on any later navigation). */
+export function carrySidebarTodoScrollHold(fromRoute: Route, replace: () => void, now = Date.now()): boolean {
+  const current = boundTodoHold;
   const snap = navHistorySnapshot();
-  const navIdx = snap.current;
-  const path = currentNavPath(snap);
-  pendingTodoRedirect = { id: route.id ?? "", navIdx, path, hold };
-  unsubTodoRedirect = subscribeNavHistory(() => {
-    if (!pendingTodoRedirect) return;
-    const next = navHistorySnapshot();
-    if (next.current !== pendingTodoRedirect.navIdx || currentNavPath(next) !== pendingTodoRedirect.path) {
-      clearPendingTodoRedirect(true);
-    }
-  });
-}
-
-/** Carry a sidebar-originated todo scroll hold across `TodosSplitGateBody`'s `replace` navigation when the `/todos`
- *  transit route and nav-stack entry still match the click that opened it. */
-export function carrySidebarTodoScrollHold(fromRoute: Route, now = Date.now()): boolean {
-  if (!pendingTodoRedirect) return false;
-  const current = pendingTodoRedirect;
-  clearPendingTodoRedirect();
-  if (fromRoute.name !== "todos" || (fromRoute.id ?? "") !== current.id) return false;
-  const snap = navHistorySnapshot();
-  if (snap.current !== current.navIdx || currentNavPath(snap) !== current.path) return false;
+  const matched = current !== null
+    && current.redirectId !== null
+    && fromRoute.name === "todos"
+    && (fromRoute.id ?? "") === current.redirectId
+    && snap.current === current.navIdx
+    && currentNavPath(snap) === current.path;
+  if (!matched) {
+    clearBoundTodoHold(true);
+    replace();
+    return false;
+  }
   holdSidebarScroll(TODO_SIDEBAR_KEYS, now);
+  const hold = held!;
+  replace();
+  bindTodoHold(hold, null);
   return true;
 }
 
 /** Open a todo or task route from inside the sidebar without scrolling the top Tasks/To-dos nav row into view,
- *  and trigger the drawer close callback if provided. */
+ *  binding the hold to the destination nav-stack entry and triggering the drawer close callback if provided. */
 export function openSidebarTodoRoute(
   to: Extract<Route, { name: "todos" | "tasks" }>,
   nav: (to: Route) => void,
@@ -298,7 +307,7 @@ export function openSidebarTodoRoute(
   holdSidebarTodoScroll();
   const hold = held!;
   nav(to);
-  noteSidebarTodoRedirect(to, hold);
+  bindTodoHold(hold, to.name === "todos" ? (to.id ?? "") : null);
   onNavigate?.();
 }
 
@@ -339,7 +348,7 @@ const locateListeners = new Set<(req: SidebarLocateRequest) => void>();
 /** Requests the sidebar to open (if collapsed), unfold only the groups along the path to `target`, and scroll to it.
  *  Re-clicking while the same target's locate is still pending collapses into that in-flight request. */
 export function locateInSidebar(target: SidebarLocateTarget): SidebarLocateRequest {
-  clearPendingTodoRedirect();
+  clearBoundTodoHold(true);
   if (held?.keys.has(target.key)) held = null;
   if (pendingLocate && pendingLocate.key === target.key) {
     const req = pendingLocate;
