@@ -118,10 +118,15 @@ nonisolated enum SDKTelemetry {
             var recordedAt: Date
         }
         var entries: [String: Entry] = [:]
+        var lastPrunedAt: Date?
+        #if DEBUG
+        var pruneRunsForTests = 0
+        #endif
     }
 
     static let activeParentCapacity = 64
     static let activeParentTTL: TimeInterval = 300
+    static let activeParentPruneInterval: TimeInterval = 60
 
     private static let batchTrace = OSAllocatedUnfairLock(initialState: BatchTraceState())
     private static let activeParents = OSAllocatedUnfairLock(initialState: ActiveParentState())
@@ -149,17 +154,36 @@ nonisolated enum SDKTelemetry {
     }
 
     /// Records the active Sentry span ID for an in-flight trace so `SDKRequests` can link its batch transaction
-    /// even if the request finishes after one or more batch flushes.
+    /// even if the request finishes after one or more batch flushes. Prunes expired entries lazily at capacity or
+    /// after `activeParentPruneInterval` to avoid rebuilding the dictionary inside the unfair lock on every request.
     static func noteActiveParent(traceID: String, parentSpanID: String, now: Date = .now) {
         activeParents.withLock { state in
-            state.entries = state.entries.filter { now.timeIntervalSince($0.value.recordedAt) <= activeParentTTL }
-            if state.entries.count >= activeParentCapacity, state.entries[traceID] == nil,
+            let isInsert = state.entries[traceID] == nil
+            let atCapacity = isInsert && state.entries.count >= activeParentCapacity
+            let pruneDue = state.lastPrunedAt.map { now.timeIntervalSince($0) >= activeParentPruneInterval } ?? false
+            if state.lastPrunedAt == nil {
+                state.lastPrunedAt = now
+            }
+            if atCapacity || pruneDue {
+                state.entries = state.entries.filter { now.timeIntervalSince($0.value.recordedAt) <= activeParentTTL }
+                state.lastPrunedAt = now
+                #if DEBUG
+                state.pruneRunsForTests += 1
+                #endif
+            }
+            if isInsert, state.entries.count >= activeParentCapacity,
                let oldest = state.entries.min(by: { $0.value.recordedAt < $1.value.recordedAt })?.key {
                 state.entries.removeValue(forKey: oldest)
             }
             state.entries[traceID] = ActiveParentState.Entry(parentSpanID: parentSpanID, recordedAt: now)
         }
     }
+
+    #if DEBUG
+    static var activeParentPruneRunsForTests: Int {
+        activeParents.withLock { $0.pruneRunsForTests }
+    }
+    #endif
 
     /// Looks up a previously recorded active parent span for `traceID` if still within `activeParentTTL`.
     static func activeParent(for traceID: String, now: Date = .now) -> String? {

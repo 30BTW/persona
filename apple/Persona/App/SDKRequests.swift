@@ -245,6 +245,12 @@ enum SDKRequests {
     private static var due: Task<Void, Never>?
     private static var observer: NSObjectProtocol?
 
+    #if DEBUG
+    /// Unit tests: receives trace-grouped requests on the utility queue after `flush()` snapshots and clears `batch`,
+    /// letting tests prove `flush()` runs off `@MainActor` without blocking even when `SentrySDK.isEnabled == false`.
+    @MainActor static var flushEmitterForTests: (@Sendable ([(traceID: String?, requests: [Request])]) -> Void)?
+    #endif
+
     /// The SDK started: each request to the hub is measured from now on.
     static func started() {
         HubRedirects.measured = { @Sendable task, metrics in
@@ -286,16 +292,34 @@ enum SDKRequests {
         }
     }
 
-    /// The batch grouped by shared `traceID`, each emitted as one `http.requests` transaction whose child spans keep
-    /// the exact `span_id` sent in `traceparent` and finish with their accurate `SentrySpanStatus`.
+    /// Snapshots and clears the pending batch on `@MainActor`, then groups by `traceID` and emits `http.requests`
+    /// Sentry transactions off the main thread on `DispatchQueue.global(qos: .utility)` (matching `SDKOperations.Live.send`).
     static func flush() {
         due?.cancel()
         due = nil
         SDKTelemetry.rotateBatchTrace()
-        #if os(iOS) && canImport(Sentry)
         let requests = batch
         batch = []
-        guard !requests.isEmpty, SentrySDK.isEnabled else { return }
+        guard !requests.isEmpty else { return }
+        #if DEBUG
+        if let emitter = flushEmitterForTests {
+            DispatchQueue.global(qos: .utility).async { @Sendable in
+                emitter(groupedByTrace(requests))
+            }
+            return
+        }
+        #endif
+        #if os(iOS) && canImport(Sentry)
+        guard SentrySDK.isEnabled else { return }
+        DispatchQueue.global(qos: .utility).async { @Sendable in
+            emitTransactions(for: requests)
+        }
+        #endif
+    }
+
+    #if os(iOS) && canImport(Sentry)
+    nonisolated private static func emitTransactions(for requests: [Request]) {
+        guard SentrySDK.isEnabled else { return }
         for group in groupedByTrace(requests) {
             guard let start = group.requests.map(\.start).min(),
                   let end = group.requests.map(\.end).max() else { continue }
@@ -341,8 +365,6 @@ enum SDKRequests {
                 : .ok
             t.finish(status: batchStatus)
         }
-        #else
-        batch = []
-        #endif
     }
+    #endif
 }

@@ -51,6 +51,7 @@ private nonisolated final class StackProbe: Sendable {
 /// The Sentry SDK's way out (#35649, docs/apple/ios.md "Sentry SDK"): what an envelope keeps when it leaves the phone,
 /// what each server answer tells the SDK, the trace header, the options' privacy switches, and the app's own reports
 /// while the SDK has them.
+@Suite(.serialized)
 struct SDKTelemetryTests {
     private let bundleID = "com.example.persona"
 
@@ -922,6 +923,152 @@ struct SDKTelemetryTests {
         #expect(SDKTelemetry.activeParent(for: String(format: "%032x", 1), now: t0 + 100) == nil)
         #expect(SDKTelemetry.activeParent(for: String(format: "%032x", SDKTelemetry.activeParentCapacity + 5), now: t0 + 100)
                 == String(format: "%016x", SDKTelemetry.activeParentCapacity + 5))
+    }
+
+    @Test func noteActiveParentPrunesLazilyByIntervalAndCapacity() {
+        SDKTelemetry.resetActiveParents()
+        defer { SDKTelemetry.resetActiveParents() }
+
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Rapid writes below capacity and within activeParentPruneInterval must NOT rebuild the dictionary.
+        for i in 0..<20 {
+            let tid = String(format: "%032x", i + 1)
+            let pid = String(format: "%016x", i + 1)
+            SDKTelemetry.noteActiveParent(traceID: tid, parentSpanID: pid, now: t0 + Double(i))
+        }
+        for i in 0..<20 {
+            SDKTelemetry.noteActiveParent(
+                traceID: String(format: "%032x", 1),
+                parentSpanID: String(format: "%016x", 100 + i),
+                now: t0 + 25 + Double(i) * 0.1
+            )
+        }
+        #expect(SDKTelemetry.activeParentPruneRunsForTests == 0)
+
+        // Advancing past activeParentTTL triggers one interval-based lazy prune and clears expired entries.
+        let freshTrace = String(format: "%032x", 999)
+        let freshParent = String(format: "%016x", 999)
+        SDKTelemetry.noteActiveParent(
+            traceID: freshTrace,
+            parentSpanID: freshParent,
+            now: t0 + SDKTelemetry.activeParentTTL + 50
+        )
+        #expect(SDKTelemetry.activeParentPruneRunsForTests == 1)
+        #expect(SDKTelemetry.activeParent(for: String(format: "%032x", 2), now: t0 + SDKTelemetry.activeParentTTL + 50) == nil)
+        #expect(SDKTelemetry.activeParent(for: freshTrace, now: t0 + SDKTelemetry.activeParentTTL + 50) == freshParent)
+
+        // Filling to capacity within the prune interval triggers pruning only when exceeding capacity.
+        SDKTelemetry.resetActiveParents()
+        for i in 0..<SDKTelemetry.activeParentCapacity {
+            SDKTelemetry.noteActiveParent(
+                traceID: String(format: "%032x", i + 1),
+                parentSpanID: String(format: "%016x", i + 1),
+                now: t0 + Double(i) * 0.1
+            )
+        }
+        #expect(SDKTelemetry.activeParentPruneRunsForTests == 0)
+        SDKTelemetry.noteActiveParent(
+            traceID: String(format: "%032x", SDKTelemetry.activeParentCapacity + 1),
+            parentSpanID: String(format: "%016x", SDKTelemetry.activeParentCapacity + 1),
+            now: t0 + 10
+        )
+        #expect(SDKTelemetry.activeParentPruneRunsForTests == 1)
+        #expect(SDKTelemetry.activeParent(for: String(format: "%032x", 1), now: t0 + 10) == nil)
+        #expect(SDKTelemetry.activeParent(
+            for: String(format: "%032x", SDKTelemetry.activeParentCapacity + 1),
+            now: t0 + 10
+        ) == String(format: "%016x", SDKTelemetry.activeParentCapacity + 1))
+    }
+
+    @Test @MainActor func sdkRequestsFlushRunsOffMainThreadWithoutBlockingMainActor() async throws {
+        SDKRequests.stopped()
+        defer {
+            SDKRequests.flushEmitterForTests = nil
+            SDKRequests.stopped()
+        }
+
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let traceA = "0af7651916cd43dd8448eb211c80319c"
+        let traceB = "11111111111111111111111111111111"
+        let req1 = try #require(SDKRequests.request(
+            method: "GET",
+            url: URL(string: "https://h.example/api/v1/sessions")!,
+            status: 200,
+            error: nil,
+            metrics: SDKRequests.Metrics(start: t0, end: t0 + 0.1),
+            traceparent: "00-\(traceA)-b7ad6b7169203331-01"
+        ))
+        let req2 = try #require(SDKRequests.request(
+            method: "GET",
+            url: URL(string: "https://h.example/api/v1/health")!,
+            status: 200,
+            error: nil,
+            metrics: SDKRequests.Metrics(start: t0 + 0.1, end: t0 + 0.2),
+            traceparent: "00-\(traceA)-b7ad6b7169203332-01"
+        ))
+        let req3 = try #require(SDKRequests.request(
+            method: "POST",
+            url: URL(string: "https://h.example/api/v1/todos")!,
+            status: 200,
+            error: nil,
+            metrics: SDKRequests.Metrics(start: t0 + 0.2, end: t0 + 0.3),
+            traceparent: "00-\(traceB)-b7ad6b7169203333-01"
+        ))
+
+        struct CapturedFlush: Sendable {
+            var calls = 0
+            var ranOnMainThread: Bool?
+            var groups: [(traceID: String?, count: Int)] = []
+            var finished = false
+            var waiter: CheckedContinuation<Void, Never>?
+        }
+        let captured = OSAllocatedUnfairLock(initialState: CapturedFlush())
+        let emitterGate = DispatchSemaphore(value: 0)
+
+        SDKRequests.flushEmitterForTests = { @Sendable groups in
+            // Block on emitterGate until after MainActor flush() has already returned; if flush() ran synchronously
+            // on the main thread this would deadlock before emitterGate.signal() is ever reached.
+            _ = emitterGate.wait(timeout: .now() + 5)
+            let onMain = Thread.isMainThread
+            let summary = groups.map { (traceID: $0.traceID, count: $0.requests.count) }
+            let waiter = captured.withLock { state -> CheckedContinuation<Void, Never>? in
+                state.calls += 1
+                state.ranOnMainThread = onMain
+                state.groups = summary
+                state.finished = true
+                let c = state.waiter
+                state.waiter = nil
+                return c
+            }
+            waiter?.resume()
+        }
+
+        SDKRequests.add(req1)
+        SDKRequests.add(req2)
+        SDKRequests.add(req3)
+
+        // Returns immediately on @MainActor even while the utility-queue emitter is gated.
+        SDKRequests.flush()
+        // Batch is already cleared synchronously; a second flush must not emit again.
+        SDKRequests.flush()
+
+        emitterGate.signal()
+        await withCheckedContinuation { continuation in
+            let alreadyFinished = captured.withLock { state -> Bool in
+                if state.finished { return true }
+                state.waiter = continuation
+                return false
+            }
+            if alreadyFinished { continuation.resume() }
+        }
+
+        let result = captured.withLock { $0 }
+        #expect(result.calls == 1)
+        #expect(result.ranOnMainThread == false)
+        #expect(result.groups.count == 2)
+        #expect(result.groups[0].traceID == traceA && result.groups[0].count == 2)
+        #expect(result.groups[1].traceID == traceB && result.groups[1].count == 1)
     }
 
     @Test func uniqueSpanIDPreventsBatchAndDuplicateCollisions() {
