@@ -606,11 +606,11 @@ func (m *Machine) runRPCDeploymentWith(ctx context.Context, pkg nodePackage, rec
 	if autoAlreadyOnTarget {
 		err = m.convergeAlreadyRunningTarget(ctx, &record, nil, resuming)
 	} else {
-		if !already && !resumingDrain && !resumingSessionHost { // a release's build is downloaded and checked first (phase transferring)
+		if !already && !resumingDrain && !resumingSessionHost { // a release's build is downloaded and checked first (phase transferring), unless the node pulls it directly
 			if pkg.path == "" {
 				err = m.deploymentPhase(ctx, &record, "transferring")
 			}
-			if err == nil {
+			if err == nil && !m.canPullDeployment(pkg, record) {
 				bin, err = m.fetchDeployment(ctx, pkg)
 				m.mu.Lock()
 				record.Source = m.deploySource
@@ -634,7 +634,7 @@ func (m *Machine) runRPCDeploymentWith(ctx context.Context, pkg nodePackage, rec
 			}
 		}
 		if !autoAlreadyOnTarget && err == nil {
-			err = m.performRPCDeploymentWith(ctx, bin, &record, resuming)
+			err = m.performRPCDeploymentPkg(ctx, pkg, bin, &record, resuming)
 		}
 	}
 	if ctx.Err() == nil {
@@ -700,6 +700,10 @@ func (m *Machine) performRPCDeployment(ctx context.Context, bin string, record *
 }
 
 func (m *Machine) performRPCDeploymentWith(ctx context.Context, bin string, record *nodeDeployRecord, resuming bool) error {
+	return m.performRPCDeploymentPkg(ctx, nodePackage{}, bin, record, resuming)
+}
+
+func (m *Machine) performRPCDeploymentPkg(ctx context.Context, pkg nodePackage, bin string, record *nodeDeployRecord, resuming bool) error {
 	if record.Target == "" {
 		return i18n.Err("devices-deploy.not_confirmed")
 	}
@@ -708,9 +712,9 @@ func (m *Machine) performRPCDeploymentWith(ctx context.Context, bin string, reco
 	m.mu.Unlock()
 	var err error
 	if !sessionHost {
-		err = m.legacyNodeUpdate(ctx, bin, record, resuming)
+		err = m.legacyNodeUpdatePkg(ctx, pkg, bin, record, resuming)
 	} else {
-		err = m.performSessionHostDeployment(ctx, bin, record, resuming)
+		err = m.performSessionHostDeploymentPkg(ctx, pkg, bin, record, resuming)
 	}
 	var cliff *bootstrapSizeCliffError
 	if errors.As(err, &cliff) {
@@ -979,6 +983,10 @@ func (m *Machine) convergeAlreadyRunningTarget(ctx context.Context, record *node
 }
 
 func (m *Machine) performSessionHostDeployment(ctx context.Context, bin string, record *nodeDeployRecord, resuming bool) error {
+	return m.performSessionHostDeploymentPkg(ctx, nodePackage{}, bin, record, resuming)
+}
+
+func (m *Machine) performSessionHostDeploymentPkg(ctx context.Context, pkg nodePackage, bin string, record *nodeDeployRecord, resuming bool) error {
 	m.mu.Lock()
 	already := resuming && isPostCommitPhase(record.Phase) && m.online && replacementProcessReady(m.info, record, nil, m.peer, "")
 	resumingSwitching := !already && resuming && record.SessionHost && record.Phase == "switching" &&
@@ -993,7 +1001,7 @@ func (m *Machine) performSessionHostDeployment(ctx context.Context, bin string, 
 	record.beginSent = false
 	record.commitSent = false
 	record.SessionHost = true
-	outcome, err := m.transferAndCommitSessionHostUpdate(ctx, bin, record)
+	outcome, err := m.transferAndCommitSessionHostUpdatePkg(ctx, pkg, bin, record)
 	if err != nil {
 		return err
 	}
@@ -1243,7 +1251,12 @@ func (m *Machine) uploadNodeUpdateBinary(
 }
 
 func (m *Machine) transferAndCommitSessionHostUpdate(ctx context.Context, bin string, record *nodeDeployRecord) (sessionHostCommitOutcome, error) {
-	peer, preVersion, txID, abort, err := m.uploadNodeUpdateBinary(ctx, bin, record, func() {
+	return m.transferAndCommitSessionHostUpdatePkg(ctx, nodePackage{}, bin, record)
+}
+
+func (m *Machine) transferAndCommitSessionHostUpdatePkg(ctx context.Context, pkg nodePackage, bin string, record *nodeDeployRecord) (sessionHostCommitOutcome, error) {
+	var pullAttempted bool
+	peer, preVersion, txID, abort, err := m.uploadOrPullNodeUpdate(ctx, pkg, bin, record, &pullAttempted, func() {
 		record.SessionHost = true
 		record.HotUpdate = false
 		record.RunnersBefore = 0

@@ -27,6 +27,24 @@ type NodeUpdateBeginResult struct {
 	ID     string `json:"id"`
 	Offset int64  `json:"offset"`
 }
+
+// NodeUpdatePullParams instructs a node advertising node_update_pull_v1 to download
+// a gzipped release artifact directly from public HTTPS URLs and stage it into a normal
+// nodeupdate transaction ready for node.update.commit.
+// Size and SHA256 verify the compressed archive; BinarySHA256 verifies the unpacked binary.
+type NodeUpdatePullParams struct {
+	Version      string   `json:"version"`
+	URLs         []string `json:"urls"`
+	Size         int64    `json:"size"`
+	SHA256       string   `json:"sha256"`
+	BinarySHA256 string   `json:"binary_sha256"`
+}
+
+// NodeUpdatePullResult returns the staged transaction ID and verified unpacked byte count.
+type NodeUpdatePullResult struct {
+	ID     string `json:"id"`
+	Offset int64  `json:"offset"`
+}
 type NodeUpdateChunkParams struct {
 	ID     string `json:"id"`
 	Offset int64  `json:"offset"`
