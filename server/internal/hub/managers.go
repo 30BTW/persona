@@ -461,7 +461,7 @@ func (h *Hub) builtinJoinRefused(r *http.Request, code string, builtin bool) (st
 // not answering counts nothing (as on the bus: an outage must not lock an address out), and is logged at most once
 // a minute.
 func (h *Hub) voidPlaintextCode(ctx context.Context, key, code string) {
-	if h.drQuarantined() {
+	if h.admin.dr.Quarantined() {
 		return
 	}
 	s := h.managerStore()
@@ -593,7 +593,7 @@ func (h *Hub) managerDeps() federation.ManagerDeps {
 		SecurityError:     h.securityError,
 		VoidPlaintextCode: h.voidPlaintextCode,
 
-		DRQuarantined:      h.drQuarantined,
+		DRQuarantined:      h.admin.dr.Quarantined,
 		DRErrorCode:        func() string { return h.admin.dr.ErrorCode() },
 		QuiesceBegin:       func() bool { return h.quiesce.begin() },
 		QuiesceEnd:         h.quiesce.end,

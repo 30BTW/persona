@@ -36,18 +36,29 @@ type boundaryDRHost struct {
 	rememberHistory []string
 
 	// Voice fallback Host knobs (the Host methods are generic; tests script them).
-	voiceAdmit        func(http.ResponseWriter, *http.Request, *PeerIdentity, bool, func()) (*http.Request, bool, bool)
+	voiceNoLocal      bool
+	voiceAdmitCalls   atomic.Int32
 	voiceList         []json.RawMessage
 	voiceLocal        func(http.ResponseWriter, *http.Request)
 	voiceManagerKnown func(*http.Request) bool
 }
 
-func (h *boundaryDRHost) AdmitFallback(w http.ResponseWriter, r *http.Request, verified *PeerIdentity, unreachable bool, replay func()) (*http.Request, bool, bool) {
-	if h.voiceAdmit != nil {
-		return h.voiceAdmit(w, r, verified, unreachable, replay)
+func (h *boundaryDRHost) LookupCredential(_ context.Context, _ string) (any, Principal, bool) {
+	if h.voiceNoLocal {
+		return nil, Principal{}, false
 	}
-	return r, true, false
+	return h, Principal{Role: roleFull}, true
 }
+func (h *boundaryDRHost) PeerCredential(id PeerIdentity) any { return h }
+func (h *boundaryDRHost) RequestAllowed(_ Principal, _, _ string) bool {
+	return true
+}
+func (h *boundaryDRHost) DeviceAccessDenied(http.ResponseWriter) {}
+func (h *boundaryDRHost) AdmitClient(_ http.ResponseWriter, r *http.Request, _ any) *http.Request {
+	h.voiceAdmitCalls.Add(1)
+	return r
+}
+func (h *boundaryDRHost) RequestSigned(*http.Request) bool { return false }
 
 func (h *boundaryDRHost) ServeLocalRequest(w http.ResponseWriter, r *http.Request, next http.Handler, local, _ bool) {
 	if r.URL.Path == "/api/v1/extensions" || r.URL.Path == "/api/v1/plugins" {
@@ -89,6 +100,8 @@ func (h *boundaryDRHost) ServeLocalAPI(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
+func (h *boundaryDRHost) SourceIsPublic(*http.Request) bool                                  { return false }
+func (h *boundaryDRHost) SecurityError(http.ResponseWriter, *http.Request, int, string, int) {}
 func (h *boundaryDRHost) ManagerKnownForRequest(r *http.Request) bool {
 	if h.voiceManagerKnown != nil {
 		return h.voiceManagerKnown(r)
@@ -111,17 +124,15 @@ func newBoundaryDRHost(id, inst string, st *recordingElectionStore, rs RecordSto
 	}
 }
 
-func (h *boundaryDRHost) DRSelfFenced() bool            { return h.fenced.Load() }
-func (h *boundaryDRHost) DRInstance() string            { return h.selfInst }
-func (h *boundaryDRHost) FleetRegroup()                 {}
-func (h *boundaryDRHost) UserLang() i18n.Lang           { return i18n.En }
-func (h *boundaryDRHost) HubNameOf(string) string       { return "" }
-func (h *boundaryDRHost) RouteMachines() []RouteMachine { return nil }
-func (h *boundaryDRHost) EnterDRSelfFence(_ context.Context, _, _ int64, _, _ string) {
-	h.fenceCalls.Add(1)
-	h.fenced.Store(true)
+func (h *boundaryDRHost) Quarantined() bool { return false }
+func (h *boundaryDRHost) SelfFenced() bool  { return h.fenced.Load() }
+func (h *boundaryDRHost) Instance() string  { return h.selfInst }
+func (h *boundaryDRHost) KnownInstance(id string) string {
+	h.rememberedMu.Lock()
+	defer h.rememberedMu.Unlock()
+	return h.remembered[id]
 }
-func (h *boundaryDRHost) RememberDRCenterInstance(id, inst string) {
+func (h *boundaryDRHost) RememberInstance(id, inst string) {
 	if id == "" || inst == "" {
 		return
 	}
@@ -130,11 +141,25 @@ func (h *boundaryDRHost) RememberDRCenterInstance(id, inst string) {
 	h.rememberHistory = append(h.rememberHistory, id+"="+inst)
 	h.rememberedMu.Unlock()
 }
+func (h *boundaryDRHost) EnterSelfFence(_ context.Context, _ any, _, _ int64, _, _ string, _ func(string, ...any)) bool {
+	if h.fenced.Load() {
+		return false
+	}
+	h.fenceCalls.Add(1)
+	h.fenced.Store(true)
+	return true
+}
+func (h *boundaryDRHost) RawStore() any                 { return nil }
+func (h *boundaryDRHost) OnSelfFenced()                 {}
+func (h *boundaryDRHost) FleetRegroup()                 {}
+func (h *boundaryDRHost) UserLang() i18n.Lang           { return i18n.En }
+func (h *boundaryDRHost) HubNameOf(string) string       { return "" }
+func (h *boundaryDRHost) RouteMachines() []RouteMachine { return nil }
 
 func TestInactivePeerCannotSelfFenceOrOverwriteDRInstance(t *testing.T) {
 	st := newRecordingElectionStore()
 	host := newBoundaryDRHost("hub-a", "inst-a-1", st, newStateOwnerRecordStore())
-	p := NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, host)
 	p.StartState(t.Context())
 	p.SetGroupState(Group{Center: "hub-a", Term: 5})
 
@@ -223,7 +248,7 @@ func TestStalePendingGroupFromUnpairedPeerDoesNotBlockValidElectionsOrInflateTer
 	st.saveGroupErr = errors.New("db outage")
 
 	host := newBoundaryDRHost("hub-a", "inst-a", st, newStateOwnerRecordStore())
-	p := NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, host)
 	p.StartState(t.Context())
 	p.SetGroupState(Group{Center: "hub-a", Term: 1})
 
@@ -290,7 +315,7 @@ func TestDRFenceNMinus1EpochBumpNoOverflow(t *testing.T) {
 func TestSetCenterUnreadGroupReturnsElectionError(t *testing.T) {
 	st := newRecordingElectionStore()
 	host := newBoundaryDRHost("hub-a", "inst-a", st, newStateOwnerRecordStore())
-	p := NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, host)
 	p.StartState(t.Context())
 	p.mu.Lock()
 	p.groupUnread = true
@@ -347,7 +372,7 @@ func TestUnpairPeerAtomicallyCleansStateAndRevokesRotatedCredential(t *testing.T
 	host.peerStore = hookPS
 	host.view.Store(NewTopologyView("hub-a", map[string]*ViewHub{"hub-a": {Reachable: true}}))
 
-	p = NewPeer(host, &TunnelState{}, nil)
+	p = NewPeer(host, &TunnelState{}, nil, host)
 	p.StartState(t.Context())
 	p.SetGroupState(Group{Center: "hub-a", Term: 1})
 
@@ -490,7 +515,7 @@ func voiceMember(t *testing.T, center *httptest.Server) *Peer {
 	t.Helper()
 	host := newBoundaryDRHost("hub-a", "", newRecordingElectionStore(), newStateOwnerRecordStore())
 	host.view.Store(NewTopologyView("hub-a", map[string]*ViewHub{"hub-center": {Reachable: true, Next: "hub-center"}}))
-	p := NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, host)
 	p.running, p.group = true, Group{Center: "hub-center", Term: 1}
 	if center == nil {
 		return p
@@ -587,20 +612,23 @@ func TestVoiceFallbackBodyHandlingAndCloserLifecycle(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		sawUnreachable := false
 		member := voiceMember(t, srv)
-		member.Host.(*boundaryDRHost).voiceAdmit = func(_ http.ResponseWriter, _ *http.Request, _ *PeerIdentity, unreachable bool, replay func()) (*http.Request, bool, bool) {
-			sawUnreachable = unreachable
-			replay()
-			return nil, false, false
-		}
+		host := member.Host.(*boundaryDRHost)
+		host.voiceNoLocal = true
+		member.RememberIdentity("tok-1", PeerIdentity{Role: roleFull, ID: "device-1", RegisteredDevice: true})
 
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/extensions/voice/models", nil)
+		req.Header.Set("Authorization", "Bearer tok-1")
 		rec := httptest.NewRecorder()
 		member.ServeMemberVoiceRoute(rec, req, req.Clone(req.Context()), http.NotFoundHandler(), "voice", "models")
 
-		if !sawUnreachable {
-			t.Fatalf("truncated 503 stream was not treated as transport error (unreachable=%t, status=%d body=%q)", sawUnreachable, rec.Code, rec.Body.String())
+		// The remembered device is admitted only when the truncated read marks
+		// the center unreachable. With no local voice, the failure is replayed.
+		if host.voiceAdmitCalls.Load() != 1 {
+			t.Fatalf("truncated 503 was not classified as unreachable (admitCalls=%d status=%d body=%q)", host.voiceAdmitCalls.Load(), rec.Code, rec.Body.String())
+		}
+		if rec.Code != http.StatusBadGateway || rec.Body.Len() == 0 {
+			t.Fatalf("truncated 503 did not replay a non-empty forward failure (status=%d body=%q)", rec.Code, rec.Body.String())
 		}
 	})
 
@@ -740,7 +768,7 @@ func TestMeshRecordBoundsClockRollbackAndDeterministicProjections(t *testing.T) 
 
 	st := newRecordingElectionStore()
 	host := newBoundaryDRHost("hub-self", "inst-self", st, recStore)
-	p := NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, host)
 	p.StartState(t.Context())
 	p.Bootstrap(t.Context())
 
@@ -782,7 +810,7 @@ func TestMeshRecordBoundsClockRollbackAndDeterministicProjections(t *testing.T) 
 	}
 
 	// 4. RecordsForCenter and MemberAndPeerHubIDs must return deterministic sorted order.
-	p2 := NewPeer(host, &TunnelState{}, nil)
+	p2 := NewPeer(host, &TunnelState{}, nil, host)
 	p2.StartState(t.Context())
 	for _, id := range []string{"hub-z", "hub-a", "hub-m", "hub-c", "hub-k"} {
 		p2.SetRecord(id, &Record{HubID: id, Center: "hub-self"}, time.Now())
@@ -832,7 +860,7 @@ func TestSendRevocationsRespectsPeerContextCancellation(t *testing.T) {
 		entered:                make(chan struct{}),
 		ctxErrCh:               make(chan error, 1),
 	}
-	p := NewPeer(&customCenterStoreHost{Host: host, cs: cs}, &TunnelState{}, nil)
+	p := NewPeer(&customCenterStoreHost{Host: host, cs: cs}, &TunnelState{}, nil, host)
 	ctx, cancel := context.WithCancel(t.Context())
 	p.StartState(ctx)
 
@@ -854,7 +882,7 @@ func TestSendRevocationsRespectsPeerContextCancellation(t *testing.T) {
 		recordingElectionStore: base,
 		ctxErrCh:               make(chan error, 1),
 	}
-	p2 := NewPeer(&customCenterStoreHost{Host: host, cs: cs2}, &TunnelState{}, nil)
+	p2 := NewPeer(&customCenterStoreHost{Host: host, cs: cs2}, &TunnelState{}, nil, host)
 	preCtx, preCancel := context.WithCancel(t.Context())
 	p2.StartState(preCtx)
 	preCancel()
@@ -898,7 +926,7 @@ func (c *dropOnReadConn) Read(p []byte) (int, error) {
 func TestLinkTunnelConnectDropProxiedBeforeHijackDoesNotSend200(t *testing.T) {
 	st := newRecordingElectionStore()
 	host := &tunnelConnectTestHost{boundaryDRHost: newBoundaryDRHost("hub-member", "inst-m", st, newStateOwnerRecordStore())}
-	p := NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, host)
 	p.StartState(t.Context())
 	p.SetGroupState(Group{Center: "hub-center", Term: 2})
 	p.SetRecord("hub-center", &Record{HubID: "hub-center", Name: "Center", TLSPort: 18662, FP: "fp-center", Epoch: 1, Rev: 1}, time.Now())

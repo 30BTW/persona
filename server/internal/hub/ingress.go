@@ -208,7 +208,7 @@ func (h *Hub) plaintextLoopbackOnly(next http.Handler) http.Handler {
 	}
 	tlsPort := portOf(h.cfg.Public.TLSListen)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.TLS != nil || h.sourceOf(r) == sourceLoopback || remoteIP(r).IsLoopback() && h.httpProxyTransport(r) || h.plainPeerRequest(r) {
+		if r.TLS != nil || h.sourceOf(r) == sourceLoopback || remoteIP(r).IsLoopback() && h.httpProxyTransport(r) || h.peerComponent().PlainPeerRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}

@@ -7,12 +7,25 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+func registerArtifactTestHandlers(p *peer, host Host) {
+	switch h := host.(type) {
+	case *artifactCenterBoundaryHost:
+		p.RegisterMeshHandler(MeshMethodArtifactsBus, h.MeshHandleArtifactsBus, 30*time.Second)
+		p.RegisterMeshHandler(MeshMethodArtifactsCardRaise, h.MeshHandleArtifactsCardRaise, 0)
+		p.RegisterMeshHandler(MeshMethodArtifactsCardResolve, h.MeshHandleArtifactsCardResolve, 0)
+	case *artifactMemberBoundaryHost:
+		p.RegisterMeshHandler(MeshMethodArtifactsDraftSettled, h.MeshHandleArtifactsDraftSettled, 0)
+		p.RegisterMeshHandler(MeshMethodArtifactsStateSettled, h.MeshHandleArtifactsStateSettled, 0)
+	}
+}
 
 type artifactCenterBoundaryHost struct {
 	Host
@@ -218,6 +231,7 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 	host.cards["ix-victim"] = victimNS
 
 	p := &peer{Host: host}
+	registerArtifactTestHandlers(p, host)
 	victimLink := &peerLink{HubID: "member-a"}
 	attackerLink := &peerLink{HubID: "member-b"}
 	strangerLink := &peerLink{HubID: "stranger-c"}
@@ -229,7 +243,7 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 	cardResolveVictim := json.RawMessage(`{"manager_id":"assistant","id":"ix-victim"}`)
 
 	// 1. Empty caller or self-addressed caller is rejected on all three center callbacks.
-	for _, method := range []string{meshMethodArtifactsBus, meshMethodArtifactsCardRaise, meshMethodArtifactsCardResolve} {
+	for _, method := range []string{MeshMethodArtifactsBus, MeshMethodArtifactsCardRaise, MeshMethodArtifactsCardResolve} {
 		for _, fromID := range []string{"", "center-a"} {
 			if _, err := p.meshRelay(t.Context(), attackerLink, meshRelayReq{
 				To: "center-a", From: fromID, TTL: meshTTL, Method: method, Params: busOverwrite,
@@ -244,9 +258,9 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 		method string
 		params json.RawMessage
 	}{
-		{meshMethodArtifactsBus, busOverwrite},
-		{meshMethodArtifactsCardRaise, cardRaiseForged},
-		{meshMethodArtifactsCardResolve, cardResolveVictim},
+		{MeshMethodArtifactsBus, busOverwrite},
+		{MeshMethodArtifactsCardRaise, cardRaiseForged},
+		{MeshMethodArtifactsCardResolve, cardResolveVictim},
 	} {
 		if _, err := p.meshRelay(t.Context(), attackerLink, meshRelayReq{
 			To: "center-a", From: "member-a", TTL: meshTTL, Method: tc.method, Params: tc.params,
@@ -262,11 +276,11 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 			method string
 			params json.RawMessage
 		}{
-			{"bus-read", meshMethodArtifactsBus, busRead},
-			{"bus-overwrite", meshMethodArtifactsBus, busOverwrite},
-			{"bus-delete", meshMethodArtifactsBus, busDelete},
-			{"card-raise", meshMethodArtifactsCardRaise, cardRaiseForged},
-			{"card-resolve", meshMethodArtifactsCardResolve, cardResolveVictim},
+			{"bus-read", MeshMethodArtifactsBus, busRead},
+			{"bus-overwrite", MeshMethodArtifactsBus, busOverwrite},
+			{"bus-delete", MeshMethodArtifactsBus, busDelete},
+			{"card-raise", MeshMethodArtifactsCardRaise, cardRaiseForged},
+			{"card-resolve", MeshMethodArtifactsCardResolve, cardResolveVictim},
 		} {
 			if _, err := p.meshRelay(t.Context(), attackerLink, meshRelayReq{
 				To: "center-a", From: "member-a", TTL: ttl, Method: tc.method, Params: tc.params,
@@ -282,9 +296,9 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 			method string
 			params json.RawMessage
 		}{
-			{meshMethodArtifactsBus, busOverwrite},
-			{meshMethodArtifactsCardRaise, cardRaiseForged},
-			{meshMethodArtifactsCardResolve, cardResolveVictim},
+			{MeshMethodArtifactsBus, busOverwrite},
+			{MeshMethodArtifactsCardRaise, cardRaiseForged},
+			{MeshMethodArtifactsCardResolve, cardResolveVictim},
 		} {
 			if _, err := p.meshRelay(t.Context(), link, meshRelayReq{
 				To: "center-a", From: "member-a", TTL: meshTTL - 1, Method: tc.method, Params: tc.params,
@@ -310,7 +324,7 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 
 	// 5. Direct call from a non-member passes authenticated directFrom and is rejected by center member check.
 	if _, err := p.meshRelay(t.Context(), strangerLink, meshRelayReq{
-		To: "center-a", From: "stranger-c", TTL: meshTTL, Method: meshMethodArtifactsBus, Params: busOverwrite,
+		To: "center-a", From: "stranger-c", TTL: meshTTL, Method: MeshMethodArtifactsBus, Params: busOverwrite,
 	}); err == nil {
 		t.Fatal("expected non-member direct call rejected by center member boundary")
 	}
@@ -320,7 +334,7 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 
 	// 6. Direct call by member-b under its own identity is isolated to mesh:member-b:assistant.
 	if _, err := p.meshRelay(t.Context(), attackerLink, meshRelayReq{
-		To: "center-a", From: "member-b", TTL: meshTTL, Method: meshMethodArtifactsBus, Params: busOverwrite,
+		To: "center-a", From: "member-b", TTL: meshTTL, Method: MeshMethodArtifactsBus, Params: busOverwrite,
 	}); err != nil {
 		t.Fatalf("direct member-b call to its own namespace failed: %v", err)
 	}
@@ -329,7 +343,7 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 	}
 	// member-b resolving ix-victim under its own identity cannot clear victim's card.
 	if _, err := p.meshRelay(t.Context(), attackerLink, meshRelayReq{
-		To: "center-a", From: "member-b", TTL: meshTTL, Method: meshMethodArtifactsCardResolve, Params: cardResolveVictim,
+		To: "center-a", From: "member-b", TTL: meshTTL, Method: MeshMethodArtifactsCardResolve, Params: cardResolveVictim,
 	}); err != nil {
 		t.Fatalf("direct member-b card resolve failed: %v", err)
 	}
@@ -339,7 +353,7 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 
 	// 7. Legitimate direct calls from member-a succeed on all 3 callbacks in mesh:member-a:assistant.
 	if _, err := p.meshRelay(t.Context(), victimLink, meshRelayReq{
-		To: "center-a", From: "member-a", TTL: meshTTL, Method: meshMethodArtifactsBus,
+		To: "center-a", From: "member-a", TTL: meshTTL, Method: MeshMethodArtifactsBus,
 		Params: json.RawMessage(`{"method":"set","manager_id":"assistant","key":"k1","value":"legit-update"}`),
 	}); err != nil {
 		t.Fatalf("direct member-a artifacts.bus failed: %v", err)
@@ -348,7 +362,7 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 		t.Fatalf("member-a legitimate update: got %q, want legit-update", got)
 	}
 	if _, err := p.meshRelay(t.Context(), victimLink, meshRelayReq{
-		To: "center-a", From: "member-a", TTL: meshTTL, Method: meshMethodArtifactsCardRaise,
+		To: "center-a", From: "member-a", TTL: meshTTL, Method: MeshMethodArtifactsCardRaise,
 		Params: json.RawMessage(`{"manager_id":"assistant","id":"ix-legit"}`),
 	}); err != nil {
 		t.Fatalf("direct member-a artifacts.card.raise failed: %v", err)
@@ -357,7 +371,7 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 		t.Fatalf("member-a legitimate card raise: owner=%q, want %q", host.cards["ix-legit"], victimNS)
 	}
 	if _, err := p.meshRelay(t.Context(), victimLink, meshRelayReq{
-		To: "center-a", From: "member-a", TTL: meshTTL, Method: meshMethodArtifactsCardResolve, Params: cardResolveVictim,
+		To: "center-a", From: "member-a", TTL: meshTTL, Method: MeshMethodArtifactsCardResolve, Params: cardResolveVictim,
 	}); err != nil {
 		t.Fatalf("direct member-a artifacts.card.resolve failed: %v", err)
 	}
@@ -369,6 +383,7 @@ func TestMeshRelayArtifactsCenterBlocksMemberImpersonation(t *testing.T) {
 func TestMeshRelayArtifactsMemberBlocksCenterSpoof(t *testing.T) {
 	host := &artifactMemberBoundaryHost{selfID: "member-a", centerID: "center-a"}
 	p := &peer{Host: host}
+	registerArtifactTestHandlers(p, host)
 	rogueLink := &peerLink{HubID: "member-b"}
 	centerLink := &peerLink{HubID: "center-a"}
 
@@ -380,8 +395,8 @@ func TestMeshRelayArtifactsMemberBlocksCenterSpoof(t *testing.T) {
 		method string
 		params json.RawMessage
 	}{
-		{meshMethodArtifactsDraftSettled, draftPayload},
-		{meshMethodArtifactsStateSettled, statePayload},
+		{MeshMethodArtifactsDraftSettled, draftPayload},
+		{MeshMethodArtifactsStateSettled, statePayload},
 	} {
 		for _, fromID := range []string{"", "member-a"} {
 			if _, err := p.meshRelay(t.Context(), rogueLink, meshRelayReq{
@@ -397,8 +412,8 @@ func TestMeshRelayArtifactsMemberBlocksCenterSpoof(t *testing.T) {
 		method string
 		params json.RawMessage
 	}{
-		{meshMethodArtifactsDraftSettled, draftPayload},
-		{meshMethodArtifactsStateSettled, statePayload},
+		{MeshMethodArtifactsDraftSettled, draftPayload},
+		{MeshMethodArtifactsStateSettled, statePayload},
 	} {
 		if _, err := p.meshRelay(t.Context(), rogueLink, meshRelayReq{
 			To: "member-a", From: "center-a", TTL: meshTTL, Method: tc.method, Params: tc.params,
@@ -413,8 +428,8 @@ func TestMeshRelayArtifactsMemberBlocksCenterSpoof(t *testing.T) {
 			method string
 			params json.RawMessage
 		}{
-			{meshMethodArtifactsDraftSettled, draftPayload},
-			{meshMethodArtifactsStateSettled, statePayload},
+			{MeshMethodArtifactsDraftSettled, draftPayload},
+			{MeshMethodArtifactsStateSettled, statePayload},
 		} {
 			if _, err := p.meshRelay(t.Context(), rogueLink, meshRelayReq{
 				To: "member-a", From: "center-a", TTL: ttl, Method: tc.method, Params: tc.params,
@@ -430,8 +445,8 @@ func TestMeshRelayArtifactsMemberBlocksCenterSpoof(t *testing.T) {
 			method string
 			params json.RawMessage
 		}{
-			{meshMethodArtifactsDraftSettled, draftPayload},
-			{meshMethodArtifactsStateSettled, statePayload},
+			{MeshMethodArtifactsDraftSettled, draftPayload},
+			{MeshMethodArtifactsStateSettled, statePayload},
 		} {
 			if _, err := p.meshRelay(t.Context(), link, meshRelayReq{
 				To: "member-a", From: "center-a", TTL: meshTTL - 1, Method: tc.method, Params: tc.params,
@@ -451,8 +466,8 @@ func TestMeshRelayArtifactsMemberBlocksCenterSpoof(t *testing.T) {
 		method string
 		params json.RawMessage
 	}{
-		{meshMethodArtifactsDraftSettled, draftPayload},
-		{meshMethodArtifactsStateSettled, statePayload},
+		{MeshMethodArtifactsDraftSettled, draftPayload},
+		{MeshMethodArtifactsStateSettled, statePayload},
 	} {
 		if _, err := p.meshRelay(t.Context(), rogueLink, meshRelayReq{
 			To: "member-a", From: "member-b", TTL: meshTTL, Method: tc.method, Params: tc.params,
@@ -476,6 +491,7 @@ func TestMeshRelayArtifactsMemberBlocksCenterSpoof(t *testing.T) {
 	})
 	centerHost := &artifactMemberBoundaryHost{selfID: "center-a", centerID: "center-a", view: centerView}
 	centerPeer := &peer{Host: centerHost}
+	registerArtifactTestHandlers(centerPeer, centerHost)
 	centerPeer.SetLink("member-a", &peerLink{
 		HubID: "member-a",
 		Ctx:   t.Context(),
@@ -485,8 +501,8 @@ func TestMeshRelayArtifactsMemberBlocksCenterSpoof(t *testing.T) {
 		method string
 		params json.RawMessage
 	}{
-		{meshMethodArtifactsDraftSettled, draftPayload},
-		{meshMethodArtifactsStateSettled, statePayload},
+		{MeshMethodArtifactsDraftSettled, draftPayload},
+		{MeshMethodArtifactsStateSettled, statePayload},
 	} {
 		_, err := centerPeer.meshRelay(t.Context(), rogueLink, meshRelayReq{
 			To: "member-a", From: "center-a", TTL: meshTTL - 1, Method: tc.method, Params: tc.params,
@@ -498,12 +514,12 @@ func TestMeshRelayArtifactsMemberBlocksCenterSpoof(t *testing.T) {
 
 	// 7. Direct authenticated center link succeeds for both settlement callbacks.
 	if _, err := p.meshRelay(t.Context(), centerLink, meshRelayReq{
-		To: "member-a", From: "center-a", TTL: meshTTL, Method: meshMethodArtifactsDraftSettled, Params: draftPayload,
+		To: "member-a", From: "center-a", TTL: meshTTL, Method: MeshMethodArtifactsDraftSettled, Params: draftPayload,
 	}); err != nil {
 		t.Fatalf("direct center artifacts.draft.settled failed: %v", err)
 	}
 	if _, err := p.meshRelay(t.Context(), centerLink, meshRelayReq{
-		To: "member-a", From: "center-a", TTL: meshTTL, Method: meshMethodArtifactsStateSettled, Params: statePayload,
+		To: "member-a", From: "center-a", TTL: meshTTL, Method: MeshMethodArtifactsStateSettled, Params: statePayload,
 	}); err != nil {
 		t.Fatalf("direct center artifacts.state.settled failed: %v", err)
 	}
@@ -517,13 +533,13 @@ func TestMeshRelayArtifactsMemberBlocksCenterSpoof(t *testing.T) {
 
 func TestRapidMeshRelayArtifactsDirectOrigin(t *testing.T) {
 	centerMethods := []string{
-		meshMethodArtifactsBus,
-		meshMethodArtifactsCardRaise,
-		meshMethodArtifactsCardResolve,
+		MeshMethodArtifactsBus,
+		MeshMethodArtifactsCardRaise,
+		MeshMethodArtifactsCardResolve,
 	}
 	memberMethods := []string{
-		meshMethodArtifactsDraftSettled,
-		meshMethodArtifactsStateSettled,
+		MeshMethodArtifactsDraftSettled,
+		MeshMethodArtifactsStateSettled,
 	}
 	allArtifactMethods := append(append([]string{}, centerMethods...), memberMethods...)
 	allMethods := append(append([]string{}, allArtifactMethods...), "creds.revoked")
@@ -531,10 +547,10 @@ func TestRapidMeshRelayArtifactsDirectOrigin(t *testing.T) {
 	peerHubIDs := []string{"", "center-a", "member-a", "member-b", "stranger-c"}
 
 	isCenterMethod := func(m string) bool {
-		return m == meshMethodArtifactsBus || m == meshMethodArtifactsCardRaise || m == meshMethodArtifactsCardResolve
+		return m == MeshMethodArtifactsBus || m == MeshMethodArtifactsCardRaise || m == MeshMethodArtifactsCardResolve
 	}
 	isMemberMethod := func(m string) bool {
-		return m == meshMethodArtifactsDraftSettled || m == meshMethodArtifactsStateSettled
+		return m == MeshMethodArtifactsDraftSettled || m == MeshMethodArtifactsStateSettled
 	}
 
 	var (
@@ -573,14 +589,15 @@ func TestRapidMeshRelayArtifactsDirectOrigin(t *testing.T) {
 				host.busState["mesh:member-a:assistant"] = map[string]string{"k1": "orig-a"}
 				host.cards["ix-a"] = "mesh:member-a:assistant"
 				p := &peer{Host: host}
+				registerArtifactTestHandlers(p, host)
 
 				var params json.RawMessage
 				switch method {
-				case meshMethodArtifactsBus:
+				case MeshMethodArtifactsBus:
 					params = json.RawMessage(`{"method":"set","manager_id":"assistant","key":"k1","value":"new-val"}`)
-				case meshMethodArtifactsCardRaise:
+				case MeshMethodArtifactsCardRaise:
 					params = json.RawMessage(`{"manager_id":"assistant","id":"ix-new"}`)
-				case meshMethodArtifactsCardResolve:
+				case MeshMethodArtifactsCardResolve:
 					params = json.RawMessage(`{"manager_id":"assistant","id":"ix-a"}`)
 				case "creds.revoked":
 					params = json.RawMessage(`{"tokens":[]}`)
@@ -592,6 +609,7 @@ func TestRapidMeshRelayArtifactsDirectOrigin(t *testing.T) {
 				if isMemberMethod(method) {
 					memberHost := &artifactMemberBoundaryHost{selfID: selfID, centerID: selfID}
 					mp := &peer{Host: memberHost}
+					registerArtifactTestHandlers(mp, memberHost)
 					_, err := mp.meshRelay(t.Context(), link, meshRelayReq{
 						To: selfID, From: claimedFrom, TTL: ttl, Method: method, Params: params,
 					})
@@ -678,6 +696,7 @@ func TestRapidMeshRelayArtifactsDirectOrigin(t *testing.T) {
 			if isCenterMethod(method) {
 				chost := newArtifactCenterBoundaryHost(selfID, centerID, "member-b")
 				cp := &peer{Host: chost}
+				registerArtifactTestHandlers(cp, chost)
 				_, err := cp.meshRelay(t.Context(), link, meshRelayReq{
 					To: selfID, From: claimedFrom, TTL: ttl, Method: method,
 					Params: json.RawMessage(`{"method":"set","manager_id":"assistant","key":"k1","value":"v"}`),
@@ -696,6 +715,7 @@ func TestRapidMeshRelayArtifactsDirectOrigin(t *testing.T) {
 
 			mhost := &artifactMemberBoundaryHost{selfID: selfID, centerID: centerID}
 			mp := &peer{Host: mhost}
+			registerArtifactTestHandlers(mp, mhost)
 			params := json.RawMessage(`{"manager_id":"assistant","event_id":"ev-1"}`)
 			if method == "creds.revoked" {
 				params = json.RawMessage(`{"tokens":[]}`)

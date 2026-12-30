@@ -180,7 +180,7 @@ func (h *Hub) browserDeps() httpauth.BrowserDeps {
 		NotifyPairing: h.notifyPairing,
 
 		IsWrite:       isWriteRequest,
-		DRQuarantined: h.drQuarantined,
+		DRQuarantined: h.admin.dr.Quarantined,
 		DRErrorCode:   func() string { return h.admin.dr.ErrorCode() },
 		QuiesceBegin:  func() bool { return h.quiesce.begin() },
 		QuiesceEnd:    func() { h.quiesce.end() },

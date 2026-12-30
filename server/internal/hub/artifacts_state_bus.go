@@ -13,11 +13,10 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
+	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-const meshMethodArtifactsStateSettled = "artifacts.state.settled"
 
 type meshArtifactStateSettled struct {
 	ManagerID string                                  `json:"manager_id"`
@@ -362,7 +361,7 @@ func (h *Hub) notifyArtifactStateSettled(op *artifactapp.Operation, ev assistant
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = h.peerComponent().MeshCall(ctx, memberHubID, meshMethodArtifactsStateSettled, meshArtifactStateSettled{
+			_ = h.peerComponent().MeshCall(ctx, memberHubID, federation.MeshMethodArtifactsStateSettled, meshArtifactStateSettled{
 				ManagerID: memberMgrID,
 				Event:     ev,
 			}, nil)

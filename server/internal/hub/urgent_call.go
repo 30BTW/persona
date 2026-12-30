@@ -27,7 +27,7 @@ import (
 
 func init() {
 	handleTypedBus(assistantwire.CallRingMethod, assistantwire.MethodCallRing+": ", func(h *Hub, ctx context.Context, c *busConn, p assistantwire.CallRingRequest) (assistantwire.CallRingResult, error) {
-		if h.drQuarantined() {
+		if h.admin.dr.Quarantined() {
 			return assistantwire.CallRingResult{}, &rpc.Error{Code: h.admin.dr.ErrorCode(), Message: "hub is in DR quarantine safe mode"}
 		}
 		if p.Call.ID == "" || p.Call.Title == "" {

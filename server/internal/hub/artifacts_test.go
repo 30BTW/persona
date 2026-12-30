@@ -1040,7 +1040,7 @@ func TestArtifactsMemberHubForwardingAndAdmin409(t *testing.T) {
 	member.peerComponent().SetRunningGroup(true, federation.Group{Center: "center-hub", Term: 1})
 	setAdmin(member, AdminConfig{Access: accessAny})
 	link := &federation.Link{H: member.peerComponent(), HubID: "center-hub", Ctx: ctx}
-	member.setupPeerHTTP(link)
+	member.peerComponent().SetupPeerHTTP(link)
 	link.Proxy.Transport = registrationTransport(func(req *http.Request) (*http.Response, error) {
 		rw := httptest.NewRecorder()
 		center.servePeerHTTP(rw, req)

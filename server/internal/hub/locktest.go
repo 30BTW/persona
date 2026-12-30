@@ -53,7 +53,7 @@ func (h *Hub) lockTestClient(deviceID string) *client {
 }
 
 func (h *Hub) dispatchLockTests(ctx context.Context, now time.Time) error {
-	if h.drQuarantined() {
+	if h.admin.dr.Quarantined() {
 		return nil
 	}
 	// A snapshot pauses hub writers; due lock tests stay scheduled and

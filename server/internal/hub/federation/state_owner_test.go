@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/netip"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -53,7 +54,6 @@ type stateOwnerHost struct {
 	recStore          RecordStore
 	view              atomic.Pointer[TopologyView]
 	deferPersist      atomic.Bool
-	onStopHandover    func()
 	onMeshRebuild     func()
 	onSyncRevocations func(from *Link, rec *Record)
 }
@@ -83,11 +83,18 @@ func (h *stateOwnerHost) MaybeSyncCenterRevocations(from *Link, rec *Record) {
 		h.onSyncRevocations(from, rec)
 	}
 }
-func (h *stateOwnerHost) StopHandoverRetry() {
-	if h.onStopHandover != nil {
-		h.onStopHandover()
-	}
+func (h *stateOwnerHost) CenterChangedEffects(_, _ string) {}
+func (h *stateOwnerHost) RecordFacts() RecordFacts         { return RecordFacts{} }
+func (h *stateOwnerHost) CenterRecordFacts(context.Context) CenterRecordFacts {
+	return CenterRecordFacts{}
 }
+func (h *stateOwnerHost) SendLinkEndpoints()                       {}
+func (h *stateOwnerHost) AssistantUpdated()                        {}
+func (h *stateOwnerHost) TLSPin() (int, string)                    { return 0, "" }
+func (h *stateOwnerHost) TLSPins() (int, string, string)           { return 0, "", "" }
+func (h *stateOwnerHost) PlaintextLinkConfig() PlaintextLinkConfig { return PlaintextLinkConfig{} }
+func (h *stateOwnerHost) IsContainerGateway(netip.Addr) bool       { return false }
+func (h *stateOwnerHost) EndpointList() []EndpointInfo             { return nil }
 
 func TestPeerZeroStateSafeBeforeStartState(t *testing.T) {
 	st := newRecordingElectionStore()
@@ -99,7 +106,7 @@ func TestPeerZeroStateSafeBeforeStartState(t *testing.T) {
 		},
 		recStore: newStateOwnerRecordStore(),
 	}
-	p := NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, nil)
 
 	if p.Running() {
 		t.Fatal("fresh Peer must not report running")
@@ -133,12 +140,9 @@ func TestPeerZeroStateSafeBeforeStartState(t *testing.T) {
 	p.MeshPersist(true)
 }
 
-func TestStopPeerLinksUnlocksBeforeStopHandoverRetry(t *testing.T) {
+func TestStopPeerLinksStopsHandoverRetryWithoutHoldingPeerMu(t *testing.T) {
 	st := newRecordingElectionStore()
 	recStore := newStateOwnerRecordStore()
-	var p *peer
-	var muUnlockedInStopHandover bool
-	var stopHandoverCalls int
 
 	host := &stateOwnerHost{
 		electionWriteHost: electionWriteHost{
@@ -147,15 +151,8 @@ func TestStopPeerLinksUnlocksBeforeStopHandoverRetry(t *testing.T) {
 			peerStore: &electionMemPeerStore{testPeerMemStore: newTestPeerMemStore(), rec: st},
 		},
 		recStore: recStore,
-		onStopHandover: func() {
-			stopHandoverCalls++
-			if p.mu.TryLock() {
-				muUnlockedInStopHandover = true
-				p.mu.Unlock()
-			}
-		},
 	}
-	p = NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, nil)
 	p.StartState(t.Context())
 	p.SetRecord("hub-b", &Record{HubID: "hub-b", Name: "B", Epoch: 1, Rev: 1}, time.Now())
 
@@ -168,24 +165,42 @@ func TestStopPeerLinksUnlocksBeforeStopHandoverRetry(t *testing.T) {
 	p.dirty = true
 	p.mu.Unlock()
 
+	retry := time.AfterFunc(time.Hour, func() {})
+	p.handoverMu.Lock()
+	p.handoverRetry = retry
+	p.handoverMu.Unlock()
+
 	p.StopPeerLinks()
 
-	if stopHandoverCalls != 1 {
-		t.Fatalf("StopHandoverRetry calls = %d, want 1", stopHandoverCalls)
+	if linkCtx.Err() == nil {
+		t.Fatal("StopPeerLinks did not cancel the configured link")
 	}
-	if !muUnlockedInStopHandover {
-		t.Fatal("p.mu was still held when Host.StopHandoverRetry ran")
+	if dialCtx.Err() == nil {
+		t.Fatal("StopPeerLinks did not cancel the configured dialer")
 	}
+	if recStore.puts == 0 {
+		t.Fatal("StopPeerLinks did not persist mesh.records")
+	}
+	if _, ok := recStore.settings["mesh.records"]; !ok {
+		t.Fatal("mesh.records setting was not written on stop")
+	}
+
+	if retry.Stop() {
+		t.Fatal("handover retry timer was not stopped by StopPeerLinks")
+	}
+	p.handoverMu.Lock()
+	stopped := p.handoverRetry == nil
+	p.handoverMu.Unlock()
+	if !stopped {
+		t.Fatal("handover retry handle was not cleared")
+	}
+	// The stop runs outside peer.mu: the lock must be acquirable afterwards.
+	if !p.mu.TryLock() {
+		t.Fatal("peer.mu was still held after StopPeerLinks")
+	}
+	p.mu.Unlock()
 	if p.Running() {
 		t.Fatal("StopPeerLinks must mark running=false")
-	}
-	if linkCtx.Err() == nil || dialCtx.Err() == nil {
-		t.Fatalf("StopPeerLinks must cancel links and dialers: link=%v dial=%v", linkCtx.Err(), dialCtx.Err())
-	}
-	var kept map[string]KeptRecord
-	ok, err := recStore.Setting(t.Context(), "mesh.records", &kept)
-	if err != nil || !ok || kept["hub-b"].Record == nil {
-		t.Fatalf("StopPeerLinks did not persist mesh.records: ok=%t err=%v kept=%+v", ok, err, kept)
 	}
 }
 
@@ -200,7 +215,7 @@ func TestMeshPersistQuiesceDeferAndRetryRecovery(t *testing.T) {
 		},
 		recStore: recStore,
 	}
-	p := NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, nil)
 	p.StartState(t.Context())
 	p.MeshRecord(nil, &Record{HubID: "hub-b", Name: "B", Epoch: 1, Rev: 1})
 
@@ -255,7 +270,7 @@ func TestFederationStateOwnerConcurrentRace(t *testing.T) {
 		},
 	}
 	host.view.Store(NewTopologyView("hub-a", map[string]*ViewHub{"hub-b": {Reachable: true}}))
-	p = NewPeer(host, &TunnelState{}, nil)
+	p = NewPeer(host, &TunnelState{}, nil, nil)
 	p.StartState(t.Context())
 	p.SetGroupState(Group{Center: "hub-a", Term: 1})
 	p.SetPeer(db.Peer{HubID: "hub-b", Name: "B", CredentialID: "cred-b"})

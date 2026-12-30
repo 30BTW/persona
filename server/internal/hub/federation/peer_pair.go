@@ -70,7 +70,7 @@ func (h *peer) selfPeerInfo() peerInfo {
 	}
 	g := h.groupState()
 	info := peerInfo{HubID: h.hubID(), Name: h.hubName(), Version: h.version(), FP: fp, FPNext: fpNext, TLSPort: port, Center: g.Center, Term: g.Term,
-		Instance: h.Host.DRCenterInstance(), PlainEndpoints: h.plainEndpoints()}
+		Instance: h.DRCenterInstance(), PlainEndpoints: h.PlainEndpoints()}
 	for _, e := range h.endpointList() {
 		if e.Scheme == "https" {
 			info.Endpoints = append(info.Endpoints, e.URL)
@@ -81,7 +81,7 @@ func (h *peer) selfPeerInfo() peerInfo {
 
 // canPeer: this hub can be paired and linked with: it has a TLS key, or plaintext links are on (mesh.plaintext).
 func (h *peer) canPeer(info peerInfo) bool {
-	return (info.TLSPort != 0 && info.FP != "") || h.plainPeersOn()
+	return (info.TLSPort != 0 && info.FP != "") || h.PlainPeersOn()
 }
 
 // newPeerCode makes a pairing code for this hub.
@@ -172,7 +172,7 @@ func (h *peer) joinPeer(ctx context.Context, raw string) (*db.Peer, error) {
 	if !h.canPeer(me) {
 		return nil, errNoTLS
 	}
-	eps := h.peerDialable(code.endpoints)
+	eps := h.PeerDialable(code.endpoints)
 	if len(eps) == 0 {
 		return nil, errPlainNotAllowed
 	}
@@ -256,7 +256,7 @@ func (h *peer) joinPeer(ctx context.Context, raw string) (*db.Peer, error) {
 		center = got.HubID
 	}
 	if got.Instance != "" {
-		h.Host.RememberDRCenterInstance(center, got.Instance)
+		h.rememberDRCenterInstance(center, got.Instance)
 	}
 	if err := h.savePeer(ctx, p, meshGroup{center, got.Term}); err != nil {
 		return nil, err
@@ -368,7 +368,7 @@ func (h *peer) servePeerPair(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, errors.New("pairing two hubs needs a pairing code"))
 		return
 	}
-	if r.TLS == nil && !h.plainPeerRequest(r) {
+	if r.TLS == nil && !h.PlainPeerRequest(r) {
 		h.securityError(w, r, http.StatusForbidden, "tls_required", 0)
 		return
 	}
@@ -389,7 +389,7 @@ func (h *peer) servePeerPair(w http.ResponseWriter, r *http.Request) {
 	case !h.canPeer(me):
 		writeErr(w, http.StatusConflict, errNoTLS)
 		return
-	case req.HubID == "" || req.HubID == me.HubID || (req.FP == "" && !h.plainPeersOn()) || !strings.HasPrefix(req.Token, "jd_"):
+	case req.HubID == "" || req.HubID == me.HubID || (req.FP == "" && !h.PlainPeersOn()) || !strings.HasPrefix(req.Token, "jd_"):
 		writeErr(w, http.StatusBadRequest, errors.New("hub_id, fp and token are required, and the hub_id must be another hub's"))
 		return
 	case req.FP != "" && !link.ValidPin(req.FP):
@@ -432,9 +432,9 @@ func (h *peer) servePeerPair(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Instance != "" {
 		if req.Center != "" {
-			h.Host.RememberDRCenterInstance(req.Center, req.Instance)
+			h.rememberDRCenterInstance(req.Center, req.Instance)
 		} else {
-			h.Host.RememberDRCenterInstance(req.HubID, req.Instance)
+			h.rememberDRCenterInstance(req.HubID, req.Instance)
 		}
 	}
 	h.peerSaved(peer)

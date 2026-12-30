@@ -54,7 +54,7 @@ func (h *Hub) devicesConfigFor(id string) devicewire.Config {
 			}
 		}
 	}
-	out.AutoUpdateNodes = h.upd.nodesEnabled() && h.upd.IsConfirmed() && !h.drQuarantined()
+	out.AutoUpdateNodes = h.upd.nodesEnabled() && h.upd.IsConfirmed() && !h.admin.dr.Quarantined()
 	for _, mc := range h.cfgEntries() {
 		if h.entryOwner(mc.ID) != id {
 			continue
@@ -164,12 +164,12 @@ func (h *Hub) nodePackages() (url, proxy string) {
 func (h *Hub) devicesMesh() *devicewire.Mesh {
 	running, settle := h.peerComponent().SettleStatus(meshSettle)
 	if !running {
-		if h.drQuarantined() {
+		if h.admin.dr.Quarantined() {
 			return &devicewire.Mesh{Member: true, Hubs: map[string]devicewire.MeshHub{}}
 		}
 		return nil
 	}
-	out := &devicewire.Mesh{Member: h.peerComponent().IsMember() || h.drQuarantined(), SettleUntil: settle, Hubs: map[string]devicewire.MeshHub{}}
+	out := &devicewire.Mesh{Member: h.peerComponent().IsMember() || h.admin.dr.Quarantined(), SettleUntil: settle, Hubs: map[string]devicewire.MeshHub{}}
 	if h.cfg != nil {
 		out.PathSwitchMS = h.cfg.Mesh.pathSwitch().Milliseconds()
 	}
@@ -292,7 +292,7 @@ func (h *Hub) queueDevicesConfig(checkNodes bool) {
 		d.nodeUpdateDue = false
 		d.mu.Unlock()
 		h.pushDevicesConfigNow()
-		if checkNodes && h.upd.nodesEnabled() && h.upd.IsConfirmed() && !h.drQuarantined() {
+		if checkNodes && h.upd.nodesEnabled() && h.upd.IsConfirmed() && !h.admin.dr.Quarantined() {
 			h.updateNodes(context.Background())
 		}
 	})

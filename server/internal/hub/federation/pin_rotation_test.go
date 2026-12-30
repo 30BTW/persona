@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -303,30 +304,36 @@ func (h *stubPeerHost) SealKey(s string) (string, error) { return "sealed:" + s,
 func (h *stubPeerHost) OpenKey(s string) (string, error) {
 	return strings.TrimPrefix(s, "sealed:"), nil
 }
-func (h *stubPeerHost) PlainPeersOn() bool                  { return false }
-func (h *stubPeerHost) PlainEndpoints() []string            { return nil }
-func (h *stubPeerHost) PlainPeerRequest(*http.Request) bool { return false }
-func (h *stubPeerHost) PeerDialable(eps []string) []string  { return eps }
-func (h *stubPeerHost) EndpointList() []EndpointInfo        { return nil }
-func (h *stubPeerHost) Store() TokenStore                   { return h.store }
-func (h *stubPeerHost) StoreDB() *db.DB                     { return nil }
-func (h *stubPeerHost) PeerStore() PeerStore                { return h.store }
-func (h *stubPeerHost) CenterStore() CenterStore            { return h.store }
-func (h *stubPeerHost) RecordStore() RecordStore            { return nil }
-func (h *stubPeerHost) DRSelfFenced() bool                  { return false }
-func (h *stubPeerHost) DRInstance() string                  { return "" }
-func (h *stubPeerHost) DRCenterInstance() string            { return "" }
+func (h *stubPeerHost) PlaintextLinkConfig() PlaintextLinkConfig { return PlaintextLinkConfig{} }
+func (h *stubPeerHost) IsContainerGateway(netip.Addr) bool       { return false }
+func (h *stubPeerHost) PeerRequestForwarded(*http.Request) bool  { return false }
+func (h *stubPeerHost) EndpointList() []EndpointInfo             { return nil }
+func (h *stubPeerHost) Store() TokenStore                        { return h.store }
+func (h *stubPeerHost) StoreDB() *db.DB                          { return nil }
+func (h *stubPeerHost) PeerStore() PeerStore                     { return h.store }
+func (h *stubPeerHost) CenterStore() CenterStore                 { return h.store }
+func (h *stubPeerHost) RecordStore() RecordStore                 { return nil }
+func (h *stubPeerHost) DRSelfFenced() bool                       { return false }
+func (h *stubPeerHost) DRInstance() string                       { return "" }
+func (h *stubPeerHost) DRCenterInstance() string                 { return "" }
 func (h *stubPeerHost) EnterDRSelfFence(context.Context, int64, int64, string, string) {
 }
 func (h *stubPeerHost) RememberDRCenterInstance(string, string) {}
-func (h *stubPeerHost) GroupChanged(string, string)             {}
+func (h *stubPeerHost) CenterChangedEffects(string, string)     {}
+func (h *stubPeerHost) SendLinkEndpoints()                      {}
+func (h *stubPeerHost) AssistantUpdated()                       {}
 func (h *stubPeerHost) ForgetToken(string)                      {}
-func (h *stubPeerHost) BuildRecord() *Record                    { return &Record{HubID: h.id} }
-func (h *stubPeerHost) MeshRebuild()                            {}
-func (h *stubPeerHost) PrincipalOf(context.Context) Principal   { return h.principal }
+func (h *stubPeerHost) RecordFacts() RecordFacts {
+	return RecordFacts{}
+}
+func (h *stubPeerHost) CenterRecordFacts(context.Context) CenterRecordFacts {
+	return CenterRecordFacts{}
+}
+func (h *stubPeerHost) MeshRebuild()                          {}
+func (h *stubPeerHost) PrincipalOf(context.Context) Principal { return h.principal }
 
 func newTestPeer(host Host) *peer {
-	p := NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, nil)
 	p.StartState(context.Background())
 	p.running = false
 	return p

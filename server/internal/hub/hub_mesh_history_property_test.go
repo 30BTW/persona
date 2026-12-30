@@ -1,12 +1,10 @@
 package hub
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"math/rand/v2"
 	"net"
@@ -25,8 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/mdns"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/streams"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -358,58 +354,6 @@ func TestMeshHistory(t *testing.T) {
 			if !h.devicesMesh().Member {
 				t.Fatal("old term reclaimed machines")
 			}
-		})
-	})
-	t.Run("HUB-MESH-STREAM-LIFETIME", func(t *testing.T) { // #631 8b84dbc5
-		synctest.Test(t, func(t *testing.T) {
-			h := historyHub("local", newMeshStore())
-			ctx, stop := context.WithCancel(t.Context())
-			defer stop()
-			a, b := net.Pipe()
-			defer a.Close()
-			defer b.Close()
-			local, remote := historyLink(h, "remote", "local", "current"), historyLink(h, "local", "local", "other")
-			local.RPC, remote.RPC = rpc.New("l", a), rpc.New("r", b)
-			local.Mux, remote.Mux = streams.New(local.RPC.Notify), streams.New(remote.RPC.Notify)
-			defer local.Mux.CloseAll()
-			defer remote.Mux.CloseAll()
-			local.RPC.OnEvent = func(e string, p json.RawMessage) { local.Mux.Event(e, p) }
-			remote.RPC.OnEvent = func(e string, p json.RawMessage) { remote.Mux.Event(e, p) }
-			server := &chanListener{ch: make(chan net.Conn, 1), done: make(chan struct{})}
-			h.mesh.server = &peerServer{ln: server}
-			remote.RPC.OnRequest = func(_ context.Context, _ string, p json.RawMessage) (any, error) {
-				var open federation.StreamOpen
-				if err := json.Unmarshal(p, &open); err != nil {
-					return nil, err
-				}
-				return struct{}{}, h.acceptPeerStream(remote, open.ID)
-			}
-			go local.RPC.Serve(ctx, a)
-			go remote.RPC.Serve(ctx, b)
-			setup, cancel := context.WithCancel(ctx)
-			conn, err := local.DialStream(setup)
-			cancel()
-			if err != nil {
-				t.Fatal(err)
-			}
-			mate := <-server.ch
-			defer mate.Close()
-			go io.Copy(mate, mate)
-			rng := rand.New(rand.NewPCG(0x132598d867f9e9e3, 1))
-			for _, n := range []int{1, 127, 4097} {
-				payload := make([]byte, n)
-				for i := range payload {
-					payload[i] = byte(rng.Uint32())
-				}
-				if _, err := conn.Write(payload); err != nil {
-					t.Fatal(err)
-				}
-				got := make([]byte, n)
-				if _, err := io.ReadFull(conn, got); err != nil || !bytes.Equal(got, payload) {
-					t.Fatalf("stream after setup: %v", err)
-				}
-			}
-			conn.Close()
 		})
 	})
 }

@@ -152,7 +152,7 @@ func (h *peer) startPairedDialer(p db.Peer) {
 	hubID := p.HubID
 	h.mu.Lock()
 	current, paired := h.peers[hubID]
-	if !h.running || h.Host.DRSelfFenced() || h.ctx == nil || h.ctx.Err() != nil || !paired || !samePairing(current, p) {
+	if !h.running || h.drSelfFenced() || h.ctx == nil || h.ctx.Err() != nil || !paired || !samePairing(current, p) {
 		h.mu.Unlock()
 		return
 	}
@@ -300,7 +300,7 @@ func (h *peer) peerEndpoints(hubID string) []string {
 	}
 	out = append(out, h.peers[hubID].Endpoints...)
 	h.mu.Unlock()
-	return h.peerDialable(rankEndpoints(out))
+	return h.PeerDialable(rankEndpoints(out))
 }
 
 func endpointKindOf(raw string) int {
@@ -370,7 +370,7 @@ func (h *peer) peerClient(fp string, fpNext ...string) *http.Client {
 		}}
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			return h.plainPeerDial(ctx, d, network, addr)
+			return h.PlainPeerDial(ctx, d, network, addr)
 		},
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			reqCtx, ok := ctx.Value(peerRequestContextKey{}).(context.Context)
@@ -495,7 +495,7 @@ func (h *peer) servePeer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusForbidden, errors.New("only a peer credential opens a mesh link"))
 		return
 	}
-	if r.TLS == nil && !h.plainPeerRequest(r) {
+	if r.TLS == nil && !h.PlainPeerRequest(r) {
 		h.securityError(w, r, http.StatusForbidden, "tls_required", 0)
 		return
 	}

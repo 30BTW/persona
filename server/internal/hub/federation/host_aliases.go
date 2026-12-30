@@ -3,7 +3,6 @@ package federation
 import (
 	"context"
 	"crypto/tls"
-	"net"
 	"net/http"
 
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -50,18 +49,7 @@ const (
 
 func (h *peer) hubLabel(id string) string { return h.Host.HubLabel(id) }
 
-func (h *peer) peerDialable(eps []string) []string { return h.Host.PeerDialable(eps) }
-func (h *peer) plainPeerDial(ctx context.Context, d *net.Dialer, network, addr string) (net.Conn, error) {
-	return h.Host.PlainPeerDial(ctx, d, network, addr)
-}
-func (h *peer) plainPeerRequest(r *http.Request) bool { return h.Host.PlainPeerRequest(r) }
-func (h *peer) plainPeersOn() bool                    { return h.Host.PlainPeersOn() }
-func (h *peer) plainEndpoints() []string              { return h.Host.PlainEndpoints() }
-
 func (h *peer) endpointList() []EndpointInfo { return h.Host.EndpointList() }
 func (h *peer) version() string              { return h.Host.Version() }
-
-func (h *peer) setupPeerHTTP(l *peerLink)                     { h.Host.SetupPeerHTTP(l) }
-func (h *peer) acceptPeerStream(l *peerLink, id string) error { return h.Host.AcceptPeerStream(l, id) }
 
 func (h *peer) authSourceKey(r *http.Request) string { return h.Host.AuthSourceKey(r) }

@@ -193,7 +193,7 @@ func TestPeerForwardedServerErrorStaysOutOfTheLog(t *testing.T) {
 	answer := []byte(`{"code":"internal","error":"` + secret + `","detail":"` + secret + `"}`)
 
 	out := historyLink(h, "neighbor", "member", "current")
-	h.setupPeerHTTP(out)
+	h.peerComponent().SetupPeerHTTP(out)
 	out.Proxy.Transport = registrationTransport(func(*http.Request) (*http.Response, error) {
 		header := make(http.Header)
 		header.Set("Content-Type", "application/json; charset=utf-8")

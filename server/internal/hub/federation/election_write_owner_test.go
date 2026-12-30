@@ -3,6 +3,7 @@ package federation
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"sync"
 	"testing"
@@ -19,11 +20,13 @@ type recordingElectionStore struct {
 	groupWriteCtxOK []bool
 	revoked         []string
 
-	saveGroupErr error
-	savePeerErr  error
-	onSavePeer   func(ctx context.Context, p db.Peer) error
-	onPeers      func(ctx context.Context) ([]db.Peer, error)
-	onEvent      func(event string)
+	saveGroupErr   error
+	savePeerErr    error
+	appTokensErr   error
+	appTokensCalls int
+	onSavePeer     func(ctx context.Context, p db.Peer) error
+	onPeers        func(ctx context.Context) ([]db.Peer, error)
+	onEvent        func(event string)
 }
 
 func newRecordingElectionStore() *recordingElectionStore {
@@ -118,6 +121,10 @@ func (s *recordingElectionStore) SaveMeshGroup(ctx context.Context, _, center st
 }
 
 func (s *recordingElectionStore) AppTokens(context.Context) ([]db.ExportedToken, error) {
+	s.appTokensCalls++
+	if s.appTokensErr != nil {
+		return nil, s.appTokensErr
+	}
 	return nil, nil
 }
 func (s *recordingElectionStore) ImportDeviceTokens(context.Context, []db.ExportedToken) (int, error) {
@@ -142,6 +149,7 @@ type electionWriteHost struct {
 
 func (h *electionWriteHost) HubID() string                                                  { return h.id }
 func (h *electionWriteHost) HubName() string                                                { return h.id }
+func (h *electionWriteHost) Version() string                                                { return "test" }
 func (h *electionWriteHost) HubLabel(id string) string                                      { return id }
 func (h *electionWriteHost) Logf(string, ...any)                                            {}
 func (h *electionWriteHost) Store() TokenStore                                              { return h.store }
@@ -149,6 +157,11 @@ func (h *electionWriteHost) StoreDB() *db.DB                                    
 func (h *electionWriteHost) PeerStore() PeerStore                                           { return h.peerStore }
 func (h *electionWriteHost) CenterStore() CenterStore                                       { return h.store }
 func (h *electionWriteHost) RecordStore() RecordStore                                       { return nil }
+func (h *electionWriteHost) TLSPin() (int, string)                                          { return 0, "" }
+func (h *electionWriteHost) TLSPins() (int, string, string)                                 { return 0, "", "" }
+func (h *electionWriteHost) PlaintextLinkConfig() PlaintextLinkConfig                       { return PlaintextLinkConfig{} }
+func (h *electionWriteHost) IsContainerGateway(netip.Addr) bool                             { return false }
+func (h *electionWriteHost) EndpointList() []EndpointInfo                                   { return nil }
 func (h *electionWriteHost) DRSelfFenced() bool                                             { return false }
 func (h *electionWriteHost) DRInstance() string                                             { return "" }
 func (h *electionWriteHost) DRCenterInstance() string                                       { return "" }
@@ -158,13 +171,20 @@ func (h *electionWriteHost) ForgetToken(id string) {
 		h.onForgetToken(id)
 	}
 }
-func (h *electionWriteHost) GroupChanged(oldCenter, newCenter string) {
+func (h *electionWriteHost) CenterChangedEffects(oldCenter, newCenter string) {
 	if h.onGroupChanged != nil {
 		h.onGroupChanged(oldCenter, newCenter)
 	}
 }
-func (h *electionWriteHost) BuildRecord() *Record { return &Record{HubID: h.id} }
-func (h *electionWriteHost) MeshRebuild()         {}
+func (h *electionWriteHost) SendLinkEndpoints() {}
+func (h *electionWriteHost) AssistantUpdated()  {}
+func (h *electionWriteHost) RecordFacts() RecordFacts {
+	return RecordFacts{}
+}
+func (h *electionWriteHost) CenterRecordFacts(context.Context) CenterRecordFacts {
+	return CenterRecordFacts{}
+}
+func (h *electionWriteHost) MeshRebuild() {}
 
 type electionMemPeerStore struct {
 	*testPeerMemStore

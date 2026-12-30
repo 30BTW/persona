@@ -13,16 +13,12 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
+	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 const (
-	meshMethodArtifactsBus          = "artifacts.bus"
-	meshMethodArtifactsCardRaise    = "artifacts.card.raise"
-	meshMethodArtifactsCardResolve  = "artifacts.card.resolve"
-	meshMethodArtifactsDraftSettled = "artifacts.draft.settled"
-
 	artifactPeerManagerPrefix = "mesh:"
 )
 
@@ -147,7 +143,7 @@ func (h *Hub) forwardArtifactBusRPC(ctx context.Context, c *busConn, method stri
 		ManagerID: c.managerID(),
 		Params:    raw,
 	}
-	if err := h.peerComponent().MeshCall(ctx, h.peerComponent().CenterID(), meshMethodArtifactsBus, req, out); err != nil {
+	if err := h.peerComponent().MeshCall(ctx, h.peerComponent().CenterID(), federation.MeshMethodArtifactsBus, req, out); err != nil {
 		var re *rpc.Error
 		if errors.As(err, &re) && isArtifactRPCErrorCode(re.Code) {
 			return re
@@ -155,6 +151,17 @@ func (h *Hub) forwardArtifactBusRPC(ctx context.Context, c *busConn, method stri
 		return errArtifactBusUnavailable()
 	}
 	return nil
+}
+
+// registerArtifactMeshHandlers binds the web-publishing mesh methods to the
+// artifact owners' handlers. Federation keeps only the authenticated-origin
+// policy in peer_auth.go; the business logic stays with artifacts.
+func (h *Hub) registerArtifactMeshHandlers(p *federation.Peer) {
+	p.RegisterMeshHandler(federation.MeshMethodArtifactsBus, h.meshHandleArtifactsBus, 30*time.Second)
+	p.RegisterMeshHandler(federation.MeshMethodArtifactsCardRaise, h.meshHandleArtifactsCardRaise, 0)
+	p.RegisterMeshHandler(federation.MeshMethodArtifactsCardResolve, h.meshHandleArtifactsCardResolve, 0)
+	p.RegisterMeshHandler(federation.MeshMethodArtifactsDraftSettled, h.meshHandleArtifactsDraftSettled, 0)
+	p.RegisterMeshHandler(federation.MeshMethodArtifactsStateSettled, h.meshHandleArtifactsStateSettled, 0)
 }
 
 func (h *Hub) verifyArtifactMeshMember(from string) error {
@@ -284,7 +291,7 @@ func (h *Hub) relayMemberArtifactCardRaise(managerID string, ix proto.Interactio
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = h.peerComponent().MeshCall(ctx, centerID, meshMethodArtifactsCardRaise, meshArtifactCardRaise{
+		_ = h.peerComponent().MeshCall(ctx, centerID, federation.MeshMethodArtifactsCardRaise, meshArtifactCardRaise{
 			ManagerID:   managerID,
 			Interaction: ix,
 		}, nil)
@@ -299,7 +306,7 @@ func (h *Hub) relayMemberArtifactCardResolve(managerID, interactionID string, cr
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = h.peerComponent().MeshCall(ctx, centerID, meshMethodArtifactsCardResolve, meshArtifactCardResolve{
+		_ = h.peerComponent().MeshCall(ctx, centerID, federation.MeshMethodArtifactsCardResolve, meshArtifactCardResolve{
 			ManagerID: managerID,
 			ID:        interactionID,
 			CreatedAt: createdAt,

@@ -165,7 +165,7 @@ func (h *Hub) adminRoutes(mux *http.ServeMux, api, web http.Handler) http.Handle
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			if h.drQuarantined() && !httpauth.AllowedAdminWriteDuringDR(r.URL.Path) {
+			if h.admin.dr.Quarantined() && !httpauth.AllowedAdminWriteDuringDR(r.URL.Path) {
 				writeErrCode(w, http.StatusServiceUnavailable, h.admin.dr.ErrorCode(), errors.New("hub is in DR quarantine safe mode"))
 				return
 			}
@@ -550,65 +550,7 @@ func (h *Hub) machineDeps() httpauth.MachineDeps {
 	}
 }
 
-func (h *Hub) drQuarantined() bool { return h != nil && h.admin.dr.Quarantined() }
-func (h *Hub) drSelfFenced() bool  { return h != nil && h.admin.dr.SelfFenced() }
-func (h *Hub) drInstance() string  { return h.admin.dr.Instance() }
-
 func (h *Hub) loadDRStartup(ctx context.Context) { h.admin.dr.LoadStartup(ctx, h.store, h.logf) }
-
-func (h *Hub) drCenterInstance() string {
-	if h.peerComponent().IsCenter() {
-		return h.drInstance()
-	}
-	center := h.peerComponent().CenterID()
-	if rec := h.peerComponent().RecordOf(center); rec != nil && rec.Instance != "" {
-		return rec.Instance
-	}
-	return h.admin.dr.KnownInstance(center)
-}
-
-func (h *Hub) enterDRSelfFence(ctx context.Context, localTerm, observedTerm int64, observedFrom, reason string) {
-	if !h.admin.dr.EnterSelfFence(ctx, h.store, localTerm, observedTerm, observedFrom, reason, h.logf) {
-		return
-	}
-	h.peerComponent().FencePeerLinks()
-	h.forceAssistantUpdated()
-	h.devicesConfigChanged()
-	h.dropAppConnections("dr_self_fenced")
-	h.fleetRegroup()
-}
-
-func (h *Hub) checkDRPeerHello(peerHubID string, hello federation.Hello) error {
-	if h.drSelfFenced() {
-		return federation.ErrDRSelfFenced
-	}
-	if res := federation.EvaluateDRFence(h.hubID(), h.drInstance(), h.peerComponent().Group(), false, peerHubID, string(hello.Center), hello.Term, hello.Instance); res.Action() == federation.DRFenceSelfFence {
-		h.enterDRSelfFence(context.Background(), res.LocalTerm(), res.ObservedTerm(), res.ObservedFrom(), res.Reason())
-		return federation.ErrDRSelfFenced
-	}
-	return nil
-}
-
-func (h *Hub) applyDRPeerHello(l *federation.Link) error {
-	if h.drSelfFenced() {
-		return federation.ErrDRSelfFenced
-	}
-	if l == nil {
-		return nil
-	}
-	if l.Info.Center != "" && l.Info.Instance != "" {
-		h.admin.dr.RememberInstance(string(l.Info.Center), l.Info.Instance)
-	}
-	res := federation.EvaluateDRFence(h.hubID(), h.drInstance(), h.peerComponent().Group(), h.drSelfFenced(), l.HubID, string(l.Info.Center), l.Info.Term, l.Info.Instance)
-	switch res.Action() {
-	case federation.DRFenceSelfFence:
-		h.enterDRSelfFence(context.Background(), res.LocalTerm(), res.ObservedTerm(), res.ObservedFrom(), res.Reason())
-		return federation.ErrDRSelfFenced
-	case federation.DRFenceDemote, federation.DRFenceAdopt:
-		h.peerComponent().AdoptPeerGroupInstance(l, federation.Group{Center: string(l.Info.Center), Term: l.Info.Term}, l.Info.Instance, "peer hello from "+shortID(l.HubID))
-	}
-	return nil
-}
 
 func (h *Hub) drHandlerDeps() httpauth.DRHandlerDeps {
 	var dir, dbURL string

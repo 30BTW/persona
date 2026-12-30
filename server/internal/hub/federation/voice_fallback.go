@@ -452,7 +452,7 @@ func (h *peer) ServeMemberVoiceRoute(w http.ResponseWriter, r, r2 *http.Request,
 		return
 	}
 
-	admitted, local, signed := h.Host.AdmitFallback(w, r, justVerified, centerUnreachable, replayCenter)
+	admitted, local, signed := h.AdmitFallback(w, r, justVerified, centerUnreachable, replayCenter)
 	if admitted == nil {
 		return
 	}
@@ -612,7 +612,7 @@ func (h *peer) ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Reque
 				return
 			}
 		}
-		admitted, _, _ := h.Host.AdmitFallback(w, r, justVerified, false, replayCenter)
+		admitted, _, _ := h.AdmitFallback(w, r, justVerified, false, replayCenter)
 		if admitted == nil {
 			return
 		}
@@ -645,7 +645,7 @@ func (h *peer) ServeMemberExtensionList(w http.ResponseWriter, r, r2 *http.Reque
 	}
 
 	// Primary unreachable or returned fallback-eligible error: serve local running voice extensions if authenticated.
-	admitted, _, _ := h.Host.AdmitFallback(w, r, justVerified, centerUnreachable, replayCenter)
+	admitted, _, _ := h.AdmitFallback(w, r, justVerified, centerUnreachable, replayCenter)
 	if admitted == nil {
 		return
 	}

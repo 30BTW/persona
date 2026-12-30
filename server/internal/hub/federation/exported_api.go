@@ -104,7 +104,7 @@ func (p *peer) FencePeerLinks() {
 
 // ResumePeerDialers restarts paired peer dialers when mesh is running and not self-fenced.
 func (p *peer) ResumePeerDialers() {
-	if p.Host.DRSelfFenced() {
+	if p.drSelfFenced() {
 		return
 	}
 	p.mu.Lock()

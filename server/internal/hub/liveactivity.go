@@ -130,7 +130,7 @@ func newLiveActivities(h *Hub) *liveActivities {
 		},
 		UserLang:      h.userLang,
 		IsMember:      h.peerComponent().IsMember,
-		DRQuarantined: h.drQuarantined,
+		DRQuarantined: h.admin.dr.Quarantined,
 		PhoneOpen:     h.phoneOpen,
 		DesktopOnline: func() bool {
 			return h != nil && h.push != nil && h.push.desktopOnline != nil && h.push.desktopOnline()

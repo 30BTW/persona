@@ -457,7 +457,7 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 	h.push.web = newWebPusher(h.store, h.logf) // browsers' subscriptions and the VAPID key, in the hub's settings (#7459)
 	h.push.web.quiesce = &h.quiesce
 	h.push.web.revoked = h.devtok.devices.Revoked
-	h.push.web.drQuarantined = h.drQuarantined
+	h.push.web.drQuarantined = h.admin.dr.Quarantined
 	h.push.traffic = h.recordTraffic
 	h.push.desktopOnline = h.desktopOnline
 	h.push.desktopOpen = h.desktopOpen
@@ -472,7 +472,7 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 		h.phoneToolsChanged()
 	} // a phone that takes MCP forms by push (fleet_link.go)
 	h.push.onZeroAccepted = h.pushZeroAccepted // zero-acceptance alert push report to originating manager
-	h.push.drQuarantined = h.drQuarantined
+	h.push.drQuarantined = h.admin.dr.Quarantined
 	go h.projectReviewOwnerLoop(ctx)
 	go h.push.maintenanceLoop(ctx)
 	h.loadArtifactPause(ctx)

@@ -35,7 +35,7 @@ func historyMember(primary *Hub) *Hub {
 	id := primary.hubID()
 	member.peerComponent().SetGroupState(federation.Group{Center: id})
 	l := historyLink(member, id, "member", "current")
-	member.setupPeerHTTP(l)
+	member.peerComponent().SetupPeerHTTP(l)
 	l.Proxy.Transport = registrationTransport(func(r *http.Request) (*http.Response, error) {
 		w := httptest.NewRecorder()
 		primary.servePeerHTTP(w, r)

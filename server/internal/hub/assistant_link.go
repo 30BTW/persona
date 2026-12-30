@@ -364,7 +364,7 @@ func (l assistantLink) helloBase() assistantwire.Hello {
 	}
 	// The address the apps are told the hub's links start with (hello.go): the managers write theirs from it (#36081).
 	out.PublicURL = strings.TrimRight(strings.TrimSpace(h.cfg.PublicURL), "/")
-	out.Assistant = assistantwire.Placement{MachineID: h.defaultAssistantMachine(), Standby: h.peerComponent().IsMember() || h.drQuarantined(), DRQuarantine: h.drQuarantined()}
+	out.Assistant = assistantwire.Placement{MachineID: h.defaultAssistantMachine(), Standby: h.peerComponent().IsMember() || h.admin.dr.Quarantined(), DRQuarantine: h.admin.dr.Quarantined()}
 	out.Assistant.Machines = h.machineIDs()
 	out.PersonaView, out.HTMLViews = true, true // for a manager from before #5509, which still reads them
 	if !h.assistant.skipTaskDelay.Load() {
@@ -705,7 +705,7 @@ func init() {
 		return out, busCodedError(err)
 	})
 	handleTypedBus(assistantwire.NotifyMethod, assistantwire.MethodNotify+": ", func(h *Hub, ctx context.Context, c *busConn, p assistantwire.NotifyRequest) (assistantwire.NotifyResult, error) {
-		if h.drQuarantined() {
+		if h.admin.dr.Quarantined() {
 			return assistantwire.NotifyResult{}, &rpc.Error{Code: h.admin.dr.ErrorCode(), Message: "hub is in disaster-recovery quarantine safe mode"}
 		}
 		from, id := c.managerID(), p.Notification.ID

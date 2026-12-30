@@ -137,7 +137,7 @@ func (h *Hub) passwordDeps() httpauth.PasswordDeps {
 		},
 		PlainLinkAllowed: h.plainLinkAllowed,
 		AdminWriteCheck:  adminWriteCheck,
-		DRQuarantined:    h.drQuarantined,
+		DRQuarantined:    h.admin.dr.Quarantined,
 		DRErrorCode:      func() string { return h.admin.dr.ErrorCode() },
 		QuiesceBegin:     func() bool { return h.quiesce.begin() },
 		QuiesceEnd:       func() { h.quiesce.end() },

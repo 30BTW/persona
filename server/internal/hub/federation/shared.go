@@ -27,11 +27,11 @@ const (
 
 // Artifact mesh method names.
 const (
-	meshMethodArtifactsBus          = "artifacts.bus"
-	meshMethodArtifactsCardRaise    = "artifacts.card.raise"
-	meshMethodArtifactsCardResolve  = "artifacts.card.resolve"
-	meshMethodArtifactsDraftSettled = "artifacts.draft.settled"
-	meshMethodArtifactsStateSettled = "artifacts.state.settled"
+	MeshMethodArtifactsBus          = "artifacts.bus"
+	MeshMethodArtifactsCardRaise    = "artifacts.card.raise"
+	MeshMethodArtifactsCardResolve  = "artifacts.card.resolve"
+	MeshMethodArtifactsDraftSettled = "artifacts.draft.settled"
+	MeshMethodArtifactsStateSettled = "artifacts.state.settled"
 )
 
 // chanListener is the in-memory listener the peer HTTP server and the tunnel

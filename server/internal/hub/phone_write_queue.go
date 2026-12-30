@@ -29,7 +29,7 @@ func (h *Hub) startPhoneWrites(ctx context.Context) error {
 	if h.phoneWrites.wake != nil {
 		return nil
 	}
-	if !h.drQuarantined() {
+	if !h.admin.dr.Quarantined() {
 		recoverCtx, cancel := context.WithTimeout(ctx, phoneToolsTimeout)
 		err := h.store.RecoverPhoneWrites(recoverCtx)
 		cancel()
@@ -48,7 +48,7 @@ func (h *Hub) startPhoneWrites(ctx context.Context) error {
 		for {
 			// A snapshot pauses the hub's writers; what is due is delivered
 			// after resume (quiesce.go).
-			if !h.drQuarantined() && h.quiesce.begin() {
+			if !h.admin.dr.Quarantined() && h.quiesce.begin() {
 				h.deliverPhoneWrites(ctx)
 				h.quiesce.end()
 			}
@@ -74,7 +74,7 @@ func (h *Hub) wakePhoneWrites() {
 }
 
 func (h *Hub) enqueuePhoneWrite(ctx context.Context, name string, args json.RawMessage) proto.ToolResult {
-	if h.drQuarantined() {
+	if h.admin.dr.Quarantined() {
 		return proto.TextResult("Phone write queue unavailable during DR quarantine safe mode.", true)
 	}
 	if h.store == nil {
@@ -165,7 +165,7 @@ func (h *Hub) withPhoneWriteTools(tools []proto.Tool) []proto.Tool {
 }
 
 func (h *Hub) deliverPhoneWrites(ctx context.Context) {
-	if h.drQuarantined() {
+	if h.admin.dr.Quarantined() {
 		return
 	}
 	for ctx.Err() == nil {

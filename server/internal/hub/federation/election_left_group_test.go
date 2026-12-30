@@ -27,7 +27,7 @@ func newLeftGroupHarness(t *testing.T) *leftGroupHarness {
 	st := newRecordingElectionStore()
 	st.group = Group{Center: "hub-b", Term: 2}
 	host := newBoundaryDRHost("hub-a", "inst-a", st, newStateOwnerRecordStore())
-	p := NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, nil)
 	p.StartState(t.Context())
 	p.SetRunningGroup(true, Group{Center: "hub-b", Term: 2})
 

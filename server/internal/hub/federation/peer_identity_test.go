@@ -33,7 +33,7 @@ func (h *identityHost) IsDeviceRevoked(id string) bool { return h.gone[id] }
 
 func newIdentityMember(*testing.T) identityMember {
 	host := &identityHost{gone: map[string]bool{}}
-	p := NewPeer(host, &TunnelState{}, nil)
+	p := NewPeer(host, &TunnelState{}, nil, nil)
 	p.running = true
 	return identityMember{p, host}
 }

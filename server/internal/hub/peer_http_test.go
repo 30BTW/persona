@@ -13,7 +13,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/streams"
 )
@@ -23,7 +22,7 @@ func BenchmarkPeerMemberForward(b *testing.B) {
 	h.public.id = "member"
 	h.peerComponent().SetRunningGroup(true, federation.Group{Center: "center"})
 	l := &federation.Link{H: h.peerComponent(), HubID: "center", Ctx: context.Background()}
-	h.setupPeerHTTP(l)
+	h.peerComponent().SetupPeerHTTP(l)
 	h.peerComponent().SetLink("center", l)
 	h.mesh.view.Store(federation.NewTopologyView("member", map[string]*federation.ViewHub{"center": {Next: "center", Reachable: true}}))
 	l.Proxy.Transport = registrationTransport(func(*http.Request) (*http.Response, error) {
@@ -45,7 +44,7 @@ func BenchmarkPeerMemberForward(b *testing.B) {
 func TestPeerForwardHonorsIncomingNeighbor(t *testing.T) {
 	h := historyHub("member", newMeshStore())
 	out := historyLink(h, "neighbor", "member", "current")
-	h.setupPeerHTTP(out)
+	h.peerComponent().SetupPeerHTTP(out)
 	out.Proxy.Transport = registrationTransport(func(*http.Request) (*http.Response, error) {
 		t.Fatal("forwarded back toward the incoming neighbor")
 		return nil, nil
@@ -60,7 +59,7 @@ func TestPeerForwardHonorsIncomingNeighbor(t *testing.T) {
 			r.Header.Set("Upgrade", "websocket")
 			r.Header.Set("Connection", "upgrade")
 		}
-		r = r.WithContext(context.WithValue(r.Context(), incomingPeerKey{}, old))
+		r = r.WithContext(context.WithValue(r.Context(), federation.IncomingPeerLinkKey{}, old))
 		w := httptest.NewRecorder()
 		if !h.meshForwardTo(w, r, "primary") || w.Code != http.StatusLoopDetected {
 			t.Fatalf("loop status %d, upgrade %v", w.Code, upgrade)
@@ -136,34 +135,9 @@ func TestPeerTLSRequestClosesPendingHandshake(t *testing.T) {
 	}
 }
 
-type historyHandoverStore struct {
-	*meshStore
-	attempts int
-}
-
-func (s *historyHandoverStore) AppTokens(context.Context) ([]db.ExportedToken, error) {
-	s.attempts++
-	return nil, errors.New("offline")
-}
-
 func TestMeshWorkersStopWithTheirGeneration(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := &historyHandoverStore{meshStore: newMeshStore()}
-		h := historyHub("a", s)
-		h.peerComponent().SetContext(t.Context())
-		h.peerComponent().SetGroupState(federation.Group{Center: "other"})
-		h.mesh.view.Store(federation.NewTopologyView("a", map[string]*federation.ViewHub{"other": {Reachable: true, Next: "other"}}))
-		h.handOverCredentials()
-		synctest.Wait()
-		if s.attempts != 1 || h.mesh.handoverRetry == nil {
-			t.Fatal("failed handover did not schedule one retry")
-		}
-		h.peerComponent().StopPeerLinks()
-		synctest.Sleep(2 * credsHandoverRetryEvery)
-		if s.attempts != 1 || h.mesh.handoverRetry != nil {
-			t.Fatal("handover retried after shutdown")
-		}
-		h = historyHub("a", newMeshStore())
+		h := historyHub("a", newMeshStore())
 		h.peerComponent().SetContext(t.Context())
 		winner := historyLink(h, "other", "a", "current")
 		h.peerComponent().SetLink("other", winner)
@@ -214,3 +188,8 @@ func TestPeerFallbackRespondsAcrossPrimaryChange(t *testing.T) {
 		})
 	}
 }
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "peer" }

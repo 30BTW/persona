@@ -27,7 +27,7 @@ const urgentCallRingFeature = "urgent_call_ring"
 // ringCall rings the phones and, when call.Computers, the computers that ring; Devices counts both (a browser's open
 // pages once). The reason stays the phones' only when no computer rang either.
 func (h *Hub) ringCall(ctx context.Context, manager string, call assistantwire.CallRing) assistantwire.CallRingResult {
-	if h.drQuarantined() {
+	if h.admin.dr.Quarantined() {
 		return assistantwire.CallRingResult{Reason: assistantwire.CallNoPhone}
 	}
 	computers := 0
@@ -45,7 +45,7 @@ func (h *Hub) ringCall(ctx context.Context, manager string, call assistantwire.C
 // ringComputers counts the full-role pages open now that ring for calls (by the browser each belongs to), and pushes
 // the call to each subscribed browser that rings for calls and has no page open; it answers how many browsers that is.
 func (h *Hub) ringComputers(call assistantwire.CallRing) int {
-	if h.drQuarantined() {
+	if h.admin.dr.Quarantined() {
 		return 0
 	}
 	h.mu.Lock()

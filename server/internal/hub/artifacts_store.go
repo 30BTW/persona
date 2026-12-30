@@ -203,7 +203,7 @@ func (h *Hub) artifactsMaintenanceLoop(ctx context.Context) {
 
 func (h *Hub) sweepArtifactGarbage(ctx context.Context, now time.Time) {
 	h.artifacts.uploads.Prune(now)
-	if h.drQuarantined() || !h.quiesce.begin() {
+	if h.admin.dr.Quarantined() || !h.quiesce.begin() {
 		return
 	}
 	defer h.quiesce.end()
@@ -222,7 +222,7 @@ func (h *Hub) sweepArtifactGarbage(ctx context.Context, now time.Time) {
 }
 
 func (h *Hub) flushArtifactViews(ctx context.Context) {
-	if h.drQuarantined() || !h.quiesce.begin() {
+	if h.admin.dr.Quarantined() || !h.quiesce.begin() {
 		return
 	}
 	defer h.quiesce.end()

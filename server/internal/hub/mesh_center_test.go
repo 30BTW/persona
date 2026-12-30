@@ -37,7 +37,7 @@ import (
 func init() {
 	devices.ShortenTimings(200*time.Millisecond, 300*time.Millisecond, 2*time.Second) // the manager's
 	revocationResendEvery = 200 * time.Millisecond
-	credsHandoverRetryEvery = 200 * time.Millisecond
+	federation.CredsHandoverRetryEvery = 200 * time.Millisecond
 }
 
 // joinHubs has a use b's code: a (and its group) joins b's group.
@@ -1438,7 +1438,7 @@ func TestMeshJoinSelectsRequestedPrimaryDuringElectionOutage(t *testing.T) {
 	restart = historyHub(a.id(), a.store)
 	restart.initMesh(t.Context())
 	_, paired = restart.peerComponent().PairedWith(b.id())
-	rec := restart.buildRecord()
+	rec := restart.peerComponent().BuildRecord()
 	requireThat(t, paired && rec.Center == b.id() && rec.Term > 0, "restart advertised %q at term %d, paired=%t", rec.Center, rec.Term, paired)
 }
 

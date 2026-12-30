@@ -82,7 +82,7 @@ func webSubHasFeatures(features, required []string) bool {
 // notifyWSFrom: what is sent goes in the background. It returns how many browsers it was handed to (sent) and how many
 // could take this kind before their settings decided (capable).
 func (h *Hub) webPushNotify(kind string, required []string, wantsOn func(device string) (ok, quiet bool), msgIn func(i18n.Lang) map[string]any) (sent, capable int) {
-	if h.drQuarantined() {
+	if h.admin.dr.Quarantined() {
 		return 0, 0
 	}
 	w := h.push.webPusher()

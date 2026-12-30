@@ -356,7 +356,7 @@ func TestRapidElectionAndPairingStateMachine(t *testing.T) {
 		st.group = Group{Center: "hub-a", Term: 1}
 		host := newBoundaryDRHost("hub-a", "inst-a", st, newStateOwnerRecordStore())
 		host.view.Store(NewTopologyView("hub-a", map[string]*ViewHub{"hub-a": {Reachable: true}}))
-		p := NewPeer(host, &TunnelState{}, nil)
+		p := NewPeer(host, &TunnelState{}, nil, nil)
 		dialCtx, dialCancel := context.WithCancel(t.Context())
 		dialCancel() // prevent background network dial loops during synchronous state-machine steps
 		p.StartState(dialCtx)
@@ -458,7 +458,7 @@ func TestRapidMeshRecordCapacityAndClockClamping(t *testing.T) {
 		st := newRecordingElectionStore()
 		rs := newStateOwnerRecordStore()
 		host := newBoundaryDRHost("hub-self", "inst-self", st, rs)
-		p := NewPeer(host, &TunnelState{}, nil)
+		p := NewPeer(host, &TunnelState{}, nil, nil)
 		p.StartState(t.Context())
 		p.SetGroupState(Group{Center: "hub-self", Term: 1})
 
@@ -514,7 +514,7 @@ func TestRapidMeshRecordCapacityAndClockClamping(t *testing.T) {
 		}); err != nil {
 			rt.Fatal(err)
 		}
-		pBoot := NewPeer(host, &TunnelState{}, nil)
+		pBoot := NewPeer(host, &TunnelState{}, nil, nil)
 		pBoot.StartState(t.Context())
 		pBoot.Bootstrap(t.Context())
 		if s := pBoot.SeenAt("hub-skew"); s.IsZero() || s.After(time.Now().Add(5*time.Second)) {
@@ -541,7 +541,7 @@ func TestRapidLeftGroupPrunesStalePendingBeforeSelfPromotion(t *testing.T) {
 		baseTerm := int64(rapid.IntRange(1, 200).Draw(rt, "base_term"))
 		st.group = Group{Center: "hub-b", Term: baseTerm}
 		host := newBoundaryDRHost(self, "inst-a", st, newStateOwnerRecordStore())
-		p := NewPeer(host, &TunnelState{}, nil)
+		p := NewPeer(host, &TunnelState{}, nil, nil)
 		p.StartState(t.Context())
 		p.SetRunningGroup(true, Group{Center: "hub-b", Term: baseTerm})
 

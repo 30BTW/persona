@@ -239,32 +239,26 @@ type drFenceTestHost struct {
 	fencedReason   string
 }
 
-func (h *drFenceTestHost) HubID() string                        { return h.selfID }
-func (h *drFenceTestHost) HubName() string                      { return "Primary" }
-func (h *drFenceTestHost) Version() string                      { return "test" }
-func (h *drFenceTestHost) DRSelfFenced() bool                   { return h.selfFenced }
-func (h *drFenceTestHost) DRInstance() string                   { return h.selfInstance }
-func (h *drFenceTestHost) DRCenterInstance() string             { return h.selfInstance }
-func (h *drFenceTestHost) GroupChanged(_, _ string)             {}
-func (h *drFenceTestHost) RememberDRCenterInstance(_, _ string) {}
-func (h *drFenceTestHost) EnterDRSelfFence(_ context.Context, _, observedTerm int64, observedFrom, reason string) {
+func (h *drFenceTestHost) HubID() string                { return h.selfID }
+func (h *drFenceTestHost) HubName() string              { return "Primary" }
+func (h *drFenceTestHost) Version() string              { return "test" }
+func (h *drFenceTestHost) Quarantined() bool            { return false }
+func (h *drFenceTestHost) SelfFenced() bool             { return h.selfFenced }
+func (h *drFenceTestHost) Instance() string             { return h.selfInstance }
+func (h *drFenceTestHost) KnownInstance(string) string  { return "" }
+func (h *drFenceTestHost) RememberInstance(_, _ string) {}
+func (h *drFenceTestHost) EnterSelfFence(_ context.Context, _ any, _, observedTerm int64, observedFrom, reason string, _ func(string, ...any)) bool {
+	if h.selfFenced {
+		return false
+	}
 	h.selfFenced = true
 	h.fencedObserved = observedTerm
 	h.fencedFrom = observedFrom
 	h.fencedReason = reason
+	return true
 }
-func (h *drFenceTestHost) CheckDRPeerHello(peerHubID string, hello Hello) error {
-	res := EvaluateDRFence(h.selfID, h.selfInstance, h.group, h.selfFenced, peerHubID, string(hello.Center), hello.Term, hello.Instance)
-	if res.Action() == DRFenceSelfFence {
-		h.selfFenced = true
-		h.fencedObserved = res.ObservedTerm()
-		h.fencedFrom = res.ObservedFrom()
-		h.fencedReason = res.Reason()
-		return ErrDRSelfFenced
-	}
-	return nil
-}
-func (h *drFenceTestHost) ApplyDRPeerHello(_ *Link) error { return nil }
+func (h *drFenceTestHost) RawStore() any { return nil }
+func (h *drFenceTestHost) OnSelfFenced() {}
 
 func TestPeerHelloFirstFrameTriggersSelfFence(t *testing.T) {
 	host := &drFenceTestHost{
@@ -272,7 +266,7 @@ func TestPeerHelloFirstFrameTriggersSelfFence(t *testing.T) {
 		selfInstance: "inst-old",
 		group:        Group{Center: "hub-primary", Term: 3},
 	}
-	p := NewPeer(host, nil, nil)
+	p := NewPeer(host, nil, nil, host)
 	p.SetRunningGroup(true, host.group)
 	p.SetEpoch(1)
 	ctx, cancel := context.WithCancelCause(t.Context())
@@ -318,7 +312,7 @@ func TestFencePeerLinksClosesLinksAndCancelsDialers(t *testing.T) {
 	defer dialCancel()
 
 	host := &drFenceTestHost{selfID: "hub-primary", selfInstance: "inst-old", selfFenced: true}
-	p := NewPeer(host, nil, nil)
+	p := NewPeer(host, nil, nil, host)
 	p.SetRunning(true)
 	p.SetLink("hub-peer", &Link{HubID: "hub-peer", Ctx: linkCtx, Cancel: linkCancel})
 	p.dialers = map[string]*Dialer{"hub-peer": {credential: "cred-1", cancel: dialCancel, Done: make(chan struct{})}}

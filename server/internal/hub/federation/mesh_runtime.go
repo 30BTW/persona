@@ -235,7 +235,7 @@ func (h *peer) meshTouch() {
 func (h *peer) MeshPublish(force bool) { h.meshPublish(force) }
 
 func (h *peer) meshPublish(force bool) {
-	h.meshPublishRecord(force, h.Host.BuildRecord)
+	h.meshPublishRecord(force, h.BuildRecord)
 }
 
 // MeshPublishRecord builds a record via build, CAS-assigns a monotonic revision under mu,
@@ -245,7 +245,7 @@ func (h *peer) MeshPublishRecord(force bool, build func() *Record) {
 }
 
 func (h *peer) meshPublishRecord(force bool, build func() *Record) {
-	if h.Host.DRSelfFenced() {
+	if h.drSelfFenced() {
 		return
 	}
 	h.mu.Lock()
@@ -299,8 +299,8 @@ func (h *peer) meshRecord(from *peerLink, rec *Record) {
 	if from != nil && from.HubID != "" {
 		peerID = from.HubID
 	}
-	if fence := EvaluateDRRecordFence(h.hubID(), h.Host.DRInstance(), h.groupState(), h.Host.DRSelfFenced(), peerID, rec); fence.Action() == DRFenceSelfFence {
-		h.Host.EnterDRSelfFence(context.Background(), fence.LocalTerm(), fence.ObservedTerm(), fence.ObservedFrom(), fence.Reason())
+	if fence := EvaluateDRRecordFence(h.hubID(), h.drInstance(), h.groupState(), h.drSelfFenced(), peerID, rec); fence.Action() == DRFenceSelfFence {
+		h.enterDRSelfFence(context.Background(), fence.LocalTerm(), fence.ObservedTerm(), fence.ObservedFrom(), fence.Reason())
 		if from != nil {
 			from.close(websocket.StatusPolicyViolation, "dr self-fenced")
 		}
@@ -323,7 +323,7 @@ func (h *peer) meshRecord(from *peerLink, rec *Record) {
 		pinChanged := h.applyDirectDuplicatePeerPinsLocked(fromID, cur, rec)
 		h.mu.Unlock()
 		if cur != nil && rec.Epoch == cur.Epoch && rec.Rev == cur.Rev {
-			h.Host.MaybeSyncCenterRevocations(from, rec)
+			h.maybeSyncCenterRevocations(from, rec)
 		}
 		if pinChanged {
 			h.meshRebuild()
@@ -346,8 +346,8 @@ func (h *peer) meshRecord(from *peerLink, rec *Record) {
 	}
 	h.applyPeerRecordUpdateLocked(fromID, cur, rec)
 	h.mu.Unlock()
-	h.Host.RememberDRCenterInstance(rec.HubID, rec.Instance)
-	h.Host.RememberDRCenterInstance(rec.Center, rec.CenterInstance)
+	h.rememberDRCenterInstance(rec.HubID, rec.Instance)
+	h.rememberDRCenterInstance(rec.Center, rec.CenterInstance)
 	for _, l := range others {
 		l.sendRecord(rec)
 	}
@@ -356,7 +356,7 @@ func (h *peer) meshRecord(from *peerLink, rec *Record) {
 		propInst = rec.Instance
 	}
 	h.adoptPeerGroupInstance(from, meshGroup{Center: rec.Center, Term: rec.Term}, propInst, "the record of "+shortID(rec.HubID))
-	h.Host.MaybeSyncCenterRevocations(from, rec)
+	h.maybeSyncCenterRevocations(from, rec)
 	h.meshRebuild()
 }
 
@@ -921,4 +921,16 @@ func (h *peer) ResetFixture(running bool, g Group, peers map[string]db.Peer, rec
 		h.changed = make(chan struct{})
 	}
 	h.mu.Unlock()
+}
+
+// maybeSyncCenterRevocations judges whether a record relayed directly from the
+// center carries revocations this member must apply.
+func (h *peer) maybeSyncCenterRevocations(from *Link, rec *Record) {
+	if from == nil || rec == nil || from.HubID != rec.HubID {
+		return
+	}
+	if h.IsCenter() || rec.HubID != h.CenterID() || !rec.RevokedSync {
+		return
+	}
+	h.Host.SyncCenterRevocations(rec)
 }
