@@ -8,6 +8,7 @@
   "publish": "公開する",
   "not_yet": "まだ公開しない",
   "temporary_error": "モデルの一時エラー",
+  "usage_reset": "利用上限がリセット",
   "send_continue": "続行を依頼",
   "keeps_going": "Agent が作業を続行",
   "waiting_for_deploy": "デプロイ待ち",

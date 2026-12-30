@@ -131,6 +131,8 @@ func TestLateRuntimeStepDesyncViaSessionsChangedAndPrematureDone(t *testing.T) {
 		})
 
 		late := proto.Session{
+			StartedByPersona: true,
+
 			MachineID:     "box",
 			SessionID:     "worker",
 			Title:         "worker",

@@ -8,6 +8,7 @@
   "publish": "发布",
   "not_yet": "暂不发布",
   "temporary_error": "模型暂时出错",
+  "usage_reset": "用量上限重置",
   "send_continue": "请 Agent 继续",
   "keeps_going": "Agent 继续工作",
   "waiting_for_deploy": "等待发布",

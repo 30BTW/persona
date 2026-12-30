@@ -1216,7 +1216,7 @@ func retryDecisionFixture(t *testing.T, st *workMemStore) (*Service, *fakeHub) {
 	f.sessions["box"] = nil
 	f.hello.Agents.Triage.MaxRetries = 1
 	s := newServiceOn(t, f, st)
-	if err := s.putTriageSwitches(context.Background(), TriageSwitches{Enabled: true, Decide: true, Wake: true, AutoContinue: true}); err != nil {
+	if err := s.putTriageSwitches(context.Background(), TriageSwitches{Enabled: true, Decide: true, Wake: true, AutoContinue: true, TransientRetry: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	failed := apiErrorTurn("s1", recoveryFirstError)
@@ -1263,7 +1263,7 @@ func workService(t *testing.T) (*Service, *fakeHub) {
 	f := newFakeHub()
 	f.sessions["box"] = nil
 	s := newTestService(t, f)
-	s.work.switches = &TriageSwitches{Enabled: true, AutoContinue: true, Wake: true, Decide: true}
+	s.work.switches = &TriageSwitches{Enabled: true, AutoContinue: true, Wake: true, Decide: true, TransientRetry: new(true)}
 	return s, f
 }
 
@@ -1278,7 +1278,7 @@ func stopped(id, last string) proto.Session {
 // apiErrorTurn is stopped with the model API error its turn ended in (the hub's turn_error).
 func apiErrorTurn(id, errText string) proto.Session {
 	c := stopped(id, errText)
-	c.TurnError = errText
+	c.StartedByPersona, c.TurnError = true, errText
 	return c
 }
 

@@ -12,6 +12,12 @@ import (
 
 const repeatedUpstreamStopReason = "repeated no-progress upstream failures"
 
+// OwnsTransientRetry requires positive ownership both at scheduling and at delivery.
+// A writable terminal or runtime may have been discovered outside Persona.
+func OwnsTransientRetry(c proto.Session, inbox, linked bool) bool {
+	return c.Assistant || inbox || c.StartedByPersona || linked
+}
+
 // StopTransientDecision evaluates the mechanical transient-retry stop policy for one turn.
 // lang is evaluated lazily only when the retry stops so healthy retries avoid extra locale lookups.
 func StopTransientDecision(lang func() i18n.Lang, c proto.Session, w *proto.WorkState,

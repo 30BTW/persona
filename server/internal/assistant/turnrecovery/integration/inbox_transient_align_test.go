@@ -553,7 +553,7 @@ func TestInboxLookingItemOwnedBySweepNotAgentsWork(t *testing.T) {
 		})
 		// Add an ordinary non-inbox session alongside so we know backfill actually ran.
 		ordinary := proto.Session{
-			MachineID: "box", SessionID: "s-ordinary", Title: "ord",
+			MachineID: "box", SessionID: "s-ordinary", Title: "ord", StartedByPersona: true,
 			Status: proto.StatusDone, State: proto.StateUnread,
 			Launcher: "claude", Agent: "claude", Model: "claude-opus-4-6",
 			TurnError: errText, TurnErrorKind: proto.TurnErrorTransient, UpdatedAt: turnAt,
@@ -700,6 +700,30 @@ func TestInboxTerminalDetachedAndDisabledRetireTransientWakes(t *testing.T) {
 				t.Fatalf("%s unexpectedly sent transient retry: %+v", tc.name, sends)
 			}
 		})
+	}
+}
+
+func TestInboxTransientRetryWithoutAssistantFlag(t *testing.T) {
+	t.Parallel()
+	const sid = "inbox-worker"
+	st := newInboxTransientStore()
+	seedInboxTransientBaseSettings(t, st, "")
+	st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, "")
+	seedInboxAgentBinding(t, st, assistantwire.ModelBinding{Provider: "launcher.ark-plan", Model: "claude-opus-4-6"})
+	c := inboxFailedSession(sid, "", "ark-plan", "claude", "claude-opus-4-6", "API Error: 503 Service Unavailable", time.Now().UTC().Add(-time.Minute))
+	c.Assistant, c.Status, c.State = false, proto.StatusDone, proto.StateUnread
+	c.SourceKind = proto.SourceClaudeTerminal
+	c.Capabilities = &proto.SessionCapabilities{Send: true}
+	hub := newInboxTransientHub(true, c)
+	runInboxServiceUntil(t, hub, st, func() bool {
+		e, ok := st.entry("box", sid)
+		return ok && e.WakeAt != nil && e.Work.On == proto.WaitTransient
+	})
+	st.forceWakeDue("box", sid)
+	st.drainPuts()
+	runInboxServiceUntil(t, hub, st, func() bool { return hub.sendCount() == 1 })
+	if sends := hub.takeSends(); len(sends) != 1 || sends[0]["session_id"] != sid || sends[0]["origin"] != conversationhistory.OriginInbox {
+		t.Fatalf("expected one Inbox continuation, got %+v", sends)
 	}
 }
 
@@ -1348,7 +1372,7 @@ func TestInboxTransient429SwitchDoesNotPoisonTargetRatePace(t *testing.T) {
 		inboxSess.SetQuotaScope("stale-super-relay-scope")
 		// Sibling session on ark-plan/claude-opus-4-6 trips ark-plan's real 429 cooldown in ratePace.
 		arkSibling := proto.Session{
-			MachineID: "box", SessionID: siblingSID, Title: siblingSID,
+			MachineID: "box", SessionID: siblingSID, Title: siblingSID, StartedByPersona: true,
 			Status: proto.StatusDone, State: proto.StateUnread,
 			Launcher: "ark-plan", Agent: "claude", Model: "claude-opus-4-6",
 			TurnError: err429, TurnErrorKind: proto.TurnErrorTransient, UpdatedAt: turnAt,
@@ -1521,7 +1545,7 @@ func TestInboxBackfillMemoizesInboxConfigPerPass(t *testing.T) {
 	}
 	// Add an ordinary session at the end so we know backfill scanned all historical inbox rows.
 	sessions = append(sessions, proto.Session{
-		MachineID: "box", SessionID: "s-ordinary-sentinel", Title: "ord",
+		MachineID: "box", SessionID: "s-ordinary-sentinel", Title: "ord", StartedByPersona: true,
 		Status: proto.StatusDone, State: proto.StateUnread,
 		Launcher: "claude", Agent: "claude", Model: "claude-opus-4-6",
 		TurnError: errText, TurnErrorKind: proto.TurnErrorTransient, UpdatedAt: turnAt,

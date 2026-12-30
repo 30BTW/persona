@@ -116,7 +116,7 @@ func TestModelRetryProcessHelper(t *testing.T) {
 		} // accepted, before manager acknowledgement
 		return json.RawMessage(`{}`), nil
 	}}
-	s.work.switches = &TriageSwitches{}
+	s.work.switches = &TriageSwitches{TransientRetry: new(true)}
 	c := apiErrorTurn("s1", "503 Service Unavailable")
 	c.Assistant = os.Getenv("PERSONA_RETRY_MAIN") == "assistant"
 	ns, err := strconv.ParseInt(os.Getenv("PERSONA_RETRY_TURN"), 10, 64)

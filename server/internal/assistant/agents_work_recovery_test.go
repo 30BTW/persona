@@ -111,7 +111,7 @@ func TestDueTransientRetryRetiresBeforeWake(t *testing.T) {
 			f.hello.Agents.Triage.MaxRetries = 1
 			s := newServiceOn(t, f, &workMemStore{})
 			defer s.waitWorkEvents()
-			if err := s.putTriageSwitches(context.Background(), TriageSwitches{Enabled: true, Decide: true, Wake: true, AutoContinue: true}); err != nil {
+			if err := s.putTriageSwitches(context.Background(), TriageSwitches{Enabled: true, Decide: true, Wake: true, AutoContinue: true, TransientRetry: new(true)}); err != nil {
 				t.Fatal(err)
 			}
 			failed := apiErrorTurn("s1", recoveryFirstError)

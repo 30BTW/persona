@@ -369,6 +369,7 @@ func TestScheduledProviderRecoveryPendingTransientWakeNeverReplays(t *testing.T)
 		st := withDelayedWaitCAS(&memStore{})
 		f := newFakeHub().withMachine()
 		s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
+		s.work.switches = &TriageSwitches{TransientRetry: new(true)}
 		s.schedule().SetTurnPoll(time.Second)
 		now := time.Now().UTC()
 		errText := "API Error: 503 Service Unavailable (Retry-After: 1800)"

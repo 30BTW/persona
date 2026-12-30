@@ -235,7 +235,7 @@ func TestCompletedTodoReadFailureRetriesTriageAndWake(t *testing.T) {
 			f, st := newFakeHub(), &restoredTodoCIStore{}
 			st.failTodo.Store(true)
 			s := newServiceOn(t, f, st)
-			s.work.switches = &TriageSwitches{Enabled: true, AutoContinue: true, Wake: true, Decide: true}
+			s.work.switches = &TriageSwitches{Enabled: true, AutoContinue: true, Wake: true, Decide: true, TransientRetry: new(true)}
 			c := apiErrorTurn("ci", "API Error: 529 overloaded")
 			f.setSessions("box", c)
 			now := time.Now()

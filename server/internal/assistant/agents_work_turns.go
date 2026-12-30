@@ -266,14 +266,11 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	}
 	var same bool // the model says it still waits on the step the user approved
 	w, by, skip := triageRules(c, s.location(ctx), s.lang(ctx))
-	if invalidArgumentGoesOn && w != nil && w.On == proto.WaitUser {
-		w = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, Line: workT(s.lang(ctx), "upstream_invalid_argument_retrying"),
-			Wait: clip(oneLine(c.TurnError), 200)}
-	}
 	if skip {
 		return // the agent asks itself (or its terminal does), which the list shows, or it had nothing to say
 	}
-	if (c.Assistant || !s.workOn(ctx)) && (w == nil || w.On != proto.WaitTransient && !(quotaWait && w.On == proto.WaitExternal)) {
+	retryCandidate := w != nil && (w.On == proto.WaitTransient || invalidArgumentGoesOn && w.On == proto.WaitUser)
+	if (c.Assistant || !s.workOn(ctx)) && !retryCandidate && !(quotaWait && w != nil && w.On == proto.WaitExternal) {
 		// A turn that ended outside mechanical recovery breaks the run of transient failures.
 		if had && (last.Retries > 0 || last.OwnerContinued) {
 			if retired, recovered := retiredRetry(c, last); recovered {
@@ -285,11 +282,11 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 		}
 		return
 	}
-	var liveOwner bool
-	if w != nil && w.On == proto.WaitTransient {
+	var inbox, liveOwner bool
+	if retryCandidate {
 		priorOwner := turnrecovery.PriorOwnerContinued(had, last.Work, last.OwnerContinued)
 		var allow, unavail bool
-		_, allow, unavail, liveOwner, _ = s.inboxTransientGuard(ctx, v, machine, c, priorOwner)
+		inbox, allow, unavail, liveOwner, _ = s.inboxTransientGuard(ctx, v, machine, c, priorOwner)
 		if !allow {
 			if !unavail && had && (last.WakeAt != nil && last.Work.On == proto.WaitTransient || last.OwnerContinued) {
 				clearWorkWake(&last)
@@ -303,7 +300,11 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return
 	}
-	task, _ := s.openTodoOfAgent(machine, c.SessionID)
+	task, linked := s.openTodoOfAgent(machine, c.SessionID)
+	if retryCandidate && w.On == proto.WaitUser && turnrecovery.OwnsTransientRetry(c, inbox, linked) {
+		w = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient, Line: workT(s.lang(ctx), "upstream_invalid_argument_retrying"),
+			Wait: clip(oneLine(c.TurnError), 200)}
+	}
 	runtimeWork := false
 	if task.hasTaskRuntime() && (w == nil || backgroundRule(c) && task.WaitState != nil) {
 		w, by, runtimeWork = taskRuntimeWork(task, s.lang(ctx)), "rule", true

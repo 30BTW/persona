@@ -51,7 +51,7 @@ func TestModelRetryPendingDeliveryAfterRestart(t *testing.T) {
 	f := newFakeHub()
 	st := &workMemStore{}
 	s := newServiceOn(t, f, st)
-	s.work.switches = &TriageSwitches{}
+	s.work.switches = &TriageSwitches{TransientRetry: new(true)}
 	c := apiErrorTurn("s1", "503 Service Unavailable")
 	f.setSessions("box", c)
 	triage(t, s, "s1")
@@ -66,7 +66,7 @@ func TestModelRetryPendingDeliveryAfterRestart(t *testing.T) {
 	st.rows[[2]string{"box", "s1"}] = e
 	st.wmu.Unlock()
 	restarted := newServiceOn(t, f, st)
-	restarted.work.switches = &TriageSwitches{}
+	restarted.work.switches = &TriageSwitches{TransientRetry: new(true)}
 	restarted.workTick(ctx, *e.WakeAt)
 	if len(f.sentToAgents()) != 1 || entryOf(t, restarted, "s1").WakeAt != nil {
 		t.Fatal("restart repeated an acknowledged continuation")
@@ -78,14 +78,14 @@ func TestModelRetryRestartAndConcurrentWake(t *testing.T) {
 	f := newFakeHub()
 	st := &workMemStore{}
 	s := newServiceOn(t, f, st)
-	s.work.switches = &TriageSwitches{}
+	s.work.switches = &TriageSwitches{TransientRetry: new(true)}
 	c := apiErrorTurn("s1", "503 Service Unavailable")
 	c.UpdatedAt = time.Now().Add(-72 * time.Hour)
 	f.setSessions("box", c)
 	triage(t, s, "s1")
 	e := entryOf(t, s, "s1")
 	restarted := newServiceOn(t, f, st)
-	restarted.work.switches = &TriageSwitches{}
+	restarted.work.switches = &TriageSwitches{TransientRetry: new(true)}
 	if !restarted.loadWork(ctx) || entryOf(t, restarted, "s1").WakeAt == nil {
 		t.Fatal("pending retry lost after restart")
 	}
@@ -103,7 +103,7 @@ func TestModelRetryRestartAndConcurrentWake(t *testing.T) {
 	}
 	restarted.UserStopped(ctx, SessionRef{MachineID: "box", SessionID: "s1"})
 	again := newServiceOn(t, f, st)
-	again.work.switches = &TriageSwitches{}
+	again.work.switches = &TriageSwitches{TransientRetry: new(true)}
 	again.workTick(ctx, e.WakeAt.Add(time.Hour))
 	triage(t, again, "s1")
 	if len(f.sentToAgents()) != 1 {

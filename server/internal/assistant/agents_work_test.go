@@ -55,6 +55,7 @@ func TestTriageRules(t *testing.T) {
 // the error, which the node reported with Codex's kind.
 func codexFailedTurn(id, errText, kind string) proto.Session {
 	c := stopped(id, "我先跑一下测试")
+	c.StartedByPersona = true
 	c.Agent, c.TurnError, c.TurnErrorKind = "codex", errText, kind
 	return c
 }

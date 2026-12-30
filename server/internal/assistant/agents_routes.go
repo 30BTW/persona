@@ -29,6 +29,8 @@ func (s *Service) agentRoutes() {
 			apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("assistant-agents_work.read_switches_error", i18n.Args{"error": err.Error()}))
 			return
 		}
+		// Older clients interpret an omitted retry switch as enabled.
+		sw.TransientRetry = new(sw.transientOn())
 		apierr.WriteJSON(w, sw)
 	})
 	s.handle("PUT /api/v1/agents/triage", func(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +69,7 @@ func (s *Service) agentRoutes() {
 			in.ReplyReminder = prev.ReplyReminder
 		}
 		if in.TransientRetry == nil {
-			in.TransientRetry = prev.TransientRetry // an app that does not know it (#3208) leaves it as it was
+			in.TransientRetry = new(prev.transientOn()) // Preserve the effective value for older clients (#3208).
 		}
 		switch {
 		case in.ReplyReminderMinutes == 0:

@@ -9,7 +9,7 @@
 可参考 [DeepSeek 字段对应表](../../docs/extensions/deepseek-speech.md#moving-calls-to-your-own-voice-service)。
 切换后可以继续添加其他服务。管理员可在网页管理页的扩展列表中回滚。
 
-1.6.0 版要求 hub 构建号为 `202612300000` 或更新（`engines.persona`），以便在保存前校验额外请求头。1.6.0 上架后，市场目录只保留 1.0.1 和 1.6.0。旧版 hub 上已安装的 1.5.x 保持不变，新装会得到 1.0.1。升级 hub 后即可选用 1.6.0。hub 会向具名扩展令牌开放事件 socket（`GET /api/v1/ws`）和通话报告路由，认识 `style.read`（自 `202612101205` 起）和 `todos.read`，并给本包相应的具名 hub 权限。
+1.6.1 版要求 hub 构建号为 `202612300000` 或更新（`engines.persona`），以便在保存前校验额外请求头。1.6.1 上架后，市场目录只保留 1.0.1 和 1.6.1。旧版 hub 上已安装的 1.5.x 保持不变，新装会得到 1.0.1。升级 hub 后即可选用 1.6.1。hub 会向具名扩展令牌开放事件 socket（`GET /api/v1/ws`）和通话报告路由，认识 `style.read`（自 `202612101205` 起）和 `todos.read`，并给本包相应的具名 hub 权限。
 
 | 扩展点 | 贡献 | 行为 |
 | --- | --- | --- |
@@ -64,7 +64,7 @@
 
 ## 移植保真
 
-程序就是内置的代码。`tools/portcheck/check.sh` 对照 `port.json` 里记录的 persona 版本检查：134 个文件与 hub 的完全相同（只改 import 路径）；hub 私有包的最小副本（`internal/{channel,transcript,compat,nodeproto,prompts,i18n,lazyre,assistantwire,wireids}`）中 51 个文件的 477 个声明与 hub 逐字节相同；`internal/hubapi` 是 hub 的 `proto` 类型裁到只剩读到的字段（检查它恰好如此，并解码 hub 自己编码的夹具）；514 个模板和词条逐字节复制；其余每个文件都在表里写明改了什么、为什么（另有 11 个仅内置文件被弃用：假协议、ssh/key_command、模块壳和官方包记录）。`persona-extension.json` 的版本必须不低于该版本 `official_package.json` 的记录（1.5.1 >= 1.2.28）：独立发布可以为包内修正抬高版本，但绝不能低于移植来源的记录。`tools/portcheck/extract.sh` 重新生成副本；`tools/portcheck/hub-fixtures.sh` 重新生成 `testdata/hub`（hub 自己编码出的这些类型），由 `TestHubTypesDecodeHubFixtures` 解码检查。
+程序就是内置的代码。`tools/portcheck/check.sh` 对照 `port.json` 里记录的 persona 版本检查：134 个文件与 hub 的完全相同（只改 import 路径）；hub 私有包的最小副本（`internal/{channel,transcript,compat,nodeproto,prompts,i18n,lazyre,assistantwire,wireids}`）中 51 个文件的 477 个声明与 hub 逐字节相同；`internal/hubapi` 是 hub 的 `proto` 类型裁到只剩读到的字段（检查它恰好如此，并解码 hub 自己编码的夹具）；514 个模板和词条逐字节复制；其余每个文件都在表里写明改了什么、为什么（另有 11 个仅内置文件被弃用：假协议、ssh/key_command、模块壳和官方包记录）。`persona-extension.json` 的版本必须不低于该版本 `official_package.json` 的记录（1.6.1 >= 1.2.28）：独立发布可以为包内修正抬高版本，但绝不能低于移植来源的记录。`tools/portcheck/extract.sh` 重新生成副本；`tools/portcheck/hub-fixtures.sh` 重新生成 `testdata/hub`（hub 自己编码出的这些类型），由 `TestHubTypesDecodeHubFixtures` 解码检查。
 
 ## 开发
 

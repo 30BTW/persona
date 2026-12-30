@@ -96,11 +96,11 @@ func (m *workMemStore) WorkEvents(context.Context, time.Time) ([]db.WorkEvent, e
 	return append([]db.WorkEvent(nil), m.events...), nil
 }
 
-// transientService is a manager whose user never turned the triage on: only transient_retry's default is in force.
+// transientService is a manager with only transient retries enabled.
 func transientService(t *testing.T) (*Service, *fakeHub) {
 	t.Helper()
 	s, f := workService(t)
-	s.work.switches = &TriageSwitches{}
+	s.work.switches = &TriageSwitches{TransientRetry: new(true)}
 	// Any model call would settle the turn as the model read it: none may happen with the triage off.
 	f.triage = `{"phase":"blocked","on":"user","line":"选哪个"}`
 	return s, f
@@ -109,10 +109,10 @@ func transientService(t *testing.T) (*Service, *fakeHub) {
 func modelRetryService(t *testing.T) (*Service, *fakeHub) {
 	t.Helper()
 	f := newFakeHub()
+	f.hello.Agents.Triage.TransientRetry = new(true)
 	f.sessions["box"] = nil
 	st := &memStore{}
-	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
-	return s, f
+	return New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}), f
 }
 
 // failAgain: s1 went on (the manager's "Continue", or the user) and its next turn, the i-th, ended on errText.

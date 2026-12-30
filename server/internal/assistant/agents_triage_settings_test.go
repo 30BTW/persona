@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -49,14 +50,14 @@ func TestTriageSettingsDelayedReadKeepsCompletedPut(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("initial settings read did not start")
 	}
-	want := TriageSwitches{Enabled: true, AutoContinue: true, Wake: true, Decide: true, ToolLoop: true}
+	want := TriageSwitches{Enabled: true, AutoContinue: true, Wake: true, Decide: true, ToolLoop: true, TransientRetry: new(false)}
 	status, body := serveJSON(t, s, "PUT", "/api/v1/agents/triage", "en",
 		`{"enabled":true,"auto_continue":true,"wake":true,"decide":true,"tool_loop":true}`)
 	assertTriageSettingsJSON(t, status, body, want)
 	resume()
 	select {
 	case got := <-done:
-		if got.err != nil || got.switches != want {
+		if got.err != nil || !reflect.DeepEqual(got.switches, want) {
 			t.Fatalf("delayed read = %+v, error %v; want completed PUT %+v", got.switches, got.err, want)
 		}
 	case <-ctx.Done():
@@ -68,9 +69,9 @@ func TestTriageSettingsDelayedReadKeepsCompletedPut(t *testing.T) {
 
 func assertTriageSettingsJSON(t *testing.T, status int, body map[string]any, want TriageSwitches) {
 	t.Helper()
-	if status != http.StatusOK || len(body) != 7 || body["enabled"] != want.Enabled ||
+	if status != http.StatusOK || len(body) != 8 || body["enabled"] != want.Enabled ||
 		body["auto_continue"] != want.AutoContinue || body["wake"] != want.Wake || body["decide"] != want.Decide || body["tool_loop"] != want.ToolLoop || body["closeout"] != want.Closeout ||
-		body["closeout_ask"] != want.CloseoutAsk {
+		body["closeout_ask"] != want.CloseoutAsk || body["transient_retry"] != want.transientOn() {
 		t.Fatalf("triage settings: %d %v, want 200 %+v", status, body, want)
 	}
 }
@@ -100,7 +101,7 @@ func TestTriageSettingsReadFailureAndRecovery(t *testing.T) {
 			if status != http.StatusServiceUnavailable || body["error"] != tc.want {
 				t.Fatalf("read failure: %d %v, want 503 %q", status, body, tc.want)
 			}
-			for _, key := range []string{"enabled", "auto_continue", "wake", "decide"} {
+			for _, key := range []string{"enabled", "auto_continue", "wake", "decide", "transient_retry"} {
 				if _, ok := body[key]; ok {
 					t.Fatalf("read failure includes editable switch %q: %v", key, body)
 				}
@@ -144,8 +145,8 @@ func TestTriageSettingsDefaults(t *testing.T) {
 			f := newFakeHub()
 			want := TriageSwitches{}
 			if tc.configured {
-				f.hello.Agents.Triage = assistantwire.TriageConfig{Enabled: &on, Wake: &on}
-				want = TriageSwitches{Enabled: true, Wake: true}
+				f.hello.Agents.Triage = assistantwire.TriageConfig{Enabled: &on, Wake: &on, TransientRetry: &on}
+				want = TriageSwitches{Enabled: true, Wake: true, TransientRetry: &on}
 			}
 			var s *Service
 			if tc.storeless {
@@ -177,7 +178,7 @@ func TestTriageSettingsPutAfterReadFailure(t *testing.T) {
 		t.Fatalf("rejected PUT saved settings %d times", puts)
 	}
 
-	want := TriageSwitches{Enabled: true, AutoContinue: true, Wake: true}
+	want := TriageSwitches{Enabled: true, AutoContinue: true, Wake: true, TransientRetry: new(false)}
 	status, body := serveJSON(t, s, "PUT", "/api/v1/agents/triage", "en", `{"enabled":true,"auto_continue":true,"wake":true,"decide":false}`)
 	assertTriageSettingsJSON(t, status, body, want)
 	status, body = serveJSON(t, s, "GET", "/api/v1/agents/triage", "en", "")
@@ -185,7 +186,7 @@ func TestTriageSettingsPutAfterReadFailure(t *testing.T) {
 
 	st.FailSettings(nil)
 	var saved TriageSwitches
-	if ok, err := st.Setting(context.Background(), triageSettingKey, &saved); err != nil || !ok || saved != want {
+	if ok, err := st.Setting(context.Background(), triageSettingKey, &saved); err != nil || !ok || !reflect.DeepEqual(saved, want) {
 		t.Fatalf("saved switches = %+v, found %v, error %v; want %+v", saved, ok, err, want)
 	}
 }

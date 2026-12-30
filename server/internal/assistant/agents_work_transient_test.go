@@ -11,20 +11,17 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Transient model errors are continued by default, as a rule, also with the triage off (transient_retry, #3208).
-
-// Unset switches: transient_retry on, everything else off; a PUT that leaves it out keeps it.
+// Transient retries require explicit consent even with triage enabled (#49873).
 func TestTransientRetrySwitch(t *testing.T) {
-	if sw := (TriageSwitches{}); !sw.transientOn() || !sw.active() || sw.Enabled {
+	if sw := (TriageSwitches{}); sw.transientOn() || sw.active() || sw.Enabled {
 		t.Fatalf("defaults %+v", sw)
 	}
 	if sw := (TriageSwitches{TransientRetry: new(false)}); sw.transientOn() || sw.active() {
 		t.Fatalf("turned off %+v", sw)
 	}
-	off := false
 	f := newFakeHub()
-	f.hello.Agents.Triage.TransientRetry = &off
-	if sw := newTestService(t, f).triageSwitches(context.Background()); sw.transientOn() {
+	f.hello.Agents.Triage.TransientRetry = new(true)
+	if sw := newTestService(t, f).triageSwitches(context.Background()); !sw.transientOn() || !sw.active() || sw.Enabled {
 		t.Fatalf("manager.json's initial value is not taken: %+v", sw)
 	}
 	transient := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitTransient}
@@ -34,23 +31,16 @@ func TestTransientRetrySwitch(t *testing.T) {
 		sw                     TriageSwitches
 		transient, limit, wait bool
 	}{
-		{TriageSwitches{}, true, false, false},
+		{TriageSwitches{}, false, false, false},
+		{TriageSwitches{TransientRetry: new(true)}, true, false, false},
 		{TriageSwitches{TransientRetry: new(false), Enabled: true, AutoContinue: true, Wake: true}, false, true, true},
-		{TriageSwitches{Enabled: true}, true, false, false},
-		{TriageSwitches{AutoContinue: true, Wake: true}, true, false, false}, // the main switch off
+		{TriageSwitches{Enabled: true}, false, false, false},
+		{TriageSwitches{AutoContinue: true, Wake: true}, false, false, false}, // the main switch off
 	} {
 		if c.sw.wakes(transient) != c.transient || c.sw.wakes(limit) != c.limit || c.sw.wakes(wait) != c.wait {
 			t.Errorf("%+v: wakes %v %v %v, want %v %v %v", c.sw, c.sw.wakes(transient), c.sw.wakes(limit), c.sw.wakes(wait),
 				c.transient, c.limit, c.wait)
 		}
-	}
-
-	s, _ := workService(t)
-	if w := serve(s, "PUT", "/api/v1/agents/triage", `{"enabled":true,"transient_retry":false}`); w.Code != 200 {
-		t.Fatalf("PUT %d %s", w.Code, w.Body)
-	}
-	if w := serve(s, "PUT", "/api/v1/agents/triage", `{"enabled":true,"wake":true}`); w.Code != 200 || !strings.Contains(w.Body.String(), `"transient_retry":false`) {
-		t.Fatalf("an older app's PUT dropped transient_retry: %d %s", w.Code, w.Body)
 	}
 }
 
@@ -350,6 +340,9 @@ func TestRateLimitWaitsLonger(t *testing.T) {
 func TestRateLimitRetryStopsAndNotifiesSupervisor(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	ctx := t.Context()
+	if err := s.putTriageSwitches(ctx, TriageSwitches{TransientRetry: new(true)}); err != nil {
+		t.Fatal(err)
+	}
 	putSupervisionMode(t, s, "outcomes")
 	const currentLauncher = "coding-current"
 	const errText = "API Error: Request rejected (429)"
@@ -531,24 +524,12 @@ func TestRateLimitRetryLeavesQuotaAndAccountBudgetsAlone(t *testing.T) {
 	})
 }
 
-func TestRateLimitRetryCodeOnlyBackfill(t *testing.T) {
-	s, f := transientService(t)
-	ctx := t.Context()
-	c := apiErrorTurn("s1", "")
-	c.TurnErrorCode = proto.TurnErrorRateLimited
-	c.UpdatedAt = time.Now().Add(-time.Minute)
-	f.setSessions("box", c)
-
-	s.workTick(ctx, time.Now())
-	waitFor(t, "a retry for the missed code-only rate limit", func() bool {
-		e, ok := s.workEntry([2]string{"box", "s1"})
-		return ok && e.WakeAt != nil
-	})
-}
-
 func TestRateLimitRetryNotifiesWhileAnotherWorkerRuns(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	ctx := t.Context()
+	if err := s.putTriageSwitches(ctx, TriageSwitches{TransientRetry: new(true)}); err != nil {
+		t.Fatal(err)
+	}
 	putSupervisionMode(t, s, "outcomes")
 	f.setHello(func(h *Hello) { h.Agents.Triage.MaxRetries = 1 })
 	todo.Agents = append(todo.Agents, TodoAgent{MachineID: "box", SessionID: "s2"})

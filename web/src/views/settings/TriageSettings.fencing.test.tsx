@@ -141,6 +141,36 @@ describe("TriageSettings fencing", () => {
     expect(getMainSwitch()?.disabled).toBe(false);
   });
 
+  it("ignores stale transient retry reads and saves while the current owner is saving", async () => {
+    const transient = () => host.querySelector<HTMLButtonElement>('[data-settings-row="triage-transient-retry"] [role="switch"]');
+    await act(async () => root.render(<TriageSettings />));
+    const oldRead = calls[0];
+    await act(async () => setPairedToken("triage-retry-b"));
+    expect(oldRead.signal?.aborted).toBe(true);
+    await act(async () => calls[1].resolve({ ...OFF, transient_retry: false }));
+    await act(async () => transient()!.click());
+    const oldSave = calls[2];
+    expect(oldSave).toMatchObject({ method: "PUT", json: { ...OFF, transient_retry: true } });
+
+    await act(async () => setPairedToken("triage-retry-c"));
+    expect(transient()).toBeNull();
+    await act(async () => calls[3].resolve({ ...OFF, transient_retry: true }));
+    expect(transient()?.getAttribute("aria-checked")).toBe("true");
+    await act(async () => transient()!.click());
+    const currentSave = calls[4];
+    expect(currentSave).toMatchObject({ method: "PUT", owner: credentialOwner(), json: { ...OFF, transient_retry: false } });
+
+    for (const stale of [oldRead, oldSave]) {
+      await act(async () => stale.resolve({ ...OFF, transient_retry: true }));
+      expect(transient()?.getAttribute("aria-checked")).toBe("false");
+      expect(transient()?.disabled).toBe(true);
+    }
+    await act(async () => currentSave.resolve({ ...OFF, transient_retry: false }));
+    expect(transient()?.getAttribute("aria-checked")).toBe("false");
+    expect(transient()?.disabled).toBe(false);
+    expect(toasts).toHaveLength(0);
+  });
+
   it("aborts in-flight GET on owner switch and unmount", async () => {
     await act(async () => setToken("triage-abort-a"));
     await act(async () => root.render(<TriageSettings />));

@@ -19,7 +19,7 @@ func TestTodoDetachRetiresTransientRetry(t *testing.T) {
 func checkTodoDetachRetiresTransientRetry(t *testing.T, st Store) {
 	t.Helper()
 	ctx := t.Context()
-	e := newTodoEnv(t, st)
+	e := newRetryTodoEnv(t, st)
 	failed := recentTodoRetryFailure()
 	e.f.setSessions("box", failed)
 	url := e.todoAgentURL("Retry on another computer")
@@ -67,7 +67,7 @@ func checkTodoDetachRetiresTransientRetry(t *testing.T, st Store) {
 }
 
 func TestTodoDetachKeepsRetryOnAnotherOpenTodo(t *testing.T) {
-	e := newTodoEnv(t, nil)
+	e := newRetryTodoEnv(t, nil)
 	e.f.setSessions("box", recentTodoRetryFailure())
 	first := e.todoAgentURL("First attempt")
 	second := e.todoAgentURL("Active follow-up")
@@ -113,7 +113,7 @@ func TestTodoDetachWithdrawsLegacyRetryCard(t *testing.T) {
 }
 
 func TestTodoDetachKeepsStandaloneTransientRetry(t *testing.T) {
-	e := newTodoEnv(t, nil)
+	e := newRetryTodoEnv(t, nil)
 	e.f.setSessions("box", recentTodoRetryFailure())
 	id := e.create("Unrelated task").ID
 	triage(t, e.s, "s1")
@@ -129,7 +129,7 @@ func TestTodoDetachKeepsStandaloneTransientRetry(t *testing.T) {
 }
 
 func TestTodoDetachDuringTransientTriage(t *testing.T) {
-	e := newTodoEnv(t, nil)
+	e := newRetryTodoEnv(t, nil)
 	e.f.setSessions("box", recentTodoRetryFailure())
 	url := e.todoAgentURL("Replace before triage settles")
 	e.f.mu.Lock()
@@ -144,7 +144,7 @@ func TestTodoDetachDuringTransientTriage(t *testing.T) {
 }
 
 func TestTodoDetachDuringDueRetry(t *testing.T) {
-	e := newTodoEnv(t, nil)
+	e := newRetryTodoEnv(t, nil)
 	failed := recentTodoRetryFailure()
 	e.f.setSessions("box", failed)
 	url := e.todoAgentURL("Replace before the retry is sent")
@@ -184,6 +184,15 @@ func TestTodoDetachKeepsAnUnrelatedWorkCard(t *testing.T) {
 	if got := s.workCards(); len(got) != 1 || got[0].ID != cards[0].ID {
 		t.Fatalf("detachment withdrew an unrelated card: %+v", got)
 	}
+}
+
+func newRetryTodoEnv(t *testing.T, st Store) *todoEnv {
+	t.Helper()
+	e := newTodoEnv(t, st)
+	if err := e.s.putTriageSwitches(t.Context(), TriageSwitches{TransientRetry: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	return e
 }
 
 func recentTodoRetryFailure() proto.Session {

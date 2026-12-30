@@ -140,8 +140,12 @@ func (s *Service) workGuard(v *workView, e db.SessionWork, ownCard bool) (proto.
 		return c, why
 	}
 	if !ownCard && e.Work.On == proto.WaitTransient {
-		if _, allow, _, _, why := s.inboxTransientGuard(v.ctx, v, e.MachineID, c, e.OwnerContinued); !allow {
+		inbox, allow, _, _, why := s.inboxTransientGuard(v.ctx, v, e.MachineID, c, e.OwnerContinued)
+		if !allow {
 			return c, why
+		}
+		if _, linked := s.openTodoOfAgent(e.MachineID, c.SessionID); !turnrecovery.OwnsTransientRetry(c, inbox, linked) {
+			return c, "unmanaged session"
 		}
 	}
 	return c, ""

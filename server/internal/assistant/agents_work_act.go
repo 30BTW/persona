@@ -136,16 +136,14 @@ func (s *Service) actOn(ctx context.Context, v *workView, machine string, c prot
 	s.approveByTask(ctx, k, w, sw.Wake) // a step its task asked for: no card, the wake below (agents_work_authorized.go)
 	switch w.On {
 	case proto.WaitTransient:
-		if !sw.transientOn() {
-			w.Line = stoppedTransientLine(l, c, w.Wait, false)
-			return
-		}
-		retrySess := c
 		inbox, _, originErr := s.inboxSessionInfo(ctx, machine, c)
-		if originErr {
+		_, linked := s.openTodoOfAgent(machine, c.SessionID)
+		if originErr || !sw.transientOn() || !turnrecovery.OwnsTransientRetry(c, inbox, linked) {
+			w.Line = stoppedTransientLine(l, c, w.Wait, false)
 			clearWorkWake(e)
 			return
 		}
+		retrySess := c
 		if inbox {
 			targetLauncher, targetModel, cross, stop := s.peekInboxTransientTarget(ctx, machine, c)
 			if stop {

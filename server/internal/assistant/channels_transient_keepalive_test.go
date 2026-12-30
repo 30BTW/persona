@@ -39,6 +39,7 @@ func transientFailedItems(errText string) []proto.Item {
 // post-send handoff before Working, then delivers the recovered answer once auto-continue finishes.
 func TestChannelRunKeepaliveAcrossTransientRetryLifecycle(t *testing.T) {
 	s, h, sent, r, clock := endedRunHub(t)
+	s.work.switches = &TriageSwitches{TransientRetry: new(true)}
 	f := h.Hub.(*fakeHub)
 	ctx := context.Background()
 	t0 := s.channels().Now()
@@ -151,6 +152,7 @@ func TestChannelRunKeepaliveAcrossTransientRetryLifecycle(t *testing.T) {
 // If workTurnEnded never persists a WaitTransient row, the pre-triage window ends at the 45s hard cap.
 func TestChannelRunTransientPreTriageHardCapReleases(t *testing.T) {
 	s, h, sent, r, clock := endedRunHub(t)
+	s.work.switches = &TriageSwitches{TransientRetry: new(true)}
 	f := h.Hub.(*fakeHub)
 	ctx := context.Background()
 	t0 := s.channels().Now()
@@ -181,6 +183,7 @@ func TestChannelRunTransientPreTriageHardCapReleases(t *testing.T) {
 // If a delivered continuation never turns the session Working, the post-send window ends at the 30s hard cap.
 func TestChannelRunTransientPostSendHardCapReleases(t *testing.T) {
 	s, h, sent, r, clock := endedRunHub(t)
+	s.work.switches = &TriageSwitches{TransientRetry: new(true)}
 	f := h.Hub.(*fakeHub)
 	ctx := context.Background()
 	t0 := s.channels().Now()
@@ -329,6 +332,7 @@ func TestChannelRunTransientStopPolicyReleasesImmediately(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, h, sent, r, _ := endedRunHub(t)
+			s.work.switches = &TriageSwitches{TransientRetry: new(true)}
 			t0 := s.channels().Now()
 			h.items = transientFailedItems(tc.errText)
 			sess := transientChannelSession(t0, tc.errText, proto.TurnErrorTransient)

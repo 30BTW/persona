@@ -443,7 +443,7 @@ func (h *hubClient) channels(ctx context.Context) ([]channel.View, error) {
 
 // triageSwitches are the hub's session triage switches (GET /api/v1/agents/triage, docs/assistant/agent-work.md "Switches"): whether
 // it triages an agent's stopped turn at all, and whether it goes on ("Continue") after a transient model error
-// (transient_retry, unset: on, also with the triage off) or once a usage limit resets (auto_continue).
+// (transient_retry, unset: off, also with the triage off) or once a usage limit resets (auto_continue).
 type triageSwitches struct {
 	Enabled        bool  `json:"enabled"`
 	AutoContinue   bool  `json:"auto_continue"`
@@ -457,10 +457,14 @@ func triageOff() triageSwitches {
 }
 
 // transientOn: the hub continues a transient model error by itself.
-func (sw triageSwitches) transientOn() bool { return sw.TransientRetry == nil || *sw.TransientRetry }
+func (sw triageSwitches) transientOn() bool { return sw.TransientRetry != nil && *sw.TransientRetry }
 
 func (h *hubClient) triage(ctx context.Context) (triageSwitches, error) {
-	return read[triageSwitches](ctx, h, "/api/v1/agents/triage")
+	sw, err := read[triageSwitches](ctx, h, "/api/v1/agents/triage")
+	if err == nil && sw.TransientRetry == nil {
+		sw.TransientRetry = new(true) // Only older managers omit the field, meaning on.
+	}
+	return sw, err
 }
 
 // interrupt stops the conversation's turn (the app's "Stop" button).

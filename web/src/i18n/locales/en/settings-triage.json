@@ -8,6 +8,7 @@
   "publish": "Publish",
   "not_yet": "Not yet",
   "temporary_error": "Temporary model error",
+  "usage_reset": "Usage limit resets",
   "send_continue": "Asks it to continue",
   "keeps_going": "Agent continues",
   "waiting_for_deploy": "Waiting for deployment",

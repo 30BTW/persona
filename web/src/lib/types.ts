@@ -326,7 +326,7 @@ export interface TriageSwitches {
   reply_reminder?: boolean;
   /** How long after the user saw it the reminder goes out, in minutes (the hub's default when absent). */
   reply_reminder_minutes?: number;
-  /** Continue after transient model errors (#3208): on when absent, and independent of `enabled`. */
+  /** Independent of `enabled`. New managers send false by default. Omission on older managers means true. */
   transient_retry?: boolean;
 }
 
