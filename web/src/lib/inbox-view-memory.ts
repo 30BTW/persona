@@ -1,7 +1,8 @@
 // Transient Inbox view state belongs to a browser history entry, not to the item's URL. The entry carries only an
 // identifier; its snapshot lives in this page's memory. Thus a fresh navigation (and a reload) starts clean, while Back
 // after another route remounts the Inbox can put back what that entry showed. Updates never write browser history.
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from "react";
+import { credentialOwner, onCredentialChange, subscribeCredentialOwner } from "./api";
 import { uuid } from "./format";
 import type { BarChoice } from "./inbox-bar";
 import { takeReturn } from "./router";
@@ -9,6 +10,9 @@ import { takeReturn } from "./router";
 const ENTRY = "personaInboxView";
 const SETTLE_MS = 1500;
 const READER = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+const TOKEN_KEY = "persona.token";
+const EPOCH_KEY = "persona.credentialEpoch";
+const VIEW_TOKEN_KEY = "persona.viewToken";
 
 type ChainPlace = { item: string; open: boolean };
 /** The section bar's choice (#9053), the one a search put aside, and the one an item opened from inside the Inbox moved
@@ -54,6 +58,147 @@ const entries = new Map<string, ViewState>();
 let load = uuid();
 let nextEntry = 0;
 
+let observedOwner = "";
+let observedStorage = "";
+let resetGeneration = 0;
+let credentialSubscribed = false;
+let syncingCredential = false;
+const resetListeners = new Set<() => void>();
+
+function readCredentialOwner(): string {
+  if (typeof credentialOwner !== "function") return "";
+  try {
+    return credentialOwner();
+  } catch {
+    return "";
+  }
+}
+
+function readStorageSnapshot(): string {
+  let token = "";
+  let epoch = "";
+  let viewToken = "";
+  try {
+    if (typeof localStorage !== "undefined") {
+      token = localStorage.getItem(TOKEN_KEY) ?? "";
+      epoch = localStorage.getItem(EPOCH_KEY) ?? "";
+    }
+  } catch {
+    // Blocked localStorage falls back to in-memory credentialOwner tracking.
+  }
+  try {
+    if (typeof sessionStorage !== "undefined") {
+      viewToken = sessionStorage.getItem(VIEW_TOKEN_KEY) ?? "";
+    }
+  } catch {
+    // Blocked sessionStorage falls back to in-memory credentialOwner tracking.
+  }
+  return `${token}\0${epoch}\0${viewToken}`;
+}
+
+function clearEntriesForCredentialChange(): void {
+  entries.clear();
+  load = uuid();
+  nextEntry = 0;
+  resetGeneration++;
+  if (!syncingCredential) resetListeners.forEach((listener) => listener());
+}
+
+function handleCredentialChange(owner?: string): void {
+  const nextOwner = owner || readCredentialOwner();
+  const nextStorage = readStorageSnapshot();
+  if (nextOwner) {
+    if (nextOwner === observedOwner) return;
+    observedOwner = nextOwner;
+    observedStorage = nextStorage;
+    clearEntriesForCredentialChange();
+    return;
+  }
+  observedStorage = nextStorage;
+  clearEntriesForCredentialChange();
+}
+
+function ensureCredentialSubscription(): void {
+  if (credentialSubscribed) return;
+  credentialSubscribed = true;
+  observedStorage = readStorageSnapshot();
+  // Anchor the current credential owner before subscribing so an initial cold-start
+  // credentialOwner() read never triggers a false clear.
+  observedOwner = readCredentialOwner();
+  let subscribed = false;
+  if (typeof window !== "undefined" && typeof subscribeCredentialOwner === "function") {
+    try {
+      subscribeCredentialOwner(() => handleCredentialChange());
+      subscribed = true;
+    } catch {
+      // Fall back to onCredentialChange and storage listener under partial mocks.
+    }
+  }
+  if (!subscribed && typeof onCredentialChange === "function") {
+    try {
+      onCredentialChange(handleCredentialChange);
+    } catch {
+      // Partial ./api test mocks may omit credential subscription hooks.
+    }
+  }
+  if (!subscribed && typeof window !== "undefined") {
+    window.addEventListener("storage", () => {
+      const nextOwner = readCredentialOwner();
+      if (nextOwner) {
+        if (nextOwner !== observedOwner) {
+          observedOwner = nextOwner;
+          observedStorage = readStorageSnapshot();
+          clearEntriesForCredentialChange();
+        }
+        return;
+      }
+      const nextStorage = readStorageSnapshot();
+      if (nextStorage !== observedStorage) {
+        observedStorage = nextStorage;
+        clearEntriesForCredentialChange();
+      }
+    });
+  }
+}
+
+function syncCredentialOwner(): string {
+  ensureCredentialSubscription();
+  syncingCredential = true;
+  try {
+    const nextOwner = readCredentialOwner();
+    if (nextOwner) {
+      if (nextOwner !== observedOwner) {
+        observedOwner = nextOwner;
+        observedStorage = readStorageSnapshot();
+        clearEntriesForCredentialChange();
+      }
+      return observedOwner;
+    }
+    const nextStorage = readStorageSnapshot();
+    if (nextStorage !== observedStorage) {
+      observedStorage = nextStorage;
+      clearEntriesForCredentialChange();
+    }
+    return observedStorage;
+  } finally {
+    syncingCredential = false;
+  }
+}
+
+function subscribeCredentialReset(listener: () => void): () => void {
+  ensureCredentialSubscription();
+  resetListeners.add(listener);
+  return () => {
+    resetListeners.delete(listener);
+  };
+}
+
+function getCredentialResetGeneration(): number {
+  return resetGeneration;
+}
+
+ensureCredentialSubscription();
+
 function emptyState(): ViewState {
   // every visit opens on Needs you (docs/assistant/inbox.md "Section bar")
   return { query: "", bar: { chosen: "action", saved: null, landedFrom: null }, toggled: new Set(), scrollTop: 0, chain: null, original: null };
@@ -81,18 +226,27 @@ function currentEntryId(): string | null {
 }
 
 class ViewMemory implements InboxViewMemory {
+  private owner: string;
+  private generation: number;
   private id: string | null;
   private state: ViewState;
   private returned = false;
-  private version = 0;
+  private version: number;
 
-  constructor(returned: boolean) {
+  constructor(returned: boolean, initialVersion = 0) {
+    this.owner = syncCredentialOwner();
+    this.generation = resetGeneration;
+    this.version = initialVersion;
     this.id = currentEntryId();
     // Merely mounting again on the same entry is a fresh visit. Only the router's Back / Forward marker brings a
     // snapshot back; this also keeps a test, a reload and a plain remount from picking up the previous mount's state.
     const saved = returned && this.id ? entries.get(this.id) : undefined;
     this.returned = saved !== undefined;
     this.state = saved ? copyState(saved) : emptyState();
+  }
+
+  matchesSession(owner: string, generation: number): boolean {
+    return this.owner === owner && this.generation === generation;
   }
 
   get restored(): boolean {
@@ -162,6 +316,17 @@ class ViewMemory implements InboxViewMemory {
   /** Change entries before children initialize from the view. Only Back / Forward to an item reads its saved snapshot;
    *  a push carries the view on screen, and Back to the always-mounted list keeps its current place. */
   enter(returned: boolean, item: boolean): void {
+    const currentOwner = syncCredentialOwner();
+    if (!this.matchesSession(currentOwner, resetGeneration)) {
+      this.owner = currentOwner;
+      this.generation = resetGeneration;
+      this.id = currentEntryId() ?? `${load}:i${++nextEntry}`;
+      this.returned = false;
+      this.state = emptyState();
+      this.version++;
+      entries.set(this.id, this.state);
+      return;
+    }
     const actual = currentEntryId();
     if (this.id === actual) return;
     if (this.id) entries.set(this.id, this.state);
@@ -176,6 +341,8 @@ class ViewMemory implements InboxViewMemory {
   }
 
   attach(): void {
+    const currentOwner = syncCredentialOwner();
+    if (!this.matchesSession(currentOwner, resetGeneration)) return;
     if (typeof history === "undefined") return;
     if (!this.id) this.id = `${load}:i${++nextEntry}`;
     // `enter` has already chosen the snapshot during render. The effect only stamps a newly pushed entry; in particular
@@ -185,21 +352,33 @@ class ViewMemory implements InboxViewMemory {
   }
 
   detach(): void {
+    const currentOwner = syncCredentialOwner();
+    if (!this.matchesSession(currentOwner, resetGeneration)) return;
     if (this.id) entries.set(this.id, this.state);
   }
 }
 
 /** Tests: forget every entry and start another page load. Identifiers already in history are deliberately left alone. */
 export function resetInboxViewMemoryForTests(): void {
+  ensureCredentialSubscription();
   entries.clear();
   load = uuid();
   nextEntry = 0;
+  resetGeneration++;
+  observedOwner = readCredentialOwner();
+  observedStorage = readStorageSnapshot();
 }
 
 /** The page owns entry attachment. `id` and `manager` make an in-Inbox row navigation attach the pushed entry too. */
 export function useInboxViewMemory(id?: string, manager?: string): InboxViewMemory {
+  useSyncExternalStore(subscribeCredentialReset, getCredentialResetGeneration, getCredentialResetGeneration);
+  const currentOwner = syncCredentialOwner();
   const ref = useRef<ViewMemory | null>(null);
-  if (!ref.current) ref.current = new ViewMemory(takeReturn());
+  if (!ref.current) {
+    ref.current = new ViewMemory(takeReturn());
+  } else if (!ref.current.matchesSession(currentOwner, resetGeneration)) {
+    ref.current = new ViewMemory(false, ref.current.revision + 1);
+  }
   const memory = ref.current;
   // navigate and popstate update the address before React draws. Choose the entry now, before InboxList's and Chain's
   // useState initializers read it; the layout effect below only stamps a new entry after the commit.
@@ -217,8 +396,14 @@ export const InboxViewMemoryContext = createContext<InboxViewMemory | null>(null
 export function useInboxView(): InboxViewMemory {
   const shared = useContext(InboxViewMemoryContext);
   const own = useRef<ViewMemory | null>(null);
-  if (!own.current) own.current = new ViewMemory(false);
-  return shared ?? own.current;
+  if (shared) return shared;
+  const currentOwner = syncCredentialOwner();
+  if (!own.current) {
+    own.current = new ViewMemory(false);
+  } else if (!own.current.matchesSession(currentOwner, resetGeneration)) {
+    own.current = new ViewMemory(false, own.current.revision + 1);
+  }
+  return own.current;
 }
 
 /** Put a list back where its entry was, retrying while late items grow its content. The reader can take over at once.
