@@ -20,6 +20,22 @@ import Testing
         #expect(JSON.compareOccurrenceTimes("not a time", "2026-11-15T10:20:30Z") == nil)
     }
 
+    @Test func decodesDatesBeyond32BitEpochRanges() throws {
+        for (text, expected) in [
+            ("1900-01-01T00:00:00Z", -2_208_988_800.0),
+            ("2026-12-23T15:00:00.125+08:00", 1_798_009_200.125),
+            ("2038-01-19T03:14:08Z", 2_147_483_648.0),
+            ("9999-12-31T23:59:59Z", 253_402_300_799.0),
+        ] {
+            let date = Date(timeIntervalSince1970: expected)
+            let data = try JSONEncoder().encode(text)
+            #expect(try JSON.decoder.decode(Date.self, from: data) == date)
+            #expect(JSON.internetDate(text) == date)
+            #expect(JSON.parseStrictRFC3339Nano(text) == date)
+        }
+        #expect(JSON.parseStrictRFC3339Nano("2026-12-23T07:00:00.9999999999Z") == nil)
+    }
+
     @Test func parsesStrictRFC3339NanoWithoutLosingPrecision() throws {
         let micro = try #require(JSON.parseStrictRFC3339Nano("2026-12-23T07:00:00.123456Z"))
         #expect(abs(micro.timeIntervalSince1970 - (1_798_009_200 + 0.123456)) < 0.000_001)

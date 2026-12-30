@@ -227,8 +227,8 @@ public nonisolated enum JSON {
             return nil
         }
         guard i == n else { return nil }
-        let seconds = daysFromCivil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second - offset
-        return Date(timeIntervalSince1970: Double(seconds * 1000 + millis) / 1000)
+        let seconds = unixSeconds(year, month, day, hour, minute, second, offset)
+        return Date(timeIntervalSince1970: Double(seconds * 1000 + Int64(millis)) / 1000)
     }
 
     /// Strict RFC 3339 parser preserving up to 9 fractional digits (Go RFC3339Nano) without ICU.
@@ -260,9 +260,9 @@ public nonisolated enum JSON {
                 i += 1
                 let start = i
                 while i < n, b[i] &- 0x30 < 10 {
+                    guard i - start < 9 else { return nil }
                     nanos = nanos * 10 + Int(b[i] &- 0x30)
                     i += 1
-                    if i - start > 9 { return nil }
                 }
                 let digits = i - start
                 guard digits > 0 else { return nil }
@@ -281,7 +281,7 @@ public nonisolated enum JSON {
                 return nil
             }
             guard i == n else { return nil }
-            let seconds = daysFromCivil(year, month, day) * 86400 + hour * 3600 + minute * 60 + second - offset
+            let seconds = unixSeconds(year, month, day, hour, minute, second, offset)
             return Date(timeIntervalSince1970: Double(seconds)).addingTimeInterval(Double(nanos) / 1_000_000_000)
         }
     }
@@ -365,6 +365,14 @@ public nonisolated enum JSON {
         case 4, 6, 9, 11: 30
         default: 31
         }
+    }
+
+    // On arm64_32, Int overflows even for modern dates in milliseconds. Widen before scaling days to seconds.
+    private static func unixSeconds(
+        _ year: Int, _ month: Int, _ day: Int, _ hour: Int, _ minute: Int, _ second: Int, _ offset: Int
+    ) -> Int64 {
+        let days = Int64(daysFromCivil(year, month, day))
+        return days * 86_400 + Int64(hour * 3600 + minute * 60 + second - offset)
     }
 
     /// Days since 1970-01-01 of a proleptic Gregorian date (Howard Hinnant's `days_from_civil`).
