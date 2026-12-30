@@ -369,6 +369,14 @@ function roundSignal(items: readonly Item[], results?: ReadonlyMap<string, Item>
   return settled ? "settled" : false;
 }
 
+/** A stale background summary can absorb routine replay, never a new owner signal, a failure or a promotion. */
+export function canHideBackgroundReplay(it: Item): boolean {
+  if (it.supervisionUser || it.supervision_user || it.ownerAlertAttempt || it.unrecoveredError || it.protectedSpan ||
+    it.is_error || isRoundFailure(it)) return false;
+  if (it.kind === "tool_use" || it.kind === "tool_result") return roundSignal([it], undefined, undefined, true) !== "owner";
+  return it.kind === "thinking" || it.kind === "text" && it.role === "assistant" || (it.kind as string) === "turn_duration";
+}
+
 /** Finished assistant prose for the owner: no progress narration, heartbeat, runtime placeholder or cut-off error. */
 function isFormalReplyText(it: Item): boolean {
   if (it.role !== "assistant" || it.kind !== "text" || it.narration || it.codex_heartbeat_quiet || it.is_error || it.model_refusal) return false;
