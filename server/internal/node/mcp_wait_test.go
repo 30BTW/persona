@@ -67,9 +67,9 @@ func TestNodeServeDispatchesMCPWait(t *testing.T) {
 	}
 	t.Cleanup(n.starts.close)
 	n.logger.SetOutput(io.Discard)
-	n.hubMCPWait.Store(true)
+	n.mcpWaits.Enable(true)
 	conn := &mcpWaitRecordingConn{}
-	id, pending := n.mcpWaits.Begin(conn, n.hubMCPWait.Load())
+	id, pending := n.mcpWaits.Begin(conn)
 	if pending == nil {
 		t.Fatal("the opted-in call was not registered")
 	}
@@ -137,8 +137,8 @@ func TestMCPWaitNonReadingClientDoesNotBlockHub(t *testing.T) {
 
 	n := &Node{}
 
-	n.hubMCPWait.Store(true)
-	id, pending := n.mcpWaits.Begin(nodeSide, n.hubMCPWait.Load())
+	n.mcpWaits.Enable(true)
+	id, pending := n.mcpWaits.Begin(nodeSide)
 	if pending == nil {
 		t.Fatal("the opted-in call was not registered")
 	}
@@ -234,7 +234,7 @@ func TestMCPWaitSocketRequiresClientOptIn(t *testing.T) {
 	for _, optedIn := range []bool{false, true} {
 		t.Run(map[bool]string{false: "old client", true: "opted in"}[optedIn], func(t *testing.T) {
 			n, _ := testNode(t)
-			n.hubMCPWait.Store(true)
+			n.mcpWaits.Enable(true)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			n2hR, n2hW := io.Pipe()

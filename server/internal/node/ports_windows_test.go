@@ -1,8 +1,6 @@
 package node
 
 import (
-	"github.com/nwverse/persona/server/internal/localport"
-
 	"bufio"
 	"context"
 	"fmt"
@@ -15,6 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/localport"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
 )
 
 // TestPortsHelper is the child TestScanListenersFindsAChildsServer starts: it serves a page on loopback, prints its
@@ -68,23 +69,23 @@ func TestScanListenersFindsAChildsServer(t *testing.T) {
 				t.Fatal("the helper did not listen")
 			}
 			// The pane: the test process is its shell, the helper its child.
-			procs, err := listProcs(context.Background())
+			procs, err := portscan.ListProcs(context.Background(), updateProcessArgv)
 			if err != nil {
 				t.Fatal(err)
 			}
-			found, err := scanListeners(context.Background(), procs, map[string][]int{"w1:p1": {1 << 30, os.Getpid()}}, nil, nil)
+			found, err := portscan.ScanListeners(context.Background(), procs, map[string][]int{"w1:p1": {1 << 30, os.Getpid()}}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			ls := found["w1:p1"]
-			i := slices.IndexFunc(ls, func(l listener) bool { return l.port == port })
+			i := slices.IndexFunc(ls, func(l portscan.Listener) bool { return l.Port() == port })
 			if i < 0 {
 				t.Fatalf("port %d not found in %+v", port, ls)
 			}
-			if ls[i].pid != cmd.Process.Pid || ls[i].cmd == "" {
+			if ls[i].PID() != cmd.Process.Pid || ls[i].Cmd() == "" {
 				t.Fatalf("listener = %+v, want pid %d", ls[i], cmd.Process.Pid)
 			}
-			if got := localport.Probe(context.Background(), port, ls[i].addr); !got.HTTP() || got.Title() != "Child" {
+			if got := localport.Probe(context.Background(), port, ls[i].Addr()); !got.HTTP() || got.Title() != "Child" {
 				t.Fatalf("probe %+v", got)
 			}
 			// Another pane, rooted at a sibling of the helper (not its ancestor), does not get it.
@@ -94,14 +95,14 @@ func TestScanListenersFindsAChildsServer(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = sib.Process.Kill(); _ = sib.Wait() })
-			if procs, err = listProcs(context.Background()); err != nil { // the table again: it has the sibling now
+			if procs, err = portscan.ListProcs(context.Background(), updateProcessArgv); err != nil { // the table again: it has the sibling now
 				t.Fatal(err)
 			}
-			other, err := scanListeners(context.Background(), procs, map[string][]int{"w2:p1": {1 << 30, sib.Process.Pid}}, nil, nil)
+			other, err := portscan.ScanListeners(context.Background(), procs, map[string][]int{"w2:p1": {1 << 30, sib.Process.Pid}}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if slices.ContainsFunc(other["w2:p1"], func(l listener) bool { return l.port == port }) {
+			if slices.ContainsFunc(other["w2:p1"], func(l portscan.Listener) bool { return l.Port() == port }) {
 				t.Fatalf("a sibling's pane got the helper's port: %+v", other["w2:p1"])
 			}
 		})

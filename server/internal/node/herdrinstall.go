@@ -54,9 +54,6 @@ var errHerdrInstalling = errors.New("正在安装 herdr " + herdrRelease.Version
 // herdrInstaller is the single-flight install state machine (termhost/herdr/installer.go); the node keeps release config and install/start callbacks.
 type herdrInstaller = herdr.Installer
 
-// setHerdrAutoinstall is the hub's word (node.configure herdr_autoinstall).
-func (n *Node) setHerdrAutoinstall(on bool) { n.hinstall.SetAuto(on) }
-
 // herdrInstalling says whether an install runs now and why the last one failed ("" when it did not): herdr.server.status.
 func (n *Node) herdrInstalling() (bool, string) {
 	running, err := n.hinstall.Status()

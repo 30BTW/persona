@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -69,13 +70,17 @@ func (w *MCPWait) Finish(response any) {
 // MCPWaits owns the local MCP calls that asked for progress updates, keyed by opaque per-call id.
 // Its zero value is ready to use and has the same per-Node lifetime the node root held before.
 type MCPWaits struct {
+	on    atomic.Bool
 	mu    sync.Mutex
 	waits map[string]*MCPWait
 }
 
+// Enable says whether the hub relays progress updates: without it Begin registers nothing and a call gets one response.
+func (r *MCPWaits) Enable(on bool) { r.on.Store(on) }
+
 // Begin registers a wait when the manager has enabled MCP wait events.
-func (r *MCPWaits) Begin(conn net.Conn, enabled bool) (string, *MCPWait) {
-	if !enabled {
+func (r *MCPWaits) Begin(conn net.Conn) (string, *MCPWait) {
+	if !r.on.Load() {
 		return "", nil
 	}
 	w := &MCPWait{conn: conn}

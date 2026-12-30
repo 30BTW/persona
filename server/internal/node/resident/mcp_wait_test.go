@@ -28,8 +28,9 @@ func (c *recordingConn) String() string { return c.buf.String() }
 
 func TestMCPWaitUpdateHeldAcrossFinishWritesNothing(t *testing.T) {
 	waits := &MCPWaits{}
+	waits.Enable(true)
 	conn := &recordingConn{}
-	id, pending := waits.Begin(conn, true)
+	id, pending := waits.Begin(conn)
 	if pending == nil {
 		t.Fatal("the opted-in call was not registered")
 	}
@@ -58,10 +59,11 @@ func TestMCPWaitLocalLinesStopAtFinalResponse(t *testing.T) {
 	nodeSide, clientSide := net.Pipe()
 	defer nodeSide.Close()
 	defer clientSide.Close()
-	if id, pending := waits.Begin(nodeSide, false); id != "" || pending != nil {
+	if id, pending := waits.Begin(nodeSide); id != "" || pending != nil {
 		t.Fatal("a hub without mcp_wait_v1 must keep the single-response protocol")
 	}
-	id, pending := waits.Begin(nodeSide, true)
+	waits.Enable(true)
+	id, pending := waits.Begin(nodeSide)
 	if id == "" || pending == nil {
 		t.Fatal("an opted-in call on a capable hub was not registered")
 	}
@@ -136,7 +138,8 @@ func TestMCPWaitUpdateDoesNotWaitBehindFinalWrite(t *testing.T) {
 	nodeSide, client := mcpWaitSocketPair(t)
 	conn := &mcpWaitFinalSignalConn{Conn: nodeSide, entered: make(chan struct{})}
 	waits := &MCPWaits{}
-	id, pending := waits.Begin(conn, true)
+	waits.Enable(true)
+	id, pending := waits.Begin(conn)
 	if pending == nil {
 		t.Fatal("the opted-in call was not registered")
 	}
@@ -246,6 +249,7 @@ func mcpWaitSocketPair(t *testing.T) (nodeSide, client *net.UnixConn) {
 
 func TestHandleEventIgnoresOtherEvents(t *testing.T) {
 	waits := &MCPWaits{}
+	waits.Enable(true)
 	if waits.HandleEvent("terminal.input", json.RawMessage(`{}`)) {
 		t.Fatal("a non-MCP-wait event must continue down the dispatch chain")
 	}

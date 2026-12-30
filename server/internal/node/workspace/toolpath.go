@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // VersionManagerShims returns the existing shims directories of mise and asdf, where their data-directory
@@ -101,4 +102,69 @@ func NormalizeExtraDirs(home string, dirs []string) []string {
 		}
 	}
 	return keep
+}
+
+// ToolPath is the PATH of the node process: the one New made, and the hub's machines[].extra_path directories in front.
+type ToolPath struct {
+	mu   sync.Mutex
+	base *string
+	dirs []string
+}
+
+// NodePath is the one of this process, as PATH is. It outlives a hub connection.
+var NodePath = &ToolPath{}
+
+// Reset makes path the node's PATH without configured directories.
+func (p *ToolPath) Reset(path string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.base, p.dirs = &path, nil
+}
+
+// WithoutExtra strips the configured directories while path still is what Reset or SetExtra produced.
+func (p *ToolPath) WithoutExtra(path string) (base string, resident bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.base == nil || path != p.joined() {
+		return path, false
+	}
+	return *p.base, true
+}
+
+// SetExtra puts dirs at the front of PATH in place of the ones configured before; false when they are the same.
+func (p *ToolPath) SetExtra(home string, dirs []string) bool {
+	keep := NormalizeExtraDirs(home, dirs)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.base == nil {
+		base := os.Getenv("PATH")
+		p.base = &base
+	}
+	if slices.Equal(keep, p.dirs) {
+		return false
+	}
+	p.dirs = keep
+	os.Setenv("PATH", p.joined())
+	return true
+}
+
+func (p *ToolPath) joined() string {
+	list := slices.Clone(p.dirs)
+	if *p.base != "" { // an empty one would add "", the working directory
+		list = append(list, *p.base)
+	}
+	return strings.Join(list, string(os.PathListSeparator))
+}
+
+// ToolDirs are the configured directories followed by the version managers' shims (the herdr server's environment).
+func (p *ToolPath) ToolDirs(home string) []string {
+	p.mu.Lock()
+	dirs := slices.Clone(p.dirs)
+	p.mu.Unlock()
+	for _, d := range VersionManagerShims(home, os.Getenv) {
+		if !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
 }

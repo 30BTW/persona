@@ -214,7 +214,7 @@ func (n *Node) taskTerminalAtRest(ctx context.Context, target devicewire.TaskTer
 	if m.bgWait || len(m.queue) > 0 || len(m.bg) > 0 || m.loop != nil ||
 		slices.ContainsFunc(n.subagents(id), func(a proto.Subagent) bool { return a.Running }) ||
 		slices.ContainsFunc(n.workflows(id, m.wf, m.wfScript), func(w proto.Workflow) bool { return w.Running }) ||
-		len(n.portsOf(pane)) > 0 {
+		len(n.ports.PanePorts(pane)) > 0 {
 		return false
 	}
 	if agent.Agent == "codex" {

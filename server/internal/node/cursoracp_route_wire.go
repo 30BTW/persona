@@ -20,34 +20,18 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func (n *Node) setCursorACP(on bool) {
-	cursor.SwitchACP(&n.cursorACPOff, on, n.runtimePeer())
-}
-
 func (n *Node) setCursorDefaultPermissionMode(mode string) {
-	mode = cursor.NormalizeDefaultMode(mode)
-	v := mode
-	n.cursorDefaultMode.Store(&v)
-	if n.runtimeHost != nil {
+	mode = n.cursorStarts.SetDefaultMode(mode)
+	if n.runtimeHost != nil { // outlives this connection: its bridge starts with the mode while no hub is connected
 		n.runtimeHost.setCursorACPDefaultMode(mode)
 	}
 }
 
-func (n *Node) cursorDefaultPermissionMode() string {
-	if p := n.cursorDefaultMode.Load(); p != nil && cursor.ACPPermissionModes.Has(*p) {
-		return *p
-	}
-	return proto.ModeBypass
-}
+// cursorDefaultPermissionMode is what a bridge that starts during this connection takes (runtimeEndpoint).
+func (n *Node) cursorDefaultPermissionMode() string { return n.cursorStarts.DefaultMode() }
 
 func (n *Node) cursorACPEnabled() bool {
-	if n == nil {
-		return false
-	}
-	if n.cursorACPOff.Load() {
-		return false
-	}
-	return cursor.ACPEnabled(n.dir)
+	return n != nil && n.cursorStarts.ACP() && cursor.ACPEnabled(n.dir)
 }
 
 func (n *Node) isCursorACPSession(id string) bool {
@@ -351,7 +335,7 @@ func (n *Node) assistantSendCursorACP(ctx context.Context, h *runtimeConn, id, c
 	if strings.EqualFold(model, "default") {
 		model = ""
 	}
-	mode = cursor.NormalizeAssistantMode(mode, id == "", n.cursorDefaultPermissionMode)
+	mode = cursor.NormalizeAssistantMode(mode, id == "", n.cursorStarts.DefaultMode)
 	resolvedModel := model
 	if resolvedModel != "" {
 		if concrete, err := n.cursorPaneStartModel(ctx, cmp.Or(launcher, cursorAgent), resolvedModel, eff); err == nil && concrete != "" {

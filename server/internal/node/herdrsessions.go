@@ -148,12 +148,11 @@ func (n *Node) noteHerdrSessionID(sid, sess string) {
 		return
 	}
 	n.mu.Lock()
-	if !n.herdrBlocked.Has(sess) {
-		n.mu.Unlock()
+	changed := n.herdrBlocked.Has(sess) && n.herdrBlocked.NoteID(sid, sess)
+	n.mu.Unlock()
+	if !changed { // every list names the sessions again: nothing to write, and the offline list stays
 		return
 	}
-	n.herdrBlocked.NoteID(sid, sess)
-	n.mu.Unlock()
 	n.saveBlockedHerdrSessions()
 	forgetOfflineScan()
 }

@@ -389,12 +389,37 @@ func WithAssistantCap(ls []proto.Launcher, capable bool) []proto.Launcher {
 // assistant (WithAssistantCap). The hub has to list the launchers again when it connects, else it goes on refusing Cursor.
 func LendsAssistantCap(runtime string) bool { return runtime == cursorACPRuntimeID }
 
-// SwitchACP sets the manager's cursor_acp switch. What the launchers can run changes with it, so a change is announced
+// StartSettings are the manager's settings of new Cursor sessions on one connection. The zero value starts them through
+// ACP in bypassPermissions.
+type StartSettings struct {
+	acpOff atomic.Bool
+	mode   atomic.Pointer[string]
+}
+
+// SetACP sets the manager's cursor_acp switch. What the launchers can run changes with it, so a change is announced
 // to hub (nil: none connected) as launchers.changed.
-func SwitchACP(off *atomic.Bool, on bool, hub *rpc.Peer) {
-	if off.Swap(!on) == on && hub != nil {
+func (s *StartSettings) SetACP(on bool, hub *rpc.Peer) {
+	if s.acpOff.Swap(!on) == on && hub != nil {
 		_ = hub.Notify("launchers.changed", buswire.None{})
 	}
+}
+
+// ACP reports whether new sessions may start through ACP (off: in a terminal pane).
+func (s *StartSettings) ACP() bool { return !s.acpOff.Load() }
+
+// SetDefaultMode takes the permission mode of a session started without one, and returns it normalized.
+func (s *StartSettings) SetDefaultMode(mode string) string {
+	mode = NormalizeDefaultMode(mode)
+	s.mode.Store(&mode)
+	return mode
+}
+
+// DefaultMode is the permission mode of a session started without one.
+func (s *StartSettings) DefaultMode() string {
+	if p := s.mode.Load(); p != nil {
+		return *p
+	}
+	return proto.ModeBypass
 }
 
 // ValidateAssistantSend checks Cursor ACP assistant pre-flight constraints before starting or sending a turn.

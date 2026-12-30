@@ -296,7 +296,7 @@ func TestHerdrAtNodeStartWaitsForTheHub(t *testing.T) {
 	if fl.starts.Load() != 0 {
 		t.Fatal("started before the hub said")
 	}
-	n.setHerdrAutostart(false)
+	n.hstart.SetAutostart(false)
 	<-done
 	if fl.starts.Load() != 0 {
 		t.Fatal("started although turned off")

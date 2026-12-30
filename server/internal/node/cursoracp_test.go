@@ -1160,7 +1160,7 @@ func TestCursorACPRealLiveModelEffortAndStreaming(t *testing.T) {
 	t.Setenv("PERSONA_CURSOR_HOME", filepath.Join(realHome, ".cursor"))
 	home := t.TempDir()
 	n, _, _, getNotifies, _ := setupCursorACPTestNodeWithEvents(t, home, nil)
-	n.setCursorACP(true)
+	n.cursorStarts.SetACP(true, n.runtimePeer())
 	workDir := t.TempDir()
 
 	liveCall := func(method string, params any) (json.RawMessage, error) {
@@ -1333,7 +1333,7 @@ func TestCursorACPRealLiveReadonlyPlanMode(t *testing.T) {
 		cardMu.Unlock()
 		return proto.Resolution{Approve: new(false), Feedback: "read-only test rejected card"}
 	})
-	n.setCursorACP(true)
+	n.cursorStarts.SetACP(true, n.runtimePeer())
 	workDir := t.TempDir()
 	const token = "READONLY_LIVE_TOKEN_9876"
 	if err := os.WriteFile(filepath.Join(workDir, "target.txt"), []byte(token+"\n"), 0o600); err != nil {

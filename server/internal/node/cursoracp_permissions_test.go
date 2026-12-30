@@ -62,14 +62,14 @@ func TestCursorDefaultPermissionModeConfigurePreservesClaudeDirs(t *testing.T) {
 	if !slices.Contains(gotKnown, keep) {
 		t.Fatalf("knownClaudeDirs wiped on partial node.configure: got %v, want %q", gotKnown, keep)
 	}
-	if got := n.cursorDefaultPermissionMode(); got != proto.ModeBypass {
-		t.Fatalf("cursorDefaultPermissionMode = %q, want %q", got, proto.ModeBypass)
+	if got := n.cursorStarts.DefaultMode(); got != proto.ModeBypass {
+		t.Fatalf("default mode = %q, want %q", got, proto.ModeBypass)
 	}
 	if _, err := nodeCall(t, n, "node.configure", map[string]any{"cursor_default_permission_mode": "acceptEdits"}); err != nil {
 		t.Fatalf("node.configure acceptEdits: %v", err)
 	}
-	if got := n.cursorDefaultPermissionMode(); got != "acceptEdits" {
-		t.Fatalf("cursorDefaultPermissionMode after update = %q, want acceptEdits", got)
+	if got := n.cursorStarts.DefaultMode(); got != "acceptEdits" {
+		t.Fatalf("default mode after update = %q, want acceptEdits", got)
 	}
 }
 

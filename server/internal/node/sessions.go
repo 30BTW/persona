@@ -451,7 +451,7 @@ func (n *Node) livePaneRow(ctx context.Context, r *listedPane) {
 		return
 	}
 	n.placeIn(s, *a)
-	s.Ports = n.portsOf(a.PaneID)
+	s.Ports = n.ports.PanePorts(a.PaneID)
 	if !r.steps.placed() {
 		return
 	}
@@ -789,7 +789,7 @@ func (n *Node) pollAgents(ctx context.Context) {
 			decision = n.writerSnapshotDecision(pass.codexFacts())
 		}
 		if revs := n.publishGen(list, gen, n.sessionListIncompleteWithWriters(pass, true, decision.incomplete)); len(revs) > 0 {
-			n.kickPorts() // a tool call ran: it may have started (or stopped) a server (ports.go)
+			n.ports.Kick() // a tool call ran: it may have started (or stopped) a server (ports.go)
 		}
 		n.feedOwnerLines(list, pass) // the lines the Agents' transcripts gained, for the manager alone (ownerlines.go)
 	}

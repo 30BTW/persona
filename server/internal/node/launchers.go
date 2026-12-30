@@ -27,6 +27,7 @@ import (
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 
+	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/quota"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -52,6 +53,14 @@ func hasDiscoveredAgyWrapperEnv(name string) bool {
 	}
 	env, ok := mprobe.DefaultDiscovery.AgyEnv(name)
 	return ok && len(env) > 0
+}
+
+// setExtraPath puts the hub's machines[].extra_path directories at the front of PATH. A launcher may be found in them, or
+// no longer: the login shell is asked again.
+func (n *Node) setExtraPath(dirs []string) {
+	if workspace.NodePath.SetExtra(n.home, dirs) {
+		invalidateLauncherCache()
+	}
 }
 
 // invalidateLauncherCache clears cached shell/PATH launcher discovery after local environment

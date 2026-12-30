@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
@@ -286,7 +287,7 @@ func (f *ResidentFiles) handoverEnv(env []string, fds [4]int) []string {
 			continue
 		}
 		if p, ok := strings.CutPrefix(entry, "PATH="); ok {
-			if base, resident := withoutExtraPath(p); resident {
+			if base, resident := workspace.NodePath.WithoutExtra(p); resident {
 				entry = "PATH=" + base
 			}
 		}

@@ -146,7 +146,7 @@ func TestStartHerdrPaneNotFoundCooldownSharesRecycle(t *testing.T) {
 // ServerStop/restart their server or retry, and must return the actionable degraded refusal instead.
 func TestStartHerdrPaneNotFoundAutostartOffDoesNotRecycle(t *testing.T) {
 	n, f, _ := scriptHerdrPaneNotFoundStart(t)
-	n.setHerdrAutostart(false) // sets hstart.off and closes the said channel
+	n.hstart.SetAutostart(false) // sets hstart.off and closes the said channel
 
 	_, err := n.start(context.Background(), n.home, "claude", "", "", "w1", "", "", "", startID, "")
 	if err == nil {

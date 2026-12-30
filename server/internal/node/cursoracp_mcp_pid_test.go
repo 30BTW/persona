@@ -277,7 +277,7 @@ func TestCursorACPRealLiveMCPAndToolAttribution(t *testing.T) {
 	runtimeSock := filepath.Join(n.dir, "runtime.sock")
 	n.logger = log.New(io.Discard, "", 0)
 	n.setCursorHistory(false)
-	n.setCursorACP(true)
+	n.cursorStarts.SetACP(true, n.runtimePeer())
 
 	type recordedCall struct {
 		Method    string

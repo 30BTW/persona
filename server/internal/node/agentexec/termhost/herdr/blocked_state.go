@@ -42,18 +42,16 @@ func (b *BlockedState) ID(sid string) string {
 }
 
 // NoteID remembers a session-id -> named-session mapping and bounds the map.
-func (b *BlockedState) NoteID(sid, sess string) {
-	if sid == "" || sess == "" {
-		return
+func (b *BlockedState) NoteID(sid, sess string) (changed bool) {
+	if sid == "" || sess == "" || b.ids[sid] == sess {
+		return false
 	}
 	if b.ids == nil {
 		b.ids = map[string]string{}
 	}
-	if b.ids[sid] == sess {
-		return
-	}
 	b.ids[sid] = sess
 	TrimBlockedIDs(b.ids)
+	return true
 }
 
 // IDs returns a copy of the remembered mappings.

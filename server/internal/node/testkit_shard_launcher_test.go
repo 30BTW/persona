@@ -12,6 +12,7 @@ import (
 	"time"
 
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -112,7 +113,7 @@ func listFrom(t *testing.T, defs string) []proto.Launcher {
 func saveAndRestoreNodeLauncherState(t *testing.T) {
 	t.Helper()
 	origPath := os.Getenv("PATH")
-	resetExtraPath(origPath)
+	workspace.NodePath.Reset(origPath)
 
 	useTestDiscovery(t)
 	lastPathScan.Lock()
@@ -123,9 +124,7 @@ func saveAndRestoreNodeLauncherState(t *testing.T) {
 	t.Cleanup(func() {
 		scanLaunchersFunc = oldScanFn
 		_ = os.Setenv("PATH", origPath)
-		extraPath.mu.Lock()
-		extraPath.base, extraPath.dirs = nil, nil
-		extraPath.mu.Unlock()
+		workspace.NodePath = &workspace.ToolPath{}
 		lastPathScan.Lock()
 		lastPathScan.got = oldScan
 		lastPathScan.Unlock()

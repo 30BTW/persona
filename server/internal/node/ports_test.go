@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,8 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,10 +85,10 @@ func TestScanPortsFindsTheAgentsServer(t *testing.T) {
 	n := &Node{hosts: host.NewRegistry(h), panes: panes.SeededForTest(nil, map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}}, nil),
 		logger: log.New(os.Stderr, "", 0)}
 	ctx := context.Background()
-	if !n.scanPorts(ctx, false) {
+	if !n.ports.Scan(ctx, portSources{n}, n.logger.Printf, false) {
 		t.Fatal("the first scan with a server should be a change")
 	}
-	ps := n.portsOf("w1:p1")
+	ps := n.ports.PanePorts("w1:p1")
 	i := slices.IndexFunc(ps, func(p proto.Port) bool { return p.Port == port })
 	if i < 0 {
 		t.Fatalf("port %d not found in %+v", port, ps)
@@ -99,12 +96,12 @@ func TestScanPortsFindsTheAgentsServer(t *testing.T) {
 	if ps[i].Title != "Scanned" || ps[i].PID != os.Getpid() {
 		t.Fatalf("port = %+v", ps[i])
 	}
-	if n.scanPorts(ctx, false) {
+	if n.ports.Scan(ctx, portSources{n}, n.logger.Printf, false) {
 		t.Fatal("nothing changed: no push")
 	}
 	srv.Close()
-	n.scanPorts(ctx, false)
-	if slices.ContainsFunc(n.portsOf("w1:p1"), func(p proto.Port) bool { return p.Port == port }) {
+	n.ports.Scan(ctx, portSources{n}, n.logger.Printf, false)
+	if slices.ContainsFunc(n.ports.PanePorts("w1:p1"), func(p proto.Port) bool { return p.Port == port }) {
 		t.Fatal("a stopped server is still listed")
 	}
 }
@@ -131,8 +128,8 @@ func TestScanPortsLeavesOutAgentBehindAWrapper(t *testing.T) {
 		n, f, _ := herdrNode(t)
 		f.reply("pane.process_info", map[string]any{"process_info": map[string]any{"pane_id": "w1:p1", "foreground_processes": front}})
 		seedLiveAgents(n, map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}})
-		n.scanPorts(context.Background(), false)
-		if ps := n.portsOf("w1:p1"); slices.ContainsFunc(ps, func(p proto.Port) bool { return p.Port == port }) != child {
+		n.ports.Scan(context.Background(), portSources{n}, n.logger.Printf, false)
+		if ps := n.ports.PanePorts("w1:p1"); slices.ContainsFunc(ps, func(p proto.Port) bool { return p.Port == port }) != child {
 			t.Errorf("foreground child=%t: ports = %v", child, ps)
 		}
 		// Only the wrapper is reported. Resolve the Agent from the process tree before listing sockets.
@@ -163,116 +160,16 @@ func TestScanPortsLogsAFailureOnce(t *testing.T) {
 	path := os.Getenv("PATH")
 	t.Setenv("PATH", t.TempDir()) // no ps, no lsof
 	for range 3 {
-		n.scanPorts(ctx, false)
+		n.ports.Scan(ctx, portSources{n}, n.logger.Printf, false)
 	}
 	if got := strings.Count(logs.String(), "\n"); got != 1 {
 		t.Fatalf("3 failed scans logged %d lines:\n%s", got, logs.String())
 	}
 	t.Setenv("PATH", path)
-	n.scanPorts(ctx, false)
-	n.scanPorts(ctx, false)
+	n.ports.Scan(ctx, portSources{n}, n.logger.Printf, false)
+	n.ports.Scan(ctx, portSources{n}, n.logger.Printf, false)
 	if lines := strings.Split(strings.TrimSpace(logs.String()), "\n"); len(lines) != 2 || lines[1] != "ports: scanning again" {
 		t.Fatalf("after recovering:\n%s", logs.String())
-	}
-}
-
-// On macOS a kicked scan lists the sockets only while a process the agents own is new (#21939).
-func TestListenerCacheListsOnSweepsAndNewProcesses(t *testing.T) {
-	procs := map[int]portscan.Proc{
-		10: portscan.NewProc(1, "ttys001", "zsh"),
-		11: portscan.NewProc(10, "ttys001", "node"),
-	}
-	pids := func() []int { return slices.Sorted(maps.Keys(procs)) }
-	var listed int
-	open := []portscan.Listener{portscan.NewListener(11, 5173, "::1", "node")}
-	list := func(pids []int) ([]portscan.Listener, error) {
-		listed++
-		var out []portscan.Listener
-		for _, l := range open {
-			if slices.Contains(pids, l.PID()) {
-				out = append(out, l)
-			}
-		}
-		return out, nil
-	}
-	var c listenerCache
-	t0 := time.Unix(1_800_000_000, 0)
-	step := func(name string, at time.Duration, kicked bool, wantListed int, wantPorts ...int) {
-		t.Helper()
-		ls, err := c.listeners(pids(), procs, kicked, t0.Add(at), list)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		var ports []int
-		for _, l := range ls {
-			ports = append(ports, l.Port())
-		}
-		slices.Sort(ports)
-		if listed != wantListed || !slices.Equal(ports, wantPorts) {
-			t.Fatalf("%s: listed %d times, ports %v; want %d, %v", name, listed, ports, wantListed, wantPorts)
-		}
-	}
-	s := time.Second
-	step("first sweep", 0, false, 1, 5173)
-	step("kick while the processes are new", 4*s, true, 2, 5173)
-	step("kick, nothing new for portQuiet, the listing portSweep old", portscan.PortQuiet, true, 3, 5173)
-	step("kick, nothing new", portscan.PortQuiet+4*s, true, 3, 5173)
-	step("sweep", portscan.PortQuiet+5*s, false, 4, 5173)
-	step("kick after the sweep", portscan.PortQuiet+9*s, true, 4, 5173)
-
-	// A dev server starts: listed on the kicks after it appears, also once it listens a few seconds later.
-	procs[12] = portscan.NewProc(10, "ttys001", "next-server")
-	step("kick, a new process", 50*s, true, 5, 5173)
-	open = append(open, portscan.NewListener(12, 3000, "127.0.0.1", "next-server"))
-	step("kick, the new process listens", 54*s, true, 6, 3000, 5173)
-	step("kick, quiet again", 50*s+portscan.PortQuiet, true, 7, 3000, 5173) // the listing is 26 s old
-	step("kick, quiet, the listing new", 84*s, true, 7, 3000, 5173)
-
-	// An old process opens a port: the kicks reuse the listing until it is portSweep old.
-	open = append(open, portscan.NewListener(10, 8080, "0.0.0.0", "zsh"))
-	step("kick, an old process listens", 88*s, true, 7, 3000, 5173)
-	step("kick, the listing portSweep old", 80*s+portscan.PortSweep, true, 8, 3000, 5173, 8080)
-
-	// A process that exits takes its listeners out of the reused listing without a new one.
-	delete(procs, 12)
-	step("kick, a process exited", 99*s, true, 8, 5173, 8080)
-
-	// A pid seen again as another process is new.
-	procs[11] = portscan.NewProc(10, "ttys001", "python3")
-	step("kick, a reused pid", 103*s, true, 9, 5173, 8080)
-
-	// A failed listing is not reused: the next kick lists again, though the good one before it is new.
-	step("sweep", 140*s, false, 10, 5173, 8080)
-	fail := errors.New("lsof: exit status 2")
-	if _, err := c.listeners(pids(), procs, false, t0.Add(145*s), func([]int) ([]portscan.Listener, error) {
-		return nil, fail
-	}); err != fail {
-		t.Fatalf("failed listing: %v", err)
-	}
-	step("kick after a failure", 146*s, true, 11, 5173, 8080)
-}
-
-func TestListenerCacheListsEveryPortSweepUnderKicks(t *testing.T) {
-	procs := map[int]portscan.Proc{10: portscan.NewProc(1, "ttys001", "zsh")}
-	var at []time.Duration
-	var c listenerCache
-	t0 := time.Unix(1_800_000_000, 0)
-	end := 10 * time.Minute
-	for now := time.Duration(0); now <= end; now += portscan.PortKickGap {
-		if _, err := c.listeners([]int{10}, procs, now > 0, t0.Add(now), func([]int) ([]portscan.Listener, error) {
-			at = append(at, now)
-			return nil, nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for i, next := range append(at[1:], end) {
-		if gap := next - at[i]; gap >= portscan.PortSweep+portscan.PortKickGap {
-			t.Fatalf("a listing at %v, the next at %v: %v apart", at[i], next, gap)
-		}
-	}
-	if kicks := int(end/portscan.PortKickGap) + 1; len(at) > kicks/3 {
-		t.Fatalf("listed %d times in %d kicked scans", len(at), kicks)
 	}
 }
 
@@ -283,26 +180,15 @@ func TestAForwardToAGonePortAsksForAListing(t *testing.T) {
 	})
 	t.Cleanup(restore)
 	n := &Node{}
-	n.ports.kick = make(chan struct{}, 1)
-	if !n.mayReuseListing(true) || n.mayReuseListing(false) {
-		t.Fatal("only a kicked scan may reuse the listing")
-	}
 	_, err := n.portDial(context.Background(), json.RawMessage(`{"id":"st1","port":3000}`))
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != "port_gone" {
 		t.Fatalf("port.dial = %v", err)
 	}
 	select {
-	case <-n.ports.kick:
+	case <-n.ports.KickChan():
 	default:
 		t.Fatal("no scan asked for")
-	}
-	n.scanPorts(context.Background(), true) // no agents: it ends before listing anything
-	if n.mayReuseListing(true) {
-		t.Fatal("the scan after a gone port reused the listing")
-	}
-	if !n.mayReuseListing(true) {
-		t.Fatal("the recheck outlived its scan")
 	}
 }
 
@@ -342,85 +228,6 @@ func portOf(t *testing.T, u string) int {
 	return p
 }
 
-// Two panes, a server each: one scan asks each server once, and the next asks neither.
-func TestProbePanesKeepsEveryPanesProbes(t *testing.T) {
-	var hits [2]atomic.Int32
-	var ports [2]int
-	for i := range hits {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			hits[i].Add(1)
-			w.Header().Set("Content-Type", "text/html")
-			fmt.Fprintf(w, "<title>pane %d</title>", i)
-		}))
-		t.Cleanup(srv.Close)
-		ports[i] = portOf(t, srv.URL)
-	}
-	n := &Node{}
-	found := map[string][]portscan.Listener{
-		"w1:p1": {portscan.NewListener(101, ports[0], "127.0.0.1", "")},
-		"w1:p2": {portscan.NewListener(102, ports[1], "127.0.0.1", "")},
-	}
-	ctx := context.Background()
-	for range 2 {
-		got := n.probePanes(ctx, found)
-		if len(got["w1:p1"]) != 1 || len(got["w1:p2"]) != 1 {
-			t.Fatalf("ports = %+v", got)
-		}
-	}
-	if a, b := hits[0].Load(), hits[1].Load(); a != 1 || b != 1 {
-		t.Fatalf("two scans asked the servers %d and %d times, want once each", a, b)
-	}
-
-	// The second pane's server gone: its result goes, the first pane's stays.
-	delete(found, "w1:p2")
-	n.probePanes(ctx, found)
-	n.ports.mu.Lock()
-	_, kept := n.ports.probes["101:"+strconv.Itoa(ports[0])]
-	_, stale := n.ports.probes["102:"+strconv.Itoa(ports[1])]
-	n.ports.mu.Unlock()
-	if !kept || stale {
-		t.Fatalf("after the second pane went: first kept %v, second kept %v", kept, stale)
-	}
-	// No listener found anywhere: nothing is kept.
-	n.probePanes(ctx, nil)
-	n.ports.mu.Lock()
-	left := len(n.ports.probes)
-	n.ports.mu.Unlock()
-	if left != 0 {
-		t.Fatalf("%d results kept with no listener left", left)
-	}
-	if hits[0].Load() != 1 {
-		t.Fatalf("the first server was asked %d times", hits[0].Load())
-	}
-}
-
-// countingProcHost reports pids as a pane's foreground processes and counts the asks.
-type countingProcHost struct {
-	bareHost
-	mu    sync.Mutex
-	pids  []int
-	asked int
-}
-
-func (h *countingProcHost) PaneProcesses(context.Context, host.PaneRef) ([]int, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.asked++
-	return h.pids, nil
-}
-
-func (h *countingProcHost) set(pids ...int) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.pids = pids
-}
-
-func (h *countingProcHost) asks() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.asked
-}
-
 // startProc runs name args until the test ends (or it is stopped); its pid.
 func startProc(t *testing.T, name string, args ...string) *exec.Cmd {
 	t.Helper()
@@ -430,105 +237,4 @@ func startProc(t *testing.T, name string, args ...string) *exec.Cmd {
 	}
 	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
 	return cmd
-}
-
-// A pane's foreground processes are asked for once while its first process stays the same (#5515).
-func TestScanPortsAsksForAPanesProcessesOnce(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("ports are scanned on Linux and macOS")
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "<title>Kept</title>")
-	}))
-	defer srv.Close()
-	port := portOf(t, srv.URL)
-	lead := startProc(t, "sleep", "300") // the agent: not a shell, alive for the test
-	h := &countingProcHost{bareHost: bareHost{kind: host.Herdr}}
-	h.set(lead.Process.Pid, os.Getpid())
-	n := &Node{hosts: host.NewRegistry(h), panes: panes.SeededForTest(nil, map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}}, nil),
-		logger: log.New(os.Stderr, "", 0)}
-	ctx := context.Background()
-	hasPort := func() bool {
-		return slices.ContainsFunc(n.portsOf("w1:p1"), func(p proto.Port) bool { return p.Port == port })
-	}
-	for range 5 {
-		n.scanPorts(ctx, false)
-		if !hasPort() {
-			t.Fatalf("port %d not found in %+v", port, n.portsOf("w1:p1"))
-		}
-	}
-	if got := h.asks(); got != 1 {
-		t.Fatalf("5 scans asked the host %d times, want 1", got)
-	}
-
-	// The agent exits (a new one starts in the pane): asked again, and then kept again.
-	_ = lead.Process.Kill()
-	_ = lead.Wait()
-	next := startProc(t, "sleep", "300")
-	h.set(next.Process.Pid, os.Getpid())
-	n.scanPorts(ctx, false)
-	n.scanPorts(ctx, false)
-	if got := h.asks(); got != 2 {
-		t.Fatalf("after the first process changed: %d asks, want 2", got)
-	}
-	if !hasPort() {
-		t.Fatal("the server is no longer found after the new first process")
-	}
-
-	// A shell first is not kept: claude starting under it would be taken for one of the pane's servers.
-	sh := startProc(t, "sh", "-c", "sleep 300; :")
-	h.set(sh.Process.Pid, os.Getpid())
-	n.ports.roots = nil
-	n.scanPorts(ctx, false)
-	n.scanPorts(ctx, false)
-	if got := h.asks(); got != 4 {
-		t.Fatalf("with a shell first: %d asks, want 4 (asked on every scan)", got)
-	}
-
-	// A pane no longer live is forgotten.
-	seedLiveAgents(n, map[string]host.Agent{})
-	n.scanPorts(ctx, false)
-	if len(n.ports.roots) != 0 {
-		t.Fatalf("roots kept for a gone pane: %+v", n.ports.roots)
-	}
-}
-
-// A pane's other foreground processes are reused only while each is unchanged.
-func TestScanPortsDropsAChangedCachedProcess(t *testing.T) {
-	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		t.Skip("ports are scanned on Linux and macOS")
-	}
-	lead := startProc(t, "sleep", "300")
-	other := startProc(t, "sleep", "300")
-	h := &countingProcHost{bareHost: bareHost{kind: host.Herdr}}
-	h.set(lead.Process.Pid, other.Process.Pid, os.Getpid())
-	n := &Node{hosts: host.NewRegistry(h), panes: panes.SeededForTest(nil, map[string]host.Agent{"s1": {Agent: "claude", PaneID: "w1:p1"}}, nil),
-		logger: log.New(os.Stderr, "", 0)}
-	ctx := context.Background()
-	n.scanPorts(ctx, false)
-	if got := n.ports.roots["w1:p1"].PIDs(); len(got) != 3 {
-		t.Fatalf("kept %v, want all 3 pids", got)
-	}
-
-	// The second exits: dropped.
-	_ = other.Process.Kill()
-	_ = other.Wait()
-	n.scanPorts(ctx, false)
-	if got, want := n.ports.roots["w1:p1"].PIDs(), []int{lead.Process.Pid, os.Getpid()}; !slices.Equal(got, want) {
-		t.Fatalf("after the second exited: kept %v, want %v", got, want)
-	}
-
-	// The test process's pid stood for another process when it was cached (a reused pid): dropped.
-	staleProcs := map[int]portscan.Proc{
-		lead.Process.Pid: n.ports.procs[lead.Process.Pid],
-		os.Getpid():      portscan.NewProc(n.ports.procs[os.Getpid()].PPID(), n.ports.procs[os.Getpid()].TTY(), "not-"+n.ports.procs[os.Getpid()].Cmd()),
-	}
-	n.ports.roots["w1:p1"] = portscan.NewPaneRoots([]int{lead.Process.Pid, os.Getpid()}, staleProcs)
-	n.scanPorts(ctx, false)
-	if got, want := n.ports.roots["w1:p1"].PIDs(), []int{lead.Process.Pid}; !slices.Equal(got, want) {
-		t.Fatalf("after a reused pid: kept %v, want %v", got, want)
-	}
-	if got := h.asks(); got != 1 {
-		t.Fatalf("the host was asked %d times, want 1 (the first process never changed)", got)
-	}
 }

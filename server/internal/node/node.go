@@ -80,6 +80,7 @@ import (
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/node/turnresume"
+	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -252,10 +253,8 @@ type Node struct {
 	toolVisibility toolVisibilityCache
 	// missingPersonaMCP bounds the zero-Persona-tool startup rebuild fallback per conversation.
 	missingPersonaMCP mcpcatalog.MissingGuard
-	// hubMCPWait gates the opt-in interim local-socket lines on the authenticated hub's advertised feature.
-	hubMCPWait atomic.Bool
 	// managerOwnerLines: the manager named assistantwire.ManagerFeatureOwnerLines in node.configure, so the node reads
-	// its Agents' new lines and reports them to it (ownerlines.go). Connection-local, like hubMCPWait.
+	// its Agents' new lines and reports them to it (ownerlines.go). Connection-local.
 	managerOwnerLines atomic.Bool
 	// ownerLines is the report (ownerlines.go): a resident node's, carried from connection to connection (attach.go),
 	// else made on first use (n.mu).
@@ -451,12 +450,8 @@ type Node struct {
 	// cursor reads Cursor CLI's conversations under ~/.cursor once the manager turns it on (node.configure
 	// cursor_history, cursor_history.go); off by default.
 	cursor cursorState
-	// cursorACPOff disables the default Cursor ACP start path so new Cursor starts fall back to terminal mode
-	// (node.configure cursor_acp, cursoracp_route.go); off (ACP enabled) by default.
-	cursorACPOff atomic.Bool
-	// cursorDefaultMode is the configured default permission mode for new Cursor sessions when no explicit
-	// permission_mode is passed (node.configure cursor_default_permission_mode); defaults to bypassPermissions.
-	cursorDefaultMode atomic.Pointer[string]
+	// cursorStarts: how the manager wants new Cursor sessions started (node.configure cursor_acp, cursor_default_permission_mode)
+	cursorStarts cursor.StartSettings
 	// cursorPanes: which conversation each Cursor pane runs and its turn (cursor_pane.go)
 	cursorPanes cursor.PaneStore
 	// cursorAsk: when each open Cursor approval card was first seen (cursorask.go)
@@ -534,8 +529,8 @@ type Node struct {
 	ctxSent map[string]map[string]string
 	ctxRev  map[string]int64 // assistant conversation → the revision of the last snapshot delivered to it (contextOlder)
 
-	// ports: the agents' listening ports (ports.go); streams: the forwarded connections to them (streams.Mux).
-	ports   portState
+	// ports: the agents' listening ports (machineops.PortScanner); streams: forwarded connections to them.
+	ports   machineops.PortScanner
 	streams *streams.Mux
 	preview previewlocal.Host
 
@@ -686,16 +681,16 @@ func New(version string, args ...any) (*Node, error) {
 	// ssh sessions get a minimal PATH; herdr and claude usually live in ~/.local/bin. Tools a version manager installs
 	// (git-lfs through mise, #10127) come after the rest (toolpath.go).
 	// A later hub connection of a resident node starts from the PATH the last New made, without hub.json's directories
-	// (withoutExtraPath): those already lead with these, and the configure that follows puts hub.json's back.
+	// (ToolPath.WithoutExtra): those already lead with these, and the configure that follows puts hub.json's back.
 	extra := []string{filepath.Join(home, ".local/bin"), filepath.Join(home, "bin"), filepath.Join(home, "go/bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/local/go/bin"}
 	extra = append(extra, osproc.HarmonyToolDirs(home)...)
-	path, resident := withoutExtraPath(os.Getenv("PATH"))
+	path, resident := workspace.NodePath.WithoutExtra(os.Getenv("PATH"))
 	if !resident {
-		path = withDirsBefore(path, extra)
+		path = workspace.WithDirsBefore(path, extra)
 	}
-	path = withDirsAfter(path, versionManagerShims(home, os.Getenv))
+	path = workspace.WithDirsAfter(path, workspace.VersionManagerShims(home, os.Getenv))
 	os.Setenv("PATH", path)
-	resetExtraPath(path)
+	workspace.NodePath.Reset(path)
 	dir, err := identity.PrepareHome(home)
 	if err != nil {
 		return nil, err
@@ -794,7 +789,6 @@ func New(version string, args ...any) (*Node, error) {
 	n.syncHerdrHostBlocked()
 	n.resetSignals()
 	n.state = newState()
-	n.ports.kick = make(chan struct{}, 1)
 	go sweepTerminalUploads(dir, time.Now()) // pasted files older than a week (upload_sweep.go)
 	if cacheDir, err := localpath.PrivateCacheDir("transcript-index"); err == nil {
 		diskindex.ConfigureRoot(cacheDir, diskindex.DefaultMaxBytes)
@@ -3772,7 +3766,7 @@ func (n *Node) nodeConfigure(_ context.Context, params json.RawMessage) (any, er
 		n.applyHubModules(*c.HubFeatures) // Tern/Rex hosts follow the engines-extra switch at once (engine.go)
 	}
 	if c.HubFeatures != nil || c.MachineID != "" {
-		n.hubMCPWait.Store(c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.MCPWait))
+		n.mcpWaits.Enable(c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.MCPWait))
 	}
 	if c.ManagerFeatures != nil || c.MachineID != "" {
 		n.managerOwnerLines.Store(c.ManagerFeatures != nil && slices.Contains(*c.ManagerFeatures, assistantwire.ManagerFeatureOwnerLines))
@@ -3783,7 +3777,7 @@ func (n *Node) nodeConfigure(_ context.Context, params json.RawMessage) (any, er
 		n.setCursorHistory(false) // the manager's own call follows a new connection's configuration
 	}
 	if c.CursorACP != nil {
-		n.setCursorACP(*c.CursorACP)
+		n.cursorStarts.SetACP(*c.CursorACP, n.runtimePeer())
 	}
 	if c.CursorDefaultPermissionMode != nil {
 		n.setCursorDefaultPermissionMode(*c.CursorDefaultPermissionMode)
@@ -3832,10 +3826,10 @@ func (n *Node) nodeConfigure(_ context.Context, params json.RawMessage) (any, er
 		n.claudeStartDir.Store(&d)
 	}
 	if c.HerdrAutostart != nil {
-		n.setHerdrAutostart(*c.HerdrAutostart)
+		n.hstart.SetAutostart(*c.HerdrAutostart)
 	}
 	if c.HerdrAutoinstall != nil {
-		n.setHerdrAutoinstall(*c.HerdrAutoinstall)
+		n.hinstall.SetAuto(*c.HerdrAutoinstall)
 	}
 	if c.ClaudeGlobalHooks != nil {
 		n.applyGlobalHooks(*c.ClaudeGlobalHooks)

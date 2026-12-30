@@ -8,7 +8,8 @@ import (
 
 func TestHubFeaturesConfiguration(t *testing.T) {
 	n, _ := testNode(t)
-	if n.hubMCPWait.Load() {
+	waits := func() bool { id, _ := n.mcpWaits.Begin(nil); return id != "" }
+	if waits() {
 		t.Fatal("a node without a hub announcement must keep single-response MCP calls")
 	}
 	for _, tt := range []struct {
@@ -28,8 +29,8 @@ func TestHubFeaturesConfiguration(t *testing.T) {
 			if _, err := nodeCall(t, n, "node.configure", tt.params); err != nil {
 				t.Fatal(err)
 			}
-			if got := n.hubMCPWait.Load(); got != tt.wantMCPWait {
-				t.Fatalf("hubMCPWait = %v, want %v", got, tt.wantMCPWait)
+			if got := waits(); got != tt.wantMCPWait {
+				t.Fatalf("MCP waits on = %v, want %v", got, tt.wantMCPWait)
 			}
 		})
 	}

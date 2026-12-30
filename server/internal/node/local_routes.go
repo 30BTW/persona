@@ -581,7 +581,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 			}
 			n.routerMCPAttestation(sid).ApplyCallParams(params, !guest && sid != "")
 			if req.WaitUpdates {
-				waitID, wait = n.mcpWaits.Begin(c, n.hubMCPWait.Load())
+				waitID, wait = n.mcpWaits.Begin(c)
 				if wait != nil {
 					params["wait_updates"], params["call_id"] = true, waitID
 				}
