@@ -5,6 +5,7 @@
 package parkwatch
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -140,6 +141,11 @@ func Observe(trigger string, wantExit int, previousBaseline string, result proto
 		out.result = result
 		out.terminal = out.failureCode == assistantwire.TodoWaitWatchFailureCodeInvalidResult ||
 			(runErr == nil && out.failureCode != "" && ParseError(OutputText(result)))
+		if out.failureCode == "" {
+			// The changed trigger sets its next comparison hash. Other triggers retain the first
+			// successful hash so renewal can distinguish a real change from the first observation.
+			out.baseline = cmp.Or(out.baseline, previousBaseline, result.OutputHash)
+		}
 	}()
 	if runErr != nil {
 		return failure(runErr, result, executionFailureCode(runErr), "")

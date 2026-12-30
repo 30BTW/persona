@@ -16,6 +16,16 @@ func WatchCanRenew(cfg watchstall.Settings, watch, next *db.ParkWatchCondition, 
 		observation.CheckedAt.IsZero() || observation.Failure != nil || observation.FailureTerminal {
 		return false
 	}
+	_, stallAfter := watchstall.Bounds(cfg, *watch)
+	if !watchstall.GuardOn(cfg) || stallAfter == 0 {
+		// Each round starts with a fresh observation. Require a change within that round
+		// to reset the repeated-reading budget when there is no unchanged-reading bound.
+		if watch.Trigger == "changed" {
+			return observation.Hit || !observation.HitAt.IsZero()
+		}
+		hash := observation.Result.OutputHash
+		return hash != "" && observation.Baseline != "" && hash != observation.Baseline
+	}
 	// At a deadline, judge the round through its deadline. Evaluate without the wake cutoff because this is
 	// an admission decision. The maximum wait still wakes the supervisor even when the probe is healthy.
 	if !until.IsZero() && until.Before(now) {

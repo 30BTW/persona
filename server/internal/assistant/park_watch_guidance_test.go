@@ -3,21 +3,21 @@
 package assistant
 
 import (
-	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/parkwatch/testdata/parkwatchtest"
 )
 
-func TestExternalEventParkWithoutWatchIsAcceptedWithAdvice(t *testing.T) {
+func TestParkWaitReadingExternalEventsOnlyRemind(t *testing.T) {
+	v := &Supervision{}
+	parkwatchtest.CheckReminderOnly(t, v.nextParkReading, &v.Reviews, newTestService(t, newFakeHub()).parkedEntry, func(p Parked, r *parkWaitReading) (TaskReview, int) {
+		return TaskReview{Verdict: reviewParked, Reason: p.Reason, Evidence: p.Evidence, WaitReading: r}, r.Count
+	})
+}
+
+func TestParkWatchAdviceOnlyForUnwatchedExternalWait(t *testing.T) {
 	s, _, todo := newSupervisedService(t)
 	answer, err := reviewErr(s, todo.ID, parkEvidenceArgs("external_event"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(answer, "add evidence.watch") {
-		t.Fatalf("accepted receipt lacks watch advice: %s", answer)
-	}
 	current := todoNow(s, todo.ID)
-	if current.Supervision.State != reviewParked || current.DoneAt != nil || current.Supervision.parking() == nil {
-		t.Fatalf("advice must leave the accepted park open: %+v", current)
-	}
+	parkwatchtest.CheckAdvice(t, parkedAnswerForPolicy, answer, err, current.DoneAt == nil && current.Supervision.parking() != nil)
 }
