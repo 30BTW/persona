@@ -11,14 +11,16 @@ vi.hoisted(() => {
 });
 import { initI18n, t } from "../i18n";
 import { agentsChanged, personalAgentDraftKey, personalSessions, refreshAgentSessions, resetAgents, setAgentListMode, type AgentBot, type AgentSession } from "../lib/agents";
+import { fetchBotChats } from "../lib/bot-chats";
 import { storedPageDraft, storePageDraft } from "../lib/drafts";
+import { openFirstScreenGate } from "../lib/first-screen-gate";
 import { loadPages } from "../lib/lazy-page";
 import type { Route } from "../lib/router";
 import { type ListCounts } from "../lib/session-list";
 import { sidebarScrollHeld, stepSidebarRow } from "../lib/sidebar-api";
 import { resetSidebarRowDisplay, setSidebarRowDisplayOption } from "../lib/sidebar-display";
 import { STATE_LABEL, stateCount, stateName } from "../lib/state-labels";
-import { getState, refresh, reset } from "../lib/store";
+import { connect, disconnect, flushPushes, getState, refresh, reset } from "../lib/store";
 import { setAgentGrouping } from "../lib/sidebar-api";
 import type { Session } from "../lib/types";
 import { Sidebar } from "./shell/navigation/Sidebar";
@@ -213,6 +215,124 @@ describe("a bot in the sidebar", () => {
     await flush();
     expect(posts).toContain("/api/v1/agents/sessions/bot_research%3Aendpoint/hide");
     expect(rowOf("Research bot")).toBeUndefined();
+  });
+});
+
+// #50636: the hub decides for each entry whether it may name its chat, and an entry without `chatTitle` replaces one that had it
+describe.each([["the complete list", false], ["pages by account", true]])("the name on a question's line, from %s", (_, paged) => {
+  class Socket {
+    static last: Socket;
+    static readonly OPEN = 1;
+    readyState = 1;
+    onopen: (() => void) | null = null;
+    onmessage: ((ev: { data: string }) => void) | null = null;
+    constructor() { Socket.last = this; }
+    send() {}
+    close() { this.readyState = 3; }
+  }
+  const waiting = (first?: string, second?: string) => [
+    { id: "q1", sessionId: "side-1", ask: "Roll back or fix first?", ...(first !== undefined && { chatTitle: first }) },
+    { id: "q2", sessionId: "side-2", ask: "Which paper next?", ...(second !== undefined && { chatTitle: second }) },
+  ];
+  const asking = (key: string, machineId: string, entries: ReturnType<typeof waiting>) => bot(key, `Bot on ${machineId}`, { botId: "b-1", machineId, status: "needs_you", needsYou: 2, waiting: entries, chatsAvailable: true });
+  // another computer's bot of the same id, whose chats and questions have the same ids too
+  const twin = asking("twin", "attic", waiting("Attic notes", "Attic plan"));
+  const chat = (machine_id: string, session_id: string, title: string): Session => ({ machine_id, session_id, title, cwd: "/home/example", status: "blocked", state: "needs_you", bot: { id: "b-1", name: "Bot", home: false } });
+  let epoch: string, hold: boolean, held: (() => void) | undefined;
+  // a list, and each open section of it, reads once in two seconds at most
+  const settle = async () => {
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
+    await flush();
+  };
+  const push = async (msg: Record<string, unknown>) => {
+    act(() => { Socket.last.onmessage?.({ data: JSON.stringify(msg) }); flushPushes(); });
+    await settle();
+  };
+  const online = async () => {
+    act(() => { connect(); Socket.last.onopen?.(); });
+    await push({ type: "hello", server_version: "v1", event_stream: epoch, event_seq: 1, features: paged ? ["sessions_list"] : [] });
+  };
+  const list = (first?: string, second?: string) => { listed = [asking("research", "studio", waiting(first, second)), twin, other]; };
+  const tell = async (first?: string, second?: string) => {
+    list(first, second);
+    epoch += "+";
+    await push({ type: "agents", session_ids: [listed[0].id] });
+  };
+  const lines = () => rows().filter((a) => a.querySelector("[data-bot-question]")).map((a) => [a.getAttribute("href"), a.querySelector("[data-bot-question]")!.lastElementChild!.textContent]);
+  const inChat = (name?: string) => (name ? t("bot-chats.asked_in", { chat: name }) : t("bot-chats.asked_in_untitled"));
+  const expected = (first?: string, second?: string) => [
+    ["/s/studio/side-1?view=chat", inChat(first)], ["/s/studio/side-2?view=chat", inChat(second)],
+    ["/s/attic/side-1?view=chat", inChat("Attic notes")], ["/s/attic/side-2?view=chat", inChat("Attic plan")],
+  ];
+
+  beforeEach(async () => {
+    [epoch, hold, held] = ["r", false, undefined];
+    vi.stubGlobal("WebSocket", Socket);
+    vi.stubGlobal("fetch", async (url: string) => {
+      const { pathname: path, searchParams: q } = new URL(url, "https://example.invalid");
+      if (path === "/api/v1/agents/sessions") {
+        const mine = listed.filter((s) => !q.get("group") || s.accountId === q.get("group")), since = q.get("since");
+        if (q.has("counts")) return response({ total: mine.length, revision: epoch, machine: {}, project: {}, group: Object.fromEntries(mine.map((s) => [s.accountId ?? "", 1])), state: { needs_you: 2 } });
+        // another start of the hub does not know the revision
+        if (since && !epoch.startsWith(since)) return new Response(JSON.stringify({ error: "expired", code: "revision_expired" }), { status: 409 });
+        const answer = response(!paged ? { sessions: listed } : { sessions: since === epoch ? [] : since ? mine.filter((s) => s === listed[0]) : mine, remove: [], added: [], has_more: false, total: mine.length, revision: epoch });
+        if (!hold) return answer;
+        hold = false;
+        return new Promise<Response>((r) => { held = () => r(answer); });
+      }
+      // everything else the page has goes on naming the chats: the bot's list of them, their rows and the first one's card
+      if (path.endsWith("/chats")) return response({ machineId: "studio", botId: "b-1", canCreate: false, chats: [{ chatId: "c1", sessionId: "side-1", title: "Login page" }, { chatId: "c2", sessionId: "side-2", title: "Sketch" }] });
+      if (path === "/api/v1/sessions") return response({ sessions: [chat("studio", "side-1", "Login page"), chat("studio", "side-2", "Sketch"), chat("attic", "side-1", "Attic notes")] });
+      if (path === "/api/v1/interactions") return response({ interactions: [{ id: "i1", machine_id: "studio", session_id: "side-1", session_title: "Login page", kind: "question", bot: { id: "b-1", name: "Bot", home: false } }] });
+      if (path === "/api/v1/agents") return response({ sources: listed.map((s) => ({ source: s.source, enabled: true, accounts: [{ accountId: s.accountId ?? "", provider: s.provider, displayName: s.title }] })) });
+      if (path === "/api/v1/machines") return response({ machines: [{ id: "studio", name: "Studio", online: true }, { id: "attic", name: "Attic PC", online: true }] });
+      return response({});
+    });
+    if (paged) localStorage.setItem("persona.personalBrowseBy", "group"); // jsdom draws no row of the one flat list, which is virtual
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    list("Login page", "Sketch");
+    openFirstScreenGate(); // the bots are read after the first screen
+    await online();
+    await act(async () => { await refresh(); await fetchBotChats({ rowId: listed[0].id, machineId: "studio", botId: "b-1" }); });
+    await draw({ name: "home" });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await settle();
+  });
+  afterEach(() => { disconnect(); vi.useRealTimers(); });
+
+  it("goes with the entry's own, comes back with it, and leaves the line, its place and its way to the chat", async () => {
+    expect(host.querySelector("[data-session-groups=group]") !== null).toBe(paged);
+    expect(getState().interactions.map((ix) => ix.session_title)).toEqual(["Login page"]);
+    expect(lines()).toEqual(expected("Login page", "Sketch"));
+    const count = () => rowOf("Bot on studio").querySelector(`[title="${stateCount("needs_you", 2)}"]`);
+    expect(count()).toBeTruthy();
+
+    await tell(undefined, "");
+    expect(lines()).toEqual(expected());
+    expect(count()).toBeTruthy();
+    // the hub starts again: the list is read from the start, over the rows on screen
+    epoch = "s";
+    await online();
+    expect(lines()).toEqual(expected());
+
+    await tell(undefined, "Drafts");
+    expect(lines()).toEqual(expected(undefined, "Drafts"));
+    await tell("Login page", "Drafts");
+    expect(lines()).toEqual(expected("Login page", "Drafts"));
+
+    await tell();
+    await act(async () => rows().find((a) => a.textContent?.includes("Roll back or fix first?"))!.click());
+    expect(location.pathname + location.search).toBe("/s/studio/side-1?view=chat");
+  });
+
+  it("does not come back with an answer from before it went", async () => {
+    hold = true;
+    await push({ type: "agents", session_ids: [listed[0].id] });
+    expect(held).toBeTruthy(); // on its way, with the names in it
+    await tell();
+    await act(async () => held!());
+    await settle();
+    expect(lines()).toEqual(expected());
   });
 });
 

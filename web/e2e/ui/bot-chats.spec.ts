@@ -475,6 +475,14 @@ for (const [width, viewport] of [["wide", DESKTOP], ["phone", PHONE]] as const) 
     await expect(page.locator("main")).not.toContainText("Login page is blank");
     if (phone) await openDrawer(page);
     await expect(asked).toHaveText("Roll back or fix first?In another chat");
+    // #50636: a line whose own entry loses the name, while its card keeps it, takes the name from nowhere
+    const closed = page.locator("a:has([data-bot-question])").filter({ hasText: "Keep the old button colors?" });
+    await expect(closed).toHaveText("Keep the old button colors?In “Button styles”, closed");
+    const fix = state.rows.find((r) => r.title === "Frontend fix")!;
+    fix.bot = { ...fix.bot, waiting: WAITING.map(({ chatTitle: _, ...entry }) => entry) };
+    state.send!({ type: "agents", session_ids: [fix.id] });
+    await expect(closed).toHaveText("Keep the old button colors?In a closed chat");
+    await expect(closed).toHaveAttribute("href", /\/fix-old\b/);
     await shot(page, `card-without-name-${width}`);
     // read again from the start, and on Overview
     for (const path of ["/inbox", "/overview"]) {
