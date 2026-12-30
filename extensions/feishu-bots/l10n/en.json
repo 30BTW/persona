@@ -1,0 +1,9 @@
+{
+  "name": "Feishu Bots",
+  "secrets": {
+    "bot_secrets_key": {
+      "title": "Local credential encryption key",
+      "description": "By default Persona manages a 32-byte AES-256-GCM key (64 hexadecimal characters) that encrypts each Feishu bot's App Secret and calendar tokens; it is never stored in plaintext. If you entered this key by hand in this setting, uninstalling the extension (even when keeping its data) deletes the key. Save the key yourself outside the extension first, or the retained ciphertext cannot be opened. The key value is never shown."
+    }
+  }
+}

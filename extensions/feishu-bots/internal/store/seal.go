@@ -55,24 +55,51 @@ func NewKeyRing(hexKey string) (*KeyRing, error) {
 	return &KeyRing{aead: aead}, nil
 }
 
-// EnsureKeyRing fetches or provisions the 32-byte AES-GCM key in Persona Hub's managed secrets store.
-// When PutIfAbsent returns created=false (another caller won the race), it re-reads and uses the
-// hub-stored winner rather than the discarded local candidate.
-func EnsureKeyRing(ctx context.Context, provider SecretProvider, fallbackHex string) (*KeyRing, error) {
+// ReadKeyRing fetches the existing 32-byte AES-GCM key without creating one.
+// A valid fallbackHex (a key typed in by the owner) takes precedence.
+// found=false with a nil error means the managed secret does not exist; a
+// non-nil error means the read failed (for example the hub is temporarily
+// unavailable) and the caller may retry later. Neither case provisions a key.
+func ReadKeyRing(ctx context.Context, provider SecretProvider, fallbackHex string) (kr *KeyRing, found bool, err error) {
 	if strings.TrimSpace(fallbackHex) != "" {
-		return NewKeyRing(fallbackHex)
+		ring, kerr := NewKeyRing(fallbackHex)
+		if kerr != nil {
+			return nil, true, kerr
+		}
+		return ring, true, nil
+	}
+	if provider == nil {
+		return nil, false, nil
+	}
+	exists, val, err := provider.Get(ctx, SecretKeyName)
+	if err != nil {
+		return nil, false, fmt.Errorf("store: read managed secret %s: %w", SecretKeyName, err)
+	}
+	if !exists || strings.TrimSpace(val) == "" {
+		return nil, false, nil
+	}
+	ring, err := NewKeyRing(val)
+	if err != nil {
+		return nil, true, err
+	}
+	return ring, true, nil
+}
+
+// EnsureKeyRing fetches or provisions the 32-byte AES-GCM key in Persona Hub's managed secrets store.
+// It must only be called when there is no ciphertext to preserve or the owner explicitly re-entered
+// credentials. When PutIfAbsent returns created=false (another caller won the race), it re-reads and
+// uses the hub-stored winner rather than the discarded local candidate.
+func EnsureKeyRing(ctx context.Context, provider SecretProvider, fallbackHex string) (*KeyRing, error) {
+	kr, found, err := ReadKeyRing(ctx, provider, fallbackHex)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		return kr, nil
 	}
 	if provider == nil {
 		return nil, nil
 	}
-	exists, val, err := provider.Get(ctx, SecretKeyName)
-	if err != nil {
-		return nil, fmt.Errorf("store: read managed secret %s: %w", SecretKeyName, err)
-	}
-	if exists && strings.TrimSpace(val) != "" {
-		return NewKeyRing(val)
-	}
-
 	var buf [32]byte
 	if _, rerr := io.ReadFull(rand.Reader, buf[:]); rerr != nil {
 		return nil, rerr
@@ -162,6 +189,67 @@ func (s *Store) HasSealedSecrets() bool {
 		if a.DeviceCode != "" {
 			return true
 		}
+	}
+	return false
+}
+
+// BotCredentialsLocked reports whether a bot still carries sealed ciphertext
+// that no loaded keyring could open (the field stays sealed after SetKeyRing).
+func BotCredentialsLocked(b BotConfig) bool {
+	return IsSealed(b.AppSecret) ||
+		IsSealed(b.Meeting.CalendarUserToken) ||
+		IsSealed(b.Meeting.CalendarRefreshToken)
+}
+
+// RegistrationCredentialsLocked reports whether a pending registration's
+// device code or app secret is still sealed.
+func RegistrationCredentialsLocked(r PendingRegistration) bool {
+	return IsSealed(r.DeviceCode) || IsSealed(r.AppSecret)
+}
+
+// CalendarAuthCredentialsLocked reports whether a pending calendar auth's
+// device code is still sealed.
+func CalendarAuthCredentialsLocked(a PendingCalendarAuth) bool {
+	return IsSealed(a.DeviceCode)
+}
+
+// HasLockedCiphertext reports whether any credential value remains sealed in
+// memory: no keyring was loaded, or the loaded key failed to open it. Unlike
+// HasSealedSecrets, plaintext (successfully decrypted or legacy) values do not count.
+func (s *Store) HasLockedCiphertext() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, b := range s.data.Bots {
+		if BotCredentialsLocked(b) {
+			return true
+		}
+	}
+	for _, r := range s.data.PendingRegistrations {
+		if RegistrationCredentialsLocked(r) {
+			return true
+		}
+	}
+	for _, a := range s.data.PendingCalendarAuths {
+		if CalendarAuthCredentialsLocked(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// BotLocked reports whether botID's own credentials or its pending registration
+// or calendar auth are still sealed.
+func (s *Store) BotLocked(botID string) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if b, ok := s.data.Bots[botID]; ok && BotCredentialsLocked(b) {
+		return true
+	}
+	if r, ok := s.data.PendingRegistrations[botID]; ok && RegistrationCredentialsLocked(r) {
+		return true
+	}
+	if a, ok := s.data.PendingCalendarAuths[botID]; ok && CalendarAuthCredentialsLocked(a) {
+		return true
 	}
 	return false
 }

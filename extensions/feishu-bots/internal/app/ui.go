@@ -362,6 +362,19 @@ func (s *Service) actionUI(ctx context.Context, r *ext.UIRequest) (*wire.ActionR
 		}
 		return &wire.ActionResult{Toast: "已取消机器人 " + botID + " 的飞书授权任务", View: s.buildView(nextState)}, nil
 
+	case "retry_key":
+		if err := s.retryKeyRing(ctx); err != nil {
+			return &wire.ActionResult{Toast: s.tr(lockRetryFailedToast), View: s.buildView(st)}, nil
+		}
+		switch s.keyNotice() {
+		case keyNoticeMissing:
+			return &wire.ActionResult{Toast: s.tr(lockRetryMissingToast), View: s.buildView(st)}, nil
+		case keyNoticeInvalid:
+			return &wire.ActionResult{Toast: s.tr(lockRetryInvalidToast), View: s.buildView(st)}, nil
+		default:
+			return &wire.ActionResult{Toast: s.tr(lockRetryReadyToast), View: s.buildView(st)}, nil
+		}
+
 	case "save_bot":
 		return s.handleSaveBot(ctx, r, st)
 
@@ -682,8 +695,12 @@ func (s *Service) handleSaveBot(ctx context.Context, r *ext.UIRequest, st pageSt
 	if err := applyMeetingValues(&cfg.Meeting, r.Values, exists, st.Tab == tabBot); err != nil {
 		return &wire.ActionResult{Toast: "保存失败：" + err.Error(), View: s.buildView(st)}, nil
 	}
-	if (cfg.AppSecret != "" || cfg.Meeting.CalendarUserToken != "") && !storeRef.HasKeyRing() {
-		_ = s.ensureKeyRing(ctx)
+	appSecretEntered := strings.TrimSpace(r.Values["app_secret"]) != ""
+	calendarTokenEntered := strings.TrimSpace(r.Values["meeting_calendar_user_token"]) != ""
+	if (appSecretEntered || calendarTokenEntered) && !storeRef.HasKeyRing() {
+		if err := s.ensureKeyRing(ctx, true); err != nil {
+			return &wire.ActionResult{Toast: "保存失败：暂时无法取得加密钥匙，请稍后重试", View: s.buildView(st)}, nil
+		}
 	}
 	saved, err := storeRef.UpsertBot(cfg)
 	if err != nil {
@@ -713,8 +730,11 @@ func (s *Service) handleSaveBotMeeting(ctx context.Context, r *ext.UIRequest, st
 	if err := applyMeetingValues(&cfg.Meeting, r.Values, true, true); err != nil {
 		return &wire.ActionResult{Toast: "保存会议配置失败：" + err.Error(), View: s.buildView(nextState)}, nil
 	}
-	if cfg.Meeting.CalendarUserToken != "" && !storeRef.HasKeyRing() {
-		_ = s.ensureKeyRing(ctx)
+	calendarTokenEntered := strings.TrimSpace(r.Values["meeting_calendar_user_token"]) != ""
+	if calendarTokenEntered && !storeRef.HasKeyRing() {
+		if err := s.ensureKeyRing(ctx, true); err != nil {
+			return &wire.ActionResult{Toast: "保存失败：暂时无法取得加密钥匙，请稍后重试", View: s.buildView(nextState)}, nil
+		}
 	}
 	saved, err := storeRef.UpsertBot(cfg)
 	if err != nil {
@@ -1002,6 +1022,10 @@ func (s *Service) buildView(rawState pageState) *wire.View {
 		mainSections = s.renderSettingsMain(storeRef, now, settings, bots, regs, regByBot)
 	}
 
+	if notice := s.renderKeyNoticeSection(storeRef); notice != nil {
+		mainSections = append([]wire.Section{*notice}, mainSections...)
+	}
+
 	sections := make([]wire.Section, 0, len(sideSections)+len(mainSections))
 	sections = append(sections, sideSections...)
 	sections = append(sections, mainSections...)
@@ -1241,6 +1265,38 @@ func (s *Service) renderSidePane(storeRef *store.Store, st pageState, bots []sto
 	return []wire.Section{sidePlugin, sideBots}
 }
 
+// renderKeyNoticeSection explains locked ciphertext after a reinstall when
+// the managed key is missing, temporarily unavailable, or mismatched. It never
+// offers to create a replacement key: the owner reconnects retained data or
+// explicitly re-enters credentials.
+func (s *Service) renderKeyNoticeSection(storeRef *store.Store) *wire.Section {
+	if storeRef == nil || !storeRef.HasLockedCiphertext() {
+		return nil
+	}
+	title := "加密凭据暂不可用"
+	var body string
+	switch s.keyNotice() {
+	case keyNoticeUnavailable:
+		title = s.tr(lockBannerUnavailTitle)
+		body = s.tr(lockBannerUnavailBody)
+	case keyNoticeInvalid:
+		title = s.tr(lockBannerInvalidTitle)
+		body = s.tr(lockBannerInvalidBody)
+	default:
+		title = s.tr(lockBannerMissingTitle)
+		body = s.tr(lockBannerMissingBody)
+	}
+	return &wire.Section{
+		Key:   "key-lock-notice",
+		Pane:  wire.PaneMain,
+		Title: title,
+		Items: []wire.Component{
+			{Type: wire.ComponentText, Style: wire.TextStyleBody, Key: "key-lock-text", Text: body},
+			{Type: wire.ComponentButton, Key: "key-lock-retry", Title: s.tr(lockRetryButton), Action: &wire.Action{ID: "retry_key"}},
+		},
+	}
+}
+
 func (s *Service) renderSettingsMain(
 	storeRef *store.Store,
 	now time.Time,
@@ -1268,9 +1324,13 @@ func (s *Service) renderSettingsMain(
 
 	keyLabel := "未就绪"
 	keyTone := wire.ToneCaution
-	if storeRef.HasKeyRing() {
+	switch {
+	case storeRef.HasKeyRing() && !storeRef.HasLockedCiphertext():
 		keyLabel = "托管正常"
 		keyTone = wire.TonePositive
+	case storeRef.HasLockedCiphertext():
+		keyLabel = "凭据已锁定"
+		keyTone = wire.ToneDanger
 	}
 	pendingTone := wire.ToneNeutral
 	if pendingRegCount > 0 {
@@ -1625,6 +1685,11 @@ func (s *Service) renderBotMain(
 		authLabel = "一键扫码绑定应用"
 	}
 
+	botLocked := storeRef.BotLocked(b.ID)
+	regRestartConfirm := ""
+	if botLocked {
+		regRestartConfirm = s.tr(lockRegRestartConfirm)
+	}
 	overviewItems := []wire.Component{
 		{
 			Type:     wire.ComponentRow,
@@ -1653,20 +1718,32 @@ func (s *Service) renderBotMain(
 			Key:    "bot-auth-" + b.ID,
 			Title:  authLabel,
 			Role:   "normal",
-			Action: &wire.Action{ID: "start_register_bot", Values: map[string]string{"bot_id": b.ID}},
-		},
-		{
-			Type:  wire.ComponentButton,
-			Key:   "bot-delete-" + b.ID,
-			Title: "删除机器人",
-			Role:  "destructive",
-			Action: &wire.Action{
-				ID:      "delete_bot",
-				Confirm: "确认删除机器人 " + firstNonEmpty(b.Name, b.ID) + " 及其加密凭据与会话路由吗？",
-				Values:  map[string]string{"bot_id": b.ID},
-			},
+			Action: &wire.Action{ID: "start_register_bot", Confirm: regRestartConfirm, Values: map[string]string{"bot_id": b.ID}},
 		},
 	}
+	if botLocked {
+		overviewItems = append(overviewItems, wire.Component{
+			Type:  wire.ComponentText,
+			Key:   "bot-locked-hint-" + b.ID,
+			Style: wire.TextStyleSecondary,
+			Text:  s.botLockedHint(),
+		})
+	}
+	deleteConfirm := "确认删除机器人 " + firstNonEmpty(b.Name, b.ID) + " 及其加密凭据与会话路由吗？"
+	if botLocked {
+		deleteConfirm = s.tr(lockDeleteConfirm, firstNonEmpty(b.Name, b.ID))
+	}
+	overviewItems = append(overviewItems, wire.Component{
+		Type:  wire.ComponentButton,
+		Key:   "bot-delete-" + b.ID,
+		Title: "删除机器人",
+		Role:  "destructive",
+		Action: &wire.Action{
+			ID:      "delete_bot",
+			Confirm: deleteConfirm,
+			Values:  map[string]string{"bot_id": b.ID},
+		},
+	})
 	if b.AppID != "" {
 		if vcURL := feishu.MeetingLauncherURL(b.Domain, b.AppID); isHTTPSURL(vcURL) {
 			overviewItems = append(overviewItems, wire.Component{
@@ -1728,7 +1805,7 @@ func (s *Service) renderBotMain(
 					Key:    "reg-cancel-" + reg.BotID,
 					Title:  "取消创建",
 					Role:   "destructive",
-					Action: &wire.Action{ID: "cancel_register_bot", Confirm: "确认取消该机器人的飞书授权任务吗？", Values: map[string]string{"bot_id": reg.BotID}},
+					Action: &wire.Action{ID: "cancel_register_bot", Confirm: s.lockAwareConfirm(storeRef.BotLocked(b.ID), "确认取消该机器人的飞书授权任务吗？", lockRegCancelConfirm), Values: map[string]string{"bot_id": reg.BotID}},
 				},
 			)
 		} else {
@@ -1761,12 +1838,16 @@ func (s *Service) renderBotMain(
 					})
 				}
 			}
+			clearRegAction := &wire.Action{ID: "cancel_register_bot", Values: map[string]string{"bot_id": reg.BotID}}
+			if storeRef.BotLocked(b.ID) {
+				clearRegAction.Confirm = s.tr(lockRegCancelConfirm)
+			}
 			regItems = append(regItems, wire.Component{
 				Type:   wire.ComponentButton,
 				Key:    "reg-clear-" + reg.BotID,
 				Title:  "关闭此状态卡片",
 				Role:   "normal",
-				Action: &wire.Action{ID: "cancel_register_bot", Values: map[string]string{"bot_id": reg.BotID}},
+				Action: clearRegAction,
 			})
 		}
 		sections = append(sections, wire.Section{
@@ -1996,6 +2077,8 @@ func (s *Service) renderBotMeetingConfigSection(
 	hasCalAuthRec bool,
 ) wire.Section {
 	m := b.Meeting
+	calLocked := store.BotCredentialsLocked(b) ||
+		(hasCalAuthRec && store.CalendarAuthCredentialsLocked(calAuth))
 	calPlaceholder := "未保存日历令牌（推荐上方一键扫码授权，此处可作为手工回退）"
 	if m.CalendarUserToken != "" {
 		calPlaceholder = "已保存加密日历令牌；留空保留原令牌"
@@ -2057,7 +2140,7 @@ func (s *Service) renderBotMeetingConfigSection(
 			Key:    "btn-cal-scope-upgrade-" + b.ID,
 			Title:  "为应用追加日历权限（重新授权）",
 			Role:   "normal",
-			Action: &wire.Action{ID: "start_register_bot", Values: map[string]string{"bot_id": b.ID, "enable_calendar": "true"}},
+			Action: &wire.Action{ID: "start_register_bot", Confirm: s.lockAwareConfirm(calLocked, "", lockRegRestartConfirm), Values: map[string]string{"bot_id": b.ID, "enable_calendar": "true"}},
 		},
 	)
 
@@ -2087,7 +2170,7 @@ func (s *Service) renderBotMeetingConfigSection(
 				Key:    "btn-cal-auth-cancel-" + b.ID,
 				Title:  "取消日历授权",
 				Role:   "destructive",
-				Action: &wire.Action{ID: "cancel_calendar_auth", Confirm: "确认取消当前的飞书日历授权任务吗？", Values: map[string]string{"bot_id": b.ID}},
+				Action: &wire.Action{ID: "cancel_calendar_auth", Confirm: s.lockAwareConfirm(calLocked, "确认取消当前的飞书日历授权任务吗？", lockCalCancelConfirm), Values: map[string]string{"bot_id": b.ID}},
 			},
 		)
 	}
@@ -2099,7 +2182,7 @@ func (s *Service) renderBotMeetingConfigSection(
 			Role:  "destructive",
 			Action: &wire.Action{
 				ID:      "clear_calendar_auth",
-				Confirm: "确认清除该机器人已保存的飞书日历授权令牌吗？",
+				Confirm: s.lockAwareConfirm(calLocked, "确认清除该机器人已保存的飞书日历授权令牌吗？", lockCalClearConfirm),
 				Values:  map[string]string{"bot_id": b.ID},
 			},
 		})
