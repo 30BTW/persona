@@ -252,8 +252,10 @@ func (e *Engine) forgetSourceWithIndex(source string, archiveSources []string, u
 			}
 		}
 		// Forgetting is the owner's request: the summary that may still hold what was forgotten is rewritten at the
-		// next round, not at the end of the rewrite cooldown (pacing.go).
-		p.askRewrite()
+		// next round, not at the end of the rewrite cooldown (pacing.go). Merged stubs stay clean.
+		if p.Live() {
+			p.askRewrite()
+		}
 		var overlay func(map[string]json.RawMessage, map[string]json.RawMessage)
 		if purge {
 			overlay = func(incoming, _ map[string]json.RawMessage) {

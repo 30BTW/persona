@@ -204,7 +204,7 @@ func (e *Engine) refreshProjectCall(ctx context.Context, p *Project) (called boo
 	if settleErr != nil {
 		return false, settleErr
 	}
-	if !ok || current.referenceOnly() {
+	if !ok || !current.Live() || current.referenceOnly() {
 		return false, nil
 	}
 	p = current

@@ -351,6 +351,12 @@ func (s *Store) putEntityOverlayWithWhat(kind, id string, v any, t *Tagging, man
 		}
 	}
 	if kind == KindProject && exists {
+		if !manual && string(current["status"]) == `"merged"` {
+			if p, ok := v.(*Project); ok && p.Live() {
+				// A stale automatic writer read this project before it was merged: never resurrect or dirty the stub.
+				return false, nil
+			}
+		}
 		// Only a digest commit or a summary write can change the field records.
 		// Other project writers may have read their copy while a digest was running.
 		keys := []string{"field_coverage", "one_line_needs_summary_review", "one_line"}
@@ -390,6 +396,10 @@ func (s *Store) putEntityOverlayWithWhat(kind, id string, v any, t *Tagging, man
 				delete(incoming, key)
 			}
 		}
+	}
+	if kind == KindProject && string(incoming["status"]) == `"merged"` {
+		delete(incoming, "dirty")
+		delete(incoming, "refresh_asked")
 	}
 	if overlay != nil {
 		overlay(incoming, current)
@@ -651,6 +661,13 @@ func (s *Store) saveSummary(kind, id, text string, manual, retain bool, writer .
 		unlock()
 		return err
 	}
+	if kind == KindProject && t.Status == "merged" {
+		unlock()
+		if !manual {
+			return nil
+		}
+		return fmt.Errorf("project %s is merged: cannot save summary: %w", id, ErrNotFound)
+	}
 	if kind == KindProject && t.Mode == referenceOnly {
 		unlock()
 		return fmt.Errorf("%w: cannot save summary", ErrReferenceOnly)
@@ -702,7 +719,7 @@ func (s *Store) saveSummary(kind, id, text string, manual, retain bool, writer .
 			}
 			if p.OneLine != "" && (len(writer) > 0 || len(old) > 0) {
 				p.OneLineNeedsReview = true
-				if len(writer) > 0 && !taggingFieldLocked(&p.Tagging, "one_line") {
+				if p.Live() && len(writer) > 0 && !taggingFieldLocked(&p.Tagging, "one_line") {
 					p.Dirty = true
 				}
 			}

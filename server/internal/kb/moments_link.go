@@ -236,9 +236,12 @@ func (e *Engine) judgeMoments(ctx context.Context, p *Project, cands []*MomentPo
 	for _, m := range added {
 		if time.Since(m.At) < 14*24*time.Hour {
 			post := byID[m.ID]
-			_ = e.Store.AppendLog(cur.Slug, m.At, "公司圈 · "+LogSourcePart(momentForPrompt(post, "", 0, e.Store.Zone()).Author),
-				textfmt.FirstNonEmpty(m.Note, clip(oneLine(post.Text), 60)))
-			cur.markDirty()
+			if err := e.Store.AppendLog(cur.Slug, m.At, "公司圈 · "+LogSourcePart(momentForPrompt(post, "", 0, e.Store.Zone()).Author),
+				textfmt.FirstNonEmpty(m.Note, clip(oneLine(post.Text), 60))); err != nil {
+				e.logf("project %s: %v", cur.Slug, err)
+			} else {
+				cur.markDirty()
+			}
 		}
 	}
 	if err := e.Store.PutProject(cur); err != nil {

@@ -1009,11 +1009,11 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 			if err := e.Store.appendProjectLog(p.Slug, now, src, u.Log, uu.OpID); err != nil {
 				return "", err
 			}
-			if u.Summary == "" {
+			if u.Summary == "" && p.Live() {
 				p.markDirty()
 			}
 		}
-		if uu.Refresh {
+		if uu.Refresh && p.Live() {
 			// Asked for by the owner or the assistant: the next round rewrites the summary, past the cooldown (pacing.go).
 			p.askRewrite()
 		}
@@ -1072,7 +1072,7 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 		var linked []*Project
 		if !keyed {
 			for _, slug := range u.Projects {
-				if pr, ok := e.Store.Project(slug); ok {
+				if pr, ok := e.liveProject(slug); ok && !slices.ContainsFunc(linked, func(p *Project) bool { return p.Slug == pr.Slug }) {
 					linked = append(linked, pr)
 				}
 			}
@@ -1203,7 +1203,11 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 			return "", ErrNotFound
 		}
 		var linked []string
-		if err := e.Store.updateLinkedProjects(u.Projects, keyed, func(pr *Project) error {
+		linkSlugs := u.Projects
+		if !keyed {
+			linkSlugs = e.liveProjectSlugs(u.Projects)
+		}
+		if err := e.Store.updateLinkedProjects(linkSlugs, keyed, func(pr *Project) error {
 			pr.People = addUnique(pr.People, p.ID)
 			if u.Lock == nil || *u.Lock {
 				pr.LockedFields = addUnique(pr.LockedFields, "people")
@@ -1312,7 +1316,11 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 		if u.Note != "" {
 			it.Note = oneLine(u.Note)
 		}
-		if err := e.Store.updateLinkedProjects(u.Projects, keyed, func(pr *Project) error {
+		linkSlugs := u.Projects
+		if !keyed {
+			linkSlugs = e.liveProjectSlugs(u.Projects)
+		}
+		if err := e.Store.updateLinkedProjects(linkSlugs, keyed, func(pr *Project) error {
 			ref := kind + "/" + SafeID(it.ID)
 			pr.Items = addUnique(pr.Items, ref)
 			if u.Lock == nil || *u.Lock {
@@ -1424,7 +1432,11 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 		tagUpdate(u, &r.Tagging)
 		applySensitiveCategories(uu.SensitiveCategories, &r.Tagging)
 		protectUpdate(u, &r.Tagging, le)
-		if err := e.Store.updateLinkedProjects(u.Projects, keyed, func(pr *Project) error {
+		linkSlugs := u.Projects
+		if !keyed {
+			linkSlugs = e.liveProjectSlugs(u.Projects)
+		}
+		if err := e.Store.updateLinkedProjects(linkSlugs, keyed, func(pr *Project) error {
 			ref := kind + "/" + string(r.ID)
 			pr.Items = addUnique(pr.Items, ref)
 			if u.Lock == nil || *u.Lock {
@@ -1473,6 +1485,17 @@ func (e *Engine) putUserItem(kind, id string, value any, tagging *Tagging, updat
 	return nil
 }
 
+// isExplicitMergedStatusRevive reports whether an update explicitly transitions a merged stub's own status back to a
+// live or ignored status without writing timeline logs, summaries or refresh marks.
+func isExplicitMergedStatusRevive(u UserUpdate) bool {
+	switch u.Status {
+	case "active", "paused", "done", "ignored":
+		return u.Log == "" && !u.Refresh && u.Summary == ""
+	default:
+		return false
+	}
+}
+
 func (e *Engine) projectForUpdate(id string, update UserUpdate, now time.Time) (*Project, error) {
 	name := cmp.Or(update.Name, id)
 	if target := update.projectTarget; target != nil {
@@ -1492,7 +1515,13 @@ func (e *Engine) projectForUpdate(id string, update UserUpdate, now time.Time) (
 		return &Project{Slug: target.Slug, Name: name, Kind: "short", Status: "active", Created: now}, nil
 	}
 	if project, ok := e.Store.Project(id); ok {
-		return project, nil
+		if project.Live() || isExplicitMergedStatusRevive(update) {
+			return project, nil
+		}
+		if live, ok := e.liveProject(id); ok {
+			return live, nil
+		}
+		return nil, fmt.Errorf("%s: %w", id, ErrNotFound)
 	}
 	if project := e.FindProject(id); project != nil {
 		return project, nil
@@ -1500,6 +1529,15 @@ func (e *Engine) projectForUpdate(id string, update UserUpdate, now time.Time) (
 	slug := Slug(name)
 	if slug == "" {
 		return nil, errors.New("a project needs a name")
+	}
+	if existing, ok := e.Store.Project(slug); ok {
+		if !existing.Live() {
+			if live, ok := e.liveProject(slug); ok {
+				return live, nil
+			}
+			return nil, fmt.Errorf("%s: %w", slug, ErrNotFound)
+		}
+		return existing, nil
 	}
 	return &Project{Slug: slug, Name: name, Kind: "short", Status: "active", Created: now}, nil
 }

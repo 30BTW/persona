@@ -125,10 +125,13 @@ func (s *Store) tagging(kind, id string) (*Tagging, error) {
 func (e *Engine) resolve(kind, id string) string {
 	switch kind {
 	case KindProject:
-		if p, ok := e.Store.Project(id); ok {
+		if p, ok := e.liveProject(id); ok {
 			return p.Slug
 		}
-		if p := e.FindProject(id); p != nil {
+		if _, ok := e.Store.Project(id); ok {
+			return "" // merged stub with a broken or cyclic chain: never resolve to the stub
+		}
+		if p := e.FindProject(id); p != nil && p.Live() {
 			return p.Slug
 		}
 		return ""
@@ -147,7 +150,7 @@ func (e *Engine) writes(kind, id string, u Update, keyed ...bool) []fieldRef {
 	for _, f := range UpdateFields(u) {
 		out = append(out, fieldRef{kind, id, f})
 	}
-	add := func(k, field string, ids ...[]string) {
+	add := func(k, field string, followMerged bool, ids ...[]string) {
 		for _, list := range ids {
 			for _, other := range list {
 				switch {
@@ -157,7 +160,13 @@ func (e *Engine) writes(kind, id string, u Update, keyed ...bool) []fieldRef {
 						continue
 					}
 				case k == KindProject:
-					if p, ok := e.Store.Project(other); ok {
+					if followMerged {
+						if p, ok := e.liveProject(other); ok {
+							other = p.Slug
+						} else {
+							continue
+						}
+					} else if p, ok := e.Store.Project(other); ok {
 						other = p.Slug
 					} else {
 						continue
@@ -180,16 +189,19 @@ func (e *Engine) writes(kind, id string, u Update, keyed ...bool) []fieldRef {
 	}
 	switch kind {
 	case KindProject:
-		add(KindPerson, "projects", u.People, u.RemovePeople)
-		add(KindChat, "projects", u.Chats, u.RemoveChats)
+		add(KindPerson, "projects", false, u.People, u.RemovePeople)
+		add(KindChat, "projects", false, u.Chats, u.RemoveChats)
 	case KindChat:
-		add(KindProject, "chats", u.Projects, u.RemoveProjects)
-		add(KindPerson, "chats", u.RemovePeople)
+		add(KindProject, "chats", true, u.Projects)
+		add(KindProject, "chats", false, u.RemoveProjects)
+		add(KindPerson, "chats", false, u.RemovePeople)
 	case KindPerson:
-		add(KindProject, "people", u.Projects, u.RemoveProjects)
-		add(KindChat, "people", u.Chats, u.RemoveChats)
+		add(KindProject, "people", true, u.Projects)
+		add(KindProject, "people", false, u.RemoveProjects)
+		add(KindChat, "people", false, u.Chats, u.RemoveChats)
 	case KindDoc, KindMeeting, KindEvent, KindRecording:
-		add(KindProject, "items", u.Projects, u.RemoveProjects)
+		add(KindProject, "items", true, u.Projects)
+		add(KindProject, "items", false, u.RemoveProjects)
 	}
 	return out
 }
@@ -295,6 +307,15 @@ func (e *Engine) ApplyExtension(kind, id string, u Update, w ExtensionWrite) (Ex
 		u = e.projectUpdate(u, false)
 	}
 	target := fieldRef{kind: kind, id: e.resolve(kind, id)}
+	if kind == KindProject && u.MergeInto != "" {
+		// Merging a project must check the exact source project rather than following a prior merge chain.
+		target.id = ""
+		if p, ok := e.Store.Project(id); ok {
+			target.id = p.Slug
+		} else if p := e.FindProject(id); p != nil {
+			target.id = p.Slug
+		}
+	}
 	if target.id != "" {
 		var removed []IgnoredField
 		u, removed = e.withoutRemoved(kind, target.id, u) // links the user removed are theirs to make again

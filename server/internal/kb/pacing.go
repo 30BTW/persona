@@ -193,6 +193,9 @@ var ErrNotOwner = errors.New("only the owner can ask for a summary to be rewritt
 // asked for it, or changed the project in a way its summary must follow at once (forgetting a source, merging and
 // unmerging by hand). A reference-only project has no summary to rewrite, so it is only marked dirty as before.
 func (p *Project) askRewrite() {
+	if !p.Live() {
+		return
+	}
 	p.markDirty()
 	if !p.referenceOnly() {
 		p.RefreshAsked, p.raised.refresh = true, true
@@ -213,5 +216,8 @@ func (p *Project) changed(ask bool) {
 // marks it this way rather than setting Dirty, so the mark it raises is told from the one its copy was read with
 // (putEntity): a copy read before a rewrite keeps its own news, not the news that rewrite already took in.
 func (p *Project) markDirty() {
+	if !p.Live() {
+		return
+	}
 	p.Dirty, p.raised.dirty = true, true
 }

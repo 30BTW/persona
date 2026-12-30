@@ -30,7 +30,7 @@ func (e *Engine) commitProject(snapshot *Project, input projectInput, d projectD
 	}()
 	var ok bool
 	current, ok = s.Project(snapshot.Slug)
-	if !ok {
+	if !ok || !current.Live() {
 		return nil
 	}
 	if current.referenceOnly() {

@@ -850,6 +850,31 @@ func (s *Store) appendProjectLog(slug string, at time.Time, source, line, opID s
 		return ErrReadOnly
 	}
 	s.metaMu.Lock()
+	target, exists, resolveErr := s.resolveLiveProjectSlug(slug)
+	if resolveErr != nil {
+		s.metaMu.Unlock()
+		return resolveErr
+	}
+	if exists && target != slug {
+		// Keyed replay crash recovery may re-enter appendProjectLog on a merged stub whose line was already
+		// durable before the merge (pendingAppendTarget). Treat that existing line as an idempotent no-op,
+		// and never append new timeline entries to a merged stub.
+		if opID != "" {
+			record := keyedProjectLogRecord(source, line, opID)
+			s.mu.Lock()
+			raw, readErr := os.ReadFile(s.path(KindProject, slug, "log.md"))
+			s.mu.Unlock()
+			if readErr == nil && hasKeyedProjectLog(raw, record) {
+				s.metaMu.Unlock()
+				return nil
+			}
+		}
+		if target == "" {
+			s.metaMu.Unlock()
+			return fmt.Errorf("project %s is merged with no live target: %w", slug, ErrNotFound)
+		}
+		slug = target
+	}
 	if err := s.checkProjectDetailWrite(slug, "log"); err != nil {
 		s.metaMu.Unlock()
 		return err

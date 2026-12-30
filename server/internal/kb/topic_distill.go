@@ -293,7 +293,7 @@ func (e *Engine) distill(ctx context.Context, src distillSource, now time.Time, 
 	switch src.kind {
 	case KindProject:
 		p, ok := e.Store.Project(src.id)
-		if !ok {
+		if !ok || !p.Live() {
 			return 0, nil
 		}
 		metaBefore, _, metaErr := e.Store.projectDistillTimelineMeta(src.id)

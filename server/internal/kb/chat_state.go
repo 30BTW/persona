@@ -60,14 +60,16 @@ func (e *Engine) recordChatSource(id string, sc SourceChat) error {
 // chatStateChanged marks the projects c belongs to for a rewrite, so their summary and one line follow the new state.
 // Their Updated stays: nothing was written into them yet.
 func (e *Engine) chatStateChanged(c *Chat) {
+	seen := map[string]bool{}
 	for _, slug := range c.Projects {
-		p, ok := e.Store.Project(slug)
-		if !ok || !p.Live() || p.referenceOnly() || p.Status == "ignored" || p.Dirty {
+		p, ok := e.liveProject(slug)
+		if !ok || seen[p.Slug] || p.referenceOnly() || p.Status == "ignored" || p.Dirty {
 			continue
 		}
+		seen[p.Slug] = true
 		p.markDirty()
 		if err := e.Store.putEntity(KindProject, p.Slug, p, &p.Tagging, false); err != nil {
-			e.logf("project %s: %v", slug, err)
+			e.logf("project %s: %v", p.Slug, err)
 		}
 	}
 }

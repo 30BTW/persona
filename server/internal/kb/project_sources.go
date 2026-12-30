@@ -37,10 +37,14 @@ func (p *Project) summaryOff() bool    { return p.SummaryPolicy == summaryOff }
 // checkProjectDetailWrite runs under metaMu, so the write and a policy change cannot pass each other.
 func (s *Store) checkProjectDetailWrite(slug, field string) error {
 	var p struct {
-		Mode string `json:"project_mode"`
+		Status string `json:"status"`
+		Mode   string `json:"project_mode"`
 	}
 	if _, err := readJSON(s.entityPath(KindProject, slug), &p); err != nil {
 		return err
+	}
+	if p.Status == "merged" {
+		return fmt.Errorf("project %s is merged: cannot save %s: %w", slug, field, ErrNotFound)
 	}
 	if p.Mode == referenceOnly {
 		return fmt.Errorf("%w: cannot save %s", ErrReferenceOnly, field)

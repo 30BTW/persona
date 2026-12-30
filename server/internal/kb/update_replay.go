@@ -681,7 +681,7 @@ func (e *Engine) bindReplayProject(id string, update UserUpdate) (*replayProject
 	target := update.projectTarget
 	if target == nil {
 		var err error
-		target, err = e.resolveReplayProject(id, update.Name)
+		target, err = e.resolveReplayProject(id, update)
 		if err != nil {
 			return nil, err
 		}
@@ -734,15 +734,22 @@ func (e *Engine) bindReplayProject(id string, update UserUpdate) (*replayProject
 	return target, nil
 }
 
-func (e *Engine) resolveReplayProject(id, name string) (*replayProjectTarget, error) {
+func (e *Engine) resolveReplayProject(id string, update UserUpdate) (*replayProjectTarget, error) {
 	project, err := e.findReplayProject(id)
 	if err != nil {
 		return nil, err
 	}
 	if project != nil {
+		if !project.Live() && !isExplicitMergedStatusRevive(update) {
+			chain, err := e.Store.replayMergeChain(&replayProjectTarget{Slug: project.Slug, MustExist: true})
+			if err != nil {
+				return nil, err
+			}
+			return &replayProjectTarget{Slug: chain[len(chain)-1], MustExist: true}, nil
+		}
 		return &replayProjectTarget{Slug: project.Slug, MustExist: true}, nil
 	}
-	slug := Slug(cmp.Or(name, id))
+	slug := Slug(cmp.Or(update.Name, id))
 	if slug == "" {
 		return nil, errors.New("a project needs a name")
 	}
@@ -780,10 +787,25 @@ func (e *Engine) bindReplayProjectLinks(update UserUpdate) *replayProjectLinks {
 			return id == "" || SafeID(id) != id
 		})
 	}
-	add := slices.DeleteFunc(bind(update.Projects), func(id string) bool {
-		_, err := os.Lstat(e.Store.entityPath(KindProject, id))
-		return errors.Is(err, os.ErrNotExist)
-	})
+	var add []string
+	for _, id := range bind(update.Projects) {
+		p, found, err := e.Store.ProjectStrict(id)
+		if err != nil {
+			// Preserve unreadable targets so the link step surfaces the I/O error rather than dropping the link.
+			add = addUnique(add, id)
+			continue
+		}
+		if !found {
+			continue
+		}
+		if !p.Live() {
+			if live, ok := e.liveProject(id); ok {
+				add = addUnique(add, live.Slug)
+			}
+			continue
+		}
+		add = addUnique(add, p.Slug)
+	}
 	return &replayProjectLinks{Add: add, Remove: bind(update.RemoveProjects), Allow: bind(update.AllowProjects)}
 }
 

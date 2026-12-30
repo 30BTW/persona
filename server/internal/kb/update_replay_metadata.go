@@ -216,7 +216,7 @@ func (s *Store) prepareReplayMetadata(kind, id string, edit replayMetadataEdit, 
 			project.recordProjectField("summary", string(next), UserWriter, "kb.update", nil)
 			if project.OneLine != "" {
 				project.OneLineNeedsReview = true
-				if !taggingFieldLocked(&project.Tagging, "one_line") {
+				if project.Live() && !taggingFieldLocked(&project.Tagging, "one_line") {
 					project.Dirty = true
 				}
 			}

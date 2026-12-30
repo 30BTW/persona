@@ -934,7 +934,7 @@ func (e *Engine) ensureProjectItemLinks(it *Item) {
 		if taggingExcludes(&it.Tagging, "projects", slug) {
 			continue
 		}
-		p, ok := e.Store.Project(slug)
+		p, ok := e.liveProject(slug)
 		if !ok || slices.Contains(p.Items, key) || taggingExcludes(&p.Tagging, "items", key) {
 			continue
 		}
