@@ -1,6 +1,6 @@
 // The Agents section's trees (by to-do, repository, space, machine, terminal) and the rows they hold. Imports only
 // SidebarParts and SidebarRows among the sidebar's files.
-import { Fragment, memo, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, Suspense, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { SidebarOrderMark } from "./SidebarOrderMark";
 import { t } from "../i18n";
 import { isSpaceMuted } from "../lib/agent-filter";
@@ -34,7 +34,7 @@ import { Icon, type IconName } from "../ui/icons";
 import { useRpgRoleIcons, type RpgRole } from "../ui/RpgRoleIcon";
 import { InfoTip } from "../ui/InfoTip";
 import { machineNode, termPaneNode, termSpaceNode, termTabNode, type MenuNode } from "../lib/node-menu-model";
-import { AtsSessionGroup } from "./agents/AtsSessionGroup";
+import { lazyPage } from "../lib/lazy-page";
 import { contextMenuProps } from "../ui/context-menu";
 import type { MenuAt } from "../ui/menu-model";
 import type { TermSpace } from "../lib/terminals";
@@ -886,9 +886,11 @@ export function MachineSection({ m, shells, bare, ...p }: { m: HerdrMachine; she
   );
 }
 
+const LazyAtsSessionGroup = lazyPage(() => import("./agents/AtsSessionGroup").then((m) => m.AtsSessionGroup));
+
 export function AtsSidebarSessions({ rows, machine, reg, hover, activeKey, go, onRowMenu }: Pick<TreeProps, "reg" | "hover" | "activeKey" | "go" | "onRowMenu"> & { rows: Session[]; machine?: string }) {
-  return <AtsSessionGroup foldKey={`ats:${rows[0]?.machine_id}`} rows={rows} sessionOf={(s) => s} identity={rowKey} isOpen={(s) => rowKey(s) === activeKey} machine={machine}
-    renderRow={(s) => <SessionRow s={s} k={rowKey(s)} reg={reg} hover={hover} active={rowKey(s) === activeKey} to={{ name: "session", mid: s.machine_id, sid: s.session_id }} go={go} onMenu={onRowMenu} />} />;
+  return <Suspense fallback={null}><LazyAtsSessionGroup foldKey={`ats:${rows[0]?.machine_id}`} rows={rows} sessionOf={(s) => s as Session} identity={(s) => rowKey(s as Session)} isOpen={(s) => rowKey(s as Session) === activeKey} machine={machine}
+    renderRow={(s) => { const row = s as Session; return <SessionRow s={row} k={rowKey(row)} reg={reg} hover={hover} active={rowKey(row) === activeKey} to={{ name: "session", mid: row.machine_id, sid: row.session_id }} go={go} onMenu={onRowMenu} />; }} /></Suspense>;
 }
 
 // A workspace or "Other" in the tree: its title row folds what is under it, the fold kept by machine/space name.

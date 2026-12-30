@@ -76,7 +76,7 @@ import { useShownManager } from "../../lib/manager-choice";
 import { underCard } from "../chat/under-card";
 import type { RuleCard } from "../../lib/rule-suggestion";
 import { stateOf } from "../../lib/format";
-import { formatDate, formatList, formatNumber, t } from "../../i18n";
+import { formatList, formatNumber, t } from "../../i18n";
 import { reportBoundary } from "../../lib/error-hook";
 import { reloadCardChunk } from "../../lib/card-chunk-reload";
 import { isChunkError } from "../PageBoundary";
@@ -545,20 +545,10 @@ export function AnsweredLine({ item, title, onOpenTask }: { item: FeedItem; titl
   );
 }
 
+const LazyQuickResultCard = lazyPage(() => import("./QuickResultCard").then((m) => m.QuickResultCardView));
+
 export function QuickResultCard({ result }: { result: QuickResult }) {
-  const when = result.when ? formatDate(result.when, { weekday: "short", hour: "2-digit", minute: "2-digit" }) : undefined;
-  return (
-    <div className="flex items-center gap-3 rounded-card bg-field px-3.5 py-3">
-      <span className={cx("flex size-8 shrink-0 items-center justify-center rounded-control", result.kind === "reminder" ? "bg-orange-tint text-orange" : "bg-accent-tint text-accent")}>
-        <Icon name={result.kind === "reminder" ? "bell" : "clock"} size={16} />
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="text-[13.5px] font-semibold">{result.kind === "reminder" ? t("assistant-tasks.reminder_added") : t("assistant-tasks.calendar_added")}</div>
-        <div className="truncate text-label text-ink-2">{[when, result.title, result.place].filter(Boolean).join(" · ")}</div>
-      </div>
-      <span className="shrink-0 text-[11.5px] text-ink-3">{t("assistant-tasks.on_iphone")}</span>
-    </div>
-  );
+  return <Suspense fallback={null}><LazyQuickResultCard result={result} /></Suspense>;
 }
 
 // ── Today ──

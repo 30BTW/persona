@@ -237,8 +237,8 @@ describe("startupMatcher", () => {
       // catalog like every lazy import, so their words load with it (#23435)
       "chat-attachedphotos": new Set(),
       // The panel's header and its Back, Close and expand controls load with the panel; the background tab label also
-      // names the first-screen top bar (#44103).
-      sidepanel: new Set(["background", "conversation_tasks", "conversation_tasks_empty"]),
+      // names the first-screen top bar (#44103), and ExtensionSlots reads sidepanel.back for extension subpages (#50303).
+      sidepanel: new Set(["back", "background", "conversation_tasks", "conversation_tasks_empty"]),
     };
     for (const [namespace, messages] of Object.entries(catalogs)) {
       for (const name of Object.keys(messages)) {
@@ -365,7 +365,7 @@ describe("startupMatcher", () => {
     for (const key of ["start_cause_", "handoff_wake_"]) {
       expect(configured(`assistant-tasks.${key}`), key).toBe(true);
     }
-    for (const key of ["plan_start", "plan_waiting", "today_title", "workspace", "perm_inherited", "dispatch_reason_first", "review_title"]) {
+    for (const key of ["plan_start", "plan_waiting", "today_title", "workspace", "perm_inherited", "dispatch_reason_first", "review_title", "calendar_added", "reminder_added", "on_iphone"]) {
       expect(configured(`assistant-tasks.${key}`), key).toBe(false);
     }
   });

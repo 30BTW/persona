@@ -49,7 +49,7 @@ import { loadPages } from "../lib/lazy-page";
 import { SettingsV2Shell as Settings } from "./settings-v2/SettingsV2Shell";
 
 // Each Settings category is a chunk of its own (settings-v2/category-pages.ts): load them first so a render draws the page.
-beforeAll(() => loadPages());
+beforeAll(() => loadPages(), 30_000);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;

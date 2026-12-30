@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { AgentsAdd } from "./agents/AgentsAdd";
 // The phone's "Agents" page (`/agents`, #1996): full-width directory of active agent sessions with title, computer,
 // state, last line, and pending approvals. Its top bar keeps ChatView's side slots (sidebar on the left, "New agent"
 // on the right), so switching pages leaves the buttons in place. A wide screen opens it too, as a page titled Agents.
-import { HiddenAgentSessions } from "./HiddenAgentSessions";
 import { IconButton, Button } from "../ui/atoms";
+import { lazyPage } from "../lib/lazy-page";
 import { ShellHeaderSlots } from "./ShellSwitch";
 import { t } from "../i18n";
 import { navigate } from "../lib/router";
@@ -16,6 +16,8 @@ import { usePublicUIPlacements } from "../lib/ui-placements-client";
 import { PHONE, useMedia } from "../lib/viewport";
 import type { WorkspaceTreeActions } from "./SidebarTree";
 import { AGENTS_DIR_SEARCH, projectAgentsDirectory } from "./agents/agents-directory-placements";
+
+const HiddenAgentSessions = lazyPage(() => import("./HiddenAgentSessions").then((m) => m.HiddenAgentSessions));
 
 type AgentsDirectoryComponent = (typeof import("./agents/AgentsDirectory"))["AgentsDirectory"];
 let cachedAgentsDirectory: AgentsDirectoryComponent | null = null;
@@ -55,7 +57,7 @@ export function AgentsPage({ route, onToggleSidebar, onNewAgent }: { route: Rout
       </header>
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={scroller} data-row-scroller className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          {Directory && <Directory route={route} onNewAgent={onNewAgent} fullSessions={full.sessions} hiddenControl={<HiddenAgentSessions />} />}
+          {Directory && <Directory route={route} onNewAgent={onNewAgent} fullSessions={full.sessions} hiddenControl={<Suspense fallback={null}><HiddenAgentSessions /></Suspense>} />}
         </div>
       </div>
     </div>
