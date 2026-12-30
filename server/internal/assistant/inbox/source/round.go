@@ -1,6 +1,8 @@
 package source
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -136,6 +138,19 @@ func (b *Pass) LetIn(changed []*record.InboxItem, now time.Time) (kept, waiting 
 	}
 	sort.Slice(waiting, func(i, j int) bool { return waiting[i].UpdatedAt.After(waiting[j].UpdatedAt) })
 	return kept, waiting
+}
+
+// SaveSynthetic runs scoped admission outside the item lock before settling the
+// round. The caller holds the round until the publication receipt is durable.
+func (d *Desk) SaveSynthetic(ctx context.Context, from string, thing connector.InboxThing, captures bool,
+	admit func(context.Context, []*record.InboxItem)) ([]*record.InboxItem, error) {
+	changed := d.Synthetic(from, thing, captures)
+	admit(ctx, changed)
+	changed, writes := d.FinishSynthetic(changed, thing.At)
+	if failed := d.book.SaveUndo(ctx, changed, d.book.UndoWrites(writes, "synthetic Inbox item")); len(failed) != 0 {
+		return nil, errors.New("synthetic Inbox item could not be saved")
+	}
+	return d.book.SavedItems(changed, nil), nil
 }
 
 // Synthetic starts a round of one thing Persona itself found. This already-tiered activity skips model admission,

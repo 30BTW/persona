@@ -119,6 +119,7 @@ type GitHubPRStatus struct {
 	mergedAt            *time.Time
 	checks              string
 	conflicts           bool
+	mergeable           bool
 	terminalAt          time.Time
 	currentHeadReviewed *bool
 	submittedReview     SubmittedReview
@@ -137,6 +138,7 @@ func (s GitHubPRStatus) Review() string                        { return s.review
 func (s GitHubPRStatus) ChangesRequestedAt() *time.Time        { return s.changesRequestedAt }
 func (s GitHubPRStatus) MergedAt() *time.Time                  { return s.mergedAt }
 func (s GitHubPRStatus) Checks() string                        { return s.checks }
+func (s GitHubPRStatus) Mergeable() bool                       { return s.mergeable && !s.conflicts }
 func (s GitHubPRStatus) Conflicts() bool                       { return s.conflicts }
 func (s GitHubPRStatus) TerminalAt() time.Time                 { return s.terminalAt }
 func (s GitHubPRStatus) CurrentHeadReviewed() *bool            { return s.currentHeadReviewed }
@@ -224,6 +226,7 @@ func ReadGitHubPRStatus(ctx context.Context, get Getter, repo string, number int
 		draft:     pr.Draft,
 		review:    "pending",
 		checks:    "none",
+		mergeable: pr.Mergeable != nil && *pr.Mergeable,
 		conflicts: pr.MergeableState == "dirty" || pr.Mergeable != nil && !*pr.Mergeable,
 	}
 	if pr.Merged {

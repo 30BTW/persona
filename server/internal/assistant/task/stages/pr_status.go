@@ -24,6 +24,7 @@ type TodoPRStatus struct {
 	MergedAt           *time.Time `json:"merged_at,omitempty"` // see DatedMerge; absent on merges observed before it was kept
 	Checks             string     `json:"checks"`
 	Conflicts          bool       `json:"conflicts"`
+	Mergeable          bool       `json:"mergeable,omitempty"`
 	CheckedAt          time.Time  `json:"checked_at"`
 	FailureEpisodeAt   time.Time  `json:"failure_episode_at,omitempty"` // failure episode start for stable CI event identity; zero before arming
 
@@ -53,7 +54,7 @@ func (p TodoPRStatus) DatedMerge(previous *TodoPRStatus) TodoPRStatus {
 // SameRuntimeFacts reports whether p says of the work what o says.
 func (p TodoPRStatus) SameRuntimeFacts(o TodoPRStatus) bool {
 	return p.State == o.State && p.HeadOID == o.HeadOID && p.Draft == o.Draft &&
-		p.Checks == o.Checks && p.Review == o.Review && p.Conflicts == o.Conflicts
+		p.Checks == o.Checks && p.Review == o.Review && p.Conflicts == o.Conflicts && p.Mergeable == o.Mergeable
 }
 
 // SameListedFacts reports whether p shows what o shows in the to-do list, whenever each was checked.

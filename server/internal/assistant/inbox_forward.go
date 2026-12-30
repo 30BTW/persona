@@ -517,6 +517,7 @@ func (s *Service) openTodoRepositories(ctx context.Context, ids []string) (map[s
 }
 
 type todoForwardDelivery struct {
+	stale        bool // Leave the row intact without recording a delivery.
 	status       string
 	machineID    string
 	sessionID    string
@@ -550,7 +551,8 @@ func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, f inboxlink.For
 
 	// Re-check that the to-do is still open right before delivery.
 	curTodo, ok := s.todoNow(m.todo.ID)
-	if !ok || !taskOpen(curTodo) {
+	// A deployment skip can still settle an exact wait before its generic wake is filtered.
+	if !ok || !taskOpen(curTodo) || (snap.Source != inboxPostSource || snap.Kind != inboxcontext.DeploymentSkipKind) && s.stalePRWake(ctx, &snap) {
 		_ = s.finishTodoForward(ctx, inboxTodoForwardRecord{InboxItemID: snap.ID, TodoID: m.todo.ID}, false)
 		return
 	}
@@ -575,6 +577,10 @@ func (s *Service) forwardOneInboxItemToTodo(ctx context.Context, f inboxlink.For
 	envelope := formatInboxTodoForwardEnvelope(&snap, curTodo, m.canonicalURL, m.matchKind)
 	prs, _ := inboxlink.PRs(&snap)
 	res := s.deliverInboxForwardToTodo(ctx, &snap, curTodo, m.canonicalURL, envelope, pending)
+	if res.stale {
+		_ = s.finishTodoForward(ctx, inboxTodoForwardRecord{InboxItemID: snap.ID, TodoID: curTodo.ID}, false)
+		return
+	}
 	if res.status == TodoForwardFailed && curTodo.Supervision != nil && !s.reporterStopped(ctx, curTodo.Origin) {
 		g := superviseSignal{Todo: curTodo.ID, Kind: sigInbox, Report: inboxForwardFailure, Key: snap.ID + "@" + snap.Last,
 			Detail: "The Inbox event could not reach the task's Agent. Review the linked event and decide the next step.",
@@ -685,7 +691,7 @@ func (s *Service) inboxForwardWakeEntry(ctx context.Context, g superviseSignal, 
 		return prompts.SuperviseEntry{}, false, true
 	}
 	it, there := s.inbox.ItemCopy(g.Inbox.Item)
-	if prs := taskapp.PRKeys(s.inboxLinks().PRsNow(g.Inbox.Item, g.Inbox.URL, g.Inbox.PRs...)); !there {
+	if prs := taskapp.PRKeys(s.inboxLinks().PRsNow(g.Inbox.Item, g.Inbox.URL, g.Inbox.PRs...)); !there || s.stalePRWake(ctx, &it) {
 		return prompts.SuperviseEntry{}, false, false
 	} else if foreign, err := s.inboxForeignPRChecked(ctx, t, g.Inbox.Item, prs); foreign || err != nil { // another task's PR: only one this task waits on now holds
 		excluded, xerr := s.stagePRExclusions(ctx, t.ID)
@@ -803,15 +809,18 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *record.Inbo
 		clientMsgID = pending.ClientMsgID
 	}
 
+	if it.Source == inboxPostSource && it.Kind == inboxcontext.DeploymentSkipKind {
+		if pending == nil && it.NowKey() != NowDoneMuted {
+			if delivery, handled := s.forwardDeploymentSkipToWait(ctx, it, t, canonicalURL); handled {
+				return delivery
+			}
+		}
+		if s.stalePRWake(ctx, it) {
+			return todoForwardDelivery{stale: true}
+		}
+	}
 	if pending != nil && pending.MachineID != "" && pending.SessionID != "" {
 		return s.retryUncertainInboxForward(ctx, it, t, canonicalURL, envelope, *pending, clientMsgID)
-	}
-
-	if it.Source == inboxPostSource && it.Kind == inboxcontext.DeploymentSkipKind && it.NowKey() != NowDoneMuted {
-		delivery, handled := s.forwardDeploymentSkipToWait(ctx, it, t, canonicalURL)
-		if handled {
-			return delivery
-		}
 	}
 
 	// An event is evidence for the supervisor to verify, not authorization to restart a parked worker.

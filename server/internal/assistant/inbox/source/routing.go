@@ -259,14 +259,19 @@ func (d *Desk) Judge(ctx context.Context, work assistantwire.ExternalInboxWork, 
 
 // Gate is the tier the user's own rules and the item decide for what the worker has: "" leaves it to the model. there is
 // false when the Inbox does not have the item; readable says whether its source may be read under the visibility.
-func (d *Desk) Gate(work assistantwire.ExternalInboxWork, visibility *assistantwire.InboxVisibilityConfig, readable func(source string) bool) (tier string, there bool) {
+// For automatic connector work, snapshot the matching cursor under the same lock so
+// the caller can check PR evidence outside the Inbox without observing a different item.
+func (d *Desk) Gate(work assistantwire.ExternalInboxWork, visibility *assistantwire.InboxVisibilityConfig, readable func(source string) bool) (tier string, current *record.InboxItem, there bool) {
 	d.aside(func(b *Pass) {
 		it := b.Item(string(work.InboxID))
 		if there = it != nil; there {
 			tier = b.gate(it, work, visibility, readable)
+			if tier != record.TierNoise && work.ManualTask == "" && it.Last == work.Cursor && it.Connector != nil {
+				current = &record.InboxItem{Kind: it.Kind, UpdatedAt: it.UpdatedAt, Connector: &assistantwire.InboxConnector{URL: it.Connector.URL, HeadOID: it.Connector.HeadOID}}
+			}
 		}
 	})
-	return tier, there
+	return tier, current, there
 }
 
 func (b *Pass) gate(it *record.InboxItem, work assistantwire.ExternalInboxWork, visibility *assistantwire.InboxVisibilityConfig, readable func(string) bool) string {

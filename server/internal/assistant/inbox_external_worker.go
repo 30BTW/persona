@@ -120,21 +120,23 @@ func (h externalDispatch) Gate(ctx context.Context, work w.ExternalInboxWork, cf
 	s := h.Service
 	s.inbox.SyncRuleVisibility(inboxcontext.WithBulkVisibility(ctx, cfg, s.inboxVisibilityProviders(cfg))) // cfg is fresh: no second read
 	readable := func(source string) bool { return s.inboxVisibilityProviderAllowed(cfg, source) }
-	tier, there := s.inbox.sources.Gate(work, cfg, readable)
-	if there {
-		return tier, nil
+	tier, current, there := s.inbox.sources.Gate(work, cfg, readable)
+	if !there {
+		raw, err := h.store.LoadExternalInboxItem(ctx, work.InboxID)
+		if err != nil || len(raw) == 0 {
+			return TierNoise, err
+		}
+		var row record.InboxItem
+		if err := json.Unmarshal(raw, &row); err != nil {
+			return TierNoise, err
+		}
+		s.inbox.Restored(&row)
+		if tier, current, there = s.inbox.sources.Gate(work, cfg, readable); !there {
+			return TierNoise, nil
+		}
 	}
-	raw, err := h.store.LoadExternalInboxItem(ctx, work.InboxID)
-	if err != nil || len(raw) == 0 {
-		return TierNoise, err
-	}
-	var row record.InboxItem
-	if err := json.Unmarshal(raw, &row); err != nil {
-		return TierNoise, err
-	}
-	s.inbox.Restored(&row)
-	if tier, there = s.inbox.sources.Gate(work, cfg, readable); !there {
-		return TierNoise, nil
+	if current != nil && s.stalePRWake(ctx, current) {
+		return TierNoise, s.inbox.RememberSuppression(ctx, work, current)
 	}
 	return tier, nil
 }
