@@ -126,7 +126,7 @@ func TestAgyRemoteCLIListedBesideAgy(t *testing.T) {
 	if usagequota.IsAgyWrapperLauncher(remote) {
 		t.Fatal("the remote row is no usage wrapper")
 	}
-	if n.agyUsageLaunchers(t.Context()) != nil {
+	if got, _ := n.usageAgyLaunchers(t.Context()); got != nil {
 		t.Fatal("a list with agy and its remote row alone started a usage scan")
 	}
 }

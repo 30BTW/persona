@@ -1,6 +1,6 @@
 //go:build !node_shard || node_launcher
 
-package node
+package orchestrator
 
 import (
 	"context"

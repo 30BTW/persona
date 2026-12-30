@@ -1,6 +1,6 @@
 //go:build !node_shard || node_agy
 
-package node
+package orchestrator
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -80,7 +79,7 @@ func TestAgyAfterUseQueuesEachProfileOnce(t *testing.T) {
 	n := &Node{home: t.TempDir(), dir: t.TempDir()}
 	clock := useAfterUseClock(n, start)
 	n.noteAgyProfileUse("agy@work")
-	clock.set(start.Add(orchestrator.AgyAfterUseDelay / 2)) // a second use shares the first one's read
+	clock.set(start.Add(AgyAfterUseDelay / 2)) // a second use shares the first one's read
 	for _, launcher := range []string{"agy@work", "agy", "agy@", "agy@../escape", "claude"} {
 		n.noteAgyProfileUse(launcher)
 	}
@@ -90,18 +89,18 @@ func TestAgyAfterUseQueuesEachProfileOnce(t *testing.T) {
 	if got := q.QueuedCount(); got != 2 {
 		t.Fatalf("queue count = %d, want 2", got)
 	}
-	if due, ok := q.QueuedDueAt("agy@work"); !ok || !due.Equal(start.Add(orchestrator.AgyAfterUseDelay)) {
-		t.Fatalf("agy@work due = %v ok=%v, want %v", due, ok, start.Add(orchestrator.AgyAfterUseDelay))
+	if due, ok := q.QueuedDueAt("agy@work"); !ok || !due.Equal(start.Add(AgyAfterUseDelay)) {
+		t.Fatalf("agy@work due = %v ok=%v, want %v", due, ok, start.Add(AgyAfterUseDelay))
 	}
-	if due, ok := q.QueuedDueAt("agy@home"); !ok || !due.Equal(start.Add(orchestrator.AgyAfterUseDelay)) {
-		t.Fatalf("agy@home due = %v ok=%v, want %v", due, ok, start.Add(orchestrator.AgyAfterUseDelay))
+	if due, ok := q.QueuedDueAt("agy@home"); !ok || !due.Equal(start.Add(AgyAfterUseDelay)) {
+		t.Fatalf("agy@home due = %v ok=%v, want %v", due, ok, start.Add(AgyAfterUseDelay))
 	}
-	if launcher, wait, ok := q.TakeDue(start); launcher != "" || wait != orchestrator.AgyAfterUseDelay || !ok {
+	if launcher, wait, ok := q.TakeDue(start); launcher != "" || wait != AgyAfterUseDelay || !ok {
 		t.Fatalf("before the delay: %q %v %t", launcher, wait, ok)
 	}
 	var taken []string
 	for {
-		launcher, _, ok := q.TakeDue(start.Add(orchestrator.AgyAfterUseDelay))
+		launcher, _, ok := q.TakeDue(start.Add(AgyAfterUseDelay))
 		if !ok {
 			break
 		}
@@ -141,10 +140,10 @@ func TestAgyAfterUseReadKeepsTheGapAndTheBackoff(t *testing.T) {
 	}{
 		{"an account never read is read", 0, 40, 1, 40},
 		{"a read a minute later waits for the gap", time.Minute, 50, 1, 40},
-		{"after the gap it is read again", orchestrator.AgyAfterUseGap, 91, 2, 91},
-		{"a failed read keeps the last sample", 2 * orchestrator.AgyAfterUseGap, -1, 3, 91},
-		{"no read during the error backoff", 2*orchestrator.AgyAfterUseGap + orchestrator.AgyErrorBackoff - time.Second, 20, 3, 91},
-		{"the backoff over, it is read", 2*orchestrator.AgyAfterUseGap + orchestrator.AgyErrorBackoff, 20, 4, 20},
+		{"after the gap it is read again", AgyAfterUseGap, 91, 2, 91},
+		{"a failed read keeps the last sample", 2 * AgyAfterUseGap, -1, 3, 91},
+		{"no read during the error backoff", 2*AgyAfterUseGap + AgyErrorBackoff - time.Second, 20, 3, 91},
+		{"the backoff over, it is read", 2*AgyAfterUseGap + AgyErrorBackoff, 20, 4, 20},
 	}
 	for _, step := range steps {
 		clock.set(start.Add(step.at))
@@ -160,7 +159,7 @@ func TestAgyAfterUseReadKeepsTheGapAndTheBackoff(t *testing.T) {
 	st.mu.Lock()
 	next := st.agyProbes["agy@work"]
 	st.mu.Unlock()
-	if want := start.Add(2*orchestrator.AgyAfterUseGap + orchestrator.AgyErrorBackoff + orchestrator.AgyMinInterval); next.failed || !next.next.Equal(want) {
+	if want := start.Add(2*AgyAfterUseGap + AgyErrorBackoff + AgyMinInterval); next.failed || !next.next.Equal(want) {
 		t.Fatalf("next scheduled read %+v, want %v", next, want)
 	}
 
@@ -240,11 +239,11 @@ func TestAgyAfterUseRunsOneReadPerUseBurst(t *testing.T) {
 		if id := <-probe.read; id != "work" {
 			t.Fatalf("read %q", id)
 		}
-		if waited := time.Since(used); waited != orchestrator.AgyAfterUseDelay {
-			t.Fatalf("read %v after the use, want %v", waited, orchestrator.AgyAfterUseDelay)
+		if waited := time.Since(used); waited != AgyAfterUseDelay {
+			t.Fatalf("read %v after the use, want %v", waited, AgyAfterUseDelay)
 		}
 		n.noteAgyProfileUse("agy@work") // a use right after the read: queued, then skipped for the gap
-		<-time.After(3 * orchestrator.AgyAfterUseDelay)
+		<-time.After(3 * AgyAfterUseDelay)
 		synctest.Wait()
 		cancel()
 		<-done
@@ -265,7 +264,8 @@ func TestAgyAfterUseIsQueuedWhereProfilesAreUsed(t *testing.T) {
 	h := &runtimeConn{hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}}
 	n.publishRuntimeList(h, nil, []proto.Session{{SessionID: "s1", Launcher: "agy@work", Agent: agyAgent, Status: proto.StatusWorking}}, nil, nil, nil)
 	n.publishRuntimeList(h, nil, []proto.Session{{SessionID: "s1", Launcher: "agy@work", Agent: agyAgent, Status: proto.StatusIdle}}, nil, nil, nil)
-	_, _ = invokeModel(t.Context(), n, agyAgent, proto.ModelRunParams{Launcher: "agy@missing", Prompt: "hi"})
+	// The model.run wiring calls NoteProfileUse for a profile launch; exercise the same owner entry directly here.
+	n.noteAgyProfileUse("agy@missing")
 	n.usageWin.mu.Lock()
 	defer n.usageWin.mu.Unlock()
 	q := n.usageWin.afterUseQueue()

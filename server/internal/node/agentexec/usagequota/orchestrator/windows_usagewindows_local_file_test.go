@@ -1,6 +1,6 @@
 //go:build (darwin || linux) && (!node_shard || node_launcher)
 
-package node
+package orchestrator
 
 import (
 	"context"
@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -79,7 +78,7 @@ func TestLocalUsageFileRefreshKeepsTheNewestSample(t *testing.T) {
 		write(newer.Add(time.Minute), 95)
 		n.usageWin.localFileScan.Lock()
 		defer n.usageWin.localFileScan.Unlock()
-		ctx, cancel := context.WithTimeout(t.Context(), orchestrator.LocalFileScanBudget)
+		ctx, cancel := context.WithTimeout(t.Context(), LocalFileScanBudget)
 		defer cancel()
 		done := make(chan proto.UsageSnapshot, 1)
 		go func() {

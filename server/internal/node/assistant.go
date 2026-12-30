@@ -2281,7 +2281,7 @@ func (n *Node) readAssistant(p *nodeassistant.Process, r io.Reader) {
 			n.recordClaudePromptSuggestion(p, ev.Suggestion)
 		case "rate_limit_event":
 			// the account's subscription windows after a reply (#12855, usagewindows_claudestream.go)
-			n.claudeStreamUsage(p.StartedWith().Launcher, p.ConfigDir(), line, time.Now())
+			n.quotaWindows().AcceptClaudeStream(p.StartedWith().Launcher, p.ConfigDir(), line, time.Now())
 		case "stream_event":
 			if ev.ParentToolUseID != nil && *ev.ParentToolUseID != "" {
 				// A subagent's stream (#4495): its words are not the conversation's live text, its start does not clear

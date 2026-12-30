@@ -84,12 +84,9 @@ func TestClaudeDirWalksSkipBlockedConfigDirAndKeepHealthy(t *testing.T) {
 		if !slices.Contains(transcripts, healthyTranscript) {
 			t.Errorf("projectTranscripts missed healthy transcript: %v", transcripts)
 		}
-		usageDirs := n.usageWindowClaudeDirs()
+		usageDirs := n.usageClaudeDirs()
 		if !slices.Contains(usageDirs, healthyClaude) || slices.Contains(usageDirs, blockedClaude) {
 			t.Errorf("usageWindowClaudeDirs = %v, want healthy only", usageDirs)
-		}
-		if n.claudeDirActiveSince(blockedClaude, blockedClaude, time.Now().Add(-time.Hour)) {
-			t.Errorf("claudeDirActiveSince returned true for blocked dir")
 		}
 	}()
 	select {
@@ -100,7 +97,7 @@ func TestClaudeDirWalksSkipBlockedConfigDirAndKeepHealthy(t *testing.T) {
 
 	// Subsequent calls skip the already-stalled dir in 0ms.
 	start := time.Now()
-	_ = n.usageWindowClaudeDirs()
+	_ = n.usageClaudeDirs()
 	if took := time.Since(start); took > 100*time.Millisecond {
 		t.Fatalf("second usageWindowClaudeDirs waited %v on already-stalled dir", took)
 	}

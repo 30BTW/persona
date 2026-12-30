@@ -36,7 +36,7 @@ func TestRuntimeUsageWindows(t *testing.T) {
 		host.event(h, "usage.windows", body)
 	}
 	push(account(125))
-	snapshot := n.usageSnapshot()
+	snapshot := n.quotaWindows().Snapshot()
 	if !snapshot.Enabled || len(snapshot.Accounts) != 1 {
 		t.Fatalf("runtime account missing: %+v", snapshot)
 	}
@@ -53,7 +53,7 @@ func TestRuntimeUsageWindows(t *testing.T) {
 	reconnected.hello.Runtime = "agy"
 	body, _ := json.Marshal(account(40))
 	host.event(reconnected, "usage.windows", body)
-	if snapshot = n.usageSnapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
+	if snapshot = n.quotaWindows().Snapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
 		t.Fatalf("reconnect duplicated or did not replace the source: %+v", snapshot.Accounts)
 	}
 
@@ -63,12 +63,12 @@ func TestRuntimeUsageWindows(t *testing.T) {
 	daemon.hello.Runtime = "agy"
 	body, _ = json.Marshal(account(90))
 	host.event(daemon, "usage.windows", body)
-	if snapshot = n.usageSnapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
+	if snapshot = n.quotaWindows().Snapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
 		t.Fatalf("daemon report replaced the local account: %+v", snapshot.Accounts)
 	}
 	body, _ = json.Marshal(proto.UsageAccount{Provider: "agy", Name: "Antigravity", SampledAt: now, Windows: []proto.UsageWindow{}})
 	host.event(daemon, "usage.windows", body)
-	if snapshot = n.usageSnapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
+	if snapshot = n.quotaWindows().Snapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
 		t.Fatalf("daemon empty report cleared the local account: %+v", snapshot.Accounts)
 	}
 
@@ -80,17 +80,17 @@ func TestRuntimeUsageWindows(t *testing.T) {
 		{Provider: "agy", Name: "Antigravity", SampledAt: now, Windows: nil},
 	} {
 		push(invalid)
-		if snapshot = n.usageSnapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
+		if snapshot = n.quotaWindows().Snapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
 			t.Fatalf("invalid report replaced the good sample: %+v", snapshot.Accounts)
 		}
 	}
 	host.event(h, "usage.windows", json.RawMessage(`{"provider":`))
-	if snapshot = n.usageSnapshot(); len(snapshot.Accounts) != 1 {
+	if snapshot = n.quotaWindows().Snapshot(); len(snapshot.Accounts) != 1 {
 		t.Fatalf("malformed JSON cleared the good sample: %+v", snapshot.Accounts)
 	}
 	missing, _ := json.Marshal(map[string]any{"provider": "agy", "name": "Antigravity", "sampled_at": now.Format(time.RFC3339)})
 	host.event(h, "usage.windows", missing)
-	if snapshot = n.usageSnapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
+	if snapshot = n.quotaWindows().Snapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
 		t.Fatalf("missing windows cleared the good sample: %+v", snapshot.Accounts)
 	}
 	for _, window := range []map[string]any{
@@ -102,19 +102,19 @@ func TestRuntimeUsageWindows(t *testing.T) {
 			"windows": []any{window},
 		})
 		host.event(h, "usage.windows", malformed)
-		if snapshot = n.usageSnapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
+		if snapshot = n.quotaWindows().Snapshot(); len(snapshot.Accounts) != 1 || snapshot.Accounts[0].Windows[0].UsedPercent != 40 {
 			t.Fatalf("missing or null used_percent replaced the good sample: %+v", snapshot.Accounts)
 		}
 	}
 
 	push(proto.UsageAccount{Provider: "agy", Name: "Antigravity", SampledAt: now, Windows: []proto.UsageWindow{}})
-	if snapshot = n.usageSnapshot(); len(snapshot.Accounts) != 0 {
+	if snapshot = n.quotaWindows().Snapshot(); len(snapshot.Accounts) != 0 {
 		t.Fatalf("empty snapshot did not clear the source: %+v", snapshot.Accounts)
 	}
 
-	n.setUsageWindows(false)
+	n.quotaWindows().SetEnabled(false)
 	push(account(10))
-	if snapshot = n.usageSnapshot(); snapshot.Enabled || len(snapshot.Accounts) != 0 {
+	if snapshot = n.quotaWindows().Snapshot(); snapshot.Enabled || len(snapshot.Accounts) != 0 {
 		t.Fatalf("disabled collection accepted a runtime report: %+v", snapshot)
 	}
 }

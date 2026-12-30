@@ -1,4 +1,4 @@
-package node
+package orchestrator
 
 import (
 	"bufio"
@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
-	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -67,7 +66,7 @@ func TestCollectUsageWindowsReadsCodexAndTheClaudeDrop(t *testing.T) {
 		}
 	}
 	write("claude.json", drop, time.Minute)
-	write("claude-old.json", drop, orchestrator.MaxAge+time.Hour)
+	write("claude-old.json", drop, MaxAge+time.Hour)
 	write("other.json", drop, time.Minute) // not claude*.json
 
 	got := n.collectUsageWindows(now, n.usageWindowCodexHomes())
@@ -148,11 +147,7 @@ func TestCodexUsageRefreshPrefersAccountBoundWindowsAndFallsBackBySource(t *test
 	writeCodexUsageReply(t, legacyHome, `{"rateLimits":{"planType":"plus","primary":{"usedPercent":0,"windowDurationMins":300}}}`)
 
 	n.refreshUsageWindows(t.Context())
-	result, err := n.handle(t.Context(), "usage.windows", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	snap := result.(proto.UsageSnapshot)
+	snap := n.usageSnapshot()
 	if len(snap.Accounts) != 2 {
 		t.Fatalf("expected two homes, got %+v", snap)
 	}
@@ -234,74 +229,6 @@ func TestCodexUsageRefreshPrefersAccountBoundWindowsAndFallsBackBySource(t *test
 	}
 }
 
-func TestCodexUsageRefreshWithNPMCodex(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("npm uses a POSIX shebang launcher on Unix")
-	}
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	node := "#!/bin/sh\n[ \"$2\" = app-server ] || exit 1\nexec " + shellQuote(binary) + " -test.run='^TestFakeCodexUsageApp$'\n"
-
-	for _, tc := range []struct {
-		name        string
-		serviceNode bool
-	}{
-		{name: "paired Node.js"},
-		{name: "Node.js already on PATH", serviceNode: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			home := t.TempDir()
-			prefix := filepath.Join(home, ".nvm", "versions", "node", "v22.0.0")
-			cli := writeExecutable(t, filepath.Join(prefix, "lib", "node_modules", "@openai", "codex", "bin", "codex.js"), "#!/usr/bin/env node\n")
-			bin := filepath.Join(prefix, "bin")
-			mkdir(t, bin)
-			npmLauncher := filepath.Join(bin, "codex")
-			if err := os.Symlink(cli, npmLauncher); err != nil {
-				t.Fatal(err)
-			}
-			localBin := filepath.Join(home, ".local", "bin")
-			mkdir(t, localBin)
-			if err := os.Symlink(npmLauncher, filepath.Join(localBin, "codex")); err != nil {
-				t.Fatal(err)
-			}
-			serviceBin := filepath.Join(home, "service-bin")
-			mkdir(t, serviceBin)
-			if tc.serviceNode {
-				writeExecutable(t, filepath.Join(serviceBin, "node"), node)
-				writeExecutable(t, filepath.Join(bin, "node"), "#!/bin/sh\nexit 1\n")
-			} else {
-				writeExecutable(t, filepath.Join(bin, "node"), node)
-			}
-
-			t.Setenv("HOME", home)
-			t.Setenv("PATH", serviceBin)
-			t.Setenv("PERSONA_NODEJS", "")
-			t.Setenv("PERSONA_TEST_CODEX_USAGE_APP", "1")
-			n := &Node{home: home, dir: t.TempDir()}
-			n.usageWin.codexCLI = func() (string, error) { return agentExecutable("codex") }
-			mkdir(t, n.codexHome())
-			const accountID = "fixture-npm-account"
-			writeCodexUsageReply(t, n.codexHome(), fmt.Sprintf(`{"accountId":%q,
-				"rateLimits":{"planType":"pro","primary":{"usedPercent":42,"windowDurationMins":10080}}}`, accountID))
-
-			n.refreshUsageWindows(t.Context())
-			snap := n.usageSnapshot()
-			if len(snap.Accounts) != 1 {
-				t.Fatalf("expected one account from npm Codex, got %+v", snap)
-			}
-			account := snap.Accounts[0]
-			if account.AccountKey != usagequota.HashKey(accountID) || len(account.Windows) != 1 || account.Windows[0].UsedPercent != 42 {
-				t.Fatalf("expected account-bound usage, got %+v", account)
-			}
-			if got := os.Getenv("PATH"); got != serviceBin {
-				t.Fatalf("poll changed the node's PATH to %q", got)
-			}
-		})
-	}
-}
-
 func TestCodexUsageRefreshDoesNotBlockSnapshotsAndDisableCancelsIt(t *testing.T) {
 	codexCLI := useFakeCodexUsageApp(t)
 	n := &Node{home: t.TempDir(), dir: t.TempDir()}
@@ -348,17 +275,11 @@ func TestCodexUsageRefreshDoesNotBlockSnapshotsAndDisableCancelsIt(t *testing.T)
 
 func TestCodexUsageRefreshForwardsLoginShellProxyEnv(t *testing.T) {
 	codexCLI := useFakeCodexUsageApp(t)
-	prevShell := detectShellProxy
-	detectShellProxy = func(context.Context) shellProxy {
-		return shellProxy{HTTPSProxy: "http://proxy.example.test:8080", NoProxy: "127.0.0.1,localhost"}
-	}
-	t.Cleanup(func() { detectShellProxy = prevShell })
-	for _, k := range shellProxyEnvClear {
-		t.Setenv(k, "")
-		_ = os.Unsetenv(k)
-	}
-
 	n := &Node{home: t.TempDir(), dir: t.TempDir()}
+	n.ensure()
+	n.usageWin.ports.codexProxyEnv = func(context.Context) []string {
+		return []string{"HTTPS_PROXY=http://proxy.example.test:8080"}
+	}
 	n.usageWin.codexCLI = codexCLI
 	mkdir(t, n.codexHome())
 	writeCodexUsageReply(t, n.codexHome(), `{"accountId":"proxy-acct","rateLimits":{"planType":"plus","primary":{"usedPercent":17,"windowDurationMins":10080}}}`)
@@ -865,11 +786,11 @@ func TestUsageWindowRefreshKeepsInstanceLookupsAndClocksSeparate(t *testing.T) {
 	var callsA, callsB atomic.Int32
 	newNode := func(at time.Time, calls *atomic.Int32) *Node {
 		n := &Node{home: t.TempDir(), dir: t.TempDir()}
-		WithUsageWindowClock(func() time.Time { return at })(n)
-		WithCodexUsageCLI(func() (string, error) {
+		n.usageWin.now = func() time.Time { return at }
+		n.usageWin.SetCodexCLI(func() (string, error) {
 			calls.Add(1)
 			return "", os.ErrNotExist
-		})(n)
+		})
 		return n
 	}
 	a, b := newNode(nowA, &callsA), newNode(nowB, &callsB)

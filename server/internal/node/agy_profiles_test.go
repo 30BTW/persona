@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -34,14 +35,14 @@ func TestAgyProfileLauncherAndUsage(t *testing.T) {
 	original := []proto.Launcher{{Name: "agy", Source: "zshrc", Agent: "agy"}}
 	cacheAgyUsageLaunchers(t, original, nil, now)
 	home := t.TempDir()
-	n := &Node{home: home, dir: t.TempDir()}
+	n := &Node{home: home, dir: t.TempDir(), cdirs: newClaudeDirs()}
 	if got := n.withAgyProfileLaunchers(original); !reflect.DeepEqual(got, original) {
 		t.Fatalf("zero-profile launcher discovery changed: %+v", got)
 	}
 	if got, err := n.agyChannelForRuntime(t.Context(), nil, "agy"); err != nil || got != nil {
 		t.Fatalf("default agy channel changed: %+v, %v", got, err)
 	}
-	if got := n.agyUsageLaunchers(t.Context()); len(got) != 0 {
+	if got, _ := n.usageAgyLaunchers(t.Context()); len(got) != 0 {
 		t.Fatalf("zero-profile quota discovery changed: %+v", got)
 	}
 	for _, id := range []string{"alpha", "beta"} {
@@ -87,10 +88,13 @@ printf '{"status":"SUCCESS","command":{"name":"usage","data":{"buckets":[{"windo
 	oldFind := findAgyExecutable
 	findAgyExecutable = func() string { return bin }
 	t.Cleanup(func() { findAgyExecutable = oldFind })
+	n.quotaWindows().Refresh(t.Context(), orchestrator.Manual)
 	found := map[string]proto.UsageNodeAccount{}
-	updates := n.collectAgyWrapperUsage(t.Context(), nil, nil, found, true)
-	if len(updates) != 2 || len(found) != 2 {
-		t.Fatalf("usage probes = %+v, found = %+v", updates, found)
+	for _, account := range n.quotaWindows().Snapshot().Accounts {
+		found[account.SourceKey] = account
+	}
+	if len(found) != 2 {
+		t.Fatalf("usage probes found = %+v", found)
 	}
 	for id, used := range map[string]float64{"alpha": 75, "beta": 25} {
 		key := "agy-profile:" + id

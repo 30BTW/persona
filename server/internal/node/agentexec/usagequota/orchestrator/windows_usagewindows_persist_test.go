@@ -1,9 +1,8 @@
 //go:build !node_shard || node_launcher
 
-package node
+package orchestrator
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -55,10 +54,8 @@ func TestUsageWindowsRestoresRuntimeSampleAlongsideLocalFiles(t *testing.T) {
 
 	restarted, _ := testNode(t)
 	restarted.dir = n.dir
-	// Run startup without starting a polling round.
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	restarted.runUsageWindows(ctx)
+	// Startup restore runs before the first poll; no polling round is needed.
+	restarted.restoreUsageWindows(now)
 	if len(restarted.usageWin.accounts) != 1 {
 		t.Fatalf("startup did not restore the runtime sample: %+v", restarted.usageWin.accounts)
 	}

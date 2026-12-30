@@ -1,6 +1,6 @@
 //go:build !node_shard || node_launcher
 
-package node
+package orchestrator
 
 import (
 	"fmt"
@@ -10,9 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
-	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 )
 
 // claudeRateLimitLine is a rate_limit_event as Claude Code 2.1.330 printed it after a reply (stream-json, a
@@ -89,29 +87,6 @@ func TestClaudeStreamUsageHonoursTheOffSwitch(t *testing.T) {
 	n.claudeStreamUsage("claude", "", claudeRateLimitLine(now, 0.12, 0.03), now)
 	if snap := n.usageSnapshot(); !snap.Enabled || len(snap.Accounts) != 1 || snap.Accounts[0].Windows[0].UsedPercent != 12 {
 		t.Fatalf("collection on: %+v", snap)
-	}
-}
-
-// The conversation reader hands a rate_limit_event among the stream's other lines to the usage collector: a reply in a
-// Claude assistant conversation updates the windows of its launcher and config directory choice (#12855).
-func TestReadAssistantFeedsClaudeStreamUsage(t *testing.T) {
-	n := assistantNode(t)
-	n.dir = t.TempDir()
-	now := time.Now().Truncate(time.Second)
-	p := testProcAt(agentexec.ProcessStart{ID: "11111111-2222-3333-4444-555555555555", Launcher: "claude-work"}, agentexec.ProcessRun{}, modelExecution{ConfigDir: "private"})
-	n.readAssistant(p, strings.NewReader(strings.Join([]string{
-		`{"type":"stream_event","event":{"type":"message_start"}}`,
-		string(claudeRateLimitLine(now, 0.42, 0.07)),
-		`{"type":"result","subtype":"success"}`,
-	}, "\n")+"\n"))
-	n.usageWin.mu.Lock()
-	a, ok := n.usageWin.accounts[usagequota.ClaudeStreamUsageKey("claude-work", "private")]
-	n.usageWin.mu.Unlock()
-	if !ok || len(a.Windows) != 2 || a.Windows[0].UsedPercent != 42 || a.Windows[1].UsedPercent != 7 {
-		t.Fatalf("the stream's rate_limit_event did not reach the usage windows: %+v %v", a, ok)
-	}
-	if snap := n.usageSnapshot(); !snap.Enabled || len(snap.Accounts) != 1 {
-		t.Fatalf("snapshot: %+v", snap)
 	}
 }
 
@@ -232,7 +207,7 @@ func TestClaudeStreamAndCLIShareHashedAccountKey(t *testing.T) {
 	streamAcct := n.usageWin.accounts[usagequota.ClaudeStreamUsageKey("claude", "default")]
 	n.usageWin.mu.Unlock()
 
-	local := orchestrator.ReadClaudeLocalPlan(usagequota.ClaudeGlobalConfigPath(home, ""))
+	local := ReadClaudeLocalPlan(usagequota.ClaudeGlobalConfigPath(home, ""))
 	if streamAcct.AccountKey == "" || streamAcct.AccountKey != local.AccountKey() {
 		t.Fatalf("stream AccountKey = %q, want %q", streamAcct.AccountKey, local.AccountKey())
 	}

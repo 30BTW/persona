@@ -1,4 +1,4 @@
-package node
+package orchestrator
 
 import (
 	"context"
@@ -9,7 +9,6 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
-	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -18,30 +17,23 @@ const (
 	codexUsagePollTimeout  = 5 * time.Second // each home, including app-server startup
 )
 
-// SystemCodexUsageCLI prefers the machine's Codex CLI and falls back to the Desktop bundle.
-func SystemCodexUsageCLI() (string, error) {
-	if cli, err := agentExecutable("codex"); err == nil {
-		return cli, nil
-	}
-	return codexAppCLI()
-}
-
-// WithCodexUsageCLI sets the lookup before Codex app-server reads. Nil disables probes; nodecmd enables the system lookup.
-func WithCodexUsageCLI(lookup func() (string, error)) NodeOption {
-	return func(n *Node) { n.usageWin.codexCLI = lookup }
+// CodexAppSession is the JSON-RPC session the Codex app-server port opens.
+type CodexAppSession interface {
+	Call(ctx context.Context, method string, params any, out any) error
+	Close() error
 }
 
 // collectCodexAppUsage prefers an official snapshot over the corresponding rollout. Each home has its own deadline,
 // so an unavailable app-server cannot consume the other homes' time. Keep the number of short-lived processes bounded.
-func collectCodexAppUsage(ctx context.Context, lookup func() (string, error), homes []string, found map[string]proto.UsageNodeAccount) {
-	if lookup == nil {
+func (w *Windows) collectCodexAppUsage(ctx context.Context, lookup func() (string, error), homes []string, found map[string]proto.UsageNodeAccount) {
+	if lookup == nil || w.ports.startCodexApp == nil {
 		return
 	}
 	cli, err := lookup()
 	if err != nil {
 		return
 	}
-	proxyEnv := codexUsageProxyEnv(ctx)
+	proxyEnv := w.codexUsageProxyEnv(ctx)
 	var reads errgroup.Group
 	reads.SetLimit(codexUsagePollParallel)
 	accounts := make([]proto.UsageNodeAccount, len(homes))
@@ -55,7 +47,7 @@ func collectCodexAppUsage(ctx context.Context, lookup func() (string, error), ho
 		reads.Go(func() error {
 			readCtx, cancel := context.WithTimeout(ctx, codexUsagePollTimeout)
 			defer cancel()
-			accounts[i] = readCodexAppUsageWithEnv(readCtx, cli, home, proxyEnv)
+			accounts[i] = w.readCodexAppUsageWithEnv(readCtx, cli, home, proxyEnv)
 			return nil
 		})
 	}
@@ -67,30 +59,30 @@ func collectCodexAppUsage(ctx context.Context, lookup func() (string, error), ho
 	}
 }
 
-func codexUsageProxyEnv(ctx context.Context) []string {
-	if hasExplicitProxyEnv(os.Environ()) {
+func (w *Windows) codexUsageProxyEnv(ctx context.Context) []string {
+	if w.ports.codexProxyEnv == nil {
 		return nil
 	}
-	return withShellProxyEnv(ctx, withSystemProxyEnv(ctx, nil))
+	return w.ports.codexProxyEnv(ctx)
 }
 
 // readCodexAppUsageWithEnv asks only for usage metadata. The CLI manages its own login. In particular, the account
 // ID comes from the very same response as the windows, so changing the signed-in account never relabels a rollout.
-func readCodexAppUsageWithEnv(ctx context.Context, cli, home string, proxyEnv []string) proto.UsageNodeAccount {
-	app, err := startCodexStdioWithEnv(ctx, cli, home, os.TempDir(), proxyEnv)
+func (w *Windows) readCodexAppUsageWithEnv(ctx context.Context, cli, home string, env []string) proto.UsageNodeAccount {
+	app, err := w.ports.startCodexApp(ctx, cli, home, os.TempDir(), env)
 	if err != nil {
 		return proto.UsageNodeAccount{}
 	}
-	defer app.close()
+	defer app.Close()
 	var raw json.RawMessage
 	params := map[string]bool{"excludeResetCreditDetails": true}
-	if err := app.call(ctx, "account/rateLimits/read", params, &raw); err != nil {
+	if err := app.Call(ctx, "account/rateLimits/read", params, &raw); err != nil {
 		return proto.UsageNodeAccount{}
 	}
 	account, _ := usagequota.ParseCodexAppRateLimits(
 		raw,
-		usagequota.HashKey(realPath(home)),
-		func(accountID string) string { return orchestrator.CodexUsageAccountLabel(home, accountID) },
+		usagequota.HashKey(w.realPath(home)),
+		func(accountID string) string { return CodexUsageAccountLabel(home, accountID) },
 		time.Now(),
 	)
 	return account

@@ -49,6 +49,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
@@ -394,7 +395,7 @@ type Node struct {
 	oldCache        map[string]codexhistory.OpaqueEntry // opaque-id hits and misses, bounded by directory stamps and a one-minute TTL
 	takeovers       codexTakeovers
 	claudeTakeovers claudeTakeovers
-	usageWin        usageWindowsState // subscription rate-limit windows (usagewindows.go, #2432)
+	usageWindows    *orchestrator.Windows // subscription rate-limit windows (agentexec/usagequota, #2432)
 	machineID       string
 	channelStarts   channelStartBook  // receipts for plugin-channel first turns
 	echoes          echoLog           // sends tied to their transcript lines (echo.go)
@@ -879,9 +880,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	n.sessionConfigReady = make(chan struct{})
 	n.assistantConfigReady = make(chan struct{})
 	n.sessionListingPending.Store(true)
-	n.usageWin.mu.Lock()
-	n.usageWin.awaitingConfig = true
-	n.usageWin.mu.Unlock()
+	n.quotaWindows().AwaitConfig()
 	n.mu.Lock()
 	n.gateClosedSince, n.gateDropLogAt, n.gateDropCount, n.gateLoggedDrop = time.Now(), time.Time{}, 0, false
 	n.mu.Unlock()
@@ -1009,7 +1008,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	}
 	go n.meterUsage(ctx, n.stateReady)
 	go n.backfillUsage(ctx, n.stateReady) // the days before the hub's history, once (usage_backfill.go)
-	go n.runUsageWindows(ctx)
+	go n.quotaWindows().Run(ctx)
 	go n.sampleMetrics(ctx)
 	go nodeerrors.Run(ctx, n.peer) // its own error reports, to the manager (nodeerrors.Report)
 	go n.watchPorts(ctx)
@@ -2324,17 +2323,15 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.applyGlobalHooks(*c.ClaudeGlobalHooks)
 		}
 		if c.UsageWindows != nil && !*c.UsageWindows { // stop collection before changing provider opt-outs
-			n.setUsageWindows(false)
+			n.quotaWindows().SetEnabled(false)
 		}
 		if disabledProviders != nil {
-			n.setUsageWindowsDisabledProviders(disabledProviders)
+			n.quotaWindows().SetDisabledProviders(disabledProviders)
 		} else if usageConfigWithoutValues {
-			n.usageWin.mu.Lock()
-			n.usageWin.awaitingConfig = false
-			n.usageWin.mu.Unlock()
+			n.quotaWindows().ConfigReady()
 		}
 		if c.UsageWindows != nil && *c.UsageWindows {
-			n.setUsageWindows(true)
+			n.quotaWindows().SetEnabled(true)
 		}
 		if c.AgentFilters != nil {
 			n.setAgentFilters(*c.AgentFilters)
@@ -2399,8 +2396,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.mu.Unlock()
 		}
 		return map[string]any{"claude_dirs": n.claudeConfigDirs()}, nil
-	case "usage.windows": // subscription rate-limit windows collected on this computer (usagewindows.go, #2432)
-		return n.usageSnapshot(), nil
+	case "usage.windows": // subscription rate-limit windows collected on this computer (#2432)
+		return n.quotaWindows().Snapshot(), nil
 	case "launchers.list":
 		if p.Source == proto.ExternalLauncherSource {
 			return n.externalLauncherList(ctx, p.Refresh)

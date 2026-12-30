@@ -910,9 +910,33 @@ func TestCodexBlockedHomeDoesNotStallUsageWindows(t *testing.T) {
 		n.configureCodex(proto.CodexConfig{Homes: []string{slowHome}})
 		blockCodexGlobsFor(t, n, slowHome, &codexAppDBGlob)
 
-		snap := n.usageSnapshot()
+		snap := n.quotaWindows().Snapshot()
 		if !slices.ContainsFunc(snap.Accounts, func(a proto.UsageNodeAccount) bool { return a.Provider == "codex" && len(a.Windows) == 1 }) {
 			t.Fatalf("usageSnapshot missed healthy Codex usage: %+v", snap)
+		}
+	})
+}
+
+func TestUsageCodexHomesSkipsBlockedHomeBeforeRealPath(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := boundedTestNode(t)
+		if err := os.MkdirAll(n.codexHome(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		slowRoot := t.TempDir()
+		slowHome := canonicalCodexHome(filepath.Join(slowRoot, ".codex"), n.home)
+		if err := os.MkdirAll(slowHome, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		n.configureCodex(proto.CodexConfig{Homes: []string{slowHome}})
+		blockCodexGlobsFor(t, n, slowHome, &codexAppDBGlob)
+
+		homes := n.usageCodexHomesReadable()
+		if !slices.Contains(homes, n.codexHome()) {
+			t.Errorf("default home missing: %v", homes)
+		}
+		if slices.Contains(homes, slowHome) {
+			t.Errorf("blocked home kept before realpath resolution: %v", homes)
 		}
 	})
 }

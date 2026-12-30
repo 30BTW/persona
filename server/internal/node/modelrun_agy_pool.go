@@ -103,7 +103,7 @@ func (r *agyModelRuns) Invoke(ctx context.Context, req agentexec.ModelInvokeRequ
 		var done func()
 		ctx, done = n.trackAgyProfileCall(ctx, id)
 		defer done()
-		defer n.noteAgyProfileUse(p.Launcher) // its quota is read again shortly (usagewindows_agy_afteruse.go)
+		defer n.quotaWindows().NoteProfileUse(p.Launcher) // its quota is read again shortly
 	} else if n.launcherRemoteAgent(p.Launcher) {
 		// Its agy runs on remote agents, in a terminal pane only; a one-shot request has no pane, and `agy -p` and
 		// `agy acp` refuse --remote-agent (proto.Launcher.RemoteAgent).

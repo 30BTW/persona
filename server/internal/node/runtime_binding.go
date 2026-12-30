@@ -314,7 +314,7 @@ func (n *Node) publishRuntimeList(h *runtimeConn, params json.RawMessage, list [
 	n.state.noteVisitorProcesses(n.runtimes.runsIn)
 	n.observeAgySessions(h, list)
 	n.agyResumeObserve(h, list)
-	n.noteAgyProfileTurns(h, list)
+	n.quotaWindows().NoteProfileTurns(h, list)
 	for _, id := range moved {
 		n.transcriptMoved(h, id)
 	}

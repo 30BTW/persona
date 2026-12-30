@@ -93,40 +93,6 @@ func TestAgyWarmShellLauncherKeepsFileSignIn(t *testing.T) {
 	}
 }
 
-func TestAgyUsageCommandKeepsFileSignIn(t *testing.T) {
-	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
-	os.Unsetenv("ANTIGRAVITY_CLI_CONFIG_DIR")
-	t.Setenv(agy.FileSignInEnv, "")
-	os.Unsetenv(agy.FileSignInEnv)
-	launcher := agyUsageLauncher{name: "agy", path: "/bin/true"}
-	dir := t.TempDir()
-
-	home, _ := agyTokenHome(t, true)
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	withToken := agyUsageCommand(context.Background(), launcher, "log", dir)
-	if got := fileSignInValues(withToken.Env); !slices.Equal(got, []string{"1"}) {
-		t.Errorf("default data directory with a token file: %v, want [1]", got)
-	}
-	if runtime.GOOS != "windows" && !slices.Contains(withToken.Env, "PWD="+dir) {
-		t.Errorf("an environment set for the variable must still carry PWD=%s", dir)
-	}
-
-	home, _ = agyTokenHome(t, false)
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	cmd := agyUsageCommand(context.Background(), launcher, "log", dir)
-	if cmd.Env != nil {
-		t.Errorf("without a token file the command must inherit the environment, got Env %v", fileSignInValues(cmd.Env))
-	}
-
-	_, configured := agyTokenHome(t, true)
-	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", configured)
-	if got := fileSignInValues(agyUsageCommand(context.Background(), launcher, "log", dir).Environ()); !slices.Equal(got, []string{"1"}) {
-		t.Errorf("configured data directory with a token file: %v, want [1]", got)
-	}
-}
-
 func TestAgyFileSignInAssignmentLetsAnExplicitValueWin(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX sh")

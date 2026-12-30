@@ -1,6 +1,6 @@
 //go:build !node_shard || node_launcher
 
-package node
+package orchestrator
 
 import (
 	"encoding/base64"
@@ -28,12 +28,11 @@ func TestCodexUsageLabelPersistsWithoutCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := t.Context()
-	a := readCodexAppUsageWithEnv(ctx, cli, home, codexUsageProxyEnv(ctx))
+	n, _ := testNode(t)
+	a := n.usageWin.readCodexAppUsageWithEnv(ctx, cli, home, nil)
 	if a.Name != "Codex Prolite" || a.AccountLabel != "seat@example.com" || a.AccountKey != usagequota.HashKey("account-a") {
 		t.Fatalf("unexpected account: %+v", a)
 	}
-	n, _ := testNode(t)
-	n.dir = t.TempDir()
 	if err := n.writeUsageWindowsFile(map[string]proto.UsageNodeAccount{"codex:source": a}); err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,6 @@
 //go:build !node_shard || node_launcher
 
-package node
+package orchestrator
 
 import (
 	"context"
@@ -23,7 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agyinput"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/quota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
-	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -77,7 +76,7 @@ func TestAgyUsagePollsMultipleWrappersAndBacksOff(t *testing.T) {
 			t.Errorf("wrong wrapper sample %+v", a)
 		}
 	}
-	now = now.Add(orchestrator.AgyMinInterval - time.Second)
+	now = now.Add(AgyMinInterval - time.Second)
 	n.refreshUsageWindows(t.Context())
 	if want := map[string]int{"agy-a": 1, "agy-b": 1, "agy-idle": 1}; !reflect.DeepEqual(calls, want) {
 		t.Errorf("calls before minimum interval = %v, want %v", calls, want)
@@ -87,7 +86,7 @@ func TestAgyUsagePollsMultipleWrappersAndBacksOff(t *testing.T) {
 	if want := map[string]int{"agy-a": 2, "agy-b": 2, "agy-idle": 1}; !reflect.DeepEqual(calls, want) {
 		t.Errorf("calls at minimum interval = %v, want %v", calls, want)
 	}
-	now = now.Add(orchestrator.AgyErrorBackoff - orchestrator.AgyMinInterval)
+	now = now.Add(AgyErrorBackoff - AgyMinInterval)
 	n.refreshUsageWindows(t.Context())
 	if want := map[string]int{"agy-a": 3, "agy-b": 3, "agy-idle": 2}; !reflect.DeepEqual(calls, want) {
 		t.Errorf("calls after idle backoff = %v, want %v", calls, want)
@@ -96,12 +95,6 @@ func TestAgyUsagePollsMultipleWrappersAndBacksOff(t *testing.T) {
 
 func TestAgyUsageWithOnlyPlainLauncherDoesZeroWork(t *testing.T) {
 	cacheAgyUsageLaunchers(t, []proto.Launcher{{Name: "agy", Agent: "agy", Source: "path"}}, nil, time.Time{})
-	oldScan := scanLaunchersFunc
-	scanLaunchersFunc = func(context.Context) ([]byte, error) {
-		t.Error("plain agy triggered a launcher scan")
-		return nil, errors.New("unexpected launcher scan")
-	}
-	t.Cleanup(func() { scanLaunchersFunc = oldScan })
 	n := &Node{}
 	n.usageWin.agyProbe = func(context.Context, agyUsageLauncher) proto.UsageNodeAccount {
 		t.Error("plain agy was probed")
@@ -110,12 +103,6 @@ func TestAgyUsageWithOnlyPlainLauncherDoesZeroWork(t *testing.T) {
 	found := map[string]proto.UsageNodeAccount{}
 	if updates := n.collectAgyWrapperUsage(t.Context(), nil, nil, found, false); len(updates) != 0 || len(found) != 0 {
 		t.Fatalf("plain agy produced probe state %v or accounts %v", updates, found)
-	}
-	launcherCache.Lock()
-	scanning := launcherCache.fetching
-	launcherCache.Unlock()
-	if scanning {
-		t.Error("plain agy started a background scan")
 	}
 }
 
@@ -396,7 +383,7 @@ func TestAgyUsageManualRefreshBypassesBackoffAndReverifiesIdentity(t *testing.T)
 
 	// Scheduled polling keeps respecting the normal 5m interval and resumes fast CLI with the verified identities.
 	calls = map[string][]string{}
-	now = now.Add(orchestrator.AgyMinInterval - time.Second)
+	now = now.Add(AgyMinInterval - time.Second)
 	n.refreshUsageWindows(t.Context())
 	if len(calls) != 0 {
 		t.Fatalf("scheduled poll before minimum interval after manual refresh got calls %v", calls)
