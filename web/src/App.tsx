@@ -71,7 +71,8 @@ import { ForwardHost } from "./views/shell/chat/ForwardHost";
 import { onOpenNewAgent, type NewAgentPreset } from "./lib/new-agent-open";
 import { closeHelp, useHelpOpen } from "./lib/shortcut-help";
 import { closePalette, openPalette, usePalette } from "./lib/palette-state";
-import { revealSidebar, sidebarRail, sidebarShown, useLayout } from "./lib/layout";
+import { getLayout, revealSidebar, sidebarRail, sidebarShown, useLayout } from "./lib/layout";
+import { handleDesktopCloseRequest, registerDesktopCloseHandler } from "./lib/desktop-close";
 import { useShellChromeMode } from "./lib/mac-chrome";
 import { useSidebarTransition, type MacContourDriver, type SidebarMode, preloadSidebarMotion } from "./lib/sidebar-transition";
 import { SIDEBAR_LABEL, useShortcuts } from "./lib/use-shortcuts";
@@ -870,6 +871,21 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
     if (locateTarget) locateInSidebar(locateTarget);
   });
   useEffect(() => window.personaDesktop?.onLocateInSidebar?.(() => locateFromMenu()), []);
+  const fallbackClosePanel = useEffectEvent(() => {
+    if (getPanel() && !(getLayout().maximized && !narrow)) {
+      closePanel();
+      return true;
+    }
+    return false;
+  });
+  useEffect(() => {
+    const offFallback = registerDesktopCloseHandler(() => fallbackClosePanel(), 5);
+    const offDesktop = window.personaDesktop?.onCloseRequest?.(handleDesktopCloseRequest);
+    return () => {
+      offDesktop?.();
+      offFallback();
+    };
+  }, []);
 
   // Mod+Shift+M opens or exits Split Stage without colliding with reserved browser shortcuts.
   useEffect(() => {

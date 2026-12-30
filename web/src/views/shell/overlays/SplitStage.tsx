@@ -20,6 +20,7 @@ import { isBackgroundSupervisor } from "../../../lib/background-supervisor";
 import { ComposerSurfaceContext } from "../../../lib/composer-collapse";
 import { conversationRoute } from "../../../lib/conversation-page";
 import { conversationTitle, newestFirst } from "../../../lib/conversations";
+import { registerDesktopCloseHandler } from "../../../lib/desktop-close";
 import { sessionTitle, shortPath, stateOf } from "../../../lib/format";
 import { toggleSidebarColumn } from "../../../lib/layout";
 import { useShownManager } from "../../../lib/manager-choice";
@@ -1007,6 +1008,20 @@ export function SplitStage({ onToggleSidebar }: { onToggleSidebar: () => void })
   const maximizedPane = stage.maximizedPaneId
     ? allPanes.find((p) => p.id === stage.maximizedPaneId) ?? null
     : null;
+  const stageRef = useRef(stage);
+  stageRef.current = stage;
+  useEffect(() => registerDesktopCloseHandler(() => {
+    const cur = stageRef.current;
+    const panes = collectPanes(cur.layout);
+    if (panes.length <= 1) return false;
+    const targetId =
+      (cur.maximizedPaneId && panes.some((p) => p.id === cur.maximizedPaneId) ? cur.maximizedPaneId : null) ??
+      (cur.focusedPaneId && panes.some((p) => p.id === cur.focusedPaneId) ? cur.focusedPaneId : null) ??
+      panes[panes.length - 1]?.id;
+    if (!targetId) return false;
+    closeSplitPane(targetId);
+    return true;
+  }, 10), []);
 
   // On first open: auto-seed empty panes only when no session is assigned yet.
   // Never clear an assigned target solely because it is absent from a paged sidebar snapshot

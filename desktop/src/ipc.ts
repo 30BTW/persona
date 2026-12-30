@@ -95,6 +95,11 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   readonly ring: { readonly ring: (value: unknown) => void; readonly stop: (id: unknown) => void; readonly stopAll: () => void };
   /** Electron Tier 1 native HTML sandbox controller (ADR-2); omitted defaults fail closed (`verified: false`). */
   readonly htmlSandbox?: DesktopHtmlSandboxIPC;
+  /** macOS Cmd+W close-request coordinator for this Hub view. */
+  readonly closeRequest?: {
+    readonly handleReply: (requestId: unknown, handled: unknown) => void;
+    readonly cancel: (fallbackClose?: boolean) => void;
+  };
 }): () => void {
   const ipc = window.webContents.ipc;
   let disposed = false;
@@ -168,8 +173,9 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
     }
   };
   // A document that goes (navigated away, crashed, closed) takes its dictation, meeting transcription, calls, recordings and detached HTML views with it.
-  const cleanupDictation = () => { cancelDictation(); meetingTranscription.cancel(); deps.live.clear(); deps.ring.stopAll(); deps.htmlSandbox?.closeAll(); };
+  const cleanupDictation = () => { cancelDictation(); meetingTranscription.cancel(); deps.live.clear(); deps.ring.stopAll(); deps.htmlSandbox?.closeAll(); deps.closeRequest?.cancel(false); };
   const onBackground = () => {
+    deps.closeRequest?.cancel(false);
     if (disposed) {
       cancelDictation();
       return;
@@ -223,6 +229,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   };
   const onRenderProcessGone = () => {
     if (disposed) return;
+    deps.closeRequest?.cancel(true);
     resetRoutes();
     cleanupDictation();
   };
@@ -308,6 +315,9 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   listen("desktop:open-local-settings", (event: Electron.IpcMainEvent) => {
     // A request to show the separate local window only. No Link command, hub credential or local data crosses here.
     if (foregroundAuthorized(event)) deps.openLocalSettings();
+  });
+  listen("desktop:close-request-reply", (event: Electron.IpcMainEvent, requestId: unknown, handled: unknown) => {
+    if (foregroundAuthorized(event)) deps.closeRequest?.handleReply(requestId, handled);
   });
   // The preload: a new document started (its app does not listen yet), and its app now listens for routes.
   listen("desktop:page-started", (event: Electron.IpcMainEvent) => {

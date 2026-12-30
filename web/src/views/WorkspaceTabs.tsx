@@ -82,6 +82,8 @@ export interface WorkspaceView {
   row: (end: ReactNode) => ReactNode;
   /** The New tab's page (#35847): what the conversation can open, to choose one. */
   newTab: ReactNode;
+  /** Closes the active temporary tab on wide screens (matching its × button); returns false otherwise. */
+  closeTemp?: () => boolean;
   terminal?: Extract<Panel, { kind: "terminal" }>;
   screen?: Extract<Panel, { kind: "screen" }>;
   pickerFor?: (p: Panel) => ReactNode | undefined;
@@ -332,5 +334,11 @@ export function useWorkspaceRow(panel: Panel | null, narrow: boolean, sidebarExp
   const pickerFor = persona && subject && agents.length
     ? (p: Panel) => (belongs(p) ? <Suspense fallback={null}><SubjectPicker agents={agents} shown={followed} fallback={pickerFallback} onPick={pick} /></Suspense> : undefined)
     : undefined;
-  return { row, newTab, terminal: ws?.terminal, screen: ws?.screen, pickerFor };
+  const closeTemp = !narrow && value === "temp"
+    ? () => {
+        closeTempTab(page, (id) => own[id], false);
+        return true;
+      }
+    : undefined;
+  return { row, newTab, closeTemp, terminal: ws?.terminal, screen: ws?.screen, pickerFor };
 }

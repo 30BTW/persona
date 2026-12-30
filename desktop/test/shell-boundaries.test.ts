@@ -88,6 +88,7 @@ const expected: Record<string, string[]> = {
   "live.ts": [...tray.map(id => "action " + id), ...Object.values(LIVE).flatMap(p => "tray" in p && p.tray !== "required" ? ["preference " + p.tray] : [])],
   "update-state.ts": Object.keys(UPDATE).map(id => "action " + id),
   "window-zoom.ts": ["key listener"],
+  "close-shortcut.ts": ["key listener"],
   "setup.js": ["save key"],
   "island.ts": ["preference ISLAND", ...island.map(id => "accept " + id)],
   "island-model.ts": island.filter(id => id !== "open").map(id => "action " + id),

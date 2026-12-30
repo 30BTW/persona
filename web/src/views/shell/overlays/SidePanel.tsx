@@ -2,6 +2,7 @@
 // Wide screens (lg+) get a resizable column that pushes the page; narrower ones an overlay over the page.
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type KeyboardEventHandler, type ReactNode, type Ref } from "react";
 import { closePanel, directoryPanelKey, openPanel, panelOpener, popPanel, SidePanelHeaderContext, usePanel, usePanelCanGoBack, type Panel } from "../../../lib/panel";
+import { registerDesktopCloseHandler } from "../../../lib/desktop-close";
 import { panelReturns } from "../../../lib/panel-memory-session";
 import { focusPageFallback, isTextField, pageOpener } from "../../../lib/page-focus";
 import { SidesPanel } from "./side-panel-chunks";
@@ -913,6 +914,25 @@ function SidePanelBody({
   useEffect(() => {
     if (orphan) handleClose();
   });
+
+  // macOS Cmd+W closes the active right-hand pane (or temporary workspace tab) before the app window.
+  const desktopCloseState = useRef({ open, leaving, maximized, narrow, workspace, handleClose });
+  desktopCloseState.current = { open, leaving, maximized, narrow, workspace, handleClose };
+  const isShellPanel = deps?.panel === undefined;
+  useEffect(() => {
+    if (!isShellPanel) return;
+    return registerDesktopCloseHandler(() => {
+      const cur = desktopCloseState.current;
+      if (!cur.open || cur.leaving || (cur.maximized && !cur.narrow)) return false;
+      const unsaved = aside.current?.querySelector("[data-unsaved-edit]");
+      if (unsaved && !unsaved.dispatchEvent(new CustomEvent("persona:escape-unsaved", { cancelable: true }))) {
+        return true;
+      }
+      if (cur.workspace?.closeTemp?.()) return true;
+      cur.handleClose();
+      return true;
+    }, 20);
+  }, [isShellPanel]);
   const target = drawn?.kind === "extension-conversation" ? drawn.conversation.key : drawn;
   const pageKey = target ? (hasScope ? JSON.stringify([scopeEpoch, target]) : JSON.stringify(target)) : undefined;
   const viewProps: SidePanelViewProps = {

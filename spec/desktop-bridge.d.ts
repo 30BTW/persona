@@ -285,6 +285,8 @@ export interface DesktopBridge {
   readonly deviceName: string;
   /** Triggered from the macOS View menu to locate the active conversation in the sidebar. Absent in older shells. */
   onLocateInSidebar?(callback: () => void): () => void;
+  /** Called on macOS when Cmd+W is pressed in the main Hub window; return true if an in-page pane was closed. Absent in older shells. */
+  onCloseRequest?(callback: () => boolean): () => void;
   notificationPermission(): string;
   setBadge(count: number): void;
   /** false keeps the existing browser notification fallback. */

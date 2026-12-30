@@ -1253,3 +1253,49 @@ test("render-process-gone queues routes until renderer recovery and dispose remo
   assert.equal(win.listenerCount("desktop-background"), 0);
   assert.equal(state.app.listenerCount("before-quit"), 0);
 });
+
+
+test("desktop:close-request-reply requires foreground hub authorization and lifecycle teardown cancels cleanly", async t => {
+  const { state, installDesktopIPC, DesktopNotifications } = await loadIPCWithStubs(t);
+  const hubUrl = "https://hub.example/";
+  const win = createFakeWindow(hubUrl);
+  let foreground = true;
+  const events: string[] = [];
+  const cleanup = installDesktopIPC(win as unknown as BrowserWindow, {
+    ...makeDeps(hubUrl, new DesktopNotifications(() => {})),
+    foreground: () => foreground,
+    closeRequest: {
+      handleReply: (requestId, handled) => { events.push(`reply:${String(requestId)}:${String(handled)}`); },
+      cancel: (fallbackClose) => { events.push(`cancel:${String(Boolean(fallbackClose))}`); },
+    },
+  });
+
+  // Foreground mainFrame from the Hub is accepted.
+  sendSync(state, win, "desktop:close-request-reply", 1, true);
+  assert.deepEqual(events, ["reply:1:true"]);
+
+  // Background view is rejected.
+  foreground = false;
+  sendSync(state, win, "desktop:close-request-reply", 2, false);
+  assert.deepEqual(events, ["reply:1:true"]);
+
+  // Subframe or cross-origin sender is rejected even when foreground.
+  foreground = true;
+  const replyListeners = win.webContents.ipc.listeners.get("desktop:close-request-reply") ?? [];
+  assert.equal(replyListeners.length, 1);
+  replyListeners[0]!({ sender: win.webContents, senderFrame: { url: hubUrl, detached: false } }, 3, false);
+  replyListeners[0]!({ sender: win.webContents, senderFrame: { url: "https://evil.example/", detached: false } }, 4, false);
+  assert.deepEqual(events, ["reply:1:true"]);
+
+  // Background switch and main-frame navigation cancel without closing the host window.
+  win.emit("desktop-background");
+  win.webContents.emit("did-start-navigation", { url: `${hubUrl}other`, isMainFrame: true, isSameDocument: false });
+  assert.deepEqual(events, ["reply:1:true", "cancel:false", "cancel:false"]);
+
+  // Renderer crash cancels with fallbackClose=true so Cmd+W still closes the window.
+  events.length = 0;
+  win.webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+  assert.equal(events[0], "cancel:true");
+
+  cleanup();
+});
