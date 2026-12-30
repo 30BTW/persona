@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/moduleslot"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -53,10 +54,7 @@ func (h *Manager) CapabilityExtensions(ctx context.Context) ([]assistantwire.Int
 		item := integrationExtension(p, view)
 		item.Blocker = h.extensions.capabilityBlocker(p, view.NodeStatus)
 		item.Categories = p.Full.CatalogCategories()
-		item.Provider = h.integrationModuleProvider(ctx, p, epochs[id])
-		if item.Provider.HotAlias && p.Record.Enabled && !item.Provider.Loaded && item.Availability.State == assistantwire.IntegrationStateAvailable {
-			item.Availability = integrationUnavailable(assistantwire.IntegrationReasonNotConnected)
-		}
+		item.Provider, item.Availability = h.integrationModuleProvider(ctx, p, epochs[id], item.Availability)
 		out = append(out, item)
 	}
 	for _, row := range dormant {
@@ -161,41 +159,43 @@ func (h *Manager) SnapshotModuleAliases(ctx context.Context, view *assistantwire
 	return nil
 }
 
-func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Extension, epoch uint64) assistantwire.IntegrationModuleProvider {
+func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Extension, epoch uint64, availability assistantwire.IntegrationAvailability) (assistantwire.IntegrationModuleProvider, assistantwire.IntegrationAvailability) {
 	row := p.Record
 	if h.isModuleAlias(row.ID) {
 		if slot, reason := h.verifiedInstallation(ctx, p, epoch); reason == "" {
-			return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(row.ID), Official: true, Loaded: slot.activeRuntime() != nil, HotAlias: true}
+			return moduleslot.HotAliasProvider(row.ID, row.Enabled, slot.activeRuntime() != nil, availability)
 		}
 	}
 	switch row.Source {
 	case extension.SourceBuiltin:
 		// A module may own several of the computers' built-in programs; the composition root says which.
 		if owner, ok := builtinProgramModule(row.ID); ok {
-			return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(owner)}
+			return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(owner)}, availability
 		}
 		if !row.UsesPublicRuntime() && !h.extensions.isVoice(p) {
-			return assistantwire.IntegrationModuleProvider{}
+			return assistantwire.IntegrationModuleProvider{}, availability
 		}
 	case extension.SourceHubJSON:
 		if row.ID != h.extensions.voiceConfigID {
-			return assistantwire.IntegrationModuleProvider{}
+			return assistantwire.IntegrationModuleProvider{}, availability
 		}
 	case extension.SourceInstalled:
-		return h.installedModuleProvider(ctx, p)
+		if policy := h.claimedModuleFor(row.ID); policy != nil && p.Problem == "" {
+			if status, err := h.moduleProviderStatus(ctx, policy); err == nil {
+				if provider, next, ok := moduleslot.ClaimedProvider(row.ID, row.StorageKey(), row.InstalledAt, row.Enabled, h.modules().On(row.ID), status, availability); ok {
+					return provider, next
+				}
+			}
+		}
+		return h.installedModuleProvider(ctx, p), availability
 	default:
-		return assistantwire.IntegrationModuleProvider{}
+		return assistantwire.IntegrationModuleProvider{}, availability
 	}
 	id := row.ID
 	if id == h.extensions.voiceConfigID {
 		id = p.Full.Runtime.Args[0] // The accepted built-in command, even under a custom configuration ID.
 	}
-	for _, m := range modapi.ExtensionModules() {
-		if string(m.ID) == id {
-			return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(m.ID)}
-		}
-	}
-	return assistantwire.IntegrationModuleProvider{}
+	return moduleslot.DeclaredProvider(id), availability
 }
 
 func (h *Manager) installedModuleProvider(ctx context.Context, p *extension.Extension) assistantwire.IntegrationModuleProvider {
