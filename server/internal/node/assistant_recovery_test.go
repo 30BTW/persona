@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit/runnerexit"
@@ -906,7 +907,7 @@ func TestTaskExecutionEachTurnCanRetryWithoutModelFallback(t *testing.T) {
 	if strings.Contains(f.file("cli-argv"), "--model fallback-model") {
 		t.Fatal("task silently changed models")
 	}
-	ctx := withClientMsgID(t.Context(), "model-retry:"+id+":1:1")
+	ctx := runtimeextras.WithClientMsgID(t.Context(), "model-retry:"+id+":1:1")
 	if _, err := f.n.assistantSend(ctx, id, "", "", "Continue", nil, "", ""); !errors.Is(err, errAssistantRecoveryCancelled) {
 		t.Fatalf("stale manager continuation was not refused: %v", err)
 	}

@@ -63,21 +63,6 @@ const guestVisitor = assistant.GuestVisitor
 // attestSessionGuest persists Visitor=true without setting RuntimeAssistant=true.
 const guestVisitorAgentRoom = "visitor_agent"
 
-func withGuest(ctx context.Context, tools []string) context.Context {
-	return withGuestKind(ctx, tools, "")
-}
-func withGuestKind(ctx context.Context, tools []string, kind string) context.Context {
-	return nodekit.WithGuestSpec(ctx, tools, kind, nil)
-}
-
-type newIDKey struct{}
-
-// withNewID asks ctx's assistant.send for a new conversation to start it under id (new_session_id).
-func withNewID(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, newIDKey{}, id)
-}
-func newIDFrom(ctx context.Context) string { id, _ := ctx.Value(newIDKey{}).(string); return id }
-
 // knowsConversation: the node has conversation id already (a process, or its transcript): a start under it is that
 // conversation, not a second one. A state alone is not: a guest's is written before its first process starts, and
 // one that failed to start left nothing to resume; its start asked again starts it.
@@ -266,12 +251,6 @@ var errRoomRecord = errors.New("this meeting's room lost its record on this comp
 func guestIsolation(s map[string]any, cwd, home, configDir string) {
 	nodekit.ApplyGuestIsolation(s, assistant.ClaudeMdExcludeFiles(cwd, home, configDir, realPath, os.Getenv("CLAUDE_CONFIG_DIR")))
 }
-
-// meetingRoomProfile is the profile a new room of a node with no session scope signs in with when its start names
-// none: the one the assistant's conversations had before each new one got a private profile (assistant_config_dir.go
-// "legacy"). A private profile is a new config directory with no login in it (no credentials, no settings.json with a
-// gateway's token), and the room answered every question "Not logged in".
-const meetingRoomProfile = "legacy"
 
 func (n *Node) startProfile(asked, guestKind string, resume bool) string {
 	return nodeassistant.W122GuestStartProfile(asked, guestKind, resume, n.sessionScope != nil)

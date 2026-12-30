@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -113,7 +114,7 @@ func TestAssistantGuestTakesNoCompactWindow(t *testing.T) {
 	f.n.setManaged([]proto.ManagedLauncher{{Name: "gw", Model: "big", Models: []proto.ProviderModel{{ID: "big", ContextWindow: 1_000_000}}}})
 	execution := cliExec()
 	execution.UseEffort, execution.MainCompactWindow = true, 400_000
-	id, err := f.n.assistantSend(withGuest(context.Background(), []string{"lark_agent_reply"}), "", t.TempDir(), "gw", "someone asks", nil, "", "", execution)
+	id, err := f.n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), "", t.TempDir(), "gw", "someone asks", nil, "", "", execution)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -11,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -33,29 +33,13 @@ func executionOf(p *nodeassistant.Process, e modelswitch.Execution) modelExecuti
 	return modelExecution{Execution: e, opening: p.OpenedOn()}
 }
 
-// supervisionDeliveryKey marks a send that is the manager's own supervision message (message_source "supervision").
-type supervisionDeliveryKey struct{}
-
-type messageSourceKindKey struct{}
-
-// Carry the source kind for recall without granting other sources supervision privileges.
-func withSupervisionDelivery(ctx context.Context, src *proto.MessageSource) context.Context {
-	if src == nil {
-		return ctx
-	}
-	if src.Kind == proto.SourceSupervision {
-		return context.WithValue(ctx, supervisionDeliveryKey{}, true)
-	}
-	return context.WithValue(ctx, messageSourceKindKey{}, src.Kind)
-}
-
 // runtimePolicyDropped decides what a runtime conversation does with a supervision policy it cannot carry: a runtime has no
 // separate policy channel. The manager's own supervision message is refused, since delivered without its policy it would
 // leave a supervisor unsupervised; anything else (a person's message the hub could not tell was for a runtime
 // conversation) goes through without the policy rather than shutting that conversation's owner out.
 func (n *Node) runtimePolicyDropped(ctx context.Context, id string) error {
 	_, preparing := ctx.Value(segmentTitleKey{}).(string)
-	if preparing || ctx.Value(supervisionDeliveryKey{}) == true {
+	if preparing || sessionassistant.IsSupervision(ctx) {
 		return n.supervisionRuntimeRefusal(ctx)
 	}
 	n.logf("assistant %s: runs on a runtime, which has no channel for supervision policy: sending the message without it", short(id))
@@ -73,7 +57,7 @@ func (n *Node) supervisionRuntimeRefusal(ctx context.Context) error {
 	list = append(list, n.managedInferLaunchers()...)
 	names := proto.SupervisionLauncherNames(list)
 	return refusal(assistantwire.CodeSupervisionRuntime, i18n.T(i18n.From(ctx), "rpc-errors.assistant_supervision_runtime",
-		supervisionNamesArgs(i18n.From(ctx), names)), map[string]any{"launchers": names})
+		nodeassistant.SupervisionNamesArgs(i18n.From(ctx), names)), map[string]any{"launchers": names})
 }
 
 // Preserve the runtime's delivery evidence. A coded refusal alone does not prove
@@ -84,19 +68,8 @@ func (n *Node) localizeSupervisionRefusal(ctx context.Context, err error) error 
 		func() *rpc.Error { return n.supervisionRuntimeRefusal(ctx).(*rpc.Error) })
 }
 
-func supervisionNamesArgs(lang i18n.Lang, names []string) i18n.Args {
-	label := strings.Join(names, ", ")
-	if label == "" {
-		label = i18n.T(lang, "rpc-errors.assistant_supervision_none")
-	}
-	return i18n.Args{"launchers": label}
-}
-
 func (m modelExecution) check(launcher string) error { return m.Execution.Check(launcher) }
 func (m modelExecution) checkModel() error           { return m.Execution.CheckModel() }
-func assistantOriginToolPolicy(origin string) string {
-	return modelswitch.AssistantOriginToolPolicy(origin)
-}
 func (n *Node) executionFingerprint(l string, m modelExecution) string {
 	return n.fingerprintOf(l, m, true)
 }
@@ -114,9 +87,6 @@ func (n *Node) fingerprintOf(launcher string, m modelExecution, turn bool) strin
 func (n *Node) catalogFingerprint(launcher string) string {
 	l, ok := n.managedCatalog(launcher)
 	return modelswitch.CatalogFingerprintBytes(l, ok)
-}
-func modelStartKey(l proto.ManagedLauncher, model string) []byte {
-	return modelswitch.ModelStartKey(l, model)
 }
 func (n *Node) processKeyDiff(launcher string, before, after modelExecution) string {
 	b, a := fingerprintFields(before, false), fingerprintFields(after, false)
@@ -192,13 +162,6 @@ func strictProtectedExecution(m modelExecution) bool {
 // Compatibility aliases for the model-switch rule core moved to
 // node/agentexec/modelswitch. White-box tests and the remaining Node orchestration
 // keep naming these root symbols unchanged.
-func resolveRouterSessionState(p assistantwire.SessionProfile, s string, e bool) (bool, error) {
-	return modelswitch.ResolveRouterSessionState(p, s, e)
-}
-func resolveRouterMode(r bool, m string, e bool) (string, error) {
-	return modelswitch.ResolveRouterMode(r, m, e)
-}
-func modelCommand(model string) (string, error) { return modelswitch.ModelCommand(model) }
 
 type (
 	pendingModel = modelswitch.PendingModel

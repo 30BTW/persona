@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/inputbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -372,7 +373,7 @@ func (d updateDeps) ApplyConversationEdit(ctx context.Context, id, mode, effort 
 	p := n.processes.Session(id)
 	n.mu.Unlock()
 	if p != nil {
-		if err := checkFixedAssistantEffort(p.StartedWith().FixedEffort, effort); err != nil {
+		if err := nodeassistant.CheckFixedAssistantEffort(p.StartedWith().FixedEffort, effort); err != nil {
 			return "", err
 		}
 		defer p.HoldSettings()()
@@ -794,7 +795,7 @@ func (p stoppedSettingsPort) ValidateModes(mode, effort string) error {
 	return validModes(mode, effort)
 }
 func (p stoppedSettingsPort) ModelCommand(model string) error {
-	_, err := modelCommand(model)
+	_, err := modelswitch.ModelCommand(model)
 	return err
 }
 func (p stoppedSettingsPort) IsDefaultAlias(model string) bool { return isDefaultAlias(model) }

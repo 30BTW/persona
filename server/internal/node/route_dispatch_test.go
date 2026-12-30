@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -438,29 +439,6 @@ func TestNodeRouteEpochFencing(t *testing.T) {
 	}
 }
 
-func TestCleanRuntimeRouteParamsStripsEpoch(t *testing.T) {
-	raw, _ := json.Marshal(map[string]any{
-		"session_id":  "old-id",
-		"text":        "hi",
-		"route":       proto.SessionRouteRef{Kind: proto.SessionRouteRuntime, ID: "paseo/s1"},
-		"route_epoch": "mgrA:5",
-	})
-	cleaned := cleanRuntimeRouteParams(raw, "s1")
-	var m map[string]any
-	if err := json.Unmarshal(cleaned, &m); err != nil {
-		t.Fatal(err)
-	}
-	if _, has := m["route"]; has {
-		t.Fatalf("route leaked: %+v", m)
-	}
-	if _, has := m["route_epoch"]; has {
-		t.Fatalf("route_epoch leaked: %+v", m)
-	}
-	if m["session_id"] != "s1" || m["text"] != "hi" {
-		t.Fatalf("unexpected cleaned params: %+v", m)
-	}
-}
-
 func TestNodeReportsExternalTurnOnCodexAppServer(t *testing.T) {
 	n := remoteTestNode(t)
 	home := t.TempDir()
@@ -623,7 +601,7 @@ func TestRouteDispatchContestedTerminalHosts(t *testing.T) {
 }
 
 func TestRouteEpochCompatibilityAcrossVersions(t *testing.T) {
-	if got := cleanRuntimeRouteParams(json.RawMessage("null"), "old-s"); string(got) != "null" {
+	if got := sessionexec.CleanRuntimeParams(json.RawMessage("null"), "old-s"); string(got) != "null" {
 		t.Fatalf("null parameters became %s", got)
 	}
 	n := new(Node)
@@ -641,7 +619,7 @@ func TestRouteEpochCompatibilityAcrossVersions(t *testing.T) {
 		}
 	}
 	// Unknown arguments must survive the manager-to-runtime translation byte for byte in value.
-	out := cleanRuntimeRouteParams(json.RawMessage(`{"session_id":"s","route_epoch":"mgr:2","route":{},"counter":9007199254740993}`), "old-s")
+	out := sessionexec.CleanRuntimeParams(json.RawMessage(`{"session_id":"s","route_epoch":"mgr:2","route":{},"counter":9007199254740993}`), "old-s")
 	if string(out) != `{"counter":9007199254740993,"session_id":"old-s"}` {
 		t.Fatalf("legacy runtime received %s", out)
 	}

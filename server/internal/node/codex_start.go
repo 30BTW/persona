@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/startreceipt"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -172,7 +173,7 @@ func (n *Node) startCodex(ctx context.Context, launch host.Launcher, cwd, launch
 	}
 	waiting := strings.TrimSpace(prompt) == ""
 	if execution.Visitor {
-		given := newIDFrom(ctx)
+		given := sessionassistant.NewIDFrom(ctx)
 		if given == "" || waiting || codexOnRemote(argv) || !codexModeIsReadOnly(mode) || n.state == nil {
 			return nil, nodekit.ErrVisitorMismatch
 		}

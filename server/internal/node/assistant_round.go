@@ -358,32 +358,12 @@ func (n *Node) noteRoundFork(forkID, baseID string) {
 		cur, hasCur := n.state.get(forkID)
 		if !hasCur || cur.RoundForkOf != baseID {
 			st, _ := n.state.get(baseID)
-			if p != nil && st.Cwd == "" {
-				st.Cwd = p.StartedWith().Cwd
+			from := st.forkSource()
+			if p != nil {
+				from.cwd = cmp.Or(from.cwd, p.StartedWith().Cwd)
+				from.launcher = cmp.Or(from.launcher, p.StartedWith().Launcher)
 			}
-			if p != nil && st.Launcher == "" {
-				st.Launcher = p.StartedWith().Launcher
-			}
-			n.state.put(forkID, sessionState{
-				Launcher:                st.Launcher,
-				Cwd:                     st.Cwd,
-				Model:                   st.Model,
-				ModelFingerprint:        st.ModelFingerprint,
-				ModelEffort:             st.ModelEffort,
-				Origin:                  st.Origin,
-				OriginKnown:             st.OriginKnown,
-				ConfigDir:               st.ConfigDir,
-				SupervisionInstructions: st.SupervisionInstructions,
-				SupervisionRole:         st.SupervisionRole,
-				StyleInstructions:       st.StyleInstructions,
-				Opening:                 st.Opening.Clone(),
-				FollowsSetting:          st.FollowsSetting,
-				AppMode:                 st.AppMode,
-				AppModeExplicit:         st.AppModeExplicit,
-				AppEffort:               st.AppEffort,
-				StartedAt:               time.Now().UTC(),
-				RoundForkOf:             baseID,
-			})
+			n.state.forkRound(forkID, baseID, from, st.Opening, time.Now().UTC())
 		}
 	}
 	if !already {

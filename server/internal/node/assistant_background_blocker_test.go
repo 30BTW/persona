@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/subagentlife"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -271,7 +272,7 @@ func TestSupervisionPolicyOrRoleChangeDeliversAndRecyclesWhileSupervisionDeliver
 
 	// The new role's own delivery (main -> side) still waits for it.
 	execSide := cliExec().withSupervision(&sidePolicy).withSupervisionRole(&roleSide)
-	_, err = f.n.assistantSend(context.WithValue(ctx, supervisionDeliveryKey{}, true), id, cwd, "claude", "supervision", nil, "", "", execSide)
+	_, err = f.n.assistantSend(sessionassistant.WithSupervision(ctx), id, cwd, "claude", "supervision", nil, "", "", execSide)
 	if _, payload := decodeBusyRefusal(t, err); payload.Reason != assistantwire.BusyReasonBackgroundTasks || f.proc(id) != p1 {
 		t.Fatalf("supervision delivery reason = %q, want %q", payload.Reason, assistantwire.BusyReasonBackgroundTasks)
 	}

@@ -192,3 +192,22 @@ func (f *Routes) check(sessionID string, route proto.SessionRouteRef, epoch prot
 	}
 	return nil
 }
+
+// CleanRuntimeParams strips the manager's `route` and `route_epoch` fields before forwarding to an external
+// runtime and rewrites `session_id` when the leased runtime knows the session under targetSID.
+func CleanRuntimeParams(params json.RawMessage, targetSID string) json.RawMessage {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(params, &m) != nil || m == nil {
+		return params
+	}
+	delete(m, "route")
+	delete(m, "route_epoch")
+	if targetSID != "" {
+		m["session_id"], _ = json.Marshal(targetSID)
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return params
+	}
+	return raw
+}

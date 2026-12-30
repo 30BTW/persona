@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -70,7 +71,7 @@ func TestAssistantCodexQueuePreservesConversationControls(t *testing.T) {
 // and advertises edit/send-now capabilities immediately (#40262).
 func TestAssistantCodexQueueProjectionAfterEnqueue(t *testing.T) {
 	n, p, c, _, q := newAssistantCodexQueueProcIn(t, "turn-1")
-	ctx := withRuntimeInterject(context.Background(), false)
+	ctx := sessionassistant.WithInterject(context.Background(), false)
 	if err := n.deliverCodex(ctx, c, "<persona-context>\nsnapshot words\n</persona-context>", "please do the thing", nil); err != nil {
 		t.Fatal(err)
 	}

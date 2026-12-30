@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -383,7 +384,7 @@ func TestGuestRuntimeUnattestedOrEscalatedModeRefused(t *testing.T) {
 				return map[string]any{"ok": true}, nil
 			}
 		}
-		_, err := n.assistantSend(withGuestKind(context.Background(), []string{"agent_read"}, guestMeeting), "", n.home, agyAgent, "hi", nil, proto.ModeDefault, "", modelExecution{})
+		_, err := n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"agent_read"}, guestMeeting, nil), "", n.home, agyAgent, "hi", nil, proto.ModeDefault, "", modelExecution{})
 		if err == nil || !strings.Contains(err.Error(), "failed isolation attestation") || refusalCode(err) != "visitor_start_unconfirmed" {
 			t.Fatalf("expected isolation attestation failure, got: %v", err)
 		}
@@ -428,7 +429,7 @@ func TestGuestRuntimeUnattestedOrEscalatedModeRefused(t *testing.T) {
 			}
 		}
 		roomID := "room-escalated-retry-1"
-		ctx := withNewID(withGuestKind(context.Background(), []string{"agent_read"}, guestMeeting), roomID)
+		ctx := assistant.WithNewID(nodekit.WithGuestSpec(context.Background(), []string{"agent_read"}, guestMeeting, nil), roomID)
 		_, err := n.assistantSend(ctx, "", n.home, agyAgent, "hi", nil, proto.ModeDefault, "", modelExecution{})
 		if err == nil || !strings.Contains(err.Error(), "escalated permission mode") || refusalCode(err) != "visitor_start_unconfirmed" {
 			t.Fatalf("expected permission escalation failure, got: %v", err)
@@ -483,7 +484,7 @@ func TestGuestRuntimeUnattestedOrEscalatedModeRefused(t *testing.T) {
 			}
 		}
 		roomID := "room-mismatch-retry-1"
-		ctx := withNewID(withGuestKind(context.Background(), []string{"agent_read"}, guestMeeting), roomID)
+		ctx := assistant.WithNewID(nodekit.WithGuestSpec(context.Background(), []string{"agent_read"}, guestMeeting, nil), roomID)
 		_, err := n.assistantSend(ctx, "", n.home, agyAgent, "hi", nil, proto.ModeDefault, "", modelExecution{})
 		if err == nil || !strings.Contains(err.Error(), "failed isolation attestation") || refusalCode(err) != "visitor_start_unconfirmed" {
 			t.Fatalf("expected isolation attestation failure, got: %v", err)
@@ -504,7 +505,7 @@ func TestGuestRuntimeUnattestedOrEscalatedModeRefused(t *testing.T) {
 		n.dir = filepath.Join(n.home, ".persona")
 		assistantHub(hub)
 		dialBuiltinAgyForInbox(t, n, "builtin-guest-disabled", map[string]any{"guest_isolation": false})
-		_, err := n.assistantSend(withGuestKind(context.Background(), []string{"agent_read"}, guestMeeting), "", n.home, agyAgent, "hi", nil, proto.ModeDefault, "", modelExecution{})
+		_, err := n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"agent_read"}, guestMeeting, nil), "", n.home, agyAgent, "hi", nil, proto.ModeDefault, "", modelExecution{})
 		if !errors.Is(err, errGuestAgent) {
 			t.Fatalf("expected errGuestAgent, got: %v", err)
 		}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary"
 	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
@@ -269,7 +270,7 @@ func TestMainWriteBoundaryAntigravityRuntime(t *testing.T) {
 		setWriteBoundary(n, proto.AssistantWriteEnforce, true, extraA)
 		notifyWorker(4201, false, "")
 		sendReply = map[string]any{"ok": true}
-		errSteer := send(withRuntimeInterject(t.Context(), true), thread, "steer")
+		errSteer := send(sessionassistant.WithInterject(t.Context(), true), thread, "steer")
 		sendReply = map[string]any{"queued": true}
 		if errQ := send(t.Context(), thread, "queued"); dConfirm.Action() != writeboundary.Confirm || errSteer != nil || errQ != nil || confined() || askBash().Reason != assistantWriteBoundaryReason {
 			t.Fatalf("confirm/steer/queued sandboxed send failed: %+v / %v / %v", dConfirm, errSteer, errQ)

@@ -1,4 +1,4 @@
-package runtimeextras_test
+package assistant_test
 
 import (
 	"context"
@@ -12,10 +12,13 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -134,22 +137,21 @@ func (w *heldWorld) live() {
 	mine := w.held()
 	var state sync.Mutex
 	var directory sessionexec.Directory
-	edit := func(ctx context.Context) runtimeextras.HeldEdit {
-		return func(change func(*[]assistantwire.RewindHeld) bool) {
-			state.Lock()
-			defer state.Unlock()
-			if !change(&mine) || conn.Err() != nil || ctx.Err() != nil {
-				return
-			}
-			raw, _ := json.Marshal(mine)
-			w.mu.Lock()
-			defer w.mu.Unlock()
-			w.putLocked(raw)
+	rows := heldRows(func(change func([]assistantwire.RewindHeld) ([]assistantwire.RewindHeld, bool)) {
+		state.Lock()
+		defer state.Unlock()
+		after, changed := change(mine)
+		if !changed {
+			return
 		}
-	}
-	record := func(ctx context.Context) {
-		edit(conn)(func(held *[]assistantwire.RewindHeld) bool { return runtimeextras.PopHeld(ctx, held) })
-	}
+		if mine = after; conn.Err() != nil {
+			return
+		}
+		raw, _ := json.Marshal(mine)
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		w.putLocked(raw)
+	})
 	send := func(ctx context.Context, m assistantwire.RewindHeld) error {
 		w.mu.Lock()
 		defer w.mu.Unlock()
@@ -165,8 +167,7 @@ func (w *heldWorld) live() {
 			how = f(w.since(), w.tries[m.Text])
 		}
 		arrives := func() {
-			id, _ := runtimeextras.InputOf(ctx, "").MessageID("fresh")
-			w.taken, w.inFile[assistantwire.RewindHeldID(id)] = append(w.taken, m.Text), true
+			w.taken, w.inFile[assistant.HeldID(ctx)] = append(w.taken, m.Text), true
 		}
 		unlocked := func(f func()) { w.mu.Unlock(); f(); w.mu.Lock() }
 		switch how {
@@ -187,18 +188,18 @@ func (w *heldWorld) live() {
 			return errors.New("the node ended")
 		}
 		arrives()
-		unlocked(func() { record(ctx) })
+		unlocked(func() { rows.DropHeld("", assistant.HeldID(ctx)) })
 		if how == failsIn {
 			return errors.New("the list could not be told")
 		}
 		return nil
 	}
 	replay := func() error {
-		return edit(conn).Run(conn, conn, node, &directory, "conversation", func(string, ...any) {}, send)
+		return assistant.RunHeld(conn, conn, rows, node, &directory, "conversation", func(string, ...any) {}, send)
 	}
-	w.waits = func() bool { state.Lock(); defer state.Unlock(); return runtimeextras.HeldWaits(mine) }
+	w.waits = func() bool { state.Lock(); defer state.Unlock(); _, waits := record.NextHeld(mine); return waits }
 	w.send = func() error {
-		release, err := runtimeextras.BeginBehindHeld(w.waits, replay, func() (func(), error) { return func() {}, conn.Err() }, i18n.Default)
+		release, err := assistant.BeginBehindHeld(w.waits, replay, func() (func(), error) { return func() {}, conn.Err() }, i18n.Default)
 		if err != nil {
 			return err
 		}
@@ -292,7 +293,7 @@ func TestEveryHeldMessageEndsOnce(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, newer message %v", tc.name, asked), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					w := &heldWorld{t: t, try: tc.try, keep: tc.keep, lost: tc.lost, slow: tc.slow, begun: time.Now(), inFile: map[assistantwire.RewindHeldID]bool{}, kept: map[assistantwire.RewindHeldID]string{}, tries: map[string]int{}, dying: make(chan struct{})}
-					w.store, _ = json.Marshal([]assistantwire.RewindHeld{{Text: A}, runtimeextras.Hold(runtimeextras.HeldTurnInput(assistantwire.RewindHeld{ClientMsgID: "m2"}), B, nil, false, ""), {Text: C, Supervision: true}})
+					w.store, _ = json.Marshal([]assistantwire.RewindHeld{{Text: A}, {ID: assistantwire.RewindHeldID(uuid.NewString()), Text: B, ClientMsgID: "m2"}, {Text: C, Supervision: true}})
 					w.live()
 					stop := time.After(40 * time.Minute)
 					over, sent := false, time.Duration(0)

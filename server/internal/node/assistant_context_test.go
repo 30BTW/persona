@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -131,13 +132,13 @@ func TestAssistantContextSendsCwd(t *testing.T) {
 		{Kind: proto.SourceExtension, Origin: proto.MessageOriginChannelHuman, Title: "Feishu"},
 	}
 	for i := range sources {
-		n.assistantContextForCwd(withSupervisionDelivery(ctx, &sources[i]), "", spaceDir, "hello codex", "")
+		n.assistantContextForCwd(sessionassistant.WithSource(ctx, &sources[i]), "", spaceDir, "hello codex", "")
 	}
 
 	// Real assistantSend supplies cwd on assistant.context during a send even when session state has none.
 	viewErrorsClaude(t, n, &stdinBuf{}, func(s *procNow) { s.Cwd = spaceDir })
 	n.state.put(testThread, sessionState{Launcher: "claude", StartedAt: time.Now().UTC()})
-	if _, err := n.assistantSend(withRuntimeInterject(ctx, true), testThread, spaceDir, "claude", "hello space", nil, "", ""); err != nil {
+	if _, err := n.assistantSend(sessionassistant.WithInterject(ctx, true), testThread, spaceDir, "claude", "hello space", nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -188,7 +189,7 @@ func TestSupervisionDecisionDelivery(t *testing.T) {
 	in := &fakeClaudeIn{}
 	p := viewErrorsClaude(t, n, in)
 	in.p = p
-	ctx := withSupervisionDelivery(t.Context(), &proto.MessageSource{Kind: proto.SourceSupervision})
+	ctx := sessionassistant.WithSource(t.Context(), &proto.MessageSource{Kind: proto.SourceSupervision})
 	send := func(card string, decisions ...prompts.TodoDecision) string {
 		t.Helper()
 		text := supervisionQuestion("task-1", card, decisions...)

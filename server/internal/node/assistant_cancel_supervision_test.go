@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -126,12 +127,12 @@ func TestAssistantSendRecordsTheSupervisionSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	supervised := withSupervisionDelivery(context.Background(), &proto.MessageSource{Kind: proto.SourceSupervision})
+	supervised := sessionassistant.WithSource(context.Background(), &proto.MessageSource{Kind: proto.SourceSupervision})
 	if _, err := f.n.assistantSend(supervised, id, "", "", "督办消息", nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	other := withSupervisionDelivery(context.Background(), &proto.MessageSource{Kind: proto.SourceConversation})
+	other := sessionassistant.WithSource(context.Background(), &proto.MessageSource{Kind: proto.SourceConversation})
 	if _, err := f.n.assistantSend(other, id, "", "", "督办消息 (said by another conversation)", nil, "", ""); err != nil {
 		t.Fatal(err)
 	}

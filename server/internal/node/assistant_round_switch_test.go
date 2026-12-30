@@ -80,7 +80,7 @@ func everyToolStart(t *testing.T, args []string) {
 // go (reapAssistants: idleCompactable, then compactIdle).
 func compactsWhenIdle(t *testing.T, n *Node, p *nodeassistant.Process, input string) {
 	t.Helper()
-	p.CompactedTo(assistantIdleCompact * 2)
+	p.CompactedTo(nodeassistant.IdleCompactDefault * 2)
 	compactable := p.IdleCompactable()
 	if p.StartedWith().Round || p.StartedWith().ToolSet != "" || !compactable {
 		t.Fatalf("round %v, tool set %q, compactable %v", p.StartedWith().Round, p.StartedWith().ToolSet, compactable)

@@ -127,7 +127,7 @@ func orderAssistant(t *testing.T, n *testNode, onSend func(text string) (any, er
 }
 
 // A user stop while a send is in flight is recorded before the send lock is waited for, and the plugin is not asked to
-// interrupt until the send has released it. The send that started first keeps the newer stop: its inputAccepted used
+// interrupt until the send has released it. The send that started first keeps the newer stop: its acceptInput used
 // the stop version read before the interrupt, so it must not clear the user's stop.
 func TestAssistantStopWhileSendInFlight(t *testing.T) {
 	eachMode(t, func(t *testing.T, n *testNode) {

@@ -106,7 +106,7 @@ func TestGuestConversationStarts(t *testing.T) {
 	}
 	t.Cleanup(spare.Stop)
 
-	id, err := n.assistantSend(withGuest(context.Background(), []string{"lark_agent_reply"}), "", cwd, "claude", "someone asks", nil, "", "")
+	id, err := n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), "", cwd, "claude", "someone asks", nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestGuestRefusesOtherRuntimes(t *testing.T) {
 	fakeClaudeHome(t, "read line\necho '{\"type\":\"system\",\"subtype\":\"init\"}'\nsleep 30\n")
 	n := codexTestNode(t)
 	withFakeHub(t, n)
-	_, err := n.assistantSend(withGuest(context.Background(), []string{"lark_agent_reply"}), "", t.TempDir(), "codex", "hi", nil, "", "")
+	_, err := n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), "", t.TempDir(), "codex", "hi", nil, "", "")
 	if !errors.Is(err, errGuestAgent) {
 		t.Fatalf("err = %v, want errGuestAgent", err)
 	}
@@ -180,7 +180,7 @@ func TestAssistantGuestStartDoesNotReadUnusedSourceSettings(t *testing.T) {
 	if _, err := os.Stat(profile); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the guest's profile is not fresh: %v", err)
 	}
-	id, err := f.n.assistantSend(withGuest(context.Background(), []string{"larkbridge_docs"}), "", t.TempDir(), "claude", "search", nil, "", "", cliExec())
+	id, err := f.n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"larkbridge_docs"}, "", nil), "", t.TempDir(), "claude", "search", nil, "", "", cliExec())
 	if err != nil {
 		t.Fatalf("an isolated guest was blocked by a settings file it never loads: %v", err)
 	}
@@ -323,7 +323,7 @@ func TestMeetingRoomStartsUnderItsID(t *testing.T) {
 	room := "7d4a3c1e-1111-4222-8333-444455556666"
 	tools := []string{"meeting_lines", "meeting_earlier"}
 	webOn := true
-	ctx := withNewID(nodekit.WithGuestSpec(context.Background(), tools, guestMeeting, &webOn), room)
+	ctx := sessionassistant.WithNewID(nodekit.WithGuestSpec(context.Background(), tools, guestMeeting, &webOn), room)
 	id, err := n.assistantSend(ctx, "", cwd, "claude", "the meeting's header", nil, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -358,7 +358,7 @@ func TestMeetingRoomStartsUnderItsID(t *testing.T) {
 	// When web_read is false or omitted, meeting rooms get WebSearch only (never WebFetch).
 	roomNoWeb := "7d4a3c1e-1111-4222-8333-444455557777"
 	webOff := false
-	ctxNoWeb := withNewID(nodekit.WithGuestSpec(context.Background(), tools, guestMeeting, &webOff), roomNoWeb)
+	ctxNoWeb := sessionassistant.WithNewID(nodekit.WithGuestSpec(context.Background(), tools, guestMeeting, &webOff), roomNoWeb)
 	idNoWeb, err := n.assistantSend(ctxNoWeb, "", cwd, "claude", "the meeting's header", nil, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -493,7 +493,7 @@ func TestExtensionGuestCarriesNoneOfTheOwnersSetup(t *testing.T) {
 	}
 	cwd, _ := out.(map[string]any)["cwd"].(string)
 	tools := []string{"lark_agent_reply"}
-	id, err := n.assistantSend(withGuest(context.Background(), tools), "", cwd, "claude", "someone asks", nil, "", "")
+	id, err := n.assistantSend(nodekit.WithGuestSpec(context.Background(), tools, "", nil), "", cwd, "claude", "someone asks", nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -648,7 +648,7 @@ func TestMeetingRoomStartProfile(t *testing.T) {
 		resume      bool
 		want        string
 	}{
-		{"", guestMeeting, false, meetingRoomProfile},
+		{"", guestMeeting, false, "legacy"},
 		{"~/.claude-work", guestMeeting, false, "~/.claude-work"},
 		{"", guestMeeting, true, ""},
 		{"", "", false, ""},

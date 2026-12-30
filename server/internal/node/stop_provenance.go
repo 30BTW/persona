@@ -6,35 +6,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
-
-// clearStopBefore retires the Stop, Exit or restart from before an accepted input.
-// An interrupt can be recorded before it takes the typing lock, so keep any newer mark.
-func (st *sessionState) clearStopBefore(previousStopAt int64) bool {
-	if st.StopCauseAt != previousStopAt || (!st.StopCause.UserStopped() && st.StopCause != proto.StopRestart) {
-		return false
-	}
-	st.StopCause = proto.StopUnknown
-	st.StopCauseAt = max(time.Now().UnixNano(), st.StopCauseAt+1)
-	return true
-}
-
-// inputAccepted records in one write what the message ctx sends settles by going in: the stop before it, the rewind it went on
-// from (rewound) and, when it is a held one, its place among them. Two writes would let a restart between them send it twice.
-func (n *Node) inputAccepted(ctx context.Context, id string, previousStopAt int64, rewound bool) {
-	n.state.update(id, func(st *sessionState) bool {
-		stop := st.clearStopBefore(previousStopAt)
-		if rewound {
-			st.clearRewind()
-		}
-		held := runtimeextras.PopHeld(ctx, &st.RewindHeld)
-		return stop || rewound || held
-	})
-}
 
 // A new running observation invalidates the previous stopped-session capability.
 func (n *Node) observedRunning(id string) {

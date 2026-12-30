@@ -30,22 +30,3 @@ func (n *Node) admitSession(ctx context.Context, id string, params json.RawMessa
 	}
 	return context.WithValue(ctx, admissionKey{}, a.On(n.logical)), nil
 }
-
-// cleanRuntimeRouteParams strips the manager's `route` and `route_epoch` fields before forwarding to an external
-// runtime and rewrites `session_id` when the leased runtime knows the session under targetSID.
-func cleanRuntimeRouteParams(params json.RawMessage, targetSID string) json.RawMessage {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(params, &m) != nil || m == nil {
-		return params
-	}
-	delete(m, "route")
-	delete(m, "route_epoch")
-	if targetSID != "" {
-		m["session_id"], _ = json.Marshal(targetSID)
-	}
-	raw, err := json.Marshal(m)
-	if err != nil {
-		return params
-	}
-	return raw
-}

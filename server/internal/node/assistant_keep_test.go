@@ -97,7 +97,7 @@ func TestResidentNodeKeepsConversations(t *testing.T) {
 	tasksHub(t, c, hub)
 	nodeassistant.ReplayRestarts(c.dir, c.state.replayRestart, c.logf)
 	w63Check(t, c.StopCause(codexID) == proto.StopRestart && hub[codexID].StopCause == proto.StopRestart, "lost restart after disconnected shutdown")
-	c.inputAccepted(t.Context(), codexID, hub[codexID].StopCauseAt, false)
+	c.state.acceptInput(codexID, hub[codexID].StopCauseAt, false, "")
 	nodeassistant.ReplayRestarts(c.dir, c.state.replayRestart, c.logf)
 	w63Check(t, c.StopCause(codexID) == proto.StopUnknown, "replayed a consumed restart")
 }

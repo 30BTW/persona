@@ -95,21 +95,6 @@ func StartOpIDFrom(ctx context.Context) string {
 	return opID
 }
 
-// RecordRouterStartMeta populates node-local router session_profile, start_op_id, and
-// router_preassigned_id on a newly started runtime session before persisting state.
-func RecordRouterStartMeta(router bool, profile, startOpID, preassigned *string, requestedPreassigned, finalID, opID string) {
-	if !router {
-		return
-	}
-	*profile = string(assistantwire.SessionProfileRouter)
-	if requestedPreassigned != "" && requestedPreassigned != finalID {
-		*preassigned = requestedPreassigned
-	}
-	if opID != "" && *startOpID == "" {
-		*startOpID = opID
-	}
-}
-
 // RouterMCPAttestation carries node-local session profile identity and start correlation metadata
 // applied onto outbound mcp.tools and mcp.call requests.
 type RouterMCPAttestation struct {
@@ -188,27 +173,6 @@ func DecodeRuntimeStartReply(raw json.RawMessage) (proto.Session, bool, error) {
 		return proto.Session{}, false, err
 	}
 	return res.Session, ResponseRouterIsolated(raw), nil
-}
-
-// ApplyRuntimePostSendState updates node-local policy, prompt, role, and router profile fields
-// after a runtime turn succeeds.
-func ApplyRuntimePostSendState(
-	supportsPolicy, router, roleKnown bool,
-	policy, style, customPrompt string,
-	role assistantwire.SupervisionRole,
-	curPolicy, curStyle, curPrompt *string,
-	curRole *assistantwire.SupervisionRole,
-	curProfile *string,
-) {
-	if supportsPolicy {
-		*curPolicy, *curStyle, *curPrompt = policy, style, customPrompt
-		if roleKnown {
-			*curRole = role
-		}
-	}
-	if router {
-		*curProfile = string(assistantwire.SessionProfileRouter)
-	}
 }
 
 // ResponseRouterIsolated reports whether a runtime session.start or session.send JSON reply

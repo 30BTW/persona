@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -17,7 +18,7 @@ import (
 // clientMsgID.
 func InputOf(ctx context.Context, clientMsgID string) agentexec.TurnInput {
 	in := InputNamed(clientMsgID, OnceIDFrom(ctx))
-	in.HeldID = agentexec.MessageID(heldIDOf(ctx))
+	in.HeldID = agentexec.MessageID(assistant.HeldID(ctx))
 	return in
 }
 

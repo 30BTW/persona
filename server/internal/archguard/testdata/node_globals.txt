@@ -3,6 +3,6 @@
 state_fields 891
 mutable_globals 676
 nodekit_files 67
-runtimeextras_files 34
-nodekit_exports 495
-runtimeextras_exports 508
+runtimeextras_files 33
+nodekit_exports 493
+runtimeextras_exports 497

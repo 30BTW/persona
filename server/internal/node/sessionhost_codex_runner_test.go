@@ -12,6 +12,7 @@ import (
 	"time"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhost"
@@ -219,7 +220,7 @@ func TestCodexVisitorLimitsSurviveHandover(t *testing.T) {
 	fhA.setCatalog("launch", nil)
 	t.Cleanup(func() { a.gates().Close() })
 
-	execution := modelExecution{StartupContext: withNewID(ctx, codexHandoverTestThread), Strict: true, Visitor: true}
+	execution := modelExecution{StartupContext: sessionassistant.WithNewID(ctx, codexHandoverTestThread), Strict: true, Visitor: true}
 	execution.Source.Role, execution.Source.Routine = "routine", "job"
 	p, err := a.spawnAssistantAppServer("codex", "", t.TempDir(), "codex", false, false, "", execution)
 	if err != nil {

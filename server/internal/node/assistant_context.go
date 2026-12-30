@@ -165,8 +165,8 @@ func (n *Node) assistantContextForCwd(turn context.Context, id, cwd, query, clie
 	if cid != "" {
 		params["client_msg_id"] = cid
 	}
-	kind, _ := turn.Value(messageSourceKindKey{}).(string)
-	if turn.Value(supervisionDeliveryKey{}) == true {
+	kind := assistant.SourceKind(turn)
+	if assistant.IsSupervision(turn) {
 		kind = proto.SourceSupervision // Includes recovered supervision deliveries.
 	}
 	if kind != "" {

@@ -23,7 +23,7 @@ func TestAssistantSessionsPublishesEffortBeforeTranscriptExists(t *testing.T) {
 
 	cwd := t.TempDir()
 	n.writeModes(id, cwd, proto.ModeBypass, "xhigh", false, false)
-	n.persistAssistantSendMetadata(id, "gw", cwd, modelExecution{
+	n.state.rememberSend(id, "gw", cwd, modelExecution{
 		Model:       "claude-opus-5-5[1m]",
 		Effort:      "xhigh",
 		UseEffort:   true,

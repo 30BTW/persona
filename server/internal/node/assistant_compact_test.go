@@ -397,7 +397,7 @@ func TestCompactingAStoppedRoomKeepsItsRestrictions(t *testing.T) {
 	}
 	cwd, _ := out.(map[string]any)["cwd"].(string)
 	tools := []string{"meeting_lines", "meeting_earlier", "meeting_topics_set"}
-	if _, err := n.assistantSend(withNewID(withGuestKind(context.Background(), tools, guestMeeting), room), "", cwd, "claude", "the meeting's header", nil, "", ""); err != nil {
+	if _, err := n.assistantSend(sessionassistant.WithNewID(nodekit.WithGuestSpec(context.Background(), tools, guestMeeting, nil), room), "", cwd, "claude", "the meeting's header", nil, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { n.stopAssistant(room) })

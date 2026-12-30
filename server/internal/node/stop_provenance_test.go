@@ -9,12 +9,14 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/remotedriver"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -285,10 +287,24 @@ func TestAcceptedAssistantInputKeepsNewerStop(t *testing.T) {
 
 	before.AppMode = "plan"
 	n.state.put(sidA, before)
-	n.inputAccepted(t.Context(), sidA, before.StopCauseAt, false)
+	n.state.acceptInput(sidA, before.StopCauseAt, false, "")
 	after, _ := n.state.get(sidA)
 	if after.StopCause != proto.StopUser || after.StopCauseAt != stopped.StopCauseAt || after.AppMode != "plan" {
 		t.Fatalf("accepting the input lost the newer Stop or its updated mode: %+v", after)
+	}
+
+	// What an input settles is one write: after half of it a restart would send the held message again.
+	cut := &assistantwire.RewindCut{From: "from", Last: "last", Keep: true}
+	after.PendingRewindAnchor, after.PendingRewindCutUUID, after.PendingRewindCut = "anchor", "from", cut
+	after.RewindHeld = []assistantwire.RewindHeld{{ID: "in"}, {ID: "behind"}}
+	n.state.put(sidA, after)
+	var puts []sessionState
+	n.state.persist = func(_ string, v sessionState) { puts = append(puts, v) }
+	n.state.acceptInput(sidA, after.StopCauseAt, true, "in")
+	n.state.acceptInput(sidA, after.StopCauseAt, false, "in") // settled already
+	if len(puts) != 1 || puts[0].StopCause != proto.StopUnknown || puts[0].StopCauseAt <= after.StopCauseAt || puts[0].PendingRewindAnchor != "" ||
+		puts[0].PendingRewindCut != nil || !slices.Equal(puts[0].RewindCuts, []assistantwire.RewindCut{*cut}) || len(puts[0].RewindHeld) != 1 || puts[0].RewindHeld[0].ID != "behind" {
+		t.Fatalf("accepting a held message after a rewind wrote %+v", puts)
 	}
 }
 

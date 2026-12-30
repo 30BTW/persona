@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -97,7 +98,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	visitor := execution.Visitor || n.isVisitorSession(id)
 	var visitorID string
 	if visitor && !resume && execution.StartupContext != nil {
-		visitorID = newIDFrom(execution.StartupContext)
+		visitorID = sessionassistant.NewIDFrom(execution.StartupContext)
 	}
 	if visitor && !resume && visitorID == "" {
 		return nil, nodekit.ErrVisitorMismatch

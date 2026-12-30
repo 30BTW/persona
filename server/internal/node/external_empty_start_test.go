@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 )
 
 func TestExternalEmptyStartKeepsItsProcessForFirstMessage(t *testing.T) {
@@ -25,7 +27,7 @@ func TestExternalEmptyStartKeepsItsProcessForFirstMessage(t *testing.T) {
 			f.fh.mu.Unlock()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			got, err := f.n.assistantSend(withNewID(ctx, id), "", cwd, launcher, " \t\n", nil, "default", "", execution)
+			got, err := f.n.assistantSend(sessionassistant.WithNewID(ctx, id), "", cwd, launcher, " \t\n", nil, "default", "", execution)
 			if err != nil || got != id {
 				t.Fatalf("empty start: id=%q, error=%v", got, err)
 			}

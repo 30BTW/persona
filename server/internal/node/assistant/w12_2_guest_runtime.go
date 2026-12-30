@@ -282,7 +282,8 @@ func W122GuestVerifyAttestedGuestStart(d W122GuestStartDeps, rows guestRevoker, 
 
 // W122GuestStartProfile chooses the profile a start asks assistantProfileSelection
 // for: the asked one, or the legacy meeting-room profile for a new room start
-// on a node without session scope.
+// on a node without session scope. A private profile is a new config directory with no login in it (no credentials, no
+// settings.json with a gateway's token), and the room answered every question "Not logged in".
 func W122GuestStartProfile(asked, guestKind string, resume, hasSessionScope bool) string {
 	if !resume && asked == "" && !hasSessionScope && guestKind == execassistant.GuestMeeting {
 		return "legacy"

@@ -23,6 +23,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -1376,7 +1377,7 @@ func (n *Node) codexWhenBusy(ctx context.Context, id string, c *codexRemote, t r
 		return codexdaemon.WaitOnly
 	case opts.steer:
 		return codexdaemon.Join
-	case explicitQueue(ctx):
+	case sessionassistant.QueuesExplicitly(ctx):
 		return codexdaemon.WaitOnly
 	}
 	return codexdaemon.Wait

@@ -291,7 +291,7 @@ func TestAssistantSendSuperviseRoundResumesAtTheFirstTurn(t *testing.T) {
 		t.Fatalf("the round got %q", msgs)
 	}
 	p := idleRound(n)
-	p.CompactedTo(assistantIdleCompact * 2)
+	p.CompactedTo(nodeassistant.IdleCompactDefault * 2)
 	compactable := p.IdleCompactable()
 	if !p.StartedWith().Round || compactable {
 		t.Fatalf("the round's process: round %v, compactable %v", p.StartedWith().Round, compactable)
@@ -469,11 +469,11 @@ func TestSuperviseRoundOldClaudeKeepsContext(t *testing.T) {
 // A round's process is not compacted when it is let go idle: that would cut the first turn off the chain the next
 // round resumes on.
 func TestRoundProcessIsNotIdleCompacted(t *testing.T) {
-	p := testProcAt(agentexec.ProcessStart{Agent: "claude"}, agentexec.ProcessRun{Context: assistantIdleCompact + 1}, modelExecution{})
+	p := testProcAt(agentexec.ProcessStart{Agent: "claude"}, agentexec.ProcessRun{Context: nodeassistant.IdleCompactDefault + 1}, modelExecution{})
 	if !p.IdleCompactable() {
 		t.Fatal("an ordinary long conversation is not compacted")
 	}
-	p = testProcAt(agentexec.ProcessStart{Agent: "claude", Round: true}, agentexec.ProcessRun{Context: assistantIdleCompact + 1}, modelExecution{})
+	p = testProcAt(agentexec.ProcessStart{Agent: "claude", Round: true}, agentexec.ProcessRun{Context: nodeassistant.IdleCompactDefault + 1}, modelExecution{})
 	if p.IdleCompactable() {
 		t.Fatal("a round's process is compacted")
 	}

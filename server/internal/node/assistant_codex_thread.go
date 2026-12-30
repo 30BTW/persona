@@ -361,7 +361,7 @@ func (n *Node) deliverCodex(ctx context.Context, c *nodeassistant.CodexConn, liv
 	}
 	if turn != "" {
 		// Older Assistant sends omit the choice and merge into the live turn.
-		if explicitQueue(ctx) || waiting || c.Process().CompactionInProgress() || n.steerBlocked(sessionID) {
+		if sessionassistant.QueuesExplicitly(ctx) || waiting || c.Process().CompactionInProgress() || n.steerBlocked(sessionID) {
 			if err := c.QueueInput(ctx, thread, sessionexec.SendTrace(ctx), input); err != nil {
 				return err
 			}

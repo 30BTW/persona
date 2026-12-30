@@ -382,9 +382,8 @@ func (n *Node) assistantSendCursorACP(ctx context.Context, h *runtimeConn, id, c
 		}
 		startedNew = true
 		defer n.execution().Writes().Take(id)()
-		st = sessionState{Launcher: cmp.Or(launcher, cursorAgent), Cwd: cwd, Model: model, ModelEffort: eff, ModelSource: execution.Source, AppMode: mode, AppModeExplicit: callerModeExplicit, IsMain: isMain, RuntimeAssistant: true, Origin: origin, OriginKnown: originKnown, AwaitingFirstMessage: true, FollowsSetting: execution.FollowsSetting, Opening: nextOpening}
 		if n.state != nil {
-			n.state.put(id, st)
+			n.state.startCursor(id, cmp.Or(launcher, cursorAgent), cwd, model, eff, mode, callerModeExplicit, isMain, sendOrigin{origin: origin, known: originKnown}, execution, nextOpening)
 		}
 		if mode != "" || eff != "" {
 			n.noteModes(id, mode, eff)
@@ -419,19 +418,7 @@ func (n *Node) assistantSendCursorACP(ctx context.Context, h *runtimeConn, id, c
 	}
 	commit()
 	if n.state != nil {
-		n.state.update(id, func(v *sessionState) bool {
-			v.RuntimeAssistant, v.Launcher, v.Cwd, v.AwaitingFirstMessage = true, cmp.Or(v.Launcher, launcher, cursorAgent), cmp.Or(v.Cwd, cwd), false
-			if nextOpening != nil {
-				v.Opening = record.MergeOpening(v.Opening, nextOpening)
-			}
-			if isMain {
-				v.IsMain = true
-			}
-			if callerModeExplicit && mode != "" {
-				v.AppMode, v.AppModeExplicit = mode, true
-			}
-			return true
-		})
+		n.state.cursorDelivered(id, cmp.Or(launcher, cursorAgent), cwd, mode, callerModeExplicit, isMain, nextOpening)
 	}
 	if res.Queued() {
 		markSendQueued(ctx)

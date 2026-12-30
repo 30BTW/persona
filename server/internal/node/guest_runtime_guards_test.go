@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -773,7 +774,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		}
 
 		// P1-4: assistantSendRuntime refuses orchestrator on guest, closes worker AND revokes guest on escalated send permission_mode.
-		if _, err := n.assistantSendRuntime(withRuntimeOrchestrator(context.Background(), &proto.OrchestratorConfig{Planner: "gemini-3-pro"}), h, sid, cwd, agyAgent, "hi", nil, proto.ModeDefault, false, false, false, "", false, nil, 0); err == nil {
+		if _, err := n.assistantSendRuntime(sessionassistant.WithOrchestrator(context.Background(), &proto.OrchestratorConfig{Planner: "gemini-3-pro"}), h, sid, cwd, agyAgent, "hi", nil, proto.ModeDefault, false, false, false, "", false, nil, 0); err == nil {
 			t.Fatal("assistantSendRuntime allowed orchestrator config on guest session")
 		}
 		fr.mu.Lock()
@@ -1015,7 +1016,7 @@ func TestGuestRuntimeGuardsRound6Regressions(t *testing.T) {
 	// resumed send with unknown ID + room cwd is refused without persisting corrupted state.
 	stateOnlyGuest := "66666666-7777-4888-8999-000000000003"
 	n.state.put(stateOnlyGuest, sessionState{Launcher: "claude", Cwd: t.TempDir(), Guest: []string{"kb_search"}})
-	if _, err := n.assistantSend(withNewID(context.Background(), stateOnlyGuest), "", t.TempDir(), "claude", "hi", nil, "", "", modelExecution{OriginKnown: true}); !errors.Is(err, errGuestAgent) {
+	if _, err := n.assistantSend(sessionassistant.WithNewID(context.Background(), stateOnlyGuest), "", t.TempDir(), "claude", "hi", nil, "", "", modelExecution{OriginKnown: true}); !errors.Is(err, errGuestAgent) {
 		t.Fatalf("assistantSend(new_session_id colliding with guest) = %v, want errGuestAgent", err)
 	}
 	unknownRoomSID := "66666666-7777-4888-8999-000000000004"

@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -68,7 +69,7 @@ func TestModelChangeWhileBusyGoesToTheRunningProcess(t *testing.T) {
 			p := testProcAt(agentexec.ProcessStart{ID: testThread, Agent: "claude", Launcher: "claude", Cwd: t.TempDir(), Stdin: in, Born: time.Now(), Mode: "default", Fingerprint: n.executionFingerprint("claude", old)}, agentexec.ProcessRun{Tasks: []string{"background work"}}, old)
 			n.processes.Register(testThread, "", p)
 			n.state.put(testThread, sessionState{Launcher: "claude", Cwd: p.StartedWith().Cwd, StartedAt: time.Now().UTC(), Model: "old", ModelFingerprint: "before", Tasks: nowOf(p).Tasks})
-			ctx := withSupervisionDelivery(t.Context(), &proto.MessageSource{Kind: proto.SourceSupervision})
+			ctx := sessionassistant.WithSource(t.Context(), &proto.MessageSource{Kind: proto.SourceSupervision})
 			if _, err := n.assistantSend(ctx, testThread, p.StartedWith().Cwd, "claude", "review", nil, mode, "", modelExecution{Model: "new", Fingerprint: "after"}); err == nil || strings.Contains(in.String(), "review") {
 				t.Fatal("supervision used the busy process's previous model")
 			}

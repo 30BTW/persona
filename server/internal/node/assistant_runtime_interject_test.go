@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -153,7 +154,7 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 			}
 			host.mu.Unlock()
 
-			ctx := withRuntimeInterject(context.Background(), tc.interject)
+			ctx := sessionassistant.WithInterject(context.Background(), tc.interject)
 			_, err := n.assistantSendRuntime(ctx, conn, id, cwd, agyAgent, tc.commandText, nil, proto.ModeDefault, tc.public, false, false, tc.origin, tc.originKnown, nil, 0)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
@@ -262,7 +263,7 @@ func TestAssistantRuntimeInterjectPreemption(t *testing.T) {
 
 		send := func(text string) bool {
 			t.Helper()
-			ctx, queued := withSendQueued(withRuntimeInterject(context.Background(), true))
+			ctx, queued := withSendQueued(sessionassistant.WithInterject(context.Background(), true))
 			if _, err := n.assistantSendRuntime(ctx, conn, id, cwd, agyAgent, text, nil, proto.ModeDefault, true, false, false, "", false, nil, 0); err != nil {
 				t.Fatalf("assistantSendRuntime: %v", err)
 			}

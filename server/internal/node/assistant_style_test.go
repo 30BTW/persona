@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -158,7 +159,7 @@ func TestAssistantStyleInstructionsStartupResumeAndClear(t *testing.T) {
 // A guest (someone else's chat, a meeting's room) never gets the card, whatever the send says.
 func TestStyleInstructionsNeverReachAGuest(t *testing.T) {
 	f := cliTestBash(t)
-	id, err := f.n.assistantSend(withGuest(context.Background(), []string{"lark_agent_reply"}), "", t.TempDir(), "claude", "someone asks", nil, "", "",
+	id, err := f.n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), "", t.TempDir(), "claude", "someone asks", nil, "", "",
 		cliExec().withStyle(ptr(testToneCard)))
 	if err != nil {
 		t.Fatal(err)

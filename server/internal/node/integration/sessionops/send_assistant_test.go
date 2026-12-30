@@ -612,7 +612,7 @@ func TestSendCursorAssistantBindsSelfAndSkipsEmptyInput(t *testing.T) {
 	}
 }
 
-// Cursor does not call inputAccepted after a successful send: a user stop cause stays in the record with its version.
+// Cursor does not call acceptInput after a successful send: a user stop cause stays in the record with its version.
 func TestSendCursorAssistantKeepsStopCause(t *testing.T) {
 	drivers := &agentexec.Registry{}
 	if err := agentexec.RegisterBuiltins(drivers); err != nil {
