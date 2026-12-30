@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/nwverse/persona-extensions/extensions/github/internal/connector"
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -77,50 +78,55 @@ func TestActionsDoAndRecallDoRejectMismatchedRequestIDAndBlankID(t *testing.T) {
 }
 
 func TestWritesPanicCleansRunningAndWakesWaiters(t *testing.T) {
-	var w writes[CallResult]
-	entered := make(chan struct{})
-	triggerPanic := make(chan struct{})
+	synctest.Test(t, func(t *testing.T) {
+		var w writes[CallResult]
+		entered := make(chan struct{})
+		triggerPanic := make(chan struct{})
 
-	firstDone := make(chan bool, 1)
-	go func() {
-		panicked := false
-		defer func() {
-			if recover() != nil {
-				panicked = true
-			}
-			firstDone <- panicked
+		firstDone := make(chan bool, 1)
+		go func() {
+			panicked := false
+			defer func() {
+				if recover() != nil {
+					panicked = true
+				}
+				firstDone <- panicked
+			}()
+			_, _ = w.doContext(context.Background(), "panic-1", func() (CallResult, error) {
+				close(entered)
+				<-triggerPanic
+				panic("boom")
+			})
 		}()
-		_, _ = w.doContext(context.Background(), "panic-1", func() (CallResult, error) {
-			close(entered)
-			<-triggerPanic
-			panic("boom")
+		<-entered
+
+		waiterResult := make(chan error, 1)
+		go func() {
+			_, err := w.doContext(context.Background(), "panic-1", func() (CallResult, error) {
+				return CallResult{Text: "unexpected"}, nil
+			})
+			waiterResult <- err
+		}()
+		// Wait until the waiter is parked on the leader's done channel before releasing the panic,
+		// so cleanup cannot finish first and let the waiter become the new leader.
+		synctest.Wait()
+
+		close(triggerPanic)
+		if !<-firstDone {
+			t.Fatal("expected first caller panic to propagate")
+		}
+		if err := <-waiterResult; err == nil {
+			t.Fatal("waiter received nil error after leader panicked")
+		}
+
+		// After panic cleanup, the same request_id must be usable again.
+		res, err := w.doContext(context.Background(), "panic-1", func() (CallResult, error) {
+			return CallResult{Text: "ok"}, nil
 		})
-	}()
-	<-entered
-
-	waiterResult := make(chan error, 1)
-	go func() {
-		_, err := w.doContext(context.Background(), "panic-1", func() (CallResult, error) {
-			return CallResult{Text: "unexpected"}, nil
-		})
-		waiterResult <- err
-	}()
-
-	close(triggerPanic)
-	if !<-firstDone {
-		t.Fatal("expected first caller panic to propagate")
-	}
-	if err := <-waiterResult; err == nil {
-		t.Fatal("waiter received nil error after leader panicked")
-	}
-
-	// After panic cleanup, the same request_id must be usable again.
-	res, err := w.doContext(context.Background(), "panic-1", func() (CallResult, error) {
-		return CallResult{Text: "ok"}, nil
+		if err != nil || res.Text != "ok" {
+			t.Fatalf("subsequent call after panic: res=%+v err=%v", res, err)
+		}
 	})
-	if err != nil || res.Text != "ok" {
-		t.Fatalf("subsequent call after panic: res=%+v err=%v", res, err)
-	}
 }
 
 type countingActionsFake struct {
