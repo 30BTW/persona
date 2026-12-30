@@ -1249,6 +1249,30 @@ class HardeningRegressionTests(unittest.TestCase):
             ok = manifest.check()
         self.assertTrue(ok, stderr.getvalue())
 
+    def test_git_option_like_ref_cannot_write_files_or_bypass_version_bump_guard(self):
+        repo = pathlib.Path(self.dir, 'repo')
+        repo.mkdir()
+        git_base = ['git', '-C', str(repo), '-c', 'user.name=test', '-c', 'user.email=test@example.com']
+        subprocess.run([*git_base, 'init', '-q', '-b', 'main'], check=True)
+        ext_file = repo / 'extensions' / 'demo' / manifest.NEW
+        ext_file.parent.mkdir(parents=True)
+        ext_file.write_text(json.dumps({'id': 'demo', 'version': '1.0.0'}) + '\n')
+        subprocess.run([*git_base, 'add', '.'], check=True)
+        subprocess.run([*git_base, 'commit', '-qm', 'initial'], check=True)
+        option_ref = '--output=injected.txt'
+        subprocess.run([*git_base, 'update-ref', f'refs/tags/{option_ref}', 'HEAD'], check=True)
+        ext_file.write_text(json.dumps({'id': 'demo', 'version': '0.5.0'}) + '\n')
+        subprocess.run([*git_base, 'add', '.'], check=True)
+        subprocess.run([*git_base, 'commit', '-qm', 'downgrade'], check=True)
+
+        manifest.ROOT = str(repo)
+        errors = manifest.check_version_bumps(option_ref)
+        self.assertFalse((repo / 'injected.txt').exists())
+        self.assertEqual(len(errors), 1)
+        self.assertIn('1.0.0 -> 0.5.0', errors[0])
+        self.assertEqual(manifest.version_at(option_ref, 'demo'), '1.0.0')
+        self.assertEqual(manifest.base('--all', '--is-ancestor', option_ref), option_ref)
+
 
 if __name__ == '__main__':
     unittest.main()

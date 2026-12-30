@@ -5,6 +5,7 @@ No external publisher binary, mutable latest tag, Docker image, Release creation
 """
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -117,29 +118,32 @@ def fetch(method, url, headers=None, data=None, limit=MAX_BLOB):
     opener = urllib.request.build_opener(NoRedirect)
     try:
         response = opener.open(request, timeout=60)
+        with response:
+            if method == "HEAD":
+                return response.status, dict(response.headers), b""
+            declared_values = [v for k, v in response.headers.items() if k.lower() == "content-length"]
+            if len(declared_values) > 1:
+                raise ValueError("invalid OCI Content-Length")
+            declared = declared_values[0] if declared_values else None
+            if declared is not None:
+                if not isinstance(declared, str) or not re.fullmatch(r"[0-9]+", declared):
+                    raise ValueError("invalid OCI Content-Length")
+                if int(declared) > limit:
+                    raise ValueError("OCI response exceeds size limit")
+            body = response.read(limit + 1)
+            if len(body) > limit:
+                raise ValueError("OCI response exceeds size limit")
+            return response.status, dict(response.headers), body
     except urllib.error.HTTPError as error:
         # Callers handle only specific status codes; do not log body/URL (which can contain credentials).
-        status, response_headers = error.code, dict(error.headers)
-        error.close()
+        try:
+            status = error.code
+            response_headers = dict(error.headers.items()) if error.headers else {}
+        finally:
+            error.close()
         return status, response_headers, b""
-    except (urllib.error.URLError, TimeoutError, OSError):
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
         raise ValueError("OCI transport failed") from None
-    with response:
-        if method == "HEAD":
-            return response.status, dict(response.headers), b""
-        declared_values = [v for k, v in response.headers.items() if k.lower() == "content-length"]
-        if len(declared_values) > 1:
-            raise ValueError("invalid OCI Content-Length")
-        declared = declared_values[0] if declared_values else None
-        if declared is not None:
-            if not isinstance(declared, str) or not re.fullmatch(r"[0-9]+", declared):
-                raise ValueError("invalid OCI Content-Length")
-            if int(declared) > limit:
-                raise ValueError("OCI response exceeds size limit")
-        body = response.read(limit + 1)
-        if len(body) > limit:
-            raise ValueError("OCI response exceeds size limit")
-        return response.status, dict(response.headers), body
 
 
 def header(headers, key):

@@ -50,9 +50,14 @@ tmp_manifest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n
 PY
   go_overlay="$build_tmp/go-overlay.json"
 fi
-platforms=$(scripts/extensions/manifest.py platforms "$id")
-# shellcheck disable=SC2086 # one argument per platform
-dist=$(python3 -I - "$src" "$dist" "$version" $platforms <<'PY'
+platforms_raw=$(scripts/extensions/manifest.py platforms "$id")
+platforms=()
+if [ -n "$platforms_raw" ]; then
+  set -f
+  IFS=' ' read -r -a platforms <<< "$platforms_raw"
+  set +f
+fi
+dist=$(python3 -I - "$src" "$dist" "$version" ${platforms[@]+"${platforms[@]}"} <<'PY'
 import pathlib, sys
 
 src, dist = map(pathlib.Path, sys.argv[1:3])
@@ -353,7 +358,7 @@ if declared:
     fail(f"missing declared bundle directories: {missing}")
 PY
 # Native TypeScript source packages ship the import-free bundle and its verified digest.
-if python3 -I -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1])).get("runtime", {}).get("mode") == "deno" else 1)' "$manifest"; then
+if python3 -I -c 'import json,sys; r = json.load(open(sys.argv[1])).get("runtime"); sys.exit(0 if isinstance(r, dict) and r.get("mode") == "deno" else 1)' "$manifest"; then
   # A clean checkout has no build output. Compile through the extension's locked
   # public dependencies, not a pre-existing local bundle or an untracked SDK edit.
   if [ ! -x "$src/node_modules/.bin/esbuild" ]; then
@@ -584,8 +589,7 @@ rmdir "$out/bin" 2>/dev/null || true # nothing built: no empty bin/ in the packa
 # No macOS/editor junk in the archive, and no variable metadata: the same input tree must produce the same bytes.
 # Python's tar/gzip writers give every entry mtime 0, uid/gid 0 and a stable sorted order, and gzip mtime 0, on
 # both GNU and BSD tar systems. File modes keep only the executable bit, normalized across umasks and checkouts.
-# shellcheck disable=SC2086 # one argument per platform
-python3 -I - "$dist" "$id" "$version" $platforms <<'PY'
+python3 -I - "$dist" "$id" "$version" ${platforms[@]+"${platforms[@]}"} <<'PY'
 import gzip
 import hashlib
 import json
@@ -594,6 +598,7 @@ import pathlib
 import stat
 import sys
 import tarfile
+import tempfile
 
 dist, extension_id, version, *platforms = sys.argv[1:]
 root = pathlib.Path(dist) / extension_id
@@ -617,9 +622,16 @@ entries.sort(key=lambda path: path.relative_to(root).as_posix())
 
 def pack(suffix="", left_out=frozenset()):
     archive = pathlib.Path(dist) / f"{extension_id}-{version}{suffix}.tar.gz"
-    temporary = archive.with_name(archive.name + ".tmp")
+    temporary = None
     try:
-        with open(temporary, "wb") as raw:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=dist,
+            prefix=f".{archive.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as raw:
+            temporary = pathlib.Path(raw.name)
             with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0, compresslevel=9) as compressed:
                 with tarfile.open(fileobj=compressed, mode="w", format=tarfile.GNU_FORMAT) as bundle:
                     for path in entries:
@@ -632,7 +644,8 @@ def pack(suffix="", left_out=frozenset()):
                         info.uid = info.gid = 0
                         info.uname = info.gname = ""
                         info.pax_headers = {}
-                        mode = path.lstat().st_mode
+                        st = path.lstat()
+                        mode = st.st_mode
                         if stat.S_ISLNK(mode):
                             raise SystemExit(f"symlinks are not allowed in package: {path}")
                         elif stat.S_ISDIR(mode):
@@ -644,29 +657,50 @@ def pack(suffix="", left_out=frozenset()):
                         elif stat.S_ISREG(mode):
                             info.type = tarfile.REGTYPE
                             info.mode = 0o755 if mode & 0o111 else 0o644
-                            info.size = path.stat().st_size
-                            with open(path, "rb") as source:
+                            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                            with os.fdopen(os.open(path, flags), "rb") as source:
+                                fstat = os.fstat(source.fileno())
+                                if not stat.S_ISREG(fstat.st_mode):
+                                    raise SystemExit(f"unsupported file type in package: {path}")
+                                info.size = fstat.st_size
                                 bundle.addfile(info, source)
                         else:
                             raise SystemExit(f"unsupported file type in package: {path}")
+            raw.flush()
+            os.fsync(raw.fileno())
+        digest = hashlib.sha256()
+        with open(temporary, "rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        sha256 = digest.hexdigest()
         os.chmod(temporary, 0o644)
         os.replace(temporary, archive)
+        temporary = None
     finally:
-        temporary.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
 
-    digest = hashlib.sha256()
-    with open(archive, "rb") as stream:
-        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(chunk)
-    sha256 = digest.hexdigest()
     sha_file = archive.with_name(archive.name + ".sha256")
-    sha_tmp = archive.with_name(archive.name + ".sha256.tmp")
+    sha_tmp = None
     try:
-        sha_tmp.write_text(f"{sha256}  {archive.name}\n", encoding="ascii")
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="ascii",
+            dir=dist,
+            prefix=f".{sha_file.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as sha_stream:
+            sha_tmp = pathlib.Path(sha_stream.name)
+            sha_stream.write(f"{sha256}  {archive.name}\n")
+            sha_stream.flush()
+            os.fsync(sha_stream.fileno())
         os.chmod(sha_tmp, 0o644)
         os.replace(sha_tmp, sha_file)
+        sha_tmp = None
     finally:
-        sha_tmp.unlink(missing_ok=True)
+        if sha_tmp is not None:
+            sha_tmp.unlink(missing_ok=True)
     print(f"{sha256}  {archive.name}")
 
 

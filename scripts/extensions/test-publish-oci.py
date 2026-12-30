@@ -1109,6 +1109,64 @@ class PublisherTests(CatalogFixture, unittest.TestCase):
                 "zeta (OCI GET failed (HTTP 401: package may be private or not yet public))",
             )
 
+    def test_unchanged_catalog_bounds_read_and_avoids_double_read_toctou(self):
+        # Oversized catalog must be rejected before unbounded read_bytes().
+        oversized = self.directory / "oversized-catalog.json"
+        oversized.write_bytes(b"x" * 64)
+        with mock.patch.object(catalog, "MAX_CATALOG_BYTES", 16):
+            with self.assertRaisesRegex(ValueError, "maximum supported size"):
+                publisher.unchanged_catalog(self.plan, oversized, SHA, lambda _: self.server.client())
+
+        # Single-read verification: mutating the file after the first open must not desync envelope vs verification.
+        self.body["extensions"] = [copy.deepcopy(self.candidate)]
+        raw, _ = self.write_signed(self.body)
+        plan = dict(self.plan, base_payload_sha256=oci.digest(raw), entries=[], catalog_update_required=False)
+        original_bytes = self.catalog_path.read_bytes()
+        reads = []
+        real_open = pathlib.Path.open
+
+        def tracked_open(path_self, *args, **kwargs):
+            if path_self == self.catalog_path:
+                reads.append(True)
+                if len(reads) > 1:
+                    raise AssertionError("unchanged_catalog read the catalog file more than once")
+            return real_open(path_self, *args, **kwargs)
+
+        with mock.patch.object(pathlib.Path, "open", tracked_open):
+            result = publisher.unchanged_catalog(plan, self.catalog_path, SHA,
+                                                 lambda path: oci.Registry(path, transport=self.server))
+        self.assertEqual(result, original_bytes)
+        self.assertEqual(len(reads), 1)
+
+    def test_check_entry_archive_rejects_symlinked_source_icon_and_audit_rejects_untrusted_repo(self):
+        icon_tests = load("test_icons", "test-icons.py")
+        outside = self.directory / "outside-icon.png"
+        icon_bytes = icon_tests.png(256, 256)
+        outside.write_bytes(icon_bytes)
+        source_assets = self.directory / "extensions/demo/assets"
+        source_assets.mkdir(parents=True)
+        (source_assets / "icon.png").symlink_to(outside)
+        entry = dict(self.candidate, icon="assets/icon.png")
+        with mock.patch.object(catalog, "ROOT", self.directory):
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                publisher.check_entry_archive(
+                    archive(entry["manifest"], [("assets/icon.png", icon_bytes, 0o644)]),
+                    entry,
+                    strict=True,
+                )
+
+        # audit() must reject an unapproved repository BEFORE invoking gh api.
+        bad_args = argparse.Namespace(
+            repository="../user",
+            distribution_repository=publisher.DISTRIBUTION_REPOSITORY,
+            catalog=str(self.catalog_path),
+            output=str(self.directory / "audit-out"),
+        )
+        with mock.patch.object(publisher, "gh") as gh_mock:
+            with self.assertRaisesRegex(ValueError, "distribution repository"):
+                publisher.audit(bad_args)
+        gh_mock.assert_not_called()
+
 
 MINIMAL_MANIFEST = {"manifest_version": 1, "id": "demo", "version": "1.2.3", "name": "Demo"}
 

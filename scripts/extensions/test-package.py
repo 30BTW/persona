@@ -1180,6 +1180,18 @@ if 'build:source' in sys.argv:
         expected = hashlib.sha256(archive.read_bytes()).hexdigest()
         self.assertEqual(sha_file.read_text(encoding='ascii'), f'{expected}  {archive.name}\n')
 
+    def test_package_platforms_rejects_unsafe_platform_keys_and_package_sh_does_not_glob(self):
+        bad_manifest = dict(self.source, runtime={'command': {'*': 'bin/a', 'linux-amd64': 'bin/b'}})
+        with self.assertRaisesRegex(ValueError, 'platform'):
+            catalog.package_platforms(bad_manifest)
+        (self.src / manifest.NEW).write_text(json.dumps(bad_manifest))
+        # Plant a symlink matching an unrelated root filename; if package.sh glob-expands *, it would touch it.
+        (self.dist / f'reader-1.0.0__extensions.tar.gz').symlink_to(self.tmp / 'nonexistent')
+        _, result = self.package('reader', self.source, self.dist, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('refusing a symlink as package output: reader-1.0.0__extensions.tar.gz',
+                         result.stderr + result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

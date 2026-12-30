@@ -255,6 +255,10 @@ class SourceRebuildTests(unittest.TestCase):
                 return None
 
         # 1. Stream yields more bytes than total MAX_ARCHIVE_BYTES even when header size is small.
+        import gzip
+        unused_archive = self.root / "unused.tar.gz"
+        with gzip.open(unused_archive, "wb"):
+            pass
         target = self.root / "unpacked-bomb"
         target.mkdir()
         bomb_member = tarfile.TarInfo("pkg/bomb.bin")
@@ -264,7 +268,7 @@ class SourceRebuildTests(unittest.TestCase):
         with patch.object(rebuild, "MAX_ARCHIVE_BYTES", 32), \
              patch.object(rebuild.tarfile, "open", return_value=FakeArchive([(bomb_member, bomb_stream)])):
             with self.assertRaisesRegex(ValueError, "byte bound"):
-                rebuild.extract(self.root / "unused.tar.gz", target)
+                rebuild.extract(unused_archive, target)
         self.assertTrue(bomb_stream.closed)
         self.assertFalse((target / "pkg/bomb.bin").exists())
 
@@ -275,7 +279,7 @@ class SourceRebuildTests(unittest.TestCase):
         over_stream = io.BytesIO(b"abcdefgh")
         with patch.object(rebuild.tarfile, "open", return_value=FakeArchive([(over_member, over_stream)])):
             with self.assertRaisesRegex(ValueError, "size mismatch"):
-                rebuild.extract(self.root / "unused.tar.gz", target)
+                rebuild.extract(unused_archive, target)
         self.assertTrue(over_stream.closed)
         self.assertFalse((target / "pkg/over.bin").exists())
 
@@ -286,7 +290,7 @@ class SourceRebuildTests(unittest.TestCase):
         short_stream = io.BytesIO(b"short")
         with patch.object(rebuild.tarfile, "open", return_value=FakeArchive([(short_member, short_stream)])):
             with self.assertRaisesRegex(ValueError, "size mismatch"):
-                rebuild.extract(self.root / "unused.tar.gz", target)
+                rebuild.extract(unused_archive, target)
         self.assertTrue(short_stream.closed)
         self.assertFalse((target / "pkg/short.bin").exists())
 
@@ -417,6 +421,51 @@ class SourceRebuildTests(unittest.TestCase):
         self.assertIn(".github/workflows/extensions-ci.yml", pipeline)
         self.assertIn(".github/workflows/extensions-publish.yml", pipeline)
         self.assertNotIn("scripts/test-source-rebuild.py", pipeline)
+
+    def test_extract_rejects_nonempty_dir_trailing_gzip_bomb_and_symlink_root(self):
+        import gzip
+        import io
+        import tarfile
+
+        # 1. Directory member carrying a non-zero payload must be rejected.
+        dir_archive = self.root / "nonempty-dir.tar.gz"
+        info = tarfile.TarInfo("dir-entry/")
+        info.type = tarfile.DIRTYPE
+        info.size = 512
+        with gzip.open(dir_archive, "wb") as gz:
+            gz.write(info.tobuf())
+            gz.write(b"\x00" * 512)
+            gz.write(b"\x00" * 1024)
+        dest_dir = self.root / "out-dir"
+        dest_dir.mkdir()
+        with self.assertRaisesRegex(ValueError, "directory|nonempty|empty|size"):
+            rebuild.extract(dir_archive, dest_dir)
+
+        # 2. Trailing decompressed gzip bytes exceeding the scan budget must be rejected.
+        bomb_archive = self.root / "trailing-bomb.tar.gz"
+        tar_buf = io.BytesIO()
+        with tarfile.open(fileobj=tar_buf, mode="w") as tf:
+            ok_info = tarfile.TarInfo("ok.txt")
+            ok_info.size = 2
+            tf.addfile(ok_info, io.BytesIO(b"ok"))
+        with gzip.open(bomb_archive, "wb", compresslevel=1) as gz:
+            gz.write(tar_buf.getvalue())
+            gz.write(b"\x00" * (2 * 1024 * 1024))
+        dest_bomb = self.root / "out-bomb"
+        dest_bomb.mkdir()
+        with patch.object(rebuild, "MAX_ARCHIVE_BYTES", 4096), \
+             patch.object(rebuild, "MAX_ARCHIVE_MEMBERS", 16):
+            with self.assertRaisesRegex(ValueError, "budget|bound|size"):
+                rebuild.extract(bomb_archive, dest_bomb)
+
+        # 3. contained() must reject a symlink root directory itself.
+        outside = self.root / "outside-target"
+        outside.mkdir()
+        (outside / "file.txt").write_text("secret")
+        root_link = self.root / "symlink-root"
+        root_link.symlink_to(outside, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "symlinks are forbidden"):
+            rebuild.contained(root_link, "file.txt")
 
 
 if __name__ == "__main__":

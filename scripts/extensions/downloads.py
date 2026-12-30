@@ -8,6 +8,7 @@ import concurrent.futures
 import datetime
 import email.utils
 import html.parser
+import http.client
 import math
 import re
 import sys
@@ -277,7 +278,7 @@ def read_downloads(extension_id, pacer=None, sleeper=time.sleep):
             finally:
                 # Release the error body/connection on every path, including retry and raise.
                 error.close()
-        except (urllib.error.URLError, TimeoutError, OSError) as error:
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError) as error:
             error_class = _transport_error_class(error)
             if attempt == MAX_ATTEMPTS - 1:
                 detail = f"transport error ({error_class})"

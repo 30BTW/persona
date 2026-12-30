@@ -603,6 +603,52 @@ class OCITests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             oci.verify_package(anon, "demo", "1.2.3", package)
 
+    def test_fetch_sanitizes_body_read_and_http_exception_and_handles_null_error_headers(self):
+        import http.client
+
+        class TruncatedResponse:
+            status = 200
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=-1):
+                raise http.client.IncompleteRead(b"partial-secret-fragment", 64)
+
+        class TimeoutResponse(TruncatedResponse):
+            def read(self, size=-1):
+                raise TimeoutError("timed out reading https://example.com/signed-token")
+
+        for label, opener_effect in (
+            ("open BadStatusLine", lambda _self, _req, timeout=60: (_ for _ in ()).throw(
+                http.client.BadStatusLine("secret-status-line"))),
+            ("read IncompleteRead", lambda _self, _req, timeout=60: TruncatedResponse()),
+            ("read TimeoutError", lambda _self, _req, timeout=60: TimeoutResponse()),
+        ):
+            with self.subTest(label=label):
+                with mock.patch.object(oci.urllib.request.OpenerDirector, "open", opener_effect):
+                    with self.assertRaises(ValueError) as caught:
+                        oci.fetch("GET", "https://ghcr.io/v2/nwverse/persona-extensions/demo/blobs/sha256:" + "1" * 64)
+                self.assertEqual(str(caught.exception), "OCI transport failed")
+
+        # HTTPError with headers=None must still close cleanly and return empty headers.
+        closed = []
+
+        class NullHeadersHTTPError(urllib.error.HTTPError):
+            def close(self):
+                closed.append(True)
+                super().close()
+
+        err = NullHeadersHTTPError("https://ghcr.io/v2/test", 502, "Bad Gateway", None, io.BytesIO(b""))
+        with mock.patch.object(oci.urllib.request.OpenerDirector, "open", side_effect=err):
+            status, headers, body = oci.fetch("GET", "https://ghcr.io/v2/test")
+        self.assertEqual((status, headers, body), (502, {}, b""))
+        self.assertEqual(closed, [True])
+
 
 if __name__ == "__main__":
     unittest.main()

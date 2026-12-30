@@ -638,6 +638,36 @@ class DownloadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complete"):
             downloads.apply(body, {"downloads_updated_at": "2026-01-02T03:04:05Z", "downloads": {"a": 1}})
 
+    def test_http_exception_during_read_is_retried_and_sanitized_in_snapshot(self):
+        import http.client
+
+        class TruncatedPage:
+            status = 200
+            url = downloads.package_url("demo")
+            headers = {}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=-1):
+                raise http.client.IncompleteRead(b"<html>secret-partial-body</html>", 100)
+
+        sleeps = []
+        with mock.patch.object(downloads.urllib.request, "urlopen", side_effect=lambda *a, **kw: TruncatedPage()):
+            with self.assertRaises(ValueError) as caught:
+                downloads.read_downloads("demo", sleeper=sleeps.append)
+        self.assertEqual(len(sleeps), downloads.MAX_ATTEMPTS - 1)
+        self.assertIn("IncompleteRead", str(caught.exception))
+        self.assertNotIn("secret-partial-body", str(caught.exception))
+
+        # snapshot() aggregates HTTPException failures via read_downloads as ValueError.
+        with mock.patch.object(downloads.urllib.request, "urlopen", side_effect=lambda *a, **kw: TruncatedPage()):
+            with self.assertRaisesRegex(ValueError, "2 extensions: alpha .*beta"):
+                downloads.snapshot(["beta", "alpha"], reader=lambda ext_id: downloads.read_downloads(ext_id, sleeper=lambda _: None))
+
     def test_icon_source_field_is_not_a_runtime_unknown_field(self):
         source = {"id": "demo", "icon": "assets/icon.png", "tags": ["test"]}
         entry = catalog.source_entry(source)

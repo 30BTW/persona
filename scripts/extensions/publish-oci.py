@@ -109,6 +109,14 @@ MAX_MEMBERS = 40000  # Also bound directories and metadata/header floods.
 MAX_TAR_BYTES = PACKAGE_MOST + MAX_MEMBERS * 1024 + 10240
 
 
+def _read_bounded(path, limit=catalog.MAX_CATALOG_BYTES):
+    with pathlib.Path(path).open("rb") as handle:
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("input exceeds the maximum supported size")
+    return data
+
+
 def _write_bytes_atomic(path, data):
     """Write data via a same-directory temporary file and atomic rename so crashes never truncate outputs."""
     target = pathlib.Path(path)
@@ -429,8 +437,9 @@ def check_entry_archive(data, entry, strict=False, platform="any", *, compare_so
             raise ValueError("archive is missing its icon or icon exceeds size limit")
         icons.validate_image(saved[icon], icon)
         if compare_source_icon:
-            # The URL and package must show exactly the reviewed source image.
-            expected = (catalog.ROOT / "extensions" / m["id"] / icon).read_bytes()
+            # The URL and package must show exactly the reviewed source image without following symlinks.
+            source_icon = icons.contained_file(catalog.ROOT / "extensions" / m["id"], icon)
+            expected = _read_bounded(source_icon, icons.MAX_BYTES)
             if saved[icon] != expected:
                 raise ValueError("archive icon differs from trusted source")
     return result
@@ -449,8 +458,9 @@ def cleaned_archive(repository, entry, package, destination):
         raise ValueError("cleaned Release asset metadata differs from frozen signed catalog")
     # One fresh empty directory per downloaded archive; gh only downloads, nothing is executed here.
     directory = pathlib.Path(tempfile.mkdtemp(prefix=m["id"] + "-", dir=destination))
-    gh("release", "download", expected_tag, "--repo", repository, "--pattern", expected_name, "--dir", directory)
-    data = (directory / expected_name).read_bytes()
+    gh("release", "download", expected_tag, "--repo", repository, "--pattern", expected_name,
+       "--dir", str(directory.resolve()))
+    data = local_package_bytes(directory / expected_name)
     archive_matches(data, package)
     # Cleaned historical archives can have scrubbed descriptive fields. The approved frozen signature
     # pins their exact bytes; never rebuild or rewrite them to make descriptive metadata match.
@@ -465,6 +475,8 @@ def audit(args):
     repository = args.repository
     if repository == SOURCE_REPOSITORY:
         repository = getattr(args, "distribution_repository", DISTRIBUTION_REPOSITORY)
+    if repository != DISTRIBUTION_REPOSITORY:
+        raise ValueError("audit source is not the approved distribution repository")
     remote = catalog.loads(gh("api", "repos/" + repository))
     if remote["full_name"] != DISTRIBUTION_REPOSITORY or remote["id"] != DISTRIBUTION_REPOSITORY_ID:
         raise ValueError("audit source is not the approved distribution repository")
@@ -953,8 +965,8 @@ def verify_catalog_packages(entries, registry_factory, strict_for=None, verified
 
 def unchanged_catalog(plan, catalog_path, head_sha, registry_factory=oci.Registry):
     """Revalidate a current signed catalog without inventing a new generation or signature."""
-    envelope = pathlib.Path(catalog_path).read_bytes()
-    original, body = catalog.verified(catalog_path)
+    envelope = _read_bounded(catalog_path, catalog.MAX_CATALOG_BYTES)
+    original, body = catalog.verified_data(envelope)
     entries = validate_plan(plan, original, body, head_sha)
     if entries or plan["removed_ids"]:
         raise ValueError("unchanged catalog requires an empty version plan")
@@ -1032,7 +1044,7 @@ def generate_payload(plan, catalog_path, head_sha, registry_factory=oci.Registry
 
 def catalog_phase(args, registry_factory=oci.Registry):
     cutover_gate(args)
-    plan = catalog.loads(pathlib.Path(args.plan).read_bytes())
+    plan = catalog.loads(_read_bounded(args.plan, catalog.MAX_CATALOG_BYTES))
     output = pathlib.Path(args.output)
     output.mkdir(parents=True, exist_ok=False)
 
@@ -1112,7 +1124,7 @@ def report_failures(plan_path, fail=False):
         print("no publication plan found; the packages job likely failed before writing one")
         return 0
     try:
-        plan = catalog.loads(path.read_bytes())
+        plan = catalog.loads(_read_bounded(path, catalog.MAX_CATALOG_BYTES))
     except (ValueError, OSError, TypeError, KeyError):
         print("publication plan is unreadable; inspect the packages job logs")
         return 0

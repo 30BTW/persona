@@ -685,13 +685,23 @@ def package_platforms(manifest):
 
     Only a hub program is per platform. A node program or a skill's program goes to other computers, and a web page
     to the apps, so an extension with any of those keeps the one package that holds everything."""
-    contributes = manifest.get("contributes") or {}
-    command = (manifest.get("runtime") or {}).get("command")
-    if (not isinstance(command, dict) or len(command) < 2 or manifest.get("node") or contributes.get("web_shells") or
-            any(skill.get("programs") for skill in contributes.get("skills") or ()) or
-            any("web_bundle" in item for item in contributes.get("ui") or ())):
+    if not isinstance(manifest, dict):
         return []
-    return sorted(command)
+    contributes = manifest.get("contributes")
+    contributes = contributes if isinstance(contributes, dict) else {}
+    runtime = manifest.get("runtime")
+    command = runtime.get("command") if isinstance(runtime, dict) else None
+    skills = contributes.get("skills")
+    ui = contributes.get("ui")
+    if (not isinstance(command, dict) or len(command) < 2 or manifest.get("node") or contributes.get("web_shells") or
+            any(isinstance(skill, dict) and skill.get("programs") for skill in (skills if isinstance(skills, list) else ())) or
+            any(isinstance(item, dict) and "web_bundle" in item for item in (ui if isinstance(ui, list) else ()))):
+        return []
+    platforms = sorted(command)
+    if any(not isinstance(platform, str) or not re.fullmatch(r"(?:linux|darwin|windows)-(?:amd64|arm64)", platform)
+           for platform in platforms):
+        raise ValueError("unsafe package platform")
+    return platforms
 
 
 def envelope(payload, signatures):

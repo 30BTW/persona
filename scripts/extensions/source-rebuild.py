@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Rebuild registered migration profiles on a fresh hosted runner, never a local HOME."""
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -10,22 +11,54 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 LEGACY_EXAMPLES = {"hackernews", "showcase"}
 MAX_BUNDLE = 8 << 20
 MAX_ARCHIVE_MEMBERS = 4096
 MAX_ARCHIVE_BYTES = 64 << 20
+MAX_METADATA_BYTES = 256 << 10
 COPY_CHUNK = 64 << 10
 
 
+def _write_bytes_atomic(path, data):
+    target = Path(path)
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=target.parent,
+            prefix=f".{target.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(data)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.chmod(temporary_path, 0o644)
+        os.replace(temporary_path, target)
+        temporary_path = None
+    finally:
+        if temporary_path is not None:
+            try:
+                temporary_path.unlink()
+            except OSError:
+                pass
+
+
 def contained(root, name, required=True):
-    if not isinstance(name, str) or not name or "\\" in name or "\x00" in name:
+    if (not isinstance(name, str) or not name or "\\" in name
+            or any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in name)):
         raise ValueError("invalid contained path")
+    root_path = Path(root)
+    if root_path.is_symlink():
+        raise ValueError("source symlinks are forbidden")
     path = PurePosixPath(name)
     if path.is_absolute() or any(part in {"", ".", ".."} for part in name.split("/")):
         raise ValueError("path is not contained")
-    current = root
+    current = root_path
     for part in path.parts:
         current = current / part
         if current.is_symlink():
@@ -113,77 +146,125 @@ def compare(reference, rebuilt, label):
     return {"bytes": len(actual), "sha256": hashlib.sha256(actual).hexdigest()}
 
 
+class _ScanBudget:
+    def __init__(self, stream, limit):
+        self.stream, self.left = stream, limit
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            want = self.left + 1
+        else:
+            want = min(size, self.left + 1)
+        data = self.stream.read(want)
+        self.left -= len(data)
+        if self.left < 0:
+            raise ValueError("authoring archive exceeds decompressed scan budget")
+        return data
+
+
+class _BoundedTarInfo(tarfile.TarInfo):
+    @classmethod
+    def frombuf(cls, *args):
+        member = super().frombuf(*args)
+        if member.type in (tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.GNUTYPE_LONGNAME,
+                           tarfile.GNUTYPE_LONGLINK) and member.size > MAX_METADATA_BYTES:
+            raise ValueError("authoring archive metadata exceeds scan budget")
+        return member
+
+
 def extract(archive, destination):
     """Extract only bounded regular authoring files into a newly created directory."""
+    if Path(destination).is_symlink():
+        raise ValueError("source symlinks are forbidden")
     seen_files = set()
     seen_dirs = set()
     total = 0
-    with tarfile.open(archive, "r:gz") as handle:
-        for number, member in enumerate(handle, 1):
-            if number > MAX_ARCHIVE_MEMBERS:
-                raise ValueError("too many authoring archive members")
-            name = member.name
-            if not isinstance(name, str) or not name or "\\" in name or "\x00" in name:
-                raise ValueError("invalid contained path")
-            while name.startswith("./"):
-                name = name[2:]
-            if name.startswith("/"):
-                raise ValueError("path is not contained")
-            if member.isdir() and name.endswith("/"):
-                name = name[:-1]
-            if not name or name == ".":
-                if not member.isdir():
-                    raise ValueError("invalid archive root")
-                continue
-            target = contained(destination, name, required=False)
-            posix = PurePosixPath(name)
-            canonical = posix.as_posix()
-            ancestors = [parent.as_posix() for parent in posix.parents if parent != PurePosixPath(".")]
-            if member.isdir():
-                if canonical in seen_files or any(parent in seen_files for parent in ancestors):
-                    raise ValueError("conflicting authoring archive path: " + canonical)
-                seen_dirs.add(canonical)
-                seen_dirs.update(ancestors)
-                target.mkdir(parents=True, exist_ok=True)
-                continue
-            if not member.isfile():
-                raise ValueError("nonregular authoring archive member: " + canonical)
-            if canonical in seen_files:
-                raise ValueError("duplicate authoring archive member: " + canonical)
-            if canonical in seen_dirs or any(parent in seen_files for parent in ancestors):
-                raise ValueError("conflicting authoring archive path: " + canonical)
-            if type(member.size) is not int or member.size < 0 or total + member.size > MAX_ARCHIVE_BYTES:
-                raise ValueError("authoring archive exceeds its byte bound")
-            source = handle.extractfile(member)
-            if source is None:
-                raise ValueError("unreadable authoring archive member: " + canonical)
-            seen_files.add(canonical)
-            seen_dirs.update(ancestors)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            written = 0
-            created = False
-            try:
-                with source:
-                    with target.open("xb") as output:
-                        created = True
-                        while True:
-                            remaining = MAX_ARCHIVE_BYTES - total
-                            chunk = source.read(min(COPY_CHUNK, remaining + 1))
-                            if not chunk:
-                                break
-                            written += len(chunk)
-                            total += len(chunk)
-                            if total > MAX_ARCHIVE_BYTES:
-                                raise ValueError("authoring archive exceeds its byte bound")
-                            if written > member.size:
-                                raise ValueError("authoring archive member size mismatch: " + canonical)
-                            output.write(chunk)
-                if written != member.size:
-                    raise ValueError("authoring archive member size mismatch: " + canonical)
-            except BaseException:
-                if created:
-                    target.unlink(missing_ok=True)
-                raise
+    max_tar_bytes = MAX_ARCHIVE_BYTES + MAX_ARCHIVE_MEMBERS * 1024 + 10240
+    try:
+        with gzip.GzipFile(filename=archive, mode="rb") as compressed:
+            budget = _ScanBudget(compressed, max_tar_bytes)
+            with tarfile.open(fileobj=budget, mode="r|", tarinfo=_BoundedTarInfo) as handle:
+                for number, member in enumerate(handle, 1):
+                    if number > MAX_ARCHIVE_MEMBERS:
+                        raise ValueError("too many authoring archive members")
+                    name = member.name
+                    if (not isinstance(name, str) or not name or "\\" in name
+                            or any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in name)):
+                        raise ValueError("invalid contained path")
+                    while name.startswith("./"):
+                        name = name[2:]
+                    if name.startswith("/"):
+                        raise ValueError("path is not contained")
+                    if member.isdir() and name.endswith("/"):
+                        name = name[:-1]
+                    if not name or name == ".":
+                        if not member.isdir():
+                            raise ValueError("invalid archive root")
+                        if member.size != 0:
+                            raise ValueError("authoring archive directory is not empty: .")
+                        if hasattr(handle, "members"):
+                            handle.members.clear()
+                        continue
+                    target = contained(destination, name, required=False)
+                    posix = PurePosixPath(name)
+                    canonical = posix.as_posix()
+                    ancestors = [parent.as_posix() for parent in posix.parents if parent != PurePosixPath(".")]
+                    if member.isdir():
+                        if member.size != 0:
+                            raise ValueError("authoring archive directory is not empty: " + canonical)
+                        if canonical in seen_files or any(parent in seen_files for parent in ancestors):
+                            raise ValueError("conflicting authoring archive path: " + canonical)
+                        seen_dirs.add(canonical)
+                        seen_dirs.update(ancestors)
+                        target.mkdir(parents=True, exist_ok=True)
+                        if hasattr(handle, "members"):
+                            handle.members.clear()
+                        continue
+                    if member.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or member.sparse is not None:
+                        raise ValueError("nonregular authoring archive member: " + canonical)
+                    if canonical in seen_files:
+                        raise ValueError("duplicate authoring archive member: " + canonical)
+                    if canonical in seen_dirs or any(parent in seen_files for parent in ancestors):
+                        raise ValueError("conflicting authoring archive path: " + canonical)
+                    if type(member.size) is not int or member.size < 0 or total + member.size > MAX_ARCHIVE_BYTES:
+                        raise ValueError("authoring archive exceeds its byte bound")
+                    source = handle.extractfile(member)
+                    if source is None:
+                        raise ValueError("unreadable authoring archive member: " + canonical)
+                    seen_files.add(canonical)
+                    seen_dirs.update(ancestors)
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    written = 0
+                    created = False
+                    try:
+                        with source:
+                            with target.open("xb") as output:
+                                created = True
+                                while True:
+                                    remaining = MAX_ARCHIVE_BYTES - total
+                                    chunk = source.read(min(COPY_CHUNK, remaining + 1))
+                                    if not chunk:
+                                        break
+                                    written += len(chunk)
+                                    total += len(chunk)
+                                    if total > MAX_ARCHIVE_BYTES:
+                                        raise ValueError("authoring archive exceeds its byte bound")
+                                    if written > member.size:
+                                        raise ValueError("authoring archive member size mismatch: " + canonical)
+                                    output.write(chunk)
+                        if written != member.size:
+                            raise ValueError("authoring archive member size mismatch: " + canonical)
+                    except BaseException:
+                        if created:
+                            target.unlink(missing_ok=True)
+                        raise
+                    if hasattr(handle, "members"):
+                        handle.members.clear()
+            # Drain trailing tar/gzip bytes under the same budget and verify gzip trailer integrity.
+            while budget.read(COPY_CHUNK):
+                pass
+    except (EOFError, zlib.error) as error:
+        raise ValueError("invalid or truncated authoring archive") from error
 
 
 def build(extension, sdk, script, workspace):
@@ -263,7 +344,7 @@ def rebuild(root, extension, config, tracked, parent):
     second = compare(reference, contained(extracted_extension, config["output"]), "extracted authoring rebuild")
     report = {"extension": extension, "verdict": "PASS", "runner": "github-hosted", "home_substituted": False,
               "dependency_cache_restored": False, "isolated_source": first, "extracted_authoring": second}
-    (parent / (extension + ".json")).write_text(json.dumps(report, indent=2) + "\n")
+    _write_bytes_atomic(parent / (extension + ".json"), (json.dumps(report, indent=2) + "\n").encode("utf-8"))
     print(json.dumps(report))
 
 
