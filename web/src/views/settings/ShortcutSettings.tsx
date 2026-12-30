@@ -7,17 +7,20 @@ import {
   chordParts,
   currentPlatform,
   eventChord,
-  getConfigured,
   holdShortcuts,
   modName,
   useBindings,
+  type EscapeMode,
   type ShortcutDef,
   type ShortcutScope,
 } from "../../lib/shortcuts";
 import {
   clearBinding,
+  getConfigured,
   conflictOf,
   isDefault,
+  isEmptyShortcutPrefs,
+  setEscapeMode,
   replaceBinding,
   resetAllBindings,
   resetBinding,
@@ -30,6 +33,7 @@ import { checkBinding, LOCAL_SHORTCUTS, SCOPE_LABEL, SHORTCUTS, shortcutDef } fr
 import { t } from "../../i18n";
 import { Button, cx, IconButton, Kbd } from "../../ui/atoms";
 import { Group, Row, RowConfirm, Switch } from "./SettingsParts";
+import { Segmented } from "../assistant/parts";
 import { composing } from "../../lib/send-history";
 
 const SCOPES: ShortcutScope[] = ["global", "session", "sidebar"];
@@ -53,7 +57,7 @@ export function ShortcutSettings() {
   const [problem, setProblem] = useState<{ id: string; text: string } | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
   const platform = currentPlatform();
-  const changed = prefs.off || SHORTCUTS.some((s) => !isDefault(s.id, prefs));
+  const changed = !isEmptyShortcutPrefs(prefs);
   // Duplicate chords need the same protection as a conflict found while recording. Their groups stay visible, and the
   // alert hints below give Group a fresh edge when a duplicate arrives after a customized group was folded by hand.
   const conflicts = new Map<string, ShortcutDef>();
@@ -119,8 +123,20 @@ export function ShortcutSettings() {
         }
         footer={prefs.off ? t("settings-shortcutsettings.all_off_footer") : undefined}
       >
-        <Row label={t("settings-shortcutsettings.enable_all")} hint={t("settings-shortcutsettings.enable_all_hint")} anchor="shortcuts-all">
+        <Row label={t("settings-shortcutsettings.enable_all")} hint={t("settings-shortcutsettings.enable_all_hint", { mod: modName(platform) })} wrapHint anchor="shortcuts-all">
           <Switch on={!prefs.off} onChange={setShortcutsOn} label={t("settings-shortcutsettings.enable_all")} />
+        </Row>
+        <Row anchor="shortcuts-escape" label={t("settings-shortcutsettings.escape")} hint={t("settings-shortcutsettings.escape_hint")} wrapHint wrapLabel stackOnNarrow>
+          <Segmented<EscapeMode>
+            label={t("settings-shortcutsettings.escape")}
+            value={prefs.escape ?? "single"}
+            options={[
+              { v: "single", label: t("settings-shortcutsettings.once") },
+              { v: "double", label: t("settings-shortcutsettings.twice") },
+              { v: "off", label: t("settings-shortcutsettings.escape_off") },
+            ]}
+            onChange={setEscapeMode}
+          />
         </Row>
       </Group>
       {SCOPES.map((scope, n) => (

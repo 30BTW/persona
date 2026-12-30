@@ -214,6 +214,15 @@ it("preserves pre-upgrade sidebar conversation tree opt-out through device_pref_
   expect(localStorage.getItem("persona.sidebar-conversation-tree.v2")).toBe("1");
 });
 
+it.each(["off", "double"])("keeps Escape set to %s across both device shortcut toggles", (escape) => {
+  const { receive } = client();
+  localStorage.setItem("persona.shortcuts", JSON.stringify({ overrides: {}, disabled: [], off: false, escape }));
+  for (const after of ["off", "on"] as const) {
+    receive(command("device.shortcuts_enabled", { before: after === "off" ? "on" : "off", after }));
+    expect(JSON.parse(localStorage.getItem("persona.shortcuts")!)).toMatchObject({ escape, off: after === "off" });
+  }
+});
+
 it("preserves custom shortcut overrides when toggling device.shortcuts_enabled", () => {
   const { receive, send } = client();
   localStorage.setItem("persona.shortcuts", JSON.stringify({ overrides: { "nav.settings": "mod+," }, disabled: ["nav.search"], off: false }));

@@ -79,7 +79,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "done", "notify-quiet", "low-distraction", "attention-decay", "extension-alerts", "read-group",
   ]],
   ["shortcuts", { category: "shortcuts" }, [
-    "shortcuts-all", "shortcuts-terminal", ...[...SHORTCUTS, ...LOCAL_SHORTCUTS].map((shortcut) => `shortcut-${shortcut.id}`),
+    "shortcuts-all", "shortcuts-escape", "shortcuts-terminal", ...[...SHORTCUTS, ...LOCAL_SHORTCUTS].map((shortcut) => `shortcut-${shortcut.id}`),
   ]],
   ["labs", { category: "labs" }, [
     "labs", "verify-drawer-lab", "review-report-lab", "readable-work-rows-lab", "session-insights-lab",
@@ -199,6 +199,14 @@ describe("Settings v2 search destinations", () => {
       expect(group, entry.anchor).toBeDefined();
       verifyResult(group!, { category: "models" });
       expect(requestedModelsPage("", `#${entry.anchor}`, null)).toBe(entry.modelsPage);
+    }
+  });
+
+  it("finds the Escape preference by key name", () => {
+    for (const key of ["Esc", "Escape"]) {
+      expect(searchV2Settings(key, false, true, false, null).items).toContainEqual(
+        expect.objectContaining({ category: "shortcuts", anchor: "shortcuts-escape" }),
+      );
     }
   });
 

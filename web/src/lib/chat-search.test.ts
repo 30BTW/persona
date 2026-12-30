@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../../spec/fixtures/chat-search/cases.json";
 import { lineOfItem, loadEarlierForSearch, nodeItemIds, untilStill } from "./chat-search";
-import { fetchFoldsForSearch, foldHolding, SEARCH_PAGES, type SearchLoadState } from "./chat-search-history";
+import { t } from "../i18n";
+import { fetchFoldsForSearch, foldHolding, loadSearchNotice, SEARCH_PAGES, type SearchLoadState } from "./chat-search-history";
 import { assistantCardText } from "./assistant-blocks";
 import { groupHits, searchChat, searchFields, SEARCH_LIMIT, snippetParts } from "./chat-search-match";
 import { chatLines } from "./turns";
@@ -278,6 +279,13 @@ describe("loadEarlierForSearch", () => {
     const pages: number[] = [];
     return loadEarlierForSearch({ get: () => h.state, load: h.load, frame: async () => {}, stopped: () => false, onPage: (n) => pages.push(n), ...extra }).then((r) => [r, pages] as const);
   };
+
+  it("returns the localized paging notice or no notice at the start", async () => {
+    const h = history(1);
+    const options = { get: () => h.state, load: h.load, frame: async () => {}, stopped: () => false, onPage: () => {} };
+    expect(await loadSearchNotice({ ...options, stopped: () => true })).toBe(t("chat-chatview.search_stopped"));
+    expect(await loadSearchNotice(options)).toBeNull();
+  });
 
   it("pages to the start, counting each page in", async () => {
     const h = history(3);

@@ -1,11 +1,12 @@
+import { escapeAction } from "./escape-interrupt";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   activeBindings,
   ariaKeyshortcuts,
   bindingsOf,
   EMPTY_PREFS,
+  escapeMode,
   getBindings,
-  getConfigured,
   getShortcutPrefs,
   sanitizePrefs,
   canonChord,
@@ -39,6 +40,7 @@ import {
 } from "./shortcuts";
 import {
   clearBinding,
+  getConfigured,
   conflictOf,
   isDefault,
   LOCAL_SHORTCUTS,
@@ -50,6 +52,26 @@ import {
   setShortcutsOn,
 } from "./shortcuts-edit";
 import { checkBinding, SHORTCUTS as CATALOG_SHORTCUTS } from "./shortcut-catalog";
+
+describe("Escape to stop a reply", () => {
+  it("accepts only the two opt-outs and reads older storage as single", () => {
+    for (const value of [null, "single", undefined, "unknown", {}, false, 2]) {
+      expect(escapeMode(value)).toBe("single");
+      expect(sanitizePrefs({ escape: value })).toEqual(EMPTY_PREFS);
+    }
+    for (const escape of ["off", "double"]) {
+      expect(sanitizePrefs({ escape })).toEqual({ ...EMPTY_PREFS, escape });
+    }
+  });
+
+  it("counts time from zero and starts over at the deadline, even with a late timer", () => {
+    expect(escapeAction("single", null, 0)).toBe("interrupt");
+    expect(escapeAction("off", 0, 1)).toBe("ignore");
+    expect(escapeAction("double", null, 0)).toBe("prompt");
+    expect(escapeAction("double", 0, 1499)).toBe("interrupt");
+    expect(escapeAction("double", 0, 1500)).toBe("prompt");
+  });
+});
 
 const key = (k: string, mods: Partial<Pick<KeyEventLike, "ctrlKey" | "metaKey" | "altKey" | "shiftKey">> = {}, extra: Partial<KeyEventLike> = {}): KeyEventLike => ({
   key: k,

@@ -29,7 +29,6 @@ vi.mock("../lib/shortcut-help", () => ({
     return mocks.helpOpen;
   },
   closeHelp: () => mocks.closeHelp(),
-  openShortcutSettings: (go: (to: string) => void) => mocks.openShortcutSettings(go),
 }));
 
 vi.mock("../lib/shortcuts", async (original) => ({
@@ -46,6 +45,7 @@ vi.mock("../lib/shortcuts", async (original) => ({
 
 vi.mock("../lib/shortcuts-edit", async (original) => ({
   ...(await original<typeof import("../lib/shortcuts-edit")>()),
+  openShortcutSettings: (go: (to: string) => void) => mocks.openShortcutSettings(go),
   useShortcutPrefs: () => {
     mocks.useShortcutPrefs();
     return mocks.prefs;
@@ -119,6 +119,18 @@ afterEach(() => {
 });
 
 describe("ShortcutHelpView (pure presentation)", () => {
+  it("shows the conversation gesture even with modifier shortcuts off", async () => {
+    for (const [escape, hint] of [["single", "Esc"], ["double", "Esc ×2"], ["off", t("shortcuthelp.off")]] as const) {
+      await act(async () => root.render(<ShortcutHelp open deps={{
+        prefs: { off: true, disabled: [], escape }, bindings: {}, platform: "other", scopes: ["session"],
+      }} />));
+      const row = [...dialog()!.querySelectorAll("li")].find((li) => li.textContent?.includes(t("settings-shortcutsettings.escape")))!;
+      expect(row.lastElementChild?.textContent).toBe(hint);
+      expect(Boolean(row.querySelector("kbd"))).toBe(escape !== "off");
+    }
+    expectNoDefaultSingletons();
+  });
+
   it("renders bound, disabled, unset, Mac vs other platform chords, busy state, and error alert without touching singletons", async () => {
     const onClose = vi.fn();
     const onEdit = vi.fn();

@@ -1,9 +1,9 @@
 // ⌘/: every shortcut with the chord it has now (the user's own, if rebound), grouped by where it works.
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement, type ReactNode } from "react";
 import { errorText } from "../../../lib/api";
-import { closeHelp, openShortcutSettings, useHelpOpen } from "../../../lib/shortcut-help";
-import { chordParts, currentPlatform, useBindings, type Bindings, type LabeledLocalShortcut, type LabeledShortcutDef, type Platform, type ShortcutPrefs, type ShortcutScope } from "../../../lib/shortcuts";
-import { useShortcutPrefs } from "../../../lib/shortcuts-edit";
+import { closeHelp, useHelpOpen } from "../../../lib/shortcut-help";
+import { chordParts, currentPlatform, escapeHint, useBindings, type Bindings, type LabeledLocalShortcut, type LabeledShortcutDef, type Platform, type ShortcutPrefs, type ShortcutScope } from "../../../lib/shortcuts";
+import { openShortcutSettings, useShortcutPrefs } from "../../../lib/shortcuts-edit";
 import { LOCAL_SHORTCUTS, SCOPE_LABEL, SHORTCUTS } from "../../../lib/shortcut-catalog";
 import { navigate } from "../../../lib/router";
 import { sameValue } from "../../../lib/stable-lines";
@@ -13,12 +13,14 @@ import { t } from "../../../i18n";
 const SCOPES: readonly ShortcutScope[] = ["global", "session", "sidebar"];
 const noopSubscribe = () => () => {};
 
+type HelpPrefs = Pick<ShortcutPrefs, "off" | "disabled" | "escape">;
+
 export interface ShortcutHelpViewProps {
   open: boolean;
   onClose: () => void;
   onEditInSettings: () => void;
   bindings: Readonly<Bindings>;
-  prefs: Pick<ShortcutPrefs, "off" | "disabled">;
+  prefs: HelpPrefs;
   platform: Platform;
   scopes?: readonly ShortcutScope[];
   scopeLabels?: Readonly<Record<ShortcutScope, string>>;
@@ -43,7 +45,7 @@ export interface ShortcutHelpDeps {
   /** Subscribe to bindings updates when `bindings` is a getter. */
   subscribeBindings?: (listener: () => void) => () => void;
   /** Controlled shortcut preferences (value or getter; bypasses `useShortcutPrefs` when supplied). */
-  prefs?: Pick<ShortcutPrefs, "off" | "disabled"> | (() => Pick<ShortcutPrefs, "off" | "disabled">);
+  prefs?: HelpPrefs | (() => HelpPrefs);
   /** Subscribe to preferences updates when `prefs` is a getter. */
   subscribePrefs?: (listener: () => void) => () => void;
   /** Controlled platform (value or getter; bypasses `currentPlatform` when supplied). */
@@ -176,6 +178,7 @@ export function ShortcutHelpView({
   busy,
   error,
 }: ShortcutHelpViewProps) {
+  const hint = escapeHint(prefs.escape);
   return (
     <Dialog
       open={open}
@@ -194,6 +197,12 @@ export function ShortcutHelpView({
           <section key={scope} aria-label={scopeLabels[scope]}>
             <h3 className="mb-1 text-[10.5px] font-medium tracking-[0.06em] text-ink-3 uppercase">{scopeLabels[scope]}</h3>
             <ul className="divide-y divide-line">
+              {scope === "session" && (
+                <li className="flex items-center gap-3 py-1.5">
+                  <span className="min-w-0 flex-1 text-meta text-ink">{t("settings-shortcutsettings.escape")}</span>
+                  {hint ? <Kbd>{hint}</Kbd> : <span className="text-submeta text-ink-3">{t("shortcuthelp.off")}</span>}
+                </li>
+              )}
               {shortcuts.filter((s) => s.scope === scope).map((s) => (
                 <li key={s.id} className="flex items-center gap-3 py-1.5">
                   <span className="min-w-0 flex-1 truncate text-[13px] text-ink">{s.label}</span>
@@ -243,7 +252,7 @@ function DefaultBindingsBridge({ render }: { render: (bindings: Readonly<Binding
   return <>{render(bindings)}</>;
 }
 
-function DefaultPrefsBridge({ render }: { render: (prefs: Pick<ShortcutPrefs, "off" | "disabled">) => ReactNode }) {
+function DefaultPrefsBridge({ render }: { render: (prefs: HelpPrefs) => ReactNode }) {
   const prefs = useShortcutPrefs();
   return <>{render(prefs)}</>;
 }
@@ -252,7 +261,7 @@ interface ShortcutHelpBodyProps {
   open: boolean;
   propOnClose?: () => void;
   bindings: Readonly<Bindings>;
-  prefs: Pick<ShortcutPrefs, "off" | "disabled">;
+  prefs: HelpPrefs;
   platform: Platform;
   scopes: readonly ShortcutScope[];
   scopeLabels: Readonly<Record<ShortcutScope, string>>;
@@ -441,7 +450,7 @@ export function ShortcutHelp(props: ShortcutHelpProps = {}): ReactElement {
   const needDefaultPrefs = deps?.prefs === undefined;
   const platform = controlledPlatform ?? currentPlatform();
 
-  const renderBody = (open: boolean, bindings: Readonly<Bindings>, prefs: Pick<ShortcutPrefs, "off" | "disabled">) => (
+  const renderBody = (open: boolean, bindings: Readonly<Bindings>, prefs: HelpPrefs) => (
     <ShortcutHelpBody
       open={open}
       propOnClose={propOnClose}

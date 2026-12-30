@@ -302,8 +302,19 @@ export type Bindings = Record<string, string>;
 export interface ShortcutPrefs {
   overrides: Overrides;
   disabled: string[];
-  /** Every shortcut is off. */
+  /** The modifier shortcuts are off. Escape is a separate conversation gesture. */
   off: boolean;
+  escape?: EscapeMode;
+}
+
+export type EscapeMode = "single" | "double" | "off";
+
+export function escapeMode(raw: unknown): EscapeMode {
+  return raw === "double" || raw === "off" ? raw : "single";
+}
+
+export function escapeHint(mode: EscapeMode = "single") {
+  return mode === "off" ? undefined : mode === "double" ? "Esc ×2" : "Esc";
 }
 
 export const EMPTY_PREFS: ShortcutPrefs = { overrides: {}, disabled: [], off: false };
@@ -369,9 +380,15 @@ export function sanitizeOverrides(raw: unknown, platform: Platform = currentPlat
 export function sanitizePrefs(raw: unknown, platform: Platform = currentPlatform()): ShortcutPrefs {
   if (!raw || typeof raw !== "object") return { ...EMPTY_PREFS };
   const r = raw as Record<string, unknown>;
-  if (!("overrides" in r || "disabled" in r || "off" in r)) return { ...EMPTY_PREFS, overrides: sanitizeOverrides(r, platform) };
+  if (!("overrides" in r || "disabled" in r || "off" in r || "escape" in r)) return { ...EMPTY_PREFS, overrides: sanitizeOverrides(r, platform) };
   const disabled = Array.isArray(r.disabled) ? r.disabled.filter((id): id is string => typeof id === "string" && Boolean(shortcutDef(id))) : [];
-  return { overrides: sanitizeOverrides(r.overrides, platform), disabled: [...new Set(disabled)], off: r.off === true };
+  const escape = escapeMode(r.escape);
+  return {
+    overrides: sanitizeOverrides(r.overrides, platform),
+    disabled: [...new Set(disabled)],
+    off: r.off === true,
+    ...(escape !== "single" && { escape }),
+  };
 }
 
 export const savedShortcutPrefs = () => localStorage.getItem(STORAGE_KEY);
@@ -384,33 +401,24 @@ function load(): ShortcutPrefs {
   }
 }
 
-export const isEmptyShortcutPrefs = (p: ShortcutPrefs) => !Object.keys(p.overrides).length && !p.disabled.length && !p.off;
-
 let prefs: ShortcutPrefs = load();
-let configured: Bindings = bindingsOf(prefs.overrides);
 let snapshot: Bindings = activeBindings(prefs);
 const subscribers = new Set<() => void>();
 
-export function commitShortcutPrefs(next: ShortcutPrefs, save = true) {
+export function applyShortcutPrefs(next: ShortcutPrefs) {
   prefs = next;
-  configured = bindingsOf(next.overrides);
   snapshot = activeBindings(next);
-  if (save) {
-    try {
-      if (isEmptyShortcutPrefs(next)) localStorage.removeItem(STORAGE_KEY);
-      else localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // storage full or blocked: the bindings last until the page is closed
-    }
-  }
   subscribers.forEach((f) => f());
 }
 
 /** The chords that fire now (cleared and turned-off commands have ""). */
 export const getBindings = (): Bindings => snapshot;
-/** The chords as set, whether on or off: what the settings show and check conflicts against. */
-export const getConfigured = (): Bindings => configured;
 export const getShortcutPrefs = (): ShortcutPrefs => prefs;
+
+const getEscapeMode = () => prefs.escape ?? "single";
+export function useEscapeMode(): EscapeMode {
+  return useSyncExternalStore(subscribeShortcuts, getEscapeMode, getEscapeMode);
+}
 
 export function subscribeShortcuts(f: () => void) {
   subscribers.add(f);
@@ -420,7 +428,7 @@ export function subscribeShortcuts(f: () => void) {
 // another tab rebinding
 if (typeof addEventListener !== "undefined") {
   addEventListener("storage", (e) => {
-    if (e.key === STORAGE_KEY || e.key === null) commitShortcutPrefs(load(), false);
+    if (e.key === STORAGE_KEY || e.key === null) applyShortcutPrefs(load());
   });
 }
 
@@ -557,17 +565,6 @@ export function navHistoryShortcutOfEvent(e: KeyEventLike, platform: Platform = 
   }
   if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return null;
   return key === "Left" ? "back" : key === "Right" ? "forward" : null;
-}
-
-/** The history chord as its keycaps: ["⌘", "["] on a Mac, ["Alt", "←"] elsewhere. */
-export function navHistoryShortcutParts(dir: NavHistoryDirection, platform: Platform = currentPlatform()): string[] {
-  if (platform === "mac") return ["⌘", dir === "back" ? "[" : "]"];
-  return ["Alt", dir === "back" ? "←" : "→"];
-}
-
-/** One line for a tooltip: "⌘[" on a Mac, "Alt+←" elsewhere. */
-export function navHistoryShortcutHint(dir: NavHistoryDirection, platform: Platform = currentPlatform()): string {
-  return navHistoryShortcutParts(dir, platform).join(platform === "mac" ? "" : "+");
 }
 
 /** The chord as `aria-keyshortcuts` writes it: "Meta+[" on a Mac, "Alt+ArrowLeft" elsewhere. */

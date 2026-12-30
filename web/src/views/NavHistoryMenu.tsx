@@ -5,9 +5,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import type { NavEntry } from "../lib/nav-stack";
-import { navHistoryShortcutHint } from "../lib/shortcuts";
+import { currentPlatform, type NavHistoryDirection } from "../lib/shortcuts";
 import { cx } from "../ui/atoms";
 import { Icon } from "../ui/icons";
+
+/** Only the lazy destination tooltip needs the history chord's visual spelling. */
+export function navHistoryShortcutHint(dir: NavHistoryDirection, platform = currentPlatform()): string {
+  return platform === "mac" ? (dir === "back" ? "⌘[" : "⌘]") : (dir === "back" ? "Alt+←" : "Alt+→");
+}
 
 export interface NavHistoryMenuProps {
   anchor: { x: number; y: number };
@@ -33,11 +38,11 @@ export function NavHistoryTooltip({ id, kind, left, top, enabled, target }: NavH
   if (typeof document === "undefined") return null;
   const text = kind === "back"
     ? (enabled && target
-      ? `${t("sidebar.nav_history_back_to", { title: titleOf(target) })} (${navHistoryShortcutHint("back")})`
-      : t("sidebar.nav_history_back_unavailable"))
+      ? `${t("sidebar.nav_history_hint_back_to", { title: titleOf(target) })} (${navHistoryShortcutHint("back")})`
+      : t("sidebar.nav_history_hint_back_unavailable"))
     : (enabled && target
-      ? `${t("sidebar.nav_history_forward_to", { title: titleOf(target) })} (${navHistoryShortcutHint("forward")})`
-      : t("sidebar.nav_history_forward_unavailable"));
+      ? `${t("sidebar.nav_history_hint_forward_to", { title: titleOf(target) })} (${navHistoryShortcutHint("forward")})`
+      : t("sidebar.nav_history_hint_forward_unavailable"));
   return createPortal(
     <div
       id={id}

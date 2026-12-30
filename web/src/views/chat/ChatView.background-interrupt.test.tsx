@@ -15,6 +15,7 @@ import type { BackgroundTask, Item, Session, UndeliveredMessage } from "../../li
 import { ComposerSurfaceContext } from "../../lib/composer-collapse";
 import { refreshAgentSessions, resetAgents } from "../../lib/agents";
 import { PersonalAgents } from "../shell/navigation/SidebarRows";
+import { resetAllBindings, setEscapeMode } from "../../lib/shortcuts-edit";
 import { NARROW } from "../../lib/viewport";
 
 await initI18n("zh-Hans");
@@ -157,6 +158,7 @@ afterEach(async () => {
   await act(async () => root.unmount());
   await flush();
   host.remove();
+  resetAllBindings();
   vi.useRealTimers();
   vi.restoreAllMocks();
   store.reset();
@@ -195,7 +197,135 @@ describe("Escape ownership", () => {
     await flush();
   };
 
-  it.each(["split", "standalone"])("Escape clears and closes personal agent search without stopping a %s reply", async (mode) => {
+  const prompt = (scope: Element = host) => scope.textContent?.includes(t("chat-chatview.escape_again"));
+  const escape = (target: EventTarget = document.body) => {
+    const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => { target.dispatchEvent(event); });
+    return event.defaultPrevented;
+  };
+
+  it.each(["split", "standalone"])("leaves Escape unclaimed with stopping off in %s", async (mode) => {
+    setEscapeMode("off");
+    if (mode === "split") await split();
+    else await act(async () => root.render(<ChatView mid="hub" sid="c1" />));
+    expect(escape()).toBe(false);
+    expect(escape()).toBe(false);
+    await flush();
+    expect(prompt()).toBe(false);
+    expect(interrupts).toEqual([]);
+  });
+
+  it("arms each split pane separately and stops only the pane pressed twice", async () => {
+    setEscapeMode("double");
+    await split();
+    const [left, right] = host.querySelectorAll("[data-split-pane]");
+    expect(escape(left)).toBe(true);
+    expect(prompt(left)).toBe(true);
+    expect(prompt(right)).toBe(false);
+    expect(escape(right)).toBe(true);
+    expect(prompt(right)).toBe(true);
+    await flush();
+    expect(interrupts).toEqual([]);
+    expect(escape(right)).toBe(true);
+    expect(prompt(right)).toBe(false);
+    await flush();
+    expect(interrupts).toEqual(["/api/v1/sessions/hub/c2/interrupt"]);
+  });
+
+  it("drops a first press on expiry, blur, idle, session switch, preference change and Stop", async () => {
+    setEscapeMode("double");
+    const render = async (sid = "c1") => {
+      await act(async () => root.render(<ChatView mid="hub" sid={sid} />));
+      await flush();
+    };
+    await render();
+    vi.useFakeTimers();
+    expect(escape()).toBe(true);
+    expect(prompt()).toBe(true);
+    act(() => { vi.advanceTimersByTime(1500); });
+    expect(prompt()).toBe(false);
+    vi.useRealTimers();
+    escape();
+    expect(prompt()).toBe(true);
+    act(() => { window.dispatchEvent(new Event("blur")); });
+    expect(prompt()).toBe(false);
+    escape();
+    const active = captured.sessions["hub/c1"]!;
+    setSession({ ...active, state: "idle", status: "idle" });
+    await render();
+    expect(prompt()).toBe(false);
+    setSession(active);
+    await render();
+    escape();
+    await render("c2");
+    expect(prompt()).toBe(false);
+    escape();
+    act(() => setEscapeMode("off"));
+    expect(prompt()).toBe(false);
+    act(() => setEscapeMode("double"));
+    escape();
+    expect(prompt()).toBe(true);
+    await flush();
+    expect(interrupts).toEqual([]);
+    act(() => stopBtn()!.click());
+    await flush();
+    expect(prompt()).toBe(false);
+    expect(interrupts).toEqual(["/api/v1/sessions/hub/c2/interrupt"]);
+  });
+
+  it("does not carry a prompt to a new round even without an idle render", async () => {
+    setEscapeMode("double");
+    await act(async () => root.render(<ChatView mid="hub" sid="c1" />));
+    await flush();
+    escape();
+    expect(prompt()).toBe(true);
+    transcript.items = [...transcript.items, { ...transcript.items[0]!, id: "u2#0", seq: 3, text: "Next question" }];
+    await act(async () => root.render(<ChatView mid="hub" sid="c1" />));
+    await flush();
+    expect(prompt()).toBe(false);
+    escape();
+    expect(prompt()).toBe(true);
+    expect(interrupts).toEqual([]);
+  });
+
+  it("leaves the first press available after UI-owned Escape, including a loading tray", async () => {
+    setEscapeMode("double");
+    await act(async () => root.render(<ChatView mid="hub" sid="c1" />));
+    await flush();
+    const pane = host.querySelector("[data-chat-pane]")!;
+    const control = document.createElement("button");
+    pane.append(control);
+    control.dataset.sessionOverview = "";
+    escape(control);
+    delete control.dataset.sessionOverview;
+    control.dataset.queueWaitInspector = "open";
+    escape();
+    delete control.dataset.queueWaitInspector;
+    control.dataset.trayEntry = "";
+    control.setAttribute("aria-expanded", "true");
+    const close = vi.fn();
+    control.onclick = close;
+    const input = document.createElement("textarea");
+    input.dataset.composerInput = "";
+    pane.append(input);
+    expect(escape(input)).toBe(true);
+    expect(close).toHaveBeenCalledOnce();
+    control.remove();
+    input.remove();
+    expect(prompt()).toBe(false);
+    expect(escape()).toBe(true);
+    expect(prompt()).toBe(true);
+    await flush();
+    expect(interrupts).toEqual([]);
+    escape();
+    await flush();
+    expect(interrupts).toEqual(["/api/v1/sessions/hub/c1/interrupt"]);
+  });
+
+  it.each([
+    ["split", "single"], ["standalone", "single"], ["split", "double"], ["standalone", "double"],
+  ] as const)("Escape closes personal agent search without stopping a %s reply (%s)", async (mode, policy) => {
+    setEscapeMode(policy);
     await refreshAgentSessions();
     await act(async () => root.render(<>
       <aside><PersonalAgents reg={() => () => {}} hover={() => {}} activeKey="" go={() => () => {}} /></aside>
@@ -222,6 +352,7 @@ describe("Escape ownership", () => {
     pressEscape(input);
     await flush();
     expect(sidebar.querySelector("input")).toBeNull();
+    expect(prompt()).toBe(false);
     open();
     expect(sidebar.querySelector("input")!.value).toBe("");
     expect(interrupts).toEqual([]);
@@ -255,7 +386,8 @@ describe("Escape ownership", () => {
     expect(interrupts).toEqual([]);
   });
 
-  it("keeps overlay, IME, repeated and already handled Escape out of both panes", async () => {
+  it.each(["single", "double"] as const)("keeps overlay, IME, repeated and already handled Escape out of both panes (%s)", async (policy) => {
+    setEscapeMode(policy);
     await split();
     const overlay = document.createElement("div");
     host.append(overlay);
@@ -264,12 +396,14 @@ describe("Escape ownership", () => {
       pressEscape(overlay);
     }
     overlay.remove();
+    expect(prompt()).toBe(false);
     for (const init of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }, {}]) {
       const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...init });
       if (!Object.keys(init).length) event.preventDefault();
       act(() => { document.body.dispatchEvent(event); });
     }
     await flush();
+    expect(prompt()).toBe(false);
     expect(interrupts).toEqual([]);
   });
 

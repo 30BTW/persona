@@ -32,7 +32,11 @@ describe("startI18n", { timeout: 30_000 }, () => {
     expect(rest).toBeInstanceOf(Promise);
     expect(t("common.cancel")).toBe("Cancel");
     expect(() => t("agents-archives.restore")).toThrow(/startup-namespaces\.json/);
-    for (const name of ["stopped", "busy", "load_failed", "no_progress", "page_cap", "not_found", "origin_changed", "return", "menu"]) {
+    // Keep the failed-import fallback in the first screen. Other paging notices load with chat-search-history.
+    const paging = ["stopped", "busy", "no_progress", "page_cap"];
+    for (const name of paging) expect(() => t(`chat-chatview.search_${name}`)).toThrow(/startup-namespaces\.json/);
+    expect(t("chat-chatview.escape_again")).toBe("Press Esc again to stop the reply");
+    for (const name of ["load_failed", "not_found", "origin_changed", "return", "menu"]) {
       const primary = `chat-chatview.search_${name}`;
       expect(hasKey(primary)).toBe(true);
       expect(t(primary)).not.toBe(primary);
@@ -45,6 +49,11 @@ describe("startI18n", { timeout: 30_000 }, () => {
     expect(() => t(deferred)).toThrow(/startup-namespaces\.json/);
     expect(() => t(out)).toThrow(/startup-namespaces\.json/);
     await rest;
+    for (const name of paging) {
+      const key = `chat-chatview.search_${name}`;
+      expect(hasKey(key)).toBe(true);
+      expect(t(key)).not.toBe(key);
+    }
     expect(t(out)).not.toBe(out);
     expect(t("agents-archives.restore")).toBe("Restore");
     expect(t(deferred)).not.toBe(deferred);

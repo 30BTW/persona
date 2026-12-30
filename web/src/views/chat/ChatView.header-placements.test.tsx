@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveSidebarConversationMenuPlacements } from "../sidebar-conversation-menu-placements";
 import { groupAssistantMenu } from "../agent-menu-layout";
 import { ChatHeaderContribution } from "../shell/chat/ChatHeaderActions";
+import { setEscapeMode } from "../../lib/shortcuts-edit";
 import { openAgentMore } from "../../test/agent-menu";
 import { AGENT_ARCHIVES_FEATURE } from "../../lib/agent-archives";
 import { COMPACT_FEATURE, NEW_MAIN_FEATURE } from "../../lib/compaction";
@@ -398,6 +399,7 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
     const shareRow = menuRows().find((r) => r.textContent?.includes(t("chat-chatview.share")));
     expect(shareRow).toBeTruthy();
     act(() => shareRow!.click());
+    await act(() => vi.dynamicImportSettled());
     await vi.waitFor(() => {
       expect(fetched.some((u) => u.includes("/api/v1/agent-shares?machine=mac&session_id=s1"))).toBe(true);
     });
@@ -672,7 +674,16 @@ describe("core/conversation.header full runtime projection (#28869 Phase 3-a1)",
 
     const stopRow = menuRows().find((r) => r.textContent?.includes(t("chat-chatview.interrupt")));
     expect(stopRow).toBeTruthy();
-    act(() => stopRow!.click());
+    expect(stopRow!.textContent).toContain("Esc");
+    try {
+      act(() => setEscapeMode("double"));
+      expect(stopRow!.textContent).toContain("Esc ×2");
+      act(() => setEscapeMode("off"));
+      expect(stopRow!.textContent).not.toContain("Esc");
+      act(() => stopRow!.click());
+    } finally {
+      act(() => setEscapeMode("single"));
+    }
     expect(onInterrupt).toHaveBeenCalledOnce();
   });
 

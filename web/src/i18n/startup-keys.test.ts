@@ -377,6 +377,16 @@ describe("startupMatcher", () => {
     expect(configured("chat-delegate.review_group_mixed")).toBe(false);
   });
 
+  it("keeps immediate Escape feedback ready and leaves settings and popover copy to their chunks", () => {
+    const configured = startupMatcher(startup);
+    expect(configured("chat-chatview.escape_again")).toBe(true);
+    for (const key of ["settings-shortcutsettings.escape", "settings-shortcutsettings.escape_hint",
+      "sidebar.nav_history_hint_back_to", "sidebar.nav_history_hint_forward_to",
+      "lib-connection.detail_online", "lib-connection.detail_no_network", "lib-connection.detail_restarting"]) {
+      expect(configured(key), key).toBe(false);
+    }
+  });
+
   it("keeps settings-labs copy off the first screen", () => {
     const configured = startupMatcher(startup);
     expect(startup.filter((entry) => entry === "settings-labs" || entry.startsWith("settings-labs."))).toEqual([]);

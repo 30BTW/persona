@@ -8,11 +8,11 @@ import type { ConnLink, ConnPhase } from "./connection";
 export function phaseExplanation(p: ConnPhase): string {
   switch (p) {
     case "online":
-      return t("lib-connection.online_detail");
+      return t("lib-connection.detail_online");
     case "no_network":
-      return t("lib-connection.no_network_detail");
+      return t("lib-connection.detail_no_network");
     case "restarting":
-      return t("lib-connection.restarting_detail");
+      return t("lib-connection.detail_restarting");
     case "connecting":
     case "unreachable":
       return t("lib-connection.unreachable_detail");

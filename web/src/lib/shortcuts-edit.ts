@@ -2,16 +2,18 @@
 // Keeping these out of lib/shortcuts.ts avoids shipping Settings-only rebinding code in the first screen.
 import { useSyncExternalStore } from "react";
 import {
+  applyShortcutPrefs,
+  bindingsOf,
   canonChord,
-  commitShortcutPrefs,
   EMPTY_PREFS,
   expandChord,
   getShortcutPrefs,
-  isEmptyShortcutPrefs,
   SHORTCUTS,
+  STORAGE_KEY,
   shortcutDef,
   subscribeShortcuts,
   type Bindings,
+  type EscapeMode,
   type LocalShortcut,
   type ShortcutDef,
   type ShortcutPrefs,
@@ -20,6 +22,27 @@ import {
 export const LOCAL_SHORTCUTS: readonly LocalShortcut[] = [
   { id: "terminal-find", chord: { mac: "Mod+F", other: "Mod+Shift+F" } },
 ];
+
+/** The settings show all bindings, including disabled ones. */
+export const getConfigured = (): Bindings => bindingsOf(getShortcutPrefs().overrides);
+
+export function isEmptyShortcutPrefs(p: ShortcutPrefs) {
+  return !Object.keys(p.overrides).length && !p.disabled.length && !p.off && (p.escape ?? "single") === "single";
+}
+
+function commitShortcutPrefs(next: ShortcutPrefs) {
+  try {
+    if (isEmptyShortcutPrefs(next)) localStorage.removeItem(STORAGE_KEY);
+    else localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Storage full or blocked: the bindings last until the page is closed.
+  }
+  applyShortcutPrefs(next);
+}
+
+export function setEscapeMode(mode: EscapeMode) {
+  commitShortcutPrefs({ ...getShortcutPrefs(), escape: mode === "single" ? undefined : mode });
+}
 
 /** The command that has `chord` (or one of the digits it stands for), other than `id`; chords set count, on or off. */
 export function conflictOf(id: string, chord: string, bindings: Bindings): ShortcutDef | undefined {
@@ -61,7 +84,7 @@ export function setShortcutEnabled(id: string, on: boolean) {
   commitShortcutPrefs({ ...prefs, disabled: on ? prefs.disabled.filter((d) => d !== id) : [...prefs.disabled, id] });
 }
 
-/** The switch for all: off, no shortcut fires (each one's own setting is kept for when it is back on). */
+/** The modifier shortcuts keep their bindings while disabled. */
 export function setShortcutsOn(on: boolean) {
   const prefs = getShortcutPrefs();
   if (on === !prefs.off) return;
@@ -88,4 +111,10 @@ export function resetAllBindings() {
 /** Everything the user set, live (the settings page). */
 export function useShortcutPrefs(): ShortcutPrefs {
   return useSyncExternalStore(subscribeShortcuts, getShortcutPrefs, getShortcutPrefs);
+}
+
+/** Settings › Keyboard shortcuts (also when Settings is the page already: its category follows the address). */
+export function openShortcutSettings(go: (to: string) => void) {
+  go("/settings?tab=shortcuts");
+  dispatchEvent(new PopStateEvent("popstate"));
 }

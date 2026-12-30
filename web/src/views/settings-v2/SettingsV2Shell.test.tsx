@@ -30,8 +30,8 @@ import { setAssistantTokenSpeedShown } from "../../lib/assistant-token-speed";
 import { loadPages } from "../../lib/lazy-page";
 import { setLook } from "../../lib/looks";
 import { chooseManager, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
-import { getConfigured, isShortcutsHeld } from "../../lib/shortcuts";
-import { clearBinding, resetAllBindings } from "../../lib/shortcuts-edit";
+import { isShortcutsHeld } from "../../lib/shortcuts";
+import { getConfigured, clearBinding, resetAllBindings, setEscapeMode } from "../../lib/shortcuts-edit";
 import { readSettingsFocusMode, writeSettingsFocusMode } from "../../lib/settings/focus-mode";
 import { readSettingsScrollMode, writeSettingsScrollMode } from "../../lib/settings/scroll-mode";
 import { keepStartPage } from "../../lib/start-page";
@@ -716,6 +716,17 @@ describe("Settings v2 shell behavior", () => {
   it("keeps non-storage indicators when saved preferences cannot be read", () => {
     vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
     expect([...detectModifiedCategories({ notes: "saved" }, true)]).toEqual(["integrations", "memory"]);
+  });
+
+  it("updates the Shortcuts dot for Escape alone while filtering", async () => {
+    await openSettings("/settings?tab=shortcuts");
+    await act(async () => host.querySelector<HTMLButtonElement>("[data-settings-modified-filter]")!.click());
+    const dot = () => host.querySelector('[data-settings-v2-tab="shortcuts"] .sv2-modified-dot');
+    expect(dot()).toBeNull();
+    act(() => setEscapeMode("double"));
+    expect(dot()).not.toBeNull();
+    act(() => resetAllBindings());
+    expect(dot()).toBeNull();
   });
 
   it("shows the Appearance dot only while continuous scrolling is enabled", async () => {

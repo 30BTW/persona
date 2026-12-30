@@ -2,13 +2,13 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { navHistoryShortcutHint } from "../views/NavHistoryMenu";
 import { navigate } from "./router";
 import { resetNavHistory } from "./nav-stack";
 import {
   currentPlatform,
   dispatchNavKey,
   navHistoryAriaKeyshortcuts,
-  navHistoryShortcutHint,
   navHistoryShortcutOfEvent,
   registerShortcut,
   type Dispatchable,

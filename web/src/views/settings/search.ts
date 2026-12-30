@@ -445,6 +445,7 @@ function buildSharedIndex(): SearchGroup[] {
   { tab: "notifications", group: t("settings-manualread.group"), hint: words(t("settings-manualread.label"), t("settings-manualread.hint")), anchor: "read-group" },
   // Shortcuts: each command by its name (evaluated dynamically via commandLabel / t so language switches refresh)
   { tab: "shortcuts", group: t("settings-shortcutsettings.enable_all"), anchor: "shortcuts-all" },
+  { tab: "shortcuts", group: t("settings-shortcutsettings.escape"), hint: words("Escape", t("settings-shortcutsettings.escape_hint")), anchor: "shortcuts-escape" },
   ...STRUCTURAL_SHORTCUTS.map((s): SearchGroup => ({ tab: "shortcuts", group: commandLabel(s.id), anchor: `shortcut-${s.id}` })),
   { tab: "shortcuts", group: t("settings-shortcutsettings.terminal_title"), anchor: "shortcuts-terminal" },
   ...STRUCTURAL_LOCAL_SHORTCUTS.map((s): SearchGroup => ({ tab: "shortcuts", group: t(`lib-shortcuts.local_${s.id.replaceAll("-", "_")}`), anchor: `shortcut-${s.id}` })),

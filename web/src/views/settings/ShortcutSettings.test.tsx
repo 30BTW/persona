@@ -5,8 +5,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { initI18n } from "../../i18n";
-import { getBindings, getConfigured } from "../../lib/shortcuts";
-import { resetAllBindings, setBinding, setShortcutEnabled, setShortcutsOn } from "../../lib/shortcuts-edit";
+import { getBindings, STORAGE_KEY } from "../../lib/shortcuts";
+import { getConfigured, resetAllBindings, setBinding, setShortcutEnabled, setShortcutsOn } from "../../lib/shortcuts-edit";
 import { SettingsAdvancedReveal } from "./SettingsParts";
 import { ShortcutSettings } from "./ShortcutSettings";
 
@@ -52,6 +52,32 @@ const settleFold = async () => {
 const chordButton = () => [...row().querySelectorAll<HTMLButtonElement>("button")].find((b) => /click to (set one|change)|press the new shortcut/.test(b.getAttribute("aria-label") ?? ""))!;
 const press = (key: string, code: string) =>
   act(async () => void chordButton().dispatchEvent(new KeyboardEvent("keydown", { key, code, ctrlKey: true, bubbles: true, cancelable: true })));
+
+it("persists Escape independently, follows storage and resets an Escape-only change", () => {
+  const group = host.querySelector('[data-settings-row="shortcuts-escape"]')!;
+  const buttons = [...group.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  const selected = () => group.querySelector('[aria-checked=true]')?.textContent;
+  const reset = [...host.querySelectorAll("button")].find((b) => b.textContent === "Reset all")!;
+  expect(selected()).toBe("Once");
+  expect(reset.disabled).toBe(true);
+  act(() => buttons[1]!.click());
+  expect(selected()).toBe("Twice");
+  expect(reset.disabled).toBe(false);
+  act(() => setShortcutsOn(false));
+  expect(getBindings().jump).toBe("");
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toMatchObject({ off: true, escape: "double" });
+  act(() => buttons[2]!.click());
+  expect(selected()).toBe("Off");
+  act(() => setShortcutsOn(true));
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toMatchObject({ off: false, escape: "off" });
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ escape: "double" }));
+  act(() => { window.dispatchEvent(new StorageEvent("storage", { key: STORAGE_KEY })); });
+  expect(selected()).toBe("Twice");
+  act(() => reset.click());
+  expect(selected()).toBe("Once");
+  expect(reset.disabled).toBe(true);
+  expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
+});
 
 it("shows no key for the computers in a browser tab, and records one with the digits", async () => {
   expect(getConfigured().machine).toBe("");

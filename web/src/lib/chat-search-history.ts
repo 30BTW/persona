@@ -1,4 +1,5 @@
 // Paging and folded-work reads start only when the chat needs earlier search or navigation results.
+import { t } from "../i18n";
 import type { Item } from "./types";
 
 /** How many pages one "Load earlier and keep searching" loads (Android: 20). */
@@ -6,6 +7,21 @@ export const SEARCH_PAGES = 20;
 
 /** How a run of loading earlier history ended: `start` reached the start of the chat; the others say why it stopped. */
 export type SearchLoadOutcome = "start" | "stopped" | "busy" | "load_failed" | "no_progress" | "page_cap";
+
+const SEARCH_NOTICE: Record<SearchLoadOutcome, string | null> = {
+  start: null,
+  stopped: "chat-chatview.search_stopped",
+  busy: "chat-chatview.search_busy",
+  load_failed: "chat-chatview.search_load_failed",
+  no_progress: "chat-chatview.search_no_progress",
+  page_cap: "chat-chatview.search_page_cap",
+};
+
+/** Only the search dialog needs the text explaining why paging stopped. */
+export async function loadSearchNotice(options: Parameters<typeof loadEarlierForSearch>[0]) {
+  const key = SEARCH_NOTICE[await loadEarlierForSearch(options)];
+  return key ? t(key) : null;
+}
 
 /** What of the transcript the run looks at between pages. */
 export interface SearchLoadState {

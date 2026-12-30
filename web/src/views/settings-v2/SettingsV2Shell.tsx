@@ -33,7 +33,7 @@ import { href, navigate, subscribeRoute } from "../../lib/router";
 import { navStateForInPage } from "../../lib/nav-stack";
 import { useScrollMemory } from "../../lib/scroll-memory";
 import { composing } from "../../lib/send-history";
-import { isShortcutsHeld } from "../../lib/shortcuts";
+import { getShortcutPrefs, isShortcutsHeld, subscribeShortcuts } from "../../lib/shortcuts";
 import { resolveSettingsV2Route } from "../../lib/settings/compat-routes";
 import {
   readSettingsFocusMode,
@@ -596,11 +596,12 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     () => (modifiedOnly ? localUILabChoice("sidebar_keep_place") : null),
     () => null,
   );
+  const shortcutPrefs = useSyncExternalStore(subscribeShortcuts, () => modifiedOnly ? getShortcutPrefs() : null);
   const modifiedSet = useMemo(
     () => (modifiedOnly
       ? detectModifiedCategories(modifiedAssistant, hasHiddenModules)
       : null),
-    [modifiedOnly, modifiedAssistant, hasHiddenModules, sidebarKeepPlaceLocal, loc.search, scrollMode, keepPanelOpen],
+    [modifiedOnly, modifiedAssistant, shortcutPrefs, hasHiddenModules, sidebarKeepPlaceLocal, loc.search, scrollMode, keepPanelOpen],
   );
   const inSidebarNav = (id: V2CategoryId) =>
     (!modifiedOnly || (modifiedSet?.has(id) ?? false)) &&

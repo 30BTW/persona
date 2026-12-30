@@ -61,7 +61,7 @@ const ANCHORED_CATEGORIES = {
   ],
   "interface-layout": ["interface-layout"],
   notifications: ["messages-entry", "messages-sources", "messages-collab", "messages-collab-lark", "messages-collab-lark-template", "messages-agents", "messages-mix-coding", "system", "notify-system", "notify-quiet", "notify-island", "held-pushes", "done", "attention-decay", "extension-alerts", "read-group"],
-  shortcuts: ["shortcuts-all", "shortcuts-terminal"],
+  shortcuts: ["shortcuts-all", "shortcuts-escape", "shortcuts-terminal"],
   assistant: ["avatar", "managers", "runs-on-move"],
   memory: [
     "knows", "memory-files", "memory-turn-display", "memory-turn-display-switch",
