@@ -298,7 +298,7 @@ func TestPermissionCardEditableTextBoundsAndSafeCardFallback(t *testing.T) {
 		}
 	})
 
-	t.Run("editable_over_1000_runes_omits_input_without_truncation", func(t *testing.T) {
+	t.Run("editable_over_1000_runes_omits_input_and_hides_allow", func(t *testing.T) {
 		ix := syntheticOutboundPermission(botKey, []proto.SenderOption{
 			{Key: botKey, Label: "Team Bot", Identity: proto.OutboundIdentityBot},
 		})
@@ -307,15 +307,35 @@ func TestPermissionCardEditableTextBoundsAndSafeCardFallback(t *testing.T) {
 		if findFormElementByName(root, "permission", "edited_text") != nil {
 			t.Fatalf("edited_text input must be omitted when EditableText exceeds %d runes", maxEditInputRunes)
 		}
-		if !strings.Contains(js, i18n.T(i18n.ZhHans, "assistant-feishu_cards.edit_text_too_long_in_card")) {
-			t.Fatalf("expected edit_text_too_long_in_card note")
+		if strings.Contains(js, i18n.T(i18n.ZhHans, "assistant-feishu_cards.edit_text_too_long_in_card")) {
+			t.Fatalf("the edit-too-long note must not appear when the card blocks approval: %s", js)
 		}
-		allowBtn := findFormElementByName(root, "permission", "permission_allow")
-		if allowBtn == nil {
-			t.Fatalf("allow button should still be available to send original draft as-is")
+		if hasAllowCallback(root) {
+			t.Fatalf("overlong editable text with no preview must not offer allow: %s", js)
 		}
-		if _, hasEditMarker := buttonCallbackValue(allowBtn)["edit_input"]; hasEditMarker {
-			t.Fatalf("permission_allow must not set edit_input when edited_text input was omitted")
+		if findFormElementByName(root, "permission", "permission_allow") != nil {
+			t.Fatalf("permission form must not render its allow submit: %s", js)
+		}
+	})
+
+	t.Run("long_editable_with_complete_preview_keeps_note_and_allow", func(t *testing.T) {
+		ix := syntheticOutboundPermission(botKey, []proto.SenderOption{
+			{Key: botKey, Label: "Team Bot", Identity: proto.OutboundIdentityBot},
+		})
+		body := strings.Repeat("c", maxEditInputRunes+1)
+		ix.EditableText = body
+		ix.MessagePreview = &proto.ApprovalMessagePreview{
+			Channel: "message_send", Body: body, OriginalRunes: len([]rune(body)),
+		}
+		js, root := parseCardMap(t, interactionCard(i18n.En, ix, view))
+		if findFormElementByName(root, "permission", "edited_text") != nil {
+			t.Fatalf("edited_text input must stay omitted over %d runes: %s", maxEditInputRunes, js)
+		}
+		if !strings.Contains(js, i18n.T(i18n.En, "assistant-feishu_cards.edit_text_too_long_in_card")) {
+			t.Fatalf("complete preview must still show the edit-too-long note: %s", js)
+		}
+		if findFormElementByName(root, "permission", "permission_allow") == nil {
+			t.Fatalf("complete preview must keep the allow submit despite the long editable draft: %s", js)
 		}
 	})
 
@@ -617,7 +637,9 @@ func TestPermissionCardActionsSenderEditDenyAndLocalizedToasts(t *testing.T) {
 	})
 
 	t.Run("edit_input_marker_distinguishes_omitted_vs_cleared", func(t *testing.T) {
-		// 1) >1000 runes card omits edited_text input (no edit_input marker) -> Allow sends original draft untouched.
+		// 1) >1000 runes editable text without a complete preview cannot be
+		// approved in Feishu: the callback gate blocks the old allow button and
+		// leaves the card pending (covered in depth by TestOutwardPermissionReviewGate).
 		longIx := syntheticOutboundPermission(botKey, []proto.SenderOption{
 			{Key: botKey, Label: "Team Bot", Identity: proto.OutboundIdentityBot},
 		})
@@ -627,11 +649,23 @@ func TestPermissionCardActionsSenderEditDenyAndLocalizedToasts(t *testing.T) {
 			map[string]any{"a": "ix", "id": longIx.ID, "allow": "1"},
 			map[string]any{"sender": string(botKey)},
 		)
-		if _, err := cLong.FeishuAction(context.Background(), FeishuAction{Event: evLong, Action: "act_long_allow"}); err != nil {
+		respLong, err := cLong.FeishuAction(context.Background(), FeishuAction{Event: evLong, Action: "act_long_allow"})
+		if err != nil {
 			t.Fatal(err)
 		}
-		if len(sLong.ch().resolved) != 1 || sLong.ch().resolved[0].r.EditedText != "" || sLong.ch().resolved[0].r.SelectedSender != botKey {
-			t.Fatalf(">1000 runes allow should send original untouched, got %+v", sLong.ch().resolved)
+		if len(sLong.ch().resolved) != 0 {
+			t.Fatalf(">1000 runes editable text without preview must not resolve: %+v", sLong.ch().resolved)
+		}
+		if respLong == nil || respLong.Toast == nil ||
+			respLong.Toast.Content != i18n.T(i18n.ZhHans, "assistant-feishu_cards.outward_body_in_app") {
+			t.Fatalf("long editable allow toast = %+v", respLong)
+		}
+		bLong := cLong.fbot()
+		bLong.mu.Lock()
+		_, stillPending := bLong.cards[longIx.ID]
+		bLong.mu.Unlock()
+		if !stillPending {
+			t.Fatal("blocked long-editable allow must leave the card pending")
 		}
 
 		// 2-4) <=1000 runes card carries edit_input="1": empty string, null, or missing edited_text key must all be rejected.

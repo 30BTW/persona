@@ -613,6 +613,9 @@ func TestCardActionNonAppliedReceiptsSeparateACKFromOutcome(t *testing.T) {
 		Kind:      proto.IxPermission,
 		ToolName:  "message_send",
 		Summary:   "Send update to group",
+		MessagePreview: &proto.ApprovalMessagePreview{
+			Channel: "message_send", Body: "Update to the group", OriginalRunes: len([]rune("Update to the group")),
+		},
 		CreatedAt: now,
 	}
 	cases := []struct {
@@ -746,6 +749,9 @@ func TestCardActionAsyncTimeoutNonAppliedOutcomeAndFallbackNote(t *testing.T) {
 		Kind:      proto.IxPermission,
 		ToolName:  "message_send",
 		Summary:   "Send async update",
+		MessagePreview: &proto.ApprovalMessagePreview{
+			Channel: "message_send", Body: "Async update", OriginalRunes: len([]rune("Async update")),
+		},
 		CreatedAt: now,
 	}
 	for _, failCardUpdate := range []bool{false, true} {

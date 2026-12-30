@@ -654,6 +654,12 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 		r.Approve, r.Feedback = &no, strings.TrimSpace(a.Form("feedback"))
 	case ix.Kind == proto.IxPermission:
 		if a.Str("allow") == "1" {
+			// The card may not show the complete outgoing body, so this press
+			// must not record a decision. Return before consuming the card
+			// occurrence; the card stays pending for review in the app.
+			if !outwardBodyFullyVisible(ix) {
+				return toast("warning", i18n.T(l, "assistant-feishu_cards.outward_body_in_app"))
+			}
 			if len(ix.Fields) > 0 {
 				if !inlinePermissionFields(ix) || a.Str("always") == "1" {
 					return toast("warning", i18n.T(l, "assistant-feishu_cards.fill_in_app"))

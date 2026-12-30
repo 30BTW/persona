@@ -252,6 +252,7 @@
   "nudge_permission_sender": "送信者：{sender}",
   "nudge_permission_preview": "プレビュー：{preview}",
   "nudge_permission_open_to_approve": "承認する前に元のカードまたは会話を開いて確認してください。",
+  "outward_body_in_app": "ここには送信内容の全文が表示されていません。アプリで確認してから承認してください。",
   "board_nudged": "催促済み",
   "board_verdict": "{title}：{verdict}",
   "moved_to_todos": "ToDo に移しました",

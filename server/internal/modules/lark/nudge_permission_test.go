@@ -135,14 +135,16 @@ func TestOutboundPermissionNudgeIncludesContextAndActionCard(t *testing.T) {
 		"Weekly status update ready for review.",
 		"https://hub.example/persona/conv-sched-1",
 		`"id":"ix_out_1"`,
-		`"allow":"1"`,
 		`"allow":"0"`,
-		`"sender":"bot"`,
 		"open_url",
+		i18n.T(i18n.En, "assistant-feishu_cards.nudge_permission_open_to_approve"),
 	} {
 		if !strings.Contains(cardJSON, want) {
 			t.Errorf("nudge card JSON missing %q:\n%s", want, cardJSON)
 		}
+	}
+	if strings.Contains(cardJSON, `"allow":"1"`) || strings.Contains(cardJSON, `"sender":"bot"`) {
+		t.Fatalf("outward nudge card must not offer one-click allow:\n%s", cardJSON)
 	}
 }
 
@@ -215,9 +217,6 @@ func TestOutboundPermissionNudgeParsesCleanlyWithPreSendWarningsHint(t *testing.
 			}
 			if gotPreview != tc.wantPreview {
 				t.Fatalf("preview = %q, want %q", gotPreview, tc.wantPreview)
-			}
-			if _, ok := canOneClickAllowNudge(ix); !ok {
-				t.Fatal("read-only pre-send warning notice must not block one-click allow")
 			}
 		})
 	}

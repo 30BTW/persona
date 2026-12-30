@@ -252,6 +252,7 @@
   "nudge_permission_sender": "Sender: {sender}",
   "nudge_permission_preview": "Preview: {preview}",
   "nudge_permission_open_to_approve": "Review the original card or open the conversation before approving.",
+  "outward_body_in_app": "The full message isn't shown here. Review it in the app before approving.",
   "board_nudged": "nudged",
   "board_verdict": "{title}: {verdict}",
   "moved_to_todos": "Moved to to-dos",

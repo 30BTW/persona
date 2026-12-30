@@ -274,20 +274,6 @@ func outboundNudgeSenderLabel(ix proto.Interaction) (proto.SenderOption, bool) {
 	return defaultAvailableSender(ix)
 }
 
-func canOneClickAllowNudge(ix proto.Interaction) (senderKey string, ok bool) {
-	if ix.Secret || ix.Private || len(ix.Fields) > 0 || ix.HasVoiceLintHardBlocks() {
-		return "", false
-	}
-	if len(ix.SenderOptions) == 0 {
-		return "", true
-	}
-	defOpt, found := defaultAvailableSender(ix)
-	if !found {
-		return "", false
-	}
-	return string(defOpt.Key), true
-}
-
 func cardMentionOwner(openID string) string {
 	clean := strings.NewReplacer(`"`, "", "<", "", ">", "", " ", "").Replace(strings.TrimSpace(openID))
 	if clean == "" {
@@ -296,9 +282,10 @@ func cardMentionOwner(openID string) string {
 	return "<at id=" + clean + "></at>"
 }
 
-// permissionNudgeCard builds a compact, actionable Feishu reminder card for an outbound-write permission approval.
-// Inline Allow/Deny buttons carry the same interaction_id and created_at as the original card so answering either card
-// idempotently settles both.
+// permissionNudgeCard builds a compact Feishu reminder card for an outbound-write permission approval.
+// It keeps only Deny and an open link: the 80-rune excerpt cannot show the full body, so one-click Allow
+// was removed. Deny carries the same interaction_id and created_at as the original card so answering either
+// card idempotently settles both.
 func permissionNudgeCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView, owner string, inTopic, sensitive bool, summary string) *botcard.Card {
 	c := ixCard(l, v, "assistant-feishu_cards.nudge_tag", summary)
 	tool := strings.TrimSpace(v.Tool)
@@ -342,19 +329,11 @@ func permissionNudgeCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 		return out
 	}
 
-	var bs []botcard.Button
-	if senderKey, allowOK := canOneClickAllowNudge(ix); allowOK {
-		extra := map[string]any{"allow": "1"}
-		if senderKey != "" {
-			extra["sender"] = senderKey
-		}
-		bs = append(bs, botcard.Btn(i18n.T(l, "assistant-feishu_cards.allow"), botcard.Primary, val(extra)))
-	} else {
-		c.Note(i18n.T(l, "assistant-feishu_cards.nudge_permission_open_to_approve"))
-	}
+	// The excerpt is only a short summary, so an outward nudge offers no inline
+	// Allow; the owner opens the original card or denies here.
+	c.Note(i18n.T(l, "assistant-feishu_cards.nudge_permission_open_to_approve"))
 	deny := botcard.Btn(i18n.T(l, "assistant-feishu_cards.deny"), botcard.Danger, val(map[string]any{"allow": "0"}))
-	bs = append(bs, deny)
-	c.Buttons(bs...)
+	c.Buttons(deny)
 
 	open, hint := openPage(l, v)
 	c.AppendToLinks(open)

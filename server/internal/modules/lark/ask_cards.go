@@ -218,24 +218,31 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 			c.AppendToLinks(open)
 			return safeCard(l, c, open)
 		}
+		canApprove := outwardBodyFullyVisible(ix)
 		if ix.MessagePreview != nil {
 			if md := messagePreviewMarkdown(l, ix.MessagePreview); md != "" {
 				c.Markdown(md)
 			}
+		}
+		if !canApprove {
+			c.Note(i18n.T(l, "assistant-feishu_cards.outward_body_in_app"))
 		}
 		if ix.CanClarify && !ix.Private {
 			// Question-only form: no Resolution.Values, Allow or Deny travels with it.
 			c.Form("clarify", []any{botcard.Input("question", "", i18n.T(l, "assistant-feishu_cards.question_placeholder"), false)},
 				botcard.Submit(i18n.T(l, "assistant-feishu_cards.have_question"), botcard.Default, "permission_clarify", val(map[string]any{"clarify": "1"})))
 		}
-		bs := []botcard.Button{
-			botcard.Btn(i18n.T(l, "assistant-feishu_cards.allow"), botcard.Primary, val(map[string]any{"allow": "1"})),
-			botcard.Btn(i18n.T(l, "assistant-feishu_cards.deny"), botcard.Danger, val(map[string]any{"allow": "0"})),
+		bs := []botcard.Button{}
+		if canApprove {
+			bs = append(bs, botcard.Btn(i18n.T(l, "assistant-feishu_cards.allow"), botcard.Primary, val(map[string]any{"allow": "1"})))
 		}
-		if label := permissionAlwaysLabel(l, ix); label != "" {
-			// A permission that stays for the session asks first.
-			bs = append(bs, botcard.Confirm(botcard.Btn(clip(label, 20), botcard.Default, val(map[string]any{"allow": "1", "always": "1"})),
-				i18n.T(l, "assistant-feishu_cards.confirm_always_title"), i18n.T(l, "assistant-feishu_cards.confirm_always_text")))
+		bs = append(bs, botcard.Btn(i18n.T(l, "assistant-feishu_cards.deny"), botcard.Danger, val(map[string]any{"allow": "0"})))
+		if canApprove {
+			if label := permissionAlwaysLabel(l, ix); label != "" {
+				// A permission that stays for the session asks first.
+				bs = append(bs, botcard.Confirm(botcard.Btn(clip(label, 20), botcard.Default, val(map[string]any{"allow": "1", "always": "1"})),
+					i18n.T(l, "assistant-feishu_cards.confirm_always_title"), i18n.T(l, "assistant-feishu_cards.confirm_always_text")))
+			}
 		}
 		c.Buttons(bs...)
 		c.AppendToLinks(open)
@@ -489,9 +496,12 @@ func renderInteractivePermission(l i18n.Lang, c *botcard.Card, ix proto.Interact
 			c.Markdown(md)
 		}
 	}
+	if !outwardBodyFullyVisible(ix) {
+		c.Note(i18n.T(l, "assistant-feishu_cards.outward_body_in_app"))
+	}
 	hasSenders := len(ix.SenderOptions) > 0
 	avail := availableSenderOptions(ix)
-	canAllow := !hasSenders || len(avail) > 0
+	canAllow := (!hasSenders || len(avail) > 0) && outwardBodyFullyVisible(ix)
 	defOpt, defOK := defaultAvailableSender(ix)
 
 	hasUserAvailable := false
@@ -526,7 +536,7 @@ func renderInteractivePermission(l i18n.Lang, c *botcard.Card, ix proto.Interact
 	}
 
 	var fields []any
-	if hasSenders && len(avail) > 0 {
+	if canAllow && hasSenders && len(avail) > 0 {
 		limit := min(len(avail), maxFormOptions)
 		selectOpts := make([]botcard.Option, 0, limit)
 		hasDefInSelect := false
@@ -607,6 +617,40 @@ func renderInteractivePermission(l i18n.Lang, c *botcard.Card, ix proto.Interact
 	}
 
 	c.Form("permission", fields, submits...)
+}
+
+// outwardBodyFullyVisible reports whether the Feishu card can show the complete
+// body an outward write will send. Non-outward cards and exact owner proposals
+// (which show their complete arguments unclipped in Summary) keep their existing
+// behavior. An upstream-truncated preview always fails, as does a preview whose
+// non-empty body exceeds maxMessagePreviewRunes; with no usable preview the card
+// must carry editable text within maxEditInputRunes. MCP preview bodies describe
+// the write rather than replacing its editable payload, so that payload must fit
+// the edit input too. Rendering and the allow callback share this gate so a card
+// whose body was cut or missing cannot approve one click.
+func outwardBodyFullyVisible(ix proto.Interaction) bool {
+	// An exact owner proposal shows its complete arguments in Summary, unclipped;
+	// preparation refuses one that cannot be displayed in full.
+	if !ix.IsOutwardCard() || (ix.OwnerProposal && ix.ApprovalBatchID != "") {
+		return true
+	}
+	p := ix.MessagePreview
+	if p != nil && p.Truncated {
+		return false
+	}
+	if p != nil && strings.TrimSpace(p.Body) != "" {
+		if len([]rune(p.Body)) > maxMessagePreviewRunes {
+			return false
+		}
+		if p.Channel == "mcp_outward" && len([]rune(ix.EditableText)) > maxEditInputRunes {
+			return false
+		}
+		return true
+	}
+	if strings.TrimSpace(ix.EditableText) == "" {
+		return false
+	}
+	return len([]rune(ix.EditableText)) <= maxEditInputRunes
 }
 
 // messagePreviewMarkdown renders the canonical additive message preview: target, sender,

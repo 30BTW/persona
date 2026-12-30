@@ -252,6 +252,7 @@
   "nudge_permission_sender": "发送身份：{sender}",
   "nudge_permission_preview": "预览：{preview}",
   "nudge_permission_open_to_approve": "批准前请先查看原卡片或打开会话确认。",
+  "outward_body_in_app": "这里看不到要发送的完整内容，请到 App 里查看后再批准。",
   "board_nudged": "已催过",
   "board_verdict": "{title}：{verdict}",
   "moved_to_todos": "已转成待办",
