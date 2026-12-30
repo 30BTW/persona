@@ -98,7 +98,7 @@ func (b *Book) resolveTopicLocked(ref channelpace.Binding, p prefs, keys channel
 	if id == "" {
 		id = newTopicID()
 	}
-	p.ThreadTopics = channelroute.BindKeys(p.ThreadTopics, keys, id, now, ref.IdleTTL())
+	p.ThreadTopics = channelroute.BindKeysWithRoot(p.ThreadTopics, keys, id, now, ref.IdleTTL(), b.st.ChannelAnchor, ref.Channel())
 	b.pruneLocked(ref.Channel(), id, p, now)
 	if len(p.ThreadTopics.Aliases) > channelroute.ThreadsKeep {
 		return channelpace.Binding{}, errTopicsBusy

@@ -34,6 +34,13 @@ type Keys struct {
 	primary, alias string
 	topic          string
 	groupPrimary   bool // the primary and its alias are stable group and topic keys
+	// rootAnchor reports that this first binding may inherit the root message's conversation anchor: the message is a
+	// structured topic split under per-chat direct routing or hybrid group routing. Visitor window routes and the
+	// topic/message/shared group policies never set it.
+	rootAnchor  bool
+	rootChatID  string
+	rootTopicID string
+	rootChatKey string
 	// directChat is the chat id of a bare top-level direct message (no topic) resolved under the empty legacy mode,
 	// whose primary is the producer's unique per-message thread. It enables a pinned stable direct-chat route.
 	directChat string
@@ -50,6 +57,13 @@ func (k Keys) Topic() string { return k.topic }
 
 // DirectChat is the chat id of a bare top-level direct message under legacy routing, else "".
 func (k Keys) DirectChat() string { return k.directChat }
+
+// RootAnchor reports whether the message's topic key is a real topic split whose first binding may inherit the
+// root message's conversation anchor, and gives the chat coordinates and stable chat-level route key for the
+// active-route check.
+func (k Keys) RootAnchor() (chatID, topicID, chatKey string, ok bool) {
+	return k.rootChatID, k.rootTopicID, k.rootChatKey, k.rootAnchor
+}
 
 // Keys are the route keys of the message m.
 func (r Routing) Keys(m channel.Message) Keys {
@@ -142,6 +156,8 @@ func (r Routing) legacyKeys(m channel.Message) Keys {
 	if keys.primary == topic || keys.alias == topic {
 		keys.topic = topic
 	}
+	// The full-session visitor hint rewrites the key after the root-anchor decision, so its direct window key is never
+	// treated as a structured topic.
 	if m.GuestWindowRoute && r.mode == "" && r.legacyThreads && chatID != "" && kind == channel.ChatKindDirect && keys.Primary() != "" {
 		// Full-session visitor anchor on the shipped default legacy routing: bind the stable private-chat window key
 		// as primary and the answer thread's own chat:root key as alias, so the main window and the answer topic share
@@ -152,7 +168,28 @@ func (r Routing) legacyKeys(m channel.Message) Keys {
 		keys.primary = DirectKey(chatID)
 		keys.directChat = ""
 	}
+	switch {
+	case kind == channel.ChatKindDirect && r.mode == channel.ThreadModePerChatAndTopic:
+		markRootAnchor(&keys, m, chatID, topic, DirectKey(chatID))
+	case isGroupLike(kind) && (r.mode == channel.ThreadModePerChatAndTopic ||
+		r.mode == channel.ThreadModePerGroupAndTopic):
+		markRootAnchor(&keys, m, chatID, topic, GroupKey(chatID))
+	}
 	return keys
+}
+
+// markRootAnchor enables first-binding inheritance from the root message anchor for one structured topic split.
+// The caller decides whether the routing mode/effective policy splits this chat's topics. Visitor window routes and
+// opaque legacy thread keys never qualify because the topic is not the primary key here. chatID and topic are the
+// trimmed coordinates the keys were built from, so whitespace-padded inputs stay equivalent.
+func markRootAnchor(keys *Keys, m channel.Message, chatID, topic, chatKey string) {
+	if m.GuestWindowRoute || m.Guest != nil || chatID == "" || topic == "" || keys.primary != topic || chatKey == "" {
+		return
+	}
+	keys.rootAnchor = true
+	keys.rootChatID = chatID
+	keys.rootTopicID = strings.TrimSpace(m.TopicID)
+	keys.rootChatKey = chatKey
 }
 
 // TopicKey is the route key of the topic topicID in the chat chatID. The length prefix keeps chat and topic identifiers

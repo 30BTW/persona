@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -44,6 +45,61 @@ func (saved conversationAnchors) multipleDestinations() bool {
 	return slices.ContainsFunc(saved.Previous, func(previous assistantwire.ChannelAnchor) bool {
 		return !sameDestination(saved.ChannelAnchor, previous)
 	})
+}
+
+// ConversationForRoot finds the conversation whose delivered contribution answered root message rootID in chatID.
+// Contribution is the channel id. The latest anchor of each conversation and its previous destinations are
+// searched, matching ChatID and ReplyTo exactly. ChatID is required so an anchor from another chat cannot seed a topic.
+func (anchors Anchors) ConversationForRoot(contribution, chatID, rootID string) (machine, session string, found bool) {
+	if contribution == "" || chatID == "" || rootID == "" {
+		return "", "", false
+	}
+	var winnerKey, winnerMachine, winnerSession string
+	for key, saved := range anchors {
+		m, s, ok := splitAnchorKey(key)
+		if !ok {
+			continue
+		}
+		matches := func(anchor assistantwire.ChannelAnchor) bool {
+			return anchor.Contribution == contribution && anchor.ChatID != "" && anchor.ReplyTo != "" &&
+				anchor.ChatID == assistantwire.ChannelChatID(chatID) && anchor.ReplyTo == rootID
+		}
+		hit := matches(saved.ChannelAnchor)
+		if !hit {
+			for _, anchor := range saved.Previous {
+				if matches(anchor) {
+					hit = true
+					break
+				}
+			}
+		}
+		if !hit {
+			continue
+		}
+		if winnerKey != "" && winnerKey != key {
+			// The same root message is recorded for two conversations (an unlikely duplicate delivery). Do not guess;
+			// the topic opens its own route and the ordinary ownership checks still apply.
+			return "", "", false
+		}
+		winnerKey, winnerMachine, winnerSession = key, m, s
+	}
+	return winnerMachine, winnerSession, winnerKey != ""
+}
+
+func splitAnchorKey(key string) (machine, session string, ok bool) {
+	parts := strings.SplitN(key, "/", 2)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	machine, err := url.PathUnescape(parts[0])
+	if err != nil {
+		return "", "", false
+	}
+	session, err = url.PathUnescape(parts[1])
+	if err != nil {
+		return "", "", false
+	}
+	return machine, session, machine != "" && session != ""
 }
 
 func (anchors Anchors) Resolve(machine, session, id string) (assistantwire.ChannelAnchor, bool) {

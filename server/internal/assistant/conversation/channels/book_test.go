@@ -77,6 +77,84 @@ func admit(t *testing.T, b *Book, id, thread string) *Admission {
 	return a
 }
 
+func admitMessage(t *testing.T, b *Book, m channel.Message) *Admission {
+	t.Helper()
+	a, err := b.Admit(t.Context(), im, m, "")
+	if err != nil || a == nil {
+		t.Fatalf("admit %s: %v, %v", m.ID, a, err)
+	}
+	return a
+}
+
+// pinPreparedTurn records the turn checkpoint the delivery would otherwise prepare after admission.
+func pinPreparedTurn(t *testing.T, b *Book, a *Admission, replyTo, chatID string) {
+	t.Helper()
+	ctx := t.Context()
+	row, err := a.store.ChannelAdmission(ctx, a.seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &Delivery{store: a.store, sequence: a.seq, key: a.reservation.Key(), row: row}
+	turn, err := json.Marshal(prepared{Run: channel.Run{
+		ReplyTo: replyTo,
+		Ext:     map[string]string{"chat_id": chatID},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := a.reservation.Key()
+	r := channelpace.NewBinding(im, string(key.Topic()), key.Generation(), 1, 0)
+	if err := b.PinTurn(ctx, r, d, turn, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The first delivered message writes the root anchor. A topic opened on that message then inherits the root's
+// conversation instead of starting a second one.
+func TestTopicOpenedOnAnsweredMessageInheritsRootConversation(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		kind    channel.ChatKind
+		chatID  string
+		rootID  string
+		rootThr string
+	}{
+		{name: "direct", kind: channel.ChatKindDirect, chatID: "dm", rootID: "dm-root", rootThr: "dm:dm-root"},
+		{name: "group", kind: channel.ChatKindGroup, chatID: "group", rootID: "group-root", rootThr: "group:group-root"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			st := &platformtest.ChannelStore{}
+			h := &host{ctx: ctx, store: st}
+			b := New(h, time.Now)
+			view := channel.View{ID: im, Kind: channel.KindIM, Capabilities: channel.Capabilities{Threads: true}}
+			mode := channel.ThreadModePerChatAndTopic
+			idleHours := 1
+			private, group := channel.PrivatePolicyPerChat(), channel.GroupPolicyHybrid()
+			if err := b.Update(ctx, view, NewChange(nil, nil).Threads(&mode, &idleHours).Policies(&private, &group, nil)); err != nil {
+				t.Fatal(err)
+			}
+
+			root := channel.Message{ID: tc.rootID, Text: "root", ChatID: tc.chatID, ChatKind: tc.kind, Thread: tc.rootThr}
+			rootAdmission := admitMessage(t, b, root)
+			pinPreparedTurn(t, b, rootAdmission, tc.rootID, tc.chatID)
+			rootAdmission.Deliver()
+
+			topic := channel.Message{
+				ID: "topic-reply", Text: "continue", ChatID: tc.chatID, ChatKind: tc.kind,
+				TopicID: tc.rootID, Thread: tc.chatID + ":" + tc.rootID,
+			}
+			topicAdmission := admitMessage(t, b, topic)
+			key := topicAdmission.reservation.Key()
+			ref := channelpace.NewBinding(im, string(key.Topic()), key.Generation(), 1, time.Hour)
+			_, session, ok := b.ThreadConversation(ref)
+			if !ok || session != "s-"+tc.rootThr {
+				t.Fatalf("topic binding = %q, ok=%v; want root session %q", session, ok, "s-"+tc.rootThr)
+			}
+		})
+	}
+}
+
 // Messages of one place wait for each other in the order they were taken, whichever delivery runs first; a thread waits
 // for no other.
 func TestMessagesOfOnePlaceGoInOrder(t *testing.T) {

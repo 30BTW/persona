@@ -162,3 +162,32 @@ func TestChannelAnchorPrivatePersistenceAndLegacyDefault(t *testing.T) {
 		t.Fatalf("legacy anchor must default to Private=false (fail-closed): %+v, ok=%v", legacyAnchor, ok)
 	}
 }
+
+func TestConversationForRootMatchesCurrentAndPreviousAnchors(t *testing.T) {
+	anchors := Anchors(nil).With("machine", "session-a", assistantwire.ChannelAnchor{
+		Contribution: "chat", ChatID: "dm-1", ReplyTo: "root-1", Sequence: 1,
+	}).With("machine", "session-b", assistantwire.ChannelAnchor{
+		Contribution: "chat", ChatID: "group-1", ReplyTo: "root-2", Sequence: 2,
+	})
+	// A newer destination on the same conversation moves root-1 into Previous.
+	anchors = anchors.With("machine", "session-a", assistantwire.ChannelAnchor{
+		Contribution: "chat", ChatID: "dm-1", ReplyTo: "later", Sequence: 3,
+	})
+
+	machine, session, ok := anchors.ConversationForRoot("chat", "dm-1", "root-1")
+	if !ok || machine != "machine" || session != "session-a" {
+		t.Fatalf("previous anchor resolved to %q/%q %v", machine, session, ok)
+	}
+	if _, _, ok := anchors.ConversationForRoot("chat", "dm-1", "missing"); ok {
+		t.Fatal("unknown root matched")
+	}
+	if _, _, ok := anchors.ConversationForRoot("chat", "dm-2", "root-1"); ok {
+		t.Fatal("another chat matched")
+	}
+	if _, _, ok := anchors.ConversationForRoot("other", "dm-1", "root-1"); ok {
+		t.Fatal("another contribution matched")
+	}
+	if _, _, ok := anchors.ConversationForRoot("", "dm-1", "root-1"); ok {
+		t.Fatal("empty contribution matched")
+	}
+}
