@@ -165,7 +165,23 @@ struct ChatViewModularizationTests {
         #expect(footer.contains("private struct ChatMainFooterView"))
         #expect(footer.contains("private struct ChatAssistantTaskFooterView: View"))
         #expect(footer.contains("private struct ChatFooterPendingCardsView: View"))
+        #expect(footer.contains("private struct ChatCardSourcesTaskView: View"))
         #expect(footer.contains("private struct ChatFooterComposerView: View"))
+
+        let footerStackStart = try #require(footer.range(of: "struct ChatFooterStack<ActiveFooter: View>: View {")?.lowerBound)
+        let activeStackStart = try #require(footer.range(of: "struct ChatActiveFooterStack<SourceReason: View>: View {")?.lowerBound)
+        let routerBody = String(footer[footerStackStart..<activeStackStart])
+        let activeFooterCall = try #require(routerBody.range(of: "activeFooter(")?.lowerBound)
+        let earlyReturnPrefix = String(routerBody[..<activeFooterCall])
+        #expect(earlyReturnPrefix.contains("if backgroundActivity"),
+                "ChatFooterStack must short-circuit backgroundActivity before evaluating activeFooter")
+        #expect(earlyReturnPrefix.contains("viewingHistory()"),
+                "ChatFooterStack must short-circuit viewingHistory before evaluating activeFooter")
+
+        let buildFooterStart = try #require(footer.range(of: "func buildFooter() -> some View {")?.lowerBound)
+        let buildFooterBody = String(footer[buildFooterStart...])
+        #expect(!buildFooterBody.contains("store.items.count") && !buildFooterBody.contains("store.items.last"),
+                "buildFooter() must not read store.items directly; isolate card-source reads in ChatCardSourcesTaskView")
     }
 
     @Test func chatViewDelegatesTranscriptScrollAndWorkspacePanes() throws {

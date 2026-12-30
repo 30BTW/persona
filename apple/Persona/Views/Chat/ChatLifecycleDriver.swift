@@ -1093,11 +1093,13 @@ final class ChatScratch {
         let itemsRevision: Int
         let frozenCut: Int?
 
-        init(_ store: ChatStore, frozenCut: Int?) {
+        init(_ store: ChatStore, frozenCut: Int?, usesPublishedBlocks: Bool = true) {
             session = store.key
             revision = frozenCut == nil ? store.version : store.prefixRevision
-            // Appending after a frozen cut leaves the frozen prefix reusable; live mode tracks `itemsRevision`.
-            itemsRevision = frozenCut == nil ? store.itemsRevision : 0
+            // Published-blocks mode renders `store.blocks` and waits for `store.version` to advance after
+            // `scheduleRebuild()` finishes, avoiding a premature cache miss against stale blocks on `items.didSet`.
+            // Non-published-blocks paths (branch history / unfrozen rebuilds) keep tracking `itemsRevision`.
+            itemsRevision = (frozenCut == nil && !usesPublishedBlocks) ? store.itemsRevision : 0
             self.frozenCut = frozenCut
         }
     }

@@ -110,19 +110,42 @@ struct ChatLinesCacheTests {
         store.items = [textItem(1, role: "user", text: "Hi"), textItem(2, role: "assistant", text: "Hello")]
         #expect(store.itemsRevision != initialItemsRev)
 
-        let liveBefore = ChatScratch.Transcript(store, frozenCut: nil)
-        let frozenBefore = ChatScratch.Transcript(store, frozenCut: 2)
+        // Published-blocks mode keys only on `store.version` (not `itemsRevision`), preventing a premature cache miss
+        // against stale `blocks` when `items.didSet` fires ahead of `scheduleRebuild()`.
+        let publishedBefore = ChatScratch.Transcript(store, frozenCut: nil, usesPublishedBlocks: true)
+        let nonPublishedBefore = ChatScratch.Transcript(store, frozenCut: nil, usesPublishedBlocks: false)
+        let frozenBefore = ChatScratch.Transcript(store, frozenCut: 2, usesPublishedBlocks: false)
 
-        // Appending after a frozen cut bumps itemsRevision (invalidating live key) but preserves frozen prefix key.
+        let observedPublishedItemsRev = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = ChatScratch.Transcript(store, frozenCut: nil, usesPublishedBlocks: true)
+        } onChange: {
+            observedPublishedItemsRev.withLock { $0 = true }
+        }
+
+        // Appending bumps `itemsRevision` without bumping `store.version` yet.
         store.items.append(textItem(3, role: "user", text: "Follow-up"))
-        let liveAfter = ChatScratch.Transcript(store, frozenCut: nil)
-        let frozenAfter = ChatScratch.Transcript(store, frozenCut: 2)
-        #expect(liveAfter != liveBefore, "live Transcript key must invalidate when itemsRevision changes")
-        #expect(frozenAfter == frozenBefore, "frozen Transcript key must stay cached when appending past frozenCut")
+        let publishedAfterAppend = ChatScratch.Transcript(store, frozenCut: nil, usesPublishedBlocks: true)
+        let nonPublishedAfterAppend = ChatScratch.Transcript(store, frozenCut: nil, usesPublishedBlocks: false)
+        let frozenAfter = ChatScratch.Transcript(store, frozenCut: 2, usesPublishedBlocks: false)
+        #expect(publishedAfterAppend == publishedBefore,
+                "published-blocks Transcript key must not invalidate on itemsRevision before store.version advances")
+        #expect(!observedPublishedItemsRev.withLock { $0 },
+                "published-blocks Transcript key must not observe store.itemsRevision")
+        #expect(nonPublishedAfterAppend != nonPublishedBefore,
+                "non-published-blocks Transcript key must still invalidate when itemsRevision changes")
+        #expect(frozenAfter == frozenBefore,
+                "frozen Transcript key must stay cached when appending past frozenCut")
+
+        // Once `store.version` advances, the published-blocks Transcript key invalidates cleanly.
+        store.version += 1
+        let publishedAfterVersion = ChatScratch.Transcript(store, frozenCut: nil, usesPublishedBlocks: true)
+        #expect(publishedAfterVersion != publishedBefore,
+                "published-blocks Transcript key must invalidate when store.version advances")
 
         // Editing the prefix invalidates settled rows and bumps prefixRevision, invalidating frozen key too.
         store.invalidateSettled()
-        let frozenInvalidated = ChatScratch.Transcript(store, frozenCut: 2)
+        let frozenInvalidated = ChatScratch.Transcript(store, frozenCut: 2, usesPublishedBlocks: false)
         #expect(frozenInvalidated != frozenBefore)
 
         // Background fold state version bumps only on real transitions.
@@ -228,5 +251,261 @@ struct ChatLinesCacheTests {
         // Across these renders and lifecycle queries, cached lookups should record hits rather than rebuilding every time.
         #expect(events.contains(where: { $0.hit }),
                 "repeated currentLines() lookups with unchanged revisions must hit the pre-check cache")
+    }
+
+    @Test func publishedBlocksStreamingProjectsChatLinesOnce() async throws {
+        let group = "stream-hotpath-\(UUID().uuidString)"
+        let sessionID = "agent-stream-\(UUID().uuidString)"
+        let key = SessionKey(group: group, machineID: "box", sessionID: sessionID)
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "chat-stream-hotpath-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let model = AppModel(stateFolder: dir)
+        let store = model.chat(key)
+        store.stopCaching()
+        store.merge([
+            textItem(1, role: "user", text: "Run tests"),
+            textItem(2, role: "assistant", text: "Starting run"),
+        ], backlog: true, hasMore: false, authoritative: true)
+        for _ in 0..<40 where store.version == 0 {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(store.version > 0)
+
+        var events: [(hit: Bool, count: Int)] = []
+        ChatScratch.debugLinesCacheObserver = { observedKey, hit, count in
+            if observedKey == key {
+                events.append((hit: hit, count: count))
+            }
+        }
+        defer {
+            ChatScratch.debugLinesCacheObserver = nil
+        }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = UIHostingController(
+            rootView: NavigationStack { ChatView(key: key, style: .dev) }.environment(model)
+        )
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        // Wait for initial render to settle.
+        for _ in 0..<60 where events.isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        try await Task.sleep(for: .milliseconds(150))
+        window.layoutIfNeeded()
+
+        let missesBeforeAppendOnly = events.filter { !$0.hit }.count
+
+        // Mutating `store.items` alone (simulating the window between `items.didSet` and `scheduleRebuild()`
+        // publishing `store.version`) must trigger ZERO premature `ChatLines` projections.
+        store.items.append(textItem(3, role: "assistant", text: "Pre-rebuild delta"))
+        try await Task.sleep(for: .milliseconds(100))
+        window.layoutIfNeeded()
+        #expect(events.filter { !$0.hit }.count == missesBeforeAppendOnly,
+                "items.didSet alone must not cause a premature ChatLines cache miss in published-blocks mode")
+
+        // Deliver 4 realistic streaming updates (`merge` -> async `scheduleRebuild()` -> `version += 1`):
+        // each update must project `ChatLines` at most once (never double-projecting on itemsRevision + version).
+        let missesBeforeStream = events.filter { !$0.hit }.count
+        for step in 4...7 {
+            let versionBefore = store.version
+            store.merge([textItem(step, role: "assistant", text: "Stream step \(step)")],
+                        backlog: false, hasMore: false, authoritative: true)
+            for _ in 0..<40 where store.version == versionBefore {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            #expect(store.version > versionBefore)
+            try await Task.sleep(for: .milliseconds(60))
+            window.layoutIfNeeded()
+        }
+        let streamMisses = events.filter { !$0.hit }.count - missesBeforeStream
+        #expect(streamMisses <= 4,
+                "4 streaming updates must trigger at most 4 ChatLines cache misses, not double-project (got \(streamMisses))")
+    }
+
+    @Test func chatFooterStackDoesNotRedrawOnUnrelatedStoreItemsAndShortCircuitsEarlyReturns() async throws {
+        let key = SessionKey(group: "footer-obs-\(UUID().uuidString)", machineID: "box", sessionID: "s1")
+        let dir = FileManager.default.temporaryDirectory
+            .appending(path: "chat-footer-obs-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let model = AppModel(stateFolder: dir)
+        let store = model.chat(key)
+        store.stopCaching()
+        store.merge([
+            textItem(1, role: "user", text: "Hello"),
+            textItem(2, role: "assistant", text: "Working"),
+        ], backlog: true, hasMore: false, authoritative: true)
+        for _ in 0..<40 where store.version == 0 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        // 1) Early-return paths (`backgroundActivity`, `viewingHistory`) must never evaluate `activeFooter` or read `store.items`.
+        var activeEvaluations = 0
+        window.rootViewController = UIHostingController(
+            rootView: ChatFooterStack(
+                backgroundActivity: true,
+                viewedAgent: { nil },
+                viewingHistory: { false },
+                session: { nil },
+                floatsComposer: false,
+                leaveSubagent: {},
+                returnToCurrentHistory: {},
+                activeFooter: { _ in
+                    activeEvaluations += 1
+                    return EmptyView()
+                }
+            ).environment(model)
+        )
+        try await Task.sleep(for: .milliseconds(60))
+        window.layoutIfNeeded()
+        #expect(activeEvaluations == 0, "backgroundActivity early return must skip activeFooter evaluation")
+
+        window.rootViewController = UIHostingController(
+            rootView: ChatFooterStack(
+                backgroundActivity: false,
+                viewedAgent: { nil },
+                viewingHistory: { true },
+                session: { nil },
+                floatsComposer: false,
+                leaveSubagent: {},
+                returnToCurrentHistory: {},
+                activeFooter: { _ in
+                    activeEvaluations += 1
+                    return EmptyView()
+                }
+            ).environment(model)
+        )
+        try await Task.sleep(for: .milliseconds(60))
+        window.layoutIfNeeded()
+        #expect(activeEvaluations == 0, "viewingHistory early return must skip activeFooter evaluation")
+
+        // 2) Active footer (with no pending cards) must NOT redraw when `store.items` / `blocks` / `version` stream.
+        var mainFooterBodies = 0
+        ChatFooterDebugHooks.onMainFooterBody = { observedKey in
+            if observedKey == key { mainFooterBodies += 1 }
+        }
+        defer { ChatFooterDebugHooks.onMainFooterBody = nil }
+
+        let footerRoom = FooterRoom()
+        let cardSources = CardSources()
+        let dock = QuestionDockState()
+        let takeover = CodexTakeoverCoordinator()
+        var findCardSourcesCalls = 0
+        let makeFooter: ([PendingCards.Card]) -> AnyView = { cards in
+            AnyView(
+                ChatFooterStack(
+                    backgroundActivity: false,
+                    viewedAgent: { nil },
+                    viewingHistory: { false },
+                    session: { nil },
+                    floatsComposer: false,
+                    leaveSubagent: {},
+                    returnToCurrentHistory: {},
+                    activeFooter: { currentSession in
+                        ChatActiveFooterStack(
+                            session: currentSession,
+                            isRegularWidth: false,
+                            key: key,
+                            style: .dev,
+                            pane: .chat,
+                            status: .working,
+                            viewing: nil,
+                            usesShellComposer: false,
+                            layout: .off,
+                            floatsComposer: false,
+                            composerTyping: false,
+                            duoLandscapeBottomClearance: nil,
+                            footerRoom: footerRoom,
+                            cardSources: cardSources,
+                            dock: dock,
+                            itemManager: nil,
+                            computerActivity: nil,
+                            cardsDocked: false,
+                            pendingCards: cards,
+                            dockCards: [],
+                            nextNeedsYouSession: nil,
+                            pendingStrip: [],
+                            footerPlan: nil,
+                            showsFooterModeBar: false,
+                            canAutoResumeStopped: false,
+                            store: store,
+                            missingSessionReason: nil,
+                            composer: {
+                                Composer(key: key, status: .working)
+                            },
+                            mentionOpen: .constant(false),
+                            offeredNext: .constant(nil),
+                            planOpen: .constant(false),
+                            takeoverCoordinator: takeover,
+                            findCardSources: { findCardSourcesCalls += 1 },
+                            openNext: { _ in },
+                            requestMode: { _ in },
+                            openTerminal: {},
+                            resumeHere: nil,
+                            adoptSession: { _ in },
+                            dismissPendingRecap: {},
+                            sourceReason: { _, _ in EmptyView() }
+                        )
+                    }
+                ).environment(model)
+            )
+        }
+
+        window.rootViewController = UIHostingController(rootView: makeFooter([]))
+        try await Task.sleep(for: .milliseconds(100))
+        window.layoutIfNeeded()
+        let bodiesBeforeStream = mainFooterBodies
+        #expect(bodiesBeforeStream >= 1, "active footer must render initially")
+
+        for step in 3...6 {
+            let v = store.version
+            store.merge([textItem(step, role: "assistant", text: "Delta \(step)")],
+                        backlog: false, hasMore: false, authoritative: true)
+            for _ in 0..<40 where store.version == v {
+                try await Task.sleep(for: .milliseconds(15))
+            }
+            try await Task.sleep(for: .milliseconds(50))
+            window.layoutIfNeeded()
+        }
+        #expect(mainFooterBodies == bodiesBeforeStream,
+                "streaming unrelated items/blocks updates must not invalidate ChatMainFooterView.body")
+        #expect(findCardSourcesCalls == 0,
+                "card source lookup must not run when no pending cards exist")
+
+        // 3) With a pending card mounted, `ChatCardSourcesTaskView` leaf refreshes card sources on `store.items` updates
+        //    without invalidating `ChatMainFooterView.body`.
+        let sampleIx = try #require(Interaction.sampleQuestion(key))
+        window.rootViewController = UIHostingController(
+            rootView: makeFooter([PendingCards.Card(interaction: sampleIx, enabled: true)])
+        )
+        for _ in 0..<40 where findCardSourcesCalls == 0 {
+            try await Task.sleep(for: .milliseconds(25))
+            window.layoutIfNeeded()
+        }
+        #expect(findCardSourcesCalls >= 1, "pending card leaf observer must trigger initial findCardSources")
+
+        let bodiesWithCard = mainFooterBodies
+        let callsBeforeItem = findCardSourcesCalls
+        store.items.append(textItem(7, role: "assistant", text: "Card source item"))
+        for _ in 0..<40 where findCardSourcesCalls == callsBeforeItem {
+            try await Task.sleep(for: .milliseconds(25))
+            window.layoutIfNeeded()
+        }
+        #expect(findCardSourcesCalls > callsBeforeItem,
+                "leaf ChatCardSourcesTaskView must re-run findCardSources when store.items changes")
+        #expect(mainFooterBodies == bodiesWithCard,
+                "store.items mutation must only wake leaf ChatCardSourcesTaskView, not ChatMainFooterView.body")
     }
 }

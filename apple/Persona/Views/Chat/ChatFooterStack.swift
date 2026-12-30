@@ -6,15 +6,58 @@ import SwiftUI
 import UIKit
 #endif
 
+#if DEBUG
+@MainActor enum ChatFooterDebugHooks {
+    static var onMainFooterBody: ((SessionKey) -> Void)?
+}
+#endif
+
 /// Flat child `struct View` hierarchy for the `ChatView` footer stack.
 /// Separating each footer branch and slot into small concrete `View` structs keeps SwiftUI's Debug stack frames
-/// shallow (`MainPagesStackTests`) without boxing branches in `AnyView`.
-struct ChatFooterStack<SourceReason: View>: View {
+/// shallow (`MainPagesStackTests`) without boxing branches in `AnyView`, while deferring active-footer evaluation
+/// until after read-only/hidden early returns (`backgroundActivity`, `viewedAgent`, `viewingHistory`, `unlisted`,
+/// `isArchivedAgent`) so those paths never observe active-footer state (P5).
+struct ChatFooterStack<ActiveFooter: View>: View {
     let backgroundActivity: Bool
-    let viewedAgent: Subagent?
-    let viewingHistory: Bool
+    let viewedAgent: () -> Subagent?
+    let viewingHistory: () -> Bool
+    let session: () -> Session?
+    let floatsComposer: Bool
+    let leaveSubagent: () -> Void
+    let returnToCurrentHistory: () -> Void
+    let activeFooter: (Session?) -> ActiveFooter
+
+    var body: some View {
+        if backgroundActivity {
+            EmptyView()
+        } else if let a = viewedAgent() {
+            SubagentFooter(agent: a) { leaveSubagent() }
+                .padding(.horizontal, Theme.Space.m)
+                .padding(.vertical, Theme.Space.s)
+        } else if viewingHistory() {
+            HistoryReadOnlyComposer { returnToCurrentHistory() }
+        } else {
+            let currentSession = session()
+            if currentSession?.unlisted == true {
+                ChatFooterMissingReasonView(
+                    reason: String(localized: "This session is view-only"),
+                    floatsComposer: floatsComposer
+                )
+            } else if currentSession?.isArchivedAgent == true {
+                if let currentSession {
+                    ArchivedAgentNotice(session: currentSession)
+                        .padding(.horizontal, Theme.Space.m)
+                        .padding(.bottom, Theme.Space.s)
+                }
+            } else {
+                activeFooter(currentSession)
+            }
+        }
+    }
+}
+
+struct ChatActiveFooterStack<SourceReason: View>: View {
     let session: Session?
-    let showsArchivedNotice: Bool
     let isRegularWidth: Bool
     let key: SessionKey
     let style: ChatStyle
@@ -39,9 +82,7 @@ struct ChatFooterStack<SourceReason: View>: View {
     let footerPlan: ChatPlan?
     let showsFooterModeBar: Bool
     let canAutoResumeStopped: Bool
-    let storeItemCount: Int
-    let storeLastItemID: String?
-    let pendingRecap: Item?
+    let store: ChatStore
     let missingSessionReason: String?
     let composer: () -> Composer
     @Binding var mentionOpen: Bool
@@ -50,58 +91,35 @@ struct ChatFooterStack<SourceReason: View>: View {
     #if os(iOS)
     let takeoverCoordinator: CodexTakeoverCoordinator
     #endif
-    let leaveSubagent: () -> Void
-    let returnToCurrentHistory: () -> Void
     let findCardSources: () -> Void
     let openNext: (Session) -> Void
     let requestMode: (String) -> Void
     let openTerminal: () -> Void
     let resumeHere: (() -> Void)?
     let adoptSession: (Session) -> Void
-    let dismissRecap: (Item) -> Void
+    let dismissPendingRecap: () -> Void
     @ViewBuilder let sourceReason: (Session, String) -> SourceReason
 
     var body: some View {
-        if backgroundActivity {
-            EmptyView()
-        } else if let a = viewedAgent {
-            SubagentFooter(agent: a) { leaveSubagent() }
-                .padding(.horizontal, Theme.Space.m)
-                .padding(.vertical, Theme.Space.s)
-        } else if viewingHistory {
-            HistoryReadOnlyComposer { returnToCurrentHistory() }
-        } else if session?.unlisted == true {
-            ChatFooterMissingReasonView(
-                reason: String(localized: "This session is view-only"),
-                floatsComposer: floatsComposer
-            )
-        } else if showsArchivedNotice {
-            if let session {
-                ArchivedAgentNotice(session: session)
-                    .padding(.horizontal, Theme.Space.m)
-                    .padding(.bottom, Theme.Space.s)
-            }
-        } else {
-            // No room of its own above: the list's margin at its newest end is the room over its first row (`newestGap`).
-            #if os(iOS)
-            if isRegularWidth {
-                VStack(spacing: 0) {
-                    ChatDuoStatusBarView(
-                        key: key,
-                        style: style,
-                        pane: pane,
-                        status: status,
-                        session: session
-                    )
-                    mainFooterView
-                }
-            } else {
+        // No room of its own above: the list's margin at its newest end is the room over its first row (`newestGap`).
+        #if os(iOS)
+        if isRegularWidth {
+            VStack(spacing: 0) {
+                ChatDuoStatusBarView(
+                    key: key,
+                    style: style,
+                    pane: pane,
+                    status: status,
+                    session: session
+                )
                 mainFooterView
             }
-            #else
+        } else {
             mainFooterView
-            #endif
         }
+        #else
+        mainFooterView
+        #endif
     }
 
     private var mainFooterView: some View {
@@ -130,9 +148,7 @@ struct ChatFooterStack<SourceReason: View>: View {
             footerPlan: footerPlan,
             showsFooterModeBar: showsFooterModeBar,
             canAutoResumeStopped: canAutoResumeStopped,
-            storeItemCount: storeItemCount,
-            storeLastItemID: storeLastItemID,
-            pendingRecap: pendingRecap,
+            store: store,
             missingSessionReason: missingSessionReason,
             composer: composer,
             mentionOpen: $mentionOpen,
@@ -145,7 +161,7 @@ struct ChatFooterStack<SourceReason: View>: View {
             openTerminal: openTerminal,
             resumeHere: resumeHere,
             adoptSession: adoptSession,
-            dismissRecap: dismissRecap,
+            dismissPendingRecap: dismissPendingRecap,
             sourceReason: sourceReason
         )
         #else
@@ -173,9 +189,7 @@ struct ChatFooterStack<SourceReason: View>: View {
             footerPlan: footerPlan,
             showsFooterModeBar: showsFooterModeBar,
             canAutoResumeStopped: canAutoResumeStopped,
-            storeItemCount: storeItemCount,
-            storeLastItemID: storeLastItemID,
-            pendingRecap: pendingRecap,
+            store: store,
             missingSessionReason: missingSessionReason,
             composer: composer,
             mentionOpen: $mentionOpen,
@@ -187,7 +201,7 @@ struct ChatFooterStack<SourceReason: View>: View {
             openTerminal: openTerminal,
             resumeHere: resumeHere,
             adoptSession: adoptSession,
-            dismissRecap: dismissRecap,
+            dismissPendingRecap: dismissPendingRecap,
             sourceReason: sourceReason
         )
         #endif
@@ -265,9 +279,7 @@ private struct ChatMainFooterView<SourceReason: View>: View {
     let footerPlan: ChatPlan?
     let showsFooterModeBar: Bool
     let canAutoResumeStopped: Bool
-    let storeItemCount: Int
-    let storeLastItemID: String?
-    let pendingRecap: Item?
+    let store: ChatStore
     let missingSessionReason: String?
     let composer: () -> Composer
     @Binding var mentionOpen: Bool
@@ -282,10 +294,13 @@ private struct ChatMainFooterView<SourceReason: View>: View {
     let openTerminal: () -> Void
     let resumeHere: (() -> Void)?
     let adoptSession: (Session) -> Void
-    let dismissRecap: (Item) -> Void
+    let dismissPendingRecap: () -> Void
     @ViewBuilder let sourceReason: (Session, String) -> SourceReason
 
     var body: some View {
+        #if DEBUG
+        let _ = ChatFooterDebugHooks.onMainFooterBody?(key)
+        #endif
         VStack(alignment: .leading, spacing: 0) {
             // Kept outside the spaced inner stack so an empty action bar (0 non-zero chips or hidden while typing)
             // contributes strictly 0 pt height and zero extra gap above the composer.
@@ -304,8 +319,7 @@ private struct ChatMainFooterView<SourceReason: View>: View {
                     dockCards: dockCards,
                     itemManager: itemManager,
                     computerActivity: computerActivity,
-                    storeItemCount: storeItemCount,
-                    storeLastItemID: storeLastItemID,
+                    store: store,
                     findCardSources: findCardSources
                 )
             }
@@ -320,8 +334,7 @@ private struct ChatMainFooterView<SourceReason: View>: View {
                         pendingCards: pendingCards,
                         footerRoom: footerRoom,
                         cardSources: cardSources,
-                        storeItemCount: storeItemCount,
-                        storeLastItemID: storeLastItemID,
+                        store: store,
                         findCardSources: findCardSources
                     )
                 }
@@ -430,7 +443,7 @@ private struct ChatMainFooterView<SourceReason: View>: View {
         }
         .background {
             DraftEmptyWatcher(key: key) { empty in
-                if !empty, let recap = pendingRecap { dismissRecap(recap) } // typing closes it
+                if !empty { dismissPendingRecap() } // typing closes it
             }
         }
     }
@@ -453,8 +466,7 @@ private struct ChatAssistantTaskFooterView: View {
     let dockCards: [DockCard]
     let itemManager: String?
     let computerActivity: ComputerActivity?
-    let storeItemCount: Int
-    let storeLastItemID: String?
+    let store: ChatStore
     let findCardSources: () -> Void
 
     var body: some View {
@@ -464,8 +476,14 @@ private struct ChatAssistantTaskFooterView: View {
         if !mentionOpen {
             QuestionDock(own: dockCards, conversation: conversation, key: key, itemManager: itemManager, room: footerRoom, state: dock, inCall: model.voice?.isLive(on: key) ?? false)
                 .environment(\.cardSources, cardSources)
-                .task(id: CardSourceInputs(cards: dockCards.map(\.id), count: storeItemCount, last: storeLastItemID)) {
-                    if !dockCards.isEmpty { findCardSources() }
+                .background {
+                    if !dockCards.isEmpty {
+                        ChatCardSourcesTaskView(
+                            store: store,
+                            cardIDs: dockCards.map(\.id),
+                            findCardSources: findCardSources
+                        )
+                    }
                 }
                 .transition(.opacity)
         }
@@ -521,19 +539,37 @@ private struct ChatAssistantTaskFooterView: View {
     }
 }
 
+/// Leaf task observer that isolates `store.items` tracking to active card-source resolution so streaming item
+/// mutations do not invalidate `ChatFooter`, `ChatFooterStack`, `ChatMainFooterView`, or sibling chrome (P5).
+private struct ChatCardSourcesTaskView: View {
+    let store: ChatStore
+    let cardIDs: [String]
+    let findCardSources: () -> Void
+
+    var body: some View {
+        Color.clear
+            .task(id: CardSourceInputs(cards: cardIDs, count: store.items.count, last: store.items.last?.id)) {
+                findCardSources()
+            }
+    }
+}
+
 private struct ChatFooterPendingCardsView: View {
     let pendingCards: [PendingCards.Card]
     let footerRoom: FooterRoom
     let cardSources: CardSources
-    let storeItemCount: Int
-    let storeLastItemID: String?
+    let store: ChatStore
     let findCardSources: () -> Void
 
     var body: some View {
         PendingCards(cards: pendingCards, room: footerRoom)
             .environment(\.cardSources, cardSources)
-            .task(id: CardSourceInputs(cards: pendingCards.map(\.id), count: storeItemCount, last: storeLastItemID)) {
-                findCardSources()
+            .background {
+                ChatCardSourcesTaskView(
+                    store: store,
+                    cardIDs: pendingCards.map(\.id),
+                    findCardSources: findCardSources
+                )
             }
     }
 }
@@ -606,19 +642,34 @@ private struct ChatFooterComposerView: View {
 extension ChatView {
     /// A released choice may not be in the two-turn tail yet. Load contiguous, folded pages only on that choice.
     func buildFooter() -> some View {
-        let currentSession = session
+        ChatFooterStack(
+            backgroundActivity: backgroundActivity,
+            viewedAgent: { viewedAgent },
+            viewingHistory: { editBranches.viewingHistory },
+            session: { session },
+            floatsComposer: floatsComposer,
+            leaveSubagent: {
+                if let host { host.leave() } else { view(nil) }
+            },
+            returnToCurrentHistory: {
+                invalidateScrollWork()
+                editBranches.returnToCurrent()
+            },
+            activeFooter: { currentSession in
+                buildActiveFooter(currentSession: currentSession)
+            }
+        )
+    }
+
+    @inline(never) private func buildActiveFooter(currentSession: Session?) -> some View {
         let currentPending = pendingCards
-        let currentDockCards = currentPending.map {
+        let currentDockCards: [DockCard] = (style == .assistant && viewing == nil) ? currentPending.map {
             DockCard(interaction: $0.interaction, enabled: $0.enabled, localOnly: $0.localOnly, blocked: $0.blocked, from: $0.from)
-        }
+        } : []
         let openModel = openAssistantModel
         #if os(iOS)
-        return ChatFooterStack(
-            backgroundActivity: backgroundActivity,
-            viewedAgent: viewedAgent,
-            viewingHistory: editBranches.viewingHistory,
+        return ChatActiveFooterStack(
             session: currentSession,
-            showsArchivedNotice: showsArchivedNotice,
             isRegularWidth: horizontalSizeClass == .regular,
             key: key,
             style: style,
@@ -643,22 +694,13 @@ extension ChatView {
             footerPlan: footerPlan,
             showsFooterModeBar: showsFooterModeBar(),
             canAutoResumeStopped: canAutoResumeStopped(),
-            storeItemCount: store.items.count,
-            storeLastItemID: store.items.last?.id,
-            pendingRecap: pendingRecap,
+            store: store,
             missingSessionReason: currentSession == nil ? model.missingSessionReason(key) : nil,
             composer: { composerField(openAssistantModel: openModel) },
             mentionOpen: $mentionOpen,
             offeredNext: $offeredNext,
             planOpen: $planOpen,
             takeoverCoordinator: takeoverCoordinator,
-            leaveSubagent: {
-                if let host { host.leave() } else { view(nil) }
-            },
-            returnToCurrentHistory: {
-                invalidateScrollWork()
-                editBranches.returnToCurrent()
-            },
             findCardSources: findCardSources,
             openNext: openNext,
             requestMode: requestMode,
@@ -668,16 +710,14 @@ extension ChatView {
                 model.adopt(adopted)
                 switchTo(adopted.key)
             },
-            dismissRecap: { recap in dismissRecap(recap) },
+            dismissPendingRecap: {
+                if let recap = pendingRecap { dismissRecap(recap) }
+            },
             sourceReason: { s, reason in footerSourceReason(s, reason) }
         )
         #else
-        return ChatFooterStack(
-            backgroundActivity: backgroundActivity,
-            viewedAgent: viewedAgent,
-            viewingHistory: editBranches.viewingHistory,
+        return ChatActiveFooterStack(
             session: currentSession,
-            showsArchivedNotice: showsArchivedNotice,
             isRegularWidth: false,
             key: key,
             style: style,
@@ -702,21 +742,12 @@ extension ChatView {
             footerPlan: footerPlan,
             showsFooterModeBar: showsFooterModeBar(),
             canAutoResumeStopped: canAutoResumeStopped(),
-            storeItemCount: store.items.count,
-            storeLastItemID: store.items.last?.id,
-            pendingRecap: pendingRecap,
+            store: store,
             missingSessionReason: currentSession == nil ? model.missingSessionReason(key) : nil,
             composer: { composerField(openAssistantModel: openModel) },
             mentionOpen: $mentionOpen,
             offeredNext: $offeredNext,
             planOpen: $planOpen,
-            leaveSubagent: {
-                if let host { host.leave() } else { view(nil) }
-            },
-            returnToCurrentHistory: {
-                invalidateScrollWork()
-                editBranches.returnToCurrent()
-            },
             findCardSources: findCardSources,
             openNext: openNext,
             requestMode: requestMode,
@@ -726,7 +757,9 @@ extension ChatView {
                 model.adopt(adopted)
                 switchTo(adopted.key)
             },
-            dismissRecap: { recap in dismissRecap(recap) },
+            dismissPendingRecap: {
+                if let recap = pendingRecap { dismissRecap(recap) }
+            },
             sourceReason: { s, reason in footerSourceReason(s, reason) }
         )
         #endif

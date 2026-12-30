@@ -616,7 +616,7 @@ struct ChatView: View {
         let replyModelAgent = liveModelState ? session?.agent : nil
         let activeModelFallback = liveModelState ? session?.modelFallback : nil
         let reportedModels = liveModelState ? session?.reportedModels : nil
-        let transcript = ChatScratch.Transcript(store, frozenCut: frozenCut)
+        let transcript = ChatScratch.Transcript(store, frozenCut: frozenCut, usesPublishedBlocks: usesPublishedBlocks)
         let phoneProcess = phoneProcessActive
         #if os(iOS)
         // All three presentations of Background activity can be outside the chat's environment.
