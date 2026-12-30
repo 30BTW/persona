@@ -272,8 +272,6 @@ func TestStandingCache_CancelExitsImmediatelyAndReleasesHandles(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
 	go func() {
-		defer outerRC.Clear()
-		defer releaseOuterLC()
 		_, callErr := StandingEntriesWithContext(ctx, reopened.S, nil, nil, Params{
 			AsOfDay:           asOf,
 			ResidentBytes:     4096,
@@ -283,6 +281,8 @@ func TestStandingCache_CancelExitsImmediatelyAndReleasesHandles(t *testing.T) {
 			WireApplicability: true,
 			WireSource:        outerSrc,
 		})
+		releaseOuterLC()
+		outerRC.Clear()
 		errCh <- callErr
 	}()
 

@@ -289,10 +289,51 @@ type UserEdit struct {
 // Verdict is one mark on the check page: right, wrong or unsure. Wrong withdraws the entry from every exit at once
 // and keeps it as a counter-example.
 type Verdict struct {
-	Mark string `json:"mark"` // right | wrong | unsure
+	Mark string `json:"mark"` // right | wrong | unsure | disposition
 	At   string `json:"at"`
-	By   string `json:"by"` // user | model
+	By   string `json:"by"` // user | model | supervisor
 	Note string `json:"note,omitempty"`
+	// Disposition is the supervisor's recorded destination. It is audit data,
+	// not a new requirement status; ordinary verdicts leave it nil.
+	Disposition *DispositionRecord `json:"disposition,omitempty"`
+}
+
+// DispositionRecord records where one correction was sent and the operation
+// that decided it. Landed is the supervisor's confirmation of the actual
+// destination write, never a claim that this extension wrote it.
+type DispositionRecord struct {
+	OpID        string `json:"op_id"`
+	Action      string `json:"action"`
+	Destination string `json:"destination,omitempty"`
+	Target      string `json:"target,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Landed      string `json:"landed,omitempty"`
+	PendingDay  string `json:"pending_day,omitempty"`
+	At          string `json:"at"`
+}
+
+// LatestDisposition returns the newest destination audit record, even when a
+// later right/wrong verdict follows it.
+func (e *Entry) LatestDisposition() *DispositionRecord {
+	if e == nil {
+		return nil
+	}
+	for i := len(e.Verdicts) - 1; i >= 0; i-- {
+		if d := e.Verdicts[i].Disposition; d != nil {
+			return d
+		}
+	}
+	return nil
+}
+
+// ResolvedDisposition returns the current destination only when no newer
+// occurrence of the same correction has become pending again.
+func (e *Entry) ResolvedDisposition() *DispositionRecord {
+	d := e.LatestDisposition()
+	if d != nil && FastHotDay(e) > d.PendingDay {
+		return nil
+	}
+	return d
 }
 
 // ExportText is an entry rewritten for an exit, with the hash of the body it was written from (6.4).

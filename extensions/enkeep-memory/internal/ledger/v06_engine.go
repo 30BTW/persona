@@ -1155,20 +1155,19 @@ func HydrateState(s *State, st *store.State) int {
 
 // --- Tiered Governance, Safety Gates, Promotion Rules, Conflict Resolution, Circuit Breaker ---
 
-// IsUserOrSeedConfirmed reports whether r holds explicit T0 user or confirmed-seed authority.
-// Auto-promoted (evidence_auto) and hypothesis seeds (OriginSeedHypothesis) return false.
-func IsUserOrSeedConfirmed(r *LedgerRule) bool {
+// IsExplicitlyConfirmed reports whether a person or supervisor explicitly
+// confirmed the rule. Auto-promoted evidence and hypothesis seeds return false;
+// a user wording edit remains an independent confirmation signal here.
+func IsExplicitlyConfirmed(r *LedgerRule) bool {
 	if r == nil || r.Origin == OriginSeedHypothesis {
 		return false
 	}
-	if r.UserEdited || r.Origin == OriginUserAuthored || r.Origin == OriginSeedConfirmed {
-		return true
-	}
-	if r.ConfirmedBy == "user" || r.ConfirmedBy == "seed" {
-		return true
-	}
-	return r.HardReason == HardUserConfirmed || r.HardReason == HardSeedHard
+	return r.UserEdited || entry.HasExplicitConfirmation(r.Origin, r.ConfirmedBy, r.HardReason)
 }
+
+// IsUserOrSeedConfirmed keeps the existing call sites on the shared authority
+// predicate; supervisor decisions count as explicit confirmation too.
+func IsUserOrSeedConfirmed(r *LedgerRule) bool { return IsExplicitlyConfirmed(r) }
 
 // EffectivePermissionPolarity returns r's permission polarity, classifying deterministically when unset.
 // Any grant_or_relax cue across Text, CompactText, Exception, or Situation locks to PermissionGrantOrRelax.
@@ -3360,7 +3359,7 @@ func (s *State) ResolveConflicts(st *store.State, asOfDay string) []RuleProposal
 				}
 				// Protect confirmed-hard rules and restrictive rules unless winner carries BOTH
 				// explicit user confirmation AND verifiable direct correction wording.
-				if IsConfirmedHardRule(nb) && !(winMeta.userExplicit && winMeta.hasExplicitCue) {
+				if (isSupervisorOwned(nb) || IsConfirmedHardRule(nb)) && !(winMeta.userExplicit && winMeta.hasExplicitCue) {
 					deferredNeighbors = append(deferredNeighbors, nb)
 					continue
 				}

@@ -622,7 +622,9 @@ func TestAllFiveWithdrawalEntriesImmediateZeroLeakAndNoInFlightBackfill(t *testi
 	}
 
 	// 6. End-to-end in-flight backfill protection via app.invalidateMemoryCaches (guards ClearPagePoolCache call).
-	// Run on an isolated app so prior v4Action warmMemoryPoolAsync goroutines cannot race with PagePoolCacheStats.
+	// The pool counters are process-wide even though the in-flight case uses an isolated app.
+	// Drain the parent's withdrawal-triggered recall and served work before counting.
+	waitForTestBackground(a)
 	t.Run("inflight_invalidate_no_backfill", func(t *testing.T) {
 		a2, st2 := toolApp(t)
 		st2.S.Entries = map[string]*entry.Entry{

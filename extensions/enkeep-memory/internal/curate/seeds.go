@@ -382,7 +382,7 @@ func (c *Curator) ImportSeeds(ctx context.Context, f SeedFormat, apply bool, wai
 					if ls == nil {
 						ls = c.loadLedger()
 					}
-					if existing := ls.Resolve(old.LedgerRef); existing != nil && !existing.UserEdited {
+					if existing := ls.Resolve(old.LedgerRef); existing != nil && !existing.UserEdited && !ledger.IsSupervisorOwned(existing) {
 						existing.Text = it.Text
 						existing.CompactText = ""
 						if !isHyp {

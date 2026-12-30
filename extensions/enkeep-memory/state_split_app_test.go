@@ -55,9 +55,9 @@ func seedSplitApp(t *testing.T, a *app, st *store.Store) {
 	}
 	a.c.Publish()
 	st.Unlock()
-	// Let the background publish refresh finish: it invalidates the memory caches once, after which the tests
-	// measure what their own events change.
-	a.DrainPublish()
+	// Let the background publish, recall index and recall-triggered rebuild finish
+	// before the tests measure what their own events change.
+	waitForTestBackground(a)
 }
 
 func memoryPageJSON(t *testing.T, a *app) string {

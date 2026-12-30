@@ -116,6 +116,8 @@
           "enkeep_seed_preview",
           "enkeep_overview_status",
           "enkeep_rule_list",
+          "enkeep_correction_list",
+          "enkeep_correction_decide",
           "enkeep_rulebook_render",
           "enkeep_tension_brief",
           "enkeep_rerun",
@@ -143,6 +145,10 @@
             "reversible": true,
             "resource_arg": "rulebook",
             "ledger": "rulebook"
+          },
+          {
+            "action": "enkeep_correction_decide",
+            "reversible": true
           }
         ]
       }

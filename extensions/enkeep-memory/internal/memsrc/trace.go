@@ -2217,7 +2217,7 @@ func attachShortFallback(dst *Candidate, sec Candidate) {
 	if dst == nil || strings.TrimSpace(sec.Text) == "" {
 		return
 	}
-	if !(sec.UserOwned || sec.SeedConfirmed || sec.UserEdited || sec.IsConfirmedHard() || sec.ConfirmedBy == "user" || sec.ConfirmedBy == "seed") {
+	if !(sec.UserOwned || sec.SeedConfirmed || sec.UserEdited || sec.IsConfirmedHard() || entry.HasConfirmedBy(sec.ConfirmedBy)) {
 		return
 	}
 	if len(sec.Text) >= len(dst.Text) {

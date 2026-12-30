@@ -362,6 +362,16 @@ const (
 
 func newApp() *app { return &app{schedWakeCh: make(chan struct{}, 1)} }
 
+func serveStoreOpenOptions() store.OpenOptions {
+	return store.OpenOptions{
+		LazyEvidence:       true,
+		LazyLedgers:        true,
+		LazyMemberSummary:  true,
+		SlimServeEntries:   true,
+		BuildGraphHotIndex: buildServeGraphHotIndex,
+	}
+}
+
 func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
 	cfg, err := parseAppConfig(in.InitializeParams.Config)
 	if err != nil {
@@ -385,13 +395,7 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 	if n := store.StartupStateBytes(dir); n > 0 {
 		memguard.PrepareStartupLimit(n) // the split layout hydrates its sidecars too
 	}
-	st, err := store.OpenWithOptions(dir, store.OpenOptions{
-		LazyEvidence:       true,
-		LazyLedgers:        true,
-		LazyMemberSummary:  true,
-		SlimServeEntries:   true,
-		BuildGraphHotIndex: buildServeGraphHotIndex,
-	})
+	st, err := store.OpenWithOptions(dir, serveStoreOpenOptions())
 	if err != nil {
 		releaseServeLock(a.serveLock)
 		a.serveLock = nil
@@ -3987,7 +3991,8 @@ func (a *app) runLedgerMap(ctx context.Context, asOfDay string, skipModel bool, 
 		snap = a.c.St.ReadProjection(time.Now())
 		a.c.St.Unlock()
 	}
-	ls := h.Snapshot().Clone()
+	startLedger := h.Snapshot()
+	ls := startLedger.Clone()
 	var m model.Model
 	if !skipModel {
 		m = a.c.Model
@@ -4016,6 +4021,9 @@ func (a *app) runLedgerMap(ctx context.Context, asOfDay string, skipModel bool, 
 		return res, curate.ErrBusy // a daily pass began meanwhile: its commit would write over this map
 	}
 	if uerr := h.Update(func(cur *ledger.State) (bool, error) {
+		if h.Snapshot() != startLedger {
+			return false, curate.ErrBusy
+		}
 		*cur = *ls
 		return true, nil
 	}); uerr != nil {

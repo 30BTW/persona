@@ -535,6 +535,9 @@ func SetFastHot(e *Entry, day string) {
 	if e == nil || day == "" {
 		return
 	}
+	if d := e.LatestDisposition(); d != nil && day <= d.PendingDay {
+		return
+	}
 	e.Flags = slices.DeleteFunc(e.Flags, func(f string) bool { return strings.HasPrefix(f, FlagFastHot) })
 	e.Flags = append(e.Flags, FlagFastHot+day)
 }

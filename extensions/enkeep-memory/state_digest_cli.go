@@ -227,10 +227,11 @@ type stateDigestDiffReport struct {
 
 // verdictCorePayload mirrors entry.Verdict with fields ordered lexicographically by JSON key.
 type verdictCorePayload struct {
-	At   string `json:"at"`
-	By   string `json:"by"`
-	Mark string `json:"mark"`
-	Note string `json:"note,omitempty"`
+	At          string                   `json:"at"`
+	By          string                   `json:"by"`
+	Disposition *entry.DispositionRecord `json:"disposition,omitempty"`
+	Mark        string                   `json:"mark"`
+	Note        string                   `json:"note,omitempty"`
 }
 
 // corrCorePayload mirrors entry.Correction minus Entry and Issue, ordered lexicographically by JSON key.
@@ -640,10 +641,11 @@ func marshalCorrectionCore(c *entry.Correction) ([]byte, error) {
 		p.Verdicts = make([]verdictCorePayload, len(c.Verdicts))
 		for i, v := range c.Verdicts {
 			p.Verdicts[i] = verdictCorePayload{
-				At:   v.At,
-				By:   v.By,
-				Mark: v.Mark,
-				Note: v.Note,
+				At:          v.At,
+				By:          v.By,
+				Disposition: v.Disposition,
+				Mark:        v.Mark,
+				Note:        v.Note,
 			}
 		}
 	}

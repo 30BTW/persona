@@ -207,6 +207,7 @@ type RetirementOperation struct {
 	LedgerUndoneAt     string                   `json:"ledger_undone_at,omitempty"`
 	UndoneAt           string                   `json:"undone_at,omitempty"`
 	UndoResult         *UndoSummary             `json:"undo_result,omitempty"`
+	Disposition        *DispositionState        `json:"disposition,omitempty"`
 }
 
 // Clone returns a deep copy of op so callers never alias slices or pointers inside an immutable State snapshot.
@@ -239,6 +240,7 @@ func (op RetirementOperation) Clone() RetirementOperation {
 		cp := op.UndoResult.Clone()
 		op.UndoResult = &cp
 	}
+	op.Disposition = cloneDispositionState(op.Disposition)
 	return op
 }
 
@@ -432,7 +434,7 @@ func (s *State) pruneRetirementOpsExcept(keepOpID string, allowActiveFallback bo
 		// finalized remains available for an immediate idempotent repeat undo).
 		for i := range s.RetirementOps {
 			op := s.RetirementOps[i]
-			if op.UndoneAt != "" && (keep == "" || op.ID != keep) {
+			if op.Kind != DispositionKind && op.UndoneAt != "" && (keep == "" || op.ID != keep) {
 				evictIdx = i
 				break
 			}
@@ -445,7 +447,7 @@ func (s *State) pruneRetirementOpsExcept(keepOpID string, allowActiveFallback bo
 		if evictIdx < 0 && allowActiveFallback {
 			for i := range s.RetirementOps {
 				op := s.RetirementOps[i]
-				if !op.isHalfUndone() && (keep == "" || op.ID != keep) {
+				if op.Kind != DispositionKind && !op.isHalfUndone() && (keep == "" || op.ID != keep) {
 					evictIdx = i
 					break
 				}
@@ -502,7 +504,7 @@ func (s *State) RecentUndoableRetirementOps(limit int) []RetirementOperation {
 	var out []RetirementOperation
 	for i := len(s.RetirementOps) - 1; i >= 0 && len(out) < limit; i-- {
 		op := s.RetirementOps[i]
-		if op.UndoneAt != "" {
+		if op.Kind == DispositionKind || op.UndoneAt != "" {
 			continue
 		}
 		if len(op.Rules) == 0 && len(op.Claims) == 0 && len(op.PortraitTombstones) == 0 && len(op.LedgerTombstones) == 0 {
@@ -1067,6 +1069,7 @@ func (s *State) RestoreRetiredRule(id string, targetStatus RuleStatus, by, at st
 	restoredAt := strings.TrimSpace(at)
 
 	r.Status = targetStatus
+	r.SupervisorDecidedAt = ""
 	if targetStatus == StatusHard {
 		r.HardReason = HardUserConfirmed
 	} else {

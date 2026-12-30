@@ -2973,7 +2973,8 @@ func (c *Curator) applyHighLeverage(p *store.Proposal, ch Change, run string, du
 			changed := false
 			switch {
 			case ch.Action == "merge" && len(ch.MergeRules) > 0:
-				if err := ls.MergeRules(ch.RuleID, ch.MergeRules, ch.TargetText, "", "", nil, today); err != nil {
+				if err := ls.MergeRules(ch.RuleID, ch.MergeRules, ch.TargetText, "", "", nil, today,
+					ledger.MergeOptions{Actor: "user"}); err != nil {
 					return err
 				}
 				changed = true

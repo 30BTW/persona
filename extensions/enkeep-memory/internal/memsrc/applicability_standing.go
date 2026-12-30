@@ -548,7 +548,7 @@ func isUserSovereignStanding(c Candidate) bool {
 	if strings.EqualFold(strings.TrimSpace(c.Origin), "seed_hypothesis") {
 		return false
 	}
-	return c.IsConfirmedHard() || c.ConfirmedBy == "user" || c.ConfirmedBy == "seed"
+	return c.IsConfirmedHard() || entry.HasConfirmedBy(c.ConfirmedBy)
 }
 
 // strictIdentityCoverID checks direct standing identity (exact ID, exact

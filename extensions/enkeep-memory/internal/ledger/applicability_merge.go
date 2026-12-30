@@ -840,7 +840,7 @@ func deterministicCompactScopedForRule(r *LedgerRule) string {
 func ensureDeterministicCompactsScoped(s *State) int {
 	n := 0
 	for _, r := range s.Sorted(func(r *LedgerRule) bool {
-		return r.MergedInto == "" && r.Status.StandingEligible() && !r.UserEdited && strings.TrimSpace(r.CompactText) == ""
+		return r.MergedInto == "" && r.Status.StandingEligible() && !r.UserEdited && !isSupervisorOwned(r) && strings.TrimSpace(r.CompactText) == ""
 	}) {
 		r.CompactText = deterministicCompactScopedForRule(r)
 		if r.CompactText != "" {

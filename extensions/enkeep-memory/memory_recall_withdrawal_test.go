@@ -53,10 +53,14 @@ func recallHasID(resp *memsrc.RecallResponse, id string) bool {
 	return false
 }
 
-func newWithdrawalTestApp(t *testing.T, state *store.State) (*app, *store.Store, *curate.Curator, string) {
+func newWithdrawalTestApp(t *testing.T, state *store.State, openOptions ...store.OpenOptions) (*app, *store.Store, *curate.Curator, string) {
 	t.Helper()
 	dir := t.TempDir()
-	st, err := store.Open(dir)
+	opts := store.OpenOptions{}
+	if len(openOptions) > 0 {
+		opts = openOptions[0]
+	}
+	st, err := store.OpenWithOptions(dir, opts)
 	if err != nil {
 		t.Fatalf("store.Open: %v", err)
 	}

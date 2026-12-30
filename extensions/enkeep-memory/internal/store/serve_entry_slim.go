@@ -694,7 +694,9 @@ func stripEntryColdFieldsInPlace(e *entry.Entry) (coldLazyMeta, bool) {
 		if needVerdictTrim {
 			vs := make([]entry.Verdict, len(e.Verdicts))
 			for i, v := range e.Verdicts {
-				vs[i] = entry.Verdict{Mark: v.Mark, By: v.By}
+				vs[i] = v
+				vs[i].Note = ""
+				vs[i].At = ""
 			}
 			e.Verdicts = vs
 			stripped = true
@@ -806,6 +808,10 @@ func restoreEntryColdFieldsInPlace(dst, src *entry.Entry) {
 			}
 			if vs[i].At == "" {
 				vs[i].At = src.Verdicts[i].At
+			}
+			if vs[i].Disposition == nil && src.Verdicts[i].Disposition != nil {
+				d := *src.Verdicts[i].Disposition
+				vs[i].Disposition = &d
 			}
 		}
 		dst.Verdicts = vs

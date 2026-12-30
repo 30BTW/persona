@@ -94,12 +94,31 @@ func hardBadge(t tr, r *ledger.LedgerRule, standing bool) *wire.Badge {
 
 // hardOriginLine explains where a required rule came from on the detail page.
 func (t tr) hardOriginLine(r *ledger.LedgerRule) string {
-	if r == nil || r.Status != ledger.StatusHard {
+	if r == nil {
+		return ""
+	}
+	if r.Status != ledger.StatusHard {
+		if r.UserConfirmedText != "" && r.Text == r.UserConfirmedText {
+			return t.s("用户确认过这句，主管改过它的级别；当前正文不是用户亲自编辑。",
+				"User confirmed this wording; a supervisor changed its required level. The text was not personally edited by the user.")
+		}
 		return ""
 	}
 	if isViolationPromotedHard(r) {
 		return t.s("因近期多次不符合而自动调整为必须遵守，不是你明确确认的要求；可以一键改回日常要求。",
 			"Adjusted to required after repeated mismatches; this is not a requirement you confirmed explicitly. Change it back to everyday in one tap.")
+	}
+	if r.ConfirmedBy == ledger.ConfirmedBySupervisor || r.HardReason == ledger.HardSupervisorConfirmed {
+		if r.UserConfirmedText != "" {
+			if r.Text == r.UserConfirmedText {
+				return t.s("用户确认过这句，主管改过它的级别；当前正文不是用户亲自编辑。",
+					"User confirmed this wording; a supervisor changed its required level. The text was not personally edited by the user.")
+			}
+			return t.s("用户确认过原文，主管改过措辞；当前正文不是用户亲自编辑。",
+				"User confirmed the original wording; a supervisor revised it. The current text was not personally edited by the user.")
+		}
+		return t.s("必须遵守：主管核定，不代表用户本人确认。",
+			"Required: supervisor decision, not a confirmation by the user.")
 	}
 	who := strings.TrimSpace(r.HardReason)
 	if who == "" {

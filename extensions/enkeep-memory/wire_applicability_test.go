@@ -1038,6 +1038,8 @@ func TestAppWireApplicabilityStatusExcludesNonServingPoolWhenSelfcardAtlasActive
 	if err := a.UpdateConfig(json.RawMessage(`{"wire_applicability":true,"selfcard_atlas":true}`)); err != nil {
 		t.Fatalf("UpdateConfig(wire+w2): %v", err)
 	}
+	waitForTestBackground(a)
+	memsrc.ClearPagePoolCache()
 
 	snap := a.c.Live.Snapshot()
 	if snap == nil || snap.State == nil {
@@ -1047,7 +1049,8 @@ func TestAppWireApplicabilityStatusExcludesNonServingPoolWhenSelfcardAtlasActive
 	// Background warm populates the shared wireBacking=true poolBase once,
 	// without recording a non-serving standard pool onto the audit board.
 	_, _, buildsBefore := memsrc.PagePoolCacheStats()
-	a.warmMemoryPoolForSnapshot(snap.State)
+	a.servedChanged(false, "test")
+	a.waitWarmPool()
 	_, _, buildsAfterWarm := memsrc.PagePoolCacheStats()
 	if buildsAfterWarm != buildsBefore+1 {
 		t.Fatalf("warm must build poolBase once: before=%d after=%d", buildsBefore, buildsAfterWarm)

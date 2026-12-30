@@ -293,7 +293,7 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 		} else {
 			if mode == ApplicabilityMergeShadow {
 				for _, r := range s.Sorted(func(r *LedgerRule) bool {
-					return r.MergedInto == "" && r.Status.StandingEligible() && !r.UserEdited && strings.TrimSpace(r.CompactText) == ""
+					return r.MergedInto == "" && r.Status.StandingEligible() && !r.UserEdited && !isSupervisorOwned(r) && strings.TrimSpace(r.CompactText) == ""
 				}) {
 					legacy := compactPolesText(r.Poles)
 					if legacy == "" {
@@ -674,7 +674,7 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 			}
 			situation := cleanModelText(cp.Situation, "", lang, &res.ScriptContaminated)
 			applyRuleMeta(r, clipRunes(situation, mapSituationMaxRunes), cp.ScenarioTags)
-			if r.UserEdited || r.Status == StatusHard {
+			if r.UserEdited || r.Status == StatusHard || isSupervisorOwned(r) {
 				continue
 			}
 			ct := cleanModelText(cp.CompactText, "", lang, &res.ScriptContaminated)
@@ -716,7 +716,7 @@ func Map(ctx context.Context, st *store.State, s *State, opt MapOptions) (*MapRe
 	} else {
 		if mode == ApplicabilityMergeShadow {
 			for _, r := range s.Sorted(func(r *LedgerRule) bool {
-				return r.MergedInto == "" && r.Status.StandingEligible() && !r.UserEdited && strings.TrimSpace(r.CompactText) == ""
+				return r.MergedInto == "" && r.Status.StandingEligible() && !r.UserEdited && !isSupervisorOwned(r) && strings.TrimSpace(r.CompactText) == ""
 			}) {
 				legacy := compactPolesText(r.Poles)
 				if legacy == "" {
@@ -1277,7 +1277,7 @@ func enrichSharpenProposals(props []RuleProposal, r *LedgerRule, situation, coun
 func ensureDeterministicCompacts(s *State) int {
 	n := 0
 	for _, r := range s.Sorted(func(r *LedgerRule) bool {
-		return r.MergedInto == "" && r.Status.StandingEligible() && !r.UserEdited && strings.TrimSpace(r.CompactText) == ""
+		return r.MergedInto == "" && r.Status.StandingEligible() && !r.UserEdited && !isSupervisorOwned(r) && strings.TrimSpace(r.CompactText) == ""
 	}) {
 		if poles := compactPolesText(r.Poles); poles != "" {
 			r.CompactText = poles

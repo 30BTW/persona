@@ -534,12 +534,16 @@ func TestWritePoliciesMatchInitializeManifest(t *testing.T) {
 	var actions []string
 	for _, p := range c.WritePolicies {
 		actions = append(actions, p.Action)
-		if p != (policy{Action: p.Action, Reversible: true, ResourceArg: "rulebook", Ledger: "rulebook"}) {
+		if p.Action == "enkeep_correction_decide" {
+			if !p.Reversible || p.ResourceArg != "" || p.Ledger != "" {
+				t.Errorf("correction policy %+v must be reversible without a managed rulebook ledger", p)
+			}
+		} else if p != (policy{Action: p.Action, Reversible: true, ResourceArg: "rulebook", Ledger: "rulebook"}) {
 			t.Errorf("policy %+v is not {reversible, rulebook, rulebook}", p)
 		}
 	}
 	sort.Strings(actions)
-	if want := []string{"enkeep_rule_import", "enkeep_rule_retire", "enkeep_rule_upsert"}; !reflect.DeepEqual(actions, want) {
+	if want := []string{"enkeep_correction_decide", "enkeep_rule_import", "enkeep_rule_retire", "enkeep_rule_upsert"}; !reflect.DeepEqual(actions, want) {
 		t.Fatalf("write_policies actions = %v, want %v", actions, want)
 	}
 
@@ -576,15 +580,17 @@ func TestWritePoliciesMatchInitializeManifest(t *testing.T) {
 		if err := json.Unmarshal(raw, &sch); err != nil {
 			t.Fatal(err)
 		}
-		if sch.Properties["rulebook"]["type"] != "string" {
-			t.Errorf("%s has no top-level string rulebook argument", act)
-		}
-		required := false
-		for _, r := range sch.Required {
-			required = required || r == "rulebook"
-		}
-		if !required {
-			t.Errorf("%s does not require rulebook", act)
+		if act != "enkeep_correction_decide" {
+			if sch.Properties["rulebook"]["type"] != "string" {
+				t.Errorf("%s has no top-level string rulebook argument", act)
+			}
+			required := false
+			for _, r := range sch.Required {
+				required = required || r == "rulebook"
+			}
+			if !required {
+				t.Errorf("%s does not require rulebook", act)
+			}
 		}
 	}
 	hasScope := false

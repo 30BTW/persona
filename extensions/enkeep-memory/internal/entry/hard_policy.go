@@ -6,14 +6,69 @@ import (
 	"time"
 )
 
-// IsConfirmedHardLedger is the shared predicate for explicit user or confirmed-seed
-// authority on a hard ledger rule. The confirmation branches deliberately use exact,
-// untrimmed, case-sensitive values so callers do not silently widen the existing
-// definition of confirmation. The status gate itself is also exact.
+const (
+	ConfirmedBySupervisor  = "supervisor"
+	HardReasonSupervisor   = "supervisor_confirmed"
+	DispositionVerdictMark = "disposition"
+)
+
+// HasConfirmedBy is the exact confirmed_by test shared by standing/recall.
+func HasConfirmedBy(confirmedBy string) bool {
+	switch confirmedBy {
+	case "user", "seed", ConfirmedBySupervisor:
+		return true
+	}
+	return false
+}
+
+// HasNormalizedSovereignConfirmation preserves the older case-insensitive,
+// trimmed origin/confirmed_by test used by supersession, plus supervisor.
+func HasNormalizedSovereignConfirmation(origin, confirmedBy string) bool {
+	switch strings.ToLower(strings.TrimSpace(origin)) {
+	case "user_authored", "seed_confirmed":
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(confirmedBy)) {
+	case "user", "seed", ConfirmedBySupervisor:
+		return true
+	}
+	return false
+}
+
+// HasPrivacyOwnership preserves the privacy projector's narrower legacy ownership
+// rule and treats supervisor decisions with the same care, without broadening
+// it to seed confirmed_by or hard_reason values.
+func HasPrivacyOwnership(origin, confirmedBy string) bool {
+	if origin == "user_authored" || origin == "seed_confirmed" {
+		return true
+	}
+	return confirmedBy == "user" || confirmedBy == ConfirmedBySupervisor
+}
+
+// HasExplicitConfirmation reports whether a person or supervisor explicitly
+// confirmed the wording/status. It deliberately excludes a wording edit:
+// callers decide separately whether UserEdited implies confirmation.
+func HasExplicitConfirmation(origin, confirmedBy, hardReason string) bool {
+	if origin == "user_authored" || origin == "seed_confirmed" {
+		return true
+	}
+	if HasConfirmedBy(confirmedBy) {
+		return true
+	}
+	switch hardReason {
+	case "user_confirmed", "seed_hard", HardReasonSupervisor:
+		return true
+	}
+	return false
+}
+
+// IsConfirmedHardLedger is the shared predicate for explicitly confirmed hard
+// ledger rules. The confirmation branches deliberately use exact values so
+// callers do not silently widen the definition. The status gate is exact too.
 //
-// This mirrors the ledger's user/seed confirmation rule and adds only the hard-status
-// requirement. In particular, a hypothesis seed is never confirmed here, even when it
-// carries a wording edit or another confirmation-like field.
+// This mirrors the ledger confirmation rule and adds only the hard-status
+// requirement. In particular, a hypothesis seed is never confirmed here, even
+// when it carries a wording edit or another confirmation-like field.
 func IsConfirmedHardLedger(status, origin, confirmedBy, hardReason string, userEdited bool) bool {
 	if status != LedgerStatusHard {
 		return false
@@ -21,13 +76,7 @@ func IsConfirmedHardLedger(status, origin, confirmedBy, hardReason string, userE
 	if origin == "seed_hypothesis" {
 		return false
 	}
-	if userEdited || origin == "user_authored" || origin == "seed_confirmed" {
-		return true
-	}
-	if confirmedBy == "user" || confirmedBy == "seed" {
-		return true
-	}
-	return hardReason == "user_confirmed" || hardReason == "seed_hard"
+	return userEdited || HasExplicitConfirmation(origin, confirmedBy, hardReason)
 }
 
 // IsAutoHardLedger reports whether a rule is hard without explicit user or confirmed-seed

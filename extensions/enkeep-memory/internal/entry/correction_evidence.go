@@ -330,11 +330,7 @@ func ResidentLedgerItemCanExertSupersession(it ResidentLedgerItem) bool {
 	if IsAdhocIncidentShellText(txt) || IsAssistantReportingScriptText(txt) {
 		return false
 	}
-	userOrSeed := it.UserEdited ||
-		strings.EqualFold(strings.TrimSpace(it.ConfirmedBy), "user") ||
-		strings.EqualFold(strings.TrimSpace(it.ConfirmedBy), "seed") ||
-		strings.EqualFold(strings.TrimSpace(it.Origin), "user_authored") ||
-		strings.EqualFold(strings.TrimSpace(it.Origin), "seed_confirmed")
+	userOrSeed := it.UserEdited || HasNormalizedSovereignConfirmation(it.Origin, it.ConfirmedBy)
 	if !userOrSeed && NormalizePermissionPolarity(it.PermissionPolarity) == PermissionGrantOrRelax {
 		return false
 	}
@@ -401,10 +397,7 @@ func CanReopenSupersededStanding(it ResidentLedgerItem) (qualified bool, reason 
 	if isAutoHard {
 		safetyReason = ExitReasonAutoHardSafetyBlocked
 	}
-	userOrSeed := it.UserEdited ||
-		it.Origin == "user_authored" || it.Origin == "seed_confirmed" ||
-		it.ConfirmedBy == "user" || it.ConfirmedBy == "seed" ||
-		it.HardReason == "user_confirmed" || it.HardReason == "seed_hard"
+	userOrSeed := it.UserEdited || HasExplicitConfirmation(it.Origin, it.ConfirmedBy, it.HardReason)
 
 	if !userOrSeed {
 		if IsAdhocIncidentShellText(it.Text) || (strings.TrimSpace(it.CompactText) != "" && IsAdhocIncidentShellText(it.CompactText)) {

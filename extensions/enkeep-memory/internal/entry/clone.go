@@ -78,6 +78,12 @@ func (e *Entry) Clone() *Entry {
 	}
 	if e.Verdicts != nil {
 		cp.Verdicts = slices.Clone(e.Verdicts)
+		for i := range cp.Verdicts {
+			if d := cp.Verdicts[i].Disposition; d != nil {
+				dc := *d
+				cp.Verdicts[i].Disposition = &dc
+			}
+		}
 	}
 	if e.Export != nil {
 		ex := *e.Export

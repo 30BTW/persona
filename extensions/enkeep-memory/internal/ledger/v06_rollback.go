@@ -1,5 +1,7 @@
 package ledger
 
+import "github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
+
 // v0.6 -> 0.5.4 lossless rollback of ledger-state.json.
 //
 // The rollback runs while the 0.6 binary is still installed. It removes every v0.6-only omitempty field so a
@@ -14,19 +16,11 @@ func IsAutoPromotionMethod(method string) bool {
 	return method == PromotionMethod1107Strict || method == PromotionMethod2w2sRelaxed
 }
 
-// explicitlyConfirmed reports whether r holds an explicit user or confirmed-seed decision that a rollback must
-// keep. Unlike IsUserOrSeedConfirmed it does not treat a wording edit (UserEdited) as a status confirmation.
+// explicitlyConfirmed reports whether r holds an explicit user, seed or
+// supervisor decision that a rollback must keep. Unlike IsExplicitlyConfirmed
+// it does not treat a wording edit (UserEdited) as a status confirmation.
 func explicitlyConfirmed(r *LedgerRule) bool {
-	if r == nil {
-		return false
-	}
-	if r.Origin == OriginUserAuthored || r.Origin == OriginSeedConfirmed {
-		return true
-	}
-	if r.ConfirmedBy == "user" || r.ConfirmedBy == "seed" {
-		return true
-	}
-	return r.HardReason == HardUserConfirmed || r.HardReason == HardSeedHard
+	return r != nil && entry.HasExplicitConfirmation(r.Origin, r.ConfirmedBy, r.HardReason)
 }
 
 // RollbackV06Stats counts what RollbackV06 changed.
