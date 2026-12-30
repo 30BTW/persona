@@ -1,6 +1,7 @@
 package localext
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -298,4 +299,136 @@ func TestMemoryDreamUndoReceiptSurvivesExpiryBeforePrune(t *testing.T) {
 	f.run(f.undo(op), "undone")
 	f.now = f.now.Add(2 * time.Hour)
 	f.run(f.undo(op), "undone")
+}
+
+func (f dreamChangeFixture) noStages() {
+	f.t.Helper()
+	entries, err := os.ReadDir(f.dir)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".persona-dream-") {
+			f.t.Fatalf("stage left behind: %s", entry.Name())
+		}
+	}
+}
+
+// A file system without RENAME_NOREPLACE (GPFS returns EINVAL) must still publish the first note and
+// index through the link fallback, and undo must keep working after it.
+func TestMemoryDreamChangePublishesFirstNoteWithoutRenameNoReplace(t *testing.T) {
+	f := newDreamChangeFixture(t)
+	previous := dreamRenameNoReplace
+	dreamRenameNoReplace = func(*os.Root, string, string) error { return ErrNoReplaceRename }
+	t.Cleanup(func() { dreamRenameNoReplace = previous })
+
+	first := f.op(14, "Keep answers short.")
+	f.run(first, "applied")
+	if got := f.read(); got["body"] != first.Content || !memoryIndexHas(got["index"].(string), DreamNoteName) {
+		t.Fatalf("first note without rename-no-replace = %+v", got)
+	}
+	f.noStages()
+	second := f.op(15, "Use metric units.")
+	f.run(second, "applied")
+	if got := f.read(); got["body"] != second.Content {
+		t.Fatalf("second note without rename-no-replace = %+v", got)
+	}
+	f.run(f.undo(second), "undone")
+	if got := f.read(); got["body"] != first.Content {
+		t.Fatalf("undo without rename-no-replace = %+v", got)
+	}
+	f.noStages()
+}
+
+// A publish interrupted between the link and the stage removal leaves both names: the retry must
+// recognize the linked file by its receipt stamp, publish the other half, and clean the stage up.
+func TestMemoryDreamChangeRetryAfterLinkedStageLeftBehind(t *testing.T) {
+	f := newDreamChangeFixture(t)
+	previous := dreamRenameNoReplace
+	dreamRenameNoReplace = func(*os.Root, string, string) error { return ErrNoReplaceRename }
+	t.Cleanup(func() { dreamRenameNoReplace = previous })
+
+	op := f.op(16, "Reply briefly.")
+	disk := f.disk(op)
+	r, err := disk.prepareApply(dreamDigest(op.Revision+":"+op.Content), op.Revision, op.Content)
+	if err != nil || r.Phase != dreamApplying {
+		t.Fatalf("prepare apply = %+v, %v", r, err)
+	}
+	stage := disk.stage(dreamIndex, r.Phase)
+	staged, err := disk.readyStage(stage, dreamIndexLimit, r.Applied[dreamIndex].text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Applied[dreamIndex] = staged
+	if err := r.save(disk.ledger, disk.id); err != nil {
+		t.Fatal(err)
+	}
+	if err := disk.memory.Link(stage, memoryIndexName); err != nil {
+		t.Fatal(err)
+	}
+	resume := op
+	resume.ResumeOnly = true
+	f.run(resume, "applied")
+	if got := f.read(); got["body"] != op.Content || !memoryIndexHas(got["index"].(string), DreamNoteName) {
+		t.Fatalf("resume after a left-over stage = %+v", got)
+	}
+	f.noStages()
+}
+
+func TestMemoryDreamPublishNewWithoutRenameNoReplace(t *testing.T) {
+	previous := dreamRenameNoReplace
+	dreamRenameNoReplace = func(*os.Root, string, string) error { return ErrNoReplaceRename }
+	t.Cleanup(func() { dreamRenameNoReplace = previous })
+	for _, tc := range []struct {
+		name     string
+		existing bool
+		linkErr  error
+		want     func(error) bool
+	}{
+		{"free name", false, nil, func(err error) bool { return err == nil }},
+		{"taken name", true, nil, func(err error) bool { return errors.Is(err, os.ErrExist) }},
+		{"no hard links", false, &os.LinkError{Op: "link", Old: "stage", New: "note", Err: errors.New("operation not supported")},
+			func(err error) bool { return err != nil && !dreamConflict(err) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			if err := os.WriteFile(filepath.Join(dir, "stage"), []byte("new\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.existing {
+				if err := os.WriteFile(filepath.Join(dir, "note"), []byte("existing\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.linkErr != nil {
+				previousLink := dreamLink
+				dreamLink = func(*os.Root, string, string) error { return tc.linkErr }
+				t.Cleanup(func() { dreamLink = previousLink })
+			}
+			err = dreamDiskChange{memory: root}.publishNew("note", "stage")
+			if !tc.want(err) {
+				t.Fatalf("publishNew = %v", err)
+			}
+			if tc.existing {
+				if data, rerr := os.ReadFile(filepath.Join(dir, "note")); rerr != nil || string(data) != "existing\n" {
+					t.Fatalf("existing note replaced: %q, %v", data, rerr)
+				}
+				return
+			}
+			if err != nil {
+				return
+			}
+			if data, rerr := os.ReadFile(filepath.Join(dir, "note")); rerr != nil || string(data) != "new\n" {
+				t.Fatalf("published note = %q, %v", data, rerr)
+			}
+			if _, serr := os.Lstat(filepath.Join(dir, "stage")); !errors.Is(serr, os.ErrNotExist) {
+				t.Fatalf("stage still present after publish: %v", serr)
+			}
+		})
+	}
 }

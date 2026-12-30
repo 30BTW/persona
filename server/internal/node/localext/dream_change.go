@@ -40,6 +40,10 @@ var (
 	dreamOperationID = lazyre.New(`^[0-9]{13}-[a-fA-F0-9]{16,64}$`)
 	errDreamChanged  = errors.New("memory changed during organization")
 	errDreamFileKind = errors.New("invalid file for memory organization")
+
+	// The publish primitives; tests replace them to stand in for a file system without one of them.
+	dreamRenameNoReplace = rootRenameNoReplace
+	dreamLink            = func(root *os.Root, oldname, newname string) error { return root.Link(oldname, newname) }
 )
 
 type dreamFileImage struct {
@@ -495,7 +499,7 @@ func (c dreamDiskChange) prepareUndo(r *dreamReceipt) error {
 }
 
 func dreamConflict(err error) bool {
-	return errors.Is(err, errDreamChanged) || errors.Is(err, errDreamFileKind) || errors.Is(err, os.ErrExist) || errors.Is(err, ErrNoReplaceRename)
+	return errors.Is(err, errDreamChanged) || errors.Is(err, errDreamFileKind) || errors.Is(err, os.ErrExist)
 }
 
 func (c dreamDiskChange) hasPublishedApply(r *dreamReceipt) (bool, error) {
@@ -680,7 +684,7 @@ func (c dreamDiskChange) publish(i int, expected, target dreamFileImage, stage s
 	case expected.Content == nil:
 		// Consuming the stage and publishing the file are one operation. If the owner deletes the file
 		// before a retry, the absent stage witnesses that we must leave the file absent.
-		err = rootRenameNoReplace(c.memory, stage, f.name)
+		err = c.publishNew(f.name, stage)
 	default:
 		err = c.memory.Rename(stage, f.name)
 	}
@@ -688,6 +692,23 @@ func (c dreamDiskChange) publish(i int, expected, target dreamFileImage, stage s
 		syncDreamDirectory(c.memory)
 	}
 	return err
+}
+
+// publishNew moves stage to name only while name is absent. A file system may refuse a rename that
+// never replaces (RENAME_NOREPLACE returns EINVAL, as on GPFS): there a hard link refuses an existing
+// name the same way, and removing the stage afterwards consumes it as the witness retries rely on.
+// Both names exist only between the link and that removal; a retry recognizes the target by its
+// receipt stamp first and only cleans the stage up. Where the file system has neither primitive,
+// its error is reported as it is rather than as a conflict.
+func (c dreamDiskChange) publishNew(name, stage string) error {
+	err := dreamRenameNoReplace(c.memory, stage, name)
+	if !errors.Is(err, ErrNoReplaceRename) {
+		return err
+	}
+	if err := dreamLink(c.memory, stage, name); err != nil {
+		return err
+	}
+	return c.memory.Remove(stage)
 }
 
 func (c dreamDiskChange) revert(i int, previous, owned dreamFileImage, phase, reverting dreamReceiptPhase) error {
