@@ -207,13 +207,16 @@ async function createStreamFixture(t) {
     },
     async restart() {
       await runtime.stop()
+      // Truncate updates.jsonl so the freshly spawned fake-acp-stream process (consumed=0) never replays
+      // pre-restart tool updates or `{ end: true }` frames into post-restart prompts.
+      writeFileSync(join(dir, 'updates.jsonl'), '')
       const before = node.all('runtime.sessions').length
       runtime = createAgyRuntime(runtimeOpts)
       runtime.start()
       await until('restarted inventory', () => node.all('runtime.sessions').length > before)
     },
     items: () => node.peer.call('session.items', { session_id: SESSION, limit: 50 }),
-    ended: () => until('turn ended', () => row()?.status !== 'working'),
+    ended: () => until('turn ended', () => row()?.status !== 'working', 5_000),
   }
 }
 
