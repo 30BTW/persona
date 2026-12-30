@@ -296,3 +296,26 @@ func TestRecalledReceiptDoesNotRefreshTheAnsweredMarker(t *testing.T) {
 		t.Fatal("active run lost its normal completion rules")
 	}
 }
+
+func TestReadReceiptStatusReportsFound(t *testing.T) {
+	now := time.Now()
+	r := Run{MsgIDs: []string{"orig"}, Probe: "same", Started: now.Add(-RunMost - time.Second), ReceiptPending: true}
+	look := Look{Now: now, Exists: true, Online: true}
+	step := r.Check(look)
+
+	res, found, err := ReadReceiptStatus(t.Context(), &pagedSource{page: 2, items: []proto.Item{
+		{Seq: 1, Role: "user", Kind: proto.KindText, Text: "same", ClientMsgID: "other"},
+		{Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "wrong"},
+	}}, r, look, step)
+	if err != nil || found || res == nil || res.End != EndGaveUp {
+		t.Fatalf("missing source: res=%+v found=%v err=%v", res, found, err)
+	}
+
+	res, found, err = ReadReceiptStatus(t.Context(), &pagedSource{page: 2, items: []proto.Item{
+		{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "same", ClientMsgID: "orig"},
+		{ID: "a2", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "ok"},
+	}}, r, look, step)
+	if err != nil || !found || res == nil || res.Answer != "ok" {
+		t.Fatalf("present source: res=%+v found=%v err=%v", res, found, err)
+	}
+}

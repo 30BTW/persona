@@ -213,3 +213,13 @@ func TestReceiptOfAMixedTurnIsWithheld(t *testing.T) {
 		t.Fatalf("%+v, %v", res, err)
 	}
 }
+
+func TestOpenedElsewhereRejectsGenerationChange(t *testing.T) {
+	src := &scriptedSource{pages: []scriptPage{
+		{items: []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "start", ClientMsgID: "other"}}, moreAfter: false, toSeq: 1, history: "gen2"},
+	}}
+	rd := &Reading{Found: true, History: "gen1", openSeq: 2}
+	if err := OpenedElsewhere(t.Context(), src, &Run{MsgIDs: []string{"m1"}}, rd); !errors.Is(err, ErrHistoryChanged) {
+		t.Fatalf("err=%v, want ErrHistoryChanged", err)
+	}
+}

@@ -549,6 +549,10 @@ func (r *Run) Find(items []proto.Item, holds func(proto.Item) bool) (int, bool) 
 		holds = func(it proto.Item) bool { return strings.Contains(it.Text, r.Probe) }
 	}
 	waitFrom := r.WaitFrom()
+	// Legacy compatibility for older nodes that do not echo client_msg_id on the first (cached) read:
+	// allow Probe matching only when the item carries no client_msg_id at all (or the run has no MsgIDs).
+	// Items carrying a different client_msg_id are always rejected; live fallback clears Probe so only
+	// exact original client_msg_id matching is permitted.
 	for i, it := range items {
 		if it.Role == "user" && it.Kind == proto.KindText && (len(r.MsgIDs) == 0 || it.ClientMsgID == "") &&
 			(it.TS.IsZero() || !it.TS.Before(waitFrom)) && holds(it) {

@@ -459,3 +459,32 @@ func TestAWorkReceiptIsKeptUntilItsWorkIsOver(t *testing.T) {
 		t.Fatalf("an unbound channel was still told: %v", settled)
 	}
 }
+
+func TestReceiptDeadlineRetriesAreThrottledAndBounded(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	b := New(&host{ctx: t.Context(), store: &platformtest.ChannelStore{}}, func() time.Time { return now })
+	r := &channel.Run{ID: im + "_r1", Channel: im, MachineID: "box", SessionID: "s1", MsgIDs: []string{"m1"}, Started: now.Add(-channel.RunMost - time.Second), ReceiptPending: true}
+	b.st.Runs = []*channel.Run{r}
+	turn := b.turnOf(r)
+	if !turn.Watch() {
+		t.Fatal("expected watch")
+	}
+	if !turn.ReceiptDue(true, now) {
+		t.Fatal("first deadline look must run immediately")
+	}
+	if !turn.RetryReceiptDeadline(2) {
+		t.Fatal("first retry should be allowed")
+	}
+	if turn.ReceiptDue(true, now.Add(time.Second)) {
+		t.Fatal("deadline retry must be throttled by lookEvery")
+	}
+	if !turn.ReceiptDue(true, now.Add(lookEvery)) {
+		t.Fatal("deadline retry should run after lookEvery")
+	}
+	if !turn.RetryReceiptDeadline(2) {
+		t.Fatal("second retry should be allowed")
+	}
+	if turn.RetryReceiptDeadline(2) {
+		t.Fatal("retry budget must be exhausted after 2 attempts")
+	}
+}

@@ -276,6 +276,90 @@ func TestReadTurnIsolatesConversationStartingRequest(t *testing.T) {
 	}
 }
 
+type scriptPage struct {
+	items     []proto.Item
+	moreAfter bool
+	toSeq     int
+	history   string
+}
+
+type scriptedSource struct {
+	pages []scriptPage
+	calls int
+}
+
+func (s *scriptedSource) ItemsAfter(_ context.Context, _ int) ([]proto.Item, bool, int, string, error) {
+	if s.calls >= len(s.pages) {
+		return nil, false, 0, "", nil
+	}
+	p := s.pages[s.calls]
+	s.calls++
+	return p.items, p.moreAfter, p.toSeq, p.history, nil
+}
+
+func (s *scriptedSource) Full(_ context.Context, _ string) (proto.Item, error) {
+	return proto.Item{}, nil
+}
+
+func TestReadTurnRejectsCrossGenerationPagination(t *testing.T) {
+	t.Run("rescans cleanly instead of splicing gen1 and gen2", func(t *testing.T) {
+		src := &scriptedSource{pages: []scriptPage{
+			{items: []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "q", ClientMsgID: "m1"}}, moreAfter: true, toSeq: 1, history: "gen1"},
+			{items: []proto.Item{{ID: "a2", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "wrong gen2 reply"}}, moreAfter: false, toSeq: 2, history: "gen2"},
+			{items: []proto.Item{
+				{ID: "u1b", Seq: 1, Role: "user", Kind: proto.KindText, Text: "q", ClientMsgID: "m1"},
+				{ID: "a2b", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "right gen2 reply"},
+			}, moreAfter: false, toSeq: 2, history: "gen2"},
+		}}
+		rd, err := ReadTurn(t.Context(), src, &Run{MsgIDs: []string{"m1"}, Probe: "q"})
+		if err != nil || !rd.Found || !rd.Rescanned || rd.History != "gen2" || rd.Answer != "right gen2 reply" {
+			t.Fatalf("got rd=%+v err=%v, want right gen2 reply without splicing", rd, err)
+		}
+	})
+
+	t.Run("returns ErrHistoryChanged if rescan also switches generation", func(t *testing.T) {
+		src := &scriptedSource{pages: []scriptPage{
+			{items: []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "q", ClientMsgID: "m1"}}, moreAfter: true, toSeq: 1, history: "gen1"},
+			{items: []proto.Item{{ID: "a2", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "wrong"}}, moreAfter: false, toSeq: 2, history: "gen2"},
+			{items: []proto.Item{{ID: "u1b", Seq: 1, Role: "user", Kind: proto.KindText, Text: "q", ClientMsgID: "m1"}}, moreAfter: true, toSeq: 1, history: "gen2"},
+			{items: []proto.Item{{ID: "a2b", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "wrong again"}}, moreAfter: false, toSeq: 2, history: "gen3"},
+		}}
+		if _, err := ReadTurn(t.Context(), src, &Run{MsgIDs: []string{"m1"}}); !errors.Is(err, ErrHistoryChanged) {
+			t.Fatalf("err=%v, want ErrHistoryChanged", err)
+		}
+	})
+
+	t.Run("head run returns ErrHistoryChanged across pages", func(t *testing.T) {
+		src := &scriptedSource{pages: []scriptPage{
+			{items: []proto.Item{{ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, Text: "start"}}, moreAfter: true, toSeq: 1, history: "gen1"},
+			{items: []proto.Item{{ID: "a2", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "wrong"}}, moreAfter: false, toSeq: 2, history: "gen2"},
+		}}
+		if _, err := ReadTurn(t.Context(), src, &Run{Head: true}); !errors.Is(err, ErrHistoryChanged) {
+			t.Fatalf("err=%v, want ErrHistoryChanged", err)
+		}
+	})
+
+	t.Run("rejects different client_msg_id with same text on base 0 first read", func(t *testing.T) {
+		src := &pagedSource{page: 2, history: "gen1", items: numbered(
+			userSays("other-msg", "same text"), agentSays("other answer"),
+		)}
+		r := &Run{MsgIDs: []string{"m1"}, Probe: "same text", Base: 0, BaseHistory: "gen1"}
+		if rd, err := ReadTurn(t.Context(), src, r); err != nil || rd.Found {
+			t.Fatalf("base 0 first read matched different client_msg_id: rd=%+v err=%v", rd, err)
+		}
+	})
+
+	t.Run("rejects different client_msg_id with same text on first read and rescan", func(t *testing.T) {
+		src := &pagedSource{page: 2, history: "gen2", items: numbered(
+			userSays("other-msg", "same text"), agentSays("other answer"),
+		)}
+		r := &Run{MsgIDs: []string{"m1"}, Probe: "same text", Base: 5, BaseHistory: "gen1"}
+		if rd, err := ReadTurn(t.Context(), src, r); err != nil || rd.Found {
+			t.Fatalf("different client_msg_id matched: rd=%+v err=%v", rd, err)
+		}
+	})
+}
+
 // Manager continuations and wakes (transient error retry, usage-limit continue, external/CI wait wakes, work-card
 // answers, or untagged continuations on a run that records FollowContinuations) belong to the stopped run's span,
 // while genuinely separate requests and supervision turns still bound the span.

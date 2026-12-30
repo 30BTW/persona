@@ -126,14 +126,21 @@ func OpenedElsewhere(ctx context.Context, src ItemSource, r *Run, rd *Reading) e
 	if rd.Mixed || rd.openSeq <= 1 {
 		return nil
 	}
+	wantHistory := rd.History
 	for window := openerWindow; ; window *= 10 {
 		from := max(rd.openSeq-1-window, 0)
 		var before []proto.Item
 		whole := false
 		for after, page := from, 0; page < readPagesMost && after < rd.openSeq-1; page++ {
-			items, more, to, _, err := src.ItemsAfter(ctx, after)
+			items, more, to, h, err := src.ItemsAfter(ctx, after)
 			if err != nil {
 				return err
+			}
+			if h != "" {
+				if wantHistory != "" && h != wantHistory {
+					return ErrHistoryChanged
+				}
+				wantHistory = h
 			}
 			for _, it := range items {
 				if it.Seq < rd.openSeq {

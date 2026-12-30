@@ -29,6 +29,7 @@ type live struct {
 	dirty, finished                              bool
 	turnWait, shared                             bool // waits for another run's ask; its turn took in another destination's message
 	notFound, queued, notified, inFlightNoted    bool // located/missing-receipt/contradiction flags
+	receiptRetries                               int  // deadline receipt retries consumed for transient errors
 	updated, checked, failing, unsettled, looked time.Time
 }
 

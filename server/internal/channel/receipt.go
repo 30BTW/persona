@@ -14,6 +14,12 @@ import (
 // work. Only the requested turn's own completion can override that state.
 // A deadline still returns its final notice if the transcript is unavailable.
 func ReadReceipt(ctx context.Context, src ItemSource, run Run, look Look, step Step) (*Result, error) {
+	result, _, err := ReadReceiptStatus(ctx, src, run, look, step)
+	return result, err
+}
+
+// ReadReceiptStatus is ReadReceipt and also reports whether the run's original message was located in the transcript.
+func ReadReceiptStatus(ctx context.Context, src ItemSource, run Run, look Look, step Step) (*Result, bool, error) {
 	run.Probe, run.FollowContinuations, run.ReceiptPending = "", false, true
 	rd, err := ReadTurn(ctx, src, &run)
 	if err == nil && rd.Found {
@@ -32,17 +38,17 @@ func ReadReceipt(ctx context.Context, src ItemSource, run Run, look Look, step S
 				if result.Mixed && strings.TrimSpace(result.Answer) != "" {
 					result.WithholdMixed(look.Lang) // a watch never asks for another turn
 				}
-				return result, nil
+				return result, true, nil
 			}
 		}
 	}
 	if step.Do != Finish {
-		return nil, err
+		return nil, rd.Found, err
 	}
 	if step.End == EndGaveUp {
 		step.Note = i18n.T(look.Lang, "assistant-channels_runs.not_delivered")
 	}
-	return &Result{Note: step.Note, End: step.End, ReceiptOnly: !rd.receiptTail}, err
+	return &Result{Note: step.Note, End: step.End, ReceiptOnly: !rd.receiptTail}, rd.Found, err
 }
 
 // LocateItemsByMsgID scans from seq 0 for the first item carrying one of msgIDs and returns the slice from that item

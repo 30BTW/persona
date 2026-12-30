@@ -121,7 +121,7 @@ func (s *Service) checkChannelRun(id string) (mayMirror bool) {
 	if !t.ReadDue(snap.Seen, look.Now) {
 		return
 	}
-	rd, err := s.transcript(&snap).ReadTurn(ctx, &snap)
+	rd, err := s.transcript(&snap).ReadTurnOrLive(ctx, &snap, look)
 	if err != nil {
 		s.logf("channels: read the answer: %v", err)
 		return // next tick
@@ -189,7 +189,7 @@ func (s *Service) checkChannelReceipt(ctx context.Context, t *channelbook.Turn, 
 		return
 	}
 
-	result, err := channel.ReadReceipt(ctx, s.transcript(&snap), snap, look, step)
+	result, err := s.transcript(&snap).ReadReceiptOrLive(ctx, snap, look, step, func() bool { return t.RetryReceiptDeadline(channelpace.DeadlineReceiptRetries) })
 	if err != nil {
 		s.logf("channels: %s: read pending receipt: %v", snap.ID, err)
 	}

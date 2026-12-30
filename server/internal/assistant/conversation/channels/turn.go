@@ -348,14 +348,27 @@ func (t *Turn) ReadDue(seen bool, now time.Time) bool {
 	return true
 }
 
-// ReceiptDue reports whether the receipt of the run is to be read now, at once when it is the last look.
+// ReceiptDue reports whether the receipt of the run is to be read now. The first deadline look runs at once;
+// subsequent deadline retries after a transient error are throttled by lookEvery.
 func (t *Turn) ReceiptDue(last bool, now time.Time) bool {
 	t.b.mu.Lock()
 	defer t.b.mu.Unlock()
-	if !last && now.Sub(t.live.checked) < lookEvery {
+	if (!last || t.live.receiptRetries > 0) && now.Sub(t.live.checked) < lookEvery {
 		return false
 	}
 	t.live.checked = now
+	return true
+}
+
+// RetryReceiptDeadline consumes one deadline retry attempt for a transient receipt read error and reports whether
+// retries remain (callers terminate once exhausted).
+func (t *Turn) RetryReceiptDeadline(maxRetries int) bool {
+	t.b.mu.Lock()
+	defer t.b.mu.Unlock()
+	if t.live.receiptRetries >= maxRetries {
+		return false
+	}
+	t.live.receiptRetries++
 	return true
 }
 
