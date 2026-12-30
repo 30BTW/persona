@@ -55,20 +55,30 @@ func (e *Engine) PutCollectedItem(it *Item) (bool, error) {
 	return true, nil
 }
 
-// FillDocTitles gives documents without a title one, at most max per run, asking title for each one's URL; want, when
-// given, says which documents to ask about. A document the selection keeps from being read is left alone, and one
-// whose title cannot be had waits for a later run. It keeps each filled document's index row in step and returns how
-// many it filled.
+// fillDocTitlesRetryPrefix isolates FillDocTitles backoff keys in Retries.docTitles from FillCollectDocTitles's
+// "<source>\x00<id>" keys (including an empty source prefix "\x00"), so neither path's keepPrefix prunes the other.
+const fillDocTitlesRetryPrefix = "\x01fill\x00"
+
+// FillDocTitles gives documents that still lack a readable title one, making at most max lookup attempts per run
+// (untitled documents ahead of legacy URL-fallback documents, newest first) by asking title for each one's URL; want,
+// when given, says which documents to ask about. A document the selection keeps from being read is left alone, and a
+// failed or unreadable lookup backs off through Retries.docTitles so unreadable links neither exhaust the per-run cap
+// on every run nor starve readable documents. It keeps each filled document's index row in step and returns how many
+// documents it filled.
 func (e *Engine) FillDocTitles(ctx context.Context, max int, title func(context.Context, string) (string, error), want func(*Item) bool) int {
-	if e.Store.ReadOnly() || max <= 0 {
+	if e.Store.ReadOnly() || max <= 0 || title == nil {
 		return 0
 	}
-	sel, n := e.selection(), 0
-	for _, it := range e.Store.Items(KindDoc) {
-		if n >= max || ctx.Err() != nil {
-			break
-		}
-		if !docTitleNeedsFill(it) || it.URL == "" || want != nil && !want(it) {
+	items, err := e.Store.ItemsContext(ctx, KindDoc)
+	if err != nil {
+		return 0
+	}
+	sel := e.selection()
+	now := time.Now()
+	due := map[string]bool{}
+	var candidates []*Item
+	for _, it := range items {
+		if !docTitleNeedsFill(it) || strings.TrimSpace(it.URL) == "" {
 			continue
 		}
 		if sel != nil {
@@ -76,8 +86,31 @@ func (e *Engine) FillDocTitles(ctx context.Context, max int, title func(context.
 				continue // the user keeps it from being read
 			}
 		}
+		key := fillDocTitlesRetryPrefix + it.ID
+		due[key] = true
+		if want != nil && !want(it) {
+			continue
+		}
+		if e.retries().docTitles.waits(key, it.URL, now) {
+			continue
+		}
+		candidates = append(candidates, it)
+	}
+	e.retries().docTitles.keepPrefix(fillDocTitlesRetryPrefix, due)
+	sortDocTitleCandidates(candidates)
+	attempts, filled := 0, 0
+	for _, it := range candidates {
+		if attempts >= max || ctx.Err() != nil {
+			break
+		}
+		key := fillDocTitlesRetryPrefix + it.ID
+		attempts++
 		t, err := title(ctx, it.URL)
+		if ctx.Err() != nil {
+			break
+		}
 		if err != nil || !readableDocTitle(t, it.URL) {
+			e.retries().docTitles.fail(key, it.URL)
 			continue
 		}
 		it.Title = strings.TrimSpace(t)
@@ -87,8 +120,9 @@ func (e *Engine) FillDocTitles(ctx context.Context, max int, title func(context.
 		if err := e.Store.PutItem(it); err != nil {
 			continue
 		}
+		e.retries().docTitles.clear(key)
 		e.index(it.Kind, it.ID, it.Title, it.Tagging, it.Note, it.At)
-		n++
+		filled++
 	}
-	return n
+	return filled
 }

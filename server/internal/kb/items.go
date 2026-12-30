@@ -267,13 +267,35 @@ func readableDocTitle(candidate string, urls ...string) bool {
 	return true
 }
 
+func docTitleOrderTime(it *Item) time.Time {
+	if !it.At.IsZero() {
+		return it.At
+	}
+	return it.Seen
+}
+
+func sortDocTitleCandidates(candidates []*Item) {
+	sort.SliceStable(candidates, func(i, j int) bool {
+		iEmpty := strings.TrimSpace(candidates[i].Title) == ""
+		jEmpty := strings.TrimSpace(candidates[j].Title) == ""
+		if iEmpty != jEmpty {
+			return iEmpty
+		}
+		ti, tj := docTitleOrderTime(candidates[i]), docTitleOrderTime(candidates[j])
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return candidates[i].ID < candidates[j].ID
+	})
+}
+
 // FillCollectDocTitles is the connector-pull lane's title-completion phase: up to ten documents owned by source that
 // still lack a readable title (empty or previously saved as their raw URL) ask the connector's items.doc_title call
 // per round. A failed or empty lookup leaves the stored title untouched and backs off through Retries.docTitles so
 // unreadable links neither starve readable ones nor overwrite Title with the raw URL. Newly untitled documents run
 // before legacy URL-fallback documents, newest first. It also attributes a legacy document that only recovers its
-// owner through a source chat (for example a doc with an empty Source and Where=<chat id>) to the pulling source when
-// its title is filled, matching the ownership contract pinned by TestCollectItemsConnectorOwnership.
+// owner through a source chat (for example a doc with an empty Source and Where=<chat id>) to the pulling source even
+// when the title lookup fails, matching the ownership contract pinned by TestCollectItemsConnectorOwnership.
 func (e *Engine) FillCollectDocTitles(ctx context.Context, src ItemSource, source string) {
 	if e.Store.ReadOnly() {
 		return
@@ -304,24 +326,7 @@ func (e *Engine) FillCollectDocTitles(ctx context.Context, src ItemSource, sourc
 		candidates = append(candidates, it)
 	}
 	e.retries().docTitles.keepPrefix(prefix, due)
-	itemOrderTime := func(it *Item) time.Time {
-		if !it.At.IsZero() {
-			return it.At
-		}
-		return it.Seen
-	}
-	sort.SliceStable(candidates, func(i, j int) bool {
-		iEmpty := strings.TrimSpace(candidates[i].Title) == ""
-		jEmpty := strings.TrimSpace(candidates[j].Title) == ""
-		if iEmpty != jEmpty {
-			return iEmpty
-		}
-		ti, tj := itemOrderTime(candidates[i]), itemOrderTime(candidates[j])
-		if !ti.Equal(tj) {
-			return ti.After(tj)
-		}
-		return candidates[i].ID < candidates[j].ID
-	})
+	sortDocTitleCandidates(candidates)
 	n := 0
 	for _, it := range candidates {
 		if n >= 10 || ctx.Err() != nil {
@@ -334,6 +339,10 @@ func (e *Engine) FillCollectDocTitles(ctx context.Context, src ItemSource, sourc
 			break
 		}
 		if !readableDocTitle(t, it.URL) {
+			if it.Source == "" && source != "" {
+				it.Source = source
+				_ = e.Store.PutItem(it)
+			}
 			e.retries().docTitles.fail(key, it.URL)
 			continue
 		}

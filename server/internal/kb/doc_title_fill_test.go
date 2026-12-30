@@ -2,8 +2,10 @@ package kb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -290,5 +292,208 @@ func TestFillDocTitlesRepairsURLFallback(t *testing.T) {
 	}
 	if got, _ := e.Store.Item(KindDoc, "locked"); got.Title != got.URL {
 		t.Fatalf("locked title changed: %q", got.Title)
+	}
+}
+
+func TestFillDocTitlesCapsAttemptsAndBacksOffUnreadableURLs(t *testing.T) {
+	e := testEngine(t, nil)
+	base := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
+
+	// 4 newest URL-fallback docs fail lookup (exceeding max=3), followed by 2 older readable URL-fallback docs,
+	// plus 1 older untitled doc that must be tried first ahead of URL-fallback docs.
+	seed := []*Item{
+		{
+			Kind: KindDoc, ID: "untitled-0", Source: "example",
+			URL: "https://docs.example.com/docx/untitled-0",
+			At:  base.Add(-10 * time.Minute),
+		},
+		{
+			Kind: KindDoc, ID: "good-0", Source: "example",
+			URL: "https://docs.example.com/docx/good-0", Title: "https://docs.example.com/docx/good-0",
+			At: base.Add(-2 * time.Minute),
+		},
+		{
+			Kind: KindDoc, ID: "good-1", Source: "example",
+			URL: "https://docs.example.com/docx/good-1", Title: "https://docs.example.com/docx/good-1",
+			At: base.Add(-1 * time.Minute),
+		},
+	}
+	for i := range 4 {
+		id := fmt.Sprintf("bad-%d", i)
+		url := "https://docs.example.com/docx/" + id
+		seed = append(seed, &Item{
+			Kind: KindDoc, ID: id, Source: "example",
+			URL: url, Title: url,
+			At: base.Add(time.Duration(i+1) * time.Minute),
+		})
+	}
+	for _, it := range seed {
+		if err := e.Store.PutItem(it); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Pre-populate connector backoff keys (both named source and empty source) to prove keepPrefix isolation.
+	e.retries().docTitles.fail("example\x00connector-doc", "https://docs.example.com/docx/connector-doc")
+	e.retries().docTitles.fail("\x00empty-source-doc", "https://docs.example.com/docx/empty-source-doc")
+
+	failBad := true
+	var asked []string
+	lookup := func(_ context.Context, url string) (string, error) {
+		asked = append(asked, url)
+		id := url[len("https://docs.example.com/docx/"):]
+		if failBad && strings.HasPrefix(id, "bad-") {
+			switch id {
+			case "bad-3":
+				return "", errors.New("permission denied")
+			case "bad-2":
+				return url, nil
+			default:
+				return "", nil
+			}
+		}
+		return "Resolved " + id, nil
+	}
+
+	// Round 1 (max=3): tries untitled-0 (succeeds), then newest bad-3 and bad-2 (both fail).
+	// Total attempts capped at 3; returned count is 1 (only filled docs).
+	filled := e.FillDocTitles(context.Background(), 3, lookup, nil)
+	wantRound1 := []string{
+		"https://docs.example.com/docx/untitled-0",
+		"https://docs.example.com/docx/bad-3",
+		"https://docs.example.com/docx/bad-2",
+	}
+	if !slices.Equal(asked, wantRound1) {
+		t.Fatalf("round 1 asked = %v, want %v", asked, wantRound1)
+	}
+	if filled != 1 {
+		t.Fatalf("round 1 filled = %d, want 1", filled)
+	}
+	if got, _ := e.Store.Item(KindDoc, "untitled-0"); got.Title != "Resolved untitled-0" {
+		t.Fatalf("untitled-0 title = %q, want Resolved untitled-0", got.Title)
+	}
+	if !e.retries().docTitles.waits("example\x00connector-doc", "https://docs.example.com/docx/connector-doc", time.Now()) {
+		t.Fatal("FillDocTitles pruned named connector docTitles backoff")
+	}
+	if !e.retries().docTitles.waits("\x00empty-source-doc", "https://docs.example.com/docx/empty-source-doc", time.Now()) {
+		t.Fatal("FillDocTitles pruned empty-source connector docTitles backoff")
+	}
+
+	// Interleaving FillCollectDocTitles (with empty and named sources) must not prune FillDocTitles retries.
+	e.FillCollectDocTitles(context.Background(), &scriptedTitleSource{}, "")
+	e.FillCollectDocTitles(context.Background(), &scriptedTitleSource{}, "other")
+	if !e.retries().docTitles.waits(fillDocTitlesRetryPrefix+"bad-3", "https://docs.example.com/docx/bad-3", time.Now()) {
+		t.Fatal("FillCollectDocTitles pruned FillDocTitles backoff")
+	}
+
+	// Round 2 (max=3): skips backed-off bad-3 and bad-2; tries bad-1, bad-0 (both fail) and good-1 (succeeds).
+	asked = nil
+	filled = e.FillDocTitles(context.Background(), 3, lookup, nil)
+	wantRound2 := []string{
+		"https://docs.example.com/docx/bad-1",
+		"https://docs.example.com/docx/bad-0",
+		"https://docs.example.com/docx/good-1",
+	}
+	if !slices.Equal(asked, wantRound2) {
+		t.Fatalf("round 2 asked = %v, want %v", asked, wantRound2)
+	}
+	if filled != 1 {
+		t.Fatalf("round 2 filled = %d, want 1", filled)
+	}
+	if got, _ := e.Store.Item(KindDoc, "good-1"); got.Title != "Resolved good-1" {
+		t.Fatalf("good-1 title = %q, want Resolved good-1", got.Title)
+	}
+
+	// Round 3 (max=3): skips all 4 backed-off bad-* docs and fills good-0.
+	asked = nil
+	filled = e.FillDocTitles(context.Background(), 3, lookup, nil)
+	wantRound3 := []string{"https://docs.example.com/docx/good-0"}
+	if !slices.Equal(asked, wantRound3) {
+		t.Fatalf("round 3 asked = %v, want %v", asked, wantRound3)
+	}
+	if filled != 1 {
+		t.Fatalf("round 3 filled = %d, want 1", filled)
+	}
+	if got, _ := e.Store.Item(KindDoc, "good-0"); got.Title != "Resolved good-0" {
+		t.Fatalf("good-0 title = %q, want Resolved good-0", got.Title)
+	}
+
+	// Round 4 (immediate): all remaining docs are backed off, so zero lookups occur.
+	asked = nil
+	filled = e.FillDocTitles(context.Background(), 3, lookup, nil)
+	if len(asked) != 0 || filled != 0 {
+		t.Fatalf("round 4 asked=%v filled=%d, want none", asked, filled)
+	}
+
+	// Once backoff expires and the lookup succeeds, the 4 bad-* docs recover (capped at 3 then 1).
+	failBad = false
+	e.retries().docTitles.over()
+	asked = nil
+	if filled = e.FillDocTitles(context.Background(), 3, lookup, nil); filled != 3 || len(asked) != 3 {
+		t.Fatalf("recovery round 1 asked=%d filled=%d, want 3/3", len(asked), filled)
+	}
+	asked = nil
+	if filled = e.FillDocTitles(context.Background(), 3, lookup, nil); filled != 1 || len(asked) != 1 {
+		t.Fatalf("recovery round 2 asked=%d filled=%d, want 1/1", len(asked), filled)
+	}
+	for i := range 4 {
+		id := fmt.Sprintf("bad-%d", i)
+		if got, _ := e.Store.Item(KindDoc, id); got.Title != "Resolved "+id {
+			t.Fatalf("%s title = %q, want Resolved %s", id, got.Title, id)
+		}
+	}
+}
+
+func TestFillCollectDocTitlesPersistsLegacySourceOnFailedLookup(t *testing.T) {
+	e := testEngine(t, nil)
+	if err := e.Store.PutChat(&Chat{ID: "feed-chat", Source: "feed", Connector: "example"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range []*Item{
+		{
+			Kind: KindDoc, ID: "legacy-empty", Where: "feed-chat",
+			URL: "https://docs.example.com/docx/legacy-empty",
+		},
+		{
+			Kind: KindDoc, ID: "legacy-url", Where: "feed-chat",
+			URL:   "https://docs.example.com/docx/legacy-url",
+			Title: "https://docs.example.com/docx/legacy-url",
+		},
+	} {
+		if err := e.Store.PutItem(it); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	src := &scriptedTitleSource{fn: func(_ context.Context, url string) string {
+		if strings.HasSuffix(url, "/legacy-url") {
+			return url // raw URL echo must still count as failed lookup
+		}
+		return ""
+	}}
+
+	e.FillCollectDocTitles(context.Background(), src, "example")
+	if len(src.asked) != 2 {
+		t.Fatalf("round 1 asked %d docs, want 2 (%v)", len(src.asked), src.asked)
+	}
+
+	if got, _ := e.Store.Item(KindDoc, "legacy-empty"); got.Source != "example" || got.Title != "" {
+		t.Fatalf("legacy-empty after failed lookup = %+v, want Source=example and empty Title", got)
+	}
+	if got, _ := e.Store.Item(KindDoc, "legacy-url"); got.Source != "example" || got.Title != got.URL {
+		t.Fatalf("legacy-url after failed lookup = %+v, want Source=example and unchanged URL Title", got)
+	}
+	if !e.retries().docTitles.waits("example\x00legacy-empty", "https://docs.example.com/docx/legacy-empty", time.Now()) {
+		t.Fatal("legacy-empty not backed off after failed lookup")
+	}
+	if !e.retries().docTitles.waits("example\x00legacy-url", "https://docs.example.com/docx/legacy-url", time.Now()) {
+		t.Fatal("legacy-url not backed off after failed lookup")
+	}
+
+	// Immediate second round skips both backed-off legacy docs.
+	src.asked = nil
+	e.FillCollectDocTitles(context.Background(), src, "example")
+	if len(src.asked) != 0 {
+		t.Fatalf("round 2 asked %v, want none while backed off", src.asked)
 	}
 }
