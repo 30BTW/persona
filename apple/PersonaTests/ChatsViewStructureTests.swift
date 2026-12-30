@@ -131,4 +131,49 @@ struct ChatsViewStructureTests {
         #expect(coordinators.contains("struct AgentsListSheetsCoordinator: ViewModifier"))
         #expect(coordinators.contains("struct AgentsListObservationCoordinator: ViewModifier"))
     }
+
+    @Test func agentListUsesNamedViewBoundariesForGroupingBranches() throws {
+        let listView = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Chats/AgentsListView.swift"), encoding: .utf8)
+        let requiredStructs = [
+            "private struct AgentsHighlightsListView: View",
+            "private struct AgentsNeedsYouSectionView: View",
+            "private struct AgentsPinnedSectionView: View",
+            "private struct AgentsByRecentListView: View",
+            "private struct AgentsByTodoListView: View",
+            "private struct AgentsByDirectionListView: View",
+            "private struct AgentsByStateListView: View",
+            "private struct AgentsByMachineListView: View",
+            "private struct AgentsByAppListView: View",
+            "private struct AgentsByRepoListView: View",
+            "private struct AgentsBySpaceListView: View",
+            "private struct AgentsListFooterSectionsView: View",
+            "private struct AgentsSlotRowBodyView: View",
+        ]
+        for decl in requiredStructs {
+            #expect(listView.contains(decl), "AgentsListView.swift must keep nominal View boundary `\(decl)`")
+        }
+        // Ensure agentList(...) delegates to the named grouping views rather than inlining the @ViewBuilder methods.
+        let marker = "func agentList("
+        let styledMarker = "func styledAgentList"
+        let start = try #require(listView.range(of: marker)?.lowerBound)
+        let end = try #require(listView.range(of: styledMarker)?.lowerBound)
+        let agentListBody = String(listView[start..<end])
+        for viewName in [
+            "AgentsHighlightsListView(",
+            "AgentsNeedsYouSectionView(",
+            "AgentsPinnedSectionView(",
+            "AgentsByRecentListView(",
+            "AgentsByTodoListView(",
+            "AgentsByDirectionListView(",
+            "AgentsByStateListView(",
+            "AgentsByMachineListView(",
+            "AgentsByAppListView(",
+            "AgentsByRepoListView(",
+            "AgentsBySpaceListView(",
+            "AgentsListFooterSectionsView(",
+        ] {
+            #expect(agentListBody.contains(viewName), "agentList(...) must delegate through `\(viewName)` to bound generic metadata")
+        }
+        #expect(!agentListBody.contains("AnyView("), "agentList(...) must not introduce inner AnyView wrappers")
+    }
 }

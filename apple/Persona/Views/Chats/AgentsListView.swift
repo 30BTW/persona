@@ -497,218 +497,61 @@ struct AgentsList: View {
     }
     #endif
 
-    // Opaque helper boundaries keep the same List/modifier tree while allowing
-    // the minimum compiler to solve each expression independently.
+    // Nominal View boundaries keep the same List/modifier tree while preventing
+    // Swift from merging every grouping mode and section into one giant generic type.
     func agentList(base: [Session], filtered: [Session], unpinned: [Session], liveUnpinned: [Session],
                    todoGroups: [TodoAgentGroup]?, directionLayout: DirectionAgentSections?,
                    pinnedAgents: [Session], needsYou: [AgentsNeedsYou.Row], unreadShown: [SessionKey],
                    agentIntroducedUnreadCount: Int, hiddenAgentIntroducedUnreadCount: Int,
                    active: [SpaceGroup], quiet: [SpaceGroup],
                    tree: [RepoTree.Host], byHost: Bool, hasSearchResults: Bool, holdsSeen: Bool) -> some View {
-        List {
-            // The Sidebar layout (#6332): the pages and Persona's chats first, as the web sidebar has them over its Agents.
-            if let sidebarRows {
-                Section { sidebarRows }
-                    .listSectionSeparator(.hidden)
-                    // No sections' gap before the Agents heading: it stands as far below Persona's last row as Persona
-                    // Chats below the pages', its own heading's room only (`SidebarHeadingBox`, #10551).
-                    .listSectionSpacing(.custom(Theme.Space.flush))
-            }
-            // On a phone the filter bar is the list's first row: it scrolls with the list, so the search field can
-            // fold away and come back on a pull (a bar pinned in the safe area stayed put under a folded search field,
-            // leaving a blurred gap, TestFlight 35). Beside the split (regular width) it stays above the list; in the
-            // Sidebar layout it is under the Agents' own heading, in the list.
-            if widthClass != .regular || unified != nil {
-                Section {
-                    #if os(iOS)
-                    if unified != nil { unifiedAgentsHeading }
-                    #endif
-                    if ownsTop {
-                        // The room for the shell's bar and the search field above the filters (`AgentsHeader`).
-                        AgentsHeaderRow(header: header, query: $query, begin: beginSearch, showsSearch: showsDirectorySearch) {
-                            VStack(alignment: .leading, spacing: 0) {
-                                filterBar(base)
-                                machineFilterChip
-                            }
-                        }
-                    } else {
-                        // iPhone Duo open: the split's sidebar column reads compact, but the page is regular and its
-                        // search is the system's drawer (`AgentsSystemSearch`): the filters alone, no second field (#1971).
-                        VStack(alignment: .leading, spacing: 0) {
-                            filterBar(base)
-                            machineFilterChip
-                        }
-                    }
-                }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
-                    .listRowSeparator(.hidden)
-                    .id("agents.controls")
-            }
-            if !model.desktops.isEmpty && query.isEmpty {
-                Section { DesktopPresenceRow() } // 「Mac 上的 Persona 已登录」, WeChat's line over its chats
-            }
-            if model.hubNotice != nil && query.isEmpty {
-                Section { HubNoticeRow() } // the hub's version: an update out, under way, or too old (docs/operations/hub-update.md)
-            }
-            if (widthClass != .regular || unified != nil) && showsHerdrNotices {
-                // "MacBook's herdr is not running" with Start (#1916); beside the split they are under the filter bar (`herdrNoticesAbove`).
-                ForEach(herdrStopped) { m in
-                    Section { HerdrNoticeRow(machine: m, watch: herdr) }
-                }
-                ForEach(orcaStopped) { m in
-                    Section { OrcaNoticeRow(machine: m) }
-                }
-            }
+        let host = AgentsListBox(self)
+        return List {
+            AgentsListTopSectionsView(host: host, base: base)
             if showingHighlights {
-                highlightsContent(base: base)
+                AgentsHighlightsListView(host: host, base: base)
             } else {
                 // By Status draws it after its Error section, in the phases' order (#19617); every other grouping first.
-                if grouping != .state { needsYouSection(needsYou) }
+                if grouping != .state { AgentsNeedsYouSectionView(host: host, needsYou: needsYou) }
 
-                if quick == .unread && agentIntroducedUnreadCount > 0 { AgentIntroducedUnreadSection(count: agentIntroducedUnreadCount, hiddenCount: hiddenAgentIntroducedUnreadCount, showing: $showHiddenAgentIntroduced, selectedHub: selectedHub, compact: compact, floating: floating) }
-
-                if quick == .unread && !unreadShown.isEmpty {
-                    Section {
-                        agentsMarkAllSeenTrigger(unreadShown) {
-                            if compact {
-                                HStack(spacing: CompactList.gap) {
-                                    ThemedIcon(Theme.Icon.success).font(CompactList.metaStrong).scaledFrame(width: CompactList.mark)
-                                    Text(StateName.markAllSeen()).font(CompactList.title).lineLimit(1)
-                                    Spacer()
-                                    Text(StateName.count(.unread, unreadShown.count)).font(CompactList.meta).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            } else if floating {
-                                HStack {
-                                    Label(StateName.markAllSeen(), systemImage: Theme.Icon.success).lineLimit(1)
-                                    Spacer()
-                                    Text(StateName.count(.unread, unreadShown.count)).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                                .card(padding: Theme.Space.m)
-                            } else {
-                                HStack {
-                                    Label(StateName.markAllSeen(), systemImage: Theme.Icon.success).lineLimit(1)
-                                    Spacer()
-                                    Text(StateName.count(.unread, unreadShown.count)).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                        }
-                        .listRowInsets(compact ? CompactList.rowInsets : floating ? Self.capsuleInsets : nil)
-                        .listRowBackground(floating ? Color.clear : nil)
-                        .listRowSeparator(floating ? .hidden : .automatic)
-                    }
-                }
+                AgentsListUnreadSectionsView(
+                    host: host,
+                    unreadShown: unreadShown,
+                    agentIntroducedUnreadCount: agentIntroducedUnreadCount,
+                    hiddenAgentIntroducedUnreadCount: hiddenAgentIntroducedUnreadCount
+                )
 
                 if !pinnedAgents.isEmpty {
-                    let pinnedKeys = pinnedAgents.map(\.key)
-                    let canReorderPinned = pinnedAgents.count > 1
-                    listSection {
-                        // No state word: the dot and the name's color already say it.
-                        ForEach(pinnedAgents) { s in
-                            slotRow(s, context: true, inStateSection: true,
-                                    pinnedOrder: canReorderPinned ? pinnedKeys : nil)
-                        }
-                        .onMove { model.movePinnedAgent(in: pinnedKeys, from: $0, to: $1) }
-                    } header: {
-                        SectionHeader(title: String(localized: "section.pinned", defaultValue: "Pinned"), count: nil, tone: StatusPalette.idle)
-                    }
+                    AgentsPinnedSectionView(host: host, pinnedAgents: pinnedAgents)
                 }
 
                 #if os(iOS)
                 // The shell's way to the personal agents (#140): a group of its own above the computers' (#16769), only
                 // over the whole list (not a quick filter's or a search's results, which it is not one of).
                 if shell != nil, showsPersonalEntry, quick == .all, query.isEmpty {
-                    Section {
-                        AgentsPersonalHeading(count: personalCount) { openFromList(PersonalAgentsRoute()) }
-                            .modifier(ButtonRowInsets(edges: Self.hostHeadingInsets))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    }
-                    .listSectionSpacing(.custom(0))
+                    AgentsPersonalEntrySectionView(host: host)
                 }
                 #endif
 
                 if grouping == .recent {
-                    recentSection(unpinned)
+                    AgentsByRecentListView(host: host, unpinned: unpinned)
                 } else if grouping == .todo {
-                    todoSections(liveUnpinned, precomputed: todoGroups)
+                    AgentsByTodoListView(host: host, liveUnpinned: liveUnpinned, todoGroups: todoGroups)
                 } else if grouping == .direction {
-                    directionSections(liveUnpinned, precomputedLayout: directionLayout, fallbackTodoGroups: todoGroups)
+                    AgentsByDirectionListView(host: host, liveUnpinned: liveUnpinned, directionLayout: directionLayout, todoGroups: todoGroups)
                 } else if grouping == .state {
-                    stateSections(liveUnpinned, needsYou: needsYou)
+                    AgentsByStateListView(host: host, liveUnpinned: liveUnpinned, needsYou: needsYou)
                 } else if grouping == .machine {
-                    machineSections(liveUnpinned)
+                    AgentsByMachineListView(host: host, liveUnpinned: liveUnpinned)
                 } else if grouping == .app {
-                    appSections(unpinned) // offline ones too, as the apps' sidebars list them
+                    AgentsByAppListView(host: host, unpinned: unpinned) // offline ones too, as the apps' sidebars list them
                 } else if grouping == .repo {
-                    repoSections(tree, byHost: byHost)
+                    AgentsByRepoListView(host: host, tree: tree, byHost: byHost)
                 } else {
-                    spaceSections(active: active, quiet: quiet, byHost: byHost)
+                    AgentsBySpaceListView(host: host, active: active, quiet: quiet, byHost: byHost)
                 }
 
-                if !model.sessionLists.errors.isEmpty {
-                    Section {
-                        ForEach(model.sessionLists.errors, id: \.group) { error in
-                            // What failed, and why: with several hubs, the row names the hub whose list did not load.
-                            Label(model.isMultiHub ? String(localized: "\(model.groupName(error.group)): \(error.message)") : error.message,
-                                  systemImage: Theme.Icon.error).foregroundStyle(Theme.danger)
-                        }
-                    }
-                }
-                if model.sessionLists.hasMore {
-                    Section {
-                        agentsLoadMoreTrigger {
-                            Label("Load More", systemImage: Theme.Icon.disclosure).lineLimit(1)
-                        }
-                        .themedButton()
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("agents.nextPage")
-                        .task(id: paginationArmed) { if paginationArmed { await model.sessionLists.next() } }
-                    }
-                    .listRowBackground(Color.clear)
-                }
-
-                if !hasSearchResults, !query.isEmpty {
-                    // Nothing matches the search: not Start Your First Session with its New Session, which read as if the agents were gone.
-                    Section {
-                        EmptyStateView(symbol: Theme.Icon.search, title: String(localized: "No Results for “\(query)”"),
-                                       message: String(localized: "You can search space, tab and session titles and content. Try another word."))
-                    }
-                    .listRowBackground(Color.clear)
-                } else if !hasSearchResults, appliedScope.isSearch(query: query) {
-                    // An open search under Errors with nothing typed and no Agent with an error: the same, not the first-run screen.
-                    Section {
-                        EmptyStateView(symbol: Theme.Icon.success, title: String(localized: "No Agents with Errors"),
-                                       message: String(localized: "Agents that stop with an error show up here."),
-                                       action: (String(localized: "Show All"), { searchScope = .all }))
-                    }
-                    .listRowBackground(Color.clear)
-                } else if !hasSearchResults, machineFilter.isEmpty, machines.isEmpty, model.canAddComputer {
-                    Section {
-                        EmptyStateView(symbol: Theme.Icon.machines, title: Self.emptyNoComputerTitle, message: Self.emptyNoComputerMessage,
-                                       action: (String(localized: "Add Computer"), { model.openAddComputer() }))
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(floating ? .hidden : .automatic)
-                } else if !hasSearchResults {
-                    Section {
-                        EmptyStateView(symbol: Theme.Icon.agents,
-                                       title: machineFilter.isEmpty ? String(localized: "Start Your First Session") : String(localized: "No Sessions on This Machine"),
-                                       message: Self.emptyMessage,
-                                       action: (String(localized: "New Session [Chats View 58e21b]"), { showNew = true }))
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(floating ? .hidden : .automatic)
-                } else if filtered.isEmpty, let st = quick.state {
-                    Section {
-                        EmptyStateView(symbol: Theme.Icon.success, title: String(localized: "No Sessions: \(st.label)"),
-                                       message: machineFilter.isEmpty ? String(localized: "Agents on your computers show up here when something happens.")
-                                                                      : String(localized: "Agents on this machine show up here when something happens."),
-                                       action: (String(localized: "Show All"), { choose(.all, base) }))
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(floating ? .hidden : .automatic)
-                }
+                AgentsListFooterSectionsView(host: host, base: base, filtered: filtered, hasSearchResults: hasSearchResults)
             }
         }
         #if os(iOS)
@@ -1597,11 +1440,14 @@ struct AgentsList: View {
                              muted: model.isMuted(s), open: open, highlightReason: highlightReason,
                              highlightPinned: highlightPinned, hideTodoTag: hideTodoTag, forHighlights: forHighlights,
                              pinnedOrder: pinnedOrder)
+        let host = AgentsListBox(self)
         return KeyedRow(key: key) {
-            slotRowBody(s, context: context, inStateSection: inStateSection, cardLast: cardLast, showHost: showHost, depth: depth,
-                        pane: pane, branch: branch, open: open, highlightReason: highlightReason,
-                        highlightPinned: highlightPinned, hideTodoTag: hideTodoTag, forHighlights: forHighlights,
-                        pinnedOrder: pinnedOrder)
+            AgentsSlotRowBodyView(
+                host: host, session: s, context: context, inStateSection: inStateSection,
+                cardLast: cardLast, showHost: showHost, depth: depth, pane: pane, branch: branch,
+                open: open, highlightReason: highlightReason, highlightPinned: highlightPinned,
+                hideTodoTag: hideTodoTag, forHighlights: forHighlights, pinnedOrder: pinnedOrder
+            )
         }
         .onAppear { if paginationArmed { Task { await model.sessionLists.appeared(s) } } }
         // Not `.equatable()`: through an `EquatableView` the row's list traits (insets, separator, background) were
@@ -1715,5 +1561,365 @@ struct AgentsList: View {
 
     @ViewBuilder func regularSlotControl<Content: View>(_ s: Session, @ViewBuilder content: () -> Content) -> some View {
         agentNavigationLink(s.key, content: content)
+    }
+}
+
+// MARK: - Named View boundaries for AgentsList grouping & row sections
+
+/// Heap-indirected 8-byte reference to the current `AgentsList` value for nominal child `View` boundaries.
+/// Passing `AgentsList` by value into 10+ sibling `View` structs inside `List` multiplies `sizeof(AgentsList)` across
+/// Debug ViewBuilder intermediates (`MainPagesStackTests`); boxing once per `agentList` evaluation keeps the stack
+/// frame compact while preserving nominal `View` boundaries that prevent SwiftUI generic metadata explosion.
+@MainActor private final class AgentsListBox {
+    let list: AgentsList
+    init(_ list: AgentsList) { self.list = list }
+}
+
+private struct AgentsListTopSectionsView: View {
+    let host: AgentsListBox
+    let base: [Session]
+
+    var body: some View {
+        let list = host.list
+        // The Sidebar layout (#6332): the pages and Persona's chats first, as the web sidebar has them over its Agents.
+        if let sidebarRows = list.sidebarRows {
+            Section { sidebarRows }
+                .listSectionSeparator(.hidden)
+                // No sections' gap before the Agents heading: it stands as far below Persona's last row as Persona
+                // Chats below the pages', its own heading's room only (`SidebarHeadingBox`, #10551).
+                .listSectionSpacing(.custom(Theme.Space.flush))
+        }
+        // On a phone the filter bar is the list's first row: it scrolls with the list, so the search field can
+        // fold away and come back on a pull (a bar pinned in the safe area stayed put under a folded search field,
+        // leaving a blurred gap, TestFlight 35). Beside the split (regular width) it stays above the list; in the
+        // Sidebar layout it is under the Agents' own heading, in the list.
+        if list.widthClass != .regular || list.unified != nil {
+            Section {
+                #if os(iOS)
+                if list.unified != nil { list.unifiedAgentsHeading }
+                #endif
+                if list.ownsTop {
+                    // The room for the shell's bar and the search field above the filters (`AgentsHeader`).
+                    AgentsHeaderRow(header: list.header, query: list.$query, begin: list.beginSearch, showsSearch: list.showsDirectorySearch) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            list.filterBar(base)
+                            list.machineFilterChip
+                        }
+                    }
+                } else {
+                    // iPhone Duo open: the split's sidebar column reads compact, but the page is regular and its
+                    // search is the system's drawer (`AgentsSystemSearch`): the filters alone, no second field (#1971).
+                    VStack(alignment: .leading, spacing: 0) {
+                        list.filterBar(base)
+                        list.machineFilterChip
+                    }
+                }
+            }
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .id("agents.controls")
+        }
+        if !list.model.desktops.isEmpty && list.query.isEmpty {
+            Section { DesktopPresenceRow() } // 「Mac 上的 Persona 已登录」, WeChat's line over its chats
+        }
+        if list.model.hubNotice != nil && list.query.isEmpty {
+            Section { HubNoticeRow() } // the hub's version: an update out, under way, or too old (docs/operations/hub-update.md)
+        }
+        if (list.widthClass != .regular || list.unified != nil) && list.showsHerdrNotices {
+            // "MacBook's herdr is not running" with Start (#1916); beside the split they are under the filter bar (`herdrNoticesAbove`).
+            ForEach(list.herdrStopped) { m in
+                Section { HerdrNoticeRow(machine: m, watch: list.herdr) }
+            }
+            ForEach(list.orcaStopped) { m in
+                Section { OrcaNoticeRow(machine: m) }
+            }
+        }
+    }
+}
+
+private struct AgentsListUnreadSectionsView: View {
+    let host: AgentsListBox
+    let unreadShown: [SessionKey]
+    let agentIntroducedUnreadCount: Int
+    let hiddenAgentIntroducedUnreadCount: Int
+
+    var body: some View {
+        let list = host.list
+        if list.quick == .unread && agentIntroducedUnreadCount > 0 {
+            AgentIntroducedUnreadSection(
+                count: agentIntroducedUnreadCount,
+                hiddenCount: hiddenAgentIntroducedUnreadCount,
+                showing: list.$showHiddenAgentIntroduced,
+                selectedHub: list.selectedHub,
+                compact: list.compact,
+                floating: list.floating
+            )
+        }
+
+        if list.quick == .unread && !unreadShown.isEmpty {
+            Section {
+                list.agentsMarkAllSeenTrigger(unreadShown) {
+                    if list.compact {
+                        HStack(spacing: CompactList.gap) {
+                            ThemedIcon(Theme.Icon.success).font(CompactList.metaStrong).scaledFrame(width: CompactList.mark)
+                            Text(StateName.markAllSeen()).font(CompactList.title).lineLimit(1)
+                            Spacer()
+                            Text(StateName.count(.unread, unreadShown.count)).font(CompactList.meta).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    } else if list.floating {
+                        HStack {
+                            Label(StateName.markAllSeen(), systemImage: Theme.Icon.success).lineLimit(1)
+                            Spacer()
+                            Text(StateName.count(.unread, unreadShown.count)).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        .card(padding: Theme.Space.m)
+                    } else {
+                        HStack {
+                            Label(StateName.markAllSeen(), systemImage: Theme.Icon.success).lineLimit(1)
+                            Spacer()
+                            Text(StateName.count(.unread, unreadShown.count)).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                    }
+                }
+                .listRowInsets(list.compact ? CompactList.rowInsets : list.floating ? AgentsList.capsuleInsets : nil)
+                .listRowBackground(list.floating ? Color.clear : nil)
+                .listRowSeparator(list.floating ? .hidden : .automatic)
+            }
+        }
+    }
+}
+
+#if os(iOS)
+private struct AgentsPersonalEntrySectionView: View {
+    let host: AgentsListBox
+
+    var body: some View {
+        let list = host.list
+        Section {
+            AgentsPersonalHeading(count: list.personalCount) { list.openFromList(PersonalAgentsRoute()) }
+                .modifier(ButtonRowInsets(edges: AgentsList.hostHeadingInsets))
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+        }
+        .listSectionSpacing(.custom(0))
+    }
+}
+#endif
+
+private struct AgentsHighlightsListView: View {
+    let host: AgentsListBox
+    let base: [Session]
+
+    var body: some View {
+        host.list.highlightsContent(base: base)
+    }
+}
+
+private struct AgentsNeedsYouSectionView: View {
+    let host: AgentsListBox
+    let needsYou: [AgentsNeedsYou.Row]
+
+    var body: some View {
+        host.list.needsYouSection(needsYou)
+    }
+}
+
+private struct AgentsPinnedSectionView: View {
+    let host: AgentsListBox
+    let pinnedAgents: [Session]
+
+    var body: some View {
+        let list = host.list
+        let pinnedKeys = pinnedAgents.map(\.key)
+        let canReorderPinned = pinnedAgents.count > 1
+        list.listSection {
+            // No state word: the dot and the name's color already say it.
+            ForEach(pinnedAgents) { s in
+                list.slotRow(s, context: true, inStateSection: true,
+                             pinnedOrder: canReorderPinned ? pinnedKeys : nil)
+            }
+            .onMove { list.model.movePinnedAgent(in: pinnedKeys, from: $0, to: $1) }
+        } header: {
+            SectionHeader(title: String(localized: "section.pinned", defaultValue: "Pinned"), count: nil, tone: StatusPalette.idle)
+        }
+    }
+}
+
+private struct AgentsByRecentListView: View {
+    let host: AgentsListBox
+    let unpinned: [Session]
+
+    var body: some View {
+        host.list.recentSection(unpinned)
+    }
+}
+
+private struct AgentsByTodoListView: View {
+    let host: AgentsListBox
+    let liveUnpinned: [Session]
+    let todoGroups: [TodoAgentGroup]?
+
+    var body: some View {
+        host.list.todoSections(liveUnpinned, precomputed: todoGroups)
+    }
+}
+
+private struct AgentsByDirectionListView: View {
+    let host: AgentsListBox
+    let liveUnpinned: [Session]
+    let directionLayout: DirectionAgentSections?
+    let todoGroups: [TodoAgentGroup]?
+
+    var body: some View {
+        host.list.directionSections(liveUnpinned, precomputedLayout: directionLayout, fallbackTodoGroups: todoGroups)
+    }
+}
+
+private struct AgentsByStateListView: View {
+    let host: AgentsListBox
+    let liveUnpinned: [Session]
+    let needsYou: [AgentsNeedsYou.Row]
+
+    var body: some View {
+        host.list.stateSections(liveUnpinned, needsYou: needsYou)
+    }
+}
+
+private struct AgentsByMachineListView: View {
+    let host: AgentsListBox
+    let liveUnpinned: [Session]
+
+    var body: some View {
+        host.list.machineSections(liveUnpinned)
+    }
+}
+
+private struct AgentsByAppListView: View {
+    let host: AgentsListBox
+    let unpinned: [Session]
+
+    var body: some View {
+        host.list.appSections(unpinned)
+    }
+}
+
+private struct AgentsByRepoListView: View {
+    let host: AgentsListBox
+    let tree: [RepoTree.Host]
+    let byHost: Bool
+
+    var body: some View {
+        host.list.repoSections(tree, byHost: byHost)
+    }
+}
+
+private struct AgentsBySpaceListView: View {
+    let host: AgentsListBox
+    let active: [SpaceGroup]
+    let quiet: [SpaceGroup]
+    let byHost: Bool
+
+    var body: some View {
+        host.list.spaceSections(active: active, quiet: quiet, byHost: byHost)
+    }
+}
+
+private struct AgentsListFooterSectionsView: View {
+    let host: AgentsListBox
+    let base: [Session]
+    let filtered: [Session]
+    let hasSearchResults: Bool
+
+    var body: some View {
+        let list = host.list
+        if !list.model.sessionLists.errors.isEmpty {
+            Section {
+                ForEach(list.model.sessionLists.errors, id: \.group) { error in
+                    // What failed, and why: with several hubs, the row names the hub whose list did not load.
+                    Label(list.model.isMultiHub ? String(localized: "\(list.model.groupName(error.group)): \(error.message)") : error.message,
+                          systemImage: Theme.Icon.error).foregroundStyle(Theme.danger)
+                }
+            }
+        }
+        if list.model.sessionLists.hasMore {
+            Section {
+                list.agentsLoadMoreTrigger {
+                    Label("Load More", systemImage: Theme.Icon.disclosure).lineLimit(1)
+                }
+                .themedButton()
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier("agents.nextPage")
+                .task(id: list.paginationArmed) { if list.paginationArmed { await list.model.sessionLists.next() } }
+            }
+            .listRowBackground(Color.clear)
+        }
+
+        if !hasSearchResults, !list.query.isEmpty {
+            // Nothing matches the search: not Start Your First Session with its New Session, which read as if the agents were gone.
+            Section {
+                EmptyStateView(symbol: Theme.Icon.search, title: String(localized: "No Results for “\(list.query)”"),
+                               message: String(localized: "You can search space, tab and session titles and content. Try another word."))
+            }
+            .listRowBackground(Color.clear)
+        } else if !hasSearchResults, list.appliedScope.isSearch(query: list.query) {
+            // An open search under Errors with nothing typed and no Agent with an error: the same, not the first-run screen.
+            Section {
+                EmptyStateView(symbol: Theme.Icon.success, title: String(localized: "No Agents with Errors"),
+                               message: String(localized: "Agents that stop with an error show up here."),
+                               action: (String(localized: "Show All"), { list.searchScope = .all }))
+            }
+            .listRowBackground(Color.clear)
+        } else if !hasSearchResults, list.machineFilter.isEmpty, list.machines.isEmpty, list.model.canAddComputer {
+            Section {
+                EmptyStateView(symbol: Theme.Icon.machines, title: AgentsList.emptyNoComputerTitle, message: AgentsList.emptyNoComputerMessage,
+                               action: (String(localized: "Add Computer"), { list.model.openAddComputer() }))
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(list.floating ? .hidden : .automatic)
+        } else if !hasSearchResults {
+            Section {
+                EmptyStateView(symbol: Theme.Icon.agents,
+                               title: list.machineFilter.isEmpty ? String(localized: "Start Your First Session") : String(localized: "No Sessions on This Machine"),
+                               message: AgentsList.emptyMessage,
+                               action: (String(localized: "New Session [Chats View 58e21b]"), { list.showNew = true }))
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(list.floating ? .hidden : .automatic)
+        } else if filtered.isEmpty, let st = list.quick.state {
+            Section {
+                EmptyStateView(symbol: Theme.Icon.success, title: String(localized: "No Sessions: \(st.label)"),
+                               message: list.machineFilter.isEmpty ? String(localized: "Agents on your computers show up here when something happens.")
+                                                                   : String(localized: "Agents on this machine show up here when something happens."),
+                               action: (String(localized: "Show All"), { list.choose(.all, base) }))
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(list.floating ? .hidden : .automatic)
+        }
+    }
+}
+
+private struct AgentsSlotRowBodyView: View {
+    let host: AgentsListBox
+    let session: Session
+    let context: Bool
+    let inStateSection: Bool
+    let cardLast: Bool?
+    let showHost: Bool
+    let depth: Int
+    let pane: TabPanes.Role?
+    let branch: Bool
+    let open: Bool
+    let highlightReason: String?
+    let highlightPinned: Bool
+    let hideTodoTag: Bool
+    let forHighlights: Bool
+    let pinnedOrder: [SessionKey]?
+
+    var body: some View {
+        host.list.slotRowBody(session, context: context, inStateSection: inStateSection, cardLast: cardLast,
+                              showHost: showHost, depth: depth, pane: pane, branch: branch, open: open,
+                              highlightReason: highlightReason, highlightPinned: highlightPinned,
+                              hideTodoTag: hideTodoTag, forHighlights: forHighlights, pinnedOrder: pinnedOrder)
     }
 }
