@@ -50,9 +50,9 @@ var (
 	compatAllAccess       = healthapi.AccessFunc(func(healthapi.Capability) bool { return true })
 )
 
-// compatHTTP is the Manager-only compatibility surface. It is intentionally a
-// closed set of exact routes: there is no path/method proxy and no identity or
-// role header here. The Manager authenticates the caller and sets the marker.
+// compatHTTP is the Manager-only compatibility surface with an exact route
+// table. The Manager authenticates the caller and sets the marker before
+// forwarding any route-specific verified device headers.
 func (svc *service) compatHTTP() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+compatItemsPath, svc.compatGetItems)
@@ -74,10 +74,12 @@ func (svc *service) compatHTTP() http.Handler {
 	mux.HandleFunc("POST "+compatTellExecutedPath, svc.compatTellExecuted)
 	mux.HandleFunc("POST "+compatWorkoutReportPath, svc.compatWorkoutReport)
 	svc.registerCompatArchiveRoutes(mux)
+	svc.registerCompatOfflineCacheRoutes(mux)
 
 	admitted := svc.admitHTTP(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(compatMarker) != compatMarkerValue {
+		marker := r.Header.Values(compatMarker)
+		if len(marker) != 1 || marker[0] != compatMarkerValue {
 			http.NotFound(w, r)
 			return
 		}

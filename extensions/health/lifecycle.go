@@ -16,9 +16,9 @@ var (
 	errInvalidDrain = &ext.Error{Code: "invalid_params", Message: "unknown drain action"}
 )
 
-// loopGeneration is one running pair of background workers. stop asks the
+// loopGeneration is one set of running background workers. stop asks the
 // workers to finish the operation they already started and then exit; it never
-// cancels a durable write. done is closed after both workers have returned.
+// cancels a durable write. done is closed after all workers have returned.
 type loopGeneration struct {
 	stop     chan struct{}
 	wakeTell chan struct{}
@@ -133,6 +133,7 @@ func (svc *service) startLoops(ctx context.Context) {
 	generation := newLoopGeneration()
 	in := svc.intake
 	dev := svc.devices
+	cache := svc.offlineCache
 	reminderWorker := svc.reminderWorker
 	tellWorker := svc.tellWorker
 	if reminderWorker == nil && in.HasNotifier() {
@@ -143,7 +144,7 @@ func (svc *service) startLoops(ctx context.Context) {
 			tellWorker = func(ctx context.Context, stop <-chan struct{}) { svc.runTellLoop(ctx, generation, tell) }
 		}
 	}
-	if reminderWorker == nil && tellWorker == nil {
+	if reminderWorker == nil && tellWorker == nil && cache == nil {
 		return
 	}
 
@@ -160,6 +161,13 @@ func (svc *service) startLoops(ctx context.Context) {
 		go func() {
 			defer generation.workers.Done()
 			tellWorker(ctx, generation.stop)
+		}()
+	}
+	if cache != nil {
+		generation.workers.Add(1)
+		go func() {
+			defer generation.workers.Done()
+			svc.runOfflineCachePrune(ctx, generation.stop, cache)
 		}()
 	}
 	go func() {
