@@ -103,7 +103,7 @@ import { useCloseOnBack } from "../../lib/back-close";
 import { rowLoading } from "../../ui/row-loading";
 import { NARROW, PHONE, useMedia } from "../../lib/viewport";
 import { projectConversationTaskTray } from "./conversation-task-tray-placements";
-import { deferredTodo } from "../../lib/conversation-subtask-status";
+import { conversationCanWaitTodos } from "../../lib/conversation-subtask-status";
 
 /** A card chunk that cannot load gets its own Retry instead of reaching the route's PageBoundary. The stateful card
  *  wrappers stay outside this boundary, so retrying keeps their local choices. */
@@ -797,10 +797,10 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     items.reduce((n, item) => n + (item.kind === "task" ? (item.countsOpen ? 1 : 0) : 1), 0);
   const parkedCount = useMemo(() => new Set(parkedTaskRoots(entries.parked, todos).values()).size, [entries.parked, todos]);
   // Open owner decisions held for the briefing (Can wait): listed low-emphasis, counted separately and never in Needs you (U8).
-  const canWaitCount = todos.filter((td) =>
-    (directWaiting || td.origin === conversation || td.supervision?.supervisor === conversation) &&
-    deferredTodo(td, conversation, deferred),
-  ).length;
+  // Uses the tray's manager scope and effective conversation membership, excluding steps an open parent carries.
+  const canWaitCount = useMemo(() => conversationCanWaitTodos({
+    conversation, main, manager, todos, deferred, cards: metadata, feed, plans,
+  }).length, [conversation, main, manager, todos, deferred, metadata, feed, plans]);
   // the Inbox items handed to this conversation that still want a write-back (#24989): the same list the Wrap up
   // chips drew over the composer, now the Wrap up entry's own, so the capsule row is the one row of entries
   const scope = useScope("installed");

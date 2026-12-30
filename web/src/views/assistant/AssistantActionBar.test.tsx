@@ -2214,6 +2214,65 @@ describe("Assistant Needs you / In progress trays", () => {
     await act(async () => markFeedLater(localLaterKey, false));
   });
 
+  it("counts Can wait rows by effective conversation ownership", async () => {
+    const held = (id: string, extra: Partial<Todo> = {}): Todo => ({
+      id, title: `Held ${id}`, origin: "old-chat", created_at: at, updated_at: at, agents: [],
+      supervision: { supervisor: "old-chat", state: "needs_user", reviews: [{ at, verdict: "needs_user" }] },
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: at, for_briefing: true },
+      view: { phase: "needs_you", section: "needs_you", reason: "can_wait", can_wait: true, rank: 0 },
+      ...extra,
+    });
+    moreTodos = [
+      held("wait-effective-direction", { effective_direction_id: conversation }),
+      held("wait-direction-id", { direction_id: conversation }),
+    ];
+    await act(async () => refreshTodos());
+    expect(entry("can_wait")).not.toBeNull();
+    expect(entry("can_wait").querySelector("[data-tray-entry-count]")?.textContent).toBe("2");
+  });
+
+  it("excludes parent-carried steps from the Can wait capsule count", async () => {
+    const held = (id: string, extra: Partial<Todo> = {}): Todo => ({
+      id, title: `Held ${id}`, origin: conversation, created_at: at, updated_at: at, agents: [],
+      supervision: { supervisor: conversation, state: "needs_user", reviews: [{ at, verdict: "needs_user" }] },
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: at, for_briefing: true },
+      view: { phase: "needs_you", section: "needs_you", reason: "can_wait", can_wait: true, rank: 0 },
+      ...extra,
+    });
+    const parent: Todo = {
+      id: "wait-parent", title: "Parent task", origin: conversation, created_at: at, updated_at: at, agents: [],
+      ask: { outcome: "decide", verdict: "Choose", asked_at: at },
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0, steps: { total: 1, done: 0 } },
+    };
+    const step = held("wait-step", { part_of: parent.id });
+    moreTodos = [parent, step, held("wait-standalone")];
+    await act(async () => refreshTodos());
+    expect(entry("can_wait")).not.toBeNull();
+    expect(entry("can_wait").querySelector("[data-tray-entry-count]")?.textContent).toBe("1");
+  });
+
+  it("excludes another manager's Can wait rows from the capsule count", async () => {
+    const held = (id: string, extra: Partial<Todo> = {}): Todo => ({
+      id, title: `Held ${id}`, origin: conversation, created_at: at, updated_at: at, agents: [],
+      supervision: { supervisor: conversation, state: "needs_user", reviews: [{ at, verdict: "needs_user" }] },
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: at, for_briefing: true },
+      view: { phase: "needs_you", section: "needs_you", reason: "can_wait", can_wait: true, rank: 0 },
+      ...extra,
+    });
+    moreTodos = [
+      held("wait-second", { manager: "m-second" }),
+      held("wait-assistant", { manager: "assistant" }),
+      held("wait-default"),
+    ];
+    await act(async () => {
+      setRoster({ managers: [{ id: "assistant", name: "Persona", online: true }, { id: "m-second", name: "Second", online: true }], default: "assistant" });
+      chooseManager("m-second");
+      await refreshTodos();
+    });
+    expect(entry("can_wait")).not.toBeNull();
+    expect(entry("can_wait").querySelector("[data-tray-entry-count]")?.textContent).toBe("1");
+  });
+
   it("omits an empty Needs you capsule (progressive disclosure) while In progress with work keeps its neutral arc", () => {
     expect(entry("needs")).toBeNull();
     // In progress with work going on draws the neutral working arc, not a dot or the warm orange

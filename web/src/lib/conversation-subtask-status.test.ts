@@ -86,6 +86,91 @@ describe("computeConversationSubtaskStatuses", () => {
     expect(b?.items).toEqual([]);
   });
 
+  it("reconciles stale hub deferred rows and can_wait counts with local suppression and terminal state", () => {
+    const canWait = (id: string, extra: Partial<Todo> = {}): Todo => makeTodo({
+      id, title: `Held ${id}`, origin: "dir-a", direction_id: "dir-a",
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: AT, for_briefing: true } as Todo["ask"],
+      view: { phase: "needs_you", section: "needs_you", reason: "can_wait", can_wait: true, rank: 0 },
+      ...extra,
+    });
+    const held = canWait("t-held");
+    const later = canWait("t-later", {
+      decision_later: { round_at: AT, later_until: "2026-12-23T10:00:00Z", receipt: "later-receipt" as TodoDecisionLaterReceipt },
+    });
+    const dismissed = canWait("t-dismissed", { decision_review: { review_at: AT, dismissal_id: "dismissed" } });
+    const closed = canWait("t-closed", { done_at: AT });
+    const waiting = canWait("t-waiting", {
+      ask: undefined,
+      view: { phase: "waiting", section: "waiting", reason: "queued", rank: 0 },
+    });
+    const summary = makeTodo({ id: "t-summary", title: "Summary only", origin: "dir-a" });
+    const tree: DirectionTree = {
+      directions: [{
+        id: "dir-a", name: "A", running: false,
+        counts: { working: 0, needs_you: 0, stuck: 0, review: 0, can_wait: 7 },
+        tasks: [],
+        deferred_tasks: [
+          { id: "t-held", title: "Held t-held" },
+          { id: "t-later", title: "Later" },
+          { id: "t-dismissed", title: "Dismissed" },
+          { id: "t-closed", title: "Closed" },
+          { id: "t-waiting", title: "Waiting" },
+          { id: "t-summary", title: "Summary" },
+          { id: "t-hub-only", title: "Hub only" },
+        ],
+      }],
+    };
+    const res = computeConversationSubtaskStatuses({
+      directionTree: tree,
+      todos: [held, later, dismissed, closed, waiting, summary],
+      knownConversationIds: new Set(["dir-a"]),
+      mainId: "main",
+      now: Date.parse("2026-12-22T10:01:00Z"),
+    });
+    const a = res.get("dir-a");
+    expect(a).toMatchObject({ phase: "idle", needsYou: 0, deferred: 3 });
+    expect(a?.deferredItems).toEqual([
+      { key: "task:t-held", title: "Held t-held" },
+      { key: "task:t-hub-only", title: "Hub only" },
+      { key: "task:t-summary", title: "Summary only" },
+    ]);
+  });
+
+  it("excludes parent-carried Can wait steps from deferred rows and counts", () => {
+    const parent = makeTodo({
+      id: "t-parent", title: "Parent task", origin: "dir-a", direction_id: "dir-a",
+      ask: { outcome: "decide", verdict: "Choose", asked_at: AT } as Todo["ask"],
+      view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0, steps: { total: 1, done: 0 } },
+    });
+    const step = makeTodo({
+      id: "t-step", title: "Step decision", origin: "dir-a", direction_id: "dir-a", part_of: "t-parent",
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: AT, for_briefing: true } as Todo["ask"],
+      view: { phase: "needs_you", section: "needs_you", reason: "can_wait", can_wait: true, rank: 0 },
+    });
+    const localStep = makeTodo({
+      id: "t-step-local", title: "Local step decision", origin: "dir-a", direction_id: "dir-a", part_of: "t-parent",
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: AT, for_briefing: true } as Todo["ask"],
+      view: { phase: "needs_you", section: "needs_you", reason: "can_wait", can_wait: true, rank: 0 },
+    });
+    const tree: DirectionTree = {
+      directions: [{
+        id: "dir-a", name: "A", running: false,
+        counts: { working: 0, needs_you: 1, stuck: 0, review: 0, can_wait: 1 },
+        tasks: [{ id: "t-parent", title: "Parent task", state: "needs_you" }],
+        deferred_tasks: [{ id: "t-step", title: "Step decision" }],
+      }],
+    };
+    const a = computeConversationSubtaskStatuses({
+      directionTree: tree,
+      todos: [parent, step, localStep],
+      knownConversationIds: new Set(["dir-a"]),
+      mainId: "main",
+      now: Date.parse("2026-12-22T10:01:00Z"),
+    }).get("dir-a");
+    expect(a).toMatchObject({ phase: "needs_you", needsYou: 1, deferred: 0 });
+    expect(a?.deferredItems).toEqual([]);
+  });
+
   it("reports a dispatched subtask entering startup immediately before any agent is working", () => {
     const todos: Todo[] = [
       makeTodo({
