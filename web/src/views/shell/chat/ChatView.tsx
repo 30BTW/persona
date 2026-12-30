@@ -3680,11 +3680,14 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const key = (e: KeyboardEvent) => {
       // in the terminal view Esc belongs to the program in the terminal; a message still waiting for its turn to start can be
       // stopped as a running turn can, as the Interrupt button shows for both
-      // a worker's conversation in a Team panel, and an Agent's in a task's or an Agent's side panel, leave Esc to the
-      // panel (it closes it) and to the page beside it
-      if (embedded || inPanel) return;
+      // Split cards also embed ChatView. Only their own Escape may pass; panels keep their close shortcut.
+      if (inPanel || (embedded && e.key !== "Escape")) return;
       if (e.key === "Escape" && !e.repeat && !e.defaultPrevented && !e.isComposing && e.keyCode !== 229) {
         const target = e.target instanceof Element ? e.target : null;
+        if (embedded) {
+          const box = composerBox.current;
+          if (embeddedPanel || !box?.closest("[data-split-pane]") || !keyTargetsThisPane(box, target)) return;
+        }
         if (target?.closest("[data-session-overview]")) return;
         if (!document.querySelector('[role=dialog],[role=menu],[role=alertdialog],[data-queue-wait-inspector="open"]')) {
           // While the tray chunk loads, its capsule can already close it; Escape must never stop the turn instead.
@@ -3719,7 +3722,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canStopWithEscape, state, awaiting, session, view, embedded, inPanel, canCompose, offlineLine]);
+  }, [canStopWithEscape, state, awaiting, session, view, embedded, embeddedPanel, inPanel, canCompose, offlineLine]);
 
   const lastLive = !detached && working && !backgroundEnded && !compactingOnly && (!tr.loading || tr.items.length > 0);
   // the main conversation's readiness: the card for what is missing, and the send button saying it (4.4)

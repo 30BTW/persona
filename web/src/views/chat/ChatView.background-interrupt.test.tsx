@@ -12,6 +12,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import type { BackgroundTask, Item, Session, UndeliveredMessage } from "../../lib/types";
+import { ComposerSurfaceContext } from "../../lib/composer-collapse";
 import { NARROW } from "../../lib/viewport";
 
 await initI18n("zh-Hans");
@@ -35,6 +36,7 @@ const captured = vi.hoisted(() => ({
   sessions: {} as Record<string, Session>,
   conn: "online" as "online" | "connecting" | "offline",
   readOnlySession: false,
+  view: "chat" as "chat" | "term",
 }));
 const transcript = vi.hoisted(() => ({
   items: [] as Item[],
@@ -47,7 +49,7 @@ const transcript = vi.hoisted(() => ({
 }));
 
 vi.mock("../../lib/panel", async (importOriginal) => ({ ...await importOriginal<typeof import("../../lib/panel")>(), usePanel: () => null }));
-vi.mock("../../lib/router", async (importOriginal) => ({ ...await importOriginal<typeof import("../../lib/router")>(), useRoute: () => ({ name: "session", mid: "hub", id: "c1" }) }));
+vi.mock("../../lib/router", async (importOriginal) => ({ ...await importOriginal<typeof import("../../lib/router")>(), useRoute: () => ({ name: "session", mid: "hub", id: "c1", view: captured.view }) }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
 vi.mock("../../ui/confirm", () => ({ askConfirm: confirmMock }));
 vi.mock("../../ui/atoms", async (importOriginal) => {
@@ -114,6 +116,7 @@ beforeEach(() => {
   toastMock.mockReset();
   captured.conn = "online";
   captured.readOnlySession = false;
+  captured.view = "chat";
   captured.sessions = {};
   setSession({
     machine_id: "hub",
@@ -156,6 +159,147 @@ afterEach(async () => {
   vi.restoreAllMocks();
   store.reset();
   vi.unstubAllGlobals();
+});
+
+describe("Escape ownership", () => {
+  const interrupts: string[] = [];
+  beforeEach(() => {
+    interrupts.length = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/interrupt")) interrupts.push(url);
+      return Response.json({});
+    }));
+    for (const session_id of ["c1", "c2"]) {
+      setSession({ ...captured.sessions["hub/c1"]!, session_id, state: "working", status: "working",
+        capabilities: { send: true, interrupt: true } });
+    }
+  });
+
+  const pane = (sid: string, focused: boolean) => (
+    <div data-split-pane={sid} data-focused={String(focused)}>
+      <ComposerSurfaceContext.Provider value="split">
+        <ChatView mid="hub" sid={sid} embedded />
+      </ComposerSurfaceContext.Provider>
+    </div>
+  );
+  const split = async () => {
+    await act(async () => root.render(<>{pane("c1", false)}{pane("c2", true)}</>));
+    await flush();
+  };
+
+  it("interrupts only the selected pane when focus is outside both working chats", async () => {
+    await split();
+    pressEscape(document.body);
+    await flush();
+    expect(interrupts).toEqual(["/api/v1/sessions/hub/c2/interrupt"]);
+  });
+
+  it("routes Escape from a pane's composer there even before the selected marker catches up", async () => {
+    await split();
+    const first = host.querySelector('[data-split-pane="c1"]')!;
+    act(() => first.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]")!.click());
+    await flush();
+    const input = first.querySelector<HTMLElement>("[data-composer-input]")!;
+    act(() => input.focus());
+    expect(document.activeElement).toBe(input);
+    pressEscape(input);
+    await flush();
+    expect(interrupts).toEqual(["/api/v1/sessions/hub/c1/interrupt"]);
+  });
+
+  it("never falls through from an idle pane to a working sibling", async () => {
+    setSession({ ...captured.sessions["hub/c2"]!, state: "idle", status: "idle" });
+    await split();
+    pressEscape(document.body);
+    await flush();
+    expect(interrupts).toEqual([]);
+  });
+
+  it("keeps overlay, IME, repeated and already handled Escape out of both panes", async () => {
+    await split();
+    const overlay = document.createElement("div");
+    host.append(overlay);
+    for (const role of ["menu", "dialog", "alertdialog"]) {
+      overlay.setAttribute("role", role);
+      pressEscape(overlay);
+    }
+    overlay.remove();
+    for (const init of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }, {}]) {
+      const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...init });
+      if (!Object.keys(init).length) event.preventDefault();
+      act(() => { document.body.dispatchEvent(event); });
+    }
+    await flush();
+    expect(interrupts).toEqual([]);
+  });
+
+  it("leaves Escape in the Team panel to the panel rather than its worker or the selected split chat", async () => {
+    const { SidePanelView } = await import("../shell/overlays/SidePanel");
+    const close = vi.fn();
+    await act(async () => root.render(<>
+      {pane("c1", true)}
+      <SidePanelView panel={{ kind: "team", mid: "hub", sid: "c1" }} width={400} maxWidth={600}
+        onClose={close} onResize={vi.fn()} onCommitWidth={vi.fn()} onResetWidth={vi.fn()}
+        renderPanel={() => <ChatView mid="hub" sid="c2" embedded embeddedPanel="team" />} />
+    </>));
+    await flush();
+    pressEscape(host.querySelector("[data-side-panel] [data-chat-pane]")!);
+    await flush();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(interrupts).toEqual([]);
+  });
+
+  it("does not opt other embedded or panel conversations into window Escape", async () => {
+    await act(async () => root.render(<>
+      <ChatView mid="hub" sid="c1" embedded embeddedPanel="team" />
+      <ChatView mid="hub" sid="c2" panel={{ kind: "agent", onClose: vi.fn() }} />
+    </>));
+    await flush();
+    pressEscape();
+    await flush();
+    expect(interrupts).toEqual([]);
+  });
+
+  it("leaves Escape to the terminal view", async () => {
+    captured.view = "term";
+    await act(async () => root.render(<ChatView mid="hub" sid="c1" inPage />));
+    await flush();
+    pressEscape(document.body);
+    await flush();
+    expect(interrupts).toEqual([]);
+  });
+
+  it("keeps standalone Escape and the selected-pane fallback for an unhandled sidebar key", async () => {
+    const sidebar = document.createElement("button");
+    host.before(sidebar);
+    try {
+      await act(async () => root.render(<ChatView mid="hub" sid="c1" />));
+      await flush();
+      pressEscape(sidebar);
+      await flush();
+      await split();
+      pressEscape(sidebar);
+      await flush();
+      expect(interrupts).toEqual(["/api/v1/sessions/hub/c1/interrupt", "/api/v1/sessions/hub/c2/interrupt"]);
+    } finally {
+      sidebar.remove();
+    }
+  });
+
+  it("does not enable type-anywhere in a maximized split pane", async () => {
+    await act(async () => root.render(pane("c1", true)));
+    await flush();
+    act(() => host.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]")!.click());
+    await flush();
+    const input = host.querySelector<HTMLElement>("[data-composer-input]")!;
+    act(() => input.blur());
+    act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })); });
+    expect(document.activeElement).not.toBe(input);
+    pressEscape(document.body);
+    await flush();
+    expect(interrupts).toEqual(["/api/v1/sessions/hub/c1/interrupt"]);
+  });
 });
 
 describe("Background-task recovery and real interrupt contracts (#32423)", () => {
