@@ -187,7 +187,7 @@ func TestHerdrUnnamedClaudeIsGuessed(t *testing.T) {
 	writeTranscript(t, home, cwd, sidA, old, `{"type":"custom-title","customTitle":"fix the flaky test","sessionId":"`+sidA+`"}`)
 	writeTranscript(t, home, cwd, sidB, time.Now().Add(-time.Minute), `{"type":"custom-title","customTitle":"other","sessionId":"`+sidB+`"}`)
 	writeTranscript(t, home, cwd, sidC, old.Add(-time.Hour), `{"type":"custom-title","customTitle":"bound","sessionId":"`+sidC+`"}`)
-	bindPane(n, "w1:p3", sidC) // an earlier start / hook
+	n.bindPaneSeen("w1:p3", sidC, time.Now) // an earlier start / hook
 
 	f.reply("pane.process_info", processInfo(1<<30)) // no sessions/<pid>.json for it
 	f.reply("session.snapshot", snapshot(nil, nil, []any{
@@ -234,8 +234,8 @@ func TestHerdrProcessNamesTheSessionOverTheBinding(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "4242.json"), []byte(`{"pid":4242,"sessionId":"`+sidB+`"}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	bindPane(n, "w1:p1", sidA) // what w1:p1 ran days ago
-	bindPane(n, "w1:p2", sidB) // claimed by w1:p1's process below
+	n.bindPaneSeen("w1:p1", sidA, time.Now) // what w1:p1 ran days ago
+	n.bindPaneSeen("w1:p2", sidB, time.Now) // claimed by w1:p1's process below
 	f.handle("pane.process_info", func(p map[string]any) any {
 		if p["pane_id"] == "w1:p1" {
 			return processInfo(4242)

@@ -54,7 +54,12 @@ func TestStatePersistenceSerializesOlderWritesBeforeSwitches(t *testing.T) {
 		{name: "setUltracode", writeOlder: func(s *stateFile) {
 			s.setUltracode(id, ultracodeRecord{Since: started, Value: ultraBool(true), At: started})
 		}},
-		{name: "setPane", writeOlder: func(s *stateFile) { s.setPane(id, older.Pane) }},
+		{name: "bindPane", writeOlder: func(s *stateFile) {
+			s.recordBinding(id, older.Pane, func(record func(time.Time)) string {
+				record(started)
+				return "initial-pane"
+			})
+		}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -128,6 +133,80 @@ func awaitState(t *testing.T, done <-chan struct{}, failure string) {
 	case <-time.After(3 * time.Second):
 		t.Fatal(failure)
 	}
+}
+
+// The persistence callback runs after the node and record locks are released but while the persistence lock is held:
+// a second operation waiting for the node lock enters and already sees the new row, and the callback itself can take
+// the node and record locks but not the persistence lock.
+func TestBindingAndScanCommitBeforeUnlock(t *testing.T) {
+	check := func(n *Node, id, pane string) func() {
+		done := make(chan struct{})
+		return func() {
+			defer close(done)
+			if !n.mu.TryLock() {
+				t.Error("node lock still held while persisting")
+				return
+			}
+			n.mu.Unlock()
+			if !n.state.mu.TryLock() {
+				t.Error("record lock still held while persisting")
+				return
+			}
+			n.state.mu.Unlock()
+			if n.state.persistMu.TryLock() {
+				n.state.persistMu.Unlock()
+				t.Error("persistence lock was released before the callback finished")
+			}
+			read := make(chan struct{})
+			go func() {
+				n.mu.Lock()
+				defer n.mu.Unlock()
+				st, ok := n.state.get(id)
+				if !ok || st.Pane != pane {
+					t.Errorf("node-lock reader saw %+v ok=%v, want pane %q", st, ok, pane)
+				}
+				close(read)
+			}()
+			awaitState(t, read, "a second node-lock operation did not enter during persistence")
+		}
+	}
+	t.Run("binding", func(t *testing.T) {
+		n, _ := testNode(t)
+		n.state.put(sidA, sessionState{Launcher: "claude", Pane: "old:pane", StartedAt: time.Now().Add(-time.Hour)})
+		var once sync.Once
+		checked := make(chan struct{})
+		n.state.persist = func(id string, _ sessionState) {
+			if id != sidA {
+				return
+			}
+			once.Do(func() {
+				check(n, sidA, "w1:p1")()
+				close(checked)
+			})
+		}
+		n.bindPaneSeen("w1:p1", sidA, time.Now)
+		awaitState(t, checked, "binding did not persist")
+	})
+	t.Run("scan commit", func(t *testing.T) {
+		now := time.Now()
+		n, _, found, a := cursorStartScanNode(t, cursorTaskStart(now))
+		var once sync.Once
+		checked := make(chan struct{})
+		n.state.persist = func(id string, _ sessionState) {
+			if id != found {
+				return
+			}
+			once.Do(func() {
+				check(n, found, cursorPane)()
+				close(checked)
+			})
+		}
+		after := cursorJudgeCommit(t, n, map[string]host.Agent{found: a})
+		for _, fn := range after {
+			fn()
+		}
+		awaitState(t, checked, "scan handover did not persist")
+	})
 }
 
 func requireLaunchState(t *testing.T, where string, got, want sessionState) {
@@ -617,14 +696,13 @@ func TestStatePersistenceNeverLoosensRestrictions(t *testing.T) {
 			var book panes.PaneBook
 			grants, w := new(Node).paneGrants(), panes.NewWait(other, "w1:p1", "", time.Time{}, false, "")
 			book.AddWait(grants, w, "")
-			persists, _ := s.stageCodexWaitPromotion(&book, grants, w, id, time.Now())
-			for _, persist := range persists {
-				persist()
-			}
+			s.promoteWait(w, id, func(promote func(*panes.PaneBook, panes.GrantStore, time.Time)) {
+				promote(&book, grants, time.Now())
+			})
 		},
 		"scan": func(s *stateFile, id, other string, v sessionState) {
 			s.Sessions["start"] = v
-			s.handOverStart(id, "w1:p1", "start", []string{other}, new(sync.Mutex), func() (string, string, time.Time) { return other, "", time.Time{} })
+			s.transferPaneStart(id, "w1:p1", "start", true, time.Now, testPlacement(other, "", time.Time{}), other)
 		},
 		"revoke": func(s *stateFile, id, _ string, v sessionState) { s.revokeGuest(id, v.GuestKind) },
 		"delete": func(s *stateFile, id, _ string, _ sessionState) { s.delete(id) },
@@ -721,9 +799,9 @@ func TestARecordKeepsThePaneItsSessionLeft(t *testing.T) {
 	pane := herdr.QualifyID("work", "w1:p1")
 	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: home, RuntimeAssistant: true})
 	n.state.put(sidB, sessionState{Launcher: "claude", Cwd: home})
-	n.bindPane(pane, sidA) // the user took the assistant's conversation into a terminal
+	n.bindPaneSeen(pane, sidA, time.Now) // the user took the assistant's conversation into a terminal
 	n.state.update(sidA, func(v *sessionState) bool { v.PersonaTab = true; return true })
-	n.bindPane(pane, sidB)
+	n.bindPaneSeen(pane, sidB, time.Now)
 	n.updatePersonaTabOnSessionMove(t.Context(), n.hosts.Get(host.Herdr).(*herdrHost), pane, sidA, sidB)
 	if st, _ := n.state.get(sidB); !st.PersonaTab {
 		t.Error("the tab's mark did not go on to the session that has it now")
@@ -766,19 +844,21 @@ func TestRestartRestoresTheBindings(t *testing.T) {
 					both.Wait() // what it finds is of now
 					n.panes.ReleaseIf(n.paneGrants(), n.panes.View().PaneOf(id, ""), id)
 					start := ""
+					matchedAtScan := false
 					if op == "scan a start" {
 						old, st := fmt.Sprintf("pi-%d", step), sessionState{Launcher: "pi", Pane: pane, StartedAt: clock(), DispatchReadonly: rapid.Bool().Draw(t, "readonly"),
 							BoundaryConstraints: rapid.SampledFrom([]*proto.BoundaryConstraints{nil, {NoOutwardSend: true}, {NoGitPushMerge: true}}).Draw(t, "boundary")}
 						n.state.put(old, st)
 						relabelPane(n, pane, old)
 						start = old
+						matchedAtScan = st.Pane == pane
 						st.keepRestrictions(handed[id])
 						handed[id] = st
 					}
 					left := relabelPane(n, pane, id)
 					late = append(late, write{pane, id, func() {
-						if start == "" || !n.handOverStart(pane, id, clock, start, left) {
-							n.savePaneMove(pane, id, clock, nil, left)
+						if start == "" || !n.state.transferPaneStart(id, pane, start, matchedAtScan, clock, n.observePlacement, left) {
+							n.state.recordPaneMove(id, pane, clock, n.observePlacement, left)
 						}
 					}})
 				}
@@ -801,7 +881,7 @@ func TestRestartRestoresTheBindings(t *testing.T) {
 				} else if v.Pane != pane || !reflect.DeepEqual(sent[id], v) || hub.panes()[pane] != id {
 					t.Fatalf("%s runs %s: recorded in %q, sent %q, restored %s", pane, id, v.Pane, sent[id].Pane, hub.panes()[pane])
 				}
-				n.bindPane(pane, id)
+				n.bindPaneSeen(pane, id, time.Now)
 			}
 		}
 	})
@@ -836,7 +916,7 @@ func TestStartWritesFollowTheScan(t *testing.T) {
 			left := n.panes.View().Session(pane)
 			plan := seedPlan(n, map[string]host.Agent{real: {PaneID: pane}}, map[string]bool{}).WithRelabel(pane, real).WithAlias(fallback, panes.NewAlias(real, pane))
 			n.panes.CommitScan(seedGrants{n.paneGrants()}, plan)
-			late = func() { n.handOverStart(pane, real, time.Now, fallback, left) }
+			late = func() { n.state.transferPaneStart(real, pane, fallback, false, time.Now, n.observePlacement, left) }
 		}
 		asked := &proto.Session{SessionID: fallback}
 		writes := []func(){
@@ -883,26 +963,6 @@ func TestStartWritesFollowTheScan(t *testing.T) {
 	})
 }
 
-// checkedLock is a lock of the bindings that runs its check as it is let go of.
-type checkedLock func()
-
-func (checkedLock) Lock()     {}
-func (c checkedLock) Unlock() { c() }
-
-// Nothing can come between a binding, or a scan's look at it, and the record: that changes before the bindings' lock goes.
-func TestRecordsChangeUnderTheBindingsLock(t *testing.T) {
-	s := newState()
-	lock := checkedLock(func() {
-		if s.Sessions["a"].Pane != "p" || s.persistMu.TryLock() {
-			t.Errorf("let go of the bindings with the record in %q", s.Sessions["a"].Pane)
-		}
-		s.Sessions["a"] = sessionState{}
-	})
-	s.Sessions["a"] = sessionState{}
-	s.bindPane("a", "p", lock, func() time.Time { return time.Time{} })
-	s.movePane("a", "p", nil, nil, lock, func() (string, string, time.Time) { return "a", "p", time.Time{} })
-}
-
 // A scan that names the session of a start's pane, and hands over the record of a placeholder, can do so right after the
 // start has looked the id up. The placeholder does not get the pane back: a restart could bind the pane to it again.
 func TestAStartsRecordDoesNotBringThePlaceholderBack(t *testing.T) {
@@ -910,7 +970,7 @@ func TestAStartsRecordDoesNotBringThePlaceholderBack(t *testing.T) {
 	s, moved := newState(), make(chan bool, 1)
 	s.put(fallback, sessionState{Launcher: "omp", Pane: pane})
 	move := func() {
-		moved <- s.handOverStart(sidA, pane, fallback, []string{fallback}, new(sync.Mutex), func() (string, string, time.Time) { return sidA, pane, time.Now() })
+		moved <- s.transferPaneStart(sidA, pane, fallback, true, time.Now, testPlacement(sidA, pane, time.Now()), fallback)
 	}
 	s.startTerminal(t.Context(), fallback, func(id string) string {
 		if s.persistMu.TryLock() { // the scan can write before the start does
@@ -936,12 +996,12 @@ func TestRestartRestoresTheLastBinding(t *testing.T) {
 	n.state.Sessions[sidC] = sessionState{}
 	n.bindPaneSeen("w1:p1", sidC, func() time.Time { return time.Time{} })
 	n.processes.Register(sidC, "", testProc(agentexec.ProcessStart{ID: sidC}))
-	n.savePaneMove("w1:p1", sidC, time.Now, nil)
-	if n.bindPane("w1:p2", sidC); n.state.Sessions[sidC].RanAt != 0 {
+	n.state.recordPaneMove(sidC, "w1:p1", time.Now, n.observePlacement)
+	if n.bindPaneSeen("w1:p2", sidC, time.Now); n.state.Sessions[sidC].RanAt != 0 {
 		t.Fatalf("recorded as run at %d", n.state.Sessions[sidC].RanAt)
 	}
 	for _, id := range []string{sidB, sidA} {
-		n.bindPane("w1:p1", id)
+		n.bindPaneSeen("w1:p1", id, time.Now)
 		for range 20 { // a map's order
 			if got := n.state.panes()["w1:p1"]; got != id {
 				t.Fatalf("restored %s, want %s, bound last", got, id)
@@ -957,9 +1017,9 @@ func TestBindsOfOneSessionAreRecordedInTheirOrder(t *testing.T) {
 	n.state.put(sidB, sessionState{Launcher: "claude", Cwd: f.cwd})
 	f.h.mu.Lock() // the bind stops here, at the old session's Orca mark
 	first := make(chan struct{})
-	go func() { n.bindPane(f.owner.Pane, sidB); close(first) }()
+	go func() { n.bindPaneSeen(f.owner.Pane, sidB, time.Now); close(first) }()
 	waitFor(t, "the first binding", func() bool { n.mu.Lock(); defer n.mu.Unlock(); return n.panes.View().Session(f.owner.Pane) == sidB })
-	n.bindPane("w1:p9", sidB)
+	n.bindPaneSeen("w1:p9", sidB, time.Now)
 	f.h.mu.Unlock()
 	<-first
 	if st, _ := n.state.get(sidB); st.Pane != "w1:p9" || n.panes.View().Session("w1:p9") != sidB {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -99,7 +100,7 @@ func TestCloseAfterExitOffersNoTokenForUncertainTerminals(t *testing.T) {
 					[]any{claudeAgent(sidB, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "")},
 					[]any{shellPane("w1:p1", "w1:t1", "w1", cwd, sidA)}))
 			case "node binding only":
-				n.bindPane("w1:p1", sidB)
+				n.bindPaneSeen("w1:p1", sidB, time.Now)
 			case "marked for another session":
 				f.reply("session.snapshot", snapshot(nil, nil, nil, []any{shellPane("w1:p1", "w1:t1", "w1", cwd, sidB)}))
 			case "unnamed command":

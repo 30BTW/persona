@@ -357,7 +357,7 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 	}
 	if startErr != nil {
 		if freshID != "" {
-			n.state.setPane(freshID, "")
+			n.state.detachPane(freshID)
 		}
 		shells, dir, err = n.clearPaneFor(ctx, p.id, p.engine, a, h, ref)
 		if err == nil {
@@ -373,7 +373,7 @@ func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch,
 		return "", refusal(proto.CodeClearFailed, "the fresh start failed and the previous session resumed in its terminal", nil)
 	}
 	if fresh.SessionID != p.id {
-		n.state.setPane(p.id, "")
+		n.state.detachPane(p.id)
 		if p.engine == "codex" {
 			n.forgetCodexJoin(p.id)
 			n.setCodexPending(p.id, nil)

@@ -194,7 +194,7 @@ func TestRestartStillMarksAnAgentThatStopped(t *testing.T) {
 	n.boot.node = n.boot.node.Add(-30 * time.Second)
 	mustNoErr(t, os.Chtimes(f.sock, n.boot.node, n.boot.node))
 	n.observeReplay(sockRequest{Pane: restartPane}, hookInput{SessionID: sidA, HookEventName: "UserPromptSubmit"}, n.boot.node.Add(-time.Minute))
-	n.bindPane(restartPane, sidB)
+	n.bindPaneSeen(restartPane, sidB, time.Now)
 	herdrSilent(f)
 	notInterrupted(t, n, listSessions(t, n), "before herdr answered")
 	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))

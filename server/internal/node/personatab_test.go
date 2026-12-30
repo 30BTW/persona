@@ -6,8 +6,53 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/herdr"
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// TestHerdrTabRecordOnMove pins the named tab mark: the same window's first move writes once, re-entry writes nothing,
+// another pane and a missing record write nothing.
+func TestHerdrTabRecordOnMove(t *testing.T) {
+	pane := herdr.QualifyID("work", "w1:p1")
+
+	s := newState()
+	var calls int
+	s.persist = func(string, sessionState) { calls++ }
+	s.Sessions[sidA] = sessionState{Launcher: "claude", Pane: pane}
+	s.markHerdrTab(sidA, pane)
+	if calls != 1 {
+		t.Fatalf("first mark wrote %d times, want 1", calls)
+	}
+	s.markHerdrTab(sidA, pane)
+	if calls != 1 {
+		t.Fatalf("re-entry wrote %d times, want 0 more", calls-1)
+	}
+	s.markHerdrTab(sidA, "w1:p2")
+	s.markHerdrTab(sidB, pane)
+	if calls != 1 {
+		t.Fatalf("other pane or missing row wrote %d times, want 0 more", calls-1)
+	}
+
+	n, _, home := herdrNode(t)
+	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: home, PersonaTab: true, Pane: pane})
+	n.state.put(sidB, sessionState{Launcher: "claude", Cwd: home, Pane: pane})
+	var moved int
+	n.state.persist = func(id string, v sessionState) {
+		if id == sidB && v.PersonaTab {
+			moved++
+		}
+	}
+	hh := n.hosts.Get(host.Herdr).(*herdrHost)
+	n.updatePersonaTabOnSessionMove(t.Context(), hh, pane, sidA, sidB)
+	if moved != 1 {
+		t.Fatalf("the move wrote the new id %d times, want 1", moved)
+	}
+	n.updatePersonaTabOnSessionMove(t.Context(), hh, pane, sidA, sidB)
+	if moved != 1 {
+		t.Fatalf("the re-entrant move wrote %d times, want 0 more", moved-1)
+	}
+}
 
 // shellPane is a herdr pane entry with no agent in it, marked as Persona's for session (none when "").
 func shellPane(pane, tab, ws, cwd, session string) map[string]any {

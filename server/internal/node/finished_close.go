@@ -437,6 +437,9 @@ func (n *Node) closeFinishedPane(ctx context.Context, c finishedPane, screen [32
 	if !ok {
 		return false
 	}
+	// Sample before the reclaim query: it can wait on the manager for seconds, during which a retried start cache can
+	// update RanAt. The post-close identity check then keeps the binding instead of reclaiming the new run.
+	run, canReclaim := n.state.finishedRun(c.id)
 	if c.h.Kind() == host.Herdr && !n.queryTerminalReclaim(ctx, c.id, grace, idle) {
 		return false
 	}
@@ -487,26 +490,15 @@ func (n *Node) closeFinishedPane(ctx context.Context, c finishedPane, screen [32
 		return false
 	}
 	// Detach a verified reclaimed pane from this run or across a personad hot restart on the same host epoch.
-	if h, ok := c.h.(*herdrHost); ok && validID(c.id) && st.Pane == p.PaneID && st.OrcaTerminal == nil &&
-		nodekit.CanDetachReclaimedHerdrPane(st.StartedAt, st.RanAt, st.paneRun, st.StopCause, st.StopCauseAt, n.boot.node, n.restartBoundaryForPane(p.PaneID)) &&
-		!n.startingSession(c.id) && h.ReclaimedPaneGone(ctx, p.PaneID) && n.confirmHerdrPaneGone(ctx, c.id, p.PaneID) == nil && !n.startingSession(c.id) {
-		n.state.persistMu.Lock()
-		n.mu.Lock()
-		saved, persist, _ := n.state.updateRecordLocked(c.id, nil, func(v *sessionState) bool {
-			if ctx.Err() != nil || !n.hostCurrent(c.h) ||
-				v.paneRun != st.paneRun || v.Pane != st.Pane || v.OrcaTerminal != nil || v.Incarnation != st.Incarnation || v.CreationID != st.CreationID ||
-				!v.StartedAt.Equal(st.StartedAt) || v.RanAt != st.RanAt || v.StopCause != st.StopCause || v.StopCauseAt != st.StopCauseAt ||
-				!n.panes.ReleaseClosed(n.paneGrants(), p.PaneID, c.id) {
-				return false
-			}
-			v.Pane, v.ReclaimedHerdr, v.PersonaTab = "", true, false
-			return true
+	if h, ok := c.h.(*herdrHost); ok && validID(c.id) && canReclaim &&
+		run.detachable(p.PaneID, n.boot.node, n.restartBoundaryForPane(p.PaneID)) &&
+		!n.startingSession(c.id) && h.ReclaimedPaneGone(ctx, p.PaneID) &&
+		n.confirmHerdrPaneGone(ctx, c.id, p.PaneID) == nil && !n.startingSession(c.id) {
+		n.state.reclaimPane(ctx, c.id, run, func(commit func(current func() bool, book *panes.PaneBook, grants panes.GrantStore)) {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			commit(func() bool { return n.hostCurrent(c.h) }, &n.panes, n.paneGrants())
 		})
-		n.mu.Unlock()
-		if persist != nil {
-			persist(c.id, saved)
-		}
-		n.state.persistMu.Unlock()
 	}
 	n.mu.Lock()
 	if owner := n.panes.View().Session(p.PaneID); owner == "" || owner == c.id {

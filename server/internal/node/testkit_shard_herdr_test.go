@@ -449,7 +449,6 @@ func hostProcListerFrom(p map[int]proc) hostproc.Lister {
 }
 
 // bindPane is what a hook event (or a start) tells the node: this pane runs this session.
-func bindPane(n *Node, pane, id string) { n.bindPane(pane, id) }
 
 // seedAgents makes herdr report agents (and nothing else) and lets the node see them, then forgets those calls.
 func seedAgents(t *testing.T, n *Node, f *fakeHerdr, agents ...any) {

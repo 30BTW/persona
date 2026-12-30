@@ -55,7 +55,7 @@ func TestCodexRetirementRechecksOwnerInput(t *testing.T) {
 			}
 			rf.mu.Unlock()
 
-			n.bindPane("w1:p1", remoteRaw)
+			n.bindPaneSeen("w1:p1", remoteRaw, time.Now)
 			f.reply("session.snapshot", snapshot(nil, nil, []any{
 				agentOf("codex", remoteRaw, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, ""),
 			}, nil))

@@ -559,13 +559,7 @@ func (n *Node) watchLateCodex(c *engineCarry, prompt string) {
 	// The switch is dropped (applyEngineSwitch), yet a thread may still come: listed as waiting, a row of its own if need be.
 	looked := n.switches().looking(proto.Session{SessionID: c.id, Cwd: p.cwd, Launcher: p.own, Agent: p.from, Status: proto.StatusOffline,
 		StartedByPersona: c.had, UpdatedAt: time.Now().UTC(), WorkspaceID: p.a.WorkspaceID, SessionPending: &proto.SessionPending{PendingSwitch: new(c.ps)}}, c.legs[len(c.legs)-1].SessionID)
-	n.state.update(c.id, func(v *sessionState) bool {
-		if v.Pane != pane {
-			return false
-		}
-		v.Pane = ""
-		return true
-	})
+	n.state.leaveSwitchPane(c.id, pane)
 	n.firstWait.Add(1)
 	go func() {
 		defer n.firstWait.Done()
@@ -575,7 +569,7 @@ func (n *Node) watchLateCodex(c *engineCarry, prompt string) {
 		for ctx.Err() == nil && !n.paneAtShell(ctx, pane) {
 			id, err := n.waitCodexThread(ctx, pane, p.cwd, prompt, began)
 			if err == nil {
-				n.bindPane(pane, id)
+				n.bindPaneSeen(pane, id, time.Now)
 				n.logf("session %s: Codex thread %s came up late in %s: it takes the conversation", c.id, id, pane)
 				n.engineSwitchedTo(ctx, c, id, !n.tookUpAgain(c.id, began))
 				return

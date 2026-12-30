@@ -43,7 +43,7 @@ func newOrcaCloseFixture(t *testing.T) orcaCloseFixture {
 	}
 	pane := created.Pane.String()
 	n.state.startOtherAgent(ctx, sidA, n.resolveAlias, startPlaceOf(ctx, h, pane, sidA), "claude", cwd, "", "", false)
-	n.bindPane(pane, sidA)
+	n.bindPaneSeen(pane, sidA, time.Now)
 	st, _ := n.state.get(sidA)
 	if st.OrcaTerminal == nil || mark.pane != pane {
 		t.Fatalf("new Orca tab has no ownership record: %+v", st.OrcaTerminal)
@@ -110,7 +110,7 @@ func TestOrcaCloseAfterExitVerifiesIdleOriginal(t *testing.T) {
 			case "moved":
 				f.o.Move(f.owner.Handle, "tab_elsewhere", "leaf_elsewhere")
 			case "rebound during check":
-				before = func() error { f.n.bindPane(f.owner.Pane, sidB); return nil }
+				before = func() error { f.n.bindPaneSeen(f.owner.Pane, sidB, time.Now); return nil }
 			case "process changed":
 				before = func() error {
 					f.h.inspectCloseShell = func(context.Context, orcaTerminalOwner, int) (orcaShell, bool) {

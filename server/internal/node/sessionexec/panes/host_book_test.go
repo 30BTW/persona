@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"pgregory.net/rapid"
 )
@@ -566,3 +567,78 @@ func (g *recordingGrants) RebindPane(pane, oldSession, newSession string) {
 func (g *recordingGrants) RevokePane(pane string) { g.revoked = append(g.revoked, pane) }
 func (g *recordingGrants) Sweep(View)             {}
 func (g *recordingGrants) Save()                  {}
+
+func TestHostRowsAreValues(t *testing.T) {
+	const token = "persona_tab"
+	original := host.Agent{
+		Agent:          "claude",
+		PaneID:         "h:p1",
+		Title:          "before",
+		AgentStatus:    "idle",
+		AgentSession:   &host.AgentSession{Source: "herdr", Value: "session-1"},
+		OSC7501:        &dialogwire.OSC7501Status{},
+		Tokens:         map[string]string{token: "mark-1"},
+		ForegroundArgv: []string{"claude", "--resume"},
+		Dispatched:     []string{"d1"},
+	}
+	var b PaneBook
+	epoch, seqs := b.BeginRefresh(host.Herdr)
+	answer := NewHostAnswer(host.Herdr, seqs[0], []host.Agent{original}, nil, nil)
+	_, _, err := b.AcceptAnswers(epoch, []HostAnswer{answer}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := func(a host.Agent) bool {
+		return a.PaneID == "h:p1" && a.Title == "before" && a.AgentStatus == "idle" &&
+			a.AgentSession != nil && a.AgentSession.Value == "session-1" &&
+			a.Tokens[token] == "mark-1" && slices.Equal(a.ForegroundArgv, []string{"claude", "--resume"}) &&
+			slices.Equal(a.Dispatched, []string{"d1"})
+	}
+	mutate := func(a host.Agent) {
+		a.Title = "read-changed"
+		a.AgentStatus = "working"
+		a.AgentSession.Value = "read-session"
+		a.Tokens[token] = "read-token"
+		a.ForegroundArgv[0] = "mutated"
+		a.Dispatched[0] = "mutated-d"
+	}
+	view := b.View()
+	got := slices.Collect(view.HostAgents())
+	if len(got) != 1 || !want(got[0]) {
+		t.Fatalf("HostAgents = %+v, want the accepted row", got)
+	}
+	mutate(got[0])
+	gotOf := slices.Collect(view.HostAgentsOf(host.Herdr))
+	if len(gotOf) != 1 || !want(gotOf[0]) {
+		t.Fatalf("HostAgentsOf = %+v, want the accepted row", gotOf)
+	}
+	mutate(gotOf[0])
+	// Every read hands out value copies, so the same View and a fresh View keep the accepted row.
+	if again := slices.Collect(view.HostAgents()); !want(again[0]) {
+		t.Fatalf("HostAgents read through the mutation: %+v", again)
+	}
+	if again := slices.Collect(b.View().HostAgentsOf(host.Herdr)); !want(again[0]) {
+		t.Fatalf("HostAgentsOf read through the mutation: %+v", again)
+	}
+	// Iteration yields independent copies too.
+	for a := range view.HostAgents() {
+		mutate(a)
+	}
+	if again := slices.Collect(view.HostAgents()); !want(again[0]) {
+		t.Fatalf("iteration wrote through the view: %+v", again)
+	}
+
+	// A newer answer replaces the rows; the old View keeps its snapshot and a new View shows the new title.
+	epoch2, seqs2 := b.BeginRefresh(host.Herdr)
+	updated := original
+	updated.Title = "after"
+	if _, _, err := b.AcceptAnswers(epoch2, []HostAnswer{NewHostAnswer(host.Herdr, seqs2[0], []host.Agent{updated}, nil, nil)}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := slices.Collect(b.View().HostAgents()); len(got) != 1 || got[0].Title != "after" {
+		t.Fatalf("new view = %+v, want after", got)
+	}
+	if got := slices.Collect(view.HostAgents()); !want(got[0]) {
+		t.Fatalf("old view changed: %+v", got)
+	}
+}

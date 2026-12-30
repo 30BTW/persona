@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -176,7 +177,7 @@ func TestResumeHostSelection(t *testing.T) {
 	}
 	delete(n.runtimes.known, sidA)
 	n.state.put(sidA, sessionState{Pane: "orca:t1:l1"})
-	n.bindPane("orca:t1:l1", sidB) // the tab it left runs another session: it is still where it was last
+	n.bindPaneSeen("orca:t1:l1", sidB, time.Now) // the tab it left runs another session: it is still where it was last
 	if got := n.startKind(n.withResumeHost(context.Background(), sidA)); got != proto.EngineOrca {
 		t.Fatalf("recorded Orca host = %q", got)
 	}

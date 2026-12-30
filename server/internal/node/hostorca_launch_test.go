@@ -566,7 +566,7 @@ func TestOrcaRetryLeavesATabWhoseAgentCameUp(t *testing.T) {
 	n, _, o, c, root := keptOrcaStart(t, true)
 	var bound atomic.Bool
 	o.Handle("worktree.ps", func(map[string]any) any {
-		n.bindPane(c.Pane.String(), sidA)
+		n.bindPaneSeen(c.Pane.String(), sidA, time.Now)
 		bound.Store(true)
 		return map[string]any{"worktrees": []any{orcarttest.Worktree("wt-proj", root, "refs/heads/main")}, "totalCount": 1, "truncated": false}
 	})

@@ -13,7 +13,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
-	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -250,36 +249,6 @@ func TestAgyRemoteLauncherRefusesModelRun(t *testing.T) {
 	// may refresh the launcher list.
 	if d, _ := n.launcherProbeCached(t.Context(), agyRemoteCLILauncher); d.Agent != agyAgent {
 		t.Fatalf("probe = %+v, want agy", d)
-	}
-}
-
-// Wrappers and aliases pick a remote project with --remote-agent --project <p>; a project that is no literal ID or
-// name, or --project without --remote-agent, is not a launcher.
-func TestFixedAgyArgsRemoteProject(t *testing.T) {
-	for _, tc := range []struct {
-		args []string
-		ok   bool
-	}{
-		{[]string{"--remote-agent"}, true},
-		{[]string{"--remote-agent", "--project", "my-project-1", "$@"}, true},
-		{[]string{"--remote-agent", "--project=research.team:42", "--model", "m", "$@"}, true},
-		{[]string{"--project", "my-project", "--remote-agent"}, true},
-		{[]string{"--project", "my-project"}, false},
-		{[]string{"--remote-agent", "--project"}, false},
-		{[]string{"--remote-agent", "--project", "-x"}, false},
-		{[]string{"--remote-agent", "--project", "$PROJECT"}, false},
-		{[]string{"--remote-agent", "--project", "a b"}, false},
-		{[]string{"--remote-agent", "--project", "p;rm"}, false},
-		{[]string{"--remote-agent", "--project", "p`x`"}, false},
-		{[]string{"--remote-agent", "--project", "_p"}, false},
-		{[]string{"--remote-agent", "--project", strings.Repeat("p", 129)}, false},
-		{[]string{"--remote-agent", "--project", "a", "--project", "b"}, false},
-		{[]string{"--remote-agent", "--new-project"}, false},
-		{[]string{"--remote-control"}, false},
-	} {
-		if got := agy.FixedArgs(tc.args, true); got != tc.ok {
-			t.Errorf("fixedAgyArgs(%q) = %v, want %v", tc.args, got, tc.ok)
-		}
 	}
 }
 

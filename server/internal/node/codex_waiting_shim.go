@@ -119,7 +119,7 @@ func (n *Node) openCodexWait(ctx context.Context, pane, cwd, launcher, mode stri
 	n.lookForWaitsLocked()
 	n.mu.Unlock()
 	if previous != nil && previous.Manual() {
-		n.state.setPane(previous.ID(), "") // an explicit start took a pane discovered while its tab was opening
+		n.state.detachPane(previous.ID()) // an explicit start took a pane discovered while its tab was opening
 	}
 	n.logf("codex %s: open with no first message, row %s", pane, id)
 	_ = n.refreshHosts(ctx)
@@ -458,7 +458,7 @@ func (n *Node) codexWaitGone(ctx context.Context, w *panes.Wait) bool {
 // codexWaitEnded finishes what the book began by ending w (nil: no row ended), once the caller has let go of n.mu.
 func (n *Node) codexWaitEnded(w *panes.Wait) {
 	if w != nil {
-		n.state.setPane(w.ID(), "")
+		n.state.detachPane(w.ID())
 		n.logf("codex %s: left its pane before it had a thread; row %s goes", w.Pane(), w.ID())
 		n.notifySessions()
 	}
@@ -534,24 +534,19 @@ func (n *Node) attachCodexWait(ctx context.Context, w *panes.Wait, thread, how s
 		return false
 	}
 	state := n.state
-	if state != nil {
-		state.persistMu.Lock()
-	}
-	n.mu.Lock()
-	grants := readonlyreport.NewWaitGrants(&n.readonlyReports, n.serveCtx) // the look outlasts its connection by a round
-	var persists []func()
 	var attached bool
-	if state != nil {
-		persists, attached = state.stageCodexWaitPromotion(&n.panes, grants, w, thread, time.Now())
-	} else {
+	if state == nil {
+		n.mu.Lock()
+		grants := readonlyreport.NewWaitGrants(&n.readonlyReports, n.serveCtx) // the look outlasts its connection by a round
 		attached = n.panes.Promote(grants, w, thread, time.Now())
-	}
-	n.mu.Unlock()
-	if state != nil {
-		for _, persist := range persists { // the thread's record, then the row's, with no other write between
-			persist()
-		}
-		state.persistMu.Unlock()
+		n.mu.Unlock()
+	} else {
+		attached = state.promoteWait(w, thread, func(promote func(*panes.PaneBook, panes.GrantStore, time.Time)) {
+			n.mu.Lock()
+			defer n.mu.Unlock()
+			grants := readonlyreport.NewWaitGrants(&n.readonlyReports, n.serveCtx)
+			promote(&n.panes, grants, time.Now())
+		})
 	}
 	if !attached {
 		return false
@@ -576,41 +571,6 @@ func (n *Node) attachCodexWait(ctx context.Context, w *panes.Wait, thread, how s
 	_ = n.refreshHosts(ctx)
 	n.notifySessions()
 	return true
-}
-
-// stageCodexWaitPromotion has book give w's pane to thread, and moves the row's record to it, preserving an existing target
-// record like state.put. The records' lock is held over both: who finds the thread in the pane, and what may be done in it
-// by its record, never meets the one without the other. false: the row does not wait any more, or the thread is another
-// pane's; nothing changed.
-func (s *stateFile) stageCodexWaitPromotion(book *panes.PaneBook, grants panes.GrantStore, w *panes.Wait, thread string, now time.Time) ([]func(), bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !book.Promote(grants, w, thread, now) {
-		return nil, false
-	}
-	waitID, pane, manual := w.ID(), w.Pane(), w.Manual()
-	persist := s.persist
-	var out []func()
-	old, had := s.Sessions[waitID]
-	if !manual {
-		next := old
-		next.Pane, next.OrcaTerminal = pane, nil
-		if next, ok := s.preserveLocked(thread, next); ok {
-			s.indexStartAlias(thread, next.LaunchTranscript)
-			next = s.storeLocked(thread, next)
-			if persist != nil {
-				out = append(out, func() { persist(thread, next) })
-			}
-		}
-	}
-	if had && old.Pane != "" {
-		old.Pane, old.OrcaTerminal = "", nil
-		old = s.storeLocked(waitID, old)
-		if persist != nil {
-			out = append(out, func() { persist(waitID, old) })
-		}
-	}
-	return out, true
 }
 
 // sendFirstCodex types the first message into a waiting row's Codex and answers with the session of the thread it

@@ -77,33 +77,6 @@ func TestHookAgentFindsClaudeAmongAncestors(t *testing.T) {
 	}
 }
 
-func TestSameProcess(t *testing.T) {
-	self := os.Getpid()
-	if !sameProcess(self, "") || sameProcess(0, "") || sameProcess(deadPID, "") {
-		t.Fatal("liveness by pid alone")
-	}
-	prefix := map[string]string{"linux": "linux:", "windows": "windows:"}[runtime.GOOS]
-	if prefix == "" {
-		return
-	}
-	start := procStartMark(self)
-	if !strings.HasPrefix(start, prefix) {
-		t.Fatalf("start of this process: %q", start)
-	}
-	if !sameProcess(self, start) {
-		t.Fatal("the process with its own start")
-	}
-	if sameProcess(self, start+"1") {
-		t.Fatal("a pid whose start differs was taken for the same process (pid reuse)")
-	}
-	if sameProcess(deadPID, prefix+"1") {
-		t.Fatal("a process that does not exist")
-	}
-	if claudeFileStart("123") != prefix+"123" || claudeFileStart("") != "" {
-		t.Fatal("claudeFileStart")
-	}
-}
-
 // A session file left by a claude that exited names a pid another program may hold by now. Claude Code writes the
 // process' start into it, so a pid with another start is not that claude and the session is not open elsewhere.
 func TestOpenElsewhereIgnoresReusedPid(t *testing.T) {

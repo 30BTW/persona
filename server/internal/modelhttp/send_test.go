@@ -1,6 +1,4 @@
-//go:build !node_shard || node_runtime
-
-package node
+package modelhttp
 
 import (
 	"bytes"
@@ -16,7 +14,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -33,8 +30,8 @@ func TestModelHTTPUserAgent(t *testing.T) {
 		header map[string][]string
 		want   string
 	}{
-		{"old manager", nil, modelhttp.UserAgent()},
-		{"empty headers", map[string][]string{}, modelhttp.UserAgent()},
+		{"old manager", nil, UserAgent()},
+		{"empty headers", map[string][]string{}, UserAgent()},
 		{"forwarded", map[string][]string{"user-agent": {"provider/1"}}, "provider/1"},
 		{"empty forwarded", map[string][]string{"user-agent": {""}}, ""},
 	} {
@@ -46,7 +43,7 @@ func TestModelHTTPUserAgent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := modelHTTP(context.Background(), raw); err != nil {
+			if _, err := Send(context.Background(), raw); err != nil {
 				t.Fatal(err)
 			}
 			if got != tc.want {
@@ -84,7 +81,7 @@ func TestModelHTTPSendsAndNeverKeepsTheKey(t *testing.T) {
 	call := func(url string) (proto.ModelHTTPAnswer, error) {
 		raw, _ := json.Marshal(proto.ModelHTTPParams{URL: url, Header: map[string][]string{"X-Api-Key": {modelHTTPTestKey}},
 			Body: []byte(`{"stream":true}`), TimeoutMS: 5000})
-		out, err := modelHTTP(context.Background(), raw)
+		out, err := Send(context.Background(), raw)
 		if bytes.Contains(raw, []byte(modelHTTPTestKey)) {
 			t.Error("params still hold the key after the call")
 		}
@@ -110,7 +107,7 @@ func TestModelHTTPSendsAndNeverKeepsTheKey(t *testing.T) {
 		}
 	}
 	bad := json.RawMessage(`{"url":1,"header":{"x-api-key":["` + modelHTTPTestKey + `"]}}`)
-	if _, err := modelHTTP(context.Background(), bad); err == nil {
+	if _, err := Send(context.Background(), bad); err == nil {
 		t.Error("bad params: no error")
 	} else {
 		errs = append(errs, err.Error())
@@ -146,12 +143,12 @@ func TestModelHTTPGetsAndNeverFollowsARedirect(t *testing.T) {
 	}))
 	defer srv.Close()
 	raw, _ := json.Marshal(proto.ModelHTTPParams{Method: http.MethodGet, URL: srv.URL + "/v1/models", Header: map[string][]string{"X-Api-Key": {modelHTTPTestKey}}})
-	out, err := modelHTTP(context.Background(), raw)
+	out, err := Send(context.Background(), raw)
 	if err != nil || out.(proto.ModelHTTPAnswer).Status != http.StatusFound || followed {
 		t.Fatalf("%v %v followed=%v", out, err, followed)
 	}
 	raw, _ = json.Marshal(proto.ModelHTTPParams{Method: http.MethodDelete, URL: srv.URL})
-	if _, err := modelHTTP(context.Background(), raw); err == nil {
+	if _, err := Send(context.Background(), raw); err == nil {
 		t.Fatal("DELETE went out")
 	}
 }

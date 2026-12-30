@@ -113,7 +113,7 @@ func TestFailedCodexIdentityRejectsAnOldOrOtherPanesThread(t *testing.T) {
 			writeWaitRollout(t, filepath.Dir(n.dir), cwd, startThread, at, "方向 · 合成测试 · 说明")
 			f.reply("agent.get", map[string]any{"agent": agentOf("codex", startThread, proto.StatusBlocked, "w1:p2", "w1:t2", "w1", cwd, "")})
 			if !old {
-				n.bindPane("w1:p9", startThread)
+				n.bindPaneSeen("w1:p9", startThread, time.Now)
 			}
 			if got := n.failedCodexSession(context.Background(), "w1:p2", began); got != "" {
 				t.Fatalf("unsafe orphan identity: %s", got)

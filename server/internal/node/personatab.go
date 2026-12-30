@@ -174,13 +174,7 @@ func (n *Node) updatePersonaTabOnSessionMove(ctx context.Context, hh *herdrHost,
 	}
 	n.restorePersonaTab(ctx, hh, pane, newID)
 	if n.state != nil {
-		n.state.update(newID, func(st *sessionState) bool {
-			if st.Pane != pane || st.PersonaTab {
-				return false
-			}
-			st.PersonaTab = true
-			return true
-		})
+		n.state.markHerdrTab(newID, pane)
 	}
 }
 
@@ -224,13 +218,7 @@ func (n *Node) namePersonaTab(ctx context.Context, pane, id string) {
 	if host.ParsePane(pane).Kind == host.Orca {
 		if h, ok := n.hosts.Get(host.Orca).(*orcaHost); ok {
 			if owner := h.claimTerminalOwner(pane, id); owner != nil {
-				n.state.update(id, func(st *sessionState) bool {
-					if st.Pane != pane || st.OrcaTerminal != nil {
-						return false
-					}
-					st.OrcaTerminal = owner
-					return true
-				})
+				n.state.markOrcaTab(id, pane, *owner)
 			}
 		}
 		return

@@ -147,7 +147,7 @@ func TestClaudeResumeFollowsItsMode(t *testing.T) {
 func TestClaudeResumeRecordLeavesTheTranscriptMode(t *testing.T) {
 	n, home := testNode(t)
 	n.state.put(startID, sessionState{Pane: "w1:p2", Launcher: "work_claude", Cwd: home, AppMode: proto.ModeBypass, AppModeExplicit: true})
-	n.bindPane("w1:p2", sidB) // also once another session has its pane
+	n.bindPaneSeen("w1:p2", sidB, time.Now) // also once another session has its pane
 	if mode, _ := n.currentModes(startID, quickMeta{mode: "acceptEdits", modeAt: time.Now()}); mode != "acceptEdits" {
 		t.Fatalf("mode %q, want the transcript's", mode)
 	}

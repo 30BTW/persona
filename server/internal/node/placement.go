@@ -822,7 +822,7 @@ func (n *Node) judgeScanLocked(v panes.View, epoch, gen uint64, found map[string
 			n.mu.Lock()
 			n.lookForWaitsLocked()
 			n.mu.Unlock()
-			n.savePaneMove(w.Pane(), w.ID(), time.Now, &sessionState{Cwd: w.Cwd(), StartedAt: w.Began()})
+			n.state.recordManualWait(w, time.Now, n.observePlacement)
 		})
 	}
 	// A pane that now runs another session than it did: rare, and the first thing to look at when a session drops off
@@ -866,12 +866,22 @@ func (n *Node) judgeScanLocked(v panes.View, epoch, gen uint64, found map[string
 			// The pane is the session's now: herdr's restore and a later send find the real id (herdrresume.go stays
 			// out of a fallback id it cannot resume).
 			prevBound := v.Session(a.PaneID)
+			source, sourceExists := n.state.get(old)
+			matchedAtScan := sourceExists && source.Pane == a.PaneID
+			// The placeholder may already have been claimed by the session an earlier committed scan found, whose
+			// deferred write has not run yet. A second session on the same pane must not take that start record.
+			claimed, claimedByOther := v.Alias(old)
 			plan = plan.WithRelabel(a.PaneID, id)
 			// A manual Cursor pane has no start record: only the pane binding is kept, so a node restart restores
-			// cursor-cli-<uuid> without marking the session as StartedByPersona.
+			// cursor-cli-<uuid> without marking the session as StartedByPersona. A start record that is not id's to take
+			// still leaves id the pane, and the session bound there before without it.
 			after = append(after, func() {
-				if !n.handOverStart(a.PaneID, id, time.Now, old, prevBound) && a.Agent == cursorAgent {
-					n.savePaneMove(a.PaneID, id, time.Now, nil, prevBound)
+				if (!claimedByOther || claimed == id) &&
+					n.state.transferPaneStart(id, a.PaneID, old, matchedAtScan, time.Now, n.observePlacement, prevBound) {
+					return
+				}
+				if _, started := n.state.get(old); started || cursorUpgrade {
+					n.state.recordPaneMove(id, a.PaneID, time.Now, n.observePlacement, prevBound)
 				}
 			})
 			if l, ok := launches[a.PaneID]; ok && l.ID == old {
@@ -907,11 +917,11 @@ func (n *Node) judgeScanLocked(v panes.View, epoch, gen uint64, found map[string
 				_, linked := n.state.get(id)
 				if st, ok := n.state.get(prevBound); ok && !linked && st.Pane == a.PaneID {
 					plan = plan.WithAlias(prevBound, panes.NewAlias(id, a.PaneID))
-					after = append(after, func() { n.handOverStart(a.PaneID, id, time.Now, prevBound) })
+					after = append(after, func() { n.state.transferPaneStart(id, a.PaneID, prevBound, true, time.Now, n.observePlacement) })
 					continue
 				}
 			}
-			after = append(after, func() { n.savePaneMove(a.PaneID, id, time.Now, nil, was[a.PaneID], prevBound) })
+			after = append(after, func() { n.state.recordPaneMove(id, a.PaneID, time.Now, n.observePlacement, was[a.PaneID], prevBound) })
 		}
 	}
 	return plan, launches, after

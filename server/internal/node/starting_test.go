@@ -247,7 +247,7 @@ func TestItemsOfMoreSessionsThatHaveNotWrittenYet(t *testing.T) {
 	row := codexWaitID()
 	n.state.put(row, sessionState{Pane: "w1:p1", Launcher: "codex", Cwd: home, StartedAt: long})
 	empty("a Codex waiting row", row)
-	n.state.setPane(row, "")
+	n.state.detachPane(row)
 	gone("a Codex waiting row that left its pane", row)
 }
 

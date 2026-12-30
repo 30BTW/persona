@@ -114,11 +114,15 @@ func TestFinishedHerdrTerminalKeepsWhatCameAfterClose(t *testing.T) {
 			return bindReadonlyReport(t, n, "w1:p1", sidB)
 		}, "w1:p1", sidB, "w1:p1"},
 		{"the session bound to another pane", func(t *testing.T, n *Node, _ string) string {
-			n.bindPane("w1:p2", sidA)
+			n.bindPaneSeen("w1:p2", sidA, time.Now)
 			return bindReadonlyReport(t, n, "w1:p2", sidA)
 		}, "w1:p2", sidA, "w1:p2"},
 		{"the session listed in another pane, not bound yet", func(t *testing.T, n *Node, _ string) string {
 			seedLiveAgent(n, sidA, host.Agent{PaneID: "w1:p2", Agent: "claude"})
+			return bindReadonlyReport(t, n, "w1:p1", sidA)
+		}, "w1:p1", sidA, "w1:p1"},
+		{"the same run confirmed again during the close", func(t *testing.T, n *Node, _ string) string {
+			n.state.confirmPaneRun(sidA, "w1:p1", n.boot.node)
 			return bindReadonlyReport(t, n, "w1:p1", sidA)
 		}, "w1:p1", sidA, "w1:p1"},
 	} {
@@ -157,6 +161,72 @@ func TestFinishedHerdrTerminalKeepsWhatCameAfterClose(t *testing.T) {
 					n.readonlyReports.Make().Has(grant), st.Pane, st.ReclaimedHerdr)
 			}
 		})
+	}
+}
+
+func TestFinishedHerdrTerminalRunningDuringReclaimQueryKeepsPane(t *testing.T) {
+	n, f, cwd := keptAgent(t)
+	n.boot.node = time.Now().Add(-time.Hour)
+	n.state.put(sidA, sessionState{
+		Pane: "w1:p1", Launcher: "claude", Cwd: cwd,
+		StartedAt: n.boot.node.Add(-time.Hour), RanAt: n.boot.node.Add(-2 * time.Hour).Unix(),
+	})
+	n.state.confirmPaneRun(sidA, "w1:p1", n.boot.node)
+	var writes []sessionState
+	n.state.persist = func(id string, v sessionState) {
+		if id == sidA {
+			writes = append(writes, v)
+		}
+	}
+
+	a, b := net.Pipe()
+	t.Cleanup(func() { a.Close(); b.Close() })
+	n.peer = rpc.New("node", a)
+	manager := rpc.New("manager", b)
+	manager.OnRequest = func(_ context.Context, method string, _ json.RawMessage) (any, error) {
+		if method != assistantwire.NodeTerminalReclaim {
+			return nil, errors.New("unexpected request")
+		}
+		// A retried start cache observes the run while the manager query is in flight.
+		n.recordRunning(sidA)
+		return assistantwire.TerminalReclaimReply{Allowed: true}, nil
+	}
+	go n.peer.Serve(t.Context(), a)
+	go manager.Serve(t.Context(), b)
+
+	var looks atomic.Int32
+	var grant string
+	var once sync.Once
+	f.after(func(call herdrCall) {
+		if strings.HasSuffix(call.Method, ".close") {
+			f.handle("session.snapshot", func(map[string]any) any { looks.Add(1); return snapshot(nil, nil, nil, nil) })
+		}
+	})
+	writeClaudeProc(t, n.home, os.Getpid(), map[string]any{"sessionId": sidA, "kind": "interactive", "entrypoint": "cli"})
+	paneEnvOfPID = func(int) map[string]string {
+		if looks.Load() == 2 {
+			once.Do(func() { grant = bindReadonlyReport(t, n, "w1:p1", sidA) })
+		}
+		return map[string]string{herdrPaneEnv: "w1:p2"}
+	}
+	mustNoErr(t, n.refreshHosts(t.Context()))
+	c := n.finishedPanes(time.Time{}, "w1:p1", nil)[0]
+	screen, _ := n.finishedAtRest(t.Context(), c)
+	if !n.closeFinishedPane(t.Context(), c, screen, nil, testGrace, testGrace) {
+		t.Fatal("the terminal was not closed")
+	}
+
+	st, _ := n.state.get(sidA)
+	if st.Pane != "w1:p1" || st.ReclaimedHerdr {
+		t.Fatalf("a run observed during the query was reclaimed: %+v", st)
+	}
+	if boundTo(n, "w1:p1") != sidA || !n.readonlyReports.Make().Has(grant) {
+		t.Fatalf("binding or grant lost: bound %q, grant kept %v", boundTo(n, "w1:p1"), n.readonlyReports.Make().Has(grant))
+	}
+	for _, v := range writes {
+		if v.Pane == "" {
+			t.Fatalf("a detach write was persisted after the run changed: %+v", v)
+		}
 	}
 }
 
@@ -275,7 +345,7 @@ func TestFinishedTerminalLeavesBusyPanes(t *testing.T) {
 			n.keptStarts = map[string]keptStart{"w1:p1": {id: sidA}}
 			n.mu.Unlock()
 		}},
-		{"bound to another session", func(n *Node, f *fakeHerdr, cwd string) { bindPane(n, "w1:p1", sidB) }},
+		{"bound to another session", func(n *Node, f *fakeHerdr, cwd string) { n.bindPaneSeen("w1:p1", sidB, time.Now) }},
 		{"a Codex starting in it", func(n *Node, f *fakeHerdr, cwd string) { markStarting(n, "w1:p1") }},
 		{"a Codex starting in a worktree's first shell", func(n *Node, f *fakeHerdr, cwd string) {
 			f.reply("session.snapshot", snapshot(nil, nil, nil, []any{worktreeShell("w5:p1", "w5:t1", "w5", cwd)}))

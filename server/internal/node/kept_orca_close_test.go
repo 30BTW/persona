@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
@@ -40,7 +41,7 @@ func TestOrcaKeptCloseRechecksAfterLookup(t *testing.T) {
 					n.mu.Lock()
 					held.Store(n.keptStarts[c.Pane.String()].taken)
 					n.mu.Unlock()
-					n.bindPane(c.Pane.String(), sidA)
+					n.bindPaneSeen(c.Pane.String(), sidA, time.Now)
 					looked.Store(true)
 					return map[string]any{"terminals": []any{term}, "totalCount": 1, "truncated": false}
 				})
@@ -109,7 +110,7 @@ func TestOrcaKeptCloseRechecksCachedTerminal(t *testing.T) {
 			if inventory {
 				seedLiveAgent(n, sidA, host.Agent{Agent: "claude", PaneID: created.Pane.String()})
 			} else {
-				n.bindPane(created.Pane.String(), sidA)
+				n.bindPaneSeen(created.Pane.String(), sidA, time.Now)
 			}
 			listed := o.Count("terminal.list")
 			if err := claim.closeStalledTab(context.Background()); err == nil {

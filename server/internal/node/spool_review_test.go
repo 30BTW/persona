@@ -181,7 +181,7 @@ func TestReplayHoldsUntilTheStateComes(t *testing.T) {
 	}
 	n.ahead.Note(live(moved, "w1:p1"))
 	n.ahead.Note(live(fresh, "w1:p2"))
-	n.bindPane("w1:p2", fresh)
+	n.bindPaneSeen("w1:p2", fresh, time.Now)
 	reportOnly := live(fresh, "w1:p9")
 	reportOnly.ReportOnly = true
 	if n.ahead.Note(reportOnly); n.ahead.PaneTaken("w1:p9") {

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -86,7 +87,7 @@ func TestExplicitCloseAfterExitRefusesUnsafeTarget(t *testing.T) {
 			case "agent inventory":
 				agents = []any{claudeAgent(sidB, proto.StatusWorking, "w1:p1", "w1:t1", "w1", cwd, "")}
 			case "bound session":
-				n.bindPane("w1:p1", sidB)
+				n.bindPaneSeen("w1:p1", sidB, time.Now)
 			case "node agent":
 				seedLiveAgent(n, sidB, host.Agent{PaneID: "w1:p1", Agent: "claude"})
 			case "moved directory":
@@ -135,9 +136,9 @@ func TestExplicitCloseAfterExitRechecksTarget(t *testing.T) {
 				case "token removed":
 					delete(p, "tokens")
 				case "rebound":
-					n.bindPane("w1:p1", sidB)
+					n.bindPaneSeen("w1:p1", sidB, time.Now)
 				case "session moved":
-					n.bindPane("w1:p2", sidA)
+					n.bindPaneSeen("w1:p2", sidA, time.Now)
 				case "session restarted":
 					seedLiveAgent(n, sidA, host.Agent{PaneID: "w1:p2", Agent: "claude"})
 				case "agent appeared":

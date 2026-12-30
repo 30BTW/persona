@@ -37,7 +37,7 @@ func TestPersonaBoundCodexPaneStaysWritableUnderUnindexedTitle(t *testing.T) {
 		rf.active = true
 		rf.mu.Unlock()
 
-		n.bindPane("w1:p1", remoteRaw)
+		n.bindPaneSeen("w1:p1", remoteRaw, time.Now)
 		n.state.put(remoteRaw, sessionState{Pane: "w1:p1", Cwd: cwd})
 		// Host reports agent=="codex" without agent_session, with an unindexed "<title> | <repo>" pane title.
 		f.reply("session.snapshot", snapshot(nil, nil, []any{
@@ -73,7 +73,7 @@ func TestPersonaBoundCodexPaneStaysWritableUnderUnindexedTitle(t *testing.T) {
 		now := time.Now().UTC()
 		writeRollout(t, n.home, remoteRaw, cwd, now, now, activeRolloutEvent(now, "task_started"))
 
-		n.bindPane("w1:p1", remoteRaw)
+		n.bindPaneSeen("w1:p1", remoteRaw, time.Now)
 		n.state.put(remoteRaw, sessionState{Pane: "w1:p9", Cwd: cwd})
 		f.reply("session.snapshot", snapshot(nil, nil, []any{
 			agentOf("codex", "", proto.StatusWorking, "w1:p1", "w1:t1", "w1", cwd, "Unindexed summary | repo"),
@@ -165,7 +165,7 @@ func TestQuitMidTurnCodexSendsConfirmCtrlC(t *testing.T) {
 		}
 		rf.mu.Unlock()
 
-		n.bindPane("w1:p1", remoteRaw)
+		n.bindPaneSeen("w1:p1", remoteRaw, time.Now)
 		f.reply("session.snapshot", snapshot(nil, nil, []any{
 			agentOf("codex", remoteRaw, proto.StatusWorking, "w1:p1", "w1:t1", "w1", cwd, ""),
 		}, nil))
@@ -204,7 +204,7 @@ func TestQuitMidTurnCodexSendsConfirmCtrlC(t *testing.T) {
 		n, f, home := herdrNode(t)
 		withStop(t, 1, 700*time.Millisecond)
 		cwd := mkdir(t, filepath.Join(home, "repo"))
-		n.bindPane("w1:p1", remoteRaw)
+		n.bindPaneSeen("w1:p1", remoteRaw, time.Now)
 		f.reply("session.snapshot", snapshot(nil, nil, []any{
 			agentOf("codex", remoteRaw, proto.StatusWorking, "w1:p1", "w1:t1", "w1", cwd, ""),
 		}, nil))

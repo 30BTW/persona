@@ -330,7 +330,7 @@ func TestGuardedResumeRejectsStaleRowsAndPermissionOverrides(t *testing.T) {
 		n, f, _ := keptAgent(t)
 		provenanceHerdr(n)
 		n.claudeStart, n.claudeReady = 20*time.Millisecond, 20*time.Millisecond
-		n.state.setPane(sidA, "w1:p1")
+		n.state.update(sidA, func(st *sessionState) bool { st.Pane = "w1:p1"; return true })
 		n.state.stopped(sidA, proto.StopIdle)
 		cached := proto.Session{SessionID: sidA, Agent: "claude", Host: proto.EngineHerdr, Status: proto.StatusOffline,
 			Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: n.stopCause(sidA)}}

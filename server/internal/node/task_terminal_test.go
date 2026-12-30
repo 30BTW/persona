@@ -38,7 +38,7 @@ func taskTerminalFixture(t *testing.T) (*Node, *fakeHerdr, devicewire.TaskTermin
 		t.Skip("the platform does not expose a process start identity")
 	}
 	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: cwd, Pane: target.PaneID})
-	n.bindPane(target.PaneID, sidA)
+	n.bindPaneSeen(target.PaneID, sidA, time.Now)
 	f.reply("session.snapshot", taskTerminalSnapshot(target, cwd, "eligible"))
 	taskTerminalForeground(f, target.PID)
 	f.setScreen(target.PaneID, "Fixture finished.\n\n❯ \n")
@@ -172,7 +172,7 @@ func TestTaskTerminalCloseRefusesUnsafeState(t *testing.T) {
 				n.terms = map[string]*termStream{panePrefix + target.PaneID: {}}
 				n.mu.Unlock()
 			case "rebound":
-				n.bindPane(target.PaneID, sidB)
+				n.bindPaneSeen(target.PaneID, sidB, time.Now)
 			case "input in flight":
 				defer n.execution().Writes().Take(sidA)()
 			case "resume under way":

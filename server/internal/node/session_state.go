@@ -600,7 +600,7 @@ type startPlace struct {
 }
 
 // startTerminal records v, a start that has its pane, under the id its session has now (current), which it returns. The
-// record before, of which at keeps what stays, and the write are of that one id, with no move between them (handOverStart).
+// record before, of which at keeps what stays, and the write are of that one id, with no move between them.
 // resume is non-nil for a resumed Claude start: the fields that belong to a later writer are inherited from the row as
 // read under P, and only the pre-tab pick still current is marked failed. The second return reports that the failed pick
 // was committed and may be settled out of the switch book.
@@ -1656,8 +1656,117 @@ func (s *stateFile) confirmPaneRun(id, pane string, boot time.Time) {
 	}
 }
 
-func (s *stateFile) setPane(id, pane string) {
-	s.update(id, func(v *sessionState) bool { return v.moveTo(pane) })
+// paneReclaim is the identity of a finished run sampled before its pane closes; reclaimPane compares it against the
+// row inside the record lock so a late close cannot reclaim a different run.
+type paneReclaim struct {
+	pane, incarnation, creation string
+	started                     time.Time
+	ran, stopAt                 int64
+	cause                       proto.StopCause
+	run                         *time.Time
+}
+
+// finishedRun samples the reclaimable run of id from its row: none for a missing row, an empty pane or an Orca receipt.
+func (s *stateFile) finishedRun(id string) (paneReclaim, bool) {
+	v, ok := s.get(id)
+	if !ok || v.Pane == "" || v.OrcaTerminal != nil {
+		return paneReclaim{}, false
+	}
+	return paneReclaim{
+		pane: v.Pane, incarnation: v.Incarnation, creation: v.CreationID,
+		started: v.StartedAt, ran: v.RanAt, stopAt: v.StopCauseAt, cause: v.StopCause, run: v.paneRun,
+	}, true
+}
+
+// detachable reports whether this run may be reclaimed in pane at the host boot and restart boundary.
+func (r paneReclaim) detachable(pane string, boot, boundary time.Time) bool {
+	return r.pane == pane && nodekit.CanDetachReclaimedHerdrPane(r.started, r.ran, r.run, r.cause, r.stopAt, boot, boundary)
+}
+
+// reclaimPane performs the post-close record check and pane-book release in one record-lock section. finish runs with
+// the node lock and calls commit with the host-current check, the pane book and grants; the record lock and book lock
+// are taken inside commit. The changed row is sent once after the node lock is released but before the persist lock is.
+func (s *stateFile) reclaimPane(ctx context.Context, id string, run paneReclaim,
+	finish func(commit func(current func() bool, book *panes.PaneBook, grants panes.GrantStore)),
+) {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	var (
+		saved   sessionState
+		persist func(string, sessionState)
+	)
+	finish(func(current func() bool, book *panes.PaneBook, grants panes.GrantStore) {
+		v, p, _ := s.updateRecordLocked(id, nil, func(v *sessionState) bool {
+			if ctx.Err() != nil || !current() ||
+				v.paneRun != run.run || v.Pane != run.pane || v.OrcaTerminal != nil ||
+				v.Incarnation != run.incarnation || v.CreationID != run.creation ||
+				!v.StartedAt.Equal(run.started) || v.RanAt != run.ran ||
+				v.StopCause != run.cause || v.StopCauseAt != run.stopAt ||
+				!book.ReleaseClosed(grants, run.pane, id) {
+				return false
+			}
+			v.Pane, v.ReclaimedHerdr, v.PersonaTab = "", true, false
+			return true
+		})
+		saved, persist = v, p
+	})
+	if persist != nil {
+		persist(id, saved)
+	}
+}
+
+// detachPane clears the pane binding of id through moveTo(""), which also drops the reclaimed and Orca receipt state;
+// no row is created.
+func (s *stateFile) detachPane(id string) {
+	s.update(id, func(v *sessionState) bool { return v.moveTo("") })
+}
+
+// leaveSwitchPane clears only the Pane field of id while it still names the pane a switched-away session left; other
+// pane-related state is kept. No row is created.
+func (s *stateFile) leaveSwitchPane(id, pane string) {
+	s.update(id, func(v *sessionState) bool {
+		if v.Pane != pane {
+			return false
+		}
+		v.Pane = ""
+		return true
+	})
+}
+
+// markHerdrTab records that the record at id is the Persona-owned Herdr tab currently bound to pane; no row is created.
+func (s *stateFile) markHerdrTab(id, pane string) {
+	s.update(id, func(v *sessionState) bool {
+		if v.Pane != pane || v.PersonaTab {
+			return false
+		}
+		v.PersonaTab = true
+		return true
+	})
+}
+
+// dropOrcaReceipt clears the Orca terminal receipt of a session that left pane while the record still names that pane;
+// the pane itself is kept. No row is created.
+func (s *stateFile) dropOrcaReceipt(id, pane string) {
+	s.update(id, func(v *sessionState) bool {
+		if v.Pane != pane || v.OrcaTerminal == nil {
+			return false
+		}
+		v.OrcaTerminal = nil
+		return true
+	})
+}
+
+// markOrcaTab records the Orca terminal receipt owner for the record at id while it stays bound to pane; the receipt is
+// only set once. No row is created.
+func (s *stateFile) markOrcaTab(id, pane string, owner orcaTerminalOwner) {
+	s.update(id, func(v *sessionState) bool {
+		if v.Pane != pane || v.OrcaTerminal != nil {
+			return false
+		}
+		receipt := owner
+		v.OrcaTerminal = &receipt
+		return true
+	})
 }
 
 func (v *sessionState) moveTo(pane string) bool {
@@ -1675,61 +1784,56 @@ func (v *sessionState) runIn(pane string, seen time.Time) bool {
 	return changed
 }
 
-// bindPane has bind give pane to session id under the bindings' lock and has id's record, if there is one, say the same.
-// No other binding comes between the two, so the records reach the hub in the order of the bindings. bind returns when
-// the session was seen to run there if the pane was another's before, else zero: that is RanAt too, which panes goes by.
-func (s *stateFile) bindPane(id, pane string, bindings sync.Locker, bind func() (seen time.Time)) {
+// recordBinding lets the connection perform its pane-book bind under the node lock and record the same run on id's row
+// while the persistence lock is held. The connection calls record once inside the node lock with the seen instant
+// (zero when the session was not newly seen there); the returned previous binding drives the connection's follow-up.
+func (s *stateFile) recordBinding(id, pane string, bind func(record func(time.Time)) string) string {
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
-	bindings.Lock()
-	seen := bind()
-	v, persist, _ := s.updateRecordLocked(id, nil, func(v *sessionState) bool { return v.runIn(pane, seen) })
-	bindings.Unlock()
+	var (
+		v       sessionState
+		persist func(string, sessionState)
+	)
+	record := func(seenAt time.Time) {
+		v, persist, _ = s.updateRecordLocked(id, nil, func(st *sessionState) bool {
+			return st.runIn(pane, seenAt)
+		})
+	}
+	previous := bind(record)
 	if persist != nil {
 		persist(id, v)
 	}
+	return previous
 }
 
-// movePane writes what a scan found: pane is id's and not left's any more. Only the pane follows the bindings, as bound
-// tells them under their lock: who holds pane now, where id is ("" for nowhere) and when it was seen there. Nothing is
-// written once pane is another's. A record made for id starts from initial (nil: empty). It keeps bindPane's order.
-func (s *stateFile) movePane(id, pane string, initial *sessionState, left []string, bindings sync.Locker, bound func() (holder, at string, seen time.Time)) {
-	s.persistMu.Lock()
-	defer s.persistMu.Unlock()
-	s.movePanePersistLocked(id, pane, initial, false, left, bindings, bound)
-}
+// observePlacement reads the current pane book under the node lock and reports the pane's holder, the pane id's own
+// placement and the seen instant to the storage callback, which writes the record while the persistence lock is held.
+type observePlacement func(pane, id string, seen func() time.Time, found func(holder, at string, ran time.Time))
 
-// handOverStart is movePane with the record a start wrote under the placeholder from, as it is now: it goes over to id
-// whatever became of the pane since, and what it restricts with it. A start writes under the id its session has as it
-// writes (startTerminal), and the scan has named the session before this: one written before is found here, and one after goes
-// to id itself, so none stays behind under from with the pane. It returns false, and writes nothing, when there is none.
-func (s *stateFile) handOverStart(id, pane, from string, left []string, bindings sync.Locker, bound func() (holder, at string, seen time.Time)) bool {
-	s.persistMu.Lock()
-	defer s.persistMu.Unlock()
-	start, ok := s.get(from)
-	if ok {
-		s.movePanePersistLocked(id, pane, &start, true, left, bindings, bound)
-	}
-	return ok
-}
-
-func (s *stateFile) movePanePersistLocked(id, pane string, st *sessionState, handOver bool, left []string, bindings sync.Locker, bound func() (holder, at string, seen time.Time)) {
+// stagePanePlacement writes the record move scan/handover observed: seed (nil for a plain move) is copied onto the
+// target row, and each left id loses pane only while it still names it and is not the holder. The pane book is read
+// through observe while the persistence lock is held; no node lock or write function escapes the store.
+func (s *stateFile) stagePanePlacement(id, pane string, seed *sessionState, transfer bool, left []string,
+	seen func() time.Time, observe observePlacement,
+) {
 	var writes []func()
 	stage := func(id string, initial *sessionState, change func(v *sessionState) bool) {
 		if v, persist, _ := s.updateRecordLocked(id, initial, change); persist != nil {
 			writes = append(writes, func() { persist(id, v) })
 		}
 	}
-	bindings.Lock()
-	if holder, at, seen := bound(); holder == id || handOver {
+	observe(pane, id, seen, func(holder, at string, ran time.Time) {
+		if holder != id && !transfer {
+			return
+		}
 		stage(id, &sessionState{}, func(v *sessionState) bool {
-			if st != nil {
-				next := *st
+			if seed != nil {
+				next := *seed
 				next.moveTo(at)
 				*v, _ = s.preserveLocked(id, next)
 				s.indexStartAlias(id, v.LaunchTranscript)
 			}
-			return v.runIn(at, seen) || st != nil
+			return v.runIn(at, ran) || seed != nil
 		})
 		for _, old := range left {
 			stage(old, nil, func(v *sessionState) bool {
@@ -1740,15 +1844,94 @@ func (s *stateFile) movePanePersistLocked(id, pane string, st *sessionState, han
 				return gone
 			})
 		}
-	}
-	bindings.Unlock()
+	})
 	for _, write := range writes {
 		write()
 	}
 }
 
-// forgetPane takes pane off every record that names it (Node.forgetPane).
-func (s *stateFile) forgetPane(pane string) {
+// recordManualWait persists a user/manual Codex wait row onto the pane it waits in; nothing is written when the pane's
+// current holder is another session. No row is created beyond the wait seed.
+func (s *stateFile) recordManualWait(w *panes.Wait, seen func() time.Time, observe observePlacement) {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	seed := &sessionState{Cwd: w.Cwd(), StartedAt: w.Began()}
+	s.stagePanePlacement(w.ID(), w.Pane(), seed, false, nil, seen, observe)
+}
+
+// recordPaneMove persists a scan-observed pane move for id; left lists previous ids whose pane clears while it still
+// names pane. No row is created when the holder is another session.
+func (s *stateFile) recordPaneMove(id, pane string, seen func() time.Time, observe observePlacement, left ...string) {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	s.stagePanePlacement(id, pane, nil, false, left, seen, observe)
+}
+
+// transferPaneStart hands the start record under from to id on pane when the scan matched at scan time or the source
+// row still names pane. It reads the latest source row under the persistence lock, appends from to the left ids, and
+// returns false without writing when there is no qualifying source.
+func (s *stateFile) transferPaneStart(id, pane, from string, matchedAtScan bool, seen func() time.Time,
+	observe observePlacement, left ...string,
+) bool {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	start, ok := s.get(from)
+	if !ok || pane == "" || (!matchedAtScan && start.Pane != pane) {
+		return false
+	}
+	left = append(left, from)
+	s.stagePanePlacement(id, pane, &start, true, left, seen, observe)
+	return true
+}
+
+// promoteWait turns a waiting row's pane over to thread in the pane book and moves the wait row's record onto the
+// thread's id while the persistence lock is held. attach runs once with the node lock and calls promote synchronously;
+// promote takes the record lock before the pane-book lock, so readers that see the new binding wait for the row update.
+// The thread record is sent first, then the wait row's old pane is cleared, with no other write between them.
+func (s *stateFile) promoteWait(w *panes.Wait, thread string,
+	attach func(promote func(book *panes.PaneBook, grants panes.GrantStore, now time.Time)),
+) bool {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	var attached bool
+	var writes []func()
+	attach(func(book *panes.PaneBook, grants panes.GrantStore, now time.Time) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		persist := s.persist
+		if !book.Promote(grants, w, thread, now) {
+			return
+		}
+		attached = true
+		waitID, pane, manual := w.ID(), w.Pane(), w.Manual()
+		old, had := s.Sessions[waitID]
+		if !manual {
+			next := old
+			next.Pane, next.OrcaTerminal = pane, nil
+			if next, ok := s.preserveLocked(thread, next); ok {
+				s.indexStartAlias(thread, next.LaunchTranscript)
+				next = s.storeLocked(thread, next)
+				if persist != nil {
+					writes = append(writes, func() { persist(thread, next) })
+				}
+			}
+		}
+		if had && old.Pane != "" {
+			old.Pane, old.OrcaTerminal = "", nil
+			old = s.storeLocked(waitID, old)
+			if persist != nil {
+				writes = append(writes, func() { persist(waitID, old) })
+			}
+		}
+	})
+	for _, write := range writes {
+		write()
+	}
+	return attached
+}
+
+// forgetTab takes pane off every record that names it (Node.forgetPane).
+func (s *stateFile) forgetTab(pane string) {
 	s.mu.Lock()
 	bound := nodekit.Select(s.Sessions, func(v sessionState) bool { return v.Pane == pane })
 	s.mu.Unlock()

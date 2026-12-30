@@ -242,12 +242,29 @@ func (s *state) MergeGen() uint64 { return s.mergeGen }
 // CommittedGen is the generation last committed.
 func (s *state) CommittedGen() uint64 { return s.committedGen }
 
+// hostRowValue returns a value copy of a host row's mutable shared fields, so callers that change an iterated row do
+// not write through the book's agent, session, token map or argument slices. Scalar fields are copied by the struct.
+func hostRowValue(a host.Agent) host.Agent {
+	if a.AgentSession != nil {
+		session := *a.AgentSession
+		a.AgentSession = &session
+	}
+	if a.OSC7501 != nil {
+		status := *a.OSC7501
+		a.OSC7501 = &status
+	}
+	a.Tokens = maps.Clone(a.Tokens)
+	a.ForegroundArgv = slices.Clone(a.ForegroundArgv)
+	a.Dispatched = slices.Clone(a.Dispatched)
+	return a
+}
+
 // HostAgents goes through every host's kept rows.
 func (s *state) HostAgents() iter.Seq[host.Agent] {
 	return func(yield func(host.Agent) bool) {
 		for _, rows := range s.hostRows {
 			for _, a := range rows {
-				if !yield(a) {
+				if !yield(hostRowValue(a)) {
 					return
 				}
 			}
@@ -257,7 +274,13 @@ func (s *state) HostAgents() iter.Seq[host.Agent] {
 
 // HostAgentsOf goes through one host's kept rows.
 func (s *state) HostAgentsOf(kind string) iter.Seq[host.Agent] {
-	return slices.Values(s.hostRows[kind])
+	return func(yield func(host.Agent) bool) {
+		for _, a := range s.hostRows[kind] {
+			if !yield(hostRowValue(a)) {
+				return
+			}
+		}
+	}
 }
 
 // HostAnswered reports whether kind has a kept answer.

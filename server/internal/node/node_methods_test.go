@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/clipshare"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -162,7 +163,7 @@ func TestMethodsMovedToTheTableAnswerAsBefore(t *testing.T) {
 		{proto.MethodSecretRun, `{"password":`, plain, (*Node).secretRun, "secret.run: bad params"},
 		{proto.MethodSecretStage, `{"env":`, plain,
 			func(n *Node, _ context.Context, p json.RawMessage) (any, error) { return n.secretStageCall(p) }, "unexpected end of JSON input"},
-		{proto.MethodModelHTTP, `{"url":1}`, plain, func(_ *Node, ctx context.Context, p json.RawMessage) (any, error) { return modelHTTP(ctx, p) }, ""},
+		{proto.MethodModelHTTP, `{"url":1}`, plain, func(_ *Node, ctx context.Context, p json.RawMessage) (any, error) { return modelhttp.Send(ctx, p) }, ""},
 		{proto.MethodModelRun, `{"launcher":`, plain, (*Node).modelRun, "model.run: bad params"},
 		{methodClipboardSet, `{"mime":`, plain, func(_ *Node, ctx context.Context, p json.RawMessage) (any, error) { return clipshare.Set(ctx, p) }, ""},
 		{proto.MethodMachineProcessKill, ``, plain, (*Node).machineProcessKill, "bad machine.process.kill params"},

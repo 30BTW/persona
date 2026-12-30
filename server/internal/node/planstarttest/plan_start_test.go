@@ -1044,8 +1044,9 @@ func TestReadonlyClaudeStartAvoidsPlanModeAndBlocksEnterPlanMode(t *testing.T) {
 			PreToolUse []struct {
 				Matcher string `json:"matcher"`
 				Hooks   []struct {
-					Command   string `json:"command"`
-					OnFailure string `json:"onFailure"`
+					Command   string   `json:"command"`
+					Args      []string `json:"args"`
+					OnFailure string   `json:"onFailure"`
 				} `json:"hooks"`
 			} `json:"PreToolUse"`
 		} `json:"hooks"`
@@ -1053,7 +1054,7 @@ func TestReadonlyClaudeStartAvoidsPlanModeAndBlocksEnterPlanMode(t *testing.T) {
 	if err := json.Unmarshal(roHooksBytes, &roHooks); err != nil || len(roHooks.Hooks.PreToolUse) != 1 ||
 		roHooks.Hooks.PreToolUse[0].Matcher != "*" || len(roHooks.Hooks.PreToolUse[0].Hooks) != 1 ||
 		roHooks.Hooks.PreToolUse[0].Hooks[0].OnFailure != "block" ||
-		!strings.Contains(roHooks.Hooks.PreToolUse[0].Hooks[0].Command, nodeclient.DispatchReadonlyFlag) {
+		!slices.Contains(roHooks.Hooks.PreToolUse[0].Hooks[0].Args, nodeclient.DispatchReadonlyFlag) {
 		t.Fatalf("readonly plugin hooks.json invalid: %s (%v)", roHooksBytes, err)
 	}
 

@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/workspace/gitops"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -375,7 +376,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 	if j == 0 {
 		// No row kept is nil, as the list always was: sessions.changed says null, not []. The manager takes both as a
 		// complete empty list (devicewire.SessionsListReply).
-		n.foregroundStall.observe(nil, now, nil)
+		n.foregroundStall.Observe(nil, now, nil)
 		return nil
 	}
 	out = out[:j]
@@ -383,7 +384,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 	// The desktop app's sessions once each: a transcript one went on from folds into its current row (#14394).
 	if folds := n.offlineFolds(); len(folds.earlier) > 0 {
 		if out = desktop.FoldEarlier(out, folds.earlier, folds.before, n.alwaysListed()); len(out) == 0 {
-			n.foregroundStall.observe(nil, now, nil)
+			n.foregroundStall.Observe(nil, now, nil)
 			return nil // as above
 		}
 	}
@@ -413,8 +414,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 		n.noteCheckpointEnds(out)
 	}
 	n.attachSessionRoutes(out, agents)
-	if probe := n.foregroundStall.observe(out, now, func(s *proto.Session) bool {
-		return pass.codexFacts().rowUnavailable(s.SessionID) || n.waitsForInput(s.SessionID)
+	if probe := n.foregroundStall.Observe(out, now, func(s *proto.Session) bool {
+		return foregroundStallHostExcluded(s) ||
+			pass.codexFacts().rowUnavailable(s.SessionID) || n.waitsForInput(s.SessionID)
 	}); probe != nil {
 		go n.captureForegroundStall(probe)
 	}
@@ -736,43 +738,6 @@ const approvalContextMaxRunes = 1200
 
 func snippetLimit(s string, most int) string { return hooks.Snippet(s, most) }
 
-const (
-	pollFailBackoffFirst = 2 * time.Second
-	pollFailBackoffMax   = 30 * time.Second
-)
-
-// hostFailBackoff throttles repeated snapshot attempts for a host that is failing to answer (for example herdr on a
-// computer where it is not installed or not running). A watcher kick or a successful snapshot resets the host at once.
-type hostFailBackoff struct {
-	gap     map[string]time.Duration
-	retryAt map[string]time.Time
-}
-
-func newHostFailBackoff() *hostFailBackoff {
-	return &hostFailBackoff{gap: map[string]time.Duration{}, retryAt: map[string]time.Time{}}
-}
-
-func (b *hostFailBackoff) skip(kind string, now time.Time, kicked bool) bool {
-	if kicked {
-		delete(b.gap, kind)
-		delete(b.retryAt, kind)
-		return false
-	}
-	until, ok := b.retryAt[kind]
-	return ok && now.Before(until)
-}
-
-func (b *hostFailBackoff) record(kind string, failed bool, now time.Time) {
-	if !failed {
-		delete(b.gap, kind)
-		delete(b.retryAt, kind)
-		return
-	}
-	next := min(max(2*b.gap[kind], pollFailBackoffFirst), pollFailBackoffMax)
-	b.gap[kind] = next
-	b.retryAt[kind] = now.Add(next)
-}
-
 // pollAgents refreshes the hosts' state every second (only those due) and pushes sessions.changed on visible changes. Each
 // watcher host is snapshotted on its own stream's changes and at most every slowSnapshot while live, independently of the
 // other hosts: a herdr-core event never snapshots herdr and vice versa.
@@ -780,7 +745,7 @@ func (n *Node) pollAgents(ctx context.Context) {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	last := map[string]time.Time{} // host kind → its last snapshot
-	backoff := newHostFailBackoff()
+	backoff := panes.NewHostFailBackoff()
 	var listed time.Time
 	for {
 		sigs := n.signalSnapshot()
@@ -791,7 +756,7 @@ func (n *Node) pollAgents(ctx context.Context) {
 		now := time.Now()
 		var due []host.Host
 		for _, h := range n.hosts.All() {
-			if backoff.skip(h.Kind(), now, kicked[h.Kind()]) {
+			if backoff.Skip(h.Kind(), now, kicked[h.Kind()]) {
 				continue
 			}
 			if n.hostDue(h.Kind(), last[h.Kind()], kicked[h.Kind()]) {
@@ -804,7 +769,7 @@ func (n *Node) pollAgents(ctx context.Context) {
 			now = time.Now()
 			for _, h := range due {
 				last[h.Kind()] = now
-				backoff.record(h.Kind(), failed[h.Kind()], now)
+				backoff.Record(h.Kind(), failed[h.Kind()], now)
 			}
 		}
 		gen := n.outsideListGen.Load()

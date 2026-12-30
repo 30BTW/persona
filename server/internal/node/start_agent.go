@@ -206,7 +206,7 @@ func (n *Node) startOtherAgent(ctx context.Context, launch host.Launcher, cwd, l
 		if effort != "" {
 			n.noteModes(id, "", effort)
 		}
-		n.bindPane(pane, id)
+		n.bindPaneSeen(pane, id, time.Now)
 		n.namePersonaTab(ctx, pane, id) // the tab was marked before the session was known (personatab.go)
 		var session *proto.Session
 		panes.WriteCurrent(id, n.resolveAlias, func(id string) { // this look at the pane may be the scan that names it

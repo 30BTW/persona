@@ -160,7 +160,7 @@ func TestHerdrSendEvictsPaneAfterCodexFallbackPaste(t *testing.T) {
 			n, f, rollout := codexNode(t, proto.StatusBlocked)
 			codex := agentOf("codex", cxID, proto.StatusBlocked, cxPane, "w1:t1", "w1", filepath.Dir(rollout), "")
 			f.reply("session.snapshot", snapshot(nil, nil, []any{codex}, []any{codex}))
-			bindPane(n, cxPane, cxID)
+			n.bindPaneSeen(cxPane, cxID, time.Now)
 			listSessions(t, n)
 			if a, ok := n.agent(cxID); !ok || a.PaneID != cxPane || !n.hasPane(cxPane) {
 				t.Fatalf("initial Codex placement = %+v, %v", a, ok)
