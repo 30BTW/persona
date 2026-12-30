@@ -222,6 +222,10 @@ func (ps *extensions) rollBackUpgrade(ctx context.Context, p *extension.Extensio
 		unlock()
 		return watchSuperseded, ""
 	}
+	if err := ps.h.checkPackageSwap(ctx, id); err != nil {
+		unlock()
+		return watchUncertain, err.Error()
+	}
 	if backup != nil {
 		held := *backup
 		held.restore = true

@@ -1,3 +1,8 @@
 {
-  "reports_outdated": "Persona on {name} is too old to manage checkup reports. Update it"
+  "reports_outdated": "Persona on {name} is too old to manage checkup reports. Update it",
+  "claim_package_too_old": "The installed Health extension is too old to finish this migration. Stop the migration first, then update the extension and start again.",
+  "claim_converter_stopped": "The Health extension’s converter could not start or stopped halfway. Try again.",
+  "claim_source_refused": "Some old health data can’t be handed over. Your existing records are unchanged, and you can stop the migration.",
+  "claim_report_too_large": "The report of workout {workout} is too large to hand over: {size} KB, and the limit is {limit} KB. Your existing records are unchanged, and you can stop the migration.",
+  "claim_too_much_data": "There is too much old health data for the extension: {size} MB, and it holds {limit} MB. Nothing was moved. Stop the migration to go back; your existing records are kept."
 }

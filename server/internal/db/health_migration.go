@@ -351,9 +351,6 @@ func lockHealthMigrationPlugin(ctx context.Context, tx pgx.Tx, pluginID string) 
 	if err != nil {
 		return nil, err
 	}
-	if len(row.remote) != 0 && string(row.remote) != "null" {
-		return nil, fmt.Errorf("%w: attached or remote installation is not eligible", ErrHealthMigrationConflict)
-	}
 	return &row, nil
 }
 
@@ -426,7 +423,11 @@ func (d *DB) lockHealthMigrationAuthority(ctx context.Context, tx pgx.Tx, epoch 
 	return state, nil
 }
 
+// verifyHealthMigrationPlugin proves that the installation is still the one the owner confirmed, to its last saved change.
 func verifyHealthMigrationPlugin(target HealthMigrationTarget, plugin *healthMigrationPluginRow) error {
+	if len(plugin.remote) != 0 && string(plugin.remote) != "null" {
+		return fmt.Errorf("%w: attached or remote installation is not eligible", ErrHealthMigrationConflict)
+	}
 	grant, err := healthGrantDigest(plugin.granted)
 	if err != nil {
 		return err
@@ -439,8 +440,11 @@ func verifyHealthMigrationPlugin(target HealthMigrationTarget, plugin *healthMig
 	return nil
 }
 
+// lockHealthMigrationRunTx locks a run with its extension, space, heads and authority. Only an undo passes undoing: it
+// deletes what the run itself wrote to this space, so what the extension looks like by now does not matter to it. An
+// import, a verification and a claim need the confirmed installation.
 func lockHealthMigrationRunTx(ctx context.Context, d *DB, tx pgx.Tx, migrationID string, epoch int64,
-	withQuota, allowClaimed bool) (*HealthMigrationRun, map[string]HealthMigrationHead, error) {
+	withQuota, allowClaimed, undoing bool) (*HealthMigrationRun, map[string]HealthMigrationHead, error) {
 	if err := validateMigrationID(migrationID); err != nil {
 		return nil, nil, err
 	}
@@ -480,8 +484,10 @@ func lockHealthMigrationRunTx(ctx context.Context, d *DB, tx pgx.Tx, migrationID
 	if run.Target.PluginID != target.PluginID || run.Target.SpaceID != target.SpaceID || run.Epoch != epoch {
 		return nil, nil, ErrHealthMigrationConflict
 	}
-	if err := verifyHealthMigrationPlugin(run.Target, plugin); err != nil {
-		return nil, nil, err
+	if !undoing {
+		if err := verifyHealthMigrationPlugin(run.Target, plugin); err != nil {
+			return nil, nil, err
+		}
 	}
 	if _, err := lockHealthMigrationSpace(ctx, tx, run.Target); err != nil {
 		return nil, nil, err
@@ -665,7 +671,7 @@ func (d *DB) SaveHealthMigrationSnapshot(ctx context.Context, migrationID string
 	}
 	rawWatermarks, _ := json.Marshal(watermarks)
 	return pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		run, _, err := lockHealthMigrationRunTx(ctx, d, tx, migrationID, epoch, false, false)
+		run, _, err := lockHealthMigrationRunTx(ctx, d, tx, migrationID, epoch, false, false, false)
 		if err != nil {
 			return err
 		}
@@ -702,7 +708,7 @@ func (d *DB) SaveHealthMigrationConversion(ctx context.Context, migrationID stri
 		return errors.New("health migration conversion manifest is not JSON")
 	}
 	return pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		run, _, err := lockHealthMigrationRunTx(ctx, d, tx, migrationID, epoch, false, false)
+		run, _, err := lockHealthMigrationRunTx(ctx, d, tx, migrationID, epoch, false, false, false)
 		if err != nil {
 			return err
 		}
@@ -728,7 +734,7 @@ func (d *DB) SaveHealthMigrationVerification(ctx context.Context, migrationID st
 		phase = HealthMigrationVerified
 	}
 	return pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		run, current, err := lockHealthMigrationRunTx(ctx, d, tx, migrationID, epoch, false, false)
+		run, current, err := lockHealthMigrationRunTx(ctx, d, tx, migrationID, epoch, false, false, false)
 		if err != nil {
 			return err
 		}

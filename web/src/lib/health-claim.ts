@@ -46,7 +46,6 @@ export interface HealthMigrationInstallation {
   grants_complete: boolean;
   contributions_complete: boolean;
   converter_supported: boolean;
-  supported_formats?: number[];
   problem?: string;
 }
 
@@ -320,6 +319,12 @@ function safeCodeKey(code: string): string {
 export function healthClaimCheckLabel(code: string): string {
   const key = `settings-extensions.health_claim_check_${safeCodeKey(code)}`;
   return hasKey(key) ? t(key) : t("settings-extensions.health_claim_check_unknown", { code });
+}
+
+/** What the owner can do about a failed check, "" when its label says enough. */
+export function healthClaimCheckFix(code: string): string {
+  const key = `settings-extensions.health_claim_fix_${safeCodeKey(code)}`;
+  return hasKey(key) ? t(key) : "";
 }
 
 export function healthClaimGuidanceLabel(code: string): string {

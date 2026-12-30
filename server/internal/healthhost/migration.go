@@ -1,6 +1,7 @@
 package healthhost
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,6 +16,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 const (
@@ -29,8 +32,38 @@ var (
 	ErrMigrationDisabled     = errors.New("health migration production trigger is disabled until X5")
 	ErrMigrationPreflight    = errors.New("health migration preflight failed")
 	ErrMigrationConfirmation = errors.New("health migration owner confirmation is missing or stale")
-	ErrMigrationPaused       = errors.New("health migration batch limit reached; call Import again to resume")
+	// ErrMigrationConverter is a package from before pages. It is shown to the owner of a frozen takeover.
+	ErrMigrationConverter = i18n.ErrEnglish("hub-health.claim_package_too_old")
+	ErrMigrationPaused    = errors.New("health migration batch limit reached; call Import again to resume")
 )
+
+// migrationAdvice is a failure in the owner's words, with what to do next. The cause stays for the program and its log: it
+// may name files of this computer.
+type migrationAdvice struct {
+	i18n.Message
+	cause error
+}
+
+func (e *migrationAdvice) Unwrap() []error { return []error{&e.Message, e.cause} }
+
+func adviseMigration(key string, args i18n.Args, cause error) error {
+	return &migrationAdvice{Message: *i18n.ErrEnglish(key, args).(*i18n.Message), cause: cause}
+}
+
+// MigrationConverterStopped is a converter that did not start or stopped halfway. Trying again can help.
+func MigrationConverterStopped(cause error) error {
+	return adviseMigration("hub-health.claim_converter_stopped", nil, cause)
+}
+
+// MigrationSourceRefused is old data the converter cannot hand over.
+func MigrationSourceRefused(cause error) error {
+	return adviseMigration("hub-health.claim_source_refused", nil, cause)
+}
+
+// MigrationReportTooLarge is the workout whose report has size bytes, more than the extension reads back.
+func MigrationReportTooLarge(workoutID string, size, limit int64, cause error) error {
+	return adviseMigration("hub-health.claim_report_too_large", i18n.Args{"workout": workoutID, "size": (size + 1023) >> 10, "limit": limit >> 10}, cause)
+}
 
 // MigrationInstallation is extmgr's verified view of the exact official local package and its stable space.
 // MigrationInstallation and the report/confirmation records are aliases of adapter data shapes so this application
@@ -49,14 +82,13 @@ type MigrationWaterInspector interface {
 	WaterExtension(context.Context, bool) (*assistantwire.WaterExtension, error)
 }
 
-// MigrationConverter starts or reuses the dedicated offline conversion process. It has no hub, storage, network or
-// contribution surface and returns only normalized records plus non-data summaries.
+// MigrationConverter starts or reuses the dedicated offline conversion process of exactly the target's package. It has
+// no hub, storage, network or contribution surface and returns only normalized records.
 type MigrationConverter interface {
-	ConvertHealthLegacy(ctx context.Context, domain string, input json.RawMessage) (MigrationDomainResult, error)
+	ConvertHealthLegacy(ctx context.Context, target db.HealthMigrationTarget, page db.HealthLegacyPage) ([]MigrationRecordOp, error)
 	Close() error
 }
 
-type MigrationDomainResult = db.HealthMigrationDomainResult
 type MigrationRecordOp = db.HealthMigrationSeedOp
 
 // MigrationDrain is the Manager's controlled stop/start window. Implementations stop new legacy admissions and
@@ -264,13 +296,20 @@ func (s *MigrationService) Preflight(ctx context.Context, in MigrationPreflightI
 	}
 	migrationReportCheck(&report, "empty_target", pristine)
 	migrationReportCheck(&report, "recordstore_grants", installation.GrantsComplete && installation.ContributionsComplete)
-	supported := installation.ConverterSupported
-	for _, version := range installation.SupportedFormats {
-		if version == MigrationFormatVersion {
-			supported = true
+	// Ask the pinned package itself, while refusing still costs nothing: after the freeze it can no longer be replaced.
+	// Its program runs only once everything about the installation has passed.
+	formatCheck, convertible := "source_and_converter_format", installation.ConverterSupported
+	if healthInstallationReady(installation) {
+		err := s.checkConverter(ctx, installation.Target)
+		s.closeConverter()
+		if ctx.Err() != nil {
+			return report, ctx.Err()
+		}
+		if convertible = err == nil; err != nil && !errors.Is(err, ErrMigrationConverter) {
+			formatCheck = "converter_started" // it may support the format: checking again can help, updating need not
 		}
 	}
-	migrationReportCheck(&report, "source_and_converter_format", supported)
+	migrationReportCheck(&report, formatCheck, convertible)
 
 	water, err := s.legacyWaterState(ctx)
 	if err != nil {
@@ -311,6 +350,15 @@ func (s *MigrationService) Preflight(ctx context.Context, in MigrationPreflightI
 		return report, fmt.Errorf("%w: %s", ErrMigrationPreflight, strings.Join(report.FailedChecks, ","))
 	}
 	return report, nil
+}
+
+// checkConverter converts an empty page. Only a package that takes pages answers it.
+func (s *MigrationService) checkConverter(ctx context.Context, target db.HealthMigrationTarget) error {
+	if s.cfg.converter == nil {
+		return errors.New("health migration converter is unavailable")
+	}
+	_, err := s.cfg.converter.ConvertHealthLegacy(ctx, target, db.HealthLegacyPage{Domain: "intake", Rows: json.RawMessage(`{"partial":true}`)})
+	return err
 }
 
 func migrationConfirmationDigest(c MigrationConfirmation, report MigrationPreflightReport,
@@ -409,7 +457,7 @@ func (s *MigrationService) FreezeAndBegin(ctx context.Context, report MigrationP
 	}
 	run, err := s.cfg.store.BeginHealthMigration(ctx, db.HealthMigrationBegin{
 		MigrationID: migrationID, ManagerID: s.cfg.managerID, Epoch: frozenEpoch, Target: report.Target,
-		ApprovedCollections: append([]string(nil), providerRequiredRecords...),
+		ApprovedCollections: append(append([]string(nil), providerRequiredRecords...), providerImportRecords...),
 		ConfirmationDigest:  confirmationDigest, PreflightDigest: migrationReportDigest(report),
 		SourceDigest: source.Digest,
 		BackupID:     report.Backup.ID, BackupDigest: report.Backup.Digest,
@@ -441,11 +489,8 @@ type migrationConversionManifest struct {
 }
 
 type migrationConversionEvidence struct {
-	ReportedDigest string           `json:"reported_digest"`
-	OpDigest       string           `json:"op_digest"`
-	Ops            int              `json:"ops"`
-	Counts         map[string]int64 `json:"counts,omitempty"`
-	MaxSeq         int64            `json:"max_seq,omitempty"`
+	OpDigest string `json:"op_digest"`
+	Ops      int    `json:"ops"`
 }
 
 func migrationOpDigest(ops []plannedMigrationOp) [32]byte {
@@ -463,44 +508,38 @@ func migrationOpDigest(ops []plannedMigrationOp) [32]byte {
 	return out
 }
 
-func (s *MigrationService) convertPlan(ctx context.Context, run *db.HealthMigrationRun) (
-	[]plannedMigrationOp, [32]byte, json.RawMessage, error) {
+type migrationPlan struct {
+	ops      []plannedMigrationOp
+	reports  map[string][32]byte
+	digest   [32]byte
+	manifest json.RawMessage
+}
+
+// convertPlan reads the frozen source page by page and orders what the converter makes of it. Pages repeat the rows
+// their own rows refer to, so the same record can come more than once; two different values for one key are an error.
+func (s *MigrationService) convertPlan(ctx context.Context, run *db.HealthMigrationRun) (migrationPlan, error) {
+	var plan migrationPlan
 	water, err := s.legacyWaterState(ctx)
 	if err != nil {
-		return nil, [32]byte{}, nil, err
-	}
-	source, err := s.cfg.store.ReadHealthLegacyDomains(ctx, run.Epoch, run.SnapshotDigest,
-		run.Target.InstallationID, water)
-	if err != nil {
-		return nil, [32]byte{}, nil, err
+		return plan, err
 	}
 	if s.cfg.converter == nil {
-		return nil, [32]byte{}, nil, errors.New("health migration converter is unavailable")
+		return plan, errors.New("health migration converter is unavailable")
 	}
-	domains := []string{"archive", "devices", "intake", "strength"}
-	manifest := migrationConversionManifest{Format: MigrationFormatVersion,
-		Domains: map[string]migrationConversionEvidence{}}
 	var all []plannedMigrationOp
-	for _, domain := range domains {
-		result, err := s.cfg.converter.ConvertHealthLegacy(ctx, domain, source.Domains[domain])
-		if err != nil {
-			return nil, [32]byte{}, nil, fmt.Errorf("convert %s: %w", domain, err)
-		}
-		if result.Version != MigrationFormatVersion {
-			return nil, [32]byte{}, nil, fmt.Errorf("convert %s: unsupported version %d", domain, result.Version)
-		}
-		domainOps := make([]plannedMigrationOp, 0, len(result.Ops))
-		for _, op := range result.Ops {
-			domainOps = append(domainOps, plannedMigrationOp{domain: domain, op: db.HealthMigrationSeedOp{
-				Collection: op.Collection, Key: op.Key, SortKey: op.SortKey, Value: op.Value, SourceSeq: op.SourceSeq,
-			}})
-		}
-		digest := migrationOpDigest(domainOps)
-		manifest.Domains[domain] = migrationConversionEvidence{
-			ReportedDigest: result.Digest, OpDigest: hex.EncodeToString(digest[:]), Ops: len(domainOps),
-			Counts: result.Counts, MaxSeq: result.MaxSeq,
-		}
-		all = append(all, domainOps...)
+	source, err := s.cfg.store.WalkHealthLegacy(ctx, run.Epoch, run.SnapshotDigest, run.Target.InstallationID, water,
+		func(page db.HealthLegacyPage) error {
+			ops, err := s.cfg.converter.ConvertHealthLegacy(ctx, run.Target, page)
+			if err != nil {
+				return err
+			}
+			for _, op := range ops {
+				all = append(all, plannedMigrationOp{domain: page.Domain, op: op})
+			}
+			return nil
+		})
+	if err != nil {
+		return plan, err
 	}
 	sort.Slice(all, func(i, j int) bool {
 		if all[i].op.Collection != all[j].op.Collection {
@@ -508,18 +547,49 @@ func (s *MigrationService) convertPlan(ctx context.Context, run *db.HealthMigrat
 		}
 		return all[i].op.Key < all[j].op.Key
 	})
-	for i := 1; i < len(all); i++ {
-		if all[i-1].op.Collection == all[i].op.Collection && all[i-1].op.Key == all[i].op.Key {
-			return nil, [32]byte{}, nil, fmt.Errorf("converter emitted duplicate target %s/%s",
-				all[i].op.Collection, all[i].op.Key)
+	for _, next := range all {
+		if last := len(plan.ops) - 1; last >= 0 && plan.ops[last].op.Collection == next.op.Collection && plan.ops[last].op.Key == next.op.Key {
+			if !sameMigrationOp(plan.ops[last].op, next.op) {
+				return plan, fmt.Errorf("converter emitted two values for target %s/%s", next.op.Collection, next.op.Key)
+			}
+			continue
 		}
+		plan.ops = append(plan.ops, next)
 	}
-	conversionRaw := mustMigrationJSON(manifest)
-	conversionDigest := sha256.Sum256(conversionRaw)
-	if run.HasConversion() && run.ConversionDigest != conversionDigest {
-		return nil, [32]byte{}, nil, fmt.Errorf("%w: deterministic conversion changed on resume", db.ErrHealthMigrationConflict)
+	manifest := migrationConversionManifest{Format: MigrationFormatVersion, Domains: map[string]migrationConversionEvidence{}}
+	for _, domain := range []string{"archive", "devices", "intake", "strength"} {
+		var ops []plannedMigrationOp
+		for _, planned := range plan.ops {
+			if planned.domain == domain {
+				ops = append(ops, planned)
+			}
+		}
+		digest := migrationOpDigest(ops)
+		manifest.Domains[domain] = migrationConversionEvidence{OpDigest: hex.EncodeToString(digest[:]), Ops: len(ops)}
 	}
-	return all, conversionDigest, conversionRaw, nil
+	plan.manifest, plan.reports = mustMigrationJSON(manifest), source.Reports
+	plan.digest = sha256.Sum256(plan.manifest)
+	if run.HasConversion() && run.ConversionDigest != plan.digest {
+		return plan, fmt.Errorf("%w: deterministic conversion changed on resume", db.ErrHealthMigrationConflict)
+	}
+	return plan, nil
+}
+
+func sameMigrationOp(a, b MigrationRecordOp) bool {
+	return bytes.Equal(a.SortKey, b.SortKey) && bytes.Equal(a.Value, b.Value) && a.SourceSeq == b.SourceSeq
+}
+
+// checkMigrationSpace refuses records that would outgrow the extension's space once all are in, by the same count as the
+// budget of every record write.
+func checkMigrationSpace(ops []plannedMigrationOp) error {
+	var total int64
+	for _, planned := range ops {
+		total += db.HealthMigrationRecordBytes(planned.op)
+	}
+	if total <= extension.RecordSpaceBytes {
+		return nil
+	}
+	return adviseMigration("hub-health.claim_too_much_data", i18n.Args{"size": total >> 20, "limit": extension.RecordSpaceBytes >> 20}, extension.ErrStorageQuota)
 }
 
 // Import converts the frozen source and commits globally ordered bounded batches. Each batch is atomic with its head
@@ -536,14 +606,18 @@ func (s *MigrationService) Import(ctx context.Context, migrationID string) (err 
 			s.closeConverter()
 		}
 	}()
-	plan, digest, manifest, err := s.convertPlan(ctx, run)
+	plan, err := s.convertPlan(ctx, run)
 	if err != nil {
 		return err
 	}
-	if err := s.cfg.store.SaveHealthMigrationConversion(ctx, migrationID, run.Epoch, manifest, digest); err != nil {
+	if err := checkMigrationSpace(plan.ops); err != nil {
+		_ = s.cfg.store.RecordHealthMigrationFailure(context.WithoutCancel(ctx), migrationID, run.Epoch, "import", migrationErrorClass(err))
 		return err
 	}
-	batches := splitMigrationBatches(plan, s.batchMaxOps())
+	if err := s.cfg.store.SaveHealthMigrationConversion(ctx, migrationID, run.Epoch, plan.manifest, plan.digest); err != nil {
+		return err
+	}
+	batches := splitMigrationBatches(plan.ops, s.batchMaxOps())
 	committedNew := 0
 	for index, batch := range batches {
 		ops := make([]db.HealthMigrationSeedOp, len(batch))
@@ -609,26 +683,26 @@ var migrationVerificationDomains = map[string]string{
 	"archive_progress": "archive_samples", "archive_batches": "archive_samples",
 	"archive_refs": "archive_samples", "archive_sweeps": "archive_samples",
 	"archive_parts": "archive_content", "archive_settings": "settings",
-	"devices_tells": "tells", "devices_clients": "tells", "devices_workouts": "workouts",
+	"devices_tells": "tells", "devices_clients": "tells", "devices_workouts": "workouts", "devices_workout_parts": "workouts",
 }
 
-// Verify independently reads the committed target and compares normalized facts with the frozen-source conversion.
+// Verify reads the committed target back and compares it with the conversion, and with the frozen tables themselves.
 func (s *MigrationService) Verify(ctx context.Context, migrationID string) (*db.HealthMigrationVerificationReadback, error) {
 	defer s.closeConverter()
 	run, err := s.cfg.store.HealthMigrationRun(ctx, migrationID)
 	if err != nil {
 		return nil, err
 	}
-	plan, _, _, err := s.convertPlan(ctx, run)
+	plan, err := s.convertPlan(ctx, run)
 	if err != nil {
 		return nil, err
 	}
-	expected := make([]db.HealthMigrationSeedOp, len(plan))
-	for i, planned := range plan {
+	expected := make([]db.HealthMigrationSeedOp, len(plan.ops))
+	for i, planned := range plan.ops {
 		expected[i] = planned.op
 	}
 	readback, err := s.cfg.store.VerifyHealthMigrationTarget(ctx, migrationID, expected,
-		migrationVerificationDomains, run.SourceWatermarks)
+		migrationVerificationDomains, run.SourceWatermarks, plan.reports)
 	if err != nil {
 		_ = s.cfg.store.RecordHealthMigrationFailure(context.WithoutCancel(ctx), migrationID, run.Epoch,
 			"verification", migrationErrorClass(err))
@@ -726,6 +800,11 @@ func (s *MigrationService) Resume(ctx context.Context, migrationID string) (*db.
 		if err != nil {
 			return nil, err
 		}
+	}
+	// A takeover frozen by an older release is pinned to a package that may not take pages. It cannot be swapped here.
+	if err := s.checkConverter(ctx, run.Target); err != nil {
+		s.closeConverter()
+		return nil, err
 	}
 	return run, nil
 }
@@ -877,6 +956,8 @@ func migrationErrorClass(err error) string {
 		return "authority_conflict"
 	case errors.Is(err, db.ErrWriterLeaseLost):
 		return "writer_lease_lost"
+	case errors.Is(err, extension.ErrStorageQuota):
+		return "storage_quota"
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	default:

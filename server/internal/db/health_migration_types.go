@@ -10,17 +10,7 @@ type HealthMigrationInstallation struct {
 	GrantsComplete        bool                  `json:"grants_complete"`
 	ContributionsComplete bool                  `json:"contributions_complete"`
 	ConverterSupported    bool                  `json:"converter_supported"`
-	SupportedFormats      []int                 `json:"supported_formats,omitempty"`
 	Problem               string                `json:"problem,omitempty"`
-}
-
-// HealthMigrationDomainResult is the normalized converter response. Ops use the same shape as the internal seed.
-type HealthMigrationDomainResult struct {
-	Version int                     `json:"version"`
-	Counts  map[string]int64        `json:"counts,omitempty"`
-	MaxSeq  int64                   `json:"max_seq,omitempty"`
-	Digest  string                  `json:"digest,omitempty"`
-	Ops     []HealthMigrationSeedOp `json:"ops,omitempty"`
 }
 
 // HealthMigrationBackupEvidence proves a protected, recoverable backup without carrying its path or credentials.

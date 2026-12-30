@@ -21,6 +21,10 @@ var providerRequiredRecords = []string{
 	"devices_tells", "devices_clients", "devices_workouts",
 }
 
+// providerImportRecords are written only when an import needs them. They are not required of an installation: one that
+// was claimed before they existed must keep working.
+var providerImportRecords = []string{"devices_workout_parts"}
+
 var providerRequiredContributions = []string{
 	"ui/home",
 	"shortcuts/water_today", "shortcuts/water_drink", "shortcuts/water_amount", "shortcuts/health_tell",

@@ -123,7 +123,7 @@ func sameHealthHeads(current map[string]HealthMigrationHead, expected []HealthMi
 func (d *DB) ClaimHealthMigration(ctx context.Context, migrationID string, epoch int64,
 	verificationDigest [32]byte) (out HealthAuthority, err error) {
 	err = pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		run, heads, err := lockHealthMigrationRunTx(ctx, d, tx, migrationID, epoch, true, true)
+		run, heads, err := lockHealthMigrationRunTx(ctx, d, tx, migrationID, epoch, true, true, false)
 		if err != nil {
 			return err
 		}
@@ -221,7 +221,7 @@ func (d *DB) AbortHealthMigration(ctx context.Context, migrationID string, epoch
 	}
 	var manifest HealthMigrationRecoveryManifest
 	err := pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		run, _, err := lockHealthMigrationRunTx(ctx, d, tx, migrationID, epoch, true, false)
+		run, _, err := lockHealthMigrationRunTx(ctx, d, tx, migrationID, epoch, true, false, true)
 		if err != nil {
 			return err
 		}

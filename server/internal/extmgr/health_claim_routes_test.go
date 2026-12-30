@@ -37,19 +37,20 @@ type fakeClaimMigrationService struct {
 	abortErr        error
 	currentRun      *db.HealthMigrationRun
 
-	preflights   int
-	begins       int
-	imports      int
-	verifies     int
-	claims       int
-	recoveries   int
-	aborts       int
-	lastAbortID  string
-	confirmation db.HealthMigrationConfirmation
-	migrationID  string
-	policy       *testClaimedPolicy
-	enabled      []string
-	told         int
+	preflights    int
+	begins        int
+	imports       int
+	verifies      int
+	claims        int
+	recoveries    int
+	aborts        int
+	lastAbortID   string
+	confirmation  db.HealthMigrationConfirmation
+	migrationID   string
+	policy        *testClaimedPolicy
+	enabled       []string
+	told          int
+	whileFreezing func()
 }
 
 func (s *fakeClaimMigrationService) Preflight(_ context.Context, in db.HealthMigrationPreflightInput) (db.HealthMigrationPreflightReport, error) {
@@ -63,6 +64,9 @@ func (s *fakeClaimMigrationService) FreezeAndBegin(_ context.Context, _ db.Healt
 	s.begins++
 	s.confirmation = confirmation
 	s.migrationID = migrationID
+	if s.whileFreezing != nil {
+		s.whileFreezing()
+	}
 	if s.beginErr != nil {
 		return nil, s.beginErr
 	}
@@ -457,6 +461,34 @@ func TestHealthClaimPreflightAndExplicitConfirmation(t *testing.T) {
 	run, ok := claim["run"].(map[string]any)
 	if !ok || run["phase"] != db.HealthMigrationClaimed {
 		t.Fatalf("claimed response run = %v", claim["run"])
+	}
+}
+
+// A freeze waits for writers and reads all old data. Meanwhile other extensions can be installed, updated and removed.
+func TestHealthClaimLeavesOtherPackagesFree(t *testing.T) {
+	h, _, svc, token := newHealthClaimRouteTest(t, modapi.ModuleOwnershipLegacy)
+	free := false
+	svc.whileFreezing = func() {
+		if free = h.extensions.packageMu.TryLock(); free {
+			h.extensions.packageMu.Unlock()
+			installForTest(t, h, bundleGraphPackage(t, "another", "1.0.0"))
+		}
+	}
+	if code, out := call(t, h.routes(), http.MethodPost, healthClaimPath(healthhost.ProviderID, ""), token, healthClaimBody); code != http.StatusOK || !free {
+		t.Fatalf("claim %d %v, packages free while freezing: %v", code, out, free)
+	}
+}
+
+// The owner reads what to do next, not where this computer keeps its files.
+func TestHealthClaimAnswerHidesTheCause(t *testing.T) {
+	h, _, svc, token := newHealthClaimRouteTest(t, modapi.ModuleOwnershipFrozen)
+	stopped := healthhost.MigrationConverterStopped(errors.New("fork/exec /home/me/.persona/extensions/health: no such file"))
+	for _, at := range []*error{&svc.importErr, &svc.resumeErr} {
+		*at = stopped
+		code, out := call(t, h.routes(), http.MethodPost, healthClaimPath(healthhost.ProviderID, "/resume"), token, `{}`)
+		if raw, _ := json.Marshal(out); code != http.StatusConflict || strings.Contains(string(raw), "/home/me") || strings.Contains(string(raw), "fork") {
+			t.Fatalf("%d %s", code, raw)
+		}
 	}
 }
 

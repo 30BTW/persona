@@ -220,6 +220,9 @@ func (ps *extensions) preparePackageSwap(ctx context.Context, targets []packageS
 		if target.id == "" {
 			continue
 		}
+		if err := ps.h.checkPackageSwap(ctx, target.id); err != nil {
+			return nil, err
+		}
 		expected := target.installed
 		if ps.packageRevisionBound() {
 			current := ps.packageRevisionSnapshot(target.id)

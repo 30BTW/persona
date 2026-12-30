@@ -1,17 +1,24 @@
 package devices
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 
 	"github.com/nwverse/persona-extensions/extensions/health/internal/legacyio"
 )
 
 // LegacyDomain is the root migration registry name for Devices.
 const LegacyDomain = "devices"
+
+// LegacyReportParts is the collection that holds a report too large for its receipt.
+const LegacyReportParts = recordCollectionWorkoutParts
 
 // LegacyTell is one health_tells row.
 type LegacyTell struct {
@@ -30,6 +37,9 @@ type LegacyTell struct {
 	// Uncertain records a send whose outcome was never reconciled. They are
 	// preserved with their target/proof and must not be redelivered.
 	Uncertain bool `json:"uncertain,omitempty"`
+	// Order is the row's place among all tells by created_at,id. A page needs it from the Manager; zero lets a whole
+	// domain number its own rows.
+	Order int64 `json:"order,omitempty"`
 }
 
 // LegacyWorkoutReceipt is one health.workout.receipt.<id> setting. Accepted is
@@ -46,13 +56,17 @@ type LegacyWorkoutReceipt struct {
 	Report json.RawMessage `json:"report,omitempty"`
 }
 
-// LegacyInput is the complete frozen Devices source slice. InstallationID is
+// LegacyInput is the frozen Devices source, whole or one page of it. InstallationID is
 // supplied by the Manager from the verified target binding; this codec never
 // derives or invents one.
 type LegacyInput struct {
 	InstallationID string                 `json:"installation_id"`
 	Tells          []LegacyTell           `json:"tells"`
 	Workouts       []LegacyWorkoutReceipt `json:"workouts"`
+	// Partial marks a page of rows only: the domain's single records come with the page that is not partial.
+	Partial bool `json:"partial,omitempty"`
+	// TellCount is how many tells the whole domain has, when they are on other pages.
+	TellCount int64 `json:"tell_count,omitempty"`
 	// HostPointers are the Health-related portions of health.training_chat,
 	// health.main_chat, assistant.tasks and assistant.runs. They remain owned
 	// by the Manager and are not copied into plugin records or granted as
@@ -104,23 +118,24 @@ func ConvertLegacy(raw json.RawMessage) (legacyio.DomainResult, error) {
 	ordered := append([]LegacyTell(nil), in.Tells...)
 	sortLegacyTells(ordered)
 	for index, row := range ordered {
-		tellOps, err := convertLegacyTell(row, in.InstallationID, int64(index+1))
+		order := row.Order
+		if order == 0 {
+			order = int64(index + 1)
+		}
+		tellOps, err := convertLegacyTell(row, in.InstallationID, order)
 		if err != nil {
 			return legacyio.DomainResult{}, err
 		}
 		ops = append(ops, tellOps...)
 	}
-	order := tellOrderDTO{Next: int64(len(ordered))}
-	orderData, err := json.Marshal(order)
-	if err != nil {
-		return legacyio.DomainResult{}, err
+	if !in.Partial {
+		orderOp, err := legacyio.Put(LegacyDomain, recordCollectionTells, tellOrderKey,
+			[]byte(tellOrderKey), tellOrderDTO{Next: max(in.TellCount, int64(len(ordered)))}, 0)
+		if err != nil {
+			return legacyio.DomainResult{}, err
+		}
+		ops = append(ops, orderOp)
 	}
-	orderOp, err := legacyio.RawPut(LegacyDomain, recordCollectionTells, tellOrderKey,
-		[]byte(tellOrderKey), orderData, 0)
-	if err != nil {
-		return legacyio.DomainResult{}, err
-	}
-	ops = append(ops, orderOp)
 
 	seenWorkouts := make(map[string]bool)
 	for _, row := range in.Workouts {
@@ -156,13 +171,16 @@ func ConvertLegacy(raw json.RawMessage) (legacyio.DomainResult, error) {
 			if !json.Valid(row.Report) {
 				return legacyio.DomainResult{}, fmt.Errorf("%w: workout %q report is not JSON", legacyio.ErrInvalidSource, row.WorkoutID)
 			}
-			dto.LegacyReport = append(json.RawMessage(nil), row.Report...)
+			dto.LegacyReport = compactReport(row.Report)
+			if size := len(dto.LegacyReport); size > workoutRawMaxBytes {
+				return legacyio.DomainResult{}, &LegacyReportTooLarge{WorkoutID: row.WorkoutID, Bytes: size, Limit: workoutRawMaxBytes}
+			}
 		}
-		op, err := legacyio.Put(LegacyDomain, recordCollectionWorkouts, key, []byte(key), dto, 0)
+		workoutOps, err := legacyWorkoutOps(dto)
 		if err != nil {
 			return legacyio.DomainResult{}, err
 		}
-		ops = append(ops, op)
+		ops = append(ops, workoutOps...)
 	}
 	if in.HostPointers != nil {
 		evidence, err := hostPointerEvidence(*in.HostPointers)
@@ -207,6 +225,83 @@ type legacyWorkoutReceiptDTO struct {
 	Accepted     bool            `json:"legacy_accepted"`
 	TaskEvidence bool            `json:"task_evidence,omitempty"`
 	LegacyReport json.RawMessage `json:"legacy_report,omitempty"`
+}
+
+// LegacyReportTooLarge refuses a report the store could not read back. The Manager gets its fields with the refusal.
+type LegacyReportTooLarge struct {
+	WorkoutID string `json:"workout_id"`
+	Bytes     int    `json:"bytes"`
+	Limit     int    `json:"limit"`
+}
+
+func (e *LegacyReportTooLarge) Error() string {
+	return fmt.Sprintf("%v: the report of workout %q is %d bytes, over the limit of %d", legacyio.ErrInvalidSource, e.WorkoutID, e.Bytes, e.Limit)
+}
+
+func (e *LegacyReportTooLarge) Unwrap() error { return legacyio.ErrInvalidSource }
+
+// compactReport is valid JSON raw without its insignificant spaces and with <, >, &, U+2028 and U+2029 as themselves:
+// the Manager's encoder sends each as a six byte escape. Everything else, numbers included, stays as written.
+func compactReport(raw json.RawMessage) json.RawMessage {
+	var spaced bytes.Buffer
+	_ = json.Compact(&spaced, raw)
+	in := spaced.Bytes()
+	out := make([]byte, 0, len(in))
+	for i := 0; i < len(in); i++ {
+		if in[i] != '\\' {
+			out = append(out, in[i])
+			continue
+		}
+		if in[i+1] == 'u' {
+			var char string
+			switch strings.ToLower(string(in[i+2 : i+6])) {
+			case "003c":
+				char = "<"
+			case "003e":
+				char = ">"
+			case "0026":
+				char = "&"
+			case "2028":
+				char = "\u2028"
+			case "2029":
+				char = "\u2029"
+			}
+			if char != "" {
+				out = append(out, char...)
+				i += 5
+				continue
+			}
+		}
+		out = append(out, in[i], in[i+1])
+		i++
+	}
+	return out
+}
+
+// legacyWorkoutOps keeps the report inside the receipt when the encoded receipt fits one record, and otherwise in the
+// same parts an uploaded report uses. JSON escaping counts: a report under the limit can encode to more than it.
+func legacyWorkoutOps(dto legacyWorkoutReceiptDTO) ([]legacyio.Op, error) {
+	data, err := legacyio.CanonicalJSON(dto)
+	if err != nil {
+		return nil, fmt.Errorf("%w: workout %q: %v", legacyio.ErrInvalidSource, dto.WorkoutID, err)
+	}
+	var ops []legacyio.Op
+	if len(data) > ext.RecordValueBytes {
+		parts, chunks := splitWorkoutRaw(dto.LegacyReport)
+		dto.LegacyReport, dto.RawParts = nil, parts
+		for _, key := range parts.PartKeys {
+			op, err := legacyio.RawPut(LegacyDomain, recordCollectionWorkoutParts, key, []byte(key), chunks[key], 0)
+			if err != nil {
+				return nil, err
+			}
+			ops = append(ops, op)
+		}
+	}
+	op, err := legacyio.Put(LegacyDomain, recordCollectionWorkouts, dto.Key, []byte(dto.Key), dto, 0)
+	if err != nil {
+		return nil, err
+	}
+	return append(ops, op), nil
 }
 
 func convertLegacyTell(row LegacyTell, installationID string, order int64) ([]legacyio.Op, error) {

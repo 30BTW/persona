@@ -23,6 +23,10 @@ import (
 // its digest change together, so the Manager can refuse a different format.
 const FormatVersion = 1
 
+// PageFormatVersion is the request version whose rows may be one page of a domain. A whole domain, which Managers
+// before it send as FormatVersion, is converted by the same code: it is a page that is not partial.
+const PageFormatVersion = 2
+
 // ErrInvalidSource rejects an ambiguous or unrepresentable source row. Codecs
 // never truncate a value to make it fit.
 var ErrInvalidSource = errors.New("health legacy import: invalid source")
@@ -74,7 +78,7 @@ func CanonicalJSON(v any) ([]byte, error) {
 	return json.Marshal(v)
 }
 
-// Collections is exactly the twenty collections declared by the Health
+// Collections is exactly the collections declared by the Health
 // manifest. Migration output cannot name another collection.
 var Collections = map[string]bool{
 	"entries": true, "operations": true, "state": true,
@@ -83,12 +87,12 @@ var Collections = map[string]bool{
 	"archive_parts": true, "archive_sweeps": true,
 	"strength_exercises": true, "strength_sets": true, "strength_workouts": true,
 	"strength_plans": true, "strength_drafts": true, "strength_receipts": true,
-	"devices_tells": true, "devices_clients": true, "devices_workouts": true,
+	"devices_tells": true, "devices_clients": true, "devices_workouts": true, "devices_workout_parts": true,
 }
 
 func validateDestination(collection, key string, sortKey []byte) error {
 	if !Collections[collection] {
-		return fmt.Errorf("%w: collection %q is not one of the twenty Health collections", ErrInvalidSource, collection)
+		return fmt.Errorf("%w: collection %q is not one of the Health collections", ErrInvalidSource, collection)
 	}
 	if len(key) == 0 || len(key) > ext.RecordKeyBytes {
 		return fmt.Errorf("%w: invalid record key length %d", ErrInvalidSource, len(key))

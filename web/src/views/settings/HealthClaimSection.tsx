@@ -15,6 +15,7 @@ import {
   getHealthClaimRecovery,
   getHealthClaimStatus,
   guidanceOf,
+  healthClaimCheckFix,
   healthClaimCheckLabel,
   healthClaimGuidanceLabel,
   healthClaimPhaseLabel,
@@ -582,6 +583,11 @@ export function HealthClaimSection({
                           />
                           <span className={cx("min-w-0 flex-1 break-words", check.passed ? "text-ink-2" : "font-medium text-red")}>
                             {healthClaimCheckLabel(check.id)}
+                            {!check.passed && healthClaimCheckFix(check.id) && (
+                              <span className="block font-normal text-ink-2" data-health-claim-fix={check.id}>
+                                {healthClaimCheckFix(check.id)}
+                              </span>
+                            )}
                           </span>
                         </li>
                       ))}

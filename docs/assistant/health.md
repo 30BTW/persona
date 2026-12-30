@@ -509,6 +509,39 @@ database because of the marker and falls back to the empty health tables in the 
 shows zero records and new writes go there. A current release does not merge those writes back: they stay in the
 hub's database only. The built-in Health archive remains read-only after the claim.
 
+### How a claim moves the data
+
+The Manager reads the frozen tables in pages of about 4 MiB (`db.WalkHealthLegacy`) and the installed package converts
+one page at a time in its isolated process, so the size of a history is not bounded by a protocol frame. A page stands
+on its own: it repeats the sources, devices or sets its rows refer to, and the Manager keeps one copy of a record that
+several pages produce. A workout report that does not fit one record is stored in `devices_workout_parts`, as an
+uploaded report is, after insignificant spaces and HTML escapes are taken out. One that is still over the 1 MiB the
+extension reads back is refused by name. A Hub up to v0.29.0 sends whole domains and cannot store the parts, so the
+converter refuses a report that needs them before that Hub writes anything.
+
+Before the first batch the Manager adds up what the converted records will take of the extension's storage space. More
+than the space holds fails there, with nothing written, and can be undone.
+
+The takeover changes owner only after two comparisons. The first reads every imported record back and compares it with
+the conversion. The second (`server/internal/db/health_migration_source_check.go`) never sees the converter: PostgreSQL compares the old
+tables with the imported records in both directions, so a row the converter always leaves out is found.
+
+Not compared with the old tables: device names, the values of settings and the order numbers of tells. The first
+comparison covers them.
+
+Once the installation has passed every other check, the preflight asks its program whether it takes pages. An older
+package fails `source_and_converter_format` before anything is frozen: update the Health extension and check again. A
+program that did not start fails `converter_started` instead: check again.
+
+A frozen takeover is pinned to its package. Until it is finished or undone, `extmgr` refuses to update, roll back, remove
+or attach that extension, and an automatic update waits. No lock is shared with a freeze: a package change that commits
+around one makes it fail, or leaves a takeover that cannot go on.
+
+Going on needs the confirmed installation, unchanged. An undo does not: switching the extension, saving its settings or
+replacing its package does not stand in its way. It needs proof that the records are its own: the writer lease, the frozen
+epoch, the migration id, the storage space of that installation, no ordinary write, and the count and digest of what was
+imported. An extension that was removed during a freeze under an older release is not restored by itself.
+
 ## Water and protein
 
 Persona keeps water and protein entries in the default assistant manager's database (#13175).

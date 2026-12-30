@@ -159,6 +159,9 @@ func (h *Manager) extensionBusy(id string) string {
 	if hp := h.extensions.get(id); hp != nil && hp.proc != nil && !hp.proc.Idle() {
 		return i18n.T(h.userLang(), "hub-extension_autoupgrade.busy_extension")
 	}
+	if err := h.checkPackageSwap(context.Background(), id); err != nil {
+		return i18n.Localize(err, h.userLang())
+	}
 	working := func(s *proto.Session) bool {
 		return s.Assistant && (s.State == proto.StateWorking || s.Status == proto.StatusWorking)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -109,7 +110,7 @@ func (m *migrationService) handler(_ context.Context, method string, params json
 	if request.Token == "" || request.Token != m.context.Token {
 		return nil, &ext.Error{Code: "permission_denied", Message: "migration context required"}
 	}
-	if request.Version != legacyio.FormatVersion {
+	if request.Version != legacyio.FormatVersion && request.Version != legacyio.PageFormatVersion {
 		return nil, &ext.Error{Code: "invalid_params", Message: "unsupported migration format"}
 	}
 	convert := legacyConverters[request.Domain]
@@ -126,14 +127,23 @@ func (m *migrationService) handler(_ context.Context, method string, params json
 	}
 	result, err := convert(request.Rows)
 	if err != nil {
-		return nil, &ext.Error{Code: "invalid_source", Message: err.Error()}
+		refusal := &ext.Error{Code: "invalid_source", Message: err.Error()}
+		var tooLarge *devices.LegacyReportTooLarge
+		if errors.As(err, &tooLarge) {
+			refusal.Data, _ = json.Marshal(tooLarge)
+		}
+		return nil, refusal
+	}
+	if request.Version == legacyio.FormatVersion && result.Counts[devices.LegacyReportParts] > 0 {
+		// A Manager that sends whole domains has not approved this collection and would stop halfway through its writes.
+		return nil, &ext.Error{Code: "invalid_source", Message: "A workout report is too large for this version of Persona to hand over. Update Persona, then try again."}
 	}
 	return struct {
 		Version int               `json:"version"`
 		Summary legacyio.Summary  `json:"summary"`
 		Ops     []legacyio.WireOp `json:"ops"`
 	}{
-		Version: legacyio.FormatVersion,
+		Version: request.Version,
 		Summary: result.Summary(),
 		Ops:     legacyio.WireOps(result.Ops),
 	}, nil

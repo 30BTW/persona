@@ -126,7 +126,7 @@ func TestHealthMigrationResumeStateMachineRapid(t *testing.T) {
 			}
 		}
 
-		service := f.service(nil, 0)
+		service := f.service(&e2eEmptyConverter{}, 0)
 		callID := migrationID
 		switch kind {
 		case "manager":
@@ -187,7 +187,7 @@ func TestHealthMigrationAuthorityOnlyAbortStateMachineRapid(t *testing.T) {
 			"legacy_rejected", "stale_epoch_rejected", "frozen_without_run_aborts", "active_run_rejected",
 		}).Draw(rt, "abort_scenario")
 
-		service := f.service(nil, 0)
+		service := f.service(&e2eEmptyConverter{}, 0)
 		switch scenario {
 		case "legacy_rejected":
 			_, err := f.database.AbortHealthAuthority(f.ctx, 1)
@@ -246,7 +246,7 @@ func TestHealthMigrationBeginAbortAuthorityRaceRapid(t *testing.T) {
 	f := newE2EEmptyFixture(t)
 	rapid.Check(t, func(rt *rapid.T) {
 		resetHealthMigrationPropertyState(t, f)
-		service := f.service(nil, 0)
+		service := f.service(&e2eEmptyConverter{}, 0)
 		report := f.preflight(service)
 		confirmation := e2eConfirmation(report)
 		migrationID, err := healthhost.NewMigrationID()

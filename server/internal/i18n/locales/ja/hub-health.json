@@ -1,3 +1,8 @@
 {
-  "reports_outdated": "{name} の Persona が古いため、健康診断レポートを管理できません。更新してください"
+  "reports_outdated": "{name} の Persona が古いため、健康診断レポートを管理できません。更新してください",
+  "claim_package_too_old": "インストール済みの Health 拡張機能が古いため、この移行を完了できません。先に移行を中止し、拡張機能を更新してからやり直してください。",
+  "claim_converter_stopped": "Health 拡張機能の変換プログラムを起動できなかったか、途中で停止しました。もう一度お試しください。",
+  "claim_source_refused": "引き継げない古い健康データがあります。既存の記録は変更されていません。移行は中止できます。",
+  "claim_report_too_large": "ワークアウト {workout} のレポートは大きすぎて引き継げません：{size} KB（上限 {limit} KB）。既存の記録は変更されていません。移行は中止できます。",
+  "claim_too_much_data": "古い健康データが多すぎます：{size} MB ありますが、拡張機能に保存できるのは {limit} MB までです。まだ何も移動していません。移行を中止すれば、既存の記録はそのまま残ります。"
 }

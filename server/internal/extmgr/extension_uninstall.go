@@ -42,6 +42,16 @@ func (h *Manager) uninstallPack(w http.ResponseWriter, r *http.Request, id strin
 		writeExtensionResponseError(w, r, http.StatusForbidden, "this_machine_only", i18n.Err("hub-extension_routes.market_only"))
 		return
 	}
+	refused := func(id string) bool {
+		err := h.checkPackageSwap(r.Context(), id)
+		if err != nil {
+			writeExtensionResponseError(w, r, o.failureStatus, "uninstall_failed", err)
+		}
+		return err != nil
+	}
+	if refused(p.Record.ID) {
+		return
+	}
 	if !o.members || !p.Full.IsPack() {
 		if !h.takeDependents(w, r, id, o.cascade) {
 			return
@@ -60,6 +70,9 @@ func (h *Manager) uninstallPack(w http.ResponseWriter, r *http.Request, id strin
 		cur := ps.reg.Snapshot(mid)
 		if cur != nil && !o.owner && !deviceCanUninstall(cur) {
 			writeErrCode(w, http.StatusForbidden, "this_machine_only", i18n.Err("hub-extension_uninstall.member_not_from_market", i18n.Args{"name": cur.Full.Name}))
+			return
+		}
+		if refused(mid) {
 			return
 		}
 	}

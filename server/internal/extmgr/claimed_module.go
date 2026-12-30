@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -22,6 +23,21 @@ func (h *Manager) claimedModuleFor(id string) modapi.ClaimedModulePolicy {
 		return nil
 	}
 	return h.opts.ClaimedModule
+}
+
+// checkPackageSwap says why the installation of id may not be replaced, removed or attached now, nil when it may: a
+// frozen takeover can only be finished with the package it is pinned to, and undone while that is installed. The caller
+// holds packageMu, a freeze does not: one that starts meanwhile fails on the changed package, or can still be undone.
+func (h *Manager) checkPackageSwap(ctx context.Context, id string) error {
+	policy := h.claimedModuleFor(id)
+	if policy == nil {
+		return nil
+	}
+	ownership, err := policy.ModuleOwnershipSnapshot(ctx)
+	if err == nil && ownership.State == modapi.ModuleOwnershipFrozen {
+		return i18n.Err("extension-status.takeover_unfinished")
+	}
+	return err
 }
 
 // claimedModuleContributes applies the module switch only to the configured ownership-protected module. Other

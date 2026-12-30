@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -163,6 +162,7 @@ func TestHealthMigrationSeedCrashResumeVerifyAndClaim(t *testing.T) {
 		Scan(&sourceSeq); err != nil {
 		t.Fatal(err)
 	}
+	setHealthMigrationSetting(t, f, "health.items", `{"items":["water","protein"],"revision":3}`)
 	f.freeze(t)
 	const migrationID = "health-migration-claim-0001"
 	f.begin(t, migrationID)
@@ -207,11 +207,11 @@ func TestHealthMigrationSeedCrashResumeVerifyAndClaim(t *testing.T) {
 	expected := []HealthMigrationSeedOp{testEntryOp(sourceSeq), testStateOp()}
 	readback, err := f.db.VerifyHealthMigrationTarget(f.ctx, migrationID, expected, map[string]string{
 		"entries": "intake", "state": "settings",
-	}, source.Manifest.Watermarks)
+	}, source.Manifest.Watermarks, nil)
 	if err != nil {
 		t.Fatalf("independent verification: %v", err)
 	}
-	if len(readback.Domains) != 3 || readback.RecordCount != 2 {
+	if len(readback.Domains) != 4 || readback.RecordCount != 2 {
 		t.Fatalf("readback = %+v", readback)
 	}
 	for _, domain := range readback.Domains {
@@ -527,7 +527,7 @@ func TestHealthMigrationLockOrderDeadlockCounterexample(t *testing.T) {
 	}
 	defer txB.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
 	go func() {
-		run, _, err := lockHealthMigrationRunTx(ctx, f.db, txB, migrationID, f.epoch, true, false)
+		run, _, err := lockHealthMigrationRunTx(ctx, f.db, txB, migrationID, f.epoch, true, false, false)
 		bResult <- lockResult{run: run, err: err}
 	}()
 
@@ -582,18 +582,23 @@ func TestHealthMigrationSnapshotKeysetAcrossAllTables(t *testing.T) {
 	if len(source.Manifest.Tables) != len(healthSourceTables) {
 		t.Fatalf("table facts = %d, want %d", len(source.Manifest.Tables), len(healthSourceTables))
 	}
-	read, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, source.Digest, "health", f.water)
-	if err != nil {
-		t.Fatal(err)
+	read, pages, err := f.walk(source.Digest)
+	if err != nil || read.Digest != source.Digest {
+		t.Fatalf("walk: digest %x, want %x, %v", read.Digest, source.Digest, err)
 	}
-	for _, domain := range []string{"intake", "strength", "archive", "devices"} {
-		if len(read.Domains[domain]) == 0 || !json.Valid(read.Domains[domain]) {
-			t.Fatalf("domain %s input = %s", domain, read.Domains[domain])
-		}
+	// An empty Hub still has the domains' single records: the default items and the tell counter.
+	if len(pages) != 2 || pages[0].Domain != "intake" || pages[1].Domain != "devices" {
+		t.Fatalf("pages = %+v", pages)
 	}
-	if fmt.Sprint(read.Manifest.Watermarks) == "" {
-		t.Fatal("missing watermarks")
-	}
+}
+
+func (f *healthMigrationFixture) walk(digest [32]byte) (*HealthLegacySource, []HealthLegacyPage, error) {
+	var pages []HealthLegacyPage
+	source, err := f.db.WalkHealthLegacy(f.ctx, f.epoch, digest, "health", f.water, func(page HealthLegacyPage) error {
+		pages = append(pages, page)
+		return nil
+	})
+	return source, pages, err
 }
 
 func setHealthMigrationSetting(t *testing.T, f *healthMigrationFixture, key, value string) {
@@ -663,10 +668,11 @@ func TestHealthMigrationWorkoutTaskAndRunEvidence(t *testing.T) {
 	if snapshot.Digest != second.Digest {
 		t.Fatal("frozen source digest differs from preflight with unchanged evidence")
 	}
-	read, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health", f.water)
+	read, pages, err := f.walk(snapshot.Digest)
 	if err != nil {
-		t.Fatalf("read domains: %v", err)
+		t.Fatalf("read pages: %v", err)
 	}
+	last := pages[len(pages)-1]
 	var devices struct {
 		Workouts []struct {
 			WorkoutID  string          `json:"workout_id"`
@@ -676,16 +682,12 @@ func TestHealthMigrationWorkoutTaskAndRunEvidence(t *testing.T) {
 			AcceptedAt *string         `json:"accepted_at"`
 			Report     json.RawMessage `json:"report"`
 		} `json:"workouts"`
-		HostPointers struct {
-			Tasks json.RawMessage `json:"tasks"`
-			Runs  json.RawMessage `json:"runs"`
-		} `json:"host_pointers"`
 	}
-	if err := json.Unmarshal(read.Domains["devices"], &devices); err != nil {
+	if err := json.Unmarshal(last.Rows, &devices); err != nil {
 		t.Fatal(err)
 	}
-	if len(devices.Workouts) != 2 {
-		t.Fatalf("workouts = %d, want receipted plus task-only: %s", len(devices.Workouts), read.Domains["devices"])
+	if len(devices.Workouts) != 2 || len(read.Reports) != 2 {
+		t.Fatalf("workouts = %d, reports = %d, want receipted plus task-only: %s", len(devices.Workouts), len(read.Reports), last.Rows)
 	}
 	byID := map[string]int{}
 	for i, workout := range devices.Workouts {
@@ -712,28 +714,14 @@ func TestHealthMigrationWorkoutTaskAndRunEvidence(t *testing.T) {
 	if _, ok := reportBValue["summary"]; ok {
 		t.Fatalf("run summary was used as workout report: %s", b.Report)
 	}
-	if len(devices.HostPointers.Tasks) == 0 || len(devices.HostPointers.Runs) == 0 {
-		t.Fatalf("missing scoped host pointers: %+v", devices.HostPointers)
-	}
-	for key, raw := range map[string]json.RawMessage{
-		"assistant.tasks": devices.HostPointers.Tasks,
-		"assistant.runs":  devices.HostPointers.Runs,
-	} {
-		sum := sha256.Sum256(raw)
-		if got := snapshot.Manifest.HostPointers[key]; got != fmt.Sprintf("%x", sum) {
-			t.Fatalf("%s manifest hash %s does not match converter input", key, got)
+	for _, key := range []string{"assistant.tasks", "assistant.runs"} {
+		if snapshot.Manifest.HostPointers[key] == "" {
+			t.Fatalf("%s evidence is not bound by the manifest", key)
 		}
-	}
-	var hostTasks, hostRuns []json.RawMessage
-	if err := json.Unmarshal(devices.HostPointers.Tasks, &hostTasks); err != nil || len(hostTasks) != 2 {
-		t.Fatalf("scoped tasks = %s, %v", devices.HostPointers.Tasks, err)
-	}
-	if err := json.Unmarshal(devices.HostPointers.Runs, &hostRuns); err != nil || len(hostRuns) != 2 {
-		t.Fatalf("scoped runs = %s, %v", devices.HostPointers.Runs, err)
 	}
 
 	setHealthMigrationSetting(t, f, "assistant.runs", `[]`)
-	if _, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health", f.water); !errors.Is(err, ErrHealthMigrationConflict) {
+	if _, _, err := f.walk(snapshot.Digest); !errors.Is(err, ErrHealthMigrationConflict) {
 		t.Fatalf("assistant evidence mutation error = %v, want digest conflict", err)
 	}
 }
@@ -773,18 +761,18 @@ func TestHealthMigrationWaterPendingDigestAndDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	read, err := f.db.ReadHealthLegacyDomains(f.ctx, f.epoch, snapshot.Digest, "health", f.water)
+	_, pages, err := f.walk(snapshot.Digest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var intake struct {
 		WaterPending bool `json:"water_pending"`
 	}
-	if err := json.Unmarshal(read.Domains["intake"], &intake); err != nil {
+	if err := json.Unmarshal(pages[0].Rows, &intake); err != nil {
 		t.Fatal(err)
 	}
 	if !intake.WaterPending {
-		t.Fatalf("intake input omitted water_pending: %s", read.Domains["intake"])
+		t.Fatalf("intake input omitted water_pending: %s", pages[0].Rows)
 	}
 }
 

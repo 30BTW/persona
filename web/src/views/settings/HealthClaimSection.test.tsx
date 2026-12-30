@@ -75,7 +75,6 @@ const BASE_LEGACY_VIEW: HealthClaimView = {
     grants_complete: true,
     contributions_complete: true,
     converter_supported: true,
-    supported_formats: [1],
   },
   claim_available: true,
   migration_tables: ["entries", "strength_sets", "archive_samples", "goals"],
@@ -533,6 +532,31 @@ describe("HealthClaimSection", () => {
       verified: true,
       protected: true,
     });
+  });
+
+  it("says what to do about a package that is too old and about a converter that did not start", async () => {
+    for (const [check, fix] of [["source_and_converter_format", "请更新健康扩展后重新检查。"], ["converter_started", "这通常是临时问题，请重新检查。"]]) {
+      preflightResponse = {
+        status: 200,
+        body: {
+          ...BASE_LEGACY_VIEW,
+          claim_available: false,
+          preflight: makePreflight({
+            ok: false,
+            checks: [{ id: "authority_legacy", passed: true }, { id: check, passed: false }],
+            failed_checks: [check],
+          }),
+        },
+      };
+      renderDetail(OFFICIAL_HEALTH);
+      await flush();
+      if (!host.querySelector('[data-testid="health-claim-preflight-btn"]')) act(() => claimDisclosureButton()!.click());
+      await flush();
+      await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="health-claim-preflight-btn"]')!.click());
+      await flush();
+      expect(host.querySelector(`[data-health-claim-fix="${check}"]`)?.textContent).toBe(fix);
+      expect(host.querySelectorAll("[data-health-claim-fix]").length).toBe(1);
+    }
   });
 
   it("auto-expands FROZEN state, displays recovery guidance, and supports resuming to CLAIMED", async () => {

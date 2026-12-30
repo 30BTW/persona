@@ -38,7 +38,7 @@ type LegacyItems struct {
 	Revision int64    `json:"revision"`
 }
 
-// LegacyInput is the complete frozen Intake source slice. Absent settings are
+// LegacyInput is the frozen Intake source, whole or one page of it. Absent settings are
 // different from present-but-empty objects: only a found health.items row is
 // written as an explicit Items record.
 type LegacyInput struct {
@@ -50,6 +50,10 @@ type LegacyInput struct {
 	// WaterPending reports an old extension state with data waiting to be
 	// imported. It affects only the computed default item list.
 	WaterPending bool `json:"water_pending,omitempty"`
+	// Partial marks a page of entries only: settings and the computed default come with the page that is not partial.
+	Partial bool `json:"partial,omitempty"`
+	// HasEntries tells the page with the settings that other pages hold entries.
+	HasEntries bool `json:"has_entries,omitempty"`
 }
 
 // LegacySettings is the manager's health.intake JSON. Pointer fields preserve
@@ -198,7 +202,10 @@ func ConvertLegacy(raw json.RawMessage) (legacyio.DomainResult, error) {
 		ops = append(ops, op)
 	}
 
-	defaults := ComputeDefaultItems(hasSettings, len(in.Entries) > 0, in.WaterPending)
+	if in.Partial {
+		return legacyio.Finalize(LegacyDomain, ops, nil)
+	}
+	defaults := ComputeDefaultItems(hasSettings, in.HasEntries || len(in.Entries) > 0, in.WaterPending)
 	marker, err := legacyio.Put(LegacyDomain, recordCollectionState, legacyDefaultsKey,
 		[]byte(legacyDefaultsKey), legacyDefaultsDTO{Items: defaults}, 0)
 	if err != nil {

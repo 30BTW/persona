@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,7 +37,7 @@ type e2eInspector struct {
 func (i e2eInspector) InspectHealthMigrationTarget(context.Context) (healthhost.MigrationInstallation, error) {
 	return healthhost.MigrationInstallation{
 		Target: i.target, Official: true, Signed: true, GrantsComplete: true, ContributionsComplete: true,
-		ConverterSupported: true, SupportedFormats: []int{1},
+		ConverterSupported: true,
 	}, nil
 }
 
@@ -65,27 +64,6 @@ func (d *e2eDrain) StartClaimedHealth(context.Context) error {
 	d.mu.Unlock()
 	return nil
 }
-
-type e2eConverter struct {
-	process *OfflineMigrationProcess
-}
-
-func (c *e2eConverter) ConvertHealthLegacy(ctx context.Context, domain string,
-	input json.RawMessage) (healthhost.MigrationDomainResult, error) {
-	out, err := c.process.Convert(ctx, domain, input)
-	if err != nil {
-		return healthhost.MigrationDomainResult{}, err
-	}
-	result := healthhost.MigrationDomainResult{Version: out.Version, Counts: out.Counts, MaxSeq: out.MaxSeq, Digest: out.Digest}
-	for _, op := range out.Ops {
-		result.Ops = append(result.Ops, healthhost.MigrationRecordOp{
-			Collection: op.Collection, Key: op.Key, SortKey: op.SortKey, Value: op.Value, SourceSeq: op.SourceSeq,
-		})
-	}
-	return result, nil
-}
-
-func (c *e2eConverter) Close() error { return c.process.Close() }
 
 type e2eFixture struct {
 	t        *testing.T
@@ -381,7 +359,7 @@ func e2eConfirmation(report healthhost.MigrationPreflightReport) healthhost.Migr
 
 func TestHealthMigrationConcurrentDistinctBeginPreservesWinner(t *testing.T) {
 	f := newE2EFixture(t)
-	service := f.service(nil, 0)
+	service := f.service(&e2eEmptyConverter{}, 0)
 	report := f.preflight(service)
 	confirmation := e2eConfirmation(report)
 	type beginResult struct {
@@ -582,8 +560,8 @@ func TestHealthMigrationRealPluginAbortAndMismatch(t *testing.T) {
 
 func TestHealthMigrationRealPluginCrashResumeVerifyClaimAndSeq(t *testing.T) {
 	f := newE2EFixture(t)
-	process1 := f.startConverter()
-	service1 := f.service(&e2eConverter{process: process1}, 1)
+	converter1 := &rebuildingE2EConverter{f: f}
+	service1 := f.service(converter1, 1)
 	report := f.preflight(service1)
 	migrationID, _ := healthhost.NewMigrationID()
 	if _, err := service1.FreezeAndBegin(f.ctx, report, e2eConfirmation(report), migrationID); err != nil {
@@ -600,7 +578,7 @@ func TestHealthMigrationRealPluginCrashResumeVerifyClaimAndSeq(t *testing.T) {
 	if err := service1.Import(f.ctx, migrationID); !errors.Is(err, healthhost.ErrMigrationPaused) {
 		t.Fatalf("first bounded import = %v, want paused", err)
 	}
-	_ = process1.Close()
+	_ = converter1.Close()
 	service2 := f.service(&rebuildingE2EConverter{f: f}, 0)
 	if err := service2.Import(f.ctx, migrationID); err != nil {
 		t.Fatalf("resume import with new process: %v", err)
@@ -690,106 +668,13 @@ func TestHealthMigrationRealPluginCrashResumeVerifyClaimAndSeq(t *testing.T) {
 	}
 }
 
-type e2eEmptyConverter struct {
-	calls int
-}
+type e2eEmptyConverter struct{}
 
-func (c *e2eEmptyConverter) ConvertHealthLegacy(context.Context, string, json.RawMessage) (healthhost.MigrationDomainResult, error) {
-	c.calls++
-	return healthhost.MigrationDomainResult{Version: healthhost.MigrationFormatVersion}, nil
+func (c *e2eEmptyConverter) ConvertHealthLegacy(context.Context, db.HealthMigrationTarget, db.HealthLegacyPage) ([]healthhost.MigrationRecordOp, error) {
+	return nil, nil
 }
 
 func (c *e2eEmptyConverter) Close() error { return nil }
-
-func TestHealthMigrationEmptySourceClaimWithoutBackupOrFabricatedRows(t *testing.T) {
-	f := newE2EEmptyFixture(t)
-	converter := &e2eEmptyConverter{}
-	service := f.service(converter, 0)
-
-	report, err := service.Preflight(f.ctx, healthhost.MigrationPreflightInput{
-		Epoch:          1,
-		AvailableBytes: 1 << 40,
-	})
-	if err != nil || !report.OK || !report.EmptySource || report.SourceRows != 0 {
-		t.Fatalf("empty-source preflight: ok=%v empty=%v rows=%d failed=%v err=%v",
-			report.OK, report.EmptySource, report.SourceRows, report.FailedChecks, err)
-	}
-	if converter.calls != 0 {
-		t.Fatalf("converter called before freeze: %d", converter.calls)
-	}
-
-	migrationID, err := healthhost.NewMigrationID()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.FreezeAndBegin(f.ctx, report, e2eConfirmation(report), migrationID); err != nil {
-		t.Fatalf("empty freeze/begin: %v", err)
-	}
-	if err := service.Import(f.ctx, migrationID); err != nil {
-		t.Fatalf("empty import: %v", err)
-	}
-	readback, err := service.Verify(f.ctx, migrationID)
-	if err != nil {
-		t.Fatalf("empty verify: %v", err)
-	}
-	if readback.RecordCount != 0 || len(readback.Domains) == 0 {
-		t.Fatalf("empty readback = %+v", readback)
-	}
-	authority, err := service.Claim(f.ctx, migrationID, healthhost.MigrationVerificationDigest(readback))
-	if err != nil {
-		t.Fatalf("empty claim: %v", err)
-	}
-	if authority.State != db.HealthAuthorityClaimed || authority.Epoch != 3 {
-		t.Fatalf("authority = %+v", authority)
-	}
-	retryAuthority, err := service.Claim(f.ctx, migrationID, healthhost.MigrationVerificationDigest(readback))
-	if err != nil {
-		t.Fatalf("response-loss claim retry should be idempotent: %v", err)
-	}
-	if retryAuthority.Epoch != authority.Epoch {
-		t.Fatalf("claim retry switched authority again: epoch %d -> %d", authority.Epoch, retryAuthority.Epoch)
-	}
-	afterRetry, err := f.database.HealthAuthoritySnapshot(f.ctx)
-	if err != nil || afterRetry.Epoch != authority.Epoch {
-		t.Fatalf("authority changed after retried claim: %+v err=%v", afterRetry, err)
-	}
-
-	reopened, err := db.Open(f.ctx, os.Getenv("PERSONA_TEST_DATABASE_URL"), db.ManagerSet)
-	if err != nil {
-		t.Fatalf("reopen claimed authority: %v", err)
-	}
-	defer reopened.Close()
-	if err := reopened.CheckHealthAuthorityStartup(f.ctx); err != nil {
-		t.Fatalf("claimed authority failed startup reconciliation: %v", err)
-	}
-
-	var rows int64
-	if err := f.database.Transaction(f.ctx, func(tx pgx.Tx) error {
-		return tx.QueryRow(f.ctx,
-			`SELECT count(*) FROM extension_records WHERE space_id=$1`, e2eSpaceID).Scan(&rows)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if rows != 0 {
-		t.Fatalf("empty-space claim fabricated %d target records", rows)
-	}
-}
-
-func TestHealthMigrationPreflightRejectsInsufficientCapacity(t *testing.T) {
-	f := newE2EFixture(t)
-	service := f.service(&e2eEmptyConverter{}, 0)
-	report, err := service.Preflight(f.ctx, healthhost.MigrationPreflightInput{
-		Epoch:          1,
-		Backup:         healthhost.MigrationBackupEvidence{ID: "backup-e2e", Digest: "sha256:backup", Verified: true, Protected: true},
-		AvailableBytes: 1,
-	})
-	if err == nil {
-		t.Fatal("capacity check passed for one available byte")
-	}
-	if report.OK || !slices.Contains(report.FailedChecks, "capacity") {
-		t.Fatalf("report = %+v", report)
-	}
-}
 
 type postgresHealthClaimStore struct {
 	*db.DB
@@ -812,15 +697,14 @@ type rebuildingE2EConverter struct {
 	process *OfflineMigrationProcess
 }
 
-func (c *rebuildingE2EConverter) ConvertHealthLegacy(ctx context.Context, domain string,
-	input json.RawMessage) (healthhost.MigrationDomainResult, error) {
+func (c *rebuildingE2EConverter) ConvertHealthLegacy(ctx context.Context, _ db.HealthMigrationTarget, page db.HealthLegacyPage) ([]healthhost.MigrationRecordOp, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.process == nil {
 		c.process = c.f.startConverter()
 	}
 	process := c.process
-	result, err := process.ConvertMigrationDomain(ctx, domain, input)
+	result, err := process.ConvertMigrationPage(ctx, page.Domain, page.Rows)
 	if err != nil {
 		_ = process.Close()
 		c.process = nil
@@ -857,8 +741,8 @@ func newPostgresClaimRouteManager(t *testing.T, f *e2eFixture) (*Manager, string
 
 func TestHealthClaimAPIResumesInterruptedFrozenRun(t *testing.T) {
 	f := newE2EFixture(t)
-	process1 := f.startConverter()
-	first := f.service(&e2eConverter{process: process1}, 1)
+	converter1 := &rebuildingE2EConverter{f: f}
+	first := f.service(converter1, 1)
 	report := f.preflight(first)
 	migrationID, err := healthhost.NewMigrationID()
 	if err != nil {
@@ -870,7 +754,7 @@ func TestHealthClaimAPIResumesInterruptedFrozenRun(t *testing.T) {
 	if err := first.Import(f.ctx, migrationID); !errors.Is(err, healthhost.ErrMigrationPaused) {
 		t.Fatalf("interrupted import = %v, want paused", err)
 	}
-	_ = process1.Close()
+	_ = converter1.Close()
 
 	h, token := newPostgresClaimRouteManager(t, f)
 	h.opts.ClaimMigration = f.service(&rebuildingE2EConverter{f: f}, 0)

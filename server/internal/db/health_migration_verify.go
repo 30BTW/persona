@@ -214,9 +214,10 @@ type healthVerificationCursor struct {
 
 // VerifyHealthMigrationTarget reads committed target rows independently in collection/key order and compares them with
 // the expected frozen-source conversion. It also recomputes every head and checks ordered high-water marks. The
-// expected slice is sorted in place by (collection,key).
+// expected slice is sorted in place by (collection,key). The source tables are compared directly as well, because the
+// conversion cannot vouch for rows it left out; reports are the frozen digests of the accepted workout reports.
 func (d *DB) VerifyHealthMigrationTarget(ctx context.Context, migrationID string, expected []HealthMigrationSeedOp,
-	domainByCollection map[string]string, watermarks map[string]int64) (*HealthMigrationVerificationReadback, error) {
+	domainByCollection map[string]string, watermarks map[string]int64, reports map[string][32]byte) (*HealthMigrationVerificationReadback, error) {
 	run, err := d.HealthMigrationRun(ctx, migrationID)
 	if err != nil {
 		return nil, err
@@ -267,6 +268,10 @@ func (d *DB) VerifyHealthMigrationTarget(ctx context.Context, migrationID string
 		return nil, err
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
+	// A long history takes longer than one interactive query may.
+	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '0'`); err != nil {
+		return nil, err
+	}
 	var authorityState string
 	var authorityEpoch int64
 	if err := tx.QueryRow(ctx, `SELECT state,epoch FROM health_authority WHERE singleton=1`).
@@ -441,11 +446,11 @@ func (d *DB) VerifyHealthMigrationTarget(ctx context.Context, migrationID string
 		domains = append(domains, domain)
 	}
 	sort.Strings(domains)
-	reports := make([]HealthMigrationDomainReport, 0, len(domains))
+	domainReports := make([]HealthMigrationDomainReport, 0, len(domains)+2)
 	for _, domain := range domains {
 		sourceSummary := source[domain].finish()
 		targetSummary := target[domain].finish()
-		reports = append(reports, HealthMigrationDomainReport{
+		domainReports = append(domainReports, HealthMigrationDomainReport{
 			Domain: domain, Source: sourceSummary, Target: targetSummary, Match: sourceSummary == targetSummary,
 		})
 	}
@@ -470,10 +475,15 @@ func (d *DB) VerifyHealthMigrationTarget(ctx context.Context, migrationID string
 			targetStorage.SeqMax = head.HighSeq
 		}
 	}
-	reports = append(reports, HealthMigrationDomainReport{Domain: "storage",
+	domainReports = append(domainReports, HealthMigrationDomainReport{Domain: "storage",
 		Source: sourceStorage, Target: targetStorage, Match: sourceStorage == targetStorage})
+	sourceRows, err := checkHealthImportedSource(ctx, tx, run.Target.SpaceID, reports)
+	if err != nil {
+		return nil, err
+	}
+	domainReports = append(domainReports, sourceRows)
 	return &HealthMigrationVerificationReadback{
-		Domains: reports, Heads: headList, TargetDigest: hex.EncodeToString(targetDigest[:]),
+		Domains: domainReports, Heads: headList, TargetDigest: hex.EncodeToString(targetDigest[:]),
 		RecordCount: recordCount, OrphanRows: 0,
 	}, nil
 }

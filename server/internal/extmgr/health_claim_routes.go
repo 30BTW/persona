@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/healthclaim"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
 
@@ -540,7 +541,8 @@ func (h *Manager) healthClaimAbort(w http.ResponseWriter, r *http.Request, p *ex
 }
 
 func (h *Manager) writeClaimFailure(w http.ResponseWriter, r *http.Request, migrationID string, err error) {
-	body := map[string]any{"error": err.Error(), "code": "health_claim_failed"}
+	text := i18n.Localize(err, i18n.OfWriter(w).Or(i18n.FromRequest(r)))
+	body := map[string]any{"error": text, "code": "health_claim_failed"}
 	status := http.StatusConflict
 	if migrationID != "" && h.opts.ClaimMigration != nil {
 		if manifest, recoveryErr := h.opts.ClaimMigration.Recovery(r.Context(), migrationID); recoveryErr == nil {
@@ -548,7 +550,7 @@ func (h *Manager) writeClaimFailure(w http.ResponseWriter, r *http.Request, migr
 			body["guidance"] = healthclaim.RecoveryGuidance(manifest)
 		}
 	}
-	writeCode(w, status, "health_claim_failed", err.Error(), body)
+	writeCode(w, status, "health_claim_failed", text, body)
 }
 
 func (h *Manager) writeHealthClaimError(w http.ResponseWriter, r *http.Request, err error) {

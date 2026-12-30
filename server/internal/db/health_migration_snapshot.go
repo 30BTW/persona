@@ -62,11 +62,11 @@ func (m HealthMigrationSourceManifest) Digest() [32]byte {
 	return sha256.Sum256(raw)
 }
 
-// HealthLegacySource is the frozen source manifest plus, when requested, the four private converter input documents.
+// HealthLegacySource is the source manifest plus, after a walk, the digest of every accepted workout's report.
 type HealthLegacySource struct {
 	Manifest HealthMigrationSourceManifest
 	Digest   [32]byte
-	Domains  map[string]json.RawMessage
+	Reports  map[string][32]byte
 }
 
 type healthSourceKey struct {
@@ -84,6 +84,8 @@ type healthSourceTable struct {
 	// Base64Columns are bytea fields the M2 JSON decoder expects as standard base64; to_jsonb(bytea) instead emits
 	// PostgreSQL hex text, so the row object is patched explicitly.
 	Base64Columns []string
+	// Refs are the rows of other tables a page of this one needs beside it.
+	Refs []healthSourceRef
 }
 
 var healthSourceTables = []healthSourceTable{
@@ -96,6 +98,7 @@ var healthSourceTables = []healthSourceTable{
 	{Domain: "strength", Field: "workouts", Table: "health_strength_workouts",
 		Keys: []healthSourceKey{{Column: "id", Cast: "uuid"}}},
 	{Domain: "strength", Field: "drafts", Table: "health_strength_drafts",
+		Refs: []healthSourceRef{{Field: "sets", Column: "id", Key: "draft_id"}},
 		Keys: []healthSourceKey{{Column: "id", Cast: "uuid"}}},
 	{Domain: "devices", Field: "tells", Table: "health_tells",
 		Keys: []healthSourceKey{{Column: "id", Cast: "text"}}},
@@ -106,6 +109,7 @@ var healthSourceTables = []healthSourceTable{
 	{Domain: "archive", Field: "devices", Table: "health_archive_devices", Base64Columns: []string{"digest"},
 		Keys: []healthSourceKey{{Column: "id", Cast: "bigint"}}},
 	{Domain: "archive", Field: "samples", Table: "health_archive_samples", SeqColumn: "seq",
+		Refs:          []healthSourceRef{{Field: "sources", Column: "source_id", Key: "id"}, {Field: "devices", Column: "device_id", Key: "id"}},
 		Base64Columns: []string{"content_sha"}, Keys: []healthSourceKey{{Column: "uuid", Cast: "text"}}},
 	{Domain: "archive", Field: "batches", Table: "health_archive_batches",
 		Keys: []healthSourceKey{{Column: "batch_id", Cast: "text"}}},
@@ -155,7 +159,7 @@ func healthKeysetWhere(table healthSourceTable, last []string, args []any) (stri
 }
 
 func scanHealthSourceTable(ctx context.Context, tx pgx.Tx, spec healthSourceTable,
-	rowsByField map[string][]json.RawMessage) (HealthMigrationTableFact, error) {
+	pages *healthPageWriter) (HealthMigrationTableFact, error) {
 	fact := HealthMigrationTableFact{}
 	keyHash := sha256.New()
 	rowHash := sha256.New()
@@ -191,6 +195,7 @@ func scanHealthSourceTable(ctx context.Context, tx pgx.Tx, spec healthSourceTabl
 			return fact, err
 		}
 		pageRows := 0
+		var collected []json.RawMessage
 		nextLast := make([]string, len(spec.Keys))
 		for rows.Next() {
 			keyValues := make([]string, len(spec.Keys))
@@ -216,8 +221,8 @@ func scanHealthSourceTable(ctx context.Context, tx pgx.Tx, spec healthSourceTabl
 			writeHealthHashedBytes(rowHash, compact)
 			fact.Rows++
 			pageRows++
-			if rowsByField != nil {
-				rowsByField[spec.Field] = append(rowsByField[spec.Field], append(json.RawMessage(nil), compact...))
+			if pages != nil {
+				collected = append(collected, compact)
 			}
 		}
 		if err := rows.Err(); err != nil {
@@ -225,6 +230,11 @@ func scanHealthSourceTable(ctx context.Context, tx pgx.Tx, spec healthSourceTabl
 			return fact, err
 		}
 		rows.Close()
+		for _, raw := range collected {
+			if err := pages.row(spec, raw); err != nil {
+				return fact, err
+			}
+		}
 		if pageRows == 0 {
 			break
 		}
@@ -499,195 +509,8 @@ func healthWorkoutReportFromPrompt(prompt, workoutKey string) json.RawMessage {
 	}
 }
 
-func buildHealthLegacyDomains(installationID string, rows map[string][]json.RawMessage,
-	settings map[string]json.RawMessage, waterPending bool) (map[string]json.RawMessage, error) {
-	domainRows := map[string]map[string]json.RawMessage{
-		"intake": {}, "strength": {}, "archive": {}, "devices": {},
-	}
-	for field, values := range rows {
-		// Table specs share a field name only within one domain; look it up from the fixed registry.
-		for _, spec := range healthSourceTables {
-			if spec.Field != field {
-				continue
-			}
-			raw, err := json.Marshal(values)
-			if err != nil {
-				return nil, err
-			}
-			domainRows[spec.Domain][field] = raw
-			break
-		}
-	}
-	setField := func(domain, field, key string) {
-		if value, ok := settings[key]; ok {
-			domainRows[domain][field] = value
-		}
-	}
-	setField("intake", "settings", "health.intake")
-	setField("intake", "items", "health.items")
-	setField("intake", "reminder", "health.intake.water_reminder")
-	setField("intake", "water_import", "health.intake.water_import")
-	if waterPending {
-		domainRows["intake"]["water_pending"] = json.RawMessage("true")
-	}
-	setField("archive", "settings", "health.archive")
-
-	type workoutInput struct {
-		WorkoutID  string          `json:"workout_id"`
-		Accepted   *bool           `json:"accepted,omitempty"`
-		TaskID     string          `json:"task_id,omitempty"`
-		TaskExists bool            `json:"task_exists,omitempty"`
-		AcceptedAt *string         `json:"accepted_at,omitempty"`
-		Report     json.RawMessage `json:"report,omitempty"`
-		key        string
-	}
-	workouts := make([]workoutInput, 0)
-	workoutIndex := map[string]int{}
-	for settingKey, value := range settings {
-		const prefix = "health.workout.receipt."
-		if !strings.HasPrefix(settingKey, prefix) {
-			continue
-		}
-		workoutID := strings.TrimPrefix(settingKey, prefix)
-		if workoutID == "" {
-			continue
-		}
-		var accepted *bool
-		var object struct {
-			Accepted   *bool           `json:"accepted"`
-			TaskID     string          `json:"task_id"`
-			TaskExists bool            `json:"task_exists"`
-			AcceptedAt *string         `json:"accepted_at"`
-			Report     json.RawMessage `json:"report"`
-		}
-		if len(value) > 0 && value[0] == '{' {
-			if err := json.Unmarshal(value, &object); err != nil {
-				return nil, fmt.Errorf("workout receipt %s: %w", workoutID, err)
-			}
-			accepted = object.Accepted
-		} else if err := json.Unmarshal(value, &accepted); err != nil {
-			return nil, fmt.Errorf("workout receipt %s: %w", workoutID, err)
-		}
-		input := workoutInput{WorkoutID: workoutID, Accepted: accepted, TaskID: object.TaskID,
-			TaskExists: object.TaskExists, AcceptedAt: object.AcceptedAt, Report: object.Report,
-			key: strings.ToLower(workoutID)}
-		workoutIndex[input.key] = len(workouts)
-		workouts = append(workouts, input)
-	}
-
-	// A task saved before the final receipt write is the only durable acceptance evidence for that window. Match it
-	// to an existing receipt case-insensitively, and otherwise emit a task-only workout for the converter.
-	if rawTasks := settings[healthAssistantTasksSetting]; len(rawTasks) > 0 {
-		var tasks []json.RawMessage
-		if err := json.Unmarshal(rawTasks, &tasks); err != nil {
-			return nil, fmt.Errorf("assistant.tasks evidence: %w", err)
-		}
-		for i, raw := range tasks {
-			var task healthWorkoutTaskHeader
-			if err := json.Unmarshal(raw, &task); err != nil {
-				return nil, fmt.Errorf("assistant.tasks evidence item %d: %w", i, err)
-			}
-			workoutKey, ok := healthWorkoutIdentity(task.ID, task.WorkoutID)
-			if !ok {
-				continue
-			}
-			index, found := workoutIndex[workoutKey]
-			if !found {
-				index = len(workouts)
-				workoutIndex[workoutKey] = index
-				workouts = append(workouts, workoutInput{WorkoutID: workoutKey})
-			}
-			input := &workouts[index]
-			if input.TaskID == "" {
-				input.TaskID = task.ID
-			}
-			input.TaskExists = true
-			if input.AcceptedAt == nil && task.CreatedAt != "" {
-				acceptedAt := task.CreatedAt
-				input.AcceptedAt = &acceptedAt
-			}
-			if len(input.Report) == 0 || string(input.Report) == "null" {
-				input.Report = healthWorkoutReportFromPrompt(task.Prompt, workoutKey)
-			}
-		}
-	}
-
-	// Strength workouts stored their original report relationally before task creation. Use it when the task prompt
-	// is unavailable or was edited; never substitute a run summary for the measurement report.
-	for _, raw := range rows["workouts"] {
-		var row struct {
-			ID     string          `json:"id"`
-			Report json.RawMessage `json:"report"`
-		}
-		if err := json.Unmarshal(raw, &row); err != nil {
-			return nil, fmt.Errorf("strength workout report: %w", err)
-		}
-		workoutKey, ok := healthWorkoutIdentity("", row.ID)
-		if !ok {
-			continue
-		}
-		index, found := workoutIndex[workoutKey]
-		if !found {
-			continue
-		}
-		input := &workouts[index]
-		if (len(input.Report) == 0 || string(input.Report) == "null") && len(row.Report) > 0 &&
-			string(row.Report) != "null" {
-			if !json.Valid(row.Report) {
-				return nil, fmt.Errorf("strength workout %s report is not JSON", workoutKey)
-			}
-			input.Report = append(json.RawMessage(nil), row.Report...)
-		}
-	}
-
-	// Deterministic order is part of the source input for the converter.
-	sort.Slice(workouts, func(i, j int) bool {
-		if workouts[i].key != workouts[j].key {
-			return workouts[i].key < workouts[j].key
-		}
-		return workouts[i].WorkoutID < workouts[j].WorkoutID
-	})
-	workoutsRaw, _ := json.Marshal(workouts)
-	domainRows["devices"]["workouts"] = workoutsRaw
-	if installationID != "" {
-		domainRows["devices"]["installation_id"], _ = json.Marshal(installationID)
-	}
-	hostPointers := map[string]json.RawMessage{}
-	for key, field := range map[string]string{
-		"health.training_chat":      "training_chat",
-		"health.main_chat":          "main_chat",
-		healthAssistantTasksSetting: "tasks",
-		healthAssistantRunsSetting:  "runs",
-	} {
-		if value, ok := settings[key]; ok {
-			hostPointers[field] = value
-		}
-	}
-	if len(hostPointers) > 0 {
-		raw, _ := json.Marshal(hostPointers)
-		domainRows["devices"]["host_pointers"] = raw
-	}
-	out := make(map[string]json.RawMessage, 4)
-	for domain, fields := range domainRows {
-		for _, spec := range healthSourceTables {
-			if spec.Domain != domain {
-				continue
-			}
-			if _, ok := fields[spec.Field]; !ok {
-				fields[spec.Field] = json.RawMessage("[]")
-			}
-		}
-		raw, err := json.Marshal(fields)
-		if err != nil {
-			return nil, err
-		}
-		out[domain] = raw
-	}
-	return out, nil
-}
-
-func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, installationID string,
-	collect bool, expectedEpoch int64, allowLegacy bool, water HealthLegacyWaterState) (*HealthLegacySource, error) {
+func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, expectedEpoch int64, allowLegacy bool,
+	water HealthLegacyWaterState, pages *healthPageWriter) (*HealthLegacySource, error) {
 	tx, err := d.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, err
@@ -708,15 +531,24 @@ func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, ins
 		Tables:        make(map[string]HealthMigrationTableFact, len(healthSourceTables)),
 		Watermarks:    map[string]int64{},
 	}
-	rowsByField := map[string][]json.RawMessage{}
-	for _, spec := range healthSourceTables {
-		var collector map[string][]json.RawMessage
-		if collect {
-			collector = rowsByField
+	if pages != nil {
+		// The converter works on a page while this transaction waits.
+		if _, err := tx.Exec(ctx, `SET LOCAL idle_in_transaction_session_timeout = '0'`); err != nil {
+			return nil, err
 		}
-		fact, err := scanHealthSourceTable(ctx, tx, spec, collector)
+		if err := pages.readTellOrder(ctx, tx); err != nil {
+			return nil, err
+		}
+	}
+	for _, spec := range healthSourceTables {
+		fact, err := scanHealthSourceTable(ctx, tx, spec, pages)
 		if err != nil {
 			return nil, err
+		}
+		if pages != nil {
+			if err := pages.flush(); err != nil {
+				return nil, err
+			}
 		}
 		manifest.Tables[spec.Table] = fact
 		manifest.TotalRows += fact.Rows
@@ -732,7 +564,7 @@ func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, ins
 		}
 	}
 	settings := map[string]json.RawMessage{}
-	settingsFact, hostPointers, err := readHealthSourceSettings(ctx, tx, collect, settings, water)
+	settingsFact, hostPointers, err := readHealthSourceSettings(ctx, tx, pages != nil, settings, water)
 	if err != nil {
 		return nil, err
 	}
@@ -743,10 +575,11 @@ func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, ins
 		return nil, fmt.Errorf("%w: frozen legacy source changed (manifest digest mismatch)", ErrHealthMigrationConflict)
 	}
 	out := &HealthLegacySource{Manifest: manifest, Digest: digest}
-	if collect {
-		out.Domains, err = buildHealthLegacyDomains(installationID, rowsByField, settings,
-			manifest.Settings.WaterPending)
-		if err != nil {
+	if pages != nil {
+		if err := pages.singles(settings, manifest); err != nil {
+			return nil, err
+		}
+		if out.Reports, err = pages.workouts(ctx, tx, settings); err != nil {
 			return nil, err
 		}
 	}
@@ -756,21 +589,14 @@ func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, ins
 // SnapshotHealthLegacySource scans the frozen source with stable keyset pagination and returns only counts/digests.
 func (d *DB) SnapshotHealthLegacySource(ctx context.Context, expectedEpoch int64,
 	water HealthLegacyWaterState) (*HealthLegacySource, error) {
-	return d.readHealthLegacySource(ctx, nil, "", false, expectedEpoch, false, water)
+	return d.readHealthLegacySource(ctx, nil, expectedEpoch, false, water, nil)
 }
 
 // PreflightHealthLegacyManifest computes the same deterministic source manifest while LEGACY. The owner confirmation
 // binds it; after the drain, the frozen manifest must be identical or confirmation is invalidated.
 func (d *DB) PreflightHealthLegacyManifest(ctx context.Context, expectedEpoch int64,
 	water HealthLegacyWaterState) (*HealthLegacySource, error) {
-	return d.readHealthLegacySource(ctx, nil, "", false, expectedEpoch, true, water)
-}
-
-// ReadHealthLegacyDomains re-reads the frozen source, verifies its manifest against the committed snapshot and builds
-// the four converter inputs. It never uses large OFFSET scans.
-func (d *DB) ReadHealthLegacyDomains(ctx context.Context, expectedEpoch int64, expectedDigest [32]byte,
-	installationID string, water HealthLegacyWaterState) (*HealthLegacySource, error) {
-	return d.readHealthLegacySource(ctx, &expectedDigest, installationID, true, expectedEpoch, false, water)
+	return d.readHealthLegacySource(ctx, nil, expectedEpoch, true, water, nil)
 }
 
 // HealthLegacyPreflightFacts are read-only structural checks that do not depend on the final frozen manifest.

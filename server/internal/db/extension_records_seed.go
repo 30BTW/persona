@@ -106,6 +106,11 @@ func HealthMigrationEncodedBatchBytes(ops []HealthMigrationSeedOp) int64 {
 	return healthSeedWireBytes(ops)
 }
 
+// HealthMigrationRecordBytes is what one imported record takes of its space's budget (checkRecordCommittedBudget).
+func HealthMigrationRecordBytes(op HealthMigrationSeedOp) int64 {
+	return recordStoredBytes(op.Key, op.SortKey, op.Value)
+}
+
 func writeHealthHashedBytes(h hash.Hash, field []byte) {
 	var length [8]byte
 	binary.BigEndian.PutUint64(length[:], uint64(len(field)))
@@ -191,7 +196,7 @@ func (d *DB) seedHealthMigrationBatch(ctx context.Context, batch HealthMigration
 	result.BatchID, result.Digest = batchID, digest
 
 	err = pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
-		run, heads, err := lockHealthMigrationRunTx(ctx, d, tx, batch.MigrationID, batch.Epoch, true, false)
+		run, heads, err := lockHealthMigrationRunTx(ctx, d, tx, batch.MigrationID, batch.Epoch, true, false, false)
 		if err != nil {
 			return err
 		}
@@ -253,14 +258,16 @@ func (d *DB) seedHealthMigrationBatch(ctx context.Context, batch HealthMigration
 		}
 		// Batches are globally sorted by (collection,key). No existing record may lie at or after this batch's first
 		// position; this makes the cumulative target digest identical to an independent sorted readback.
+		// Reading the last record of the space takes one step of the primary key, however much is already imported.
 		first := batch.Ops[0]
-		var found int
-		if err := tx.QueryRow(ctx, `SELECT 1 FROM extension_records WHERE space_id=$1 AND
-			(collection > $2 OR (collection=$2 AND record_key >= $3)) LIMIT 1`,
-			run.Target.SpaceID, first.Collection, first.Key).Scan(&found); err == nil {
-			return fmt.Errorf("%w: batch violates global record order", ErrHealthMigrationConflict)
-		} else if !errors.Is(err, pgx.ErrNoRows) {
+		var disordered bool
+		err = tx.QueryRow(ctx, `SELECT (collection, record_key) >= ($2, $3) FROM extension_records WHERE space_id=$1
+			ORDER BY collection DESC, record_key DESC LIMIT 1`, run.Target.SpaceID, first.Collection, first.Key).Scan(&disordered)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
+		}
+		if disordered {
+			return fmt.Errorf("%w: batch violates global record order", ErrHealthMigrationConflict)
 		}
 
 		recordOps := make([]extension.RecordOperation, len(batch.Ops))

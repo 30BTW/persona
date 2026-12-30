@@ -830,7 +830,11 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 		}
 		ps().packageMu.Lock()
 		defer ps().packageMu.Unlock()
-		p, err := ps().reg.Attach(r.Context(), r.PathValue("id"), in.Source, actorOr(r, "personad extension"))
+		var p *extension.Extension
+		err := h.checkPackageSwap(r.Context(), ps().reg.CanonicalID(r.PathValue("id")))
+		if err == nil {
+			p, err = ps().reg.Attach(r.Context(), r.PathValue("id"), in.Source, actorOr(r, "personad extension"))
+		}
 		if err != nil {
 			writeExtensionResponseError(w, r, http.StatusBadRequest, "attach_failed", err)
 			return

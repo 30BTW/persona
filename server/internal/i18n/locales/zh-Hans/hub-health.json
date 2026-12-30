@@ -1,3 +1,8 @@
 {
-  "reports_outdated": "{name} 上的 Persona 太旧，还不能管理体检报告，需要更新"
+  "reports_outdated": "{name} 上的 Persona 太旧，还不能管理体检报告，需要更新",
+  "claim_package_too_old": "已安装的健康扩展版本太旧，完成不了这次迁移。请先中止迁移，再更新扩展并重新接管。",
+  "claim_converter_stopped": "健康扩展的转换程序没能启动或中途停止，请重试。",
+  "claim_source_refused": "有旧健康数据交不过去。已有记录没有改动，你可以中止迁移。",
+  "claim_report_too_large": "训练 {workout} 的报告太大，交不过去：共 {size} KB，上限 {limit} KB。已有记录没有改动，你可以中止迁移。",
+  "claim_too_much_data": "旧健康数据太多：共 {size} MB，扩展最多存 {limit} MB。还没有移动任何数据，请中止迁移，已有记录都会保留。"
 }

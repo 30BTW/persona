@@ -3,6 +3,7 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/healthhost"
@@ -553,5 +555,84 @@ func TestClaimedModuleEvidenceRefreshRefusesInvalidUpgrades(t *testing.T) {
 				t.Fatalf("invalid upgrade matched after refresh refusal: %+v", status)
 			}
 		})
+	}
+}
+
+// While a takeover is frozen its package stays: neither the owner nor the hub replaces it, and it keeps running. Before
+// and after one, updates go as ever.
+func TestFrozenTakeoverKeepsItsPackage(t *testing.T) {
+	h, mux, phone, mk, dir, mid := upgradeHub(t)
+	policy := &testClaimedPolicy{contract: modapi.ClaimedModuleContract{ID: "example-ui"}, ownership: modapi.ModuleOwnership{State: modapi.ModuleOwnershipLegacy}}
+	h.opts.ClaimedModule = policy
+	autoUpgradeTo(t, h, mk, dir, mid, "1.1.0")
+	policy.ownership.State = modapi.ModuleOwnershipFrozen
+	run := h.extensions.get("example-ui")
+	setUIVersion(t, dir, "1.2.0")
+	mk.publish(dir)
+	if _, err := h.marketRead(t.Context(), mid); err != nil {
+		t.Fatal(err)
+	}
+	h.extensionUpgrades().upgrade(t.Context())
+	if up := upgradeOf(t, mux, phone); up["state"] != upgradeWaitingIdle || !strings.Contains(fmt.Sprint(up["detail"]), "中止迁移") {
+		t.Fatalf("automatic update: %v", up)
+	}
+	_, pv := call(t, mux, "POST", "/api/v1/plugins/-/catalog/preview", phone, fmt.Sprintf(`{"market": %q, "plugin": "example-ui", "upgrade": "example-ui"}`, mid))
+	consent := fmt.Sprintf(`{"preview_id": %q, "permissions_digest": %q}`, pv["preview_id"], pv["permissions_digest"])
+	for path, body := range map[string]string{"upgrade": consent, "rollback": ""} {
+		if code, out := call(t, mux, "POST", "/api/v1/plugins/example-ui/-/"+path, phone, body); code == 200 || !strings.Contains(fmt.Sprint(out["error"]), "中止迁移") {
+			t.Fatalf("%s while frozen: %d %v", path, code, out)
+		}
+	}
+	if installedVersion(h) != "1.1.0" || h.extensions.get("example-ui") != run || !run.proc.Idle() {
+		t.Fatalf("a refused update left %s", installedVersion(h))
+	}
+	policy.ownership.State = modapi.ModuleOwnershipClaimed
+	autoUpgradeTo(t, h, mk, dir, mid, "1.3.0")
+}
+
+func TestConverterStartsOnlyTheCheckedPackage(t *testing.T) {
+	h, _, target, p := newClaimedUpgradeHarness(t, claimedUpgradeOptions{})
+	checked := db.HealthMigrationTarget{Extension: string(target.Extension), StorageKey: target.StorageKey, InstallationGeneration: target.InstallationGeneration,
+		InstallationID: "install", PackageVersion: p.Record.Version}
+	for digest, replaced := range map[string]bool{"sha256:package-old": true, p.Record.PackageDigest: false} { // the fixture has no program to start
+		checked.PackageDigest = digest
+		if _, err := h.StartOfflineMigrationConverter(t.Context(), checked, "", ""); err == nil || strings.Contains(err.Error(), "no longer the installed one") != replaced {
+			t.Fatalf("package %s = %v", digest, err)
+		}
+	}
+}
+
+// A frozen takeover also keeps its installation: neither removing it, alone or with its pack, nor attaching another
+// program is begun, and what depends on it stays on. Once it is undone both work.
+func TestFrozenTakeoverKeepsItsInstallation(t *testing.T) {
+	shortHostTimings(t)
+	h, _ := extensionTestHub(t)
+	mux, master := h.routes(), h.cfg.Token
+	manifest := installAttachable(t, h, mux)
+	installForTest(t, h, declarativePackage(t, `{"manifest_version":1,"id":"both","name":"both","version":"1.0.0","extension_pack":[{"id":"scoped"}]}`))
+	installForTest(t, h, bundleGraphPackage(t, "user", "1.0.0", extension.Dependency{ID: "scoped", Version: ">=1.0.0"}))
+	installForTest(t, h, bundleGraphPackage(t, "free", "1.0.0"))
+	rpcSock, httpSock, _, _ := startAttached(t, shortSocketDir(t), manifest, "1.0.0")
+	attach := fmt.Sprintf(`{"source": "remote:rpc=%s,http=%s"}`, rpcSock, httpSock)
+	policy := &testClaimedPolicy{contract: modapi.ClaimedModuleContract{ID: "scoped"}, ownership: modapi.ModuleOwnership{State: modapi.ModuleOwnershipFrozen}}
+	h.opts.ClaimedModule = policy
+	before := h.extensions.reg.SnapshotExact("scoped").Record
+	for _, c := range [][3]string{{"DELETE", "scoped/-/?cascade=1", ""}, {"DELETE", "both/-/?members=1&cascade=1", ""}, {"POST", "scoped/-/attach", attach}} {
+		if code, out := call(t, mux, c[0], "/api/v1/extensions/"+c[1], master, c[2]); code < 400 || !strings.Contains(fmt.Sprint(out["error"]), "中止迁移") {
+			t.Fatalf("%s %s while frozen: %d %v", c[0], c[1], code, out)
+		}
+	}
+	if after := h.extensions.reg.SnapshotExact("scoped").Record; !after.UpdatedAt.Equal(before.UpdatedAt) || after.Remote != nil ||
+		h.extensions.reg.Get("both") == nil || !h.extensions.reg.Get("user").Record.Enabled {
+		t.Fatalf("a refusal changed %+v to %+v", before, after)
+	}
+	if code, out := call(t, mux, "DELETE", "/api/v1/extensions/free/-/", master, ""); code != 200 {
+		t.Fatalf("another extension: %d %v", code, out)
+	}
+	policy.ownership.State = modapi.ModuleOwnershipLegacy
+	for _, c := range [][3]string{{"POST", "scoped/-/attach", attach}, {"POST", "scoped/-/detach", ""}, {"DELETE", "both/-/?members=1&cascade=1", ""}} {
+		if code, out := call(t, mux, c[0], "/api/v1/extensions/"+c[1], master, c[2]); code != 200 {
+			t.Fatalf("%s %s after the undo: %d %v", c[0], c[1], code, out)
+		}
 	}
 }

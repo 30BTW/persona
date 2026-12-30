@@ -42,6 +42,9 @@ const (
 	// the host's record metadata and base64 RPC expansion.
 	workoutRawChunkBytes = 48 << 10
 
+	// workoutRawMaxBytes is the largest split report the store reads back, so nothing may split a larger one.
+	workoutRawMaxBytes = 1 << 20
+
 	// tellOrderKey shares the tell collection but is never returned as an inbox
 	// row. Its compare-and-set allocates the stable oldest-first order.
 	tellOrderKey = "__tell_order__"
@@ -565,16 +568,7 @@ func (s *RecordStore) SaveWorkoutReceipt(ctx context.Context, receipt WorkoutRec
 func (s *RecordStore) workoutReceiptOperations(ctx context.Context, dto *workoutReceiptDTO) ([]wire.RecordOperation, error) {
 	var chunkOps []wire.RecordOperation
 	if len(dto.CompatRaw) > workoutRawChunkBytes {
-		raw := dto.CompatRaw
-		digest := sha256.Sum256(raw)
-		parts := &workoutRawParts{Digest: hex.EncodeToString(digest[:]), Size: len(raw)}
-		chunks := make(map[string][]byte)
-		for start, index := 0, 0; start < len(raw); start, index = start+workoutRawChunkBytes, index+1 {
-			end := min(start+workoutRawChunkBytes, len(raw))
-			key := workoutRawPartKey(parts.Digest, index)
-			parts.PartKeys = append(parts.PartKeys, key)
-			chunks[key] = raw[start:end]
-		}
+		parts, chunks := splitWorkoutRaw(dto.CompatRaw)
 		dto.CompatRaw = nil
 		dto.RawParts = parts
 
@@ -611,6 +605,19 @@ func (s *RecordStore) workoutReceiptOperations(ctx context.Context, dto *workout
 	return append([]wire.RecordOperation{receiptOp}, chunkOps...), nil
 }
 
+// splitWorkoutRaw cuts a report into content-addressed parts, which hydrateWorkoutRaw puts together and checks.
+func splitWorkoutRaw(raw []byte) (*workoutRawParts, map[string][]byte) {
+	digest := sha256.Sum256(raw)
+	parts := &workoutRawParts{Digest: hex.EncodeToString(digest[:]), Size: len(raw)}
+	chunks := make(map[string][]byte)
+	for start, index := 0, 0; start < len(raw); start, index = start+workoutRawChunkBytes, index+1 {
+		key := workoutRawPartKey(parts.Digest, index)
+		parts.PartKeys = append(parts.PartKeys, key)
+		chunks[key] = raw[start:min(start+workoutRawChunkBytes, len(raw))]
+	}
+	return parts, chunks
+}
+
 func workoutRawPartKey(digest string, index int) string {
 	return "raw_" + digest + "_" + strconv.Itoa(index)
 }
@@ -621,7 +628,7 @@ func (s *RecordStore) hydrateWorkoutRaw(ctx context.Context, dto *workoutReceipt
 		return nil
 	}
 	expectedParts := (parts.Size + workoutRawChunkBytes - 1) / workoutRawChunkBytes
-	if parts.Size <= 0 || parts.Size > 1<<20 || len(parts.PartKeys) != expectedParts {
+	if parts.Size <= 0 || parts.Size > workoutRawMaxBytes || len(parts.PartKeys) != expectedParts {
 		return ext.ErrRecordInvalid
 	}
 	records, err := recordio.GetMany(ctx, s.hub, recordCollectionWorkoutParts, parts.PartKeys)
