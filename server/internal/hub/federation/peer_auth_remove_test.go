@@ -16,23 +16,27 @@ import (
 
 type privilegedRelayHost struct {
 	Host
-	selfID             string
-	centerID           string
-	view               *TopologyView
-	removeCalled       int
-	revokeCalled       int
-	unrevokeCalled     int
-	artifactsBusCalled int
-	draftSettledCalled int
-	stateSettledCalled int
-	lastMethod         string
-	lastFrom           string
+	selfID         string
+	centerID       string
+	view           *TopologyView
+	centerStore    *noopRelayedCenterStore
+	removeCalled   int
+	revokeCalled   int
+	unrevokeCalled int
+	lastMethod     string
+	lastFrom       string
 }
 
 func (h *privilegedRelayHost) HubID() string       { return h.selfID }
 func (h *privilegedRelayHost) CenterID() string    { return h.centerID }
 func (h *privilegedRelayHost) IsCenter() bool      { return h.selfID == h.centerID }
 func (h *privilegedRelayHost) View() *TopologyView { return h.view }
+func (h *privilegedRelayHost) CenterStore() CenterStore {
+	if h.centerStore == nil {
+		h.centerStore = &noopRelayedCenterStore{}
+	}
+	return h.centerStore
+}
 
 func (h *privilegedRelayHost) isDirectPrimary(from string) bool {
 	return from != "" && h.centerID != "" && h.selfID != h.centerID && from == h.centerID
@@ -66,27 +70,6 @@ func (h *privilegedRelayHost) MachineUnrevoke(_ context.Context, from string, _ 
 		return nil, errors.New("only this hub's primary may unrevoke its computers")
 	}
 	return map[string]bool{"unrevoked": true}, nil
-}
-
-func (h *privilegedRelayHost) MeshHandleArtifactsBus(_ context.Context, from string, _ json.RawMessage) (any, error) {
-	h.artifactsBusCalled++
-	h.lastMethod = meshMethodArtifactsBus
-	h.lastFrom = from
-	return map[string]bool{"ok": true}, nil
-}
-
-func (h *privilegedRelayHost) MeshHandleArtifactsDraftSettled(_ context.Context, from string, _ json.RawMessage) (any, error) {
-	h.draftSettledCalled++
-	h.lastMethod = meshMethodArtifactsDraftSettled
-	h.lastFrom = from
-	return map[string]bool{"ok": true}, nil
-}
-
-func (h *privilegedRelayHost) MeshHandleArtifactsStateSettled(_ context.Context, from string, _ json.RawMessage) (any, error) {
-	h.stateSettledCalled++
-	h.lastMethod = meshMethodArtifactsStateSettled
-	h.lastFrom = from
-	return map[string]bool{"ok": true}, nil
 }
 
 func TestMeshRelayMachineRemoveOriginValidation(t *testing.T) {
@@ -154,12 +137,12 @@ func TestMeshRelayMachineRemoveOriginValidation(t *testing.T) {
 
 	// 7. Non-privileged relayed calls (TTL < meshTTL, From != directFrom) continue to pass through.
 	if _, err := p.meshRelay(t.Context(), otherMemberLink, meshRelayReq{
-		To: "peer-a", From: "center-a", TTL: meshTTL - 1, Method: meshMethodArtifactsDraftSettled, Params: json.RawMessage(`{}`),
+		To: "peer-a", From: "center-a", TTL: meshTTL - 1, Method: "creds.revoked", Params: json.RawMessage(`{"tokens":[]}`),
 	}); err != nil {
-		t.Fatalf("relayed non-privileged artifacts.draft.settled failed: %v", err)
+		t.Fatalf("relayed non-privileged creds.revoked failed: %v", err)
 	}
-	if host.draftSettledCalled != 1 || host.lastFrom != "center-a" {
-		t.Fatalf("relayed draft.settled: called=%d lastFrom=%q, want 1 center-a", host.draftSettledCalled, host.lastFrom)
+	if host.centerStore == nil || host.centerStore.revokedCalls != 1 {
+		t.Fatalf("relayed creds.revoked: revokedCalls=%v, want 1", host.centerStore)
 	}
 
 	// 8. Center refuses to forward a relay request claiming From == center's own HubID even when a live link exists.
@@ -193,9 +176,7 @@ func TestRapidMeshRelayPrivilegedDirectOrigin(t *testing.T) {
 		machineremove.UnrevokeMethod,
 	}
 	relayedMethods := []string{
-		meshMethodArtifactsBus,
-		meshMethodArtifactsDraftSettled,
-		meshMethodArtifactsStateSettled,
+		"creds.revoked",
 	}
 	allMethods := append(append([]string{}, privilegedMethods...), relayedMethods...)
 	hubIDs := []string{"", selfID, "center-a", "peer-b", "peer-c"}
@@ -234,12 +215,16 @@ func TestRapidMeshRelayPrivilegedDirectOrigin(t *testing.T) {
 				link = &peerLink{HubID: directFrom}
 			}
 
+			params := json.RawMessage(`{"machine_id":"target-1"}`)
+			if !isPrivileged(method) {
+				params = json.RawMessage(`{"tokens":[]}`)
+			}
 			req := meshRelayReq{
 				To:     selfID,
 				From:   claimedFrom,
 				TTL:    ttl,
 				Method: method,
-				Params: json.RawMessage(`{"machine_id":"target-1"}`),
+				Params: params,
 			}
 			_, err := p.meshRelay(t.Context(), link, req)
 
@@ -287,14 +272,14 @@ func TestRapidMeshRelayPrivilegedDirectOrigin(t *testing.T) {
 				continue
 			}
 
-			gotCalled := host.artifactsBusCalled + host.draftSettledCalled + host.stateSettledCalled
+			gotCalled := 0
+			if host.centerStore != nil {
+				gotCalled = host.centerStore.revokedCalls
+			}
 			if passesRelayEnvelope {
 				if err != nil || gotCalled != 1 {
 					rt.Fatalf("non-privileged method=%s direct=%q claimed=%q ttl=%d: err=%v called=%d, want ok/1",
 						method, directFrom, claimedFrom, ttl, err, gotCalled)
-				}
-				if host.lastFrom != claimedFrom {
-					rt.Fatalf("non-privileged method=%s host saw from=%q, want claimedFrom=%q", method, host.lastFrom, claimedFrom)
 				}
 				if ttl < meshTTL && directFrom != claimedFrom {
 					nonPrivRelayAllowed++

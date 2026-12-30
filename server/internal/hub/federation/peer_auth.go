@@ -131,15 +131,30 @@ func (h *peer) meshLocalCall(ctx context.Context, from, directFrom, method strin
 		}
 		return h.MachineUnrevoke(ctx, directFrom, params)
 	case meshMethodArtifactsBus:
-		return h.MeshHandleArtifactsBus(ctx, from, params)
+		if directFrom == "" || directFrom != from {
+			return nil, errors.New("only a direct authenticated member link may relay web publishing requests")
+		}
+		return h.MeshHandleArtifactsBus(ctx, directFrom, params)
 	case meshMethodArtifactsCardRaise:
-		return h.MeshHandleArtifactsCardRaise(ctx, from, params)
+		if directFrom == "" || directFrom != from {
+			return nil, errors.New("only a direct authenticated member link may raise web publishing confirmation cards")
+		}
+		return h.MeshHandleArtifactsCardRaise(ctx, directFrom, params)
 	case meshMethodArtifactsCardResolve:
-		return h.MeshHandleArtifactsCardResolve(ctx, from, params)
+		if directFrom == "" || directFrom != from {
+			return nil, errors.New("only a direct authenticated member link may resolve web publishing confirmation cards")
+		}
+		return h.MeshHandleArtifactsCardResolve(ctx, directFrom, params)
 	case meshMethodArtifactsDraftSettled:
-		return h.MeshHandleArtifactsDraftSettled(ctx, from, params)
+		if directFrom == "" || directFrom != from {
+			return nil, errors.New("only a direct authenticated center link may settle web publishing drafts")
+		}
+		return h.MeshHandleArtifactsDraftSettled(ctx, directFrom, params)
 	case meshMethodArtifactsStateSettled:
-		return h.MeshHandleArtifactsStateSettled(ctx, from, params)
+		if directFrom == "" || directFrom != from {
+			return nil, errors.New("only a direct authenticated center link may settle web publishing state")
+		}
+		return h.MeshHandleArtifactsStateSettled(ctx, directFrom, params)
 	default:
 		return nil, errors.New("unknown mesh call " + method)
 	}
