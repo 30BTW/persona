@@ -124,11 +124,11 @@ func (f *Fleet) decide(on fleetcount.Surface) fleetcount.Tally {
 	return fleetcount.AgentsNeedsYou(on, f.Agents(), f.Cards())
 }
 
-// Visibility is whether the owner's lists show a session's agent: hidden by an Agent-folder rule first, else a quiet
-// task's or conversation-dispatched Agent hidden from the Agents list, else listed.
+// Visibility is whether the owner's lists show a session's agent: hidden by an Agent-folder or per-session hide rule
+// first, else a quiet task's or conversation-dispatched Agent hidden from the Agents list, else listed.
 func Visibility(s *proto.Session) fleetcount.Visibility {
 	switch {
-	case s.HiddenByDirectory():
+	case s.IsHidden():
 		return fleetcount.VisibilityHiddenByDirectory()
 	case s.Quiet || s.IsHiddenInAgents():
 		return fleetcount.VisibilityQuiet()

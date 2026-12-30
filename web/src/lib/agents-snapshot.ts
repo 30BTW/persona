@@ -80,11 +80,23 @@ function flush() {
   } catch { /* full or disabled storage: the next reload waits for the hub, as before */ }
 }
 
+function clearStoredSnapshot(scope: string) {
+  clearPending();
+  try {
+    const k = scopedKey(scope, NAME);
+    if (k) localStorage.removeItem(k);
+  } catch { /* storage disabled */ }
+}
+
 /** Keeps the list as the hub has it now, written within a few seconds (and when the page is hidden or closed). */
 export function keepAgentsSnapshot(machines: SnapshotMachine[], sessions: Session[], now = Date.now()) {
   const scope = feedCacheScope();
+  if (!scope) return;
   const visible = sessions.some((s) => isSessionHidden(s)) ? sessions.filter((s) => !isSessionHidden(s)) : sessions;
-  if (!visible.length || !scope) return;
+  if (!visible.length) {
+    clearStoredSnapshot(scope);
+    return;
+  }
   next = { scope, snap: { at: now, machines, sessions: visible } };
   timer ??= setTimeout(flush, Math.max(0, lastWrite + WRITE_EVERY_MS - Date.now()));
 }

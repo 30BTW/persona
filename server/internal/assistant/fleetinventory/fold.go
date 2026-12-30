@@ -126,7 +126,7 @@ func EntriesWithTodos(list []proto.Session, hidden map[string]bool, todoOrigins 
 			parentAgentID:         s.ParentAgentID(),
 			assistant:             s.Assistant,
 			archived:              s.Archived,
-			hiddenByDirectory:     s.HiddenByDirectory(),
+			hiddenByDirectory:     s.IsHidden(),
 			hidden:                hidden[s.SessionID],
 			spaceKind:             s.SpaceKind,
 			spaceID:               s.SpaceID,
@@ -165,7 +165,7 @@ func FoldSessionsWithTodos(list []proto.Session, hidden map[string]bool, todoOri
 
 func foldSessions(list []proto.Session, hidden map[string]bool, todoOrigins map[string]string) Fold {
 	listed := func(s *proto.Session) bool {
-		return (!s.Archived || s.Assistant) && !s.HiddenByDirectory() && !hidden[s.SessionID]
+		return (!s.Archived || s.Assistant) && !s.IsHidden() && !hidden[s.SessionID]
 	}
 	if !mayFold(list, listed) {
 		return Fold{} // what the walk below finds for such a list, without the index it builds

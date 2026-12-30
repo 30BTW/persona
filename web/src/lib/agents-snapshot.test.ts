@@ -89,4 +89,26 @@ describe("the last Agents list (local first)", () => {
     vi.advanceTimersByTime(3_000);
     expect(readAgentsSnapshot()).toBeNull();
   });
+
+  it("clears both pending and stored snapshots when all rows become hidden or the default list empties", () => {
+    keepAgentsSnapshot([mac], [row(1)], 1_000);
+    vi.advanceTimersByTime(3_000);
+    expect(readAgentsSnapshot()?.sessions.map((s) => s.session_id)).toEqual(["s1"]);
+
+    // Queue a newer write and then hide the only remaining row before flush.
+    keepAgentsSnapshot([mac], [row(1), row(2)], 2_000);
+    keepAgentsSnapshot([mac], [row(1, { session_hidden: true })], 3_000);
+    expect(readAgentsSnapshot()).toBeNull();
+    vi.advanceTimersByTime(3_000);
+    expect(readAgentsSnapshot()).toBeNull();
+
+    // Repopulate, then receive an authoritative empty default list after hiding all rows on the hub.
+    keepAgentsSnapshot([mac], [row(3)], 4_000);
+    vi.advanceTimersByTime(3_000);
+    expect(readAgentsSnapshot()?.sessions.map((s) => s.session_id)).toEqual(["s3"]);
+    keepAgentsSnapshot([mac], [], 5_000);
+    expect(readAgentsSnapshot()).toBeNull();
+    vi.advanceTimersByTime(3_000);
+    expect(readAgentsSnapshot()).toBeNull();
+  });
 });

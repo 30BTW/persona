@@ -1879,7 +1879,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   const rootAgents = useSyncExternalStore(runtimeAgents.subscribe, runtimeAgents.getSnapshot, runtimeAgents.getSnapshot);
   const rootRows = rootAgents.rows;
   // the rows read so far, kept for the next reload (lib/agents-snapshot.ts)
-  useEffect(() => { if (rootAgents.loaded) keepAgentsSnapshot(machines, rootRows); }, [rootAgents.loaded, machines, rootRows]);
+  useEffect(() => { if (rootAgents.loaded && rootAgents.supported !== false && !rootAgents.error) keepAgentsSnapshot(machines, rootRows); }, [rootAgents.loaded, rootAgents.supported, rootAgents.error, machines, rootRows]);
   useEffect(() => {
     if (!folded && rootRows.length) noteShownUnseen(needsSeenOf(rootRows, mutes), rootRows);
   }, [folded, rootRows, mutes]);
