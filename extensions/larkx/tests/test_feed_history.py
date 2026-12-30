@@ -40,11 +40,29 @@ class FeedHelpersTest(unittest.TestCase):
         self.assertEqual(feed.classify_chat({"type": 2}), ("group", False, False))
         self.assertEqual(feed.classify_chat({"type": 3}), ("group", False, True))
         self.assertEqual(feed.classify_chat({"type": 2, "chatMode": 2}), ("group", False, True))
+        self.assertEqual(feed.classify_chat({"type": 2, "chatMode": 3}), ("group", False, True))
+        self.assertEqual(feed.classify_chat({"type": 2, "chatMode": "THREAD"}), ("group", False, True))
+        self.assertEqual(feed.classify_chat({"type": 2, "chatMode": "THREAD_V2"}), ("group", False, True))
         self.assertEqual(feed.classify_chat({"type": 1, "isP2pAi": True}), ("bot", True, False))
         self.assertEqual(feed.classify_chat({"type": 1}, {"type": 6}), ("bot", True, False))
         self.assertEqual(feed.classify_chat({"type": 1}, {"type": 10}), ("official", False, False))
         self.assertEqual(feed.classify_chat({"type": 1, "isCustomerService": True}), ("official", False, False))
         self.assertEqual(feed.classify_chat({}), ("group", False, False))
+
+    def test_mute_of_recognizes_large_chat_auto_mute_without_false_positives(self):
+        self.assertEqual(feed.mute_of({
+            "isRemind": True, "userSetting": {"isRemind": True},
+            "userAutoMuteSetting": {"largeChatAutoMute": {"isMute": True, "muteWay": 1}, "noticeType": 1},
+        }), "muted")
+        self.assertEqual(feed.mute_of({
+            "isRemind": True, "userSetting": {"isRemind": True},
+            "userAutoMuteSetting": {"largeChatAutoMute": {"isMute": False}, "noticeType": 1},
+        }), "normal")
+        self.assertEqual(feed.mute_of({
+            "isRemind": True, "userSetting": {"isRemind": True},
+            "userAutoMuteSetting": {"noticeType": 2, "botAutoMutes": {"1001": {"isMute": True}}},
+        }), "normal")
+        self.assertEqual(feed.mute_of({"userSetting": {"isMuteAtAll": True}}), "unknown")
 
     def test_unread_count_reconciles_positions_and_badges(self):
         self.assertEqual(feed.unread_count({"lastMessagePosition": 10, "readPosition": 10, "newMessageCount": 5}), 0)
@@ -54,6 +72,30 @@ class FeedHelpersTest(unittest.TestCase):
         }), 3)
         self.assertEqual(feed.unread_count({"lastMessagePosition": 12, "readPosition": 8, "newMessageCount": 2}), 2)
         self.assertEqual(feed.unread_count({"lastMessagePosition": 12, "readPosition": 9}), 3)
+        # THREAD_V2 topic groups report thread positions/badges without main-stream message positions.
+        self.assertEqual(feed.unread_count({
+            "chatMode": 3, "lastThreadPosition": 500, "readThreadPosition": 440,
+            "lastThreadPositionBadgeCount": 320, "readThreadPositionBadgeCount": 295,
+            "newThreadCount": 60, "noBadgedNewThreadCount": 35,
+        }), 25)
+        self.assertEqual(feed.unread_count({
+            "chatMode": 3, "lastThreadPosition": 500, "readThreadPosition": 440,
+            "newThreadCount": 60, "noBadgedNewThreadCount": 35,
+        }), 25)
+        self.assertEqual(feed.unread_count({
+            "chatMode": 3, "lastThreadPosition": 500, "readThreadPosition": 500,
+            "lastThreadPositionBadgeCount": 320, "readThreadPositionBadgeCount": 300,
+        }), 0)
+        # Regular groups with a non-zero lastThreadPosition must not derive unread when main stream is caught up.
+        self.assertEqual(feed.unread_count({
+            "chatMode": 1, "lastMessagePosition": 200, "readPosition": 200, "lastThreadPosition": 45,
+        }), 0)
+        self.assertEqual(feed.unread_count({"chatMode": 1, "lastThreadPosition": 45}), 0)
+
+    def test_parse_feed_card_omits_unread_when_chat_info_is_missing(self):
+        parsed = feed.parse_feed_card({"id": "701", "type": 1, "feedType": 1, "status": 1}, None)
+        self.assertIsNotNone(parsed)
+        self.assertNotIn("unread", parsed)
 
     def test_parse_feed_cards_response_filters_non_chat_and_detects_box(self):
         resp = {

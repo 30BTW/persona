@@ -72,10 +72,31 @@ def _remind_state(value):
     return "normal" if value else "muted"
 
 
+def _auto_muted(info):
+    """Whether Feishu's whole-chat large-group auto-mute is active (Chat.userAutoMuteSetting.largeChatAutoMute.isMute).
+
+    Feishu keeps legacy Chat.isRemind / ChatSetting.isRemind as True when largeChatAutoMute is enabled.
+    botAutoMutes is per-bot and noticeType only controls badge style, so neither counts as whole-chat mute.
+    """
+    for key in ("userAutoMuteSetting", "chatAutoMuteSetting"):
+        auto_mute = info.get(key)
+        if not isinstance(auto_mute, dict):
+            continue
+        large = auto_mute.get("largeChatAutoMute")
+        if isinstance(large, dict) and large.get("isMute") is True:
+            return True
+    return False
+
+
 def mute_of(info):
-    """Whole-chat reminder state from a Chat dict ('normal', 'muted', or 'unknown')."""
+    """Whole-chat reminder state from a Chat dict ('normal', 'muted', or 'unknown').
+
+    isMuteAtAll, botAutoMutes and noticeType are distinct settings and are never used here.
+    """
     if not isinstance(info, dict):
         return "unknown"
+    if _auto_muted(info):
+        return "muted"
     states = []
     settings = info.get("userSetting")
     if isinstance(settings, dict):
@@ -98,8 +119,8 @@ def classify_chat(info, card=None):
         "MY_AI": 12, "APP_FEED": 13, "KNOWLEDGE_AI": 14,
     })
     chat_type = _enum_int(info.get("type"), {"P2P": 1, "GROUP": 2, "TOPIC_GROUP": 3})
-    chat_mode = _enum_int(info.get("chatMode"), {"DEFAULT": 1, "THREAD_V2": 2})
-    is_topic = chat_type == 3 or chat_mode == 2
+    chat_mode = _enum_int(info.get("chatMode"), {"DEFAULT": 1, "THREAD": 2, "THREAD_V2": 3})
+    is_topic = chat_type == 3 or chat_mode in (2, 3)
 
     if card_type in _BOT_CARD_TYPES or info.get("isP2pAi") or info.get("isP2pOfficialBotAi"):
         return "bot", True, False
@@ -114,31 +135,65 @@ def classify_chat(info, card=None):
     return "group", False, is_topic
 
 
-def unread_count(info):
-    """Non-negative unread count for a Chat dict, reconciling readPosition and badge counters."""
-    if not isinstance(info, dict):
-        return 0
-    last_pos = _int(info.get("lastMessagePosition"))
-    read_pos = _int(info.get("readPosition"))
+_UNREAD_COUNTER_KEYS = (
+    "readPosition", "lastMessagePositionBadgeCount", "readPositionBadgeCount",
+    "newMessageCount", "noBadgedNewMessageCount",
+    "readThreadPosition", "lastThreadPositionBadgeCount", "readThreadPositionBadgeCount",
+    "newThreadCount", "noBadgedNewThreadCount",
+)
+
+
+def has_unread_counters(info):
+    """Whether a Chat dict carries explicit read-position, badge, or new-message counters from Feishu."""
+    return isinstance(info, dict) and any(key in info for key in _UNREAD_COUNTER_KEYS)
+
+
+def _stream_unread(info, last_key, read_key, last_badge_key, read_badge_key, new_key, no_badge_key):
+    """Compute unread count from one stream's counters (main message stream or topic thread stream), or None."""
+    last_pos = _int(info.get(last_key))
+    read_pos = _int(info.get(read_key))
     if last_pos > 0 and read_pos >= last_pos:
         return 0
-    has_badge = "lastMessagePositionBadgeCount" in info and "readPositionBadgeCount" in info
-    if has_badge:
-        last_badge = _int(info.get("lastMessagePositionBadgeCount"), -1)
-        read_badge = _int(info.get("readPositionBadgeCount"), -1)
+    if last_badge_key in info and read_badge_key in info:
+        last_badge = _int(info.get(last_badge_key), -1)
+        read_badge = _int(info.get(read_badge_key), -1)
         if last_badge >= 0 and read_badge >= 0:
             diff = max(0, last_badge - read_badge)
             if diff > 0:
                 return diff
-    new_count = _int(info.get("newMessageCount"))
+    new_count = _int(info.get(new_key))
     if new_count > 0:
+        no_badge = _int(info.get(no_badge_key))
+        if 0 < no_badge < new_count:
+            return new_count - no_badge
         return new_count
-    no_badge = _int(info.get("noBadgedNewMessageCount"))
+    no_badge = _int(info.get(no_badge_key))
     if no_badge > 0:
         return no_badge
     if last_pos > read_pos > 0:
         return last_pos - read_pos
-    return 0
+    return None
+
+
+def unread_count(info):
+    """Non-negative unread count for a Chat dict, reconciling main-stream and topic-group (THREAD_V2) counters."""
+    if not isinstance(info, dict):
+        return 0
+    main = _stream_unread(
+        info,
+        "lastMessagePosition", "readPosition",
+        "lastMessagePositionBadgeCount", "readPositionBadgeCount",
+        "newMessageCount", "noBadgedNewMessageCount",
+    )
+    if main is not None:
+        return main
+    thread = _stream_unread(
+        info,
+        "lastThreadPosition", "readThreadPosition",
+        "lastThreadPositionBadgeCount", "readThreadPositionBadgeCount",
+        "newThreadCount", "noBadgedNewThreadCount",
+    )
+    return thread if thread is not None else 0
 
 
 def parse_feed_card(card, chat_info, *, default_feed_type=1, collapsed_override=False):
@@ -158,7 +213,8 @@ def parse_feed_card(card, chat_info, *, default_feed_type=1, collapsed_override=
     chat_id = str(card.get("id") or (chat_info or {}).get("id") or "").strip()
     if not chat_id or chat_id == "0":
         return None
-    info = chat_info if isinstance(chat_info, dict) else {}
+    has_info = isinstance(chat_info, dict)
+    info = chat_info if has_info else {}
     kind, is_bot, is_topic = classify_chat(info, card)
     feed_type = _enum_int(card.get("feedType"), {"INBOX": 1, "DONE": 2}) or default_feed_type
     parent_card = _int(card.get("parentCardId"))
@@ -170,7 +226,7 @@ def parse_feed_card(card, chat_info, *, default_feed_type=1, collapsed_override=
         _timestamp(card.get("updateTimeMs"), card.get("updateTime")),
         _timestamp(info.get("updateTimeMs"), info.get("updateTime")),
     )
-    return {
+    out = {
         "id": chat_id,
         "name": str(info.get("name") or "").strip(),
         "kind": kind,
@@ -179,7 +235,6 @@ def parse_feed_card(card, chat_info, *, default_feed_type=1, collapsed_override=
         "mute": mute_of(info),
         "collapsed": collapsed,
         "done": done,
-        "unread": unread_count(info),
         "read_position": read_pos,
         "last_position": last_pos,
         "estimate": max(0, last_pos),
@@ -187,6 +242,9 @@ def parse_feed_card(card, chat_info, *, default_feed_type=1, collapsed_override=
         "last_message_id": str(info.get("lastMessageId") or "").strip(),
         "is_dissolved": bool(info.get("isDissolved")),
     }
+    if has_info:
+        out["unread"] = unread_count(info)
+    return out
 
 
 def parse_feed_cards_response(resp, *, default_feed_type=1, collapsed=False):

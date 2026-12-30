@@ -4162,13 +4162,8 @@ def _parsed(cls, content, what):
         raise UploadError("%s失败：飞书的回应看不懂" % what) from e
 
 
-def _remind_state(value):
-    if type(value) is not bool:
-        return None
-    return "normal" if value else "muted"
-
-
 def _chat_info(info):
+    from .feed import has_unread_counters, unread_count
     if not isinstance(info, dict):
         info = {}
     out = {
@@ -4187,6 +4182,8 @@ def _chat_info(info):
     members = _member_count(info)
     if members:
         out["members"] = members
+    if has_unread_counters(info):
+        out["unread"] = unread_count(info)
     return out
 
 
@@ -4200,19 +4197,9 @@ def _member_count(info):
 
 
 def mute_state(info):
-    """The verified whole-chat reminder state; isMuteAtAll is a different setting and is never used here."""
-    if not isinstance(info, dict):
-        return "unknown"
-    states = []
-    settings = info.get("userSetting")
-    if isinstance(settings, dict):
-        state = _remind_state(settings.get("isRemind"))
-        if state is not None:
-            states.append(state)
-    state = _remind_state(info.get("isRemind"))
-    if state is not None:
-        states.append(state)
-    return states[0] if states and len(set(states)) == 1 else "unknown"
+    """The verified whole-chat reminder state; isMuteAtAll, botAutoMutes and noticeType are different settings and are never used here."""
+    from .feed import mute_of
+    return mute_of(info)
 
 
 def _validate_mentions(mentions):

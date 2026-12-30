@@ -1,5 +1,10 @@
 # larkx changelog
 
+## 0.28.1 - 2026-12-30
+
+- Treat Feishu large-group auto-mute (`Chat.userAutoMuteSetting.largeChatAutoMute.isMute`, also `chatAutoMuteSetting`) as whole-chat `"muted"` in `feed.mute_of` and `real.mute_state` even when legacy `isRemind` stays `True`, while continuing to ignore `isMuteAtAll`, `botAutoMutes`, and `noticeType`.
+- Fix `feed.classify_chat` to recognize `Chat.ChatMode.THREAD_V2` (`3`) alongside `THREAD` (`2`), reconcile `THREAD_V2` unread counters (`lastThreadPositionBadgeCount`/`readThreadPositionBadgeCount`, `newThreadCount`/`noBadgedNewThreadCount`, and thread positions) in `feed.unread_count`, expose live remote `unread` in `real._chat_info` / `larkx_chat_info` when counters are present, and avoid overwriting cached `unread` when a feed card carries no `Chat` entity.
+
 ## 0.28.0 - 2026-12-30
 
 - Hand a message to the assistant privately by putting a chosen reaction on it (`reaction_triggers`, empty and off by default). Rules set the reaction, prompt, chat scope, answer target and number of surrounding messages. Only the signed-in account's own reactions after sign-in and at most 10 minutes old count, at most once per message and reaction, and never in excluded chats, ones Feishu does not confirm, or ones whose stored, quoted or surrounding messages contradict the kind of chat. A failed hand-over is only tried again with the answer target it had.

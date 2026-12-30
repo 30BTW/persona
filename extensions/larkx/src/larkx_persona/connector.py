@@ -3495,7 +3495,11 @@ class Connector:
         except (TypeError, ValueError):
             last_position = 0
         try:
-            unread = max(0, int(local.get("unread") or 0))
+            remote_unread = remote.get("unread")
+            if "unread" in remote and remote_unread is not None and not isinstance(remote_unread, bool):
+                unread = max(0, int(remote_unread))
+            else:
+                unread = max(0, int(local.get("unread") or 0))
         except (TypeError, ValueError):
             unread = 0
         members = remote.get("members")

@@ -2597,6 +2597,17 @@ class ConnectorTest(unittest.TestCase):
             "name: 本地会话", "kind: dm", "mute: muted", "unread: 1", "last_position: 2",
         ])
 
+        self.c.store.upsert_feed_chat({
+            "id": "c3", "name": "话题大群", "kind": "group", "mute": "normal",
+            "unread": 0, "read_position": 0, "last_position": 900, "last_at": now,
+        }, now)
+        self.backend.chats["c3"] = {"name": "话题大群", "kind": "group", "mute": "muted",
+                                    "last_position": 0, "unread": 25}
+        live_unread = self.c.tools_call({"name": "larkx_chat_info", "args": {"chat": "c3"}})["text"]
+        self.assertEqual(live_unread.splitlines(), [
+            "name: 话题大群", "kind: group", "mute: muted", "unread: 25", "last_position: 900",
+        ])
+
         with self.assertRaises(RpcError) as ctx:
             self.c.tools_call({"name": "larkx_chat_info", "args": {"chat": "unknown_chat"}})
         self.assertEqual(ctx.exception.code, "invalid_params")

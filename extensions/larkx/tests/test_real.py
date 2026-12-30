@@ -443,10 +443,55 @@ class MuteStateTest(unittest.TestCase):
             ({"isRemind": 1}, "unknown"),
             ({"isRemind": "false"}, "unknown"),
             ({"userSetting": {"isRemind": "false"}}, "unknown"),
+            # Large-group auto-mute overrides legacy isRemind=True; botAutoMutes and noticeType are distinct settings.
+            ({"isRemind": True, "userSetting": {"isRemind": True},
+              "userAutoMuteSetting": {"largeChatAutoMute": {"isMute": True, "muteWay": 1}, "noticeType": 1}}, "muted"),
+            ({"isRemind": True, "userAutoMuteSetting": {"largeChatAutoMute": {"isMute": True, "muteWay": 2}}}, "muted"),
+            ({"userAutoMuteSetting": {"largeChatAutoMute": {"isMute": True}}}, "muted"),
+            ({"chatAutoMuteSetting": {"largeChatAutoMute": {"isMute": True}}}, "muted"),
+            ({"isRemind": True, "userSetting": {"isRemind": True},
+              "userAutoMuteSetting": {"largeChatAutoMute": {"isMute": False}, "noticeType": 1}}, "normal"),
+            ({"userAutoMuteSetting": {"largeChatAutoMute": {"isMute": False}}}, "unknown"),
+            ({"isRemind": True, "userAutoMuteSetting": {"noticeType": 2, "showTopBanner": False}}, "normal"),
+            ({"isRemind": True, "userAutoMuteSetting": {"botAutoMutes": {"9001": {"isMute": True}}}}, "normal"),
+            ({"userAutoMuteSetting": {"botAutoMutes": {"9001": {"isMute": True}}}}, "unknown"),
+            ({"isRemind": True, "userAutoMuteSetting": {"largeChatAutoMute": {"isMute": 1}}}, "normal"),
+            ({"userAutoMuteSetting": {"largeChatAutoMute": {"isMute": "true"}}}, "unknown"),
         ]
         for info, expected in cases:
             with self.subTest(info=info):
                 self.assertEqual(mute_state(info), expected)
+
+    def test_chat_info_includes_unread_only_when_counters_are_present(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._client = mock.Mock()
+        backend._client.get_chat_info.return_value = {
+            "name": "话题大群",
+            "type": 2,
+            "chatMode": 3,
+            "isRemind": True,
+            "userSetting": {"isRemind": True},
+            "userAutoMuteSetting": {"largeChatAutoMute": {"isMute": True, "muteWay": 1}, "noticeType": 1},
+            "lastThreadPosition": 420,
+            "readThreadPosition": 395,
+            "lastThreadPositionBadgeCount": 1200,
+            "readThreadPositionBadgeCount": 1175,
+        }
+        self.assertEqual(backend.chat_info("6001"), {
+            "name": "话题大群", "last_position": 0, "mute": "muted", "kind": "group", "unread": 25,
+        })
+        backend._client.get_chat_info.return_value = {
+            "name": "普通群",
+            "type": 2,
+            "isRemind": True,
+            "lastMessagePosition": 100,
+            "readPosition": 96,
+            "lastMessagePositionBadgeCount": 90,
+            "readPositionBadgeCount": 86,
+        }
+        self.assertEqual(backend.chat_info("6002"), {
+            "name": "普通群", "last_position": 100, "mute": "normal", "kind": "group", "unread": 4,
+        })
 
     def test_chat_info_keeps_existing_fields_and_returns_the_mute_state(self):
         backend = RealBackend(ROOT, "", "test")
@@ -1491,6 +1536,34 @@ class RealTest(unittest.TestCase):
         response.chats["6001"].userSetting.isMuteAtAll = True
         info = self.gateway.response_to_dict(type(response), response.SerializeToString())["chats"]["6001"]
         self.assertEqual(mute_state(info), "unknown")
+
+        # Pin Chat.userAutoMuteSetting (#150) -> largeChatAutoMute (#1) -> isMute (#1) and Chat.chatMode THREAD_V2 (3).
+        auto_mute_fields = chat_fields["userAutoMuteSetting"].message_type.fields_by_name
+        large_mute_fields = auto_mute_fields["largeChatAutoMute"].message_type.fields_by_name
+        self.assertEqual(chat_fields["userAutoMuteSetting"].number, 150)
+        self.assertEqual((auto_mute_fields["largeChatAutoMute"].number, large_mute_fields["isMute"].number), (1, 1))
+        self.assertEqual(chat_fields["chatMode"].enum_type.values_by_name["THREAD_V2"].number, 3)
+        auto_resp = L.chats.PullChatsByIdsResponse()
+        auto_chat = auto_resp.chats["6002"]
+        auto_chat.name = "大群话题"
+        auto_chat.type = 2
+        auto_chat.chatMode = 3
+        auto_chat.isRemind = True
+        auto_chat.userSetting.isRemind = True
+        auto_chat.userAutoMuteSetting.largeChatAutoMute.isMute = True
+        auto_chat.userAutoMuteSetting.largeChatAutoMute.muteWay = 1
+        auto_chat.userAutoMuteSetting.noticeType = 1
+        auto_chat.lastThreadPosition = 500
+        auto_chat.readThreadPosition = 470
+        auto_chat.lastThreadPositionBadgeCount = 320
+        auto_chat.readThreadPositionBadgeCount = 295
+        auto_info = self.gateway.response_to_dict(type(auto_resp), auto_resp.SerializeToString())["chats"]["6002"]
+        backend = RealBackend(ROOT, self.home.name, "test")
+        backend._client = mock.Mock()
+        backend._client.get_chat_info.return_value = auto_info
+        self.assertEqual(backend.chat_info("6002"), {
+            "name": "大群话题", "last_position": 0, "mute": "muted", "kind": "group", "unread": 25,
+        })
         from larkx_persona.real import _chat_info
         self.assertEqual(_chat_info({"openChatId": "oc_group_123"})["open_chat_id"], "oc_group_123")
         self.assertNotIn("open_chat_id", _chat_info({"openChatId": "chat_123"}))
