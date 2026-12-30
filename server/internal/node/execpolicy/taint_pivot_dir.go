@@ -1,6 +1,7 @@
 package execpolicy
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,9 +16,45 @@ const (
 	maxTaintForItems  = 8
 )
 
+type shellWordVariant struct {
+	text       string
+	dynamic    bool
+	unknownDir bool
+}
+
 type shellWord struct {
-	text    string
-	dynamic bool
+	text     string
+	dynamic  bool
+	variants []shellWordVariant // aligned with scope.dirs.frames when values differ by path
+}
+
+func (w shellWord) allVariants() []shellWordVariant {
+	if len(w.variants) > 0 {
+		return w.variants
+	}
+	return []shellWordVariant{{text: w.text, dynamic: w.dynamic}}
+}
+
+func (w shellWord) variantAt(i int) shellWordVariant {
+	if len(w.variants) == 1 {
+		return w.variants[0]
+	}
+	if i >= 0 && i < len(w.variants) {
+		return w.variants[i]
+	}
+	return shellWordVariant{text: w.text, dynamic: w.dynamic}
+}
+
+func (w shellWord) cutPrefix(prefix string) shellWord {
+	w.text = strings.TrimPrefix(w.text, prefix)
+	if len(w.variants) > 0 {
+		w.variants = slices.Clone(w.variants)
+		for i := range w.variants {
+			v := &w.variants[i]
+			v.text = strings.TrimPrefix(v.text, prefix)
+		}
+	}
+	return w
 }
 
 type dirSlot struct {
@@ -26,23 +63,41 @@ type dirSlot struct {
 }
 
 type shellDirFrame struct {
-	cwd    dirSlot
-	oldCwd dirSlot
-	hasOld bool
-	stack  []dirSlot // pushd stack; top of stack is stack[len(stack)-1]
+	cwd        dirSlot
+	oldCwd     dirSlot
+	hasOld     bool
+	stack      []dirSlot // pushd stack; top of stack is stack[len(stack)-1]
+	bindings   *shellBindings
+	saved      *shellDirFrame // binding snapshot for a temporary command environment
+	dirChanged bool           // changeDirectory ran during the current temporary command
 }
 
 func (f shellDirFrame) clone() shellDirFrame {
-	return shellDirFrame{
-		cwd:    f.cwd,
-		oldCwd: f.oldCwd,
-		hasOld: f.hasOld,
-		stack:  slices.Clone(f.stack),
-	}
+	f.stack = slices.Clone(f.stack)
+	return f
 }
 
 func (f shellDirFrame) equal(o shellDirFrame) bool {
-	return f.cwd == o.cwd && f.oldCwd == o.oldCwd && f.hasOld == o.hasOld && slices.Equal(f.stack, o.stack)
+	if f.cwd != o.cwd || f.oldCwd != o.oldCwd || f.hasOld != o.hasOld || f.saved != o.saved || !slices.Equal(f.stack, o.stack) {
+		return false
+	}
+	return f.bindings == o.bindings || f.bindings != nil && o.bindings != nil &&
+		f.bindings.totalBytes == o.bindings.totalBytes && maps.Equal(f.bindings.values, o.bindings.values)
+}
+
+func (f *shellDirFrame) changeDirectory(target dirSlot) {
+	f.dirChanged = true
+	old, known := f.value("PWD")
+	if !known {
+		old = shellWordVariant{} // Bash stores an empty OLDPWD when PWD was unset.
+	}
+	f.oldCwd, f.hasOld = f.cwd, true
+	if len(target.path) > maxTaintVarBytes {
+		target = dirSlot{unknown: true}
+	}
+	f.cwd = target
+	f.updateBinding("PWD", shellWordVariant{}, false)
+	f.updateBinding("OLDPWD", old, old != dirValue(f.oldCwd))
 }
 
 type shellDirState struct {
@@ -99,38 +154,6 @@ func (s shellDirState) equal(other shellDirState) bool {
 		}
 	}
 	return true
-}
-
-func (s shellDirState) uniqueKnownCwd() (string, bool) {
-	if len(s.frames) == 0 {
-		return "", false
-	}
-	first := s.frames[0].cwd
-	if first.unknown || first.path == "" {
-		return "", false
-	}
-	for _, f := range s.frames[1:] {
-		if f.cwd != first {
-			return "", false
-		}
-	}
-	return first.path, true
-}
-
-func (s shellDirState) uniqueKnownOldCwd() (string, bool) {
-	if len(s.frames) == 0 {
-		return "", false
-	}
-	first := s.frames[0]
-	if !first.hasOld || first.oldCwd.unknown || first.oldCwd.path == "" {
-		return "", false
-	}
-	for _, f := range s.frames[1:] {
-		if !f.hasOld || f.oldCwd != first.oldCwd {
-			return "", false
-		}
-	}
-	return first.oldCwd.path, true
 }
 
 func resolveHomeSlot(scopeHome string, hasScopeHome bool, fallbackHome string) dirSlot {
@@ -227,68 +250,56 @@ func isCDOptionFlag(s string) bool {
 	return true
 }
 
-func (s shellDirState) applyCD(args []shellWord, envScope *shellVarScope, fallbackHome string) (okState, failState shellDirState) {
-	failState = s.clone()
-	var positional []shellWord
-	afterDD := false
-	for _, a := range args {
-		if !afterDD && !a.dynamic {
-			if a.text == "--" {
-				afterDD = true
-				continue
-			}
-			if a.text == "-" {
-				afterDD = true
-				positional = append(positional, a)
-				continue
-			}
-			if isCDOptionFlag(a.text) {
-				continue
-			}
-		}
-		positional = append(positional, a)
-	}
-
-	scopeHome, hasScopeHome := envScope.vals["HOME"]
-	cdpath, hasCDPath := envScope.vals["CDPATH"]
-	oldEnv, hasOldEnv := envScope.vals["OLDPWD"]
-
+func (s shellDirState) applyCD(args []shellWord, fallbackHome string) shellDirState {
 	var next shellDirState
-	for _, f := range s.frames {
-		nf := f.clone()
-		switch len(positional) {
-		case 0:
-			nf.oldCwd, nf.hasOld = nf.cwd, true
-			nf.cwd = resolveHomeSlot(scopeHome, hasScopeHome, fallbackHome)
-		case 1:
-			arg := positional[0]
-			if !arg.dynamic && arg.text == "-" {
-				if nf.hasOld {
-					nf.cwd, nf.oldCwd = nf.oldCwd, nf.cwd
-				} else if hasOldEnv && filepath.IsAbs(oldEnv) {
-					nf.oldCwd, nf.hasOld = nf.cwd, true
-					nf.cwd = dirSlot{path: filepath.Clean(oldEnv)}
-				} else {
-					nf.oldCwd, nf.hasOld = nf.cwd, true
-					nf.cwd = dirSlot{unknown: true}
-				}
-			} else if hasCDPath && cdpath != "" && !arg.dynamic && arg.text != "" &&
-				!filepath.IsAbs(arg.text) && !strings.HasPrefix(arg.text, ".") && !strings.HasPrefix(arg.text, "~") {
-				nf.oldCwd, nf.hasOld = nf.cwd, true
-				nf.cwd = dirSlot{unknown: true}
-			} else {
-				target := resolveDirSlot(arg.text, arg.dynamic, nf.cwd, scopeHome, hasScopeHome, fallbackHome)
-				nf.oldCwd, nf.hasOld = nf.cwd, true
-				nf.cwd = target
-			}
-		default:
-			// Multi-argument forms such as zsh "cd old new" cannot be resolved statically.
-			nf.oldCwd, nf.hasOld = nf.cwd, true
-			nf.cwd = dirSlot{unknown: true}
-		}
-		next.addFrame(nf)
+	for i, f := range s.frames {
+		f.applyCD(args, i, fallbackHome)
+		next.addFrame(f)
 	}
-	return next, failState
+	return next
+}
+
+func (f *shellDirFrame) applyCD(args []shellWord, i int, fallbackHome string) {
+	var positional shellWordVariant
+	count := 0
+	afterDD := false
+	for _, arg := range args {
+		v := arg.variantAt(i)
+		if !afterDD && !v.dynamic && !v.unknownDir {
+			if v.text == "--" {
+				afterDD = true
+				continue
+			}
+			if isCDOptionFlag(v.text) {
+				continue
+			}
+		}
+		positional = v
+		count++
+		afterDD = true
+	}
+	scopeHome, hasScopeHome := f.literalValue("HOME")
+	cdpath, hasCDPath := f.value("CDPATH")
+	target := dirSlot{unknown: true}
+	switch count {
+	case 0:
+		target = resolveHomeSlot(scopeHome, hasScopeHome, fallbackHome)
+	case 1:
+		v := positional
+		if !v.dynamic && !v.unknownDir && v.text == "-" {
+			// Keep the original binding for expansion and +=. Resolve it only
+			// when it is used as a cd operand, relative to this frame's cwd.
+			var hasOld bool
+			v, hasOld = f.value("OLDPWD")
+			if !hasOld {
+				break
+			}
+		}
+		if !(hasCDPath && (cdpath.text != "" || cdpath.unknownDir) && v.text != "" && !filepath.IsAbs(v.text) && !strings.HasPrefix(v.text, ".") && !strings.HasPrefix(v.text, "~")) {
+			target = resolveDirSlot(v.text, v.dynamic || v.unknownDir, f.cwd, scopeHome, hasScopeHome, fallbackHome)
+		}
+	}
+	f.changeDirectory(target)
 }
 
 func parseDirStackIndex(raw string, size int) (idx int, isRot bool, valid bool) {
@@ -321,8 +332,8 @@ func frameToDirList(f shellDirFrame) []dirSlot {
 	return list
 }
 
-func dirListToFrame(list []dirSlot, oldCwd dirSlot, hasOld bool) shellDirFrame {
-	f := shellDirFrame{cwd: list[0], oldCwd: oldCwd, hasOld: hasOld}
+func (f *shellDirFrame) replaceDirStack(list []dirSlot) {
+	f.stack = nil
 	if len(list) > 1 {
 		f.stack = make([]dirSlot, 0, len(list)-1)
 		for i := len(list) - 1; i >= 1; i-- {
@@ -332,11 +343,9 @@ func dirListToFrame(list []dirSlot, oldCwd dirSlot, hasOld bool) shellDirFrame {
 			f.stack = f.stack[len(f.stack)-maxTaintDirStack:]
 		}
 	}
-	return f
 }
 
-func (s shellDirState) applyPushd(args []shellWord, envScope *shellVarScope, fallbackHome string) (okState, failState shellDirState) {
-	failState = s.clone()
+func (s shellDirState) applyPushd(args []shellWord, fallbackHome string) shellDirState {
 	noCD, afterDD := false, false
 	var positional []shellWord
 	for _, a := range args {
@@ -353,56 +362,56 @@ func (s shellDirState) applyPushd(args []shellWord, envScope *shellVarScope, fal
 		positional = append(positional, a)
 	}
 
-	scopeHome, hasScopeHome := envScope.vals["HOME"]
 	var next shellDirState
-	for _, f := range s.frames {
-		nf := f.clone()
+	for i, f := range s.frames {
+		scopeHome, hasScopeHome := f.literalValue("HOME")
 		switch len(positional) {
 		case 0:
+			nf := f.clone()
 			// Bare pushd swaps cwd with the top of the directory stack.
 			if len(nf.stack) > 0 {
 				top := nf.stack[len(nf.stack)-1]
 				nf.stack[len(nf.stack)-1] = nf.cwd
 				if !noCD {
-					nf.oldCwd, nf.hasOld = nf.cwd, true
-					nf.cwd = top
+					nf.changeDirectory(top)
 				}
 			}
+			next.addFrame(nf)
 		case 1:
-			arg := positional[0]
-			if !arg.dynamic && len(arg.text) >= 2 && (arg.text[0] == '+' || arg.text[0] == '-') {
+			v := positional[0].variantAt(i)
+			nf := f.clone()
+			if !v.dynamic && !v.unknownDir && len(v.text) >= 2 && (v.text[0] == '+' || v.text[0] == '-') {
 				list := frameToDirList(nf)
-				if idx, isRot, valid := parseDirStackIndex(arg.text, len(list)); isRot {
+				if idx, isRot, valid := parseDirStackIndex(v.text, len(list)); isRot {
 					if valid && idx > 0 {
 						rotated := append(slices.Clone(list[idx:]), list[:idx]...)
-						if noCD {
-							// Rotate only the stack entries behind cwd.
-							nf = dirListToFrame(append([]dirSlot{nf.cwd}, rotated[1:]...), nf.oldCwd, nf.hasOld)
-						} else {
-							nf = dirListToFrame(rotated, nf.cwd, true)
+						if !noCD {
+							nf.changeDirectory(rotated[0])
 						}
+						nf.replaceDirStack(rotated)
 					}
-					break
+					next.addFrame(nf)
+					continue
 				}
 			}
-			target := resolveDirSlot(arg.text, arg.dynamic, nf.cwd, scopeHome, hasScopeHome, fallbackHome)
+			target := resolveDirSlot(v.text, v.dynamic || v.unknownDir, nf.cwd, scopeHome, hasScopeHome, fallbackHome)
 			if noCD {
 				nf.stack = append(nf.stack, target)
 			} else {
 				nf.stack = append(nf.stack, nf.cwd)
-				nf.oldCwd, nf.hasOld = nf.cwd, true
-				nf.cwd = target
+				nf.changeDirectory(target)
 			}
 			if len(nf.stack) > maxTaintDirStack {
 				nf.stack = nf.stack[len(nf.stack)-maxTaintDirStack:]
 			}
+			next.addFrame(nf)
 		default:
-			nf.oldCwd, nf.hasOld = nf.cwd, true
-			nf.cwd = dirSlot{unknown: true}
+			nf := f.clone()
+			nf.changeDirectory(dirSlot{unknown: true})
+			next.addFrame(nf)
 		}
-		next.addFrame(nf)
 	}
-	return next, failState
+	return next
 }
 
 func (s shellDirState) applyPopd(args []shellWord) (okState, failState shellDirState) {
@@ -422,7 +431,7 @@ func (s shellDirState) applyPopd(args []shellWord) (okState, failState shellDirS
 		positional = append(positional, a)
 	}
 
-	for _, f := range s.frames {
+	for i, f := range s.frames {
 		nf := f.clone()
 		if len(nf.stack) == 0 {
 			failState.addFrame(nf)
@@ -432,31 +441,26 @@ func (s shellDirState) applyPopd(args []shellWord) (okState, failState shellDirS
 			top := nf.stack[len(nf.stack)-1]
 			nf.stack = nf.stack[:len(nf.stack)-1]
 			if !noCD {
-				nf.oldCwd, nf.hasOld = nf.cwd, true
-				nf.cwd = top
+				nf.changeDirectory(top)
 			}
 			okState.addFrame(nf)
 			continue
 		}
-		arg := positional[0]
+		arg := positional[0].variantAt(i)
 		list := frameToDirList(nf)
-		if !arg.dynamic {
+		if !arg.dynamic && !arg.unknownDir {
 			if idx, isRot, valid := parseDirStackIndex(arg.text, len(list)); isRot && valid {
 				removed := append(slices.Clone(list[:idx]), list[idx+1:]...)
 				if idx == 0 && !noCD {
-					nf = dirListToFrame(removed, nf.cwd, true)
-				} else {
-					if idx == 0 {
-						removed[0] = nf.cwd
-					}
-					nf = dirListToFrame(removed, nf.oldCwd, nf.hasOld)
+					nf.changeDirectory(removed[0])
 				}
+				nf.replaceDirStack(removed)
 				okState.addFrame(nf)
 				continue
 			}
 		}
 		failState.addFrame(nf)
-		nf.cwd = dirSlot{unknown: true}
+		nf.changeDirectory(dirSlot{unknown: true})
 		okState.addFrame(nf)
 	}
 	if len(okState.frames) == 0 {
@@ -503,6 +507,36 @@ func (in *taintShellInspector) isDestructiveRM(target string, scope *shellVarSco
 			continue
 		}
 		if isDestructiveRMTarget(target, f.cwd.path, in.baseCwd, in.home) {
+			return true
+		}
+	}
+	return false
+}
+
+func (in *taintShellInspector) isDestructiveRMWord(w shellWord, scope *shellVarScope) bool {
+	if len(w.variants) == 0 {
+		return in.isDestructiveRM(w.text, scope)
+	}
+	aligned := scope != nil && len(w.variants) == len(scope.dirs.frames)
+	for i, v := range w.variants {
+		if v.unknownDir {
+			if isRelativeRMTarget(v.text) || isDestructiveRMTarget(v.text, "", in.baseCwd, in.home) {
+				return true
+			}
+			continue
+		}
+		if aligned {
+			f := scope.dirs.frames[i]
+			if f.cwd.unknown {
+				if isRelativeRMTarget(v.text) || isDestructiveRMTarget(v.text, "", in.baseCwd, in.home) {
+					return true
+				}
+			} else if isDestructiveRMTarget(v.text, f.cwd.path, in.baseCwd, in.home) {
+				return true
+			}
+			continue
+		}
+		if in.isDestructiveRM(v.text, scope) {
 			return true
 		}
 	}
@@ -685,6 +719,23 @@ func (in *taintShellInspector) isDestructiveDevice(path string, scope *shellVarS
 	return false
 }
 
+func (in *taintShellInspector) isDestructiveDeviceVariant(path string, unknownDir bool, scope *shellVarScope) bool {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return false
+	}
+	if isDestructiveBlockDevice(p) {
+		return true
+	}
+	if filepath.IsAbs(p) {
+		return false
+	}
+	if unknownDir {
+		return isLikelyBlockDeviceRelPath(p)
+	}
+	return in.isDestructiveDevice(p, scope)
+}
+
 func (in *taintShellInspector) isCredPath(raw string, scope *shellVarScope) bool {
 	p := strings.TrimSpace(raw)
 	if p == "" {
@@ -719,35 +770,100 @@ func (in *taintShellInspector) isCredPath(raw string, scope *shellVarScope) bool
 	return false
 }
 
-func (in *taintShellInspector) argReferencesCredentialInScope(v string, scope *shellVarScope) bool {
+func (in *taintShellInspector) isCredPathVariant(raw string, unknownDir bool, scope *shellVarScope) bool {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return false
+	}
+	if isCredentialPath(p, in.home) {
+		return true
+	}
+	if filepath.IsAbs(p) || strings.HasPrefix(p, "~") {
+		return false
+	}
+	if unknownDir {
+		return isUnknownDirCredentialRelPath(p, in.home)
+	}
+	return in.isCredPath(p, scope)
+}
+
+func (in *taintShellInspector) isCredPathWord(w shellWord, scope *shellVarScope) bool {
+	if len(w.variants) == 0 {
+		return in.isCredPath(w.text, scope)
+	}
+	aligned := scope != nil && len(w.variants) == len(scope.dirs.frames)
+	for i, v := range w.variants {
+		if v.unknownDir {
+			if in.isCredPathVariant(v.text, true, scope) {
+				return true
+			}
+			continue
+		}
+		if aligned {
+			f := scope.dirs.frames[i]
+			p := strings.TrimSpace(v.text)
+			if p == "" {
+				continue
+			}
+			if isCredentialPath(p, in.home) {
+				return true
+			}
+			if filepath.IsAbs(p) || strings.HasPrefix(p, "~") {
+				continue
+			}
+			if f.cwd.unknown {
+				if isUnknownDirCredentialRelPath(p, in.home) {
+					return true
+				}
+			} else if f.cwd.path != "" {
+				var resolved string
+				if f.cwd.path == "~" || strings.HasPrefix(f.cwd.path, "~/") {
+					resolved = f.cwd.path + "/" + p
+				} else {
+					resolved = filepath.Join(f.cwd.path, p)
+				}
+				if isCredentialPath(resolved, in.home) {
+					return true
+				}
+			}
+			continue
+		}
+		if in.isCredPath(v.text, scope) {
+			return true
+		}
+	}
+	return false
+}
+
+func (in *taintShellInspector) argReferencesCredentialVariant(v string, unknownDir bool, scope *shellVarScope) bool {
 	v = strings.TrimSpace(v)
 	if strings.HasPrefix(v, "@") || strings.HasPrefix(v, "<") {
-		return in.isCredPath(v[1:], scope)
+		return in.isCredPathVariant(v[1:], unknownDir, scope)
 	}
 	if _, rhs, ok := strings.Cut(v, "=@"); ok {
-		return in.isCredPath(rhs, scope)
+		return in.isCredPathVariant(rhs, unknownDir, scope)
 	}
 	if _, rhs, ok := strings.Cut(v, "=<"); ok {
-		return in.isCredPath(rhs, scope)
+		return in.isCredPathVariant(rhs, unknownDir, scope)
 	}
 	// Plain data payloads without @/< are not resolved against cwd so literal bodies
 	// such as JSON payloads do not false-positive when cwd is inside a dot-directory.
 	return isCredentialPath(v, in.home)
 }
 
-func (in *taintShellInspector) isCredentialReadCommandInScope(prog string, args []string, scope *shellVarScope) bool {
+func (in *taintShellInspector) isCredentialReadCommandInScope(prog string, words []shellWord, scope *shellVarScope) bool {
 	switch prog {
 	case "env", "printenv":
 		return true
 	case "security":
-		for _, a := range args {
-			if !strings.HasPrefix(a, "-") {
-				return a == "find-generic-password" || a == "find-internet-password" || a == "dump-keychain"
+		for _, w := range words {
+			if !strings.HasPrefix(w.text, "-") {
+				return w.text == "find-generic-password" || w.text == "find-internet-password" || w.text == "dump-keychain"
 			}
 		}
 	case "cat", "head", "tail", "less", "more", "base64", "xxd", "od", "grep", "awk", "sed", "jq", "cp", "tar", "zip", "gzip":
-		return slices.ContainsFunc(args, func(a string) bool {
-			return !strings.HasPrefix(a, "-") && in.isCredPath(a, scope)
+		return slices.ContainsFunc(words, func(w shellWord) bool {
+			return !strings.HasPrefix(w.text, "-") && in.isCredPathWord(w, scope)
 		})
 	}
 	return false
