@@ -210,9 +210,27 @@ function persistHubDirectory(): void {
   void store().update({ recentHubs, hubLabels: Object.fromEntries(hubLabels) });
 }
 
+function routeMemberAddresses(route: SavedHubRoute | undefined): readonly string[] {
+  if (!route) return [];
+  const members = new Set<string>();
+  for (const candidate of [...(route.alt ?? []), ...(route.via ?? [])]) {
+    const value = candidate.trim();
+    if (value && value !== route.primary) members.add(value);
+  }
+  return [...members];
+}
+
+function routeMatchesAddress(route: SavedHubRoute | undefined, address: string): boolean {
+  return Boolean(route && (route.primary === address || routeMemberAddresses(route).includes(address)));
+}
+
+function findSavedHubRoute(address: string): SavedHubRoute | undefined {
+  return hubRoutes[address] ?? Object.values(hubRoutes).find(route => routeMatchesAddress(route, address));
+}
+
 function retainedHub(address: string): KeptHub | undefined {
   return hubViews.get(address) ?? hubViews.views.find(kept =>
-    kept.owner.url.href === address || kept.route?.alt?.includes(address));
+    kept.owner.url.href === address || routeMatchesAddress(kept.route, address));
 }
 
 function syncKnownHubs(entries: readonly HubHandoffEntry[]): void {
@@ -223,7 +241,7 @@ function syncKnownHubs(entries: readonly HubHandoffEntry[]): void {
     limit: hubViews.limit,
     replacedInSetup,
     activeKey: hubViews.active?.key,
-    resolvePrimary: address => retainedHub(address)?.key ?? Object.values(hubRoutes).find(route => route.alt?.includes(address))?.primary,
+    resolvePrimary: address => retainedHub(address)?.key ?? findSavedHubRoute(address)?.primary,
     isRetained: address => Boolean(retainedHub(address)),
     onRemoved: address => {
       const kept = retainedHub(address);
@@ -455,7 +473,7 @@ const hubSwitcher = new HubSwitcher({
   resolve: async target => {
     const cached = retainedHub(target.url.href);
     if (cached?.usable()) return { hub: cached.owner, route: cached.route };
-    const targetRoute = hubRoutes[target.url.href] ?? Object.values(hubRoutes).find(route => route.alt?.includes(target.url.href));
+    const targetRoute = findSavedHubRoute(target.url.href);
     const next = targetRoute ? await pickSavedRoute(targetRoute) ?? target : target;
     return { hub: next, route: targetRoute };
   },
@@ -990,11 +1008,11 @@ async function prewarmRecentHubs(): Promise<void> {
       if (quitting || switchingHub || hubViews.views.length >= hubViews.limit) break;
       const primary = parseHubAddress(key);
       if (retainedHub(primary.url.href) || !recentHubs.includes(key)) continue;
-      const route = hubRoutes[primary.url.href];
+      const route = findSavedHubRoute(primary.url.href);
       const signal = AbortSignal.timeout(10_000);
       try {
         const owner = route ? await pickSavedRoute(route, signal) ?? primary : primary;
-        if (signal.aborted || quitting || switchingHub || retainedHub(owner.url.href) || !recentHubs.includes(key)) continue;
+        if (signal.aborted || quitting || switchingHub || retainedHub(owner.url.href) || (route && retainedHub(route.primary)) || !recentHubs.includes(key)) continue;
         const candidate = await createHubView(owner, route, undefined, true, signal);
         const kept = candidate && keptWindows.get(candidate);
         if (!kept) continue;
@@ -1179,7 +1197,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     if (shellOwners.has(kept.key)) multiHub.removeHub(kept.key);
     shellOwners.set(kept.key, kept);
     multiHub.setHubLabel(kept.key, deriveHubLabel(owner, hubLabels, undefined, kept.key));
-    multiHub.setHubAliases(kept.key, [kept.key, kept.owner.url.href, ...(kept.route?.alt ?? [])]);
+    multiHub.setHubAliases(kept.key, [kept.key, kept.owner.url.href, ...routeMemberAddresses(kept.route)]);
     multiHub.setBadge(kept.key, initialBadge);
     multiHub.setIsland(kept.key, initialIsland);
     if (initialRoster) multiHub.setRoster(kept.key, initialRoster);
