@@ -269,8 +269,10 @@ data class ExtensionDependency(
 )
 
 /**
- * Extension points it opens to other extensions: they contribute under contributes["<this id>.<point id>"] and depend
- * on it.
+ * Extension points it opens to other extensions: they contribute under contributes["<this id>.<point id>"].
+ * Contributing is optional and does not require depends: when the owner is absent, disabled, unready, lacks the point
+ * or rejects an item's schema, the contributor stays ready and the registration is simply not delivered. If the owner
+ * is listed in depends, those same cases block the contributor with needs_setup as before.
  */
 @Serializable
 data class ExtensionExports(

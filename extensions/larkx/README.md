@@ -168,16 +168,19 @@ The hook runs on a channel RPC worker after claiming the ref. `channel.send` han
 
 A separate extension can deliver `/agent` answers itself (for example through an official API that shows a native AI mark) and claim the answer over larkx's HTTP API. There is no new setting: installing and enabling an extension that registers at the `outbound_sender` extension point turns it on; disabling or uninstalling that registration returns larkx to its regular suffix sender.
 
-larkx opens the point in its manifest (`exports.extension_points`, id `outbound_sender`, version 1). The caller's manifest declares the dependency, the contribution and the call scope:
+larkx opens the point in its manifest (`exports.extension_points`, id `outbound_sender`, version 1). The caller's manifest declares the contribution and the call scope; `depends` is optional:
 
 ```json
 {
   "id": "example-sender",
-  "depends": [{"id": "larkx"}],
   "permissions": {"hub": ["extensions.call:larkx"]},
   "contributes": {"larkx.outbound_sender": [{"id": "default"}]}
 }
 ```
+
+Omit `depends` when the sender can do its other work without larkx: it starts normally, and the registration is simply inactive until larkx is installed and enabled (and becomes inactive again when larkx is disabled or uninstalled, without restarting the sender). Write `depends` only when the extension cannot run at all without larkx; then a missing or disabled larkx puts the whole extension into `needs_setup`, and switching larkx off asks for dependents. Optional registration needs a hub build containing it (`engines.persona` `>=202612310000`); older hubs reject a contribution without `depends`, so callers targeting them must keep `depends`.
+
+When larkx is not installed, the HTTP call fails. The claim loop should wait between failed attempts (for example exponential backoff capped at a minute or two) instead of polling in a tight loop; once larkx is present, the long-poll claim (`wait=25`) keeps the loop idle until an answer is offered.
 
 The hub authorizes the call with the caller's own token and forwards it to larkx with `X-Persona-Role: extension` and `X-Persona-Device: extension:example-sender`. larkx accepts only that role and an id that is currently registered; `full` devices, read-only devices, other extensions and unknown ids get 403. The forwarded path has the `/api/v1/extensions/larkx` prefix removed, so the routes below are the paths larkx serves.
 

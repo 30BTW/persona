@@ -180,7 +180,9 @@ func (g *dependencyGraph) problems(id string) []string {
 	}
 	for _, point := range sortedKeys(p.Manifest.Contributes) {
 		owner, name, ok := SplitExported(point)
-		if !ok {
+		// A registration without depends is optional: a missing point or rejected schema only hides the
+		// contribution instead of blocking the contributor.
+		if !ok || !p.Full.DependsOn(owner) {
 			continue
 		}
 		exporter := g.nodes[owner]

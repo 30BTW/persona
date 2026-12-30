@@ -158,9 +158,6 @@ func (m *Manifest) validateModel() []error {
 		if owner == m.ID {
 			bad("contributes.%s: its own exported point", name)
 		}
-		if !m.DependsOn(owner) {
-			bad("contributes.%s: contributes to %s, which is not in depends", name, owner)
-		}
 		var items []json.RawMessage
 		if err := json.Unmarshal(m.Contributes[name], &items); err != nil || len(items) == 0 {
 			bad("contributes.%s: a list, not empty", name)
@@ -359,16 +356,26 @@ func (r *Registry) ContributionsToContext(ctx context.Context, exporter string) 
 	}
 	for _, id := range sortedKeys(g.nodes) {
 		p := g.nodes[id]
-		if id == exporter || !p.Full.DependsOn(exporter) || !g.ready(id) {
+		if id == exporter || !g.ready(id) {
 			continue
 		}
 		for _, point := range sortedKeys(p.Manifest.Contributes) {
 			owner, name, ok := SplitExported(point)
-			if !ok || owner != exporter || ex.Full.Exported(name) == nil {
+			if !ok || owner != exporter {
+				continue
+			}
+			ep := ex.Full.Exported(name)
+			if ep == nil {
+				continue
+			}
+			raw := p.Manifest.Contributes[point]
+			if checkExported(ep, raw) != nil {
+				// Without a depends edge the contributor is not blocked by a bad registration; the exporter simply
+				// does not receive items the point's schema rejects.
 				continue
 			}
 			var items []json.RawMessage
-			if json.Unmarshal(p.Manifest.Contributes[point], &items) != nil {
+			if json.Unmarshal(raw, &items) != nil {
 				continue
 			}
 			for _, it := range items {

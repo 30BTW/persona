@@ -41,6 +41,10 @@ func TestModelManifests(t *testing.T) {
 			m["depends"] = []any{map[string]any{"id": "other"}}
 			m["contributes"].(map[string]any)["other.sources"] = []any{map[string]any{"id": "a"}}
 		},
+		// Registering at another extension's point does not require a hard dependency on it.
+		func(m map[string]any) {
+			m["contributes"].(map[string]any)["other.sources"] = []any{map[string]any{"id": "a"}}
+		},
 	}
 	for i, change := range ok {
 		if _, err := Parse(with(t, change)); err != nil {
@@ -50,10 +54,7 @@ func TestModelManifests(t *testing.T) {
 	bad := map[string]func(m map[string]any){
 		"depends on itself": func(m map[string]any) { m["depends"] = []any{map[string]any{"id": "example-notes"}} },
 		"a bad range":       func(m map[string]any) { m["depends"] = []any{map[string]any{"id": "other", "version": "^1"}} },
-		"not in depends": func(m map[string]any) {
-			m["contributes"].(map[string]any)["other.sources"] = []any{map[string]any{"id": "a"}}
-		},
-		"a dotted name": func(m map[string]any) { m["contributes"].(map[string]any)["a.b.c"] = []any{map[string]any{"id": "a"}} },
+		"a dotted name":     func(m map[string]any) { m["contributes"].(map[string]any)["a.b.c"] = []any{map[string]any{"id": "a"}} },
 		"an exported schema without id": func(m map[string]any) {
 			m["exports"] = map[string]any{"extension_points": []any{map[string]any{"id": "s", "version": 1,
 				"schema": map[string]any{"type": "object", "properties": map[string]any{"url": map[string]any{"type": "string"}}}}}}
