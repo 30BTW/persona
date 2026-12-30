@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	memorypurge "github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
@@ -187,6 +188,15 @@ func (e *Engine) Day(chatID, day string) (msgs []DayMessage, prev, next string, 
 	if _, perr := time.Parse("2006-01-02", day); perr != nil {
 		return nil, "", "", ErrNotFound
 	}
+	if e.ArchiveHidden(KindChat, chatID) {
+		return nil, "", "", ErrNotFound
+	}
+	revision := memorypurge.Revision()
+	defer func() {
+		if revision != memorypurge.Revision() {
+			msgs, prev, next, err = nil, "", "", memorypurge.ErrRevoked
+		}
+	}()
 	s := e.Store
 	s.lockArchive()
 	defer s.unlockArchive()

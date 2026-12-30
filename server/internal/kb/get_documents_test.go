@@ -21,7 +21,7 @@ func TestGetDocumentsLimitsAndCache(t *testing.T) {
 	hide := func(s bool, c string) bool { return DocSensitive(s, c) }
 	before, full := st.itemMeta.reads.Load(), st.itemFullReads.Load()
 	for range 2 {
-		got, err := st.GetDocuments(t.Context(), p, hide)
+		got, err := st.GetDocuments(t.Context(), p, hide, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -33,7 +33,7 @@ func TestGetDocumentsLimitsAndCache(t *testing.T) {
 		}
 	}
 	p.IncludeBody = true
-	got, err := st.GetDocuments(t.Context(), p, hide)
+	got, err := st.GetDocuments(t.Context(), p, hide, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestGetDocumentsLimitsAndCache(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, err = st.GetDocuments(ctx, p, func(bool, string) bool { cancel(); return false })
+	_, err = st.GetDocuments(ctx, p, func(bool, string) bool { cancel(); return false }, nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancel: %v", err)
 	}

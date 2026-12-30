@@ -21,6 +21,9 @@ func kbDocHiddenForGrant(grant DocGrant, sensitive bool, category string) bool {
 }
 
 func kbEntityHiddenForGrant(e *kb.Engine, grant DocGrant, kind, id string) bool {
+	if e.ArchiveHidden(kind, id) {
+		return true
+	}
 	sens, cat, ok := e.EntitySensitivity(kind, id)
 	return ok && kbDocHiddenForGrant(grant, sens, cat)
 }

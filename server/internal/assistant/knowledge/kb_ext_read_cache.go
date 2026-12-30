@@ -365,7 +365,8 @@ func doExtRead[T any](
 	}
 	grant := c.kbRPCReaderGrant(ctx)
 	grantMask, cacheable := docGrantCacheKey(grant)
-	if !cacheable {
+	fenced := e != nil && e.ArchiveFence != nil && len(e.ArchiveFence()) > 0
+	if !cacheable || fenced {
 		release, err := c.acquireExtReadGate(ctx, e)
 		if err != nil {
 			return nil, kbRPCError(err)
@@ -443,7 +444,7 @@ func doExtRead[T any](
 			if runErr == nil && out != nil {
 				shared = clone(out)
 				curMask, curCacheable := docGrantCacheKey(c.kbRPCReaderGrant(ctx))
-				if curCacheable && curMask == grantMask && e.Store.MutationVersion() == curVer {
+				if curCacheable && curMask == grantMask && e.Store.MutationVersion() == curVer && (e.ArchiveFence == nil || len(e.ArchiveFence()) == 0) {
 					r.put(key, curVer, r.now().Add(r.cacheTTL()), cost(shared), shared)
 				}
 			}

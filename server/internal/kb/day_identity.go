@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	memorypurge "github.com/nwverse/persona/server/internal/assistant/memorycontrols/purge"
 	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
@@ -40,6 +41,15 @@ func sourceArchivedAuthorType(t kbwire.SourceAuthorType) kbwire.SourceAuthorType
 // DayWithIdentity reads a day and its receipt metadata under the archive locks.
 // Legacy receipts only contain timestamps; those cannot establish a message ID.
 func (e *Engine) DayWithIdentity(chatID, day string) (msgs []DayMessage, prev, next string, identity DayIdentity, err error) {
+	if e.ArchiveHidden(KindChat, chatID) {
+		return nil, "", "", DayIdentity{}, ErrNotFound
+	}
+	revision := memorypurge.Revision()
+	defer func() {
+		if revision != memorypurge.Revision() {
+			msgs, prev, next, identity, err = nil, "", "", DayIdentity{}, memorypurge.ErrRevoked
+		}
+	}()
 	s := e.Store
 	s.lockArchive()
 	defer s.unlockArchive()

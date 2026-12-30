@@ -319,6 +319,9 @@ func (e *Engine) bodylessItemsFiltered(ctx context.Context, kinds []string, excl
 			if strings.TrimSpace(it.URL) == "" || itemHasBody(it) || it.BodyHash != "" {
 				continue
 			}
+			if e.ArchiveHidden(k, it.ID) {
+				continue
+			}
 			owner := it.Source
 			if needOwner && owner == "" && it.Where != "" {
 				var known bool
