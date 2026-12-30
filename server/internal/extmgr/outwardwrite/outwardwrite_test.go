@@ -174,3 +174,24 @@ func TestRapidPreviewEditMatchesBody(t *testing.T) {
 		}
 	})
 }
+
+func TestConnectorPrivacyTextMergesPreviewOnlyAndExpandedBodies(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		argsText string
+		preview  *proto.ApprovalMessagePreview
+		want     string
+	}{
+		{"nil_preview", "hello", nil, "hello"},
+		{"same_body_not_duplicated", "hello", &proto.ApprovalMessagePreview{Body: "hello"}, "hello"},
+		{"preview_only_subject_and_body", "", &proto.ApprovalMessagePreview{Subject: "Ref", Body: "forwarded body"}, "Ref\nforwarded body"},
+		{"expanded_preview_appended", "note", &proto.ApprovalMessagePreview{Subject: "Ref", Body: "forwarded body"}, "note\nRef\nforwarded body"},
+		{"blank_preview_ignored", "", &proto.ApprovalMessagePreview{Subject: " ", Body: "\t"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := outwardwrite.ConnectorPrivacyText(tc.argsText, tc.preview); got != tc.want {
+				t.Fatalf("ConnectorPrivacyText(%q, %+v) = %q, want %q", tc.argsText, tc.preview, got, tc.want)
+			}
+		})
+	}
+}

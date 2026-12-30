@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"runtime"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -95,6 +96,41 @@ func CleanupIf(ok bool, args json.RawMessage) {
 	if ok {
 		Cleanup(args)
 	}
+}
+
+// HasLocalFiles reports whether args carries a non-empty value for any
+// LocalFileArgs parameter declared by the connector owning name.
+func HasLocalFiles(owner Owner, name string, args json.RawMessage) bool {
+	if owner == nil || len(args) == 0 {
+		return false
+	}
+	c := owner.Owner(name)
+	if c == nil || len(c.Manifest().LocalFileArgs) == 0 {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(args, &fields) != nil {
+		return false
+	}
+	for _, declared := range c.Manifest().LocalFileArgs {
+		for k, raw := range fields {
+			if !strings.EqualFold(k, declared) {
+				continue
+			}
+			var single string
+			if json.Unmarshal(raw, &single) == nil {
+				if strings.TrimSpace(single) != "" {
+					return true
+				}
+				continue
+			}
+			var list []json.RawMessage
+			if json.Unmarshal(raw, &list) == nil && len(list) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // MediaError is a model-facing refusal that must not open a confirmation card.

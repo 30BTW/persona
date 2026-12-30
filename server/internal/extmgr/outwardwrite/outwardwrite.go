@@ -62,6 +62,24 @@ func MentionsEveryone(sent string) bool {
 	return strings.TrimSpace(sent) != "" && proto.MessagePreviewMentionsEveryone(&proto.ApprovalMessagePreview{Body: sent})
 }
 
+// ConnectorPrivacyText merges raw argument text with any preview subject or body not already covered by argsText,
+// so reference-only forwards and expanded previews are screened without duplicating identical argument text.
+func ConnectorPrivacyText(argsText string, preview *proto.ApprovalMessagePreview) string {
+	if preview == nil {
+		return argsText
+	}
+	var parts []string
+	if argsText != "" {
+		parts = append(parts, argsText)
+	}
+	for _, s := range []string{preview.Subject, preview.Body} {
+		if s = strings.TrimSpace(s); s != "" && !strings.Contains(argsText, s) {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
 // PreviewWithEdit builds the preview and decides whether one complete top-level text field may be edited.
 // It returns the same field and text the card and writeback use.
 func PreviewWithEdit(name, extName string, args json.RawMessage, fields, editableFields []string) (preview *proto.ApprovalMessagePreview, complete bool, editField, editText string) {

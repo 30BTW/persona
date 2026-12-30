@@ -86,7 +86,7 @@ func buildConnectorDurable(
 		return nil
 	}
 	d = d.WithOrigin(by.machine, by.session).
-		WithPolicy(class, privacyReview, false).
+		WithPolicy(class, ix.Private, false).
 		WithOccurrence(ix.ID, ix.CreatedAt, ix.ExpiresAt).
 		WithOutcomeText("", denied, unanswered)
 	return &d

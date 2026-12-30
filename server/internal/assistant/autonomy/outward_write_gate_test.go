@@ -282,4 +282,20 @@ func TestOutwardGateMatchesTheWrite(t *testing.T) {
 			}
 		})
 	}
+	t.Run("non-outward requires review", func(t *testing.T) {
+		ix := proto.Interaction{
+			ID: "ix-non-outward-review", MachineID: "srv", SessionID: "main-1", Kind: proto.IxPermission, ToolName: "mail_move",
+			Summary: "Move mail", RequiresReview: true, ExpiresAt: time.Now().Add(time.Minute),
+		}
+		if proto.AutonomousAllowed(ix, AutonomousCardResolution(proto.IxPermission), time.Now()) {
+			t.Fatal("proto.AutonomousAllowed must reject RequiresReview on non-outward cards")
+		}
+		private := func() bool { return false }
+		if got := EvaluatePreparedCard(caller, ix, private, nil, approval.Operation{}); got.Allowed() {
+			t.Errorf("EvaluatePreparedCard allowed non-outward RequiresReview card (%s)", got.Reason())
+		}
+		if got := EvaluateHubCard(caller, ix, false, private); got.Allowed() {
+			t.Errorf("EvaluateHubCard allowed non-outward RequiresReview card (%s)", got.Reason())
+		}
+	})
 }

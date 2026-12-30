@@ -85,7 +85,7 @@ func denyOutboundSender(ix proto.Interaction, allowUserSender bool) string {
 // preview checks below govern autonomous eligibility (matching message_send).
 func outwardNeedsOwnerReview(ix proto.Interaction, allowOutwardMCPReview bool) bool {
 	if !ix.IsOutwardCard() {
-		return false
+		return ix.RequiresReview
 	}
 	if ix.RequiresReview && strings.ToLower(canonicalInnerTool(ix.ToolName)) != "message_send" {
 		if !(allowOutwardMCPReview && ix.MessagePreview != nil && ix.MessagePreview.Channel == "mcp_outward" &&

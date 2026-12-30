@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extmgr/mailhost"
+	"github.com/nwverse/persona/server/internal/extmgr/outwardwrite"
 	"github.com/nwverse/persona/server/internal/extmgr/sandboxmedia"
 	"github.com/nwverse/persona/server/internal/extmgr/sourceguard"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -147,38 +148,41 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 			return proto.TextResult(relayErr.Error(), true)
 		}
 	}
-	// A standing send rule never releases files. Ask about this send first,
-	// then confirm the exact files and recipients in the mail connector.
-	files := mailHasAttachments(name, args)
-	if inSpace(h.askerCwd(by)) || files {
+	// A standing send rule never releases files; confirm each send in spaces or with attachments.
+	files, cwd := mailHasAttachments(name, args) || sandboxmedia.HasLocalFiles(h.connectors, name, args), h.askerCwd(by)
+	if inSpace(cwd) || files {
 		ctx = connector.ConfirmEach(ctx)
 	}
-	// The ledger of what went out (sent_ledger.go) is told of the write with this ctx: who asked, and the card the user answered.
-	trace := &sentTrace{by: by}
-	ctx = context.WithValue(ctx, sentTraceKey{}, trace)
+	ctx = context.WithValue(ctx, sentTraceKey{}, &sentTrace{by: by})
 	var moveCall *mailMoveCall
 	if name == mailwire.ToolMove {
 		moveCall = newMailMoveCall()
 		ctx = context.WithValue(ctx, mailMoveKey{}, moveCall)
 	}
 	class := connectorApprovalDecisionClass(name, args)
-	privacyReview := false
-	if class == proto.DecisionOutward {
-		if content := connectorPrivacyText(args); content != "" {
-			ctx = connector.WithOutboundPrivacy(ctx, func(ctx context.Context) bool {
-				check, cancel := context.WithTimeout(ctx, 5*time.Second)
-				defer cancel()
-				res, err := buswire.Call(check, assistantCaller(h.callAssistant), assistantwire.OutboundPrivacyMethod,
-					assistantwire.OutboundPrivacyParams{Text: content})
-				if err != nil {
-					h.logf("outbound privacy check unavailable for %s: %v", name, err)
-					privacyReview = false
-					return false
-				}
-				privacyReview = !res.Clear
-				return privacyReview
-			})
+	privacyReview, privacyChecked, screenedText, argsText := false, false, "", ""
+	screenPrivacy := func(ctx context.Context, text string) bool {
+		if text == "" || h.opts.Assistant == nil || (privacyChecked && text == screenedText) {
+			return text != "" && privacyReview
 		}
+		privacyChecked, screenedText = true, text
+		check, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		res, err := buswire.Call(check, assistantCaller(h.callAssistant), assistantwire.OutboundPrivacyMethod,
+			assistantwire.OutboundPrivacyParams{Text: text})
+		if err != nil {
+			h.logf("outbound privacy check unavailable for %s: %v", name, err)
+			privacyReview = false
+			return false
+		}
+		privacyReview = !res.Clear
+		return privacyReview
+	}
+	if class == proto.DecisionOutward {
+		argsText = connectorPrivacyText(args)
+		ctx = connector.WithOutboundPreviewCheck(ctx, func(ctx context.Context, preview *proto.ApprovalMessagePreview) bool {
+			return screenPrivacy(ctx, outwardwrite.ConnectorPrivacyText(argsText, preview))
+		})
 	}
 	if err := sandboxmedia.VerifyCleanup(h.userLang(), args); err != nil {
 		return proto.TextResult(err.Error(), true)
@@ -191,8 +195,11 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 		sandboxmedia.CleanupIf(!immediate.IsError, args)
 		return *immediate
 	}
-	summary := prep.Summary()
-	workspace := connector.WorkspaceOperation(name) != ""
+	summary, preview := prep.Summary(), prep.Preview()
+	if preview != nil && len(preview.Attachments) > 0 {
+		files, ctx = true, connector.ConfirmEach(ctx)
+	}
+	confirmEach, workspace := connector.ConfirmsEach(ctx), connector.WorkspaceOperation(name) != ""
 	if workspace {
 		var change wire.WorkspaceApplyRequest
 		if json.Unmarshal(prep.Input(), &change) != nil {
@@ -200,34 +207,33 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 		}
 		summary = string(change.ObjectRef) + " · " + string(change.ApprovalSummary) + "\n\n" + summary
 	}
+	if class == proto.DecisionOutward && !privacyReview && !confirmEach && !files && !workspace {
+		screenPrivacy(ctx, outwardwrite.ConnectorPrivacyText(argsText, preview))
+	}
 	if privacyReview {
 		summary = i18n.T(h.userLang(), "assistant-outbound.privacy_review") + "\n\n" + summary
 	}
+	ownerOnly := privacyReview || files || confirmEach || inSpace(cwd) || workspace
 	now := time.Now().UTC()
 	ix := proto.Interaction{
 		ID: "ix_" + randomHex(6), MachineID: by.machine, SessionID: by.session,
 		Kind: proto.IxPermission, ToolName: name, Summary: summary, Format: prep.Format(), ToolInput: prep.Input(),
-		SessionTitle: "Persona", Cwd: h.askerCwd(by),
+		SessionTitle: "Persona", Cwd: cwd,
 		DecisionClass: class, OutwardWrite: class == proto.DecisionOutward, Private: privacyReview || files,
-		MessagePreview: prep.Preview(),
-		CreatedAt:      now, ExpiresAt: now.Add(15 * time.Minute),
+		MessagePreview: preview, CreatedAt: now, ExpiresAt: now.Add(15 * time.Minute),
 	}
 	ix.EnforceMessagePreviewReviewFloor()
-	var (
-		followRule connector.UserRule
-		canFollow  bool
-	)
+	var followRule connector.UserRule
+	var canFollow bool
 	if !privacyReview {
 		followRule, canFollow = h.clubFollowCardRule(ctx, by, name, prep.Input())
 	}
 	if canFollow {
 		yes := true
-		ix.AlwaysLabel = clubFollowAlwaysLabel
-		ix.AlwaysHonored = &yes
+		ix.AlwaysLabel, ix.AlwaysHonored = clubFollowAlwaysLabel, &yes
 	} else if !workspace && !files {
 		ix.AutoAllowOptions = h.autoAllowOptions(ctx, by, name, prep.Input(), privacyReview)
 	}
-	confirmEach := connector.ConfirmsEach(ctx)
 	moveSummary := ""
 	if moveCall != nil {
 		moveSummary = moveCall.summary
@@ -236,15 +242,11 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 	deniedText := "The user declined " + name + "."
 	unansweredText := prompts.RenderOutboundUnanswered(prompts.OutboundUnanswered{Outcome: proto.OutcomeUnanswered, Nothing: name + " did not run"})
 	durable := buildConnectorDurable(by, name, prep, origin, class, confirmEach, privacyReview, canFollow, summary, moveSummary, ix, deniedText, unansweredText)
-	var (
-		applyMu     sync.Mutex
-		applyResult *proto.ToolResult
-		appliedOK   bool
-	)
+	var applyMu sync.Mutex
+	var applyResult *proto.ToolResult
+	var appliedOK bool
 	op := approval.Operation{
-		Denied:     deniedText,
-		Unanswered: unansweredText,
-		Durable:    durable,
+		Denied: deniedText, Unanswered: unansweredText, OwnerOnly: ownerOnly, Durable: durable,
 		Discard: func(_ context.Context, _ string) {
 			prep.Discard()
 			sandboxmedia.Cleanup(args)
@@ -253,12 +255,9 @@ func (h *Manager) callConnector(ctx context.Context, by asker, name string, args
 			if err := applyCtx.Err(); err != nil {
 				return "", fmt.Errorf("%w: %v", approval.ErrNotApplied, err)
 			}
-			// The card may wait up to 15 minutes: re-check host files and the
-			// staged copies before the write. The relay dir is removed only
-			// after a definite result; a failed or unknown send keeps the copy
-			// so the extension's idempotent retry can read it, and the TTL/startup
-			// sweep reclaims it later.
-			if !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) && !(!privacyReview && !confirmEach && !inSpace(ix.Cwd) && proto.AutonomousAllowed(ix, r, time.Now())) {
+			// Re-check owner confirmation and staged host copies before the write; a failed or unknown
+			// send keeps the relay copy for idempotent retry and lets the TTL/startup sweep reclaim it.
+			if !r.UserAllowed() && !proto.MaintenanceAllowed(ix, r, time.Now()) && !(!ownerOnly && proto.AutonomousAllowed(ix, r, time.Now())) {
 				return "", fmt.Errorf("%w: owner confirmation is required", approval.ErrNotApplied)
 			}
 			if (privacyReview || files) && r.Remembered {
