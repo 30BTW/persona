@@ -54,6 +54,8 @@
   "send_now_input_unsupported": "这条排队消息含有“立即发送”无法完整转发的内容，已保留在队列中，会按顺序送达。",
   "queue_edit_unsupported": "这个 Agent 排队的消息不能在这里修改，它们会按顺序发出。",
   "send_now_unrecognized": "认不出这个版本 Claude Code 的立即发送提示，所以没有按任何键。排队的消息仍会按顺序发出；要立即发送，请在终端里操作。",
+  "t3code_queue_recovery": "[-] 已从队列取出，确定未发送。[?] 可能已发送。重发前请先查看会话，仍在队列里的消息不用重发。 只看引号外的标记。每对引号内是一条消息，按 JSON 转义（\\n 表示换行，\\u005b 表示左方括号）。\n{detail}",
+  "t3code_queue_recovery_truncated": "消息列表过长，已截断。 [-] 已从队列取出，确定未发送。[?] 可能已发送。重发前请先查看会话，仍在队列里的消息不用重发。 只看引号外的标记。每对引号内是一条消息，按 JSON 转义（\\n 表示换行，\\u005b 表示左方括号）。\n{detail}",
   "t3code_send_now_unmovable": "排队的消息里有图片、文件或其他 Persona 搬不动的内容，这次什么都没发：请到 T3 Code 里立即发送。",
   "t3code_send_now_unchecked": "Persona 没法确认这些排队的消息都是纯文字，这次什么都没发：请到 T3 Code 里立即发送。",
   "t3code_send_now_access": "这个线程的权限比 Persona 拿到的高，这次什么都没发：请到 T3 Code 里立即发送排队的消息。",

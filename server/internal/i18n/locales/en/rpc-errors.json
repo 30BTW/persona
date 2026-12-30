@@ -54,6 +54,8 @@
   "send_now_input_unsupported": "This queued message contains input that Send now cannot forward intact. It stays in the queue and will be delivered in order.",
   "queue_edit_unsupported": "This agent’s queued messages can’t be changed from here. They go to it in order.",
   "send_now_unrecognized": "Persona doesn’t recognize this Claude Code’s send-now hint, so it pressed nothing. The queued messages still go in order; to send them now, use send-now in the terminal.",
+  "t3code_queue_recovery": "[-] Removed from the queue and not sent. [?] May have been sent. Check the conversation and skip messages still in the queue before resending. Only markers outside quotes count. Each quoted message uses JSON escapes (\\n means a line break, \\u005b means [).\n{detail}",
+  "t3code_queue_recovery_truncated": "The list was truncated because it was too long. [-] Removed from the queue and not sent. [?] May have been sent. Check the conversation and skip messages still in the queue before resending. Only markers outside quotes count. Each quoted message uses JSON escapes (\\n means a line break, \\u005b means [).\n{detail}",
   "t3code_send_now_unmovable": "Some of these queued messages carry pictures, files or other content Persona can’t move, so nothing was sent. Send them now from T3 Code.",
   "t3code_send_now_unchecked": "Persona couldn’t check that these queued messages are text only, so nothing was sent. Send them now from T3 Code.",
   "t3code_send_now_access": "This thread runs with more access than Persona has, so nothing was sent. Send the queued messages now from T3 Code.",

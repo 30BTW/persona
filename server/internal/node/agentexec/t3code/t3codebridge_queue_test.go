@@ -46,6 +46,13 @@ func (f *fakeT3Code) queueTool(w http.ResponseWriter, id json.RawMessage, args m
 	at := slices.IndexFunc(queue, func(q t3codeFakeQueued) bool { return q.run == run })
 	switch args["action"] {
 	case "list":
+		if f.onQueueList != nil {
+			if err := f.onQueueList(tid); err != nil {
+				writeT3Failure(w, id, "internal_error", err.Error())
+				return
+			}
+			queue = f.queue[tid]
+		}
 		items := []map[string]any{}
 		for _, q := range queue {
 			items = append(items, entry(q, 1000))

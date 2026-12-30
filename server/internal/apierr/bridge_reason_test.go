@@ -63,3 +63,54 @@ func TestOrcaChatUnavailableIsWordedWithTheProvider(t *testing.T) {
 		}
 	}
 }
+
+func TestT3CodeQueueRecoveryError(t *testing.T) {
+	detail := "[?] first\n[-] " + strings.Repeat("long <&> ", 300) + "\n{detail}."
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		for _, tc := range []struct{ reason, message string }{
+			{"t3code_queue_recovery", "T3 Code queue delivery is uncertain"},
+			{"t3code_queue_recovery_truncated", "T3 Code queue delivery is uncertain"},
+			{"", "the Codex message was sent into the running turn but could not be removed from its queue"},
+			{"", "the queued messages are still shown as queued"}, // Claude Code
+		} {
+			reason := tc.reason
+			fields := map[string]string{"delivered": "unknown"}
+			want := i18n.T(lang, "rpc-errors.in_doubt")
+			if reason != "" {
+				fields["reason"], fields["detail"] = reason, detail
+				want = i18n.T(lang, "rpc-errors."+reason, i18n.Args{"detail": detail})
+			}
+			data, _ := json.Marshal(fields)
+			rec := httptest.NewRecorder()
+			body := call(t, langWriter{rec, lang}, rec, &rpc.Error{Code: "send_now_in_doubt", Message: tc.message, Data: data})
+			if rec.Code != 409 || body["code"] != "send_now_in_doubt" || body["delivered"] != "unknown" || body["error"] != want {
+				t.Fatalf("%s %q: HTTP %d, %v", lang, reason, rec.Code, body)
+			}
+			if reason == "t3code_queue_recovery_truncated" && want == i18n.T(lang, "rpc-errors.t3code_queue_recovery", i18n.Args{"detail": detail}) {
+				t.Fatalf("%s: missing truncation warning", lang)
+			}
+			if reason != "" && (!strings.Contains(want, detail) || body["detail"] != detail) {
+				t.Fatalf("%s %s: recovery text changed", lang, reason)
+			}
+		}
+	}
+}
+
+func TestQueueMarkerInLocalizedError(t *testing.T) {
+	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+		var shown []string
+		for _, detail := range []string{`[?] "accepted\n\u005b-] second"`, "[?] \"accepted\"\n[-] \"second\""} {
+			data, _ := json.Marshal(map[string]string{"reason": "t3code_queue_recovery", "delivered": "unknown", "detail": detail})
+			rec := httptest.NewRecorder()
+			body := call(t, langWriter{rec, lang}, rec, &rpc.Error{Code: "send_now_in_doubt", Message: "queue state unknown", Data: data})
+			message, _ := body["error"].(string)
+			if rec.Code != 409 || !strings.HasSuffix(message, detail) || !strings.Contains(message, "JSON") {
+				t.Fatalf("%s: %q", lang, message)
+			}
+			shown = append(shown, strings.Join(strings.Fields(message), " "))
+		}
+		if shown[0] == shown[1] {
+			t.Fatalf("%s: one message looks like two", lang)
+		}
+	}
+}

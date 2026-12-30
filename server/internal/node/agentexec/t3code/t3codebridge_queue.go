@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/agentjson"
+	"net"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/agentjson"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -292,10 +294,71 @@ func (b *t3codeBridge) lockThread(threadID string) *sync.Mutex {
 	return m
 }
 
-// t3codeSendNowInDoubt marks a send-now that left T3 Code's queue in an uncertain state (maps to HTTP 409 /
-// rpc-errors.in_doubt on the hub, matching queue.go and codex_queue_sendnow.go).
-func t3codeSendNowInDoubt(msg string) error {
-	return &rpc.Error{Code: "send_now_in_doubt", Message: msg, Data: json.RawMessage(`{"delivered":"unknown"}`)}
+// Keep originals out of Error(), which can reach diagnostics. The hub translates the
+// markers in the recovery legend. Reserve room for the envelope on the 64 MiB runtime link.
+func t3codeSendNowInDoubt(uncertain string, unsent ...string) error {
+	return queueRecoveryError((64<<20)-(64<<10), uncertain, unsent)
+}
+
+// A toast can collapse whitespace. Keep literal status markers inside messages
+// distinct from the prefixes and preserve runs of spaces through JSON decoding.
+var recoveryEscapes = strings.NewReplacer("[-]", `\u005b-]`, "[?]", `\u005b?]`, "  ", ` \u0020`)
+
+func queueRecoveryError(budget int, uncertain string, unsent []string) error {
+	reason := "t3code_queue_recovery"
+	var detail strings.Builder
+	for i := -1; i < len(unsent); i++ {
+		marker, text := "[?] ", uncertain
+		if i >= 0 {
+			marker, text = "[-] ", unsent[i]
+		} else if uncertain == "" {
+			continue
+		}
+		quoted, _ := json.Marshal(text)
+		entry := marker + recoveryEscapes.Replace(string(quoted))
+		// Count the quoted text as it will appear inside the RPC detail string.
+		raw, _ := json.Marshal(entry)
+		budget -= len(raw) - 2 // exclude the outer quotes
+		if detail.Len() > 0 {
+			budget -= 2 // escaped newline
+		}
+		if budget < 0 {
+			reason = "t3code_queue_recovery_truncated"
+			break
+		}
+		if detail.Len() > 0 {
+			detail.WriteByte('\n')
+		}
+		detail.WriteString(entry)
+	}
+	data, _ := json.Marshal(agentjson.Object{"delivered": "unknown", "reason": reason, "detail": detail.String()})
+	return &rpc.Error{Code: "send_now_in_doubt", Message: "T3 Code queue delivery is uncertain", Data: data}
+}
+
+// Never log a tool response, command stderr or recovery data. Only classify
+// typed failures, since free-form errors may include the original message.
+func (b *t3codeBridge) logQueueFailure(stage string, index, total int, err error, recheck string) {
+	if b.logf == nil {
+		return
+	}
+	var signIn *t3codeSignInError
+	var transport net.Error
+	var tool *t3codeToolError
+	var protocol *t3codeRPCError
+	cause := "unknown"
+	switch {
+	case errors.As(err, &signIn), t3codeEscalationDenied(err), errors.Is(err, errT3CodeSignedOut):
+		cause = "access"
+	case errors.Is(err, context.Canceled):
+		cause = "canceled"
+	case errors.As(err, &transport):
+		cause = "transport"
+	case errors.As(err, &tool), errors.As(err, &protocol):
+		cause = "backend"
+	case errors.Is(err, errT3CodeNoCLI):
+		cause = "cli_unavailable"
+	}
+	b.logf("t3code bridge: send-now stage=%s item=%d/%d cause=%s recheck=%s", stage, index+1, total, cause, recheck)
 }
 
 // t3codeNotQueuedErr reports whether err is T3 Code explicitly refusing a cancel because the run is already no longer
@@ -392,11 +455,26 @@ func (b *t3codeBridge) sendNow(ctx context.Context, threadID string) (any, error
 	})
 	if err != nil {
 		if len(canceledTexts) == 0 {
-			return nil, t3codeSendNowRefusal(threadID, err, b.logf)
+			b.logQueueFailure("cancel", failedAt, len(queue), err, "skipped")
+			return nil, t3codeSendNowRefusal(threadID, err, nil)
 		}
-		b.logf("t3code bridge: taking queued message %d of %d out of thread %s: %v", failedAt+1, len(queue), threadID, err)
-		return nil, t3codeSendNowInDoubt(fmt.Sprintf("%d of %d queued messages were taken out of T3 Code's queue before cancelling the rest failed: %v",
-			len(canceledTexts), len(queue), err))
+		// A lost cancel reply may mean the current run also left the queue.
+		// Only offer it for review if we cannot confirm it is still there.
+		check, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		remaining, checkErr := b.listQueue(check, b.mcp, threadID)
+		recheck, uncertain := "absent", texts[failedAt]
+		if checkErr != nil {
+			recheck = "failed"
+		}
+		for _, q := range remaining {
+			if q.RunID == queue[failedAt].RunID {
+				recheck, uncertain = "queued", ""
+				break
+			}
+		}
+		b.logQueueFailure("cancel", failedAt, len(queue), err, recheck)
+		return nil, t3codeSendNowInDoubt(uncertain, canceledTexts...)
 	}
 	if len(canceledTexts) == 0 {
 		return nil, refusal("nothing_queued", i18n.T(i18n.Default, "rpc-errors.nothing_queued"), nil)
@@ -405,8 +483,8 @@ func (b *t3codeBridge) sendNow(ctx context.Context, threadID string) (any, error
 	for i, text := range canceledTexts {
 		q, err := b.send(ctx, threadID, text, nil, false)
 		if err != nil {
-			return nil, t3codeSendNowInDoubt(fmt.Sprintf("re-sending queued message %d of %d after taking it out of T3 Code's queue failed: %v",
-				i+1, len(canceledTexts), err))
+			b.logQueueFailure("resend", i, len(canceledTexts), err, "skipped")
+			return nil, t3codeSendNowInDoubt(text, canceledTexts[i+1:]...)
 		}
 		if i == 0 {
 			firstQueued = q

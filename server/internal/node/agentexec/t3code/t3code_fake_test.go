@@ -184,7 +184,11 @@ func startBridgeHost(t *testing.T, f *fakeT3Code, resolve func(context.Context, 
 		_ = h.peer.Serve(ctx, hostEnd)
 	}()
 
-	b := newT3CodeBridge(newT3CodeMCP(st.mcpEndpoint, f.token), bridgeEnd, t.Logf)
+	logf := f.bridgeLog
+	if logf == nil {
+		logf = t.Logf
+	}
+	b := newT3CodeBridge(newT3CodeMCP(st.mcpEndpoint, f.token), bridgeEnd, logf)
 	h.bridge = b
 	b.settings = st.settings
 	b.stateDB = st.stateDB
@@ -307,11 +311,14 @@ type fakeT3Code struct {
 	// Queued messages (t3codebridge_queue.go): each thread's queue in T3 Code's send order, and the cancels, sends and
 	// interrupts in the order T3 Code got them ("cancel <how> <thread> <run>", "send <thread> <text>",
 	// "interrupt <thread> stop|turn").
-	queue          map[string][]t3codeFakeQueued
-	queueOps       []string
-	onCancel       func(tid, run string, fullAccess bool)
-	failCancelRun  string // if set, t3_queue cancel for this run fails with a non-"not queued" tool error
-	failSendSubstr string // if set, `t3 thread send` whose stdin contains this fails
+	queue            map[string][]t3codeFakeQueued
+	queueOps         []string
+	onQueueList      func(tid string) error
+	onCancel         func(tid, run string, fullAccess bool)
+	failCancelRun    string // if set, t3_queue cancel for this run fails with a non-"not queued" tool error
+	bridgeLog        func(string, ...any)
+	timeoutAfterSend bool
+	failSendSubstr   string // if set, `t3 thread send` whose stdin contains this fails
 }
 
 // t3codeFakeLaunched is the thread t3_thread_launch makes: T3 Code names one launched for an MCP caller "mcp:" and a
@@ -1132,6 +1139,9 @@ func (f *fakeT3Code) cli(_ context.Context, stdin string, args ...string) ([]byt
 		}
 		f.sends = append(f.sends, args[3]+" "+stdin)
 		f.queueOps = append(f.queueOps, "send "+args[3]+" "+stdin)
+		if f.timeoutAfterSend {
+			return nil, context.DeadlineExceeded
+		}
 		// A busy thread (a running turn, one waiting on a question among them) gets the message as its next turn.
 		threads, delivery := f.threads, "started"
 		if threads == nil {
