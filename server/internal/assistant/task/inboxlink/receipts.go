@@ -3,6 +3,7 @@ package inboxlink
 import (
 	"context"
 	"errors"
+	"log"
 	"maps"
 	"slices"
 	"sync"
@@ -45,6 +46,14 @@ func (r *Receipts[T]) ready() bool {
 	return r.loaded
 }
 
+// A terminal receipt already prevents replay. A later intent write or
+// reload retries cleanup without failing the committed delivery.
+func savePendingAfterCommit[T Receipt](ctx context.Context, st ReceiptStore, pending map[string]T) {
+	if err := st.PutSetting(ctx, ForwardIntentKey, pending); err != nil {
+		log.Printf("inbox: clean up committed forward intents: %v", err)
+	}
+}
+
 // Load reads the stored receipts once. A failed read leaves them unread: an empty set must never replace what is stored.
 func (r *Receipts[T]) Load(ctx context.Context, st ReceiptStore) error {
 	return r.load(ctx, st, false)
@@ -70,6 +79,19 @@ func (r *Receipts[T]) load(ctx context.Context, st ReceiptStore, intents bool) e
 			}
 		}
 	}
+	// Remove only preparations covered by a durable receipt for that version.
+	before := len(pending)
+	for key, intent := range pending {
+		if rec, ok := stored[key]; ok {
+			_, last, settled, _, _ := rec.Receipt()
+			if _, version, _, _, _ := intent.Receipt(); settled && version == last {
+				delete(pending, key)
+			}
+		}
+	}
+	if len(pending) != before {
+		savePendingAfterCommit(ctx, st, pending)
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.kept = map[string]T{}
@@ -79,14 +101,7 @@ func (r *Receipts[T]) load(ctx context.Context, st ReceiptStore, intents bool) e
 			r.pend(key, rec)
 		}
 	}
-	// A crash may leave a preparation behind after its receipt was committed.
 	for key, intent := range pending {
-		if rec, ok := r.kept[key]; ok {
-			_, last, settled, _, _ := rec.Receipt()
-			if _, version, _, _, _ := intent.Receipt(); settled && version == last {
-				continue
-			}
-		}
 		r.pend(key, intent)
 	}
 	r.loaded = true

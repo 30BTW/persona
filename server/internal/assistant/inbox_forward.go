@@ -685,14 +685,14 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *record.Inbo
 	return todoForwardDelivery{status: status, machineID: c.MachineID, sessionID: c.SessionID, clientMsgID: clientMsgID, commitLedger: true}
 }
 
-// A verification notice is not an event delivery. Its identity follows the
-// event across changes of task, supervisor and manager restarts.
+// Each supervisor conversation gets one verification notice per event
+// version, even across task changes and manager restarts.
 func (s *Service) noticeUnconfirmedForward(ctx context.Context, t Todo, it *record.InboxItem, pending inboxTodoForwardRecord, url string, check func() bool) {
 	_, conv := s.resolveFallbackSupervisorConversation(ctx, t)
 	if conv == "" {
 		return
 	}
-	id := namedClientID("inbox verify\n" + it.ID + "\n" + pending.Last)
+	id := namedClientID("inbox verify\n" + it.ID + "\n" + pending.Last + "\n" + conv)
 	_, _, sourceURL, _ := inboxlink.RefOf(it).Parts()
 	text := i18n.T(s.lang(ctx), "assistant-conversations.inbox_verify_delivery", i18n.Args{"url": cmp.Or(sourceURL, url, pending.CanonicalURL)})
 	if !check() {

@@ -2,8 +2,11 @@ package source
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger/ledgertest"
@@ -410,4 +413,52 @@ func TestConnectorLowerTierPosition(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMoveAppliesProperty(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		// Keep the source ranks alongside their wire representation. A zero
+		// timestamp or an opaque ID supplies no ordering evidence.
+		type move struct {
+			rank, tick int
+			opaque     bool
+			thing      connector.InboxThing
+		}
+		draw := func() move {
+			m := move{rank: rapid.IntRange(0, 120).Draw(t, "rank"), tick: rapid.IntRange(0, 3).Draw(t, "tick"), opaque: rapid.Bool().Draw(t, "opaque")}
+			m.thing.Last = strconv.Itoa(m.rank)
+			if m.opaque {
+				m.thing.Last = rapid.SampledFrom([]string{"", "cursor", "id-42"}).Draw(t, "opaque ID")
+			}
+			if m.tick > 0 {
+				m.thing.At = time.Unix(int64(m.tick), 0)
+			}
+			m.thing.LastIsPosition = rapid.Bool().Draw(t, "position")
+			m.thing.Tier = rapid.SampledFrom([]connector.Tier{"", connector.TierAction, connector.TierFYI, connector.TierNoise}).Draw(t, "tier")
+			return m
+		}
+		current := draw()
+		for range 24 {
+			next := draw()
+			order := 0
+			if current.tick*next.tick != 0 {
+				order = next.tick - current.tick
+			}
+			if order == 0 && next.thing.LastIsPosition && !current.opaque && !next.opaque {
+				order = next.rank - current.rank
+			}
+			downgrade := current.thing.Tier == connector.TierAction && (next.thing.Tier == connector.TierFYI || next.thing.Tier == connector.TierNoise)
+			want := order > 0 || order == 0 && !downgrade
+			open := &record.InboxItem{Last: current.thing.Last, UpdatedAt: current.thing.At, Tier: string(current.thing.Tier)}
+			if got := moveApplies(open, next.thing); got != want {
+				t.Fatalf("move %q -> %q: order=%d downgrade=%t got=%t", open.Last, next.thing.Last, order, downgrade, got)
+			}
+			if want {
+				if next.thing.Tier == "" {
+					next.thing.Tier = current.thing.Tier
+				}
+				current = next
+			}
+		}
+	})
 }

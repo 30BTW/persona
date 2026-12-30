@@ -162,7 +162,8 @@ func (b *ForwardLedger) Finish(ctx context.Context, st ReceiptStore, r ForwardRe
 	b.mu.Lock()
 	pending := maps.Clone(b.pending)
 	b.mu.Unlock()
-	return st.PutSetting(ctx, ForwardIntentKey, pending)
+	savePendingAfterCommit(ctx, st, pending)
+	return nil
 }
 
 func (b *ForwardLedger) State(item, task string) (recorded, active bool, pending ForwardRecord) {

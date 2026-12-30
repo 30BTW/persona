@@ -4,15 +4,21 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
+
+	"pgregory.net/rapid"
+
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 type intentStore struct {
 	mu               sync.Mutex
 	rows             map[string][]byte
 	failGet, failPut bool
+	failIntent       bool
 	putHook          func(string)
 }
 
@@ -32,6 +38,9 @@ func (s *intentStore) Setting(_ context.Context, key string, dst any) (bool, err
 func (s *intentStore) PutSetting(_ context.Context, key string, v any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failIntent && key == ForwardIntentKey {
+		return errors.New("intent write failed")
+	}
 	if s.failPut && key == ReceiptsKey {
 		return errors.New("ledger write failed")
 	}
@@ -284,4 +293,128 @@ func TestForwardPendingDifferentVersion(t *testing.T) {
 	if won, previous, err := next.Claim(ctx, st, "item", "b", "new"); err != nil || !won || previous != nil {
 		t.Fatal("previous version blocked a new owner", err)
 	}
+}
+
+func TestForwardCommittedDespiteIntentCleanupFailure(t *testing.T) {
+	ctx, st := t.Context(), &intentStore{}
+	var book, restart ForwardLedger
+	r := ForwardRecord{InboxItemID: "item", TodoID: "task", Last: "v1", MachineID: "box", SessionID: "agent", ClientMsgID: "one"}
+	if won, _, err := book.Claim(ctx, st, "item", "task", "v1"); !won || err != nil {
+		t.Fatal(won, err)
+	}
+	if err := book.Intent(ctx, st, r, true); err != nil {
+		t.Fatal(err)
+	}
+	st.failIntent = true
+	r.Status = "forwarded"
+	if err := book.Finish(ctx, st, r, true); err != nil {
+		t.Fatalf("committed delivery reported as failed: %v", err)
+	}
+	st.failIntent = false
+	for _, l := range []*ForwardLedger{&book, &restart} {
+		if won, retry, err := l.Claim(ctx, st, "item", "task", "v1"); won || retry != nil || err != nil {
+			t.Fatal(won, retry, err)
+		}
+	}
+	var pending map[string]ForwardRecord
+	if _, err := st.Setting(ctx, ForwardIntentKey, &pending); err != nil || len(pending) != 0 {
+		t.Fatal("stale intent after reload", pending, err)
+	}
+}
+
+func TestForwardLedgerProperty(t *testing.T) {
+	ctx := t.Context()
+	rapid.Check(t, func(t *rapid.T) {
+		st, book := &intentStore{}, new(ForwardLedger)
+		tasks := []string{"a", "b"}
+		version := 1
+		// Versions advance monotonically. At most one exclusive owner can
+		// have an unresolved send for the current version.
+		delivered := map[string]bool{}
+		var owner, message string
+		claim := func(l *ForwardLedger, task string) bool {
+			won, retry, err := l.Claim(ctx, st, "item", task, strconv.Itoa(version))
+			want := !delivered[task] && (owner == "" || owner == task)
+			if err != nil || won != want {
+				t.Fatalf("v%d task=%s owner=%q delivered=%v won=%t want=%t err=%v", version, task, owner, delivered, won, want, err)
+			}
+			if won && owner == "" && retry != nil {
+				t.Fatal("unexpected retry", retry)
+			}
+			if won && owner == task && (retry == nil || retry.ClientMsgID.String() != message || retry.SessionID.String() != task) {
+				t.Fatal("lost retry identity", retry)
+			}
+			return won
+		}
+		for step := range 20 {
+			task := rapid.SampledFrom(tasks).Draw(t, "task")
+			op := rapid.SampledFrom([]string{"release", "prepare", "deliver", "timeout", "refuse", "receipt failure", "intent failure", "restart", "advance"}).Draw(t, "operation")
+			switch op {
+			case "advance":
+				version++
+				delivered = map[string]bool{}
+				owner, message = "", ""
+			case "restart":
+				book = new(ForwardLedger)
+			default:
+				if claim(book, task) {
+					key := ForwardKey("item", task)
+					if won, _, err := book.Claim(ctx, st, "item", task, strconv.Itoa(version)); err != nil || won {
+						t.Fatal("duplicate claim", err)
+					}
+					if op == "release" {
+						book.Release(key)
+						break
+					}
+					if owner == "" {
+						message = strconv.Itoa(step + 1)
+					}
+					r := ForwardRecord{InboxItemID: "item", TodoID: wireids.TodoID(task), Last: strconv.Itoa(version), MachineID: "node", SessionID: wireids.SessionID(task), ClientMsgID: wireids.ClientMsgID(message), Status: "uncertain"}
+					st.failIntent = op == "intent failure"
+					err := book.Intent(ctx, st, r, true)
+					st.failIntent = false
+					if (err != nil) != (op == "intent failure") {
+						t.Fatal("write intent", err)
+					}
+					if err != nil {
+						book.Release(key)
+						break
+					}
+					owner = task
+					switch op {
+					case "prepare":
+						book = new(ForwardLedger)
+					case "refuse":
+						if err := book.Intent(ctx, st, r, false); err != nil {
+							t.Fatal(err)
+						}
+						book.Release(key)
+						owner, message = "", ""
+					default:
+						if op != "timeout" {
+							r.Status = "forwarded"
+						}
+						st.failPut = op == "receipt failure"
+						err := book.Finish(ctx, st, r, true)
+						st.failPut = false
+						if (err != nil) != (op == "receipt failure") {
+							t.Fatal("write receipt", err)
+						}
+						if op == "deliver" {
+							delivered[task] = true
+							owner, message = "", ""
+						}
+					}
+				}
+			}
+			// Probe both the live and recovered decisions without sending.
+			for _, l := range []*ForwardLedger{book, new(ForwardLedger)} {
+				for _, id := range tasks {
+					if claim(l, id) {
+						l.Release(ForwardKey("item", id))
+					}
+				}
+			}
+		}
+	})
 }
