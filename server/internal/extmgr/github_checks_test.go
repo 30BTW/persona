@@ -4,17 +4,16 @@ package extmgr
 
 import (
 	"context"
+	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connector/conformance/githubtest"
+	"github.com/nwverse/persona/server/internal/connector/proc"
+	"github.com/nwverse/persona/server/internal/githubwire"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/connector/conformance/githubtest"
-	"github.com/nwverse/persona/server/internal/connector/proc"
-	"github.com/nwverse/persona/server/internal/githubwire"
 )
 
 func TestGitHubChecksUsesOnlyTheWatchedHost(t *testing.T) {
@@ -62,60 +61,61 @@ func TestGitHubChecksDoesNotQueryOtherHost(t *testing.T) {
 	}
 }
 
-// The standard program must go through snapshot v1,
-// including the host's validation and stable check identity.
+// The standard program must go through snapshot v1, including the host's validation and stable check identity.
+// The same test runs against the built-in program and a real compiled marketplace extension binary.
 func TestPRChecksVersionedReaderParity(t *testing.T) {
-	const head = "0123456789abcdef0123456789abcdef01234567"
-	var limited atomic.Bool
-	var calls atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Local service discovery probes the server root without credentials.
-		if r.Method == http.MethodGet && r.URL.Path == "/" && r.Header.Get("Authorization") == "" {
-			http.NotFound(w, r)
-			return
-		}
-		if r.URL.Path == "/user" {
-			_, _ = w.Write([]byte(`{"login":"tester"}`))
-			return
-		}
-		calls.Add(1)
-		if limited.Load() {
-			w.Header().Set("Retry-After", "180")
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write([]byte(`{"message":"secondary rate limit"}`))
-			return
-		}
-		switch r.URL.Path {
-		case "/repos/example/repo/pulls/12":
-			_, _ = w.Write([]byte(`{"head":{"sha":"` + head + `"}}`))
-		case "/repos/example/repo/commits/" + head + "/check-runs":
-			_, _ = w.Write([]byte(`{"total_count":1,"check_runs":[{"id":1,"name":"lint","status":"completed","conclusion":"failure","app":{"slug":"github-actions"},"output":{"title":"details"}}]}`))
-		case "/repos/example/repo/commits/" + head + "/status":
-			_, _ = w.Write([]byte(`{"total_count":1,"statuses":[{"context":"preview","state":"pending"}]}`))
-		default:
-			t.Errorf("unexpected snapshot request %s", r.URL)
-			http.NotFound(w, r)
-		}
-	}))
-	defer upstream.Close()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	c := githubtest.Open(t, upstream.URL)
+	for _, mode := range []struct {
+		name string
+		open func(*testing.T, http.Handler) *proc.Conn
+	}{
+		{"builtin", githubtest.OpenHandler},
+		{"marketplace", githubtest.Marketplace},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			var limited atomic.Bool
+			var count atomic.Int32
+			c := mode.open(t, githubtest.ChecksHandler(t, &limited, &count))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			h := newTestManager(t)
+			h.connectors = connector.NewRegistry(nil)
+			if err := h.connectors.Add(c); err != nil {
+				t.Fatal(err)
+			}
+			want, ok := parseGitHubSnapshot(validSnapshot, "example/repo", 12)
+			got, reset, available, err := h.PRChecks(ctx, "example/repo", 12)
+			if !ok || err != nil || !available || !reset.IsZero() || count.Load() != 4 || !reflect.DeepEqual(got, want) {
+				t.Fatalf("snapshot=%+v want=%+v available=%v reset=%v calls=%d err=%v", got, want, available, reset, count.Load(), err)
+			}
+			limited.Store(true)
+			_, reset, available, err = h.PRChecks(ctx, "example/repo", 12)
+			if err != nil || !available || count.Load() != 5 ||
+				reset.Before(time.Now().Add(2*time.Minute)) || reset.After(time.Now().Add(4*time.Minute)) {
+				t.Fatalf("rate limit: available=%v reset=%v calls=%d err=%v", available, reset, count.Load(), err)
+			}
+			// With the connector's cached status rate-limited, PRChecks still asks the tool for its window.
+			githubtest.WaitRateLimited(t, c)
+			_, reset, available, err = h.PRChecks(ctx, "example/repo", 12)
+			if err != nil || !available || count.Load() != 5 ||
+				reset.Before(time.Now().Add(2*time.Minute)) || reset.After(time.Now().Add(4*time.Minute)) {
+				t.Fatalf("rate-limited status: available=%v reset=%v calls=%d err=%v", available, reset, count.Load(), err)
+			}
+		})
+	}
+}
+
+// An older marketplace package reports the rate-limited status but its error has no retry_after: the plugin is
+// still called, and the server keeps the original one-hour wait.
+func TestPRChecksRateLimitedWithoutRetryAfterKeepsHour(t *testing.T) {
+	c := &githubtest.LegacyRateLimitedConnector{}
 	h := newTestManager(t)
 	h.connectors = connector.NewRegistry(nil)
 	if err := h.connectors.Add(c); err != nil {
 		t.Fatal(err)
 	}
-	want, ok := parseGitHubSnapshot(validSnapshot, "example/repo", 12)
-	got, reset, available, err := h.PRChecks(ctx, "example/repo", 12)
-	if !ok || err != nil || !available || !reset.IsZero() || calls.Load() != 4 || !reflect.DeepEqual(got, want) {
-		t.Fatalf("snapshot=%+v want=%+v available=%v reset=%v calls=%d err=%v", got, want, available, reset, calls.Load(), err)
-	}
-	limited.Store(true)
-	for range 2 {
-		_, reset, available, err = h.PRChecks(ctx, "example/repo", 12)
-		if err != nil || !available || calls.Load() != 5 || reset.Before(time.Now().Add(2*time.Minute)) || reset.After(time.Now().Add(4*time.Minute)) {
-			t.Fatalf("rate limit: available=%v reset=%v calls=%d err=%v", available, reset, calls.Load(), err)
-		}
+	_, reset, available, err := h.PRChecks(t.Context(), "example/repo", 12)
+	if err != nil || !available || c.Calls.Load() != 1 ||
+		reset.Before(time.Now().Add(59*time.Minute)) || reset.After(time.Now().Add(61*time.Minute)) {
+		t.Fatalf("available=%v reset=%v calls=%d err=%v", available, reset, c.Calls.Load(), err)
 	}
 }

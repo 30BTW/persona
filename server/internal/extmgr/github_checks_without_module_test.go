@@ -48,7 +48,6 @@ func (c *withoutModuleSnapshotConnector) Call(_ context.Context, name string, ar
 	c.args = append(c.args, name+" "+string(args))
 	return c.text, c.err
 }
-
 func withoutModuleSnapshotManager(t *testing.T, c connector.Connector) *Manager {
 	t.Helper()
 	h := newTestManager(t)
@@ -58,7 +57,6 @@ func withoutModuleSnapshotManager(t *testing.T, c connector.Connector) *Manager 
 	}
 	return h
 }
-
 func newWithoutModuleSnapshotConnector() *withoutModuleSnapshotConnector {
 	return &withoutModuleSnapshotConnector{tools: []proto.Tool{{Name: githubSnapshotTool}}, text: validSnapshot}
 }
@@ -82,7 +80,6 @@ func TestPRChecksWithoutGitHubModuleConsumesInstalledSnapshot(t *testing.T) {
 		t.Fatalf("installed tool calls: %d %v", c.calls, c.args)
 	}
 }
-
 func TestPRChecksWithoutGitHubModuleNoConnectorIsUnavailable(t *testing.T) {
 	h := newTestManager(t)
 	h.connectors = connector.NewRegistry(nil)
@@ -91,7 +88,6 @@ func TestPRChecksWithoutGitHubModuleNoConnectorIsUnavailable(t *testing.T) {
 		t.Fatalf("no connector: snapshot=%+v available=%v reset=%v err=%v", got, available, reset, err)
 	}
 }
-
 func TestPRChecksWithoutGitHubModuleUnavailableStates(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -113,7 +109,6 @@ func TestPRChecksWithoutGitHubModuleUnavailableStates(t *testing.T) {
 			}
 		})
 	}
-
 	t.Run("disabled and re-enabled", func(t *testing.T) {
 		c := newWithoutModuleSnapshotConnector()
 		h := withoutModuleSnapshotManager(t, c)
@@ -131,7 +126,6 @@ func TestPRChecksWithoutGitHubModuleUnavailableStates(t *testing.T) {
 		}
 	})
 }
-
 func TestPRChecksWithoutGitHubModuleRejectsUnsafeSnapshots(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -156,19 +150,28 @@ func TestPRChecksWithoutGitHubModuleRejectsUnsafeSnapshots(t *testing.T) {
 		})
 	}
 }
-
 func TestPRChecksWithoutGitHubModuleRateLimits(t *testing.T) {
-	t.Run("status", func(t *testing.T) {
+	t.Run("status calls the snapshot tool for retry_after", func(t *testing.T) {
 		c := newWithoutModuleSnapshotConnector()
 		c.state = connector.StateRateLimited
+		c.err = &rpc.Error{Code: proto.ToolErrorRateLimited, Message: "rate limited", Data: json.RawMessage(`{"retry_after":180}`)}
 		h := withoutModuleSnapshotManager(t, c)
-		before := time.Now()
 		got, reset, available, err := h.PRChecks(t.Context(), "example/repo", 12)
-		if err != nil || !available || got.Count != 0 || c.calls != 0 || reset.Before(before.Add(59*time.Minute)) || reset.After(time.Now().Add(61*time.Minute)) {
+		if err != nil || !available || got.Count != 0 || c.calls != 1 ||
+			reset.Before(time.Now().Add(2*time.Minute)) || reset.After(time.Now().Add(4*time.Minute)) {
 			t.Fatalf("snapshot=%+v available=%v reset=%v err=%v calls=%d", got, available, reset, err, c.calls)
 		}
 	})
-
+	t.Run("status without snapshot tool keeps the hour", func(t *testing.T) {
+		c := &withoutModuleSnapshotConnector{state: connector.StateRateLimited, tools: []proto.Tool{{Name: "github_checks"}}}
+		h := withoutModuleSnapshotManager(t, c)
+		before := time.Now()
+		_, reset, available, err := h.PRChecks(t.Context(), "example/repo", 12)
+		if err != nil || !available || c.calls != 0 ||
+			reset.Before(before.Add(59*time.Minute)) || reset.After(time.Now().Add(61*time.Minute)) {
+			t.Fatalf("available=%v reset=%v err=%v calls=%d", available, reset, err, c.calls)
+		}
+	})
 	for _, tc := range []struct {
 		name   string
 		err    error
@@ -189,7 +192,6 @@ func TestPRChecksWithoutGitHubModuleRateLimits(t *testing.T) {
 		})
 	}
 }
-
 func withoutModuleInstalledConnector() *proc.Conn {
 	return proc.New(proc.Config{ID: "github", Name: "GitHub", Manifest: connector.Manifest{
 		Capabilities: []connector.Capability{connector.CapStatus, connector.CapTools}, Hosts: []string{"github.com"},
@@ -233,14 +235,12 @@ func TestGitHubCutoverRollbackWithoutModuleKeepsAuthorizationAndEnablement(t *te
 			t.Fatalf("%s: active switch differs from the saved preference", stage)
 		}
 	}
-
 	if err := h.addExtensionConnector(ctx, "", withoutModuleInstalledConnector(), false); err != nil {
 		t.Fatal(err)
 	}
 	assertKept("takeover with the saved switch off", true, false)
 	h.removeExtensionConnector("github")
 	assertKept("rollback with the saved switch off", false, false)
-
 	if err := h.addExtensionConnector(ctx, "", withoutModuleInstalledConnector(), false); err != nil {
 		t.Fatal(err)
 	}

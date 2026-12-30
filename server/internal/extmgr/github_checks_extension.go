@@ -7,14 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"net/url"
-	"slices"
-	"strings"
-	"sync"
-	"time"
-
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/serve"
 	"github.com/nwverse/persona/server/internal/githubwire"
@@ -23,6 +15,13 @@ import (
 	"github.com/nwverse/persona/server/internal/netproxy"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"time"
 )
 
 func githubChecksPublicHost(c connector.Connector) bool {
@@ -87,11 +86,16 @@ func (h *Manager) PRChecks(ctx context.Context, repo string, number int) (github
 	if !ok || number <= 0 || !githubwire.ValidRepo(repo) {
 		return githubwire.PRCheckSnapshot{}, time.Time{}, false, nil
 	}
-	if reader.status.State == connector.StateRateLimited {
-		return githubwire.PRCheckSnapshot{}, cmp.Or(reader.status.RateLimitReset, time.Now().Add(time.Hour)), true, nil
+	if reader.status.State == connector.StateRateLimited && !reader.status.RateLimitReset.IsZero() {
+		return githubwire.PRCheckSnapshot{}, reader.status.RateLimitReset, true, nil
 	}
 	tools, ok := connector.As[connector.ReadTools](reader.conn)
-	if !ok || !slices.ContainsFunc(tools.Tools(), func(t proto.Tool) bool { return t.Name == githubSnapshotTool }) {
+	hasSnapshot := ok && slices.ContainsFunc(tools.Tools(), func(t proto.Tool) bool { return t.Name == githubSnapshotTool })
+	if !hasSnapshot {
+		// Legacy prose-only connectors expose no snapshot tool; keep their one-hour rate-limit wait.
+		if reader.status.State == connector.StateRateLimited {
+			return githubwire.PRCheckSnapshot{}, time.Now().Add(time.Hour), true, nil
+		}
 		return githubwire.PRCheckSnapshot{}, time.Time{}, false, nil
 	}
 	args, _ := json.Marshal(map[string]any{"repo": repo, "number": number})
@@ -234,7 +238,6 @@ func (h *Manager) githubExtToken(ctx context.Context, auth githubAuth, forceRefr
 			return tok, true, true, nil
 		}
 		h.githubExt.mu.Unlock()
-
 		tok, err = h.readGitHubExtToken(ctx, auth)
 		if err != nil || tok == "" {
 			return "", false, err != nil, err
@@ -300,7 +303,6 @@ func (h *Manager) githubExtClient(proxy, apiRoot string) (*http.Client, error) {
 		return nil, fmt.Errorf("invalid GitHub API root")
 	}
 	targetHost := parsed.Host
-
 	h.githubExt.mu.Lock()
 	if h.githubExt.client != nil && h.githubExt.proxy == proxy && h.githubExt.targetHost == targetHost {
 		cl := h.githubExt.client
@@ -308,7 +310,6 @@ func (h *Manager) githubExtClient(proxy, apiRoot string) (*http.Client, error) {
 		return cl, nil
 	}
 	h.githubExt.mu.Unlock()
-
 	cl, err := netproxy.Egress{Proxy: proxy}.HTTPClient(30 * time.Second)
 	if err != nil {
 		return nil, err
@@ -319,7 +320,6 @@ func (h *Manager) githubExtClient(proxy, apiRoot string) (*http.Client, error) {
 		}
 		return nil
 	}
-
 	h.githubExt.mu.Lock()
 	h.githubExt.proxy, h.githubExt.targetHost, h.githubExt.client = proxy, targetHost, cl
 	h.githubExt.mu.Unlock()

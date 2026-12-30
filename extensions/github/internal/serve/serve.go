@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/github/internal/connector"
+	"github.com/nwverse/persona-extensions/extensions/github/internal/github"
 	"github.com/nwverse/persona-extensions/extensions/github/internal/kb"
 	"github.com/nwverse/persona-extensions/extensions/github/internal/proto"
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -396,6 +397,16 @@ func (s *server) handle(ctx context.Context, method string, params json.RawMessa
 			return nil, err
 		}
 		text, err := t.Call(ctx, p.Name, p.Args)
+		// Only the hidden CI snapshot carries a machine-readable retry window; the other tools keep their raw
+		// errors. The remaining time comes from the same state Status shows, never a second rate-limit store.
+		if err != nil && p.Name == github.SnapshotTool {
+			if rl, ok := c.(interface{ RateLimit() (time.Time, string) }); ok {
+				if until, message := rl.RateLimit(); until.After(time.Now()) {
+					data, _ := json.Marshal(map[string]float64{"retry_after": time.Until(until).Seconds()})
+					return CallResult{}, &ext.Error{Code: wire.ConnectorErrorCodeRateLimited, Message: message, Data: data}
+				}
+			}
+		}
 		return CallResult{Text: text}, err
 	case MCatalog:
 		catalog, ok := connector.As[connector.Catalog](c)

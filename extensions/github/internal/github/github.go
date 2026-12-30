@@ -255,19 +255,43 @@ func (c *Connector) notePauseFor(gen uint64, h http.Header, err error) {
 	}
 }
 
+// rateLimitLocked is the single judgement of an active GitHub rate limit, shared by Status and the snapshot
+// tool's retry hint: until is when all request windows end (the later of the core quota reset and the explicit
+// pause), message is the Status sentence for the window that currently holds the connector. Callers hold c.mu.
+func (c *Connector) rateLimitLocked(now time.Time) (until time.Time, message string) {
+	paused := now.Before(c.pausedUntil)
+	low := c.rateLow && now.Before(c.rateReset)
+	if low {
+		until = c.rateReset
+	}
+	if paused && c.pausedUntil.After(until) {
+		until = c.pausedUntil
+	}
+	switch {
+	case paused:
+		message = fmt.Sprintf("GitHub 请求暂时受限，约 %d 分钟后自动重试", int(time.Until(c.pausedUntil).Minutes())+1)
+	case low:
+		// minutes, not a clock time: the hub's clock is not in the user's time zone
+		message = fmt.Sprintf("这个小时的 GitHub 请求额度快用完了，约 %d 分钟内只看通知", int(time.Until(c.rateReset).Minutes())+1)
+	}
+	return until, message
+}
+
 // limitedUntil is when the core quota's low state or the connector-wide pause stops holding requests back, zero
 // when neither is active.
 func (c *Connector) limitedUntil(now time.Time) time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var until time.Time
-	if c.rateLow && now.Before(c.rateReset) {
-		until = c.rateReset
-	}
-	if c.pausedUntil.After(now) && c.pausedUntil.After(until) {
-		until = c.pausedUntil
-	}
+	until, _ := c.rateLimitLocked(now)
 	return until
+}
+
+// RateLimit reports the active limit's end and the human sentence Status shows for it; the zero time means no
+// limit is active. tools.call uses it to answer retry_after without keeping a second rate-limit state.
+func (c *Connector) RateLimit() (time.Time, string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rateLimitLocked(time.Now())
 }
 
 // pauseLeft is how long the explicit GitHub-requested pause still holds, independent of the core quota's low state.
@@ -331,13 +355,11 @@ func (c *Connector) Status(context.Context) connector.Status {
 	case c.source == SourceMachine && c.fetch != nil:
 		st.Via = "来自 " + c.machine + " 的 gh 登录"
 	}
-	if st.State == connector.StateOK && c.pausedUntil.After(time.Now()) {
-		st.State = connector.StateRateLimited
-		st.Error = fmt.Sprintf("GitHub 请求暂时受限，约 %d 分钟后自动重试", int(time.Until(c.pausedUntil).Minutes())+1)
-	} else if st.State == connector.StateOK && c.rateLow && time.Now().Before(c.rateReset) {
-		st.State = connector.StateRateLimited
-		// minutes, not a clock time: the hub's clock is not in the user's time zone
-		st.Error = fmt.Sprintf("这个小时的 GitHub 请求额度快用完了，约 %d 分钟内只看通知", int(time.Until(c.rateReset).Minutes())+1)
+	if st.State == connector.StateOK {
+		if until, message := c.rateLimitLocked(time.Now()); !until.IsZero() {
+			st.State = connector.StateRateLimited
+			st.Error = message
+		}
 	}
 	return st
 }
