@@ -344,3 +344,457 @@ func TestReplyOrSendNetworkErrorDoesNotDetour(t *testing.T) {
 		t.Fatalf("calls = %d, want 1", len(calls))
 	}
 }
+
+func testCardJSON(withImage, withLink bool, imgKey, linkURL string) string {
+	c := botcard.NewCard("Summary", botcard.Blue, "Summary").Markdown("Body prose.")
+	if withImage {
+		c.Body.Elements = append(c.Body.Elements, botcard.ImageBlock(imgKey, "Architecture diagram"))
+	}
+	if withLink {
+		c.Link("Open docs", linkURL)
+	}
+	return c.JSON()
+}
+
+func TestIsInvalidImageKeyError(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{
+			name: "nil error",
+			err:  nil,
+			want: false,
+		},
+		{
+			name: "230099 with ErrCode 200570",
+			err:  &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content, ext=ErrCode: 200570, ErrMsg: bad img"},
+			want: true,
+		},
+		{
+			name: "230099 with ErrCode no space",
+			err:  &botcard.APIError{Op: "send", Code: 230099, Msg: "ErrCode:200570"},
+			want: true,
+		},
+		{
+			name: "230099 with case-insensitive phrase",
+			err:  &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed: Card Contains Invalid Image Keys in element"},
+			want: true,
+		},
+		{
+			name: "wrapped text error with 230099 and ErrCode 200570",
+			err:  errors.New("feishu reply: 230099 Failed to create card content, ErrCode: 200570"),
+			want: true,
+		},
+		{
+			name: "230099 generic card creation error",
+			err:  &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content"},
+			want: false,
+		},
+		{
+			name: "230099 ErrCode 2005701 boundary mismatch",
+			err:  &botcard.APIError{Op: "reply", Code: 230099, Msg: "ErrCode: 2005701"},
+			want: false,
+		},
+		{
+			name: "230099 prefixed ErrCode word boundary mismatch",
+			err:  &botcard.APIError{Op: "reply", Code: 230099, Msg: "MyErrCode: 200570"},
+			want: false,
+		},
+		{
+			name: "non-230099 code with 200570 message rejected",
+			err:  &botcard.APIError{Op: "reply", Code: 99992402, Msg: "ErrCode: 200570 card contains invalid image keys"},
+			want: false,
+		},
+		{
+			name: "230025 with invalid image keys message rejected",
+			err:  &botcard.APIError{Op: "reply", Code: 230025, Msg: "card contains invalid image keys"},
+			want: false,
+		},
+		{
+			name: "zero error code with 200570 message rejected",
+			err:  errors.New("ErrCode: 200570 card contains invalid image keys"),
+			want: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isInvalidImageKeyError(tc.err); got != tc.want {
+				t.Fatalf("isInvalidImageKeyError(%v) = %t, want %t", tc.err, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPostCardTargetedDowngradeOrder(t *testing.T) {
+	const (
+		imgKey  = "img_v3_valid_diagram_01"
+		linkURL = "https://example.com/docs"
+	)
+	bothCard := testCardJSON(true, true, imgKey, linkURL)
+	errInvalidImgCode := &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content, ext=ErrCode: 200570"}
+	errInvalidImgPhrase := &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed: Card Contains Invalid Image Keys"}
+	errGenericReject := &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content"}
+
+	t.Run("valid image plus bad link button on non-200570 strips link button first and preserves image", func(t *testing.T) {
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				if strings.Contains(c.content, "open_url") {
+					return errGenericReject
+				}
+				return nil
+			},
+		}
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", bothCard, "fallback", "tgt-link", false, false, nil, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		calls := f.snapshot()
+		if len(calls) != 2 {
+			t.Fatalf("calls = %d, want 2 (initial + StripLinkButtons): %+v", len(calls), calls)
+		}
+		if calls[0].uuid != "k:tgt-link:c" || calls[1].uuid != "k:tgt-link:s" {
+			t.Fatalf("uuids = [%s, %s], want [k:tgt-link:c, k:tgt-link:s]", calls[0].uuid, calls[1].uuid)
+		}
+		if calls[1].msgType != botcard.TypeInteractive {
+			t.Fatalf("retry msgType = %q, want interactive", calls[1].msgType)
+		}
+		if strings.Contains(calls[1].content, "open_url") {
+			t.Fatalf("delivered card still contains open_url: %s", calls[1].content)
+		}
+		if !strings.Contains(calls[1].content, `"tag":"img"`) || !strings.Contains(calls[1].content, imgKey) {
+			t.Fatalf("delivered card lost valid image: %s", calls[1].content)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "230099 ErrCode 200570", err: errInvalidImgCode},
+		{name: "230099 invalid image keys phrase", err: errInvalidImgPhrase},
+	} {
+		t.Run("bad image plus valid link button on "+tc.name+" strips image first and preserves link button", func(t *testing.T) {
+			f := &fakeDeliverySender{
+				handler: func(c fakeDeliveryCall) error {
+					if strings.Contains(c.content, `"tag":"img"`) {
+						return tc.err
+					}
+					return nil
+				},
+			}
+			id, err := PostCard(context.Background(), f, "oc_1", "om_p", bothCard, "fallback", "tgt-img", false, false, nil, nil, nil)
+			if err != nil || id != "om_ok" {
+				t.Fatalf("id=%q err=%v", id, err)
+			}
+			calls := f.snapshot()
+			if len(calls) != 2 {
+				t.Fatalf("calls = %d, want 2 (initial + StripImages): %+v", len(calls), calls)
+			}
+			if calls[0].uuid != "k:tgt-img:c" || calls[1].uuid != "k:tgt-img:i" {
+				t.Fatalf("uuids = [%s, %s], want [k:tgt-img:c, k:tgt-img:i]", calls[0].uuid, calls[1].uuid)
+			}
+			if strings.Contains(calls[1].content, `"tag":"img"`) {
+				t.Fatalf("delivered card still contains img element: %s", calls[1].content)
+			}
+			if !strings.Contains(calls[1].content, "open_url") || !strings.Contains(calls[1].content, linkURL) {
+				t.Fatalf("delivered card lost valid link button: %s", calls[1].content)
+			}
+		})
+	}
+
+	t.Run("both bad image and bad link button on 200570 strips image then link button", func(t *testing.T) {
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				if strings.Contains(c.content, `"tag":"img"`) {
+					return errInvalidImgCode
+				}
+				if strings.Contains(c.content, "open_url") {
+					return errGenericReject
+				}
+				return nil
+			},
+		}
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", bothCard, "fallback", "both-200570", false, false, nil, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		calls := f.snapshot()
+		if len(calls) != 3 {
+			t.Fatalf("calls = %d, want 3 (c -> i -> b): %+v", len(calls), calls)
+		}
+		wantUUIDs := []string{"k:both-200570:c", "k:both-200570:i", "k:both-200570:b"}
+		for i, want := range wantUUIDs {
+			if calls[i].uuid != want {
+				t.Fatalf("call[%d].uuid = %q, want %q", i, calls[i].uuid, want)
+			}
+		}
+		if strings.Contains(calls[1].content, `"tag":"img"`) || !strings.Contains(calls[1].content, "open_url") {
+			t.Fatalf("second attempt should strip images only: %s", calls[1].content)
+		}
+		if strings.Contains(calls[2].content, `"tag":"img"`) || strings.Contains(calls[2].content, "open_url") {
+			t.Fatalf("third attempt should strip both images and link buttons: %s", calls[2].content)
+		}
+	})
+
+	t.Run("both bad image and bad link button on non-200570 strips link button then image", func(t *testing.T) {
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				if strings.Contains(c.content, "open_url") {
+					return errGenericReject
+				}
+				if strings.Contains(c.content, `"tag":"img"`) {
+					return errInvalidImgCode
+				}
+				return nil
+			},
+		}
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", bothCard, "fallback", "both-gen", false, false, nil, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		calls := f.snapshot()
+		if len(calls) != 3 {
+			t.Fatalf("calls = %d, want 3 (c -> s -> b): %+v", len(calls), calls)
+		}
+		wantUUIDs := []string{"k:both-gen:c", "k:both-gen:s", "k:both-gen:b"}
+		for i, want := range wantUUIDs {
+			if calls[i].uuid != want {
+				t.Fatalf("call[%d].uuid = %q, want %q", i, calls[i].uuid, want)
+			}
+		}
+		if strings.Contains(calls[1].content, "open_url") || !strings.Contains(calls[1].content, `"tag":"img"`) {
+			t.Fatalf("second attempt should strip link buttons only: %s", calls[1].content)
+		}
+		if strings.Contains(calls[2].content, `"tag":"img"`) || strings.Contains(calls[2].content, "open_url") {
+			t.Fatalf("third attempt should strip both link buttons and images: %s", calls[2].content)
+		}
+	})
+
+	t.Run("image-only card on non-200570 directly strips image with suffix i", func(t *testing.T) {
+		imgOnlyCard := testCardJSON(true, false, imgKey, "")
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				if strings.Contains(c.content, `"tag":"img"`) {
+					return errGenericReject
+				}
+				return nil
+			},
+		}
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", imgOnlyCard, "fallback", "img-only", false, false, nil, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		calls := f.snapshot()
+		if len(calls) != 2 {
+			t.Fatalf("calls = %d, want 2 (c -> i): %+v", len(calls), calls)
+		}
+		if calls[0].uuid != "k:img-only:c" || calls[1].uuid != "k:img-only:i" {
+			t.Fatalf("uuids = [%s, %s], want [k:img-only:c, k:img-only:i]", calls[0].uuid, calls[1].uuid)
+		}
+	})
+
+	t.Run("link-only card on 200570 directly strips link buttons with suffix s", func(t *testing.T) {
+		linkOnlyCard := testCardJSON(false, true, "", linkURL)
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				if strings.Contains(c.content, "open_url") {
+					return errInvalidImgCode
+				}
+				return nil
+			},
+		}
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", linkOnlyCard, "fallback", "link-only", false, false, nil, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		calls := f.snapshot()
+		if len(calls) != 2 {
+			t.Fatalf("calls = %d, want 2 (c -> s): %+v", len(calls), calls)
+		}
+		if calls[0].uuid != "k:link-only:c" || calls[1].uuid != "k:link-only:s" {
+			t.Fatalf("uuids = [%s, %s], want [k:link-only:c, k:link-only:s]", calls[0].uuid, calls[1].uuid)
+		}
+	})
+
+	t.Run("full degradation through card variants to post and plain text uses distinct UUIDs", func(t *testing.T) {
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				switch c.msgType {
+				case botcard.TypeInteractive:
+					return errGenericReject
+				case botcard.TypePost:
+					return &botcard.APIError{Op: "reply", Code: 99992402, Msg: "field validation failed"}
+				default:
+					return nil
+				}
+			},
+		}
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", bothCard, "plain body", "full-deg", false, false, nil, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		calls := f.snapshot()
+		wantUUIDs := []string{"k:full-deg:c", "k:full-deg:s", "k:full-deg:b", "k:full-deg:f", "k:full-deg:t"}
+		if len(calls) != len(wantUUIDs) {
+			t.Fatalf("calls = %d, want %d: %+v", len(calls), len(wantUUIDs), calls)
+		}
+		for i, want := range wantUUIDs {
+			if calls[i].uuid != want {
+				t.Fatalf("call[%d].uuid = %q, want %q", i, calls[i].uuid, want)
+			}
+		}
+	})
+}
+
+func TestPostCardDefaultFallbackBeforeEmpty403Recovery(t *testing.T) {
+	empty403 := fakeHTTPStatusErr{status: http.StatusForbidden, msg: "feishu reply: HTTP 403"}
+	card := testCardJSON(true, true, "img_v3_diagram_403", "https://example.com/item")
+
+	t.Run("initial card empty 403 resolves defaultFallback and recovers once", func(t *testing.T) {
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				if c.msgType == botcard.TypeInteractive {
+					return empty403
+				}
+				return nil
+			},
+		}
+		defaultCalls := 0
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", card, "", "def-403", false, false, func() string {
+			defaultCalls++
+			return "Fallback command `sleep 70` failed to render as card."
+		}, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		if defaultCalls != 1 {
+			t.Fatalf("defaultFallback calls = %d, want 1", defaultCalls)
+		}
+		calls := f.snapshot()
+		if len(calls) != 2 {
+			t.Fatalf("calls = %d, want 2 (card 403 + quoted post): %+v", len(calls), calls)
+		}
+		if calls[1].msgType != botcard.TypePost || calls[1].uuid != "k:def-403:q" {
+			t.Fatalf("recovery call = %+v, want post with uuid k:def-403:q", calls[1])
+		}
+		if !strings.Contains(calls[1].content, "\u201Csleep 70\u201D") || strings.Contains(calls[1].content, "`sleep 70`") {
+			t.Fatalf("recovery content did not quote defaultFallback inline code: %s", calls[1].content)
+		}
+	})
+
+	t.Run("downgrade retry hitting empty 403 resolves defaultFallback and recovers once", func(t *testing.T) {
+		attempt := 0
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				attempt++
+				switch attempt {
+				case 1:
+					return &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content"}
+				case 2:
+					return empty403
+				default:
+					return nil
+				}
+			},
+		}
+		defaultCalls := 0
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", card, "", "def-retry-403", false, false, func() string {
+			defaultCalls++
+			return "Run `check-status` instead."
+		}, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		if defaultCalls != 1 {
+			t.Fatalf("defaultFallback calls = %d, want 1", defaultCalls)
+		}
+		calls := f.snapshot()
+		if len(calls) != 3 {
+			t.Fatalf("calls = %d, want 3 (c 230099, s 403, q post): %+v", len(calls), calls)
+		}
+		if calls[1].uuid != "k:def-retry-403:s" || calls[2].uuid != "k:def-retry-403:q" {
+			t.Fatalf("uuids = [%s, %s, %s]", calls[0].uuid, calls[1].uuid, calls[2].uuid)
+		}
+	})
+
+	t.Run("defaultFallback stays lazy when card succeeds", func(t *testing.T) {
+		f := &fakeDeliverySender{}
+		defaultCalls := 0
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", card, "", "def-lazy", false, false, func() string {
+			defaultCalls++
+			return "unused `code`"
+		}, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		if defaultCalls != 0 {
+			t.Fatalf("defaultFallback calls = %d, want 0 on card success", defaultCalls)
+		}
+	})
+
+	t.Run("defaultFallback runs once across post fallback and plain text empty 403 recovery", func(t *testing.T) {
+		plainCard := botcard.NewCard("Plain", botcard.Blue, "Plain").Markdown("body").JSON()
+		f := &fakeDeliverySender{
+			handler: func(c fakeDeliveryCall) error {
+				switch c.msgType {
+				case botcard.TypeInteractive:
+					return &botcard.APIError{Op: "reply", Code: 230099, Msg: "Failed to create card content"}
+				case botcard.TypePost:
+					return &botcard.APIError{Op: "reply", Code: 99992402, Msg: "field validation failed"}
+				case botcard.TypeText:
+					if strings.Contains(c.content, "`cmd`") {
+						return empty403
+					}
+					return nil
+				default:
+					return nil
+				}
+			},
+		}
+		defaultCalls := 0
+		id, err := PostCard(context.Background(), f, "oc_1", "om_p", plainCard, "", "def-once", false, false, func() string {
+			defaultCalls++
+			return "Run `cmd` here."
+		}, nil, nil)
+		if err != nil || id != "om_ok" {
+			t.Fatalf("id=%q err=%v", id, err)
+		}
+		if defaultCalls != 1 {
+			t.Fatalf("defaultFallback calls = %d, want 1", defaultCalls)
+		}
+		calls := f.snapshot()
+		if len(calls) != 4 || calls[3].uuid != "k:def-once:q" {
+			t.Fatalf("unexpected calls: %+v", calls)
+		}
+	})
+}
+
+func TestPostCardNonContentErrorNoDowngrade(t *testing.T) {
+	bothCard := testCardJSON(true, true, "img_v3_valid_diagram_02", "https://example.com/docs")
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{name: "bot not in chat 230002", err: &botcard.APIError{Op: "reply", Code: 230002, Msg: "not in chat"}},
+		{name: "rate limited 230020", err: &botcard.APIError{Op: "reply", Code: 230020, Msg: "too many requests"}},
+		{name: "missing permission 99991672", err: &botcard.APIError{Op: "reply", Code: 99991672, Msg: "no permission"}},
+		{name: "not a card 230001", err: &botcard.APIError{Op: "reply", Code: 230001, Msg: "This message is NOT a card"}},
+		{name: "transport error", err: errors.New("dial tcp: connection reset by peer")},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeDeliverySender{
+				handler: func(fakeDeliveryCall) error { return tc.err },
+			}
+			_, err := PostCard(context.Background(), f, "oc_1", "om_p", bothCard, "fallback `cmd`", "non-content", false, true, nil, nil, nil)
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, want %v", err, tc.err)
+			}
+			if calls := f.snapshot(); len(calls) != 1 {
+				t.Fatalf("calls = %d, want 1 (non-content error must not downgrade): %+v", len(calls), calls)
+			}
+		})
+	}
+}

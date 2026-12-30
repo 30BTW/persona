@@ -2,13 +2,30 @@ package botguard
 
 import (
 	"context"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // PlainTextFallbackMaxBytes caps the last-resort plain-text fallback when even rich text is refused.
 const PlainTextFallbackMaxBytes = 30000
+
+var invalidImageKeyErrCodeRe = lazyre.New(`\bErrCode:\s*200570\b`)
+
+// isInvalidImageKeyError reports whether err is a Feishu 230099 card creation failure specifically
+// caused by an invalid image key (ErrCode: 200570 or "card contains invalid image keys"). Only
+// those rejections prioritize StripImages ahead of StripLinkButtons so valid images survive
+// unrelated link-button rejections.
+func isInvalidImageKeyError(err error) bool {
+	if botcard.ErrorCode(err) != 230099 {
+		return false
+	}
+	msg := err.Error()
+	return invalidImageKeyErrCodeRe.MatchString(msg) ||
+		strings.Contains(strings.ToLower(msg), "card contains invalid image keys")
+}
 
 // MessageSender is the minimal send/reply surface needed for card and fallback delivery.
 type MessageSender interface {
@@ -53,9 +70,10 @@ func ReplyOrSend(ctx context.Context, api MessageSender, chatID, replyTo, msgTyp
 	return
 }
 
-// PostCard delivers an interactive card with stepwise content-rejection degradation (strip images, strip
-// link buttons, rich-text fallback, neutralized plain-text fallback) and single-shot recovery from gateway
-// empty HTTP 403 rejections via QuoteInlineCode.
+// PostCard delivers an interactive card with targeted content-rejection degradation (strip images first
+// only on invalid image key 230099/200570 rejections, otherwise strip link buttons first to preserve valid
+// images, then strip the other before falling back to rich text and neutralized plain text) and single-shot
+// recovery from gateway empty HTTP 403 rejections via QuoteInlineCode.
 func PostCard(
 	ctx context.Context,
 	api MessageSender,
@@ -69,6 +87,14 @@ func PostCard(
 		if logf != nil {
 			logf(format, args...)
 		}
+	}
+	fallbackResolved := false
+	resolveFallback := func() string {
+		if fallback == "" && !fallbackResolved && defaultFallback != nil {
+			fallbackResolved = true
+			fallback = defaultFallback()
+		}
+		return fallback
 	}
 	key = CutUTF8(key, MaxUUID-4)
 	uuidFor := func(kind, content string) string {
@@ -106,7 +132,7 @@ func PostCard(
 		return send(botcard.TypeText, botcard.TextContent(plain), uuidFor(kind, plain))
 	}
 	recoverEmpty403 := func(origErr error, plainOnly bool) (string, error) {
-		quoted, ok := botcard.QuoteInlineCode(fallback)
+		quoted, ok := botcard.QuoteInlineCode(resolveFallback())
 		if !ok {
 			return "", origErr
 		}
@@ -133,7 +159,24 @@ func PostCard(
 		log("bots: quoted rich text recovery failed (code=%d: %v)", botcard.ErrorCode(postErr), postErr)
 		return id, postErr
 	}
-	id, err := send(botcard.TypeInteractive, card, uuidFor("c", card))
+	tryCardVariant := func(variant, kind, desc string, prevErr error) (string, error, bool) {
+		log("bots: card refused (code=%d: %v); retrying %s", botcard.ErrorCode(prevErr), prevErr, desc)
+		id, sendErr := send(botcard.TypeInteractive, variant, uuidFor(kind, variant))
+		if sendErr == nil {
+			return id, nil, true
+		}
+		if !botcard.CardRejected(sendErr) {
+			if botcard.GatewayEmpty403(sendErr) {
+				recID, recErr := recoverEmpty403(sendErr, false)
+				return recID, recErr, true
+			}
+			return id, sendErr, true
+		}
+		return id, sendErr, false
+	}
+
+	origCard := card
+	id, err := send(botcard.TypeInteractive, origCard, uuidFor("c", origCard))
 	if err == nil {
 		return id, nil
 	}
@@ -143,44 +186,58 @@ func PostCard(
 		}
 		return id, err
 	}
-	if strippedImg, ok := botcard.StripImages(card); ok {
-		log("bots: card refused (code=%d: %v); retrying without images", botcard.ErrorCode(err), err)
-		card = strippedImg
-		id, err = send(botcard.TypeInteractive, card, uuidFor("i", card))
-		if err == nil {
-			return id, nil
-		}
-		if !botcard.CardRejected(err) {
-			if botcard.GatewayEmpty403(err) {
-				return recoverEmpty403(err, false)
+	if isInvalidImageKeyError(err) {
+		cur := origCard
+		imgStripped := false
+		if stripped, ok := botcard.StripImages(cur); ok {
+			var done bool
+			if id, err, done = tryCardVariant(stripped, "i", "without images", err); done {
+				return id, err
 			}
-			return id, err
+			cur = stripped
+			imgStripped = true
 		}
-	}
-	if stripped, ok := botcard.StripLinkButtons(card); ok {
-		log("bots: card refused (code=%d: %v); retrying without link buttons", botcard.ErrorCode(err), err)
-		id, err = send(botcard.TypeInteractive, stripped, uuidFor("s", stripped))
-		if err == nil {
-			return id, nil
-		}
-		if !botcard.CardRejected(err) {
-			if botcard.GatewayEmpty403(err) {
-				return recoverEmpty403(err, false)
+		if stripped, ok := botcard.StripLinkButtons(cur); ok {
+			kind := "s"
+			if imgStripped {
+				kind = "b"
 			}
-			return id, err
+			var done bool
+			if id, err, done = tryCardVariant(stripped, kind, "without link buttons", err); done {
+				return id, err
+			}
+		}
+	} else {
+		cur := origCard
+		linksStripped := false
+		if stripped, ok := botcard.StripLinkButtons(cur); ok {
+			var done bool
+			if id, err, done = tryCardVariant(stripped, "s", "without link buttons", err); done {
+				return id, err
+			}
+			cur = stripped
+			linksStripped = true
+		}
+		if stripped, ok := botcard.StripImages(cur); ok {
+			kind := "i"
+			if linksStripped {
+				kind = "b"
+			}
+			var done bool
+			if id, err, done = tryCardVariant(stripped, kind, "without images", err); done {
+				return id, err
+			}
 		}
 	}
 	log("bots: card refused (code=%d: %v); sending it as rich text", botcard.ErrorCode(err), err)
-	if fallback == "" && defaultFallback != nil {
-		fallback = defaultFallback()
-	}
-	id, err = send(botcard.TypePost, botcard.PostMarkdown(fallback), uuidFor("f", fallback))
+	fb := resolveFallback()
+	id, err = send(botcard.TypePost, botcard.PostMarkdown(fb), uuidFor("f", fb))
 	if err == nil {
 		return id, nil
 	}
 	if botcard.PostRejected(err) {
 		log("bots: rich text fallback refused (code=%d: %v); sending it as plain text", botcard.ErrorCode(err), err)
-		id, plainErr := sendPlainText(fallback, "t")
+		id, plainErr := sendPlainText(fb, "t")
 		if plainErr == nil {
 			return id, nil
 		}
