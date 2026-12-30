@@ -80,8 +80,9 @@ The guard compares with the merge base and follows Git file renames under the sa
 stays and a target moves out, update that target in `keep` or in the same item's `providers`. Put the
 complete old target in `moved_from` on the new entry. Each move must pair one distinct merge-base
 target with one distinct destination. The old file must still exist with zero matches. The new site
-must have the same exact count (one by default). A `json-key` keeps its key and Go field name even if
-the enclosing type changes. For rewritten code, identify each replacement with its own precise selector.
+must have the same exact count (one by default). Moves of `route`, `config-key` and `json-key` targets
+preserve both `match` and `value`, and a `json-key` also keeps its Go field name even if the enclosing
+type changes. For rewritten code, identify each replacement with its own precise selector.
 Once merged, the destination is the protected target for subsequent comparisons. Keep runtime preflight
 rules separate from this source audit.
 

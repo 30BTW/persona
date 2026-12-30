@@ -72,26 +72,40 @@ func TestRetirementMoveFieldIdentityProperty(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		key := rapid.StringMatching("[a-z][a-z_]{0,12}").Draw(rt, "key")
 		field := rapid.StringMatching("[A-Z][a-zA-Z]{0,12}").Draw(rt, "field")
-		old := providerSite{File: "profile.go", selector: selector{"json-key", key}, Type: "Settings", Symbol: field}
-		base := retirementLedger{Keep: []provider{{providerSite: old}}}
-		next := old
-		next.File, next.Type = "segment.go", "stored"
-		check := func(name string, site providerSite, want bool) {
+		check := func(name string, old, site providerSite, want bool) {
+			base := retirementLedger{Keep: []provider{{providerSite: old}}}
 			now := retirementLedger{Keep: []provider{{providerSite: site, MovedFrom: &old}}}
 			if err := now.checkBase(base); (err == nil) != want {
-				rt.Fatalf("%s: want acceptance %v, got %v", name, want, err)
+				rt.Fatalf("%s %s: want acceptance %v, got %v", old.Match, name, want, err)
 			}
 		}
-		check("new owner", next, true)
+		// Leave Go field scoping out so a change of match kind is the only difference.
+		for _, s := range []selector{{"route", "GET /" + key}, {"config-key", "settings." + key}, {"json-key", key}} {
+			from := providerSite{File: "profile.go", selector: s}
+			to := from
+			to.File = "segment.go"
+			check("same selector", from, to, true)
+			changed := to
+			changed.Value += "_other"
+			check("changed value", from, changed, false)
+			changed = to
+			changed.Match = "literal"
+			check("changed match", from, changed, false)
+		}
+
+		old := providerSite{File: "profile.go", selector: selector{"json-key", key}, Type: "Settings", Symbol: field}
+		next := old
+		next.File, next.Type = "segment.go", "stored"
+		check("new owner", old, next, true)
 		other := next
 		other.Value += "_other"
-		check("changed key", other, false)
+		check("changed key", old, other, false)
 		other = next
 		other.Symbol += "Other"
-		check("changed field", other, false)
+		check("changed field", old, other, false)
 		other = next
 		other.Count = rapid.IntRange(2, 6).Draw(rt, "count")
-		check("changed count", other, false)
+		check("changed count", old, other, false)
 	})
 }
 

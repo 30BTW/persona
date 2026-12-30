@@ -709,7 +709,8 @@ func retainsProviders(now, old []provider, removed bool) bool {
 		if _, ok := pending[*from]; !ok || removed || max(from.Count, 1) != dst.Count {
 			return false
 		}
-		if from.Match == "json-key" && (p.selector != from.selector || p.Symbol != from.Symbol) {
+		if (from.Match == "route" || from.Match == "config-key" || from.Match == "json-key") && p.selector != from.selector ||
+			from.Match == "json-key" && p.Symbol != from.Symbol {
 			return false
 		}
 		delete(pending, *from)
