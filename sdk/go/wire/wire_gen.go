@@ -7598,6 +7598,9 @@ type ConnectorInboxThing struct {
 	At                    time.Time `json:"at,omitzero"`
 	// Marks the newest move: a different last adds to the open item.
 	Last string `json:"last,omitempty"`
+	// True only when last is a strictly increasing decimal position within this thread, including values from previous
+	// connector versions. Omit for unordered or mixed cursors.
+	LastIsPosition bool `json:"last_is_position,omitempty"`
 	// The previous connector program's cursor for this activity. An open item still holding it can take last without
 	// counting a move.
 	LegacyLast string `json:"legacy_last,omitempty"`
@@ -13740,7 +13743,9 @@ type MemoryEntry struct {
 	Who *MemoryWho `json:"who,omitempty"`
 	// Optional validity window (start and end, a date or an event that closes the window), with the same three-way mode.
 	// Left out: no time condition and current behavior unchanged. A malformed block, a bad date or an unknown enum is
-	// ignored as the when dimension alone; the entry, where and who are kept.
+	// ignored as the when dimension alone; the entry, where and who are kept. An explicit todo_closed end that fails
+	// validation, including a block whose other fields have a JSON type error, keeps an unresolvable close constraint
+	// with any invalid ref cleared so the entry hides when applicability filtering is on.
 	When *MemoryWhen `json:"when,omitempty"`
 }
 
@@ -13846,8 +13851,9 @@ type MemoryWho struct {
 
 // MemoryWhenEnd: the end of a validity window. Give date at day (YYYY-MM-DD), month (YYYY-MM) or year (YYYY)
 // precision, or event with todo_closed when the window ends when a to-do closes (ref is the optional stable to-do id,
-// label its short title); the extension settles the calendar date once the event arrives. date and event are
-// alternatives; an end block with neither is malformed.
+// label its short title; with applicability filtering on, an omitted, unresolved, unknown or closed referenced to-do
+// hides the entry); the extension settles the calendar date once the event arrives. date and event are alternatives;
+// an end block with neither is malformed.
 type MemoryWhenEnd struct {
 	Date  string `json:"date,omitempty"`
 	Event string `json:"event,omitempty"`
@@ -13862,7 +13868,8 @@ type MemoryWhenEnd struct {
 // statement such as 'from now on' is a time stance, not a place scope); unstated means the entry says nothing about
 // time and it never retires by age. start and end.date use YYYY, YYYY-MM or YYYY-MM-DD. With the opt-in applicability
 // assembly switch on, the hub drops an entry whose start is in the future, whose end date has elapsed or whose
-// referenced to-do is closed; an unresolved to-do ref stays open. Off or absent, the block never filters.
+// referenced to-do is not confirmed open; ref may be omitted, but an omitted, unresolved, unknown or closed reference
+// hides the entry. Off or absent, the block never filters.
 type MemoryWhen struct {
 	Mode string `json:"mode"`
 	// The window's start at day, month or year precision; left out when the entry has no stated start.

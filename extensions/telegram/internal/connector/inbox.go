@@ -42,7 +42,10 @@ type InboxThing struct {
 	// At is when the newest move happened; Last marks it, and a different Last adds to the open item.
 	At   time.Time `json:"at,omitempty"`
 	Last string    `json:"last,omitempty"`
-	URL  string    `json:"url,omitempty"` // the thread on the web, opened in the app
+	// LastIsPosition promises that Last increases strictly as a decimal position
+	// within this thread, including values sent by previous connector versions.
+	LastIsPosition bool   `json:"last_is_position,omitempty"`
+	URL            string `json:"url,omitempty"` // the thread on the web, opened in the app
 	// OpenURL is a link the system opens instead (sms:…: reply in Messages), kept apart from URL.
 	OpenURL string `json:"open_url,omitempty"`
 	// ReplyTo says where a reply goes and who sees it ("Comment on example-org/example-repo#12 (visible to anyone with repository access)");

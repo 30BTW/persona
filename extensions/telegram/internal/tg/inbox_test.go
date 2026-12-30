@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
@@ -12,7 +13,9 @@ import (
 
 	"github.com/gotd/td/tgerr"
 	"github.com/nwverse/persona-extensions/extensions/telegram/internal/connector"
+	"github.com/nwverse/persona-extensions/extensions/telegram/internal/serve"
 	"github.com/nwverse/persona-extensions/pluginkit"
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 func thingOf(things []connector.InboxThing, key string) *connector.InboxThing {
@@ -342,5 +345,40 @@ func TestNewsRoundsAreThrottled(t *testing.T) {
 	}
 	if d := after[1].start.Sub(after[0].start); d < 2*newsEvery-5*time.Millisecond {
 		t.Fatalf("the round after a flood wait came %s later, not twice the gap", d)
+	}
+}
+
+func TestCollectReportsOrderedPositions(t *testing.T) {
+	c, f, ctx := archiveAccount(t)
+	now := time.Now()
+	f.mu.Lock()
+	f.dialogs = []dialog{
+		{Peer: peer{Kind: 'u', ID: 1, Hash: 11}, Kind: "dm", Top: 3, TopAt: now, Unread: 1},
+		{Peer: peer{Kind: 'c', ID: 2, Hash: 22}, Kind: "group", Top: 12, TopAt: now, Unread: 1, Mentions: 1},
+	}
+	f.history["c2"][1].Mentioned = true
+	f.mu.Unlock()
+	c.refreshInbox(ctx)
+	things, err := c.Collect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(serve.CollectResult{Things: things})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result wire.ConnectorCollectResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"u1": "3", "c2": "12"}
+	for _, item := range result.Things {
+		if !item.LastIsPosition || item.Last == "" || item.Last != want[item.Thread] {
+			t.Fatalf("thread=%s last=%s position=%t", item.Thread, item.Last, item.LastIsPosition)
+		}
+		delete(want, item.Thread)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing threads: %v", want)
 	}
 }

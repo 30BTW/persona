@@ -113,6 +113,9 @@ type InboxThing struct {
 	// At is when the newest move happened; Last marks it, and a different Last adds to the open item.
 	At   time.Time `json:"at,omitempty"`
 	Last string    `json:"last,omitempty"`
+	// LastIsPosition promises that Last increases strictly as a decimal position
+	// within this thread, including values sent by previous connector versions.
+	LastIsPosition bool `json:"last_is_position,omitempty"`
 	// LegacyLast is the cursor the previous connector program would have written for this activity
 	// (the official GitHub package before the built-in). An open item still holding it can take Last
 	// without counting a move. Optional: an older hub ignores it.

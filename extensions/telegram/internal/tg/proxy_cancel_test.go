@@ -177,7 +177,7 @@ func TestConnectTunnelHandshakeInvariantsRapid(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		timeoutMs := rapid.IntRange(100, 30000).Draw(rt, "timeoutMs")
 		timeout := time.Duration(timeoutMs) * time.Millisecond
-		ctxKind := rapid.IntRange(0, 3).Draw(rt, "ctxKind") // 0=bg, 1=short dl, 2=long dl, 3=pre-canceled
+		ctxKind := rapid.IntRange(0, 3).Draw(rt, "ctxKind")   // 0=bg, 1=short dl, 2=long dl, 3=pre-canceled
 		respKind := rapid.IntRange(0, 3).Draw(rt, "respKind") // 0=200, 1=200+extra, 2=407, 3=cancel-mid-read
 		withCreds := rapid.Bool().Draw(rt, "withCreds")
 
