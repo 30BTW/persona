@@ -163,6 +163,19 @@ func (b *Book) CommittedOfTodo(h Host, id string) (TaskBrief, bool) {
 	return brief, ok
 }
 
+// EffectiveOfTodo returns the committed brief linked to todo id, falling back to fallback when none is committed.
+func (b *Book) EffectiveOfTodo(h Host, id string, fallback *TaskBrief) TaskBrief {
+	if id != "" {
+		if brief, ok := b.CommittedOfTodo(h, id); ok {
+			return brief
+		}
+	}
+	if fallback != nil {
+		return *fallback
+	}
+	return TaskBrief{}
+}
+
 // Todos are the to-dos on brief id, in the order they joined it.
 func (b *Book) Todos(id string) []string {
 	b.mu.Lock()

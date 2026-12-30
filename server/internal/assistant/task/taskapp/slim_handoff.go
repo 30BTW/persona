@@ -18,9 +18,41 @@ var workerFileDelivery = lazyre.New("(?im)" +
 	`(?:ファイル|pdf|csv|xlsx|docx|zip|png)[^\n。！？]{0,24}(?:提出|納品|添付|出力|送付|エクスポート)`) // i18n-ignore: Japanese words a task uses to ask for a file, matched in its own text
 
 var (
-	workerSpawnMention    = lazyre.New(`(?i)\btask_spawn\b`)
-	workerRepoToolMention = lazyre.New(`(?i)\btodo_repositor(?:ies|y_links)_(?:get|set|add)\b`)
+	workerSpawnMention    = lazyre.New(`(?i)\b(?:mcp__[a-z0-9_.-]+__)?[a-z0-9_]*task_spawn\b`)
+	workerRepoToolMention = lazyre.New(`(?i)\b(?:mcp__[a-z0-9_.-]+__)?[a-z0-9_]*todo_repositor(?:ies|y_links)_(?:get|set|add)\b`)
 )
+
+func normalizedMentionedTool(token string) string {
+	id := strings.ToLower(compat.MCPToolIdentity(strings.ToLower(strings.TrimSpace(token))))
+	if rest, ok := strings.CutPrefix(id, "mcp__"); ok {
+		if i := strings.LastIndex(rest, "__"); i > 0 && i+2 < len(rest) {
+			return rest[i+2:]
+		}
+	}
+	return id
+}
+
+func mentionsTool(re *lazyre.Regexp, match func(string) bool, groups ...[]string) bool {
+	for _, group := range groups {
+		for _, text := range group {
+			for _, token := range re.FindAllString(text, -1) {
+				if match(normalizedMentionedTool(token)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func isRepoLinkTool(name string) bool {
+	switch name {
+	case "todo_repositories_get", "todo_repositories_set", "todo_repository_links_get", "todo_repository_links_set", "todo_repository_links_add":
+		return true
+	default:
+		return false
+	}
+}
 
 // SlimWorkerTaskFiles returns the full or slim file-delivery instruction depending on whether the task text asks for a
 // deliverable file.
@@ -45,7 +77,7 @@ func SlimAllowSpawnHint(readonly, underLeader, spawnedChild, rolePipeline bool, 
 			return false
 		}
 	}
-	return workMode == assistantwire.WorkModeCoordinate || anyMatches(workerSpawnMention, texts, doneWhen)
+	return workMode == assistantwire.WorkModeCoordinate || mentionsTool(workerSpawnMention, func(name string) bool { return name == "task_spawn" }, texts, doneWhen)
 }
 
 // SlimHasRepoLinks reports whether the slim task handoff should render the 4-tool revision-checked repository
@@ -59,7 +91,7 @@ func SlimHasRepoLinks(readonly bool, preparedRepoCount, boundRepoCount int, text
 	if preparedRepoCount > 0 || boundRepoCount > 0 {
 		return true
 	}
-	return anyMatches(workerRepoToolMention, texts, doneWhen)
+	return mentionsTool(workerRepoToolMention, isRepoLinkTool, texts, doneWhen)
 }
 
 func anyMatches(re *lazyre.Regexp, groups ...[]string) bool {

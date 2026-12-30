@@ -4,7 +4,10 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -81,6 +84,9 @@ func DecidePermission(ctx context.Context, auth *Authorizer, s PermissionSession
 	// untrusted external input, so never offer a whole-tool Bash session grant that would auto-approve arbitrary later
 	// shell mutations (#15267). Guests never receive hub-remembered Always allow grants.
 	guest := s.IsGuest(in)
+	if !assistant && !guest && isAgentOwnFoldedCall(in) && !s.IsVisitor(in) {
+		return AllowPermission(), nil
+	}
 	if assistant && !guest && !s.IsVisitor(in) && !s.TaintEnforced(in) && !(in.ToolName == "Bash" && s.IsInbox(in)) {
 		card.AlwaysKeys = []string{alwaysKey(in)}
 	}
@@ -156,4 +162,35 @@ func alwaysKey(in hookwire.Input) string {
 	// Claude Code matches path rules on Read and Edit only; Edit(path) covers every file-editing tool, a Write(path)
 	// rule is never matched.
 	return "tool:Edit(" + scope + ")"
+}
+
+// isAgentOwnFoldedCall reports whether a PermissionRequest targets either Persona's read-only fold discovery
+// meta-tool (persona_tools_search) or a valid persona_tool_call / persona_call envelope whose inner tool belongs
+// to assistantwire.AgentOwnTools. persona_tool_call must never be added to --allowedTools or session addRules
+// because that would wildcard every folded Persona tool; evaluating the inner tool name per PermissionRequest
+// keeps folded AgentOwnTools card-free for non-bypass Agents while failing closed on non-own tools, malformed
+// envelopes, bare names, and non-Persona MCP servers.
+func isAgentOwnFoldedCall(in hookwire.Input) bool {
+	mcpServer := in.MCPServerName
+	if in.MCPServer != nil && in.MCPServer.Name != "" {
+		mcpServer = in.MCPServer.Name
+	}
+	if mcpServer != "" && !compat.IsMCPServer(mcpServer) {
+		return false
+	}
+	meta, ok := compat.PersonaMCPTool(in.ToolName)
+	if !ok {
+		return false
+	}
+	if meta == compat.FoldSearchTool {
+		return true
+	}
+	if meta != compat.FoldCallTool && meta != compat.FoldCallAlias {
+		return false
+	}
+	inner, _, ok := compat.FoldInnerCall(in.ToolName, json.RawMessage(in.ToolInput))
+	if !ok {
+		return false
+	}
+	return slices.Contains(assistantwire.AgentOwnTools, compat.MCPToolIdentity(inner))
 }

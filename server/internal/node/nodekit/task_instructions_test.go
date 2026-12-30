@@ -121,6 +121,19 @@ func TestResolveRuntimeTaskInstructions(t *testing.T) {
 		}
 	})
 
+	t.Run("isolated starts disable dedicated channel so immediate and deferred paths stay lossless", func(t *testing.T) {
+		wirePrompt, wireRules, effective, channel, track, err := ResolveRuntimeTaskInstructions(context.Background(), prompt, rules, attachments, "", false, false, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wireRules != "" || effective != rules || channel != "" || !track {
+			t.Fatalf("isolated start wireRules=%q effective=%q channel=%q track=%v", wireRules, effective, channel, track)
+		}
+		if want := prompt + "\n\n" + rules + "\n\n" + attachments; wirePrompt != want {
+			t.Fatalf("isolated start wirePrompt=%q, want %q", wirePrompt, want)
+		}
+	})
+
 	t.Run("CLI fallback reply clears dedicated channel and restores immediate echo", func(t *testing.T) {
 		wirePrompt, _, _, channel, _, err := ResolveRuntimeTaskInstructions(context.Background(), prompt, rules, attachments, "", false, true, "", "")
 		if err != nil {
@@ -129,6 +142,10 @@ func TestResolveRuntimeTaskInstructions(t *testing.T) {
 		nextChannel, echoPrompt := ApplyRuntimeTaskInstructionFallback(true, false, prompt, rules, attachments, wirePrompt, channel)
 		if nextChannel != "" || echoPrompt != prompt+"\n\n"+rules+"\n\n"+attachments {
 			t.Fatalf("immediate fallback nextChannel=%q echoPrompt=%q", nextChannel, echoPrompt)
+		}
+		deferredChannel, deferredEcho := ApplyRuntimeTaskInstructionFallback(true, true, prompt, rules, attachments, wirePrompt, channel)
+		if deferredChannel != "" || deferredEcho != wirePrompt {
+			t.Fatalf("deferred fallback deferredChannel=%q deferredEcho=%q", deferredChannel, deferredEcho)
 		}
 	})
 

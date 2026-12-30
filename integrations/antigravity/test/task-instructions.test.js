@@ -47,13 +47,14 @@ function setupAgy(t, opts = {}) {
   return { dir, record, agyBin, agyDir, workspaceDir, workspaceAgentsPath, workspaceAgentsContent, policyRoot, taskRulesRoot }
 }
 
-async function startRuntime(t, env, runtimeOpts = {}) {
-  const n = await startFakeNode(t)
+async function startRuntime(t, env, runtimeOpts = {}, fakeNodeOpts = {}) {
+  const n = await startFakeNode(t, fakeNodeOpts)
   const logs = []
   const rt = createAgyRuntime({
     agyBin: env.agyBin,
     agyDir: env.agyDir,
     home: env.dir,
+    personadBin: env.agyBin,
     policyRoot: env.policyRoot,
     taskRulesRoot: env.taskRulesRoot,
     socketPath: n.path,
@@ -268,4 +269,191 @@ test('older agy CLI without additionalDirectories degrades gracefully to prompt 
   assert.equal(def.session.starting, true)
   assert.equal(def.task_instructions_fallback, true)
   assert.equal(existsSync(policyDirOf(env.taskRulesRoot, toAgyId(def.session.session_id))), false)
+})
+
+test('guest-isolated start preserves task_instructions without mounting persona-task-rules across immediate and defer_mcp paths', { timeout: SLOW }, async (t) => {
+  const env = setupAgy(t)
+  const { n, logs } = await startRuntime(t, env, {}, { features: ['guest_isolation', 'assistant_pids'] })
+  const guestPolicy = { kind: 'meeting_room', tools: ['meeting_say'], cwd: env.workspaceDir }
+
+  // 1. Immediate guest start folds task_instructions ahead of trailing attachments and reports fallback.
+  const immRules = 'GUEST_IMMEDIATE_TASK_RULES\nFollow framework handoff rules.'
+  const immPrompt = 'Respond to the room.\n\n<attached_images>\n/tmp/room.png\n</attached_images>'
+  const imm = await n.peer.call('session.start', {
+    cwd: env.workspaceDir,
+    assistant: true,
+    permission_mode: 'default',
+    guest_token: 'gtok-imm-1',
+    guest_policy: guestPolicy,
+    prompt: immPrompt,
+    task_instructions: immRules,
+    client_msg_id: 'guest-imm-1',
+  })
+  assert.equal(imm.task_instructions_fallback, true)
+  const rawImm = toAgyId(imm.session.session_id)
+  await until('guest immediate prompt completes', () => received(env.record).some((m) => m.ended === rawImm), SLOW)
+  assert.equal(existsSync(policyDirOf(env.taskRulesRoot, rawImm)), false, 'guest start must not mount persona-task-rules')
+  const immLoad = received(env.record).find((m) => m.method === 'session/resume' && m.params?.sessionId === rawImm)
+  assert.ok(!(immLoad?.params?.additionalDirectories || []).some((d) => isPolicyDir(env.taskRulesRoot, d)))
+  const immSent = received(env.record)
+    .find((m) => m.method === 'session/prompt' && m.params?.sessionId === rawImm)
+    .params.prompt.find((b) => b.type === 'text')?.text
+  assert.equal(immSent, `Respond to the room.\n\n${immRules}\n\n<attached_images>\n/tmp/room.png\n</attached_images>`)
+
+  // 2. Deferred guest start persists fallback rules across worker crash and injects once on clean activation.
+  const defRules = 'GUEST_DEFERRED_TASK_RULES\nPreserve delivery rules.'
+  const def = await n.peer.call('session.start', {
+    cwd: env.workspaceDir,
+    assistant: true,
+    permission_mode: 'default',
+    guest_token: 'gtok-def-1',
+    guest_policy: guestPolicy,
+    prompt: 'Handle deferred guest work.',
+    task_instructions: defRules,
+    defer_mcp: true,
+    client_msg_id: 'guest-def-1',
+  })
+  assert.equal(def.session.starting, true)
+  assert.equal(def.task_instructions_fallback, true)
+  const pidDef = def.session.session_id
+  const rawDef = toAgyId(pidDef)
+  assert.equal(existsSync(policyDirOf(env.taskRulesRoot, rawDef)), false)
+
+  const firstWorker = received(env.record).findLast((m) => m.method === 'session/new').worker
+  process.kill(firstWorker, 'SIGKILL')
+  await until('guest ACP exit observed', () => logs.some((line) => line.includes('agy acp exited')), SLOW)
+
+  await n.peer.call('session.send', {
+    session_id: pidDef,
+    assistant: true,
+    guest_token: 'gtok-def-2',
+    guest_policy: guestPolicy,
+    text: 'Handle deferred guest work.',
+    client_msg_id: 'guest-def-1',
+  })
+  await until('guest deferred activation completes', () =>
+    received(env.record).some((m) => m.ended === rawDef && m.worker !== firstWorker), SLOW)
+  assert.equal(existsSync(policyDirOf(env.taskRulesRoot, rawDef)), false)
+  const defPrompts = received(env.record).filter((m) => m.method === 'session/prompt' && m.params?.sessionId === rawDef)
+  assert.equal(defPrompts.length, 1)
+  assert.equal(
+    defPrompts[0].params.prompt.find((b) => b.type === 'text')?.text,
+    `Handle deferred guest work.\n\n${defRules}`,
+  )
+
+  // Turn 2 must not repeat the deferred fallback rules.
+  await n.peer.call('session.send', {
+    session_id: pidDef,
+    assistant: true,
+    guest_token: 'gtok-def-3',
+    guest_policy: guestPolicy,
+    text: 'Second guest turn.',
+    client_msg_id: 'guest-def-2',
+  })
+  await until('guest second turn completes', () =>
+    received(env.record).filter((m) => m.ended === rawDef).length >= 2, SLOW)
+  const secondPrompt = received(env.record)
+    .filter((m) => m.method === 'session/prompt' && m.params?.sessionId === rawDef)[1]
+    .params.prompt.find((b) => b.type === 'text')?.text
+  assert.equal(secondPrompt, 'Second guest turn.')
+
+  // 3. Deferred guest start where caller already folded rules (honoring task_instructions_fallback) does not duplicate.
+  const dedupRules = 'GUEST_DEDUP_TASK_RULES'
+  const dedup = await n.peer.call('session.start', {
+    cwd: env.workspaceDir,
+    assistant: true,
+    permission_mode: 'default',
+    guest_token: 'gtok-dedup-1',
+    guest_policy: guestPolicy,
+    prompt: 'Guest prompt.',
+    task_instructions: dedupRules,
+    defer_mcp: true,
+    client_msg_id: 'guest-dedup-1',
+  })
+  assert.equal(dedup.task_instructions_fallback, true)
+  const pidDedup = dedup.session.session_id
+  const rawDedup = toAgyId(pidDedup)
+  const preFolded = `Guest prompt.\n\n${dedupRules}`
+  await n.peer.call('session.send', {
+    session_id: pidDedup,
+    assistant: true,
+    guest_token: 'gtok-dedup-2',
+    guest_policy: guestPolicy,
+    text: preFolded,
+    client_msg_id: 'guest-dedup-1',
+  })
+  await until('guest dedup activation completes', () => received(env.record).some((m) => m.ended === rawDedup), SLOW)
+  const dedupPrompt = received(env.record)
+    .find((m) => m.method === 'session/prompt' && m.params?.sessionId === rawDedup)
+    .params.prompt.find((b) => b.type === 'text')?.text
+  assert.equal(dedupPrompt, preFolded)
+})
+
+test('inbox-isolated start preserves task_instructions without mounting persona-task-rules across immediate and defer_mcp paths', { timeout: SLOW }, async (t) => {
+  const env = setupAgy(t)
+  const { n, logs } = await startRuntime(t, env, {}, { features: ['assistant_pids', 'inbox_policy'] })
+  const inboxPolicy = { cwd: env.workspaceDir }
+
+  // 1. Immediate Inbox start folds task_instructions and reports fallback without mounting persona-task-rules.
+  const immRules = 'INBOX_IMMEDIATE_TASK_RULES\nDo not drop task rules.'
+  const imm = await n.peer.call('session.start', {
+    cwd: env.workspaceDir,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'otok-imm-1',
+    inbox_policy: inboxPolicy,
+    prompt: 'Triage incoming item.',
+    task_instructions: immRules,
+    client_msg_id: 'inbox-imm-1',
+  })
+  assert.equal(imm.task_instructions_fallback, true)
+  const rawImm = toAgyId(imm.session.session_id)
+  await until('inbox immediate prompt completes', () => received(env.record).some((m) => m.ended === rawImm), SLOW)
+  assert.equal(existsSync(policyDirOf(env.taskRulesRoot, rawImm)), false, 'inbox start must not mount persona-task-rules')
+  const immLoad = received(env.record).find((m) => m.method === 'session/resume' && m.params?.sessionId === rawImm)
+  assert.ok(!(immLoad?.params?.additionalDirectories || []).some((d) => isPolicyDir(env.taskRulesRoot, d)))
+  const immPrompt = received(env.record)
+    .find((m) => m.method === 'session/prompt' && m.params?.sessionId === rawImm)
+    .params.prompt.find((b) => b.type === 'text')?.text
+  assert.equal(immPrompt, `Triage incoming item.\n\n${immRules}`)
+
+  // 2. Deferred Inbox start survives worker crash and preserves rules on Phase-2 activation without mounting task-rules dir.
+  const defRules = 'INBOX_DEFERRED_TASK_RULES\nKeep delivery rules.'
+  const def = await n.peer.call('session.start', {
+    cwd: env.workspaceDir,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'otok-def-1',
+    inbox_policy: inboxPolicy,
+    prompt: 'Handle deferred inbox item.',
+    task_instructions: defRules,
+    defer_mcp: true,
+    client_msg_id: 'inbox-def-1',
+  })
+  assert.equal(def.session.starting, true)
+  assert.equal(def.task_instructions_fallback, true)
+  const pidDef = def.session.session_id
+  const rawDef = toAgyId(pidDef)
+  assert.equal(existsSync(policyDirOf(env.taskRulesRoot, rawDef)), false)
+
+  const firstWorker = received(env.record).findLast((m) => m.method === 'session/new').worker
+  process.kill(firstWorker, 'SIGKILL')
+  await until('inbox ACP exit observed', () => logs.some((line) => line.includes('agy acp exited')), SLOW)
+
+  await n.peer.call('session.send', {
+    session_id: pidDef,
+    assistant: true,
+    origin: 'inbox',
+    origin_token: 'otok-def-2',
+    inbox_policy: inboxPolicy,
+    text: 'Handle deferred inbox item.',
+    client_msg_id: 'inbox-def-1',
+  })
+  await until('inbox deferred activation completes', () =>
+    received(env.record).some((m) => m.ended === rawDef && m.worker !== firstWorker), SLOW)
+  assert.equal(existsSync(policyDirOf(env.taskRulesRoot, rawDef)), false)
+  const defPrompt = received(env.record)
+    .find((m) => m.method === 'session/prompt' && m.params?.sessionId === rawDef)
+    .params.prompt.find((b) => b.type === 'text')?.text
+  assert.equal(defPrompt, `Handle deferred inbox item.\n\n${defRules}`)
 })

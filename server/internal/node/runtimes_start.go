@@ -350,7 +350,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	if p.Resume != "" && n.state != nil {
 		prevTaskState, _ = n.state.get(p.Resume)
 	}
-	wirePrompt, wireTaskInstructions, effectiveTaskInstructions, taskChannel, trackTaskState, taskErr := nodekit.ResolveRuntimeTaskInstructions(ctx, p.Prompt, p.TaskInstructions, p.TaskAttachments, p.Resume, p.ContinueFollowUp, h.supportsTaskInstructions(), prevTaskState.TaskInstructions, prevTaskState.TaskInstructionChannel)
+	wirePrompt, wireTaskInstructions, effectiveTaskInstructions, taskChannel, trackTaskState, taskErr := nodekit.ResolveRuntimeTaskInstructions(ctx, p.Prompt, p.TaskInstructions, p.TaskAttachments, p.Resume, p.ContinueFollowUp, h.supportsTaskInstructions() && !visitorIsolated, prevTaskState.TaskInstructions, prevTaskState.TaskInstructionChannel)
 	if taskErr != nil {
 		return nil, nil, taskErr
 	}

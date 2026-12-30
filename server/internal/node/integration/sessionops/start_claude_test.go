@@ -1,13 +1,21 @@
 package sessionops_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
+	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // startClaudeTerminal starts a node with the fake herdr and the empty Claude composer screen, and makes the fake
@@ -304,5 +312,158 @@ func TestStartClaudeFirstPromptDelivered(t *testing.T) {
 	want := `{"target":"` + pane + `","text":"hello from start"}`
 	if prompts[0] != want {
 		t.Errorf("first prompt params %s, want %s", prompts[0], want)
+	}
+}
+
+// TestFoldedAgentOwnToolsNeedNoPermissionCardAndNonOwnToolsStillCard verifies end-to-end through a real
+// Node's hook.sock and Claude start command that:
+//   - --allowedTools keeps AgentOwnTools without wildcarding persona_tool_call;
+//   - non-bypass Claude Agent PermissionRequest calls to persona_tools_search and valid persona_tool_call
+//     envelopes targeting AgentOwnTools return a one-shot allow with zero permission cards and zero addRules;
+//   - non-own/sensitive inner tools, malformed/spoofed envelopes, and guest or visitor sessions still raise a card.
+func TestFoldedAgentOwnToolsNeedNoPermissionCardAndNonOwnToolsStillCard(t *testing.T) {
+	const (
+		agentSession   = "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa"
+		guestSession   = "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb"
+		visitorSession = "cccccccc-3333-4333-8333-cccccccccccc"
+	)
+
+	// 1. Verify real Claude Agent --allowedTools includes todo_visual and never wildcards persona_tool_call.
+	_, h, _, startReply := startClaudeTerminal(t, agentSession, "fold-perm-proj", map[string]any{
+		"permission_mode": proto.ModeDefault,
+	})
+	if startReply.code != "" || startReply.result == "" {
+		t.Fatalf("session.start: %+v", startReply)
+	}
+	cmdLine := startScriptClaudeLine(h.startScript())
+	if !strings.Contains(cmdLine, "mcp__persona__todo_visual") {
+		t.Fatalf("Claude --allowedTools missing mcp__persona__todo_visual: %s", cmdLine)
+	}
+	for _, meta := range compat.MCPToolNames([]string{compat.FoldCallTool, compat.FoldCallAlias}) {
+		if strings.Contains(cmdLine, meta) {
+			t.Fatalf("Claude --allowedTools must never wildcard %s: %s", meta, cmdLine)
+		}
+	}
+
+	// 2. Verify real hook.sock PermissionRequest behavior on a configured Node with guest and visitor state.
+	n := startNodeWith(t, nil, map[string]any{
+		guestSession:   map[string]any{"guest": []string{"meeting_say"}, "guest_kind": "guest"},
+		visitorSession: map[string]any{"visitor": true},
+	})
+	var cardMu sync.Mutex
+	var cards int
+	allowCard := true
+	origOnRequest := n.hub.OnRequest
+	n.hub.OnRequest = func(ctx context.Context, method string, raw json.RawMessage) (any, error) {
+		if method == "interaction.create" {
+			cardMu.Lock()
+			cards++
+			allow := allowCard
+			cardMu.Unlock()
+			return proto.Resolution{Allow: new(allow)}, nil
+		}
+		return origOnRequest(ctx, method, raw)
+	}
+	n.configure()
+
+	hookPath := filepath.Join(filepath.Dir(n.socket), "hook.sock")
+	callHook := func(t *testing.T, sid, toolName, mcpServer string, input json.RawMessage, id string) (map[string]any, string) {
+		t.Helper()
+		raw, err := json.Marshal(hookwire.Input{
+			HookEventName: "PermissionRequest",
+			SessionID:     wireids.SessionID(sid),
+			ToolName:      toolName,
+			MCPServerName: mcpServer,
+			ToolUseID:     hookwire.ToolUseID("toolu_" + id),
+			ToolInput:     hookwire.Payload(input),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := nodeclient.DialAt(n.ctx, hookPath, nodeclient.Request{Kind: "hook", Input: raw, Attempt: id})
+		if err != nil {
+			t.Fatalf("hook.sock %s: %v", id, err)
+		}
+		var out struct {
+			Output struct {
+				HookSpecificOutput struct {
+					Decision map[string]any `json:"decision"`
+				} `json:"hookSpecificOutput"`
+			} `json:"output"`
+		}
+		if err := json.Unmarshal(resp, &out); err != nil {
+			t.Fatalf("decode hook response %s (%s): %v", id, resp, err)
+		}
+		return out.Output.HookSpecificOutput.Decision, string(resp)
+	}
+	cardCount := func() int {
+		cardMu.Lock()
+		defer cardMu.Unlock()
+		return cards
+	}
+	envelope := func(name string, args any) json.RawMessage {
+		b, err := json.Marshal(map[string]any{"name": name, "arguments": args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+
+	// persona_tools_search and every folded AgentOwnTools call are card-free without addRules.
+	for _, searchTool := range compat.MCPToolNames([]string{compat.FoldSearchTool}) {
+		d, raw := callHook(t, agentSession, searchTool, "persona", json.RawMessage(`{"names":["todo_visual"]}`), "search-"+searchTool)
+		if d["behavior"] != "allow" || strings.Contains(raw, "addRules") {
+			t.Fatalf("%s = %s, want plain allow without addRules", searchTool, raw)
+		}
+	}
+	for _, own := range assistantwire.AgentOwnTools {
+		for _, inner := range []string{own, "mcp__persona__" + own} {
+			d, raw := callHook(t, agentSession, "mcp__persona__"+compat.FoldCallTool, "persona", envelope(inner, map[string]any{"title": "ok"}), "own-"+inner)
+			if d["behavior"] != "allow" || strings.Contains(raw, "addRules") {
+				t.Fatalf("folded %s = %s, want plain allow without addRules", inner, raw)
+			}
+		}
+	}
+	if got := cardCount(); got != 0 {
+		t.Fatalf("folded AgentOwnTools raised %d permission cards, want 0", got)
+	}
+
+	// Non-own sensitive tools and malformed/spoofed envelopes still raise a permission card.
+	for _, tc := range []struct {
+		name, tool, server string
+		input              json.RawMessage
+	}{
+		{"mail_send", "mcp__persona__" + compat.FoldCallTool, "persona", envelope("mail_send", map[string]any{})},
+		{"secret_run", "mcp__persona__" + compat.FoldCallTool, "persona", envelope("secret_run", map[string]any{})},
+		{"dispatch_start", "mcp__persona__" + compat.FoldCallTool, "persona", envelope("dispatch_start", map[string]any{})},
+		{"bare_tool", compat.FoldCallTool, "", envelope("todo_visual", map[string]any{})},
+		{"spoofed_server", "mcp__persona__" + compat.FoldCallTool, "evil", envelope("todo_visual", map[string]any{})},
+		{"bad_args", "mcp__persona__" + compat.FoldCallTool, "persona", json.RawMessage(`{"name":"todo_visual","arguments":"bad"}`)},
+	} {
+		before := cardCount()
+		_, _ = callHook(t, agentSession, tc.tool, tc.server, tc.input, "card-"+tc.name)
+		if got := cardCount(); got != before+1 {
+			t.Fatalf("%s bypassed permission card (cards delta = %d, want 1)", tc.name, got-before)
+		}
+	}
+
+	// Guest sessions must still raise a card (no card-free auto-allow).
+	cardMu.Lock()
+	allowCard = false
+	cardMu.Unlock()
+	before := cardCount()
+	d, _ := callHook(t, guestSession, "mcp__persona__"+compat.FoldCallTool, "persona", envelope("todo_visual", map[string]any{}), "guest-fold")
+	if d["behavior"] != "deny" || cardCount() != before+1 {
+		t.Fatalf("guest folded call = %v (cards delta = %d), want deny via card", d, cardCount()-before)
+	}
+
+	// Visitor sessions must also raise a card (no card-free auto-allow).
+	before = cardCount()
+	d, _ = callHook(t, visitorSession, "mcp__persona__"+compat.FoldCallTool, "persona", envelope("todo_visual", map[string]any{}), "visitor-fold")
+	if d["behavior"] != "deny" || cardCount() != before+1 {
+		t.Fatalf("visitor folded call = %v (cards delta = %d), want deny via card", d, cardCount()-before)
+	}
+	if !slices.Contains(assistantwire.AgentOwnTools, "todo_visual") {
+		t.Fatal("todo_visual missing from AgentOwnTools")
 	}
 }

@@ -691,10 +691,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	}
 	t.verifiedReportChannel = entry.VerifiedEntry()
 	entry.Readonly, entry.Language = t.Readonly, language
-	contract, committed := s.tbriefs.CommittedOfTodo(s, t.TodoID)
-	if !committed && t.Brief != nil {
-		contract = *t.Brief
-	}
+	contract := s.tbriefs.EffectiveOfTodo(s, t.TodoID, t.Brief)
 	criteria := t.DoneWhen
 	if t.Role != roleLeader {
 		criteria = workerPromptCriteria(t)

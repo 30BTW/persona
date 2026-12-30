@@ -263,3 +263,80 @@ func TestSlimTaskHandoffPlacementConditionalClauses(t *testing.T) {
 		t.Errorf("repository-management worker should receive 4-tool repo-link guidance:\n%s", repoMgmt)
 	}
 }
+
+// TestSlimTaskHandoffAgentStartInheritsCommittedTodoWorkMode verifies that direct agent_start bound to an
+// existing todo_id loads that todo's committed brief WorkMode (matching tasks_placement.go), so coordinating
+// to-dos keep task_spawn delegation guidance while execute to-dos keep omitting it.
+func TestSlimTaskHandoffAgentStartInheritsCommittedTodoWorkMode(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		workMode      string
+		wantTaskSpawn bool
+	}{
+		{name: "coordinate_keeps_task_spawn", workMode: "coordinate", wantTaskSpawn: true},
+		{name: "execute_omits_task_spawn", workMode: "execute", wantTaskSpawn: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, h := newReadonlyFollowupService(t)
+			hub := &noReportChannelHub{
+				readonlyFollowupHub: h,
+				launchers:           []proto.Launcher{{Name: "claude", Agent: "claude"}},
+				nodeExec:            "/opt/persona/personad",
+			}
+			s.Close()
+			store := newDispositionTestStore()
+			if err := store.PutSetting(t.Context(), "assistant", map[string]any{"machine_id": "server", "main": "conv1"}); err != nil {
+				t.Fatal(err)
+			}
+			devs := &noReportChannelDevices{
+				legacyFindingsDevices: &legacyFindingsDevices{Devices: devices.New(devices.Options{}), hub: hub.readonlyFollowupHub},
+				hub:                   hub,
+			}
+			svc := newService(assistant.Options{Hub: hub, Devices: devs, Store: func() assistant.Store { return store }, Logf: safeTestLogf(t)})
+			t.Cleanup(svc.Close)
+			requireCleanupHTTP(t, svc, http.MethodPut, "/api/v1/assistant?manager=assistant", map[string]any{
+				"prompt_worker_slim": true,
+			})
+
+			// Create a real to-do with a committed brief of tc.workMode through task_plan.
+			taskPayload := map[string]any{
+				"title": "Committed brief target", "readonly": false, "role": "worker", "machine": "box", "cwd": "/code/app",
+				"workspace": "none", "permission": "bypassPermissions", "why": "Run on box",
+				"user_requested": true, "prompt": "Initial assignment.", "work_mode": tc.workMode,
+				"done_when": []string{"Report the result."},
+			}
+			if out, err := runToolJSON(t, svc, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{taskPayload}}); err != nil {
+				t.Fatalf("task_plan: %s (%v)", out, err)
+			}
+			waitWorkspaceCond(t, "initial planned agent", func() bool { return h.cleanupStarts() == 1 })
+			todos, err := store.ListTodos(t.Context())
+			if err != nil || len(todos) != 1 {
+				t.Fatalf("ListTodos = %+v, err=%v (want 1)", todos, err)
+			}
+			todoID := todos[0].ID
+
+			// Start an additional worker bound to that existing todo_id via direct agent_start.
+			if out, err := runToolJSON(t, svc, "conv1", "agent_start", map[string]any{
+				"todo_id":    todoID,
+				"machine":    "box",
+				"cwd":        "/code/app",
+				"launcher":   "claude",
+				"permission": "bypassPermissions",
+				"prompt":     "Inspect the rollout status and summarize next actions.",
+			}); err != nil {
+				t.Fatalf("agent_start(todo_id=%s): %s (%v)", todoID, out, err)
+			}
+			waitWorkspaceCond(t, "direct agent_start worker", func() bool { return h.cleanupStarts() == 2 })
+			h.wsMu.Lock()
+			startReq := h.backendStarts[1]
+			h.wsMu.Unlock()
+			rendered, _ := startReq["prompt"].(string)
+			if instr, _ := startReq["task_instructions"].(string); instr != "" {
+				rendered += "\n\n" + instr
+			}
+			if got := strings.Contains(rendered, "task_spawn"); got != tc.wantTaskSpawn {
+				t.Fatalf("agent_start(%s todo) task_spawn=%v, want %v:\n%s", tc.workMode, got, tc.wantTaskSpawn, rendered)
+			}
+		})
+	}
+}

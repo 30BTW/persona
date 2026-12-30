@@ -13,8 +13,9 @@ import (
 // Antigravity proxy's historical dispatch name, accepted as an input alias and
 // still seen in older transcripts and runtime events.
 const (
-	FoldCallTool  = "persona_tool_call"
-	FoldCallAlias = "persona_call"
+	FoldSearchTool = "persona_tools_search"
+	FoldCallTool   = "persona_tool_call"
+	FoldCallAlias  = "persona_call"
 )
 
 // FoldAliasEnv is the process environment marker older nodes inject into a legacy
