@@ -568,4 +568,102 @@ describe("sidebar conversation subtask status indicators", () => {
     await flush();
     expect(subtaskBadge("iter-dir")?.textContent).toBe("対応待ち 1");
   });
+
+  it("renders idle dot instead of working spinner for partial-load idle/not_started and background_waiting directions (#50532)", async () => {
+    todos = [
+      {
+        id: "t-idle-sched",
+        title: "Follow up tomorrow",
+        origin: "idle-dir",
+        direction_id: "idle-dir",
+        phase: "idle",
+        idle: { reason: "not_started" },
+        created_at: AT,
+        updated_at: AT,
+      },
+      {
+        id: "t-bg-wait",
+        title: "Waiting on background command",
+        origin: "iter-dir",
+        direction_id: "iter-dir",
+        view: { phase: "working", section: "working", reason: "background", rank: 0 },
+        agents: [{ machine_id: "mac", session_id: "s-bg-wait", linked_at: AT }],
+        created_at: AT,
+        updated_at: AT,
+      },
+    ];
+    agentSessions = [
+      {
+        machine_id: "mac",
+        session_id: "s-bg-wait",
+        title: "Background waiter",
+        cwd: "/work",
+        status: "working",
+        state: "working",
+        background_working: true,
+        background_waiting: true,
+      },
+    ];
+    tree.directions[2] = {
+      id: "iter-dir",
+      name: "Persona 迭代",
+      counts: { working: 1, needs_you: 0, stuck: 0, review: 0 },
+      running: true,
+      tasks: [{
+        id: "t-bg-wait",
+        title: "Waiting on background command",
+        state: "working",
+        agents: [{ machine_id: "mac", session_id: "s-bg-wait", title: "Background waiter", state: "working" }],
+      }],
+    };
+    tree.directions[3] = {
+      id: "idle-dir",
+      name: "支持 mrap 下载",
+      counts: { working: 1, needs_you: 0, stuck: 0, review: 1, user_check: 1 },
+      running: true,
+      tasks: [
+        { id: "t-idle-sched", title: "Follow up tomorrow", state: "working", agents: [] },
+        { id: "t-review-unloaded", title: "Old review task", state: "review", agents: [] },
+      ],
+    };
+
+    await renderSidebar("idle-dir");
+
+    expect(statusMark("idle-dir").getAttribute("data-shape")).toBe("dot");
+    expect(statusMark("idle-dir").getAttribute("data-state")).toBe("idle");
+    expect(subtaskBadge("idle-dir")?.getAttribute("data-subtask-badge")).toBe("user_check");
+
+    expect(statusMark("iter-dir").getAttribute("data-shape")).toBe("dot");
+    expect(statusMark("iter-dir").getAttribute("data-state")).toBe("idle");
+    expect(subtaskBadge("iter-dir")).toBeNull();
+  });
+
+  it("clears classic tree standalone pure-waiting session spinner when node.running is false (#50532)", async () => {
+    agentSessions = [
+      {
+        machine_id: "mac",
+        session_id: "s-standalone-wait",
+        title: "Standalone waiter",
+        cwd: "/work",
+        status: "working",
+        state: "working",
+        background_working: true,
+        background_waiting: true,
+      },
+    ];
+    tree.directions[3] = {
+      id: "idle-dir",
+      name: "支持 mrap 下载",
+      counts: { working: 0, needs_you: 0, stuck: 0, review: 0 },
+      running: false,
+      tasks: [],
+      sessions: [{ machine_id: "mac", session_id: "s-standalone-wait", title: "Standalone waiter", source: "owner", state: "working" }],
+    };
+
+    await renderSidebar("idle-dir");
+
+    expect(statusMark("idle-dir").getAttribute("data-shape")).toBe("dot");
+    expect(statusMark("idle-dir").getAttribute("data-state")).toBe("idle");
+    expect(subtaskBadge("idle-dir")).toBeNull();
+  });
 });
