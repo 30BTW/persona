@@ -62,19 +62,21 @@ struct AgentSyncWarmingTests {
     }
 
     /// A model connected to `hub`, with `AgentSync` working for it and no list in sight.
-    private func connected(_ hub: Hub) throws -> AppModel {
+    private func connected(_ hub: Hub, grace: TimeInterval = 0) throws -> AppModel {
         try #require(!AgentSync.shared.warming, "the test host's own window shows an Agents list")
         let model = AppModel(stateFolder: folder)
         model.linkHooksForTests = (transport: hub.transport, socket: { SyncSocket() })
         model.connectOnly(ServerConfig(url: URL(string: "https://hub.invalid")!, token: "t"))
         model.linksUpForTests = true
         AgentSync.shared.forgetChatsForTests()
+        AgentSync.shared.warmingGraceForTests = grace
         AgentSync.shared.model = { [weak model] in model ?? AppModel.shared }
         return model
     }
 
     private func finish(_ model: AppModel, sight: UUID?) {
         if let sight { AgentSync.shared.listInSight(sight, false) }
+        AgentSync.shared.warmingGraceForTests = nil
         AgentSync.shared.model = { AppModel.shared }
         for link in model.links { link.live.disconnect() }
         try? FileManager.default.removeItem(at: folder)
@@ -108,6 +110,51 @@ struct AgentSyncWarmingTests {
 
     /// Long enough for a list to be flushed and a plan to run (300 ms after the last event) and pull, had it pulled.
     private func settle() async throws { try await Task.sleep(for: .milliseconds(900)) }
+
+    @Test func coldAndReconnectedDiskPullsWaitAndLeavingCancelsTheWakeup() async throws {
+        let hub = Hub()
+        hub.answer(["items": .array([]), "has_more": .bool(false)])
+        let model = try connected(hub, grace: 0.25)
+        let sight = UUID()
+        defer { finish(model, sight: sight) }
+        try list(model, state: "idle", rev: 100)
+        model.landPendingSessions()
+        AgentSync.shared.listInSight(sight, true)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(hub.reads.isEmpty)
+        try await until("the first window expires without a further push") { hub.reads.count == 1 }
+
+        AgentSync.shared.listInSight(sight, false)
+        model.hub?.live.disconnect() // new socket generation, linksUpForTests keeps the test link live
+        try list(model, state: "idle", rev: 200)
+        model.landPendingSessions()
+        AgentSync.shared.listInSight(sight, true)
+        try await Task.sleep(for: .milliseconds(80))
+        #expect(hub.reads.count == 1)
+        AgentSync.shared.listInSight(sight, false)
+        try await settle()
+        #expect(hub.reads.count == 1)
+        AgentSync.shared.listInSight(sight, true)
+        try await until("the settled connection can warm again") { hub.reads.count == 2 }
+    }
+
+    @Test func aVisibleStallIsCheckedInsideTheColdWindow() async throws {
+        let hub = Hub()
+        hub.answer(["items": .array([]), "more_after": .bool(false)])
+        let model = try connected(hub, grace: 60)
+        let sight = UUID(), owner = UUID()
+        defer {
+            model.unsubscribe(key, by: owner)
+            finish(model, sight: sight)
+        }
+        try list(model, state: "idle", rev: 100)
+        model.landPendingSessions()
+        model.subscribe(key, by: owner)
+        model.chat(key).arrivedAt = .distantPast
+        AgentSync.shared.listInSight(sight, true)
+        try await until("the visible chat catches up", within: 2) { !hub.reads.isEmpty }
+        #expect(hub.reads.first?["after_seq"] == "0")
+    }
 
     @Test func outOfSightNothingIsReadAndComingIntoSightReadsWhatMovedAtOnce() async throws {
         let hub = Hub()

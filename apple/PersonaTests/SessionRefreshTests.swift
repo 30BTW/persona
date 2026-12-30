@@ -134,6 +134,44 @@ struct SessionRefreshTests {
         try await waitForRefreshTest { reads == 5 }
     }
 
+    @Test(arguments: ["same", "foreground", "newer", "order", "unknown"])
+    func aConnectHintOnlyFollowsTheFirstPageWhenItStillHasWork(_ kind: String) async throws {
+        let gate = Gate()
+        var reads = 0
+        var entered = false
+        let list = SessionListModel<Row>(id: { $0.id }, removalID: { $0 }, fetch: { _, _, _ in
+            reads += 1
+            if reads == 1 { return try await gate.read() }
+            return page("later", revision: "r2", more: false)
+        }, counts: { _ in counts() }, waitForHints: { entered = true })
+        defer { list.cancel(); gate.close() }
+        let first = Task { await list.load() }
+        try await waitForRefreshTest { gate.starts == 1 }
+        for _ in 0..<20 { list.invalidate(revision: "r1") }
+        switch kind {
+        case "newer": list.invalidate(revision: "r2")
+        case "order": list.invalidate(revision: "r1", spaceOrder: true)
+        case "unknown": list.invalidate()
+        default: break
+        }
+        try await waitForRefreshTest { entered }
+        var refreshing = false
+        let foreground = Task {
+            if kind == "foreground" {
+                refreshing = true
+                await list.refresh()
+            }
+        }
+        if kind == "foreground" { try await waitForRefreshTest { refreshing } }
+        try gate.finish(page("first", revision: "r1", more: false))
+        await first.value
+        await foreground.value
+        let covered = kind == "same" || kind == "foreground"
+        if !covered { try await waitForRefreshTest { list.revision == "r2" } }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(reads == (covered ? 1 : 2))
+    }
+
     @Test func aBurstDuringALegacyReadProducesOnlyOneTrailingRead() async throws {
         let gate = Gate()
         var hints = 0

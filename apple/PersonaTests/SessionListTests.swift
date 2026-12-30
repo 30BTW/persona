@@ -15,6 +15,73 @@ import PersonaWire
                          fetch: fetch, counts: { _ in counts() })
     }
 
+    @Test(arguments: [false, true])
+    func coldCompleteListSharesDiscoveryAndUsesTheNegotiatedRoute(paging: Bool) async throws {
+        let hub = FakeHub()
+        let path = "/api/v1/sessions"
+        let paged = #"{"sessions":[],"has_more":false,"revision":"r1","total":0}"#
+        hub.on("GET", path, json: paging ? paged : #"{"sessions":[]}"#)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = AppModel(stateFolder: folder)
+        model.registry = HubRegistry(hubs: [PairedHub(config: hub.client.config)])
+        model.buildLinks()
+        let link = try #require(model.hub)
+        link.transportForTests = hub.client.transport
+        let list = model.sessionLists.list(link, model: model)
+        defer { list.cancel() }
+        let first = Task { await list.select(SessionListQuery(legacy: true)) }
+        try await waitForRefreshTest { list.loading }
+        let refresh = Task { await list.refresh() }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(hub.sent("GET", path).isEmpty)
+        link.received(HubHello(features: paging ? ["sessions_list"] : []))
+        await first.value
+        await refresh.value
+        let reads = hub.sent("GET", path)
+        try #require(reads.count == 1)
+        #expect(list.loaded && list.complete == paging)
+        if paging {
+            #expect(reads[0].query["limit"] == "200")
+            #expect(reads[0].query["summary"] == "0")
+        } else {
+            #expect(reads[0].query.isEmpty)
+        }
+    }
+
+    @Test func reconnectWaitsForFreshCountsAndHierarchyAndCancelsAnObsoleteQuery() async throws {
+        let hub = FakeHub()
+        let path = "/api/v1/sessions"
+        hub.on("GET", path, json: staleSeenPageJSON(withCounts: true))
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = AppModel(stateFolder: folder)
+        model.registry = HubRegistry(hubs: [PairedHub(config: hub.client.config)])
+        model.buildLinks()
+        let link = try #require(model.hub)
+        link.transportForTests = hub.client.transport
+        link.received(HubHello(features: []))
+        try #require(link.awaitModuleHello())
+        let list = model.sessionLists.list(link, model: model)
+        defer { list.cancel() }
+        let obsolete = Task { await list.select(SessionListQuery(legacy: true)) }
+        try await waitForRefreshTest { list.loading }
+        let fresh = Task { await list.select(SessionListQuery()) }
+        try await waitForRefreshTest { !list.query.legacy && list.loading }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(hub.sent("GET", path).isEmpty)
+        link.received(HubHello(features: ["sessions_list", "sessions_page_counts", "sessions_hierarchy"]))
+        await obsolete.value
+        await fresh.value
+        let reads = hub.sent("GET", path)
+        try #require(reads.count == 1)
+        #expect(reads[0].query["limit"] == "50")
+        #expect(reads[0].query["summary"] == "1")
+        #expect(reads[0].query["roots"] == "1")
+        #expect(reads[0].query["with_counts"] == "1")
+        #expect(list.paged && list.counts != nil)
+    }
+
     private struct PagedSeenFixture {
         let folder: URL
         let model: AppModel

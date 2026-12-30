@@ -48,12 +48,26 @@ final class AgentSync {
     /// The Agents lists in sight now (`warmWhileInSight`): hidden chats are pulled only while there is one.
     private var inSight = Set<UUID>()
     var warming: Bool { !inSight.isEmpty }
+    // A group's first live plan starts one grace period per socket attempt. Neither more pushes nor
+    // switching tabs extend it. A reconnect on another hub leaves this group's warm cache alone.
+    private struct WarmWindow {
+        weak var socket: LiveConnection?
+        let generation: Int
+        let date: Date
+
+        func matches(_ current: LiveConnection) -> Bool {
+            socket === current && generation == current.generation
+        }
+    }
+    private var warmAfter: [String: WarmWindow] = [:]
+    var warmingGraceForTests: TimeInterval?
     private var scheduled = false
     private var lastPull: [SessionKey: Date] = [:]
     /// Chats whose pulls failed in a row: tried again by `AgentSyncPacing.retryAt`, not on every push of any session.
     private var failed: [SessionKey: AgentSyncPacing.Failure] = [:]
     /// When a plan is due for the working agents held back by `workingGap` (nil: none waiting).
     private var replanAt: Date?
+    private var replanTask: Task<Void, Never>?
     private let saver = Debouncer(.seconds(2))
     private static let stateName = "agent-sync"
 
@@ -100,6 +114,7 @@ final class AgentSync {
     /// case after another for the same session in one process (PersonaTests/Sync), and a catch-up of the case before
     /// would pace the next case's.
     func forgetChatsForTests() {
+        warmAfter = [:]
         known = [:]
         revReads = [:]
         lastCatchUp = [:]
@@ -109,8 +124,8 @@ final class AgentSync {
     }
 
     /// Hidden chats are warmed while the calling task runs: an Agents list in sight, its tab in front and the app active
-    /// (`AgentsCoverWatch`, from `.tabActiveTask`). Coming into sight, what moved meanwhile is pulled at once; going out of
-    /// it (the task cancelled), nothing more is, and the pulls on their way stop.
+    /// (`AgentsCoverWatch`, from `.tabActiveTask`). Pull what moved once the connection settles.
+    /// Cancelling the last task stops both scheduled and in-flight pulls.
     func warmWhileInSight() async {
         let id = UUID() // the task's own: an old task's leaving never takes a newer one's place
         listInSight(id, true)
@@ -133,6 +148,8 @@ final class AgentSync {
     private func stopWarming() {
         queue = []
         replanAt = nil
+        replanTask?.cancel()
+        replanTask = nil
         for task in running.values { task.cancel() }
     }
 
@@ -151,7 +168,15 @@ final class AgentSync {
         let model = self.model()
         // Each group's agents while its own socket is up (docs/protocol/multi-hub.md).
         let up = Set(model.groupIDs.filter { model.isLive($0) })
-        guard !up.isEmpty else { return }
+        warmAfter = warmAfter.filter { up.contains($0.key) }
+        for (key, task) in running where !up.contains(key.group) { task.cancel() }
+        guard !up.isEmpty else { queue = []; return }
+        for group in up {
+            guard let socket = model.socket(group), warmAfter[group]?.matches(socket) != true else { continue }
+            warmAfter[group] = WarmWindow(socket: socket, generation: socket.generation,
+                                          date: Date.now.addingTimeInterval(warmingGraceForTests ?? 10))
+            for (key, task) in running where key.group == group { task.cancel() }
+        }
         let cutoff = Date.now.addingTimeInterval(-Self.recentWindow)
         // Sorted by place, not by value: sorting the full `Session` values copied every one of them on each plan, which
         // took 130–265 ms of main thread a minute on a hub with about 230 sessions (#4683).
@@ -175,7 +200,9 @@ final class AgentSync {
             if model.isSubscribed(s.key) {
                 synced[s.id] = rev // on screen: its subscription brings what is new
             } else if warming, running[s.key] == nil, canPrefetch(s.key) { // out of sight: pulled once a list is back
-                if let failure = failed[s.key], let at = AgentSyncPacing.retryAt(failure, rev: rev, now: now) {
+                if let date = warmAfter[s.group]?.date, date > now {
+                    later = min(later ?? date, date)
+                } else if let failure = failed[s.key], let at = AgentSyncPacing.retryAt(failure, rev: rev, now: now) {
                     if at != .distantFuture { later = min(later ?? at, at) } // refused: its own next push looks again
                 } else if let at = Self.heldUntil(working: s.state == .working, lastPull: lastPull[s.key], now: now) {
                     later = min(later ?? at, at)
@@ -284,19 +311,28 @@ final class AgentSync {
 
     private func replan(at date: Date) {
         if let replanAt, replanAt <= date { return }
+        replanTask?.cancel()
         replanAt = date
-        Task {
+        replanTask = Task {
             try? await Task.sleep(for: .seconds(max(date.timeIntervalSinceNow, 0.05)))
-            guard replanAt == date else { return }
+            guard !Task.isCancelled, replanAt == date else { return }
             replanAt = nil
             plan()
         }
+    }
+
+    private func connectionIsCurrent(_ key: SessionKey) -> Bool {
+        let model = self.model()
+        guard model.isLive(key.group), let socket = model.socket(key.group) else { return false }
+        return warmAfter[key.group]?.matches(socket) == true
     }
 
     private func pump() {
         while warming, running.count < Self.concurrency, !queue.isEmpty {
             let key = queue.removeFirst()
             guard let rev = known[key], canPrefetch(key) else { continue }
+            // A queued pull may outlive its connection before the next list schedules a plan.
+            guard connectionIsCurrent(key) else { schedule(); continue }
             let pulledBefore = lastPull[key]
             lastPull[key] = .now
             running[key] = Task {
@@ -463,6 +499,7 @@ final class AgentSync {
                 return true
             }
         }
+        try checkDiskPull(key, api)
         let page = try await api.items(key, beforeSeq: nil, foldBackground: foldQuery.foldBackground,
                                        timelineMeta: foldQuery.timelineMeta, foldClasses: foldQuery.foldClasses)
         guard page.fallback != true else { return false }
@@ -501,7 +538,7 @@ final class AgentSync {
 
     private func checkDiskPull(_ key: SessionKey, _ api: APIClient) throws {
         try Task.checkCancellation()
-        guard canPrefetch(key), api.sameSettingsScope(as: model().api(key.group)) else { throw CancellationError() }
+        guard connectionIsCurrent(key), canPrefetch(key), api.sameSettingsScope(as: model().api(key.group)) else { throw CancellationError() }
     }
 
     /// What the chat would show from the cache is what it shows already (#10582): a pull whose lines were all there, or

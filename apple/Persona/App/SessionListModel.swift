@@ -42,7 +42,12 @@ import PersonaWire
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var taskID: UUID?
     @ObservationIgnored private let refreshes = CoalescedRefresh()
-    @ObservationIgnored private var hintTask: Task<Void, Never>?
+    // Only an unambiguous row revision can be covered by the baseline that is still in flight.
+    private final class PendingHint {
+        var revision: String?
+        var task: Task<Void, Never>?
+    }
+    @ObservationIgnored private var hint: PendingHint?
     @ObservationIgnored private let waitForHints: @MainActor () async throws -> Void
     /// The list's hint reads, one per window (#9487). Zero-length unless the owner passes one (the hub's live lists do,
     /// while no Agents list is in sight).
@@ -85,8 +90,8 @@ import PersonaWire
         recoveries = 0
         generation += 1
         refreshes.reset()
-        hintTask?.cancel()
-        hintTask = nil
+        hint?.task?.cancel()
+        hint = nil
         hintWindow.reset()
         task?.cancel()
         task = nil
@@ -121,11 +126,12 @@ import PersonaWire
     /// Manual refresh absorbs the queued hint and shares the serialized read without discarding the paging window.
     func refresh() async {
         let gen = generation
-        let hadHint = hintTask != nil
-        hintTask?.cancel()
-        hintTask = nil
-        await refreshes.refresh(afterCurrent: hadHint) { [weak self] in
-            await self?.read(generation: gen, refresh: true)
+        let pending = hint
+        pending?.task?.cancel()
+        hint = nil
+        let coveredByLoad = loading && !loaded ? pending?.revision : nil
+        await refreshes.refresh(afterCurrent: pending != nil) { [weak self] in
+            await self?.read(generation: gen, refresh: true, unlessCovered: coveredByLoad)
         }
     }
 
@@ -148,23 +154,31 @@ import PersonaWire
     /// hints of a burst sharing it. Manual refreshes, pages and query changes never wait for the window.
     func invalidate(revision hinted: String? = nil, spaceOrder reordered: Bool = false) {
         if let hinted, loaded, paged || complete, hinted == revision, !reordered { return }
-        guard hintTask == nil else { return }
+        let candidate = reordered ? nil : hinted
+        if let hint {
+            if candidate != hint.revision { hint.revision = nil }
+            return
+        }
+        let pending = PendingHint()
+        pending.revision = candidate
+        hint = pending
         let gen = generation
-        hintTask = Task { [weak self] in
+        pending.task = Task { [weak self] in
             guard let self else { return }
             do {
                 try await self.waitForHints()
                 try await self.hintWindow.enter()
             } catch { return }
             guard self.generation == gen, !Task.isCancelled else { return }
-            self.hintTask = nil
             self.refreshes.invalidate { [weak self] in
-                await self?.read(generation: gen, refresh: true)
+                guard let self, self.hint === pending else { return }
+                self.hint = nil
+                await self.read(generation: gen, refresh: true, unlessCovered: pending.revision)
             }
         }
     }
 
-    private func read(generation gen: Int, refresh: Bool) async {
+    private func read(generation gen: Int, refresh: Bool, unlessCovered hinted: String? = nil) async {
         // Loading another frozen page is serialized with the refresh, but is not itself an invalidation.
         while let task {
             await task.value
@@ -174,6 +188,9 @@ import PersonaWire
             await Task.yield()
         }
         guard generation == gen, !Task.isCancelled else { return }
+        // The connect hint may have preceded its own first page. Check again after the
+        // serialized wait, including when a foreground refresh absorbed the hint.
+        if let hinted, loaded, paged || complete, error == nil, revision == hinted { return }
         if !loaded { await run(first: true) }
         else if refresh {
             if paged || complete { await synchronizeRead() }

@@ -2,6 +2,26 @@ import Foundation
 import Observation
 import PersonaAppCore
 
+private extension HubLink {
+    /// Take the API snapshot after capability discovery. Otherwise a complete query can fall back
+    /// to an unbounded GET and a window can miss counts and hierarchy. Keep HTTP usable if the
+    /// socket never answers. Observation wakes all waiting pages as soon as this link says hello.
+    func waitForSessionListHello() async throws {
+        guard !isDemo, isAwaitingHello else { return }
+        let (events, signal) = AsyncStream<Void>.makeStream()
+        withObservationTracking {
+            _ = isAwaitingHello
+        } onChange: { signal.finish() }
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(1))
+            signal.finish()
+        }
+        defer { timeout.cancel() }
+        for await _ in events {}
+        try Task.checkCancellation()
+    }
+}
+
 /// The Agents list's window is separate from the detail/session index. Filtering one list must not erase open chats.
 @MainActor @Observable final class RuntimeSessionLists {
     private(set) var lists: [String: SessionListModel<Session>] = [:]
@@ -96,6 +116,7 @@ import PersonaAppCore
         let list = SessionListModel<Session>(id: { $0.id }, removalID: { SessionListIdentity.runtime($0, group: group)?.path },
             fetch: { [weak link] query, cursor, since in
                 guard let link else { throw CancellationError() }
+                if cursor == nil { try await link.waitForSessionListHello() }
                 var api = link.api
                 // A filtered root still needs every quick-filter count, not only the selected state's membership.
                 // Its separate counts read clears state below; an unfiltered root can use counts with the page.
@@ -322,6 +343,7 @@ import PersonaAppCore
         let page = SessionListModel<Session>(id: { $0.id }, removalID: { SessionListIdentity.runtime($0, group: scope.hub)?.path },
             fetch: { [weak link] query, cursor, since in
                 guard let link else { throw CancellationError() }
+                if cursor == nil { try await link.waitForSessionListHello() }
                 return try await link.api.sessionListPage(query, cursor: cursor, since: since)
             }, counts: { [weak link] query in
                 guard let link else { throw CancellationError() }
