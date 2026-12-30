@@ -209,25 +209,25 @@ type pipelineLink struct {
 	turnWake      chan struct{}
 	closeOnce     sync.Once
 
-	mu               sync.Mutex
-	model            string
-	instructions     string
-	inputRate        int
-	vad              *pipelineVAD
-	tools            []pipelineChatTool
-	toolsDisabled    bool
-	history          []pipelineChatMessage
-	pendingTools     map[string]bool
-	pendingToolOrder []string
-	pendingUsers     []string
-	pendingToolFinal bool
-	replySeq         int
-	interruptPending int
+	mu                                                  sync.Mutex
+	model                                               string
+	instructions                                        string
+	inputRate                                           int
+	vad                                                 *pipelineVAD
+	tools                                               []pipelineChatTool
+	toolsDisabled                                       bool
+	history                                             []pipelineChatMessage
+	pendingTools                                        map[string]bool
+	pendingToolOrder                                    []string
+	pendingUsers                                        []string
+	pendingToolFinal                                    bool
+	replySeq                                            int
+	interruptPending                                    int
 	turnWanted, llmActive, replyStarted, interruptedCur bool
-	llmCancel        context.CancelFunc
-	estPlayEnd       time.Time
-	heardID          string // a pipeline.heard that came before its reply was kept, and its text
-	heardText        string
+	llmCancel                                           context.CancelFunc
+	estPlayEnd                                          time.Time
+	heardID                                             string // a pipeline.heard that came before its reply was kept, and its text
+	heardText                                           string
 }
 
 func newPipelineLink(ctx context.Context, p *Provider, model string) (upLink, error) {

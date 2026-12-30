@@ -28,19 +28,19 @@ var cdpBlockedPrefixes = []string{
 // cookie/credential exfiltration, out-of-band resource fetches bypassing Fetch/site policy, download path escape,
 // local file upload, and network interception/cache wipe.
 var cdpBlockedMethods = map[string]bool{
-	"network.getallcookies":             true,
-	"network.getcookies":                true,
-	"network.clearbrowsercookies":       true,
-	"network.clearbrowsercache":         true,
-	"network.setcookies":                true,
-	"network.setcookie":                 true,
-	"network.deletecookies":             true,
-	"network.setrequestinterception":    true,
-	"network.loadnetworkresource":       true,
-	"page.setdownloadbehavior":          true,
+	"network.getallcookies":              true,
+	"network.getcookies":                 true,
+	"network.clearbrowsercookies":        true,
+	"network.clearbrowsercache":          true,
+	"network.setcookies":                 true,
+	"network.setcookie":                  true,
+	"network.deletecookies":              true,
+	"network.setrequestinterception":     true,
+	"network.loadnetworkresource":        true,
+	"page.setdownloadbehavior":           true,
 	"page.setinterceptfilechooserdialog": true,
-	"page.handlefilechooser":            true,
-	"dom.setfileinputfiles":             true,
+	"page.handlefilechooser":             true,
+	"dom.setfileinputfiles":              true,
 }
 
 // isCDPMethodBlocked reports whether method is forbidden from a browser_run script's page.cdp(...) call.

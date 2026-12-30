@@ -20,7 +20,7 @@ func TestPluginWorktreeCwd(t *testing.T) {
 	links := map[string]string{
 		filepath.Join(root, "escape"): outside,
 		filepath.Join(home, "alias"):  cwd,
-		filepath.Join(home, "root"):  root,
+		filepath.Join(home, "root"):   root,
 		escapeChild:                   outsideChild,
 	}
 	for name, target := range links {

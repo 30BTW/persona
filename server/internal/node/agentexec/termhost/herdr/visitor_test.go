@@ -26,7 +26,9 @@ func (stubVisitorBuildDeps) AllowedTools(plugin string) string {
 	return "mcp__persona__task_get,Bash(sh /script *)"
 }
 func (stubVisitorBuildDeps) VisitorAllowedTools() string { return "mcp__persona" }
-func (stubVisitorBuildDeps) ReadonlyHooksPlugin(string) string { return "/home/owner/.persona/ro-hooks" }
+func (stubVisitorBuildDeps) ReadonlyHooksPlugin(string) string {
+	return "/home/owner/.persona/ro-hooks"
+}
 func (stubVisitorBuildDeps) MCPSuffix(spec Launch, q func(string) string) string {
 	return " --mcp-config /home/owner/custom-mcp.json"
 }

@@ -18,13 +18,13 @@ type retireCall struct {
 }
 
 type fakeSchedulePort struct {
-	tasks      map[string]modapi.OwnedSchedule
-	enabled    map[string]bool
-	retired    []retireCall
-	ensureErrs map[string]error
-	setErrs    map[string]error
-	setCalls   []bool
-	setHook    func(key string, enabled bool) error
+	tasks       map[string]modapi.OwnedSchedule
+	enabled     map[string]bool
+	retired     []retireCall
+	ensureErrs  map[string]error
+	setErrs     map[string]error
+	setCalls    []bool
+	setHook     func(key string, enabled bool) error
 	inspectHook func(key string, cur *modapi.OwnedSchedule)
 
 	consumers    map[string]modapi.ScheduleConsumer

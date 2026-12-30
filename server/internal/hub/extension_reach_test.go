@@ -445,14 +445,14 @@ func TestEveryExtensionRouteIsBounded(t *testing.T) {
 		"POST /api/v1/sessions/{mid}/{sid}/seen":           "path", "POST /api/v1/sessions/{mid}/{sid}/unread-promote": "path", // promote: promoted=true on extension-opened session
 		"POST /api/v1/sessions/{mid}/{sid}/rename":       "path",
 		"POST /api/v1/sessions/{mid}/{sid}/archive-idle": "path", "POST /api/v1/sessions/{mid}/{sid}/hide": "path", "POST /api/v1/sessions/{mid}/{sid}/unhide": "path",
-		"GET /api/v1/sessions/archive-idle/audit":        "manager", "GET /api/v1/sessions/hidden": "manager",
-		"POST /api/v1/sessions/{mid}/{sid}/modes":        "path", // and only of a conversation its extension opened (extensionModeRefused)
-		"POST /api/v1/interactions/{id}/choose":          "path",
-		"POST /api/v1/interactions/{id}/resolve":         "path",
-		"POST /api/v1/interactions/{id}/reanswer":        "path", // pending: its card; no longer pending: its manager
-		"POST /api/v1/agents/sessions/{id}/messages":     "manager",
-		"POST /api/v1/agents/sessions/{id}/read":         "manager",
-		"GET /api/v1/machines":                           "own",
+		"GET /api/v1/sessions/archive-idle/audit": "manager", "GET /api/v1/sessions/hidden": "manager",
+		"POST /api/v1/sessions/{mid}/{sid}/modes":    "path", // and only of a conversation its extension opened (extensionModeRefused)
+		"POST /api/v1/interactions/{id}/choose":      "path",
+		"POST /api/v1/interactions/{id}/resolve":     "path",
+		"POST /api/v1/interactions/{id}/reanswer":    "path", // pending: its card; no longer pending: its manager
+		"POST /api/v1/agents/sessions/{id}/messages": "manager",
+		"POST /api/v1/agents/sessions/{id}/read":     "manager",
+		"GET /api/v1/machines":                       "own",
 		// The launcher list names nothing in the path: the relay's requestManager holds the extension to its own manager, whose manager answers for its own machines, and the manager redacts the extension's answer.
 		"GET /api/v1/launchers":              "manager",
 		"GET /api/v1/machines/{id}/metrics":  "path",

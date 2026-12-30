@@ -154,8 +154,8 @@ func TestRapidThreadGuardBlocksAnySensitiveSessionRole(t *testing.T) {
 	}
 	rapid.Check(t, func(rt *rapid.T) {
 		sensitiveSID := "sess_" + rapid.StringMatching(`[a-z0-9]{4,8}`).Draw(rt, "sid")
-		role := rapid.IntRange(0, 3).Draw(rt, "role")       // 0=origin, 1=supervisor, 2=source, 3=agent
-		mechanism := rapid.IntRange(0, 2).Draw(rt, "mech")  // 0=live space, 1=noted space, 2=justMe via SessionMachine
+		role := rapid.IntRange(0, 3).Draw(rt, "role")      // 0=origin, 1=supervisor, 2=source, 3=agent
+		mechanism := rapid.IntRange(0, 2).Draw(rt, "mech") // 0=live space, 1=noted space, 2=justMe via SessionMachine
 		machine := "mach_" + rapid.StringMatching(`[a-z0-9]{3,5}`).Draw(rt, "mach")
 
 		var origin, sup, srcSess string

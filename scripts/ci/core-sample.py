@@ -56,7 +56,8 @@ Failed, TimedOut, check = smoke.Failed, smoke.TimedOut, smoke.check
 
 def call(base, token, method, path, body=None, lang="en"):
     """(status, decoded JSON or text) of one request to the test hub."""
-    headers = {"Authorization": f"Bearer {token}", "Accept-Language": lang}
+    headers = smoke.hub_headers(token)
+    headers["Accept-Language"] = lang
     data = None
     if body is not None:
         data, headers["Content-Type"] = json.dumps(body).encode(), "application/json"

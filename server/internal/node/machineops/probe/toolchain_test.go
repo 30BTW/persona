@@ -51,12 +51,12 @@ func TestMachineToolchainProbeCoreAgentsDockerGHHardwareAndRedaction(t *testing.
 	customGoBin := "/usr/local/go/bin"
 
 	dirs := map[string]bool{
-		"/usr/bin":                           true,
-		"/usr/local/bin":                     true,
-		customGoBin:                          true,
-		nvmNodeBin:                           true,
-		filepath.Join(home, ".local", "bin"):                   true,
-		filepath.Join(home, ".opencode", "bin"):                true,
+		"/usr/bin":                              true,
+		"/usr/local/bin":                        true,
+		customGoBin:                             true,
+		nvmNodeBin:                              true,
+		filepath.Join(home, ".local", "bin"):    true,
+		filepath.Join(home, ".opencode", "bin"): true,
 		filepath.Join(home, ".local", "share", "mise", "shims"): true,
 	}
 	bins := map[string]string{

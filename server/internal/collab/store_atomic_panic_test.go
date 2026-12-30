@@ -57,8 +57,8 @@ func TestMemoryStoreAtomicallyPanicRollsBackAndClearsBatching(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 
 	type backend struct {
-		name   string
-		make   func(t *testing.T) (store *MemoryStore, reopen func() (*MemoryStore, error))
+		name    string
+		make    func(t *testing.T) (store *MemoryStore, reopen func() (*MemoryStore, error))
 		durable bool
 	}
 

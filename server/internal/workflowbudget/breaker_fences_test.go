@@ -15,11 +15,11 @@ import (
 )
 
 type scriptedBreakerStore struct {
-	mu           sync.Mutex
-	reserveFn    func(ctx context.Context, p db.WorkflowBudgetReserveParams) (db.WorkflowBudgetResult, error)
-	recordFn     func(ctx context.Context, p db.WorkflowUsageParams) (db.WorkflowBudgetResult, error)
-	listFn       func(ctx context.Context, state assistantwire.BudgetState, limit int) ([]assistantwire.WorkflowBudgetSnapshot, error)
-	resumeFn     func(ctx context.Context, wf assistantwire.WorkflowID, req assistantwire.WorkflowBudgetResumeRequest) (assistantwire.WorkflowBudgetSnapshot, bool, error)
+	mu        sync.Mutex
+	reserveFn func(ctx context.Context, p db.WorkflowBudgetReserveParams) (db.WorkflowBudgetResult, error)
+	recordFn  func(ctx context.Context, p db.WorkflowUsageParams) (db.WorkflowBudgetResult, error)
+	listFn    func(ctx context.Context, state assistantwire.BudgetState, limit int) ([]assistantwire.WorkflowBudgetSnapshot, error)
+	resumeFn  func(ctx context.Context, wf assistantwire.WorkflowID, req assistantwire.WorkflowBudgetResumeRequest) (assistantwire.WorkflowBudgetSnapshot, bool, error)
 }
 
 func (s *scriptedBreakerStore) ReserveWorkflowBudget(ctx context.Context, p db.WorkflowBudgetReserveParams) (db.WorkflowBudgetResult, error) {

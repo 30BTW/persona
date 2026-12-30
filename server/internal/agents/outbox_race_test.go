@@ -13,8 +13,8 @@ import (
 )
 
 type hookSource struct {
-	name      string
-	sessions  []AgentSession
+	name     string
+	sessions []AgentSession
 
 	onList    func(ctx context.Context)
 	onPrepare func(ctx context.Context, clientID, text string) error
