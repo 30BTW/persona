@@ -1,5 +1,9 @@
 name: CI
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       full:
@@ -22,8 +26,8 @@ permissions:
   actions: read
   contents: read
 concurrency:
-  group: ci-${{ github.repository }}-${{ github.ref_name }}-${{ inputs.full }}-${{ inputs.lanes }}
-  cancel-in-progress: true
+  group: ci-${{ github.repository }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || (github.event_name == 'push' && format('push-{0}', github.ref_name) || format('{0}-{1}-{2}', github.ref_name, inputs.full, inputs.lanes)) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 jobs:
   changes:
     name: Manual path selection
@@ -50,16 +54,19 @@ jobs:
       - id: base
         name: Resolve comparison base
         env:
-          CI_BASE_INPUT: ${{ inputs.base }}
+          CI_BASE_INPUT: ${{ github.event_name == 'workflow_dispatch' && inputs.base || '' }}
         run: python3 scripts/ci/paths.py --print-base --base "$CI_BASE_INPUT"
       - id: paths
         name: Select platforms
         env:
+          CI_EVENT_NAME: ${{ github.event_name }}
           CI_FULL: ${{ inputs.full }}
           CI_LANES: ${{ inputs.lanes || 'auto' }}
           CI_BASE_SHA: ${{ steps.base.outputs.base }}
         run: |
-          if [ "$CI_FULL" = true ]; then
+          if [ "$CI_EVENT_NAME" != "workflow_dispatch" ]; then
+            python3 scripts/ci/paths.py --lanes auto --base "$CI_BASE_SHA" --exclude apple
+          elif [ "$CI_FULL" = true ]; then
             python3 scripts/ci/paths.py --all
           else
             python3 scripts/ci/paths.py --lanes "$CI_LANES" --base "$CI_BASE_SHA"
@@ -90,7 +97,7 @@ jobs:
     if: needs.changes.outputs.server == 'true'
     uses: ./.github/workflows/server-test.yml
     with:
-      tests: ${{ inputs.server_tests }}
+      tests: ${{ github.event_name == 'workflow_dispatch' && inputs.server_tests || false }}
   web:
     needs: changes
     if: needs.changes.outputs.web == 'true'
@@ -120,6 +127,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     uses: ./.github/workflows/desktop-test.yml
+    with:
+      linux_only: ${{ github.event_name != 'workflow_dispatch' }}
   scripts:
     needs: changes
     if: needs.changes.outputs.scripts == 'true'

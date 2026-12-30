@@ -4,7 +4,17 @@ on:
   # Signing belongs only to the administrator-gated release workflow. Development and pull-request checks build
   # unsigned artifacts, so this workflow never receives a certificate or a notarization key.
   workflow_call:
+    inputs:
+      linux_only:
+        description: 'Run only the self-hosted Linux job and skip macOS, Windows, and multi-OS update matrix jobs'
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      linux_only:
+        description: 'Run only the self-hosted Linux job and skip macOS, Windows, and multi-OS update matrix jobs'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +45,7 @@ jobs:
       - name: Build the web client for the desktop smoke
         run: scripts/ci/desktop-web.sh
       - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.linux_only }}
         with:
           name: persona-desktop-web-dist
           path: web/dist
@@ -54,8 +65,8 @@ jobs:
     name: macOS universal package
     needs: linux
     # Runs even when the Linux smoke failed, so each platform reports its own verdict; without the web client its
-    # download step fails.
-    if: ${{ !cancelled() }}
+    # download step fails. Skipped when linux_only is true (automatic Linux-only CI runs).
+    if: ${{ !cancelled() && !inputs.linux_only }}
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -101,7 +112,7 @@ jobs:
   windows:
     name: Windows package and smoke test
     needs: linux
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !inputs.linux_only }}
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -150,6 +161,7 @@ jobs:
   # verifies a new one from a feed served on the runner (desktop/scripts/update-test.mjs).
   update:
     name: Update from a local feed (${{ matrix.name }})
+    if: ${{ !inputs.linux_only }}
     strategy:
       fail-fast: false
       matrix:

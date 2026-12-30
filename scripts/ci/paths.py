@@ -366,6 +366,9 @@ def head_parents():
     return subprocess.check_output(["git", "rev-parse", "HEAD^@"], timeout=30).decode().split()
 
 
+ZERO_SHA = "0" * 40
+
+
 def resolve_base(base=None, event=None, parents=()):
     if base:
         return base
@@ -381,6 +384,11 @@ def resolve_base(base=None, event=None, parents=()):
         return pull["base"]["sha"]
     if "merge_group" in event:
         return event["merge_group"]["base_sha"]
+    if "before" in event and "commits" in event:
+        before = event.get("before") or ""
+        if before and before != ZERO_SHA:
+            return before
+        return "HEAD~1"
     return "origin/main"
 
 
@@ -401,6 +409,7 @@ def main():
     parser.add_argument("--base")
     parser.add_argument("--all", action="store_true")
     parser.add_argument("--lanes", default="auto", help="auto, all, or comma-separated " + ",".join(LANES))
+    parser.add_argument("--exclude", default="", help="comma-separated lanes to force false after selection")
     parser.add_argument("--print-base", action="store_true")
     parser.add_argument("--web-inputs", action="store_true", help="print the files outside web/ that web/src and its tests read")
     parser.add_argument("--web-plan", action="store_true",
@@ -456,6 +465,13 @@ def main():
         selected = select_lanes(paths, args.lanes, args.all)
     except ValueError as error:
         parser.error(str(error))
+    if args.exclude:
+        excluded = {name.strip() for name in args.exclude.split(",") if name.strip()}
+        unknown = excluded - set(LANES)
+        if unknown:
+            parser.error(f"Unknown excluded lanes: {', '.join(sorted(unknown))}; use {','.join(LANES)}")
+        for name in excluded:
+            selected[name] = False
     print(json.dumps(selected, sort_keys=True))
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:

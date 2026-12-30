@@ -122,11 +122,17 @@ and scheduled post-merge CI are both required operational checks, not substitute
 `main-verify-fix-loop` (`docs/operations/main-verification.md`) also checks new main commits for Go build/vet and repository-rule
 failures and opens a bounded repair PR; the PR semantic-review/merge watcher does not repeat those full checks or own main repairs.
 
-`ci.yml` accepts only `workflow_dispatch`. Its `full` boolean defaults to **true**, so a plain dispatch runs every platform lane
-even on unchanged `main`; path filtering cannot silently turn a default run
-into a collection of skipped jobs. Set `full=false` to use `lanes`: `all`, `auto` (diff against `origin/main`), or comma-separated
-`server,web,android,apple,core,runtimes,scripts`. `base` overrides the comparison for `auto`. Unknown lane names fail.
-Inspect selection locally with `python3 scripts/ci/paths.py --all` or `python3 scripts/ci/paths.py --base origin/main`.
+`ci.yml` runs automatically on `pull_request` (`opened`, `synchronize`, `reopened`, `ready_for_review`) and `push` to `main`,
+and also accepts `workflow_dispatch`. Automatic runs select lanes from the diff (`lanes=auto`), exclude the `apple` (macOS) lane,
+pass `linux_only: true` to `desktop-test.yml` (skipping macOS, Windows and the multi-OS update matrix), and keep `server` on its
+compile/core-only checks (`server_tests: false`) so only self-hosted Linux lanes run automatically. On `pull_request`, `paths.py`
+compares against the synthetic merge's first parent (falling back to `pull_request.base.sha`); on `push` to `main`, it compares
+against `event.before` (falling back to `HEAD~1` for an all-zero SHA). Manual `workflow_dispatch` keeps `full` defaulting to **true**,
+so a plain dispatch runs every platform lane (including `apple` and full Desktop) even on unchanged `main`; path filtering cannot
+silently turn a default manual run into a collection of skipped jobs. Set `full=false` to use `lanes`: `all`, `auto` (diff against
+`origin/main`), or comma-separated `server,web,android,apple,core,runtimes,desktop,scripts`. `base` overrides the comparison for
+`auto`. Unknown lane names fail. Inspect selection locally with `python3 scripts/ci/paths.py --all` or
+`python3 scripts/ci/paths.py --base origin/main`.
 
 ```sh
 gh workflow run ci.yml --ref main -f full=true                       # full suite (the default)
@@ -179,8 +185,9 @@ the reading of each format, moves and new ratchets): no count may rise and no en
 With `lanes=auto`, the base defaults to `origin/main`; an explicit `base` is resolved to a commit once, in `changes`, and the guards use that commit.
 
 Dispatched code runs with `contents: read`, without persisted checkout credentials, private config or new secrets. The issue-link
-workflow uses metadata-only write permissions and runs only from the default branch. Image and GitHub Release publishing have `packages: write` and `contents: write` only in the publish job. CI concurrency keys use the repository/branch and full/lanes selection; dispatches in the same group cancel stale
-pending/running work, while different selections stay independent. Reusable workflows retain their file-specific lane groups: deriving
+workflow uses metadata-only write permissions and runs only from the default branch. Image and GitHub Release publishing have `packages: write` and `contents: write` only in the publish job. CI concurrency keys isolate `pull_request` (by PR number, cancelling stale pushes), `push` (by branch, non-cancelling so
+`main` push runs finish cleanly without colliding with manual dispatches), and `workflow_dispatch` (by branch plus `full`/`lanes`
+selection); dispatches in the same group cancel stale pending/running work, while different selections stay independent. Reusable workflows retain their file-specific lane groups: deriving
 a caller and callee's group only from `github.workflow` would let a called workflow cancel its caller.
 
 Manual server matrices run all shards concurrently on self-hosted `persona-linux-heavy` runners (8 test shards and 6 check lanes); Android runs 4 lanes concurrently; the full scripts matrix keeps its own concurrency cap. All shards

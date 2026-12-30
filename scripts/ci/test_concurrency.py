@@ -18,6 +18,11 @@ REPO = "${{ github.repository }}"
 BRANCH = "${{ github.ref_name }}"
 FULL = "${{ inputs.full }}"
 CI_LANE = "${{ inputs.lanes }}"
+CI_KEY = (
+    "${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)"
+    " || (github.event_name == 'push' && format('push-{0}', github.ref_name)"
+    " || format('{0}-{1}-{2}', github.ref_name, inputs.full, inputs.lanes)) }}"
+)
 APPLE_LANE = "${{ inputs.lane || 'ios' }}"
 # The vision lane runs one UI journey per dispatch (#19877); each journey is its own group.
 # server-test.yml's compile-only runs (tests: false) are a group of their own (#28208).
@@ -30,9 +35,15 @@ def workflow(filename):
 
 
 def group(filename, repo='example/project', branch='main', full='true', lanes='auto', lane='ios', journey='pairing',
-          tests='true'):
+          tests='true', event='workflow_dispatch', pr_number='42'):
     template = workflow(filename)['concurrency']['group']
-    return (template.replace(REPO, repo).replace(BRANCH, branch).replace(FULL, full)
+    if event == 'pull_request':
+        ci_key = f'pr-{pr_number}'
+    elif event == 'push':
+        ci_key = f'push-{branch}'
+    else:
+        ci_key = f'{branch}-{full}-{lanes}'
+    return (template.replace(REPO, repo).replace(CI_KEY, ci_key).replace(BRANCH, branch).replace(FULL, full)
             .replace(CI_LANE, lanes).replace(VISION_JOURNEY, '-' + journey if lane == 'vision' else '')
             .replace(APPLE_LANE, lane).replace(SERVER_TESTS, '' if tests == 'true' else '-build'))
 
@@ -44,10 +55,13 @@ class ConcurrencyTests(unittest.TestCase):
                                  ('scripts-tests.yml', 'scripts'), ('web-ui-e2e.yml', 'web-ui-e2e')]:
             with self.subTest(filename=filename):
                 config = workflow(filename)['concurrency']
-                self.assertEqual(config['cancel-in-progress'], 'true')
+                if filename == 'ci.yml':
+                    self.assertEqual(config['cancel-in-progress'], "${{ github.event_name != 'push' }}")
+                else:
+                    self.assertEqual(config['cancel-in-progress'], 'true')
                 self.assertTrue(config['group'].startswith(prefix + '-'))
                 self.assertIn(REPO, config['group'])
-                self.assertIn(BRANCH, config['group'])
+                self.assertIn('github.ref_name', config['group'])
                 self.assertNotIn('github.sha', config['group'])
                 self.assertNotIn('github.run_id', config['group'])
                 self.assertNotIn('${{', group(filename))
@@ -59,6 +73,12 @@ class ConcurrencyTests(unittest.TestCase):
                             group('ci.yml', full='false', lanes='android'))
         self.assertNotEqual(group('ci.yml', full='true', lanes='auto'),
                             group('ci.yml', full='false', lanes='auto'))
+        self.assertNotEqual(group('ci.yml', event='pull_request', pr_number='10'),
+                            group('ci.yml', event='pull_request', pr_number='11'))
+        self.assertNotEqual(group('ci.yml', event='push', branch='main'),
+                            group('ci.yml', event='workflow_dispatch', branch='main'))
+        self.assertNotEqual(group('ci.yml', event='pull_request', pr_number='10'),
+                            group('ci.yml', event='push', branch='main'))
         self.assertNotEqual(group('apple-test.yml', lane='ios'), group('apple-test.yml', lane='macos'))
         self.assertNotEqual(group('apple-test.yml', lane='vision', journey='pairing'),
                             group('apple-test.yml', lane='vision', journey='navigation'))
@@ -71,7 +91,7 @@ class ConcurrencyTests(unittest.TestCase):
         # reusing the caller's github.workflow group, which would cancel the caller.
         for filename in ('apple-test.yml', 'server-test.yml', 'android-test.yml', 'scripts-tests.yml'):
             self.assertNotIn('github.workflow', workflow(filename)['concurrency']['group'])
-        self.assertEqual(set(workflow('ci.yml')['on']), {'workflow_dispatch'})
+        self.assertEqual(set(workflow('ci.yml')['on']), {'pull_request', 'push', 'workflow_dispatch'})
         self.assertIn('workflow_call', workflow('apple-test.yml')['on'])
         self.assertIn('workflow_dispatch', workflow('apple-test.yml')['on'])
 
