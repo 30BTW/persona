@@ -22,6 +22,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** Construct per pairing using the shared routed, pinned client; reject stale responses after unpairing. */
@@ -876,6 +877,40 @@ class HttpAssistantManagement private constructor(
         require(key.isNotBlank()) { "project key is required" }
         val answer = request("GET", listOf("api", "v1", "usage", "projects", "detail"), query = mapOf("key" to key))
         return JsonCodec.decodeFromJsonElement(answer.getValue("usage"))
+    }
+
+    override suspend fun usageAnnualReview(year: Int?): AnnualReview? {
+        if (year != null) require(year >= 2020) { "year must be >= 2020" }
+        return try {
+            val query = year?.let { mapOf("year" to it.toString()) } ?: emptyMap()
+            val answer = request("GET", listOf("api", "v1", "usage", "annual-review"), query = query)
+            JsonCodec.decodeFromJsonElement<AnnualReview>(answer)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: HubFailure) {
+            if (failure.status == 404 || failure.status == 501 || failure.status == null) null else throw failure
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    override suspend fun markAnnualReviewSeen(year: Int): Int? {
+        require(year >= 2020) { "year must be >= 2020" }
+        return try {
+            val answer = request(
+                "PUT",
+                listOf("api", "v1", "usage", "annual-review", "seen"),
+                body = buildJsonObject { put("year", year) },
+            )
+            JsonCodec.decodeFromJsonElement<AnnualReviewSeenReply>(answer).seenYear
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: HubFailure) {
+            if (failure.status == 404 || failure.status == 501 || failure.status == 403 || failure.status == null) null
+            else throw failure
+        } catch (_: IOException) {
+            null
+        }
     }
 
     override suspend fun conversationTopics(session: SessionKey): persona.core.contracts.ConversationTopicsRead {

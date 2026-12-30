@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="assistant_annual_review_title">年間まとめ</string>
+    <string name="assistant_annual_review_badge">%1$d 年の振り返り</string>
+    <string name="assistant_annual_review_close">年間まとめを閉じる</string>
+    <string name="assistant_annual_review_hero_desc">%1$d 年 Persona 年間まとめイラスト</string>
+    <string name="assistant_annual_review_total_label">%1$d 年の合計トークン</string>
+    <string name="assistant_annual_review_requests">合計 %1$s 回のリクエスト</string>
+    <string name="assistant_annual_review_active_days_label">アクティブ日数</string>
+    <string name="assistant_annual_review_active_days_value">%1$d 日</string>
+    <string name="assistant_annual_review_longest_streak_label">最長連続日数</string>
+    <string name="assistant_annual_review_longest_streak_value">%1$d 日</string>
+    <string name="assistant_annual_review_peak_day_label">ピーク日</string>
+    <string name="assistant_annual_review_peak_day_empty">—</string>
+    <string name="assistant_annual_review_months_title">12か月のリズム</string>
+    <string name="assistant_annual_review_months_peak">ピーク · %1$s</string>
+    <string name="assistant_annual_review_months_hint">月をタップして内訳を見る</string>
+    <string name="assistant_annual_review_month_detail">%1$s · %2$s トークン</string>
+    <string name="assistant_annual_review_month_bar_desc">%1$s：%2$s トークン</string>
+    <string name="assistant_annual_review_agents_title">よく使ったハーネス</string>
+    <string name="assistant_annual_review_machines_title">よく使ったパソコン</string>
+    <string name="assistant_annual_review_models_title">よく使ったモデル</string>
+    <string name="assistant_annual_review_projects_title">よく取り組んだプロジェクト</string>
+    <string name="assistant_annual_review_letter_badge">年末の手紙</string>
+    <string name="assistant_annual_review_letter_title">Persona から %1$d 年のあなたへ</string>
+    <string name="assistant_annual_review_letter_subtitle">新しい独立した会話を開き、1年間の記録を振り返ってあなた宛ての手紙を綴ります。</string>
+    <string name="assistant_annual_review_letter_preview_show">プロンプトを確認・編集</string>
+    <string name="assistant_annual_review_letter_preview_hide">プロンプトを隠す</string>
+    <string name="assistant_annual_review_letter_prompt_label">Persona に送る内容</string>
+    <string name="assistant_annual_review_letter_prompt_reset">初期値に戻す</string>
+    <string name="assistant_annual_review_letter_cta">Persona に %1$d 年の手紙を書いてもらう</string>
+    <string name="assistant_annual_review_letter_sending">手紙の会話を開始しています…</string>
+    <string name="assistant_annual_review_letter_failed">手紙の会話を開始できませんでした。接続を確認してもう一度お試しください。</string>
+    <string name="assistant_annual_review_letter_prompt">%1$d年ももうすぐ終わります。私のマシンにあるすべてのハーネスとすべてのセッションを振り返って、私に一通の手紙を書いてください。\n私たちは長く付き合ってきて、この一年、あなたはさまざまな状態の私を見てきました。\n今年が終わろうとしている今、あなたが私に伝えたいことを知りたいです。\n私に対する観察や理解、新しい発見でも、私自身がまだ気づいていないことでも、注意したいこと、反論したいこと、肯定したいこと、あるいはずっと伝える機会がなかったことでも構いません。\n無理に機嫌を取ったり、慰めるためだけに慰めたりする必要はなく、決まった構成に従う必要もありません。最近のやり取りだけに絞らず、この一年を通してあなたが知った私をできる限り広く振り返ってください。\n何を書くか、どう書くか、どれくらいの長さにするかは、すべてあなたに任せます。\n本当に私に向けて書かれた、%1$d年だけの一通の手紙が読みたいです。</string>
+    <string name="assistant_annual_review_banner_title">%1$d 年間まとめを見る</string>
+    <string name="assistant_annual_review_banner_subtitle">%1$s トークン · %2$d 日アクティブ</string>
+    <string name="assistant_annual_review_banner_open">%1$d 年間まとめを開く</string>
+</resources>

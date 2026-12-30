@@ -166,6 +166,107 @@ data class UsageProjectDetail(
     val stored: Boolean = false,
 )
 
+/** Token totals of one annual review bucket, with [totalTokens] precomputed by the server. */
+interface AnnualReviewTokenValues {
+    val totalTokens: Long
+    val input: Long
+    val output: Long
+    val cacheRead: Long
+    val cacheWrite: Long
+}
+
+@Serializable
+data class AnnualReviewPeakDay(
+    val date: String = "",
+    @SerialName("total_tokens") override val totalTokens: Long = 0,
+    override val input: Long = 0,
+    override val output: Long = 0,
+    @SerialName("cache_read") override val cacheRead: Long = 0,
+    @SerialName("cache_write") override val cacheWrite: Long = 0,
+) : AnnualReviewTokenValues
+
+@Serializable
+data class AnnualReviewMonth(
+    val month: Int = 0,
+    @SerialName("total_tokens") override val totalTokens: Long = 0,
+    override val input: Long = 0,
+    override val output: Long = 0,
+    @SerialName("cache_read") override val cacheRead: Long = 0,
+    @SerialName("cache_write") override val cacheWrite: Long = 0,
+) : AnnualReviewTokenValues
+
+@Serializable
+data class AnnualReviewAgent(
+    val agent: String = "",
+    @SerialName("total_tokens") override val totalTokens: Long = 0,
+    override val input: Long = 0,
+    override val output: Long = 0,
+    @SerialName("cache_read") override val cacheRead: Long = 0,
+    @SerialName("cache_write") override val cacheWrite: Long = 0,
+) : AnnualReviewTokenValues
+
+@Serializable
+data class AnnualReviewMachine(
+    val id: String = "",
+    val name: String = "",
+    @SerialName("total_tokens") override val totalTokens: Long = 0,
+    override val input: Long = 0,
+    override val output: Long = 0,
+    @SerialName("cache_read") override val cacheRead: Long = 0,
+    @SerialName("cache_write") override val cacheWrite: Long = 0,
+) : AnnualReviewTokenValues
+
+@Serializable
+data class AnnualReviewModel(
+    val model: String = "",
+    @SerialName("total_tokens") override val totalTokens: Long = 0,
+    override val input: Long = 0,
+    override val output: Long = 0,
+    @SerialName("cache_read") override val cacheRead: Long = 0,
+    @SerialName("cache_write") override val cacheWrite: Long = 0,
+) : AnnualReviewTokenValues
+
+@Serializable
+data class AnnualReviewProject(
+    val key: String = "",
+    val kind: String = "unknown",
+    val name: String = "",
+    @SerialName("total_tokens") override val totalTokens: Long = 0,
+    override val input: Long = 0,
+    override val output: Long = 0,
+    @SerialName("cache_read") override val cacheRead: Long = 0,
+    @SerialName("cache_write") override val cacheWrite: Long = 0,
+) : AnnualReviewTokenValues
+
+@Serializable
+data class AnnualReview(
+    val year: Int = 0,
+    val zone: String = "",
+    val stored: Boolean = false,
+    @SerialName("in_window") val inWindow: Boolean = false,
+    @SerialName("window_year") val windowYear: Int = 0,
+    @SerialName("window_start") val windowStart: String = "",
+    @SerialName("window_end") val windowEnd: String = "",
+    val seen: Boolean = false,
+    @SerialName("seen_year") val seenYear: Int = 0,
+    @SerialName("should_auto_show") val shouldAutoShow: Boolean = false,
+    val total: UsageTokens = UsageTokens(),
+    @SerialName("total_tokens") val totalTokens: Long = 0,
+    @SerialName("active_days") val activeDays: Int = 0,
+    @SerialName("longest_streak_days") val longestStreakDays: Int = 0,
+    @SerialName("peak_day") val peakDay: AnnualReviewPeakDay? = null,
+    val months: List<AnnualReviewMonth> = emptyList(),
+    val agents: List<AnnualReviewAgent> = emptyList(),
+    val machines: List<AnnualReviewMachine> = emptyList(),
+    val models: List<AnnualReviewModel> = emptyList(),
+    val projects: List<AnnualReviewProject> = emptyList(),
+)
+
+@Serializable
+data class AnnualReviewSeenReply(
+    @SerialName("seen_year") val seenYear: Int = 0,
+)
+
 /** Token history for the selected assistant's manager. */
 interface UsageHistoryApi {
     /** GET /api/v1/usage/days: at most 371 complete daily buckets, oldest first and today last. */
@@ -179,4 +280,10 @@ interface UsageHistoryApi {
 
     /** GET /api/v1/usage/projects/detail: one project's same three ranges and its days, hours and parts. */
     suspend fun usageProjectDetail(key: String): UsageProjectDetail
+
+    /** GET /api/v1/usage/annual-review: annual summary; null on older hubs (404/501) or network failure. */
+    suspend fun usageAnnualReview(year: Int? = null): AnnualReview? = null
+
+    /** PUT /api/v1/usage/annual-review/seen: mark a reviewed year seen; null when unsupported or unreachable. */
+    suspend fun markAnnualReviewSeen(year: Int): Int? = null
 }

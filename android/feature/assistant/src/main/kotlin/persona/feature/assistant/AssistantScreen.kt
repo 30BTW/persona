@@ -901,7 +901,7 @@ private fun AssistantScreenContent(inputs: AssistantScreenInputs) {
     }
     val conversationArrangeUi = conversationArranger?.ui?.collectAsStateWithLifecycle()?.value ?: ConversationArrangeUi()
     val usageApi = remember(pageManagement, inputs.usageHistory) {
-        (pageManagement as? persona.core.contracts.api.UsageHistoryApi) ?: inputs.usageHistory
+        pageManagement?.usageHistory ?: inputs.usageHistory
     }
     val resources = androidx.compose.ui.platform.LocalResources.current
     val managers = assistantManagers(managerRoster, managerChoice, resources)
@@ -2361,6 +2361,18 @@ private fun AssistantOverlaysAndDialogs(ctx: AssistantPageContext, headerActions
         pinnedIds = ctx.conversationPreparation.groups.pinnedIds,
         leaderIds = ctx.conversationPreparation.groups.leaderIds,
         groupedIds = ctx.conversationPreparation.groups.groupedIds,
+    )
+    AssistantAnnualReviewHost(
+        api = ctx.usageApi,
+        enabled = !inputs.demo && inputs.hubOnline,
+        scopeKey = "${ctx.managerChoice.hubId}:${ctx.managerChoice.shown}",
+        seenScope = ctx.conversationWriteScope,
+        startConversation = inputs.startConversation,
+        sendMessage = { key, text, clientId -> inputs.messageSender.send(key, text, clientId) },
+        onOpened = { key ->
+            ctx.openConversation(key)
+            ctx.scope.launch { assistantAttempt { inputs.repository.refresh() } }
+        },
     )
 }
 

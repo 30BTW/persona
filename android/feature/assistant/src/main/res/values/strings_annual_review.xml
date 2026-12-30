@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="assistant_annual_review_title">Year in Review</string>
+    <string name="assistant_annual_review_badge">%1$d Annual Review</string>
+    <string name="assistant_annual_review_close">Close annual review</string>
+    <string name="assistant_annual_review_hero_desc">%1$d Persona Year in Review illustration</string>
+    <string name="assistant_annual_review_total_label">Total tokens in %1$d</string>
+    <string name="assistant_annual_review_requests">%1$s requests</string>
+    <string name="assistant_annual_review_active_days_label">Active days</string>
+    <string name="assistant_annual_review_active_days_value">%1$d days</string>
+    <string name="assistant_annual_review_longest_streak_label">Longest streak</string>
+    <string name="assistant_annual_review_longest_streak_value">%1$d days</string>
+    <string name="assistant_annual_review_peak_day_label">Peak day</string>
+    <string name="assistant_annual_review_peak_day_empty">—</string>
+    <string name="assistant_annual_review_months_title">Monthly rhythm</string>
+    <string name="assistant_annual_review_months_peak">Peak · %1$s</string>
+    <string name="assistant_annual_review_months_hint">Tap a month to see its breakdown</string>
+    <string name="assistant_annual_review_month_detail">%1$s · %2$s tokens</string>
+    <string name="assistant_annual_review_month_bar_desc">%1$s: %2$s tokens</string>
+    <string name="assistant_annual_review_agents_title">Top harnesses</string>
+    <string name="assistant_annual_review_machines_title">Top computers</string>
+    <string name="assistant_annual_review_models_title">Top models</string>
+    <string name="assistant_annual_review_projects_title">Top projects</string>
+    <string name="assistant_annual_review_letter_badge">Annual letter</string>
+    <string name="assistant_annual_review_letter_title">A letter from Persona for %1$d</string>
+    <string name="assistant_annual_review_letter_subtitle">Start a dedicated conversation so Persona can look across your year and write you a personal letter.</string>
+    <string name="assistant_annual_review_letter_preview_show">Review or edit prompt</string>
+    <string name="assistant_annual_review_letter_preview_hide">Hide prompt</string>
+    <string name="assistant_annual_review_letter_prompt_label">Prompt for Persona</string>
+    <string name="assistant_annual_review_letter_prompt_reset">Reset</string>
+    <string name="assistant_annual_review_letter_cta">Ask Persona to write my %1$d letter</string>
+    <string name="assistant_annual_review_letter_sending">Starting your letter…</string>
+    <string name="assistant_annual_review_letter_failed">Could not start the letter conversation. Check your connection and try again.</string>
+    <string name="assistant_annual_review_letter_prompt">%1$d is almost over. Please look across all harnesses and all sessions on my machines and write me a letter.\nWe have known each other for a long time, and over this year you have seen me in many different states.\nAs the year comes to a close, I want to know what you would like to say to me.\nIt can be your observations, understanding, or new discoveries about me, things I may not yet realize myself, or anything you want to remind me of, push back on, affirm, or never had the chance to tell me.\nDo not try to flatter me, do not comfort me just for the sake of comforting, and do not follow any fixed structure. Please do not limit yourself to our most recent chats; look back as broadly as you can at who I have been this year.\nWhat to write, how to write it, and how long it should be are completely up to you.\nI want to read a letter truly written for me, belonging to %1$d.</string>
+    <string name="assistant_annual_review_banner_title">Your %1$d Year in Review</string>
+    <string name="assistant_annual_review_banner_subtitle">%1$s tokens · %2$d active days</string>
+    <string name="assistant_annual_review_banner_open">Open %1$d Year in Review</string>
+</resources>
