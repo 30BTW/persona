@@ -54,6 +54,7 @@ func PublishSynthetic(ctx context.Context, st receiptStore, identity, base strin
 // different fact: this scoped event never got a delivery attempt.
 type conflictEvidence struct {
 	CleanAt       time.Time
+	CanceledAt    time.Time `json:",omitzero"`
 	Base          string
 	SkippedCursor string
 	SkippedAt     time.Time
@@ -86,7 +87,8 @@ func prepareConflict(ctx context.Context, st receiptStore, key, base string, rec
 		clean := e.CleanAt.After(receipt) && thing.At.After(e.CleanAt)
 		if !unsent && (!clean || base == "" || base == e.Base) {
 			if clean {
-				// A conflicting observation on the same base cancels the candidate.
+				// Keep the conflict time so a late clean report cannot revive the candidate.
+				e.CanceledAt = thing.At
 				e.CleanAt, e.Base = time.Time{}, ""
 				return false, st.PutSetting(ctx, key+".evidence", e)
 			}
@@ -117,7 +119,7 @@ func ObserveClean(ctx context.Context, st receiptStore, url, head, base string, 
 		return err
 	}
 	var e conflictEvidence
-	if _, err := st.Setting(ctx, key+".evidence", &e); err != nil || !at.After(e.CleanAt) {
+	if _, err := st.Setting(ctx, key+".evidence", &e); err != nil || !at.After(e.CleanAt) || !at.After(e.CanceledAt) {
 		return err
 	}
 	if e.Base == base && e.CleanAt.After(receipt) {

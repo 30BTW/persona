@@ -355,8 +355,13 @@ func moveApplies(open *record.InboxItem, t connector.InboxThing) bool {
 	}
 	// Numeric message IDs can share a thread with positions. Compare only
 	// when the incoming move guarantees one order across the whole thread.
-	if t.LastIsPosition && inboxcontext.PositionAfter(open.Last, t.Last) {
-		return false
+	if t.LastIsPosition {
+		if inboxcontext.PositionAfter(t.Last, open.Last) {
+			return true
+		}
+		if inboxcontext.PositionAfter(open.Last, t.Last) {
+			return false
+		}
 	}
 	return open.Tier != record.TierAction || t.Tier == "" || t.Tier == connector.TierAction
 }

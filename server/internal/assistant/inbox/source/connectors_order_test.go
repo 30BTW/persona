@@ -377,3 +377,37 @@ func TestConnectorPositionOptIn(t *testing.T) {
 		})
 	}
 }
+
+func TestConnectorLowerTierPosition(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	for _, tc := range []struct {
+		name    string
+		at      time.Time
+		last    string
+		tier    connector.Tier
+		advance bool
+	}{
+		{"equal time", now, "104", connector.TierFYI, true},
+		{"missing time", time.Time{}, "104", connector.TierNoise, true},
+		{"unknown order", now, "opaque", connector.TierFYI, false},
+		{"older position", now, "102", connector.TierAction, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := orderDesk()
+			request := orderMove("103", now)
+			request.Kind, request.Preview, request.LastIsPosition = "dm", "Request", true
+			row := b.Things("example", "", []connector.InboxThing{request}, nil, now, false)[0]
+			move := request
+			move.At, move.Last, move.Tier = tc.at, tc.last, tc.tier
+			move.Preview, move.Read = "Update", true
+			b.Things("example", "", []connector.InboxThing{move}, nil, now, false)
+			want, count := request, 1
+			if tc.advance {
+				want, count = move, 2
+			}
+			if row.Last != want.Last || row.Tier != string(want.Tier) || row.Preview != want.Preview || row.Count != count || row.Read != want.Read {
+				t.Fatalf("last=%s tier=%s preview=%q count=%d read=%t", row.Last, row.Tier, row.Preview, row.Count, row.Read)
+			}
+		})
+	}
+}
