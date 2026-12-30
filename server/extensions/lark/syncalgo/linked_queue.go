@@ -183,6 +183,7 @@ func MergePendingLinks(existingCursor string, add []LinkCandidate, now time.Time
 			msgAt = c.MessageAt.Unix()
 		}
 		byToken[c.Token] = &PendingLink{
+			Binding:   c.Binding,
 			Token:     c.Token,
 			ObjType:   c.ObjType,
 			URL:       c.URL,
@@ -328,6 +329,7 @@ func (rules LinkRules) ResolveWiki(links map[string]*PendingLink, nodeToken stri
 	delete(links, nodeToken)
 
 	merged := PendingLink{
+		Binding:   old.Binding,
 		Token:     doc.Token,
 		ObjType:   doc.ObjType,
 		URL:       old.URL,

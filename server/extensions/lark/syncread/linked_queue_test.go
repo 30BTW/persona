@@ -236,7 +236,7 @@ func TestPendingLinkedDocsNewerLivePriorityOverHistoricalBackfill(t *testing.T) 
 	idx := newMemIndex()
 
 	// Seed links_queue with two historical backfill links.
-	seeded, added := s.MergePendingLinks("", []wire.PendingLinkCandidate{
+	seeded, added := mergeForBinding(s.Syncer, b, []wire.PendingLinkCandidate{
 		{Token: "dox000000000024xxxxxxxxxxxx", ObjType: "docx", URL: "https://my.feishu.cn/docx/dox000000000024xxxxxxxxxxxx", MessageAt: syncreadtest.Now.Add(-15 * 24 * time.Hour)},
 		{Token: "dox000000000023xxxxxxxxxxxx", ObjType: "docx", URL: "https://my.feishu.cn/docx/dox000000000023xxxxxxxxxxxx", MessageAt: syncreadtest.Now.Add(-5 * 24 * time.Hour)},
 	})
@@ -363,7 +363,7 @@ func TestPendingLinkedDocsDeduplicationByObjTokenAndWikiAlias(t *testing.T) {
 	idx := newMemIndex()
 
 	// Seed a backfill entry for doxDup1; a fresh message links both /docx/doxDup1 and /wiki/wikDup1 -> doxDup1.
-	seeded, added := s.MergePendingLinks("", []wire.PendingLinkCandidate{
+	seeded, added := mergeForBinding(s.Syncer, b, []wire.PendingLinkCandidate{
 		{Token: "dox000000000015xxxxxxxxxxxx", ObjType: "docx", URL: "https://my.feishu.cn/docx/dox000000000015xxxxxxxxxxxx", MessageAt: syncreadtest.Now.Add(-10 * 24 * time.Hour)},
 	})
 	if added != 1 {
@@ -465,10 +465,14 @@ func TestPendingLinkedDocsForbiddenAndScopeMissingAutoRetryOnRecovery(t *testing
 	})
 	f.Handle("/open-apis/drive/v1/metas/batch_query", func(w http.ResponseWriter, _ *http.Request) {
 		if !allowMetaScope.Load() {
-			syncreadtest.WriteCode(w, http.StatusBadRequest, 99991672, "missing drive metadata scope")
+			syncreadtest.WriteData(w, map[string]any{
+				"metas":       []any{personalMeta("dox000000000003xxxxxxxxxxxx", "docx"), personalMeta("dox000000000039xxxxxxxxxxxx", "docx"), personalMeta("sht000000000005xxxxxxx", "sheets")},
+				"failed_list": []any{map[string]any{"token": "boxMetaScope1000", "code": 99991672}},
+			})
 			return
 		}
 		syncreadtest.WriteData(w, map[string]any{"metas": []any{
+			personalMeta("dox000000000003xxxxxxxxxxxx", "docx"), personalMeta("doxFromWik1", "docx"),
 			map[string]any{"doc_token": "boxMetaScope1000", "doc_type": "file", "title": "notes.md", "latest_modify_time": syncreadtest.Secs(syncreadtest.Now), "url": "https://my.feishu.cn/file/boxMetaScope1000"},
 			map[string]any{"doc_token": "sht000000000005xxxxxxx", "doc_type": "sheet", "title": "Metrics", "latest_modify_time": "0", "url": "https://my.feishu.cn/sheets/sht000000000005xxxxxxx"},
 		}})
@@ -590,7 +594,7 @@ func TestPendingLinkedDocsForbiddenAndScopeMissingAutoRetryOnRecovery(t *testing
 	if d, ok := docByKey(res3.Docs, wire.KeyDoc+"doxFromWik1"); !ok || d.Body != "wiki recovered body" || !slices.Equal(d.Aliases, []string{"wik000000000012xxxxxxxxxxxx"}) {
 		t.Fatalf("run 3 recovered wik000000000012xxxxxxxxxxxx = %+v", d)
 	}
-	if d, ok := docByKey(res3.Docs, wire.KeyDoc+"boxMetaScope1000"); !ok || d.Body != "recovered markdown file" {
+	if d, ok := docByKey(res3.Docs, wire.KeyDoc+"boxMetaScope1000"); !ok || d.Body != "" || d.Note != fileDisabled {
 		t.Fatalf("run 3 recovered boxMetaScope1000 = %+v", d)
 	}
 	if d, ok := docByKey(res3.Docs, wire.KeyDoc+"dox000000000003xxxxxxxxxxxx"); ok {

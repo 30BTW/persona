@@ -119,7 +119,7 @@ func TestRecentSearchBringsLateReplies(t *testing.T) {
 		!slices.Equal(entries(m.Sources), []string{cr.b.Key + "/search"}) {
 		t.Errorf("the reply was handed over as %+v", m)
 	}
-	if d, ok := docByKey(res.Docs, wire.KeyDoc+sharedFile); !ok || d.Body != "shared body" {
+	if d, ok := docByKey(res.Docs, wire.KeyDoc+sharedFile); !ok || d.Body != "" || d.Note != fileDisabled {
 		t.Errorf("the file it links was not read: %+v", res.Docs)
 	}
 	if cr.cursors["im:oc_team"] != read {
@@ -144,7 +144,7 @@ func TestRecentSearchBringsMessagesOfChatsNotReached(t *testing.T) {
 
 	res = cr.after(15 * time.Minute)
 	wantMessages(t, res)
-	if cr.cursors["im:oc_next"] == last || len(res.Docs) != 0 || cr.f.Count(sharedFetch) != 1 {
+	if cr.cursors["im:oc_next"] == last || len(res.Docs) != 0 || cr.f.Count(sharedFetch) != 0 {
 		t.Errorf("oc_next read to %q, %d documents, the file downloaded %d times", cr.cursors["im:oc_next"], len(res.Docs), cr.f.Count(sharedFetch))
 	}
 }
@@ -267,8 +267,9 @@ func TestRecentSearchLeavesDocumentsTheirTime(t *testing.T) {
 		cr.slow(20*time.Second, listPath+"/"+m.id)
 	}
 	start, reached := cr.clk.Now(), time.Duration(0)
-	fetch := cr.f.Handler(sharedFetch)
-	cr.f.Handle(sharedFetch, func(w http.ResponseWriter, r *http.Request) {
+	const metadata = "/open-apis/drive/v1/metas/batch_query"
+	fetch := cr.f.Handler(metadata)
+	cr.f.Handle(metadata, func(w http.ResponseWriter, r *http.Request) {
 		reached = cr.clk.Now().Sub(start)
 		fetch(w, r)
 	})

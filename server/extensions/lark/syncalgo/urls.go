@@ -71,7 +71,19 @@ func TokenFromURL(u string) (kind, token string) {
 // DocLinkFromURL recognises a Feishu / Lark cloud document, wiki or minutes link and returns its canonical object type
 // ("docx", "doc", "sheet", "bitable", "file", "mindnote", "slides", "wiki", "minutes") and token.
 func DocLinkFromURL(u string) (objType ObjectType, token string, ok bool) {
-	seg, tok, ok := parseDocURL(u)
+	return objectLink(parseDocURL(u))
+}
+
+// SiteLink parses the path of a document link whose site the binding has already verified.
+func SiteLink(raw string) (ObjectType, string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", "", false
+	}
+	return objectLink(parseDocPath(u.Path))
+}
+
+func objectLink(seg, tok string, ok bool) (ObjectType, string, bool) {
 	if !ok {
 		return "", "", false
 	}
@@ -109,7 +121,11 @@ func parseDocURL(u string) (seg, token string, ok bool) {
 	if !known {
 		return "", "", false
 	}
-	segs := strings.Split(strings.Trim(p.Path, "/"), "/")
+	return parseDocPath(p.Path)
+}
+
+func parseDocPath(path string) (seg, token string, ok bool) {
+	segs := strings.Split(strings.Trim(path, "/"), "/")
 	for i := 0; i+1 < len(segs); i++ {
 		s := strings.ToLower(segs[i])
 		if _, exists := pathKinds[s]; !exists {

@@ -38,9 +38,8 @@ func TestLarkSyncSignalsWithKBSelectionAndRetention(t *testing.T) {
 			"entity_type":       "DOC",
 			"title_highlighted": "<h>" + tok + "</h>",
 			"result_meta": map[string]any{
-				"token":       tok,
-				"doc_types":   "DOCX",
-				"url":         "https://tenant.feishu.cn/docx/" + tok,
+				"token": tok, "doc_types": "DOCX",
+				"url":         "https://personal.example.test/docx/" + tok,
 				"owner_id":    ownerID,
 				"update_time": secs(edited),
 			},
@@ -57,7 +56,7 @@ func TestLarkSyncSignalsWithKBSelectionAndRetention(t *testing.T) {
 			suiteAData(w, map[string]any{"files": []any{
 				map[string]any{
 					"token": "testtokenaaaaaaaaaaaaaaaaaa", "name": "My Old Spec", "type": "docx",
-					"url": "https://tenant.feishu.cn/docx/testtokenaaaaaaaaaaaaaaaaaa", "modified_time": secs(oldAt),
+					"url": "https://personal.example.test/docx/testtokenaaaaaaaaaaaaaaaaaa", "modified_time": secs(oldAt),
 				},
 			}})
 		case r.URL.Path == "/open-apis/wiki/v2/spaces":
@@ -94,7 +93,7 @@ func TestLarkSyncSignalsWithKBSelectionAndRetention(t *testing.T) {
 				map[string]any{
 					"doc_token": "testtokenbbbbbbbbbbbbbbbbbb", "doc_type": "docx", "title": "Chat Linked Old",
 					"owner_id": otherOpenID, "latest_modify_time": secs(oldAt),
-					"url": "https://tenant.feishu.cn/docx/testtokenbbbbbbbbbbbbbbbbbb",
+					"url": "https://personal.example.test/docx/testtokenbbbbbbbbbbbbbbbbbb",
 				},
 			}})
 		case strings.HasPrefix(r.URL.Path, "/open-apis/docx/v1/documents/") && strings.HasSuffix(r.URL.Path, "/blocks"):
@@ -129,6 +128,8 @@ func TestLarkSyncSignalsWithKBSelectionAndRetention(t *testing.T) {
 	}
 	const accID = "feishu:t1:" + ownerOpenID
 	const key = "primary~acct_owner"
+	sites, _ := json.Marshal(map[string][]string{key: {"personal.example.test"}})
+	t.Setenv("PERSONA_LARKSYNC_SITES", string(sites))
 	expAt := now.Add(30 * 24 * time.Hour)
 	if err := store.PutSetting(ctx, larksyncwire.SettingAccounts, []map[string]any{
 		{"account_id": accID, "label": "Owner", "brand": "feishu", "tenant_key": "t1", "open_id": ownerOpenID, "name": "Owner"},
@@ -148,9 +149,8 @@ func TestLarkSyncSignalsWithKBSelectionAndRetention(t *testing.T) {
 	// Seed links_queue with an old chat-linked document.
 	queuePayload, _ := json.Marshal(map[string]any{
 		"items": []map[string]any{{
-			"token":    "testtokenbbbbbbbbbbbbbbbbbb",
-			"obj_type": "docx",
-			"url":      "https://tenant.feishu.cn/docx/testtokenbbbbbbbbbbbbbbbbbb",
+			"binding": key, "token": "testtokenbbbbbbbbbbbbbbbbbb", "obj_type": "docx",
+			"url": "https://personal.example.test/docx/testtokenbbbbbbbbbbbbbbbbbb",
 		}},
 	})
 	if err := store.CommitLarkSyncRun(ctx, capabilitywire.FirstTenure(), key, map[string]string{

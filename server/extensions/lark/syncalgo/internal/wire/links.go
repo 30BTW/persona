@@ -50,6 +50,7 @@ func (t ObjectType) Valid() bool {
 
 // PendingLink retains the JSON layout of the binding's linked-document queue.
 type PendingLink struct {
+	Binding       string     `json:"binding,omitempty"`
 	Token         string     `json:"token"`
 	ObjType       ObjectType `json:"obj_type"`
 	URL           string     `json:"url,omitempty"`
@@ -75,6 +76,7 @@ type PendingLinksState struct {
 
 // LinkCandidate describes a historical reference before it joins the queue.
 type LinkCandidate struct {
+	Binding   string
 	Token     string
 	ObjType   ObjectType
 	URL       string

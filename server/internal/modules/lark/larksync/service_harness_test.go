@@ -598,6 +598,7 @@ type fakeHost struct {
 	pushes       []map[string]any
 	larkMessages []larksyncwire.Message
 	bodylessKB   []kbwire.Item
+	stubCount    int
 }
 
 func (h *fakeHost) HasSettings() bool { return h.settings != nil }
@@ -689,6 +690,7 @@ func (h *fakeHost) BodylessKBItems(_ context.Context, excludeSource string, limi
 			break
 		}
 	}
+	h.stubCount += len(out)
 	return out, nil
 }
 

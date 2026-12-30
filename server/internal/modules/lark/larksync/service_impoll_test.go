@@ -549,7 +549,8 @@ func TestLarkSyncBackfillDroppedLinksIdempotentAndScoped(t *testing.T) {
 	w.addSyncBot(t, "bsyncA", "cli_a", larksyncwire.TierFull)
 	w.addSyncBot(t, "bsyncB", "cli_b", larksyncwire.TierFull)
 	keyA, accA := w.adopt(t, "bsyncA", "ou_owner_a", "acc-a", "ref-a", 24*time.Hour)
-	keyB, _ := w.adopt(t, "bsyncB", "ou_owner_b", "acc-b", "ref-b", 24*time.Hour)
+	keyB, accB := w.adopt(t, "bsyncB", "ou_owner_b", "acc-b", "ref-b", 24*time.Hour)
+	t.Setenv("PERSONA_LARKSYNC_SITES", fmt.Sprintf(`{%q:["personal.example.test"]}`, keyA))
 	if _, err := w.svc.change(ctx, func(st *syncState) error {
 		st.binding(keyA).Tier = larksyncwire.TierFull
 		st.binding(keyA).BackfillVersion = syncrun.NamesVersion
@@ -577,8 +578,8 @@ func TestLarkSyncBackfillDroppedLinksIdempotentAndScoped(t *testing.T) {
 	if err := w.store.CommitLarkSyncRun(ctx, capabilitywire.FirstTenure(), keyA, map[string]string{
 		larksyncwire.PendingLinksCursor: `["dox000000000006xxxxxxxxxxxx"]`,
 	}, []larksyncwire.IndexRecord{
-		{Key: larksyncwire.KeyMessage + "om_a1", Kind: "message", Sources: []larksyncwire.SourceRef{{Binding: keyA, Entry: larksyncwire.EntryChat}}},
-		{Key: larksyncwire.KeyMessage + "om_b1", Kind: "message", Sources: []larksyncwire.SourceRef{{Binding: keyB, Entry: larksyncwire.EntryChat}}},
+		{Key: larksyncwire.KeyMessage + "om_a1", Kind: "message", Sources: []larksyncwire.SourceRef{{Channel: larksyncwire.ConnectorID, Binding: keyA, Account: accA, Entry: larksyncwire.EntryChat}}},
+		{Key: larksyncwire.KeyMessage + "om_b1", Kind: "message", Sources: []larksyncwire.SourceRef{{Channel: larksyncwire.ConnectorID, Binding: keyB, Account: accB, Entry: larksyncwire.EntryChat}}},
 		{Key: larksyncwire.KeyDoc + "dox000000000018xxxxxxxxxxxx", Kind: "doc", Revision: 3, BodyHash: "body-hash-1"},
 		{Key: larksyncwire.KeyDoc + "dox000000000051xxxxxxxxxxxx", Kind: "doc", Revision: 0, BodyHash: ""},
 	}, []larksyncwire.OutboxRow{
@@ -587,16 +588,16 @@ func TestLarkSyncBackfillDroppedLinksIdempotentAndScoped(t *testing.T) {
 			Messages: []kbwire.SourceMessage{
 				{
 					ID: "om_a1", SenderID: "ou_peer", SenderName: "Peer", At: at,
-					Text: "https://my.feishu.cn/docx/dox000000000018xxxxxxxxxxxx " +
-						"https://my.feishu.cn/docx/dox000000000051xxxxxxxxxxxx " +
-						"https://my.feishu.cn/docx/dox000000000014xxxxxxxxxxxx " +
-						"https://my.feishu.cn/wiki/wik000000000006xxxxxxxxxxxx " +
-						"https://my.feishu.cn/wiki/wik000000000003xxxxxxxxxxxx " +
-						"https://my.feishu.cn/docx/dox000000000006xxxxxxxxxxxx",
+					Text: "https://personal.example.test/docx/dox000000000018xxxxxxxxxxxx " +
+						"https://personal.example.test/docx/dox000000000051xxxxxxxxxxxx " +
+						"https://personal.example.test/docx/dox000000000014xxxxxxxxxxxx " +
+						"https://personal.example.test/wiki/wik000000000006xxxxxxxxxxxx " +
+						"https://personal.example.test/wiki/wik000000000003xxxxxxxxxxxx " +
+						"https://personal.example.test/docx/dox000000000006xxxxxxxxxxxx",
 				},
 				{
 					ID: "om_b1", SenderID: "ou_other", SenderName: "Other", At: at.Add(time.Minute),
-					Text: "https://my.feishu.cn/docx/dox000000000045xxxxxxxxxxxx",
+					Text: "https://personal.example.test/docx/dox000000000045xxxxxxxxxxxx",
 				},
 			},
 		}),
@@ -619,11 +620,11 @@ func TestLarkSyncBackfillDroppedLinksIdempotentAndScoped(t *testing.T) {
 		var out []syncread.PendingLinkCandidate
 		for _, field := range strings.Fields(text) {
 			switch {
-			case strings.HasPrefix(field, "https://my.feishu.cn/docx/"):
-				tok := field[len("https://my.feishu.cn/docx/"):]
+			case strings.HasPrefix(field, "https://personal.example.test/docx/"):
+				tok := field[len("https://personal.example.test/docx/"):]
 				out = append(out, syncread.PendingLinkCandidate{Token: tok, ObjType: "docx", URL: field})
-			case strings.HasPrefix(field, "https://my.feishu.cn/wiki/"):
-				tok := field[len("https://my.feishu.cn/wiki/"):]
+			case strings.HasPrefix(field, "https://personal.example.test/wiki/"):
+				tok := field[len("https://personal.example.test/wiki/"):]
 				out = append(out, syncread.PendingLinkCandidate{Token: tok, ObjType: "wiki", URL: field})
 			}
 		}

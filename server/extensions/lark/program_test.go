@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/exttest"
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncstore"
@@ -169,5 +170,22 @@ func TestModuleImportsNoServerPackage(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestStandaloneSiteSettingsSurviveCleanEnvironment(t *testing.T) {
+	t.Setenv("PERSONA_LARKSYNC_SITES", "")
+	t.Setenv("PERSONA_LARKSYNC_DENY_HOSTS", "")
+	var init ext.Init
+	init.InitializeParams.Config = json.RawMessage(`{"sync_sites":"{\"primary\":[\"personal.example.test\",\"sub.corp.example.test\"]}","sync_deny_hosts":"corp.example.test"}`)
+	b := syncread.Binding{Key: "primary", AccountID: "owner", SiteConfig: siteConfig(&init)}
+	sites := syncread.BindingSites(b)
+	if !sites.Allows("https://personal.example.test/docx/control") || sites.Allows("https://sub.corp.example.test/docx/blocked") {
+		t.Fatal("extension site settings were not applied")
+	}
+	init.InitializeParams.Config = json.RawMessage(`{"sync_sites":"{\"primary\":[\"personal.example.test\"]}","sync_deny_hosts":1}`)
+	b.SiteConfig = siteConfig(&init)
+	if syncread.BindingSites(b).Allows("https://personal.example.test/docx/control") {
+		t.Fatal("partially decoded settings permitted a site")
 	}
 }

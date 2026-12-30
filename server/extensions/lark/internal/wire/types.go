@@ -108,6 +108,12 @@ const (
 	ModeIM   = "im"
 )
 
+// SiteConfig is the standalone reader's operator configuration, separate from stored account data.
+type SiteConfig struct {
+	Sites     string `json:"sync_sites"`
+	DenyHosts string `json:"sync_deny_hosts"`
+}
+
 // Binding is one (account, bot) pair a run reads for.
 type Binding struct {
 	Key       string // stable: "<bot_id>~<account_id>"
@@ -118,8 +124,9 @@ type Binding struct {
 	Tier  string
 	// Mode selects which readers run: ModeFull ("") runs every reader; ModeIM reads only IM messages since cursors
 	// and follows linked cloud documents and minutes found in those messages.
-	Mode string
-	App  App
+	Mode       string
+	App        App
+	SiteConfig *SiteConfig
 	// Backfill is how far back the first run reads (no cursor yet).
 	Backfill time.Duration
 	// Budget bounds one run; what is left is read next time, from where the cursors stopped.
@@ -347,6 +354,7 @@ const (
 
 // PendingLinkCandidate is a cloud document or wiki link extracted from a synced message during one-time remediation.
 type PendingLinkCandidate struct {
+	Binding   string
 	Token     string
 	ObjType   LinkObjType
 	URL       string

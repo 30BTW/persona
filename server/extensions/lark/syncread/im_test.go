@@ -1346,7 +1346,7 @@ func TestModeIMLargeTopicBacklogAdvancesCursorAndNeverStarvesOtherChatsOrSteps(t
 	if _, ok := byID1["om_p2p_1"]; !ok {
 		t.Errorf("run 1 starved readP2PDiscovery")
 	}
-	if len(res1.Docs) != 1 || res1.Docs[0].ObjToken != "boxAfter10000000" || res1.Docs[0].Body != "linked doc body" {
+	if len(res1.Docs) != 1 || res1.Docs[0].ObjToken != "boxAfter10000000" || res1.Docs[0].Body != "" || res1.Docs[0].Note != fileDisabled {
 		t.Fatalf("run 1 starved readLinkedDocs: docs = %+v", res1.Docs)
 	}
 
@@ -1439,7 +1439,7 @@ func TestModeIMReservedSlicesAndRoundRobinRotation(t *testing.T) {
 	f.Handle("/open-apis/drive/v1/metas/batch_query", func(w http.ResponseWriter, _ *http.Request) {
 		linkedMetaRan.Store(true)
 		syncreadtest.WriteData(w, map[string]any{"metas": []any{
-			map[string]any{"doc_token": "boxSlow100000000", "doc_type": "file", "title": "info.bin", "latest_modify_time": syncreadtest.Secs(tSlow1)},
+			map[string]any{"doc_token": "boxSlow100000000", "doc_type": "file", "title": "info.bin", "latest_modify_time": syncreadtest.Secs(tSlow1), "url": "https://personal.example.test/file/boxSlow100000000"},
 		}})
 	})
 
@@ -2164,7 +2164,7 @@ func TestIMRestrictedChatIsSkippedAndDocumentsStillSync(t *testing.T) {
 		t.Errorf("error = %+v, want oc_restricted unreadable with its name", e)
 	}
 	for _, tok := range []string{"obcnM10000000000", "obcnM20000000000"} {
-		if d, ok := docByKey(res.Docs, wire.KeyMinute+tok); !ok || d.Body == "" {
+		if d, ok := docByKey(res.Docs, wire.KeyMinute+tok); !ok || d.Body != "" || d.Note != transcriptDisabled {
 			t.Errorf("minute %s = %+v (found %v), want read despite the restricted chat", tok, d, ok)
 		}
 	}

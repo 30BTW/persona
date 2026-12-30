@@ -3,7 +3,9 @@ package syncread
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -30,6 +32,18 @@ type testSyncer struct {
 
 func newTestSyncer(t *testing.T, clk *syncreadtest.Clock) *testSyncer {
 	t.Helper()
+	site, err := url.Parse(sharedLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cloud, _ := strings.Cut(site.Hostname(), ".")
+	hosts := []string{"tenant." + cloud, site.Hostname(), "personal.example.test"}
+	raw, err := json.Marshal(map[string][]string{"primary~a1": hosts, "primary~docs": hosts, "sync2~a2": hosts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PERSONA_LARKSYNC_SITES", string(raw))
+	t.Setenv("PERSONA_LARKSYNC_DENY_HOSTS", "")
 	ts := &testSyncer{clk: clk}
 	ts.Syncer = NewSyncer(nil, clk.Now)
 	ts.sleep = func(ctx context.Context, d time.Duration) error {
@@ -151,4 +165,18 @@ func textMsg(id, chat, sender, text string, at time.Time) map[string]any {
 // emptySearch answers message search with nothing.
 func emptySearch(f *syncreadtest.Open) {
 	f.Data("/open-apis/search/v2/message", map[string]any{"items": []any{}})
+}
+
+func queueForBinding(b wire.Binding, epoch string, items []pendingLink) (string, error) {
+	for i := range items {
+		items[i].Binding = b.Key
+	}
+	return marshalPendingLinksState(epoch, items)
+}
+
+func mergeForBinding(s *Syncer, b wire.Binding, add []wire.PendingLinkCandidate) (string, int) {
+	for i := range add {
+		add[i].Binding = b.Key
+	}
+	return s.MergePendingLinks("", add)
 }

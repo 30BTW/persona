@@ -358,9 +358,12 @@ func (r *run) searchHits(ctx context.Context, phase int, units []searchUnit) (in
 		}
 		newest = max(newest, edited)
 		title := strings.NewReplacer("<h>", "", "</h>", "").Replace(cmpString(u.TitleHL, u.Title))
+		if !r.sites.Allows(m.URL) {
+			continue
+		}
 		r.learnWebHost(m.URL)
 		typ, token := strings.ToLower(m.DocTypes), cmpString(m.ObjToken, m.Token)
-		lt, lk, linked := docLinkFromURL(m.URL)
+		lt, lk, linked := r.sites.link(m.URL)
 		switch {
 		case linked && lt == "wiki":
 			typ, token = "wiki", lk // a wiki node: resolved to the document it holds
@@ -416,6 +419,9 @@ func (r *run) walkSharedFolder(ctx context.Context, folder string, signals []str
 // cached for the run), so it is the same document the wiki walk or a message link reads.
 func (r *run) searchWikiHit(ctx context.Context, node, u, title string, signals []string) error {
 	const resource, entry = wire.ResDocSearch, wire.EntryDocSearch
+	if !r.sites.Allows(u) {
+		return nil
+	}
 	info, ok := r.wikiNodes[node]
 	if !ok {
 		var data struct {
@@ -446,9 +452,10 @@ func (r *run) searchWikiHit(ctx context.Context, node, u, title string, signals 
 		}
 		r.wikiNodes[node] = info
 	}
+	if ok, err := r.targetSite(ctx, info.objType, info.objToken, u); !ok {
+		return err
+	}
 	switch {
-	case info.objToken == "":
-		return nil
 	case info.objType == "minutes":
 		r.leads = append(r.leads, minuteLead{token: info.objToken, url: u, resource: resource, entry: entry})
 		return nil
@@ -589,7 +596,7 @@ func (r *run) searchMinutesWindow(ctx context.Context, phase int, start, end int
 		body: map[string]any{"filter": filter, "sorter": "create_time_desc"}}, &data)
 	var hits []minuteHit
 	for _, it := range data.Items {
-		if it.Token != "" {
+		if it.Token != "" && r.sites.Allows(it.MetaData.AppLink) {
 			hits = append(hits, minuteHit{token: it.Token, url: it.MetaData.AppLink})
 		}
 	}

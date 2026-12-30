@@ -148,6 +148,7 @@ func TestReaderErrorsStayTheHubs(t *testing.T) {
 	w.svc.newSyncer = func() reader { return syncread.NewSyncer(nil, clk.Now) }
 	w.host.primaryApp.Domain = f.URL
 	key, _ := w.adopt(t, larksyncwire.PrimaryBot, "ou_a", "tok", "ref", time.Hour)
+	t.Setenv("PERSONA_LARKSYNC_SITES", fmt.Sprintf(`{%q:["personal.example.test"]}`, key))
 	c := syncConnector{w.svc}
 	f.Handle("/open-apis/im/v1/messages/om_1/resources/img_1", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(make([]byte, connectorwire.ArchiveMediaMost+1))

@@ -160,6 +160,9 @@ type docPlatform struct {
 func newDocPlatform(t *testing.T, clk *syncreadtest.Clock) *docPlatform {
 	p := &docPlatform{Open: syncreadtest.NewOpen(t, clk)}
 	p.rev.Store(1)
+	p.Data(metaPath, map[string]any{"metas": []any{
+		personalMeta("bscB", "base"), personalMeta("sht000000000004xxxxxxx", "sheets"), personalMeta("sht000000000007xxxxxxx", "sheets"),
+	}})
 	edited := syncreadtest.Secs(syncreadtest.Now.Add(-10 * time.Minute))
 	p.Handle("/open-apis/drive/v1/files", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -170,14 +173,14 @@ func newDocPlatform(t *testing.T, clk *syncreadtest.Clock) *docPlatform {
 		case "":
 			syncreadtest.WriteData(w, map[string]any{"files": []any{
 				map[string]any{"token": "dox000000000004xxxxxxxxxxxx", "name": "Plan", "type": "docx", "url": "https://tenant.feishu.cn/docx/dox000000000004xxxxxxxxxxxx", "modified_time": edited},
-				map[string]any{"token": "fldF", "name": "Folder", "type": "folder", "modified_time": edited},
-				map[string]any{"token": "never", "name": "Never read", "type": "docx", "modified_time": edited},
-				map[string]any{"token": "old", "name": "Old", "type": "docx", "modified_time": syncreadtest.Secs(syncreadtest.Now.Add(-100 * 24 * time.Hour))},
+				map[string]any{"token": "fldF", "name": "Folder", "type": "folder", "url": "https://personal.example.test/drive/folder/fldF", "modified_time": edited},
+				map[string]any{"token": "never", "name": "Never read", "type": "docx", "url": "https://personal.example.test/docx/never", "modified_time": edited},
+				map[string]any{"token": "old", "name": "Old", "type": "docx", "url": "https://personal.example.test/docx/old", "modified_time": syncreadtest.Secs(syncreadtest.Now.Add(-100 * 24 * time.Hour))},
 			}})
 		case "fldF":
 			syncreadtest.WriteData(w, map[string]any{"files": []any{
 				map[string]any{"token": "sht000000000004xxxxxxx", "name": "Numbers", "type": "sheet", "url": "https://tenant.feishu.cn/sheets/sht000000000004xxxxxxx", "modified_time": edited},
-				map[string]any{"token": "cutB", "name": "Base", "type": "shortcut", "modified_time": edited,
+				map[string]any{"token": "cutB", "name": "Base", "type": "shortcut", "url": "https://personal.example.test/base/bscB", "modified_time": edited,
 					"shortcut_info": map[string]string{"target_type": "bitable", "target_token": "bscB"}},
 			}})
 		default:
@@ -301,7 +304,8 @@ func TestFullRunReadsDocumentsBeforeChatsAndSharesTheBudget(t *testing.T) {
 		t.Error("the chats were read before Drive and the wiki")
 	}
 	for _, key := range []string{wire.KeyDoc + "dox000000000004xxxxxxxxxxxx", wire.KeyDoc + "doxM", wire.KeyMinute + "obcnM10000000000"} {
-		if d, ok := docByKey(res.Docs, key); !ok || d.Body == "" {
+		d, ok := docByKey(res.Docs, key)
+		if !ok || (strings.HasPrefix(key, wire.KeyMinute) && (d.Body != "" || d.Note != transcriptDisabled)) || (strings.HasPrefix(key, wire.KeyDoc) && d.Body == "") {
 			t.Errorf("%s = %+v (found %v), want read despite the chat backlog", key, d, ok)
 		}
 	}
@@ -515,10 +519,7 @@ func TestMinutesFromAMessageLink(t *testing.T) {
 	for _, tok := range []string{"obcnM10000000000", "obcnM20000000000"} {
 		f.Data("/open-apis/minutes/v1/minutes/"+tok, map[string]any{"minute": map[string]any{"title": "Meeting " + tok, "create_time": syncreadtest.MsgTime(created), "url": "https://tenant.feishu.cn/minutes/" + tok}})
 		f.Handle("/open-apis/minutes/v1/minutes/"+tok+"/transcript", func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Query().Get("need_speaker") != "true" || r.URL.Query().Get("file_format") != "txt" {
-				t.Errorf("transcript query %v", r.URL.Query())
-			}
-			_, _ = w.Write([]byte("Speaker 1: hello\n"))
+			t.Error("unexpected transcript request")
 		})
 	}
 
@@ -527,7 +528,7 @@ func TestMinutesFromAMessageLink(t *testing.T) {
 		t.Fatal(err)
 	}
 	m1, ok := docByKey(res.Docs, wire.KeyMinute+"obcnM10000000000")
-	if !ok || m1.Kind != "meetings" || m1.ObjType != "minutes" || m1.Body != "Speaker 1: hello" || m1.Revision != created.Unix() || m1.Title != "Meeting obcnM10000000000" {
+	if !ok || m1.Kind != "meetings" || m1.ObjType != "minutes" || m1.Body != "" || m1.Note != transcriptDisabled || m1.Revision != created.Unix() || m1.Title != "Meeting obcnM10000000000" {
 		t.Fatalf("minute 1 = %+v (docs %+v)", m1, res.Docs)
 	}
 	if got := entries(m1.Sources); !slices.Equal(got, []string{b.Key + "/message_link"}) {
@@ -608,6 +609,7 @@ func TestLinkedCloudDocsInMessages(t *testing.T) {
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		all := map[string]map[string]any{
+			"doxWiki1":                    personalMeta("doxWiki1", "docx"),
 			"dox000000000050xxxxxxxxxxxx": {"doc_token": "dox000000000050xxxxxxxxxxxx", "doc_type": "docx", "title": "Shared Report", "latest_modify_time": edited, "url": "https://my.feishu.cn/docx/dox000000000050xxxxxxxxxxxx"},
 			"dox000000000008xxxxxxxxxxxx": {"doc_token": "dox000000000008xxxxxxxxxxxx", "doc_type": "docx", "title": "Card Doc", "latest_modify_time": edited, "url": "https://my.feishu.cn/docx/dox000000000008xxxxxxxxxxxx"},
 			"boxMd10000000000":            {"doc_token": "boxMd10000000000", "doc_type": "file", "title": "summary.md", "latest_modify_time": edited, "url": "https://my.feishu.cn/file/boxMd10000000000"},
@@ -687,11 +689,11 @@ func TestLinkedCloudDocsInMessages(t *testing.T) {
 		t.Fatalf("doxWiki1 = %+v", dw)
 	}
 	md, ok := docByKey(res.Docs, wire.KeyDoc+"boxMd10000000000")
-	if !ok || md.ObjType != "file" || md.Title != "summary.md" || md.Body != "# Daily Notes\n\nAll good." || md.Note != "" {
+	if !ok || md.ObjType != "file" || md.Title != "summary.md" || md.Body != "" || md.Note != fileDisabled {
 		t.Fatalf("boxMd10000000000 = %+v", md)
 	}
 	txt, ok := docByKey(res.Docs, wire.KeyDoc+"boxTxt1000000000")
-	if !ok || txt.Body != "plain text line" {
+	if !ok || txt.Body != "" || txt.Note != fileDisabled {
 		t.Fatalf("boxTxt1000000000 = %+v", txt)
 	}
 	pdf, ok := docByKey(res.Docs, wire.KeyDoc+"boxPdf1000000000")
@@ -772,9 +774,7 @@ func TestLinkedCloudDocsUnreadableRecordedWithoutBlocking(t *testing.T) {
 				map[string]any{"doc_token": "boxNoExport00000", "doc_type": "file", "title": "secret.md", "latest_modify_time": edited, "url": "https://my.feishu.cn/file/boxNoExport00000"},
 				map[string]any{"doc_token": "boxHuge000000000", "doc_type": "file", "title": "huge.txt", "latest_modify_time": edited, "url": "https://my.feishu.cn/file/boxHuge000000000"},
 				map[string]any{"doc_token": "dox000000000039xxxxxxxxxxxx", "doc_type": "docx", "title": "Readable Doc", "latest_modify_time": edited, "url": "https://my.feishu.cn/docx/dox000000000039xxxxxxxxxxxx"},
-			},
-			"failed_list": []any{
-				map[string]any{"token": "dox000000000003xxxxxxxxxxxx", "code": 1061004},
+				personalMeta("dox000000000003xxxxxxxxxxxx", "docx"),
 			},
 		})
 	})
@@ -824,12 +824,12 @@ func TestLinkedCloudDocsUnreadableRecordedWithoutBlocking(t *testing.T) {
 	}
 	for _, want := range []struct{ key, substr string }{
 		{wire.KeyDoc + "dox000000000003xxxxxxxxxxxx", "forbidden"},
-		{wire.KeyDoc + "boxNoExport00000", "export disabled"},
+		{wire.KeyDoc + "boxNoExport00000", fileDisabled},
 		{wire.KeyDoc + "wik000000000002xxxxxxxxxxxx", "permission denied"},
-		{wire.KeyDoc + "boxHuge000000000", "too large"},
+		{wire.KeyDoc + "boxHuge000000000", fileDisabled},
 	} {
 		d, ok := docByKey(res.Docs, want.key)
-		if !ok || d.Revision != 0 || d.Body != "" || !strings.Contains(d.Note, want.substr) {
+		if !ok || d.Body != "" || !strings.Contains(d.Note, want.substr) || (want.substr != fileDisabled && d.Revision != 0) {
 			t.Errorf("%s = %+v, want rev 0 and Note containing %q", want.key, d, want.substr)
 		}
 	}
@@ -852,7 +852,7 @@ func TestLinkedCloudDocsUnreadableRecordedWithoutBlocking(t *testing.T) {
 
 // Drive file download rate limits (1061045) back off and retry, and a missing scope on one linked doc type reports
 // ErrKindScope without blocking other link types in the same run.
-func TestLinkedCloudDocsDownloadRateLimitAndScopeIsolation(t *testing.T) {
+func TestLinkedCloudDocsDownloadDisabledAndScopeIsolation(t *testing.T) {
 	clk := syncreadtest.NewClock()
 	f := syncreadtest.NewOpen(t, clk)
 	s := newTestSyncer(t, clk)
@@ -868,8 +868,8 @@ func TestLinkedCloudDocsDownloadRateLimitAndScopeIsolation(t *testing.T) {
 	emptySearch(f)
 	syncreadtest.EmptyDocs(f)
 	f.Data("/open-apis/drive/v1/metas/batch_query", map[string]any{"metas": []any{
-		map[string]any{"doc_token": "sht000000000005xxxxxxx", "doc_type": "sheet", "title": "Sheet", "latest_modify_time": edited},
-		map[string]any{"doc_token": "boxRetry10000000", "doc_type": "file", "title": "memo.md", "latest_modify_time": edited},
+		map[string]any{"doc_token": "sht000000000005xxxxxxx", "doc_type": "sheet", "title": "Sheet", "latest_modify_time": edited, "url": "https://personal.example.test/sheets/sht000000000005xxxxxxx"},
+		map[string]any{"doc_token": "boxRetry10000000", "doc_type": "file", "title": "memo.md", "latest_modify_time": edited, "url": "https://personal.example.test/file/boxRetry10000000"},
 	}})
 	f.Handle("/open-apis/sheets/v3/spreadsheets/sht000000000005xxxxxxx/sheets/query", func(w http.ResponseWriter, _ *http.Request) {
 		syncreadtest.WriteCode(w, http.StatusBadRequest, 99991672, "missing sheets scope")
@@ -891,7 +891,7 @@ func TestLinkedCloudDocsDownloadRateLimitAndScopeIsolation(t *testing.T) {
 		t.Fatalf("errors = %+v, want a sheet scope gap", res.Errors)
 	}
 	md, ok := docByKey(res.Docs, wire.KeyDoc+"boxRetry10000000")
-	if !ok || md.Body != "after retry" || dlCalls.Load() != 2 {
+	if !ok || md.Body != "" || md.Note != fileDisabled || dlCalls.Load() != 0 {
 		t.Fatalf("boxRetry10000000 = %+v (calls %d)", md, dlCalls.Load())
 	}
 }
@@ -927,7 +927,7 @@ func TestDriveSheetScopeSkipsOnlySheets(t *testing.T) {
 			map[string]any{"token": "sht000000000004xxxxxxx", "name": "Numbers", "type": "sheet", "url": "https://tenant.feishu.cn/sheets/sht000000000004xxxxxxx", "modified_time": edited},
 			map[string]any{"token": "dox000000000004xxxxxxxxxxxx", "name": "Plan", "type": "docx", "url": "https://tenant.feishu.cn/docx/dox000000000004xxxxxxxxxxxx", "modified_time": edited},
 			map[string]any{"token": "sht000000000007xxxxxxx", "name": "More numbers", "type": "sheet", "url": "https://tenant.feishu.cn/sheets/sht000000000007xxxxxxx", "modified_time": edited},
-			map[string]any{"token": "cutB", "name": "Base", "type": "shortcut", "modified_time": edited,
+			map[string]any{"token": "cutB", "name": "Base", "type": "shortcut", "url": "https://personal.example.test/base/bscB", "modified_time": edited,
 				"shortcut_info": map[string]string{"target_type": "bitable", "target_token": "bscB"}},
 		}})
 	})
@@ -1042,7 +1042,7 @@ func TestIMIncrementalModeSkipsDriveAndWikiAndFollowsLinks(t *testing.T) {
 		t.Fatalf("messages = %+v", res.Messages)
 	}
 	d, ok := docByKey(res.Docs, wire.KeyDoc+"boxInc1000000000")
-	if !ok || d.Body != "incremental body" || !slices.Equal(entries(d.Sources), []string{b.Key + "/message_link"}) {
+	if !ok || d.Body != "" || d.Note != fileDisabled || !slices.Equal(entries(d.Sources), []string{b.Key + "/message_link"}) {
 		t.Fatalf("linked doc = %+v", d)
 	}
 	if f.Count("/open-apis/drive/v1/files") != 0 || f.Count("/open-apis/wiki/v2/spaces") != 0 {
@@ -1226,6 +1226,10 @@ func TestReadWikiSkipsTeamSpacesAcrossPagesAndKeepsExplicitLinks(t *testing.T) {
 			t.Errorf("unexpected get_node token = %q", tok)
 		}
 	})
+	f.Data(metaPath, map[string]any{"metas": []any{
+		personalMeta("doxPubLinked", "docx"), personalMeta("doxPrivLinked", "docx"),
+		personalMeta("doxTeamEdited", "docx"), personalMeta("doxTeamCreated", "docx"),
+	}})
 	registerDocx("doxPubLinked", "Linked Public Wiki Page", "linked public wiki body")
 	registerDocx("doxPrivLinked", "Linked Private Wiki Page", "linked private wiki body")
 	registerDocx("doxTeamEdited", "Owner Edited Team Wiki Doc", "owner edited team wiki body")

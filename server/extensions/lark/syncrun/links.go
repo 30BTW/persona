@@ -18,6 +18,7 @@ import (
 // without duplicating queued tokens or downgrading existing live entries. Nothing is committed here: the caller feeds
 // the returned cursor into reader.Run and commits atomically with the run.
 func (r *run) prepareDroppedLinksBackfill(ctx context.Context, cursors map[string]string) (updatedCursor string, done bool) {
+	sites := syncread.BindingSites(r.job.Binding)
 	type msgLinks struct {
 		links []syncread.PendingLinkCandidate
 	}
@@ -88,15 +89,13 @@ func (r *run) prepareDroppedLinksBackfill(ctx context.Context, cursors map[strin
 		rec, exists := msgIndex[syncread.KeyMessage+id]
 		mine := false
 		if exists {
-			mine = slices.ContainsFunc(rec.Sources, func(s syncread.SourceRef) bool { return s.Binding == r.job.Binding.Key })
-		} else if r.job.OnlyChatReader {
-			mine = true
+			mine = slices.ContainsFunc(rec.Sources, r.ownsSource)
 		}
 		if !mine {
 			continue
 		}
 		for _, c := range byMsg[id].links {
-			if c.Token == "" || c.ObjType == "" {
+			if c.Token == "" || c.ObjType == "" || !sites.Allows(c.URL) {
 				continue
 			}
 			if c.ObjType == syncread.LinkObjWiki {
@@ -112,6 +111,7 @@ func (r *run) prepareDroppedLinksBackfill(ctx context.Context, cursors map[strin
 				byToken[c.Token] = prev
 				continue
 			}
+			c.Binding = r.job.Binding.Key
 			byToken[c.Token] = c
 			tokenOrder = append(tokenOrder, c.Token)
 		}
@@ -187,6 +187,11 @@ func (r *run) prepareDroppedLinksBackfill(ctx context.Context, cursors map[strin
 	return updated, true
 }
 
+func (r *run) ownsSource(s syncread.SourceRef) bool {
+	b := r.job.Binding
+	return s.Channel == syncread.ConnectorID && b.Key != "" && s.Binding == b.Key && b.AccountID != "" && s.Account == b.AccountID
+}
+
 // prepareExternalLinksBackfill reads link-only Feishu/Lark document, wiki, and minutes stubs recorded in the knowledge
 // base by other connectors and merges any missing ones into PendingLinksCursor so
 // docs_standard bindings (which do not read IM) and full_with_im bindings alike backfill their bodies cleanly.
@@ -196,6 +201,9 @@ func (r *run) prepareExternalLinksBackfill(ctx context.Context, cursors map[stri
 		r.logf("external KB link scan: %v", err)
 		return ""
 	}
+	// Both legacy feeds exclude this connector and lack binding evidence. A URL alone is never sufficient.
+	sites := syncread.BindingSites(r.job.Binding)
+	candidates := make([]syncalgo.LinkCandidate, 0, len(stubs))
 	if len(stubs) == 0 {
 		return ""
 	}
@@ -203,10 +211,16 @@ func (r *run) prepareExternalLinksBackfill(ctx context.Context, cursors map[stri
 	keySeen := map[string]bool{}
 	hasWiki := false
 	for _, it := range stubs {
-		objType, tok, ok := syncalgo.DocLinkFromURL(it.URL)
+		if !r.ownsSource(it.Source) || !sites.Allows(it.URL) {
+			continue
+		}
+		objType, tok, ok := syncalgo.SiteLink(it.URL)
 		if !ok || tok == "" {
 			continue
 		}
+		candidates = append(candidates, syncalgo.LinkCandidate{
+			Binding: it.Source.Binding, Token: tok, ObjType: objType, URL: it.URL, MessageAt: it.At,
+		})
 		if string(objType) == "wiki" {
 			hasWiki = true
 		}
@@ -269,7 +283,7 @@ func (r *run) prepareExternalLinksBackfill(ctx context.Context, cursors map[stri
 	if cursors != nil {
 		existing = cursors[syncread.PendingLinksCursor]
 	}
-	updated, added := mergeExternalKBLinks(existing, stubs, haveBody, aliasHasBody, r.env.Now())
+	updated, added := mergeExternalKBLinks(existing, candidates, haveBody, aliasHasBody, r.env.Now())
 	if added == 0 {
 		return ""
 	}
@@ -279,12 +293,8 @@ func (r *run) prepareExternalLinksBackfill(ctx context.Context, cursors map[stri
 // mergeExternalKBLinks merges link-only Feishu / Lark document, wiki, and minutes stubs recorded in the knowledge base
 // by other connectors into an existing PendingLinksCursor payload. Existing queued tokens (and resolved wiki aliases)
 // keep their status and retry schedule; links seen within recentLinkWindow receive live priority.
-func mergeExternalKBLinks(existingCursor string, stubs []LinkStub, haveBody map[string]bool, aliasHasBody map[string]bool, now time.Time) (string, int) {
-	refs := make([]syncalgo.LinkReference, len(stubs))
-	for i, it := range stubs {
-		refs[i] = syncalgo.LinkReference{URL: it.URL, At: it.At}
-	}
-	candidates := slices.DeleteFunc(syncalgo.ExternalLinks(refs), func(c syncalgo.LinkCandidate) bool {
+func mergeExternalKBLinks(existingCursor string, candidates []syncalgo.LinkCandidate, haveBody map[string]bool, aliasHasBody map[string]bool, now time.Time) (string, int) {
+	candidates = slices.DeleteFunc(candidates, func(c syncalgo.LinkCandidate) bool {
 		key := syncread.KeyDoc + c.Token
 		if c.ObjType == syncalgo.ObjMinutes {
 			key = syncread.KeyMinute + c.Token

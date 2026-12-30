@@ -141,16 +141,22 @@ func (r *run) read(ctx context.Context) error {
 		budget := r.deadline.Sub(r.start)
 		docsUntil, chatsUntil = r.start.Add(budget*fullDocsShare/100), r.start.Add(budget*fullChatsShare/100)
 	}
-	steps := []fullStep{
-		{r.readDrive, false, docsUntil},
-		{r.readWiki, true, docsUntil},
-		{r.readDocSearch, true, docsUntil},
-		{r.readMinuteSearch, true, docsUntil},
-		{r.readIM, false, chatsUntil},
-		{r.readSearch, false, chatsUntil},
-		{r.readLinkedDocs, false, r.deadline},
-		{r.readMinutes, false, r.deadline},
+	var steps []fullStep
+	// Without a verified document site leave listing cursors untouched. Chat polling stays independent.
+	if len(r.sites.hosts) != 0 {
+		steps = []fullStep{
+			{r.readDrive, false, docsUntil},
+			{r.readWiki, true, docsUntil},
+			{r.readDocSearch, true, docsUntil},
+			{r.readMinuteSearch, true, docsUntil},
+		}
 	}
+	steps = append(steps,
+		fullStep{r.readIM, false, chatsUntil},
+		fullStep{r.readSearch, false, chatsUntil},
+		fullStep{r.readLinkedDocs, false, r.deadline},
+		fullStep{r.readMinutes, false, r.deadline},
+	)
 	for _, st := range steps {
 		now := r.s.now()
 		if !now.Before(r.deadline) {

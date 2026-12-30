@@ -58,7 +58,7 @@ func (*Syncer) MergePendingLinks(existingCursor string, add []wire.PendingLinkCa
 	for _, c := range add {
 		if c.ObjType != "minutes" {
 			candidates = append(candidates, syncalgo.LinkCandidate{
-				Token: c.Token, ObjType: syncalgo.ObjectType(c.ObjType), URL: c.URL, MessageAt: c.MessageAt,
+				Binding: c.Binding, Token: c.Token, ObjType: syncalgo.ObjectType(c.ObjType), URL: c.URL, MessageAt: c.MessageAt,
 			})
 		}
 	}
@@ -94,7 +94,9 @@ func (r *run) loadPendingLinks() {
 		r.pendingLinksDirty = true
 	}
 	for _, it := range st.Items {
-		if it.Token == "" || it.ObjType == "" {
+		// Old queues mixed unattributed external stubs with personal links.
+		if !r.permittedLink(&it) {
+			r.pendingLinksDirty = true
 			continue
 		}
 		if recovered {
@@ -121,10 +123,11 @@ func (r *run) enqueueDocLeads() {
 	}
 	r.docLeadsEnqueued = true
 	for _, l := range r.docLeads {
-		if l.token == "" || l.objType == "" || !r.valid(l.resource) {
+		if l.token == "" || l.objType == "" || !r.valid(l.resource) || !r.sites.Allows(l.url) {
 			continue
 		}
 		r.upsertPendingLink(pendingLink{
+			Binding:   r.b.Key,
 			Token:     l.token,
 			ObjType:   syncalgo.ObjectType(l.objType),
 			URL:       l.url,
@@ -184,7 +187,7 @@ func (r *run) removePendingLink(token string) {
 // A document already waiting for a scope keeps its retry schedule, while preserving its originating entry and signals.
 func (r *run) deferForScope(entry string, c docCandidate, err error) {
 	r.loadPendingLinks()
-	if r.upsertPendingLink(pendingLink{Token: c.objToken, ObjType: syncalgo.ObjectType(c.objType), URL: c.url, Alias: c.alias, Title: c.title,
+	if r.upsertPendingLink(pendingLink{Binding: r.b.Key, Token: c.objToken, ObjType: syncalgo.ObjectType(c.objType), URL: c.url, Alias: c.alias, Title: c.title,
 		Entries: linkRules.CompactEntries([]string{entry}), Signals: linkRules.CompactSignals(c.signals), Edited: c.edited, Backfill: true}, false) {
 		r.pendingLinksDirty = true
 	}
@@ -303,6 +306,14 @@ func isPermissionError(err error) bool {
 		strings.Contains(msg, "export disabled")
 }
 
+func (r *run) permittedLink(it *pendingLink) bool {
+	if it.Binding != r.b.Key || it.Token == "" || !it.ObjType.Valid() {
+		return false
+	}
+	kind, token, ok := r.sites.link(it.URL)
+	return ok && (token == it.Token && kind == string(it.ObjType) || kind == "wiki" && token == it.Alias)
+}
+
 // readLinkedDocs drains the persistent per-binding pending linked-doc queue merged with links discovered in this run's
 // messages, prioritizing newer live links ahead of historical backfill links. Unfinished links on budget exhaustion or
 // rate limits remain in the queue for the next run (including ModeIM), and forbidden (403) / scope_missing links record
@@ -366,6 +377,10 @@ func (r *run) readLinkedDocs(ctx context.Context) error {
 			it := r.pendingLinks[tok]
 			if it == nil {
 				continue // already resolved/deduplicated earlier in this run
+			}
+			if !r.permittedLink(it) {
+				r.removePendingLink(tok)
+				continue
 			}
 			if it.ObjType == syncalgo.ObjMinutes {
 				if serr := scopeBlocked["minutes"]; serr != nil {
@@ -496,6 +511,13 @@ func (r *run) readLinkedDocs(ctx context.Context) error {
 				r.wakeScopeType("wiki")
 			}
 			if node.objType == "minutes" && node.objToken != "" {
+				if ok, err := r.targetSite(ctx, node.objType, node.objToken, it.URL); !ok {
+					r.removePendingLink(it.Token)
+					if err != nil {
+						return err
+					}
+					continue
+				}
 				r.leads = append(r.leads, minuteLead{token: node.objToken, url: it.URL, resource: linkRes, entry: wire.EntryMessage})
 				r.removePendingLink(it.Token)
 				continue
@@ -536,14 +558,10 @@ func (r *run) readLinkedDocs(ctx context.Context) error {
 		}
 
 		// Step 2: batch-query Drive metadata for direct candidates in this chunk that still need title / edit time.
-		var needMeta []int
-		for i, c := range direct {
-			if st := r.docs[wire.KeyDoc+c.objToken]; st != nil && st.fetched {
-				continue // already read in readDrive / readWiki this run
-			}
-			if c.title == "" || c.edited == 0 {
-				needMeta = append(needMeta, i)
-			}
+		// This check also covers complete titles and documents already read in readDrive / readWiki this run.
+		needMeta := make([]int, len(direct))
+		for i := range direct {
+			needMeta[i] = i
 		}
 		if len(needMeta) > 0 && scopeBlocked["meta"] == nil {
 			metas, failed, err := r.batchDocMeta(ctx, direct, needMeta)
@@ -569,7 +587,14 @@ func (r *run) readLinkedDocs(ctx context.Context) error {
 			}
 			for _, i := range needMeta {
 				tok := direct[i].objToken
-				if m, ok := metas[tok]; ok {
+				if code, rejected := failed[tok]; rejected {
+					direct[i].metaFailCode = code
+				} else if m, ok := metas[tok]; ok && err == nil {
+					if !r.sites.Allows(m.url) {
+						r.removePendingLink(tok)
+						continue
+					}
+					direct[i].verified = true
 					if direct[i].title == "" {
 						direct[i].title = m.title
 					}
@@ -607,8 +632,6 @@ func (r *run) readLinkedDocs(ctx context.Context) error {
 							r.pendingLinksDirty = true
 						}
 					}
-				} else if code, ok := failed[tok]; ok {
-					direct[i].metaFailCode = code
 				} else if metaBatchErr != nil {
 					direct[i].metaErr = metaBatchErr
 				}
@@ -618,38 +641,36 @@ func (r *run) readLinkedDocs(ctx context.Context) error {
 		// Step 3: read each resolved document via consider, isolating per-document failures and keeping retryable
 		// permission / scope / transient errors in the persistent queue.
 		for _, c := range direct {
+			if r.pendingLinks[c.objToken] == nil || !r.sites.Allows(c.url) {
+				continue
+			}
 			if r.overBudget() {
 				r.partial = true
 				return nil
+			}
+			if !c.verified {
+				// Never write even an unreadable stub without a verified canonical host.
+				switch {
+				case scopeBlocked["meta"] != nil:
+					r.markPendingFailure(c.objToken, linkStatusScopeMissing, unreadableReason(scopeBlocked["meta"]), 0)
+				case c.metaErr != nil:
+					r.fail("links:"+c.objToken, c.metaErr)
+					r.markPendingFailure(c.objToken, linkStatusFailed, unreadableReason(c.metaErr), transientLinkRetryWait)
+				case scopeCodes[c.metaFailCode]:
+					r.markPendingFailure(c.objToken, linkStatusScopeMissing, "missing metadata scope", 0)
+				case isPermissionCode(c.metaFailCode):
+					reason := fmt.Sprintf("unreadable: drive metadata failed (code %d)", c.metaFailCode)
+					r.markPendingFailure(c.objToken, linkStatusForbidden, reason, 0)
+				default:
+					r.removePendingLink(c.objToken)
+				}
+				continue
 			}
 			if serr := scopeBlocked[c.objType]; serr != nil {
 				reason := unreadableReason(serr)
 				r.recordUnreadableEntries(c.resource, c.entries, c.objToken, c.objType, c.alias, c.url, reason, c.signals...)
 				r.markPendingFailure(c.objToken, linkStatusScopeMissing, reason, 0)
 				continue
-			}
-			if needsMetaBeforeRead(c.objType, c.title) {
-				if serr := scopeBlocked["meta"]; serr != nil {
-					reason := unreadableReason(serr)
-					r.recordUnreadableEntries(c.resource, c.entries, c.objToken, c.objType, c.alias, c.url, reason, c.signals...)
-					r.markPendingFailure(c.objToken, linkStatusScopeMissing, reason, 0)
-					continue
-				}
-				if c.metaErr != nil {
-					r.fail("links:"+c.objToken, c.metaErr)
-					r.markPendingFailure(c.objToken, linkStatusFailed, unreadableReason(c.metaErr), transientLinkRetryWait)
-					continue
-				}
-				if c.objType == "file" && c.metaFailCode != 0 {
-					reason := fmt.Sprintf("unreadable: drive metadata failed (code %d)", c.metaFailCode)
-					r.recordUnreadableEntries(c.resource, c.entries, c.objToken, c.objType, c.alias, c.url, reason, c.signals...)
-					if isPermissionCode(c.metaFailCode) {
-						r.markPendingFailure(c.objToken, linkStatusForbidden, reason, 0)
-					} else {
-						r.removePendingLink(c.objToken)
-					}
-					continue
-				}
 			}
 			primaryEntry := wire.EntryMessage
 			if len(c.entries) > 0 {

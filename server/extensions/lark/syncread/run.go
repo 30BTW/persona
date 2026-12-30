@@ -48,7 +48,8 @@ type run struct {
 	deadline     time.Time
 	stepDeadline time.Time // optional per-step deadline in ModeIM (zero: use deadline)
 	owner        string    // the owner's open id (Message.Mine)
-	webHost      string    // the tenant's document site, learned from the first document URL read
+	sites        Sites
+	webHost      string // the tenant's document site, learned from the first document URL read
 	partial      bool
 	p2pLoaded    bool
 	reads        int // documents and minutes whose content this run fetched (consider, readMinute)
@@ -161,6 +162,7 @@ func newRun(s *Syncer, b wire.Binding, token func(context.Context) (string, erro
 	return &run{
 		s:             s,
 		b:             b,
+		sites:         BindingSites(b),
 		sess:          &session{s: s, base: resolveDomain(b.App.Domain), token: token, deadline: deadline},
 		cursors:       cursors,
 		idx:           idx,

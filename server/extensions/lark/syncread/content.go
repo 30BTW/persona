@@ -1,7 +1,6 @@
 package syncread
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,10 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/extensions/lark/internal/wire"
 )
+
+const fileDisabled = "metadata only: file download disabled"
+const transcriptDisabled = "metadata only: transcript export disabled"
 
 // Content bounds.
 const (
@@ -28,6 +29,7 @@ const (
 	metaBatchMost     = 50  // documents per POST /open-apis/drive/v1/metas/batch_query call
 )
 
+// These former download types now receive an explicit disabled status. Previously,
 // readableTextExts are file extensions whose content is downloaded and stored as text; other Drive files keep their
 // metadata only without downloading binary blobs.
 var readableTextExts = map[string]bool{
@@ -59,6 +61,9 @@ type docCandidate struct {
 // authorization changes) and every other document still counts. The queue's own reads (readLinkedDocs) handle
 // their scope errors themselves.
 func (r *run) consider(ctx context.Context, resource, entry string, c docCandidate) error {
+	if !r.sites.Allows(c.url) {
+		return nil
+	}
 	if resource == wire.PendingLinksCursor {
 		return r.considerDoc(ctx, resource, entry, c)
 	}
@@ -80,6 +85,9 @@ func (r *run) consider(ctx context.Context, resource, entry string, c docCandida
 // reason that will not pass (no permission on that one document, export disabled, file too large) is kept as its
 // title, link and reason (Note) at revision 0, so a later readable revision replaces it.
 func (r *run) considerDoc(ctx context.Context, resource, entry string, c docCandidate) error {
+	if !r.sites.Allows(c.url) {
+		return nil
+	}
 	key := wire.KeyDoc + c.objToken
 	st := r.docs[key]
 	if st == nil {
@@ -236,25 +244,15 @@ func unreadableReason(err error) string {
 	return "unreadable: " + err.Error()
 }
 
+// The previous behavior below is disabled for all bindings.
 // fileBody downloads a Drive file when its extension is a readable text format (.md, .txt, etc.) and returns its UTF-8
 // content; non-text or binary files return an empty body with a metadata-only note without failing.
 func (r *run) fileBody(ctx context.Context, token, title string) (string, string, error) {
 	if !isReadableTextFile(title) {
 		return "", "metadata only: non-text file", nil
 	}
-	raw, _, err := r.sess.download(ctx, request{
-		family: famDriveDownload,
-		op:     "download file",
-		path:   "/open-apis/drive/v1/files/" + pathEsc(token) + "/download",
-	}, fileDownloadMost)
-	if err != nil {
-		return "", "", err
-	}
-	raw = bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}) // optional UTF-8 BOM
-	if !utf8.Valid(raw) || bytes.IndexByte(raw, 0) >= 0 {
-		return "", "metadata only: binary content", nil
-	}
-	return strings.TrimSpace(string(raw)), "", nil
+	// No transfer or decoding (including the optional UTF-8 BOM) takes place.
+	return "", fileDisabled, nil
 }
 
 type docxInfo struct {
@@ -432,7 +430,7 @@ func (r *run) readMinutes(ctx context.Context) error {
 	var leads []minuteLead
 	seen := map[string]bool{}
 	for _, l := range r.leads {
-		if l.token == "" || seen[l.token] || !r.valid(l.resource) {
+		if !r.sites.Allows(l.url) || l.token == "" || seen[l.token] || !r.valid(l.resource) {
 			continue
 		}
 		seen[l.token] = true
@@ -461,6 +459,9 @@ func (r *run) readMinutes(ctx context.Context) error {
 }
 
 func (r *run) readMinute(ctx context.Context, resource, key string, l minuteLead) error {
+	if !r.sites.Allows(l.url) {
+		return nil
+	}
 	st := r.docs[key]
 	if st == nil {
 		st = &docState{kind: recMinute, doc: wire.Doc{Key: key, Kind: wire.ItemMeetings, ObjToken: l.token, ObjType: "minutes", URL: l.url, Revision: -1}}
@@ -501,6 +502,9 @@ func (r *run) readMinute(ctx context.Context, resource, key string, l minuteLead
 		st.sightings = append(st.sightings, sighting{resource: resource, ref: r.ref(l.entry), revision: 0})
 		return nil
 	}
+	if data.Minute.URL != "" && !r.sites.Allows(data.Minute.URL) {
+		return nil
+	}
 	created := parseUnix(data.Minute.CreateTime)
 	rev := created / 1000
 	if created > 0 && created < 1e11 { // seconds after all
@@ -511,18 +515,8 @@ func (r *run) readMinute(ctx context.Context, resource, key string, l minuteLead
 	if rev > 0 {
 		st.doc.At = time.Unix(rev, 0).UTC()
 	}
-	raw, _, err := r.sess.download(ctx, request{family: famMinutes, op: "minute transcript", path: "/open-apis/minutes/v1/minutes/" + pathEsc(l.token) + "/transcript", query: map[string]string{"need_speaker": "true", "file_format": "txt"}}, transcriptMost)
-	body, note := "", ""
-	switch {
-	case err == nil:
-		body = strings.TrimSpace(string(raw))
-	case passing(err):
-		return err
-	default:
-		st.lastErr = err
-		rev, note = 0, unreadableReason(err) // the title and why only; a readable transcript replaces it later
-	}
-	st.setContent(rev, body, note, 0)
+	// Keep the title and why only, without scheduling another transfer.
+	st.setContent(rev, "", transcriptDisabled, 0)
 	st.sightings = append(st.sightings, sighting{resource: resource, ref: r.ref(l.entry), revision: rev})
 	return nil
 }
@@ -532,6 +526,7 @@ type linkedCandidate struct {
 	docCandidate
 	resource string
 	entries  []string
+	verified bool
 	metaErr  error // non-fatal, non-scope batch error from drive/v1/metas/batch_query
 }
 
@@ -541,6 +536,24 @@ type driveDocMeta struct {
 	url     string
 	ownerID string
 	edited  int64
+}
+
+// targetSite checks the object behind a shortcut or wiki alias before any content request.
+// The alias host and the title returned by node resolution cannot establish ownership.
+func (r *run) targetSite(ctx context.Context, typ, token, source string) (bool, error) {
+	if token == "" || (!docType(typ) && typ != "minutes") || !r.sites.Allows(source) {
+		return false, nil
+	}
+	target := linkedCandidate{docCandidate: docCandidate{objToken: token, objType: typ, url: source}}
+	metas, failed, err := r.batchDocMeta(ctx, []linkedCandidate{target}, []int{0})
+	if err != nil {
+		if fatal(err) {
+			return false, err
+		}
+		return false, nil
+	}
+	_, rejected := failed[token]
+	return !rejected && r.sites.Allows(metas[token].url), nil
 }
 
 // batchDocMeta queries POST /open-apis/drive/v1/metas/batch_query in chunks of metaBatchMost.
@@ -557,10 +570,16 @@ func (r *run) batchDocMeta(ctx context.Context, direct []linkedCandidate, indice
 		indices = indices[n:]
 		reqDocs := make([]map[string]string, 0, len(chunk))
 		for _, i := range chunk {
+			if !r.sites.Allows(direct[i].url) {
+				continue
+			}
 			reqDocs = append(reqDocs, map[string]string{
 				"doc_token": direct[i].objToken,
 				"doc_type":  direct[i].objType,
 			})
+		}
+		if len(reqDocs) == 0 {
+			continue
 		}
 		var data struct {
 			Metas []struct {
@@ -589,6 +608,10 @@ func (r *run) batchDocMeta(ctx context.Context, direct []linkedCandidate, indice
 		}
 		for _, m := range data.Metas {
 			if m.DocToken == "" {
+				continue
+			}
+			if _, duplicate := metas[m.DocToken]; duplicate {
+				failed[m.DocToken] = 0
 				continue
 			}
 			metas[m.DocToken] = driveDocMeta{
@@ -660,7 +683,7 @@ func (r *run) findMessageLeads(resource, entry, text string, at time.Time, backf
 	}
 	for _, raw := range linkPattern().FindAllString(text, -1) {
 		u := trimLinkURL(raw)
-		objType, tok, ok := docLinkFromURL(u)
+		objType, tok, ok := r.sites.link(u)
 		if !ok {
 			continue
 		}
@@ -688,7 +711,7 @@ func (r *run) findMinuteLeads(resource, entry, text string) {
 	}
 	for _, raw := range linkPattern().FindAllString(text, -1) {
 		u := trimLinkURL(raw)
-		if kind, tok := TokenFromURL(u); kind == "minutes" {
+		if kind, tok, _ := r.sites.link(u); kind == "minutes" {
 			r.leads = append(r.leads, minuteLead{token: tok, url: u, resource: resource, entry: entry})
 		}
 	}

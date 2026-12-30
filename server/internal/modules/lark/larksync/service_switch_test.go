@@ -261,6 +261,7 @@ func newHub(t *testing.T, clk *syncreadtest.Clock, url string, extension bool) *
 	}
 	h.boot()
 	h.key, _ = h.adopt(t, larksyncwire.PrimaryBot, switchOwner, "tok", "ref", 1000*24*time.Hour)
+	t.Setenv("PERSONA_LARKSYNC_SITES", fmt.Sprintf(`{%q:["personal.example.test"]}`, h.key))
 	h.edit(func(b *syncBinding) { b.Tier = larksyncwire.TierFull })
 	return h
 }
@@ -413,7 +414,7 @@ func (p *platform) write(doc string) {
 	syncreadtest.DocxDoc(p.open, doc, p.docs[doc], fmt.Sprintf("%s at %d \x00", doc, p.docs[doc]))
 	var files []any
 	for _, d := range slices.Sorted(maps.Keys(p.docs)) {
-		files = append(files, map[string]any{"token": d, "name": "T " + d, "type": "docx", "url": p.open.URL + "/docx/" + d,
+		files = append(files, map[string]any{"token": d, "name": "T " + d, "type": "docx", "url": "https://personal.example.test/docx/" + d,
 			"modified_time": syncreadtest.Secs(p.clk.Now()), "owner_id": switchOwner})
 	}
 	p.open.Data("/open-apis/drive/v1/files", map[string]any{"files": files})

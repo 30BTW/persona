@@ -25,6 +25,8 @@
     "required": ["app_id"],
     "properties": {
       "app_id": {"type": "string", "title": "App ID", "description": "The Feishu or Lark app the bot uses.", "maxLength": 128},
+      "sync_sites": {"type": "string", "title": "Document sites", "description": "JSON mapping each binding key to its exact document hosts. Leave empty to disable document access."},
+      "sync_deny_hosts": {"type": "string", "title": "Blocked document hosts", "description": "Comma-separated host names. Each block includes subdomains and takes precedence over allowed sites."},
       "domain": {"type": "string", "format": "uri", "title": "Server address", "description": "Only for a private deployment. Leave it empty for Feishu and Lark."}
     }
   },

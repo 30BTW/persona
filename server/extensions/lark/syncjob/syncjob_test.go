@@ -72,6 +72,7 @@ const (
 )
 
 func newSyncWorld(t *testing.T) *syncWorld {
+	t.Setenv("PERSONA_LARKSYNC_SITES", `{"primary~a":["personal.example.test"]}`)
 	t.Setenv("PERSONA_TEST_LARKSYNC_UNTHROTTLED", "1")
 	w := &syncWorld{Records: syncstoretest.New(syncstore.Collections), t: t, clk: syncreadtest.NewClock()}
 	w.open = syncreadtest.NewOpen(t, w.clk)
@@ -159,7 +160,7 @@ func (w *syncWorld) docs(rev int, text string, tokens ...string) {
 	var files []any
 	for _, tok := range tokens {
 		syncreadtest.DocxDoc(w.open, tok, rev, text+" "+tok)
-		files = append(files, map[string]any{"token": tok, "name": "T " + tok, "type": "docx", "url": w.open.URL + "/docx/" + tok,
+		files = append(files, map[string]any{"token": tok, "name": "T " + tok, "type": "docx", "url": "https://personal.example.test/docx/" + tok,
 			"modified_time": syncreadtest.Secs(w.clk.Now()), "owner_id": testOwner})
 	}
 	w.open.Data("/open-apis/drive/v1/files", map[string]any{"files": files})
@@ -225,7 +226,7 @@ func TestSyncHandsOverDocumentsOnce(t *testing.T) {
 }
 
 // A document another source left in the knowledge base with a link and no body is read too.
-func TestSyncReadsDocumentsKnownByLink(t *testing.T) {
+func TestSyncRejectsDocumentsFromOtherSources(t *testing.T) {
 	w := newSyncWorld(t)
 	w.setUp(w.account())
 	w.docs(1, "one")
@@ -239,7 +240,7 @@ func TestSyncReadsDocumentsKnownByLink(t *testing.T) {
 	w.stubs = []wire.KBEntry{{Kind: "docs", ID: "other", Source: "chat", Extra: "https://example.feishu.cn/docx/" + doc, Seen: w.clk.Now()}}
 	w.refresh("tok")
 	w.tick()
-	if !slices.Equal(w.taken, []string{doc + "@4"}) {
+	if len(w.taken) != 0 || w.open.Count("/open-apis/drive/v1/metas/batch_query") != 0 {
 		t.Fatalf("took %v, run %+v", w.taken, w.run())
 	}
 }
@@ -459,5 +460,18 @@ func TestSyncFetchesAttachments(t *testing.T) {
 	}
 	if _, err := w.sync.media(t.Context(), wire.ConnectorMediaParams{Ref: "primary~b|om_1|img_1|image"}); err == nil {
 		t.Fatal("fetched for an account that is not there")
+	}
+}
+
+func TestSyncUsesConfiguredBindingInCleanEnvironment(t *testing.T) {
+	w := newSyncWorld(t)
+	t.Setenv("PERSONA_LARKSYNC_SITES", "")
+	w.sync.ConfigureSites(syncread.SiteConfig{Sites: `{"primary~a":["personal.example.test"]}`})
+	w.setUp(w.account())
+	w.docs(1, "one", "docA")
+	w.refresh("tok")
+	w.tick()
+	if !slices.Equal(w.taken, []string{"docA@1"}) {
+		t.Fatalf("configured document was not read: %v", w.taken)
 	}
 }

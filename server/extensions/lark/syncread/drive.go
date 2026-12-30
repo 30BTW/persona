@@ -116,7 +116,7 @@ func (r *run) walkFolder(ctx context.Context, w *driveWalk, folder string, depth
 				return nil // newest first: the rest of this folder is older than the cursor
 			}
 			if f.Type == "folder" {
-				if depth < driveDepthMost {
+				if depth < driveDepthMost && r.sites.Allows(f.URL) {
 					if err := r.walkFolder(ctx, w, f.Token, depth+1); err != nil || w.over || w.capped {
 						return err
 					}
@@ -150,13 +150,19 @@ func (r *run) walkFolder(ctx context.Context, w *driveWalk, folder string, depth
 
 // driveFile reads one Drive entry: a document's content, or a minutes token for later.
 func (r *run) driveFile(ctx context.Context, w *driveWalk, f apiFile, mod int64) error {
+	if !r.sites.Allows(f.URL) {
+		return nil
+	}
 	typ, token := f.Type, f.Token
 	if typ == "shortcut" {
 		typ, token = f.ShortcutInfo.TargetType, f.ShortcutInfo.TargetToken
+		if ok, err := r.targetSite(ctx, typ, token, f.URL); !ok {
+			return err
+		}
 	}
 	r.learnWebHost(f.URL)
-	if kind, t := TokenFromURL(f.URL); kind == "minutes" || typ == "minutes" {
-		if t == "" {
+	if kind, t, _ := r.sites.link(f.URL); kind == "minutes" || typ == "minutes" {
+		if t == "" || f.Type == "shortcut" {
 			t = token
 		}
 		r.leads = append(r.leads, minuteLead{token: t, url: f.URL, resource: w.resource, entry: w.entry})
@@ -372,7 +378,7 @@ func (r *run) walkNodes(ctx context.Context, w *wikiWalk, resource, parent strin
 // learnWebHost keeps the tenant's document site from a document URL the platform gave ("https://<tenant>.<cloud>"),
 // so the wiki links this run builds open there directly.
 func (r *run) learnWebHost(raw string) {
-	if r.webHost != "" || raw == "" {
+	if r.webHost != "" || !r.sites.Allows(raw) {
 		return
 	}
 	if u, err := url.Parse(raw); err == nil && u.Scheme != "" && u.Host != "" {
@@ -388,7 +394,10 @@ func (r *run) wikiURL(node string) string {
 	}
 	host := r.webHost
 	if host == "" {
-		host = webHostFor(r.sess.base)
+		if len(r.sites.hosts) == 0 {
+			return ""
+		}
+		host = "https://" + r.sites.hosts[0]
 	}
 	return host + "/wiki/" + node
 }

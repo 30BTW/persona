@@ -138,13 +138,14 @@ func newSearchPlatform(t *testing.T, clk *syncreadtest.Clock) *searchPlatform {
 			}})
 		case ws <= w2At && w2At <= we:
 			syncreadtest.WriteData(w, map[string]any{"res_units": []any{
-				searchUnitOf("DOC", "fldS", "FOLDER", "", syncreadtest.Now.Add(-24*time.Hour)),
-				searchUnitOf("DOC", "fldNo", "FOLDER", "", syncreadtest.Now.Add(-24*time.Hour)), // visible, not listable
+				searchUnitOf("DOC", "fldS", "FOLDER", "https://personal.example.test/drive/folder/fldS", syncreadtest.Now.Add(-24*time.Hour)),
+				searchUnitOf("DOC", "fldNo", "FOLDER", "https://personal.example.test/drive/folder/fldNo", syncreadtest.Now.Add(-24*time.Hour)), // visible, not listable
 			}})
 		default:
 			syncreadtest.WriteData(w, map[string]any{"res_units": []any{}})
 		}
 	})
+	p.Data(metaPath, map[string]any{"metas": []any{personalMeta("doxW", "docx")}})
 	p.Data("/open-apis/wiki/v2/spaces/get_node", map[string]any{"node": map[string]any{"node_token": "wik000000000018xxxxxxxxxxxx", "obj_token": "doxW", "obj_type": "docx", "title": "Shared wiki page", "obj_edit_time": syncreadtest.Secs(syncreadtest.Now.Add(-300 * 24 * time.Hour))}})
 	syncreadtest.DocxDoc(p.Open, "dox000000000048xxxxxxxxxxxx", 2, "shared body")
 	syncreadtest.DocxDoc(p.Open, "dox000000000025xxxxxxxxxxxx", 3, "linked body")
@@ -599,7 +600,7 @@ func TestDriveWalkFailureKeepsTheCatchUpPending(t *testing.T) {
 			return
 		}
 		syncreadtest.WriteData(w, map[string]any{"files": []any{
-			map[string]any{"token": "fldF", "name": "Folder", "type": "folder", "modified_time": syncreadtest.Secs(syncreadtest.Now)},
+			map[string]any{"token": "fldF", "name": "Folder", "type": "folder", "url": "https://personal.example.test/drive/folder/fldF", "modified_time": syncreadtest.Secs(syncreadtest.Now)},
 		}})
 	})
 	res, err := s.Run(t.Context(), b, staticToken("tok"), nil, newMemIndex())
@@ -771,11 +772,11 @@ func TestMinuteSearchListsTheOwnersMinutesAndRecordsWhyOneIsUnreadable(t *testin
 		t.Fatalf("run: %v %+v", err, res.Errors)
 	}
 	m1, ok := docByKey(res.Docs, wire.KeyMinute+"obcnM10000000000")
-	if !ok || m1.Body != "Speaker 1: hello" || m1.Kind != "meetings" || m1.Revision <= 0 {
+	if !ok || m1.Body != "" || m1.Note != transcriptDisabled || m1.Kind != "meetings" || m1.Revision <= 0 {
 		t.Fatalf("obcnM10000000000 = %+v", m1)
 	}
 	m4, ok := docByKey(res.Docs, wire.KeyMinute+"obcnM40000000000")
-	if !ok || m4.Body != "Speaker 2: shared minute" || m4.Kind != "meetings" || m4.Revision <= 0 {
+	if !ok || m4.Body != "" || m4.Note != transcriptDisabled || m4.Kind != "meetings" || m4.Revision <= 0 {
 		t.Fatalf("obcnM40000000000 (time-window-only phase) = %+v", m4)
 	}
 	if got := entries(m1.Sources); !slices.Equal(got, []string{b.Key + "/minute_search"}) {
@@ -789,7 +790,7 @@ func TestMinuteSearchListsTheOwnersMinutesAndRecordsWhyOneIsUnreadable(t *testin
 		t.Errorf("unreadable minute = %+v, want its link and the reason at revision 0", m2)
 	}
 	m3, ok := docByKey(res.Docs, wire.KeyMinute+"obcnM30000000000")
-	if !ok || m3.Revision != 0 || m3.Title != "Meeting obcnM30000000000" || !strings.HasPrefix(m3.Note, "unreadable: minute transcript") {
+	if !ok || m3.Revision <= 0 || m3.Title != "Meeting obcnM30000000000" || m3.Body != "" || m3.Note != transcriptDisabled {
 		t.Errorf("minute without its transcript = %+v", m3)
 	}
 	var prog minuteSearchProgress
@@ -959,7 +960,7 @@ func TestMinuteSearchRecoversFromExpiredPageToken(t *testing.T) {
 		if _, dup := docByKey(res.Docs, wire.KeyMinute+"obcnOld000000000"); dup {
 			t.Error("already-indexed obcnOld000000000 was handed over again")
 		}
-		if m, ok := docByKey(res.Docs, wire.KeyMinute+"obcnNew000000000"); !ok || m.Body != "Speaker: obcnNew000000000" {
+		if m, ok := docByKey(res.Docs, wire.KeyMinute+"obcnNew000000000"); !ok || m.Body != "" || m.Note != transcriptDisabled {
 			t.Fatalf("obcnNew000000000 = %+v (ok=%v), want delivered after restart", m, ok)
 		}
 		var prog minuteSearchProgress
@@ -1040,7 +1041,7 @@ func TestMinuteSearchRecoversFromExpiredPageToken(t *testing.T) {
 		if c := f.Count("/open-apis/minutes/v1/minutes/obcnInc100000000"); c != 0 {
 			t.Errorf("already-indexed obcnInc100000000 fetched %d times, want 0", c)
 		}
-		if m, ok := docByKey(res.Docs, wire.KeyMinute+"obcnInc200000000"); !ok || m.Body != "Speaker: obcnInc200000000" {
+		if m, ok := docByKey(res.Docs, wire.KeyMinute+"obcnInc200000000"); !ok || m.Body != "" || m.Note != transcriptDisabled {
 			t.Fatalf("obcnInc200000000 = %+v (ok=%v), want delivered", m, ok)
 		}
 		var prog minuteSearchProgress
@@ -1514,6 +1515,9 @@ func TestMinuteSearchIncrementalMidPageBudgetDoesNotPinCursor(t *testing.T) {
 		for _, tok := range []string{"obcnB10000000000", "obcnB20000000000"} {
 			tok := tok
 			f.Handle("/open-apis/minutes/v1/minutes/"+tok, func(w http.ResponseWriter, _ *http.Request) {
+				if tok == "obcnB10000000000" {
+					clk.Advance(2 * time.Minute) // exhaust budget mid-page-0 after first hit
+				}
 				syncreadtest.WriteData(w, map[string]any{"minute": map[string]any{
 					"title": "Meeting " + tok, "create_time": fmt.Sprintf("%d", syncreadtest.Now.Add(-time.Hour).UnixMilli()),
 					"url": "https://tenant.feishu.cn/minutes/" + tok,
@@ -1521,8 +1525,7 @@ func TestMinuteSearchIncrementalMidPageBudgetDoesNotPinCursor(t *testing.T) {
 			})
 		}
 		f.Handle("/open-apis/minutes/v1/minutes/obcnB10000000000/transcript", func(w http.ResponseWriter, _ *http.Request) {
-			clk.Advance(2 * time.Minute) // exhaust budget mid-page-0 after first hit
-			_, _ = w.Write([]byte("Speaker 1: first minute\n"))
+			t.Error("unexpected transcript request")
 		})
 		f.Handle("/open-apis/minutes/v1/minutes/obcnB20000000000/transcript", func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = w.Write([]byte("Speaker 2: second minute\n"))
