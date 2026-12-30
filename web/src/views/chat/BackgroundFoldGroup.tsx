@@ -174,14 +174,14 @@ export function summarizeFoldGroup(lines: FoldGroupLines, entries?: readonly Bac
 
 /** Restrained inline fold bar for consecutive background rounds, server background folds, internal reviews, and coalesced automated activity; opens lazily in place to the real renderers. */
 export const BackgroundFoldGroup = memo(function BackgroundFoldGroup({
-  id, lines, entries, feedByLine, mid, sid, expandFold, expandBackgroundFold, expandBackgroundInnerFold, backgroundFoldCache, streamingFor, latestReplyId, dockTurnClock, liveLabel,
+  id, lines, entries, feedByLine, mid, sid, expandFold, expandBackgroundFold, expandBackgroundInnerFold, backgroundFoldCache, streamingFor, streamingItemIdFor, latestReplyId, dockTurnClock, liveLabel,
 }: {
   id: string; lines: FoldGroupLines; entries?: readonly BackgroundFoldEntry[]; feedByLine?: ReadonlyMap<string, readonly FeedItem[]>;
   mid: string; sid: string; expandFold: (f: Item) => Promise<boolean | void>;
   expandBackgroundFold?: (f: Item, options?: { continueFrom?: number }) => Promise<ExpandedBackgroundFold | null>;
   expandBackgroundInnerFold?: (parentFoldId: string, innerFold: Item) => Promise<boolean>;
   backgroundFoldCache?: ReadonlyMap<string, ExpandedBackgroundFold>;
-  streamingFor?: (line: ChatLine) => string | undefined; latestReplyId?: string; dockTurnClock?: boolean; liveLabel?: string;
+  streamingFor?: (line: ChatLine) => string | undefined; streamingItemIdFor?: (line: ChatLine) => string | undefined; latestReplyId?: string; dockTurnClock?: boolean; liveLabel?: string;
 }) {
   const { scope } = useChatContext();
   const stateKey = `${scope}bg-group:${id}`;
@@ -227,7 +227,7 @@ export const BackgroundFoldGroup = memo(function BackgroundFoldGroup({
     if (line.kind === "background_fold") return renderServerFold(line);
     return (
       <div key={line.id} className="flex min-w-0 flex-col gap-2" data-background-fold-item={line.id}>
-        <ChatLineView line={line} mid={mid} sid={sid} streaming={streamingFor?.(line)} expandFold={expandFold} assistant latestReplyId={latestReplyId}
+        <ChatLineView line={line} mid={mid} sid={sid} streaming={streamingFor?.(line)} streamingItemId={streamingItemIdFor?.(line)} expandFold={expandFold} assistant latestReplyId={latestReplyId}
           dockTurnClock={("live" in line && line.live && dockTurnClock) || undefined} liveLabel={("live" in line && line.live && liveLabel) || undefined} />
         {feedByLine?.get(line.id)?.map((item) => renderFeed(item, { "data-activity-feed": item.kind }))}
       </div>

@@ -1374,7 +1374,7 @@ export interface ItemsEvent {
 
 type SessionListener = {
   items?: (e: ItemsEvent) => void;
-  delta?: (text: string) => void;
+  delta?: (text: string, itemId?: string) => void;
   /** The hub's `revs` event: the transcript grew to this rev; the list's row keeps the rev it had (lib/stale-page.ts). */
   rev?: (rev: number) => void;
   reconnected?: () => void;
@@ -2212,10 +2212,12 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
     case "todos":
       todosPushed();
       break;
-    case "delta":
+    case "delta": {
       if (conversationDeleted(msg.machine_id as string, msg.session_id as string)) break;
-      sessionListeners.get(key(msg.machine_id as string, msg.session_id as string))?.forEach((l) => l.delta?.(msg.text as string));
+      const itemId = typeof msg.item_id === "string" && msg.item_id ? msg.item_id : undefined;
+      sessionListeners.get(key(msg.machine_id as string, msg.session_id as string))?.forEach((l) => l.delta?.(msg.text as string, itemId));
       break;
+    }
   }
   if (typeof msg.type !== "string") return;
   // another manager's schedule than the assistant page shows (lib/manager-choice.ts) is not this page's; what names a

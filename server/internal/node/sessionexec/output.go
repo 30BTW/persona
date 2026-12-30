@@ -31,6 +31,7 @@ type Output struct {
 	mu         sync.Mutex
 	sessions   map[string]*outputSession
 	deltas     map[string]string
+	deltaItems map[string]string
 	deltaBytes int
 }
 
@@ -234,10 +235,15 @@ const (
 )
 
 func (o *Output) RememberDelta(id, text string) {
+	o.RememberDeltaWithItem(id, text, "")
+}
+
+func (o *Output) RememberDeltaWithItem(id, text, itemID string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	o.deltaBytes -= len(o.deltas[id])
 	delete(o.deltas, id)
+	delete(o.deltaItems, id)
 	if text == "" || len(text) > maxDeltaBytes || len(o.deltas) >= maxPreviews || o.deltaBytes+len(text) > maxPreviewBytes {
 		return
 	}
@@ -246,10 +252,22 @@ func (o *Output) RememberDelta(id, text string) {
 	}
 	o.deltas[id] = text
 	o.deltaBytes += len(text)
+	if itemID != "" {
+		if o.deltaItems == nil {
+			o.deltaItems = make(map[string]string)
+		}
+		o.deltaItems[id] = itemID
+	}
 }
 
 func (o *Output) Delta(id string) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	return o.deltas[id]
+}
+
+func (o *Output) DeltaWithItem(id string) (string, string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.deltas[id], o.deltaItems[id]
 }

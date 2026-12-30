@@ -195,7 +195,9 @@ func (h *Hub) broadcastSessions(m *Machine, list []proto.Session) {
 				if working[s.ID] && (s.Status == "done" || s.Status == "idle") {
 					delete(working, s.ID)
 					// The node may have lost its watch: clear the retained preview and its subscribers after the row.
-					delete(h.deltas, [2]string{m.cfg.ID, s.ID})
+					key := [2]string{m.cfg.ID, s.ID}
+					delete(h.deltas, key)
+					delete(h.deltaItems, key)
 					h.toSubscribersLocked(m.cfg.ID, s.ID, "", deltaPush{Type: "delta", MachineID: m.cfg.ID, SessionID: s.ID, Text: ""})
 				}
 			}

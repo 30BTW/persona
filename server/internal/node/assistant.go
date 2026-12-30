@@ -2362,12 +2362,12 @@ func (n *Node) AssistantLine(p *nodeassistant.Process, line []byte) {
 }
 
 func (n *Node) showText(p *nodeassistant.Process, delta string, active bool) {
-	text, wait := p.TextAdded(delta, active)
+	text, itemID, wait := p.TextAddedWithItem(delta, active)
 	if wait > 0 {
 		time.AfterFunc(wait, func() { ownerOf(p, n).flushPartial(p) })
 	}
 	if text != "" {
-		n.emitLive(p, text)
+		n.emitLiveItem(p, text, itemID)
 	}
 }
 
@@ -2376,25 +2376,44 @@ func (n *Node) showText(p *nodeassistant.Process, delta string, active bool) {
 func (n *Node) flushPartial(p *nodeassistant.Process) {
 	n.deltaMu.Lock()
 	defer n.deltaMu.Unlock()
-	if text := p.TextUnsent(); text != "" {
-		n.notifyLive(p, text)
+	if text, itemID := p.TextUnsentWithItem(); text != "" {
+		n.notifyLiveItem(p, text, itemID)
 	}
 }
 
 // emitLive sends p's live text ("" clears it) on the connection its conversation is on now.
 func (n *Node) emitLive(p *nodeassistant.Process, text string) {
+	itemID := ""
+	if text != "" {
+		itemID = p.CodexLiveItemID()
+	}
+	n.emitLiveItem(p, text, itemID)
+}
+
+func (n *Node) emitLiveItem(p *nodeassistant.Process, text, itemID string) {
 	n = ownerOf(p, n)
 	n.deltaMu.Lock()
 	defer n.deltaMu.Unlock()
-	n.notifyLive(p, text)
+	n.notifyLiveItem(p, text, itemID)
 }
 
 // notifyLive sends p's live text unless another process has the conversation now (Seat.Shows). deltaMu is held
 // from the look at the tables to the send, so what a replacement shows goes after it. Lock order: deltaMu, then n.mu
 // and the Resident's, then, with those released, the holder's own; none of them is held for the send.
 func (n *Node) notifyLive(p *nodeassistant.Process, text string) {
+	itemID := ""
+	if text != "" {
+		itemID = p.CodexLiveItemID()
+	}
+	n.notifyLiveItem(p, text, itemID)
+}
+
+func (n *Node) notifyLiveItem(p *nodeassistant.Process, text, itemID string) {
 	if n.seat().Shows(p, text) {
-		n.notifyDelta(p.ID(), text)
+		if text == "" {
+			itemID = ""
+		}
+		n.notifyDeltaItem(p.ID(), text, itemID)
 	}
 }
 
@@ -2414,20 +2433,39 @@ func (n *Node) clearExitErrorBy(p *nodeassistant.Process) {
 
 // emitDelta is emitLive by id, for what no process of n's sends: a terminal's, a remote app-server's, a rewind's clear.
 func (n *Node) emitDelta(id, text string) {
+	n.emitDeltaItem(id, text, "")
+}
+
+func (n *Node) emitDeltaItem(id, text, itemID string) {
 	n.deltaMu.Lock()
 	defer n.deltaMu.Unlock()
-	n.notifyDelta(id, text)
+	n.notifyDeltaItem(id, text, itemID)
 }
 
 func (n *Node) notifyDelta(id, text string) {
+	n.notifyDeltaItem(id, text, "")
+}
+
+func (n *Node) notifyDeltaItem(id, text, itemID string) {
 	text = transcript.CodexLiveText(text)
-	n.execution().Output().RememberDelta(id, text)
-	n.sendDelta(id, text)
+	if text == "" {
+		itemID = ""
+	}
+	n.execution().Output().RememberDeltaWithItem(id, text, itemID)
+	n.sendDeltaItem(id, text, itemID)
 }
 
 func (n *Node) sendDelta(id, text string) {
+	n.sendDeltaItem(id, text, "")
+}
+
+func (n *Node) sendDeltaItem(id, text, itemID string) {
 	if n.peer != nil {
-		_ = n.peer.Notify("session.delta", map[string]any{"session_id": id, "text": text})
+		payload := map[string]any{"session_id": id, "text": text}
+		if itemID != "" {
+			payload["item_id"] = itemID
+		}
+		_ = n.peer.Notify("session.delta", payload)
 	}
 }
 

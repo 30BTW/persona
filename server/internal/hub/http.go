@@ -2146,7 +2146,7 @@ func (h *Hub) toSubscribersWith(machineID, sessionID, feature string, v any) {
 	defer h.mu.Unlock()
 	// The node remembers a delta before publishing it. A disconnect may have
 	// cleared that text even before this publisher obtained the session lock.
-	if d, ok := v.(deltaPush); ok && h.deltas != nil && d.Text != h.deltas[key] {
+	if d, ok := v.(deltaPush); ok && h.deltas != nil && (d.Text != h.deltas[key] || d.ItemID != h.deltaItems[key]) {
 		return
 	}
 	for _, to := range targets {
@@ -2216,6 +2216,7 @@ func (h *Hub) toSubscribersLocked(machineID, sessionID, feature string, v any) {
 // Sorted fields preserve legacy frame bytes without map allocation.
 type (
 	deltaPush struct {
+		ItemID    string `json:"item_id,omitempty"`
 		MachineID string `json:"machine_id"`
 		SessionID string `json:"session_id"`
 		Text      string `json:"text"`

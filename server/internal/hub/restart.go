@@ -63,17 +63,30 @@ func (h *Hub) beginStop() {
 // the transcript), for clients that subscribe in the middle of it: one reconnecting after a restart, whose node
 // sends the text again when it connects (node: resumeAssistants), sees the answer go on where it was.
 func (h *Hub) rememberLiveText(machineID, sessionID, text string) {
+	h.rememberLiveTextItem(machineID, sessionID, text, "")
+}
+
+func (h *Hub) rememberLiveTextItem(machineID, sessionID, text, itemID string) {
 	key := [2]string{machineID, sessionID}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if text == "" {
 		delete(h.deltas, key)
+		delete(h.deltaItems, key)
 		return
 	}
 	if h.deltas == nil {
 		h.deltas = map[[2]string]string{}
 	}
 	h.deltas[key] = text
+	if itemID == "" {
+		delete(h.deltaItems, key)
+		return
+	}
+	if h.deltaItems == nil {
+		h.deltaItems = map[[2]string]string{}
+	}
+	h.deltaItems[key] = itemID
 }
 
 // sendLiveText replays the active reply without waiting for watch setup or a potentially slow backlog. Queued
@@ -85,8 +98,9 @@ func (h *Hub) sendLiveText(c *client, machineID, sessionID string) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if text := h.deltas[[2]string{machineID, sessionID}]; text != "" {
-		c.sendJSON(deltaPush{Type: "delta", MachineID: machineID, SessionID: sessionID, Text: text})
+	key := [2]string{machineID, sessionID}
+	if text := h.deltas[key]; text != "" {
+		c.sendJSON(deltaPush{ItemID: h.deltaItems[key], Type: "delta", MachineID: machineID, SessionID: sessionID, Text: text})
 	}
 }
 
@@ -94,6 +108,7 @@ func (h *Hub) forgetLiveTextLocked(machineID string) {
 	for k := range h.deltas {
 		if k[0] == machineID {
 			delete(h.deltas, k)
+			delete(h.deltaItems, k)
 			h.toSubscribersLocked(k[0], k[1], "", deltaPush{Type: "delta", MachineID: k[0], SessionID: k[1], Text: ""})
 		}
 	}

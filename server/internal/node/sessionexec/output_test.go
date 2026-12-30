@@ -377,4 +377,26 @@ func TestDeltaBoundsAndClear(t *testing.T) {
 	if o.Delta("0") != "" || o.Delta("new") != "current" || o.Delta("1") != "text" {
 		t.Fatal("clearing a preview did not release exactly its slot")
 	}
+
+	var withItem Output
+	withItem.RememberDeltaWithItem("codex", "Checking", "m1")
+	if text, itemID := withItem.DeltaWithItem("codex"); text != "Checking" || itemID != "m1" {
+		t.Fatalf("DeltaWithItem = (%q, %q), want (%q, %q)", text, itemID, "Checking", "m1")
+	}
+	// Overwriting without an item ID clears the previous item ID.
+	withItem.RememberDelta("codex", "Plain")
+	if text, itemID := withItem.DeltaWithItem("codex"); text != "Plain" || itemID != "" {
+		t.Fatalf("DeltaWithItem after plain overwrite = (%q, %q), want (%q, %q)", text, itemID, "Plain", "")
+	}
+	// Clearing with empty text or oversized payload drops both text and item ID.
+	withItem.RememberDeltaWithItem("codex", "Checking again", "m2")
+	withItem.RememberDeltaWithItem("codex", "", "m2")
+	if text, itemID := withItem.DeltaWithItem("codex"); text != "" || itemID != "" {
+		t.Fatalf("DeltaWithItem after clear = (%q, %q), want empty", text, itemID)
+	}
+	withItem.RememberDeltaWithItem("codex", "Checking again", "m3")
+	withItem.RememberDeltaWithItem("codex", strings.Repeat("b", maxDeltaBytes+1), "m4")
+	if text, itemID := withItem.DeltaWithItem("codex"); text != "" || itemID != "" {
+		t.Fatalf("DeltaWithItem after oversized = (%q, %q), want empty", text, itemID)
+	}
 }

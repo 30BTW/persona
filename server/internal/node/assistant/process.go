@@ -97,10 +97,17 @@ type Process struct {
 	finalMessage bool
 	lastActive   time.Time
 	parentTextAt time.Time       // last nonempty parent text, including a delta still waiting for flushPartial
-	partial      strings.Builder // text of the assistant message being generated
-	lastDelta    time.Time
-	deltaSent    string // the partial text last sent (textAdded, textUnsent)
-	deltaArmed   bool   // a trailing send of the partial text is on its way (flushPartial)
+	partial             strings.Builder // text of the assistant message being generated
+	codexLiveItemID     string          // Codex agentMessage item id for live delta handoff
+	codexLivePhase      string          // Codex agentMessage phase ("commentary", "final_answer", or "")
+	codexStreaming      bool            // true while a Codex agentMessage is mid-stream before item/completed
+	codexStartedTools   map[string]bool // non-message item ids currently in flight in the active turn
+	codexPriorTools     map[string]bool // non-message item ids already in flight when the live message completed
+	codexCompletedItems map[string]bool // Codex agentMessage item ids already completed in the active turn
+	lastDelta           time.Time
+	deltaSent           string // the partial text last sent (textAdded, textUnsent)
+	deltaSentItemID     string // the Codex item id associated with deltaSent ("" for non-Codex/cleared)
+	deltaArmed          bool   // a trailing send of the partial text is on its way (flushPartial)
 
 	tasks           []string               // running background tasks and monitors (descriptions), from background_tasks_changed / task lifecycle
 	taskDetails     []proto.BackgroundTask // live metadata (id, kind, description, startedAt) parallel to tasks
@@ -666,6 +673,7 @@ func (p *Process) BeginClaudeTurn(clientID string, execution modelswitch.Executi
 	p.Printed()         // Claude's idle record and transcript can still describe the previous turn.
 	p.compacted = false // a new turn: compact again when it is idle and long
 	p.partial.Reset()
+	p.resetCodexLiveLocked()
 	return wasBusy
 }
 
@@ -705,39 +713,53 @@ const DeltaEvery = 80 * time.Millisecond
 // TextAdded records parent text even when the live stream is throttled: text is what to send now, wait when to send the
 // rest if no send is armed yet. active: the text counts as activity by itself, as Codex's does.
 func (p *Process) TextAdded(delta string, active bool) (text string, wait time.Duration) {
+	text, _, wait = p.TextAddedWithItem(delta, active)
+	return text, wait
+}
+
+// TextAddedWithItem is TextAdded returning the associated Codex item ID atomically under p.mu.
+func (p *Process) TextAddedWithItem(delta string, active bool) (text, itemID string, wait time.Duration) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if active {
 		defer func() { p.lastActive = time.Now() }()
 	}
 	if delta == "" {
-		return "", 0
+		return "", "", 0
 	}
 	p.partial.WriteString(delta)
 	p.parentTextAt = time.Now()
 	if wait := DeltaEvery - p.parentTextAt.Sub(p.lastDelta); wait > 0 {
 		if p.deltaArmed {
-			return "", 0
+			return "", "", 0
 		}
 		p.deltaArmed = true
-		return "", wait
+		return "", "", wait
 	}
 	text = p.partial.String()
-	p.lastDelta, p.deltaSent = p.parentTextAt, text
-	return text, 0
+	itemID = p.codexLiveItemID
+	p.lastDelta, p.deltaSent, p.deltaSentItemID = p.parentTextAt, text, itemID
+	return text, itemID, 0
 }
 
 // TextUnsent is the armed send's text, "" for none: the reply as it is now, unless it was sent already or cleared.
 func (p *Process) TextUnsent() string {
+	text, _ := p.TextUnsentWithItem()
+	return text
+}
+
+// TextUnsentWithItem is TextUnsent returning the associated Codex item ID atomically under p.mu.
+func (p *Process) TextUnsentWithItem() (string, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.deltaArmed = false
 	text := p.partial.String()
-	if text == "" || text == p.deltaSent {
-		return ""
+	itemID := p.codexLiveItemID
+	if text == "" || (text == p.deltaSent && itemID == p.deltaSentItemID) {
+		return "", ""
 	}
-	p.lastDelta, p.deltaSent = time.Now(), text
-	return text
+	p.lastDelta, p.deltaSent, p.deltaSentItemID = time.Now(), text, itemID
+	return text, itemID
 }
 
 // WholeText is the text of the message that just ended, noted as sent.
@@ -860,7 +882,23 @@ func (p *Process) ResultRead(r agentexec.TurnResult, line []byte, usage map[stri
 	end.Unanswered = p.work.End(line, r.Recovering || end.Compaction || p.turnError != "", len(p.tasks) > 0, cmp.Or(p.start.Launcher, "claude"), p.model.Model, p.replyModel, time.Now())
 	p.lastActive = time.Now()
 	p.partial.Reset()
+	p.resetCodexLiveLocked()
 	return end, turn
+}
+
+func (p *Process) resetCodexLiveLocked() {
+	p.codexLiveItemID, p.codexLivePhase, p.codexStreaming = "", "", false
+	p.deltaSentItemID = ""
+	p.codexStartedTools = nil
+	p.codexPriorTools = nil
+	p.codexCompletedItems = nil
+}
+
+// CodexLiveItemID returns the Codex agentMessage item id associated with the current live preview, or "".
+func (p *Process) CodexLiveItemID() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.codexLiveItemID
 }
 
 // HasShownText: some text of p's went out as the conversation's live text, or is about to.
@@ -910,6 +948,7 @@ func (p *Process) Rewound() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.partial.Reset()
+	p.resetCodexLiveLocked()
 	p.supervisionDecisions.Reset()
 	p.turnError, p.turnErrorKind, p.turnInterrupted = "", "", false
 }

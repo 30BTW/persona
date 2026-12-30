@@ -1000,11 +1000,15 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 		var p struct {
 			SessionID string `json:"session_id"`
 			Text      string `json:"text"`
+			ItemID    string `json:"item_id"`
 		}
 		if json.Unmarshal(params, &p) == nil {
+			if p.Text == "" {
+				p.ItemID = ""
+			}
 			m.hub.ttft.Delta(m.cfg.ID, p.SessionID, p.Text, time.Now())
-			m.hub.rememberLiveText(m.cfg.ID, p.SessionID, p.Text)
-			m.hub.toSubscribers(m.cfg.ID, p.SessionID, deltaPush{Type: "delta", MachineID: m.cfg.ID, SessionID: p.SessionID, Text: p.Text})
+			m.hub.rememberLiveTextItem(m.cfg.ID, p.SessionID, p.Text, p.ItemID)
+			m.hub.toSubscribers(m.cfg.ID, p.SessionID, deltaPush{ItemID: p.ItemID, Type: "delta", MachineID: m.cfg.ID, SessionID: p.SessionID, Text: p.Text})
 		}
 	case "codex.inventory":
 		if !m.codexInventoryHanded() {

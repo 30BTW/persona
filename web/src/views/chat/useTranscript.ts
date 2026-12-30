@@ -314,6 +314,8 @@ export interface Transcript {
   /** The reply as it is written, before the transcript has it: the headless assistant's, or an agent's as Claude shows it
    *  (a Claude session Persona started; docs/integrations/claude-integration.md "Live replies"). "" for none. */
   streaming: string;
+  /** Provider item id of the active or ended streaming preview when known (e.g. Codex agentMessage item_id). */
+  streamingItemId?: string;
   /** Entry id of the echoed user message that owns the active or ended streaming preview, if already bound. */
   streamingInput?: string;
   /** Unpersisted streaming previews retained per echoed user entry id when a newer input arrived before persistence. */
@@ -484,6 +486,7 @@ export function useTranscript(mid: string, sid: string, opts: {
   const [roundClasses, setRoundClasses] = useState<RoundClasses>(NO_ROUND_CLASSES);
   const [liveUpdatedAfterPage, setLiveUpdatedAfterPage] = useState(false);
   const [streaming, setStreaming] = useState("");
+  const [streamingItemId, setStreamingItemId] = useState<string>();
   const [streamingInput, setStreamingInput] = useState<string>();
   const [retiredPreviews, setRetiredPreviews] = useState<Record<string, string>>();
   const [streamEndedThrough, setStreamEndedThrough] = useState<number>();
@@ -699,6 +702,7 @@ export function useTranscript(mid: string, sid: string, opts: {
     let refused: number | undefined;
     let replacementReplay: ItemsEvent | undefined;
     let pendingDelta: string | undefined;
+    let pendingDeltaItemId: string | undefined;
     let pendingEnd = false;
     let savePending = false;
     let saveTimer: number | undefined;
@@ -879,6 +883,7 @@ export function useTranscript(mid: string, sid: string, opts: {
     updateHasMore(seed?.hasMore ?? false);
     setStreamEndedThrough(undefined);
     setStreamingInput(undefined);
+    setStreamingItemId(undefined);
     clearRetired();
     resetTurn();
     deltas.current.flush("");
@@ -1025,6 +1030,7 @@ export function useTranscript(mid: string, sid: string, opts: {
       pendingBytes = pendingFrames.reduce((count, frame) => count + frame.bytes, 0);
       pendingHistory = nextHistory || (pendingFrames.findLast(frame => frame.history)?.history ?? "");
       pendingDelta = undefined;
+      pendingDeltaItemId = undefined;
       pendingEnd = false;
     };
     // The newest page may start after everything the cached one holds, with turns missing between them: showing both
@@ -1205,6 +1211,8 @@ export function useTranscript(mid: string, sid: string, opts: {
       i.role === "assistant" || i.kind === "tool_use" || i.kind === "tool_result" || i.kind === "thinking" || i.kind === "fold";
     let liveThrough = 0;
     let liveEnded = false;
+    let liveItemId: string | undefined;
+    let liveUnconfirmedOnReconnect = false;
     let liveInput: string | undefined;
     let liveInputClientMsgId: string | undefined;
     let livePendingInput: Sent | undefined;
@@ -1234,6 +1242,8 @@ export function useTranscript(mid: string, sid: string, opts: {
     };
     const forgetLive = () => {
       liveEnded = false;
+      liveItemId = undefined;
+      liveUnconfirmedOnReconnect = false;
       liveInput = undefined;
       liveInputClientMsgId = undefined;
       livePendingInput = undefined;
@@ -1244,6 +1254,7 @@ export function useTranscript(mid: string, sid: string, opts: {
       deltas.current.flush(liveShown.current);
       setStreamEndedThrough(liveEnded ? liveThrough : undefined);
       setStreamingInput(liveShown.current && !livePendingInput ? liveInput : undefined);
+      setStreamingItemId(liveShown.current ? liveItemId : undefined);
       syncRetired();
     };
     const commitLiveWithItems = (batch: Item[]) => {
@@ -1262,11 +1273,15 @@ export function useTranscript(mid: string, sid: string, opts: {
     const noteLiveEnd = (how: "end delta" | "reply item" | "fallback") => {
       if (assistant) console.debug(`[live] ${mid}/${sid}: live text ended by ${how}`);
     };
+    const landedByItemId = (rows: readonly Item[], itemId = liveItemId) =>
+      Boolean(itemId && rows.some((i) => isAssistantAnswer(i) && entryIdOf(i) === itemId));
     const settleLive = (how: "end delta" | "fallback") => {
       // A replay can arrive after its reply. Compare against the rendered transcript so retiring it
       // cannot get ahead of a saved item that is still queued for a React transition.
-      const reply = assistant && !livePendingInput ? savedReply(itemsRef.current) : undefined;
-      const alreadySaved = Boolean(reply && !unlandedLive(liveRaw.current, [reply]));
+      const reply = assistant && !livePendingInput && !liveItemId ? savedReply(itemsRef.current) : undefined;
+      const alreadySaved = liveItemId
+        ? landedByItemId(itemsRef.current, liveItemId)
+        : Boolean(reply && !unlandedLive(liveRaw.current, [reply]));
       if (alreadySaved) endLive();
       else {
         liveEnded = true;
@@ -1307,7 +1322,9 @@ export function useTranscript(mid: string, sid: string, opts: {
       const matchesInput = liveInput === undefined
         ? (!liveEnded || pendingEcho || tail.some(isTurnWork))
         : (inputMessage === liveInput || (liveInputClientMsgId !== undefined && lastInput.client_msg_id === liveInputClientMsgId));
-      const answered = assistant ? savedReply(tail, livePriorAnswer) : !unlandedLive(liveRaw.current, nextItems);
+      const answered = liveItemId
+        ? landedByItemId(nextItems, liveItemId)
+        : (assistant ? Boolean(savedReply(tail, livePriorAnswer)) : !unlandedLive(liveRaw.current, nextItems));
       if (!matchesInput || answered) {
         if (!matchesInput) retireLive(nextItems);
         return endLive();
@@ -1318,6 +1335,7 @@ export function useTranscript(mid: string, sid: string, opts: {
       livePriorAnswer = savedReply(tail);
       liveThrough = Math.max(pageToSeq, nextItems.at(-1)?.seq ?? lastInput.seq);
       setStreamingInput(liveShown.current ? liveInput : undefined);
+      setStreamingItemId(liveShown.current ? liveItemId : undefined);
       if (liveEnded) setStreamEndedThrough(liveThrough);
       syncRetired();
     };
@@ -1348,6 +1366,14 @@ export function useTranscript(mid: string, sid: string, opts: {
         liveThrough = input.seq;
         updated = true;
       }
+      if (liveItemId) {
+        if (landedByItemId(latest, liveItemId)) {
+          forgetLive();
+          noteLiveEnd("reply item");
+          return true;
+        }
+        return updated;
+      }
       if (assistant) {
         const reply = savedReply(latest, livePriorAnswer);
         if (reply && batch.some((i) => i.id === reply.id)) {
@@ -1373,10 +1399,13 @@ export function useTranscript(mid: string, sid: string, opts: {
       liveShown.current = want;
       return true;
     };
-    const onDelta = (text: string) => {
+    const onDelta = (text: string, itemId?: string) => {
       if (dead) return;
       if (replacing.current) {
-        if (text) pendingDelta = text;
+        if (text) {
+          pendingDelta = text;
+          pendingDeltaItemId = itemId;
+        }
         pendingEnd = !text;
         return;
       }
@@ -1386,14 +1415,18 @@ export function useTranscript(mid: string, sid: string, opts: {
         if (!partialPage) setNotLive(false);
       }
       if (!text) {
+        liveUnconfirmedOnReconnect = false;
         if (!liveRaw.current || liveEnded) return;
         // The end marker settles the preview's activity. The saved reply or a newer turn owns its removal.
         settleLive("end delta");
         liveDelivery++;
         return;
       }
-      if (liveEnded && text === liveRaw.current) return;
-      if (!liveRaw.current || liveEnded) {
+      liveUnconfirmedOnReconnect = false;
+      const sameEnded = liveEnded && text === liveRaw.current && (!itemId || !liveItemId || itemId === liveItemId);
+      if (sameEnded) return;
+      const itemChanged = Boolean(itemId && liveItemId && itemId !== liveItemId);
+      if (!liveRaw.current || liveEnded || itemChanged) {
         liveThrough = Math.max(covered.current, latest.at(-1)?.seq ?? 0);
         const settled = savedReply(latest);
         const lastUser = settled ? undefined : latest.findLast(isLiveUserInput);
@@ -1408,29 +1441,37 @@ export function useTranscript(mid: string, sid: string, opts: {
         livePriorAnswer = settled;
       }
       liveEnded = false;
+      liveItemId = itemId;
       setStreamEndedThrough(undefined);
       liveRaw.current = text;
-      const want = assistant ? text : unlandedLive(text, latest);
+      const want = liveItemId
+        ? (landedByItemId(latest, liveItemId) ? "" : text)
+        : (assistant ? text : unlandedLive(text, latest));
       const shown = liveShown.current;
       liveShown.current = want;
-      if (want !== shown) liveDelivery++;
+      if (want !== shown || itemChanged) liveDelivery++;
       if (!want) forgetLive();
       if (want !== text) {
-        if (want !== shown) commitLiveWithItems([]);
+        if (want !== shown || itemChanged) commitLiveWithItems([]);
         else itemCoalescer.flush();
-      } else if (want !== shown) {
+      } else if (want !== shown || itemChanged) {
         setStreamingInput(!livePendingInput ? liveInput : undefined);
+        setStreamingItemId(liveItemId);
         applyDelta(deltas.current, want);
       }
     };
-    const replayLive = (text: string | undefined, ended: boolean, read: Item[] = []) => {
+    const replayLive = (text: string | undefined, itemId: string | undefined, ended: boolean, read: Item[] = []) => {
       // The replacement page can already contain the reply whose terminal snapshot was buffered during the read.
       if (text) {
-        const outgoing = pendingInput.current?.();
-        const input = outgoing && read.findLast(isLiveUserInput);
-        const sameTurn = !outgoing || (input && echoesPending(outgoing, input, read));
-        const reply = ended && assistant && sameTurn ? savedReply(read) : undefined;
-        if (!reply || unlandedLive(text, [reply])) onDelta(text);
+        if (itemId) {
+          if (!landedByItemId(latest, itemId)) onDelta(text, itemId);
+        } else {
+          const outgoing = pendingInput.current?.();
+          const input = outgoing && read.findLast(isLiveUserInput);
+          const sameTurn = !outgoing || (input && echoesPending(outgoing, input, read));
+          const reply = ended && assistant && sameTurn ? savedReply(read) : undefined;
+          if (!reply || unlandedLive(text, [reply])) onDelta(text);
+        }
       }
       if (ended) onDelta("");
     };
@@ -1922,6 +1963,7 @@ export function useTranscript(mid: string, sid: string, opts: {
       // below is on its way (a page load opens the socket and reads at once). The read subscribes when it is done.
       watchCursor: () => subscribed && !dead && !replacing.current ? covered.current : undefined,
       reconnected: () => {
+        if (liveRaw.current) liveUnconfirmedOnReconnect = true;
         if (ready || replacing.current) {
           subscribe();
           // A shorter, rewritten file may have no rows after our old cursor.
@@ -2135,6 +2177,7 @@ export function useTranscript(mid: string, sid: string, opts: {
         if (emptyConfirmKey !== confirmKey) {
           emptyConfirmKey = confirmKey;
           const hadDelta = pendingDelta;
+          const hadDeltaItemId = pendingDeltaItemId;
           const hadEnd = pendingEnd;
           clearPending("", ticket, dropUntagged ? p.history : undefined, dropUntagged);
           setNotLive(true);
@@ -2146,7 +2189,7 @@ export function useTranscript(mid: string, sid: string, opts: {
             emptyConfirmTimer = undefined;
             if (!dead) void readPage(false);
           }, 350);
-          replayLive(hadDelta, hadEnd);
+          replayLive(hadDelta, hadDeltaItemId, hadEnd);
           return;
         }
       }
@@ -2197,6 +2240,7 @@ export function useTranscript(mid: string, sid: string, opts: {
           recovered(batch);
         }
         const hadDelta = pendingDelta;
+        const hadDeltaItemId = pendingDeltaItemId;
         const hadEnd = pendingEnd;
         clearPending("", clearChanged ? undefined : ticket, dropUntagged ? p.history : undefined, dropUntagged);
         const startCovered = replace ? pageTo : Math.max(covered.current, pageTo);
@@ -2222,7 +2266,13 @@ export function useTranscript(mid: string, sid: string, opts: {
           if (!tallyNotLive(tally)) setNotLive(false);
         }
         if (matchLiveItems(batch)) publishLive();
-        replayLive(hadDelta, hadEnd, batch);
+        if (!isFallback && liveUnconfirmedOnReconnect && !hadDelta && !hadEnd) {
+          const foldedPast = latest.some((i) => i.kind === "fold" && (i.fold?.through_seq ?? i.seq) > liveThrough);
+          const advancedPast = (latest.at(-1)?.seq ?? 0) > liveThrough;
+          if (liveItemId && liveRaw.current && (foldedPast || (!liveEnded && advancedPast))) endLive();
+          else liveUnconfirmedOnReconnect = false;
+        }
+        replayLive(hadDelta, hadDeltaItemId, hadEnd, batch);
       }
     }
 
@@ -2964,6 +3014,6 @@ export function useTranscript(mid: string, sid: string, opts: {
 
   const cacheRefreshing = hydratedRaw.current !== null && feedCacheStale(hydratedRaw.current, liveMeta());
   return { items, history: history.current, clearFloorSeq: clearFloor.current, beforeClear, applyClear, replaceEpoch, reconcileEpoch, carried: carried.current, roundLocks, roundClasses, pageEpoch, liveUpdatedAfterPage, replacing: isReplacing, loading, firstRead, onFirstVisibleItems, partial, error, pageError, pageErrorKind, anchored, retrying, autoRetryPending, hasMore, loadingEarlier, earlierPage,
-    loadEarlier, expandFold, expandBackgroundFold, expandBackgroundInnerFold, backgroundFoldCache, streaming, streamingInput, retiredPreviews, streamEnded: streamEndedThrough !== undefined, streamEndedThrough, notLive, reloading, tailBranches, cacheRefreshing, savedCopyAt,
+    loadEarlier, expandFold, expandBackgroundFold, expandBackgroundInnerFold, backgroundFoldCache, streaming, streamingItemId: streaming ? streamingItemId : undefined, streamingInput, retiredPreviews, streamEnded: streamEndedThrough !== undefined, streamEndedThrough, notLive, reloading, tailBranches, cacheRefreshing, savedCopyAt,
     reload: () => { void reread.current(false); }, refresh: () => reread.current(true), catchUp: catchUp.current };
 }

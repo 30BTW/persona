@@ -1320,7 +1320,9 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   const progress = assistant && !outgoing && queuedUser?.queued && !lastSeg.answer &&
     live.streamingInput && userOwnsInput(queuedUser, live.streamingInput) &&
     segs.findLast((seg) => seg.answer || (seg.user && !seg.user.queued))?.answer;
-  const savedPreview = progress && !progress.codex_heartbeat_quiet && progress.text?.trim() === live.streaming.trim();
+  const savedPreview = progress && !progress.codex_heartbeat_quiet && (live.streamingItemId
+    ? (progress.id === live.streamingItemId || progress.id.startsWith(`${live.streamingItemId}#`))
+    : progress.text?.trim() === live.streaming.trim());
   const replyPreview = inputAfterPreview || savedPreview ? "" : live.streaming;
   const streamEnded = !inputAfterPreview && (live.streamEnded || state === "needs_you" && Boolean(replyPreview));
   const [awaitNow, setAwaitNow] = useState(() => Date.now());
@@ -5336,15 +5338,20 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
     : undefined;
   const pendingReply = !detached && !viewingHistory && timelinePreview && !streamingOwnerLine &&
     (outgoing > 0 ? streaming || endedPreview : endedPreview && !previewLine);
+  const lineOwnsTimelinePreview = (line: ChatLine) =>
+    !detached && (line.kind === "segment" || line.kind === "supervision") &&
+    Boolean(streamingOwnerLine ? line === streamingOwnerLine && (streaming || endedPreview) : !outgoing && (line.live && streaming || line === previewLine));
   const wordsFor = (line: ChatLine) => {
     if (detached || (line.kind !== "segment" && line.kind !== "supervision")) return undefined;
-    if (streamingOwnerLine ? line === streamingOwnerLine && (streaming || endedPreview) : !outgoing && (line.live && streaming || line === previewLine)) {
+    if (lineOwnsTimelinePreview(line)) {
       return timelinePreview;
     }
     if (viewingHistory || state === "offline" || !live.retiredPreviews || line.kind !== "segment" || !line.seg.user) return undefined;
     const { user } = line.seg;
     return live.retiredPreviews[user.id.split("#")[0]] ?? user.rawInput?.map((i) => live.retiredPreviews?.[i.id.split("#")[0]]).find(Boolean);
   };
+  const streamingItemIdFor = (line: ChatLine) =>
+    live.streamingItemId && lineOwnsTimelinePreview(line) ? live.streamingItemId : undefined;
   // "Retry" on the error banner and the failure note: sends "continue" alone, not what is in the box. Whether it went:
   // deliver can refuse without leaving a bubble (the setup gate, a row that cannot send, a refused launcher switch)
   const retry = useCallback(() => deliver({ text: t("chat-chatview.continue_text"), images: [] }, uuid()), [deliver]);
@@ -6567,6 +6574,7 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
                               expandBackgroundInnerFold={viewingHistory ? undefined : live.expandBackgroundInnerFold}
                               backgroundFoldCache={viewingHistory ? undefined : live.backgroundFoldCache}
                               streamingFor={viewingHistory ? undefined : wordsFor}
+                              streamingItemIdFor={viewingHistory ? undefined : streamingItemIdFor}
                               latestReplyId={!viewingHistory && latestReply && d.lines.some((l) => l.id === latestReplyLine?.id) ? latestReply.id : undefined}
                               dockTurnClock={(!viewingHistory && dockTurnClock) || undefined} liveLabel={(!viewingHistory && liveLabel) || undefined} />
                           </Suspense>
@@ -6591,6 +6599,7 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
                           mid={mid}
                           sid={sid}
                           streaming={viewingHistory ? undefined : wordsFor(d.line)}
+                          streamingItemId={viewingHistory ? undefined : streamingItemIdFor(d.line)}
                           expandFold={viewingHistory ? NO_EXPAND_FOLD : tr.expandFold}
                           launcher={session?.launcher}
                           fix={d.line.id === lastLine?.id ? turnFix : undefined}
@@ -6628,6 +6637,7 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
                             mid={mid}
                             sid={sid}
                             streaming={viewingHistory ? undefined : wordsFor(row.line)}
+                            streamingItemId={viewingHistory ? undefined : streamingItemIdFor(row.line)}
                             expandFold={viewingHistory ? NO_EXPAND_FOLD : tr.expandFold}
                             turnErrorCode={row.line.id === lastLine?.id ? session?.turn_error_code : undefined}
                             limit={row.line.kind === "apiError" && row.line.id === limitOn ? limitLine : undefined}

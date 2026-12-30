@@ -73,14 +73,23 @@ func (n *Node) codexNotified(c *nodeassistant.CodexConn, method string, params j
 		if ev.ItemType() == "fileChange" {
 			c.ChangesFiles(ev.ItemID(), ev.ItemChangePaths())
 		}
-		if ev.ItemType() != "agentMessage" {
+		if !c.MatchesTurn(ev.TurnID()) {
 			return
 		}
-		// A new message: the last one is in the rollout by now; clear the live copy so it is not shown twice.
-		if p.CodexMessageStarted() {
+		if ev.ItemType() == "agentMessage" {
+			// A new message: the last one is in the rollout by now; clear the live copy so it is not shown twice.
+			if p.CodexMessageStarted(ev.ItemID()) {
+				n.emitLive(p, "")
+			}
+			return
+		}
+		if codexItemClearsLiveText(ev.ItemType()) && p.CodexClearCompletedLiveOnToolStart(ev.ItemID()) {
 			n.emitLive(p, "")
 		}
 	case "item/agentMessage/delta":
+		if !c.MatchesTurn(ev.TurnID()) || !p.CodexAcceptsDelta(ev.ItemID()) {
+			return
+		}
 		if ev.Delta() != "" {
 			n.ttft.firstToken(p.ID(), time.Now(), ev.TurnID())
 		}
@@ -105,9 +114,15 @@ func (n *Node) codexNotified(c *nodeassistant.CodexConn, method string, params j
 		if ev.ItemType() == "contextCompaction" && !n.successorCompacts(p) {
 			n.codexCompacted(c)
 		}
-		if ev.ItemType() == "agentMessage" {
-			p.CodexMessageEnded(ev.ItemText())
-			n.emitLive(p, ev.ItemText()) // until the item arrives from the rollout
+		if c.MatchesTurn(ev.TurnID()) {
+			if ev.ItemType() == "agentMessage" {
+				if accepted, itemID := p.CodexMessageEnded(ev.ItemID(), ev.ItemPhase(), ev.ItemText()); accepted {
+					n.emitLiveItem(p, ev.ItemText(), itemID) // until the item arrives from the rollout
+				}
+			} else if codexItemClearsLiveText(ev.ItemType()) && p.CodexClearCompletedLiveOnToolEnd(ev.ItemID()) {
+				// Clear completed commentary even if a tool's item/started was missed.
+				n.emitLive(p, "")
+			}
 		}
 		if f, err := n.file(p.ID()); err == nil {
 			n.refresh(p.ID(), f)

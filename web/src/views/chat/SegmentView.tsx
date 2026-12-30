@@ -529,6 +529,7 @@ export const SegmentView = memo(function SegmentView({
   mid,
   sid,
   streaming: incomingStreaming,
+  streamingItemId,
   batchedWords,
   expandFold,
   beforeWords,
@@ -548,6 +549,7 @@ export const SegmentView = memo(function SegmentView({
   mid: string;
   sid: string;
   streaming?: string;
+  streamingItemId?: string;
   /** The live words are an agent's as Claude shows them (docs/integrations/claude-integration.md "Live replies"): a batch
    *  of lines at a time, and still while a tool runs. The headless assistant's words stream as they are written. */
   batchedWords?: boolean;
@@ -631,11 +633,15 @@ export const SegmentView = memo(function SegmentView({
   const replyAnswer = useRef<HTMLDivElement>(null);
   const last = steps.findLast((s) => s.kind !== "thinking" || Boolean(s.item.text?.trim()));
   const lastText = steps.findLast((s): s is Extract<Step, { kind: "text" }> => s.kind === "text" && Boolean(s.item.text?.trim()));
+  const sameStreamingItem = (item: Item) =>
+    streamingItemId !== undefined && (item.id === streamingItemId || item.id.startsWith(`${streamingItemId}#`));
   const streamingDuplicatesLastText =
     incomingStreaming !== undefined &&
     Boolean(incomingStreaming.trim()) &&
     lastText !== undefined &&
-    lastText.item.text?.trim() === incomingStreaming.trim();
+    (streamingItemId !== undefined
+      ? sameStreamingItem(lastText.item)
+      : lastText.item.text?.trim() === incomingStreaming.trim());
   // A finished segment that already holds its persisted non-narration final reply must never let a
   // stale streaming/ended preview retire that final answer into the collapsed work group.
   // Likewise, a stale live preview that matches the latest persisted narration step must not render
@@ -643,7 +649,10 @@ export const SegmentView = memo(function SegmentView({
   const streaming = (!live && last?.kind === "text" && !last.item.narration) || streamingDuplicatesLastText
     ? undefined
     : incomingStreaming;
-  const newWords = streaming !== undefined && (last?.kind !== "text" || last.item.text?.trimEnd() !== streaming.trimEnd());
+  const newWords = streaming !== undefined && (
+    last?.kind !== "text" ||
+    (streamingItemId !== undefined ? !sameStreamingItem(last.item) : last.item.text?.trimEnd() !== streaming.trimEnd())
+  );
   const nodes = useMemo(
     () => workBlocks(steps, { live, turnStart, streaming: newWords, identity, interrupted: seg.cut, collaborationRoles, isOpen: (g) => workOpen ?? inOpenedFold(scope, g.seq) }),
     [steps, live, turnStart, newWords, identity, seg.cut, collaborationRoles, workOpen, scope],

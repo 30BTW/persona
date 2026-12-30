@@ -75,7 +75,7 @@ func TestDropClientPreservesConcurrentSubscriberDelivery(t *testing.T) {
 	group := h.audienceLocked().subs[key]
 	h.mu.Unlock()
 
-	delta := pausedDelta{deltaPush{"m1", "s1", "live", "delta"}, make(chan struct{}), make(chan struct{})}
+	delta := pausedDelta{deltaPush{MachineID: "m1", SessionID: "s1", Text: "live", Type: "delta"}, make(chan struct{}), make(chan struct{})}
 	go h.toSubscribers("m1", "s1", delta)
 	receiveWithin(t, delta.encoding, time.Second, "delta encoding")
 	done := make(chan struct{})
@@ -238,6 +238,63 @@ func TestSendLiveTextIsTheDeltaPush(t *testing.T) {
 	h.sendLiveText(c, "m1", "s1")
 	if got, want := string(<-c.out), `{"machine_id":"m1","session_id":"s1","text":"so far","type":"delta"}`; got != want {
 		t.Errorf("sent %s, want %s", got, want)
+	}
+}
+
+func TestSessionDeltaAndSendLiveTextPropagateItemIDAndFenceStaleItem(t *testing.T) {
+	key := [2]string{"m1", "s1"}
+	follower := &client{out: make(chan []byte, 4), subs: map[[2]string]bool{key: true}}
+	h := &Hub{clients: map[*client]struct{}{follower: {}}}
+	m := newMachine(h, MachineConfig{ID: key[0]})
+
+	m.onEvent("session.delta", json.RawMessage(`{"session_id":"s1","text":"Checking","item_id":"m1"}`))
+	wantM1 := `{"item_id":"m1","machine_id":"m1","session_id":"s1","text":"Checking","type":"delta"}`
+	if got := string(<-follower.out); got != wantM1 {
+		t.Fatalf("live push with item_id = %s, want %s", got, wantM1)
+	}
+
+	reconnected := &client{out: make(chan []byte, 2)}
+	h.sendLiveText(reconnected, key[0], key[1])
+	if got := string(<-reconnected.out); got != wantM1 {
+		t.Fatalf("sendLiveText with item_id = %s, want %s", got, wantM1)
+	}
+
+	// A delayed deltaPush with identical text but a superseded item_id must be dropped by toSubscribers.
+	m.onEvent("session.delta", json.RawMessage(`{"session_id":"s1","text":"Checking","item_id":"m2"}`))
+	wantM2 := `{"item_id":"m2","machine_id":"m1","session_id":"s1","text":"Checking","type":"delta"}`
+	if got := string(<-follower.out); got != wantM2 {
+		t.Fatalf("live push for m2 = %s, want %s", got, wantM2)
+	}
+	h.toSubscribers(key[0], key[1], deltaPush{ItemID: "m1", MachineID: key[0], SessionID: key[1], Text: "Checking", Type: "delta"})
+	if len(follower.out) != 0 {
+		t.Fatalf("stale item_id push with matching text was not dropped: %s", string(<-follower.out))
+	}
+
+	// Empty delta clears both retained text and item_id, and omits item_id from wire JSON.
+	m.onEvent("session.delta", json.RawMessage(`{"session_id":"s1","text":"","item_id":"m2"}`))
+	wantClear := `{"machine_id":"m1","session_id":"s1","text":"","type":"delta"}`
+	if got := string(<-follower.out); got != wantClear {
+		t.Fatalf("clear push = %s, want %s", got, wantClear)
+	}
+	h.sendLiveText(reconnected, key[0], key[1])
+	if len(reconnected.out) != 0 {
+		t.Fatalf("sendLiveText after clear emitted %s", string(<-reconnected.out))
+	}
+	h.mu.Lock()
+	_, hasItem := h.deltaItems[key]
+	h.mu.Unlock()
+	if hasItem {
+		t.Fatal("clear left stale entry in h.deltaItems")
+	}
+
+	// Machine disconnect clears h.deltaItems alongside h.deltas.
+	h.rememberLiveTextItem(key[0], key[1], "active", "m3")
+	h.forgetLiveText(key[0])
+	h.mu.Lock()
+	_, hasItem = h.deltaItems[key]
+	h.mu.Unlock()
+	if hasItem {
+		t.Fatal("forgetLiveText left stale entry in h.deltaItems")
 	}
 }
 

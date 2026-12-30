@@ -42,9 +42,9 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
-function draw(style: WorkLineStyle, s: Segment, live: boolean, expand: (f: Item) => Promise<boolean | void> = async () => {}, streaming?: string) {
+function draw(style: WorkLineStyle, s: Segment, live: boolean, expand: (f: Item) => Promise<boolean | void> = async () => {}, streaming?: string, streamingItemId?: string) {
   const ctx: ChatContextValue = { tasks: emptyTaskIndex(), subagents: [], scope: "x:", lineStyle: style };
-  act(() => root.render(<ChatContext.Provider value={ctx}><SegmentView key={segmentIdentity(s)} seg={s} live={live} mid="m" sid="s" expandFold={expand} streaming={streaming} /></ChatContext.Provider>));
+  act(() => root.render(<ChatContext.Provider value={ctx}><SegmentView key={segmentIdentity(s)} seg={s} live={live} mid="m" sid="s" expandFold={expand} streaming={streaming} streamingItemId={streamingItemId} /></ChatContext.Provider>));
 }
 // the header, or the one in the row it shares with the plan's chip (PlanCard.tsx PlanHead)
 const header = () => host.querySelector<HTMLButtonElement>("[data-work-group] > button, [data-work-group] > [data-work-head] > button")!;
@@ -390,5 +390,24 @@ describe.each(["assistant", "agents"] as const)("%s folded history", (style) => 
     expect(host.textContent).toContain(t("chat-workgroup.load_failed"));
     expect(host.textContent).not.toContain("正在取 10 条");
     expect(detail()).toBeNull();
+  });
+
+  it("shows a genuinely new identical-text reply by streamingItemId while suppressing the same commentary item", () => {
+    const commentary: Step = {
+      kind: "text",
+      id: "m1#0",
+      item: { id: "m1#0", seq: 1, role: "assistant", kind: "text", text: "Checking", narration: true, ts: at(1) },
+    };
+    const steps = [commentary, tool(2), tool(3, false)];
+    // New message m2 with the exact same text as earlier commentary m1#0 must render visibly in the live slot.
+    draw(style, seg(steps), true, async () => {}, "Checking", "m2");
+    tap();
+    expect(detailText()).toContain("Checking");
+    expect(slot()?.textContent).toContain("Checking");
+
+    // Re-rendering with the same item identity m1 suppresses the duplicate bottom slot.
+    draw(style, seg(steps), true, async () => {}, "Checking", "m1");
+    expect(detailText()).toContain("Checking");
+    expect(slot()?.textContent).toBeUndefined();
   });
 });

@@ -67,6 +67,7 @@ func (h *Hub) conversationDeletedPush(m *Machine, id string) {
 	h.mu.Lock()
 	h.replay.DeleteConversation(owner, m.cfg.ID, id)
 	delete(h.deltas, key)
+	delete(h.deltaItems, key)
 	watchers := 0
 	for c := range h.clients {
 		c.mu.Lock()

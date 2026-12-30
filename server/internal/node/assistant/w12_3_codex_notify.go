@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"cmp"
 	"encoding/json"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
@@ -23,6 +24,7 @@ type W123CodexNotification struct {
 	turnError     json.RawMessage
 	itemType      string
 	itemID        string
+	itemPhase     string
 	itemText      string
 	itemChanges   []string
 	errorMsg      string
@@ -39,6 +41,7 @@ func ParseW123CodexNotification(params json.RawMessage) (W123CodexNotification, 
 		ThreadID string              `json:"threadId"`
 		Settings codex.SettingsEvent `json:"threadSettings"`
 		TurnID   string              `json:"turnId"`
+		ItemID   string              `json:"itemId"`
 		Delta    string              `json:"delta"`
 		Turn     struct {
 			ID     string          `json:"id"`
@@ -48,6 +51,7 @@ func ParseW123CodexNotification(params json.RawMessage) (W123CodexNotification, 
 		Item struct {
 			Type    string `json:"type"`
 			ID      string `json:"id"`
+			Phase   string `json:"phase"`
 			Text    string `json:"text"`
 			Changes []struct {
 				Path string `json:"path"`
@@ -76,7 +80,7 @@ func ParseW123CodexNotification(params json.RawMessage) (W123CodexNotification, 
 	return W123CodexNotification{
 		threadID: ev.ThreadID, settings: ev.Settings, turnID: ev.TurnID, delta: ev.Delta,
 		turnIDObj: ev.Turn.ID, turnStatus: ev.Turn.Status, turnError: ev.Turn.Error,
-		itemType: ev.Item.Type, itemID: ev.Item.ID, itemText: ev.Item.Text, itemChanges: changes,
+		itemType: ev.Item.Type, itemID: cmp.Or(ev.Item.ID, ev.ItemID), itemPhase: ev.Item.Phase, itemText: ev.Item.Text, itemChanges: changes,
 		errorMsg: ev.Error.Message, willRetry: ev.WillRetry, requestID: ev.RequestID,
 		inputTokens: ev.TokenUsage.Last.InputTokens, contextWindow: ev.TokenUsage.ModelContextWindow,
 	}, true
@@ -108,6 +112,9 @@ func (e W123CodexNotification) ItemType() string { return e.itemType }
 
 // ItemID returns the item id.
 func (e W123CodexNotification) ItemID() string { return e.itemID }
+
+// ItemPhase returns the item phase (e.g. "commentary" or "final_answer").
+func (e W123CodexNotification) ItemPhase() string { return e.itemPhase }
 
 // ItemText returns the item text.
 func (e W123CodexNotification) ItemText() string { return e.itemText }

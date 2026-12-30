@@ -10,6 +10,7 @@ type remoteEventItem struct {
 	Type     string `json:"type"`
 	ID       string `json:"id"`
 	ClientID string `json:"clientId"` // userMessage: the id its sender gave it
+	Phase    string `json:"phase"`    // agentMessage: "commentary" | "final_answer"
 	Text     string `json:"text"`
 	Changes  []struct {
 		Path string `json:"path"`

@@ -76,8 +76,8 @@ func (n *Node) watchFor(parent context.Context, id string, since int) (err error
 	defer func() {
 		n.deltaMu.Lock()
 		defer n.deltaMu.Unlock()
-		if text := n.execution().Output().Delta(id); err == nil && text != "" {
-			n.sendDelta(id, text)
+		if text, itemID := n.execution().Output().DeltaWithItem(id); err == nil && text != "" {
+			n.sendDeltaItem(id, text, itemID)
 		}
 	}()
 	_, dbHistory := n.codexSource(id)
