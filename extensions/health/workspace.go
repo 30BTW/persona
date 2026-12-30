@@ -15,26 +15,44 @@ const workspaceAction = "workspace.open"
 // key carries no health data or space selector. The host verifies the claim.
 const workspaceObject = wire.WorkspaceObjectRef("obj_9ee5fb38c5e2216e7263f928978c1eee")
 
-func offersWorkspace(req *ext.UIRequest, state string) bool {
-	if req.Contribution != homeUI || !slices.Contains(req.ConversationPresentations, wire.WorkspacePresentationPanel) {
-		return false
+func negotiateWorkspacePresentation(offered []wire.WorkspacePresentation) (wire.WorkspacePresentation, bool) {
+	if slices.Contains(offered, wire.WorkspacePresentationPanel) {
+		return wire.WorkspacePresentationPanel, true
+	}
+	if slices.Contains(offered, wire.WorkspacePresentationSheet) {
+		return wire.WorkspacePresentationSheet, true
+	}
+	return "", false
+}
+
+func offersWorkspace(req *ext.UIRequest, state string) (wire.WorkspacePresentation, bool) {
+	if req.Contribution != homeUI {
+		return "", false
+	}
+	presentation, ok := negotiateWorkspacePresentation(req.ConversationPresentations)
+	if !ok {
+		return "", false
 	}
 	route, err := healthapi.ParseRoute(state)
 	if err != nil {
-		return false
+		return "", false
 	}
 	switch route.Area {
 	case healthapi.AreaHome:
-		return true
+		return presentation, true
 	case healthapi.AreaIntake, healthapi.AreaStrength:
-		return areaAtRoot(route, state)
-	default:
-		return false
+		if areaAtRoot(route, state) {
+			return presentation, true
+		}
 	}
+	return "", false
 }
 
 func addWorkspaceButton(view *wire.View, req *ext.UIRequest) {
-	if len(view.Sections) == 0 || !offersWorkspace(req, view.State) {
+	if len(view.Sections) == 0 {
+		return
+	}
+	if _, ok := offersWorkspace(req, view.State); !ok {
 		return
 	}
 	summary := &view.Sections[0]
@@ -47,12 +65,13 @@ func addWorkspaceButton(view *wire.View, req *ext.UIRequest) {
 }
 
 func openWorkspace(req *ext.UIRequest) *wire.ActionResult {
-	if !offersWorkspace(req, req.State) {
+	presentation, ok := offersWorkspace(req, req.State)
+	if !ok {
 		return &wire.ActionResult{Toast: text(req.Locale, "toast.unknown_action")}
 	}
 	return &wire.ActionResult{Conversation: &wire.ConversationIntent{
 		Scope:        "health",
 		ObjectRef:    workspaceObject,
-		Presentation: wire.WorkspacePresentationPanel,
+		Presentation: presentation,
 	}}
 }
