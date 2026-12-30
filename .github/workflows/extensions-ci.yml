@@ -32,54 +32,107 @@ concurrency:
 jobs:
   select:
     name: Select changed extensions
-    runs-on: persona-linux-fast
+    runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       extensions: ${{ steps.pick.outputs.extensions }}
       has_extensions: ${{ steps.pick.outputs.has_extensions }}
       shared_changed: ${{ steps.pick.outputs.shared_changed }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
       - id: pick
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MANUAL_EXT: ${{ inputs.extension }}
+        shell: bash
         run: |
-          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
-          import json, os, subprocess
-          from pathlib import Path
+          python3 -I - <<'PY' | tee -a "$GITHUB_OUTPUT"
+          import json, os, subprocess, sys, tempfile
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import quote
+          from urllib.request import Request, urlopen
 
-          event = os.environ["EVENT_NAME"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          api = f"{os.environ['GITHUB_API_URL']}/repos/{repo}"
+
+          def get(path):
+              request = Request(f"{api}/{path}", headers={
+                  "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                  "Accept": "application/vnd.github+json",
+              })
+              with urlopen(request, timeout=20) as response:
+                  if response.status != 200:
+                      raise ValueError(f"Unexpected HTTP {response.status} for {path}")
+                  return json.load(response)
+
+          def git_paths(base, head):
+              print("Using a bare Git comparison for the event commits", file=sys.stderr)
+              with tempfile.TemporaryDirectory() as directory:
+                  def git(*args):
+                      return subprocess.check_output(["git", "-C", directory, *args])
+
+                  git("init", "--bare", "--quiet")
+                  # No wildcard fetch refspec. Authenticate lazy tree fetches too.
+                  git("config", "remote.origin.url", f"{os.environ['GITHUB_SERVER_URL']}/{repo}.git")
+                  git("config", "credential.helper", "!gh auth git-credential")
+                  fetch = ("fetch", "--no-tags", "--filter=tree:0")
+                  git(*fetch, "--depth=1", "origin", base, head)
+                  try:
+                      git("merge-base", base, head)
+                  except subprocess.CalledProcessError as error:
+                      if error.returncode != 1:
+                          raise
+                      git(*fetch, "--unshallow", "origin", base, head)
+                  raw = git("diff", "--name-only", "-z", f"{base}...{head}")
+                  return raw.decode("utf-8", "replace").split("\0")
+
+          def changed_paths(base, head):
+              pull = f"pulls/{os.environ['PR_NUMBER']}"
+              paths = set()
+              try:
+                  for page in range(1, 31):
+                      files = get(f"{pull}/files?per_page=100&page={page}")
+                      paths.update(file["filename"] for file in files)
+                      if len(files) < 100:
+                          # Files are served for the live PR. Reject stale or incomplete pages.
+                          current = get(pull)
+                          if (current["head"]["sha"] == head and current["base"]["sha"] == base
+                                  and len(paths) == current["changed_files"]):
+                              return paths
+                          break
+              except (URLError, OSError, ValueError, KeyError, TypeError) as error:
+                  print(f"Cannot verify PR files ({error})", file=sys.stderr)
+              # A full page 30 hits GitHub's 3,000-file limit, even without a next link.
+              return git_paths(base, head)
+
           manual = os.environ.get("MANUAL_EXT", "").strip()
           exts = set()
           shared = False
 
-          if event == "workflow_dispatch":
+          if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
               if manual:
-                  if not (Path("extensions") / manual).is_dir():
-                      raise SystemExit(f"extensions/{manual} does not exist")
+                  if manual in (".", "..") or "/" in manual:
+                      raise SystemExit("Expected a single extension id")
+                  try:
+                      entries = get(f"contents/extensions/{quote(manual)}?ref={os.environ['GITHUB_SHA']}")
+                  except HTTPError as error:
+                      if error.code == 404:
+                          raise SystemExit(f"extensions/{manual} does not exist")
+                      raise
+                  if not isinstance(entries, list):
+                      raise SystemExit(f"extensions/{manual} is not a directory")
                   exts.add(manual)
               shared = True
           else:
-              base = os.environ["BASE_SHA"]
               head = os.environ["HEAD_SHA"]
-              raw = subprocess.check_output(
-                  ["git", "diff", "--name-only", "-z", f"{base}...{head}"]
-              )
-              for entry in raw.split(b"\0"):
-                  if not entry:
-                      continue
-                  path = entry.decode("utf-8", "replace")
+              for path in changed_paths(os.environ["BASE_SHA"], head):
                   if path.startswith("extensions/"):
-                      parts = path.split("/")
-                      if len(parts) >= 2 and (Path("extensions") / parts[1]).is_dir():
-                          exts.add(parts[1])
+                      exts.add(path.split("/", 2)[1])
                   elif path.startswith((
                       "pluginkit/",
                       "tools/",
@@ -92,6 +145,12 @@ jobs:
                       ".github/workflows/extensions-publish.yml",
                   )):
                       shared = True
+
+              if exts:
+                  entries = get(f"contents/extensions?ref={head}")
+                  if not isinstance(entries, list) or len(entries) >= 1000:
+                      raise SystemExit("Cannot verify a complete extensions directory listing")
+                  exts.intersection_update(entry["name"] for entry in entries if entry["type"] == "dir")
 
           ordered = sorted(exts)
           print(f"extensions={json.dumps(ordered)}")
