@@ -78,6 +78,7 @@ class PairingCleanupTest {
 
     private val sensitivePairingPrefs = listOf(
         "persona_own_sends",
+        "conversation_widget_bindings",
         "assistant-failed-start",
         "closed_recaps",
         "auto_degraded_dismissed",
@@ -90,6 +91,14 @@ class PairingCleanupTest {
         check(
             app.getSharedPreferences("persona_own_sends", Application.MODE_PRIVATE).edit()
                 .putString("state_v1", """{"entries":[{"chat":"host-1/session-1","id":"msg-1","text":"sent body","image_count":0,"at":1000}],"restored":[]}""")
+                .commit(),
+        )
+        check(
+            app.getSharedPreferences("conversation_widget_bindings", Application.MODE_PRIVATE).edit()
+                .putString(
+                    "widget_101",
+                    """{"pairing":"space-a","machine_id":"peer-one","session_id":"conv-1","title_snapshot":"Planning Notes","kind":"assistant"}""",
+                )
                 .commit(),
         )
         check(

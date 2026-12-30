@@ -85,6 +85,87 @@ class ConversationWidgetSelectionTest {
     }
 
     @Test
+    fun prefsFailClosedForUnpairedBlankAndMismatchedPairings() {
+        val bindingA = ConversationWidgetBinding(
+            pairing = "space-a",
+            machineId = "peer-one",
+            sessionId = "conv-1",
+            titleSnapshot = "Quarterly Plan",
+            kind = ConversationWidgetKind.Assistant,
+        )
+        val bindingB = ConversationWidgetBinding(
+            pairing = "space-b",
+            machineId = "peer-two",
+            sessionId = "conv-2",
+            titleSnapshot = "Budget Review",
+            kind = ConversationWidgetKind.Leader,
+        )
+        val legacyEmptyBinding = ConversationWidgetBinding(
+            pairing = "",
+            machineId = "peer-one",
+            sessionId = "conv-legacy",
+            titleSnapshot = "Legacy Thread",
+            kind = ConversationWidgetKind.Assistant,
+        )
+        val legacyBlankBinding = ConversationWidgetBinding(
+            pairing = "   ",
+            machineId = "peer-one",
+            sessionId = "conv-blank",
+            titleSnapshot = "Blank Scope Thread",
+            kind = ConversationWidgetKind.Agent,
+        )
+
+        ConversationWidgetPrefs.save(context, 401, bindingA)
+        ConversationWidgetPrefs.save(context, 404, bindingB)
+
+        // Seed legacy unscoped entries directly on disk as older builds could have written.
+        val rawPrefs = context.applicationContext.getSharedPreferences(
+            ConversationWidgetPrefs.PREFS_NAME,
+            Context.MODE_PRIVATE,
+        )
+        assertTrue(
+            rawPrefs.edit()
+                .putString("widget_402", ConversationWidgetPrefs.encode(legacyEmptyBinding))
+                .putString("widget_403", ConversationWidgetPrefs.encode(legacyBlankBinding))
+                .commit(),
+        )
+
+        // Unpaired (null, empty, whitespace, or omitted activePairing) must fail closed.
+        for (unpairedScope in listOf(null, "", "   ")) {
+            assertNull(ConversationWidgetPrefs.read(context, 401, unpairedScope))
+            assertNull(ConversationWidgetPrefs.read(context, 402, unpairedScope))
+            assertNull(ConversationWidgetPrefs.read(context, 403, unpairedScope))
+            assertNull(ConversationWidgetPrefs.read(context, 404, unpairedScope))
+            assertTrue(ConversationWidgetPrefs.allBindings(context, unpairedScope).isEmpty())
+        }
+        assertNull(ConversationWidgetPrefs.read(context, 401))
+        assertTrue(ConversationWidgetPrefs.allBindings(context).isEmpty())
+
+        // Legacy empty/blank pairing bindings must be rejected even under an active pairing.
+        assertNull(ConversationWidgetPrefs.read(context, 402, "space-a"))
+        assertNull(ConversationWidgetPrefs.read(context, 403, "space-a"))
+        assertNull(ConversationWidgetPrefs.read(context, 402, "space-b"))
+        assertNull(ConversationWidgetPrefs.read(context, 403, "space-b"))
+
+        // Cross-account bindings must be isolated; same-account valid bindings read normally.
+        assertEquals(bindingA, ConversationWidgetPrefs.read(context, 401, "space-a"))
+        assertNull(ConversationWidgetPrefs.read(context, 404, "space-a"))
+        assertEquals(mapOf(401 to bindingA), ConversationWidgetPrefs.allBindings(context, "space-a"))
+
+        assertEquals(bindingB, ConversationWidgetPrefs.read(context, 404, "space-b"))
+        assertNull(ConversationWidgetPrefs.read(context, 401, "space-b"))
+        assertEquals(mapOf(404 to bindingB), ConversationWidgetPrefs.allBindings(context, "space-b"))
+
+        // Saving with blank pairing must not persist an unscoped record and must clear any stale binding.
+        ConversationWidgetPrefs.save(context, 405, legacyEmptyBinding)
+        assertFalse(rawPrefs.contains("widget_405"))
+        ConversationWidgetPrefs.save(context, 401, legacyBlankBinding)
+        assertFalse(rawPrefs.contains("widget_401"))
+        assertNull(ConversationWidgetPrefs.read(context, 401, "space-a"))
+        assertTrue(ConversationWidgetPrefs.allBindings(context, "space-a").isEmpty())
+    }
+
+    @Test
     @Config(shadows = [ShadowGlanceWidgetDeletion::class])
     fun receiversCleanUpOnDeletedAndMigrateOnRestored() {
         val bindingA = ConversationWidgetBinding("hub-a", "m1", "s1", "Alpha", ConversationWidgetKind.Assistant)

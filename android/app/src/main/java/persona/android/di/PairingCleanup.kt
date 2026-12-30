@@ -41,6 +41,7 @@ internal fun clearUnversionedPairingData(app: Application, disconnect: Boolean =
             "notify_recovery",
             "platform-entry",
             "main_chat_widget",
+            "conversation_widget_bindings",
             "assistant-failed-start",
             "closed_recaps",
             "auto_degraded_dismissed",

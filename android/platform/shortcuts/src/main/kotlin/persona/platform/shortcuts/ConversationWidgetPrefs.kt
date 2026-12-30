@@ -71,16 +71,20 @@ internal object ConversationWidgetPrefs {
         activePairing: String? = null,
     ): ConversationWidgetBinding? {
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return null
+        val scope = activePairing?.takeIf(String::isNotBlank) ?: return null
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val raw = prefs.getString(keyFor(appWidgetId), null) ?: return null
         val binding = decode(raw) ?: return null
-        val scope = activePairing?.takeIf(String::isNotBlank)
-        if (scope != null && binding.pairing.isNotBlank() && binding.pairing != scope) return null
+        if (binding.pairing.isBlank() || binding.pairing != scope) return null
         return binding
     }
 
     fun save(context: Context, appWidgetId: Int, binding: ConversationWidgetBinding) {
         if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return
+        if (binding.pairing.isBlank()) {
+            delete(context, intArrayOf(appWidgetId))
+            return
+        }
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit {
             val _ = putString(keyFor(appWidgetId), encode(binding))
@@ -129,15 +133,15 @@ internal object ConversationWidgetPrefs {
     }
 
     fun allBindings(context: Context, activePairing: String? = null): Map<Int, ConversationWidgetBinding> {
+        val scope = activePairing?.takeIf(String::isNotBlank) ?: return emptyMap()
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val scope = activePairing?.takeIf(String::isNotBlank)
         val result = LinkedHashMap<Int, ConversationWidgetBinding>()
         for ((key, value) in prefs.all) {
             if (!key.startsWith(KEY_PREFIX)) continue
             val id = key.removePrefix(KEY_PREFIX).toIntOrNull() ?: continue
             val raw = value as? String ?: continue
             val binding = decode(raw) ?: continue
-            if (scope != null && binding.pairing.isNotBlank() && binding.pairing != scope) continue
+            if (binding.pairing.isBlank() || binding.pairing != scope) continue
             result[id] = binding
         }
         return result
