@@ -78,6 +78,8 @@ func TestFeedReadsPlansInOneQuery(t *testing.T) {
 		}
 	}
 
+	// Counters start after fixture setup, whose broadcasts read plans too.
+	beforeOne, beforeBatch := st.one.Load(), st.batch.Load()
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/assistant/conversations/"+conversation+"/feed", nil))
 	if w.Code != http.StatusOK {
@@ -90,8 +92,8 @@ func TestFeedReadsPlansInOneQuery(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if one, batch := st.one.Load(), st.batch.Load(); one != 0 || batch != 1 {
-		t.Fatalf("%d TaskPlan and %d TaskPlansByID calls, want one TaskPlansByID", one, batch)
+	if one, batch := st.one.Load()-beforeOne, st.batch.Load()-beforeBatch; one != 0 || batch != 1 {
+		t.Fatalf("page feed: %d TaskPlan and %d TaskPlansByID calls, want one TaskPlansByID", one, batch)
 	}
 	if len(out.Items) != len(ids)+2 || len(out.Plans) != len(ids) {
 		t.Fatalf("%d items and %d plans, want %d and %d", len(out.Items), len(out.Plans), len(ids)+2, len(ids))

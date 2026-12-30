@@ -228,7 +228,6 @@ type fakeHub struct {
 	onSendOnce  func(f *fakeHub, p map[string]any) // runs under the fake's lock when a once-only send is accepted
 	onStart     func(f *fakeHub, p map[string]any) // runs (under the fake's lock) when session.start arrives, before slowStart blocks
 	down        map[string]bool                    // machines listed as not connected (devices.list) while f.devices is nil
-	downLists   map[string]int                     // and for how many more devices.list answers a machine is listed so
 	onList      func(f *fakeHub, machine string)   // runs (under the fake's lock) before a sessions.list is answered, which then sends the list as it left it
 	// onAssistantSend runs (under the fake's lock) when assistant.send arrives, before it is answered
 	onAssistantSend func(f *fakeHub, p map[string]any)
@@ -273,6 +272,18 @@ func (f *fakeHub) withMachine() *fakeHub {
 	f.hello.Assistant.MachineID = "server"
 	return f
 }
+
+// setMachineDown changes reachability and emits the production devices_changed event.
+func (f *fakeHub) setMachineDown(s *Service, machine string, down bool) {
+	f.mu.Lock()
+	if f.down == nil {
+		f.down = map[string]bool{}
+	}
+	f.down[machine] = down
+	f.mu.Unlock()
+	s.FleetEvent(context.Background(), assistantwire.EventDevicesChanged, nil)
+}
+
 func (f *fakeHub) Hello(context.Context) (Hello, error) {
 	f.mu.Lock()
 	h, in := f.hello, f.inbox
@@ -499,10 +510,7 @@ func (f *fakeHub) deviceCall(ctx context.Context, p DeviceCall) (json.RawMessage
 		if devices == nil {
 			devices = []Device{}
 			for _, id := range slices.Sorted(maps.Keys(f.sessions)) {
-				up := !f.down[id] && f.downLists[id] == 0
-				if f.downLists[id] > 0 {
-					f.downLists[id]--
-				}
+				up := !f.down[id]
 				devices = append(devices, Device{ID: id, Name: id, Online: up, Reachable: up})
 			}
 		}

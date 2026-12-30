@@ -297,12 +297,7 @@ func TestOwnerResultDurableHistoryPartialSeparation(t *testing.T) {
 			{ID: "u1", Seq: 1, TS: after, Role: "user", Kind: proto.KindText, Text: "supervision wake", Source: &proto.MessageSource{Kind: proto.SourceSupervision}},
 		}
 		seedDurableConversationSession(t, f, st, "server", todo.Origin, "h1", 100, 0, 1, items)
-		f.mu.Lock()
-		if f.down == nil {
-			f.down = map[string]bool{}
-		}
-		f.down["server"] = true
-		f.mu.Unlock()
+		f.setMachineDown(s, "server", true)
 
 		check(t, s, todo, conclusionInput{Reason: investigationAnswer}, true, false)
 	})

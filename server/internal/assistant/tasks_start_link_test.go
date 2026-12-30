@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -23,7 +24,7 @@ func linkHub(t *testing.T, wait time.Duration) (*Service, *fakeHub) {
 	f.mu.Lock()
 	f.devices = nil
 	f.slowStart = false
-	f.down, f.downLists = map[string]bool{}, map[string]int{}
+	f.down = map[string]bool{}
 	f.mu.Unlock()
 	s.taskRetry = wait
 	shorten(t, &taskReconnectPoll, 10*time.Millisecond)
@@ -33,7 +34,7 @@ func linkHub(t *testing.T, wait time.Duration) (*Service, *fakeHub) {
 
 // dropFirstStart makes the first session.start come back as a dropped link with box off line, back after back; then
 // (and on any later start) returns the session the fake normally answers. A later start runs as usual.
-func dropFirstStart(f *fakeHub, back time.Duration, then func(f *fakeHub, p map[string]any)) {
+func dropFirstStart(s *Service, f *fakeHub, back time.Duration, then func(f *fakeHub, p map[string]any)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	starts := 0
@@ -41,6 +42,7 @@ func dropFirstStart(f *fakeHub, back time.Duration, then func(f *fakeHub, p map[
 		if starts++; starts == 1 {
 			f.down["box"] = true
 			f.failStart = rpc.ErrDropped
+			s.FleetEvent(context.Background(), assistantwire.EventDevicesChanged, nil)
 			time.AfterFunc(back, func() {
 				f.mu.Lock()
 				f.down["box"] = false
@@ -48,6 +50,7 @@ func dropFirstStart(f *fakeHub, back time.Duration, then func(f *fakeHub, p map[
 					then(f, p)
 				}
 				f.mu.Unlock()
+				s.FleetEvent(context.Background(), assistantwire.EventDevicesChanged, nil)
 			})
 			return
 		}
@@ -90,7 +93,7 @@ func noHealthRecord(t *testing.T, s *Service) {
 func TestTaskStartRetriesOnceTheLinkIsBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, f := linkHub(t, 5*time.Second)
-		dropFirstStart(f, 200*time.Millisecond, nil)
+		dropFirstStart(s, f, 200*time.Millisecond, nil)
 		begun := time.Now()
 		todo := startReconcileTask(t, s, "box", machineFixed)
 		waitFor(t, "the retried start to link", func() bool { return len(todoNow(s, todo.ID).Agents) == 1 })
@@ -116,7 +119,7 @@ func TestTaskStartRetriesOnceTheLinkIsBack(t *testing.T) {
 func TestTaskStartAdoptsTheSessionOnceTheLinkIsBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, f := linkHub(t, 5*time.Second)
-		dropFirstStart(f, 1500*time.Millisecond, func(f *fakeHub, p map[string]any) { // after the first look found nothing
+		dropFirstStart(s, f, 1500*time.Millisecond, func(f *fakeHub, p map[string]any) { // after the first look found nothing
 			id, _ := p["session_id"].(string)
 			f.sessions["box"] = []proto.Session{builtSession("box", id)}
 		})
@@ -137,7 +140,7 @@ func TestTaskStartAdoptsTheSessionOnceTheLinkIsBack(t *testing.T) {
 func TestTaskStartFailsAsLinkDownWhenItDoesNotComeBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, f := linkHub(t, 300*time.Millisecond)
-		dropFirstStart(f, time.Hour, nil)
+		dropFirstStart(s, f, time.Hour, nil)
 		todo := startReconcileTask(t, s, "box", machineFixed)
 		waitFor(t, "the task to fail", func() bool { return todoNow(s, todo.ID).DoneAt != nil })
 		got := todoNow(s, todo.ID)
@@ -178,7 +181,11 @@ func TestTaskStartWaitWithTheMachineGoneRetriesOnceItIsBack(t *testing.T) {
 		starts := 0
 		f.onStart = func(f *fakeHub, _ map[string]any) {
 			if starts++; starts == 1 {
-				f.downLists["box"] = 1 // off line when the hub looks after the wait, back when it looks again
+				f.down["box"] = true // hold the start until the wait times out, then let the machine list show offline
+				time.AfterFunc(0, func() {
+					s.FleetEvent(context.Background(), assistantwire.EventDevicesChanged, nil)
+				})
+				time.AfterFunc(5*time.Second+time.Second, func() { f.setMachineDown(s, "box", false) })
 				return
 			}
 			f.slowStart = false
@@ -199,7 +206,7 @@ func TestTaskStartLinkDropWaitsOutTheNodesStartBeforeRetrying(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, f := linkHub(t, 5*time.Second)
 		nodeStartBudget = 4 * time.Second // longer than both looks (1 s each) and the reconnect
-		dropFirstStart(f, 100*time.Millisecond, nil)
+		dropFirstStart(s, f, 100*time.Millisecond, nil)
 		startID := nodeBuildsFirstStart(f, 3*time.Second) // 3 s in: after both 1 s looks, within its own budget
 		todo := startReconcileTask(t, s, "box", machineFixed)
 		waitFor(t, "the first session to be adopted", func() bool { return len(todoNow(s, todo.ID).Agents) == 1 })
@@ -218,7 +225,7 @@ func TestTaskStartLinkDropWithFailedPreStartListAdoptsExactSession(t *testing.T)
 	synctest.Test(t, func(t *testing.T) {
 		s, f := linkHub(t, 5*time.Second)
 		nodeStartBudget = 4 * time.Second
-		dropFirstStart(f, 100*time.Millisecond, nil)
+		dropFirstStart(s, f, 100*time.Millisecond, nil)
 		f.mu.Lock()
 		f.sessionsFail["box"] = 1 // the list immediately before session.start fails; later lists work
 		f.mu.Unlock()
@@ -276,7 +283,7 @@ func TestTaskStartLinkDropWithoutSnapshotOrExactIDWaitsForBudget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, f := linkHub(t, 5*time.Second)
 		nodeStartBudget = 2 * time.Second
-		dropFirstStart(f, 100*time.Millisecond, nil)
+		dropFirstStart(s, f, 100*time.Millisecond, nil)
 		f.mu.Lock()
 		f.sessionsFail["box"] = 1
 		f.launcherList = []proto.Launcher{{Name: "codex", Agent: "codex"}}

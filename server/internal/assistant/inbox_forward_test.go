@@ -441,12 +441,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 		todo := agentTask(t, s, f)
 		setTodoPRURL(s, "https://github.com/example/repo/pull/404", todo)
 		// Mark machine offline.
-		f.mu.Lock()
-		if f.down == nil {
-			f.down = map[string]bool{}
-		}
-		f.down["box"] = true
-		f.mu.Unlock()
+		f.setMachineDown(s, "box", true)
 		it := &record.InboxItem{
 			ID: "github:pr404", Source: "github", Kind: KindMention, Title: "PR #404", Sender: "reviewer",
 			Preview: "CI failing", Last: "c1", UpdatedAt: time.Now(),
@@ -689,9 +684,7 @@ func TestInboxTodoForwardSendUnknownRetriesSameClientIDWithoutFallback(t *testin
 	}
 
 	// Pass 2: machine temporarily offline while previous send is uncertain -> STILL no duplicate supervisor fallback.
-	f.mu.Lock()
-	f.down = map[string]bool{"box": true}
-	f.mu.Unlock()
+	f.setMachineDown(s, "box", true)
 	s.forwardInboxToTodos(ctx)
 	if hasFallbackDelivery(s, f, "conv1", it.ID) {
 		t.Fatal("offline retry after sendUnknown must NOT emit duplicate supervisor fallback")
@@ -699,9 +692,9 @@ func TestInboxTodoForwardSendUnknownRetriesSameClientIDWithoutFallback(t *testin
 
 	// Pass 3: machine back online and idempotent retry succeeds -> resolves with same client_msg_id and commits.
 	f.mu.Lock()
-	f.down["box"] = false
 	f.failSend = nil
 	f.mu.Unlock()
+	f.setMachineDown(s, "box", false)
 	s.forwardInboxToTodos(ctx)
 	if it.TodoForward == nil || it.TodoForward.Status != TodoForwardSent || it.TodoForward.SessionID != "sec00001" {
 		t.Fatalf("expected uncertain delivery to resolve to forwarded, got %+v", it.TodoForward)

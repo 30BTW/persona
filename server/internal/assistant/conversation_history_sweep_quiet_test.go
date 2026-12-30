@@ -178,12 +178,7 @@ func (q *quietSweep) start() {
 
 // setDown takes the computer off the hub (down) or brings it back.
 func (q *quietSweep) setDown(down bool) {
-	q.f.mu.Lock()
-	defer q.f.mu.Unlock()
-	if q.f.down == nil {
-		q.f.down = map[string]bool{}
-	}
-	q.f.down["server"] = down
+	q.f.setMachineDown(q.s, "server", down)
 }
 
 // tell is the node telling the manager of new lines in id (a session.items event).

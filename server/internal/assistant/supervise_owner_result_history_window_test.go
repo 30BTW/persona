@@ -591,12 +591,7 @@ func TestOwnerResultHistoryOlderThan32TurnsRefusalInvariants(t *testing.T) {
 		items, seq := makeOwnerResultWakeRound(1, after, todo.Origin, turnID, investigationAnswer)
 		items, seq = appendFillerTurns(items, seq, after.Add(10*time.Second), 40, "tail")
 		seedDurableConversationSession(t, f, st, "server", todo.Origin, "h1", 230, 0, seq-1, items)
-		f.mu.Lock()
-		if f.down == nil {
-			f.down = map[string]bool{}
-		}
-		f.down["server"] = true
-		f.mu.Unlock()
+		f.setMachineDown(s, "server", true)
 
 		delivery, err := s.checkOwnerResultBeforeAccept(t.Context(), todo.Origin, todoNow(s, todo.ID), conclusionInput{})
 		if delivery != nil || !errors.Is(err, errOwnerResultNeedsReview) {
