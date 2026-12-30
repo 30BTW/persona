@@ -415,15 +415,21 @@ func (w *visitorWorld) run(id string) string {
 
 // followUp is the id of the follow-up session scheduled with args (a new conversation's, an hour on, by default).
 func (w *visitorWorld) followUp(session, args string) (string, string) {
+	id, out, _ := w.followUpResult(session, args)
+	return id, out
+}
+
+// followUpResult additionally reports whether the schedule call was refused before scheduling.
+func (w *visitorWorld) followUpResult(session, args string) (id, out string, refused bool) {
 	w.t.Helper()
 	at := time.Now().Add(time.Hour).Format(time.RFC3339)
-	out, refused := w.on(session, session, true).Call("schedule_followup", strings.Replace(args, "{", `{"at":"`+at+`","new_conversation":true,`, 1))
+	out, refused = w.on(session, session, true).Call("schedule_followup", strings.Replace(args, "{", `{"at":"`+at+`","new_conversation":true,`, 1))
 	for _, word := range strings.Fields(out) {
 		if strings.HasPrefix(word, "fu_") && !refused {
-			return strings.TrimRight(word, ".,;:"), out
+			return strings.TrimRight(word, ".,;:"), out, false
 		}
 	}
-	return "", out
+	return "", out, refused
 }
 
 func must(t testing.TB, err error) {

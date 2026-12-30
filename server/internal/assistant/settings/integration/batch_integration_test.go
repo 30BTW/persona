@@ -311,7 +311,7 @@ func TestPersonaSettingsBatchMultiKeyAndMixedTrustAtomicApply(t *testing.T) {
 	for _, want := range []string{
 		"Apply 5 setting changes:",
 		"1. ", "2. ", "3. ", "4. ", "5. ",
-		"sandbox -> prompt",
+		"sandbox → prompt",
 		guidance,
 		"Work Box", "/srv/dev/projects/demo",
 		"retired-node", "/srv/old/app",

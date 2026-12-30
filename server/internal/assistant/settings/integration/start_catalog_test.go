@@ -146,28 +146,42 @@ func TestStartCatalogMatchesRecordedOrigin(t *testing.T) {
 				err = json.Unmarshal(raw, &reply)
 				return reply, err
 			}
-			snapshot := func() ([]string, string) {
+			// snapshot returns the complete catalog digest and the direct-surface digest the resident
+			// process probe compares against. The probe is a CatalogOnly request, so its digest covers only
+			// tools that are advertised directly (DeferLoading == false), not the deferred remainder.
+			snapshot := func() ([]string, string, string) {
 				t.Helper()
 				reply, err := discover(ctx, assistantwire.MCPToolsQuery{
 					SessionID: wireids.SessionID(session), Assistant: true, CallerCwd: cwd, WithVisibility: true,
 				})
-				digest, _ := localext.Probe(ctx, discover, session, cwd, "", false)
-				if err != nil || reply.Error != "" || len(reply.Tools) == 0 || digest == "" || digest != reply.CatalogDigest {
-					t.Fatalf("discovery: %v, reply error %q, %d tools, list digest %q, probe digest %q",
-						err, reply.Error, len(reply.Tools), reply.CatalogDigest, digest)
+				if err != nil || reply.Error != "" || len(reply.Tools) == 0 {
+					t.Fatalf("discovery: %v, reply error %q, %d tools", err, reply.Error, len(reply.Tools))
+				}
+				probeDigest, answered := localext.Probe(ctx, discover, session, cwd, "", false)
+				if !answered || probeDigest == "" {
+					t.Fatalf("catalog probe did not answer: %q", probeDigest)
+				}
+				directDigest := exttools.EagerCatalogDigest(reply.Tools)
+				if directDigest == "" || probeDigest != directDigest {
+					t.Fatalf("probe digest %q does not match the direct-tool digest %q over %d tools",
+						probeDigest, directDigest, len(reply.Tools))
+				}
+				fullDigest, err := exttools.CatalogDigest(reply.Tools)
+				if err != nil || fullDigest == "" {
+					t.Fatalf("full catalog digest: %v", err)
 				}
 				names := make([]string, 0, len(reply.Tools))
 				for _, tool := range reply.Tools {
 					names = append(names, tool.Name)
 				}
 				slices.Sort(names)
-				return names, digest
+				return names, fullDigest, directDigest
 			}
 
 			var launchNames []string
 			var launchDigest string
 			hub.during[tc.requestedID] = func() {
-				launchNames, launchDigest = snapshot()
+				launchNames, _, launchDigest = snapshot()
 				if tc.space != "" {
 					legacy, err := discover(ctx, assistantwire.MCPToolsQuery{SessionID: wireids.SessionID(session), Assistant: true})
 					must(t, err)
@@ -197,12 +211,12 @@ func TestStartCatalogMatchesRecordedOrigin(t *testing.T) {
 			fleet.trustSettingsTestHub.mu.Unlock()
 			fleet.mu.Unlock()
 			recorded = true
-			names, digest := snapshot()
+			names, fullDigest, digest := snapshot()
 			if !slices.Equal(launchNames, names) {
 				t.Errorf("tool names during start: %v\nafter start: %v", launchNames, names)
 			}
 			if launchDigest != digest {
-				t.Errorf("catalog digest during start %q, after %q", launchDigest, digest)
+				t.Errorf("direct-tool digest during start %q, after %q", launchDigest, digest)
 			}
 			want := map[string]bool{
 				hometerm.ToolName:              tc.ownerTools,
@@ -222,9 +236,15 @@ func TestStartCatalogMatchesRecordedOrigin(t *testing.T) {
 			}
 
 			ext.installed.Store(true)
-			installed, changed := snapshot()
-			if !slices.Contains(installed, launchCatalogExtensionTool) || changed == digest {
-				t.Fatalf("extension tool install did not change the catalog digest %q", digest)
+			installed, installedFull, installedDirect := snapshot()
+			if !slices.Contains(installed, launchCatalogExtensionTool) {
+				t.Fatalf("extension tool %q missing after install: %v", launchCatalogExtensionTool, installed)
+			}
+			if installedFull == fullDigest {
+				t.Fatalf("deferred extension tool did not change the full catalog digest %q", fullDigest)
+			}
+			if installedDirect != digest {
+				t.Fatalf("deferred extension tool changed the direct-tool probe digest %q -> %q", digest, installedDirect)
 			}
 		})
 	}

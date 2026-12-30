@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
 type codePlanTestConnector struct {
@@ -159,10 +160,27 @@ func TestCodeModeTaskUpdateFromAdvertisedCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskIndex := slices.IndexFunc(directory.Tools, func(tool proto.Tool) bool { return tool.Name == "task_update" })
-	legacy := slices.ContainsFunc(directory.Tools, func(tool proto.Tool) bool { return tool.Name == "todo_update" })
-	if directory.CodeModeLevel != assistantwire.CodeModeLevelPrimary || !directory.SOTASurface || taskIndex < 0 || legacy {
-		t.Fatalf("unexpected directory: level=%q compact=%t task found=%t legacy present=%t",
-			directory.CodeModeLevel, directory.SOTASurface, taskIndex >= 0, legacy)
+	var todoGet, todoUpdate []proto.Tool
+	for _, tool := range directory.Tools {
+		switch tool.Name {
+		case "todo_get":
+			todoGet = append(todoGet, tool)
+		case "todo_update":
+			todoUpdate = append(todoUpdate, tool)
+		}
+	}
+	if directory.CodeModeLevel != assistantwire.CodeModeLevelPrimary || !directory.SOTASurface || taskIndex < 0 ||
+		len(todoGet) != 1 || len(todoUpdate) != 1 {
+		t.Fatalf("unexpected directory: level=%q compact=%t task found=%t todo_get=%d todo_update=%d",
+			directory.CodeModeLevel, directory.SOTASurface, taskIndex >= 0, len(todoGet), len(todoUpdate))
+	}
+	if !todoGet[0].DeferLoading || !todoUpdate[0].DeferLoading {
+		t.Fatalf("todo_get and todo_update must stay deferred, got %+v / %+v", todoGet[0], todoUpdate[0])
+	}
+	for _, tool := range directory.Tools {
+		if toolfold.LegacyTaskTool(tool.Name) && tool.Name != "todo_get" && tool.Name != "todo_update" {
+			t.Fatalf("legacy task tool %q must be omitted from the compact catalog", tool.Name)
+		}
 	}
 	if access := directory.Tools[taskIndex].Access; access != proto.ToolAccessWrite {
 		t.Fatalf("task_update access = %q, want write", access)

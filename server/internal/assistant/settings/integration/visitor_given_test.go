@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -302,13 +303,14 @@ func TestAVisitorsFollowUpRunsOnTheOwnersHiddenDefault(t *testing.T) {
 	for _, c := range []struct {
 		name, launcher, args string
 		old, runs            bool
+		scheduleRejected     bool
 	}{
-		{"claude, nothing named", "claude", `{"title":"t","prompt":"look again"}`, false, true},
-		{"codex, nothing named", "codex", `{"title":"t","prompt":"look again"}`, false, true},
-		{"the default by name", "codex", `{"title":"t","prompt":"look again","launcher":"codex"}`, false, false},
-		{"another by name", "claude", `{"title":"t","prompt":"look again","launcher":"codex"}`, false, false},
-		{"an effort alone", "codex", `{"title":"t","prompt":"look again","effort":"high"}`, false, false},
-		{"a computer that is too old, nothing named", "codex", `{"title":"t","prompt":"look again"}`, true, false},
+		{"claude, nothing named", "claude", `{"title":"t","prompt":"look again"}`, false, true, false},
+		{"codex, nothing named", "codex", `{"title":"t","prompt":"look again"}`, false, true, false},
+		{"the default by name", "codex", `{"title":"t","prompt":"look again","launcher":"codex"}`, false, false, false},
+		{"another by name", "claude", `{"title":"t","prompt":"look again","launcher":"codex"}`, false, false, true},
+		{"an effort alone", "codex", `{"title":"t","prompt":"look again","effort":"high"}`, false, false, false},
+		{"a computer that is too old, nothing named", "codex", `{"title":"t","prompt":"look again"}`, true, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			w, devices, _ := refusalWorld(t)
@@ -332,6 +334,45 @@ func TestAVisitorsFollowUpRunsOnTheOwnersHiddenDefault(t *testing.T) {
 			}
 			w.devices = func() assistant.Devices { return on }
 			w.restart(w.db)
+			if c.scheduleRejected {
+				// A hidden launcher can be inherited from the saved default but never newly selected.
+				// The check binds the owner too, so both calls fail before a task is stored or sent.
+				taskCount := func() int {
+					code, body := w.request(http.MethodGet, "/api/v1/assistant/tasks", "")
+					if code != http.StatusOK {
+						t.Fatalf("list tasks: %d %s", code, body)
+					}
+					var listed struct {
+						Tasks []json.RawMessage `json:"tasks"`
+					}
+					if err := json.Unmarshal([]byte(body), &listed); err != nil {
+						t.Fatalf("list tasks: %v (%s)", err, body)
+					}
+					return len(listed.Tasks)
+				}
+				before := taskCount()
+				sent := ""
+				w.hub.on(func(method, session string) {
+					if method == assistant.DeviceAssistantSend {
+						sent = session
+					}
+				}, nil)
+				for _, who := range []string{w.full, "owner-main"} {
+					id, out, refused := w.followUpResult(who, c.args)
+					if !refused || id != "" {
+						t.Errorf("%s: %s schedule was not refused before saving (refused=%v, id=%q): %s",
+							c.name, who, refused, id, out)
+					}
+				}
+				if after := taskCount(); after != before {
+					t.Errorf("%s: task count changed %d -> %d after the refused schedule", c.name, before, after)
+				}
+				if sent != "" {
+					t.Errorf("%s: a send reached the computer after the refused schedule: %s", c.name, sent)
+				}
+				w.hub.on(nil, nil)
+				return
+			}
 			start := func(who string) (sent, body string) {
 				id, out := w.followUp(who, c.args)
 				if id == "" {
