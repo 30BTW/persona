@@ -3,6 +3,7 @@ package searchindex
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -71,19 +72,29 @@ func (c *Component) SetPressureCheck(fn func(context.Context) bool) {
 // paused reports whether background index work should yield now: a foreground history read is active, a
 // pressure hold is in effect, or the explicit pressure signal or background database pool says the database is loaded.
 func (c *Component) paused(ctx context.Context) bool {
+	return c.pauseReason(ctx) != nil
+}
+
+// Keep the cause with this yield, even if another caller updates the cached sample.
+var errHostPressureYielded = fmt.Errorf("host pressure: %w", errSearchYielded)
+
+func (c *Component) pauseReason(ctx context.Context) error {
 	now := time.Now()
 	c.search.mu.Lock()
 	active := c.search.foreground > 0
 	until := c.search.pressureUntil
 	check := c.search.pressureCheck
 	c.search.mu.Unlock()
-	if active || now.Before(until) {
-		return true
+	if active || now.Before(until) || (check != nil && check(ctx)) {
+		return errSearchYielded
 	}
-	if check != nil && check(ctx) {
-		return true
+	if c.hostPressurePaused(ctx) {
+		return errHostPressureYielded
 	}
-	return c.searchLoadPressure(ctx)
+	if c.searchLoadPressure(ctx) {
+		return errSearchYielded
+	}
+	return nil
 }
 
 // searchLoadPressure checks, for a real database store, the background pool's saturation: a saturated foreground pool
@@ -106,8 +117,14 @@ func (c *Component) searchLoadPressure(ctx context.Context) bool {
 }
 
 // yieldNext returns how long a paused sweep waits before trying again.
-func (c *Component) yieldNext() time.Duration {
-	return searchYieldAfter
+// Only a host-pressure yield overrides shorter deadlines and suppresses wake-ups.
+func (c *Component) yieldNext(next time.Duration, reason error) (delay time.Duration, suppressWake bool) {
+	if errors.Is(reason, errHostPressureYielded) {
+		if d := c.hostPressureBackoffDelay(); d > 0 {
+			return d, true
+		}
+	}
+	return min(next, searchYieldAfter), false
 }
 
 // notePressure records a database-pressure symptom from a background write: subsequent background work yields for

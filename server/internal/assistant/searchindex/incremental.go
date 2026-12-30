@@ -326,8 +326,8 @@ func (s *Component) verifyPrefix(ctx context.Context, st indexStore, machine, se
 		if err := ctx.Err(); err != nil {
 			return nil, state, err
 		}
-		if s.paused(ctx) {
-			return nil, state, errSearchYielded
+		if err := s.pauseReason(ctx); err != nil {
+			return nil, state, err
 		}
 		// Stored index stream.
 		if len(state.stored) == 0 && !state.storedDone {
@@ -686,8 +686,8 @@ func (s *Component) applyPageChunksCursor(ctx context.Context, st indexStore, c 
 		if err := ctx.Err(); err != nil {
 			return cur, false, err
 		}
-		if s.paused(ctx) {
-			return cur, false, errSearchYielded
+		if err := s.pauseReason(ctx); err != nil {
+			return cur, false, err
 		}
 		if i > 0 && time.Since(start) >= s.search.readBudget() {
 			return cur, false, errSearchBudget
@@ -769,8 +769,8 @@ func (s *Component) searchReadIncrementalCursor(ctx context.Context, st searchSt
 		if err := ctx.Err(); err != nil {
 			return cur, false, err
 		}
-		if s.paused(ctx) {
-			return cur, false, errSearchYielded
+		if err := s.pauseReason(ctx); err != nil {
+			return cur, false, err
 		}
 		if err := s.host.ConversationAvailable(ctx, machine, session); err != nil {
 			return cur, false, err
@@ -851,8 +851,8 @@ func (s *Component) searchReadIncrementalCursor(ctx context.Context, st searchSt
 		s.noteFrozenPrefix(k, cur.history)
 		hasCursor = true
 		if done {
-			if s.paused(ctx) {
-				return cur, false, errSearchYielded
+			if err := s.pauseReason(ctx); err != nil {
+				return cur, false, err
 			}
 			return cur, true, nil
 		}
@@ -862,8 +862,8 @@ func (s *Component) searchReadIncrementalCursor(ctx context.Context, st searchSt
 			}
 			return cur, false, err
 		}
-		if s.paused(ctx) {
-			return cur, false, errSearchYielded
+		if err := s.pauseReason(ctx); err != nil {
+			return cur, false, err
 		}
 		if time.Since(start) >= s.search.readBudget() {
 			return cur, false, errSearchBudget
