@@ -140,10 +140,10 @@ func NodeUpdateRelay(w http.ResponseWriter, r *http.Request, deps NodeUpdateDeps
 	apierr.WriteJSON(w, out)
 }
 
-// nodeUpdateCommitLimit bounds a relayed node.update.commit: nodeupdate.CommitWait (4 min 40 s) and 10 s more. The
+// nodeUpdateCommitLimit bounds a relayed node.update.commit: nodeupdate.CommitWait (6 min 10 s) and 10 s more. The
 // hub's program does not link the node's update code (depguard), so TestNodeUpdateRelayWaitsForCommit holds this
 // above CommitWait instead.
-const nodeUpdateCommitLimit = 4*time.Minute + 50*time.Second
+const nodeUpdateCommitLimit = 6*time.Minute + 20*time.Second
 
 // NodeUpdateRelayLimit bounds one relayed call. The node answers node.update.commit once the upload passed its
 // self-checks, which a scan of a new file can hold for a minute each (nodeupdate.CommitWait): cut off sooner, the

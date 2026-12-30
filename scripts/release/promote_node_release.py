@@ -22,9 +22,10 @@ from pinned_node_release import validate_target, validate_candidate
 from node_relay_retry import request, transient
 
 # How long to read the relayed node.update.commit. The node answers it only after the upload's first-run self-checks,
-# so the Hub's relay holds it for nodeupdate.CommitWait() + 10 s (node_update_relay.go, 4 min 50 s). Reading for less
-# takes a slow answer for a lost one, and a failed check then ends as `no target handshake` (#12670).
-COMMIT_WAIT = 300
+# backup pre-warm/check, and watchdog readiness wait, so the Hub's relay holds it for nodeupdate.CommitWait() + 10 s
+# (node_update_relay.go, 6 min 20 s). Reading for less takes a slow answer for a lost one, and a failed check then ends
+# as `no target handshake` (#12670, #50427).
+COMMIT_WAIT = 390
 
 def _sha256_file(path):
     hasher = hashlib.sha256()
