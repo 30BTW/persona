@@ -64,6 +64,17 @@ func (l *Linker) TaskOf(it *record.InboxItem) (todo string) {
 	return todo
 }
 
+// KindOf returns the current item's kind, "" when the item is gone.
+func (l *Linker) KindOf(id string) string {
+	var kind string
+	l.book.Step(func(b *ledger.Step) {
+		if it := b.Item(id); it != nil {
+			kind = it.Kind
+		}
+	})
+	return kind
+}
+
 // PRsNow is the PRs the item id is about now or, once it left the Inbox, the ones carried (else its url).
 func (l *Linker) PRsNow(id, url string, carried ...string) (prs []string) {
 	l.book.Step(func(b *ledger.Step) {

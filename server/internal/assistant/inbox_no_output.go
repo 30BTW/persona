@@ -8,6 +8,7 @@ import (
 	"time"
 
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
+	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
@@ -25,7 +26,7 @@ func inboxUnhandledSignal(e turns.TaskInboxEvent) superviseSignal {
 // after a restart. It never blindly repeats a send whose outcome is unknown.
 func (s *Service) recoverTaskInboxEvents(ctx context.Context) {
 	for _, e := range s.tasks.turns.UnresolvedInboxEvents(ctx) {
-		s.signal(inboxUnhandledSignal(e))
+		s.raiseInboxEventFailure(ctx, e)
 	}
 }
 
@@ -101,7 +102,25 @@ func (s *Service) taskInboxTurnEnded(ctx context.Context, t Todo, last proto.Ses
 		}
 	}
 	for _, e := range failed {
-		s.signal(inboxUnhandledSignal(e))
+		s.raiseInboxEventFailure(ctx, e)
 	}
 	return matched
+}
+
+// raiseInboxEventFailure retires read-only PR events without waking the supervisor; blocking events escalate (#draft-pr-noise).
+func (s *Service) raiseInboxEventFailure(ctx context.Context, e turns.TaskInboxEvent) {
+	t, ok := s.todoNow(e.Todo)
+	if !ok {
+		s.signal(inboxUnhandledSignal(e))
+		return
+	}
+	wait, _ := todobook.InboxForwardWait(t)
+	if !s.inboxLinks().FailedEventRetire(e.Inbox.Item, s.inboxLinks().KindOf(e.Inbox.Item), e.Inbox.URL, e.Inbox.PRs,
+		needsUserWakeEligible(t), func(u string) bool { return inboxlink.PRStatusUrgent(todobook.PrFacts(t, u)) }, wait) {
+		s.signal(inboxUnhandledSignal(e))
+		return
+	}
+	if _, err := s.tasks.turns.RemoveInboxEvent(ctx, e.ID); err != nil {
+		s.logf("task %s: retire read-only inbox event: %v", t.ID, err)
+	}
 }

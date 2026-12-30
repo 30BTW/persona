@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxfollow/inboxfollowadapt"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -212,7 +213,7 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 			return false
 		}
 		if sent, was := it.Forwarded(); was && sent.TodoID == it.Todo() {
-			if wait, _ := inboxForwardWait(t); len(prs) == 0 || taskapp.WaitsOnPR(wait, it.Kind(), prs, excludedOf[t.ID]) {
+			if wait, _ := todobook.InboxForwardWait(t); len(prs) == 0 || taskapp.WaitsOnPR(wait, it.Kind(), prs, excludedOf[t.ID]) {
 				return false
 			}
 		}

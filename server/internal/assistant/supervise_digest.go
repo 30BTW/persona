@@ -22,7 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
-	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/closeout"
@@ -1198,7 +1197,6 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		return prompts.SuperviseEntry{}, false, false
 	}
 	var replyAsk acceptance.Ask
-	var draft *stages.TodoPRStatus
 	if g.Kind == sigReport && strings.HasPrefix(g.Key, "promise:") && !s.outboundSignalHolds(ctx, g) {
 		return prompts.SuperviseEntry{}, false, false
 	}
@@ -1243,18 +1241,8 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		if !s.stuckSignalHolds(ctx, g) {
 			return prompts.SuperviseEntry{}, false, false // moving again, taken up, or another stretch by now
 		}
-	case sigDraftPR:
-		if t.PRURL != g.PRURL && !slices.Contains(t.PRs, g.PRURL) {
-			return prompts.SuperviseEntry{}, false, false
-		}
-		draft = todobook.PrFacts(t, g.PRURL)
-		if draft == nil || draft.State != "open" || !draft.Draft || !draft.Own || draft.HeadOID == "" ||
-			g.Key != draft.URL+"@"+draft.HeadOID || draft.CheckedAt.IsZero() || !s.stagePRDelivers(ctx, t.ID, draft.URL) {
-			return prompts.SuperviseEntry{}, false, false
-		}
-		if age := time.Since(draft.CheckedAt); age < 0 || age > triagePRStatusFreshFor {
-			return prompts.SuperviseEntry{}, false, false
-		}
+	case sigDraftPR: // retired (#draft-pr-noise): old queued signals are moot and acknowledged
+		return prompts.SuperviseEntry{}, false, false
 	case sigDecisionReply:
 		a, ok := s.accept.Ask(t.ID)
 		if !ok || a.AgentReply == nil || !triedQueued && !g.queuedCopy && !a.AgentReply.ToldAt.IsZero() || a.ReplyKey() != g.Key || a.Stale(taskFacts(t)) {
@@ -1567,10 +1555,6 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		} else {
 			e.Detail = note
 		}
-	}
-	if draft != nil {
-		e.Detail = prompts.RenderDraftPR(prompts.DraftPR{Language: answerLanguage(string(s.botLang(ctx))),
-			URL: draft.URL, Head: draft.HeadOID})
 	}
 	if estimateBrief != nil {
 		e.Detail = prompts.RenderEstimateDue(prompts.EstimateDue{Language: answerLanguage(string(s.botLang(ctx))),

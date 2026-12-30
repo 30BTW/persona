@@ -118,7 +118,11 @@ it to another task, and a mail about no such object counts the pull and merge re
 task delivering one of them before any task waiting on it, and never reaches a task through an issue its text links (`docs/assistant/todos.md`, "Parked tasks"). A comment on a pull request
 or a change from another connector reaches the supervisor for verification while the matched task is parked.
 It does not restart the worker or end parking. Active work may receive relevant updates directly; a stopped Agent
-or failed delivery falls back to the supervisor. If neither delivery can be arranged, the item stays in Needs you. Existing Lark topic links keep their verified topic routing.
+or failed delivery falls back to the supervisor for blocking events (conflicts, failed CI, deployment skips,
+changes requested, terminal states), explicit wait hits and owner decisions. Ordinary read-only PR activity
+(discussion, review requests, assignments, "your PR moved") stays in the Inbox instead of waking the supervisor
+when no Agent can take it; unsupported hosts keep the conservative fallback. If neither delivery can be arranged,
+the item stays in Needs you. Existing Lark topic links keep their verified topic routing.
 
 After exact links, forwarding can also use a recent outbound message from a task's Agent in the same Lark chat.
 This follows the chat reply relay setting, mutes, and owner takeover. The Inbox's existing task judge comes last.

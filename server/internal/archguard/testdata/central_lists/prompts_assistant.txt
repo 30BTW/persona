@@ -36,7 +36,6 @@ ContextDirection
 DecisionAgentReply
 DirectionNotes
 DirectionNotes.Empty
-DraftPR
 EstimateDue
 FormerEveningRoutines
 FormerMorningRoutines
@@ -65,7 +64,6 @@ RenderChatReply
 RenderCodexInstructions
 RenderCodexMemory
 RenderDirectionNotes
-RenderDraftPR
 RenderEstimateDue
 RenderEveningRoutine
 RenderInboxToAgent

@@ -630,9 +630,8 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 			needsUserMergeHandled = s.maybeWakeNeedsUserForPR(ctx, t, claim.Previous, status, wake)
 		}
 	} else {
-		if status.State == "open" && status.Draft && status.Own && status.HeadOID != "" && t.Supervision != nil {
-			wake(superviseSignal{Todo: t.ID, Kind: sigDraftPR, PRURL: status.URL, Key: status.URL + "@" + status.HeadOID})
-		}
+		// An own draft PR only updates the task's PR facts for the board, stage and wait checks. Repeated head
+		// pushes in a draft-and-deploy loop no longer wake the supervisor; the signal was retired (#draft-pr-noise).
 		if t.Supervision != nil && (parkedPREvent(held, status) || s.prEventsRouteToAgentOn(ctx)) {
 			routes, err = s.routePREvents(ctx, t, stages.TodoStage{PR: t.PRURL, PRs: t.PRs}, held, eventStatus)
 			if err != nil {

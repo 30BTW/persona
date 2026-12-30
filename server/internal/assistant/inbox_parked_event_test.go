@@ -26,7 +26,7 @@ func TestInboxParkedEventWakesSupervisorWithoutStartingWorker(t *testing.T) {
 	it := &record.InboxItem{ID: "notification-42", Source: "connector", Last: "finished", Context: "Release finished; verify the approval before continuing."}
 	envelope := formatInboxTodoForwardEnvelope(it, task, "https://release.example.org/tickets/42", todoForwardMatchLink)
 	before := len(sentToAgent(f))
-	result := s.deliverInboxForwardToTodo(t.Context(), it, task, "https://release.example.org/tickets/42", envelope, nil)
+	result := s.deliverInboxForwardToTodo(t.Context(), it, task, "https://release.example.org/tickets/42", envelope, nil, false)
 	if result.status != TodoForwardFallback || result.sessionID != "conv1" || !result.commitLedger {
 		t.Fatalf("notification did not reach supervisor: %+v", result)
 	}

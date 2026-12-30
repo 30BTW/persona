@@ -57,7 +57,7 @@ func TestPRCoalesceCrossChannelSuppression(t *testing.T) {
 	if got := s.prFeedback.prWindow.Peek(s.inboxPRObservation(todo, url)); got != coalesce.VerdictDuplicate {
 		t.Fatalf("inbox verdict = %v, want duplicate", got)
 	}
-	res := s.deliverInboxForwardToTodo(t.Context(), &record.InboxItem{ID: "github:pr42", Source: "github", Last: "c1"}, todo, url, "", nil)
+	res := s.deliverInboxForwardToTodo(t.Context(), &record.InboxItem{ID: "github:pr42", Source: "github", Last: "c1"}, todo, url, "", nil, false)
 	if !res.coalesced || !res.commitLedger || res.status != TodoForwardFallback || res.sessionID != "" {
 		t.Fatalf("parked inbox fallback = %+v, want coalesced with ledger and no relay", res)
 	}

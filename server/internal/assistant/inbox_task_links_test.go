@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -423,7 +424,7 @@ func TestInboxTaskLinkTriggersForward(t *testing.T) {
 			s.inbox.Hold()
 			defer s.inbox.Release()
 			cur := s.inbox.look().Items()[it.ID]
-			return cur != nil && cur.TodoForward != nil && isTerminalTodoForwardStatus(cur.TodoForward.Status)
+			return cur != nil && cur.TodoForward != nil && inboxlink.Terminal(cur.TodoForward.Status)
 		})
 		if got := len(sentToAgent(f)) - before; got != 1 {
 			t.Fatalf("manual=%v: %d forwards after the link, want 1", manual, got)

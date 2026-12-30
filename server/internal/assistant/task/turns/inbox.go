@@ -232,3 +232,24 @@ func (b *Ledger) FinishInboxRetry(ctx context.Context, e TaskInboxEvent, sendErr
 func clipOneLine(s string, n int) string {
 	return textfmt.Clip(textfmt.OneLine(s), n)
 }
+
+// RemoveInboxEvent deletes a ledger event the policy retired without a supervisor wake (read-only PR activity).
+func (b *Ledger) RemoveInboxEvent(ctx context.Context, id string) (bool, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.loadLocked(ctx, true) {
+		return false, errors.New("external-event ledger could not be read")
+	}
+	before := b.doc.InboxEvents
+	if _, ok := before[id]; !ok {
+		return false, nil
+	}
+	events := cloneInboxMap(before)
+	delete(events, id)
+	b.doc.InboxEvents = events
+	if err := b.saveLocked(ctx); err != nil {
+		b.doc.InboxEvents = before
+		return false, err
+	}
+	return true, nil
+}

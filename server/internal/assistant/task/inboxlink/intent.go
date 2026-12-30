@@ -12,6 +12,9 @@ import (
 
 const ForwardIntentKey = "inbox.todo_forward.pending"
 
+// StatusVisible is the terminal receipt for ordinary PR activity kept in the Inbox without waking the supervisor.
+const StatusVisible = "visible"
+
 type ForwardRecord assistantwire.InboxForwardReceipt
 
 func ForwardKey(item, task string) string { return item + "\n" + task }
@@ -22,7 +25,7 @@ func (r ForwardRecord) Receipt() (string, string, bool, bool, time.Time) {
 
 func Terminal(status string) bool {
 	switch status {
-	case "forwarded", "queued", "resumed", "fallback":
+	case "forwarded", "queued", "resumed", "fallback", "visible":
 		return true
 	}
 	return false

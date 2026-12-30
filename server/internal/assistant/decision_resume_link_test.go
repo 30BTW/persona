@@ -270,13 +270,13 @@ func TestDecisionTerminalEventForwardingCannotSupplyRefusal(t *testing.T) {
 			case "inbox":
 				// A first Inbox delivery never resumes a stopped Agent (#18836): the event goes to the supervisor
 				// without asking why the Agent stopped.
-				result := s.deliverInboxForwardToTodo(t.Context(), &record.InboxItem{ID: "inbox-1"}, todo, "https://example.com/change", "Feedback", nil)
+				result := s.deliverInboxForwardToTodo(t.Context(), &record.InboxItem{ID: "inbox-1"}, todo, "https://example.com/change", "Feedback", nil, false)
 				if result.status != TodoForwardFallback || result.reason != "the bound Agent is stopped" || result.wasResume {
 					t.Fatalf("wrong forwarding result: %+v", result)
 				}
 				wantReads = 0
 			case "inbox retry":
-				result := s.deliverInboxForwardToTodo(t.Context(), &record.InboxItem{ID: "inbox-1"}, todo, "https://example.com/change", "Feedback", &inboxTodoForwardRecord{MachineID: wireids.MachineID(ag.MachineID), SessionID: wireids.SessionID(ag.SessionID), WasResume: true})
+				result := s.deliverInboxForwardToTodo(t.Context(), &record.InboxItem{ID: "inbox-1"}, todo, "https://example.com/change", "Feedback", &inboxTodoForwardRecord{MachineID: wireids.MachineID(ag.MachineID), SessionID: wireids.SessionID(ag.SessionID), WasResume: true}, false)
 				if !strings.Contains(result.reason, "user's Resume") {
 					t.Fatalf("wrong forwarding result: %+v", result)
 				}

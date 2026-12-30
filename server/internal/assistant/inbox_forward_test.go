@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -327,11 +328,18 @@ func TestInboxTodoForwardIdempotencyPersistedAcrossReload(t *testing.T) {
 }
 
 func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
-	item := func(s *Service, number, preview string) *record.InboxItem {
-		it := &record.InboxItem{ID: "github:pr" + number, Source: "github", Kind: KindMention, Title: "PR #" + number, Sender: "reviewer",
+	item := func(s *Service, number, preview string, kinds ...string) *record.InboxItem {
+		kind := KindMention
+		if len(kinds) > 0 {
+			kind = kinds[0]
+		}
+		it := &record.InboxItem{ID: "github:pr" + number, Source: "github", Kind: kind, Title: "PR #" + number, Sender: "reviewer",
 			Preview: preview, Last: "c1", UpdatedAt: time.Now(), Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/" + number}}
 		insertForwardItem(s, it)
 		return it
+	}
+	conflictItem := func(s *Service, number, preview string) *record.InboxItem {
+		return item(s, number, preview, "review_conflict")
 	}
 	ctx := context.Background()
 
@@ -366,7 +374,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 			Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopIdle},
 		})
 		resumingNode(f)
-		it := item(s, "402", "One more nit")
+		it := conflictItem(s, "402", "One more nit")
 		s.forwardInboxToTodos(ctx)
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback || it.TodoForward.SessionID != "conv1" {
 			t.Fatalf("expected supervisor delivery, got %+v", it.TodoForward)
@@ -394,7 +402,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 			Status: proto.StatusOffline, State: proto.StateOffline, ReadOnlyReason: "stopped", UpdatedAt: time.Now(),
 			Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true, StopCause: proto.StopUser},
 		})
-		it := item(s, "403", "Please update docs")
+		it := conflictItem(s, "403", "Please update docs")
 		before := len(sentToAgent(f))
 		s.forwardInboxToTodos(ctx)
 		if got := len(sentToAgent(f)) - before; got != 0 {
@@ -419,7 +427,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 		setTodoPRURL(s, "https://github.com/example/repo/pull/404", todo)
 		// Mark machine offline.
 		f.setMachineDown(s, "box", true)
-		it := item(s, "404", "CI failing")
+		it := conflictItem(s, "404", "CI failing")
 		s.forwardInboxToTodos(ctx)
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback || !strings.Contains(it.TodoForward.Reason, "offline") {
 			t.Fatalf("expected offline fallback, got %+v", it.TodoForward)
@@ -440,6 +448,7 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 		const url = "https://github.com/example/repo/pull/405"
 		setTodoPRURL(s, url, todo)
 		it := artifactInboxItem(s, "github:pr405", url)
+		it.Kind = "review_conflict"
 		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
 		s.forwardInboxToTodos(ctx)
 		if it.TodoForward == nil || it.TodoForward.Status != TodoForwardFallback || !strings.Contains(it.TodoForward.Reason, "no bound agent") {
@@ -453,6 +462,65 @@ func TestInboxTodoForwardDeliveryStatesAndFallbacks(t *testing.T) {
 			t.Fatalf("expected a localized fallback notice in the supervisor's queue, got %+v", q)
 		}
 	})
+}
+
+// TestInboxTodoForwardReadonlyPRStaysVisibleWithoutSupervisor: with no Agent able to receive it, ordinary PR
+// discussion stays in the Inbox with a terminal receipt and no supervisor relay; explicit blocking events and
+// current conflict facts still fall back (#draft-pr-noise).
+func TestInboxTodoForwardReadonlyPRStaysVisibleWithoutSupervisor(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, kind, preview string
+		facts               *stages.TodoPRStatus
+		want                string
+	}{
+		{"mention", KindMention, "One more nit", nil, inboxlink.StatusVisible},
+		{"review requested", "review_requested", "Please review", nil, inboxlink.StatusVisible},
+		{"author update", "author", "Your PR has new activity", nil, inboxlink.StatusVisible},
+		{"mention with clean facts", KindMention, "One more nit", &stages.TodoPRStatus{State: "open", Checks: "none", Review: "approved"}, inboxlink.StatusVisible},
+		{"mention but conflicting facts", KindMention, "One more nit", &stages.TodoPRStatus{State: "open", Conflicts: true}, TodoForwardFallback},
+		{"ci failure kind", "ci_failed", "Checks failed", nil, TodoForwardFallback},
+		{"changes requested kind", "review_conflict", "Changes requested", nil, TodoForwardFallback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f := newQuietService(t)
+			forwardInbox(t, s, f, nil)
+			todo := supervisedTodo(t, s, "Read-only PR task")
+			const url = "https://github.com/example/repo/pull/410"
+			setTodoPRURL(s, url, todo)
+			if tc.facts != nil {
+				facts := *tc.facts
+				facts.URL, facts.HeadOID, facts.CheckedAt = url, "head-a", time.Now()
+				s.todos.mu.Lock()
+				s.todos.todos[todo.ID].PRStatus = &facts
+				s.todos.mu.Unlock()
+			}
+			it := &record.InboxItem{ID: "github:pr410-" + tc.kind, Source: "github", Kind: tc.kind, Title: "PR #410",
+				Sender: "reviewer", Preview: tc.preview, Last: "c1", UpdatedAt: time.Now(),
+				Connector: &InboxConnector{URL: url}}
+			insertForwardItem(s, it)
+			s.forwardInboxToTodos(ctx)
+			if it.TodoForward == nil || it.TodoForward.Status != tc.want {
+				t.Fatalf("forward status = %+v, want %s", it.TodoForward, tc.want)
+			}
+			if !it.Open() {
+				t.Fatal("the Inbox item must stay open and visible")
+			}
+			if hasFallbackDelivery(s, f, "conv1", it.ID) != (tc.want == TodoForwardFallback) {
+				t.Fatalf("supervisor fallback delivery mismatch for status %s", tc.want)
+			}
+			if tc.want == inboxlink.StatusVisible {
+				if q := queuedRelays(s, "conv1"); len(q) != 0 {
+					t.Fatalf("read-only PR activity queued a supervisor relay: %+v", q)
+				}
+				// A second sweep must not retry the terminal receipt.
+				s.forwardInboxToTodos(ctx)
+				if it.TodoForward.ForwardedAt.IsZero() {
+					t.Fatal("receipt missing")
+				}
+			}
+		})
+	}
 }
 
 func hasFallbackDelivery(s *Service, f *fakeHub, convID, itemID string) bool {
@@ -735,7 +803,7 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 		s.todos.mu.Unlock()
 
 		it := &record.InboxItem{
-			ID: "github:pr504", Source: "github", Kind: KindMention, Title: "PR #504", Sender: "reviewer",
+			ID: "github:pr504", Source: "github", Kind: "review_conflict", Title: "PR #504", Sender: "reviewer",
 			Preview: "Needs fix", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/504"},
 		}
@@ -762,7 +830,7 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 		setTodoPRURL(s, "https://github.com/example/repo/pull/505", todo)
 
 		it := &record.InboxItem{
-			ID: "github:pr505", Source: "github", Kind: KindMention, Title: "PR #505", Sender: "reviewer",
+			ID: "github:pr505", Source: "github", Kind: "review_conflict", Title: "PR #505", Sender: "reviewer",
 			Preview: "Please review", Last: "c1", UpdatedAt: time.Now(),
 			Connector: &InboxConnector{URL: "https://github.com/example/repo/pull/505"},
 		}
@@ -888,7 +956,8 @@ func TestInboxTodoForwardMultiHostMRAndSelfAuthorSemantics(t *testing.T) {
 		t.Fatalf("ambiguous MR binding must not forward: %+v", ambigItem.TodoForward)
 	}
 
-	// Unavailable Agent falls back to supervising conversation.
+	// An unsupported host keeps the conservative fallback even for ordinary MR activity; only hosts the
+	// PR-status observer reads (GitHub) classify read-only events from cached facts (#draft-pr-noise).
 	fallbackTodo := supervisedTodo(t, s, "Fallback MR task")
 	const fallbackMR = "https://codeberg.org/team/app/pulls/99"
 	fbRows, err := repository.MergeTaskLinkDetails(nil, []repository.LinkInput{{URL: fallbackMR}}, repository.Catalog{}, repository.LinkProvenanceExplicit)
@@ -903,6 +972,17 @@ func TestInboxTodoForwardMultiHostMRAndSelfAuthorSemantics(t *testing.T) {
 	s.forwardInboxToTodos(ctx)
 	if fbItem.TodoForward == nil || fbItem.TodoForward.Status != TodoForwardFallback || fbItem.TodoForward.CanonicalURL != fallbackMR {
 		t.Fatalf("expected supervisor fallback for MR without active Agent, got %+v", fbItem.TodoForward)
+	}
+	// A blocking CI event on the same unsupported host also falls back.
+	ciFallback := &record.InboxItem{
+		ID: "ext:pr99-ci", Source: "forge", Kind: "mr_ci", Title: "PR #99 CI failed", Sender: "Forge CI",
+		Preview: "Pipeline failed", Last: "ci99", UpdatedAt: now,
+		Connector: &InboxConnector{URL: fallbackMR},
+	}
+	insertForwardItem(s, ciFallback)
+	s.forwardInboxToTodos(ctx)
+	if ciFallback.TodoForward == nil || ciFallback.TodoForward.Status != TodoForwardFallback {
+		t.Fatalf("expected blocking MR CI fallback, got %+v", ciFallback.TodoForward)
 	}
 }
 

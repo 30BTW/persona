@@ -1154,12 +1154,6 @@ func RenderSupervise(s Supervise) string {
 	}{s, superviseTasks(s.Entries, s.PromptContextDedup)})
 }
 
-type DraftPR struct {
-	Language, URL, Head string
-}
-
-func RenderDraftPR(p DraftPR) string { return render("assistant/draft_pr", p) }
-
 // EstimateDue is the localized fact attached to an automatic estimate_due supervision entry.
 type EstimateDue struct {
 	Language          string

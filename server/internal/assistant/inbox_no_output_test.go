@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
@@ -826,6 +827,52 @@ func TestInboxNoOutputRetryPinsTheOriginalRecipient(t *testing.T) {
 	s.taskTurnSettled(context.Background(), "box", "s1")
 	if len(sentToAgent(f)) != before+1 || inboxRetryLastSession(f) != "s1" {
 		t.Fatalf("retry changed recipients: sends=%d, last recipient=%q", len(sentToAgent(f)), inboxRetryLastSession(f))
+	}
+}
+
+// TestInboxNoOutputReadonlyPRRetirementKeepsItemVisible: an ordinary PR discussion whose bounded redelivery still
+// produces no output is retired from the supervisor ledger and never wakes the supervisor; the Inbox item remains.
+func TestInboxNoOutputReadonlyPRRetirementKeepsItemVisible(t *testing.T) {
+	s, f, todo := inboxRetryService(t, nil)
+	insertForwardItem(s, &record.InboxItem{ID: "github:pr12", Source: "github", Kind: KindMention, Title: "PR #12 review",
+		Sender: "reviewer", Last: "review-1", UpdatedAt: time.Now(), Connector: &InboxConnector{URL: linkedPRURL}})
+	// The carried event is the same mention on the linked PR as the other retry tests.
+	s.inboxToAgent(context.Background(), inboxRetryEvent(todo.ID, "review-1"))
+	sent := sentToAgent(f)
+	prompt, before := sent[len(sent)-1], len(sent)
+	inboxRetryTurn(s, f, "empty-1", prompt, "", 10)
+	if len(unhandledInboxSignals(s)) != 0 {
+		t.Fatal("first empty turn must wait for the one retry")
+	}
+	inboxRetryTurn(s, f, "empty-2", prompt, "", 20)
+	if len(unhandledInboxSignals(s)) != 0 {
+		t.Fatal("read-only PR discussion must not escalate after retry")
+	}
+	if got := len(sentToAgent(f)); got != before+1 {
+		t.Fatalf("one bounded retry expected, got %d extra sends", got-before)
+	}
+	// The ledger event is retired, so restart recovery cannot resurrect the supervisor wake.
+	s.recoverTaskInboxEvents(context.Background())
+	if recovered := unhandledInboxSignals(s); len(recovered) != 0 {
+		t.Fatalf("retired read-only event was recovered: %+v", recovered)
+	}
+}
+
+func TestInboxNoOutputBlockingPREventStillEscalates(t *testing.T) {
+	s, f, todo := inboxRetryService(t, nil)
+	insertForwardItem(s, &record.InboxItem{ID: "github:pr12", Source: "github", Kind: "review_conflict", Title: "PR #12 conflict",
+		Sender: "monitor", Last: "review-1", UpdatedAt: time.Now(), Connector: &InboxConnector{URL: linkedPRURL}})
+	// A review-conflict/CI failure event carries a blocking kind and must keep the escalation.
+	g := inboxRetryEvent(todo.ID, "review-1")
+	g.Inbox = &prompts.SuperviseInbox{Item: "github:pr12", URL: linkedPRURL, Title: "Conflict", Sender: "monitor", Count: 1}
+	s.inboxToAgent(context.Background(), g)
+	sent := sentToAgent(f)
+	prompt := sent[len(sent)-1]
+	inboxRetryTurn(s, f, "empty-1", prompt, "", 10)
+	inboxRetryTurn(s, f, "empty-2", prompt, "", 20)
+	signals := unhandledInboxSignals(s)
+	if len(signals) != 1 {
+		t.Fatalf("blocking PR event must escalate, got %+v", signals)
 	}
 }
 
