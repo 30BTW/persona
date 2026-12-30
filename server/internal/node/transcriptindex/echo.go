@@ -99,9 +99,9 @@ type EchoRecord struct {
 	// Supersedes any racing unmatched withdrawal durably until the message matches a transcript line.
 	Consumed time.Time `json:"consumed,omitzero"`
 	// Scanned: lines through this seq were looked at for it and did not fit (a line stays as it was parsed).
-	Scanned     int
-	OwnerSerial int
-	OwnerGen    uint64
+	Scanned     int    `json:"-"`
+	OwnerSerial int    `json:"-"`
+	OwnerGen    uint64 `json:"-"`
 }
 
 // Where a session's items come from (EchoRecord.In).
