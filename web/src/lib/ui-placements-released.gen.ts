@@ -903,6 +903,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
         { id: "core/navigation.sidebar-agents-mark-all-seen", visibility: "pinned" },
         { id: "core/navigation.sidebar-agents-archives", visibility: "pinned" },
         { id: "core/navigation.sidebar-agents-snoozed", visibility: "hidden" },
+        { id: "core/navigation.sidebar-agents-hidden", visibility: "hidden" },
       ],
     },
     "web:regular": {
@@ -920,6 +921,7 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
         { id: "core/navigation.sidebar-agents-mark-all-seen", visibility: "pinned" },
         { id: "core/navigation.sidebar-agents-archives", visibility: "pinned" },
         { id: "core/navigation.sidebar-agents-snoozed", visibility: "hidden" },
+        { id: "core/navigation.sidebar-agents-hidden", visibility: "hidden" },
       ],
     },
   },

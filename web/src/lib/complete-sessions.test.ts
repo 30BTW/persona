@@ -72,4 +72,11 @@ describe("CompleteSessions", () => {
     await list.read();
     expect(query(api.mock.calls[1])).toEqual({ summary: "0", limit: "200" });
   });
+
+  it("sends include_hidden=1 only when opted in", async () => {
+    const list = new CompleteSessions(undefined, { includeHidden: true });
+    api.mockResolvedValueOnce(page([row("m", "h1")], "r1"));
+    expect((await list.read()).sessions.map((s) => s.session_id)).toEqual(["h1"]);
+    expect(query(api.mock.calls[0])).toEqual({ summary: "0", limit: "200", include_hidden: "1" });
+  });
 });

@@ -38,6 +38,8 @@ import { isMuted } from "../../lib/session-actions";
 import { heldGroupForSession, JUST_FINISHED_KEY, SESSIONS_AGENT_INTRODUCED_FEATURE, SESSIONS_CATALOG_FEATURE, SESSIONS_JUST_FINISHED_FEATURE, SESSIONS_QUICK_FILTERS_FEATURE, SESSIONS_TODO_FEATURE, type GroupDimension, type TodoNames } from "../../lib/session-groups";
 import { filterQuery, SESSIONS_LIST_FEATURE, type ListCounts, type ListFilters } from "../../lib/session-list";
 import { boundedCounts, retryFullAgentSessions, useAgentSessions, useFullAgentSessions } from "../../lib/sessions";
+import { isSessionHidden, setShowHiddenAgents, supportsAgentSessionVisibility, toggleShowHiddenAgents, useShowHiddenAgents } from "../../lib/hidden-sessions";
+import { ShowHiddenSessionsNotice } from "./ShowHiddenSessionsNotice";
 import { AGENTS_FOLD, chooseAgentGrouping, leaveHighlights, pagedAgentList } from "../../lib/sidebar-api";
 import { isSidebarAgent } from "../../lib/sidebar-agent";
 import { useSidebarEngaged } from "../../lib/sidebar-engaged";
@@ -57,6 +59,7 @@ import { heldSidesOf, useHeldVersion } from "../../lib/use-child-sessions";
 import { FoldScope, useFolded } from "../../lib/use-folded";
 import { useWorkspaceCatalog } from "../../lib/workspace-catalog";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
+import { withUse } from "../../lib/ui-placement-activation";
 import { PHONE, useMedia } from "../../lib/viewport";
 import { cx, Menu, useMenu, useNow, type MenuItem } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
@@ -88,6 +91,7 @@ import { projectAgentsDirectory } from "./agents-directory-placements";
 import {
   DEFAULT_SIDEBAR_AGENTS,
   NAV_SIDEBAR_AGENTS_ADD,
+  NAV_SIDEBAR_AGENTS_HIDDEN,
   NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN,
   NAV_SIDEBAR_AGENTS_SNOOZED,
   NAV_SIDEBAR_AGENTS_COUNTS,
@@ -335,15 +339,16 @@ function PagedFilterChips({ filters, machines }: { filters: AgentDimensionFilter
   return <AgentFilterChips filters={filters} onChange={setAgentListFilters} facets={facets} />;
 }
 
-function ListMenuButton({ open, onClick, buttonRef, filter, placementId }: {
+function ListMenuButton({ open, onClick, buttonRef, filter, showHidden = false, placementId }: {
   open: boolean;
   onClick: React.MouseEventHandler<HTMLButtonElement>;
   buttonRef?: React.Ref<HTMLButtonElement>;
   filter?: { filters: AgentDimensionFilters; chatList: boolean };
+  showHidden?: boolean;
   placementId?: string;
 }) {
   const count = filter ? activeFilterCount(filter.filters) : 0;
-  const lit = filter ? agentFilterLit(filter.filters, filter.chatList) : false;
+  const lit = (filter ? agentFilterLit(filter.filters, filter.chatList) : false) || showHidden;
   const label = count > 0 ? `${t("sidebar.list_menu")}, ${t("lib-agent-filter.filter")} (${count})` : t("sidebar.list_menu");
   return (
     /* host-owned Agents list options overflow trigger */
@@ -487,6 +492,10 @@ function HighlightsAgentsBlock({
 
 function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, add = true, grouping, todosUnread = false, chooseGrouping, dimFilters, chatList, displayValue, agentsPlacement = DEFAULT_SIDEBAR_AGENTS }: InternalBlockProps & AgentsDisplayProps & { grouping: Exclude<OrdinaryAgentGrouping, "repo">; todosUnread?: boolean }) {
   const { NavRow, SessionRow } = useSidebarRows();
+  const hiddenSidebarPlacement = projectSidebarAgents(usePublicUIPlacements(), useMedia(PHONE) ? "compact" : "regular");
+  const rawShowHidden = useShowHiddenAgents();
+  const showHidden = hiddenSidebarPlacement.showHiddenSessions && rawShowHidden;
+  const canShowHidden = useStore((s) => supportsAgentSessionVisibility(s.features) || s.features.includes(SESSIONS_LIST_FEATURE));
   const botHomeKeys = useSidebarBotHomes(true);
   const excludeBotHome = useCallback((s: Session) => isOmittedBotHome(s, botHomeKeys), [botHomeKeys]);
   const locateCtx = useSidebarLocateContext();
@@ -577,7 +586,10 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
   } : undefined, [quickFilters, filter, effectiveHideAgentIntroduced, selectiveOnly, botmuxHidden, reportCounts]);
   const groupsRef = useRef<HTMLDivElement>(null);
   const listQuery = dimFilters.query;
-  const narrowed = useMemo(() => pagedFilterOf(dimFilters) ?? {}, [dimFilters]);
+  const narrowed = useMemo((): ListFilters => {
+    const base = pagedFilterOf(dimFilters) ?? {};
+    return showHidden ? { ...base, include_hidden: "1" } : base;
+  }, [dimFilters, showHidden]);
   const sort = useAgentSort();
   const rowStyle = useAgentRowStyle();
   const publicPlacements = usePublicUIPlacements();
@@ -602,7 +614,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
     [machines, sort, grouping, pins, mutes],
   );
   const rowNeedsYou = useCallback((s: Session) => s.view ? s.view.counted === true : runtimeNeedsYou(s) && !rowCards(getState().interactions, s.machine_id, s.session_id).heldOnly, []);
-  const listItems = [
+  const listItems: MenuItem[] = [
     ...(dirPlacements.showFilters || dirPlacements.styleVisibility !== "hidden"
       ? [agentFilterItem(dimFilters, () => filterMenu.openAt(listButton.current))]
       : []),
@@ -617,6 +629,19 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
       showStyle: dirPlacements.styleVisibility !== "hidden",
     }),
   ];
+  if (hiddenSidebarPlacement.showHiddenSessions && canShowHidden) {
+    // projected core/navigation.sidebar-agents-hidden menu row
+    listItems.push({
+      key: "show-hidden-sessions",
+      placementId: NAV_SIDEBAR_AGENTS_HIDDEN,
+      label: t("sidebar.show_hidden_sessions"),
+      icon: "eye",
+      checked: showHidden,
+      keepOpen: true,
+      divider: true,
+      onSelect: withUse(NAV_SIDEBAR_AGENTS_HIDDEN, () => { toggleShowHiddenAgents(); hover(null); }),
+    });
+  }
   const pagedHeldRows = useMemo(() => {
     if (listQuery.trim()) return [];
     return Object.values(visit.snapshots).filter((s) =>
@@ -659,9 +684,9 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
     filters: narrowed,
     bar: null,
     query: listQuery,
-    chips: <><PagedFilterChips filters={dimFilters} machines={machines} />{todosUnread && <div className="-mx-1"><TodosUnread /></div>}</>,
+    chips: <><PagedFilterChips filters={dimFilters} machines={machines} />{hiddenSidebarPlacement.showHiddenSessions && showHidden && <ShowHiddenSessionsNotice data-ui-placement={NAV_SIDEBAR_AGENTS_HIDDEN} onHide={() => setShowHiddenAgents(false)} />}{todosUnread && <div className="-mx-1"><TodosUnread /></div>}</>,
     heldSeen: pagedHeld,
-  }), [grouping, todoNames, quick, rowOrder, byUpdate, engaged, narrowed, listQuery, dimFilters, machines, todosUnread, pagedHeld]);
+  }), [grouping, todoNames, quick, rowOrder, byUpdate, engaged, narrowed, listQuery, dimFilters, machines, hiddenSidebarPlacement.showHiddenSessions, showHidden, todosUnread, pagedHeld]);
   const trimmedQuery = listQuery.trim();
   const quickSelect = quick?.select ?? SHOW_ALL;
   const quickExclude = quick?.exclude ?? SHOW_ALL;
@@ -729,7 +754,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
     locateReq?.session
     && locateSession
     && !launches.some((l) => l.machineId === locateReq.session!.machineId && l.id === locateReq.session!.sessionId)
-    && (locateSession.hidden_by_directory || locateSession.hidden_in_agents || locateSession.archived || isOmittedBotHome(locateSession, botHomeKeys)),
+    && ((!showHidden && isSessionHidden(locateSession)) || locateSession.hidden_in_agents || locateSession.archived || isOmittedBotHome(locateSession, botHomeKeys)),
   );
   useEffect(() => {
     if (!locateReq?.session) return;
@@ -748,7 +773,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
     const parsed = parseSessionRowKey(activeKey);
     return parsed ? getSession(parsed[0], parsed[1]) : undefined;
   }, [locateReq, locateSession, activeKey]);
-  const selectionScopeKey = `${scope.id}|${grouping}|${filter}|${botmuxHidden}|${JSON.stringify(dimFilters)}`;
+  const selectionScopeKey = `${scope.id}|${grouping}|${filter}|${botmuxHidden}|${showHidden}|${JSON.stringify(dimFilters)}`;
 
   return (
     <div ref={groupsRef}>
@@ -766,7 +791,7 @@ function BoundedAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate,
             <MarkSeenButton unreadCount={quickCounts.unread || unreadRows.length} onMarkAllSeen={() => setConfirmSeen({ list: unreadRows })} />
           )}
           {!folded && dirPlacements.sortVisibility === "pinned" && <QuickSortButton sort={sort} hover={hover} />}
-          {agentsPlacement.showDisplay && listItems.length > 0 && <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={dirPlacements.showFilters ? { filters: dimFilters, chatList } : undefined} placementId={NAV_SIDEBAR_AGENTS_DISPLAY} />}
+          {agentsPlacement.showDisplay && listItems.length > 0 && <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={dirPlacements.showFilters ? { filters: dimFilters, chatList } : undefined} showHidden={showHidden} placementId={NAV_SIDEBAR_AGENTS_DISPLAY} />}
           {add && agentsPlacement.showAdd && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} placementId={NAV_SIDEBAR_AGENTS_ADD} />}
         </div>
       </div>
@@ -900,7 +925,11 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   }, [ownIds, sidebarMachines, snapshot]);
   const structuralOrder = useMemo(() => machineSessionOrder(machines), [machines]);
   const pagedTransport = useStore((s) => s.features.includes(SESSIONS_LIST_FEATURE));
-  const full = useFullAgentSessions(true);
+  const hiddenSidebarPlacement = projectSidebarAgents(usePublicUIPlacements(), useMedia(PHONE) ? "compact" : "regular");
+  const rawShowHidden = useShowHiddenAgents();
+  const showHidden = hiddenSidebarPlacement.showHiddenSessions && rawShowHidden;
+  const canShowHidden = useStore((s) => supportsAgentSessionVisibility(s.features) || s.features.includes(SESSIONS_LIST_FEATURE));
+  const full = useFullAgentSessions(true, false, showHidden);
   const { loaded, error: listError } = full;
   const every = snapshot ? snapshot.sessions : full.sessions;
   const summaryAgents = useAgentSessions();
@@ -933,7 +962,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     for (const s of allBeforeBots) if (isOmittedBotHome(s, botHomeKeys)) ids.add(s.machine_id);
     return ids;
   }, [allBeforeBots, all.length, botHomeKeys]);
-  useEffect(() => { if (!snapshot && loaded && !hubUnreachable) keepAgentsSnapshot(machines, agents); }, [snapshot, loaded, hubUnreachable, machines, agents]);
+  useEffect(() => { if (!snapshot && loaded && !hubUnreachable && !showHidden) keepAgentsSnapshot(machines, agents); }, [snapshot, loaded, hubUnreachable, showHidden, machines, agents]);
   const mutes = useStore((s) => s.mutes);
   const pins = useStore((s) => s.pins);
   const interactions = useStore((s) => s.interactions);
@@ -1232,6 +1261,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
     }
     const status = resolveAgentsLocateMiss({
       target,
+      includeHidden: showHidden,
       botmuxExcluded: Boolean(botmuxHidden && target && isBotmux(target)),
       machineExcluded: dimFilters.machines.length > 0 && !dimFilters.machines.includes(machineId) && !inLaunches,
       anyFilter: botmuxHidden || dimActive || filter !== "all" || !localOnly.includeDispatched,
@@ -1242,7 +1272,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       listPending: Boolean(listNote),
     });
     if (status) locateCtx.report(locateReq.id, status);
-  }, [locateReq, locateCtx, shownGrouping, pinnedAgents, unpinned, recent, launches, every, all, botmuxHidden, loaded, snapshot, listNote, listError, hubUnreachable, chatList, agentRepos.error, dimActive, dimFilters.machines, filter, localOnly.includeDispatched]);
+  }, [locateReq, locateCtx, shownGrouping, pinnedAgents, unpinned, recent, launches, every, all, botmuxHidden, showHidden, loaded, snapshot, listNote, listError, hubUnreachable, chatList, agentRepos.error, dimActive, dimFilters.machines, filter, localOnly.includeDispatched]);
   const filterMenu = useAgentFilterMenu();
   const listButton = useRef<HTMLButtonElement>(null);
   const publicPlacements = usePublicUIPlacements();
@@ -1253,7 +1283,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
   }, [publicPlacements, formFactor, activeOnly]);
   const foldItem = useGroupFoldItem({ groups: groupsRef, onAction: () => hover(null), flat: chatList });
   const tree = { machines, reg, hover, activeKey, go, mutes, onSpaceMenu, onRowMenu, onNodeMenu, onNavigate, held: engaged, stale: Boolean(snapshot) };
-  const listItems = [
+  const listItems: MenuItem[] = [
     ...(dirPlacements.showFilters || dirPlacements.styleVisibility !== "hidden"
       ? [agentFilterItem(dimFilters, () => filterMenu.openAt(listButton.current))]
       : []),
@@ -1268,6 +1298,19 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       includeDispatched: { show: localOnly.includeDispatched, onToggle: localOnly.onToggleIncludeDispatched },
     }),
   ];
+  if (hiddenSidebarPlacement.showHiddenSessions && canShowHidden && !snapshot) {
+    // projected core/navigation.sidebar-agents-hidden menu row
+    listItems.push({
+      key: "show-hidden-sessions",
+      placementId: NAV_SIDEBAR_AGENTS_HIDDEN,
+      label: t("sidebar.show_hidden_sessions"),
+      icon: "eye",
+      checked: showHidden,
+      keepOpen: true,
+      divider: true,
+      onSelect: withUse(NAV_SIDEBAR_AGENTS_HIDDEN, () => { toggleShowHiddenAgents(); hover(null); }),
+    });
+  }
 
   const visibleSelectableSessions = useMemo(() => {
     if (snapshot) return [];
@@ -1285,7 +1328,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       ...(recentFolded ? [] : recent),
     ];
   }, [snapshot, loadingPreview, previewListed, pinnedFolded, pinnedAgents, chatList, chatListUnpinned, shownGrouping, atsByMachine, active, idleFolded, idle, loose, unpinned, recentFolded, recent]);
-  const selectionScopeKey = `${scope.id}|${shownGrouping}|${chatList}|${filter}|${botmuxHidden}|${localOnly.includeDispatched}|${JSON.stringify(dimFilters)}`;
+  const selectionScopeKey = `${scope.id}|${shownGrouping}|${chatList}|${filter}|${botmuxHidden}|${showHidden}|${localOnly.includeDispatched}|${JSON.stringify(dimFilters)}`;
 
   return (
     <div ref={groupsRef}>
@@ -1307,7 +1350,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
                 />
               )}
               {dirPlacements.sortVisibility === "pinned" && <QuickSortButton sort={sort} hover={hover} />}
-              {agentsPlacement.showDisplay && listItems.length > 0 && <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={dirPlacements.showFilters ? { filters: dimFilters, chatList } : undefined} placementId={NAV_SIDEBAR_AGENTS_DISPLAY} />}
+              {agentsPlacement.showDisplay && listItems.length > 0 && <ListMenuButton buttonRef={listButton} open={Boolean(listMenu.anchor || filterMenu.anchor)} onClick={listMenuClick(listMenu, filterMenu)} filter={dirPlacements.showFilters ? { filters: dimFilters, chatList } : undefined} showHidden={showHidden} placementId={NAV_SIDEBAR_AGENTS_DISPLAY} />}
               {add && !snapshot && agentsPlacement.showAdd && <AgentsAdd onNewAgent={onNewAgent} onNavigate={onNavigate} className={TITLE_ICON_TOUCH} placementId={NAV_SIDEBAR_AGENTS_ADD} />}
             </div>
           </div>
@@ -1323,6 +1366,7 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
             {selectionBar}
             {snapshot && !loadingPreview && <SnapshotNote at={snapshot.at} offline={hubUnreachable} />}
             <AgentFilterChips filters={dimFilters} onChange={setDimFilters} facets={facets} plan={searchPlan} />
+            {hiddenSidebarPlacement.showHiddenSessions && showHidden && !snapshot && <div className="px-1"><ShowHiddenSessionsNotice data-ui-placement={NAV_SIDEBAR_AGENTS_HIDDEN} onHide={() => setShowHiddenAgents(false)} /></div>}
             <HerdrNotices />
             {!listNote && filtered && shown.length === 0 && pinnedAgents.length === 0 && !visibleShellTrees && (
               <div className="mt-2 flex items-center gap-2 px-2 py-1.5 text-label text-ink-3">

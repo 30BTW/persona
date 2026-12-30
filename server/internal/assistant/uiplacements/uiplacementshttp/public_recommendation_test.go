@@ -76,7 +76,7 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 			core/navigation.sidebar-agents-pinned-chip=hidden core/navigation.sidebar-agents-display=pinned
 			core/navigation.sidebar-agents-add=pinned core/navigation.sidebar-history=hidden core/navigation.sidebar-terminal=pinned
 			core/navigation.sidebar-agents-archives=hidden core/navigation.sidebar-agents-mark-all-seen=hidden
-			core/navigation.sidebar-agents-snoozed=hidden`,
+			core/navigation.sidebar-agents-snoozed=hidden core/navigation.sidebar-agents-hidden=hidden`,
 		"core/navigation.sidebar-conversation-menu": `
 			core/navigation.conversation-mark-read=more core/navigation.conversation-rename=more core/navigation.conversation-group=more
 			core/navigation.conversation-move-direction=more core/navigation.conversation-compact=more core/navigation.conversation-clear=more
@@ -155,7 +155,7 @@ func TestPublicRecommendationInitializesWebCatalog(t *testing.T) {
 			core/navigation.sidebar-agents-pinned-chip=pinned core/navigation.sidebar-agents-display=pinned
 			core/navigation.sidebar-agents-add=pinned core/navigation.sidebar-history=pinned core/navigation.sidebar-terminal=pinned
 			core/navigation.sidebar-agents-archives=hidden core/navigation.sidebar-agents-mark-all-seen=hidden
-			core/navigation.sidebar-agents-snoozed=hidden`},
+			core/navigation.sidebar-agents-snoozed=hidden core/navigation.sidebar-agents-hidden=hidden`},
 		{"core/navigation.sidebar-footer", "core/navigation.sidebar-spaces=pinned core/navigation.sidebar-usage=pinned"},
 		{"core/navigation.sidebar-conversation-menu", `
 			core/navigation.conversation-group=more core/navigation.conversation-mark-read=more core/navigation.conversation-compact=more

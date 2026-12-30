@@ -87,6 +87,7 @@ export const NAV_SIDEBAR_AGENTS_ADD = "core/navigation.sidebar-agents-add" satis
 export const NAV_SIDEBAR_AGENTS_ARCHIVES = "core/navigation.sidebar-agents-archives" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN = "core/navigation.sidebar-agents-mark-all-seen" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_AGENTS_SNOOZED = "core/navigation.sidebar-agents-snoozed" satisfies WebUIPlacementEntryID;
+export const NAV_SIDEBAR_AGENTS_HIDDEN = "core/navigation.sidebar-agents-hidden" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_HISTORY = "core/navigation.sidebar-history" satisfies WebUIPlacementEntryID;
 export const NAV_SIDEBAR_TERMINAL = "core/navigation.sidebar-terminal" satisfies WebUIPlacementEntryID;
 
@@ -141,6 +142,7 @@ export const sidebarAgentsPlacementBinding = {
     [NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN]: { defaultVisibility: "hidden" as UIPlacementVisibility },
     [NAV_SIDEBAR_AGENTS_ARCHIVES]: { defaultVisibility: "hidden" as UIPlacementVisibility },
     [NAV_SIDEBAR_AGENTS_SNOOZED]: { defaultVisibility: "hidden" as UIPlacementVisibility },
+    [NAV_SIDEBAR_AGENTS_HIDDEN]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 
@@ -417,6 +419,7 @@ export interface ProjectedSidebarAgents {
   showArchives: boolean;
   showMarkAllSeen: boolean;
   showSnoozed: boolean;
+  showHiddenSessions: boolean;
   showHistory: boolean;
   showTerminal: boolean;
 }
@@ -430,6 +433,7 @@ export const DEFAULT_SIDEBAR_AGENTS: ProjectedSidebarAgents = {
   showArchives: true,
   showMarkAllSeen: true,
   showSnoozed: false,
+  showHiddenSessions: false,
   showHistory: false,
   showTerminal: true,
 };
@@ -454,6 +458,7 @@ export function projectSidebarAgents(
     showArchives: on(NAV_SIDEBAR_AGENTS_ARCHIVES),
     showMarkAllSeen: on(NAV_SIDEBAR_AGENTS_MARK_ALL_SEEN),
     showSnoozed: vis.get(NAV_SIDEBAR_AGENTS_SNOOZED) !== "hidden",
+    showHiddenSessions: vis.get(NAV_SIDEBAR_AGENTS_HIDDEN) === "pinned",
     showHistory: on(NAV_SIDEBAR_HISTORY),
     showTerminal: on(NAV_SIDEBAR_TERMINAL),
   };

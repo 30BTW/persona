@@ -371,6 +371,7 @@ describe("sidebar placement pure projections", () => {
       showArchives: true,
       showMarkAllSeen: true,
       showSnoozed: false,
+      showHiddenSessions: false,
       showHistory: false,
       showTerminal: true,
     });
@@ -431,6 +432,7 @@ describe("sidebar placement pure projections", () => {
       showArchives: true,
       showMarkAllSeen: true,
       showSnoozed: false,
+      showHiddenSessions: false,
       showHistory: false,
       showTerminal: false,
     });

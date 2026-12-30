@@ -66,6 +66,7 @@ import { useSidebarLocateContext } from "../../../lib/sidebar-locate";
 import { BotRow, PagedSessionList, personalLines, useAccountGroups, useBotParts, usePagedListChunk } from "../../agents/paged-list";
 import { runtimeIdentity } from "../../../lib/runtime-list";
 import { heldSeen } from "../../../lib/seen-outbox";
+import { isSessionHidden } from "../../../lib/hidden-sessions";
 import { heldLaunchWorking, launchForSession } from "../../../lib/launch-handoff";
 import { childRollup, sessionRowKey } from "../../../lib/child-sessions";
 import { foldedRow, ownRow } from "../../../lib/folded-rows";
@@ -1290,6 +1291,11 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
             </span>
           )}
           {host && <span className={cx("shrink-0 rounded bg-hover px-1 text-[10px] leading-4 text-ink-3", aside, asideItemsGiveWay)}>{host}</span>}
+          {showState && !s.assistant && isSessionHidden(s) && (
+            <span data-hidden-session-tag="" title={t("sidebar.hidden_session_tag")} className={cx("shrink-0 rounded bg-hover px-1 text-[10px] leading-4 text-ink-3", aside, asideItemsGiveWay)}>
+              {t("sidebar.hidden_session_tag")}
+            </span>
+          )}
           {isConvRow
             ? renderConversationTodoTag({
                 rowDisplay, todo: showTodoTag && !thin ? s.todo : undefined, className: cx(aside, asideItemsGiveWay),

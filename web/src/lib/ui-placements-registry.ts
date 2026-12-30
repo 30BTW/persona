@@ -663,11 +663,13 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/navigation.sidebar-agents-archives",
         "core/navigation.sidebar-agents-mark-all-seen",
         "core/navigation.sidebar-agents-snoozed",
+        "core/navigation.sidebar-agents-hidden",
       ),
       migratedHosts: [
         "web/src/views/shell/navigation/Sidebar.tsx",
         "web/src/views/agents/LocalAgentsTab.tsx",
         "web/src/views/agents/SnoozedAgentsSection.tsx",
+        "web/src/views/agents/ShowHiddenSessionsNotice.tsx",
       ],
     },
     items(

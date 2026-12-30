@@ -767,6 +767,8 @@
   "item_sidebar_agents_archives_desc": "エージェントのメニューからアーカイブ済みのセッションを開きます。",
   "item_sidebar_agents_snoozed": "スヌーズ済みセクション",
   "item_sidebar_agents_snoozed_desc": "スヌーズ中のセッションがあるとき、エージェントのサイドバー下部に折りたたみ可能な「スヌーズ中」を表示します。",
+  "item_sidebar_agents_hidden": "非表示セッション表示切替",
+  "item_sidebar_agents_hidden_desc": "エージェントのオプションメニューにこのタブ限りの「非表示のセッションを表示」切替を追加し、サイドバー内で一時的に表示します。",
   "item_sidebar_agents_counts": "状態カウントドット",
   "item_sidebar_agents_counts_desc": "要対応・実行中・未読の件数を色付きバッジで見出しに表示し、対応が必要な作業にすぐ気づけます。",
   "item_sidebar_agents_display": "表示・グループ化メニュー",

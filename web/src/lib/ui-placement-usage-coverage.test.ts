@@ -259,6 +259,7 @@ const CORE_REGION_CLASSIFICATION: Record<
       "core/navigation.sidebar-terminal",
       "core/navigation.sidebar-agents-archives",
       "core/navigation.sidebar-agents-mark-all-seen",
+      "core/navigation.sidebar-agents-hidden",
     ],
     displayOnly: [
       "core/navigation.sidebar-agents-section",

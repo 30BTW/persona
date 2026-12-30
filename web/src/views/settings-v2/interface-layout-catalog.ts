@@ -686,6 +686,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       { id: "core/navigation.sidebar-agents-archives", titleKey: "settings-ui-layout.item_sidebar_agents_archives", descKey: "settings-ui-layout.item_sidebar_agents_archives_desc", icon: "archive", defaultVisibility: "hidden" },
       { id: "core/navigation.sidebar-agents-mark-all-seen", titleKey: "lib-state-labels.mark_all_seen", descKey: "settings-ui-layout.item_sidebar_agents_mark_all_seen_desc", icon: "check", defaultVisibility: "hidden" },
       { id: "core/navigation.sidebar-agents-snoozed", titleKey: "settings-ui-layout.item_sidebar_agents_snoozed", descKey: "settings-ui-layout.item_sidebar_agents_snoozed_desc", icon: "clock", defaultVisibility: "hidden" },
+      { id: "core/navigation.sidebar-agents-hidden", titleKey: "settings-ui-layout.item_sidebar_agents_hidden", descKey: "settings-ui-layout.item_sidebar_agents_hidden_desc", icon: "eye", defaultVisibility: "hidden" },
     ],
   },
   {

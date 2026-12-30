@@ -1,19 +1,29 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   AGENT_SESSION_VISIBILITY_FEATURE,
+  getShowHiddenAgents,
   hideAgentSession,
   isSessionHidden,
   listHiddenAgentSessions,
+  resetShowHiddenAgents,
+  setShowHiddenAgents,
+  subscribeShowHiddenAgents,
   supportsAgentSessionVisibility,
+  toggleShowHiddenAgents,
   unhideAgentSession,
 } from "./hidden-sessions";
 import { api } from "./api";
 
+const credListeners = vi.hoisted(() => new Set<() => void>());
 vi.mock("./api", async (orig) => {
   const actual = await orig<typeof import("./api")>();
   return {
     ...actual,
     api: vi.fn(),
+    onCredentialChange: (fn: () => void) => {
+      credListeners.add(fn);
+      return () => { credListeners.delete(fn); };
+    },
   };
 });
 
@@ -21,6 +31,7 @@ const apiMock = vi.mocked(api);
 
 afterEach(() => {
   apiMock.mockReset();
+  resetShowHiddenAgents();
 });
 
 describe("hidden-sessions", () => {
@@ -54,5 +65,23 @@ describe("hidden-sessions", () => {
       method: "POST",
       body: "{}",
     });
+  });
+
+  it("manages in-memory show-hidden state and resets on credential change", () => {
+    expect(getShowHiddenAgents()).toBe(false);
+    const seen: boolean[] = [];
+    const off = subscribeShowHiddenAgents(() => seen.push(getShowHiddenAgents()));
+    try {
+      toggleShowHiddenAgents();
+      expect(getShowHiddenAgents()).toBe(true);
+      setShowHiddenAgents(true); // no-op when unchanged
+      expect(seen).toEqual([true]);
+
+      for (const listener of credListeners) listener();
+      expect(getShowHiddenAgents()).toBe(false);
+      expect(seen).toEqual([true, false]);
+    } finally {
+      off();
+    }
   });
 });

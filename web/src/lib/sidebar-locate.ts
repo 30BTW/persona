@@ -8,7 +8,9 @@ export type LocateAvailability = "pending" | "present" | "hidden-by-filter" | "m
 
 export interface AgentsLocateMissInput {
   /** Known target metadata from the store or displayed list, if any. */
-  target?: { hidden_by_directory?: boolean; hidden_in_agents?: boolean; archived?: boolean };
+  target?: { hidden_by_directory?: boolean; session_hidden?: boolean; hidden_in_agents?: boolean; archived?: boolean };
+  /** Opt-in: hidden sessions are currently revealed in the Agents sidebar. */
+  includeHidden?: boolean;
   /** Target is a BotMux session excluded by the active BotMux-hide preference. */
   botmuxExcluded: boolean;
   /** Target's machine is excluded by an active machine dimension filter (and is not an in-flight launch). */
@@ -32,7 +34,7 @@ export interface AgentsLocateMissInput {
  *  list rule excludes it, or `"missing"` when the fresh list has no row or failed to load. */
 export function resolveAgentsLocateMiss(input: AgentsLocateMissInput): "hidden-by-filter" | "missing" | null {
   if (input.botmuxExcluded || input.machineExcluded) return "hidden-by-filter";
-  if (input.target && (input.target.hidden_by_directory || input.target.hidden_in_agents || input.target.archived)) {
+  if (input.target && ((!input.includeHidden && (input.target.hidden_by_directory || input.target.session_hidden)) || input.target.hidden_in_agents || input.target.archived)) {
     return input.anyFilter ? "hidden-by-filter" : "missing";
   }
   if (input.listFailed) return input.inRoster ? "hidden-by-filter" : "missing";

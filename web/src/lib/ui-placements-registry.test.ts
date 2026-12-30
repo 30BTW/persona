@@ -171,6 +171,7 @@ const boundHosts: Readonly<Record<string, { region: string; entries: Readonly<Re
   "core/navigation.sidebar-agents:web/src/views/shell/navigation/Sidebar.tsx": sidebarAgentsPlacementBinding,
   "core/navigation.sidebar-agents:web/src/views/agents/LocalAgentsTab.tsx": sidebarAgentsPlacementBinding,
   "core/navigation.sidebar-agents:web/src/views/agents/SnoozedAgentsSection.tsx": sidebarAgentsPlacementBinding,
+  "core/navigation.sidebar-agents:web/src/views/agents/ShowHiddenSessionsNotice.tsx": sidebarAgentsPlacementBinding,
   "core/navigation.sidebar-conversation-menu:web/src/views/ConversationMenu.tsx": sidebarConversationMenuPlacementBinding,
   "core/navigation.sidebar-conversation-menu:web/src/views/ConversationMenuItems.tsx": sidebarConversationMenuPlacementBinding,
   "core/navigation.sidebar-conversation-menu:web/src/views/ConversationRowMenu.tsx": sidebarConversationMenuPlacementBinding,

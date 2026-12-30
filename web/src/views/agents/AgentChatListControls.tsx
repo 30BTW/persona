@@ -27,6 +27,7 @@ import { openPaletteWith } from "../../lib/palette-state";
 import { href, type Route } from "../../lib/router";
 import { draftLine, rowLine } from "../../lib/row-line";
 import { useLeftDraft } from "../../lib/drafts";
+import { isSessionHidden } from "../../lib/hidden-sessions";
 import { rememberSessionRow, useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
@@ -352,6 +353,11 @@ export const AgentChatListRow = memo(function AgentChatListRow({
             >
               {title}
             </span>
+            {isSessionHidden(s) && (
+              <span data-hidden-session-tag="" title={t("sidebar.hidden_session_tag")} className="shrink-0 rounded bg-hover px-1 text-[10px] leading-4 text-ink-3">
+                {t("sidebar.hidden_session_tag")}
+              </span>
+            )}
             {s.bot && <BotMark />}
             {ultra && <UltraMark size={10} />}
           </span>

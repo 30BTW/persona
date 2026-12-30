@@ -69,3 +69,22 @@ it("excludes unlisted read-only fallback rows from listedAgents (ordinary and mo
   ];
   expect(listedAgents(rows).map((s) => s.session_id)).toEqual(["listed-agent", "listed-moved"]);
 });
+
+it("excludes hidden sessions from listedAgents by default and includes them only when opted in", () => {
+  const rows = [
+    session("visible", "idle"),
+    session("session-hidden", "idle", { session_hidden: true }),
+    session("dir-hidden", "idle", { hidden_by_directory: true }),
+    session("archived-hidden", "idle", { session_hidden: true, archived: true }),
+    session("hidden-in-agents", "idle", { hidden_in_agents: true }),
+    session("moved-hidden", "idle", { assistant: true, listed_in_agents: true, session_hidden: true }),
+  ];
+  expect(listedAgents(rows).map((s) => s.session_id)).toEqual(["visible"]);
+  expect(listedAgents(rows, [], undefined, true).map((s) => s.session_id)).toEqual([
+    "visible",
+    "session-hidden",
+    "dir-hidden",
+    "moved-hidden",
+  ]);
+  expect(stateCounts(rows)).toEqual({ needs: 0, working: 0, waiting: 0, unread: 0, badge: 0 });
+});

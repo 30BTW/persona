@@ -773,6 +773,8 @@
   "item_sidebar_agents_archives_desc": "Open archived sessions from the Agents menu.",
   "item_sidebar_agents_snoozed": "Snoozed section",
   "item_sidebar_agents_snoozed_desc": "Show the collapsible Snoozed section at the bottom of the Agents sidebar when sessions are snoozed.",
+  "item_sidebar_agents_hidden": "Show hidden sessions toggle",
+  "item_sidebar_agents_hidden_desc": "Add an in-memory Show hidden sessions switch to the Agents options menu to temporarily reveal hidden sessions inline in this tab.",
   "item_sidebar_agents_counts": "Status Count Dots",
   "item_sidebar_agents_counts_desc": "Shows colored count dots beside Agents so you can spot sessions waiting on you or still running.",
   "item_sidebar_agents_display": "Agents Options Menu",

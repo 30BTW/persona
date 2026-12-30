@@ -767,6 +767,8 @@
   "item_sidebar_agents_archives_desc": "从智能体菜单打开已归档的会话。",
   "item_sidebar_agents_snoozed": "已延后分组",
   "item_sidebar_agents_snoozed_desc": "存在延后中的 Agent 会话时，在 Agents 侧边栏底部显示可折叠的「已延后」分组。",
+  "item_sidebar_agents_hidden": "显示已隐藏会话入口",
+  "item_sidebar_agents_hidden_desc": "在 Agents 更多菜单中提供仅当前标签页生效的「显示已隐藏会话」开关，开启后可在侧边栏内联查看已隐藏会话。",
   "item_sidebar_agents_counts": "状态计数点",
   "item_sidebar_agents_counts_desc": "在 Agents 标题旁用彩色数字标出待处理、运行中与未读数量，一眼发现需要你介入的任务。",
   "item_sidebar_agents_display": "分组与显示选项",

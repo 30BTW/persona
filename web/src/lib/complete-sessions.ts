@@ -24,13 +24,20 @@ export interface CompleteRead {
   changed: boolean;
 }
 
+export interface CompleteSessionsRequest {
+  headers?: HeadersInit;
+  dedupe?: boolean;
+  /** Opt-in: pass `include_hidden=1` to temporarily include directory-hidden and per-session-hidden rows. */
+  includeHidden?: boolean;
+}
+
 export class CompleteSessions {
   /** Current paging revision checkpoint, or undefined before the first paging baseline completes. */
   checkpoint?: string;
   private rows = new Map<string, Session>();
   private list: Session[] = [];
 
-  constructor(private readonly machineId?: string, private readonly request?: { headers?: HeadersInit; dedupe?: boolean }) {}
+  constructor(private readonly machineId?: string, private readonly request?: CompleteSessionsRequest) {}
 
   /** The revision this copy is complete through; a hint carrying it brings nothing new. */
   holds(revision: unknown): boolean {
@@ -51,9 +58,11 @@ export class CompleteSessions {
   }
 
   private page(params: Record<string, string>, signal?: AbortSignal) {
+    const { includeHidden, ...req } = this.request ?? {};
     const query = new URLSearchParams({ summary: "0", limit: String(COMPLETE_PAGE_LIMIT), ...params });
     if (this.machineId) query.set("machine_id", this.machineId);
-    return api<Partial<ListPage<Session>>>(`/sessions?${query}`, { ...this.request, signal });
+    if (includeHidden) query.set("include_hidden", "1");
+    return api<Partial<ListPage<Session>>>(`/sessions?${query}`, { ...req, signal });
   }
 
   private async fetch(signal?: AbortSignal, since?: string): Promise<CompleteRead> {
