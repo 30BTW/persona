@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/cliport"
-
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/lark"
 )
@@ -25,7 +24,7 @@ func currentRecoveryCLI(h *Manager) cliport.Connector {
 
 func recoveryCLI(t *testing.T, w *botLoadWorld) string {
 	t.Helper()
-	bin, err := filepath.Abs(filepath.Join("..", "modules", "lark", "larkcli", "testdata", "fake-lark-cli.sh"))
+	bin, err := filepath.Abs(filepath.Join("..", "..", "extensions", "lark", "larkcli", "testdata", "fake-lark-cli.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

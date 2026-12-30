@@ -205,7 +205,7 @@ func TestListChatMembersAsParsingValidationCacheIsolationAndErrors(t *testing.T)
 	if lineCount() != 3 {
 		t.Fatalf("expired entry did not re-fetch: count = %d, want 3", lineCount())
 	}
-	r.invalidateAuth()
+	r.InvalidateAuth()
 	if _, err := r.ListChatMembersAs(context.Background(), "bot", "oc_synthetic_group"); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestListChatMembersAsParsingValidationCacheIsolationAndErrors(t *testing.T)
 	}
 
 	// 8. Concurrent callers under -race share work safely without data races across identities.
-	r.invalidateAuth()
+	r.InvalidateAuth()
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		ident := "bot"

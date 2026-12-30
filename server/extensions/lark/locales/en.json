@@ -1,6 +1,6 @@
 {
   "name": "Lark",
-  "description": "Candidate to take over from the built-in Lark module. It is not enabled.",
+  "description": "Candidate to take over from the built-in Lark module. It is not enabled. Its Inbox uses the Feishu or Lark account already signed in to lark-cli on this computer to read allowed chats and comments on watched documents, and keeps how far it has read. Persona still sends messages, after you confirm. Unless you turn on its sandbox, it runs with your user's access to this computer.",
   "configuration": {
     "app_id": {
       "title": "App ID",

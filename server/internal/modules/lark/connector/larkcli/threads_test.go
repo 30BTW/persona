@@ -9,9 +9,8 @@ import (
 	"testing"
 	"time"
 
+	cli "github.com/nwverse/persona/server/extensions/lark/larkcli"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/i18n"
-
 	adapter "github.com/nwverse/persona/server/internal/modules/lark/larkcli"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -89,22 +88,6 @@ func TestConversationMapsDeletedToRecalled(t *testing.T) {
 	}
 	if !strings.Contains(string(encoded), `"recalled":true`) {
 		t.Fatalf("thread JSON has no explicit recall state: %s", encoded)
-	}
-}
-
-// The assistant-readable Inbox context names a recalled message instead of presenting its retained body as an
-// ordinary message, in every shipped hub language.
-func TestDeletedMessageReadsAsRecalledInContext(t *testing.T) {
-	msg := adapter.Message{Sender: adapter.Sender{Name: "Sam"}, MsgType: "text",
-		Content: json.RawMessage(`{"text":"withdrawn body"}`), Deleted: true}
-	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		want := "[" + i18n.T(lang, "hub-connectors.larkcli_recalled") + "]"
-		if got := inboxMessageText(msg, lang); got != want {
-			t.Fatalf("inboxMessageText(%s) = %q, want %q", lang, got, want)
-		}
-	}
-	if got := contextLines([]adapter.Message{msg}, "", 0); got != "Sam: [message recalled]" {
-		t.Fatalf("context line = %q", got)
 	}
 }
 
@@ -216,7 +199,7 @@ func TestConversationContentPreservesCardAndUnknownJSON(t *testing.T) {
 
 func TestConversationTimeAcceptsCLIWallTimeInItsProcessZone(t *testing.T) {
 	// A previous page read may still be looking up its chat. Leave the process zone alone.
-	_, wantOffset := time.Date(2030, 1, 1, 12, 34, 0, 0, cliLocation()).Zone()
+	_, wantOffset := time.Date(2030, 1, 1, 12, 34, 0, 0, cli.Zone()).Zone()
 	for _, value := range []string{"2030-01-01 12:34", "2030-01-01 12:34:56"} {
 		got := conversationTime(value)
 		_, offset := got.Zone()
@@ -254,16 +237,14 @@ func TestChatTitleUsesCacheAndHonorsVisibilityBoundary(t *testing.T) {
 	}
 
 	// Direct chat with empty record name falls back to in-memory Inbox thing title.
-	c.inboxMu.Lock()
-	c.inboxThings = map[string]connectorwire.InboxThing{
+	collecting(t, c, map[string]connectorwire.InboxThing{
 		"larkcli:chat:oc_example_dm": {
 			Thread: "larkcli:chat:oc_example_dm",
 			Kind:   "dm",
 			Title:  "Example Peer",
 			Tags:   []connectorwire.Tag{{Key: connectorwire.TagChat, Value: "oc_example_dm"}},
 		},
-	}
-	c.inboxMu.Unlock()
+	})
 	if title, err := c.ChatTitle(context.Background(), "oc_example_dm"); err != nil || title != "Example Peer" {
 		t.Fatalf("ChatTitle(dm) = %q, %v; want %q", title, err, "Example Peer")
 	}
@@ -316,11 +297,7 @@ func TestChatTitleClassifiesChatTypeAndBlocksConcurrentExclusionTOCTOU(t *testin
 		t.Fatal(err)
 	}
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	dmConn := &Connector{
-		runner:  adapter.New(adapter.Config{Bin: dmBin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}),
-		now:     func() time.Time { return now },
-		profile: "example",
-	}
+	dmConn := newConnector(adapter.New(adapter.Config{Bin: dmBin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}), func() time.Time { return now }, adapter.Config{Profile: "example"})
 	if rec := dmConn.conversationChat(context.Background(), "oc_example_dm_typed"); rec.kind != "dm" || rec.name != "Named Direct" {
 		t.Fatalf("conversationChat(ChatType=p2p) = %+v, want kind=dm name=Named Direct", rec)
 	}
@@ -349,19 +326,15 @@ func TestChatTitleClassifiesChatTypeAndBlocksConcurrentExclusionTOCTOU(t *testin
 	if err := os.WriteFile(raceBin, []byte(raceScript), 0700); err != nil {
 		t.Fatal(err)
 	}
-	raceConn := &Connector{
-		runner:  adapter.New(adapter.Config{Bin: raceBin, Profile: "example", Timeout: 5 * time.Second, Now: func() time.Time { return now }}),
-		now:     func() time.Time { return now },
-		profile: "example",
-		// Also test untagged inboxThings fallback under explicit exclusion.
-		inboxThings: map[string]connectorwire.InboxThing{
-			"larkcli:chat:oc_example_race": {
-				Thread: "larkcli:chat:oc_example_race",
-				Kind:   "group",
-				Title:  "Fallback Should Stay Hidden",
-			},
+	raceConn := newConnector(adapter.New(adapter.Config{Bin: raceBin, Profile: "example", Timeout: 5 * time.Second, Now: func() time.Time { return now }}), func() time.Time { return now }, adapter.Config{Profile: "example"})
+	// Also test untagged inboxThings fallback under explicit exclusion.
+	collecting(t, raceConn, map[string]connectorwire.InboxThing{
+		"larkcli:chat:oc_example_race": {
+			Thread: "larkcli:chat:oc_example_race",
+			Kind:   "group",
+			Title:  "Fallback Should Stay Hidden",
 		},
-	}
+	})
 
 	type titleRes struct {
 		title string
@@ -418,7 +391,7 @@ func TestThreadEnforcesVisibilityExclusionsAndDirectChats(t *testing.T) {
 	c := testConnector(t, "success")
 	log := filepath.Join(t.TempDir(), "calls-local")
 	t.Setenv("LARKCLI_FAKE_LOG", log)
-	c.inboxExcludeChats = map[string]struct{}{"oc_example_group": {}}
+	setReplyVisibility(t, c, `{"inbox_exclude_chats":["oc_example_group"]}`)
 	_, err := c.Thread(context.Background(), "larkcli:chat:oc_example_group", "", 30)
 	assertThreadNoPermission(t, "local excluded chat", err)
 	if _, statErr := os.Stat(log); !os.IsNotExist(statErr) {
@@ -515,11 +488,7 @@ func TestThreadBlocksSpoofedTopicAndConcurrentVisibilityTOCTOU(t *testing.T) {
 	if err := os.WriteFile(topicBin, []byte(topicScript), 0700); err != nil {
 		t.Fatal(err)
 	}
-	topicConn := &Connector{
-		runner:  adapter.New(adapter.Config{Bin: topicBin, Profile: "example", Timeout: 5 * time.Second, Now: func() time.Time { return now }}),
-		now:     func() time.Time { return now },
-		profile: "example",
-	}
+	topicConn := newConnector(adapter.New(adapter.Config{Bin: topicBin, Profile: "example", Timeout: 5 * time.Second, Now: func() time.Time { return now }}), func() time.Time { return now }, adapter.Config{Profile: "example"})
 	if err := topicConn.SetManagedInboxVisibility([]string{"oc_private_chat"}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -563,11 +532,7 @@ func TestThreadBlocksSpoofedTopicAndConcurrentVisibilityTOCTOU(t *testing.T) {
 		if err := os.WriteFile(raceBin, []byte(raceScript), 0700); err != nil {
 			t.Fatal(err)
 		}
-		raceConn := &Connector{
-			runner:  adapter.New(adapter.Config{Bin: raceBin, Profile: "example", Timeout: 5 * time.Second, Now: func() time.Time { return now }}),
-			now:     func() time.Time { return now },
-			profile: "example",
-		}
+		raceConn := newConnector(adapter.New(adapter.Config{Bin: raceBin, Profile: "example", Timeout: 5 * time.Second, Now: func() time.Time { return now }}), func() time.Time { return now }, adapter.Config{Profile: "example"})
 		type pageRes struct {
 			page connectorwire.ThreadPage
 			err  error

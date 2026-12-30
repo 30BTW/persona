@@ -84,6 +84,11 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.cause }
 
+// LarkCLIFailure tells the shared lark-cli library which failure it is.
+func (e *Error) LarkCLIFailure() (kind string, missingScopes []string) {
+	return string(e.Kind), e.MissingScopes
+}
+
 // KindOf returns the category of err, or KindOther for an unknown error.
 func KindOf(err error) ErrorKind {
 	var e *Error

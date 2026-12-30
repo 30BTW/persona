@@ -19,7 +19,7 @@ import (
 
 func larkCLIRecallScript(t *testing.T, deleteBody string) (bin, deleteLog string) {
 	t.Helper()
-	fixtureDir, err := filepath.Abs(filepath.Join("..", "modules", "lark", "larkcli", "testdata"))
+	fixtureDir, err := filepath.Abs(filepath.Join("..", "..", "extensions", "lark", "larkcli", "testdata"))
 	if err != nil {
 		t.Fatal(err)
 	}

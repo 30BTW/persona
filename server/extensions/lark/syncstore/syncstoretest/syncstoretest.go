@@ -122,6 +122,9 @@ func (r *Records) RecordsCommit(_ context.Context, b ext.RecordBatch) (wire.Reco
 		}
 	}
 	for _, op := range b.Ops {
+		if op.Op == "check" {
+			continue
+		}
 		r.seq++
 		r.high[op.Collection] = r.seq
 		if op.Op == "remove" {

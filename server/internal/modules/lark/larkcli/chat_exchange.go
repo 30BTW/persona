@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/nwverse/persona/server/extensions/lark/formats"
+	cli "github.com/nwverse/persona/server/extensions/lark/larkcli"
 )
 
 // VerifiedChatID returns a numeric chat ID only when both read-only conversions
@@ -15,7 +16,7 @@ func (r *Runner) VerifiedChatID(ctx context.Context, openID string) string {
 	if !formats.ValidChatID(openID) {
 		return ""
 	}
-	profile, err := r.resolveProfile(ctx)
+	profile, err := r.ResolveProfile(ctx)
 	if err != nil {
 		return ""
 	}
@@ -24,7 +25,7 @@ func (r *Runner) VerifiedChatID(ctx context.Context, openID string) string {
 	// success envelope only retains data, which is empty for these endpoints.
 	lookup := func(path, field, value string) string {
 		body, _ := json.Marshal(map[string]string{field: value})
-		res, err := r.invoke(ctx, profile, []string{"api", "POST", path, "--as", "bot", "--data", "-", "--format", "ndjson"}, outputRaw, "", body)
+		res, err := r.Invoke(ctx, profile, []string{"api", "POST", path, "--as", "bot", "--data", "-", "--format", "ndjson"}, cli.OutputRaw, "", body)
 		if err != nil || res.Truncated() {
 			return ""
 		}

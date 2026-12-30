@@ -82,11 +82,7 @@ func TestLoginStepDefaultPreservesLeastPrivilege(t *testing.T) {
 	}
 	bin := writeIncrementalLoginFakeCLI(t, statusPath, "", argsLog, "")
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	c := &Connector{
-		runner:  adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}),
-		now:     func() time.Time { return now },
-		profile: "example",
-	}
+	c := newConnector(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}), func() time.Time { return now }, adapter.Config{Profile: "example"})
 
 	for _, values := range []map[string]string{nil, {}, {LoginValueExtraScopes: ""}} {
 		p, err := c.LoginStep(context.Background(), "", values)
@@ -126,11 +122,7 @@ func TestLoginStepIncrementalSendAsUserRefreshesStatusAndUnlocksOutbound(t *test
 
 	bin := writeIncrementalLoginFakeCLI(t, statusPath, afterPath, argsLog, "")
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	c := &Connector{
-		runner:  adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}),
-		now:     func() time.Time { return now },
-		profile: "example",
-	}
+	c := newConnector(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}), func() time.Time { return now }, adapter.Config{Profile: "example"})
 
 	// Prime the auth status cache with the pre-login read-only scopes.
 	ctx := connectorwire.WithPreferredOutboundIdentity(context.Background(), connectorwire.OutboundIdentityUser)
@@ -188,11 +180,7 @@ func TestLoginStepIncrementalReportsMissingPermissionWhenNotGranted(t *testing.T
 	}
 	bin := writeIncrementalLoginFakeCLI(t, statusPath, "", argsLog, "")
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	c := &Connector{
-		runner:  adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}),
-		now:     func() time.Time { return now },
-		profile: "example",
-	}
+	c := newConnector(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}), func() time.Time { return now }, adapter.Config{Profile: "example"})
 
 	for _, lang := range []i18n.Lang{"en", i18n.ZhHans, "ja"} {
 		ctx := i18n.With(context.Background(), lang)
@@ -249,11 +237,7 @@ func TestLoginStepRejectsDisallowedExtraScopesWithoutCancelingPendingLogin(t *te
 	}
 	bin := writeIncrementalLoginFakeCLI(t, statusPath, "", argsLog, releasePath)
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	c := &Connector{
-		runner:  adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}),
-		now:     func() time.Time { return now },
-		profile: "example",
-	}
+	c := newConnector(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}), func() time.Time { return now }, adapter.Config{Profile: "example"})
 
 	// Start a legitimate blocking login first.
 	if _, err := c.LoginStep(context.Background(), "", nil); err != nil {
@@ -310,11 +294,7 @@ func TestLoginStepIncrementalReportsMissingCompanionImMessageScope(t *testing.T)
 	}
 	bin := writeIncrementalLoginFakeCLI(t, statusPath, "", argsLog, "")
 	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	c := &Connector{
-		runner:  adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}),
-		now:     func() time.Time { return now },
-		profile: "example",
-	}
+	c := newConnector(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}), func() time.Time { return now }, adapter.Config{Profile: "example"})
 
 	ctx := i18n.With(context.Background(), "en")
 	if _, err := c.LoginStep(ctx, "", map[string]string{LoginValueExtraScopes: adapter.SendAsUserScope}); err != nil {

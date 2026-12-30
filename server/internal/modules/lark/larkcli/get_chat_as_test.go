@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	cli "github.com/nwverse/persona/server/extensions/lark/larkcli"
 )
 
 func writeFakeGetChatCLI(t *testing.T, logPath string) string {
@@ -172,7 +174,7 @@ func TestGetChatAsValidationClassificationAndBoundedCache(t *testing.T) {
 	}
 
 	// invalidateAuth clears cached entries immediately.
-	r.invalidateAuth()
+	r.InvalidateAuth()
 	if _, err := r.GetChatAs(context.Background(), "bot", "oc_example_group"); err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +492,7 @@ printf '%s\n' '{"ok":true,"data":{}}'
 	}
 
 	// 4. InvalidateChatCache clears cached negative and positive state without affecting other chats.
-	var nilRunner *Runner
+	var nilRunner *cli.Runner
 	nilRunner.InvalidateChatCache("oc_test_join_transition")
 
 	if _, err := r.GetChatAs(ctx, "bot", "oc_test_join_transition"); KindOf(err) != KindBotNotInChat {

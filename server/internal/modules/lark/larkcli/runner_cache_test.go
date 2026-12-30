@@ -14,7 +14,7 @@ import (
 // executable on disk.
 func countingCLI(t *testing.T, scenario string) (bin, log string) {
 	t.Helper()
-	fake, err := filepath.Abs(filepath.Join("testdata", "fake-lark-cli.sh"))
+	fake, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "extensions", "lark", "larkcli", "testdata", "fake-lark-cli.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestAuthStatusCacheExpiresAndInvalidates(t *testing.T) {
 	t.Setenv("LARKCLI_FAKE_SCENARIO", "success")
 	check("after a missing-permission error")
 
-	fake, err := filepath.Abs(filepath.Join("testdata", "fake-lark-cli.sh"))
+	fake, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "extensions", "lark", "larkcli", "testdata", "fake-lark-cli.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestVersionCheckFollowsTheExecutable(t *testing.T) {
 		t.Fatalf("--version spawned %d times for an unchanged executable, want 1", version)
 	}
 
-	fake, err := filepath.Abs(filepath.Join("testdata", "fake-lark-cli.sh"))
+	fake, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "extensions", "lark", "larkcli", "testdata", "fake-lark-cli.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}

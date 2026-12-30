@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/extensions/lark/formats"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -152,10 +153,8 @@ func TestEvaluateInboxReplyGroundingPatternDReplay(t *testing.T) {
 	})
 
 	t.Run("P0-1 rendered Background history in it.Context never grounds old tickets", func(t *testing.T) {
-		renderedCtx := prompts.RenderLarkCLIInboxContext(prompts.LarkCLIInboxContext{
-			Current: "Monitor Bot: 服务告警通知卡片标题",
-			History: "Monitor Bot: [P0] Resolved INC-8812 on pay.core.gateway https://oncall.example.com/ticket/8812",
-		})
+		renderedCtx := formats.InboxContext("Monitor Bot: 服务告警通知卡片标题",
+			"Monitor Bot: [P0] Resolved INC-8812 on pay.core.gateway https://oncall.example.com/ticket/8812")
 		draft := "收到，马上查 INC-8812（pay.core.gateway P0）"
 		dg, hText, _, hLinks, _, _, n := EvaluateInboxReplyGrounding(i18n.ZhHans, conn, title, preview, renderedCtx, draft, "", nil)
 		if !dg || n < 3 {

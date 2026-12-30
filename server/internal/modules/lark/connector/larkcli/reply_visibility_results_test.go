@@ -161,7 +161,7 @@ func TestReplyVisibilityAtMeProjectionKeepsGroupMode(t *testing.T) {
 	if len(filtered.Chats) != 2 || filtered.Total != 2 || filtered.Chats[0].ChatID != "oc_private_group" || filtered.Chats[1].ChatID != "oc_null_group" {
 		t.Fatalf("at_me filtering did not reject conflicting or invalid metadata: %+v", filtered)
 	}
-	if !c.replyChatExcluded("oc_invalid_flag", "group", "", adapter.ChatGroupFlag(9)) {
+	if !c.Visibility().ChatExcluded("oc_invalid_flag", "group", "", adapter.ChatGroupFlag(9)) {
 		t.Fatal("out-of-range ChatGroupFlag did not fail closed")
 	}
 }
@@ -169,7 +169,7 @@ func TestReplyVisibilityAtMeProjectionKeepsGroupMode(t *testing.T) {
 func TestReplyVisibilityUsesOnePolicySnapshotPerPage(t *testing.T) {
 	c := testConnector(t, "success")
 	setReplyVisibility(t, c, `{"inbox_exclude_chats":["oc_a"]}`)
-	policy := c.replyVisibilityPolicy()
+	policy := c.Visibility()
 	page := adapter.MessagePage{Total: 3, Messages: []adapter.Message{
 		{MessageID: "om_b", ChatID: "oc_b", ChatType: "group", Content: json.RawMessage(`{"text":"B"}`)},
 		{MessageID: "om_a", ChatID: "oc_a", ChatType: "group", Content: json.RawMessage(`{"text":"A"}`)},
@@ -180,7 +180,7 @@ func TestReplyVisibilityUsesOnePolicySnapshotPerPage(t *testing.T) {
 	if len(current.Messages) != 2 || current.Total != 2 || current.Messages[0].ChatID != "oc_b" || current.Messages[1].ChatID != "oc_c" {
 		t.Fatalf("one page mixed policy snapshots: %+v", current)
 	}
-	next := c.filterReplyMessages(page)
+	next := filterReplyMessagesWithPolicy(page, c.Visibility())
 	if len(next.Messages) != 2 || next.Total != 2 || next.Messages[0].ChatID != "oc_a" || next.Messages[1].ChatID != "oc_c" {
 		t.Fatalf("next page did not use the fresh policy: %+v", next)
 	}

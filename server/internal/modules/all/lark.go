@@ -90,7 +90,7 @@ func init() {
 		return lark.New(h, lark.Start(given))
 	})
 	cliport.Provide(lark.Module{}.Info().ID, cliport.Provider{
-		NewRunner:    func(cfg cliwire.Config) cliport.Runner { return larkcli.New(cfg) },
+		NewRunner:    func(cfg cliwire.Config) cliport.Runner { return larkcli.NewPort(cfg) },
 		NewConnector: func(cfg cliwire.Config) cliport.Connector { return larkconnector.New(cfg) },
 	})
 }

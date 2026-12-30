@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "lark",
   "name": "Lark",
-  "description": "Candidate to take over from the built-in Lark module. It is not enabled.",
+  "description": "Candidate to take over from the built-in Lark module. It is not enabled. Its Inbox uses the Feishu or Lark account already signed in to lark-cli on this computer to read allowed chats and comments on watched documents, and keeps how far it has read. Persona still sends messages, after you confirm. Unless you turn on its sandbox, it runs with your user's access to this computer.",
   "version": "0.1.0",
   "engines": {"extension_protocol": 1},
   "runtime": {
@@ -17,7 +17,7 @@
   "permissions": {
     "network": ["open.feishu.cn", "open.larksuite.com", "config:domain"],
     "secrets": {"keys": ["user_tokens"]},
-    "storage": {"records": ["cursors", "index", "chat", "doc", "state", "journal", "accounts", "runs"]},
+    "storage": {"records": ["cursors", "index", "chat", "doc", "state", "journal", "accounts", "runs", "inbox"]},
     "hub": ["kb.read"]
   },
   "configuration": {
@@ -34,7 +34,10 @@
     {"name": "app_secret", "title": "App Secret", "description": "The secret of the same app. It stays with this extension, which asks Feishu or Lark for the app's tokens when Persona needs them.", "required": true}
   ],
   "contributes": {
-    "connectors": [{"id": "larksync", "name": "Lark sync", "capabilities": ["status", "archive", "items"]}],
+    "connectors": [
+      {"id": "larksync", "name": "Lark sync", "capabilities": ["status", "archive", "items"]},
+      {"id": "larkinbox", "name": "Lark Inbox", "capabilities": ["status", "inbox"], "kinds": ["dm", "bot", "mention", "group", "doc", "bot_handoff", "owner_promise"]}
+    ],
     "lark_token_providers": [{"id": "app", "name": "Lark", "kinds": ["feishu", "lark"]}],
     "ui": [{"id": "status", "title": "Lark", "placement": "extension_page"}]
   }

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/extensions/lark/inboxread"
+	cli "github.com/nwverse/persona/server/extensions/lark/larkcli"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	adapter "github.com/nwverse/persona/server/internal/modules/lark/larkcli"
 )
@@ -72,7 +74,7 @@ func (c *Connector) ObserveReply(ctx context.Context, watch connectorwire.LarkRe
 				request = receipt
 			}
 			if isReplySender(msg.Sender, watch) {
-				if !validOpaqueID(msg.MessageID) || !validOpaqueID(msg.Sender.ID) {
+				if !inboxread.ValidOpaqueID(msg.MessageID) || !inboxread.ValidOpaqueID(msg.Sender.ID) {
 					return out, errors.New("Lark reply has an invalid source identity")
 				}
 				replies = append(replies, receipt)
@@ -112,25 +114,12 @@ func (c *Connector) ObserveReply(ctx context.Context, watch connectorwire.LarkRe
 }
 
 func validateReplyWatch(w connectorwire.LarkReplyWatch) error {
-	if w.Source != "larkcli" || (w.Brand != "feishu" && w.Brand != "lark") || !validOpaqueID(w.AppID.String()) || !validOpaqueID(w.AccountOpenID.String()) ||
-		!validOpaqueID(w.PersonOpenID.String()) || !validOpaqueID(w.ChatID.String()) || !validOpaqueID(w.ThreadID.String()) || !validOpaqueID(w.RequestMessageID.String()) ||
+	if w.Source != "larkcli" || (w.Brand != "feishu" && w.Brand != "lark") || !inboxread.ValidOpaqueID(w.AppID.String()) || !inboxread.ValidOpaqueID(w.AccountOpenID.String()) ||
+		!inboxread.ValidOpaqueID(w.PersonOpenID.String()) || !inboxread.ValidOpaqueID(w.ChatID.String()) || !inboxread.ValidOpaqueID(w.ThreadID.String()) || !inboxread.ValidOpaqueID(w.RequestMessageID.String()) ||
 		w.AccountOpenID == w.PersonOpenID {
 		return errors.New("incomplete or invalid Lark reply scope")
 	}
 	return nil
-}
-
-func validOpaqueID(value string) bool {
-	if len(value) == 0 || len(value) > 200 {
-		return false
-	}
-	for i := 0; i < len(value); i++ {
-		c := value[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
-			return false
-		}
-	}
-	return true
 }
 
 type replyIdentity struct {
@@ -210,19 +199,19 @@ func replyAppLink(raw, brand string) (connectorwire.LarkChatID, connectorwire.La
 func isRequestSender(s adapter.Sender, w connectorwire.LarkReplyWatch) bool {
 	if connectorwire.LarkSenderType(s.SenderType) == connectorwire.LarkSenderTypeUser &&
 		connectorwire.LarkSenderIDType(s.IDType) == connectorwire.LarkSenderIDTypeOpenID &&
-		connectorwire.LarkOpenID(s.ID) == w.AccountOpenID && s.AppID == "" && validOpaqueID(s.ID) {
+		connectorwire.LarkOpenID(s.ID) == w.AccountOpenID && s.AppID == "" && inboxread.ValidOpaqueID(s.ID) {
 		return true
 	}
-	return connectorwire.LarkSenderType(s.SenderType) == connectorwire.LarkSenderTypeApp && validOpaqueID(s.ID) &&
+	return connectorwire.LarkSenderType(s.SenderType) == connectorwire.LarkSenderTypeApp && inboxread.ValidOpaqueID(s.ID) &&
 		((connectorwire.LarkSenderIDType(s.IDType) == connectorwire.LarkSenderIDTypeAppID && connectorwire.LarkAppID(s.ID) == w.AppID) ||
-			(validOpaqueID(s.AppID) && connectorwire.LarkAppID(s.AppID) == w.AppID))
+			(inboxread.ValidOpaqueID(s.AppID) && connectorwire.LarkAppID(s.AppID) == w.AppID))
 }
 
 func isReplySender(s adapter.Sender, w connectorwire.LarkReplyWatch) bool {
 	return connectorwire.LarkSenderType(s.SenderType) == connectorwire.LarkSenderTypeUser &&
 		connectorwire.LarkSenderIDType(s.IDType) == connectorwire.LarkSenderIDTypeOpenID &&
 		connectorwire.LarkOpenID(s.ID) == w.PersonOpenID && connectorwire.LarkOpenID(s.ID) != w.AccountOpenID &&
-		s.AppID == "" && validOpaqueID(s.ID)
+		s.AppID == "" && inboxread.ValidOpaqueID(s.ID)
 }
 
 func forwardedContent(raw json.RawMessage) bool {
@@ -296,8 +285,8 @@ func parseReplyTime(raw string, now time.Time) (replyStamp, bool) {
 			value string
 			width time.Duration
 		}{{"2006-01-02 15:04:05", time.Second}, {"2006-01-02 15:04", time.Minute}} {
-			if t, err := time.ParseInLocation(layout.value, s, cliLocation()); err == nil {
-				if !validLocalWallTime(s, layout.value, t, cliLocation()) {
+			if t, err := time.ParseInLocation(layout.value, s, cli.Zone()); err == nil {
+				if !validLocalWallTime(s, layout.value, t, cli.Zone()) {
 					return replyStamp{}, false
 				}
 				at, width = t.UTC(), layout.width

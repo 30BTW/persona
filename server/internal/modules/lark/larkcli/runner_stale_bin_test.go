@@ -15,7 +15,7 @@ func TestStaleAbsoluteBinFallsBackToCommandName(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX PATH lookup test")
 	}
-	fake, err := filepath.Abs(filepath.Join("testdata", "fake-lark-cli.sh"))
+	fake, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "extensions", "lark", "larkcli", "testdata", "fake-lark-cli.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +29,7 @@ func TestStaleAbsoluteBinFallsBackToCommandName(t *testing.T) {
 	stale := filepath.Join(t.TempDir(), "elsewhere", ".npm-global", "bin", "lark-cli")
 
 	r := New(Config{Bin: stale, Timeout: 2 * time.Second})
-	got, err := r.binary(context.Background())
+	got, err := r.Binary(context.Background())
 	if err != nil || got != onPath {
 		t.Fatalf("binary() = (%q, %v), want the lark-cli on PATH %q", got, err, onPath)
 	}
@@ -47,10 +47,10 @@ func TestStaleAbsoluteBinWithoutCommandIsNotInstalled(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("SHELL", writeHardeningScript(t, "exit 1\n"))
 	r := New(Config{Bin: filepath.Join(t.TempDir(), "missing", "lark-cli"), Timeout: 2 * time.Second})
-	if got, err := r.binary(context.Background()); KindOf(err) != KindNotInstalled || got != "" {
+	if got, err := r.Binary(context.Background()); KindOf(err) != KindNotInstalled || got != "" {
 		t.Fatalf("binary() = (%q, %v), want KindNotInstalled", got, err)
 	}
-	if r.path != "" {
-		t.Fatalf("r.path cached %q after a failed lookup", r.path)
+	if again, _ := r.Binary(context.Background()); again != "" {
+		t.Fatalf("cached %q after a failed lookup", again)
 	}
 }

@@ -1,33 +1,13 @@
 package larkcli
 
 import (
-	"encoding/json"
-	"github.com/nwverse/persona/server/internal/connectorwire"
-	adapter "github.com/nwverse/persona/server/internal/modules/lark/larkcli"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-)
 
-func TestMessageImageSourceProjections(t *testing.T) {
-	for _, raw := range []string{`{"image_key":"img_example"}`, `"{\"image_key\":\"img_example\"}"`, `"[Image: img_example]"`} {
-		m := adapter.Message{MessageID: "om_example", MsgType: "image", Content: json.RawMessage(raw)}
-		got := messageImage(m)
-		if len(got) != 1 || got[0].Ref != "om_example/img_example" || got[0].Kind != "image" {
-			t.Fatalf("%s: %+v", raw, got)
-		}
-		m.Deleted = true
-		if len(messageImage(m)) != 0 {
-			t.Fatal("deleted image advertised")
-		}
-	}
-	for _, raw := range []string{`{"image_key":"https://example.com/image"}`, `"[Image: img_../../secret]"`, `"[Image: img_example] extra"`, `"image"`} {
-		if got := messageImage(adapter.Message{MessageID: "om_example", MsgType: "image", Content: json.RawMessage(raw)}); len(got) != 0 {
-			t.Fatalf("unsafe media: %+v", got)
-		}
-	}
-}
+	adapter "github.com/nwverse/persona/server/internal/modules/lark/larkcli"
+)
 
 func TestMediaVerifiesMessageResourceBeforeDownload(t *testing.T) {
 	dir := t.TempDir()
@@ -54,7 +34,7 @@ exit 1
 		t.Fatal(err)
 	}
 	t.Setenv("IMAGE_DOWNLOAD_LOG", log)
-	c := NewWithRunner(adapter.NewRunner(bin, "", 0))
+	c := connectorWithRunner(adapter.NewRunner(bin, "", 0))
 	for _, ref := range []string{"om_example/img_other", "om_example/../../secret", "https://example.com"} {
 		if _, err := c.Media(t.Context(), ref); err == nil {
 			t.Fatal("unverified resource accepted", ref)
@@ -67,7 +47,7 @@ exit 1
 	if err != nil || got.Mime != "image/png" || len(got.Data) == 0 {
 		t.Fatalf("%+v %v", got, err)
 	}
-	c.inboxExcludeDirectChats = true
+	setReplyVisibility(t, c, `{"inbox_exclude_direct_chats":true}`)
 	if _, err := c.Media(t.Context(), "om_example/img_example"); err == nil {
 		t.Fatal("excluded chat exposed")
 	}
@@ -91,53 +71,6 @@ func TestThreadProjectsImageInsteadOfPlaceholder(t *testing.T) {
 	m := page.Messages[0]
 	if m.Text != "" || len(m.Media) != 1 || m.Media[0].Ref != "om_example/img_example" {
 		t.Fatalf("placeholder survived: %+v", m)
-	}
-}
-
-func TestInboxRestoresRetainedImagePreviewOnUpgrade(t *testing.T) {
-	store := &inboxStateStore{}
-	seed := inboxTestConnector(t, "inbox")
-	seed.SetStateStore(store)
-	if _, err := seed.Poll(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	var saved persistedInboxThings
-	if err := json.Unmarshal(store.raw[inboxThingsKey], &saved); err != nil {
-		t.Fatal(err)
-	}
-	const thread = "larkcli:chat:oc_legacy"
-	saved.Things[thread] = connectorwire.InboxThing{Thread: thread, Last: "om_legacy", Preview: "[Image: img_legacy]"}
-	saved.Things["text"] = connectorwire.InboxThing{Thread: "text", Last: "om_text", Preview: "An ordinary message"}
-	raw, err := json.Marshal(saved)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store.raw[inboxThingsKey] = raw
-	c := inboxTestConnector(t, "inbox")
-	c.SetStateStore(store)
-	log := filepath.Join(t.TempDir(), "calls")
-	t.Setenv("LARKCLI_FAKE_LOG", log)
-	// All source moves are already seen: only the retained media upgrade can emit a change.
-	if moved, err := c.Poll(t.Context()); err != nil || !moved {
-		t.Fatalf("upgrade moved=%v err=%v", moved, err)
-	}
-	got := inboxThings(t, c)[thread]
-	if got.Last != "om_legacy" || len(got.PreviewMedia) != 1 || got.PreviewMedia[0].Ref != "om_legacy/img_legacy" {
-		t.Fatalf("retained image not upgraded: %+v", got)
-	}
-	var persisted persistedInboxThings
-	if err := json.Unmarshal(store.raw[inboxThingsKey], &persisted); err != nil {
-		t.Fatal(err)
-	}
-	if len(persisted.Things[thread].PreviewMedia) != 1 || len(persisted.Things["text"].PreviewMedia) != 0 {
-		t.Fatal("upgrade not persisted or text became media")
-	}
-	if moved, err := c.Poll(t.Context()); err != nil || moved {
-		t.Fatalf("same media re-emitted: moved=%v err=%v", moved, err)
-	}
-	calls, _ := os.ReadFile(log)
-	if strings.Contains(string(calls), "+messages-mget") || strings.Contains(string(calls), "+messages-resources-download") {
-		t.Fatal("upgrade read or downloaded historical messages")
 	}
 }
 
@@ -203,9 +136,11 @@ exit 1
 			}
 			t.Setenv("TEST_MSG_JSON", tc.msgJSON)
 			t.Setenv("IMAGE_DOWNLOAD_LOG", log)
-			c := NewWithRunner(adapter.NewRunner(bin, "", 0))
-			c.inboxExcludeDirectChats = true
-			c.managedInboxVisibilityInvalid = tc.invalidManaged
+			c := connectorWithRunner(adapter.NewRunner(bin, "", 0))
+			setReplyVisibility(t, c, `{"inbox_exclude_direct_chats":true}`)
+			if tc.invalidManaged && c.SetManagedInboxVisibility([]string{""}, false) == nil {
+				t.Fatal("invalid managed visibility was accepted")
+			}
 
 			got, err := c.Media(t.Context(), "om_case/img_case")
 			if tc.wantAllowed {

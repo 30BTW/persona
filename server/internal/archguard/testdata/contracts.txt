@@ -8,6 +8,7 @@ extensions/imessage/reader/internal/wire
 extensions/lark/botcodec/internal/wire
 extensions/lark/internal/wire
 extensions/lark/larkauth/internal/wire
+extensions/lark/larkcli/internal/wire
 extensions/lark/syncalgo/internal/wire
 extensions/mail/internal/wire
 extensions/recording/echo/wire

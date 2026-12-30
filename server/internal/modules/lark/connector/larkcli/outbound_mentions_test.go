@@ -147,7 +147,7 @@ func TestLarkCLIRealMentionResolutionPrepareSendAndReply(t *testing.T) {
 	bin := writeFakeMentionCLI(t, logPath, sentPath)
 
 	newConn := func() *Connector {
-		return NewWithRunner(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second}))
+		return connectorWithRunner(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second}))
 	}
 	readLastSentRecord := func(t *testing.T) (cmd, ident, msgType, content string) {
 		t.Helper()
@@ -763,7 +763,7 @@ exit 9
 		b, _ := os.ReadFile(logPath)
 		return string(b)
 	}
-	c := NewWithRunner(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second}))
+	c := connectorWithRunner(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second}))
 	enCtx := i18n.With(context.Background(), i18n.En)
 
 	// 1. PrepareOutbound with native ou_/all mentions: zero +chat-members-list calls, zero false mention hints on bot_invite.

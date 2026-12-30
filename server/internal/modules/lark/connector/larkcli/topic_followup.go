@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nwverse/persona/server/extensions/lark/inboxread"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
@@ -12,7 +13,7 @@ import (
 // It returns human source receipts, never message bodies or an interpretation of what was said.
 func (c *Connector) ObserveTopic(ctx context.Context, watch connectorwire.LarkTopicWatch) (connectorwire.LarkTopicObservation, error) {
 	var out connectorwire.LarkTopicObservation
-	if c == nil || c.runner == nil || !validOpaqueID(watch.ChatID.String()) || !validOpaqueID(watch.ThreadID.String()) {
+	if c == nil || c.runner == nil || !inboxread.ValidOpaqueID(watch.ChatID.String()) || !inboxread.ValidOpaqueID(watch.ThreadID.String()) {
 		return out, errors.New("invalid or unavailable Lark topic reader")
 	}
 	id := watch.Identity
@@ -30,7 +31,7 @@ func (c *Connector) ObserveTopic(ctx context.Context, watch connectorwire.LarkTo
 	}
 	scope := connectorwire.LarkReplyWatch{Brand: id.Brand, AppID: id.AppID, AccountOpenID: id.AccountOpenID,
 		ChatID: watch.ChatID, ThreadID: watch.ThreadID}
-	if (scope.Brand != "feishu" && scope.Brand != "lark") || !validOpaqueID(scope.AppID.String()) || !validOpaqueID(scope.AccountOpenID.String()) {
+	if (scope.Brand != "feishu" && scope.Brand != "lark") || !inboxread.ValidOpaqueID(scope.AppID.String()) || !inboxread.ValidOpaqueID(scope.AccountOpenID.String()) {
 		return out, errors.New("incomplete linked Lark topic identity")
 	}
 	before, err := c.replyAuth(ctx, scope)
@@ -61,7 +62,7 @@ func (c *Connector) ObserveTopic(ctx context.Context, watch connectorwire.LarkTo
 			if msg.Deleted || (msg.MsgType != "text" && msg.MsgType != "post") || forwardedContent(msg.Content) ||
 				connectorwire.LarkSenderType(msg.Sender.SenderType) != connectorwire.LarkSenderTypeUser ||
 				connectorwire.LarkSenderIDType(msg.Sender.IDType) != connectorwire.LarkSenderIDTypeOpenID || msg.Sender.AppID != "" ||
-				connectorwire.LarkOpenID(msg.Sender.ID) == scope.AccountOpenID || !validOpaqueID(msg.Sender.ID) || !validOpaqueID(msg.MessageID) {
+				connectorwire.LarkOpenID(msg.Sender.ID) == scope.AccountOpenID || !inboxread.ValidOpaqueID(msg.Sender.ID) || !inboxread.ValidOpaqueID(msg.MessageID) {
 				continue
 			}
 			if !stamped {

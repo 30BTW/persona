@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/extensions/lark/inboxread"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	adapter "github.com/nwverse/persona/server/internal/modules/lark/larkcli"
 )
@@ -28,21 +29,6 @@ func fakeReplyCalls(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(raw)
-}
-
-func TestReplyVisibilityOptionsRoundTrip(t *testing.T) {
-	c := testConnector(t, "success")
-	setReplyVisibility(t, c, `{"inbox_exclude_chats":["oc_example_dm"],"inbox_exclude_direct_chats":true}`)
-	var options InboxOptions
-	if err := json.Unmarshal(c.Options(), &options); err != nil {
-		t.Fatal(err)
-	}
-	if len(options.InboxExcludeChats) != 1 || options.InboxExcludeChats[0] != "oc_example_dm" || !options.InboxExcludeDirectChats {
-		t.Fatalf("visibility options did not round-trip: %+v", options)
-	}
-	if err := c.SetOptions(json.RawMessage(`{"inbox_exclude_chats":["duplicate","duplicate"]}`)); err == nil {
-		t.Fatal("duplicate excluded chat ids were accepted")
-	}
 }
 
 func TestReplyVisibilityMessagesVetoBeforeBodyRead(t *testing.T) {
@@ -93,116 +79,6 @@ func TestReplyVisibilityMessagesVetoBeforeBodyRead(t *testing.T) {
 	}
 }
 
-func TestReplyVisibilityDirectSweepAndSearch(t *testing.T) {
-	t.Run("explicit list skips direct history body", func(t *testing.T) {
-		log := t.TempDir() + "/calls.log"
-		t.Setenv("LARKCLI_FAKE_LOG", log)
-		c := testConnector(t, "inbox_lag")
-		setReplyVisibility(t, c, `{"inbox_exclude_chats":["oc_lag_dm"]}`)
-		messages, err := c.sweepDirectChats(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _ := json.Marshal(messages)
-		if strings.Contains(string(raw), "oc_lag_dm") {
-			t.Fatalf("excluded direct history was returned: %s", raw)
-		}
-		calls := fakeReplyCalls(t, log)
-		for _, line := range strings.Split(calls, "\n") {
-			if strings.Contains(line, "+chat-messages-list") && strings.Contains(line, "oc_lag_dm") {
-				t.Fatalf("excluded direct history had a body read: %s", calls)
-			}
-		}
-	})
-
-	t.Run("all direct switch skips the sweep entirely", func(t *testing.T) {
-		log := t.TempDir() + "/calls.log"
-		t.Setenv("LARKCLI_FAKE_LOG", log)
-		c := testConnector(t, "inbox_lag")
-		setReplyVisibility(t, c, `{"inbox_exclude_direct_chats":true}`)
-		messages, err := c.sweepDirectChats(context.Background())
-		if err != nil || len(messages) != 0 {
-			t.Fatalf("all-direct sweep = %+v, %v", messages, err)
-		}
-		if calls := fakeReplyCalls(t, log); calls != "" {
-			t.Fatalf("all-direct sweep made downstream calls: %s", calls)
-		}
-	})
-
-	for _, tc := range []struct {
-		name string
-		cfg  string
-		want bool
-	}{
-		{name: "default keeps direct chats", cfg: `{}`, want: true},
-		{name: "explicit list filters search", cfg: `{"inbox_exclude_chats":["oc_example_dm"]}`},
-		{name: "all direct filters search", cfg: `{"inbox_exclude_direct_chats":true}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := testConnector(t, "inbox_p2p")
-			setReplyVisibility(t, c, tc.cfg)
-			if _, err := c.pollChat(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			things, err := c.Collect(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
-			raw, _ := json.Marshal(things)
-			visible := strings.Contains(string(raw), "Direct question")
-			if visible != tc.want {
-				t.Fatalf("direct-chat visibility = %v, want %v: %s", visible, tc.want, raw)
-			}
-		})
-	}
-}
-
-func TestReplyVisibilityPollSkipsBodySearch(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		cfg        string
-		wantSearch bool
-	}{
-		{name: "legacy configuration keeps search", cfg: `{}`, wantSearch: true},
-		{name: "explicit list disables body-returning search", cfg: `{"inbox_exclude_chats":["oc_example_dm"]}`},
-		{name: "all-direct switch disables body-returning search", cfg: `{"inbox_exclude_direct_chats":true}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			log := t.TempDir() + "/calls.log"
-			t.Setenv("LARKCLI_FAKE_LOG", log)
-			c := testConnector(t, "inbox_p2p")
-			setReplyVisibility(t, c, tc.cfg)
-			if _, err := c.pollChat(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-			calls := fakeReplyCalls(t, log)
-			if got := strings.Contains(calls, "+messages-search"); got != tc.wantSearch {
-				t.Fatalf("body-returning search called=%v, want %v: %s", got, tc.wantSearch, calls)
-			}
-		})
-	}
-}
-
-func TestReplyVisibilityPollPreservesLegacySearchState(t *testing.T) {
-	c := testConnector(t, "inbox_p2p")
-	c.inboxState.PageToken = "saved-search-page"
-	c.inboxState.TopicsSeeded = false
-	setReplyVisibility(t, c, `{"inbox_exclude_chats":["oc_example_dm"]}`)
-	if _, err := c.pollChat(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if c.inboxState.PageToken != "saved-search-page" || c.inboxState.TopicsSeeded {
-		t.Fatalf("visibility-only round changed legacy search progress: %+v", c.inboxState)
-	}
-	setReplyVisibility(t, c, `{}`)
-	if _, err := c.pollChat(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if !c.inboxState.TopicsSeeded {
-		t.Fatal("legacy polling never performed its historical topic seed after visibility was disabled")
-	}
-}
-
 func TestReplyVisibilityAtMeFiltersBodySearch(t *testing.T) {
 	log := t.TempDir() + "/calls.log"
 	t.Setenv("LARKCLI_FAKE_LOG", log)
@@ -224,32 +100,14 @@ func TestManagedReplyVisibilitySurvivesConnectorOptions(t *testing.T) {
 	}
 	// A connector options update cannot clear the manager's central authorization boundary.
 	setReplyVisibility(t, c, `{}`)
-	if !c.replyChatExcluded("oc_manager_private", "group", "") || !c.replyChatExcluded("oc_work_dm", "p2p", "") {
+	if !c.Visibility().ChatExcluded("oc_manager_private", "group", "", adapter.ChatGroupUnspecified) || !c.Visibility().ChatExcluded("oc_work_dm", "p2p", "", adapter.ChatGroupUnspecified) {
 		t.Fatal("connector options cleared the manager's visibility boundary")
 	}
 	if err := c.SetManagedInboxVisibility([]string{"duplicate", "duplicate"}, false); err == nil {
 		t.Fatal("invalid managed visibility was accepted")
 	}
-	if !c.replyChatExcluded("oc_ordinary_group", "group", "") {
+	if !c.Visibility().ChatExcluded("oc_ordinary_group", "group", "", adapter.ChatGroupUnspecified) {
 		t.Fatal("invalid managed visibility did not fail the source closed")
-	}
-}
-
-func TestReplyVisibilityFiltersRetainedThings(t *testing.T) {
-	c := testConnector(t, "success")
-	c.inboxCollecting = true
-	c.inboxThings = map[string]connectorwire.InboxThing{
-		"private": {Thread: "private", Kind: "dm", Context: "SECRET-DM", Tags: []connectorwire.Tag{{Key: connectorwire.TagChat, Value: "oc_example_dm"}}},
-		"group":   {Thread: "group", Kind: "group", Context: "ORDINARY-OK", Tags: []connectorwire.Tag{{Key: connectorwire.TagChat, Value: "oc_example_group"}}},
-	}
-	setReplyVisibility(t, c, `{"inbox_exclude_chats":["oc_example_dm"]}`)
-	things, err := c.Collect(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := json.Marshal(things)
-	if strings.Contains(string(raw), "SECRET-DM") || !strings.Contains(string(raw), "ORDINARY-OK") {
-		t.Fatalf("retained things were not filtered: %s", raw)
 	}
 }
 
@@ -316,7 +174,7 @@ func TestReplyVisibilityRequiresPositiveGroupMetadata(t *testing.T) {
 		{name: "direct metadata still wins", chatType: "private", chatMode: "p2p", wantDirect: true, wantKnown: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			direct, known := directChatType(tc.chatType, tc.chatMode)
+			direct, known := inboxread.DirectChatType(tc.chatType, tc.chatMode)
 			if direct != tc.wantDirect || known != tc.wantKnown {
 				t.Errorf("directChatType(%q, %q) = (%v, %v), want (%v, %v)", tc.chatType, tc.chatMode, direct, known, tc.wantDirect, tc.wantKnown)
 			}
@@ -325,10 +183,10 @@ func TestReplyVisibilityRequiresPositiveGroupMetadata(t *testing.T) {
 
 	c := testConnector(t, "success")
 	setReplyVisibility(t, c, `{"inbox_exclude_direct_chats":true}`)
-	if !c.replyChatExcluded("synthetic-private", "private", "") {
+	if !c.Visibility().ChatExcluded("synthetic-private", "private", "", adapter.ChatGroupUnspecified) {
 		t.Error("chat_type private without group/topic metadata passed the all-direct-chats boundary")
 	}
-	if c.replyChatExcluded("synthetic-group", "private", "group") {
+	if c.Visibility().ChatExcluded("synthetic-group", "private", "group", adapter.ChatGroupUnspecified) {
 		t.Error("explicit positive group metadata was rejected")
 	}
 }

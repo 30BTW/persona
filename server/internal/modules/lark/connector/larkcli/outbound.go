@@ -12,6 +12,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/extensions/lark/formats"
+	"github.com/nwverse/persona/server/extensions/lark/inboxread"
 	cli "github.com/nwverse/persona/server/extensions/lark/larkcli"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -62,18 +64,13 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		return unavailable(i18n.T(lang, "assistant-outbound.larkcli_not_installed"), false)
 	}
 
-	c.inboxMu.Lock()
-	visInvalid := c.managedInboxVisibilityInvalid
-	_, visExcluded := c.inboxExcludeChats[target]
-	_, visManagedExcluded := c.managedInboxExcludeChats[target]
-	visDirect := c.inboxExcludeDirectChats || c.managedInboxExcludeDirectChats
-	c.inboxMu.Unlock()
-	if visInvalid || visExcluded || visManagedExcluded {
+	policy := c.Visibility()
+	if policy.Denies(target) {
 		return unavailable(i18n.T(lang, "assistant-outbound.larkcli_chat_excluded"), defaultIsUser)
 	}
 
 	replyTo := strings.TrimSpace(req.ReplyTo)
-	shouldPrefetchReply := !visDirect && validLarkReplyMessageID(replyTo)
+	shouldPrefetchReply := !policy.Direct() && validLarkReplyMessageID(replyTo)
 	if shouldPrefetchReply {
 		if _, _, known := c.knownReplyMessage(replyTo); known {
 			shouldPrefetchReply = false
@@ -97,7 +94,7 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 	go func() {
 		defer preflightWG.Done()
 		botChat, botErr = c.runner.GetChatAs(ctx, "bot", target)
-		if botErr != nil || c.replyChatExcluded(target, botChat.ChatType, botChat.ChatMode) {
+		if botErr != nil || c.Visibility().ChatExcluded(target, botChat.ChatType, botChat.ChatMode, adapter.ChatGroupUnspecified) {
 			prefetchCanceled.Store(true)
 			cancelPrefetch()
 		}
@@ -148,14 +145,11 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		}
 	}
 
-	// Re-acquire inboxMu after external CLI calls to close any TOCTOU window if
-	// visibility controls changed concurrently, matching threads.go ChatTitle.
-	c.inboxMu.Lock()
-	excluded := c.replyChatExcludedLocked(target, chatType, chatMode)
+	// Read the controls again after the external CLI calls: they may have changed meanwhile, as in threads.go ChatTitle.
+	excluded := c.Visibility().ChatExcluded(target, chatType, chatMode, adapter.ChatGroupUnspecified)
 	if !excluded && chatName == "" && (recKind == "dm" || chatType == "p2p" || chatMode == "p2p") {
-		chatName = c.inboxChatTitleLocked(target)
+		chatName = c.knownChatTitle(target)
 	}
-	c.inboxMu.Unlock()
 	if excluded {
 		chatName = ""
 	}
@@ -163,7 +157,7 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 	botScope := connectorwire.OutboundChatScopeUnknown
 	userScope := connectorwire.OutboundChatScopeUnknown
 	if !excluded {
-		if direct, known := directChatType(chatType, chatMode); known {
+		if direct, known := inboxread.DirectChatType(chatType, chatMode); known {
 			if direct {
 				userScope = connectorwire.OutboundChatScopeOwnerDM
 				if botErr == nil {
@@ -499,7 +493,7 @@ func (c *Connector) prepareBotInvite(ctx context.Context, auth adapter.AuthStatu
 	if err != nil {
 		return cli.ChatInviteMeta{}, false, false
 	}
-	if c.replyChatExcluded(target, "", meta.ChatMode()) {
+	if c.Visibility().ChatExcluded(target, "", meta.ChatMode(), adapter.ChatGroupUnspecified) {
 		return meta, false, true
 	}
 	if !cli.CanOfferBotInvite(meta, auth.LoggedIn, auth.Expired, auth.AppID, auth.OpenID, auth.GrantedScopes) {
@@ -537,7 +531,7 @@ func (c *Connector) inviteBotForApprovedSend(ctx context.Context, lang i18n.Lang
 		res := mapOutboundInviteError(lang, metaErr)
 		return &res
 	}
-	if c.replyChatExcluded(target, "", meta.ChatMode()) {
+	if c.Visibility().ChatExcluded(target, "", meta.ChatMode(), adapter.ChatGroupUnspecified) {
 		return &connectorwire.OutboundSendResult{
 			Outcome: connectorwire.OutboundOutcomeRefused,
 			Reason:  i18n.T(lang, "assistant-outbound.larkcli_chat_excluded"),
@@ -564,25 +558,9 @@ func (c *Connector) confirmBotAbsentInChat(ctx context.Context, auth adapter.Aut
 	lookupCtx, cancel := context.WithTimeout(ctx, prepareChatMembersTimeout)
 	defer cancel()
 
-	botOpenID := ""
-	if auth.AppID != "" {
-		c.inboxMu.Lock()
-		if c.inboxBotAppID == auth.AppID {
-			botOpenID = c.inboxBotOpenID
-		}
-		c.inboxMu.Unlock()
-	}
-	if botOpenID == "" {
-		id, err := c.runner.BotOpenID(lookupCtx)
-		if err != nil || !adapter.ValidOpenID(id) {
-			return false
-		}
-		botOpenID = id
-		if auth.AppID != "" {
-			c.inboxMu.Lock()
-			c.inboxBotAppID, c.inboxBotOpenID = auth.AppID, id
-			c.inboxMu.Unlock()
-		}
+	botOpenID, err := c.BotOpenID(lookupCtx, auth.AppID)
+	if err != nil || !adapter.ValidOpenID(botOpenID) {
+		return false
 	}
 	bots, err := c.runner.ChatBotOpenIDsAs(lookupCtx, "user", target)
 	if err != nil {
@@ -592,16 +570,11 @@ func (c *Connector) confirmBotAbsentInChat(ctx context.Context, auth adapter.Aut
 }
 
 func (c *Connector) outboundChatExcluded(ctx context.Context, identity, target string) bool {
-	c.inboxMu.Lock()
-	invalid := c.managedInboxVisibilityInvalid
-	_, listed := c.inboxExcludeChats[target]
-	_, managedListed := c.managedInboxExcludeChats[target]
-	allDirect := c.inboxExcludeDirectChats || c.managedInboxExcludeDirectChats
-	c.inboxMu.Unlock()
-	if invalid || listed || managedListed {
+	policy := c.Visibility()
+	if policy.Denies(target) {
 		return true
 	}
-	if !allDirect {
+	if !policy.Direct() {
 		return false
 	}
 	if c.runner == nil {
@@ -614,31 +587,24 @@ func (c *Connector) outboundChatExcluded(ctx context.Context, identity, target s
 	if err != nil {
 		return true
 	}
-	// Re-acquire inboxMu after external CLI calls to close any TOCTOU window
-	// if visibility controls changed concurrently.
-	c.inboxMu.Lock()
-	defer c.inboxMu.Unlock()
-	return c.replyChatExcludedLocked(target, chat.ChatType, chat.ChatMode)
+	// Read the controls again after the external CLI calls: they may have changed meanwhile.
+	return c.Visibility().ChatExcluded(target, chat.ChatType, chat.ChatMode, adapter.ChatGroupUnspecified)
 }
 
 func (c *Connector) knownReplyMessageChat(replyTo string) (chatID string, excluded bool, ok bool) {
-	c.inboxMu.Lock()
-	defer c.inboxMu.Unlock()
 	var (
 		matchedChat string
 		matched     bool
 	)
-	for thread, thing := range c.inboxThings {
-		if releaseMessageID(strings.TrimSpace(thing.Last)) != releaseMessageID(replyTo) {
+	for thread, thing := range c.Known() {
+		if inboxread.ReleaseMessageID(strings.TrimSpace(thing.Last)) != inboxread.ReleaseMessageID(replyTo) {
 			continue
 		}
-		cid, valid := chatIDFromThread(thread)
+		cid, valid := formats.ChatIDFromThread(thread)
 		if !valid || cid == "" {
 			return "", true, true
 		}
-		_, listed := c.inboxExcludeChats[cid]
-		_, managedListed := c.managedInboxExcludeChats[cid]
-		if c.managedInboxVisibilityInvalid || listed || managedListed || c.replyThingExcludedLocked(thing) {
+		if thing.Excluded || c.Visibility().Denies(cid) {
 			return "", true, true
 		}
 		if matched && matchedChat != cid {
@@ -697,14 +663,12 @@ func (c *Connector) MessageChat(ctx context.Context, identity, messageID string)
 }
 
 func (c *Connector) knownReplyMessage(replyTo string) (chatID, preview string, ok bool) {
-	c.inboxMu.Lock()
-	defer c.inboxMu.Unlock()
-	for thread, thing := range c.inboxThings {
-		if releaseMessageID(strings.TrimSpace(thing.Last)) != releaseMessageID(replyTo) {
+	for thread, thing := range c.Known() {
+		if inboxread.ReleaseMessageID(strings.TrimSpace(thing.Last)) != inboxread.ReleaseMessageID(replyTo) {
 			continue
 		}
-		if cid, valid := chatIDFromThread(thread); valid && cid != "" {
-			if c.replyThingExcludedLocked(thing) {
+		if cid, valid := formats.ChatIDFromThread(thread); valid && cid != "" {
+			if thing.Excluded {
 				return cid, "", true
 			}
 			return cid, formatLarkReplyPreviewText(thing.Sender, thing.Preview), true
@@ -852,9 +816,10 @@ func (c *Connector) verifyAndPreviewReplyTargetWithCache(ctx context.Context, la
 	return formatLarkMessagePreview(msg), true, nil
 }
 
-func (c *Connector) inboxChatTitleLocked(chatID string) string {
-	prefix := "larkcli:chat:" + chatID
-	if thing, ok := c.inboxThings[prefix]; ok && !c.replyThingExcludedLocked(thing) {
+// knownChatTitle is the name the running collection has for a chat whose own record has none, as a direct chat's.
+func (c *Connector) knownChatTitle(chatID string) string {
+	known, prefix := c.Known(), formats.ConversationKey(chatID, "")
+	if thing, ok := known[prefix]; ok && !thing.Excluded {
 		if title := strings.TrimSpace(thing.Title); title != "" && title != chatID {
 			return title
 		}
@@ -864,8 +829,8 @@ func (c *Connector) inboxChatTitleLocked(chatID string) string {
 		bestAt     time.Time
 		bestThread string
 	)
-	for thread, thing := range c.inboxThings {
-		if !strings.HasPrefix(thread, prefix+":thread:") || c.replyThingExcludedLocked(thing) {
+	for thread, thing := range known {
+		if !strings.HasPrefix(thread, prefix+":thread:") || thing.Excluded {
 			continue
 		}
 		title := strings.TrimSpace(thing.Title)

@@ -78,7 +78,7 @@ func TestReplyRefCapturesMessageID(t *testing.T) {
 }
 
 func TestCanRecall(t *testing.T) {
-	c := NewWithRunner(nil)
+	c := connectorWithRunner(nil)
 	for _, age := range []time.Duration{0, time.Minute, 24 * time.Hour} {
 		if !c.CanRecall("message_send", age) {
 			t.Errorf("CanRecall(message_send, %v) = false, want true", age)
@@ -165,7 +165,7 @@ func TestRecallErrorSemantics(t *testing.T) {
 	const secret = "SECRET-RECALL-BODY"
 
 	t.Run("nil runner is unavailable", func(t *testing.T) {
-		c := NewWithRunner(nil)
+		c := connectorWithRunner(nil)
 		err := c.Recall(context.Background(), connectorwire.SentMessage{
 			Action: "message_send",
 			Ref:    "om_1",

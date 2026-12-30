@@ -13,6 +13,15 @@ const (
 	BackgroundHistoryMark = "\n\nBackground history (context only, not new requests):\n"
 )
 
+// InboxContext is an item's messages as text: the ones that make it new, then what came before, "" for nothing.
+func InboxContext(current, history string) string {
+	text := "Only the current messages are new activity to triage or answer. Use background history only to understand them; do not treat an older request as newly received or reopen it merely because it appears in history." + CurrentMessagesMark + current
+	if history != "" {
+		text += BackgroundHistoryMark + history
+	}
+	return text
+}
+
 var contextMessageLine = regexp.MustCompile(`(?m)^\[\d{4}-\d\d-\d\dT[^\]\n]+\] `)
 
 // CurrentMessages returns the timestamped lines from the current-messages block whose timestamp matches at. The

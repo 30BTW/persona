@@ -19,7 +19,7 @@ import (
 
 func fakeConfig(t *testing.T, scenario string) Config {
 	t.Helper()
-	bin, err := filepath.Abs(filepath.Join("testdata", "fake-lark-cli.sh"))
+	bin, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "extensions", "lark", "larkcli", "testdata", "fake-lark-cli.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -413,9 +413,10 @@ func TestErrorCategories(t *testing.T) {
 			_, err := r.SearchMessages(context.Background(), "example", SearchOptions{})
 			return err
 		}},
-		{"timeout", "timeout", KindTimeout, func(r *Runner) error {
-			r.cfg.Timeout = 20 * time.Millisecond
-			_, err := r.SearchMessages(context.Background(), "example", SearchOptions{})
+		{"timeout", "timeout", KindTimeout, func(*Runner) error {
+			cfg := fakeConfig(t, "timeout")
+			cfg.Timeout = 20 * time.Millisecond
+			_, err := New(cfg).SearchMessages(context.Background(), "example", SearchOptions{})
 			return err
 		}},
 		{"old version", "old", KindUnsupportedVersion, func(r *Runner) error { return r.CheckVersion(context.Background()) }},
@@ -460,12 +461,12 @@ func TestContextCancellation(t *testing.T) {
 
 func TestRecordedFixtures(t *testing.T) {
 	for _, name := range []string{"auth_status.json", "auth_needs_refresh.json", "auth_ready.json", "auth_not_logged_in.json", "auth_expired.json", "auth_missing_scope.json", "chats.json", "messages.json", "search.json", "error_missing_scope.json", "error_rate_limited.json"} {
-		raw, err := os.ReadFile(filepath.Join("testdata", name))
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "extensions", "lark", "larkcli", "testdata", name))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if strings.HasPrefix(name, "auth_") && name != "error_missing_scope.json" {
-			if _, err := decodeAuth(raw, time.Now()); err != nil {
+			if _, err := cli.DecodeAuth(raw, time.Now()); err != nil {
 				t.Errorf("%s: %v", name, err)
 			}
 			continue
@@ -747,18 +748,18 @@ func TestShellQuoteSpecialChars(t *testing.T) {
 func TestBinaryValidationAndCliEnvHardening(t *testing.T) {
 	for _, bad := range []string{"lark-cli\nid", "lark-cli\x00x", "lark-cli\x1b[31m", "lark-cli\x7f"} {
 		r := New(Config{Bin: bad})
-		if _, err := r.binary(context.Background()); KindOf(err) != KindNotInstalled {
+		if _, err := r.Binary(context.Background()); KindOf(err) != KindNotInstalled {
 			t.Fatalf("binary(%q) = %v, want KindNotInstalled", bad, err)
 		}
 	}
 	// Directory path must not be accepted as executable.
-	if _, err := New(Config{Bin: t.TempDir()}).binary(context.Background()); KindOf(err) != KindNotInstalled {
+	if _, err := New(Config{Bin: t.TempDir()}).Binary(context.Background()); KindOf(err) != KindNotInstalled {
 		t.Fatalf("directory binary = %v, want KindNotInstalled", err)
 	}
 
 	if runtime.GOOS != "windows" {
 		// Login-shell output that fails, returns a non-existent path, returns a directory,
-		// or overflows the output cap must not poison r.path.
+		// or overflows the output cap must not be cached.
 		dir := t.TempDir()
 		realBin := filepath.Join(dir, "real-lark-cli")
 		if err := os.WriteFile(realBin, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
@@ -781,13 +782,13 @@ func TestBinaryValidationAndCliEnvHardening(t *testing.T) {
 				fakeShell := writeHardeningScript(t, tc.script+"\n")
 				t.Setenv("SHELL", fakeShell)
 				r := New(Config{Bin: "missing-lark-cli-for-test", Timeout: 2 * time.Second})
-				got, err := r.binary(context.Background())
+				got, err := r.Binary(context.Background())
 				if tc.want == "" {
 					if err == nil || got != "" {
 						t.Fatalf("binary() = (%q, %v), want failure", got, err)
 					}
-					if r.path != "" {
-						t.Fatalf("r.path poisoned with %q", r.path)
+					if again, _ := r.Binary(context.Background()); again != "" {
+						t.Fatalf("cached %q", again)
 					}
 				} else {
 					if err != nil || got != tc.want {
@@ -800,7 +801,7 @@ func TestBinaryValidationAndCliEnvHardening(t *testing.T) {
 
 	// Empty PATH must not produce a trailing separator (POSIX current-directory lookup).
 	t.Setenv("PATH", "")
-	envEmpty := cliEnv("/usr/local/bin/lark-cli")
+	envEmpty := cli.Env("/usr/local/bin/lark-cli")
 	pathEntries := []string{}
 	for _, kv := range envEmpty {
 		if len(kv) >= 5 && strings.EqualFold(kv[:5], "PATH=") {
@@ -812,7 +813,7 @@ func TestBinaryValidationAndCliEnvHardening(t *testing.T) {
 	}
 
 	t.Setenv("PATH", "/usr/bin")
-	envNonEmpty := cliEnv("/usr/local/bin/lark-cli")
+	envNonEmpty := cli.Env("/usr/local/bin/lark-cli")
 	pathCount := 0
 	for _, kv := range envNonEmpty {
 		if len(kv) >= 5 && strings.EqualFold(kv[:5], "PATH=") {
@@ -839,7 +840,7 @@ func TestAuthStatusDoesNotReusePreviousIdentity(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := `{"user":{"openId":"ou_old","status":"ready"},"identities":{"user":` + tc.user + `}}`
-			got, err := decodeAuth([]byte(raw), now)
+			got, err := cli.DecodeAuth([]byte(raw), now)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -206,7 +206,7 @@ func TestLarkCLIOutboundPrepareOptionsAndVisibility(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "outbound.log")
 	bin := writeFakeOutboundCLI(t, logPath)
 	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second})
-	c := NewWithRunner(r)
+	c := connectorWithRunner(r)
 
 	if !c.Manifest().Has(connectorwire.CapOutboundSend) {
 		t.Fatal("larkcli manifest must declare CapOutboundSend")
@@ -284,7 +284,7 @@ func TestLarkCLIOutboundPrepareOptionsAndVisibility(t *testing.T) {
 	// Colon-separated typo or missing companion im:message must keep larkcli:user disabled.
 	for _, mode := range []string{"send_as_user_colon_typo", "send_as_user_missing_im_message"} {
 		t.Setenv("LARKCLI_OUTBOUND_AUTH", mode)
-		cBad := NewWithRunner(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second}))
+		cBad := connectorWithRunner(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second}))
 		badPrep, err := cBad.PrepareOutbound(prefCtx, connectorwire.OutboundPrepare{
 			Channel: "lark", Target: "oc_example_group", Text: "hello",
 		})
@@ -296,7 +296,7 @@ func TestLarkCLIOutboundPrepareOptionsAndVisibility(t *testing.T) {
 	// Auth with im:message + im:message.send_as_user scopes -> larkcli:user IS emitted and enabled even when default is bot!
 	t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
 	r2 := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second})
-	c2 := NewWithRunner(r2)
+	c2 := connectorWithRunner(r2)
 	withUserEnabled, err := c2.PrepareOutbound(context.Background(), connectorwire.OutboundPrepare{
 		Channel: "lark", Target: "oc_example_owner_dm", Text: "hello",
 	})
@@ -366,7 +366,7 @@ func TestLarkCLIOutboundSendStrictIdentityAndNoFallback(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "send.log")
 	bin := writeFakeOutboundCLI(t, logPath)
 	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second})
-	c := NewWithRunner(r)
+	c := connectorWithRunner(r)
 
 	// Invalid option_key is refused without invoking CLI.
 	bad, err := c.SendOutbound(context.Background(), connectorwire.OutboundSend{
@@ -423,7 +423,7 @@ func TestLarkCLIOutboundReplyAndThreadFidelity(t *testing.T) {
 	bin := writeFakeOutboundCLI(t, logPath)
 	t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
 	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second})
-	c := NewWithRunner(r)
+	c := connectorWithRunner(r)
 
 	// 1. Non-oc_ target (e.g. phase 1 with private numeric target) returns immediately with ZERO CLI calls.
 	nonOC, err := c.PrepareOutbound(context.Background(), connectorwire.OutboundPrepare{
@@ -649,11 +649,9 @@ func TestLarkCLIOutboundReplyAndThreadFidelity(t *testing.T) {
 	}
 
 	// 13. In-memory inboxThings mismatch refuses with ZERO CLI calls.
-	c.inboxMu.Lock()
-	c.inboxThings = map[string]connectorwire.InboxThing{
+	collecting(t, c, map[string]connectorwire.InboxThing{
 		"larkcli:chat:oc_example_other": {Last: "om_example_mem_other"},
-	}
-	c.inboxMu.Unlock()
+	})
 	beforeLog = afterLog
 	memMismatch, err := c.SendOutbound(enCtx, connectorwire.OutboundSend{
 		RequestKey: "rk_mem_mismatch", OptionKey: "bot", Channel: "lark",
@@ -791,7 +789,7 @@ func TestLarkCLIOutboundPrepareReplyVerificationAndPreview(t *testing.T) {
 	bin := writeFakeOutboundCLI(t, logPath)
 	t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
 	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second})
-	c := NewWithRunner(r)
+	c := connectorWithRunner(r)
 	enCtx := i18n.With(context.Background(), i18n.En)
 
 	// 1. Same-chat om_ reply_to verifies cleanly and extracts concise ReplyPreview.
@@ -900,7 +898,7 @@ func TestLarkCLIMessageChatReaderStrictFailClosed(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "message-chat.log")
 	bin := writeFakeOutboundCLI(t, logPath)
 	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second})
-	c := NewWithRunner(r)
+	c := connectorWithRunner(r)
 
 	if _, ok := connectorwire.MessageChatReaderOf(c); !ok {
 		t.Fatal("larkcli connector must implement connectorwire.MessageChatReader")
@@ -932,7 +930,7 @@ func TestLarkCLIMessageChatReaderStrictFailClosed(t *testing.T) {
 			t.Fatalf("invalid message id %q accepted", badMsg)
 		}
 	}
-	nilRunnerConn := NewWithRunner(nil)
+	nilRunnerConn := connectorWithRunner(nil)
 	if _, _, err := nilRunnerConn.MessageChat(context.Background(), "bot", "om_example_parent_1"); err == nil {
 		t.Fatal("nil runner accepted")
 	}
@@ -958,15 +956,13 @@ func TestLarkCLIMessageChatReaderStrictFailClosed(t *testing.T) {
 	t.Setenv("LARKCLI_OUTBOUND_MGET_USER", "")
 
 	// 6. In-memory inboxThings hit returns chat_id with zero CLI calls, and visibility-excluded chats fail closed.
-	c.inboxMu.Lock()
-	c.inboxThings = map[string]connectorwire.InboxThing{
+	collecting(t, c, map[string]connectorwire.InboxThing{
 		"larkcli:chat:oc_example_mem": {
 			Last: "om_example_mem_1",
 			Kind: "group",
 			Tags: []connectorwire.Tag{{Key: connectorwire.TagChat, Value: "oc_example_mem"}},
 		},
-	}
-	c.inboxMu.Unlock()
+	})
 	beforeLog, _ := os.ReadFile(logPath)
 	if cid, found, err := c.MessageChat(context.Background(), "bot", "om_example_mem_1"); err != nil || !found || cid != "oc_example_mem" {
 		t.Fatalf("in-memory lookup = (%q, %v, %v), want oc_example_mem", cid, found, err)
@@ -1008,11 +1004,7 @@ func TestLarkCLIMessageChatReaderStrictFailClosed(t *testing.T) {
 	}
 
 	// 8. Deterministic fail-closed scan of inboxThings when duplicate Last entries conflict or any match is excluded.
-	if err := c.SetManagedInboxVisibility([]string{"oc_example_excluded_dup"}, false); err != nil {
-		t.Fatal(err)
-	}
-	c.inboxMu.Lock()
-	c.inboxThings = map[string]connectorwire.InboxThing{
+	collecting(t, c, map[string]connectorwire.InboxThing{
 		"larkcli:chat:oc_example_dup_a": {
 			Last: "om_example_dup_conflict",
 			Kind: "group",
@@ -1043,8 +1035,10 @@ func TestLarkCLIMessageChatReaderStrictFailClosed(t *testing.T) {
 			Kind: "group",
 			Tags: []connectorwire.Tag{{Key: connectorwire.TagChat, Value: "oc_example_same_dup"}},
 		},
+	})
+	if err := c.SetManagedInboxVisibility([]string{"oc_example_excluded_dup"}, false); err != nil {
+		t.Fatal(err)
 	}
-	c.inboxMu.Unlock()
 	for i := 0; i < 16; i++ {
 		if cid, found, err := c.MessageChat(context.Background(), "bot", "om_example_dup_conflict"); err != nil || found || cid != "" {
 			t.Fatalf("conflicting duplicate inboxThings must fail closed (iter %d): (%q, %v, %v)", i, cid, found, err)
@@ -1062,9 +1056,7 @@ func TestLarkCLIMessageChatReaderStrictFailClosed(t *testing.T) {
 	if err := c.SetManagedInboxVisibility(nil, false); err != nil {
 		t.Fatal(err)
 	}
-	c.inboxMu.Lock()
-	c.inboxThings = nil
-	c.inboxMu.Unlock()
+	collecting(t, c, nil)
 	t.Setenv("LARKCLI_OUTBOUND_MGET_BOT", "missing_scope")
 	t.Setenv("LARKCLI_OUTBOUND_MGET_USER", "not_logged_in")
 	prep, err := c.PrepareOutbound(context.Background(), connectorwire.OutboundPrepare{
@@ -1083,7 +1075,7 @@ func TestLarkCLIOutboundPrepareMentionDegradationHints(t *testing.T) {
 	bin := writeFakeOutboundCLI(t, logPath)
 	t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
 	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 10 * time.Second})
-	c := NewWithRunner(r)
+	c := connectorWithRunner(r)
 
 	// 1. Numeric user_id emits localized plain-text hint on enabled options across all locales,
 	//    while ou_ and all mentions produce NO degradation hint.
@@ -1201,7 +1193,7 @@ func TestLarkCLIOutboundPrepareMentionDegradationHints(t *testing.T) {
 func TestLarkCLIOutboundAndInboxReplyCard2Rendering(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "outbound-card.log")
 	bin := writeFakeOutboundCLI(t, logPath)
-	c := NewWithRunner(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second}))
+	c := connectorWithRunner(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second}))
 
 	structured := "@Alice Chen\n# Daily Summary\n\n**空数据边界：**当前全部通过\n- [Check PR](https://example.com/pr/1)" // i18n-ignore: CJK bold fixture
 	mentions := []connectorwire.OutboundMention{{Ref: "ou_synthetic_alice", Name: "Alice Chen"}}
@@ -1521,7 +1513,7 @@ func TestLarkCLIOutboundPreparePreflightConcurrencyAndReuse(t *testing.T) {
 	bin := writeBarrierOutboundCLI(t, logPath, readyDir, goDir)
 
 	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-	c := NewWithRunner(r)
+	c := connectorWithRunner(r)
 
 	prepCtx, cancel := context.WithTimeout(i18n.With(context.Background(), i18n.En), 5*time.Second)
 	defer cancel()
@@ -1594,7 +1586,7 @@ func TestLarkCLIOutboundPreparePreflightExclusionZeroLeakage(t *testing.T) {
 		bin := writeFakeOutboundCLI(t, logPath)
 		t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
 		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-		c := NewWithRunner(r)
+		c := connectorWithRunner(r)
 		if err := c.SetManagedInboxVisibility(nil, true); err != nil {
 			t.Fatal(err)
 		}
@@ -1630,7 +1622,7 @@ func TestLarkCLIOutboundPreparePreflightExclusionZeroLeakage(t *testing.T) {
 		bin := writeBarrierOutboundCLI(t, logPath, readyDir, goDir)
 
 		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-		c := NewWithRunner(r)
+		c := connectorWithRunner(r)
 
 		prepCtx, cancel := context.WithTimeout(enCtx, 5*time.Second)
 		defer cancel()
@@ -1716,7 +1708,7 @@ func TestLarkCLIOutboundPreparePreflightExclusionZeroLeakage(t *testing.T) {
 		bin := writeBarrierOutboundCLI(t, logPath, readyDir, goDir)
 
 		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-		c := NewWithRunner(r)
+		c := connectorWithRunner(r)
 
 		prepCtx, cancel := context.WithTimeout(enCtx, 5*time.Second)
 		defer cancel()
@@ -1789,11 +1781,10 @@ func TestLarkCLIOutboundPreparePreflightCacheHitSkipsMessagePrefetch(t *testing.
 	bin := writeFakeOutboundCLI(t, logPath)
 	t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
 	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-	c := NewWithRunner(r)
+	c := connectorWithRunner(r)
 	enCtx := i18n.With(context.Background(), i18n.En)
 
-	c.inboxMu.Lock()
-	c.inboxThings = map[string]connectorwire.InboxThing{
+	collecting(t, c, map[string]connectorwire.InboxThing{
 		"larkcli:chat:oc_example_group": {
 			Last:    "om_example_cached_1",
 			Sender:  "Cached Peer",
@@ -1808,8 +1799,7 @@ func TestLarkCLIOutboundPreparePreflightCacheHitSkipsMessagePrefetch(t *testing.
 			Kind:    "group",
 			Tags:    []connectorwire.Tag{{Key: connectorwire.TagChat, Value: "oc_example_other"}},
 		},
-	}
-	c.inboxMu.Unlock()
+	})
 
 	res, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
 		Channel: "larkcli",
@@ -1864,7 +1854,7 @@ func TestLarkCLIOutboundPreparePreflightBotErrorScopeFallbackAndCrossChatParity(
 		bin := writeFakeOutboundCLI(t, logPath)
 		t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
 		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-		c := NewWithRunner(r)
+		c := connectorWithRunner(r)
 
 		res, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
 			Channel: "larkcli",
@@ -1894,7 +1884,7 @@ func TestLarkCLIOutboundPreparePreflightBotErrorScopeFallbackAndCrossChatParity(
 		t.Setenv("LARKCLI_OUTBOUND_MGET_BOT", "missing_scope")
 		t.Setenv("LARKCLI_OUTBOUND_MGET_USER", "ok")
 		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-		c := NewWithRunner(r)
+		c := connectorWithRunner(r)
 
 		okRes, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
 			Channel: "larkcli",
@@ -1917,7 +1907,7 @@ func TestLarkCLIOutboundPreparePreflightBotErrorScopeFallbackAndCrossChatParity(
 		bin2 := writeFakeOutboundCLI(t, logPath2)
 		t.Setenv("LARKCLI_OUTBOUND_MGET_USER", "missing_scope")
 		r2 := adapter.New(adapter.Config{Bin: bin2, Profile: "example", Timeout: 5 * time.Second})
-		c2 := NewWithRunner(r2)
+		c2 := connectorWithRunner(r2)
 
 		bothRes, err := c2.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
 			Channel: "larkcli",
@@ -1947,7 +1937,7 @@ func TestLarkCLIOutboundPreparePreflightBotErrorScopeFallbackAndCrossChatParity(
 		bin := writeFakeOutboundCLI(t, logPath)
 		t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
 		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-		c := NewWithRunner(r)
+		c := connectorWithRunner(r)
 
 		res, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
 			Channel: "larkcli",
@@ -2021,7 +2011,7 @@ printf '%s\n' '{"ok":true,"data":{}}'
 		}
 
 		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-		c := NewWithRunner(r)
+		c := connectorWithRunner(r)
 
 		prepCtx, cancel := context.WithTimeout(enCtx, 4*time.Second)
 		defer cancel()
@@ -2107,7 +2097,7 @@ printf '%s\n' '{"ok":true,"data":{}}'
 			t.Fatal(err)
 		}
 		r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-		c := NewWithRunner(r)
+		c := connectorWithRunner(r)
 
 		res, err := c.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
 			Channel: "larkcli",
@@ -2356,7 +2346,7 @@ printf '%s\n' '{"ok":true,"data":{}}'
 	}
 
 	r := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-	c := NewWithRunner(r)
+	c := connectorWithRunner(r)
 	enCtx := i18n.With(context.Background(), i18n.En)
 
 	// 1. Redacted 7-field stub on private, public, and topic groups disables larkcli:bot with bot_not_in_chat.
@@ -2573,7 +2563,7 @@ printf '%s\n' '{"ok":true,"data":{}}'
 	}
 	t.Setenv("LARKCLI_STUB_AUTH_SCOPES", "chat_readonly")
 	rReadonly := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second})
-	cReadonly := NewWithRunner(rReadonly)
+	cReadonly := connectorWithRunner(rReadonly)
 	pubReadonly, err := cReadonly.PrepareOutbound(enCtx, connectorwire.OutboundPrepare{
 		Channel: "larkcli", Target: "oc_test_public_other_bots", Text: "Public readonly check",
 	})
@@ -2768,7 +2758,7 @@ exit 11
 		return string(b)
 	}
 	newConn := func() *Connector {
-		return NewWithRunner(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second}))
+		return connectorWithRunner(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 5 * time.Second}))
 	}
 	enCtx := i18n.With(context.Background(), i18n.En)
 
@@ -3098,7 +3088,7 @@ exit 11
 
 func TestVerifiedInboxChatExchange(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "exchange.log")
-	c := NewWithRunner(adapter.New(adapter.Config{Bin: writeFakeOutboundCLI(t, logPath), Profile: "example", Timeout: 2 * time.Second}))
+	c := connectorWithRunner(adapter.New(adapter.Config{Bin: writeFakeOutboundCLI(t, logPath), Profile: "example", Timeout: 2 * time.Second}))
 	ctx := context.Background()
 	const good = `{"code":0,"chat_id":"7001","msg":"ok"}`
 	req := connectorwire.OutboundPrepare{Channel: "lark", Target: "oc_example_owner_dm", ReplyTo: "om_example_owner_dm"}
@@ -3124,13 +3114,13 @@ func TestVerifiedInboxChatExchange(t *testing.T) {
 	}
 	t.Setenv("EXAMPLE_FORWARD", good)
 	group := connectorwire.OutboundPrepare{Channel: "lark", Target: "oc_example_nobot_group", ReplyTo: "om_example_group_item", Text: "Example"}
-	c.inboxThings = map[string]connectorwire.InboxThing{"larkcli:chat:oc_example_nobot_group": {Last: group.ReplyTo, Kind: "group"}}
+	collecting(t, c, map[string]connectorwire.InboxThing{"larkcli:chat:oc_example_nobot_group": {Last: group.ReplyTo, Kind: "group"}})
 	t.Setenv("EXAMPLE_REVERSE", `{"code":0,"open_chat_id":"oc_example_nobot_group"}`)
 	prepare(group, "7001")
 	t.Run("bot can verify without a user session", func(t *testing.T) {
 		t.Setenv("LARKCLI_OUTBOUND_AUTH", "not_logged_in")
 		t.Setenv("EXAMPLE_REVERSE", `{"code":0,"open_chat_id":"oc_example_group"}`)
-		bot := NewWithRunner(adapter.New(adapter.Config{Bin: writeFakeOutboundCLI(t, logPath), Profile: "example", Timeout: 2 * time.Second}))
+		bot := connectorWithRunner(adapter.New(adapter.Config{Bin: writeFakeOutboundCLI(t, logPath), Profile: "example", Timeout: 2 * time.Second}))
 		in := connectorwire.OutboundPrepare{Channel: "lark", Target: "oc_example_group", ReplyTo: "om_example_parent_1"}
 		result, err := bot.PrepareOutbound(ctx, in)
 		if err != nil || result.CanonicalTarget != "7001" || len(result.Options) != 1 || result.Options[0].Disabled {

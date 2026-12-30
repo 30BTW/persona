@@ -1,7 +1,7 @@
 package larkcli
 
-// The adapter's configuration, values and error kinds live in the contract internal/cliwire; these names keep the
-// package's code and callers compiling unchanged (#13404).
+// What a read answers is the shared library's (extensions/lark/larkcli). The configuration and the errors are the
+// core's contract (internal/cliwire, #13404).
 
 import (
 	cli "github.com/nwverse/persona/server/extensions/lark/larkcli"
@@ -9,46 +9,32 @@ import (
 )
 
 type (
-	AuthStatus           = cliwire.AuthStatus
-	BotAppID             = cliwire.BotAppID
-	Chat                 = cliwire.Chat
-	ChatGroupFlag        = cliwire.ChatGroupFlag
-	ChatList             = cliwire.ChatList
-	ChatMember           = cliwire.ChatMember
-	ChatMembers          = cliwire.ChatMembers
-	ChatMemberTruncation = cliwire.ChatMemberTruncation
-	ChatMemberType       = cliwire.ChatMemberType
-	Comment              = cliwire.Comment
-	CommentPage          = cliwire.CommentPage
+	AuthStatus           = cli.AuthStatus
+	BotAppID             = cli.BotAppID
+	Chat                 = cli.Chat
+	ChatGroupFlag        = cli.ChatGroupFlag
+	ChatList             = cli.ChatList
+	ChatMember           = cli.ChatMember
+	ChatMembers          = cli.ChatMembers
+	ChatMemberTruncation = cli.ChatMemberTruncation
+	CommentPage          = cli.CommentPage
 	Config               = cliwire.Config
 	ConfigInfo           = cliwire.ConfigInfo
-	Document             = cliwire.Document
 	Error                = cliwire.Error
 	ErrorKind            = cliwire.ErrorKind
-	MemberChatID         = cliwire.MemberChatID
-	MemberOpenID         = cliwire.MemberOpenID
-	Mention              = cliwire.Mention
-	Message              = cliwire.Message
-	MessagePage          = cliwire.MessagePage
+	MemberChatID         = cli.MemberChatID
+	MemberOpenID         = cli.MemberOpenID
+	Message              = cli.Message
+	MessagePage          = cli.MessagePage
 	Profile              = cliwire.Profile
-	Reply                = cliwire.Reply
-	ReplyList            = cliwire.ReplyList
-	ReplyPage            = cliwire.ReplyPage
-	SearchOptions        = cliwire.SearchOptions
-	Sender               = cliwire.Sender
-	StateStore           = cliwire.StateStore
-	WikiNode             = cliwire.WikiNode
-	WikiNodeList         = cliwire.WikiNodeList
-	WikiSpace            = cliwire.WikiSpace
-	WikiSpaceList        = cliwire.WikiSpaceList
+	SearchOptions        = cli.SearchOptions
+	Sender               = cli.Sender
 )
 
 const (
-	ChatGroupUnspecified   = cliwire.ChatGroupUnspecified
-	ChatGroupTrue          = cliwire.ChatGroupTrue
-	ChatGroupFalse         = cliwire.ChatGroupFalse
-	ConnectorID            = cliwire.ConnectorID
-	Expired                = cliwire.Expired
+	ChatGroupUnspecified   = cli.ChatGroupUnspecified
+	ChatGroupTrue          = cli.ChatGroupTrue
+	ChatGroupFalse         = cli.ChatGroupFalse
 	KindExpired            = cliwire.KindExpired
 	KindMissingPermission  = cliwire.KindMissingPermission
 	KindNotInstalled       = cliwire.KindNotInstalled
@@ -59,19 +45,13 @@ const (
 	KindStalePageToken     = cliwire.KindStalePageToken
 	KindTimeout            = cliwire.KindTimeout
 	KindUnsupportedVersion = cliwire.KindUnsupportedVersion
-	MinimumVersion         = cliwire.MinimumVersion
-	MissingPermission      = cliwire.MissingPermission
-	NotInstalled           = cliwire.NotInstalled
-	NotLoggedIn            = cliwire.NotLoggedIn
+	MinimumVersion         = cli.MinimumVersion
 	Other                  = cliwire.Other
-	RateLimited            = cliwire.RateLimited
 	Timeout                = cliwire.Timeout
-	UnsupportedVersion     = cliwire.UnsupportedVersion
 )
 
 var (
 	KindOf         = cliwire.KindOf
-	NewError       = cliwire.NewError
 	ReadAsMeScopes = cliwire.ReadAsMeScopes
 )
 

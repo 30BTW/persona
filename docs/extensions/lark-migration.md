@@ -115,8 +115,9 @@ Claude / Codex, host connections and the terminal keep using the Persona archite
 
 This is the plan for moving the built-in Lark module out into an extension of its own (#38391). The takeover is not
 built. Today `server/extensions/lark` holds a candidate that says it is not enabled. It can trade the app's tokens for the
-host ([token providers](lark-token-providers.md#the-lark-extension-as-a-provider)) and read documents, chats and minutes
-([the sync in the extension](#the-sync-in-the-extension)), but no host asks it or gives it an account.
+host ([token providers](lark-token-providers.md#the-lark-extension-as-a-provider)), read documents, chats and minutes
+([the sync in the extension](#the-sync-in-the-extension)) and collect the Inbox
+([the Inbox in the extension](#the-inbox-in-the-extension)), but no host asks it or gives it an account.
 File owners and steps are in the [migration inventory](lark-migration-inventory.md).
 
 ### What is decided
@@ -169,6 +170,7 @@ The new extension's own ID is `lark`. A same-ID package from the official market
 | API prefix `lark` | The hub for `GET /api/v1/lark/raw/documents/read`, or larkx when it runs. larkx also holds the API contribution ID `lark`. | Do not claim it. The host keeps the document route and calls the active implementation. | Nothing to undo. |
 | Connector `larkcli` | The hub. Extensions cannot take it. | Make it transferable, but only to the verified successor. The hub's connector leaves the registry first, and the Inbox source, mutes and archive names stay the same. | `restoreOwnConnector` puts the hub's connector back. |
 | Connector `larksync` | The hub. Extensions cannot take it. | The registry lets only the verified successor declare it (source rule below); the connector is registered on the extension side only while `lark.sync`'s saved owner is the extension. | The hub's connector is restored when the extension side is stopped, disabled or removed; the copy back completes first ([Rolling back the sync](#rolling-back-the-sync)). |
+| Connector `larkinbox` | Nobody. The candidate names it. | The host's `larkcli` connector stays and takes the extension's things under its own ID, so no item, mute or archive changes its name. | Nothing to undo. |
 | Connector `feishu` | feishu-sidebar | Never claim it. | Nothing to undo. |
 | Connector `lark` | A Lark gateway extension, when one is installed | Never claim it. | Nothing to undo. |
 
@@ -369,6 +371,42 @@ and `test_lark_candidate_unpublished.py` stay as they are), so until registratio
 verified extension can take it over". The owner transaction and the source/connector rule live in `db/lark_sync_switch.go`,
 `internal/extension` and `internal/extmgr/syncsucc`; the later inbox and bot handovers reuse the same owner and verified-
 source rule rather than a second implementation.
+
+### The Inbox in the extension
+
+Code: `server/extensions/lark/inboxjob` and, shared with the built-in connector, `inboxread` and the reads in `larkcli`.
+
+- **The same rules.** Both sides run `inboxread.Collector`: the search window, seen IDs, topics, grouping, item threads,
+  comment revisions, visibility and limits exist once. Each side brings its own runner and store. Sign-in, sending, recall
+  and the check of a reply's chat stay in the host.
+- **The host decides.** It writes one record, `config`, into the extension's collection `inbox`: the path of lark-cli, the
+  profile, which source has the Inbox, the visibility controls and the connector's options. Nothing writes it yet. Without
+  it the extension runs no command and stores nothing.
+- **Changed settings.** The config's revision is checked before every command, in every commit and at the end of a round.
+  Once it changed or is gone, the round stops, saves nothing, and what was handed over before is withdrawn at once. New
+  settings make a new collector. As after a restart, it reads the open comments again and hands them over under the same
+  IDs.
+- **Named chats.** A search of one chat answers with its messages. Both sides therefore settle whether the chat may be
+  read before they search it, for an exact replay and for the owner's promises. While direct chats are left out, the
+  chat's own record has to say that it is a group.
+- **Accounts.** What is kept belongs to one sign-in: the cloud, its app and the user (`inboxjob.Account`). A round asks who
+  is signed in when it starts and before each commit. Another account gets a collector and records of its own, and finds
+  nothing of the one before.
+- **Storage.** The things and the progress are the built-in's two settings as JSON, in the records `things/<account>` and
+  `progress/<account>`, cut into parts. The things are written first. A process that ends between the two reads the
+  messages again and makes the same items. Comment progress is in memory only, as in the built-in.
+- **Handing over.** The extension polls in its own loop and tells the host when something changed. `inbox.collect` answers
+  from memory.
+- **The sign-in.** The extension runs the lark-cli on this computer under the profile the host names, with the sign-in that
+  is already there. A sandbox that hides lark-cli or its files makes the read fail. It is not worked around: no credential
+  is copied and the host does not read for the extension.
+- **Tags in message text.** The host escapes its own context tags in what the built-in collects. The extension does not know
+  those tags, so the host has to escape them when it takes the extension's items.
+- **Known chats.** The built-in uses its collected threads to name a chat and to find a message's chat only while it
+  collects. Otherwise it looks both up in Lark.
+
+`TestInboxReadParityRapid` runs the built-in connector and the extension's job over the same made-up account and compares
+their reads, items and saved progress.
 
 ### Order of work
 

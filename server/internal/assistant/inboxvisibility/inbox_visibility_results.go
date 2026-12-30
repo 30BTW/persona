@@ -3,13 +3,11 @@ package inboxvisibility
 import (
 	"context"
 	"encoding/json"
-
 	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/cliwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -149,30 +147,28 @@ func filterRows(raw, kind, source string, cfg *assistantwire.InboxVisibilityConf
 
 func inboxVisibilityResultRowExcluded(raw json.RawMessage, source string, cfg *assistantwire.InboxVisibilityConfig) bool {
 	var row struct {
-		ChatID   string                `json:"chat_id"`
-		ChatType string                `json:"chat_type"`
-		ChatMode string                `json:"chat_mode"`
-		IsGroup  cliwire.ChatGroupFlag `json:"is_group"`
+		ChatID   string `json:"chat_id"`
+		ChatType string `json:"chat_type"`
+		ChatMode string `json:"chat_mode"`
+		IsGroup  *bool  `json:"is_group"`
 	}
 	if err := json.Unmarshal(raw, &row); err != nil {
 		return true
 	}
 	direct, known := inboxVisibilityDirectChatType(row.ChatType, row.ChatMode)
-	switch row.IsGroup {
-	case cliwire.ChatGroupUnspecified:
-	case cliwire.ChatGroupTrue:
+	switch {
+	case row.IsGroup == nil:
+	case *row.IsGroup:
 		// Conflicting type signals are not permission to choose the more permissive one.
 		if known && direct {
 			return true
 		}
 		direct, known = false, true
-	case cliwire.ChatGroupFalse:
+	default:
 		if known && !direct {
 			return true
 		}
 		direct, known = true, true
-	default:
-		return true
 	}
 	kind := ""
 	if known {

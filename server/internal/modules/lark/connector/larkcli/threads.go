@@ -8,8 +8,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/extensions/lark/formats"
+	"github.com/nwverse/persona/server/extensions/lark/inboxread"
+	cli "github.com/nwverse/persona/server/extensions/lark/larkcli"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-
 	adapter "github.com/nwverse/persona/server/internal/modules/lark/larkcli"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -24,7 +25,7 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 	if limit <= 0 || limit > connectorwire.ThreadMost {
 		limit = connectorwire.ThreadMost
 	}
-	if err := threadPolicyFastReject(c.replyVisibilityPolicy(), chatID); err != nil {
+	if err := threadPolicyFastReject(c.Visibility(), chatID); err != nil {
 		return connectorwire.ThreadPage{}, err
 	}
 	auth, err := c.runner.AuthStatus(ctx)
@@ -34,7 +35,7 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 	if !auth.LoggedIn || auth.Expired {
 		return connectorwire.ThreadPage{}, conversationError(&adapter.Error{Kind: adapter.KindNotLoggedIn})
 	}
-	policy := c.replyVisibilityPolicy()
+	policy := c.Visibility()
 	if err := threadPolicyFastReject(policy, chatID); err != nil {
 		return connectorwire.ThreadPage{}, err
 	}
@@ -43,7 +44,7 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 		preflightRec  chatRecord
 		verifiedGroup bool
 	)
-	if policy.direct {
+	if policy.Direct() {
 		rec, ok := c.preflightThreadGroupChat(ctx, chatID)
 		if !ok {
 			return connectorwire.ThreadPage{}, threadVisibilityDeniedError()
@@ -65,23 +66,23 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 	}
 	// Re-read visibility controls after ListMessages and GetChat complete so a
 	// concurrent exclusion or direct-chat update closes the TOCTOU window.
-	policy = c.replyVisibilityPolicy()
+	policy = c.Visibility()
 	if err := threadPolicyFastReject(policy, chatID); err != nil {
 		return connectorwire.ThreadPage{}, err
 	}
-	if policy.enabled && topic != "" && len(source.Messages) == 0 && source.HasMore {
+	if policy.Enabled() && topic != "" && len(source.Messages) == 0 && source.HasMore {
 		return connectorwire.ThreadPage{}, threadVisibilityDeniedError()
 	}
 	page := connectorwire.ThreadPage{Chat: connectorwire.ThreadChat{ID: thread, Kind: ""}, Messages: []connectorwire.ThreadMessage{}}
 	seen := make(map[string]bool, len(source.Messages))
 	for _, m := range source.Messages {
-		if policy.enabled {
+		if policy.Enabled() {
 			if topic != "" && threadMessageChatID(m) != chatID {
 				return connectorwire.ThreadPage{}, threadVisibilityDeniedError()
 			}
 			if (m.ChatID == "" || m.ChatID == chatID) &&
 				(m.ChatType != "" || m.ChatMode != "" || m.IsGroup != adapter.ChatGroupUnspecified) &&
-				policy.chatExcluded(chatID, m.ChatType, m.ChatMode, m.IsGroup) {
+				policy.ChatExcluded(chatID, m.ChatType, m.ChatMode, m.IsGroup) {
 				return connectorwire.ThreadPage{}, threadVisibilityDeniedError()
 			}
 		}
@@ -110,13 +111,13 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 		if m.MsgType == "post" || m.MsgType == "interactive" {
 			format = "markdown"
 		}
-		out := connectorwire.ThreadMessage{ID: m.MessageID, At: conversationTime(m.CreateTime), Sender: connectorwire.ThreadPerson{ID: m.Sender.ID, Name: m.Sender.Name}, Mine: mine, Text: text, Format: format, Edited: m.Updated, Media: messageImage(m)}
+		out := connectorwire.ThreadMessage{ID: m.MessageID, At: conversationTime(m.CreateTime), Sender: connectorwire.ThreadPerson{ID: m.Sender.ID, Name: m.Sender.Name}, Mine: mine, Text: text, Format: format, Edited: m.Updated, Media: threadMedia(m)}
 		if len(out.Media) > 0 {
 			out.Text = ""
 		}
 		// Existing Inbox items may predate stored AppLinks. Their loaded original
 		// message can still supply its source link without recollecting history.
-		out.URL = sourceAppLink(m)
+		out.URL = inboxread.SourceAppLink(m)
 		if m.Deleted {
 			out.Text = ""
 			out.Format = ""
@@ -134,7 +135,7 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 	}
 	page.Chat.Kind = cmp.Or(page.Chat.Kind, r.kind)
 	page.Chat.Name = cmp.Or(page.Chat.Name, r.name)
-	if policy.enabled {
+	if policy.Enabled() {
 		chatType := ""
 		switch page.Chat.Kind {
 		case "dm":
@@ -145,7 +146,7 @@ func (c *Connector) Thread(ctx context.Context, thread, before string, limit int
 		if chatType == "" && verifiedGroup {
 			chatType = "group"
 		}
-		if policy.chatExcluded(chatID, chatType, "", adapter.ChatGroupUnspecified) {
+		if policy.ChatExcluded(chatID, chatType, "", adapter.ChatGroupUnspecified) {
 			return connectorwire.ThreadPage{}, threadVisibilityDeniedError()
 		}
 	}
@@ -165,15 +166,12 @@ func threadVisibilityDeniedError() error {
 	return &rpc.Error{Code: "no_permission", Message: errReplyVisibilityDenied.Error()}
 }
 
-func threadPolicyFastReject(policy replyVisibilityPolicy, chatID string) error {
-	if !policy.enabled {
+func threadPolicyFastReject(policy inboxread.Visibility, chatID string) error {
+	if !policy.Enabled() {
 		return nil
 	}
 	chatID = strings.TrimSpace(chatID)
-	if policy.invalid || chatID == "" {
-		return threadVisibilityDeniedError()
-	}
-	if _, listed := policy.excluded[chatID]; listed {
+	if chatID == "" || policy.Denies(chatID) {
 		return threadVisibilityDeniedError()
 	}
 	return nil
@@ -191,7 +189,7 @@ func (c *Connector) preflightThreadGroupChat(ctx context.Context, chatID string)
 	if err != nil {
 		return chatRecord{}, false
 	}
-	direct, known, consistent := replyDirectChatType(chat.ChatType, chat.ChatMode, chat.IsGroup)
+	direct, known, consistent := inboxread.ChatKind(chat.ChatType, chat.ChatMode, chat.IsGroup)
 	if !consistent || !known {
 		return chatRecord{}, false
 	}
@@ -240,7 +238,7 @@ func (c *Connector) conversationChat(ctx context.Context, chatID string) chatRec
 	}
 	r = chatRecord{until: now.Add(chatRecordRetry)}
 	if chat, err := c.runner.GetChat(ctx, chatID); err == nil {
-		if direct, known, consistent := replyDirectChatType(chat.ChatType, chat.ChatMode, chat.IsGroup); consistent && known {
+		if direct, known, consistent := inboxread.ChatKind(chat.ChatType, chat.ChatMode, chat.IsGroup); consistent && known {
 			if direct {
 				r.kind = "dm"
 			} else {
@@ -275,20 +273,11 @@ func (c *Connector) ChatTitle(ctx context.Context, chatID string) (string, error
 	if !validChatID(chatID) {
 		return "", nil
 	}
-	c.inboxMu.Lock()
-	invalid := c.managedInboxVisibilityInvalid
-	_, excluded := c.inboxExcludeChats[chatID]
-	_, managedExcluded := c.managedInboxExcludeChats[chatID]
-	c.inboxMu.Unlock()
-	if invalid || excluded || managedExcluded {
+	if c.Visibility().Denies(chatID) {
 		return "", nil
 	}
 	rec := c.conversationChat(ctx, chatID)
-	// Re-acquire inboxMu after conversationChat to close any TOCTOU window if
-	// visibility controls changed concurrently, and enforce explicit chatID +
-	// direct-chat exclusions before returning either rec.name or inboxThings.
-	c.inboxMu.Lock()
-	defer c.inboxMu.Unlock()
+	// Read the controls again after conversationChat: they may have changed meanwhile. They hold before either name.
 	chatType := ""
 	switch rec.kind {
 	case "dm":
@@ -296,7 +285,7 @@ func (c *Connector) ChatTitle(ctx context.Context, chatID string) (string, error
 	case "group":
 		chatType = "group"
 	}
-	if c.replyChatExcludedLocked(chatID, chatType, "") {
+	if c.Visibility().ChatExcluded(chatID, chatType, "", adapter.ChatGroupUnspecified) {
 		return "", nil
 	}
 	if rec.name != "" {
@@ -304,28 +293,7 @@ func (c *Connector) ChatTitle(ctx context.Context, chatID string) (string, error
 	}
 	// A direct chat's own record may have no name; reuse an in-memory collected
 	// Inbox thing's title without issuing extra subprocess reads.
-	prefix := formats.ConversationKey(chatID, "")
-	if thing, ok := c.inboxThings[prefix]; ok && !c.replyThingExcludedLocked(thing) {
-		if title := strings.TrimSpace(thing.Title); title != "" && title != chatID {
-			return title, nil
-		}
-	}
-	var bestTitle string
-	var bestAt time.Time
-	var bestThread string
-	for thread, thing := range c.inboxThings {
-		if !strings.HasPrefix(thread, prefix+":thread:") || c.replyThingExcludedLocked(thing) {
-			continue
-		}
-		title := strings.TrimSpace(thing.Title)
-		if title == "" || title == chatID {
-			continue
-		}
-		if bestTitle == "" || thing.At.After(bestAt) || (thing.At.Equal(bestAt) && thread < bestThread) {
-			bestTitle, bestAt, bestThread = title, thing.At, thread
-		}
-	}
-	return bestTitle, nil
+	return c.knownChatTitle(chatID), nil
 }
 
 func validChatID(chatID string) bool {
@@ -355,4 +323,8 @@ func conversationError(err error) error {
 		return &rpc.Error{Code: code, Message: err.Error()}
 	}
 	return err
+}
+
+func conversationTime(value string) time.Time {
+	return formats.ConversationTime(value, cli.Zone())
 }

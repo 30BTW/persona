@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/extensions/lark/inboxread"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	adapter "github.com/nwverse/persona/server/internal/modules/lark/larkcli"
@@ -938,7 +939,7 @@ func (c *Connector) classifyOutboundChat(ctx context.Context, identity, target s
 		return false, false
 	}
 	classify := func(chat adapter.Chat) (bool, bool, bool) {
-		direct, known, consistent := replyDirectChatType(chat.ChatType, chat.ChatMode, chat.IsGroup)
+		direct, known, consistent := inboxread.ChatKind(chat.ChatType, chat.ChatMode, chat.IsGroup)
 		if !consistent || !known {
 			return false, false, false
 		}

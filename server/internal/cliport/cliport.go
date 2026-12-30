@@ -16,10 +16,9 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/nwverse/persona/server/internal/moduleswitch"
-
 	"github.com/nwverse/persona/server/internal/cliwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 // Runner runs lark-cli for one profile.
@@ -27,14 +26,13 @@ type Runner interface {
 	CheckVersion(ctx context.Context) error
 	Version(ctx context.Context) (string, error)
 	SearchLimit(ctx context.Context, kind, query string, limit int) (json.RawMessage, error)
-	AuthStatus(ctx context.Context) (cliwire.AuthStatus, error)
+	// AppID is the app the profile is bound to.
+	AppID(ctx context.Context) (string, error)
 	ConfigShow(ctx context.Context) (cliwire.ConfigInfo, error)
 	InitProfile(ctx context.Context, name, appID, secret, domain string) error
 	// RemoveProfile removes a named profile and the credentials lark-cli keeps for it.
 	RemoveProfile(ctx context.Context, name string) error
 	Profiles(ctx context.Context) ([]cliwire.Profile, error)
-	ListChats(ctx context.Context, limit int) (cliwire.ChatList, error)
-	ListMessages(ctx context.Context, chatID, thread, before string, limit int) (cliwire.MessagePage, error)
 	// Run runs one read-only lark-cli command as the profile's user and returns its JSON output (the knowledge
 	// base's Lark import: the minutes and document searches).
 	Run(ctx context.Context, args ...string) ([]byte, error)

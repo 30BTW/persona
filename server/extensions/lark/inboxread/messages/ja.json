@@ -1,0 +1,23 @@
+{
+  "larkcli_message": "Lark メッセージ",
+  "larkcli_direct_message": "Lark ダイレクトメッセージ",
+  "larkcli_mention": "Lark メンション",
+  "larkcli_placeholder_image": "画像",
+  "larkcli_placeholder_file": "ファイル",
+  "larkcli_placeholder_audio": "音声",
+  "larkcli_placeholder_video": "動画",
+  "larkcli_placeholder_sticker": "スタンプ",
+  "larkcli_placeholder_card": "カード",
+  "larkcli_placeholder_message": "メッセージ",
+  "larkcli_recalled": "メッセージは撤回されました",
+  "larkcli_addressed_rule": "ルール：このメッセージのカードで、あなたが担当者／オンコールとして指定されています。",
+  "larkcli_handoff_rule": "このメッセージをメインの会話で処理するよう Persona に依頼しました。",
+  "larkcli_reply_to": "ボットが「{chat}」に送信、あなたとしてではありません（チャットの全員に表示）",
+  "larkcli_reply_to_topic": "ボットが「{chat}」のこのトピックに送信、あなたとしてではありません（チャットの全員に表示）",
+  "larkcli_reply_to_unnamed": "ボットがこのチャットに送信、あなたとしてではありません（チャットの全員に表示）",
+  "larkcli_reply_to_topic_unnamed": "ボットがこのトピックに送信、あなたとしてではありません（チャットの全員に表示）",
+  "watched_doc_unreadable": "監視中のドキュメント「{title}」を現在読み取れません。10 分ごとに再試行します。不要なら設定 › コネクタで削除してください",
+  "doc_comment_label": "ドキュメントのコメント",
+  "doc_comment_rule": "ルール：ドキュメントのコメントでメンションされた、または参加したスレッドへの返信です。",
+  "doc_mention_placeholder": "@誰か"
+}

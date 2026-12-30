@@ -39,15 +39,6 @@ type InboxItem struct {
 
 func RenderInboxItem(it InboxItem) string { return render("inbox/item", it) }
 
-// LarkCLIInboxContext separates the incoming batch from older conversation context.
-type LarkCLIInboxContext struct {
-	Current, History string
-}
-
-func RenderLarkCLIInboxContext(c LarkCLIInboxContext) string {
-	return render("inbox/larkcli_context", c)
-}
-
 // RenderOwnerPromise asks whether the owner's observed reply implies future work.
 func RenderOwnerPromise(language string) string {
 	return render("inbox/owner_promise", struct{ Language string }{language})
