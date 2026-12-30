@@ -88,6 +88,10 @@ func (svc *service) phoneStrengthWorkout(ctx context.Context, id string) (*compa
 	if err != nil || !found || len(receipt.CompatRaw) == 0 {
 		return nil, err
 	}
+	return decodePhoneStrengthWorkout(receipt)
+}
+
+func decodePhoneStrengthWorkout(receipt devices.WorkoutReceipt) (*compatWorkoutReport, error) {
 	var phone compatWorkoutReport
 	if err := json.Unmarshal(receipt.CompatRaw, &phone); err != nil {
 		return nil, err

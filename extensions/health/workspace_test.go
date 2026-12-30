@@ -32,15 +32,7 @@ func TestWorkspaceManifest(t *testing.T) {
 				!slices.Equal(scope.Operations, []wire.WorkspaceOperation{wire.WorkspaceOperationRead}) || len(scope.Prompts) != 0 {
 				t.Fatalf("unexpected scope: %+v", scope)
 			}
-			var fields struct {
-				Contributes map[string]json.RawMessage `json:"contributes"`
-			}
-			if err := json.Unmarshal(raw, &fields); err != nil {
-				t.Fatal(err)
-			}
-			if _, exists := fields.Contributes["mcp_tools"]; exists {
-				t.Fatal("Health tools belong to the host")
-			}
+			checkHealthReadTools(t, m)
 		})
 	}
 }
@@ -150,6 +142,7 @@ func TestWorkspaceRequiresSupportedPresentationAndPage(t *testing.T) {
 		{name: "unknown", contribution: homeUI, presentations: []wire.WorkspacePresentation{"future"}},
 		{name: "page only", contribution: homeUI, presentations: []wire.WorkspacePresentation{wire.WorkspacePresentationPage}},
 		{name: "other UI", contribution: "other", presentations: panel},
+		{name: "MCP tool", contribution: "health_context", presentations: panel},
 		{name: "other UI with sheet", contribution: "other", presentations: sheet},
 		{name: "invalid state", contribution: homeUI, state: "invalid", presentations: panel},
 		{name: "intake editor", contribution: homeUI, state: `{"page":"intake","edit":true}`, presentations: panel},

@@ -20,7 +20,7 @@ func intakeListGuidance(ctx context.Context, in *intake.Intake) string {
 	return healthGuidance(state.Items)
 }
 
-func healthGuidance(items []intake.ItemID) string {
+func healthItemGuidance(items []intake.ItemID) ([]string, []string) {
 	var disabled []string
 	for _, item := range intake.Catalog {
 		if !slices.Contains(items, item.ID) {
@@ -31,6 +31,11 @@ func healthGuidance(items []intake.ItemID) string {
 		"Enabled Health items: " + healthItemNames(itemsToStrings(items)) + ".",
 		"Disabled Health items: " + healthItemNames(disabled) + ".",
 	}
+	return guidance, disabled
+}
+
+func healthGuidance(items []intake.ItemID) string {
+	guidance, disabled := healthItemGuidance(items)
 	if len(disabled) > 0 {
 		guidance = append(guidance, healthItemConsent+" with the requested item ID.")
 	}

@@ -150,8 +150,7 @@ func (s *Strength) toolFind(ctx context.Context, query string) (ToolOutcome, err
 	}
 	out := make([]toolFindItem, 0)
 	for _, exercise := range exercises {
-		hay := exercise.Name + " " + strings.Join(exercise.Aliases, " ") + " " + exercise.Equipment
-		if !toolMatch(hay, query) {
+		if !matchesExercise(exercise, query) {
 			continue
 		}
 		sets, err := s.store.ListSets(ctx, SetFilter{ExerciseID: exercise.ID, ActiveOnly: true})

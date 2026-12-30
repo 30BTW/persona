@@ -3,6 +3,8 @@ package main
 import (
 	_ "embed"
 	"encoding/json"
+
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 //go:embed persona-extension.json
@@ -12,10 +14,7 @@ var authorManifest []byte
 // the signed catalog entry instead of the installed manifest.
 var manifest = packagedManifest(authorManifest)
 
-var about = func() (m struct {
-	ID      string
-	Version string
-}) {
+var about = func() (m wire.Manifest) {
 	if err := json.Unmarshal(manifest, &m); err != nil {
 		panic("invalid embedded persona-extension.json")
 	}

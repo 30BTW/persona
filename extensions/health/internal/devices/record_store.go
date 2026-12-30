@@ -706,3 +706,49 @@ func workoutReceiptFromDTO(dto workoutReceiptDTO) WorkoutReceipt {
 		CompatRaw: dto.CompatRaw,
 	}
 }
+
+// ReceiptWindow is for matching retained reports. Unlike the inbox it needs
+// neither a total nor reverse order. Read just one host page and resume
+// after its last sequence, even when record sizes shorten the page.
+func (w *Workouts) ReceiptWindow(ctx context.Context, cursor string) (WorkoutReceiptPage, error) {
+	const limit = 32
+	s, ok := w.store.(*RecordStore)
+	if !ok {
+		return w.List(ctx, WorkoutReceiptQuery{Cursor: cursor, Limit: limit})
+	}
+	if err := s.available(); err != nil {
+		return WorkoutReceiptPage{}, err
+	}
+	after := 0
+	if cursor != "" {
+		n, err := decodeCursor(cursor)
+		if err != nil || n <= 0 {
+			return WorkoutReceiptPage{}, ErrInvalidQuery
+		}
+		after = n
+	}
+	page, err := s.hub.RecordsScan(ctx, wire.RecordsScanParams{Collection: recordCollectionWorkouts, Order: "seq_asc", AfterSeq: strconv.Itoa(after), Limit: limit})
+	if err != nil {
+		return WorkoutReceiptPage{}, err
+	}
+	out := WorkoutReceiptPage{HasMore: page.HasMore}
+	for _, raw := range page.Records {
+		record, err := recordio.DecodeRecord(raw)
+		if err != nil || record.Seq <= int64(after) {
+			return WorkoutReceiptPage{}, ext.ErrRecordInvalid
+		}
+		var dto workoutReceiptDTO
+		if err := json.Unmarshal(record.Data, &dto); err != nil {
+			return WorkoutReceiptPage{}, err
+		}
+		out.Items = append(out.Items, workoutReceiptFromDTO(dto))
+		after = int(record.Seq)
+	}
+	if out.HasMore {
+		if len(out.Items) == 0 {
+			return WorkoutReceiptPage{}, ext.ErrRecordInvalid
+		}
+		out.NextCursor = encodeCursor(after)
+	}
+	return out, nil
+}

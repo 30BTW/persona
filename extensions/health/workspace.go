@@ -26,7 +26,7 @@ func negotiateWorkspacePresentation(offered []wire.WorkspacePresentation) (wire.
 }
 
 func offersWorkspace(req *ext.UIRequest, state string) (wire.WorkspacePresentation, bool) {
-	if req.Contribution != homeUI {
+	if wire.WorkspaceUIID(req.Contribution) != homeUI {
 		return "", false
 	}
 	presentation, ok := negotiateWorkspacePresentation(req.ConversationPresentations)

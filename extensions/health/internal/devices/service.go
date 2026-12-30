@@ -323,6 +323,11 @@ func (d *Devices) Overview(ctx context.Context) (DeviceOverview, error) {
 	return d.overview(ctx, false)
 }
 
+// SelectedOverview checks only the chosen phone, without probing other devices.
+func (d *Devices) SelectedOverview(ctx context.Context) (DeviceOverview, error) {
+	return d.overview(ctx, true)
+}
+
 func (d *Devices) overview(ctx context.Context, selectedOnly bool) (DeviceOverview, error) {
 	if err := d.ensureSelection(ctx); err != nil {
 		return DeviceOverview{}, err

@@ -44,6 +44,7 @@ type RecordStore struct {
 	mu         sync.Mutex
 	sets       timeline[Set]
 	workouts   timeline[Workout]
+	latestEnds []workoutPair
 	byExercise map[ExerciseID][]*Set
 	byWorkout  map[WorkoutID][]*Set
 }

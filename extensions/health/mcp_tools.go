@@ -17,15 +17,21 @@ func decodeMCPEnvelope(raw json.RawMessage, dst any) error {
 	return strictJSONDecodeEnvelope(raw, dst, maxMCPEnvelopeBytes)
 }
 
-// mcpNamespace is the production mcp_tools namespace handler. The five
-// device tools are declared in the manifest; method routing and contribution
-// allowlisting are delegated to ext.Methods and the typed Tools dispatcher.
+// The manager owns the device tools. Only the package reads are declared
+// in the manifest. Both use the same admission and caller checks.
 func (svc *service) mcpNamespace() ext.Handler {
+	var names []string
+	for _, tool := range devices.ToolCatalog() {
+		names = append(names, tool.Name)
+	}
+	for _, tool := range about.Contributes.McpTools {
+		names = append(names, string(tool.ID))
+	}
 	return ext.Methods{
 		"call":     svc.admitMCP(svc.mcpCall),
 		"describe": svc.admitMCP(svc.mcpDescribe),
 		"do":       svc.admitMCP(svc.mcpDo),
-	}.For()
+	}.For(names...)
 }
 
 func (svc *service) mcpCall(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -36,6 +42,14 @@ func (svc *service) mcpCall(ctx context.Context, raw json.RawMessage) (any, erro
 	caller, err := svc.boundToolCaller(string(params.ConversationID), devices.SourceTool)
 	if err != nil {
 		return nil, err
+	}
+	for _, tool := range about.Contributes.McpTools {
+		if params.Contribution == tool.ID {
+			if tool.Access != wire.MCPToolAccessRead || tool.Audience != wire.VisibleWriteAudienceReadOnly || !svc.offers(ext.MCPToolsNamespace, string(tool.ID)) {
+				return nil, ext.NoContribution(string(tool.ID))
+			}
+			return svc.callHealthRead(ctx, params)
+		}
 	}
 	return svc.toolDispatcher().Dispatch(ctx, caller, "call", raw)
 }

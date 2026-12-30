@@ -8,7 +8,7 @@
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona-extensions/tree/main/extensions/health",
   "engines": {
-    "persona": ">=202612250045",
+    "persona": ">=202612310000",
     "extension_protocol": 1
   },
   "runtime": {
@@ -59,6 +59,130 @@
     }
   },
   "contributes": {
+    "mcp_tools": [
+      {
+        "id": "health_context",
+        "access": "read",
+        "audience": "read_only",
+        "description": "Check enabled Health items, goals, reminders, selected phone availability, cached summary time and available read tools.",
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        }
+      },
+      {
+        "id": "health_workouts",
+        "access": "read",
+        "audience": "read_only",
+        "description": "List strength sessions newest first by local start date and exercise, or pass only workout_id for sets, working totals and linked phone workouts. Follow next_cursor with the same filters even on an empty page. In detail mode the cursor pages phone links.",
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "workout_id": {
+              "type": "string",
+              "description": "Saved strength workout ID. Excludes list filters and limit.",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "start_date": {
+              "type": "string",
+              "description": "Inclusive local date (YYYY-MM-DD).",
+              "minLength": 1,
+              "maxLength": 10
+            },
+            "end_date": {
+              "type": "string",
+              "description": "Inclusive local date (YYYY-MM-DD).",
+              "minLength": 1,
+              "maxLength": 10
+            },
+            "exercise_id": {
+              "type": "string",
+              "description": "Saved exercise ID.",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "query": {
+              "type": "string",
+              "description": "Exercise name, alias or equipment.",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "description": "Maximum sessions per page, default 10."
+            },
+            "cursor": {
+              "type": "string",
+              "description": "Use next_cursor from the preceding page.",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          }
+        }
+      },
+      {
+        "id": "health_catalog_search",
+        "access": "read",
+        "audience": "read_only",
+        "description": "Search built-in and personal exercises by name, alias or muscle. Only personal exercise IDs identify saved exercises. Include archived matches to check for duplicates, never to select them.",
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "query": {
+              "type": "string",
+              "description": "Name, alias or personal equipment.",
+              "minLength": 1,
+              "maxLength": 160
+            },
+            "muscle": {
+              "type": "string",
+              "description": "Primary or secondary muscle.",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "include_archived": {
+              "type": "boolean",
+              "description": "Include archived personal exercises. Defaults to false."
+            }
+          }
+        }
+      },
+      {
+        "id": "health_plans",
+        "access": "read",
+        "audience": "read_only",
+        "description": "List saved strength plans or read one plan with entries and revision. Target weight is null when unprescribed. Last working weight is historical.",
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "plan_id": {
+              "type": "string",
+              "description": "Saved plan ID. Omit for the list.",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        }
+      },
+      {
+        "id": "health_intake_settings",
+        "access": "read",
+        "audience": "read_only",
+        "description": "Read water and protein switches, daily goals, cup size and the water reminder schedule.",
+        "input_schema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        }
+      }
+    ],
     "ui": [
       {
         "id": "home",

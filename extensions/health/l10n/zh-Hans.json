@@ -1,6 +1,23 @@
 {
   "name": "健康",
   "description": "健康摄入、力量训练、归档记录和已授权手机同步的统一主页。",
+  "mcp_tools": {
+    "health_context": {
+      "description": "查看已启用的健康项目、目标、提醒、所选手机状态、离线摘要时间和可用的只读工具。"
+    },
+    "health_workouts": {
+      "description": "按本地开始日期和动作从新到旧列出力量训练，或单独传 workout_id 查看逐组明细、工作组统计和关联的手机运动。即使当前页为空，也请使用相同筛选条件和 next_cursor 继续翻页。详情中的游标用于翻阅手机运动关联。"
+    },
+    "health_catalog_search": {
+      "description": "按名称、别名或肌群搜索内置和个人动作。只有个人动作 ID 对应已保存动作。可包含已归档动作以查重，请勿选用已归档动作。"
+    },
+    "health_plans": {
+      "description": "列出力量训练计划，或查看单个计划的条目和修订号。未指定的目标重量为空，上次工作组重量仅供参考。"
+    },
+    "health_intake_settings": {
+      "description": "查看饮水和蛋白质开关、每日目标、默认杯量及饮水提醒设置。"
+    }
+  },
   "ui": {
     "home": "健康"
   },

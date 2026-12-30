@@ -3,6 +3,7 @@ package strength
 import (
 	"cmp"
 	"context"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -24,13 +25,37 @@ type timeline[T any] struct {
 	ordered []*T
 }
 
+// A cold history index may span many host pages. Limit the number of
+// changed records indexed in a tool call. A retry resumes after the last
+// processed sequence, without ever exposing an incomplete history.
+var ErrHistoryPending = errors.New("strength history is still loading")
+
+type historyBudgetKey struct{}
+type historyBudget struct{ remaining int }
+
+// BoundedHistory limits a single read's sequential history lookups.
+func BoundedHistory(ctx context.Context) context.Context {
+	return context.WithValue(ctx, historyBudgetKey{}, &historyBudget{remaining: 4096})
+}
+
 // refresh returns the first position that changed. Normal logging only sorts
 // the new tail. An undo or a backfill rebuilds the derived order from memory.
 func (idx *timeline[T]) refresh(ctx context.Context, hub *ext.Hub, collection string, decode func(recordio.Record) (*T, error), compare func(*T, *T) int) (int, error) {
 	changes := map[string]*T{}
+	budget, _ := ctx.Value(historyBudgetKey{}).(*historyBudget)
+	last := idx.high
+	var pending error
 	high, err := recordio.ScanEach(ctx, hub, wire.RecordsScanParams{
 		Collection: collection, Order: "seq_asc", AfterSeq: ext.RecordSequence(idx.high), Limit: ext.RecordScanLimit,
 	}, nil, func(r recordio.Record) (bool, error) {
+		if budget != nil {
+			if budget.remaining == 0 {
+				pending = ErrHistoryPending
+				return false, nil
+			}
+			budget.remaining--
+			last = r.Seq
+		}
 		row, err := decode(r)
 		if row != nil {
 			changes[r.Key] = row
@@ -42,16 +67,20 @@ func (idx *timeline[T]) refresh(ctx context.Context, hub *ext.Hub, collection st
 	}
 	if high < idx.high {
 		var fresh timeline[T]
-		if _, err := fresh.refresh(ctx, hub, collection, decode, compare); err != nil {
+		_, err := fresh.refresh(ctx, hub, collection, decode, compare)
+		if err != nil && err != ErrHistoryPending {
 			return 0, err
 		}
 		*idx = fresh
-		return 0, nil
+		return 0, err
+	}
+	if pending != nil {
+		high = last
 	}
 	idx.high = high
 	start := len(idx.ordered)
 	if len(changes) == 0 {
-		return start, nil
+		return start, pending
 	}
 	if idx.byKey == nil {
 		idx.byKey = changes
@@ -71,7 +100,7 @@ func (idx *timeline[T]) refresh(ctx context.Context, hub *ext.Hub, collection st
 		idx.ordered = append(idx.ordered, row)
 	}
 	slices.SortFunc(idx.ordered[start:], compare)
-	return start, nil
+	return start, pending
 }
 
 func decodeSet(r recordio.Record) (*Set, error) {
@@ -113,7 +142,7 @@ func compareWorkouts(a, b *Workout) int {
 
 func (s *RecordStore) refreshSets(ctx context.Context) error {
 	start, err := s.sets.refresh(ctx, s.hub, colSets, decodeSet, compareSets)
-	if err != nil {
+	if err != nil && err != ErrHistoryPending {
 		return err
 	}
 	if start == 0 {
@@ -128,7 +157,7 @@ func (s *RecordStore) refreshSets(ctx context.Context) error {
 			s.byWorkout[row.WorkoutID] = append(s.byWorkout[row.WorkoutID], row)
 		}
 	}
-	return nil
+	return err
 }
 
 func beforeTime(rows []*Set, until time.Time) []*Set {
@@ -203,8 +232,99 @@ func (s *RecordStore) workoutWindow(ctx context.Context, from, until time.Time, 
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, err := s.workouts.refresh(ctx, s.hub, colWorkouts, decodeWorkout, compareWorkouts); err != nil {
+	if err := s.refreshWorkouts(ctx); err != nil {
 		return nil, err
 	}
 	return selectWorkouts(s.workouts.ordered, from, until, offset, limit), nil
+}
+
+// Among sessions starting before the phone's end we need only the two
+// latest ends: if both overlap, the phone link is ambiguous. A point
+// session at the exact start wins an equal-end tie over an earlier one.
+type workoutPair [2]*Workout
+
+func (p *workoutPair) add(w *Workout) {
+	if w.Start.IsZero() || w.End.Before(w.Start) {
+		return
+	}
+	for i, candidate := range p {
+		if candidate == nil || w.End.After(candidate.End) || w.End.Equal(candidate.End) && w.Start.After(candidate.Start) {
+			p[i], w = w, candidate
+			if w == nil {
+				return
+			}
+		}
+	}
+}
+
+func (s *RecordStore) refreshWorkouts(ctx context.Context) error {
+	start, err := s.workouts.refresh(ctx, s.hub, colWorkouts, decodeWorkout, compareWorkouts)
+	if err != nil && err != ErrHistoryPending {
+		return err
+	}
+	s.latestEnds = s.latestEnds[:start]
+	var pair workoutPair
+	if start > 0 {
+		pair = s.latestEnds[start-1]
+	}
+	for _, w := range s.workouts.ordered[start:] {
+		pair.add(w)
+		s.latestEnds = append(s.latestEnds, pair)
+	}
+	return err
+}
+
+func (s *RecordStore) phoneCandidates(ctx context.Context, end time.Time) (workoutPair, error) {
+	if err := s.ready(); err != nil {
+		return workoutPair{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refreshWorkouts(ctx); err != nil {
+		return workoutPair{}, err
+	}
+	i := sort.Search(len(s.workouts.ordered), func(i int) bool { return !s.workouts.ordered[i].Start.Before(end) })
+	if i == 0 {
+		return workoutPair{}, nil
+	}
+	return s.latestEnds[i-1], nil
+}
+
+func (m *MemoryStore) phoneCandidates(_ context.Context, end time.Time) (workoutPair, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var pair workoutPair
+	for _, w := range m.workouts {
+		if w.Start.Before(end) {
+			pair.add(&w)
+		}
+	}
+	return pair, nil
+}
+
+func (s *Strength) phoneMatch(ctx context.Context, start, end time.Time) (*Workout, bool, error) {
+	candidates, err := s.store.phoneCandidates(ctx, end)
+	if err != nil {
+		return nil, false, err
+	}
+	var matched *Workout
+	for _, w := range candidates {
+		if w == nil || !(w.End.After(start) || w.Start.Equal(start)) {
+			continue
+		}
+		if matched != nil {
+			return nil, true, nil
+		}
+		matched = w
+	}
+	return matched, false, nil
+}
+
+// PhoneLink checks the same unique overlap and local day as the report.
+func (s *Strength) PhoneLink(ctx context.Context, w Workout, start, end time.Time) (linked, ambiguous bool, err error) {
+	if !w.Start.Before(end) || !(w.End.After(start) || w.Start.Equal(start)) || w.Start.In(s.location).Format(time.DateOnly) != start.In(s.location).Format(time.DateOnly) {
+		return false, false, nil
+	}
+	matched, ambiguous, err := s.phoneMatch(ctx, start, end)
+	return matched != nil && matched.ID == w.ID, ambiguous, err
 }

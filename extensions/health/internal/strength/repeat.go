@@ -66,13 +66,13 @@ func (s *Strength) planSets(ctx context.Context, plan Plan, exercises map[Exerci
 		}
 		id := entry.ExerciseID
 		if _, ok := weights[id]; !ok {
-			last, err := s.store.ListSets(ctx, SetFilter{ExerciseID: id, ActiveOnly: true, WorkingOnly: true, Until: now.Add(time.Nanosecond), Limit: 1})
+			last, err := s.lastWorkingWeight(ctx, id, now)
 			if err != nil {
 				return nil, err
 			}
 			weights[id] = 0
-			if len(last) > 0 {
-				weights[id] = last[0].WeightKg
+			if last != nil {
+				weights[id] = *last
 			}
 		}
 		for range entry.Sets {

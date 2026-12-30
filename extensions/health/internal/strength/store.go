@@ -45,6 +45,7 @@ type Store interface {
 	ListSets(ctx context.Context, filter SetFilter) ([]Set, error)
 	// ExerciseHistory returns a page and local training-day comparisons from the same snapshot.
 	ExerciseHistory(context.Context, historyQuery) (exerciseHistory, error)
+	phoneCandidates(ctx context.Context, end time.Time) (workoutPair, error)
 	WorkoutPage(ctx context.Context, until time.Time, offset, limit int) ([]Workout, error)
 	// WorkoutsBetween returns workouts with from <= start < until, newest first.
 	// limit <= 0 means no store-side limit.

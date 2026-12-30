@@ -1,6 +1,23 @@
 {
   "name": "Health",
   "description": "A home for health intake, strength training, archived records and authorized phone sync.",
+  "mcp_tools": {
+    "health_context": {
+      "description": "Check enabled Health items, goals, reminders, selected phone availability, cached summary time and available read tools."
+    },
+    "health_workouts": {
+      "description": "List strength sessions newest first by local start date and exercise, or pass only workout_id for sets, working totals and linked phone workouts. Follow next_cursor with the same filters even on an empty page. In detail mode the cursor pages phone links."
+    },
+    "health_catalog_search": {
+      "description": "Search built-in and personal exercises by name, alias or muscle. Only personal exercise IDs identify saved exercises. Include archived matches to check for duplicates, never to select them."
+    },
+    "health_plans": {
+      "description": "List saved strength plans or read one plan with entries and revision. Target weight is null when unprescribed. Last working weight is historical."
+    },
+    "health_intake_settings": {
+      "description": "Read water and protein switches, daily goals, cup size and the water reminder schedule."
+    }
+  },
   "ui": {
     "home": "Health"
   },

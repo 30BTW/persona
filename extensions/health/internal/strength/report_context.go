@@ -84,26 +84,14 @@ func (s *Strength) DeviceWorkoutReportContext(ctx context.Context, start, end ti
 		return nil, ErrUnavailable
 	}
 	out := &WorkoutReportContext{Start: start}
-	workouts, err := s.store.WorkoutsBetween(ctx, time.Time{}, end, 0)
+	matched, ambiguous, err := s.phoneMatch(ctx, start, end)
 	if err != nil {
 		return nil, err
 	}
-
-	var matched *Workout
-	for _, workout := range workouts {
-		// WorkoutsBetween already excludes starts at or after the device end.
-		// A draft without individual set times can have a point interval.
-		if workout.Start.IsZero() || workout.End.Before(workout.Start) ||
-			!(workout.End.After(start) || workout.Start.Equal(start)) {
-			continue
-		}
-		if matched != nil {
-			out.Ambiguous = true
-			return s.assembleWorkoutReport(ctx, out, nil, nil)
-		}
-		matched = &workout
+	if ambiguous {
+		out.Ambiguous = true
+		return s.assembleWorkoutReport(ctx, out, nil, nil)
 	}
-
 	loc := s.Location()
 	localStart := start.In(loc)
 	day := localStart.Format("2006-01-02")

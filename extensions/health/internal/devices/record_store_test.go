@@ -512,3 +512,22 @@ func TestNilRecordStoreFailsClosed(t *testing.T) {
 		t.Fatalf("GetWorkoutReceipt = %v", err)
 	}
 }
+
+func TestReceiptWindowContinuesAfterShortHostPage(t *testing.T) {
+	store := newDevicesRecordStore(t)
+	reader := &Workouts{store: store}
+	for i := range 3 {
+		id := fmt.Sprintf("workout-%d", i)
+		if _, _, err := store.SaveWorkoutReceipt(t.Context(), WorkoutReceipt{Key: id, WorkoutID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := reader.ReceiptWindow(t.Context(), "")
+	if err != nil || !first.HasMore || len(first.Items) != 2 || first.Items[0].WorkoutID != "workout-0" {
+		t.Fatalf("%+v %v", first, err)
+	}
+	second, err := reader.ReceiptWindow(t.Context(), first.NextCursor)
+	if err != nil || second.HasMore || len(second.Items) != 1 || second.Items[0].WorkoutID != "workout-2" {
+		t.Fatalf("%+v %v", second, err)
+	}
+}

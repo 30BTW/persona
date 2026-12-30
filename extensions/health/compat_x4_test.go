@@ -975,43 +975,38 @@ func TestTellLoopWaitsForClaimAndEnable(t *testing.T) {
 	}
 }
 
-// hostToolsBuild is the UTC build number of the first hub release line that
-// carries the extmgr HostTools offer seam (introduced by the claimed Health
-// authority work). A package that leaves the five device tools undeclared
-// still needs that hub, because the host offer is what serves them.
-const hostToolsBuild = 202612250045
-
-// The five health_ device tools are host-owned contracts served through the
-// manager's HostTools offer and approval pipeline. The manifest must not
-// declare them: a declaration is a reserved-name conflict on hubs that predate
-// the owner exemption, and it exposes per-tool switches that the host offer
-// does not own. The engines floor excludes hubs without HostTools.
-func TestManifestOmitsHostManagedDeviceToolsAndRequiresHostToolsHub(t *testing.T) {
-	var source map[string]any
-	if err := json.Unmarshal(authorManifest, &source); err != nil {
-		t.Fatal(err)
+// Both the authored and installed manifests must exclude the host offer.
+func checkHealthReadTools(t *testing.T, m wire.Manifest) {
+	t.Helper()
+	const protectedToolsBuild = 202612310000
+	want := map[string]bool{"health_context": true, "health_workouts": true, "health_catalog_search": true, "health_plans": true, "health_intake_settings": true}
+	if m.Contributes == nil || m.Engines == nil {
+		t.Fatal("missing contributions or engine floor")
 	}
-	contributes, _ := source["contributes"].(map[string]any)
-	if declared, ok := contributes["mcp_tools"].([]any); ok && len(declared) != 0 {
-		t.Fatalf("manifest mcp_tools = %v, want no host-managed declarations", declared)
-	}
-	declaredNames := map[string]bool{}
-	if declared, ok := contributes["mcp_tools"].([]any); ok {
-		for _, item := range declared {
-			if entry, ok := item.(map[string]any); ok {
-				name, _ := entry["id"].(string)
-				declaredNames[name] = true
+	for _, tool := range m.Contributes.McpTools {
+		name := string(tool.ID)
+		if !strings.HasPrefix(name, "health_") || !want[name] || tool.Access != wire.MCPToolAccessRead || tool.Audience != wire.VisibleWriteAudienceReadOnly || tool.Agents || len(tool.VisibleTextFields) > 0 || tool.Description == "" {
+			t.Fatalf("invalid or duplicate Health read tool: %+v", tool)
+		}
+		delete(want, name)
+		for _, descriptor := range devices.ToolCatalog() {
+			if descriptor.Name == name {
+				t.Fatalf("duplicate host tool %q", name)
 			}
 		}
-	}
-	for _, descriptor := range devices.ToolCatalog() {
-		if declaredNames[descriptor.Name] {
-			t.Fatalf("%s must not be declared in mcp_tools; it is host-managed", descriptor.Name)
+		var schema struct {
+			Type       string                     `json:"type"`
+			Additional *bool                      `json:"additionalProperties"`
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		if json.Unmarshal(tool.InputSchema, &schema) != nil || schema.Type != "object" || schema.Additional == nil || *schema.Additional || schema.Properties == nil {
+			t.Fatalf("invalid input schema for %s", name)
 		}
 	}
-
-	engines, _ := source["engines"].(map[string]any)
-	requirement, _ := engines["persona"].(string)
+	if len(want) > 0 {
+		t.Fatalf("missing Health tools: %v", want)
+	}
+	requirement := m.Engines.Persona
 	floor := 0
 	for _, bound := range strings.Fields(requirement) {
 		if strings.HasPrefix(bound, ">=") {
@@ -1024,8 +1019,8 @@ func TestManifestOmitsHostManagedDeviceToolsAndRequiresHostToolsHub(t *testing.T
 			}
 		}
 	}
-	if floor < hostToolsBuild {
-		t.Fatalf("engines.persona floor %d must be at least %d (HostTools): %q", floor, hostToolsBuild, requirement)
+	if floor < protectedToolsBuild {
+		t.Fatalf("engines.persona floor %d must be at least %d (protected tools): %q", floor, protectedToolsBuild, requirement)
 	}
 }
 
