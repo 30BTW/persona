@@ -81,6 +81,46 @@ func TestNucleus4KWireGateCoversFoldAndUnavailableFallback(t *testing.T) {
 	}
 }
 
+func TestNucleus4KWireGateBlocksDisjointRuleExecutors(t *testing.T) {
+	reading := &settle.ClaimsReading{
+		ID: "lr-actor-disjoint",
+		Groups: []settle.ClaimGroupReading{{
+			App: settle.Applicability{
+				Place: settle.PlaceApplicability{Value: settle.TriUnstated},
+				Actor: settle.ActorApplicability{Value: settle.TriLimited, LimitedTo: []settle.ActorRole{settle.ActorWorker}},
+			},
+		}},
+	}
+	c := Candidate{
+		ID: "lr-actor-disjoint", Text: "[硬] Verify the seasonal checklist before the review.",
+		Bucket: BucketContract, FromLedger: true, Hard: true, LedgerStatus: entry.LedgerStatusHard,
+		ConfirmedBy: "user", HardReason: "user_confirmed", Facet: string(entry.Workflow),
+		Domain: WireDomainGeneral, ApplicabilityReading: reading, ruleExecutors: []string{"main", "leader"},
+	}
+	src := &exitline.ClaimsSource{Mode: exitline.ClaimsReadOn, CorrectionsLoaded: true}
+	opts := ResidentOptions{
+		StandingProfile: StandingProfileNucleus4K, AsOfDay: "2026-12-12", ClaimsSource: src,
+		WireApplicabilityActive: true, WireFoldOptions: &WireFoldOptions{Now: "2026-12-12"},
+	}
+	chosen, traces := ResidentWithinWithOptions([]Candidate{c}, Nucleus4KTotalBudgetBytes, 100, opts)
+	if len(chosen) != 0 {
+		t.Fatalf("disjoint actor rule entered standing: %+v", chosen)
+	}
+	found := false
+	for _, tr := range traces {
+		if tr.ID != c.ID {
+			continue
+		}
+		found = true
+		if tr.ExcludeReason != entry.ExitReasonApplicabilityNoSend {
+			t.Fatalf("trace reason = %q, want applicability_no_send", tr.ExcludeReason)
+		}
+	}
+	if !found {
+		t.Fatalf("missing blocked trace: %+v", traces)
+	}
+}
+
 func TestNucleus4KExcludedL0UsesRecallReason(t *testing.T) {
 	st := &store.State{Entries: map[string]*entry.Entry{}}
 	e := &entry.Entry{

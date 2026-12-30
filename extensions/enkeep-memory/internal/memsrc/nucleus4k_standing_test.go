@@ -494,13 +494,13 @@ func TestNucleus4KNonHardDoesNotFillAndDisqualifiedHotDoesNotEnter(t *testing.T)
 	for _, c := range chosen {
 		got[c.ID] = true
 	}
-	if !got["hard-original"] || !got["ov:profile:top"] || !got["direct-two-day"] {
-		t.Fatalf("eligible hard/profile missing: %v", chosen)
+	if !got["hard-original"] || !got["ov:profile:top"] || !got["direct-two-day"] || !got["active-user-hard-fields"] {
+		t.Fatalf("eligible hard/profile/catalog rows missing: %v", chosen)
 	}
 	for _, id := range []string{
 		"disqualified-hot", "proposed-hot", "active-sovereign", "ov:profile:second",
 		"confirmed-hot", "ov:profile:ledger", "pt-claim", "l0-basic", "auto-unproven",
-		"active-user-hard-fields", "active-pinned-opponent",
+		"active-pinned-opponent",
 	} {
 		if got[id] {
 			t.Fatalf("%s entered standing without eligibility", id)

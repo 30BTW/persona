@@ -615,8 +615,15 @@ func TestNucleus4KStandingEntriesPassHubFromWireContract(t *testing.T) {
 			t.Errorf("%s: len(Categories)=%d > 16", e.ID, len(e.Categories))
 		}
 	}
-	if standingCount != 1 {
-		t.Fatalf("expected the single eligible hard rule in standing, got %d", standingCount)
+	if standingCount != 2 {
+		t.Fatalf("expected the hard rule and confirmed active catalog row in standing, got %d", standingCount)
+	}
+	for _, e := range res.Entries {
+		if e.ID == "lg-contract-1" {
+			if e.Who == nil || e.Who.Mode != settle.WireModeLimited || len(e.Who.Executors) != 2 {
+				t.Fatalf("catalog who = %+v, want limited main/leader", e.Who)
+			}
+		}
 	}
 }
 
@@ -825,9 +832,10 @@ func TestNucleus4KExitTraceMatchesServedStandingSet(t *testing.T) {
 	}
 
 	want := map[string]bool{
-		"lr-e2e-direct":  true,
-		"lr-e2e-hard":    true,
-		"ov:profile:e2e": true,
+		"lr-e2e-direct":          true,
+		"lr-e2e-hard":            true,
+		"lr-e2e-active-opponent": true,
+		"ov:profile:e2e":         true,
 	}
 	assertSameIDSet := func(name string, got map[string]bool) {
 		t.Helper()

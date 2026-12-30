@@ -2999,12 +2999,12 @@ func StandingEntriesWithContext(ctx context.Context, st *store.State, sum *profi
 	out := make([]Entry, 0, len(standingItems))
 	for _, it := range standingItems {
 		ent := entryOfWithCtx(st, it, &renderCtx)
+		var keep bool
+		ent, keep = applyWirePoolState(ent, wireState, effectiveUnified)
+		if !keep {
+			continue
+		}
 		if wireState != nil {
-			var keep bool
-			ent, keep = applyWirePoolState(ent, wireState, effectiveUnified)
-			if !keep {
-				continue
-			}
 			ent = stripInferredProjectScopesIfUniversalWhere(st, it, ent, &renderCtx)
 		}
 		if profileName == StandingProfileCore15 {
@@ -3205,15 +3205,13 @@ func pageWithCtx(ctx context.Context, st *store.State, sum *profile.Summary, ext
 		} else {
 			ent = entryOfCompactWithCtx(st, ci, &renderCtx)
 		}
-		if wireState != nil {
-			var keep bool
-			ent, keep = applyWirePoolStateAt(ent, wireState, i, effectiveUnified)
-			if !keep {
-				return Entry{}, false
-			}
-			if !effectiveUnified {
-				ent = stripInferredProjectScopesIfUniversalWhere(st, item{e: ci.e, forceActive: ci.flags&compactActive != 0}, ent, &renderCtx)
-			}
+		var keep bool
+		ent, keep = applyWirePoolStateAt(ent, wireState, i, effectiveUnified)
+		if !keep {
+			return Entry{}, false
+		}
+		if wireState != nil && !effectiveUnified {
+			ent = stripInferredProjectScopesIfUniversalWhere(st, item{e: ci.e, forceActive: ci.flags&compactActive != 0}, ent, &renderCtx)
 		}
 		if emitContract2Meta {
 			ent = enrichContract2WireEntry(st, ent, ci.e, ci.last(), ci.sourceRef)
@@ -3294,12 +3292,12 @@ func pageWithCtx(ctx context.Context, st *store.State, sum *profile.Summary, ext
 			}
 			it := view.standing[i]
 			ent := entryOfWithCtx(st, it, &renderCtx)
+			var keep bool
+			ent, keep = applyWirePoolState(ent, wireState, effectiveUnified)
+			if !keep {
+				continue
+			}
 			if wireState != nil {
-				var keep bool
-				ent, keep = applyWirePoolState(ent, wireState, effectiveUnified)
-				if !keep {
-					continue
-				}
 				ent = stripInferredProjectScopesIfUniversalWhere(st, it, ent, &renderCtx)
 			}
 			if emitContract2Meta {
@@ -6036,6 +6034,9 @@ func ledgerPoolItemsWithUnified(st *store.State, items []entry.ResidentLedgerIte
 			e.Standing = true
 			e.Rank = standingCand.rank
 			e.Text = clip(standingCand.text, MaxText)
+			if standingCand.who != nil {
+				e.ruleExecutors = slices.Clone(standingCand.who)
+			}
 			e.Categories = nil
 			e.OriginSpace = ""
 			// Band 0 and permanent standing winners keep the exact legacy
@@ -7637,6 +7638,7 @@ type standing struct {
 	// Delivery must not reapply recall-tier disqualification to this entry;
 	// tombstone, privacy, scope and visibility gates still apply.
 	prequalified bool
+	who          []string
 }
 
 type standingCacheEntry struct {
@@ -7886,7 +7888,7 @@ func workStandingSet(st *store.State, extras []Extra, room int, asOfDay, profile
 	}
 	if profile == StandingProfileNucleus4K {
 		for i, c := range chosen {
-			out[c.ID] = standing{rank: max(1, Nucleus4KRankBase-i), text: c.Text, prequalified: true}
+			out[c.ID] = standing{rank: max(1, Nucleus4KRankBase-i), text: c.Text, prequalified: true, who: slices.Clone(c.ruleExecutors)}
 		}
 		return out, preAudit
 	}

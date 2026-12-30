@@ -561,6 +561,11 @@ func IsFastHot(e *Entry, now time.Time, ttlDays int) bool {
 	return now.Sub(t) <= time.Duration(ttlDays)*24*time.Hour
 }
 
+// IsPendingDisposition reports whether a live correction still needs a supervisor destination.
+func IsPendingDisposition(e *Entry) bool {
+	return e != nil && e.Live() && FastHotDay(e) != "" && e.ResolvedDisposition() == nil
+}
+
 // ColdStartEligible reports whether e qualifies for L0 cold-start fallback when its standing bucket has no L1 entries
 // yet: reach >= cross_project and horizon == lasting with a principle (understanding) or hard/lasting
 // cross-project rule (rules).

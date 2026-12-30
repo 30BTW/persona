@@ -178,6 +178,9 @@ const (
 	ProfileTag   = "[画]"
 	PrincipleTag = "[原]"
 	HardTag      = hardTagPrefix
+
+	pendingCorrectionTag = "[当场纠正]"
+	sceneCatalogTag      = "[场合]"
 )
 
 // Standing profile modes:
@@ -894,7 +897,9 @@ type Candidate struct {
 	FallbackShort *Candidate
 	// Domain ("general" | "work" | "life" | "health") carries structured
 	// Contract 2 domain metadata for StandingProfileNucleus4K. Unused by legacy/core15.
-	Domain string
+	Domain        string
+	Pending       bool
+	ruleExecutors []string
 }
 
 // polarityShareOf returns the anti-monopoly polarity cap within Band 2:
@@ -934,7 +939,7 @@ func StandingPrefix(bucket string, hard bool, polarity string) string {
 
 // StripStandingTag removes a leading section tag (current or pre-0.5 form) from a standing line.
 func StripStandingTag(s string) string {
-	for _, t := range []string{GuardrailTag, ProfileTag, PrincipleTag, HardTag, "[契]", "[热]", "【边界】", "【护栏】", "【画像】", "【原则】", "【硬】"} {
+	for _, t := range []string{GuardrailTag, ProfileTag, PrincipleTag, HardTag, pendingCorrectionTag, sceneCatalogTag, "[契]", "[热]", "【边界】", "【护栏】", "【画像】", "【原则】", "【硬】"} {
 		if rest, ok := strings.CutPrefix(s, t); ok {
 			return rest
 		}
@@ -3267,50 +3272,48 @@ func isSeedHypothesisEntry(e *entry.Entry) bool {
 	return strings.EqualFold(strings.TrimSpace(e.TrustLevel), entry.SeedTrustHypothesis)
 }
 
-// standingForbidden enforces the v0.5 hard bans for any entry entering global standing:
-// 0 ops_runbook, 0 S6 assistant_note, 0 ephemeral, 0 hypothesis seeds, 0 sensitive/restricted-space entries
-// (except pure anti-misread guardrails with GuardrailExempt=true and CanExemptGuardrail).
-func standingForbidden(st *store.State, e *entry.Entry) bool {
+// standingForbiddenReason returns the first safety exclusion; allowOps exempts only ops-runbook classification.
+func standingForbiddenReason(st *store.State, e *entry.Entry, allowOps bool) string {
 	if e == nil || !e.Live() || !Pool(st, e) {
-		return true
+		return entry.Band0ExcludeInactive
 	}
 	if isSeedHypothesisEntry(e) {
-		return true
+		return entry.ExitReasonPendingUserConfirm
 	}
-	if entry.IsOpsRunbookEntry(e) || entry.IsAssistantNote(e.Origin) || entry.IsEphemeral(e) ||
-		entry.IsAdhocIncidentShell(e) || entry.IsAssistantReportingScript(e) {
-		return true
+	if entry.IsOpsRunbookEntry(e) && !allowOps {
+		return entry.ExitReasonOpsRunbookRecallOnly
+	}
+	if entry.IsAssistantNote(e.Origin) || entry.IsAssistantReportingScript(e) {
+		return entry.ExitReasonUntrustedAgentOnly
+	}
+	if entry.IsEphemeral(e) || entry.IsAdhocIncidentShell(e) {
+		return entry.ExitReasonEphemeralExpired
 	}
 	if entry.IsGuardrailExempt(e) && entry.CanExemptGuardrail(e) {
-		// Honor explicit user-authored sensitive labels, ignore auto/space labels on pure guardrails.
 		for _, c := range e.Categories {
 			if c.By == entry.ByUser && entry.CategoryOf(c.Name) != "" && !slices.Contains(e.CatsRemoved, entry.CategoryOf(c.Name)) {
-				return true
+				return entry.ExitReasonSensitiveSceneGated
 			}
 		}
-		return false
+		return ""
 	}
 	cats, space, _ := Tags(st, e)
-	if len(cats) > 0 {
-		return true
+	if len(cats) > 0 || (space != "" && !entry.IsWorkMethodFacet(e.Facet)) {
+		return entry.ExitReasonSensitiveSceneGated
 	}
-	if space != "" && !entry.IsWorkMethodFacet(e.Facet) {
-		return true
-	}
-	// For non-work facets, also block if any live member is sensitive or space-confined.
 	if st != nil && !entry.IsWorkMethodFacet(e.Facet) {
 		if ms := st.MemberSummaryOf(e); ms != nil && ms.ColdSensitiveLive {
-			return true
+			return entry.ExitReasonSensitiveSceneGated
 		}
 		for _, mid := range e.Members {
 			if m := st.Entries[mid]; m != nil && m.Live() {
 				if mc, ms, _ := Tags(st, m); len(mc) > 0 || ms != "" {
-					return true
+					return entry.ExitReasonSensitiveSceneGated
 				}
 			}
 		}
 	}
-	return false
+	return ""
 }
 
 // CuratedCandidate converts e into an L0 standing Candidate for one of the bands (Hot, Guardrail, Profile,
@@ -3390,7 +3393,7 @@ func curatedCandidateWithMode(st *store.State, e *entry.Entry, tpl map[string]bo
 }
 
 func curatedCandidateWithModeCached(st *store.State, e *entry.Entry, tpl map[string]bool, unifiedLine bool, cache *standingClassifyCache) (Candidate, bool) {
-	if standingForbidden(st, e) {
+	if standingForbiddenReason(st, e, false) != "" {
 		return Candidate{}, false
 	}
 	if e.Facet == entry.World || e.Facet == entry.People || e.Facet == entry.Tools {
@@ -3482,22 +3485,30 @@ func curatedCandidateWithModeCached(st *store.State, e *entry.Entry, tpl map[str
 	}, true
 }
 
-// HotSlotCandidate returns e as a Band 0 (Hot Slot) candidate when it is either genuinely user-owned Pinned or
-// an active Fast-Path temporary hard contract within HotSlotTTLDays, enforcing all hard bans and Band 0 safety gates.
+// HotSlotCandidate returns e as a Band 0 candidate when it is user-pinned or an
+// unresolved fast-path correction, enforcing the shared standing safety gates.
 func HotSlotCandidate(st *store.State, e *entry.Entry, tpl map[string]bool, now time.Time) (Candidate, bool) {
-	return hotSlotCandidateCached(st, e, tpl, now, nil)
+	c, reason := hotSlotCandidateCached(st, e, tpl, now, nil, false)
+	return c, reason == ""
 }
 
-func hotSlotCandidateCached(st *store.State, e *entry.Entry, tpl map[string]bool, now time.Time, cache *standingClassifyCache) (Candidate, bool) {
+func hotSlotCandidateCached(st *store.State, e *entry.Entry, tpl map[string]bool, now time.Time, cache *standingClassifyCache, pendingSegment bool) (Candidate, string) {
 	if e == nil {
-		return Candidate{}, false
+		return Candidate{}, entry.Band0ExcludeInactive
 	}
 	pinnedOwned := e.Pinned && entry.IsTrueUserOwned(e)
-	if !pinnedOwned && !entry.IsFastHot(e, now, HotSlotTTLDays) {
-		return Candidate{}, false
+	pending := pendingSegment && entry.IsPendingDisposition(e)
+	if !pinnedOwned {
+		if pendingSegment {
+			if !entry.IsPendingDisposition(e) {
+				return Candidate{}, entry.Band0ExcludeInactive
+			}
+		} else if !entry.IsFastHot(e, now, HotSlotTTLDays) {
+			return Candidate{}, "fast_hot_expired"
+		}
 	}
-	if standingForbidden(st, e) {
-		return Candidate{}, false
+	if reason := standingForbiddenReason(st, e, pendingSegment); reason != "" {
+		return Candidate{}, reason
 	}
 	evIDs := normalizeBaseLineageIDs(append([]string{e.ID}, e.Members...))
 	permPol := cache.entryPermissionPolarity(e)
@@ -3513,6 +3524,7 @@ func hotSlotCandidateCached(st *store.State, e *entry.Entry, tpl map[string]bool
 			Text:               ResidentText(e),
 			Kind:               k,
 			Bucket:             BucketHot,
+			Pending:            pending,
 			Facet:              string(e.Facet),
 			UserOwned:          true,
 			UserEdited:         e.User != nil && strings.TrimSpace(e.User.Text) != "",
@@ -3525,24 +3537,26 @@ func hotSlotCandidateCached(st *store.State, e *entry.Entry, tpl map[string]bool
 			MemoryClassV06:     string(cache.memoryClassV06(e)),
 			PermissionPolarity: permPol,
 			AnchorTerms:        core15EntryAnchorTerms(e),
-		}, true
+		}, ""
 	}
 	if permPol == entry.PermissionGrantOrRelax {
-		return Candidate{}, false
+		return Candidate{}, entry.Band0ExcludeGrantOrRelax
 	}
-	// Band 0 secondary gate: only direct self-correction or durable=true entries pass,
-	// excluding one_off, ephemeral, adhoc_shell, and grant_or_relax so they never consume Band 0's 4 slots.
-	if !st.EntryPassesBand0SecondaryGate(e) {
-		return Candidate{}, false
+	if reason := st.EntryBand0ExclusionReason(e); reason != "" && (!pendingSegment || reason != entry.Band0ExcludeNotCorrectionOrDur) {
+		return Candidate{}, reason
 	}
-	if templateOnlyFast(st, e, tpl) || (entry.CoveredBy(e) != "" && coverLive(st, e)) {
-		return Candidate{}, false
+	if templateOnlyFast(st, e, tpl) {
+		return Candidate{}, "template_only"
+	}
+	if !pending && entry.CoveredBy(e) != "" && coverLive(st, e) {
+		return Candidate{}, "covered_by_standing"
 	}
 	return Candidate{
 		ID:                 e.ID,
 		Text:               ResidentText(e),
 		Kind:               entry.KindRules,
 		Bucket:             BucketHot,
+		Pending:            pending,
 		Facet:              string(e.Facet),
 		Hard:               true,
 		Score:              st.EntryScore(e),
@@ -3553,7 +3567,7 @@ func hotSlotCandidateCached(st *store.State, e *entry.Entry, tpl map[string]bool
 		MemoryClassV06:     string(cache.memoryClassV06(e)),
 		PermissionPolarity: permPol,
 		AnchorTerms:        core15EntryAnchorTerms(e),
-	}, true
+	}, ""
 }
 
 // UnabsorbedRuleHotCandidate promotes a high-certainty universal rule (UserOwned, Hard, or cross-month Abstract with
@@ -3583,7 +3597,7 @@ func unabsorbedRuleHotCandidateCached(st *store.State, e *entry.Entry, tpl map[s
 	if k != entry.KindRules {
 		return Candidate{}, false
 	}
-	if standingForbidden(st, e) {
+	if standingForbiddenReason(st, e, false) != "" {
 		return Candidate{}, false
 	}
 	permPol := cache.entryPermissionPolarity(e)

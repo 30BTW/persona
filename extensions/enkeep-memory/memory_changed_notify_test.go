@@ -690,3 +690,15 @@ func TestMemoryChangedExtServeEmitsWireFrame(t *testing.T) {
 		t.Fatalf("unexpected wire params: %+v", got)
 	}
 }
+
+func TestMemoryChangedDeliveryFailureIsCounted(t *testing.T) {
+	n := &memoryChangedNotifier{}
+	n.setSender(func(memoryChangedParams) error { return errors.New("synthetic unavailable peer") })
+	n.deliver(n.sender, nil, memoryChangedParams{DataGeneration: 7, Reason: "test"})
+	if got := n.failures.Load(); got != 1 {
+		t.Fatalf("failures = %d, want 1", got)
+	}
+	if line := n.statusLine(); !strings.Contains(line, "failed=1") {
+		t.Fatalf("status line = %q", line)
+	}
+}

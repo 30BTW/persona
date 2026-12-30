@@ -120,6 +120,21 @@ func TestFastHotAndColdStart(t *testing.T) {
 	if IsFastHot(e, now.AddDate(0, 0, 10), 7) {
 		t.Fatal("expected expired after 7 days")
 	}
+	if !IsPendingDisposition(e) {
+		t.Fatal("fast_hot marker must stay pending without an age limit")
+	}
+	e.Verdicts = []Verdict{{Disposition: &DispositionRecord{PendingDay: "2026-11-24"}}}
+	if IsPendingDisposition(e) {
+		t.Fatal("a resolved disposition must remove the separate pending segment")
+	}
+	SetFastHot(e, "2026-12-08")
+	if !IsPendingDisposition(e) {
+		t.Fatal("a later recurrence must make the correction pending again")
+	}
+	e.Verdicts = nil
+	if !IsPendingDisposition(e) {
+		t.Fatal("undoing the disposition must restore the pending marker")
+	}
 	// ColdStartEligible: cross_project + lasting + principle (understanding), or hard/wideLasting (rules).
 	pOK := &Entry{Facet: Judgement, Leverage: &Leverage{Reach: ReachCrossProject, Horizon: HorizonLasting, Principle: "verify first"}}
 	pNoPrin := &Entry{Facet: Judgement, Leverage: &Leverage{Reach: ReachCrossProject, Horizon: HorizonLasting}}

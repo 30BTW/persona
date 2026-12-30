@@ -16,6 +16,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -57,6 +59,7 @@ type memoryChangedNotifier struct {
 	// generation is process-local and starts at 1. The hub tracks the child process generation and
 	// resets its last-seen value after a restart, so starting again at 1 is safe.
 	generation atomic.Uint64
+	failures   atomic.Uint64
 
 	enabled  bool          // false until app.init finishes its first publish; setSender enables unit test notifiers
 	debounce time.Duration // zero selects memoryChangedDebounce
@@ -256,14 +259,28 @@ func (n *memoryChangedNotifier) fire(seq uint64) {
 }
 
 func (n *memoryChangedNotifier) deliver(sender memoryChangedSendFunc, hub *ext.Hub, p memoryChangedParams) {
+	var err error
+	defer func() {
+		if recover() != nil {
+			err = errMemoryChangedHubUnavailable
+		}
+		if err != nil {
+			n.failures.Add(1)
+			log.Printf("enkeep-memory: memory.changed delivery failed (generation=%d reason=%s): %v", p.DataGeneration, p.Reason, err)
+		}
+	}()
 	if sender != nil {
-		// A test hook is still untrusted at the process boundary: contain a panic just like the
-		// production hub wrapper.
-		defer func() { _ = recover() }()
-		_ = sender(p)
+		err = sender(p)
 		return
 	}
-	_ = sendMemoryChangedToHub(hub, p)
+	err = sendMemoryChangedToHub(hub, p)
+}
+
+func (n *memoryChangedNotifier) statusLine() string {
+	if n == nil || n.failures.Load() == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Memory change notifications: failed=%d.", n.failures.Load())
 }
 
 // sendMemoryChangedToHub contains both a nil hub and an ext.Hub whose peer was never initialized

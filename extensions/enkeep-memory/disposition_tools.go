@@ -228,7 +228,7 @@ func (a *app) correctionListTool(raw json.RawMessage) (string, error) {
 			continue
 		}
 		d := e.ResolvedDisposition()
-		if in.State == "pending" && (entry.FastHotDay(e) == "" || d != nil || !e.Live()) {
+		if in.State == "pending" && !entry.IsPendingDisposition(e) {
 			continue
 		}
 		if in.State == "decided" && d == nil {

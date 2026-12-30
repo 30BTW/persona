@@ -1509,7 +1509,10 @@ func (a *app) exitTraces(st *store.State) ([]memsrc.Candidate, []entry.ExitTrace
 	if st == nil {
 		return nil, nil
 	}
-	eff := a.effectiveState(st)
+	return a.exitTracesOnEffective(a.effectiveState(st))
+}
+
+func (a *app) exitTracesOnEffective(eff *store.State) ([]memsrc.Candidate, []entry.ExitTraceItem) {
 	room := memsrc.ResidentBytes
 	if rb := a.cfg().ResidentBytes; rb > 0 {
 		room = rb

@@ -61,10 +61,18 @@ func TestLedgerFingerprintIncludesExecutors(t *testing.T) {
 	}
 }
 
-func TestWirePoolNoneStillAppliesRuleExecutors(t *testing.T) {
+func TestWirePoolNilStillAppliesRuleExecutors(t *testing.T) {
 	ent := Entry{ID: "lr-synth", ruleExecutors: []string{"leader"}}
 	got, keep := applyWirePoolStateAt(ent, &wirePoolState{}, -1, true)
 	if !keep || got.Who == nil || !reflect.DeepEqual(got.Who.Executors, []string{"leader"}) {
 		t.Fatalf("none path who=%+v keep=%v", got.Who, keep)
+	}
+}
+
+func TestWirePoolNilAddsWhoWithoutInventingDisjointFold(t *testing.T) {
+	ent := Entry{ID: "lr-synth", ruleExecutors: []string{"main", "leader"}}
+	got, keep := applyWirePoolStateAt(ent, nil, -1, true)
+	if !keep || got.Who == nil || !reflect.DeepEqual(got.Who.Executors, []string{"main", "leader"}) {
+		t.Fatalf("nil wire state who=%+v keep=%v", got.Who, keep)
 	}
 }

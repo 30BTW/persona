@@ -2327,7 +2327,8 @@ func (g standingWireGate) evaluate(c Candidate, hasFold bool, folded settle.Wire
 			wRes.NoSend = true
 		}
 	}
-	if evaluatedWire && wRes.NoSend {
+	noSend := wRes.NoSend || ruleExecutorIntersectionEmpty(wRes.Who, c.ruleExecutors)
+	if evaluatedWire && noSend {
 		if !alreadyBlocked {
 			if opts.YieldStats != nil {
 				opts.YieldStats.WireNoSend++
@@ -3288,6 +3289,13 @@ func applyWirePoolState(ent Entry, ws *wirePoolState, unifiedLine bool) (Entry, 
 	return applyWirePoolStateAt(ent, ws, -1, unifiedLine)
 }
 
+func ruleExecutorIntersectionEmpty(who *settle.WireWho, allowed []string) bool {
+	if who == nil || who.Mode != settle.WireModeLimited || len(who.Executors) == 0 || len(allowed) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(who.Executors, func(role string) bool { return slices.Contains(allowed, role) })
+}
+
 func applyRuleExecutorAllowlist(ent Entry) (Entry, bool) {
 	if len(ent.ruleExecutors) == 0 {
 		return ent, true
@@ -3295,6 +3303,9 @@ func applyRuleExecutorAllowlist(ent Entry) (Entry, bool) {
 	if ent.Who == nil || ent.Who.Mode != settle.WireModeLimited {
 		ent.Who = &settle.WireWho{Mode: settle.WireModeLimited, Executors: slices.Clone(ent.ruleExecutors)}
 		return ent, true
+	}
+	if ruleExecutorIntersectionEmpty(ent.Who, ent.ruleExecutors) {
+		return Entry{}, false
 	}
 	allowed := make(map[string]struct{}, len(ent.ruleExecutors))
 	for _, role := range ent.ruleExecutors {
@@ -3317,7 +3328,7 @@ func applyRuleExecutorAllowlist(ent Entry) (Entry, bool) {
 
 func applyWirePoolStateAt(ent Entry, ws *wirePoolState, baseIdx int, unifiedLine bool) (Entry, bool) {
 	if ws == nil {
-		return ent, true
+		return applyRuleExecutorAllowlist(ent)
 	}
 	code, wa, wd, hasDL := ws.lookupSlot(baseIdx, ent.ID, !unifiedLine)
 	if code == wireTripleNoSend {

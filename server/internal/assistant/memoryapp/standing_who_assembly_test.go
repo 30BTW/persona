@@ -163,3 +163,47 @@ func TestStandingOmitsProvenanceTailButRecallKeepsIt(t *testing.T) {
 		})
 	}
 }
+
+func TestStandingLifeAndHealthBlockedOutsideOwnerConversations(t *testing.T) {
+	cases := []struct {
+		name   string
+		role   string
+		space  string
+		caller wire.MemoryCallerScene
+	}{
+		{"ordinary space", "", "qa-space", wire.MemoryCallerSceneWorkSpace},
+		{"feishu topic", "", "", wire.MemoryCallerSceneWorkSpace},
+		{"dispatched agent", "worker", "qa-task", wire.MemoryCallerSceneDevAgentHandoff},
+		{"empty role", "", "", wire.MemoryCallerSceneWorkSpace},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			scene := NewScene(tc.space, "work", nil, "").WithCallerScene(tc.caller)
+			f := NewAssembly(scene, RoleStanding, "").
+				WithSource(tc.space, true, nil, false).
+				WithMemory(true, CurrentPlace(SystemPersona, tc.space, "", "qa-session"), false, tc.role, qaNow, "en", nil)
+			entries := []proto.AssistantEntry{
+				{ID: ExtensionEntryIDPrefix + "qa-pending", Text: "qa: pending correction", Scope: proto.AssistantEntryScope{Personal: true}},
+				{ID: ExtensionEntryIDPrefix + "qa-life", Text: "qa: private life correction", MemoryDomain: "life", Scope: proto.AssistantEntryScope{Personal: true}},
+				{ID: ExtensionEntryIDPrefix + "qa-health", Text: "qa: private health correction", MemoryDomain: "health", Scope: proto.AssistantEntryScope{Personal: true}},
+			}
+			info := func(proto.AssistantEntry) sceneuse.InfoUse { return sceneuse.InfoUse{Known: true} }
+			rule := func(in sceneuse.InfoUse, sc sceneuse.Scene) sceneuse.UsageRule {
+				return sceneuse.BaseUsage(in, sc, sceneuse.Grant{})
+			}
+			selected, _ := SelectEntries(entries, f, info, rule)
+			got := map[string]bool{}
+			for _, e := range selected {
+				got[string(e.ID)] = true
+			}
+			if !got[ExtensionEntryIDPrefix+"qa-pending"] {
+				t.Fatalf("general pending correction missing: %v", got)
+			}
+			for _, id := range []string{"qa-life", "qa-health"} {
+				if got[ExtensionEntryIDPrefix+id] {
+					t.Fatalf("%s reached %s", id, tc.name)
+				}
+			}
+		})
+	}
+}

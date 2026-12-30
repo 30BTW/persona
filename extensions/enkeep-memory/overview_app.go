@@ -858,15 +858,18 @@ func (a *app) nucleus4KStandingSummary() (memsrc.Nucleus4KStandingSummary, bool)
 	return memsrc.SummarizeNucleus4KEntries(res.Entries), true
 }
 
-func (a *app) writeNucleus4KStatus(b *strings.Builder) {
+func (a *app) writeNucleus4KStatus(b *strings.Builder, pending memsrc.PendingCorrectionSummary) {
 	s, ok := a.nucleus4KStandingSummary()
 	if !ok {
 		b.WriteString("\nNucleus standing: unavailable (memory page read failed).")
 		return
 	}
-	fmt.Fprintf(b, "\nNucleus standing: count=%d, bytes=%d/%d (over=%t); other_count=%d, other_bytes=%d/%d (over_other=%t).",
+	fmt.Fprintf(b, "\nNucleus standing: count=%d, bytes=%d/%d (over=%t); other_count=%d, other_bytes=%d/%d (over_other=%t); catalog=%d/%dB (over_catalog=%t).",
 		s.Count, s.Bytes, s.MainWarnBytes, s.OverMain,
-		s.OtherCount, s.OtherBytes, s.OtherWarnBytes, s.OverOther)
+		s.OtherCount, s.OtherBytes, s.OtherWarnBytes, s.OverOther,
+		s.CatalogCount, s.CatalogBytes, s.OverCatalog)
+	fmt.Fprintf(b, "\nPending corrections: total=%d sent=%d blocked=%d over_10=%t reasons=%v.",
+		pending.Total, pending.Sent, pending.Blocked, pending.Total > memsrc.PendingCorrectionWarnCount, pending.Reasons)
 }
 
 // overviewStatus is enkeep_overview_status's text without a violation window.
@@ -1033,10 +1036,12 @@ func (a *app) writeV05OverviewStatus(b *strings.Builder) {
 		if rb := a.cfg().ResidentBytes; rb > 0 {
 			room = memsrc.ClampResidentBytes(rb)
 		}
-		cands, traces := a.exitTraces(st)
+		st = a.effectiveState(st)
+		cands, traces := a.exitTracesOnEffective(st)
 		topExcl := memsrc.TopExcludedTraces(traces, 20)
 		if a.standingProfile() == memsrc.StandingProfileNucleus4K {
-			a.writeNucleus4KStatus(b)
+			pending := memsrc.SummarizePendingCorrections(st, traces)
+			a.writeNucleus4KStatus(b, pending)
 			fmt.Fprintf(b, "\nExitTrace (standing=%d, traced=%d, top_excluded=%d):", len(cands), len(traces), len(topExcl))
 		} else {
 			fmt.Fprintf(b, "\nExitTrace (resident_budget=%dB, standing=%d, traced=%d, top_excluded=%d):",
