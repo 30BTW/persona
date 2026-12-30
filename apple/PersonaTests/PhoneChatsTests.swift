@@ -653,4 +653,193 @@ import Testing
         #expect(feed.historyComputeCount == 5)
         #expect(recoloredCached.groups == recolored.groups)
     }
+
+    private func connectedPhoneHistory(
+        pinnedIDs: [String] = ["p1"],
+        readOnly: Bool = false
+    ) async throws -> (model: AppModel, shell: ShellState, ui: AssistantSidebarUI, hub: FakeHub, socket: SyncSocket, cleanup: () -> Void) {
+        let name = "test-phone-history-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: name))
+        let folder = FileManager.default.temporaryDirectory.appending(path: name)
+        let hub = FakeHub()
+        let socket = SyncSocket()
+        let managerData = #"{"default":"assistant","managers":[{"id":"assistant","name":"One","online":true,"default":true},{"id":"second","name":"Two","online":true}]}"#
+        hub.on("GET", "/api/v1/managers", json: managerData)
+        hub.on("GET", "/api/v1/interactions", json: #"{"interactions":[]}"#)
+
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) },
+                             hubSelectionDefaults: defaults, homeDefaults: defaults)
+        model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { socket })
+        LiveConnection.makeLocal = nil
+        model.connectOnly(.demo)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while socket.deliver == nil && ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        try #require(socket.deliver != nil)
+        let readOnlyField = readOnly ? #","read_only":true"# : ""
+        socket.deliver?(Data(#"{"type":"hello","features":[]\#(readOnlyField)}"#.utf8))
+        let link = try #require(model.hub)
+        let catchUpDeadline = ContinuousClock.now + .seconds(2)
+        while (link.live.state != .connected || link.isAwaitingHello || link.surfaceCapabilitiesConfig != link.config || model.connection.shown != .online)
+            && ContinuousClock.now < catchUpDeadline {
+            await Task.yield()
+        }
+        model.managerRosters[""] = ManagerRoster(try JSON.decoder.decode(APIClient.ManagerList.self, from: Data(managerData.utf8)))
+        model.rostersKept.remove("")
+
+        let pinnedJSON = pinnedIDs.map { #"{"conversation_id":"\#($0)","machine_id":"box"}"# }.joined(separator: ",")
+        let stateJSON = """
+        {"machine_id":"box","launcher":"claude","cwd":"/work","main":"main",
+         "conversation_pins_supported":true,"conversation_pins_orthogonal":true,
+         "pinned_conversations":[\(pinnedJSON)],
+         "conversation_groups":[{"tag":"travel","color":"blue"},{"tag":"work","color":"amber"}],
+         "conversation_groups_conditional":true,
+         "conversations":[]}
+        """
+        model.assistantSettingsSaved(try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(stateJSON.utf8)))
+
+        let scope = try #require(model.phoneChatScope)
+        model.phoneChats.setEnabled(true)
+        model.phoneChats.resume(scope, in: model)
+        let shell = ShellState()
+        shell.phoneChats = true
+        let ui = AssistantSidebarUI()
+        let cleanup: () -> Void = {
+            link.live.disconnect()
+            defaults.removePersistentDomain(forName: name)
+        }
+        return (model, shell, ui, hub, socket, cleanup)
+    }
+
+    @Test func historySectionAndTargetsAlignForTaggedNeedsYouAgentRowsWithoutExpandingPermissions() async throws {
+        let env = try await connectedPhoneHistory(pinnedIDs: ["p1"])
+        defer { env.cleanup() }
+        let model = env.model
+        let shell = env.shell
+        let ui = env.ui
+
+        let main = try session("main")
+        let pinnedTagged = try session("p1", tags: ["travel"])
+        let ordinaryGrouped = try session("t1", tags: ["travel"])
+        let ordinaryUngrouped = try session("r1", tags: ["loose"])
+        let agentNeedsYou = try session("a1", tags: ["travel"], state: "needs_you", listedInAgents: true)
+        let agentIdle = try session("a2", tags: ["travel"], state: "idle", listedInAgents: true)
+        let otherManagerAgent = try session("a3", manager: "second", tags: ["travel"], state: "needs_you", listedInAgents: true)
+
+        model.applySessions([MachineRef(group: "", id: "box"): [
+            main, pinnedTagged, ordinaryGrouped, ordinaryUngrouped, agentNeedsYou, agentIdle, otherManagerAgent,
+        ]])
+
+        // 1. Pinned takes precedence over group tag; ordinary grouped stays .grouped; tagged needs-you Agent resolves to .chats.
+        #expect(AssistantSidebar.historySection(for: pinnedTagged, in: model) == .pinned)
+        #expect(!AssistantSidebar.isGroupedHistoryRow(AssistantSidebar.historySection(for: pinnedTagged, in: model)))
+
+        let groupedSection = AssistantSidebar.historySection(for: ordinaryGrouped, in: model)
+        #expect(groupedSection == .grouped(ExactText("travel")))
+        #expect(AssistantSidebar.isGroupedHistoryRow(groupedSection))
+
+        let ungroupedSection = AssistantSidebar.historySection(for: ordinaryUngrouped, in: model)
+        #expect(ungroupedSection == .chats)
+        #expect(!AssistantSidebar.isGroupedHistoryRow(ungroupedSection))
+
+        let agentSection = AssistantSidebar.historySection(for: agentNeedsYou, in: model)
+        #expect(agentSection == .chats)
+        #expect(!AssistantSidebar.isGroupedHistoryRow(agentSection))
+
+        // 2. Retained tagged needs-you Agent row is manageable in its actual .chats slot (both history and search),
+        //    never as .grouped, while keeping group editing strictly forbidden for listedInAgents.
+        let agentTarget = try #require(
+            AssistantSidebar.historyTarget(agentNeedsYou, section: .chats, model: model, shell: shell, ui: ui)
+        )
+        #expect(agentTarget()?.sessionID == "a1")
+        #expect(
+            AssistantSidebar.historyTarget(agentNeedsYou, section: .grouped(ExactText("travel")), model: model, shell: shell, ui: ui) == nil
+        )
+        #expect(!model.canEditConversationGroup(agentNeedsYou))
+        let agentGroupMenu = ConversationGroupMenuItems.menuState(
+            canEdit: model.canEditConversationGroup(agentNeedsYou),
+            groups: model.sidebarConversationGroups,
+            currentGroup: model.sidebarGroupTag(for: agentNeedsYou)
+        )
+        #expect(agentGroupMenu.isEmpty)
+        let agentGroupRequest = ConversationGroupRequest.scoped(for: agentNeedsYou, in: model, current: agentTarget)
+        #expect(agentGroupRequest.current() == nil)
+
+        // 3. Ordinary grouped row keeps its .grouped slot (protecting it from accidental Archive swipe) and rejects .chats.
+        let groupedTarget = try #require(
+            AssistantSidebar.historyTarget(ordinaryGrouped, section: .grouped(ExactText("travel")), model: model, shell: shell, ui: ui)
+        )
+        #expect(groupedTarget()?.sessionID == "t1")
+        #expect(AssistantSidebar.historyTarget(ordinaryGrouped, section: .chats, model: model, shell: shell, ui: ui) == nil)
+        #expect(model.canEditConversationGroup(ordinaryGrouped))
+
+        // 4. Pinned row keeps .pinned priority even while carrying a group tag, and rejects .grouped / .chats.
+        let pinnedTarget = try #require(
+            AssistantSidebar.historyTarget(pinnedTagged, section: .pinned, model: model, shell: shell, ui: ui)
+        )
+        #expect(pinnedTarget()?.sessionID == "p1")
+        #expect(AssistantSidebar.historyTarget(pinnedTagged, section: .grouped(ExactText("travel")), model: model, shell: shell, ui: ui) == nil)
+        #expect(AssistantSidebar.historyTarget(pinnedTagged, section: .chats, model: model, shell: shell, ui: ui) == nil)
+
+        // 5. Non-needs-you listedInAgents row and cross-assistant row stay unmanageable in history.
+        #expect(AssistantSidebar.historyTarget(agentIdle, section: .chats, model: model, shell: shell, ui: ui) == nil)
+        #expect(AssistantSidebar.historyTarget(agentIdle, section: .grouped(ExactText("travel")), model: model, shell: shell, ui: ui) == nil)
+        #expect(AssistantSidebar.historyTarget(otherManagerAgent, section: .chats, model: model, shell: shell, ui: ui) == nil)
+
+        // 6. Stale menu/target captured while a1 was needs_you invalidates as soon as a1 stops needing attention.
+        let agentResolved = try session("a1", tags: ["travel"], state: "idle", listedInAgents: true)
+        model.applySessions([MachineRef(group: "", id: "box"): [
+            main, pinnedTagged, ordinaryGrouped, ordinaryUngrouped, agentResolved, agentIdle, otherManagerAgent,
+        ]])
+        #expect(agentTarget() == nil)
+        #expect(AssistantSidebar.historyTarget(agentResolved, section: .chats, model: model, shell: shell, ui: ui) == nil)
+
+        // 7. Stale grouped target invalidates when an ordinary grouped row is moved out of its group or pinned.
+        let ordinaryMoved = try session("t1", tags: ["work"])
+        model.applySessions([MachineRef(group: "", id: "box"): [
+            main, pinnedTagged, ordinaryMoved, ordinaryUngrouped, agentResolved, agentIdle, otherManagerAgent,
+        ]])
+        #expect(groupedTarget() == nil)
+    }
+
+    @Test func historyTargetPreservesPinnedPriorityForListedInAgentsAndRespectsReadOnlyAndOffline() async throws {
+        // Pinned listedInAgents needs_you row resolves to .pinned (not .chats or .grouped) and invalidates when state clears.
+        let env = try await connectedPhoneHistory(pinnedIDs: ["a1"])
+        defer { env.cleanup() }
+        let model = env.model
+        let shell = env.shell
+        let ui = env.ui
+        let main = try session("main")
+        let pinnedAgentNeedsYou = try session("a1", tags: ["travel"], state: "needs_you", listedInAgents: true)
+        model.applySessions([MachineRef(group: "", id: "box"): [main, pinnedAgentNeedsYou]])
+
+        #expect(AssistantSidebar.historySection(for: pinnedAgentNeedsYou, in: model) == .pinned)
+        let pinnedTarget = try #require(
+            AssistantSidebar.historyTarget(pinnedAgentNeedsYou, section: .pinned, model: model, shell: shell, ui: ui)
+        )
+        #expect(pinnedTarget()?.sessionID == "a1")
+        #expect(AssistantSidebar.historyTarget(pinnedAgentNeedsYou, section: .chats, model: model, shell: shell, ui: ui) == nil)
+        #expect(!model.canEditConversationGroup(pinnedAgentNeedsYou))
+
+        // Clearing needs_you invalidates the captured pinned Agent target too.
+        let pinnedAgentIdle = try session("a1", tags: ["travel"], state: "idle", listedInAgents: true)
+        model.applySessions([MachineRef(group: "", id: "box"): [main, pinnedAgentIdle]])
+        #expect(pinnedTarget() == nil)
+
+        // Disconnecting invalidates previously captured targets (offline guard preserved).
+        model.applySessions([MachineRef(group: "", id: "box"): [main, pinnedAgentNeedsYou]])
+        let liveTarget = try #require(
+            AssistantSidebar.historyTarget(pinnedAgentNeedsYou, section: .pinned, model: model, shell: shell, ui: ui)
+        )
+        #expect(liveTarget()?.sessionID == "a1")
+        model.hub?.live.disconnect()
+        #expect(liveTarget() == nil)
+
+        // Read-only hub keeps history management disabled even for retained needs-you Agent rows.
+        let roEnv = try await connectedPhoneHistory(pinnedIDs: [], readOnly: true)
+        defer { roEnv.cleanup() }
+        roEnv.model.applySessions([MachineRef(group: "", id: "box"): [main, pinnedAgentNeedsYou]])
+        #expect(AssistantSidebar.historyTarget(pinnedAgentNeedsYou, section: .chats, model: roEnv.model, shell: roEnv.shell, ui: roEnv.ui) == nil)
+    }
 }

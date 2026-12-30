@@ -16,15 +16,25 @@ extension AssistantSidebar {
         case chats
     }
 
-    func historySection(for row: Session) -> HistorySection {
-        if envModel.isConversationPinned(row.sessionID) { return .pinned }
-        if let group = envModel.sidebarGroupTag(for: row) { return .grouped(ExactText(group)) }
+    static func historySection(for row: Session, in model: AppModel) -> HistorySection {
+        if model.isConversationPinned(row.sessionID) { return .pinned }
+        if row.listedInAgents != true, let group = model.sidebarGroupTag(for: row) {
+            return .grouped(ExactText(group))
+        }
         return .chats
     }
 
-    func isGroupedHistoryRow(_ section: HistorySection?) -> Bool {
+    func historySection(for row: Session) -> HistorySection {
+        Self.historySection(for: row, in: envModel)
+    }
+
+    static func isGroupedHistoryRow(_ section: HistorySection?) -> Bool {
         if case .grouped = section { return true }
         return false
+    }
+
+    func isGroupedHistoryRow(_ section: HistorySection?) -> Bool {
+        Self.isGroupedHistoryRow(section)
     }
 
     func commandTarget(_ row: Session, in section: HistorySection?) -> (@MainActor () -> Session?)? {
@@ -43,9 +53,12 @@ extension AssistantSidebar {
 
     #if os(iOS)
     private func historyTarget(_ row: Session, section: HistorySection) -> (@MainActor () -> Session?)? {
-        let model = envModel
-        let ui = sidebarUI
-        guard let scope = model.phoneChats.scope, let hub = model.hub, let shell = envShell,
+        Self.historyTarget(row, section: section, model: envModel, shell: envShell, ui: sidebarUI)
+    }
+
+    static func historyTarget(_ row: Session, section: HistorySection, model: AppModel,
+                              shell: ShellState?, ui: AssistantSidebarUI) -> (@MainActor () -> Session?)? {
+        guard let scope = model.phoneChats.scope, let hub = model.hub, let shell,
               Self.canManageHistory(row, section: section, on: hub, in: scope, model: model, shell: shell) else { return nil }
         let key = row.key
         let generation = hub.live.generation
@@ -60,8 +73,8 @@ extension AssistantSidebar {
         return current() == nil ? nil : current
     }
 
-    private static func canManageHistory(_ row: Session, section: HistorySection, on hub: HubLink, in scope: PhoneChatResume.Scope,
-                                         model: AppModel, shell: ShellState) -> Bool {
+    static func canManageHistory(_ row: Session, section: HistorySection, on hub: HubLink, in scope: PhoneChatResume.Scope,
+                                 model: AppModel, shell: ShellState) -> Bool {
         let id = row.sessionID
         guard shell.phoneChats, model.usesPhoneChats, model.phoneChats.scope == scope,
               model.phoneChatScope == scope, hub.group == scope.group, row.key.group == scope.group,
@@ -72,16 +85,18 @@ extension AssistantSidebar {
               row.archived != true, row.deleted != true, !model.isDeletedConversation(row.key),
               !id.isEmpty, row.key != model.assistantMain, id != model.assistantConfig?.main, !model.isBackgroundSupervisor(id),
               !model.isConversationPinPending(id), !model.isConversationGroupWritePending else { return false }
+        // `AssistantSidebarGroups.history` keeps a `listedInAgents` row only while it needs attention.
+        guard row.listedInAgents != true || row.state == .needsYou else { return false }
+        let actualSection = historySection(for: row, in: model)
         switch section {
         case .pinned:
-            guard model.conversationPinsSupported, model.isConversationPinned(id) else { return false }
+            guard model.conversationPinsSupported, actualSection == .pinned else { return false }
         case .grouped(let group):
-            guard !model.isConversationPinned(id),
-                  model.sidebarGroupTag(for: row).map(ExactText.init) == group else { return false }
+            guard actualSection == .grouped(group) else { return false }
         case .chats:
             // An optimistic unpin or ungroup can move a row here before the server has accepted it. A hub without
             // pin support still supports archiving an ordinary conversation.
-            guard !model.isConversationPinned(id), model.sidebarGroupTag(for: row) == nil else { return false }
+            guard actualSection == .chats else { return false }
         }
         let openedFor = model.assistantItemManagers[row.key]
         guard let roster = model.managerRoster else {
