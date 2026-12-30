@@ -1,9 +1,12 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  canRecall, composing, HISTORY_MAX, opensSearch, readHistory, recallIndexOf, recallStep, recordSent, withSent,
+  canRecall, composing, forgetSentHistory, HISTORY_MAX, HISTORY_PREFIX, historyScopePrefix, opensSearch, readHistory, recallIndexOf, recallStep, recordSent, withSent,
   type KeyLike, type SentEntry,
 } from "./send-history";
 import { moveActive, readAllHistory, searchAction, searchSent } from "./send-history-search";
+import { setPairedToken, setToken } from "./api";
+import { CREDENTIAL_EPOCH_KEY } from "./credential-epoch";
 import { writeInlineDraft } from "./inline-mentions";
 import { skillDraft } from "./skill-mentions";
 
@@ -48,9 +51,9 @@ describe("the sent history store", () => {
 
   it("reads past damaged storage and survives a storage that refuses writes", () => {
     const store = memory();
-    store.setItem("persona.sent.m/s", "{not json");
+    store.setItem(`${historyScopePrefix()}m/s`, "{not json");
     expect(readHistory("m/s", store)).toEqual([]);
-    store.setItem("persona.sent.m/s", JSON.stringify([{ text: 1, at: 1 }, { text: "ok", at: 2 }, null, { text: " ", at: 3 }]));
+    store.setItem(`${historyScopePrefix()}m/s`, JSON.stringify([{ text: 1, at: 1 }, { text: "ok", at: 2 }, null, { text: " ", at: 3 }]));
     expect(readHistory("m/s", store).map((e) => e.text)).toEqual(["ok"]);
     const full = { ...store, setItem: () => { throw new Error("quota"); } };
     expect(() => recordSent("m/s", "x", full, 5)).not.toThrow();
@@ -253,5 +256,264 @@ describe("the search keys", () => {
     expect(moveActive(2, 3, "down")).toBe(0);
     expect(moveActive(1, 3, "down")).toBe(2);
     expect(moveActive(0, 0, "down")).toBe(0);
+  });
+});
+
+describe("credential-scoped send history isolation", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    setToken("");
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    setToken("");
+    localStorage.clear();
+  });
+
+  function historyEntries(): [string, string][] {
+    const out: [string, string][] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(HISTORY_PREFIX)) out.push([k, localStorage.getItem(k) ?? ""]);
+    }
+    return out;
+  }
+
+  it("isolates readAllHistory and readHistory across account switch and logout, and purges departed and legacy keys", () => {
+    const tokenA = "alpha-bearer-secret-901";
+    const deviceA = "alpha-device-id-901";
+    const tokenB = "beta-bearer-secret-902";
+    const deviceB = "beta-device-id-902";
+
+    localStorage.setItem(`${HISTORY_PREFIX}node-a/legacy`, JSON.stringify([{ text: "unscoped legacy text", at: 1 }]));
+    setToken(tokenA, deviceA);
+    recordSent("node-a/chat-1", "account alpha confidential prompt", localStorage, 10);
+    recordSent("node-a/chat-2", "account alpha second prompt", localStorage, 20);
+
+    // Account A sees its own history and strictly ignores the legacy unscoped key.
+    expect(readHistory("node-a/chat-1").map((e) => e.text)).toEqual(["account alpha confidential prompt"]);
+    expect(readAllHistory().map((e) => e.text)).toEqual(["account alpha second prompt", "account alpha confidential prompt"]);
+    expect(readHistory("node-a/legacy")).toEqual([]);
+
+    // Neither keys nor stored values contain raw credentials.
+    const storedA = historyEntries().filter(([k]) => k !== `${HISTORY_PREFIX}node-a/legacy`);
+    expect(storedA.length).toBe(2);
+    for (const [k, v] of storedA) {
+      expect(k).not.toContain(tokenA);
+      expect(k).not.toContain(deviceA);
+      expect(v).not.toContain(tokenA);
+      expect(v).not.toContain(deviceA);
+    }
+
+    // Switching to Account B hides Account A's history and purges departed + legacy keys.
+    setToken(tokenB, deviceB);
+    expect(readHistory("node-a/chat-1")).toEqual([]);
+    expect(readHistory("node-a/chat-2")).toEqual([]);
+    expect(readAllHistory()).toEqual([]);
+    expect(historyEntries()).toEqual([]);
+
+    // Account B records its own history, then signs out.
+    recordSent("node-a/chat-1", "account beta prompt", localStorage, 30);
+    expect(readAllHistory().map((e) => e.text)).toEqual(["account beta prompt"]);
+    setToken("");
+    expect(readHistory("node-a/chat-1")).toEqual([]);
+    expect(readAllHistory()).toEqual([]);
+    expect(historyEntries()).toEqual([]);
+  });
+
+  it("strictly ignores legacy unscoped keys even when signed out or in cookie-only mode", () => {
+    localStorage.setItem(`${HISTORY_PREFIX}node-a/chat-1`, JSON.stringify([{ text: "legacy secret", at: 5 }]));
+    expect(readHistory("node-a/chat-1")).toEqual([]);
+    expect(readAllHistory()).toEqual([]);
+  });
+
+  it("retires same-token re-pair when persisting credentialEpoch fails, even when removeItem also throws", () => {
+    const token = "repeat-bearer-secret-903";
+    const device = "repeat-device-id-903";
+    setPairedToken(token, device);
+    recordSent("node-a/chat-1", "before same-token re-pair", localStorage, 10);
+    expect(readAllHistory().map((e) => e.text)).toEqual(["before same-token re-pair"]);
+
+    const origSet = Storage.prototype.setItem;
+    const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === CREDENTIAL_EPOCH_KEY) throw new Error("quota");
+      return origSet.call(this, k, v);
+    });
+    const removeSpy = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+
+    setPairedToken(token, device);
+    expect(readHistory("node-a/chat-1")).toEqual([]);
+    expect(readAllHistory()).toEqual([]);
+
+    setSpy.mockRestore();
+    removeSpy.mockRestore();
+
+    recordSent("node-a/chat-1", "after same-token re-pair", localStorage, 20);
+    expect(readHistory("node-a/chat-1").map((e) => e.text)).toEqual(["after same-token re-pair"]);
+    expect(readAllHistory().map((e) => e.text)).toEqual(["after same-token re-pair"]);
+  });
+
+  it("retires same-token re-pair with failed epoch write even before send-history is lazily imported", async () => {
+    const token = "lazy-bearer-secret-904";
+    const device = "lazy-device-id-904";
+    vi.resetModules();
+    {
+      const api = await import("./api");
+      const sh = await import("./send-history");
+      api.setPairedToken(token, device);
+      sh.recordSent("node-a/chat-1", "prior session secret", localStorage, 10);
+      expect(sh.readHistory("node-a/chat-1").map((e) => e.text)).toEqual(["prior session secret"]);
+    }
+
+    // Simulate a fresh page where api.ts runs a same-token re-pair whose epoch write fails before send-history loads.
+    vi.resetModules();
+    const api = await import("./api");
+    expect(api.credentialOwner()).toBe("credential-1");
+    const origSet = Storage.prototype.setItem;
+    const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+      if (k === CREDENTIAL_EPOCH_KEY) throw new Error("quota");
+      return origSet.call(this, k, v);
+    });
+    api.setPairedToken(token, device);
+    expect(api.credentialOwner()).toBe("credential-2");
+    setSpy.mockRestore();
+
+    const sh = await import("./send-history");
+    const search = await import("./send-history-search");
+    expect(sh.readHistory("node-a/chat-1")).toEqual([]);
+    expect(search.readAllHistory()).toEqual([]);
+    expect(historyEntries()).toEqual([]);
+  });
+
+  it("preserves current account send history across a normal cold start (credential-1)", async () => {
+    const token = "cold-bearer-secret-905";
+    const device = "cold-device-id-905";
+    vi.resetModules();
+    {
+      const api = await import("./api");
+      const sh = await import("./send-history");
+      api.setPairedToken(token, device);
+      sh.recordSent("node-a/chat-1", "persisted prompt one", localStorage, 10);
+      sh.recordSent("node-a/chat-2", "persisted prompt two", localStorage, 20);
+      localStorage.setItem(`${HISTORY_PREFIX}node-a/legacy`, JSON.stringify([{ text: "unscoped legacy", at: 99 }]));
+    }
+
+    // Cold reload with the same persisted credentials and epoch.
+    vi.resetModules();
+    const api = await import("./api");
+    const sh = await import("./send-history");
+    const search = await import("./send-history-search");
+    expect(api.credentialOwner()).toBe("credential-1");
+    expect(sh.readHistory("node-a/chat-1").map((e) => e.text)).toEqual(["persisted prompt one"]);
+    expect(search.readAllHistory().map((e) => e.text)).toEqual(["persisted prompt two", "persisted prompt one"]);
+  });
+
+  it("cleans departed and legacy keys on cross-tab storage credential changes", () => {
+    setToken("tab-alpha-secret-906", "tab-device-alpha");
+    recordSent("node-a/chat-1", "tab alpha message", localStorage, 10);
+    localStorage.setItem(`${HISTORY_PREFIX}node-a/legacy`, JSON.stringify([{ text: "legacy tab text", at: 5 }]));
+
+    // Another tab switches the stored token and dispatches a storage event.
+    localStorage.setItem("persona.token", "tab-beta-secret-907");
+    window.dispatchEvent(new StorageEvent("storage", { key: "persona.token", newValue: "tab-beta-secret-907", storageArea: localStorage }));
+    expect(readHistory("node-a/chat-1")).toEqual([]);
+    expect(readAllHistory()).toEqual([]);
+    expect(historyEntries()).toEqual([]);
+
+    // Another tab changes tokenId alone (same token): still isolates and cleans.
+    recordSent("node-a/chat-1", "tab beta message", localStorage, 20);
+    localStorage.setItem("persona.tokenId", "tab-device-gamma");
+    window.dispatchEvent(new StorageEvent("storage", { key: "persona.tokenId", newValue: "tab-device-gamma", storageArea: localStorage }));
+    expect(readHistory("node-a/chat-1")).toEqual([]);
+    expect(readAllHistory()).toEqual([]);
+    expect(historyEntries()).toEqual([]);
+  });
+
+  it("forgets scoped and legacy history for a deleted conversation and survives storage errors", () => {
+    setToken("err-bearer-secret-908", "err-device-id-908");
+    recordSent("node-a/chat-1", "to be forgotten", localStorage, 10);
+    localStorage.setItem(`${HISTORY_PREFIX}node-a/chat-1`, JSON.stringify([{ text: "legacy copy", at: 1 }]));
+    forgetSentHistory("node-a/chat-1");
+    expect(readHistory("node-a/chat-1")).toEqual([]);
+    expect(localStorage.getItem(`${HISTORY_PREFIX}node-a/chat-1`)).toBeNull();
+
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("quota"); });
+    vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => { throw new Error("blocked"); });
+    expect(() => readHistory("node-a/chat-1")).not.toThrow();
+    expect(() => recordSent("node-a/chat-1", "quota write")).not.toThrow();
+    expect(() => readAllHistory()).not.toThrow();
+    expect(() => forgetSentHistory("node-a/chat-1")).not.toThrow();
+  });
+
+  it("defers credential subscription safely when api.ts is still initializing in a circular import", async () => {
+    vi.resetModules();
+    let listeners: ((owner: string) => void)[] = [];
+    let failFirst = true;
+    let owner = "credential-1";
+    vi.doMock("./api", () => ({
+      credentialOwner: () => owner,
+      getToken: () => localStorage.getItem("persona.token") ?? "",
+      onCredentialChange: (fn: (o: string) => void) => {
+        if (failFirst) {
+          failFirst = false;
+          throw new ReferenceError("Cannot access 'credentialListeners' before initialization");
+        }
+        listeners.push(fn);
+        return () => { listeners = listeners.filter((l) => l !== fn); };
+      },
+    }));
+    try {
+      localStorage.setItem("persona.token", "circular-alpha-secret");
+      const sh = await import("./send-history");
+      const search = await import("./send-history-search");
+      await Promise.resolve();
+      expect(listeners).toHaveLength(1);
+      sh.recordSent("node-a/chat-1", "circular alpha prompt", localStorage, 10);
+      expect(search.readAllHistory().map((e) => e.text)).toEqual(["circular alpha prompt"]);
+
+      localStorage.setItem("persona.token", "circular-beta-secret");
+      owner = "credential-2";
+      listeners.forEach((fn) => fn(owner));
+      expect(sh.readHistory("node-a/chat-1")).toEqual([]);
+      expect(search.readAllHistory()).toEqual([]);
+      expect(historyEntries()).toEqual([]);
+    } finally {
+      vi.doUnmock("./api");
+      vi.resetModules();
+    }
+  });
+
+  it("retires a departed scope if the same token returns in-tab after switching accounts or logout even when removeItem failed", () => {
+    const tokenA = "aba-bearer-secret-909";
+    const deviceA = "aba-device-id-909";
+    const tokenB = "aba-bearer-secret-910";
+    const deviceB = "aba-device-id-910";
+    setToken(tokenA, deviceA);
+    recordSent("node-a/chat-1", "before account switch", localStorage, 10);
+
+    const origRemove = Storage.prototype.removeItem;
+    const spy = vi.spyOn(Storage.prototype, "removeItem").mockImplementation(function (this: Storage, k: string) {
+      if (k.startsWith(HISTORY_PREFIX)) throw new Error("blocked");
+      return origRemove.call(this, k);
+    });
+    // Direct A -> B -> A switch with blocked removeItem must still retire A's departed scope.
+    setToken(tokenB, deviceB);
+    expect(readHistory("node-a/chat-1")).toEqual([]);
+    setToken(tokenA, deviceA);
+    expect(readHistory("node-a/chat-1")).toEqual([]);
+    expect(readAllHistory()).toEqual([]);
+
+    // Logout -> same-token re-entry with blocked removeItem also stays isolated.
+    recordSent("node-a/chat-1", "before logout", localStorage, 20);
+    setToken("");
+    expect(readHistory("node-a/chat-1")).toEqual([]);
+    setToken(tokenA, deviceA);
+    expect(readHistory("node-a/chat-1")).toEqual([]);
+    expect(readAllHistory()).toEqual([]);
+    spy.mockRestore();
   });
 });

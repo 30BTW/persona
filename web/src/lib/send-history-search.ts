@@ -1,7 +1,7 @@
 // Only the Ctrl+R panel needs cross-conversation search; keep it out of the first-screen recall path.
 import { readInlineDraft, visibleInlineText, type InlineDocument } from "./inline-mentions";
 import type { ContextRef } from "./links";
-import { browserStore, composing, HISTORY_PREFIX, plainCtrl, readHistory, type HistoryStore, type KeyLike, type SentEntry } from "./send-history";
+import { browserStore, composing, historyScopePrefix, plainCtrl, readHistory, type HistoryStore, type KeyLike, type SentEntry } from "./send-history";
 import { splitSkillDraft } from "./skill-mentions";
 
 export const SEARCH_MAX = 100;
@@ -32,10 +32,11 @@ export function historyLabel(text: string): string {
 export function readAllHistory(store: HistoryStore | undefined = browserStore()): (SentEntry & { draftKey: string })[] {
   const all: (SentEntry & { draftKey: string })[] = [];
   try {
+    const prefix = historyScopePrefix();
     if (store) for (let i = 0; i < store.length; i++) {
       const k = store.key(i);
-      if (k?.startsWith(HISTORY_PREFIX)) {
-        const draftKey = k.slice(HISTORY_PREFIX.length);
+      if (k?.startsWith(prefix) && k.length > prefix.length) {
+        const draftKey = k.slice(prefix.length);
         all.push(...readHistory(draftKey, store).map((entry) => ({ ...entry, draftKey })));
       }
     }
