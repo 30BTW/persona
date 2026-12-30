@@ -154,12 +154,9 @@ func (s *Service) runtimeInputs(ctx context.Context, id string) (stages.RuntimeI
 	}, excluded), err
 }
 
-func (s *Service) taskRuntimeWorking(ctx context.Context, t Todo, at time.Time, recoveryEnd ...time.Time) {
-	if !t.hasTaskRuntime() && t.runtimeBlock == nil {
-		return
-	}
+func (s *Service) taskRuntimeWorking(ctx context.Context, t Todo, at, waitBefore time.Time, keepCheck bool) {
 	if _, err := s.changeTaskRuntime(ctx, t.ID, func(_ *Todo, f stages.Follower) (bool, error) {
-		return s.stages().Working(ctx, t.ID, at, recoveryEnd, f)
+		return s.stages().Working(ctx, t.ID, at, waitBefore, keepCheck, f)
 	}); err != nil {
 		s.logf("task %s: runtime start: %v", t.ID, err)
 	}

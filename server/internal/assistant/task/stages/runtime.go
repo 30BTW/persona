@@ -205,16 +205,20 @@ func (st *TodoStage) report(r Report, in RuntimeInputs, unobserved bool) bool {
 	return true
 }
 
-// Working notes that task id's Agent started a turn at. recoveryEnd, when given, is the end of the turn it recovered
-// from: a wait declared at or after it can arrive before this write, and stands.
-func (b *Book) Working(ctx context.Context, id string, at time.Time, recoveryEnd []time.Time, f Follower) (bool, error) {
+// Working notes that task id's Agent started a turn at. A native continuation may carry a rework wake, which
+// supersedes only waits from before the new round. Missed-turn recovery likewise keeps reports at or after
+// waitBefore (the recovered turn's end), and can keep the review's completion check.
+func (b *Book) Working(ctx context.Context, id string, at, waitBefore time.Time, keepCheck bool, f Follower) (bool, error) {
 	return b.changeRuntime(ctx, id, f, func(st *TodoStage) (bool, error) {
-		if at.Before(st.RuntimeAt) || len(recoveryEnd) > 0 && !st.RuntimeAt.Before(recoveryEnd[0]) ||
+		if at.Before(st.RuntimeAt) || !waitBefore.IsZero() && !st.RuntimeAt.Before(waitBefore) ||
 			!st.Phase.Valid() && st.BlockedReport == nil {
 			return false, nil
 		}
 		st.BlockedReport = nil
 		st.WaitState, st.ObservedWait, st.RuntimeAt = nil, false, at.UTC()
+		if !keepCheck {
+			st.Check = nil
+		}
 		if st.Phase.Valid() {
 			st.Phase = assistantwire.TaskPhaseWorking
 		}

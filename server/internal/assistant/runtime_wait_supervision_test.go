@@ -350,7 +350,7 @@ func TestStoppedReportedBlockReachesDirectionSupervisor(t *testing.T) {
 			if len(repeat) != 1 || repeat[0].Key != got[0].Key {
 				t.Fatalf("unstable deadline signal: %+v", repeat)
 			}
-			s.taskRuntimeWorking(ctx, cur, deadline.Add(time.Minute))
+			s.taskRuntimeWorking(ctx, cur, deadline.Add(time.Minute), time.Time{}, false)
 			if _, ok := s.digestEntry(ctx, got[0], ""); ok {
 				t.Fatal("the old block was still deliverable after work resumed")
 			}

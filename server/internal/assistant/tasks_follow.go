@@ -232,16 +232,19 @@ func (s *Service) taskWorks(ctx context.Context, t Todo, nativeLoop, keepReporte
 		s.logf("task %s: clearing close decline: %v", t.ID, err)
 	}
 	if keepAuto {
-		if !keepReportedWait && t.runtimeAt.Before(recoveredEndAt) {
-			s.taskRuntimeWorking(ctx, t, now, recoveredEndAt)
+		if !keepReportedWait && t.runtimeAt.Before(recoveredEndAt) && (t.hasTaskRuntime() || t.runtimeBlock != nil) {
+			s.taskRuntimeWorking(ctx, t, now, recoveredEndAt, true)
 		}
 		return
 	}
-	// A native loop can wake itself. Keep the park until its completed
-	// transcript establishes that its turn advanced the work. Recovering a missed start
-	// is retrospective: it must not erase a wait already reported by this very turn.
+	var waitBefore time.Time
 	if nativeLoop && (t.Supervision.state(t) == reviewParked || t.Phase == assistantwire.TaskPhaseWaiting && t.WaitState != nil) {
-		return
+		if v := t.Supervision; v.state(t) == reviewRework && len(v.Reviews) > 0 && v.Reviews[len(v.Reviews)-1].Verdict == reviewRework {
+			waitBefore = v.Reviews[len(v.Reviews)-1].At
+		}
+		if !t.runtimeAt.Before(waitBefore) {
+			return
+		}
 	}
 	if keepReportedWait {
 		// A park created after this declaration belongs to the recovered turn.
@@ -254,12 +257,12 @@ func (s *Service) taskWorks(ctx context.Context, t Todo, nativeLoop, keepReporte
 		}
 		return
 	}
-	s.interruptsSoon()          // an interrupted receipt of it reads resumed now (interruptions.go)
-	s.clearTaskCheck(ctx, t.ID) // it judged the work before this turn (task_check.go)
+	s.interruptsSoon() // an interrupted receipt of it reads resumed now (interruptions.go)
 	s.cancelAgentWaitOnWork(ctx, t)
 	if t.hasTaskRuntime() || t.runtimeBlock != nil {
-		s.taskRuntimeWorking(ctx, t, now)
+		s.taskRuntimeWorking(ctx, t, now, waitBefore, false)
 	} else {
+		s.clearTaskCheck(ctx, t.ID)
 		s.setTaskStage(ctx, t.ID, "develop", "")
 	}
 	s.taskPlanApproval()
