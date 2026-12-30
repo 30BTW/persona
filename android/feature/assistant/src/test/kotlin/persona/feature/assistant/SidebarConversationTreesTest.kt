@@ -1,23 +1,32 @@
 package persona.feature.assistant
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -35,6 +44,7 @@ import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AssistantSnapshot
 import persona.core.designsystem.PersonaTheme
+import persona.core.designsystem.Status
 import java.io.File
 import java.time.Instant
 
@@ -70,6 +80,191 @@ class SidebarConversationTreesTest {
         assertEquals(MainSidebarActivity(running = true, needsYou = 3, stuck = 2, review = 2, userCheck = 1), activity)
         assertEquals(8, activity.pending)
         assertEquals(3, mainSidebarActivity(chat("main", pending = 3), main.key, secretary, emptyList(), emptyList()).needsYou)
+    }
+
+    @Test fun conversationCountsLabelShowsDeferredNeutrallyWithoutJoiningNeedsYou() {
+        val resources = ApplicationProvider.getApplicationContext<Context>().resources
+        val onlyDeferred = conversationCountsParts(Direction("only-deferred", counts = DirectionCounts(canWait = 2)), resources)
+        assertEquals(null, onlyDeferred.urgent)
+        assertEquals("2 deferred", onlyDeferred.deferred)
+        assertEquals("2 deferred", onlyDeferred.combined)
+        val mixed = conversationCountsParts(Direction("mixed", counts = DirectionCounts(needsYou = 1, canWait = 2)), resources)
+        assertEquals("1 need you", mixed.urgent)
+        assertEquals("2 deferred", mixed.deferred)
+        assertEquals("1 need you · 2 deferred", mixed.combined)
+        assertEquals("1 to verify", conversationCountsParts(
+            Direction("verify", counts = DirectionCounts(review = 1, userCheck = 1, canWait = 2)), resources).urgent)
+        assertEquals("2 deferred",
+            conversationCountsLabel(Direction("only-deferred", counts = DirectionCounts(canWait = 2)), resources))
+        assertEquals("1 need you · 2 deferred",
+            conversationCountsLabel(Direction("mixed", counts = DirectionCounts(needsYou = 1, canWait = 2)), resources))
+        assertEquals("1 to verify · 2 deferred",
+            conversationCountsLabel(Direction("verify", counts = DirectionCounts(review = 1, userCheck = 1, canWait = 2)), resources))
+        assertNull(conversationCountsLabel(Direction("quiet"), resources))
+        assertNull(conversationCountsLabel(null, resources))
+    }
+
+    @Test fun mainSidebarActivityKeepsDeferredOutOfPending() {
+        val deferredOnly = Direction("main", secretary = true, counts = DirectionCounts(canWait = 2))
+        val only = mainSidebarActivity(main, main.key, deferredOnly, emptyList(), emptyList())
+        assertEquals(0, only.pending)
+        assertEquals(2, only.canWait)
+        assertEquals(MainSidebarActivity(running = false, needsYou = 0, stuck = 0, review = 0, userCheck = 0, canWait = 2), only)
+
+        val mixed = Direction("main", secretary = true, counts = DirectionCounts(needsYou = 1, canWait = 2))
+        val both = mainSidebarActivity(main, main.key, mixed, emptyList(), emptyList())
+        assertEquals(1, both.pending)
+        assertEquals(2, both.canWait)
+        assertEquals(MainSidebarActivity(running = false, needsYou = 1, stuck = 0, review = 0, userCheck = 0, canWait = 2), both)
+    }
+
+    @Test fun mainSidebarPendingLabelSpeaksUrgentOnlyAndDeferredIsSeparate() {
+        val only = MainSidebarActivity(running = false, needsYou = 0, stuck = 0, review = 0, userCheck = 0, canWait = 2)
+        val both = MainSidebarActivity(running = false, needsYou = 1, stuck = 0, review = 0, userCheck = 0, canWait = 2)
+        compose.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true) {
+                Column {
+                    Text("only-pending=" + only.pendingLabel())
+                    Text("only-deferred=" + only.deferredLabel())
+                    Text("both-pending=" + both.pendingLabel())
+                    Text("both-deferred=" + both.deferredLabel())
+                }
+            }
+        }
+        compose.onNodeWithText("only-pending=").assertExists()
+        compose.onNodeWithText("only-deferred=2 deferred").assertExists()
+        compose.onNodeWithText("both-pending=1 need you").assertExists()
+        compose.onNodeWithText("both-deferred=2 deferred").assertExists()
+    }
+
+    @Test fun drawerMainRowShowsDeferredCountNeutrallyEvenWhenPendingIsZero() {
+        val secretary = Direction("main", secretary = true, counts = DirectionCounts(canWait = 2))
+        val tree = DirectionTree(directions = listOf(secretary), conversationHomes = true)
+        compose.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true) {
+                AssistantDrawer(
+                    query = "", onQuery = {},
+                    groups = ConversationGroups(main = main, tree = tree, conversationTreeEnabled = true),
+                    active = null, hasMain = true, onEnd = null, onMain = {}, onOpen = {},
+                    onInfo = {}, onNew = {}, onSettings = {}, onInbox = {}, onCopy = {},
+                    onOpenTodo = {}, onOpenAgent = {},
+                )
+            }
+        }
+        compose.onNodeWithText("2 deferred", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("2 deferred", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test fun drawerMainRowShowsMixedNeedsYouAndDeferredWithoutAddingThem() {
+        val secretary = Direction("main", secretary = true, counts = DirectionCounts(needsYou = 1, canWait = 2))
+        val tree = DirectionTree(directions = listOf(secretary), conversationHomes = true)
+        compose.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true) {
+                AssistantDrawer(
+                    query = "", onQuery = {},
+                    groups = ConversationGroups(main = main, tree = tree, conversationTreeEnabled = true),
+                    active = null, hasMain = true, onEnd = null, onMain = {}, onOpen = {},
+                    onInfo = {}, onNew = {}, onSettings = {}, onInbox = {}, onCopy = {},
+                    onOpenTodo = {}, onOpenAgent = {},
+                )
+            }
+        }
+        // The urgent badge speaks pending only; the sibling neutral text is the one place deferred is spoken.
+        compose.onNodeWithContentDescription("1 need you", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("1 need you · 2 deferred", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithContentDescription("2 deferred", useUnmergedTree = true).assertDoesNotExist()
+        compose.onAllNodesWithText("2 deferred", useUnmergedTree = true).assertCountEquals(1)
+        compose.onNodeWithText("2 deferred", useUnmergedTree = true).assertExists()
+    }
+
+    @Test fun narrowDrawerRendersDeferredHintInNeutralInk3NotUrgentColor() {
+        val deferredOnly = chat("deferred-only", "Deferred only")
+        val mixed = chat("mixed", "Mixed counts")
+        val tree = DirectionTree(
+            conversations = listOf(
+                Direction("deferred-only", counts = DirectionCounts(canWait = 2)),
+                Direction("mixed", counts = DirectionCounts(needsYou = 1, canWait = 3)),
+            ),
+            conversationHomes = true,
+        )
+        var ink3 = Color.Unspecified
+        var urgent = Color.Unspecified
+        var background = Color.Unspecified
+        compose.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true) {
+                ink3 = PersonaTheme.palette.ink3
+                urgent = PersonaTheme.palette.status(Status.NeedsYou).text
+                background = PersonaTheme.palette.background
+                Box(Modifier.fillMaxSize().background(PersonaTheme.palette.background).testTag("sidebar-tree-shot")) {
+                    AssistantDrawer(
+                        query = "", onQuery = {},
+                        groups = ConversationGroups(
+                            main = main,
+                            recent = listOf(deferredOnly, mixed),
+                            tree = tree,
+                            conversationTreeEnabled = true,
+                        ),
+                        active = null, hasMain = true, onEnd = null, onMain = {}, onOpen = {},
+                        onInfo = {}, onNew = {}, onSettings = {}, onInbox = {}, onCopy = {},
+                        onOpenTodo = {}, onOpenAgent = {},
+                    )
+                }
+            }
+        }
+        val deferredOnlyHint = compose.onNodeWithText("2 deferred", useUnmergedTree = true)
+        deferredOnlyHint.assertExists()
+        val mixedDeferredHint = compose.onNodeWithText("3 deferred", useUnmergedTree = true)
+        mixedDeferredHint.assertExists()
+        val urgentHint = compose.onNodeWithText("1 need you", useUnmergedTree = true)
+        urgentHint.assertExists()
+
+        val ink3Rendered = over(ink3, background)
+        val urgentRendered = over(urgent, background)
+        val deferredOnlyInk3 = closestColorDistance(deferredOnlyHint, ink3Rendered)
+        val deferredOnlyUrgent = closestColorDistance(deferredOnlyHint, urgentRendered)
+        assertTrue(
+            "deferred-only hint must use neutral ink3 (ink3=$deferredOnlyInk3, urgent=$deferredOnlyUrgent)",
+            deferredOnlyInk3 < 0.1f && deferredOnlyInk3 < deferredOnlyUrgent,
+        )
+        val mixedDeferredInk3 = closestColorDistance(mixedDeferredHint, ink3Rendered)
+        val mixedDeferredUrgent = closestColorDistance(mixedDeferredHint, urgentRendered)
+        assertTrue(
+            "mixed deferred hint must use neutral ink3 (ink3=$mixedDeferredInk3, urgent=$mixedDeferredUrgent)",
+            mixedDeferredInk3 < 0.1f && mixedDeferredInk3 < mixedDeferredUrgent,
+        )
+        val urgentToUrgent = closestColorDistance(urgentHint, urgentRendered)
+        val urgentToInk3 = closestColorDistance(urgentHint, ink3Rendered)
+        assertTrue(
+            "urgent hint keeps the needs-you colour (urgent=$urgentToUrgent, ink3=$urgentToInk3)",
+            urgentToUrgent < 0.1f && urgentToUrgent < urgentToInk3,
+        )
+    }
+
+    /** [color] composited over an opaque [background], as text with alpha renders. */
+    private fun over(color: Color, background: Color): Color {
+        val alpha = color.alpha
+        return Color(
+            red = color.red * alpha + background.red * (1f - alpha),
+            green = color.green * alpha + background.green * (1f - alpha),
+            blue = color.blue * alpha + background.blue * (1f - alpha),
+            alpha = 1f,
+        )
+    }
+
+    /** Smallest RGB channel-sum distance from any pixel of [node] to [target]. */
+    private fun closestColorDistance(node: SemanticsNodeInteraction, target: Color): Float {
+        val bitmap = node.captureToImage().asAndroidBitmap()
+        var best = Float.MAX_VALUE
+        for (y in 0 until bitmap.height) {
+            for (x in 0 until bitmap.width) {
+                val pixel = Color(bitmap.getPixel(x, y))
+                val distance = kotlin.math.abs(pixel.red - target.red) +
+                    kotlin.math.abs(pixel.green - target.green) +
+                    kotlin.math.abs(pixel.blue - target.blue)
+                if (distance < best) best = distance
+            }
+        }
+        return best
     }
 
     @Test fun runningConversationStaysInRecentOnlyWhileOptedInAndPreservesOrder() {

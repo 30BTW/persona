@@ -3110,8 +3110,8 @@ private fun AssistantDrawerOrdinaryRow(
             onRemoveFromGroup = if (canGroup && currentGroup != null) ({
                 resolvedGroupActions?.onMoveChat?.invoke(session, "", null)
             }) else null,
-            counts = if (isLeader) leaderCountsLabel(groups.counts[session.sessionId], resources)
-                else if (!builtIn) conversationCountsLabel(node, resources)
+            counts = if (isLeader) leaderCountsParts(groups.counts[session.sessionId], resources)
+                else if (!builtIn) conversationCountsParts(node, resources)
                 else null,
             named = if (builtIn) stringResource(R.string.assistant_background_supervisor)
                 else if (isLeader) groups.names[session.sessionId]
@@ -3661,7 +3661,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.directionSidebarSecti
                 pinned = session.sessionId in groups.pinnedIds,
                 onPin = onPin?.takeIf { external == null && groups.conversationPinsSupported }
                     ?.let { action -> { action(session) } },
-                counts = leaderCountsLabel(groups.counts[session.sessionId], resources),
+                counts = leaderCountsParts(groups.counts[session.sessionId], resources),
                 working = groups.counts[session.sessionId]?.running == true,
                 named = groups.names[session.sessionId], disclosure = disclosure,
                 menuEnabled = external == null, showState = external == null,
@@ -3895,7 +3895,7 @@ private const val ConversationLiftScale = 0.02f
  * One conversation of the history (iOS `AssistantSidebar.row`). A swipe left archives non-leader chats ([onArchive]; not the main one or a leader).
  * Its menu (⋯, or a long press) shows what it last said and when, over iOS's items: Pin / Unpin ([onPin]), Rename…
  * ([onRename]), Archive, Copy session ID, Copy diagnostics ([onDiagnostics]) and End… while it runs ([onEnd]). [counts]
- * is what the leader has open (#4331).
+ * is what the leader has open (#4331), split into its urgent and neutral deferred segments (U8).
  */
 @Composable
 internal fun ConversationRow(
@@ -3910,7 +3910,7 @@ internal fun ConversationRow(
     onMoveToGroup: (() -> Unit)? = null,
     onRemoveFromGroup: (() -> Unit)? = null,
     onRename: (() -> Unit)? = null, onEditTags: (() -> Unit)? = null, onDiagnostics: (() -> Unit)? = null,
-    counts: String? = null, named: String? = null, origin: String? = session.origin,
+    counts: SidebarCountsLabel? = null, named: String? = null, origin: String? = session.origin,
     /** A 常驻 lead's caret that folds its to-dos open (#4352, DirectionRows.kt), before its ⋯; null: none. */
     disclosure: (@Composable () -> Unit)? = null,
     /** Any Agent under this lead is working, even if the conversation's own turn is idle (#6230): the row spins. */
@@ -3979,7 +3979,8 @@ internal fun ConversationRow(
                 muted = muted,
                 selected = selected,
                 reserveLeadingSlot = reserveLeadingSlot,
-                compactHint = if (said == null) deliveryHint ?: counts else null,
+                compactHint = if (said == null) deliveryHint ?: counts?.urgent else null,
+                compactDeferredHint = if (said == null) counts?.deferred else null,
                 time = historyTime(session.updated, resources),
                 said = said,
             ),
@@ -3993,7 +3994,7 @@ internal fun ConversationRow(
     } else if (LocalHomeDrawer.current) JSwipeActions(modifier, end = swipe) {
         Column {
             JSidebarHistoryRow(dated?.topic ?: title, ownStatus, selected, onOpen, openMenu,
-                stringResource(R.string.assistant_conversation_actions), hint = if (said == null) deliveryHint ?: counts else null, hintMark = said,
+                stringResource(R.string.assistant_conversation_actions), hint = if (said == null) deliveryHint ?: counts?.combined else null, hintMark = said,
                 titleAccessory = accessory, titleLead = dated?.head, trailingAccessory = disclosure, working = leadActive)
             ConversationTagLabels(session, Modifier.padding(horizontal = Tokens.Space.l).padding(bottom = Tokens.Space.xs), displayedGroupTag)
         }
@@ -4021,7 +4022,7 @@ internal fun ConversationRow(
             Row(Modifier.padding(start = rowTitleStart, end = rowPadding, bottom = 10.dp.dense),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalAlignment = Alignment.CenterVertically) {
                 if (showState) StatusLabel(ownStatus)
-                counts?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3, maxLines = 1) }
+                counts?.combined?.let { Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3, maxLines = 1) }
                 historyTime(session.updated, resources)?.let { time ->
                     Text(time, Modifier.weight(1f), style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
@@ -4149,6 +4150,7 @@ private fun MainConversationRow(main: Session?, selected: Boolean, hasMain: Bool
     var menu by remember { mutableStateOf(false) }
     val status = main?.conversationStatus()
     val pending = activity?.pending ?: main?.pendingInteractions ?: 0
+    val deferred = activity?.canWait ?: 0
     val title = stringResource(if (activity == null) R.string.assistant_main_conversation else R.string.assistant_main_chat)
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -4160,13 +4162,19 @@ private fun MainConversationRow(main: Session?, selected: Boolean, hasMain: Bool
                 subtitle = if (main == null && !hasMain) stringResource(R.string.assistant_start_main) else null,
                 subtitleMark = said,
                 leadingIcon = PersonaIcons.home, leading = activity?.let { { MainSidebarAvatar(it.running) } }, chevron = false,
-                trailing = if (main == null && disclosure == null && pending == 0) null else ({
+                trailing = if (main == null && disclosure == null && pending == 0 && deferred == 0) null else ({
                     Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s), verticalAlignment = Alignment.CenterVertically) {
                         if (pending > 0) {
+                            // Urgent badge only: the sibling neutral deferred text below is spoken once on its own.
                             val label = activity?.pendingLabel()
                             JBadge(pending, if (label == null) Modifier else Modifier.clearAndSetSemantics { contentDescription = label })
                         } else if (status != null && ((status == Status.Working && activity == null) || status == Status.NeedsYou || status == Status.Unread)) {
                             StatusLabel(status)
+                        }
+                        if (deferred > 0) {
+                            activity?.deferredLabel()?.let { label ->
+                                Text(label, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3, maxLines = 1)
+                            }
                         }
                         if (!compact) disclosure?.invoke()
                         if (main != null) JIconButton(PhIcons.DotsThree, stringResource(R.string.assistant_conversation_actions), { menu = true })

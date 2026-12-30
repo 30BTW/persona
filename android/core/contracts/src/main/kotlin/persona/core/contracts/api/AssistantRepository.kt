@@ -11,12 +11,14 @@ import kotlinx.serialization.Serializable
 /**
  * What a current leader's row shows of its direction (#4352, #6626), from `GET /api/v1/assistant/directions/tree`:
  * [running], anything under it at work (its row's one activity mark), and [needsYou], its tasks waiting on the user (its
- * 「等你 N」). No working count: the mark says it.
+ * 「等你 N」). No working count: the mark says it. [canWait] lists deferred owner decisions neutrally and is never part
+ * of [needsYou].
  */
 @Serializable
 data class LeaderCounts(
     val running: Boolean = false,
     @SerialName("needs_you") val needsYou: Int = 0,
+    @SerialName("can_wait") val canWait: Int = 0,
 )
 
 data class AssistantSnapshot(
@@ -90,7 +92,7 @@ data class AssistantSnapshot(
      * id: its spinner while anything under it runs, 「等你 N」. The secretary group is not a leader; empty from an older hub.
      */
     val leaderCounts: Map<String, LeaderCounts>
-        get() = directionTree?.leaders.orEmpty().associate { it.id to LeaderCounts(it.running, it.counts.needsYou) }
+        get() = directionTree?.leaders.orEmpty().associate { it.id to LeaderCounts(it.running, it.counts.needsYou, it.counts.canWait) }
 
     /** Explicit outside metadata only; target fields without `external: true` never make a direction visible. */
     fun externalDirection(id: String): ExternalDirection? =

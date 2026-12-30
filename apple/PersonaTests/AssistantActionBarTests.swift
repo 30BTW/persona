@@ -127,6 +127,59 @@ struct AssistantActionBarTests {
         #expect(content.entries(open: .canWait) == [.canWait])
     }
 
+    /// U8: Later and Don't handle suppress a Can wait decision; the hidden task leaves the deferred tray and Needs
+    /// You, while its Agent stays folded into the task (`listed`) instead of coming back as a row of its own.
+    @Test func hiddenDeferredDecisionsLeaveTheTrayAndStayListed() {
+        let held = todo("held", agent: "w", origin: "",
+                        ask: ["outcome": "decide", "verdict": "Pick later", "asked_at": iso(5), "for_briefing": true])
+        let sessions = [session("w", "needs_you", todo: "held")]
+        let visible = split([held], sessions)
+        #expect(ids(visible.canWait) == ["task:held"])
+        #expect(visible.needsYou.isEmpty)
+        #expect(visible.running.isEmpty)
+        #expect(ActionTrayContent(visible).count(.canWait) == 1)
+
+        let hidden = split([held], sessions, hidden: { _ in true })
+        #expect(hidden.canWait.isEmpty)
+        #expect(hidden.needsYou.isEmpty)
+        #expect(hidden.running.isEmpty)
+        #expect(hidden.shelved.isEmpty)
+        #expect(hidden.finished.isEmpty)
+        let content = ActionTrayContent(hidden)
+        #expect(content.count(.canWait) == 0)
+        #expect(content.count(.needsYou) == 0)
+        #expect(content.entries(open: nil).isEmpty)
+    }
+
+    /// A projected Can wait view is deferred only while the task is open and visible: Later/Don't handle hide it, and
+    /// a finished or superseded task never resurrects into the deferred tray from a stale view.
+    @Test func canWaitViewsRespectHiddenDoneAndSupersededGates() {
+        let view = TodoSummary(phase: .waiting, section: .canWait, reason: .canWait)
+        let active = todo("waiting")
+        let visible = split([active], views: ["waiting": view])
+        #expect(ids(visible.canWait) == ["task:waiting"])
+        #expect(visible.needsYou.isEmpty)
+
+        let hidden = split([active], hidden: { _ in true }, views: ["waiting": view])
+        #expect(hidden.canWait.isEmpty)
+        #expect(hidden.needsYou.isEmpty)
+        #expect(hidden.running.isEmpty)
+
+        let done = todo("done", done: true)
+        let finished = split([done], views: ["done": view])
+        #expect(finished.canWait.isEmpty)
+        #expect(finished.finished.map(\.id) == ["task:done"])
+
+        var failed = todo("failed")
+        failed.startError = "Synthetic failed start"
+        let superseded = AssistantEntries.split(
+            conversation: "main", main: "main", group: "", todos: [failed], sessions: [], interactions: [], plans: [:],
+            feed: [], now: now, restored: [:], going: [], views: ["failed": view], superseded: ["failed"],
+            messageWaits: AssistantEntries.messageWaits, decisionHidden: { _ in false }, directUserOnly: false)
+        #expect(superseded.canWait.isEmpty)
+        #expect(superseded.needsYou.isEmpty)
+    }
+
     /// A task waiting for a decision or review is only in Needs You; once answered it is back in In Progress.
     @Test func taskWaitingForADecisionIsOnlyInNeedsYou() {
         let waiting = split([todo("review", agent: "w", supervision: "pending_review"),

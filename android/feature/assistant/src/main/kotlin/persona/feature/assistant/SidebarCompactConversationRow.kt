@@ -116,7 +116,10 @@ internal data class CompactConversationRowData(
     val muted: Boolean,
     val selected: Boolean,
     val reserveLeadingSlot: Boolean = false,
+    /** Urgent attention hint (needs you / delivery), drawn in the needs-you colour. */
     val compactHint: String? = null,
+    /** Deferred (Can wait) hint, drawn neutrally in ink3, never in the urgent colour (U8). */
+    val compactDeferredHint: String? = null,
     val time: String? = null,
     val said: AnnotatedString? = null,
     val displayedGroupTag: String? = null,
@@ -204,6 +207,7 @@ private fun CompactConversationRowSurface(
                     emphasized = data.emphasized,
                     muted = data.muted,
                     compactHint = data.compactHint,
+                    compactDeferredHint = data.compactDeferredHint,
                     time = data.time,
                     accessory = accessory,
                 )
@@ -245,6 +249,7 @@ private fun CompactConversationPrimaryLine(
     emphasized: Boolean,
     muted: Boolean,
     compactHint: String?,
+    compactDeferredHint: String?,
     time: String?,
     accessory: (@Composable () -> Unit)?,
 ) {
@@ -258,7 +263,7 @@ private fun CompactConversationPrimaryLine(
             JStatusDot(dotStatus, size = Tokens.Size.dotS, spinning = dotStatus == Status.Working, breathes = false)
         }
         CompactConversationTitle(titleLead, titleTopic, emphasized, muted, Modifier.weight(1f))
-        if (accessory != null || compactHint != null || time != null) {
+        if (accessory != null || compactHint != null || compactDeferredHint != null || time != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
@@ -270,6 +275,17 @@ private fun CompactConversationPrimaryLine(
                         modifier = Modifier.widthIn(max = Tokens.Size.box80),
                         style = PersonaTheme.type.micro.copy(fontWeight = FontWeight.Medium),
                         color = palette.status(Status.NeedsYou).text,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                compactDeferredHint?.let { hintText ->
+                    Text(
+                        text = hintText,
+                        modifier = Modifier.widthIn(max = Tokens.Size.box80),
+                        style = PersonaTheme.type.micro,
+                        color = palette.ink3,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis,

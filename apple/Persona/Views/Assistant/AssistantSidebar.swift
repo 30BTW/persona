@@ -612,7 +612,7 @@ extension AssistantSidebar {
             : nil
         let counts = conversationCounts.flatMap(SidebarConversationTaskPresentation.attentionLabel)
             ?? regularDirectionCounts
-            ?? direction?.counts.label
+            ?? direction?.counts.labelWithDeferred
         // One activity mark for the whole row (#6230): it spins whether this conversation runs its own turn or anything
         // under it runs (the tree's `running`, an Agent at work, #6626); the row's own needs-you / unread dot still takes
         // precedence. It is the only way the row says so: no "N working" beside it.
@@ -663,7 +663,8 @@ extension AssistantSidebar {
                     if leadWorking || s.state == .working { WorkingArc() }
                     if RowStateMark.dot(s.state) != nil { RowStateMark(state: s.state) }
                 } else {
-                    directionStatus(counts, state: s.state, running: leadWorking)
+                    directionStatus(counts, state: s.state, running: leadWorking,
+                                    deferredTitles: direction?.deferredTasks.map(\.title) ?? [])
                 }
                 if isDuoRegularSidebar && isDirection && !isMain {
                     ThemedIcon(Theme.Icon.more)
@@ -773,11 +774,15 @@ extension AssistantSidebar {
 
     /// The direction status shared by conversation-backed and outside rows. `state` is the row's own conversation state;
     /// an outside row passes idle so its bound Agent's state never replaces the tree's running value (#8236).
-    @ViewBuilder func directionStatus(_ counts: String?, state: AgentState, running: Bool) -> some View {
-        if let counts {
-            Text(counts).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
+    @ViewBuilder func directionStatus(_ counts: String?, state: AgentState, running: Bool,
+                                      deferredTitles: [String] = []) -> some View {
+        Group {
+            if let counts {
+                Text(counts).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
+            }
+            RowStateMark(state: state, working: running)
         }
-        RowStateMark(state: state, working: running)
+        .help(deferredTitles.filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     // MARK: Foot: Persona, Settings

@@ -6,6 +6,7 @@ import androidx.compose.ui.res.stringResource
 import persona.core.contracts.Session
 import persona.core.contracts.Item
 import persona.core.contracts.AgentState
+import persona.core.contracts.CoreText
 import persona.core.contracts.SessionKey
 import persona.core.contracts.ExternalDirection
 import persona.core.contracts.api.AssistantRepository
@@ -26,6 +27,7 @@ import persona.core.designsystem.LocalizedFormats
 import persona.core.designsystem.PendingStatus
 import persona.core.designsystem.Status
 import persona.core.designsystem.StatusLineState
+import persona.core.designsystem.resolve
 import persona.core.designsystem.shownName
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -308,11 +310,20 @@ internal fun conversationGroups(
 }
 
 /**
- * What a leader's row says in words (#4331): its tasks waiting on you, 「等你 2」, null while none do. What runs under it
- * is the row's spinner alone ([LeaderCounts.running]), never 「在做 N」 as well (#6626: one meaning, one expression).
+ * What a leader's row says in words (#4331), split by emphasis: [SidebarCountsLabel.urgent] for tasks waiting on you,
+ * 「等你 2」, and [SidebarCountsLabel.deferred] for Can wait decisions listed neutrally. What runs under it is the
+ * row's spinner alone ([LeaderCounts.running]), never 「在做 N」 as well (#6626: one meaning, one expression).
  */
+internal fun leaderCountsParts(counts: LeaderCounts?, resources: android.content.res.Resources): SidebarCountsLabel {
+    if (counts == null) return SidebarCountsLabel()
+    val urgent = counts.needsYou.takeIf { it > 0 }?.let { resources.getString(R.string.assistant_leader_needs_you, it) }
+    val deferred = counts.canWait.takeIf { it > 0 }
+        ?.let { CoreText.of(CoreText.Key.DirectionCountDeferred, it).resolve(resources) }
+    return SidebarCountsLabel(urgent = urgent, deferred = deferred)
+}
+
 internal fun leaderCountsLabel(counts: LeaderCounts?, resources: android.content.res.Resources): String? =
-    counts?.needsYou?.takeIf { it > 0 }?.let { resources.getString(R.string.assistant_leader_needs_you, it) }
+    leaderCountsParts(counts, resources).combined
 
 @StringRes
 internal fun greeting(hour: Int): Int = when (hour) {

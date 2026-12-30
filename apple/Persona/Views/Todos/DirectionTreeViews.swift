@@ -60,6 +60,9 @@ enum DirectionTreeRegularPresentation {
         } else if counts.stuck > 0 {
             parts.append(String(localized: "sidebar.taskTree.stuck", defaultValue: "\(counts.stuck) stuck"))
         }
+        if let deferred = counts.deferredLabel {
+            parts.append(deferred)
+        }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -73,6 +76,7 @@ enum DirectionTreeRegularPresentation {
             total.review += d.counts.review
             total.userCheck += d.counts.userCheck
             total.planned += d.counts.planned
+            total.canWait += d.counts.canWait
         }
         return countsSummary(total)
     }
@@ -86,6 +90,13 @@ nonisolated extension DirectionTree.Counts {
     var deferredLabel: String? {
         guard canWait > 0 else { return nil }
         return String(localized: "sidebar.taskTree.deferred", defaultValue: "\(canWait) deferred")
+    }
+
+    /// "N need you" and the low-emphasis deferred count together for the ordinary sidebar fallback; nil while
+    /// neither. Deferred never folds into `needsYou` or `label`.
+    var labelWithDeferred: String? {
+        let words = [label, deferredLabel].compactMap { $0 }
+        return words.isEmpty ? nil : words.joined(separator: String(localized: ", [List Separator]"))
     }
 }
 

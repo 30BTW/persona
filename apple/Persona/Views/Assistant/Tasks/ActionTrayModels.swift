@@ -483,9 +483,16 @@ nonisolated enum AssistantEntries {
             // excluded permission, retry, failed start or supervisor review into In Progress.
             let legacyDelivery = !isSuperseded && todo.effectiveDoneAt == nil && todo.delivery?.waitsForOwner == true
             let briefingHeld = heldForBriefing(todo, view: views[todo.id]) && asks.isEmpty && !legacyDelivery
-            let canWaitHeld = briefingHeld || views[todo.id]?.section == .canWait || views[todo.id]?.canWait == true
+            // U8: only an open, non-superseded task can be deferred; a stale Can wait view never resurrects a
+            // finished, cancelled or superseded task into the deferred tray.
+            let canWaitHeld = !isSuperseded && !todo.isCancelled && todo.effectiveDoneAt == nil
+                && (briefingHeld || views[todo.id]?.section == .canWait || views[todo.id]?.canWait == true)
             if canWaitHeld, status != .working, status != .waiting, asks.isEmpty, !legacyDelivery {
-                deferred.append((row, rank(todo, status), when))
+                // U8-SUPPRESSED-ZERO: Later and Don't handle suppress the deferred row; it is never counted or listed
+                // again. The task still folds its Agents (`listed`) so nothing comes back as a row of its own.
+                if !decisionHidden(todo) {
+                    deferred.append((row, rank(todo, status), when))
+                }
                 listed()
                 continue
             }
