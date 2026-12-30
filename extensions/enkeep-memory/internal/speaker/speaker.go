@@ -240,6 +240,20 @@ func Resolve(u Unit, o Owner) Result {
 			setFull(l.N, "", WhyNone, "", "")
 		case conversational(u) && slices.Contains(notUserLabels, sp):
 			setFull(l.N, "", WhyNotPerson, entry.AuthAutomatedDispatch, "")
+		case entry.IsAutomatedAccount(sp):
+			setFull(l.N, "", WhyNotPerson, "", "")
+		case sp == voice.Ghost || sp == voice.AI || voice.Automated(sp) || (u.Kind == "bot" && sp != norm.Me):
+			auth := entry.AuthAutomatedDispatch
+			if sp == voice.AI {
+				auth = entry.AuthAIInferred
+			}
+			setFull(l.N, "", WhyNotPerson, auth, "")
+		case o.Is(sp):
+			if u.Kind == "mail" && pureForward(l.Body) {
+				setFull(l.N, "", WhyQuoted, "", "")
+				continue
+			}
+			setFull(l.N, entry.WhoSelf, WhySelf, entry.AuthDirectSelfStatement, "")
 		case u.Kind == "mail" && (mailbox != "" || hasSharedMember):
 			// The archive files mail by the source sender address. The display
 			// label is free-form, even when it resembles a full From header.
@@ -250,22 +264,8 @@ func Resolve(u Unit, o Owner) Result {
 			} else {
 				setFull(l.N, "", WhyNone, "", "")
 			}
-		case entry.IsAutomatedAccount(sp):
-			setFull(l.N, "", WhyNotPerson, "", "")
-		case sp == voice.Ghost || sp == voice.AI || voice.Automated(sp) || (u.Kind == "bot" && sp != norm.Me):
-			auth := entry.AuthAutomatedDispatch
-			if sp == voice.AI {
-				auth = entry.AuthAIInferred
-			}
-			setFull(l.N, "", WhyNotPerson, auth, "")
 		case sp == "" || sp == "?":
 			setFull(l.N, "", WhyNone, "", "")
-		case o.Is(sp):
-			if u.Kind == "mail" && pureForward(l.Body) {
-				setFull(l.N, "", WhyQuoted, "", "")
-				continue
-			}
-			setFull(l.N, entry.WhoSelf, WhySelf, entry.AuthDirectSelfStatement, "")
 		case wechat(u.Source) && u.Kind != "dm":
 			setFull(l.N, "", WhyUnsupported, "", "")
 		case u.Kind == "mail" && pureForward(l.Body):

@@ -6,7 +6,11 @@ import (
 	"strings"
 )
 
-var notificationMailbox = regexp.MustCompile(`(?i)(^|[-_.+])(?:no[-_]?reply|notifications?)([-_.+]|$)`)
+// A KB mail ID can prefix the address with the source and a mail archive ID
+// includes the mail account prefix.
+var notificationMailbox = regexp.MustCompile(
+	`(?i)(^|[-_.+])(?:no[-_]?reply|notifications?)([-_.+]|$)|` +
+		`^(?:mail-)?(?:acc_[0-9a-f]{12}-)?(?:mailer(?:[-_.]daemon)?|daemon)(?:\+.*)?$`)
 
 // MailAddress returns the address in a sender label when it contains a mailbox.
 func MailAddress(label string) string {
@@ -35,7 +39,8 @@ func IsAutomatedAccount(id string) bool {
 }
 
 var automatedDisplayName = regexp.MustCompile(
-	`(?i)^(?:system(?: messages?| notifications?)?|notifications?|no[- ]?reply|digital employee|通知)$|` +
+	`(?i)^(?:system(?: messages?| notifications?)?|notifications?|no[- ]?reply|digital employee|通知|` +
+		`mailer(?:[\s_.-]+daemon)?|daemon|(?:ai\s*|自动|系统)?助手)$|` +
 		`(?:\[bot\]|(?:^|[\s_-])(?:bot|notifications?|digital employee)|机器人|通知号|系统消息|系统通知|官方通知|数字员工)$`)
 
 // IsAutomatedPerson also recognizes conventional system display names on older records.
