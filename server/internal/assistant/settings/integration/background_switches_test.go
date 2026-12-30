@@ -14,7 +14,7 @@ import (
 // then what the owner chose, also when it equals the default.
 func TestBackgroundSwitchEffectiveValues(t *testing.T) {
 	for key, unset := range map[string]bool{
-		"inbox_triage_enabled": true, "inbox_translate_enabled": true, "schedules_paused": false, "rule_suggestions_enabled": true,
+		"inbox_triage_enabled": true, "inbox_translate_enabled": true, "schedules_paused": false, "rule_suggestions_enabled": true, "direction_decisions_wait": false,
 	} {
 		t.Run(key, func(t *testing.T) {
 			hub := newBatchTestHub("en", true, assistant.Device{ID: "server", Name: "Server", Home: "/home/dev", Online: true})

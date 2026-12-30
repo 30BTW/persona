@@ -927,6 +927,7 @@
   "change_supervision_digest_enabled": "Unified supervision digest: {before} → {after}",
   "title_supervision_direction_denoise": "Denoise parallel direction notices",
   "change_supervision_direction_denoise": "Denoise parallel direction notices: {before} → {after}",
+  "title_direction_decisions_wait": "Priority and acceptance decisions wait for you",
   "title_spending_cap": "API spending cap",
   "change_spending_cap": "API spending cap: {before} → {after}",
   "title_workflow_budget": "Workflow budget policy",

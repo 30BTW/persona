@@ -59,7 +59,7 @@ func outsideErr(status int, code string, err error) error {
 
 var errOutsideDecisionPending = i18n.Err("assistant-todos.outside_decision_pending")
 
-func outsideView(rec *acceptance.OutsideDecision) assistantwire.OutsideDecision {
+func outsideView(rec *acceptance.OutsideDecision, waits bool) assistantwire.OutsideDecision {
 	a := &rec.Ask
 	out := assistantwire.OutsideDecision{
 		ID: assistantwire.OutsideDecisionID(rec.ID), TodoID: wireids.TodoID(rec.TodoID),
@@ -71,7 +71,7 @@ func outsideView(rec *acceptance.OutsideDecision) assistantwire.OutsideDecision 
 	for i, o := range a.Options {
 		out.Options = append(out.Options, assistantwire.OutsideDecisionOption{ID: assistantwire.OutsideDecisionOptionID(o.ID), Label: o.Label, LeadsTo: fullOptionLeadsTo(a, i)})
 	}
-	if a.DefaultAllowed && a.Reversible && !acceptance.NeverDefault(a.WhyOwner) && !a.Deadline.IsZero() && (a.DueAt.IsZero() || a.ByDefault) {
+	if a.DefaultAllowed && a.Reversible && !acceptance.NeverDefault(a.WhyOwner) && !a.Deadline.IsZero() && (a.DueAt.IsZero() && !waits || a.ByDefault) {
 		out.Default = defaultTaken
 		out.Deadline = a.Deadline
 	}
@@ -88,8 +88,8 @@ func outsideView(rec *acceptance.OutsideDecision) assistantwire.OutsideDecision 
 	return out
 }
 
-func outsideReply(rec *acceptance.OutsideDecision, inserted bool) assistantwire.OutsideDecisionReply {
-	view := outsideView(rec)
+func (s *Service) outsideReply(ctx context.Context, rec *acceptance.OutsideDecision, inserted bool) assistantwire.OutsideDecisionReply {
+	view := outsideView(rec, s.directionDecisionWaits(ctx, rec.Ask.WhyOwner))
 	if rec.Action != nil {
 		receipt := rec.Action.Receipt
 		view = assistantwire.OutsideDecision{ID: view.ID, AskTodoID: view.AskTodoID, State: view.State, CreatedAt: view.CreatedAt}
@@ -299,7 +299,7 @@ func (o *outsideRaise) Open(ctx context.Context) (none acceptance.OutsideDecisio
 		CostOfWaiting: d.CostOfWaiting, CostOfWaitingFull: d.CostOfWaitingFull,
 		Reversible: *in.Reversible, OutsideID: id, OutsideSource: caller.name, OutsideKind: string(caller.kind),
 		OutsideBackground: background, DefaultAllowed: allowDefault, From: &assistantwire.TodoDecisionOrigin{At: now, ByAssistant: true}}
-	if allowDefault && a.Reversible && !acceptance.NeverDefault(a.WhyOwner) {
+	if allowDefault && a.Reversible && !acceptance.NeverDefault(a.WhyOwner) && !s.directionDecisionWaits(ctx, a.WhyOwner) {
 		a.Deadline = now.Add(decisionDefaultAfter)
 	}
 	if action != nil {
@@ -481,7 +481,7 @@ func (s *Service) outsideDecisionRoutes() {
 			if err != nil {
 				return nil, err
 			}
-			return outsideReply(&rec, inserted), nil
+			return s.outsideReply(r.Context(), &rec, inserted), nil
 		},
 		func(w http.ResponseWriter) {
 			writeTypedNothing(w, http.StatusBadRequest, "invalid_decision", errActionRequest)
@@ -498,7 +498,7 @@ func (s *Service) outsideDecisionRoutes() {
 			if err != nil {
 				return nil, err
 			}
-			return outsideReply(&rec, false), nil
+			return s.outsideReply(r.Context(), &rec, false), nil
 		}, writeOutsideError)
 	}
 	s.handle("GET /api/v1/decisions/{id}", byID(s.outsideForCaller))

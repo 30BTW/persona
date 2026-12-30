@@ -80,6 +80,7 @@ const ANCHORED_CATEGORIES = {
     "delivery-gate",
     "accept-goal-landing-check", "accept-unlanded-followup", "handoff-requires-structure",
     "stale-todo-enabled", "stale-todo-after-minutes", "stale-todo-brief-after-minutes", "stale-todo-owner-after-minutes",
+    "direction-decisions-wait",
     "orchestration-policy", "prompt-runtime-slim", "prompt-context-dedup", "prompt-worker-slim", "schedule-conclusion-relay",
     "schedule-launcher-fallback",
     "claude-interactive", "triage", "triage-decide", "triage-auto-continue",

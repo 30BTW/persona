@@ -43,6 +43,7 @@ const (
 	RuleSuggestionsEnabledKey         = "assistant.rule_suggestions_enabled"
 	SupervisionDigestEnabledKey       = "assistant.supervision_digest_enabled"
 	SupervisionDirectionDenoiseKey    = "assistant.supervision_direction_denoise"
+	DirectionDecisionsWaitKey         = "assistant.direction_decisions_wait"
 	SpendingCapSettingToolKey         = "assistant.spending_cap"
 	WorkflowBudgetSettingToolKey      = "assistant.workflow_budget"
 )
@@ -100,6 +101,7 @@ func BindAllLabsAndExtra[P, C, T any](
 		c.profileBoolEntry(RuleSuggestionsEnabledKey, "rule_suggestions_enabled", b("rule_suggestions_enabled"), true),
 		c.profileBoolEntry(SupervisionDigestEnabledKey, "supervision_digest_enabled", b("supervision_digest_enabled"), false),
 		c.profileBoolEntry(SupervisionDirectionDenoiseKey, "supervision_direction_denoise", b("supervision_direction_denoise"), false),
+		c.profileBoolEntry(DirectionDecisionsWaitKey, "direction_decisions_wait", b("direction_decisions_wait"), false),
 	)
 	out := make([]T, 0, len(entries)+3)
 	for _, entry := range entries {

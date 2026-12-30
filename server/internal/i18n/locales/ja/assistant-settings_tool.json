@@ -927,6 +927,7 @@
   "change_supervision_digest_enabled": "統合監督ダイジェスト：{before} → {after}",
   "title_supervision_direction_denoise": "同一方向の重複通知をまとめる",
   "change_supervision_direction_denoise": "同一方向の重複通知をまとめる：{before} → {after}",
+  "title_direction_decisions_wait": "優先度と受け入れの判断は自分の回答を待つ",
   "title_spending_cap": "API 利用額上限",
   "change_spending_cap": "API 利用額上限：{before} → {after}",
   "title_workflow_budget": "ワークフロー予算ポリシー",

@@ -119,6 +119,7 @@
   "dictation_transcription_extension": "x",
   "dictation_transcription_install": "x",
   "dictation_transcription_mode": "x",
+  "direction_decisions_wait": true,
   "direction_idle_hours": 7,
   "dispatch_policy": {
     "rules": [

@@ -175,6 +175,7 @@ const fullAssistantProfile = {
   stale_todo_after_minutes: 1440,
   stale_todo_brief_after_minutes: 4320,
   stale_todo_owner_after_minutes: 10080,
+  direction_decisions_wait: false,
   delivery_gate: "merged",
   orchestration_policy: "guided",
   claude_interactive: false,
@@ -657,6 +658,32 @@ describe("Settings v2 AutomationPage", () => {
     });
     await flush();
     expect(puts.some((body) => body.stale_todo_brief_after_minutes === 0)).toBe(false);
+  });
+
+  it("keeps priority and acceptance decisions waiting only once the hub confirms the switch", async () => {
+    const puts: Record<string, unknown>[] = [];
+    let confirms = false;
+    installApiMock((_url, body) => {
+      puts.push(body);
+      return { ...fullAssistantProfile, ...(confirms ? body : {}) };
+    });
+    history.replaceState(null, "", "/settings?tab=automation#direction-decisions-wait");
+    await act(async () => {
+      root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>);
+    });
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+
+    const toggle = host.querySelector<HTMLButtonElement>('[data-settings-row="direction-decisions-wait"] [role="switch"]')!;
+    expect(toggle.getAttribute("aria-label")).toBe(t("settings-assistantsettings.direction_decisions_wait"));
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    for (const expected of ["false", "true"]) {
+      await act(async () => toggle.click());
+      await flush();
+      expect(toggle.getAttribute("aria-checked")).toBe(expected);
+      confirms = true;
+    }
+    expect(puts).toEqual([{ direction_decisions_wait: true }, { direction_decisions_wait: true }]);
   });
 
   it("switches orchestration policy between the two tiers with explicit autonomous confirmation and one-click downgrade", async () => {
@@ -1568,6 +1595,76 @@ describe("Settings v2 Automation expert folds", () => {
     expect(location.search + location.hash).toBe("?tab=automation#supervision-digest");
     expectAutomationGroupOpen("advanced-automation", true);
     expect(automationGroup("advanced-automation").querySelector('[data-settings-row="supervision-digest"]')!.closest("[inert]")).toBeNull();
+  });
+
+  /** Searches the settings for the priority and acceptance decision switch. */
+  const searchDecisionsWait = async () => {
+    const search = host.querySelector<HTMLInputElement>("[data-settings-search-input]")!;
+    const type = async (text: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(search, text);
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await flush();
+    };
+    await type("");
+    await type(t("settings-assistantsettings.direction_decisions_wait"));
+    return [...host.querySelectorAll<HTMLButtonElement>(".sv2-search-result")]
+      .find((button) => button.textContent?.includes(t("settings-assistantsettings.direction_decisions_wait")));
+  };
+
+  it.each([true, false])("finds the priority and acceptance decision switch only on a hub that has it: %s", async (has) => {
+    await initI18n("zh-Hans");
+    installApiMock();
+    const { direction_decisions_wait, ...older } = fullAssistantProfile;
+    Object.assign(getState(), { assistant: has ? { ...older, direction_decisions_wait } : older });
+    await renderAutomation("/settings");
+    const result = await searchDecisionsWait();
+    expect(Boolean(result)).toBe(has);
+    if (!result) return;
+    await act(async () => result.click());
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    expect(location.search + location.hash).toBe("?tab=automation#direction-decisions-wait");
+    expectAutomationGroupOpen("advanced-automation", true);
+    expect(automationGroup("advanced-automation").querySelector('[data-settings-row="direction-decisions-wait"]')!.closest("[inert]")).toBeNull();
+  });
+
+  it.each([true, false])("finds the decision switch of the page just read, not of an older cached profile: %s", async (has) => {
+    await initI18n("zh-Hans");
+    const { direction_decisions_wait, ...older } = fullAssistantProfile;
+    const newer = { ...older, direction_decisions_wait };
+    installApiMock(undefined, { profile: has ? newer : older });
+    Object.assign(getState(), { assistant: has ? older : newer });
+    await renderAutomation();
+    await expandAutomationGroup("advanced-automation");
+    expect(Boolean(host.querySelector('[data-settings-row="direction-decisions-wait"]'))).toBe(has);
+    expect(Boolean(await searchDecisionsWait())).toBe(has);
+  });
+
+  it.each([true, false])("does not find the decision switch of another assistant until its own profile has it: %s", async (has) => {
+    await initI18n("zh-Hans");
+    const { direction_decisions_wait, ...older } = fullAssistantProfile;
+    const baseFetch = installApiMock();
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).split("?")[0].endsWith("/assistant") && new Headers(init?.headers).get("X-Persona-Manager") === "work") {
+        return json({ ...older, ...(has ? { direction_decisions_wait } : {}), manager: "work" });
+      }
+      return baseFetch(input, init);
+    }));
+    // The current assistant has the setting. The one in the address has not been read.
+    Object.assign(getState(), { assistant: { ...fullAssistantProfile } });
+    await renderAutomation("/settings?manager=work");
+    expect(await searchDecisionsWait()).toBeUndefined();
+    await act(async () => navigate("/settings?tab=automation&manager=work"));
+    await act(async () => vi.dynamicImportSettled());
+    await flush();
+    const result = await searchDecisionsWait();
+    expect(Boolean(result)).toBe(has);
+    if (!result) return;
+    await act(async () => result.click());
+    await flush();
+    expect(location.search + location.hash).toBe("?tab=automation&manager=work#direction-decisions-wait");
   });
 
   it("reveals every expert fold when Modified only selects Automation", async () => {

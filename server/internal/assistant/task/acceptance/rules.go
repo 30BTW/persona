@@ -5,11 +5,13 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/acceptfeedback"
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/cardburst"
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // Task is what the rounds' rules read of a to-do, as the caller last read it. The zero Task is one that is not known.
@@ -142,6 +144,25 @@ func (a *Ask) toldByBriefing() {
 // NeverDefault: a decision of this why_owner is never taken by default: it cannot be undone, or other people will see it.
 func NeverDefault(why string) bool {
 	return why == cardburst.WhyIrreversible || why == cardburst.WhyVisible
+}
+
+// NeverTaken: a has no deadline, and nothing but the owner's answer ends it. Waits: the owner keeps decisions like it
+// waiting (assistant.direction_decisions_wait). Sends: its recommendation sends a follow-up message.
+func (a *Ask) NeverTaken(waits, sends bool) bool {
+	return a.Deadline.IsZero() && (waits || sends || a.IsFindingDrop() || permconfirm.GrantsByPress(a.Options, a.Recommend) ||
+		NeverDefault(a.WhyOwner) || !a.RaisedAt.IsZero() || a.OutsideID != "" && !a.DefaultAllowed)
+}
+
+// DeadlineText is the line a's deadline adds to its card and push (askround.DecisionDeadlineText). Direction: a is about
+// priority or acceptance. Only such a decision can be reminded at its deadline and then have its setting switched off, so
+// only its line reads the handled deadline; every other kind keeps the line it had.
+func (a *Ask) DeadlineText(l i18n.Lang, loc *time.Location, now time.Time, manual, direction, waits bool) string {
+	handled := time.Time{}
+	if direction {
+		handled = a.DueAt
+	}
+	return askround.DecisionDeadlineText(l, loc, a.Deadline, handled, now, manual, a.Reversible && !a.IsFindingDrop(),
+		permconfirm.GrantsByPress(a.Options, a.Recommend), waits)
 }
 
 // IsFindingDrop says that a asks whether to drop investigation findings.

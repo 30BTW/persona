@@ -40,6 +40,7 @@ const (
 	NoWaitDeadline     = "its deadline is within 12 hours"
 	NoWaitBriefingSoon = "no daily briefing is due within 24 hours"
 	NoWaitBriefingTime = "no daily briefing is due at least 12 hours before its deadline"
+	NoWaitBriefingDay  = "no daily briefing is due at least 12 hours before it goes back to you after a day"
 	NotKept            = "it could not be kept as held"
 )
 
@@ -100,10 +101,14 @@ func Waits(deadline time.Time, reversible, neverDefaultWhy bool, briefingDue, no
 
 // NoWaitReason is reason (Waits) for a decision whose recommendation only the owner's press can grant (grants) and that
 // is not irreversible or visible to others besides: its own deadline does not keep it from waiting because it cannot be
-// undone, but because it only reminds. Without a deadline its why_owner is what keeps it from waiting.
+// undone, but because it only reminds. Without a deadline its why_owner is what keeps it from waiting. One the owner
+// keeps waiting (assistant.direction_decisions_wait) was held to the ordinary 24 hours but has no deadline to name.
 func NoWaitReason(reason string, deadline time.Time, grants bool) string {
-	if grants && !deadline.IsZero() && reason == NoWaitNeverDefault {
+	switch {
+	case grants && !deadline.IsZero() && reason == NoWaitNeverDefault:
 		return NoWaitGrant
+	case deadline.IsZero() && reason == NoWaitBriefingTime:
+		return NoWaitBriefingDay
 	}
 	return reason
 }

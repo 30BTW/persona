@@ -103,7 +103,7 @@ func (s *Service) nodeAnswer(ctx context.Context, machine, method string, params
 		if err != nil {
 			return outsideErrorReply(err), true, nil
 		}
-		return outsideReply(&rec, inserted), true, nil
+		return s.outsideReply(ctx, &rec, inserted), true, nil
 	case assistantwire.DecisionGetMethod.Name, assistantwire.DecisionWithdrawMethod.Name:
 		var p assistantwire.OutsideDecisionIDParams
 		if err := json.Unmarshal(params, &p); err != nil || p.ID == "" {
@@ -120,7 +120,7 @@ func (s *Service) nodeAnswer(ctx context.Context, machine, method string, params
 		if err != nil {
 			return outsideErrorReply(err), true, nil
 		}
-		return outsideReply(&rec, false), true, nil
+		return s.outsideReply(ctx, &rec, false), true, nil
 	case models.NodeLaunchersPull: // a provider's secrets for this computer (models_launchers_scope.go): the connection's machine decides
 		out, err := s.models().PullLauncher(ctx, machine, params)
 		return out, true, err

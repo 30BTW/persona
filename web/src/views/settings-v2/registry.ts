@@ -132,6 +132,7 @@ export function searchV2Settings(
   hasWebShells?: boolean,
   taskWorkspace?: boolean,
   features?: readonly FeatureDecision[] | null,
+  hasDirectionDecisionsWait?: boolean,
 ): { categories: V2CategoryMeta[]; items: V2SearchResult[] } {
   const q = rawQuery.trim().toLocaleLowerCase();
   const compact = norm(rawQuery);
@@ -164,7 +165,7 @@ export function searchV2Settings(
     }
   }
 
-  const shared = searchSettings(rawQuery, hasInboxSources, hasWebShells, features);
+  const shared = searchSettings(rawQuery, hasInboxSources, hasWebShells, features, hasDirectionDecisionsWait);
   for (const g of shared.groups) {
     const url = new URL(`/settings?tab=${encodeURIComponent(g.tab)}${g.anchor ? `#${encodeURIComponent(g.anchor)}` : ""}`, "https://example.invalid");
     const route = resolveSettingsV2Route(url, { taskWorkspace });
@@ -208,7 +209,7 @@ export function detectModifiedCategories(
     }
     if (assistant.main_tasks_quiet === false || assistant.idle_auto_rotate === true) modified.add("general");
     if (assistant.auto_supervision_mode && assistant.auto_supervision_mode !== "all") modified.add("automation");
-    if (assistant.supervision_digest_enabled === true) modified.add("automation");
+    if (assistant.supervision_digest_enabled === true || assistant.direction_decisions_wait === true) modified.add("automation");
     if (assistant.stale_todo_enabled === false
       || assistant.stale_todo_after_minutes !== undefined && assistant.stale_todo_after_minutes !== 1440
       || assistant.stale_todo_brief_after_minutes !== undefined && assistant.stale_todo_brief_after_minutes !== 4320

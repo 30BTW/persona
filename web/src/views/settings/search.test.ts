@@ -333,6 +333,16 @@ describe("the settings search's index", () => {
     }));
   });
 
+  it("hides the priority and acceptance decision switch on a hub without the setting", () => {
+    const { t, searchSettings } = english;
+    const label = t("settings-assistantsettings.direction_decisions_wait");
+    const found = (supported?: boolean) => searchSettings(label, false, false, null, supported).groups.some((g) => g.anchor === "direction-decisions-wait");
+    expect([found(false), found(true), found()]).toEqual([false, true, true]);
+    // Only that entry goes.
+    expect(searchSettings(t("settings-assistantsettings.stale_todo_enabled"), false, false, null, false).groups)
+      .toContainEqual(expect.objectContaining({ anchor: "stale-todo-enabled" }));
+  });
+
   it("hides the Web Shell search entry until at least one web_shells extension is installed", () => {
     const { t, searchSettings } = english;
     const label = t("settings-webshell.label");

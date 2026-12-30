@@ -246,7 +246,7 @@ personad decision get <decision-id>
 personad decision withdraw <decision-id>
 ```
 
-A raise document contains the required question and its context, 2–4 options with outcomes, a recommendation, why only the owner can decide, the cost of waiting and reversibility. `todo_id` optionally associates it with an existing open to-do; omit it for a standalone decision. `ref` is an optional stable idempotency key for safe retries. `allow_default:false` opts this decision out of the normal reversible 24-hour recommendation default; omitting it keeps that default, and irreversible or visible-to-others decisions never default.
+A raise document contains the required question and its context, 2–4 options with outcomes, a recommendation, why only the owner can decide, the cost of waiting and reversibility. `todo_id` optionally associates it with an existing open to-do; omit it for a standalone decision. `ref` is an optional stable idempotency key for safe retries. `allow_default:false` opts this decision out of the normal reversible 24-hour recommendation default; omitting it keeps that default, and irreversible or visible-to-others decisions never default. Priority and acceptance decisions do not default either while the owner has the opt-in setting `assistant.direction_decisions_wait` on (off by default); `default` in the reply says which holds.
 
 ```json
 {

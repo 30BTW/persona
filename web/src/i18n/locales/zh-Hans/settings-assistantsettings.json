@@ -513,6 +513,8 @@
   "stale_todo_brief_hint": "默认 4320 分钟（72 小时）。达到后列入早晚报的停滞事项；必须不小于主管阈值、不大于升级阈值。",
   "stale_todo_owner": "升级给你的等待时间",
   "stale_todo_owner_hint": "默认 10080 分钟（7 天）。达到后直接提醒你决定下一步；必须不小于早报阈值。三档均可设为 1–10080 分钟。",
+  "direction_decisions_wait": "优先级和验收决定等我回答",
+  "direction_decisions_wait_hint": "默认关闭。可撤回的任务决定没有得到回答时，24 小时后或到截止时间会按推荐选项执行。开启后，优先级和验收类决定会一直等你回答，截止时间只用来提醒。",
   "memory_title": "标题",
   "memory_category": "分类",
   "memory_content": "内容",

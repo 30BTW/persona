@@ -25,34 +25,25 @@ var decisionSweepEvery = time.Minute
 // askInlineSlack is how early before its deadline an ask_user card may end and still be answered with its default by the tool itself (the card is set to end at the deadline). A variable for the tests.
 var askInlineSlack = 5 * time.Second
 
-// deadlineText is the line a decision with a deadline adds to its card and push ("" without one).
-func deadlineText(l i18n.Lang, loc *time.Location, deadline time.Time, reversible bool, now time.Time) string {
-	return askround.DeadlineText(l, loc, deadline, reversible, now)
-}
-
 // Older task decisions may recommend an action only the owner can perform. Outside decisions deliver the option to its source, so the source's label does not make it a hub terminal action.
 func manualTerminalRecommendation(a *acceptance.Ask, agents []TodoAgent) bool {
 	return a.OutsideID == "" && a.IsDecision() && terminalResumeLabel(a.Recommend, agents)
 }
 
-func askDeadlineText(a *acceptance.Ask, l i18n.Lang, loc *time.Location, now time.Time, agents []TodoAgent) string {
-	if !a.Deadline.IsZero() && manualTerminalRecommendation(a, agents) {
-		args := i18n.Args{"when": a.Deadline.In(loc).Format("01-02 15:04")}
-		if now.Before(a.Deadline) {
-			return i18n.T(l, "assistant-reports.deadline_manual_resume", args)
-		}
-		return i18n.T(l, "assistant-reports.deadline_manual_resume_overdue", args)
-	}
-	return askround.CardDeadlineText(l, loc, a.Deadline, a.Reversible && !a.IsFindingDrop(), grantsByPress(a.Options, a.Recommend), now)
+// directionDecisionWaits says the owner keeps a decision with this why_owner waiting (assistant.direction_decisions_wait, #49379): one about priority or acceptance is not taken by default, and its deadline only reminds. It is read when a decision is raised, shown and due, so a switch covers the ones already waiting. Not acceptance.NeverDefault: the decision can still be undone, and every other rule about it stays.
+func (s *Service) directionDecisionWaits(ctx context.Context, why string) bool {
+	return decisionCardSource(why) == cardDecisionDirection && set(s.settings(ctx).DirectionDecisionsWait)
+}
+
+func askDeadlineText(a *acceptance.Ask, l i18n.Lang, loc *time.Location, now time.Time, agents []TodoAgent, waits bool) string {
+	return a.DeadlineText(l, loc, now, manualTerminalRecommendation(a, agents), decisionCardSource(a.WhyOwner) == cardDecisionDirection, waits)
 }
 
 // sweepDecisionDeadlines handles every decision whose deadline passed unanswered: the supervised tasks' and the questions' that became to-dos.
 func (s *Service) sweepDecisionDeadlines(now time.Time) {
 	s.sweepAgentDecisionReplies()
-	// A reversible default may fire at its deadline. Irreversible reminders older than the recheck age are held here,
-	// then the age sweep returns those facts to the supervisor before any held-decision push can reach the owner.
-	s.sweepTaskDeadlines(now)
-	s.sweepDecisionAges(now)
+	// A reversible default may fire at its deadline. Irreversible reminders older than the recheck age are held here, then the age sweep returns those facts to the supervisor before any held-decision push can reach the owner.
+	s.sweepDecisionAges(now, s.sweepTaskDeadlines(now)...)
 	s.sweepWaitingDecisions(now)
 	s.sweepAskDeadlines(now)
 }
@@ -68,8 +59,8 @@ func (s *Service) goSweepDecisionDeadlines(now time.Time) {
 	}()
 }
 
-// sweepTaskDeadlines: a reversible decision past its deadline takes its recommendation (acceptTryAs, by default); one that cannot be taken by the hub is marked handled and reminded once (remindOverdue).
-func (s *Service) sweepTaskDeadlines(now time.Time) {
+// sweepTaskDeadlines: a reversible decision past its deadline takes its recommendation (acceptTryAs, by default); one that cannot be taken by the hub is marked handled and reminded once (remindOverdue), unless it goes back to its supervisor now. It returns the tasks whose default is due but waits for the settings to be read (handleTaskDeadline).
+func (s *Service) sweepTaskDeadlines(now time.Time) (unread []string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	if err := s.ensureTodosLoaded(ctx); err != nil {
@@ -84,12 +75,15 @@ func (s *Service) sweepTaskDeadlines(now time.Time) {
 		if f := s.deadlineDefaultHook; f != nil {
 			f(id)
 		}
-		s.handleTaskDeadline(ctx, id, due[id], now)
+		if s.handleTaskDeadline(ctx, id, due[id], now) {
+			unread = append(unread, id)
+		}
 	}
+	return unread
 }
 
-// handleTaskDeadline rechecks the to-do and the selected round under the same action lock as a card answer. Keep the lock through delivery so an answer or replacement review cannot slip between recording a deadline and its reminder.
-func (s *Service) handleTaskDeadline(ctx context.Context, id string, asked, now time.Time) {
+// handleTaskDeadline rechecks the to-do and the selected round under the same action lock as a card answer. Keep the lock through delivery so an answer or replacement review cannot slip between recording a deadline and its reminder. Unread: the default of a priority or acceptance decision is due, but no settings were read since the manager started, so whether the owner keeps it waiting (directionDecisionWaits) is not known. Nothing about the round changes then, however long that lasts: no default, no reminder, and not handed back for its age, which would end its default (sweepDecisionAges skips it). It stays with the owner, who can answer it. The first sweep that reads the settings does what they say.
+func (s *Service) handleTaskDeadline(ctx context.Context, id string, asked, now time.Time) (unread bool) {
 	turn := s.accept.BeginTurn(id)
 	defer turn.End()
 	if s.supervisorSettlePending(id, now) {
@@ -100,10 +94,11 @@ func (s *Service) handleTaskDeadline(ctx context.Context, id string, asked, now 
 		return
 	}
 	a, due, takes := s.accept.DefaultDue(ctx, id, asked, now, taskFacts(t))
-	if !due {
-		return
+	if !due || takes && decisionCardSource(a.WhyOwner) == cardDecisionDirection && s.ensureSettingsReadable(ctx) != nil {
+		return due
 	}
-	if takes && !manualTerminalRecommendation(&a, t.Agents) {
+	waits := takes && s.directionDecisionWaits(ctx, a.WhyOwner)
+	if takes && !waits && !manualTerminalRecommendation(&a, t.Agents) {
 		result, err := s.acceptTryAsDismissalLocked(ctx, id, "", asked, true)
 		switch {
 		case err != nil:
@@ -115,21 +110,19 @@ func (s *Service) handleTaskDeadline(ctx context.Context, id string, asked, now 
 		}
 		return
 	}
-	if decisionRecheckDue(&a, now) { // non-executable defaults wait for fresh facts before reminding the owner
-		return
+	dismissed, dismissErr := s.dismissals.Dismissed(ctx, t.ID, currentDecisionReview(t))
+	if !waits && (dismissErr != nil || dismissed || decisionRecheckDue(&a, now)) {
+		return // non-executable defaults wait for fresh facts before reminding the owner; Don't handle silences this reminder, too
 	}
-	if dismissed, err := s.dismissals.Dismissed(ctx, t.ID, currentDecisionReview(t)); err != nil || dismissed {
-		return // Don't handle silences this reminder, too.
-	}
-	handled, err := s.accept.DeadlineHandled(ctx, id, asked, now, taskFacts(t))
-	if err != nil {
-		s.logf("task %s: deadline: save: %v", id, err)
-	}
-	if !handled {
-		return
+	if handled, err := s.accept.DeadlineHandled(ctx, id, asked, now, taskFacts(t)); !handled || dismissErr != nil || dismissed || waits && s.decisionGoesBack(ctx, &t, &a, now) {
+		if err != nil {
+			s.logf("task %s: deadline: save: %v", id, err)
+		}
+		return // one that waits is handled even without a reminder: switching the setting off later takes nothing
 	}
 	s.logf("task %s: deadline passed without an executable default: reminded, not taken", id)
 	s.remindOverdue(ctx, id, asked, now)
+	return false
 }
 
 // remindOverdue reminds the owner of task id's decision that cannot be undone and is past its deadline: the decision push again (it says it is overdue), and its card again when it had one.

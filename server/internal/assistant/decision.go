@@ -299,14 +299,8 @@ func backgroundText(l i18n.Lang, loc *time.Location, a *acceptance.Ask) string {
 	return permconfirm.DecisionBackgroundText(l, loc, a.OutsideID, string(outsideKind(a)), a.OutsideSource, a.OutsideBackground, a.Stands, a.From, briefs.ByLeader, briefs.ByRoutine, briefs.ByHub)
 }
 
-// neverTaken: decision a has no deadline, and nothing but the owner's answer ends it.
-func neverTaken(a *acceptance.Ask) bool {
-	return a.Deadline.IsZero() && (a.IsFindingDrop() || grantsByPress(a.Options, a.Recommend) || acceptance.NeverDefault(a.WhyOwner) ||
-		optionFollowUpMessage(a, 0) != nil || !a.RaisedAt.IsZero() || a.OutsideID != "" && !a.DefaultAllowed)
-}
-
 // decisionLines are what a decision adds to its push and its card below the verdict and the recommendation: the background, each option with what it leads to, what waiting costs, and that it is never taken by default.
-func decisionLines(l i18n.Lang, loc *time.Location, a *acceptance.Ask) []string {
+func decisionLines(l i18n.Lang, loc *time.Location, a *acceptance.Ask, waits bool) []string {
 	if !a.IsDecision() {
 		return nil
 	}
@@ -314,7 +308,7 @@ func decisionLines(l i18n.Lang, loc *time.Location, a *acceptance.Ask) []string 
 	if a.VisualEvidence.HasAny() {
 		visual = formatVisualEvidencePlain(l, a.VisualEvidence)
 	}
-	return permconfirm.DecisionLines(l, backgroundText(l, loc, a), a.Options, a.CostOfWaiting, neverTaken(a), func(i int) string {
+	return permconfirm.DecisionLines(l, backgroundText(l, loc, a), a.Options, a.CostOfWaiting, a.NeverTaken(waits, optionFollowUpMessage(a, 0) != nil), func(i int) string {
 		if o := a.Options[i]; len(o.DropsFindings) > 0 {
 			return decisionformat.FindingDropNotice(l, i, o)
 		}
@@ -863,6 +857,11 @@ func decisionRecheckDue(a *acceptance.Ask, now time.Time) bool {
 	return agedTaskDecision(a, now) && a.Recommend != "" && a.Check != parkDelayCheck && a.RaisedAt.IsZero()
 }
 
+// decisionGoesBack: a goes back to its supervisor at now: it is due, the owner had time to answer it (WithOwner), and its supervisor hears of it. Under /stop signal would drop it (#3308): the owner keeps the decision until they speak.
+func (s *Service) decisionGoesBack(ctx context.Context, t *Todo, a *acceptance.Ask, now time.Time) bool {
+	return decisionRecheckDue(a, now) && !a.Unpushed && !directionwake.WithOwner(a.WaitFacts(), a.PushedAt, now) && !s.reporterStopped(ctx, t.Origin)
+}
+
 // ---- old and unanswerable decisions ----
 
 // markDecisionRecheck records the owner-facing hand-back at at on the same review round, or takes it back (at zero). A newer review that has not yet replaced its ask cannot be marked by an older sweep. The ask write follows; if that write fails, the projection fails closed (hidden) and the next sweep retries it before any signal or push goes out.
@@ -897,7 +896,7 @@ func (s *Service) markDecisionRecheck(ctx context.Context, id string, asked, at 
 }
 
 // sweepDecisionAges returns decisions older than decisionRecheckAfter to their supervisor once, one that waited for a briefing not before the owner was told of it and had time to answer (WithOwner). Until a fresh review re-issues one, its old facts leave every owner queue and cannot be answered, defaulted or pushed again; one its supervisor leaves there comes back to the owner as it was (RaiseAgain), without a default, and is pushed by sweepWaitingDecisions. A persisted recheck from an older release gets the matching review marker without another signal.
-func (s *Service) sweepDecisionAges(now time.Time) {
+func (s *Service) sweepDecisionAges(now time.Time, unread ...string) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	for _, w := range s.acceptanceRounds(ctx, true) {
@@ -905,7 +904,7 @@ func (s *Service) sweepDecisionAges(now time.Time) {
 		if !a.IsDecision() || a.AgentReply != nil {
 			continue
 		}
-		t, known := s.todoNow(w.todo)
+		t, _ := s.todoNow(w.todo)
 		if a.StoryRefresh && a.AcceptedAt.IsZero() && !a.RaisedAt.IsZero() && a.RecheckAt.IsZero() {
 			s.updateRaisedAskCards(ctx, w.todo, a)
 			continue
@@ -917,10 +916,8 @@ func (s *Service) sweepDecisionAges(now time.Time) {
 		case !a.RecheckAt.IsZero():
 			s.markDecisionRecheck(ctx, w.todo, a.AskedAt, a.RecheckAt)
 			continue
-		case !decisionRecheckDue(&a, now) || a.Unpushed || directionwake.WithOwner(a.WaitFacts(), a.PushedAt, now):
+		case slices.Contains(unread, w.todo) || !s.decisionGoesBack(ctx, &t, &a, now):
 			continue
-		case known && s.reporterStopped(ctx, t.Origin):
-			continue // signal would drop it under /stop (#3308): the owner keeps the decision until they speak
 		}
 		turn := s.accept.BeginTurn(w.todo)
 		if !s.markDecisionRecheck(ctx, w.todo, a.AskedAt, at) {
@@ -944,8 +941,9 @@ func (s *Service) sweepDecisionAges(now time.Time) {
 		}
 		s.todoPushOver(w.todo)
 		s.logf("task %s: its decision waited %s: back to its supervisor to confirm it", w.todo, schedule.HumanDuration(now.Sub(a.AskedAt)))
-		s.signal(superviseSignal{Todo: w.todo, Kind: sigRecheck, Key: "recheck@" + a.AskedAt.UTC().Format(time.RFC3339Nano),
-			Minutes: int(now.Sub(a.AskedAt).Minutes()), Decision: s.signalDecision(ctx, &a)})
+		d := s.signalDecision(ctx, &a)
+		d.NeverDefault = d.NeverDefault || s.directionDecisionWaits(ctx, a.WhyOwner) // not on a fixed answer: "You decide" still decides one
+		s.signal(superviseSignal{Todo: w.todo, Kind: sigRecheck, Key: "recheck@" + a.AskedAt.UTC().Format(time.RFC3339Nano), Minutes: int(now.Sub(a.AskedAt).Minutes()), Decision: d})
 	}
 }
 

@@ -927,6 +927,7 @@
   "change_supervision_digest_enabled": "统一监工摘要：{before} → {after}",
   "title_supervision_direction_denoise": "合并同方向并行任务的重复提醒",
   "change_supervision_direction_denoise": "合并同方向并行任务的重复提醒：{before} → {after}",
+  "title_direction_decisions_wait": "优先级和验收决定等我回答",
   "title_spending_cap": "API 费用上限",
   "change_spending_cap": "API 费用上限：{before} → {after}",
   "title_workflow_budget": "工作流预算策略",

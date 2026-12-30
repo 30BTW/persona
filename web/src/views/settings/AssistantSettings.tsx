@@ -180,6 +180,8 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile, Todos
   stale_todo_after_minutes?: number;
   stale_todo_brief_after_minutes?: number;
   stale_todo_owner_after_minutes?: number;
+  /** Priority and acceptance decisions are never taken by default (#49379), off by default; absent from a hub before it. */
+  direction_decisions_wait?: boolean;
   /** Three-tier PR/Issue delivery closeout gate (#12034): "off", "merged" (default), or "live"; unset from a hub before it. */
   delivery_gate?: string;
   /** Optional Hub GitHub authentication status for PR delivery checks (read-only; omitted on older hubs). */
@@ -260,6 +262,7 @@ const ADVANCED_AUTOMATION_ANCHORS = new Set([
   "supervision-digest", "supervision-batch-minutes", "supervision-todo-interval-minutes", "supervision-dedup-window-minutes",
   "delivery-gate", "orchestration-policy", "claude-interactive", "cache-keepalive", "work-guide",
   "stale-todo-enabled", "stale-todo-after-minutes", "stale-todo-brief-after-minutes", "stale-todo-owner-after-minutes",
+  "direction-decisions-wait",
 ]);
 const CACHE_KEEPALIVE_DEFAULTS = { cache_keepalive: false, cache_keepalive_minutes: 55, cache_keepalive_max: 24 } as const;
 const ROTATION_LIMITS = [
@@ -986,6 +989,23 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
     }
   };
 
+  const [decisionsWaitBusy, setDecisionsWaitBusy] = useState(false);
+  // The switch goes back unless the hub says it saved this value: a page that says "waits" must not hide a default.
+  const setDecisionsWait = async (on: boolean) => {
+    const before = info?.direction_decisions_wait;
+    setDecisionsWaitBusy(true);
+    setInfo((i) => (i ? { ...i, direction_decisions_wait: on } : i));
+    try {
+      const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { direction_decisions_wait: on } });
+      if (r.manager !== manager || r.direction_decisions_wait !== on) throw new Error(t("settings-assistantsettings.supervision_triage_unconfirmed"));
+    } catch (e) {
+      setInfo((i) => (i ? { ...i, direction_decisions_wait: before } : i));
+      toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
+    } finally {
+      setDecisionsWaitBusy(false);
+    }
+  };
+
   const [dreamingBusy, setDreamingBusy] = useState(false);
   const setMemoryDreaming = async (on: boolean) => {
     const before = info?.memory_dreaming;
@@ -1149,11 +1169,11 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
     (typeof info?.cache_keepalive_max === "number" && info.cache_keepalive_max !== CACHE_KEEPALIVE_DEFAULTS.cache_keepalive_max);
   const workGuideCustomized = info?.work_guide === false;
   const hasAdvancedAutomation = typeof info?.main_supervises_own_tasks === "boolean" || supervisionMode !== undefined ||
-    typeof info?.supervision_triage === "boolean" || supportsSupervisionDigest(info) || typeof info?.stale_todo_enabled === "boolean" || typeof info?.delivery_gate === "string" ||
+    typeof info?.supervision_triage === "boolean" || supportsSupervisionDigest(info) || typeof info?.stale_todo_enabled === "boolean" || typeof info?.direction_decisions_wait === "boolean" || typeof info?.delivery_gate === "string" ||
     typeof info?.orchestration_policy === "string" || hasPromptSlim(info) || typeof info?.claude_interactive === "boolean" ||
     cacheKeepaliveCustomized || workGuideCustomized;
   const advancedAutomationCustomized = info?.main_supervises_own_tasks === true ||
-    (supervisionMode !== undefined && supervisionMode !== "all") || info?.supervision_triage === true || info?.supervision_digest_enabled === true ||
+    (supervisionMode !== undefined && supervisionMode !== "all") || info?.supervision_triage === true || info?.supervision_digest_enabled === true || info?.direction_decisions_wait === true ||
     (typeof info?.delivery_gate === "string" && info.delivery_gate !== "merged") ||
     (typeof info?.orchestration_policy === "string" && info.orchestration_policy !== "guided") || info?.claude_interactive === true ||
     cacheKeepaliveCustomized || workGuideCustomized;
@@ -1537,6 +1557,11 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
                   </Row>
                 );
               })}
+              {typeof info.direction_decisions_wait === "boolean" && (
+                <Row anchor="direction-decisions-wait" label={t("settings-assistantsettings.direction_decisions_wait")} hint={t("settings-assistantsettings.direction_decisions_wait_hint")} wrapHint wrapLabel stackOnNarrow>
+                  <Switch on={info.direction_decisions_wait} disabled={info.manager !== manager || decisionsWaitBusy} onChange={(on) => void setDecisionsWait(on)} label={t("settings-assistantsettings.direction_decisions_wait")} />
+                </Row>
+              )}
               {typeof info.delivery_gate === "string" && (
                 <>
                   <Row label={t("settings-assistantsettings.delivery_gate")} hint={t("settings-assistantsettings.delivery_gate_hint")} wrapHint stackOnNarrow anchor="delivery-gate">

@@ -53,7 +53,7 @@
 - `can_wait`: defer to the next briefing (low cost, nobody blocked today, no deadline within 12 hours). Ignored for `irreversible` or `visible_to_others`, `reversible=false`, or no briefing in the window; default false.
 - `deadline`: a duration (`4h`) or RFC 3339, 1 minute to 30 days; needs `reversible`. Default 24 hours when reversible; none for `irreversible` or `visible_to_others`.
 - `reversible` (with `deadline`): whether `recommend` can be undone. False for delete, external, spending or production actions; such a recommendation is never taken automatically, and it must be false for `irreversible` and `visible_to_others`.
-- A reversible `needs_user` defaults to the recommendation at 24 hours or the deadline; recheck at 24 hours. Clarify owner replies without repeating the card or acting irreversibly or externally.
+- A reversible `needs_user` defaults to the recommendation at 24 hours or the deadline; recheck at 24 hours. While the owner keeps `priority` and `acceptance` decisions waiting (`assistant.direction_decisions_wait`, off by default), those never default; a deadline only reminds the owner if the round is still with them. Clarify owner replies without repeating the card or acting irreversibly or externally.
 - `note` is the decision note.
 
 ## `parked`

@@ -169,3 +169,74 @@ func TestQuestionDeadline(t *testing.T) {
 		}
 	}
 }
+
+// A decision the owner keeps waiting never says its recommendation is taken, before its deadline or after it. Every other
+// line is the one it was.
+func TestDecisionDeadlineText(t *testing.T) {
+	at := time.Date(2026, 11, 10, 9, 30, 0, 0, time.UTC)
+	before, after := at.Add(-time.Hour), at.Add(time.Hour)
+	text := func(now time.Time, manual, reversible, grants, waits bool) string {
+		return askround.DecisionDeadlineText(i18n.En, time.UTC, at, time.Time{}, now, manual, reversible, grants, waits)
+	}
+	for _, now := range []time.Time{before, after} {
+		for _, reversible := range []bool{true, false} {
+			for _, grants := range []bool{true, false} {
+				ordinary := askround.CardDeadlineText(i18n.En, time.UTC, at, reversible, grants, now)
+				if got := text(now, false, reversible, grants, false); got != ordinary {
+					t.Errorf("not kept waiting: %q, want %q", got, ordinary)
+				}
+				kept := reversible && !grants
+				if got := text(now, false, reversible, grants, true); (got != ordinary) != kept {
+					t.Errorf("kept waiting (reversible %v, grants %v): %q, ordinary %q", reversible, grants, got, ordinary)
+				}
+				if manual := text(now, true, reversible, grants, false); manual == ordinary || manual != text(now, true, reversible, grants, true) {
+					t.Errorf("a recommendation only the terminal can carry out: %q", manual)
+				}
+			}
+		}
+	}
+	if got := askround.DecisionDeadlineText(i18n.En, time.UTC, time.Time{}, time.Time{}, after, false, true, false, true); got != "" {
+		t.Errorf("no deadline: %q", got)
+	}
+	for l, want := range map[i18n.Lang][2]string{
+		i18n.En:     {"nothing is taken automatically; if it is still waiting for you then, you are reminded", "nothing was taken"},
+		i18n.ZhHans: {"到期不会自动执行", "没有自动执行"},     // i18n-ignore
+		i18n.Ja:     {"自動では実行しません", "実行していません"}, // i18n-ignore
+	} {
+		for i, now := range []time.Time{before, after} {
+			if got := askround.DecisionDeadlineText(l, time.UTC, at, time.Time{}, now, false, true, false, true); !strings.Contains(got, want[i]) || !strings.Contains(got, "11-10 09:30") {
+				t.Errorf("%s: %q, want %q", l, got, want[i])
+			}
+		}
+	}
+}
+
+// Once a deadline was handled without a default nothing is taken at it, so no line promises that, whatever the setting is
+// by then: the line and DecisionDeadline agree on "never".
+func TestDecisionDeadlineTextOnceHandled(t *testing.T) {
+	at := time.Date(2026, 11, 10, 9, 30, 0, 0, time.UTC)
+	const promise = "takes the recommendation"
+	for _, waits := range []bool{true, false} {
+		text := func(handled, now time.Time) string {
+			return askround.DecisionDeadlineText(i18n.En, time.UTC, at, handled, now, false, true, false, waits)
+		}
+		if got := text(time.Time{}, at.Add(-time.Hour)); strings.Contains(got, promise) == waits {
+			t.Errorf("not handled yet, kept waiting %v: %q", waits, got)
+		}
+		// Reminded at the deadline, and handled before it because the owner asked for the background.
+		for handled, want := range map[time.Time]string{at.Add(time.Minute): "nothing was taken", at.Add(-time.Hour): "Never taken by default"} {
+			got := text(handled, at.Add(2*time.Minute))
+			if _, def := askround.DecisionDeadline(at, handled, !waits, true, false); def != askround.DefaultNever {
+				t.Fatalf("listed as %q", def)
+			}
+			if strings.Contains(got, promise) || !strings.Contains(got, want) {
+				t.Errorf("handled at %v, kept waiting %v: %q, want %q", handled, waits, got, want)
+			}
+		}
+	}
+	for l, want := range map[i18n.Lang]string{i18n.En: "nothing was taken", i18n.ZhHans: "没有自动执行", i18n.Ja: "実行していません"} { // i18n-ignore
+		if got := askround.DecisionDeadlineText(l, time.UTC, at, at, at, false, true, false, false); !strings.Contains(got, want) || !strings.Contains(got, "11-10 09:30") {
+			t.Errorf("%s: %q, want %q", l, got, want)
+		}
+	}
+}

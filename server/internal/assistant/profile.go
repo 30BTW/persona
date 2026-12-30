@@ -459,7 +459,8 @@ type Settings struct {
 	// QuestionTimeoutMinutes: an Agent's question that is none of the owner's six decisions and stays unanswered this
 	// long is answered with "go on with your best judgment and state your assumption" (ask_timeout.go). Nil or 0 is
 	// off (the default): such a question waits as before.
-	QuestionTimeoutMinutes *int `json:"question_timeout_minutes,omitempty"`
+	QuestionTimeoutMinutes *int  `json:"question_timeout_minutes,omitempty"`
+	DirectionDecisionsWait *bool `json:"direction_decisions_wait,omitempty"` // directionDecisionWaits; nil is off
 	// ParkWatchAutoApprove admits every non-forbidden command watch without an approval card while true. Nil is off.
 	// It never changes forbidden-command refusal and never writes the exact-command approval ledger.
 	ParkWatchAutoApprove *bool               `json:"park_watch_auto_approve,omitempty"`
@@ -1398,7 +1399,8 @@ type assistantView struct {
 	StaleTodoBriefAfterMinutes     int  `json:"stale_todo_brief_after_minutes"`
 	StaleTodoOwnerAfterMinutes     int  `json:"stale_todo_owner_after_minutes"`
 	// QuestionTimeoutMinutes is in effect: 0 when off.
-	QuestionTimeoutMinutes int `json:"question_timeout_minutes"`
+	QuestionTimeoutMinutes int  `json:"question_timeout_minutes"`
+	DirectionDecisionsWait bool `json:"direction_decisions_wait"` // in effect: false when off
 	// ParkWatchAutoApprove is in effect (false by default), so older clients can show the switch.
 	ParkWatchAutoApprove bool `json:"park_watch_auto_approve"`
 	watchstall.View           // effective values flattened into the view JSON
@@ -1608,6 +1610,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		StaleTodoBriefAfterMinutes:      int(staleThresholds.Brief / time.Minute),
 		StaleTodoOwnerAfterMinutes:      int(staleThresholds.Owner / time.Minute),
 		QuestionTimeoutMinutes:          questionTimeoutMinutesOf(v),
+		DirectionDecisionsWait:          settings.BoolOn(v.DirectionDecisionsWait),
 		ParkWatchAutoApprove:            parkWatchAutoApproveOn(v),
 		View:                            watchstall.Projection(v.WatchStall),
 		UrgentRelay:                     v.UrgentRelay,

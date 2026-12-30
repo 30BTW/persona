@@ -103,6 +103,8 @@ func TestNoWaitReason(t *testing.T) {
 		{"no grant", NoWaitNeverDefault, NoWaitNeverDefault, at, false},
 		{"another reason", NoWaitBriefingSoon, NoWaitBriefingSoon, at, true},
 		{"held", "", "", at, true},
+		{"its own deadline is too early for the briefing", NoWaitBriefingTime, NoWaitBriefingTime, at, false},
+		{"kept waiting without a deadline", NoWaitBriefingTime, NoWaitBriefingDay, time.Time{}, false},
 	} {
 		if got := NoWaitReason(c.reason, c.deadline, c.grants); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)

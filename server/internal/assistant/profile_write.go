@@ -868,6 +868,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.CopyBool(&v.InboxTranslateEnabled, in.InboxTranslateEnabled),
 			settings.CopyBool(&v.RuleSuggestionsEnabled, in.RuleSuggestionsEnabled),
 			settings.CopyBool(&v.SupervisionDirectionDenoise, in.SupervisionDirectionDenoise),
+			settings.CopyBool(&v.DirectionDecisionsWait, in.DirectionDecisionsWait),
 		)
 		v.InboxSignals = cmp.Or(in.InboxSignals, v.InboxSignals)
 		v.InboxTodoForward = cmp.Or(in.InboxTodoForward, v.InboxTodoForward)

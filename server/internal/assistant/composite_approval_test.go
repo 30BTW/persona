@@ -531,7 +531,7 @@ func TestCompositeOneShotHappyPathCardPreviewAndSingleUse(t *testing.T) {
 		if len(cards) <= beforePosts || !strings.Contains(cards[len(cards)-1], wantNever) {
 			t.Fatalf("expected Feishu card to show %q when recommend carries follow_up_message:\n%s", wantNever, cards[len(cards)-1])
 		}
-		lines := strings.Join(decisionLines(i18n.En, time.UTC, &ask), "\n")
+		lines := strings.Join(decisionLines(i18n.En, time.UTC, &ask, false), "\n")
 		if !strings.Contains(lines, wantNever) {
 			t.Fatalf("expected decisionLines to include %q:\n%s", wantNever, lines)
 		}

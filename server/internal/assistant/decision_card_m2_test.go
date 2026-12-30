@@ -1356,7 +1356,7 @@ func TestDecisionM2ThreeOptionAutoTakeDeadlineVisibleOutsideCollapsible(t *testi
 	if err := json.Unmarshal([]byte(js), &card); err != nil {
 		t.Fatal(err)
 	}
-	wantDeadline := askDeadlineText(&ask, i18n.En, s.location(context.Background()), time.Now(), todo.Agents)
+	wantDeadline := askDeadlineText(&ask, i18n.En, s.location(context.Background()), time.Now(), todo.Agents, false)
 	if wantDeadline == "" {
 		t.Fatal("expected non-empty auto-take deadline text")
 	}
@@ -1414,7 +1414,7 @@ func TestDecisionM2ThreeOptionAutoTakeDeadlineVisibleOutsideCollapsible(t *testi
 			},
 			CostOfWaiting: "Delays tomorrow's 13:17 slot.", AskedAt: time.Now().UTC(),
 		}
-		wantLongDeadline := askDeadlineText(&longAsk, i18n.En, s.location(context.Background()), time.Now(), todo.Agents)
+		wantLongDeadline := askDeadlineText(&longAsk, i18n.En, s.location(context.Background()), time.Now(), todo.Agents, false)
 		if n := utf8.RuneCountInString(wantLongDeadline); n <= decisionCardMetaMaxRunes {
 			t.Fatalf("expected deadline len > %d to exercise Meta overflow fallback, got %d (%q)", decisionCardMetaMaxRunes, n, wantLongDeadline)
 		}

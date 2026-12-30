@@ -250,9 +250,10 @@ func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptan
 
 	var deadlineLine string
 	if a.AcceptedAt.IsZero() {
-		if d := askDeadlineText(&a, l, loc, time.Now(), t.Agents); d != "" && a.AgentReply == nil {
+		waits := s.directionDecisionWaits(ctx, a.WhyOwner)
+		if d := askDeadlineText(&a, l, loc, time.Now(), t.Agents, waits); d != "" && a.AgentReply == nil {
 			deadlineLine = d
-		} else if neverTaken(&a) {
+		} else if a.NeverTaken(waits, optionFollowUpMessage(&a, 0) != nil) {
 			deadlineLine = i18n.T(l, "assistant-reports.decision_never_default")
 		}
 	}

@@ -906,7 +906,7 @@ func (s *Service) labsOwnSettings() []ownSetting {
 		func(v *Settings) *timezone.Settings { return &v.Zone },
 		settings.NewOwnedField(func(v Settings) json.RawMessage { return v.Visual.Image() }, func(v *Settings, density string) { v.Visual.SetDensity(density) }),
 		func(k string, v *Settings) **bool {
-			return map[string]**bool{"auto_approve_reversible_settings": &v.AutoApproveReversibleSettings, "restart_auto_resume": &v.RestartAutoResume, "approval_inline_preview": &v.ApprovalInlinePreview, "inbox_triage_enabled": &v.InboxTriageEnabled, "inbox_translate_enabled": &v.InboxTranslateEnabled, "rule_suggestions_enabled": &v.RuleSuggestionsEnabled, "supervision_digest_enabled": &v.SupervisionDigestEnabled, "supervision_direction_denoise": &v.SupervisionDirectionDenoise}[k]
+			return map[string]**bool{"auto_approve_reversible_settings": &v.AutoApproveReversibleSettings, "restart_auto_resume": &v.RestartAutoResume, "approval_inline_preview": &v.ApprovalInlinePreview, "inbox_triage_enabled": &v.InboxTriageEnabled, "inbox_translate_enabled": &v.InboxTranslateEnabled, "rule_suggestions_enabled": &v.RuleSuggestionsEnabled, "supervision_digest_enabled": &v.SupervisionDigestEnabled, "supervision_direction_denoise": &v.SupervisionDirectionDenoise, "direction_decisions_wait": &v.DirectionDecisionsWait}[k]
 		},
 		func(v *Settings) *[]string { return &v.OwnerAliases },
 		func(k string, v *Settings) **int {

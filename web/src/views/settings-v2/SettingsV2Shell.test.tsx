@@ -766,6 +766,11 @@ describe("Settings v2 shell behavior", () => {
     expect(detectModifiedCategories({ stale_todo_owner_after_minutes: 20000 }).has("automation")).toBe(true);
   });
 
+  it("marks Automation modified only once priority and acceptance decisions wait", () => {
+    expect(detectModifiedCategories({ direction_decisions_wait: false }).has("automation")).toBe(false);
+    expect(detectModifiedCategories({ direction_decisions_wait: true }).has("automation")).toBe(true);
+  });
+
   it("marks Memory modified only when memory_dreaming or task_lessons is disabled, and never marks Knowledge modified for kb_topics", () => {
     expect(detectModifiedCategories({ memory_dreaming: true, task_lessons: true, kb_topics: true }).has("memory")).toBe(false);
     expect(detectModifiedCategories({ memory_dreaming: true, task_lessons: true, kb_topics: true }).has("knowledge")).toBe(false);

@@ -54,6 +54,7 @@ type todoRevisionPrefs struct {
 	RestartResume           bool
 	PrioritizeOwnerRequests bool
 	RuleSuggestions         bool
+	DirectionDecisionsWait  bool `json:",omitempty"`
 }
 
 func todoRevisionPrefsOf(v Settings) todoRevisionPrefs {
@@ -62,7 +63,7 @@ func todoRevisionPrefsOf(v Settings) todoRevisionPrefs {
 		PendingReview: v.todosV2PendingReviewSLAHours(), CanWait: v.todosV2CanWaitSLAHours(),
 		Timezone: v.Zone.Name(), AutoSeen: v.todosV2AutoSeenMode(), QuietHours: v.todosV2QuietHours(),
 		DigestMinutes: v.todosV2DigestWindowMinutes(), RestartResume: v.restartAutoResumeOn(),
-		PrioritizeOwnerRequests: prioritizeOwnerRequestsOf(v), RuleSuggestions: quietOn(v.RuleSuggestionsEnabled),
+		PrioritizeOwnerRequests: prioritizeOwnerRequestsOf(v), RuleSuggestions: quietOn(v.RuleSuggestionsEnabled), DirectionDecisionsWait: set(v.DirectionDecisionsWait),
 	}
 }
 

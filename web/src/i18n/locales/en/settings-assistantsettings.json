@@ -521,6 +521,8 @@
   "stale_todo_brief_hint": "Default 4320 minutes (72h). Adds the item to morning/evening briefing waits. Must be between the supervisor and owner thresholds.",
   "stale_todo_owner": "Owner escalation after",
   "stale_todo_owner_hint": "Default 10080 minutes (7d). Escalates directly to you for a next-step decision. Must not be below the briefing threshold. Every threshold accepts 1–10080 minutes.",
+  "direction_decisions_wait": "Priority and acceptance decisions wait for you",
+  "direction_decisions_wait_hint": "Off by default. If you don’t answer a task decision that can be undone, its recommended option is taken after 24 hours or at its deadline. When this is on, decisions about priorities or accepting results always wait for your answer, and a deadline only reminds you.",
   "memory_title": "Title",
   "memory_category": "Category",
   "memory_content": "Content",

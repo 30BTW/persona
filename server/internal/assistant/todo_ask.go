@@ -211,7 +211,7 @@ func (s *Service) projectTodoAsk(ctx context.Context, loc *time.Location, w awai
 		if suggestion := s.askSuggestion(ctx, w.todo, &w.ask, l); suggestion != nil {
 			a.Suggestion = boardview.DecisionSuggestion(*suggestion)
 		}
-		takes := !w.ask.IsFindingDrop() && !grantsByPress(w.ask.Options, w.ask.Recommend) && w.ask.Reversible && a.Recommend != "" && !manualTerminalRecommendation(&w.ask, agents)
+		takes := !w.ask.IsFindingDrop() && !grantsByPress(w.ask.Options, w.ask.Recommend) && w.ask.Reversible && a.Recommend != "" && !manualTerminalRecommendation(&w.ask, agents) && !s.directionDecisionWaits(ctx, w.ask.WhyOwner)
 		a.Deadline, a.Default = askround.DecisionDeadline(w.ask.Deadline, w.ask.DueAt, takes, w.ask.WhyOwner != "", w.ask.Blocked())
 	}
 	a.Risk = askRisk(&w.ask, agents)
@@ -304,11 +304,12 @@ func (s *Service) pushDecisionAbout(ctx context.Context, id string, overdueRound
 			n.Body += "\n" + cardreport.FormatDecisionPushLink(l, lk)
 		}
 	}
-	if d := askDeadlineText(&a, l, s.location(ctx), time.Now(), t.Agents); d != "" && a.AgentReply == nil {
+	waits := s.directionDecisionWaits(ctx, a.WhyOwner)
+	if d := askDeadlineText(&a, l, s.location(ctx), time.Now(), t.Agents, waits); d != "" && a.AgentReply == nil {
 		n.Body += "\n" + d
 	}
 	// Self-contained (#3804): where it came from and stands, what each option leads to, what waiting costs.
-	if lines := decisionLines(l, s.location(ctx), &a); len(lines) > 0 {
+	if lines := decisionLines(l, s.location(ctx), &a, waits); len(lines) > 0 {
 		n.Body += "\n" + strings.Join(lines, "\n")
 	}
 	// A decision whose words say something sensitive is still pushed (it is due), but the lock screen hears only that

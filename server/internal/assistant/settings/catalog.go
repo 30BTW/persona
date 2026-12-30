@@ -940,6 +940,15 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "Fold duplicate routine notices across parallel tasks in one direction (default false).",
 			Value: "true or false",
 		},
+		DirectionDecisionsWaitKey: {
+			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_direction_decisions_wait"),
+			About: "off (the default): a task decision that can be undone takes its recommended option when nobody answers by its deadline, " +
+				"24 hours unless the review set one. on: one about priority or acceptance (why_owner) never does. It gets no 24-hour " +
+				"deadline, and a deadline the review set only reminds the owner if it is still with them then. Applies to decisions already waiting too, in both " +
+				"directions: turned off, one whose deadline is still ahead takes its recommendation there again. Decisions of any other " +
+				"kind and ask_user questions are unaffected.",
+			Value: "true or false",
+		},
 		SpendingCapSettingToolKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_spending_cap"),
 			About: "Global daily and monthly API spending limits and actions (Settings › Usage / Spending cap). Money-impacting hard red line: every change requires explicit owner confirmation.",

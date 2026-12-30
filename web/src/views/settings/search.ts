@@ -268,6 +268,7 @@ const SHARED_INDEX: SearchGroup[] = [
     ["stale_todo_supervisor", "stale-todo-after-minutes"],
     ["stale_todo_brief", "stale-todo-brief-after-minutes"],
     ["stale_todo_owner", "stale-todo-owner-after-minutes"],
+    ["direction_decisions_wait", "direction-decisions-wait"],
     ["delivery_gate", "delivery-gate"],
     ["accept_goal_landing_check", "accept-goal-landing-check"],
     ["accept_unlanded_followup_required", "accept-unlanded-followup"],
@@ -500,12 +501,15 @@ const fold = (s: string) => s.toLocaleLowerCase().replace(/\s+/g, "");
 export const SEARCH_INDEX: SearchGroup[] = [...SHARED_INDEX, ...integrationSearchGroups()];
 
 /** The search box's matches: categories by label / hint, and page groups and settings by their heading or label.
- *  `hasWebShells` exposes the Appearance Web Shell row only when at least one web_shells extension is installed. */
+ *  `hasWebShells` exposes the Appearance Web Shell row only when at least one web_shells extension is installed.
+ *  `hasDirectionDecisionsWait` is false when the assistant's profile has no `direction_decisions_wait` (an older hub, or not
+ *  read yet): no page draws the row then. */
 export function searchSettings(
   query: string,
   hasInboxSources = false,
   hasWebShells = false,
   features?: readonly FeatureDecision[] | null,
+  hasDirectionDecisionsWait = true,
 ): { tabs: Tab[]; groups: SearchGroup[] } {
   const q = fold(query);
   if (!q) return { tabs: [], groups: [] };
@@ -520,6 +524,7 @@ export function searchSettings(
   const baseIndexed = SEARCH_INDEX.filter((g) => {
     if (g.sub === "-sources" || g.sub?.startsWith("-sources:")) return hasInboxSources;
     if (g.tab === "persona" && g.anchor === "inbox-todo-forward") return !hasInboxSources;
+    if (g.anchor === "direction-decisions-wait") return hasDirectionDecisionsWait;
     return true;
   }).map((g): SearchGroup => {
     if (!g.target) return g;
