@@ -6,8 +6,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hub = vi.hoisted(() => ({
-  calls: [] as { path: string; method: string }[],
+  calls: [] as { path: string; method: string; json?: unknown }[],
   composer: 0,
+  chatSid: undefined as string | undefined,
   chatReadOnly: undefined as boolean | undefined,
   chatAt: undefined as string | undefined,
   tracksSupported: true,
@@ -28,11 +29,17 @@ vi.mock("../../lib/api", async (orig) => {
   };
   return {
     ...real,
-    api: (path: string, init?: { method?: string }) => {
+    api: (path: string, init?: { method?: string; json?: unknown }) => {
       const method = init?.method ?? "GET";
-      hub.calls.push({ path, method });
+      hub.calls.push({ path, method, json: init?.json });
       if (path === "/assistant/tracks") return Promise.resolve(hub.tracksSupported ? { tracks: [hub.bareTrack ? { ...track, title: "", icon: "" } : track] } : {});
       if (path === "/assistant?space=health") return Promise.resolve({ machine_id: "mac", conversations: [{ machine_id: "mac", session_id: "c1", title: "Sleep review", space: "health", updated_at: "2026-11-20T08:00:00Z" }] });
+      if (path === "/assistant/conversations?space=health" && method === "POST") {
+        return Promise.resolve({ session: { machine_id: "mac", session_id: "c-health-new", title: "Sleep review", space: "health" } });
+      }
+      if (/^\/assistant\/conversations\/[^/]+\/categories$/.test(path)) {
+        return Promise.resolve({ categories: ["health"], floor: ["health"], removed: [] });
+      }
       if (path === "/machines/mac/health/reports") return Promise.resolve({ reports: [{ name: "annual", title: "Annual checkup", path: "/reports/annual.pdf", record_path: "/reports/annual.md", size: 1200, modified_at: "2026-11-20T08:00:00Z" }] });
       if (path === "/assistant/memory?space=health") return Promise.resolve({ files: [{ name: "MEMORY.md", content: "- [Sleep pattern](sleep.md) — nightly routine" }, { name: "sleep.md", content: "---\ndescription: nightly routine\n---\nUsually wakes at 07:00." }] });
       if (path.startsWith("/machines/mac/file?path=")) return Promise.resolve({ text: "The stored report summary." });
@@ -41,24 +48,37 @@ vi.mock("../../lib/api", async (orig) => {
     },
   };
 });
-vi.mock("../shell/chat/ChatView", () => ({ ChatView: ({ readOnly, headerActions, landAt }: { readOnly?: boolean; headerActions?: React.ReactNode; landAt?: string }) => {
+vi.mock("../shell/chat/ChatView", () => ({ ChatView: ({ sid, readOnly, headerActions, landAt }: { sid?: string; readOnly?: boolean; headerActions?: React.ReactNode; landAt?: string }) => {
+  hub.chatSid = sid;
   hub.chatReadOnly = readOnly;
   hub.chatAt = landAt;
-  return <><div data-testid="archive-chat" data-readonly={readOnly}>Stored transcript</div>{headerActions}</>;
+  return <><div data-testid="writable-chat" data-sid={sid} data-readonly={readOnly}>Active chat</div>{headerActions}</>;
 } }));
 vi.mock("../chat/ReadOnlyChatView", () => ({ ReadOnlyChatView: ({ headerActions, landAt }: { headerActions?: React.ReactNode; landAt?: string }) => {
   hub.chatReadOnly = true;
   hub.chatAt = landAt;
   return <><div data-testid="archive-chat" data-readonly>Stored transcript</div>{headerActions}</>;
 } }));
-vi.mock("../shell/chat/Composer", () => ({ Composer: () => {
+vi.mock("../shell/chat/Composer", () => ({ Composer: ({ onSend }: { onSend?: (out: { text: string; images: unknown[] }) => Promise<boolean> }) => {
   hub.composer++;
-  return <div data-testid="composer" />;
+  return (
+    <form
+      data-testid="composer"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const text = String(new FormData(e.currentTarget).get("text") ?? "");
+        void onSend?.({ text, images: [] });
+      }}
+    >
+      <textarea name="text" data-testid="composer-input" />
+      <button type="submit" data-testid="composer-send">Send</button>
+    </form>
+  );
 } }));
 
 import { connectModuleHub, resetModulesForTest } from "../../core/module-host";
 import { healthReadOnly, healthReadOnlyRoute } from "../../lib/health-archive";
-import { routeAt } from "../../lib/router";
+import { routeAt, useRoute } from "../../lib/router";
 import { getState } from "../../lib/store";
 import { resetTracksForTest } from "../../lib/tracks";
 import { HealthArchiveLink } from "./HealthArchiveLink";
@@ -77,6 +97,7 @@ const button = (text: string) => [...document.querySelectorAll("button")].find((
 beforeEach(() => {
   hub.calls.length = 0;
   hub.composer = 0;
+  hub.chatSid = undefined;
   hub.chatReadOnly = undefined;
   hub.chatAt = undefined;
   hub.tracksSupported = true;
@@ -174,6 +195,43 @@ describe("Health's default-panel archive", () => {
       act(() => root.render(<Space slug="health" fresh onToggleSidebar={() => {}} />));
       await flush();
       expect(hub.composer).toBeGreaterThan(0);
+    } finally {
+      Object.assign(state, prev);
+    }
+  });
+
+  it("from /health/new with module.health advertised, shows the composer, sends the first message in the health space, and enters the conversation", async () => {
+    function RoutedHealthSpace() {
+      const route = useRoute();
+      if (route.name !== "track") return <div data-testid="other-route">{route.name}</div>;
+      return <Space key={`${route.slug}/${route.sid ?? "home"}`} slug={route.slug} sid={route.sid} fresh={route.fresh} at={route.at} onToggleSidebar={() => {}} />;
+    }
+
+    const state = getState();
+    const prev = { conn: state.conn, loaded: state.loaded, features: state.features };
+    Object.assign(state, { conn: "online", loaded: true, features: ["modules", "module.health"] });
+    connectModuleHub(() => getState(), () => () => {});
+    try {
+      history.replaceState(null, "", "/health/new");
+      act(() => root.render(<RoutedHealthSpace />));
+      await flush();
+
+      expect(host.querySelector('[data-testid="health-readonly-note"]')).toBeNull();
+      const input = host.querySelector<HTMLTextAreaElement>('[data-testid="composer-input"]');
+      const send = host.querySelector<HTMLButtonElement>('[data-testid="composer-send"]');
+      expect(input).not.toBeNull();
+      expect(send).not.toBeNull();
+
+      input!.value = "How did I sleep this week?";
+      await act(async () => { send!.click(); });
+      await flush();
+
+      const post = hub.calls.find((c) => c.method === "POST" && c.path === "/assistant/conversations?space=health");
+      expect(post?.json).toMatchObject({ prompt: "How did I sleep this week?", space: "health" });
+      expect(location.pathname).toBe("/tracks/health/c-health-new");
+      expect(host.querySelector('[data-testid="writable-chat"]')?.getAttribute("data-sid")).toBe("c-health-new");
+      expect(hub.chatSid).toBe("c-health-new");
+      expect(hub.chatReadOnly).toBeUndefined();
     } finally {
       Object.assign(state, prev);
     }

@@ -2,9 +2,9 @@
 // A starred message of a stored Health conversation: while the module is off its Open original goes to the read-only
 // archive at that message (starRoute), never to the writer chat; with the module on the address is unchanged.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { registerModule, resetModulesForTest } from "../core/module-host";
-import { setModuleSwitchedOff } from "../core/module-switch";
+import { connectModuleHub, resetModulesForTest } from "../core/module-host";
 import type { Star } from "../lib/starred-rows";
+import { getState, reset } from "../lib/store";
 import type { Session } from "../lib/types";
 import { starRoute, starSessionRow } from "./StarredMessages";
 
@@ -22,14 +22,19 @@ const star: Star = {
 };
 const row: Session = { machine_id: "mac", session_id: "health-c1", title: "Sleep review", cwd: "", status: "idle", state: "idle", assistant: true, space: "health" };
 
-// An enabled Health descriptor is registered, so the off cases exercise the browser switch, not a missing descriptor.
+const advertiseHealth = (on: boolean) => {
+  Object.assign(getState(), { conn: "online", loaded: true, features: on ? ["modules", "module.health"] : ["modules"] });
+  connectModuleHub(() => getState(), () => () => {});
+};
+
 beforeEach(() => {
+  reset();
   resetModulesForTest();
-  registerModule({ id: "health", title: () => "Health", description: () => "Health", load: async () => ({}) });
+  advertiseHealth(true);
 });
 
 afterEach(() => {
-  setModuleSwitchedOff("health", false);
+  reset();
   resetModulesForTest();
 });
 
@@ -41,7 +46,7 @@ describe("starRoute and the Health archive", () => {
   });
 
   it("opens the read-only track at the message while Health is off", () => {
-    setModuleSwitchedOff("health", true);
+    advertiseHealth(false);
     expect(starRoute(star, row)).toEqual({ name: "track", slug: "health", sid: "health-c1", at: "item-1" });
   });
 
@@ -50,7 +55,7 @@ describe("starRoute and the Health archive", () => {
   });
 
   it("keeps a positional star's source fingerprint on the archive address", () => {
-    setModuleSwitchedOff("health", true);
+    advertiseHealth(false);
     // a real 32-hex fingerprint, the form land-message's readStarTarget accepts
     const fingerprint = "0123456789abcdef0123456789abcdef";
     const positional: Star = { ...star, item_id: "line3#0", source_fingerprint: fingerprint };
@@ -58,7 +63,7 @@ describe("starRoute and the Health archive", () => {
   });
 
   it("leaves an agent session's star and an unknown row alone with Health off", () => {
-    setModuleSwitchedOff("health", true);
+    advertiseHealth(false);
     expect(starRoute(star)).toEqual({ name: "persona", sid: "health-c1", at: "item-1" });
     const agent: Star = { ...star, conversation: "agent" };
     expect(starRoute(agent)).toEqual({ name: "session", mid: "mac", sid: "health-c1", at: "item-1", view: "chat" });
@@ -67,7 +72,7 @@ describe("starRoute and the Health archive", () => {
 
 describe("starSessionRow: which row a star resolves to", () => {
   it("finds the machine's complete row first, then the paged hub's summary row, while Health is off", () => {
-    setModuleSwitchedOff("health", true);
+    advertiseHealth(false);
     expect(starSessionRow({ sessions: { mac: [row] }, sessionSummaries: [] }, star)).toBe(row);
     // a paged hub's health conversation has only a summary row: enough to choose the read-only archive
     expect(starSessionRow({ sessions: {}, sessionSummaries: [row] }, star)).toBe(row);
