@@ -107,13 +107,19 @@ struct ExtensionOperationSection: View {
                 Text("Stopped at “\(ExtensionOperationText.step(step.id, kind: operation.kind, keepData: keepData))”")
                     .font(Theme.Font.labelStrong).foregroundStyle(Theme.danger)
             }
-            if partial == nil, let e = operation.error, !e.isEmpty {
-                Text(e).font(Theme.Font.label).foregroundStyle(Theme.danger).textSelection(.enabled)
+            if partial == nil, let message = ExtensionOperationText.failureMessage(operation) {
+                Text(message).font(Theme.Font.label).foregroundStyle(Theme.danger).textSelection(.enabled)
             }
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("extension-operation-error")
-        if let resolveRetainedData {
+        if ExtensionStorageChoice.matches(operation: operation) {
+            Button(action: dismiss) {
+                Text("Close").lineLimit(1).formActionWidth()
+            }
+            .themedButton()
+            .accessibilityIdentifier("extension-operation-dismiss")
+        } else if let resolveRetainedData {
             buttons(primary: String(localized: "Resolve Retained Data"), id: "extension-operation-resolve-retained", action: resolveRetainedData,
                     secondary: String(localized: "Close"), secondaryID: "extension-operation-dismiss")
         } else {

@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.api.*
+import java.io.IOException
 import java.time.Instant
 
 /** Robolectric for the words: the app's strings in Simplified Chinese (robolectric.properties). */
@@ -132,5 +133,23 @@ class ExtensionModelTest {
         assertTrue(model.preview())
         assertNull(model.confirm())
         assertNotNull(model.state.value.preview)
+    }
+
+    /** A coded hub failure with the code the server returns when saved records need an owner decision (#50017). */
+    private class StorageChoiceFailure(override val status: Int? = 409, override val code: String? = "storage_choice_required") :
+        IOException("storage choice required"), HubCodedFailure
+
+    @Test fun syncInstallStorageChoiceRequiredDirectsOwnerToAdminWithoutRetrying() = runTest {
+        val api = object : ExtensionApiStub() {
+            override suspend fun previewFromMarket(market: String, extension: String) = opPreview
+            override suspend fun install(preview: ExtensionPreview): ExtensionDetail = throw StorageChoiceFailure()
+        }
+        val model = CatalogExtensionModel(api, "m1", "example-notes", res)
+        assertTrue(model.preview())
+        assertNull(model.confirm())
+        val error = model.state.value.actionError.orEmpty()
+        assertTrue(error.contains("/admin"))
+        assertTrue(error.contains("扩展"))
+        assertFalse(error.contains("storage_choice_required"))
     }
 }

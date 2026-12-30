@@ -309,7 +309,8 @@ struct MarketExtensionDetailView: View {
                     isPack: page.isPack,
                     memberNames: page.namedMembers,
                     confirmID: "market-uninstall-confirm",
-                    membersConfirmID: "market-uninstall-members"
+                    membersConfirmID: "market-uninstall-members",
+                    keepDataReason: page.keepDataReason
                 ) { keepData, members in
                     Task { if await page.uninstall(keepData: keepData, members: members) { done(.uninstall) } }
                 }
@@ -828,9 +829,20 @@ struct ExtensionUninstallSheet: View {
     var memberNames: [String]
     var confirmID: String
     var membersConfirmID: String = "market-uninstall-members"
+    /// Server-localized reason data must be kept (a claimed Health module): when present the delete choice is hidden
+    /// and retention is forced (#50017), matching the web admin console.
+    var keepDataReason: String? = nil
     var onConfirm: (_ keepData: Bool, _ members: Bool) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var keepData = true
+
+    /// The server forces retention for claimed records; the owner cannot choose to delete them here.
+    private var forcedKeep: Bool {
+        !(keepDataReason ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The choice the sheet actually applies: retention is forced when the server asks for it.
+    private var effectiveKeep: Bool { forcedKeep || keepData }
 
     var body: some View {
         NavigationStack {
@@ -851,31 +863,38 @@ struct ExtensionUninstallSheet: View {
                     }
                 }
                 Section {
-                    dataChoiceRow(
-                        selected: keepData,
-                        destructive: false,
-                        title: String(localized: "Keep Data"),
-                        subtitle: String(localized: "Keep your work and safe preferences for a compatible reinstall."),
-                        id: "uninstall-keep-data"
-                    ) { keepData = true }
-                    dataChoiceRow(
-                        selected: !keepData,
-                        destructive: true,
-                        title: String(localized: "Delete Data & Backups"),
-                        subtitle: String(localized: "Permanently delete all extension data and backups. This cannot be undone."),
-                        id: "uninstall-delete-data"
-                    ) { keepData = false }
+                    if forcedKeep {
+                        NoticeBanner(text: keepDataReason ?? "")
+                            .listRowInsets(EdgeInsets(top: 0, leading: Theme.Space.page, bottom: 0, trailing: Theme.Space.page))
+                            .listRowSeparator(.hidden)
+                            .listRowBackground(Color.clear)
+                    } else {
+                        dataChoiceRow(
+                            selected: keepData,
+                            destructive: false,
+                            title: String(localized: "Keep Data"),
+                            subtitle: String(localized: "A compatible reinstall can reuse files and non-sensitive preferences. Saved records and their managed unlock keys are kept separately; the owner chooses whether to reconnect them in the web admin console (/admin)."),
+                            id: "uninstall-keep-data"
+                        ) { keepData = true }
+                        dataChoiceRow(
+                            selected: !keepData,
+                            destructive: true,
+                            title: String(localized: "Delete Data & Backups"),
+                            subtitle: String(localized: "Permanently delete all extension data, saved records, managed unlock keys and backups. This cannot be undone."),
+                            id: "uninstall-delete-data"
+                        ) { keepData = false }
+                    }
                 } header: {
                     SettingsHeading(String(localized: "Extension Data"))
                 } footer: {
-                    Text(ExtensionUninstallText.dataOutcome(keepData: keepData))
-                        .foregroundStyle(keepData ? Color.secondary : Theme.danger)
+                    Text(ExtensionUninstallText.dataOutcome(keepData: effectiveKeep))
+                        .foregroundStyle(effectiveKeep ? Color.secondary : Theme.danger)
                 }
                 Section {
                     if isPack {
                         Button(role: .destructive) {
                             dismiss()
-                            onConfirm(keepData, false)
+                            onConfirm(effectiveKeep, false)
                         } label: {
                             Label {
                                 Text("Pack Only").lineLimit(1).minimumScaleFactor(0.8)
@@ -888,7 +907,7 @@ struct ExtensionUninstallSheet: View {
 
                         Button(role: .destructive) {
                             dismiss()
-                            onConfirm(keepData, true)
+                            onConfirm(effectiveKeep, true)
                         } label: {
                             Label {
                                 Text("Everything [Extension Market Views 8fc6ce]").lineLimit(1).minimumScaleFactor(0.8)
@@ -901,10 +920,10 @@ struct ExtensionUninstallSheet: View {
                     } else {
                         Button(role: .destructive) {
                             dismiss()
-                            onConfirm(keepData, false)
+                            onConfirm(effectiveKeep, false)
                         } label: {
                             Label {
-                                Text(keepData ? String(localized: "Uninstall") : String(localized: "Delete Data & Uninstall"))
+                                Text(effectiveKeep ? String(localized: "Uninstall") : String(localized: "Delete Data & Uninstall"))
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
                             } icon: {
@@ -916,7 +935,7 @@ struct ExtensionUninstallSheet: View {
                     }
                 } footer: {
                     if isPack {
-                        Text(ExtensionUninstallText.confirmationMessage(isPack: true, memberNames: memberNames, keepData: keepData))
+                        Text(ExtensionUninstallText.confirmationMessage(isPack: true, memberNames: memberNames, keepData: effectiveKeep))
                     }
                 }
             }

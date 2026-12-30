@@ -388,6 +388,11 @@ data class ExtensionDetail(
      * the hub/manager omits the field (an older hub or manager): the Automatic runs section renders nothing.
      */
     val schedules: List<ExtensionScheduleView>? = null,
+    /**
+     * Server-localized reason the hub keeps this extension's data unconditionally (e.g. a claimed Health module);
+     * non-blank means the uninstall dialog must not offer an uncheck/delete choice (#50017).
+     */
+    val keepDataReason: String? = null,
 ) {
     /** Installed from an extension market (`market:<market>/<extension>`): a phone may upgrade and remove it. */
     val fromMarket: Boolean get() = origin?.startsWith("market:") == true
@@ -415,6 +420,7 @@ data class ExtensionDetail(
         @SerialName("secret_users") val secretUsers: List<ExtensionSecretUser> = emptyList(),
         @SerialName("handoff_rules") val handoffRules: List<HandoffRule> = emptyList(),
         val schedules: List<ExtensionScheduleView>? = null,
+        @SerialName("keep_data_reason") val keepDataReason: String? = null,
     )
 
     @Serializable
@@ -431,7 +437,7 @@ data class ExtensionDetail(
                 extra.ui.filter { it.placement.isEmpty() || it.placement == "extension_page" || it.placement == "plugin_page" || it.placement == "nav_page" },
                 extra.contributions, extra.nodeMachines?.takeIf { it.isNotBlank() },
                 extra.depends, extra.extensionPack, extra.packMembersFollow, extra.packOn, extra.packOff,
-                extra.secretUsers, extra.handoffRules, extra.schedules,
+                extra.secretUsers, extra.handoffRules, extra.schedules, extra.keepDataReason?.takeIf { it.isNotBlank() },
             )
         }
     }

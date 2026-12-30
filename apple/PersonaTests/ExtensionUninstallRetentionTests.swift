@@ -386,4 +386,78 @@ struct ExtensionUninstallRetentionTests {
         ])
         #expect(sent.allSatisfy { $0.headers[APIClient.managerHeader] == "work" })
     }
+
+    // MARK: - storage_choice_required guidance on ordinary devices (#50017)
+
+    @Test func storageChoiceMatcherCoversCodeErrorAndOperationOnly() {
+        #expect(ExtensionStorageChoice.isRequired(code: "storage_choice_required"))
+        #expect(ExtensionStorageChoice.isRequired(code: "  STORAGE_CHOICE_REQUIRED "))
+        #expect(!ExtensionStorageChoice.isRequired(code: "restore_changed"))
+        #expect(!ExtensionStorageChoice.isRequired(code: nil))
+        #expect(ExtensionStorageChoice.matches(error: APIError(status: 409, message: "x", fields: ["code": "storage_choice_required"])))
+        #expect(!ExtensionStorageChoice.matches(error: APIError(status: 409, message: "x", fields: ["code": "restore_changed"])))
+
+        let failed = ExtensionOperation(id: "op1", kind: .install, extensionID: "example", state: .failed,
+                                       error: "raw server sentence", errorCode: "storage_choice_required")
+        #expect(ExtensionStorageChoice.matches(operation: failed))
+        let running = ExtensionOperation(id: "op2", kind: .install, extensionID: "example", state: .running,
+                                         error: nil, errorCode: "storage_choice_required")
+        #expect(!ExtensionStorageChoice.matches(operation: running))
+    }
+
+    @Test func storageChoiceGuidanceNamesAdminExtensionsAndNeverLeaksRawError() {
+        let guidance = ExtensionStorageChoice.guidance()
+        #expect(guidance.contains("/admin"))
+        #expect(guidance.contains("网页管理后台"))
+        let op = ExtensionOperation(id: "op1", kind: .install, extensionID: "example", state: .failed,
+                                    error: "保留记录详情", errorCode: "storage_choice_required")
+        let shown = ExtensionOperationText.failureMessage(op) ?? ""
+        #expect(shown.contains("/admin"))
+        #expect(!shown.contains("保留记录详情"))
+    }
+
+    @Test func syncInstallStorageChoiceRequiredShowsAdminGuidanceAndNoRecoverySheet() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/extensions/-/catalog") { _ in
+            Data(Self.catalogJSON(installed: nil).utf8)
+        }
+        hub.on("GET", "/api/v1/extensions/example/-/", json: Self.singleDetail)
+        hub.on("POST", "/api/v1/extensions/-/catalog/preview", json: Self.validPreviewJSON())
+        hub.on("POST", "/api/v1/extensions/-/install") { _ in
+            throw APIError(status: 409, message: "请选择保留记录", fields: ["code": "storage_choice_required"])
+        }
+
+        let page = MarketExtensionModel(market: "m1", id: "example", deps: .init(api: { hub.client }))
+        await page.load()
+        await page.prepare()
+        #expect(await page.confirm() == false)
+        #expect(page.retainedDataConflict == nil)
+        let error = page.error ?? ""
+        #expect(error.contains("/admin"))
+        #expect(error.contains("网页管理后台"))
+        #expect(!error.contains("请选择保留记录"))
+    }
+
+    @Test func extensionDetailDecodesKeepDataReason() throws {
+        let json = #"{"id":"health","name":"健康","kind":"module","status":"running","source":"built-in","enabled":true,"version":"1.0.0","keep_data_reason":"记录会保留。"}"#
+        let detail = try JSON.decoder.decode(HubExtensionDetail.self, from: Data(json.utf8))
+        #expect(detail.keepDataReason == "记录会保留。")
+        let empty = try JSON.decoder.decode(HubExtensionDetail.self, from: Data(Self.singleDetail.utf8))
+        #expect(empty.keepDataReason == nil)
+    }
+
+    @Test func marketLoadReadsKeepDataReasonFromTheExistingDetailRequest() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/extensions/-/catalog") { _ in
+            Data(Self.catalogJSON(id: "health", name: "健康", installed: "1.0.0").utf8)
+        }
+        let claimedDetail = #"{"id":"health","name":"健康","kind":"module","status":"running","source":"built-in","enabled":true,"version":"1.0.0","origin":"market:m1/health","keep_data_reason":"记录会保留。"}"#
+        hub.on("GET", "/api/v1/extensions/health/-/", json: claimedDetail)
+
+        let page = MarketExtensionModel(market: "m1", id: "health", deps: .init(api: { hub.client }))
+        await page.load()
+        #expect(page.keepDataReason == "记录会保留。")
+        // No extra detail request beyond load()'s own plugin read.
+        #expect(hub.sent("GET", "/api/v1/extensions/health/-/").count == 1)
+    }
 }

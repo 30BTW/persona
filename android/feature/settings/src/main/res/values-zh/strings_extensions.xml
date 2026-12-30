@@ -263,9 +263,9 @@
     <string name="settings_ext_preview_expired">这次预览已经过期，不能再确认。重新预览一次，按现在的包和权限再决定。</string>
     <string name="settings_ext_preview_again">重新预览</string>
     <string name="settings_ext_uninstall_title">卸载 %1$s？</string>
-    <string name="settings_ext_uninstall_text">会停掉它，删掉它的设置和密钥；它提供的连接器也一起去掉。</string>
-    <string name="settings_ext_uninstall_keep_result">软件包也会删除，数据文件夹会保留在 hub 所在的机器上。卸载后若还有需要手动清理的项目，会逐条列出。</string>
-    <string name="settings_ext_uninstall_delete_data_result">软件包和数据文件夹也会删除。卸载后若还有需要手动清理的项目，会逐条列出。</string>
+    <string name="settings_ext_uninstall_text">卸载会停止扩展，移除连接器，撤销授权并删除登录凭据。重装后需重新登录和授权。预约和定时任务不会恢复。</string>
+    <string name="settings_ext_uninstall_keep_result">文件和非敏感偏好会保留，兼容版本可沿用。记录和用于解锁的托管密钥单独保留，需由主人在网页管理后台（/admin）的「扩展」页面接回。卸载后若还有需要手动清理的项目，会逐条列出。</string>
+    <string name="settings_ext_uninstall_delete_data_result">数据、记录、用于解锁的托管密钥和备份都会永久删除。卸载后若还有需要手动清理的项目，会逐条列出。</string>
     <string name="settings_ext_removal_warnings_text">已卸载。还有一些项目需要你手动清理。</string>
     <string name="settings_ext_removal_warnings_header">需要手动清理</string>
     <string name="settings_ext_removal_copy">复制全部警告</string>
@@ -363,7 +363,8 @@
     <string name="settings_ext_auto_upgrades_footer_off">关着：有新版本时只在扩展的页面里提示，你自己去升级。</string>
     <!-- Removing from the extension's own page -->
     <string name="settings_ext_market_installed_note">这个扩展是从扩展市场装的：卸载后可以在市场里重新安装。</string>
-    <string name="settings_ext_keep_data_hint">以后重装能接着用。</string>
+    <string name="settings_ext_keep_data_hint">重装兼容版本可沿用文件和非敏感偏好。记录和用于解锁的托管密钥会单独保留，需由主人在网页管理后台（/admin）选择是否接回。取消勾选将永久删除数据和备份。</string>
+    <string name="settings_ext_storage_choice_required">请主人前往网页管理后台（/admin）的「扩展」页面，选择如何处理保留的记录后完成安装。</string>
     <string name="settings_ext_uninstall_members">连合集成员一起卸载</string>
     <string name="settings_ext_uninstall_members_hint">%1$s。不勾选时它们会保留。</string>
     <string name="settings_ext_uninstalled_with_members">已卸载 %1$s 及其成员</string>

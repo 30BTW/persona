@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { phoneSettingsSearchCatalog } from '../entry/src/main/ets/core/PhoneSettingsNavigation.ts';
 import {
+  formatExtensionRemoveMessage,
   formatExtensionTurnOffWarningMessage,
   parseExtensionTurnOffWarnings
 } from '../entry/src/main/ets/core/LarkBotTokenSource.ts';
@@ -53,13 +54,15 @@ const NativeSettings = new Function(
   'tr',
   'parseExtensionTurnOffWarnings',
   'formatExtensionTurnOffWarningMessage',
+  'formatExtensionRemoveMessage',
   'return ' + stripTypeScriptTypes('class NativeSettings {' +
     ['confirmExtensionSave', 'confirmExtensionRemove', 'confirmConnectorLogout', 'confirmChannelUnbind'].map(method).join('\n') + '}')
 )(
   { text: (row, key, fallback = '') => row[key] || fallback },
   value => value,
   parseExtensionTurnOffWarnings,
-  formatExtensionTurnOffWarningMessage
+  formatExtensionTurnOffWarningMessage,
+  formatExtensionRemoveMessage
 );
 function fixture() {
   const page = new NativeSettings(); let generation = 1, dialog, writes = 0, backs = 0;

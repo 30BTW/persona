@@ -263,9 +263,9 @@
     <string name="settings_ext_preview_expired">このプレビューは期限切れのため確定できません。もう一度プレビューして、現在のパッケージと権限を確認してください。</string>
     <string name="settings_ext_preview_again">再プレビュー</string>
     <string name="settings_ext_uninstall_title">%1$sをアンインストールしますか？</string>
-    <string name="settings_ext_uninstall_text">停止して設定とシークレットを削除します。提供しているコネクタも一緒に削除されます。</string>
-    <string name="settings_ext_uninstall_keep_result">パッケージも削除されますが、データフォルダはハブのマシンに残ります。手動でのクリーンアップが必要な項目は、アンインストール後に一覧表示されます。</string>
-    <string name="settings_ext_uninstall_delete_data_result">パッケージとデータフォルダも削除されます。手動でのクリーンアップが必要な項目は、アンインストール後に一覧表示されます。</string>
+    <string name="settings_ext_uninstall_text">拡張機能を停止し、コネクタとログイン情報を削除して権限を取り消します。再インストール後はログインと許可が必要です。予約や定期タスクは復元されません。</string>
+    <string name="settings_ext_uninstall_keep_result">ファイルと機密情報を含まない設定は互換性のある再インストールで引き継げます。保存済みの記録と復号用の管理鍵は別に保持され、所有者がウェブ管理画面（/admin）の「拡張機能」で再接続します。手動でのクリーンアップが必要な項目は、アンインストール後に一覧表示されます。</string>
+    <string name="settings_ext_uninstall_delete_data_result">データ、保存済みの記録、復号用の管理鍵、バックアップはすべて完全に削除されます。手動でのクリーンアップが必要な項目は、アンインストール後に一覧表示されます。</string>
     <string name="settings_ext_removal_warnings_text">アンインストールは完了しました。一部の項目は手動でクリーンアップする必要があります。</string>
     <string name="settings_ext_removal_warnings_header">手動クリーンアップが必要な項目</string>
     <string name="settings_ext_removal_copy">警告をすべてコピー</string>
@@ -363,7 +363,8 @@
     <string name="settings_ext_auto_upgrades_footer_off">オフ：新しいバージョンは拡張機能のページで知らせるだけなので、ご自身でアップデートしてください。</string>
     <!-- Removing from the extension's own page -->
     <string name="settings_ext_market_installed_note">この拡張機能はマーケットからインストールされました。アンインストール後もマーケットから再インストールできます。</string>
-    <string name="settings_ext_keep_data_hint">再インストールしたときに続きから使えます。</string>
+    <string name="settings_ext_keep_data_hint">互換性のあるバージョンでファイルと機密情報を含まない設定を引き継げます。記録とその復号用の管理鍵は別に保持され、再接続するかどうかは所有者がウェブ管理画面（/admin）で選びます。チェックを外すとデータとバックアップは完全に削除されます。</string>
+    <string name="settings_ext_storage_choice_required">所有者がウェブ管理画面（/admin）の「拡張機能」で保存済みの記録の扱いを選択し、インストールを完了してください。</string>
     <string name="settings_ext_uninstall_members">パックのメンバーも一緒にアンインストール</string>
     <string name="settings_ext_uninstall_members_hint">%1$s。チェックしない場合はそのまま残ります。</string>
     <string name="settings_ext_uninstalled_with_members">%1$sとメンバーをアンインストールしました</string>

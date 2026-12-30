@@ -210,3 +210,30 @@ export function formatExtensionTurnOffWarningMessage(
   if (!warnings.length) return base;
   return base ? base + '\n\n' + warnings.join('\n') : warnings.join('\n');
 }
+
+/**
+ * The uninstall confirmation body for a Harmony device, which always sends keep_data=1 and offers no delete switch:
+ * the fixed retention explanation, any server-provided keep reason (claimed Health data) and turn-off warnings (#50017).
+ */
+export function formatExtensionRemoveMessage(
+  extensionName: string,
+  retentionBody: string,
+  keepReason: string,
+  warnings: readonly string[]
+): string {
+  const paragraphs: string[] = [];
+  const name = extensionName.trim();
+  if (name) paragraphs.push(name);
+  const body = retentionBody.trim();
+  if (body) paragraphs.push(body);
+  const reason = keepReason.trim();
+  if (reason) paragraphs.push(reason);
+  const warningText = warnings.map((w) => w.trim()).filter((w) => w.length > 0).join('\n');
+  if (warningText) paragraphs.push(warningText);
+  return paragraphs.join('\n\n');
+}
+
+/** Resource key for the owner-only saved-record choice guidance, or '' when the operation failed for another reason. */
+export function extensionOperationErrorKey(errorCode: string): string {
+  return errorCode === 'storage_choice_required' ? 'ext_storage_choice_required' : '';
+}

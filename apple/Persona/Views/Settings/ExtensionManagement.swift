@@ -218,33 +218,33 @@ nonisolated struct ExtensionRetainedDataConflict: Identifiable, Equatable, Senda
     }
 }
 
-/// Accurate copy for uninstall choices across Market detail and Extension settings (#30447).
+/// Accurate copy for uninstall choices across Market detail and Extension settings (#30447, #50017).
 enum ExtensionUninstallText {
     static var baseSummary: String {
-        String(localized: "Uninstalling stops the extension, removes its connectors, revokes its permissions, and deletes its secrets.")
+        String(localized: "Uninstalling stops the extension, removes its connectors, revokes access and deletes login credentials. Sign in and grant access again after reinstalling. Appointments and scheduled tasks won’t be restored.")
     }
 
     static func dataOutcome(keepData: Bool) -> String {
         keepData
-            ? String(localized: "Your data and safe preferences stay on the hub for a compatible reinstall.")
-            : String(localized: "All extension data and backups will be permanently deleted and cannot be recovered.")
+            ? String(localized: "Files and non-sensitive preferences can be reused. Saved records and their managed unlock keys stay for the owner to reconnect in the web admin console (/admin).")
+            : String(localized: "All extension data, saved records, managed unlock keys and backups will be permanently deleted and cannot be recovered.")
     }
 
     static func confirmationMessage(isPack: Bool, memberNames: [String], keepData: Bool) -> String {
         guard isPack else {
             return keepData
-                ? String(localized: "Uninstalling stops the extension, revokes its permissions, and deletes its secrets. Your data and safe preferences stay on the hub for a compatible reinstall.")
-                : String(localized: "Uninstalling stops the extension, revokes its permissions, and deletes its secrets. All extension data and backups will be permanently deleted and cannot be recovered.")
+                ? String(localized: "Uninstalling stops the extension, removes its connectors, revokes access and deletes login credentials. Files and non-sensitive preferences stay reusable; saved records and their managed unlock keys stay for the owner to reconnect in the web admin console (/admin).")
+                : String(localized: "Uninstalling stops the extension, removes its connectors, revokes access and deletes login credentials. All extension data, saved records, managed unlock keys and backups will be permanently deleted and cannot be recovered.")
         }
         if memberNames.isEmpty {
             return keepData
-                ? String(localized: "Pack Only keeps its members. Everything also uninstalls them while keeping data and safe preferences for a compatible reinstall.")
-                : String(localized: "Pack Only keeps its members. Everything also uninstalls them and permanently deletes their data and backups.")
+                ? String(localized: "Pack Only keeps its members. Everything also uninstalls them. Files and non-sensitive preferences stay reusable; saved records and managed unlock keys stay for the owner to reconnect in /admin.")
+                : String(localized: "Pack Only keeps its members. Everything also uninstalls them and permanently deletes their data, saved records, managed unlock keys and backups.")
         }
         let names = ExtensionText.list(memberNames)
         return keepData
-            ? String(localized: "Members: \(names). Pack Only keeps them. Everything also uninstalls them while keeping data and safe preferences for a compatible reinstall.")
-            : String(localized: "Members: \(names). Pack Only keeps them. Everything also uninstalls them and permanently deletes their data and backups.")
+            ? String(localized: "Members: \(names). Pack Only keeps them. Everything also uninstalls them while files and non-sensitive preferences stay reusable; saved records and managed unlock keys await owner reconnection in /admin.")
+            : String(localized: "Members: \(names). Pack Only keeps them. Everything also uninstalls them and permanently deletes their data, saved records, managed unlock keys and backups.")
     }
 
     static func removalToast(keepData: Bool, members: Bool, removedCount: Int?) -> String {
@@ -257,6 +257,31 @@ enum ExtensionUninstallText {
                 ?? String(localized: "Pack uninstalled and data deleted; no result came back for its members")
         }
         return keepData ? String(localized: "Uninstalled") : String(localized: "Uninstalled and deleted data")
+    }
+}
+
+/// The hub refuses an install while saved records need the owner's choice (`storage_choice_required`, #50017).
+/// Ordinary paired devices only point the owner to Extensions in the web admin console (/admin); they never list,
+/// enumerate or reconnect retained records and must not add owner-only buttons.
+nonisolated enum ExtensionStorageChoice {
+    static let code = "storage_choice_required"
+
+    static func isRequired(code: String?) -> Bool {
+        code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == self.code
+    }
+
+    static func matches(error: Error) -> Bool {
+        guard let apiError = error as? APIError else { return false }
+        return isRequired(code: apiError.code)
+    }
+
+    static func matches(operation: ExtensionOperation) -> Bool {
+        operation.state == .failed && isRequired(code: operation.errorCode)
+    }
+
+    /// The one owner-facing sentence shown on an ordinary device for both the synchronous response and a failed operation.
+    static func guidance() -> String {
+        String(localized: "Ask the owner to finish installation under Extensions in the web admin console (/admin) and choose what to do with the saved records.")
     }
 }
 

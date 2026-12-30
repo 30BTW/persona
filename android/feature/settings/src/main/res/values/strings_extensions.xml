@@ -271,9 +271,9 @@
     <string name="settings_ext_preview_expired">This preview has expired, so it can\'t be confirmed. Preview again to check the package and what it may do now.</string>
     <string name="settings_ext_preview_again">Preview Again</string>
     <string name="settings_ext_uninstall_title">Remove %1$s?</string>
-    <string name="settings_ext_uninstall_text">This stops it and deletes its settings and secrets; the connectors it provides go too.</string>
-    <string name="settings_ext_uninstall_keep_result">The package will be deleted too; the data folder will stay on the hub machine. Anything still needing manual cleanup will be listed after removal.</string>
-    <string name="settings_ext_uninstall_delete_data_result">The package and data folder will be deleted too. Anything still needing manual cleanup will be listed after removal.</string>
+    <string name="settings_ext_uninstall_text">Uninstalling stops the extension, removes its connectors, revokes access and deletes login credentials. Sign in and grant access again after reinstalling. Appointments and scheduled tasks won’t be restored.</string>
+    <string name="settings_ext_uninstall_keep_result">Files and non-sensitive preferences stay for a compatible reinstall. Saved records and their managed unlock keys stay separately for the owner to reconnect under Extensions in the web admin console (/admin). Anything still needing manual cleanup will be listed after removal.</string>
+    <string name="settings_ext_uninstall_delete_data_result">All data, saved records, managed unlock keys and backups will be permanently deleted. Anything still needing manual cleanup will be listed after removal.</string>
     <string name="settings_ext_removal_warnings_text">Removed. A few things still need you to clean them up by hand.</string>
     <string name="settings_ext_removal_warnings_header">Needs manual cleanup</string>
     <string name="settings_ext_removal_copy">Copy warnings</string>
@@ -373,7 +373,8 @@
     <string name="settings_ext_auto_upgrades_footer_off">Off: new versions are only flagged on the extension\'s page, and you update them yourself.</string>
     <!-- Removing from the extension's own page -->
     <string name="settings_ext_market_installed_note">This extension came from a market. After removing it, you can install it again from the market.</string>
-    <string name="settings_ext_keep_data_hint">Pick up where you left off if you reinstall.</string>
+    <string name="settings_ext_keep_data_hint">A compatible reinstall can reuse files and non-sensitive preferences. Records and their managed unlock keys are kept separately; the owner chooses whether to reconnect them in the web admin console (/admin). Uncheck to permanently delete data and backups.</string>
+    <string name="settings_ext_storage_choice_required">Ask the owner to finish installation under Extensions in the web admin console (/admin) and choose what to do with the saved records.</string>
     <string name="settings_ext_uninstall_members">Also remove the pack\'s members</string>
     <string name="settings_ext_uninstall_members_hint">%1$s. Left unchecked, they stay installed.</string>
     <string name="settings_ext_uninstalled_with_members">Removed %1$s and its members</string>

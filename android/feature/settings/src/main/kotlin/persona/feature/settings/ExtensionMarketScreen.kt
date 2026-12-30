@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import persona.core.contracts.api.CatalogExtension
+import persona.core.contracts.api.ExtensionDetail
 import persona.core.contracts.api.ExtensionManagement
 import persona.core.contracts.api.ExtensionMarket
 import persona.core.contracts.api.ExtensionOperation
@@ -340,15 +341,18 @@ fun ExtensionCatalogPage(
             onConfirm = { scope.launch { model.confirm()?.let { feedback?.notice(it) } } },
             onPreviewAgain = { scope.launch { model.previewAgain() } })
     }
-    // A pack's members, read from the installed extension when its removal is asked (the catalog doesn't list them, #1154).
-    var packMembers by remember { mutableStateOf(emptyList<String>()) }
+    // A pack's members, read from the installed extension when its removal is asked (the catalog doesn't list them, #1154),
+    // together with the server's keep-data reason (e.g. a claimed Health module, #50017).
+    var removalDetail by remember { mutableStateOf<ExtensionDetail?>(null) }
     LaunchedEffect(removing) {
-        if (removing) packMembers = try { api.extension(extensionId).extensionPack.map { it.id } }
-            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (_: Exception) { emptyList() }
+        if (removing) removalDetail = try { api.extension(extensionId) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (_: Exception) { null }
     }
+    val packMembers = removalDetail?.extensionPack?.map { it.id } ?: emptyList()
     // Read only for a pack: an extension with no members needs no names.
     val names = rememberExtensionNames(api, removing && packMembers.isNotEmpty() || state.partial != null)
     if (removing && extension != null) UninstallDialog(extension.label, onDismiss = { removing = false }, installedVersion = extension.installed,
+        keepDataReason = removalDetail?.keepDataReason,
         members = names.named(packMembers)) { keep, members ->
         removing = false
         scope.launch {
@@ -549,19 +553,27 @@ internal fun PermissionList(title: String, permissions: List<ExtensionPermission
 @Composable
 internal fun UninstallDialog(
     name: String, onDismiss: () -> Unit, installedVersion: String? = null,
+    /** A server-localized reason data must be kept (a claimed Health module): the delete choice is hidden and keep is forced (#50017). */
+    keepDataReason: String? = null,
     /** A pack's members (#1154): offered to go with it, off by default so they stay. */
     members: List<String> = emptyList(),
     onConfirm: (keepData: Boolean, members: Boolean) -> Unit,
 ) {
     var keep by remember { mutableStateOf(true) }
     var withMembers by remember { mutableStateOf(false) }
+    val forcedKeep = !keepDataReason.isNullOrBlank()
     val version = installedVersion?.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_extension_missing)
-    val cleanup = stringResource(if (keep) R.string.settings_ext_uninstall_keep_result else R.string.settings_ext_uninstall_delete_data_result)
     val text = stringResource(R.string.settings_extension_remove_version, version) + "\n\n" +
-        stringResource(R.string.settings_ext_uninstall_text) + "\n\n" + cleanup
+        stringResource(R.string.settings_ext_uninstall_text) + "\n\n" +
+        if (forcedKeep) stringResource(R.string.settings_ext_uninstall_keep_result)
+        else stringResource(if (keep) R.string.settings_ext_uninstall_keep_result else R.string.settings_ext_uninstall_delete_data_result)
     JDialog(onDismiss, title = stringResource(R.string.settings_ext_uninstall_title, name), text = text,
-        confirm = stringResource(R.string.settings_ext_uninstall) to { onConfirm(keep, withMembers && members.isNotEmpty()) }, destructive = true) {
-        UninstallChoice(keep, { keep = it }, stringResource(R.string.settings_ext_keep_data), stringResource(R.string.settings_ext_keep_data_hint), "uninstall-keep-data")
+        confirm = stringResource(R.string.settings_ext_uninstall) to { onConfirm(if (forcedKeep) true else keep, withMembers && members.isNotEmpty()) }, destructive = true) {
+        if (forcedKeep) {
+            JInlineStatus(keepDataReason!!, tone = InlineTone.Caution)
+        } else {
+            UninstallChoice(keep, { keep = it }, stringResource(R.string.settings_ext_keep_data), stringResource(R.string.settings_ext_keep_data_hint), "uninstall-keep-data")
+        }
         if (members.isNotEmpty()) UninstallChoice(withMembers, { withMembers = it }, stringResource(R.string.settings_ext_uninstall_members),
             stringResource(R.string.settings_ext_uninstall_members_hint, members.joinToString(stringResource(R.string.settings_ext_list_separator))),
             "uninstall-members")

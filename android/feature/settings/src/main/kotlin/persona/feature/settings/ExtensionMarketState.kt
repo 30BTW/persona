@@ -670,7 +670,7 @@ internal class CatalogExtensionModel(
             null
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) {
-            mutable.update { it.copy(preview = null, consentFor = null, actionError = res.getString(if (preview.upgrade) R.string.settings_ext_not_upgraded else R.string.settings_ext_not_installed, failureReasonText(error).resolve(res))) }
+            mutable.update { it.copy(preview = null, consentFor = null, actionError = res.getString(if (preview.upgrade) R.string.settings_ext_not_upgraded else R.string.settings_ext_not_installed, installFailureReason(error))) }
             null
         } finally { mutable.update { it.copy(acting = false) } }
         return try {
@@ -680,10 +680,16 @@ internal class CatalogExtensionModel(
             CatalogText.installed(res, detail, preview.upgrade)
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (error: Exception) {
-            mutable.update { it.copy(preview = null, actionError = res.getString(if (preview.upgrade) R.string.settings_ext_not_upgraded else R.string.settings_ext_not_installed, failureReasonText(error).resolve(res))) }
+            mutable.update { it.copy(preview = null, actionError = res.getString(if (preview.upgrade) R.string.settings_ext_not_upgraded else R.string.settings_ext_not_installed, installFailureReason(error))) }
             null
         } finally { mutable.update { it.copy(acting = false) } }
     }
+
+    /** The install/upgrade failure reason: an owner-only saved-record choice sends the owner to the web admin console (#50017). */
+    private fun installFailureReason(error: Throwable): String =
+        if (hubCodedFailure(error)?.code == "storage_choice_required")
+            res.getString(R.string.settings_ext_storage_choice_required)
+        else failureReasonText(error).resolve(res)
 
     /**
      * Removes it; true when it is gone now. In steps it returns false at once and says it when it ends. [members]: a

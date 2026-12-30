@@ -32,6 +32,8 @@ import { DeviceLook, deviceLook } from '../models/DeviceLook';
 import { evaluateDefaultLauncherHealth } from '../core/LauncherFleetHealth';
 import type { DefaultLauncherHealthReport } from '../core/LauncherFleetHealth';
 import {
+  extensionOperationErrorKey,
+  formatExtensionRemoveMessage,
   formatExtensionTurnOffWarningMessage,
   parseExtensionTurnOffWarnings
 } from '../core/LarkBotTokenSource';
@@ -958,7 +960,14 @@ export struct SettingsPage {
     const revision = this.machineRevision, connection = this.model.connectionGeneration(), boundModel = this.model;
     const scope = this.model.scope(), owner = this.model.profile.manager, id = this.management.selectedId;
     const warnings = parseExtensionTurnOffWarnings(this.management.extensionDetail);
-    const message = formatExtensionTurnOffWarningMessage(Wire.text(this.management.extensionDetail, 'name', id), warnings);
+    // Harmony always sends keep_data=1 and has no delete switch, so the copy states that fixed behavior and the
+    // server keep reason for claimed Health data rather than offering an unavailable permanent-delete choice (#50017).
+    const message = formatExtensionRemoveMessage(
+      Wire.text(this.management.extensionDetail, 'name', id),
+      tr('ext_remove_data_kept_body'),
+      Wire.text(this.management.extensionDetail, 'keep_data_reason'),
+      warnings
+    );
     this.getUIContext().showAlertDialog({ title: tr('remove'), message: message,
       primaryButton: { value: tr('cancel'), action: () => {} }, secondaryButton: { value: tr('remove'), action: () => {
         if (this.mounted && this.active && this.machineRevision === revision && this.model === boundModel && this.model.connectionGeneration() === connection && this.model.scope() === scope && this.model.profile.manager === owner && this.management.selectedId === id)
@@ -966,6 +975,11 @@ export struct SettingsPage {
             if (done && this.mounted && this.active && this.machineRevision === revision && this.model === boundModel && this.model.connectionGeneration() === connection && this.model.scope() === scope && this.model.profile.manager === owner && !Object.keys(this.management.operation).length) this.onBack();
           });
       } } });
+  }
+  private extensionOperationErrorText(): string {
+    const choiceKey = extensionOperationErrorKey(Wire.text(this.management.operation, 'error_code'));
+    if (choiceKey.length > 0) return tr(choiceKey);
+    return Wire.text(this.management.operation, 'error');
   }
   private handleExtensionToggle(row: ManagementRow, value: boolean): void {
     if (!value) {
@@ -2420,7 +2434,7 @@ export struct SettingsPage {
       Column({ space: Tokens.inset }) {
         ComposeListItemV2({ contentItemV2: new ContentItemV2({ primaryText: tr('operation'),
           secondaryText: tr(Wire.text(this.management.operation, 'state')) + ' · ' + Wire.text(this.management.operation, 'step') }) })
-        if (Wire.text(this.management.operation, 'error')) Text(Wire.text(this.management.operation, 'error'))
+        if (this.extensionOperationErrorText()) Text(this.extensionOperationErrorText())
           .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('secondary'))
           .maxFontScale(Tokens.typeMaxScale('secondary'))

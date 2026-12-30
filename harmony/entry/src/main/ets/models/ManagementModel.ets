@@ -364,6 +364,11 @@ export class ManagementModel {
 
   private fail(error: Error): void {
     if (error instanceof HttpFailure) {
+      // An owner-only saved-record choice: point the owner to /admin Extensions, never show raw metadata (#50017).
+      if (error.code === 'storage_choice_required') {
+        this.error = 'ext_storage_choice_required';
+        return;
+      }
       if (!error.userMessage && ['no_rule', 'invalid_secret', 'secret_handoff_elsewhere', 'secret_run_env_elsewhere'].includes(error.code)) {
         this.error = error.code;
         return;

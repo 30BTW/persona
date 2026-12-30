@@ -40,6 +40,20 @@ class ExtensionAuthStateTest {
         assertEquals("原因：x", OperationText.error(res, failed.copy(errorCode = "download_failed", error = "x")))
     }
 
+    @Test fun storageChoiceRequiredPointsOwnerToAdminInTheOperationCard() {
+        val failed = op("failed", "install", 9, "install" to "failed", error = "need an owner choice", retryable = false)
+            .copy(errorCode = "storage_choice_required")
+        val text = OperationText.error(res, failed)!!
+        assertTrue(text.contains("/admin"))
+        assertTrue(text.contains("扩展"))
+        assertFalse(text.contains("need an owner choice"))
+        // The code alone is enough: an older hub may send an empty error string.
+        assertEquals(
+            OperationText.error(res, failed.copy(error = null)),
+            text,
+        )
+    }
+
     @Test fun theSignInInWords() {
         fun line(state: String, account: String? = null, message: String? = null) =
             ExtensionAuthText.state(res, ExtensionAuth("飞书登录", state = state, account = account, message = message))

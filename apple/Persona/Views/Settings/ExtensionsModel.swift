@@ -426,6 +426,9 @@ nonisolated struct HubExtensionDetail: Decodable, Hashable, Sendable {
     /// A secret provider's: the settings that hold its references, and its Always rules for hand-offs.
     var secretUsers: [ExtensionSecretUser]
     var handoffRules: [HandoffRule]
+    /// Server-localized reason the hub forces data retention (a claimed Health module): the uninstall sheet hides the
+    /// delete choice (#50017). Empty on older hubs and ordinary extensions.
+    var keepDataReason: String?
 
     private struct Form: Decodable { var fields: [ExtensionField]? }
     private enum CodingKeys: String, CodingKey {
@@ -433,6 +436,7 @@ nonisolated struct HubExtensionDetail: Decodable, Hashable, Sendable {
         case extensionPack = "extension_pack", packMembersFollow = "pack_members_follow", packOn = "pack_on", packOff = "pack_off"
         case secretUsers = "secret_users", handoffRules = "handoff_rules"
         case previousVersion = "previous_version", readOnly = "read_only", nodeMachines = "node_machines"
+        case keepDataReason = "keep_data_reason"
     }
 
     init(from decoder: Decoder) throws {
@@ -458,6 +462,9 @@ nonisolated struct HubExtensionDetail: Decodable, Hashable, Sendable {
         packOff = try c.decodeIfPresent([String].self, forKey: .packOff)
         secretUsers = try c.decodeIfPresent([ExtensionSecretUser].self, forKey: .secretUsers) ?? []
         handoffRules = try c.decodeIfPresent([HandoffRule].self, forKey: .handoffRules) ?? []
+        let reason = try c.decodeIfPresent(String.self, forKey: .keepDataReason)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        keepDataReason = reason.isEmpty ? nil : reason
     }
 }
 

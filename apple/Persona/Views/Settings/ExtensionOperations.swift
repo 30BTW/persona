@@ -412,6 +412,16 @@ extension ExtensionOperation {
 
 /// The words for an operation and its steps (the hub sends ids; the words are the app's, docs/protocol/protocol.md).
 enum ExtensionOperationText {
+    /// The failed operation's explanation for the card: an owner-only saved-record choice is replaced by the
+    /// /admin guidance, never by the hub's raw code or metadata (#50017).
+    static func failureMessage(_ operation: ExtensionOperation) -> String? {
+        if ExtensionStorageChoice.matches(operation: operation) {
+            return ExtensionStorageChoice.guidance()
+        }
+        guard let error = operation.error?.trimmingCharacters(in: .whitespacesAndNewlines), !error.isEmpty else { return nil }
+        return error
+    }
+
     static func verb(_ kind: ExtensionOperation.Kind) -> String {
         switch kind {
         case .install: String(localized: "Install")

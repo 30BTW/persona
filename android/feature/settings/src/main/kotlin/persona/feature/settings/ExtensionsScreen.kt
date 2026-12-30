@@ -460,7 +460,8 @@ fun ExtensionPage(
     }
     val current = detail
     if (removing && current != null) UninstallDialog(current.extension.name.ifBlank { current.extension.id }, onDismiss = { removing = false },
-        installedVersion = current.extension.version, members = memberNames.named(current.extensionPack.map { it.id })) { keep, members ->
+        installedVersion = current.extension.version, keepDataReason = current.keepDataReason,
+        members = memberNames.named(current.extensionPack.map { it.id })) { keep, members ->
         removing = false
         scope.launch {
             if (model.uninstall(keep, members = members)) {

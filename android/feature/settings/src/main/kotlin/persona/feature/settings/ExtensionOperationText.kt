@@ -67,6 +67,8 @@ internal object OperationText {
 
     /** Why it failed, in words: the tools step names the program and the reason (`tools_failed`). */
     fun error(res: Resources, op: ExtensionOperation): String? {
+        // A save-records choice only the owner can make belongs in the web admin console, never on an ordinary device (#50017).
+        if (op.errorCode == "storage_choice_required") return res.getString(R.string.settings_ext_storage_choice_required)
         val error = op.error?.takeIf { it.isNotBlank() } ?: return null
         return res.getString(if (op.errorCode == "tools_failed") R.string.settings_ext_op_tools_failed else R.string.settings_ext_op_error, error)
     }

@@ -1,6 +1,282 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Uninstalling stops the extension, removes its connectors, revokes access and deletes login credentials. Sign in and grant access again after reinstalling. Appointments and scheduled tasks won’t be restored.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uninstalling stops the extension, removes its connectors, revokes access and deletes login credentials. Sign in and grant access again after reinstalling. Appointments and scheduled tasks won’t be restored."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卸载会停止扩展，移除连接器，撤销授权并删除登录凭据。重装后需重新登录和授权。预约和定时任务不会恢复。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拡張機能を停止し、コネクタとログイン情報を削除して権限を取り消します。再インストール後はログインと許可が必要です。予約や定期タスクは復元されません。"
+          }
+        }
+      }
+    },
+    "A compatible reinstall can reuse files and non-sensitive preferences. Saved records and their managed unlock keys are kept separately; the owner chooses whether to reconnect them in the web admin console (/admin).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A compatible reinstall can reuse files and non-sensitive preferences. Saved records and their managed unlock keys are kept separately; the owner chooses whether to reconnect them in the web admin console (/admin)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重装兼容版本可沿用文件和非敏感偏好。记录和用于解锁的托管密钥会单独保留，需由主人在网页管理后台（/admin）选择是否接回。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "互換性のあるバージョンでファイルと機密情報を含まない設定を引き継げます。記録とその復号用の管理鍵は別に保持され、再接続するかどうかは所有者がウェブ管理画面（/admin）で選びます。"
+          }
+        }
+      }
+    },
+    "Permanently delete all extension data, saved records, managed unlock keys and backups. This cannot be undone.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Permanently delete all extension data, saved records, managed unlock keys and backups. This cannot be undone."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "永久删除全部扩展数据、记录、用于解锁的托管密钥和备份，且无法恢复。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拡張機能のデータ、保存済みの記録、復号用の管理鍵、バックアップをすべて完全に削除します。元に戻せません。"
+          }
+        }
+      }
+    },
+    "Files and non-sensitive preferences can be reused. Saved records and their managed unlock keys stay for the owner to reconnect in the web admin console (/admin).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files and non-sensitive preferences can be reused. Saved records and their managed unlock keys stay for the owner to reconnect in the web admin console (/admin)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文件和非敏感偏好可沿用。记录和用于解锁的托管密钥会保留，需由主人在网页管理后台（/admin）接回。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルと機密情報を含まない設定は引き継げます。記録とその復号用の管理鍵は残り、所有者がウェブ管理画面（/admin）で再接続します。"
+          }
+        }
+      }
+    },
+    "All extension data, saved records, managed unlock keys and backups will be permanently deleted and cannot be recovered.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All extension data, saved records, managed unlock keys and backups will be permanently deleted and cannot be recovered."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部扩展数据、记录、用于解锁的托管密钥和备份都会被永久删除，无法恢复。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拡張機能のデータ、保存済みの記録、復号用の管理鍵、バックアップはすべて完全に削除され、復元できません。"
+          }
+        }
+      }
+    },
+    "Uninstalling stops the extension, removes its connectors, revokes access and deletes login credentials. Files and non-sensitive preferences stay reusable; saved records and their managed unlock keys stay for the owner to reconnect in the web admin console (/admin).": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uninstalling stops the extension, removes its connectors, revokes access and deletes login credentials. Files and non-sensitive preferences stay reusable; saved records and their managed unlock keys stay for the owner to reconnect in the web admin console (/admin)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卸载会停止扩展，移除连接器，撤销授权并删除登录凭据。文件和非敏感偏好会保留可沿用；记录和用于解锁的托管密钥会保留，需由主人在网页管理后台（/admin）接回。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拡張機能を停止し、コネクタとログイン情報を削除して権限を取り消します。ファイルと機密情報を含まない設定は引き継げ、記録と復号用の管理鍵は所有者がウェブ管理画面（/admin）で再接続します。"
+          }
+        }
+      }
+    },
+    "Uninstalling stops the extension, removes its connectors, revokes access and deletes login credentials. All extension data, saved records, managed unlock keys and backups will be permanently deleted and cannot be recovered.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uninstalling stops the extension, removes its connectors, revokes access and deletes login credentials. All extension data, saved records, managed unlock keys and backups will be permanently deleted and cannot be recovered."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "卸载会停止扩展，移除连接器，撤销授权并删除登录凭据。全部扩展数据、记录、用于解锁的托管密钥和备份都会被永久删除，无法恢复。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拡張機能を停止し、コネクタとログイン情報を削除して権限を取り消します。拡張機能のデータ、記録、管理鍵、バックアップはすべて完全に削除され、復元できません。"
+          }
+        }
+      }
+    },
+    "Pack Only keeps its members. Everything also uninstalls them. Files and non-sensitive preferences stay reusable; saved records and managed unlock keys stay for the owner to reconnect in /admin.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pack Only keeps its members. Everything also uninstalls them. Files and non-sensitive preferences stay reusable; saved records and managed unlock keys stay for the owner to reconnect in /admin."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「只卸载合集」会保留成员。「也卸载成员」会一并卸载它们；文件和非敏感偏好可沿用，记录和管理密钥会保留，由主人在 /admin 接回。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「パックのみ」ではメンバーは残ります。「メンバーも」ではメンバーもアンインストールされ、ファイルと機密情報を含まない設定は引き継げ、記録と管理鍵は所有者が /admin で再接続します。"
+          }
+        }
+      }
+    },
+    "Pack Only keeps its members. Everything also uninstalls them and permanently deletes their data, saved records, managed unlock keys and backups.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pack Only keeps its members. Everything also uninstalls them and permanently deletes their data, saved records, managed unlock keys and backups."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「只卸载合集」会保留成员。「也卸载成员」会一并卸载它们，并永久删除其数据、记录、用于解锁的托管密钥和备份。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「パックのみ」ではメンバーは残ります。「メンバーも」ではメンバーもアンインストールされ、そのデータ、記録、管理鍵、バックアップを完全に削除します。"
+          }
+        }
+      }
+    },
+    "Members: %@. Pack Only keeps them. Everything also uninstalls them while files and non-sensitive preferences stay reusable; saved records and managed unlock keys await owner reconnection in /admin.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Members: %1$@. Pack Only keeps them. Everything also uninstalls them while files and non-sensitive preferences stay reusable; saved records and managed unlock keys await owner reconnection in /admin."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成员：%1$@。「只卸载合集」会保留它们；「也卸载成员」会一并卸载，文件和非敏感偏好可沿用，记录和管理密钥等待主人在 /admin 接回。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メンバー：%1$@。「パックのみ」ではこれらを残します。「メンバーも」ではメンバーもアンインストールされ、ファイルと機密情報を含まない設定は引き継ぎ、記録と管理鍵は所有者が /admin で再接続するのを待ちます。"
+          }
+        }
+      }
+    },
+    "Members: %@. Pack Only keeps them. Everything also uninstalls them and permanently deletes their data, saved records, managed unlock keys and backups.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Members: %1$@. Pack Only keeps them. Everything also uninstalls them and permanently deletes their data, saved records, managed unlock keys and backups."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "成员：%1$@。「只卸载合集」会保留它们；「也卸载成员」会一并卸载，并永久删除其数据、记录、用于解锁的托管密钥和备份。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メンバー：%1$@。「パックのみ」ではこれらを残します。「メンバーも」ではメンバーもアンインストールされ、そのデータ、記録、管理鍵、バックアップを完全に削除します。"
+          }
+        }
+      }
+    },
+    "Ask the owner to finish installation under Extensions in the web admin console (/admin) and choose what to do with the saved records.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask the owner to finish installation under Extensions in the web admin console (/admin) and choose what to do with the saved records."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请主人前往网页管理后台（/admin）的「扩展」页面，选择如何处理保留的记录后完成安装。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有者がウェブ管理画面（/admin）の「拡張機能」で保存済みの記録の扱いを選択し、インストールを完了してください。"
+          }
+        }
+      }
+    },
     "Batch ID": {
       "extractionState": "manual",
       "localizations": {

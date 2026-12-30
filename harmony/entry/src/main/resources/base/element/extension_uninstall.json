@@ -1,0 +1,12 @@
+{
+  "string": [
+    {
+      "name": "ext_remove_data_kept_body",
+      "value": "Uninstalling stops the extension, removes its connectors, revokes access and deletes login credentials. Sign in and grant access again after reinstalling. Appointments and scheduled tasks won’t be restored.\n\nThis device always keeps its data: a compatible reinstall can reuse files and non-sensitive preferences. Saved records and their managed unlock keys stay too, and the owner reconnects them under Extensions in the web admin console (/admin)."
+    },
+    {
+      "name": "ext_storage_choice_required",
+      "value": "Ask the owner to finish installation under Extensions in the web admin console (/admin) and choose what to do with the saved records."
+    }
+  ]
+}

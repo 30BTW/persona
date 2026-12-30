@@ -177,16 +177,36 @@ class ExtensionRemovalWarningsShotsTest {
                 }
             }
         }
-        rule.onNodeWithText("The package will be deleted too; the data folder will stay on the hub machine.", substring = true).assertExists()
+        rule.onNodeWithText("Files and non-sensitive preferences stay for a compatible reinstall.", substring = true).assertExists()
+        rule.onNodeWithText("Saved records and their managed unlock keys stay separately for the owner to reconnect", substring = true).assertExists()
         rule.onNodeWithText("Anything still needing manual cleanup will be listed after removal", substring = true).assertExists()
         rule.onNodeWithText("the extension is still removed", substring = true).assertDoesNotExist()
         rule.onNodeWithTag("uninstall-keep-data").performClick()
-        rule.onNodeWithText("The package and data folder will be deleted too.", substring = true).assertExists()
+        rule.onNodeWithText("All data, saved records, managed unlock keys and backups will be permanently deleted.", substring = true).assertExists()
         rule.onNodeWithText("Cancel").performClick()
         assertEquals(1, dismissed)
         assertTrue(confirmed.isEmpty())
         rule.onAllNodesWithText("Remove").filterToOne(hasAnyAncestor(isDialog()) and hasClickAction()).performClick()
         assertEquals(listOf(false to false), confirmed)
+    }
+
+    @Config(sdk = [35], qualifiers = "en-w400dp-h1200dp-xhdpi")
+    @Test fun claimedDataHidesTheDeleteChoiceAndForcesKeep() {
+        val confirmed = mutableListOf<Pair<Boolean, Boolean>>()
+        rule.setContent {
+            PersonaTheme(reduceMotion = true) {
+                UninstallDialog("Health Notes", onDismiss = {}, installedVersion = "1.0.0",
+                    keepDataReason = "Your records will be kept. Health will pause until you reinstall.") { keep, members ->
+                    confirmed += keep to members
+                }
+            }
+        }
+        rule.onNodeWithText("Your records will be kept.", substring = true).assertExists()
+        rule.onNodeWithTag("uninstall-keep-data").assertDoesNotExist()
+        rule.onNodeWithText("All data, saved records, managed unlock keys and backups will be permanently deleted.", substring = true)
+            .assertDoesNotExist()
+        rule.onAllNodesWithText("Remove").filterToOne(hasAnyAncestor(isDialog()) and hasClickAction()).performClick()
+        assertEquals(listOf(true to false), confirmed)
     }
 
     @Config(sdk = [35], qualifiers = "en-w400dp-h1400dp-xhdpi")

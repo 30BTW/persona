@@ -51,6 +51,11 @@ rotate a paired Hub's certificate. SDK test HAPs stop the normal Ability; reopen
 evidence. With several emulators running, use the device inventory and observed dimensions rather than assuming an
 emulator table's serial column still names the device expected by the test.
 
+New product strings belong in a dedicated `element/<feature>.json` catalog in all four locales, not in the
+shared `element/string.json`: the Wave 117 node test freezes that file against the merge base and fails any
+edit, including legitimate copy changes. Dynamic `tr(key)` keys are fine when the literal key ships in the catalog;
+a code-to-key mapper in a zero-import TypeScript module keeps the mapping unit-testable without the ArkUI runtime.
+
 Use an owned application directory for local Codex/Agent validation. Removing its node-session-directory override
 can cause the node to scan normal personal Agent histories. Keep the override through service rebuilds and restarts.
 

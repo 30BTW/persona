@@ -320,7 +320,8 @@ struct ExtensionSettingsPageWork: ViewModifier {
                         isPack: lifecycle.isPack,
                         memberNames: lifecycle.members.map { page.memberNames[$0.id] ?? $0.id },
                         confirmID: "extension-uninstall-confirm",
-                        membersConfirmID: "extension-uninstall-members"
+                        membersConfirmID: "extension-uninstall-members",
+                        keepDataReason: detail.keepDataReason
                     ) { keepData, members in
                         Task {
                             if await lifecycle.uninstall(keepData: keepData, members: members) {
