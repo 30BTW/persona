@@ -91,6 +91,39 @@ and a tab	and a \ backslash')`,
 	}
 }
 
+// The source's todo list version row is copied as it is, so the destination never starts behind it; the triggers
+// run again after the copy and keep advancing the version when a todo changes there.
+func TestCopyTablesCopiesTodoListSequence(t *testing.T) {
+	ctx := context.Background()
+	from, to := openMove(t)
+	execAll(t, from, []string{`INSERT INTO todos (id, title) VALUES ('t1', 'a')`})
+	srcSeq, err := from.TodoListSourceVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srcSeq == "0" || srcSeq == "1" {
+		t.Fatalf("the source sequence did not advance before the copy: %q", srcSeq)
+	}
+	if _, err := CopyTables(ctx, from, to, t.Logf); err != nil {
+		t.Fatal(err)
+	}
+	dstSeq, err := to.TodoListSourceVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dstSeq != srcSeq {
+		t.Fatalf("the copied todo list sequence = %s, want the source's %s", dstSeq, srcSeq)
+	}
+	execAll(t, to, []string{`INSERT INTO todos (id, title) VALUES ('t2', 'b')`})
+	nextSeq, err := to.TodoListSourceVersion(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nextSeq <= dstSeq {
+		t.Fatalf("the sequence did not advance after a todo change in the destination: %s after %s", nextSeq, dstSeq)
+	}
+}
+
 // The destination's triggers do not run on the copied rows: node_sessions' would write the session_creation_receipts
 // copied after it (a duplicate key, at every start). They run again after.
 func TestCopyTablesLeavesTriggersOut(t *testing.T) {
@@ -448,6 +481,10 @@ func TestCopyTablesRefusesDataBesideMigrationRows(t *testing.T) {
 			`INSERT INTO extension_retained_secrets (space_id, plugin, key_name, sealed, updated_at)
 				VALUES (` + detached + `, 'p', 'k', 's', now())`},
 		"authority frozen": {"health_authority", `UPDATE health_authority SET state = 'FROZEN', epoch = 2`},
+		// The migration seed is registered only as the row it wrote: a sequence that moved on means the database was
+		// already used, and that is data the copy must not overwrite.
+		"todo list sequence advanced": {"todo_list_seq",
+			`UPDATE todo_list_seq SET seq = seq + 1 WHERE singleton = 1`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			from, to := openMove(t)

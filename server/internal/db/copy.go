@@ -36,6 +36,7 @@ var ErrManagerGenerationCopy = errors.New("manager data has moved beyond the dat
 var migrationRows = map[string]string{
 	"extension_storage_spaces": `(id, extension_key, state) VALUES ('health-migration-detached-space', '', '{}')`,
 	"health_authority":         `DEFAULT VALUES`,
+	"todo_list_seq":            `(singleton, seq) VALUES (1, 1)`,
 }
 
 // CopyTables copies the manager set's tables from from into to: the move of the default manager's data out of the
