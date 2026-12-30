@@ -3194,5 +3194,31 @@
         "Doubao"
       ]
     }
+  },
+  "catbus": {
+    "en": {
+      "name": "catbus Multi-Platform CLI",
+      "description": "Declarative skill for catbus-cli (https://github.com/cv-cat/catbus): lets the assistant and connected agents read or operate RedNote (Xiaohongshu), Douyin, TikTok, Bilibili, Kuaishou, Weibo, Xianyu, Taobao, JD, X, YouTube, 12306, Maoyan, Jimeng, M-Team, and Discord with unified commands and JSON. Users install and sign in locally (credentials in ~/.catbus/ are never read); writes require explicit per-action confirmation. Most platforms use unofficial web protocols.",
+      "tags": [
+        "CLI",
+        "RedNote",
+        "Bilibili",
+        "Douyin",
+        "12306",
+        "Social Media"
+      ]
+    },
+    "ja": {
+      "name": "catbus マルチプラットフォーム CLI",
+      "description": "catbus-cli（https://github.com/cv-cat/catbus）向けの宣言的スキル拡張です。端末に catbus-cli を導入すると、Persona アシスタントや接続済み Agent が統一コマンドと JSON 出力で小紅書（RedNote）、Douyin、TikTok、Bilibili、快手、Weibo、閑魚、淘宝、京東、X、YouTube、12306 鉄道、猫眼、即夢、M-Team、Discord の 16 プラットフォームを読み取り・操作できます。ログインはユーザー自身の端末で行い（Persona は ~/.catbus/ の認証情報を読みません）、投稿・コメント・DM・削除などの書き込み操作は毎回明示的な確認が必要です。多くは非公式 Web プロトコルを使うためリスク制御の対象になり得ます。",
+      "tags": [
+        "CLI",
+        "小紅書",
+        "Bilibili",
+        "Douyin",
+        "12306",
+        "SNS"
+      ]
+    }
   }
 }

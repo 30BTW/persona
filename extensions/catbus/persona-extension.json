@@ -1,0 +1,31 @@
+{
+  "manifest_version": 1,
+  "id": "catbus",
+  "name": "catbus 全平台工具",
+  "version": "0.1.0",
+  "icon": "assets/icon.png",
+  "description": "纯声明式技能扩展：本机安装 catbus-cli（https://github.com/cv-cat/catbus）后，让 Persona 助手与电脑上的 Agent 用统一命令和 JSON 读取或操作小红书、抖音、TikTok、B 站、快手、微博、闲鱼、淘宝、京东、X、YouTube、12306 铁路、猫眼演出、即梦、M-Team 与 Discord 等 16 个平台。登录由用户本人在终端完成（不读改 ~/.catbus/ 凭据），所有发帖、评论、私信和删除等写操作必须经用户逐次确认；部分平台走非官方网页协议，可能触发风控。",
+  "publisher": "nwverse",
+  "homepage": "https://github.com/cv-cat/catbus",
+  "tags": [
+    "CLI",
+    "小红书",
+    "B站",
+    "抖音",
+    "12306",
+    "社交媒体"
+  ],
+  "engines": {
+    "persona": ">=202612230238"
+  },
+  "contributes": {
+    "skills": [
+      {
+        "id": "catbus",
+        "title": "catbus",
+        "dir": "skills/catbus",
+        "agents": true
+      }
+    ]
+  }
+}
