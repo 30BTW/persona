@@ -1,7 +1,7 @@
 {
   "behind": "Not triaged in this round",
   "read_timeout": "Not read this round: it timed out",
-  "read_mail_timeout": "Not read this round: mail IMAP query timed out (often due to a very large INBOX or slow server; try archiving older INBOX messages—reconnecting won't fix this)",
+  "read_mail_timeout": "Not read this round: mail IMAP query timed out (often due to a very large mailbox folder or slow server; try archiving older messages—reconnecting won't fix this)",
   "read_rate_limited": "Not read this round: rate limited",
   "read_login_refused": "Not read this round: the mail server refused the sign-in",
   "read_failed": "Not read this round; the list may be incomplete"

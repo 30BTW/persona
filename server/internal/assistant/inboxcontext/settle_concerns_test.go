@@ -181,3 +181,16 @@ func TestKnownReadErrorAndToolUnsupported(t *testing.T) {
 		t.Fatal("SettleToolUnsupported")
 	}
 }
+
+func TestMailReadReasonKey(t *testing.T) {
+	for _, tt := range []struct{ code, want string }{
+		{assistantwire.ReadTimeout, "assistant-inbox_admit.read_mail_timeout"},
+		{assistantwire.ReadRateLimited, "assistant-inbox_admit.read_rate_limited"},
+		{assistantwire.ReadLoginRefused, "assistant-inbox_admit.read_login_refused"},
+		{assistantwire.ReadFailed, "assistant-inbox_admit.read_failed"},
+	} {
+		if got := MailReadReasonKey(tt.code); got != tt.want {
+			t.Errorf("MailReadReasonKey(%q) = %q, want %q", tt.code, got, tt.want)
+		}
+	}
+}

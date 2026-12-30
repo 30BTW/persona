@@ -242,6 +242,14 @@ func KnownReadError(code string) string {
 	return assistantwire.ReadFailed
 }
 
+// MailReadReasonKey maps a code from KnownReadError to the catalog key for a mail account.
+func MailReadReasonKey(code string) string {
+	if code == assistantwire.ReadTimeout {
+		return "assistant-inbox_admit.read_mail_timeout"
+	}
+	return "assistant-inbox_admit.read_" + code
+}
+
 // AddressesOwner says whether a message with a line in fresh (lines of contextText new since the item was last sorted)
 // is aimed at the owner by the conversation's own notes: it replies to, or sits in the topic of, a message the owner
 // wrote in contextText or one in a chain of replies under such a message (the Lark plugin's "(id=…, 回复 …, 话题 …)" at
