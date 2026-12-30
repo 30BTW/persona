@@ -28,7 +28,7 @@ jobs:
       (github.event_name == 'push' || github.event.pull_request.base.ref == 'main') &&
       (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) &&
       (github.event_name == 'push' || github.event.pull_request.user.login == 'chyroc')
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 20
     outputs:
       channel: ${{ steps.source.outputs.channel }}
@@ -261,7 +261,7 @@ jobs:
     name: Build and sign Android for the exact merge result
     needs: [plan, android-tests]
     if: needs.plan.outputs.pr != '0' && needs.plan.outputs.version != ''
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-heavy
     timeout-minutes: 120
     environment: persona-release
     steps:
@@ -644,7 +644,7 @@ jobs:
     # A failed or skipped dependency normally skips this whole job, including its failure-conclusion step. Always run
     # the aggregate for an actual release plan so the exact merge-result check cannot remain pending indefinitely.
     if: always() && needs.plan.outputs.pr != '0' && needs.plan.outputs.version != ''
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 15
     steps:
       # The failure conclusion needs this script even when the platform gate below stops before any artifact download.
@@ -753,7 +753,7 @@ jobs:
     name: Merge the verified release PR for post-merge verification
     needs: [plan, verify]
     if: needs.plan.outputs.pr != '0' && needs.plan.outputs.version != '' && github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 20
     environment: persona-release
     permissions:

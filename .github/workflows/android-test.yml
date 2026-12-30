@@ -26,7 +26,7 @@ concurrency:
 jobs:
   android:
     name: Android ${{ matrix.lane }}
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-heavy
     # Hosted lint, tests and evidence need more than 45 minutes; a lane that loses its runner has no receipt,
     # so the independent result job records that lane as unavailable instead of inferring a pass or a test failure.
     timeout-minutes: 90
@@ -144,7 +144,7 @@ jobs:
     name: Android exact-source result
     needs: android
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 10
     outputs:
       commit: ${{ steps.source.outputs.commit }}

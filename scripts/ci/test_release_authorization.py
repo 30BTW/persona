@@ -44,7 +44,7 @@ class ReleaseAuthorizationTests(unittest.TestCase):
                 self.assertIn("Only chyroc", result.stderr)
 
     def test_authorization_precedes_every_checkout_build_and_upload(self):
-        self.assertEqual(self.jobs["authorize"]["runs-on"], "ubuntu-latest")
+        self.assertEqual(self.jobs["authorize"]["runs-on"], "persona-linux-fast")
         self.assertEqual(self.jobs["authorize"]["permissions"], {"contents": "read", "pull-requests": "read"})
         self.assertEqual(self.jobs["smoke"]["needs"], "authorize")
         self.assertEqual(self.jobs["publish"]["needs"], ["authorize", "smoke"])

@@ -18,7 +18,7 @@ concurrency:
 jobs:
   web-ui-e2e:
     name: Web P0 UI stability suite
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-heavy
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

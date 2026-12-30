@@ -37,7 +37,7 @@ jobs:
     # A re-run of a manual dispatch is a push event, where `inputs` is absent. Resolve the requested channel once
     # instead of letting a stable dispatch silently become beta on its second attempt.
     if: github.actor == 'chyroc' && github.triggering_actor == 'chyroc'
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 5
     outputs:
       name: ${{ steps.select.outputs.name }}
@@ -61,7 +61,7 @@ jobs:
   plan:
     needs: channel
     if: github.actor == 'chyroc' && github.triggering_actor == 'chyroc'
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 30
     environment: persona-release
     steps:

@@ -19,7 +19,7 @@ jobs:
       pull-requests: read
     outputs:
       release_pr_number: ${{ steps.owner.outputs.number }}
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 5
     steps:
       - name: Authorize release publisher
@@ -50,7 +50,7 @@ jobs:
           printf 'number=%s\n' "$number" >> "$GITHUB_OUTPUT"
   smoke:
     needs: authorize
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-heavy
     timeout-minutes: 45
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -91,7 +91,7 @@ jobs:
         run: scripts/ci/hub-image.sh
   publish:
     needs: [authorize, smoke]
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-heavy
     # 120 min: the multi-arch QEMU build plus the GHA cache export tail can
     # exceed 60 min on a slow cache path even after the image is already pushed.
     # beta.7 tag run 48109360195 (2026-12-09) pushed the amd64+arm64 index at
@@ -311,7 +311,7 @@ jobs:
     name: Desktop packages gate
     needs: authorize
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 5
     # Environment secrets are visible only in this protected context. Keep the existence check here, not in an
     # unbound job: the documented environment-only configuration would otherwise report every credential missing.
@@ -514,7 +514,7 @@ jobs:
     needs: [publish, desktop-gate, desktop-mac, desktop-win, persona-link-mac]
     # One platform's packages are attached even when the other was skipped or failed.
     if: ${{ !cancelled() && needs.publish.result == 'success' && (needs.desktop-mac.result == 'success' || needs.desktop-win.result == 'success' || needs.persona-link-mac.result == 'success') }}
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 30
     permissions:
       contents: write

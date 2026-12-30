@@ -24,7 +24,7 @@ concurrency:
 jobs:
   dist-budget:
     name: TestDistBudget measured ceiling
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

@@ -23,7 +23,7 @@ jobs:
   server:
     name: Server ${{ matrix.shard }}
     if: inputs.tests
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-heavy
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -110,7 +110,7 @@ jobs:
   # dispatch of this workflow (tests defaults to true) or with ci.yml's server_tests.
   build:
     name: Server ${{ matrix.shard }} (no tests)
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-heavy
     timeout-minutes: 60
     strategy:
       fail-fast: false

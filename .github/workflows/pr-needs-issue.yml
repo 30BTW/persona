@@ -26,7 +26,7 @@ concurrency:
 jobs:
   check:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 5
     permissions:
       pull-requests: write

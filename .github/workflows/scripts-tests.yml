@@ -82,7 +82,7 @@ jobs:
   # can never quietly turn the 65 gated tests into skipped passes again.
   ui-governance-ts:
     name: UI governance TypeScript tests
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

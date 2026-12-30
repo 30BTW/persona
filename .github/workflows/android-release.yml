@@ -30,7 +30,7 @@ concurrency:
 jobs:
   android-signed-release:
     name: Build, sign and verify the Android release APK
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-heavy
     timeout-minutes: 240
     environment: persona-release
     steps:

@@ -22,7 +22,7 @@ concurrency:
 jobs:
   changes:
     name: Android release compile selection
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 5
     outputs:
       android: ${{ steps.paths.outputs.android }}
@@ -70,7 +70,7 @@ jobs:
     needs: changes
     # Only an explicit "false" skips: a selection that failed or never set its output still compiles.
     if: "!cancelled() && needs.changes.outputs.android != 'false'"
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-heavy
     # A cold compile of every release module (feature:chat alone is ~166k lines) on a 4-core runner.
     timeout-minutes: 45
     steps:

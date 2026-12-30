@@ -30,7 +30,7 @@ jobs:
     # GitHub has no workflow-level `if`; skip the lookup itself for failed source workflows. Ordinary main pushes
     # intentionally produce a successful no-release run, so the source lookup below resolves to no publication jobs.
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 10
     outputs:
       pr: ${{ steps.pr.outputs.number }}
@@ -76,7 +76,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor == 'chyroc' &&
       github.triggering_actor == 'chyroc'
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 20
     permissions:
       contents: read
@@ -168,7 +168,7 @@ jobs:
   darwin-sign-gate:
     name: Darwin CLI signing gate
     needs: [source, authorize]
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-fast
     timeout-minutes: 5
     # Environment secrets are visible only in this protected context. Keep the existence check here, not in an
     # unbound job: the documented environment-only configuration would otherwise report every credential missing.
@@ -328,7 +328,7 @@ jobs:
     name: Attach the release PR's verified CLI and Web downloads
     needs: [source, authorize, darwin-sign-gate, darwin-sign]
     if: ${{ !cancelled() && needs.authorize.result == 'success' && needs.darwin-sign-gate.result == 'success' && (needs.darwin-sign.result == 'success' || (needs.darwin-sign.result == 'skipped' && needs.darwin-sign-gate.outputs.enabled == 'false')) }}
-    runs-on: ubuntu-latest
+    runs-on: persona-linux-heavy
     timeout-minutes: 240
     permissions:
       contents: write

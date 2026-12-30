@@ -5,3 +5,6 @@ self-hosted-runner:
     # Self-hosted macOS runner with the HarmonyOS toolchain (DevEco Studio) for the opt-in
     # harmony-native.yml workflow (#23083).
     - deveco
+    # Self-hosted ephemeral Linux ARC runner scale sets (#49959).
+    - persona-linux-fast
+    - persona-linux-heavy
