@@ -41,8 +41,9 @@ type EditHost[P any] interface {
 	GroupsChanged(context.Context)
 	// SyncResidents updates P's Leaders/PinnedConversations/AgentConversations for sidebar group transitions in the
 	// same CAS proposal. It receives the prior and next group lists, the records before and after the tag update,
-	// and explicit conversation ids touched by move/tag edits.
-	SyncResidents(ctx context.Context, profile *P, prevGroups, nextGroups []assistantwire.ConversationGroup, prevRecords, nextRecords Records, touchedIDs []string) (ResidentTransition, error)
+	// explicit conversation ids touched by move/tag edits, and readGuarded to fence any side rows (archive/deletions)
+	// checked during restoration into the same multi-key CAS transaction.
+	SyncResidents(ctx context.Context, profile *P, prevGroups, nextGroups []assistantwire.ConversationGroup, prevRecords, nextRecords Records, touchedIDs []string, readGuarded func(context.Context, string, any) error) (ResidentTransition, error)
 	// ResidentsChanged finishes post-commit side effects (seats refresh, direction record promotion / non-destructive
 	// ending, role-change notifications) after a committed CAS transaction mutated resident membership.
 	ResidentsChanged(ctx context.Context, prevProfile, nextProfile P, tr ResidentTransition)
@@ -108,6 +109,22 @@ func (e Editor[P]) readGroup(ctx context.Context) (*proposal[P], GroupStore, err
 }
 
 func (p *proposal[P]) groups() []assistantwire.ConversationGroup { return Groups(p.saved, p.filters) }
+
+// readGuarded reads a side row with its current revision and fences that revision into p.expected so
+// a concurrent archive or deletion commit fails this multi-key CAS with a clean conflict.
+func (e Editor[P]) readGuarded(p *proposal[P]) func(context.Context, string, any) error {
+	return func(ctx context.Context, key string, out any) error {
+		rev, _, err := p.store.SettingWithRevision(ctx, key, out)
+		if err != nil {
+			return err
+		}
+		if prev, ok := p.expected[key]; ok && prev != rev {
+			return e.book.refuseStale()
+		}
+		p.expected[key] = rev
+		return nil
+	}
+}
 
 func (e Editor[P]) target(ctx context.Context, p *proposal[P], machine, id string) (string, error) {
 	machine, rev, err := e.host.TagTarget(ctx, p.store, &p.profile, machine, id)
@@ -210,7 +227,7 @@ func (e Editor[P]) replaceGroups(ctx context.Context, expected, next []assistant
 	prevProfile := p.profile
 	prevRecords := maps.Clone(p.records)
 	p.saved = slices.Clone(next)
-	tr, err := e.host.SyncResidents(ctx, &p.profile, groups, p.groups(), prevRecords, p.records, nil)
+	tr, err := e.host.SyncResidents(ctx, &p.profile, groups, p.groups(), prevRecords, p.records, nil, e.readGuarded(p))
 	if err != nil {
 		return false, err
 	}
@@ -251,7 +268,7 @@ func (e Editor[P]) MoveConversationToGroup(ctx context.Context, id, group, color
 	if tagsChanged {
 		p.records.put(machine, id, next, byUser)
 	}
-	tr, err := e.host.SyncResidents(ctx, &p.profile, groups, p.groups(), prevRecords, p.records, []string{id})
+	tr, err := e.host.SyncResidents(ctx, &p.profile, groups, p.groups(), prevRecords, p.records, []string{id}, e.readGuarded(p))
 	if err != nil {
 		return false, err
 	}
@@ -305,7 +322,7 @@ func (e Editor[P]) applyGroups(ctx context.Context, expected, next []assistantwi
 		}
 	}
 	p.saved = slices.Clone(next)
-	tr, err := e.host.SyncResidents(ctx, &p.profile, groups, p.groups(), prevRecords, p.records, touched)
+	tr, err := e.host.SyncResidents(ctx, &p.profile, groups, p.groups(), prevRecords, p.records, touched, e.readGuarded(p))
 	if err != nil {
 		return false, err
 	}

@@ -940,3 +940,333 @@ func TestFilterDrivenGroupEditsSyncResidentsWhenConversationGroupsNil(t *testing
 	wantStoredDirectionIDs(t, store)
 	wantActiveDirection(t, service, second, false)
 }
+
+func TestUngroupRestoresFormerlyPinnedConversations(t *testing.T) {
+	t.Run("restores near earlier position or front and keeps continuous leader identity across ungroup and undo", func(t *testing.T) {
+		const (
+			chatA = "chat-pin-a"
+			chatB = "chat-pin-b"
+			chatC = "chat-pin-c"
+			chatD = "chat-pin-d"
+			chatR = "chat-recent"
+		)
+		store := new(g.Store)
+		seed(t, store, assistant.Settings{
+			Groups: g.Grouped([]w.ConversationGroup{{Tag: "work", Color: "blue"}, {Tag: "travel", Color: "green"}}, nil),
+			Lists:  pintest.Migrated(),
+		})
+		host := &node{Node: g.Inventory("mac", g.Main, chatA, chatB, chatC, chatD, chatR, "supervisor")}
+		svc := assistant.New(assistant.Options{Store: func() assistant.Store { return store }, Hub: g.ObservedHub{Hub: host}, Modules: []modapi.Module{}})
+
+		// Pin D, C, B, A so initial Pinned order is [A, B, C, D] (new pins go to the front).
+		for _, id := range []string{chatD, chatC, chatB, chatA} {
+			edit(t, svc, http.MethodPost, g.Root+"/conversations/"+id+"/pin", true)
+		}
+		wantPins(t, profile(t, store), chatA, chatB, chatC, chatD)
+		wantStoredDirectionIDs(t, store, chatD, chatC, chatB, chatA)
+
+		const bothGroups = `[{"tag":"work","color":"blue"},{"tag":"travel","color":"green"}]`
+		const onlyTravel = `[{"tag":"travel","color":"green"}]`
+
+		// Move B and C from Pinned into "work", and move unpinned R from Recent into "work".
+		for _, id := range []string{chatB, chatC, chatR} {
+			new(g.Trace).Do(t, svc, http.MethodPut, g.Root+"/conversations/"+id+"/group",
+				`{"group":"work","expected_conversation_groups":`+bothGroups+`}`, http.StatusOK)
+		}
+		wantPins(t, profile(t, store), chatA, chatD)
+		wantStoredDirectionIDs(t, store, chatD, chatC, chatB, chatA, chatR)
+
+		// Internal origin tracking must stay hidden from GET /api/v1/assistant.
+		getResp := new(g.Trace).Do(t, svc, http.MethodGet, g.Root, "", http.StatusOK)
+		if strings.Contains(getResp.Body.String(), "grouped_pin_origins") {
+			t.Fatalf("GET %s leaked internal grouped_pin_origins: %s", g.Root, getResp.Body.String())
+		}
+
+		// Ungroup "work": B and C return to Pinned between A and D in their original relative order [A, B, C, D];
+		// R returns to Recent and exits leaders; B and C stay continuously active in leaders.
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Groups,
+			`{"expected_conversation_groups":`+bothGroups+`,"conversation_groups":`+onlyTravel+`}`, http.StatusOK)
+		wantPins(t, profile(t, store), chatA, chatB, chatC, chatD)
+		wantStoredDirectionIDs(t, store, chatD, chatC, chatB, chatA)
+		wantActiveDirection(t, svc, chatB, true)
+		wantActiveDirection(t, svc, chatC, true)
+		wantActiveDirection(t, svc, chatR, false)
+
+		// Undo (re-adding "work") restores the original group membership for B, C, and R (since tags were preserved),
+		// unpins B and C again while keeping their single-slot invariant, and records their Pinned origins anew.
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Groups,
+			`{"expected_conversation_groups":`+onlyTravel+`,"conversation_groups":`+bothGroups+`}`, http.StatusOK)
+		wantPins(t, profile(t, store), chatA, chatD)
+		wantStoredDirectionIDs(t, store, chatD, chatC, chatB, chatA, chatR)
+
+		// Unpin both anchor neighbors A and D while B and C are in "work", then Ungroup "work" again:
+		// with no remaining anchors in Pinned, B and C fall back to the front of Pinned preserving order [B, C].
+		editWithEnded(t, svc, http.MethodDelete, g.Root+"/conversations/"+chatA+"/pin", true, true)
+		editWithEnded(t, svc, http.MethodDelete, g.Root+"/conversations/"+chatD+"/pin", true, true)
+		wantPins(t, profile(t, store))
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Groups,
+			`{"expected_conversation_groups":`+bothGroups+`,"conversation_groups":`+onlyTravel+`}`, http.StatusOK)
+		wantPins(t, profile(t, store), chatB, chatC)
+		wantStoredDirectionIDs(t, store, chatC, chatB)
+	})
+
+	t.Run("shared pre-existing tag absorption from Pinned restores to Pinned on ungroup", func(t *testing.T) {
+		store := new(g.Store)
+		seed(t, store, assistant.Settings{
+			Groups: g.Grouped([]w.ConversationGroup{}, nil),
+			Lists:  pintest.Migrated(),
+		})
+		svc, _ := manager(store)
+
+		// g.Other is pinned and already carries ordinary tag "alpha"; second is unpinned with tag "alpha".
+		edit(t, svc, http.MethodPost, pin, true)
+		new(g.Trace).Do(t, svc, http.MethodPut, chat+"/tags", `{"tags":["alpha"]}`, http.StatusOK)
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Root+"/conversations/"+second+"/tags", `{"tags":["alpha"]}`, http.StatusOK)
+		wantPins(t, profile(t, store), g.Other)
+
+		// Creating sidebar group "alpha" absorbs both chats into the group (unpinning g.Other).
+		const withAlpha = `[{"tag":"alpha","color":"amber"}]`
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Groups,
+			`{"expected_conversation_groups":[],"conversation_groups":`+withAlpha+`}`, http.StatusOK)
+		wantPins(t, profile(t, store))
+		wantStoredDirectionIDs(t, store, g.Other, second)
+
+		// Ungrouping "alpha" restores g.Other to Pinned while second returns to Recent.
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Groups,
+			`{"expected_conversation_groups":`+withAlpha+`,"conversation_groups":[]}`, http.StatusOK)
+		wantPins(t, profile(t, store), g.Other)
+		wantStoredDirectionIDs(t, store, g.Other)
+	})
+
+	t.Run("explicit remove from group and tag edit send chat to Recent and clear origin", func(t *testing.T) {
+		store := new(g.Store)
+		seed(t, store, assistant.Settings{
+			Groups: g.Grouped([]w.ConversationGroup{{Tag: "work", Color: "blue"}}, nil),
+			Lists:  pintest.Migrated(),
+		})
+		svc, _ := manager(store)
+		const workGroup = `[{"tag":"work","color":"blue"}]`
+
+		// Pin both chats, then move both into "work".
+		edit(t, svc, http.MethodPost, pin, true)
+		edit(t, svc, http.MethodPost, otherPin, true)
+		new(g.Trace).Do(t, svc, http.MethodPut, chat+"/group", `{"group":"work","expected_conversation_groups":`+workGroup+`}`, http.StatusOK)
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Root+"/conversations/"+second+"/group", `{"group":"work","expected_conversation_groups":`+workGroup+`}`, http.StatusOK)
+		wantPins(t, profile(t, store))
+
+		// Explicit "Remove from group" (group: "") sends g.Other to Recent, exits leaders, and clears its Pinned origin.
+		new(g.Trace).Do(t, svc, http.MethodPut, chat+"/group", `{"group":"","expected_conversation_groups":`+workGroup+`}`, http.StatusOK)
+		wantPins(t, profile(t, store))
+		wantStoredDirectionIDs(t, store, second)
+
+		// Explicit tag edit removing "work" sends second to Recent, exits leaders, and clears its Pinned origin.
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Root+"/conversations/"+second+"/tags", `{"tags":["misc"]}`, http.StatusOK)
+		wantPins(t, profile(t, store))
+		wantStoredDirectionIDs(t, store)
+
+		// Re-entering "work" from Recent and then Ungrouping must NOT revive the cleared Pinned origin.
+		new(g.Trace).Do(t, svc, http.MethodPut, chat+"/group", `{"group":"work","expected_conversation_groups":`+workGroup+`}`, http.StatusOK)
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Groups, `{"expected_conversation_groups":`+workGroup+`,"conversation_groups":[]}`, http.StatusOK)
+		wantPins(t, profile(t, store))
+		wantStoredDirectionIDs(t, store)
+	})
+
+	t.Run("moving across groups keeps origin, renaming preserves it, archive clears it, and legacy groups degrade cleanly", func(t *testing.T) {
+		store := new(g.Store)
+		seed(t, store, assistant.Settings{
+			Groups: g.Grouped([]w.ConversationGroup{{Tag: "work", Color: "blue"}, {Tag: "travel", Color: "green"}}, nil),
+			Lists:  pintest.Migrated(),
+		})
+		svc, _ := manager(store)
+		const both = `[{"tag":"work","color":"blue"},{"tag":"travel","color":"green"}]`
+		const renamed = `[{"tag":"work","color":"blue"},{"tag":"trips","color":"green"}]`
+		const onlyWork = `[{"tag":"work","color":"blue"}]`
+
+		// Pin g.Other, move to "work", move to "travel", rename "travel" -> "trips", then ungroup "trips".
+		edit(t, svc, http.MethodPost, pin, true)
+		new(g.Trace).Do(t, svc, http.MethodPut, chat+"/group", `{"group":"work","expected_conversation_groups":`+both+`}`, http.StatusOK)
+		new(g.Trace).Do(t, svc, http.MethodPut, chat+"/group", `{"group":"travel","expected_conversation_groups":`+both+`}`, http.StatusOK)
+		new(g.Trace).Do(t, svc, http.MethodPost, g.Groups+"/rename", `{"from":"travel","to":"trips","expected_conversation_groups":`+both+`}`, http.StatusOK)
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Groups, `{"expected_conversation_groups":`+renamed+`,"conversation_groups":`+onlyWork+`}`, http.StatusOK)
+		wantPins(t, profile(t, store), g.Other)
+		wantStoredDirectionIDs(t, store, g.Other)
+
+		// Move g.Other into "work", then archive it -> must clear origin so ungrouping "work" does not restore a pin.
+		new(g.Trace).Do(t, svc, http.MethodPut, chat+"/group", `{"group":"work","expected_conversation_groups":`+onlyWork+`}`, http.StatusOK)
+		new(g.Trace).Do(t, svc, http.MethodPost, chat+"/archive", "", http.StatusOK)
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Groups, `{"expected_conversation_groups":`+onlyWork+`,"conversation_groups":[]}`, http.StatusOK)
+		wantPins(t, profile(t, store))
+		wantStoredDirectionIDs(t, store)
+
+		// Pre-upgrade legacy group (grouped without any stored origin record): ungrouping degrades cleanly to Recent.
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Root+"/conversations/"+second+"/group",
+			`{"group":"legacy","color":"blue","expected_conversation_groups":[]}`, http.StatusOK)
+		wantStoredDirectionIDs(t, store, second)
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Groups,
+			`{"expected_conversation_groups":[{"tag":"legacy","color":"blue"}],"conversation_groups":[]}`, http.StatusOK)
+		wantPins(t, profile(t, store))
+		wantStoredDirectionIDs(t, store)
+	})
+
+	t.Run("ordinary profile PUT cannot inject or overwrite grouped_pin_origins and filter-driven ungroup restores", func(t *testing.T) {
+		store := new(g.Store)
+		// conversation_groups stays nil so conversation_tag_filters drive effective sidebar groups.
+		seed(t, store, assistant.Settings{
+			Groups: g.Grouped(nil, []string{"focus"}),
+			Lists:  pintest.Migrated(),
+		})
+		svc, _ := manager(store)
+
+		// Pin g.Other, then move it into effective filter-group "focus" via tag edit.
+		edit(t, svc, http.MethodPost, pin, true)
+		new(g.Trace).Do(t, svc, http.MethodPut, chat+"/tags", `{"tags":["focus"]}`, http.StatusOK)
+		wantPins(t, profile(t, store))
+
+		// An ordinary profile PUT attempting to tamper with grouped_pin_origins must leave stored origins intact.
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Root,
+			`{"notes":"keep origins","grouped_pin_origins":[{"conversation_id":"`+second+`","machine_id":"mac"}]}`, http.StatusOK)
+		if profile(t, store).Lists.HasGroupPinOrigin(second) || !profile(t, store).Lists.HasGroupPinOrigin(g.Other) {
+			t.Fatal("ordinary profile PUT modified read-only grouped_pin_origins")
+		}
+
+		// Removing "focus" from conversation_tag_filters (filter-driven Ungroup) restores g.Other to Pinned.
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Root, `{"conversation_tag_filters":[]}`, http.StatusOK)
+		wantPins(t, profile(t, store), g.Other)
+		wantStoredDirectionIDs(t, store, g.Other)
+	})
+
+	t.Run("ungroup restores formerly pinned chat even when Pinned is at manual Limit", func(t *testing.T) {
+		store := new(g.Store)
+		initial := fullProfile()
+		initial.Lists.SetMigrated(true)
+		initial.Groups = g.Grouped([]w.ConversationGroup{{Tag: "work", Color: "blue"}}, nil)
+		// Move pin-0 into "work" from Pinned, then backfill Pinned back to full Limit (100).
+		initial.Lists.DropForGroup("pin-0")
+		initial.Lists.SetPins(append(initial.Lists.Pins(), w.ConversationPin{ConversationID: wireids.ConversationID(second), MachineID: "mac"}))
+		seed(t, store, initial)
+		// Ensure pin-0 holds a resident seat on the persisted profile without touching a new .Leaders selector.
+		var raw map[string]any
+		if _, err := store.Setting(t.Context(), settings.ProfileKey, &raw); err != nil {
+			t.Fatal(err)
+		}
+		raw["leaders"] = []string{"pin-0"}
+		g.Put(t, store, settings.ProfileKey, raw)
+		g.Put(t, store, convtags.BookKey, map[string]any{
+			"pin-0": map[string]any{"machine_id": "mac", "tags": []string{"work"}, "by": "user"},
+		})
+		host := &node{Node: g.Inventory("mac", g.Main, g.Other, second, "pin-0", "pin-1", "supervisor")}
+		svc := assistant.New(assistant.Options{Store: func() assistant.Store { return store }, Hub: g.ObservedHub{Hub: host}, Modules: []modapi.Module{}})
+
+		new(g.Trace).Do(t, svc, http.MethodPut, g.Groups,
+			`{"expected_conversation_groups":[{"tag":"work","color":"blue"}],"conversation_groups":[]}`, http.StatusOK)
+		saved := profile(t, store)
+		if !convpins.HasPin(saved.Lists.Pins(), "pin-0") || len(saved.Lists.Pins()) != convpins.Limit+1 {
+			t.Fatalf("pin-0 was not restored at manual pin limit: len=%d hasPin=%v", len(saved.Lists.Pins()), convpins.HasPin(saved.Lists.Pins(), "pin-0"))
+		}
+		if saved.Lists.Pins()[0].ConversationID != "pin-0" {
+			t.Fatalf("pin-0 restored at wrong slot: first=%v", saved.Lists.Pins()[0])
+		}
+	})
+
+	t.Run("repeated make direction keeps grouped origin and router lookup error aborts ungroup without losing origin", func(t *testing.T) {
+		store := new(g.Store)
+		seed(t, store, assistant.Settings{
+			Groups: g.Grouped([]w.ConversationGroup{{Tag: "work", Color: "blue"}}, nil),
+			Lists:  pintest.Migrated(),
+		})
+		svc, _ := manager(store)
+		const workGroup = `[{"tag":"work","color":"blue"}]`
+
+		// Pin g.Other, move to "work", then call legacy POST /directions/{id}/make (no-op since already a leader).
+		edit(t, svc, http.MethodPost, pin, true)
+		new(g.Trace).Do(t, svc, http.MethodPut, chat+"/group", `{"group":"work","expected_conversation_groups":`+workGroup+`}`, http.StatusOK)
+		new(g.Trace).Do(t, svc, http.MethodPost, direction+"/make", "", http.StatusOK)
+		if !profile(t, store).Lists.HasGroupPinOrigin(g.Other) {
+			t.Fatal("idempotent POST /directions/{id}/make cleared grouped pin origin")
+		}
+
+		// Simulate transient session-profile store error on a cold service while Ungrouping:
+		// must abort with 503 and keep origin + group intact.
+		store.FailKey("assistant.session_profiles", errors.New("synthetic router profile store error"))
+		coldSvc, _ := manager(store)
+		new(g.Trace).Do(t, coldSvc, http.MethodPut, g.Groups,
+			`{"expected_conversation_groups":`+workGroup+`,"conversation_groups":[]}`, http.StatusServiceUnavailable)
+		store.FailKey("assistant.session_profiles", nil)
+		if !profile(t, store).Lists.HasGroupPinOrigin(g.Other) || len(profile(t, store).Groups.SavedGroups()) != 1 {
+			t.Fatal("transient router lookup failure mutated group or dropped grouped pin origin")
+		}
+
+		// Once transient failure recovers, Ungroup succeeds and restores g.Other to Pinned.
+		new(g.Trace).Do(t, coldSvc, http.MethodPut, g.Groups,
+			`{"expected_conversation_groups":`+workGroup+`,"conversation_groups":[]}`, http.StatusOK)
+		wantPins(t, profile(t, store), g.Other)
+		wantStoredDirectionIDs(t, store, g.Other)
+	})
+
+	t.Run("direction handoff with old_conversation keep clears grouped origin so later ungroup does not revive old direction", func(t *testing.T) {
+		st := newMemTodoStore()
+		seedProfileRaw(t, st, "main-0001", nil)
+		var cfg assistant.Settings
+		if _, err := st.Setting(t.Context(), settings.ProfileKey, &cfg); err != nil {
+			t.Fatal(err)
+		}
+		cfg.Groups = g.Grouped([]w.ConversationGroup{{Tag: "work", Color: "blue"}}, nil)
+		if err := st.PutSetting(t.Context(), settings.ProfileKey, cfg); err != nil {
+			t.Fatal(err)
+		}
+		oldChat := idleAssistant("old-dir-0001")
+		oldChat.Title = "Old Direction"
+		svc, _ := newHandoffService(t, st, idleAssistant("main-0001"), oldChat)
+		const workGroup = `[{"tag":"work","color":"blue"}]`
+
+		// Pin oldChat and move it into "work" (recording its grouped Pinned origin).
+		pinRec := httptest.NewRecorder()
+		pinReq := httptest.NewRequest(http.MethodPost, g.Root+"/conversations/old-dir-0001/pin", nil)
+		pinReq.Header.Set(w.RoleHeader, "full")
+		svc.ServeHTTP(pinRec, pinReq)
+		if pinRec.Code != http.StatusOK {
+			t.Fatalf("POST pin = %d %s", pinRec.Code, pinRec.Body)
+		}
+		moveRec := httptest.NewRecorder()
+		moveReq := httptest.NewRequest(http.MethodPut, g.Root+"/conversations/old-dir-0001/group",
+			strings.NewReader(`{"group":"work","expected_conversation_groups":`+workGroup+`}`))
+		moveReq.Header.Set(w.RoleHeader, "full")
+		svc.ServeHTTP(moveRec, moveReq)
+		if moveRec.Code != http.StatusOK {
+			t.Fatalf("PUT group = %d %s", moveRec.Code, moveRec.Body)
+		}
+		if !profile(t, st).Lists.HasGroupPinOrigin("old-dir-0001") {
+			t.Fatal("expected grouped pin origin on old-dir-0001 before handoff")
+		}
+
+		// Handoff old-dir-0001 with old_conversation="keep": must clear old-dir-0001's grouped origin.
+		hoRec := httptest.NewRecorder()
+		hoReq := httptest.NewRequest(http.MethodPost, g.Root+"/directions/old-dir-0001/handoff",
+			strings.NewReader(`{"old_conversation":"keep","name":"New Direction"}`))
+		hoReq.Header.Set(w.RoleHeader, "full")
+		svc.ServeHTTP(hoRec, hoReq)
+		if hoRec.Code != http.StatusOK {
+			t.Fatalf("POST handoff keep = %d %s", hoRec.Code, hoRec.Body)
+		}
+		if profile(t, st).Lists.HasGroupPinOrigin("old-dir-0001") {
+			t.Fatal("handoff with old_conversation=keep retained grouped pin origin for old direction")
+		}
+
+		// Subsequent Ungroup of "work" must NOT resurrect old-dir-0001 into Pinned or leaders.
+		ugRec := httptest.NewRecorder()
+		ugReq := httptest.NewRequest(http.MethodPut, g.Groups,
+			strings.NewReader(`{"expected_conversation_groups":`+workGroup+`,"conversation_groups":[]}`))
+		ugReq.Header.Set(w.RoleHeader, "full")
+		svc.ServeHTTP(ugRec, ugReq)
+		if ugRec.Code != http.StatusOK {
+			t.Fatalf("PUT ungroup = %d %s", ugRec.Code, ugRec.Body)
+		}
+		after := profile(t, st)
+		stored := g.Read[struct {
+			IDs []string `json:"leaders"`
+		}](t, st, settings.ProfileKey)
+		if convpins.HasPin(after.Lists.Pins(), "old-dir-0001") || slices.Contains(stored.IDs, "old-dir-0001") {
+			t.Fatalf("ungroup revived handed-off old direction: pins=%+v leaders=%v", after.Lists.Pins(), stored.IDs)
+		}
+	})
+}

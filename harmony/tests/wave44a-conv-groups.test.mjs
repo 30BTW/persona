@@ -1191,3 +1191,125 @@ test('pinned and custom sidebar groups transition atomically in single-slot proj
   assert.ok(idsOf(view.recent).includes('pinned'));
 });
 
+test('Ungroup and Undo reconcile restored pinned_conversations and leaders from the hub on next bind', async () => {
+  const rows = [chat('formerly-pinned', ['One']), chat('from-recent', ['One']), chat('anchor-pin', [])];
+  const sidebarCfg = {
+    main: 'main',
+    background_supervisor: 'supervisor',
+    leaders: ['anchor-pin', 'formerly-pinned', 'from-recent'],
+    conversation_pins_supported: true,
+    conversation_pins_orthogonal: true,
+    pinned_conversations: [{ conversation_id: 'anchor-pin', machine_id: 'computer' }],
+    conversation_groups: [one]
+  };
+  const { view, client, actions, state, project } = await orderView(rows, [], {
+    sidebarConfig: JSON.stringify(sidebarCfg)
+  });
+  state.profile = {
+    conversation_groups: [one],
+    conversation_groups_conditional: true,
+    conversation_pins_supported: true,
+    conversation_pins_orthogonal: true,
+    pinned_conversations: [{ conversation_id: 'anchor-pin', machine_id: 'computer' }],
+    leaders: ['anchor-pin', 'formerly-pinned', 'from-recent']
+  };
+  await actions.refresh(actions.owner);
+  project();
+  assert.deepEqual(idsOf(view.pinned), ['anchor-pin']);
+  assert.deepEqual(view.sections.map(s => [s.group.tag, idsOf(s.rows)]), [['One', ['formerly-pinned', 'from-recent']]]);
+
+  // Ungroup "One": hub restores formerly-pinned into Pinned (keeping its leader) and moves from-recent to Recent.
+  const beforeUngroup = actions.actionSnapshot();
+  state.change = () => {
+    state.profile.conversation_groups = [];
+    state.profile.pinned_conversations = [
+      { conversation_id: 'anchor-pin', machine_id: 'computer' },
+      { conversation_id: 'formerly-pinned', machine_id: 'computer' }
+    ];
+    state.profile.leaders = ['anchor-pin', 'formerly-pinned'];
+    return { ok: true, changed: true };
+  };
+  assert.equal(await actions.ungroup(beforeUngroup, 'One'), '');
+  // Next sidebar bind must reconcile even if assistantSettingsRevision did not bump yet.
+  actions.bind(client);
+  await nextTurn();
+  project();
+  assert.deepEqual(idsOf(view.pinned), ['anchor-pin', 'formerly-pinned']);
+  assert.deepEqual(view.sections, []);
+  assert.deepEqual(idsOf(view.recent), ['from-recent']);
+  assert.deepEqual(JSON.parse(client.sidebarConfig).leaders, ['anchor-pin', 'formerly-pinned']);
+
+  // Undo (restore "One"): hub puts both chats back into group "One" and unpins formerly-pinned again.
+  // Also exercise real hub omitempty behavior: when the last pin is removed on Undo or the last leader
+  // exits on Ungroup, GET /api/v1/assistant omits `pinned_conversations` / `leaders`.
+  state.change = () => {
+    state.profile = {
+      conversation_groups: [one],
+      conversation_groups_conditional: true,
+      conversation_pins_supported: true,
+      conversation_pins_orthogonal: true,
+      leaders: ['formerly-pinned', 'from-recent']
+    };
+    return { ok: true, changed: true };
+  };
+  assert.equal(await actions.restore(beforeUngroup, 'One'), '');
+  actions.bind(client);
+  await nextTurn();
+  project();
+  assert.deepEqual(idsOf(view.pinned), [], 'omitted pinned_conversations after Undo clears stale last pin');
+  assert.deepEqual(view.sections.map(s => [s.group.tag, idsOf(s.rows)]), [['One', ['formerly-pinned', 'from-recent']]]);
+  assert.deepEqual(idsOf(view.recent), ['anchor-pin']);
+
+  // Seed non-empty stale pins and leaders before receiving a modern hub response where
+  // `conversation_pins_supported` is false (no pin protocol header) and both fields are omitted
+  // (`omitempty`): stale pins and leaders must both be cleared.
+  state.profile = {
+    conversation_groups: [one],
+    conversation_groups_conditional: true,
+    conversation_pins_supported: true,
+    conversation_pins_orthogonal: true,
+    pinned_conversations: [{ conversation_id: 'anchor-pin', machine_id: 'computer' }],
+    leaders: ['anchor-pin', 'formerly-pinned', 'from-recent']
+  };
+  await actions.refresh(actions.owner);
+  project();
+  assert.deepEqual(idsOf(view.pinned), ['anchor-pin']);
+
+  state.change = () => {
+    state.profile = {
+      conversation_groups: [],
+      conversation_groups_conditional: true,
+      conversation_pins_supported: false,
+      conversation_pins_orthogonal: false
+    };
+    return { ok: true, changed: true };
+  };
+  assert.equal(await actions.ungroup(actions.actionSnapshot(), 'One'), '');
+  actions.bind(client);
+  await nextTurn();
+  project();
+  assert.deepEqual(idsOf(view.pinned), []);
+  assert.deepEqual(view.sections, []);
+  assert.deepEqual(JSON.parse(client.sidebarConfig).leaders, []);
+  assert.deepEqual(idsOf(view.recent).sort(), ['anchor-pin', 'formerly-pinned', 'from-recent']);
+
+  // Legacy hub response without `conversation_pins_*` keys must still preserve prior cached pins.
+  state.profile = {
+    conversation_groups: [one],
+    conversation_groups_conditional: true,
+    conversation_pins_supported: true,
+    conversation_pins_orthogonal: true,
+    pinned_conversations: [{ conversation_id: 'anchor-pin', machine_id: 'computer' }],
+    leaders: ['anchor-pin']
+  };
+  await actions.refresh(actions.owner);
+  state.profile = {
+    conversation_groups: [one],
+    conversation_groups_conditional: true
+  };
+  await actions.refresh(actions.owner);
+  project();
+  assert.deepEqual(idsOf(view.pinned), ['anchor-pin']);
+  assert.deepEqual(JSON.parse(client.sidebarConfig).leaders, ['anchor-pin']);
+});
+

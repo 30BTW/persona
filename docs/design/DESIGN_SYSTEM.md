@@ -5054,9 +5054,12 @@ loose ordinary tags outside `conversation_groups` remain filter-only. The list, 
   teal); red is left for errors, and white text on a solid color would be under 4.5:1 for seven of them.
 - **On a group**: ✎ at the end of its row on hover (always on a touch screen) edits its name and color in place; a right
   click (a long press) opens Edit group…, Move up, Move down and Ungroup. Ungroup removes only the group: its chats keep
-  the tag, return to Recent, and exit resident status non-destructively (open tasks stay under live side supervision),
-  and the toast's Undo puts the group back. A label is dragged to reorder the groups, with the
-  directions' 2 px accent drop line.
+  the tag; chats that entered the group straight from **Pinned** (including via a pre-existing shared tag) return to
+  **Pinned** near their earlier pinned position (or to the front when no prior neighbor remains) while keeping continuous
+  resident status, whereas other chats return to **Recent** and exit resident status non-destructively (open tasks stay
+  under live side supervision). Explicit removals (**Remove from group**, dragging a chat to **Recent**, or removing its
+  group tag) still send the chat to **Recent** and clear that Pinned-origin memory. The toast's Undo puts the group back.
+  A label is dragged to reorder the groups, with the directions' 2 px accent drop line.
 - **On a chat** (Pinned, a custom group's, or Recent's; not the main chat, an outside reporting direction, or the
   built-in supervisor): its menu offers **New group…**, **Move to group ›** (each group with its color dot, the current
   one checked, New group… last) and **Remove from group** while it is in a custom group. Pinned chats move directly into

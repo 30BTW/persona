@@ -1435,6 +1435,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 	}
 	v.Leaders = s.listedDirectionLeaders(ctx, v.Leaders)
 	v.Lists.SetMigrated(false)
+	v.Lists.ClearGroupPinOrigins()
 	v.MainSelection, v.RoutineRelayPushQuiet = "", nil
 	sp := ""
 	if len(space) > 0 {

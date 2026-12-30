@@ -202,19 +202,24 @@ func NewOutsideChecker(ctx context.Context, store any, directionOutside func(str
 	}
 }
 
-// ResidentPins are the pins and Agents placements a resident change may drop (convpins.Settings).
+// ResidentPins are the pins, Pinned-origin records, and Agents placements a resident change may update (convpins.Settings).
 type ResidentPins interface {
 	Has(id string) bool
-	Drop(id string) bool
+	DropForGroups(ids []string) []string
+	HasGroupPinOrigin(id string) bool
+	DropGroupPinOrigin(id string) bool
+	RestoreFromGroup(ids []string) []string
 	DropPlacement(id string) bool
 }
 
-// SyncResidentSeats aligns leaders, pins, and placements with sidebar group membership in one CAS proposal.
+// SyncResidentSeats aligns leaders, pins, Pinned-origin records, and placements with sidebar group membership in one CAS proposal.
 // It processes departures before promotions so a full resident roster swapping seats in one batch does not
 // trip maxLeaders due to candidate ID ordering. Chats entering a sidebar group are unpinned while staying
-// continuously in leaders (or promoted when eligible), and chats leaving all sidebar groups exit leaders
-// non-destructively (unless pinned or an outside reporting direction). Transient lookup errors from
-// canPromote are propagated to abort the CAS rather than silently skipping promotion.
+// continuously in leaders (or promoted when eligible), recording their Pinned origin so removing that group
+// (Ungroup) can restore eligible chats back to Pinned near their earlier position while keeping continuous
+// resident status. Explicit removals from a group (Remove from group / drag to Recent / tag edits) clear the
+// Pinned origin and exit leaders non-destructively (unless pinned or an outside reporting direction). Transient
+// lookup errors from canPromote are propagated to abort the CAS rather than silently skipping promotion.
 // pins is changed as it goes: the caller passes a copy and keeps it only when there is no error.
 func SyncResidentSeats(
 	ctx context.Context,
@@ -227,6 +232,7 @@ func SyncResidentSeats(
 	maxLeaders int,
 	endLeader func(*[]string, string) bool,
 	canPromote func(string) (string, bool, error),
+	canRestorePin func(string) (bool, error),
 	isOutside func(string) (bool, error),
 	limitErr func(int) error,
 ) (ResidentTransition, error) {
@@ -260,8 +266,14 @@ func SyncResidentSeats(
 	nextLeaders := slices.Clone(*leaders)
 	changed := false
 
-	// Pass 1: remove departing residents first so freed seats are available to promotions in the same batch.
+	// Pass 1: handle departures first so freed seats are available to promotions and restorations in the same batch.
+	// Conversations leaving because their group was removed (Ungroup: prevGroup left nextGroups while
+	// the chat still carries the tag) and carrying a Pinned origin are queued for restoration checks below;
+	// explicit removals clear any Pinned origin and exit leaders non-destructively right away so they free
+	// resident seats before any seat-needing restoration or promotion runs.
 	var entering []string
+	var freshEntering []string
+	var ungroupOriginCandidates []string
 	for _, id := range candidates {
 		if id == mainID || id == bgID {
 			continue
@@ -270,9 +282,23 @@ func SyncResidentSeats(
 		nextGroup := GroupOf(nextRecords.TagsOf(id), nextGroups)
 		if nextGroup != "" {
 			entering = append(entering, id)
+			if prevGroup == "" {
+				freshEntering = append(freshEntering, id)
+			}
 			continue
 		}
-		if prevGroup != "" && slices.Contains(nextLeaders, id) && !pins.Has(id) {
+		if prevGroup == "" {
+			continue
+		}
+		ungrouped := indexOf(nextGroups, prevGroup) < 0 && slices.Contains(nextRecords.TagsOf(id), prevGroup)
+		if ungrouped && !pins.Has(id) && pins.HasGroupPinOrigin(id) {
+			ungroupOriginCandidates = append(ungroupOriginCandidates, id)
+			continue
+		}
+		if pins.DropGroupPinOrigin(id) {
+			changed = true
+		}
+		if slices.Contains(nextLeaders, id) && !pins.Has(id) {
 			ext, err := isOutside(id)
 			if err != nil {
 				return ResidentTransition{}, err
@@ -284,12 +310,72 @@ func SyncResidentSeats(
 		}
 	}
 
-	// Pass 2: unpin/clear placements and promote eligible entering residents against maxLeaders.
-	for _, id := range entering {
-		if pins.Drop(id) {
-			tr.unpinned = append(tr.unpinned, id)
+	// Pass 1b: evaluate Ungroup Pinned-origin restorations now that every non-restoring departure has freed its seat.
+	// Both already-seated and unseated (e.g. mixed-version) candidates check outside-direction status and durable
+	// archive/deletion evidence uniformly; transient evidence errors abort the CAS without mutating state.
+	var restoreIDs []string
+	for _, id := range ungroupOriginCandidates {
+		ext, err := isOutside(id)
+		if err != nil {
+			return ResidentTransition{}, err
+		}
+		restorable := !ext
+		if restorable && canRestorePin != nil {
+			restorable, err = canRestorePin(id)
+			if err != nil {
+				return ResidentTransition{}, err
+			}
+		}
+		if restorable {
+			if slices.Contains(nextLeaders, id) {
+				restoreIDs = append(restoreIDs, id)
+				continue
+			}
+			machine, ok, err := canPromote(id)
+			if err != nil {
+				return ResidentTransition{}, err
+			}
+			if ok {
+				if len(nextLeaders) >= maxLeaders {
+					return ResidentTransition{}, limitErr(maxLeaders)
+				}
+				nextLeaders = append(nextLeaders, id)
+				if tr.promoted == nil {
+					tr.promoted = make(map[string]string)
+				}
+				tr.promoted[id] = machine
+				restoreIDs = append(restoreIDs, id)
+				changed = true
+				continue
+			}
+		}
+		if pins.DropGroupPinOrigin(id) {
 			changed = true
 		}
+		if slices.Contains(nextLeaders, id) && !pins.Has(id) && !ext && endLeader(&nextLeaders, id) {
+			tr.ended = append(tr.ended, id)
+			changed = true
+		}
+	}
+	if len(restoreIDs) > 0 {
+		if restored := pins.RestoreFromGroup(restoreIDs); len(restored) > 0 {
+			changed = true
+		}
+	}
+
+	// Pass 2: clear any stale Pinned-origin left behind by an older hub when an unpinned chat enters a group
+	// from outside all groups (Recent -> Group), unpin newly entering Pinned chats against the pre-batch
+	// Pinned order, clear Agents placements, and promote eligible entering residents against maxLeaders.
+	for _, id := range freshEntering {
+		if !pins.Has(id) && pins.DropGroupPinOrigin(id) {
+			changed = true
+		}
+	}
+	if dropped := pins.DropForGroups(entering); len(dropped) > 0 {
+		tr.unpinned = append(tr.unpinned, dropped...)
+		changed = true
+	}
+	for _, id := range entering {
 		if pins.DropPlacement(id) {
 			changed = true
 		}

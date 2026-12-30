@@ -548,4 +548,57 @@ describe("atomic conversation group writes", () => {
     await refreshAssistant();
     expect(resolveGroupListAction(initial, "a")).toEqual({ hold: "changed" });
   });
+
+  it("ungroup adopts hub-restored pinned_conversations and leaders, and Undo restores the group cleanly", async () => {
+    remote = {
+      ...remote,
+      conversation_pins_supported: true,
+      conversation_pins_orthogonal: true,
+      pinned_conversations: [{ conversation_id: "c-anchor", machine_id: "hub" }],
+      leaders: ["c-anchor", "c-from-pin", "c-from-recent"],
+      conversations: [chat("c-anchor"), chat("c-from-pin", ["a"]), chat("c-from-recent", ["a"])],
+      conversation_groups: [a, b],
+    };
+    await refreshAssistant();
+    fetcher.mockClear();
+
+    // Ungroup "a": hub removes group "a", restores c-from-pin into pinned_conversations, keeps c-from-pin in leaders,
+    // and returns c-from-recent to Recent.
+    const action = capture()!;
+    fetcher.mockImplementationOnce(async () => {
+      remote = {
+        ...remote,
+        conversation_groups: [b],
+        pinned_conversations: [
+          { conversation_id: "c-anchor", machine_id: "hub" },
+          { conversation_id: "c-from-pin", machine_id: "hub" },
+        ],
+        leaders: ["c-anchor", "c-from-pin"],
+      };
+      return ack();
+    });
+    await ungroup(action, "a");
+    expect(getState().assistant?.conversation_groups).toEqual([b]);
+    expect(getState().assistant?.pinned_conversations?.map(p => p.conversation_id)).toEqual(["c-anchor", "c-from-pin"]);
+    expect(getState().assistant?.leaders).toEqual(["c-anchor", "c-from-pin"]);
+
+    // Clicking Undo restores group "a", unpins c-from-pin back into "a", and re-promotes c-from-recent.
+    const undo = lastUndo();
+    expect(undo).toBeDefined();
+    fetcher.mockImplementationOnce(async () => {
+      remote = {
+        ...remote,
+        conversation_groups: [a, b],
+        pinned_conversations: [{ conversation_id: "c-anchor", machine_id: "hub" }],
+        leaders: ["c-anchor", "c-from-pin", "c-from-recent"],
+      };
+      return ack();
+    });
+    undo!.run();
+    await vi.waitFor(() => {
+      expect(getState().assistant?.conversation_groups).toEqual([a, b]);
+      expect(getState().assistant?.pinned_conversations?.map(p => p.conversation_id)).toEqual(["c-anchor"]);
+      expect(getState().assistant?.leaders).toEqual(["c-anchor", "c-from-pin", "c-from-recent"]);
+    });
+  });
 });

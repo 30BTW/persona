@@ -576,6 +576,7 @@ func (h directionHandoffHost) CommitSwap(ctx context.Context, oldID, oldMachine,
 		if err := convpins.CheckLeaders(ctx, write, []string{newID}, s.sameMachine, func(string) string { return newMachine }); err != nil {
 			return err
 		}
+		v.Lists.DropGroupPinOrigin(oldID)
 		if !archiveOld {
 			return nil
 		}

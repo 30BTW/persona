@@ -24,6 +24,9 @@ type stored = struct {
 	PinnedConversations      []assistantwire.ConversationPin       `json:"pinned_conversations,omitempty"`
 	AgentConversations       []assistantwire.ConversationPlacement `json:"agent_conversations,omitempty"`
 	PinnedDirectionsMigrated bool                                  `json:"pinned_directions_migrated,omitempty"`
+	// GroupedPinOrigins records conversations that entered a custom sidebar group straight from Pinned,
+	// so removing that group (Ungroup) can restore them to Pinned near their earlier position (#48698).
+	GroupedPinOrigins []groupedPinOrigin `json:"grouped_pin_origins,omitempty"`
 }
 
 var _ settingshape.Segment = (*Settings)(nil)
@@ -43,11 +46,20 @@ func (s Settings) ValidPins(main, background string, valid func(string) bool) []
 	return Normalize(s.v.PinnedConversations, main, background, valid)
 }
 
+// NormalizeGroupPinOrigins drops invalid, blank, duplicate, main, or background Pinned-origin records.
+func (s *Settings) NormalizeGroupPinOrigins(main, background string, valid func(string) bool) {
+	s.v.GroupedPinOrigins = normalizeGroupedPinOrigins(s.v.GroupedPinOrigins, main, background, valid)
+}
+
 // Has reports whether id is pinned.
 func (s Settings) Has(id string) bool { return HasPin(s.v.PinnedConversations, id) }
 
-// Drop unpins id and reports whether it was pinned.
-func (s *Settings) Drop(id string) bool { return DropPin(&s.v.PinnedConversations, id) }
+// Drop unpins id, clears any grouped-pin origin for it, and reports whether either changed.
+func (s *Settings) Drop(id string) bool {
+	pinDropped := DropPin(&s.v.PinnedConversations, id)
+	originDropped := s.DropGroupPinOrigin(id)
+	return pinDropped || originDropped
+}
 
 // Placements are the chats listed with the Agents.
 func (s Settings) Placements() []assistantwire.ConversationPlacement { return s.v.AgentConversations }
@@ -69,7 +81,7 @@ func (s *Settings) SetMigrated(done bool) { s.v.PinnedDirectionsMigrated = done 
 
 // ReadOnly drops what only the pin and placement routes may write, from a settings request.
 func (s *Settings) ReadOnly() {
-	s.v.PinnedConversations, s.v.AgentConversations, s.v.PinnedDirectionsMigrated = nil, nil, false
+	s.v.PinnedConversations, s.v.AgentConversations, s.v.PinnedDirectionsMigrated, s.v.GroupedPinOrigins = nil, nil, false, nil
 }
 
 // RecentTasks reports whether Recent lists the chats tasks started. Off unless saved on.
@@ -89,12 +101,23 @@ func (s Settings) SavedRecentTasks() *bool {
 // Promote defaults a new direction to pinned, off the Agents list, and reports whether anything changed.
 func (s *Settings) Promote(ctx context.Context, write settings.ProfileEdit, leaders *[]string, id, machine string, maxLeaders int, sameMachine func(string, string) bool) (bool, error) {
 	added, err := Promote(ctx, write, &s.v.PinnedConversations, leaders, id, machine, maxLeaders, sameMachine)
-	return err == nil && s.DropPlacement(id) || added, err
+	if err != nil {
+		return false, err
+	}
+	placedDropped := s.DropPlacement(id)
+	originCleared := (added || s.Has(id)) && s.DropGroupPinOrigin(id)
+	return placedDropped || added || originCleared, nil
 }
 
 // Lead is ApplyLeaders on these lists.
 func (s *Settings) Lead(ctx context.Context, write settings.ProfileEdit, leaders *[]string, next []string, sameMachine func(string, string) bool, host func(string) string) error {
-	return ApplyLeaders(ctx, write, &s.v.PinnedConversations, &s.v.AgentConversations, leaders, next, sameMachine, host)
+	if err := ApplyLeaders(ctx, write, &s.v.PinnedConversations, &s.v.AgentConversations, leaders, next, sameMachine, host); err != nil {
+		return err
+	}
+	for _, pin := range s.v.PinnedConversations {
+		s.DropGroupPinOrigin(string(pin.ConversationID))
+	}
+	return nil
 }
 
 // Migrate pins the directions that existed before pins, once.
@@ -111,12 +134,22 @@ func (s *Settings) Place(ctx context.Context, write settings.ProfileEdit, leader
 	resolve func(string) (machine, origin, ref string, err error), channelEligible func(string) bool) (assistantwire.ConversationPlacementReceipt, string, error) {
 	s.v.PinnedConversations = s.ValidPins(main, background, valid)
 	s.v.AgentConversations = NormalizePlacements(s.v.AgentConversations, main, background, valid)
-	return ApplyPlacementWithChannel(ctx, write, &s.v.AgentConversations, &s.v.PinnedConversations, leaders, main, background, id, listed, false, sameMachine, resolve, channelEligible)
+	s.v.GroupedPinOrigins = normalizeGroupedPinOrigins(s.v.GroupedPinOrigins, main, background, valid)
+	receipt, touched, err := ApplyPlacementWithChannel(ctx, write, &s.v.AgentConversations, &s.v.PinnedConversations, leaders, main, background, id, listed, false, sameMachine, resolve, channelEligible)
+	if err == nil && listed && s.DropGroupPinOrigin(id) {
+		receipt.Changed = true
+	}
+	return receipt, touched, err
 }
 
 // Edit applies cmd to the pins (ApplyTrackedWithLimit).
 func (s *Settings) Edit(ctx context.Context, cmd Command, write settings.ProfileEdit, leaders *[]string, main, background string, maxLeaders int, valid func(string) bool, sameMachine func(string, string) bool,
 	resolve func(string) (string, error), promoted *bool) (assistantwire.ConversationPinReceipt, error) {
 	s.v.PinnedConversations = s.ValidPins(main, background, valid)
-	return cmd.ApplyTrackedWithLimit(ctx, write, &s.v.PinnedConversations, leaders, main, background, maxLeaders, sameMachine, resolve, promoted)
+	s.v.GroupedPinOrigins = normalizeGroupedPinOrigins(s.v.GroupedPinOrigins, main, background, valid)
+	receipt, err := cmd.ApplyTrackedWithLimit(ctx, write, &s.v.PinnedConversations, leaders, main, background, maxLeaders, sameMachine, resolve, promoted)
+	if err == nil && s.DropGroupPinOrigin(cmd.id) {
+		receipt.Changed = true
+	}
+	return receipt, err
 }

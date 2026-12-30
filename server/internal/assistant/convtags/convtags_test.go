@@ -43,7 +43,7 @@ func (*tagBookHost) InvalidateGroupProfile(int64) {
 	panic("legacy tag writes never invalidate a profile")
 }
 func (*tagBookHost) GroupsChanged(ctx context.Context) { panic("tag writes never emit a group change") }
-func (*tagBookHost) SyncResidents(context.Context, *struct{}, []group, []group, Records, Records, []string) (ResidentTransition, error) {
+func (*tagBookHost) SyncResidents(context.Context, *struct{}, []group, []group, Records, Records, []string, func(context.Context, string, any) error) (ResidentTransition, error) {
 	return ResidentTransition{}, nil
 }
 func (*tagBookHost) ResidentsChanged(context.Context, struct{}, struct{}, ResidentTransition) {}
@@ -345,7 +345,7 @@ func (*batchGroupHost) CompareGroupRename(context.Context, GroupStore, map[strin
 func (*batchGroupHost) InstallGroupProfile(context.Context, settings.RevisionStore, *batchProfile) {}
 func (*batchGroupHost) InvalidateGroupProfile(int64)                                               {}
 func (*batchGroupHost) GroupsChanged(context.Context)                                              {}
-func (*batchGroupHost) SyncResidents(context.Context, *batchProfile, []group, []group, Records, Records, []string) (ResidentTransition, error) {
+func (*batchGroupHost) SyncResidents(context.Context, *batchProfile, []group, []group, Records, Records, []string, func(context.Context, string, any) error) (ResidentTransition, error) {
 	return ResidentTransition{}, nil
 }
 func (*batchGroupHost) ResidentsChanged(context.Context, batchProfile, batchProfile, ResidentTransition) {

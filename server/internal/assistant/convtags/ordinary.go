@@ -59,7 +59,7 @@ func (e Editor[P]) ReplaceTags(ctx context.Context, machine, id string, tags []s
 	}
 	var tr ResidentTransition
 	if changed {
-		tr, err = e.host.SyncResidents(ctx, &p.profile, groups, groups, prevRecords, records, []string{id})
+		tr, err = e.host.SyncResidents(ctx, &p.profile, groups, groups, prevRecords, records, []string{id}, e.readGuarded(p))
 		if err != nil {
 			return false, err
 		}

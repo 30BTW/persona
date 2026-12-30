@@ -5,7 +5,7 @@
  * Zero ArkUI dependencies so host `node --test` suites can import directly.
  */
 
-export const CONVERSATION_PINS_MAX: number = 50;
+export const CONVERSATION_PINS_MAX: number = 100;
 
 export interface ConversationPin {
   readonly conversation_id: string;
@@ -48,7 +48,8 @@ export function conversationPinPath(conversationId: string): string {
 /**
  * Decodes `conversation_pins_supported` and ordered `pinned_conversations` from
  * an Assistant profile or `sidebarConfig` record. Deduplicates by `conversation_id`
- * preserving first appearance and caps at `CONVERSATION_PINS_MAX`.
+ * preserving first appearance without truncating server-returned pins (migration
+ * and Ungroup restoration may exceed the manual `CONVERSATION_PINS_MAX` cap).
  */
 export function readConversationPins(record: Record<string, Object>): ConversationPinsSnapshot {
   const supported = record['conversation_pins_supported'] === true;
@@ -58,7 +59,6 @@ export function readConversationPins(record: Record<string, Object>): Conversati
   const seen = new Set<string>();
   if (Array.isArray(raw)) {
     for (const item of raw as Object[]) {
-      if (pins.length >= CONVERSATION_PINS_MAX) break;
       let conversationId = '';
       let machineId = '';
       if (typeof item === 'string') {
@@ -80,7 +80,6 @@ export function serializeConversationPins(pins: readonly ConversationPin[]): Rec
   const out: Record<string, Object>[] = [];
   const seen = new Set<string>();
   for (const pin of pins) {
-    if (out.length >= CONVERSATION_PINS_MAX) break;
     const conversationId = (pin.conversation_id || '').trim();
     if (!conversationId || seen.has(conversationId)) continue;
     seen.add(conversationId);
@@ -168,7 +167,6 @@ export function effectiveConversationPins(
     out.push(pin);
   }
   for (const leaderId of stringList(config, 'leaders')) {
-    if (out.length >= CONVERSATION_PINS_MAX) break;
     if (leaderId === mainId || leaderId === background || seen.has(leaderId)) continue;
     if (hasExplicitPins && groupedIds?.has(leaderId)) continue;
     seen.add(leaderId);
@@ -325,11 +323,23 @@ export function syncSidebarConfigGroups(
 ): Record<string, Object> {
   const next: Record<string, Object> = { ...current };
   if (result) {
+    // Full GET /api/v1/assistant responses use `omitempty` for empty `leaders` and `pinned_conversations`
+    // arrays. When `result` advertises pin support (or carries full profile metadata alongside
+    // `conversation_groups_conditional`), treat omitted `leaders` / `pinned_conversations` as empty `[]`
+    // so Undo or Ungroup clearing the last pin/leader does not leave stale entries in `sidebarConfig`.
+    const hasPinProtocol =
+      Object.prototype.hasOwnProperty.call(result, 'conversation_pins_supported') ||
+      Object.prototype.hasOwnProperty.call(result, 'conversation_pins_orthogonal');
+    const authoritativeProfile = hasPinProtocol || Object.prototype.hasOwnProperty.call(result, 'main');
     if (Object.prototype.hasOwnProperty.call(result, 'leaders')) {
       next['leaders'] = stringList(result, 'leaders');
+    } else if (authoritativeProfile) {
+      next['leaders'] = [];
     }
     if (Object.prototype.hasOwnProperty.call(result, 'pinned_conversations')) {
       next['pinned_conversations'] = serializeConversationPins(readConversationPins(result).pins);
+    } else if (hasPinProtocol) {
+      next['pinned_conversations'] = [];
     }
     if (Object.prototype.hasOwnProperty.call(result, 'conversation_pins_supported')) {
       next['conversation_pins_supported'] = result['conversation_pins_supported'] === true;

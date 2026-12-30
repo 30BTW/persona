@@ -784,7 +784,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			v.Lists.SetOrder(conversationOrder)
 		}
 		if tr, err := v.Groups.Edit(ctx, write, in.Groups.SavedGroups() != nil, conversationGroups, tagFiltersWritten, conversationTagFilters, func(prev, next []assistantwire.ConversationGroup, records convtags.Records) (convtags.ResidentTransition, error) {
-			return s.syncResidentsInMemory(ctx, v, prev, next, records, records, nil)
+			return s.syncResidentsInMemory(ctx, v, prev, next, records, records, nil, settings.GuardedReader(write))
 		}); err != nil {
 			return err
 		} else {

@@ -697,9 +697,12 @@ export class ConversationGroupActions {
       if (!this.current(owner) || this.readSequence !== requestSequence) return 'request_updated';
       if (!acknowledged(answer)) throw new Error('result_unknown');
       this.syncSidebarGroups(owner, groups);
-      if (tags.size || path === groupRenamePath) {
-        // A receipt never supplies replacement tags for a roster read. Reconcile on the next bind, even for an
-        // apparently empty rename: a peer may have tagged a chat we have not seen yet.
+      const groupSetChanged = groups.length !== snapshot.groups.length ||
+        groups.some((group: ConversationGroup) => !snapshot.groups.some((prev: ConversationGroup) => prev.tag === group.tag));
+      if (tags.size || path === groupRenamePath || (groupSetChanged && answer['changed'] === true)) {
+        // A receipt never supplies replacement tags, restored pins, or leader updates for a roster read.
+        // Reconcile on the next bind, including group additions/removals (Ungroup / Undo) where the hub
+        // may restore formerly pinned chats to Pinned or absorb pre-tagged pinned chats into the group.
         this.seenRevision = -1;
         const roster = owner.client.rosterMembershipRead;
         if (roster) for (const key of tags.keys()) roster.forget(key);
