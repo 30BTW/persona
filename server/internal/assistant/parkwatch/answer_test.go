@@ -55,7 +55,7 @@ func TestSuggestWatchAdvice(t *testing.T) {
 func TestParkedAnswerContainsGuardedGuidance(t *testing.T) {
 	base := func() string {
 		return ParkedAnswer("todo_1", "12-18 12:30", "external_event", 1, 3, false, false,
-			false, true, false, false, "", 0, false, "")
+			false, true, false, false, "", 0, false)
 	}
 	got := base()
 	for _, want := range []string{"todo_1", "12-18 12:30", "parked 1 time(s)", "add evidence.watch", "It can be parked again 3 more time(s)"} {
@@ -64,15 +64,16 @@ func TestParkedAnswerContainsGuardedGuidance(t *testing.T) {
 		}
 	}
 	watch := ParkedAnswer("todo_1", "t", "external_event", 1, 3, false, true,
-		false, false, true, false, "", 0, false, "")
-	if strings.Contains(watch, "add evidence.watch") || !strings.Contains(watch, "Agent replies do not satisfy the watched condition") {
+		false, false, true, true, "", 1, false)
+	if strings.Contains(watch, "add evidence.watch") || !strings.Contains(watch, "Agent replies do not satisfy the watched condition") ||
+		!strings.Contains(watch, "You can renew the same watch while its readings are healthy") {
 		t.Fatalf("watch park guidance wrong:\n%s", watch)
 	}
-	exhausted := ParkedAnswer("todo_1", "t", "date", 4, 3, false, false, false, false, false, false, "", 0, false, "")
+	exhausted := ParkedAnswer("todo_1", "t", "date", 4, 3, false, false, false, false, false, false, "", 0, false)
 	if !strings.Contains(exhausted, "cannot be parked again") {
 		t.Fatalf("exhausted budget should refuse: %s", exhausted)
 	}
-	reading := ParkedAnswer("todo_1", "t", "external_event", 1, 3, false, false, false, false, false, false, "", 2, false, "; No progress: 2")
+	reading := ParkedAnswer("todo_1", "t", "external_event", 1, 3, false, false, false, false, false, false, "", 2, false)
 	if !strings.Contains(reading, "Unchanged wait readings are counted across Agent turns (2 reading(s))") {
 		t.Fatalf("reading guidance missing: %s", reading)
 	}

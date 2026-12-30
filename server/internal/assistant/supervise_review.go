@@ -1116,6 +1116,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				}
 			}
 			if verdict == reviewParked {
+				renewWatch := latestParkReading(v).watchCanRenew(s.settings(ctx).WatchStall, time.Now(), park.Evidence)
 				if coverPark {
 					// A covered-by park has no clock/evidence reading streak or re-park budget: its end is the target's
 					// terminal state. Count consecutive parks only for the review record.
@@ -1123,7 +1124,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					if prev := v.parking(); prev != nil {
 						park.Count = prev.Parks + 1
 					}
-				} else if prev := v.parking(); prev != nil && prev.WaitReading == nil && !reminderOnlyPark(park.Evidence) {
+				} else if prev := v.parking(); prev != nil && prev.WaitReading == nil && !renewWatch && !reminderOnlyPark(park.Evidence) {
 					// An active pre-upgrade park has no comparable reading. Keep its old
 					// budget until it ends; the next park establishes the first fingerprint.
 					if prev.Parks > reparkLimitForPolicy(modelLed) {
@@ -1132,7 +1133,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					}
 					park.Count = max(1, prev.Parks) + 1
 				} else {
-					waitReading, waitProgressErr = v.nextParkReading(park, checks)
+					waitReading, waitProgressErr = v.nextParkReading(park, checks, renewWatch)
 					if waitProgressErr != nil {
 						return false
 					}

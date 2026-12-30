@@ -65,7 +65,10 @@ func ReadProgress(text string, evidence, artifacts []string) (string, []string) 
 }
 
 // ProgressWarning distinguishes event reminders from repeated identical waits.
-func ProgressWarning(count int, reminder bool) string {
+func ProgressWarning(count int, reminder, healthyWatch bool) string {
+	if count < 2 || healthyWatch {
+		return ""
+	}
 	if reminder {
 		return fmt.Sprintf("; No progress: %d consecutive identical results; change approach recommended. External event wait: reminder only, no hard re-park limit.", count)
 	}

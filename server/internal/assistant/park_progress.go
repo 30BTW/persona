@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/matter/gate"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
+	"github.com/nwverse/persona/server/internal/assistant/watchstall"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -28,6 +29,12 @@ var normalizeParkBlocker = parkwatch.NormalizeBlocker
 
 func reminderOnlyPark(e *ParkEvidence) bool {
 	return e != nil && parkwatch.ReminderOnly(e.Kind, e.PREvent)
+}
+
+func (r *TaskReview) watchCanRenew(cfg watchstall.Settings, now time.Time, next *ParkEvidence) bool {
+	return r != nil && r.WaitingOn == parkExternalEvent && r.Evidence != nil && r.Evidence.Kind == "watch" &&
+		next != nil && next.Kind == "watch" && r.Evidence.Target == next.Target &&
+		parkwatch.WatchCanRenew(cfg, r.Evidence.Watch, next.Watch, r.WatchObservation, r.WatchStopped, r.At, r.Until, now)
 }
 
 func latestParkReading(v *Supervision) *TaskReview {
@@ -79,9 +86,11 @@ func (v *Supervision) captureParkReading(p Parked, checks []ReviewCheck) *parkWa
 	return reading
 }
 
-func (v *Supervision) nextParkReading(p Parked, checks []ReviewCheck) (*parkWaitReading, error) {
+func (v *Supervision) nextParkReading(p Parked, checks []ReviewCheck, renewWatch bool) (*parkWaitReading, error) {
 	reading := v.captureParkReading(p, checks)
-	prev := latestParkReading(v)
+	if renewWatch {
+		reading.Count = 1
+	}
 	if reading.Count < 2 || reminderOnlyPark(p.Evidence) {
 		return reading, nil
 	}
@@ -90,15 +99,8 @@ func (v *Supervision) nextParkReading(p Parked, checks []ReviewCheck) (*parkWait
 			return v.Reviews[i].At, v.Reviews[i].WaitReading
 		})
 	}
-	if strings.TrimSpace(p.Reason) == strings.TrimSpace(prev.Reason) {
+	if prev := latestParkReading(v); strings.TrimSpace(p.Reason) == strings.TrimSpace(prev.Reason) {
 		return nil, fmt.Errorf("parked refused: no progress: %d consecutive identical results; change approach recommended. This task_review parked reason must differ from the previous reason %q; another Agent turn does not reset the reading", reading.Count, prev.Reason)
 	}
 	return reading, nil
-}
-
-func parkProgressWarning(r *TaskReview) string {
-	if r.WaitReading == nil || r.WaitReading.Count < 2 {
-		return ""
-	}
-	return parkwatch.ProgressWarning(r.WaitReading.Count, reminderOnlyPark(r.Evidence))
 }

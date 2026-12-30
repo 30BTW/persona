@@ -25,9 +25,9 @@ func EntryBudget(parks, readingCount int, reminderOnly bool, reparkLimit int) (c
 	if readingCount > 0 {
 		count = max(1, readingCount)
 		left = max(0, 2-readingCount)
-		if reminderOnly {
-			left = 1 // the prompt's remaining-budget hint must not imply refusal
-		}
+	}
+	if reminderOnly {
+		left = 1 // the prompt's remaining-budget hint must not imply refusal
 	}
 	return count, left
 }
@@ -42,8 +42,8 @@ func SuggestWatchAdvice(waitingOn string, scheduledRecheck, evidenceNil, hasWatc
 // ParkedAnswer renders task_review's guided answer for a parked task under the active orchestration policy. All
 // projection values are passed as primitives so this library package needs no exported record type.
 func ParkedAnswer(id, untilText, waitingOn string, count, reparkLimit int, hasInteraction, evidenceKindWatch,
-	scheduledRecheck, evidenceNil, hasWatchSpec, hasInteractionID bool, scheduleHint string,
-	waitReadingCount int, reminderOnly bool, progressWarning string) string {
+	scheduledRecheck, evidenceNil, hasWatchSpec, readOnlyWatch bool, scheduleHint string,
+	waitReadingCount int, reminderOnly bool) string {
 	owner := ""
 	if waitingOn == "owner_priority" {
 		owner = " The user's daily digest lists it as parked, waiting for their priority call, with your reason; it is not in their Needs you."
@@ -64,7 +64,7 @@ func ParkedAnswer(id, untilText, waitingOn string, count, reparkLimit int, hasIn
 	}
 	watchHint := ""
 	switch {
-	case SuggestWatchAdvice(waitingOn, scheduledRecheck, evidenceNil, hasWatchSpec, hasInteractionID):
+	case SuggestWatchAdvice(waitingOn, scheduledRecheck, evidenceNil, hasWatchSpec, hasInteraction):
 		watchHint = " If the status is queryable, add evidence.watch to wake you as soon as a change is detected."
 	case scheduleHint != "":
 		watchHint = scheduleHint
@@ -75,15 +75,18 @@ func ParkedAnswer(id, untilText, waitingOn string, count, reparkLimit int, hasIn
 	}
 	if waitReadingCount > 0 {
 		again = fmt.Sprintf("Unchanged wait readings are counted across Agent turns (%d reading(s)).", waitReadingCount)
-		if reminderOnly {
+		switch {
+		case reminderOnly:
 			again += " This external event wait is reminder-only; no hard re-park limit applies."
-		} else {
+		case readOnlyWatch:
+			again += " You can renew the same watch while its readings are healthy. Identical waits with missing, failed or stalled readings are capped."
+		default:
 			again += " The second identical reading requires a different reason; the third is refused: use needs_user to choose Change approach / Keep waiting."
 		}
-		again += progressWarning
+		again += ProgressWarning(waitReadingCount, reminderOnly, false)
 	}
 	return fmt.Sprintf("Task %s is parked until %s (waiting_on %s; parked %d time(s) in a row). It stays open; %s, and "+
 		"no stalled, idle, orphaned or overdue signal is raised for it meanwhile.%s At that time a supervision message (parked_due) brings it "+
-		"back to you: decide, park it again with a new reason, or close it. %s%s %s", id, untilText, waitingOn,
+		"back to you: decide, renew the wait, or close it. %s%s %s", id, untilText, waitingOn,
 		count, asked, owner, activity, decided, again) + watchHint
 }

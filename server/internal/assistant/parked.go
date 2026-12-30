@@ -167,30 +167,22 @@ func readParkInput(reason, until, waitingOn string, evidence *ParkEvidence, now 
 
 // parkedAnswerForPolicy renders the park guidance; wording lives in parkwatch, this keeps ledger/clock projection.
 func parkedAnswerForPolicy(id string, p Parked, loc *time.Location, modelLed bool) string {
-	var hasInteraction, kindWatch, scheduled, hasWatch, hasInteractionID, evidenceNil bool
+	e := p.Evidence
+	if e == nil {
+		e = &ParkEvidence{}
+	}
 	var scheduleHint string
-	if p.Evidence != nil {
-		hasInteraction = p.Evidence.InteractionID != ""
-		hasInteractionID = hasInteraction
-		kindWatch = p.Evidence.Kind == "watch"
-		scheduled = p.Evidence.isScheduledRecheck()
-		hasWatch = p.Evidence.Watch != nil
-		if p.Evidence.WakeOn != nil {
-			scheduleHint = schedule.WakeOnParkAnswer(p.Evidence.WakeOn)
-		}
-	} else {
-		evidenceNil = true
+	if e.WakeOn != nil {
+		scheduleHint = schedule.WakeOnParkAnswer(e.WakeOn)
 	}
 	readingCount := 0
-	reminder, warning := false, ""
 	if p.waitReading != nil {
 		readingCount = p.waitReading.Count
-		reminder = reminderOnlyPark(p.Evidence)
-		warning = parkProgressWarning(&TaskReview{WaitReading: p.waitReading, Evidence: p.Evidence})
 	}
+	reminder := reminderOnlyPark(e)
 	return parkwatch.ParkedAnswer(id, p.Until.In(loc).Format(toolTimeLayout), p.WaitingOn, p.Count,
-		reparkLimitForPolicy(modelLed), hasInteraction, kindWatch, scheduled, evidenceNil, hasWatch, hasInteractionID,
-		scheduleHint, readingCount, reminder, warning)
+		reparkLimitForPolicy(modelLed), e.InteractionID != "", e.Kind == "watch", e.isScheduledRecheck(), p.Evidence == nil,
+		e.Watch != nil, e.Watch != nil && e.Watch.Risk == "low", scheduleHint, readingCount, reminder)
 }
 
 // parkedDueSignal: supervised open task t is parked and its time came, and no supervision message carried that yet
@@ -212,7 +204,7 @@ func parkedDueSignal(t Todo, now time.Time) (superviseSignal, bool) {
 	if !r.DueAt.IsZero() && (r.DueResends >= maxParkedDueResends || now.Before(laterTime(r.DueAt, r.Until).Add(parkedDueResendAfter))) {
 		return superviseSignal{}, false
 	}
-	return superviseSignal{Todo: t.ID, Kind: sigParkedDue, Key: parkDueKey(r), Detail: r.Reason + parkProgressWarning(r),
+	return superviseSignal{Todo: t.ID, Kind: sigParkedDue, Key: parkDueKey(r), Detail: r.Reason,
 		Minutes: int(now.Sub(r.At).Minutes())}, true
 }
 
@@ -403,8 +395,10 @@ func (s *Service) parkedEntry(ctx context.Context, r *TaskReview) *prompts.Super
 	if r.WaitReading != nil {
 		reading = r.WaitReading.Count
 	}
-	count, left := parkwatch.EntryBudget(r.Parks, reading, reminderOnlyPark(r.Evidence), reparkLimitForPolicy(s.autonomousOrchestration(ctx)))
-	return &prompts.SuperviseParked{Fingerprinted: r.WaitReading != nil, ReminderOnly: reminderOnlyPark(r.Evidence), Reason: r.Reason + parkProgressWarning(r), WaitingOn: r.WaitingOn, Count: count,
+	watchRenewal := r.watchCanRenew(s.settings(ctx).WatchStall, time.Now(), r.Evidence)
+	reminder := watchRenewal || reminderOnlyPark(r.Evidence)
+	count, left := parkwatch.EntryBudget(r.Parks, reading, reminder, reparkLimitForPolicy(s.autonomousOrchestration(ctx)))
+	return &prompts.SuperviseParked{Fingerprinted: r.WaitReading != nil, ReminderOnly: reminder, Reason: r.Reason + parkwatch.ProgressWarning(reading, reminder, watchRenewal), WaitingOn: r.WaitingOn, Count: count,
 		Until: r.Until.In(s.location(ctx)).Format(toolTimeLayout), Left: left}
 }
 

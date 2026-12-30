@@ -1,6 +1,29 @@
 package parkwatch
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/watchstall"
+	"github.com/nwverse/persona/server/internal/db"
+)
+
+// WatchCanRenew reports whether a successful read-only watch can carry the same wait into another round.
+func WatchCanRenew(cfg watchstall.Settings, watch, next *db.ParkWatchCondition, observation *db.ParkWatchObservation,
+	stopped bool, at, until, now time.Time) bool {
+	if stopped || watch == nil || next == nil || watch.Risk != "low" || next.Risk != "low" ||
+		watch.Machine != next.Machine || watch.Command != next.Command || observation == nil ||
+		observation.CheckedAt.IsZero() || observation.Failure != nil || observation.FailureTerminal {
+		return false
+	}
+	// At a deadline, judge the round through its deadline. Evaluate without the wake cutoff because this is
+	// an admission decision. The maximum wait still wakes the supervisor even when the probe is healthy.
+	if !until.IsZero() && until.Before(now) {
+		now = until
+	}
+	stall, ok := watchstall.Evaluate(cfg, at, time.Time{}, *watch, observation, now)
+	return !ok || stall.Cause != watchstall.CauseUnchanged
+}
 
 // HealthText renders the owner-facing snapshot health line of a parked task. The wording matches the assistant's
 // Chinese snapshot style; untilText is the caller-formatted local deadline.

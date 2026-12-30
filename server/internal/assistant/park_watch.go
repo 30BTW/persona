@@ -437,7 +437,7 @@ func (s *Service) parkAgentWatch(ctx context.Context, t Todo, machine, session s
 		return ok && bound.ID == current.ID && current.DoneAt == nil && !taskapp.OwnerDecisionHeld(current.Supervision.state(current))
 	}, func(v *Supervision) bool {
 		var reading *parkWaitReading
-		reading, admissionErr = v.nextParkReading(p, nil)
+		reading, admissionErr = v.nextParkReading(p, nil, latestParkReading(v).watchCanRenew(s.settings(ctx).WatchStall, now, p.Evidence))
 		if admissionErr != nil {
 			return false
 		}

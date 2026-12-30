@@ -22,7 +22,7 @@ func TestParkedReadingsReachBothSupervisorKinds(t *testing.T) {
 			parked := &SuperviseParked{Reason: "No progress: 2 consecutive identical results", Count: 2, Fingerprinted: true}
 			entry := SuperviseEntry{Kind: "parked_due", Title: "Queue result", Parked: parked}
 			out := renderer.render([]SuperviseEntry{entry})
-			for _, want := range []string{parked.Reason, "identical wait readings 2", "Agent turns do not reset"} {
+			for _, want := range []string{parked.Reason, "identical wait readings 2", "remaining identical readings 0", "Agent turns do not reset"} {
 				if !strings.Contains(out, want) {
 					t.Fatalf("parked facts missing %q: %s", want, out)
 				}
