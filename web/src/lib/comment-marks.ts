@@ -6,9 +6,85 @@ import type { TextAnchor } from "./comments";
 
 const ITEM = "[data-items]";
 const SELECTABLE = `${ITEM}, [data-answer="streaming"]`;
+const NON_SELECTABLE = "[data-reply-bar], [data-reply-touch-bar], [data-comment-marks], .select-none";
 const REPLY = "[data-latest-text] [data-answer]";
 /** How many characters before the words are kept to tell the same words apart when the text moved. */
 const BEFORE = 16;
+
+function isNonSelectable(node: Node): boolean {
+  const el = node instanceof Element ? node : node.parentElement;
+  if (!el) return false;
+  if (el.closest(NON_SELECTABLE)) return true;
+  for (let cur: Element | null = el; cur; cur = cur.parentElement) {
+    if (cur instanceof HTMLElement && cur.style.userSelect === "none") return true;
+  }
+  return false;
+}
+
+function hasSelectableTextAfter(boundaryEl: Node, endContainer: Node, endOffset: number): boolean {
+  if (!boundaryEl.parentNode) return true;
+  const tail = document.createRange();
+  try {
+    tail.setStartAfter(boundaryEl);
+    tail.setEnd(endContainer, endOffset);
+  } catch {
+    return true;
+  }
+  if (tail.collapsed) return false;
+  const ancestor = tail.commonAncestorContainer;
+  if (ancestor.nodeType === Node.TEXT_NODE) {
+    if (isNonSelectable(ancestor)) return false;
+    return tail.toString().trim() !== "";
+  }
+  const walk = document.createTreeWalker(ancestor, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const text = n as Text;
+    if (!text.data.trim()) continue;
+    if (tail.comparePoint(text, 0) !== 0) continue;
+    if (text === endContainer && endOffset === 0) continue;
+    if (!isNonSelectable(text)) return true;
+  }
+  return false;
+}
+
+function lastSelectableText(root: Node, before?: Range): Text | null {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let last: Text | null = null;
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+    const text = n as Text;
+    if (before && before.comparePoint(text, 0) > 0) break;
+    if (before && text === before.endContainer && before.endOffset === 0) break;
+    if (!text.data.trim() || isNonSelectable(text)) continue;
+    last = text;
+  }
+  return last;
+}
+
+function clampRangeToEnd(range: Range, root: HTMLElement): Range | null {
+  if (range.collapsed || root.contains(range.endContainer)) return null;
+  if (!range.endContainer.contains(root) && range.endOffset !== 0) return null;
+  if (hasSelectableTextAfter(root, range.endContainer, range.endOffset)) return null;
+  const last = lastSelectableText(root);
+  if (!last) return null;
+  const clamped = range.cloneRange();
+  clamped.setEnd(last, last.data.length);
+  return clamped.collapsed ? null : clamped;
+}
+
+/** Normalizes a selection range inside `scope`, clamping browser triple-click end boundaries that spill to offset 0 of a
+ *  following element (such as ReplyBar or a node outside the transcript scroller) without including external text. */
+export function scopeRange(range: Range, scope: HTMLElement): Range | null {
+  if (range.collapsed || !scope.contains(range.startContainer)) return null;
+  if (scope.contains(range.endContainer)) {
+    if (range.endOffset !== 0) return range;
+    const last = lastSelectableText(scope, range);
+    if (!last) return range;
+    const clamped = range.cloneRange();
+    clamped.setEnd(last, last.data.length);
+    return clamped.collapsed ? null : clamped;
+  }
+  return clampRangeToEnd(range, scope);
+}
 
 function textNodes(root: Node): Text[] {
   const out: Text[] = [];
@@ -63,9 +139,15 @@ export function anchorOf(range: Range): TextAnchor | null {
     return roots[end ? roots.length - 1 : 0];
   };
   const root = edge(range.startContainer, range.startOffset, false);
-  if (!root || root !== edge(range.endContainer, range.endOffset, true)) return null;
-  const from = boundary(root, range.startContainer, range.startOffset);
-  const to = boundary(root, range.endContainer, range.endOffset);
+  if (!root) return null;
+  let target = range;
+  if (root !== edge(range.endContainer, range.endOffset, true)) {
+    const clamped = clampRangeToEnd(range, root);
+    if (!clamped) return null;
+    target = clamped;
+  }
+  const from = boundary(root, target.startContainer, target.startOffset);
+  const to = boundary(root, target.endContainer, target.endOffset);
   const walk = document.createTreeWalker(root);
   let start = from ? -1 : 0;
   let text = "";
@@ -84,7 +166,7 @@ export function anchorOf(range: Range): TextAnchor | null {
   const id = item || turn;
   const exact = text.slice(start, end);
   // Wrapper boundaries can include text outside the message.
-  if (!id || ((!from || !to) && exact !== range.toString())) return null;
+  if (!id || ((!from || !to) && exact !== target.toString())) return null;
   return { item: id, ...(turn ? { turn: true } : {}), version: root.dataset.replyTranslation ?? "original", start, end, exact, before: text.slice(Math.max(0, start - BEFORE), start) };
 }
 

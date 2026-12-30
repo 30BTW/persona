@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { anchorOf, nearest, offsetIn, rangeFor, textOf } from "./comment-marks";
+import { anchorOf, nearest, offsetIn, rangeFor, scopeRange, textOf } from "./comment-marks";
 
 function scope(html: string): HTMLElement {
   document.body.innerHTML = `<div id="s">${html}</div>`;
@@ -137,5 +137,60 @@ describe("where picked words sit in the transcript", () => {
     expect(nearest("ab ab ab", "ab", 100)).toBe(6);
     expect(nearest("abc", "x", 0)).toBe(-1);
     expect(nearest("abc", "", 0)).toBe(-1);
+  });
+
+  it("clamps triple-click selections whose end spills outside scroller or into ReplyBar at offset 0", () => {
+    const s = scope(
+      '<div id="scroller"><div data-items="m1" data-answer="true"><p>First line.</p><p>Last line.</p></div><div data-reply-bar class="select-none"><button id="copy-btn">Copy</button><span>5m ago</span></div></div><div id="composer"><p>Draft</p></div>',
+    );
+    const scroller = s.querySelector<HTMLElement>("#scroller")!;
+    const lastText = s.querySelectorAll("p")[1].firstChild as Text;
+    const copyBtn = s.querySelector<HTMLElement>("#copy-btn")!;
+    const composer = s.querySelector<HTMLElement>("#composer")!;
+
+    // End spilled outside scroller at offset 0.
+    const outsideRange = document.createRange();
+    outsideRange.setStart(lastText, 0);
+    outsideRange.setEnd(composer, 0);
+    const clampedOutside = scopeRange(outsideRange, scroller);
+    expect(clampedOutside).not.toBeNull();
+    expect(scroller.contains(clampedOutside!.commonAncestorContainer)).toBe(true);
+    expect(clampedOutside!.endContainer).toBe(lastText);
+    expect(clampedOutside!.endOffset).toBe(lastText.data.length);
+    expect(anchorOf(outsideRange)).toMatchObject({ item: "m1", exact: "Last line." });
+    expect(anchorOf(clampedOutside!)).toMatchObject({ item: "m1", exact: "Last line." });
+
+    // End spilled into ReplyBar button at offset 0.
+    const replyBarRange = document.createRange();
+    replyBarRange.setStart(lastText, 0);
+    replyBarRange.setEnd(copyBtn, 0);
+    const clampedReplyBar = scopeRange(replyBarRange, scroller);
+    expect(clampedReplyBar).not.toBeNull();
+    expect(clampedReplyBar!.endContainer).toBe(lastText);
+    expect(clampedReplyBar!.endOffset).toBe(lastText.data.length);
+    expect(anchorOf(replyBarRange)).toMatchObject({ item: "m1", exact: "Last line." });
+    expect(anchorOf(clampedReplyBar!)).toMatchObject({ item: "m1", exact: "Last line." });
+  });
+
+  it("rejects selections that genuinely include text outside the scroller", () => {
+    const s = scope(
+      '<div id="scroller"><div data-items="m1"><p>Last line.</p></div></div><div id="outside">External words</div><div id="after">Tail</div>',
+    );
+    const scroller = s.querySelector<HTMLElement>("#scroller")!;
+    const lastText = s.querySelector("p")!.firstChild as Text;
+    const outsideText = s.querySelector("#outside")!.firstChild as Text;
+    const after = s.querySelector<HTMLElement>("#after")!;
+
+    const partialExternal = document.createRange();
+    partialExternal.setStart(lastText, 0);
+    partialExternal.setEnd(outsideText, 8);
+    expect(scopeRange(partialExternal, scroller)).toBeNull();
+    expect(anchorOf(partialExternal)).toBeNull();
+
+    const fullExternal = document.createRange();
+    fullExternal.setStart(lastText, 0);
+    fullExternal.setEnd(after, 0);
+    expect(scopeRange(fullExternal, scroller)).toBeNull();
+    expect(anchorOf(fullExternal)).toBeNull();
   });
 });

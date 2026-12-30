@@ -412,6 +412,82 @@ describe("selected transcript text actions", () => {
     expect(highlightTexts("persona-comment-flash")).toEqual(["this exact"]);
   });
 
+  it("opens, positions, and anchors the comment bar when triple-clicking the last line spills outside scroller or into ReplyBar at offset 0", async () => {
+    function LastLinePane() {
+      const scroller = useRef<HTMLDivElement | null>(null);
+      return (
+        <ChatActionsContext.Provider value={makeActions(draftKey)}>
+          <div ref={scroller} data-test-scroller style={{ position: "relative" }}>
+            <div>
+              <div data-items="reply#0" data-answer="true">
+                <p>First line.</p>
+                <p>Last line.</p>
+              </div>
+              <div data-reply-bar className="select-none">
+                <button type="button" data-test-reply-btn>Copy</button>
+              </div>
+            </div>
+            <CommentMarks scroller={scroller} />
+          </div>
+          <div data-test-outside>Outside composer</div>
+        </ChatActionsContext.Provider>
+      );
+    }
+
+    const { host } = mountPane(<LastLinePane />);
+    const scroller = host.querySelector<HTMLElement>("[data-test-scroller]")!;
+    scroller.getBoundingClientRect = () => new DOMRect(0, 0, 600, 500);
+    const lastText = scroller.querySelectorAll("p")[1].firstChild as Text;
+    const replyBtn = scroller.querySelector<HTMLElement>("[data-test-reply-btn]")!;
+    const outside = host.querySelector<HTMLElement>("[data-test-outside]")!;
+
+    const lastLineRect = { left: 24, top: 120, right: 124, bottom: 136, width: 100, height: 16, x: 24, y: 120, toJSON: () => ({}) } as DOMRect;
+    const spilledRect = { left: 24, top: 340, right: 124, bottom: 364, width: 100, height: 24, x: 24, y: 340, toJSON: () => ({}) } as DOMRect;
+    Range.prototype.getClientRects = function fakeScopedRects() {
+      const rects = this.endContainer === lastText ? [lastLineRect] : [lastLineRect, spilledRect];
+      return rects as unknown as DOMRectList;
+    };
+
+    const pick = async (endContainer: Node, endOffset: number) => {
+      const range = document.createRange();
+      range.setStart(lastText, 0);
+      range.setEnd(endContainer, endOffset);
+      await act(async () => {
+        const selection = document.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        document.dispatchEvent(new Event("selectionchange"));
+        await new Promise(requestAnimationFrame);
+      });
+    };
+
+    // Case 1: triple-click endContainer spills outside scroller at offset 0.
+    await pick(outside, 0);
+    let bar = document.querySelector<HTMLElement>("[data-comment-bar]");
+    expect(bar).not.toBeNull();
+    expect(parseFloat(bar!.style.top)).toBeLessThan(200);
+    await act(async () => button(t("chat-comments.save"))!.click());
+    expect(getQuotes(draftKey).list[0]).toMatchObject({
+      comment: { anchor: { item: "reply#0", exact: "Last line." } },
+    });
+    setQuotes(draftKey, []);
+
+    // Case 2: triple-click endContainer spills into ReplyBar button at offset 0.
+    await pick(replyBtn, 0);
+    bar = document.querySelector<HTMLElement>("[data-comment-bar]");
+    expect(bar).not.toBeNull();
+    expect(parseFloat(bar!.style.top)).toBeLessThan(200);
+    await act(async () => button(t("chat-comments.save"))!.click());
+    expect(getQuotes(draftKey).list[0]).toMatchObject({
+      comment: { anchor: { item: "reply#0", exact: "Last line." } },
+    });
+    setQuotes(draftKey, []);
+
+    // Case 3: selection genuinely includes text outside scroller -> must not open comment bar.
+    await pick(outside.firstChild!, 7);
+    expect(document.querySelector("[data-comment-bar]")).toBeNull();
+  });
+
   it("clears a selection lying on the words a jump flashes and keeps one elsewhere", async () => {
     const host = await select("Read this exact passage.", 5, 15);
     await act(async () => button(t("chat-comments.save"))!.click());
