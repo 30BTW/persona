@@ -270,3 +270,205 @@ func TestRapidSensitiveContentStructuredCodePrecedence(t *testing.T) {
 		}
 	})
 }
+
+var rapidNonContentCodes = []int{
+	// ChatRefused / MessageGone / RateLimited / TokenGone / sensitive audit
+	230002, 232009,
+	230011, 230110,
+	230020, 230429, 99991400, 429,
+	99991661, 99991663, 99991664,
+	230028, 230022, 11312, 11248, 18054,
+	// Explicit non-content switch codes (including the 8 newly added codes)
+	230006, 230013, 230018, 230019, 230027, 230029, 230031, 230034,
+	230038, 230049, 230050, 230054, 230070, 230075, 230111, 311176,
+	99991403, 99991672, 99991679, 99992361,
+}
+
+func drawDistractingMsg(rt *rapid.T, label string) string {
+	parts := rapid.SliceOfN(rapid.SampledFrom([]string{
+		"card",
+		"post",
+		"markdown",
+		"invalid",
+		"open_url",
+		"HTTP 429",
+		"HTTP 403",
+		"ErrCode: 100290",
+		"invalid user resource",
+		"INVALID USER RESOURCE",
+		"contain sensitive data",
+		"EMAIL_ADDRESS",
+		"do not pass the audit",
+		"311176",
+		"230006",
+		"code=230028",
+		"99992361",
+		"230099",
+		"message",
+		"rejected",
+	}), 0, 4).Draw(rt, label+"_parts")
+	return strings.Join(parts, " ")
+}
+
+// TestRapidRefusedAndTransientMutuallyExclusive asserts strict mutual exclusion between
+// Refused(err) and Transient(err) across arbitrary structured, wrapped, canonical-text, and
+// unstructured errors paired with distracting substrings.
+func TestRapidRefusedAndTransientMutuallyExclusive(t *testing.T) {
+	knownCodes := append(append([]int{}, rapidNonContentCodes...),
+		0, 200, 400, 403, 500, 502, 503, 504,
+		200621, 200830, 230001, 230025, 230099, 99992402,
+	)
+
+	rapid.Check(t, func(rt *rapid.T) {
+		op := rapid.SampledFrom([]string{"send", "reply", "update card", "patch", "forward"}).Draw(rt, "op")
+		var code int
+		if rapid.Bool().Draw(rt, "known_code") {
+			code = rapid.SampledFrom(knownCodes).Draw(rt, "code")
+		} else {
+			code = rapid.IntRange(-1, 100000000).Draw(rt, "rand_code")
+		}
+		msg := drawDistractingMsg(rt, "msg")
+
+		var err error
+		switch rapid.IntRange(0, 3).Draw(rt, "err_shape") {
+		case 0:
+			err = &APIError{Op: op, Code: code, Msg: msg}
+		case 1:
+			err = fmt.Errorf("deliver: %w", &APIError{Op: op, Code: code, Msg: msg})
+		case 2:
+			err = fmt.Errorf("feishu %s: %d %s", op, code, msg)
+		default:
+			err = errors.New(msg)
+		}
+
+		if Refused(err) && Transient(err) {
+			rt.Fatalf("Refused and Transient both true for %v (code=%d)", err, ErrorCode(err))
+		}
+	})
+}
+
+// TestRapidNonContentCodesNeverTriggerCardOrPostRejected verifies that none of the non-content
+// Feishu API error codes ever triggers CardRejected or PostRejected, even when paired with
+// distracting "card", "post", or "markdown" error messages.
+func TestRapidNonContentCodesNeverTriggerCardOrPostRejected(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		code := rapid.SampledFrom(rapidNonContentCodes).Draw(rt, "code")
+		op := rapid.SampledFrom([]string{"send", "reply", "update card", "patch", "forward"}).Draw(rt, "op")
+		distractor := rapid.SampledFrom([]string{
+			"card",
+			"post",
+			"markdown",
+			"invalid card markdown post payload",
+			"Card element rejected in Post with Markdown",
+		}).Draw(rt, "distractor")
+		extra := rapid.SampledFrom([]string{"", " failed", " rejected", " HTTP 429", " timeout"}).Draw(rt, "extra")
+		msg := distractor + extra
+
+		var err error
+		if rapid.Bool().Draw(rt, "wrapped") {
+			err = fmt.Errorf("deliver: %w", &APIError{Op: op, Code: code, Msg: msg})
+		} else {
+			err = &APIError{Op: op, Code: code, Msg: msg}
+		}
+
+		if CardRejected(err) {
+			rt.Fatalf("CardRejected(%v) = true, want false for non-content code %d", err, code)
+		}
+		if PostRejected(err) {
+			rt.Fatalf("PostRejected(%v) = true, want false for non-content code %d", err, code)
+		}
+		if Refused(err) && Transient(err) {
+			rt.Fatalf("Refused and Transient both true for non-content code %d (%v)", code, err)
+		}
+
+		switch code {
+		case 230018, 230034, 230070, 99992361:
+			if !Refused(err) || Transient(err) {
+				rt.Fatalf("code %d: Refused=%v Transient=%v, want true/false (%v)", code, Refused(err), Transient(err), err)
+			}
+		case 230049:
+			if Refused(err) || !Transient(err) {
+				rt.Fatalf("code 230049: Refused=%v Transient=%v, want false/true (%v)", Refused(err), Transient(err), err)
+			}
+		case 230031, 230050, 99991403:
+			if Refused(err) {
+				rt.Fatalf("code %d must stay out of Refused (%v)", code, err)
+			}
+		}
+	})
+}
+
+// TestRapidInvalidUserResourceCodeGuard verifies that any error whose ErrorCode is neither 230099
+// nor 99992361 never triggers InvalidUserResource, even with adversarial message text, and that
+// 99992361 and qualifying 230099 errors always match.
+func TestRapidInvalidUserResourceCodeGuard(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		op := rapid.SampledFrom([]string{"send", "reply", "update card", "patch"}).Draw(rt, "op")
+		adversarialMsg := rapid.SampledFrom([]string{
+			"ErrCode: 100290",
+			"ErrCode:100290",
+			"invalid user resource",
+			"Invalid User Resource",
+			"ErrCode: 100290 invalid user resource 99992361 230099",
+		}).Draw(rt, "adversarial_msg")
+
+		// Non-230099, non-99992361 error codes must NEVER match InvalidUserResource.
+		otherCode := rapid.IntRange(0, 100000000).Filter(func(c int) bool {
+			return c != 230099 && c != 99992361
+		}).Draw(rt, "other_code")
+		if rapid.Bool().Draw(rt, "pick_known_other") {
+			otherCode = rapid.SampledFrom([]int{
+				0, 200, 429, 500, 503, 200621, 200830, 230001, 230018, 230025,
+				230031, 230034, 230049, 230050, 230070, 99991403, 99991672,
+			}).Draw(rt, "known_other_code")
+		}
+
+		for _, err := range []error{
+			&APIError{Op: op, Code: otherCode, Msg: adversarialMsg},
+			fmt.Errorf("deliver: %w", &APIError{Op: op, Code: otherCode, Msg: adversarialMsg}),
+			fmt.Errorf("feishu %s: %d %s", op, otherCode, adversarialMsg),
+			errors.New(adversarialMsg),
+		} {
+			if code := ErrorCode(err); code == 230099 || code == 99992361 {
+				continue
+			}
+			if InvalidUserResource(err) {
+				rt.Fatalf("InvalidUserResource(%v) = true for ErrorCode=%d, want false", err, ErrorCode(err))
+			}
+		}
+
+		// 99992361 always matches InvalidUserResource regardless of message text.
+		crossAppMsg := drawDistractingMsg(rt, "cross_app_msg")
+		for _, err := range []error{
+			&APIError{Op: op, Code: 99992361, Msg: crossAppMsg},
+			fmt.Errorf("deliver: %w", &APIError{Op: op, Code: 99992361, Msg: crossAppMsg}),
+			fmt.Errorf("feishu %s: 99992361 %s", op, crossAppMsg),
+		} {
+			if !InvalidUserResource(err) {
+				rt.Fatalf("InvalidUserResource(%v) = false, want true for 99992361", err)
+			}
+		}
+
+		// 230099 with qualifying marker always matches InvalidUserResource.
+		ws := rapid.SampledFrom([]string{"", " ", "  ", "\t"}).Draw(rt, "ws")
+		marker := rapid.SampledFrom([]string{
+			"ErrCode:" + ws + "100290",
+			"errcode:" + ws + "100290",
+			"invalid user resource",
+			"Invalid User Resource",
+			"INVALID USER RESOURCE",
+		}).Draw(rt, "marker")
+		prefix := rapid.SampledFrom([]string{"", "Failed to create card content, ", "ext="}).Draw(rt, "prefix")
+		suffix := rapid.SampledFrom([]string{"", ", ErrMsg: failed", " (user)"}).Draw(rt, "suffix")
+		qualifyingMsg := prefix + marker + suffix
+		for _, err := range []error{
+			&APIError{Op: op, Code: 230099, Msg: qualifyingMsg},
+			fmt.Errorf("deliver: %w", &APIError{Op: op, Code: 230099, Msg: qualifyingMsg}),
+			fmt.Errorf("feishu %s: 230099 %s", op, qualifyingMsg),
+		} {
+			if !InvalidUserResource(err) {
+				rt.Fatalf("InvalidUserResource(%v) = false, want true for qualifying 230099", err)
+			}
+		}
+	})
+}

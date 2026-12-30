@@ -29,16 +29,17 @@ func (e *APIError) Error() string {
 func TokenGone(code int) bool { return code == 99991663 || code == 99991664 || code == 99991661 }
 
 // Refused: Feishu will not take this message however often it is sent (the card's content refused, content-audit
-// rejection, the bot not in the chat or chat dissolved/encrypted/disallowed, the recipient resigned or unreachable,
-// the topic missing, or the app missing a permission); sending it again cannot help.
+// rejection, the bot not in the chat or chat dissolved/muted/encrypted/disallowed, the recipient resigned/invalid/
+// unreachable or cross-app mismatched, forwarding restricted, the topic missing, or the app missing a permission);
+// sending it again cannot help.
 func Refused(err error) bool {
 	if RecipientInvalid(err) || SensitiveContentRejected(err) {
 		return true
 	}
 	switch ErrorCode(err) {
 	case 230099, 230025, 200621, 200830,
-		230002, 230006, 230013, 230019, 230029, 230038, 230054, 230075, 230111, 232009,
-		311176, 99991672, 99991679:
+		230002, 230006, 230013, 230018, 230019, 230029, 230034, 230038, 230054, 230070, 230075, 230111, 232009,
+		311176, 99991672, 99991679, 99992361:
 		return true
 	}
 	return false
@@ -69,15 +70,15 @@ func MessageGone(err error) bool {
 }
 
 // Transient: the call failed for a reason that may pass, so trying again later can work: Feishu gave no answer at all
-// (the network, a timeout, the connection to the hub), it limited the rate, a server failed (5xx) or the token had to be
-// renewed. Any other answer is Feishu's word on that message or chat (deleted, past its edit period, not a card, not
-// allowed) and will not change.
+// (the network, a timeout, the connection to the hub), it limited the rate, an identical request is already in flight
+// (230049), a server failed (5xx) or the token had to be renewed. Any other answer is Feishu's word on that message or
+// chat (deleted, past its edit period, not a card, not allowed) and will not change.
 func Transient(err error) bool {
-	if err == nil || RecipientInvalid(err) || SensitiveContentRejected(err) {
+	if err == nil || Refused(err) {
 		return false
 	}
 	c := ErrorCode(err)
-	return c == 0 || RateLimited(err) || c >= 500 && c < 600 || TokenGone(c)
+	return c == 0 || c == 230049 || RateLimited(err) || c >= 500 && c < 600 || TokenGone(c)
 }
 
 // ChatRefused: Feishu said the bot cannot send into that chat: it is not in it (230002) or the chat was dissolved
@@ -140,18 +141,40 @@ func ErrorCode(err error) int {
 }
 
 // nonContentAPIError reports whether e is a Feishu delivery/access/rate-limit/audit/lifecycle error unrelated to the
-// card or rich-text schema itself (e.g. bot not in chat 230002, chat dissolved 232009, topic missing 230019,
-// message recalled/deleted 230011/230110, user resigned/unreachable, encrypted/restricted chat, content audit,
-// rate limit 230020/230429/99991400, token expired, or missing permission).
+// card or rich-text schema itself (e.g. bot not in chat 230002, chat dissolved 232009, chat muted 230018, topic
+// missing 230019, message recalled/deleted/uneditable/invisible 230011/230110/230031/230050, invalid receive_id
+// 230034, in-flight duplicate 230049, forwarding restricted 230070, user resigned/unreachable or cross-app open_id
+// 99992361, encrypted/restricted chat, content audit, rate limit 230020/230429/99991400, monthly quota 99991403,
+// token expired, or missing permission).
 func nonContentAPIError(e *APIError) bool {
 	if ChatRefused(e) || MessageGone(e) || RateLimited(e) || TokenGone(e.Code) || isSensitiveAuditCode(e.Code) {
 		return true
 	}
 	switch e.Code {
-	case 230006, 230013, 230019, 230027, 230029, 230038, 230054, 230075, 230111, 311176, 99991672, 99991679:
+	case 230006, 230013, 230018, 230019, 230027, 230029, 230031, 230034, 230038, 230049, 230050, 230054, 230070, 230075, 230111, 311176, 99991403, 99991672, 99991679, 99992361:
 		return true
 	}
 	return false
+}
+
+var invalidUserResourceErrCode = lazyre.New(`\berrcode:\s*100290\b`)
+
+// InvalidUserResource reports whether err indicates a cross-app open_id mismatch (99992361) or a
+// 230099 card creation error caused by an invalid user resource (ErrCode: 100290 or
+// case-insensitive "invalid user resource").
+func InvalidUserResource(err error) bool {
+	if err == nil {
+		return false
+	}
+	switch ErrorCode(err) {
+	case 99992361:
+		return true
+	case 230099:
+		msg := strings.ToLower(err.Error())
+		return invalidUserResourceErrCode.MatchString(msg) || strings.Contains(msg, "invalid user resource")
+	default:
+		return false
+	}
 }
 
 // notCardNeedles are the lower-cased message fragments that prove an update/PATCH target is not an
