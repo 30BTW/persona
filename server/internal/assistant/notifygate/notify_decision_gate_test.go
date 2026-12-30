@@ -27,6 +27,8 @@ func TestClassifyRingsOnlyForOwnerSubscribedOrUrgentCalls(t *testing.T) {
 		{ID: "rt_lunch", Title: "Lunch", Repeat: schedule.RepeatDaily, Enabled: true, RunMachineID: "box", RunSessionID: "lunch-chat"},
 		{ID: "rt_internal", Title: "Internal", Repeat: schedule.RepeatDaily, Enabled: true, Internal: true, RunSessionID: "internal-chat"},
 		{ID: "rt_device", Title: "Device", Repeat: schedule.RepeatDaily, Enabled: true, CreatedBy: "device", RunSessionID: "device-chat"},
+		{ID: "rt_visitor", Title: "Visitor", Repeat: schedule.RepeatDaily, Enabled: true, Visitor: true, RunSessionID: "visitor-chat"},
+		{ID: "rt_dm_visitor", Title: "DM Visitor", Repeat: schedule.RepeatDaily, Enabled: true, DMVisitor: "visitor-session", RunSessionID: "dm-visitor-chat"},
 		{ID: "rt_fresh", Title: "Fresh", Repeat: schedule.RepeatDaily, Enabled: true},
 		{ID: "fu_once", Title: "Follow-up", Repeat: schedule.RepeatOnce, Enabled: true, MachineID: "box", SessionID: "user-chat"},
 	}, nil)
@@ -47,6 +49,8 @@ func TestClassifyRingsOnlyForOwnerSubscribedOrUrgentCalls(t *testing.T) {
 		{"own task conversation, another machine", "other", "lunch-chat", "", assistantwire.PushGateSilent, "notify_user", "", assistantwire.PushHeldDecisionGate},
 		{"internal task", "box", "internal-chat", "", assistantwire.PushGateSilent, "notify_user", "", assistantwire.PushHeldDecisionGate},
 		{"device task", "box", "device-chat", "", assistantwire.PushGateSilent, "notify_user", "", assistantwire.PushHeldDecisionGate},
+		{"visitor task", "box", "visitor-chat", "", assistantwire.PushGateSilent, "notify_user", "", assistantwire.PushHeldDecisionGate},
+		{"dm visitor task without bool", "box", "dm-visitor-chat", "", assistantwire.PushGateSilent, "notify_user", "", assistantwire.PushHeldDecisionGate},
 		{"conversation opened for a task", "box", "fresh-chat", "", assistantwire.PushGateSubscribed, testScheduledCard, "", ""},
 		{"live round", "box", "user-chat", "", assistantwire.PushGateSubscribed, testScheduledCard, "", ""},
 		{"external watch", "box", "watch-chat", "", assistantwire.PushGateSubscribed, testScheduledCard, "", ""},
@@ -387,5 +391,48 @@ func TestPhoneNotifyDoesNotGainBriefingAuthorization(t *testing.T) {
 		if allow || held == "" || d.ScheduledBriefing {
 			t.Fatalf("%s phone_notify: allow=%v held=%q decision=%+v, want held without briefing stamp", c.name, allow, held, d)
 		}
+	}
+}
+
+func TestClassifyHoldsNonOwnerScheduledBriefingTurn(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	h := newFakeHost(t)
+	g := h.gate()
+
+	ownerTask := schedule.Task{
+		ID: "rt_briefing_owner", Title: "Morning briefing", Repeat: schedule.RepeatDaily, Enabled: true,
+		EveryRunNotice: true, RunMachineID: "box", RunSessionID: "owner-briefing-chat",
+	}
+	ownerTask.NoticeGrant = ownerTask.NoticeBasis()
+	h.setBriefingTurnTask("box", "owner-briefing-chat", now, ownerTask, true)
+	if d := g.Classify(ctx, "box", "owner-briefing-chat", "", "", "notify_user", now); d.GateClass != assistantwire.PushGateSubscribed || !d.ScheduledBriefing || d.HeldReason != "" {
+		t.Fatalf("owner briefing turn = %+v, want subscribed with ScheduledBriefing", d)
+	}
+
+	for _, tc := range []struct {
+		name      string
+		session   string
+		visitor   bool
+		dmVisitor string
+	}{
+		{"visitor bool with valid grant", "visitor-briefing-chat", true, ""},
+		{"dm visitor without bool with valid grant", "dm-visitor-briefing-chat", false, "visitor-session"},
+		{"whitespace dm visitor without bool with valid grant", "ws-visitor-briefing-chat", false, "   "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := schedule.Task{
+				ID: "rt_briefing_" + tc.session, Title: "Morning briefing", Repeat: schedule.RepeatDaily, Enabled: true,
+				EveryRunNotice: true, Visitor: tc.visitor, DMVisitor: tc.dmVisitor,
+				RunMachineID: "box", RunSessionID: tc.session,
+			}
+			task.NoticeGrant = task.NoticeBasis()
+			h.setTasks(t, []schedule.Task{task}, nil)
+			h.setBriefingTurnTask("box", tc.session, now, task, true)
+			d := g.Classify(ctx, "box", tc.session, "", "", "notify_user", now)
+			if d.GateClass != assistantwire.PushGateSilent || d.ScheduledBriefing || d.HeldReason != assistantwire.PushHeldDecisionGate {
+				t.Fatalf("Classify = %+v, want silent without ScheduledBriefing held by %q", d, assistantwire.PushHeldDecisionGate)
+			}
+		})
 	}
 }

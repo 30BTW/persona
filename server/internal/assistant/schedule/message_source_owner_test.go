@@ -23,6 +23,8 @@ func TestTaskMessageSourceOwnerSubscribed(t *testing.T) {
 		{"device workout report", Task{ID: "t_workout", Title: "Workout", Repeat: RepeatOnce, WorkoutID: "wk_1", CreatedBy: "assistant"}, false},
 		{"internal background task", Task{ID: "t_internal", Title: "Inbox sweep", Repeat: RepeatInterval, Internal: true, CreatedBy: "assistant"}, false},
 		{"routine created by a device", Task{ID: "t_device", Title: "Sync", Repeat: RepeatDaily, CreatedBy: "device"}, false},
+		{"non-owner visitor task", Task{ID: "t_visitor", Title: "Visitor reminder", Repeat: RepeatOnce, Visitor: true, CreatedBy: "assistant"}, false},
+		{"dm visitor task without bool", Task{ID: "t_dm_visitor", Title: "DM visitor reminder", Repeat: RepeatOnce, DMVisitor: "visitor-session", CreatedBy: "assistant"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			source := TaskMessageSource(tc.task)

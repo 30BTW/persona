@@ -3,9 +3,10 @@ package schedule
 import "context"
 
 // OwnerSubscribed reports whether t is an owner-subscribed routine, watch, or follow-up reminder rather than a
-// dashboard refresh, supervised to-do progress patrol, device workout report, or internal background/inbox task.
+// dashboard refresh, supervised to-do progress patrol, device workout report, internal background/inbox task, or
+// non-owner/visitor task.
 func (t Task) OwnerSubscribed() bool {
-	if t.PageID != "" || t.TodoID != "" || t.WorkoutID != "" || t.Internal {
+	if t.PageID != "" || t.TodoID != "" || t.WorkoutID != "" || t.Internal || t.Visitor || t.DMVisitor != "" {
 		return false
 	}
 	return t.CreatedBy != "device"

@@ -19,9 +19,10 @@ func WakeLive(markMachine string, markWatchID w.ExternalWatchID, markedAt time.T
 	return delta >= -futureTolerance && delta <= maxAge
 }
 
-// OwnerSubscribed reports whether a live wake resolves to its active standing watch or the exact completed one-shot occurrence.
+// OwnerSubscribed reports whether a live wake resolves to an owner-created active standing watch or exact completed one-shot occurrence.
 func OwnerSubscribed(watch w.ExternalWatch, exists bool, wakeID w.ExternalWatchID, triggeredAt time.Time) bool {
-	if !exists || wakeID == "" || watch.ID != wakeID || watch.OnMatch != w.ExternalWatchActionWake {
+	if !exists || wakeID == "" || watch.ID != wakeID || watch.OnMatch != w.ExternalWatchActionWake ||
+		watch.CreatorVisitor || watch.CreatorDMVisitor != "" {
 		return false
 	}
 	if !watch.OneShot && watch.Status == w.ExternalWatchActive {

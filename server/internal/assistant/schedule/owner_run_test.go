@@ -31,6 +31,8 @@ func TestOwnerSubscribedAndOwnerRunConversation(t *testing.T) {
 		with(func(t *Task) { t.ID, t.WakeOn = "t_wake", &TaskWakeOn{Source: "larkcli", Chat: "c1"} }),
 		with(func(t *Task) { t.ID, t.InboxSource = "t_inbox", "mail" }),
 		with(func(t *Task) { t.ID, t.Space = "t_space", "health" }),
+		with(func(t *Task) { t.ID, t.Visitor = "t_visitor", true }),
+		with(func(t *Task) { t.ID, t.DMVisitor = "t_dm_visitor", "visitor-session" }),
 		with(func(t *Task) { t.ID, t.RunMachineID = "t_anymachine", "" }),
 	}
 	c := New(&ownerRunHost{store: newMemSettingsCAS()})
@@ -55,13 +57,15 @@ func TestOwnerSubscribedAndOwnerRunConversation(t *testing.T) {
 		{"t_device", "run-1", onSrv, false}, {"t_source", "run-1", onSrv, false},
 		{"t_wake", "run-1", onSrv, false}, {"t_inbox", "run-1", onSrv, false},
 		{"t_space", "run-1", onSrv, false},
+		{"t_visitor", "run-1", onSrv, false}, {"t_dm_visitor", "run-1", onSrv, false},
 	} {
 		got, err := c.OwnerRunConversation(ctx, tc.id, tc.session, tc.on)
 		if err != nil || got != tc.want {
 			t.Fatalf("%s/%s: got %v err=%v, want %v", tc.id, tc.session, got, err, tc.want)
 		}
 	}
-	if !base.OwnerSubscribed() || tasks[1].OwnerSubscribed() || tasks[4].OwnerSubscribed() || tasks[5].OwnerSubscribed() {
+	if !base.OwnerSubscribed() || tasks[1].OwnerSubscribed() || tasks[4].OwnerSubscribed() || tasks[5].OwnerSubscribed() ||
+		tasks[10].OwnerSubscribed() || tasks[11].OwnerSubscribed() {
 		t.Fatal("OwnerSubscribed changed meaning")
 	}
 

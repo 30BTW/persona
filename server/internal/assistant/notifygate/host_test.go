@@ -176,24 +176,28 @@ func (h *scheduleOnly) LastTurnItems(_ context.Context, machine, session string)
 // setBriefingTurn makes session on machine a verified scheduled briefing's own first turn at at, whose prompt
 // names the task label. An empty label disables the briefing turn.
 func (h *fakeHost) setBriefingTurn(machine, session string, at time.Time, label string, enabled bool) {
-	h.schedOnly.mu.Lock()
-	key := machine + "/" + session
-	if !enabled {
-		delete(h.schedOnly.items, key)
-		h.schedOnly.mu.Unlock()
-		h.sched.EndRound(machine, session, briefingTestTaskID)
-		return
-	}
-	h.schedOnly.items[key] = []proto.Item{{
-		Seq: 1, Role: "user", Kind: proto.KindText, Text: "scheduled briefing prompt",
-		Source: &proto.MessageSource{Kind: proto.SourcePatrol, Title: label}, TS: at,
-	}}
-	h.schedOnly.mu.Unlock()
 	task := schedule.Task{
 		ID: briefingTestTaskID, Title: label, Repeat: schedule.RepeatDaily, Enabled: true,
 		EveryRunNotice: true, RunMachineID: machine, RunSessionID: session,
 	}
 	task.NoticeGrant = task.NoticeBasis()
+	h.setBriefingTurnTask(machine, session, at, task, enabled)
+}
+
+func (h *fakeHost) setBriefingTurnTask(machine, session string, at time.Time, task schedule.Task, enabled bool) {
+	h.schedOnly.mu.Lock()
+	key := machine + "/" + session
+	if !enabled {
+		delete(h.schedOnly.items, key)
+		h.schedOnly.mu.Unlock()
+		h.sched.EndRound(machine, session, task.ID)
+		return
+	}
+	h.schedOnly.items[key] = []proto.Item{{
+		Seq: 1, Role: "user", Kind: proto.KindText, Text: "scheduled briefing prompt",
+		Source: &proto.MessageSource{Kind: proto.SourcePatrol, Title: task.Label()}, TS: at,
+	}}
+	h.schedOnly.mu.Unlock()
 	h.sched.NoteRound(machine, session, task.ID, "", at, task)
 }
 

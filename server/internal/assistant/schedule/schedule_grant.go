@@ -86,9 +86,10 @@ func (t Task) GrantBasis(binding ...assistantwire.ModelBinding) string {
 
 // ScheduledBriefingAllowed: the task's own first-turn notify_user is a scheduled briefing delivery, and the hub may
 // let it through push grading. An owner-approved every-run notice stays valid only while the task is what the owner
-// approved, and a built-in morning / evening routine with facts is allowed in its default shape.
+// approved, and a built-in morning / evening routine with facts is allowed in its default shape. Non-owner/visitor
+// tasks never qualify even if a prior owner NoticeGrant still matches NoticeBasis.
 func (t Task) ScheduledBriefingAllowed() bool {
-	if t.PushesOnlyAsked() || t.PageID != "" || !(t.EveryRunNotice || t.Facts) {
+	if t.PushesOnlyAsked() || t.PageID != "" || t.Visitor || t.DMVisitor != "" || !(t.EveryRunNotice || t.Facts) {
 		return false
 	}
 	if t.NoticeGrant != "" && t.NoticeGrant == t.NoticeBasis() {

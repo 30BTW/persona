@@ -52,12 +52,16 @@ func TestOwnerSubscribed(t *testing.T) {
 		want        bool
 	}{
 		{name: "active standing watch", watch: active, exists: true, wakeID: active.ID, want: true},
+		{name: "visitor standing watch denied", watch: w.ExternalWatch{ID: active.ID, Status: w.ExternalWatchActive, ExternalWatchInput: w.ExternalWatchInput{OnMatch: w.ExternalWatchActionWake, CreatorVisitor: true}}, exists: true, wakeID: active.ID},
+		{name: "dm visitor standing watch denied without bool", watch: w.ExternalWatch{ID: active.ID, Status: w.ExternalWatchActive, ExternalWatchInput: w.ExternalWatchInput{OnMatch: w.ExternalWatchActionWake, CreatorDMVisitor: "visitor-session"}}, exists: true, wakeID: active.ID},
 		{name: "active one-shot is not standing", watch: w.ExternalWatch{ID: active.ID, Status: w.ExternalWatchActive, OnMatch: w.ExternalWatchActionWake, OneShot: true}, exists: true, wakeID: active.ID},
 		{name: "notify action denied", watch: w.ExternalWatch{ID: active.ID, Status: w.ExternalWatchActive, OnMatch: w.ExternalWatchActionNotify}, exists: true, wakeID: active.ID},
 		{name: "missing watch", watch: active, wakeID: active.ID},
 		{name: "paused watch", watch: w.ExternalWatch{ID: active.ID, Status: w.ExternalWatchPaused, OnMatch: w.ExternalWatchActionWake}, exists: true, wakeID: active.ID},
 		{name: "completed standing watch", watch: w.ExternalWatch{ID: active.ID, Status: w.ExternalWatchCompleted, OnMatch: w.ExternalWatchActionWake, LastTriggeredAt: now}, exists: true, wakeID: active.ID, triggeredAt: now},
 		{name: "current completed one-shot", watch: completed, exists: true, wakeID: active.ID, triggeredAt: now, want: true},
+		{name: "visitor completed one-shot denied", watch: w.ExternalWatch{ID: active.ID, Status: w.ExternalWatchCompleted, ExternalWatchInput: w.ExternalWatchInput{OnMatch: w.ExternalWatchActionWake, OneShot: true, CreatorVisitor: true}, LastTriggeredAt: now.Truncate(time.Microsecond)}, exists: true, wakeID: active.ID, triggeredAt: now},
+		{name: "dm visitor completed one-shot denied without bool", watch: w.ExternalWatch{ID: active.ID, Status: w.ExternalWatchCompleted, ExternalWatchInput: w.ExternalWatchInput{OnMatch: w.ExternalWatchActionWake, OneShot: true, CreatorDMVisitor: "visitor-session"}, LastTriggeredAt: now.Truncate(time.Microsecond)}, exists: true, wakeID: active.ID, triggeredAt: now},
 		{name: "old completed one-shot", watch: completed, exists: true, wakeID: active.ID, triggeredAt: now.Add(-time.Microsecond)},
 		{name: "next microsecond denied", watch: completed, exists: true, wakeID: active.ID, triggeredAt: now.Add(time.Microsecond)},
 		{name: "zero trigger denied", watch: completed, exists: true, wakeID: active.ID},

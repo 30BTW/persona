@@ -441,4 +441,61 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 	if len(afterOwnerReply) != 4 || afterOwnerReply[3].GateClass != w.PushGateSilent {
 		t.Fatalf("unrequested notify_user after owner reply GateClass = %+v, want %q", afterOwnerReply, w.PushGateSilent)
 	}
+
+	// 3. Non-owner external watches (CreatorVisitor=true or CreatorDMVisitor set without bool) must NOT bypass the
+	// decision-rights gate as PushGateSubscribed during a live wake.
+	watchStore, ok := f.Service.store().(externalWatchStore)
+	if !ok {
+		t.Fatal("fixture store does not implement externalWatchStore")
+	}
+	for _, tc := range []struct {
+		name    string
+		id      w.ExternalWatchID
+		session string
+		input   w.ExternalWatchInput
+	}{
+		{
+			name:    "creator visitor standing watch",
+			id:      "watch_visitor_standing",
+			session: "visitor_watch_chat",
+			input: w.ExternalWatchInput{
+				Title:          "Visitor watch",
+				ExternalRef:    w.ExternalRef{Provider: "github", Container: w.ExternalRefNode{Kind: "repository", ID: "example/repo"}},
+				OnMatch:        w.ExternalWatchActionWake,
+				CreatorVisitor: true,
+			},
+		},
+		{
+			name:    "creator dm visitor standing watch without bool",
+			id:      "watch_dm_visitor_standing",
+			session: "dm_visitor_watch_chat",
+			input: w.ExternalWatchInput{
+				Title:            "DM visitor watch",
+				ExternalRef:      w.ExternalRef{Provider: "github", Container: w.ExternalRefNode{Kind: "repository", ID: "example/repo"}},
+				OnMatch:          w.ExternalWatchActionWake,
+				CreatorDMVisitor: "visitor-session",
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := watchStore.CreateExternalWatch(ctx, tc.id, tc.input, now); err != nil {
+				t.Fatalf("CreateExternalWatch(%s): %v", tc.id, err)
+			}
+			f.Service.originSet(ctx, "server", tc.session, conversationhistory.OriginTask, string(tc.id), "")
+			f.Service.noteExternalWatchWake("server", tc.session, tc.id, now, now)
+			f.hub.mu.Lock()
+			before := len(f.hub.pushes)
+			f.hub.mu.Unlock()
+			res := f.Service.mcpCall(ctx, "server", tc.session, "notify_user", json.RawMessage(`{"title":"Update","body":"Non-owner watch wake"}`), true)
+			if res.IsError {
+				t.Fatalf("notify_user in non-owner watch wake errored: %s", toolText(res))
+			}
+			f.hub.mu.Lock()
+			after := slices.Clone(f.hub.pushes)
+			f.hub.mu.Unlock()
+			if len(after) != before+1 || after[before].GateClass != w.PushGateSilent {
+				t.Fatalf("%s: notify_user GateClass = %+v, want %q", tc.name, after[before:], w.PushGateSilent)
+			}
+		})
+	}
 }

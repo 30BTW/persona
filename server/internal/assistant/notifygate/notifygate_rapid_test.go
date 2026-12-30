@@ -258,7 +258,7 @@ const (
 )
 
 func rapidNGOwnerSubscribed(t schedule.Task) bool {
-	if t.PageID != "" || t.TodoID != "" || t.WorkoutID != "" || t.Internal {
+	if t.PageID != "" || t.TodoID != "" || t.WorkoutID != "" || t.Internal || t.Visitor || t.DMVisitor != "" {
 		return false
 	}
 	return t.CreatedBy != "device"
@@ -567,6 +567,7 @@ func TestRapidClassifyDecisionGateMonotonicity(t *testing.T) {
 		runSessions := []string{"", "task-chat", "origin-chat"}
 		runMachines := []string{"", "box", "other"}
 		creators := []string{"", "user", "device"}
+		dmVisitors := []string{"", "visitor-session", "   "}
 		for i := range nTasks {
 			sc.tasks = append(sc.tasks, schedule.Task{
 				ID: fmt.Sprintf("rt_%c", 'a'+i), Title: "Task", Repeat: schedule.RepeatDaily, Enabled: true,
@@ -574,6 +575,8 @@ func TestRapidClassifyDecisionGateMonotonicity(t *testing.T) {
 				RunMachineID: runMachines[rapid.IntRange(0, len(runMachines)-1).Draw(rt, fmt.Sprintf("runMachine%d", i))],
 				Internal:     rapid.Bool().Draw(rt, fmt.Sprintf("internal%d", i)),
 				CreatedBy:    creators[rapid.IntRange(0, len(creators)-1).Draw(rt, fmt.Sprintf("creator%d", i))],
+				Visitor:      rapid.Bool().Draw(rt, fmt.Sprintf("visitor%d", i)),
+				DMVisitor:    dmVisitors[rapid.IntRange(0, len(dmVisitors)-1).Draw(rt, fmt.Sprintf("dmVisitor%d", i))],
 			})
 		}
 		if len(sc.tasks) > 0 && rapid.Bool().Draw(rt, "hasOrigin") {
