@@ -197,6 +197,66 @@ func TestScannerBadLinesBudgetAndSymlinkSafety(t *testing.T) {
 	}
 }
 
+func TestScannerReadsManagedClaudeProfiles(t *testing.T) {
+	now := time.Date(2026, 12, 27, 15, 0, 0, 0, time.UTC)
+	atMs := now.UnixMilli()
+	parsers := syntheticParsers()
+	writeTrace := func(path string, line []byte) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(path, line, 0o600); err != nil {
+			t.Fatalf("write %s: %v", path, err)
+		}
+	}
+
+	// Default PERSONA_HOME: <home>/.persona/profiles/<launcher>/projects, read without an explicit profiles root.
+	home := t.TempDir()
+	profileSession := filepath.Join(home, ".persona", "profiles", "work", "projects", "-repo", "s1.jsonl")
+	profileSubagent := filepath.Join(home, ".persona", "profiles", "work", "projects", "-repo", "s1", "subagents", "a1.jsonl")
+	writeTrace(profileSession, syntheticLine(t, 1, atMs, 1))
+	writeTrace(profileSubagent, syntheticLine(t, 2, atMs, 1))
+	// A symlink below a profile trace root is ignored, like under ~/.claude.
+	if err := os.Symlink(profileSession, filepath.Join(filepath.Dir(profileSession), "linked.jsonl")); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	// A stale profile transcript outside the 30-day window is ignored.
+	stale := filepath.Join(home, ".persona", "profiles", "work", "projects", "-repo", "stale.jsonl")
+	writeTrace(stale, syntheticLine(t, 3, atMs, 1))
+	staleAt := now.AddDate(0, 0, -40)
+	if err := os.Chtimes(stale, staleAt, staleAt); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+
+	res, err := RunLocalScan(home, filepath.Join(home, "state"), parsers, now, "UTC", DefaultChunk)
+	if err != nil {
+		t.Fatalf("RunLocalScan: %v", err)
+	}
+	if res.Steps != 2 || res.Files != 2 {
+		t.Fatalf("expected 2 profile steps and files, got steps=%d files=%d", res.Steps, res.Files)
+	}
+	if len(res.Snapshot.Rows) != 1 || res.Snapshot.Rows[0].Runtime != RuntimeClaudeCode || res.Snapshot.Rows[0].Steps != 2 {
+		t.Fatalf("expected one Claude Code row with 2 steps, got %+v", res.Snapshot.Rows)
+	}
+
+	// A custom PERSONA_HOME: the node worker derives <persona home>/profiles from its node-plugins data directory.
+	personaHome := t.TempDir()
+	customSession := filepath.Join(personaHome, "profiles", "claude-max", "projects", "-repo", "s2.jsonl")
+	writeTrace(customSession, syntheticLine(t, 4, atMs, 1))
+	dataDir := filepath.Join(personaHome, "node-plugins", "model-vitals", "data")
+	worker := newNodeWorker(t.TempDir(), dataDir, configSpec{Timezone: "UTC"})
+	worker.now = func() time.Time { return now }
+	worker.parsers = parsers
+	snap, err := worker.sync(nodeSyncParams{Timezone: "UTC"})
+	if err != nil {
+		t.Fatalf("worker sync: %v", err)
+	}
+	if len(snap.Rows) != 1 || snap.Rows[0].Runtime != RuntimeClaudeCode || snap.Rows[0].Steps != 1 {
+		t.Fatalf("expected one Claude Code step from the managed profile, got %+v", snap.Rows)
+	}
+}
+
 func TestScannerDayCutAndSafeLabels(t *testing.T) {
 	home := t.TempDir()
 	stateDir := filepath.Join(home, "state")

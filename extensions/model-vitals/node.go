@@ -29,14 +29,15 @@ import (
 //
 // It makes no external network calls and never returns raw prompts, message text, or file paths.
 type nodeWorker struct {
-	mu       sync.Mutex
-	home     string
-	stateDir string
-	tz       string
-	budget   int64
-	parsers  map[string]ParserFunc
-	now      func() time.Time
-	lastSnap *Snapshot
+	mu           sync.Mutex
+	home         string
+	profilesRoot string
+	stateDir     string
+	tz           string
+	budget       int64
+	parsers      map[string]ParserFunc
+	now          func() time.Time
+	lastSnap     *Snapshot
 }
 
 type nodeSyncParams struct {
@@ -53,13 +54,26 @@ func newNodeWorker(home, dataDir string, cfg configSpec) *nodeWorker {
 		stateDir = filepath.Join(home, ".persona", "model-vitals-node")
 	}
 	return &nodeWorker{
-		home:     home,
-		stateDir: stateDir,
-		tz:       cfg.Timezone,
-		budget:   DefaultBudget,
-		parsers:  DefaultParsers(),
-		now:      time.Now,
+		home:         home,
+		profilesRoot: managedProfilesRoot(home, dataDir),
+		stateDir:     stateDir,
+		tz:           cfg.Timezone,
+		budget:       DefaultBudget,
+		parsers:      DefaultParsers(),
+		now:          time.Now,
 	}
+}
+
+// managedProfilesRoot is the directory holding the managed launcher profiles Persona starts Claude Code with.
+// <persona home>/node-plugins/<storage>/data is this extension's data directory on the node and identifies that
+// Persona home; do not infer it from HOME because PERSONA_HOME may point somewhere else.
+func managedProfilesRoot(home, dataDir string) string {
+	if filepath.Base(dataDir) == "data" {
+		if plugins := filepath.Dir(filepath.Dir(dataDir)); filepath.Base(plugins) == "node-plugins" {
+			return filepath.Join(filepath.Dir(plugins), "profiles")
+		}
+	}
+	return filepath.Join(home, ".persona", "profiles")
 }
 
 func nodeProgram() ext.Program {
@@ -201,7 +215,7 @@ func (w *nodeWorker) sync(p nodeSyncParams) (*Snapshot, error) {
 	}
 
 	now := w.now()
-	summary, err := RunLocalScan(w.home, w.stateDir, w.parsers, now, tz, budget)
+	summary, err := RunLocalScan(w.home, w.stateDir, w.parsers, now, tz, budget, w.profilesRoot)
 	if err != nil {
 		if errors.Is(err, ErrScanBusy) && w.lastSnap != nil {
 			wantLoc, wantZone := resolveLocationAt(tz, now)

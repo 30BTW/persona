@@ -23,6 +23,10 @@ type traceSourceSpec struct {
 	Globs   []string
 }
 
+// claudeTraceGlobs are the Claude Code transcript paths below a config directory: ~/.claude and each
+// managed launcher profile in <persona home>/profiles/<launcher> use the same layout.
+var claudeTraceGlobs = []string{"projects/*/*.jsonl", "projects/*/*/subagents/*.jsonl"}
+
 var defaultTraceSources = []traceSourceSpec{
 	{
 		Runtime: RuntimeCodex,
@@ -32,7 +36,7 @@ var defaultTraceSources = []traceSourceSpec{
 	{
 		Runtime: RuntimeClaudeCode,
 		Root:    ".claude",
-		Globs:   []string{"projects/*/*.jsonl", "projects/*/*/subagents/*.jsonl"},
+		Globs:   claudeTraceGlobs,
 	},
 	{
 		Runtime: RuntimeAntigravity,
@@ -344,16 +348,17 @@ type discoveredFile struct {
 }
 
 // discoverSources finds trace files modified at or after sinceUnix without following any symlinks below each trace root.
-func discoverSources(home string, sinceUnix int64) []discoveredFile {
+// Besides the runtime directories under home it reads the Claude Code transcripts of Persona's managed launcher
+// profiles (<persona home>/profiles/<launcher>) under profilesRoot, with the same rules.
+func discoverSources(home, profilesRoot string, sinceUnix int64) []discoveredFile {
 	var out []discoveredFile
-	for _, spec := range defaultTraceSources {
-		rawBase := filepath.Join(home, spec.Root)
+	seen := map[string]bool{}
+	collect := func(runtime, rawBase string, globs []string) {
 		base, err := filepath.EvalSymlinks(rawBase)
 		if err != nil {
-			continue
+			return
 		}
-		seen := map[string]bool{}
-		for _, pattern := range spec.Globs {
+		for _, pattern := range globs {
 			matches, err := filepath.Glob(filepath.Join(base, pattern))
 			if err != nil {
 				continue
@@ -377,10 +382,19 @@ func discoverSources(home string, sinceUnix int64) []discoveredFile {
 				seen[id] = true
 				out = append(out, discoveredFile{
 					Mtime:   linfo.ModTime().Unix(),
-					Runtime: spec.Runtime,
+					Runtime: runtime,
 					Path:    match,
 				})
 			}
+		}
+	}
+	for _, spec := range defaultTraceSources {
+		collect(spec.Runtime, filepath.Join(home, spec.Root), spec.Globs)
+	}
+	if profilesRoot != "" {
+		profiles, _ := filepath.Glob(filepath.Join(profilesRoot, "*"))
+		for _, profile := range profiles {
+			collect(RuntimeClaudeCode, profile, claudeTraceGlobs)
 		}
 	}
 	// Scan newest files first so bounded budgets prioritize recent activity.
@@ -432,9 +446,10 @@ type ScanSummary struct {
 	Partial  bool
 }
 
-// RunLocalScan incrementally scans local trace files under home, persisting cursor and fact state
-// in stateDir with flock protection, and returns the derived 30-day Snapshot.
-func RunLocalScan(home, stateDir string, parsers map[string]ParserFunc, now time.Time, tzName string, budget int64) (*ScanSummary, error) {
+// RunLocalScan incrementally scans local trace files under home and the managed launcher profiles in profilesRoot
+// (default home/.persona/profiles), persisting cursor and fact state in stateDir with flock protection, and returns
+// the derived 30-day Snapshot.
+func RunLocalScan(home, stateDir string, parsers map[string]ParserFunc, now time.Time, tzName string, budget int64, profilesRoot ...string) (*ScanSummary, error) {
 	if budget <= 0 {
 		budget = DefaultBudget
 	}
@@ -479,7 +494,14 @@ func RunLocalScan(home, stateDir string, parsers map[string]ParserFunc, now time
 		counts[rt] = 0
 	}
 
-	files := discoverSources(home, startSec)
+	profiles := ""
+	if len(profilesRoot) > 0 {
+		profiles = profilesRoot[0]
+	}
+	if profiles == "" {
+		profiles = filepath.Join(home, ".persona", "profiles")
+	}
+	files := discoverSources(home, profiles, startSec)
 	var consumed int64
 	var scanErrors int64
 	more := false

@@ -131,7 +131,7 @@
           ]
         },
         "default": [],
-        "x-confirm": "When selected, a read-only Model Vitals collector runs on this computer with your user account permissions over Persona Link. It reads local session logs under ~/.codex/sessions, ~/.codex/archived_sessions, ~/.claude/projects, and ~/.gemini/antigravity-cli/brain without modifying or deleting any transcript files. It makes no external network calls and sends only derived daily numeric aggregates per (model, runtime, effort) plus source freshness timestamps and parse error counts to your Persona server. Raw prompts, message text, session IDs, and file paths never leave this computer."
+        "x-confirm": "When selected, a read-only Model Vitals collector runs on this computer with your user account permissions over Persona Link. It reads local session logs under ~/.codex/sessions, ~/.codex/archived_sessions, ~/.claude/projects, ~/.gemini/antigravity-cli/brain, and $PERSONA_HOME/profiles/*/projects without modifying or deleting any transcript files. It makes no external network calls and sends only derived daily numeric aggregates per (model, runtime, effort) plus source freshness timestamps and parse error counts to your Persona server. Raw prompts, message text, session IDs, and file paths never leave this computer."
       },
       "timezone": {
         "type": "string",
