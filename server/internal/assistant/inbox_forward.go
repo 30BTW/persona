@@ -1022,12 +1022,6 @@ func ciRecoveryKey(p stages.TodoPRStatus) string {
 	return "inbox.ci_recovered." + namedClientID(normalizePRKey(p.URL)+"\n"+p.HeadOID)
 }
 
-// inboxFilesCI reports whether Inbox can file the PR's failure. Any other review link keeps the direct route.
-func inboxFilesCI(url string) bool {
-	_, link, err := repository.ParseTaskLink(url)
-	return err == nil && link.Kind == "pull_request"
-}
-
 // A GitHub branch notification has no reliable check identity. For a linked
 // delivery PR, read the same forge facts as the poller and share its claim.
 // A failed read leaves the notification open for the next forwarding pass.

@@ -179,9 +179,7 @@ func TestPRMergedWakeReferenceOnlyPRDoesNotWake(t *testing.T) {
 		t.Errorf("reference-role PR was still polled after its role changed")
 	}
 	// An already running poll can finish after the role edit.
-	if err := s.applyPRStatus(ctx, task, stages.TodoPRStatus{URL: task.PRURL, State: "merged", CheckedAt: now.Add(deployRecheck)}); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, s.applyPRStatus(ctx, task, stages.TodoPRStatus{URL: task.PRURL, State: "merged", CheckedAt: now.Add(deployRecheck)}))
 	if cur := todoNow(s, task.ID); cur.Stage != "review" || cur.PRStatus == nil || cur.PRStatus.State != "open" {
 		t.Errorf("reference-role PR observation changed delivery state: stage=%q, status=%+v", cur.Stage, cur.PRStatus)
 	}
@@ -297,9 +295,7 @@ func TestPRMergedWakeIdempotentAcrossSweepsAndRestart(t *testing.T) {
 
 	// Closing the task allows prunePRMergeWakes to clean up the stored marker.
 	legacy := prMergeWakeMarkerKey(task.ID, prURL)
-	if err := st.PutSetting(ctx, prMergeWakesKey, map[string]prMergeWakeMarker{legacy: {TodoID: task.ID, PRURL: prURL, State: "merged", At: now}}); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, st.PutSetting(ctx, prMergeWakesKey, map[string]prMergeWakeMarker{legacy: {TodoID: task.ID, PRURL: prURL, State: "merged", At: now}}))
 	s2.todos.prMergeWakeMu.Lock()
 	s2.todos.prMergeWakesLoaded = false
 	s2.todos.prMergeWakeMu.Unlock()

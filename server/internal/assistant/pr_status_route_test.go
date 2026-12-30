@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -2133,7 +2135,15 @@ func TestPREventsRouteStoppedAgentNotResumedForPlainCommentedReview(t *testing.T
 
 type ciHandoffStore struct {
 	*inboxMemStore
-	cut bool
+	cut  bool
+	read func() // while the profile is read
+}
+
+func (st *ciHandoffStore) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if key == settings.ProfileKey && st.read != nil {
+		st.read()
+	}
+	return st.inboxMemStore.Setting(ctx, key, out)
 }
 
 func (st *ciHandoffStore) UpdateSetting(ctx context.Context, key string, edit func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error) {
@@ -2400,5 +2410,105 @@ func TestNeedsUserCIFailureWakesSupervisorOnce(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// expiringHub ages the cached profile as each settings read ends, so the next one goes to the store.
+type expiringHub struct {
+	*fakeHub
+	expire func()
+}
+
+func (h expiringHub) Hello(ctx context.Context) (Hello, error) {
+	h.expire()
+	return h.fakeHub.Hello(ctx)
+}
+
+// needsUserCITask is a forwarding task that waits on its owner, and look, which observes its PR with checks for a task.
+func needsUserCITask(t *testing.T) (*Service, *fakeHub, *ciHandoffStore, Todo, func(id, checks string)) {
+	t.Helper()
+	st := &ciHandoffStore{inboxMemStore: newInboxMemStore()}
+	s, f, task := newBoundPRTask(t, st, prWorker("worker-ci"))
+	s.stopSuperviseTimers()
+	turnInboxTodoForwardOn(t, s)
+	turnInboxSignalsOn(t, s)
+	mustDo(t, s.inboxReady(t.Context()))
+	p := stages.TodoPRStatus{URL: task.PRURL, State: "open", Own: true, HeadOID: "one", CheckedAt: time.Now().UTC(), FailingCheck: stages.PrFailingCheck{Name: "unit", Branch: "feature"}}
+	look := func(id, checks string) {
+		p.Checks, p.CheckedAt = checks, p.CheckedAt.Add(time.Second)
+		s.deploy.forge = &statusForge{status: p}
+		mustDo(t, s.applyPRStatus(t.Context(), todoNow(s, id), p))
+	}
+	look(task.ID, "pending")
+	reviewTask(t, s, task.ID, rolloutDecision())
+	look(task.ID, "failure")
+	return s, f, st, task, look
+}
+
+func TestInboxTakesUpdatesWhileCISettingsAreRead(t *testing.T) {
+	s, f, st, task, _ := needsUserCITask(t)
+	it := linkedItem(s, "github:ci", task.ID, "notice", "CI failed", 1)
+	s.inbox.Hold()
+	it.Source, it.Kind, it.Connector = "github", "ci_failed", &InboxConnector{Thread: "ci:example/app@feature", URL: task.PRURL}
+	s.inbox.Release()
+	var reads, updates atomic.Int32
+	st.read = func() {
+		reads.Add(1)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.inbox.Hold()
+			defer s.inbox.Release()
+			s.inbox.look().Items()["github:meanwhile"] = &record.InboxItem{ID: "github:meanwhile"}
+		}()
+		select {
+		case <-done:
+			updates.Add(1)
+		case <-time.After(2 * time.Second): // sleep-ok: only a read that holds the items gets here
+		}
+	}
+	s.hubMu.Lock()
+	s.hub = expiringHub{f, s.prefs.profile.Expire}
+	s.hubMu.Unlock()
+	s.prefs.profile.Expire()
+	s.superviseInbox(t.Context(), []*record.InboxItem{it}, map[*record.InboxItem]bool{it: true})
+	if reads.Load() < 2 || updates.Load() != reads.Load() {
+		t.Fatalf("the Inbox took an update during %d of %d settings reads", updates.Load(), reads.Load())
+	}
+	if got := pendingKinds(s, task.ID); slices.ContainsFunc(got, func(k string) bool { return strings.Contains(k, "@inbox:") }) {
+		t.Fatalf("the notification told the supervisor too: %v", got)
+	}
+}
+
+// No record says yet that the supervisor was told, as after an upgrade: a failure the task saw before is known, one after
+// a recovery only another task saw is not.
+func TestNeedsUserCIFailureKnownOnlyWithoutRecovery(t *testing.T) {
+	for _, recovered := range []bool{false, true} {
+		s, _, st, task, look := needsUserCITask(t)
+		told := func() int {
+			return len(slices.DeleteFunc(pendingKinds(s, task.ID), func(k string) bool { return !strings.Contains(k, ":checks:failure@") }))
+		}
+		before := told()
+		rows, err := st.SettingsPrefix(t.Context(), "inbox.ci_told.")
+		mustDo(t, err)
+		for key := range rows {
+			_, err := st.UpdateSetting(t.Context(), key, func(json.RawMessage) (json.RawMessage, error) { return json.RawMessage("{}"), nil })
+			mustDo(t, err)
+		}
+		if recovered {
+			other := supervisedTodo(t, s, "second task")
+			s.setTaskStage(t.Context(), other.ID, "review", task.PRURL)
+			look(other.ID, "failure")
+			look(other.ID, "success")
+		}
+		look(task.ID, "failure")
+		look(task.ID, "failure")
+		want := 0
+		if recovered {
+			want = 1
+		}
+		if got := told() - before; before != 1 || len(rows) == 0 || got != want {
+			t.Fatalf("recovered=%t: told %d times at first and %d after, want 1 and %d", recovered, before, got, want)
+		}
 	}
 }

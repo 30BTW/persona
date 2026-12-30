@@ -24,13 +24,9 @@ func reviewWakeStatus(t *testing.T, source string, submitted, checked time.Time)
 		fields["changes_requested_at"] = submitted
 	}
 	raw, err := json.Marshal(fields)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	var status stages.TodoPRStatus
-	if err := json.Unmarshal(raw, &status); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, json.Unmarshal(raw, &status))
 	return status
 }
 
@@ -152,9 +148,7 @@ func TestPRReviewWakeRejectsUnboundAndOldEvidence(t *testing.T) {
 			case "review pending":
 				status.Review = "pending"
 			}
-			if err := s.applyPRStatus(ctx, before, status); err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, s.applyPRStatus(ctx, before, status))
 			cur := todoNow(s, task.ID)
 			if cur.Supervision.State != reviewParked || pendingReviewSignal(s, task.ID) ||
 				!reflect.DeepEqual(cur.Supervision.Reviews, before.Supervision.Reviews) {
@@ -229,13 +223,9 @@ func TestPRReviewWakeRejectsOlderFacts(t *testing.T) {
 	at := todoNow(s, task.ID).Supervision.parking().At
 	newer := reviewWakeStatus(t, source, time.Time{}, at.Add(3*time.Second))
 	newer.Review, newer.HeadOID = "approved", "newer-head"
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), newer); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, s.applyPRStatus(ctx, todoNow(s, task.ID), newer))
 	stale := reviewWakeStatus(t, source, at.Add(time.Second), at.Add(2*time.Second))
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), stale); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, s.applyPRStatus(ctx, todoNow(s, task.ID), stale))
 	cur := todoNow(s, task.ID)
 	if cur.PRStatus.Review != "approved" || cur.PRStatus.HeadOID != "newer-head" ||
 		cur.Supervision.State != reviewParked || pendingReviewSignal(s, task.ID) {
@@ -271,14 +261,10 @@ func TestPRReviewWakePersistsAndRecovers(t *testing.T) {
 	// this test reads; an hour's gather keeps it pending for the whole test.
 	again, _ := restartedOnTimed(t, overrideDB(database.DB, database), heldSuperviseTimings())
 	holdDigest(again)
-	if err := again.ensureTodosLoaded(ctx); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, again.ensureTodosLoaded(ctx))
 	stored := todoNow(again, task.ID)
 	raw, err := json.Marshal(stored.PRStatus)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	var fields map[string]any
 	if err := json.Unmarshal(raw, &fields); err != nil || fields["changes_requested_at"] != at.Add(time.Second).Format(time.RFC3339Nano) {
 		t.Fatalf("provider time did not survive a database reload: %s, %v", raw, err)
@@ -288,13 +274,9 @@ func TestPRReviewWakePersistsAndRecovers(t *testing.T) {
 	wokeBy := wakeBound(at.Add(2 * deployRecheck))
 	cur := todoNow(again, task.ID)
 	beforeHistory, err := json.Marshal(before.Supervision.Reviews)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	afterHistory, err := json.Marshal(cur.Supervision.Reviews)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	if cur.DoneAt != nil || cur.Supervision.State != reviewPending ||
 		cur.Supervision.Supervisor != before.Supervision.Supervisor ||
 		!slices.Equal(pendingKinds(again, task.ID), []string{sigReview}) {

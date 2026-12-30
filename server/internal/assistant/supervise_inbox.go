@@ -104,7 +104,7 @@ func (s *Service) superviseInbox(ctx context.Context, items []*record.InboxItem,
 	foreign, unread, hidden := make([]bool, len(items)), make([]bool, len(items)), make([]bool, len(items))
 	for i, g := range news { // the PR roles and visibility of the task that can hear an item's new content, read once
 		r, in := tasks[todos[i]], g.Inbox()
-		if in != nil && r.needsUser && s.inboxLinks().ClaimedCI(items[i], func(url string) bool { return s.claimsCI(ctx, r.task, url) }) {
+		if in != nil && r.needsUser && s.inboxLinks().ClaimedCI(items[i], s.claimedCIPRs(ctx, r.task)) {
 			unread[i] = true // the PR status claim tells the supervisor; uncounted, it is news again once the task goes on
 		} else if in != nil && (r.active || r.accepted || r.needsUser) {
 			f, err := s.inboxForeignPRChecked(ctx, r.task, in.Item, in.PRs)

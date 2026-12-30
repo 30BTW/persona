@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -215,7 +216,7 @@ func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *sta
 		return false
 	}
 
-	claimed := status.Own && status.HeadOID != "" && inboxFilesCI(status.URL) // tellNeedsUserCI tells of its failures
+	claimed := status.Own && status.HeadOID != "" && inboxlink.FilesCI(status.URL) // tellNeedsUserCI tells of its failures
 	status.News(prev, normURL, claimed, emit)
 	return false
 }
@@ -231,7 +232,7 @@ func (s *Service) tellNeedsUserCI(ctx context.Context, t Todo, p stages.TodoPRSt
 	if err != nil {
 		return err
 	}
-	seen := previous != nil && previous.Checks == "failure" && previous.HeadOID == p.HeadOID
+	seen := previous != nil && previous.Checks == "failure" && previous.HeadOID == p.HeadOID && !recovered.After(previous.CheckedAt)
 	return box.TellActivity(ctx, "inbox.ci_told."+namedClientID(t.ID+"\n"+ciRecoveryKey(p)), p.CheckedAt, recovered, seen, func(since time.Time) error {
 		if !needsUserWakeEligible(t) {
 			return nil
@@ -246,10 +247,13 @@ func (s *Service) tellNeedsUserCI(ctx context.Context, t Todo, p stages.TodoPRSt
 	})
 }
 
-// claimsCI: the PR status claim tells of a CI notification about url for t, once forwarding reads the pull request.
-func (s *Service) claimsCI(ctx context.Context, t Todo, url string) bool {
-	p := prFacts(t, url)
-	return p != nil && p.Own && inboxFilesCI(url) && s.inboxTodoForwardOn(ctx)
+// claimedCIPRs are t's PRs whose CI notifications the PR status claim tells of, once forwarding reads the pull request.
+func (s *Service) claimedCIPRs(ctx context.Context, t Todo) []string {
+	forward := s.inboxTodoForwardOn(ctx)
+	return slices.DeleteFunc(append([]string{t.PRURL}, t.PRs...), func(url string) bool {
+		p := prFacts(t, url)
+		return !forward || p == nil || !p.Own || !inboxlink.FilesCI(url)
+	})
 }
 
 // needsUserAgentTurn wakes t's supervisor when one of t's agents ended a turn while t still waits on an open owner

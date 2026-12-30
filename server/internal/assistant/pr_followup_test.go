@@ -258,9 +258,7 @@ func TestAcceptedTodoCreatesFollowupThroughReviewPath(t *testing.T) {
 		t.Fatal("the to-do did not close")
 	}
 	rows, err := st.ListPRFollowups(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	if len(rows) != 1 || rows[0].PRURL != fupPR {
 		t.Fatalf("accepted to-do created %+v, want one follow-up for %s", rows, fupPR)
 	}
@@ -443,9 +441,7 @@ func TestPRFollowupHostNotConnectedSurvivesRestartAndRecovers(t *testing.T) {
 
 	// Simulate manager restart with a fresh Postgres pool and a brand-new Service instance.
 	db2, err := db.Open(ctx, os.Getenv("PERSONA_TEST_DATABASE_URL"), db.ManagerSet)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	t.Cleanup(db2.Close)
 	s2, _ := newQuietServiceOn(t, repositorystore.New(db2))
 
@@ -528,9 +524,7 @@ func TestPRFollowupBriefingSurfacesUnwatchedHonestly(t *testing.T) {
 	}
 	seedTodo("todo_gh_unwatched", "GitHub disconnected task", prGHUnwatched, now.Add(-10*time.Minute))
 	seedTodo("todo_unsupported", "Unsupported host task", prUnsupported, now.Add(-5*time.Minute))
-	if err := st.PutSetting(ctx, stages.Key, map[string]stages.TodoStage{"todo_unsupported": {Stage: "review", PR: prUnsupported}}); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, st.PutSetting(ctx, stages.Key, map[string]stages.TodoStage{"todo_unsupported": {Stage: "review", PR: prUnsupported}}))
 	seedTodo("todo_disconnected_later", "Disconnected after poll", prDisconn, now.Add(-2*time.Hour))
 	seedTodo("todo_active_fresh", "Active recent task", prFresh, now.Add(-30*time.Minute))
 	seedTodo("todo_active_stale", "Active silent task", prStale, now.Add(-30*time.Hour))
@@ -693,12 +687,8 @@ func TestPRFollowupProviderHostUnsupportedAndRecovery(t *testing.T) {
 	}
 	// The MR is the to-do's delivery PR, as acceptance requires of a follow-up: its URL parses as no repository link,
 	// so the stage ledger's PR carries it.
-	if err := st.PutSetting(ctx, stages.Key, map[string]stages.TodoStage{fupTodo: {Stage: "review", PR: acmeMR}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.UpsertPRFollowups(ctx, fupTodo, fupSup, "conv_origin", []string{acmeMR}, t0); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, st.PutSetting(ctx, stages.Key, map[string]stages.TodoStage{fupTodo: {Stage: "review", PR: acmeMR}}))
+	mustDo(t, st.UpsertPRFollowups(ctx, fupTodo, fupSup, "conv_origin", []string{acmeMR}, t0))
 
 	// Provider cannot read review state (errReviewUnsupported) => persisted as host_not_connected / unsupported_host.
 	s.sweepPRFollowups(ctx, t0.Add(time.Minute))
@@ -809,9 +799,7 @@ func TestPRFollowupGitLabAuthErrorRecordsHostNotConnectedAndRecovers(t *testing.
 		t.Fatal(err)
 	}
 	bindDeliveryPR(t, st, fupTodo, glMR)
-	if err := st.UpsertPRFollowups(ctx, fupTodo, fupSup, "conv_origin", []string{glMR}, t0); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, st.UpsertPRFollowups(ctx, fupTodo, fupSup, "conv_origin", []string{glMR}, t0))
 
 	s.sweepPRFollowups(ctx, t0.Add(time.Minute))
 	rows := followupRows(t, s)

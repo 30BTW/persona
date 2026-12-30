@@ -40,9 +40,7 @@ func TestPRLifecycleLinkEditsPruneOnlyStageDelta(t *testing.T) {
 				_, err := s.setTodoRepositoryLinks(ctx, id, "repo_1", repository.LinksInput{ExpectedRevision: &revision, Links: []repository.LinkInput{
 					{URL: keep}, {URL: demote, Role: repository.LinkRoleReference},
 				}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustDo(t, err)
 			},
 			want: expectation{current: keep, history: []string{legacy}, other: []string{legacy}, subs: []string{keep}},
 		},
@@ -51,9 +49,7 @@ func TestPRLifecycleLinkEditsPruneOnlyStageDelta(t *testing.T) {
 			edit: func(t *testing.T, s *Service, st *prLifecycleStore, id string, revision int64) {
 				catalog := int64(0)
 				_, err := s.setTodoRepositories(ctx, id, repository.SetInput{ExpectedRevision: &revision, ExpectedCatalogRevision: &catalog, Repositories: []repository.TaskInput{}})
-				if err != nil {
-					t.Fatal(err)
-				}
+				mustDo(t, err)
 			},
 			want: expectation{current: legacy, other: []string{}, subs: []string{}},
 		},
@@ -76,9 +72,7 @@ func TestPRLifecycleLinkEditsPruneOnlyStageDelta(t *testing.T) {
 			st := newPRLifecycleStore()
 			s, _ := newQuietServiceOn(t, st)
 			todo, err := s.createPlainTodo(ctx, "stage delta", "", db.TodoEdit{})
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, err)
 			st.setRepo(todo.ID, repository.TaskSet{Revision: 1, Repositories: []repository.TaskRepository{{
 				RepoID: "repo_1",
 				SourceSnapshot: repository.SourceSnapshot{Identity: repository.Identity{
@@ -106,13 +100,9 @@ func TestPRLifecycleLinkEditsPruneOnlyStageDelta(t *testing.T) {
 			s.todos.todos[todo.ID].PRStatus = stage.PRStatus
 			s.todos.todos[todo.ID].OtherPRs = stage.OtherPRFacts()
 			s.todos.mu.Unlock()
-			if err := st.UpsertPRFollowups(ctx, todo.ID, fupSup, "conv_origin", []string{keep, remove, demote}, time.Now().UTC().Add(-time.Hour)); err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, st.UpsertPRFollowups(ctx, todo.ID, fupSup, "conv_origin", []string{keep, remove, demote}, time.Now().UTC().Add(-time.Hour)))
 			set, err := st.TodoRepositories(ctx, todo.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, err)
 			tc.edit(t, s, st, todo.ID, set.Revision)
 
 			got := todoNow(s, todo.ID)
@@ -141,9 +131,7 @@ func TestPRLifecycleLinkEditsPruneOnlyStageDelta(t *testing.T) {
 				t.Fatalf("persisted stage = current %q history %v; want %q, %v", stage.PR, stage.PRs, tc.want.current, tc.want.history)
 			}
 			rows, err := st.ListPRFollowups(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, err)
 			var subs []string
 			for _, row := range rows {
 				subs = append(subs, row.PRURL)
@@ -162,9 +150,7 @@ func TestPRLifecycleLinkEditsPruneOnlyStageDelta(t *testing.T) {
 		st := newPRLifecycleStore()
 		s, _ := newQuietServiceOn(t, st)
 		todo, err := s.createPlainTodo(ctx, "number-only reference", "", db.TodoEdit{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, err)
 		st.setRepo(todo.ID, repository.TaskSet{Revision: 1, Repositories: []repository.TaskRepository{{
 			RepoID: "repo_1",
 			SourceSnapshot: repository.SourceSnapshot{Identity: repository.Identity{
@@ -173,9 +159,7 @@ func TestPRLifecycleLinkEditsPruneOnlyStageDelta(t *testing.T) {
 			Links: []repository.TaskLink{},
 		}}})
 		s.setTaskStage(ctx, todo.ID, "review", target)
-		if err := st.UpsertPRFollowups(ctx, todo.ID, fupSup, "conv_origin", []string{target}, time.Now().UTC()); err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, st.UpsertPRFollowups(ctx, todo.ID, fupSup, "conv_origin", []string{target}, time.Now().UTC()))
 		before, err := st.TodoRepositories(ctx, todo.ID)
 		if err != nil || len(lifecycleLinks(before)) != 0 {
 			t.Fatalf("target was bound before legacy import: %+v, %v", before, err)
@@ -185,9 +169,7 @@ func TestPRLifecycleLinkEditsPruneOnlyStageDelta(t *testing.T) {
 			ExpectedRevision: &revision,
 			Links:            []repository.LinkInput{{Kind: "pull_request", Number: "605", Role: repository.LinkRoleReference}},
 		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, err)
 		after, err := st.TodoRepositories(ctx, todo.ID)
 		if err != nil || lifecycleLinks(after)[target].Role != repository.LinkRoleReference {
 			t.Fatalf("number-only reference was not committed: %+v, %v", after, err)
@@ -232,9 +214,7 @@ func TestPRLifecycleReadinessFiltersEvidenceAndKeepsDeliveryControl(t *testing.T
 			s.todos.todos[pre.ID].PRStatus = &stages.TodoPRStatus{URL: removed, State: "merged", CheckedAt: time.Now().UTC()}
 			s.todos.mu.Unlock()
 			summary, err := s.ReconcileTodoBlockers(ctx, pre.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, err)
 			if len(summary.ResolvedIDs) != 0 {
 				t.Fatalf("removed merged PR resolved blockers: %+v", summary)
 			}
@@ -293,9 +273,7 @@ func TestPRLifecycleDemotionReopensOnlyEligibleSatisfiedDependents(t *testing.T)
 	dep := newDependent("idle dependent")
 	started := newDependent("started dependent")
 	finished := newDependent("finished dependent")
-	if err := s.linkTodoAgent(ctx, started.ID, "box", "started-agent", "working", "/work/app", "claude"); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, s.linkTodoAgent(ctx, started.ID, "box", "started-agent", "working", "/work/app", "claude"))
 	doneAt := time.Now().UTC()
 	s.todos.mu.Lock()
 	s.todos.todos[finished.ID].DoneAt = &doneAt
@@ -320,9 +298,7 @@ func TestPRLifecycleDemotionReopensOnlyEligibleSatisfiedDependents(t *testing.T)
 		t.Fatalf("seed readiness marker = %v, %v", recorded, err)
 	}
 	set, err := st.TodoRepositories(ctx, pre.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	if _, err := s.setTodoRepositoryLinks(ctx, pre.ID, "repo_1", repository.LinksInput{ExpectedRevision: &set.Revision, Links: []repository.LinkInput{{URL: delivery, Role: repository.LinkRoleReference}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -373,9 +349,7 @@ func TestPRLifecycleCompletedPrerequisiteKeepsSatisfiedDependents(t *testing.T) 
 		t.Fatal(err)
 	}
 	set, err := st.TodoRepositories(ctx, pre.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	if _, err := s.setTodoRepositoryLinks(ctx, pre.ID, "repo_1", repository.LinksInput{ExpectedRevision: &set.Revision, Links: []repository.LinkInput{{URL: delivery, Role: repository.LinkRoleReference}}}); err != nil {
 		t.Fatal(err)
 	}
