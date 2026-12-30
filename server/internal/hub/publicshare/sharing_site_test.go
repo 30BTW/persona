@@ -11,10 +11,12 @@ import (
 
 type sharingSiteTestHost struct {
 	Host
-	cfg *ConfigView
+	cfg          *ConfigView
+	otherInvalid bool
 }
 
 func (h *sharingSiteTestHost) Config() *ConfigView             { return h.cfg }
+func (h *sharingSiteTestHost) OtherOriginChecksValid() bool    { return !h.otherInvalid }
 func (h *sharingSiteTestHost) TLSPin() (int, string)           { return 0, "" }
 func (h *sharingSiteTestHost) MeshCenterHubs() []HubRecordView { return nil }
 func (h *sharingSiteTestHost) IsMember() bool                  { return false }
@@ -135,4 +137,78 @@ func TestRapidAppOriginsTLSListenInvariants(t *testing.T) {
 			rt.Fatalf("IPv4 TLSListen %q produced %v, want [%s]", padL+v4+":"+portStr+padR, got, wantV4)
 		}
 	})
+}
+
+func TestSharingOriginConflictRules(t *testing.T) {
+	cases := []struct {
+		name    string
+		cfg     *ConfigView
+		origin  string
+		invalid bool
+		want    bool
+	}{
+		{
+			name:   "published page same host other port",
+			cfg:    &ConfigView{ArtifactsPublicOrigin: "https://pages.example.test"},
+			origin: "https://pages.example.test:8443",
+			want:   true,
+		},
+		{
+			name:   "sharing child of published parent",
+			cfg:    &ConfigView{ArtifactsPublicOrigin: "https://example.test"},
+			origin: "https://share.example.test",
+			want:   true,
+		},
+		{
+			name:   "published alias conflicts",
+			cfg:    &ConfigView{ArtifactsAliases: []string{"https://pages.example.test"}},
+			origin: "https://pages.example.test",
+			want:   true,
+		},
+		{
+			name:   "sibling subdomains allowed",
+			cfg:    &ConfigView{ArtifactsPublicOrigin: "https://pages.example.test"},
+			origin: "https://share.example.test",
+			want:   false,
+		},
+		{
+			name:   "preview subdomain conflicts",
+			cfg:    &ConfigView{PreviewDomain: "preview.example.test"},
+			origin: "https://share.preview.example.test",
+			want:   true,
+		},
+		{
+			name:   "outside preview domain allowed",
+			cfg:    &ConfigView{PreviewDomain: "preview.example.test"},
+			origin: "https://share.example.test",
+			want:   false,
+		},
+		{
+			name:   "sandbox same host other port conflicts",
+			cfg:    &ConfigView{SandboxOrigin: "https://sandbox.example.test"},
+			origin: "https://sandbox.example.test:8443",
+			want:   true,
+		},
+		{
+			name:   "sandbox inside preview domain rejects any candidate",
+			cfg:    &ConfigView{PreviewDomain: "preview.example.test", SandboxOrigin: "https://x.preview.example.test"},
+			origin: "https://share.example.test",
+			want:   true,
+		},
+		{
+			name:    "invalid other configuration fails closed",
+			cfg:     &ConfigView{},
+			origin:  "https://share.example.test",
+			invalid: true,
+			want:    true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSharing(&sharingSiteTestHost{cfg: tc.cfg, otherInvalid: tc.invalid})
+			if got := s.sharingOriginConflicts(tc.origin); got != tc.want {
+				t.Fatalf("sharingOriginConflicts(%q) = %v, want %v", tc.origin, got, tc.want)
+			}
+		})
+	}
 }

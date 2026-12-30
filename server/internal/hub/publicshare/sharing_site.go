@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
+	"github.com/nwverse/persona/server/internal/hub/previeworigin"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -105,8 +108,8 @@ func (h *Sharing) localPublicShareOrigins() []string {
 			continue
 		}
 		if port > 0 {
-			if epURL, ok := h.host.EndpointURL(raw, scheme, port); ok {
-				add(CanonicalOrigin(epURL))
+			if ep, ok := httpauth.ParseEndpoint(raw, scheme, port, time.Time{}); ok {
+				add(CanonicalOrigin(ep.URL))
 			}
 		} else {
 			add(PublicURLOrigin(scheme + "://" + raw))
@@ -116,7 +119,61 @@ func (h *Sharing) localPublicShareOrigins() []string {
 }
 
 func (h *Sharing) sharingOriginConflicts(origin string) bool {
-	return h.host.OriginConflict(origin)
+	// The root's startup validation rejects malformed artifacts/preview/sandbox
+	// sections. Preserve the old candidate check's fail-closed result when
+	// those sections are invalid at runtime.
+	if !h.host.OtherOriginChecksValid() {
+		return true
+	}
+	cfg := h.host.Config()
+	if cfg == nil {
+		return false
+	}
+	host := artifactrules.NormalizeOriginHost(origin)
+	// Published pages and their aliases must stay on a distinct host or
+	// parent/child domain (sibling subdomains are allowed).
+	for _, raw := range append([]string{cfg.ArtifactsPublicOrigin}, cfg.ArtifactsAliases...) {
+		if other := artifactrules.NormalizeOriginHost(raw); other != "" && artifactrules.HostsConflict(host, other) {
+			return true
+		}
+	}
+	// Preview wildcard domains and permitted iframe ancestors cannot cover
+	// the sharing origin.
+	if rawDomain := strings.TrimSpace(cfg.PreviewDomain); rawDomain != "" {
+		domain, err := previeworigin.DomainOf(rawDomain)
+		if err != nil {
+			return true
+		}
+		if previeworigin.MatchesDomain(host, domain) {
+			return true
+		}
+	}
+	// The sandbox origin must be strictly cross-origin from the sharing
+	// origin and outside the preview domain.
+	if raw := strings.TrimSpace(cfg.SandboxOrigin); raw != "" {
+		sandbox := previeworigin.CanonicalOrigin(raw, false)
+		if sandbox == "" {
+			return true
+		}
+		u, err := url.Parse(sandbox)
+		if err != nil {
+			return true
+		}
+		sandboxHost := strings.ToLower(u.Hostname())
+		if u.Scheme != "https" && !loopbackSandboxHost(sandboxHost) {
+			return true
+		}
+		candidate := previeworigin.CanonicalOrigin(origin, false)
+		if candidate == sandbox || sameOriginHost(candidate, sandboxHost) {
+			return true
+		}
+		if rawDomain := strings.TrimSpace(cfg.PreviewDomain); rawDomain != "" {
+			if domain, err := previeworigin.DomainOf(rawDomain); err == nil && previeworigin.MatchesDomain(sandboxHost, domain) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // defaultSharingOrigin chooses the hub's own internet-reachable public address (or an online entry hub's public
@@ -265,10 +322,33 @@ func (h *Sharing) checkSharingSite(raw string, r *http.Request) (string, string)
 	if !IsPublicOrigin(origin) {
 		return "", "site_private_address"
 	}
-	if code := h.host.SiteConfigCode(origin); code != "" {
-		return "", code
+	if h.sharingOriginConflicts(origin) {
+		return "", "site_conflict"
 	}
 	return origin, ""
+}
+
+// loopbackSandboxHost accepts localhost and literal loopback IPs for the
+// sandbox's HTTP exception, matching the hub config rule.
+func loopbackSandboxHost(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return true
+	}
+	return false
+}
+
+// sameOriginHost reports whether raw canonicalizes to an http(s) URL whose
+// hostname is host.
+func sameOriginHost(raw, host string) bool {
+	o := previeworigin.CanonicalOrigin(raw, true)
+	if o == "" {
+		return false
+	}
+	u, err := url.Parse(o)
+	return err == nil && strings.ToLower(u.Hostname()) == host
 }
 
 type sharingSiteView struct {
@@ -304,7 +384,7 @@ func (h *Sharing) sharingSiteEditor(ctx context.Context, r *http.Request, enroll
 	if _, source := h.configuredSharingOrigin(); source == "config" {
 		return "", false, "config"
 	}
-	return h.host.AdmitSoleOwnerSiteEditor(ctx, r, enroll)
+	return h.admitSoleOwnerSiteEditor(ctx, r, enroll)
 }
 
 func (h *Sharing) sharingSiteView(ctx context.Context, r *http.Request) sharingSiteView {

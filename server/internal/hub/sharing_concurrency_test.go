@@ -6,13 +6,17 @@ import (
 	"encoding/json"
 	"io"
 	"net/http/httptest"
+	"net/netip"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/shareproof"
 )
 
 func TestShareManagementAdmissionReservesPoolCapacity(t *testing.T) {
@@ -97,7 +101,7 @@ func TestShareManagementAdmissionReservesPoolCapacity(t *testing.T) {
 			t.Fatal("busy waiters did not terminate")
 		}
 	}
-	if len(entered) != 0 || len(shareManagementSlots) != 2 {
+	if len(entered) != 0 {
 		t.Fatal("more than two relays admitted")
 	}
 	close(release)
@@ -111,7 +115,42 @@ func TestShareManagementAdmissionReservesPoolCapacity(t *testing.T) {
 			t.Fatal("released relay did not finish")
 		}
 	}
-	if len(shareManagementSlots) != 0 {
-		t.Fatal("management slot leaked")
+	// Both released relays must have returned their slots: two new concurrent
+	// requests reach the manager and complete without a 429.
+	go call()
+	go call()
+	for i := 0; i < 2; i++ {
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("released management slots were not reused")
+		}
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case code := <-results:
+			if code != 200 {
+				t.Fatalf("post-release relay returned %d, want 200", code)
+			}
+		case <-ctx.Done():
+			t.Fatal("post-release relay did not finish")
+		}
+	}
+}
+
+func TestShareIngressAcknowledgementDoesNotBypassCapabilities(t *testing.T) {
+	h := &Hub{cfg: &Config{PublicURL: "http://app.example.test:18080", Sharing: &SharingConfig{PublicOrigin: "http://share.example.test:18081", IngressKey: strings.Repeat("12", 32)}}}
+	r := httptest.NewRequest("GET", publicshare.AgentSharePrefix+strings.Repeat("A", 64), nil)
+	r.Host = "share.example.test:18081"
+	r.RemoteAddr = "127.0.0.1:12345"
+	now := time.Now()
+	r.Header.Set(shareproof.Header, shareproof.Sign(shareproof.DecodeKey(strings.Repeat("12", 32)), r, netip.MustParseAddr("192.0.2.1"), now))
+	w := httptest.NewRecorder()
+	h.sharing().ForwardSharePublic(w, r)
+	if w.Code != 404 || w.Header().Get(shareproof.Acknowledgement) != shareproof.Accepted {
+		t.Errorf("anonymous capability not required: %d", w.Code)
+	}
+	if strings.Contains(w.Body.String(), "192.0.2.1") || strings.Contains(w.Body.String(), strings.Repeat("12", 32)) {
+		t.Error("private ingress data escaped")
 	}
 }

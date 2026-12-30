@@ -3,7 +3,6 @@ package hub
 import (
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -142,47 +141,6 @@ func canonicalArtifactOrigin(raw string) (string, error) {
 	return artifactrules.CanonicalArtifactOrigin(raw)
 }
 
-func normalizeArtifactHost(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
-	if strings.Contains(s, "://") {
-		if o := canonicalPreviewOrigin(s, true); o != "" {
-			if u, err := url.Parse(o); err == nil {
-				return strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-			}
-		}
-		if u, err := url.Parse(s); err == nil && u.Hostname() != "" {
-			return strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-		}
-		return ""
-	}
-	return previewRequestHost(s)
-}
-
-// artifactHostsConflict reports whether pubHost and otherHost violate the separate-origin rule:
-// - same host (ignoring case, trailing dot, and port): refused
-// - parent or child domain: refused (except RFC 6761 single-label "localhost" vs "<name>.localhost" for local dev)
-// - sibling subdomains (e.g. pages.example.com vs app.example.com): allowed
-func artifactHostsConflict(pubHost, otherHost string) bool {
-	a := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(pubHost), "."))
-	b := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(otherHost), "."))
-	if a == "" || b == "" {
-		return false
-	}
-	if a == b {
-		return true
-	}
-	// RFC 6761: "localhost" is a single-label loopback TLD (cookies cannot set Domain=localhost),
-	// so local dev hubs using http://localhost:<port> may configure http://pages.localhost:<port>.
-	if (a == "localhost" && strings.HasSuffix(b, ".localhost") && strings.Count(b, ".") == 1) ||
-		(b == "localhost" && strings.HasSuffix(a, ".localhost") && strings.Count(a, ".") == 1) {
-		return false
-	}
-	return strings.HasSuffix(a, "."+b) || strings.HasSuffix(b, "."+a)
-}
-
 // checkArtifacts validates hub.json's artifacts section at startup.
 // Empty/nil artifacts (or empty public_origin with no other artifacts settings) disables the feature.
 func (c *Config) checkArtifacts() error {
@@ -226,7 +184,7 @@ func (c *Config) checkArtifacts() error {
 		origin string
 		host   string
 	}{
-		{label: "artifacts.public_origin", origin: pubOrig, host: normalizeArtifactHost(pubOrig)},
+		{label: "artifacts.public_origin", origin: pubOrig, host: artifactrules.NormalizeOriginHost(pubOrig)},
 	}
 	for _, rawAlias := range a.AliasOrigins {
 		ao, err := canonicalArtifactOrigin(rawAlias)
@@ -237,7 +195,7 @@ func (c *Config) checkArtifacts() error {
 			label  string
 			origin string
 			host   string
-		}{label: "artifacts.alias_origins", origin: ao, host: normalizeArtifactHost(ao)})
+		}{label: "artifacts.alias_origins", origin: ao, host: artifactrules.NormalizeOriginHost(ao)})
 	}
 
 	type protectedHost struct {
@@ -247,7 +205,7 @@ func (c *Config) checkArtifacts() error {
 	}
 	var protected []protectedHost
 	addProtected := func(label, raw string) {
-		if h := normalizeArtifactHost(raw); h != "" {
+		if h := artifactrules.NormalizeOriginHost(raw); h != "" {
 			protected = append(protected, protectedHost{label: label, raw: raw, host: h})
 		}
 	}
@@ -273,7 +231,7 @@ func (c *Config) checkArtifacts() error {
 
 	for _, pub := range pubOrigins {
 		for _, other := range protected {
-			if artifactHostsConflict(pub.host, other.host) {
+			if artifactrules.HostsConflict(pub.host, other.host) {
 				return fmt.Errorf("%s %q conflicts with %s %q: publishing origin must not share a host or parent/child domain (sibling subdomains are allowed)",
 					pub.label, pub.origin, other.label, other.raw)
 			}
@@ -317,7 +275,7 @@ func (c *Config) artifactProtectedHosts() []string {
 	}
 	var hosts []string
 	add := func(raw string) {
-		if h := normalizeArtifactHost(raw); h != "" && !slices.Contains(hosts, h) {
+		if h := artifactrules.NormalizeOriginHost(raw); h != "" && !slices.Contains(hosts, h) {
 			hosts = append(hosts, h)
 		}
 	}
@@ -361,9 +319,9 @@ func (h *Hub) centerArtifactsMeta() (primary string, aliases []string, allowInde
 		if err != nil || orig == "" {
 			return ""
 		}
-		host := normalizeArtifactHost(orig)
+		host := artifactrules.NormalizeOriginHost(orig)
 		for _, other := range protected {
-			if artifactHostsConflict(host, other) {
+			if artifactrules.HostsConflict(host, other) {
 				return ""
 			}
 		}
@@ -404,11 +362,11 @@ func (h *Hub) artifactsHostMatch(rawHost string) (canonicalOrigin string, matche
 	if primary == "" {
 		return "", false
 	}
-	if reqHost == normalizeArtifactHost(primary) {
+	if reqHost == artifactrules.NormalizeOriginHost(primary) {
 		return primary, true
 	}
 	for _, ao := range aliases {
-		if reqHost == normalizeArtifactHost(ao) {
+		if reqHost == artifactrules.NormalizeOriginHost(ao) {
 			return ao, true
 		}
 	}
@@ -456,18 +414,18 @@ func (h *Hub) artifactAppOrigins() []string {
 	}
 	var pubHosts []string
 	if primary := h.artifactsOrigin(); primary != "" {
-		pubHosts = append(pubHosts, normalizeArtifactHost(primary))
+		pubHosts = append(pubHosts, artifactrules.NormalizeOriginHost(primary))
 		for _, ao := range h.localArtifactsAliasOrigins() {
-			pubHosts = append(pubHosts, normalizeArtifactHost(ao))
+			pubHosts = append(pubHosts, artifactrules.NormalizeOriginHost(ao))
 		}
 	}
 	conflictsPub := func(origin string) bool {
-		oh := normalizeArtifactHost(origin)
+		oh := artifactrules.NormalizeOriginHost(origin)
 		if oh == "" {
 			return true
 		}
 		for _, ph := range pubHosts {
-			if artifactHostsConflict(oh, ph) {
+			if artifactrules.HostsConflict(oh, ph) {
 				return true
 			}
 		}

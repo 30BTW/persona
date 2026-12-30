@@ -265,7 +265,7 @@ func (h *Hub) appPairCandidates(primary string) []string {
 }
 
 func appPairAlternateKey(raw string) string {
-	endpoint, ok := configuredEndpoint(raw, "", 0, time.Time{})
+	endpoint, ok := httpauth.ParseEndpoint(raw, "", 0, time.Time{})
 	if !ok {
 		return ""
 	}

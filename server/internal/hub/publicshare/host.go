@@ -9,7 +9,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -44,37 +43,37 @@ type Host interface {
 	// Configuration. Config returns a fresh value snapshot so tests that mutate
 	// the hub config are observed.
 	Config() *ConfigView
-	// OriginConflict runs the root artifact/preview/sandbox checks for a candidate.
-	OriginConflict(origin string) bool
-	// SiteConfigCode returns "" or "site_private_network"/"site_conflict".
-	SiteConfigCode(origin string) string
-	// EndpointURL resolves an advertise endpoint through the root planner.
-	EndpointURL(raw, scheme string, port int) (string, bool)
+	// OtherOriginChecksValid reports whether the artifacts, preview and
+	// sandbox sections pass their own startup validation with the sharing
+	// origin omitted. Those are configuration-domain facts; sharing decides
+	// whether its candidate conflicts with them.
+	OtherOriginChecksValid() bool
 
 	// Site persistence and read-only admin projections.
 	HasStore() bool
 	Setting(ctx context.Context, key string, out any) (bool, error)
 	PutSetting(ctx context.Context, key string, v any) error
 	DeviceTokens(ctx context.Context) ([]db.DeviceToken, error)
-	OwnerSubjectLabels(ctx context.Context) (map[string]string, error)
 
-	// Gateway admission, revocation and process-level concurrency/ingress gates.
-	AdmitShareManagement(ctx context.Context, r *http.Request, fence httpauth.ShareFence) (caller devicewire.Caller, release func(), status int, code, retryAfter string)
-	AdmitSoleOwnerSiteEditor(ctx context.Context, r *http.Request, enroll bool) (principalID string, ok bool, reason string)
+	// Gateway facts. publicshare assembles the httpauth admission and route
+	// flow itself; these methods only expose verified hub-core state/stores.
+	SharePrincipal(ctx context.Context) (id, role, kind string, ok bool)
+	OwnerAuthStore() httpauth.ShareOwnerAuthStore
+	SingleOwnerFenceStore() httpauth.ShareSingleOwnerFenceStore
+	FirstShareEnrollStore() httpauth.ShareFirstEnrollStore
+	GatewayRoutingStore() httpauth.ShareRoutingStore
+	// ShareMachineState reports whether id exists locally, whether it is a
+	// derived/member-carried machine, and which manager owns it.
+	ShareMachineState(id string) (exists, derived bool, owner string)
 	AdmitAdmin(w http.ResponseWriter, r *http.Request) (adminHash string, ok bool)
 	AdminWriteCheck(r *http.Request) (string, error)
-	AdmitPublicIngress(w http.ResponseWriter, r *http.Request, tokenKey string, now time.Time) (release func(), admitted bool)
 
-	// Verified machine revocation, share route authority and public handle routing.
-	ResolveMachineShareRoute(ctx context.Context, req MachineRouteRequest) (managerID string, authority *devicewire.ShareAuthority, status int, code string)
-	VerifyShareResponseAuthority(ctx context.Context, managerID string, expected *devicewire.ShareAuthority, got devicewire.ShareAuthority) bool
-	ResolvePublicShareManager(ctx context.Context, handle []byte) (managerID string, ok bool)
+	// Verified machine revocation and public handle routing facts.
 	IsAssistantSession(machine, session string) bool
 
-	// Delegated sharing machine trust/revocation, live owner re-verification, and persistence.
+	// Delegated sharing machine trust/revocation and persistence.
 	MachineUntrusted(id string) bool
 	IsMachineRevoked(id string) bool
-	VerifyDelegationOwner(ctx context.Context, issuer, tokenHash string, caller devicewire.Caller) bool
 	ShareDelegation() ShareDelegationStore
 	ShareRouting() ShareRoutingStore
 
@@ -111,9 +110,11 @@ type Host interface {
 	ServeReviewSite(w http.ResponseWriter, r *http.Request)
 	HandlePublicReviewAPI(w http.ResponseWriter, r *http.Request)
 
-	// Administrator revoke notifications (root owns push policy/filters).
-	PushRevoke(build Localized, collapseID string, allowed map[string]bool)
-	NotifyWS(kind string, build Localized, allowed map[string]bool)
+	// Administrator revoke notification channels. The root only delivers to
+	// the allowed credentials; sharing chooses the alert policy and builds
+	// the localized payload.
+	PushAlert(kind, level string, system bool, build Localized, collapseID string, allowed map[string]bool)
+	NotifyCredentials(kind string, build Localized, allowed map[string]bool)
 }
 
 // Localized builds a localized JSON payload for one language.
@@ -135,6 +136,13 @@ type configView struct {
 	SharingPublicOrigin string
 	SharingIngressKey   string
 	HasSharing          bool
+
+	// Configured origins that must stay distinct from a candidate sharing
+	// origin: published pages, preview hosts and the sandbox origin.
+	ArtifactsPublicOrigin string
+	ArtifactsAliases      []string
+	PreviewDomain         string
+	SandboxOrigin         string
 }
 
 // MachineView is the read-only machine surface the admin session inventory reads.

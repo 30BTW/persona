@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hubedge"
@@ -254,7 +255,7 @@ func (h *Hub) refreshArtifactsTLS() error {
 	if err != nil {
 		return fmt.Errorf("load artifacts TLS certificate: %w", err)
 	}
-	if host := normalizeArtifactHost(origin); host != "" {
+	if host := artifactrules.NormalizeOriginHost(origin); host != "" {
 		if err := cert.Leaf.VerifyHostname(host); err != nil {
 			return fmt.Errorf("artifacts TLS certificate does not cover %s: %w", host, err)
 		}

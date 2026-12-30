@@ -5,9 +5,7 @@ import (
 	"io/fs"
 	"net/http"
 	"slices"
-	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -16,13 +14,12 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// sharingHost adapts *Hub to the one-way publicshare.Host port. The gateway
-// (package hub + hub/httpauth) owns principal/credential verification, live
-// revocation checks, process-level concurrency/ingress gates and share route
-// resolution; publicshare consumes only verified facts and never imports hub.
+// sharingHost adapts *Hub to the one-way publicshare.Host port. The hub core
+// owns principal/credential verification, live revocation checks, stores and
+// machine/topology facts; publicshare assembles its own admission, site and
+// revocation-notification flows from them.
 type sharingHost struct{ h *Hub }
 
 var _ publicshare.Host = sharingHost{}
@@ -48,51 +45,28 @@ func (a sharingHost) Config() *publicshare.ConfigView {
 		LinkAdvertise:      append([]string(nil), c.Public.LinkAdvertise...),
 		PrivateNetworkOnly: c.Security.PrivateNetworkOnly,
 		Dir:                c.dir,
+		SandboxOrigin:      c.SandboxOrigin,
+		PreviewDomain:      c.Preview.Domain,
 	}
 	if c.Sharing != nil {
 		v.HasSharing = true
 		v.SharingPublicOrigin = c.Sharing.PublicOrigin
 		v.SharingIngressKey = c.Sharing.IngressKey
 	}
+	if c.Artifacts != nil {
+		v.ArtifactsPublicOrigin = c.Artifacts.PublicOrigin
+		v.ArtifactsAliases = append([]string(nil), c.Artifacts.AliasOrigins...)
+	}
 	return v
 }
 
-func (a sharingHost) OriginConflict(origin string) bool {
+func (a sharingHost) OtherOriginChecksValid() bool {
 	if a.h.cfg == nil {
-		return false
+		return true
 	}
 	c := *a.h.cfg
-	c.Sharing = &SharingConfig{PublicOrigin: origin}
-	if a.h.cfg.Sharing != nil {
-		c.Sharing.IngressKey = a.h.cfg.Sharing.IngressKey
-	}
-	return c.checkArtifacts() != nil || c.checkPreview() != nil || c.checkSandboxOrigin() != nil
-}
-
-func (a sharingHost) SiteConfigCode(origin string) string {
-	if a.h.cfg == nil {
-		return ""
-	}
-	c := *a.h.cfg
-	c.Sharing = &SharingConfig{PublicOrigin: origin}
-	if a.h.cfg.Sharing != nil {
-		c.Sharing.IngressKey = a.h.cfg.Sharing.IngressKey
-	}
-	if c.checkPrivateNetworkOnly() != nil {
-		return "site_private_network"
-	}
-	if c.checkArtifacts() != nil || c.checkPreview() != nil || c.checkSandboxOrigin() != nil {
-		return "site_conflict"
-	}
-	return ""
-}
-
-func (a sharingHost) EndpointURL(raw, scheme string, port int) (string, bool) {
-	ep, ok := configuredEndpoint(raw, scheme, port, time.Time{})
-	if !ok {
-		return "", false
-	}
-	return ep.URL, true
+	c.Sharing = nil
+	return c.checkArtifacts() == nil && c.checkPreview() == nil && c.checkSandboxOrigin() == nil
 }
 
 func (a sharingHost) HasStore() bool { return a.h.store != nil }
@@ -119,7 +93,7 @@ func (h *Hub) sharing() *publicshare.Sharing {
 }
 
 // shareRoutingStore and managerShareHandleStore stay in the root because devices_handover.go,
-// devices_calls.go, sharing_host.go and the package-hub fake stores type-assert against them.
+// devices_calls.go and the package-hub fake stores type-assert against them.
 type shareRoutingStore interface {
 	ShareRouting(ctx context.Context, issuer, machine, manager string) (db.ShareRoute, error)
 	RetireShareMachine(ctx context.Context, issuer, machine string) error
@@ -144,69 +118,50 @@ func (h *Hub) retireShareMachine(ctx context.Context, id string) error {
 	return nil
 }
 
-func (a sharingHost) gatewayDeps() httpauth.ShareGatewayDeps {
-	h := a.h
-	return httpauth.ShareGatewayDeps{
-		HubID: h.hubID, IsMember: h.peerComponent().IsMember, RequestLang: h.requestLang, Logf: h.logf,
-		Principal: func(ctx context.Context) (string, string, string, bool) {
-			p, ok := ctx.Value(principalKey{}).(principal)
-			return p.ID, p.Role, p.Kind, ok
-		},
-		OwnerAuth: func() httpauth.ShareOwnerAuthStore {
-			if s := h.ownerAuthStore(); s != nil {
-				return s
-			}
-			return nil
-		},
-		SingleOwnerFence: func() httpauth.ShareSingleOwnerFenceStore {
-			if s := h.singleOwnerClaimStore(); s != nil {
-				return s
-			}
-			return nil
-		},
-		FirstShareEnroll: func() httpauth.ShareFirstEnrollStore { s, _ := h.store.(httpauth.ShareFirstEnrollStore); return s },
-		ShareRouting: func() httpauth.ShareRoutingStore {
-			if s := h.shareRoutingStore(); s != nil {
-				return s
-			}
-			return nil
-		},
-		IsMachineRevoked: func(id wireids.MachineID) bool { return h.isMachineRevoked(id, "") },
-		MachineState: func(id string) (bool, bool, string) {
-			m := h.localMachine(id)
-			owner := h.machineOwner(id)
-			if m == nil {
-				return false, false, owner
-			}
-			m.mu.Lock()
-			derived := m.derived
-			m.mu.Unlock()
-			return true, derived || m.kind() == viaHub, owner
-		},
-		IsAssistantSession: a.IsAssistantSession,
-		ManagerPresence:    a.ManagerPresence,
-		ManagementSlots:    shareManagementSlots,
-	}
+func (a sharingHost) SharePrincipal(ctx context.Context) (string, string, string, bool) {
+	p, ok := ctx.Value(principalKey{}).(principal)
+	return p.ID, p.Role, p.Kind, ok
 }
 
-func (a sharingHost) AdmitShareManagement(ctx context.Context, r *http.Request, fence httpauth.ShareFence) (devicewire.Caller, func(), int, string, string) {
-	return httpauth.AdmitShareManagement(ctx, r, a.gatewayDeps(), fence)
+func (a sharingHost) OwnerAuthStore() httpauth.ShareOwnerAuthStore {
+	if s := a.h.ownerAuthStore(); s != nil {
+		return s
+	}
+	return nil
 }
-func (a sharingHost) AdmitSoleOwnerSiteEditor(ctx context.Context, r *http.Request, enroll bool) (string, bool, string) {
-	return httpauth.AdmitSoleOwnerSiteEditor(ctx, r, a.gatewayDeps(), enroll)
+
+func (a sharingHost) SingleOwnerFenceStore() httpauth.ShareSingleOwnerFenceStore {
+	if s := a.h.singleOwnerClaimStore(); s != nil {
+		return s
+	}
+	return nil
 }
-func (a sharingHost) OwnerSubjectLabels(ctx context.Context) (map[string]string, error) {
-	return httpauth.ShareOwnerSubjectLabels(ctx, a.gatewayDeps())
+
+func (a sharingHost) FirstShareEnrollStore() httpauth.ShareFirstEnrollStore {
+	s, _ := a.h.store.(httpauth.ShareFirstEnrollStore)
+	return s
 }
-func (a sharingHost) ResolveMachineShareRoute(ctx context.Context, req httpauth.ShareRouteRequest) (string, *devicewire.ShareAuthority, int, string) {
-	return httpauth.ResolveMachineShareRoute(ctx, a.gatewayDeps(), req)
+
+func (a sharingHost) GatewayRoutingStore() httpauth.ShareRoutingStore {
+	if s := a.h.shareRoutingStore(); s != nil {
+		return s
+	}
+	return nil
 }
-func (a sharingHost) VerifyShareResponseAuthority(ctx context.Context, managerID string, expected *devicewire.ShareAuthority, got devicewire.ShareAuthority) bool {
-	return httpauth.VerifyShareResponseAuthority(ctx, a.gatewayDeps(), managerID, expected, got)
+
+func (a sharingHost) ShareMachineState(id string) (bool, bool, string) {
+	h := a.h
+	m := h.localMachine(id)
+	owner := h.machineOwner(id)
+	if m == nil {
+		return false, false, owner
+	}
+	m.mu.Lock()
+	derived := m.derived
+	m.mu.Unlock()
+	return true, derived || m.kind() == viaHub, owner
 }
-func (a sharingHost) ResolvePublicShareManager(ctx context.Context, handle []byte) (string, bool) {
-	return httpauth.ResolvePublicShareManager(ctx, a.gatewayDeps(), handle)
-}
+
 func (a sharingHost) AdmitAdmin(w http.ResponseWriter, r *http.Request) (string, bool) {
 	session, ok := a.h.adminSession(w, r)
 	if !ok {
@@ -215,10 +170,6 @@ func (a sharingHost) AdmitAdmin(w http.ResponseWriter, r *http.Request) (string,
 	return session.IDHash, true
 }
 func (a sharingHost) AdminWriteCheck(r *http.Request) (string, error) { return adminWriteCheck(r) }
-func (a sharingHost) AdmitPublicIngress(w http.ResponseWriter, r *http.Request, tokenKey string, now time.Time) (func(), bool) {
-	_, release, admitted := a.h.admitShareIngress(&a.h.shareIngress, w, r, tokenKey, now)
-	return release, admitted
-}
 
 func (a sharingHost) IsAssistantSession(machine, session string) bool {
 	if machine == "" || session == "" {
@@ -241,22 +192,6 @@ func (a sharingHost) IsAssistantSession(machine, session string) bool {
 
 func (a sharingHost) MachineUntrusted(id string) bool { return a.h.machineUntrusted(id) }
 func (a sharingHost) IsMachineRevoked(id string) bool { return a.h.isRevokedID(id) }
-
-func (a sharingHost) VerifyDelegationOwner(ctx context.Context, issuer, tokenHash string, caller devicewire.Caller) bool {
-	authStore := a.h.ownerAuthStore()
-	if authStore == nil || issuer == "" || tokenHash == "" {
-		return false
-	}
-	binding, release, err := authStore.AdmitOwner(ctx, issuer, tokenHash)
-	if err != nil {
-		return false
-	}
-	release()
-	return binding.Subject != nil &&
-		binding.CredentialID == string(caller.CredentialID) &&
-		*binding.Subject == caller.OwnerSubject &&
-		binding.Revision == caller.BindingRevision
-}
 
 func (a sharingHost) ShareDelegation() publicshare.ShareDelegationStore {
 	s, _ := a.h.store.(publicshare.ShareDelegationStore)
@@ -372,16 +307,16 @@ func (a sharingHost) HandlePublicReviewAPI(w http.ResponseWriter, r *http.Reques
 	a.h.handlePublicReviewAPI(w, r)
 }
 
-func (a sharingHost) PushRevoke(build publicshare.Localized, collapseID string, allowed map[string]bool) {
+func (a sharingHost) PushAlert(kind, level string, system bool, build publicshare.Localized, collapseID string, allowed map[string]bool) {
 	if a.h.push == nil {
 		return
 	}
-	policy := pushPolicy{kind: kindAlert, level: assistantwire.LevelP0, system: true}
-	a.h.push.sendFromPolicy("", policy, localized(build), collapseID, nil, quietNone, func(d Device) bool {
+	p := pushPolicy{kind: kind, level: level, system: system}
+	a.h.push.sendFromPolicy("", p, localized(build), collapseID, nil, quietNone, func(d Device) bool {
 		return d.CredentialID != "" && allowed[d.CredentialID]
 	}, nil)
 }
-func (a sharingHost) NotifyWS(kind string, build publicshare.Localized, allowed map[string]bool) {
+func (a sharingHost) NotifyCredentials(kind string, build publicshare.Localized, allowed map[string]bool) {
 	a.h.notifyWSForCredentials(kind, localized(build), allowed)
 }
 

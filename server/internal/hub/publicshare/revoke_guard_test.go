@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -31,23 +32,43 @@ func (h *revokeGuardHost) ManagerPresence(string) (bool, bool)           { retur
 func (h *revokeGuardHost) AdmitAdmin(http.ResponseWriter, *http.Request) (string, bool) {
 	return "admin-hash", true
 }
-func (h *revokeGuardHost) AdmitShareManagement(_ context.Context, _ *http.Request, _ httpauth.ShareFence) (devicewire.Caller, func(), int, string, string) {
-	return devicewire.Caller{
-		Kind:            devicewire.CallerKindDevice,
-		Issuer:          "hub-1",
-		CredentialID:    "cred-1",
-		OwnerSubject:    "owner-1",
-		BindingRevision: 1,
-		AdmissionID:     "adm-1",
-	}, func() {}, 0, "", ""
+func (h *revokeGuardHost) IsMachineRevoked(id string) bool { return h.revoked[wireids.MachineID(id)] }
+func (h *revokeGuardHost) OwnerAuthStore() httpauth.ShareOwnerAuthStore {
+	return revokeOwnerAuth{}
 }
-func (h *revokeGuardHost) ResolveMachineShareRoute(_ context.Context, req MachineRouteRequest) (string, *devicewire.ShareAuthority, int, string) {
-	if h.revoked[wireids.MachineID(req.Machine)] {
-		return "", nil, http.StatusForbidden, "machine_revoked"
-	}
-	h.routeLookups++
-	auth := devicewire.ShareAuthority{Issuer: "hub-1", Machine: req.Machine, Generation: "gen-1"}
-	return "mgr-1", &auth, 0, ""
+func (h *revokeGuardHost) SingleOwnerFenceStore() httpauth.ShareSingleOwnerFenceStore {
+	return nil
+}
+func (h *revokeGuardHost) FirstShareEnrollStore() httpauth.ShareFirstEnrollStore { return nil }
+func (h *revokeGuardHost) GatewayRoutingStore() httpauth.ShareRoutingStore       { return revokeRouting{h} }
+func (h *revokeGuardHost) ShareMachineState(string) (bool, bool, string) {
+	return true, false, "mgr-1"
+}
+func (h *revokeGuardHost) SharePrincipal(context.Context) (string, string, string, bool) {
+	return "pid", "full", "web", true
+}
+
+type revokeOwnerAuth struct{}
+
+func (revokeOwnerAuth) OwnerSubjects(context.Context, string) ([]db.OwnerSubject, error) {
+	return []db.OwnerSubject{{Subject: "owner-1"}}, nil
+}
+func (revokeOwnerAuth) AdmitOwner(context.Context, string, string) (db.OwnerBinding, func(), error) {
+	subject := "owner-1"
+	return db.OwnerBinding{CredentialID: "cred-1", Subject: &subject, Revision: 1}, func() {}, nil
+}
+
+type revokeRouting struct{ h *revokeGuardHost }
+
+func (r revokeRouting) ShareRouting(_ context.Context, _, machine, _ string) (db.ShareRoute, error) {
+	r.h.routeLookups++
+	return db.ShareRoute{Authority: devicewire.ShareAuthority{Issuer: "hub-1", Machine: machine, Generation: "gen-1"}}, nil
+}
+func (revokeRouting) ShareManagerByHandle(context.Context, []byte) (string, error) {
+	return "mgr-1", nil
+}
+func (revokeRouting) VerifyShareAuthority(context.Context, string, devicewire.ShareAuthority) error {
+	return nil
 }
 
 func TestShareHandlersRejectRevokedMachineBeforeShareRouting(t *testing.T) {

@@ -16,7 +16,15 @@ type Sharing struct {
 
 	// turnProofs owns short-lived, one-time start proofs for delegated sharing claims.
 	turnProofs TurnStartProofBook
+
+	// ingress is the public agent/conversation-share admission state. The
+	// review surface owns a separate Ingress in the root assembly.
+	ingress Ingress
 }
+
+// managementSlots bounds concurrent owner-admitted management relays for the
+// process, as it did when the gate lived in the hub root.
+var managementSlots = make(chan struct{}, 2)
 
 // NewSharing builds the takeover service over a root Host.
 func NewSharing(host Host) *Sharing {

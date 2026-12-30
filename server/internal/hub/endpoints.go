@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -16,9 +15,9 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// Endpoint is a hub URL, ordered by the preferred connection path. The wire record (with its JSON
-// tags) lives in hub/httpauth as EndpointWire so GET /api/v1/endpoints encodes the same shape there;
-// the root's discovery and pairing code keeps using this differently named alias.
+// Endpoint is a hub URL, ordered by the preferred connection path. The parsing
+// rule and wire record live in hub/httpauth; the root keeps this short alias
+// for discovery and pairing code.
 type Endpoint = httpauth.EndpointWire
 
 // localAddress and addressSource are the seam for the netaddr lane. This fallback cannot read address lifetimes
@@ -89,59 +88,6 @@ func endpointRank(kind string) int {
 	return map[string]int{"ipv6": 0, "name": 1, "lan": 2, "ipv4": 3}[kind]
 }
 
-func configuredEndpoint(raw, scheme string, port int, now time.Time) (Endpoint, bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return Endpoint{}, false
-	}
-	if !strings.Contains(raw, "://") {
-		if strings.ContainsAny(raw, "/?#@") {
-			return Endpoint{}, false
-		}
-		host := raw
-		if ip, err := netip.ParseAddr(strings.Trim(raw, "[]")); err == nil {
-			host = net.JoinHostPort(ip.String(), strconv.Itoa(port))
-		} else if !strings.Contains(raw, ":") {
-			host = net.JoinHostPort(raw, strconv.Itoa(port))
-		}
-		raw = scheme + "://" + host
-	}
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return Endpoint{}, false
-	}
-	port = 80
-	if u.Scheme == "https" {
-		port = 443
-	}
-	if u.Port() != "" {
-		port, err = strconv.Atoi(u.Port())
-	}
-	if err != nil || port < 1 || port > 65535 || strings.HasSuffix(u.Host, ":") {
-		return Endpoint{}, false
-	}
-	kind, host := "name", strings.ToLower(u.Hostname())
-	if ip, err := netip.ParseAddr(u.Hostname()); err == nil {
-		ip = ip.Unmap()
-		if !ip.IsGlobalUnicast() || ip.Zone() != "" {
-			return Endpoint{}, false
-		}
-		host = ip.String()
-		switch {
-		case ip.IsPrivate():
-			kind = "lan"
-		case ip.Is6():
-			kind = "ipv6"
-		default:
-			kind = "ipv4"
-		}
-	}
-	u.Scheme = strings.ToLower(u.Scheme)
-	u.Host = net.JoinHostPort(host, strconv.Itoa(port))
-	u.Path = strings.TrimRight(u.Path, "/")
-	return Endpoint{URL: u.String(), Kind: kind, Scheme: u.Scheme, Port: port, SeenAt: now}, true
-}
-
 func collectEndpoints(cfg *Config, tlsPort int, addrs []localAddress, now time.Time) []Endpoint {
 	endpoints, _ := collectEndpointLists(cfg, tlsPort, addrs, now)
 	return endpoints
@@ -164,7 +110,7 @@ func collectEndpointLists(cfg *Config, tlsPort int, addrs []localAddress, now ti
 		}
 	}
 	for _, raw := range append([]string{cfg.PublicURL}, cfg.Public.Advertise...) {
-		if e, ok := configuredEndpoint(raw, scheme, port, now); ok {
+		if e, ok := httpauth.ParseEndpoint(raw, scheme, port, now); ok {
 			appendEndpoint(e)
 		}
 	}
@@ -249,7 +195,7 @@ func (h *Hub) linkEndpointList() []Endpoint {
 	var endpoints []Endpoint
 	seen := make(map[string]bool)
 	for _, raw := range h.cfg.Public.LinkAdvertise {
-		if e, ok := configuredEndpoint(raw, "https", port, time.Time{}); ok && e.Scheme == "https" && !seen[e.URL] {
+		if e, ok := httpauth.ParseEndpoint(raw, "https", port, time.Time{}); ok && e.Scheme == "https" && !seen[e.URL] {
 			seen[e.URL] = true
 			endpoints = append(endpoints, e)
 		}

@@ -117,7 +117,7 @@ func (h *Hub) artifactWriteOriginOK(r *http.Request, served string) bool {
 
 func (h *Hub) artifactAnonymousKeys(r *http.Request, tokenHash string) []artifactrules.RateKey {
 	return []artifactrules.RateKey{
-		artifactrules.NewRateKey("anon:ip:"+shareSourceKey(r.RemoteAddr), artifactrules.RateAnonIP),
+		artifactrules.NewRateKey("anon:ip:"+artifactrules.SourceKey(r.RemoteAddr), artifactrules.RateAnonIP),
 		artifactrules.NewRateKey("anon:page:"+tokenHash, artifactrules.RateAnonPage),
 	}
 }
@@ -452,7 +452,7 @@ func (h *Hub) serveArtifactOwnerAuth(w http.ResponseWriter, r *http.Request, tok
 			artifactNotFound(w, r)
 			return
 		}
-		if wait, ok := h.artifacts.state.Take(now, artifactrules.NewRateKey("auth:ip:"+shareSourceKey(r.RemoteAddr), artifactrules.RateAuthIP)); !ok {
+		if wait, ok := h.artifacts.state.Take(now, artifactrules.NewRateKey("auth:ip:"+artifactrules.SourceKey(r.RemoteAddr), artifactrules.RateAuthIP)); !ok {
 			w.Header().Set("Retry-After", strconv.Itoa(max(1, int(wait/time.Second))))
 			w.Header().Set("Cache-Control", "no-store")
 			http.Error(w, "Too Many Requests", http.StatusTooManyRequests)
@@ -488,7 +488,7 @@ func (h *Hub) serveArtifactOwnerAuth(w http.ResponseWriter, r *http.Request, tok
 		sid := artifactrules.OwnerSID(r, origin)
 		key := artifactrules.NewRateKey("owner:"+hashToken(sid), artifactrules.RateOwner)
 		if sid == "" {
-			key = artifactrules.NewRateKey("anon:ip:"+shareSourceKey(r.RemoteAddr), artifactrules.RateAnonIP)
+			key = artifactrules.NewRateKey("anon:ip:"+artifactrules.SourceKey(r.RemoteAddr), artifactrules.RateAnonIP)
 		}
 		if wait, ok := h.artifacts.state.Take(now, key); !ok {
 			h.artifactStateRateLimited(w, r, wait)

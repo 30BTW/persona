@@ -3,7 +3,6 @@ package httpauth
 import (
 	"context"
 	"net/http"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -14,21 +13,6 @@ import (
 // requested manager's assistant skills). The root supplies the hub state, machine resolution and
 // node call through narrow function ports; this file owns route registration, the typed wire
 // records and the response/error mapping at the same registration point as the old root registrars.
-
-// endpointRecord is one hub URL, ordered by the preferred connection path. The root keeps its
-// discovery collection as an alias of the EndpointWire record so both sides encode identical JSON.
-type endpointRecord struct {
-	URL    string    `json:"url"`
-	Kind   string    `json:"kind"` // ipv6 | name | lan | ipv4
-	Port   int       `json:"port"`
-	Scheme string    `json:"scheme"`
-	SeenAt time.Time `json:"seen_at"`
-}
-
-// EndpointWire is the exported alias over the unexported endpoint record. It is deliberately
-// named differently from the root's Endpoint alias: the moved-cluster guard forbids the hub root
-// and httpauth declaring the same exported type name. Aliases declare no exported record.
-type EndpointWire = endpointRecord
 
 // endpointsReply is the GET /api/v1/endpoints body. Field order matches the former root struct so
 // the JSON bytes are unchanged.

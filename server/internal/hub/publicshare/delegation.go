@@ -323,7 +323,7 @@ func (s *Sharing) BindTurn(ctx context.Context, managerID string, p assistantwir
 	if delStore == nil || issuer == "" || entry.caller.Issuer != issuer {
 		return zero
 	}
-	if !s.host.VerifyDelegationOwner(ctx, issuer, entry.tokenHash, entry.caller) {
+	if !s.verifyDelegationOwner(ctx, issuer, entry.tokenHash, entry.caller) {
 		return zero
 	}
 	rawTok := rand.Text() + rand.Text()
@@ -366,7 +366,7 @@ func (s *Sharing) IssuePlanGrants(ctx context.Context, managerID string, p assis
 	if delStore == nil || issuer == "" || entry.caller.Issuer != issuer {
 		return zero
 	}
-	if !s.host.VerifyDelegationOwner(ctx, issuer, entry.tokenHash, entry.caller) {
+	if !s.verifyDelegationOwner(ctx, issuer, entry.tokenHash, entry.caller) {
 		return zero
 	}
 	// Cross-owner guard (Option B): if the plan recorded an originator and a

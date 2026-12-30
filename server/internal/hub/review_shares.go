@@ -60,7 +60,7 @@ func (h *Hub) externalReviewDisabledFor(id string) bool {
 }
 
 type reviewRuntimeState struct {
-	ingress       shareIngress
+	ingress       publicshare.Ingress
 	access        publicshare.Access
 	inviteKeyOnce sync.Once
 	inviteKey     []byte
@@ -112,7 +112,7 @@ func (h *Hub) serveReviewSite(w http.ResponseWriter, r *http.Request) {
 type reviewHost struct{ hub *Hub }
 
 func (host reviewHost) Admit(w http.ResponseWriter, r *http.Request, tokenHash string, now time.Time) (string, func(), bool) {
-	sourceKey, release, admitted := host.hub.admitShareIngress(&host.hub.review.ingress, w, r, tokenHash, now)
+	sourceKey, release, admitted := publicshare.AdmitReviewIngress(sharingHost{h: host.hub}.Config(), &host.hub.review.ingress, w, r, tokenHash, now)
 	ipHash := host.hub.review.access.IPHash(sourceKey, host.hub.hubID)
 	return ipHash, release, admitted
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 	"pgregory.net/rapid"
@@ -115,7 +116,7 @@ type delegationHost struct {
 	untrusted     map[string]bool
 	revoked       map[string]bool
 	localMachines map[string]bool
-	verifyOwnerFn func(ctx context.Context, issuer, tokenHash string, caller devicewire.Caller) bool
+	ownerAuth     httpauth.ShareOwnerAuthStore
 	delStore      ShareDelegationStore
 	routeStore    ShareRoutingStore
 }
@@ -135,11 +136,27 @@ func (h *delegationHost) LocalMachine(id string) MachineView {
 	}
 	return nil
 }
-func (h *delegationHost) VerifyDelegationOwner(ctx context.Context, issuer, tokenHash string, caller devicewire.Caller) bool {
-	if h.verifyOwnerFn != nil {
-		return h.verifyOwnerFn(ctx, issuer, tokenHash, caller)
+func (h *delegationHost) OwnerAuthStore() httpauth.ShareOwnerAuthStore { return h.ownerAuth }
+
+type fakeDelegationOwnerAuth struct {
+	caller devicewire.Caller
+	allow  func(issuer, tokenHash string) bool
+}
+
+func (f *fakeDelegationOwnerAuth) OwnerSubjects(context.Context, string) ([]db.OwnerSubject, error) {
+	return nil, nil
+}
+
+func (f *fakeDelegationOwnerAuth) AdmitOwner(_ context.Context, issuer, tokenHash string) (db.OwnerBinding, func(), error) {
+	if f.allow != nil && !f.allow(issuer, tokenHash) {
+		return db.OwnerBinding{}, func() {}, db.ErrOwnerAdmission
 	}
-	return false
+	subject := f.caller.OwnerSubject
+	return db.OwnerBinding{
+		CredentialID: string(f.caller.CredentialID),
+		Subject:      &subject,
+		Revision:     f.caller.BindingRevision,
+	}, func() {}, nil
 }
 func (h *delegationHost) ShareDelegation() ShareDelegationStore { return h.delStore }
 func (h *delegationHost) ShareRouting() ShareRoutingStore       { return h.routeStore }
@@ -152,6 +169,38 @@ func testDelegationCaller(issuer, subject string) devicewire.Caller {
 		OwnerSubject:    subject,
 		BindingRevision: 1,
 		AdmissionID:     "adm-1",
+	}
+}
+
+func TestVerifyDelegationOwnerRequiresSameBinding(t *testing.T) {
+	caller := testDelegationCaller("hub-1", "sub-a")
+	auth := &fakeDelegationOwnerAuth{caller: caller}
+	s := NewSharing(&delegationHost{hubID: "hub-1", ownerAuth: auth})
+	ctx := context.Background()
+	if !s.verifyDelegationOwner(ctx, "hub-1", "hash-a", caller) {
+		t.Fatal("unchanged owner binding was rejected")
+	}
+	changed := caller
+	changed.OwnerSubject = "sub-b"
+	if s.verifyDelegationOwner(ctx, "hub-1", "hash-a", changed) {
+		t.Fatal("different owner subject passed the live owner check")
+	}
+	changed = caller
+	changed.CredentialID = "cred-2"
+	if s.verifyDelegationOwner(ctx, "hub-1", "hash-a", changed) {
+		t.Fatal("different credential passed the live owner check")
+	}
+	changed = caller
+	changed.BindingRevision++
+	if s.verifyDelegationOwner(ctx, "hub-1", "hash-a", changed) {
+		t.Fatal("different binding revision passed the live owner check")
+	}
+	if s.verifyDelegationOwner(ctx, "", "hash-a", caller) {
+		t.Fatal("empty issuer passed the live owner check")
+	}
+	s.host.(*delegationHost).ownerAuth = nil
+	if s.verifyDelegationOwner(ctx, "hub-1", "hash-a", caller) {
+		t.Fatal("missing owner authority failed open")
 	}
 }
 
@@ -512,8 +561,11 @@ func TestSharingBindTurnAndIssuePlanGrants(t *testing.T) {
 		host := &delegationHost{
 			hubID:    "hub-1",
 			delStore: delStore,
-			verifyOwnerFn: func(_ context.Context, issuer, tokenHash string, caller devicewire.Caller) bool {
-				return ownerOK.Load() && issuer == "hub-1" && tokenHash == "hash-a" && caller == callerA
+			ownerAuth: &fakeDelegationOwnerAuth{
+				caller: callerA,
+				allow: func(issuer, tokenHash string) bool {
+					return ownerOK.Load() && issuer == "hub-1" && tokenHash == "hash-a"
+				},
 			},
 		}
 		s := NewSharing(host)
@@ -578,8 +630,11 @@ func TestSharingBindTurnAndIssuePlanGrants(t *testing.T) {
 		host := &delegationHost{
 			hubID:    "hub-1",
 			delStore: delStore,
-			verifyOwnerFn: func(_ context.Context, issuer, tokenHash string, caller devicewire.Caller) bool {
-				return issuer == "hub-1" && tokenHash == "hash-a" && caller == callerA
+			ownerAuth: &fakeDelegationOwnerAuth{
+				caller: callerA,
+				allow: func(issuer, tokenHash string) bool {
+					return issuer == "hub-1" && tokenHash == "hash-a"
+				},
 			},
 		}
 		s := NewSharing(host)

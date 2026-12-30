@@ -390,7 +390,7 @@ func (h *Sharing) notifyShareRevokedByAdmin(ctx context.Context, ms ManagerOwner
 			"session_id":  sessionID,
 		}
 	}
-	h.host.PushRevoke(build, "share_revoke:"+shareID, allowed)
-	h.host.NotifyWS("share_revoked_by_admin", build, allowed)
+	h.host.PushAlert("alert", assistantwire.LevelP0, true, build, "share_revoke:"+shareID, allowed)
+	h.host.NotifyCredentials("share_revoked_by_admin", build, allowed)
 	return len(allowed)
 }

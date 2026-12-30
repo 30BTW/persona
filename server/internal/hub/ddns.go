@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/netaddr"
 )
 
@@ -181,7 +182,7 @@ func (d *ddnsUpdater) update(ctx context.Context) error {
 	// neither public_url nor an arbitrary local IPv4 proves public ingress.
 	if next.IPv4 == "" {
 		for _, raw := range d.advertise {
-			endpoint, ok := configuredEndpoint(raw, "https", 443, time.Time{})
+			endpoint, ok := httpauth.ParseEndpoint(raw, "https", 443, time.Time{})
 			if !ok {
 				continue
 			}
