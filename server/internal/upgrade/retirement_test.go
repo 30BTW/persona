@@ -71,6 +71,11 @@ type selector struct {
 }
 
 type provider struct {
+	providerSite
+	MovedFrom *providerSite `json:"moved_from,omitempty"`
+}
+
+type providerSite struct {
 	selector
 	File   string `json:"file"`
 	Type   string `json:"type"`
@@ -265,7 +270,7 @@ func configKey(text, key string) []sourceSpan {
 	}
 }
 
-func (p provider) find(src retirementSource) []sourceSpan {
+func (p providerSite) find(src retirementSource) []sourceSpan {
 	var hits []sourceSpan
 	if p.Type != "" || p.Symbol != "" {
 		for _, f := range src.fields {
@@ -278,7 +283,21 @@ func (p provider) find(src retirementSource) []sourceSpan {
 	if p.Match == "config-key" {
 		return configKey(src.text, p.Value)
 	}
-	for _, loc := range p.pattern(false).FindAllStringIndex(src.text, -1) {
+	pattern := p.pattern(false)
+	if p.Match == "literal" {
+		// Adjacent occurrences can share a delimiter. Count and mask only
+		// the captured literal, leaving its trailing delimiter for the next hit.
+		for offset := 0; offset < len(src.text); {
+			loc := pattern.FindStringSubmatchIndex(src.text[offset:])
+			if loc == nil {
+				break
+			}
+			hits = append(hits, sourceSpan{offset + loc[2], offset + loc[3]})
+			offset += loc[3]
+		}
+		return hits
+	}
+	for _, loc := range pattern.FindAllStringIndex(src.text, -1) {
 		hits = append(hits, sourceSpan{loc[0], loc[1]})
 	}
 	return hits
@@ -301,7 +320,7 @@ func (s selector) pattern(consumer bool) *regexp.Regexp {
 	case "literal":
 		// Allow gofmt alignment between a field and its value.
 		value = strings.ReplaceAll(value, " ", `[ \t]+`)
-		return regexp.MustCompile(`(?:^|[^\w.-])` + value + `(?:$|[^\w-])`)
+		return regexp.MustCompile(`(?:^|[^\w.-])(` + value + `)(?:$|[^\w-])`)
 	default: // symbol
 		return regexp.MustCompile(`\b` + value + `\b`)
 	}
@@ -352,8 +371,6 @@ func retirementBase(t *testing.T, root string) retirementLedger {
 	if retirementGit(t, root, "ls-tree", base, "--", retirementFile) == "" {
 		return retirementLedger{}
 	}
-	// Carry exact selectors only across actual Git renames. A new file
-	// with a similar key cannot replace a deleted target by editing the ledger.
 	l, err := decodeRetirementsBase([]byte(retirementGit(t, root, "show", base+":"+retirementFile)))
 	if err != nil {
 		t.Fatalf("merge base %s: %v", base, err)
@@ -397,13 +414,17 @@ func retirementSources(t *testing.T, root string, l retirementLedger) retirement
 	t.Helper()
 	files := map[string]bool{}
 	args := []string{"grep", "-I", "-l", "-z", "-F", "--untracked", "--exclude-standard"}
-	for _, p := range l.Keep {
-		files[p.File] = true
-	}
-	for _, r := range l.Items {
-		for _, p := range r.Providers {
+	addProviders := func(targets []provider) {
+		for _, p := range targets {
 			files[p.File] = true
+			if p.MovedFrom != nil {
+				files[p.MovedFrom.File] = true
+			}
 		}
+	}
+	addProviders(l.Keep)
+	for _, r := range l.Items {
+		addProviders(r.Providers)
 		for _, s := range r.Consumers {
 			args = append(args, "-e", s.needle())
 		}
@@ -664,8 +685,40 @@ func (l retirementLedger) byID(id string) retirement {
 	return retirement{}
 }
 
+// Match each base target once within keep or the same retirement ID.
+// After a move lands, its destination is the next merge base's protected site.
+func retainsProviders(now, old []provider, removed bool) bool {
+	pending := make(map[providerSite]*providerSite, len(old))
+	for _, p := range old {
+		pending[p.providerSite] = p.MovedFrom
+	}
+	seen := map[providerSite]bool{}
+	for _, p := range now {
+		dst := p.providerSite
+		dst.Count = max(1, dst.Count)
+		if seen[dst] {
+			return false
+		}
+		seen[dst] = true
+
+		from, previous := p.MovedFrom, pending[p.providerSite]
+		if from == nil || previous != nil && *previous == *from {
+			delete(pending, p.providerSite)
+			continue
+		}
+		if _, ok := pending[*from]; !ok || removed || max(from.Count, 1) != dst.Count {
+			return false
+		}
+		if from.Match == "json-key" && (p.selector != from.selector || p.Symbol != from.Symbol) {
+			return false
+		}
+		delete(pending, *from)
+	}
+	return len(pending) == 0
+}
+
 func (l retirementLedger) checkBase(base retirementLedger) error {
-	if !retains(l.Keep, base.Keep) {
+	if !retainsProviders(l.Keep, base.Keep, false) {
 		return fmt.Errorf("lost permanent compatibility target")
 	}
 	for _, old := range base.Items {
@@ -677,10 +730,15 @@ func (l retirementLedger) checkBase(base retirementLedger) error {
 			old.Requires.VerifiedBridge && !r.Requires.VerifiedBridge ||
 			!retains(r.Requires.After, old.Requires.After) || !retains(r.Requires.Evidence, old.Requires.Evidence):
 			return fmt.Errorf("%s: weakened retirement requirements", old.ID)
-		case !retains(r.Providers, old.Providers) || !retains(r.Consumers, old.Consumers):
+		case !retains(r.Consumers, old.Consumers):
 			return fmt.Errorf("%s: lost retirement target", old.ID)
 		case old.State == "removed" && (r.State != "removed" || r.RemovedIn != old.RemovedIn || !retains(r.Evidence, old.Evidence)):
 			return fmt.Errorf("%s: changed removal record", old.ID)
+		}
+	}
+	for _, r := range l.Items {
+		if !retainsProviders(r.Providers, base.byID(r.ID).Providers, r.State == "removed") {
+			return fmt.Errorf("%s: lost retirement target", r.ID)
 		}
 	}
 	return nil
@@ -725,6 +783,15 @@ func (a retirementReport) ready() bool {
 // contain a caller, or a value explicitly retained for rollback.
 func checkProviders(tree retirementTree, targets []provider, removed bool, exclude map[string][]sourceSpan) error {
 	for _, p := range targets {
+		if from := p.MovedFrom; from != nil {
+			src, ok := tree[from.File]
+			if !ok {
+				return fmt.Errorf("missing source file for move from %s", from)
+			}
+			if hits := from.find(src); len(hits) != 0 {
+				return fmt.Errorf("moved from %s found %d, want 0", from, len(hits))
+			}
+		}
 		hits := p.find(tree[p.File])
 		want := max(p.Count, 1)
 		if removed {
@@ -738,7 +805,7 @@ func checkProviders(tree retirementTree, targets []provider, removed bool, exclu
 	return nil
 }
 
-func (p provider) String() string {
+func (p providerSite) String() string {
 	name := strings.Trim(p.Type+"."+p.Symbol, ".")
 	return strings.TrimSpace(fmt.Sprintf("%s %s %q %s", p.File, p.Match, p.Value, name))
 }
@@ -900,7 +967,7 @@ func TestRetirementFieldIdentity(t *testing.T) {
 		return retirementTree{file: s}
 	}
 	key := selector{"json-key", "todos_v2"}
-	field := provider{File: file, selector: key, Type: "View", Symbol: "TodosV2"}
+	field := provider{providerSite: providerSite{File: file, selector: key, Type: "View", Symbol: "TodosV2"}}
 	keep := field
 	keep.Type = "Settings"
 	l := exampleLedger(t)
@@ -976,7 +1043,7 @@ const list = "GET /api/v1/todos"`)
 	}
 	wantRejection(t, current.checkBase(base), "missing retirement record")
 	originalLedger := exampleLedger(t)
-	originalLedger.Keep = []provider{{File: original, selector: selector{"symbol", "ChannelExpectedRevision"}}}
+	originalLedger.Keep = []provider{{providerSite: providerSite{File: original, selector: selector{"symbol", "ChannelExpectedRevision"}}}}
 	wantRejection(t, base.checkBase(originalLedger), "lost permanent")
 	originalLedger = exampleLedger(t)
 	originalLedger.Items[0].State, originalLedger.Items[0].RemovedIn = "removed", "v1.1.0"
@@ -1117,9 +1184,10 @@ func TestRetirementSelectors(t *testing.T) {
 		{"config-key", "assistant.legacy.enabled", `{"assistant":{"other":{"enabled":true}},"assistant.legacy.enabled":1}`, 0},
 		{"symbol", "TodosV2", "OldTodosV2 TodosV2 TodosV2QuietHours", 1},
 		{"literal", "--old-mode", "--old-mode-extra --old-mode=off", 1},
+		{"literal", "v.decode()", "v.decode()\nv.decode()", 2},
 		{"route", "GET /api/v1/todos", `"POST /api/v1/todos" "GET /api/v1/todos" "GET /api/v1/todos/places"`, 1},
 	} {
-		p := provider{selector: selector{tc.match, tc.value}}
+		p := providerSite{selector: selector{tc.match, tc.value}}
 		if n := len(p.find(retirementSource{text: tc.text})); n != tc.count {
 			t.Errorf("%+v: got %d", tc, n)
 		}

@@ -26,22 +26,49 @@
     {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "TodosV2DigestWindowMinutes:", "count": 1},
     {"file": "server/internal/assistant/profile_write.go", "match": "literal", "value": "v.setAttentionDigest(*in.TodosV2DigestWindowMinutes", "count": 1},
     {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "todos_v2", "type": "Settings", "symbol": "TodosV2"},
-    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "integrations_v2", "type": "Settings", "symbol": "IntegrationsV2"},
-    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "settings_v2", "type": "Settings", "symbol": "SettingsV2"},
-    {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "tasks_kernel", "type": "Settings", "symbol": "TasksKernel"},
+    {
+      "file": "server/internal/assistant/settings/retired/settings.go", "match": "json-key", "value": "integrations_v2", "type": "stored", "symbol": "IntegrationsV2",
+      "moved_from": {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "integrations_v2", "type": "Settings", "symbol": "IntegrationsV2"}
+    },
+    {
+      "file": "server/internal/assistant/settings/retired/settings.go", "match": "json-key", "value": "settings_v2", "type": "stored", "symbol": "SettingsV2",
+      "moved_from": {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "settings_v2", "type": "Settings", "symbol": "SettingsV2"}
+    },
+    {
+      "file": "server/internal/assistant/settings/retired/settings.go", "match": "json-key", "value": "tasks_kernel", "type": "stored", "symbol": "TasksKernel",
+      "moved_from": {"file": "server/internal/assistant/profile.go", "match": "json-key", "value": "tasks_kernel", "type": "Settings", "symbol": "TasksKernel"}
+    },
     {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "settingshape.Preserving[Settings]", "count": 1},
-    {"file": "server/internal/assistant/profile.go", "match": "symbol", "value": "UnmarshalLabsPreference", "count": 1},
-    {"file": "server/internal/assistant/profile.go", "match": "symbol", "value": "MarshalLabsPreference", "count": 1},
-    {"file": "server/internal/assistant/settings/copy.go", "match": "symbol", "value": "UnmarshalLabsPreference", "count": 1},
-    {"file": "server/internal/assistant/settings/copy.go", "match": "symbol", "value": "MarshalLabsPreference", "count": 1},
+    {
+      "file": "server/internal/assistant/settings/retired/settings.go", "match": "literal", "value": "func (p *preference) UnmarshalJSON(data []byte) error", "count": 1,
+      "moved_from": {"file": "server/internal/assistant/profile.go", "match": "symbol", "value": "UnmarshalLabsPreference", "count": 1}
+    },
+    {
+      "file": "server/internal/assistant/settings/retired/settings.go", "match": "literal", "value": "func (p preference) MarshalJSON() ([]byte, error)", "count": 1,
+      "moved_from": {"file": "server/internal/assistant/profile.go", "match": "symbol", "value": "MarshalLabsPreference", "count": 1}
+    },
+    {
+      "file": "server/internal/assistant/settings/retired/settings.go", "match": "literal", "value": "*p = preference{saved: enabled != nil, on: enabled != nil && *enabled}", "count": 1,
+      "moved_from": {"file": "server/internal/assistant/settings/copy.go", "match": "symbol", "value": "UnmarshalLabsPreference", "count": 1}
+    },
+    {
+      "file": "server/internal/assistant/settings/retired/settings.go", "match": "literal", "value": "return json.Marshal(p.on)", "count": 1,
+      "moved_from": {"file": "server/internal/assistant/settings/copy.go", "match": "symbol", "value": "MarshalLabsPreference", "count": 1}
+    },
     {"file": "server/internal/assistant/integrationscompat/integrations_compat.go", "match": "symbol", "value": "ChannelExpectedRevision", "count": 1},
     {"file": "server/internal/assistant/channels_routes.go", "match": "symbol", "value": "ChannelExpectedRevision", "count": 1},
     {"file": "server/internal/assistant/start.go", "match": "literal", "value": "params[\"settings_v2\"]", "count": 1},
     {"file": "server/internal/node/node.go", "match": "json-key", "value": "settings_v2", "count": 1},
     {"file": "server/internal/node/node.go", "match": "symbol", "value": "SettingsV2", "count": 3},
     {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.TodosV2 = nil", "count": 1},
-    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.IntegrationsV2 = nil", "count": 1},
-    {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.SettingsV2 = labsPreference{}", "count": 1},
+    {
+      "file": "server/internal/assistant/settings/retired/settings.go", "match": "literal", "value": "s.v.IntegrationsV2 = preference{}, nil", "count": 1,
+      "moved_from": {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.IntegrationsV2 = nil", "count": 1}
+    },
+    {
+      "file": "server/internal/assistant/settings/retired/settings.go", "match": "literal", "value": "func (s *Settings) Hide() { s.v.SettingsV2,", "count": 1,
+      "moved_from": {"file": "server/internal/assistant/profile.go", "match": "literal", "value": "v.SettingsV2 = labsPreference{}", "count": 1}
+    },
     {"file": "server/internal/assistant/service_run.go", "match": "symbol", "value": "retireModelLedPolicy", "count": 1},
     {"file": "server/internal/assistant/orchestration_policy.go", "match": "symbol", "value": "RetireStoredModelLed", "count": 1},
     {"file": "server/internal/assistant/settings/model_led_retired.go", "match": "symbol", "value": "RetireStoredModelLed", "count": 1},

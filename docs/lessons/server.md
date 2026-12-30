@@ -291,6 +291,13 @@ context error. The ref stayed, its commit was gone, and every `git fetch` (`bad 
 - A `reference-transaction` hook that waits in `prepared` (lock held) or `committed` (ref written) puts a test exactly
   at either point without sleeping.
 
+## Check both ends of a compatibility move (#34278)
+
+A saved setting can round-trip correctly while the retirement guard still points to the old file.
+Scan that file explicitly even after its last target moves out. A consumer search can miss it, making
+a surviving declaration look like zero matches. Follow the [retirement checks](../protocol/rolling-upgrade-compatibility.md#retirement-checks)
+and verify the new selector still fails when its target disappears.
+
 ## Test what a rollback writer leaves behind (#31852)
 
 A successful reopen misses writes made by the previous release. Exercise its update and delete paths against
