@@ -6,6 +6,7 @@ import { formatList, t } from "../../../i18n";
 import { agentRoute, agentRowOpen, setPersonalAgentsFilteredIds, setPersonalAgentsQuery, takeDraftAlong } from "../../../lib/agent-bot";
 import { awaitsReply, justFinished, sessionSource, sourceName } from "../../../lib/agent-groups";
 import { arrangeSessions, isDefaultView, refreshAgentSessions, removeSection, togglePin, totalUnread, updateAgentPrefs, useAgentList, useAgentPrefs, type AgentSession } from "../../../lib/agents";
+import { composing } from "../../../lib/send-history";
 import { stateCount, stateName } from "../../../lib/state-labels";
 import { useAgentRowStyle } from "../../../lib/agents-display";
 import { useAgentNaming } from "../../../lib/agent-naming";
@@ -1543,7 +1544,9 @@ const LegacyPersonalAgents = memo(function LegacyPersonalAgents({ reg, hover, ac
           value={q}
           onChange={(e) => setQ(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Escape") {
+            if (e.key === "Escape" && !e.defaultPrevented && !composing(e.nativeEvent)) {
+              e.preventDefault();
+              e.stopPropagation();
               setQ("");
               setSearching(false);
             }

@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import type { BackgroundTask, Item, Session, UndeliveredMessage } from "../../lib/types";
 import { ComposerSurfaceContext } from "../../lib/composer-collapse";
+import { refreshAgentSessions, resetAgents } from "../../lib/agents";
+import { PersonalAgents } from "../shell/navigation/SidebarRows";
 import { NARROW } from "../../lib/viewport";
 
 await initI18n("zh-Hans");
@@ -158,6 +160,7 @@ afterEach(async () => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   store.reset();
+  resetAgents();
   vi.unstubAllGlobals();
 });
 
@@ -167,6 +170,10 @@ describe("Escape ownership", () => {
     interrupts.length = 0;
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
+      if (url.endsWith("/agents")) return Response.json({ sources: [{ source: "example", enabled: true, accounts: [{ accountId: "example", provider: "example" }] }] });
+      if (url.endsWith("/agents/sessions")) return Response.json({ sessions: [{
+        id: "example:agent", source: "example", sessionKey: "agent", provider: "example", title: "Example", canSend: true, unreadCount: 0, rankTimeMs: 1,
+      }] });
       if (url.endsWith("/interrupt")) interrupts.push(url);
       return Response.json({});
     }));
@@ -187,6 +194,38 @@ describe("Escape ownership", () => {
     await act(async () => root.render(<>{pane("c1", false)}{pane("c2", true)}</>));
     await flush();
   };
+
+  it.each(["split", "standalone"])("Escape clears and closes personal agent search without stopping a %s reply", async (mode) => {
+    await refreshAgentSessions();
+    await act(async () => root.render(<>
+      <aside><PersonalAgents reg={() => () => {}} hover={() => {}} activeKey="" go={() => () => {}} /></aside>
+      {mode === "split" ? <>{pane("c1", false)}{pane("c2", true)}</> : <ChatView mid="hub" sid="c1" />}
+    </>));
+    await flush();
+    const sidebar = host.querySelector("aside")!;
+    const open = () => act(() => sidebar.querySelector<HTMLButtonElement>(`button[aria-label="${t("sidebar.search_personal")}"]`)!.click());
+    open();
+    const input = sidebar.querySelector("input")!;
+    expect(document.activeElement).toBe(input);
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "missing");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(sidebar.textContent).toContain(t("sidebar.no_match"));
+    for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+      const key = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...ime });
+      act(() => { input.dispatchEvent(key); });
+      expect(key.defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe("missing");
+    }
+    pressEscape(input);
+    await flush();
+    expect(sidebar.querySelector("input")).toBeNull();
+    open();
+    expect(sidebar.querySelector("input")!.value).toBe("");
+    expect(interrupts).toEqual([]);
+  });
 
   it("interrupts only the selected pane when focus is outside both working chats", async () => {
     await split();
