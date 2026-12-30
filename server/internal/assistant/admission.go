@@ -76,6 +76,7 @@ type admissionBook struct {
 	resourceLockClaims map[[2]string]int // by (canonical machine, normalized resource lock)
 	reservations       loadadmit.Reservations
 	loads              loadadmit.LoadHistory
+	wake               placementrank.WakeSignal
 }
 
 func (s *Service) groupClaims(groupName string) int {
@@ -100,14 +101,17 @@ func (s *Service) tryClaimGroup(group string, active, capVal int) (func(), int, 
 	var done bool
 	release := func() {
 		s.admission.mu.Lock()
-		defer s.admission.mu.Unlock()
 		if done {
+			s.admission.mu.Unlock()
 			return
 		}
 		done = true
 		if s.admission.groupClaims[group] > 0 {
 			s.admission.groupClaims[group]--
 		}
+		s.admission.mu.Unlock()
+		s.admission.wake.Signal()
+		s.wakePendingPlacement()
 	}
 	return release, inFlight, true
 }
@@ -344,24 +348,31 @@ type rankedAdmissionCandidate struct {
 }
 
 func (s *Service) rankedAdmissionCandidates(ctx context.Context, except string, suitable func(Device) bool, workload ...string) []rankedAdmissionCandidate {
+	var fn func(context.Context, Device) bool
+	if suitable != nil {
+		fn = func(_ context.Context, d Device) bool { return suitable(d) }
+	}
+	return rankedAdmissionCandidatesWithCtx(ctx, s, except, fn, workload...)
+}
+
+func rankedAdmissionCandidatesWithCtx(ctx context.Context, s *Service, except string, suitable func(context.Context, Device) bool, workload ...string) []rankedAdmissionCandidate {
 	if s.devs == nil {
 		return nil
 	}
-	cfg := s.admissionSettings(ctx)
-	var candidates []rankedAdmissionCandidate
+	cfg, p, wl, now := s.admissionSettings(ctx), placementOf(ctx), placementrank.ResolveWorkloadArg(workload...), s.placementNow()
+	type localSurvivor struct {
+		d     Device
+		score placementrank.CandidateScore
+		child *placement
+	}
+	var survivors, rejected []localSurvivor
 	for _, d := range s.devices(ctx) {
 		if d.ID == except {
 			continue
 		}
-		p := placementOf(ctx)
-		if p != nil {
-			p.candidate(d.ID)
-		}
+		p.candidate(d.ID)
 		if !d.Reachable {
 			p.hit(d.ID, "offline", nil)
-			continue
-		}
-		if suitable != nil && !suitable(d) {
 			continue
 		}
 		facts, managed, why := s.machineFacts(d.ID)
@@ -373,13 +384,18 @@ func (s *Service) rankedAdmissionCandidates(ctx context.Context, except string, 
 			p.violation(d.ID, why)
 			continue
 		}
-		lim := s.limitsForAt(ctx, s.placementNow(), d.ID, "", "", cfg)
-		lim = lim.WithWorkload(placementrank.ResolveWorkloadArg(workload...))
-		lim = lim.ForRecommendation(recommendMinMemoryBytes)
+		var child *placement
+		if p != nil {
+			child = &placement{ID: p.ID, startable: p.startable}
+		}
+		lim := s.limitsForAt(ctx, now, d.ID, "", "", cfg).WithWorkload(wl).ForRecommendation(recommendMinMemoryBytes)
 		s.admission.mu.Lock()
 		claims := s.admission.machineClaims[d.ID]
 		s.admission.mu.Unlock()
 		if s.machineViolationWith(p, d.ID, lim, claims) != nil {
+			if p != nil && suitable != nil {
+				rejected = append(rejected, localSurvivor{d: d, child: child})
+			}
 			continue
 		}
 		working := 0
@@ -392,17 +408,52 @@ func (s *Service) rankedAdmissionCandidates(ctx context.Context, except string, 
 		if !ok {
 			continue
 		}
-		score = score.WithDynamicResult(s.dynamicSlots(d.ID, facts, lim, claims), facts.MemTotal(), facts.OS())
-		score = placementrank.ApplyContextManifestBonus(ctx, s.devs, d.ID, score)
+		score = placementrank.ApplyContextManifestBonus(ctx, s.devs, d.ID, score.WithDynamicResult(s.dynamicSlots(d.ID, facts, lim, claims), facts.MemTotal(), facts.OS()))
 		if p != nil {
 			c := p.candidate(d.ID)
 			loadRate, avail, ratio, act := score.LoadPerCore(), facts.Available(), score.SlotRatio(), working
 			c.LoadPerCore, c.FreeBytes, c.DiskFreeBytes, c.WorkingAgents, c.SlotRatio = &loadRate, &avail, facts.DiskFree(), &act, &ratio
 		}
-		candidates = append(candidates, rankedAdmissionCandidate{d: d, score: score})
+		survivors = append(survivors, localSurvivor{d: d, score: score, child: child})
 	}
-	placementrank.SortRankedCandidates(candidates, admissionline.DynamicSlotsMode(cfg), placementrank.ResolveWorkloadArg(workload...), admissionline.ResolveAdaptivePlacement(cfg), func(c *rankedAdmissionCandidate) *placementrank.CandidateScore { return &c.score })
+	evalProbes := func(list []localSurvivor) []bool {
+		res := placementrank.EvaluateCandidates(ctx, placementrank.DefaultProbeConcurrency, list, func(probeCtx context.Context, _ int, item localSurvivor) bool {
+			if item.child != nil {
+				probeCtx = context.WithValue(probeCtx, placementKey{}, item.child)
+			}
+			return suitable(probeCtx, item.d)
+		})
+		for _, item := range list {
+			if p != nil {
+				p.mergeFrom(item.child)
+			}
+		}
+		return res
+	}
+	var passed []bool
+	if suitable != nil && len(survivors) > 0 {
+		passed = evalProbes(survivors)
+	}
+	var candidates []rankedAdmissionCandidate
+	for i, item := range survivors {
+		if passed == nil || passed[i] {
+			candidates = append(candidates, rankedAdmissionCandidate{d: item.d, score: item.score})
+		}
+	}
+	if len(candidates) == 0 && len(rejected) > 0 && suitable != nil && p != nil {
+		evalProbes(rejected)
+	}
+	placementrank.SortRankedCandidates(candidates, admissionline.DynamicSlotsMode(cfg), wl, admissionline.ResolveAdaptivePlacement(cfg), func(c *rankedAdmissionCandidate) *placementrank.CandidateScore { return &c.score })
 	return candidates
+}
+
+func recommendMachines(ctx context.Context, s *Service, except string, suitable func(context.Context, Device) bool, workload ...string) []Device {
+	candidates := rankedAdmissionCandidatesWithCtx(ctx, s, except, suitable, workload...)
+	out := make([]Device, 0, len(candidates))
+	for _, c := range candidates {
+		out = append(out, c.d)
+	}
+	return out
 }
 
 // admitTaskStart is the gate for startTaskAgent. A fixed task that fails is refused. A flexible task is moved to the
@@ -569,8 +620,8 @@ func (s *Service) claimIfAllowed(ctx context.Context, machineID, direction strin
 	var done bool
 	return func() {
 		s.admission.mu.Lock()
-		defer s.admission.mu.Unlock()
 		if done { // idempotent: link and failure paths can both run
+			s.admission.mu.Unlock()
 			return
 		}
 		done = true
@@ -588,6 +639,9 @@ func (s *Service) claimIfAllowed(ctx context.Context, machineID, direction strin
 				s.admission.groupClaims[group]--
 			}
 		}
+		s.admission.mu.Unlock()
+		s.admission.wake.Signal()
+		s.wakePendingPlacement()
 	}, nil
 }
 
@@ -934,6 +988,7 @@ func (s *Service) compareAdmissionSetting(ctx context.Context, expected int64, i
 	s.admission.gen++
 	s.admission.cached, s.admission.at = &cp, time.Now()
 	s.admission.mu.Unlock()
+	s.admission.wake.Signal()
 	s.wakePendingPlacement()
 	return true, nil
 }

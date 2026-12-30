@@ -155,8 +155,9 @@ func (s *Service) machinePlacementReviewer(ctx context.Context, cfg AdmissionSet
 }
 
 func (s *Service) machinePlacementRecommendations(ctx context.Context, snaps []machineResourceSnapshot, excludeSpaces bool) []assistantwire.MachinePlacementRecommendation {
-	inputs := placementrank.ApplyGeneralDedicatedIsolation(snaps, placementrank.BuildRecommendationInputs(snaps, excludeSpaces, s.machinePlacementReviewer(ctx, s.admissionSettings(ctx))))
-	return placementrank.BuildScopedRecommendations(inputs, s.lang(ctx), excludeSpaces)
+	cfg := s.admissionSettings(ctx)
+	inputs := placementrank.ApplyGeneralDedicatedIsolation(snaps, placementrank.BuildRecommendationInputs(snaps, excludeSpaces, s.machinePlacementReviewer(ctx, cfg)))
+	return placementrank.BuildScopedRecommendationsWithMode(inputs, s.lang(ctx), excludeSpaces, admissionline.DynamicSlotsMode(cfg))
 }
 
 func (s *Service) dispatchPlacementRecommendations(ctx context.Context, snaps []machineResourceSnapshot, excludeSpaces bool, req assistantwire.PlacementRecommendRequest) assistantwire.PlacementRecommendResponse {
@@ -177,7 +178,7 @@ func (s *Service) dispatchPlacementRecommendations(ctx context.Context, snaps []
 		assistantWorkspace,
 		func(ctx context.Context, machine, dir string) string {
 			return s.taskDirectoryStatus(context.WithValue(ctx, placementKey{}, probe), machine, dir)
-		}).WithAdaptivePlacement(admissionline.ResolveAdaptivePlacement(cfg)).WithManifestObserve(func(machineID string, hits []placementrank.Hit) {
+		}).WithAdaptivePlacement(admissionline.ResolveAdaptivePlacement(cfg)).WithDynamicSlotsMode(admissionline.DynamicSlotsMode(cfg)).WithManifestObserve(func(machineID string, hits []placementrank.Hit) {
 		s.logf("placement manifest_would_exclude machine=%s reasons=%s", machineID, placementrank.FormatHits(hits))
 	})
 	if req.CheckCwd {

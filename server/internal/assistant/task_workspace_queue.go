@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
@@ -208,6 +209,7 @@ type workspaceQueueCandidate struct {
 	conversation string
 	task         PlanTask
 	todo         Todo
+	prevQueue    *TaskQueue
 }
 
 // drainWorkspaceQueue is called when the folder cwd on machine may have been let go. Occupancy is folder overlap
@@ -334,13 +336,15 @@ func (w *workspaceQueueCandidate) Ready(ctx context.Context, machine string) boo
 }
 
 func (w *workspaceQueueCandidate) SaveClaim(ctx context.Context) bool {
-	claimed := *w.task.Queue
+	prev := *w.task.Queue
+	claimed := prev
 	claimed.Claimed = true
 	claimed.Blockers = nil
 	claimed.NextAt = time.Now().UTC()
 	if !w.s.replaceTaskQueue(ctx, w.task, &claimed, queueCAS) {
 		return false
 	}
+	w.prevQueue = &prev
 	w.task.Queue = &claimed
 	return true
 }
@@ -354,8 +358,23 @@ func (w *workspaceQueueCandidate) ShowOwner(ctx context.Context, machine, id, ti
 
 func (w *workspaceQueueCandidate) Start(ctx context.Context, machine string, finished func()) {
 	t := w.task
+	prev := w.prevQueue
+	if prev == nil && t.Queue != nil {
+		prevCopy := *t.Queue
+		prevCopy.Claimed = false
+		prev = &prevCopy
+	}
+	attempted := &atomic.Bool{}
+	t.launchAttempted = attempted
 	w.s.logf("task %s: workspace %s on %s is free; dequeuing FIFO waiter", t.TodoID, t.Queue.Workspace.Path, machine)
-	w.s.startPlanTaskAsync(t.planID, w.conversation, t.planIndex, t, t.Queue.Retry, finished)
+	w.s.startPlanTaskAsync(t.planID, w.conversation, t.planIndex, t, t.Queue.Retry, func() {
+		if finished != nil {
+			finished()
+		}
+		if prev != nil {
+			releaseOrphanedQueueClaim(w.s, t, *prev, attempted.Load())
+		}
+	})
 }
 
 // onTodoWorkspaceReleased handles a to-do that completed, was accepted/cancelled, failed, or was deleted:

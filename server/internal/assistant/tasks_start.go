@@ -1360,9 +1360,17 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 	defer runOnDone()
 	ctx, cancel := context.WithTimeout(context.Background(), t.planStartTimeout())
 	defer cancel()
-	// Release the held slot on every exit, including the early returns below.
+	// Register cleanup for admission slot, workspace occupancy, onDone, and start claim before queuePlanTodo
+	// so early returns after ErrTodoStateConflict or transient store failures never leak workspace reservations.
 	admissionOnce := admissionline.NewReleaseOnce(&t.admissionRelease)
-	defer admissionOnce.Release()
+	release := sync.OnceFunc(func() {
+		admissionOnce.Release()
+		s.releaseTaskWorkspace(t.TodoID)
+		runOnDone()
+		// A standing hold can be started from its broadcast before this goroutine returns.
+		s.tasks.starts.Finish(t.startClaim, proto.Session{}, false)
+	})
+	defer release()
 	if t.RequestGate != "" {
 		queued := t.Queue
 		if !s.claimRequestStart(ctx, &t) {
@@ -1401,7 +1409,9 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		// longer waits for this start: another manager on the same database closed it or linked its Agent. The
 		// refusal above comes before the start's own check (checkClaimedGatewayStart in startTaskAgent), and a
 		// conflict alone can also be a write that raced this one, so the durable check decides.
-		if t.Queue != nil && (errors.Is(err, db.ErrTodoRunChanged) || errors.Is(err, db.ErrTodoPutOff) || errors.Is(s.checkClaimedGatewayStart(ctx, t), errGatewayTaskHandled)) {
+		if t.Queue != nil && (errors.Is(err, db.ErrTodoRunChanged) || errors.Is(err, db.ErrTodoPutOff) ||
+			(errors.Is(err, db.ErrTodoStateConflict) && t.Queue.Key != requestGateKey && t.Queue.Key != blockerWaitQueueKey && t.run != nil) ||
+			errors.Is(s.checkClaimedGatewayStart(ctx, t), errGatewayTaskHandled)) {
 			s.replaceTaskQueue(ctx, t, nil, queueCAS)
 		}
 		s.logf("task %s: dispatch round: %v", t.TodoID, err)
@@ -1410,14 +1420,6 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		}
 		return
 	}
-	release := sync.OnceFunc(func() {
-		admissionOnce.Release()
-		s.releaseTaskWorkspace(t.TodoID)
-		runOnDone()
-		// A standing hold can be started from its broadcast before this goroutine returns.
-		s.tasks.starts.Finish(t.startClaim, proto.Session{}, false)
-	})
-	defer release()
 	restoreStage := t.Queue != nil && !t.roleInitial && t.ReuseTodo == "" && t.RolePipeline != nil && t.RolePipeline.Enabled && s.rolePipelineOn(ctx)
 	if startsWithPersonalAgent(t) || restoreStage {
 		p, err := s.loadRolePipeline(ctx, t.TodoID)

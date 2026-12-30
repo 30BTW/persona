@@ -207,7 +207,16 @@ func (s *Service) admissionWaitSignalHolds(ctx context.Context, t Todo, g superv
 
 // admissionQueueLoop retries queued starts until they pass the gate or exceed the queue bounds.
 func (s *Service) admissionQueueLoop(ctx context.Context) {
-	s.tasks.admissionClaimsRecovered.Loop(ctx, admissionQueueSweep, taskFailTimeout, s.tasks.recoverBefore, s.recoverAdmissionQueueClaims, s.sweepAdmissionQueue, s.logf)
+	placementrank.RunDurationWakeLoop(ctx, s.admission.wake.Chan(), admissionQueueSweep, func(c context.Context) time.Duration {
+		if !s.tasks.admissionClaimsRecovered.Load() {
+			rctx, cancel := context.WithTimeout(c, taskFailTimeout)
+			if err := s.recoverAdmissionQueueClaims(rctx, s.tasks.recoverBefore); err != nil {
+				s.logf("admission queue: recover stale claims: %v", err)
+			}
+			cancel()
+		}
+		return placementrank.NextWakeDelay(s.taskMetaNow(), s.sweepAdmissionQueueDue(c), admissionQueueSweep)
+	})
 }
 
 // Specialized waits and no-replay launches retain their own recovery policy.
@@ -260,17 +269,21 @@ func (s *Service) recoverAdmissionQueueClaimsIn(ctx context.Context, plans []*Ta
 	})
 }
 
-// sweepAdmissionQueue runs one pass: due retries start again, over-bounds waits fail for good, and tasks whose todo
-// ended while queued simply drop their queue.
 func (s *Service) sweepAdmissionQueue(ctx context.Context) {
-	cctx, cancel := context.WithTimeout(ctx, taskFailTimeout)
-	defer cancel()
-	if err := s.ensureTodosLoaded(cctx); err != nil {
+	_ = s.sweepAdmissionQueueDue(ctx)
+}
+
+// sweepAdmissionQueueDue runs one pass with per-entry bounded contexts and returns the earliest
+// future NextAt among open admission entries so admissionQueueLoop avoids rigid 60s lag.
+func (s *Service) sweepAdmissionQueueDue(ctx context.Context) time.Time {
+	listCtx, listCancel := placementrank.ProbeContext(ctx)
+	if err := s.ensureTodosLoaded(listCtx); err != nil {
+		listCancel()
 		s.logf("admission queue: load todos: %v", err)
-		return
+		return time.Time{}
 	}
 	now := time.Now().UTC()
-	boostOn := prioritizeOwnerRequestsOf(s.settings(cctx))
+	boostOn := prioritizeOwnerRequestsOf(s.settings(listCtx))
 	type queuedEntry struct {
 		plan *TaskPlan
 		idx  int
@@ -278,7 +291,7 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 		todo Todo
 	}
 	var entries []queuedEntry
-	for _, p := range s.queueCandidatePlans(cctx) {
+	for _, p := range s.queueCandidatePlans(listCtx) {
 		if p.State != planStarted {
 			continue
 		}
@@ -289,6 +302,7 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 			}
 		}
 	}
+	listCancel()
 	if boostOn && len(entries) > 1 {
 		slices.SortStableFunc(entries, func(a, b queuedEntry) int {
 			return autonomy.CompareAdmissionQueueEntry(true,
@@ -296,89 +310,102 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 				b.todo.OwnerRequested, b.todo.OwnerPriorityOverride, b.todo.Priority, b.pt.Queue.QueuedAt, b.plan.CreatedAt, b.plan.ID, b.idx, b.pt.TodoID)
 		})
 	}
-	for _, e := range entries {
-		p, i, pt := e.plan, e.idx, e.pt
-		q := pt.Queue
-		todo, ok, loaded, readErr := s.todoNowResult(cctx, pt.TodoID)
-		if readErr != nil {
-			s.logf("task %s: admission queue: read todo: %v", pt.TodoID, readErr)
-			continue
+	var nextWake time.Time
+	recordWake := func(at time.Time) {
+		if !at.IsZero() && at.After(now) && (nextWake.IsZero() || at.Before(nextWake)) {
+			nextWake = at
 		}
-		if loaded && (!ok || todo.DoneAt != nil || todo.Cancelled()) {
-			if q.Key == pendingPlacementQueueKey {
-				s.placementSched.cooldowns.ClearTask(pt.TodoID)
-			}
-			if err := s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) { t.Queue = nil }); err != nil {
-				s.logf("task %s: admission queue: clear ended task: %v", pt.TodoID, err)
-			}
-			continue
-		}
-		s.noticeLongPrerequisiteQueue(cctx, p, pt, now)
-		if pt.reconnectQueued() {
-			s.sweepReconnectStart(cctx, p, i, pt, now)
-			continue
-		}
-		if q.Key == workspaceQueueKey || q.Key == pendingPlacementQueueKey {
-			continue
-		}
-		if q.Key == budgetPauseQueueKey {
-			if !q.Claimed {
-				wakeBudgetPausedTask(s, cctx, p, i, pt, false)
-			}
-			continue
-		}
-		if q.Gateway != nil {
-			s.retryGatewayWait(cctx, p, i, pt, now)
-			continue
-		}
-		if q.Claimed {
-			continue
-		}
-		if q.NextAt.After(now) && !s.admissionLineClear(cctx, now, pt, q) {
-			continue
-		}
-		if stopLossCtrl(s).Evaluate(stopLossTarget(s, cctx, pt.TodoID, "", pt.Machine, pt.Launcher, pt.Model, "")).DrainsNewOnly() {
-			continue
-		}
-		if db.TodoPutOff(todo.SomedayUntil) || pt.RequestGate != "" && todo.ReopenedAt != nil && todo.ReopenedAt.After(q.QueuedAt) {
-			if err := s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) { t.Queue = nil }); err != nil {
-				s.logf("task %s: admission queue: clear ended task: %v", pt.TodoID, err)
-			}
-			continue
-		}
-		// Notify once per uncapped capacity stretch; the fingerprint and durable dedupe cover sweeps and restarts.
-		if admissionline.CapacityRefusal(q.Key) && now.Sub(q.QueuedAt) >= admissionQueueMaxWait {
-			detailKey := "assistant-tasks.admission_queue_waiting_supervision"
-			if !pt.canReroute() {
-				detailKey = "assistant-tasks.admission_queue_supervision"
-			}
-			s.noticeAdmissionWait(cctx, p.ID, pt, *q, now, detailKey)
-		}
-		if s.runtimeBusyExpired(cctx, q, now) {
-			s.failQueuedStart(cctx, p, i, pt, q)
-			continue
-		}
-		readiness, err := s.taskTodoReadiness(cctx, todo, pt)
-		if err != nil {
-			s.logf("task %s: admission queue: read prerequisites: %v", pt.TodoID, err)
-			continue
-		}
-		if pt.RequestGate != "" {
-			s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, q.Retry, nil)
-			continue
-		}
-		if !readiness.ready() {
-			continue
-		}
-		if queueExpired(q, now) {
-			s.failQueuedStart(cctx, p, i, pt, q)
-			continue
-		}
-		s.retryQueuedStart(cctx, p, i, pt)
 	}
-	s.sweepWorkspaceQueues(cctx)
-	budgetRuntime(s).FlushDigest(cctx, now)
-	sweepExpiredStopLoss(s, cctx)
+	for _, e := range entries {
+		func(e queuedEntry) {
+			p, i, pt := e.plan, e.idx, e.pt
+			q := pt.Queue
+			cctx, cancel := placementrank.ProbeContext(ctx)
+			defer cancel()
+			clearEnded := func() {
+				if err := s.patchPlanTask(cctx, p.ID, i, func(t *PlanTask) { t.Queue = nil }); err != nil {
+					s.logf("task %s: admission queue: clear ended task: %v", pt.TodoID, err)
+				}
+			}
+			todo, ok, loaded, readErr := s.todoNowResult(cctx, pt.TodoID)
+			if readErr != nil {
+				s.logf("task %s: admission queue: read todo: %v", pt.TodoID, readErr)
+				return
+			}
+			if loaded && (!ok || todo.DoneAt != nil || todo.Cancelled()) {
+				if q.Key == pendingPlacementQueueKey {
+					s.placementSched.cooldowns.ClearTask(pt.TodoID)
+				}
+				clearEnded()
+				return
+			}
+			s.noticeLongPrerequisiteQueue(cctx, p, pt, now)
+			if pt.reconnectQueued() {
+				s.sweepReconnectStart(cctx, p, i, pt, now)
+				return
+			}
+			if q.Key == workspaceQueueKey || q.Key == pendingPlacementQueueKey {
+				return
+			}
+			if q.Key == budgetPauseQueueKey {
+				if !q.Claimed {
+					wakeBudgetPausedTask(s, cctx, p, i, pt, false)
+				}
+				return
+			}
+			if q.Gateway != nil {
+				s.retryGatewayWait(cctx, p, i, pt, now)
+				return
+			}
+			if q.Claimed {
+				return
+			}
+			if q.NextAt.After(now) && !s.admissionLineClear(cctx, now, pt, q) ||
+				stopLossCtrl(s).Evaluate(stopLossTarget(s, cctx, pt.TodoID, "", pt.Machine, pt.Launcher, pt.Model, "")).DrainsNewOnly() {
+				recordWake(q.NextAt)
+				return
+			}
+			if db.TodoPutOff(todo.SomedayUntil) || pt.RequestGate != "" && todo.ReopenedAt != nil && todo.ReopenedAt.After(q.QueuedAt) {
+				clearEnded()
+				return
+			}
+			// Notify once per uncapped capacity stretch; the fingerprint and durable dedupe cover sweeps and restarts.
+			if admissionline.CapacityRefusal(q.Key) && now.Sub(q.QueuedAt) >= admissionQueueMaxWait {
+				detailKey := "assistant-tasks.admission_queue_waiting_supervision"
+				if !pt.canReroute() {
+					detailKey = "assistant-tasks.admission_queue_supervision"
+				}
+				s.noticeAdmissionWait(cctx, p.ID, pt, *q, now, detailKey)
+			}
+			if s.runtimeBusyExpired(cctx, q, now) {
+				s.failQueuedStart(cctx, p, i, pt, q)
+				return
+			}
+			readiness, err := s.taskTodoReadiness(cctx, todo, pt)
+			if err != nil {
+				s.logf("task %s: admission queue: read prerequisites: %v", pt.TodoID, err)
+				return
+			}
+			if pt.RequestGate != "" {
+				s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, q.Retry, nil)
+				return
+			}
+			if !readiness.ready() {
+				return
+			}
+			if queueExpired(q, now) {
+				s.failQueuedStart(cctx, p, i, pt, q)
+				return
+			}
+			s.retryQueuedStart(cctx, p, i, pt)
+		}(e)
+	}
+	wctx, wcancel := placementrank.ProbeContext(ctx)
+	s.sweepWorkspaceQueues(wctx)
+	budgetRuntime(s).FlushDigest(wctx, now)
+	sweepExpiredStopLoss(s, wctx)
+	wcancel()
+	return nextWake
 }
 
 // Check only the original gate line on the current machine, without RPCs or
@@ -418,9 +445,7 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 		lim := s.limitsForAt(ctx, now, pt.Machine, direction, pt.Project, cfg)
 		return admissionline.DirectionLineClear(s.directionInFlight(ctx, direction), lim.DirectionCap())
 	default:
-		if !admissionline.ResourceRefusal(q.Key) && !slices.Contains([]string{
-			"assistant-tasks.admission_procs", "assistant-tasks.admission_stale", "assistant-tasks.admission_no_metrics",
-			"assistant-tasks.admission_no_cores", "assistant-tasks.admission_memory_ambiguous"}, q.Key) {
+		if !placementrank.IsMachineResourceGateKey(q.Key) {
 			return false
 		}
 		if gateOff {
@@ -467,13 +492,13 @@ func (s *Service) retryQueuedStart(ctx context.Context, p *TaskPlan, i int, pt P
 	s.logf("task %s: admission queue: retrying start on %s", pt.TodoID, pt.Machine)
 	// The same kind of start the gate refused: a first start that now fails past the gate is told as one (#8092).
 	s.startPlanTaskAsync(p.ID, p.Conversation, i, pt, next.Retry, func() {
-		s.releaseOrphanedQueueClaim(pt, prev, attempted.Load())
+		releaseOrphanedQueueClaim(s, pt, prev, attempted.Load())
 	})
 }
 
 // Compare the exact preflight claim. A launch marker or a later claim
 // makes this cleanup a no-op, even when the earlier callback arrives late.
-func (s *Service) releaseOrphanedQueueClaim(pt PlanTask, prev TaskQueue, launchAttempted bool) {
+func releaseOrphanedQueueClaim(s *Service, pt PlanTask, prev TaskQueue, launchAttempted bool) {
 	if pt.startWithoutReplay() && launchAttempted {
 		return
 	}

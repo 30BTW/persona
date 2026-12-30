@@ -374,10 +374,14 @@ func ApplyAdaptiveRecommendationInputs(inputs []RecommendationInput, workload st
 // otherwise it falls back to the sample's system disk reading. Unreported or ambiguous readings
 // return nil so ranking degrades safely.
 func EffectiveDiskFree(disks []proto.DiskSpace, diskUsed, diskTotal int64) (free, total *int64, mount string) {
+	workloadOnly := DiskCountsWorkloadHolds(disks)
 	var low *proto.DiskSpace
 	for i := range disks {
 		d := &disks[i]
 		if d.Total <= 0 {
+			continue
+		}
+		if workloadOnly && !DiskHoldsWorkload(*d) {
 			continue
 		}
 		if low == nil || d.Free < low.Free {
@@ -922,6 +926,12 @@ func BuildRecommendations(inputs []RecommendationInput, lang i18n.Lang) []assist
 // redacts global working-session counts from process-limit exclusions so extension and scoped
 // callers cannot infer private-space session counts while preserving real admission eligibility.
 func BuildScopedRecommendations(inputs []RecommendationInput, lang i18n.Lang, excludeSpaces bool) []assistantwire.MachinePlacementRecommendation {
+	return BuildScopedRecommendationsWithMode(inputs, lang, excludeSpaces, "")
+}
+
+// BuildScopedRecommendationsWithMode ranks eligible machines using the active dynamic-slots
+// scheduling mode so recommendations match actual placement ordering.
+func BuildScopedRecommendationsWithMode(inputs []RecommendationInput, lang i18n.Lang, excludeSpaces bool, dynamicMode string) []assistantwire.MachinePlacementRecommendation {
 	type eligibleRow struct {
 		in    RecommendationInput
 		score CandidateScore
@@ -936,6 +946,9 @@ func BuildScopedRecommendations(inputs []RecommendationInput, lang i18n.Lang, ex
 		}
 	}
 	slices.SortFunc(eligible, func(a, b eligibleRow) int {
+		if dynamicMode != "" {
+			return CompareScoresForMode(dynamicMode, a.score, b.score)
+		}
 		return CompareLegacyScores(a.score, b.score)
 	})
 	out := make([]assistantwire.MachinePlacementRecommendation, 0, len(inputs))
