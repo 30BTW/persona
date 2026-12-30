@@ -128,6 +128,32 @@ struct CacheAndForegroundPerfTests {
         #expect(gate.becameActive(isInitial: false, at: t0 + .seconds(5)) == .runNow)
     }
 
+    @Test func quickSwitchSkipsTier2ButTakesRecordingRecoveryOnce() {
+        var tier2 = ForegroundRefreshGate(
+            initialDelay: .milliseconds(800),
+            tier2Cooldown: .seconds(45),
+            shortBackgroundThreshold: .seconds(20)
+        )
+        var recording = RecordingDayRecoveryGate()
+        let t0 = ContinuousClock.Instant.now
+
+        #expect(tier2.becameActive(isInitial: true, at: t0) == .deferBy(.milliseconds(800)))
+        tier2.markTier2Ran(at: t0 + .milliseconds(800))
+        #expect(recording.takeFullSweep() == RecordingDayRecoveryLane.all)
+
+        // Five seconds in the background, seven seconds after the last Tier 2 run: Tier 2 is skipped.
+        tier2.enteredBackground(at: t0 + .seconds(10))
+        recording.enteredBackground()
+        #expect(tier2.becameActive(isInitial: false, at: t0 + .seconds(15)) == .skip)
+
+        // Recording recovery still happens once, without stamping or otherwise changing the Tier 2 cooldown.
+        let lastTier2Run = tier2.lastTier2RunAt
+        #expect(recording.takeRecovery() == RecordingDayRecoveryLane.all)
+        #expect(recording.takeRecovery().isEmpty)
+        #expect(tier2.lastTier2RunAt == lastTier2Run)
+        #expect(tier2.becameActive(isInitial: false, at: t0 + .seconds(16)) == .skip)
+    }
+
     @Test func chatStoreTailSliceRendersImmediatelyAndMergesFullHistory() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("chat-tail-slice-\(UUID().uuidString)", isDirectory: true)

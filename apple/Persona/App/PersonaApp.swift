@@ -8,6 +8,7 @@ struct PersonaApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel.shared
     @State private var foregroundGate = ForegroundRefreshGate()
+    @State private var recordingRecoveryGate = RecordingDayRecoveryGate()
     @State private var tier2Task: Task<Void, Never>?
     @Environment(\.scenePhase) private var phase
     #if DEBUG
@@ -174,7 +175,9 @@ struct PersonaApp: App {
                 tier2Task?.cancel()
                 switch decision {
                 case .skip:
-                    break
+                    // Tier 2 may cool down, but a backgrounded recording lane still needs its foreground resume:
+                    // background() can cancel its worker and foreground() clears a 403 or model block.
+                    runRecordingDayForeground(fullSweep: false)
                 case .runNow:
                     runTier2Foreground()
                 case .deferBy(let delay):
@@ -203,6 +206,9 @@ struct PersonaApp: App {
                 ExtensionSurfaceForegroundRefresh.shared.cancel()
                 // All-day recording: a run or request in progress finishes only inside a grant of background time, and a
                 // model download a run started in front stops.
+                // Arm the next activation before calling background(): with no grant these methods cancel the worker,
+                // and a quick return may skip Tier 2.
+                recordingRecoveryGate.enteredBackground()
                 RecordingDayTranscriber.shared.background()
                 RecordingDaySync.shared.background()
                 RecordingDayAudioSync.shared.background()
@@ -234,9 +240,9 @@ struct PersonaApp: App {
         RecordingRollingKeeper.shared.schedule()
         // All-day recording: what waited while the app was away (a model can download now, a 403 pause ends), and
         // the audio past its retention.
-        RecordingDayTranscriber.shared.foreground()
-        RecordingDaySync.shared.foreground()
-        RecordingDayAudioSync.shared.foreground()
+        // A full Tier 2 sweep keeps visiting every lane, including its backoff and unsettled days; a skipped sweep
+        // uses the narrower recovery path below.
+        runRecordingDayForeground(fullSweep: true)
         RecordingDayKeeper.shared.schedule()
         // The home screen icon in step with the Avatar and Light & Dark (a scheme from a launch argument, a switch the system
         // cut short, the old App Icon setting); nothing happens when it already is, so no alert.
@@ -262,6 +268,37 @@ struct PersonaApp: App {
         // Island) ends now (#28350); with nothing left over no call manager is made.
         PersonaCalls.shared.recoverLeftovers()
         #endif
+    }
+
+    /// Resumes the all-day recording lanes without running the rest of Tier 2. The regular sweep visits every lane;
+    /// a skipped sweep resumes only the lanes armed by `background()` or currently holding a `403`/speech block.
+    @MainActor
+    private func runRecordingDayForeground(fullSweep: Bool) {
+        var blocked: Set<RecordingDayRecoveryLane> = []
+        if !fullSweep {
+            let transcriber = RecordingDayTranscriber.shared
+            if transcriber.blocked != nil || !transcriber.blockedLanguages.isEmpty {
+                blocked.insert(.transcriber)
+            }
+            if RecordingDaySync.shared.paused {
+                blocked.insert(.sync)
+            }
+            if RecordingDayAudioSync.shared.forbiddenPaused {
+                blocked.insert(.audioSync)
+            }
+        }
+        let due = fullSweep
+            ? recordingRecoveryGate.takeFullSweep()
+            : recordingRecoveryGate.takeRecovery(blockedLanes: blocked)
+        if due.contains(.transcriber) {
+            RecordingDayTranscriber.shared.foreground()
+        }
+        if due.contains(.sync) {
+            RecordingDaySync.shared.foreground()
+        }
+        if due.contains(.audioSync) {
+            RecordingDayAudioSync.shared.foreground()
+        }
     }
 }
 
