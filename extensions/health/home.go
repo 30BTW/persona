@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -138,7 +139,8 @@ func (svc *service) action(ctx context.Context, req *ext.UIRequest) (*wire.Actio
 	writeAction := false
 	if writer, ok := feature.Page.(healthapi.WritePage); ok {
 		if capability, write := writer.WriteCapability(req.Action); write {
-			writeAction = true
+			// Devices invalidates at its commit points, including for manual retries.
+			writeAction = route.Area != healthapi.AreaDevices
 			if !svc.allows(capability) {
 				return nil, &ext.Error{
 					Code:    wire.ErrorCodePermissionDenied,
@@ -213,7 +215,7 @@ func openAction(action string) (healthapi.AreaID, bool) {
 
 func (svc *service) homeView(ctx context.Context, req *ext.UIRequest) *wire.View {
 	lang := req.Locale
-	now := svc.clock.Now()
+	statusReq := healthapi.StatusRequest{Locale: lang, Now: svc.clock.Now(), Location: svc.currentLocation(), Access: svc.accessHandle()}
 	rows := make([]wire.Component, 0, len(healthapi.Areas()))
 	for _, area := range healthapi.Areas() {
 		look := presentation(area)
@@ -227,13 +229,18 @@ func (svc *service) homeView(ctx context.Context, req *ext.UIRequest) *wire.View
 		}
 		feature, registered := svc.registry.Feature(area)
 		switch {
+		case !registered && area == healthapi.AreaActivity:
+			row.Subtitle = text(lang, "area.activity.unavailable")
 		case !registered:
 			row.Value = text(lang, "status.not_connected")
 		case feature.Status == nil:
 			row.Value = text(lang, "status.unavailable")
 		default:
-			status, err := feature.Status.HealthStatus(ctx, healthapi.StatusRequest{Locale: lang, Now: now, Location: svc.currentLocation(), Access: svc.accessHandle()})
+			status, err := homeAreaStatus(ctx, area, feature.Status, statusReq)
 			switch {
+			case area == healthapi.AreaDevices && errors.Is(err, context.DeadlineExceeded):
+				row.Value = text(lang, "area.devices.slow")
+				row.Subtitle = text(lang, "area.devices.slow_detail")
 			case err != nil:
 				row.Value = text(lang, "status.unavailable")
 			default:
@@ -242,7 +249,7 @@ func (svc *service) homeView(ctx context.Context, req *ext.UIRequest) *wire.View
 				}
 				if status.Value != "" {
 					row.Value = status.Value
-				} else if !status.Ready {
+				} else if !status.Ready && (area != healthapi.AreaDevices || status.Detail == "") {
 					row.Value = text(lang, "status.unavailable")
 				}
 			}
@@ -276,6 +283,37 @@ func (svc *service) homeView(ctx context.Context, req *ext.UIRequest) *wire.View
 	}
 	addWorkspaceButton(view, req)
 	return view
+}
+
+const homeDeviceBudget = 2 * time.Second
+
+type homeStatusResult struct {
+	status healthapi.Status
+	err    error
+}
+
+func homeAreaStatus(ctx context.Context, area healthapi.AreaID, provider healthapi.StatusProvider, req healthapi.StatusRequest) (healthapi.Status, error) {
+	if area != healthapi.AreaDevices {
+		return provider.HealthStatus(ctx, req)
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, homeDeviceBudget)
+	defer cancel()
+
+	// The relay may still be cancelling its call after the deadline. The
+	// buffered reply lets that cleanup finish independently of the page.
+	reply := make(chan homeStatusResult, 1)
+	go sendHomeStatus(probeCtx, provider, req, reply)
+	select {
+	case result := <-reply:
+		return result.status, result.err
+	case <-probeCtx.Done():
+		return healthapi.Status{}, probeCtx.Err()
+	}
+}
+
+func sendHomeStatus(ctx context.Context, provider healthapi.StatusProvider, req healthapi.StatusRequest, reply chan<- homeStatusResult) {
+	status, err := provider.HealthStatus(ctx, req)
+	reply <- homeStatusResult{status: status, err: err}
 }
 
 func (svc *service) unavailableView(lang string, invalidState bool) *wire.View {

@@ -367,6 +367,7 @@ type Workouts struct {
 	tasks    WorkoutTaskPort
 	clock    healthapi.Clock
 	userZone string
+	changed  func()
 
 	// submitMu serializes submissions inside one extension process. The task
 	// port's deterministic ID remains the cross-process dedupe guard.
@@ -466,11 +467,7 @@ func (w *Workouts) Submit(ctx context.Context, report WorkoutReport) (WorkoutRes
 		TrainingDay: day,
 		AcceptedAt:  now,
 	}
-	stored, created, err := w.store.SaveWorkoutReceipt(ctx, receipt)
-	if err != nil {
-		return WorkoutResult{}, err
-	}
-	return WorkoutResult{Receipt: stored, Duplicate: !created, TaskCreated: confirmation.Created && created}, nil
+	return w.saveReceipt(ctx, receipt, confirmation.Created)
 }
 
 // CommitScheduled persists a legacy scheduled-workout receipt after the
@@ -504,11 +501,18 @@ func (w *Workouts) CommitScheduled(ctx context.Context, report WorkoutReport, ta
 		Key: key, WorkoutID: report.ID, TaskID: taskID, TrainingDay: day,
 		AcceptedAt: now, CompatRaw: append(json.RawMessage(nil), raw...),
 	}
+	return w.saveReceipt(ctx, receipt, false)
+}
+
+func (w *Workouts) saveReceipt(ctx context.Context, receipt WorkoutReceipt, taskCreated bool) (WorkoutResult, error) {
 	stored, created, err := w.store.SaveWorkoutReceipt(ctx, receipt)
 	if err != nil {
 		return WorkoutResult{}, err
 	}
-	return WorkoutResult{Receipt: stored, Duplicate: !created}, nil
+	if created && w.changed != nil {
+		w.changed()
+	}
+	return WorkoutResult{Receipt: stored, Duplicate: !created, TaskCreated: taskCreated && created}, nil
 }
 
 // Reconcile looks up the original receipt before any explicit retry. It never

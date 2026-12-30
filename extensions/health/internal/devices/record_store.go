@@ -407,51 +407,51 @@ func (t Tell) LegacyFailed() (reason string, ok bool) {
 
 // updateTell performs one compare-and-set transition. mutate returns false
 // when the current row already represents the requested idempotent outcome.
-func (s *RecordStore) updateTell(ctx context.Context, id string, mutate func(*Tell) (bool, error)) (Tell, error) {
+func (s *RecordStore) updateTell(ctx context.Context, id string, mutate func(*Tell) (bool, error)) (Tell, bool, error) {
 	if err := s.available(); err != nil {
-		return Tell{}, err
+		return Tell{}, false, err
 	}
 	for attempt := 0; attempt < recordCreateAttempts; attempt++ {
 		record, found, err := recordio.Get(ctx, s.hub, recordCollectionTells, id)
 		if err != nil {
-			return Tell{}, err
+			return Tell{}, false, err
 		}
 		if !found || id == tellOrderKey {
-			return Tell{}, ErrNotFound
+			return Tell{}, false, ErrNotFound
 		}
 		var dto tellDTO
 		if err := json.Unmarshal(record.Data, &dto); err != nil {
-			return Tell{}, err
+			return Tell{}, false, err
 		}
 		tell := dto.tell()
 		changed, err := mutate(&tell)
 		if err != nil {
-			return Tell{}, err
+			return Tell{}, false, err
 		}
 		if !changed {
-			return tell, nil
+			return tell, false, nil
 		}
 		next := tellToDTO(tell, dto.Order)
 		data, err := json.Marshal(next)
 		if err != nil {
-			return Tell{}, err
+			return Tell{}, false, err
 		}
 		op, err := ext.RecordPut(recordCollectionTells, id, record.Seq, record.SortKey, data)
 		if err != nil {
-			return Tell{}, err
+			return Tell{}, false, err
 		}
 		if err := recordio.Commit(ctx, s.hub, []wire.RecordOperation{op}); err != nil {
 			if recordio.IsConflict(err) {
 				continue
 			}
-			return Tell{}, err
+			return Tell{}, false, err
 		}
-		return tell, nil
+		return tell, true, nil
 	}
-	return Tell{}, ErrConflict
+	return Tell{}, false, ErrConflict
 }
 
-func (s *RecordStore) MarkTellDelivered(ctx context.Context, id, deliveryID string, at time.Time) (Tell, error) {
+func (s *RecordStore) MarkTellDelivered(ctx context.Context, id, deliveryID string, at time.Time) (Tell, bool, error) {
 	return s.updateTell(ctx, id, func(tell *Tell) (bool, error) {
 		switch tell.State {
 		case TellExecuted, TellDelivered:
@@ -468,7 +468,7 @@ func (s *RecordStore) MarkTellDelivered(ctx context.Context, id, deliveryID stri
 	})
 }
 
-func (s *RecordStore) MarkTellExecuted(ctx context.Context, id, executionID string, at time.Time) (Tell, error) {
+func (s *RecordStore) MarkTellExecuted(ctx context.Context, id, executionID string, at time.Time) (Tell, bool, error) {
 	return s.updateTell(ctx, id, func(tell *Tell) (bool, error) {
 		switch tell.State {
 		case TellExecuted:
@@ -487,7 +487,7 @@ func (s *RecordStore) MarkTellExecuted(ctx context.Context, id, executionID stri
 }
 
 func (s *RecordStore) RecordTellAttempt(ctx context.Context, id, failure string, at time.Time) (Tell, error) {
-	return s.updateTell(ctx, id, func(tell *Tell) (bool, error) {
+	tell, _, err := s.updateTell(ctx, id, func(tell *Tell) (bool, error) {
 		if tell.State != TellReceived {
 			return false, nil
 		}
@@ -496,11 +496,12 @@ func (s *RecordStore) RecordTellAttempt(ctx context.Context, id, failure string,
 		tell.LastFailure = failure
 		return true, nil
 	})
+	return tell, err
 }
 
 // MarkTellFailed terminally preserves an exhausted or expired received tell.
 func (s *RecordStore) MarkTellFailed(ctx context.Context, id, reason string, _ time.Time) (Tell, error) {
-	return s.updateTell(ctx, id, func(tell *Tell) (bool, error) {
+	tell, _, err := s.updateTell(ctx, id, func(tell *Tell) (bool, error) {
 		switch tell.State {
 		case TellFailed:
 			return false, nil
@@ -512,6 +513,7 @@ func (s *RecordStore) MarkTellFailed(ctx context.Context, id, reason string, _ t
 			return false, ErrInvalidTransition
 		}
 	})
+	return tell, err
 }
 
 func (s *RecordStore) GetWorkoutReceipt(ctx context.Context, key string) (WorkoutReceipt, bool, error) {

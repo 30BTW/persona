@@ -130,9 +130,9 @@ func TestTellLifecycleKeepsReceivedDeliveredExecutedDistinct(t *testing.T) {
 	if err != nil || executed.State != TellExecuted || executed.ExecutedAt.IsZero() {
 		t.Fatalf("executed=%+v err=%v", executed, err)
 	}
-	late, err := env.store.MarkTellDelivered(ctx, id, "late-delivery", testNow.Add(time.Minute))
-	if err != nil || late.State != TellExecuted {
-		t.Fatalf("late delivery regressed state: %+v err=%v", late, err)
+	late, changed, err := env.store.MarkTellDelivered(ctx, id, "late-delivery", testNow.Add(time.Minute))
+	if err != nil || changed || late.State != TellExecuted {
+		t.Fatalf("late delivery regressed state: %+v changed=%v err=%v", late, changed, err)
 	}
 	counts, _ = env.store.TellCounts(ctx)
 	if counts != (TellCounts{Executed: 1}) {
@@ -215,7 +215,7 @@ func TestDeliverPendingPagesPastCompletedPrefix(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := env.store.MarkTellDelivered(ctx, received.Tell.ID, "old-delivery", testNow); err != nil {
+		if _, _, err := env.store.MarkTellDelivered(ctx, received.Tell.ID, "old-delivery", testNow); err != nil {
 			t.Fatal(err)
 		}
 	}

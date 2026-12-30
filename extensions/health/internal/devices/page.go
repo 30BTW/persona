@@ -150,9 +150,9 @@ func (d *Devices) render(ctx context.Context, req healthapi.PageRequest, state p
 
 func (d *Devices) renderDevices(ctx context.Context, view *wire.View, lang string, location *time.Location) {
 	overview, err := d.Overview(ctx)
-	availability := AvailabilityUnknown
-	if err == nil {
-		availability = overview.Availability
+	availability := overview.Availability
+	if availability == "" {
+		availability = AvailabilityUnknown
 	}
 	items := []wire.Component{
 		{Type: "text", Key: "dev-availability", Text: tr(lang, "availability."+string(availability)), Style: "secondary"},
@@ -177,9 +177,16 @@ func (d *Devices) renderDevices(ctx context.Context, view *wire.View, lang strin
 			if device.Online {
 				subtitle = tr(lang, "device.online")
 			}
-			subtitle += " · " + tr(lang, "permission."+string(device.Permission))
-			subtitle += " · " + tr(lang, "device.types", "types", readableTypeCount(device.Types))
-			value := tr(lang, "availability."+string(device.Availability()))
+			permission := device.Permission
+			if permission == "" {
+				permission = PermissionUnknown
+			}
+			subtitle += " · " + tr(lang, "permission."+string(permission))
+			state := device.Availability()
+			if state.Ready() && len(device.Types) > 0 {
+				subtitle += " · " + tr(lang, "device.types", "types", readableTypeCount(device.Types))
+			}
+			value := tr(lang, "availability."+string(state))
 			if device.ID == overview.SelectedID {
 				value = tr(lang, "device.selected")
 			}
@@ -198,28 +205,70 @@ func (d *Devices) renderDevices(ctx context.Context, view *wire.View, lang strin
 			paired = append(paired, wire.Component{Type: "text", Key: "dev-more", Text: tr(lang, "device.more"), Style: "caption"})
 		}
 	}
-	view.Sections = append(view.Sections, wire.Section{Key: "dev-list", Title: tr(lang, "devices.title"), Items: paired})
+	view.Sections = append(view.Sections, wire.Section{Key: "dev-list", Title: tr(lang, "devices.list_title"), Items: paired})
 
 	if availability.Ready() && overview.SelectedID != "" {
-		summaries := []wire.Component{}
 		page, readErr := d.Summaries(ctx, Query{Limit: 6, Start: d.now().Add(-24 * time.Hour), End: d.now()})
-		switch {
-		case readErr != nil:
-			summaries = append(summaries, unavailableText("dev-summary-error", lang))
-		case len(page.Items) == 0:
-			summaries = append(summaries, wire.Component{Type: "text", Key: "dev-summary-empty", Text: tr(lang, "summaries.empty"), Style: "secondary"})
-		default:
-			for i, summary := range page.Items {
-				title := tr(lang, "type."+string(summary.Type))
-				value := formatMeasurement(summary.Value, summary.Unit)
-				summaries = append(summaries, wire.Component{
-					Type: "row", Key: fmt.Sprintf("dev-summary-%d", i), Title: title, Value: value,
-					Subtitle: formatTime(summary.Start, location) + " – " + formatTime(summary.End, location),
-				})
-			}
+		var summaries []wire.Component
+		if readErr != nil {
+			summaries = []wire.Component{unavailableText("dev-summary-error", lang)}
+		} else {
+			summaries = d.summaryRows(ctx, page, lang, location)
 		}
 		view.Sections = append(view.Sections, wire.Section{Key: "dev-summaries", Title: tr(lang, "summaries.title"), Items: summaries})
 	}
+}
+
+const zeroSummaryCheckBudget = 2 * time.Second
+
+func (d *Devices) summaryRows(ctx context.Context, page Page[Summary], lang string, location *time.Location) []wire.Component {
+	checkCtx, cancel := context.WithTimeout(ctx, zeroSummaryCheckBudget)
+	defer cancel()
+	rows := make([]wire.Component, 0, len(page.Items))
+	for i, summary := range page.Items {
+		value := formatMeasurement(summary.Value, summary.Unit)
+		if summary.Value == 0 {
+			// Some phone sources sum an empty sample set to zero. Confirm
+			// that the selected phone has a record in this type and window.
+			hasRecord, err := d.summaryHasRecord(checkCtx, page, summary.Type)
+			switch {
+			case err != nil:
+				value = tr(lang, "summaries.unconfirmed")
+			case !hasRecord:
+				continue
+			}
+		}
+		rows = append(rows, wire.Component{
+			Type: "row", Key: fmt.Sprintf("dev-summary-%d", i), Title: tr(lang, "type."+string(summary.Type)), Value: value,
+			Subtitle: formatTime(summary.Start, location) + " – " + formatTime(summary.End, location),
+		})
+	}
+	if len(rows) == 0 {
+		rows = append(rows, wire.Component{Type: "text", Key: "dev-summary-empty", Text: tr(lang, "summaries.empty"), Style: "secondary"})
+	}
+	return rows
+}
+
+func (d *Devices) summaryHasRecord(ctx context.Context, page Page[Summary], dataType DataType) (bool, error) {
+	if page.DeviceID == "" || page.DeviceID != d.SelectedDevice() {
+		return false, ErrNoDevice
+	}
+	read, err := d.transport.ReadRecords(ctx, Query{
+		DeviceID: page.DeviceID, Start: page.Start, End: page.End, Types: []DataType{dataType}, Limit: 1,
+	})
+	if err != nil {
+		return false, err
+	}
+	if !read.Availability.Ready() {
+		return false, ErrUnavailable
+	}
+	if len(read.Items) == 0 && !read.HasMore {
+		return false, nil
+	}
+	if len(read.Items) != 1 || read.Items[0].Type != dataType {
+		return false, ErrUnavailable
+	}
+	return true, nil
 }
 
 func readableTypeCount(types []TypeSupport) int {

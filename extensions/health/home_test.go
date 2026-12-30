@@ -6,15 +6,112 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/exttest"
 	"github.com/nwverse/persona/sdk/go/wire"
 
+	"github.com/nwverse/persona-extensions/extensions/health/internal/devices"
 	"github.com/nwverse/persona-extensions/extensions/health/internal/healthapi"
 	"github.com/nwverse/persona-extensions/extensions/health/internal/healthtest"
+	"github.com/nwverse/persona-extensions/extensions/health/internal/strength"
 )
+
+type slowHomeRelay struct{ cancelled chan struct{} }
+
+func (slowHomeRelay) DeviceRelayDevices(context.Context, wire.DeviceRelayDevicesParams) (wire.DeviceRelayDevicesResult, error) {
+	return wire.DeviceRelayDevicesResult{Devices: []wire.DeviceRelayDevice{{
+		DeviceID: "phone-selected", Online: true,
+		OriginBinding: &wire.DeviceRelayOriginSupport{Version: 1, Required: true},
+	}}}, nil
+}
+
+func (r slowHomeRelay) DeviceRelayCall(context.Context, wire.DeviceRelayCallParams) (wire.DeviceRelayCallResult, error) {
+	<-r.cancelled
+	return wire.DeviceRelayCallResult{}, context.Canceled
+}
+
+func (r slowHomeRelay) DeviceRelayCancel(ctx context.Context, _ wire.DeviceRelayCancelParams) (wire.DeviceRelayCancelResult, error) {
+	defer close(r.cancelled)
+	<-ctx.Done()
+	return wire.DeviceRelayCancelResult{}, ctx.Err()
+}
+
+func TestHomeBudgetKeepsLocalRecordsVisible(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		env := newX4Env(t)
+		svc := env.svc
+		code, _, body := x4Post(t, svc, compatToolsIntakePath, x4ToolBody("log", map[string]any{
+			"kind": "water", "amount": 275,
+		}, "conv-home"))
+		if code != 200 {
+			t.Fatalf("log water: %d %s", code, body)
+		}
+		exercise := x4CreateExercise(t, env)
+		if _, err := env.mem.AddSets(t.Context(), []strength.Set{{
+			ID: "set-home", ExerciseID: strength.ExerciseID(exercise), WeightKg: 20, Reps: 8, At: fixedNow,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		svc.registry.Replace(svc.currentStrength().Feature())
+		relay := slowHomeRelay{cancelled: make(chan struct{})}
+		d, err := devices.New(devices.Options{
+			Store: env.devStore, Transport: devices.NewRelayTransport(relay),
+			DeviceID: "phone-selected", Clock: svc.clock,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.registry.Replace(d.Feature())
+
+		start := time.Now()
+		view, err := svc.render(t.Context(), uiRequest("en", "", ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		elapsed := time.Since(start)
+		t.Logf("home render with blocked relay and cancel: %v", elapsed)
+		if elapsed > 3*time.Second {
+			t.Errorf("home waited %v for a phone", elapsed)
+		}
+		if row := rowByKey(t, view, "intake"); !strings.Contains(row.Value, "275") {
+			t.Errorf("local water total missing: %+v", row)
+		}
+		if row := rowByKey(t, view, "strength"); row.Value != "1 set" {
+			t.Errorf("local set count missing: %+v", row)
+		}
+		if row := rowByKey(t, view, "devices"); row.Value != "No response yet" || row.Action == nil {
+			t.Errorf("slow phone should keep the device page reachable: %+v", row)
+		}
+		<-relay.cancelled
+		synctest.Wait()
+	})
+}
+
+func TestOpenDevicesKeepsFullRelayTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, err := devices.New(devices.Options{
+			Store: devices.NewMemoryStore(), Transport: devices.NewRelayTransport(slowHomeRelay{cancelled: make(chan struct{})}),
+			DeviceID: "phone-selected",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		registry := healthapi.NewRegistry()
+		registry.Replace(d.Feature())
+		svc := newTestService(t, registry, nil)
+		start := time.Now()
+		result, err := svc.action(t.Context(), uiRequest("en", "", "open:devices"))
+		if err != nil || result.View == nil {
+			t.Fatalf("open devices: %+v, %v", result, err)
+		}
+		if elapsed := time.Since(start); elapsed != 25*time.Second {
+			t.Errorf("explicit device page used %v for relay and cancellation, want 25s", elapsed)
+		}
+	})
+}
 
 func TestHomeRendersAllLanguagesAsUnavailableWithoutPretendingZero(t *testing.T) {
 	svc := newTestService(t, nil, nil)
@@ -34,7 +131,11 @@ func TestHomeRendersAllLanguagesAsUnavailableWithoutPretendingZero(t *testing.T)
 			}
 			for _, area := range healthapi.Areas() {
 				row := rowByKey(t, view, string(area))
-				if row.Value != text(lang, "status.not_connected") {
+				if area == healthapi.AreaActivity {
+					if row.Value != "" || row.Subtitle != text(lang, "area.activity.unavailable") {
+						t.Errorf("activity should show the available scope: %+v", row)
+					}
+				} else if row.Value != text(lang, "status.not_connected") {
 					t.Errorf("%s value = %q, want not-connected label", area, row.Value)
 				}
 				if row.Action != nil {
@@ -56,6 +157,63 @@ func TestHomeRendersAllLanguagesAsUnavailableWithoutPretendingZero(t *testing.T)
 				t.Fatalf("view contract: %v\n%s", err, raw)
 			}
 		})
+	}
+}
+
+func TestHomeAndDevicePageDistinguishPhoneStatesInAllLanguages(t *testing.T) {
+	const selected = "phone-selected"
+	for _, state := range []struct {
+		name, boundID   string
+		present, online bool
+		permission      devices.Permission
+		en, zh, ja      string
+	}{
+		{"no selection", "", true, true, devices.PermissionGranted, "No phone selected", "尚未选择手机", "スマホが未選択"},
+		{"not reachable", selected, false, false, devices.PermissionUnknown, "isn’t reachable", "暂时无法连接所选手机", "選択したスマホに接続できません"},
+		{"offline", selected, true, false, devices.PermissionUnknown, "phone is offline", "所选手机已离线", "スマホはオフライン"},
+		{"permission needed", selected, true, true, devices.PermissionUnknown, "Health access is needed", "尚未授权访问健康数据", "アクセスが必要"},
+		{"permission denied", selected, true, true, devices.PermissionDenied, "Health access was denied", "健康数据访问被拒绝", "アクセスが拒否"},
+	} {
+		for lang, want := range map[string]string{"en": state.en, "zh-Hans": state.zh, "ja": state.ja} {
+			t.Run(state.name+"/"+lang, func(t *testing.T) {
+				transport := devices.NewMemoryTransport()
+				if state.present {
+					transport.SetDevices([]devices.Device{{
+						ID: selected, Name: "Test phone", Online: state.online, Permission: state.permission,
+						ProtocolVersions: []int{devices.ProtocolVersion},
+					}})
+				}
+				d, err := devices.New(devices.Options{Store: devices.NewMemoryStore(), Transport: transport, DeviceID: state.boundID})
+				if err != nil {
+					t.Fatal(err)
+				}
+				registry := healthapi.NewRegistry()
+				registry.Replace(d.Feature())
+				svc := newTestService(t, registry, healthtest.Allow(healthapi.CapabilityDeviceWrite))
+				home, err := svc.render(t.Context(), uiRequest(lang, "", ""))
+				if err != nil {
+					t.Fatal(err)
+				}
+				row := rowByKey(t, home, "devices")
+				if !strings.Contains(row.Subtitle, want) || row.Value != "" {
+					t.Fatalf("home phone status = %q, %q, want %q", row.Subtitle, row.Value, want)
+				}
+				if row.Action == nil || row.Action.ID != "open:devices" || row.Action.Push == nil ||
+					row.Action.Push.State != healthapi.StateForArea(healthapi.AreaDevices) {
+					t.Fatalf("home phone action = %+v", row.Action)
+				}
+				page, err := svc.action(t.Context(), uiRequest(lang, "", row.Action.ID))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := rowByKey(t, page.View, "dev-availability").Text; !strings.Contains(got, want) {
+					t.Errorf("device page status = %q, want %q", got, want)
+				}
+				if state.boundID == "" && (d.SelectedDevice() != "" || buttonWithID(page.View, "devices.select") == nil) {
+					t.Fatal("the user should be able to choose a phone without an implicit selection")
+				}
+			})
+		}
 	}
 }
 

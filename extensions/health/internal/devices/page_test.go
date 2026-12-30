@@ -103,6 +103,61 @@ func assertInteractionKeys(t *testing.T, view *wire.View) {
 	}
 }
 
+func TestDevicePageDistinguishesEmptyAndMeasuredZero(t *testing.T) {
+	env := newTestEnv(t, nil)
+	state := healthapi.StateForArea(healthapi.AreaDevices)
+	env.transport.AddSummaries(Summary{
+		Type: TypeSteps, Unit: "steps", Value: 0, Start: testNow.Add(-time.Hour), End: testNow,
+	})
+	empty := map[string]string{
+		"en":      "No activity totals in the last 24 hours.",
+		"zh-Hans": "过去 24 小时没有活动汇总数据。",
+		"ja":      "過去24時間のアクティビティ集計はありません。",
+	}
+	for lang, want := range empty {
+		view, err := env.devices.Render(t.Context(), pageRequest(lang, state, "", readyAccess()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := viewText(view); !strings.Contains(got, want) || strings.Contains(got, "0 steps") {
+			t.Errorf("%s empty device summary = %s", lang, got)
+		}
+	}
+	env.transport.AddRecords(Record{
+		ID: "steps-zero", Type: TypeSteps, Unit: "steps", Value: 0, Start: testNow.Add(-time.Hour), End: testNow,
+	})
+	for lang, want := range empty {
+		view, err := env.devices.Render(t.Context(), pageRequest(lang, state, "", readyAccess()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := viewText(view); strings.Contains(got, want) || !strings.Contains(got, "0 steps") {
+			t.Errorf("%s measured zero device summary = %s", lang, got)
+		}
+	}
+}
+
+type unavailableSummaryRecords struct{ *MemoryTransport }
+
+func (unavailableSummaryRecords) ReadRecords(context.Context, Query) (Page[Record], error) {
+	return Page[Record]{}, ErrOffline
+}
+
+func TestDevicePageDoesNotShowUnconfirmedZero(t *testing.T) {
+	env := newTestEnv(t, nil)
+	env.devices.transport = unavailableSummaryRecords{env.transport}
+	env.transport.AddSummaries(Summary{
+		Type: TypeSteps, Unit: "steps", Value: 0, Start: testNow.Add(-time.Hour), End: testNow,
+	})
+	view, err := env.devices.Render(t.Context(), pageRequest("en", healthapi.StateForArea(healthapi.AreaDevices), "", readyAccess()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := viewText(view); !strings.Contains(got, "Total unavailable") || strings.Contains(got, "0 steps") {
+		t.Errorf("unconfirmed summary = %s", got)
+	}
+}
+
 func seedTell(t *testing.T, env *testEnv, clientID string, state TellState) Tell {
 	t.Helper()
 	ctx := context.Background()
@@ -112,13 +167,13 @@ func seedTell(t *testing.T, env *testEnv, clientID string, state TellState) Tell
 	}
 	tell := received.Tell
 	if state == TellDelivered || state == TellExecuted {
-		tell, err = env.store.MarkTellDelivered(ctx, tell.ID, "delivery-1", testNow)
+		tell, _, err = env.store.MarkTellDelivered(ctx, tell.ID, "delivery-1", testNow)
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	if state == TellExecuted {
-		tell, err = env.store.MarkTellExecuted(ctx, tell.ID, "execution-1", testNow)
+		tell, _, err = env.store.MarkTellExecuted(ctx, tell.ID, "execution-1", testNow)
 		if err != nil {
 			t.Fatal(err)
 		}

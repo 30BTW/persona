@@ -369,8 +369,8 @@ func TestRecordStoreTellLifecycleAndPagination(t *testing.T) {
 		t.Fatalf("second page = %+v, %v", rest, err)
 	}
 
-	if _, err := store.MarkTellExecuted(ctx, "tell-0", "execution-early", time.Now()); !errors.Is(err, ErrInvalidTransition) {
-		t.Fatalf("execute before delivery = %v", err)
+	if _, changed, err := store.MarkTellExecuted(ctx, "tell-0", "execution-early", time.Now()); changed || !errors.Is(err, ErrInvalidTransition) {
+		t.Fatalf("execute before delivery: changed=%v, err=%v", changed, err)
 	}
 	if _, err := store.RecordTellAttempt(ctx, "missing", "timeout", time.Now()); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing attempt = %v", err)
@@ -380,23 +380,23 @@ func TestRecordStoreTellLifecycleAndPagination(t *testing.T) {
 		t.Fatalf("attempt = %+v, %v", attempted, err)
 	}
 	deliveredAt := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
-	delivered, err := store.MarkTellDelivered(ctx, "tell-0", "delivery-1", deliveredAt)
-	if err != nil || delivered.State != TellDelivered || delivered.DeliveryID != "delivery-1" ||
+	delivered, changed, err := store.MarkTellDelivered(ctx, "tell-0", "delivery-1", deliveredAt)
+	if err != nil || !changed || delivered.State != TellDelivered || delivered.DeliveryID != "delivery-1" ||
 		!delivered.DeliveredAt.Equal(deliveredAt) || delivered.LastFailure != "" {
-		t.Fatalf("delivered = %+v, %v", delivered, err)
+		t.Fatalf("delivered = %+v, changed=%v, err=%v", delivered, changed, err)
 	}
-	repeated, err := store.MarkTellDelivered(ctx, "tell-0", "delivery-2", deliveredAt.Add(time.Minute))
-	if err != nil || repeated.DeliveryID != "delivery-1" {
-		t.Fatalf("repeated delivery = %+v, %v", repeated, err)
+	repeated, changed, err := store.MarkTellDelivered(ctx, "tell-0", "delivery-2", deliveredAt.Add(time.Minute))
+	if err != nil || changed || repeated.DeliveryID != "delivery-1" {
+		t.Fatalf("repeated delivery = %+v, changed=%v, err=%v", repeated, changed, err)
 	}
 	executedAt := deliveredAt.Add(time.Minute)
-	executed, err := store.MarkTellExecuted(ctx, "tell-0", "execution-1", executedAt)
-	if err != nil || executed.State != TellExecuted || executed.ExecutionID != "execution-1" || !executed.ExecutedAt.Equal(executedAt) {
-		t.Fatalf("executed = %+v, %v", executed, err)
+	executed, changed, err := store.MarkTellExecuted(ctx, "tell-0", "execution-1", executedAt)
+	if err != nil || !changed || executed.State != TellExecuted || executed.ExecutionID != "execution-1" || !executed.ExecutedAt.Equal(executedAt) {
+		t.Fatalf("executed = %+v, changed=%v, err=%v", executed, changed, err)
 	}
-	late, err := store.MarkTellDelivered(ctx, "tell-0", "delivery-3", executedAt.Add(time.Minute))
-	if err != nil || late.State != TellExecuted || late.DeliveryID != "delivery-1" {
-		t.Fatalf("late delivery = %+v, %v", late, err)
+	late, changed, err := store.MarkTellDelivered(ctx, "tell-0", "delivery-3", executedAt.Add(time.Minute))
+	if err != nil || changed || late.State != TellExecuted || late.DeliveryID != "delivery-1" {
+		t.Fatalf("late delivery = %+v, changed=%v, err=%v", late, changed, err)
 	}
 	afterAttempt, err := store.RecordTellAttempt(ctx, "tell-0", "late failure", time.Now())
 	if err != nil || afterAttempt.Attempts != 1 || afterAttempt.LastFailure != "" {
@@ -451,7 +451,7 @@ func TestRecordStoreTrustedCallerBindingAndQuickReceipt(t *testing.T) {
 	if _, err := tells.MarkExecuted(ctx, callerB, stored.ID, "execution-x"); !errors.Is(err, ErrSpaceMismatch) {
 		t.Fatalf("wrong caller execution = %v", err)
 	}
-	if _, err := store.MarkTellDelivered(ctx, stored.ID, "delivery-1", clock.Now()); err != nil {
+	if _, _, err := store.MarkTellDelivered(ctx, stored.ID, "delivery-1", clock.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tells.MarkExecuted(ctx, callerA, stored.ID, "execution-1"); err != nil {

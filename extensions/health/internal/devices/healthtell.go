@@ -181,15 +181,15 @@ type TellPage struct {
 
 // TellStore is the persistence port. CreateTell is idempotent on
 // (installation, client ID). The Mark methods enforce forward-only lifecycle
-// transitions and are idempotent for an already-reached later state.
+// transitions. They report whether this call committed the transition.
 type TellStore interface {
 	CreateTell(ctx context.Context, tell Tell) (Tell, bool, error)
 	GetTell(ctx context.Context, id string) (Tell, bool, error)
 	GetTellByClient(ctx context.Context, installationID, clientID string) (Tell, bool, error)
 	ListTells(ctx context.Context, q TellQuery) (TellPage, error)
 	TellCounts(ctx context.Context) (TellCounts, error)
-	MarkTellDelivered(ctx context.Context, id, deliveryID string, at time.Time) (Tell, error)
-	MarkTellExecuted(ctx context.Context, id, executionID string, at time.Time) (Tell, error)
+	MarkTellDelivered(ctx context.Context, id, deliveryID string, at time.Time) (Tell, bool, error)
+	MarkTellExecuted(ctx context.Context, id, executionID string, at time.Time) (Tell, bool, error)
 	RecordTellAttempt(ctx context.Context, id, failure string, at time.Time) (Tell, error)
 }
 
@@ -254,6 +254,7 @@ type HealthTell struct {
 	clock    healthapi.Clock
 	spaceID  string
 	userZone string
+	changed  func()
 
 	installationMu      sync.RWMutex
 	installationID      string
@@ -410,6 +411,9 @@ func (h *HealthTell) receive(ctx context.Context, caller VerifiedCaller, deviceI
 	if err != nil {
 		return TellReceipt{}, err
 	}
+	if created && h.changed != nil {
+		h.changed()
+	}
 	return TellReceipt{Tell: stored, Duplicate: !created}, nil
 }
 
@@ -486,7 +490,11 @@ func (h *HealthTell) MarkExecuted(ctx context.Context, caller VerifiedCaller, id
 	if !validRoutingValue(id, 128) || !validRoutingValue(executionID, 128) {
 		return Tell{}, ErrInvalidQuery
 	}
-	return h.store.MarkTellExecuted(ctx, id, executionID, h.now())
+	tell, changed, err := h.store.MarkTellExecuted(ctx, id, executionID, h.now())
+	if err == nil && changed && h.changed != nil {
+		h.changed()
+	}
+	return tell, err
 }
 
 // DeliverOne attempts one received entry. Unknown acknowledgements first look
@@ -572,15 +580,23 @@ func (h *HealthTell) deliverOne(ctx context.Context, id string) (Tell, bool, err
 			tell = h.recordTellAttempt(ctx, tell, "delivery_unknown")
 			return tell, true, ErrDeliveryUnknown
 		}
-		delivered, err := h.store.MarkTellDelivered(ctx, id, receipt.DeliveryID, h.now())
+		delivered, err := h.markDelivered(ctx, id, receipt.DeliveryID)
 		return delivered, true, err
 	}
 	if !result.Accepted {
 		tell = h.recordTellAttempt(ctx, tell, "not_accepted")
 		return tell, true, ErrUnavailable
 	}
-	delivered, err := h.store.MarkTellDelivered(ctx, id, result.DeliveryID, h.now())
+	delivered, err := h.markDelivered(ctx, id, result.DeliveryID)
 	return delivered, true, err
+}
+
+func (h *HealthTell) markDelivered(ctx context.Context, id, deliveryID string) (Tell, error) {
+	tell, changed, err := h.store.MarkTellDelivered(ctx, id, deliveryID, h.now())
+	if err == nil && changed && h.changed != nil {
+		h.changed()
+	}
+	return tell, err
 }
 
 func (h *HealthTell) recordTellAttempt(ctx context.Context, tell Tell, failure string) Tell {

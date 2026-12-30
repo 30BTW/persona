@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 
+	"github.com/nwverse/persona-extensions/extensions/health/internal/healthapi"
 	"github.com/nwverse/persona-extensions/extensions/health/internal/healthtest"
 )
 
@@ -147,6 +148,91 @@ func TestRelayListDevicesPermissionFailureIsNotReady(t *testing.T) {
 	}
 	if len(devices) != 1 || devices[0].Availability() != AvailabilityPermissionDenied {
 		t.Fatalf("devices=%+v availability=%v", devices, devices[0].Availability())
+	}
+}
+
+func TestRelayDoesNotInferPermissionFromAnIncompleteCapability(t *testing.T) {
+	hub := &fakeRelayHub{devices: []wire.DeviceRelayDevice{relayDiscovery("phone-a", true)}}
+	hub.handle = func(_ context.Context, p wire.DeviceRelayCallParams) (wire.DeviceRelayCallResult, error) {
+		return relayResult(string(p.CallID), string(p.DeviceID), `{"protocol_version":1,"availability":"ready"}`), nil
+	}
+	devices, err := NewRelayTransport(hub).ListDevices(t.Context())
+	if err != nil || len(devices) != 1 || devices[0].Availability() != AvailabilityUnknown {
+		t.Fatalf("incomplete capability = %+v, %v", devices, err)
+	}
+}
+
+func TestHomeStatusProbesOnlyTheExplicitlySelectedPhone(t *testing.T) {
+	hub := &fakeRelayHub{devices: []wire.DeviceRelayDevice{
+		relayDiscovery("phone-first", true), relayDiscovery("phone-selected", true),
+	}}
+	hub.handle = func(_ context.Context, p wire.DeviceRelayCallParams) (wire.DeviceRelayCallResult, error) {
+		if p.DeviceID != "phone-selected" {
+			return wire.DeviceRelayCallResult{}, fmt.Errorf("unexpected phone %q", p.DeviceID)
+		}
+		return relayResult(string(p.CallID), string(p.DeviceID),
+			`{"protocol_version":1,"online":true,"permission":"granted","availability":"ready"}`), nil
+	}
+	transport := NewRelayTransport(hub)
+	req := healthapi.StatusRequest{Locale: "en"}
+	unselected, err := New(Options{Store: NewMemoryStore(), Transport: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := unselected.HealthStatus(t.Context(), req)
+	if err != nil || status.Ready || hub.callCount() != 0 || unselected.SelectedDevice() != "" {
+		t.Fatalf("unselected status = %+v, err=%v, phone calls=%d", status, err, hub.callCount())
+	}
+	selected, err := New(Options{Store: NewMemoryStore(), Transport: transport, DeviceID: "phone-selected"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err = selected.HealthStatus(t.Context(), req)
+	if err != nil || !status.Ready || hub.callCount() != 1 {
+		t.Fatalf("selected status = %+v, err=%v, phone calls=%d", status, err, hub.callCount())
+	}
+	hub.mu.Lock()
+	hub.handle = func(_ context.Context, p wire.DeviceRelayCallParams) (wire.DeviceRelayCallResult, error) {
+		return wire.DeviceRelayCallResult{
+			CallID: p.CallID, DeviceID: p.DeviceID, Channel: RelayChannel, Error: &wire.DeviceRelayError{Code: "timeout"},
+		}, nil
+	}
+	hub.mu.Unlock()
+	if _, err := selected.HealthStatus(t.Context(), req); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("relay timeout should reach the home deadline state: %v", err)
+	}
+}
+
+func TestRelaySummariesRequireAnExplicitMeasurement(t *testing.T) {
+	for _, test := range []struct {
+		name, items string
+		count       int
+		wantErr     bool
+	}{
+		{"no records", `[]`, 0, false},
+		{"measured zero", `[{"type":"steps","value":0,"unit":"steps"}]`, 1, false},
+		{"omitted measurement", `[{"type":"steps","unit":"steps"}]`, 0, true},
+		{"null measurement", `[{"type":"steps","value":null,"unit":"steps"}]`, 0, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			hub := &fakeRelayHub{handle: func(_ context.Context, p wire.DeviceRelayCallParams) (wire.DeviceRelayCallResult, error) {
+				return relayResult(string(p.CallID), string(p.DeviceID),
+					`{"protocol_version":1,"availability":"ready","items":`+test.items+`}`), nil
+			}}
+			page, err := NewRelayTransport(hub).ReadSummaries(t.Context(), Query{DeviceID: "phone-a"})
+			if test.wantErr {
+				if !errors.Is(err, ErrUnavailable) {
+					t.Fatalf("absent measurement returned %+v, %v", page, err)
+				}
+				return
+			}
+			if err != nil || len(page.Items) != test.count {
+				t.Fatalf("read summaries = %+v, %v", page, err)
+			}
+			if test.count > 0 && page.Items[0].Value != 0 {
+				t.Fatalf("measured zero = %+v", page.Items[0])
+			}
+		})
 	}
 }
 

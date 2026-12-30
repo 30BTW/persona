@@ -242,7 +242,6 @@ func (svc *service) quickTellHealth(ctx context.Context, r *ext.ShortcutRequest)
 		return nil, healthQuickError(err)
 	}
 	svc.wakeTellLoop()
-	svc.invalidateHome()
 	return &wire.ShortcutResult{Quick: &wire.QuickResult{Receipt: tellQuickReceipt(operation, received.Tell, received.Duplicate)}}, nil
 }
 

@@ -216,6 +216,9 @@ func (svc *service) currentDevices() *devices.Devices {
 }
 
 func (svc *service) setDevices(current *devices.Devices) {
+	if current != nil {
+		current.SetHomeInvalidator(svc.invalidateHome)
+	}
 	svc.runtimeMu.Lock()
 	svc.devices = current
 	svc.runtimeMu.Unlock()

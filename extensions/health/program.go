@@ -119,7 +119,6 @@ func newService(options Options) *service {
 		intake:   options.Intake,
 		strength: options.Strength,
 		archive:  options.Archive,
-		devices:  options.Devices,
 
 		location:         time.UTC,
 		accessProvided:   options.Access != nil,
@@ -137,6 +136,7 @@ func newService(options Options) *service {
 	if svc.registry == nil {
 		svc.registry = healthapi.NewRegistry()
 	}
+	svc.setDevices(options.Devices)
 	return svc
 }
 

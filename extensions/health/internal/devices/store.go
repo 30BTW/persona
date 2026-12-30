@@ -182,56 +182,56 @@ func (s *MemoryStore) TellCounts(ctx context.Context) (TellCounts, error) {
 
 // MarkTellDelivered advances received to delivered. Late or repeated delivery
 // callbacks never move an executed entry backwards.
-func (s *MemoryStore) MarkTellDelivered(ctx context.Context, id, deliveryID string, at time.Time) (Tell, error) {
+func (s *MemoryStore) MarkTellDelivered(ctx context.Context, id, deliveryID string, at time.Time) (Tell, bool, error) {
 	if err := contextErr(ctx); err != nil {
-		return Tell{}, err
+		return Tell{}, false, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tell, ok := s.tells[id]
 	if !ok {
-		return Tell{}, ErrNotFound
+		return Tell{}, false, ErrNotFound
 	}
 	switch tell.State {
 	case TellExecuted, TellDelivered:
-		return tell, nil
+		return tell, false, nil
 	case TellReceived:
 		tell.State = TellDelivered
 		tell.DeliveredAt = at
 		tell.DeliveryID = deliveryID
 		tell.LastFailure = ""
 		s.tells[id] = tell
-		return tell, nil
+		return tell, true, nil
 	default:
-		return Tell{}, ErrInvalidTransition
+		return Tell{}, false, ErrInvalidTransition
 	}
 }
 
 // MarkTellExecuted advances delivered to executed and rejects skipping
 // delivery. Repeated execution callbacks are idempotent.
-func (s *MemoryStore) MarkTellExecuted(ctx context.Context, id, executionID string, at time.Time) (Tell, error) {
+func (s *MemoryStore) MarkTellExecuted(ctx context.Context, id, executionID string, at time.Time) (Tell, bool, error) {
 	if err := contextErr(ctx); err != nil {
-		return Tell{}, err
+		return Tell{}, false, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tell, ok := s.tells[id]
 	if !ok {
-		return Tell{}, ErrNotFound
+		return Tell{}, false, ErrNotFound
 	}
 	switch tell.State {
 	case TellExecuted:
-		return tell, nil
+		return tell, false, nil
 	case TellDelivered:
 		tell.State = TellExecuted
 		tell.ExecutedAt = at
 		tell.ExecutionID = executionID
 		s.tells[id] = tell
-		return tell, nil
+		return tell, true, nil
 	case TellReceived:
-		return Tell{}, ErrInvalidTransition
+		return Tell{}, false, ErrInvalidTransition
 	default:
-		return Tell{}, ErrInvalidTransition
+		return Tell{}, false, ErrInvalidTransition
 	}
 }
 

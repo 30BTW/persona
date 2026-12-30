@@ -71,6 +71,7 @@ type Devices struct {
 
 	mu             sync.RWMutex
 	selectedDevice string
+	invalidateHome func()
 
 	selectionMu     sync.Mutex
 	selection       DeviceSelectionStore
@@ -115,7 +116,7 @@ func New(options Options) (*Devices, error) {
 	deviceID := strings.TrimSpace(options.DeviceID)
 	tells := NewHealthTell(tellStore, options.Delivery, clock, workouts.userZone)
 	tells.bind(spaceID, options.InstallationID)
-	return &Devices{
+	d := &Devices{
 		transport:       options.Transport,
 		tells:           tells,
 		workouts:        workouts,
@@ -125,7 +126,26 @@ func New(options Options) (*Devices, error) {
 		selectedDevice:  deviceID,
 		selection:       selection,
 		selectionLoaded: deviceID != "" || selection == nil,
-	}, nil
+	}
+	tells.changed = d.notifyHomeChanged
+	workouts.changed = d.notifyHomeChanged
+	return d, nil
+}
+
+// SetHomeInvalidator connects the feature's committed changes to the home view.
+func (d *Devices) SetHomeInvalidator(invalidate func()) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.invalidateHome = invalidate
+}
+
+func (d *Devices) notifyHomeChanged() {
+	d.mu.RLock()
+	invalidate := d.invalidateHome
+	d.mu.RUnlock()
+	if invalidate != nil {
+		invalidate()
+	}
 }
 
 // NewFeature is the healthapi.Registry registration helper.
@@ -272,9 +292,13 @@ func (d *Devices) SelectDevice(ctx context.Context, access healthapi.Access, dev
 				}
 			}
 			d.mu.Lock()
+			changed := d.selectedDevice != deviceID
 			d.selectedDevice = deviceID
 			d.selectionLoaded = true
 			d.mu.Unlock()
+			if changed {
+				d.notifyHomeChanged()
+			}
 			return device, nil
 		}
 	}
@@ -282,7 +306,7 @@ func (d *Devices) SelectDevice(ctx context.Context, access healthapi.Access, dev
 }
 
 // DeviceOverview is the explicit availability state plus the paired devices.
-// It contains routing IDs for action values; HomeStatus and the localized
+// It contains routing IDs for action values; HealthStatus and the localized
 // status text never render them.
 type DeviceOverview struct {
 	SelectedID   string
@@ -296,21 +320,35 @@ type DeviceOverview struct {
 // Overview lists paired phones and classifies the selected one. With no
 // selection it reports AvailabilityNoDevice and does not choose the first.
 func (d *Devices) Overview(ctx context.Context) (DeviceOverview, error) {
+	return d.overview(ctx, false)
+}
+
+func (d *Devices) overview(ctx context.Context, selectedOnly bool) (DeviceOverview, error) {
 	if err := d.ensureSelection(ctx); err != nil {
 		return DeviceOverview{}, err
 	}
-	overview := DeviceOverview{SelectedID: d.SelectedDevice(), SnapshotAt: d.now()}
+	overview := DeviceOverview{SelectedID: d.SelectedDevice(), SnapshotAt: d.now(), Availability: AvailabilityUnknown}
+	if overview.SelectedID == "" {
+		overview.Availability = AvailabilityNoDevice
+		if selectedOnly {
+			return overview, nil
+		}
+	}
 	if d.transport == nil {
-		overview.Availability = AvailabilityUnknown
 		return overview, nil
 	}
-	devices, err := d.transport.ListDevices(ctx)
+	var devices []Device
+	var err error
+	if relay, ok := d.transport.(*RelayTransport); selectedOnly && ok {
+		devices, err = relay.listDevices(ctx, overview.SelectedID)
+	} else {
+		devices, err = d.transport.ListDevices(ctx)
+	}
 	if err != nil {
-		return DeviceOverview{}, err
+		return overview, err
 	}
 	overview.Devices = devices
 	if overview.SelectedID == "" {
-		overview.Availability = AvailabilityNoDevice
 		return overview, nil
 	}
 	for _, device := range devices {
@@ -325,6 +363,8 @@ func (d *Devices) Overview(ctx context.Context) (DeviceOverview, error) {
 		}
 		return overview, nil
 	}
+	// Relay discovery lists current connections. A missing phone may still be
+	// paired, so the page describes it as unreachable.
 	overview.Availability = AvailabilityUnpaired
 	return overview, nil
 }
@@ -536,6 +576,17 @@ func relayReadError(deviceID string, err error) error {
 // counts and a workout receipt count. It never includes raw samples, tell
 // text, notes, device IDs/names, paths or credentials.
 func (d *Devices) HealthStatus(ctx context.Context, req healthapi.StatusRequest) (healthapi.Status, error) {
+	lang := d.language(req.Locale)
+	overview, err := d.overview(ctx, true)
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errRelayTimeout) {
+			return healthapi.Status{}, context.DeadlineExceeded
+		}
+		return healthapi.Status{Detail: tr(lang, "status.unavailable")}, nil
+	}
+	if !overview.Availability.Ready() {
+		return healthapi.Status{Detail: tr(lang, "availability."+string(overview.Availability))}, nil
+	}
 	counts, err := d.tells.Counts(ctx)
 	if err != nil {
 		return healthapi.Status{}, err
@@ -543,17 +594,6 @@ func (d *Devices) HealthStatus(ctx context.Context, req healthapi.StatusRequest)
 	receipts, err := d.workouts.List(ctx, WorkoutReceiptQuery{Limit: 1})
 	if err != nil {
 		return healthapi.Status{}, err
-	}
-	lang := d.language(req.Locale)
-	overview, err := d.Overview(ctx)
-	if err != nil {
-		return healthapi.Status{Ready: false, Detail: tr(lang, "status.unavailable")}, nil
-	}
-	if !overview.Availability.Ready() {
-		return healthapi.Status{
-			Ready:  false,
-			Detail: tr(lang, "availability."+string(overview.Availability)),
-		}, nil
 	}
 	return healthapi.Status{
 		Ready: true,

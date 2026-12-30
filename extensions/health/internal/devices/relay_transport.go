@@ -6,12 +6,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
 )
+
+var errRelayTimeout = fmt.Errorf("device relay timed out: %w", ErrUnavailable)
 
 const (
 	// RelayChannel is the only phone channel Health may request. The Manager grant is exactly
@@ -104,6 +107,10 @@ type relayPageHead struct {
 // ListDevices discovers channels with origin binding v1 and queries each phone's actual Health capabilities. Online,
 // permission and protocol state are kept separate; a failed capability read never becomes an empty ready device.
 func (t *RelayTransport) ListDevices(ctx context.Context) ([]Device, error) {
+	return t.listDevices(ctx, "")
+}
+
+func (t *RelayTransport) listDevices(ctx context.Context, selectedID string) ([]Device, error) {
 	if t == nil || t.hub == nil {
 		return nil, ErrUnavailable
 	}
@@ -114,6 +121,9 @@ func (t *RelayTransport) ListDevices(ctx context.Context) ([]Device, error) {
 	devices := make([]Device, 0, len(discovered.Devices))
 	for _, item := range discovered.Devices {
 		target := string(item.DeviceID)
+		if selectedID != "" && target != selectedID {
+			continue
+		}
 		if !validRoutingValue(target, 128) {
 			return nil, ErrDeviceMismatch
 		}
@@ -130,6 +140,9 @@ func (t *RelayTransport) ListDevices(ctx context.Context) ([]Device, error) {
 		}
 		raw, err := t.invoke(ctx, target, relayRequest{ProtocolVersion: ProtocolVersion, Op: relayOpCapabilities})
 		if err != nil {
+			if selectedID != "" && (errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errRelayTimeout)) {
+				return nil, err
+			}
 			applyCapabilityError(&device, err)
 			devices = append(devices, device)
 			continue
@@ -166,6 +179,9 @@ func (t *RelayTransport) ListDevices(ctx context.Context) ([]Device, error) {
 			if state == AvailabilityPermissionDenied {
 				device.Permission = PermissionDenied
 			}
+		}
+		if permission == PermissionUnknown && (device.reported == "" || device.reported == AvailabilityReady) {
+			device.reported = AvailabilityUnknown
 		}
 		if !caps.SnapshotAt.IsZero() {
 			device.SnapshotAt = caps.SnapshotAt
@@ -324,15 +340,25 @@ func (t *RelayTransport) read(ctx context.Context, op string, q Query, target an
 
 	switch page := target.(type) {
 	case *Page[Summary]:
-		var items []Summary
-		if err := json.Unmarshal(head.Items, &items); err != nil {
+		var received []struct {
+			Summary
+			Value *float64 `json:"value"`
+		}
+		if err := json.Unmarshal(head.Items, &received); err != nil {
 			return ErrUnavailable
 		}
-		for i := range items {
-			if !items[i].Type.Valid() {
+		items := make([]Summary, 0, len(received))
+		for _, entry := range received {
+			if !entry.Type.Valid() {
 				return ErrUnsupported
 			}
-			fillSnapshot(&items[i].SnapshotAt, head.SnapshotAt)
+			if entry.Value == nil {
+				return ErrUnavailable
+			}
+			summary := entry.Summary
+			summary.Value = *entry.Value
+			fillSnapshot(&summary.SnapshotAt, head.SnapshotAt)
+			items = append(items, summary)
 		}
 		*page = Page[Summary]{Items: items}
 	case *Page[Record]:
@@ -652,7 +678,9 @@ func mapRelayCode(code, deviceID string) error {
 		return ErrInvalidQuery
 	case "cursor_expired":
 		return ErrCursorExpired
-	case "timeout", "busy", "unavailable", "cancelled", "channel_unavailable", "response_too_large":
+	case "timeout":
+		return errRelayTimeout
+	case "busy", "unavailable", "cancelled", "channel_unavailable", "response_too_large":
 		return ErrUnavailable
 	default:
 		return ErrUnavailable
