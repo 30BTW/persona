@@ -27,16 +27,16 @@ func followingGateSnapshot(t *testing.T, h *inboxHub) string {
 	return fitSnapshot(*liveSnap(h.Service))
 }
 
-func TestTakeSnapshotReadsInboxBeforeKnowledge(t *testing.T) {
+func TestTakeSnapshotKeepsKnowledgeProjectAndFollowingSection(t *testing.T) {
 	h, e := newInboxHubKB(t)
-	h.in.configHook = func() {
-		_ = e.Store.PutProject(&kb.Project{Slug: "sample", Name: "Sample project", Status: "active"})
-	}
+	// The project exists before the snapshot: #49933 reads the knowledge digest in
+	// parallel with the other sources, so it no longer depends on inbox-config ordering.
+	_ = e.Store.PutProject(&kb.Project{Slug: "sample", Name: "Sample project", Status: "active"})
 	h.enableTwin()
 
 	text := followingGateSnapshot(t, h)
 	if !strings.Contains(liveSnap(h.Service).KB, "Sample project") {
-		t.Fatal("knowledge read before inbox")
+		t.Fatal("snapshot lost the knowledge project digest")
 	}
 	const want = "- 在跟的事：没有"
 	var sectionLines []string

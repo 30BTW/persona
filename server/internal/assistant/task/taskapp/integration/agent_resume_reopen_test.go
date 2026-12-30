@@ -815,6 +815,9 @@ func TestClosedTodoReopenResumePrecheckRefusalsBeforeCard(t *testing.T) {
 			setup: func(t *testing.T) (closedTodoEnv, string, map[string]any) {
 				env := setupClosedLeadTodo(t, proto.StopUnknown, false)
 				env.hub.setReachable("box", false)
+				// The hub's devices_changed event invalidates the service's device inventory cache, as the
+				// real hub broadcasts it after #49448; without it the cached reachable state skips the offline precheck.
+				env.svc.FleetEvent(context.Background(), assistantwire.EventDevicesChanged, nil)
 				return env, "lead0001", map[string]any{
 					"machine": "box", "session_id": "wrk00001", "text": "go",
 					"resume": true, "resume_why": "context", "todo_id": env.todoID,
