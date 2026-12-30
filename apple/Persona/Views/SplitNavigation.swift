@@ -109,6 +109,7 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
             .environment(\.splitDrawer, nil)
             .environment(\.splitSideBars, false)
             .environment(\.splitSideBarEdge, nil)
+            .environment(\.duoSideBarEdge, nil)
             .environment(\.duoTrailingActionRailShown, false)
             // Set again on this split's own list column (`layout`); a split inside keeps its own.
             .environment(\.splitOpen, nil)
@@ -280,9 +281,17 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
         #if os(iOS)
         let leadingRail = showsLeadingRail
         let trailingEdge = trailingActionRailEdge
+        let expandedSideEdge = DuoExpandedReadingAreaLayout.sideBarEdge(
+            isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+            isRegularWidth: true,
+            sideBarEdge: sideBarEdge,
+            rootsSwap: rootsSwap,
+            sidebarPart: unified?.part
+        )
         regularLayoutBase
             .environment(\.duoRegularWindow, true)
             .environment(\.leadingIconRailShown, leadingRail)
+            .environment(\.duoSideBarEdge, expandedSideEdge)
             .environment(\.duoTrailingActionRailShown, trailingEdge != nil)
             .environment(\.duoExpandedSafeBottom, DuoExpandedBottomLayout.isActive(
                 isPhone: UIDevice.current.userInterfaceIdiom == .phone,
@@ -708,6 +717,10 @@ extension EnvironmentValues {
     @Entry var splitSideBars = false
     /// The specific horizontal edge where iOS draws vertical side bars on unfolded iPhone Duo landscape; nil elsewhere.
     @Entry var splitSideBarEdge: HorizontalEdge? = nil
+    /// Active horizontal side-bar edge propagated to detail pages inside unfolded iPhone Duo landscape Merged
+    /// (`SidebarRoot`) splits (`DuoExpandedReadingAreaLayout.sideBarEdge`); `nil` on Separate (`RootTabs`), portrait,
+    /// folded outer Duo, compact iPhones, and iPad.
+    @Entry var duoSideBarEdge: HorizontalEdge? = nil
     /// True when unfolded iPhone Duo landscape hosts New Chat, Search, and Settings in `DuoTrailingActionRail` inside
     /// the trailing system edge column, suppressing the left sidebar's bottom action footer.
     @Entry var duoTrailingActionRailShown = false
@@ -783,6 +796,106 @@ nonisolated enum DuoExpandedBottomLayout {
         ignoresContainerBottomSafeArea ? footerHeight : footerHeight + paneSafeBottom
     }
 }
+
+#if os(iOS)
+/// Expanded horizontal reading-area contract for unfolded iPhone Duo in landscape (`duoSideBarEdge != nil`, regular
+/// width, phone idiom, Merged `SidebarRoot` layout).
+///
+/// On unfolded iPhone Duo in landscape, iOS reserves an ~84 pt vertical system column along `duoSideBarEdge`
+/// (`.trailing` or rotated `.leading`) with the clock and signal/battery ring in its top corner. When the opt-in
+/// `DuoTrailingActionRail` is off (default), keeping only the top floating header (`AssistantTopBar` / `ChatView.sideHeader`)
+/// inside the horizontal safe area avoids the status-bar corner while letting the transcript, footer/composer, and
+/// new-conversation home below it ignore the container's `duoSideBarEdge` safe area and expand edge-to-edge with
+/// standard horizontal padding.
+///
+/// When `DuoTrailingActionRail` is active (`trailingActionRailShown == true`), or on Separate (`RootTabs`) layout,
+/// unfolded Duo portrait, folded outer Duo, compact iPhones, and iPad, expansion stays inactive (`nil`) so those
+/// postures remain unchanged.
+nonisolated enum DuoExpandedReadingAreaLayout {
+    /// Resolves the `duoSideBarEdge` environment value exposed by `SplitNavigation.regularLayout`.
+    static func sideBarEdge(
+        isPhone: Bool,
+        isRegularWidth: Bool,
+        sideBarEdge: HorizontalEdge?,
+        rootsSwap: Bool,
+        sidebarPart: UnifiedSidebar.Part?
+    ) -> HorizontalEdge? {
+        guard isPhone, isRegularWidth, rootsSwap, sidebarPart == .whole, let sideBarEdge else { return nil }
+        return sideBarEdge
+    }
+
+    /// Horizontal container safe-area edge that the chat reading area and composer expand into; `nil` when inactive
+    /// (not unfolded Duo landscape, inside a compact drawer or hosted sheet, or when `DuoTrailingActionRail` is shown).
+    static func expandedHorizontalEdge(
+        duoSideBarEdge: HorizontalEdge?,
+        trailingActionRailShown: Bool,
+        inDrawer: Bool = false,
+        isHosted: Bool = false
+    ) -> HorizontalEdge? {
+        guard let duoSideBarEdge, !trailingActionRailShown, !inDrawer, !isHosted else { return nil }
+        return duoSideBarEdge
+    }
+
+    /// Combined container safe-area edges to ignore on `ChatView.chatPane` and `NewConversationHome`.
+    static func ignoredContainerEdges(
+        ignoresBottom: Bool,
+        expandedEdge: HorizontalEdge?
+    ) -> Edge.Set {
+        var edges: Edge.Set = []
+        if ignoresBottom { edges.insert(.bottom) }
+        if let expandedEdge {
+            edges.insert(expandedEdge == .trailing ? .trailing : .leading)
+        }
+        return edges
+    }
+
+    /// Whether an Agent chat (`style == .dev`) hides the vertical system toolbar (`sideBarItems`) and hosts its actions
+    /// in the top `ConversationCapsuleTopBar` (`sideHeaderCapsule`) so system pills never float over expanded messages.
+    static func usesHeaderCapsuleOnly(
+        isDevStyle: Bool,
+        expandedEdge: HorizontalEdge?,
+        backgroundActivity: Bool,
+        isHosted: Bool
+    ) -> Bool {
+        isDevStyle && expandedEdge != nil && !backgroundActivity && !isHosted
+    }
+
+    /// Effective chat width reported to `MessageMenu.areaWidth` when `chatPane` expands into `expandedEdge`.
+    static func effectiveAreaWidth(
+        safeWidth: CGFloat,
+        safeAreaInsets: EdgeInsets,
+        expandedEdge: HorizontalEdge?
+    ) -> CGFloat {
+        guard let expandedEdge else { return safeWidth }
+        let extra = expandedEdge == .trailing ? safeAreaInsets.trailing : safeAreaInsets.leading
+        return safeWidth + max(0, extra)
+    }
+
+    /// Readable max-width for chat transcript rows and footer controls (`ChatView.readingMeasure`).
+    /// Uses `.infinity` on active Duo landscape expanded reading area so expanded content fills the pane cleanly
+    /// without an artificial centered cap; preserves `duoReadableWidth` (880 pt) on Duo portrait / with trailing rail
+    /// and `readableWidth` (760 pt) / `wideReadableWidth` (1024 pt) on iPad.
+    static func chatReadingMeasure(
+        isPhone: Bool,
+        isDevWorkspaceSplit: Bool,
+        expandedEdge: HorizontalEdge?,
+        wideWidth: Bool
+    ) -> CGFloat {
+        if isDevWorkspaceSplit || expandedEdge != nil { return .infinity }
+        if wideWidth { return ChatView.wideReadableWidth }
+        return isPhone ? ChatView.duoReadableWidth : ChatView.readableWidth
+    }
+
+    /// Readable max-width for `NewConversationHome` (`ShellHome` welcome scroll and `StarterComposer` footer).
+    static func homeReadingMeasure(
+        isShell: Bool,
+        expandedEdge: HorizontalEdge?
+    ) -> CGFloat {
+        if isShell && expandedEdge != nil { return .infinity }
+        return ChatView.readableWidth
+    }
+}
+#endif
 
 /// Brings a `SplitNavigation`'s list column back, or (the Sidebar layout's Persona page, its sidebar button, #6332)
 /// folds it away.

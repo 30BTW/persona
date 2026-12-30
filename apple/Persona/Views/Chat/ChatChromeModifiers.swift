@@ -7,15 +7,49 @@ import UIKit
 
 /// Surface chrome, folding headers, compact floating chrome, and header layout modifiers for `ChatView`.
 extension ChatView {
+    #if os(iOS)
+    /// Horizontal container safe-area edge expanded by the chat reading area & composer on unfolded iPhone Duo
+    /// landscape when `DuoTrailingActionRail` is off; `nil` elsewhere.
+    var duoExpandedSideEdge: HorizontalEdge? {
+        DuoExpandedReadingAreaLayout.expandedHorizontalEdge(
+            duoSideBarEdge: duoSideBarEdge,
+            trailingActionRailShown: duoTrailingActionRailShown,
+            inDrawer: split?.drawer == true,
+            isHosted: host != nil
+        )
+    }
+
+    /// True when an Agent chat on unfolded iPhone Duo landscape expands into `duoExpandedSideEdge` and keeps its
+    /// header actions inside `sideHeaderCapsule()` instead of floating vertical system `sideBarItems` over messages.
+    var usesExpandedSideHeaderCapsuleOnly: Bool {
+        DuoExpandedReadingAreaLayout.usesHeaderCapsuleOnly(
+            isDevStyle: style == .dev,
+            expandedEdge: duoExpandedSideEdge,
+            backgroundActivity: backgroundActivity,
+            isHosted: host != nil
+        )
+    }
+    #endif
+
+    /// Whether vertical system toolbar items (`sideBarItems`) are hosted in the navigation bar's side column.
+    var showsSystemSideBar: Bool {
+        #if os(iOS)
+        sideBars && !usesExpandedSideHeaderCapsuleOnly
+        #else
+        sideBars
+        #endif
+    }
+
     /// Maximum readable line width for transcript rows and composer controls, applied inside the full-width ScrollView
     /// so touch-scrolling always works across 100% of the detail pane including outer margins.
     var readingMeasure: CGFloat {
         #if os(iOS)
-        if style == .dev && horizontalSizeClass == .regular && pane != .chat {
-            return .infinity
-        }
-        if wideWidth { return Self.wideReadableWidth }
-        return UIDevice.current.userInterfaceIdiom == .phone ? Self.duoReadableWidth : Self.readableWidth
+        return DuoExpandedReadingAreaLayout.chatReadingMeasure(
+            isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+            isDevWorkspaceSplit: style == .dev && horizontalSizeClass == .regular && pane != .chat,
+            expandedEdge: duoExpandedSideEdge,
+            wideWidth: wideWidth
+        )
         #else
         return Self.readableWidth
         #endif
@@ -26,10 +60,23 @@ extension ChatView {
         // two longer at its end, where each slot holds all before it.
         // Keep the surface full-width so the transcript ScrollView accepts scroll drags anywhere across the pane;
         // `readingMeasure` constrains inner transcript rows and footer controls instead.
+        #if os(iOS)
+        let expandedEdge = duoExpandedSideEdge
+        #endif
         let beforeHeader = base
         // Where a message's action bar may go (MessageMenu): this chat, not the whole screen.
         .coordinateSpace(.named(MessageMenu.area))
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { menu.areaWidth = $0 }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            #if os(iOS)
+            DuoExpandedReadingAreaLayout.effectiveAreaWidth(
+                safeWidth: geometry.size.width,
+                safeAreaInsets: geometry.safeAreaInsets,
+                expandedEdge: expandedEdge
+            )
+            #else
+            geometry.size.width
+            #endif
+        } action: { menu.areaWidth = $0 }
         .frame(maxWidth: .infinity)
         .background(Theme.pageBackground)
         .background {
@@ -60,14 +107,15 @@ extension ChatView {
             .navigationBarTitleDisplayMode(.inline)
             // Agents chats draw their own header (devChrome) so it can follow the scroll; the assistant's floats over the
             // chat (AssistantTopBar, drawn by AssistantView over this page and the new-conversation page). Where the system
-            // puts bars down the side (iPhone Duo), an Agents chat hands its actions to it instead: they go in that column.
-            .toolbarVisibility(backgroundActivity || sideBars ? .visible : .hidden, for: .navigationBar)
-            .navigationBarBackButtonHidden(backgroundActivity || (sideBars && !systemBack))
-            .pageToolbar { if sideBars { sideBarItems } }
+            // puts bars down the side (iPhone Duo), an Agents chat hands its actions to it unless expanded Duo landscape
+            // hosts actions inside `sideHeaderCapsule()` so messages expand edge-to-edge cleanly.
+            .toolbarVisibility(backgroundActivity || showsSystemSideBar ? .visible : .hidden, for: .navigationBar)
+            .navigationBarBackButtonHidden(backgroundActivity || (showsSystemSideBar && !systemBack))
+            .pageToolbar { if showsSystemSideBar { sideBarItems } }
             // The system draws that bar's title over the content, not in the column: a second title right above the
             // header's own. Removed while the header shows its title; while typing the header is only fog, and the
             // system's title names the session.
-            .toolbar(removing: sideBars && !composerTyping ? .title : nil)
+            .toolbar(removing: showsSystemSideBar && !composerTyping ? .title : nil)
             .readsVerticalBars($barsVertical)
             .stackSegment()
         return applyChatSurfaceHeader(navReady)
@@ -104,7 +152,7 @@ extension ChatView {
             // an Agent `ChatView` root can leave UIKit's `UINavigationBar` frame uncollapsed (~106 pt ghost safe-area inset)
             // despite `.toolbarVisibility(.hidden, for: .navigationBar)`. Collapse it via `HiddenNavBarBridge`.
             .background {
-                if style == .dev, horizontalSizeClass == .regular, !backgroundActivity, !sideBars {
+                if style == .dev, horizontalSizeClass == .regular, !backgroundActivity, !showsSystemSideBar {
                     HiddenNavBarBridge(
                         delays: HiddenNavBarBridge.chatDelays,
                         requireSingleViewController: false
@@ -447,7 +495,7 @@ extension ChatView {
     /// title over the content, and the header is only fog. Not in a hosting sheet, which has a bar of its own.
     var pinsSideTop: Bool {
         #if os(iOS)
-        sideBars && split?.sideBars == true && host == nil && !composerTyping
+        sideBars && split?.sideBars == true && host == nil && (!composerTyping || usesExpandedSideHeaderCapsuleOnly)
         #else
         false
         #endif

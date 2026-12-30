@@ -1494,10 +1494,17 @@ extension ChatView {
         // frame with both bounds takes the offered size whatever the content (not a design value: no token for it).
         .frame(minHeight: .zero, maxHeight: .infinity)
         #if os(iOS)
-        // On unfolded iPhone Duo landscape (with no docked software keyboard), ignore the container's bottom safe area
-        // and apply `DuoExpandedBottomLayout.restingBottomClearance` inside `mainFooter` so the composer aligns with
-        // the left sidebar footer instead of stacking full `safeAreaInsets.bottom + Theme.Space.s`.
-        .ignoresSafeArea(.container, edges: duoLandscapeBottomClearance != nil ? .bottom : [])
+        // On unfolded iPhone Duo landscape:
+        // - Bottom (when no docked software keyboard is up): ignore container bottom safe area and apply
+        //   `DuoExpandedBottomLayout.restingBottomClearance` inside `mainFooter` so the composer aligns with the left
+        //   sidebar footer instead of stacking full `safeAreaInsets.bottom + Theme.Space.s`.
+        // - Horizontal side-bar edge (when `DuoTrailingActionRail` is off): ignore the container's `duoSideBarEdge`
+        //   safe area so the transcript, bubbles/cards, and composer expand to the edge while only the top floating
+        //   header (`AssistantTopBar` / `ChatView.sideHeader`) stays clear of the status-bar corner.
+        .ignoresSafeArea(.container, edges: DuoExpandedReadingAreaLayout.ignoredContainerEdges(
+            ignoresBottom: duoLandscapeBottomClearance != nil,
+            expandedEdge: duoExpandedSideEdge
+        ))
         #endif
         // A floating keyboard floats over the page: the composer stays at the bottom, the list keeps its height (#2565).
         .keepsHeightUnderUndockedKeyboard()

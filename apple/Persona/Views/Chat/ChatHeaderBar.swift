@@ -218,12 +218,13 @@ extension ChatView {
 
     func sideHeaderCapsule() -> some View {
         let isCompact = horizontalSizeClass == .compact || pane != .chat
+        let inlineActions = usesExpandedSideHeaderCapsuleOnly
         return ConversationCapsuleTopBar(compact: isCompact) {
-            agentCapsuleLeading(includeBack: false, compact: isCompact)
+            agentCapsuleLeading(includeBack: inlineActions, compact: isCompact)
         } center: {
             agentCapsuleCenter()
         } trailing: {
-            agentCapsuleTrailing(isCompact: isCompact, includePinned: false)
+            agentCapsuleTrailing(isCompact: isCompact, includePinned: inlineActions)
         }
     }
     #endif

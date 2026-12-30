@@ -609,6 +609,381 @@ struct DuoChatsHeadingTests {
         #expect(model.shellSettings)
     }
 
+    /// `DuoExpandedReadingAreaLayout` expands the chat reading area and composer into `duoSideBarEdge` strictly on
+    /// unfolded iPhone Duo landscape Merged (`SidebarRoot`) layout when `DuoTrailingActionRail` is off (default),
+    /// supports both `.trailing` and `.leading` edges, relaxes `readingMeasure` so expanded content is not capped,
+    /// and leaves `DuoTrailingActionRail`-enabled, portrait, folded outer Duo, compact iPhone, Separate (`RootTabs`),
+    /// and iPad postures untouched (#49875).
+    @Test func duoExpandedReadingAreaGatingEdgesAndReadingMeasure() {
+        // Active ONLY on unfolded iPhone Duo landscape Merged layout (`rootsSwap == true`, `.whole`).
+        #expect(DuoExpandedReadingAreaLayout.sideBarEdge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: .whole
+        ) == .trailing)
+        #expect(DuoExpandedReadingAreaLayout.sideBarEdge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .leading, rootsSwap: true, sidebarPart: .whole
+        ) == .leading)
+
+        // Zero regression on every other posture.
+        #expect(DuoExpandedReadingAreaLayout.sideBarEdge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: nil, rootsSwap: true, sidebarPart: .whole
+        ) == nil, "unfolded Duo portrait")
+        #expect(DuoExpandedReadingAreaLayout.sideBarEdge(
+            isPhone: true, isRegularWidth: false, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: .whole
+        ) == nil, "folded Duo outer display")
+        #expect(DuoExpandedReadingAreaLayout.sideBarEdge(
+            isPhone: true, isRegularWidth: false, sideBarEdge: nil, rootsSwap: true, sidebarPart: .whole
+        ) == nil, "compact iPhone")
+        #expect(DuoExpandedReadingAreaLayout.sideBarEdge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: .persona
+        ) == nil, "Separate RootTabs Persona")
+        #expect(DuoExpandedReadingAreaLayout.sideBarEdge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: .agents
+        ) == nil, "Separate RootTabs Agents")
+        #expect(DuoExpandedReadingAreaLayout.sideBarEdge(
+            isPhone: true, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: false, sidebarPart: .whole
+        ) == nil, "non-root split")
+        #expect(DuoExpandedReadingAreaLayout.sideBarEdge(
+            isPhone: false, isRegularWidth: true, sideBarEdge: .trailing, rootsSwap: true, sidebarPart: .whole
+        ) == nil, "iPad")
+
+        // Expanded edge respects `duoTrailingActionRailShown`, drawer, and hosted-sheet boundaries.
+        #expect(DuoExpandedReadingAreaLayout.expandedHorizontalEdge(
+            duoSideBarEdge: .trailing, trailingActionRailShown: false
+        ) == .trailing)
+        #expect(DuoExpandedReadingAreaLayout.expandedHorizontalEdge(
+            duoSideBarEdge: .leading, trailingActionRailShown: false
+        ) == .leading)
+        #expect(DuoExpandedReadingAreaLayout.expandedHorizontalEdge(
+            duoSideBarEdge: .trailing, trailingActionRailShown: true
+        ) == nil, "opt-in DuoTrailingActionRail keeps trailing clearance")
+        #expect(DuoExpandedReadingAreaLayout.expandedHorizontalEdge(
+            duoSideBarEdge: .leading, trailingActionRailShown: true
+        ) == nil, "opt-in DuoTrailingActionRail keeps leading clearance")
+        #expect(DuoExpandedReadingAreaLayout.expandedHorizontalEdge(
+            duoSideBarEdge: .trailing, trailingActionRailShown: false, inDrawer: true
+        ) == nil, "drawer never expands")
+        #expect(DuoExpandedReadingAreaLayout.expandedHorizontalEdge(
+            duoSideBarEdge: .trailing, trailingActionRailShown: false, isHosted: true
+        ) == nil, "hosted sheet never expands")
+        #expect(DuoExpandedReadingAreaLayout.expandedHorizontalEdge(
+            duoSideBarEdge: nil, trailingActionRailShown: false
+        ) == nil)
+
+        // Combined ignored container safe-area edges (both resting and while keyboard is up).
+        #expect(DuoExpandedReadingAreaLayout.ignoredContainerEdges(ignoresBottom: true, expandedEdge: .trailing) == [.bottom, .trailing])
+        #expect(DuoExpandedReadingAreaLayout.ignoredContainerEdges(ignoresBottom: true, expandedEdge: .leading) == [.bottom, .leading])
+        #expect(DuoExpandedReadingAreaLayout.ignoredContainerEdges(ignoresBottom: false, expandedEdge: .trailing) == [.trailing])
+        #expect(DuoExpandedReadingAreaLayout.ignoredContainerEdges(ignoresBottom: false, expandedEdge: .leading) == [.leading])
+        #expect(DuoExpandedReadingAreaLayout.ignoredContainerEdges(ignoresBottom: true, expandedEdge: nil) == [.bottom])
+        #expect(DuoExpandedReadingAreaLayout.ignoredContainerEdges(ignoresBottom: false, expandedEdge: nil) == [])
+
+        // Agent chats hide vertical system toolbar items only when Duo landscape reading-area expansion is active.
+        #expect(DuoExpandedReadingAreaLayout.usesHeaderCapsuleOnly(
+            isDevStyle: true, expandedEdge: .trailing, backgroundActivity: false, isHosted: false
+        ))
+        #expect(DuoExpandedReadingAreaLayout.usesHeaderCapsuleOnly(
+            isDevStyle: true, expandedEdge: .leading, backgroundActivity: false, isHosted: false
+        ))
+        #expect(!DuoExpandedReadingAreaLayout.usesHeaderCapsuleOnly(
+            isDevStyle: false, expandedEdge: .trailing, backgroundActivity: false, isHosted: false
+        ))
+        #expect(!DuoExpandedReadingAreaLayout.usesHeaderCapsuleOnly(
+            isDevStyle: true, expandedEdge: nil, backgroundActivity: false, isHosted: false
+        ))
+        #expect(!DuoExpandedReadingAreaLayout.usesHeaderCapsuleOnly(
+            isDevStyle: true, expandedEdge: .trailing, backgroundActivity: true, isHosted: false
+        ))
+        #expect(!DuoExpandedReadingAreaLayout.usesHeaderCapsuleOnly(
+            isDevStyle: true, expandedEdge: .trailing, backgroundActivity: false, isHosted: true
+        ))
+
+        // MessageMenu area width adds the expanded edge safe-area inset cleanly.
+        let trailingInsets = EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 84)
+        let leadingInsets = EdgeInsets(top: 0, leading: 84, bottom: 34, trailing: 0)
+        #expect(DuoExpandedReadingAreaLayout.effectiveAreaWidth(safeWidth: 547, safeAreaInsets: trailingInsets, expandedEdge: .trailing) == 631)
+        #expect(DuoExpandedReadingAreaLayout.effectiveAreaWidth(safeWidth: 547, safeAreaInsets: leadingInsets, expandedEdge: .leading) == 631)
+        #expect(DuoExpandedReadingAreaLayout.effectiveAreaWidth(safeWidth: 547, safeAreaInsets: trailingInsets, expandedEdge: .leading) == 547)
+        #expect(DuoExpandedReadingAreaLayout.effectiveAreaWidth(safeWidth: 547, safeAreaInsets: trailingInsets, expandedEdge: nil) == 547)
+
+        // Reading measure relaxes to `.infinity` when Duo landscape expansion is active, avoiding a narrow centered cap
+        // on collapsed-sidebar Duo landscape (~895 pt), while preserving Duo portrait (880 pt) and iPad (760/1024 pt).
+        #expect(DuoExpandedReadingAreaLayout.chatReadingMeasure(
+            isPhone: true, isDevWorkspaceSplit: false, expandedEdge: .trailing, wideWidth: false
+        ) == .infinity)
+        #expect(DuoExpandedReadingAreaLayout.chatReadingMeasure(
+            isPhone: true, isDevWorkspaceSplit: false, expandedEdge: .leading, wideWidth: false
+        ) == .infinity)
+        #expect(DuoExpandedReadingAreaLayout.chatReadingMeasure(
+            isPhone: true, isDevWorkspaceSplit: false, expandedEdge: nil, wideWidth: false
+        ) == ChatView.duoReadableWidth)
+        #expect(DuoExpandedReadingAreaLayout.chatReadingMeasure(
+            isPhone: false, isDevWorkspaceSplit: false, expandedEdge: nil, wideWidth: false
+        ) == ChatView.readableWidth)
+        #expect(DuoExpandedReadingAreaLayout.chatReadingMeasure(
+            isPhone: false, isDevWorkspaceSplit: false, expandedEdge: nil, wideWidth: true
+        ) == ChatView.wideReadableWidth)
+        #expect(DuoExpandedReadingAreaLayout.chatReadingMeasure(
+            isPhone: false, isDevWorkspaceSplit: true, expandedEdge: nil, wideWidth: false
+        ) == .infinity)
+
+        // NewConversationHome (`ShellHome`) expands only on shell + active Duo expanded edge; iPad stays at 760 pt.
+        #expect(DuoExpandedReadingAreaLayout.homeReadingMeasure(isShell: true, expandedEdge: .trailing) == .infinity)
+        #expect(DuoExpandedReadingAreaLayout.homeReadingMeasure(isShell: true, expandedEdge: .leading) == .infinity)
+        #expect(DuoExpandedReadingAreaLayout.homeReadingMeasure(isShell: true, expandedEdge: nil) == ChatView.readableWidth)
+        #expect(DuoExpandedReadingAreaLayout.homeReadingMeasure(isShell: false, expandedEdge: .trailing) == ChatView.readableWidth)
+    }
+
+    /// Mounted `UIWindow` geometry test proving that on unfolded iPhone Duo landscape (`.trailing` and `.leading` 84 pt
+    /// status-bar safe area), only the top floating header stays inside the horizontal safe area clear of the status-bar
+    /// corner, while the chat transcript and bottom composer expand into the side safe area (even at 895 pt collapsed
+    /// width) when `duoTrailingActionRailShown == false`, and revert cleanly inside the safe area when enabled (#49875).
+    @Test func duoExpandedReadingAreaMountedGeometryHeaderAvoidsStatusBarAndContentExpands() async throws {
+        struct ProbeFrames {
+            var header: CGRect = .zero
+            var transcriptRow: CGRect = .zero
+            var footer: CGRect = .zero
+        }
+
+        final class FrameBox {
+            var frames = ProbeFrames()
+        }
+
+        func measure(
+            width: CGFloat,
+            sideEdge: HorizontalEdge,
+            trailingActionRailShown: Bool
+        ) async throws -> ProbeFrames {
+            let box = FrameBox()
+            let expanded = DuoExpandedReadingAreaLayout.expandedHorizontalEdge(
+                duoSideBarEdge: sideEdge,
+                trailingActionRailShown: trailingActionRailShown
+            )
+            let readingMeasure = DuoExpandedReadingAreaLayout.chatReadingMeasure(
+                isPhone: true,
+                isDevWorkspaceSplit: false,
+                expandedEdge: expanded,
+                wideWidth: false
+            )
+            let ignored = DuoExpandedReadingAreaLayout.ignoredContainerEdges(
+                ignoresBottom: true,
+                expandedEdge: expanded
+            )
+
+            // Mirror the exact production nesting (`AssistantView.conversationWithBar` / `ChatView.applyChatSurfaceHeader`):
+            // `chatPane` applies `.ignoresSafeArea(.container, edges: ignored)` inside `.stackSegment()` (`AnyView`),
+            // while the floating header sits as `.overlay(alignment: .top)` on the outer page.
+            let chatPaneView = VStack(spacing: 0) {
+                ScrollView {
+                    Text("Expanded landscape message bubble content")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background {
+                            GeometryReader { g in
+                                Color.clear.onAppear { box.frames.transcriptRow = g.frame(in: .global) }
+                                    .onChange(of: g.frame(in: .global)) { _, f in box.frames.transcriptRow = f }
+                            }
+                        }
+                        .frame(maxWidth: readingMeasure, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                }
+                .contentMargins(.horizontal, Theme.Space.m, for: .scrollContent)
+
+                HStack {
+                    Text("Composer")
+                    Spacer()
+                }
+                .padding(.horizontal, Theme.Space.m)
+                .padding(.bottom, DuoExpandedBottomLayout.restingBottomClearance(windowSafeBottom: 34))
+                .background {
+                    GeometryReader { g in
+                        Color.clear.onAppear { box.frames.footer = g.frame(in: .global) }
+                            .onChange(of: g.frame(in: .global)) { _, f in box.frames.footer = f }
+                    }
+                }
+                .frame(maxWidth: readingMeasure, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(.container, edges: ignored)
+
+            let rootView = AnyView(chatPaneView)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) {
+                    ConversationCapsuleTopBar(compact: false) {
+                        Color.clear.frame(width: Theme.Size.well, height: Theme.Size.well)
+                    } center: {
+                        Text("Persona").frame(maxWidth: .infinity, alignment: .leading)
+                    } trailing: {
+                        Color.clear.frame(width: Theme.Size.well, height: Theme.Size.well)
+                    }
+                    .padding(.horizontal, Theme.Space.m)
+                    .padding(.top, AssistantTopBar.topInset)
+                    .background {
+                        GeometryReader { g in
+                            Color.clear.onAppear { box.frames.header = g.frame(in: .global) }
+                                .onChange(of: g.frame(in: .global)) { _, f in box.frames.header = f }
+                        }
+                    }
+                }
+                .environment(\.duoSideBarEdge, sideEdge)
+                .environment(\.duoTrailingActionRailShown, trailingActionRailShown)
+
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: width, height: 669)
+            let root = UIViewController()
+            window.rootViewController = root
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+
+            let host = UIHostingController(rootView: rootView)
+            root.addChild(host)
+            root.view.addSubview(host.view)
+            host.view.frame = CGRect(x: 0, y: 0, width: width, height: 669)
+            host.didMove(toParent: root)
+            window.layoutIfNeeded()
+            let own = host.view.safeAreaInsets
+            host.additionalSafeAreaInsets = UIEdgeInsets(
+                top: 0,
+                left: sideEdge == .leading ? max(0, 84 - own.left) : 0,
+                bottom: max(0, 34 - own.bottom),
+                right: sideEdge == .trailing ? max(0, 84 - own.right) : 0
+            )
+            for _ in 0..<8 {
+                try? await Task.sleep(for: .milliseconds(50))
+                window.layoutIfNeeded()
+            }
+            return box.frames
+        }
+
+        // 1. Default OFF (trailing 84 pt status-bar corner, collapsed-sidebar 895 pt width):
+        //    Header stays inside `0...(895 - 84)`; transcript row & footer expand to full `895 pt` (minus 16 pt margin).
+        let trailingExpanded = try await measure(width: 895, sideEdge: .trailing, trailingActionRailShown: false)
+        #expect(trailingExpanded.header.maxX <= 895 - 84 + 1, "header must stay clear of trailing 84 pt status bar: \(trailingExpanded.header)")
+        #expect(trailingExpanded.transcriptRow.maxX >= 895 - Theme.Space.m - 2, "transcript must expand into trailing edge without 880 pt cap: \(trailingExpanded.transcriptRow)")
+        #expect(trailingExpanded.footer.maxX >= 895 - 2, "footer/composer must expand to full trailing edge: \(trailingExpanded.footer)")
+
+        // 2. Rotated 180° (leading 84 pt status-bar corner, 895 pt width):
+        //    Header starts after `84 pt`; transcript row & footer expand into leading edge (`minX <= 16 pt`).
+        let leadingExpanded = try await measure(width: 895, sideEdge: .leading, trailingActionRailShown: false)
+        #expect(leadingExpanded.header.minX >= 84 - 1, "header must stay clear of leading 84 pt status bar: \(leadingExpanded.header)")
+        #expect(leadingExpanded.transcriptRow.minX <= Theme.Space.m + 2, "transcript must expand into leading edge: \(leadingExpanded.transcriptRow)")
+        #expect(leadingExpanded.footer.minX <= 2, "footer/composer must expand to full leading edge: \(leadingExpanded.footer)")
+
+        // 3. Opt-in `DuoTrailingActionRail` ON (trailing 84 pt column hosts action buttons):
+        //    Header, transcript row, and footer all respect the 84 pt trailing clearance.
+        let withRail = try await measure(width: 895, sideEdge: .trailing, trailingActionRailShown: true)
+        #expect(withRail.header.maxX <= 895 - 84 + 1, "header stays clear with trailing rail: \(withRail.header)")
+        #expect(withRail.transcriptRow.maxX <= 895 - 84 + 1, "transcript must respect trailing rail column: \(withRail.transcriptRow)")
+        #expect(withRail.footer.maxX <= 895 - 84 + 1, "footer must respect trailing rail column: \(withRail.footer)")
+    }
+
+    /// Mounted production `ChatView(style: .assistant)` + `AssistantTopBar` in an 895 × 669 Duo landscape detail window
+    /// with an 84 pt trailing status-bar safe area: verifies `AssistantTopBar` stays left of the 84 pt status bar while
+    /// the real `ChatView` composer expands past `895 - 84` when `duoTrailingActionRailShown == false` and stays clear
+    /// of the 84 pt column when `duoTrailingActionRailShown == true` (#49875).
+    @Test func duoExpandedReadingAreaRealChatViewKeepsTopBarClearAndExpandsComposer() async throws {
+        try automation(true)
+        defer { try? automation(false) }
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: "duo-real-chat-" + UUID().uuidString)
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        defer { try? FileManager.default.removeItem(at: folder) }
+        model.forgetRestoredForTests()
+        model.apiForTests = FakeHub().client
+
+        let key = SessionKey(machineID: "hub", sessionID: "persona-duo-reading")
+
+        func findSubviewFrame(id: String, in rootView: UIView, window: UIWindow) -> CGRect? {
+            if rootView.accessibilityIdentifier == id {
+                return rootView.convert(rootView.bounds, to: window)
+            }
+            for child in rootView.subviews {
+                if let hit = findSubviewFrame(id: id, in: child, window: window) {
+                    return hit
+                }
+            }
+            return nil
+        }
+
+        func measureRealChat(trailingActionRailShown: Bool) async throws -> (topMore: CGRect, composerField: CGRect) {
+            let page = NavigationStack {
+                ChatView(key: key, style: .assistant)
+                    .environment(\.shellChat, true)
+                    .toolbarVisibility(.hidden, for: .navigationBar)
+                    .overlay(alignment: .top) {
+                        AssistantTopBar(
+                            key: key,
+                            sidebarIsColumn: true,
+                            sidebarShown: false,
+                            sidebarCounts: true,
+                            drawerTitle: false,
+                            newChatInSidebar: true,
+                            openSidebar: {},
+                            newConversation: {},
+                            openKnowledge: {},
+                            openProfile: {}
+                        )
+                    }
+                    .safeAreaPadding(.top, SplitTopPadState.minimum)
+                    .ignoresSafeArea(.container, edges: .top)
+            }
+            .environment(model)
+            .environment(\.horizontalSizeClass, .regular)
+            .environment(\.splitDetail, SplitDetail(isFirstPage: true, listHidden: true, sideBars: true, roots: true))
+            .environment(\.duoSideBarEdge, .trailing)
+            .environment(\.duoTrailingActionRailShown, trailingActionRailShown)
+            .environment(\.duoExpandedSafeBottom, 34)
+
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 895, height: 669)
+            let root = UIViewController()
+            window.rootViewController = root
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+
+            let host = UIHostingController(rootView: page)
+            root.addChild(host)
+            root.view.addSubview(host.view)
+            host.view.frame = CGRect(x: 0, y: 0, width: 895, height: 669)
+            host.didMove(toParent: root)
+            window.layoutIfNeeded()
+            let own = host.view.safeAreaInsets
+            host.additionalSafeAreaInsets = UIEdgeInsets(
+                top: 0,
+                left: 0,
+                bottom: max(0, 34 - own.bottom),
+                right: max(0, 84 - own.right)
+            )
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .milliseconds(60))
+                window.layoutIfNeeded()
+            }
+
+            let elements = RuntimeCLI.elements(matching: [:])
+                .filter { RuntimeCLI.view(of: $0.object)?.window === window }
+            let byID = Dictionary(elements.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let topMore = try #require(byID["assistant-top-more"]?.frame, "missing assistant-top-more in mounted AssistantTopBar")
+            let composerFrame = byID["shell-composer-field"]?.frame
+                ?? findSubviewFrame(id: "shell-composer-field", in: host.view, window: window)
+            let composerField = try #require(composerFrame, "missing shell-composer-field in mounted ChatView (ax IDs: \(byID.keys.sorted()))")
+            return (topMore, composerField)
+        }
+
+        let expanded = try await measureRealChat(trailingActionRailShown: false)
+        let statusBarLeftEdge: CGFloat = 895 - 84
+        #expect(expanded.topMore.maxX <= statusBarLeftEdge + 1,
+                "AssistantTopBar trailing button must stay clear of 84 pt status bar: \(expanded.topMore)")
+
+        let withRail = try await measureRealChat(trailingActionRailShown: true)
+        #expect(withRail.topMore.maxX <= statusBarLeftEdge + 1,
+                "AssistantTopBar trailing button stays clear with trailing rail: \(withRail.topMore)")
+        #expect(expanded.composerField.maxX > withRail.composerField.maxX + 60,
+                "Real ChatView composer must expand into the trailing 84 pt edge when rail is off (expanded=\(expanded.composerField), withRail=\(withRail.composerField))")
+        #expect(withRail.composerField.maxX <= statusBarLeftEdge + 1,
+                "Real ChatView composer must stay clear of trailing rail when enabled: \(withRail.composerField)")
+    }
+
     private func automation(_ enabled: Bool) throws {
         let library = try #require(dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW))
         defer { dlclose(library) }

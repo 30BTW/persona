@@ -223,6 +223,8 @@ struct ChatView: View {
     @Environment(\.splitDetail) var split
     #if os(iOS)
     @Environment(\.duoExpandedSafeBottom) var duoExpandedSafeBottom
+    @Environment(\.duoSideBarEdge) var duoSideBarEdge
+    @Environment(\.duoTrailingActionRailShown) var duoTrailingActionRailShown
     #endif
     /// A task's detail goes on the stack's path, not pushed by view from here (#13156).
     @Environment(\.taskDetailByValue) var taskDetailByValue
@@ -2402,7 +2404,8 @@ struct ChatView: View {
                     surfaceColor: Theme.pageBackground,
                     solid: composerTyping ? Theme.Space.xs : nil,
                     fade: composerTyping ? Theme.Space.l : Theme.Space.xl,
-                    opaqueSolid: !composerTyping
+                    opaqueSolid: !composerTyping,
+                    extendsHorizontally: duoExpandedSideEdge != nil
                 )
                 #else
                 // The page's fog from the very top, so messages scrolling up do not show through the title.

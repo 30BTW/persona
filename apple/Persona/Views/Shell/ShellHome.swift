@@ -39,6 +39,8 @@ struct NewConversationHome<FallbackComposer: View>: View {
     @Environment(\.shell) private var shell
     #if os(iOS)
     @Environment(\.duoExpandedSafeBottom) private var duoExpandedSafeBottom
+    @Environment(\.duoSideBarEdge) private var duoSideBarEdge
+    @Environment(\.duoTrailingActionRailShown) private var duoTrailingActionRailShown
     #endif
     let layout: NewConversationHomeLayout
     var pending: PendingStart?
@@ -104,6 +106,27 @@ struct NewConversationHome<FallbackComposer: View>: View {
         #endif
     }
 
+    #if os(iOS)
+    private var duoExpandedSideEdge: HorizontalEdge? {
+        guard layout.isShell else { return nil }
+        return DuoExpandedReadingAreaLayout.expandedHorizontalEdge(
+            duoSideBarEdge: duoSideBarEdge,
+            trailingActionRailShown: duoTrailingActionRailShown
+        )
+    }
+    #endif
+
+    private var homeReadingMeasure: CGFloat {
+        #if os(iOS)
+        DuoExpandedReadingAreaLayout.homeReadingMeasure(
+            isShell: layout.isShell,
+            expandedEdge: duoExpandedSideEdge
+        )
+        #else
+        ChatView.readableWidth
+        #endif
+    }
+
     private var footerBottomPadding: CGFloat {
         if layout.isShell {
             return DuoExpandedBottomLayout.chatFooterBottomPadding(
@@ -120,7 +143,10 @@ struct NewConversationHome<FallbackComposer: View>: View {
                 homeFooter()
             }
             #if os(iOS)
-            .ignoresSafeArea(.container, edges: duoLandscapeBottomClearance != nil ? .bottom : [])
+            .ignoresSafeArea(.container, edges: DuoExpandedReadingAreaLayout.ignoredContainerEdges(
+                ignoresBottom: duoLandscapeBottomClearance != nil,
+                expandedEdge: duoExpandedSideEdge
+            ))
             #endif
             .keepsHeightUnderUndockedKeyboard() // the composer stays at the bottom under a floating keyboard (#2565)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
@@ -173,7 +199,7 @@ struct NewConversationHome<FallbackComposer: View>: View {
                 }
                 .padding(.horizontal, layout.welcomeHorizontalPadding)
                 .padding(.bottom, layout.welcomeBottomPadding)
-                .frame(maxWidth: ChatView.readableWidth)
+                .frame(maxWidth: homeReadingMeasure)
                 .frame(maxWidth: .infinity)
             }
         }
@@ -255,7 +281,7 @@ struct NewConversationHome<FallbackComposer: View>: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { h in
             if layout.tracksMentionAndNeedsRoom, abs(listRoom.mentionFooter - h) >= 1 { listRoom.mentionFooter = h }
         }
-        .frame(maxWidth: ChatView.readableWidth)
+        .frame(maxWidth: homeReadingMeasure)
         .frame(maxWidth: .infinity)
         // The welcome reaches down here: back what needs the user and the field with the page, or the cards read
         // through them; above them the welcome fades out (a hard edge cut the cards in two).
