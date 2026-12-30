@@ -6,18 +6,32 @@ export const SPLIT_SESSION_DRAG_MIME = "application/x-persona-split-session";
 export const SPLIT_TEXT_DRAG_PREFIX = "persona-split:";
 
 export type SplitDragPayload =
-  | { kind: "session"; mid: string; sid: string; title?: string }
+  | { kind: "session"; mid: string; sid: string; assistant?: true; title?: string }
   | { kind: "pane"; paneId: string; target: { mid: string; sid: string } | null; title?: string };
+
+export type SplitDragPointer =
+  | { kind: "pane"; paneId: string; clientX: number; clientY: number }
+  | { kind: "chat-zone"; zone: "right" | "bottom" };
 
 let activeDrag: SplitDragPayload | null = null;
 const dragListeners = new Set<() => void>();
+let activePointer: SplitDragPointer | null = null;
+const pointerListeners = new Set<() => void>();
 
 function notifyDragListeners() {
   dragListeners.forEach((fn) => fn());
 }
 
+function notifyPointerListeners() {
+  pointerListeners.forEach((fn) => fn());
+}
+
 if (typeof window !== "undefined") {
   const clearIfActive = () => {
+    if (activePointer !== null) {
+      activePointer = null;
+      notifyPointerListeners();
+    }
     if (activeDrag !== null) {
       activeDrag = null;
       notifyDragListeners();
@@ -28,6 +42,10 @@ if (typeof window !== "undefined") {
 }
 
 export function startSplitDrag(payload: SplitDragPayload, dt?: DataTransfer | null) {
+  if (activePointer !== null) {
+    activePointer = null;
+    notifyPointerListeners();
+  }
   activeDrag = payload;
   notifyDragListeners();
   if (!dt) return;
@@ -42,9 +60,43 @@ export function startSplitDrag(payload: SplitDragPayload, dt?: DataTransfer | nu
 }
 
 export function endSplitDrag() {
+  if (activePointer !== null) {
+    activePointer = null;
+    notifyPointerListeners();
+  }
   if (activeDrag === null) return;
   activeDrag = null;
   notifyDragListeners();
+}
+
+export function setSplitDragPointer(next: SplitDragPointer | null) {
+  if (
+    activePointer === next ||
+    (activePointer && next && activePointer.kind === next.kind && (
+      activePointer.kind === "chat-zone"
+        ? next.kind === "chat-zone" && activePointer.zone === next.zone
+        : next.kind === "pane" && activePointer.paneId === next.paneId && activePointer.clientX === next.clientX && activePointer.clientY === next.clientY
+    ))
+  ) return;
+  activePointer = next;
+  notifyPointerListeners();
+}
+
+export function getSplitDragPointer(): SplitDragPointer | null {
+  return activePointer;
+}
+
+export function useSplitDragPointer(): SplitDragPointer | null {
+  return useSyncExternalStore(
+    (cb) => {
+      pointerListeners.add(cb);
+      return () => {
+        pointerListeners.delete(cb);
+      };
+    },
+    getSplitDragPointer,
+    getSplitDragPointer,
+  );
 }
 
 export function getActiveSplitDrag(): SplitDragPayload | null {
@@ -102,6 +154,7 @@ export function parseSplitDragPayload(raw: string | null | undefined): SplitDrag
         kind: "session",
         mid: o.mid,
         sid: o.sid,
+        ...(o.assistant === true ? { assistant: true as const } : {}),
         title: typeof o.title === "string" ? o.title : undefined,
       };
     }

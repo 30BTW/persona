@@ -15,6 +15,7 @@ import {
   DIRECTIONS_FOLD_KEY,
   directionFoldedCounts,
 } from "../lib/sidebar-directions";
+import { endSplitDrag, startSplitDrag } from "../lib/split-drag";
 import type { Session } from "../lib/types";
 import { usePublicUIPlacements, type PublicPlacements } from "../lib/ui-placements-client";
 import { useFolded } from "../lib/use-folded";
@@ -334,6 +335,24 @@ export function SidebarDirectionsSection({
             const line = activeDrop && activeDrop.over === d.id && activeDrop.from !== d.id
               ? (activeDrop.after ? "after" : "before")
               : undefined;
+            const splitTarget = d.conversation
+              ? (d.conversation.machine_id && d.conversation.session_id
+                ? {
+                    kind: "session" as const,
+                    mid: d.conversation.machine_id,
+                    sid: d.conversation.session_id,
+                    ...(d.conversation.assistant ? { assistant: true as const } : {}),
+                    title: nameOf(d),
+                  }
+                : null)
+              : (d.external?.machine_id && d.external?.session_id
+                ? {
+                    kind: "session" as const,
+                    mid: d.external.machine_id,
+                    sid: d.external.session_id,
+                    title: nameOf(d),
+                  }
+                : null);
             const dragHeaderProps: DragHeaderProps = {
               draggable: true,
               onDragStart: (e) => {
@@ -344,6 +363,7 @@ export function SidebarDirectionsSection({
                   return;
                 }
                 e.stopPropagation();
+                if (splitTarget) startSplitDrag(splitTarget, e.dataTransfer);
                 if (e.dataTransfer) {
                   e.dataTransfer.effectAllowed = "move";
                   e.dataTransfer.setData(DIRECTION_DRAG_MIME, d.id);
@@ -354,6 +374,7 @@ export function SidebarDirectionsSection({
               },
               onDragEnd: () => {
                 updateDrop(null);
+                endSplitDrag();
               },
             };
             return (
@@ -386,6 +407,7 @@ export function SidebarDirectionsSection({
                   const box = e.currentTarget.getBoundingClientRect();
                   const after = current.over === d.id ? current.after : e.clientY > box.top + box.height / 2;
                   updateDrop(null);
+                  endSplitDrag();
                   if (current.from === d.id) return;
                   const allIds = directions.map((item) => item.id);
                   const next = reorderDirectionIds(allIds, current.from, d.id, after);

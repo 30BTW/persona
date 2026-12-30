@@ -22,11 +22,12 @@ import { t } from "../i18n";
 import { resetDirectionNames } from "../lib/direction-names";
 import { resetDirectionSessions } from "../lib/direction-sessions";
 import { resetDirectionTree, type DirectionTree } from "../lib/direction-tree";
+import { endSplitDrag, getActiveSplitDrag, parseSplitDragPayload, SPLIT_SESSION_DRAG_MIME } from "../lib/split-drag";
 import { getState, refresh, reset } from "../lib/store";
 import type { Session } from "../lib/types";
 import { ConversationRowMenu, type ConversationRowMenuViewProps } from "./ConversationRowMenu";
 import { Sidebar } from "./shell/navigation/Sidebar";
-import { SidebarDirectionRow, SidebarDirectionsSection } from "./SidebarDirections";
+import { SidebarDirectionRow, SidebarDirectionsSection, type SidebarDirectionEntry } from "./SidebarDirections";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -104,6 +105,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  endSplitDrag();
   act(() => root.unmount());
   host.remove();
   reset();
@@ -122,7 +124,7 @@ describe("SidebarDirectionsSection direct drag-and-drop reordering", () => {
   ];
 
   function renderControlled(opts: {
-    list?: typeof entries;
+    list?: readonly SidebarDirectionEntry[];
     onReorder?: (order: string[]) => void;
     hover?: (k: string | null) => void;
     onClickRow?: (id: string) => void;
@@ -207,6 +209,59 @@ describe("SidebarDirectionsSection direct drag-and-drop reordering", () => {
     expect(itemB.querySelector('[data-direction-drop-line="after"]')).not.toBeNull();
     act(() => { itemB.dispatchEvent(dragEvent("drop", { clientY: 70, dataTransfer: dt3 })); });
     expect(onReorder).toHaveBeenLastCalledWith(["lead-b", "lead-a", "lead-c"]);
+  });
+
+  it("emits Split Stage session drag payload alongside direction reorder MIME and clears it on dragend and drop", () => {
+    const onReorder = vi.fn();
+    renderControlled({
+      list: [
+        entries[0]!,
+        { id: "ext-1", external: { external: true, machine_id: "studio", session_id: "ext-sess" } },
+      ],
+      onReorder,
+    });
+
+    const handleA = host.querySelector<HTMLElement>('[data-direction-drag-handle="lead-a"]')!;
+    const handleExt = host.querySelector<HTMLElement>('[data-direction-drag-handle="ext-1"]')!;
+    const itemExt = host.querySelector<HTMLElement>('[data-direction-drag-item="ext-1"]')!;
+    mockBox(itemExt, 40, 40);
+
+    // 1. Conversation-backed direction sets both direction reorder data and assistant split drag payload.
+    const dt1 = makeDataTransfer();
+    act(() => { handleA.dispatchEvent(dragEvent("dragstart", { dataTransfer: dt1 })); });
+    expect(dt1.getData("application/x-persona-direction")).toBe("lead-a");
+    expect(parseSplitDragPayload(dt1.getData(SPLIT_SESSION_DRAG_MIME))).toEqual({
+      kind: "session",
+      mid: "hub",
+      sid: "lead-a",
+      assistant: true,
+      title: "Alpha",
+    });
+    expect(getActiveSplitDrag()).toEqual({
+      kind: "session",
+      mid: "hub",
+      sid: "lead-a",
+      assistant: true,
+      title: "Alpha",
+    });
+    act(() => { handleA.dispatchEvent(dragEvent("dragend", { dataTransfer: dt1 })); });
+    expect(getActiveSplitDrag()).toBeNull();
+
+    // 2. External Agent direction sets split drag payload without assistant: true, and reorder drop clears split drag.
+    const dt2 = makeDataTransfer();
+    act(() => { handleExt.dispatchEvent(dragEvent("dragstart", { dataTransfer: dt2 })); });
+    expect(parseSplitDragPayload(dt2.getData(SPLIT_SESSION_DRAG_MIME))).toEqual({
+      kind: "session",
+      mid: "studio",
+      sid: "ext-sess",
+      title: "ext-1",
+    });
+    const itemA = host.querySelector<HTMLElement>('[data-direction-drag-item="lead-a"]')!;
+    mockBox(itemA, 0, 40);
+    act(() => { itemA.dispatchEvent(dragEvent("dragover", { clientY: 5, dataTransfer: dt2 })); });
+    act(() => { itemA.dispatchEvent(dragEvent("drop", { clientY: 5, dataTransfer: dt2 })); });
+    expect(onReorder).toHaveBeenLastCalledWith(["ext-1", "lead-a"]);
+    expect(getActiveSplitDrag()).toBeNull();
   });
 
   it("resets drag state cleanly on dragend cancel without calling onReorder", () => {

@@ -9,8 +9,10 @@ const saveOrder = vi.hoisted(() => vi.fn(async (_order: string[]) => {}));
 vi.mock("../../lib/conversation-order-save", () => ({ saveConversationOrder: saveOrder }));
 const { armHold, HOLD_MS } = await import("./hold-arrange");
 const { getActivePlacementDrag, startPlacementDrag } = await import("../../lib/conversation-placement");
+const { endSplitDrag, getActiveSplitDrag, getSplitDragPointer } = await import("../../lib/split-drag");
+const { collectPanes, getSplitStageState, resetSplitStageForTests } = await import("../../lib/split-stage");
 
-const session = (id: string): Session => ({ machine_id: "m", session_id: id, title: id, cwd: "/", status: "idle", state: "idle" });
+const session = (id: string): Session => ({ machine_id: "m", session_id: id, title: id, cwd: "/", status: "idle", state: "idle", assistant: true });
 const ROWS = ["a", "b", "c"].map(session);
 let list: HTMLElement;
 const row = (id: string) => list.querySelector<HTMLElement>(`[data-arrange-row="${id}"]`)!;
@@ -35,6 +37,8 @@ beforeEach(() => {
   document.body.append(list);
 });
 afterEach(() => {
+  endSplitDrag();
+  resetSplitStageForTests();
   list.remove();
   vi.useRealTimers();
 });
@@ -277,6 +281,51 @@ describe("press and hold to move a conversation", () => {
     pointer("pointermove", 400, 400);
     pointer("pointerup", 400, 400);
     expect(saveOrder).not.toHaveBeenCalled();
+  });
+
+  it("docks a lifted Persona chat into a Split Stage pane on pointer drag and clears split state on Escape", async () => {
+    resetSplitStageForTests();
+    const panes = collectPanes(getSplitStageState().layout);
+    const paneEl = document.createElement("div");
+    paneEl.dataset.splitPane = panes[0]!.id;
+    document.body.append(paneEl);
+    vi.spyOn(paneEl, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 300, y: 0, width: 400, height: 400 }));
+    try {
+      const drop = vi.fn();
+      armHold(list, row("a"), new PointerEvent("pointerdown", { pointerId: 1, clientX: 10, clientY: 10 }), () => ROWS, drop);
+      document.elementFromPoint = () => paneEl;
+      pointer("pointermove", 500, 200);
+      expect(getActiveSplitDrag()).toEqual({ kind: "session", mid: "m", sid: "a", assistant: true, title: "a" });
+      expect(getSplitDragPointer()).toEqual({ kind: "pane", paneId: panes[0]!.id, clientX: 500, clientY: 200 });
+
+      pointer("pointerup", 500, 200);
+      vi.useRealTimers();
+      await vi.dynamicImportSettled();
+      await new Promise((r) => setTimeout(r, 0));
+      expect(getActiveSplitDrag()).toBeNull();
+      expect(getSplitDragPointer()).toBeNull();
+      expect(drop).not.toHaveBeenCalled();
+      expect(saveOrder).not.toHaveBeenCalled();
+      expect(collectPanes(getSplitStageState().layout)[0]?.target).toEqual({
+        mid: "m",
+        sid: "a",
+        assistant: true,
+        title: "a",
+      });
+
+      // Escape cancels cleanly without docking.
+      vi.useFakeTimers();
+      armHold(list, row("b"), new PointerEvent("pointerdown", { pointerId: 1, clientX: 10, clientY: 10 }), () => ROWS, drop);
+      pointer("pointermove", 500, 200);
+      expect(getActiveSplitDrag()?.kind).toBe("session");
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      expect(getActiveSplitDrag()).toBeNull();
+      expect(getSplitDragPointer()).toBeNull();
+      pointer("pointerup", 500, 200);
+      expect(collectPanes(getSplitStageState().layout)[0]?.target?.sid).toBe("a");
+    } finally {
+      paneEl.remove();
+    }
   });
 
   it("drops the move if the source becomes a temporary sidebar row during the hold", () => {

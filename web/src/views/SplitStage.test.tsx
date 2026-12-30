@@ -6,6 +6,12 @@ import { initI18n, t } from "../i18n";
 import { clearConversationDeletions } from "../lib/conversation-deleted";
 import { when, whenExact } from "../lib/format";
 import { clearSmartSessionFocusForTests, getSmartSessionFocusTime } from "../lib/smart-agent-sort";
+import {
+  endSplitDrag,
+  setSplitDragPointer,
+  SPLIT_SESSION_DRAG_MIME,
+  startSplitDrag,
+} from "../lib/split-drag";
 import { assignSplitPane, collectPanes, getSplitStageState, resetSplitStageForTests } from "../lib/split-stage";
 import { getState, markConversationDeleted } from "../lib/store";
 import type { Session } from "../lib/types";
@@ -52,6 +58,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  endSplitDrag();
   act(() => root.unmount());
   host.remove();
   Object.assign(state, before);
@@ -205,6 +212,84 @@ describe("Split stage session picker", () => {
     act(() => root.render(<SplitStage onToggleSidebar={vi.fn()} />));
     interact();
     expect(getSmartSessionFocusTime("studio", agent.session_id)).toBeGreaterThan(0);
+  });
+
+  it("docks dragged Persona chats with assistant metadata and skips smart agent focus, while Agent drops still record focus", () => {
+    const paneId = collectPanes(getSplitStageState().layout)[0]!.id;
+    act(() => root.render(<SplitStage onToggleSidebar={vi.fn()} />));
+    const card = host.querySelector<HTMLElement>(`[data-split-pane="${paneId}"]`)!;
+    vi.spyOn(card, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 400,
+      bottom: 400,
+      width: 400,
+      height: 400,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const makeTransfer = () => {
+      const store = new Map<string, string>();
+      return {
+        effectAllowed: "all",
+        dropEffect: "none",
+        setData: (k: string, v: string) => { store.set(k, v); },
+        getData: (k: string) => store.get(k) ?? "",
+        get types() { return [...store.keys()]; },
+      } as unknown as DataTransfer;
+    };
+    const makeDrag = (type: string, dt: DataTransfer, clientX = 200, clientY = 200) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true }) as DragEvent;
+      Object.defineProperty(ev, "dataTransfer", { value: dt });
+      Object.defineProperty(ev, "clientX", { value: clientX });
+      Object.defineProperty(ev, "clientY", { value: clientY });
+      return ev;
+    };
+
+    // 1. Drop an unloaded Persona chat onto the center of the pane: preserves assistant + title and skips smart focus.
+    const chatDt = makeTransfer();
+    act(() => {
+      startSplitDrag({ kind: "session", mid: "studio", sid: "unloaded-chat", assistant: true, title: "Roadmap" }, chatDt);
+    });
+    expect(chatDt.getData(SPLIT_SESSION_DRAG_MIME)).toContain('"assistant":true');
+    act(() => { card.dispatchEvent(makeDrag("dragover", chatDt, 200, 200)); });
+    expect(card.getAttribute("data-drop-region")).toBe("center");
+    act(() => { card.dispatchEvent(makeDrag("drop", chatDt, 200, 200)); });
+    expect(getSmartSessionFocusTime("studio", "unloaded-chat")).toBe(0);
+    expect(collectPanes(getSplitStageState().layout)[0]?.target).toEqual({
+      mid: "studio",
+      sid: "unloaded-chat",
+      assistant: true,
+      title: "Roadmap",
+    });
+    expect(host.querySelector('[data-chat="unloaded-chat"]')?.getAttribute("data-assistant")).toBe("true");
+    expect(host.querySelector("[data-split-pane-title]")?.textContent).toBe("Roadmap");
+
+    // 2. Pointer-driven split preview highlights the region and clears on endSplitDrag.
+    act(() => {
+      startSplitDrag({ kind: "session", mid: "studio", sid: chat.session_id, assistant: true, title: chat.title });
+      setSplitDragPointer({ kind: "pane", paneId, clientX: 380, clientY: 200 });
+    });
+    expect(card.getAttribute("data-drop-region")).toBe("right");
+    expect(card.querySelector('[data-split-drop-overlay="right"]')).not.toBeNull();
+    act(() => { endSplitDrag(); });
+    expect(card.getAttribute("data-drop-region")).toBeNull();
+
+    // 3. Dropping a Coding Agent session still records smart focus.
+    const agentDt = makeTransfer();
+    act(() => {
+      startSplitDrag({ kind: "session", mid: "studio", sid: "agent-2", title: "Build fix" }, agentDt);
+    });
+    act(() => { card.dispatchEvent(makeDrag("dragover", agentDt, 200, 200)); });
+    act(() => { card.dispatchEvent(makeDrag("drop", agentDt, 200, 200)); });
+    expect(getSmartSessionFocusTime("studio", "agent-2")).toBeGreaterThan(0);
+    expect(collectPanes(getSplitStageState().layout)[0]?.target).toEqual({
+      mid: "studio",
+      sid: "agent-2",
+      title: "Build fix",
+    });
   });
 });
 

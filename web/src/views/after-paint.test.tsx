@@ -93,6 +93,15 @@ describe("the rare parts prefetched after the first paint", () => {
     expect(split.calls).toEqual([[{ mid: "m1", sid: "s1" }, { mid: "m2", sid: "s2" }, "right"]]);
     expect(split.routes).toEqual([{ name: "split" }]);
     expect(drag.getActiveSplitDrag()).toBeNull();
+
+    // Persona chats preserve assistant + title hints across the drop.
+    split.calls = [];
+    carried.clear();
+    act(() => drag.startSplitDrag({ kind: "session", mid: "hub", sid: "chat-1", assistant: true, title: "Plan" }, dataTransfer as unknown as DataTransfer));
+    const dropChat = Object.assign(new Event("drop", { bubbles: true, cancelable: true }), { dataTransfer });
+    await act(async () => { zone("bottom")!.dispatchEvent(dropChat); });
+    await settle(() => split.calls.length > 0);
+    expect(split.calls).toEqual([[{ mid: "m1", sid: "s1" }, { mid: "hub", sid: "chat-1", assistant: true, title: "Plan" }, "bottom"]]);
   });
 
   it("keep the shell up and draw nothing, saying nothing, when their chunk cannot be had, and draw again on the next drag", async () => {

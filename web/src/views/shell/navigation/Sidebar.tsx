@@ -3063,7 +3063,10 @@ function PinnedRows({ sessions, movable, render }: { sessions: Session[]; movabl
         data-pin-row={key}
         draggable
         onDragStart={(e) => {
-          startSplitDrag({ kind: "session", mid: s.machine_id, sid: s.session_id, title: s.title }, e.dataTransfer);
+          startSplitDrag(
+            { kind: "session", mid: s.machine_id, sid: s.session_id, ...(s.assistant ? { assistant: true } : {}), title: s.title },
+            e.dataTransfer,
+          );
           e.dataTransfer.setData("text/plain", key);
           setDrop({ key, over: key, after: false });
         }}

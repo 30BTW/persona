@@ -66,6 +66,7 @@ import {
   readSplitDragPayload,
   startSplitDrag,
   useActiveSplitDrag,
+  useSplitDragPointer,
   type SplitDragPayload,
 } from "../../../lib/split-drag";
 import { getSession, getState, useStore } from "../../../lib/store";
@@ -382,6 +383,7 @@ const SplitPaneCard = memo(function SplitPaneCard({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [dropRegion, setDropRegion] = useState<SplitDockRegion | null>(null);
   const activeDrag = useActiveSplitDrag();
+  const pointerDrag = useSplitDragPointer();
   const cardRef = useRef<HTMLDivElement>(null);
 
   const listed = pane.target ? sessionIndex.get(`${pane.target.mid}\u0000${pane.target.sid}`) : undefined;
@@ -425,6 +427,20 @@ const SplitPaneCard = memo(function SplitPaneCard({
     },
     [allPanes, canSplitMore, pane.id, pane.target?.mid, pane.target?.sid],
   );
+
+  const pointerDropRegion = useMemo<SplitDockRegion | null>(() => {
+    if (!activeDrag || pointerDrag?.kind !== "pane" || pointerDrag.paneId !== pane.id) return null;
+    const rect = cardRef.current?.getBoundingClientRect();
+    if (!rect) return null;
+    const rawRegion = resolveFiveRegionDropDirection(
+      pointerDrag.clientX - rect.left,
+      pointerDrag.clientY - rect.top,
+      rect.width,
+      rect.height,
+    );
+    return resolveAllowedRegion(rawRegion, activeDrag);
+  }, [activeDrag, pane.id, pointerDrag, resolveAllowedRegion]);
+  const shownDropRegion = dropRegion ?? pointerDropRegion;
 
   const handleDragOver = useCallback(
     (e: DragEvent<HTMLDivElement>) => {
@@ -470,8 +486,13 @@ const SplitPaneCard = memo(function SplitPaneCard({
       if (dragged.kind === "pane") {
         moveOrDockPane(dragged.paneId, pane.id, region);
       } else {
-        recordSmartSessionFocus(dragged.mid, dragged.sid);
-        dockSessionIntoSplitPane(pane.id, region, { mid: dragged.mid, sid: dragged.sid });
+        if (!dragged.assistant) recordSmartSessionFocus(dragged.mid, dragged.sid);
+        dockSessionIntoSplitPane(pane.id, region, {
+          mid: dragged.mid,
+          sid: dragged.sid,
+          ...(dragged.assistant ? { assistant: true } : {}),
+          ...(dragged.title ? { title: dragged.title } : {}),
+        });
       }
     },
     [dropRegion, pane.id, resolveAllowedRegion],
@@ -491,7 +512,7 @@ const SplitPaneCard = memo(function SplitPaneCard({
       ref={cardRef}
       data-split-pane={pane.id}
       data-focused={focused ? "true" : "false"}
-      data-drop-region={dropRegion ?? undefined}
+      data-drop-region={shownDropRegion ?? undefined}
       onMouseDown={() => {
         setFocusedSplitPane(pane.id);
         if (pane.target && !assistant && Boolean(session && !session.unlisted && !session.deleted)) recordSmartSessionFocus(pane.target.mid, pane.target.sid);
@@ -660,17 +681,17 @@ const SplitPaneCard = memo(function SplitPaneCard({
         )}
       </div>
 
-      {dropRegion && (
+      {shownDropRegion && (
         <div
           aria-hidden="true"
-          data-split-drop-overlay={dropRegion}
+          data-split-drop-overlay={shownDropRegion}
           className={cx(
             "pointer-events-none absolute z-30 flex items-center justify-center rounded-card border-2 border-accent-ink bg-ai-tint backdrop-blur-[1px] transition-all duration-100",
-            dropOverlayClasses(dropRegion),
+            dropOverlayClasses(shownDropRegion),
           )}
         >
           <span className="rounded-control border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink shadow-card">
-            {dropRegionLabel(dropRegion, isPaneMove)}
+            {dropRegionLabel(shownDropRegion, isPaneMove)}
           </span>
         </div>
       )}

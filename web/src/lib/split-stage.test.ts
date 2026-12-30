@@ -27,7 +27,15 @@ import {
   swapSplitPanes,
   toggleMaximizeSplitPane,
 } from "./split-stage";
-import { endSplitDrag, getActiveSplitDrag, parseSplitDragPayload, readSplitDragPayload, startSplitDrag } from "./split-drag";
+import {
+  endSplitDrag,
+  getActiveSplitDrag,
+  getSplitDragPointer,
+  parseSplitDragPayload,
+  readSplitDragPayload,
+  setSplitDragPointer,
+  startSplitDrag,
+} from "./split-drag";
 import type { Session } from "./types";
 
 function fakeSession(id: string, machine = "node-a"): Session {
@@ -246,7 +254,31 @@ describe("split-stage layout model", () => {
       sid: "s2",
       title: undefined,
     });
+    expect(
+      parseSplitDragPayload(
+        JSON.stringify({ kind: "session", mid: "hub", sid: "chat-1", assistant: true, title: "Planning" }),
+      ),
+    ).toEqual({
+      kind: "session",
+      mid: "hub",
+      sid: "chat-1",
+      assistant: true,
+      title: "Planning",
+    });
+    expect(
+      parseSplitDragPayload(
+        `persona-split:${JSON.stringify({ kind: "session", mid: "hub", sid: "chat-2", assistant: false, title: "Nope" })}`,
+      ),
+    ).toEqual({
+      kind: "session",
+      mid: "hub",
+      sid: "chat-2",
+      title: "Nope",
+    });
+    setSplitDragPointer({ kind: "pane", paneId: p1!.id, clientX: 20, clientY: 30 });
+    expect(getSplitDragPointer()).toEqual({ kind: "pane", paneId: p1!.id, clientX: 20, clientY: 30 });
     endSplitDrag();
     expect(getActiveSplitDrag()).toBeNull();
+    expect(getSplitDragPointer()).toBeNull();
   });
 });

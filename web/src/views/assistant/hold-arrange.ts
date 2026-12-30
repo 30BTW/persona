@@ -19,6 +19,7 @@ import type { Session } from "../../lib/types";
 import { toast } from "../../ui/atoms";
 import { t } from "../../i18n";
 import { canMoveConversationToAgents, endPlacementDrag } from "../../lib/conversation-placement";
+import { endSplitDrag, setSplitDragPointer, startSplitDrag } from "../../lib/split-drag";
 
 /** How long the pointer stays down and still before the row lifts; how far it may wander meanwhile. */
 export const HOLD_MS = 300;
@@ -31,6 +32,8 @@ export type PinReorder = (order: string[]) => void;
 
 const TARGET = "[data-arrange-row], [data-group-row], [data-arrange-group-head], [data-arrange-group]";
 const AGENTS_DROP = "[data-sidebar-agents-dropzone]";
+const SPLIT_PANE = "[data-split-pane]";
+const CHAT_SPLIT_DROP = "[data-chat-split-drop]";
 const groupAround = (el: HTMLElement) => el.closest<HTMLElement>("[data-arrange-group]")?.dataset.arrangeGroup;
 const rowId = (row: HTMLElement) => row.dataset.arrangeRow ?? row.dataset.groupRow;
 const pinItemOf = (el: Element | null) => el?.closest<HTMLElement>("[data-direction-drag-item]") ?? null;
@@ -71,7 +74,20 @@ export function armHold(
   let cancelled = false;
   let over: Landing | null = null;
   let overAgents: HTMLElement | null = null;
+  let splitDragStarted = false;
+  let overSplit:
+    | { kind: "pane"; paneId: string; el: HTMLElement; clientX: number; clientY: number }
+    | { kind: "chat-zone"; zone: "right" | "bottom"; curMid: string; curSid: string }
+    | null = null;
   const capture = { capture: true } as const;
+  const draggedSession = () =>
+    rows().find((c) => c.session_id === id)
+    ?? getState().assistant?.conversations?.find((c) => c.session_id === id);
+  const clearSplitOver = () => {
+    if (!overSplit) return;
+    overSplit = null;
+    setSplitDragPointer(null);
+  };
   const markAgents = (next: HTMLElement | null) => {
     if (overAgents === next) return;
     if (overAgents) delete overAgents.dataset.placementOver;
@@ -116,6 +132,11 @@ export function armHold(
     delete row.dataset.arrangeLifted;
     mark(null);
     markAgents(null);
+    clearSplitOver();
+    if (splitDragStarted) {
+      splitDragStarted = false;
+      endSplitDrag();
+    }
     delete document.documentElement.dataset.arranging;
   };
   const lift = () => {
@@ -123,6 +144,17 @@ export function armHold(
     document.getSelection()?.removeAllRanges();
     row.dataset.arrangeLifted = "";
     document.documentElement.dataset.arranging = "";
+    const session = draggedSession();
+    if (session && session.machine_id && session.session_id) {
+      splitDragStarted = true;
+      startSplitDrag({
+        kind: "session",
+        mid: session.machine_id,
+        sid: session.session_id,
+        ...(session.assistant ? { assistant: true } : {}),
+        title: session.title || undefined,
+      });
+    }
   };
   const timer = window.setTimeout(() => { held = true; lift(); }, HOLD_MS);
   const end = () => {
@@ -152,6 +184,30 @@ export function armHold(
     e.preventDefault();
     if (cancelled) return;
     const hit = document.elementFromPoint(e.clientX, e.clientY);
+    const splitPane = splitDragStarted ? hit?.closest<HTMLElement>(SPLIT_PANE) ?? null : null;
+    const splitPaneId = splitPane?.dataset.splitPane;
+    if (splitPane && splitPaneId) {
+      mark(null);
+      markAgents(null);
+      overSplit = { kind: "pane", paneId: splitPaneId, el: splitPane, clientX: e.clientX, clientY: e.clientY };
+      setSplitDragPointer({ kind: "pane", paneId: splitPaneId, clientX: e.clientX, clientY: e.clientY });
+      return;
+    }
+    const chatDrop = splitDragStarted ? hit?.closest<HTMLElement>(CHAT_SPLIT_DROP) ?? null : null;
+    const chatZone = chatDrop?.dataset.chatSplitDrop;
+    if (chatDrop && (chatZone === "right" || chatZone === "bottom")) {
+      const dock = chatDrop.closest<HTMLElement>("[data-chat-split-drop-dock]");
+      const curMid = dock?.dataset.chatSplitMid;
+      const curSid = dock?.dataset.chatSplitSid;
+      if (curMid && curSid) {
+        mark(null);
+        markAgents(null);
+        overSplit = { kind: "chat-zone", zone: chatZone, curMid, curSid };
+        setSplitDragPointer({ kind: "chat-zone", zone: chatZone });
+        return;
+      }
+    }
+    clearSplitOver();
     const agentsZone = hit?.closest<HTMLElement>(AGENTS_DROP) ?? null;
     if (agentsZone && eligibleForAgents()) {
       mark(null);
@@ -163,11 +219,49 @@ export function armHold(
   }
   function up(e: PointerEvent) {
     if (e.pointerId !== down.pointerId) return;
+    const landedSplit = lifted && !cancelled ? overSplit : null;
+    const splitRect = landedSplit?.kind === "pane" && landedSplit.el.isConnected ? landedSplit.el.getBoundingClientRect() : null;
+    const splitSession = landedSplit ? draggedSession() : undefined;
     const landedAgents = lifted && !cancelled && overAgents && overAgents.isConnected ? overAgents : null;
     const aimed = lifted && !cancelled ? over : null;
     const landed = aimed && list.contains(aimed.el) ? aimed : null;
     if (lifted) swallowClick();
     end();
+    if (landedSplit && splitSession && splitSession.machine_id && splitSession.session_id) {
+      const target = {
+        mid: splitSession.machine_id,
+        sid: splitSession.session_id,
+        ...(splitSession.assistant ? { assistant: true as const } : {}),
+        ...(splitSession.title ? { title: splitSession.title } : {}),
+      };
+      if (landedSplit.kind === "pane") {
+        const { paneId, clientX, clientY } = landedSplit;
+        void import("../../lib/split-stage").then((m) => {
+          const current = m.getSplitStageState();
+          const panes = m.collectPanes(current.layout);
+          const dest = panes.find((p) => p.id === paneId);
+          if (!dest || m.sameTarget(dest.target, target)) return;
+          const rawRegion = splitRect
+            ? m.resolveFiveRegionDropDirection(
+                clientX - splitRect.left,
+                clientY - splitRect.top,
+                splitRect.width,
+                splitRect.height,
+              )
+            : "center";
+          const alreadyOpenElsewhere = panes.some((p) => p.id !== paneId && m.sameTarget(p.target, target));
+          const region = panes.length >= m.MAX_SPLIT_PANES && !alreadyOpenElsewhere ? "center" : rawRegion;
+          m.dockSessionIntoSplitPane(paneId, region, target);
+        });
+      } else {
+        const { curMid, curSid, zone } = landedSplit;
+        void Promise.all([import("../../lib/split-stage"), import("../../lib/router")]).then(([m, router]) => {
+          m.splitWithTwoSessions({ mid: curMid, sid: curSid }, target, zone);
+          router.navigate({ name: "split" });
+        });
+      }
+      return;
+    }
     // A sidebar update can move the source out of its group or make it temporary while the pointer is held.
     const moved = id!;
     if (landedAgents) {
@@ -211,6 +305,7 @@ export function armHold(
   // A row (or its draggable wrapper) must not start a browser-native drag while hold-arrange owns the pointer;
   // stop propagation too so ancestor onDragStart handlers never enter a native drag state that has no dragend.
   function noDrag(e: DragEvent) {
+    if (!lifted && !onGroup && !(onPinReorder && sourcePinId)) return;
     e.preventDefault();
     e.stopPropagation();
   }

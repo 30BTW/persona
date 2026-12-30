@@ -134,19 +134,49 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
   const onMenu = main && menuOf ? (anchor: HTMLElement, at?: MenuAt) => menuOf(main, anchor, at) : undefined;
   // words left unsent in the main conversation's box, once you are not in it (#5568): its hover card says them
   const draft = draftLine(useLeftDraft(main ? `${main.machine_id}/${main.session_id}` : null));
+  const label = t("sidebar.main_chat");
   const open = (e: React.MouseEvent<HTMLAnchorElement>) => {
     const plainClick = e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
     const anchor = e.currentTarget;
+    if (
+      !onToggleAllChats &&
+      main?.machine_id &&
+      main?.session_id &&
+      typeof window !== "undefined" &&
+      isSplitStagePath(window.location.pathname)
+    ) {
+      go(to, () => {
+        void import("../../../lib/split-stage").then((m) =>
+          m.openInFocusedOrEmptySplitPane({
+            mid: main.machine_id,
+            sid: main.session_id,
+            assistant: true,
+            title: label,
+          }),
+        );
+        return true;
+      })(e);
+      return;
+    }
     // set to Full page, picked from another place it opens the page the conversation kept over it (#13164)
     go(to, () => pickMainChat(active))(e);
     if (e.defaultPrevented && main && directPending > 0 && needsYouAutoOpen()) requestDirectWaiting(main.session_id);
     if (plainClick && onToggleAllChats) onToggleAllChats(anchor);
   };
-  const label = t("sidebar.main_chat");
   const pendingLabel = pending > 0 ? t("sidebar.main_waiting_badge_title", { count: pending }) : label;
   const spokenLabel = background?.user_check ? [pendingLabel, directionHint({ needs_you: 0, user_check: background.user_check }, t)].join(" · ") : pendingLabel;
   const tooltip = pending > 0 || hint ? spokenLabel : chord ? `${label} ${formatChord(chord)}` : label;
   const hover = main && sidebarRowHover(() => ({ title: sessionTitle(main), session: main, draft, directionId: treeEnabled ? main.session_id : undefined }));
+  const splitDragProps = row && main?.machine_id && main?.session_id ? {
+    draggable: true,
+    onDragStart: (event: React.DragEvent<HTMLAnchorElement>) => {
+      startSplitDrag(
+        { kind: "session", mid: main.machine_id, sid: main.session_id, assistant: true, title: label },
+        event.dataTransfer,
+      );
+    },
+    onDragEnd: endSplitDrag,
+  } : {};
   if (row) {
     const classicTrailing = pending > 0
       ? <span aria-hidden className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-label font-semibold text-status-needs-ink tabular-nums">{pending}</span>
@@ -160,6 +190,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
         href={mainChatHref()}
         onClick={open}
         data-main-chat-row
+        {...splitDragProps}
         {...(onMenu ? contextMenuProps((at, el) => onMenu(el, at)) : {})}
         {...hover}
         aria-current={active ? "page" : undefined}
@@ -921,14 +952,20 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
       // instead of kicking the user out of Split Stage (still running useGo's drawer-close callback on narrow screens);
       // Cmd/Ctrl/Shift+Click still opens the full single-chat page.
       if (
-        !row.assistant &&
         !onRowClick &&
+        row.machine_id &&
+        row.session_id &&
         typeof window !== "undefined" &&
         isSplitStagePath(window.location.pathname)
       ) {
         go(to, () => {
           void import("../../../lib/split-stage").then((m) =>
-            m.openInFocusedOrEmptySplitPane({ mid: row.machine_id, sid: row.session_id }),
+            m.openInFocusedOrEmptySplitPane({
+              mid: row.machine_id,
+              sid: row.session_id,
+              ...(row.assistant ? { assistant: true } : {}),
+              ...(displayTitle ? { title: displayTitle } : {}),
+            }),
           );
           return true;
         })(event);
@@ -939,25 +976,34 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
     },
   } : {};
   const placeFrom = !noNativeDrag && !selecting ? (movedLark ? "agents" : moveToAgents ? "chats" : null) : null;
-  const splitDragProps = !noNativeDrag && !selecting && !row.assistant && to ? {
+  const canSplitDrag = !noNativeDrag && !selecting && Boolean(to && row.machine_id && row.session_id);
+  const splitDragProps = canSplitDrag || placeFrom ? {
     draggable: true,
+    ...(placeFrom ? { "data-placement-drag": placeFrom } : {}),
     onDragStart: (event: React.DragEvent) => {
-      startSplitDrag(
-        { kind: "session", mid: row.machine_id, sid: row.session_id, title: displayTitle },
-        event.dataTransfer,
-      );
+      if (canSplitDrag) {
+        startSplitDrag(
+          {
+            kind: "session",
+            mid: row.machine_id,
+            sid: row.session_id,
+            ...(row.assistant ? { assistant: true } : {}),
+            title: displayTitle,
+          },
+          event.dataTransfer,
+        );
+      }
+      if (placeFrom) {
+        startPlacementDrag(
+          { sid: row.session_id, mid: row.machine_id, from: placeFrom, title: displayTitle },
+          event.dataTransfer,
+        );
+      }
     },
-    onDragEnd: endSplitDrag,
-  } : placeFrom ? {
-    draggable: true,
-    "data-placement-drag": placeFrom,
-    onDragStart: (event: React.DragEvent) => {
-      startPlacementDrag(
-        { sid: row.session_id, mid: row.machine_id, from: placeFrom, title: displayTitle },
-        event.dataTransfer,
-      );
+    onDragEnd: () => {
+      if (canSplitDrag) endSplitDrag();
+      if (placeFrom) endPlacementDrag();
     },
-    onDragEnd: endPlacementDrag,
   } : noNativeDrag ? { draggable: false } : {};
   // Keep the registered row actions beside the chat link so they can take focus independently.
   const secondaryHint = !editing && (
