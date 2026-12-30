@@ -21,16 +21,42 @@ func Preflight() Stage   { return Stage{"preflight"} }
 func (s Stage) String() string               { return s.name }
 func (s Stage) MarshalText() ([]byte, error) { return []byte(s.name), nil }
 
+// transientDownloadError marks a retryable network, timeout, upstream 5xx/429/408, truncated transfer, or
+// moving-release failure during candidate staging so callers distinguish it from a blocking config error.
+type transientDownloadError struct{ err error }
+
+func (e transientDownloadError) Error() string { return e.err.Error() }
+func (e transientDownloadError) Unwrap() error { return e.err }
+
+// IsTransientDownloadError reports whether err is a retryable candidate-staging download failure.
+func IsTransientDownloadError(err error) bool {
+	var transient transientDownloadError
+	return errors.As(err, &transient)
+}
+
+func candidateArtifactFile(m *update.Manifest, split bool) update.File {
+	if m == nil {
+		return update.File{}
+	}
+	platform := runtime.GOOS + "-" + runtime.GOARCH
+	if split {
+		return m.Programs["persona-hub"][platform]
+	}
+	return m.Files[platform]
+}
+
 // StageCandidate downloads and verifies the program without consuming the preflight time budget.
 func StageCandidate(ctx context.Context, client *http.Client, r *update.Published, split bool, dir string, limit time.Duration,
 	source func() (string, error), progress func(Stage), logf func(string, ...any)) (string, error) {
+	if progress == nil {
+		progress = func(Stage) {}
+	}
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
 	version, started := r.Manifest.Version, time.Now()
 	progress(Downloading())
-	platform := runtime.GOOS + "-" + runtime.GOARCH
-	file := r.Manifest.Files[platform]
-	if split {
-		file = r.Manifest.Programs["persona-hub"][platform]
-	}
+	file := candidateArtifactFile(r.Manifest, split)
 	if file.Name == "" {
 		err := errors.New("release has no candidate Hub program for this installation")
 		LogStage(logf, version, Downloading(), started, err)
@@ -40,19 +66,27 @@ func StageCandidate(ctx context.Context, client *http.Client, r *update.Publishe
 	defer cancel()
 	var bin string
 	var err error
+	var fromDownload bool
 	if r.Source != "" {
+		fromDownload = true
 		bin, err = update.Download(downloadCtx, client, r.Source, file, dir)
-	} else {
+	} else if source != nil {
 		var base string
 		if base, err = source(); err == nil {
+			fromDownload = true
 			bin, err = update.DownloadRelease(downloadCtx, client, base, r.Manifest, file, dir)
 		}
+	} else {
+		err = errors.New("no release install source configured")
 	}
 	if downloadCtx.Err() != nil {
 		err = downloadCtx.Err()
 	}
 	if err != nil {
 		LogStage(logf, version, Downloading(), started, err)
+		if (fromDownload && update.IsTransientDownloadError(err)) || ctx.Err() != nil {
+			return "", transientDownloadError{err: err}
+		}
 		return "", err
 	}
 	progress(Verifying())
@@ -65,6 +99,9 @@ func StageCandidate(ctx context.Context, client *http.Client, r *update.Publishe
 	}
 	if err != nil {
 		LogStage(logf, version, Verifying(), started, err)
+		if ctx.Err() != nil {
+			return "", transientDownloadError{err: err}
+		}
 	}
 	return bin, err
 }

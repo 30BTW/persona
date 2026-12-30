@@ -108,6 +108,7 @@ type updateState struct {
 	developmentStarted  time.Time
 	UpgradeStatus       *proto.HubUpgradeStatus // immutable snapshot
 	upgradeFor          *update.Published       // the selection the checks belong to
+	preflightFor        *update.Published       // the selection that completed a full preflight (including 0-finding pass)
 	upgradeBridge       *string                 // nil for ordinary checks, empty for a bridge without a verified version
 	upgradeProblem      string                  // localized key for a declared check that could not run
 	ClientConfirmation  *Approval
@@ -126,9 +127,10 @@ type updateState struct {
 // coordinator checks for updates, installs and confirms them. It reaches the hub through its ports only.
 type coordinator struct {
 	updateState
-	hub    HubPorts
-	Dir    string
-	Client *http.Client
+	hub            HubPorts
+	Dir            string
+	Client         *http.Client
+	preflightCache *preflightCache
 	// Hooks the tests replace: run another binary in this process, start the watchdog, find the running binary,
 	// alert the phones.
 	Exec func(path string) error
@@ -224,9 +226,11 @@ func (u *coordinator) Start(ctx context.Context, controlled bool) {
 	}
 	if ok && p.ToBuild == u.hub.Build().Number {
 		u.PruneDownloads(p.ToBuild)
+		PrunePreflightCache(u.Dir, u.hub.Build().Number, u.hub.Logf)
 		go finish(ctx, p)
 	} else {
 		u.PruneDownloads(0)
+		PrunePreflightCache(u.Dir, u.hub.Build().Number, u.hub.Logf)
 		if !ok && u.EdgeRefresh != nil && u.hub.Slot() != nil && u.hub.Slot().Serving() && (loadErr != nil || u.hasRefreshProof()) {
 			go u.refreshEdgeWhenIdle(ctx, true)
 		}
@@ -444,7 +448,7 @@ func (u *coordinator) applyUpdateSettings(ctx context.Context, body SettingsBody
 			u.OpGen++
 			u.discardDevelopmentStageLocked(nil)
 			u.Release, u.blocked, u.LastCheck = nil, nil, time.Time{}
-			u.upgradeFor, u.upgradeProblem = nil, ""
+			u.upgradeFor, u.preflightFor, u.upgradeProblem, u.upgradeBridge = nil, nil, "", nil
 			u.ReleaseRead, u.RefreshTried = time.Time{}, time.Time{}
 			u.setLocked("idle", "", "")
 			u.androidNote, u.behindNote = "", ""

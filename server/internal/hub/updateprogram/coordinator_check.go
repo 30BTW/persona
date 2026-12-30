@@ -182,6 +182,7 @@ func (u *coordinator) performCheck(ctx context.Context, preview, dev bool) (*upd
 	}
 	var blocked error
 	var preflight PreflightResult
+	var ranPreflight bool
 	if err == nil {
 		blocked = u.unreplaced(r.Manifest)
 		u.Mu.Lock()
@@ -190,6 +191,7 @@ func (u *coordinator) performCheck(ctx context.Context, preview, dev bool) (*upd
 		if !active && u.hub.Build().Newer(r.Manifest.Build) {
 			u.setCheckStage(ctx, Preflight(), r.Manifest.Version)
 			preflight = u.CandidatePreflight(ctx, r, "")
+			ranPreflight = true
 		}
 		if err := u.AdmitUpdate(); err != nil {
 			u.setCheckState("idle", "")
@@ -198,13 +200,28 @@ func (u *coordinator) performCheck(ctx context.Context, preview, dev bool) (*upd
 	}
 	u.Mu.Lock()
 	u.LastCheck = time.Now()
+	preservedPreflight := false
+	if err == nil && ranPreflight && preflight.TransientErr() != nil {
+		if u.preflightFor != nil && SameCandidate(u.preflightFor, r) {
+			preservedPreflight = true
+		} else {
+			err = i18n.Err("hub-selfupdate.upgrade_check_download_failed")
+		}
+	}
 	if err == nil {
 		u.Release, u.ReleaseRead, u.blocked = r, u.LastCheck, blocked
 		if !u.UpdateActiveLocked() {
-			u.SetPreflightLocked(r, preflight)
+			if preservedPreflight {
+				u.CarryPreflightLocked(r)
+			} else {
+				u.SetPreflightLocked(r, preflight)
+			}
 		}
 	}
 	u.Mu.Unlock()
+	if preservedPreflight {
+		u.hub.Logf("update: candidate %q preflight download failed transiently; keeping previous preflight result", r.Manifest.Version)
+	}
 	if err != nil {
 		u.setCheckState("idle", updateText(u.hub.Lang(), "check_failed", i18n.Args{"error": i18n.Localize(err, u.hub.Lang())}))
 		return nil, err
@@ -441,6 +458,21 @@ func (u *updateState) SetPreflightLocked(r *update.Published, result PreflightRe
 	if old != nil && old.Attempt != nil {
 		return proto.HubUpgradeRiskHardBlock
 	}
+	if result.TransientErr() != nil {
+		if u.preflightFor != nil && SameCandidate(u.preflightFor, r) {
+			u.preflightFor = r
+			if u.upgradeFor != nil && SameCandidate(u.upgradeFor, r) {
+				u.upgradeFor = r
+			}
+			return u.candidateRiskLocked(r)
+		}
+		return proto.HubUpgradeRiskHardBlock
+	}
+	if r != nil && result.Complete() {
+		u.preflightFor = r
+	} else {
+		u.preflightFor = nil
+	}
 	var id proto.HubUpgradeCandidateID
 	same := SameCandidate(u.upgradeFor, r)
 	if len(result.Checks()) != 0 || len(result.Clients()) != 0 {
@@ -472,6 +504,13 @@ func (u *updateState) SetPreflightLocked(r *update.Published, result PreflightRe
 }
 
 func (u *updateState) CarryPreflightLocked(r *update.Published) {
+	if u.preflightFor != nil {
+		if SameCandidate(u.preflightFor, r) {
+			u.preflightFor = r
+		} else {
+			u.preflightFor = nil
+		}
+	}
 	if u.upgradeFor == nil {
 		return
 	}
@@ -480,6 +519,19 @@ func (u *updateState) CarryPreflightLocked(r *update.Published) {
 	} else {
 		u.SetPreflightLocked(r, PreflightResult{})
 	}
+}
+
+func (u *coordinator) candidatePreflightCache() *preflightCache {
+	if u.Dir == "" {
+		return nil
+	}
+	dir := filepath.Join(u.Dir, preflightCacheSubdir)
+	u.Mu.Lock()
+	defer u.Mu.Unlock()
+	if u.preflightCache == nil || u.preflightCache.dir != dir {
+		u.preflightCache = newPreflightCache(dir)
+	}
+	return u.preflightCache
 }
 
 func (u *coordinator) CandidatePreflight(ctx context.Context, r *update.Published, bin string) (result PreflightResult) {
@@ -497,6 +549,7 @@ func (u *coordinator) CandidatePreflight(ctx context.Context, r *update.Publishe
 		SetCheckStage: u.setCheckStage,
 		Topology:      u.breakingTopology,
 		Requesters:    u.PreflightRequesters,
+		cache:         u.candidatePreflightCache(),
 	}
 	if u.hub.Clients != nil {
 		deps.Logf = u.hub.Logf

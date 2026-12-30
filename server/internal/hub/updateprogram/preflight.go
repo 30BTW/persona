@@ -53,18 +53,20 @@ type ImpactSet = map[ClientImpact]struct{}
 type PreflightResult = preflightResult
 
 type preflightResult struct {
-	checks   []proto.HubUpgradeCheck
-	clients  []proto.HubUpgradeClient
-	impact   ImpactSet
-	coverage installupgrade.ImpactCoverage
-	problem  string
-	bridge   *string
-	plan     installupgrade.CutoverPlan
+	checks       []proto.HubUpgradeCheck
+	clients      []proto.HubUpgradeClient
+	impact       ImpactSet
+	coverage     installupgrade.ImpactCoverage
+	problem      string
+	bridge       *string
+	plan         installupgrade.CutoverPlan
+	complete     bool
+	transientErr error
 }
 
 // NewPreflightResult builds a result carrying the given checks (used by the root test seams).
 func NewPreflightResult(checks []proto.HubUpgradeCheck) PreflightResult {
-	return PreflightResult{checks: checks}
+	return PreflightResult{checks: checks, complete: len(checks) != 0}
 }
 
 // Checks returns the upgrade checks.
@@ -87,6 +89,13 @@ func (r PreflightResult) Bridge() *string { return r.bridge }
 
 // Plan returns the selected cutover plan.
 func (r PreflightResult) Plan() installupgrade.CutoverPlan { return r.plan }
+
+// Complete reports whether preflight completed evaluation (including a clean 0-finding pass or deterministic findings)
+// rather than stopping on an unavailable check or transient download error.
+func (r PreflightResult) Complete() bool { return r.complete }
+
+// TransientErr returns the retryable candidate-staging download error when staging failed transiently, or nil.
+func (r PreflightResult) TransientErr() error { return r.transientErr }
 
 // WithPlan returns a copy with the cutover plan.
 func (r PreflightResult) WithPlan(plan installupgrade.CutoverPlan) PreflightResult {
@@ -142,6 +151,7 @@ type preflightDeps struct {
 	Inventory     ClientInventory
 	Running       installupgrade.HubPolicy // the rules this Hub admits clients by now: the baseline of the impact
 	Requesters    func(context.Context) []Requester
+	cache         *preflightCache
 }
 
 // httpClient is the narrow HTTP client surface StageCandidate needs.
@@ -194,7 +204,7 @@ func CandidatePreflight(ctx context.Context, r *update.Published, bin string, d 
 		}}}
 	}
 	topology := func(reason string) PreflightResult {
-		return PreflightResult{checks: []proto.HubUpgradeCheck{TopologyFinding(reason)}, problem: reason, plan: result.plan}
+		return PreflightResult{checks: []proto.HubUpgradeCheck{TopologyFinding(reason)}, problem: reason, plan: result.plan, complete: true}
 	}
 	// Reading and recording the live databases returns ErrUnsupportedGeneration only when the Manager's receipts or
 	// tables are unknown, so the finding names that database.
@@ -207,6 +217,7 @@ func CandidatePreflight(ctx context.Context, r *update.Published, bin string, d 
 	}
 	activeHub := d.ActiveHub
 	if activeHub == nil && len(m.HubPreflight) == 0 && m.MinAppBuild <= 0 && m.MinClientProtocol <= 0 {
+		result.complete = true
 		return result
 	}
 	policy, err := installupgrade.ParseHubPolicy(m.HubPreflight)
@@ -216,16 +227,17 @@ func CandidatePreflight(ctx context.Context, r *update.Published, bin string, d 
 	candidateCommand := policy.Declared()
 	policy = policy.WithClientFloors(m.MinAppBuild, m.MinClientProtocol)
 	if candidateCommand && bin == "" {
-		dir, err := os.MkdirTemp("", "persona-hub-preflight-")
-		if err != nil {
-			return unavailable(err)
-		}
-		defer os.RemoveAll(dir)
 		started = time.Time{}
-		bin, err = stageHubPreflight(ctx, r, dir, d)
+		var release func()
+		bin, release, err = acquireHubPreflightBinary(ctx, r, d, logf)
 		if err != nil {
+			if IsTransientDownloadError(err) {
+				failed = err
+				return PreflightResult{problem: "upgrade_check_download_failed", transientErr: err}
+			}
 			return unavailable(err)
 		}
+		defer release()
 	}
 	if d.SetCheckStage != nil {
 		d.SetCheckStage(ctx, Preflight(), m.Version)
@@ -278,18 +290,19 @@ func CandidatePreflight(ctx context.Context, r *update.Published, bin string, d 
 		// to its write windows even on a generation-one installation.
 		if !policy.Declared() {
 			if checks := snapshot.BaselineDatabaseWriteChecks(); len(checks) != 0 {
-				return PreflightResult{checks: checks, problem: "upgrade_database", plan: result.plan}
+				return PreflightResult{checks: checks, problem: "upgrade_database", plan: result.plan, complete: true}
 			}
 			contractChecks, err := MigrationContractFindings(HubMigrationContractCheck)
 			if err != nil {
 				return unavailable(err)
 			}
 			if len(contractChecks) != 0 {
-				return PreflightResult{checks: contractChecks, problem: "upgrade_database", plan: result.plan}
+				return PreflightResult{checks: contractChecks, problem: "upgrade_database", plan: result.plan, complete: true}
 			}
 		}
 	}
 	if policy.Empty() && !candidateCommand {
+		result.complete = true
 		return result
 	}
 	if policy.ReadsClients() {
@@ -314,7 +327,7 @@ func CandidatePreflight(ctx context.Context, r *update.Published, bin string, d 
 	if candidateCommand {
 		result.checks, err = installupgrade.RunHubPreflight(ctx, bin, policy, snapshot)
 		if bridge := installupgrade.BridgeRecommendation(err); bridge != nil {
-			result.bridge, result.checks = bridge, []proto.HubUpgradeCheck{TopologyFinding("upgrade_controlled_runner")}
+			result.bridge, result.checks, result.complete = bridge, []proto.HubUpgradeCheck{TopologyFinding("upgrade_controlled_runner")}, true
 			return result
 		}
 	} else {
@@ -324,14 +337,33 @@ func CandidatePreflight(ctx context.Context, r *update.Published, bin string, d 
 	if err != nil {
 		return unavailable(err)
 	}
+	result.complete = true
 	return result
 }
 
-func stageHubPreflight(ctx context.Context, r *update.Published, dir string, d preflightDeps) (string, error) {
-	self, err := d.Self()
-	return StageCandidate(ctx, d.Client, r, err == nil && IsProgram(self, "persona-hub"), dir, UpdateDownloadLimit,
-		func() (string, error) { return d.InstallSource(r.Manifest) },
-		func(stage Stage) { d.SetCheckStage(ctx, stage, r.Manifest.Version) }, d.Logf)
+func acquireHubPreflightBinary(ctx context.Context, r *update.Published, d preflightDeps, logf func(string, ...any)) (string, func(), error) {
+	split := false
+	if d.Self != nil {
+		if self, err := d.Self(); err == nil {
+			split = IsProgram(self, "persona-hub")
+		}
+	}
+	stage := func(dir string) (string, error) {
+		return stageHubPreflightSplit(ctx, r, split, dir, d, logf)
+	}
+	return d.cache.acquire(ctx, r, split, stage, logf)
+}
+
+func stageHubPreflightSplit(ctx context.Context, r *update.Published, split bool, dir string, d preflightDeps, logf func(string, ...any)) (string, error) {
+	var installSource func() (string, error)
+	if d.InstallSource != nil {
+		installSource = func() (string, error) { return d.InstallSource(r.Manifest) }
+	}
+	var progress func(Stage)
+	if d.SetCheckStage != nil {
+		progress = func(stage Stage) { d.SetCheckStage(ctx, stage, r.Manifest.Version) }
+	}
+	return StageCandidate(ctx, d.Client, r, split, dir, UpdateDownloadLimit, installSource, progress, logf)
 }
 
 // CollectUpgradeExtensions reads enabled extension rows and folds their manifests into the policy snapshot.

@@ -113,6 +113,7 @@
   "upgrade_bridge": "Your version is too old to update directly. Install the intermediate release listed in the release notes, then update to the latest version.",
   "upgrade_bridge_version": "Your version is too old to update directly. Install {version} first, then update to the latest version.",
   "upgrade_checks_blocked": "This version cannot be installed until its compatibility checks are resolved.",
+  "upgrade_check_download_failed": "couldn't download the candidate update package to verify compatibility. Check your network connection and try again.",
   "upgrade_check_unavailable": "The compatibility check could not finish. Check the update log on the computer running the Persona server, then try again.",
   "upgrade_database": "This version is incompatible with the current database. Check the database version and the update instructions on the computer running the Persona server.",
   "upgrade_split_database": "The Persona server and its built-in manager still share a database. Complete the built-in manager database move before updating.",

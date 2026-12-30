@@ -112,6 +112,7 @@
   "upgrade_bridge": "当前版本较旧，请先安装更新说明中列出的过渡版，再更新到最新版。",
   "upgrade_bridge_version": "当前版本较旧，请先升级到过渡版 {version}，再更新到最新版。",
   "upgrade_checks_blocked": "兼容性检查有待处理，处理后即可安装此版本。",
+  "upgrade_check_download_failed": "未能下载候选更新包以完成兼容性检查，请检查网络连接后重试。",
   "upgrade_check_unavailable": "未能完成兼容性检查。请在运行 Persona 服务器的电脑上查看更新日志后重试。",
   "upgrade_database": "此版本与当前数据库不兼容。请在运行 Persona 服务器的电脑上核对数据库版本和更新指引。",
   "upgrade_split_database": "Persona 服务器和内置管理器仍共用数据库。请先完成内置管理器的分库，再更新。",

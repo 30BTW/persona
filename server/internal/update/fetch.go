@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,7 +73,7 @@ func get(ctx context.Context, client *http.Client, url string, limit int64) ([]b
 		return nil, errNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
+		return nil, httpStatusError{url: url, code: resp.StatusCode}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
@@ -193,6 +195,50 @@ type shortError struct{ error }
 
 func (e shortError) Unwrap() error { return e.error }
 
+// httpStatusError preserves the upstream HTTP status code without changing the error text.
+type httpStatusError struct {
+	url  string
+	code int
+}
+
+func (e httpStatusError) Error() string { return fmt.Sprintf("%s: HTTP %d", e.url, e.code) }
+
+// IsTransientDownloadError reports whether err is a retryable network, timeout, upstream 5xx/429/408, truncated
+// transfer, or moving-release race from fetching an artifact, as opposed to a checksum mismatch, HTTP 404, invalid
+// manifest entry, or local verification failure.
+func IsTransientDownloadError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var moved *MovedError
+	if errors.As(err, &moved) {
+		return true
+	}
+	var short shortError
+	if errors.As(err, &short) {
+		return true
+	}
+	if errors.Is(err, errMismatch) || errors.Is(err, errNotFound) {
+		return false
+	}
+	var statusErr httpStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.code == http.StatusRequestTimeout ||
+			statusErr.code == http.StatusTooManyRequests ||
+			(statusErr.code >= 500 && statusErr.code <= 599)
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
+}
+
 const (
 	defaultMaxDownloadSize   int64 = 512 << 20
 	defaultMaxUnpackedBinary int64 = 512 << 20
@@ -242,7 +288,7 @@ func fetchFile(ctx context.Context, client *http.Client, url, path string, f Fil
 		return errNotFound
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: HTTP %d", url, resp.StatusCode)
+		return httpStatusError{url: url, code: resp.StatusCode}
 	}
 	tmp := path + ".part"
 	out, err := os.Create(tmp)
