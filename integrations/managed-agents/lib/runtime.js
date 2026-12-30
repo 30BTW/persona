@@ -28,6 +28,9 @@ const HISTORY_CATALOG_TTL_MS = 15_000
  * @param {object} [o.env] the environment key references read (env:, extension:)
  * @param {Function} [o.log]
  * @param {number} [o.syncConcurrency] max concurrent /events sync calls (default 4)
+ * @param {Function} [o.stat] stat implementation for config file change checks (tests)
+ * @param {Function} [o.loadConfig] config loader implementation (tests)
+ * @param {Function} [o.readFile] state file reader implementation (tests)
  * Other options go to createRuntime (socketPath, listen, retryMs, answerFirst…).
  */
 export function createManagedAgentsRuntime(o = {}) {
@@ -39,6 +42,9 @@ export function createManagedAgentsRuntime(o = {}) {
   const statePath = o.statePath ?? join(dirname(configPath ?? defaultConfigPath(undefined, env)), 'managed-agents-state.json')
   const pollScale = o.pollScale ?? 1
   const syncConcurrency = Math.max(1, o.syncConcurrency ?? SYNC_CONCURRENCY)
+  const statFile = o.stat ?? stat
+  const loadConfigFile = o.loadConfig ?? loadConfig
+  const readStateFile = o.readFile ?? readFile
 
   let config = {
     runtime: o.config?.runtime || RUNTIME_ID,
@@ -54,13 +60,36 @@ export function createManagedAgentsRuntime(o = {}) {
   const timers = new Set()
   const pollTimers = new Map() // pid -> { ms, timer }
   let stopped = false
+  let lifecycleEpoch = 0
   let stopCtl = new AbortController()
   let loopsRunning = false
   let rtStarted = false
   let startupReconcile = false
+  let reloading
+  let rereloading
+  let syncLimiter = { active: 0, queue: [] }
   let rt
   // pid -> { at, metas: session meta[], complete }: the full-catalog snapshot listHistory pages over.
   const historyCatalogs = new Map()
+
+  const stale = (epoch) => stopped || epoch !== lifecycleEpoch
+  function clearRuntimeResources() {
+    stopCtl.abort()
+    loopsRunning = false
+    rtStarted = false
+    startupReconcile = false
+    reloading = undefined
+    rereloading = undefined
+    syncLimiter = { active: 0, queue: [] }
+    for (const t of timers) clearInterval(t)
+    timers.clear()
+    for (const entry of pollTimers.values()) clearInterval(entry.timer)
+    pollTimers.clear()
+    for (const key of [...sessions.keys()]) dropSession(key)
+    for (const pr of profiles.values()) pr.polling = false
+    historyCatalogs.clear()
+    rt?.stop()
+  }
 
   const warnOnce = (key, msg) => {
     if (warned.has(key)) return
@@ -170,35 +199,59 @@ export function createManagedAgentsRuntime(o = {}) {
     }
   }
 
-  async function reloadConfig() {
-    if (o.config || stopped) return
-    let st
-    try {
-      st = await stat(configPath, { bigint: true })
-    } catch {
-      st = undefined
-    }
-    if (stopped) return
-    const stamp = st ? `${st.ino}:${st.mtimeNs}:${st.size}` : 'none'
-    if (stamp === configStamp) return
-    try {
-      const loaded = await loadConfig(configPath, { log: say })
-      if (stopped) return
-      configStamp = stamp
-      applyConfig(loaded)
-      say(`config: ${config.profiles.length} profile(s) from ${configPath}`)
-      if (loopsRunning && !stopped) void refreshList().catch((err) => say(err.message))
-    } catch (err) {
-      if (!stopped) {
-        configStamp = stamp
-        say(`config: ${err.message}`)
+  function reloadConfig() {
+    if (o.config || stopped) return Promise.resolve()
+    const epoch = lifecycleEpoch
+    // Single-flight with one coalesced trailing rerun so overlapping reloads never roll config back out of order.
+    if (reloading) {
+      if (!rereloading) {
+        let next
+        const rerun = () => {
+          if (rereloading === next) rereloading = undefined
+          if (stale(epoch)) return undefined
+          return reloadConfig()
+        }
+        next = reloading.then(rerun, rerun)
+        rereloading = next
       }
+      return rereloading
     }
+    let run
+    run = (async () => {
+      if (stale(epoch)) return
+      let st
+      try {
+        st = await statFile(configPath, { bigint: true })
+      } catch {
+        st = undefined
+      }
+      if (stale(epoch)) return
+      const stamp = st ? `${st.ino}:${st.mtimeNs}:${st.size}` : 'none'
+      if (stamp === configStamp) return
+      try {
+        const loaded = await loadConfigFile(configPath, { log: say })
+        if (stale(epoch)) return
+        configStamp = stamp
+        applyConfig(loaded)
+        say(`config: ${config.profiles.length} profile(s) from ${configPath}`)
+        if (loopsRunning && !stale(epoch)) void refreshList(epoch).catch((err) => say(err.message))
+      } catch (err) {
+        if (!stale(epoch)) {
+          configStamp = stamp
+          say(`config: ${err.message}`)
+        }
+      }
+    })().finally(() => {
+      if (reloading === run) reloading = undefined
+    })
+    reloading = run
+    return run
   }
 
-  async function loadState() {
+  async function loadState(epoch = lifecycleEpoch) {
     try {
-      const raw = JSON.parse(await readFile(statePath, 'utf8'))
+      const raw = JSON.parse(await readStateFile(statePath, 'utf8'))
+      if (stale(epoch)) return
       if (Array.isArray(raw.started)) started = raw.started.filter((x) => typeof x?.profile === 'string' && typeof x?.id === 'string').slice(-KEEP_STARTED)
     } catch {}
   }
@@ -265,19 +318,20 @@ export function createManagedAgentsRuntime(o = {}) {
   }
 
   /** Reads the session's new events, pushes their items, and asks what is pending. Serialized per session. */
-  function sync(s) {
-    const run = s.chain.then(() => syncNow(s))
+  function sync(s, epoch = lifecycleEpoch) {
+    const run = s.chain.then(() => syncNow(s, epoch))
     s.chain = run.catch(() => {})
     return run
   }
 
-  async function syncNow(s) {
-    if (stopped) return
+  async function syncNow(s, epoch = lifecycleEpoch) {
+    if (stale(epoch) || sessions.get(s.key) !== s) return
     const after = s.events.at(-1)?.id
     let res
     try {
       res = await s.client.listEvents(s.maId, { after })
     } catch (err) {
+      if (stale(epoch) || sessions.get(s.key) !== s) return
       s.failed = err.message
       if (err instanceof ApiError && err.status === 404) {
         if (!s.loaded) dropSession(s.key) // asked about a session that is not ours (the node asks every runtime)
@@ -285,7 +339,7 @@ export function createManagedAgentsRuntime(o = {}) {
       }
       throw err
     }
-    if (stopped || sessions.get(s.key) !== s) return
+    if (stale(epoch) || sessions.get(s.key) !== s) return
     s.failed = ''
     const fresh = res.events.filter((e) => e && typeof e.id === 'string' && !s.ids.has(e.id) && typeof e.type === 'string')
     const from = s.events.length
@@ -315,6 +369,7 @@ export function createManagedAgentsRuntime(o = {}) {
   }
 
   function reconcileAsks(s) {
+    const epoch = lifecycleEpoch
     const p = profiles.get(s.pid)?.profile
     if (!p) return
     const pending = pendingAsks(s.events, p)
@@ -334,7 +389,7 @@ export function createManagedAgentsRuntime(o = {}) {
       const card = { ...cardOf(ask), id: interactionId(sdkOptions.runtime, s.key, ask.kind, id), session_id: s.key }
       rt.ask(card, { signal: ctl.signal })
         .then(async (resolution) => {
-          if (ctl.signal.aborted || stopped || sessions.get(s.key) !== s) return
+          if (ctl.signal.aborted || stale(epoch) || sessions.get(s.key) !== s) return
           if (resolution?.unavailable) return
           const answer = answerOf(ask, resolution)
           if (!answer) {
@@ -342,16 +397,16 @@ export function createManagedAgentsRuntime(o = {}) {
             return
           }
           await s.client.sendEvents(s.maId, [answer])
-          if (ctl.signal.aborted || stopped || sessions.get(s.key) !== s) return
+          if (ctl.signal.aborted || stale(epoch) || sessions.get(s.key) !== s) return
           s.active = Date.now()
-          await sync(s)
+          await sync(s, epoch)
         })
         .catch((err) => {
-          if (!ctl.signal.aborted) say(`${s.key}: answering ${ask.kind}: ${err.message}`)
+          if (!ctl.signal.aborted && !stale(epoch)) say(`${s.key}: answering ${ask.kind}: ${err.message}`)
         })
         .finally(() => {
           if (s.asking.get(id) === ctl) s.asking.delete(id)
-          if (!stopped && sessions.get(s.key) === s) sessionsChanged(50)
+          if (!stale(epoch) && sessions.get(s.key) === s) sessionsChanged(50)
         })
     }
   }
@@ -404,16 +459,22 @@ export function createManagedAgentsRuntime(o = {}) {
     }
   }
 
-  async function refreshList() {
+  async function refreshList(epoch = lifecycleEpoch) {
+    if (stale(epoch)) return
     for (const pr of [...profiles.values()]) {
-      if (stopped || profiles.get(pr.profile.id) !== pr) continue
+      if (stale(epoch)) return
+      if (profiles.get(pr.profile.id) !== pr) continue
       const p = pr.profile
       const rows = new Map()
       if (p.listEnabled && !pr.listUnsupported) {
         try {
-          for (const meta of await pr.client.listSessions()) rows.set(meta.id, meta)
+          const list = await pr.client.listSessions()
+          if (stale(epoch)) return
+          if (profiles.get(p.id) !== pr) continue
+          for (const meta of list) rows.set(meta.id, meta)
         } catch (err) {
-          if (stopped || profiles.get(p.id) !== pr) continue
+          if (stale(epoch)) return
+          if (profiles.get(p.id) !== pr) continue
           if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
             pr.listUnsupported = true
             warnOnce(`list:${p.id}`, `${p.id}: the server has no session list at ${p.prefix}${p.listPath}; listing only the sessions in "sessions" and those started from Persona`)
@@ -423,27 +484,33 @@ export function createManagedAgentsRuntime(o = {}) {
           }
         }
       }
-      if (stopped || profiles.get(p.id) !== pr) continue
+      if (stale(epoch)) return
+      if (profiles.get(p.id) !== pr) continue
       const extra = [...p.sessions, ...started.filter((x) => x.profile === p.id).map((x) => x.id)].filter((id) => !rows.has(id))
       for (const id of extra) {
-        if (stopped || profiles.get(p.id) !== pr) break
+        if (stale(epoch)) return
+        if (profiles.get(p.id) !== pr) break
         try {
           const meta = await pr.client.getSession(id)
+          if (stale(epoch)) return
+          if (profiles.get(p.id) !== pr) break
           if (meta) rows.set(meta.id, meta)
         } catch (err) {
-          if (stopped || profiles.get(p.id) !== pr) break
+          if (stale(epoch)) return
+          if (profiles.get(p.id) !== pr) break
           warnOnce(`get:${p.id}:${id}:${err.code}`, `${p.id}: session ${id}: ${err.message}`)
           const had = pr.rows.get(id)
           if (had) rows.set(id, had)
         }
       }
-      if (stopped || profiles.get(p.id) !== pr) continue
+      if (stale(epoch)) return
+      if (profiles.get(p.id) !== pr) continue
       for (const [id, meta] of rows) {
         if (meta.archived || (p.agents.length > 0 && meta.agentId && !p.agents.includes(meta.agentId))) rows.delete(id)
       }
       pr.rows = rows
     }
-    if (!stopped) sessionsChanged(0)
+    if (!stale(epoch)) sessionsChanged(0)
   }
 
   /** Sessions of one profile whose log is followed now: watched, running, waiting on someone, or busy in the last minutes. */
@@ -485,33 +552,41 @@ export function createManagedAgentsRuntime(o = {}) {
     timers.add(t)
   }
 
-  let activeSyncs = 0
-  const syncQueue = []
   function runBounded(fn) {
+    const limiter = syncLimiter
     return new Promise((resolve, reject) => {
       const run = () => {
-        activeSyncs++
+        limiter.active++
         Promise.resolve().then(fn).then(resolve, reject).finally(() => {
-          activeSyncs--
-          if (syncQueue.length > 0) syncQueue.shift()()
+          limiter.active--
+          if (limiter.queue.length > 0) limiter.queue.shift()()
         })
       }
-      if (activeSyncs < syncConcurrency) run()
-      else syncQueue.push(run)
+      if (limiter.active < syncConcurrency) run()
+      else limiter.queue.push(run)
     })
   }
 
-  async function syncSessions(list) {
-    await Promise.all(list.map((s) => runBounded(() => (stopped ? undefined : sync(s).catch((err) => warnOnce(`sync:${s.key}:${err.code ?? err.message}`, `${s.key}: ${err.message}`))))))
+  async function syncSessions(list, epoch = lifecycleEpoch) {
+    if (stale(epoch)) return
+    await Promise.all(list.map((s) => runBounded(() => {
+      if (stale(epoch) || sessions.get(s.key) !== s) return undefined
+      return sync(s, epoch).catch((err) => {
+        if (!stale(epoch) && sessions.get(s.key) === s) {
+          warnOnce(`sync:${s.key}:${err.code ?? err.message}`, `${s.key}: ${err.message}`)
+        }
+      })
+    })))
   }
 
   async function pollProfile(pr) {
-    if (pr.polling || stopped) return
+    const epoch = lifecycleEpoch
+    if (pr.polling || stale(epoch)) return
     pr.polling = true
     try {
-      await syncSessions(followedFor(pr))
+      await syncSessions(followedFor(pr), epoch)
     } finally {
-      pr.polling = false
+      if (epoch === lifecycleEpoch) pr.polling = false
     }
   }
 
@@ -537,9 +612,9 @@ export function createManagedAgentsRuntime(o = {}) {
     }
   }
 
-  async function poll() {
-    if (stopped) return
-    await syncSessions(followed())
+  async function poll(epoch = lifecycleEpoch) {
+    if (stale(epoch)) return
+    await syncSessions(followed(), epoch)
   }
 
   // --- live text -------------------------------------------------------------------------------------------------
@@ -559,17 +634,23 @@ export function createManagedAgentsRuntime(o = {}) {
   }
 
   function openStream(s) {
+    const epoch = lifecycleEpoch
     const p = profiles.get(s.pid)?.profile
-    if (!p?.stream || s.stream || stopped) return
+    if (!p?.stream || s.stream || stopped || sessions.get(s.key) !== s) return
     const ctl = new AbortController()
     s.stream = ctl
+    const streamStale = () => ctl.signal.aborted || stopped || epoch !== lifecycleEpoch || s.stream !== ctl || sessions.get(s.key) !== s
     let backoff = 1000
     const loop = async () => {
-      while (s.watched && !ctl.signal.aborted && !stopped) {
+      while (s.watched && !streamStale()) {
         try {
-          await s.client.stream(s.maId, (frame) => onFrame(s, frame), { signal: ctl.signal })
+          await s.client.stream(s.maId, (frame) => {
+            if (streamStale()) return
+            onFrame(s, frame, epoch)
+          }, { signal: ctl.signal })
           backoff = 1000
         } catch (err) {
+          if (streamStale()) break
           if (err instanceof ApiError && (err.status === 404 || err.status === 405 || err.status === 400)) {
             warnOnce(`stream:${s.pid}`, `${s.pid}: no event stream (${err.status}); following by polling`)
             break
@@ -579,10 +660,10 @@ export function createManagedAgentsRuntime(o = {}) {
         } finally {
           if (s.stream === ctl && s.deltas.size > 0) {
             s.deltas.clear()
-            if (!stopped) rt?.streamEnd(s.key)
+            if (!stale(epoch) && sessions.get(s.key) === s) rt?.streamEnd(s.key)
           }
         }
-        if (!s.watched || ctl.signal.aborted || stopped) break
+        if (!s.watched || streamStale()) break
         await sleepAbortable(backoff, ctl.signal)
       }
       if (s.stream === ctl) s.stream = undefined
@@ -590,7 +671,8 @@ export function createManagedAgentsRuntime(o = {}) {
     void loop()
   }
 
-  function onFrame(s, frame) {
+  function onFrame(s, frame, epoch = lifecycleEpoch) {
+    if (stale(epoch) || sessions.get(s.key) !== s) return
     if (frame?.type === 'event_start') return
     if (frame?.type === 'event_delta') {
       // Only the reply goes live: thinking deltas belong to their own item once it lands.
@@ -605,7 +687,7 @@ export function createManagedAgentsRuntime(o = {}) {
     }
     if (typeof frame?.type === 'string' && typeof frame.id === 'string' && !s.ids.has(frame.id)) {
       s.active = Date.now()
-      void sync(s).catch(() => {})
+      void sync(s, epoch).catch(() => {})
     }
   }
 
@@ -618,8 +700,8 @@ export function createManagedAgentsRuntime(o = {}) {
    * list cannot be fully enumerated (route absent/disabled/failed or its page walk hit the bound): the caller reports
    * that honestly instead of pretending the cached subset is the whole history.
    */
-  async function historyProfileCatalog(pr) {
-    if (stopped || profiles.get(pr.profile.id) !== pr) return null
+  async function historyProfileCatalog(pr, epoch = lifecycleEpoch) {
+    if (stale(epoch) || profiles.get(pr.profile.id) !== pr) return null
     const cached = historyCatalogs.get(pr.profile.id)
     if (cached && Date.now() - cached.at < HISTORY_CATALOG_TTL_MS) return cached
     const p = pr.profile
@@ -630,12 +712,12 @@ export function createManagedAgentsRuntime(o = {}) {
     if (p.listEnabled && !pr.listUnsupported) {
       try {
         const res = await pr.client.listAllSessions()
-        if (stopped || profiles.get(p.id) !== pr) return null
+        if (stale(epoch) || profiles.get(p.id) !== pr) return null
         metas = res.sessions
         complete = res.complete
         listed = true
       } catch (err) {
-        if (stopped || profiles.get(p.id) !== pr) return null
+        if (stale(epoch) || profiles.get(p.id) !== pr) return null
         if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
           pr.listUnsupported = true
           warnOnce(`list:${p.id}`, `${p.id}: the server has no session list at ${p.prefix}${p.listPath}; history lists only the sessions in "sessions" and those started from Persona`)
@@ -646,7 +728,7 @@ export function createManagedAgentsRuntime(o = {}) {
         complete = false
       }
     }
-    if (stopped || profiles.get(p.id) !== pr) return null
+    if (stale(epoch) || profiles.get(p.id) !== pr) return null
     if (!listed) {
       // The maintained catalog holds the last successful list (refreshList) plus configured/started extras.
       metas = [...pr.rows.values()]
@@ -656,16 +738,16 @@ export function createManagedAgentsRuntime(o = {}) {
     const extraIds = [...new Set([...p.sessions, ...started.filter((x) => x.profile === p.id).map((x) => x.id)])]
       .filter((id) => !known.has(id))
     await Promise.all(extraIds.map(async (id) => {
-      if (stopped || profiles.get(p.id) !== pr) return
+      if (stale(epoch) || profiles.get(p.id) !== pr) return
       try {
         const meta = await pr.client.getSession(id)
-        if (stopped || profiles.get(p.id) !== pr) return
+        if (stale(epoch) || profiles.get(p.id) !== pr) return
         if (meta && !known.has(meta.id)) {
           known.add(meta.id)
           metas.push(meta)
         }
       } catch (err) {
-        if (stopped || profiles.get(p.id) !== pr) return
+        if (stale(epoch) || profiles.get(p.id) !== pr) return
         warnOnce(`histget:${p.id}:${id}:${err.code}`, `${p.id}: history session ${id}: ${err.message}`)
         if (err instanceof ApiError && err.status === 404) return
         transientFailure = true
@@ -677,7 +759,7 @@ export function createManagedAgentsRuntime(o = {}) {
         }
       }
     }))
-    if (stopped || profiles.get(p.id) !== pr) return null
+    if (stale(epoch) || profiles.get(p.id) !== pr) return null
     const entry = { at: Date.now(), metas, complete }
     if (transientFailure) historyCatalogs.delete(p.id)
     else historyCatalogs.set(p.id, entry)
@@ -709,12 +791,15 @@ export function createManagedAgentsRuntime(o = {}) {
       })
     },
     async listHistory(params) {
+      const epoch = lifecycleEpoch
       const rows = []
       let complete = true
       for (const pr of [...profiles.values()]) {
-        if (stopped || profiles.get(pr.profile.id) !== pr) continue
-        const catalog = await historyProfileCatalog(pr)
-        if (!catalog || stopped || profiles.get(pr.profile.id) !== pr) continue
+        if (stale(epoch)) return rt.history([], params, { complete: false })
+        if (profiles.get(pr.profile.id) !== pr) continue
+        const catalog = await historyProfileCatalog(pr, epoch)
+        if (stale(epoch)) return rt.history([], params, { complete: false })
+        if (!catalog || profiles.get(pr.profile.id) !== pr) continue
         const agents = pr.profile.agents
         for (const meta of catalog.metas) {
           // The configured agent allowlist is a scope choice (one endpoint may host many agents); archived rows stay.
@@ -723,6 +808,7 @@ export function createManagedAgentsRuntime(o = {}) {
         }
         complete = complete && catalog.complete
       }
+      if (stale(epoch)) return rt.history([], params, { complete: false })
       // rt.history applies the since/until window, newest-first order and the opaque cursor over the full catalog;
       // its complete flag is the AND of every profile's enumeration completeness.
       return rt.history(rows, params, { complete })
@@ -753,6 +839,7 @@ export function createManagedAgentsRuntime(o = {}) {
       return img
     },
     async send(params) {
+      const epoch = lifecycleEpoch
       const s = sessionByKey(params.session_id)
       const p = profiles.get(s.pid).profile
       if (s.loaded && logStatus(s.events) === 'terminated') throw new RpcError('this Managed Agents session has ended; start a new one', 'not_running')
@@ -767,31 +854,35 @@ export function createManagedAgentsRuntime(o = {}) {
       try {
         await s.client.sendEvents(s.maId, [{ type: 'user.message', content }])
       } catch (err) {
-        if (err.status === 404 && !s.loaded) dropSession(s.key)
+        if (err.status === 404 && !s.loaded && !stale(epoch) && sessions.get(s.key) === s) dropSession(s.key)
         const notSent = err instanceof SecretError || (err.status >= 400 && err.status < 500)
         throw new RpcError(err.message, err.status === 404 ? 'not_found' : 'send_failed', { delivered: notSent ? 'none' : 'unknown' })
       }
-      s.active = Date.now()
-      void sync(s).catch(() => {})
+      if (!stale(epoch) && sessions.get(s.key) === s) {
+        s.active = Date.now()
+        void sync(s, epoch).catch(() => {})
+      }
       return busy ? { queued: true } : {}
     },
     async interrupt(params) {
+      const epoch = lifecycleEpoch
       const s = sessionByKey(params.session_id)
       try {
         await s.client.sendEvents(s.maId, [{ type: 'user.interrupt' }])
       } catch (err) {
         if (err instanceof ApiError && err.status === 404) {
-          if (!s.loaded) dropSession(s.key)
+          if (!s.loaded && !stale(epoch) && sessions.get(s.key) === s) dropSession(s.key)
           throw new RpcError(err.message, 'not_found')
         }
         throw err
       }
+      if (stale(epoch) || sessions.get(s.key) !== s) return {}
       s.active = Date.now()
       const until = Date.now() + 10_000 * pollScale
       const waitSignal = AbortSignal.any([stopCtl.signal, s.dropCtl.signal])
-      while (Date.now() < until && !stopped && sessions.get(s.key) === s) {
-        await sync(s).catch(() => {})
-        if (stopped || sessions.get(s.key) !== s) break
+      while (Date.now() < until && !stale(epoch) && sessions.get(s.key) === s) {
+        await sync(s, epoch).catch(() => {})
+        if (stale(epoch) || sessions.get(s.key) !== s) break
         const st = s.loaded ? logStatus(s.events) : 'unknown'
         if (st === 'done' || st === 'terminated') {
           rt.streamEnd(s.key)
@@ -802,6 +893,7 @@ export function createManagedAgentsRuntime(o = {}) {
       return {}
     },
     async start(params) {
+      const epoch = lifecycleEpoch
       const starters = [...profiles.values()].filter((x) => x.profile.start)
       // Only a daemon link may use its own daemons.json launcher name for the first profile.
       const pr = starters.find((x) => x.profile.start.launcher === params.launcher) ?? (o.runtimeOptions?.listen ? starters[0] : undefined)
@@ -812,7 +904,7 @@ export function createManagedAgentsRuntime(o = {}) {
       if (!meta) throw new RpcError('the server did not answer with a session', 'start_failed')
       const cur = profiles.get(pr.profile.id)
       const sameEndpoint = Boolean(cur && cur.profile.base === pr.profile.base && cur.profile.prefix === pr.profile.prefix)
-      if (stopped || !sameEndpoint) throw new RpcError(`Managed Agents profile ${pr.profile.id} changed while starting session`, 'start_failed')
+      if (stale(epoch) || !sameEndpoint) throw new RpcError(`Managed Agents profile ${pr.profile.id} changed while starting session`, 'start_failed')
       started = [...started.filter((x) => !(x.profile === cur.profile.id && x.id === meta.id)), { profile: cur.profile.id, id: meta.id }].slice(-KEEP_STARTED)
       void saveState()
       cur.rows.set(meta.id, meta)
@@ -823,7 +915,7 @@ export function createManagedAgentsRuntime(o = {}) {
       if (params.prompt || params.images?.length) {
         await driver.send({ session_id: s.key, text: params.prompt, images: params.images, client_msg_id: params.client_msg_id })
       }
-      rt.sessionsChanged(0)
+      if (!stale(epoch)) rt.sessionsChanged(0)
       return { session: rowOf(cur, meta) }
     },
     watchChanged(id, watching) {
@@ -857,23 +949,26 @@ export function createManagedAgentsRuntime(o = {}) {
     profiles,
     /** Reads the config and state, reconciles followed sessions, starts the loops, and connects (or listens, as a daemon). */
     async start() {
+      lifecycleEpoch++
+      const epoch = lifecycleEpoch
+      stopped = true
+      clearRuntimeResources()
       stopped = false
       stopCtl = new AbortController()
-      loopsRunning = false
-      rtStarted = false
-      await loadState()
-      if (stopped) return undefined
+      await loadState(epoch)
+      if (stale(epoch)) return undefined
       if (o.config) applyConfig(o.config)
       else await reloadConfig()
-      if (stopped) return undefined
+      if (stale(epoch)) return undefined
       startupReconcile = true
       try {
-        await refreshList().catch((err) => say(err.message))
-        await poll().catch((err) => say(err.message))
+        await refreshList(epoch).catch((err) => say(err.message))
+        if (stale(epoch)) return undefined
+        await poll(epoch).catch((err) => say(err.message))
       } finally {
-        startupReconcile = false
+        if (epoch === lifecycleEpoch) startupReconcile = false
       }
-      if (stopped) return undefined
+      if (stale(epoch)) return undefined
       loopsRunning = true
       if (!o.config) every(CONFIG_EVERY_MS * pollScale, reloadConfig)
       every(LIST_EVERY_MS * pollScale, refreshList)
@@ -883,15 +978,8 @@ export function createManagedAgentsRuntime(o = {}) {
     },
     async stop() {
       stopped = true
-      stopCtl.abort()
-      loopsRunning = false
-      rtStarted = false
-      for (const t of timers) clearInterval(t)
-      timers.clear()
-      for (const entry of pollTimers.values()) clearInterval(entry.timer)
-      pollTimers.clear()
-      for (const key of [...sessions.keys()]) dropSession(key)
-      rt?.stop()
+      lifecycleEpoch++
+      clearRuntimeResources()
     },
     /** Lists again now (tests; a config change). */
     refresh: () => refreshList(),
