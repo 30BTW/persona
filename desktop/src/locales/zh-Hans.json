@@ -150,5 +150,8 @@
   "err_cert_pin_mismatch_tech": "Hub 的 TLS 密钥与配对链接中的指纹不一致。",
   "err_cert_expired_tech": "请检查 Hub 上 TLS 证书的有效期。",
   "err_tls_protocol_tech": "HTTP 端口通常是 18660。TLS 请使用配对链接中的安全端口，通常是 18662。",
-  "err_connection_refused_tech": "请确认 Hub 电脑上的 personad 正在运行，且可以访问监听端口。"
+  "err_connection_refused_tech": "请确认 Hub 电脑上的 personad 正在运行，且可以访问监听端口。",
+  "window_recovery_title": "Persona 窗口暂时无响应",
+  "window_recovery_body": "窗口意外中断，自动恢复未成功。点击下方按钮重新加载即可继续使用。",
+  "window_recovery_reload": "重新加载"
 }

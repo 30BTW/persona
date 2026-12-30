@@ -1,4 +1,4 @@
-import type { BrowserWindow, MenuItemConstructorOptions } from "electron";
+import type { MenuItemConstructorOptions } from "electron";
 import type { LiveMenuItem, TrayLiveAction } from "./live.js";
 import type { UpdateAction, UpdateMenuItem } from "./update-state.js";
 import { TRAY } from "./shell-actions.js";
@@ -10,13 +10,35 @@ export function trayLabels(strings: Readonly<Record<string, string>>): TrayLabel
   return { open: strings[TRAY.open] ?? "Open Persona", quit: strings[TRAY.quit] ?? "Quit Persona" };
 }
 
-/** Resolve the window at click time. A saved hub may need a retry, then local recovery. */
+export interface DesktopWindowTarget {
+  isDestroyed(): boolean;
+  isMinimized?(): boolean;
+  restore?(): void;
+  show(): void;
+  focus(): void;
+  usable?(): boolean;
+}
+
+/** Resolve the window at click time. An unhealthy or crashed window triggers recovery instead of showing a blank view;
+ *  a saved hub may need a retry, then local recovery. */
 export function openDesktop(
-  window: Pick<BrowserWindow, "isDestroyed" | "show" | "focus"> | undefined,
+  window: DesktopWindowTarget | undefined,
   connect: (() => Promise<unknown>) | undefined,
   setup: () => Promise<void>,
+  healthy?: () => boolean,
 ): void {
-  if (window && !window.isDestroyed()) { window.show(); window.focus(); return; }
+  const usable = Boolean(
+    window &&
+    !window.isDestroyed() &&
+    (window.usable ? window.usable() : true) &&
+    (healthy ? healthy() : true),
+  );
+  if (window && usable) {
+    if (window.isMinimized?.()) window.restore?.();
+    window.show();
+    window.focus();
+    return;
+  }
   const recover = () => { void setup().catch(() => {}); };
   if (connect) void connect().catch(recover);
   else recover();

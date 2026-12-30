@@ -150,5 +150,8 @@
   "err_cert_pin_mismatch_tech": "Hub の TLS 鍵がペアリングリンク内のフィンガープリントと異なります。",
   "err_cert_expired_tech": "Hub の TLS 証明書の有効期限を確認してください。",
   "err_tls_protocol_tech": "通常の HTTP ポートは 18660 です。TLS ではペアリングリンクにある安全なポート（通常 18662）を使ってください。",
-  "err_connection_refused_tech": "Hub のコンピューターで personad が動作し、待ち受けポートに接続できるか確認してください。"
+  "err_connection_refused_tech": "Hub のコンピューターで personad が動作し、待ち受けポートに接続できるか確認してください。",
+  "window_recovery_title": "Persona の画面が一時的に応答しません",
+  "window_recovery_body": "画面が予期せず中断され、自動復旧できませんでした。下のボタンから再読み込みして再開してください。",
+  "window_recovery_reload": "再読み込み"
 }

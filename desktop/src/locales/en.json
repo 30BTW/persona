@@ -150,5 +150,8 @@
   "err_cert_pin_mismatch_tech": "The hub's TLS key differs from the fingerprint in the pairing link.",
   "err_cert_expired_tech": "Check the TLS certificate dates on the hub.",
   "err_tls_protocol_tech": "The usual HTTP port is 18660. For TLS, use the secure port from the pairing link, typically 18662.",
-  "err_connection_refused_tech": "Check that personad is running on the hub machine and its listening port is reachable."
+  "err_connection_refused_tech": "Check that personad is running on the hub machine and its listening port is reachable.",
+  "window_recovery_title": "Persona stopped responding",
+  "window_recovery_body": "The window closed unexpectedly and couldn’t recover automatically. Reload to pick up where you left off.",
+  "window_recovery_reload": "Reload"
 }
