@@ -1858,7 +1858,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	}
 	skillOwner, _ := ctx.Value(skillOwnerKey{}).(string)
 	encoded, _ := json.Marshal(content)
-	in := agentexec.ProcessInput{Text: text, Images: images, Content: encoded, Supervision: ctx.Value(supervisionDeliveryKey{}) == true, SkillOwner: skillOwner, BeforeWrite: turnresume.BeforeWriteHook(ctx, n, id), Turn: runtimeextras.InputOf(ctx, runtimeextras.ClientMsgIDFrom(ctx))}
+	in := agentexec.ProcessInput{DeliveryID: wireids.ClientMsgID(runtimeextras.ClientMsgIDFrom(ctx)), Text: text, Images: images, Content: encoded, Supervision: ctx.Value(supervisionDeliveryKey{}) == true, SkillOwner: skillOwner, BeforeWrite: turnresume.BeforeWriteHook(ctx, n, id), Turn: runtimeextras.InputOf(ctx, runtimeextras.ClientMsgIDFrom(ctx))}
 	n.suggests.DropNative(id)
 	p.SetTurnBackgroundFromInput(text, in.Supervision)
 	in.RecoverID = wireids.ClientMsgID(n.tuiOwnerInput(ctx, p, text))
@@ -1960,7 +1960,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if werr == nil {
 			sentAt := time.Now()
 			if a2aOpt.urgent() && wasBusy {
-				werr = n.writeUrgentInput(ctx, p, in)
+				if werr = n.writeUrgentInput(ctx, p, in); werr != nil {
+					return "", werr // the process works on, without it or with its receipt lost
+				}
 			} else {
 				werr = p.WriteInput(in) // a new id each attempt: a process that died may have written the last one down
 			}
@@ -2000,7 +2002,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			if background {
 				n.backgroundForeground(p)
 			} else if a2aOpt.Interrupt && wasBusy && !interject && !n.steerBlocked(id) {
-				n.interruptSendNowBestEffort(p)
+				p.SendNowSoon()
 			}
 			break
 		}

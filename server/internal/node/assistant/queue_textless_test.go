@@ -267,7 +267,7 @@ func TestQueueEditProperty(t *testing.T) {
 		p, cli := queueOf(t, listed...)
 		before := slices.Clone(cli.tags)
 		keep, expected := drawEdit(t, listed)
-		_, _, err := p.EditQueue(t.Context(), keep, expected)
+		_, _, err := p.EditQueue(t.Context(), keep, expected, "")
 		want, code := pick(before, nil), ""
 		switch {
 		case len(listed) == 0:

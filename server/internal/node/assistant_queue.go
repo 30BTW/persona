@@ -64,7 +64,10 @@ func (n *Node) assistantEditQueueRevision(ctx context.Context, id string, keep [
 	if p.StartedWith().Agent == "codex" {
 		return n.assistantCodexEditQueue(ctx, p, keep, expected, revision)
 	}
-	answer, edited, err := p.EditQueue(ctx, keep, expected)
+	answer, edited, err := p.EditQueue(ctx, keep, expected, tuisubmit.QueuePath(n.tuiInputPath(id)))
+	if err != nil {
+		n.scheduleTUIInputReports(id) // Even the first cancellation can leave an uncertain outcome.
+	}
 	if edited {
 		n.notifySessions()
 	}
@@ -151,21 +154,10 @@ func (n *Node) assistantSendNowResult(ctx context.Context, id string) (bool, err
 // Claude process while preserving all cancelled normal inputs in their original order behind it.
 // Caller must already hold n.execution().Writes().Take(id).
 func (n *Node) writeUrgentInput(ctx context.Context, p *nodeassistant.Process, in agentexec.ProcessInput) error {
-	requeued, err := p.WriteUrgent(ctx, in)
+	requeued, err := p.WriteUrgent(ctx, in, tuisubmit.QueuePath(n.tuiInputPath(p.ID())))
 	if requeued {
 		n.notifySessions()
+		n.scheduleTUIInputReports(p.ID()) // what the move may have lost
 	}
-	return err
-}
-
-// interruptSendNowBestEffort asks Claude Code's control channel to deliver waiting urgent input
-// immediately without marking StopUser; errors are logged because the input is already written.
-func (n *Node) interruptSendNowBestEffort(p *nodeassistant.Process) {
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if _, err := p.ControlAnswer(ctx, map[string]any{"subtype": "interrupt", "send_now": true}); err != nil {
-			n.logf("assistant %s: urgent send_now interrupt: %v", short(p.ID()), err)
-		}
-	}()
+	return nodeassistant.UrgentRefused(err)
 }

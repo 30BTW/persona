@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agentutil"
 	"github.com/nwverse/persona/server/internal/node/assistant/tuisubmit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // WriteInput writes in as a user message with a new id (a held one: its own) and remembers it until Claude says what became of it. It is
@@ -18,6 +20,7 @@ import (
 func (p *Process) WriteInput(in agentexec.ProcessInput) error {
 	in.Queued, in.At = false, time.Now()
 	in.ID, in.Turn = in.Turn.MessageID(agentutil.NewUUID())
+	in.DeliveryID = cmp.Or(in.DeliveryID, wireids.ClientMsgID(in.ID))
 	if in.BeforeWrite != nil {
 		if err := in.BeforeWrite(); err != nil {
 			return err
@@ -156,17 +159,11 @@ func (p *Process) BridgeWaits(waiting []string, withdrawn string) (back string) 
 // CancelQueued drops a waiting message from claude's queue: false when it was not waiting any more.
 func (p *Process) CancelQueued(ctx context.Context, id string) (bool, error) {
 	raw, err := p.ControlAnswer(ctx, map[string]any{"subtype": "cancel_async_message", "message_uuid": id})
-	if err != nil {
-		return false, err
-	}
-	var a struct {
-		Cancelled bool `json:"cancelled"`
-	}
-	_ = json.Unmarshal(raw, &a)
-	if a.Cancelled {
+	cancelled, err := CancellationResult(raw, err)
+	if cancelled {
 		p.CommandLifecycle(id, "cancelled") // its own line follows; the list should not show it meanwhile
 	}
-	return a.Cancelled, nil
+	return cancelled, err
 }
 
 // WriteQueuedAgain writes a cancelled message again, at the end of the queue. The turn may have ended meanwhile: it

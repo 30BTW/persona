@@ -10,6 +10,8 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const journalLocks = true
+
 func lockTUIInputs(ctx context.Context, path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {

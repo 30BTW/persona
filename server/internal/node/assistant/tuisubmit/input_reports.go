@@ -47,6 +47,9 @@ func ForEachInputJournal(ctx context.Context, dir string, visit func(string)) {
 		}
 		id, ok := strings.CutSuffix(file.Name(), ".json")
 		if !ok {
+			id, ok = strings.CutSuffix(file.Name(), ".json.queue")
+		}
+		if !ok {
 			id, ok = strings.CutSuffix(file.Name(), ".accepted")
 		}
 		if ok && !seen[id] {
@@ -133,6 +136,25 @@ func unreportedInputs(path string, inputs []tuiPendingInput) []tuiPendingInput {
 // can own and write the journal without waiting on a network call. The report
 // lock also serializes sends across overlapping node connections.
 func FlushInputReports(ctx context.Context, path string, send func(context.Context, devicewire.ModelInputReport) error) (unconfirmed bool, err error) {
+	interactive, err := flushJournal(ctx, path, send)
+	queue := QueuePath(path)
+	st, statErr := os.Stat(queue)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return interactive, err
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	if statErr != nil || st.Size() == 2 { // An empty queue journal contains [].
+		return interactive, errors.Join(err, statErr)
+	}
+	// A queue report belongs to the original message, never to the turn.
+	_, queueErr := flushJournal(ctx, queue, send)
+	return interactive, errors.Join(err, queueErr)
+}
+
+func flushJournal(ctx context.Context, path string, send func(context.Context, devicewire.ModelInputReport) error) (bool, error) {
+	var unconfirmed bool
 	wait, cancel := context.WithTimeout(ctx, tuiRecoveryWait)
 	defer cancel()
 	lock, err := lockTUIInputs(wait, path+".report.lock")
@@ -140,6 +162,9 @@ func FlushInputReports(ctx context.Context, path string, send func(context.Conte
 		return false, err
 	}
 	defer lock.Close()
+	if strings.HasSuffix(path, ".queue") {
+		return false, flushQueueReports(ctx, path, send)
+	}
 	inputs, err := readTUIInputs(path)
 	if err != nil {
 		return false, err
@@ -170,10 +195,7 @@ func FlushInputReports(ctx context.Context, path string, send func(context.Conte
 		if !active[proof] || !proof.Valid() {
 			continue
 		}
-		call, cancel := context.WithTimeout(ctx, 8*time.Second)
-		err := send(call, proof)
-		cancel()
-		if err != nil {
+		if err := sendInputReport(ctx, proof, send); err != nil {
 			return unconfirmed, err
 		}
 		acks = append(acks, proof)
@@ -184,4 +206,63 @@ func FlushInputReports(ctx context.Context, path string, send func(context.Conte
 		unconfirmed = unconfirmed || proof.State == devicewire.ModelInputUnconfirmed
 	}
 	return unconfirmed, nil
+}
+
+func sendInputReport(ctx context.Context, proof devicewire.ModelInputReport, send func(context.Context, devicewire.ModelInputReport) error) error {
+	call, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	return send(call, proof)
+}
+
+// Only reporters share the report lock. Take the writer lock briefly to
+// exclude tentative edits, never while waiting for a network response.
+func flushQueueReports(ctx context.Context, path string, send func(context.Context, devicewire.ModelInputReport) error) error {
+	j, err := OpenInputJournalContext(ctx, path)
+	if err != nil {
+		return err
+	}
+	snapshot := j.inputs
+	j.Close()
+	// Older nodes persisted acknowledgements separately. New reports
+	// commit each acknowledgement by removing the exact staged attempt.
+	acks, err := readInputAcks(path)
+	if err != nil {
+		return err
+	}
+	for _, in := range snapshot {
+		proof := in.report()
+		if !proof.Valid() {
+			continue
+		}
+		if !slices.Contains(acks, proof) {
+			if err := sendInputReport(ctx, proof, send); err != nil {
+				return err
+			}
+			acks = append(acks, proof)
+		}
+		if err := retireQueueInput(path, in); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(path + ".acks"); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func retireQueueInput(path string, sent tuiPendingInput) error {
+	// A successful RPC may have cancelled the connection context. The
+	// journal still bounds its own lock wait when committing the receipt.
+	j, err := OpenInputJournal(path)
+	if err != nil {
+		return err
+	}
+	defer j.Close()
+	i := slices.IndexFunc(j.inputs, func(in tuiPendingInput) bool {
+		return in.ID == sent.ID && in.Token == sent.Token && in.Sent.Equal(sent.Sent)
+	})
+	if i < 0 {
+		return nil
+	}
+	return j.save(slices.Delete(j.inputs, i, i+1))
 }

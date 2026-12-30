@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"slices"
 
@@ -44,8 +45,8 @@ func QueueChangedRefusal() error {
 // EditQueue leaves the messages keep names waiting for Claude Code, in that order, and takes the others out. keep indexes
 // the queue as listed, which has to be expected when the app names one. edited: the queue may be another now. Its caller
 // lets no message in meanwhile, and nothing take p or let it go: between the last cancel and the first write again
-// nothing is queued, and p may look settled.
-func (p *Process) EditQueue(ctx context.Context, keep []int, expected []string) (answer proto.QueueEdit, edited bool, err error) {
+// nothing is queued, and p may look settled. journal keeps what a move may lose until its outcome is known.
+func (p *Process) EditQueue(ctx context.Context, keep []int, expected []string, journal string) (answer proto.QueueEdit, edited bool, err error) {
 	queue := p.Queued()
 	if len(queue) == 0 {
 		return answer, false, queueRefusal("nothing_queued", "nothing is queued for the conversation any more", nil)
@@ -66,6 +67,12 @@ func (p *Process) EditQueue(ctx context.Context, keep []int, expected []string) 
 		same++
 	}
 	moved := !slices.IsSorted(keep[same:]) // else only the ones left out go
+	var change *queueChange
+	if moved {
+		if change, err = stageChange(ctx, journal, queue[same:]); err != nil {
+			return answer, false, err
+		}
+	}
 	cancelled := map[int]bool{}
 	taken := false
 	for i := same; i < len(queue); i++ {
@@ -73,6 +80,9 @@ func (p *Process) EditQueue(ctx context.Context, keep []int, expected []string) 
 			continue
 		}
 		ok, cancelErr := p.CancelQueued(ctx, string(queue[i].ID))
+		if change != nil && (cancelErr != nil || ok && seen[i]) {
+			change.pending[queue[i].ID] = true
+		}
 		if cancelErr != nil {
 			err = cancelErr
 			break
@@ -81,19 +91,20 @@ func (p *Process) EditQueue(ctx context.Context, keep []int, expected []string) 
 		edited = edited || ok
 		taken = taken || !ok && !seen[i]
 	}
-	if moved {
+	if change != nil {
+		var writeErr error
 		for _, i := range keep[same:] {
 			if !cancelled[i] {
 				continue // it went in already: never twice
 			}
-			if writeErr := p.WriteQueuedAgain(queue[i]); writeErr != nil {
-				if err == nil {
-					err = writeErr
-				}
-				break
+			if e := p.WriteQueuedAgain(queue[i]); e != nil {
+				writeErr = cmp.Or(writeErr, e)
+				continue
 			}
+			delete(change.pending, queue[i].ID)
 			edited = true
 		}
+		err = change.settle(false, err, writeErr)
 	}
 	if err != nil {
 		return answer, edited, err
@@ -122,43 +133,13 @@ func (p *Process) CancelSupervision(ctx context.Context) (cancelled int, err err
 }
 
 // WriteUrgent writes in ahead of the messages that wait, but behind the urgent ones, and those it passed again behind it.
-// requeued: other messages had to move for it.
-func (p *Process) WriteUrgent(ctx context.Context, in agentexec.ProcessInput) (requeued bool, err error) {
+// requeued: other messages had to move for it. journal keeps those until their outcome is known.
+func (p *Process) WriteUrgent(ctx context.Context, in agentexec.ProcessInput, journal string) (requeued bool, err error) {
 	in.Urgent = true
 	queue := p.Queued()
 	first := slices.IndexFunc(queue, func(w agentexec.ProcessInput) bool { return !w.Urgent })
 	if first < 0 {
 		return false, p.WriteInput(in)
 	}
-	var displaced []agentexec.ProcessInput
-	for _, w := range queue[first:] {
-		ok, err := p.CancelQueued(ctx, string(w.ID))
-		if err != nil {
-			p.writeAllAgain(displaced)
-			return false, err
-		}
-		if ok {
-			displaced = append(displaced, w)
-		}
-	}
-	if err := p.WriteInput(in); err != nil {
-		p.writeAllAgain(displaced)
-		return false, err
-	}
-	for _, err := range p.writeAllAgain(displaced) {
-		if on := p.Connection(); on != nil {
-			on.AssistantLog("assistant %s: re-queue displaced normal input: %v", shortID(p.ID()), err)
-		}
-	}
-	return true, nil
-}
-
-// writeAllAgain puts messages that were taken out back into the queue, as many as go in.
-func (p *Process) writeAllAgain(messages []agentexec.ProcessInput) (failed []error) {
-	for _, w := range messages {
-		if err := p.WriteQueuedAgain(w); err != nil {
-			failed = append(failed, err)
-		}
-	}
-	return failed
+	return p.insertUrgent(ctx, in, queue[first:], journal)
 }

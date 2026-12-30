@@ -89,13 +89,14 @@ type EndedTurn struct {
 // ProcessInput is one user message written to claude: its id, what the user wrote and the message's content
 // (the live snapshot, any images, the words) to write it again.
 type ProcessInput struct {
-	HubAt   time.Time // Original hub receipt, unchanged across process starts and queue rewrites.
-	ID      MessageID
-	Text    string
-	Images  []proto.Image
-	Content MessageContent
-	Queued  bool      // Claude Code said it queued it, and has not started it yet
-	At      time.Time // when it was written
+	DeliveryID wireids.ClientMsgID // Stable across fresh CLI lifecycle IDs.
+	HubAt      time.Time           // Original hub receipt, unchanged across process starts and queue rewrites.
+	ID         MessageID
+	Text       string
+	Images     []proto.Image
+	Content    MessageContent
+	Queued     bool      // Claude Code said it queued it, and has not started it yet
+	At         time.Time // when it was written
 	// supervision: the message came from the manager as a supervision message (its structured message source, not its
 	// words), so the manager can take it back while it has not started (assistantCancelSupervision).
 	Supervision bool
