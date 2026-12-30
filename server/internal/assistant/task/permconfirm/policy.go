@@ -224,6 +224,15 @@ func BuildExecutionOffer(preview assistantwire.TaskPermissionPreview, sessionID 
 	case offer.Reason == "unsupported" && slices.Contains(offer.AllowedModes, proto.ModeDefault):
 		// A narrower alternative requires its own explicit selection.
 		offer.AllowedModes = []string{proto.ModeDefault}
+	case offer.Reason == "unsupported" && preview.Effective == "" && preview.Revision != "" &&
+		slices.Contains(proto.PermissionModes, preview.Requested) && len(offer.AllowedModes) > 0 && offer.AllowedModes[0] != proto.ModePlan &&
+		(offer.Source == "agent" || offer.Source == "role" || offer.Source == "space"):
+		// An inherited setting is not a grant. Show the least permissive verified
+		// alternative (in preview order) as a one-time choice. For terminal Codex
+		// this can only be Full access. The owner must press with that exact mode
+		// and a revision distinct from the old blocked card.
+		offer.Mode, offer.Source, offer.Reason = offer.AllowedModes[0], "once", ""
+		preview.Revision = Revision([]any{preview.Revision, offer.Mode, offer.Source})
 	case offer.Reason != "":
 		offer.AllowedModes = []string{}
 	}

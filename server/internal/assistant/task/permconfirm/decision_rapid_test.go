@@ -31,7 +31,7 @@ func rapidDrawPreview(t *rapid.T, tag string) assistantwire.TaskPermissionPrevie
 	return assistantwire.TaskPermissionPreview{
 		Requested:       rapid.SampledFrom(rapidDecisionModes).Draw(t, tag+"_requested"),
 		Effective:       rapid.SampledFrom(rapidDecisionModes).Draw(t, tag+"_effective"),
-		Source:          rapid.SampledFrom([]string{"", "launcher", "explicit", "role", "native", "once"}).Draw(t, tag+"_source"),
+		Source:          rapid.SampledFrom([]string{"", "launcher", "explicit", "agent", "space", "role", "native", "once"}).Draw(t, tag+"_source"),
 		Reason:          rapid.SampledFrom([]string{"", "", "", "unverified", "unsupported", "readonly"}).Draw(t, tag+"_reason"),
 		UnverifiedCause: rapid.SampledFrom([]assistantwire.PlanUnverifiedCause{"", assistantwire.PlanUnverifiedCauseAgentUnknown, assistantwire.PlanUnverifiedCauseComputerOffline, assistantwire.PlanUnverifiedCauseTargetUnresolved}).Draw(t, tag+"_cause"),
 		Revision:        rapid.SampledFrom([]string{"", "rev-a", "rev-b", "rev-c"}).Draw(t, tag+"_rev"),
@@ -80,17 +80,26 @@ func TestRapidExecutionOfferRevisionBinding(t *testing.T) {
 		if again := BuildExecutionOffer(preview, sessionID, linkedAt, scope); !reflect.DeepEqual(offer, again) {
 			rt.Fatalf("offer is not deterministic: %+v vs %+v", offer, again)
 		}
-		if want := Revision([]any{preview.Revision, sessionID, linkedAt, scope}); offer.Revision != want || offer.Revision == "" {
-			rt.Fatalf("offer revision = %q, want %q", offer.Revision, want)
-		}
 		mode := proto.ModeDefault
 		if preview.Effective != "" {
 			mode = preview.Effective
 		} else if preview.Requested != "" {
 			mode = preview.Requested
 		}
-		if offer.Mode != mode {
-			rt.Fatalf("offer mode = %q, want %q", offer.Mode, mode)
+		source, rev := preview.Source, preview.Revision
+		alternative := preview.Reason == "unsupported" && rev != "" && preview.Effective == "" &&
+			preview.Requested != "" && preview.Requested != proto.ModePlan &&
+			slices.Contains([]string{"agent", "role", "space"}, source) &&
+			len(preview.AllowedModes) > 0 && !slices.Contains(preview.AllowedModes, proto.ModeDefault)
+		if alternative {
+			mode, source = preview.AllowedModes[0], "once"
+			rev = Revision([]any{rev, mode, source})
+		}
+		if offer.Mode != mode || offer.Source != source {
+			rt.Fatalf("offer = %q/%q, want %q/%q", offer.Mode, offer.Source, mode, source)
+		}
+		if want := Revision([]any{rev, sessionID, linkedAt, scope}); offer.Revision != want || offer.Revision == "" {
+			rt.Fatalf("offer revision = %q, want %q", offer.Revision, want)
 		}
 
 		// Every bound input is part of the revision.
@@ -129,6 +138,8 @@ func TestRapidExecutionOfferRevisionBinding(t *testing.T) {
 			wantReason, wantAllowed = "readonly", []string{}
 		case wantReason == "unsupported" && slices.Contains(wantAllowed, proto.ModeDefault):
 			wantAllowed = []string{proto.ModeDefault}
+		case alternative:
+			wantReason = ""
 		case wantReason != "":
 			wantAllowed = []string{}
 		}

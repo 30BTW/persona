@@ -416,6 +416,7 @@ func TestBatchPermissionUnverifiedTargetPauses(t *testing.T) {
 		{"title": "Check", "prompt": "Check logs", "machine": "box", "launcher": "claude", "permission": proto.ModeBypass, "workspace": "scratch"},
 	})
 	hub.setReachable("box", false)
+	svc.FleetEvent(t.Context(), w.EventDevicesChanged, nil)
 	raw := permHTTP(t, svc, http.MethodPost, "/api/v1/task-plans/"+planID+"/permission-preview", map[string]any{}, "", http.StatusOK)
 	var review w.PlanPermissionReview
 	if err := json.Unmarshal(raw, &review); err != nil {
@@ -595,14 +596,17 @@ func TestTaskPermissionPreviewNativeOnlyWithoutIntent(t *testing.T) {
 	}
 }
 
-func executionDecisionFixture(t *testing.T) (*permTestHub, *assistant.Service, *db.DB, string, string, *w.TodoExecutionPermission) {
+func executionDecisionFixture(t *testing.T, agent, mode string) (*permTestHub, *assistant.Service, *db.DB, string, string, *w.TodoExecutionPermission) {
 	t.Helper()
 	hub := newPermTestHub()
 	hub.devices[1].Home = "/code"
+	if agent == "codex" {
+		hub.devices[1].Engine = proto.EngineHerdr
+	}
 	svc, database := setupPermService(t, hub)
 	if err := database.PutSetting(t.Context(), models.ModelRecordKey("agent.new"), models.ModelRecord{
 		Revision: 1,
-		Binding:  w.ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass},
+		Binding:  w.ModelBinding{Provider: "launcher." + agent, PermissionMode: mode},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -663,7 +667,14 @@ func executionDecisionFixture(t *testing.T) (*permTestHub, *assistant.Service, *
 		t.Fatalf("missing execution_permission on grant option: %+v", ask.Options)
 	}
 	offer := ask.Options[idx].ExecutionPermission
-	if offer.Mode != proto.ModeBypass || offer.Source != "agent" || offer.Workspace != "/code/app" || !slices.Contains(offer.AllowedModes, proto.ModeDefault) {
+	if offer.Mode != proto.ModeBypass || offer.Workspace != "/code/app" || offer.Revision == "" || offer.Reason != "" {
+		t.Fatalf("unexpected offer: %+v", offer)
+	}
+	if agent == "codex" {
+		if offer.Agent != agent || offer.Launcher != agent || offer.Host != proto.EngineHerdr || offer.Source != "once" || !slices.Equal(offer.AllowedModes, []string{proto.ModeBypass}) {
+			t.Fatalf("unexpected terminal Codex offer: %+v", offer)
+		}
+	} else if offer.Source != "agent" || !slices.Contains(offer.AllowedModes, proto.ModeDefault) {
 		t.Fatalf("unexpected offer: %+v", offer)
 	}
 
@@ -671,7 +682,7 @@ func executionDecisionFixture(t *testing.T) (*permTestHub, *assistant.Service, *
 }
 
 func TestExecutionPermissionDecision(t *testing.T) {
-	_, svc, _, todoID, askedAt, offer := executionDecisionFixture(t)
+	_, svc, _, todoID, askedAt, offer := executionDecisionFixture(t, "claude", proto.ModeBypass)
 	// Missing mode/revision -> 409.
 	permHTTP(t, svc, http.MethodPost, "/api/v1/todos/"+todoID+"/accept", map[string]string{"asked_at": askedAt, "option": "Repair"}, "", http.StatusConflict)
 	// Bogus mode -> 409.
@@ -683,13 +694,27 @@ func TestExecutionPermissionDecision(t *testing.T) {
 }
 
 func TestReadonlyGrantContinuation(t *testing.T) {
-	for _, existing := range []bool{false, true} {
-		t.Run(fmt.Sprintf("existing=%t", existing), func(t *testing.T) {
-			hub, svc, database, todoID, askedAt, offer := executionDecisionFixture(t)
+	for _, tc := range []struct {
+		agent, mode, other string
+		existing           bool
+	}{
+		{"claude", proto.ModeBypass, "codex", false},
+		{"claude", proto.ModeBypass, "codex", true},
+		{"codex", "auto", "claude", true},
+	} {
+		t.Run(fmt.Sprintf("%s/existing=%t", tc.agent, tc.existing), func(t *testing.T) {
+			hub, svc, database, todoID, askedAt, offer := executionDecisionFixture(t, tc.agent, tc.mode)
 			hub.mu.Lock()
 			before := hub.workerSends
 			hub.mu.Unlock()
 			answer := map[string]string{"asked_at": askedAt, "option": "Repair", "execution_mode": proto.ModeBypass, "execution_revision": offer.Revision}
+			if tc.agent == "codex" {
+				for _, pair := range [][2]string{{"", ""}, {"auto", offer.Revision}, {"acceptEdits", offer.Revision}, {proto.ModeBypass, "stale"}} {
+					permHTTP(t, svc, http.MethodPost, "/api/v1/todos/"+todoID+"/accept", map[string]string{
+						"asked_at": askedAt, "option": "Repair", "execution_mode": pair[0], "execution_revision": pair[1],
+					}, "", http.StatusConflict)
+				}
+			}
 			for range 2 {
 				permHTTP(t, svc, http.MethodPost, "/api/v1/todos/"+todoID+"/accept", answer, "", http.StatusOK)
 			}
@@ -699,6 +724,9 @@ func TestReadonlyGrantContinuation(t *testing.T) {
 			rows, err := database.ListTodoDecisions(t.Context(), todoID, false)
 			if err != nil || len(rows) != 1 || sent != 0 {
 				t.Fatalf("decisions=%+v sends=%d err=%v", rows, sent, err)
+			}
+			if rows[0].ExecutionMode != offer.Mode || rows[0].ExecutionSource != offer.Source || rows[0].ExecutionHost != offer.Host || rows[0].ExecutionAgent != tc.agent {
+				t.Fatalf("grant drifted: %+v", rows[0])
 			}
 			var asks map[string]struct {
 				Receipt struct{ Delivery string } `json:"answer_receipt"`
@@ -714,15 +742,15 @@ func TestReadonlyGrantContinuation(t *testing.T) {
 			if err != nil || !strings.Contains(scope, proto.ModeBypass) || !strings.Contains(scope, offer.Workspace) || !strings.Contains(scope, "Omit permission") {
 				t.Fatalf("scope %q: %v", scope, err)
 			}
-			task := map[string]any{"title": "Repair", "prompt": "Apply the approved repair and verify it.", "role": "worker", "cwd": "~/app", "continues": todoID, "continues_why": "Apply approved fix.", "user_requested": true, "runtime": "claude", "channel": proto.NativeChannel("claude")}
-			if existing {
+			task := map[string]any{"title": "Repair", "prompt": "Apply the approved repair and verify it.", "role": "worker", "cwd": "~/app", "continues": todoID, "continues_why": "Apply approved fix.", "user_requested": true, "runtime": tc.agent, "channel": proto.NativeChannel(tc.agent)}
+			if tc.existing {
 				task["workspace"] = map[string]string{"mode": "existing", "existing": "~/app"}
 				task["machine"] = "box"
 			}
 			plan := func() (string, error) {
 				return runToolOn(t, svc, "server", "conv1", "task_plan", map[string]any{"tasks": []any{task}})
 			}
-			for field, invalid := range map[string]string{"channel": "other-channel", "runtime": "codex", "permission": "default", "cwd": "~/other", "machine": "server"} {
+			for field, invalid := range map[string]string{"channel": "other-channel", "runtime": tc.other, "permission": "default", "capability": "workspace", "cwd": "~/other", "machine": "server"} {
 				saved, present := task[field]
 				task[field] = invalid
 				text, err := plan()
@@ -735,20 +763,22 @@ func TestReadonlyGrantContinuation(t *testing.T) {
 					delete(task, field)
 				}
 			}
-			if existing {
+			if tc.existing {
 				delete(task, "cwd")
 			}
 			planID := createPlanID(t, svc, []map[string]any{task})
 			endpoint := "/api/v1/task-plans/" + planID
 			preview := permHTTP(t, svc, http.MethodPost, endpoint+"/permission-preview", map[string]any{}, "", http.StatusOK)
 			var review w.PlanPermissionReview
-			if err := json.Unmarshal(preview, &review); err != nil || review.ReadyCount != 1 || review.Permissions[0].Effective != proto.ModeBypass {
+			if err := json.Unmarshal(preview, &review); err != nil || review.ReadyCount != 1 || len(review.Permissions) != 1 ||
+				review.Permissions[0].Effective != proto.ModeBypass || review.Permissions[0].Source != offer.Source ||
+				!slices.Equal(review.Permissions[0].AllowedModes, []string{proto.ModeBypass}) {
 				t.Fatalf("preview: %s (%v)", preview, err)
 			}
 			permHTTP(t, svc, http.MethodPost, endpoint+"/permission-start", map[string]any{"permissions": review.Permissions}, "", http.StatusOK)
 			waitWorkspaceCond(t, "approved continuation", func() bool { return len(hub.startedList()) > 0 })
 			starts := hub.startedList()
-			if len(starts) != 1 || starts[0]["permission_mode"] != proto.ModeBypass || starts[0]["cwd"] != offer.Workspace || starts[0]["launcher"] != offer.Launcher {
+			if len(starts) != 1 || starts[0]["permission_mode"] != proto.ModeBypass || starts[0]["cwd"] != offer.Workspace || starts[0]["launcher"] != offer.Launcher || starts[0]["enforce_readonly"] == true {
 				t.Fatalf("starts=%+v; offer=%+v", starts, offer)
 			}
 		})

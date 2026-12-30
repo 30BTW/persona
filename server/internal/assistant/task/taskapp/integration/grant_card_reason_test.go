@@ -76,6 +76,9 @@ func TestGrantCardSaysWhyItCannotBeChosen(t *testing.T) {
 				t.Fatalf("task_review: %+v", res)
 			}
 			hub.setReachable("box", !tc.away)
+			if tc.away {
+				svc.FleetEvent(t.Context(), w.EventDevicesChanged, nil)
+			}
 			todos()
 			if list.Todos[0].Ask == nil || len(list.Todos[0].Ask.Options) != 2 || list.Todos[0].Ask.Options[0].Offer == nil {
 				t.Fatalf("no offer on the card: %+v", list.Todos[0].Ask)
