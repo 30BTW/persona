@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyFonts, cacheSharedFonts, fontSettings, setBrowserFonts, FONT_FALLBACKS, FONT_KEY, FONT_PRESETS, FONT_SERIF, fontPreference, normalizeFonts, quoteFont, setFontChoice, validFontFamily } from "./font-preference";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as fontFaces from "./font-faces";
+import { applyFonts, cacheSharedFonts, fontSettings, setBrowserFonts, FONT_FALLBACKS, FONT_KEY, FONT_PRESETS, FONT_SERIF, SERIF_LATIN_RANGE, SERIF_PROSE_CSS, fontPreference, normalizeFonts, quoteFont, setFontChoice, validFontFamily } from "./font-preference";
 
 const bootstrap = [...readFileSync("index.html", "utf8").matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).find((s) => s.includes('"persona.font"'))!;
 new Function(bootstrap)();
@@ -98,15 +99,69 @@ describe("browser-local font preference", () => {
     expect(style()!.textContent).toContain("ui-monospace");
     expect(style()!.textContent).not.toMatch(/@font-face|url\(/);
   });
-  it("keeps the serif CJK stack identical to the before-paint bootstrap without SimSun", () => {
+  it("keeps the serif stack with metric-adjusted fallbacks, calibrated x-height/leading, and no SimSun identical to before-paint bootstrap", () => {
+    expect(FONT_SERIF).toMatch(/^"Source Serif 4 Variable", "Source Serif 4 Fallback", "Source Serif 4 Fallback Times", "Source Serif 4 Fallback DejaVu", Georgia, /);
     expect(FONT_SERIF).not.toContain("SimSun");
     for (const family of ["Songti SC", "Hiragino Mincho ProN", "Noto Serif CJK SC", "Source Han Serif SC"]) {
       expect(FONT_SERIF).toContain(`"${family}"`);
     }
     expect(bootstrap).not.toContain("SimSun");
-    expect(bootstrap).toContain(`.prose-j { font-family: ${FONT_SERIF}; }`);
-    localStorage.setItem(FONT_KEY, JSON.stringify({ sans: { preset: "serif" } }));
-    applyFonts();
-    expect(style()!.textContent).toBe(`.prose-j { font-family: ${FONT_SERIF}; }`);
+    expect(bootstrap).toContain(FONT_SERIF);
+    expect(bootstrap).toContain(SERIF_LATIN_RANGE);
+    const loadSerif = vi.spyOn(fontFaces, "loadSerifFontFaces").mockResolvedValue(undefined);
+    try {
+      localStorage.setItem(FONT_KEY, JSON.stringify({ sans: { preset: "default" } }));
+      applyFonts();
+      expect(loadSerif).not.toHaveBeenCalled();
+
+      localStorage.setItem(FONT_KEY, JSON.stringify({ sans: { preset: "inter" }, mono: { preset: "menlo" } }));
+      applyFonts();
+      expect(loadSerif).not.toHaveBeenCalled();
+
+      localStorage.setItem(FONT_KEY, JSON.stringify({ sans: { preset: "serif" } }));
+      applyFonts();
+      expect(loadSerif).toHaveBeenCalledTimes(1);
+      const css = style()!.textContent!;
+      expect(css).toBe(SERIF_PROSE_CSS);
+      expect(css).toContain(`font-family: ${FONT_SERIF};`);
+      expect(css).toContain("font-size: calc(0.9375rem * var(--text-scale, 1));");
+      expect(css).toContain("line-height: 1.78;");
+      expect(css).toContain("font-size: calc(var(--chat-body) * 15 / 14 * var(--text-scale, 1)) !important; line-height: 1.68 !important;");
+      expect(css).toContain("font-size: calc(.88em * 14 / 15);");
+      expect(css).toContain("font-size: calc(.92em * 14 / 15);");
+      expect(css).toContain("font-size: calc(.94em * 14 / 15);");
+      expect(css).not.toContain("url(");
+      expect(css).not.toMatch(/--font-sans:/);
+
+      style()?.remove();
+      dispatchEvent(new StorageEvent("storage", { key: FONT_KEY }));
+      expect(style()!.textContent).toBe(css);
+    } finally {
+      loadSerif.mockRestore();
+    }
+  });
+
+  it("keeps font-startup deferred serif loading off default sans and enables it only for serif preset", async () => {
+    const loadFaces = vi.fn(async () => undefined);
+    const loadSerif = vi.fn(async () => undefined);
+    vi.doMock("./font-faces", () => ({ loadFontFaces: loadFaces, loadSerifFontFaces: loadSerif }));
+    try {
+      vi.resetModules();
+      await import("./font-startup");
+      localStorage.clear();
+      dispatchEvent(new Event("persona-font-startup"));
+      expect(loadFaces).toHaveBeenCalledTimes(1);
+      expect(loadSerif).not.toHaveBeenCalled();
+
+      vi.resetModules();
+      await import("./font-startup");
+      localStorage.setItem(FONT_KEY, JSON.stringify({ sans: { preset: "serif" } }));
+      dispatchEvent(new Event("persona-font-startup"));
+      expect(loadFaces).toHaveBeenCalledTimes(2);
+      expect(loadSerif).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock("./font-faces");
+      vi.resetModules();
+    }
   });
 });

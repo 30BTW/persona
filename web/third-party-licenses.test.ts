@@ -44,6 +44,13 @@ describe("third-party licenses of the web build", () => {
     expect(text.split(license)).toHaveLength(2);
   });
 
+  it("ships one complete Source Serif 4 OFL license covering normal and italic", () => {
+    const text = notices(packages);
+    const license = readFileSync("src/ui/font-assets/source-serif-4-OFL.txt", "utf8").trimEnd();
+    expect(text).toContain("Source Serif 4 (Fontsource 6.0.2 Latin variable subset, normal and italic)\nLicense: OFL-1.1\nSource: https://github.com/adobe-fonts/source-serif");
+    expect(text.split(license)).toHaveLength(2);
+  });
+
   it("leaves out email addresses and keeps the rest of the line", () => {
     expect(withoutEmails("Copyright (c) 2015 A B <a@example.com>")).toBe("Copyright (c) 2015 A B");
     expect(withoutEmails("Copyright (c) A B <mailto:a@example.com>")).toBe("Copyright (c) A B");

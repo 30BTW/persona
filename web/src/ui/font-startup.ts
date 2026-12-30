@@ -1,4 +1,5 @@
-import { loadFontFaces } from "./font-faces";
+import { loadFontFaces, loadSerifFontFaces } from "./font-faces";
+import { fontPreference } from "./font-preference";
 import { startFontSync } from "./font-sync";
 
 const CHAT_ROUTE_RE = /^(?:$|persona(?:\/|$)|s\/|t\/)/;
@@ -33,6 +34,7 @@ export function warmPrefetch(files?: readonly string[]): void {
 // Vite may share this chunk with Settings. Wait for the after-paint signal even if Settings loaded it first.
 addEventListener("persona-font-startup", () => {
   void loadFontFaces();
+  if (fontPreference().sans.preset === "serif") void loadSerifFontFaces();
   startFontSync();
   const ric = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
   if (typeof ric === "function") ric(() => warmPrefetch(), { timeout: 1500 });

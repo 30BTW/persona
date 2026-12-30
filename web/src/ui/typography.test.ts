@@ -2,12 +2,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { parse } from "postcss";
 import { describe, expect, it } from "vitest";
-import { FONT_FALLBACKS } from "./font-preference";
+import { FONT_FALLBACKS, SERIF_LATIN_RANGE, SERIF_PROSE_CSS } from "./font-preference";
 
 const initial = readFileSync("src/styles.css", "utf8");
 const deferred = readFileSync("src/ui/font-assets/faces.css", "utf8");
+const deferredSerif = readFileSync("src/ui/font-assets/serif.css", "utf8");
 const streamInitial = readFileSync("src/ui/stream/stream.css", "utf8");
 const css = parse(initial);
+const serifCss = parse(deferredSerif);
 const streamCss = parse(streamInitial);
 const mono = [".font-mono", "code", "pre", "kbd", "samp", ".state-tally > span"];
 const latin = "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD";
@@ -317,6 +319,41 @@ describe("font loading", () => {
     for (const face of shipped) {
       expect(face["font-display"]).toBe("swap");
       expect(face["unicode-range"]).toBe(latin);
+      expect(face["font-family"]).not.toContain("Serif");
     }
+  });
+
+  it("isolates Source Serif 4 Variable and its metric-adjusted fallbacks off default first paint", () => {
+    expect(initial).not.toContain("Source Serif 4");
+    expect(deferred).not.toContain("Source Serif 4");
+
+    const serifFaces = faces(deferredSerif);
+    const localFallbacks = serifFaces.filter((f) => f.src.startsWith("local("));
+    const webfonts = serifFaces.filter((f) => f.src.startsWith("url("));
+    expect(webfonts).toHaveLength(2);
+    for (const style of ["normal", "italic"]) {
+      expect(webfonts).toContainEqual(expect.objectContaining({
+        "font-family": '"Source Serif 4 Variable"', "font-style": style, "font-weight": "200 900",
+        "font-display": "swap",
+        src: `url("./source-serif-4-latin-wght-${style}.woff2") format("woff2")`,
+        "unicode-range": SERIF_LATIN_RANGE,
+      }));
+      expect(existsSync(`src/ui/font-assets/source-serif-4-latin-wght-${style}.woff2`)).toBe(true);
+    }
+
+    const expectedFamilies = ['"Source Serif 4 Fallback"', '"Source Serif 4 Fallback Times"', '"Source Serif 4 Fallback DejaVu"'];
+    for (const source of [localFallbacks, faces(SERIF_PROSE_CSS)]) {
+      expect(source).toHaveLength(9);
+      expect(source.map((f) => f["font-family"])).toEqual(expect.arrayContaining(expectedFamilies));
+      for (const face of source) {
+        expect(face.src).toMatch(/^local\("[^"]+"\)(, local\("[^"]+"\))*$/);
+        expect(face["unicode-range"]).toBe(SERIF_LATIN_RANGE);
+        expect(face["line-gap-override"]).toBe("0%");
+        const scale = parseFloat(face["size-adjust"]) / 100;
+        expect(parseFloat(face["ascent-override"]) * scale).toBeCloseTo(103.6, 1);
+        expect(parseFloat(face["descent-override"]) * scale).toBeCloseTo(33.5, 1);
+      }
+    }
+    expect(propertiesIn(serifCss, ":root")["--font-literary"]).toContain('"Source Serif 4 Variable"');
   });
 });

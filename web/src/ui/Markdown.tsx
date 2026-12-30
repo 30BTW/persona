@@ -36,6 +36,7 @@ import { assistantBlocks, cardTooLarge, type AssistantBlock } from "../lib/assis
 import { MachinePathLink, openPathRef, pathHref, prefixGlyph, textPaths, useFileLabel, writtenText } from "./PathLinks";
 import { bareSessionLabel, conversationPrefix, sessionTarget, type SessionTarget } from "./session-links";
 import { hasMath } from "./markdown-syntax";
+import { loadSerifFontFaces } from "./font-faces";
 import { usePathLinks } from "../lib/path-presence";
 import { StreamChunk } from "./stream/Chunk";
 import { longMarkdownBlocks, type LongMarkdownBlock } from "./stream/chunks";
@@ -712,6 +713,9 @@ function CodeBlock({ children, lang = "" }: { children: React.ReactNode; lang?: 
   // Verse starts wrapped; every other fence starts unwrapped. Keep an explicit click separate from that default so a
   // streaming block whose language arrives after it first mounted ("" → poetry) still adopts the verse default.
   const verse = label === "poetry" || label === "poem";
+  useEffect(() => {
+    if (verse) void loadSerifFontFaces();
+  }, [verse]);
   const [wrappedOverride, setWrapped] = useState<boolean | null>(null);
   const wrapped = wrappedOverride ?? verse;
   const [copied, setCopied] = useState(false);

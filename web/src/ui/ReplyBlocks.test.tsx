@@ -2,6 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import * as fontFaces from "./font-faces";
 import type { RichClipboardContent } from "./richClipboard";
 
 // draw() imports Markdown afresh below. Evaluate its module graph once while collecting this file: under the complete
@@ -99,6 +100,19 @@ describe("reply blocks (#2984)", () => {
     expect(block().querySelector("[data-code-bar]")?.textContent).toContain("poetry");
     expect(block().getAttribute("data-wrap")).toBe("true");
     expect(wrap().getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("loads deferred serif faces only when a fenced poetry or poem block renders", async () => {
+    const loadSerif = vi.spyOn(fontFaces, "loadSerifFontFaces").mockResolvedValue(undefined);
+    try {
+      await draw("```ts\nconst plain = 1;\n```");
+      expect(loadSerif).not.toHaveBeenCalled();
+
+      await draw("```poetry\nThe quiet moon rests upon the frost.\n```");
+      expect(loadSerif).toHaveBeenCalledTimes(1);
+    } finally {
+      loadSerif.mockRestore();
+    }
   });
 
   // A click or tap on a fenced block's body copies it as its Copy does (#34241); a drag, a selection, a long press, a

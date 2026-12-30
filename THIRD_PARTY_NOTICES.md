@@ -119,7 +119,8 @@ a license file.
   release scan (`scripts/release/check_bundle_privacy.py`) refuses email addresses in it.
 
 The client also includes the unmodified Latin variable WOFF2 subsets of Inter and JetBrains Mono from
-Fontsource 5.3.0. Their SIL Open Font License 1.1 texts are included beside their sources in
+Fontsource 5.3.0, and Source Serif 4 from Fontsource 6.0.2 (loaded on demand for the serif reading preset
+and literary verse blocks). Their SIL Open Font License 1.1 texts are included beside their sources in
 `web/src/ui/font-assets/` and in the generated `third-party-licenses.txt`.
 
 `web/public/agent-embed/tailwindcss.min.js` is an unmodified browser build of Tailwind CSS (MIT License,

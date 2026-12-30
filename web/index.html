@@ -663,13 +663,35 @@
             sans: 'Inter, "Inter Fallback", "Inter Fallback DejaVu", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif',
             mono: '"JetBrains Mono", "JetBrains Mono Fallback", "SF Mono", "DejaVu Sans Mono", "Liberation Mono", ui-monospace, Menlo, Consolas, monospace'
           };
+          var serifRange = "U+20-7E,U+A0-FF,U+131,U+152-153,U+1D5-1D8,U+1DB-1DC,U+2BB-2BC,U+2C6,U+2DA,U+2DC,U+300-304,U+308-309,U+323,U+329,U+1EA0-1EA1,U+1EA4-1EAD,U+1EB8-1EB9,U+1EBE-1EC7,U+1ECC-1ECD,U+1ED0-1ED9,U+2002,U+2009,U+200B,U+2013-2014,U+2018-201A,U+201C-201E,U+2022,U+2026,U+2032-2033,U+2039-203A,U+2044,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215";
+          var serifStack = '"Source Serif 4 Variable", "Source Serif 4 Fallback", "Source Serif 4 Fallback Times", "Source Serif 4 Fallback DejaVu", Georgia, "Songti SC", "Hiragino Mincho ProN", "Noto Serif CJK SC", "Source Han Serif SC", serif';
+          var serifFaces = [
+            ['"Source Serif 4 Fallback"', "normal", "100 500", 'local("Georgia")', "101%", "102.57%", "33.17%"],
+            ['"Source Serif 4 Fallback"', "normal", "600 900", 'local("Georgia Bold")', "96%", "107.92%", "34.90%"],
+            ['"Source Serif 4 Fallback"', "italic", "100 900", 'local("Georgia Italic")', "97%", "106.80%", "34.54%"],
+            ['"Source Serif 4 Fallback Times"', "normal", "100 500", 'local("Times New Roman"), local("Liberation Serif")', "117%", "88.55%", "28.63%"],
+            ['"Source Serif 4 Fallback Times"', "normal", "600 900", 'local("Times New Roman Bold"), local("Liberation Serif Bold")', "113%", "91.68%", "29.65%"],
+            ['"Source Serif 4 Fallback Times"', "italic", "100 900", 'local("Times New Roman Italic"), local("Liberation Serif Italic")', "107%", "96.82%", "31.31%"],
+            ['"Source Serif 4 Fallback DejaVu"', "normal", "100 500", 'local("DejaVu Serif")', "92%", "112.61%", "36.41%"],
+            ['"Source Serif 4 Fallback DejaVu"', "normal", "600 900", 'local("DejaVu Serif Bold")', "86%", "120.47%", "38.95%"],
+            ['"Source Serif 4 Fallback DejaVu"', "italic", "100 900", 'local("DejaVu Serif Italic"), local("DejaVu Serif")', "85%", "121.88%", "39.41%"]
+          ].map(function (f) {
+            return "@font-face { font-family: " + f[0] + "; font-style: " + f[1] + "; font-weight: " + f[2] + "; src: " + f[3] + "; size-adjust: " + f[4] + "; ascent-override: " + f[5] + "; descent-override: " + f[6] + "; line-gap-override: 0%; unicode-range: " + serifRange + "; }";
+          }).join(" ");
           var declarations = [];
           var prose = "";
           ["sans", "mono"].forEach(function (kind) {
             var choice = fonts && typeof fonts === "object" && fonts[kind];
             if (!choice || typeof choice !== "object") return;
             if (kind === "sans" && choice.preset === "serif") {
-              prose = '.prose-j { font-family: Georgia, "Songti SC", "Hiragino Mincho ProN", "Noto Serif CJK SC", "Source Han Serif SC", serif; }';
+              prose = "@layer properties, theme, base, components, utilities; " + serifFaces +
+                " .prose-j.prose-j { font-family: " + serifStack + "; font-size: calc(0.9375rem * var(--text-scale, 1)); line-height: 1.78; }" +
+                " .prose-j.prose-j.prose-sm { font-size: calc(0.8125rem * 15 / 14 * var(--text-scale, 1)); line-height: 1.73; }" +
+                " .prose-j.prose-j.prose-compact { font-size: calc(0.8125rem * 15 / 14 * var(--text-scale, 1)); line-height: 1.63; }" +
+                " .prose-j.prose-j code:not(pre code) { font-size: calc(.88em * 14 / 15); }" +
+                " .prose-j.prose-j:where(.prose-compact, .card-ui *, [data-export-sheet] *, [data-work-detail] *) code:not(pre code) { font-size: calc(.94em * 14 / 15); }" +
+                " [data-chat-scroll] [data-answer]:not(:where([data-work-detail] *, .card-ui *, [data-export-sheet] *)) > .prose-j.prose-j:not(.prose-compact):lang(zh) code:not(pre code):not(:where(.card-ui *, [data-export-sheet] *)) { font-size: calc(.92em * 14 / 15); }" +
+                " @layer utilities { :is([data-answer], [data-share-body-root]) .prose-j.prose-j:not(.prose-compact), [data-share-user-bubble].prose-j.prose-j { font-size: calc(var(--chat-body) * 15 / 14 * var(--text-scale, 1)) !important; line-height: 1.68 !important; } [data-chat-scroll] [data-answer]:not(:where([data-work-detail] *, .card-ui *, [data-export-sheet] *)) > .prose-j.prose-j:not(.prose-compact):lang(zh) { line-height: 1.78 !important; } }";
               return;
             }
             var family = null;
