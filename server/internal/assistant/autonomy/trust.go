@@ -4,8 +4,11 @@ import (
 	"strings"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
+	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -189,29 +192,80 @@ func AgentCardAllowsOwnerChannelAppTurn(ix proto.Interaction, outboundUserConfir
 	return !outboundUserConfirm && ix.Kind == proto.IxPermission && isPreviewedUserMessageSend(ix)
 }
 
-// TurnOriginPageHumanItems selects the authoritative turn items to pass to sharedelegation.IsHumanTurn
+func itemHasNonOwnerProvenance(it proto.Item) bool {
+	if it.Wake || it.Task != nil || it.Source != nil || it.Injected != nil || it.From != "" {
+		return true
+	}
+	if prompts.ItemSource(it) != nil {
+		return true
+	}
+	if it.Role == "user" && it.Kind != proto.KindToolResult && it.ToolUseID == "" {
+		if cardpolicy.IsHubDispatchedClientMsgID(it.ClientMsgID) || strings.HasPrefix(it.ClientMsgID, "ci-") {
+			return true
+		}
+		if it.Kind == proto.KindText && it.Text != "" {
+			if prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: it.Text}) != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TurnOriginPageHumanItems selects the authoritative latest-turn items to pass to sharedelegation.IsHumanTurn
 // from a latest turns=1 session.items response. It fails closed (returns nil, false) on partial/fallback
-// pages, incomplete or inconsistent TurnOrigin summaries, empty item lists, or capped pages without a
-// complete TurnOrigin.
+// pages, incomplete or inconsistent TurnOrigin summaries, empty item lists, capped pages without a complete
+// TurnOrigin, non-interactive openings, or any item in the turn (regardless of Role) carrying Wake, Task,
+// Source, Injected, From, prompts.ItemSource, or hub-dispatched ClientMsgID provenance — scanning both
+// TurnOrigin.UserItems and the latest turn of page.Items so older nodes whose TurnOrigin omits non-user
+// task/source/injected notices still fail closed.
 func TurnOriginPageHumanItems(page proto.TurnOriginPage, maxItems int) ([]proto.Item, bool) {
 	if page.Partial || page.Fallback || len(page.Items) == 0 {
 		return nil, false
 	}
+	_, pageTurn := turnread.SplitLastTurn(page.Items)
+	var turn []proto.Item
 	if page.TurnOrigin != nil {
 		if !page.TurnOrigin.Complete || page.TurnOrigin.Opening == nil || len(page.TurnOrigin.UserItems) == 0 {
 			return nil, false
 		}
 		opening, first := page.TurnOrigin.Opening, page.TurnOrigin.UserItems[0]
 		if opening.ID != first.ID || opening.ClientMsgID != first.ClientMsgID ||
-			opening.Kind != first.Kind || opening.Text != first.Text {
+			opening.Kind != first.Kind || opening.Text != first.Text ||
+			opening.Role != first.Role || opening.Wake != first.Wake || opening.Queued != first.Queued {
 			return nil, false
 		}
-		return page.TurnOrigin.UserItems, true
+		if itemHasNonOwnerProvenance(*opening) {
+			return nil, false
+		}
+		for _, it := range pageTurn {
+			if itemHasNonOwnerProvenance(it) {
+				return nil, false
+			}
+		}
+		turn = page.TurnOrigin.UserItems
+	} else {
+		if maxItems > 0 && len(page.Items) >= maxItems {
+			return nil, false
+		}
+		turn = pageTurn
 	}
-	if maxItems > 0 && len(page.Items) >= maxItems {
+	if len(turn) == 0 {
 		return nil, false
 	}
-	return page.Items, true
+	first := turn[0]
+	if first.Role != "user" || first.Queued || (first.Kind != proto.KindText && first.Kind != proto.KindImage) {
+		return nil, false
+	}
+	if first.Kind == proto.KindText && strings.TrimSpace(first.Text) == "" {
+		return nil, false
+	}
+	for _, it := range turn {
+		if itemHasNonOwnerProvenance(it) {
+			return nil, false
+		}
+	}
+	return turn, true
 }
 
 // EvaluateCaller decides whether a caller belongs to a trusted internal session chain while

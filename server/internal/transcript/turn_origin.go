@@ -41,13 +41,14 @@ func isTurnOpeningUserInput(it proto.Item) bool {
 }
 
 // isTurnOriginUserItem reports whether it must be inspected for turn provenance / owner-consent checks: any
-// non-tool-result user item (text, image, wake, queued, peer, injected, task notice, etc.) or any non-user wake item
-// (e.g. Claude's system/scheduled_task_fire /loop notice).
+// non-tool-result user item (text, image, wake, queued, peer, injected, task notice, etc.) or any non-user item
+// carrying wake/task/source/injected/peer provenance (e.g. Claude's system/scheduled_task_fire /loop notice or
+// background task completion notice).
 func isTurnOriginUserItem(it proto.Item) bool {
-	if it.Wake && it.Role != "user" {
-		return true
+	if it.Role != "user" {
+		return it.Wake || it.Task != nil || it.Source != nil || it.Injected != nil || it.From != ""
 	}
-	return it.Role == "user" && it.Kind != proto.KindToolResult && it.ToolUseID == ""
+	return it.Kind != proto.KindToolResult && it.ToolUseID == ""
 }
 
 // isBriefRelevantItem reports whether it can be inspected or selected by turnread.SelectBriefInput.

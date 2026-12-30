@@ -484,5 +484,65 @@ func TestOwnerChannelAppTurnOutboundUserConfirm(t *testing.T) {
 			}
 			hub.mu.Unlock()
 		}, "Health send", "Health send", false)
+
+		// 3p. Verified owner opening followed by a non-user Wake item in TurnOrigin.UserItems fails closed.
+		assertExtAndMsgAsk(t, "mixed_non_user_wake_in_turn_origin", "lark-owner", func(t *testing.T, svc *assistant.Service, hub *autonomyTestHub, _ *autonomyMemStore) {
+			noteOwnerAppTurn(t, svc, hub, "lark-owner", "app-wake-1", "Send report")
+			hub.mu.Lock()
+			prev := hub.sessionItems
+			hub.sessionItems = func(device, sid string) (proto.TurnOriginPage, error) {
+				p, err := prev(device, sid)
+				if err != nil || sid != "lark-owner" || len(p.Items) == 0 {
+					return p, err
+				}
+				opening := p.Items[0]
+				wake := proto.Item{ID: "line2#0", Role: "system", Kind: proto.KindText, Wake: true, Text: "scheduled_task_fire"}
+				p.Items = append(p.Items, wake)
+				p.TurnOrigin = &proto.TurnOrigin{Complete: true, Opening: &opening, UserItems: []proto.Item{opening, wake}}
+				return p, nil
+			}
+			hub.mu.Unlock()
+		}, "Wake mixed send", "Wake mixed send", true)
+
+		// 3p2. Verified owner opening with a non-user background Task notice present in page.Items even when
+		// TurnOrigin.UserItems omits it (e.g. older node) still fails closed.
+		assertExtAndMsgAsk(t, "mixed_non_user_task_notice_in_page_with_turn_origin", "lark-owner", func(t *testing.T, svc *assistant.Service, hub *autonomyTestHub, _ *autonomyMemStore) {
+			noteOwnerAppTurn(t, svc, hub, "lark-owner", "app-task-notice-1", "Send report")
+			hub.mu.Lock()
+			prev := hub.sessionItems
+			hub.sessionItems = func(device, sid string) (proto.TurnOriginPage, error) {
+				p, err := prev(device, sid)
+				if err != nil || sid != "lark-owner" || len(p.Items) == 0 {
+					return p, err
+				}
+				opening := p.Items[0]
+				taskNotice := proto.Item{ID: "line2#0", Role: "system", Kind: proto.KindNotice, Task: &proto.TaskNote{Kind: "shell", Status: "completed"}, Text: "shell finished"}
+				p.Items = append(p.Items, taskNotice)
+				p.TurnOrigin = &proto.TurnOrigin{Complete: true, Opening: &opening, UserItems: []proto.Item{opening}}
+				return p, nil
+			}
+			hub.mu.Unlock()
+		}, "Task notice mixed send", "Task notice mixed send", true)
+
+		// 3q. Live unattended scheduled round active before the transcript read fails closed.
+		assertExtAndMsgAsk(t, "live_unattended_scheduled_round", "lark-owner", func(t *testing.T, svc *assistant.Service, hub *autonomyTestHub, _ *autonomyMemStore) {
+			noteOwnerAppTurn(t, svc, hub, "lark-owner", "app-sched-round", "Send report")
+			svc.ScheduleComponent().NoteRound("server", "lark-owner", "task-unattended-1", "basis-1", time.Now())
+		}, "Unattended round send", "Unattended round send", true)
+
+		// 3r. Concurrent unattended round starting mid-transcript-read fails closed on the post-fetch recheck.
+		assertExtAndMsgAsk(t, "concurrent_unattended_round_during_fetch", "lark-owner", func(t *testing.T, svc *assistant.Service, hub *autonomyTestHub, _ *autonomyMemStore) {
+			noteOwnerAppTurn(t, svc, hub, "lark-owner", "app-concurrent-round", "Send report")
+			hub.mu.Lock()
+			prev := hub.sessionItems
+			hub.sessionItems = func(device, sid string) (proto.TurnOriginPage, error) {
+				p, err := prev(device, sid)
+				if sid == "lark-owner" {
+					svc.ScheduleComponent().NoteRound("server", "lark-owner", "task-concurrent-1", "basis-1", time.Now())
+				}
+				return p, err
+			}
+			hub.mu.Unlock()
+		}, "Concurrent unattended send", "Concurrent unattended send", true)
 	})
 }

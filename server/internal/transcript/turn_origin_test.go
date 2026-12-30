@@ -189,6 +189,21 @@ func TestLatestTurnOriginCapturesMidTurnNonOwnerAndPatrol(t *testing.T) {
 		}
 	})
 
+	t.Run("mid_turn_non_user_task_notice_preserved_in_user_items", func(t *testing.T) {
+		items := []proto.Item{
+			{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Owner prompt", ClientMsgID: "c1"},
+			{ID: "a1#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Working"},
+			{ID: "k1#0", Seq: 3, Role: "system", Kind: proto.KindNotice, Text: "Background shell finished", Task: &proto.TaskNote{Kind: "shell", Status: "completed"}},
+		}
+		origin := ExtractTurnOrigin(items, true)
+		if origin == nil || !origin.Complete || len(origin.UserItems) != 2 {
+			t.Fatalf("origin = %+v, want 2 user items (owner + non-user task notice)", origin)
+		}
+		if origin.UserItems[1].Task == nil || origin.UserItems[1].Role != "system" {
+			t.Fatalf("UserItems[1] = %+v, want system Task notice", origin.UserItems[1])
+		}
+	})
+
 	t.Run("coalesced_multipart_opening_entry_preserved", func(t *testing.T) {
 		items := []proto.Item{
 			{ID: "u0#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Earlier"},
