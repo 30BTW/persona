@@ -65,8 +65,8 @@ func judgedOnce(t *testing.T, s *assistant.Service, hub *rrHub, database *db.DB,
 func reworkHeld(t *testing.T, s *assistant.Service, hub *rrHub, database *db.DB, todoID string) {
 	t.Helper()
 	callsBefore, receiptsBefore, reads := hub.judgeCalls.Load(), len(readTodoReceipts(t, database, todoID)), hub.itemReads.Load()
+	runLoopUntil(t, s, "a sweep read a transcript", func() bool { return hub.itemReads.Load() > reads })
 	runSupervisionSweeps(t, s, hub.settleIntegrationHub, 6)
-	waitSettleUntil(t, "a sweep read a transcript", 3*time.Second, func() bool { return hub.itemReads.Load() > reads })
 	runSupervisionSweeps(t, s, hub.settleIntegrationHub, 8)
 	if len(readTodoReceipts(t, database, todoID)) > receiptsBefore {
 		waitSettleUntil(t, "the wrong judgment of round 2", 5*time.Second, func() bool { return hub.judgeCalls.Load() > callsBefore })

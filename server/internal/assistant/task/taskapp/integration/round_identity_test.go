@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -60,6 +61,76 @@ func todoCheckAndWait(t *testing.T, s *assistant.Service, id string) (hasCheck, 
 	}
 	t.Fatalf("todo %s not found", id)
 	return false, false
+}
+
+// roundTodoRow is the subset of the /api/v1/todos row that says which verdict was kept and what wait exists.
+type roundTodoRow struct {
+	ID          string       `json:"id"`
+	Check       *w.TaskCheck `json:"check"`
+	Supervision *struct {
+		State string `json:"state"`
+		Round int    `json:"round"`
+		Waits *struct {
+			Work   time.Time `json:"work"`
+			At     time.Time `json:"at"`
+			Reason string    `json:"reason"`
+		} `json:"waits"`
+	} `json:"supervision"`
+}
+
+func readRoundTodo(t *testing.T, s *assistant.Service, id string) roundTodoRow {
+	t.Helper()
+	code, body := resumeHTTPJSON(t, s, http.MethodGet, "/api/v1/todos", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /api/v1/todos = %d: %s", code, body)
+	}
+	var resp struct {
+		Todos []roundTodoRow `json:"todos"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		t.Fatalf("decode todos: %v", err)
+	}
+	for _, td := range resp.Todos {
+		if td.ID == id {
+			return td
+		}
+	}
+	t.Fatalf("todo %s not found", id)
+	return roundTodoRow{}
+}
+
+// taskTurnsDoc reads the assistant.task_turns ledger as a map for cutoff and round markers.
+func taskTurnsDoc(t *testing.T, database *db.DB) map[string]any {
+	t.Helper()
+	var raw json.RawMessage
+	ok, err := database.Setting(t.Context(), "assistant.task_turns", &raw)
+	if err != nil || !ok {
+		t.Fatalf("read assistant.task_turns: ok=%v err=%v", ok, err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("decode assistant.task_turns: %v", err)
+	}
+	return doc
+}
+
+// directiveCutoff is the latest whole-task directive time recorded for the todo.
+func directiveCutoff(t *testing.T, database *db.DB, todoID string) time.Time {
+	t.Helper()
+	doc := taskTurnsDoc(t, database)
+	directives, _ := doc["directives"].(map[string]any)
+	value, _ := directives[todoID].(string)
+	at, _ := time.Parse(time.RFC3339Nano, value)
+	return at
+}
+
+func roundClosedAt(t *testing.T, database *db.DB, todoID string) time.Time {
+	t.Helper()
+	doc := taskTurnsDoc(t, database)
+	closed, _ := doc["rounds_closed"].(map[string]any)
+	value, _ := closed[todoID].(string)
+	at, _ := time.Parse(time.RFC3339Nano, value)
+	return at
 }
 
 // heldAfterRestart runs the supervision sweeps over a round that must stay held, waits for a judgment that went out
@@ -348,9 +419,42 @@ func TestNonDoneJudgmentClosesTheRound(t *testing.T) {
 			hub.setItems(parentID, closedCodexItems(t1, "non-done-p1", tc.reply)...)
 			runDoneCheck(t, s, todoID)
 			waitSettleUntil(t, "round 1's judgment kept", 3*time.Second, func() bool {
-				check, waits := todoCheckAndWait(t, s, todoID)
-				return hub.judgeCalls.Load() >= 1 && (check && tc.verdict == "not_done" || waits && tc.verdict == "needs_user")
+				check, _ := todoCheckAndWait(t, s, todoID)
+				return hub.judgeCalls.Load() >= 1 && check
 			})
+			kept := readRoundTodo(t, s, todoID)
+			if kept.Check == nil || kept.Check.Verdict != tc.verdict || kept.Check.Reason != "round 1 is not finished" {
+				t.Fatalf("the verdict and reason were not persisted: %+v", kept.Check)
+			}
+			if kept.Supervision != nil && kept.Supervision.Waits != nil {
+				t.Fatalf("old work before the supervisor directive restored a wait: %+v", kept.Supervision.Waits)
+			}
+			cutoff := directiveCutoff(t, database, todoID)
+			if cutoff.IsZero() {
+				t.Fatal("the supervisor directive cutoff was not recorded")
+			}
+			if kept.Check.WorkSince.IsZero() {
+				t.Fatalf("judged work time was not persisted: %+v", kept.Check)
+			}
+			if !kept.Check.WorkSince.Before(cutoff) {
+				t.Fatalf("judged work %s is not before directive cutoff %s", kept.Check.WorkSince, cutoff)
+			}
+			if closed := roundClosedAt(t, database, todoID); closed.IsZero() {
+				t.Fatal("the judgment did not record the round-close marker")
+			}
+
+			// After a restart the same answer is not judged again: the sweep reads the ledger, not the model.
+			callsAfterJudgment := hub.judgeCalls.Load()
+			s.Close()
+			s = rr5Restart(t, hub, database, true)
+			runSupervisionSweeps(t, s, hub.settleIntegrationHub, 8)
+			if judged := hub.judgeCalls.Load() - callsAfterJudgment; judged != 0 {
+				t.Fatalf("restart judged the old answer again %d time(s)", judged)
+			}
+			if again := readRoundTodo(t, s, todoID); again.Check == nil || again.Check.Verdict != tc.verdict {
+				t.Fatalf("the persisted check changed after restart: %+v", again.Check)
+			}
+
 			setJudgeReply(hub, `{"verdict":"done","reason":"judged done on round 1's words"}`)
 
 			linkSpawnedChild(t, s, todoID, "box", childID, "Round 2 aborted child", "box/"+parentID)
@@ -372,8 +476,8 @@ func TestNonDoneJudgmentClosesTheRound(t *testing.T) {
 			hub.setSessions("box", child, parent)
 			rr5NodeSessions(s, "box", child, parent)
 			if !tc.heard {
+				runLoopUntil(t, s, "a sweep read a transcript", func() bool { return hub.itemReads.Load() > reads })
 				runSupervisionSweeps(t, s, hub.settleIntegrationHub, 6)
-				waitSettleUntil(t, "a sweep read a transcript", 3*time.Second, func() bool { return hub.itemReads.Load() > reads })
 			}
 
 			s2 := heldAfterRestart(t, s, hub, database, todoID, callsBefore, receiptsBefore)
@@ -381,6 +485,99 @@ func TestNonDoneJudgmentClosesTheRound(t *testing.T) {
 			if judged := hub.judgeCalls.Load() - callsBefore; judged != 0 || len(receipts) > receiptsBefore || cur.Supervision.State == "pending_review" {
 				t.Fatalf("round 1's end, judged %s, stood for round 2's aborted child: judged=%d state=%q receipts=%+v",
 					tc.verdict, judged, cur.Supervision.State, receipts)
+			}
+		})
+	}
+}
+
+// TestNonDoneJudgmentAfterDirectiveKeepsNewRoundWait: after a new supervisor directive, the heard spawned agent
+// starts a genuine new turn, works and stops cleanly. Its judgment is for that turn: a needs_user verdict persists
+// its owner wait with work after the directive cutoff. The round is not judged again after restart.
+func TestNonDoneJudgmentAfterDirectiveKeepsNewRoundWait(t *testing.T) {
+	restore := assistant.SetSuperviseTimings(10*time.Millisecond, 50*time.Millisecond, 50*time.Millisecond)
+	t.Cleanup(restore)
+	for _, tc := range []struct {
+		name, verdict, reply string
+	}{
+		{"not_done", "not_done", "Round 2 partial work, not finished."},
+		{"needs_user", "needs_user", "Round 2 waiting on the owner."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, hub, database, todoID, parentID := setupRRTaskWithDB(t, true)
+			childID := "01a27901-new-round-child"
+			rr5BackdateLedger(t, database)
+			s.Close()
+			s = rr5Restart(t, hub, database, true)
+
+			setJudgeReply(hub, `{"verdict":"not_done","reason":"round 1 is not finished"}`)
+			t1 := time.Now().UTC()
+			hub.setItems(parentID, closedCodexItems(t1, "nr-p1", "Round 1 partial work.")...)
+			runDoneCheck(t, s, todoID)
+			waitSettleUntil(t, "round 1's not_done verdict was kept", 3*time.Second, func() bool {
+				row := readRoundTodo(t, s, todoID)
+				return row.Check != nil && row.Check.Verdict == "not_done"
+			})
+
+			reworkTask(t, s, todoID, "Follow the new instruction")
+			cutoff := directiveCutoff(t, database, todoID)
+			if cutoff.IsZero() {
+				t.Fatal("the rework directive cutoff was not recorded")
+			}
+			linkSpawnedChild(t, s, todoID, "box", childID, "Round 2 child", "box/"+parentID)
+			workingChild := proto.Session{SessionID: childID, MachineID: "box", Agent: "codex", SourceKind: "codex_app_server",
+				Title: "Round 2 child", Status: proto.StatusWorking, State: proto.StateWorking, Cwd: "/code/app",
+				IsSubagent: true, ParentSessionID: parentID,
+				Capabilities: &proto.SessionCapabilities{Read: true, Send: true}, UpdatedAt: time.Now().UTC(), Rev: 5}
+			hub.setSessions("box", workingChild)
+			rr5NodeSessions(s, "box", workingChild)
+			s.TurnStarted(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: childID})
+			waitSettleUntil(t, "round 2 resumed on the child", 3*time.Second, func() bool {
+				return readStaleTodo(t, s, todoID).Supervision.ResumedAt != nil
+			})
+
+			setJudgeReply(hub, `{"verdict":"`+tc.verdict+`","reason":"round 2 is not finished"}`)
+			t2 := time.Now().UTC()
+			hub.setItems(childID, closedCodexItems(t2, "nr-c2", tc.reply)...)
+			child := stoppedRow("box", childID, "Round 2 child", "codex", true, parentID, t2, 6)
+			parent := stoppedRow("box", parentID, "Codex parent", "codex", false, "", t1, 10)
+			hub.setSessions("box", child, parent)
+			rr5NodeSessions(s, "box", child, parent)
+			s.TurnEnded(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: childID})
+			judged := false
+			for range 6 {
+				runSupervisionSweeps(t, s, hub.settleIntegrationHub, 4)
+				row := readRoundTodo(t, s, todoID)
+				if row.Check != nil && row.Check.Verdict == tc.verdict {
+					judged = true
+					break
+				}
+			}
+			if !judged {
+				cur := readStaleTodo(t, s, todoID)
+				row := readRoundTodo(t, s, todoID)
+				t.Fatalf("new round verdict missing: state=%q resumed=%v judge=%d itemReads=%d check=%+v waits=%+v",
+					cur.Supervision.State, cur.Supervision.ResumedAt != nil,
+					hub.judgeCalls.Load(), hub.itemReads.Load(), row.Check, row.Supervision)
+			}
+			kept := readRoundTodo(t, s, todoID)
+			if kept.Check == nil || kept.Check.Reason != "round 2 is not finished" {
+				t.Fatalf("new verdict not persisted: %+v", kept.Check)
+			}
+			if tc.verdict == "needs_user" {
+				if kept.Supervision == nil || kept.Supervision.Waits == nil {
+					t.Fatal("a new-round needs_user verdict did not persist its owner wait")
+				}
+				if !kept.Supervision.Waits.Work.After(cutoff) {
+					t.Fatalf("wait work %s is not after directive cutoff %s", kept.Supervision.Waits.Work, cutoff)
+				}
+			}
+
+			callsBefore, receiptsBefore := hub.judgeCalls.Load(), len(readTodoReceipts(t, database, todoID))
+			s2 := heldAfterRestart(t, s, hub, database, todoID, callsBefore, receiptsBefore)
+			cur, receipts := readStaleTodo(t, s2, todoID), readTodoReceipts(t, database, todoID)
+			if judged := hub.judgeCalls.Load() - callsBefore; judged != 0 || len(receipts) > receiptsBefore || cur.Supervision.State == "pending_review" {
+				t.Fatalf("the judged new round was judged again after restart: judged=%d state=%q receipts=%+v",
+					judged, cur.Supervision.State, receipts)
 			}
 		})
 	}

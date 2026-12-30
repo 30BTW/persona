@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -201,6 +203,9 @@ type poolProbeStore struct {
 	*repositorystore.Store
 	bgDetailsEntered chan struct{}
 	bgDetailsOnce    sync.Once
+	bgDetailsRelease chan struct{}
+	bgReleaseOnce    sync.Once
+	fgDetails        atomic.Int32
 }
 
 func (s *poolProbeStore) Setting(ctx context.Context, key string, out any) (bool, error) {
@@ -218,10 +223,23 @@ func (s *poolProbeStore) SettingWithRevision(ctx context.Context, key string, ou
 }
 
 func (s *poolProbeStore) TodoDetailsByID(ctx context.Context, ids []string) ([]db.TodoDetail, error) {
-	if db.PoolRoleFromContext(ctx) == db.PoolBackground {
+	// Park the background history read inside the detail call, after its history-window query has reached it, so the
+	// pool can be saturated only after the background flight is in flight.
+	if db.PoolRoleFromContext(ctx) == db.PoolBackground && slices.Contains(ids, "todo_cold") {
 		s.bgDetailsOnce.Do(func() { close(s.bgDetailsEntered) })
+		select {
+		case <-s.bgDetailsRelease:
+		case <-ctx.Done():
+		}
+	}
+	if db.PoolRoleFromContext(ctx) != db.PoolBackground {
+		s.fgDetails.Add(1)
 	}
 	return s.Store.TodoDetailsByID(ctx, ids)
+}
+
+func (s *poolProbeStore) releaseBackgroundDetails() {
+	s.bgReleaseOnce.Do(func() { close(s.bgDetailsRelease) })
 }
 
 // TestForegroundReadsAndTraysNotBlockedByBusyBackgroundPool verifies against real Postgres with
@@ -255,6 +273,7 @@ func TestForegroundReadsAndTraysNotBlockedByBusyBackgroundPool(t *testing.T) {
 	store := &poolProbeStore{
 		Store:            repositorystore.New(database),
 		bgDetailsEntered: make(chan struct{}),
+		bgDetailsRelease: make(chan struct{}),
 	}
 	if err := store.PutSetting(ctx, "assistant", map[string]any{
 		"tasks_kernel": true,
@@ -333,49 +352,65 @@ func TestForegroundReadsAndTraysNotBlockedByBusyBackgroundPool(t *testing.T) {
 		t.Fatalf("expected positive background pool max conns, got %d", bgMax)
 	}
 
-	// Saturate every background pool connection.
-	holdCtx, releaseBG := context.WithCancel(ctx)
-	ready := make(chan struct{}, bgMax)
-	var heldWG sync.WaitGroup
-	for range bgMax {
-		heldWG.Add(1)
-		go func() {
-			defer heldWG.Done()
-			_ = database.Transaction(db.Background(holdCtx), func(tx pgx.Tx) error {
-				ready <- struct{}{}
-				_, err := tx.Exec(holdCtx, "SELECT pg_sleep(15)")
-				return err
-			})
-		}()
-	}
-	for range bgMax {
-		<-ready
-	}
-	t.Cleanup(func() {
-		releaseBG()
-		heldWG.Wait()
-	})
-
+	// Start the background digest first and park it inside the cold detail read before saturating the pool: saturating
+	// first would block the earlier history-window query and never reach the detail entry.
 	bgReqCtx, cancelBGReq := context.WithCancel(ctx)
+	bgDone := make(chan error, 1)
 	var bgWaitWG sync.WaitGroup
-	t.Cleanup(func() {
-		cancelBGReq()
-		bgWaitWG.Wait()
-	})
-
-	// Phase 1: background OverviewDigestInput enters cold TodoDetailsByID (records.historyCache) and blocks on :bg.
 	bgWaitWG.Add(1)
 	go func() {
 		defer bgWaitWG.Done()
-		_, _ = svc.OverviewDigestInput(db.Background(bgReqCtx))
+		_, err := svc.OverviewDigestInput(db.Background(bgReqCtx))
+		bgDone <- err
 	}()
 	select {
 	case <-store.bgDetailsEntered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for background TodoDetailsByID to enter store")
 	}
+	t.Cleanup(func() {
+		cancelBGReq()
+		bgWaitWG.Wait()
+	})
+
+	// Saturate every background pool connection with transactions that hold them until released.
+	holdCtx, cancelHold := context.WithCancel(ctx)
+	holdRelease := make(chan struct{})
+	var releaseOnce sync.Once
+	ready := make(chan struct{}, bgMax)
+	var heldWG sync.WaitGroup
+	holdErrs := make(chan error, bgMax+1)
+	for range bgMax {
+		heldWG.Add(1)
+		go func() {
+			defer heldWG.Done()
+			err := database.Transaction(db.Background(holdCtx), func(tx pgx.Tx) error {
+				ready <- struct{}{}
+				<-holdRelease
+				return nil
+			})
+			if err != nil {
+				holdErrs <- err
+			}
+		}()
+	}
+	for range bgMax {
+		<-ready
+	}
+	releaseHolds := func() {
+		releaseOnce.Do(func() { close(holdRelease) })
+	}
+	t.Cleanup(func() {
+		cancelHold()
+		releaseHolds()
+		heldWG.Wait()
+	})
+
+	// Let the parked detail call enter and wait on the now-exhausted background pool; the foreground pool stays free.
+	store.releaseBackgroundDetails()
 
 	// Foreground GET /api/v1/todos must not join the blocked background historyCache flight.
+	fgDetailsBefore := store.fgDetails.Load()
 	todosStart := time.Now()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/todos", nil)
 	req.Header.Set(assistant.RoleHeader, "full")
@@ -387,19 +422,31 @@ func TestForegroundReadsAndTraysNotBlockedByBusyBackgroundPool(t *testing.T) {
 	if d := time.Since(todosStart); d > 3*time.Second {
 		t.Fatalf("foreground TodoDetailsByID waited %v behind saturated :bg pool, want <3s", d)
 	}
+	if store.fgDetails.Load() <= fgDetailsBefore {
+		t.Fatalf("foreground GET made no independent foreground TodoDetailsByID call (%d before, %d after)", fgDetailsBefore, store.fgDetails.Load())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "todo_cold") || !strings.Contains(body, strings.Repeat("cold detail ", 10)) {
+		t.Fatalf("foreground list is missing todo_cold or its full notes: %.500s", body)
+	}
+	select {
+	case err := <-bgDone:
+		t.Fatalf("background digest finished while the background pool was still held: %v", err)
+	default:
+	}
 
 	// Phase 2: background traytell Map, History, and Bindings flights blocked on :bg must never stall foreground callers.
 	owner := new(int)
 	for _, tc := range []struct {
 		name string
-		read func(context.Context, chan struct{}) error
+		read func(context.Context, func()) error
 	}{
 		{
 			name: "Map",
-			read: func(c context.Context, entered chan struct{}) error {
+			read: func(c context.Context, entered func()) error {
 				_, err := traytell.Map(c, owner, []string{"plan_live"}, func(c context.Context, ids []string) (map[string]*db.TaskPlanRow, error) {
 					if entered != nil {
-						close(entered)
+						entered()
 					}
 					rows, err := database.TaskPlansByID(c, ids)
 					if err != nil {
@@ -416,10 +463,10 @@ func TestForegroundReadsAndTraysNotBlockedByBusyBackgroundPool(t *testing.T) {
 		},
 		{
 			name: "History",
-			read: func(c context.Context, entered chan struct{}) error {
+			read: func(c context.Context, entered func()) error {
 				_, err := traytell.History(c, owner, now.Add(-time.Hour), 100, func(c context.Context, since time.Time) ([]*db.TaskPlanRow, error) {
 					if entered != nil {
-						close(entered)
+						entered()
 					}
 					rows, err := database.TaskPlansMadeSinceWindow(c, since, 100)
 					if err != nil {
@@ -436,10 +483,10 @@ func TestForegroundReadsAndTraysNotBlockedByBusyBackgroundPool(t *testing.T) {
 		},
 		{
 			name: "Bindings",
-			read: func(c context.Context, entered chan struct{}) error {
+			read: func(c context.Context, entered func()) error {
 				_, err := traytell.Bindings(c, owner, []string{"todo_live"}, func(c context.Context, ids []string) (map[string][]*db.TaskPlanRow, error) {
 					if entered != nil {
-						close(entered)
+						entered()
 					}
 					rows, err := database.StartedTaskPlansForTodos(c, ids)
 					if err != nil {
@@ -457,10 +504,11 @@ func TestForegroundReadsAndTraysNotBlockedByBusyBackgroundPool(t *testing.T) {
 	} {
 		traytell.Invalidate()
 		entered := make(chan struct{})
+		var enteredOnce sync.Once
 		bgWaitWG.Add(1)
 		go func() {
 			defer bgWaitWG.Done()
-			_ = tc.read(db.Background(bgReqCtx), entered)
+			_ = tc.read(db.Background(bgReqCtx), func() { enteredOnce.Do(func() { close(entered) }) })
 		}()
 		select {
 		case <-entered:
@@ -518,8 +566,22 @@ func TestForegroundReadsAndTraysNotBlockedByBusyBackgroundPool(t *testing.T) {
 		t.Fatalf("feed tray read waited %v behind saturated :bg pool, want <2s", d)
 	}
 
-	cancelBGReq()
-	releaseBG()
-	bgWaitWG.Wait()
+	releaseHolds()
 	heldWG.Wait()
+	close(holdErrs)
+	for err := range holdErrs {
+		if err != nil {
+			t.Fatalf("background hold transaction failed: %v", err)
+		}
+	}
+	select {
+	case err := <-bgDone:
+		if err != nil {
+			t.Fatalf("background OverviewDigestInput failed after the pool was released: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("background OverviewDigestInput did not finish after the pool was released")
+	}
+	cancelBGReq()
+	bgWaitWG.Wait()
 }

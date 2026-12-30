@@ -450,7 +450,11 @@ func TestRetryAndReplanNeverBothRefuse(t *testing.T) {
 	for _, parked := range []bool{false, true} {
 		t.Run("on its way"+map[bool]string{true: ", parked"}[parked], func(t *testing.T) {
 			e, s := left(t, parked)
-			beforeStarts, beforeKey := e.starts(), e.key
+			beforeStarts := e.starts()
+			beforeAttempt := e.now().task.Attempt
+			if beforeAttempt == nil || beforeAttempt.Key == "" {
+				t.Fatalf("the persisted start attempt key is empty: %+v", e.now().task)
+			}
 			beforePlans := savedPlanIDs(t, s)
 			joined := func(out string, err error) string {
 				if err != nil {
@@ -476,8 +480,9 @@ func TestRetryAndReplanNeverBothRefuse(t *testing.T) {
 			if e.starts() != beforeStarts {
 				t.Fatalf("a refused retry/replan started %d agents, before %d", e.starts(), beforeStarts)
 			}
-			if e.key != beforeKey {
-				t.Fatalf("the start key changed from %q to %q after both refusals", beforeKey, e.key)
+			afterAttempt := e.now().task.Attempt
+			if afterAttempt == nil || afterAttempt.Key != beforeAttempt.Key {
+				t.Fatalf("the start key changed from %q to %q after both refusals", beforeAttempt.Key, afterAttempt)
 			}
 			if ids := savedPlanIDs(t, s); len(ids) != len(beforePlans) {
 				t.Fatalf("refused task_plan saved plans %v, before %v", ids, beforePlans)

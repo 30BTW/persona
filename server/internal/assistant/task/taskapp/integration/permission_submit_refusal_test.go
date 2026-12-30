@@ -336,10 +336,16 @@ func TestDiscoveredWrapperOptInGatesDirectoryAndCeiling(t *testing.T) {
 		svc, _ := setupPermService(t, hub)
 		out, err := runToolOn(t, svc, "server", "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
 			"title": "Wrapper without opt-in", "prompt": "Fix prices", "machine": "box", "cwd": "/code/app", "launcher": "cc-wrap",
-			"permission": proto.ModeBypass, "capability": "workspace", "role": "worker", "done_when": []string{"Done"},
+			"permission": proto.ModeDefault, "capability": "workspace", "role": "worker", "done_when": []string{"Done"},
 		}}})
 		if err == nil || !strings.Contains(err.Error(), "cc-wrap") {
 			t.Fatalf("an unenabled wrapper must be refused by name: %v (%s)", err, out)
+		}
+		reason := strings.ToLower(err.Error())
+		if !strings.Contains(reason, "unknown") && !strings.Contains(reason, "unavailable") &&
+			!strings.Contains(reason, "not available") && !strings.Contains(reason, "no launcher") &&
+			!strings.Contains(err.Error(), "没有启动器") { // i18n-ignore: localized launcher_missing output
+			t.Fatalf("an unenabled wrapper must be refused as unknown or unavailable: %v (%s)", err, out)
 		}
 		if ids := savedPlanIDs(t, svc); len(ids) != 0 {
 			t.Fatalf("a refused plan was saved: %v", ids)
