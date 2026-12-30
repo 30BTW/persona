@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/extmgr/botguard"
 )
 
 // allowEveryone opens chat to every member, at revision, and returns the new revision.
@@ -24,17 +25,28 @@ func (w *botWorld) allowEveryone(t *testing.T, rev int, chat string, hourly int)
 	return int(out["revision"].(float64))
 }
 
+// drain sends a message of the owner's and waits until it was handed over: what came before it is through the line.
+func (w *botWorld) drain(t *testing.T, id string) {
+	t.Helper()
+	w.send(t, botMessageEvent(id, "ou_me", "text", textContent("ping"), nil))
+	eventually(t, 5*time.Second, "the line drained", func() bool {
+		got := w.handed()
+		return len(got) > 0 && got[len(got)-1] == id
+	})
+}
+
 // takeGuest sends one @bot and returns the guest turn the assistant was given, once the line has drained.
 func (w *botWorld) takeGuest(t *testing.T, id, from, text, chat, thread string) assistantwire.FeishuGuestTurn {
 	t.Helper()
+	return w.takeGuestEvent(t, id, mentionEvent(id, from, text, chat, thread, "ou_bot"))
+}
+
+func (w *botWorld) takeGuestEvent(t *testing.T, id string, event []byte) assistantwire.FeishuGuestTurn {
+	t.Helper()
 	before := len(w.a.got(assistantwire.MethodFeishuGuest))
-	w.send(t, mentionEvent(id, from, text, chat, thread, "ou_bot"))
+	w.send(t, event)
 	drain := "dm_" + id
-	w.send(t, botMessageEvent(drain, "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "the line drained", func() bool {
-		got := w.handed()
-		return len(got) > 0 && got[len(got)-1] == drain
-	})
+	w.drain(t, drain)
 	// The drain does not fence the guest turn: botGuestMessage lets the next message through first, then reads the
 	// guest's name and calls the assistant. Wait for the turn itself.
 	eventually(t, 5*time.Second, "the guest turn reached the assistant", func() bool {
@@ -69,11 +81,7 @@ func TestGuestNeedsAStructuredMention(t *testing.T) {
 	w.api.botInfoFail = true
 	w.api.mu.Unlock()
 	w.send(t, mentionEvent("om_g3", "ou_s", "hi", topicChat, "omt_1", "ou_bot"))
-	w.send(t, botMessageEvent("om_g_dm", "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "drained", func() bool {
-		got := w.handed()
-		return len(got) > 0 && got[len(got)-1] == "om_g_dm"
-	})
+	w.drain(t, "om_g_dm")
 	if n := len(w.a.got(assistantwire.MethodFeishuGuest)); n != 0 {
 		t.Fatalf("a mention the bot could not own was taken %d times", n)
 	}
@@ -119,28 +127,11 @@ func TestGuestConversationKey(t *testing.T) {
 	if got := w.takeGuest(t, "om_k1", "ou_s", "one", topicChat, "omt_a").Conversation; got != "omt_a" {
 		t.Fatalf("thread: %s", got)
 	}
-	root := groupEvent("om_k2", "ou_s", "two", topicChat, "")
-	var ev map[string]any
-	_ = json.Unmarshal(root, &ev)
-	ev["event"].(map[string]any)["message"].(map[string]any)["root_id"] = "om_root"
-	ev["event"].(map[string]any)["message"].(map[string]any)["mentions"] = []any{map[string]any{"key": "@_user_1", "id": map[string]string{"open_id": "ou_bot"}}}
-	ev["event"].(map[string]any)["message"].(map[string]any)["content"] = textContent("@_user_1 two")
-	raw, _ := json.Marshal(ev)
-	before := len(w.a.got(assistantwire.MethodFeishuGuest))
-	w.send(t, raw)
-	w.send(t, botMessageEvent("om_k_dm", "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "drained", func() bool { g := w.handed(); return len(g) > 0 && g[len(g)-1] == "om_k_dm" })
-	eventually(t, 5*time.Second, "the root guest turn reached the assistant", func() bool {
-		return len(w.a.got(assistantwire.MethodFeishuGuest)) > before
-	})
-	got := w.a.got(assistantwire.MethodFeishuGuest)
-	if len(got) != before+1 {
-		t.Fatalf("root: the assistant got %d guest turns, want %d", len(got), before+1)
-	}
-	var turn assistantwire.FeishuGuestTurn
-	_ = json.Unmarshal(got[len(got)-1], &turn)
-	if turn.Conversation != "om_root" {
-		t.Fatalf("root: %s", turn.Conversation)
+	var root map[string]any
+	_ = json.Unmarshal(mentionEvent("om_k2", "ou_s", "two", topicChat, "", "ou_bot"), &root)
+	root["event"].(map[string]any)["message"].(map[string]any)["root_id"] = "om_root"
+	if got := w.takeGuestEvent(t, "om_k2", mustJSON(root)).Conversation; got != "om_root" {
+		t.Fatalf("root: %s", got)
 	}
 	if got := w.takeGuest(t, "om_k3", "ou_s2", "three", topicChat, "").Conversation; got != "om_k3" {
 		t.Fatalf("own message: %s", got)
@@ -158,8 +149,7 @@ func TestGuestCommandsStayTheOwners(t *testing.T) {
 	} {
 		w.send(t, mentionEvent(c.id, "ou_s", c.text, topicChat, "omt_1", "ou_bot"))
 	}
-	w.send(t, botMessageEvent("om_c_dm", "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "drained", func() bool { g := w.handed(); return len(g) > 0 && g[len(g)-1] == "om_c_dm" })
+	w.drain(t, "om_c_dm")
 	if n := len(w.a.got(assistantwire.MethodFeishuGuest)); n != 0 || len(w.settings().TopicChats) != 0 {
 		t.Fatalf("a guest command was taken: turns %d, chats %d", n, len(w.settings().TopicChats))
 	}
@@ -196,11 +186,7 @@ func TestGuestNeverTouchesOwnerRouting(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the guest hand-over never started")
 	}
-	w.send(t, botMessageEvent("om_dm", "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "the owner's message handed while the guest waits", func() bool {
-		got := w.handed()
-		return len(got) > 0 && got[len(got)-1] == "om_dm"
-	})
+	w.drain(t, "om_dm")
 	close(release)
 
 	for i := 0; i < 600; i++ {
@@ -287,8 +273,7 @@ func TestGuestRateLimits(t *testing.T) {
 	w.takeGuest(t, "om_l2", "ou_s", "two", topicChat, "omt_2")
 	before := w.api.total()
 	w.send(t, mentionEvent("om_l3", "ou_s", "three", topicChat, "omt_3", "ou_bot"))
-	w.send(t, botMessageEvent("om_l_dm", "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "drained", func() bool { g := w.handed(); return len(g) > 0 && g[len(g)-1] == "om_l_dm" })
+	w.drain(t, "om_l_dm")
 	// The drain does not fence the note: botGuestMessage lets the next message through first, then checks the limits,
 	// posts the note and audits the refusal after it. Wait for that audit row.
 	var refused []auditRow
@@ -304,10 +289,35 @@ func TestGuestRateLimits(t *testing.T) {
 	}
 	now = now.Add(time.Minute)
 	w.send(t, mentionEvent("om_l4", "ou_s", "four", topicChat, "omt_4", "ou_bot"))
-	w.send(t, botMessageEvent("om_l_dm2", "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "drained", func() bool { g := w.handed(); return len(g) > 0 && g[len(g)-1] == "om_l_dm2" })
+	w.drain(t, "om_l_dm2")
 	if rows := rowsWith(st.takeAudit(), auditBotGuestRefused); len(rows) != 0 {
 		t.Fatalf("a second note inside ten minutes was audited: %v", rows)
+	}
+}
+
+// The policy was tightened while a visitor's message was on its way: it ends without a word, and the settings page shows no
+// request. A message that is too long is told so before that.
+func TestGuestPolicyTightenedOnTheWayIsSilent(t *testing.T) {
+	needsLarkModule(t)
+	w := newBotWorld(t)
+	w.pair(t)
+	revision := w.allowEveryone(t, 0, topicChat, 20)
+	api, open := w.h.botAPI()
+	if code, out := w.groupPut(t, fmt.Sprintf(`{"revision":%d,"policy":{"mode":"owner_only"}}`, revision)); code != 200 {
+		t.Fatalf("tighten: %d %v", code, out)
+	}
+	for text, told := range map[string]bool{"hello": false, "/stop": false, strings.Repeat("x", 2001): true} {
+		var raw struct{ Event botcard.MessageEvent }
+		if err := json.Unmarshal(mentionEvent("om_t1", "ou_s", text, topicChat, "omt_1", "ou_bot"), &raw); err != nil {
+			t.Fatal(err)
+		}
+		before := w.api.total()
+		if w.h.botGuestMessage(api, open, raw.Event, func() {}); (w.api.total() != before) != told {
+			t.Fatalf("%d letters: %s", len(text), w.api.since(before))
+		}
+	}
+	if _, out := w.groupGet(t); len(out["recent_requests"].([]any)) != 0 {
+		t.Fatalf("requests: %v", out["recent_requests"])
 	}
 }
 
@@ -337,9 +347,9 @@ func TestGuestReplyIsAnchoredOnce(t *testing.T) {
 			t.Fatalf("accepted %v", bad)
 		}
 	}
-	w.h.bots.now = func() time.Time { return time.Now().Add(botGuestReplyFor + time.Minute) }
+	w.h.bots.now = func() time.Time { return time.Now().Add(botguard.GuestReplyFor + time.Minute) }
 	turn2 := w.takeGuest(t, "om_p2", "ou_s", "later", topicChat, "omt_2")
-	w.h.bots.now = func() time.Time { return time.Now().Add(2*botGuestReplyFor + time.Minute) }
+	w.h.bots.now = func() time.Time { return time.Now().Add(2*botguard.GuestReplyFor + time.Minute) }
 	if err := w.sendErr(assistantwire.FeishuText, map[string]any{"guest": string(turn2.ID), "text": "late"}); err == nil {
 		t.Fatal("a reply past its half hour was accepted")
 	}
@@ -432,10 +442,7 @@ func TestGuestAssistantAwayEndsTheSource(t *testing.T) {
 		return len(set.GuestSources) == 1 && set.GuestSources[0].Ended == "failed"
 	})
 	set := w.settings()
-	if len(set.GuestSources) != 1 || set.GuestSources[0].Ended != "failed" {
-		t.Fatalf("source: %+v", set.GuestSources)
-	}
-	if why := set.guestLimits(topicChat, "ou_s", set.GuestSources[0].Conv, time.Now()); why == "busy" {
+	if src := set.GuestSources[0]; botguard.GuestRefused(set.GuestSources, assistantwire.FeishuGuestSource{ChatID: topicChat, Conv: src.Conv, At: time.Now()}, 20) == botguard.GuestBusy {
 		t.Fatal("a failed turn still holds the thread")
 	}
 }

@@ -39,6 +39,12 @@ type Tenure struct {
 // FirstTenure is the tenure of a capability that never changed hands.
 func FirstTenure() Tenure { return Tenure{Owner: OwnerBuiltin, Generation: 1} }
 
+// Hold is the tenure a piece of work has to come from: Capability's owner now, or the work is refused.
+type Hold struct {
+	Capability string
+	Tenure     Tenure
+}
+
 // SuccessorDecl names the one verified extension that may take a capability over and the reserved
 // hub contribution it may provide. The composition root supplies every id; core writes none.
 type SuccessorDecl struct {
@@ -59,6 +65,20 @@ type Records interface {
 	RecordsGet(ctx context.Context, p wire.RecordsGetParams) (wire.RecordsGetResult, error)
 	RecordsScan(ctx context.Context, p wire.RecordsScanParams) (wire.RecordsScanResult, error)
 	RecordsCommit(ctx context.Context, p wire.RecordsCommitParams) (wire.RecordsCommitResult, error)
+}
+
+// SaveAsOwner saves settings from hold's owner alone; without values it only asks whether hold is the owner now. A nil hold
+// asks nothing. A store that cannot tell refuses. *db.DB can.
+func SaveAsOwner(ctx context.Context, store any, hold *Hold, values map[string]any) error {
+	if hold == nil {
+		return nil
+	}
+	if st, ok := store.(interface {
+		PutSettingsAsOwner(context.Context, Hold, map[string]any) error
+	}); ok {
+		return st.PutSettingsAsOwner(ctx, *hold, values)
+	}
+	return ErrNotOwner
 }
 
 // TenureReader reads a capability's saved tenure from the host store. *db.DB implements it.

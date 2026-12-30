@@ -36,7 +36,7 @@ import (
 )
 
 func (s *Service) claimChannelMessage(id, msg string) (bool, error) {
-	admission, err := s.channels().Admit(context.Background(), id, channel.Message{ID: msg}, "")
+	admission, err := s.channels().Admit(context.Background(), id, channel.Message{ID: msg}, "", 0)
 	return admission != nil, err
 }
 
@@ -538,7 +538,7 @@ func boundThread(s *Service, thread string) string {
 // threadBindingForTest is the place of a message that comes in now: it is taken, and called off before it is delivered.
 func (s *Service) threadBindingForTest(ctx context.Context, id string, m channel.Message) (channelpace.Binding, error) {
 	m.ID = cmp.Or(m.ID, fmt.Sprint("probe-", time.Now().UnixNano()))
-	a, err := s.channels().Admit(ctx, id, m, "")
+	a, err := s.channels().Admit(ctx, id, m, "", 0)
 	if err != nil {
 		return channelpace.Binding{}, err
 	}
@@ -602,7 +602,7 @@ func (s *Service) channelForward(ctx context.Context, id string, m channel.Messa
 
 // channelDeliver takes m and delivers it as ChannelReceive does, but waits until it is.
 func (s *Service) channelDeliver(ctx context.Context, id string, m channel.Message, action string) error {
-	a, err := s.channels().Admit(ctx, id, m, action)
+	a, err := s.channels().Admit(ctx, id, m, action, 0)
 	if a != nil {
 		a.Deliver()
 	}

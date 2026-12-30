@@ -9,7 +9,6 @@ import (
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // handlerHost is the thin root adapter for channelpace's handler flows: each
@@ -115,9 +114,9 @@ func (s *Service) ChannelReceive(ctx context.Context, p ChannelReceive) error {
 		}
 		return badRequest(err)
 	}
-	admission, err := s.channels().Admit(ctx, p.Channel, m, p.Action)
+	admission, err := s.channels().Admit(ctx, p.Channel, m, p.Action, p.OwnerGeneration)
 	if err != nil {
-		return &rpc.Error{Code: CodeTryAgain, Message: err.Error()}
+		return channelpace.CallError(err)
 	}
 	if admission == nil {
 		return nil

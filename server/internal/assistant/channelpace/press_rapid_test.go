@@ -2,6 +2,7 @@ package channelpace_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,8 +12,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
 	"pgregory.net/rapid"
 )
@@ -27,9 +30,11 @@ type asking struct {
 	at      time.Time // its step was asked
 	since   time.Time // it is away
 	answers map[string]string
-	message int  // the one with its buttons now
-	given   bool // an answer of the channel was taken
-	typed   bool // and it was typed
+	message int    // the one with its buttons now
+	given   bool   // an answer of the channel was taken
+	typed   bool   // and it was typed
+	last    string // the last answer typed, kept with its message and then not given: a stop there leaves it with the others
+	unsaid  bool   // a stop came between its end and its message: what that says is left open
 }
 
 // shown is a message with buttons: whose, for which step, and whether it says how that ended.
@@ -80,20 +85,36 @@ func (a *asking) reads(text string) bool {
 	return text == "1" || text == "2"
 }
 
-// However presses, typed answers, endings elsewhere, terminals that cannot be read for a while and restarts follow each other
-// or fall into one another, an asking of a question takes one answer at most, the one its owner gave last and whole; an old
-// button, one of another card and one that wants confirming give none; and a message whose question is over, or whose step is,
-// says so once and for good.
+func notOwner(err error) bool {
+	var re *rpc.Error
+	return errors.As(err, &re) && re.Code == assistantwire.CodeNotChannelOwner
+}
+
+// However presses, typed answers, endings elsewhere, terminals that cannot be read for a while, saves that fail and restarts
+// follow each other or fall into one another, an asking of a question takes one answer at most, the one its owner gave last and
+// whole; an old button, one of another card and one that wants confirming give none; and a message whose question is over, or
+// whose step is, says so once and for good. A restart goes on from what was saved last.
+//
+// Half of the runs are of a channel that can change hands, and does. What comes from an owner before the one now, or is still on
+// its way when its owner is asked for, is not given and is in no save, also not in one another channel makes next. A step that is
+// not kept is not taken and can be answered again, with the answers before it still there.
 func TestRapidPresses(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		type virtualTB struct{ *testing.T } // rapid must not read T.Deadline inside the bubble
-		rapid.Check(virtualTB{t}, func(rt *rapid.T) { rapidPresses(t, rt) })
+		for range 5 {                       // some of what falls into one another is rare
+			rapid.Check(virtualTB{t}, func(rt *rapid.T) { rapidPresses(t, rt) })
+		}
 	})
 }
 
 func rapidPresses(t *testing.T, rt *rapid.T) {
 	ctx := t.Context()
-	chat := newPressChat()
+	chat := &bookChat{pressChat: newPressChat(), id: buttonChat, owner: 1, at: map[string]func(){}}
+	if chat.owned = rapid.Bool().Draw(rt, "the channel can change hands"); chat.owned {
+		chat.id = channel.Feishu
+	}
+	chat.start(ctx)
+	defer func() { chat.manager.stop() }()
 	var book, all []*asking // the latest one last
 	var messages []*shown
 	type event struct {
@@ -151,7 +172,7 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 			accept(a, proto.Resolution{Answers: a.answers})
 		}
 	}
-	tell := func(e event) { channelpace.InteractionEnded(ctx, chat, e.ix, e.how, false) }
+	tell := func(e event) { chat.manager.book.CardEnded(ctx, chat.manager, e.ix, e.how, false) }
 	told := func(ix proto.Interaction) {
 		for _, a := range slices.Clone(book) {
 			if a.ix.ID == ix.ID && a.ix.CreatedAt.Equal(ix.CreatedAt) {
@@ -176,6 +197,75 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 		}
 	}
 
+	// from is the owner generation of the program that brings an answer: at times one from before.
+	from := func() int64 {
+		if chat.owned && rapid.IntRange(0, 7).Draw(rt, "a program from before") == 0 {
+			return chat.owner - 1
+		}
+		return chat.owner
+	}
+	// restart goes on from what the database has. The chat does not say again how a question ended when the manager stopped
+	// between the save and the message, and it learns once more of an end that an owner from before could not save.
+	restart := func() {
+		if !chat.manager.dead {
+			chat.manager.die()
+		}
+		chat.at = map[string]func(){}
+		kept := chat.kept()
+		for _, a := range all {
+			if has := hasAsk(kept, a.ix); has != a.booked {
+				if a.booked && a.state == "up" {
+					rt.Fatalf("the database has nothing of %v", a)
+				}
+				a.booked, a.unsaid = has, true
+			}
+		}
+		book = nil
+		for _, k := range kept {
+			book = append(book, all[slices.IndexFunc(all, func(a *asking) bool { return sameAsk(k, a.ix) })])
+		}
+		chat.start(ctx)
+		synctest.Wait()
+	}
+	// meanwhile has one of the things in what happen at one of the moments in places, and tells which did once it has.
+	meanwhile := func(places []string, what map[string][]string, before func()) (place, did *string) {
+		place, did = new(string), new(string)
+		at := rapid.SampledFrom(places).Draw(rt, "moment")
+		do := rapid.SampledFrom(what[at]).Draw(rt, "and then")
+		chat.at[at] = func() {
+			*place, *did = at, do
+			if before != nil {
+				before()
+			}
+			switch do {
+			case "handover":
+				chat.owner++
+			case "handover, and another channel saves":
+				chat.owner++
+				chat.manager.book.Save()
+			case "restart":
+				chat.manager.die()
+			case "failure":
+				if chat.unkept = at != atTaken; !chat.unkept {
+					chat.broken = errOutage
+				}
+			}
+		}
+		return place, did
+	}
+	const handover, saves = "handover", "handover, and another channel saves"
+	happens := func(at string, locked bool) (out []string) {
+		if chat.owned && at != atTaken || chat.owned && rapid.Bool().Draw(rt, "too late to matter") {
+			if out = append(out, handover); !locked {
+				out = append(out, saves)
+			}
+		}
+		if at == atKept || at == atPinned || at == atTaken {
+			out = append(out, "failure")
+		}
+		return append(out, "restart")
+	}
+
 	var press func(nested bool)
 	var typed func(nested bool)
 	press = func(nested bool) {
@@ -192,14 +282,37 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 			ids = (&asking{ix: a.ix, step: m.step}).buttons()
 		}
 		button, confirmed := rapid.SampledFrom(ids).Draw(rt, "button"), rapid.Bool().Draw(rt, "confirmed")
-		in := assistantwire.ChannelPress{Channel: buttonChat, MessageID: "m", Token: a.token, Button: button, Confirmed: confirmed, Action: "act"}
+		in := assistantwire.ChannelPress{Channel: chat.id, MessageID: "m", Token: a.token, Button: button, Confirmed: confirmed, Action: "act", OwnerGeneration: from()}
 		first := a.press(button, confirmed)
 		if rapid.IntRange(0, 9).Draw(rt, "the token of another chat") == 0 {
 			in.Token, first = channel.AskToken("otherchat", a.ix.ID, a.ix.CreatedAt), "over"
 		}
-		during := ""
+		if chat.owned && in.OwnerGeneration != chat.owner {
+			if out, err := chat.manager.book.Press(ctx, chat.manager, in); !notOwner(err) {
+				rt.Fatalf("a press from before is %+v, %v", out, err)
+			}
+			return
+		}
+		step := a.ix.Kind == proto.IxQuestion && !last(a) && !strings.HasSuffix(button, "dismiss") // not the last of several
+		during, place, did := "", new(string), new(string)
 		if !nested {
-			during = rapid.SampledFrom([]string{"", "", "", "press", "typed", "end", "end unsaid"}).Draw(rt, "meanwhile")
+			during = rapid.SampledFrom([]string{"", "", "", "press", "typed", "end", "end unsaid", "more", "more", "more", "more"}).Draw(rt, "meanwhile")
+		}
+		if during == "more" {
+			during = ""
+			places := []string{atRead, atTaken}
+			if step {
+				places = []string{atRead, atKept, atKept}
+			} else if chat.owned {
+				places = append(places, atGiven)
+			}
+			what := map[string][]string{}
+			for _, at := range places {
+				if what[at] == nil {
+					what[at] = happens(at, at == atKept)
+				}
+			}
+			place, did = meanwhile(places, what, nil)
 		}
 		ran, tries := false, chat.tries
 		if during != "" {
@@ -218,9 +331,24 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 				synctest.Wait()
 			}
 		}
-		got := string(channelpace.Press(ctx, chat, in).Status)
+		if f := chat.at[atGiven]; f != nil { // not as the press is let in
+			chat.at[atGiven] = func() { chat.at[atGiven] = f }
+		}
+		out, err := chat.manager.book.Press(ctx, chat.manager, in)
+		if err != nil {
+			rt.Fatalf("press of %s: %v", button, err)
+		}
+		got := string(out.Status)
 		chat.between = nil
 		synctest.Wait()
+		broken := chat.broken != nil
+		if !nested {
+			chat.broken, chat.unkept, chat.at = nil, false, map[string]func(){}
+		}
+		if chat.manager.dead { // before anything was saved or given
+			restart()
+			return
+		}
 		if ran && strings.HasPrefix(during, "end") && a.state == "up" {
 			if a.state = "ended"; during == "end" {
 				drop(a)
@@ -236,12 +364,16 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 			case ran && a.state == "ended" && a.booked && a.ix.Kind == proto.IxQuestion && !last(a) && !dismiss && slices.Contains(a.buttons(), button):
 				want = "answered" // the chat has not been told of the end: a step between counts, and the end follows
 			}
-			if want == "answered" {
+			switch {
+			case want != "answered":
+			case strings.HasPrefix(*did, handover) && *place != atTaken, broken && !step, *did == "failure" && *place == atKept && chat.owned:
+				want = "refused" // and it is as it was
+			default:
 				give(a, button)
 			}
 		}
 		if got != want {
-			rt.Fatalf("press of %s (confirmed %v, meanwhile %q) on %v at step %d: %s, want %s", button, confirmed, during, a, m.step, got, want)
+			rt.Fatalf("press of %s (confirmed %v, meanwhile %q, as %s %q) on %v at step %d: %s, want %s", button, confirmed, during, *place, *did, a, m.step, got, want)
 		}
 		if !ran && want != "answered" && chat.tries != tries {
 			rt.Fatalf("press of %s on %v is %s and sent an answer in", button, a, want)
@@ -250,15 +382,72 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 	typed = func(nested bool) {
 		chat.now = chat.now.Add(11 * time.Minute) // what ended before is no longer what a reply can be late for
 		text := rapid.SampledFrom([]string{"1", "2", "allow", "green"}).Draw(rt, "text")
+		by := from()
+		if chat.owned && by != chat.owner {
+			if _, err := chat.say(ctx, text, "act", by); !errors.Is(err, capabilitywire.ErrNotOwner) {
+				rt.Fatalf("typed under an owner from before: %v", err)
+			}
+			return
+		}
 		var lost []*asking // the chat finds that these ended
-		for _, a := range book {
-			if a.state == "ended" || (a.state == "away" || a.state == "moved") && chat.now.Sub(a.since) >= 24*time.Hour {
-				lost = append(lost, a)
+		look := func() {
+			lost = nil
+			for _, a := range book {
+				if a.state == "ended" || (a.state == "away" || a.state == "moved") && chat.now.Sub(a.since) >= 24*time.Hour {
+					lost = append(lost, a)
+				}
 			}
 		}
-		during := ""
+		look()
+		var to *asking // the question the words are for
+		choose := func() {
+			to = nil
+			for _, a := range slices.Backward(book) {
+				if slices.Contains(lost, a) {
+					continue
+				}
+				away := a.state == "away" || a.state == "moved"
+				if a.reads(text) || a.ix.Kind == proto.IxQuestion {
+					to = a
+					break
+				}
+				if !away {
+					break // the owner saw this one last, and it takes its buttons only
+				}
+			}
+		}
+		during, place, did := "", new(string), new(string)
 		if !nested && len(book) > 0 {
-			during = rapid.SampledFrom([]string{"", "", "press", "end", "end unsaid"}).Draw(rt, "meanwhile")
+			during = rapid.SampledFrom([]string{"", "", "press", "end", "end unsaid", "more", "more", "more", "more"}).Draw(rt, "meanwhile")
+		}
+		if during == "more" {
+			during = ""
+			places := []string{atRead, atPinned}
+			if choose(); to != nil && to.ix.Kind == proto.IxQuestion && last(to) {
+				if places = append(places, atTaken, atTaken, atTaken, atTaken); chat.owned {
+					places = append(places, atGiven)
+				}
+			}
+			what := map[string][]string{}
+			for _, at := range places {
+				if what[at] == nil {
+					what[at] = happens(at, at == atPinned)
+				}
+			}
+			what[atTaken] = append(what[atTaken], "press", "press", "press, and neither gets in", "press, and neither gets in")
+			place, did = meanwhile(places, what, func() {
+				if *place != atGiven && *place != atTaken {
+					return
+				}
+				choose()
+				if strings.HasPrefix(*did, "press") {
+					if *did != "press" {
+						chat.broken = errOutage
+					}
+					press(true)
+					synctest.Wait()
+				}
+			})
 		}
 		ran := false
 		var ending *asking
@@ -273,17 +462,37 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 				synctest.Wait()
 			}
 		}
-		_, err := channelpace.AnswerAsk(ctx, chat, channelpace.NewBinding(buttonChat, "", 0, 0, 0), channel.Message{Text: text}, text, "act", func(string) {}, nil)
-		chat.looked = nil
-		synctest.Wait()
+		state, err := chat.say(ctx, text, "act", by)
 		if err != nil {
 			rt.Fatalf("typed %q: %v", text, err)
+		}
+		chat.looked = nil
+		synctest.Wait()
+		broken := chat.broken != nil
+		if !nested {
+			chat.broken, chat.unkept, chat.at = nil, false, map[string]func(){}
+		}
+		ends := func(want assistantwire.ChannelAdmissionState) {
+			if got := state(); got != want {
+				rt.Fatalf("typed %q for %v, as %s %q: the message is %s, want %s", text, to, *place, *did, got, want)
+			}
+		}
+		answer := map[string]string{"1": "Red", "2": "Blue", "allow": "allow", "green": "green"}[text]
+		if chat.manager.dead {
+			restart() // what was not kept is taken up again
+			if *place == atGiven || *place == atTaken {
+				to.last = answer
+				ends(assistantwire.ChannelFailed)
+				return
+			}
+			look()
 		}
 		if ending != nil && during == "end" {
 			ending.state = "ended"
 			lost = append(lost, ending)
 		}
 		if !ran && len(book) == 0 {
+			ends(assistantwire.ChannelDelivered)
 			return
 		}
 		var late []*asking
@@ -293,22 +502,21 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 			}
 			drop(a)
 		}
-		var to *asking
-		for _, a := range slices.Backward(book) {
-			away := a.state == "away" || a.state == "moved"
-			if a.reads(text) || a.ix.Kind == proto.IxQuestion {
-				to = a
-				break
-			}
-			if !away {
-				break // the owner saw this one last, and it takes its buttons only
-			}
+		if *place != atGiven && *place != atTaken {
+			lost = nil
+			choose()
 		}
+		refused := strings.HasPrefix(*did, handover) && *place != atTaken
+		how := assistantwire.ChannelDelivered
 		if to != nil && !slices.ContainsFunc(late, func(l *asking) bool { return l.at.After(to.at) }) {
-			answer := map[string]string{"1": "Red", "2": "Blue", "allow": "allow", "green": "green"}[text]
 			switch {
 			case to.state == "moved":
 				drop(to)
+			case to.state == "away":
+			case refused || broken && *place == atTaken:
+				if how = assistantwire.ChannelFailed; *place == atGiven {
+					to.last = answer
+				}
 			case to.ix.Kind != proto.IxQuestion:
 			case !last(to):
 				advance(to, answer)
@@ -321,12 +529,13 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 				drop(to)
 			}
 		}
+		ends(how)
 		if ending != nil {
 			ending.state = "ended"
 		}
 	}
 	ask := func() {
-		n := rapid.IntRange(0, 5).Draw(rt, "number") // asked again under it, a question is of the same kind
+		n := rapid.SampledFrom([]int{0, 1, 2, 3, 4, 4, 5, 5, 5}).Draw(rt, "number") // asked again under it, a question is of the same kind
 		id := fmt.Sprintf("ix_%d", n)
 		if slices.ContainsFunc(all, func(a *asking) bool { return a.ix.ID == id && (a.state == "up" || a.state == "away") }) {
 			return
@@ -337,8 +546,10 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 			ix = proto.Interaction{ID: id, Kind: proto.IxScreen, Dialog: &screen.Dialog{Question: "Go on?", Options: []screen.Option{{Key: "k1", Label: "Yes"}, {Key: "k2", Label: "No"}}}}
 		case 3:
 			ix = choices(id, "A?")
-		case 4, 5:
+		case 4:
 			ix = choices(id, "A?", "B?", "C?")
+		case 5:
+			ix = choices(id, "A?", "B?")
 		}
 		ix.CreatedAt = chat.now
 		for _, a := range slices.Clone(book) { // asked anew: what is left of it is past
@@ -347,7 +558,7 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 			}
 		}
 		chat.up = append(chat.up, ix)
-		channelpace.InteractionFanout(ctx, chat, ix)
+		channelpace.InteractionFanout(ctx, chat.manager, ix)
 		a := &asking{ix: ix, state: "up", booked: true, at: chat.now, answers: map[string]string{}}
 		book, all = append(book, a), append(all, a)
 		drawn(a)
@@ -359,8 +570,19 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 		}
 		return of[rapid.IntRange(0, len(of)-1).Draw(rt, "of those "+state)]
 	}
+	var check func(after string)
 	steps := map[string]func(){
-		"ask": ask, "press": func() { press(false) }, "typed": func() { typed(false) },
+		"ask": ask, "press": func() { press(false) },
+		"typed": func() {
+			typed(false)
+			for range 2 { // one of several was answered: the next one is often answered right away
+				if len(book) == 0 || book[len(book)-1].step == 0 || rapid.IntRange(0, 3).Draw(rt, "later") == 0 {
+					break
+				}
+				check("typed")
+				typed(false)
+			}
+		},
 		"end": func() {
 			if a := pick("up"); a != nil {
 				quiet := rapid.Bool().Draw(rt, "said later")
@@ -380,13 +602,13 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 		},
 		"away": func() {
 			// Not while the chat still has an asking before it under its number: that one passes for away too until its end is told.
-			if a := pick("up"); a != nil && a.ix.Kind == proto.IxScreen && !slices.ContainsFunc(book, func(x *asking) bool { return x != a && x.ix.ID == a.ix.ID }) {
+			if a := pick("up"); a != nil && a.ix.Kind == proto.IxScreen && !slices.ContainsFunc(chat.kept(), func(k *channel.Ask) bool { return k.ID == a.ix.ID && !sameAsk(k, a.ix) }) {
 				gone(a.ix)
 				if a.state, a.since = "away", chat.now; chat.away == nil {
 					chat.away = map[string]bool{}
 				}
 				chat.away[a.ix.ID] = true
-				channelpace.InteractionAway(ctx, chat, a.ix)
+				chat.manager.book.CardAway(ctx, a.ix)
 			}
 		},
 		"back": func() {
@@ -395,7 +617,7 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 				again.ix.CreatedAt = chat.now
 				chat.up = append(chat.up, again.ix)
 				delete(chat.away, a.ix.ID)
-				channelpace.InteractionBack(ctx, chat, again.ix)
+				chat.manager.book.CardBack(ctx, chat.manager, again.ix)
 				a.state = "ended"
 				drop(a)
 				book, all = append(book, again), append(all, again)
@@ -408,16 +630,16 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 				a.state = "moved"
 			}
 		},
-		"a day": func() { chat.now = chat.now.Add(24 * time.Hour) },
-		"restart": func() {
-			raw, _ := json.Marshal(chat.asks)
-			chat.asks, chat.Ledger = nil, channelpace.Ledger{}
-			if err := json.Unmarshal(raw, &chat.asks); err != nil {
-				rt.Fatal(err)
+		"a day":   func() { chat.now = chat.now.Add(24 * time.Hour) },
+		"restart": restart,
+		"handover": func() {
+			if chat.owned {
+				chat.owner++
 			}
 		},
+		"another channel saves": func() { chat.manager.book.Save() },
 	}
-	check := func(after string) {
+	check = func(after string) {
 		synctest.Wait()
 		var got []string
 		for i, r := range chat.given {
@@ -450,18 +672,40 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 					says = append(says, text)
 				}
 			}
-			if len(says) != map[bool]int{true: 1}[m.over] {
+			if len(says) != map[bool]int{true: 1}[m.over] && !m.of.unsaid {
 				rt.Fatalf("after %s message %d of %v says %q, over %v", after, i+1, m.of, says, m.over)
 			}
 			if len(says) > 0 && (strings.HasPrefix(says[0], "Answered.") && !m.of.typed || strings.HasPrefix(says[0], "Done here") && !m.of.given) {
 				rt.Fatalf("message %d of %v says %q, and no such answer was taken", i+1, m.of, says[0])
 			}
 		}
-		if len(chat.asks) != len(book) {
-			rt.Fatalf("after %s the chat has %d asks, want %d", after, len(chat.asks), len(book))
+		waiting, kept := 0, chat.kept()
+		for _, a := range book {
+			if a.state == "up" || a.state == "ended" {
+				waiting++
+			}
+			if !hasAsk(kept, a.ix) {
+				rt.Fatalf("after %s the database has nothing of %v", after, a)
+			}
+		}
+		if got := chat.manager.book.Waiting(chat.id).Asks; got != waiting {
+			rt.Fatalf("after %s the chat has %d asks, want %d", after, got, waiting)
+		}
+		// What the database has of an asking is what was answered, and nothing that was refused.
+		for _, k := range kept {
+			a := all[slices.IndexFunc(all, func(a *asking) bool { return sameAsk(k, a.ix) })]
+			if at := k.Step; a.booked && at != a.step && (at != a.step+1 || !last(a) || a.last == "" && !a.given) {
+				rt.Fatalf("after %s the database has %v at step %d", after, a, at)
+			}
+			for i, q := range a.ix.Questions {
+				got, has := k.Answers[q.Question]
+				if want, given := a.answers[q.Question]; has && !(given && got == want) && !(i == a.step && got == a.last && got != "") || !has && i < a.step && a.booked {
+					rt.Fatalf("after %s the database has %v answered %q, want %q", after, a, k.Answers, a.answers)
+				}
+			}
 		}
 	}
-	names := []string{"ask", "ask", "ask", "press", "press", "press", "press", "press", "press", "typed", "typed", "end", "say", "away", "away", "back", "move on", "a day", "restart"}
+	names := []string{"ask", "ask", "ask", "press", "press", "press", "press", "press", "press", "typed", "typed", "typed", "typed", "typed", "typed", "end", "say", "away", "away", "back", "move on", "a day", "restart", "handover", "another channel saves"}
 	for range rapid.IntRange(15, 50).Draw(rt, "steps") {
 		chat.now = chat.now.Add(time.Second)
 		chat.quiet = rapid.Bool().Draw(rt, "endings are said later")
@@ -486,7 +730,8 @@ func rapidPresses(t *testing.T, rt *rapid.T) {
 			continue
 		}
 		for _, button := range (&asking{ix: m.of.ix, step: m.step}).buttons() {
-			if got := channelpace.Press(ctx, chat, assistantwire.ChannelPress{Channel: buttonChat, MessageID: "m", Token: m.of.token, Button: button, Confirmed: true, Action: "act"}).Status; got != "over" {
+			out, err := chat.manager.book.Press(ctx, chat.manager, assistantwire.ChannelPress{Channel: chat.id, MessageID: "m", Token: m.of.token, Button: button, Confirmed: true, Action: "act", OwnerGeneration: chat.owner})
+			if got := out.Status; err != nil || got != "over" {
 				rt.Fatalf("%s of %v once it is over: %s", button, m.of, got)
 			}
 		}

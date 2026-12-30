@@ -81,7 +81,7 @@ func TestChannelReceiveTopicBridgeRetriesUntilOldQueuesDrain(t *testing.T) {
 	dual.ID, dual.Text = "bridge", "cross-format delivery"
 	structured := dual
 	structured.ID, structured.Thread = "prior", ""
-	held, err := s.channels().Admit(t.Context(), "examplechat", structured, "")
+	held, err := s.channels().Admit(t.Context(), "examplechat", structured, "", 0)
 	if err != nil || held == nil {
 		t.Fatalf("reserve the old structured route: %v", err)
 	}
@@ -178,7 +178,7 @@ func (m routedManager) Admit(id string, msg channel.Message) (channelpace.Bindin
 }
 
 func (m routedManager) Deliver(id string, msg channel.Message) error {
-	admission, err := m.s.channels().Admit(context.Background(), id, msg, "")
+	admission, err := m.s.channels().Admit(context.Background(), id, msg, "", 0)
 	if err == nil {
 		admission.Deliver()
 	}
@@ -269,7 +269,7 @@ func TestBindFullSessionThread(t *testing.T) {
 			registerAssistantSession(f, "other")
 		case "queued":
 			// A message of that thread waits for its delivery.
-			if _, err := s.channels().Admit(t.Context(), "larkx", channel.Message{ID: "waiting", Text: "wait", Thread: "chat:root"}, ""); err != nil {
+			if _, err := s.channels().Admit(t.Context(), "larkx", channel.Message{ID: "waiting", Text: "wait", Thread: "chat:root"}, "", 0); err != nil {
 				t.Fatal(err)
 			}
 		case "offline", "unknown_device":

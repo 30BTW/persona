@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/testkit"
 )
 
 // These tests run the real manager on a real database. Only the open platform is made up: clients that note what they
@@ -266,9 +267,14 @@ func (s *outageStore) handTo(t testing.TB, owner capabilitywire.Owner) {
 	if _, err := s.ChangeCapabilityOwner(ctx, botCapability, held, owner, id, func(pgx.Tx) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
+	bar(owner == capabilitywire.OwnerExtension)
+}
+
+// bar says whether the built-in may start a connection.
+func bar(on bool) {
 	feishu.mu.Lock()
-	feishu.barred = owner == capabilitywire.OwnerExtension
-	feishu.mu.Unlock()
+	defer feishu.mu.Unlock()
+	feishu.barred = on
 }
 
 func start(t *testing.T, store extmgr.Store, change func(*extmgr.Options)) *world {
@@ -787,6 +793,151 @@ func TestANewHostTellsWhatItReadInTheEnd(t *testing.T) {
 	eventually(t, "the report of what it read", func() bool { return hub.last() == "cli_new" })
 }
 
+// saved is the owner the database has.
+func (s *outageStore) saved(t testing.TB) capabilitywire.Owner {
+	t.Helper()
+	held, err := s.DB.CapabilityTenure(context.Background(), botCapability)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return held.Owner
+}
+
+// A handover first ends the connection, then changes the owner; the way back connects once. Until the old connection has
+// ended the built-in is the owner still, with no client.
+func TestAHandoverEndsTheConnectionFirst(t *testing.T) {
+	store := openStore(t)
+	store.save(t, paired("cli_old"))
+	w := start(t, store, nil)
+	w.connected(1)
+	feishu.mu.Lock()
+	old := feishu.conns[0]
+	feishu.mu.Unlock()
+	feishu.stick()
+	done := make(chan error, 1)
+	go func() { done <- w.manager.SwitchBot(context.Background(), capabilitywire.OwnerExtension) }()
+	select {
+	case <-old.canceled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the connection was never told to end")
+	}
+	if store.saved(t) != capabilitywire.OwnerBuiltin || w.meetingClient() {
+		t.Fatal("the owner changed, or a client is left, while the connection is there")
+	}
+	if err := w.manager.SwitchBot(context.Background(), capabilitywire.OwnerExtension); err == nil {
+		t.Fatal("a second handover began")
+	}
+	bar(true)
+	feishu.release()
+	if err := <-done; err != nil || store.saved(t) != capabilitywire.OwnerExtension {
+		t.Fatalf("handed over: %v", err)
+	}
+	w.restarted()
+	w.unreachable("handed over")
+	if _, _, started, broken, _ := feishu.counts(); started != 1 || broken != 0 {
+		t.Fatalf("%d connections", started)
+	}
+
+	bar(false)
+	if err := w.manager.SwitchBot(context.Background(), capabilitywire.OwnerBuiltin); err != nil {
+		t.Fatal(err)
+	}
+	w.connected(1)
+	if err := w.call(assistantwire.FeishuText, map[string]any{"text": "hello"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A connection that does not end keeps the bot where it is.
+func TestAHandoverGivesUpOnAConnectionThatStays(t *testing.T) {
+	testkit.Slow(t, "waits the 10 s an old connection has to end")
+	store := openStore(t)
+	store.save(t, paired("cli_old"))
+	w := start(t, store, nil)
+	w.connected(1)
+	feishu.stick()
+	if err := w.manager.SwitchBot(t.Context(), capabilitywire.OwnerExtension); err == nil || store.saved(t) != capabilitywire.OwnerBuiltin {
+		t.Fatalf("%v, the owner is %s", err, store.saved(t))
+	}
+	feishu.release()
+	w.connected(1)
+	if _, most, _, _, _ := feishu.counts(); most != 1 {
+		t.Fatalf("%d connections at once", most)
+	}
+}
+
+// Only the host that has read the owner may change it.
+func TestAHandoverNeedsAHostThatHasReadTheOwner(t *testing.T) {
+	store := openStore(t)
+	store.save(t, paired("cli_old"))
+	w := start(t, store, nil)
+	w.connected(1)
+	refused := func(when string) {
+		t.Helper()
+		if err := w.manager.SwitchBot(t.Context(), capabilitywire.OwnerExtension); err == nil || store.saved(t) != capabilitywire.OwnerBuiltin {
+			t.Fatalf("%s: %v, the owner is %s", when, err, store.saved(t))
+		}
+	}
+	w.role(true)
+	refused("on standby")
+	store.fail.Store(true)
+	w.role(false)
+	refused("while the owner is unread")
+	store.fail.Store(false)
+	w.role(true)
+	w.role(false)
+	w.connected(1)
+
+	// The database changed since this host read it: nothing is overwritten, and what it says is read again.
+	store.handTo(t, capabilitywire.OwnerExtension)
+	if err := w.manager.SwitchBot(t.Context(), capabilitywire.OwnerExtension); !errors.Is(err, capabilitywire.ErrNotOwner) {
+		t.Fatalf("over another change: %v", err)
+	}
+	w.connected(0)
+	w.unreachable("another hub gave it away")
+}
+
+// The database makes a handover wait for a write under the old owner. The manager answers meanwhile.
+func TestAHandoverWaitsWithoutHoldingTheManager(t *testing.T) {
+	store := openStore(t)
+	store.save(t, paired("cli_old"))
+	store.handTo(t, capabilitywire.OwnerExtension)
+	w := start(t, store, nil)
+	eventually(t, "the settings", func() bool { return w.call(assistantwire.FeishuStatusGet, nil) == nil })
+	held, err := store.DB.CapabilityTenure(t.Context(), botCapability)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	err = store.AsCapabilityOwner(t.Context(), botCapability, held, func(pgx.Tx) error {
+		reads := store.reads.Load()
+		go func() { done <- w.manager.SwitchBot(context.Background(), capabilitywire.OwnerBuiltin) }()
+		eventually(t, "the handover to begin", func() bool { return w.call(assistantwire.FeishuStatusGet, nil) != nil })
+		for range 20 { // each is answered at once, or the write would never end
+			if w.meetingClient() {
+				t.Error("a client is there during a handover")
+			}
+		}
+		select {
+		case err := <-done:
+			t.Errorf("the owner changed under the write: %v", err)
+		default:
+		}
+		if got := store.reads.Load(); got != reads {
+			t.Errorf("the owner was read %d times during the handover", got-reads)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bar(false)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	w.connected(1)
+}
+
 // Whatever happens in whatever order: at most one connection, none while the extension has the bot, and no client while
 // the bot may not be used.
 func TestOneConnectionWhateverHappens(t *testing.T) {
@@ -842,7 +993,7 @@ func TestOneConnectionWhateverHappens(t *testing.T) {
 		check("start")
 
 		for range rapid.IntRange(2, 10).Draw(rt, "steps") {
-			switch did := rapid.SampledFrom([]string{"switch", "standby", "host", "elsewhere", "outage", "recover", "stick", "release"}).Draw(rt, "do"); did {
+			switch did := rapid.SampledFrom([]string{"switch", "standby", "host", "elsewhere", "hand over", "outage", "recover", "stick", "release"}).Draw(rt, "do"); did {
 			case "switch":
 				if unread || standby {
 					continue
@@ -890,6 +1041,24 @@ func TestOneConnectionWhateverHappens(t *testing.T) {
 				if !usable() && w.meetingClient() {
 					rt.Fatal("a new host has a client it may not use")
 				}
+				check(did)
+			case "hand over":
+				if standby || unread || stuck {
+					continue
+				}
+				eventually(rt, "the settings to be read", func() bool { return w.call(assistantwire.FeishuStatusGet, nil) == nil })
+				to := capabilitywire.OwnerExtension
+				if owner == to {
+					to = capabilitywire.OwnerBuiltin
+				}
+				if to == capabilitywire.OwnerBuiltin {
+					bar(false)
+				}
+				if err := w.manager.SwitchBot(context.Background(), to); err != nil {
+					rt.Fatalf("hand over to %s: %v", to, err)
+				}
+				owner, unread = to, store.fail.Load()
+				bar(to == capabilitywire.OwnerExtension)
 				check(did)
 			case "elsewhere": // another hub has it for a while
 				w.role(true)

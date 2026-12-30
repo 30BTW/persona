@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extmgr/botguard"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -412,7 +413,7 @@ func (h *Manager) botGroupMessage(api botport.Client, set FeishuBotSettings, ev 
 	// Apply the group's current policy before settings commands or any topic side effect.
 	if i := slices.IndexFunc(set.TopicChats, func(c BotChat) bool { return c.ChatID == msg.ChatID }); i >= 0 && set.TopicChats[i].RequireOwnerMention {
 		botID := h.botOpenID(api)
-		if !mentionsBot(msg.Mentions, botID) {
+		if !botguard.MentionsBot(msg.Mentions, botID) {
 			if botID != "" && topicAnswerOnlyCandidate(ev) {
 				h.handTopicAnswerOnly(api, ev, raw, since, pass)
 			}
@@ -453,7 +454,7 @@ func (h *Manager) botGroupMessage(api botport.Client, set FeishuBotSettings, ev 
 		// In an ordinary (non-topic) opted-in group, top-level messages carry no thread_id.
 		// Accept them only when the owner explicitly @-mentions the bot; replying with reply_in_thread
 		// turns that message into a thread for follow-up replies. Unmentioned messages stay silent.
-		if msg.MessageID == "" || !mentionsBot(msg.Mentions, h.botOpenID(api)) {
+		if msg.MessageID == "" || !botguard.MentionsBot(msg.Mentions, h.botOpenID(api)) {
 			return
 		}
 		from = assistantwire.FeishuFromGroupMention
@@ -590,7 +591,7 @@ func (h *Manager) botAIElsewhere(api botport.Client, set FeishuBotSettings, ev b
 		return // the bot cannot tell which @ is its own: nothing is taken
 	}
 	isBot := func(m botcard.Mention) bool { return m.ID.OpenID == botID }
-	if !mentionsBot(msg.Mentions, botID) {
+	if !botguard.MentionsBot(msg.Mentions, botID) {
 		return
 	}
 	if _, ok := botcard.AICommand(content.StripLeadingMentions(msg.Mentions, isBot)); !ok {

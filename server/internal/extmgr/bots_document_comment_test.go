@@ -111,8 +111,16 @@ func TestDocumentCommentOwnerMentionRepliesInPlace(t *testing.T) {
 		t.Fatal("posted the same document reply twice")
 	}
 	api, _ := w.h.botAPI()
-	target := larkcommentwire.Target{FileToken: "doc_example", CommentID: "comment_example"}
+	target := assistantwire.FeishuCommentTarget{FileToken: "doc_example", CommentID: "comment_example"}
 	if _, ok := w.h.reserveDocumentComment(api, "cli_test", target, "reply_example", "ou_me"); ok {
 		t.Fatal("a duplicate reply with a different event ID could reserve a new turn")
 	}
+	// What was kept over a day ago no longer counts as that comment.
+	w.h.bots.mu.Lock()
+	w.h.bots.set.GuestSources[0].At = w.h.bots.clock().Add(-25 * time.Hour)
+	w.h.bots.mu.Unlock()
+	deliver(official, "a-day-later", "ou_me", "ou_bot", true, now)
+	eventually(t, 5*time.Second, "the comment is taken again a day later", func() bool {
+		return len(w.a.got(assistantwire.MethodFeishuGuest)) == 2
+	})
 }

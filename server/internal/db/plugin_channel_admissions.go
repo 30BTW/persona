@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 )
 
 // ChannelAdmissionRef is the part of a pending receipt needed to rebuild its topic queue.
@@ -25,6 +26,8 @@ type ChannelAdmission struct {
 	Revision            int64
 	State               assistantwire.ChannelAdmissionState
 	Notice              string
+	// Hold, when set, is the owner this write has to come from. It is checked in the write's own transaction and not kept.
+	Hold *capabilitywire.Hold
 }
 
 type ChannelAdmissionNotice struct {
@@ -53,6 +56,10 @@ func (d *DB) InsertChannelAdmission(ctx context.Context, r ChannelAdmission, set
 	lease := d.writerLease.Load()
 	var seq int64
 	err = pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, func(tx pgx.Tx) error {
+		// The owner's row is locked before any other, as in every write under an owner.
+		if err := holdCapabilityTx(ctx, tx, r.Hold); err != nil {
+			return err
+		}
 		insertErr := tx.QueryRow(ctx, `INSERT INTO plugin_channel_admissions
 			(channel_id, message_id, topic_id, generation, idle_ttl, payload)
 			VALUES ($1, $2, $3, $4, $5, $6)
@@ -98,6 +105,9 @@ func (d *DB) ChannelAdmission(ctx context.Context, seq int64) (ChannelAdmission,
 // state together. A stale worker cannot replace a result or a newer checkpoint.
 func (d *DB) UpdateChannelAdmission(ctx context.Context, r ChannelAdmission, values map[string]any, expected map[string]int64) (bool, error) {
 	_, saved, err := d.settingsRevisionTransaction(ctx, expected, values, func(tx pgx.Tx) error {
+		if err := holdCapabilityTx(ctx, tx, r.Hold); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `UPDATE plugin_channel_admissions
 			SET generation = $3, checkpoint = $4, state = $5, notice = $6, revision = revision + 1,
 			    payload = CASE WHEN $5 = 'accepted' THEN payload END

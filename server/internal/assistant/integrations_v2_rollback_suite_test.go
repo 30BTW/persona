@@ -36,7 +36,7 @@ func TestChannelStorageAcrossLegacyWrite(t *testing.T) {
 	}
 
 	msg.ID, msg.Text = "pending", "Queue a follow-up."
-	pending, err := s.channels().Admit(ctx, id, msg, "")
+	pending, err := s.channels().Admit(ctx, id, msg, "", 0)
 	if err != nil || pending == nil {
 		t.Fatalf("queue follow-up: %v", err)
 	}
@@ -44,7 +44,7 @@ func TestChannelStorageAcrossLegacyWrite(t *testing.T) {
 	if row := channelReceipt(t, store, seq); row.State != assistantwire.ChannelAccepted || row.IdleTTL != 2*time.Hour {
 		t.Fatalf("queued receipt = %q with TTL %s", row.State, row.IdleTTL)
 	}
-	if _, err := s.channels().Admit(ctx, id, channel.Message{ID: "reserved", Text: "Never delivered.", Thread: "unbound"}, ""); err != nil || !s.storedThreadBindingForTest(id, "unbound").IsThread() {
+	if _, err := s.channels().Admit(ctx, id, channel.Message{ID: "reserved", Text: "Never delivered.", Thread: "unbound"}, "", 0); err != nil || !s.storedThreadBindingForTest(id, "unbound").IsThread() {
 		t.Fatalf("reserve unbound route: %v", err)
 	}
 	// Only its route matters: its message is over, so that the pending one is the only one delivered below.

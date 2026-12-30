@@ -563,7 +563,7 @@ func (s *Service) ChannelPress(ctx context.Context, decode func(any) error) (any
 	if err := decode(&in); err != nil {
 		return nil, err
 	}
-	return s.channels().Press(ctx, channelPorts{s}, in), nil
+	return s.channels().Press(ctx, channelPorts{s}, in)
 }
 
 // --- CommandPort ---

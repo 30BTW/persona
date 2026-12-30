@@ -42,6 +42,9 @@ type pressChat struct {
 	actions   []string
 	told      []string
 	between   func() // happens once, while a press is being read
+	giving    func() // happens once, as an answer goes in
+	// ended is told that a card ended, in place of this chat's own book.
+	ended func(ctx context.Context, ix proto.Interaction, how string)
 }
 
 func newPressChat(cards ...proto.Interaction) *pressChat {
@@ -115,6 +118,10 @@ func (c *pressChat) ResolveAt(ctx context.Context, _, id string, r proto.Resolut
 	if c.slow > 0 {
 		time.Sleep(c.slow) // sleep-ok: the synctest bubble's clock
 	}
+	if f := c.giving; f != nil {
+		c.giving = nil
+		f()
+	}
 	if c.broken != nil {
 		return assistantwire.InteractionResolveReceipt{}, c.broken
 	}
@@ -134,7 +141,11 @@ func (c *pressChat) ResolveAt(ctx context.Context, _, id string, r proto.Resolut
 		return assistantwire.InteractionResolveReceipt{OK: true}, nil
 	}
 	c.mu.Unlock()
-	channelpace.InteractionEnded(ctx, c, ix, "Done here", false)
+	if c.ended != nil {
+		c.ended(ctx, ix, "Done here")
+	} else {
+		channelpace.InteractionEnded(ctx, c, ix, "Done here", false)
+	}
 	return assistantwire.InteractionResolveReceipt{OK: true}, nil
 }
 
@@ -391,6 +402,168 @@ func TestSeveralQuestionsAreAskedInTurn(t *testing.T) {
 		want(t, "answers", c.given[0].Answers, map[string]string{"A?": "Red", "B?": "green", "C?": "Blue"})
 		want(t, "edits", len(c.edits), 3)
 	})
+}
+
+// The answer to one of several questions that is not kept, pressed or typed, leaves the question as it was: nothing more is
+// asked, and the same answer counts once it can be kept.
+func TestAStepThatIsNotKeptIsNotTaken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newPressChat(choices("ix_1", "A?", "B?", "C?"))
+		c.ask(t)
+		c.owned = true
+		unkept := errors.New("synthetic outage")
+		typed := func(fails error) error {
+			_, err := channelpace.AnswerAsk(t.Context(), c, channelpace.NewBinding(buttonChat, "", 0, 0, 0), channel.Message{Text: "green"}, "green", "act",
+				func(string) {}, func() error { return fails })
+			return err
+		}
+		same := func(what string, do func()) {
+			t.Helper()
+			before, _ := json.Marshal(c.asks)
+			cards, edits := len(c.cards), len(c.edits)
+			do()
+			synctest.Wait()
+			after, _ := json.Marshal(c.asks)
+			if string(before) != string(after) || len(c.cards) != cards || len(c.edits) != edits {
+				t.Fatalf("%s: %s became %s, %d messages, %d edits", what, before, after, len(c.cards)-cards, len(c.edits)-edits)
+			}
+		}
+		c.unkept = unkept
+		same("pressed", func() { want(t, "pressed", c.press(t, 0, "o0", false), "refused") })
+		c.unkept = nil
+		want(t, "pressed again", c.press(t, 0, "o0", false), "answered")
+		synctest.Wait()
+		same("typed", func() {
+			if err := typed(unkept); !errors.Is(err, unkept) {
+				t.Fatal(err)
+			}
+		})
+		if err := typed(nil); err != nil {
+			t.Fatal(err)
+		}
+		want(t, "last", c.press(t, 2, "q2_o1", false), "answered")
+		want(t, "answers", c.given[0].Answers, map[string]string{"A?": "Red", "B?": "green", "C?": "Blue"})
+	})
+}
+
+// The answer to the last question does not get through: the question stays at that step with what was answered before, and
+// the next press gives both answers.
+func TestALastAnswerThatFailsIsGivenAgainWhole(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newPressChat(choices("ix_1", "A?", "B?"))
+		c.ask(t)
+		want(t, "first", c.press(t, 0, "o0", false), "answered")
+		synctest.Wait()
+		c.broken = errors.New("synthetic outage")
+		want(t, "last, not given", c.press(t, 1, "q1_o0", false), "refused")
+		want(t, "step", c.asks[0].Step, 1)
+		want(t, "answers so far", c.asks[0].Answers, map[string]string{"A?": "Red"})
+		c.broken = nil
+		want(t, "last", c.press(t, 1, "q1_o1", false), "answered")
+		want(t, "given", c.given[0].Answers, map[string]string{"A?": "Red", "B?": "Blue"})
+	})
+}
+
+// The last question is answered in words, and with a button while that is on its way. Neither gets through: the answer before
+// it stays, and the last question alone is answered again.
+func TestTwoLastAnswersThatFailLoseNoOther(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newPressChat(choices("ix_1", "A?", "B?"))
+		c.ask(t)
+		want(t, "first", c.press(t, 0, "o0", false), "answered")
+		synctest.Wait()
+		c.broken = errors.New("synthetic outage")
+		c.giving = func() { want(t, "pressed meanwhile", c.press(t, 1, "q1_o0", false), "refused") }
+		if _, err := channelpace.AnswerAsk(t.Context(), c, channelpace.NewBinding(buttonChat, "", 0, 0, 0), channel.Message{Text: "2"}, "2", "act", func(string) {}, nil); err == nil {
+			t.Fatal("the typed answer got through")
+		}
+		want(t, "step", c.asks[0].Step, 1)
+		want(t, "answers so far", c.asks[0].Answers, map[string]string{"A?": "Red"})
+		c.broken = nil
+		want(t, "last", c.press(t, 1, "q1_o1", false), "answered")
+		want(t, "given", c.given[0].Answers, map[string]string{"A?": "Red", "B?": "Blue"})
+	})
+}
+
+// A question kept at its end, its last answer not given, as a manager that stopped there leaves it: the button's answer that
+// fails takes nothing away, and the next one, pressed or typed, is given with the answer before it.
+func TestAQuestionKeptAtItsEndIsStillAnswered(t *testing.T) {
+	for _, how := range []string{"pressed", "typed"} {
+		t.Run(how, func(t *testing.T) {
+			c := newPressChat(choices("ix_1", "A?", "B?"))
+			c.ask(t)
+			c.asks[0].Step, c.asks[0].Answers = 2, map[string]string{"A?": "Red", "B?": "Red"}
+			c.broken = errors.New("synthetic outage")
+			want(t, "not given", c.press(t, 0, "q1_o0", false), "refused")
+			c.broken = nil
+			if how == "pressed" {
+				want(t, "given", c.press(t, 0, "q1_o1", false), "answered")
+			} else if _, err := channelpace.AnswerAsk(t.Context(), c, channelpace.NewBinding(buttonChat, "", 0, 0, 0), channel.Message{Text: "2"}, "2", "act", func(string) {}, nil); err != nil {
+				t.Fatal(err)
+			}
+			want(t, "answers", c.given[0].Answers, map[string]string{"A?": "Red", "B?": "Blue"})
+		})
+	}
+}
+
+// awayAsked is the chat of a press that says when the press asks for the cards put away, with the book's lock let go.
+type awayAsked struct {
+	*pressChat
+	asked func()
+}
+
+func (c awayAsked) PutAwayIDs() map[string]bool {
+	defer c.asked()
+	return c.pressChat.PutAwayIDs()
+}
+
+// An answer that is not kept is taken back under the lock while the card is withdrawn, and whoever drops its ask reads which
+// card it was without the lock: nothing of that is written (-race).
+func TestAnAnswerIsTakenBackWhileItsCardIsWithdrawn(t *testing.T) {
+	unkept := errors.New("synthetic outage")
+	for name, read := range map[string]func(ctx context.Context, c *pressChat, a *channel.Ask, reading func()){
+		"caught up": func(ctx context.Context, _ *pressChat, a *channel.Ask, reading func()) {
+			reading()
+			channelpace.CatchUpDispatch(ctx, nil, []*channel.Ask{a}, nil, nil, func(proto.Interaction) {})
+		},
+		"pressed": func(ctx context.Context, c *pressChat, _ *channel.Ask, reading func()) {
+			channelpace.Press(ctx, awayAsked{c, reading}, assistantwire.ChannelPress{Channel: buttonChat, Token: c.cards[0].ask.Token, Button: "o0", Action: "act"})
+		},
+	} {
+		for _, how := range []string{"typed", "pressed"} {
+			t.Run(name+" while "+how, func(t *testing.T) {
+				for range 20 { // the race detector remembers a read only so long
+					c := newPressChat(choices("ix_1", "A?", "B?"))
+					c.ask(t)
+					c.owned, c.unkept = true, unkept
+					a, reading, done := c.asks[0], make(chan struct{}), make(chan struct{})
+					withdrawn := func() {
+						c.mu.Lock()
+						c.up = nil
+						c.mu.Unlock()
+						go func() {
+							defer close(done)
+							read(t.Context(), c, a, func() { close(reading) })
+						}()
+						<-reading // what it reads next, nothing orders before what the answer does
+					}
+					if how == "typed" {
+						c.looked = withdrawn
+						if _, err := channelpace.AnswerAsk(t.Context(), c, channelpace.NewBinding(buttonChat, "", 0, 0, 0), channel.Message{Text: "1"}, "1", "act", func(string) {}, func() error { return unkept }); !errors.Is(err, unkept) {
+							t.Fatal(err)
+						}
+					} else {
+						c.between = withdrawn
+						want(t, "not kept", c.press(t, 0, "o0", false), "refused")
+					}
+					<-done
+					if a.Step != 0 || len(a.Answers) != 0 || a.ID != "ix_1" {
+						t.Fatalf("left as %+v", a)
+					}
+				}
+			})
+		}
+	}
 }
 
 // Two presses on one of several questions at the same moment: the first counts, and the next question comes once.

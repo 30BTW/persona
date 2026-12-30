@@ -8,22 +8,38 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // askSlots is the state half of channelpace's ask ports over the book. It never leaves this package: a caller hands in
 // the other half, and gets the outcome.
-type askSlots struct{ b *Book }
+type askSlots struct {
+	b    *Book
+	from *capabilitywire.Hold // whom an answer has to come from; nil: the channel cannot change hands
+}
 
-func (s askSlots) Lock()                                 { s.b.mu.Lock() }
-func (s askSlots) Unlock()                               { s.b.mu.Unlock() }
-func (s askSlots) LoadState(ctx context.Context)         { s.b.loadStateLocked(ctx) }
-func (s askSlots) StateLoaded() bool                     { return s.b.stLoaded }
-func (s askSlots) Asks() []*channel.Ask                  { return s.b.st.Asks }
-func (s askSlots) SetAsks(a []*channel.Ask)              { s.b.st.Asks = a }
-func (s askSlots) NoteEndedLocked(a *channel.Ask)        { s.b.marks.NoteEnded(a, s.b.now()) }
-func (s askSlots) SaveStateLocked(context.Context) error { return s.b.saveStateLocked() }
+func (s askSlots) Lock()                          { s.b.mu.Lock() }
+func (s askSlots) Unlock()                        { s.b.mu.Unlock() }
+func (s askSlots) LoadState(ctx context.Context)  { s.b.loadStateLocked(ctx) }
+func (s askSlots) StateLoaded() bool              { return s.b.stLoaded }
+func (s askSlots) Asks() []*channel.Ask           { return s.b.st.Asks }
+func (s askSlots) SetAsks(a []*channel.Ask)       { s.b.st.Asks = a }
+func (s askSlots) NoteEndedLocked(a *channel.Ask) { s.b.marks.NoteEnded(a, s.b.now()) }
+func (s askSlots) Owned() bool                    { return s.from != nil }
+func (s askSlots) SaveStateLocked(ctx context.Context) error {
+	if !s.Owned() || !s.b.stLoaded {
+		return s.b.saveStateLocked()
+	}
+	return s.saveAsOwner(ctx, map[string]any{StateKey: s.b.st})
+}
+
+// saveAsOwner saves values from the owner alone, and without any only asks whether it is the owner now.
+func (s askSlots) saveAsOwner(ctx context.Context, values map[string]any) error {
+	return capabilitywire.SaveAsOwner(ctx, s.b.host.ChannelStore(), s.from, values)
+}
 func (s askSlots) BindingCurrent(r channelpace.Binding) bool {
 	return s.b.currentLocked(r)
 }
@@ -41,6 +57,13 @@ type askBook struct {
 	channelpace.AskPort
 }
 
+func (a askBook) ResolveAt(ctx context.Context, ch, askID string, r proto.Resolution, action string, expected *time.Time) (assistantwire.InteractionResolveReceipt, error) {
+	if err := a.saveAsOwner(ctx, nil); err != nil {
+		return assistantwire.InteractionResolveReceipt{}, err
+	}
+	return a.AskPort.ResolveAt(ctx, ch, askID, r, action, expected)
+}
+
 type askFlow struct {
 	askSlots
 	channelpace.AskSender
@@ -51,44 +74,59 @@ type pressBook struct {
 	channelpace.Presser
 }
 
+func (p pressBook) ResolveAt(ctx context.Context, ch, askID string, r proto.Resolution, action string, expected *time.Time) (assistantwire.InteractionResolveReceipt, error) {
+	return askBook{p.askSlots, p.Presser}.ResolveAt(ctx, ch, askID, r, action, expected)
+}
+
 // Answer takes message m as the answer to what waits in r's channel (channelpace.AnswerAsk). d is its delivery, nil
 // for none: it is pinned, at r's generation then, before an answer goes out that cannot go out twice.
 func (b *Book) Answer(ctx context.Context, p channelpace.AskPort, r channelpace.Binding, d *Delivery, m channel.Message, text, action string, reply func(string)) (bool, error) {
 	var pin func() error
+	slots := askSlots{b: b}
 	if d != nil {
+		slots.from = d.owner()
 		pin = func() error {
 			c := d.checkpoint
 			c.SingleUse = true
-			return d.checkpointAt(ctx, r.Generation(), c, nil)
+			var kept map[string]any
+			if slots.Owned() { // the owner's answer is kept with its receipt, or neither
+				kept = map[string]any{StateKey: b.st}
+			}
+			return d.checkpointAt(ctx, r.Generation(), c, kept, slots.from)
 		}
 	}
-	return channelpace.AnswerAsk(ctx, askBook{askSlots{b}, p}, r, m, text, action, reply, pin)
+	return channelpace.AnswerAsk(ctx, askBook{slots, p}, r, m, text, action, reply, pin)
 }
 
 // Ask asks card ix in channel id (channelpace.AskInChannel).
 func (b *Book) Ask(ctx context.Context, p channelpace.AskSender, id string, ix proto.Interaction) {
-	channelpace.AskInChannel(ctx, askFlow{askSlots{b}, p}, id, ix)
+	channelpace.AskInChannel(ctx, askFlow{askSlots{b: b}, p}, id, ix)
 }
 
-// Press takes the owner's press of a button (channelpace.Press).
-func (b *Book) Press(ctx context.Context, p channelpace.Presser, in assistantwire.ChannelPress) wire.ChannelPressResult {
-	return channelpace.Press(ctx, pressBook{askSlots{b}, p}, in)
+// Press takes the owner's press of a button (channelpace.Press). It counts when it comes from the channel's owner now; what
+// it saves and hands in asks again.
+func (b *Book) Press(ctx context.Context, p channelpace.Presser, in assistantwire.ChannelPress) (out wire.ChannelPressResult, err error) {
+	slots := askSlots{b: b, from: botport.ChannelHold(in.Channel, in.OwnerGeneration)}
+	if err := slots.saveAsOwner(ctx, nil); err != nil {
+		return out, channelpace.CallError(err)
+	}
+	return channelpace.Press(ctx, pressBook{slots, p}, in), nil
 }
 
 // CardEnded drops the asks of a card that is over (channelpace.InteractionEnded).
 func (b *Book) CardEnded(ctx context.Context, p channelpace.AskPort, ix proto.Interaction, how string, inChat bool) {
-	channelpace.InteractionEnded(ctx, askBook{askSlots{b}, p}, ix, how, inChat)
+	channelpace.InteractionEnded(ctx, askBook{askSlots{b: b}, p}, ix, how, inChat)
 }
 
 // CardAway keeps the asks of a card its computer put away (channelpace.InteractionAway).
 func (b *Book) CardAway(ctx context.Context, ix proto.Interaction) {
-	channelpace.InteractionAway(ctx, askBook{askSlots: askSlots{b}}, ix)
+	channelpace.InteractionAway(ctx, askBook{askSlots: askSlots{b: b}}, ix)
 }
 
 // CardBack has the asks of a card that is back wait for its answer again (channelpace.InteractionBack).
 func (b *Book) CardBack(ctx context.Context, p channelpace.AskSender, ix proto.Interaction) {
 	b.ScreenReopened(ix)
-	channelpace.InteractionBack(ctx, askFlow{askSlots{b}, p}, ix)
+	channelpace.InteractionBack(ctx, askFlow{askSlots{b: b}, p}, ix)
 }
 
 // ---- the marks of cards, pushes and follows ----

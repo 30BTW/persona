@@ -491,15 +491,10 @@ func (h *Manager) groupAccessView(ctx context.Context) assistantwire.FeishuGroup
 			v.Policy.GuestTools = slices.Clone(g.GuestTools)
 		}
 	}
-	for _, ask := range b.guestAsks {
-		req := assistantwire.FeishuGroupRequest{OpenID: assistantwire.FeishuOpenID(ask.OpenID),
-			ChatID: assistantwire.FeishuChatID(ask.ChatID), At: ask.At.Unix()}
-		if name := groupLabel(b.set.TopicChats, ask.ChatID); name != "" {
-			req.ChatName = name
-		}
-		v.RecentRequests = append(v.RecentRequests, req)
+	v.RecentRequests = append(v.RecentRequests, b.guestAsks...)
+	for i := range v.RecentRequests {
+		v.RecentRequests[i].ChatName = groupLabel(b.set.TopicChats, string(v.RecentRequests[i].ChatID))
 	}
-	missing := slices.Clone(b.guestAsks) // read after the lock is released, while noteGuestAsk may shift the original
 	b.mu.Unlock()
 	if h.connectors != nil {
 		for _, c := range h.connectors.All() {
@@ -514,7 +509,7 @@ func (h *Manager) groupAccessView(ctx context.Context) assistantwire.FeishuGroup
 			}
 		}
 	}
-	h.fillRequestNames(ctx, v.RecentRequests, missing)
+	h.fillRequestNames(ctx, v.RecentRequests)
 	return v
 }
 
@@ -543,29 +538,17 @@ func groupLabel(chats []BotChat, id string) string {
 	return ""
 }
 
-// fillRequestNames looks up at most five names the recent requests do not have yet. The owner asked for the page, so a
+// fillRequestNames looks up the names of at most five recent requests. The owner asked for the page, so a
 // stranger cannot make the hub call the open platform for them.
-func (h *Manager) fillRequestNames(ctx context.Context, reqs []assistantwire.FeishuGroupRequest, asks []botGuestAsk) {
+func (h *Manager) fillRequestNames(ctx context.Context, reqs []assistantwire.FeishuGroupRequest) {
 	api, _ := h.botAPI()
 	if api == nil {
 		return
 	}
-	looked := 0
-	for i := range reqs {
-		if looked >= 5 {
-			return
-		}
-		name := ""
-		if i < len(asks) {
-			name = asks[i].Name
-		}
-		if name == "" {
-			looked++
-			nctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			name = h.bots.names.ResolveWithLog(nctx, api, string(reqs[i].OpenID), func() time.Time { h.bots.mu.Lock(); defer h.bots.mu.Unlock(); return h.bots.clock() }, h.logf, func() string { return "" })
-			cancel()
-		}
-		reqs[i].Name = name
+	for i := range reqs[:min(len(reqs), 5)] {
+		nctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		reqs[i].Name = h.bots.names.ResolveWithLog(nctx, api, string(reqs[i].OpenID), func() time.Time { h.bots.mu.Lock(); defer h.bots.mu.Unlock(); return h.bots.clock() }, h.logf, func() string { return "" })
+		cancel()
 	}
 }
 

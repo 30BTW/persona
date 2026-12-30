@@ -277,16 +277,22 @@ func (d *DB) updateSettingTx(ctx context.Context, tx pgx.Tx, key string, edit fu
 // categories it sets, the launchers and what it replaced together, docs/assistant/model-profiles.md). Only keys of this
 // database's own: use PutSetting for a hub key.
 func (d *DB) PutSettings(ctx context.Context, values map[string]any) error {
-	if d.sets != HubSet && d.probationOverlay.active.Load() && !slices.ContainsFunc(slices.Collect(maps.Keys(values)), HealthSettingProtected) {
-		keys, raws, err := encodeSettings(values)
-		if err != nil {
-			return err
-		}
-		if d.probationOverlay.tryPutMany(keys, raws) {
-			return nil
-		}
+	if kept, err := d.putOnProbation(values); kept || err != nil {
+		return err
 	}
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error { return d.PutSettingsTx(ctx, tx, values) })
+}
+
+// putOnProbation keeps values in this process alone while it is on probation, and says whether it did.
+func (d *DB) putOnProbation(values map[string]any) (bool, error) {
+	if d.sets == HubSet || !d.probationOverlay.active.Load() || slices.ContainsFunc(slices.Collect(maps.Keys(values)), HealthSettingProtected) {
+		return false, nil
+	}
+	keys, raws, err := encodeSettings(values)
+	if err != nil {
+		return false, err
+	}
+	return d.probationOverlay.tryPutMany(keys, raws), nil
 }
 
 // PutSettingsTx writes several settings in the caller's transaction, with the same encoding and writer-lease checks.

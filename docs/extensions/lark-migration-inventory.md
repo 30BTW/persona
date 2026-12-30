@@ -117,7 +117,7 @@ Many of these files also serve other channels. The step covers only their Lark p
 | B-L03 | Incremental sync | extmgr/source_sync_alerts.go | Report a sync that stopped, from the sync connector's own health. |
 | B-L07 | Interaction receipts | extmgr/bots_document_comment.go, extmgr/bots_read.go, extmgr/todo_confirmations.go | Claim each document comment, group read and confirmation once. |
 | B-L08 | Meeting sessions | extmgr/bots_meeting_join.go | Admit only the signed-in owner's device before the meeting service acts. |
-| B-L10 | Thread bindings | extmgr/bots_group_access.go, extmgr/bots_guest.go, extmgr/bots_handoff.go, extmgr/bots_topics.go | Decide who may talk to the bot in a group, and keep guest, handoff and topic records with their chat. |
+| B-L10 | Thread bindings | extmgr/bots_group_access.go, extmgr/bots_guest.go, extmgr/botguard/guest.go, extmgr/bots_handoff.go, extmgr/bots_topics.go | Decide who may talk to the bot in a group, and keep guest, handoff and topic records with their chat. |
 | B-L11 | Workbench projections | extmgr/bots_nudge.go | Keep the nudge preference and its bounds. |
 | B-L12a | Chat dispatch | extmgr/bots_recall.go | Accept a recall only for the same bot, owner and chat. |
 | B-L12c | Push delivery | extmgr/bots_answer_files.go, extmgr/bots_view_links.go | Send a long answer as a file once and add short-lived view links to the owner's private cards. |

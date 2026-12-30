@@ -103,7 +103,7 @@ type FeishuBotSettings struct {
 	// GroupAccess is who else may @ the bot in a group (bots_group_access.go). nil is owner_only.
 	GroupAccess *botGroupAccess `json:"group_access,omitempty"`
 	// GuestSources are the non-owner @bot messages the hub took (bots_guest.go): each may get one reply.
-	GuestSources []botGuestSource `json:"guest_sources,omitempty"`
+	GuestSources []assistantwire.FeishuGuestSource `json:"guest_sources,omitempty"`
 	// MeetingJoinGen is the joining generation of the bot's meetings (meetingwire.Binding.Gen): one more every time
 	// joining meetings is turned on or off or is for another owner, kept in that same write (saveBotSettingsLocked).
 	// A wait, a join or a booking carries the generation it was made under, so none made before can join after it: a
@@ -244,10 +244,10 @@ type botHub struct {
 	// Recent source evidence distinguishes local cancellation from handoff.
 	recentMessages     map[botMessageRef]botMessageState
 	recentMessageOrder []botMessageRef
-	// guestTold is the chat a rate-limit note was last posted in, so a busy group hears it once per botGuestNoteEvery.
+	// guestTold is the chat a rate-limit note was last posted in, so a busy group hears it once per botguard.GuestNoteEvery.
 	guestTold map[string]time.Time
-	// guestAsks are the recent refused @bot requests, memory only, newest last, at most botGuestAsksKeep.
-	guestAsks []botGuestAsk
+	// guestAsks are the recent refused @bot requests, memory only, newest last, at most botguard.GuestAsksKeep.
+	guestAsks []assistantwire.FeishuGroupRequest
 	// answerFiles keeps prepared long replies across retries and hub restarts.
 	answerFiles botAnswerFiles
 	// viewLink caches a recently minted read-only view link token for owner DM cards (bots_view_links.go).
@@ -349,6 +349,10 @@ func (h *Manager) loadBotSettings(ctx context.Context) error {
 }
 
 func (h *Manager) saveBotSettingsLocked() error {
+	return h.putBotSettingsLocked(func(ctx context.Context) error { return h.store.PutSetting(ctx, botSettingsKey, h.bots.set) })
+}
+
+func (h *Manager) putBotSettingsLocked(put func(context.Context) error) error {
 	if !h.bots.loaded {
 		return errBotSettingsUnread
 	}
@@ -371,7 +375,7 @@ func (h *Manager) saveBotSettingsLocked() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := h.store.PutSetting(ctx, botSettingsKey, h.bots.set); err != nil {
+	if err := put(ctx); err != nil {
 		h.logf("bots: save settings: %v", err)
 		h.bots.set.Configure, h.bots.set.MeetingJoinGen = previousConfigure, previousGen
 		return err
@@ -478,12 +482,43 @@ func (h *Manager) followRole(member bool) bool {
 		return false
 	}
 	if !member && h.store != nil {
-		b.loaded, b.loadErr, b.owner = false, nil, capabilitywire.Tenure{}
-		b.reads++
+		b.unreadLocked()
 	}
 	h.roleMemberApplied.Store(member)
 	h.publishTargetLocked()
 	return true
+}
+
+// unreadLocked makes the settings and the owner be read again, and a read that began before void; b.mu is held.
+func (b *botHub) unreadLocked() {
+	b.loaded, b.loadErr, b.owner = false, nil, capabilitywire.Tenure{}
+	b.reads++
+}
+
+// SwitchBot makes to the bot's owner. Only a host that has read the owner may, and only from the one it read. The hub's own
+// connection ends first, and nobody reads the owner meanwhile. Whatever the database answered, the owner is what it says
+// afterwards. b.mu is free while the database waits for a write under the old owner.
+func (h *Manager) SwitchBot(ctx context.Context, to capabilitywire.Owner) error {
+	b := &h.bots
+	b.mu.Lock()
+	if !b.loaded || h.isMember() {
+		b.mu.Unlock()
+		return errBotSettingsUnread
+	}
+	held := b.owner
+	b.unreadLocked()
+	b.loading = true
+	b.mu.Unlock()
+	h.restartBot()
+	err := errBotSettingsUnread
+	if b.link.Current() == nil {
+		_, err = h.successorRule().Switch(ctx, h.store, "channel", held, to)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.loading = false
+	_ = h.loadBotsLocked(context.WithoutCancel(ctx)) // starts the connection again when the bot is still the hub's
+	return err
 }
 
 // restartBot publishes the new client and replaces the connection, whose end is waited for outside bots.mu.

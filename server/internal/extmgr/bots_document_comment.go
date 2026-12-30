@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/extmgr/botguard"
 	"github.com/nwverse/persona/server/internal/larkcommentwire"
 	"github.com/nwverse/persona/server/internal/larkmeetingwire"
 )
@@ -51,7 +52,7 @@ func (h *Manager) handleDocumentComment(api botport.Client, appID string, ev lar
 	if botID := h.botOpenID(api); botID == "" || botID != string(recipient) {
 		return
 	}
-	target := larkcommentwire.Target{FileToken: meta.FileToken, CommentID: ev.CommentID}
+	target := assistantwire.FeishuCommentTarget{FileToken: meta.FileToken, CommentID: ev.CommentID}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	comment, err := api.ReadDocumentComment(ctx, target, ev.ReplyID)
@@ -66,7 +67,7 @@ func (h *Manager) handleDocumentComment(api botport.Client, appID string, ev lar
 	doc, err := api.ReadSharedDoc(ctx, "", "docx", larkmeetingwire.DocToken(target.FileToken))
 	var question strings.Builder
 	question.WriteString("Question in the Feishu document comment:\n")
-	question.WriteString(clip(comment.Text, botGuestQuestionMax))
+	question.WriteString(clip(comment.Text, botguard.GuestQuestionMax))
 	if comment.Quote != "" {
 		question.WriteString("\n\nSelected passage:\n")
 		question.WriteString(clip(comment.Quote, 1200))
@@ -81,23 +82,23 @@ func (h *Manager) handleDocumentComment(api botport.Client, appID string, ev lar
 		return
 	}
 	turn := assistantwire.FeishuGuestTurn{
-		ID: assistantwire.FeishuGuestID(src.ID), ChatID: assistantwire.FeishuChatID(src.ChatID),
-		Conversation: src.Conv, Question: question.String(), ExpiresAt: src.At.Add(botGuestReplyFor),
+		ID: src.ID, ChatID: src.ChatID,
+		Conversation: src.Conv, Question: question.String(), ExpiresAt: src.At.Add(botguard.GuestReplyFor),
 	}
 	if err := h.callAssistantWaiting(assistantwire.MethodFeishuGuest, turn, nil, time.Now().Add(inboundWait), 20*time.Second); err != nil {
-		h.finishGuest(src.ID, "failed")
+		h.finishGuest(string(src.ID), "failed")
 		h.logf("bots: could not hand the document comment to the assistant")
 	}
 }
 
 // reserveDocumentComment binds delivery to one thread and persists the claim before starting the
 // isolated turn. Replayed notifications for the same reply cannot start another turn after restart.
-func (h *Manager) reserveDocumentComment(api botport.Client, appID string, target larkcommentwire.Target, replyID larkcommentwire.ReplyID, sender larkcommentwire.OpenID) (botGuestSource, bool) {
+func (h *Manager) reserveDocumentComment(api botport.Client, appID string, target assistantwire.FeishuCommentTarget, replyID larkcommentwire.ReplyID, sender larkcommentwire.OpenID) (assistantwire.FeishuGuestSource, bool) {
 	b := &h.bots
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !b.acceptBotEventLocked(api, appID) || b.set.Owner == nil || b.set.Owner.OpenID != string(sender) {
-		return botGuestSource{}, false
+		return assistantwire.FeishuGuestSource{}, false
 	}
 	now := b.clock().UTC()
 	fingerprint := sha256.Sum256([]byte(target.FileToken))
@@ -106,13 +107,12 @@ func (h *Manager) reserveDocumentComment(api botport.Client, appID string, targe
 		replyID = larkcommentwire.ReplyID(target.CommentID)
 	}
 	message := chat + ":" + string(target.CommentID) + ":" + string(replyID)
-	kept := guestKept(b.set.GuestSources, now)
-	if guestByMessage(kept, message) != nil || b.set.guestLimits(chat, string(sender), string(target.CommentID), now) != "" {
-		return botGuestSource{}, false
+	src := assistantwire.FeishuGuestSource{
+		ID: assistantwire.FeishuGuestID("bg_" + handoffHex(8)), ChatID: assistantwire.FeishuChatID(chat), MessageID: assistantwire.ChatMessageID(message), Conv: string(target.CommentID),
+		Sender: assistantwire.FeishuOpenID(sender), At: now, Document: &target,
 	}
-	src := botGuestSource{
-		ID: "bg_" + handoffHex(8), ChatID: chat, MessageID: message, Conv: string(target.CommentID),
-		Sender: string(sender), At: now, Document: &target,
+	if botguard.GuestRefused(botguard.GuestRecent(b.set.GuestSources, now), src, b.set.GroupAccess.perChatHourly()) != "" {
+		return assistantwire.FeishuGuestSource{}, false
 	}
-	return src, h.saveGuestSourceLocked(kept, src)
+	return src, h.saveGuestSourceLocked(src, h.saveBotSettingsLocked) == nil
 }

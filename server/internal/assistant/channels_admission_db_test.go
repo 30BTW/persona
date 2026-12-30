@@ -31,7 +31,7 @@ func TestPluginChannelRecoversCommittedAdmission(t *testing.T) {
 	before, _, _ := admissionChannelService(t, true, firstStore)
 	accepted, err := before.channels().Admit(t.Context(), "examplechat", channel.Message{
 		ID: "queued", Thread: "topic", Text: "Recover this message.", DefaultTags: []string{"recovered"}, MachineID: "worker",
-	}, "")
+	}, "", 0)
 	if err != nil || accepted == nil {
 		t.Fatalf("admission failed: %v", err)
 	}
@@ -482,7 +482,7 @@ func channelManagerForGroups(t *testing.T, gate *grouptest.AdmissionGate, aliase
 	t.Cleanup(func() { _ = s.channels().Unbound("examplechat") })
 	admit := func(id, thread string, tags ...string) grouptest.PendingTurn {
 		t.Helper()
-		a, err := s.channels().Admit(t.Context(), "examplechat", channel.Message{ID: id, Thread: thread, Text: "Request " + id, DefaultTags: tags}, "")
+		a, err := s.channels().Admit(t.Context(), "examplechat", channel.Message{ID: id, Thread: thread, Text: "Request " + id, DefaultTags: tags}, "", 0)
 		if err != nil || a == nil {
 			t.Fatalf("admit %q: %v", id, err)
 		}

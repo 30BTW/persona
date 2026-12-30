@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"pgregory.net/rapid"
@@ -240,4 +241,62 @@ func TestSettingWithTenureIsBothReads(t *testing.T) {
 	if held, err := d.SettingWithTenure(gone, key, capability, &got); err == nil || held != (capabilitywire.Tenure{}) || got.N != -1 {
 		t.Fatalf("a read that failed answered %+v %+v", got, held)
 	}
+}
+
+// TestSettingsFromTheirOwner: settings are saved from their own tenure alone, all of them or none, and the owner can change
+// as soon as that is over. Without values it is a question.
+func TestSettingsFromTheirOwner(t *testing.T) {
+	d, ctx := open(t), context.Background()
+	clearCapabilityOwners(t, d)
+	const capability, key = "example.capability", "example.owned"
+	t.Cleanup(func() { _, _ = d.pool.Exec(ctx, `DELETE FROM settings WHERE key = $1`, key) })
+	first, err := d.ChangeCapabilityOwner(ctx, capability, capabilitywire.FirstTenure(), capabilitywire.OwnerExtension, "example", func(pgx.Tx) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	hold := capabilitywire.Hold{Capability: capability, Tenure: first}
+	saved := func(want int) {
+		t.Helper()
+		var got int
+		if _, err := d.Setting(ctx, key, &got); err != nil || got != want {
+			t.Fatalf("saved %d, %v, want %d", got, err, want)
+		}
+	}
+	refused := func(name string, tenure capabilitywire.Tenure) {
+		t.Helper()
+		for _, values := range []map[string]any{nil, {key: 9}} {
+			if err := d.PutSettingsAsOwner(ctx, capabilitywire.Hold{Capability: capability, Tenure: tenure}, values); !errors.Is(err, capabilitywire.ErrNotOwner) {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+	}
+	for i, values := range []map[string]any{{key: 1}, nil} {
+		if err := d.PutSettingsAsOwner(ctx, hold, values); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	for name, other := range map[string]capabilitywire.Tenure{
+		"the built-in":       {Owner: capabilitywire.OwnerBuiltin, Generation: first.Generation},
+		"another generation": {Owner: first.Owner, Extension: first.Extension, Generation: first.Generation - 1},
+		"no generation":      {Owner: first.Owner, Extension: first.Extension},
+		"another extension":  {Owner: first.Owner, Extension: "other", Generation: first.Generation},
+	} {
+		refused(name, other)
+	}
+	saved(1)
+	d.EnableProbationOverlay(key)
+	t.Cleanup(d.DisableProbationOverlay)
+	if err := d.PutSettingsAsOwner(ctx, hold, map[string]any{key: 2}); err != nil {
+		t.Fatal(err)
+	}
+	saved(2)
+	d.DisableProbationOverlay()
+	saved(1)
+	soon, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := d.ChangeCapabilityOwner(soon, capability, first, capabilitywire.OwnerBuiltin, "", func(pgx.Tx) error { return nil }); err != nil {
+		t.Fatalf("the owner's row is still held: %v", err)
+	}
+	refused("an owner from before", first)
+	saved(1)
 }

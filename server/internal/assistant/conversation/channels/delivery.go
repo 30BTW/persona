@@ -12,6 +12,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -71,6 +73,17 @@ func (d *Delivery) Message() (m channel.Message, action string, err error) {
 	return p.Message, p.Action, err
 }
 
+// owner is whom an answer in the message has to come from, nil where the channel cannot change hands.
+func (d *Delivery) owner() *capabilitywire.Hold {
+	from := botport.ChannelHold(d.key.Channel(), 0)
+	if from != nil {
+		var p payload
+		_ = json.Unmarshal(d.row.Payload, &p) // unread, it came from nobody
+		from.Tenure.Generation = p.OwnerGeneration
+	}
+	return from
+}
+
 // Prepared is err of a message whose turn could not be prepared, to be tried again for a while when it may pass.
 func (d *Delivery) Prepared(err error) error {
 	if d.checkpoint.Turn != nil || d.checkpoint.SingleUse {
@@ -100,14 +113,15 @@ func (d *Delivery) Tell(text string) {
 // TellOnly has the owner told text alone once the message is delivered.
 func (d *Delivery) TellOnly(text string) { d.notice = text }
 
-// checkpointAt saves c, and values with it, for a message at generation of its thread. The book's lock is held.
-func (d *Delivery) checkpointAt(ctx context.Context, generation uint64, c checkpoint, values map[string]any) error {
+// checkpointAt saves c, and values with it, for a message at generation of its thread: from owner from alone, unless nil.
+// The book's lock is held.
+func (d *Delivery) checkpointAt(ctx context.Context, generation uint64, c checkpoint, values map[string]any, from *capabilitywire.Hold) error {
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return err
 	}
 	next := d.row
-	next.Generation, next.Checkpoint = generation, raw
+	next.Generation, next.Checkpoint, next.Hold = generation, raw, from
 	if _, err := d.write(ctx, next, values, nil); err != nil {
 		return err
 	}
@@ -123,7 +137,7 @@ func (b *Book) checkpoint(ctx context.Context, r channelpace.Binding, d *Deliver
 	}
 	c := d.checkpoint
 	change(&c)
-	return d.checkpointAt(ctx, r.Generation(), c, nil)
+	return d.checkpointAt(ctx, r.Generation(), c, nil, nil)
 }
 
 // PinTurn keeps turn, before it is sent, as what d sends from now on, with when its start's lease was issued.
@@ -153,6 +167,9 @@ func (d *Delivery) write(ctx context.Context, next db.ChannelAdmission, values m
 	saved, err := d.store.UpdateChannelAdmission(ctx, next, values, expected)
 	acknowledged := err == nil
 	if err != nil {
+		if errors.Is(err, capabilitywire.ErrNotOwner) {
+			return true, err // trying again changes nothing
+		}
 		if _, rollback := errors.AsType[*db.SettingsRollbackError](err); rollback {
 			return true, deliveryRetry{err}
 		}
@@ -170,7 +187,7 @@ func (d *Delivery) write(ctx context.Context, next db.ChannelAdmission, values m
 	if !saved {
 		return true, channelpace.ErrAdmissionChanged
 	}
-	next.Revision++
+	next.Revision, next.Hold = next.Revision+1, nil // the next write is not this owner's
 	d.row = next
 	return acknowledged, nil
 }

@@ -48,6 +48,9 @@ type AskBook interface {
 	SetAsks([]*channel.Ask)
 	NoteEndedLocked(*channel.Ask)
 	SaveStateLocked(ctx context.Context) error
+	// Owned says that the answers come from the owner of a channel that can change hands: SaveStateLocked saves for that owner
+	// alone, and an answer that is not saved is not taken.
+	Owned() bool
 	BindingCurrent(Binding) bool
 	EndedAsks(id string) []*channel.Ask    // that ended just now without being answered in the channel
 	ForgetEnded(id string, a *channel.Ask) // nil: all of them
@@ -201,12 +204,7 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 		reply(channel.AskHead(l, a) + why)
 		return true, nil
 	}
-	if singleUseCheckpoint != nil {
-		if err := singleUseCheckpoint(); err != nil {
-			b.Unlock()
-			return true, err
-		}
-	}
+	undo := takeBack(a)
 	// A question ask can sit at its final step while it is otherwise still pending: after a crash between ReadAnswer
 	// and its resolve, or while the final resolve is still in flight. ReadAnswer only says "answer it in the app"
 	// there, so step its last question back first, letting this reply finish it.
@@ -228,6 +226,18 @@ func AnswerAsk(ctx context.Context, b AskBook, binding Binding, m channel.Messag
 	if !done && again == "" {
 		a.At = b.Now() // asked now: what ended before this is not what a number answers
 		next = prepareNextAskLocked(l, a)
+	}
+	// Where the channel has an owner, the checkpoint keeps what the answer changed too, or neither.
+	if singleUseCheckpoint != nil {
+		err := error(NewRetry(errors.New("the channel state is being read again")))
+		if b.StateLoaded() || !b.Owned() {
+			err = singleUseCheckpoint()
+		}
+		if err != nil {
+			undo()
+			b.Unlock()
+			return true, err
+		}
 	}
 	askID, createdAt := a.ID, a.CreatedAt
 	_ = b.SaveStateLocked(ctx)

@@ -180,7 +180,7 @@ func (b *Book) Route(ctx context.Context, r channelpace.Binding, d *Delivery, ta
 	all := b.prefsWithLocked(r.Channel(), p)
 	checkpoint := d.checkpoint
 	checkpoint.RouteChanged = true
-	if err := d.checkpointAt(ctx, generation, checkpoint, map[string]any{Key: all}); err != nil {
+	if err := d.checkpointAt(ctx, generation, checkpoint, map[string]any{Key: all}, nil); err != nil {
 		// A lost COMMIT response can leave the in-memory generation behind.
 		b.loaded = false
 		return r, err

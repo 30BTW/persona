@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 
@@ -40,8 +41,8 @@ type Client interface {
 	Send(ctx context.Context, idType, id, msgType, content, uuid string) (string, error)
 	SendUser(ctx context.Context, openID, msgType, content, uuid string) (messageID, chatID string, err error)
 	Reply(ctx context.Context, messageID, msgType, content, uuid string, inThread bool) (string, error)
-	ReadDocumentComment(ctx context.Context, target larkcommentwire.Target, replyID larkcommentwire.ReplyID) (larkcommentwire.Comment, error)
-	ReplyDocumentComment(ctx context.Context, target larkcommentwire.Target, text string) (string, error)
+	ReadDocumentComment(ctx context.Context, target assistantwire.FeishuCommentTarget, replyID larkcommentwire.ReplyID) (larkcommentwire.Comment, error)
+	ReplyDocumentComment(ctx context.Context, target assistantwire.FeishuCommentTarget, text string) (string, error)
 	AnswerContent(ctx context.Context, text string) (msgType, content string, err error)
 	UploadImage(ctx context.Context, filename string, data []byte) (string, error)
 	React(ctx context.Context, messageID, emoji string) (string, error)
@@ -396,4 +397,16 @@ func NewMeetingService(host MeetingHost) MeetingService {
 		return svc
 	}
 	return NopMeetingService()
+}
+
+// ChannelHold is whom a call of channel id has to come from: the declared successor's extension, as the owner of generation.
+// A call that names no generation matches no owner. nil: the channel has no declared successor, and asks nothing.
+func ChannelHold(id string, generation int64) *capabilitywire.Hold {
+	for _, d := range SuccessorDeclarations() {
+		if d.Point == "channel" && string(d.ContributionID) == id {
+			return &capabilitywire.Hold{Capability: d.Capability,
+				Tenure: capabilitywire.Tenure{Owner: capabilitywire.OwnerExtension, Generation: generation, Extension: d.ExtensionID}}
+		}
+	}
+	return nil
 }

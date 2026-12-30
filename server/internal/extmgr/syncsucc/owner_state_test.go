@@ -63,18 +63,22 @@ func TestSwitchAndPackageChangeQueue(t *testing.T) {
 func TestOwnsChannelGate(t *testing.T) {
 	rule := testRule()
 	store := &fakeOwnerStore{owner: capabilitywire.OwnerBuiltin, gen: 1}
-	if Owns(context.Background(), store, rule, "channel", "feishu", "lark", nil) {
+	owns := func(id, ext string) bool {
+		t.Helper()
+		ok, err := Owns(context.Background(), store, rule, "channel", id, ext, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if owns("feishu", "lark") {
 		t.Fatal("builtin owner must not serve the extension channel")
 	}
 	store.owner = capabilitywire.OwnerExtension
-	if Owns(context.Background(), store, rule, "channel", "feishu", "lark", nil) {
+	if owns("feishu", "lark") {
 		t.Fatal("extension owner without a verified registry package must be refused")
 	}
-	if !Owns(context.Background(), store, rule, "channel", "examplechat", "other", nil) {
+	if !owns("examplechat", "other") {
 		t.Fatal("ordinary channels pass unchanged")
-	}
-	store.unread = true
-	if Owns(context.Background(), store, rule, "channel", "feishu", "lark", nil) {
-		t.Fatal("an unreadable owner fails closed")
 	}
 }

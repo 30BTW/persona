@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/extmgr/botguard"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -61,11 +62,7 @@ func TestGroupAccessDefaultIsOwnerOnly(t *testing.T) {
 	st.takeAudit()
 	before := w.api.total()
 	w.send(t, mentionEvent("om_guest0", "ou_stranger", "hi", topicChat, "omt_1", "ou_bot"))
-	w.send(t, botMessageEvent("om_guest_dm", "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "the owner's message handed", func() bool {
-		got := w.handed()
-		return len(got) > 0 && got[len(got)-1] == "om_guest_dm"
-	})
+	w.drain(t, "om_guest_dm")
 	if n := w.api.total(); n != before {
 		t.Fatalf("a dropped message called the open platform:\n%s", w.api.since(before))
 	}
@@ -130,11 +127,7 @@ func TestGroupAccessBlockedChatSilencesTheOwnerToo(t *testing.T) {
 	} {
 		w.send(t, ev)
 	}
-	w.send(t, botMessageEvent("om_b_dm", "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "the line drained", func() bool {
-		got := w.handed()
-		return len(got) > 0 && got[len(got)-1] == "om_b_dm"
-	})
+	w.drain(t, "om_b_dm")
 	if n := w.api.total(); n != before || len(w.handed()) != 1 || len(w.settings().TopicChats) != 1 {
 		t.Fatalf("a blocked chat still answered: calls %d (was %d), handed %v, chats %d",
 			n, before, w.handed(), len(w.settings().TopicChats))
@@ -245,7 +238,7 @@ func TestGroupAccessGoesWithTheOwner(t *testing.T) {
 		t.Fatal(code)
 	}
 	w.h.bots.mu.Lock()
-	w.h.bots.set.GuestSources = []botGuestSource{{ID: "bg_x", ChatID: "oc_a"}}
+	w.h.bots.set.GuestSources = []assistantwire.FeishuGuestSource{{ID: "bg_x", ChatID: "oc_a"}}
 	_ = w.h.saveBotSettingsLocked()
 	w.h.bots.mu.Unlock()
 	if code, _ := w.do(t, "DELETE", "/api/v1/bots/feishu/owner", ""); code != 200 {
@@ -265,7 +258,7 @@ func TestGroupAccessGoesWithTheApp(t *testing.T) {
 		t.Fatal(code)
 	}
 	w.h.bots.mu.Lock()
-	w.h.bots.set.GuestSources = []botGuestSource{{ID: "bg_x", ChatID: "oc_a"}}
+	w.h.bots.set.GuestSources = []assistantwire.FeishuGuestSource{{ID: "bg_x", ChatID: "oc_a"}}
 	_ = w.h.saveBotSettingsLocked()
 	w.h.bots.mu.Unlock()
 	if code, _ := w.do(t, "PUT", "/api/v1/bots/feishu", `{"app_id":"cli_other","app_secret":"another-secret"}`); code != 200 {
@@ -285,11 +278,7 @@ func TestGroupAccessRecentRequests(t *testing.T) {
 	w.send(t, mentionEvent("om_r1", "ou_stranger", "hi", topicChat, "omt_1", "ou_bot"))
 	w.send(t, mentionEvent("om_r2", "ou_stranger", "hi again", topicChat, "omt_1", "ou_bot"))
 	w.send(t, groupEvent("om_r3", "ou_stranger", "no mention", topicChat, "omt_1"))
-	w.send(t, botMessageEvent("om_r_dm", "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "the line drained", func() bool {
-		got := w.handed()
-		return len(got) > 0 && got[len(got)-1] == "om_r_dm"
-	})
+	w.drain(t, "om_r_dm")
 	if n := w.api.total(); n != before {
 		t.Fatalf("a refused message called the open platform: %s", w.api.since(before))
 	}
@@ -302,28 +291,20 @@ func TestGroupAccessRecentRequests(t *testing.T) {
 		t.Fatal(code)
 	}
 	w.send(t, mentionEvent("om_r4", "ou_blocked", "hi", topicChat, "omt_1", "ou_bot"))
-	w.send(t, botMessageEvent("om_r_dm2", "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "the line drained", func() bool {
-		got := w.handed()
-		return len(got) > 0 && got[len(got)-1] == "om_r_dm2"
-	})
+	w.drain(t, "om_r_dm2")
 	_, out = w.groupGet(t)
 	reqs, _ = out["recent_requests"].([]any)
 	if len(reqs) != 1 {
 		t.Fatalf("a blocked sender was recorded: %v", reqs)
 	}
-	for i := 0; i < botGuestAsksKeep+5; i++ {
+	for i := 0; i < botguard.GuestAsksKeep+5; i++ {
 		w.send(t, mentionEvent(fmt.Sprintf("om_m%d", i), fmt.Sprintf("ou_%d", i), "hi", topicChat, "", "ou_bot"))
 	}
-	w.send(t, botMessageEvent("om_r_dm3", "ou_me", "text", textContent("ping"), nil))
-	eventually(t, 5*time.Second, "the line drained", func() bool {
-		got := w.handed()
-		return len(got) > 0 && got[len(got)-1] == "om_r_dm3"
-	})
+	w.drain(t, "om_r_dm3")
 	_, out = w.groupGet(t)
 	reqs, _ = out["recent_requests"].([]any)
-	if len(reqs) != botGuestAsksKeep {
-		t.Fatalf("kept %d recent requests, want %d", len(reqs), botGuestAsksKeep)
+	if len(reqs) != botguard.GuestAsksKeep {
+		t.Fatalf("kept %d recent requests, want %d", len(reqs), botguard.GuestAsksKeep)
 	}
 }
 

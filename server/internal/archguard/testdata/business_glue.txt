@@ -29,7 +29,6 @@ server/internal/extmgr/bots.go FeishuBotConfig FeishuBotSettings
 server/internal/extmgr/bots_chat.go import:server/internal/larkcommentwire import:server/internal/larkmeetingwire
 server/internal/extmgr/bots_configure.go import:server/internal/larkmeetingwire
 server/internal/extmgr/bots_document_comment.go import:server/internal/larkcommentwire import:server/internal/larkmeetingwire
-server/internal/extmgr/bots_guest.go import:server/internal/larkcommentwire
 server/internal/extmgr/bots_meeting_join.go import:server/internal/larkmeetingwire
 server/internal/extmgr/bots_register.go import:server/internal/larksyncwire
 server/internal/extmgr/bots_tokens.go import:server/internal/larksyncwire larkTokenCalls.larkEndpoint larkTokenCalls.larkTenantToken larkTokenCalls.larkUserToken

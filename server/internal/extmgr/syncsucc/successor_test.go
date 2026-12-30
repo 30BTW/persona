@@ -21,6 +21,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv("SYNCSUCC_TEST_PLUGIN") == "" {
 		os.Exit(m.Run())
 	}
+	if at := os.Getenv("SYNCSUCC_TEST_SPEAKS"); at != "" {
+		_ = serve.Serve(context.Background(), os.Stdin, os.Stdout, speaking(at))
+		return
+	}
 	_ = serve.Serve(context.Background(), os.Stdin, os.Stdout, serve.Program{ID: "example", Version: "1.0.0",
 		Namespaces: map[string]serve.Handler{"lark_tokens": func(context.Context, string, json.RawMessage) (any, error) {
 			return wire.LarkTenantTokenResult{AccessToken: "synthetic", ExpiresIn: 7200}, nil

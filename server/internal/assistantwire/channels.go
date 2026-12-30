@@ -222,6 +222,8 @@ const (
 	// CodeTryAgain: the assistant could not take an owner's message now (what it needs of the hub did not answer):
 	// the hub hands it over again, as after a cut-off call.
 	CodeTryAgain = "try_again"
+	// CodeNotChannelOwner: the call came from a program that does not own the channel any more. Nothing was kept or answered.
+	CodeNotChannelOwner = "permission_denied"
 )
 
 // ChannelReceive is channels.receive's params.
@@ -230,6 +232,10 @@ type ChannelReceive struct {
 	Message json.RawMessage `json:"message"` // channel.Message
 	// Action is the owner's action: what answers a card with this message passes it (InteractionsResolve).
 	Action string `json:"action,omitempty"`
+	// OwnerGeneration is the capability owner's generation (capabilitywire.Tenure) the program that made the call was
+	// started under. Only the manager sets it, for a channel with a declared successor. It has nothing to do with the
+	// conversation generation a receipt keeps.
+	OwnerGeneration int64 `json:"owner_generation,omitempty"`
 }
 
 // ChannelMessageID is a chat app's id of a message sent to a plugin's channel.
@@ -243,6 +249,8 @@ type ChannelPress struct {
 	Button    string           `json:"button"`
 	Confirmed bool             `json:"confirmed,omitempty"`
 	Action    string           `json:"action"`
+	// OwnerGeneration is ChannelReceive's.
+	OwnerGeneration int64 `json:"owner_generation,omitempty"`
 }
 
 type ChannelChatID string

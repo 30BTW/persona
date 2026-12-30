@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/larkcommentwire"
 )
 
@@ -26,7 +27,7 @@ type documentCommentReply struct {
 	} `json:"content"`
 }
 
-func documentCommentPath(target larkcommentwire.Target) string {
+func documentCommentPath(target assistantwire.FeishuCommentTarget) string {
 	return "/open-apis/drive/v1/files/" + url.PathEscape(string(target.FileToken)) + "/comments"
 }
 
@@ -42,13 +43,13 @@ func commentReplyText(reply documentCommentReply) string {
 
 // ReadDocumentComment reads only the triggering comment, then pages replies when the notification
 // points past the batch response's embedded replies. The event provides identity, not comment text.
-func (c *Client) ReadDocumentComment(ctx context.Context, target larkcommentwire.Target, replyID larkcommentwire.ReplyID) (larkcommentwire.Comment, error) {
+func (c *Client) ReadDocumentComment(ctx context.Context, target assistantwire.FeishuCommentTarget, replyID larkcommentwire.ReplyID) (larkcommentwire.Comment, error) {
 	const query = "?file_type=docx&user_id_type=open_id"
 	base := documentCommentPath(target)
 	var batch struct {
 		Items []struct {
-			ID        larkcommentwire.CommentID `json:"comment_id"`
-			Quote     string                    `json:"quote"`
+			ID        assistantwire.FeishuCommentID `json:"comment_id"`
+			Quote     string                        `json:"quote"`
 			ReplyList struct {
 				Replies []documentCommentReply `json:"replies"`
 			} `json:"reply_list"`
@@ -99,7 +100,7 @@ func (c *Client) ReadDocumentComment(ctx context.Context, target larkcommentwire
 
 // ReplyDocumentComment writes a plain-text reply to the original thread. Drive does not supply
 // a write idempotency key, so an ambiguous transport failure is never retried as another post.
-func (c *Client) ReplyDocumentComment(ctx context.Context, target larkcommentwire.Target, text string) (string, error) {
+func (c *Client) ReplyDocumentComment(ctx context.Context, target assistantwire.FeishuCommentTarget, text string) (string, error) {
 	var body documentCommentReply
 	element := documentCommentElement{Type: "text_run"}
 	element.TextRun.Text = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(text)

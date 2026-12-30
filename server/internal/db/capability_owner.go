@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -65,22 +66,49 @@ func (d *DB) SettingWithTenure(ctx context.Context, key, capability string, out 
 // begin after the change are refused. The row is locked before any other table.
 func (d *DB) AsCapabilityOwner(ctx context.Context, capability string, held capabilitywire.Tenure, write func(pgx.Tx) error) error {
 	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `INSERT INTO capability_owners (capability, owner, generation) VALUES ($1, $2, $3)
-			ON CONFLICT (capability) DO NOTHING`, capability,
-			string(capabilitywire.OwnerBuiltin), capabilitywire.FirstTenure().Generation); err != nil {
+		if err := holdCapabilityTx(ctx, tx, &capabilitywire.Hold{Capability: capability, Tenure: held}); err != nil {
 			return err
-		}
-		var now capabilitywire.Tenure
-		if err := tx.QueryRow(ctx, `SELECT owner, generation, CASE WHEN owner = $2 THEN extension_id ELSE '' END
-			FROM capability_owners WHERE capability = $1 FOR SHARE`,
-			capability, string(capabilitywire.OwnerExtension)).
-			Scan(&now.Owner, &now.Generation, &now.Extension); err != nil {
-			return err
-		}
-		if now != held {
-			return capabilitywire.ErrNotOwner
 		}
 		return write(tx)
+	})
+}
+
+// holdCapabilityTx locks the owner's row until tx ends, and refuses unless hold is its tenure now. A nil hold asks nothing.
+func holdCapabilityTx(ctx context.Context, tx pgx.Tx, hold *capabilitywire.Hold) error {
+	if hold == nil {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO capability_owners (capability, owner, generation) VALUES ($1, $2, $3)
+		ON CONFLICT (capability) DO NOTHING`, hold.Capability,
+		string(capabilitywire.OwnerBuiltin), capabilitywire.FirstTenure().Generation); err != nil {
+		return err
+	}
+	var now capabilitywire.Tenure
+	if err := tx.QueryRow(ctx, `SELECT owner, generation, CASE WHEN owner = $2 THEN extension_id ELSE '' END
+		FROM capability_owners WHERE capability = $1 FOR SHARE`,
+		hold.Capability, string(capabilitywire.OwnerExtension)).
+		Scan(&now.Owner, &now.Generation, &now.Extension); err != nil {
+		return err
+	}
+	if now != hold.Tenure {
+		return capabilitywire.ErrNotOwner
+	}
+	return nil
+}
+
+// PutSettingsAsOwner is PutSettings from hold's owner: anyone else is refused in the same transaction. Without values it only
+// asks whether hold is the owner now. The row is free again when it returns.
+func (d *DB) PutSettingsAsOwner(ctx context.Context, hold capabilitywire.Hold, values map[string]any) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return d.AsCapabilityOwner(ctx, hold.Capability, hold.Tenure, func(tx pgx.Tx) error {
+		if len(values) == 0 {
+			return nil
+		}
+		if kept, err := d.putOnProbation(values); kept || err != nil {
+			return err
+		}
+		return d.PutSettingsTx(ctx, tx, values)
 	})
 }
 

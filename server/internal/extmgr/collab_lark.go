@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/collabport"
 	"github.com/nwverse/persona/server/internal/collabwire"
+	"github.com/nwverse/persona/server/internal/extmgr/botguard"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -311,7 +312,7 @@ func collabLarkWords(content botcard.Content, mentions []botcard.Mention, botID 
 	if botID == "" {
 		return "", false
 	}
-	mentioned := mentionsBot(mentions, botID)
+	mentioned := botguard.MentionsBot(mentions, botID)
 	stripped := content.StripLeadingMentions(mentions, func(m botcard.Mention) bool { return m.ID.OpenID == botID })
 	return collabport.LarkWords(stripped, mentioned)
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -17,6 +18,8 @@ type payload struct {
 	AcceptedAt time.Time `json:"accepted_at,omitzero"`
 	Message    channel.Message
 	Action     string
+	// OwnerGeneration is assistantwire.ChannelReceive's: an answer in the message counts only from that owner.
+	OwnerGeneration int64 `json:"owner_generation,omitempty"`
 }
 
 // Admission is a message taken, waiting for its turn in its thread.
@@ -34,6 +37,7 @@ type admitting struct {
 	st    AdmissionStore
 	prefs map[string]*prefs
 	state state
+	from  int64 // the owner generation the message came under
 }
 
 var (
@@ -42,13 +46,13 @@ var (
 )
 
 // Admit commits the receipt of a message, its queue payload and any changed aliases together. nil without an error is
-// a message taken before.
-func (b *Book) Admit(ctx context.Context, id string, m channel.Message, action string) (*Admission, error) {
+// a message taken before. from is the owner generation it came under, 0 where the channel cannot change hands.
+func (b *Book) Admit(ctx context.Context, id string, m channel.Message, action string, from int64) (*Admission, error) {
 	st, ok := b.admissionStore()
 	if !ok {
 		return nil, channelpace.ErrStateUnread
 	}
-	ticket, err := channelpace.Admit(ctx, &admitting{b: b, st: st}, id, m, action)
+	ticket, err := channelpace.Admit(ctx, &admitting{b: b, st: st, from: from}, id, m, action)
 	if err != nil || !ticket.Accepted() {
 		return nil, err
 	}
@@ -91,7 +95,7 @@ func (h *admitting) ResolveBinding(ctx context.Context, id string, m channel.Mes
 	return r, nil
 }
 func (h *admitting) Insert(ctx context.Context, id string, m channel.Message, action string, nextSeen []string, r channelpace.Binding) (int64, channelpace.Reservation, error) {
-	raw, err := json.Marshal(payload{Message: m, Action: action, AcceptedAt: time.Now().UTC()})
+	raw, err := json.Marshal(payload{Message: m, Action: action, AcceptedAt: time.Now().UTC(), OwnerGeneration: h.from})
 	if err != nil {
 		return 0, channelpace.Reservation{}, err
 	}
@@ -105,7 +109,7 @@ func (h *admitting) Insert(ctx context.Context, id string, m channel.Message, ac
 	reservation := h.b.bindings.Reserve(channelpace.NewBindingKey(id, topicID(r.Topic()), r.ChannelGeneration()))
 	seq, err := h.st.InsertChannelAdmission(ctx, db.ChannelAdmission{
 		ChannelAdmissionRef: db.ChannelAdmissionRef{Channel: id, Topic: r.Topic()},
-		MessageID:           m.ID, Generation: r.Generation(), IdleTTL: r.IdleTTL(), Payload: raw,
+		MessageID:           m.ID, Generation: r.Generation(), IdleTTL: r.IdleTTL(), Payload: raw, Hold: botport.ChannelHold(id, h.from),
 	}, values)
 	return seq, reservation, err
 }

@@ -94,7 +94,7 @@ func TestQueuedChannelDeliveryKeepsRouteAndTTLWhenProfileIsCold(t *testing.T) {
 		t.Fatal("could not seed a settled binding")
 	}
 	msg := channel.Message{ID: "in-flight", Text: "Continue the topic.", Thread: "opaque-topic"}
-	accepted, err := s.channels().Admit(t.Context(), "examplechat", msg, "")
+	accepted, err := s.channels().Admit(t.Context(), "examplechat", msg, "", 0)
 	if err != nil || accepted == nil {
 		t.Fatalf("admission: %v", err)
 	}

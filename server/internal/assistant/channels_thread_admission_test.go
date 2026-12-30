@@ -537,7 +537,7 @@ func TestChannelReceiveOldStartCannotBindNewGeneration(t *testing.T) {
 			}
 			var release sync.Once
 			defer release.Do(func() { close(h.release) })
-			old, err := s.channels().Admit(t.Context(), "examplechat", channel.Message{ID: "old", Owner: new(true), Text: "old account request", Thread: "same-key"}, "")
+			old, err := s.channels().Admit(t.Context(), "examplechat", channel.Message{ID: "old", Owner: new(true), Text: "old account request", Thread: "same-key"}, "", 0)
 			if err != nil {
 				t.Fatal(err)
 			}

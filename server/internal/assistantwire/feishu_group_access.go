@@ -127,5 +127,33 @@ type FeishuGuestTurn struct {
 	Tools        []string      `json:"tools"` // owner-listed read-only connector tools
 	KBScopeHash  string        `json:"kb_scope_hash,omitempty"`
 	Launcher     string        `json:"launcher,omitempty"`
-	ExpiresAt    time.Time     `json:"expires_at"` // At + botGuestReplyFor
+	ExpiresAt    time.Time     `json:"expires_at"` // At + botguard.GuestReplyFor
+}
+
+// FeishuFileToken and FeishuCommentID name a Feishu document and one of its comment threads.
+type (
+	FeishuFileToken string
+	FeishuCommentID string
+)
+
+// FeishuCommentTarget is one comment thread on a Feishu document.
+type FeishuCommentTarget struct {
+	FileToken FeishuFileToken `json:"file_token"`
+	CommentID FeishuCommentID `json:"comment_id"`
+}
+
+// FeishuGuestSource is one guest trigger, kept with the bot's settings: each may get one reply, under its own message. The
+// ids only: never a name, never the words. They are not among the owner's sources, which are capped and kept for 90 days.
+type FeishuGuestSource struct {
+	ID        FeishuGuestID        `json:"id"`
+	ChatID    FeishuChatID         `json:"chat_id"`
+	MessageID ChatMessageID        `json:"message_id"` // the trigger: the reply's only parent
+	Conv      string               `json:"conv"`       // thread id, else root id, else message id
+	Document  *FeishuCommentTarget `json:"document,omitempty"`
+	InThread  bool                 `json:"in_thread,omitempty"`
+	Sender    FeishuOpenID         `json:"sender"`
+	At        time.Time            `json:"at"`
+	Replies   int                  `json:"replies,omitempty"`
+	Cot       bool                 `json:"cot,omitempty"`   // its one agent message was created
+	Ended     string               `json:"ended,omitempty"` // posted | failed | no_reply | expired
 }

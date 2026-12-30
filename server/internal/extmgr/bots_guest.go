@@ -7,54 +7,20 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/extmgr/botguard"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/larkcommentwire"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// A guest trigger (docs/extensions/bots.md "Group access for teammates"). Each non-owner @bot the policy lets through is
-// kept here, not in AISources: that list is capped and holds the owner's /ai sources for 90 days, and guest traffic
-// would evict them. Each source may get one reply, under its own message.
+// A guest trigger (docs/extensions/bots.md "Group access for teammates"): the rules are botguard's, the record is
+// assistantwire.FeishuGuestSource. Here are the lock, the save and the calls.
 
-type botGuestSource struct {
-	ID        string                  `json:"id"` // "bg_" + 16 hex (handoffHex(8))
-	ChatID    string                  `json:"chat_id"`
-	MessageID string                  `json:"message_id"` // the trigger: the reply's only parent
-	Conv      string                  `json:"conv"`       // thread_id, else root_id, else message_id
-	Document  *larkcommentwire.Target `json:"document,omitempty"`
-	InThread  bool                    `json:"in_thread,omitempty"`
-	Sender    string                  `json:"sender"` // open id; never a name, never the words
-	At        time.Time               `json:"at"`
-	Replies   int                     `json:"replies,omitempty"`
-	Cot       bool                    `json:"cot,omitempty"`   // its one agent message was created
-	Ended     string                  `json:"ended,omitempty"` // posted | failed | no_reply | expired
-}
-
-const (
-	botGuestSourcesKeep    = 300
-	botGuestSourcesKeepFor = 24 * time.Hour   // the daily cap reads them
-	botGuestReplyFor       = 30 * time.Minute // a reply later than this is refused
-	botGuestRunningFor     = 10 * time.Minute // an unfinished turn counts as running, and its thread as busy
-	botGuestQuestionMax    = 2000             // runes
-	botGuestPerSenderHour  = 10
-	botGuestPerDay         = 200
-	botGuestRunning        = 3
-	botGuestNoteEvery      = 10 * time.Minute // one rate-limit note per chat
-	botGuestAsksKeep       = 20               // recent refused @bot requests, memory only
-	botGuestKeyPrefix      = "bg:"            // idempotency key of the reply
-)
-
-// botGuestAsk is one refused @bot, kept in memory so the owner can allow or block the person from the settings page.
-type botGuestAsk struct {
-	OpenID string
-	ChatID string
-	Name   string
-	At     time.Time
-}
+const botGuestKeyPrefix = "bg:" // idempotency key of the reply
 
 // botGuestMessage takes a group message from someone who is not the owner (bots_topics.go calls it and returns).
 // It never touches the owner's path: no handToAssistant, no feishu.message, no change of the owner's chat. It lets the
@@ -63,12 +29,12 @@ func (h *Manager) botGuestMessage(api botport.Client, set FeishuBotSettings, ev 
 	pass()
 	msg := ev.Message
 	sender := ev.Sender.SenderID.OpenID
-	switch set.guestAccess(sender, msg.ChatID) {
-	case botGuestBlockedUser, botGuestBlockedChat:
-		return
-	case botGuestOwnerOnly, botGuestChatNotAllowed, botGuestUserNotAllowed:
-		if mentionsBot(msg.Mentions, h.cachedBotOpenID()) {
-			h.noteGuestAsk(sender, msg.ChatID)
+	if why := set.guestAccess(sender, msg.ChatID); why != "" {
+		b := &h.bots
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		if botguard.MentionsBot(msg.Mentions, b.link.Info().OpenID) { // as start-up read it: a refused trigger costs no call
+			b.noteGuestAskLocked(why, sender, msg.ChatID)
 		}
 		return
 	}
@@ -76,95 +42,117 @@ func (h *Manager) botGuestMessage(api botport.Client, set FeishuBotSettings, ev 
 		return
 	}
 	content := botcard.ParseContent(msg.MessageType, msg.Content, msg.Mentions)
-	if content.Forward {
+	if content.Forward || !botguard.MentionsBot(msg.Mentions, h.botOpenID(api)) {
 		return
 	}
-	botID := h.botOpenID(api)
-	if botID == "" || !mentionsBot(msg.Mentions, botID) {
-		return
+	h.takeGuest(api, wire.ChannelMessage{ID: msg.MessageID, ChatID: msg.ChatID, TopicID: msg.ThreadID, TopicRoot: msg.RootID,
+		Guest: &wire.ChannelGuestIdentity{SenderID: sender}, Text: content.StripLeadingMentions(msg.Mentions, nil)},
+		h.saveBotSettingsLocked, func(run func()) { run() })
+}
+
+// programGuest is botGuestMessage for what the channel's program hands over, once its owner was asked for. own saves settings
+// as the owner the program was started under.
+func (h *Manager) programGuest(m wire.ChannelMessage, own func(context.Context, map[string]any) error) error {
+	b := &h.bots
+	b.mu.Lock()
+	err := h.loadBotsLocked(context.Background())
+	why := b.set.guestAccess(m.Guest.SenderID, m.ChatID)
+	if err == nil && why != "" {
+		b.noteGuestAskLocked(why, m.Guest.SenderID, m.ChatID)
 	}
-	question := strings.TrimSpace(content.StripLeadingMentions(msg.Mentions, nil))
-	if question == "" {
-		return
+	b.mu.Unlock()
+	if err != nil || why != "" {
+		return err
 	}
-	if strings.HasPrefix(question, "/") || strings.HasPrefix(question, "／") { // i18n-ignore: the full-width slash
-		return // /topics, /ai, /read, /stop and every other command stay the owner's
+	return h.takeGuest(nil, m, func() error {
+		return h.putBotSettingsLocked(func(ctx context.Context) error { return own(ctx, map[string]any{botSettingsKey: b.set}) })
+	}, func(run func()) { go run() })
+}
+
+// takeGuest takes a message of a visitor who may ask: kept by its ids first (save, under b.mu), and only then given to the
+// assistant, by start. An error means that it was not kept; a message that came before, or that the rules let nobody ask,
+// is over. api is nil when the bot is not the built-in's: the asker is told nothing then.
+func (h *Manager) takeGuest(api botport.Client, m wire.ChannelMessage, save func() error, start func(run func())) error {
+	text, sender := strings.TrimSpace(m.Text), m.Guest.SenderID
+	switch question, tooLong := botguard.GuestQuestion(text); {
+	case !question:
+		return nil
+	case tooLong:
+		h.guestNote(api, m, "hub-bots_chat.guest_too_long", "")
+		return nil
 	}
-	if utf8.RuneCountInString(question) > botGuestQuestionMax {
-		h.guestNote(api, msg.ChatID, msg.MessageID, msg.ThreadID != "", "hub-bots_chat.guest_too_long", "")
-		return
-	}
-	conv, inThread := guestConversation(msg.ThreadID, msg.RootID, msg.MessageID)
 	b := &h.bots
 	b.mu.Lock()
 	if err := h.loadBotsLocked(context.Background()); err != nil {
 		b.mu.Unlock()
-		return
+		return err
 	}
-	set = b.set.copy()
-	if set.guestAccess(sender, msg.ChatID) != "" || guestByMessage(set.GuestSources, msg.MessageID) != nil {
-		b.mu.Unlock()
-		return // the policy changed, or this message was already taken
+	set, src := b.set.copy(), botguard.GuestSource("bg_"+handoffHex(8), m, b.clock().UTC())
+	why := botguard.GuestTaken
+	if set.guestAccess(sender, m.ChatID) == "" { // else the policy changed since: over without a word
+		why = botguard.GuestRefused(set.GuestSources, src, set.GroupAccess.perChatHourly())
 	}
-	now := b.clock().UTC()
-	if why := set.guestLimits(msg.ChatID, sender, conv, now); why != "" {
-		b.mu.Unlock()
-		key := "hub-bots_chat.guest_rate_limited"
-		if why == "busy" {
-			key = "hub-bots_chat.guest_busy"
-		}
-		h.guestNote(api, msg.ChatID, msg.MessageID, msg.ThreadID != "", key, why)
-		return
-	}
-	src := botGuestSource{ID: "bg_" + handoffHex(8), ChatID: msg.ChatID, MessageID: msg.MessageID, Conv: conv,
-		InThread: inThread, Sender: sender, At: now}
-	if !h.saveGuestSourceLocked(guestKept(set.GuestSources, now), src) {
-		b.mu.Unlock()
-		return
-	}
-	mode := set.GroupAccess.Mode.Effective()
-	tools := append([]string(nil), set.GroupAccess.GuestTools...)
-	kbScope := set.groupKBScope(msg.ChatID)
-	if kbScope.Active() {
-		tools = append(tools, "kb_search", "kb_list", "kb_get")
-	}
-	var launcher string
-	if set.Handoff != nil {
-		launcher = set.Handoff.Launcher
+	var err error
+	if why == "" {
+		err = h.saveGuestSourceLocked(src, save)
 	}
 	b.mu.Unlock()
-
-	name := h.guestName(api, sender)
+	switch key := "hub-bots_chat.guest_rate_limited"; why {
+	case "":
+		if err != nil {
+			return err
+		}
+	case botguard.GuestTaken:
+		return nil
+	case botguard.GuestBusy:
+		key = "hub-bots_chat.guest_busy"
+		fallthrough
+	default:
+		h.guestNote(api, m, key, why)
+		return nil
+	}
 	h.audit(context.Background(), channel.Feishu, auditBotGuestTriggered, botChatActor(sender), map[string]any{
-		"chat_id": msg.ChatID, "guest_id": src.ID, "mode": string(mode), "in_thread": inThread,
+		"chat_id": m.ChatID, "guest_id": string(src.ID), "mode": string(set.GroupAccess.Mode.Effective()), "in_thread": src.InThread,
 	})
-	turn := assistantwire.FeishuGuestTurn{ID: assistantwire.FeishuGuestID(src.ID), ChatID: assistantwire.FeishuChatID(msg.ChatID),
-		Conversation: conv, SenderName: name, Question: question, Tools: tools, KBScopeHash: kbScopeHash(kbScope),
-		Launcher: launcher, ExpiresAt: now.Add(botGuestReplyFor)}
+	turn := assistantwire.FeishuGuestTurn{ID: src.ID, ChatID: src.ChatID,
+		Conversation: src.Conv, Question: text, Tools: append([]string(nil), set.GroupAccess.GuestTools...), ExpiresAt: src.At.Add(botguard.GuestReplyFor)}
+	kbScope := set.groupKBScope(m.ChatID)
+	if turn.KBScopeHash = kbScopeHash(kbScope); kbScope.Active() {
+		turn.Tools = append(turn.Tools, "kb_search", "kb_list", "kb_get")
+	}
+	if set.Handoff != nil {
+		turn.Launcher = set.Handoff.Launcher
+	}
+	start(func() { h.runGuest(api, m, turn) })
+	return nil
+}
+
+// runGuest gives a kept question to the assistant.
+func (h *Manager) runGuest(api botport.Client, m wire.ChannelMessage, turn assistantwire.FeishuGuestTurn) {
+	defer h.containPanic()
+	if api != nil {
+		turn.SenderName = h.guestName(api, m.Guest.SenderID)
+	}
 	if err := h.callAssistantWaiting(assistantwire.MethodFeishuGuest, turn, nil, time.Now().Add(inboundWait), 20*time.Second); err != nil {
-		h.finishGuest(src.ID, "failed")
-		h.logf("bots: guest %s: %v", src.ID, err)
+		h.finishGuest(string(turn.ID), "failed")
+		h.logf("bots: guest %s: %v", turn.ID, err)
 		var re *rpc.Error
 		if errors.As(err, &re) && re.Code == assistantwire.CodeGuestBusy {
-			h.guestNote(api, msg.ChatID, msg.MessageID, msg.ThreadID != "", "hub-bots_chat.guest_busy", "busy")
+			h.guestNote(api, m, "hub-bots_chat.guest_busy", botguard.GuestBusy)
 		}
 	}
 }
 
-// saveGuestSourceLocked keeps a bounded record of replies the bot may send. b.mu is held.
-func (h *Manager) saveGuestSourceLocked(kept []botGuestSource, src botGuestSource) bool {
+// saveGuestSourceLocked keeps src, a reply the bot may send, by save. b.mu is held.
+func (h *Manager) saveGuestSourceLocked(src assistantwire.FeishuGuestSource, save func() error) error {
 	b := &h.bots
-	kept = append(kept, src)
-	if len(kept) > botGuestSourcesKeep {
-		kept = kept[len(kept)-botGuestSourcesKeep:]
-	}
 	before := b.set.GuestSources
-	b.set.GuestSources = kept
-	if err := h.saveBotSettingsLocked(); err != nil {
+	b.set.GuestSources = botguard.GuestKept(before, src)
+	err := save()
+	if err != nil {
 		b.set.GuestSources = before
-		return false
 	}
-	return true
+	return err
 }
 
 // guestName resolves a guest sender's display name via NameCache, returning "" when unreadable.
@@ -175,152 +163,47 @@ func (h *Manager) guestName(api botport.Client, sender string) string {
 	return b.names.ResolveWithLog(ctx, api, sender, func() time.Time { b.mu.Lock(); defer b.mu.Unlock(); return b.clock() }, h.logf, func() string { return "" })
 }
 
-// guestConversation is the conversation key: the thread, else the root, else the message itself.
-func guestConversation(threadID, rootID, messageID string) (string, bool) {
-	if threadID != "" {
-		return threadID, true
-	}
-	if rootID != "" {
-		return rootID, false
-	}
-	return messageID, false
-}
-
-// mentionsBot says whether one of the structured mentions is the bot's own open id, the same test as a group's
-// require_owner_mention (#10238).
-func mentionsBot(mentions []botcard.Mention, botID string) bool {
-	if botID == "" {
-		return false
-	}
-	for _, m := range mentions {
-		if m.ID.OpenID == botID {
-			return true
-		}
-	}
-	return false
-}
-
-// cachedBotOpenID is the bot's open id as start-up read it, without a call. A refused trigger must cost none.
-func (h *Manager) cachedBotOpenID() string {
-	b := &h.bots
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return h.bots.link.Info().OpenID
-}
-
-func guestByMessage(list []botGuestSource, messageID string) *botGuestSource {
-	for i := range list {
-		if list[i].MessageID == messageID {
-			return &list[i]
-		}
-	}
-	return nil
-}
-
-// guestKept drops sources older than botGuestSourcesKeepFor.
-func guestKept(list []botGuestSource, now time.Time) []botGuestSource {
-	out := make([]botGuestSource, 0, len(list))
-	for _, s := range list {
-		if now.Sub(s.At) <= botGuestSourcesKeepFor {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-// guestLimits says why a trigger may not run now: busy (this conversation still answers), chat (the chat's hour),
-// sender (the sender's hour), day (the day) or running (too many at once). "" when it may.
-func (s FeishuBotSettings) guestLimits(chatID, sender, conv string, now time.Time) string {
-	hourly, senderHour, day, running := 0, 0, 0, 0
-	cap := botGuestPerChatHourDefault
-	if s.GroupAccess != nil {
-		cap = s.GroupAccess.perChatHourly()
-	}
-	for _, g := range s.GuestSources {
-		age := now.Sub(g.At)
-		if g.Ended == "" && age < botGuestRunningFor && g.ChatID == chatID && g.Conv == conv {
-			return "busy"
-		}
-		if g.ChatID == chatID && age < time.Hour {
-			hourly++
-		}
-		if g.Sender == sender && age < time.Hour {
-			senderHour++
-		}
-		if age < botGuestSourcesKeepFor {
-			day++
-		}
-		if g.Ended == "" && age < botGuestRunningFor {
-			running++
-		}
-	}
-	switch {
-	case hourly >= cap:
-		return "chat"
-	case senderHour >= botGuestPerSenderHour:
-		return "sender"
-	case day >= botGuestPerDay:
-		return "day"
-	case running >= botGuestRunning:
-		return "running"
-	}
-	return ""
-}
-
-// guestNote posts at most one note per chat per botGuestNoteEvery, under the trigger and never into the chat, and
-// audits the refusal only when the note is sent.
-func (h *Manager) guestNote(api botport.Client, chatID, messageID string, inThread bool, key, reason string) {
+// guestNote posts at most one note per chat per botguard.GuestNoteEvery, under the trigger and never into the chat, and
+// audits the refusal only when the note is sent. Without api there is no note, only the audit.
+func (h *Manager) guestNote(api botport.Client, m wire.ChannelMessage, key, reason string) {
 	b := &h.bots
 	b.mu.Lock()
 	now := b.clock()
 	if b.guestTold == nil {
 		b.guestTold = map[string]time.Time{}
 	}
-	if last, ok := b.guestTold[chatID]; ok && now.Sub(last) < botGuestNoteEvery {
+	if last, ok := b.guestTold[m.ChatID]; ok && now.Sub(last) < botguard.GuestNoteEvery {
 		b.mu.Unlock()
 		return
 	}
-	b.guestTold[chatID] = now
+	b.guestTold[m.ChatID] = now
 	b.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	text := i18n.T(h.userLang(), key)
-	if _, _, err := h.replyOrSendOpt(ctx, api, chatID, messageID, botcard.TypeText, botcard.TextContent(text),
-		feishuReplyUUIDIn(messageID, "n", text, inThread), inThread, true); err != nil {
-		h.logf("bots: guest note: %v", err)
-	}
-	if reason != "" {
-		h.audit(context.Background(), channel.Feishu, auditBotGuestRefused, botChatActor(""), map[string]any{"chat_id": chatID, "reason": reason})
-	}
-}
-
-// noteGuestAsk records a refused structured @bot, deduped by open id and chat, newest last, at most botGuestAsksKeep.
-func (h *Manager) noteGuestAsk(openID, chatID string) {
-	if openID == "" || chatID == "" {
-		return
-	}
-	b := &h.bots
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	now := b.clock()
-	for i := range b.guestAsks {
-		if b.guestAsks[i].OpenID == openID && b.guestAsks[i].ChatID == chatID {
-			b.guestAsks[i].At = now
-			ask := b.guestAsks[i]
-			b.guestAsks = append(append(b.guestAsks[:i], b.guestAsks[i+1:]...), ask)
-			return
+	if api != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		text, inThread := i18n.T(h.userLang(), key), m.TopicID != ""
+		if _, _, err := h.replyOrSendOpt(ctx, api, m.ChatID, m.ID, botcard.TypeText, botcard.TextContent(text),
+			feishuReplyUUIDIn(m.ID, "n", text, inThread), inThread, true); err != nil {
+			h.logf("bots: guest note: %v", err)
 		}
 	}
-	b.guestAsks = append(b.guestAsks, botGuestAsk{OpenID: openID, ChatID: chatID, At: now})
-	if len(b.guestAsks) > botGuestAsksKeep {
-		b.guestAsks = b.guestAsks[len(b.guestAsks)-botGuestAsksKeep:]
+	if reason != "" {
+		h.audit(context.Background(), channel.Feishu, auditBotGuestRefused, botChatActor(""), map[string]any{"chat_id": m.ChatID, "reason": reason})
 	}
 }
 
-// guestSource is the live source with that id, nil when it is gone or older than botGuestReplyFor. b.mu is held.
-func (h *Manager) guestSource(id string, now time.Time) *botGuestSource {
+// noteGuestAskLocked records a request the policy refused for why, so the owner can allow the person from the settings
+// page. A blocked one is not recorded. b.mu is held.
+func (b *botHub) noteGuestAskLocked(why, openID, chatID string) {
+	if why != botGuestBlockedUser && why != botGuestBlockedChat {
+		b.guestAsks = botguard.GuestAsked(b.guestAsks, openID, chatID, b.clock())
+	}
+}
+
+// guestSource is the live source with that id, nil when it is gone or older than botguard.GuestReplyFor. b.mu is held.
+func (h *Manager) guestSource(id string, now time.Time) *assistantwire.FeishuGuestSource {
 	for i := range h.bots.set.GuestSources {
-		if h.bots.set.GuestSources[i].ID == id && now.Sub(h.bots.set.GuestSources[i].At) <= botGuestReplyFor {
+		if h.bots.set.GuestSources[i].ID == assistantwire.FeishuGuestID(id) && now.Sub(h.bots.set.GuestSources[i].At) <= botguard.GuestReplyFor {
 			return &h.bots.set.GuestSources[i]
 		}
 	}
@@ -351,18 +234,20 @@ func (h *Manager) useGuestReply(api botport.Client, id string) bool {
 	return true
 }
 
-// finishGuest ends a source. An outcome already set stays: a posted reply is not rewritten as a failure.
-func (h *Manager) finishGuest(id, outcome string) {
+// finishGuest ends a source, and says in which chat it did. An outcome already set stays: a posted reply is not rewritten
+// as a failure.
+func (h *Manager) finishGuest(id, outcome string) (chatID string, changed bool) {
 	b := &h.bots
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for i := range b.set.GuestSources {
-		if b.set.GuestSources[i].ID == id && b.set.GuestSources[i].Ended == "" {
-			b.set.GuestSources[i].Ended = outcome
+		if src := &b.set.GuestSources[i]; string(src.ID) == id && src.Ended == "" {
+			src.Ended = outcome
 			h.saveBotSettingsLocked()
-			return
+			return string(src.ChatID), true
 		}
 	}
+	return "", false
 }
 
 // guestText is feishu.text with guest set: one reply, under the trigger, never a detour into the chat.
@@ -371,7 +256,7 @@ func (h *Manager) guestText(ctx context.Context, api botport.Client, id, chatID,
 	b.mu.Lock()
 	set := b.set.copy()
 	src := h.guestSource(id, b.clock().UTC())
-	var found botGuestSource
+	var found assistantwire.FeishuGuestSource
 	if src != nil {
 		found = *src
 	}
@@ -379,7 +264,7 @@ func (h *Manager) guestText(ctx context.Context, api botport.Client, id, chatID,
 	switch {
 	case src == nil || found.Ended != "":
 		return nil, errBotSourceReply
-	case chatID != "" && chatID != found.ChatID, replyTo != "" && replyTo != found.MessageID:
+	case chatID != "" && chatID != string(found.ChatID), replyTo != "" && replyTo != string(found.MessageID):
 		return nil, errBotSourceReply
 	case fullAnswer, strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > botSourceTextMax:
 		return nil, errBotSourceReply
@@ -395,21 +280,21 @@ func (h *Manager) guestText(ctx context.Context, api botport.Client, id, chatID,
 	if found.Document != nil {
 		posted, err = api.ReplyDocumentComment(ctx, *found.Document, text)
 	} else {
-		posted, err = api.Reply(ctx, found.MessageID, botcard.TypeText, botcard.TextContent(text), botGuestKeyPrefix+id, found.InThread)
+		posted, err = api.Reply(ctx, string(found.MessageID), botcard.TypeText, botcard.TextContent(text), botGuestKeyPrefix+id, found.InThread)
 	}
 	if err != nil {
 		return nil, err
 	}
 	h.finishGuest(id, "posted")
-	h.audit(context.Background(), channel.Feishu, auditBotGuestPosted, botChatActor(found.Sender), map[string]any{"chat_id": found.ChatID, "guest_id": id})
+	h.audit(context.Background(), channel.Feishu, auditBotGuestPosted, botChatActor(string(found.Sender)), map[string]any{"chat_id": string(found.ChatID), "guest_id": id})
 	return map[string]any{"message_id": posted}, nil
 }
 
-func (s FeishuBotSettings) guestReplyAllowed(src botGuestSource) bool {
+func (s FeishuBotSettings) guestReplyAllowed(src assistantwire.FeishuGuestSource) bool {
 	if src.Document != nil {
-		return s.Owner != nil && s.Owner.OpenID == src.Sender
+		return s.Owner != nil && s.Owner.OpenID == string(src.Sender)
 	}
-	return s.guestAccess(src.Sender, src.ChatID) == ""
+	return s.guestAccess(string(src.Sender), string(src.ChatID)) == ""
 }
 
 // guestCotCreate is feishu.cot_create with guest set: one agent message, under the trigger.
@@ -422,7 +307,7 @@ func (h *Manager) guestCotCreate(ctx context.Context, api botport.Client, id str
 		b.mu.Unlock()
 		return nil, errBotSourceReply // IM progress cards have no document-comment destination.
 	}
-	if src == nil || src.Ended != "" || src.Cot || set.guestAccess(src.Sender, src.ChatID) != "" {
+	if src == nil || src.Ended != "" || src.Cot || set.guestAccess(string(src.Sender), string(src.ChatID)) != "" {
 		b.mu.Unlock()
 		return nil, errBotSourceReply
 	}
@@ -432,7 +317,7 @@ func (h *Manager) guestCotCreate(ctx context.Context, api botport.Client, id str
 		b.mu.Unlock()
 		return nil, err
 	}
-	chatID, messageID, inThread := src.ChatID, src.MessageID, src.InThread
+	chatID, messageID, inThread := string(src.ChatID), string(src.MessageID), src.InThread
 	b.mu.Unlock()
 	cot, mid, err := api.CotCreate(ctx, chatID, messageID, inThread)
 	return map[string]any{"cot_id": cot, "message_id": mid}, err
@@ -445,24 +330,7 @@ func (h *Manager) endGuest(ctx context.Context, id, outcome string) error {
 	default:
 		return errBotSourceReply
 	}
-	b := &h.bots
-	b.mu.Lock()
-	var chatID string
-	changed := false
-	for i := range b.set.GuestSources {
-		if b.set.GuestSources[i].ID != id {
-			continue
-		}
-		chatID = b.set.GuestSources[i].ChatID
-		if b.set.GuestSources[i].Ended == "" {
-			b.set.GuestSources[i].Ended = outcome
-			h.saveBotSettingsLocked()
-			changed = true
-		}
-		break
-	}
-	b.mu.Unlock()
-	if changed {
+	if chatID, changed := h.finishGuest(id, outcome); changed {
 		h.audit(ctx, channel.Feishu, auditBotGuestEnded, botChatActor(""), map[string]any{"chat_id": chatID, "guest_id": id, "outcome": outcome})
 	}
 	return nil

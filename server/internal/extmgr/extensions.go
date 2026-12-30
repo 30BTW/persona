@@ -201,12 +201,13 @@ type hubExtension struct {
 	// seams is the module-owned runtime the proxy uses for per-run credentials.
 	seams RuntimeSeams
 
-	pending bool         // made before the plugins start (newExtensions): startExtensions runs it
-	proc    *host.Proc   // nil while it does not run (disabled, needs setup, incompatible, nothing to run)
-	conns   []*proc.Conn // its connectors
-	links   []*proc.Link // theirs, to proc
-	status  string       // when proc is nil
-	err     error
+	pending  bool              // made before the plugins start (newExtensions): startExtensions runs it
+	proc     *host.Proc        // nil while it does not run (disabled, needs setup, incompatible, nothing to run)
+	conns    []*proc.Conn      // its connectors
+	botOwner syncsucc.RunOwner // whom its program serves the reserved channel as
+	links    []*proc.Link      // theirs, to proc
+	status   string            // when proc is nil
+	err      error
 
 	speechReady atomic.Bool
 
@@ -1907,7 +1908,14 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			}
 		}
 		for _, c := range m.Channels() {
-			if ps.h == nil || syncsucc.Owns(ctx, ps.h.store, ps.h.successorRule(), "channel", c.ID, id, ps.reg) {
+			serves := ps.h == nil
+			if !serves {
+				var err error
+				if serves, err = hp.botOwner.Start(ctx, ps.h.store, ps.h.successorRule(), c.ID, id, ps.reg); err != nil {
+					return extension.InitializeParams{}, storeError(ctx, err)
+				}
+			}
+			if serves {
 				params.Active["channel"] = append(params.Active["channel"], c.ID)
 			}
 		}
@@ -2310,7 +2318,7 @@ func (h *Manager) addExtensionConnector(ctx context.Context, extID string, c *pr
 		reg = h.extensions.reg
 	}
 	// An owner that cannot be read is not the extension: the hub's own connector stays.
-	if !syncsucc.Owns(ctx, h.store, h.successorRule(), "connectors", c.ID(), extID, reg) {
+	if owns, err := syncsucc.Owns(ctx, h.store, h.successorRule(), "connectors", c.ID(), extID, reg); err != nil || !owns {
 		return nil
 	}
 	// A Messages transition leaves the drained slot visible until the

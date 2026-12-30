@@ -37,6 +37,8 @@ type askChat struct {
 	sending   func()          // happens while a question's text is on its way
 	lost      func()          // happens after an answer got through, whose receipt is lost
 	over      map[string]bool // the cards that ended, by id
+	unkept    error           // how saving fails
+	owned     bool            // its channel has an owner
 	buttons   bool            // it draws buttons
 	refuses   error           // how sending buttons fails
 	cards     []sentCard      // the messages with buttons it was sent
@@ -49,7 +51,8 @@ func (c *askChat) StateLoaded() bool                        { return true }
 func (c *askChat) Asks() []*channel.Ask                     { return c.asks }
 func (c *askChat) SetAsks(asks []*channel.Ask)              { c.asks = asks }
 func (c *askChat) NoteEndedLocked(a *channel.Ask)           { c.NoteEnded(a, c.now) }
-func (c *askChat) SaveStateLocked(context.Context) error    { return nil }
+func (c *askChat) SaveStateLocked(context.Context) error    { return c.unkept }
+func (c *askChat) Owned() bool                              { return c.owned }
 func (c *askChat) BindingCurrent(channelpace.Binding) bool  { return true }
 func (c *askChat) EndedAsks(id string) []*channel.Ask       { return c.Ledger.EndedAsks(id, c.now) }
 func (c *askChat) Now() time.Time                           { return c.now }

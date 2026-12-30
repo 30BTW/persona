@@ -3,6 +3,7 @@ package channelpace
 import (
 	"context"
 	"errors"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -56,6 +57,13 @@ func RewindLastAnswer(a *channel.Ask) {
 	}
 	delete(a.Answers, a.Questions[a.Step-1].Question)
 	a.Step--
+}
+
+// takeBack puts back what an answer changes on a, for one that is not kept. Which card a is for stays unwritten: whoever
+// dropped a reads that without the lock.
+func takeBack(a *channel.Ask) (undo func()) {
+	answers, step, at, text, message := maps.Clone(a.Answers), a.Step, a.At, a.Text, a.MessageID
+	return func() { a.Answers, a.Step, a.At, a.Text, a.MessageID = answers, step, at, text, message }
 }
 
 // LastBaseCursor picks the tail cursor for a conversation. When the runtime

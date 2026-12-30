@@ -3,6 +3,8 @@ package syncsucc
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
@@ -123,18 +125,34 @@ func (r Rule) SettingWithHolder(ctx context.Context, store SettingReader, point,
 	return capabilitywire.FirstTenure(), err
 }
 
+// Switch makes to the owner of the capability that governs point after held, and answers the new tenure.
+func (r Rule) Switch(ctx context.Context, store any, point string, held capabilitywire.Tenure, to capabilitywire.Owner) (capabilitywire.Tenure, error) {
+	st, ok := store.(interface {
+		ChangeCapabilityOwner(context.Context, string, capabilitywire.Tenure, capabilitywire.Owner, capabilitywire.SuccessorID, func(pgx.Tx) error) (capabilitywire.Tenure, error)
+	})
+	capability, declared := r.CapabilityFor(point)
+	if !ok || !declared {
+		return held, capabilitywire.ErrNotOwner
+	}
+	var extension capabilitywire.SuccessorID
+	if to == capabilitywire.OwnerExtension {
+		extension = capabilitywire.SuccessorID(r.extID)
+	}
+	return st.ChangeCapabilityOwner(ctx, capability, held, to, extension, func(pgx.Tx) error { return nil })
+}
+
 // Owns reports whether extID may currently serve the reserved contribution id at point under the
-// saved owner and the verified registry package. Ordinary (non-reserved) ids always pass. A store
-// that cannot read the owner fails closed for a reserved id.
-func Owns(ctx context.Context, store any, rule Rule, point, id, extID string, reg *extension.Registry) bool {
+// saved owner and the verified registry package. Ordinary (non-reserved) ids always pass. An owner
+// that cannot be read is an error, not a no: the caller decides whether to ask again or do without.
+func Owns(ctx context.Context, store any, rule Rule, point, id, extID string, reg *extension.Registry) (bool, error) {
 	if !rule.Matches(point, id) {
-		return true
+		return true, nil
 	}
 	tenure, err := rule.Holder(ctx, store, point)
 	if err != nil {
-		return false
+		return false, err
 	}
-	return rule.MayRegister(point, id, extID, tenure, reg)
+	return rule.MayRegister(point, id, extID, tenure, reg), nil
 }
 
 // MayRegister decides whether the contribution may be added right now: ordinary ids follow the
