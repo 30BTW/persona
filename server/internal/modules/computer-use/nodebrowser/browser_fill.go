@@ -21,10 +21,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/browsersite"
 	"github.com/nwverse/persona/server/internal/lazyre"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/modules/computer-use/internal/formfill"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/secretref"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Secret fills in the browser (docs/extensions/secret-providers.md "Filling a page in the browser", #20352). The
@@ -80,14 +81,9 @@ func clearValues(values [][]byte) {
 
 // ---- what the node remembers of a conversation's fills ----
 
-// browserFillMemory is this module's per-conversation fill memory (by browser session). The shared implementation
-// lives in node/nodekit because the Cua driver fill path in the node root keeps its own instance of the same memory.
-var browserFillMemory = nodekit.NewFillMemory()
-
-// scrubText is text with session's handed-over values hidden; the engine is the shared nodekit redactor.
-func scrubText(scrub *nodekit.SecretScrubber, text string) string {
-	return nodekit.String(scrub, text)
-}
+// browserFillMemory is this module's per-conversation fill memory (by browser session), separate from the Cua
+// driver module's instance.
+var browserFillMemory = formfill.NewFillMemory()
 
 // ---- one call's fills ----
 
@@ -256,7 +252,7 @@ func (f *browserFill) fill(ctx context.Context, req fillRequest) fillReply {
 	value := f.values[i]
 	otp := req.OTP || kind == proto.SecretKindOTP // a one-time password's secret is never filled as it is
 	if otp {
-		code, err := currentCode(value, time.Now())
+		code, err := formfill.CurrentCode(value, time.Now())
 		if err != nil {
 			return fillReply{Code: "not_otp", Error: err.Error()}
 		}
@@ -303,20 +299,20 @@ func fillRefusal(code string, outcome map[string]any, site string, types []strin
 	switch code {
 	case "site":
 		origin, _ := outcome["origin"].(string)
-		return fmt.Sprintf("the field is on %s, not on %s, the site the user approved: nothing was filled", nodekit.ClipText(origin, 200), site)
+		return fmt.Sprintf("the field is on %s, not on %s, the site the user approved: nothing was filled", textfmt.ClipText(origin, 200), site)
 	case "element":
 		tag, _ := outcome["tag"].(string)
 		if tag == "" {
 			tag = "element"
 		}
-		got := "<" + nodekit.ClipText(tag, 40)
+		got := "<" + textfmt.ClipText(tag, 40)
 		if t, _ := outcome["type"].(string); t != "" {
-			got += fmt.Sprintf(" type=%q", nodekit.ClipText(t, 40))
+			got += fmt.Sprintf(" type=%q", textfmt.ClipText(t, 40))
 		}
 		return "after focusing that target, focus was on a " + got + ">, not an <input>: target the <input> itself (for example input[type=password]) and try again"
 	case "type":
 		got, _ := outcome["type"].(string)
-		return fmt.Sprintf("this value goes only into a field of type %s, not %q", strings.Join(types, ", "), nodekit.ClipText(got, 40))
+		return fmt.Sprintf("this value goes only into a field of type %s, not %q", strings.Join(types, ", "), textfmt.ClipText(got, 40))
 	case "disabled":
 		return "the field is disabled or read-only"
 	case "gone":
@@ -330,7 +326,7 @@ func fillRefusal(code string, outcome map[string]any, site string, types []strin
 	case "frame_site":
 		origin, _ := outcome["origin"].(string)
 		return fmt.Sprintf("the field is inside a frame on %s, which is not on the websites saved for every item of this call: nothing was filled",
-			nodekit.ClipText(origin, 200))
+			textfmt.ClipText(origin, 200))
 	}
 	return "the browser could not fill the field"
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // The resident node on a Mac is a launchd agent (scripts/deploy/node-launchd.sh, persona-link's nodesvc.go). A plist
@@ -456,7 +457,7 @@ func reloadLaunchAgent(ctx context.Context, opts DoctorOptions) error {
 		if err == nil {
 			return nil
 		}
-		last = firstLine(out)
+		last = textfmt.DiagnosticFirstLine(out)
 		if last == "" {
 			last = err.Error()
 		}
@@ -469,7 +470,7 @@ func reloadLaunchAgent(ctx context.Context, opts DoctorOptions) error {
 		}
 	}
 	if bootErr != nil {
-		if s := firstLine(bootOut); s != "" {
+		if s := textfmt.DiagnosticFirstLine(bootOut); s != "" {
 			last = i18n.T(opts.Lang, "node-doctor.launchd_bootout_detail", i18n.Args{"detail": last, "output": s})
 		}
 	}

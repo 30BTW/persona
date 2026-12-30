@@ -23,9 +23,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/modules/phone-extra/iphone"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/screen/capture"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // iphoneHost is this computer's side of its iPhones: the device bridge, the pairing records and a session with each
@@ -459,7 +460,7 @@ func Call(ctx context.Context, params json.RawMessage) (*proto.IPhoneResult, err
 	res := &proto.IPhoneResult{Output: out.Output, Text: out.Text, NeedsApproval: out.NeedsApproval,
 		Approval: out.Approval, ApprovalID: out.ApprovalID}
 	if f := iphoneImageIn(dir, out.ImageFile); f != "" {
-		res.Image = nodekit.ScreenshotImage(f)
+		res.Image = capture.ScreenshotImage(f)
 	}
 	return res, nil
 }
@@ -573,7 +574,7 @@ func iphoneStepErr(ctx, cctx context.Context, op string, err error, timeout time
 	if code == "" {
 		code = "failed"
 	}
-	return iphoneErr(code, "iPhone "+op+": "+nodekit.FirstLine(msg), sent)
+	return iphoneErr(code, "iPhone "+op+": "+textfmt.DiagnosticFirstLine(msg), sent)
 }
 
 func iphoneErr(code, msg, sent string) error {

@@ -15,10 +15,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/browsersite"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/screen/capture"
 )
 
 type browserCallParams struct {
@@ -172,7 +172,7 @@ func cdpBrowserCall(ctx context.Context, params json.RawMessage) (*proto.Compute
 		}
 		raw, _ := json.Marshal(result)
 		res := &proto.ComputerResult{Output: json.RawMessage(clipJSON(raw))}
-		res.Image = nodekit.ScreenshotImage(shotPath)
+		res.Image = capture.ScreenshotImage(shotPath)
 		return res, nil
 	}
 
@@ -243,7 +243,7 @@ func cdpBrowserCall(ctx context.Context, params json.RawMessage) (*proto.Compute
 	raw, _ := json.Marshal(result)
 	res := &proto.ComputerResult{Output: json.RawMessage(clipJSON(raw))}
 	if p.Screenshot {
-		res.Image = nodekit.ScreenshotImage(shotPath)
+		res.Image = capture.ScreenshotImage(shotPath)
 	}
 	return res, nil
 }

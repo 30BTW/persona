@@ -229,7 +229,7 @@ func isManagerDir(dir string) bool {
 	case !st.Mode().IsRegular() || dataless(st):
 		return true
 	}
-	f, err := openNoBlock(p)
+	f, err := localpath.OpenNoBlock(p)
 	if err != nil {
 		return true // there, a plain file, and not readable here: as a manager's, to be safe
 	}

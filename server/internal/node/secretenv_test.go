@@ -16,7 +16,6 @@ import (
 	"time"
 
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -204,30 +203,6 @@ func TestSecretEnvOverTheSocket(t *testing.T) {
 	}
 	if _, err := fetchSecretEnv(ctx, res.Ticket); err == nil || !strings.Contains(err.Error(), "approve it again") {
 		t.Fatalf("again: %v", err)
-	}
-}
-
-// The connection's line filter hides values only once there are some, framed or not.
-func TestScrubFilter(t *testing.T) {
-	s := nodekit.NewSecretScrubber()
-	line := []byte(`{"result":{"text":"` + handoffTestValue + `"}}` + "\n")
-	if got := s.Filter(line); string(got) != string(line) {
-		t.Fatalf("nothing staged: %s", got)
-	}
-	s.Add([]byte(handoffTestValue))
-	if got := s.Filter(line); strings.Contains(string(got), handoffTestValue) || !strings.HasSuffix(string(got), "}}\n") {
-		t.Fatalf("staged: %s", got)
-	}
-	for _, framed := range []bool{false, true} {
-		var out syncBuffer
-		p := rpc.New("t", &out)
-		p.LineFilter = s.Filter
-		_, end := servePeer(t, p, framed)
-		_ = p.Notify("session.items", map[string]any{"items": []any{map[string]any{"text": handoffTestValue}}})
-		end()
-		if !strings.Contains(out.String(), "session.items") || strings.Contains(out.String(), handoffTestValue) {
-			t.Fatalf("framed=%t sent: %q", framed, out.String())
-		}
 	}
 }
 

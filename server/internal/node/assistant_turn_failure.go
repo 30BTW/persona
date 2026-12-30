@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/modelretry"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 type assistantExitError struct {
@@ -54,7 +55,7 @@ func (n *Node) recordAssistantExitError(id string, p *nodeassistant.Process, wai
 
 // retiring is the still-registered process whose result is being preserved before it stops.
 func (n *Node) rememberAssistantExitError(id, text, kind string, retiring *nodeassistant.Process) {
-	text = clipText(strings.TrimSpace(text), 400)
+	text = textfmt.ClipText(strings.TrimSpace(text), 400)
 	if text == "" {
 		return
 	}

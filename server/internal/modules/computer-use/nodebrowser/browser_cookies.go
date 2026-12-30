@@ -21,7 +21,7 @@ import (
 
 	"golang.org/x/net/publicsuffix"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -230,7 +230,7 @@ func cookiesCall(ctx context.Context, set []proto.BrowserCookie, clear []string,
 		}
 		// What failed in the script is ours to look at, not the user's: a JavaScript error said nothing they could act
 		// on (#1926). The log has it; no cookie's name or value is in such a message.
-		cookieLog("browser cookies: ego script failed: %s", nodekit.OneLine(msg, 2))
+		cookieLog("browser cookies: ego script failed: %s", osproc.OutputLine(msg, 2))
 		return nil, errors.New(cookiesUnreadable)
 	}
 	var cs []rawCookie
@@ -315,7 +315,7 @@ func egoBrowserCookiesExport(ctx context.Context, sites []string) (*proto.Browse
 		if code == "EGO_TASK_SPACE_USER_IN_CONTROL" || strings.Contains(msg, "USER_IN_CONTROL") {
 			return nil, errors.New("你正在 ego 里接管 Persona 的任务空间：先交还，再同步")
 		}
-		cookieLog("browser cookies export: ego script failed: %s", nodekit.OneLine(msg, 2))
+		cookieLog("browser cookies export: ego script failed: %s", osproc.OutputLine(msg, 2))
 		return nil, errors.New(cookiesUnreadable)
 	}
 	var all []cdpFullCookie

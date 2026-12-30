@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/machineops/displays"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -128,7 +128,7 @@ func lcuStatus(ctx context.Context) proto.Computer {
 		c.Daemon = true
 	}
 	if installOS == "darwin" {
-		c.Desktop = nodekit.ConsoleDesktop(ctx)
+		c.Desktop = osproc.ConsoleDesktop(ctx)
 		c.ScreenSharing = host.ScreenSharing(ctx)
 		c.Displays = displays.ScreenDisplays(ctx, c.ScreenSharing)
 		c.ScreenVideo = host.ScreenVideo(ctx) // #3954: nil until advertiseScreenVideo

@@ -1,15 +1,21 @@
-package nodekit
+package scrub
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // scrubTestValue is the one value staged in these tests: nothing the scrubber emits may carry it.
@@ -211,5 +217,75 @@ func BenchmarkSecretScrubberLine(b *testing.B) {
 	b.SetBytes(int64(len(line)))
 	for b.Loop() {
 		_ = s.Line(line)
+	}
+}
+
+type scrubFilterBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *scrubFilterBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *scrubFilterBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
+// serveScrubFilterPeer drives one rpc peer over an in-memory pipe and returns a close function.
+// It mirrors the node root's test peer: optional lanes handshake before framed output.
+func serveScrubFilterPeer(t *testing.T, p *rpc.Peer, framed bool) func() {
+	t.Helper()
+	r, w := io.Pipe()
+	done := make(chan struct{})
+	go func() { _ = p.Serve(context.Background(), r); close(done) }()
+	send := func(line string) {
+		if _, err := w.Write([]byte(line + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if framed {
+		p.EnableLanes(nodeproto.ControlLane, nodeproto.BulkLane)
+		send(`{"id":"h0","method":"rpc.lanes","params":{"versions":[1]}}`)
+		deadline := time.Now().Add(5 * time.Second)
+		for !p.Framed() && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond) // sleep-ok: wait for the lanes handshake to be processed
+		}
+		if !p.Framed() {
+			t.Fatal("the output did not frame")
+		}
+	}
+	return func() {
+		_ = w.Close()
+		<-done
+	}
+}
+
+// The connection's line filter hides values only once there are some, framed or not.
+func TestScrubFilter(t *testing.T) {
+	s := NewSecretScrubber()
+	line := []byte(`{"result":{"text":"` + scrubTestValue + `"}}` + "\n")
+	if got := s.Filter(line); string(got) != string(line) {
+		t.Fatalf("nothing staged: %s", got)
+	}
+	s.Add([]byte(scrubTestValue))
+	if got := s.Filter(line); strings.Contains(string(got), scrubTestValue) || !strings.HasSuffix(string(got), "}}\n") {
+		t.Fatalf("staged: %s", got)
+	}
+	for _, framed := range []bool{false, true} {
+		var out scrubFilterBuffer
+		p := rpc.New("t", &out)
+		p.LineFilter = s.Filter
+		end := serveScrubFilterPeer(t, p, framed)
+		_ = p.Notify("session.items", map[string]any{"items": []any{map[string]any{"text": scrubTestValue}}})
+		end()
+		if !strings.Contains(out.String(), "session.items") || strings.Contains(out.String(), scrubTestValue) {
+			t.Fatalf("framed=%t sent: %q", framed, out.String())
+		}
 	}
 }

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/modules/computer-use/internal/formfill"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
 )
@@ -27,7 +27,7 @@ const (
 func computerFillTest(t *testing.T, mode string, values ...string) (string, proto.ComputerSecretFill) {
 	t.Helper()
 	mem := computerFillMemory
-	computerFillMemory = nodekit.NewFillMemory()
+	computerFillMemory = formfill.NewFillMemory()
 	t.Cleanup(func() { computerFillMemory = mem })
 	// Stage the synthetic values through the injected ticket taker (the core secret stage's role), one use like the
 	// real stage: startComputerFill takes the ticket once and stop zeroes the returned bytes.
@@ -160,7 +160,7 @@ func TestComputerFillPutsValuesOnlyIntoCuaDriversInput(t *testing.T) {
 	if strings.Join(tools, " ") != "run_steps run_steps get_window_state run_steps run_steps get_window_state run_steps" {
 		t.Fatalf("calls: %v", tools)
 	}
-	code, _ := nodekit.CurrentCode([]byte(fillTestOTP), time.Now())
+	code, _ := formfill.CurrentCode([]byte(fillTestOTP), time.Now())
 	if a := stepArgs(calls[0], 0, "type_text"); a["text"] != computerFillUser || calls[0].args["app"] != computerFillApp || calls[0].args["session"] != "persona-c1" || calls[0].args["observe"] != nil {
 		t.Fatalf("the user name's run: %s", calls[0].input)
 	}

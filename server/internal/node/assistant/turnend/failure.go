@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Failure is how a Claude assistant turn failed, read off its stream-json result (#4669): its text (redact takes
@@ -28,7 +28,7 @@ func Failure(isError bool, result string, kinds []string, redact func(string) st
 	if !isError && !assistantwire.ErrorOnlyText(r) {
 		return "", ""
 	}
-	text = nodekit.ClipText(redact(r), 400)
+	text = textfmt.ClipText(redact(r), 400)
 	if len(kinds) > 0 && kinds[0] != "" {
 		return text, kinds[0]
 	}

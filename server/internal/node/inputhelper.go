@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/screenport"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
 )
@@ -125,7 +126,7 @@ func (r *inputResolver) current(ctx context.Context, logf func(string, ...any)) 
 	if screenport.IsOfficialSigned(ctx, source) {
 		return r.path, r.stamp
 	}
-	bundleID := plistString(ctx, filepath.Join(source, "Contents", "Info.plist"), "CFBundleIdentifier")
+	bundleID := osproc.PlistString(ctx, filepath.Join(source, "Contents", "Info.plist"), "CFBundleIdentifier")
 	signer, err := screenport.MacHelperSigner(bundleID)
 	if err != nil {
 		logf("input helper: node signing setting: %v", err)

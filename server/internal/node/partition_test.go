@@ -15,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // A plain `go test ./internal/node` runs this package's tests in concurrent processes of its own binary (#5734). They
@@ -220,7 +222,7 @@ func failedTests(out []byte) string {
 	}
 	if len(names) == 0 {
 		if m := testPanic.Find(out); m != nil {
-			return clipText(string(m), 300)
+			return textfmt.ClipText(string(m), 300)
 		}
 		return "no failed test named in its output"
 	}

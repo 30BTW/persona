@@ -17,8 +17,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 const (
@@ -330,7 +330,7 @@ func (c *cuaMCPClient) callOnce(ctx context.Context, tool string, input json.Raw
 	select {
 	case msg := <-ch:
 		if msg.Error != nil {
-			return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, nodekit.FirstLine(msg.Error.Message))
+			return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, textfmt.DiagnosticFirstLine(msg.Error.Message))
 		}
 		res, rawImg, err := cuaMCPToolResult(tool, msg.Result)
 		return res, rawImg, err
@@ -340,7 +340,7 @@ func (c *cuaMCPClient) callOnce(ctx context.Context, tool string, input json.Raw
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return nil, nil, fmt.Errorf("cua-driver %s: timed out after %s", tool, computerCallTimeout.String())
 		}
-		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, nodekit.FirstLine(ctx.Err().Error()))
+		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, textfmt.DiagnosticFirstLine(ctx.Err().Error()))
 	}
 }
 
@@ -716,7 +716,7 @@ func cuaMCPToolResult(tool string, raw json.RawMessage) (*proto.ComputerResult, 
 		if msg == "" {
 			msg = "tool call failed"
 		}
-		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, nodekit.FirstLine(msg))
+		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, textfmt.DiagnosticFirstLine(msg))
 	}
 
 	// Newer Cua Driver releases answer list_windows, list_apps and similar tools with a prose summary in the text

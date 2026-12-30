@@ -1,4 +1,8 @@
-package nodekit
+// Package capture encodes screenshots (PNG/JPEG) into the proto image the device modules send, and crops
+// regions of a decoded image. It is shared by the computer, browser, phone and screen-share modules.
+//
+//persona:layer library
+package capture
 
 import (
 	"bytes"

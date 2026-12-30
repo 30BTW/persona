@@ -13,8 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/screen/capture"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // CuaRun runs cua-driver with args and returns what it printed (stdout and stderr together).
@@ -225,7 +226,7 @@ func cuaInvoke(ctx context.Context, bin, tool string, input []byte) (*proto.Comp
 		return nil, err
 	}
 	if len(rawImg) > 0 {
-		res.Image = nodekit.ScreenshotFromBytes(rawImg)
+		res.Image = capture.ScreenshotFromBytes(rawImg)
 	}
 	return res, nil
 }
@@ -260,7 +261,7 @@ func cuaInvokeRaw(ctx context.Context, bin, tool string, input []byte) (*proto.C
 		if cctx.Err() != nil {
 			msg = "timed out after " + computerCallTimeout.String()
 		}
-		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, nodekit.FirstLine(msg))
+		return nil, nil, fmt.Errorf("cua-driver %s: %s", tool, textfmt.DiagnosticFirstLine(msg))
 	default:
 		res.Text = string(out)
 	}

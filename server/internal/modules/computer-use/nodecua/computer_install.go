@@ -17,9 +17,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/modules/computer-use/internal/jobslot"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // cuaInstallBase is where Cua publishes its installer (tests point it elsewhere). install.sh hands over to
@@ -39,9 +40,9 @@ var (
 	installArch = runtime.GOARCH
 )
 
-// cuaJob is the node's install or grant of Cua Driver. The shared one-job slot lives in node/nodekit so the
-// computer-use module's ego slot can use the identical machinery without importing the node root.
-var cuaJob nodekit.JobSlot
+// cuaJob is the node's install or grant of Cua Driver. It is the computer-use
+// module's own one-job slot; the browser module keeps a separate slot.
+var cuaJob jobslot.Slot
 
 func currentJob() *proto.ComputerJob { return cuaJob.Current() }
 
@@ -98,15 +99,15 @@ func installCua(ctx context.Context, step func(string)) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("安装器失败（%v）：%s", err, oneLine(out.String(), 4))
+		return fmt.Errorf("安装器失败（%v）：%s", err, osproc.OutputLine(out.String(), 4))
 	}
 	bin := cuaBin()
 	if bin == "" {
-		return fmt.Errorf("装完找不到 cua-driver：%s", oneLine(out.String(), 2))
+		return fmt.Errorf("装完找不到 cua-driver：%s", osproc.OutputLine(out.String(), 2))
 	}
 	step("关闭 Cua 的使用统计")
 	if o, err := cuaRun(ctx, bin, "telemetry", "disable"); err != nil {
-		return fmt.Errorf("装好了，但没能关闭使用统计：%s", nodekit.FirstLine(o))
+		return fmt.Errorf("装好了，但没能关闭使用统计：%s", textfmt.DiagnosticFirstLine(o))
 	}
 	return nil
 }
@@ -141,7 +142,7 @@ func grantCua(ctx context.Context, step func(string)) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("没能请求授权：%s", nodekit.FirstLine(strings.TrimSpace(string(out))))
+		return fmt.Errorf("没能请求授权：%s", textfmt.DiagnosticFirstLine(strings.TrimSpace(string(out))))
 	}
 	return nil
 }
@@ -170,7 +171,3 @@ func fetchScript(ctx context.Context, url string) ([]byte, error) {
 	}
 	return data, nil
 }
-
-// oneLine is the last n lines of a process's output on one line, for the app. The implementation lives in nodekit so
-// the computer-use module's ego install notes use the identical formatting.
-func oneLine(out string, n int) string { return nodekit.OneLine(out, n) }

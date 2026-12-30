@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -192,7 +192,7 @@ func TestTransferPackFIFOSkippedAndRejectedWithoutBlocking(t *testing.T) {
 	runPackWithoutBlocking(t, "PackFile with TOCTOU FIFO swap", func() {
 		_, err = PackFile(context.Background(), fifo, fifo, regInfo, nil)
 	})
-	if !errors.Is(err, nodekit.ErrFileChanged) {
+	if !errors.Is(err, localpath.ErrFileChanged) {
 		t.Fatalf("PackFile on FIFO swap = %v, want ErrFileChanged", err)
 	}
 }
@@ -337,7 +337,7 @@ func TestTransferPackBoundedCopyEnforcesMaxBytes(t *testing.T) {
 	}
 	if _, err := packFileWithLimit(context.Background(), singleChanged, singleChanged, changedInfo, 16, nil, func(path string) {
 		appendPackFileBytes(t, path, "56")
-	}); !errors.Is(err, nodekit.ErrFileChanged) {
+	}); !errors.Is(err, localpath.ErrFileChanged) {
 		t.Fatalf("PackFile growing within limit = %v, want ErrFileChanged", err)
 	}
 }

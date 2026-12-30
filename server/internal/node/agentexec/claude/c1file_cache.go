@@ -55,7 +55,7 @@ func listingSettled(mod time.Time, now time.Time) bool {
 }
 
 // SameFileIdentity reports whether two FileInfos describe the same file read: the same underlying
-// file and the same mode, size and modification time. It mirrors node/nodekit.SameFileRead for the
+// file and the same mode, size and modification time. It mirrors internal/localpath.SameFileRead for the
 // cache core, which cannot import the node root.
 func SameFileIdentity(a, b os.FileInfo) bool {
 	if a == nil || b == nil {

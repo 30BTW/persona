@@ -295,14 +295,14 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		if tail := checkOutput(text); tail != "" {
 			res.Error += "；最后的输出：" + tail
 		} else if err != nil {
-			res.Error += "；" + clipText(redactCheck(err.Error()), 200)
+			res.Error += "；" + textfmt.ClipText(redactCheck(err.Error()), 200)
 		}
 		return res
 	}
 	if agent == "claude" {
 		if r, ok := modelpool.ParseClaudeResult(text); ok {
 			isError := r.IsError()
-			res.Model, res.Answer = r.Model(), clipText(textfmt.StripTerminalEscapes(r.Result()), 200)
+			res.Model, res.Answer = r.Model(), textfmt.ClipText(textfmt.StripTerminalEscapes(r.Result()), 200)
 			if n.localLauncher(name) { // any model of the run may be the one asked for
 				res.Model = r.Answered(o.model, func(m string) bool { return ranModel(m, o.model) })
 			}
@@ -311,7 +311,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 				isError, res.Answer = false, ""
 			}
 			if isError {
-				res.Error = clipText(redactCheck(textfmt.LauncherErrorSummary(r.Result(), 400)), 400)
+				res.Error = textfmt.ClipText(redactCheck(textfmt.LauncherErrorSummary(r.Result(), 400)), 400)
 				// A result that is only its kind (error_during_execution…) says nothing of why; what claude printed
 				// besides its result line often does.
 				if r.Bare() {
@@ -331,7 +331,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		out := modelpool.ParseAgyStreamOutput(text)
 		res.Model = out.Model()
 		if err == nil && out.HasResult() && out.Status() == "SUCCESS" && strings.TrimSpace(out.Response()) != "" {
-			res.OK, res.Answer = true, clipText(textfmt.StripTerminalEscapes(out.Response()), 200)
+			res.OK, res.Answer = true, textfmt.ClipText(textfmt.StripTerminalEscapes(out.Response()), 200)
 			return res
 		}
 		if out.ErrMsg() != "" {
@@ -339,12 +339,12 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		}
 	} else if err == nil && text != "" {
 		lines := strings.Split(textfmt.StripTerminalEscapes(text), "\n")
-		res.OK, res.Answer = true, clipText(lines[len(lines)-1], 200)
+		res.OK, res.Answer = true, textfmt.ClipText(lines[len(lines)-1], 200)
 		return res
 	}
 	res.Error = checkOutput(text)
 	if res.Error == "" && err != nil {
-		res.Error = clipText(redactCheck(err.Error()), 400)
+		res.Error = textfmt.ClipText(redactCheck(err.Error()), 400)
 	}
 	return res
 }
@@ -476,7 +476,7 @@ func (n *Node) cursorACPHealthCheck(ctx context.Context, dir, model string) (pro
 		OK:     true,
 		Agent:  cursorAgent,
 		Millis: millis,
-		Answer: clipText(answer, 200),
+		Answer: textfmt.ClipText(answer, 200),
 	}, true
 }
 
@@ -641,10 +641,6 @@ func withoutResultLines(text string) string {
 	}
 	return strings.TrimSpace(strings.Join(keep, "\n"))
 }
-
-// clipText truncates a note to n runes. The shared implementation is in nodekit so the computer-use browser fill
-// refusals format text identically.
-func clipText(s string, n int) string { return nodekit.ClipText(s, n) }
 
 // removeCheckProject removes the projects directory Claude Code keeps for the check's temp directory dir: it makes one
 // (holding an empty memory directory) even under --no-session-persistence, and a claude without the flag writes the

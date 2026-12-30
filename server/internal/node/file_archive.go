@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/localpath"
 	archiveops "github.com/nwverse/persona/server/internal/node/machineops/local/archive"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -53,8 +53,8 @@ func (n *Node) archiveList(ctx context.Context, req proto.ArchiveListRequest) (*
 	if err != nil {
 		return nil, err
 	}
-	if after, statErr := f.Stat(); statErr != nil || !nodekit.SameFileRead(st, after) {
-		return nil, errFileChanged
+	if after, statErr := f.Stat(); statErr != nil || !localpath.SameFileRead(st, after) {
+		return nil, localpath.ErrFileChanged
 	}
 	if entries == nil {
 		entries = []proto.ArchiveEntry{}
@@ -110,7 +110,7 @@ func (n *Node) archiveEntry(ctx context.Context, req proto.ArchiveEntryRequest) 
 	revision := workspace.FileRevision(st)
 	if req.Revision != "" && req.Revision != revision {
 		f.Close()
-		return nil, errFileChanged
+		return nil, localpath.ErrFileChanged
 	}
 	format, err := archiveops.DetectFormat(filepath.Base(resolved))
 	if err != nil {

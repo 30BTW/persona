@@ -2,8 +2,8 @@ package nodescreen
 
 // The per-node screen-share service: the RFB login registry, the Persona Screen video helper orchestration and the
 // Phone Screen sessions. The node core builds it through the screenport.MediaFactory from its screenport.Host; this
-// package never imports the node root, so the module stays removable from the build. The shared helper-process
-// mechanics live in node/nodekit and the core-owned Persona Input lifecycle is reached through screenport.InputHost.
+// package never imports the node root, so the module stays removable from the build. The shared process
+// helpers live in internal/osproc and the core-owned Persona Input lifecycle is reached through screenport.InputHost.
 
 import (
 	"context"

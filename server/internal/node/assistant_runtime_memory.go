@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 
+	"github.com/nwverse/persona/server/internal/localpath"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -106,7 +107,7 @@ func (d w123MemoryDeps) MergedMemoryDir(cwd string) string {
 }
 
 func (d w123MemoryDeps) OpenFile(root *os.Root, name string) (*os.File, error) {
-	return openKnowledgeFile(root, name)
+	return localpath.OpenNoBlockInRoot(root, name)
 }
 
 func (d w123MemoryDeps) ValidName(name string) bool {

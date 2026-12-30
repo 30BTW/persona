@@ -11,8 +11,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/modules/computer-use/internal/formfill"
 	"github.com/nwverse/persona/server/internal/proto"
+	secretscrub "github.com/nwverse/persona/server/internal/secretref/scrub"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // Secret fills in computer_run (docs/extensions/secret-providers.md "Filling an app", #20352): run_steps whose
@@ -37,7 +39,7 @@ import (
 
 // computerFillMemory is each conversation's computer fills on this node, by Cua Driver session label, as
 // browserFillMemory is its browser fills'.
-var computerFillMemory = nodekit.NewFillMemory()
+var computerFillMemory = formfill.NewFillMemory()
 
 // fillStepArgs are the tools a step of a call that fills may use, and the arguments each may take.
 var fillStepArgs = map[string][]string{
@@ -187,7 +189,7 @@ func (f *computerFill) value(i int, tool string, a map[string]any, ref any, now 
 	if !otp {
 		return f.values[at], kind != proto.SecretKindText, nil
 	}
-	code, err := nodekit.CurrentCode(f.values[at], now)
+	code, err := formfill.CurrentCode(f.values[at], now)
 	if err != nil {
 		return nil, false, fmt.Errorf("step %d (%s): %v", i+1, tool, err)
 	}
@@ -353,7 +355,7 @@ func (f *computerFill) stop() {
 
 // scrubComputer hides scrub's values in what a computer call returns: its JSON (inside its strings, escaped forms
 // too) and its text, never its image.
-func scrubComputer(scrub *nodekit.SecretScrubber, res *proto.ComputerResult) {
+func scrubComputer(scrub *secretscrub.SecretScrubber, res *proto.ComputerResult) {
 	if scrub == nil || res == nil {
 		return
 	}
@@ -365,7 +367,7 @@ func scrubComputer(scrub *nodekit.SecretScrubber, res *proto.ComputerResult) {
 			res.Output, res.Text = nil, string(out)
 		}
 	}
-	res.Text = nodekit.String(scrub, res.Text)
+	res.Text = secretscrub.String(scrub, res.Text)
 }
 
 // ---- running a call that fills ----
@@ -614,7 +616,7 @@ func (f *computerFill) stopped(outs []json.RawMessage, last *proto.ComputerResul
 	ran := ""
 	if len(outs) > 0 {
 		done, _ := json.Marshal(outs)
-		ran = " Before it: " + nodekit.ClipText(string(done), 4000)
+		ran = " Before it: " + textfmt.ClipText(string(done), 4000)
 	}
 	return nil, errors.New("Stopped at a password: " + why.why + "; nothing after it ran." + ran)
 }

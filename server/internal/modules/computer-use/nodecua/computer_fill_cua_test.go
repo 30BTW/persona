@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/modules/computer-use/internal/formfill"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,7 +28,7 @@ func TestComputerFillWithTheRealCuaDriver(t *testing.T) {
 		t.Skip("no Cua Driver here")
 	}
 	mem := computerFillMemory
-	computerFillMemory = nodekit.NewFillMemory()
+	computerFillMemory = formfill.NewFillMemory()
 	t.Cleanup(func() { computerFillMemory = mem })
 	ctx := context.Background()
 	call := func(steps string) (*proto.ComputerResult, error) {

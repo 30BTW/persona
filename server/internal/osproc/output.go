@@ -34,3 +34,8 @@ func LastLines(s string, n int) string {
 	}
 	return strings.Join(lines, "\n")
 }
+
+// OutputLine is the last n lines of a process's output on one line, joined with " / ", for an app-facing note.
+func OutputLine(out string, n int) string {
+	return strings.ReplaceAll(LastLines(strings.TrimSpace(out), n), "\n", " / ")
+}

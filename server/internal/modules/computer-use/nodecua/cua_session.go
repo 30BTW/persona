@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // cuaNameKeep is how long a label's fresh name is kept after its last use. The label's own name is tried again after
@@ -115,7 +115,7 @@ func cuaRefusal(res *proto.ComputerResult) string {
 	case err != nil:
 		return ""
 	case r.Refusal != nil && r.Refusal.Message != "":
-		return nodekit.FirstLine(r.Refusal.Message)
+		return textfmt.DiagnosticFirstLine(r.Refusal.Message)
 	case r.Refusal != nil:
 		return "refused: " + r.Refusal.Code
 	case r.Code == "session_unavailable": // start_session's

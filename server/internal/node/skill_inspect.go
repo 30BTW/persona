@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
@@ -68,7 +69,7 @@ func (n *Node) inspectSkill(ctx context.Context, in assistantwire.SkillInspectRe
 }
 
 func inspectDiskSkill(ctx context.Context, dir, file string, out *assistantwire.SkillInspection) {
-	localext.InspectDiskSkill(ctx, dir, file, out, openNoBlockInRoot)
+	localext.InspectDiskSkill(ctx, dir, file, out, localpath.OpenNoBlockInRoot)
 }
 
 func inspectSkillFiles(ctx context.Context, files fs.FS, open func(string) (fs.File, error), file string, out *assistantwire.SkillInspection) {

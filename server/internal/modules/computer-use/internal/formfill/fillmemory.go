@@ -1,9 +1,17 @@
-package nodekit
+// Package formfill owns the per-conversation memory of values filled into a
+// device (browser or Cua Driver) and the one-time-code codec used by those
+// fills. The browser and the Cua Driver each hold their own instance of
+// FillMemory; this package only provides the mechanism.
+//
+//persona:layer library
+package formfill
 
 import (
 	"net/url"
 	"sync"
 	"time"
+
+	secretscrub "github.com/nwverse/persona/server/internal/secretref/scrub"
 )
 
 // FillScrubKeep is how long a conversation's later results stay scrubbed of the values filled in it.
@@ -20,9 +28,9 @@ type FillMemory struct {
 // NewFillMemory returns an empty fill memory.
 func NewFillMemory() *FillMemory { return &FillMemory{m: map[string]*sessionFills{}} }
 
-// sessionFills is one session's fill record; it stays private to this kit (the memory's methods are the only access).
+// sessionFills is one session's fill record; it stays private to this package (the memory's methods are the only access).
 type sessionFills struct {
-	scrub   *SecretScrubber
+	scrub   *secretscrub.SecretScrubber
 	until   time.Time
 	unclear bool
 	// frames: a call filled inside a frame of another origin; clearings reach into frames too until one finishes.
@@ -47,7 +55,7 @@ func (f *FillMemory) Remember(session string, values ...[]byte) {
 	now := time.Now()
 	s := f.sessionLocked(session, now)
 	if s == nil {
-		s = &sessionFills{scrub: NewSecretScrubber()}
+		s = &sessionFills{scrub: secretscrub.NewSecretScrubber()}
 		f.m[session] = s
 	}
 	s.until = now.Add(FillScrubKeep)
@@ -65,7 +73,7 @@ func (f *FillMemory) Remember(session string, values ...[]byte) {
 }
 
 // Scrubber hides what session's fills handed over; nil when there is nothing to hide.
-func (f *FillMemory) Scrubber(session string) *SecretScrubber {
+func (f *FillMemory) Scrubber(session string) *secretscrub.SecretScrubber {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if s := f.sessionLocked(session, time.Now()); s != nil && s.scrub.Active() {
@@ -81,7 +89,7 @@ func (f *FillMemory) SetUnclear(session string, unclear bool) {
 	if s := f.sessionLocked(session, time.Now()); s != nil {
 		s.unclear = unclear
 	} else if unclear {
-		f.m[session] = &sessionFills{scrub: NewSecretScrubber(), until: time.Now().Add(FillScrubKeep), unclear: true}
+		f.m[session] = &sessionFills{scrub: secretscrub.NewSecretScrubber(), until: time.Now().Add(FillScrubKeep), unclear: true}
 	}
 }
 

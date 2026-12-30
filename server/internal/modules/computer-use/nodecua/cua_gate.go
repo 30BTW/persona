@@ -21,9 +21,9 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/protectedapps"
 	"github.com/nwverse/persona/server/internal/shellcmd"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // cuaToolOf is the Cua Driver tool of an MCP tool name, "" for one of another server: mcp__<server>__<tool> with
@@ -75,7 +75,7 @@ func cuaVerdict(ctx context.Context, tool string, args json.RawMessage) string {
 	why := cuaInputGuard.CheckDriverCall(tool, args, func(tool string, in map[string]any) (json.RawMessage, bool) {
 		out, err := cuaRead(ctx, tool, in)
 		if err != nil {
-			err = errors.New(nodekit.ClipText(nodekit.FirstLine(err.Error()), cuaCauseMax))
+			err = errors.New(textfmt.ClipText(textfmt.DiagnosticFirstLine(err.Error()), cuaCauseMax))
 			log.Printf("cua gate: reading the screen failed: %v", err)
 			failed[tool] = err
 		}

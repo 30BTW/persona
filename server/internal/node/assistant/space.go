@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/localpath"
 )
 
 // A track's directory (#13472, nodeproto.TrackSpaces, docs/assistant/health.md "Tracks and kinds"): the manager
@@ -73,10 +73,10 @@ func CheckSpaceDir(dir, slug string) error {
 	return nil
 }
 
-// ReadSpaceMD reads a track's SPACE.md: a plain file (never a link, nor one put in its place meanwhile: openNoBlock),
+// ReadSpaceMD reads a track's SPACE.md: a plain file (never a link, nor one put in its place meanwhile: localpath.OpenNoBlock),
 // cut at SpaceMDLimit.
 func ReadSpaceMD(path string) (string, error) {
-	f, err := nodekit.OpenNoBlock(path)
+	f, err := localpath.OpenNoBlock(path)
 	if err != nil {
 		return "", err
 	}

@@ -321,3 +321,15 @@ func TestBrowserPreviewConcurrentMutationRetries(t *testing.T) {
 		t.Fatalf("retry mismatch calls=%d prev=%+v", calls, prev)
 	}
 }
+
+func TestBrowserChunkStaleRevisionReturnsChangedMarker(t *testing.T) {
+	_, root, eng := leafSetup(t)
+	path := filepath.Join(root, "artifact.txt")
+	if err := os.WriteFile(path, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := eng.Chunk(proto.MachineFileChunkRequest{Path: path, Root: root, Offset: 0, Length: 5, Revision: "stale-rev"})
+	if !errors.Is(err, BrowserFileChangedMarker) {
+		t.Fatalf("got %v, want BrowserFileChangedMarker", err)
+	}
+}

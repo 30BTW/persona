@@ -9,9 +9,9 @@ import (
 	"os"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/localpath"
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -191,7 +191,7 @@ func (n *Node) handleMachineFiles(ctx context.Context, method string, params jso
 // shared node sentinel the root tests assert with errors.Is.
 func translateBrowserMarker(err error) error {
 	if errors.Is(err, filelocal.BrowserFileChangedMarker) {
-		return errFileChanged
+		return localpath.ErrFileChanged
 	}
 	return err
 }
@@ -350,7 +350,7 @@ func (h filesHost) OffLimitsResolved(p string) error {
 }
 func (h filesHost) IsOffLimits(err error) bool { return errors.Is(err, errOffLimits) }
 func (h filesHost) OpenNoBlockInRoot(root *os.Root, name string) (*os.File, error) {
-	return openNoBlockInRoot(root, name)
+	return localpath.OpenNoBlockInRoot(root, name)
 }
 func (h filesHost) StatSafe(path string) (string, os.FileInfo, error) {
 	return h.n.statSafe(path)
@@ -361,7 +361,7 @@ func (h filesHost) ResolveDir(path, cwd string) (string, string, error) {
 func (h filesHost) ExplainDenied(path string, err error) error {
 	return explainDenied(path, h.n.home, err)
 }
-func (h filesHost) FileChangedError() error { return errFileChanged }
+func (h filesHost) FileChangedError() error { return localpath.ErrFileChanged }
 func (h filesHost) PathKind(info os.FileInfo) string {
 	return workspace.PathKindOf(info.Mode(), info.IsDir())
 }
@@ -400,7 +400,7 @@ func (h filesHost) RenameExclusive(from, to string) error { return renameExcl(fr
 func (h filesHost) Logger() *log.Logger                   { return h.n.logger }
 func (h filesHost) BeforeTree() func()                    { return h.n.copyBeforeTreeHook }
 func (h filesHost) ZipTempBase() string                   { return zipTempBase() }
-func (h filesHost) SameFileRead(a, b os.FileInfo) bool    { return nodekit.SameFileRead(a, b) }
+func (h filesHost) SameFileRead(a, b os.FileInfo) bool    { return localpath.SameFileRead(a, b) }
 
 // files is the connection-scoped Files owner.
 func (n *Node) filesService() *filelocal.Files {

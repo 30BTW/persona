@@ -18,9 +18,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/machineops/displays"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	secretscrub "github.com/nwverse/persona/server/internal/secretref/scrub"
 )
 
 // cuaBin is the cua-driver CLI, "" when not installed (tests set it). The resident node (launchd) has only the
@@ -70,7 +71,7 @@ func computerStatus(ctx context.Context) proto.Computer {
 			}
 		}
 	}
-	c.Desktop = nodekit.ConsoleDesktop(ctx)
+	c.Desktop = osproc.ConsoleDesktop(ctx)
 	c.ScreenSharing = host.ScreenSharing(ctx)
 	c.Displays = displays.ScreenDisplays(ctx, c.ScreenSharing)
 	c.ScreenVideo = host.ScreenVideo(ctx) // #3954: nil until advertiseScreenVideo
@@ -88,8 +89,8 @@ func computerStatus(ctx context.Context) proto.Computer {
 // screenPort and the RFB probe live in nodekit (ScreenPort / ScreenSharing) so the node root's desktop and browser
 // surfaces share the same probe without importing this module.
 
-// parseConsole delegates to nodekit.ParseConsole so browser and computer probes share one ioreg parser.
-func parseConsole(out string, uid int) string { return nodekit.ParseConsole(out, uid) }
+// parseConsole delegates to osproc.ParseConsole so browser and computer probes share one ioreg parser.
+func parseConsole(out string, uid int) string { return osproc.ParseConsole(out, uid) }
 
 // computerReady: whether the assistant can operate the Mac now, and if not what is missing, for the app.
 func computerReady(c proto.Computer) (bool, string) {
@@ -193,7 +194,7 @@ func computerCall(ctx context.Context, params json.RawMessage) (*proto.ComputerR
 	if scrub := computerFillMemory.Scrubber(p.Session); scrub != nil {
 		scrubComputer(scrub, res)
 		if err != nil {
-			err = errors.New(nodekit.String(scrub, err.Error()))
+			err = errors.New(secretscrub.String(scrub, err.Error()))
 		}
 	}
 	return res, err
@@ -253,9 +254,6 @@ func startCua(ctx context.Context, bin string) {
 	}
 }
 
-// screenshotImage lives in nodekit, shared with the subpackages.
-var screenshotImage = nodekit.ScreenshotImage
-
 // computerInspect uses the same per-session output scrubbing as computer.call.
 func computerInspect(ctx context.Context, params json.RawMessage) (*proto.ComputerResult, error) {
 	var req proto.ComputerInspectRequest
@@ -275,12 +273,12 @@ func computerInspect(ctx context.Context, params json.RawMessage) (*proto.Comput
 		if res != nil && res.Ambiguous != nil {
 			for i := range res.Ambiguous.Candidates {
 				w := &res.Ambiguous.Candidates[i]
-				w.Title = nodekit.String(scrub, w.Title)
-				w.App = nodekit.String(scrub, w.App)
+				w.Title = secretscrub.String(scrub, w.Title)
+				w.App = secretscrub.String(scrub, w.App)
 			}
 		}
 		if err != nil {
-			err = errors.New(nodekit.String(scrub, err.Error()))
+			err = errors.New(secretscrub.String(scrub, err.Error()))
 		}
 	}
 	return res, err

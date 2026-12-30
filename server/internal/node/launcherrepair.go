@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // launcherRepairUpgrade is the one repair a node does by itself for the hub's launcher health (docs/server/launcher-health.md):
@@ -49,7 +50,7 @@ func (n *Node) launcherRepair(ctx context.Context, name, action string) (proto.L
 	cmd := loginShell(ctx, script)
 	killGroupOnCancel(cmd)
 	out, err := cmd.CombinedOutput()
-	res := proto.LauncherRepair{Output: clipText(nodekit.RedactSecrets(lastLines(strings.TrimSpace(modelpool.DropShellStartupNoise(string(out))), 6)), 400)}
+	res := proto.LauncherRepair{Output: textfmt.ClipText(nodekit.RedactSecrets(lastLines(strings.TrimSpace(modelpool.DropShellStartupNoise(string(out))), 6)), 400)}
 	switch {
 	case ctx.Err() != nil:
 		res.Output = strings.TrimSpace(res.Output + "\n" + fmt.Sprintf("timed out after %s", launcherRepairTimeout))

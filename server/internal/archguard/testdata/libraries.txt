@@ -18,6 +18,7 @@ internal/host
 internal/i18n
 internal/identity
 internal/lazyre
+internal/localpath
 internal/modelretry
 internal/netproxy
 internal/node/nodekit
@@ -26,6 +27,7 @@ internal/procinfo
 internal/prompts
 internal/secretkey
 internal/secretref
+internal/secretref/scrub
 internal/textfmt
 internal/tokenuse
 internal/transcript
@@ -37,6 +39,7 @@ github.com/nwverse/persona/sdk/go/ext
 internal/apierr
 internal/deeplink
 internal/screen
+internal/screen/capture
 internal/textfmt
 internal/transcribejob
 internal/assistant/safetyrefusal

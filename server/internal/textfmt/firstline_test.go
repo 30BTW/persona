@@ -1,4 +1,4 @@
-package nodekit
+package textfmt
 
 import (
 	"strings"
@@ -10,11 +10,11 @@ import (
 // cut at 200 bytes fell inside one.
 func TestFirstLineCutsOnWholeCharacters(t *testing.T) {
 	short := strings.Repeat("无法连接服务", 20) // 120 characters, 360 bytes: under the limit, kept whole
-	if got := FirstLine("  " + short + "\nsecond line"); got != short {
+	if got := DiagnosticFirstLine("  " + short + "\nsecond line"); got != short {
 		t.Errorf("a line under the limit came back as %q", got)
 	}
 	long := strings.Repeat("无法连接服务", 50) // 300 characters
-	got := FirstLine(long + "\nsecond line")
+	got := DiagnosticFirstLine(long + "\nsecond line")
 	if !utf8.ValidString(got) || strings.ContainsRune(got, utf8.RuneError) {
 		t.Fatalf("the cut line is not valid UTF-8: %q", got)
 	}
@@ -22,7 +22,14 @@ func TestFirstLineCutsOnWholeCharacters(t *testing.T) {
 		t.Errorf("cut line has %d characters, want the first 200 of the line", n)
 	}
 	ascii := strings.Repeat("x", 300)
-	if got := FirstLine(ascii); got != ascii[:200] {
+	if got := DiagnosticFirstLine(ascii); got != ascii[:200] {
 		t.Errorf("an ASCII line is %d bytes, want 200", len(got))
+	}
+}
+
+// DiagnosticFirstLine keeps a leading heading marker, unlike FirstLine which strips it.
+func TestDiagnosticFirstLineKeepsHeadingMarkers(t *testing.T) {
+	if got := DiagnosticFirstLine("# heading"); got != "# heading" {
+		t.Fatalf("got %q, want the leading '#' kept", got)
 	}
 }

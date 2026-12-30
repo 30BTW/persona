@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/modules/computer-use/internal/formfill"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -46,14 +47,14 @@ func TestCurrentCodeFollowsRFC6238(t *testing.T) {
 		{"gezd gnbv gy3t qojq gezd gnbv gy3t qojq", 59, "287082"},                  // a bare secret, as some items keep it
 		{"123456", 59, "123456"}, // a code the provider computed (?attribute=otp)
 	} {
-		got, err := currentCode([]byte(c.value), at(c.when))
+		got, err := formfill.CurrentCode([]byte(c.value), at(c.when))
 		if err != nil || got != c.want {
 			t.Errorf("currentCode(%q, %d) = %q, %v; want %q", c.value, c.when, got, err, c.want)
 		}
 	}
 	for _, bad := range []string{"hunter2", "otpauth://hotp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&counter=1",
 		"otpauth://totp/x?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=MD5", "otpauth://totp/x?secret=GEZD", "12345"} {
-		if code, err := currentCode([]byte(bad), at(59)); !errors.Is(err, errNotOTP) {
+		if code, err := formfill.CurrentCode([]byte(bad), at(59)); !errors.Is(err, formfill.ErrNotOTP) {
 			t.Errorf("currentCode(%q) = %q, %v; want errNotOTP", bad, code, err)
 		}
 	}
@@ -190,7 +191,7 @@ func callBrowser(t *testing.T, params map[string]any) (*proto.ComputerResult, ma
 // noValues fails when text holds a filled value or the code of this moment.
 func noValues(t *testing.T, what, text string) {
 	t.Helper()
-	code, _ := currentCode([]byte(fillTestOTP), time.Now())
+	code, _ := formfill.CurrentCode([]byte(fillTestOTP), time.Now())
 	for _, v := range []string{fillTestUser, fillTestPassword, "GEZDGNBVGY3TQOJQ", code} {
 		if strings.Contains(text, v) {
 			t.Fatalf("%s holds a filled value (%q):\n%s", what, v, text)

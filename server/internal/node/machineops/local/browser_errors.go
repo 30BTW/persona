@@ -73,8 +73,8 @@ func browserNotFoundError(path string) error {
 var browserPreviewChangedError = &rpc.Error{Code: proto.CodeFileChanged, Message: "file changed during preview"}
 
 // browserFileChangedMarker is the leaf-side marker for a pinned-file drift.
-// The node shell translates it to the root errFileChanged sentinel so white-box
-// errors.Is checks keep matching the shared nodekit value.
+// The node shell translates it to the localpath.ErrFileChanged sentinel so white-box
+// errors.Is checks keep matching the shared value.
 var browserFileChangedMarker = &rpc.Error{Code: proto.CodeFileChanged, Message: "file changed during download; reopen it to try again"}
 
 // editCASMatches is the strict mtime + SHA-256 optimistic-concurrency rule the

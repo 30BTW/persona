@@ -1310,7 +1310,7 @@ func firstOf(s ...string) string {
 }
 
 // firstLine is the first line of s, cut to 200 bytes on a whole character. It is the local copy of
-// node/nodekit.FirstLine: this package must not import internal/node under the execution-domain guard.
+// textfmt.DiagnosticFirstLine: this package must not import internal/node under the execution-domain guard.
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
 	return textfmt.Cut(s, 200)

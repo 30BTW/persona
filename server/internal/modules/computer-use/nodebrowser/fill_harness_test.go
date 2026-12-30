@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/modules/computer-use/internal/formfill"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -61,7 +61,7 @@ func installFillTestSeam(t *testing.T) *fakeFillTickets {
 	oldTaker := takeFillValues
 	takeFillValues = tickets.take
 	oldMemory := browserFillMemory
-	browserFillMemory = nodekit.NewFillMemory()
+	browserFillMemory = formfill.NewFillMemory()
 	t.Cleanup(func() {
 		takeFillValues = oldTaker
 		browserFillMemory = oldMemory

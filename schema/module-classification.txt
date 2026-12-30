@@ -1212,6 +1212,7 @@ go server/internal/scriptcli core
 go server/internal/scriptnotify core
 go server/internal/secretkey core
 go server/internal/secretref core
+go server/internal/secretref/scrub core
 go server/internal/selfprofile core
 go server/internal/sessionhandoff core
 go server/internal/sessionhistory core
@@ -1304,6 +1305,7 @@ go server/scripts/pushrec core
 go server/scripts/transcribelive voice
 go server/internal/lark lark
 go server/internal/screen core
+go server/internal/screen/capture core
 go server/internal/protectedapps computer-use
 # --- Apple ------------------------------------------------------------------------------------------------------
 apple apple/AboutVersionAccessibilityHost core

@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate/cmdrules"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // codexResolvePorts supplies the node-owned source attribution, shim rewrite
@@ -39,7 +40,7 @@ func (n *Node) codexRunDeps() modelpool.CodexRunDeps {
 		modelpool.NewCodexExecDeps(codexstart.StartProgram, agentExecutableOnDisk, killGroupOnCancel),
 		n.modelRunCodexCommand,
 		checkOutput,
-		func(s string) string { return clipText(redactCheck(s), 400) },
+		func(s string) string { return textfmt.ClipText(redactCheck(s), 400) },
 	)
 }
 

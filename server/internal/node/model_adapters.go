@@ -207,7 +207,7 @@ func (h claudeRunHost) RunSettings(ctx context.Context, launcher, ours, dir, pur
 
 func (h claudeRunHost) Forget(dir string)            { h.n.removeCheckProject(dir) }
 func (h claudeRunHost) Summary(output string) string { return checkOutput(output) }
-func (h claudeRunHost) Clip(text string) string      { return clipText(redactCheck(text), 400) }
+func (h claudeRunHost) Clip(text string) string      { return textfmt.ClipText(redactCheck(text), 400) }
 
 type codexModelsHost struct{ n *Node }
 

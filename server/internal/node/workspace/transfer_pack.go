@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -41,7 +41,7 @@ func packFileWithLimit(
 	explainDenied func(error) error,
 	afterStat func(string),
 ) (*proto.FilePack, error) {
-	f, err := nodekit.OpenNoBlock(real)
+	f, err := localpath.OpenNoBlock(real)
 	if err != nil {
 		if explainDenied != nil {
 			return nil, explainDenied(err)
@@ -54,7 +54,7 @@ func packFileWithLimit(
 		return nil, err
 	}
 	if !before.Mode().IsRegular() || (info != nil && !os.SameFile(before, info)) {
-		return nil, nodekit.ErrFileChanged
+		return nil, localpath.ErrFileChanged
 	}
 	if before.Size() > maxBytes {
 		return nil, tooLargeToSend(before.Size())
@@ -74,8 +74,8 @@ func packFileWithLimit(
 	if err != nil {
 		return nil, err
 	}
-	if copied != before.Size() || !nodekit.SameFileRead(before, after) || FileRevision(before) != FileRevision(after) {
-		return nil, nodekit.ErrFileChanged
+	if copied != before.Size() || !localpath.SameFileRead(before, after) || FileRevision(before) != FileRevision(after) {
+		return nil, localpath.ErrFileChanged
 	}
 	return &proto.FilePack{
 		Kind:     proto.FilePackFile,
@@ -223,7 +223,7 @@ func packDirWithLimits(
 		if hooks.beforeOpen != nil {
 			hooks.beforeOpen(path)
 		}
-		f, err := nodekit.OpenNoBlock(path)
+		f, err := localpath.OpenNoBlock(path)
 		if err != nil {
 			skip(rel)
 			return nil
