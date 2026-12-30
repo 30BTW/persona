@@ -432,7 +432,7 @@
   --text-submeta--letter-spacing: .01em;
 }
 @layer components {
-  .font-mono, code, pre, kbd, samp, .state-tally > span { --tw-tracking: normal; letter-spacing: normal; }
+  .font-mono, code, pre, kbd, samp, .state-tally > span, .cm-scroller { --tw-tracking: normal; letter-spacing: normal; }
   .uppercase:is(.text-submeta, .text-\[11px\], .text-\[10\.5px\]) { --tw-tracking: .06em; letter-spacing: .06em; }
 }
 @theme inline {
@@ -526,12 +526,12 @@ html, body {
 body, .font-sans {
   font-feature-settings: "cv02", "cv03", "cv04", "cv05", "cv11";
 }
-.font-mono, code, pre, kbd, samp, .state-tally > span {
+.font-mono, code, pre, kbd, samp, .state-tally > span, .cm-scroller {
   font-feature-settings: "liga" 0, "calt" 0;
   text-autospace: no-autospace;
 }
 /* Strict CJK breaks belong to prose, not code tokens or keyboard hints. */
-code, pre, kbd, samp { line-break: auto; }
+code, pre, kbd, samp, .cm-scroller { line-break: auto; }
 
 body {
   background: var(--page);
@@ -541,11 +541,6 @@ body {
   line-break: strict;
   font-optical-sizing: auto;
   font-kerning: normal;
-  -webkit-font-smoothing: auto;
-  -moz-osx-font-smoothing: auto;
-}
-/* Light surfaces keep browser default smoothing so Inter 400 strokes stay crisp; dark surfaces opt into antialiased smoothing to avoid halation. */
-.dark, .dark body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -1318,9 +1313,8 @@ button:disabled { cursor: default; }
   .card-interactive:active { transform: none; }
 }
 
-/* Assistant prose (react-markdown): reading first, no bubble. Light prose uses Inter Variable 450 for balanced typographic color; dark returns to 400 to prevent halation. */
-.prose-j { min-width: 0; max-width: 100%; font-size: 14px; font-weight: 450; line-height: 1.7; letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
-.dark .prose-j { font-weight: 400; }
+/* Assistant prose (react-markdown): reading first, no bubble. Keep 400 Regular so non-variable CJK fallback fonts (such as PingFang SC) do not snap up to 500 Medium. */
+.prose-j { min-width: 0; max-width: 100%; font-size: 14px; font-weight: 400; line-height: 1.7; letter-spacing: -.01em; color: var(--ink); overflow-wrap: anywhere; }
 [data-work-detail] [data-answer] .prose-j { color: var(--ink-3); }
 [data-work-detail] [data-answer] .prose-j code { color: var(--ink-2); }
 [data-work-detail] [data-answer] .prose-j :is(a, pre) code { color: inherit; }
