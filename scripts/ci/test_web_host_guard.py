@@ -446,6 +446,83 @@ class VerbatimSplitCreditTests(unittest.TestCase):
         self.split(after="", expected=[self.LOSS])
         self.split(self.MOVED + self.MOVED.replace("a()", "b()"), moved=self.MOVED, expected=[self.LOSS])
 
+    # #32943: verbatim lib splits (inbox delta/badge, session arrange, path/diff helpers)
+    # are moves, not new entries or lost filters. The same code copied instead of moved, or
+    # a filter predicate changed/dropped during the move, must still be rejected.
+    INBOX_HELPERS = {
+        "web/src/inbox-helpers.ts": (
+            "export const isDone = (it) => Boolean(it.done);\n"
+            "export const statusOf = (it) => it.status;\n"),
+    }
+    INBOX_CODE = '''import { isDone, statusOf } from "./inbox-helpers";
+export function badgeCount(items) {
+  return items.filter((it) => !isDone(it) && !it.read && statusOf(it) === "action").length;
+}
+export function applyInboxDelta(out, fresh) {
+  out.push(...fresh.values());
+  return out;
+}
+'''
+    INBOX_BEFORE = 'import {badgeCount, applyInboxDelta} from "./old"; badgeCount([]); applyInboxDelta([], []);'
+    INBOX_AFTER = 'import {badgeCount, applyInboxDelta} from "./x"; badgeCount([]); applyInboxDelta([], []);'
+
+    def test_inbox_delta_and_badge_filter_move_verbatim(self):
+        self.split(self.INBOX_CODE, before=self.INBOX_BEFORE, after=self.INBOX_AFTER,
+                   unchanged=self.INBOX_HELPERS)
+
+    def test_inbox_copy_instead_of_move_still_reports_new_entries(self):
+        with self.assertRaises(AssertionError) as context:
+            self.split(self.INBOX_CODE, before=self.INBOX_BEFORE, after=self.INBOX_AFTER,
+                        unchanged=self.INBOX_HELPERS, retained=self.INBOX_CODE)
+        self.assertIn("item out fresh.values", str(context.exception))
+
+    def test_inbox_move_that_changes_filter_predicate_is_a_lost_filter(self):
+        altered = self.INBOX_CODE.replace("&& !it.read", "")
+        with self.assertRaises(AssertionError) as context:
+            self.split(self.INBOX_CODE, moved=altered, before=self.INBOX_BEFORE,
+                       after=self.INBOX_AFTER, unchanged=self.INBOX_HELPERS)
+        self.assertIn("lost action visibility filter", str(context.exception))
+
+    def test_inbox_move_that_drops_the_filter_is_a_lost_filter(self):
+        dropped = self.INBOX_CODE.replace(
+            'return items.filter((it) => !isDone(it) && !it.read && statusOf(it) === "action").length;',
+            "return items.length;")
+        with self.assertRaises(AssertionError) as context:
+            self.split(self.INBOX_CODE, moved=dropped, before=self.INBOX_BEFORE,
+                        after=self.INBOX_AFTER, unchanged=self.INBOX_HELPERS)
+        self.assertIn("lost action visibility filter", str(context.exception))
+
+    AGENTS_CODE = '''export function arrangeSessions(list, prefs, q = "", now = Date.now()) {
+  const out = [];
+  for (const session of list) {
+    if (session.count) out.push(...session.groups);
+  }
+  return out;
+}
+'''
+
+    def test_agents_arrange_sessions_move_is_neutral(self):
+        self.split(
+            self.AGENTS_CODE,
+            before='import {arrangeSessions} from "./old"; arrangeSessions([]);',
+            after='import {arrangeSessions} from "./x"; arrangeSessions([]);')
+
+    FILES_CODE = '''export function normalizePath(p: string): string {
+  return p.replace(/\\\\/g, "/");
+}
+export function parseDiff(diff: string) {
+  const lines = [];
+  for (const line of diff.split("\\n")) lines.push(line);
+  return lines;
+}
+'''
+
+    def test_files_normalize_path_and_parse_diff_move_is_neutral(self):
+        self.split(
+            self.FILES_CODE,
+            before='import {normalizePath, parseDiff} from "./old"; normalizePath("a"); parseDiff("");',
+            after='import {normalizePath, parseDiff} from "./x"; normalizePath("a"); parseDiff("");')
+
 
 class PathCanonTests(unittest.TestCase):
     """Cross-directory moves must compare equal after one unified normalization choke point."""
@@ -1953,6 +2030,447 @@ export function List({{ tasks, onOpen }}) {{
                                         host=other, const="TASK_OUTCOMES_OPEN_DETAIL",
                                         entry="core/usage.task-outcomes.open-detail"))
         self.assertTrue(guard.violations([], new))
+
+    # Registered menu item objects (#32878): the existing one-to-one projection proof
+    # applies to menu objects too. The only new node shape the guard accepts is a
+    # conditional array spread whose static true-branch objects are all credited and
+    # the entry is mounted exactly once in the file.
+    MENU_HOST = "web/src/views/TestMenuHost.tsx"
+    MENU_SIDEBAR_HOST = "web/src/views/SidebarDisplayMenus.tsx"
+    MENU_BINDING = "web/src/views/test-menu-placements.ts"
+    MENU_ENTRY = "core/agents.row-test"
+    MENU_OTHER = "core/agents.row-other"
+
+    def _menu_binding(self, *, test_default="hidden", other_default="hidden",
+                      gate='vis.get(MENU_TEST) !== "hidden"', early="", after="", extra=""):
+        return f'''import type {{ PublicPlacements }} from "../../lib/ui-placements-client";
+import {{ projectUIPlacements, webUIPlacementScope }} from "../../lib/ui-placements-projection";
+export const MENU_TEST = "{self.MENU_ENTRY}";
+export const MENU_OTHER = "{self.MENU_OTHER}";
+export const menuPlacementBinding = {{
+  region: "core/agents.row-menu",
+  entries: {{
+    [MENU_TEST]: {{ defaultVisibility: "{test_default}" }},
+    [MENU_OTHER]: {{ defaultVisibility: "{other_default}" }},
+  }},
+}} as const;
+export function projectTestMenu(placements: PublicPlacements | undefined, formFactor: string) {{
+  const vis = new Map([[MENU_TEST, "hidden"], [MENU_OTHER, "hidden"]]);
+  {early}
+  return {{
+    showTest: {gate},
+    showOther: vis.get(MENU_OTHER) !== "hidden",
+    {after}
+  }};
+}}
+{extra}
+'''
+
+    def _menu_facts(self, *, host=None, entries=None):
+        entries = entries if entries is not None else (self.MENU_ENTRY, self.MENU_OTHER)
+        return {entry: {"hidden": True, "hosts": frozenset({host or self.MENU_HOST}),
+                        "region": "core/agents.row-menu"} for entry in entries}
+
+    def _menu_failures(self, host, binding=None, facts=None, *, host_path=None):
+        path = host_path or self.MENU_HOST
+        files = {path: host,
+                 self.MENU_BINDING: binding if binding is not None else self._menu_binding()}
+        catalog = slots.local()
+        owners = guard.discovery.Ownership("")
+        new, _ = guard.page_entries(
+            files, self.parse, owners, catalog,
+            read=lambda paths: {p: files[p] for p in paths if p in files},
+            projection_facts=facts if facts is not None else self._menu_facts(host=path))
+        return guard.violations([], new)
+
+    def _menu_object(self, *, key="test", const="MENU_TEST", on_select="() => {}", placement=True):
+        placement_field = f"placementId: {const}," if placement else ""
+        return (f'{{ key: "{key}", {placement_field} label: "Test", '
+                f'onSelect: {on_select} }}')
+
+    def _menu_host(self, body, *, import_line=None, init=None):
+        import_line = import_line or (
+            'import { projectTestMenu, MENU_TEST, MENU_OTHER } '
+            'from "./test-menu-placements";')
+        init = init if init is not None else 'const projected = projectTestMenu(undefined, "regular");'
+        return (f'{import_line}\nexport function TestMenu() {{\n  {init}\n'
+                f'{body}\n  return items;\n}}\n')
+
+    def _spread(self, gate, obj, false_branch=""):
+        return f'const items = [...({gate} ? [{obj}] : [{false_branch}])];'
+
+    def test_registered_menu_spread_with_ast_gate_and_single_mount_is_credited(self):
+        obj = self._menu_object()
+        cases = {
+            "direct-clause": self._menu_host(self._spread("projected.showTest", obj)),
+            # The OR is a nested conjunct; the top-level && still has the direct gate.
+            "gate-and-or": self._menu_host(
+                self._spread("projected.showTest && (ready || eligible)", obj)),
+            # Two independent spreads, one per entry id.
+            "separate-ids": self._menu_host(
+                'const items = [...(projected.showTest ? [' + obj + '] : []),'
+                '...(projected.showOther ? [' + self._menu_object(key="other", const="MENU_OTHER") + '] : [])];'),
+        }
+        for name, host in cases.items():
+            with self.subTest(shape=name):
+                failures = self._menu_failures(host)
+                self.assertEqual(failures, [], failures)
+
+    def test_dot_field_push_remains_credited_on_main_shape(self):
+        # This shape already passed on main; kept as a regression, not a new capability.
+        host = self._menu_host(
+            'const items = [];\nif (projected.showTest) {\n'
+            f'  items.push({self._menu_object()});\n}}')
+        self.assertEqual(self._menu_failures(host), [])
+
+    def test_bracket_visibility_gate_remains_uncredited(self):
+        # The visibility-record spelling is intentionally not proven; it keeps failing.
+        obj = self._menu_object()
+        cases = {
+            "spread": self._menu_host(
+                f'const items = [...(projected.visibility[MENU_TEST] !== "hidden" ? [{obj}] : [])];'),
+            "push": self._menu_host(
+                'const items = [];\nif (projected.visibility[MENU_TEST] !== "hidden") {\n'
+                f'  items.push({obj});\n}}'),
+            "compound": self._menu_host(
+                'const items = [];\nif (ready && projected.visibility[MENU_TEST] !== "hidden" && eligible) {\n'
+                f'  items.push({obj});\n}}'),
+        }
+        for name, host in cases.items():
+            with self.subTest(shape=name):
+                self.assertTrue(self._menu_failures(host), name)
+
+    def test_menu_objects_only_in_the_false_branch_keep_wrapper(self):
+        host = self._menu_host(
+            f'const items = [...(ready && projected.showTest ? [] : [{self._menu_object()}])];')
+        failures = self._menu_failures(host)
+        self.assertTrue(any("item items" in f for f in failures), failures)
+
+    def test_menu_top_level_or_condition_keeps_wrapper(self):
+        host = self._menu_host(
+            self._spread("ready || eligible && projected.showTest", self._menu_object()))
+        failures = self._menu_failures(host)
+        self.assertTrue(any("item items" in f for f in failures), failures)
+
+    def test_menu_object_spread_overriding_placement_keeps_wrapper(self):
+        host = self._menu_host(
+            'const overrides = { placementId: "core/agents.row-unlisted" };\n'
+            'const items = [...(projected.showTest ? ['
+            + self._menu_object()[:-1] + ', ...overrides}] : [])];')
+        failures = self._menu_failures(host)
+        self.assertTrue(any("item items" in f for f in failures), failures)
+
+    def test_menu_caller_spread_after_placement_keeps_wrapper(self):
+        host = self._menu_host(
+            'const extra = { label: "X" };\n'
+            'const items = [...(projected.showTest ? ['
+            + self._menu_object()[:-1] + ', ...extra}] : [])];')
+        failures = self._menu_failures(host)
+        self.assertTrue(any("item items" in f for f in failures), failures)
+
+    def test_menu_same_id_on_two_objects_keeps_wrapper(self):
+        first = self._menu_object(on_select="() => snooze()")
+        second = self._menu_object(key="test2", on_select="() => exportRow()")
+        host = self._menu_host(
+            self._spread("projected.showTest", first + "," + second))
+        failures = self._menu_failures(host)
+        self.assertTrue(any("item items" in f for f in failures), failures)
+
+    def test_real_menu_host_with_a_second_mount_of_one_id_is_blocked(self):
+        # Use the real AgentRowMenu source, binding and trusted facts: the retained push
+        # for AGENT_ROW_SNOOZE already mounts that id once; the added spread is a second mount.
+        anchor = "  const items: MenuItem[] = ["
+        spread = ('\n    ...({}.showSnooze ? [{{ key: "snoozeAgain", label: "Snooze", '
+                  'placementId: AGENT_ROW_SNOOZE, onSelect: () => o.onCustomSnooze?.(own) }}] : []),')
+        projection = "const projected = projectAgentRowMenu(o.placements, formFactor);"
+        real = (ROOT / self.REAL_MENU).read_text(encoding="utf-8")
+        alias = real.replace(projection, projection.replace("projected", "original") + "\n  const projected = original;")
+        self.assertNotEqual(alias, real)
+        for name, before, after in (
+                ("credited-push", real, real.replace(anchor, anchor + spread.format("projected"), 1)),
+                # The retained push loses its own credit through the alias, but it still occupies the id.
+                ("aliased-push", real, alias.replace(anchor, anchor + spread.format("original"), 1)),
+                ("already-aliased-push", alias, alias.replace(anchor, anchor + spread.format("original"), 1))):
+            with self.subTest(shape=name):
+                failures = self._real_failures(self.REAL_MENU, self.REAL_MENU_BINDING, before, after)
+                self.assertTrue(any("permanent item items" in f for f in failures), failures)
+
+    def test_real_menu_push_rewritten_as_a_spread_keeps_credit_unless_its_gate_is_written(self):
+        real = (ROOT / self.REAL_MENU).read_text(encoding="utf-8")
+        rewritten, count = re.subn(
+            r"  if \((projected\.showSelect && [^\n]+)\) \{\n(?:    //[^\n]*\n)?    items\.push\((\{\n.*?\n    \})\);\n  \}\n",
+            lambda found: f"  /* write */\n  items.push(...({found[1]} ? [{found[2]}] : []));\n", real, flags=re.DOTALL)
+        self.assertEqual(count, 1)
+        for name, write, credited in (
+                ("no-write", "", True),
+                ("read-only-alias", "const flags = projected; log(flags.showSelect);", True),
+                ("assignment", "projected.showSelect = o.pinned;", False),
+                ("destructuring", "({ pinned: projected.showSelect } = o);", False),
+                ("alias", "const flags = projected; flags.showSelect = o.pinned;", False)):
+            with self.subTest(write=name):
+                failures = self._real_failures(
+                    self.REAL_MENU, self.REAL_MENU_BINDING, real, rewritten.replace("/* write */", write))
+                self.assertEqual(not any("permanent item items" in f for f in failures), credited, failures)
+                if credited:
+                    self.assertEqual(failures, [])
+
+    REAL_MENU = "web/src/views/AgentRowMenu.tsx"
+    REAL_MENU_BINDING = "web/src/views/agents/agent-row-menu-placements.ts"
+
+    def _real_failures(self, host_path, binding_path, before, after):
+        """Compare two versions of a real host with its real binding, Go catalog and Web registry."""
+        read = lambda path: (ROOT / path).read_text(encoding="utf-8")
+        go = guard.parity.server_projection({guard.parity.CATALOG_GEN: read(guard.parity.CATALOG_GEN)})
+        facts = guard.projection_facts(
+            read(guard.parity.WEB),
+            {(key.region, key.entry_id): value for key, value in go.items() if key.host == "web"})
+        binding = read(binding_path)
+
+        def entries(host):
+            files = {host_path: host, binding_path: binding}
+            return guard.page_entries(
+                files, self.parse, guard.discovery.Ownership(""), slots.local(),
+                read=lambda paths: {p: files[p] for p in paths if p in files}, projection_facts=facts)[0]
+        return guard.violations(entries(before), entries(after))
+
+    def test_direct_controls_keep_credit_for_every_positive_comparison(self):
+        # A directly gated object or JSX control is judged as before, also when its binding deliberately
+        # shows it to an older hub that sends no placements.
+        pushed = self._menu_host("const items = []; if (projected.showTest) items.push(" + self._menu_object() + ");")
+        button = self._menu_host("const items = projected.showTest && "
+                                 "<button data-ui-placement={MENU_TEST} onClick={run} />;")
+        for name, binding in {
+            "not-hidden": {},
+            "pinned": {"gate": 'vis.get(MENU_TEST) === "pinned"'},
+            "more": {"gate": 'vis.get(MENU_TEST) === "more"'},
+            "more-or-pinned": {"gate": 'vis.get(MENU_TEST) === "more" || vis.get(MENU_TEST) === "pinned"'},
+            "default-hidden": {"gate": '(vis.get(MENU_TEST) ?? "hidden") !== "hidden"'},
+            "default-pinned": {"gate": '(vis.get(MENU_TEST) ?? "pinned") !== "hidden"'},
+            "older-hub": {"early": "if (!placements) return LEGACY;", "extra": "const LEGACY = { showTest: true, showOther: true };"},
+        }.items():
+            for shape, host in (("push", pushed), ("button", button)):
+                with self.subTest(gate=name, shape=shape):
+                    self.assertEqual(self._menu_failures(host, self._menu_binding(**binding)), [])
+        for name, gate in (("equals-hidden", 'vis.get(MENU_TEST) === "hidden"'), ("not-more", 'vis.get(MENU_TEST) !== "more"')):
+            with self.subTest(gate=name):
+                self.assertTrue(self._menu_failures(pushed, self._menu_binding(gate=gate)))
+
+    def _assert_wrapper(self, cases, credited):
+        """Each case is (name, host source, binding source); every one mounts MENU_TEST through a conditional spread."""
+        for name, host, binding in cases:
+            with self.subTest(shape=name):
+                failures = self._menu_failures(host, binding)
+                if credited:
+                    self.assertEqual(failures, [])
+                else:
+                    self.assertTrue(any("permanent item items" in f for f in failures), failures)
+
+    def test_menu_projection_variable_is_the_nearest_const(self):
+        spread = self._spread("projected.showTest", self._menu_object())
+        call = 'projectTestMenu(undefined, "regular")'
+        valid = f"const projected = {call};"
+        forged = "const projected = { showTest: true };"
+        host = lambda init, body=spread: self._menu_host(body, init=init)
+        self._assert_wrapper([(name, source, None) for name, source in {
+            "memo-expression": host(f"const projected = useMemo(() => {call}, []);"),
+            "memo-single-return": host(f"const projected = useMemo(() => {{ return {call}; }}, []);"),
+            "read-only-alias": host(valid + " const copy = projected; log(copy.showTest);"),
+            "destructured-read": host(valid + " let other; ({ projected: other } = o); [other = projected.showTest] = o;"),
+        }.items()], credited=True)
+        self._assert_wrapper([(name, source, None) for name, source in {
+            "inner-block": host(valid, "{ " + forged + " " + spread + " }"),
+            "callback-parameter": host(valid, "rows.map((projected) => { " + spread + " return items; });"),
+            "sibling-function": host(valid, "") + "function other() { " + forged + " " + spread + " return items; }",
+            "let-binding": host(valid.replace("const", "let")),
+            "field-write": host(valid + " projected.showTest = true;"),
+            "logical-write": host(valid + " projected.showTest ||= forced;"),
+            "object-assign": host(valid + " Object.assign(projected, overrides);"),
+            "object-pattern": host(valid + " ({ pinned: projected.showTest } = o);"),
+            "nested-pattern-default": host(valid + ' ({ a: [{ b: projected["showTest"] = true }] } = o);'),
+            "array-rest-pattern": host(valid + " [, ...projected.showTest] = o;"),
+            "object-rest-pattern": host(valid + " ({ a, ...projected.showTest } = o);"),
+            "alias-write": host(valid + " const flags = projected; flags.showTest = true;"),
+            "alias-pattern": host(valid + " let flags = projected; ({ pinned: flags.showTest } = o);"),
+            "alias-object-assign": host(valid + " const flags = projected; Object.assign(flags, overrides);"),
+            "memo-early-return": host(
+                f"const projected = useMemo(() => {{ if (forced) return {{ showTest: true }}; return {call}; }}, []);"),
+        }.items()], credited=False)
+
+    def test_projection_forwarded_to_a_private_component(self):
+        def host(mounts="<Child projected={projected} />", head="function Child({ projected })", extra=""):
+            return f'''import {{ projectTestMenu, MENU_TEST }} from "./test-menu-placements";
+{head} {{ return projected.showTest && <button data-ui-placement={{MENU_TEST}} onClick={{run}} />; }}
+export function Parent() {{ const projected = projectTestMenu(undefined, "regular"); return <div>{mounts}</div>; }}
+{extra}
+'''
+        control = "button data-ui-placement=MENU_TEST"
+        self.assertFalse([f for f in self._menu_failures(host()) if control in f])
+        for name, source in {
+            "other-object": host("<Child projected={{ showTest: true }} />"),
+            "second-mount": host("<><Child projected={projected} /><Child projected={{ showTest: true }} /></>"),
+            "unknown-props": host("<Child projected={projected} {...rest} />"),
+            "exported": host(head="export function Child({ projected })"),
+            "escapes": host(extra="export const Alias = Child;"),
+            "visible-default": host(head="function Child({ projected = { showTest: true } })"),
+            "alias-write": host().replace("{ return projected", "{ const flags = projected; flags.showTest = true; return projected"),
+        }.items():
+            with self.subTest(shape=name):
+                self.assertTrue([f for f in self._menu_failures(source) if control in f])
+
+    def test_menu_field_belongs_to_the_called_builder_and_starts_hidden(self):
+        host = self._menu_host(self._spread("projected.showTest", self._menu_object()))
+        fallback = "const FALLBACK = {{ showTest: {}, showOther: false }};"
+        early = "if (!placements) return FALLBACK;"
+        self._assert_wrapper([(name, host, self._menu_binding(**binding)) for name, binding in {
+            "pinned": {"gate": 'vis.get(MENU_TEST) === "pinned"'},
+            "more": {"gate": 'vis.get(MENU_TEST) === "more"'},
+            "more-or-pinned": {"gate": 'vis.get(MENU_TEST) === "more" || vis.get(MENU_TEST) === "pinned"'},
+            "default-hidden": {"gate": '(vis.get(MENU_TEST) ?? "hidden") !== "hidden"'},
+            "hidden-fallback": {"early": early, "extra": fallback.format("false")},
+        }.items()], credited=True)
+        cases = [(name, host, self._menu_binding(**binding)) for name, binding in {
+            "equals-hidden": {"gate": 'vis.get(MENU_TEST) === "hidden"'},
+            "not-more": {"gate": 'vis.get(MENU_TEST) !== "more"'},
+            "mixed-constants": {"gate": 'vis.get(MENU_TEST) === "more" || vis.get(MENU_OTHER) === "pinned"'},
+            "default-pinned": {"gate": '(vis.get(MENU_TEST) ?? "pinned") !== "hidden"'},
+            "visible-fallback": {"early": early, "extra": fallback.format("true")},
+            "mutated-fallback": {"early": early, "extra": fallback.format("false") + " FALLBACK.showTest = true;"},
+            "unknown-fallback": {"early": "if (!placements) return fallback();"},
+            "trailing-spread": {"after": "...overrides,"},
+            "trailing-computed": {"after": '["showTest"]: true,'},
+            "shadowed-constant": {"early": "const MENU_TEST = MENU_OTHER;"},
+        }.items()]
+        preview = self._menu_host(
+            self._spread("projected.showTest", self._menu_object()), init="const projected = projectPreview();",
+            import_line='import { projectTestMenu, projectPreview, MENU_TEST } from "./test-menu-placements";')
+        cases.append(("other-builder", preview, self._menu_binding(
+            extra="export function projectPreview() { return { showTest: true }; }")))
+        self._assert_wrapper(cases, credited=False)
+
+    def test_menu_object_names_its_entry_in_placement_id_only(self):
+        dom = '"data-ui-placement": MENU_TEST,'
+        objects = {
+            "unlisted-id": self._menu_object().replace("placementId: MENU_TEST,", dom + ' placementId: "unlisted",'),
+            "missing-id": self._menu_object().replace("placementId: MENU_TEST,", dom),
+            "both": self._menu_object().replace("placementId: MENU_TEST,", dom + " placementId: MENU_TEST,"),
+        }
+        self._assert_wrapper([(name, self._menu_host(self._spread("projected.showTest", item)), None)
+                              for name, item in objects.items()], credited=False)
+        pushed = self._menu_host(f"const items = []; if (projected.showTest) items.push({objects['unlisted-id']});")
+        self.assertTrue(self._menu_failures(pushed))
+
+    def test_uncredited_mount_still_occupies_its_entry(self):
+        item = self._menu_object(key="old")
+        spread = "items.push(" + self._spread("projected.showTest", self._menu_object())[len("const items = ["):-2] + ");"
+        renamed = 'import { projectTestMenu, MENU_TEST, MENU_TEST as RENAMED } from "./test-menu-placements";'
+        self.assertEqual(self._menu_failures(self._menu_host("const items = []; " + spread)), [])
+        self._assert_wrapper([(name, self._menu_host("const items = []; " + old + " " + spread, import_line=line), None)
+                              for name, old, line in (
+            ("strict-true", f"if (projected.showTest === true) items.push({item});", None),
+            ("alias", f"const copy = projected; if (copy.showTest) items.push({item});", None),
+            ("bracket", f'if (projected.visibility[MENU_TEST] !== "hidden") items.push({item});', None),
+            ("ungated", f"items.push({item});", None),
+            ("string-id", f"items.push({item.replace('MENU_TEST', chr(34) + self.MENU_ENTRY + chr(34))});", None),
+            ("renamed-import", f"items.push({item.replace('MENU_TEST', 'RENAMED')});", renamed),
+            ("jsx-string-id", f'log(<button data-ui-placement="{self.MENU_ENTRY}" onClick={{run}} />);', None),
+        )], credited=False)
+
+    def test_select_occupies_its_entry_once_however_many_options_it_has(self):
+        def host(const, body=""):
+            return self._menu_host(
+                f"const picker = projected.{'showTest' if const == 'MENU_TEST' else 'showOther'} && "
+                f"<select data-ui-placement={{{const}}} onChange={{pick}}>"
+                '<option value="">None</option><option value="all">All</option>'
+                "{rows.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select>;\n" + body)
+        spread = self._spread("projected.showTest", self._menu_object())
+        self.assertEqual(self._menu_failures(host("MENU_TEST")), [])
+        self._assert_wrapper([("other-entry", host("MENU_OTHER", spread), None),
+                              ("no-select", self._menu_host(spread), None)], credited=True)
+        self._assert_wrapper([
+            ("same-entry", host("MENU_TEST", spread), None),
+            ("string-id", host("MENU_TEST", spread).replace(
+                "data-ui-placement={MENU_TEST}", f'data-ui-placement="{self.MENU_ENTRY}"'), None)], credited=False)
+
+    def test_menu_spread_with_an_uncredited_object_is_still_reported(self):
+        mixed = self._menu_host(
+            'const items = [...(projected.showTest ? ['
+            + self._menu_object()
+            + ', { key: "plain", label: "Plain", onSelect: () => {} }] : [])];')
+        failures = self._menu_failures(mixed)
+        # The spread wrapper and the key-only object are both findings; the registered
+        # object inside the same spread is credited.
+        self.assertEqual(len(failures), 2, failures)
+        self.assertTrue(any("permanent item items" in item for item in failures), failures)
+        self.assertTrue(any("key=plain" in item for item in failures), failures)
+
+    def test_menu_key_only_and_unregistered_entries_are_reported(self):
+        key_only = self._menu_host(
+            'const items = [{ key: "only", label: "Only", onSelect: () => {} }];')
+        self.assertTrue(self._menu_failures(key_only))
+        unregistered = self._menu_host(
+            self._spread("projected.showTest", self._menu_object()))
+        self.assertTrue(self._menu_failures(unregistered, facts=self._menu_facts(entries=())))
+
+    def test_menu_duplicate_identical_push_mount_still_fails(self):
+        obj = self._menu_object()
+        host = self._menu_host(
+            'const items = [];\nif (projected.showTest) {\n'
+            f'  items.push({obj});\n  items.push({obj});\n}}')
+        failures = self._menu_failures(host)
+        self.assertEqual(len(failures), 1, failures)
+        self.assertIn("action id=" + self.MENU_ENTRY, failures[0], failures)
+
+    def test_menu_projection_credit_rejects_bad_binding_gate_host_and_alias(self):
+        obj = self._menu_object()
+        cases = {
+            "borrowed-dot-gate": self._menu_host(
+                'const items = [];\nif (projected.showOther) {\n'
+                f'  items.push({obj});\n}}'),
+            "binding-not-hidden": self._menu_host(
+                self._spread("projected.showTest", obj)),
+            "host-not-registered": self._menu_host(
+                self._spread("projected.showTest", obj)),
+            "negated-dot-gate": self._menu_host(
+                'const items = [];\nif (!projected.showTest) {\n'
+                f'  items.push({obj});\n}}'),
+            "no-condition": self._menu_host(
+                f'const items = [];\nitems.push({obj});'),
+            "missing-import": self._menu_host(
+                self._spread("projected.showTest", obj),
+                import_line='import { projectTestMenu } from "./test-menu-placements";'),
+            "missing-binding-module": self._menu_host(
+                self._spread("projected.showTest", obj),
+                import_line='import { projectTestMenu, MENU_TEST } from "./missing-menu-placements";'),
+            "renamed-import": self._menu_host(
+                self._spread("projected.showTest", obj),
+                import_line='import { projectTestMenu, MENU_OTHER as MENU_TEST } from "./test-menu-placements";'),
+            "shadowed-constant": self._menu_host(
+                self._spread("projected.showTest", obj),
+                init='const projected = projectTestMenu(undefined, "regular");'
+                     ' const MENU_TEST = "core/agents.row-missing";'),
+        }
+        facts = self._menu_facts()
+        for name, host in cases.items():
+            with self.subTest(shape=name):
+                if name == "binding-not-hidden":
+                    binding = self._menu_binding(test_default="more")
+                    failures = self._menu_failures(host, binding=binding, facts=facts)
+                elif name == "host-not-registered":
+                    failures = self._menu_failures(
+                        host, facts=self._menu_facts(host="web/src/views/OtherHost.tsx"))
+                elif name == "missing-binding-module":
+                    failures = self._menu_failures(host, binding="export {};")
+                else:
+                    failures = self._menu_failures(host, facts=facts)
+                self.assertTrue(failures, name)
+
+    def test_sidebar_display_menu_path_is_not_filename_special_cased(self):
+        # The builder is generic; the real SidebarDisplayMenus host is not in the
+        # registry migratedHosts, so it must not be accepted by path name alone.
+        host = self._menu_host(self._spread("projected.showTest", self._menu_object()))
+        failures = self._menu_failures(
+            host, host_path=self.MENU_SIDEBAR_HOST, facts=self._menu_facts(host=self.MENU_HOST))
+        self.assertTrue(failures, failures)
 
     def test_component_with_only_atomic_actions_is_not_a_new_control(self):
         catalog = slots.local()

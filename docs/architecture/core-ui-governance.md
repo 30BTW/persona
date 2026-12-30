@@ -463,6 +463,24 @@ remains a finding. Credit never erases a duplicate mount of the same identity.
    snapshot is not counted. Two mount occurrences even from the same caller, zero mounts, multiple recorded callers, or
    a cross-owner / audited-page child receive no attribution.
 
+**Menu item builders.** A plain menu item object in a registered context-menu `items` builder goes through rule 1 like any other control, for example `items.push({ placementId: CONST, … })` under `if (projected.showXxx)`. An object names its entry in `placementId`; `data-ui-placement` is the JSX attribute, and an object carrying it is not credited. The wrapper of one conditional array spread is not counted beside the objects it holds:
+
+```ts
+...(projected.showXxx && ready ? [{ placementId: CONST, /* statically named fields */ }] : [])
+```
+
+This is a proof about an entry that is already registered, not a lighter registration. The wrapper stays a finding unless the false branch is an empty array, every true-branch element is an object literal without an object spread or computed name, each object passes rule 1 through a top-level `&&` clause of this condition, the builder starts that field hidden, and the file mounts the entry once. Every control with `placementId` or `data-ui-placement` and every menu object that names the entry counts toward that one mount, by an imported constant or by its string id, whether or not it is credited itself. A `<select>` container counts once, through its plain options, however many it has.
+
+A new optional entry needs the Go catalog default `hidden`. Rule 1 also keeps accepting the existing exceptions whose declared default is visible: an entry behind a parent gate that the trusted base proves off, and one covered by its region's fixed pinned budget. The builder requirement above still applies to a spread that holds such an entry.
+
+Rule 1 reads the gate as follows, for every control:
+
+- `projected` is the nearest declaration of that name: a `const` holding `projectXxx(…)` directly, or a `useMemo` that does nothing but return that call. A component private to the file may receive it as a prop of its own when every mount in the file passes such a variable. A `let`, a callback parameter or a shadowing object is no proof. Neither is a variable whose fields are written: the check covers direct assignment, destructuring assignment, `Object.assign`, and the same writes through a direct alias (`const flags = projected`) declared in the same scope. An alias that is only read changes nothing.
+- The field belongs to the builder that was called. In its final return the field compares `vis.get(CONST)` with `!== "hidden"`, `=== "pinned"` or `=== "more"`, optionally after `?? "hidden" | "pinned" | "more"`, or joins such comparisons of the same constant with `||`. A later object spread or computed name in that return, or a local value under the constant's name, removes the proof.
+- For the spread wrapper only, every early return must also give the field `false` or any positive comparison for that same entry constant, and no `??` default may show the entry. A binding that shows a control to an older hub sending no placements keeps the credit of the control itself, but not of a new wrapper.
+
+A gate read through an alias of the projection variable or spelled `projected.visibility[CONST]` does not by itself grant projection credit. The checks read these static shapes; they are not a data-flow analysis, so writes through any other indirect alias, or a map that omits an entry's default, are outside what they prove. Key-only objects, dynamic branches (`.map()`, a variable or a call) and hosts absent from the region's `migratedHosts` remain findings. No file name is special: a host such as `SidebarDisplayMenus.tsx` has to be registered first. Register a new menu entry like any other optional control: the Go catalog default `hidden`, the Web registry entry and `migratedHosts`, the typed binding with its projection field, the imported `placementId`, and the positive gate.
+
 Banners have a parallel credential in `banner_placements()`: a Web registration in `core/conversation.chrome`, a
 hidden Go default, and a projected switch that is live in the chrome runtime for both the regular and compact sizes.
 The banner is matched by its `data-ui-placement` wire id or by an imported symbol from

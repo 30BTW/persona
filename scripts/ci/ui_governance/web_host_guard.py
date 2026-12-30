@@ -848,6 +848,29 @@ def row_placements(read, parse):
 PROJECTION_BINDING_SUFFIX = "-placements.ts"
 
 
+def bound_placement(ref, path, module, summaries, parse, locate, read):
+    """Resolve a placement constant imported from a typed ``*-placements.ts`` module.
+
+    Returns ``(specifier, symbol, binding, entry_id)`` under the exported name, or None.
+    """
+    imported = module["imports"].get(ref.get("placementConst"))
+    if not imported:
+        return None
+    specifier, symbol = imported
+    binding_path = next((p for p in locate(path, specifier) if p.endswith(PROJECTION_BINDING_SUFFIX)), None)
+    if not binding_path:
+        return None
+    binding = summaries.get(binding_path)
+    if binding is None and read:
+        text = read([binding_path]).get(binding_path)
+        if text is not None:
+            binding = parse(binding_path, text)
+    entry_id = binding.get("constants", {}).get(symbol) if binding else None
+    if not isinstance(entry_id, str) or not entry_id.startswith(("core/", "module/")):
+        return None
+    return specifier, symbol, binding, entry_id
+
+
 def projection_credit(item, path, module, summaries, parse, locate, read, facts):
     """Prove one JSX control is the final rendered face of one registered projection entry.
 
@@ -867,27 +890,13 @@ def projection_credit(item, path, module, summaries, parse, locate, read, facts)
     ref = item.get("projectionRef")
     if not ref or not facts:
         return None
-    const_name = ref.get("placementConst")
-    if not const_name:
-        # A bare string literal cannot prove its projection source; fail closed.
+    # A bare string literal cannot prove its projection source; fail closed.
+    bound = bound_placement(ref, path, module, summaries, parse, locate, read)
+    if not bound:
         return None
-    imported = module["imports"].get(const_name)
-    if not imported:
-        return None
-    specifier, _symbol = imported
-    binding_paths = [p for p in locate(path, specifier) if p.endswith(PROJECTION_BINDING_SUFFIX)]
-    if not binding_paths:
-        return None
-    binding_path = binding_paths[0]
-    binding = summaries.get(binding_path)
-    if binding is None and read:
-        text = read([binding_path]).get(binding_path)
-        if text is not None:
-            binding = parse(binding_path, text)
-    if not binding:
-        return None
-    entry_id = binding.get("constants", {}).get(const_name)
-    if not entry_id or not isinstance(entry_id, str) or not entry_id.startswith(("core/", "module/")):
+    specifier, const_name, binding, entry_id = bound
+    if const_name != ref["placementConst"]:
+        # A renamed import (`import { PIN as SNOOZE }`) is not the constant the host appears to name.
         return None
     fact = facts.get(entry_id)
     if not fact:
@@ -917,13 +926,11 @@ def projection_credit(item, path, module, summaries, parse, locate, read, facts)
     field = gate.get("field")
     if not field or gate.get("negated"):
         return None
-    if binding.get("projectionGates", {}).get(field) != const_name:
-        return None
+    # The field must come from the builder this gate's variable holds, imported from the same binding.
     project_name = gate.get("project")
-    project_import = module["imports"].get(project_name) if project_name else None
-    if not project_import or project_import[0] != specifier:
+    if tuple(module["imports"].get(project_name) or ()) != (specifier, project_name):
         return None
-    if project_name not in binding.get("projectionBuilders", []):
+    if binding.get("projectionGates", {}).get(project_name, {}).get(field, {}).get("entry") != const_name:
         return None
     return entry_id
 
@@ -1122,17 +1129,32 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
     # A stable-key .map() mount of such a component is a data instance of that one
     # registered definition (the static JSX node is authored once), not a new control.
     credited_owners = {}
-    if projection_facts:
-        for path, module in summaries.items():
-            owners_for_path = set()
-            for item in module["entries"]:
-                if item.get("projectionRef") and projection_credit(
-                        item, path, module, summaries, parse, locate, read, projection_facts):
-                    owner = item.get("owner")
-                    if owner:
-                        owners_for_path.add(owner)
-            if owners_for_path:
-                credited_owners[path] = owners_for_path
+    # The credited nodes a conditional menu spread may wrap, and every node naming an entry whether it is
+    # credited or not: the spread is a mere wrapper only when each entry in it is mounted once in the file.
+    credited_nodes, occupied = {}, {}
+    for path, module in summaries.items() if projection_facts else ():
+        nodes = credited_nodes[path] = {}
+        mounted = occupied[path] = {}
+        for item in module["entries"]:
+            ref, select = item.get("projectionRef"), item.get("enumerationOf")
+            # An option names its <select> container, which is one mount however many options it has.
+            for claim, start in ((select, select and select["containerStart"]), (ref, item["start"])):
+                if not claim:
+                    continue
+                bound = bound_placement(claim, path, module, summaries, parse, locate, read)
+                literal = claim.get("placementLiteral") or module["constants"].get(claim.get("placementConst"))
+                entry_id = bound[3] if bound else literal
+                if entry_id in projection_facts:
+                    mounted.setdefault(entry_id, set()).add(start)
+            # `bound` and `entry_id` now describe the item's own reference; without one there is no credit.
+            if projection_credit(item, path, module, summaries, parse, locate, read, projection_facts):
+                gate = ref["gate"]
+                # Bindings may deliberately show a control to an older hub that sends no placements. That stays
+                # credited on the control itself, but such a field cannot make a new wrapper default-hidden.
+                if not bound[2]["projectionGates"][gate["project"]][gate["field"]]["coldVisible"]:
+                    nodes[item["start"]] = (entry_id, f"{gate['var']}.{gate['field']}")
+                if item.get("owner"):
+                    credited_owners.setdefault(path, set()).add(item["owner"])
 
     # Attribute a direct extraction to its sole caller, so moving a button
     # across a file boundary cannot pay for a second mount or a different target.
@@ -1446,6 +1468,14 @@ def page_entries(files, parse, owners, catalog, read=None, previous=None, *,
                 kind = "projection control"
                 item = {**item, "id": f"action id={projection_id}"}
                 registered = True
+            # A conditional array spread is the wrapper around its static menu objects, not a control of
+            # its own, when each is credited through the spread's condition and mounted once in this file.
+            wrapped = item.get("spread")
+            if wrapped and projection_facts:
+                children = [credited_nodes[path].get(start) for start in wrapped["starts"]]
+                if all(child and child[1] in wrapped["gates"] and len(occupied[path][child[0]]) == 1
+                       for child in children):
+                    continue
             owner, mount = extracted.get(path, (path, {}))
             condition = " && ".join(filter(None, [mount.get("condition"), item["condition"]]))
             position = item["position"] or mount.get("position")
