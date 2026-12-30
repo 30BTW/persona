@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
 func TestTodoReopenWaitsBehindTerminalReviewAndPark(t *testing.T) {
-	for _, state := range []string{reviewAccepted, reviewParked} {
+	for _, state := range []string{todobook.ReviewAccepted, todobook.ReviewParked} {
 		t.Run(state, func(t *testing.T) {
 			e := newTodoEnv(t, nil)
 			// Use a different to-do so the order is tested across the global writers.
@@ -58,7 +59,7 @@ func TestTodoReopenWaitsBehindTerminalReviewAndPark(t *testing.T) {
 				t.Fatal("reopen holds the ledger writer while waiting for the to-do writer")
 			}
 			var closing *taskReviewClose
-			if state == reviewAccepted {
+			if state == todobook.ReviewAccepted {
 				closing = &taskReviewClose{reason: "accepted", accepted: true}
 			}
 			ledger, changed, err := s.updateSupervisionGuardedLockedAt(t.Context(), reviewed, time.Now(), func(cur Todo) bool {

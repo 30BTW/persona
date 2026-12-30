@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/availability"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -41,7 +42,7 @@ func closedByJudge(t *Todo) bool {
 		return true
 	case t.DoneBy == db.DoneByReview && t.Supervision != nil:
 		for _, r := range slices.Backward(t.Supervision.Reviews) {
-			if r.Verdict == reviewAccepted {
+			if r.Verdict == todobook.ReviewAccepted {
 				return r.By == reviewerJudge
 			}
 		}

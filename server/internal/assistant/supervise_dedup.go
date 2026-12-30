@@ -356,7 +356,7 @@ func (s *Service) ackSupervisionDedupLocked(ctx context.Context, signals []super
 			if !stable {
 				// Unmarked legacy deliveries retain their established acknowledgment path.
 				t, ok := s.todoNow(g.Todo)
-				if !ok || !t.Supervision.assigned() {
+				if !ok || !t.Supervision.Assigned() {
 					continue
 				}
 			}
@@ -740,7 +740,7 @@ func (s *Service) reconcileStops(parent context.Context) bool {
 					}
 					for _, g := range ready {
 						task, exists := s.todoNow(g.Todo)
-						if !exists || task.closedForGood() {
+						if !exists || task.ClosedForGood() {
 							return false, true
 						}
 						lead, supervised, reachable := s.leaderSupervisor(task)

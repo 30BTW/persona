@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -194,7 +195,7 @@ func TestBriefFeedReadsCurrentAcceptanceRounds(t *testing.T) {
 		"reopened":  {ID: "reopened", ReopenedAt: &closed},
 		"accepted":  {ID: "accepted"},
 		"automatic": {ID: "automatic", DoneAt: &closed, DoneBy: db.DoneByAuto},
-		"retry":     {ID: "retry", Supervision: &Supervision{State: reviewUserCheck, Reviews: []TaskReview{{At: old, Verdict: reviewAccepted, UserCheck: true}}}},
+		"retry":     {ID: "retry", Supervision: &Supervision{State: todobook.ReviewUserCheck, Reviews: []TaskReview{{At: old, Verdict: todobook.ReviewAccepted, UserCheck: true}}}},
 	}
 	// An old closed task, including one that still has a verification ask, can fall
 	// outside the actual list the web reads when the page opens.

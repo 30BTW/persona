@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -75,7 +76,7 @@ func classifyBoardSection(t listedTodo) (section assistantwire.TodoBoardSectionK
 			return boardSectionDone, 1
 		case v.Section == assistantwire.TodoListSectionSomeday || v.Phase == assistantwire.TodoPhaseSomeday:
 			return boardSectionSomeday, 0
-		case t.Supervision != nil && t.Supervision.State == reviewPending:
+		case t.Supervision != nil && t.Supervision.State == todobook.ReviewPending:
 			return boardSectionPendingReview, 0
 		case v.Section == assistantwire.TodoListSectionJustFinished:
 			return boardSectionPendingReview, 1
@@ -92,15 +93,15 @@ func classifyBoardSection(t listedTodo) (section assistantwire.TodoBoardSectionK
 	switch {
 	case t.Cancelled():
 		return boardSectionCancelled, 0
-	case t.closedForGood():
+	case t.ClosedForGood():
 		return boardSectionDone, 1
 	case t.SomedayUntil != nil:
 		return boardSectionSomeday, 0
-	case t.StartError != "" || t.Ask != nil || (t.Supervision != nil && t.Supervision.State == reviewNeedsUser):
+	case t.StartError != "" || t.Ask != nil || (t.Supervision != nil && t.Supervision.State == todobook.ReviewNeedsUser):
 		return boardSectionNeedsYou, 0
-	case t.Supervision != nil && t.Supervision.State == reviewPending:
+	case t.Supervision != nil && t.Supervision.State == todobook.ReviewPending:
 		return boardSectionPendingReview, 0
-	case t.Supervision != nil && t.Supervision.State == reviewParked,
+	case t.Supervision != nil && t.Supervision.State == todobook.ReviewParked,
 		t.Wait != nil,
 		repoGateOpenNonDraftPR(t.RepoGate):
 		return boardSectionWaiting, 0
@@ -183,6 +184,6 @@ type listedDirectionRow struct {
 func (r listedDirectionRow) ID() string            { return r.t.ID }
 func (r listedDirectionRow) PartOf() string        { return r.t.PartOf }
 func (r listedDirectionRow) OwnDirection() string  { return r.t.DirectionID }
-func (r listedDirectionRow) DirectionStored() bool { return r.t.directionStored }
+func (r listedDirectionRow) DirectionStored() bool { return r.t.DirectionStored }
 func (r listedDirectionRow) Owner() string         { return r.tb.taskOwner(r.t.Todo) }
 func (r listedDirectionRow) Origin() string        { return r.t.Origin }

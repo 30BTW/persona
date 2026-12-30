@@ -627,7 +627,7 @@ func (s *Service) inboxSuggestedTasks(ctx context.Context, itemID, confirmedTodo
 		if t := linked[taskID]; t != nil {
 			return *t, true
 		}
-		if t, ok := s.todoNow(taskID); ok && !t.Cancelled() && !isAskTodo(t.ID) && !t.isConcern() && t.ItemType != db.ItemTypePersonal {
+		if t, ok := s.todoNow(taskID); ok && !t.Cancelled() && !isAskTodo(t.ID) && !t.IsConcern() && t.ItemType != db.ItemTypePersonal {
 			return inboxreconcile.SuggestedInboxTask(t.ID, t.Title, t.DoneAt != nil), true
 		}
 		return prompts.InboxTask{}, false

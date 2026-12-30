@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
@@ -1788,37 +1789,37 @@ func watchSignals(t Todo, agents []proto.Session, now time.Time, groups ...super
 	if v == nil || t.DoneAt != nil {
 		return nil
 	}
-	if v.AutoReview != nil && v.AutoReview.State == autoRunning {
+	if v.AutoReview != nil && v.AutoReview.State == todobook.AutoRunning {
 		return nil
 	}
 	if signals := supervisorFollowUpSignals(t, agents, now); len(signals) > 0 {
 		return signals
 	}
-	switch v.state(t) {
-	case reviewClosing, reviewUserCheck:
+	switch v.StateOf(t) {
+	case reviewClosing, todobook.ReviewUserCheck:
 		return nil
 	case reviewTimedOut:
 		return []superviseSignal{{Todo: t.ID, Kind: sigTimedOut, Key: reviewKey(v)}}
-	case reviewPending:
-		if h := v.handoffResult(); h != nil {
+	case todobook.ReviewPending:
+		if h := v.HandoffResult(); h != nil {
 			if h.ToldAt.IsZero() {
 				return []superviseSignal{handoffResultSignal(t.ID, h)}
 			}
 			return nil
 		}
 		return []superviseSignal{{Todo: t.ID, Kind: supervisequeue.SigReview, Key: reviewKey(v)}}
-	case reviewParked:
+	case todobook.ReviewParked:
 		signals := parkFollowUpSignals(t, now)
 		if g, ok := parkedDueSignal(t, now); ok {
 			signals = append(signals, g)
 		}
 		return signals
 	}
-	if b := t.stoppedRuntimeBlock(agents); b != nil && !b.Due.IsZero() && v.state(t) != reviewNeedsUser {
+	if b := t.StoppedRuntimeBlock(agents); b != nil && !b.Due.IsZero() && v.StateOf(t) != todobook.ReviewNeedsUser {
 		if !now.Before(b.Due) {
 			return []superviseSignal{blockStalledSignal(*b, t, now)}
 		}
-		if len(currentTaskAgents(agents, supersededAgents(t, agents))) == 1 {
+		if len(todobook.CurrentTaskAgents(agents, todobook.SupersededAgents(t, agents))) == 1 {
 			return nil // this worker has a bounded recheck already
 		}
 	}
@@ -1829,7 +1830,7 @@ func watchSignals(t Todo, agents []proto.Session, now time.Time, groups ...super
 	if g, ok := allStoppedSignal(t, group.tasks, group.sessions, now, group.proven); ok && !group.unknown {
 		return []superviseSignal{g} // one group diagnosis, not another silent signal for each member
 	}
-	if v.state(t) == reviewNeedsUser {
+	if v.StateOf(t) == todobook.ReviewNeedsUser {
 		return nil
 	}
 	var out []superviseSignal
@@ -1837,7 +1838,7 @@ func watchSignals(t Todo, agents []proto.Session, now time.Time, groups ...super
 	// stall signals until it ends; needs_you and the other wait signals above still fire.
 	quiet := stallpolicy.Active(v.QuietUntil, now)
 	// An agent the task was handed over from is not watched: it would raise stalled from its last update forever (#6483).
-	for _, c := range currentTaskAgents(agents, supersededAgents(t, agents)) {
+	for _, c := range todobook.CurrentTaskAgents(agents, todobook.SupersededAgents(t, agents)) {
 		base := superviseSignal{Todo: t.ID, Machine: c.MachineID, Session: c.SessionID}
 		switch {
 		case c.State == proto.StateNeedsYou || c.PendingInteractions > 0:
@@ -1861,14 +1862,14 @@ func watchSignals(t Todo, agents []proto.Session, now time.Time, groups ...super
 			if c.State == proto.StateWorking {
 				after = stallAfter(v.ExpectMinutes)
 			}
-			if still := v.activeTimeSince(moved, now); !quietWorking && !moved.IsZero() && still >= after {
+			if still := v.ActiveTimeSince(moved, now); !quietWorking && !moved.IsZero() && still >= after {
 				g := base
 				g.Kind, g.Key, g.Minutes = sigStalled, stalledSignalKey(c.SessionID, moved), int(still.Minutes())
 				g.Detail = strings.TrimSpace(c.Activity)
 				out = append(out, g)
 			} else if !quietWorking {
 				if since := taskprojection.ForegroundStallSince(&c, now); !since.IsZero() &&
-					(v.state(t) == "" || v.state(t) == reviewRework) {
+					(v.StateOf(t) == "" || v.StateOf(t) == todobook.ReviewRework) {
 					g := base
 					g.Kind, g.Key, g.Minutes = sigForegroundStalled, stalledSignalKey(c.SessionID, since), int(now.Sub(since).Minutes())
 					g.Detail = "The Agent may be stuck. Its terminal and work history have stopped changing. Let the owner know and leave the Agent running."
@@ -1889,7 +1890,7 @@ func stalledSignalKey(session string, moved time.Time) string {
 // nanosecond one would name the same review differently than the pending copy the manager before it left in the
 // outbox, so both would be told.
 func reviewKey(v *Supervision) string {
-	if r := v.externalPRWake(); r != nil {
+	if r := v.ExternalPRWake(); r != nil {
 		return externalPRReviewPrefix + r.At.UTC().Format(time.RFC3339Nano)
 	}
 	return taskapp.OrdinaryReviewKey(v.UpdatedAt)
@@ -1982,7 +1983,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 	}
 	backfilled := 0
 	for _, t := range tasks {
-		if undispatchedExternalWait(t) || t.Supervision.parking() != nil && t.Supervision.parking().By == todoWaitReviewBy {
+		if undispatchedExternalWait(t) || t.Supervision.Parking() != nil && t.Supervision.Parking().By == todoWaitReviewBy {
 			t = s.reconcileUndispatchedWait(ctx, t, now)
 		}
 		t = s.reconcileContinuationPark(ctx, t) // heal post-park replacement binds an older build left stuck
@@ -1992,7 +1993,7 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 			cfg, dirLeader := s.settings(ctx), s.isLeader(ctx, t.DirectionID)
 			taskapp.RecoverUnsupervisedTask(ctx, t.Origin, t.DirectionID, t.Cancelled(), rep, dirLeader,
 				dirLeader && s.runtimeWithoutSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, t.DirectionID), t.DirectionID),
-				cfg.Main, taskapp.CountActiveItems(t.Agents, func(a TodoAgent) bool { return a.active() }),
+				cfg.Main, taskapp.CountActiveItems(t.Agents, func(a TodoAgent) bool { return a.Active() }),
 				func() []proto.Session { return s.taskAgentsIn(ctx, t, lists) },
 				readable, hasTurn, hasTurn && e.State == turns.Done, hasTurn && e.Judged != nil, hasTurn && e.Settled(),
 				func(agents []proto.Session) { s.watchTurn(ctx, t, agents) },
@@ -2057,8 +2058,8 @@ func (s *Service) superviseWatch(ctx context.Context, now time.Time) {
 			}
 			s.signalAgain(ctx, g, now)
 		}
-		if !allStopped && t.Supervision.state(t) == "" { // going on: neither parked nor with the owner nor waiting for review
-			for _, c := range currentTaskAgents(agents, supersededAgents(t, agents)) {
+		if !allStopped && t.Supervision.StateOf(t) == "" { // going on: neither parked nor with the owner nor waiting for review
+			for _, c := range todobook.CurrentTaskAgents(agents, todobook.SupersededAgents(t, agents)) {
 				if g, ok := s.noProgressSignal(t, c, now); ok && !stalled[c.SessionID] {
 					s.projectReviewStall(ctx, g, []proto.Session{c})
 					s.signalAgain(ctx, g, now)
@@ -2150,7 +2151,7 @@ func (s *Service) parkedMatter(id string, now time.Time) bool {
 	if !ok {
 		return false
 	}
-	p := t.Supervision.parking()
+	p := t.Supervision.Parking()
 	return p != nil && (now.Before(p.Until) || s.matterReviewActive(t, now))
 }
 
@@ -2169,7 +2170,7 @@ func (s *Service) sweepMatters(ctx context.Context, now time.Time, lists machine
 		if t.DoneAt != nil || t.Cancelled() {
 			satisfiedDependencies[t.ID] = true
 		}
-		if t.DoneAt == nil && !t.Cancelled() && !t.isConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) && t.ItemType != db.ItemTypePersonal && (t.PartOf != "" || supervisorOf(*t) != "") {
+		if t.DoneAt == nil && !t.Cancelled() && !t.IsConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) && t.ItemType != db.ItemTypePersonal && (t.PartOf != "" || supervisorOf(*t) != "") {
 			tasks = append(tasks, copyTodoLocked(t))
 		}
 	}
@@ -2203,12 +2204,12 @@ func (s *Service) sweepMatters(ctx context.Context, now time.Time, lists machine
 taskLoop:
 	for _, t := range tasks {
 		var until time.Time
-		if p := t.Supervision.parking(); p != nil && p.Reason != "" && (slices.Contains(parkWaitingOn, p.WaitingOn) || p.WaitingOn == parkTodoHandoff) {
+		if p := t.Supervision.Parking(); p != nil && p.Reason != "" && (slices.Contains(parkWaitingOn, p.WaitingOn) || p.WaitingOn == parkTodoHandoff) {
 			until = p.Until
 		}
 		v := t.Supervision
 		working := pendingWake[t.ID] || s.matterReviewActive(t, now) || s.taskStartInFlight(t.ID) || v != nil && v.Progress != nil && truth.ProgressLive(v.Progress.At, now, stallAfter(v.ExpectMinutes))
-		if !waits.Complete() && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { _, ok := lists[a.MachineID]; return !ok && a.active() }) {
+		if !waits.Complete() && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { _, ok := lists[a.MachineID]; return !ok && a.Active() }) {
 			sweep.Observe(t.ID, working, until, t.WaitState, t.After) // A timed-out scan must not start new unbounded node reads.
 			continue taskLoop
 		}
@@ -2222,7 +2223,7 @@ taskLoop:
 		}
 		if !working {
 			working = truth.StartupGraceActive(t.CreatedAt, now, truth.StartupGrace, len(t.Agents) > 0, t.StartError != "",
-				v != nil && (v.state(t) != "" || v.Waits != nil || v.ResumedAt != nil || len(v.Reviews) > 0))
+				v != nil && (v.StateOf(t) != "" || v.Waits != nil || v.ResumedAt != nil || len(v.Reviews) > 0))
 			if !working && !waits.IsLaunching(t.ID) {
 				inFlight := s.taskStartInFlight(t.ID)
 				if cur, ok := s.todoNow(t.ID); inFlight || !ok || cur.DoneAt != nil || cur.Cancelled() || len(cur.Agents) > len(t.Agents) {
@@ -2246,13 +2247,13 @@ func (s *Service) matterReviewActive(t Todo, now time.Time) bool {
 	if v == nil {
 		return false
 	}
-	w, dp, lp, state := v.Waits, v.decidedPark(), v.legacyOwnerPriorityReview(), v.state(t)
+	w, dp, lp, state := v.Waits, v.DecidedPark(), v.LegacyOwnerPriorityReview(), v.StateOf(t)
 	waitActive := w != nil && w.CardlessToldAt == nil && (w.InteractionID != "" || now.Sub(w.At) < cardlessSettle)
 	if truth.ReviewActive(v.AutoReviewRunning, waitActive, dp != nil && dp.DecidedTold.IsZero(), lp != nil && lp.Decided == "" && lp.RestateAt.IsZero(), state, cardlessSince(t), v.UpdatedAt, now, cardlessSettle, superviseAllStoppedAfter) {
 		return true
 	}
-	p := v.parking()
-	if state != reviewParked || p == nil {
+	p := v.Parking()
+	if state != todobook.ReviewParked || p == nil {
 		return false
 	}
 	if p.WaitingOn == parkCoveredBy {

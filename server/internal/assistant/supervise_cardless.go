@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -113,7 +114,7 @@ func cardlessSignal(t Todo, now time.Time) (superviseSignal, bool) {
 	if v == nil || t.DoneAt != nil {
 		return superviseSignal{}, false
 	}
-	if v.state(t) == reviewPending {
+	if v.StateOf(t) == todobook.ReviewPending {
 		if v.CardlessToldAt != nil {
 			return superviseSignal{}, false
 		}
@@ -130,7 +131,7 @@ func cardlessSignal(t Todo, now time.Time) (superviseSignal, bool) {
 	if w == nil || w.CardlessToldAt != nil || w.At.IsZero() || now.Sub(w.At) < cardlessSettle {
 		return superviseSignal{}, false
 	}
-	if st := v.state(t); st != "" && st != reviewRework {
+	if st := v.StateOf(t); st != "" && st != todobook.ReviewRework {
 		return superviseSignal{}, false
 	}
 	return superviseSignal{
@@ -156,10 +157,10 @@ func cardlessClaimMatches(t Todo, g superviseSignal) bool {
 		return false
 	}
 	if ownerWaitCardlessClaim(g) {
-		st := v.state(t)
-		return v.Waits != nil && (st == "" || st == reviewRework) && g.Key == ownerWaitCardlessKey(v.Waits)
+		st := v.StateOf(t)
+		return v.Waits != nil && (st == "" || st == todobook.ReviewRework) && g.Key == ownerWaitCardlessKey(v.Waits)
 	}
-	if v.state(t) != reviewPending {
+	if v.StateOf(t) != todobook.ReviewPending {
 		return false
 	}
 	if strings.HasPrefix(g.Key, "cardless-legacy@") {
@@ -304,10 +305,10 @@ func (s *Service) signalCardlessWait(ctx context.Context, t Todo, agents []proto
 	// Reuse its durable supervisor handoff and cardless outbox; never invent an owner question or consent.
 	if t.Supervision != nil && t.Supervision.Waits == nil && t.DoneAt == nil &&
 		t.Phase == assistantwire.TaskPhaseWaiting && t.WaitState != nil && t.WaitState.WaitingOn == assistantwire.WaitUser &&
-		!t.runtimeAt.IsZero() && now.Sub(t.runtimeAt) >= cardlessSettle &&
-		(t.Supervision.state(t) == "" || t.Supervision.state(t) == reviewRework) {
+		!t.RuntimeAt.IsZero() && now.Sub(t.RuntimeAt) >= cardlessSettle &&
+		(t.Supervision.StateOf(t) == "" || t.Supervision.StateOf(t) == todobook.ReviewRework) {
 		if stale, retry := s.cardlessConditions(t, agents, lists, true); !stale && !retry {
-			s.noteOwnerWait(ctx, t, t.runtimeAt, t.WaitState.Reason)
+			s.noteOwnerWait(ctx, t, t.RuntimeAt, t.WaitState.Reason)
 		}
 		return
 	}

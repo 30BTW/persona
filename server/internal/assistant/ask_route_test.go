@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1003,7 +1004,7 @@ func TestAskWithoutLeadersRoutesSupervisedAsksToMain(t *testing.T) {
 			}
 
 			// Existing supervision state guards stay intact when leaders is empty.
-			if _, _, err := e.s.updateSupervision(ctx, e.todo.ID, func(v *Supervision) bool { v.State = reviewNeedsUser; return true }); err != nil {
+			if _, _, err := e.s.updateSupervision(ctx, e.todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewNeedsUser; return true }); err != nil {
 				t.Fatal(err)
 			}
 			if _, _, _, ok := e.s.askLadder(ctx, askPermission("ix_guard_needs_user", "worker-1")); ok {
@@ -1012,7 +1013,7 @@ func TestAskWithoutLeadersRoutesSupervisedAsksToMain(t *testing.T) {
 			if _, _, _, ok := e.s.askLadder(ctx, askQuestion("ix_guard_q_needs_user", "worker-1")); ok {
 				t.Error("askLadder routed question in supervision state needs_user")
 			}
-			for _, state := range []string{reviewAccepted, reviewCancelled} {
+			for _, state := range []string{todobook.ReviewAccepted, todobook.ReviewCancelled} {
 				closedAt := time.Now().UTC()
 				e.s.todos.mu.Lock()
 				if cur := e.s.todos.todos[e.todo.ID]; cur != nil {
@@ -1067,7 +1068,7 @@ func TestNeedsUserTaskKeepsUnroutedAgentPlanInApp(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	ctx := context.Background()
 	if _, _, err := e.s.updateSupervision(ctx, e.todo.ID, func(v *Supervision) bool {
-		v.State = reviewNeedsUser
+		v.State = todobook.ReviewNeedsUser
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -1177,7 +1178,7 @@ func TestEscalateLeavesADelegatedCard(t *testing.T) {
 		return DelegateResult{Ask: &proto.Delegate{Reason: "要你定"}}, nil
 	}
 	// Waiting for the user's decision already: its cards are not routed.
-	if _, _, err := e.s.updateSupervision(context.Background(), e.todo.ID, func(v *Supervision) bool { v.State = reviewNeedsUser; return true }); err != nil {
+	if _, _, err := e.s.updateSupervision(context.Background(), e.todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewNeedsUser; return true }); err != nil {
 		t.Fatal(err)
 	}
 	e.raise(askQuestion("ix1", "worker-1"))

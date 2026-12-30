@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
@@ -271,7 +272,7 @@ func TestTaskStageReviewVerdict(t *testing.T) {
 			s.setTaskDelivery(ctx, todo.ID, stages.TodoDelivery{State: stages.DeliveryMerged})
 			_, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
 				v.Supervisor = "conv1"
-				v.State = reviewPending
+				v.State = todobook.ReviewPending
 				return true
 			})
 			if err != nil {

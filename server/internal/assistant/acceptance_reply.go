@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -250,7 +251,7 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 	rerouted := feedback != nil
 	if t.StartError == "" {
 		now := time.Now()
-		if feedback == nil && t.Supervision.state(t) == reviewUserCheck {
+		if feedback == nil && t.Supervision.StateOf(t) == todobook.ReviewUserCheck {
 			rerouted, reopenErr = s.preflightUserCheckFeedbackPipeline(ctx, t, text, now)
 			if reopenErr == nil && rerouted {
 				feedback, reopenErr = s.accept.BeginFeedback(ctx, id, current.AskedAt, acceptfeedback.Round{At: now.UTC(), Text: text, FeedText: msg, Relay: routedRelay, Answer: text})
@@ -339,7 +340,7 @@ func (s *Service) resumeUserCheckFeedbackRound(ctx context.Context, t Todo, conv
 	if latest, ok := s.todoNow(t.ID); ok {
 		cur = latest
 	}
-	res, err := s.syncRolePipelineTaskReviewRequest(ctx, cur, reviewRework, round.Text, nil, key, round.At)
+	res, err := s.syncRolePipelineTaskReviewRequest(ctx, cur, todobook.ReviewRework, round.Text, nil, key, round.At)
 	if err != nil {
 		return assistantwire.FeedItem{}, err
 	}
@@ -500,8 +501,8 @@ func (s *Service) applyAcceptanceLocked(ctx context.Context, id, card string, as
 	}
 	// A finding can refer to another card from the same acceptance book.
 	var findingErr error
-	if t.Supervision != nil && (t.Supervision.State == reviewUserCheck ||
-		t.Supervision.State == reviewAccepted && t.DoneAt != nil && !t.stageVerified) {
+	if t.Supervision != nil && (t.Supervision.State == todobook.ReviewUserCheck ||
+		t.Supervision.State == todobook.ReviewAccepted && t.DoneAt != nil && !t.StageVerified) {
 		findingErr = s.investigationCloseError(ctx, t)
 	}
 	a, ok, err := s.accept.Passable(ctx, id, askedAt, card, byDefault, taskFacts(t))
@@ -509,11 +510,11 @@ func (s *Service) applyAcceptanceLocked(ctx context.Context, id, card string, as
 		return acceptResult{}, err
 	}
 	verifying := func() bool {
-		return t.Supervision != nil && (t.Supervision.State == reviewUserCheck || a.PassPending(taskFacts(t)))
+		return t.Supervision != nil && (t.Supervision.State == todobook.ReviewUserCheck || a.PassPending(taskFacts(t)))
 	}
 	ownerCheck := func() bool { return verifying() && !a.Conclusion } // the owner's Pass is what accepts the task
 	deliverable := func() *TaskReview {                               // the delivery the Pass is for; nil: it cannot be passed as it is
-		if r := ownerDeliveryReview(t.Supervision); r != nil && !r.Cannot && a.Outcome != acceptance.OutcomeCannot && r.DeliveryRecheck == nil {
+		if r := todobook.OwnerDeliveryReview(t.Supervision); r != nil && !r.Cannot && a.Outcome != acceptance.OutcomeCannot && r.DeliveryRecheck == nil {
 			return r
 		}
 		return nil
@@ -641,7 +642,7 @@ func (s *Service) passRound(ctx context.Context, id string, t Todo, a acceptance
 		closed := false
 		if t.DoneAt == nil {
 			close := &taskReviewClose{reason: acceptedNote(s.botLang(ctx), &a), accepted: true,
-				expected: delivery.guard(db.TodoReviewGuard{OwnerPassAt: &a.AskedAt})}
+				expected: reviewDeliveryGuard(delivery, db.TodoReviewGuard{OwnerPassAt: &a.AskedAt})}
 			err := s.checkLocalDelivery(ctx, id, delivery)
 			if err == nil {
 				var row *db.TodoRow
@@ -670,10 +671,10 @@ func (s *Service) passRound(ctx context.Context, id string, t Todo, a acceptance
 			}
 		}
 		v, changed, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
-			if v.State != reviewUserCheck {
+			if v.State != todobook.ReviewUserCheck {
 				return false
 			}
-			v.State = reviewAccepted
+			v.State = todobook.ReviewAccepted
 			return true
 		})
 		if err != nil {
@@ -688,14 +689,14 @@ func (s *Service) passRound(ctx context.Context, id string, t Todo, a acceptance
 			}
 		}
 		if closed || changed {
-			s.taskReviewed(ctx, v.Supervisor, id, reviewAccepted, "", v)
+			s.taskReviewed(ctx, v.Supervisor, id, todobook.ReviewAccepted, "", v)
 			// The owner's Pass is the acceptance task_review(user_check) deferred: the terminal cleanup the owner
 			// opted into at Start follows it, under the same checks as a direct acceptance (#16948).
 			s.goFinishTaskTerminal(ctx, t)
 		}
 	}
 	completeDismissal()
-	if !ownerCheck || !t.stageVerified {
+	if !ownerCheck || !t.StageVerified {
 		s.taskVerified(ctx, id, a)
 	}
 	return acceptSucceeded(), nil
@@ -706,7 +707,7 @@ func (s *Service) syncOwnerPassPipeline(ctx context.Context, t Todo) error {
 	if !s.rolePipelineOn(ctx) {
 		return nil
 	}
-	_, err := s.syncRolePipelineTaskReviewRequest(ctx, t, reviewAccepted, "", nil, "", time.Now().UTC())
+	_, err := s.syncRolePipelineTaskReviewRequest(ctx, t, todobook.ReviewAccepted, "", nil, "", time.Now().UTC())
 	return err
 }
 

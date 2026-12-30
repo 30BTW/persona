@@ -8,8 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
-	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -22,10 +21,6 @@ import (
 // deliveryClosable: a task delivered so far may be closed.
 func deliveryClosable(state string) bool {
 	return state == stages.DeliveryLive || state == stages.DeliveryNone
-}
-
-func (t Todo) hasStructuredDelivery(brief briefs.TaskBrief) bool {
-	return t.hasTaskRuntime() || brief.WorkModeWasDeclared() || brief.CompletionModeNow.Valid()
 }
 
 // judgedDelivery validates the legacy done judge's JSON fields. Gate text is for display.
@@ -44,33 +39,6 @@ func judgedDelivery(state, gate, unblock string) stages.TodoDelivery {
 	default:
 		return stages.TodoDelivery{}
 	}
-}
-
-// stages.DeliveryStage is the stage bar's step a delivery shows at least (reports.go).
-// displayStage projects progress for readers without advancing the task's recorded stage.
-func (t Todo) displayStage(delivery *stages.TodoDelivery) string {
-	if t.StageKind == "general" {
-		return t.Stage
-	}
-	var prs taskview.PRProgress
-	observe := func(p *stages.TodoPRStatus) {
-		if p != nil && p.URL != "" {
-			prs.Observe(p.State, p.Review, p.Checks, p.Draft, p.Conflicts)
-		}
-	}
-	primary := t.PRStatus
-	if t.PRURL != "" {
-		primary = prFacts(t, t.PRURL)
-	}
-	observe(primary)
-	for i := range t.OtherPRs {
-		observe(&t.OtherPRs[i])
-	}
-	floor := ""
-	if delivery != nil {
-		floor = stages.DeliveryStage(delivery.State)
-	}
-	return prs.Stage(t.Stage, floor, t.PRURL != "" && primary == nil || len(t.PRs) > len(t.OtherPRs))
 }
 
 // setTaskDelivery keeps the delivery in the stage ledger and on the to-do.
@@ -107,16 +75,6 @@ func (s *Service) deliveryGate(ctx context.Context) string {
 	return settings.Delivery.Gate()
 }
 
-func (t Todo) observedDeploymentWait() bool {
-	wait := t.WaitState
-	if !t.runtimeObservedWait || wait == nil || wait.WaitingOn != assistantwire.WaitExternal || wait.Target.Kind != assistantwire.WaitTargetPR ||
-		t.Delivery == nil || t.Delivery.State != stages.DeliveryMerged {
-		return false
-	}
-	status, found := todoObservedPRState(t, wait.Target.Ref)
-	return found && status.State == "merged" || !found && sameReplyPR(t.PRURL, wait.Target.Ref)
-}
-
 func (s *Service) reconcileDeploymentPolicy(ctx context.Context) {
 	for id, stage := range s.stages().All(ctx) {
 		if stage.Delivery == nil || stage.Delivery.State != stages.DeliveryMerged || stage.Deploy == nil && len(stage.Deployments) == 0 && !stage.ObservedWait {
@@ -133,7 +91,7 @@ func (s *Service) reconcileTaskDeployment(ctx context.Context, id string) {
 	in, err := s.runtimeInputs(ctx, id)
 	if err == nil {
 		_, err = s.changeTaskRuntime(ctx, id, func(task *Todo, f stages.Follower) (bool, error) {
-			return s.stages().GateChanged(ctx, id, in, func() bool { return task.observedDeploymentWait() }, f)
+			return s.stages().GateChanged(ctx, id, in, func() bool { return task.ObservedDeploymentWait() }, f)
 		})
 	}
 	if err != nil {
@@ -159,9 +117,9 @@ func currentDelivery(t Todo) *stages.TodoDelivery {
 		return t.Delivery
 	}
 	d := *t.Delivery
-	structured := t.hasTaskRuntime()
-	if p := prFacts(t, t.PRURL); !structured && d.State == stages.DeliveryPR && p != nil && !p.CheckedAt.IsZero() && !p.CheckedAt.Before(d.At) {
-		if p.State == "merged" && len(polledPRs(t)) == 1 {
+	structured := t.HasTaskRuntime()
+	if p := todobook.PrFacts(t, t.PRURL); !structured && d.State == stages.DeliveryPR && p != nil && !p.CheckedAt.IsZero() && !p.CheckedAt.Before(d.At) {
+		if p.State == "merged" && len(todobook.PolledPRs(t)) == 1 {
 			d.State, d.Gate, d.Unblock = stages.DeliveryMerged, "", stages.UnblockAgent
 		}
 	}
@@ -170,7 +128,7 @@ func currentDelivery(t Todo) *stages.TodoDelivery {
 		return &d
 	}
 	d.SupervisorTold = time.Time{}
-	if structured && !t.observedDeploymentWait() {
+	if structured && !t.ObservedDeploymentWait() {
 		if w := t.WaitState; t.Phase == assistantwire.TaskPhaseWaiting && d.Gate == "" && w != nil &&
 			w.WaitingOn == assistantwire.WaitExternal && w.Target.Kind == assistantwire.WaitTargetPR && sameReplyPR(w.Target.Ref, t.PRURL) {
 			d.Gate, d.Unblock = clip(oneLine(w.Reason), 60), stages.UnblockOther
@@ -181,17 +139,17 @@ func currentDelivery(t Todo) *stages.TodoDelivery {
 	reviewed := false // the supervisor's own needs_user makes it the owner's
 	if r != nil {
 		switch {
-		case v.parking() != nil && slices.Contains(parkWaitingOn, r.WaitingOn):
+		case v.Parking() != nil && slices.Contains(parkWaitingOn, r.WaitingOn):
 			d.Gate, d.Unblock = r.Reason, stages.UnblockOther
-		case r.Verdict == reviewNeedsUser && triageReviewState(t) == reviewNeedsUser:
+		case r.Verdict == todobook.ReviewNeedsUser && triageReviewState(t) == todobook.ReviewNeedsUser:
 			d.Gate, d.Unblock = cmp.Or(r.Reason, r.Note), stages.UnblockUser
 			reviewed = true
 		case !r.At.Before(d.At) && (acceptanceStands(t) ||
-			v.State == reviewUserCheck && userCheckAsked(t) && (t.ReopenedAt == nil || !r.At.Before(*t.ReopenedAt))):
+			v.State == todobook.ReviewUserCheck && todobook.UserCheckAsked(t) && (t.ReopenedAt == nil || !r.At.Before(*t.ReopenedAt))):
 			// The current round's personal verification replaces the earlier delivery approval.
 			d.Gate, d.Unblock = "", ""
 		case d.Unblock == stages.UnblockUser && !r.At.Before(d.At) &&
-			(r.Verdict == reviewNeedsUser || r.Verdict == reviewParked || r.Verdict == reviewRework):
+			(r.Verdict == todobook.ReviewNeedsUser || r.Verdict == todobook.ReviewParked || r.Verdict == todobook.ReviewRework):
 			// Rework or an ended wait supersedes the earlier owner gate until a new judgment supplies one.
 			d.Gate, d.Unblock = "", stages.UnblockAgent
 		}

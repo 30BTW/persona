@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -109,7 +110,7 @@ func TestDraftPRSignalsSupervisedTasks(t *testing.T) {
 			if tc.draft && triageWaitingForMerge(listedTodo{Todo: got}, "unread", time.Now()) {
 				t.Fatal("a draft entered Waiting for merge")
 			}
-			if tc.want && (got.DoneAt != nil || tc.parked && got.Supervision.State != reviewParked) {
+			if tc.want && (got.DoneAt != nil || tc.parked && got.Supervision.State != todobook.ReviewParked) {
 				t.Fatal("draft detection accepted the task or changed its parking")
 			}
 			sendPendingPRConflicts(t, s)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -38,7 +39,7 @@ func (s *Service) handOverUnreviewed(ctx context.Context, now time.Time) {
 	statuses := map[string]string{} // each side conversation's gone/archived status is checked once
 	originKnown := map[string]bool{}
 	away := map[string]bool{} // each live side conversation is asked after once
-	for _, t := range s.todosWhere(ctx, "*", func(t *Todo) bool { return t.Supervision != nil && !t.closedForGood() }) {
+	for _, t := range s.todosWhere(ctx, "*", func(t *Todo) bool { return t.Supervision != nil && !t.ClosedForGood() }) {
 		v := t.Supervision
 		side := v.Supervisor
 		if !s.sideSupervisor(ctx, side) {
@@ -61,7 +62,7 @@ func (s *Service) handOverUnreviewed(ctx context.Context, now time.Time) {
 		if cfg.Lists.Has(side) {
 			continue // pinned conversations are durable lines; do not silently hand their pending reviews to main after 30m
 		}
-		if t.DoneAt != nil || v.state(t) != reviewPending || now.Sub(v.UpdatedAt) < sideReviewAfter {
+		if t.DoneAt != nil || v.StateOf(t) != todobook.ReviewPending || now.Sub(v.UpdatedAt) < sideReviewAfter {
 			continue
 		}
 		if _, asked := away[side]; !asked {
@@ -94,7 +95,7 @@ func (s *Service) handOverEndedSeat(ctx context.Context, id string) {
 
 func (s *Service) handOverOpenWork(ctx context.Context, id, main, reason string) {
 	for _, t := range s.todosWhere(ctx, "*", func(t *Todo) bool {
-		return !t.closedForGood() && t.Supervision != nil && t.Supervision.Supervisor == id
+		return !t.ClosedForGood() && t.Supervision != nil && t.Supervision.Supervisor == id
 	}) {
 		s.handOverSideTask(ctx, t, id, main, reason)
 	}
@@ -205,7 +206,7 @@ func (s *Service) conversationAway(ctx context.Context, cfg Settings, id string)
 
 func (s *Service) restoreOriginAllowed(ctx context.Context, self string, t Todo, target string) bool {
 	cfg := s.settings(ctx)
-	return taskapp.PlanRestore(s.isMain(ctx, self), target != "", !t.closedForGood(), s.ordinarySideEligible(ctx, target), t.Supervision != nil && t.Supervision.Supervisor == cfg.Main, target == t.Origin) == taskapp.RestoreAllowed // #33509
+	return taskapp.PlanRestore(s.isMain(ctx, self), target != "", !t.ClosedForGood(), s.ordinarySideEligible(ctx, target), t.Supervision != nil && t.Supervision.Supervisor == cfg.Main, target == t.Origin) == taskapp.RestoreAllowed // #33509
 }
 
 // Check both owner and intent after joining the routing order. The same address
@@ -214,7 +215,7 @@ func (s *Service) moveHandoverAsks(ctx context.Context, t Todo, side, to string)
 	s.supervise.routingMu.Lock()
 	defer s.supervise.routingMu.Unlock()
 	cur, ok := s.todoNow(t.ID)
-	if !ok || cur.closedForGood() || cur.Cancelled() || cur.Supervision == nil || cur.Supervision.Supervisor != to || cur.Supervision.transferID != t.Supervision.transferID {
+	if !ok || cur.ClosedForGood() || cur.Cancelled() || cur.Supervision == nil || cur.Supervision.Supervisor != to || cur.Supervision.TransferID != t.Supervision.TransferID {
 		return false
 	}
 	if err := s.transferPendingAsks(ctx, cur); err != nil {
@@ -230,13 +231,13 @@ func (s *Service) handoverLedger(ctx context.Context, t *Todo, side, to string, 
 	turn := s.accept.BeginTurn(t.ID)
 	v, changed, err := s.updateSupervisionGuarded(ctx, t.ID, func(cur Todo) bool {
 		*t = cur
-		return !cur.closedForGood() && (!review || cur.DoneAt == nil)
+		return !cur.ClosedForGood() && (!review || cur.DoneAt == nil)
 	}, func(v *Supervision) bool {
-		if v.Supervisor != side || review && v.state(*t) != reviewPending {
+		if v.Supervisor != side || review && v.StateOf(*t) != todobook.ReviewPending {
 			return false
 		}
 		since = v.UpdatedAt
-		v.assignSupervisor(to)
+		v.AssignSupervisor(to)
 		return true
 	})
 	turn.End()
@@ -257,7 +258,7 @@ func (s *Service) handOverSideTask(ctx context.Context, t Todo, side, to, reason
 	s.logf("task %s: side conversation %s is %s; the main conversation's follow-up takes it over", t.ID, short(side), reason)
 	s.taskCard(ctx, to, t.ID, wakeActive)
 	s.sideHandoverNotice(ctx, t, side, to, reason)
-	if cur, ok := s.todoNow(t.ID); ok && cur.DoneAt == nil && t.Supervision.state(cur) == reviewPending {
+	if cur, ok := s.todoNow(t.ID); ok && cur.DoneAt == nil && t.Supervision.StateOf(cur) == todobook.ReviewPending {
 		detail := "派出它的对话已不存在，转给你跟进验收" // i18n-ignore: the supervision message is the assistant's prompt
 		if reason == "archived" {
 			detail = "派出它的对话已归档，转给你跟进验收" // i18n-ignore: the supervision message is the assistant's prompt

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 func TestTodosV2ConsistencyPackDirectionTreeDirectionID(t *testing.T) {
@@ -28,11 +30,11 @@ func TestTodosV2ConsistencyPackDirectionTreeDirectionID(t *testing.T) {
 	})
 	originOnly := e.task("Unsupervised task with direction origin", func(todo *Todo) {
 		todo.Origin = "conv_lead_b"
-		todo.directionStored = false
+		todo.DirectionStored = false
 	})
 	supFallback := e.task("Empty direction_id falls back to supervisor", func(todo *Todo) {
 		todo.Supervision = &Supervision{Supervisor: "conv_lead_a"}
-		todo.directionStored = false
+		todo.DirectionStored = false
 	})
 
 	groupTasks := func(tree directionTree) map[string][]string {
@@ -95,7 +97,7 @@ func TestTodosV2ConsistencyPackReviewNudgeSLA(t *testing.T) {
 		holdDigest(s)
 		waitsForReview(t, s, f, todo.ID, "Ready for review.")
 		cur := todoNow(s, todo.ID)
-		if cur.Supervision == nil || cur.Supervision.State != reviewPending || cur.Supervision.PendingSince == nil {
+		if cur.Supervision == nil || cur.Supervision.State != todobook.ReviewPending || cur.Supervision.PendingSince == nil {
 			t.Fatalf("expected pending_review with PendingSince, got %+v", cur.Supervision)
 		}
 		return s, todo.ID, *cur.Supervision.PendingSince

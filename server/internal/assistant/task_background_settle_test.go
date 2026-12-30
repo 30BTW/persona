@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -47,55 +48,6 @@ func TestStalledBackgroundShellsDoNotKeepAFinishedAgentWorking(t *testing.T) {
 					got.BackgroundStalledSince, len(got.Background), tc.state, tc.background, tc.stalledKept, len(tc.row.Background))
 			}
 		})
-	}
-}
-
-// A done report counts only for the Agent and turn that produced it, and only for shells started before the report.
-func TestTaskReportedDoneIsTheRoundsOwn(t *testing.T) {
-	at := time.Now().UTC()
-	agentA := proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusDone, State: proto.StateWorking, BackgroundWorking: true,
-		Background: []proto.BackgroundTask{{ID: "b1", Kind: "shell", MovedFromForeground: true, StartedAt: at.Add(-time.Minute)}}}
-	agentB := proto.Session{MachineID: "box", SessionID: "s2", Status: proto.StatusDone, State: proto.StateWorking, BackgroundWorking: true,
-		Background: []proto.BackgroundTask{{ID: "b2", Kind: "shell", MovedFromForeground: true, StartedAt: at.Add(-time.Minute)}}}
-	report := func(kind, machine, session string, reportAt, updated time.Time) Todo {
-		return Todo{Supervision: &Supervision{UpdatedAt: updated,
-			Progress: &TaskProgress{Kind: kind, Text: "done", At: reportAt, machine: machine, session: session}}}
-	}
-	if _, ok := taskReportedDone(report(upReportDone, "box", "s1", at, at.Add(-time.Minute)), agentA); !ok {
-		t.Fatal("a done report from the same Agent after the supervision last changed is this round's")
-	}
-	if _, ok := taskReportedDone(report(upReportDone, "box", "s1", at, at.Add(time.Minute)), agentA); ok {
-		t.Fatal("a review or rework after the report starts another round")
-	}
-	if _, ok := taskReportedDone(report(upReportProgress, "box", "s1", at, at.Add(-time.Minute)), agentA); ok {
-		t.Fatal("a progress report is no done report")
-	}
-	if _, ok := taskReportedDone(report(upReportDone, "box", "s1", at, at.Add(-time.Minute)), agentB); ok {
-		t.Fatal("another Agent must not inherit Agent A's done report")
-	}
-	if _, ok := taskReportedDone(report(upReportDone, "", "", at, at.Add(-time.Minute)), agentA); ok {
-		t.Fatal("an unattributed done report must not settle any Agent")
-	}
-	reopened := report(upReportDone, "box", "s1", at, at.Add(-time.Minute))
-	later := at.Add(time.Second)
-	reopened.ReopenedAt = &later
-	if _, ok := taskReportedDone(reopened, agentA); ok {
-		t.Fatal("the task opened again after the report")
-	}
-	if _, ok := taskReportedDone(Todo{}, agentA); ok {
-		t.Fatal("a task without supervision has no done report")
-	}
-	done := report(upReportDone, "box", "s1", at, at.Add(-time.Minute))
-	if !taskAgentSettledIn(done, []proto.Session{agentA}, agentA) {
-		t.Fatal("Agent A's done report settles its own pre-report moved shell")
-	}
-	if taskAgentSettledIn(done, []proto.Session{agentA, agentB}, agentB) {
-		t.Fatal("Agent A's done report must not settle Agent B's moved shell")
-	}
-	afterReport := agentA
-	afterReport.Background = []proto.BackgroundTask{{ID: "b3", Kind: "shell", MovedFromForeground: true, StartedAt: at.Add(time.Second)}}
-	if taskAgentSettledIn(done, []proto.Session{afterReport}, afterReport) {
-		t.Fatal("a shell started after the done report must not be settled by the earlier report")
 	}
 }
 
@@ -143,7 +95,7 @@ func stalledShell(t *testing.T, s *Service, f *fakeHub, todo Todo) {
 	}
 	sweeps(t, s, todo.ID, 2)
 	stillTurns(t, "while the shell is not judged", turnCounts{}, s, todo.ID, f)
-	if now := todoNow(s, todo.ID); now.Supervision.State == reviewPending {
+	if now := todoNow(s, todo.ID); now.Supervision.State == todobook.ReviewPending {
 		t.Fatal("background work not judged stalled must not complete the task")
 	}
 	stalled := ended
@@ -155,7 +107,7 @@ func stalledShell(t *testing.T, s *Service, f *fakeHub, todo Todo) {
 	}
 	sweeps(t, s, todo.ID, 2)
 	wantTurns(t, "the sweep settles the closed turn", oneEach, s, todo.ID, f)
-	if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State != reviewPending {
+	if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("not waiting for review: %+v %+v", now, now.Supervision)
 	}
 	sweeps(t, s, todo.ID, 2)

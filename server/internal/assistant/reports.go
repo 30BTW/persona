@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/linkroles"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
@@ -156,7 +157,7 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 		t.Phase, t.WaitState = cur.Phase, cur.WaitState
 	}
 	brief, _ := s.tbriefs.CommittedOfTodo(s, t.ID)
-	structured := t.hasStructuredDelivery(brief)
+	structured := t.HasStructuredDelivery(brief)
 	urls := taskRepositoryReportLinks(text)
 	references := linkroles.ReferenceReportLinks(text, urls)
 	block := closeout.DeliveryBlock(text)
@@ -230,7 +231,7 @@ func (s *Service) advanceTaskReplyAt(ctx context.Context, t Todo, machine, sessi
 				}
 				current, active := s.openTodoOfAgent(machine, session)
 				if !active || current.ID != t.ID ||
-					!taskRepositoryAgentLinkedAt(current, machine, session).Equal(taskRepositoryAgentLinkedAt(t, machine, session)) ||
+					!todobook.TaskRepositoryAgentLinkedAt(current, machine, session).Equal(todobook.TaskRepositoryAgentLinkedAt(t, machine, session)) ||
 					current.PRURL != t.PRURL && !sameReplyPR(current.PRURL, link.canonical) {
 					return
 				}
@@ -262,7 +263,7 @@ func taskReplyAcceptedPR(pr string, accepted []acceptedReportLink) acceptedRepor
 func (s *Service) applyTaskReplyStage(ctx context.Context, t Todo, machine, session, text, stage string, link acceptedReportLink,
 	hasOwnedPR, legacy bool) bool {
 	pr := link.canonical
-	if stage == "" || t.hasTaskRuntime() {
+	if stage == "" || t.HasTaskRuntime() {
 		if pr != "" && stage == "" {
 			s.writeTaskStage(ctx, t.ID, "", pr, "", false, "", false, false)
 		}
@@ -454,7 +455,7 @@ func (s *Service) writeTaskStage(ctx context.Context, id, stage, pr, kind string
 	if !verified && stage == "verify" {
 		if t, ok := s.todoNow(id); ok && t.Supervision != nil {
 			v := t.Supervision
-			if v.state(t) == reviewRework || v.state(t) == reviewNeedsUser || userCheckAsked(t) {
+			if v.StateOf(t) == todobook.ReviewRework || v.StateOf(t) == todobook.ReviewNeedsUser || todobook.UserCheckAsked(t) {
 				stage = "deploy" // a keyword cannot pass a check the review left outstanding
 			}
 		}
@@ -483,7 +484,7 @@ func (s *Service) writeTaskStage(ctx context.Context, id, stage, pr, kind string
 	}, func(st stages.TodoStage) {
 		s.todos.mu.Lock()
 		if t := s.todos.todos[id]; t != nil {
-			t.Stage, t.PRURL, t.PRs, t.StageKind, t.stageVerified = st.Stage, st.PR, st.PRs, st.Kind, st.Verified
+			t.Stage, t.PRURL, t.PRs, t.StageKind, t.StageVerified = st.Stage, st.PR, st.PRs, st.Kind, st.Verified
 			t.PRStatus, t.OtherPRs = st.PRStatus, st.OtherPRFacts()
 			t.Delivery = st.Delivery
 			applyRuntime(st, t)
@@ -844,7 +845,7 @@ func (s *Service) reportItemView(l i18n.Lang, web string, kept stages.TodoStage,
 	}
 	if t.StageKind != "general" {
 		t.Stage, t.Delivery = cmp.Or(t.Stage, kept.Stage), currentDelivery(t)
-		t.Stage = t.displayStage(t.Delivery)
+		t.Stage = t.DisplayStage(t.Delivery)
 		md.WriteString("\n" + taskview.StageBar(l, t.Stage, stageDone(t)))
 	}
 	if text := strings.TrimSpace(it.Text()); text != "" {

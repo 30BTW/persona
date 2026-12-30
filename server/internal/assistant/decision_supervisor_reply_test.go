@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -35,7 +36,7 @@ func TestSupervisorConversationExactChoiceSettles(t *testing.T) {
 	if delivered := sentToAgent(f)[sent:]; len(delivered) != 1 || !strings.Contains(delivered[0], want) {
 		t.Fatalf("the exact supervisor choice was not relayed to the worker: %q", delivered)
 	}
-	if todoNow(s, todo.ID).Supervision.State == reviewNeedsUser {
+	if todoNow(s, todo.ID).Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatal("the decision stayed in needs_user")
 	}
 	if strings.Contains(strings.Join(pendingKinds(s, todo.ID), ","), sigDecisionReply) ||
@@ -55,7 +56,7 @@ func TestSupervisorConversationLoneLetterDoesNotSettle(t *testing.T) {
 	if got.AgentReply == nil || got.DueAt.IsZero() {
 		t.Fatalf("a lone letter was ignored instead of handed back: %+v", got)
 	}
-	if todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatal("the decision left needs_user on a lone letter")
 	}
 	waitFor(t, "the lone-letter hand-off", func() bool {
@@ -76,7 +77,7 @@ func TestSupervisorConversationFreeTextHandsBack(t *testing.T) {
 	if got == nil || got.AgentReply == nil || got.DueAt.IsZero() || got.Chosen != "" || !got.AcceptedAt.IsZero() {
 		t.Fatalf("free text was guessed or settled: %+v", got)
 	}
-	if todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatal("free text must keep the decision in needs_user")
 	}
 	waitFor(t, "the supervisor hand-off", func() bool {
@@ -98,7 +99,7 @@ func TestSupervisorConversationProvenanceIgnored(t *testing.T) {
 	}
 	got := askOf(s, todo.ID)
 	if got == nil || got.AgentReply != nil || !got.DueAt.Equal(before.DueAt) || got.Chosen != "" ||
-		signalled(s, f, todo.ID, sigDecisionReply, "task_decided") || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+		signalled(s, f, todo.ID, sigDecisionReply, "task_decided") || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("provenance/unrelated message mutated waiting decision: %+v", got)
 	}
 	// A genuine owner message right after still settles the card.
@@ -130,7 +131,7 @@ func addSecondSupervisedTodo(t *testing.T, s *Service) Todo {
 	now := time.Now().UTC()
 	second := Todo{
 		ID: "todo_supervisor_second", Title: "Choose the rollback plan", Origin: "conv1",
-		Supervision: &Supervision{Supervisor: "conv1", State: reviewNeedsUser, Round: 1},
+		Supervision: &Supervision{Supervisor: "conv1", State: todobook.ReviewNeedsUser, Round: 1},
 		Agents:      []TodoAgent{},
 	}
 	putTodo(s, second)
@@ -155,13 +156,13 @@ func TestSupervisorConversationMultipleCardsNotSilentlySettled(t *testing.T) {
 	first, secondBefore := askOf(s, todo.ID), askOf(s, second.ID)
 	s.userSpokeText(context.Background(), supervisorRef(), first.Options[1].Label)
 	gotFirst := askOf(s, todo.ID)
-	if gotFirst == nil || gotFirst.AgentReply == nil || !gotFirst.AcceptedAt.IsZero() || gotFirst.Chosen != "" || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if gotFirst == nil || gotFirst.AgentReply == nil || !gotFirst.AcceptedAt.IsZero() || gotFirst.Chosen != "" || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("matched card %s was silently settled instead of handed back: %+v", todo.ID, gotFirst)
 	}
 	waitFor(t, "matched card hand-off", func() bool { return signalled(s, f, todo.ID, sigDecisionReply, "task_decided") })
 	gotSecond := askOf(s, second.ID)
 	if gotSecond == nil || gotSecond.AgentReply != nil || !gotSecond.AcceptedAt.IsZero() || gotSecond.Chosen != "" ||
-		!gotSecond.DueAt.Equal(secondBefore.DueAt) || todoNow(s, second.ID).Supervision.State != reviewNeedsUser || signalled(s, f, second.ID, sigDecisionReply, "task_decided") {
+		!gotSecond.DueAt.Equal(secondBefore.DueAt) || todoNow(s, second.ID).Supervision.State != todobook.ReviewNeedsUser || signalled(s, f, second.ID, sigDecisionReply, "task_decided") {
 		t.Fatalf("unrelated card %s was modified by card 1's option label: %+v", second.ID, gotSecond)
 	}
 }
@@ -177,7 +178,7 @@ func putLeaderDecisionTodo(t *testing.T, s *Service) Todo {
 	now := time.Now().UTC()
 	leader := Todo{
 		ID: "todo_leader_direction", Title: "Choose the rollback plan", Origin: "lead1",
-		Supervision: &Supervision{Supervisor: "lead1", State: reviewNeedsUser, Round: 1},
+		Supervision: &Supervision{Supervisor: "lead1", State: todobook.ReviewNeedsUser, Round: 1},
 		Agents:      []TodoAgent{},
 	}
 	putTodo(s, leader)
@@ -224,7 +225,7 @@ func TestLeaderDirectionFreeTextHandsBackToLeader(t *testing.T) {
 	if got := askOf(s, leader.ID); got == nil || got.AgentReply == nil || got.Chosen != "" || !got.AcceptedAt.IsZero() {
 		t.Fatalf("free text was guessed or settled: %+v", got)
 	}
-	if todoNow(s, leader.ID).Supervision.State != reviewNeedsUser {
+	if todoNow(s, leader.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatal("free text must keep the decision in needs_user")
 	}
 }
@@ -276,7 +277,7 @@ func TestLeaderDirectionExactChoiceDeliversToWorker(t *testing.T) {
 	if got := askOf(s, todo.ID); got == nil || got.AcceptedAt.IsZero() || got.Chosen != want {
 		t.Fatalf("the leader exact choice did not settle: %+v", got)
 	}
-	if todoNow(s, todo.ID).Supervision.State == reviewNeedsUser {
+	if todoNow(s, todo.ID).Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatal("the leader decision stayed in needs_user")
 	}
 	if signalled(s, f, todo.ID, sigDecisionReply, "task_decided") {
@@ -329,7 +330,7 @@ func TestSupervisorHandBackRoutingSurvivesRestart(t *testing.T) {
 	reloaded, _ := newQuietServiceTimed(t, st, heldSuperviseTimings())
 	setSettings(t, reloaded, func(v *Settings) { v.Leaders = []string{"lead1"} })
 	putTodo(reloaded, Todo{ID: leader.ID, Title: leader.Title, Origin: "lead1",
-		Supervision: &Supervision{Supervisor: "lead1", State: reviewNeedsUser, Round: 1}})
+		Supervision: &Supervision{Supervisor: "lead1", State: todobook.ReviewNeedsUser, Round: 1}})
 	if err := reloaded.ensureTodosLoaded(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +389,7 @@ func TestHeldForBriefingDecisionIgnoresSupervisorConversation(t *testing.T) {
 	if signalled(s, f, todo.ID, sigDecisionReply, "task_decided") {
 		t.Fatal("a briefing-held decision emitted a hand-back signal")
 	}
-	if todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatal("the held decision left needs_user")
 	}
 }
@@ -403,8 +404,8 @@ func TestDismissedDecisionIgnoresSupervisorConversation(t *testing.T) {
 	now := time.Now().UTC()
 	todo := Todo{
 		ID: "todo_supervisor_dismissed", Title: "Choose the rollback plan", Origin: "conv1",
-		Supervision: &Supervision{Supervisor: "conv1", State: reviewNeedsUser, Round: 1,
-			Reviews: []TaskReview{{At: now, Verdict: reviewNeedsUser, Note: "needs an owner choice"}}},
+		Supervision: &Supervision{Supervisor: "conv1", State: todobook.ReviewNeedsUser, Round: 1,
+			Reviews: []TaskReview{{At: now, Verdict: todobook.ReviewNeedsUser, Note: "needs an owner choice"}}},
 	}
 	putTodo(s, todo)
 	if !s.accept.Ready(context.Background()) {
@@ -441,7 +442,7 @@ func TestDismissedDecisionIgnoresSupervisorConversation(t *testing.T) {
 	if signalled(s, f, todo.ID, sigDecisionReply, "task_decided") {
 		t.Fatal("a dismissed decision emitted a hand-back signal")
 	}
-	if todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatal("the dismissed decision left needs_user")
 	}
 	// Undo restores the ordinary path: the same exact label now settles the round once delivered.

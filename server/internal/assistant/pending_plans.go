@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchmatch"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -112,12 +113,12 @@ func (s *Service) supersededBy(ctx context.Context, p *TaskPlan, task PlanTask) 
 		return nil
 	}
 	t, ok, err := s.todo(ctx, id)
-	if err != nil || !ok || t.PlanID == p.ID || t.failedStart() {
+	if err != nil || !ok || t.PlanID == p.ID || t.FailedStart() {
 		return nil
 	}
-	if !t.closedForGood() && (s.todosConfig(ctx).AllowMultiAgentReuseOn() || !slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
+	if !t.ClosedForGood() && (s.todosConfig(ctx).AllowMultiAgentReuseOn() || !slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
 		row, ok := s.nodeSession(a.MachineID, a.SessionID)
-		return ok && a.active() && a.StartError == "" && a.LinkedAt.After(p.CreatedAt) &&
+		return ok && a.Active() && a.StartError == "" && a.LinkedAt.After(p.CreatedAt) &&
 			(row.Status == proto.StatusWorking || row.State == proto.StateWorking || row.State == proto.StateNeedsYou)
 	})) {
 		return nil
@@ -167,8 +168,8 @@ func (s *Service) planPresentation(ctx context.Context, p *TaskPlan, live bool) 
 		}
 		if task.TodoID != "" && (task.Error != "" || task.ErrorCode != "" || task.WorkspaceError != nil || task.Start != nil) {
 			if todo := s.todos.todos[task.TodoID]; todo != nil {
-				closedClean := todo.DoneAt != nil && !todo.failedStart()
-				openClean := todo.DoneAt == nil && todo.StartError == "" && (todoHasStartedAgent(*todo) || todo.Supervision.state(*todo) == reviewParked || todo.Supervision.state(*todo) == reviewNeedsUser)
+				closedClean := todo.DoneAt != nil && !todo.FailedStart()
+				openClean := todo.DoneAt == nil && todo.StartError == "" && (todoHasStartedAgent(*todo) || todo.Supervision.StateOf(*todo) == todobook.ReviewParked || todo.Supervision.StateOf(*todo) == todobook.ReviewNeedsUser)
 				if closedClean || openClean {
 					task.Error, task.ErrorCode, task.ErrorArgs = "", "", nil
 					task.WorkspaceError, task.RetryWith, task.Start = nil, nil, nil

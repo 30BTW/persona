@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"net/http"
 	"time"
 
@@ -90,7 +91,7 @@ func (a orgTaskAgent) Title() string       { return a.a.Title }
 func (a orgTaskAgent) StartError() string  { return a.a.StartError }
 func (a orgTaskAgent) Source() string      { return a.a.Source }
 func (a orgTaskAgent) Via() string         { return a.a.Via }
-func (a orgTaskAgent) Active() bool        { return a.a.active() }
+func (a orgTaskAgent) Active() bool        { return a.a.Active() }
 
 type orgTask struct{ t *listedTodo }
 
@@ -131,13 +132,13 @@ func (t orgTask) ReviewState() string {
 	if t.t.Supervision == nil {
 		return ""
 	}
-	return t.t.Supervision.state(t.t.Todo)
+	return t.t.Supervision.StateOf(t.t.Todo)
 }
 func (t orgTask) ReviewPending() bool {
-	return t.t.Supervision != nil && t.t.Supervision.state(t.t.Todo) == reviewPending
+	return t.t.Supervision != nil && t.t.Supervision.StateOf(t.t.Todo) == todobook.ReviewPending
 }
 func (t orgTask) AutoReviewRunning() bool {
-	return t.t.Supervision != nil && t.t.Supervision.AutoReview != nil && t.t.Supervision.AutoReview.State == autoRunning
+	return t.t.Supervision != nil && t.t.Supervision.AutoReview != nil && t.t.Supervision.AutoReview.State == todobook.AutoRunning
 }
 func (t orgTask) ReviewEvents() ([]time.Time, []string) {
 	if t.t.Supervision == nil {
@@ -159,7 +160,7 @@ func (t orgTask) AutoReviewTimes() (time.Time, *time.Time, string) {
 }
 func (t orgTask) OwnerDecision() (string, time.Time, bool) {
 	v := t.t.Supervision
-	if v != nil && v.state(t.t.Todo) == reviewNeedsUser && !ownerDecisionReturned(v) {
+	if v != nil && v.StateOf(t.t.Todo) == todobook.ReviewNeedsUser && !ownerDecisionReturned(v) {
 		return "current_needs_user_review", v.UpdatedAt, true
 	}
 	if t.t.Ask != nil && (t.t.Ask.Outcome == acceptance.OutcomeDecide || len(t.t.Ask.Questions) > 0) {
@@ -275,7 +276,7 @@ func (h *orgHost) InitialListErrors() map[string]error {
 	out := map[string]error{}
 	for _, todo := range h.tb.todos {
 		for _, agent := range todo.Agents {
-			if !agent.active() {
+			if !agent.Active() {
 				continue
 			}
 			machine := h.s.canonical(agent.MachineID)

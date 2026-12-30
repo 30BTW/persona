@@ -724,7 +724,7 @@ func TestTodoContextHandoffPostgresWriteFailureKeepsPredecessor(t *testing.T) {
 				t.Fatalf("failed snapshot write stopped %d predecessors and launched %d replacements", stopped, started)
 			}
 			current := todoNow(e.s, todo.ID)
-			if len(current.Agents) != 1 || current.Agents[0].SessionID != "agent01" || !current.Agents[0].active() {
+			if len(current.Agents) != 1 || current.Agents[0].SessionID != "agent01" || !current.Agents[0].Active() {
 				t.Fatalf("failed snapshot write changed the predecessor link: %+v", current.Agents)
 			}
 			saved, err := database.ListTodoContextHandoffs(t.Context(), todo.ID)

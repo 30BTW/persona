@@ -93,7 +93,7 @@ func resumeTodoCandidates(t Todo) []taskapp.ResumeTodoCandidate {
 		if a.DismissedAt != nil {
 			continue
 		}
-		out = append(out, taskapp.NewResumeTodoCandidate(a.MachineID, a.SessionID, a.Title, a.Cwd, a.Agent, a.LinkedAt, a.active()))
+		out = append(out, taskapp.NewResumeTodoCandidate(a.MachineID, a.SessionID, a.Title, a.Cwd, a.Agent, a.LinkedAt, a.Active()))
 	}
 	return out
 }
@@ -243,7 +243,7 @@ func (s *Service) rollbackResumeTodo(ctx context.Context, todoID, mid, sid strin
 		s.todos.mu.RLock()
 		t := s.todos.todos[todoID]
 		matched := t != nil && agentdelivery.HasLinkGeneration(t.Agents, linkedAt[0], func(a TodoAgent) (time.Time, bool) {
-			return a.LinkedAt, a.MachineID == mid && a.SessionID == sid && a.active()
+			return a.LinkedAt, a.MachineID == mid && a.SessionID == sid && a.Active()
 		})
 		s.todos.mu.RUnlock()
 		if !matched {
@@ -431,7 +431,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	} else if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); ok {
 		s.ensureSupervisor(sctx, t.ID) // its task goes on with a supervisor, as a successor's does (tasks_successor.go)
 		s.releaseHold(sctx, t.ID)      // its supervisor sent it on: follow-ups go again (decision.go)
-		if t.Supervision != nil && t.Supervision.state(t) == reviewTimedOut {
+		if t.Supervision != nil && t.Supervision.StateOf(t) == reviewTimedOut {
 			if err := s.clearTimedOut(sctx, t.ID); err != nil {
 				s.logf("task %s: clear timed_out on resume: %v", t.ID, err)
 			}

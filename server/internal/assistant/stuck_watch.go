@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -207,7 +208,7 @@ type stuckCase struct {
 }
 
 func watchStallCase(cfg watchstall.Settings, t Todo, now time.Time) (stall stuckCase, ok, maxDue bool) {
-	p := t.Supervision.parking() // nil-safe receiver
+	p := t.Supervision.Parking() // nil-safe receiver
 	if t.DoneAt != nil || p == nil || p.Evidence == nil {
 		return stuckCase{}, false, false
 	}
@@ -242,7 +243,7 @@ func stuckOf(t Todo, agents []proto.Session, starting bool, progressAt, now time
 	if t.DoneAt != nil {
 		doneAt = *t.DoneAt
 	}
-	if p := v.parked(); p != nil {
+	if p := v.ParkedOf(); p != nil {
 		parkUntil = p.Until
 	}
 	if v.Progress != nil {
@@ -254,8 +255,8 @@ func stuckOf(t Todo, agents []proto.Session, starting bool, progressAt, now time
 		linked[i] = a.LinkedAt
 	}
 	cause, since, key, minutes, ok := taskapp.EvaluateStuckTask(
-		t.failedStart(), t.Cancelled(), t.DoneAt != nil, v.Waits != nil, starting,
-		doneAt, t.CreatedAt, t.ReopenedAt, v.state(t), parkUntil,
+		t.FailedStart(), t.Cancelled(), t.DoneAt != nil, v.Waits != nil, starting,
+		doneAt, t.CreatedAt, t.ReopenedAt, v.StateOf(t), parkUntil,
 		stuckHandledAt(v), progressAt, supProgressAt, len(t.Agents), linked, agents,
 		now, stuckFailedLookback, stuckAfter,
 	)
@@ -344,7 +345,7 @@ func (s *Service) stuckStart(ctx context.Context, t Todo, history func(context.C
 func (s *Service) stuckParentWaiting(t Todo, dispatchedAt time.Time) bool {
 	return len(t.Agents) == 0 && dispatchedAt.IsZero() &&
 		slices.ContainsFunc(s.realPartOfChildren(t), func(child Todo) bool {
-			return !child.Cancelled() && !child.closedForGood()
+			return !child.Cancelled() && !child.ClosedForGood()
 		})
 }
 
@@ -362,7 +363,7 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 	lists := reads.lists
 	cfg, loc := s.settings(ctx), s.location(ctx)
 	tasks := s.todosWhere(ctx, "*", func(t *Todo) bool {
-		return t.Supervision != nil && (t.DoneAt == nil || t.failedStart())
+		return t.Supervision != nil && (t.DoneAt == nil || t.FailedStart())
 	})
 	_, _ = loadTodoPlans(ctx, s, tasks)
 	// Only a stopped stretch needs a history fallback. Bound the extra node
@@ -376,12 +377,12 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 	unread := map[string]bool{} // its machines could not be asked: its stretch, if any, is kept as it is
 	for _, t := range tasks {
 		open[t.ID] = true
-		if t.Supervision.state(t) == reviewUserCheck || t.Cancelled() || t.CancelledAt != nil {
+		if t.Supervision.StateOf(t) == todobook.ReviewUserCheck || t.Cancelled() || t.CancelledAt != nil {
 			continue
 		}
-		due, has := t.dueBy(loc)
+		due, has := t.DueBy(loc)
 		past := has && !now.Before(due) && t.DoneAt == nil
-		if past && t.Supervision.parking() == nil && (autopullPendingHasTodoCard(pending, t) || s.deadlineHeld(t)) {
+		if past && t.Supervision.Parking() == nil && (autopullPendingHasTodoCard(pending, t) || s.deadlineHeld(t)) {
 			heldDeadline[t.ID] = true
 			continue
 		}
@@ -403,7 +404,7 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 		}
 		moved := []time.Time{s.realProgressAt(agents)}
 		progress := stuckHandledAt(t.Supervision)
-		if !ok && (t.failedStart() || len(t.Agents) > 0 || !dispatchedAt.IsZero()) {
+		if !ok && (t.FailedStart() || len(t.Agents) > 0 || !dispatchedAt.IsZero()) {
 			c, ok = stuckOf(t, agents, starting, stallpolicy.Later(dispatchedAt, moved[0]), now)
 		}
 		if past && !maxDue && !starting && c.cause != stuckStopped && !s.stuckParentWaiting(t, dispatchedAt) {
@@ -423,7 +424,7 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 			}
 			due = stallpolicy.EffectiveCurrentDue(due, todoDueString(t), cur, ri, v.ExpectMinutes)
 			oc, eligible := stallpolicy.OverdueStuck(stallpolicy.NewOverdueInput(
-				due, now, v.state(t), t.Cancelled(), t.DoneAt != nil, v.Waits != nil, starting, progress, stuckAfter, 0))
+				due, now, v.StateOf(t), t.Cancelled(), t.DoneAt != nil, v.Waits != nil, starting, progress, stuckAfter, 0))
 			// A derived deadline waits while the task moves.
 			if eligible && (!taskprojection.MovingWithin(agents, moved, now, stuckAfter) || !committedDue(t, plan, loc).IsZero()) {
 				c = stuckCase{cause: oc.Cause(), since: oc.Since(), minutes: oc.Minutes(), key: oc.Key()}
@@ -433,7 +434,7 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 				}
 			} else if !now.Before(due) {
 				heldDeadline[t.ID] = true
-				if v.parking() == nil {
+				if v.Parking() == nil {
 					continue
 				}
 			}
@@ -454,7 +455,7 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 			}
 			var proven map[[2]string]bool
 			if c.cause == stuckStopped {
-				if withHistory := s.stoppedHistory(historyCtx, t, agents, supersededAgents(t, agents)); len(withHistory) > len(agents) {
+				if withHistory := s.stoppedHistory(historyCtx, t, agents, todobook.SupersededAgents(t, agents)); len(withHistory) > len(agents) {
 					agents = withHistory
 					s.watchTurn(ctx, t, agents)
 				}
@@ -521,7 +522,7 @@ func (s *Service) noteFailedStartWake(ctx context.Context, t Todo, now time.Time
 // has not taken up since.
 func (s *Service) stuckSignalHolds(ctx context.Context, g superviseSignal) bool {
 	t, ok := s.todoNow(g.Todo)
-	if !ok || t.Supervision == nil || t.Cancelled() || t.Supervision.state(t) == reviewUserCheck {
+	if !ok || t.Supervision == nil || t.Cancelled() || t.Supervision.StateOf(t) == todobook.ReviewUserCheck {
 		return false
 	}
 	holds, watchCause := false, false
@@ -542,7 +543,7 @@ func (s *Service) stuckSignalHolds(ctx context.Context, g superviseSignal) bool 
 				return
 			}
 		}
-		if inc.Cause == stuckFailed && (!t.failedStart() || t.DoneAt.After(inc.WokeAt)) {
+		if inc.Cause == stuckFailed && (!t.FailedStart() || t.DoneAt.After(inc.WokeAt)) {
 			return
 		}
 		switch g.Kind {
@@ -553,7 +554,7 @@ func (s *Service) stuckSignalHolds(ctx context.Context, g superviseSignal) bool 
 		}
 		cause, wokeAt = inc.Cause, inc.WokeAt
 	})
-	if !watchCause && (t.DoneAt != nil && !t.failedStart() || t.Supervision.Waits != nil || s.stuckStartQueued(ctx, t)) {
+	if !watchCause && (t.DoneAt != nil && !t.FailedStart() || t.Supervision.Waits != nil || s.stuckStartQueued(ctx, t)) {
 		return false
 	}
 	if !holds {
@@ -579,7 +580,7 @@ func (s *Service) stuckSignalHolds(ctx context.Context, g superviseSignal) bool 
 				return false
 			}
 		}
-		if !t.overdue(time.Now(), s.location(ctx)) || s.deadlineHeld(t) || autopullPendingHasTodoCard(s.autopullPendingCards(), t) ||
+		if !t.Overdue(time.Now(), s.location(ctx)) || s.deadlineHeld(t) || autopullPendingHasTodoCard(s.autopullPendingCards(), t) ||
 			g.Kind == sigStuckEscalated && (g.To != cfg.Main || g.Recipient == cfg.Main || g.Recipient != s.effectiveSupervisor(ctx, cfg, t)) {
 			return false
 		}
@@ -597,5 +598,5 @@ func (s *Service) stuckSignalHolds(ctx context.Context, g superviseSignal) bool 
 func (s *Service) deadlineHeld(t Todo) bool {
 	a, readable, has := s.accept.Read(t.ID)
 	return !readable || has && a.Open(taskFacts(t)) || t.WaitState != nil && t.WaitState.WaitingOn == "user" ||
-		taskapp.OwnerActionHeld(t.Supervision.state(t)) || t.Supervision.parking() != nil
+		taskapp.OwnerActionHeld(t.Supervision.StateOf(t)) || t.Supervision.Parking() != nil
 }

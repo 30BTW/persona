@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"net/http"
 	"net/http/httptest"
@@ -337,8 +338,8 @@ func legacyDecision(t *testing.T, s *Service, id, reason string) {
 	t.Helper()
 	ctx := context.Background()
 	if _, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
-		v.State = reviewNeedsUser
-		v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: reviewNeedsUser, Note: reason})
+		v.State = todobook.ReviewNeedsUser
+		v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: todobook.ReviewNeedsUser, Note: reason})
 		return true
 	}); err != nil {
 		t.Fatal(err)

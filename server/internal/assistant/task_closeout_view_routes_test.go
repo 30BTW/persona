@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -27,7 +28,7 @@ func TestTodoViewRoutesKeepCloseoutAndAcceptanceSeparate(t *testing.T) {
 			e.f.listSession("server", status)
 			e.must("PUT", "/api/v1/todos/"+id+"/agents/server/"+status, "")
 			if _, _, err := e.s.updateSupervision(ctx, id, func(v *Supervision) bool {
-				v.State = reviewPending
+				v.State = todobook.ReviewPending
 				return true
 			}); err != nil {
 				t.Fatal(err)
@@ -54,7 +55,7 @@ func TestTodoViewRoutesKeepCloseoutAndAcceptanceSeparate(t *testing.T) {
 			}
 			rows := map[string]listedTodo{}
 			for _, row := range list.Todos {
-				if row.View == nil || row.DoneAt != nil || row.Supervision == nil || row.Supervision.State != reviewPending {
+				if row.View == nil || row.DoneAt != nil || row.Supervision == nil || row.Supervision.State != todobook.ReviewPending {
 					t.Fatalf("a view cannot accept a task: %+v", row)
 				}
 				var item struct{ Todo listedTodo }

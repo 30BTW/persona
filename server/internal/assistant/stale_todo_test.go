@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -85,15 +86,15 @@ func TestStaleTodoCandidateNeverStartedAndSuppressedWaits(t *testing.T) {
 			v.Agents = []TodoAgent{{LinkedAt: old}}
 		},
 		"parked review": func(v *Todo) {
-			v.Supervision = &Supervision{State: reviewParked, UpdatedAt: old, Reviews: []TaskReview{{At: old, Verdict: reviewParked}}}
+			v.Supervision = &Supervision{State: todobook.ReviewParked, UpdatedAt: old, Reviews: []TaskReview{{At: old, Verdict: todobook.ReviewParked}}}
 		},
 		"needs_user review with stale running projection": func(v *Todo) {
 			// Deliberately no execution_state field is consulted: this models the persisted disagreement where the
 			// board still says running but the latest review asks the owner and no Agent link remains.
-			v.Supervision = &Supervision{State: "", UpdatedAt: old, Reviews: []TaskReview{{At: old, Verdict: reviewNeedsUser}}}
+			v.Supervision = &Supervision{State: "", UpdatedAt: old, Reviews: []TaskReview{{At: old, Verdict: todobook.ReviewNeedsUser}}}
 		},
 		"pending review": func(v *Todo) {
-			v.Supervision = &Supervision{State: reviewPending, UpdatedAt: old}
+			v.Supervision = &Supervision{State: todobook.ReviewPending, UpdatedAt: old}
 		},
 		"structured external wait":    func(v *Todo) { v.WaitingKind = db.WaitingKindExternal },
 		"structured owner decision":   func(v *Todo) { v.WaitingKind = db.WaitingKindOwnerDecision },
@@ -137,12 +138,12 @@ func TestStaleTodoDoesNotTrustRunningExecutionProjectionOverLatestNeedsUser(t *t
 	// execution_state=running is deliberately not represented on assistant.Todo: the scanner must not infer activity
 	// from it. The durable latest review and absence of current Agent links are authoritative.
 	task := Todo{ID: "todo_stale_running_projection", CreatedAt: old, UpdatedAt: old}
-	task.Supervision = &Supervision{State: "", UpdatedAt: old, Reviews: []TaskReview{{At: old, Verdict: reviewNeedsUser}}}
+	task.Supervision = &Supervision{State: "", UpdatedAt: old, Reviews: []TaskReview{{At: old, Verdict: todobook.ReviewNeedsUser}}}
 	if _, _, ok := staleTestCandidate(task, now); ok {
 		t.Fatal("latest needs_user review was ignored because execution_state may still say running")
 	}
-	task.Supervision.State = reviewRework
-	task.Supervision.Reviews = []TaskReview{{At: old, Verdict: reviewRework}}
+	task.Supervision.State = todobook.ReviewRework
+	task.Supervision.Reviews = []TaskReview{{At: old, Verdict: todobook.ReviewRework}}
 	if _, _, ok := staleTestCandidate(task, now); !ok {
 		t.Fatal("rework with no Agent or next step should remain stale despite a historically running projection")
 	}
@@ -561,7 +562,7 @@ func TestStaleTodoSweepDedupRestartAndNewPhase(t *testing.T) {
 	// A current owner decision makes an already queued wake moot.
 	s.todos.mu.Lock()
 	current := s.todos.todos[task.ID]
-	current.Supervision = &Supervision{State: reviewNeedsUser, UpdatedAt: now, Reviews: []TaskReview{{At: now, Verdict: reviewNeedsUser}}}
+	current.Supervision = &Supervision{State: todobook.ReviewNeedsUser, UpdatedAt: now, Reviews: []TaskReview{{At: now, Verdict: todobook.ReviewNeedsUser}}}
 	s.todos.mu.Unlock()
 	if _, ok := s.digestEntry(ctx, first, testWeb); ok {
 		t.Fatal("stale signal survived a newer needs_user review")

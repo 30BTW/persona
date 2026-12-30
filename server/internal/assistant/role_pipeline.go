@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -321,17 +322,17 @@ func (s *Service) markRolePipelineReview(ctx context.Context, t Todo, p *assista
 		return true
 	}
 	v, changed, err := s.updateSupervisionGuarded(ctx, t.ID, guard, func(v *Supervision) bool {
-		if v.State == reviewAccepted || v.State == reviewCancelled || taskapp.OwnerDecisionHeld(v.State) ||
+		if v.State == todobook.ReviewAccepted || v.State == todobook.ReviewCancelled || taskapp.OwnerDecisionHeld(v.State) ||
 			v.Waits != nil && (v.Waits.InteractionID != "" || taskapp.PendingOwnerQuestion(t.ID, s.pendingQuestions())) {
 			return false
 		}
-		if park := v.parking(); park != nil && park.Evidence != nil && park.Evidence.Kind == "watch" {
+		if park := v.Parking(); park != nil && park.Evidence != nil && park.Evidence.Kind == "watch" {
 			return false
 		}
-		if v.State == reviewPending && v.Waits == nil {
+		if v.State == todobook.ReviewPending && v.Waits == nil {
 			return false
 		}
-		v.State, v.Waits, v.ResumedAt = reviewPending, nil, nil
+		v.State, v.Waits, v.ResumedAt = todobook.ReviewPending, nil, nil
 		return true
 	}, db.TodoSupervisionGuard{Pipeline: &db.TodoRolePipelineWrite{ExpectedRevision: p.Revision}})
 	if errors.Is(err, db.ErrTodoRolePipelineConflict) {
@@ -344,7 +345,7 @@ func (s *Service) markRolePipelineReview(ctx context.Context, t Todo, p *assista
 	if guardErr != nil {
 		return guardErr
 	}
-	if v.State != reviewPending || v.Waits != nil {
+	if v.State != todobook.ReviewPending || v.Waits != nil {
 		return rolepipeline.ErrConflict
 	}
 	if changed {
@@ -361,7 +362,7 @@ func (s *Service) recordRoleStageProgress(ctx context.Context, t Todo, machine, 
 		return err
 	}
 	s.noteProgress(ctx, t.ID, TaskProgress{Kind: upReportProgress, Text: clip(oneLine(note), 200), At: now.UTC(),
-		machine: s.canonical(machine), session: session})
+		Machine: s.canonical(machine), Session: session})
 	return nil
 }
 func (s *Service) bindRoleStageSession(ctx context.Context, todoID string, session assistantwire.RolePipelineStageSession, now time.Time) {
@@ -493,7 +494,7 @@ func (h personalHost) StartSeat(ctx context.Context, p *assistantwire.RolePipeli
 // again during fan-out belongs to its new assignment.
 func (h personalHost) ReleaseProducers(ctx context.Context) error {
 	return rolepipeline.ReleaseMatching(h.t.Agents, func(a TodoAgent) bool {
-		return a.Source != "role-seat" && a.SessionID != "" && a.active()
+		return a.Source != "role-seat" && a.SessionID != "" && a.Active()
 	}, func(a TodoAgent) error { return h.s.releaseRoleStageAgent(ctx, h.t.ID, a) })
 }
 func (h personalHost) NextStage(ctx context.Context, p *assistantwire.RolePipeline, decision assistantwire.RolePipelineDecision, now time.Time) {
@@ -636,10 +637,10 @@ func (s *Service) rolePipelineRouteHost() rolepipeline.RouteHost {
 			return nil
 		}
 		_, _, err := s.updateSupervisionGuarded(ctx, id, func(cur Todo) bool { return cur.DoneAt == nil }, func(v *Supervision) bool {
-			if v.State != reviewPending {
+			if v.State != todobook.ReviewPending {
 				return false
 			}
-			v.State = reviewAccepted
+			v.State = todobook.ReviewAccepted
 			v.PendingSince, v.Waits, v.ResumedAt, v.CardlessToldAt = nil, nil, nil, nil
 			return true
 		}, db.TodoSupervisionGuard{Pipeline: &db.TodoRolePipelineWrite{ExpectedRevision: p.Revision}})
@@ -869,7 +870,7 @@ func (h personalHost) TargetSessionLink(_ context.Context, m assistantwire.RoleP
 		return time.Time{}, false, true
 	}
 	at, active := rolepipeline.ActiveLinkTime(t.Agents, func(a TodoAgent) (time.Time, bool) {
-		return a.LinkedAt, a.MachineID == string(m) && a.SessionID == string(s) && a.active()
+		return a.LinkedAt, a.MachineID == string(m) && a.SessionID == string(s) && a.Active()
 	})
 	return at, active, true
 }
@@ -1019,7 +1020,7 @@ func (s *Service) rolePipelineTaskFacts(ctx context.Context, t Todo, now time.Ti
 
 func (s *Service) rolePipelineRowFacts(ctx context.Context, row listedTodo, facts *projection.Facts) rolepipeline.TaskFacts {
 	t := row.Todo
-	state := assistantwire.ReconcileReviewState(t.Supervision.state(t))
-	task := todolist.PipelineFacts(facts, state, row.decisionHidden(), rolepipeline.TaskFacts{Cancelled: t.Cancelled(), TakenOver: externalRunActive(t.ExternalRun), Closed: t.closedForGood(), OwnerHeld: ownerHeld(t.Supervision), Lang: string(s.botLang(ctx)), SupervisorSession: supervisorOf(t)})
+	state := assistantwire.ReconcileReviewState(t.Supervision.StateOf(t))
+	task := todolist.PipelineFacts(facts, state, row.decisionHidden(), rolepipeline.TaskFacts{Cancelled: t.Cancelled(), TakenOver: externalRunActive(t.ExternalRun), Closed: t.ClosedForGood(), OwnerHeld: ownerHeld(t.Supervision), Lang: string(s.botLang(ctx)), SupervisorSession: supervisorOf(t)})
 	return task
 }

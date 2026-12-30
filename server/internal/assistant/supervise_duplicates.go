@@ -23,7 +23,7 @@ func (s *Service) startDuplicates(ctx context.Context, self string, t PlanTask, 
 		s.todos.mu.RLock()
 		for _, o := range s.todos.todos {
 			if o.DoneAt == nil && !o.Cancelled() && slices.ContainsFunc(o.Agents, func(a TodoAgent) bool {
-				return a.active() && a.MachineID == t.Machine
+				return a.Active() && a.MachineID == t.Machine
 			}) {
 				todos = append(todos, dupTodo(o))
 			}
@@ -42,7 +42,7 @@ func dupTask(t PlanTask) duphints.Task {
 func dupTodo(o *Todo) duphints.Todo {
 	agents := make([]duphints.Agent, 0, len(o.Agents))
 	for _, a := range o.Agents {
-		agents = append(agents, duphints.NewAgent(a.MachineID, a.SessionID, a.Cwd, a.active()))
+		agents = append(agents, duphints.NewAgent(a.MachineID, a.SessionID, a.Cwd, a.Active()))
 	}
 	return duphints.NewTodo(o.ID, o.Title, o.Notes, o.PRURL, cmp.Or(supervisorOf(*o), o.Origin), o.DoneAt != nil, agents...)
 }
@@ -81,7 +81,7 @@ func (s *Service) reuseHints(ctx context.Context, self, machine, cwd string, lim
 			continue
 		}
 		for _, a := range t.Agents {
-			if !a.active() || !dispatchmatch.DirsOverlap(a.Cwd, cwd) {
+			if !a.Active() || !dispatchmatch.DirsOverlap(a.Cwd, cwd) {
 				continue
 			}
 			key := a.MachineID + "/" + a.SessionID
@@ -143,7 +143,7 @@ func (s *Service) activeReuseHints(ctx context.Context, self string, limit int) 
 			continue
 		}
 		for _, a := range t.Agents {
-			if !a.active() {
+			if !a.Active() {
 				continue
 			}
 			key := a.MachineID + "/" + a.SessionID

@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -35,10 +36,10 @@ func (h externalDispatch) Active(ctx context.Context, prior externalDelivery) bo
 		if prior.Method == "session" {
 			// Missing inventory does not establish that a linked Agent stopped.
 			return slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-				return a.active() && a.StartError == "" && a.SessionID == prior.Session && a.MachineID == prior.Machine
+				return a.Active() && a.StartError == "" && a.SessionID == prior.Session && a.MachineID == prior.Machine
 			})
 		}
-		return prior.Method == "" || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.active() && a.StartError == "" })
+		return prior.Method == "" || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Active() && a.StartError == "" })
 	}
 	d, ok := s.externalDirection(ctx, prior.Target)
 	return ok && (prior.Method == "" || prior.Method == "relay" || d.Outside != nil)
@@ -139,7 +140,7 @@ func (h externalDispatch) SendOwner(ctx context.Context, work w.ExternalInboxWor
 func (s *Service) resolveExternalRecipient(ctx context.Context, ref w.ExternalRef, dest *externalDelivery, route w.ExternalDeliveryRoute) {
 	if dest.Target.Kind == w.ExternalTargetTodo {
 		t, ok := s.todoNow(string(dest.Target.ID))
-		parked := t.Supervision != nil && t.Supervision.State == reviewParked
+		parked := t.Supervision != nil && t.Supervision.State == todobook.ReviewParked
 		if ok && taskOpen(t) && taskapp.DirectExternalAgent(ref, route, parked) {
 			if r := s.resolveLatestBoundAgent(ctx, t, taskapp.LiveExternalAgent); r.found {
 				dest.Method, dest.Machine, dest.Session = "session", r.session.MachineID, r.session.SessionID

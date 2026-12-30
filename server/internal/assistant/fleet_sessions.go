@@ -5,6 +5,7 @@ import (
 	"context"
 	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"slices"
 	"time"
@@ -360,7 +361,7 @@ func (s *Service) recheckReconnectedTaskTurns(machine string, unsure []proto.Ses
 	for _, t := range s.todosWhere(ctx, "*", func(t *Todo) bool { return t.DoneAt == nil && t.Supervision != nil }) {
 		hasOnMachine, hasHandled := false, false
 		for _, a := range t.Agents {
-			if a.active() && a.MachineID == machine {
+			if a.Active() && a.MachineID == machine {
 				hasOnMachine = true
 				if handled[a.SessionID] {
 					hasHandled = true
@@ -952,7 +953,7 @@ func todoWorkSource(todos map[string]*Todo, held func(string) (bool, time.Time))
 				continue
 			}
 			h, until := held(t.ID)
-			yield(supervisorOf(*t), t.Origin, t.DoneAt, t.StartError, t.WaitState, t.DoneBy, t.CancelledAt, t.Phase, t.Supervision.state(*t), h, until)
+			yield(supervisorOf(*t), t.Origin, t.DoneAt, t.StartError, t.WaitState, t.DoneBy, t.CancelledAt, t.Phase, t.Supervision.StateOf(*t), h, until)
 		}
 	}
 }
@@ -973,7 +974,7 @@ func (s *Service) buildTodoIndexSnapshotLocked() fleetinventory.TodoIndexSnapsho
 		openOrFailed := t.DoneAt == nil || t.StartError != ""
 		b.AddTodo(t.ID, t.Origin, openOrFailed)
 		for _, a := range t.Agents {
-			b.AddAgent(t.ID, a.MachineID, a.SessionID, a.Source == sourceReview, a.Source == sourceLeader, !openOrFailed)
+			b.AddAgent(t.ID, a.MachineID, a.SessionID, a.Source == todobook.SourceReview, a.Source == sourceLeader, !openOrFailed)
 		}
 	}
 	return b.Build()

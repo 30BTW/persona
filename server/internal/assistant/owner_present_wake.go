@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -142,7 +143,7 @@ func (s *Service) hasPendingOwnerOnlyCard(todo *Todo, sessionID string) bool {
 				return true
 			}
 			for _, a := range todo.Agents {
-				if a.active() && a.MachineID == v.MachineID() && a.SessionID == v.SessionID() {
+				if a.Active() && a.MachineID == v.MachineID() && a.SessionID == v.SessionID() {
 					return true
 				}
 			}
@@ -246,7 +247,7 @@ func ownerPresentCardDetail(w ownerActionWait) string {
 // action, returning its deduplication key and a short detail line.
 func ownerPresentTodoWait(t Todo) (key, detail string, ok bool) {
 	v := t.Supervision
-	if v == nil || t.DoneAt != nil || t.Cancelled() || v.state(t) == reviewUserCheck {
+	if v == nil || t.DoneAt != nil || t.Cancelled() || v.StateOf(t) == todobook.ReviewUserCheck {
 		return "", "", false
 	}
 	if v.Waits != nil {
@@ -254,9 +255,9 @@ func ownerPresentTodoWait(t Todo) (key, detail string, ok bool) {
 		detail = clip(oneLine(v.Waits.Reason), 160)
 		return key, detail, true
 	}
-	if v.state(t) == reviewNeedsUser && len(v.Reviews) > 0 {
+	if v.StateOf(t) == todobook.ReviewNeedsUser && len(v.Reviews) > 0 {
 		r := v.Reviews[len(v.Reviews)-1]
-		if r.Verdict == reviewNeedsUser && r.WhyOwner == whyOnlyOwnerKnow {
+		if r.Verdict == todobook.ReviewNeedsUser && r.WhyOwner == whyOnlyOwnerKnow {
 			key = "todo:" + t.ID + ":only_owner:" + r.At.UTC().Format(time.RFC3339Nano)
 			detail = clip(oneLine(cmp.Or(r.Reason, r.Note)), 160)
 			return key, detail, true
@@ -267,7 +268,7 @@ func ownerPresentTodoWait(t Todo) (key, detail string, ok bool) {
 
 // ownerPresentStillHolds revalidates a sigOwnerPresent signal at digest delivery time.
 func (s *Service) ownerPresentStillHolds(t Todo, g superviseSignal) bool {
-	if t.DoneAt != nil || t.Cancelled() || t.Supervision == nil || t.Supervision.state(t) == reviewUserCheck {
+	if t.DoneAt != nil || t.Cancelled() || t.Supervision == nil || t.Supervision.StateOf(t) == todobook.ReviewUserCheck {
 		return false
 	}
 	if s.ownerCardAlreadyPending(t) {

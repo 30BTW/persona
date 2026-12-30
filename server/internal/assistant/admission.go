@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -678,7 +679,7 @@ func (b *todoBook) resourceLockCount(machineID, lock string, canonical func(stri
 			continue
 		}
 		if slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-			return a.active() && canonical(a.MachineID) == machineID
+			return a.Active() && canonical(a.MachineID) == machineID
 		}) {
 			count++
 		}
@@ -796,7 +797,7 @@ func (s *Service) directionCountLocked(direction string) int {
 			continue
 		}
 		for _, a := range t.Agents {
-			if a.active() {
+			if a.Active() {
 				candidates = append(candidates, linkedAgent{a.MachineID, a.SessionID})
 				break // one slot per task, however many agents it links
 			}
@@ -831,7 +832,7 @@ func (s *Service) groupCountLocked(g admissionline.GroupCap) int {
 		}
 		var agents []linkedAgent
 		for _, a := range t.Agents {
-			if a.active() {
+			if a.Active() {
 				agents = append(agents, linkedAgent{a.MachineID, a.SessionID})
 			}
 		}
@@ -874,7 +875,7 @@ func (s *Service) groupInFlight(g models.LauncherGroup) int {
 // short of live (stopped at a PR, merged but not deployed, or deployed off by default).
 func directionIdle(t *Todo) bool {
 	if v := t.Supervision; v != nil {
-		if v.parking() != nil || v.State == reviewNeedsUser || v.Waits != nil {
+		if v.Parking() != nil || v.State == todobook.ReviewNeedsUser || v.Waits != nil {
 			return true
 		}
 	}

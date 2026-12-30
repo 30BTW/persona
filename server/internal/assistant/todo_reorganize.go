@@ -145,20 +145,20 @@ func (s *Service) reorganizeTodos(ctx context.Context, in todoReorganizeRequest)
 				edit.PartOf = targetPartOf
 			}
 			command.Edit(todoRowOf(cur), edit)
-			if lead == "" || cur.closedForGood() || cur.Origin == "" || cur.Supervision == nil {
+			if lead == "" || cur.ClosedForGood() || cur.Origin == "" || cur.Supervision == nil {
 				continue
 			}
 			if cur.Supervision.Supervisor == lead {
-				if cur.Supervision.transferID != "" {
+				if cur.Supervision.TransferID != "" {
 					repairs = append(repairs, tid)
 				}
 				continue
 			}
-			v := cur.Supervision.clone()
-			v.assignSupervisor(lead)
+			v := cur.Supervision.Clone()
+			v.AssignSupervisor(lead)
 			v.UpdatedAt = w.at.Truncate(time.Microsecond)
 			if w.pg != nil {
-				if err := w.pg.Transfer(ctx, cur.Supervision.row(tid), lead, v.transferID); err != nil {
+				if err := w.pg.Transfer(ctx, cur.Supervision.Row(tid), lead, v.TransferID); err != nil {
 					return err
 				}
 			}
@@ -173,7 +173,7 @@ func (s *Service) reorganizeTodos(ctx context.Context, in todoReorganizeRequest)
 
 	// The ledger is durable. These effects retarget work already in the supervision queues.
 	for i, tid := range slices.Concat(transferred, repairs) {
-		if cur, ok := s.todoNow(tid); ok && !cur.closedForGood() && cur.Supervision != nil && cur.Supervision.Supervisor == lead {
+		if cur, ok := s.todoNow(tid); ok && !cur.ClosedForGood() && cur.Supervision != nil && cur.Supervision.Supervisor == lead {
 			if i < len(transferred) {
 				s.taskCard(ctx, lead, tid, wakeActive)
 			}

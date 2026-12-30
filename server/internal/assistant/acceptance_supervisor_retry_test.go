@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -269,8 +270,8 @@ func TestSupervisorCheckedConclusionRetryExclusions(t *testing.T) {
 		lark := newCardLark(f, "结论：", acceptSend{err: errLarkDown})
 		a := supervisorConclusion(t, s, todo.ID)
 		reviewTask(t, s, todo.ID, map[string]any{"verdict": "cancelled", "note": "不做了"})
-		if cur := todoNow(s, todo.ID); cur.Supervision.state(cur) != reviewCancelled {
-			t.Fatalf("state %q", cur.Supervision.state(cur))
+		if cur := todoNow(s, todo.ID); cur.Supervision.StateOf(cur) != todobook.ReviewCancelled {
+			t.Fatalf("state %q", cur.Supervision.StateOf(cur))
 		}
 		s.retryAcceptance(a.AskedAt.Add(10 * time.Minute))
 		if _, keys := lark.sent(); len(keys) != 1 {
@@ -312,7 +313,7 @@ func TestSupervisorPassedPleaseVerifyRetried(t *testing.T) {
 		f.judge = `{"verdict":"done","reason":"已部署"}`
 		agentTurn(s, f, proto.StatusWorking, "", 0)
 		turnWithRecordedDeployment(t, s, f)
-		waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+		waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 		res := reviewTask(t, s, todo.ID, map[string]any{"verdict": "accepted", "note": "上线了", "checks": completeReviewChecks(todoNow(s, todo.ID))})
 		if !strings.Contains(res, "marked verified by you") {
 			t.Fatalf("the review's answer: %s", res)

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -42,12 +43,12 @@ func TestCancelledTaskStaysClosed(t *testing.T) {
 				wantState := ""
 				if tc.supervised {
 					s.superviseTodo(ctx, todo.ID, "conv1", []string{"Report checked"}, 10)
-					wantState = reviewCancelled
+					wantState = todobook.ReviewCancelled
 				}
 				f.setSessions("box", proto.Session{MachineID: "box", SessionID: sid, Status: proto.StatusWorking, State: proto.StateWorking})
 				s.TurnStarted(ctx, SessionRef{MachineID: "box", SessionID: sid})
 				if _, err := runJSON(t, s, s.settings(ctx).Main, "task_review", map[string]any{
-					"todo_id": todo.ID, "verdict": reviewCancelled, "note": "The report is no longer needed.",
+					"todo_id": todo.ID, "verdict": todobook.ReviewCancelled, "note": "The report is no longer needed.",
 				}); err != nil {
 					t.Fatal(err)
 				}
@@ -55,11 +56,11 @@ func TestCancelledTaskStaysClosed(t *testing.T) {
 					reloadTodos(t, s)
 				}
 				closed := todoNow(s, todo.ID)
-				if closed.DoneAt == nil || closed.DoneBy != db.DoneByCancelled || (closed.Supervision != nil) != tc.supervised || closed.Supervision.state(closed) != wantState {
+				if closed.DoneAt == nil || closed.DoneBy != db.DoneByCancelled || (closed.Supervision != nil) != tc.supervised || closed.Supervision.StateOf(closed) != wantState {
 					t.Fatalf("cancellation was not retained: %+v", closed)
 				}
 				view := e.get(todo.ID)
-				if view == nil || view.DoneBy != db.DoneByReview || view.DoneReason != closed.DoneReason || view.Supervision.state(*view) != wantState {
+				if view == nil || view.DoneBy != db.DoneByReview || view.DoneReason != closed.DoneReason || view.Supervision.StateOf(*view) != wantState {
 					t.Fatalf("cancellation lost its compatible client representation: %+v", view)
 				}
 				if got := todoNow(s, todo.ID).DoneBy; got != db.DoneByCancelled {
@@ -95,7 +96,7 @@ func TestCancelledTaskStaysClosed(t *testing.T) {
 				s.superviseWatch(ctx, time.Now().Add(time.Hour))
 				after := todoNow(s, todo.ID)
 				if after.DoneAt == nil || !after.DoneAt.Equal(*closed.DoneAt) || after.ReopenedAt != nil ||
-					after.DoneBy != closed.DoneBy || after.DoneReason != closed.DoneReason || after.Supervision.state(after) != wantState {
+					after.DoneBy != closed.DoneBy || after.DoneReason != closed.DoneReason || after.Supervision.StateOf(after) != wantState {
 					t.Fatalf("later work changed the cancellation: %+v", after)
 				}
 				if done, err := s.completedTodo(ctx, "box", sid); err != nil || !done {
@@ -120,7 +121,7 @@ func TestCancelledTaskStaysClosed(t *testing.T) {
 				}
 				s.TurnStarted(ctx, ref)
 				reopened := todoNow(s, todo.ID)
-				if reopened.DoneAt != nil || reopened.ReopenedAt == nil || reopened.DoneBy != "" || reopened.Supervision.state(reopened) != "" {
+				if reopened.DoneAt != nil || reopened.ReopenedAt == nil || reopened.DoneBy != "" || reopened.Supervision.StateOf(reopened) != "" {
 					t.Fatalf("explicit reopen did not restore the task: %+v", reopened)
 				}
 				if active, ok := s.taskOf(ctx, "box", sid); !ok || active.ID != todo.ID {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -41,7 +42,7 @@ func TestSnapshotTasksUseDeliveryAndOwnerWaitStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.superviseTodo(ctx, delivered.ID, "conv1", []string{"result verified"}, 30)
-	if _, _, err := s.updateSupervision(ctx, delivered.ID, func(v *Supervision) bool { v.State = reviewPending; return true }); err != nil {
+	if _, _, err := s.updateSupervision(ctx, delivered.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true }); err != nil {
 		t.Fatal(err)
 	}
 	s.setTaskDelivery(ctx, delivered.ID, stages.TodoDelivery{State: stages.DeliveryLive, At: time.Now()})
@@ -67,7 +68,7 @@ func TestSnapshotTasksUseDeliveryAndOwnerWaitStates(t *testing.T) {
 		t.Fatalf("unaccepted live projection = %+v", got[live.ID])
 	}
 
-	if _, _, err := s.updateSupervision(ctx, delivered.ID, func(v *Supervision) bool { v.State = reviewNeedsUser; return true }); err != nil {
+	if _, _, err := s.updateSupervision(ctx, delivered.ID, func(v *Supervision) bool { v.State = todobook.ReviewNeedsUser; return true }); err != nil {
 		t.Fatal(err)
 	}
 	if got := byID()[delivered.ID]; got.State != "等你处理" || got.Health != "等你处理" {
@@ -129,8 +130,8 @@ func TestSnapshotAcceptedOpenConcernDoesNotComplete(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.State = reviewAccepted
-		v.Reviews = []TaskReview{{Verdict: reviewAccepted, At: time.Now()}}
+		v.State = todobook.ReviewAccepted
+		v.Reviews = []TaskReview{{Verdict: todobook.ReviewAccepted, At: time.Now()}}
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -240,7 +241,7 @@ func TestSnapshotOrdinarySeenFinishedTurnWaitsToClose(t *testing.T) {
 	for _, todo := range []Todo{pending, supervised} {
 		s.superviseTodo(ctx, todo.ID, "conv1", []string{"result verified"}, 30)
 	}
-	if _, _, err := s.updateSupervision(ctx, pending.ID, func(v *Supervision) bool { v.State = reviewPending; return true }); err != nil {
+	if _, _, err := s.updateSupervision(ctx, pending.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true }); err != nil {
 		t.Fatal(err)
 	}
 	s.setTaskDelivery(ctx, live.ID, stages.TodoDelivery{State: stages.DeliveryLive, At: time.Now()})
@@ -375,9 +376,9 @@ func TestSnapshotOpenPRParkedAndConcernStates(t *testing.T) {
 		"parked_only": {
 			ID: "parked_only", Title: "Parked task", CreatedAt: now.Add(-60 * time.Second), UpdatedAt: now,
 			Supervision: &Supervision{
-				Supervisor: "conv1", State: reviewParked,
+				Supervisor: "conv1", State: todobook.ReviewParked,
 				Reviews: []TaskReview{{
-					At: now, Verdict: reviewParked, Reason: "Wait for partner", Until: now.Add(24 * time.Hour), WaitingOn: "someone_else",
+					At: now, Verdict: todobook.ReviewParked, Reason: "Wait for partner", Until: now.Add(24 * time.Hour), WaitingOn: "someone_else",
 				}},
 			},
 		},

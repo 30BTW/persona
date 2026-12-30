@@ -15,6 +15,7 @@ import (
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -208,17 +209,17 @@ func TestDirectionReadTodosV2SharesBoardAttribution(t *testing.T) {
 	at := time.Now().UTC()
 	// These rows predate persisted direction ownership, so their blank direction still uses the inference rules.
 	parent := e.task("Task from a historical direction", func(todo *Todo) {
-		todo.Origin, todo.directionStored = "conv_lead_a", false
+		todo.Origin, todo.DirectionStored = "conv_lead_a", false
 	})
 	closedChild := e.task("Closed step keeps its inherited direction", func(todo *Todo) {
-		todo.PartOf, todo.DoneAt, todo.directionStored = parent, &at, false
+		todo.PartOf, todo.DoneAt, todo.DirectionStored = parent, &at, false
 	})
 	explicit := e.task("Explicit attribution wins in history", func(todo *Todo) {
 		todo.Supervision = &Supervision{Supervisor: "conv_lead_a"}
 		todo.DirectionID, todo.DoneAt = "conv_lead_b", &at
 	})
 	openChild := e.task("Open step of a historical direction", func(todo *Todo) {
-		todo.PartOf, todo.directionStored = parent, false
+		todo.PartOf, todo.DirectionStored = parent, false
 	})
 	if code, _ := doRoute(t, e.s, http.MethodPost, "/api/v1/assistant/directions/conv_lead_a/end", "", roleFull); code != http.StatusOK {
 		t.Fatalf("end direction: %d", code)
@@ -293,7 +294,7 @@ func TestDirectionReadEndedTaskPagingAndTitleFilter(t *testing.T) {
 				todo.DoneAt = &at
 			} else {
 				todo.DoneAt, todo.CancelledAt = &at, &at
-				todo.Supervision.State = reviewCancelled
+				todo.Supervision.State = todobook.ReviewCancelled
 			}
 		})
 		ids = append(ids, id)

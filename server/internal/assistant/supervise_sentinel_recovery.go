@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -178,11 +179,11 @@ func (s *Service) noteSentinelTurn(ctx context.Context, t Todo, work time.Time) 
 	if !s.sentinelRecoveryEnabled(ctx) || t.DoneAt != nil || t.Supervision == nil {
 		return false
 	}
-	state := t.Supervision.state(t)
+	state := t.Supervision.StateOf(t)
 	// reviewClosing (timeout_closing) is a held/authoritative state exactly like reviewTimedOut: closeStalledTask
 	// has just stopped the terminal agent with stop_cause=timeout, and autoDoneSkip treats both as held from the
 	// judge. An armed episode must not auto-resume that deliberately stopped agent (#19627 ARK R11 P2).
-	if state == reviewPending || state == reviewNeedsUser || state == reviewParked || state == reviewUserCheck || state == reviewTimedOut || state == reviewClosing {
+	if state == todobook.ReviewPending || state == todobook.ReviewNeedsUser || state == todobook.ReviewParked || state == todobook.ReviewUserCheck || state == reviewTimedOut || state == reviewClosing {
 		return false
 	}
 	workKey := work.UTC().Format(time.RFC3339Nano)
@@ -257,15 +258,15 @@ func (s *Service) maybeSentinelRecoveryDoc(ctx context.Context, t Todo, agents [
 	if !s.sentinelRecoveryEnabled(ctx) {
 		return
 	}
-	state := t.Supervision.state(t)
+	state := t.Supervision.StateOf(t)
 	// reviewClosing is the timeout-closing state where closeStalledTask deliberately stopped the agent with
 	// StopTimeout; hold/clear the armed episode here exactly like reviewTimedOut so the sentinel path cannot
 	// restart that agent (#19627 ARK R11 P2, inline 4814060758).
-	if state == reviewPending || state == reviewNeedsUser || state == reviewParked || state == reviewUserCheck || state == reviewTimedOut || state == reviewClosing {
+	if state == todobook.ReviewPending || state == todobook.ReviewNeedsUser || state == todobook.ReviewParked || state == todobook.ReviewUserCheck || state == reviewTimedOut || state == reviewClosing {
 		s.clearSentinelRecovery(ctx, t.ID)
 		return
 	}
-	if t.Supervision.State == reviewAccepted || t.Supervision.State == reviewCancelled {
+	if t.Supervision.State == todobook.ReviewAccepted || t.Supervision.State == todobook.ReviewCancelled {
 		s.clearSentinelRecovery(ctx, t.ID)
 		return
 	}

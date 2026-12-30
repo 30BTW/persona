@@ -13,6 +13,7 @@ import (
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -177,7 +178,7 @@ func TestAcceptedOutcomeDirectionOwnershipSettlementAndPrivacy(t *testing.T) {
 	editDirections(t, s, func(m map[string]*directionowner.Direction) {
 		m["lead_dir"] = &directionowner.Direction{MachineID: "server", Project: "社群运营", By: directionowner.ByUser}
 	})
-	todo.Project, todo.Agents, todo.Supervision = "", []TodoAgent{{MachineID: "box", SessionID: "s1", Cwd: "/scratch/unrelated"}}, &Supervision{Supervisor: "lead_dir", Reviews: []TaskReview{{At: doneAt, Verdict: reviewAccepted, Note: "Verified with tests"}}}
+	todo.Project, todo.Agents, todo.Supervision = "", []TodoAgent{{MachineID: "box", SessionID: "s1", Cwd: "/scratch/unrelated"}}, &Supervision{Supervisor: "lead_dir", Reviews: []TaskReview{{At: doneAt, Verdict: todobook.ReviewAccepted, Note: "Verified with tests"}}}
 	putTodo(s, todo)
 	_ = e.AppendProjectMemoryBatch("社群运营", []kb.ProjectMemoryRecord{
 		{ID: todo.ID + "/s1/1/0/decision/1", TodoID: todo.ID, Agent: "s1", Type: kb.ProjectMemoryDecision, Question: "Retry mode", Decision: "Bounded backoff", Reason: "Prevent storms", Verification: kb.ProjectMemoryAgentReported, RecordedAt: "2026-12-08T03:00:00Z"},
@@ -198,7 +199,7 @@ func TestAcceptedOutcomeDirectionOwnershipSettlementAndPrivacy(t *testing.T) {
 	s.recordTaskOutcome(todo, doneAt)
 	// Health space and NoKBWrite-only track still read their own outcome (one model call each), but write no log.md or memory.jsonl.
 	privTodo, _ := s.createTodo(ctx, "Secret lab audit", "", "conv_health", "")
-	privTodo.Agents, privTodo.Supervision = []TodoAgent{{MachineID: "box", SessionID: "s1", Cwd: "/code/weather/ios"}}, &Supervision{Supervisor: "lead_dir", Reviews: []TaskReview{{At: doneAt, Verdict: reviewAccepted}}}
+	privTodo.Agents, privTodo.Supervision = []TodoAgent{{MachineID: "box", SessionID: "s1", Cwd: "/code/weather/ios"}}, &Supervision{Supervisor: "lead_dir", Reviews: []TaskReview{{At: doneAt, Verdict: todobook.ReviewAccepted}}}
 	putTodo(s, privTodo)
 	s.recordTaskOutcome(privTodo, doneAt)
 	if len(f.outcomeAsked) != 2 || len(e.Store.Log("天气-app", 10)) != 0 {
@@ -211,7 +212,7 @@ func TestAcceptedOutcomeDirectionOwnershipSettlementAndPrivacy(t *testing.T) {
 	e2 := kbEng(t, s2)
 	_, _ = e2.Apply(kb.KindProject, "天气-app", kb.Update{Dirs: []string{"box:/code/weather"}})
 	t2, _ := s2.createTodo(ctx, "NoKB track task", "", "conv_nokb", "")
-	t2.Agents, t2.Supervision = []TodoAgent{{MachineID: "box", SessionID: "s1", Cwd: "/code/weather/ios"}}, &Supervision{Supervisor: "conv_nokb", Reviews: []TaskReview{{At: doneAt, Verdict: reviewAccepted}}}
+	t2.Agents, t2.Supervision = []TodoAgent{{MachineID: "box", SessionID: "s1", Cwd: "/code/weather/ios"}}, &Supervision{Supervisor: "conv_nokb", Reviews: []TaskReview{{At: doneAt, Verdict: todobook.ReviewAccepted}}}
 	putTodo(s2, t2)
 	s2.recordTaskOutcome(t2, doneAt)
 	if len(f2.outcomeAsked) != 1 || len(e2.Store.Log("天气-app", 10)) != 0 || len(e2.ProjectMemory("天气-app", 10)) != 0 {

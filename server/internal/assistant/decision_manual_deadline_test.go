@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -179,7 +180,7 @@ func TestTerminalResumeDeadlineLoadsTasksBeforeRecordingReminder(t *testing.T) {
 	if err := st.DB.CreateTodo(ctx, db.TodoRow{ID: id, Title: "Resume the task", Origin: "conv", CreatedAt: now, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DB.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: id, Supervisor: "conv", State: reviewNeedsUser, UpdatedAt: now}); err != nil {
+	if err := st.DB.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: id, Supervisor: "conv", State: todobook.ReviewNeedsUser, UpdatedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	asks := map[string]acceptance.Ask{id: {
@@ -237,7 +238,7 @@ func TestTerminalResumeDeadlineRechecksTaskBeforeReminder(t *testing.T) {
 					if state == "returned" {
 						r.RecheckAt = now
 					} else {
-						r.Verdict, r.WaitingOn = reviewParked, parkOwnerPriority
+						r.Verdict, r.WaitingOn = todobook.ReviewParked, todobook.ParkOwnerPriority
 					}
 					e.s.todos.mu.Unlock()
 				case "agent reply":

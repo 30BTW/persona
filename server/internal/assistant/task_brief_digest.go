@@ -8,6 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -149,9 +150,9 @@ func (s *Service) briefDigest(ctx context.Context, now, since time.Time, loc *ti
 		rank := 3
 		if a, ok := asks[carrier.ID]; ok {
 			task.Need, rank = clip(oneLine(a.Verdict), 80), 0
-		} else if v := carrier.Supervision; v != nil && v.state(*carrier) == reviewNeedsUser && !ownerDecisionReturned(v) {
+		} else if v := carrier.Supervision; v != nil && v.StateOf(*carrier) == todobook.ReviewNeedsUser && !ownerDecisionReturned(v) {
 			task.Decide, rank = true, 0
-		} else if p := carrier.Supervision.parked(); p != nil && v.state(*carrier) == reviewParked && p.WaitingOn == parkOwnerPriority {
+		} else if p := carrier.Supervision.ParkedOf(); p != nil && v.StateOf(*carrier) == todobook.ReviewParked && p.WaitingOn == todobook.ParkOwnerPriority {
 			// Parked for the owner's priority call (parked.go): the one park that concerns them, said here and nowhere else.
 			task.Parked, rank = clip(p.Reason, 80), 1
 		}

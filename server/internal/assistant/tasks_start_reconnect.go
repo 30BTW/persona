@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
@@ -143,7 +144,7 @@ func (s *Service) parkReconnectStart(ctx context.Context, t PlanTask, retry bool
 }
 
 func todoWaitsForStart(todo Todo, since time.Time) bool {
-	return startfailure.TodoWaitsForStart(todo.Origin, todo.StartError, todo.DoneAt != nil, todo.Cancelled(), db.TodoPutOff(todo.SomedayUntil), todoHasActiveAgent(todo), todo.ReopenedAt, since)
+	return startfailure.TodoWaitsForStart(todo.Origin, todo.StartError, todo.DoneAt != nil, todo.Cancelled(), db.TodoPutOff(todo.SomedayUntil), todobook.TodoHasActiveAgent(todo), todo.ReopenedAt, since)
 }
 
 func (s *Service) checkReconnectTodo(ctx context.Context, t PlanTask) error {

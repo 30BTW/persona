@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"testing"
@@ -46,7 +47,7 @@ func TestReviewLeftWaitingByASideConversationGoesToTheMainConversation(t *testin
 	listSide(f, proto.StatusIdle)
 	s.superviseWatch(ctx, time.Now().Add(time.Hour))
 	got := todoNow(s, todo.ID)
-	if v := got.Supervision; v.Supervisor != "conv1" || v.State != reviewPending || got.Origin != "side1" || got.DoneAt != nil {
+	if v := got.Supervision; v.Supervisor != "conv1" || v.State != todobook.ReviewPending || got.Origin != "side1" || got.DoneAt != nil {
 		t.Fatalf("not handed over as it was: origin %q, done %v, ledger %+v", got.Origin, got.DoneAt, v)
 	}
 	flushSuperviseDigest(t, ctx, s)
@@ -205,7 +206,7 @@ func sideReviewProductionFixture(t *testing.T) (*Service, *fakeHub, Todo, superv
 		UpdatedAt: time.Now(),
 	})
 	v, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.State = reviewPending
+		v.State = todobook.ReviewPending
 		return true
 	})
 	requireSupervisionOK(t, err)
@@ -367,7 +368,7 @@ func TestRehomeWorkerReviewDeliversAfterLeaderDedup(t *testing.T) {
 		},
 	)
 	v, _, err := s.updateSupervision(ctx, worker.ID, func(v *Supervision) bool {
-		v.State = reviewPending
+		v.State = todobook.ReviewPending
 		return true
 	})
 	requireSupervisionOK(t, err)
@@ -649,7 +650,7 @@ func TestAgySideConversationNotHandedOverWhileAgyRuntimeUnlisted(t *testing.T) {
 	requireSupervisionOK(t, err)
 	mustDo(t, s.superviseTodo(ctx, todo1.ID, agySide, []string{"Verified"}, 30, "plan"))
 	if _, _, err := s.updateSupervision(ctx, todo1.ID, func(v *Supervision) bool {
-		v.State = reviewPending
+		v.State = todobook.ReviewPending
 		return true
 	}); err != nil {
 		t.Fatal(err)

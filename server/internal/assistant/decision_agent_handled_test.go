@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -47,13 +48,13 @@ func TestPriorAgentReplyDoesNotPublishDecision(t *testing.T) {
 			cur := todoNow(s, todo.ID)
 			_, listed := s.todoAsks(t.Context())[todo.ID]
 			if tc.relay || tc.before {
-				if !listed || a == nil || !a.AcceptedAt.IsZero() || cur.Supervision.State != reviewNeedsUser {
+				if !listed || a == nil || !a.AcceptedAt.IsZero() || cur.Supervision.State != todobook.ReviewNeedsUser {
 					t.Fatalf("unrelated input suppressed a valid ask: ask %+v state %s result %s", a, cur.Supervision.State, out)
 				}
 				return
 			}
 			if listed || a == nil || a.AcceptedAt.IsZero() || !a.NoCard || a.MessageID != "" ||
-				a.AgentReply == nil || a.AgentReply.Text != tc.reply || cur.DoneAt != nil || cur.Supervision.State != reviewPending {
+				a.AgentReply == nil || a.AgentReply.Text != tc.reply || cur.DoneAt != nil || cur.Supervision.State != todobook.ReviewPending {
 				t.Fatalf("owner already replied but the ask was visible or the task was closed: ask %+v state %s result %s", a, cur.Supervision.State, out)
 			}
 			if len(cardsWith(posts(), args["reason"].(string))) != 0 || len(f.pushed()) != pushed {
@@ -142,7 +143,7 @@ func TestAgentReplyDoneWithdrawsDecisionAndLeavesReview(t *testing.T) {
 			}
 			cur := todoNow(s, todo.ID)
 			if listed || got.AcceptedAt.IsZero() || got.AgentReply == nil || !got.AgentReply.Handled || got.AgentReply.Text != words ||
-				got.AgentReply.Closeout != answer || got.ByDefault || got.Chosen != "" || cur.DoneAt != nil || cur.Supervision.State != reviewPending {
+				got.AgentReply.Closeout != answer || got.ByDefault || got.Chosen != "" || cur.DoneAt != nil || cur.Supervision.State != todobook.ReviewPending {
 				t.Fatalf("done owner reply did not leave an open task for review without an owner ask: %+v state %s", got, cur.Supervision.State)
 			}
 			waitFor(t, "the marked card", func() bool {

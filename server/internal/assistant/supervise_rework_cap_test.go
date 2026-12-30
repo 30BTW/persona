@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -76,8 +77,8 @@ func TestTaskReviewStalledReworkCapKindsAndLegacyDefault(t *testing.T) {
 					t.Fatalf("round %d: unexpected result %q", i+1, res)
 				}
 				v := todoNow(s, todo.ID).Supervision
-				if v.Round != i+1 || v.StalledReworkRounds != i+1 || v.stalledReworkRounds() != i+1 {
-					t.Fatalf("round %d: round=%d stalled=%d derived=%d", i+1, v.Round, v.StalledReworkRounds, v.stalledReworkRounds())
+				if v.Round != i+1 || v.StalledReworkRounds != i+1 || v.StalledReworkRoundsOf() != i+1 {
+					t.Fatalf("round %d: round=%d stalled=%d derived=%d", i+1, v.Round, v.StalledReworkRounds, v.StalledReworkRoundsOf())
 				}
 				last := v.Reviews[len(v.Reviews)-1]
 				if last.ReworkKind != tc.kinds[i] || last.StalledReworkRounds != i+1 {
@@ -95,7 +96,7 @@ func TestTaskReviewStalledReworkCapKindsAndLegacyDefault(t *testing.T) {
 				!strings.Contains(err.Error(), "sent back 2 times") || !strings.Contains(err.Error(), "why_owner") {
 				t.Fatalf("3rd stalled rework without decision: %v", err)
 			}
-			if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending || v.Round != 2 || v.stalledReworkRounds() != 2 {
+			if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewPending || v.Round != 2 || v.StalledReworkRoundsOf() != 2 {
 				t.Fatalf("refused rework mutated supervision: %+v", v)
 			}
 
@@ -109,7 +110,7 @@ func TestTaskReviewStalledReworkCapKindsAndLegacyDefault(t *testing.T) {
 				{"label": "Try once more", "leads_to": "Spend another round"},
 			}
 			reviewTask(t, s, todo.ID, args3)
-			if v := todoNow(s, todo.ID).Supervision; v.State != reviewNeedsUser || v.Round != 2 {
+			if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewNeedsUser || v.Round != 2 {
 				t.Fatalf("after escalated 3rd rework: %+v", v)
 			}
 		})
@@ -123,7 +124,7 @@ func TestTaskReviewExternalInputAndSubstantiveNewReset(t *testing.T) {
 	// 1st stalled rework -> round=1, stalled=1.
 	waitsForReview(t, s, f, todo.ID, "first attempt")
 	reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": reworkRepeatedError, "note": "same test failure"})
-	if v := todoNow(s, todo.ID).Supervision; v.Round != 1 || v.stalledReworkRounds() != 1 {
+	if v := todoNow(s, todo.ID).Supervision; v.Round != 1 || v.StalledReworkRoundsOf() != 1 {
 		t.Fatalf("after 1 repeated_error: %+v", v)
 	}
 
@@ -135,8 +136,8 @@ func TestTaskReviewExternalInputAndSubstantiveNewReset(t *testing.T) {
 			t.Fatalf("external_input #%d: unexpected reply %q", i, res)
 		}
 		v := todoNow(s, todo.ID).Supervision
-		if v.Round != 1+i || v.stalledReworkRounds() != 1 {
-			t.Fatalf("external_input #%d: round=%d stalled=%d", i, v.Round, v.stalledReworkRounds())
+		if v.Round != 1+i || v.StalledReworkRoundsOf() != 1 {
+			t.Fatalf("external_input #%d: round=%d stalled=%d", i, v.Round, v.StalledReworkRoundsOf())
 		}
 	}
 	// Agent message for round > 2 must display maxTotalReworkRounds (10), not max 2.
@@ -148,7 +149,7 @@ func TestTaskReviewExternalInputAndSubstantiveNewReset(t *testing.T) {
 	// 2nd stalled rework (low_roi_edge) -> round=5, stalled=2. The reply count wording is pinned in reply_test.go.
 	waitsForReview(t, s, f, todo.ID, "done")
 	reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": reworkLowROIEdge, "note": "minor edge case"})
-	if v := todoNow(s, todo.ID).Supervision; v.Round != 5 || v.stalledReworkRounds() != 2 {
+	if v := todoNow(s, todo.ID).Supervision; v.Round != 5 || v.StalledReworkRoundsOf() != 2 {
 		t.Fatalf("after 2nd stalled rework: %+v", v)
 	}
 
@@ -163,7 +164,7 @@ func TestTaskReviewExternalInputAndSubstantiveNewReset(t *testing.T) {
 	if !strings.Contains(res, reworkExternalInput) {
 		t.Fatalf("external_input at stalled=2 reply: %q", res)
 	}
-	if v := todoNow(s, todo.ID).Supervision; v.Round != 6 || v.stalledReworkRounds() != 2 {
+	if v := todoNow(s, todo.ID).Supervision; v.Round != 6 || v.StalledReworkRoundsOf() != 2 {
 		t.Fatalf("after external_input at stalled=2: %+v", v)
 	}
 
@@ -173,7 +174,7 @@ func TestTaskReviewExternalInputAndSubstantiveNewReset(t *testing.T) {
 	if !strings.Contains(res, reworkSubstantiveNew) {
 		t.Fatalf("substantive_new reply: %q", res)
 	}
-	if v := todoNow(s, todo.ID).Supervision; v.Round != 7 || v.StalledReworkRounds != 0 || v.stalledReworkRounds() != 0 {
+	if v := todoNow(s, todo.ID).Supervision; v.Round != 7 || v.StalledReworkRounds != 0 || v.StalledReworkRoundsOf() != 0 {
 		t.Fatalf("substantive_new did not reset stalled counter: %+v", v)
 	}
 
@@ -181,8 +182,8 @@ func TestTaskReviewExternalInputAndSubstantiveNewReset(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		waitsForReview(t, s, f, todo.ID, "fixed")
 		reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": reworkRepeatedError, "note": "new failure"})
-		if v := todoNow(s, todo.ID).Supervision; v.Round != 7+i || v.stalledReworkRounds() != i {
-			t.Fatalf("post-reset stalled #%d: round=%d stalled=%d", i, v.Round, v.stalledReworkRounds())
+		if v := todoNow(s, todo.ID).Supervision; v.Round != 7+i || v.StalledReworkRoundsOf() != i {
+			t.Fatalf("post-reset stalled #%d: round=%d stalled=%d", i, v.Round, v.StalledReworkRoundsOf())
 		}
 	}
 	waitsForReview(t, s, f, todo.ID, "still failing")
@@ -197,7 +198,7 @@ func TestTaskReviewOverallSafetyValve(t *testing.T) {
 	ctx := context.Background()
 
 	// Alternating external_input and substantive_new up to maxTotalReworkRounds (10) all succeed.
-	for i := 1; i <= maxTotalReworkRounds; i++ {
+	for i := 1; i <= todobook.MaxTotalReworkRounds; i++ {
 		waitsForReview(t, s, f, todo.ID, "iteration done")
 		kind := reworkExternalInput
 		if i%2 == 0 {
@@ -205,8 +206,8 @@ func TestTaskReviewOverallSafetyValve(t *testing.T) {
 		}
 		reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": kind, "note": "round"})
 		v := todoNow(s, todo.ID).Supervision
-		if v.Round != i || v.stalledReworkRounds() != 0 {
-			t.Fatalf("round %d (%s): round=%d stalled=%d", i, kind, v.Round, v.stalledReworkRounds())
+		if v.Round != i || v.StalledReworkRoundsOf() != 0 {
+			t.Fatalf("round %d (%s): round=%d stalled=%d", i, kind, v.Round, v.StalledReworkRoundsOf())
 		}
 	}
 
@@ -219,7 +220,7 @@ func TestTaskReviewOverallSafetyValve(t *testing.T) {
 			t.Fatalf("11th rework (%s) without decision: %v", kind, err)
 		}
 	}
-	if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending || v.Round != maxTotalReworkRounds {
+	if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewPending || v.Round != todobook.MaxTotalReworkRounds {
 		t.Fatalf("refused safety-cap rework mutated supervision: %+v", v)
 	}
 
@@ -238,7 +239,7 @@ func TestTaskReviewOverallSafetyValve(t *testing.T) {
 			{"label": "Drop PR", "leads_to": "Cancel task"},
 		},
 	})
-	if v := todoNow(s, todo.ID).Supervision; v.State != reviewNeedsUser || v.Round != maxTotalReworkRounds {
+	if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewNeedsUser || v.Round != todobook.MaxTotalReworkRounds {
 		t.Fatalf("after safety-cap escalation: %+v", v)
 	}
 }
@@ -251,11 +252,11 @@ func TestSupervisionReloadReconstructsStalledReworkRounds(t *testing.T) {
 		Round:               2,
 		StalledReworkRounds: 1,
 		Reviews: []TaskReview{
-			{At: now.Add(-2 * time.Minute), Verdict: reviewRework, Round: 1, ReworkKind: reworkRepeatedError, StalledReworkRounds: 1},
-			{At: now.Add(-time.Minute), Verdict: reviewRework, Round: 2, ReworkKind: reworkExternalInput, StalledReworkRounds: 1},
+			{At: now.Add(-2 * time.Minute), Verdict: todobook.ReviewRework, Round: 1, ReworkKind: reworkRepeatedError, StalledReworkRounds: 1},
+			{At: now.Add(-time.Minute), Verdict: todobook.ReviewRework, Round: 2, ReworkKind: reworkExternalInput, StalledReworkRounds: 1},
 		},
 	}
-	if got := supervisionFromRow(v1.row("todo_1")); got.StalledReworkRounds != 1 || got.stalledReworkRounds() != 1 {
+	if got := todobook.SupervisionFromRow(v1.Row("todo_1")); got.StalledReworkRounds != 1 || got.StalledReworkRoundsOf() != 1 {
 		t.Fatalf("reload external_input: got %+v", got)
 	}
 
@@ -264,12 +265,12 @@ func TestSupervisionReloadReconstructsStalledReworkRounds(t *testing.T) {
 		Round:               3,
 		StalledReworkRounds: 0,
 		Reviews: []TaskReview{
-			{At: now.Add(-3 * time.Minute), Verdict: reviewRework, Round: 1, ReworkKind: reworkRepeatedError, StalledReworkRounds: 1},
-			{At: now.Add(-2 * time.Minute), Verdict: reviewRework, Round: 2, ReworkKind: reworkLowROIEdge, StalledReworkRounds: 2},
-			{At: now.Add(-time.Minute), Verdict: reviewRework, Round: 3, ReworkKind: reworkSubstantiveNew, QualityDefect: true},
+			{At: now.Add(-3 * time.Minute), Verdict: todobook.ReviewRework, Round: 1, ReworkKind: reworkRepeatedError, StalledReworkRounds: 1},
+			{At: now.Add(-2 * time.Minute), Verdict: todobook.ReviewRework, Round: 2, ReworkKind: reworkLowROIEdge, StalledReworkRounds: 2},
+			{At: now.Add(-time.Minute), Verdict: todobook.ReviewRework, Round: 3, ReworkKind: reworkSubstantiveNew, QualityDefect: true},
 		},
 	}
-	if got := supervisionFromRow(v2.row("todo_2")); got.StalledReworkRounds != 0 || got.stalledReworkRounds() != 0 || !got.Reviews[2].QualityDefect {
+	if got := todobook.SupervisionFromRow(v2.Row("todo_2")); got.StalledReworkRounds != 0 || got.StalledReworkRoundsOf() != 0 || !got.Reviews[2].QualityDefect {
 		t.Fatalf("reload substantive_new: got %+v", got)
 	}
 
@@ -277,30 +278,30 @@ func TestSupervisionReloadReconstructsStalledReworkRounds(t *testing.T) {
 		Supervisor: "conv1",
 		Round:      2,
 		Reviews: []TaskReview{
-			{At: now.Add(-2 * time.Minute), Verdict: reviewRework, Round: 1, Note: "legacy 1"},
-			{At: now.Add(-time.Minute), Verdict: reviewRework, Round: 2, Note: "legacy 2"},
+			{At: now.Add(-2 * time.Minute), Verdict: todobook.ReviewRework, Round: 1, Note: "legacy 1"},
+			{At: now.Add(-time.Minute), Verdict: todobook.ReviewRework, Round: 2, Note: "legacy 2"},
 		},
 	}
-	if got := supervisionFromRow(legacy.row("todo_3")); got.StalledReworkRounds != 2 || got.stalledReworkRounds() != 2 {
+	if got := todobook.SupervisionFromRow(legacy.Row("todo_3")); got.StalledReworkRounds != 2 || got.StalledReworkRoundsOf() != 2 {
 		t.Fatalf("reload legacy reviews: got %+v", got)
 	}
 
 	synthetic := &Supervision{Supervisor: "conv1", Round: 2}
-	if got := supervisionFromRow(synthetic.row("todo_4")); got.StalledReworkRounds != 2 || got.stalledReworkRounds() != 2 {
+	if got := todobook.SupervisionFromRow(synthetic.Row("todo_4")); got.StalledReworkRounds != 2 || got.StalledReworkRoundsOf() != 2 {
 		t.Fatalf("reload synthetic round: got %+v", got)
 	}
 
 	s, _, todo := newSupervisedService(t)
 	ctx := context.Background()
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.State, v.Round, v.StalledReworkRounds = reviewAccepted, 2, 2
-		v.Reviews = append(v.Reviews, TaskReview{At: now, Verdict: reviewAccepted, Note: "done"})
+		v.State, v.Round, v.StalledReworkRounds = todobook.ReviewAccepted, 2, 2
+		v.Reviews = append(v.Reviews, TaskReview{At: now, Verdict: todobook.ReviewAccepted, Note: "done"})
 		return true
 	}); err != nil {
 		t.Fatal(err)
 	}
 	s.startSupervisionRound(ctx, todo.ID)
-	if v := todoNow(s, todo.ID).Supervision; v.Round != 0 || v.StalledReworkRounds != 0 || v.stalledReworkRounds() != 0 {
+	if v := todoNow(s, todo.ID).Supervision; v.Round != 0 || v.StalledReworkRounds != 0 || v.StalledReworkRoundsOf() != 0 {
 		t.Fatalf("startSupervisionRound did not reset stalled counter: %+v", v)
 	}
 }
@@ -325,7 +326,7 @@ func TestTaskLeaderReworkKindTwoTrackCap(t *testing.T) {
 			t.Fatalf("leader external_input #%d failed: %+v", i, res)
 		}
 	}
-	if v := todoNow(s, w.ID).Supervision; v.Round != 3 || v.stalledReworkRounds() != 0 {
+	if v := todoNow(s, w.ID).Supervision; v.Round != 3 || v.StalledReworkRoundsOf() != 0 {
 		t.Fatalf("leader after 3 external_input: %+v", v)
 	}
 
@@ -339,7 +340,7 @@ func TestTaskLeaderReworkKindTwoTrackCap(t *testing.T) {
 	if res.IsError || !strings.Contains(res.Content[0].Text, "sent back 2 times already") {
 		t.Fatalf("leader 3rd stalled rework: %+v", res)
 	}
-	if v := todoNow(s, w.ID).Supervision; v.State != reviewNeedsUser || v.Round != 5 {
+	if v := todoNow(s, w.ID).Supervision; v.State != todobook.ReviewNeedsUser || v.Round != 5 {
 		t.Fatalf("leader after 3rd stalled rework: %+v", v)
 	}
 }

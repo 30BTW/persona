@@ -66,7 +66,7 @@ type categorizedTodoRow struct {
 	t Todo
 }
 
-func (r categorizedTodoRow) Concern() bool { return r.t.isConcern() }
+func (r categorizedTodoRow) Concern() bool { return r.t.IsConcern() }
 
 func (r categorizedTodoRow) Signals(ctx context.Context) (todocategory.Signals, error) {
 	return r.s.todoCategorySignals(ctx, r.t)

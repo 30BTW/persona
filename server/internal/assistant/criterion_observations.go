@@ -132,7 +132,7 @@ func (s *Service) recordCriterionObservation(ctx context.Context, id string, obs
 
 	s.todos.mu.Lock()
 	if task := s.todos.todos[id]; task != nil {
-		current := slices.Clone(task.criterionObservations)
+		current := slices.Clone(task.CriterionObservations)
 		found := false
 		for i, old := range current {
 			if sameCriterionObservationIdentity(old, observation) {
@@ -148,7 +148,7 @@ func (s *Service) recordCriterionObservation(ctx context.Context, id string, obs
 		if !found {
 			current = append(current, observation)
 		}
-		task.criterionObservations = current
+		task.CriterionObservations = current
 	}
 	s.todos.mu.Unlock()
 	s.todosChanged(ctx)
@@ -163,13 +163,13 @@ func (s *Service) touchCriterionObservationMemory(id string, observation assista
 	if task == nil {
 		return false
 	}
-	for i, old := range task.criterionObservations {
+	for i, old := range task.CriterionObservations {
 		if sameCriterionObservationIdentity(old, observation) {
 			if old.ObservedAt == observation.ObservedAt || (observation.Kind == assistantwire.CriterionArtifactKindDeploy &&
 				!todolist.ObservationRefreshDue(old.ObservedAt, observation.ObservedAt, deployRecheck)) {
 				return false
 			}
-			task.criterionObservations[i].ObservedAt = observation.ObservedAt
+			task.CriterionObservations[i].ObservedAt = observation.ObservedAt
 			return true
 		}
 	}

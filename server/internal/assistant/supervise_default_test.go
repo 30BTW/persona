@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"strings"
 	"sync"
 	"testing"
@@ -207,17 +208,17 @@ func TestLegacyLeaderWorkKeepsItsLeaderAfterUpgrade(t *testing.T) {
 	// A task of the lead's own task_plan, and a task the lead opened without a plan id that its later plans continued,
 	// now waiting on the owner.
 	putTodo(s, Todo{ID: "planned", Origin: "lead1", PlanID: "lead-plan", Agents: agent("planned-agent"), Supervision: &Supervision{Supervisor: "lead1"}})
-	putTodo(s, Todo{ID: "handed-out", Origin: "lead1", Agents: agent("handed-agent"), Supervision: &Supervision{Supervisor: "lead1", State: reviewNeedsUser}})
+	putTodo(s, Todo{ID: "handed-out", Origin: "lead1", Agents: agent("handed-agent"), Supervision: &Supervision{Supervisor: "lead1", State: todobook.ReviewNeedsUser}})
 	// Not the lead's own Agent work: a direction to-do nothing runs on yet, and an Agent main assigned to the lead.
 	putTodo(s, Todo{ID: "direction", Origin: "lead1", Supervision: &Supervision{Supervisor: "lead1"}})
-	putTodo(s, Todo{ID: "manual", Origin: "conv1", Agents: agent("manual-agent"), Supervision: &Supervision{Supervisor: "lead1", State: reviewNeedsUser}})
+	putTodo(s, Todo{ID: "manual", Origin: "conv1", Agents: agent("manual-agent"), Supervision: &Supervision{Supervisor: "lead1", State: todobook.ReviewNeedsUser}})
 	s.backfillPlanSupervisors(ctx)
 	for _, id := range []string{"planned", "handed-out"} {
 		if got := todoNow(s, id).Supervision; got.Supervisor != "lead1" || got.SupervisorSource != "plan" {
 			t.Errorf("%s after the restart = %+v, want lead1's plan assignment", id, got)
 			continue
 		}
-		for _, state := range []string{"", reviewNeedsUser} {
+		for _, state := range []string{"", todobook.ReviewNeedsUser} {
 			requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, id, func(v *Supervision) bool { v.State = state; return true })))
 			cfg := s.settings(ctx)
 			for _, kind := range []string{supervisequeue.SigReview, sigIdle, sigUndecidable, sigCardlessWait, sigAllStopped} {
@@ -247,7 +248,7 @@ func TestLegacyLeaderWorkKeepsItsLeaderAfterUpgrade(t *testing.T) {
 func legacyLeadTask(t *testing.T, s *Service, todo Todo, former string) {
 	t.Helper()
 	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
-		v.Supervisor, v.SupervisorSource, v.State = former, "", reviewPending
+		v.Supervisor, v.SupervisorSource, v.State = former, "", todobook.ReviewPending
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -299,7 +300,7 @@ func TestAmbiguousPreUpgradeBackgroundQueueDefersToMain(t *testing.T) {
 		proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
 		proto.Session{SessionID: "bg1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
-		v.State = reviewPending
+		v.State = todobook.ReviewPending
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -345,7 +346,7 @@ func TestLegacyBackgroundEmptyToDeliveryKeepsCloseout(t *testing.T) {
 		proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
 		proto.Session{SessionID: "bg1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
 	ctx := context.Background()
-	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true })))
+	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true })))
 	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "legacy-empty-to-delivery", Detail: "legacy-empty-to-marker", At: time.Now()}
 	failSupervisionIf(t, !s.deliverDigest(ctx, s.settings(ctx), "bg1", []superviseSignal{g}, testWeb, time.Now(), time.Time{}), "the legacy background did not accept its direct delivery")
 	failSupervisionIf(t, !s.backgroundSupervises(ctx, "bg1", todoNow(s, todo.ID)), "an empty-To direct legacy delivery did not publish its closeout grant")
@@ -362,7 +363,7 @@ func TestRehomeRestoreKeepsNewerDurableReview(t *testing.T) {
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.Supervisor, v.State = "side1", reviewPending
+		v.Supervisor, v.State = "side1", todobook.ReviewPending
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -398,7 +399,7 @@ func TestDropMixedDigestKeepsNewerDurableSignal(t *testing.T) {
 	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
 	s, _, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
-	other := Todo{ID: "other-task", Supervision: &Supervision{Supervisor: "side1", State: reviewPending}}
+	other := Todo{ID: "other-task", Supervision: &Supervision{Supervisor: "side1", State: todobook.ReviewPending}}
 	putTodo(s, other)
 	at := time.Now()
 	target := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "target-old", Detail: "target", At: at}

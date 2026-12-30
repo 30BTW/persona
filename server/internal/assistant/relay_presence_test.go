@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -98,7 +99,7 @@ func TestSupervisionMessageWaitsOnADecisionByItsSignals(t *testing.T) {
 		s.superviseTodo(ctx, todo.ID, "conv1", []string{"merged"}, 0)
 		ids = append(ids, todo.ID)
 	}
-	if _, _, err := s.updateSupervision(ctx, ids[0], func(v *Supervision) bool { v.State = reviewPending; return true }); err != nil {
+	if _, _, err := s.updateSupervision(ctx, ids[0], func(v *Supervision) bool { v.State = todobook.ReviewPending; return true }); err != nil {
 		t.Fatal(err)
 	}
 	s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})

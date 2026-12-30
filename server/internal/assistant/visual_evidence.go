@@ -19,7 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Visual HITP Acceptance Evidence Gate: structured visual verification artifacts
@@ -46,9 +45,6 @@ var (
 	// visualEvidenceTotalTimeout bounds total visual-evidence preparation time before card send.
 	visualEvidenceTotalTimeout = 10 * time.Second
 )
-
-// visualLink is one preview, recording, dashboard, diff, or report direct link (http/https only).
-type visualLink = proto.TodoCardLink
 
 // todoVisualEvidence is the sanitized client-facing visual evidence payload exposed on todoAsk.
 // It deliberately omits raw local filesystem paths, machine IDs, and internal upload error markers.
@@ -604,7 +600,7 @@ func (s *Service) readTodoImageScreenshot(ctx context.Context, t Todo, imageID s
 		s.todos.mu.RLock()
 		cur := s.todos.todos[t.ID]
 		if cur != nil {
-			img.Data = cur.imageData[imageID]
+			img.Data = cur.ImageData[imageID]
 			for _, meta := range cur.Images {
 				if meta.ID == imageID {
 					img.Mime, img.Name = meta.Mime, meta.Name

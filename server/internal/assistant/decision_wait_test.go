@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -160,7 +161,7 @@ func TestCanWaitIsForDecisionsOnly(t *testing.T) {
 	if _, err := reviewErr(s, todo.ID, withWait); err == nil {
 		t.Fatal("accepted with can_wait")
 	}
-	if v := todoNow(s, todo.ID); v.DoneAt != nil || v.Supervision.State != reviewPending || len(v.Supervision.Reviews) != 0 {
+	if v := todoNow(s, todo.ID); v.DoneAt != nil || v.Supervision.State != todobook.ReviewPending || len(v.Supervision.Reviews) != 0 {
 		t.Fatalf("a refused review changed the task: %+v", v.Supervision)
 	}
 	reviewTask(t, s, todo.ID, accept()) // without can_wait the same review goes through
@@ -675,7 +676,7 @@ func TestHeldMainNoticeWiring(t *testing.T) {
 		}
 	})
 	t.Run("stopped sibling is not active after the session list shows it idle", func(t *testing.T) {
-		s, f, todo := newAsk(t, true, func(s *Service, f *fakeHub) { sibling(s, f, proto.StatusIdle, reviewPending) })
+		s, f, todo := newAsk(t, true, func(s *Service, f *fakeHub) { sibling(s, f, proto.StatusIdle, todobook.ReviewPending) })
 		res := review(t, s, f, todo)
 		waitFor(t, "held ask", func() bool { return askOf(s, todo.ID) != nil && !askOf(s, todo.ID).AskedAt.IsZero() })
 		flushSuperviseDigest(t, context.Background(), s)

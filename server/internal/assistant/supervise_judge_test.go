@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"slices"
 	"strings"
@@ -92,7 +93,7 @@ func TestSupervisedDoneAfterTheUsersOwnCheck(t *testing.T) {
 
 	n := entryLine(f.notices()[0])
 	failSupervisionIf(t, !strings.Contains(n, "待逐项复核，不代表完成（已合并并部署）") || strings.Contains(n, "没做完") || strings.Contains(n, "没判断出来"), "message:\n%s", n)
-	if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending {
+	if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewPending {
 		t.Fatalf("not waiting for review: %+v", v)
 	}
 	f.mu.Lock()
@@ -122,7 +123,7 @@ func TestSupervisedUnjudgedIsNotStoppedShort(t *testing.T) {
 	if n := f.notices()[0]; !strings.Contains(n, "待逐项复核，不代表完成") {
 		t.Fatalf("after one failure:\n%s", n)
 	}
-	if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending {
+	if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewPending {
 		t.Fatalf("not waiting for review: %+v", v)
 	}
 
@@ -183,7 +184,7 @@ func TestAcceptedTaskFollowUpIsNotStoppedShort(t *testing.T) {
 	f.setItems(text("assistant", fullReport), text("user", "顺手把 README 也改一下"), text("assistant", "README 改了一半"))
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	reopened := todoNow(s, todo.ID)
-	if reopened.DoneAt != nil || reopened.Supervision.State != reviewAccepted {
+	if reopened.DoneAt != nil || reopened.Supervision.State != todobook.ReviewAccepted {
 		t.Fatalf("not reopened by its agent's work: %+v %+v", reopened, reopened.Supervision)
 	}
 	// That work judged not finished, unsure or not at all: the supervisor is not told (signal is synchronous).
@@ -214,7 +215,7 @@ func TestAcceptedTaskFollowUpIsNotStoppedShort(t *testing.T) {
 	setReviewState("")
 	s.superviseJudged(ctx, todoNow(s, todo.ID), time.Now(), turns.TaskDoneCheck{Verdict: verdictNotDone, Reason: "还差一处"}, nil)
 	requireSupervisionEqual(t, stopSignals(s, todo.ID), sigIdle, "an open task's stop: %q")
-	setReviewState(reviewAccepted)
+	setReviewState(todobook.ReviewAccepted)
 	s.supervise.mu.Lock()
 	delete(s.supervise.pending, todo.ID+"|"+sigIdle)
 	s.supervise.mu.Unlock()
@@ -376,7 +377,7 @@ func TestSupervisedJudgeRecoversAfterFallback(t *testing.T) {
 	f.judge = `{"verdict":"done","reason":"verified"}`
 	f.mu.Unlock()
 	advanceJudgeRecovery(t, s, todo)
-	waitFor(t, "recovered judgment", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "recovered judgment", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	e, _, _ = s.tasks.turns.Lookup(t.Context(), todo.ID)
 	if e.Judged == nil || !e.Judged.RetryAt.IsZero() || e.Judged.Check.Verdict != verdictDone {
 		t.Fatalf("recovery did not replace the failed judgment: %+v", e.Judged)
@@ -426,14 +427,14 @@ func TestFailedJudgmentRecoveryRespectsSupervisorReview(t *testing.T) {
 	sweeps(t, s, todo.ID, turns.TaskDoneDeferredRetries)
 	waitFor(t, "the fallback was told", func() bool { return len(f.notices()) == 1 })
 	if _, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool {
-		v.State = reviewUserCheck
-		v.Reviews = append(v.Reviews, TaskReview{At: time.Now(), Verdict: reviewAccepted, UserCheck: true})
+		v.State = todobook.ReviewUserCheck
+		v.Reviews = append(v.Reviews, TaskReview{At: time.Now(), Verdict: todobook.ReviewAccepted, UserCheck: true})
 		return true
 	}); err != nil {
 		t.Fatal(err)
 	}
 	advanceJudgeRecovery(t, s, todo)
-	if f.judged != 2+turns.TaskDoneDeferredRetries || todoNow(s, todo.ID).Supervision.State != reviewUserCheck {
+	if f.judged != 2+turns.TaskDoneDeferredRetries || todoNow(s, todo.ID).Supervision.State != todobook.ReviewUserCheck {
 		t.Fatalf("recovery interfered with manual review: calls=%d", f.judged)
 	}
 }

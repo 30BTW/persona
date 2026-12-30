@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -53,7 +54,7 @@ func TestTodosV2ProjectionUnifyDirectionTree(t *testing.T) {
 	e.s.todos.mu.Lock()
 	e.s.todos.todos[agedReviewID].CreatedAt = agedSince.Add(-time.Hour)
 	e.s.todos.todos[agedReviewID].UpdatedAt = agedSince
-	e.s.todos.todos[agedReviewID].Supervision.State = reviewPending
+	e.s.todos.todos[agedReviewID].Supervision.State = todobook.ReviewPending
 	e.s.todos.todos[agedReviewID].Supervision.PendingSince = &agedSince
 	e.s.todos.todos[agedReviewID].Supervision.UpdatedAt = agedSince
 	e.s.todos.mu.Unlock()
@@ -65,7 +66,7 @@ func TestTodosV2ProjectionUnifyDirectionTree(t *testing.T) {
 	e.s.todos.mu.Lock()
 	e.s.todos.todos[freshReviewID].CreatedAt = freshSince.Add(-time.Hour)
 	e.s.todos.todos[freshReviewID].UpdatedAt = freshSince
-	e.s.todos.todos[freshReviewID].Supervision.State = reviewPending
+	e.s.todos.todos[freshReviewID].Supervision.State = todobook.ReviewPending
 	e.s.todos.todos[freshReviewID].Supervision.PendingSince = &freshSince
 	e.s.todos.todos[freshReviewID].Supervision.UpdatedAt = freshSince
 	e.s.todos.mu.Unlock()
@@ -158,7 +159,7 @@ func TestTodosV2ProjectionUnifyLeaderReports(t *testing.T) {
 	e.s.todos.mu.Lock()
 	e.s.todos.todos[agedReviewID].CreatedAt = agedAt.Add(-time.Hour)
 	e.s.todos.todos[agedReviewID].UpdatedAt = agedAt
-	e.s.todos.todos[agedReviewID].Supervision.State = reviewPending
+	e.s.todos.todos[agedReviewID].Supervision.State = todobook.ReviewPending
 	e.s.todos.todos[agedReviewID].Supervision.PendingSince = &agedAt
 	e.s.todos.todos[agedReviewID].Supervision.UpdatedAt = agedAt
 	e.s.todos.mu.Unlock()
@@ -170,7 +171,7 @@ func TestTodosV2ProjectionUnifyLeaderReports(t *testing.T) {
 	e.s.todos.mu.Lock()
 	e.s.todos.todos[freshReviewID].CreatedAt = freshAt.Add(-time.Hour)
 	e.s.todos.todos[freshReviewID].UpdatedAt = freshAt
-	e.s.todos.todos[freshReviewID].Supervision.State = reviewPending
+	e.s.todos.todos[freshReviewID].Supervision.State = todobook.ReviewPending
 	e.s.todos.todos[freshReviewID].Supervision.PendingSince = &freshAt
 	e.s.todos.todos[freshReviewID].Supervision.UpdatedAt = freshAt
 	e.s.todos.mu.Unlock()
@@ -256,7 +257,7 @@ func TestTodosV2ProjectionUnifyTasksSnapshot(t *testing.T) {
 	agedPending := Todo{
 		ID: "todo_aged_pending", Title: "Aged pending review", CreatedAt: agedPendingSince.Add(-time.Hour), UpdatedAt: agedPendingSince,
 		Supervision: &Supervision{
-			Supervisor: "conv_lead_a", State: reviewPending, PendingSince: &agedPendingSince, UpdatedAt: agedPendingSince,
+			Supervisor: "conv_lead_a", State: todobook.ReviewPending, PendingSince: &agedPendingSince, UpdatedAt: agedPendingSince,
 		},
 	}
 	if rule, _ := snapshotDoneRuleWithConfig(agedPending, nil, nil, nil, nil, now, time.UTC, cfgV2); rule != ruleOwnerDecides {
@@ -266,7 +267,7 @@ func TestTodosV2ProjectionUnifyTasksSnapshot(t *testing.T) {
 	freshPending := Todo{
 		ID: "todo_fresh_pending", Title: "Fresh pending review", CreatedAt: freshPendingSince.Add(-time.Hour), UpdatedAt: freshPendingSince,
 		Supervision: &Supervision{
-			Supervisor: "conv_lead_a", State: reviewPending, PendingSince: &freshPendingSince, UpdatedAt: freshPendingSince,
+			Supervisor: "conv_lead_a", State: todobook.ReviewPending, PendingSince: &freshPendingSince, UpdatedAt: freshPendingSince,
 		},
 	}
 	if rule, _ := snapshotDoneRuleWithConfig(freshPending, nil, nil, nil, nil, now, time.UTC, cfgV2); rule != ruleAgentRunning {
@@ -299,8 +300,8 @@ func TestTodosV2TasksSnapshotUsesProjectedCanWait(t *testing.T) {
 		s.todos.mu.Lock()
 		s.todos.todos[decision.id] = &Todo{ID: decision.id, Title: "Review a change", Origin: "conv_main",
 			CreatedAt: at.Add(-time.Hour), UpdatedAt: at,
-			Supervision: &Supervision{State: reviewNeedsUser, Supervisor: "conv_main", UpdatedAt: at,
-				Reviews: []TaskReview{{At: at, Verdict: reviewNeedsUser, Reason: "Choose a rollout option"}}}}
+			Supervision: &Supervision{State: todobook.ReviewNeedsUser, Supervisor: "conv_main", UpdatedAt: at,
+				Reviews: []TaskReview{{At: at, Verdict: todobook.ReviewNeedsUser, Reason: "Choose a rollout option"}}}}
 		s.todos.mu.Unlock()
 		acceptancetest.Put(s.accept, decision.id, acceptance.Ask{AskedAt: at, Conclusion: true, Outcome: acceptance.OutcomeDecide,
 			Reason: "Choose a rollout option", Recommend: "Start with a pilot", ForBriefing: true})
@@ -405,8 +406,8 @@ func TestTodosV2ProjectionUnifyParentChildSummary(t *testing.T) {
 
 	// childNeedsYou: supervision needs_user
 	s.todos.todos[childNeedsYou.ID].Supervision = &Supervision{
-		Supervisor: "conv_main", State: reviewNeedsUser, UpdatedAt: now.Add(-30 * time.Minute),
-		Reviews: []TaskReview{{At: now.Add(-30 * time.Minute), Verdict: reviewNeedsUser, Reason: "Approve design"}},
+		Supervisor: "conv_main", State: todobook.ReviewNeedsUser, UpdatedAt: now.Add(-30 * time.Minute),
+		Reviews: []TaskReview{{At: now.Add(-30 * time.Minute), Verdict: todobook.ReviewNeedsUser, Reason: "Approve design"}},
 	}
 	// childWorking: active working agent
 	s.todos.todos[childWorking.ID].Agents = []TodoAgent{{MachineID: "mac1", SessionID: "sess_work", LinkedAt: now.Add(-20 * time.Minute)}}

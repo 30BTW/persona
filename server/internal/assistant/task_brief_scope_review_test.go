@@ -12,12 +12,13 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestTaskScopeInvalidatesTerminalReview(t *testing.T) {
-	for _, state := range []string{reviewAccepted, reviewCancelled} {
+	for _, state := range []string{todobook.ReviewAccepted, todobook.ReviewCancelled} {
 		for _, c := range []struct {
 			name       string
 			change     string
@@ -54,7 +55,7 @@ func TestTaskScopeInvalidatesTerminalReview(t *testing.T) {
 					t.Fatal(err)
 				}
 				todo = todoNow(s, todo.ID)
-				before := todo.Supervision.clone()
+				before := todo.Supervision.Clone()
 				next := slices.Clone(brief.Criteria)
 				change := scopeChange{By: "conv1", Change: "Follow-up work", Why: "Update the task requirements"}
 				changed := true
@@ -84,7 +85,7 @@ func TestTaskScopeInvalidatesTerminalReview(t *testing.T) {
 				if changed {
 					wantState = ""
 					if c.round > 0 {
-						wantState = reviewRework
+						wantState = todobook.ReviewRework
 					}
 				}
 				if got := current.Supervision.State; got != wantState {
@@ -123,9 +124,9 @@ func TestTaskScopePersistsInvalidatedReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prior := TaskReview{At: time.Now().Add(-time.Hour), Verdict: reviewAccepted, Note: "Earlier report accepted"}
+	prior := TaskReview{At: time.Now().Add(-time.Hour), Verdict: todobook.ReviewAccepted, Note: "Earlier report accepted"}
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.State, v.Reviews = reviewAccepted, []TaskReview{prior}
+		v.State, v.Reviews = todobook.ReviewAccepted, []TaskReview{prior}
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -145,8 +146,8 @@ func TestTaskScopePersistsInvalidatedReview(t *testing.T) {
 		if row.TodoID != todo.ID {
 			continue
 		}
-		v := supervisionFromRow(row)
-		if v.State != "" || len(v.Reviews) != 1 || v.Reviews[0].Verdict != reviewAccepted ||
+		v := todobook.SupervisionFromRow(row)
+		if v.State != "" || len(v.Reviews) != 1 || v.Reviews[0].Verdict != todobook.ReviewAccepted ||
 			len(v.DoneWhen) != len(brief.Criteria)+1 {
 			t.Fatalf("persisted supervision still uses the old acceptance: %+v", v)
 		}
@@ -192,7 +193,7 @@ func TestAgentSendRescopeRestoresMainSupervision(t *testing.T) {
 	turn(proto.StatusDone, "The investigation report is complete")
 	waitFor(t, "the original review message", func() bool { return len(f.noticesTo("conv1")) == 1 })
 	if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{
-		"todo_id": todo.ID, "verdict": reviewAccepted, "note": "The original work is accepted",
+		"todo_id": todo.ID, "verdict": todobook.ReviewAccepted, "note": "The original work is accepted",
 		"checks": []ReviewCheck{{
 			Criterion: "The investigation report is delivered", Met: true,
 			Evidence: "The investigation report is complete",

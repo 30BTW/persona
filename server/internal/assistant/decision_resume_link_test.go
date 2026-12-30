@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -202,7 +203,7 @@ func TestDecisionTerminalUserCheckReopensForThisDecision(t *testing.T) {
 	if _, err := reviewErr(s, todo.ID, rolloutDecision()); err != nil {
 		t.Fatal(err)
 	}
-	if cur := todoNow(s, todo.ID); cur.ReopenedAt == nil || cur.Supervision.State != reviewNeedsUser {
+	if cur := todoNow(s, todo.ID); cur.ReopenedAt == nil || cur.Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("user check did not reopen for this decision: %+v", cur)
 	}
 	row := listedAsk(t, s, todo.ID)

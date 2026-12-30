@@ -119,7 +119,7 @@ func (s *Service) taskTimeline(ctx context.Context, t Todo, includeLineage, forE
 		if at := cmp.Or(t.CancelledAt, t.DoneAt); at != nil {
 			record(events.KindCancelled(), *at)
 		}
-	} else if t.closedForGood() {
+	} else if t.ClosedForGood() {
 		record(events.KindClosed(), *t.DoneAt)
 	}
 	slices.SortStableFunc(result.Events, func(a, b assistantwire.TaskLifecycleEvent) int { return a.At.Compare(b.At) })

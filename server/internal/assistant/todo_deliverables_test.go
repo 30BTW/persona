@@ -3,6 +3,7 @@
 package assistant
 
 import (
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -72,8 +73,8 @@ func TestTaskDeliverablesUserCheckUsesOnlyTheReviewedRound(t *testing.T) {
 			reviewAt := at.Add(time.Second)
 			task.CreatedAt = now.Add(-2 * time.Hour)
 			task.Agents = []TodoAgent{{MachineID: "box", SessionID: "reused", LinkedAt: at.Add(-time.Minute)}}
-			task.Supervision.State = reviewUserCheck
-			task.Supervision.Reviews = []TaskReview{{At: reviewAt, Verdict: reviewAccepted, UserCheck: true}}
+			task.Supervision.State = todobook.ReviewUserCheck
+			task.Supervision.Reviews = []TaskReview{{At: reviewAt, Verdict: todobook.ReviewAccepted, UserCheck: true}}
 			text := "Artifact: file /tmp/translation.png"
 			if mode != "reviewed-round" {
 				reviewAt = at.Add(-time.Second)

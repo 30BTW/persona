@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -96,7 +97,7 @@ func TestWorkStatsCountReopenedAutoDone(t *testing.T) {
 	now := time.Now().UTC()
 	hourAgo, dayAgo := now.Add(-time.Hour), now.Add(-wrongDoneWithin-time.Minute)
 	accepted := func(by string) *Supervision {
-		return &Supervision{Supervisor: "conv1", State: reviewAccepted, Reviews: []TaskReview{{At: hourAgo, Verdict: reviewAccepted, By: by}}}
+		return &Supervision{Supervisor: "conv1", State: todobook.ReviewAccepted, Reviews: []TaskReview{{At: hourAgo, Verdict: todobook.ReviewAccepted, By: by}}}
 	}
 	task := func(id, doneBy string, doneAt time.Time, v *Supervision) {
 		putTodo(s, Todo{ID: id, Title: id, Origin: "conv1", CreatedAt: doneAt.Add(-time.Hour), UpdatedAt: doneAt,
@@ -164,7 +165,7 @@ func TestWorkStatsCountReworkAfterJudgedDone(t *testing.T) {
 	waitsForReview(t, s, f, todo.ID, "做完了，PR 已合并")
 	reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "note": "截图只有浅色，补深色"})
 	reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "note": "顺便补一个单测"}) // not waiting for review
-	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Round = maxReworkRounds; return true }); err != nil {
+	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Round = todobook.MaxReworkRounds; return true }); err != nil {
 		t.Fatal(err)
 	}
 	waitsForReview(t, s, f, todo.ID, "深色截图和单测都补上了")

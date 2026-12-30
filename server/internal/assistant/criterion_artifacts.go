@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings/prvalidation"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -19,9 +20,9 @@ func cleanCriterionArtifactsForSession(t Todo, callerMachine, callerSession stri
 		return a.MachineID, a.SessionID, a.Cwd, a.DismissedAt == nil && a.ReleasedAt == nil
 	})
 	return taskapp.CleanCriterionArtifactsWithBase(input, wireids.MachineID(callerMachine), baseDir, func(a *assistantwire.CriterionArtifact) error {
-		m := ciPRURL.FindStringIndex(a.URL)
+		m := todobook.CiPRURL.FindStringIndex(a.URL)
 		return prVal.ValidateCriterionPR(a, m != nil && m[0] == 0, func(u string) string {
-			f, _ := todoObservedPRState(t, u)
+			f, _ := todobook.TodoObservedPRState(t, u)
 			return f.HeadOID
 		})
 	}, func(machine wireids.MachineID) bool {

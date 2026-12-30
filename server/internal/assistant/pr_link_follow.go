@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 )
@@ -26,7 +27,7 @@ func (s *Service) followLinkedDeliveryPRs(ctx context.Context, now time.Time) {
 	s.todos.mu.RLock()
 	var tasks []Todo
 	for _, t := range s.todos.todos {
-		if prsStillFollowed(*t, now) && (t.Supervision != nil || t.isConcern()) && !isAskTodo(t.ID) {
+		if prsStillFollowed(*t, now) && (t.Supervision != nil || t.IsConcern()) && !isAskTodo(t.ID) {
 			tasks = append(tasks, copyTodoLocked(t))
 		}
 	}
@@ -109,7 +110,7 @@ func (s *Service) closedPRSuccessors(ctx context.Context, t Todo, closed string)
 				continue
 			}
 			seen[k] = true
-			if f, ok := todoObservedPRState(t, u); ok && strings.EqualFold(f.State, "merged") {
+			if f, ok := todobook.TodoObservedPRState(t, u); ok && strings.EqualFold(f.State, "merged") {
 				merged = append(merged, u+" (merged)")
 			} else {
 				other = append(other, u)
@@ -133,7 +134,7 @@ func (s *Service) mergedDeliveryPR(ctx context.Context, id string) string {
 		return ""
 	}
 	for _, u := range delivery {
-		if f, ok := todoObservedPRState(t, u); ok && strings.EqualFold(f.State, "merged") {
+		if f, ok := todobook.TodoObservedPRState(t, u); ok && strings.EqualFold(f.State, "merged") {
 			return u
 		}
 	}

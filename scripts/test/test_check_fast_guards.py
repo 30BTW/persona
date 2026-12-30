@@ -194,9 +194,9 @@ class CheckFastGuardSuitesTests(ScriptsRepoTestCase):
         self.commit_on_top("scripts/test/test_sdk_bundle.py", PASSING, "base")  # a schema/ change runs it too
         for path in ("spec/fixtures/todo-detail/x.json", "spec/fixtures/todo-layout/README.md",
                      "spec/fixtures/todo-view/README.md", "spec/fixtures/agent-names/names.json",
-                     "schema/wire/todo-view.schema.json", "server/internal/assistant/todos.go",
-                     "server/internal/assistant/todo_ask.go", "scripts/test/test_wire_schema.py",
-                     "scripts/test/test_extension_schema.py"):
+                     "schema/wire/todo-view.schema.json",
+                     "server/internal/assistant/task/book/todos.go", "server/internal/assistant/todo_ask.go",
+                     "scripts/test/test_wire_schema.py", "scripts/test/test_extension_schema.py"):
             with self.subTest(path=path):
                 self.write(path, "# changed\n")
                 code, out = self.check_fast(path=self.toolchain_without_node_and_go())

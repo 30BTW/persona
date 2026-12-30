@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -380,7 +381,7 @@ func TestPlaceholderTurnRecognition(t *testing.T) {
 		{"open task", open(nil), baseRow, placeholder, "No response requested.", true},
 		{"bracket placeholder", open(nil), baseRow, turnPage("p", "[no content]", true), "[no content]", true},
 		{"paren placeholder", open(nil), baseRow, turnPage("p", "(no content)", true), "(no content)", true},
-		{"in rework", open(func(td *Todo) { td.Supervision.State = reviewRework }), baseRow, placeholder, "No response requested.", true},
+		{"in rework", open(func(td *Todo) { td.Supervision.State = todobook.ReviewRework }), baseRow, placeholder, "No response requested.", true},
 		{"agent progress", open(func(td *Todo) { td.Supervision.Progress = &TaskProgress{Kind: upReportProgress, At: now} }), baseRow, placeholder, "No response requested.", true},
 		{"real answer", open(nil), baseRow, turnPage("p", "Tests pass now.", true), "Tests pass now.", false},
 		{"prose mentioning placeholder", open(nil), baseRow, turnPage("p", "Fixed the bug; earlier the runtime emitted No response requested.", true), "Fixed the bug; earlier the runtime emitted No response requested.", false},
@@ -399,12 +400,12 @@ func TestPlaceholderTurnRecognition(t *testing.T) {
 		{"unsupervised", open(func(td *Todo) { td.Supervision = nil }), baseRow, placeholder, "No response requested.", false},
 		{"closed", open(func(td *Todo) { td.DoneAt = &now }), baseRow, placeholder, "No response requested.", false},
 		{"cancelled", open(func(td *Todo) { td.DoneAt = &now; td.DoneBy = db.DoneByCancelled }), baseRow, placeholder, "No response requested.", false},
-		{"waits for review", open(func(td *Todo) { td.Supervision.State = reviewPending }), baseRow, placeholder, "No response requested.", false},
-		{"waits for owner", open(func(td *Todo) { td.Supervision.State = reviewNeedsUser }), baseRow, placeholder, "No response requested.", false},
-		{"user check", open(func(td *Todo) { td.Supervision.State = reviewUserCheck }), baseRow, placeholder, "No response requested.", false},
+		{"waits for review", open(func(td *Todo) { td.Supervision.State = todobook.ReviewPending }), baseRow, placeholder, "No response requested.", false},
+		{"waits for owner", open(func(td *Todo) { td.Supervision.State = todobook.ReviewNeedsUser }), baseRow, placeholder, "No response requested.", false},
+		{"user check", open(func(td *Todo) { td.Supervision.State = todobook.ReviewUserCheck }), baseRow, placeholder, "No response requested.", false},
 		{"parked", open(func(td *Todo) {
-			td.Supervision.State = reviewParked
-			td.Supervision.Reviews = []TaskReview{{At: now, Until: now.Add(time.Hour), Verdict: reviewParked}}
+			td.Supervision.State = todobook.ReviewParked
+			td.Supervision.Reviews = []TaskReview{{At: now, Until: now.Add(time.Hour), Verdict: todobook.ReviewParked}}
 		}), baseRow, placeholder, "No response requested.", false},
 		{"phase waiting", open(func(td *Todo) { td.Phase = assistantwire.TaskPhaseWaiting }), baseRow, placeholder, "No response requested.", false},
 		{"agent reported done", open(func(td *Todo) { td.Supervision.Progress = &TaskProgress{Kind: upReportDone, At: now} }), baseRow, placeholder, "No response requested.", false},

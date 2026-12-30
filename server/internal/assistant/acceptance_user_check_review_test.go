@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -31,7 +32,7 @@ func TestUserCheckClosedTaskReopensAsOngoing(t *testing.T) {
 			a := askOf(s, todo.ID)
 			done := true
 			closed, err := s.editTodo(ctx, todo.ID, db.TodoEdit{Done: &done})
-			if err != nil || closed.DoneAt == nil || closed.Supervision.State != reviewUserCheck {
+			if err != nil || closed.DoneAt == nil || closed.Supervision.State != todobook.ReviewUserCheck {
 				t.Fatalf("close pending verification: %+v, %v", closed, err)
 			}
 			switch via {
@@ -82,7 +83,7 @@ func TestUserCheckAcceptsAClosedTaskInANewRound(t *testing.T) {
 	})
 	got := todoNow(s, todo.ID)
 	a := askOf(s, todo.ID)
-	if got.DoneAt != nil || got.Supervision.State != reviewUserCheck || a == nil ||
+	if got.DoneAt != nil || got.Supervision.State != todobook.ReviewUserCheck || a == nil ||
 		!a.AskedAt.After(old.AskedAt) || got.ReopenedAt == nil || a.AskedAt.Before(*got.ReopenedAt) {
 		t.Fatalf("a fresh review lost its new personal-verification round: todo=%+v ask=%+v", got, a)
 	}
@@ -105,7 +106,7 @@ func TestUserCheckStartsNewRoundAfterTerminalCleanupWasSkipped(t *testing.T) {
 
 	reviewTask(t, s, todo.ID, map[string]any{"verdict": "accepted", "user_check": true})
 	got := todoNow(s, todo.ID)
-	if got.DoneAt != nil || got.Supervision.state(got) != reviewUserCheck || askOf(s, todo.ID) == nil {
+	if got.DoneAt != nil || got.Supervision.StateOf(got) != todobook.ReviewUserCheck || askOf(s, todo.ID) == nil {
 		t.Fatalf("the fresh owner check did not reopen the task: %+v", got)
 	}
 	f.mu.Lock()
@@ -131,7 +132,7 @@ func TestUserCheckOrdinaryOpenEditKeepsVerification(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := todoNow(restarted, todo.ID)
-	if got.Supervision.State != reviewUserCheck || got.ReopenedAt != nil {
+	if got.Supervision.State != todobook.ReviewUserCheck || got.ReopenedAt != nil {
 		t.Fatalf("an ordinary edit ended pending personal verification: %+v", got)
 	}
 	if result, err := restarted.acceptTry(ctx, todo.ID, a.MessageID); err != nil || !result.taken {
@@ -155,8 +156,8 @@ func TestUserCheckFeedbackDoesNotHoldActionLockWhileSending(t *testing.T) {
 	}()
 	at := time.Now().UTC()
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.State = reviewUserCheck
-		v.Reviews = []TaskReview{{At: at, Verdict: reviewAccepted, UserCheck: true}}
+		v.State = todobook.ReviewUserCheck
+		v.Reviews = []TaskReview{{At: at, Verdict: todobook.ReviewAccepted, UserCheck: true}}
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -252,7 +253,7 @@ func TestUserCheckSavedReworkInvalidatesPassIfRoundWriteFails(t *testing.T) {
 			t.Fatal(err)
 		}
 		got := todoNow(service, todo.ID)
-		if got.Supervision.State != reviewRework || got.ReopenedAt != nil {
+		if got.Supervision.State != todobook.ReviewRework || got.ReopenedAt != nil {
 			t.Fatalf("saved rework was not left for recovery: %+v", got)
 		}
 		if result, err := service.acceptTry(ctx, todo.ID, a.MessageID); err != nil || result.taken {

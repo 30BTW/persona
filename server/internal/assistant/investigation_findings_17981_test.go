@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -48,7 +49,7 @@ func seedFindingDropAsk(t *testing.T, s *Service, todo Todo, recommend string, o
 	t.Helper()
 	report := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
 	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
-		v.State = reviewNeedsUser
+		v.State = todobook.ReviewNeedsUser
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -337,7 +338,7 @@ func assertFindingDropStillPending(t *testing.T, s *Service, todo Todo) {
 	t.Helper()
 	rows := issueDecisionRows(t, s, todo.ID)
 	if got := askOf(s, todo.ID); len(rows) != 0 || got == nil || !got.AcceptedAt.IsZero() || !got.DueAt.IsZero() ||
-		got.AgentReply != nil || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+		got.AgentReply != nil || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("answer changed the pending card: decision rows=%d, ask=%+v", len(rows), got)
 	}
 }
@@ -637,17 +638,17 @@ func TestIssue17981SplitAndCrossDirectionFollowUps(t *testing.T) {
 	if !slices.Equal(stored, []string{exact.ID, cross.ID}) {
 		t.Fatalf("split disposition was not stored: %v", stored)
 	}
-	if _, err := reviewErr(s, cross.ID, map[string]any{"verdict": reviewCancelled, "note": "Drop the cross-direction follow-up"}); err == nil {
+	if _, err := reviewErr(s, cross.ID, map[string]any{"verdict": todobook.ReviewCancelled, "note": "Drop the cross-direction follow-up"}); err == nil {
 		t.Fatal("cross-direction handoff receiver could be cancelled without evidence")
 	}
 	if _, err := reviewAs(s, "lead2", cross.ID, map[string]any{
-		"verdict": reviewAccepted,
+		"verdict": todobook.ReviewAccepted,
 		"checks":  []ReviewCheck{{Criterion: "Logging hardening is deployed", Met: true, Evidence: "deployment logging-hardening-7 is live"}},
 	}); err != nil {
 		t.Fatalf("normal evidenced accepted closure: %v", err)
 	}
 	if _, err := reviewErr(s, exact.ID, map[string]any{
-		"verdict": reviewAccepted,
+		"verdict": todobook.ReviewAccepted,
 		"checks":  []ReviewCheck{{Criterion: investigateLogs.Next, Met: true, Evidence: "The missing request log is present"}},
 	}); err != nil {
 		t.Fatal(err)
@@ -734,7 +735,7 @@ func TestIssue17981UnverifiedFollowUpCannotClose(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reviewErr(s, child.ID, map[string]any{"verdict": reviewAccepted, "note": "No evidence was supplied"}); err == nil {
+	if _, err := reviewErr(s, child.ID, map[string]any{"verdict": todobook.ReviewAccepted, "note": "No evidence was supplied"}); err == nil {
 		t.Fatal("an unverified receiver closed a finding handoff")
 	}
 }
@@ -755,7 +756,7 @@ func TestIssue17981DoneEvidenceFromCrossDirectionFollowUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := reviewErr(s, child.ID, map[string]any{
-		"verdict": reviewAccepted,
+		"verdict": todobook.ReviewAccepted,
 		"checks":  []ReviewCheck{{Criterion: "Logging policy is deployed", Met: true, Evidence: "logging policy rollout completed"}},
 	}); err != nil {
 		t.Fatal(err)
@@ -769,7 +770,7 @@ func TestIssue17981DoneEvidenceFromCrossDirectionFollowUp(t *testing.T) {
 
 func findingDropReview(ids []string) map[string]any {
 	return map[string]any{
-		"verdict": reviewNeedsUser, "headline": "还要继续排查吗？", "why_owner": whyPriority,
+		"verdict": todobook.ReviewNeedsUser, "headline": "还要继续排查吗？", "why_owner": whyPriority,
 		"prior_decision": "none", "new_context": "历史数据已经过期", "cost_of_waiting": "排查会暂停",
 		"recommend": "保留", "options": []DecisionOption{
 			{Label: "放弃", LeadsTo: "停止排查", DropsFindings: ids},
@@ -785,9 +786,9 @@ func findingDropUserCheck(t *testing.T) (*Service, Todo, *investigationFindings)
 	hub.setSessions(worker.MachineID, proto.Session{MachineID: worker.MachineID, SessionID: worker.SessionID, Status: proto.StatusIdle})
 	report := reportFindings(t, s, todo, []investigationFinding{investigateLogs})
 	completeTestFinding(t, s, todo.ID, report.Version, investigateLogs, "Verified the missing log")
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": reviewAccepted, "user_check": true, "note": "Review the diagnosis"})
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": todobook.ReviewAccepted, "user_check": true, "note": "Review the diagnosis"})
 	todo = todoNow(s, todo.ID)
-	if todo.DoneAt != nil || todo.ReopenedAt != nil || todo.Supervision.State != reviewUserCheck || todo.Supervision.Investigation.Confirmed != report.Version {
+	if todo.DoneAt != nil || todo.ReopenedAt != nil || todo.Supervision.State != todobook.ReviewUserCheck || todo.Supervision.Investigation.Confirmed != report.Version {
 		t.Fatal("expected an open user check with confirmed findings")
 	}
 	return s, todo, report
@@ -814,7 +815,7 @@ func TestFindingDropAfterUserCheck(t *testing.T) {
 	if _, err := confirmTestFindings(s, todo.ID, report.Version, findingDisposition{ID: investigateLogs.ID, Drop: rows[0].ID}); err != nil {
 		t.Fatal(err)
 	}
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "Owner declined further investigation"})
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": todobook.ReviewAccepted, "note": "Owner declined further investigation"})
 	closed := todoNow(s, todo.ID)
 	if closed.DoneAt == nil || closed.Supervision.Investigation.Items[0].Disposition.Drop != rows[0].ID {
 		t.Fatal("task did not close with the owner decision")
@@ -830,24 +831,24 @@ func TestFindingDropAfterUserCheckPark(t *testing.T) {
 	s, todo, report := findingDropUserCheck(t)
 	reviewTask(t, s, todo.ID, parkEvidenceArgs("date"))
 	parked := todoNow(s, todo.ID)
-	if parked.Supervision.State != reviewParked || parked.ReopenedAt == nil {
+	if parked.Supervision.State != todobook.ReviewParked || parked.ReopenedAt == nil {
 		t.Fatal("expected a parked task after user check")
 	}
 	reopened := parked.ReopenedAt.Truncate(time.Microsecond)
 	parked.ReopenedAt = &reopened
 	findings := parked.Supervision.Investigation
-	if !findings.ReportedAt.Equal(report.ReportedAt) || !findings.current(parked, parked.Supervision) {
+	if !findings.ReportedAt.Equal(report.ReportedAt) || !findings.Current(parked, parked.Supervision) {
 		t.Fatal("parking changed the report or lost it at database precision")
 	}
 	parked.Agents = append(parked.Agents, TodoAgent{MachineID: "box", SessionID: "replacement", LinkedAt: report.ReportedAt.Add(time.Nanosecond)})
-	if findings.current(parked, parked.Supervision) {
+	if findings.Current(parked, parked.Supervision) {
 		t.Fatal("restart hid a worker linked after the report")
 	}
 }
 
 func TestFindingDropAfterRework(t *testing.T) {
 	s, todo, report := findingDropUserCheck(t)
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": reviewRework, "note": "Check the missing log again"})
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": todobook.ReviewRework, "note": "Check the missing log again"})
 	if todoNow(s, todo.ID).Supervision.Round <= report.Round {
 		t.Fatal("rework did not advance the round")
 	}
@@ -857,7 +858,7 @@ func TestFindingDropAfterRework(t *testing.T) {
 func assertOldFindingDropRejected(t *testing.T, s *Service, id string) {
 	t.Helper()
 	todo := todoNow(s, id)
-	if todo.DoneAt != nil || todo.Supervision.Investigation.current(todo, todo.Supervision) {
+	if todo.DoneAt != nil || todo.Supervision.Investigation.Current(todo, todo.Supervision) {
 		t.Fatal("expected an open task with an obsolete report")
 	}
 	if _, err := reviewErr(s, id, findingDropReview([]string{investigateLogs.ID})); err == nil || !strings.Contains(err.Error(), "requires a current investigation report") {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -99,7 +100,7 @@ func TestTaskWorkspaceHierarchySummariesPostgres(t *testing.T) {
 	for _, id := range []string{parent.ID, idleChild.ID, grandchild.ID} {
 		storeTodoViewState(t, st.Store.DB, id, db.TodoStateRecord{Lifecycle: "open", ExecutionState: "idle"})
 	}
-	for _, phase := range []struct{ id, state string }{{review.ID, reviewPending}, {verify.ID, reviewUserCheck}} {
+	for _, phase := range []struct{ id, state string }{{review.ID, todobook.ReviewPending}, {verify.ID, todobook.ReviewUserCheck}} {
 		_, _, err := e.s.updateSupervision(ctx, phase.id, func(v *Supervision) bool {
 			v.State = phase.state
 			return true

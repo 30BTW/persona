@@ -40,11 +40,11 @@ func (s *Service) todoPredecessor(ctx context.Context, todo Todo) (todoPredecess
 	var picked TodoAgent
 	found := false
 	for _, a := range todo.Agents {
-		if a.active() {
-			if !found || !picked.active() || a.LinkedAt.After(picked.LinkedAt) {
+		if a.Active() {
+			if !found || !picked.Active() || a.LinkedAt.After(picked.LinkedAt) {
 				picked, found = a, true
 			}
-		} else if !found || (!picked.active() && a.LinkedAt.After(picked.LinkedAt)) {
+		} else if !found || (!picked.Active() && a.LinkedAt.After(picked.LinkedAt)) {
 			picked, found = a, true
 		}
 	}
@@ -177,7 +177,7 @@ func (e handoffBlockerError) Text(l i18n.Lang) string {
 // and non-escalation invariants before a continuation or provider switch may proceed.
 func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targetMachine, targetPermission string, targetReadonly, isProviderSwitch, ownerWritableApproval bool) error {
 	for _, a := range todo.Agents {
-		if !a.active() {
+		if !a.Active() {
 			continue
 		}
 		s.todos.mu.RLock()

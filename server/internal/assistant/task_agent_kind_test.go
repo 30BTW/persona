@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/tokens"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -229,7 +230,7 @@ func supervisedAgentKindReview(t *testing.T, st Store) (*Service, *fakeHub, Todo
 			return false
 		}
 		for _, a := range todoNow(s, todo.ID).Agents {
-			if a.Source == sourceReview && a.SessionID == run.SessionID {
+			if a.Source == todobook.SourceReview && a.SessionID == run.SessionID {
 				return true
 			}
 		}
@@ -244,7 +245,7 @@ func TestAutoReviewAgentKindInMemory(t *testing.T) {
 	run := autoReviewOf(s, todo.ID)
 	for _, a := range todoNow(s, todo.ID).Agents {
 		if a.SessionID == run.SessionID {
-			if a.Source != sourceReview || a.Agent != "codex" {
+			if a.Source != todobook.SourceReview || a.Agent != "codex" {
 				t.Fatalf("in-memory reviewer link = %+v, want source review and start answer codex", a)
 			}
 			return
@@ -264,7 +265,7 @@ func TestAutoReviewAgentKindPersisted(t *testing.T) {
 	}
 	for _, a := range rows {
 		if a.TodoID == todo.ID && a.SessionID == run.SessionID {
-			if a.Source != sourceReview || a.Agent != "codex" {
+			if a.Source != todobook.SourceReview || a.Agent != "codex" {
 				t.Fatalf("persisted reviewer link = %+v, want source review and start answer codex", a)
 			}
 			return

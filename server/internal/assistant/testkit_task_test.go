@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -413,7 +414,7 @@ func sideReviewFixture(t *testing.T) (*Service, *fakeHub, Todo) {
 func deliverPendingReview(t *testing.T, s *Service, f *fakeHub, todo Todo, supervisor string) Todo {
 	t.Helper()
 	v, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
-		v.Supervisor, v.State = supervisor, reviewPending
+		v.Supervisor, v.State = supervisor, todobook.ReviewPending
 		return true
 	})
 	if err != nil {
@@ -421,7 +422,7 @@ func deliverPendingReview(t *testing.T, s *Service, f *fakeHub, todo Todo, super
 	}
 	s.signal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: reviewKey(&v), To: supervisor})
 	waitFor(t, "the initial review notice", func() bool { return reviewsTold(f, supervisor, todo.ID) == 1 })
-	if v := todoNow(s, todo.ID).Supervision; v == nil || v.Supervisor != supervisor || v.State != reviewPending {
+	if v := todoNow(s, todo.ID).Supervision; v == nil || v.Supervisor != supervisor || v.State != todobook.ReviewPending {
 		t.Fatalf("ledger = %+v, want %s waiting for review", v, supervisor)
 	}
 	return todoNow(s, todo.ID)
@@ -1174,7 +1175,7 @@ func dismissalEnv(t *testing.T, st Store, at time.Time, ask bool) *todoEnv {
 	e := newTodoEnv(t, st)
 	e.s.todos.loaded = true
 	e.s.todos.todos = map[string]*Todo{"task": {ID: "task", Title: "Example task", Supervision: &Supervision{
-		State: reviewNeedsUser, Reviews: []TaskReview{{At: at, Verdict: reviewNeedsUser, Note: "Original explanation"}},
+		State: todobook.ReviewNeedsUser, Reviews: []TaskReview{{At: at, Verdict: todobook.ReviewNeedsUser, Note: "Original explanation"}},
 	}}}
 	if ask {
 		acceptancetest.PutAll(e.s.accept, map[string]*acceptance.Ask{"task": {AskedAt: at.Add(time.Second), Conclusion: true, Outcome: acceptance.OutcomeDecide,

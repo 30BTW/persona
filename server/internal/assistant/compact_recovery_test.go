@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -462,7 +463,7 @@ func prepareRecovery(t *testing.T, s *Service, machine, sid string, data compact
 
 func TestCompactRecoveryRetiresHistoricalCardlessReview(t *testing.T) {
 	old := time.Now().AddDate(0, 0, -9)
-	todo := Todo{DoneAt: &old, DoneBy: db.DoneByReview, Supervision: &Supervision{State: reviewAccepted}}
+	todo := Todo{DoneAt: &old, DoneBy: db.DoneByReview, Supervision: &Supervision{State: todobook.ReviewAccepted}}
 	ask := acceptance.Ask{AskedAt: old, NoCard: true, Conclusion: true}
 	for _, policy := range []string{"", "guided", "autonomous"} {
 		if ask.Waits(taskFacts(todo), policy, false) || !ask.AcceptedAt.IsZero() {

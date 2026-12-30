@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -239,8 +240,8 @@ func (s *Service) openTaskSupervises(ctx context.Context, ix proto.Interaction) 
 	if !found || t.Supervision == nil {
 		return false
 	}
-	switch t.Supervision.state(t) {
-	case reviewAccepted, reviewCancelled:
+	switch t.Supervision.StateOf(t) {
+	case todobook.ReviewAccepted, todobook.ReviewCancelled:
 		return false
 	default:
 		return true
@@ -298,11 +299,11 @@ func (s *Service) askLadder(ctx context.Context, ix proto.Interaction) (ladder [
 	if !found || t.Supervision == nil {
 		return nil, "", "", false
 	}
-	switch t.Supervision.state(t) {
-	case reviewAccepted, reviewCancelled:
+	switch t.Supervision.StateOf(t) {
+	case todobook.ReviewAccepted, todobook.ReviewCancelled:
 		return nil, "", "", false
 	}
-	if t.Supervision.state(t) == reviewNeedsUser && !t.Supervision.assigned() {
+	if t.Supervision.StateOf(t) == todobook.ReviewNeedsUser && !t.Supervision.Assigned() {
 		return nil, "", "", false
 	}
 	homeFor := func(id string) string { return s.canonical(s.directionMachine(ctx, cfg, id)) }
@@ -336,7 +337,7 @@ func (s *Service) askLadder(ctx context.Context, ix proto.Interaction) (ladder [
 			space, _ = s.conversationSpace(ctx, lead)
 		}
 		chain := s.supervisors(ctx).SupervisionChainAbove(ctx, lead, space)
-		if space == "" && !seat.IsSpace() && t.Supervision.assigned() {
+		if space == "" && !seat.IsSpace() && t.Supervision.Assigned() {
 			chain = chain[:min(1, len(chain))]
 		}
 		return chain, t.ID, homeFor(lead), true
@@ -374,7 +375,7 @@ func (s *Service) sideAskSupervisor(ctx context.Context, cfg Settings, t Todo, l
 	if c, ok := s.session(ctx, machine, lead); ok {
 		return c.Assistant && !c.IsDeleted() && !c.Archived && !runtimeSessionLacksSupervisionPolicy(c)
 	}
-	if !t.Supervision.assigned() {
+	if !t.Supervision.Assigned() {
 		return false
 	}
 	if d, ok := s.device(ctx, machine); !ok || !d.Online || !d.Reachable {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/roundread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -46,9 +47,9 @@ func (s *Service) taskDeliverables(ctx context.Context, t Todo, now time.Time) t
 	var userCheckAt *time.Time
 	if p := t.Supervision; p != nil {
 		supState, supervisor = p.State, p.Supervisor
-		if p.State == reviewUserCheck {
+		if p.State == todobook.ReviewUserCheck {
 			for i := len(p.Reviews) - 1; i >= 0; i-- {
-				if r := p.Reviews[i]; r.Verdict == reviewAccepted && r.UserCheck && !r.At.IsZero() {
+				if r := p.Reviews[i]; r.Verdict == todobook.ReviewAccepted && r.UserCheck && !r.At.IsZero() {
 					at := r.At
 					userCheckAt = &at
 					break

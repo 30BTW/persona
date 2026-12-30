@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -73,7 +74,7 @@ func TestLinkedTopicFollowupReachesAgentAndCurrentSupervisor(t *testing.T) {
 				s, f, task, now := linkedFollowupTask(t, database, database)
 				setSettings(t, s, func(cfg *Settings) { cfg.Leaders = []string{"current"} })
 				if parked {
-					parkFor(t, s, task.ID, "Waiting for the upstream result", parkExternalEvent, "2d")
+					parkFor(t, s, task.ID, "Waiting for the upstream result", todobook.ParkExternalEvent, "2d")
 				}
 				ledger, _ := json.Marshal(todoNow(s, task.ID).Supervision)
 				sends := len(sentToAgent(f))
@@ -504,7 +505,7 @@ func TestLinkedTopicFollowupOtherParticipantDoesNotSatisfyNamedWait(t *testing.T
 	if len(sentToAgent(f)) != before+1 || !slices.Contains(pendingKinds(s, task.ID), "topic_followup") {
 		t.Fatal("a follow-up from someone other than the awaited person did not wake the Agent and supervisor")
 	}
-	p := todoNow(s, task.ID).Supervision.parking()
+	p := todoNow(s, task.ID).Supervision.Parking()
 	if p == nil || p.Reply != nil {
 		t.Fatal("the unrelated participant was recorded as satisfying the named person's wait")
 	}

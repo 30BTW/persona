@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 // judgeOwnerWaitOnly: t waits on the owner only because the done judge said so, the way versions before decision
@@ -12,11 +14,11 @@ import (
 // parked) are the supervisor's own and are not this.
 func judgeOwnerWaitOnly(t Todo) bool {
 	v := t.Supervision
-	if t.DoneAt != nil || v == nil || v.State != reviewNeedsUser || v.Waits == nil {
+	if t.DoneAt != nil || v == nil || v.State != todobook.ReviewNeedsUser || v.Waits == nil {
 		return false
 	}
 	r := triageLatestReview(v)
-	return r == nil || r.Verdict != reviewParked && r.At.Before(v.Waits.At)
+	return r == nil || r.Verdict != todobook.ReviewParked && r.At.Before(v.Waits.At)
 }
 
 // migrateOwnerWaits moves the owner waits earlier versions put straight in front of the owner (needs_user from the
@@ -33,7 +35,7 @@ func (s *Service) migrateOwnerWaits(ctx context.Context) []string {
 		}, func(v *Supervision) bool {
 			v.State = ""
 			if v.Round > 0 {
-				v.State = reviewRework
+				v.State = todobook.ReviewRework
 			}
 			return true
 		})

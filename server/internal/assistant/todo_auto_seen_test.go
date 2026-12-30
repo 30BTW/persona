@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -19,7 +20,7 @@ import (
 func acceptReviewForTest(t *testing.T, s *Service, todoID string, extra map[string]any) {
 	t.Helper()
 	payload := map[string]any{
-		"todo_id": todoID, "verdict": reviewAccepted, "note": "Verified and merged",
+		"todo_id": todoID, "verdict": todobook.ReviewAccepted, "note": "Verified and merged",
 		"checks": []map[string]any{
 			{"criterion": "PR 合并到 master", "met": true, "evidence": "merged"},
 			{"criterion": "浅色 / 深色截图贴进 PR", "met": true, "evidence": "attached"},

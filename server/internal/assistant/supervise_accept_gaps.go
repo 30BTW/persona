@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/acceptgap"
 	"github.com/nwverse/persona/server/internal/assistant/acceptlanding"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -62,7 +63,7 @@ func (s *Service) acceptedGapError(ctx context.Context, t Todo, checks []assista
 func (s *Service) acceptanceCloseoutGaps(ctx context.Context, t Todo) ([]acceptgap.Gap, []acceptgap.UnreadReport, error) {
 	gaps, unread := []acceptgap.Gap(nil), []acceptgap.UnreadReport(nil)
 	for _, agent := range t.Agents {
-		if agent.ReleasedAt != nil || agent.DismissedAt != nil || agent.Source == sourceReview || agent.SessionID == "" {
+		if agent.ReleasedAt != nil || agent.DismissedAt != nil || agent.Source == todobook.SourceReview || agent.SessionID == "" {
 			continue
 		}
 		readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)

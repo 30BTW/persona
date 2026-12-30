@@ -665,7 +665,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	cfg := s.settings(ctx)
 	slim := t.Role != roleLeader && cfg.Prompt.WorkerSlim(cfg.Permissions.SavedAutonomous())
 	current, ok := s.todoNow(t.TodoID)
-	investigation := t.Readonly || t.MultiIssueReport || ok && current.Supervision != nil && !current.Supervision.Investigation.unreportedEmpty()
+	investigation := t.Readonly || t.MultiIssueReport || ok && current.Supervision != nil && !current.Supervision.Investigation.UnreportedEmpty()
 	var rules []string
 	if investigation && !slim {
 		rules = append(rules, prompts.RenderTaskInvestigation())
@@ -1348,10 +1348,6 @@ func (s *Service) saveTaskWhy(ctx context.Context, t *PlanTask, why string) {
 	if t.planID != "" {
 		patchSettlementTask(s, ctx, t.planID, t.planIndex, *t, "save the reason line", func(pt *PlanTask) { pt.Why = why })
 	}
-}
-
-func isCodexRouteProgress(p *TaskProgress) bool {
-	return p != nil && taskapp.IsCodexRouteProgress(p.Kind, p.Text)
 }
 
 // taskKeep is what a start of t keeps of its previous Agent: the dispatch its plan recorded (a retry, a queued or

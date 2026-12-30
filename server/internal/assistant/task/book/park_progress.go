@@ -1,4 +1,4 @@
-package assistant
+package book
 
 import (
 	"cmp"
@@ -13,9 +13,9 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-// parkWaitReading is immutable once appended to Reviews. It deliberately excludes
+// ParkWaitReading is immutable once appended to Reviews. It deliberately excludes
 // clocks, Agent turns, report prose and supervisor review notes.
-type parkWaitReading struct {
+type ParkWaitReading struct {
 	Kind            string   `json:"kind"`
 	Target          string   `json:"target"`
 	ReportedBlocker bool     `json:"reported_blocker,omitempty"`
@@ -25,37 +25,35 @@ type parkWaitReading struct {
 	Count           int      `json:"count"`
 }
 
-var normalizeParkBlocker = parkwatch.NormalizeBlocker
-
-func reminderOnlyPark(e *ParkEvidence) bool {
+func ReminderOnlyPark(e *ParkEvidence) bool {
 	return e != nil && parkwatch.ReminderOnly(e.Kind, e.PREvent)
 }
 
-func (r *TaskReview) watchCanRenew(cfg watchstall.Settings, now time.Time, next *ParkEvidence) bool {
-	return r != nil && r.WaitingOn == parkExternalEvent && r.Evidence != nil && r.Evidence.Kind == "watch" &&
+func (r *TaskReview) WatchCanRenew(cfg watchstall.Settings, now time.Time, next *ParkEvidence) bool {
+	return r != nil && r.WaitingOn == ParkExternalEvent && r.Evidence != nil && r.Evidence.Kind == "watch" &&
 		next != nil && next.Kind == "watch" && r.Evidence.Target == next.Target &&
 		parkwatch.WatchCanRenew(cfg, r.Evidence.Watch, next.Watch, r.WatchObservation, r.WatchStopped, r.At, r.Until, now)
 }
 
-func latestParkReading(v *Supervision) *TaskReview {
+func LatestParkReading(v *Supervision) *TaskReview {
 	for i := len(v.Reviews) - 1; i >= 0; i-- {
-		if v.Reviews[i].Verdict == reviewParked {
+		if v.Reviews[i].Verdict == ReviewParked {
 			return &v.Reviews[i]
 		}
 	}
 	return nil
 }
 
-func (v *Supervision) captureParkReading(p Parked, checks []ReviewCheck) *parkWaitReading {
-	prev := latestParkReading(v)
-	reading := &parkWaitReading{Blocker: normalizeParkBlocker(p.Reason), Count: 1}
+func (v *Supervision) CaptureParkReading(p Parked, checks []ReviewCheck) *ParkWaitReading {
+	prev := LatestParkReading(v)
+	reading := &ParkWaitReading{Blocker: parkwatch.NormalizeBlocker(p.Reason), Count: 1}
 	if p.Evidence != nil {
 		reading.Kind, reading.Target = p.Evidence.Kind, strings.TrimSpace(p.Evidence.Target)
 	}
 	// Apply the incoming checks to a private projection, without changing the ledger
 	// until admission succeeds. Only criterion identity/state count, not read times.
 	projection := &Supervision{DoneWhen: v.DoneWhen, Criteria: db.AlignTodoCriteria(v.DoneWhen, v.Criteria)}
-	projection.applyChecks(checks, v.UpdatedAt, "")
+	projection.ApplyChecks(checks, v.UpdatedAt, "")
 	for _, c := range projection.Criteria {
 		reading.Criteria = append(reading.Criteria, c.Criterion+"="+c.State)
 	}
@@ -86,20 +84,20 @@ func (v *Supervision) captureParkReading(p Parked, checks []ReviewCheck) *parkWa
 	return reading
 }
 
-func (v *Supervision) nextParkReading(p Parked, checks []ReviewCheck, renewWatch bool) (*parkWaitReading, error) {
-	reading := v.captureParkReading(p, checks)
+func (v *Supervision) NextParkReading(p Parked, checks []ReviewCheck, renewWatch bool) (*ParkWaitReading, error) {
+	reading := v.CaptureParkReading(p, checks)
 	if renewWatch {
 		reading.Count = 1
 	}
-	if reading.Count < 2 || reminderOnlyPark(p.Evidence) {
+	if reading.Count < 2 || ReminderOnlyPark(p.Evidence) {
 		return reading, nil
 	}
 	if reading.Count >= 3 {
-		return nil, gate.StreakExceeded(reading.Count, reading, len(v.Reviews), func(i int) (time.Time, *parkWaitReading) {
+		return nil, gate.StreakExceeded(reading.Count, reading, len(v.Reviews), func(i int) (time.Time, *ParkWaitReading) {
 			return v.Reviews[i].At, v.Reviews[i].WaitReading
 		})
 	}
-	if prev := latestParkReading(v); strings.TrimSpace(p.Reason) == strings.TrimSpace(prev.Reason) {
+	if prev := LatestParkReading(v); strings.TrimSpace(p.Reason) == strings.TrimSpace(prev.Reason) {
 		return nil, fmt.Errorf("parked refused: no progress: %d consecutive identical results; change approach recommended. This task_review parked reason must differ from the previous reason %q; another Agent turn does not reset the reading", reading.Count, prev.Reason)
 	}
 	return reading, nil

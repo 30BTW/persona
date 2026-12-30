@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -52,15 +53,15 @@ func acceptAfterRework(t *testing.T, s *Service, todo Todo) {
 	t.Helper()
 	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
 		v.Round++
-		v.State = reviewRework
-		v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: reviewRework, Round: v.Round,
+		v.State = todobook.ReviewRework
+		v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: todobook.ReviewRework, Round: v.Round,
 			Note:   "横屏还会崩，先在原版模拟器上复现",
 			Checks: []ReviewCheck{{Criterion: "横屏不再崩溃", Met: false, Evidence: "瘦身模拟器上看不出问题"}}})
 		return true
 	}); err != nil {
 		t.Fatal(err)
 	}
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "看过了",
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": todobook.ReviewAccepted, "note": "看过了",
 		"checks": completeReviewChecks(todoNow(s, todo.ID))})
 	s.tasks.outcomeRuns.Wait()
 }
@@ -206,7 +207,7 @@ func TestTaskLessonsOffLearnsAndHandsOutNothing(t *testing.T) {
 // A task accepted at once, in time, with nothing asked of the owner has nothing to learn: no model call.
 func TestTaskLessonsSmoothAcceptanceMakesNoModelCall(t *testing.T) {
 	s, f, todo := lessonsEnv(t, true)
-	reviewTask(t, s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "看过了", "checks": completeReviewChecks(todo)})
+	reviewTask(t, s, todo.ID, map[string]any{"verdict": todobook.ReviewAccepted, "note": "看过了", "checks": completeReviewChecks(todo)})
 	s.tasks.outcomeRuns.Wait()
 	if n := len(lessonsAsked(f)); n != 0 {
 		t.Fatalf("a smooth acceptance asked the lessons model %d times", n)
@@ -259,9 +260,9 @@ func TestTidyLessons(t *testing.T) {
 func TestLessonReviewsAndFriction(t *testing.T) {
 	t0 := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
 	v := Supervision{Reviews: []TaskReview{
-		{At: t0, Verdict: reviewRework, Round: 1},
-		{At: t0.Add(time.Hour), Verdict: reviewAccepted},
-		{At: t0.Add(2 * time.Hour), Verdict: reviewAccepted},
+		{At: t0, Verdict: todobook.ReviewRework, Round: 1},
+		{At: t0.Add(time.Hour), Verdict: todobook.ReviewAccepted},
+		{At: t0.Add(2 * time.Hour), Verdict: todobook.ReviewAccepted},
 	}}
 	list, since := lessonReviews(v)
 	if len(list) != 1 || !since.Equal(t0.Add(time.Hour)) {
@@ -285,7 +286,7 @@ func TestLessonReviewsAndFriction(t *testing.T) {
 	if !lessonFriction(list, nil, since, 1) {
 		t.Fatal("an answer of the owner is friction")
 	}
-	if !lessonFriction([]TaskReview{{Verdict: reviewAccepted, Checks: []ReviewCheck{{Criterion: "x", Met: false}}}}, nil, time.Time{}, 0) {
+	if !lessonFriction([]TaskReview{{Verdict: todobook.ReviewAccepted, Checks: []ReviewCheck{{Criterion: "x", Met: false}}}}, nil, time.Time{}, 0) {
 		t.Fatal("a criterion not met is friction")
 	}
 }

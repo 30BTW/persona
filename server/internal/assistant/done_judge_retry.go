@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -39,7 +40,7 @@ func (s *Service) failedJudgmentCurrent(ctx context.Context, t Todo, expected tu
 	}
 	var linked bool
 	for _, a := range current.Agents {
-		if !a.active() {
+		if !a.Active() {
 			continue
 		}
 		if a.LinkedAt.After(expected.Judged.At) {
@@ -50,8 +51,8 @@ func (s *Service) failedJudgmentCurrent(ctx context.Context, t Todo, expected tu
 	if !linked {
 		return false
 	}
-	switch current.Supervision.state(current) {
-	case "", reviewRework:
+	switch current.Supervision.StateOf(current) {
+	case "", todobook.ReviewRework:
 	default:
 		return false
 	}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -84,7 +85,7 @@ func TestCompletionWithoutWorking(t *testing.T) {
 			nodeListed(s, f, row)
 			s.superviseWatch(ctx, time.Now())
 			wantTurns(t, "the turn completed with no working seen", oneEach, s, todo.ID, f)
-			if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State != reviewPending {
+			if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State != todobook.ReviewPending {
 				t.Fatalf("not waiting for review: %+v %+v", now, now.Supervision)
 			}
 			// The same list and later sweeps are no second completion.
@@ -123,7 +124,7 @@ func TestCompletionSeenByBothTriggers(t *testing.T) {
 			}
 			s.superviseWatch(ctx, time.Now())
 			stillTurns(t, "after both", oneEach, s, todo.ID, f)
-			if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State != reviewPending || now.Check == nil || now.Check.Verdict != verdictDone {
+			if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State != todobook.ReviewPending || now.Check == nil || now.Check.Verdict != verdictDone {
 				t.Fatalf("not waiting for review with its check: %+v %+v %+v", now, now.Supervision, now.Check)
 			}
 		})
@@ -157,7 +158,7 @@ func TestCompletionDuplicateEvents(t *testing.T) {
 	nodeListed(s, f, done)
 	s.superviseWatch(ctx, time.Now())
 	stillTurns(t, "after a stale working row", oneEach, s, todo.ID, f)
-	waitFor(t, "the review to wait again", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review to wait again", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Check == nil || now.Check.Verdict != verdictDone {
 		t.Fatalf("the judgment was lost: %+v %+v", now, now.Check)
 	}
@@ -175,12 +176,12 @@ func TestCompletionOutlastsQuietTurns(t *testing.T) {
 	done.SetQuietEnd(true, done.UpdatedAt)
 	for done.Rev = 5; done.Rev < 9; done.Rev += 2 {
 		nodeListed(s, f, turnRow(proto.StatusWorking, done.Rev-1, ""))
-		waitFor(t, "the start to be taken", func() bool { return todoNow(s, todo.ID).Supervision.State != reviewPending })
+		waitFor(t, "the start to be taken", func() bool { return todoNow(s, todo.ID).Supervision.State != todobook.ReviewPending })
 		page := turnPage(fmt.Sprintf("turn-%d", done.Rev), "没有新情况", true)
 		page[1].CodexHeartbeatQuiet, done.UpdatedAt = true, turnStamp()
 		f.setItems(page...)
 		nodeListed(s, f, done)
-		waitFor(t, "the review to wait again", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+		waitFor(t, "the review to wait again", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 		s.superviseWatch(context.Background(), time.Now())
 		stillTurns(t, "after a quiet turn", oneEach, s, todo.ID, f)
 	}
@@ -204,7 +205,7 @@ func completionWhileDisconnected(t *testing.T, s *Service, f *fakeHub, todo Todo
 	nodeListed(s, f, turnRow(proto.StatusDone, 5, "测试补上了，PR https://github.com/o/r/pull/901 已合并")) // connected again: done, as before
 	s.superviseWatch(ctx, time.Now())
 	wantTurns(t, "the turn that ran unheard", turnCounts{2, 2, 2}, s, todo.ID, f)
-	if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State != reviewPending {
+	if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("not waiting for review: %+v %+v", now, now.Supervision)
 	}
 	s.superviseWatch(ctx, time.Now())
@@ -246,7 +247,7 @@ func TestCompletionAcrossRestart(t *testing.T) {
 				f.setItems(page...)
 				nodeListed(s, f, done)
 				wantTurns(t, "the first manager's judgment", turnCounts{receipts: 1, judgments: 1}, s, todo.ID, f)
-				waitFor(t, "the review to wait", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+				waitFor(t, "the review to wait", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 			default:
 				nodeListed(s, f, turnRow(proto.StatusWorking, 2, ""))
 				f.setItems(page...)
@@ -269,7 +270,7 @@ func TestCompletionAcrossRestart(t *testing.T) {
 			nodeListed(again, f2, done)
 			again.superviseWatch(ctx, time.Now())
 			stillTurns(t, "after the restart, told again", oneEach, again, todo.ID, f, f2)
-			if now := todoNow(again, todo.ID); now.DoneAt != nil || now.Supervision.State != reviewPending {
+			if now := todoNow(again, todo.ID); now.DoneAt != nil || now.Supervision.State != todobook.ReviewPending {
 				t.Fatalf("not waiting for review: %+v %+v", now, now.Supervision)
 			}
 		})
@@ -624,7 +625,7 @@ func reopened(t *testing.T, s *Service, f *fakeHub, todo Todo) {
 	nodeListed(s, f, turnRow(proto.StatusIdle, 1, ""))
 	sweeps(t, s, todo.ID, 1)
 	s.todos.mu.Lock()
-	s.todos.todos[todo.ID].Supervision.State = reviewCancelled
+	s.todos.todos[todo.ID].Supervision.State = todobook.ReviewCancelled
 	s.todos.mu.Unlock()
 	if now := todoNow(s, todo.ID); now.Cancelled() || now.DoneAt != nil {
 		t.Fatalf("an open task whose ledger says cancelled reads as cancelled: %+v", now.Supervision)
@@ -749,7 +750,7 @@ func TestCompletionUnnamedThenNamed(t *testing.T) {
 			done := turnRow(proto.StatusDone, 3, "修好了")
 			nodeListed(s, f, done)
 			wantTurns(t, "the turn, with no name yet", oneEach, s, todo.ID, f)
-			waitFor(t, "the review to wait", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+			waitFor(t, "the review to wait", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 			turnsQuiet(t, s, todo.ID)
 			if e, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID); !ok || e.Key != "" || e.State != turns.Done || (e.Open == "") != (how != laterRecord) {
 				t.Fatalf("the ledger's turn = %+v, want one with no name", e)
@@ -764,7 +765,7 @@ func TestCompletionUnnamedThenNamed(t *testing.T) {
 				waitFor(t, "the turn to get its name", func() bool { e, _, _ := s.tasks.turns.Lookup(ctx, todo.ID); return e.Key == "turn-1" })
 				waitFor(t, "the review to wait again", func() bool {
 					now := todoNow(s, todo.ID)
-					return now.Check != nil && now.Supervision.State == reviewPending
+					return now.Check != nil && now.Supervision.State == todobook.ReviewPending
 				})
 				turnsQuiet(t, s, todo.ID)
 			} else {
@@ -776,7 +777,7 @@ func TestCompletionUnnamedThenNamed(t *testing.T) {
 			if how != sameRow && !workMark(s, todo.ID).Equal(mark) {
 				t.Fatalf("a start was taken for a turn that was handled: %v → %v", mark, workMark(s, todo.ID))
 			}
-			if now.Supervision.State != reviewPending || now.Check == nil || judged.Check == nil || now.Check.Verdict != judged.Check.Verdict {
+			if now.Supervision.State != todobook.ReviewPending || now.Check == nil || judged.Check == nil || now.Check.Verdict != judged.Check.Verdict {
 				t.Fatalf("the turn was taken for a new one: %+v, check %+v", now.Supervision, now.Check)
 			}
 			if e, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID); !ok || e.Key != "turn-1" || e.Judged == nil {
@@ -989,7 +990,7 @@ func TestCompletionJudgmentThatDidNotLand(t *testing.T) {
 		sweeps(t, s, todo.ID, 1)
 	}
 	wantTurns(t, "asked again", turnCounts{receipts: 1, judgments: 2, messages: 1}, s, todo.ID, f)
-	waitFor(t, "the review to wait", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review to wait", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	if now := todoNow(s, todo.ID); now.Check == nil || now.Check.Verdict != verdictDone {
 		t.Fatalf("no judgment on the todo: %+v", now.Check)
 	}
@@ -1061,7 +1062,7 @@ func TestCompletionRepeatedEndWhileTheFeedIsDown(t *testing.T) {
 	done := turnRow(proto.StatusDone, 3, "修好了")
 	nodeListed(s, f, done)
 	wantTurns(t, "the turn", oneEach, s, todo.ID, f)
-	waitFor(t, "the review to wait", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review to wait", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	turnsQuiet(t, s, todo.ID)
 	notices := len(f.notices())
 
@@ -1072,7 +1073,7 @@ func TestCompletionRepeatedEndWhileTheFeedIsDown(t *testing.T) {
 	nodeListed(s, f, done)
 	waitFor(t, "the judgment to be put back", func() bool {
 		now := todoNow(s, todo.ID)
-		return now.Check != nil && now.Supervision.State == reviewPending
+		return now.Check != nil && now.Supervision.State == todobook.ReviewPending
 	})
 	turnsQuiet(t, s, todo.ID)
 	st.down.Store(false)
@@ -1203,11 +1204,11 @@ func TestStaleAcceptRoundRevalidatedAtWork(t *testing.T) {
 		doc.Turns = map[string]turns.TaskTurn{id: {State: turns.Done, Work: work, Judged: &turns.TurnJudged{}}}
 	})
 	s.tasks.working[id] = work
-	if err := s.staleAcceptRefusalAtWork(id, reviewAccepted, true, true, &marker); err != nil {
+	if err := s.staleAcceptRefusalAtWork(id, todobook.ReviewAccepted, true, true, &marker); err != nil {
 		t.Fatalf("settled round at current edge must supersede marker: %v", err)
 	}
 	s.tasks.working[id] = time.Now().Add(time.Hour) // a turn start landed after any pre-lock snapshot
-	if err := s.staleAcceptRefusalAtWork(id, reviewAccepted, true, true, &marker); err == nil {
+	if err := s.staleAcceptRefusalAtWork(id, todobook.ReviewAccepted, true, true, &marker); err == nil {
 		t.Fatal("newer working edge at the write boundary must refuse acceptance")
 	}
 }
@@ -1246,7 +1247,7 @@ func TestWatchTurnUnsupervisedKeepsWatch(t *testing.T) {
 // startMissedTurn takes no start for an end from before the round, as the task is once the end was read: a verdict that
 // landed meanwhile counts. A resumed round tolerates a slow node clock.
 func TestStartMissedTurnOldRoundExclusion(t *testing.T) {
-	verdict := &Supervision{Supervisor: "conv1", State: reviewPending, Reviews: []TaskReview{{Verdict: reviewRework}}}
+	verdict := &Supervision{Supervisor: "conv1", State: todobook.ReviewPending, Reviews: []TaskReview{{Verdict: todobook.ReviewRework}}}
 	for name, tc := range map[string]struct {
 		shift time.Duration // the end, from the task's creation; verdict is a minute after that
 		zero  bool
@@ -1310,7 +1311,7 @@ func TestRecoverTurnTimeExclusionPrecedesClosedBasisRead(t *testing.T) {
 		s, f, todo := newSupervisedServiceOn(t, store)
 		stopSupervisionTimers(s)
 		opened := time.Now().Add(-time.Minute)
-		todo.Supervision = &Supervision{Supervisor: "conv1", State: reviewPending, Reviews: []TaskReview{{At: opened, Verdict: reviewRework}}}
+		todo.Supervision = &Supervision{Supervisor: "conv1", State: todobook.ReviewPending, Reviews: []TaskReview{{At: opened, Verdict: todobook.ReviewRework}}}
 		putTodo(s, todo)
 		turnsQuiet(t, s, todo.ID)
 		row, page := endedAt("turn-basis", opened.Add(tc.after))

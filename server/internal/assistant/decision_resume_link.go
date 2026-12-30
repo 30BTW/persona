@@ -31,7 +31,7 @@ func (b *todoBook) resumeBindingLocked(machine, session string) (*Todo, *TodoAge
 	if t != nil && t.DoneAt == nil {
 		for i := range t.Agents {
 			a := &t.Agents[i]
-			if a.MachineID == machine && a.SessionID == session && a.active() {
+			if a.MachineID == machine && a.SessionID == session && a.Active() {
 				return t, a
 			}
 		}
@@ -43,7 +43,7 @@ func (b *todoBook) resumeBindingLocked(machine, session string) (*Todo, *TodoAge
 func (b *todoBook) pruneResumeChecksLocked(now time.Time) {
 	maps.DeleteFunc(b.refusedResumes, func(r resumeAttempt, at time.Time) bool {
 		t, a := b.resumeBindingLocked(r.agent.MachineID, r.agent.SessionID)
-		return a == nil || t.ID != r.todo || at.Before(a.LinkedAt) || !at.After(a.resumeInvalidatedAt) || now.Sub(at) > decisionRecheckAfter
+		return a == nil || t.ID != r.todo || at.Before(a.LinkedAt) || !at.After(a.ResumeInvalidatedAt) || now.Sub(at) > decisionRecheckAfter
 	})
 }
 
@@ -51,11 +51,11 @@ func (b *todoBook) noteResumeCheck(sender string, review resumeReview, machine s
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	t, a := b.resumeBindingLocked(machine, c.SessionID)
-	if a == nil || othersTask(c, *t, sender) != nil || review.listedAt.Before(a.LinkedAt) || !review.listedAt.After(a.resumeInvalidatedAt) {
+	if a == nil || othersTask(c, *t, sender) != nil || review.listedAt.Before(a.LinkedAt) || !review.listedAt.After(a.ResumeInvalidatedAt) {
 		return
 	}
 	if !ownerOnly {
-		a.resumeInvalidatedAt = review.listedAt
+		a.ResumeInvalidatedAt = review.listedAt
 	}
 	b.pruneResumeChecksLocked(time.Now())
 	if !ownerOnly {
@@ -87,7 +87,7 @@ func (b *todoBook) observeResumedSessions(d DeviceSessions) {
 				continue
 			}
 		}
-		a.resumeInvalidatedAt = now
+		a.ResumeInvalidatedAt = now
 	}
 	b.pruneResumeChecksLocked(now)
 }

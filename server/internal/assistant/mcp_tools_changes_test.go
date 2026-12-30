@@ -89,7 +89,7 @@ func TestLeaderContinuationUsesNewPlanRole(t *testing.T) {
 			}
 			var fresh TodoAgent
 			for _, agent := range todoNow(e.s, todo.ID).Agents {
-				if agent.active() {
+				if agent.Active() {
 					fresh = agent
 				}
 			}

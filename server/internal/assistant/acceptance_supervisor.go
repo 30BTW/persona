@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 // supervisorVerified says supervised task t was closed accepted with its evidence checked, and the owner was not asked
@@ -15,11 +16,11 @@ import (
 // no supervisor still asks; so does a big feature's "Please verify" (verifyBySupervisor).
 func supervisorVerified(t Todo) bool {
 	v := t.Supervision
-	if v == nil || v.Supervisor == "" || v.state(t) != reviewAccepted || len(v.Reviews) == 0 {
+	if v == nil || v.Supervisor == "" || v.StateOf(t) != todobook.ReviewAccepted || len(v.Reviews) == 0 {
 		return false
 	}
 	r := v.Reviews[len(v.Reviews)-1]
-	if r.Verdict != reviewAccepted || r.UserCheck {
+	if r.Verdict != todobook.ReviewAccepted || r.UserCheck {
 		return false
 	}
 	return r.By == "" || r.By == reviewerJudge && t.Priority != "high"
@@ -64,7 +65,7 @@ func (s *Service) verifySupervisedAsks(ctx context.Context) {
 	}
 	s.todos.mu.RLock()
 	for id, t := range s.todos.todos {
-		if (t.DoneAt == nil && t.Supervision.state(*t) == reviewUserCheck) || userCheckAsked(*t) {
+		if (t.DoneAt == nil && t.Supervision.StateOf(*t) == todobook.ReviewUserCheck) || todobook.UserCheckAsked(*t) {
 			ids[id] = struct{}{}
 		}
 	}
@@ -87,8 +88,8 @@ func (s *Service) verifySupervisedAsk(ctx context.Context, id string) {
 		}
 		return
 	}
-	if t.Supervision != nil && t.Supervision.State == reviewUserCheck {
-		if t.DoneAt == nil && userCheckAsked(t) {
+	if t.Supervision != nil && t.Supervision.State == todobook.ReviewUserCheck {
+		if t.DoneAt == nil && todobook.UserCheckAsked(t) {
 			s.restoreUserCheckAsk(ctx, t)
 		}
 		return
@@ -116,29 +117,13 @@ func (s *Service) restoreUserCheckAsk(ctx context.Context, t Todo) {
 	}
 }
 
-// reworkedSinceAccepted is how many times the task was sent back since it was last accepted (by anyone: a
-// conversation, a task leader, the independent reviewer), the review just written counted when it is a rework and
-// passed over when it is the acceptance being recorded. Out of the ledger's reviews, of which it keeps the last 20.
-func (v Supervision) reworkedSinceAccepted() int {
-	n := 0
-	for i := len(v.Reviews) - 1; i >= 0; i-- {
-		switch r := v.Reviews[i]; {
-		case r.Verdict == reviewRework:
-			n++
-		case r.Verdict == reviewAccepted && i < len(v.Reviews)-1:
-			return n
-		}
-	}
-	return n
-}
-
 // taskReviewed records conversation self's review of task todo: verdict as written, kind the round's rework_kind, v the ledger after it.
 func (s *Service) taskReviewed(ctx context.Context, self, todo, verdict, kind string, v Supervision) {
-	s.availability().TaskReviewed(ctx, self, todo, verdict, v.Round, v.reworkedSinceAccepted(), kind)
+	s.availability().TaskReviewed(ctx, self, todo, verdict, v.Round, v.ReworkedSinceAccepted(), kind)
 }
 
 // leaderTaskReviewed records task leader agent lead's review of its worker task todo, by what the agent's node lists
 // it running on, kind the round's rework_kind.
 func (s *Service) leaderTaskReviewed(ctx context.Context, lead TodoAgent, todo, verdict, kind string, v Supervision) {
-	s.availability().LeaderTaskReviewed(ctx, lead.MachineID, lead.SessionID, todo, verdict, v.Round, v.reworkedSinceAccepted(), kind)
+	s.availability().LeaderTaskReviewed(ctx, lead.MachineID, lead.SessionID, todo, verdict, v.Round, v.ReworkedSinceAccepted(), kind)
 }

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 func TestGoalVerificationFeedbackIsRoundBoundAndInvalidatesOldPass(t *testing.T) {
@@ -40,7 +42,7 @@ func TestGoalVerificationFeedbackIsRoundBoundAndInvalidatesOldPass(t *testing.T)
 			t.Fatalf("refusal %d: %s", w.Code, w.Body.String())
 		}
 	}
-	if len(sentToAgent(f)) != before || todoNow(s, task.ID).Supervision.state(todoNow(s, task.ID)) != reviewUserCheck {
+	if len(sentToAgent(f)) != before || todoNow(s, task.ID).Supervision.StateOf(todoNow(s, task.ID)) != todobook.ReviewUserCheck {
 		t.Fatal("refused feedback consumed the verification round")
 	}
 	f.mu.Lock()
@@ -49,7 +51,7 @@ func TestGoalVerificationFeedbackIsRoundBoundAndInvalidatesOldPass(t *testing.T)
 	if w := post(task.Origin, round, ""); w.Code != http.StatusConflict {
 		t.Fatalf("failed send was hidden: %d %s", w.Code, w.Body.String())
 	}
-	if current := todoNow(s, task.ID); current.Supervision.state(current) != reviewUserCheck || len(sentToAgent(f)) != before {
+	if current := todoNow(s, task.ID); current.Supervision.StateOf(current) != todobook.ReviewUserCheck || len(sentToAgent(f)) != before {
 		t.Fatal("failed feedback consumed the round or was counted sent")
 	}
 	f.mu.Lock()
@@ -59,7 +61,7 @@ func TestGoalVerificationFeedbackIsRoundBoundAndInvalidatesOldPass(t *testing.T)
 		t.Fatalf("feedback: %d %s", w.Code, w.Body.String())
 	}
 	got := todoNow(s, task.ID)
-	if got.DoneAt != nil || got.Supervision.state(got) == reviewUserCheck || len(sentToAgent(f)) != before+1 || !slices.Equal(got.Supervision.DoneWhen, task.Supervision.DoneWhen) {
+	if got.DoneAt != nil || got.Supervision.StateOf(got) == todobook.ReviewUserCheck || len(sentToAgent(f)) != before+1 || !slices.Equal(got.Supervision.DoneWhen, task.Supervision.DoneWhen) {
 		t.Fatalf("feedback did not reopen/deliver safely or changed scope: %+v", got)
 	}
 	if result, err := s.acceptTryFromApp(context.Background(), task.ID, round); err != nil || result.taken {

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"net/http"
 	"slices"
 	"strconv"
@@ -361,7 +362,7 @@ func (s *Service) collectSelfCheckStalled(ctx context.Context, now time.Time) as
 	}
 	s.todos.mu.RLock()
 	for _, t := range s.todos.todos {
-		if t == nil || t.DoneAt != nil || t.CancelledAt != nil || t.SomedayUntil != nil || t.isConcern() {
+		if t == nil || t.DoneAt != nil || t.CancelledAt != nil || t.SomedayUntil != nil || t.IsConcern() {
 			continue
 		}
 		if t.Supervision == nil {
@@ -369,13 +370,13 @@ func (s *Service) collectSelfCheckStalled(ctx context.Context, now time.Time) as
 		}
 		var stalledState assistantwire.StalledTodoState
 		switch t.Supervision.State {
-		case reviewParked:
+		case todobook.ReviewParked:
 			summary.Parked++
 			stalledState = assistantwire.StalledStateParked
-		case reviewNeedsUser:
+		case todobook.ReviewNeedsUser:
 			summary.NeedsUser++
 			stalledState = assistantwire.StalledStateNeedsUser
-		case reviewPending:
+		case todobook.ReviewPending:
 			summary.PendingReview++
 			continue
 		default:
@@ -510,7 +511,7 @@ func (s *Service) collectSelfCheckAutoReviewBlocked(ctx context.Context, since, 
 	var latestBlocked, latestSuccess time.Time
 	s.todos.mu.RLock()
 	for _, t := range s.todos.todos {
-		if t == nil || t.isConcern() || t.Supervision == nil || t.Supervision.AutoReview == nil {
+		if t == nil || t.IsConcern() || t.Supervision == nil || t.Supervision.AutoReview == nil {
 			continue
 		}
 		a := t.Supervision.AutoReview

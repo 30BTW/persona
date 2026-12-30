@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -525,10 +526,10 @@ func TestLeaderReportEventsRespectHealthSpaceVerdict(t *testing.T) {
 	untoldHealth := e.leaderTask("Check blood panel", "conv_lead_a")
 	e.linkUnlisted(untoldHealth, "server", "h9")
 
-	e.review(hiddenTask, reviewNeedsUser, scopeAsk)
-	e.review(plainTask, reviewAccepted, "All paperwork verified")
-	e.review(untoldPlain, reviewAccepted, "Invoices sorted")
-	e.review(untoldHealth, reviewNeedsUser, "Repeat the lab test?")
+	e.review(hiddenTask, todobook.ReviewNeedsUser, scopeAsk)
+	e.review(plainTask, todobook.ReviewAccepted, "All paperwork verified")
+	e.review(untoldPlain, todobook.ReviewAccepted, "Invoices sorted")
+	e.review(untoldHealth, todobook.ReviewNeedsUser, "Repeat the lab test?")
 
 	// Health-space leader progress report must also be dropped.
 	if _, err := e.s.leaderProgressReport(context.Background(), "h0", assistantwire.LeaderProgressSnapshot{Reached: scopeTold, At: time.Now().UTC()}); err != nil {

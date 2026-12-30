@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -153,7 +154,7 @@ func TestNeedsUserReviewKeepsTheDecisionFields(t *testing.T) {
 		reviewTask(t, s, todo.ID, args)
 		reviews := todoNow(s, todo.ID).Supervision.Reviews
 		r := reviews[len(reviews)-1]
-		if r.Verdict != reviewNeedsUser || r.Recommend != "先灰度 10%" || (r.Deadline != nil) != c.deadline {
+		if r.Verdict != todobook.ReviewNeedsUser || r.Recommend != "先灰度 10%" || (r.Deadline != nil) != c.deadline {
 			t.Fatalf("%v: review %+v", c.args, r)
 		}
 		if (r.Reversible == nil) != (c.reversible == nil) || r.Reversible != nil && *r.Reversible != *c.reversible {

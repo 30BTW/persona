@@ -104,7 +104,7 @@ func TestCriterionUnchangedDeploymentObservationWaitsForHeartbeat(t *testing.T) 
 	}
 
 	wantServed := map[string]string{mergeSHA: observations[0].ObservedAt, other: observations[1].ObservedAt}
-	for _, row := range todoNow(s, task.ID).criterionObservations {
+	for _, row := range todoNow(s, task.ID).CriterionObservations {
 		if row.ObservedAt != wantServed[row.HeadOid] {
 			t.Fatalf("served observation for %s has time %s, want %s", row.HeadOid, row.ObservedAt, wantServed[row.HeadOid])
 		}

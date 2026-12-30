@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -269,7 +270,7 @@ func TestLiveSnapshotBacklogScopesKnowledgeAndRoutines(t *testing.T) {
 			UpdatedAt: now, Origin: "side", Supervision: &Supervision{Supervisor: "lead"},
 			Agents: []TodoAgent{{MachineID: "server", SessionID: agent.SessionID, LinkedAt: now}}})
 	}
-	for _, state := range []string{reviewNeedsUser, reviewPending} {
+	for _, state := range []string{todobook.ReviewNeedsUser, todobook.ReviewPending} {
 		putTodo(s, Todo{ID: "todo_" + state, Title: "Review example " + state, Origin: "side", CreatedAt: fitNow.Add(-time.Hour),
 			UpdatedAt: now, Supervision: &Supervision{Supervisor: "lead", State: state, UpdatedAt: now}})
 	}
@@ -286,7 +287,7 @@ func TestLiveSnapshotBacklogScopesKnowledgeAndRoutines(t *testing.T) {
 			text := scopedContext(t, s, tc.id)
 			check(t, text, tc.id == "main")
 			for _, want := range []string{tc.hint, "（todo_needs，", "（todo_working，", "（todo_waiting，",
-				"（todo_" + reviewNeedsUser + "，", "（todo_" + reviewPending + "，"} {
+				"（todo_" + todobook.ReviewNeedsUser + "，", "（todo_" + todobook.ReviewPending + "，"} {
 				if !strings.Contains(text, want) {
 					t.Errorf("snapshot lacks %q:\n%s", want, text)
 				}

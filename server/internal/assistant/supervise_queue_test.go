@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -38,7 +39,7 @@ func TestQueuedLeaderDecisionFreshness(t *testing.T) {
 func TestQueuedRoutineSignalsStayQuietWhenTaskWaitsForUser(t *testing.T) {
 	s, f, tasks := queuedDigestFixture(t, "Waiting for owner", "Still active")
 	if _, _, err := s.updateSupervision(t.Context(), tasks[0].ID, func(v *Supervision) bool {
-		v.State = reviewNeedsUser
+		v.State = todobook.ReviewNeedsUser
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -61,12 +62,12 @@ func TestReportWakeAfterReview(t *testing.T) {
 		fresh, mergeLateOld   bool
 		wantReport            bool
 	}{
-		{name: "accepted old report", verdict: reviewAccepted, report: upReportDone},
-		{name: "parked old report", verdict: reviewParked, report: upReportDone},
-		{name: "parked old blocked status", verdict: reviewParked, report: upReportBlocked},
-		{name: "parked blocking question", verdict: reviewParked, report: upReportQuestion, wantReport: true},
-		{name: "parked new report", verdict: reviewParked, report: upReportDone, fresh: true, wantReport: true},
-		{name: "parked new report followed by an older one", verdict: reviewParked, report: upReportDone, fresh: true, mergeLateOld: true, wantReport: true},
+		{name: "accepted old report", verdict: todobook.ReviewAccepted, report: upReportDone},
+		{name: "parked old report", verdict: todobook.ReviewParked, report: upReportDone},
+		{name: "parked old blocked status", verdict: todobook.ReviewParked, report: upReportBlocked},
+		{name: "parked blocking question", verdict: todobook.ReviewParked, report: upReportQuestion, wantReport: true},
+		{name: "parked new report", verdict: todobook.ReviewParked, report: upReportDone, fresh: true, wantReport: true},
+		{name: "parked new report followed by an older one", verdict: todobook.ReviewParked, report: upReportDone, fresh: true, mergeLateOld: true, wantReport: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := newQuietService(t)
@@ -82,7 +83,7 @@ func TestReportWakeAfterReview(t *testing.T) {
 			notices := f.noticesTo("conv1")
 			failSupervisionIf(t, len(notices) != 1 || !strings.Contains(notices[0], "signal="+sigAgentSendReplies), "expected the reply in the first batch: %q", notices)
 			review := map[string]any{"todo_id": todo.ID, "verdict": tc.verdict}
-			if tc.verdict == reviewParked {
+			if tc.verdict == todobook.ReviewParked {
 				review = waitingPark()
 				review["todo_id"] = todo.ID
 			}

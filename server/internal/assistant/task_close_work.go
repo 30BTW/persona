@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"strings"
 	"time"
 
@@ -100,7 +101,7 @@ var (
 )
 
 func taskCloseReviewGuidance(verdict string) taskCloseGuidance {
-	if verdict == reviewAccepted {
+	if verdict == todobook.ReviewAccepted {
 		return taskCloseGuideAccepted
 	}
 	return taskCloseGuideComplete
@@ -176,7 +177,7 @@ func ownerPassContext(s *Service, ctx context.Context, id, card, askedAt string)
 	t, ok := s.todoNow(id)
 	a, found := s.accept.Ask(id)
 	if !ok || !found || !acceptlanding.ShouldConfirmOwnerPass(
-		t.DoneAt != nil, userCheckAsked(t), a.AcceptedAt.IsZero(), a.Stale(taskFacts(t)),
+		t.DoneAt != nil, todobook.UserCheckAsked(t), a.AcceptedAt.IsZero(), a.Stale(taskFacts(t)),
 		a.AskedAt, a.MessageID, a.Messages, card, askedAt, timeKeyLayout,
 	) {
 		return ctx

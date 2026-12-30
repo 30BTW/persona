@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/freshness"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -201,8 +202,8 @@ func externalRunWaitingSignal(t Todo, run assistantwire.TodoExternalRun) (superv
 	if run.Status != assistantwire.TodoExternalRunStatusWaiting || t.DoneAt != nil || t.Supervision == nil || t.Supervision.Supervisor == "" {
 		return superviseSignal{}, false
 	}
-	switch t.Supervision.state(t) {
-	case reviewAccepted, reviewCancelled, reviewNeedsUser, reviewUserCheck, reviewPending:
+	switch t.Supervision.StateOf(t) {
+	case todobook.ReviewAccepted, todobook.ReviewCancelled, todobook.ReviewNeedsUser, todobook.ReviewUserCheck, todobook.ReviewPending:
 		return superviseSignal{}, false
 	}
 	return superviseSignal{
@@ -254,13 +255,13 @@ func (s *Service) finishExternalRunForReview(ctx context.Context, id string, bef
 		if t.DoneAt != nil || t.Supervision == nil || t.Supervision.Supervisor == "" {
 			return false
 		}
-		switch t.Supervision.state(t) {
-		case reviewAccepted, reviewCancelled, reviewNeedsUser, reviewUserCheck, reviewPending:
+		switch t.Supervision.StateOf(t) {
+		case todobook.ReviewAccepted, todobook.ReviewCancelled, todobook.ReviewNeedsUser, todobook.ReviewUserCheck, todobook.ReviewPending:
 			return false
 		}
 		return true
 	}, func(v *Supervision) bool {
-		v.State, v.Waits, v.ResumedAt = reviewPending, nil, nil
+		v.State, v.Waits, v.ResumedAt = todobook.ReviewPending, nil, nil
 		return true
 	}, nil, db.TodoSupervisionGuard{ExternalRun: &db.TodoExternalRunReview{Prior: before, Next: next}})
 	return changed, ev, err
@@ -327,7 +328,7 @@ func (s *Service) externalRunTerminalNotice(t Todo, before *assistantwire.TodoEx
 		return
 	}
 	if after.Status == assistantwire.TodoExternalRunStatusDone {
-		if current.Supervision.State == reviewPending {
+		if current.Supervision.State == todobook.ReviewPending {
 			s.signal(superviseSignal{Todo: t.ID, Kind: supervisequeue.SigReview, Key: reviewKey(current.Supervision), Detail: freshness.ExternalRunNotice(after)})
 		}
 		return
@@ -342,8 +343,8 @@ func externalRunFailureSignal(t Todo, run assistantwire.TodoExternalRun) (superv
 		t.DoneAt != nil || t.Supervision == nil || t.Supervision.Supervisor == "" {
 		return superviseSignal{}, false
 	}
-	switch t.Supervision.state(t) {
-	case reviewAccepted, reviewCancelled, reviewNeedsUser, reviewUserCheck, reviewPending:
+	switch t.Supervision.StateOf(t) {
+	case todobook.ReviewAccepted, todobook.ReviewCancelled, todobook.ReviewNeedsUser, todobook.ReviewUserCheck, todobook.ReviewPending:
 		return superviseSignal{}, false
 	}
 	return superviseSignal{

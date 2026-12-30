@@ -3,6 +3,7 @@ package assistant
 import (
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/todo/radar"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -104,10 +105,10 @@ func staleTodoBaseline(t Todo) time.Time {
 // staleTodoUnplannedReason applies the deterministic exclusions that do not require extra stores. now distinguishes
 // a future/unclaimed reminder from one already pushed; open owner asks and queues are checked by the caller.
 func staleTodoUnplannedReason(t Todo, now time.Time) string {
-	if t.DoneAt != nil || t.Cancelled() || t.closedForGood() {
+	if t.DoneAt != nil || t.Cancelled() || t.ClosedForGood() {
 		return radar.StaleSkipClosed
 	}
-	if isAskTodo(t.ID) || t.isConcern() {
+	if isAskTodo(t.ID) || t.IsConcern() {
 		if isAskTodo(t.ID) {
 			return radar.StaleSkipAsk
 		}
@@ -121,19 +122,19 @@ func staleTodoUnplannedReason(t Todo, now time.Time) string {
 		// an elapsed dated someday back when it is due; this scanner must not race that transition.
 		return radar.StaleSkipSomeday
 	}
-	if todoHasActiveAgent(t) {
+	if todobook.TodoHasActiveAgent(t) {
 		return radar.StaleSkipAgent
 	}
 	// Use the effective review state and the latest verdict, not execution_state. A stale projection can still say
 	// running after task_review raised needs_user; the review/waits ledgers are authoritative for this decision.
 	if v := t.Supervision; v != nil {
-		switch v.state(t) {
-		case reviewPending, reviewParked, reviewNeedsUser, reviewUserCheck, reviewTimedOut, reviewClosing:
+		switch v.StateOf(t) {
+		case todobook.ReviewPending, todobook.ReviewParked, todobook.ReviewNeedsUser, todobook.ReviewUserCheck, reviewTimedOut, reviewClosing:
 			// These states have an existing reviewer/owner/park/timeout path. reviewRework and ordinary "" mean the
 			// work should continue; with no Agent or next check they are exactly the stale case.
 			return radar.StaleSkipReview
 		}
-		if r := triageLatestReview(v); r != nil && r.Verdict == reviewNeedsUser && !ownerDecisionReturned(v) {
+		if r := triageLatestReview(v); r != nil && r.Verdict == todobook.ReviewNeedsUser && !ownerDecisionReturned(v) {
 			return radar.StaleSkipReview
 		}
 		if v.Waits != nil {
@@ -151,7 +152,7 @@ func staleTodoUnplannedReason(t Todo, now time.Time) string {
 		// escalation; this avoids duplicate supervision for the same dependency transition.
 		return radar.StaleSkipPrerequisite
 	}
-	if t.planPending {
+	if t.PlanPending {
 		return radar.StaleSkipReview // a live plan-approval card is a concrete next action
 	}
 	if t.StartError != "" {

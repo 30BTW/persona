@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"maps"
 	"time"
 
@@ -256,7 +257,7 @@ func (s *Service) supervisorSummaries(ctx context.Context, now time.Time, spaces
 		for _, t := range todos[id] {
 			bl.Open++
 			switch at, ok := stuck[t.ID]; {
-			case t.Supervision.state(t) == reviewNeedsUser:
+			case t.Supervision.StateOf(t) == todobook.ReviewNeedsUser:
 				bl.Waiting++ // counted once: waiting on the owner, whether or not it was also reported stuck
 			case ok && now.Sub(at) < 24*time.Hour:
 				bl.Stuck++
@@ -267,7 +268,7 @@ func (s *Service) supervisorSummaries(ctx context.Context, now time.Time, spaces
 					stuckOldest = last
 				}
 			}
-			if r := t.Supervision.parking(); r != nil && !r.At.IsZero() && now.Sub(r.At) >= supervisequeue.BriefLeaderParkLong {
+			if r := t.Supervision.Parking(); r != nil && !r.At.IsZero() && now.Sub(r.At) >= supervisequeue.BriefLeaderParkLong {
 				bl.ParkedLong++
 				if parkOldest.IsZero() || r.At.Before(parkOldest) {
 					parkOldest = r.At

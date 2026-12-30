@@ -30,7 +30,7 @@ func rejectTodoListCache(ctx context.Context) { todolist.RejectInput(ctx) }
 
 func (s *Service) observeTodoDirectionAliases(ctx context.Context, rows []listedTodo) {
 	todolist.ObserveDirectionAliases(ctx, rows, func(row listedTodo) (string, bool) {
-		if row.directionStored || row.DirectionID != "" || row.Supervision == nil {
+		if row.DirectionStored || row.DirectionID != "" || row.Supervision == nil {
 			return "", false
 		}
 		machine, _, ok := parseLeaderRef(row.Supervision.Supervisor)

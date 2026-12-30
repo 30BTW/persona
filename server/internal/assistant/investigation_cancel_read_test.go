@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -26,11 +27,11 @@ func TestInvestigationCurrentReportCancellation(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			before := todoNow(s, todo.ID).Supervision.Investigation.clone()
-			if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewAccepted, "user_check": true}); err == nil {
+			before := todoNow(s, todo.ID).Supervision.Investigation.Clone()
+			if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": todobook.ReviewAccepted, "user_check": true}); err == nil {
 				t.Fatal("unresolved findings must still block acceptance")
 			}
-			if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewCancelled, "note": "The owner chose to stop this investigation without further work."}); err != nil {
+			if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": todobook.ReviewCancelled, "note": "The owner chose to stop this investigation without further work."}); err != nil {
 				t.Fatalf("cancel current investigation: %v", err)
 			}
 			got := todoNow(s, todo.ID)
@@ -51,7 +52,7 @@ func TestTodoGetInvestigationReportReadable(t *testing.T) {
 		if stale {
 			s.supervisedWorking(context.Background(), todoNow(s, todo.ID))
 		}
-		before := todoNow(s, todo.ID).Supervision.Investigation.clone()
+		before := todoNow(s, todo.ID).Supervision.Investigation.Clone()
 		raw, _ := json.Marshal(map[string]any{"id": todo.ID})
 		out, err := s.toolTodoGet(context.Background(), "", "conv1", raw)
 		if err != nil {
@@ -91,13 +92,13 @@ func TestInvestigationCancellationKeepsReceivedFindingGuard(t *testing.T) {
 	}
 	// Even a receiver with its own current report must finish the action it received.
 	if _, _, err := s.updateSupervision(ctx, receiver.ID, func(v *Supervision) bool {
-		v.Investigation = report.clone()
+		v.Investigation = report.Clone()
 		v.Investigation.Round = v.Round
 		return true
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reviewErr(s, receiver.ID, map[string]any{"verdict": reviewCancelled, "note": "Stop this investigation"}); err == nil {
+	if _, err := reviewErr(s, receiver.ID, map[string]any{"verdict": todobook.ReviewCancelled, "note": "Stop this investigation"}); err == nil {
 		t.Fatal("cancellation hid an unresolved finding received from another investigation")
 	}
 	if todoNow(s, receiver.ID).DoneAt != nil {

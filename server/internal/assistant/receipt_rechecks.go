@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -128,7 +129,7 @@ func (s *Service) verifyReconnectRows(ctx context.Context, machine, todo string,
 	}
 	if p.Holds(rows) { // the task's links outside the batch, on any computer, as listed and proven now, may stand for it
 		raw := s.taskAgentsIn(ctx, t, machineSessions{})
-		all := roundbind.WithRows(rows, currentTaskAgents(raw, supersededAgents(t, raw)))
+		all := roundbind.WithRows(rows, todobook.CurrentTaskAgents(raw, todobook.SupersededAgents(t, raw)))
 		if _, q := s.proveStoppedRound(ctx, t, all); q.Holds(rows) {
 			return proto.Session{}, false, false
 		}

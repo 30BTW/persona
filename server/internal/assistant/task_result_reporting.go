@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -31,7 +32,7 @@ func (s *Service) taskResultStillCurrent(t Todo, e turns.TaskTurn) bool {
 		return t.Supervision == nil
 	}
 	v := t.Supervision
-	if !resultReviewCurrent(e, v) || v.state(t) == reviewUserCheck || v.state(t) == reviewClosing {
+	if !resultReviewCurrent(e, v) || v.StateOf(t) == todobook.ReviewUserCheck || v.StateOf(t) == reviewClosing {
 		return false
 	}
 	for _, agent := range t.Agents {
@@ -43,7 +44,7 @@ func (s *Service) taskResultStillCurrent(t Todo, e turns.TaskTurn) bool {
 }
 
 func resultReviewCurrent(e turns.TaskTurn, v *Supervision) bool {
-	if v == nil || !taskapp.ResultReviewMatches(e.DeferredAction(), v.Supervisor, v.Round, v.State == reviewPending, v.PendingSince) {
+	if v == nil || !taskapp.ResultReviewMatches(e.DeferredAction(), v.Supervisor, v.Round, v.State == todobook.ReviewPending, v.PendingSince) {
 		return false
 	}
 	review := triageLatestReview(v)
@@ -275,8 +276,8 @@ func (s *Service) refusedReviewResult(g superviseSignal, e turns.TaskTurn, to st
 	}
 	t, ok := s.todoNow(g.Todo)
 	v := t.Supervision
-	if !ok || v == nil || v.Supervisor != to || v.PendingSince == nil || v.state(t) != reviewPending ||
-		(g.Key != reviewKey(v) && g.Key != taskapp.OrdinaryReviewKey(*v.PendingSince)) || v.handoffResult() != nil {
+	if !ok || v == nil || v.Supervisor != to || v.PendingSince == nil || v.StateOf(t) != todobook.ReviewPending ||
+		(g.Key != reviewKey(v) && g.Key != taskapp.OrdinaryReviewKey(*v.PendingSince)) || v.HandoffResult() != nil {
 		return assistantwire.DeferredTaskAction{}, false
 	}
 	d := assistantwire.DeferredTaskAction{Parent: to, Round: v.Round, ResultID: assistantwire.TaskResultID(randomHex(12)), Released: true,

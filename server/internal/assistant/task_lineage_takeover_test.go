@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/db"
@@ -414,7 +415,7 @@ func TestFailedTakeoverDoesNotOwnConcurrentScopeInAfterSnapshot(t *testing.T) {
 	if _, err := s.rescope(context.Background(), sibling, "conv1", "conv1", "concurrent_test_scope", concurrent, 11); err != nil {
 		t.Fatal(err)
 	}
-	rollback.after[sibling.ID] = todoNow(s, sibling.ID).Supervision.clone()
+	rollback.after[sibling.ID] = todoNow(s, sibling.ID).Supervision.Clone()
 	s.dropContinuation(context.Background(), failed.ID, rollback, errors.New("injected Agent link failure"))
 	got := todoNow(s, sibling.ID).Supervision
 	if got == nil || !slices.Equal(got.DoneWhen, concurrent) || got.ExpectMinutes != 11 {
@@ -434,7 +435,7 @@ func TestFailedTakeoverRestoresCriteriaAcrossConcurrentReview(t *testing.T) {
 	if got == nil || !slices.Equal(got.DoneWhen, brief.Criteria) || got.ExpectMinutes != brief.ExpectNow {
 		t.Fatalf("concurrent review retained the failed takeover criteria: %+v", got)
 	}
-	if got.State != reviewNeedsUser || len(got.Reviews) != 1 || got.Reviews[0].Verdict != reviewNeedsUser {
+	if got.State != todobook.ReviewNeedsUser || len(got.Reviews) != 1 || got.Reviews[0].Verdict != todobook.ReviewNeedsUser {
 		t.Fatalf("rollback discarded the concurrent review: %+v", got)
 	}
 }
@@ -562,7 +563,7 @@ func TestFailedTakeoverPreservesALaterSupervisionRound(t *testing.T) {
 			}
 			s, old, failed, sibling, _ := continuationRollbackSetup(t, store)
 			if _, _, err := s.updateSupervision(context.Background(), sibling.ID, func(v *Supervision) bool {
-				v.State = reviewAccepted
+				v.State = todobook.ReviewAccepted
 				return true
 			}); err != nil {
 				t.Fatal(err)
@@ -578,7 +579,7 @@ func TestFailedTakeoverPreservesALaterSupervisionRound(t *testing.T) {
 				s.startSupervisionRound(context.Background(), sibling.ID)
 			}
 			s.dropContinuation(context.Background(), failed.ID, rollback, errors.New("injected Agent link failure"))
-			if got := todoNow(s, sibling.ID).Supervision; got == nil || got.State == reviewAccepted {
+			if got := todoNow(s, sibling.ID).Supervision; got == nil || got.State == todobook.ReviewAccepted {
 				t.Fatalf("rollback restored acceptance over a later supervision round: %+v", got)
 			}
 		})

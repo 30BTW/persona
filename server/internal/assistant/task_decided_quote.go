@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -17,8 +18,8 @@ type chatTerminationRoundKey struct{}
 
 func terminationRoundCurrent(t Todo, askedAt time.Time) bool {
 	r := triageLatestReview(t.Supervision)
-	return t.DoneAt == nil && t.Supervision.state(t) == reviewNeedsUser &&
-		r != nil && r.Verdict == reviewNeedsUser && !r.At.After(askedAt) &&
+	return t.DoneAt == nil && t.Supervision.StateOf(t) == todobook.ReviewNeedsUser &&
+		r != nil && r.Verdict == todobook.ReviewNeedsUser && !r.At.After(askedAt) &&
 		(t.ReopenedAt == nil || !askedAt.Before(*t.ReopenedAt))
 }
 
@@ -28,7 +29,7 @@ func (s *Service) cancelFromChatDecision(ctx context.Context, t Todo, a acceptan
 	if err != nil || quote == nil || quote.Part || quote.Truncated || !decisionformat.EndsTask(quote.Text) || quote.At.Before(a.AskedAt.Truncate(time.Microsecond)) {
 		return "", errors.New("task cancellation requires verified words from the owner")
 	}
-	args, err := json.Marshal(taskReviewArgs{TodoID: t.ID, Verdict: reviewCancelled, Note: said})
+	args, err := json.Marshal(taskReviewArgs{TodoID: t.ID, Verdict: todobook.ReviewCancelled, Note: said})
 	if err != nil {
 		return "", err
 	}

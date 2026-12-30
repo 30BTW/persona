@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -37,7 +38,7 @@ func TestTaskDoneSourceSurvivesTranscriptParsing(t *testing.T) {
 			f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusDone})
 			f.judge = `{"verdict":"done","reason":"The last reply answered the question"}`
 			s.taskTurnEnded(ctx, "box", "s1")
-			if todoNow(s, todo.ID).Supervision.State == reviewPending {
+			if todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending {
 				t.Fatal("parsed side conversation incorrectly entered pending review")
 			}
 		})
@@ -181,7 +182,7 @@ func TestLegacyDoneRetriesUntilMainSupervisionTakesIt(t *testing.T) {
 			unblock()
 			s.applyTaskDone(ctx, todo, work, true, check, nil)
 			cur := todoNow(s, todo.ID)
-			if cur.DoneAt != nil || cur.Supervision == nil || cur.Supervision.Supervisor != "conv1" || cur.Supervision.State != reviewPending {
+			if cur.DoneAt != nil || cur.Supervision == nil || cur.Supervision.Supervisor != "conv1" || cur.Supervision.State != todobook.ReviewPending {
 				t.Fatalf("the retry did not reach main review: %+v", cur)
 			}
 			if e, ok, _ := s.tasks.turns.Lookup(ctx, todo.ID); !ok || e.Judged == nil {

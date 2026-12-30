@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"slices"
 	"strings"
 	"sync"
@@ -262,8 +263,8 @@ func (s *Service) runNodeRecoverySweep(ctx context.Context, ev nodeRecoveryEvent
 			}
 			return false
 		}
-		switch t.Supervision.state(*t) {
-		case reviewClosing, reviewTimedOut, reviewUserCheck, reviewPending:
+		switch t.Supervision.StateOf(*t) {
+		case reviewClosing, reviewTimedOut, todobook.ReviewUserCheck, todobook.ReviewPending:
 			return false
 		}
 		return true

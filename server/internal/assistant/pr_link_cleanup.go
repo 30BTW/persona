@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
@@ -178,7 +179,7 @@ func (s *Service) reopenStaleTodoDoneDependents(ctx context.Context, prerequisit
 	var candidates []string
 	for _, id := range dependents {
 		candidate, ok := s.todoNow(id)
-		if !ok || candidate.DoneAt != nil || candidate.Cancelled() || todoHasActiveAgent(candidate) {
+		if !ok || candidate.DoneAt != nil || candidate.Cancelled() || todobook.TodoHasActiveAgent(candidate) {
 			continue
 		}
 		rows, err := st.ListTodoBlockersByTodo(ctx, id)

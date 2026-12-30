@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -143,7 +144,7 @@ func (s *Service) startRemedyAllowed(ctx context.Context, self string, todo Todo
 // Only a delivered failure permits a same-launcher retry during that review.
 func (s *Service) independentRetry(ctx context.Context, self string, t Todo) bool {
 	base := s.supervisionHoldKey(ctx, self)
-	if !t.failedStart() || !s.independentFollowup(s.settings(ctx), superviseSignal{Todo: t.ID, Kind: sigFailed}) || !s.backgroundSupervises(ctx, base, t) {
+	if !t.FailedStart() || !s.independentFollowup(s.settings(ctx), superviseSignal{Todo: t.ID, Kind: sigFailed}) || !s.backgroundSupervises(ctx, base, t) {
 		return false
 	}
 	b := &s.supervise
@@ -242,7 +243,7 @@ func (s *Service) toolTaskRetry(ctx context.Context, self string, args json.RawM
 		return "", err
 	}
 	with := retryWith{launcher: launcher, model: model}
-	if s.isBackgroundSession(ctx, self) && todo.failedStart() {
+	if s.isBackgroundSession(ctx, self) && todo.FailedStart() {
 		with.failedAt = *todo.DoneAt
 	}
 	return s.retryRemedy(ctx, todo, p, i, with, reason)
@@ -257,8 +258,8 @@ func (s *Service) retryRemedy(ctx context.Context, todo Todo, p *TaskPlan, i int
 		return "", i18n.Err("assistant-tasks.request_new_plan")
 	}
 	pt.Permission = strings.TrimSpace(pt.Permission)
-	remedied := pt.Start != nil && pt.Start.State == remedying && !todo.failedStart()
-	if todo.DoneAt == nil && !todoHasActiveAgent(todo) && (pt.reconnectQueued() || pt.startAttempt != nil && !remedied) {
+	remedied := pt.Start != nil && pt.Start.State == remedying && !todo.FailedStart()
+	if todo.DoneAt == nil && !todobook.TodoHasActiveAgent(todo) && (pt.reconnectQueued() || pt.startAttempt != nil && !remedied) {
 		if out, err := retryUnsettledStart(ctx, s, todo, p, i, with.launcher); out != "" || err != nil {
 			return out, err
 		}
@@ -317,7 +318,7 @@ func (s *Service) retryRemedy(ctx context.Context, todo Todo, p *TaskPlan, i int
 			s.onPendingPlacementEnqueued(ctx, p.ID, todo.ID, 1)
 			return startfailure.RetryReceipt("", step.LauncherTo, attempt, startRemedyRetries), nil
 		}
-	case todo.failedStart(): // failed for good: reopened, in a new tab
+	case todo.FailedStart(): // failed for good: reopened, in a new tab
 		// Marked first: the start retryTask runs reads its task as the plan has it, and tells the supervisor how it ends.
 		prev := pt.Start
 		mark := &StartRemedy{State: remedying, Attempt: attempt, By: "assistant", Reason: todo.StartError, At: time.Now().UTC()}
@@ -434,7 +435,7 @@ func retryUnsettledStart(ctx context.Context, s *Service, todo Todo, p *TaskPlan
 		return "", starting
 	}
 	defer s.tasks.starts.Finish(st, proto.Session{}, false)
-	_, err := s.failTodoIf(ctx, todo.ID, i18n.T(s.lang(ctx), "assistant-tasks.start_interrupted"), func(t Todo) bool { return !todoHasActiveAgent(t) })
+	_, err := s.failTodoIf(ctx, todo.ID, i18n.T(s.lang(ctx), "assistant-tasks.start_interrupted"), func(t Todo) bool { return !todobook.TodoHasActiveAgent(t) })
 	return "", err
 }
 

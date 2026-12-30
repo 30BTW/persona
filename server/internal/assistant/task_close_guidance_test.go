@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -86,7 +87,7 @@ func TestTaskCloseNeedsUserRecovery(t *testing.T) {
 			ft.d.setSessions("mac", []proto.Session{row})
 			const closeLabel = "Close the task"
 			_, err := runJSON(t, s, "conv1", "task_review", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
-				"todo_id": todo.ID, "verdict": reviewNeedsUser,
+				"todo_id": todo.ID, "verdict": todobook.ReviewNeedsUser,
 				"why_owner": "acceptance", "reason": "Should the task close despite its active follow-up?",
 				"recommend": "Keep the task open", "cost_of_waiting": "The task remains supervised",
 				"options": []map[string]string{
@@ -106,7 +107,7 @@ func TestTaskCloseNeedsUserRecovery(t *testing.T) {
 			}
 
 			_, err = runJSON(t, s, "conv1", "task_review", map[string]any{
-				"todo_id": todo.ID, "verdict": reviewAccepted, "checks": completeReviewChecks(todoNow(s, todo.ID)),
+				"todo_id": todo.ID, "verdict": todobook.ReviewAccepted, "checks": completeReviewChecks(todoNow(s, todo.ID)),
 			})
 			if err == nil || !strings.Contains(err.Error(), "loop (cron)") || !strings.Contains(err.Error(), "user_check") {
 				t.Fatalf("bare accepted after needs_user did not retain the guard and name the legal recovery: %v", err)
@@ -116,7 +117,7 @@ func TestTaskCloseNeedsUserRecovery(t *testing.T) {
 			}
 
 			_, err = runJSON(t, s, "conv1", "task_review", map[string]any{
-				"todo_id": todo.ID, "verdict": reviewAccepted, "user_check": true,
+				"todo_id": todo.ID, "verdict": todobook.ReviewAccepted, "user_check": true,
 				"note": "Ready for the owner", "checks": completeReviewChecks(todoNow(s, todo.ID)),
 			})
 			if err != nil {

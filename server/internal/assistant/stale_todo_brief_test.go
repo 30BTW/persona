@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -61,8 +62,8 @@ func TestBriefDirectionsListsOnlyLongStaleUnplannedTodos(t *testing.T) {
 		v.Agents = []TodoAgent{{LinkedAt: now.Add(-96 * time.Hour)}}
 	})
 	put("todo_brief_needs_user", "Old but waiting for owner", 96*time.Hour, func(v *Todo) {
-		v.Supervision = &Supervision{State: reviewNeedsUser, UpdatedAt: now.Add(-time.Hour),
-			Reviews: []TaskReview{{At: now.Add(-time.Hour), Verdict: reviewNeedsUser}}}
+		v.Supervision = &Supervision{State: todobook.ReviewNeedsUser, UpdatedAt: now.Add(-time.Hour),
+			Reviews: []TaskReview{{At: now.Add(-time.Hour), Verdict: todobook.ReviewNeedsUser}}}
 	})
 	put("todo_brief_remind", "Old but reminded", 96*time.Hour, func(v *Todo) {
 		v.RemindAt = briefStaleTimePtr(now.Add(24 * time.Hour))

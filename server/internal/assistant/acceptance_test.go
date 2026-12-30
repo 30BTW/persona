@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -584,7 +585,7 @@ func deployedForReview(t *testing.T, s *Service, f *fakeHub, todo string) {
 	f.judge = `{"verdict":"done","reason":"已部署"}`
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	turnWithRecordedDeployment(t, s, f)
-	waitFor(t, "the review", func() bool { return todoNow(s, todo).Supervision.State == reviewPending })
+	waitFor(t, "the review", func() bool { return todoNow(s, todo).Supervision.State == todobook.ReviewPending })
 }
 
 func waitingForOwner(s *Service) int {
@@ -694,7 +695,7 @@ func TestSupervisorUserCheckStillAsksTheOwner(t *testing.T) {
 		f.judge = `{"verdict":"done","reason":"已部署"}`
 		agentTurn(s, f, proto.StatusWorking, "", 0)
 		turnWithRecordedDeployment(t, s, f)
-		waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+		waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 		f.judge = `{"changed":"飞书机器人多了任务进展开关","link":"https://hub.example.com/settings?tab=feishu","how":"打开设置看开关"}`
 		reviewTask(t, s, todo.ID, map[string]any{"verdict": "accepted", "note": "界面改好了", "user_check": true, "checks": completeReviewChecks(todoNow(s, todo.ID))})
 		waitFor(t, "the 请验收 card", func() bool { a := askOf(s, todo.ID); return a != nil && a.MessageID != "" })
@@ -796,7 +797,7 @@ func acceptedAfterJudgeDelivery(t *testing.T, s *Service, f *fakeHub, todo strin
 	f.mu.Unlock()
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, "做完了，两条都核对过，结论见上面的报告", 0)
-	waitFor(t, "delivered for review", func() bool { return todoNow(s, todo).Supervision.State == reviewPending })
+	waitFor(t, "delivered for review", func() bool { return todoNow(s, todo).Supervision.State == todobook.ReviewPending })
 	if todoNow(s, todo).DoneAt != nil {
 		t.Fatal("the judge closed the task")
 	}
@@ -804,7 +805,7 @@ func acceptedAfterJudgeDelivery(t *testing.T, s *Service, f *fakeHub, todo strin
 		"checks": completeReviewChecks(todoNow(s, todo))})
 	if userCheck {
 		// main's user_check keeps the task open for the owner's own verification rather than closing it.
-		waitFor(t, "the owner's verification", func() bool { return todoNow(s, todo).Supervision.State == reviewUserCheck })
+		waitFor(t, "the owner's verification", func() bool { return todoNow(s, todo).Supervision.State == todobook.ReviewUserCheck })
 		if todoNow(s, todo).DoneAt != nil {
 			t.Fatal("user_check closed the task before the owner verified it")
 		}

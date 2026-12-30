@@ -138,7 +138,7 @@ func (s *Service) ownerAnswerResumeCandidate(ctx context.Context, t Todo) (proto
 // ownerAnswerLink finds the task link represented by c, including a listed companion/alias row.
 func ownerAnswerLink(t Todo, c proto.Session) (TodoAgent, bool) {
 	return agentdelivery.SelectDecisionLink(t.Agents, c, func(a TodoAgent) (string, string, time.Time, bool, bool) {
-		return a.MachineID, a.SessionID, a.LinkedAt, a.active(), a.DismissedAt != nil
+		return a.MachineID, a.SessionID, a.LinkedAt, a.Active(), a.DismissedAt != nil
 	}, sessionNamesID)
 }
 
@@ -159,7 +159,7 @@ func (s *Service) rememberUnlistedDecision(ctx context.Context, t Todo, text str
 	_, _, replyDigest := taskapp.DecisionReplyImagesFromContext(ctx)
 	return agentdelivery.PrepareUnlistedDecision(t.Agents,
 		func(a TodoAgent) (string, string, bool) {
-			return a.MachineID, a.SessionID, a.active() && agentdelivery.IsAGYDecisionAddress(a.SessionID)
+			return a.MachineID, a.SessionID, a.Active() && agentdelivery.IsAGYDecisionAddress(a.SessionID)
 		},
 		func(a TodoAgent, addr proto.Session) context.Context { return s.withDecisionLink(ctx, t.ID, addr, a) },
 		func(sid string) string {
@@ -169,7 +169,7 @@ func (s *Service) rememberUnlistedDecision(ctx context.Context, t Todo, text str
 
 func (s *Service) otherRunningOwnerAnswerAgent(ctx context.Context, t Todo, c proto.Session) *TodoAgent {
 	idx, ok := agentdelivery.OtherRunningAgent(t.Agents, c,
-		func(a TodoAgent) (string, string, bool) { return a.MachineID, a.SessionID, !a.active() },
+		func(a TodoAgent) (string, string, bool) { return a.MachineID, a.SessionID, !a.Active() },
 		sessionNamesID, func(mid, sid string) (proto.Session, bool) {
 			row, _, ok := s.resolveTaskSession(ctx, mid, sid)
 			return row, ok
@@ -246,7 +246,7 @@ func (s *Service) preflightUnlistedRefusal(ctx context.Context, t Todo, a *accep
 	pinned := agentdelivery.PinDecisionSession(worker, r.ProbeSession)
 	link, linked := ownerAnswerLink(t, pinned)
 	am, ok := s.device(ctx, pinned.MachineID)
-	if err != nil || !found || !linked || link.SessionID != r.ProbeSession || !link.active() || !r.MatchesLink(link.LinkedAt) ||
+	if err != nil || !found || !linked || link.SessionID != r.ProbeSession || !link.Active() || !r.MatchesLink(link.LinkedAt) ||
 		!ok || !am.Reachable || s.otherRunningOwnerAnswerAgent(ctx, t, pinned) != nil {
 		return false, err
 	}

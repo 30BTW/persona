@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/decisionbridge"
 	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/assistant/todo/visual"
@@ -490,7 +491,7 @@ func (s *Service) withTodoDecisionsForAgent(ctx context.Context, todoID, agent, 
 func (s *Service) observeRecoveryCard(ctx context.Context, ix proto.Interaction, status string, r proto.Resolution, last time.Time) {
 	if ix.TodoID == "" && (ix.Kind == proto.IxPermission || ix.Kind == proto.IxPlan || ix.Kind == proto.IxElicitation) {
 		if t, ok := s.taskOf(ctx, ix.MachineID, ix.SessionID); ok {
-			if at := taskRepositoryAgentLinkedAt(t, ix.MachineID, ix.SessionID); !at.IsZero() && !at.After(ix.CreatedAt) {
+			if at := todobook.TaskRepositoryAgentLinkedAt(t, ix.MachineID, ix.SessionID); !at.IsZero() && !at.After(ix.CreatedAt) {
 				ix.TodoID = wireids.TodoID(t.ID)
 			}
 		}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -72,7 +73,7 @@ func TestDoneCheckApplyMarksAFinishedTaskDelivered(t *testing.T) {
 	if now.DoneAt != nil || now.Check == nil || now.Check.Verdict != verdictDone || now.Stage != "merge" || now.PRURL != "https://github.com/o/r/pull/9" {
 		t.Fatalf("after apply: done %v, check %+v, stage %q, pr %q", now.DoneAt, now.Check, now.Stage, now.PRURL)
 	}
-	if now.Supervision == nil || now.Supervision.Supervisor != "conv1" || now.Supervision.State != reviewPending {
+	if now.Supervision == nil || now.Supervision.Supervisor != "conv1" || now.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("not delivered to the main reviewer: %+v", now.Supervision)
 	}
 	if again := doneCheck(t, s, todo.ID, `{"apply":true}`); again.Verdict != verdictDone || again.WouldClose || todoNow(s, todo.ID).DoneAt != nil {
@@ -96,7 +97,7 @@ func TestDoneCheckApplySupervisedWaitsForReview(t *testing.T) {
 	if got.Applied == nil || !*got.Applied {
 		t.Fatalf("not applied: %+v", got)
 	}
-	waitFor(t, "waiting for review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "waiting for review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	if now := todoNow(s, todo.ID); now.DoneAt != nil {
 		t.Fatalf("a supervised task closed by Re-check: %+v", now)
 	}
@@ -161,7 +162,7 @@ func TestDoneCheckApplyIndeterminateJudgeFailureStaysBadGateway(t *testing.T) {
 	if w.Code != http.StatusBadGateway {
 		t.Fatalf("an indeterminate judge failure = %d %s, want 502", w.Code, w.Body.String())
 	}
-	if cur := todoNow(s, todo.ID); cur.Supervision.State == reviewNeedsUser || cur.Supervision.Waits != nil || len(f.pushed()) != 0 {
+	if cur := todoNow(s, todo.ID); cur.Supervision.State == todobook.ReviewNeedsUser || cur.Supervision.Waits != nil || len(f.pushed()) != 0 {
 		t.Fatalf("an indeterminate failure invented an owner action: %+v, pushes=%+v", cur.Supervision, f.pushed())
 	}
 }
@@ -200,7 +201,7 @@ func TestRR10SingleAgentInterruptedRecheck(t *testing.T) {
 		if err != nil || len(replies) != 0 || d1 != 0 || judgeCalls(f)-b2 != 0 || c.Verdict != verdictUnsure || got.Verdict == verdictDone {
 			t.Fatalf("single-agent interrupted recheck: err=%v replies=%d direct=%d recheck=%d judge=%q got=%+v", err, len(replies), d1, judgeCalls(f)-b2, c.Verdict, got)
 		}
-		if cur.Supervision != nil && cur.Supervision.State == reviewPending {
+		if cur.Supervision != nil && cur.Supervision.State == todobook.ReviewPending {
 			t.Fatalf("supervised single-agent task moved to pending_review: %+v", cur.Supervision)
 		}
 	}

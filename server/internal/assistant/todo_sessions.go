@@ -239,7 +239,7 @@ func (s *Service) writeDelayedDoneCreation(ctx context.Context, todoID, machine 
 		}
 	}
 	if target := s.todos.todos[todoID]; target != nil {
-		if startError == "" && target.failedStart() {
+		if startError == "" && target.FailedStart() {
 			recoveredFailed = true
 			s.todos.applyStartFailureLocked(target, nil, "", linkedAt, target.StateRevision+1)
 			s.todos.activeBySession[[2]string{machine, c.SessionID}] = todoID

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -124,10 +125,10 @@ func (s *Service) recheckDigestTo(ctx context.Context, cfg Settings, g supervise
 	if g.TaskResultID != "" {
 		return g.To
 	}
-	if g.To != "" || t.Supervision.assigned() || s.independentFollowup(cfg, g) {
+	if g.To != "" || t.Supervision.Assigned() || s.independentFollowup(cfg, g) {
 		return s.digestTo(ctx, cfg, g)
 	}
-	if !ok || t.Supervision == nil || t.Supervision.Supervisor == "" || t.Supervision.Supervisor == cfg.Main || t.Supervision.state(t) == reviewNeedsUser && g.Kind != sigAllStopped {
+	if !ok || t.Supervision == nil || t.Supervision.Supervisor == "" || t.Supervision.Supervisor == cfg.Main || t.Supervision.StateOf(t) == todobook.ReviewNeedsUser && g.Kind != sigAllStopped {
 		return cfg.Main
 	}
 	switch g.Kind {
@@ -184,7 +185,7 @@ func (s *Service) legacySupervisionAllStaleFor(ctx context.Context, cfg Settings
 	}
 	for _, id := range ids {
 		t, ok := s.todoNow(id)
-		if !ok || t.closedForGood() || (t.Supervision != nil && t.Supervision.assigned() && s.effectiveSupervisor(ctx, cfg, t) != to) {
+		if !ok || t.ClosedForGood() || (t.Supervision != nil && t.Supervision.Assigned() && s.effectiveSupervisor(ctx, cfg, t) != to) {
 			continue
 		}
 		return false
@@ -675,7 +676,7 @@ func (s *Service) noteToldSignals(ctx context.Context, to string, msg relayMsg, 
 	relayID := relayMsgID(to, msg)
 	for _, g := range signals {
 		if g.Kind == sigFailed && !g.Remedying && s.isBackground(ctx, to) && s.independentFollowup(s.settings(ctx), g) {
-			if t, ok := s.todoNow(g.Todo); ok && t.failedStart() && !t.DoneAt.After(g.failedGeneration()) {
+			if t, ok := s.todoNow(g.Todo); ok && t.FailedStart() && !t.DoneAt.After(g.failedGeneration()) {
 				if g.To == to {
 					s.rememberLegacyBackground(to, []superviseSignal{g})
 				}
@@ -723,7 +724,7 @@ func (s *Service) raiseRewound(ctx context.Context, _ string, raw json.RawMessag
 
 // agentAway says the Agent g names is still one of t's, and its computer does not answer. What was listed before it went off is no answer.
 func (s *Service) agentAway(ctx context.Context, t Todo, g superviseSignal) bool {
-	if !slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.active() && a.SessionID == g.Session }) {
+	if !slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.Active() && a.SessionID == g.Session }) {
 		return false
 	}
 	list, _, complete, err := s.sessionsMutedWithCompleteness(ctx, g.Machine)
@@ -736,7 +737,7 @@ func (s *Service) agentAway(ctx context.Context, t Todo, g superviseSignal) bool
 func (s *Service) rewoundEntry(ctx context.Context, g superviseSignal, web string) (prompts.SuperviseEntry, bool, bool) {
 	t, _ := s.todoNow(g.Todo)
 	agents := s.taskAgents(ctx, t)
-	agents = currentTaskAgents(agents, supersededAgents(t, agents))
+	agents = todobook.CurrentTaskAgents(agents, todobook.SupersededAgents(t, agents))
 	if g.Todo == "" { // it is about a direction's own conversation
 		if closed, known := (&directionIdleHost{Base: s, s: s}).Closed(ctx, g.RaisedBy); closed || !known {
 			return prompts.SuperviseEntry{}, false, !known

@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery/deliverytest"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -101,7 +102,7 @@ func TestDeployedWorkKeepsPleaseVerifyWithTheVerdictOnTop(t *testing.T) {
 	f.judge = `{"verdict":"done","reason":"已部署"}`
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	turnWithRecordedDeployment(t, s, f)
-	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	reviewTask(t, s, todo.ID, map[string]any{"verdict": "accepted", "note": "上线了", "checks": completeReviewChecks(todoNow(s, todo.ID))})
 	time.Sleep(6 * testReportDelay)
 	if n := len(cardsWith(posts(), "结论：")); n != 0 {
@@ -125,7 +126,7 @@ func TestReworkOverAsksTheOwnerHowToGoOn(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, todo, posts, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "补了一部分")
-	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool { v.Round = maxReworkRounds; return true }); err != nil {
+	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool { v.Round = todobook.MaxReworkRounds; return true }); err != nil {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(map[string]any{"todo_id": todo.ID, "verdict": "rework", "note": "把深色截图补上，再跑一遍 CI"})
@@ -133,7 +134,7 @@ func TestReworkOverAsksTheOwnerHowToGoOn(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "sent back 2 times") || !strings.Contains(err.Error(), "why_owner") {
 		t.Fatalf("a third rework with no decision: %v", err)
 	}
-	if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending || len(v.Reviews) != 0 || askOf(s, todo.ID) != nil {
+	if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewPending || len(v.Reviews) != 0 || askOf(s, todo.ID) != nil {
 		t.Fatalf("the refused rework changed the task: %+v, ask %+v", v, askOf(s, todo.ID))
 	}
 	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "rework", "note": "把深色截图补上，再跑一遍 CI",
@@ -145,7 +146,7 @@ func TestReworkOverAsksTheOwnerHowToGoOn(t *testing.T) {
 		t.Fatalf("cards %q", cards)
 	}
 	// The recommended option is listed first whatever order the review gave them in.
-	if a := askOf(s, todo.ID); a == nil || len(a.Options) != 2 || a.Options[0].Label != "再返工一轮" || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if a := askOf(s, todo.ID); a == nil || len(a.Options) != 2 || a.Options[0].Label != "再返工一轮" || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("ask %+v", a)
 	}
 }
@@ -184,7 +185,7 @@ func TestDecisionCarriesTheRecommendationAndOKTakesIt(t *testing.T) {
 		t.Fatalf("notes %q", n)
 	}
 	// Decided: the task no longer waits for the owner, so the agent's next stop goes back to the supervisor.
-	if st := todoNow(s, todo.ID).Supervision.State; st == reviewNeedsUser {
+	if st := todoNow(s, todo.ID).Supervision.State; st == todobook.ReviewNeedsUser {
 		t.Fatalf("still waits for the owner: %q", st)
 	}
 	// Taken once: a second "OK" takes nothing more.
@@ -265,7 +266,7 @@ func TestRecommendationCannotReachTheAgentStillRecordsTheAnswer(t *testing.T) {
 	if status != http.StatusAccepted || reply["delivered"] != "pending" {
 		t.Fatalf("the web button: %d %v", status, reply)
 	}
-	if got := askOf(s, todo.ID); got.AcceptedAt.IsZero() || got.Answer == nil || todoNow(s, todo.ID).Supervision.State == reviewNeedsUser {
+	if got := askOf(s, todo.ID); got.AcceptedAt.IsZero() || got.Answer == nil || todoNow(s, todo.ID).Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatalf("answer not settled: %+v", got)
 	}
 	rows, err := database.ListTodoDecisions(ctx, todo.ID, true)
@@ -529,7 +530,7 @@ func TestDecisionAnsweredInWordsStaysDecidedWhenTheSendFails(t *testing.T) {
 				return s.acceptReply(t.Context(), message, choice, false, a.MessageID)
 			},
 			Answered: func() bool {
-				return !askOf(s, todo.ID).AcceptedAt.IsZero() && todoNow(s, todo.ID).Supervision.State != reviewNeedsUser
+				return !askOf(s, todo.ID).AcceptedAt.IsZero() && todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser
 			},
 			Reconcile: func() error {
 				if err := s.ensureTodosLoaded(t.Context()); err != nil {
@@ -553,7 +554,7 @@ func TestFeishuConclusionQuestionGoesToSupervisorWithoutAnswering(t *testing.T) 
 	ev.Message.MessageID, ev.Message.Content = "om_background", `{"text":"能补充一下这个决定的背景吗"}`
 	feishuSay(t, s, f, nil, ev, "")
 	task := todoNow(s, todo.ID)
-	if got := askOf(s, todo.ID); got == nil || !got.AcceptedAt.IsZero() || task.Supervision.State != reviewNeedsUser ||
+	if got := askOf(s, todo.ID); got == nil || !got.AcceptedAt.IsZero() || task.Supervision.State != todobook.ReviewNeedsUser ||
 		task.DoneAt != nil || len(sentToAgent(f)) != before {
 		t.Fatalf("the question changed the decision or sent to the Agent: ask=%+v task=%+v sends=%v", got, task.Supervision, sentToAgent(f))
 	}

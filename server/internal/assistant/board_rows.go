@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -164,7 +165,7 @@ func (s *Service) acceptanceRoundsOf(ctx context.Context, includeReturned bool, 
 			continue
 		}
 		var review *TaskReview
-		if r := triageLatestReview(t.Supervision); t.Supervision.state(t) == reviewUserCheck && r != nil && r.Verdict == reviewAccepted {
+		if r := triageLatestReview(t.Supervision); t.Supervision.StateOf(t) == todobook.ReviewUserCheck && r != nil && r.Verdict == todobook.ReviewAccepted {
 			review = r
 		}
 		out = append(out, awaitingAccept{review: review, todo: id, title: t.Title, machine: a.MachineID, session: a.SessionID, since: a.AskedAt, ask: a, delivery: currentDelivery(t)})

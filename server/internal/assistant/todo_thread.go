@@ -13,9 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-// The chat thread a todo is bound to (#5279, docs/assistant/todos.md "Chat thread").
-type TodoThread = db.TodoThread
-
 const threadFieldMax, threadTitleMax = threadguard.FieldMax, threadguard.TitleMax
 
 func cleanThread(th TodoThread) (TodoThread, error) { return threadguard.CleanThread(th) }

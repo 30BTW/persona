@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -585,7 +586,7 @@ func TestWorkerSignalsGoToTheLeaderAndTheJudgeDoesNotCloseIt(t *testing.T) {
 	if !strings.Contains(m, "登录页布局改好") {
 		t.Errorf("the worker's done_when is not in the message:\n%s", m)
 	}
-	if cur := todoNow(s, w.ID); cur.DoneAt != nil || cur.Supervision.State != reviewPending {
+	if cur := todoNow(s, w.ID); cur.DoneAt != nil || cur.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("the judge closed a supervised worker, or it does not wait for review: %+v %+v", cur, cur.Supervision)
 	}
 	if got := f.notices(); len(got) != 0 {
@@ -640,7 +641,7 @@ func TestTaskLeaderReviewsItsWorkers(t *testing.T) {
 	if got := sendsTo(f, "box", w1.Agents[0].SessionID); len(got) != 1 || !strings.Contains(got[0], "补一个深色模式截图") {
 		t.Fatalf("what the worker was sent: %q", got)
 	}
-	if v := todoNow(s, w1.ID).Supervision; v.State != reviewRework || v.Round != 1 || v.Supervisor != "box/s1" {
+	if v := todoNow(s, w1.ID).Supervision; v.State != todobook.ReviewRework || v.Round != 1 || v.Supervisor != "box/s1" {
 		t.Fatalf("the ledger after a rework: %+v", v)
 	}
 	// accepted: closed by the leader's review, with no card to the user.
@@ -651,7 +652,7 @@ func TestTaskLeaderReviewsItsWorkers(t *testing.T) {
 	s.deploy.forge = &fakeForge{merged: true, sha: mergeSHA}
 	res = review("s1", accept)
 	failSupervisionIf(t, res.IsError || !strings.Contains(res.Content[0].Text, "accepted and closed"), "accepted: %+v", res)
-	if cur := todoNow(s, w2.ID); cur.DoneAt == nil || cur.DoneBy != "review" || cur.Supervision.State != reviewAccepted || cur.Supervision.Supervisor != "box/s1" || triageLatestReview(cur.Supervision).VerifiedDelivery == nil {
+	if cur := todoNow(s, w2.ID); cur.DoneAt == nil || cur.DoneBy != "review" || cur.Supervision.State != todobook.ReviewAccepted || cur.Supervision.Supervisor != "box/s1" || triageLatestReview(cur.Supervision).VerifiedDelivery == nil {
 		t.Fatalf("an accepted worker: %+v %+v", cur, cur.Supervision)
 	}
 	// cancelled: closed, its agent is stopped.
@@ -740,7 +741,7 @@ func TestTaskLeaderNeedsUserGoesToItsOwnSupervisor(t *testing.T) {
 	if len(f.pushed()) != pushes {
 		t.Fatalf("a card or push went to the user: %+v", f.pushed()[pushes:])
 	}
-	if cur := todoNow(s, w.ID); cur.Supervision.State != reviewNeedsUser || cur.Supervision.Supervisor != "box/s1" {
+	if cur := todoNow(s, w.ID); cur.Supervision.State != todobook.ReviewNeedsUser || cur.Supervision.Supervisor != "box/s1" {
 		t.Fatalf("the ledger: %+v", cur.Supervision)
 	}
 	// The main conversation decides with its own task_review; the worker stays the leader's.
@@ -753,14 +754,14 @@ func TestTaskLeaderNeedsUserGoesToItsOwnSupervisor(t *testing.T) {
 
 	// Two reworks, then the third goes up.
 	w2 := planWorker(t, s, f, map[string]any{"title": "改注册页"})
-	for i := 1; i <= maxReworkRounds; i++ {
+	for i := 1; i <= todobook.MaxReworkRounds; i++ {
 		if res := review("s1", map[string]any{"todo_id": w2.ID, "verdict": "rework", "note": "还不够"}); res.IsError {
 			t.Fatalf("rework %d: %+v", i, res)
 		}
 	}
 	res = review("s1", map[string]any{"todo_id": w2.ID, "verdict": "rework", "note": "还是不够"})
 	failSupervisionIf(t, res.IsError || !strings.Contains(res.Content[0].Text, "sent back 2 times already"), "the third rework: %+v", res)
-	if v := todoNow(s, w2.ID).Supervision; v.State != reviewNeedsUser {
+	if v := todoNow(s, w2.ID).Supervision; v.State != todobook.ReviewNeedsUser {
 		t.Fatalf("the ledger after the third rework: %+v", v)
 	}
 }
@@ -809,7 +810,7 @@ func TestTaskLeaderNeedsUserRecommendationRevisionIsNotDeduplicated(t *testing.T
 
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	leaderNeedsUserReview(t, s, id, "do not release; roll back first")
-	if task := todoNow(s, id); task.DoneAt != nil || task.Supervision.State != reviewNeedsUser || len(task.Supervision.Reviews) != 2 {
+	if task := todoNow(s, id); task.DoneAt != nil || task.Supervision.State != todobook.ReviewNeedsUser || len(task.Supervision.Reviews) != 2 {
 		t.Fatalf("second review was not recorded on the same open needs-user task: %+v", task.Supervision)
 	}
 	flushLeaderDecisionDigest(s)
@@ -908,7 +909,7 @@ func TestJudgeDoesNotCloseALeadersWorkerThatPassedItsCheck(t *testing.T) {
 			LastText: "做完了，证据见 PR\n交付：已上线并实测；卡点：无；谁来解：无", UpdatedAt: time.Now()})
 	s.taskTurnEnded(ctx, "box", worker)
 	gotMessage(t, f, "waits for your review")
-	if cur := todoNow(s, w.ID); cur.DoneAt != nil || cur.Supervision.State != reviewPending {
+	if cur := todoNow(s, w.ID); cur.DoneAt != nil || cur.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("the judge closed a leader's worker: %+v %+v", cur, cur.Supervision)
 	}
 }
@@ -1009,13 +1010,13 @@ func TestClosedLeaderRehomesItsWorkers(t *testing.T) {
 	ctx := context.Background()
 	todo := startTaskLeader(t, s, f)
 	w := planWorker(t, s, f, nil)
-	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, w.ID, func(v *Supervision) bool { v.State = reviewPending; return true })))
+	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, w.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true })))
 	if ok, err := s.autoDoneTodo(ctx, todo.ID, "done", time.Now().Add(-time.Minute)); err != nil || !ok {
 		t.Fatalf("closing the leader's task: %v %v", ok, err)
 	}
 	s.rehomeLeaderlessWorkers(ctx)
 	cur := todoNow(s, w.ID)
-	failSupervisionIf(t, cur.Supervision.Supervisor != "conv1" || cur.Supervision.State != reviewPending || cur.DoneAt != nil, "the rehomed worker: %+v %+v", cur, cur.Supervision)
+	failSupervisionIf(t, cur.Supervision.Supervisor != "conv1" || cur.Supervision.State != todobook.ReviewPending || cur.DoneAt != nil, "the rehomed worker: %+v %+v", cur, cur.Supervision)
 	// The conversation can review it, and does not take over a worker whose leader is alive.
 	if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": w.ID, "verdict": "accepted", "note": "测试通过",
 		"checks": completeReviewChecks(todoNow(s, w.ID))}); err != nil {
@@ -1247,7 +1248,7 @@ func TestLeaderSendUnconfirmedLeavesTheTurnUntold(t *testing.T) {
 	ctx := context.Background()
 	startTaskLeader(t, s, f)
 	w := planWorker(t, s, f, nil)
-	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, w.ID, func(v *Supervision) bool { v.State = reviewPending; return true })))
+	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, w.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true })))
 	s.supervise.mu.Lock()
 	s.supervise.init()
 	s.supervise.mu.Unlock()
@@ -1334,7 +1335,7 @@ func checkLeaderRetryDelivery(t *testing.T, status string) {
 	startTaskLeader(t, s, f)
 	w := planWorker(t, s, f, nil)
 	blocked := planWorker(t, s, f, nil)
-	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, w.ID, func(v *Supervision) bool { v.State = reviewPending; return true })))
+	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, w.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true })))
 	s.supervise.mu.Lock()
 	s.supervise.init()
 	s.supervise.mu.Unlock()
@@ -1510,14 +1511,14 @@ func TestNeedsUserFromTaskLeaderIsReviewedByMain(t *testing.T) {
 	if res, err := review("conv1", map[string]any{"todo_id": w.ID, "verdict": "rework", "note": "只改登录页"}); err != nil || !strings.Contains(res, "Rework round 1") {
 		t.Fatalf("main's rework: %s %v", res, err)
 	}
-	if cur := todoNow(s, w.ID); cur.Supervision.Supervisor != "box/s1" || cur.Supervision.State != reviewRework {
+	if cur := todoNow(s, w.ID); cur.Supervision.Supervisor != "box/s1" || cur.Supervision.State != todobook.ReviewRework {
 		t.Fatalf("main took the worker over, or its state: %+v", cur.Supervision)
 	}
 	if res, err := review("conv1", map[string]any{"todo_id": w.ID, "verdict": "accepted", "note": "好了",
 		"checks": completeReviewChecks(todoNow(s, w.ID))}); err != nil || !strings.Contains(res, "accepted and closed") {
 		t.Fatalf("main's accepted: %s %v", res, err)
 	}
-	if cur := todoNow(s, w.ID); cur.DoneAt == nil || cur.Supervision.State != reviewAccepted || cur.Supervision.Supervisor != "box/s1" {
+	if cur := todoNow(s, w.ID); cur.DoneAt == nil || cur.Supervision.State != todobook.ReviewAccepted || cur.Supervision.Supervisor != "box/s1" {
 		t.Fatalf("the accepted worker: %+v %+v", cur, cur.Supervision)
 	}
 

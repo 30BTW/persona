@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace/boardtest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
@@ -57,7 +58,7 @@ func TestTodosV2BoardProjectionSeparatesStatusFromAttention(t *testing.T) {
 		{Todo: Todo{ID: "cancelled", DoneAt: &at}, View: &assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseDone, Section: assistantwire.TodoListSectionDone, Reason: assistantwire.TodoReasonCanceled}},
 		{Todo: Todo{ID: "fresh-cancellation", DoneAt: &at, CancelledAt: &at}, View: &assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseDone, Section: assistantwire.TodoListSectionJustFinished, Reason: assistantwire.TodoReasonClosedUnseen}},
 		{Todo: Todo{ID: "done", DoneAt: &at}, View: &assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseDone, Section: assistantwire.TodoListSectionDone}},
-		{Todo: Todo{ID: "review", Supervision: &Supervision{State: reviewPending}}, View: &assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWorking, Section: assistantwire.TodoListSectionWorking}},
+		{Todo: Todo{ID: "review", Supervision: &Supervision{State: todobook.ReviewPending}}, View: &assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWorking, Section: assistantwire.TodoListSectionWorking}},
 		{Todo: Todo{ID: "working"}, View: &assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWorking, Section: assistantwire.TodoListSectionWorking}},
 		{Todo: Todo{ID: "waiting"}, View: &assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWaiting, Section: assistantwire.TodoListSectionWaiting}},
 	}
@@ -230,14 +231,14 @@ func TestTodosV2BoardFilesUnseenDeliveriesUnderDone(t *testing.T) {
 		}
 		return &d
 	}
-	accepted := &projection.Supervision{Supervisor: "conv_main", State: reviewAccepted}
+	accepted := &projection.Supervision{Supervisor: "conv_main", State: todobook.ReviewAccepted}
 	facts := []projection.Facts{
 		{ID: "todo_recent", CreatedAt: recent, UpdatedAt: recent, DoneAt: &recent, DoneBy: db.DoneByReview,
 			Supervision: accepted, Canonical: display("todo_recent", db.TodoStateRow{Legacy: db.TodoStateLegacy{DoneAt: &recent, DoneBy: db.DoneByReview}})},
 		{ID: "todo_old", CreatedAt: old, UpdatedAt: old, DoneAt: &old, DoneBy: db.DoneByReview,
 			Supervision: accepted, Canonical: display("todo_old", db.TodoStateRow{Legacy: db.TodoStateLegacy{DoneAt: &old, DoneBy: db.DoneByReview}})},
 		{ID: "todo_decision", CreatedAt: old, UpdatedAt: askedAt,
-			Supervision: &projection.Supervision{State: reviewNeedsUser},
+			Supervision: &projection.Supervision{State: todobook.ReviewNeedsUser},
 			Ask:         &projection.Ask{AskedAt: askedAt, Outcome: acceptance.OutcomeDecide, Question: "Which date works?", Verdict: "Confirm the workshop date"},
 			Canonical: display("todo_decision", db.TodoStateRow{State: db.TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_owner",
 				AskID: projection.DecisionAskID(askedAt), CanWait: &canWait}})},
@@ -323,12 +324,12 @@ func TestTodoProjectionExternalActivityGolden(t *testing.T) {
 func TestTodoProjectionReviewVerdictGolden(t *testing.T) {
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	accepted := now.Add(-time.Hour)
-	ledger := &Supervision{State: reviewAccepted, Reviews: []TaskReview{{At: accepted, Verdict: reviewAccepted}}}
+	ledger := &Supervision{State: todobook.ReviewAccepted, Reviews: []TaskReview{{At: accepted, Verdict: todobook.ReviewAccepted}}}
 	row := Todo{ID: "todo_reopened", CreatedAt: accepted, UpdatedAt: now, ReopenedAt: &now, Supervision: ledger}
 	if got := snapshotDoneRule(row, nil, nil, nil, now, time.UTC); got != ruleAccepted {
 		t.Fatalf("reopened acceptance: %s", got)
 	}
-	ledger.Reviews = append(ledger.Reviews, TaskReview{At: now, Verdict: reviewRework})
+	ledger.Reviews = append(ledger.Reviews, TaskReview{At: now, Verdict: todobook.ReviewRework})
 	if got := snapshotDoneRule(row, nil, nil, nil, now, time.UTC); got != ruleRest {
 		t.Fatalf("newer rework verdict: %s", got)
 	}

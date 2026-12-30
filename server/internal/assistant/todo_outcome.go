@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/todo/visual"
@@ -292,7 +293,7 @@ func (s *Service) outcomeClose(t Todo, doneAt time.Time) outcomeClose {
 		return out
 	}
 	r := v.Reviews[len(v.Reviews)-1]
-	if r.Verdict != reviewAccepted || !current(r.At) {
+	if r.Verdict != todobook.ReviewAccepted || !current(r.At) {
 		return out
 	}
 	out.Accepted = true

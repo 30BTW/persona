@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/prfacts"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -55,7 +56,7 @@ func (s *Service) routePREvent(ctx context.Context, t Todo, ev prRoutedEvent, he
 	}
 	if !found {
 		d := prEventDelivery{Event: ev}
-		if held != nil && externalParkPRURL(held) == triageNormalizePRURL(ev.PRURL) {
+		if held != nil && todobook.ExternalParkPRURL(held) == triageNormalizePRURL(ev.PRURL) {
 			d.ParkAt = held.At
 		}
 		if needsUserWakeEligible(t) {
@@ -124,7 +125,7 @@ func (s *Service) dispatchPREvent(ctx context.Context, box todoruntime.Outbox, e
 		}
 	}
 	if valid && d.Event.Inbox && d.Event.Kind == prEventKindCIFailure {
-		valid, err = s.verifyInboxCI(ctx, box, d.Event, prFacts(t, d.Event.PRURL).FailureEpisodeAt)
+		valid, err = s.verifyInboxCI(ctx, box, d.Event, todobook.PrFacts(t, d.Event.PRURL).FailureEpisodeAt)
 		if err != nil {
 			return prRouteAnswer{}, err
 		}
@@ -202,7 +203,7 @@ func (s *Service) prEventTarget(ctx context.Context, d prEventDelivery) (Todo, b
 		return t, false, nil
 	}
 	if !ev.ParkAt.IsZero() {
-		p := todoParking(t)
+		p := todobook.TodoParking(t)
 		if p == nil || !p.At.Equal(ev.ParkAt) || needsUserWakeEligible(t) {
 			return t, false, nil
 		}
@@ -215,14 +216,14 @@ func (s *Service) prEventTarget(ctx context.Context, d prEventDelivery) (Todo, b
 		return t, false, err
 	}
 	if !d.ParkAt.IsZero() && ev.Kind != prEventKindCIFailure {
-		p := todoParking(t)
-		if p != nil && p.At.Equal(d.ParkAt) && externalParkPRURL(p) == triageNormalizePRURL(ev.PRURL) {
+		p := todobook.TodoParking(t)
+		if p != nil && p.At.Equal(d.ParkAt) && todobook.ExternalParkPRURL(p) == triageNormalizePRURL(ev.PRURL) {
 			f := p.ExternalPR
 			return t, f == nil || ev.CheckedAt.After(f.CheckedAt) || f.State == "open" && f.HeadOID == ev.HeadSHA, nil
 		}
 	}
 	if !ev.ParkAt.IsZero() {
-		p := prFacts(t, ev.PRURL)
+		p := todobook.PrFacts(t, ev.PRURL)
 		if p == nil || p.HeadOID != ev.HeadSHA {
 			return t, false, nil
 		}
@@ -239,7 +240,7 @@ func (s *Service) prEventTarget(ctx context.Context, d prEventDelivery) (Todo, b
 		p := s.prFeedbackBinding(t, ev.PRURL)
 		return t, p != nil && (ev.followsPRDiscussion() || p.HeadOID == ev.HeadSHA), nil
 	}
-	p := prFacts(t, ev.PRURL)
+	p := todobook.PrFacts(t, ev.PRURL)
 	if p == nil || p.State != "open" || p.HeadOID != ev.HeadSHA {
 		return t, false, nil
 	}
@@ -366,15 +367,15 @@ func (s *Service) routePREvents(ctx context.Context, t Todo, cur stages.TodoStag
 		switch {
 		case ev.Kind == prEventKindMerged || ev.Kind == prEventKindClosed:
 			routes.terminal, routes.terminalFallback = answer.cause == nil, answer.fallback
-			if answer.cause != nil && (parkPREvent(held) == prEventMerged && status.State == "closed" ||
-				externalParkPRURL(held) == "" && !parkPRsResolved(t, held, status.URL, nil)) {
+			if answer.cause != nil && (todobook.ParkPREvent(held) == prEventMerged && status.State == "closed" ||
+				todobook.ExternalParkPRURL(held) == "" && !parkPRsResolved(t, held, status.URL, nil)) {
 				if err := s.queuePRFallback(ctx, t, ev, answer); err != nil {
 					return routes, err
 				}
 			}
 		case ev.Kind == prEventKindConflict:
 			routes.conflict, routes.conflictFallback = answer.cause == nil, answer.fallback
-		case ev.Kind == prEventKindReview && (parkReviewChangeRequested(held, status) || externalParkPRURL(held) != "" && status.SubmittedReview.ID > 0 && parkPREvent(held) == prEventTerminalOrReview):
+		case ev.Kind == prEventKindReview && (parkReviewChangeRequested(held, status) || todobook.ExternalParkPRURL(held) != "" && status.SubmittedReview.ID > 0 && todobook.ParkPREvent(held) == prEventTerminalOrReview):
 			routes.review, routes.reviewFallback = answer.cause == nil, answer.fallback
 		case answer.cause != nil:
 			if err := s.queuePRFallback(ctx, t, ev, answer); err != nil {
@@ -421,7 +422,7 @@ func (s *Service) readInboxCI(ctx context.Context, match []string) (stages.TodoP
 }
 
 func (s *Service) verifyInboxCI(ctx context.Context, box todoruntime.Outbox, ev prRoutedEvent, episode time.Time) (bool, error) {
-	match := ciPRURL.FindStringSubmatch(ev.PRURL)
+	match := todobook.CiPRURL.FindStringSubmatch(ev.PRURL)
 	if match == nil {
 		return true, nil
 	}

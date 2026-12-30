@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -134,7 +135,7 @@ func (s *Service) isSupersededWorkspaceOrphanWithKey(ctx context.Context, machin
 			return false
 		}
 	}
-	return (t.DoneAt != nil && !t.failedStart()) || len(activeTodoAgents(t)) > 0
+	return (t.DoneAt != nil && !t.FailedStart()) || len(activeTodoAgents(t)) > 0
 }
 
 // ---- agent_interrupt ----
@@ -933,7 +934,7 @@ func (s *Service) openTodoOfAgent(mid, sid string) (Todo, bool) {
 	s.todos.mu.RLock()
 	defer s.todos.mu.RUnlock()
 	t := s.todos.todos[s.todos.activeBySession[[2]string{mid, sid}]]
-	if t == nil || t.DoneAt != nil && !t.followUpStartFailed() {
+	if t == nil || t.DoneAt != nil && !t.FollowUpStartFailed() {
 		return Todo{}, false
 	}
 	return copyTodoLocked(t), true
@@ -1098,20 +1099,20 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 				waiting = "" // A clipped declaration cannot authorize a wait.
 			}
 		}
-		if at, ok := reportedWaitDeadline(waiting, now, s.location(ctx)); ok && reportedTimedAction(waiting, now, s.location(ctx)) && !closeoutOwnPRWork.MatchString(waiting) && (a.Kind == upReportBlocked || reportedWaitIntent(waiting)) {
+		if at, ok := reportedWaitDeadline(waiting, now, s.location(ctx)); ok && reportedTimedAction(waiting, now, s.location(ctx)) && !todobook.CloseoutOwnPRWork.MatchString(waiting) && (a.Kind == upReportBlocked || reportedWaitIntent(waiting)) {
 			a.Wait = &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitDate, Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetTime, Ref: at.Format(time.RFC3339)}, Reason: knowledge.ClipBytes(oneLine(waiting), 600), Until: at}
-		} else if deployment := reportedDeploymentWait(waiting); deployment != nil {
+		} else if deployment := todobook.ReportedDeploymentWait(waiting); deployment != nil {
 			candidate := &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Ref: deployment.Commit}, Reason: knowledge.ClipBytes(oneLine(waiting), 600)}
-			if runtimeDeploymentWait(candidate) == nil {
+			if todobook.RuntimeDeploymentWait(candidate) == nil {
 				deploymentNote := " [wait until local_hub nwverse/persona contains commit " + deployment.Commit + "]"
 				candidate.Reason = knowledge.ClipBytes(oneLine(waiting), 600-len(deploymentNote)) + deploymentNote
-				if runtimeDeploymentWait(candidate) == nil {
+				if todobook.RuntimeDeploymentWait(candidate) == nil {
 					// A byte cut can leave a partial repository token in the prose.
 					candidate.Reason = deploymentNote
 				}
 			}
 			a.Wait = candidate
-		} else if source := closeoutPRSource(waiting + "\n" + strings.Join(a.Evidence, "\n")); source != "" && upstreamCloseout(waiting) && !closeoutOwnPRWork.MatchString(waiting) && !containsAny(strings.ToLower(waiting), []string{
+		} else if source := closeoutPRSource(waiting + "\n" + strings.Join(a.Evidence, "\n")); source != "" && upstreamCloseout(waiting) && !todobook.CloseoutOwnPRWork.MatchString(waiting) && !containsAny(strings.ToLower(waiting), []string{
 			"owner decision", "user decision", "owner approval", "user approval", "\u7528\u6237\u51b3\u5b9a", "\u7528\u6237\u6279\u51c6", "\u7528\u6237\u62cd\u677f"}) { // i18n-ignore: literal Agent owner-action inputs.
 			a.Wait = &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetPR, Ref: source}, Reason: knowledge.ClipBytes(oneLine(waiting), 600)}
 		}
@@ -1175,7 +1176,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		}
 	}()
 	if a.ReportID != "" {
-		receiptKey, previous, finish, err := supervisequeue.BeginReport(ctx, s.store(), t.ID, machine, session, string(a.ReportID), a.ReportTask, a.ReportedAt, taskRepositoryAgentLinkedAt(t, machine, session))
+		receiptKey, previous, finish, err := supervisequeue.BeginReport(ctx, s.store(), t.ID, machine, session, string(a.ReportID), a.ReportTask, a.ReportedAt, todobook.TaskRepositoryAgentLinkedAt(t, machine, session))
 		if finish == nil {
 			return previous, err
 		}
@@ -1223,7 +1224,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		}
 	}
 	if a.Kind == upReportDone {
-		if err := gate.RequireReport(readonly && supervised, t.Supervision != nil && !t.Supervision.Investigation.unreportedEmpty(), a.Findings != nil); err != nil {
+		if err := gate.RequireReport(readonly && supervised, t.Supervision != nil && !t.Supervision.Investigation.UnreportedEmpty(), a.Findings != nil); err != nil {
 			return "", err
 		}
 	}
@@ -1334,8 +1335,8 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	immediate := supervisorWait
 	var block *stages.TaskRuntimeBlock
 	if blocked {
-		block, immediate = newTaskRuntimeBlock(t, SessionRef{MachineID: machine, SessionID: session}, a.Wait, a.PR, text, now)
-		if a.Wait == nil && phase == "" && a.PR == "" && taskRepositoryAgentLinkedAt(t, machine, session).IsZero() {
+		block, immediate = todobook.NewTaskRuntimeBlock(t, SessionRef{MachineID: machine, SessionID: session}, a.Wait, a.PR, text, now)
+		if a.Wait == nil && phase == "" && a.PR == "" && todobook.TaskRepositoryAgentLinkedAt(t, machine, session).IsZero() {
 			block = nil // A legacy assignment without a link timestamp still gets the immediate report.
 		}
 		if a.Wait == nil && (phase == assistantwire.TaskPhaseWaiting || t.Phase == assistantwire.TaskPhaseWaiting) {
@@ -1344,7 +1345,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	}
 	if !blocked && phase == assistantwire.TaskPhaseWaiting && a.Wait != nil && a.Wait.WaitingOn == assistantwire.WaitExternal {
 		// Keep the reporter/deadline for progress waits too. The report remains
-		block, _ = newTaskRuntimeBlock(t, SessionRef{MachineID: machine, SessionID: session}, a.Wait, a.PR, text, now)
+		block, _ = todobook.NewTaskRuntimeBlock(t, SessionRef{MachineID: machine, SessionID: session}, a.Wait, a.PR, text, now)
 	}
 	if err := s.recordTaskRuntimeReport(ctx, t, machine, session, a.Kind, phase, a.Wait, a.PR, block, now); err != nil {
 		if a.PR != "" {
@@ -1493,7 +1494,7 @@ func (s *Service) reportLater(ctx context.Context, t Todo, machine, session, tex
 func (s *Service) isSpawnedSubagentWithActivePrimary(t Todo, machine, session string) bool {
 	machine = s.canonical(machine)
 	return spawnedCaller(t, machine, session) && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-		return a.active() && a.Source != sourceSpawned && (a.SessionID != session || a.MachineID != machine)
+		return a.Active() && a.Source != sourceSpawned && (a.SessionID != session || a.MachineID != machine)
 	})
 }
 
@@ -1513,11 +1514,11 @@ func (s *Service) reportNowSignal(ctx context.Context, t Todo, machine, session,
 	// A goal continuation can retain the previous wait at turn start. Retire it before waking the supervisor.
 	if done && current.Supervision != nil && current.Supervision.Waits != nil {
 		if _, _, err := s.updateSupervisionGuardedAt(ctx, t.ID, taskapp.MaxTime(now, current.Supervision.UpdatedAt), func(cur Todo) bool {
-			return cur.Phase != assistantwire.TaskPhaseWaiting && !taskRepositoryAgentLinkedAt(cur, machine, session).IsZero() &&
+			return cur.Phase != assistantwire.TaskPhaseWaiting && !todobook.TaskRepositoryAgentLinkedAt(cur, machine, session).IsZero() &&
 				!spawnedCaller(cur, machine, session) && !s.accept.DecisionPending(cur.ID, taskFacts(cur)) &&
 				!taskapp.PendingOwnerQuestion(cur.ID, s.pendingQuestions())
 		}, func(v *Supervision) bool {
-			w, work := v.Waits, v.ownerSessionWork(machine, session)
+			w, work := v.Waits, v.OwnerSessionWork(machine, session)
 			if w == nil || work == nil || v.UpdatedAt.After(current.Supervision.UpdatedAt) ||
 				!taskapp.DoneSupersedesOwnerWait(v.State, w.InteractionID, w.At, work.AssignedAt, v.FollowedUpAt, now) {
 				return false
@@ -1558,12 +1559,12 @@ func (s *Service) reportNowSignal(ctx context.Context, t Todo, machine, session,
 			if g.NotBefore.Before(until) {
 				g.NotBefore = until
 			}
-			autoReviewSuffix = codereview.FormatReportDoneSuffix(a.viewInput(t.ID, now.UTC()), fallback)
+			autoReviewSuffix = codereview.FormatReportDoneSuffix(a.ViewInput(t.ID, now.UTC()), fallback)
 		}
 	}
 	// Publish the worker and report time before the wake can reach a supervisor
 	// that immediately checks whether this turn is settled enough to park.
-	progress := TaskProgress{Evidence: append([]string(nil), evidence...), Kind: effectiveKind, Step: step, Steps: steps, Text: clip(oneLine(text), 200), At: now.UTC(), machine: s.canonical(machine), session: session}
+	progress := TaskProgress{Evidence: append([]string(nil), evidence...), Kind: effectiveKind, Step: step, Steps: steps, Text: clip(oneLine(text), 200), At: now.UTC(), Machine: s.canonical(machine), Session: session}
 	if text != progress.Text {
 		progress.Detail = text
 	}
@@ -1587,7 +1588,7 @@ func (s *Service) reportNowSignal(ctx context.Context, t Todo, machine, session,
 	if noted {
 		s.goReportLine(t, progress.At, effectiveKind, text) // off the tool call: it answers right away
 	}
-	if !current.hasTaskRuntime() {
+	if !current.HasTaskRuntime() {
 		s.advanceTaskReply(ctx, t, machine, session, strings.Join(append([]string{text}, evidence...), "\n"))
 	}
 	// What it asks, what blocks it and its finish show in the supervisor's conversation too, so the user can follow

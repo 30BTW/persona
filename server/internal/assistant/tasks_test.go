@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"net/http"
 	"os"
@@ -487,13 +488,13 @@ func TestWhichClosedTaskReopens(t *testing.T) {
 	failed := task(db.DoneByAuto, s1)
 	failed.StartError = "no such launcher"
 	accepted := task(db.DoneByReview, s1)
-	accepted.Supervision = &Supervision{State: reviewAccepted}
+	accepted.Supervision = &Supervision{State: todobook.ReviewAccepted}
 	legacyCancelled := task(db.DoneByReview, s1)
-	legacyCancelled.Supervision = &Supervision{State: reviewCancelled}
+	legacyCancelled.Supervision = &Supervision{State: todobook.ReviewCancelled}
 	handedOn := task(db.DoneByReview, s1) // its supervision moved to conv2
-	handedOn.Supervision = &Supervision{Supervisor: "conv2", State: reviewAccepted}
+	handedOn.Supervision = &Supervision{Supervisor: "conv2", State: todobook.ReviewAccepted}
 	planned := task(db.DoneByReview, s1) // its plan started the agent
-	planned.PlanID, planned.Supervision = "plan_1", &Supervision{State: reviewAccepted}
+	planned.PlanID, planned.Supervision = "plan_1", &Supervision{State: todobook.ReviewAccepted}
 	for _, c := range []struct {
 		name  string
 		todos []Todo
@@ -589,7 +590,7 @@ func TestAcceptedTaskReopensOnlyForItsOwnWork(t *testing.T) {
 	accept := func() {
 		done := time.Now()
 		putTodo(s, Todo{ID: "todo_a", Title: "写方案", Origin: "conv1", CreatedAt: done.Add(-time.Hour), DoneAt: &done,
-			DoneBy: db.DoneByReview, Supervision: &Supervision{Supervisor: "conv1", State: reviewAccepted},
+			DoneBy: db.DoneByReview, Supervision: &Supervision{Supervisor: "conv1", State: todobook.ReviewAccepted},
 			Agents: []TodoAgent{{MachineID: "box", SessionID: sid}}})
 		s.todos.mu.Lock()
 		delete(s.todos.activeBySession, [2]string{"box", sid}) // closed again: as setTodoRow does

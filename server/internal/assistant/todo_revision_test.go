@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -32,7 +33,7 @@ func TestTodosListKeepsItsSettingsSnapshotDuringSLAChange(t *testing.T) {
 			s.todos.mu.Lock()
 			s.todos.todos["todo_pending"] = &Todo{ID: "todo_pending", Title: "Ready for review",
 				CreatedAt: pendingAt.Add(-time.Hour), UpdatedAt: pendingAt, Origin: "conv_main",
-				Supervision: &Supervision{State: reviewPending, PendingSince: &pendingAt, UpdatedAt: pendingAt}}
+				Supervision: &Supervision{State: todobook.ReviewPending, PendingSince: &pendingAt, UpdatedAt: pendingAt}}
 			s.todos.mu.Unlock()
 			setSettings(t, s, func(v *Settings) { v.TodosV2PendingReviewSLAHours = new(hours) })
 			s.viewBook.SetClockForTest(func() time.Time { return now }, clock.After)

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -139,7 +140,7 @@ func TestAgentTurnDuringNeedsUserWakesSupervisor(t *testing.T) {
 		}
 		return false
 	})
-	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.State != reviewNeedsUser {
+	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("the turn changed the task: done=%v state=%q", got.DoneAt, got.Supervision.State)
 	}
 	if a := askOf(s, todo.ID); a == nil || !a.AcceptedAt.IsZero() || a.Superseded || !a.AskedAt.Equal(beforeAsk.AskedAt) {
@@ -179,7 +180,7 @@ func TestNeedsUserTurnKeepsTheOpenDecision(t *testing.T) {
 	holdDigest(s)
 	s.superviseJudged(t.Context(), todo, time.Now(), turns.TaskDoneCheck{Verdict: turns.VerdictNeedsUser, Reason: "The owner still needs to decide."}, nil)
 	current := todoNow(s, todo.ID)
-	if current.Supervision.State != reviewNeedsUser || current.Supervision.Waits != nil || listedAsk(t, s, todo.ID) == nil {
+	if current.Supervision.State != todobook.ReviewNeedsUser || current.Supervision.Waits != nil || listedAsk(t, s, todo.ID) == nil {
 		t.Fatal("the owner decision was replaced by a new wait")
 	}
 	s.supervise.mu.Lock()

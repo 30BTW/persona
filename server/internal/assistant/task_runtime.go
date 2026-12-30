@@ -8,9 +8,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
-	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -29,33 +29,20 @@ func waitsForSupervisor(t Todo, w *assistantwire.TaskWaitState) bool {
 
 func runtimeWaitPR(ref string) (string, bool) { return taskapp.RuntimeWaitPR(ref) }
 
-// Bound PRs and GitHub issues have an existing provider observation path.
-func runtimeWaitSource(t Todo, w *assistantwire.TaskWaitState) string {
-	ref, _ := runtimeWaitPR(w.Target.Ref)
-	for _, u := range polledPRs(t) {
-		if sameReplyPR(u, ref) {
-			return u
-		}
-	}
-	return githubIssueURL(w.Target.Ref)
-}
-
-func (t Todo) hasTaskRuntime() bool { return t.Phase != "" || t.WaitState != nil }
-
 func isObservedRuntimeWait(t Todo, wait *assistantwire.TaskWaitState, observedFlag bool) bool {
 	return observedFlag || wait != nil && wait.WaitingOn == assistantwire.WaitExternal &&
-		(runtimeWaitSource(t, wait) != "" || runtimeDeploymentWait(wait) != nil)
+		(todobook.RuntimeWaitSource(t, wait) != "" || todobook.RuntimeDeploymentWait(wait) != nil)
 }
 
 func applyRuntime(st stages.TodoStage, t *Todo) {
-	t.Phase, t.WaitState, t.runtimeAt = st.Phase, st.WaitState, st.RuntimeAt
-	t.runtimeObservedWait, t.runtimeBlock = st.ObservedWait, st.BlockedReport
-	t.mergeTrain = st.MergeTrain
+	t.Phase, t.WaitState, t.RuntimeAt = st.Phase, st.WaitState, st.RuntimeAt
+	t.RuntimeObservedWait, t.RuntimeBlock = st.ObservedWait, st.BlockedReport
+	t.MergeTrain = st.MergeTrain
 }
 
 func sameTaskRuntime(a, b Todo) bool {
-	return a.Phase == b.Phase && a.runtimeObservedWait == b.runtimeObservedWait &&
-		a.runtimeAt.Equal(b.runtimeAt) && taskapp.SameTaskWait(a.WaitState, b.WaitState) && stages.SameBlock(a.runtimeBlock, b.runtimeBlock)
+	return a.Phase == b.Phase && a.RuntimeObservedWait == b.RuntimeObservedWait &&
+		a.RuntimeAt.Equal(b.RuntimeAt) && taskapp.SameTaskWait(a.WaitState, b.WaitState) && stages.SameBlock(a.RuntimeBlock, b.RuntimeBlock)
 }
 
 func taskRuntimeWork(t Todo, lang i18n.Lang) *proto.WorkState {
@@ -67,7 +54,7 @@ func (s *Service) recordTaskRuntimeReport(ctx context.Context, t Todo, machine, 
 	// Goal continuations can keep a wait at turn start. A primary agent reporting
 	// resumed or finished work supersedes its declaration, not a provider's wait.
 	if phase == "" && wait == nil && t.Phase == assistantwire.TaskPhaseWaiting &&
-		!isObservedRuntimeWait(t, t.WaitState, t.runtimeObservedWait) && !s.isSpawnedSubagentWithActivePrimary(t, machine, session) {
+		!isObservedRuntimeWait(t, t.WaitState, t.RuntimeObservedWait) && !s.isSpawnedSubagentWithActivePrimary(t, machine, session) {
 		switch kind {
 		case upReportProgress:
 			phase = assistantwire.TaskPhaseWorking
@@ -75,7 +62,7 @@ func (s *Service) recordTaskRuntimeReport(ctx context.Context, t Todo, machine, 
 			phase = assistantwire.TaskPhaseDone
 		}
 	}
-	if phase == "" && deliveryPR == "" && block == nil && t.hasTaskRuntime() {
+	if phase == "" && deliveryPR == "" && block == nil && t.HasTaskRuntime() {
 		return nil
 	}
 	var initial assistantwire.TaskPhase
@@ -108,12 +95,12 @@ func (s *Service) recordTaskRuntimeReport(ctx context.Context, t Todo, machine, 
 	report := stages.NewReport(phase, initial, wait, block, pr, at)
 	changed, err := s.changeTaskRuntime(ctx, t.ID, func(current *Todo, f stages.Follower) (bool, error) {
 		return s.stages().RecordReport(ctx, t.ID, report, in, func() (unobserved bool, err error) {
-			if linked := taskRepositoryAgentLinkedAt(t, machine, session); linked.IsZero() ||
-				!taskRepositoryAgentLinkedAt(*current, machine, session).Equal(linked) ||
+			if linked := todobook.TaskRepositoryAgentLinkedAt(t, machine, session); linked.IsZero() ||
+				!todobook.TaskRepositoryAgentLinkedAt(*current, machine, session).Equal(linked) ||
 				current.ReopenedAt != nil && at.Before(*current.ReopenedAt) {
 				return false, errors.New("the task changed while recording the report")
 			}
-			return wait != nil && runtimeWaitSource(*current, wait) == "" && runtimeDeploymentWait(wait) == nil && !sameReplyPR(pr, wait.Target.Ref), nil
+			return wait != nil && todobook.RuntimeWaitSource(*current, wait) == "" && todobook.RuntimeDeploymentWait(wait) == nil && !sameReplyPR(pr, wait.Target.Ref), nil
 		}, f)
 	})
 	if err == nil && changed && wait != nil && (wait.WaitingOn == assistantwire.WaitExternal || wait.WaitingOn == assistantwire.WaitDate) {
@@ -181,7 +168,7 @@ func (s *Service) changeTaskRuntime(ctx context.Context, id string, change func(
 	if err != nil || !changed {
 		return false, err
 	}
-	if !current.Cancelled() && current.ItemType != db.ItemTypePersonal && !current.isConcern() && !isAskTodo(current.ID) {
+	if !current.Cancelled() && current.ItemType != db.ItemTypePersonal && !current.IsConcern() && !isAskTodo(current.ID) {
 		if ev := runtimeProgress(current, before, after); ev.Valid() {
 			defer s.notifyInboxTaskProgress(ev)
 		}
@@ -280,10 +267,4 @@ func (s *Service) staleRuntimeExternalWork(machine, session string, w proto.Work
 	}
 	t := s.todos.todos[id]
 	return agentdelivery.IsZombieRuntimeExternalWait(w, t != nil && t.DoneAt == nil && t.Phase == assistantwire.TaskPhaseWaiting && t.WaitState != nil)
-}
-
-func (t Todo) waitReportedInTurn(items []proto.Item) bool {
-	_, last := splitLastTurn(items)
-	reply := turnread.ReplyItem(last)
-	return taskapp.WaitReportedInTurn(t.Phase, t.WaitState, t.runtimeAt, last, turnread.ReplyText(reply.Text, reply.FullSize > 0), reply.FullSize)
 }

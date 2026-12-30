@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"slices"
 	"strings"
 	"sync"
@@ -430,18 +431,15 @@ func (s *Service) setOrchestrationPolicy(ctx context.Context, raw json.RawMessag
 	}), nil
 }
 
-func validMaxReworkRounds(n int) bool { return n >= 1 && n <= maxTotalReworkRounds }
-func effectiveMaxReworkRounds(n int) int {
-	return autonomy.EffectiveMaxReworkRounds(n, maxReworkRounds, maxTotalReworkRounds)
-}
+func validMaxReworkRounds(n int) bool { return n >= 1 && n <= todobook.MaxTotalReworkRounds }
 func maxReworkRoundsOf(v Settings) int {
-	return effectiveMaxReworkRounds(autonomy.ReworkRounds(v.Permissions.SavedPolicy(), v.MaxReworkRounds))
+	return todobook.EffectiveMaxReworkRounds(autonomy.ReworkRounds(v.Permissions.SavedPolicy(), v.MaxReworkRounds))
 }
 func (s *Service) maxReworkRounds(ctx context.Context) int { return maxReworkRoundsOf(s.settings(ctx)) }
 
 func (s *Service) setMaxReworkRounds(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 	before := s.maxReworkRounds(ctx)
-	next, unchanged, savedMsg, cardFn, err := autonomy.MaxReworkRoundsChange(raw, before, maxTotalReworkRounds, maxReworkRoundsKey, s.store() != nil)
+	next, unchanged, savedMsg, cardFn, err := autonomy.MaxReworkRoundsChange(raw, before, todobook.MaxTotalReworkRounds, maxReworkRoundsKey, s.store() != nil)
 	if err != nil || unchanged {
 		return &ownChange{summary: savedMsg}, err
 	}
@@ -548,9 +546,9 @@ func (s *Service) collectSupervisorBacklog(ctx context.Context, self, excludeTod
 	s.todos.mu.RLock()
 	var candidates []Todo
 	for _, todo := range s.todos.todos {
-		if todo == nil || todo.ID == excludeTodoID || todo.DoneAt != nil || todo.Cancelled() || todo.isConcern() || todo.StartError != "" ||
-			(todo.SomedayUntil != nil && todo.SomedayUntil.After(now)) || todoHasActiveAgent(*todo) ||
-			(todo.Supervision != nil && (todo.Supervision.parking() != nil || todo.Supervision.State == reviewNeedsUser || todo.Supervision.Waits != nil)) ||
+		if todo == nil || todo.ID == excludeTodoID || todo.DoneAt != nil || todo.Cancelled() || todo.IsConcern() || todo.StartError != "" ||
+			(todo.SomedayUntil != nil && todo.SomedayUntil.After(now)) || todobook.TodoHasActiveAgent(*todo) ||
+			(todo.Supervision != nil && (todo.Supervision.Parking() != nil || todo.Supervision.State == todobook.ReviewNeedsUser || todo.Supervision.Waits != nil)) ||
 			!todoMatchesSupervisorDirection(*todo, self, taskDir, leaders) {
 			continue
 		}
@@ -596,7 +594,7 @@ func (s *Service) supervisorBacklogHint(ctx context.Context, self, closedTodoID 
 }
 
 func (s *Service) supervisorBacklogHintOnWait(ctx context.Context, self, todoID, verdict string) string {
-	if !s.autonomousOrchestration(ctx) || strings.TrimSpace(self) == "" || (verdict != reviewParked && verdict != reviewNeedsUser) {
+	if !s.autonomousOrchestration(ctx) || strings.TrimSpace(self) == "" || (verdict != todobook.ReviewParked && verdict != todobook.ReviewNeedsUser) {
 		return ""
 	}
 	ready, active, capLimit := s.collectSupervisorBacklog(ctx, self, todoID)
@@ -619,7 +617,7 @@ func (s *Service) scheduledWorkQueueBlock(ctx context.Context, sessionID string)
 	var active []autonomy.WorkQueueItem
 	s.todos.mu.RLock()
 	for _, todo := range s.todos.todos {
-		if todo != nil && todo.DoneAt == nil && !todo.Cancelled() && !directionIdle(todo) && todoHasActiveAgent(*todo) {
+		if todo != nil && todo.DoneAt == nil && !todo.Cancelled() && !directionIdle(todo) && todobook.TodoHasActiveAgent(*todo) {
 			active = append(active, autonomy.NewWorkQueueItem(todo.ID, todo.Title, "", "", 48).WithTimestamp(todo.CreatedAt))
 		}
 	}
@@ -696,7 +694,7 @@ func (s *Service) patrolWorkQueueLines(ctx context.Context, now time.Time) []str
 	var todos []Todo
 	s.todos.mu.RLock()
 	for _, todo := range s.todos.todos {
-		if todo != nil && todo.DoneAt == nil && !todo.Cancelled() && !todo.isConcern() && !isAskTodo(todo.ID) &&
+		if todo != nil && todo.DoneAt == nil && !todo.Cancelled() && !todo.IsConcern() && !isAskTodo(todo.ID) &&
 			strings.TrimSpace(todo.MergedInto) == "" && effectiveTodoItemType(*todo, false) != db.ItemTypePersonal {
 			todos = append(todos, *todo)
 		}
@@ -706,7 +704,7 @@ func (s *Service) patrolWorkQueueLines(ctx context.Context, now time.Time) []str
 	for _, t := range todos {
 		ownerless := t.StartError == "" && (t.SomedayUntil == nil || !t.SomedayUntil.After(now)) && !todoHeld(t, cfg)
 		halfMoved, dirName := false, ""
-		if dir, sup := t.DirectionID, supervisorOf(t); dir != "" && dir != cfg.Main && slices.Contains(cfg.Leaders, dir) && sup != "" && sup != dir && !todoHasActiveAgent(t) {
+		if dir, sup := t.DirectionID, supervisorOf(t); dir != "" && dir != cfg.Main && slices.Contains(cfg.Leaders, dir) && sup != "" && sup != dir && !todobook.TodoHasActiveAgent(t) {
 			to, seen := targets[dir]
 			if !seen {
 				d, known, loaded := s.directions().Snapshot(ctx, dir)

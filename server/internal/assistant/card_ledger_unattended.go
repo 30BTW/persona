@@ -25,8 +25,8 @@ func (s *Service) unattendedHandedOut() []Todo {
 	}
 	var out []Todo
 	for _, t := range s.todos.todos {
-		if t.DoneAt != nil || t.Origin == "" || t.StartError != "" || t.Quiet || t.isConcern() || t.SomedayUntil != nil ||
-			carried[t.ID] || slices.ContainsFunc(t.Agents, TodoAgent.active) {
+		if t.DoneAt != nil || t.Origin == "" || t.StartError != "" || t.Quiet || t.IsConcern() || t.SomedayUntil != nil ||
+			carried[t.ID] || slices.ContainsFunc(t.Agents, TodoAgent.Active) {
 			continue
 		}
 		row := Todo{ID: t.ID, Title: t.Title, Origin: t.Origin, DirectionID: t.DirectionID, CreatedAt: t.CreatedAt}

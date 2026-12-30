@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -558,8 +559,8 @@ func TestTodoTopologyPostgresCriticalPathIgnoresHierarchy(t *testing.T) {
 	e.s.todos.mu.Lock()
 	for i, task := range []Todo{old, step} {
 		at := now.Add(time.Duration(i-2) * time.Hour)
-		e.s.todos.todos[task.ID].Supervision = &Supervision{Supervisor: "conv1", State: reviewNeedsUser,
-			UpdatedAt: at, Reviews: []TaskReview{{At: at, Verdict: reviewNeedsUser, Reason: "Choose a release date"}}}
+		e.s.todos.todos[task.ID].Supervision = &Supervision{Supervisor: "conv1", State: todobook.ReviewNeedsUser,
+			UpdatedAt: at, Reviews: []TaskReview{{At: at, Verdict: todobook.ReviewNeedsUser, Reason: "Choose a release date"}}}
 	}
 	e.s.todos.mu.Unlock()
 
@@ -663,17 +664,17 @@ func TestMatterWatchPostgres(t *testing.T) {
 	}
 	old := now.Add(-time.Hour)
 	for _, v := range []*Supervision{
-		{State: reviewPending, PendingSince: &now},
-		{State: "", AutoReview: &AutoReview{State: autoRunning}},
-		{State: reviewRework, UpdatedAt: old, AutoReview: &AutoReview{State: autoRunning}},
-		{State: reviewRework, UpdatedAt: now},
+		{State: todobook.ReviewPending, PendingSince: &now},
+		{State: "", AutoReview: &AutoReview{State: todobook.AutoRunning}},
+		{State: todobook.ReviewRework, UpdatedAt: old, AutoReview: &AutoReview{State: todobook.AutoRunning}},
+		{State: todobook.ReviewRework, UpdatedAt: now},
 		{Waits: &OwnerWait{At: now}},
 		{Waits: &OwnerWait{InteractionID: "ask", At: old}},
 	} {
 		v.Supervisor, root.Supervision = "lead", v
 		check(now, "ok", nil)
 	}
-	root.Supervision = &Supervision{Supervisor: "lead", State: reviewParked, Reviews: []TaskReview{{Verdict: reviewParked, WaitingOn: parkCoveredBy}}}
+	root.Supervision = &Supervision{Supervisor: "lead", State: todobook.ReviewParked, Reviews: []TaskReview{{Verdict: todobook.ReviewParked, WaitingOn: parkCoveredBy}}}
 	cover := Todo{ID: "cover", Agents: []TodoAgent{{MachineID: "server", SessionID: "new"}}}
 	root.CoveredBy = cover.ID
 	putTodo(s, cover)
@@ -681,7 +682,7 @@ func TestMatterWatchPostgres(t *testing.T) {
 	cover.DoneAt = &now
 	putTodo(s, cover)
 	failSupervisionIf(t, s.matterReviewActive(root, now), "closed coverage")
-	root.Supervision, root.Agents = &Supervision{Supervisor: "lead", State: reviewRework, UpdatedAt: old}, cover.Agents
+	root.Supervision, root.Agents = &Supervision{Supervisor: "lead", State: todobook.ReviewRework, UpdatedAt: old}, cover.Agents
 	check(now, "ok", machineSessions{"server": {list: []proto.Session{{MachineID: "server", SessionID: "new", Starting: true}}}})
 	check(now, "ok", machineSessions{"server": {err: context.DeadlineExceeded}})
 	e.f.mu.Lock()
@@ -721,7 +722,7 @@ func TestMatterWatchPostgres(t *testing.T) {
 	failSupervisionIf(t, !ok || entry.ID != "" || main.Todo != "" || strings.Contains(entry.Title, root.ID), "entry=%+v main=%+v", entry, main)
 	_, ok = s.digestEntry(ctx, g, "")
 	failSupervisionIf(t, ok, "old incident still deliverable")
-	root.Supervision = &Supervision{Supervisor: "lead", State: reviewPending, PendingSince: &old}
+	root.Supervision = &Supervision{Supervisor: "lead", State: todobook.ReviewPending, PendingSince: &old}
 	check(now.Add(31*time.Minute), "escalated", nil)
 	root.Supervision = &Supervision{Supervisor: "lead", Waits: &OwnerWait{InteractionID: "ask", CardlessToldAt: &now}}
 	check(now.Add(32*time.Minute), "escalated", nil)

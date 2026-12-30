@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"maps"
 	"net/http"
 	"strings"
@@ -304,7 +305,7 @@ func (s *Service) receiptResolution(it assistantwire.FeedItem, loaded, wentOn bo
 	s.tasks.mu.Lock()
 	working := s.tasks.working[t.ID]
 	s.tasks.mu.Unlock()
-	accepted := t.DoneBy == db.DoneByReview || t.Supervision != nil && t.Supervision.state(t) == reviewAccepted
+	accepted := t.DoneBy == db.DoneByReview || t.Supervision != nil && t.Supervision.StateOf(t) == todobook.ReviewAccepted
 	return taskapp.ReceiptResolution(true, true, true, t.Cancelled(), t.Cancelled() && s.rerouted(t, at),
 		t.DoneAt != nil, accepted, newLinked, wentOn, working.After(at))
 }

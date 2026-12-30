@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
@@ -80,7 +81,7 @@ func (s *Service) taskInboxTurnEnded(ctx context.Context, t Todo, last proto.Ses
 		switch {
 		case !ok || !taskOpen(current):
 			sendErr = errors.New("the task is no longer open")
-		case current.Supervision != nil && current.Supervision.state(current) == reviewNeedsUser:
+		case current.Supervision != nil && current.Supervision.StateOf(current) == todobook.ReviewNeedsUser:
 			sendErr = errors.New("the task now waits for the owner")
 		case !slices.ContainsFunc(current.Agents, func(a TodoAgent) bool {
 			return a.MachineID == e.Machine && a.SessionID == e.Session && a.ReleasedAt == nil && a.DismissedAt == nil

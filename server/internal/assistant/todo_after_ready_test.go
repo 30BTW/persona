@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
@@ -79,7 +80,7 @@ func TestTodoAfterReadySinglePrereqTodoCompleteRoutesToMainNotBackground(t *test
 	failSupervisionIf(t, len(sendsToConversation(f, "bg1")) != 0, "background supervisor got %d wakes, want 0", len(sendsToConversation(f, "bg1")))
 	// Safety: dependent to-do must remain open with no auto-started Agent.
 	afterDep := todoNow(s, dep.ID)
-	if afterDep.DoneAt != nil || todoHasActiveAgent(afterDep) {
+	if afterDep.DoneAt != nil || todobook.TodoHasActiveAgent(afterDep) {
 		t.Fatalf("dependent to-do was silently closed or started: %+v", afterDep)
 	}
 	if len(f.starts) != 0 {
@@ -100,8 +101,8 @@ func TestTodoAfterReadyMultiPrereqPartialAndTaskReviewAccepted(t *testing.T) {
 
 	s.superviseTodo(ctx, dep.ID, "conv1", nil, 0)
 	_, err := reviewErr(s, dep.ID, map[string]any{
-		"verdict": "parked", "waiting_on": parkExternalEvent, "reason": "Wait for both upstream tasks",
-		"evidence": map[string]any{"kind": parkExternalEvent, "next_actor": "external", "target": p1.ID, "url": "https://persona.example/todos/" + p1.ID, "wake": "All prerequisites settle"},
+		"verdict": "parked", "waiting_on": todobook.ParkExternalEvent, "reason": "Wait for both upstream tasks",
+		"evidence": map[string]any{"kind": todobook.ParkExternalEvent, "next_actor": "external", "target": p1.ID, "url": "https://persona.example/todos/" + p1.ID, "wake": "All prerequisites settle"},
 	})
 	failSupervisionIf(t, err != nil, "park: %v", err)
 	s.superviseTodo(ctx, p1.ID, "conv1", nil, 0)
@@ -119,7 +120,7 @@ func TestTodoAfterReadyMultiPrereqPartialAndTaskReviewAccepted(t *testing.T) {
 	requireNoTodoReadyQueued(t, s, "premature wake after partial satisfaction / cancellation")
 	failSupervisionIf(t, len(sendsToConversation(f, "conv1")) != 0, "premature wake after partial satisfaction / cancellation: %v", sendsToConversation(f, "conv1"))
 
-	failSupervisionIf(t, !todoNow(s, dep.ID).parkedAfter(), "early park release")
+	failSupervisionIf(t, !todoNow(s, dep.ID).ParkedAfter(), "early park release")
 	// The second completion unblocks dep and raises a separate decision for depCancelled.
 	if closed, err := s.reviewDoneTodo(ctx, p2.ID, "accepted", true); err != nil || !closed {
 		t.Fatalf("accept p2: closed=%v err=%v", closed, err)
@@ -137,7 +138,7 @@ func TestTodoAfterReadyMultiPrereqPartialAndTaskReviewAccepted(t *testing.T) {
 	if !strings.Contains(msg, p3.ID+"，已取消") || !strings.Contains(msg, "调整依赖") {
 		t.Fatalf("cancelled prerequisite did not explain the decision:\n%s", msg)
 	}
-	waitFor(t, "dependency park released", func() bool { return todoNow(s, dep.ID).Supervision.parking() == nil })
+	waitFor(t, "dependency park released", func() bool { return todoNow(s, dep.ID).Supervision.Parking() == nil })
 	got := prompts.RenderSnapshot(prompts.Snapshot{Tasks: s.snapshotTasksIncludingRecent(ctx, "", false)})
 	for _, want := range []string{"子项 2/5 已完成", "前置已就绪，待执行或收口", "前置阻塞，待处置（1 项已取消）"} {
 		if !strings.Contains(got, want) {
@@ -340,7 +341,7 @@ func TestTodoAfterReadyLinkedWait(t *testing.T) {
 	failSupervisionIf(t, err != nil, "new wait: %v", err)
 	s.evaluateTodoAfterDependents(ctx, pre.ID)
 	requireNoTodoReadyQueued(t, s, "duplicate completion")
-	failSupervisionIf(t, !todoNow(s, dep.ID).waitingAfter(), "replay cleared newer wait")
+	failSupervisionIf(t, !todoNow(s, dep.ID).WaitingAfter(), "replay cleared newer wait")
 }
 
 func TestTodoAfterReadyRoutesToOwningLeader(t *testing.T) {
@@ -481,8 +482,8 @@ func TestTodoAfterReadyFailedStartAndRequireAcceptedGateAndUpdatedAfterSet(t *te
 
 		// Record accepted review and close via reviewDoneTodo.
 		if _, _, err := s.updateSupervision(ctx, pre.ID, func(v *Supervision) bool {
-			v.State = reviewAccepted
-			v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: reviewAccepted})
+			v.State = todobook.ReviewAccepted
+			v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: todobook.ReviewAccepted})
 			return true
 		}); err != nil {
 			t.Fatal(err)
@@ -983,8 +984,8 @@ func setTodoUserCheckForTest(t *testing.T, s *Service, id string, at time.Time) 
 	if cur == nil {
 		t.Fatalf("todo %s missing", id)
 	}
-	cur.Supervision = &Supervision{State: reviewUserCheck, UpdatedAt: at,
-		Reviews: []TaskReview{{At: at, Verdict: reviewAccepted, UserCheck: true}}}
+	cur.Supervision = &Supervision{State: todobook.ReviewUserCheck, UpdatedAt: at,
+		Reviews: []TaskReview{{At: at, Verdict: todobook.ReviewAccepted, UserCheck: true}}}
 	s.todos.todos[id] = cur
 }
 
@@ -1019,7 +1020,7 @@ func TestTodoDeliveredUserCheckAdvisory(t *testing.T) {
 		if len(f.starts) != 0 {
 			t.Fatalf("delivered advisory auto-started agents: %d", len(f.starts))
 		}
-		if after := todoNow(s, dep.ID); after.DoneAt != nil || todoHasActiveAgent(after) {
+		if after := todoNow(s, dep.ID); after.DoneAt != nil || todobook.TodoHasActiveAgent(after) {
 			t.Fatalf("dependent was closed or started: %+v", after)
 		}
 

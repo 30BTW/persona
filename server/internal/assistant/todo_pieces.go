@@ -328,7 +328,7 @@ func (s *Service) recheckPieces(id string, e db.TodoEdit) (db.TodoEdit, error) {
 	if e.RequireAcceptedAfter != nil {
 		enforced = *e.RequireAcceptedAfter
 	}
-	if enforced && (partOf != "" || cur.isConcern()) {
+	if enforced && (partOf != "" || cur.IsConcern()) {
 		return links, &pieceError{errRequestGateRoot}
 	}
 	return links, nil

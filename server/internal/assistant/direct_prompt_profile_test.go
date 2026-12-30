@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -35,13 +36,13 @@ func TestDirectPromptProfileMainSupervisionFlow(t *testing.T) {
 	if pointer != prompts.RenderSupervisionPointer(cfg.supervisionParts(supervisionrole.RoleMain())) || len(pointer) > 600 || leader.Direct {
 		t.Fatalf("direct main policy = %q, leader direct %v", pointer, leader.Direct)
 	}
-	_, _, _ = s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true })
+	_, _, _ = s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true })
 	g := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "review-" + todo.ID, Detail: "Needs supervisor review", To: "conv1", At: time.Now().UTC()}
 	s.updateSupervisePending(func(pending map[string]superviseSignal) { pending[g.id()] = g })
 	if !s.deliverDigest(ctx, cfg, "conv1", []superviseSignal{g}, "", time.Now(), time.Time{}) || f.lastSend(t)["supervision_instructions"] != pointer {
 		t.Fatal("the supervision wake did not reach the direct main conversation with its pointer")
 	}
-	args, _ := json.Marshal(map[string]any{"todo_id": todo.ID, "verdict": reviewAccepted, "note": "Verified the merged PR and both screenshots."})
+	args, _ := json.Marshal(map[string]any{"todo_id": todo.ID, "verdict": todobook.ReviewAccepted, "note": "Verified the merged PR and both screenshots."})
 	if _, err := s.toolTaskReview(ctx, "conv1", args); err != nil {
 		t.Fatalf("task_review under the direct profile: %v", err)
 	}

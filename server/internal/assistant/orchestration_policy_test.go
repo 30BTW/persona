@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -77,7 +78,7 @@ func TestOrchestrationPolicyClassBCeremonySoftening(t *testing.T) {
 			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", policy) })
 			args, _ := json.Marshal(map[string]any{
 				"todo_id": todo.ID,
-				"verdict": reviewAccepted,
+				"verdict": todobook.ReviewAccepted,
 				"note":    "Core fix verified against test run.",
 			})
 			res, err := s.toolTaskReview(ctx, "conv1", args)
@@ -146,10 +147,10 @@ func TestOrchestrationPolicyClassBCeremonySoftening(t *testing.T) {
 
 	t.Run("B8_rework_two_round_stalled_cap", func(t *testing.T) {
 		v := &Supervision{Round: 2, StalledReworkRounds: 2}
-		if blocked, safety, _ := v.reworkBlockedForPolicy("", false); !blocked || safety {
+		if blocked, safety, _ := v.ReworkBlockedForPolicy("", false); !blocked || safety {
 			t.Fatalf("guided should hit 2-round stalled cap: blocked=%v safety=%v", blocked, safety)
 		}
-		if blocked, safety, _ := v.reworkBlockedForPolicy("", true); blocked || safety {
+		if blocked, safety, _ := v.ReworkBlockedForPolicy("", true); blocked || safety {
 			t.Fatalf("model_led should not block at round 2: blocked=%v safety=%v", blocked, safety)
 		}
 		// Rework round 3 under autonomous with a stored cap of 2 (its default is 5) gives the ROI advisory.
@@ -164,7 +165,7 @@ func TestOrchestrationPolicyClassBCeremonySoftening(t *testing.T) {
 		s.todos.mu.Unlock()
 		args, _ := json.Marshal(map[string]any{
 			"todo_id": todo.ID,
-			"verdict": reviewRework,
+			"verdict": todobook.ReviewRework,
 			"note":    "Please fix the remaining edge case.",
 		})
 		res, err := s.toolTaskReview(ctx, "conv1", args)
@@ -248,7 +249,7 @@ func TestOrchestrationPolicyClassBCeremonySoftening(t *testing.T) {
 			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", policy) })
 			args, _ := json.Marshal(map[string]any{
 				"todo_id":        todo.ID,
-				"verdict":        reviewAccepted,
+				"verdict":        todobook.ReviewAccepted,
 				"note":           "Shipped core fix.",
 				"deferred_scope": "Benchmarks deferred for later",
 				"checks": []map[string]any{
@@ -275,7 +276,7 @@ func TestOrchestrationPolicyClassBCeremonySoftening(t *testing.T) {
 		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 		badArgs, _ := json.Marshal(map[string]any{
 			"todo_id":           todo.ID,
-			"verdict":           reviewAccepted,
+			"verdict":           todobook.ReviewAccepted,
 			"note":              "Shipped core fix.",
 			"deferred_scope":    "Benchmarks deferred",
 			"follow_up_todo_id": "todo_nonexistent",
@@ -309,10 +310,10 @@ func TestOrchestrationPolicyClassBCeremonySoftening(t *testing.T) {
 			setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.With(v.Permissions, "orchestration_policy", policy) })
 			until := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
 			s.todos.mu.Lock()
-			s.todos.todos[todo.ID].Supervision.State = reviewParked
+			s.todos.todos[todo.ID].Supervision.State = todobook.ReviewParked
 			s.todos.todos[todo.ID].Supervision.Reviews = []TaskReview{{
 				At:        time.Now().UTC(),
-				Verdict:   reviewParked,
+				Verdict:   todobook.ReviewParked,
 				WaitingOn: parkDate,
 				Until:     time.Now().Add(time.Hour).UTC(),
 				Parks:     maxReparks + 1,
@@ -320,7 +321,7 @@ func TestOrchestrationPolicyClassBCeremonySoftening(t *testing.T) {
 			s.todos.mu.Unlock()
 			parkArgs, _ := json.Marshal(map[string]any{
 				"todo_id":    todo.ID,
-				"verdict":    reviewParked,
+				"verdict":    todobook.ReviewParked,
 				"waiting_on": parkDate,
 				"until":      until,
 				"reason":     "Waiting for scheduled deploy window",
@@ -466,7 +467,7 @@ func TestOrchestrationPolicyClassAHardGuardrailsMatrix(t *testing.T) {
 		// Another conversation cannot review conv1's task.
 		args, _ := json.Marshal(map[string]any{
 			"todo_id": todo.ID,
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 			"note":    "Hijacked acceptance",
 		})
 		if _, err := s.toolTaskReview(ctx, "other-chat", args); err == nil || !strings.Contains(err.Error(), "was not handed out from this conversation") {
@@ -550,7 +551,7 @@ func TestOrchestrationPolicyClassAHardGuardrailsMatrix(t *testing.T) {
 		s.todos.mu.Unlock()
 		args, _ := json.Marshal(map[string]any{
 			"todo_id": todo.ID,
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 			"note":    "Try closing while owner wait is open",
 		})
 		if _, err := s.toolTaskReview(ctx, "conv1", args); err == nil {
@@ -570,8 +571,8 @@ func TestOrchestrationPolicyClassAHardGuardrailsMatrix(t *testing.T) {
 			t.Fatalf("A8 violated: >8 tasks not refused: %v", err)
 		}
 		// Global 10-round rework safety valve MUST still block in model_led!
-		v := &Supervision{Round: maxTotalReworkRounds, StalledReworkRounds: 0}
-		if blocked, safety, count := v.reworkBlockedForPolicy(reworkSubstantiveNew, true); !blocked || !safety || count != maxTotalReworkRounds {
+		v := &Supervision{Round: todobook.MaxTotalReworkRounds, StalledReworkRounds: 0}
+		if blocked, safety, count := v.ReworkBlockedForPolicy(reworkSubstantiveNew, true); !blocked || !safety || count != todobook.MaxTotalReworkRounds {
 			t.Fatalf("A8 violated: global safety cap failed: blocked=%v safety=%v count=%d", blocked, safety, count)
 		}
 		// Hard re-park cap (maxReparksModelLed = 10 consecutive re-parks, i.e. 11 consecutive parks) MUST still block in model_led!
@@ -579,10 +580,10 @@ func TestOrchestrationPolicyClassAHardGuardrailsMatrix(t *testing.T) {
 		setSettings(t, s2, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 		until := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
 		s2.todos.mu.Lock()
-		s2.todos.todos[todo.ID].Supervision.State = reviewParked
+		s2.todos.todos[todo.ID].Supervision.State = todobook.ReviewParked
 		s2.todos.todos[todo.ID].Supervision.Reviews = []TaskReview{{
 			At:        time.Now().UTC(),
-			Verdict:   reviewParked,
+			Verdict:   todobook.ReviewParked,
 			WaitingOn: parkDate,
 			Until:     time.Now().Add(time.Hour).UTC(),
 			Parks:     1 + maxReparksModelLed,
@@ -590,7 +591,7 @@ func TestOrchestrationPolicyClassAHardGuardrailsMatrix(t *testing.T) {
 		s2.todos.mu.Unlock()
 		parkArgs, _ := json.Marshal(map[string]any{
 			"todo_id":    todo.ID,
-			"verdict":    reviewParked,
+			"verdict":    todobook.ReviewParked,
 			"waiting_on": parkDate,
 			"until":      until,
 			"reason":     "Still waiting",
@@ -618,7 +619,7 @@ func TestOrchestrationPolicyClassAHardGuardrailsMatrix(t *testing.T) {
 		s.setTaskStage(ctx, todo.ID, "review", "https://github.com/example/project/pull/42")
 		args, _ := json.Marshal(map[string]any{
 			"todo_id": todo.ID,
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 			"note":    "Looks good locally",
 		})
 		if _, err := s.toolTaskReview(ctx, "conv1", args); err == nil {
@@ -680,7 +681,7 @@ func TestOrchestrationPolicyC1BacklogHintOnCloseout(t *testing.T) {
 	// Guided: zero backlog hint.
 	sGuided, _, todoG := newSupervisedService(t)
 	seedBacklog(t, sGuided)
-	cancelArgs, _ := json.Marshal(map[string]any{"todo_id": todoG.ID, "verdict": reviewCancelled, "note": "No longer needed"})
+	cancelArgs, _ := json.Marshal(map[string]any{"todo_id": todoG.ID, "verdict": todobook.ReviewCancelled, "note": "No longer needed"})
 	resG, err := sGuided.toolTaskReview(ctx, "conv1", cancelArgs)
 	if err != nil {
 		t.Fatal(err)
@@ -694,7 +695,7 @@ func TestOrchestrationPolicyC1BacklogHintOnCloseout(t *testing.T) {
 	setSettings(t, sML, func(v *Settings) { v.Permissions = savedtest.Autonomous(v.Permissions) })
 	readyShown, excluded := seedBacklog(t, sML)
 	startsBefore := len(fML.started())
-	acceptArgs, _ := json.Marshal(map[string]any{"todo_id": todoML.ID, "verdict": reviewAccepted, "note": "Verified"})
+	acceptArgs, _ := json.Marshal(map[string]any{"todo_id": todoML.ID, "verdict": todobook.ReviewAccepted, "note": "Verified"})
 	resML, err := sML.toolTaskReview(ctx, "conv1", acceptArgs)
 	if err != nil {
 		t.Fatalf("model_led accept failed: %v", err)
@@ -862,7 +863,7 @@ func TestOrchestrationPolicyReparkRemainingBudget(t *testing.T) {
 	makeParkArgs := func(todoID string) json.RawMessage {
 		b, _ := json.Marshal(map[string]any{
 			"todo_id":    todoID,
-			"verdict":    reviewParked,
+			"verdict":    todobook.ReviewParked,
 			"waiting_on": parkDate,
 			"until":      until,
 			"reason":     "Waiting for scheduled deploy window",
@@ -898,10 +899,10 @@ func TestOrchestrationPolicyReparkRemainingBudget(t *testing.T) {
 
 		// End-to-end toolTaskReview moving Parks 3 -> 4 under model_led.
 		s.todos.mu.Lock()
-		s.todos.todos[todo.ID].Supervision.State = reviewParked
+		s.todos.todos[todo.ID].Supervision.State = todobook.ReviewParked
 		s.todos.todos[todo.ID].Supervision.Reviews = []TaskReview{{
 			At:        now,
-			Verdict:   reviewParked,
+			Verdict:   todobook.ReviewParked,
 			WaitingOn: parkDate,
 			Until:     now.Add(time.Hour),
 			Parks:     maxReparks, // 3 -> next park has Count == 4
@@ -922,7 +923,7 @@ func TestOrchestrationPolicyReparkRemainingBudget(t *testing.T) {
 			t.Fatalf("model_led Count=4 advisory missing consistent remaining count (%d): %s", wantLeft, res)
 		}
 
-		entry := s.parkedEntry(ctx, todoNow(s, todo.ID).Supervision.parking())
+		entry := s.parkedEntry(ctx, todoNow(s, todo.ID).Supervision.Parking())
 		if entry == nil || entry.Count != 4 || entry.Left != wantLeft {
 			t.Fatalf("model_led parkedEntry at Count=4 = %+v, want Count=4 Left=%d", entry, wantLeft)
 		}
@@ -946,10 +947,10 @@ func TestOrchestrationPolicyReparkRemainingBudget(t *testing.T) {
 
 		// End-to-end toolTaskReview moving Parks 10 -> 11 (10th re-park, final allowed).
 		s.todos.mu.Lock()
-		s.todos.todos[todo.ID].Supervision.State = reviewParked
+		s.todos.todos[todo.ID].Supervision.State = todobook.ReviewParked
 		s.todos.todos[todo.ID].Supervision.Reviews = []TaskReview{{
 			At:        now,
-			Verdict:   reviewParked,
+			Verdict:   todobook.ReviewParked,
 			WaitingOn: parkDate,
 			Until:     now.Add(time.Hour),
 			Parks:     maxReparksModelLed, // 10 -> next park has Count == 11
@@ -967,7 +968,7 @@ func TestOrchestrationPolicyReparkRemainingBudget(t *testing.T) {
 			t.Fatalf("model_led Count=%d advisory should report limit reached: %s", finalCount, res)
 		}
 
-		entry := s.parkedEntry(ctx, todoNow(s, todo.ID).Supervision.parking())
+		entry := s.parkedEntry(ctx, todoNow(s, todo.ID).Supervision.Parking())
 		if entry == nil || entry.Count != finalCount || entry.Left != 0 {
 			t.Fatalf("model_led parkedEntry at Count=%d = %+v, want Count=%d Left=0", finalCount, entry, finalCount)
 		}
@@ -983,10 +984,10 @@ func TestOrchestrationPolicyReparkRemainingBudget(t *testing.T) {
 		setSettings(t, s, func(v *Settings) { v.Permissions = savedtest.Guided(v.Permissions) })
 
 		s.todos.mu.Lock()
-		s.todos.todos[todo.ID].Supervision.State = reviewParked
+		s.todos.todos[todo.ID].Supervision.State = todobook.ReviewParked
 		s.todos.todos[todo.ID].Supervision.Reviews = []TaskReview{{
 			At:        now,
-			Verdict:   reviewParked,
+			Verdict:   todobook.ReviewParked,
 			WaitingOn: parkDate,
 			Until:     now.Add(time.Hour),
 			Parks:     maxReparks, // 3 -> next park has Count == 4
@@ -1004,7 +1005,7 @@ func TestOrchestrationPolicyReparkRemainingBudget(t *testing.T) {
 			t.Fatalf("guided Count=4 reply must not append model_led advisory: %s", res)
 		}
 
-		entry := s.parkedEntry(ctx, todoNow(s, todo.ID).Supervision.parking())
+		entry := s.parkedEntry(ctx, todoNow(s, todo.ID).Supervision.Parking())
 		if entry == nil || entry.Count != 4 || entry.Left != 0 {
 			t.Fatalf("guided parkedEntry at Count=4 = %+v, want Count=4 Left=0", entry)
 		}

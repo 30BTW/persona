@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
@@ -145,7 +146,7 @@ func TestCoreTaskReadsFilterBeforePagination(t *testing.T) {
 		}
 		for id, ask := range asks {
 			if _, _, err := e.s.updateSupervision(t.Context(), id, func(v *Supervision) bool {
-				v.State = reviewNeedsUser
+				v.State = todobook.ReviewNeedsUser
 				return true
 			}); err != nil {
 				t.Fatal(err)
@@ -248,7 +249,7 @@ func TestCoreTaskReadPhasesAndLegacyRollups(t *testing.T) {
 	cancelled := createLegacyTask(t, e, "Publish another package")
 	external := e.create("Run the external checks")
 	for _, review := range []struct{ id, state string }{
-		{decision.ID, reviewNeedsUser}, {verification.ID, reviewUserCheck}, {supervisor.ID, reviewPending},
+		{decision.ID, todobook.ReviewNeedsUser}, {verification.ID, todobook.ReviewUserCheck}, {supervisor.ID, todobook.ReviewPending},
 	} {
 		if _, _, err := e.s.updateSupervision(ctx, review.id, func(v *Supervision) bool {
 			v.State = review.state
@@ -687,7 +688,7 @@ func TestCoreTaskDetailExposesDecisionReviewDismissal(t *testing.T) {
 	e := newTodoEnv(t, st)
 	e.s.todos.loaded = true
 	e.s.todos.todos = map[string]*Todo{"task": {ID: "task", Title: "Example task", Supervision: &Supervision{
-		State: reviewNeedsUser, Reviews: []TaskReview{{At: at, Verdict: reviewNeedsUser, Note: "Original explanation"}},
+		State: todobook.ReviewNeedsUser, Reviews: []TaskReview{{At: at, Verdict: todobook.ReviewNeedsUser, Note: "Original explanation"}},
 	}}}
 	acceptancetest.PutAll(e.s.accept, map[string]*acceptance.Ask{"task": {
 		AskedAt: at.Add(time.Second), Conclusion: true, Outcome: acceptance.OutcomeDecide,

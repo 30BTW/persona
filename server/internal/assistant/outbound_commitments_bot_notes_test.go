@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/channel"
 )
 
@@ -51,7 +52,7 @@ func TestOutboundPromiseAutomaticBotNoteDoesNotFulfill(t *testing.T) {
 			if len(got) != 1 || !got[0].FulfilledAt.IsZero() {
 				t.Fatalf("automatic note fulfilled a real %s promise: %+v", origin, got)
 			}
-			if task := todoNow(h.Service, promise.Reply.TodoID); task.Supervision.State != reviewNeedsUser {
+			if task := todoNow(h.Service, promise.Reply.TodoID); task.Supervision.State != todobook.ReviewNeedsUser {
 				t.Fatalf("automatic note cleared Needs you: %+v", task.Supervision)
 			}
 			if _, ok := h.Service.accept.Ask(promise.Reply.TodoID); !ok {
@@ -118,7 +119,7 @@ func TestOutboundPromiseMissingAnswerPiecesDoNotFulfill(t *testing.T) {
 					t.Fatalf("incomplete answer or warning got a successful reply receipt: %+v", e)
 				}
 			}
-			if task := todoNow(s, promise.Reply.TodoID); task.Supervision.State != reviewNeedsUser {
+			if task := todoNow(s, promise.Reply.TodoID); task.Supervision.State != todobook.ReviewNeedsUser {
 				t.Fatalf("missing-pieces warning cleared Needs you: %+v", task.Supervision)
 			}
 		})

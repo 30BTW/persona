@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -45,7 +46,7 @@ func TestUserCheckRecoversMissingPassAsk(t *testing.T) {
 			restarted.verifySupervisedAsks(ctx)
 			got := todoNow(restarted, todo.ID)
 			fresh := askOf(restarted, todo.ID)
-			if got.DoneAt != nil || got.Supervision.state(got) != reviewUserCheck ||
+			if got.DoneAt != nil || got.Supervision.StateOf(got) != todobook.ReviewUserCheck ||
 				fresh == nil || !fresh.AcceptedAt.IsZero() || fresh.AskedAt.Equal(old.AskedAt) ||
 				fresh.SessionID != old.SessionID {
 				t.Fatalf("the pending verification did not recover a usable Pass: todo=%+v ask=%+v", got, fresh)
@@ -102,7 +103,7 @@ func TestUserCheckReopenRollsBackWithLedgerFailure(t *testing.T) {
 			}
 			for _, service := range []*Service{s, restarted} {
 				got := todoNow(service, todo.ID)
-				if got.DoneAt == nil || got.ReopenedAt != nil || got.Supervision.State != reviewUserCheck {
+				if got.DoneAt == nil || got.ReopenedAt != nil || got.Supervision.State != todobook.ReviewUserCheck {
 					t.Fatalf("the failed reset partially reopened the task: %+v", got)
 				}
 			}
@@ -206,7 +207,7 @@ func (d *userCheckPassStore) ReviewTodo(ctx context.Context, id, reason string, 
 }
 
 func (d *userCheckPassStore) PutTodoSupervision(ctx context.Context, row db.TodoSupervisionRow) error {
-	if row.State == reviewAccepted {
+	if row.State == todobook.ReviewAccepted {
 		d.ledgerWrites.Add(1)
 		if d.failLedger.Load() {
 			return errors.New("supervision store unavailable")
@@ -251,7 +252,7 @@ func TestUserCheckRecoversEveryPersistedPassStep(t *testing.T) {
 			}
 			if tc.ledgerDone {
 				if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-					v.State = reviewAccepted
+					v.State = todobook.ReviewAccepted
 					return true
 				}); err != nil {
 					t.Fatal(err)
@@ -270,8 +271,8 @@ func TestUserCheckRecoversEveryPersistedPassStep(t *testing.T) {
 			restarted := newServiceOn(t, f, overrideDB(store.DB, store))
 			restarted.verifySupervisedAsks(ctx)
 			restarted.verifySupervisedAsks(ctx)
-			if got := todoNow(restarted, todo.ID); got.DoneAt == nil || got.Supervision.State != reviewAccepted || !got.stageVerified {
-				t.Fatalf("persisted Pass not fully recovered: done=%v ledger=%q stage=%q verified=%v", got.DoneAt, got.Supervision.State, got.Stage, got.stageVerified)
+			if got := todoNow(restarted, todo.ID); got.DoneAt == nil || got.Supervision.State != todobook.ReviewAccepted || !got.StageVerified {
+				t.Fatalf("persisted Pass not fully recovered: done=%v ledger=%q stage=%q verified=%v", got.DoneAt, got.Supervision.State, got.Stage, got.StageVerified)
 			}
 			row, err := store.DB.GetTodo(ctx, todo.ID)
 			if err != nil || row.DoneAt == nil || row.DoneBy != db.DoneByReview {
@@ -313,7 +314,7 @@ func TestUserCheckRecoversEveryPersistedPassStep(t *testing.T) {
 			}
 			again := newServiceOn(t, f, overrideDB(store.DB, store))
 			again.verifySupervisedAsks(ctx)
-			if got := todoNow(again, todo.ID); got.Supervision.State != reviewAccepted || got.Stage != "verify" || !got.stageVerified {
+			if got := todoNow(again, todo.ID); got.Supervision.State != todobook.ReviewAccepted || got.Stage != "verify" || !got.StageVerified {
 				t.Fatalf("recovered verification was not durable: %+v", got)
 			}
 			if store.closeCalls.Load() != wantClose || store.ledgerWrites.Load() != wantLedger ||
@@ -335,7 +336,7 @@ func TestUserCheckRetriesFailedPassLedgerBeforeVerification(t *testing.T) {
 		t.Fatalf("failed ledger update reported a completed Pass: %+v, %v", result, err)
 	}
 	done := todoNow(s, todo.ID)
-	if done.DoneAt == nil || done.Supervision.State != reviewUserCheck || done.stageVerified {
+	if done.DoneAt == nil || done.Supervision.State != todobook.ReviewUserCheck || done.StageVerified {
 		t.Fatalf("failed ledger update skipped ahead to verified: %+v", done)
 	}
 	a := askOf(s, todo.ID)
@@ -347,13 +348,13 @@ func TestUserCheckRetriesFailedPassLedgerBeforeVerification(t *testing.T) {
 	store.stageWrites.Store(0)
 	restarted := newServiceOn(t, f, overrideDB(store.DB, store))
 	restarted.verifySupervisedAsks(ctx)
-	if got := todoNow(restarted, todo.ID); got.Supervision.State != reviewUserCheck || got.stageVerified {
+	if got := todoNow(restarted, todo.ID); got.Supervision.State != todobook.ReviewUserCheck || got.StageVerified {
 		t.Fatalf("failed restart skipped the pending ledger write: %+v", got)
 	}
 	store.failLedger.Store(false)
 	restarted.verifySupervisedAsks(ctx)
 	got := todoNow(restarted, todo.ID)
-	if got.Supervision.State != reviewAccepted || !got.stageVerified || !got.DoneAt.Equal(*done.DoneAt) {
+	if got.Supervision.State != todobook.ReviewAccepted || !got.StageVerified || !got.DoneAt.Equal(*done.DoneAt) {
 		t.Fatalf("ledger recovery did not finish the original Pass: %+v", got)
 	}
 	if store.closeCalls.Load() != 0 || store.acceptanceWrites.Load() != 0 || store.stageWrites.Load() != 1 || len(updated()) != 1 {

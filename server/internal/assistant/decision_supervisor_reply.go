@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -88,7 +89,7 @@ func (s *Service) supervisedDecisionCandidates(supervisorID string) []Todo {
 	todos := make([]Todo, 0, len(s.todos.todos))
 	for _, t := range s.todos.todos {
 		if t.DoneAt != nil || t.Supervision == nil || t.Supervision.Supervisor != supervisorID ||
-			t.Supervision.State != reviewNeedsUser {
+			t.Supervision.State != todobook.ReviewNeedsUser {
 			continue
 		}
 		todos = append(todos, *t)
@@ -152,7 +153,7 @@ func (s *Service) settleSupervisorChoice(ctx context.Context, key [3]string, p s
 	defer turn.End()
 	defer s.endSupervisorSettle(key) // runs first: the entry goes under the action lock
 	cur, ok := s.todoNow(id)
-	if !ok || cur.DoneAt != nil || cur.Supervision == nil || cur.Supervision.State != reviewNeedsUser {
+	if !ok || cur.DoneAt != nil || cur.Supervision == nil || cur.Supervision.State != todobook.ReviewNeedsUser {
 		return
 	}
 	// An active "Don't handle" hides this round: an option-shaped message in the supervisor
@@ -191,7 +192,7 @@ func (s *Service) handBackOneSupervisorReply(ctx context.Context, r SessionRef, 
 	turn := s.accept.BeginTurn(id)
 	defer turn.End()
 	cur, ok := s.todoNow(id)
-	if !ok || cur.DoneAt != nil || cur.Supervision == nil || cur.Supervision.State != reviewNeedsUser {
+	if !ok || cur.DoneAt != nil || cur.Supervision == nil || cur.Supervision.State != todobook.ReviewNeedsUser {
 		return
 	}
 	// A hidden ("Don't handle") round stays hidden: free text must not pause or hand it back.
@@ -337,7 +338,7 @@ func (s *Service) holdSupervisorChoice(ctx context.Context, r SessionRef, client
 	turn := s.accept.BeginTurn(id)
 	defer turn.End()
 	cur, ok := s.todoNow(id)
-	if !ok || cur.DoneAt != nil || cur.Supervision == nil || cur.Supervision.State != reviewNeedsUser {
+	if !ok || cur.DoneAt != nil || cur.Supervision == nil || cur.Supervision.State != todobook.ReviewNeedsUser {
 		return
 	}
 	// An active "Don't handle" hides this round: an option-shaped message in the supervisor

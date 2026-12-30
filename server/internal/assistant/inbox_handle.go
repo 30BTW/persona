@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"slices"
 	"strings"
@@ -327,12 +328,12 @@ func settleInboxSpawnedTodos(ctx context.Context, s *Service, itemID, trigger st
 				s.logf("inbox: auto-settle spawned todo %s for %s: %v", todoID, itemID, err)
 				return
 			}
-			if out.Supervision != nil && out.Supervision.State == reviewUserCheck {
+			if out.Supervision != nil && out.Supervision.State == todobook.ReviewUserCheck {
 				_, _, _ = s.updateSupervision(ctx, todoID, func(v *Supervision) bool {
-					if v.State != reviewUserCheck {
+					if v.State != todobook.ReviewUserCheck {
 						return false
 					}
-					v.State = reviewAccepted
+					v.State = todobook.ReviewAccepted
 					return true
 				})
 			}
@@ -400,7 +401,7 @@ func inboxContextTasks(raw []Todo) ([]inboxcontext.TaskInput, map[string]Todo) {
 		if t.DoneAt != nil {
 			doneAt = *t.DoneAt
 		}
-		return inboxcontext.NewTaskInput(t.ID, t.Title, "", t.Notes, t.Project, t.DoneAt == nil, t.ItemType == "personal", t.isConcern(), doneAt, t.UpdatedAt)
+		return inboxcontext.NewTaskInput(t.ID, t.Title, "", t.Notes, t.Project, t.DoneAt == nil, t.ItemType == "personal", t.IsConcern(), doneAt, t.UpdatedAt)
 	})
 	return tasks, byID
 }

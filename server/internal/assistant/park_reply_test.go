@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 func personReplyPendingKinds(s *Service, id string) []string { return pendingKinds(s, id) }
@@ -16,7 +18,7 @@ func personReplyPendingKinds(s *Service, id string) []string { return pendingKin
 func personReplyAssertParked(t *testing.T, s *Service, f *fakeHub, id string, wantCalls int) {
 	t.Helper()
 	got := todoNow(s, id)
-	if got.DoneAt != nil || got.Supervision.State != reviewParked {
+	if got.DoneAt != nil || got.Supervision.State != todobook.ReviewParked {
 		t.Fatalf("task woke unexpectedly: done=%v state=%q", got.DoneAt, got.Supervision.State)
 	}
 	if n := len(f.appParams(AppConnectors, "connectors.lark_reply")); n != wantCalls {
@@ -37,7 +39,7 @@ func TestPersonReplyWakeRecordsReceiptAndQueuesReviewOnce(t *testing.T) {
 	s.sweepDeploys(now)
 	wokeBy := wakeBound(now)
 	got := todoNow(s, todo.ID)
-	if got.DoneAt != nil || got.Supervision.State != reviewPending || got.Supervision.Supervisor != "conv1" {
+	if got.DoneAt != nil || got.Supervision.State != todobook.ReviewPending || got.Supervision.Supervisor != "conv1" {
 		t.Fatalf("source reply must only return the task to review: done=%v supervision=%+v", got.DoneAt, got.Supervision)
 	}
 	if len(got.Supervision.Reviews) != len(before.Reviews) {
@@ -136,7 +138,7 @@ func TestPersonReplyWakeAcceptsBoundAppRequest(t *testing.T) {
 	request["sender_type"], request["id_type"], request["sender_id"], request["app_id"] = "app", "app_id", "cli_example", "cli_example"
 	f.answerApp(AppConnectors, "connectors.lark_reply", func(json.RawMessage) (any, error) { return observation, nil })
 	s.sweepDeploys(now)
-	if got := todoNow(s, todo.ID); got.Supervision.State != reviewPending || got.DoneAt != nil {
+	if got := todoNow(s, todo.ID); got.Supervision.State != todobook.ReviewPending || got.DoneAt != nil {
 		t.Fatalf("bound app request did not wake to review: %+v", got.Supervision)
 	}
 }
@@ -231,7 +233,7 @@ func TestPersonReplyInFlightReparkDoesNotApplyOldObservation(t *testing.T) {
 	})
 	s.sweepDeploys(now)
 	got := todoNow(s, todo.ID)
-	if got.DoneAt != nil || got.Supervision.State != reviewParked || len(got.Supervision.Reviews) != 2 {
+	if got.DoneAt != nil || got.Supervision.State != todobook.ReviewParked || len(got.Supervision.Reviews) != 2 {
 		t.Fatalf("old observation crossed repark: state=%q done=%v reviews=%d", got.Supervision.State, got.DoneAt, len(got.Supervision.Reviews))
 	}
 	if got := personReplyPendingKinds(s, todo.ID); len(got) != 0 {
@@ -250,7 +252,7 @@ func TestPersonReplyInFlightSupervisorReassignmentPreservesLatestOwner(t *testin
 	})
 	s.sweepDeploys(now)
 	got := todoNow(s, todo.ID)
-	if got.DoneAt != nil || got.Supervision.State != reviewPending || got.Supervision.Supervisor != "conv_latest" {
+	if got.DoneAt != nil || got.Supervision.State != todobook.ReviewPending || got.Supervision.Supervisor != "conv_latest" {
 		t.Fatalf("reply wake lost latest supervisor: %+v", got.Supervision)
 	}
 	if sends := sentToAgent(f); len(sends) != 0 {
@@ -295,7 +297,7 @@ func TestPersonReplyInFlightCompletionDoesNotWakeClosedTask(t *testing.T) {
 	})
 	s.sweepDeploys(now)
 	cur := todoNow(s, todo.ID)
-	if cur.DoneAt == nil || cur.Supervision.State == reviewPending || pendingReviewSignal(s, todo.ID) ||
+	if cur.DoneAt == nil || cur.Supervision.State == todobook.ReviewPending || pendingReviewSignal(s, todo.ID) ||
 		len(f.appParams(AppConnectors, "connectors.lark_reply")) != 1 {
 		t.Fatalf("an in-flight observation reopened or woke the closed task: %+v", cur)
 	}
@@ -313,7 +315,7 @@ func TestPersonReplyUnboundAndOtherWaitsAreNotRead(t *testing.T) {
 			holdDigest(s)
 			now := time.Now().UTC().Truncate(time.Second)
 			if kind == "legacy" {
-				seedLegacyPark(t, s, todo.ID, "Waiting for the named person in a topic", parkSomeoneElse, "3d")
+				seedLegacyPark(t, s, todo.ID, "Waiting for the named person in a topic", todobook.ParkSomeoneElse, "3d")
 			} else if kind == "completed" {
 				parkPersonReply(t, s, todo, now)
 				if closed, err := s.reviewDoneTodo(context.Background(), todo.ID, "The task was cancelled", false); err != nil || !closed {
@@ -326,7 +328,7 @@ func TestPersonReplyUnboundAndOtherWaitsAreNotRead(t *testing.T) {
 			if len(f.appParams(AppConnectors, "connectors.lark_reply")) != 0 || pendingReviewSignal(s, todo.ID) {
 				t.Fatal("an unbound, unrelated or closed wait was observed or woken")
 			}
-			if kind != "completed" && todoNow(s, todo.ID).Supervision.State != reviewParked {
+			if kind != "completed" && todoNow(s, todo.ID).Supervision.State != todobook.ReviewParked {
 				t.Fatal("the unrelated wait changed")
 			}
 		})
@@ -349,7 +351,7 @@ func TestPersonReplyUnavailableSourceRetriesWithoutWaking(t *testing.T) {
 	s.sweepDeploys(now.Add(30 * time.Second))
 	personReplyAssertParked(t, s, f, todo.ID, 1)
 	s.sweepDeploys(now.Add(time.Minute))
-	if todoNow(s, todo.ID).Supervision.State != reviewPending || !pendingReviewSignal(s, todo.ID) ||
+	if todoNow(s, todo.ID).Supervision.State != todobook.ReviewPending || !pendingReviewSignal(s, todo.ID) ||
 		len(f.appParams(AppConnectors, "connectors.lark_reply")) != 2 {
 		t.Fatal("a source failure was not retried on the same saved wait")
 	}

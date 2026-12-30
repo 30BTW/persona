@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -45,7 +46,7 @@ func (s *Service) supersededTaskAgents() []doneTaskAgent {
 // supersededLinkLocked says whether a, a link of t, was let go of for a later agent of t and has not been linked
 // anywhere since. The caller holds the to-dos' lock.
 func (s *Service) supersededLinkLocked(t *Todo, a TodoAgent) bool {
-	if a.ReleasedAt == nil || a.DismissedAt != nil || a.Source == sourceReview || a.SessionID == "" {
+	if a.ReleasedAt == nil || a.DismissedAt != nil || a.Source == todobook.SourceReview || a.SessionID == "" {
 		return false
 	}
 	key := [2]string{a.MachineID, a.SessionID}
@@ -58,7 +59,7 @@ func (s *Service) supersededLinkLocked(t *Todo, a TodoAgent) bool {
 		if b.MachineID == a.MachineID && b.SessionID == a.SessionID {
 			continue
 		}
-		if b.Source != sourceReview && !b.LinkedAt.Truncate(time.Microsecond).Before(released) {
+		if b.Source != todobook.SourceReview && !b.LinkedAt.Truncate(time.Microsecond).Before(released) {
 			successor = true
 			break
 		}

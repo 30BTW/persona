@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"sync"
@@ -179,7 +180,7 @@ func TestSideConversationSupervisionRoundPushesUserLevelOnly(t *testing.T) {
 		ft, todo := setupFleet(t)
 		ctx := context.Background()
 		v, _, err := ft.s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-			v.State = reviewPending
+			v.State = todobook.ReviewPending
 			return true
 		})
 		if err != nil {
@@ -253,7 +254,7 @@ func TestMainChatShowsSideTaskWithOriginAndCannotReviewIt(t *testing.T) {
 	}
 	todo := onlyTodo(s)
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.State = reviewPending
+		v.State = todobook.ReviewPending
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -294,7 +295,7 @@ func TestMainChatShowsSideTaskWithOriginAndCannotReviewIt(t *testing.T) {
 			}
 		}
 	}
-	if cur := todoNow(s, todo.ID); cur.DoneAt != nil || cur.Supervision.State != reviewPending {
+	if cur := todoNow(s, todo.ID); cur.DoneAt != nil || cur.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("unauthorized review mutated task: done=%v supervision=%+v", cur.DoneAt, cur.Supervision)
 	}
 
@@ -324,7 +325,7 @@ func TestGoneOrArchivedSideConversationMovesTaskToMainOnceWithNotice(t *testing.
 			}
 			todo := onlyTodo(s)
 			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-				v.State = reviewPending
+				v.State = todobook.ReviewPending
 				return true
 			}); err != nil {
 				t.Fatal(err)
@@ -433,7 +434,7 @@ func TestExactlyOneConversationReviewsTaskDuringHandover(t *testing.T) {
 		}
 		todo := onlyTodo(s)
 		if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-			v.State = reviewPending
+			v.State = todobook.ReviewPending
 			return true
 		}); err != nil {
 			t.Fatal(err)
@@ -498,7 +499,7 @@ func TestExactlyOneConversationReviewsTaskDuringHandover(t *testing.T) {
 		}
 		accepted := 0
 		for _, r := range cur.Supervision.Reviews {
-			if r.Verdict == reviewAccepted {
+			if r.Verdict == todobook.ReviewAccepted {
 				accepted++
 			}
 		}

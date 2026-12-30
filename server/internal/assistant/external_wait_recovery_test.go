@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -28,7 +29,7 @@ func TestExternalReviewParkPollsConfiguredGitLab(t *testing.T) {
 			}
 			s.sweepPRStatuses(t.Context(), time.Now())
 			got := todoNow(s, task.ID)
-			if len(gl.asked) != 1 || got.Supervision.State != reviewPending || !pendingReviewSignal(s, task.ID) {
+			if len(gl.asked) != 1 || got.Supervision.State != todobook.ReviewPending || !pendingReviewSignal(s, task.ID) {
 				t.Fatalf("external MR did not wake: reads=%v state=%s signals=%v", gl.asked, got.Supervision.State, pendingKinds(s, task.ID))
 			}
 			if got.DoneAt != nil || got.PRURL != "" {
@@ -46,19 +47,19 @@ func TestUnobservedExternalParkDefaultsRecheck(t *testing.T) {
 	now := time.Now()
 	for _, address := range []string{"https://forge.example.test/team/app/merge_requests/7", "https://gitlab.example.test/team/app/-/merge_requests/7", "https://build.example.test/jobs/7"} {
 		e := &ParkEvidence{Kind: "external_event", NextActor: nextActorExternal, Target: "External job", URL: address, Wake: "The external result changes"}
-		if p, err := readPark("Waiting for the external result", "", parkExternalEvent, e, now); err != nil || !p.Until.Equal(now.Add(2*time.Hour)) {
+		if p, err := readPark("Waiting for the external result", "", todobook.ParkExternalEvent, e, now); err != nil || !p.Until.Equal(now.Add(2*time.Hour)) {
 			t.Fatalf("unobserved wait default: %s %+v %v", address, p, err)
 		}
-		if _, err := readPark("Waiting for the external result", "1h", parkExternalEvent, e, now); err != nil {
+		if _, err := readPark("Waiting for the external result", "1h", todobook.ParkExternalEvent, e, now); err != nil {
 			t.Fatal(err)
 		}
 	}
 	reviewOnly := &ParkEvidence{Kind: "external_event", NextActor: nextActorExternal, Target: "Review", URL: "https://gitlab.example.test/team/app/-/merge_requests/7", Wake: "Review changes", PREvent: prEventTerminalOrReview}
-	if _, err := readPark("Waiting for review", "1h", parkExternalEvent, reviewOnly, now); err == nil {
+	if _, err := readPark("Waiting for review", "1h", todobook.ParkExternalEvent, reviewOnly, now); err == nil {
 		t.Fatal("state-only MR reader promised review events instead of requiring watch")
 	}
 	e := &ParkEvidence{Kind: "watch", NextActor: nextActorExternal, Target: "External job", Wake: "The result changes", Watch: &parkWatch{Machine: "box", Command: "gh run list", Trigger: "changed"}}
-	if _, err := readPark("Waiting for watched result", "", parkExternalEvent, e, now); err != nil {
+	if _, err := readPark("Waiting for watched result", "", todobook.ParkExternalEvent, e, now); err != nil {
 		t.Fatalf("existing bounded watch refused: %v", err)
 	}
 }
@@ -83,7 +84,7 @@ func TestProgressExternalWaitDefaultsDeadline(t *testing.T) {
 				t.Fatal(err)
 			}
 			current := todoNow(s, task.ID)
-			current.Agents = append(current.Agents, TodoAgent{MachineID: a.MachineID, SessionID: "peer", LinkedAt: current.runtimeAt.Add(-time.Minute)})
+			current.Agents = append(current.Agents, TodoAgent{MachineID: a.MachineID, SessionID: "peer", LinkedAt: current.RuntimeAt.Add(-time.Minute)})
 			agents := []proto.Session{
 				{MachineID: a.MachineID, SessionID: a.SessionID, Status: proto.StatusIdle, State: proto.StateIdle},
 				{MachineID: a.MachineID, SessionID: "peer", Status: proto.StatusIdle, State: proto.StateWorking},
@@ -108,12 +109,12 @@ func TestLegacyProgressWaitDeadlineProducesStableSupervisorSignal(t *testing.T) 
 		{"legacy missing deadline", func(t *Todo, _ *proto.Session) { t.WaitState.Until = time.Time{} }, true},
 		{"before deadline", func(t *Todo, _ *proto.Session) { t.WaitState.Until = now.Add(time.Hour) }, false},
 		{"worker is active", func(_ *Todo, c *proto.Session) { c.State = proto.StateWorking }, false},
-		{"accepted personal check", func(t *Todo, _ *proto.Session) { t.Supervision.State = reviewUserCheck }, false},
+		{"accepted personal check", func(t *Todo, _ *proto.Session) { t.Supervision.State = todobook.ReviewUserCheck }, false},
 		{"closed task", func(t *Todo, _ *proto.Session) { t.DoneAt = &now }, false},
 		{"newer session binding", func(t *Todo, _ *proto.Session) { t.Agents[0].LinkedAt = now }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			task := Todo{ID: "todo_wait", Supervision: &Supervision{Supervisor: "conv1"}, Phase: assistantwire.TaskPhaseWaiting, runtimeAt: since,
+			task := Todo{ID: "todo_wait", Supervision: &Supervision{Supervisor: "conv1"}, Phase: assistantwire.TaskPhaseWaiting, RuntimeAt: since,
 				Agents:    []TodoAgent{{MachineID: "box", SessionID: "worker", LinkedAt: since.Add(-time.Hour)}},
 				WaitState: &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Ref: "build and deployment"}, Reason: "Waiting for external completion", Until: now.Add(-time.Minute)}}
 			c := proto.Session{MachineID: "box", SessionID: "worker", State: proto.StateIdle, Status: proto.StatusIdle, UpdatedAt: since}
@@ -136,7 +137,7 @@ func TestLegacyProgressWaitDeadlineProducesStableSupervisorSignal(t *testing.T) 
 				return
 			}
 			// Simulate the persisted runtime fields being reloaded without any blocked receipt.
-			raw, _ := json.Marshal(stages.TodoStage{Phase: task.Phase, WaitState: task.WaitState, RuntimeAt: task.runtimeAt})
+			raw, _ := json.Marshal(stages.TodoStage{Phase: task.Phase, WaitState: task.WaitState, RuntimeAt: task.RuntimeAt})
 			var stage stages.TodoStage
 			if err := json.Unmarshal(raw, &stage); err != nil {
 				t.Fatal(err)
@@ -160,7 +161,7 @@ func TestExternalReviewParkPollsInstalledProvider(t *testing.T) {
 	}
 	s.sweepPRStatuses(t.Context(), time.Now())
 	got := todoNow(s, task.ID)
-	if got.Supervision.State != reviewPending || !pendingReviewSignal(s, task.ID) {
+	if got.Supervision.State != todobook.ReviewPending || !pendingReviewSignal(s, task.ID) {
 		t.Fatalf("installed provider did not wake: %s %v", got.Supervision.State, pendingKinds(s, task.ID))
 	}
 	if receipt := externalPRReceipt(t, got); receipt["url"] != acmeMR || receipt["state"] != "merged" {
@@ -180,7 +181,7 @@ func TestExternalReviewEventWithoutProviderRegistersTimedRecheck(t *testing.T) {
 		t.Fatalf("timed recheck receipt: %q, %v", out, err)
 	}
 	got := todoNow(s, task.ID)
-	park := got.Supervision.parking()
+	park := got.Supervision.Parking()
 	if park == nil || park.Evidence.PREvent != "" || park.Evidence.URL != evidence["url"] {
 		t.Fatalf("unexpected park: %+v", park)
 	}

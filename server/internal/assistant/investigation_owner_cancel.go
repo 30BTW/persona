@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
@@ -30,7 +31,7 @@ func followUpSourceRows(s *Service, id string) ([]db.TodoSupervisionRow, bool) {
 	missing := false
 	sources := lifecycleapi.CollectUniqueSourceRows(pids, func(pid string) (db.TodoSupervisionRow, bool) {
 		if p, ok := s.todoNow(pid); ok && p.Supervision != nil {
-			return p.Supervision.row(p.ID), true
+			return p.Supervision.Row(p.ID), true
 		}
 		missing = true
 		return db.TodoSupervisionRow{}, false
@@ -98,7 +99,7 @@ func setDeletedFollowUpAbandonmentsLocked(ctx context.Context, s *Service, child
 			}
 			var mutated bool
 			for i := range v.Investigation.Items {
-				if f := &v.Investigation.Items[i]; slices.Contains(f.Disposition.followUpIDs(), child.ID) {
+				if f := &v.Investigation.Items[i]; slices.Contains(f.Disposition.FollowUpIDs(), child.ID) {
 					did, aerr := taskapp.UpdateDeletedOwnerAbandonment(&f.DeletedAbandonments, child.ID, mark, f.OwnerAbandonments[child.ID], f.ReportedAt, child.ReopenedAt, findingActionMet(child.Supervision, f.Next) || followUpFact(s, parentTodo, child).CompletedMet(f.Next), load)
 					if aerr != nil {
 						verifyErr = aerr
@@ -181,7 +182,7 @@ func (s *Service) recordFollowUpAbandonment(ctx context.Context, self string, t 
 				return false
 			}
 			for i := range v.Investigation.Items {
-				if f := &v.Investigation.Items[i]; f.ID == r.Finding.ID && f.ReportedAt.Equal(r.Finding.ReportedAt) && f.BindingVersion == r.Finding.BindingVersion && f.investigationFinding == r.Finding.investigationFinding && slices.Equal(f.Disposition.followUpIDs(), r.Finding.Disposition.followUpIDs()) {
+				if f := &v.Investigation.Items[i]; f.ID == r.Finding.ID && f.ReportedAt.Equal(r.Finding.ReportedAt) && f.BindingVersion == r.Finding.BindingVersion && f.InvestigationFinding == r.Finding.InvestigationFinding && slices.Equal(f.Disposition.FollowUpIDs(), r.Finding.Disposition.FollowUpIDs()) {
 					if f.OwnerAbandonments == nil {
 						f.OwnerAbandonments = map[string]db.TodoDecisionRow{}
 					}
@@ -223,7 +224,7 @@ func recoverOwnerCancelTodo(ctx context.Context, s *Service, id, reason string, 
 		},
 		func() (Todo, int64, bool, bool, bool) {
 			b, ok := s.todoNow(id)
-			return b, b.StateRevision, b.isConcern(), b.DoneAt == nil, ok
+			return b, b.StateRevision, b.IsConcern(), b.DoneAt == nil, ok
 		},
 		func(base Todo) (string, bool, error) { return evalManualClose(ctx, s, id, base, false) },
 		func(base Todo) error {
@@ -247,7 +248,7 @@ func recoverOwnerCancelTodo(ctx context.Context, s *Service, id, reason string, 
 			}
 			var childSup *db.TodoSupervisionRow
 			if base.Supervision != nil {
-				r := base.Supervision.row(id)
+				r := base.Supervision.Row(id)
 				childSup = &r
 			}
 			sources, ok := followUpSourceRows(s, id)
@@ -261,19 +262,19 @@ func recoverOwnerCancelTodo(ctx context.Context, s *Service, id, reason string, 
 			s.todos.mu.Lock()
 			for _, srcRow := range updatedSources {
 				if parent := s.todos.todos[srcRow.TodoID]; parent != nil {
-					next := supervisionFromRow(srcRow)
+					next := todobook.SupervisionFromRow(srcRow)
 					// The audit projection predates the private assignment identity.
 					if prior := parent.Supervision; prior != nil && prior.Supervisor == next.Supervisor && prior.SupervisorSource == next.SupervisorSource {
-						next.transferID = prior.transferID
+						next.TransferID = prior.TransferID
 					}
 					if s.todos.history.Cold(srcRow.TodoID) {
-						s.todos.history.SetHandoff(srcRow.TodoID, next.handoffOnly())
+						s.todos.history.SetHandoff(srcRow.TodoID, next.HandoffOnly())
 					} else {
 						if parent.Supervision != nil {
-							next.Progress = ownCopy(parent.Supervision.Progress)
+							next.Progress = todobook.OwnCopy(parent.Supervision.Progress)
 						}
 						parent.Supervision = next
-						parent.resetReopenedUserCheck(time.Time{})
+						parent.ResetReopenedUserCheck(time.Time{})
 					}
 					mutatedIDs = append(mutatedIDs, srcRow.TodoID)
 				}

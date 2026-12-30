@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -132,8 +133,8 @@ func TestBackgroundRoundAsksTheOwnerWithNeedsUser(t *testing.T) {
 			if r.IsError {
 				t.Fatalf("the background supervisor's needs_user: %s", res)
 			}
-			if st := todoNow(s, todo.ID).Supervision.State; st != reviewNeedsUser {
-				t.Fatalf("the task's state is %q, not %q", st, reviewNeedsUser)
+			if st := todoNow(s, todo.ID).Supervision.State; st != todobook.ReviewNeedsUser {
+				t.Fatalf("the task's state is %q, not %q", st, todobook.ReviewNeedsUser)
 			}
 			if bot {
 				// The decision card's header, in the bots' language, from the same string decisionConclusionCard uses

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -295,9 +296,9 @@ func TestTodosClosedLimitBoundsClosedButKeepsOpenAndWholeListNumbers(t *testing.
 	for i, id := range []string{"todo_shared_a", "todo_shared_b"} {
 		at := old.Add(time.Duration(i+2) * time.Minute)
 		s.todos.todos[id] = &Todo{ID: id, Title: "Waiting on vendor " + id, CreatedAt: at, UpdatedAt: at,
-			Supervision: &Supervision{State: reviewParked, UpdatedAt: at, Reviews: []TaskReview{{
-				At: at, Verdict: reviewParked, Reason: "waiting on the vendor", Until: at.Add(time.Hour),
-				WaitingOn: parkSomeoneElse, Evidence: &ParkEvidence{Kind: "person_reply", Target: "Vendor Ops"},
+			Supervision: &Supervision{State: todobook.ReviewParked, UpdatedAt: at, Reviews: []TaskReview{{
+				At: at, Verdict: todobook.ReviewParked, Reason: "waiting on the vendor", Until: at.Add(time.Hour),
+				WaitingOn: todobook.ParkSomeoneElse, Evidence: &ParkEvidence{Kind: "person_reply", Target: "Vendor Ops"},
 			}}}}
 	}
 	s.todos.mu.Unlock()
@@ -345,7 +346,7 @@ func TestTodosClosedLimitBoundsClosedButKeepsOpenAndWholeListNumbers(t *testing.
 	closed := 0
 	for _, row := range bounded.Todos {
 		byID[row.ID] = row
-		if row.closedForGood() {
+		if row.ClosedForGood() {
 			closed++
 		}
 	}

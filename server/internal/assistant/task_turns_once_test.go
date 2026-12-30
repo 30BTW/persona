@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"testing"
 	"time"
@@ -47,7 +48,7 @@ func TestTurnJudgedOnceWhenTheListCatchesUpWithASweep(t *testing.T) {
 	})
 	turnsQuiet(t, s, todo.ID)
 	stillTurns(t, "a sweep's take-up, then the list", oneEach, s, todo.ID, f)
-	if now := todoNow(s, todo.ID); now.Supervision.State != reviewPending {
+	if now := todoNow(s, todo.ID); now.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("not waiting for review: %+v", now.Supervision)
 	}
 }
@@ -72,7 +73,7 @@ func TestTurnJudgedAgainWhenTheJudgmentOutFails(t *testing.T) {
 	if n := judgeCalls(f); n != 3 {
 		t.Fatalf("judge calls = %d, want the two that failed and one after them", n)
 	}
-	if now := todoNow(s, todo.ID); now.Supervision.State != reviewPending {
+	if now := todoNow(s, todo.ID); now.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("not waiting for review: %+v", now.Supervision)
 	}
 }
@@ -125,5 +126,5 @@ func TestStartAfterTheTakenTurnOpensAStretchWhateverItsRev(t *testing.T) {
 	rewritten := turnRow(proto.StatusWorking, 5, "") // smaller than 30: the transcript was rewritten; a newer time
 	nodeListed(s, f, rewritten)
 	startTaken(t, s, todo.ID, before)
-	waitFor(t, "the new stretch to end the review wait", func() bool { return todoNow(s, todo.ID).Supervision.State != reviewPending })
+	waitFor(t, "the new stretch to end the review wait", func() bool { return todoNow(s, todo.ID).Supervision.State != todobook.ReviewPending })
 }

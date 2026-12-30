@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -30,7 +31,7 @@ func TestTaskReviewClosesAFailedStart(t *testing.T) {
 		for _, tc := range []struct {
 			verdict string
 			doneBy  string
-		}{{verdict: reviewCancelled, doneBy: db.DoneByCancelled}, {verdict: reviewAccepted, doneBy: db.DoneByReview}} {
+		}{{verdict: todobook.ReviewCancelled, doneBy: db.DoneByCancelled}, {verdict: todobook.ReviewAccepted, doneBy: db.DoneByReview}} {
 			name := tc.verdict + "/memory"
 			if withStore {
 				name = tc.verdict + "/postgres"
@@ -56,7 +57,7 @@ func TestTaskReviewClosesAFailedStart(t *testing.T) {
 				planEvents := strings.Count(f.eventTypes(), "task_plan")
 
 				args := map[string]any{"verdict": tc.verdict, "note": "review the failed start"}
-				if tc.verdict == reviewAccepted {
+				if tc.verdict == todobook.ReviewAccepted {
 					args["checks"] = completeReviewChecks(todoNow(s, todo.ID))
 				}
 				if _, err := reviewErr(s, todo.ID, args); err != nil {
@@ -136,7 +137,7 @@ func TestCancelledFailedStartWithParkedContinuation(t *testing.T) {
 				view.Lineage[0].TodoID != first.ID || view.Lineage[1].TodoID != second.ID || view.Lineage[1].Continues != first.ID {
 				t.Fatalf("continuation lineage = %+v, raw=%s, err=%v", view.Lineage, raw, err)
 			}
-			if _, err := reviewErr(s, first.ID, map[string]any{"verdict": reviewCancelled, "note": "the replacement has the work"}); err != nil {
+			if _, err := reviewErr(s, first.ID, map[string]any{"verdict": todobook.ReviewCancelled, "note": "the replacement has the work"}); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := reviewErr(s, second.ID, waitingPark()); err != nil {
@@ -148,7 +149,7 @@ func TestCancelledFailedStartWithParkedContinuation(t *testing.T) {
 			if firstNow.StartError != "" || firstNow.DoneBy != db.DoneByCancelled || firstTriage.Section == triageWaiting || firstTriage.Rule == ruleFailedStart {
 				t.Fatalf("cancelled predecessor still has a failed-start reminder: todo=%+v triage=%+v", firstNow, firstTriage)
 			}
-			if secondNow.DoneAt != nil || secondNow.Supervision.state(secondNow) != reviewParked || askOf(s, second.ID) != nil {
+			if secondNow.DoneAt != nil || secondNow.Supervision.StateOf(secondNow) != todobook.ReviewParked || askOf(s, second.ID) != nil {
 				t.Fatalf("continuation is no longer parked without a decision: %+v, ask=%+v", secondNow, askOf(s, second.ID))
 			}
 			secondTriage := triageTodo(listedTodo{Todo: secondNow, Ask: reviewTestAsk(s, second.ID)}, noSessions, time.Now(), time.Time{}, time.UTC, false)
@@ -166,14 +167,14 @@ func TestPendingReviewAndNeedsUserRemainActionable(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	waitsForReview(t, s, f, todo.ID, "the requested work is ready for review")
 	got := todoNow(s, todo.ID)
-	failSupervisionIf(t, got.DoneAt != nil || got.Supervision.State != reviewPending, "pending-review fixture = %+v", got)
+	failSupervisionIf(t, got.DoneAt != nil || got.Supervision.State != todobook.ReviewPending, "pending-review fixture = %+v", got)
 	tr := triageTodo(listedTodo{Todo: got, Ask: reviewTestAsk(s, todo.ID)}, noSessions, time.Now(), time.Time{}, time.UTC, false)
 	failSupervisionIf(t, tr.Section != triageJustDone || tr.Rule != ruleFinishedUnseen, "pending review is no longer visible: %+v", tr)
 	if _, err := reviewErr(s, todo.ID, rolloutDecision()); err != nil {
 		t.Fatal(err)
 	}
 	got = todoNow(s, todo.ID)
-	if got.DoneAt != nil || got.Supervision.State != reviewNeedsUser || askOf(s, todo.ID) == nil {
+	if got.DoneAt != nil || got.Supervision.State != todobook.ReviewNeedsUser || askOf(s, todo.ID) == nil {
 		t.Fatalf("needs-user fixture = %+v, ask=%+v", got, askOf(s, todo.ID))
 	}
 	tr = triageTodo(listedTodo{Todo: got, Ask: reviewTestAsk(s, todo.ID)}, noSessions, time.Now(), time.Time{}, time.UTC, false)
@@ -190,7 +191,7 @@ func TestLeaderCancelsAFailedWorkerStart(t *testing.T) {
 	workers := todosOpenedBy(s, "box/s1")
 	failSupervisionIf(t, len(workers) != 1 || workers[0].StartError == "" || workers[0].DoneAt == nil, "failed worker fixture = %+v", workers)
 	worker := workers[0]
-	raw, _ := json.Marshal(map[string]any{"todo_id": worker.ID, "verdict": reviewCancelled, "note": "stop the failed worker"})
+	raw, _ := json.Marshal(map[string]any{"todo_id": worker.ID, "verdict": todobook.ReviewCancelled, "note": "stop the failed worker"})
 	res = s.mcpCall(context.Background(), "box", "s1", "task_review", raw, false)
 	failSupervisionIf(t, res.IsError, "leader cancellation: %+v", res)
 	got := todoNow(s, worker.ID)

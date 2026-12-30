@@ -84,7 +84,7 @@ func todoPageOf(list []listedTodo, limit int, after *todoPageCursor, fields stri
 // after the oldest row kept, so the existing pagination reaches every closed row left out. Pagination does not call
 // this: its cursors walk the whole list.
 func boundedTodoList(list []listedTodo, closedLimit int) (rows []listedTodo, next string, hasMore bool) {
-	rows, boundary, hasMore := todolist.LimitClosed(list, closedLimit, func(row listedTodo) bool { return row.closedForGood() })
+	rows, boundary, hasMore := todolist.LimitClosed(list, closedLimit, func(row listedTodo) bool { return row.ClosedForGood() })
 	if hasMore {
 		next = todolist.EncodePageCursor(boundary.CreatedAt.UTC().Format(time.RFC3339Nano), boundary.ID)
 	}

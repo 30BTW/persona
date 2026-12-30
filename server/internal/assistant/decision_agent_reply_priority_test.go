@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"strings"
 	"testing"
@@ -153,10 +154,10 @@ func TestFreshDecisionReplyShowsTheLastReview(t *testing.T) {
 	if !ok || e.Kind != sigDecisionReply || e.AgentReply == nil {
 		t.Fatalf("the decision reply's entry: %+v %v", e, ok)
 	}
-	if e.LastReview == nil || e.LastReview.Verdict != reviewNeedsUser {
+	if e.LastReview == nil || e.LastReview.Verdict != todobook.ReviewNeedsUser {
 		t.Fatalf("the entry's last review: %+v", e.LastReview)
 	}
-	last := "上次结论（" + e.LastReview.At + "）：" + reviewNeedsUser // i18n-ignore: the supervision message's own words
+	last := "上次结论（" + e.LastReview.At + "）：" + todobook.ReviewNeedsUser // i18n-ignore: the supervision message's own words
 	render := func(fresh bool) string {
 		return prompts.RenderSupervise(prompts.Supervise{Entries: []prompts.SuperviseEntry{e}, Leader: fresh, Background: fresh, Fresh: fresh})
 	}

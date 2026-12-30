@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -42,7 +43,7 @@ func withFollowupWatchHints(ctx context.Context) context.Context {
 
 func followupWatchHintKey(prURL string) string {
 	prURL = strings.TrimSpace(prURL)
-	if ciPRURL.MatchString(prURL) {
+	if todobook.CiPRURL.MatchString(prURL) {
 		return triageNormalizePRURL(prURL)
 	}
 	return prURL
@@ -110,7 +111,7 @@ func deliveryPRsForFollowup(t Todo, delivery []string) []string {
 		if u == "" || seen[u] {
 			return
 		}
-		if facts := prFacts(t, u); facts != nil && facts.State == repository.ReviewMerged {
+		if facts := todobook.PrFacts(t, u); facts != nil && facts.State == repository.ReviewMerged {
 			return
 		}
 		seen[u] = true
@@ -127,7 +128,7 @@ func (s *Service) initialFollowupWatchState(ctx context.Context, prURL string) (
 	if hint, ok := lookupFollowupWatchHint(ctx, prURL); ok && hint.status != "" {
 		return hint.status, hint.reason
 	}
-	if ciPRURL.MatchString(prURL) {
+	if todobook.CiPRURL.MatchString(prURL) {
 		forge := s.forge()
 		if _, ok := forge.(prStatusForge); !ok {
 			return repository.PRFollowupWatchHostNotConnected, repository.PRFollowupReasonHostNotConnected
@@ -319,7 +320,7 @@ type followupObserveResult struct {
 // observeFollowupPR reads one PR through the GitHub forge or the matching code host, distinguishing a live observation
 // from a disconnected/unsupported host (persisted as host_not_connected) and a transient error (retried next pass).
 func (s *Service) observeFollowupPR(ctx context.Context, url string, f prStatusForge, github bool) followupObserveResult {
-	m := ciPRURL.FindStringSubmatch(url)
+	m := todobook.CiPRURL.FindStringSubmatch(url)
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if m != nil {

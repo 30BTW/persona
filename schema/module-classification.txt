@@ -631,6 +631,7 @@ go server/internal/assistant/task/afterwake core
 go server/internal/assistant/task/background core
 go server/internal/assistant/task/background/backgroundtest core
 go server/internal/assistant/task/background/internal/door core
+go server/internal/assistant/task/book core
 go server/internal/assistant/task/briefs core
 go server/internal/assistant/task/briefs/briefstest core
 go server/internal/assistant/task/decisionbridge core

@@ -46,7 +46,7 @@ func TestTaskPlanTodoIDReleasesConfirmedMissingAgentOnly(t *testing.T) {
 			putTodo(e.s, Todo{ID: "todo_missing", Title: "Follow up", Origin: "m1", Agents: []TodoAgent{{MachineID: "box", SessionID: missingID}}})
 			_, err := e.s.toolTaskPlan(t.Context(), "m1", reuseArgs(true, "todo_missing"))
 			if !tc.release {
-				if err == nil || !strings.Contains(err.Error(), "an agent is already working on it") || !todoNow(e.s, "todo_missing").Agents[0].active() || len(e.f.starts) != 0 {
+				if err == nil || !strings.Contains(err.Error(), "an agent is already working on it") || !todoNow(e.s, "todo_missing").Agents[0].Active() || len(e.f.starts) != 0 {
 					t.Fatalf("expected occupation refusal with no replacement, got %v", err)
 				}
 				return
@@ -60,7 +60,7 @@ func TestTaskPlanTodoIDReleasesConfirmedMissingAgentOnly(t *testing.T) {
 					if a.SessionID == missingID && a.ReleasedAt != nil {
 						releasedOld = true
 					}
-					if a.SessionID != missingID && a.active() {
+					if a.SessionID != missingID && a.Active() {
 						hasNew = true
 					}
 				}

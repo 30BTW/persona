@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -67,8 +68,8 @@ func (s *Service) cardInSupervisionScope(ctx context.Context, cfg Settings, scop
 	if !found || t.Supervision == nil {
 		return false, nil
 	}
-	switch t.Supervision.state(t) {
-	case reviewAccepted, reviewCancelled:
+	switch t.Supervision.StateOf(t) {
+	case todobook.ReviewAccepted, todobook.ReviewCancelled:
 		return false, nil
 	}
 	if scope == agentCardSupervisionSupervised {

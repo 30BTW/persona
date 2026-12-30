@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
@@ -85,7 +86,7 @@ func TestAcceptedReadsOtherCodeHosts(t *testing.T) {
 			}
 			if tc.unchecked {
 				r := triageLatestReview(got.Supervision)
-				if r == nil || r.Verdict != reviewAccepted || r.DeliveryVerification == nil ||
+				if r == nil || r.Verdict != todobook.ReviewAccepted || r.DeliveryVerification == nil ||
 					!slices.ContainsFunc(r.DeliveryVerification.Checks, func(c assistantwire.DeliveryCheck) bool {
 						return c.Kind == assistantwire.DeliveryCheckPR && c.URL == tc.pr &&
 							c.Status == assistantwire.DeliveryUnverified && c.Reason == repository.PRFollowupReasonHostNotConnected

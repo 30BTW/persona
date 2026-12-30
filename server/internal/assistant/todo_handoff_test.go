@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"maps"
 	"strings"
@@ -141,7 +142,7 @@ func TestConfirmedTaskHandoffsWakeOnlyMatchingOrigin(t *testing.T) {
 			t.Fatalf("unmatched receipt accepted: %s (%s)", bad.key, got)
 		}
 	}
-	if s0, s1 := todoNow(s, a.ID).Supervision.State, todoNow(s, b.ID).Supervision.State; s0 != reviewParked || s1 != reviewParked {
+	if s0, s1 := todoNow(s, a.ID).Supervision.State, todoNow(s, b.ID).Supervision.State; s0 != todobook.ReviewParked || s1 != todobook.ReviewParked {
 		t.Fatalf("a rejected receipt moved a wait: A=%s B=%s", s0, s1)
 	}
 	if _, err := reportHandoffTest(s, "receiver", "done", ra); err != nil {
@@ -151,7 +152,7 @@ func TestConfirmedTaskHandoffsWakeOnlyMatchingOrigin(t *testing.T) {
 		t.Fatal("a stale stopped signal survived a matching handoff result")
 	}
 	settleService(t, s)
-	if s0, s1, sc := todoNow(s, a.ID).Supervision.State, todoNow(s, b.ID).Supervision.State, todoNow(s, receiving.ID).Supervision.State; s0 != reviewPending || s1 != reviewParked || sc == reviewPending {
+	if s0, s1, sc := todoNow(s, a.ID).Supervision.State, todoNow(s, b.ID).Supervision.State, todoNow(s, receiving.ID).Supervision.State; s0 != todobook.ReviewPending || s1 != todobook.ReviewParked || sc == todobook.ReviewPending {
 		t.Fatalf("one matching receipt: A=%s B=%s receiver=%s", s0, s1, sc)
 	}
 	messageCount := 0
@@ -181,7 +182,7 @@ func TestConfirmedTaskHandoffsWakeOnlyMatchingOrigin(t *testing.T) {
 	if sigs := pendingKinds(restarted, a.ID); len(sigs) != 0 || len(f.notices()) != before {
 		t.Fatalf("the result woke review again after restart: %v", sigs)
 	}
-	if st := todoNow(restarted, b.ID).Supervision.State; st != reviewParked {
+	if st := todoNow(restarted, b.ID).Supervision.State; st != todobook.ReviewParked {
 		t.Fatalf("waiting sibling after restart = %s", st)
 	}
 }
@@ -236,7 +237,7 @@ func TestTaskHandoffGatesOnAVerifiableArtifact(t *testing.T) {
 		t.Fatalf("artifact receipt: %s", got)
 	}
 	settleService(t, s)
-	if cur := todoNow(s, a.ID); cur.Supervision.State != reviewPending {
+	if cur := todoNow(s, a.ID); cur.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("the artifact gate did not return the origin to review: %+v", cur.Supervision)
 	}
 }
@@ -295,7 +296,7 @@ func TestTaskHandoffEscalatesMissedResults(t *testing.T) {
 				s.superviseWatch(ctx, time.Now().Add(3*time.Hour))
 			}
 			settleService(t, s)
-			if cur := todoNow(s, a.ID); cur.Supervision.State != reviewPending || cur.DoneAt != nil {
+			if cur := todoNow(s, a.ID); cur.Supervision.State != todobook.ReviewPending || cur.DoneAt != nil {
 				t.Fatalf("expected an open to-do returned to review: %+v", cur.Supervision)
 			}
 			if !strings.Contains(strings.Join(f.notices(), "\n"), tc.message) {
@@ -314,7 +315,7 @@ func TestTaskHandoffRespectsNewWorkAndOwnerDecision(t *testing.T) {
 	f.mu.Lock()
 	f.beforeSend = func() { s.taskWorking(context.Background(), "box", "origin-a", turns.StartRow{}) }
 	f.mu.Unlock()
-	if _, err := sendHandoffTest(t, s, f, "conv1", a.ID, receiving.ID, head); err == nil || todoNow(s, a.ID).Supervision.State == reviewParked {
+	if _, err := sendHandoffTest(t, s, f, "conv1", a.ID, receiving.ID, head); err == nil || todoNow(s, a.ID).Supervision.State == todobook.ReviewParked {
 		t.Fatal("a node acknowledgement parked a work round that had already changed")
 	}
 	first, err := sendHandoffTest(t, s, f, "conv1", a.ID, receiving.ID, head)
@@ -330,7 +331,7 @@ func TestTaskHandoffRespectsNewWorkAndOwnerDecision(t *testing.T) {
 		t.Fatal("the prior work round's receipt was accepted")
 	}
 	_, _, err = s.updateSupervision(context.Background(), a.ID, func(v *Supervision) bool {
-		v.State = reviewNeedsUser
+		v.State = todobook.ReviewNeedsUser
 		return true
 	})
 	if err != nil {

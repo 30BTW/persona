@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -67,7 +68,7 @@ func TestAcceptedResearchWithIssueOnlyCloseout(t *testing.T) {
 			})
 			failSupervisionIf(t, err != nil, "research with no PR was not accepted: %v", err)
 			got := todoNow(s, todo.ID)
-			failSupervisionIf(t, got.DoneAt == nil || got.Supervision.State != reviewAccepted || got.PRURL != "" || len(got.PRs) != 0, "research retained a false PR or was not accepted: %+v", got)
+			failSupervisionIf(t, got.DoneAt == nil || got.Supervision.State != todobook.ReviewAccepted || got.PRURL != "" || len(got.PRs) != 0, "research retained a false PR or was not accepted: %+v", got)
 			failSupervisionIf(t, !s.doneNeedsDelivery(ctx), "research acceptance disabled the global delivery gate")
 			restarted, _ := newTaskServiceOn(t, st)
 			if stage := restarted.taskStage(ctx, todo.ID); stage.PR != "" || len(stage.PRs) != 0 || stage.Deploy != nil || stage.Delivery != nil {
@@ -143,7 +144,7 @@ func TestAcceptedRecoversActualPRFromCloseout(t *testing.T) {
 			if got.PRURL != wantURL {
 				t.Fatalf("delivery PR = %s, want %s", got.PRURL, wantURL)
 			}
-			failSupervisionIf(t, !tc.refuse && (got.DoneAt == nil || got.Supervision.State != reviewAccepted), "recovered PR was not accepted: %+v", got)
+			failSupervisionIf(t, !tc.refuse && (got.DoneAt == nil || got.Supervision.State != todobook.ReviewAccepted), "recovered PR was not accepted: %+v", got)
 			failSupervisionIf(t, tc.refuse && got.DoneAt != nil, "recovery bypassed a real PR's delivery gate")
 			failSupervisionIf(t, tc.want == "5" && slices.Contains(got.PRs, "https://github.com/o/r/pull/4"), "false issue record survived in PR history")
 			var wantLinks []string
@@ -210,7 +211,7 @@ func TestAcceptanceUsesOnlyVerifiedLegacyArtifacts(t *testing.T) {
 			_, err := acceptReview(s, todo.ID, nil)
 			got := todoNow(s, todo.ID)
 			if tc.wantError == "" {
-				if err != nil || got.DoneAt == nil || got.Supervision.State != reviewAccepted {
+				if err != nil || got.DoneAt == nil || got.Supervision.State != todobook.ReviewAccepted {
 					t.Fatalf("manual acceptance with unbound artifact failed: done=%v, err=%v", got.DoneAt, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) || got.DoneAt != nil {

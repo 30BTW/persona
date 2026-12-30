@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -62,7 +63,7 @@ func TestScheduledTodoEvidenceAndStreakReset(t *testing.T) {
 				t.Fatalf("streak did not restart: %+v", next)
 			}
 			cur, _ := s.todoNow(todo.ID)
-			if cur.Supervision.State == reviewNeedsUser {
+			if cur.Supervision.State == todobook.ReviewNeedsUser {
 				t.Fatal("nonconsecutive no-progress runs escalated to the owner")
 			}
 		})
@@ -113,7 +114,7 @@ func TestScheduledTodoUnknownEvidenceDoesNotCount(t *testing.T) {
 		t.Fatalf("unreadable evidence changed the streak: %+v", result)
 	}
 	cur, _ := s.todoNow(todo.ID)
-	if cur.Supervision.State == reviewNeedsUser {
+	if cur.Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatal("unknown evidence escalated as a second no-progress run")
 	}
 }
@@ -259,7 +260,7 @@ func TestScheduledTodoPersistedStreakOutlivesHistoryAndRestart(t *testing.T) {
 		t.Fatalf("restart or bounded history lost the streak: %+v", result)
 	}
 	cur, _ := other.todoNow(todo.ID)
-	if cur.Supervision.State != reviewNeedsUser || len(cur.Supervision.Reviews) != 1 {
+	if cur.Supervision.State != todobook.ReviewNeedsUser || len(cur.Supervision.Reviews) != 1 {
 		t.Fatalf("persisted second no-progress run did not create one decision: %+v", cur.Supervision)
 	}
 }
@@ -316,8 +317,8 @@ func TestScheduledTodoInactiveAndExistingDecisionGuards(t *testing.T) {
 					sc.Tasks[0].Enabled = false
 					sc.Mu.Unlock()
 				case "existing decision":
-					cur.Supervision.State = reviewNeedsUser
-					cur.Supervision.Reviews = []TaskReview{{Verdict: reviewNeedsUser, Reason: "An existing owner question"}}
+					cur.Supervision.State = todobook.ReviewNeedsUser
+					cur.Supervision.Reviews = []TaskReview{{Verdict: todobook.ReviewNeedsUser, Reason: "An existing owner question"}}
 				}
 				putTodo(s, cur)
 			})
@@ -434,7 +435,7 @@ func TestScheduledTodoPartialWriteReplayAfterRestart(t *testing.T) {
 		t.Fatalf("a partially persisted assessment counted twice after restart: %+v", current.TodoProgress)
 	}
 	cur, _ := other.todoNow(todo.ID)
-	if cur.Supervision.State == reviewNeedsUser {
+	if cur.Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatal("one physical run became two no-progress runs after restart")
 	}
 }
@@ -455,7 +456,7 @@ func TestScheduledTodoHistoryFailureDoesNotSwallowEscalation(t *testing.T) {
 	cur, _ := s.todoNow(todo.ID)
 	if result.State != "no_progress" || result.NoProgress != 2 || result != current.TodoProgress.Assessment ||
 		current.TodoProgress.NoProgress != 2 || !current.TodoProgress.Escalated ||
-		cur.Supervision.State != reviewNeedsUser || len(cur.Supervision.Reviews) != 1 {
+		cur.Supervision.State != todobook.ReviewNeedsUser || len(cur.Supervision.Reviews) != 1 {
 		t.Fatalf("a failed history write swallowed escalation from durable evidence: assessment=%+v progress=%+v supervision=%+v",
 			result, current.TodoProgress, cur.Supervision)
 	}
@@ -892,7 +893,7 @@ func TestScheduledTodoFailedAttemptsDoNotCountAsNoProgress(t *testing.T) {
 	current, _ := taskByID(s, tasks[0].ID)
 	cur, _ := s.todoNow(todo.ID)
 	_, runs := scheduleState(s)
-	if current.TodoProgress != nil || cur.Supervision.State == reviewNeedsUser {
+	if current.TodoProgress != nil || cur.Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatalf("one API failure and its retry became two no-progress checks: %+v %+v", current.TodoProgress, cur.Supervision)
 	}
 	for _, run := range runs {
@@ -937,7 +938,7 @@ func TestScheduledTodoEvictedPendingRunStillAssessed(t *testing.T) {
 		}
 	}
 	cur, _ := s.todoNow(todo.ID)
-	if cur.Supervision.State != reviewNeedsUser || len(cur.Supervision.Reviews) != 1 {
+	if cur.Supervision.State != todobook.ReviewNeedsUser || len(cur.Supervision.Reviews) != 1 {
 		t.Fatalf("two evicted no-progress runs never escalated: %+v", cur.Supervision)
 	}
 }
@@ -1068,7 +1069,7 @@ func TestScheduledTodoQuietNoProgressRegression(t *testing.T) {
 	}
 	waitFor(t, "an actionable owner decision", func() bool {
 		cur, _ := s.todoNow(todo.ID)
-		return cur.Supervision.State == reviewNeedsUser
+		return cur.Supervision.State == todobook.ReviewNeedsUser
 	})
 	cur, _ := s.todoNow(todo.ID)
 	review := cur.Supervision.Reviews[len(cur.Supervision.Reviews)-1]
@@ -1165,7 +1166,7 @@ func TestScheduledTodoMultiAgentSnapshotPostgres(t *testing.T) {
 		}
 	}
 	cur, _ := s.todoNow(todo.ID)
-	if cur.Supervision.State != reviewNeedsUser || len(cur.Supervision.Reviews) != 1 ||
+	if cur.Supervision.State != todobook.ReviewNeedsUser || len(cur.Supervision.Reviews) != 1 ||
 		len(cur.Supervision.Reviews[0].Options) != 2 {
 		t.Fatalf("two durable no-progress rounds did not create one actionable decision: %+v", cur.Supervision)
 	}

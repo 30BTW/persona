@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
@@ -34,7 +35,7 @@ func TestReviewConflictLinkedForkRespectsObservationFreshness(t *testing.T) {
 	}
 	s.sweepPRStatuses(context.Background(), now.Add(deployRecheck))
 	got := todoNow(s, task.ID)
-	facts := prFacts(got, url)
+	facts := todobook.PrFacts(got, url)
 	if forge.calls[1] != 2 || facts == nil || !facts.Conflicts || facts.BaseOID != "base-after" {
 		t.Fatalf("fork conflict not observed after freshness expired: calls=%v facts=%+v", forge.calls, facts)
 	}

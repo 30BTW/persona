@@ -24,6 +24,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -225,7 +226,7 @@ func TestGoldenTaskReviewResults(t *testing.T) {
 	r.run("rework past its rounds with a decision, a Lark card", func(t *testing.T) (string, error) {
 		s, f, todo, _, _ := conclusionService(t, false)
 		waitsForReview(t, s, f, todo.ID, "补了一部分")
-		if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool { v.Round = maxReworkRounds; return true }); err != nil {
+		if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool { v.Round = todobook.MaxReworkRounds; return true }); err != nil {
 			t.Fatal(err)
 		}
 		return reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "rework", "note": "把深色截图补上，再跑一遍 CI",
@@ -236,7 +237,7 @@ func TestGoldenTaskReviewResults(t *testing.T) {
 	r.run("rework past the overall safety cap with a decision", func(t *testing.T) (string, error) {
 		s, f, todo := newSupervisedService(t)
 		waitsForReview(t, s, f, todo.ID, "round 10 done")
-		if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool { v.Round = maxTotalReworkRounds; return true }); err != nil {
+		if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool { v.Round = todobook.MaxTotalReworkRounds; return true }); err != nil {
 			t.Fatal(err)
 		}
 		return reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "rework", "rework_kind": reworkExternalInput, "note": "yet another PR review cycle",

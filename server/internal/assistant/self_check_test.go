@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -228,19 +229,19 @@ func TestSelfCheckSummaryAnswersAllThreeQuestionsAndLocales(t *testing.T) {
 	s.todos.mu.Lock()
 	s.todos.todos = map[string]*Todo{
 		"t-park-1": {ID: "t-park-1", Title: "Waiting on CI mirror", UpdatedAt: now.Add(-6 * time.Hour),
-			Supervision: &Supervision{State: reviewParked, UpdatedAt: now.Add(-6 * time.Hour)}},
+			Supervision: &Supervision{State: todobook.ReviewParked, UpdatedAt: now.Add(-6 * time.Hour)}},
 		"t-park-2": {ID: "t-park-2", Title: "Waiting on vendor reply", UpdatedAt: now.Add(-2 * time.Hour),
-			Supervision: &Supervision{State: reviewParked, UpdatedAt: now.Add(-2 * time.Hour)}},
+			Supervision: &Supervision{State: todobook.ReviewParked, UpdatedAt: now.Add(-2 * time.Hour)}},
 		"t-need-1": {ID: "t-need-1", Title: "Choose release window", UpdatedAt: now.Add(-10 * time.Hour),
-			Supervision: &Supervision{State: reviewNeedsUser, UpdatedAt: now.Add(-10 * time.Hour)}},
+			Supervision: &Supervision{State: todobook.ReviewNeedsUser, UpdatedAt: now.Add(-10 * time.Hour)}},
 		"t-need-2": {ID: "t-need-2", Title: "Approve budget cap", UpdatedAt: now.Add(-4 * time.Hour),
-			Supervision: &Supervision{State: reviewNeedsUser, UpdatedAt: now.Add(-4 * time.Hour)}},
+			Supervision: &Supervision{State: todobook.ReviewNeedsUser, UpdatedAt: now.Add(-4 * time.Hour)}},
 		"t-pend-1": {ID: "t-pend-1", Title: "Under review", UpdatedAt: now.Add(-1 * time.Hour),
-			Supervision: &Supervision{State: reviewPending, UpdatedAt: now.Add(-1 * time.Hour)}},
+			Supervision: &Supervision{State: todobook.ReviewPending, UpdatedAt: now.Add(-1 * time.Hour)}},
 		"t-closed": {ID: "t-closed", Title: "Already done", DoneAt: &doneAt,
-			Supervision: &Supervision{State: reviewParked}},
+			Supervision: &Supervision{State: todobook.ReviewParked}},
 		"t-later": {ID: "t-later", Title: "Deferred", SomedayUntil: &someday,
-			Supervision: &Supervision{State: reviewParked}},
+			Supervision: &Supervision{State: todobook.ReviewParked}},
 	}
 	s.todos.mu.Unlock()
 
@@ -428,8 +429,8 @@ func TestSelfCheckLoadsTodosFromStoreAndMarksUnknownOnError(t *testing.T) {
 			{ID: "t-db-need", Title: "Persisted decision task", CreatedAt: now.Add(-8 * time.Hour), UpdatedAt: now.Add(-8 * time.Hour)},
 		},
 		supRows: []db.TodoSupervisionRow{
-			{TodoID: "t-db-park", State: reviewParked},
-			{TodoID: "t-db-need", State: reviewNeedsUser},
+			{TodoID: "t-db-park", State: todobook.ReviewParked},
+			{TodoID: "t-db-need", State: todobook.ReviewNeedsUser},
 		},
 	}
 	s := newServiceOn(t, newFakeHub().withMachine(), reloadSt)
@@ -697,7 +698,7 @@ func TestSelfCheckHTTPRouteBriefingAndCardLedgerIntegration(t *testing.T) {
 	}
 	s.todos.todos["t-stalled"] = &Todo{
 		ID: "t-stalled", Title: "Blocked migration", UpdatedAt: now.Add(-3 * time.Hour),
-		Supervision: &Supervision{State: reviewParked, UpdatedAt: now.Add(-3 * time.Hour)},
+		Supervision: &Supervision{State: todobook.ReviewParked, UpdatedAt: now.Add(-3 * time.Hour)},
 	}
 	s.todos.mu.Unlock()
 	kbKey := models.PurposeHealthKey{Purpose: "kb.project", Provider: "launcher.p1", Model: "m1"}

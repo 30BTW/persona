@@ -81,7 +81,7 @@ func TestContinuationViewOnlyHistoryKeepsUncertainWork(t *testing.T) {
 				t.Fatal("uncertain predecessor was released")
 			}
 			got := todoNow(e.s, "todo_timeout")
-			if len(got.Agents) != 1 || !got.Agents[0].active() {
+			if len(got.Agents) != 1 || !got.Agents[0].Active() {
 				t.Fatalf("changed predecessor: %+v", got.Agents)
 			}
 		})

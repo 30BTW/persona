@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -796,7 +797,7 @@ func TestMainBackgroundHoldsTurnExemptsTodoDeliveryOutbox(t *testing.T) {
 	f.setSessions("server", busy)
 	todo := createRequestAndPiece(t, s, "conv1", "Routine review", "", "", nil)
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.Supervisor, v.State, v.DoneWhen = "conv1", reviewPending, []string{"done"}
+		v.Supervisor, v.State, v.DoneWhen = "conv1", todobook.ReviewPending, []string{"done"}
 		return true
 	}); err != nil {
 		t.Fatal(err)

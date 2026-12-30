@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/task/supervision"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -117,8 +118,8 @@ func TestWatchSignals(t *testing.T) {
 		{"stuck", Todo{ID: "t", Supervision: sup}, []proto.Session{working(61 * time.Minute)}, sigStalled}, // over 60
 		{"unverified terminal turn stuck", Todo{ID: "t", Supervision: sup}, []proto.Session{{Agent: "agy", PaneID: "pane", State: proto.StateWorking, UpdatedAt: now.Add(-61 * time.Minute)}}, sigStalled},
 		{"stuck, no estimate", Todo{ID: "t", Supervision: &Supervision{}}, []proto.Session{working(21 * time.Minute)}, sigStalled},
-		{"waits for review", Todo{ID: "t", Supervision: &Supervision{State: reviewPending}}, []proto.Session{waiting(time.Hour)}, supervisequeue.SigReview},
-		{"waits for the user", Todo{ID: "t", Supervision: &Supervision{State: reviewNeedsUser}}, []proto.Session{working(time.Hour)}, ""},
+		{"waits for review", Todo{ID: "t", Supervision: &Supervision{State: todobook.ReviewPending}}, []proto.Session{waiting(time.Hour)}, supervisequeue.SigReview},
+		{"waits for the user", Todo{ID: "t", Supervision: &Supervision{State: todobook.ReviewNeedsUser}}, []proto.Session{working(time.Hour)}, ""},
 		{"done", Todo{ID: "t", Supervision: sup, DoneAt: &now}, []proto.Session{waiting(time.Hour)}, ""},
 		{"not supervised", Todo{ID: "t"}, []proto.Session{waiting(time.Hour)}, ""},
 		{"waits, transcript silent under 2h", Todo{ID: "t", Supervision: sup}, []proto.Session{background(119 * time.Minute)}, ""},
@@ -239,7 +240,7 @@ func TestSupervisionRejectsStaleLedgerOnSameRun(t *testing.T) {
 	peer, _ := restartedOn(t, database)
 	requireSupervisionOK(t, peer.ensureTodosLoaded(ctx))
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.State = reviewPending
+		v.State = todobook.ReviewPending
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -251,7 +252,7 @@ func TestSupervisionRejectsStaleLedgerOnSameRun(t *testing.T) {
 	if _, _, err := peer.updateSupervision(ctx, todo.ID, update); !errors.Is(err, db.ErrTodoSupervisionChanged) {
 		t.Fatalf("stale ledger update = %v", err)
 	}
-	if got, _, err := peer.updateSupervision(ctx, todo.ID, update); err != nil || got.State != reviewPending || got.ExpectMinutes != todo.Supervision.ExpectMinutes+1 {
+	if got, _, err := peer.updateSupervision(ctx, todo.ID, update); err != nil || got.State != todobook.ReviewPending || got.ExpectMinutes != todo.Supervision.ExpectMinutes+1 {
 		t.Fatalf("retry must keep the committed review round: %+v, %v", got, err)
 	}
 }
@@ -303,7 +304,7 @@ func TestSupervisedTaskRound(t *testing.T) {
 	if n := f.notices()[1]; !strings.Contains(n, "待逐项复核，不代表完成（PR 已合并）") || !strings.Contains(n, "pull/901") {
 		t.Fatalf("message:\n%s", n)
 	}
-	if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State != reviewPending {
+	if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("not waiting for review: %+v", now.Supervision)
 	}
 	review := func(verdict, note string, checks ...ReviewCheck) string {
@@ -313,7 +314,7 @@ func TestSupervisedTaskRound(t *testing.T) {
 		failSupervisionIf(t, err != nil, "%s: %v", verdict, err)
 		return res
 	}
-	for round := 1; round <= maxReworkRounds; round++ {
+	for round := 1; round <= todobook.MaxReworkRounds; round++ {
 		res := review("rework", "截图只有浅色，补深色", ReviewCheck{Criterion: "PR 合并到 master", Met: true, Evidence: "pull/901 merged"},
 			ReviewCheck{Criterion: "浅色 / 深色截图贴进 PR", Met: false, Evidence: "只有浅色"})
 		failSupervisionIf(t, !strings.Contains(res, "Rework round"), "round %d: %s", round, res)
@@ -322,15 +323,15 @@ func TestSupervisedTaskRound(t *testing.T) {
 			!strings.Contains(sent[round-1], "❌ 浅色 / 深色截图贴进 PR：只有浅色") || !strings.Contains(sent[round-1], "补深色") {
 			t.Fatalf("round %d sent: %q", round, sent)
 		}
-		if v := todoNow(s, todo.ID).Supervision; v.State != reviewRework || v.Round != round {
+		if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewRework || v.Round != round {
 			t.Fatalf("round %d: %+v", round, v)
 		}
 		agentTurn(s, f, proto.StatusWorking, "", 0)
-		if v := todoNow(s, todo.ID).Supervision; v.State != reviewRework {
+		if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewRework {
 			t.Fatalf("working on round %d: %+v", round, v)
 		}
 		agentTurn(s, f, proto.StatusDone, "补了深色截图", 0)
-		waitFor(t, "the review again", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+		waitFor(t, "the review again", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	}
 	// A third rework goes to the owner, and only as a decision they can answer (#3804): without one it is refused.
 	raw3, _ := json.Marshal(map[string]any{"todo_id": todo.ID, "verdict": "rework", "note": "还是不对"})
@@ -343,13 +344,13 @@ func TestSupervisedTaskRound(t *testing.T) {
 	if res, err := s.runTool(ctx, "server", "conv1", "task_review", raw3); err != nil || !strings.Contains(res, "waits for the user") {
 		t.Fatalf("third rework: %s %v", res, err)
 	}
-	if v := todoNow(s, todo.ID).Supervision; v.State != reviewNeedsUser || v.Round != maxReworkRounds || len(sentToAgent(f)) != maxReworkRounds {
+	if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewNeedsUser || v.Round != todobook.MaxReworkRounds || len(sentToAgent(f)) != todobook.MaxReworkRounds {
 		t.Fatalf("after the third: %+v, sent %d", v, len(sentToAgent(f)))
 	}
 	requireSupervisionText(t, review("accepted", "用户看过截图，可以", completeReviewChecks(todoNow(s, todo.ID))...), "accepted and closed", true, "accepted: %s")
 	done := todoNow(s, todo.ID)
-	if done.DoneAt == nil || done.DoneBy != db.DoneByReview || done.DoneReason != "用户看过截图，可以" || done.Supervision.State != reviewAccepted ||
-		len(done.Supervision.Reviews) != maxReworkRounds+2 {
+	if done.DoneAt == nil || done.DoneBy != db.DoneByReview || done.DoneReason != "用户看过截图，可以" || done.Supervision.State != todobook.ReviewAccepted ||
+		len(done.Supervision.Reviews) != todobook.MaxReworkRounds+2 {
 		t.Fatalf("accepted: %+v %+v", done, done.Supervision)
 	}
 	if !strings.Contains(feedKinds(s, "conv1"), "review") {
@@ -379,7 +380,7 @@ func TestDigestBatches(t *testing.T) {
 		s.superviseTodo(ctx, todo.ID, "conv1", []string{"PR 合并"}, 0)
 		ids = append(ids, todo.ID)
 	}
-	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, ids[0], func(v *Supervision) bool { v.State = reviewPending; return true })))
+	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, ids[0], func(v *Supervision) bool { v.State = todobook.ReviewPending; return true })))
 	s.signal(superviseSignal{Todo: ids[0], Kind: supervisequeue.SigReview, Key: "1", Detail: "做完了"})
 	s.signal(superviseSignal{Todo: ids[1], Kind: sigFailed, Key: "x", Detail: "box 离线"})
 	waitFor(t, "the message", func() bool { return len(f.notices()) == 1 })
@@ -415,11 +416,11 @@ func TestTaskHealth(t *testing.T) {
 		{Todo{Supervision: &Supervision{}}, []proto.Session{{State: proto.StateWorking, UpdatedAt: now}}, "正常"},
 		{Todo{Supervision: &Supervision{}}, []proto.Session{{State: proto.StateWorking, UpdatedAt: now.Add(-25 * time.Minute)}}, "卡住 25 分钟"},
 		{Todo{Supervision: &Supervision{}}, []proto.Session{{State: proto.StateNeedsYou, StateSince: now.Add(-5 * time.Minute)}}, "等回答 5 分钟"},
-		{Todo{Supervision: &Supervision{State: reviewPending}}, nil, "已交付·待看"},
-		{Todo{Supervision: &Supervision{State: reviewRework, Round: 2}}, []proto.Session{{State: proto.StateWorking, UpdatedAt: now}}, "返工第 2 轮"},
-		{Todo{Supervision: &Supervision{State: reviewNeedsUser}}, nil, "等你处理"},
-		{Todo{Supervision: &Supervision{State: reviewAccepted}, DoneAt: &done}, nil, "已验收"},
-		{Todo{Supervision: &Supervision{State: reviewAccepted}}, nil, "正常"}, // reopened by the user
+		{Todo{Supervision: &Supervision{State: todobook.ReviewPending}}, nil, "已交付·待看"},
+		{Todo{Supervision: &Supervision{State: todobook.ReviewRework, Round: 2}}, []proto.Session{{State: proto.StateWorking, UpdatedAt: now}}, "返工第 2 轮"},
+		{Todo{Supervision: &Supervision{State: todobook.ReviewNeedsUser}}, nil, "等你处理"},
+		{Todo{Supervision: &Supervision{State: todobook.ReviewAccepted}, DoneAt: &done}, nil, "已验收"},
+		{Todo{Supervision: &Supervision{State: todobook.ReviewAccepted}}, nil, "正常"}, // reopened by the user
 		{Todo{Supervision: &Supervision{Waits: &OwnerWait{At: now}}}, nil, "Agent 停下说要用户拍板：先判断是不是用户的事，别直接验收"},
 	} {
 		if got, _ := taskHealth(c.todo, c.agents, now); got != c.want {
@@ -506,7 +507,7 @@ func TestSupervisedTaskNewMainConversationCanReview(t *testing.T) {
 	f.judge = `{"verdict":"done","reason":"PR 已合并"}`
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, "修好了，提了 PR", 0)
-	waitFor(t, "the review state", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review state", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 
 	// Switch main conversation to conv2.
 	setSettings(t, s, func(v *Settings) { v.Main = "conv2" })
@@ -522,7 +523,7 @@ func TestSupervisedTaskNewMainConversationCanReview(t *testing.T) {
 	failSupervisionIf(t, err != nil, "conv2 review failed: %v", err)
 	failSupervisionIf(t, !strings.Contains(res, "accepted and closed"), "unexpected review result: %s", res)
 	done := todoNow(s, todo.ID)
-	failSupervisionIf(t, done.DoneAt == nil || done.Supervision.State != reviewAccepted || done.Supervision.Supervisor != "conv2", "unexpected done todo: %+v, supervision: %+v", done, done.Supervision)
+	failSupervisionIf(t, done.DoneAt == nil || done.Supervision.State != todobook.ReviewAccepted || done.Supervision.Supervisor != "conv2", "unexpected done todo: %+v, supervision: %+v", done, done.Supervision)
 }
 
 func TestSnapshotReportTimeIsStable(t *testing.T) {
@@ -561,10 +562,10 @@ func TestStalledTimeExcludesParkedIntervals(t *testing.T) {
 	firstPark := now.Add(-10 * time.Hour)
 	secondPark := now.Add(-5 * time.Hour)
 	_, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
-		v.State, v.ExpectMinutes = reviewParked, 0
+		v.State, v.ExpectMinutes = todobook.ReviewParked, 0
 		v.Reviews = []TaskReview{
-			{At: firstPark, Verdict: reviewParked, ParkEndedAt: secondPark.Add(-3 * time.Minute)},
-			{At: secondPark, Verdict: reviewParked},
+			{At: firstPark, Verdict: todobook.ReviewParked, ParkEndedAt: secondPark.Add(-3 * time.Minute)},
+			{At: secondPark, Verdict: todobook.ReviewParked},
 		}
 		return true
 	})
@@ -574,7 +575,7 @@ func TestStalledTimeExcludesParkedIntervals(t *testing.T) {
 	task, _ = s.todoNow(task.ID)
 	v := task.Supervision
 	resumed := v.Reviews[1].ParkEndedAt
-	failSupervisionIf(t, resumed.IsZero() || v.parking() != nil, "did not track the end of the park: %+v", v)
+	failSupervisionIf(t, resumed.IsZero() || v.Parking() != nil, "did not track the end of the park: %+v", v)
 	// A later ledger edit must not move the recorded resume time.
 	v.UpdatedAt = resumed.Add(time.Hour)
 	c := proto.Session{MachineID: "box", SessionID: "s1", State: proto.StateWorking, UpdatedAt: firstPark.Add(-2 * time.Minute)}
@@ -712,7 +713,7 @@ func TestSupervisionTriageSettingsRequiresOwnerApproval(t *testing.T) {
 }
 
 func TestRoutineSupervisionFiltersBeforeDelivery(t *testing.T) {
-	for _, state := range []string{reviewUserCheck, reviewParked, reviewNeedsUser, "recent owner input", "expired owner input"} {
+	for _, state := range []string{todobook.ReviewUserCheck, todobook.ReviewParked, todobook.ReviewNeedsUser, "recent owner input", "expired owner input"} {
 		t.Run(state, func(t *testing.T) {
 			s, f, todo := newSupervisedService(t)
 			stopSupervisionTimers(s)
@@ -747,7 +748,7 @@ func TestRoutineSupervisionFiltersBeforeDelivery(t *testing.T) {
 
 func TestRoutineSupervisionSignalRules(t *testing.T) {
 	now := time.Now()
-	todo := Todo{ID: "todo_example", Supervision: &Supervision{State: reviewUserCheck}}
+	todo := Todo{ID: "todo_example", Supervision: &Supervision{State: todobook.ReviewUserCheck}}
 	for _, kind := range []string{sigOrphaned, sigEstimateDue, sigOverdue, sigStalled, sigNoProgress, sigIdle, sigInterrupted} {
 		if !defaultRelayTimings().routineSupervisionSuppressed(todo, superviseSignal{Kind: kind}, now) {
 			t.Errorf("%s can wake a task waiting for acceptance", kind)
@@ -872,7 +873,7 @@ func assertOwnerResultClosed(t *testing.T, s *Service, id string, phase assistan
 	t.Helper()
 	cur := todoNow(s, id)
 	review := triageLatestReview(cur.Supervision)
-	failSupervisionIf(t, cur.DoneAt == nil || cur.DoneBy != db.DoneByReview || review == nil || review.Verdict != reviewAccepted || review.UserCheck, "expected supervisor acceptance without Pass: done=%v, review=%+v", cur.DoneAt, review)
+	failSupervisionIf(t, cur.DoneAt == nil || cur.DoneBy != db.DoneByReview || review == nil || review.Verdict != todobook.ReviewAccepted || review.UserCheck, "expected supervisor acceptance without Pass: done=%v, review=%+v", cur.DoneAt, review)
 	if a, ok := s.todoAsks(t.Context())[id]; ok {
 		t.Fatalf("a finished investigation is still in Needs you: %+v", a)
 	}
@@ -941,7 +942,7 @@ func TestOwnerResultRequiresCurrentVisibleReply(t *testing.T) {
 				items[2].TurnDuration = &proto.TurnDuration{UserItemID: "previous-input"}
 			}
 			ownerDeliveryHistory(f, todo.Origin, items...)
-			_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{"verdict": reviewAccepted}))
+			_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{"verdict": todobook.ReviewAccepted}))
 			if name == "visible" || name == "promoted" {
 				failSupervisionIf(t, err != nil, "visible reply should settle the task: %v", err)
 				assertOwnerResultClosed(t, s, todo.ID, assistantwire.TodoPhaseDone)
@@ -978,9 +979,9 @@ func TestOwnerResultDoesNotCrossInvestigationsInOneConversation(t *testing.T) {
 	}
 	ownerDeliveryHistory(f, first.Origin, ownerDeliveryReply(wake, wake.TS.Add(time.Nanosecond))...)
 
-	_, err := s.runTool(ctx, "server", second.Origin, "task_review", reviewRaw(t, second.ID, map[string]any{"verdict": reviewAccepted}))
+	_, err := s.runTool(ctx, "server", second.Origin, "task_review", reviewRaw(t, second.ID, map[string]any{"verdict": todobook.ReviewAccepted}))
 	assertOwnerResultRefused(t, s, second.ID, err)
-	if _, err := s.runTool(ctx, "server", first.Origin, "task_review", reviewRaw(t, first.ID, map[string]any{"verdict": reviewAccepted})); err != nil {
+	if _, err := s.runTool(ctx, "server", first.Origin, "task_review", reviewRaw(t, first.ID, map[string]any{"verdict": todobook.ReviewAccepted})); err != nil {
 		t.Fatalf("the reply should settle the task named by the wake: %v", err)
 	}
 	assertOwnerResultClosed(t, s, first.ID, assistantwire.TodoPhaseDone)
@@ -995,7 +996,7 @@ func TestOwnerResultIgnoresStaleOrdinaryReply(t *testing.T) {
 	ownerDeliveryHistory(f, todo.Origin, items...)
 
 	s.reports().Add(reports.New(todo.ID, reports.Done, "", nil))
-	_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{"verdict": reviewAccepted}))
+	_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{"verdict": todobook.ReviewAccepted}))
 	assertOwnerResultRefused(t, s, todo.ID, err)
 	failSupervisionIf(t, !s.reports().Close(todo.ID), "the stale reply withdrew the pending report")
 }
@@ -1031,7 +1032,7 @@ func TestOwnerResultDeliveryDuringSupervision(t *testing.T) {
 				items = ownerDeliveryReply(input, input.TS.Add(time.Nanosecond))
 			}
 			ownerDeliveryHistory(f, self, items...)
-			fields := map[string]any{"verdict": reviewAccepted, "note": investigationAnswer}
+			fields := map[string]any{"verdict": todobook.ReviewAccepted, "note": investigationAnswer}
 			if name == "empty" {
 				fields["note"] = "  "
 				fields["delivery_ack"] = "notify_only"
@@ -1065,15 +1066,15 @@ func assertOwnerResultNotice(t *testing.T, s *Service, todo Todo, after time.Tim
 }
 
 func TestOwnerResultVisibleReplyKeepsExplicitHumanGates(t *testing.T) {
-	for _, verdict := range []string{reviewUserCheck, reviewNeedsUser} {
+	for _, verdict := range []string{todobook.ReviewUserCheck, todobook.ReviewNeedsUser} {
 		t.Run(verdict, func(t *testing.T) {
 			ctx := t.Context()
 			s, f, todo, at := ownerDeliveryTask(t, nil)
 			ownerDeliveryHistory(f, todo.Origin, ownerDeliveryReply(ownerDeliveryInput(at, false), at.Add(time.Nanosecond))...)
-			fields := map[string]any{"verdict": reviewAccepted, "user_check": true, "note": investigationAnswer}
-			if verdict == reviewNeedsUser {
+			fields := map[string]any{"verdict": todobook.ReviewAccepted, "user_check": true, "note": investigationAnswer}
+			if verdict == todobook.ReviewNeedsUser {
 				fields = map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
-					"verdict": reviewNeedsUser, "why_owner": "priority", "reason": "Do you want a second comparison?", "recommend": "Keep the result",
+					"verdict": todobook.ReviewNeedsUser, "why_owner": "priority", "reason": "Do you want a second comparison?", "recommend": "Keep the result",
 					"options":         []DecisionOption{{Label: "Keep the result", LeadsTo: "Finish the comparison"}, {Label: "Compare again", LeadsTo: "Check the next sample"}},
 					"cost_of_waiting": "The comparison stays open.",
 				}
@@ -1082,7 +1083,7 @@ func TestOwnerResultVisibleReplyKeepsExplicitHumanGates(t *testing.T) {
 			if _, ok := s.todoAsks(ctx)[todo.ID]; !ok {
 				t.Fatal("the explicit human gate is missing from Needs you")
 			}
-			_, err := s.runTool(ctx, "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{"verdict": reviewAccepted}))
+			_, err := s.runTool(ctx, "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{"verdict": todobook.ReviewAccepted}))
 			failSupervisionIf(t, !errors.Is(err, errOwnerResultNeedsReview), "the visible reply should not supersede an explicit human gate: %v", err)
 			if cur := todoNow(s, todo.ID); cur.DoneAt != nil || cur.Supervision.State != verdict || len(cur.Supervision.Reviews) != 1 {
 				t.Fatalf("the explicit human gate changed: done=%v, review=%+v", cur.DoneAt, cur.Supervision)
@@ -1097,7 +1098,7 @@ func TestOwnerResultDeliveryPersistsWithReview(t *testing.T) {
 	requireSupervisionOK(t, s.holdPushes(t.Context(), todo.Origin))
 	ownerDeliveryHistory(f, todo.Origin, ownerDeliveryInput(at.Add(time.Nanosecond), true))
 	turn := feedwindow.WithTurnAnchor(t.Context(), todo.Origin, "input", "input")
-	_, err := s.runTool(turn, "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{"verdict": reviewAccepted, "reason": investigationAnswer}))
+	_, err := s.runTool(turn, "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{"verdict": todobook.ReviewAccepted, "reason": investigationAnswer}))
 	requireSupervisionOK(t, err)
 	// The V2 projection files the unseen delivery under Just finished (phase done) with no Pass or attention count (#21481).
 	assertOwnerResultClosed(t, s, todo.ID, assistantwire.TodoPhaseDone)
@@ -1134,7 +1135,7 @@ func TestOwnerResultDeliveryRollsBackWhenAgentResumes(t *testing.T) {
 		s.tasks.mu.Unlock()
 	}
 	_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-		"verdict": reviewAccepted, "note": investigationAnswer,
+		"verdict": todobook.ReviewAccepted, "note": investigationAnswer,
 	}))
 	assertOwnerResultRefused(t, s, todo.ID, err)
 	if row, err := st.DB.GetTodo(t.Context(), todo.ID); err != nil || row.DoneAt != nil {
@@ -1153,7 +1154,7 @@ func TestLeaderFailedMixedDeliveryEscalatesOnlyTheSentSignals(t *testing.T) {
 	s, f, todo := newSupervisedServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
-	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Supervisor, v.State = "box/s1", reviewPending; return true })))
+	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Supervisor, v.State = "box/s1", todobook.ReviewPending; return true })))
 	putTodo(s, Todo{ID: "leader-task", Title: "Leader", Origin: "conv1", Supervision: &Supervision{Supervisor: "conv1"},
 		Agents: []TodoAgent{{MachineID: "box", SessionID: "s1", Source: sourceLeader, Agent: "claude"}}})
 	todo = todoNow(s, todo.ID)
@@ -1161,7 +1162,7 @@ func TestLeaderFailedMixedDeliveryEscalatesOnlyTheSentSignals(t *testing.T) {
 	putTodo(s, todo)
 	f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusInterrupted, Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true}, UpdatedAt: time.Now()},
 		proto.Session{MachineID: "box", SessionID: "worker", Status: proto.StatusDone, State: proto.StateUnread, LastText: "已完成", UpdatedAt: time.Now()})
-	other := Todo{ID: "other-worker", Title: "Other worker", Origin: "conv1", Supervision: &Supervision{Supervisor: "box/s1", State: reviewPending}}
+	other := Todo{ID: "other-worker", Title: "Other worker", Origin: "conv1", Supervision: &Supervision{Supervisor: "box/s1", State: todobook.ReviewPending}}
 	putTodo(s, other)
 	old := superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "leader-mixed-acknowledged", At: time.Now()}
 	newer := superviseSignal{Todo: other.ID, Kind: supervisequeue.SigReview, Key: "leader-mixed-new-send", At: time.Now()}

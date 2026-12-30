@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -422,10 +423,10 @@ func TestAutomaticCloseoutRefusesOriginConversationEvidence(t *testing.T) {
 func TestParkEvidenceContractHint(t *testing.T) {
 	now := time.Now().UTC()
 	waitingOn := map[string]string{
-		"person_reply":   parkSomeoneElse,
-		"merge_review":   parkSomeoneElse,
-		"external_event": parkExternalEvent,
-		"watch":          parkExternalEvent,
+		"person_reply":   todobook.ParkSomeoneElse,
+		"merge_review":   todobook.ParkSomeoneElse,
+		"external_event": todobook.ParkExternalEvent,
+		"watch":          todobook.ParkExternalEvent,
 		"date":           parkDate,
 	}
 	for kind, wantWaitingOn := range waitingOn {
@@ -448,7 +449,7 @@ func TestParkEvidenceContractHint(t *testing.T) {
 		_, missing := readParkEvidence(&ParkEvidence{
 			Kind: "watch", NextActor: nextActorExternal, Target: "host", Wake: "exit",
 			URL: "https://example.org/object",
-		}, parkExternalEvent, "", now, parkDeploymentAdmission{})
+		}, todobook.ParkExternalEvent, "", now, parkDeploymentAdmission{})
 		joined := strings.Join(missing, "; ")
 		for _, want := range []string{
 			"watch must be the sole external binding",
@@ -475,7 +476,7 @@ func TestParkEvidenceContractHint(t *testing.T) {
 	})
 
 	t.Run("nil evidence lists valid kinds", func(t *testing.T) {
-		_, missing := readParkEvidence(nil, parkExternalEvent, "", now, parkDeploymentAdmission{})
+		_, missing := readParkEvidence(nil, todobook.ParkExternalEvent, "", now, parkDeploymentAdmission{})
 		joined := strings.Join(missing, "; ")
 		for _, kind := range []string{"person_reply", "merge_review", "external_event", "watch", "date"} {
 			if !strings.Contains(joined, kind) {
@@ -492,14 +493,14 @@ func TestParkEvidenceContractHint(t *testing.T) {
 				Request: "Please review", Status: "sent", SentAt: now.Add(-time.Hour),
 			},
 		}
-		_, missing := readParkEvidence(e, parkSomeoneElse, "", now, parkDeploymentAdmission{})
+		_, missing := readParkEvidence(e, todobook.ParkSomeoneElse, "", now, parkDeploymentAdmission{})
 		if len(missing) != 0 {
 			t.Fatalf("valid evidence reported missing fields: %v", missing)
 		}
 	})
 
 	t.Run("parked error keeps prefix and appends contract", func(t *testing.T) {
-		_, err := readParkInput("the task waits for a reply", "3d", parkSomeoneElse, nil, now, false, parkDeploymentAdmission{})
+		_, err := readParkInput("the task waits for a reply", "3d", todobook.ParkSomeoneElse, nil, now, false, parkDeploymentAdmission{})
 		if err == nil {
 			t.Fatal("nil evidence was accepted")
 		}

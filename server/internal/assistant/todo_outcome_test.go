@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -159,7 +160,7 @@ func TestReviewAcceptedRecordsOutcome(t *testing.T) {
 				setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 				s.superviseTodo(ctx, todo.ID, "conv1", []string{"PR 合并"}, 0)
 				args := map[string]any{"todo_id": todo.ID, "verdict": c.verdict, "note": "看过了"}
-				if c.verdict == reviewAccepted {
+				if c.verdict == todobook.ReviewAccepted {
 					args["checks"] = completeReviewChecks(todoNow(s, todo.ID))
 				}
 				raw, _ := json.Marshal(args)
@@ -167,7 +168,7 @@ func TestReviewAcceptedRecordsOutcome(t *testing.T) {
 					t.Fatalf("%s: %v", c.verdict, err)
 				}
 				doneBy := db.DoneByReview
-				if c.verdict == reviewCancelled {
+				if c.verdict == todobook.ReviewCancelled {
 					doneBy = db.DoneByCancelled
 				}
 				if done := todoNow(s, todo.ID); done.DoneAt == nil || done.DoneBy != doneBy {

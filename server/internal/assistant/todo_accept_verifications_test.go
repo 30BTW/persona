@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
@@ -66,7 +67,7 @@ func TestAcceptVerificationsAcceptsTheShownRoundOnce(t *testing.T) {
 	if a := askOf(s, todo.ID); a == nil || a.AcceptedAt.IsZero() {
 		t.Fatalf("the round is not marked accepted: %+v", a)
 	}
-	if now := todoNow(s, todo.ID); now.Supervision.state(now) == reviewUserCheck && now.DoneAt == nil {
+	if now := todoNow(s, todo.ID); now.Supervision.StateOf(now) == todobook.ReviewUserCheck && now.DoneAt == nil {
 		t.Fatalf("the task still waits on verification: %+v", now)
 	}
 
@@ -127,7 +128,7 @@ func TestAcceptVerificationsNeverAnswersADecision(t *testing.T) {
 	if after := askOf(s, td.ID); after == nil || !after.AcceptedAt.IsZero() || after.Chosen != "" {
 		t.Fatalf("Accept all answered a decision: %+v", after)
 	}
-	if now := todoNow(s, td.ID); now.Supervision.State != reviewNeedsUser {
+	if now := todoNow(s, td.ID); now.Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("the decision no longer waits on the owner: %+v", now.Supervision)
 	}
 }

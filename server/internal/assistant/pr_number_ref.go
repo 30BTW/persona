@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/closeout"
@@ -109,7 +110,7 @@ func replyNamesOtherPR(text, pr string, aliases ...string) bool {
 			return true
 		}
 	}
-	known := ciPRURL.FindStringSubmatch(pr)
+	known := todobook.CiPRURL.FindStringSubmatch(pr)
 	for _, ref := range replyPRNumber.FindAllStringSubmatch(text, -1) {
 		if ref[1] != "" { // build #1234
 			continue
@@ -313,7 +314,7 @@ func (s *Service) reportedTaskPR(ctx context.Context, t Todo, current string) (p
 		pr = prLink.FindString(ref)
 		if pr == "" {
 			replyRepo := githubRepoIn(text)
-			m, qualified := ciPRURL.FindStringSubmatch(current), ciArtifactRepo.FindStringSubmatch(ref)
+			m, qualified := todobook.CiPRURL.FindStringSubmatch(current), ciArtifactRepo.FindStringSubmatch(ref)
 			if m != nil && prNumberIn(text) == m[2] && (qualified == nil || strings.EqualFold(qualified[1], m[1])) &&
 				(replyRepo == "" || strings.EqualFold(replyRepo, m[1])) {
 				pr = current // let the existing gate use local deployment proof without an extra forge dependency
@@ -323,7 +324,7 @@ func (s *Service) reportedTaskPR(ctx context.Context, t Todo, current string) (p
 					return "", false, fmt.Errorf("the reported delivery PR could not be confirmed: %w", err)
 				}
 			}
-		} else if m := ciPRURL.FindStringSubmatch(pr); m != nil && !sameReplyPR(pr, current) {
+		} else if m := todobook.CiPRURL.FindStringSubmatch(pr); m != nil && !sameReplyPR(pr, current) {
 			number, err := strconv.Atoi(m[2])
 			if err != nil {
 				return "", false, err

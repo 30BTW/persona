@@ -137,8 +137,8 @@ func TestContinuationDeferredActivation(t *testing.T) {
 			if h == nil || string(h.DeliveryStatus) != tc.status || len(f.started()) != 1 || len(got.Agents) != 2 {
 				t.Fatalf("handoff = %+v, agents = %+v, starts = %d", h, got.Agents, len(f.started()))
 			}
-			if got.Agents[0].active() != (tc.status != handoffDeliveryAccepted) ||
-				got.Agents[1].active() != (tc.status != handoffDeliveryRejected) ||
+			if got.Agents[0].Active() != (tc.status != handoffDeliveryAccepted) ||
+				got.Agents[1].Active() != (tc.status != handoffDeliveryRejected) ||
 				(got.StartError != "") != (tc.status == handoffDeliveryRejected) {
 				t.Fatalf("activation %s: links = %+v, start error = %q", tc.status, got.Agents, got.StartError)
 			}
@@ -166,7 +166,7 @@ func TestContinuationKeepsAnAgentNowWorkingOnAnotherTodo(t *testing.T) {
 		t.Fatalf("continuing the original task stopped another task's Agent: %v", e.f.stopped)
 	}
 	current := todoNow(e.s, "todo_current")
-	if len(current.Agents) != 1 || !current.Agents[0].active() {
+	if len(current.Agents) != 1 || !current.Agents[0].Active() {
 		t.Fatalf("the other task lost its live Agent: %+v", current)
 	}
 	e.s.todos.mu.RLock()
@@ -444,7 +444,7 @@ func TestContinuationFailedStartRetriesCurrentAssignment(t *testing.T) {
 				id, originalID, plan := failedWritableCodexContinuation(t, e)
 				failed := todoNow(e.s, id)
 				old := failed.Agents[0]
-				if owner, ok := e.s.taskOf(ctx, old.MachineID, old.SessionID); !ok || owner.ID != id || !old.active() {
+				if owner, ok := e.s.taskOf(ctx, old.MachineID, old.SessionID); !ok || owner.ID != id || !old.Active() {
 					t.Fatalf("rejected replacement left no owner: start error %q, predecessor %+v", failed.StartError, old)
 				}
 				if h := e.s.latestTodoContextHandoff(ctx, id); h == nil || h.DeliveryStatus != handoffDeliveryRejected {
@@ -477,7 +477,7 @@ func TestContinuationFailedStartRetriesCurrentAssignment(t *testing.T) {
 					t.Fatalf("retry permission = %v, want the current writable assignment", got)
 				}
 				current := todoNow(e.s, id)
-				if current.Agents[0].active() || !current.Agents[1].active() {
+				if current.Agents[0].Active() || !current.Agents[1].Active() {
 					t.Fatalf("retry did not transfer ownership: %+v", current.Agents)
 				}
 				if h := e.s.latestTodoContextHandoff(ctx, id); h == nil || h.DeliveryStatus != handoffDeliveryAccepted {
@@ -544,7 +544,7 @@ func TestContinuationRetryAdoptsOrReplacesConfirmedSession(t *testing.T) {
 		mustDo(t, err)
 		queueSettle(t, e.s)
 		todo, starts := todoNow(e.s, id), e.f.started()[before:]
-		if len(todo.Agents) != 2 || todo.Agents[0].active() || !todo.Agents[1].active() {
+		if len(todo.Agents) != 2 || todo.Agents[0].Active() || !todo.Agents[1].Active() {
 			t.Fatalf("%s: expected a single replacement: %+v", late.Status, todo.Agents)
 		}
 		target, adopt := todo.Agents[1].SessionID, late.Status == proto.StatusWorking

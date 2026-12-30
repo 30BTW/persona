@@ -6,6 +6,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 func enableCoveredByTask(t *testing.T, s *Service) {
@@ -63,10 +65,10 @@ func TestCoveredBySettingOnParksWithoutConsentCard(t *testing.T) {
 	if cur.CoveredBy != target.ID {
 		t.Fatalf("CoveredBy = %q, want %s", cur.CoveredBy, target.ID)
 	}
-	if cur.Supervision.State != reviewParked || cur.Supervision.parking() == nil {
+	if cur.Supervision.State != todobook.ReviewParked || cur.Supervision.Parking() == nil {
 		t.Fatalf("source did not park: state=%q", cur.Supervision.State)
 	}
-	if p := cur.Supervision.parking(); p.WaitingOn != parkCoveredBy || !p.Until.IsZero() {
+	if p := cur.Supervision.Parking(); p.WaitingOn != parkCoveredBy || !p.Until.IsZero() {
 		t.Fatalf("cover park shape wrong: %+v", p)
 	}
 	if ask := askOf(s, source.ID); ask != nil {
@@ -110,7 +112,7 @@ func TestCoveredByAcceptedRecordsRelationAndCloses(t *testing.T) {
 	enableCoveredByTask(t, s)
 	target := seedCoveringTask(t, s, "Carries the rest")
 	out := reviewTask(t, s, source.ID, map[string]any{
-		"verdict":            reviewAccepted,
+		"verdict":            todobook.ReviewAccepted,
 		"note":               "Investigation accepted; the landing is covered by the running task.",
 		"covered_by_todo_id": target.ID,
 	})

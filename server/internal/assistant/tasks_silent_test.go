@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/quiet"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
@@ -694,7 +695,7 @@ func TestQuietTurnGoesWithItsTask(t *testing.T) {
 	receiptOf(t, s, "conv1", id, 1)
 	waitFor(t, "the verdict on the row", func() bool { return listed(t, s, "box", "s1").TurnError != "" })
 	attempt := s.tasks.quiet.NoteStop("box", "s1", time.Now())
-	reviewAndWait(t, s, id, reviewCancelled)
+	reviewAndWait(t, s, id, todobook.ReviewCancelled)
 	waitFor(t, "the verdict to go with the task", func() bool { return listed(t, s, "box", "s1").TurnError == "" })
 	// Close/cancel removes both the verdict and the Stop.
 	if len(s.tasks.quiet.ForMachine("box")) != 0 {

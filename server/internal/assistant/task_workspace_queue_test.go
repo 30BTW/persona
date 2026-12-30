@@ -420,7 +420,7 @@ func TestTaskWorkspaceSerialQueueRestartDurabilityAndIdempotency(t *testing.T) {
 			restarted.todos.todos[id] = &cp
 			if cp.DoneAt == nil {
 				for _, a := range cp.Agents {
-					if a.active() {
+					if a.Active() {
 						restarted.todos.activeBySession[[2]string{a.MachineID, a.SessionID}] = cp.ID
 					}
 				}

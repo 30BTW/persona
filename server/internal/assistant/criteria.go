@@ -11,10 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-func (v *Supervision) applyChecks(checks []ReviewCheck, at time.Time, by string) {
-	v.Criteria = taskapp.ApplyReviewChecks(v.DoneWhen, v.Criteria, checks, at, by)
-}
-
 type criterionReport = assistantwire.CriterionReport
 
 func cleanCriterionReports(reports []criterionReport, doneWhen []string) ([]criterionReport, error) {

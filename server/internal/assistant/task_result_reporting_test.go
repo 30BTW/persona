@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings/mainbackground"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -236,13 +237,13 @@ func TestTaskResultSendNowKeepsCloseProtectionAndCanRetry(t *testing.T) {
 		t.Fatalf("retry should use the same judgment and produce one delivery: %+v", got)
 	}
 	if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{
-		"todo_id": todo.ID, "verdict": reviewAccepted, "user_check": true,
+		"todo_id": todo.ID, "verdict": todobook.ReviewAccepted, "user_check": true,
 		"checks": completeReviewChecks(todo),
 	}); err != nil {
 		t.Fatalf("personal verification could not keep the child available: %v", err)
 	}
 	todo = todoNow(s, todo.ID)
-	if todo.DoneAt != nil || todo.Supervision.State != reviewUserCheck || len(f.retires()) != 0 {
+	if todo.DoneAt != nil || todo.Supervision.State != todobook.ReviewUserCheck || len(f.retires()) != 0 {
 		t.Fatalf("personal verification closed or retired the Agent: %+v", todo)
 	}
 }

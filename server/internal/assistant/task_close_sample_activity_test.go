@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -37,7 +38,7 @@ func TestPassingJudgeCheckCannotCloseAnActiveTask(t *testing.T) {
 		AutoCheck: &turns.TaskAutoCheck{Delivery: "live", Checks: checks}}
 	s.applyTaskDone(ctx, todo, work, true, check, nil)
 	after := todoNow(s, todo.ID)
-	if after.DoneAt != nil || after.Supervision.State != reviewPending || len(after.Supervision.Reviews) != 0 {
+	if after.DoneAt != nil || after.Supervision.State != todobook.ReviewPending || len(after.Supervision.Reviews) != 0 {
 		t.Fatalf("passing checks must leave the task open for its supervisor: %+v", after)
 	}
 	s.rememberSessionActivity(ctx, agent.MachineID, agent.SessionID)

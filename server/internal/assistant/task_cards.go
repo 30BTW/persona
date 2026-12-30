@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"github.com/nwverse/persona/server/internal/assistant/feed"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -172,7 +173,7 @@ func (s *Service) taskCards(ctx context.Context, items []assistantwire.FeedItem,
 
 func taskCardState(card *TaskCard, t Todo, agents []proto.Session) {
 	card.State, card.Audience, card.OwnerRequested = taskState(t, agents), assistantwire.ParseTaskAudience(t.Audience), t.OwnerRequested
-	if t.DoneAt != nil && t.Supervision != nil && t.Supervision.state(t) == reviewAccepted && !t.Cancelled() {
+	if t.DoneAt != nil && t.Supervision != nil && t.Supervision.StateOf(t) == todobook.ReviewAccepted && !t.Cancelled() {
 		card.State = "accepted"
 	}
 	if t.UpdatedAt.After(card.UpdatedAt) {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -30,8 +31,8 @@ func TestAdmissionLauncherGroupCountsAcrossComputers(t *testing.T) {
 	runningTask(t, s, "p", "dir-1", "busy", "parked") // parked task
 	s.todos.mu.Lock()
 	s.todos.todos["e"].Agents = append(s.todos.todos["e"].Agents, TodoAgent{MachineID: "busy", SessionID: "se-2"})
-	s.todos.todos["p"].Supervision.State = reviewParked
-	s.todos.todos["p"].Supervision.Reviews = []TaskReview{{Verdict: reviewParked, Until: time.Now().Add(time.Hour)}}
+	s.todos.todos["p"].Supervision.State = todobook.ReviewParked
+	s.todos.todos["p"].Supervision.Reviews = []TaskReview{{Verdict: todobook.ReviewParked, Until: time.Now().Add(time.Hour)}}
 	s.todos.mu.Unlock()
 	admissionFleet(s, "busy", fleetRow{"sa", "work", true}, fleetRow{"sc", "free", true},
 		fleetRow{"se-1", "work", true}, fleetRow{"se-2", "work-2", true}, fleetRow{"parked", "work", true})

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/featurechannel"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/watchstall"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -48,7 +49,7 @@ func (s *Service) validateCoveredByTarget(sourceID, targetID string) (Todo, erro
 	}
 	// The product case is work actually being carried by another task with a live Agent binding. A task with no
 	// unreleased Agent is not "in progress"; the supervisor should start/continue it first.
-	if !todoHasActiveAgent(target) {
+	if !todobook.TodoHasActiveAgent(target) {
 		return Todo{}, fmt.Errorf("covered_by_todo_id %q (%q) has no active Agent; start or continue that task before registering it as covering work", targetID, target.Title)
 	}
 	// Refuse a cycle A -> B -> ... -> A through existing edges.
@@ -166,12 +167,12 @@ func (s *Service) evaluateCoveredByForTarget(ctx context.Context, targetID strin
 type coveredByDoneSignal = db.CoveredByDoneSignal
 
 func coveredByParkChainStart(t Todo) (time.Time, bool) {
-	if t.Supervision == nil || t.Supervision.parking() == nil {
+	if t.Supervision == nil || t.Supervision.Parking() == nil {
 		return time.Time{}, false
 	}
 	steps := make([]watchstall.ParkStep, len(t.Supervision.Reviews))
 	for i, r := range t.Supervision.Reviews {
-		steps[i] = watchstall.NewParkStep(r.At, r.Verdict == reviewParked)
+		steps[i] = watchstall.NewParkStep(r.At, r.Verdict == todobook.ReviewParked)
 	}
 	return watchstall.ContinuousParkStart(steps), true
 }
@@ -205,7 +206,7 @@ func (s *Service) evaluateCoveredByHealthForTarget(ctx context.Context, targetID
 		}, watchstall.DefaultHealthAfter)
 	for _, p := range plans {
 		src, ok := s.todoNow(p.SourceID())
-		if !ok || watchstall.SourceGone(src.DoneAt != nil, src.failedStart()) {
+		if !ok || watchstall.SourceGone(src.DoneAt != nil, src.FailedStart()) {
 			continue
 		}
 		g := superviseSignal{Todo: src.ID, Kind: sigCoveredByDone, Key: p.Key(), To: s.coveredByLookbackRecipient(ctx, src),
@@ -246,7 +247,7 @@ func (s *Service) sweepCoveredByLookbacks(ctx context.Context) {
 // coveredByDoneDigestEntry builds the covered_by family entry; the component classifies terminal vs health.
 func (s *Service) coveredByDoneDigestEntry(ctx context.Context, g superviseSignal, web string) (prompts.SuperviseEntry, bool, bool) {
 	src, ok := s.todoNow(g.Todo)
-	if !ok || watchstall.SourceGone(src.DoneAt != nil, src.failedStart()) {
+	if !ok || watchstall.SourceGone(src.DoneAt != nil, src.FailedStart()) {
 		return prompts.SuperviseEntry{}, false, false
 	}
 	targetID, healthReason, healthHours := "", "", 0

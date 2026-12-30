@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole/supervisionroleadapt"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -147,7 +148,7 @@ func TestSupervisionRuntimeRefusalStopsRelay(t *testing.T) {
 			tries := relayTries(f, "conv1")
 			idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 			if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
-				v.State = reviewPending
+				v.State = todobook.ReviewPending
 				return true
 			}); err != nil {
 				t.Fatal(err)
@@ -174,7 +175,7 @@ func TestSupervisionRuntimeRefusalStopsRelay(t *testing.T) {
 			if got := triesOf(f, tries); len(got) != 1 {
 				t.Fatalf("attempts = %v, want one", got)
 			}
-			if got := todoNow(s, task.ID); got.DoneAt != nil || got.Supervision.State != reviewPending {
+			if got := todoNow(s, task.ID); got.DoneAt != nil || got.Supervision.State != todobook.ReviewPending {
 				t.Fatalf("the task must remain available for review: %+v", got)
 			}
 		})
@@ -264,7 +265,7 @@ func TestRuntimeQueuedSupervisionMovesToOwnSupervisor(t *testing.T) {
 	f.mu.Unlock()
 	guardRuntimeFollowUp(f, side.SessionID)
 	if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
-		v.Supervisor, v.State = side.SessionID, reviewPending
+		v.Supervisor, v.State = side.SessionID, todobook.ReviewPending
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -523,7 +524,7 @@ func TestCapableRuntimeFailClosedRefusalStopsRelay(t *testing.T) {
 	f.mu.Unlock()
 	tries := relayTries(f, "conv1")
 	if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
-		v.State = reviewPending
+		v.State = todobook.ReviewPending
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -541,7 +542,7 @@ func TestCapableRuntimeFailClosedRefusalStopsRelay(t *testing.T) {
 	if got := triesOf(f, tries); len(got) != 1 {
 		t.Fatalf("attempts = %v, want one", got)
 	}
-	if got := todoNow(s, task.ID); got.DoneAt != nil || got.Supervision.State != reviewPending {
+	if got := todoNow(s, task.ID); got.DoneAt != nil || got.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("task must remain pending review: %+v", got)
 	}
 }

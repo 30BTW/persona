@@ -1229,7 +1229,7 @@ func TestQueuedStartWithLiveAgentIsSuppressedAndSignalsSupervisor(t *testing.T) 
 	task := admissionPlanTask("box", machineFixed)
 	task.TodoID = todo.ID
 	task.Queue = &TaskQueue{Key: blockerWaitQueueKey, QueuedAt: time.Now().Add(-time.Minute)}
-	if current := todoNow(s, todo.ID); len(current.Agents) != 1 || !current.Agents[0].active() {
+	if current := todoNow(s, todo.ID); len(current.Agents) != 1 || !current.Agents[0].Active() {
 		t.Fatalf("fixture agents = %+v", current.Agents)
 	}
 	if err := s.checkQueuedStartDuplicate(t.Context(), task); err == nil {

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -29,7 +30,7 @@ func TestTaskReworkWaitsForOwnerBeforeIndependentReviewRound(t *testing.T) {
 	if got := askOf(s, todo.ID); got.AgentReply == nil {
 		t.Fatal("the first round's decision was not paused")
 	}
-	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewRework, "note": "Revise the rollout plan."}); err != nil {
+	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": todobook.ReviewRework, "note": "Revise the rollout plan."}); err != nil {
 		t.Fatal(err)
 	}
 	current := todoNow(s, todo.ID)
@@ -46,13 +47,13 @@ func TestTaskReworkWaitsForOwnerBeforeIndependentReviewRound(t *testing.T) {
 	if e, _, _ := s.tasks.turns.Lookup(ctx, todo.ID); e.DeferredAction() == nil || e.Judged.Check.Verdict != verdictDone || e.Signal != nil {
 		t.Fatalf("recent owner input did not hold the checked rework result: %+v", e.Judged)
 	}
-	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.State != reviewRework ||
+	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.State != todobook.ReviewRework ||
 		got.Supervision.Round != 1 || feedKinds(s, todo.Origin) != feed {
 		t.Fatalf("recent activity advanced the rework's review round: %+v", got.Supervision)
 	}
 	clock.advance(taskUserIdle + time.Second)
 	sweeps(t, s, todo.ID, 2)
-	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.State != reviewPending || got.Supervision.Round != 1 {
+	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.State != todobook.ReviewPending || got.Supervision.Round != 1 {
 		t.Fatalf("inactivity did not release the rework's independent review: %+v", got.Supervision)
 	}
 	if _, err := reviewErr(s, todo.ID, rolloutDecision()); err != nil {
@@ -65,7 +66,7 @@ func TestTaskReworkWaitsForOwnerBeforeIndependentReviewRound(t *testing.T) {
 }
 
 func TestClosedTaskJudgmentIsDroppedBeforeOwnerActivityHold(t *testing.T) {
-	for _, verdict := range []string{reviewAccepted, reviewCancelled} {
+	for _, verdict := range []string{todobook.ReviewAccepted, todobook.ReviewCancelled} {
 		for _, activity := range []string{"message", "view"} {
 			t.Run(verdict+"/"+activity, func(t *testing.T) {
 				s, f, todo := newSupervisedService(t)
@@ -77,7 +78,7 @@ func TestClosedTaskJudgmentIsDroppedBeforeOwnerActivityHold(t *testing.T) {
 				end, _ := turnEndOf(items)
 				work := todo.CreatedAt.Add(time.Millisecond)
 				s.tasks.turns.Take(ctx, todo.ID, todo.ReopenedAt, row, items, end, true, work, turns.Done, "", "", nil)
-				if ok, err := s.reviewDoneTodo(ctx, todo.ID, "Closed before the judgment returned", verdict == reviewAccepted); err != nil || !ok {
+				if ok, err := s.reviewDoneTodo(ctx, todo.ID, "Closed before the judgment returned", verdict == todobook.ReviewAccepted); err != nil || !ok {
 					t.Fatalf("close: %v %v", ok, err)
 				}
 				closed := todoNow(s, todo.ID)
@@ -153,7 +154,7 @@ func TestTaskJudgmentActivityHoldDoesNotBlockStartRemedy(t *testing.T) {
 			if s.recoverTurn(ctx, todo, row) {
 				t.Fatal("failed-start finalization released the owner's completion hold")
 			}
-			if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State == reviewPending {
+			if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Supervision.State == todobook.ReviewPending {
 				t.Fatalf("failed-start finalization changed the active task: %+v", now)
 			}
 			if e, _, _ := s.tasks.turns.Lookup(ctx, todo.ID); e.DeferredAction() == nil || e.Signal != nil {
@@ -180,7 +181,7 @@ func TestLegacyTaskReportsWithoutWaitingForAViewer(t *testing.T) {
 	e := takeReportingTurn(t, s, f, todo, "legacy-result", 10)
 	s.applyTaskDone(ctx, todo, e.Work, true, turns.TaskDoneCheck{Verdict: verdictDone, Reason: resultFixtureText}, nil)
 	current := todoNow(s, todo.ID)
-	if current.DoneAt != nil || current.Supervision == nil || current.Supervision.State != reviewPending {
+	if current.DoneAt != nil || current.Supervision == nil || current.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("a viewer held the legacy task's review: %+v", current)
 	}
 	waitFor(t, "legacy result delivered", func() bool { return len(f.notices()) == 1 })

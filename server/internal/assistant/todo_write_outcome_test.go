@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -237,7 +238,7 @@ func TestAcceptRouteSaysWhatItTyped(t *testing.T) {
 				if got := askOf(s, todo.ID); got == nil || got.AcceptedAt.IsZero() || got.Answer == nil {
 					t.Fatalf("answer was not recorded: %+v", got)
 				}
-				if state := todoNow(s, todo.ID).Supervision.State; state == reviewNeedsUser {
+				if state := todoNow(s, todo.ID).Supervision.State; state == todobook.ReviewNeedsUser {
 					t.Fatal("supervision still needs_user")
 				}
 			}
@@ -427,7 +428,7 @@ func TestAcceptRecommendationSettlesBeforeDeliveryAndRetriesTheReceipt(t *testin
 		close(release)
 		t.Fatalf("answer not committed while send is in flight: %+v", a)
 	}
-	if state := todoNow(s, todo.ID).Supervision.State; state == reviewNeedsUser {
+	if state := todoNow(s, todo.ID).Supervision.State; state == todobook.ReviewNeedsUser {
 		close(release)
 		t.Fatalf("supervision still needs_user while send is in flight")
 	}
@@ -513,7 +514,7 @@ func TestDecisionRelaySendsStableClientMsgIDAndReconcilesEchoSeen(t *testing.T) 
 				}
 				return &decisionrelay.Ask{AcceptedAt: a.AcceptedAt, Answer: a.Answer}
 			},
-			NeedsUser:      func() bool { return todoNow(s, todo.ID).Supervision.State == reviewNeedsUser },
+			NeedsUser:      func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewNeedsUser },
 			WaitWorkEvents: s.waitWorkEvents,
 		}
 	})

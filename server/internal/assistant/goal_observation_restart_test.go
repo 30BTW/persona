@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -29,9 +30,9 @@ func TestZeroCriteriaGoalProductObservationsSurviveRestart(t *testing.T) {
 			}
 			_, _, err = s.updateSupervision(t.Context(), task.ID, func(v *Supervision) bool {
 				v.Supervisor = "conv1"
-				v.State = reviewUserCheck
+				v.State = todobook.ReviewUserCheck
 				v.DoneWhen = []string{}
-				v.Reviews = []TaskReview{{At: time.Now().UTC().Add(-time.Minute), Verdict: reviewAccepted, Checks: []ReviewCheck{{Criterion: goal, Met: true, Artifacts: []assistantwire.CriterionArtifact{artifact}}}}}
+				v.Reviews = []TaskReview{{At: time.Now().UTC().Add(-time.Minute), Verdict: todobook.ReviewAccepted, Checks: []ReviewCheck{{Criterion: goal, Met: true, Artifacts: []assistantwire.CriterionArtifact{artifact}}}}}
 				return true
 			})
 			if err != nil {

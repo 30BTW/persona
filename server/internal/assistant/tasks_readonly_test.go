@@ -538,7 +538,7 @@ func testReusedWritableTaskKeepsApproval(t *testing.T, report bool) {
 				waitFor(t, "writable task dispatch", func() bool {
 					cur, _ := s.todoNow(todo.ID)
 					for _, a := range cur.Agents {
-						if a.active() && a.SessionID != oldAgent.SessionID {
+						if a.Active() && a.SessionID != oldAgent.SessionID {
 							agent = a
 							return true
 						}
@@ -604,7 +604,7 @@ func testReusedWritableTaskKeepsApproval(t *testing.T, report bool) {
 				waitFor(t, "new readonly task dispatch", func() bool {
 					cur, _ := s.todoNow(todo.ID)
 					for _, a := range cur.Agents {
-						if a.active() && a.SessionID != writableSession {
+						if a.Active() && a.SessionID != writableSession {
 							agent = a
 							return true
 						}

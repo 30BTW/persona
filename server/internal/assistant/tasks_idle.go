@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -32,7 +33,7 @@ func (s *Service) openTaskOf(key [2]string) (open bool, touched time.Time, userC
 	if t == nil {
 		return true, time.Time{}, false
 	}
-	return true, t.UpdatedAt, t.Supervision.state(*t) == reviewUserCheck
+	return true, t.UpdatedAt, t.Supervision.StateOf(*t) == todobook.ReviewUserCheck
 }
 
 // sessionTodoProtection collects pure facts for every open to-do linked to c (SessionID or alias), optionally excluding one to-do ID.
@@ -55,11 +56,11 @@ func (s *Service) sessionTodoProtection(machine string, c proto.Session, exclude
 			continue
 		}
 		if !activeIDs[id] && !slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-			return a.active() && s.sameMachine(a.MachineID, machine) && slices.Contains(ids, a.SessionID)
+			return a.Active() && s.sameMachine(a.MachineID, machine) && slices.Contains(ids, a.SessionID)
 		}) {
 			continue
 		}
-		facts = append(facts, idleclose.NewTodoGateFact(t.UpdatedAt, orphanWaitsOnDecision(*t), t.Supervision.state(*t) == reviewUserCheck))
+		facts = append(facts, idleclose.NewTodoGateFact(t.UpdatedAt, orphanWaitsOnDecision(*t), t.Supervision.StateOf(*t) == todobook.ReviewUserCheck))
 	}
 	return idleclose.EvaluateTodoGateProtection(facts, missingActive)
 }
@@ -263,7 +264,7 @@ func (b *todoBook) memoryReclaimTasks(machineID string, ids []string, sameMachin
 			continue
 		}
 		linked := activeIDs[id] || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-			return a.active() && sameMachine(a.MachineID, machineID) && slices.Contains(ids, a.SessionID)
+			return a.Active() && sameMachine(a.MachineID, machineID) && slices.Contains(ids, a.SessionID)
 		})
 		if !linked {
 			continue
@@ -272,7 +273,7 @@ func (b *todoBook) memoryReclaimTasks(machineID string, ids []string, sameMachin
 			return nil, false
 		}
 		// Preserve user_check and any non-parked open task; allow parked idle agents to reclaim under RAM pressure.
-		if t.Supervision == nil || t.Supervision.state(*t) != reviewParked || t.Supervision.parking() == nil {
+		if t.Supervision == nil || t.Supervision.StateOf(*t) != todobook.ReviewParked || t.Supervision.Parking() == nil {
 			return nil, false
 		}
 		parkedTodoIDs = append(parkedTodoIDs, id)

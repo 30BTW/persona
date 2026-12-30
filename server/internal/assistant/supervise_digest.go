@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -398,7 +399,7 @@ func (s *Service) routeTo(ctx context.Context, here Settings, g superviseSignal,
 	if (g.matterWake() || g.BgJob != nil || g.Kind == sigAgentSendReplies || g.TaskResultID != "") && g.To != "" {
 		return to // retain an unavailable sender's wake independently of its to-do's route
 	}
-	if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil && t.Supervision.assigned() &&
+	if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil && t.Supervision.Assigned() &&
 		(to == t.Supervision.Supervisor || to == "") {
 		return to // an unavailable explicit recipient keeps its queue; it never silently falls back to main
 	}
@@ -495,7 +496,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		if kept[i].Kind == sigAllStopped {
 			kept[i].To = to
 			kept[i].hold = kept[i].hold.RememberRoute(to, here.BackgroundSupervisor)
-			if t, ok := s.todoNow(kept[i].Todo); ok && t.Supervision.assigned() {
+			if t, ok := s.todoNow(kept[i].Todo); ok && t.Supervision.Assigned() {
 				kept[i].Recipient = t.Supervision.SupervisorSource + ":" + t.Supervision.Supervisor
 			}
 		}
@@ -1079,7 +1080,7 @@ func (s *Service) todoReadyDigestEntry(ctx context.Context, g superviseSignal, w
 		Quiet:    t.Quiet,
 		Detail:   s.todoReadyDetail(ctx, t, prereqs),
 		TodoReady: &prompts.SuperviseTodoReady{
-			ResumeAgent:    todoHasActiveAgent(t) && (t.waitingAfter() || t.parkedAfter()),
+			ResumeAgent:    todobook.TodoHasActiveAgent(t) && (t.WaitingAfter() || t.ParkedAfter()),
 			PartOf:         t.PartOf,
 			Notes:          clip(strings.TrimSpace(t.Notes), 2000),
 			Satisfied:      prereqs,
@@ -1184,14 +1185,14 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	if g.Kind == sigReport && strings.HasPrefix(g.Key, "missing-delivery-pr:") && !s.taskMissingDeliveryPR(ctx, t) {
 		return prompts.SuperviseEntry{}, false, false
 	}
-	st := v.state(t)
-	if st == reviewUserCheck {
+	st := v.StateOf(t)
+	if st == todobook.ReviewUserCheck {
 		switch g.Kind {
 		case sigOverdue, sigEstimateDue, sigAllStopped:
 			return prompts.SuperviseEntry{}, false, false
 		}
 	}
-	if park := v.parking(); g.Kind == sigReport && park != nil && supervisequeue.StaleParkedReport(
+	if park := v.Parking(); g.Kind == sigReport && park != nil && supervisequeue.StaleParkedReport(
 		g.Key, g.LatestReportAt, park.At, g.Report == upReportQuestion || g.DeliveryAssociationPR != "",
 		v.Progress != nil && v.Progress.At.After(park.At)) {
 		return prompts.SuperviseEntry{}, false, false
@@ -1205,13 +1206,13 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	var outageRecoveryText, needs string
 	switch g.Kind {
 	case sigParkedSummary:
-		r := v.parking()
+		r := v.Parking()
 		wantTo := s.automaticParkSummaryTo(ctx, s.settings(ctx), t)
 		if r == nil || r.Automatic == nil || g.Key != g.At.Format(time.DateOnly)+"|"+r.Automatic.Dependency || wantTo != g.To {
 			return prompts.SuperviseEntry{}, false, false
 		}
 	case sigHandoffResult:
-		h := v.handoffResult()
+		h := v.HandoffResult()
 		if h == nil || h.ID != g.Key {
 			return prompts.SuperviseEntry{}, false, false
 		}
@@ -1221,7 +1222,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		s.setEntryTaskContext(ctx, t, web, &e)
 		return e, true, false
 	case sigFailed:
-		if !g.Generation.IsZero() && !g.Remedying && (!t.failedStart() || t.DoneAt.After(g.At) ||
+		if !g.Generation.IsZero() && !g.Remedying && (!t.FailedStart() || t.DoneAt.After(g.At) ||
 			t.ReopenedAt != nil && t.ReopenedAt.After(g.At) || stuckHandledAt(v).After(g.At)) {
 			return prompts.SuperviseEntry{}, false, false
 		}
@@ -1246,7 +1247,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		if t.PRURL != g.PRURL && !slices.Contains(t.PRs, g.PRURL) {
 			return prompts.SuperviseEntry{}, false, false
 		}
-		draft = prFacts(t, g.PRURL)
+		draft = todobook.PrFacts(t, g.PRURL)
 		if draft == nil || draft.State != "open" || !draft.Draft || !draft.Own || draft.HeadOID == "" ||
 			g.Key != draft.URL+"@"+draft.HeadOID || draft.CheckedAt.IsZero() || !s.stagePRDelivers(ctx, t.ID, draft.URL) {
 			return prompts.SuperviseEntry{}, false, false
@@ -1260,7 +1261,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, false
 		}
 		if a.AgentReply.Handled {
-			if r := triageLatestReview(v); st != reviewPending || r == nil || r.At.After(a.AskedAt) {
+			if r := triageLatestReview(v); st != todobook.ReviewPending || r == nil || r.At.After(a.AskedAt) {
 				return prompts.SuperviseEntry{}, false, false
 			}
 		} else if !a.AcceptedAt.IsZero() || a.Ended(taskFacts(t), "") {
@@ -1272,10 +1273,10 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		if prURL == "" || t.PRURL != prURL && !slices.Contains(t.PRs, prURL) {
 			return prompts.SuperviseEntry{}, false, false
 		}
-		p := prFacts(t, prURL)
+		p := todobook.PrFacts(t, prURL)
 		if p == nil || p.URL != prURL || p.State != "open" || !p.Conflicts || p.HeadOID == "" ||
 			g.Key != p.URL+"@"+p.HeadOID || !s.stagePRDelivers(ctx, t.ID, p.URL) ||
-			v.externalPRConflictWoke(p.URL, p.HeadOID) {
+			v.ExternalPRConflictWoke(p.URL, p.HeadOID) {
 			return prompts.SuperviseEntry{}, false, false // resolved, closed, unfollowed, reference-only, or already woken by external PR park
 		}
 	case sigPREvent:
@@ -1287,7 +1288,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, false
 		}
 	case supervisequeue.SigReview:
-		if st != reviewPending || v.handoffResult() != nil || g.Recipient != "" && g.Recipient != v.Supervisor {
+		if st != todobook.ReviewPending || v.HandoffResult() != nil || g.Recipient != "" && g.Recipient != v.Supervisor {
 			return prompts.SuperviseEntry{}, false, false
 		}
 		if len(v.Reviews) > 0 {
@@ -1297,18 +1298,18 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 				g.Detail = schedule.ParkWakeDetail(e.WakeOn)
 			}
 		}
-		if detail := v.parkDeploymentDetail(); detail != "" {
+		if detail := v.ParkDeploymentDetail(); detail != "" {
 			g.Detail = detail
 		}
 		if g.externalPRReview() {
-			r := v.externalPRWake()
+			r := v.ExternalPRWake()
 			if r == nil || g.Key != reviewKey(v) {
 				return prompts.SuperviseEntry{}, false, false
 			}
-			g.Detail = strings.TrimSpace(g.Detail + " " + r.ExternalPR.detail(r))
+			g.Detail = strings.TrimSpace(g.Detail + " " + r.ExternalPR.Detail(r))
 		}
 	case sigReviewNudge:
-		if st != reviewPending || v.handoffResult() != nil {
+		if st != todobook.ReviewPending || v.HandoffResult() != nil {
 			return prompts.SuperviseEntry{}, false, false
 		}
 	case sigNeedsYou:
@@ -1329,12 +1330,12 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	case sigDecide:
 		if g.Unreachable {
 			// The leader could not be reached: the worker's own state is not what decides this (the leader's task is still open).
-		} else if st != reviewNeedsUser {
+		} else if st != todobook.ReviewNeedsUser {
 			return prompts.SuperviseEntry{}, false, false // decided meanwhile
 		}
 	case sigEscalated:
 		// Older managers queued owner-facing cards as informational escalations.
-		if len(g.Cards) != 0 || st != reviewNeedsUser || ownerDecisionReturned(v) {
+		if len(g.Cards) != 0 || st != todobook.ReviewNeedsUser || ownerDecisionReturned(v) {
 			return prompts.SuperviseEntry{}, false, false
 		}
 		a, readable, found := s.accept.Read(t.ID)
@@ -1344,7 +1345,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, !readable
 		}
 	case sigOverdue:
-		if b, ok := s.tbriefs.OfTodo(s, t.ID); !ok || b.Overdue == nil || st == reviewNeedsUser || st == reviewParked {
+		if b, ok := s.tbriefs.OfTodo(s, t.ID); !ok || b.Overdue == nil || st == todobook.ReviewNeedsUser || st == todobook.ReviewParked {
 			return prompts.SuperviseEntry{}, false, false // re-scoped, with the owner, or parked meanwhile
 		}
 	case sigEstimateDue:
@@ -1395,11 +1396,11 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			}
 		}
 		if g.reportedBlock() {
-			if b := t.currentRuntimeBlock(); b == nil || blockKey(*b) != g.Key {
+			if b := t.CurrentRuntimeBlock(); b == nil || blockKey(*b) != g.Key {
 				return prompts.SuperviseEntry{}, false, false
 			}
 		}
-		if st == reviewParked || st == reviewClosing || st == reviewTimedOut || v.handoffResult() != nil {
+		if st == todobook.ReviewParked || st == reviewClosing || st == reviewTimedOut || v.HandoffResult() != nil {
 			return prompts.SuperviseEntry{}, false, false // a hold or its handoff result superseded the old stop
 		}
 	case sigOutageRecovery:
@@ -1409,7 +1410,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		}
 		outageRecoveryText = s.renderOutageRecovery(ctx, current, agents, g.Outage)
 	case sigCheck:
-		if g.Report == checkNoProgressReport && st == reviewParked {
+		if g.Report == checkNoProgressReport && st == todobook.ReviewParked {
 			return prompts.SuperviseEntry{}, false, false // parked meanwhile: it waits on purpose (parked.go)
 		}
 	case sigParkContactDue, sigParkPRReviewDue:
@@ -1420,11 +1421,11 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		}
 		g.Detail = current[idx].Detail
 	case sigParkedDue:
-		if _, current := parkedDueReminder(v.parking(), g.Key); st != reviewParked || !current || !currentUndispatchedPark(t, v.parking()) {
+		if _, current := parkedDueReminder(v.Parking(), g.Key); st != todobook.ReviewParked || !current || !currentUndispatchedPark(t, v.Parking()) {
 			return prompts.SuperviseEntry{}, false, false // its agent works again, or it was reviewed again, meanwhile
 		}
 	case sigParkDecided:
-		if r := v.decidedPark(); r == nil || parkDecidedKey(r) != g.Key {
+		if r := v.DecidedPark(); r == nil || parkDecidedKey(r) != g.Key {
 			return prompts.SuperviseEntry{}, false, false // told by another message meanwhile (a later decision's)
 		}
 	case sigOrphaned:
@@ -1438,7 +1439,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			}
 		}
 		if g.WorkerSet != "" {
-			if st != "" && st != reviewRework {
+			if st != "" && st != todobook.ReviewRework {
 				return prompts.SuperviseEntry{}, false, false
 			}
 			s.todos.mu.RLock()
@@ -1448,7 +1449,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 				return prompts.SuperviseEntry{}, false, false
 			}
 		}
-		if p := v.parking(); p != nil && p.Handoff != nil || v.handoffResult() != nil {
+		if p := v.Parking(); p != nil && p.Handoff != nil || v.HandoffResult() != nil {
 			return prompts.SuperviseEntry{}, false, false // an acknowledged handoff already explains the stop
 		}
 		if !strings.HasPrefix(g.Key, nodeRecoveryKeyPrefix) {
@@ -1457,11 +1458,11 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			}
 		}
 	case sigRecovered:
-		if st == reviewClosing || st == reviewTimedOut || st == reviewUserCheck || st == reviewPending {
+		if st == reviewClosing || st == reviewTimedOut || st == todobook.ReviewUserCheck || st == todobook.ReviewPending {
 			return prompts.SuperviseEntry{}, false, false // closed, timed out, or already waiting for review meanwhile
 		}
 	case sigUndecidable:
-		if st != reviewNeedsUser {
+		if st != todobook.ReviewNeedsUser {
 			return prompts.SuperviseEntry{}, false, false // decided or reviewed again meanwhile
 		}
 	case sigCardlessWait:
@@ -1489,7 +1490,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, false // reviewed, parked, delivered or held anew meanwhile
 		}
 	case sigRecheck:
-		if a, ok := s.accept.Ask(t.ID); st != reviewNeedsUser || !ok || !a.AcceptedAt.IsZero() || a.AgentReply != nil ||
+		if a, ok := s.accept.Ask(t.ID); st != todobook.ReviewNeedsUser || !ok || !a.AcceptedAt.IsZero() || a.AgentReply != nil ||
 			"recheck@"+a.AskedAt.UTC().Format(time.RFC3339Nano) != g.Key {
 			return prompts.SuperviseEntry{}, false, false // answered, or asked again, meanwhile
 		}
@@ -1660,17 +1661,17 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		e.Decision = g.Decision
 	}
 	if g.Kind == sigParkedDue || g.Kind == sigParkedSummary {
-		e.Detail, e.Parked = "", s.parkedEntry(ctx, v.parking())
+		e.Detail, e.Parked = "", s.parkedEntry(ctx, v.Parking())
 	}
 	if g.Kind == sigParkedDue && e.Parked != nil {
-		p := v.parking()
+		p := v.Parking()
 		e.Parked.Resent, _ = parkedDueReminder(p, g.Key)
 		if w := p.AgentWait; w != nil && w.Fallback && w.Outcome == agentWaitOutcomeTimeout && w.LastError != "" {
 			e.Detail = agentWaitFallbackPrefix + w.LastError
 		}
 	}
-	if g.Kind == sigParkDecided && st == reviewParked { // parked again before this went: what it waits for now
-		e.Parked = s.parkedEntry(ctx, v.parking())
+	if g.Kind == sigParkDecided && st == todobook.ReviewParked { // parked again before this went: what it waits for now
+		e.Parked = s.parkedEntry(ctx, v.Parking())
 	}
 	if g.Kind == sigParkedDue || g.Kind == sigParkDecided {
 		// What was decided on the task meanwhile: the answer it waited for may be there (#8044).

@@ -19,6 +19,7 @@ import (
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/direction/directiontest"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -103,11 +104,11 @@ func TestDirectionTreeTaskStatesAndCounts(t *testing.T) {
 			}
 		}
 	}
-	pending := func(t *Todo) { t.Supervision.State, t.DirectionID = reviewPending, "conv_lead_a" }
+	pending := func(t *Todo) { t.Supervision.State, t.DirectionID = todobook.ReviewPending, "conv_lead_a" }
 	stale := func(t *Todo) { t.CreatedAt, t.UpdatedAt, t.PRURL = old, old, "https://example.com/pull/1" }
 	asks := e.task("Agent asks", agent("s-ask"))
 	asksPending := e.task("Pending review but asks", both(agent("s-ask2"), pending))
-	decides := e.task("Owner decides", both(agent("s-idle"), func(t *Todo) { t.Supervision.State = reviewNeedsUser }))
+	decides := e.task("Owner decides", both(agent("s-idle"), func(t *Todo) { t.Supervision.State = todobook.ReviewNeedsUser }))
 	review := e.task("Awaiting acceptance", both(agent("s-idle"), pending))
 	runningPending := e.task("Pending review, still running", both(agent("s-run2"), pending))
 	stuck := e.task("PR to merge, nothing moved for a day", both(agent("s-old"), stale))
@@ -151,11 +152,11 @@ func TestDirectionTreeLeavesOutWhatIsNotOpen(t *testing.T) {
 	open := e.task("Open", supervisedBy("conv_lead_a"))
 	e.task("Closed", func(t *Todo) { t.Supervision, t.DoneAt = &Supervision{Supervisor: "conv_lead_a"}, &now })
 	e.task("Cancelled", func(t *Todo) {
-		t.Supervision, t.DoneAt, t.CancelledAt = &Supervision{Supervisor: "conv_lead_a", State: reviewCancelled}, &now, &now
+		t.Supervision, t.DoneAt, t.CancelledAt = &Supervision{Supervisor: "conv_lead_a", State: todobook.ReviewCancelled}, &now, &now
 	})
 	e.task("Accepted", func(t *Todo) {
-		t.Supervision = &Supervision{Supervisor: "conv_lead_a", State: reviewAccepted,
-			Reviews: []TaskReview{{At: now, Verdict: reviewAccepted}}}
+		t.Supervision = &Supervision{Supervisor: "conv_lead_a", State: todobook.ReviewAccepted,
+			Reviews: []TaskReview{{At: now, Verdict: todobook.ReviewAccepted}}}
 	})
 	e.task("Shelved", func(t *Todo) {
 		t.Supervision, t.Origin, t.CreatedAt, t.UpdatedAt = &Supervision{Supervisor: "conv_lead_a"}, treeMain, long, long
@@ -611,7 +612,7 @@ func TestDirectionTreeCountsAddUpToTheOpenCount(t *testing.T) {
 	})
 	e.task("Main pending", func(t *Todo) {
 		with(treeMain, "s-idle")(t)
-		t.Supervision.State = reviewPending
+		t.Supervision.State = todobook.ReviewPending
 	})
 	e.task("Quiet", func(t *Todo) { with(treeMain, "s-run")(t); t.Quiet = true })
 	e.task("Failed start", func(t *Todo) { t.Origin, t.StartError = treeMain, "no such launcher" })
@@ -793,13 +794,13 @@ func TestDirectionTreeUnifiesNeedsYouWithProjectionAndSeparatesUserCheck(t *test
 	var userCheckIDs []string
 	for i := range 6 {
 		userCheckIDs = append(userCheckIDs, leadATask("Read-only verification "+string(rune('A'+i)), "s-idle", "Done run", func(td *Todo) {
-			td.Supervision.State, td.Supervision.Reviews = reviewUserCheck, []TaskReview{{At: recent, Verdict: reviewAccepted, UserCheck: true}}
+			td.Supervision.State, td.Supervision.Reviews = todobook.ReviewUserCheck, []TaskReview{{At: recent, Verdict: todobook.ReviewAccepted, UserCheck: true}}
 		}))
 	}
 	sup503ID := leadATask("Supervised 503 task", "s-503-sup", "Supervised 503", nil)
 	heldID := leadATask("Supervisor-held task", "s-held", "Supervisor-held card", nil)
 	decideID := leadATask("Owner decision task", "s-idle", "Done run", func(td *Todo) {
-		td.Supervision.State, td.Supervision.Reviews = reviewNeedsUser, []TaskReview{{At: recent, Verdict: reviewNeedsUser, Reason: "Choose rollout"}}
+		td.Supervision.State, td.Supervision.Reviews = todobook.ReviewNeedsUser, []TaskReview{{At: recent, Verdict: todobook.ReviewNeedsUser, Reason: "Choose rollout"}}
 	})
 	directCardID := leadATask("Direct owner ask task", "s-owner-ask", "Direct owner card", nil)
 	unsup503ID := e.task("Personal terminal 503 task", func(td *Todo) {
@@ -940,10 +941,10 @@ func TestDirectionTreeSupervisorHeldDirectAndFoldedSubagentCards(t *testing.T) {
 		td.DoneAt, td.StartError = &recent, "Worker failed to boot"
 	})
 	userCheckID := supTask("dir-alpha user check", "conv_lead_a", []TodoAgent{{MachineID: "mac", SessionID: "s-alpha-idle", Title: "Alpha idle"}}, func(td *Todo) {
-		td.Supervision.State, td.Supervision.Reviews = reviewUserCheck, []TaskReview{{At: recent, Verdict: reviewAccepted, UserCheck: true}}
+		td.Supervision.State, td.Supervision.Reviews = todobook.ReviewUserCheck, []TaskReview{{At: recent, Verdict: todobook.ReviewAccepted, UserCheck: true}}
 	})
 	genuineDecideID := supTask("dir-alpha owner decision", "conv_lead_a", []TodoAgent{{MachineID: "mac", SessionID: "s-alpha-idle", Title: "Alpha idle"}}, func(td *Todo) {
-		td.Supervision.State, td.Supervision.Reviews = reviewNeedsUser, []TaskReview{{At: recent, Verdict: reviewNeedsUser, Reason: "Confirm release channel"}}
+		td.Supervision.State, td.Supervision.Reviews = todobook.ReviewNeedsUser, []TaskReview{{At: recent, Verdict: todobook.ReviewNeedsUser, Reason: "Confirm release channel"}}
 	})
 	mixedBetaID := supTask("dir-beta mixed cards", "conv_lead_b", []TodoAgent{{MachineID: "mac", SessionID: "s-beta-mixed", Title: "Beta mixed"}}, nil)
 
@@ -1102,7 +1103,7 @@ func TestDirectionTreeEffectiveDirectionsTodosV2(t *testing.T) {
 	// 1. Undirected umbrella parent with unanimous children under conv_lead_a (plus an undirected sibling).
 	legacyTask := func(title string, edit func(*Todo)) string {
 		return e.task(title, func(td *Todo) {
-			td.directionStored = false
+			td.DirectionStored = false
 			if edit != nil {
 				edit(td)
 			}
@@ -1231,16 +1232,16 @@ func TestDirectionTreeWaitingAndParkedTasks(t *testing.T) {
 
 	park := func(at time.Time, reason, waitingOn string, ev *ParkEvidence) func(*Todo) {
 		return func(td *Todo) {
-			td.Supervision.State = reviewParked
-			td.Supervision.Reviews = []TaskReview{{At: at, Verdict: reviewParked, Reason: reason, Until: future, WaitingOn: waitingOn, Evidence: ev}}
-			td.Supervision.Parked = td.Supervision.parked()
+			td.Supervision.State = todobook.ReviewParked
+			td.Supervision.Reviews = []TaskReview{{At: at, Verdict: todobook.ReviewParked, Reason: reason, Until: future, WaitingOn: waitingOn, Evidence: ev}}
+			td.Supervision.Parked = td.Supervision.ParkedOf()
 		}
 	}
 	// Direction A: parked/externally waiting tasks only — counts.working must stay 0 and running must stay false.
-	parkedPR := makeTask("Parked on PR merge review", "conv_lead_a", "s-idle", park(recent, "Waiting for upstream PR review and merge", parkExternalEvent,
+	parkedPR := makeTask("Parked on PR merge review", "conv_lead_a", "s-idle", park(recent, "Waiting for upstream PR review and merge", todobook.ParkExternalEvent,
 		&ParkEvidence{Kind: "merge_review", Target: "PR #31233", URL: "https://github.com/example/app/pull/31233", Wake: "PR merged"}))
-	parkedExternal := makeTask("Parked on external event", "conv_lead_a", "s-idle", park(recent, "Waiting on CI rollout", parkExternalEvent, nil))
-	parkedPerson := makeTask("Parked on person reply", "conv_lead_a", "s-idle", park(recent, "Waiting on design review reply", parkSomeoneElse, nil))
+	parkedExternal := makeTask("Parked on external event", "conv_lead_a", "s-idle", park(recent, "Waiting on CI rollout", todobook.ParkExternalEvent, nil))
+	parkedPerson := makeTask("Parked on person reply", "conv_lead_a", "s-idle", park(recent, "Waiting on design review reply", todobook.ParkSomeoneElse, nil))
 	parkedDate := makeTask("Parked until scheduled date", "conv_lead_a", "s-idle", park(recent, "Recheck next release window", parkDate, nil))
 	runtimeWait := makeTask("Structured phase waiting", "conv_lead_a", "s-idle", func(td *Todo) {
 		td.Phase = assistantwire.TaskPhaseWaiting
@@ -1250,11 +1251,11 @@ func TestDirectionTreeWaitingAndParkedTasks(t *testing.T) {
 		}
 	})
 	// Direction B: parked task whose agent resumed working, plus an owner-wait task.
-	resumedParked := makeTask("Parked task with resumed agent", "conv_lead_b", "s-run", park(past, "Waiting on PR", parkExternalEvent,
+	resumedParked := makeTask("Parked task with resumed agent", "conv_lead_b", "s-run", park(past, "Waiting on PR", todobook.ParkExternalEvent,
 		&ParkEvidence{Kind: "merge_review", Target: "PR #77", URL: "https://github.com/example/app/pull/77"}))
 	ownerWait := makeTask("Owner decision wait", "conv_lead_b", "s-idle", func(td *Todo) {
-		td.Supervision.State = reviewNeedsUser
-		td.Supervision.Reviews = []TaskReview{{At: recent, Verdict: reviewNeedsUser, Reason: "Choose rollout tier"}}
+		td.Supervision.State = todobook.ReviewNeedsUser
+		td.Supervision.Reviews = []TaskReview{{At: recent, Verdict: todobook.ReviewNeedsUser, Reason: "Choose rollout tier"}}
 	})
 
 	tr := e.s.directionTree(context.Background(), now)

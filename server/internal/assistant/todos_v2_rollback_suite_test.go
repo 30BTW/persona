@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -159,7 +160,7 @@ func TestTasksGACombinedLegacyAPI(t *testing.T) {
 	pendingAt := now.Add(-3 * time.Hour)
 	s.todos.mu.Lock()
 	s.todos.todos[pendingReview.ID].Supervision = &Supervision{
-		Supervisor: "conv1", State: reviewPending, PendingSince: &pendingAt, UpdatedAt: pendingAt,
+		Supervisor: "conv1", State: todobook.ReviewPending, PendingSince: &pendingAt, UpdatedAt: pendingAt,
 	}
 	s.todos.mu.Unlock()
 
@@ -192,12 +193,12 @@ func TestTasksGACombinedLegacyAPI(t *testing.T) {
 	blockerAt := now.Add(-1 * time.Hour)
 	s.todos.mu.Lock()
 	s.todos.todos[olderAsk.ID].Supervision = &Supervision{
-		Supervisor: "conv1", State: reviewNeedsUser, UpdatedAt: olderAt,
-		Reviews: []TaskReview{{At: olderAt, Verdict: reviewNeedsUser, Reason: "Approve isolated ask?"}},
+		Supervisor: "conv1", State: todobook.ReviewNeedsUser, UpdatedAt: olderAt,
+		Reviews: []TaskReview{{At: olderAt, Verdict: todobook.ReviewNeedsUser, Reason: "Approve isolated ask?"}},
 	}
 	s.todos.todos[blocker.ID].Supervision = &Supervision{
-		Supervisor: "conv1", State: reviewNeedsUser, UpdatedAt: blockerAt,
-		Reviews: []TaskReview{{At: blockerAt, Verdict: reviewNeedsUser, Reason: "Unblock critical path?"}},
+		Supervisor: "conv1", State: todobook.ReviewNeedsUser, UpdatedAt: blockerAt,
+		Reviews: []TaskReview{{At: blockerAt, Verdict: todobook.ReviewNeedsUser, Reason: "Unblock critical path?"}},
 	}
 	s.todos.mu.Unlock()
 
@@ -214,11 +215,11 @@ func TestTasksGACombinedLegacyAPI(t *testing.T) {
 	parkUntil := now.Add(4 * time.Hour)
 	s.todos.mu.Lock()
 	s.todos.todos[sharedPrA.ID].Supervision = &Supervision{
-		Supervisor: "conv1", State: reviewParked, UpdatedAt: parkedAt,
+		Supervisor: "conv1", State: todobook.ReviewParked, UpdatedAt: parkedAt,
 		Reviews: []TaskReview{{
-			At: parkedAt, Verdict: reviewParked, Reason: "Waiting on upstream PR", Until: parkUntil, WaitingOn: parkExternalEvent,
+			At: parkedAt, Verdict: todobook.ReviewParked, Reason: "Waiting on upstream PR", Until: parkUntil, WaitingOn: todobook.ParkExternalEvent,
 			Evidence: &ParkEvidence{
-				Kind: parkExternalEvent, Target: "PR 99",
+				Kind: todobook.ParkExternalEvent, Target: "PR 99",
 				URL: "https://GitHub.com/Acme/Core/pull/99/?w=1#discussion",
 			},
 		}},

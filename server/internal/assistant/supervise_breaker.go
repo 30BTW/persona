@@ -36,7 +36,7 @@ func (s *Service) backgroundRoundDelivered(ctx context.Context, to string, msg r
 		if t, ok := s.todoNow(g.Todo); ok {
 			state, reviews, updated := "", 0, time.Time{}
 			if t.Supervision != nil {
-				state = t.Supervision.state(t)
+				state = t.Supervision.StateOf(t)
 				reviews = len(t.Supervision.Reviews)
 				updated = t.Supervision.UpdatedAt
 			}
@@ -159,7 +159,7 @@ func (h backgroundHost) TaskFact(id string) (background.TaskFact, bool) {
 		return background.NewTaskFact(t.DoneAt != nil, false, "", 0, time.Time{}), true
 	}
 	return background.NewTaskFact(
-		t.DoneAt != nil, true, t.Supervision.state(t), len(t.Supervision.Reviews), t.Supervision.UpdatedAt), true
+		t.DoneAt != nil, true, t.Supervision.StateOf(t), len(t.Supervision.Reviews), t.Supervision.UpdatedAt), true
 }
 
 func (h backgroundHost) Logf(format string, args ...any) { h.s.logf(format, args...) }

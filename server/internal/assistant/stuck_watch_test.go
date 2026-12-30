@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"sync"
@@ -342,20 +343,20 @@ func TestStuckOfOpenTasks(t *testing.T) {
 		{name: "waiting for an answer", edit: func(t *Todo) { t.Agents = []TodoAgent{worker} },
 			agents: []proto.Session{session(proto.StateNeedsYou, 3*time.Hour)}},
 		{name: "parked until a time still to come", edit: func(t *Todo) {
-			t.Supervision.State = reviewParked
-			t.Supervision.Reviews = []TaskReview{{At: now.Add(-3 * time.Hour), Verdict: reviewParked, Until: now.Add(2 * time.Hour)}}
+			t.Supervision.State = todobook.ReviewParked
+			t.Supervision.Reviews = []TaskReview{{At: now.Add(-3 * time.Hour), Verdict: todobook.ReviewParked, Until: now.Add(2 * time.Hour)}}
 		}},
 		{name: "parked and its time long gone", edit: func(t *Todo) {
-			t.Supervision.State = reviewParked
-			t.Supervision.Reviews = []TaskReview{{At: now.Add(-3 * time.Hour), Verdict: reviewParked, Until: now.Add(-2 * time.Hour)}}
+			t.Supervision.State = todobook.ReviewParked
+			t.Supervision.Reviews = []TaskReview{{At: now.Add(-3 * time.Hour), Verdict: todobook.ReviewParked, Until: now.Add(-2 * time.Hour)}}
 		}, want: stuckNotStarted},
 		{name: "parked, its time came only minutes ago", edit: func(t *Todo) {
-			t.Supervision.State = reviewParked
-			t.Supervision.Reviews = []TaskReview{{At: now.Add(-3 * time.Hour), Verdict: reviewParked, Until: now.Add(-5 * time.Minute)}}
+			t.Supervision.State = todobook.ReviewParked
+			t.Supervision.Reviews = []TaskReview{{At: now.Add(-3 * time.Hour), Verdict: todobook.ReviewParked, Until: now.Add(-5 * time.Minute)}}
 		}},
-		{name: "a decision with the owner", edit: func(t *Todo) { t.Supervision.State = reviewNeedsUser }},
-		{name: "the owner's check", edit: func(t *Todo) { t.Supervision.State = reviewUserCheck }},
-		{name: "waiting for review", edit: func(t *Todo) { t.Supervision.State = reviewPending }},
+		{name: "a decision with the owner", edit: func(t *Todo) { t.Supervision.State = todobook.ReviewNeedsUser }},
+		{name: "the owner's check", edit: func(t *Todo) { t.Supervision.State = todobook.ReviewUserCheck }},
+		{name: "waiting for review", edit: func(t *Todo) { t.Supervision.State = todobook.ReviewPending }},
 		{name: "its supervisor acted recently", edit: func(t *Todo) {
 			at := now.Add(-20 * time.Minute)
 			t.Supervision.FollowedUpAt = &at
@@ -404,8 +405,8 @@ func TestStuckWatchWakesForASilentOpenTaskThenEscalates(t *testing.T) {
 	requireSupervisionOK(t, s.superviseTodo(ctx, parked.ID, "conv1", []string{"the event came"}, 0))
 	late := start.Add(3 * time.Hour)
 	if _, _, err := s.updateSupervision(ctx, parked.ID, func(v *Supervision) bool {
-		v.State = reviewParked
-		v.Reviews = append(v.Reviews, TaskReview{At: start, Verdict: reviewParked, Until: late.Add(time.Hour), WaitingOn: parkSomeoneElse, Parks: 1})
+		v.State = todobook.ReviewParked
+		v.Reviews = append(v.Reviews, TaskReview{At: start, Verdict: todobook.ReviewParked, Until: late.Add(time.Hour), WaitingOn: todobook.ParkSomeoneElse, Parks: 1})
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -492,9 +493,9 @@ func TestUserCheckSuppressesQueuedAndFreshStuck(t *testing.T) {
 				{Todo: todo.ID, Kind: sigStuck, Key: cause},
 				{Todo: todo.ID, Kind: sigStuckEscalated, Key: "escalated@" + cause},
 			}
-			setState(reviewRework)
+			setState(todobook.ReviewRework)
 			failSupervisionIf(t, !s.stuckSignalHolds(t.Context(), signals[0]), "fixture must have a live stuck incident")
-			setState(reviewUserCheck)
+			setState(todobook.ReviewUserCheck)
 			for _, g := range signals {
 				if _, ok, _ := s.digestEntryRecheck(t.Context(), g, "", true); ok {
 					t.Fatalf("%s survived user verification", g.Kind)
@@ -615,7 +616,7 @@ func TestQuietWindowWiringChain(t *testing.T) {
 	}
 	_, _, err = s.updateSupervision(t.Context(), id, func(v *Supervision) bool {
 		su, uu := now.Add(-10*time.Minute), now.Add(time.Hour)
-		v.State, v.Round, v.QuietSince, v.QuietUntil = reviewPending, 1, &su, &uu
+		v.State, v.Round, v.QuietSince, v.QuietUntil = todobook.ReviewPending, 1, &su, &uu
 		return true
 	})
 	mustDo(t, err)
@@ -623,4 +624,9 @@ func TestQuietWindowWiringChain(t *testing.T) {
 	if z := todoNow(s, id).Supervision; z.QuietUntil != nil || z.QuietSince != nil {
 		t.Fatal("M7")
 	}
+}
+
+func stuckLedgerTask(now time.Time) Todo {
+	return Todo{ID: "todo_sample", Title: "sample", CreatedAt: now.Add(-3 * time.Hour),
+		Supervision: &Supervision{Supervisor: "conv1", UpdatedAt: now.Add(-3 * time.Hour)}}
 }

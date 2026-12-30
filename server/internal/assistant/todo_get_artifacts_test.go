@@ -14,7 +14,7 @@ import (
 func TestTodoGetIncludesCriterionArtifacts(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	_, _, err := s.updateSupervision(context.Background(), task.ID, func(v *Supervision) bool {
-		v.applyChecks([]ReviewCheck{{Criterion: v.DoneWhen[0], Met: true, Evidence: "Verified report", Artifacts: []assistantwire.CriterionArtifact{{Kind: assistantwire.CriterionArtifactKindPr, URL: "https://github.com/example/demo/pull/13", HeadOid: "checked-head"}}}}, time.Now().UTC(), "supervisor:conv1")
+		v.ApplyChecks([]ReviewCheck{{Criterion: v.DoneWhen[0], Met: true, Evidence: "Verified report", Artifacts: []assistantwire.CriterionArtifact{{Kind: assistantwire.CriterionArtifactKindPr, URL: "https://github.com/example/demo/pull/13", HeadOid: "checked-head"}}}}, time.Now().UTC(), "supervisor:conv1")
 		return true
 	})
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
@@ -691,7 +692,7 @@ func TestInboxTodoForwardMandatoryFallbackWorksWithoutInboxSignalsAndHandlesUnac
 		todo := supervisedTodo(t, s, "Owner-waiting PR task")
 		s.todos.mu.Lock()
 		s.todos.todos[todo.ID].PRURL = "https://github.com/example/repo/pull/503"
-		s.todos.todos[todo.ID].Supervision.State = reviewNeedsUser
+		s.todos.todos[todo.ID].Supervision.State = todobook.ReviewNeedsUser
 		s.todos.mu.Unlock()
 
 		it := &record.InboxItem{
@@ -933,8 +934,10 @@ func TestInboxForwardRechecksCandidate(t *testing.T) {
 			afterIntent := map[string]func(){
 				"park during write": func() {
 					changed = true
-					parked := []TaskReview{{At: time.Now(), Verdict: reviewParked, WaitingOn: parkExternalEvent}}
-					edit(func(t *Todo) { t.Supervision = &Supervision{Supervisor: "conv1", State: reviewParked, Reviews: parked} })
+					parked := []TaskReview{{At: time.Now(), Verdict: todobook.ReviewParked, WaitingOn: todobook.ParkExternalEvent}}
+					edit(func(t *Todo) {
+						t.Supervision = &Supervision{Supervisor: "conv1", State: todobook.ReviewParked, Reviews: parked}
+					})
 				},
 				"supervisor": func() {
 					f.beforeSessionGetCall = func(_, id string) { changed = id == "conv1"; setTodoPRURL(s, "", task) }
@@ -991,8 +994,10 @@ func TestInboxForwardSuspendsUncertainRetry(t *testing.T) {
 			if change == "release" {
 				edit(func(t *Todo) { t.Agents[0].ReleasedAt = &at })
 			} else {
-				parked := []TaskReview{{At: at, Verdict: reviewParked, WaitingOn: parkExternalEvent}}
-				edit(func(t *Todo) { t.Supervision = &Supervision{Supervisor: "conv1", State: reviewParked, Reviews: parked} })
+				parked := []TaskReview{{At: at, Verdict: todobook.ReviewParked, WaitingOn: todobook.ParkExternalEvent}}
+				edit(func(t *Todo) {
+					t.Supervision = &Supervision{Supervisor: "conv1", State: todobook.ReviewParked, Reviews: parked}
+				})
 			}
 			before := len(sentToAgent(f))
 			if s.forwardInboxToTodos(t.Context()); len(sentToAgent(f)) != before || it.TodoForward != nil || hasFallbackDelivery(s, f, "conv1", it.ID) {
@@ -1087,7 +1092,7 @@ func TestInboxTodoForwardLedgerFailureWakesNeedsUserSupervisor(t *testing.T) {
 		t.Run(map[bool]string{true: "bound", false: "unbound-then-linked"}[bound], func(t *testing.T) {
 			ctx, s, f, _, ledger, todo := newLedgerFailureForward(t, linkedPRURL)
 			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-				v.State = reviewNeedsUser
+				v.State = todobook.ReviewNeedsUser
 				return true
 			}); err != nil {
 				t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -342,7 +343,7 @@ func TestParkedTaskSkipsResolvedReviewConflict(t *testing.T) {
 	st.HeadOID, st.Conflicts, st.CheckedAt = "new-head", false, at.Add(time.Second)
 	mustDo(t, s.applyPRStatus(ctx, todoNow(s, task.ID), st))
 	s.todos.mu.Lock()
-	s.todos.todos[task.ID].Supervision = &Supervision{Supervisor: "conv1", State: reviewParked, Reviews: []TaskReview{{At: at.Add(2 * time.Second), Verdict: reviewParked, WaitingOn: parkExternalEvent}}}
+	s.todos.todos[task.ID].Supervision = &Supervision{Supervisor: "conv1", State: todobook.ReviewParked, Reviews: []TaskReview{{At: at.Add(2 * time.Second), Verdict: todobook.ReviewParked, WaitingOn: todobook.ParkExternalEvent}}}
 	s.todos.mu.Unlock()
 	s.forwardInboxToTodos(ctx)
 	if hasFallbackDelivery(s, f, "conv1", id) {
@@ -389,8 +390,8 @@ func TestDeploymentSkipOlderThanRecordedHead(t *testing.T) {
 			if state == "unbound" {
 				td.PRStatus.State = "open"
 			} else {
-				td.Supervision.State = reviewParked
-				td.Supervision.Reviews = []TaskReview{{At: now.Add(-time.Minute), Verdict: reviewParked, WaitingOn: parkExternalEvent, Evidence: &ParkEvidence{Deploy: &parkDeployment{Environment: "local_hub", Repository: "nwverse/persona", Commit: head}}, AgentWait: &agentWaitState{ID: "wait", Machine: "box", Session: "worker"}}}
+				td.Supervision.State = todobook.ReviewParked
+				td.Supervision.Reviews = []TaskReview{{At: now.Add(-time.Minute), Verdict: todobook.ReviewParked, WaitingOn: todobook.ParkExternalEvent, Evidence: &ParkEvidence{Deploy: &parkDeployment{Environment: "local_hub", Repository: "nwverse/persona", Commit: head}}, AgentWait: &agentWaitState{ID: "wait", Machine: "box", Session: "worker"}}}
 			}
 			s.todos.mu.Unlock()
 			r := w.DeploymentFailure{Batch: "batch", Log: "example.log", Skip: &w.DeploymentSkip{CanonicalURL: url, Head: head, Reason: w.DeploymentMainConflict, ObservedAt: now.Add(-time.Second).Format(time.RFC3339Nano)}}
@@ -402,7 +403,7 @@ func TestDeploymentSkipOlderThanRecordedHead(t *testing.T) {
 			if len(sentToAgent(f)) != before {
 				t.Fatal("late skip woke the worker outside the exact wait")
 			}
-			if state != "unbound" && todoParking(todoNow(s, task.ID)).AgentWait.Outcome != agentWaitOutcomeDeploySkipped {
+			if state != "unbound" && todobook.TodoParking(todoNow(s, task.ID)).AgentWait.Outcome != agentWaitOutcomeDeploySkipped {
 				t.Fatal("exact wait missed skip")
 			}
 		})

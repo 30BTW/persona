@@ -6,13 +6,14 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 // Use the same two-minute window as the conversation relay. OwnerWork records verified direct input.
 func (limits relayTimings) recentOwnerInput(t Todo, now time.Time) bool {
 	for _, a := range t.Agents {
 		if t.Supervision != nil && a.ReleasedAt == nil && a.DismissedAt == nil {
-			if w := t.Supervision.ownerSessionWork(a.MachineID, a.SessionID); w != nil && w.Instruction != nil {
+			if w := t.Supervision.OwnerSessionWork(a.MachineID, a.SessionID); w != nil && w.Instruction != nil {
 				if age := now.Sub(w.Instruction.At); age >= 0 && age < limits.present {
 					return true
 				}
@@ -82,6 +83,6 @@ func (s *Service) routineSignalSuppressedByWait(g superviseSignal) bool {
 
 func (s *Service) ownerCardSuppressesIdle(t Todo, g superviseSignal) bool {
 	return g.Kind == sigIdle && !g.Handoff && !g.supervisorFollowUp() &&
-		t.Supervision != nil && (ownerWaitSignal(t, g) || t.Supervision.state(t) == reviewNeedsUser) &&
+		t.Supervision != nil && (ownerWaitSignal(t, g) || t.Supervision.StateOf(t) == todobook.ReviewNeedsUser) &&
 		s.ownerCardAlreadyPending(t)
 }

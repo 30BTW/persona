@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection/needsyoutest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -241,21 +242,21 @@ func (w *u8World) buildTask(req *needsyoutest.Request, id string) string {
 		switch req.Phase {
 		case "parked":
 			td.Supervision = &Supervision{
-				Supervisor: sup, State: reviewParked, UpdatedAt: w.recent,
-				Parked:  &Parked{Reason: "Waiting on upstream", Until: w.now.Add(2 * time.Hour), WaitingOn: parkExternalEvent},
-				Reviews: []TaskReview{{At: w.recent, Verdict: reviewParked, Reason: "Waiting on upstream"}},
+				Supervisor: sup, State: todobook.ReviewParked, UpdatedAt: w.recent,
+				Parked:  &Parked{Reason: "Waiting on upstream", Until: w.now.Add(2 * time.Hour), WaitingOn: todobook.ParkExternalEvent},
+				Reviews: []TaskReview{{At: w.recent, Verdict: todobook.ReviewParked, Reason: "Waiting on upstream"}},
 			}
 		case "dismissed", "deferred":
 			td.Supervision = &Supervision{
-				Supervisor: sup, State: reviewNeedsUser, UpdatedAt: w.recent,
-				Reviews: []TaskReview{{At: w.recent, Verdict: reviewNeedsUser, Reason: "Pick one"}},
+				Supervisor: sup, State: todobook.ReviewNeedsUser, UpdatedAt: w.recent,
+				Reviews: []TaskReview{{At: w.recent, Verdict: todobook.ReviewNeedsUser, Reason: "Pick one"}},
 			}
 		case "active", "can_wait":
 			// A supervisor-raised decision: the conclusion ask is open while the review waits for the owner.
 			if req.Phase == "can_wait" || w.c.SeedsAskOnActive(id) {
 				td.Supervision = &Supervision{
-					Supervisor: sup, State: reviewNeedsUser, UpdatedAt: w.recent,
-					Reviews: []TaskReview{{At: w.recent, Verdict: reviewNeedsUser, Reason: "Pick one"}},
+					Supervisor: sup, State: todobook.ReviewNeedsUser, UpdatedAt: w.recent,
+					Reviews: []TaskReview{{At: w.recent, Verdict: todobook.ReviewNeedsUser, Reason: "Pick one"}},
 				}
 			}
 		}
@@ -317,8 +318,8 @@ func u8AddTask(t *testing.T, e *todoEventEnv, spec needsyoutest.TaskSpec, now, r
 	td := &Todo{ID: spec.ID, Title: title, CreatedAt: recent, UpdatedAt: recent, DirectionID: dir, PartOf: spec.PartOf}
 	td.Supervision = &Supervision{Supervisor: sup, UpdatedAt: recent}
 	needsUser := func() {
-		td.Supervision = &Supervision{Supervisor: sup, State: reviewNeedsUser, UpdatedAt: recent,
-			Reviews: []TaskReview{{At: recent, Verdict: reviewNeedsUser, Reason: "Pick"}}}
+		td.Supervision = &Supervision{Supervisor: sup, State: todobook.ReviewNeedsUser, UpdatedAt: recent,
+			Reviews: []TaskReview{{At: recent, Verdict: todobook.ReviewNeedsUser, Reason: "Pick"}}}
 	}
 	switch spec.Kind {
 	case needsyoutest.TaskActive:
@@ -351,9 +352,9 @@ func u8AddTask(t *testing.T, e *todoEventEnv, spec needsyoutest.TaskSpec, now, r
 	case needsyoutest.TaskResolved:
 		// no ask
 	case needsyoutest.TaskParked:
-		td.Supervision = &Supervision{Supervisor: sup, State: reviewParked, UpdatedAt: recent,
-			Parked:  &Parked{Reason: "Waiting", Until: now.Add(2 * time.Hour), WaitingOn: parkExternalEvent},
-			Reviews: []TaskReview{{At: recent, Verdict: reviewParked, Reason: "Waiting"}}}
+		td.Supervision = &Supervision{Supervisor: sup, State: todobook.ReviewParked, UpdatedAt: recent,
+			Parked:  &Parked{Reason: "Waiting", Until: now.Add(2 * time.Hour), WaitingOn: todobook.ParkExternalEvent},
+			Reviews: []TaskReview{{At: recent, Verdict: todobook.ReviewParked, Reason: "Waiting"}}}
 	case needsyoutest.TaskHeldCard:
 		td.Supervision = &Supervision{Supervisor: sup, UpdatedAt: recent}
 		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-" + spec.ID, Title: title, LinkedAt: recent}}

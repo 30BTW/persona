@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -165,16 +166,16 @@ func TestProjectionReadsTheManagersWords(t *testing.T) {
 		return &Supervision{State: state, Reviews: r, UpdatedAt: *ago(2)}
 	}
 	parked, accepted, needsUser, pending := base("parked"), base("accepted"), base("needs_user"), base("pending")
-	parked.Supervision = ledger(reviewParked, TaskReview{
-		At: *ago(2), Verdict: reviewParked, Reason: "The venue answers by mail", Until: now.Add(time.Hour), WaitingOn: parkSomeoneElse,
+	parked.Supervision = ledger(todobook.ReviewParked, TaskReview{
+		At: *ago(2), Verdict: todobook.ReviewParked, Reason: "The venue answers by mail", Until: now.Add(time.Hour), WaitingOn: todobook.ParkSomeoneElse,
 	})
-	parked.Supervision.Parked = parked.Supervision.parked()
-	accepted.Supervision = ledger(reviewAccepted, TaskReview{At: *ago(2), Verdict: reviewAccepted})
-	needsUser.Supervision = ledger(reviewNeedsUser, TaskReview{At: *ago(2), Verdict: reviewNeedsUser, Reason: "Which one?"})
-	pending.Supervision = ledger(reviewPending)
+	parked.Supervision.Parked = parked.Supervision.ParkedOf()
+	accepted.Supervision = ledger(todobook.ReviewAccepted, TaskReview{At: *ago(2), Verdict: todobook.ReviewAccepted})
+	needsUser.Supervision = ledger(todobook.ReviewNeedsUser, TaskReview{At: *ago(2), Verdict: todobook.ReviewNeedsUser, Reason: "Which one?"})
+	pending.Supervision = ledger(todobook.ReviewPending)
 	cancelled, reported, concern, deployed := base("cancelled"), base("reported"), base("concern"), base("deployed")
 	cancelled.DoneAt, cancelled.DoneBy = ago(1), db.DoneByCancelled
-	cancelled.Supervision = ledger(reviewCancelled, TaskReview{At: *ago(1), Verdict: reviewCancelled, Note: "Not needed"})
+	cancelled.Supervision = ledger(todobook.ReviewCancelled, TaskReview{At: *ago(1), Verdict: todobook.ReviewCancelled, Note: "Not needed"})
 	reported.DoneAt, reported.DoneBy, reported.Kind = ago(1), db.DoneByReported, db.KindConcern
 	concern.Kind, concern.Delivery = db.KindConcern, &stages.TodoDelivery{State: stages.DeliveryLive, At: *ago(2)}
 	deployed.Delivery = &stages.TodoDelivery{State: stages.DeliveryLive, At: *ago(2)}
@@ -520,9 +521,9 @@ func TestDeliveryApprovalProjectsToNeedsYou(t *testing.T) {
 func TestProjectionWatchUsesCurrentParkAndLatestReview(t *testing.T) {
 	at := time.Date(2026, 12, 2, 10, 0, 0, 123, time.UTC)
 	current := &parkWatchObservation{CheckedAt: at.Add(time.Minute), Result: proto.RoutineCheckResult{ExitCode: 1, Summary: "Current check", Matched: true}, Failure: &assistantwire.TodoWaitWatchFailure{Code: assistantwire.TodoWaitWatchFailureCodeExecutionFailed, Message: "offline"}, Failures: 2}
-	row := listedTodo{Todo: Todo{Supervision: &Supervision{State: reviewParked,
+	row := listedTodo{Todo: Todo{Supervision: &Supervision{State: todobook.ReviewParked,
 		Parked:  &Parked{WatchStopped: true, Until: at.Add(time.Hour), Evidence: &ParkEvidence{Kind: "watch", Wake: "Build completes", Watch: &parkWatch{Machine: "computer", Command: "check-build", Interval: 300, Timeout: 30, Trigger: "exit_code", Risk: "low"}}, WatchObservation: current},
-		Reviews: []TaskReview{{At: at.Add(-time.Hour), Verdict: reviewParked, WatchObservation: &parkWatchObservation{Failure: &assistantwire.TodoWaitWatchFailure{Code: assistantwire.TodoWaitWatchFailureCodeExecutionFailed, Message: "stale"}}}, {At: at, Verdict: reviewParked}},
+		Reviews: []TaskReview{{At: at.Add(-time.Hour), Verdict: todobook.ReviewParked, WatchObservation: &parkWatchObservation{Failure: &assistantwire.TodoWaitWatchFailure{Code: assistantwire.TodoWaitWatchFailureCodeExecutionFailed, Message: "stale"}}}, {At: at, Verdict: todobook.ReviewParked}},
 	}}}
 	facts := projectionFacts(row, nil, time.UTC)
 	wait := projection.Wait(facts, at.Add(time.Minute))
@@ -594,8 +595,8 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 
 	idAgentAsk := e.task("Agent asks", lead(withAgent("mac", "s-ask")))
 	idOwnerDecide := e.task("Owner decides", lead(withAgent("mac", "s-idle-recent"), func(td *Todo) {
-		td.Supervision.State = reviewNeedsUser
-		td.Supervision.Reviews = []TaskReview{{At: recent, Verdict: reviewNeedsUser, Reason: "Choose A or B"}}
+		td.Supervision.State = todobook.ReviewNeedsUser
+		td.Supervision.Reviews = []TaskReview{{At: recent, Verdict: todobook.ReviewNeedsUser, Reason: "Choose A or B"}}
 	}))
 	// The same choice needs the owner in To-dos throughout. Only a live briefing hold hides it in the tree.
 	deadline := now.Add(24 * time.Hour)
@@ -604,9 +605,9 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 	decisions := map[string]*acceptance.Ask{}
 	decision := func(title string, at time.Time, forBriefing bool) string {
 		id := e.task(title, lead(withAgent("mac", "s-idle-recent"), func(td *Todo) {
-			td.Supervision.State = reviewNeedsUser
+			td.Supervision.State = todobook.ReviewNeedsUser
 			td.Supervision.Reviews = []TaskReview{{
-				At: at, Verdict: reviewNeedsUser, Reason: "Pick later", Recommend: "Option A",
+				At: at, Verdict: todobook.ReviewNeedsUser, Reason: "Pick later", Recommend: "Option A",
 				Options: options, Deadline: &deadline, Reversible: &reversible,
 			}}
 		}))
@@ -621,30 +622,30 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 	idAtSLA := decision("At the default SLA", ago(48*time.Hour), true)
 	idSupHeld := e.task("Supervisor held ask", lead(withAgent("mac", "s-held")))
 	idReview := e.task("Pending review", lead(withAgent("mac", "s-idle-recent"), func(td *Todo) {
-		td.Supervision.State = reviewPending
+		td.Supervision.State = todobook.ReviewPending
 		td.Supervision.PendingSince = &recent
 	}))
 	idReviewRunning := e.task("Pending review still working", lead(withAgent("mac", "s-run"), func(td *Todo) {
-		td.Supervision.State = reviewPending
+		td.Supervision.State = todobook.ReviewPending
 	}))
 	idWorking := e.task("Working run", lead(withAgent("mac", "s-run")))
 	idParkedActive := e.task("Parked recent", lead(withAgent("mac", "s-idle-recent"), func(td *Todo) {
-		td.Supervision.State = reviewParked
-		td.Supervision.Parked = &Parked{Reason: "Waiting on vendor", Until: now.Add(2 * time.Hour), WaitingOn: parkExternalEvent}
-		td.Supervision.Reviews = []TaskReview{{At: recent, Verdict: reviewParked}}
+		td.Supervision.State = todobook.ReviewParked
+		td.Supervision.Parked = &Parked{Reason: "Waiting on vendor", Until: now.Add(2 * time.Hour), WaitingOn: todobook.ParkExternalEvent}
+		td.Supervision.Reviews = []TaskReview{{At: recent, Verdict: todobook.ReviewParked}}
 	}))
 	// Parked (expired until, idle > 2h) -> projection waiting/parked <-> tree stuck
 	idParkedExpired := e.task("Parked expired stale", lead(withAgent("mac", "s-idle-old"), func(td *Todo) {
 		td.CreatedAt, td.UpdatedAt = old, old
 		td.Supervision.UpdatedAt = old
-		td.Supervision.State = reviewParked
-		td.Supervision.Parked = &Parked{Reason: "Waiting on vendor", Until: expired, WaitingOn: parkExternalEvent}
-		td.Supervision.Reviews = []TaskReview{{At: old, Verdict: reviewParked}}
+		td.Supervision.State = todobook.ReviewParked
+		td.Supervision.Parked = &Parked{Reason: "Waiting on vendor", Until: expired, WaitingOn: todobook.ParkExternalEvent}
+		td.Supervision.Reviews = []TaskReview{{At: old, Verdict: todobook.ReviewParked}}
 	}))
 	idParkedWake := e.task("Parked real wake", lead(withAgent("mac", "s-run"), func(td *Todo) {
-		td.Supervision.State = reviewParked
-		td.Supervision.Parked = &Parked{Reason: "Waiting on vendor", Until: expired, WaitingOn: parkExternalEvent}
-		td.Supervision.Reviews = []TaskReview{{At: old, Verdict: reviewParked}}
+		td.Supervision.State = todobook.ReviewParked
+		td.Supervision.Parked = &Parked{Reason: "Waiting on vendor", Until: expired, WaitingOn: todobook.ParkExternalEvent}
+		td.Supervision.Reviews = []TaskReview{{At: old, Verdict: todobook.ReviewParked}}
 	}))
 	// Delivery merged (not live, idle > 2h) -> projection todo/rest <-> tree stuck
 	idMergedStale := e.task("Delivery merged stale", lead(withAgent("mac", "s-idle-old"), func(td *Todo) {
@@ -813,9 +814,9 @@ func TestTodosWireBackwardCompatibilityContract(t *testing.T) {
 	td.SeenAt = &seen
 	td.RestoredAt = &restored
 	td.Supervision = &Supervision{
-		Supervisor: "conv_main", State: reviewNeedsUser,
+		Supervisor: "conv_main", State: todobook.ReviewNeedsUser,
 		Reviews: []TaskReview{{
-			At: asked, Verdict: reviewNeedsUser, Reason: "Ship now?", Recommend: "Yes",
+			At: asked, Verdict: todobook.ReviewNeedsUser, Reason: "Ship now?", Recommend: "Yes",
 		}},
 		UpdatedAt: asked,
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -250,7 +251,7 @@ func TestTodosV2AttentionPrefsPendingReviewSLA(t *testing.T) {
 	pendingAt := time.Now().UTC().Add(-15 * time.Hour).Truncate(time.Second)
 	s.todos.mu.Lock()
 	s.todos.todos[td.ID].Supervision = &Supervision{
-		State:        reviewPending,
+		State:        todobook.ReviewPending,
 		Supervisor:   "conv_sup",
 		PendingSince: &pendingAt,
 		UpdatedAt:    pendingAt,

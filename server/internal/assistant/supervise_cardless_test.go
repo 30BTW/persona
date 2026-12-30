@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -34,7 +35,7 @@ func TestReviewCardlessWaitGoesBackOnce(t *testing.T) {
 	holdDigest(s)
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "做完了，你看下要不要这样发布。")
-	if got := todoNow(s, todo.ID).Supervision.State; got != reviewPending {
+	if got := todoNow(s, todo.ID).Supervision.State; got != todobook.ReviewPending {
 		t.Fatalf("state = %q, want pending_review", got)
 	}
 	// Inside the settle window: nothing yet.
@@ -109,17 +110,17 @@ func TestReviewCardlessWaitRearmsOnNewRound(t *testing.T) {
 		t.Fatalf("first round not handed back: %v", pendingKinds(s, todo.ID))
 	}
 	// A rework leaves pending_review; the next done judgment starts a fresh review round.
-	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewRework, "note": "补上错误处理"}); err != nil {
+	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": todobook.ReviewRework, "note": "补上错误处理"}); err != nil {
 		t.Fatal(err)
 	}
-	if cur := todoNow(s, todo.ID); cur.Supervision.CardlessToldAt != nil || cur.Supervision.State != reviewRework {
+	if cur := todoNow(s, todo.ID); cur.Supervision.CardlessToldAt != nil || cur.Supervision.State != todobook.ReviewRework {
 		t.Fatalf("the marker was not cleared when the round ended: %+v", cur.Supervision)
 	}
 	forgetSignals(t, s)
 	holdDigest(s)
 	waitsForReview(t, s, f, todo.ID, "补上了，再看。")
 	cur := todoNow(s, todo.ID)
-	if cur.Supervision.State != reviewPending || cur.Supervision.CardlessToldAt != nil {
+	if cur.Supervision.State != todobook.ReviewPending || cur.Supervision.CardlessToldAt != nil {
 		t.Fatalf("the new round did not start clean: %+v", cur.Supervision)
 	}
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Minute))
@@ -158,7 +159,7 @@ func TestReviewCardlessWaitSurvivesRestart(t *testing.T) {
 	holdDigest(again)
 	requireSupervisionOK(t, again.ensureTodosLoaded(ctx))
 	cur := todoNow(again, todo.ID)
-	if cur.Supervision.CardlessToldAt == nil || cur.Supervision.State != reviewPending {
+	if cur.Supervision.CardlessToldAt == nil || cur.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("the marker did not survive the restart: %+v", cur.Supervision)
 	}
 	again.superviseWatch(ctx, time.Now().Add(2*time.Hour))
@@ -191,7 +192,7 @@ func TestCardlessWorkersStopped(t *testing.T) {
 }
 
 func TestOwnerWaitCardlessSupervisionGoesBackOnce(t *testing.T) {
-	for _, state := range []string{"", reviewRework} {
+	for _, state := range []string{"", todobook.ReviewRework} {
 		t.Run(cmp.Or(state, "going_on"), func(t *testing.T) {
 			s, f, todo := newSupervisedService(t)
 			quietDigest(s)
@@ -237,18 +238,6 @@ func TestOwnerWaitCardlessSupervisionGoesBackOnce(t *testing.T) {
 	}
 }
 
-func TestOwnerWaitCloneCopiesCardlessStampAndNotifiedAt(t *testing.T) {
-	notified, told := time.Now().UTC(), time.Now().Add(time.Minute).UTC()
-	wantNotified, wantTold := notified, told
-	origNotified, origTold := notified, told
-	v := &Supervision{Waits: &OwnerWait{NotifiedAt: &origNotified, CardlessToldAt: &origTold}}
-	clone := v.clone()
-	failSupervisionIf(t, clone.Waits.NotifiedAt == v.Waits.NotifiedAt || clone.Waits.CardlessToldAt == v.Waits.CardlessToldAt, "cloning an owner wait aliased one of its timestamp pointers")
-	*clone.Waits.NotifiedAt = clone.Waits.NotifiedAt.Add(time.Hour)
-	*clone.Waits.CardlessToldAt = clone.Waits.CardlessToldAt.Add(time.Hour)
-	failSupervisionIf(t, !v.Waits.NotifiedAt.Equal(wantNotified) || !v.Waits.CardlessToldAt.Equal(wantTold), "cloning an owner wait shared one of its timestamps")
-}
-
 func TestOwnerWaitCardlessSupervisionGuards(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -257,14 +246,14 @@ func TestOwnerWaitCardlessSupervisionGuards(t *testing.T) {
 	}{
 		{name: "inside_settle", at: func(t Todo) time.Time { return t.Supervision.Waits.At.Add(cardlessSettle - time.Minute) }},
 		{name: "needs_user", at: pastOwnerWait, edit: func(ctx context.Context, s *Service, _ *fakeHub, todo Todo) {
-			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = reviewNeedsUser; return true }); err != nil {
+			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewNeedsUser; return true }); err != nil {
 				t.Error(err)
 			}
 		}},
 		{name: "parked", at: pastOwnerWait, edit: func(ctx context.Context, s *Service, _ *fakeHub, todo Todo) {
 			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-				v.State = reviewParked
-				v.Reviews = append(v.Reviews, TaskReview{Verdict: reviewParked, At: time.Now().UTC(), Until: time.Now().Add(time.Hour).UTC()})
+				v.State = todobook.ReviewParked
+				v.Reviews = append(v.Reviews, TaskReview{Verdict: todobook.ReviewParked, At: time.Now().UTC(), Until: time.Now().Add(time.Hour).UTC()})
 				return true
 			}); err != nil {
 				t.Error(err)
@@ -344,7 +333,7 @@ func TestOwnerWaitCardlessDigestDropsStaleClaim(t *testing.T) {
 			}
 		}},
 		{name: "reviewed", edit: func(ctx context.Context, s *Service, _ *fakeHub, todo Todo) {
-			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = reviewNeedsUser; return true }); err != nil {
+			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewNeedsUser; return true }); err != nil {
 				t.Error(err)
 			}
 		}},
@@ -462,7 +451,7 @@ func TestCardlessDigestDropsWhenAWorkerResumes(t *testing.T) {
 	g := pendingCardlessSignal(t, s, todo.ID)
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude",
 		Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: time.Now()})
-	if cur := todoNow(s, todo.ID).Supervision; cur.state(todoNow(s, todo.ID)) != reviewPending {
+	if cur := todoNow(s, todo.ID).Supervision; cur.StateOf(todoNow(s, todo.ID)) != todobook.ReviewPending {
 		t.Fatalf("the direct session edit must leave the ledger in pending_review: %+v", cur)
 	}
 	if _, ok := s.digestEntry(ctx, g, ""); ok {
@@ -578,7 +567,7 @@ func TestReportedOwnerWaitWithoutJudgeGetsCardlessBackstop(t *testing.T) {
 				failSupervisionIf(t, got.Supervision.Waits != nil, "an answerable worker card was duplicated")
 				return
 			}
-			failSupervisionIf(t, got.Supervision.Waits == nil || !got.Supervision.Waits.Work.Equal(got.runtimeAt), "raw owner wait has no durable supervisor handoff")
+			failSupervisionIf(t, got.Supervision.Waits == nil || !got.Supervision.Waits.Work.Equal(got.RuntimeAt), "raw owner wait has no durable supervisor handoff")
 			s.signalCardlessWait(t.Context(), got, []proto.Session{c}, lists, got.Supervision.Waits.At.Add(cardlessSettle+time.Second))
 			failSupervisionIf(t, !slices.Contains(pendingKinds(s, task.ID), sigCardlessWait), "raw owner wait never reaches existing cardless backstop")
 		})
@@ -761,7 +750,7 @@ func queueAndDeliverCardlessDigest(s *Service, g superviseSignal) bool {
 func legacyLedgerRow(v *Supervision, todoID string, stamp time.Time) db.TodoSupervisionRow {
 	stored := v.UpdatedAt
 	v.UpdatedAt = stamp
-	row := v.row(todoID)
+	row := v.Row(todoID)
 	row.StateGuard.PriorAt = &stored
 	return row
 }
@@ -852,7 +841,7 @@ func TestCardlessClaimRecoveredPendingDeliversOnce(t *testing.T) {
 				t.Fatalf("a delivered round was repeated after another restart: %d", got)
 			}
 			if mode == "marker_failure" {
-				if _, err := reviewErr(third, todo.ID, map[string]any{"verdict": reviewRework, "note": "Add the missing regression."}); err != nil {
+				if _, err := reviewErr(third, todo.ID, map[string]any{"verdict": todobook.ReviewRework, "note": "Add the missing regression."}); err != nil {
 					t.Fatal(err)
 				}
 				waitsForReview(t, third, thirdHub, todo.ID, "The regression is ready.")
@@ -891,7 +880,7 @@ func TestCardlessClaimRecoveryRechecksRoundUnderWriteLock(t *testing.T) {
 		done <- [2]bool{valid, retry}
 	}()
 	waitForSuperviseMutex(t, "completeCardlessClaim", &again.supervise.writeMu)
-	for _, state := range []string{reviewRework, reviewPending} {
+	for _, state := range []string{todobook.ReviewRework, todobook.ReviewPending} {
 		if _, _, err := again.updateSupervisionLockedAt(context.Background(), todo.ID, time.Now().Add(time.Minute), func(v *Supervision) bool {
 			v.State = state
 			return true
@@ -925,7 +914,7 @@ func TestCardlessClaimLegacyCompletedMarker(t *testing.T) {
 			turnsQuiet(t, s, todo.ID)
 			stopCardlessManager(s)
 			stamp := time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond)
-			v := todoNow(s, todo.ID).Supervision.clone()
+			v := todoNow(s, todo.ID).Supervision.Clone()
 			v.PendingSince, v.CardlessToldAt = nil, &stamp
 			requireSupervisionOK(t, store.DB.PutTodoSupervision(context.Background(), legacyLedgerRow(v, todo.ID, stamp)))
 			again, nextHub := restartCardlessClaimWithManualDigest(t, store)

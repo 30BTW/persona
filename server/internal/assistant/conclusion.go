@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -759,7 +760,7 @@ func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptanc
 // (superviseJudged), whether it finished or not, and the supervision messages are about it again.
 func (s *Service) userDecided(ctx context.Context, id string, askedAt time.Time) error {
 	_, _, err := s.updateSupervisionGuarded(ctx, id, nil, func(v *Supervision) bool {
-		if v.State != reviewNeedsUser {
+		if v.State != todobook.ReviewNeedsUser {
 			return false
 		}
 		if n := len(v.Reviews); n > 0 && v.Reviews[n-1].DecisionKey != "" {
@@ -767,7 +768,7 @@ func (s *Service) userDecided(ctx context.Context, id string, askedAt time.Time)
 		}
 		v.State = ""
 		if v.Round > 0 {
-			v.State = reviewRework
+			v.State = todobook.ReviewRework
 		}
 		return true
 	}, db.TodoSupervisionGuard{AnswerAskID: projection.DecisionAskID(askedAt)})

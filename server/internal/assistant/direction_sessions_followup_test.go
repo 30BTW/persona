@@ -17,6 +17,7 @@ import (
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -216,8 +217,8 @@ func TestDirectionRuleOneHoldsShelvedAndAcceptedTasks(t *testing.T) {
 				todo.Agents = []TodoAgent{{MachineID: "box", SessionID: "agent-quiet", Agent: "codex", LinkedAt: old}}
 				todo.CreatedAt, todo.UpdatedAt = old, old
 				if state == "accepted" {
-					todo.Supervision.State = reviewAccepted
-					todo.Supervision.Reviews = []TaskReview{{At: now, Verdict: reviewAccepted}}
+					todo.Supervision.State = todobook.ReviewAccepted
+					todo.Supervision.Reviews = []TaskReview{{At: now, Verdict: todobook.ReviewAccepted}}
 				}
 			})
 			e.s.todos.mu.Lock()

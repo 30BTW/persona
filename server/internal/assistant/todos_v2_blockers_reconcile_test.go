@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/db"
@@ -28,7 +29,7 @@ func TestTodoBlockerReadinessRejectsUnavailablePrerequisites(t *testing.T) {
 		{name: "missing"},
 		{name: "cancelled", upstream: &Todo{DoneAt: &at, DoneBy: db.DoneByCancelled}},
 		{name: "legacy review cancellation", upstream: &Todo{DoneAt: &at, DoneBy: db.DoneByReview,
-			Supervision: &Supervision{State: reviewCancelled}}},
+			Supervision: &Supervision{State: todobook.ReviewCancelled}}},
 		{name: "failed start", upstream: &Todo{DoneAt: &at, StartError: "Launcher failed"}},
 		{name: "ordinary completion", upstream: &Todo{DoneAt: &at}, satisfied: true},
 	} {

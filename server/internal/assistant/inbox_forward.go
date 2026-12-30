@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/prfacts"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
@@ -105,9 +106,9 @@ type inboxForwardTodoIndex struct {
 
 func inboxForwardWait(t Todo) (string, time.Time) {
 	if t.Supervision != nil {
-		if p := t.Supervision.parking(); p != nil {
+		if p := t.Supervision.Parking(); p != nil {
 			// The PR sweep owns a wait on a PR event: it wakes the park on that event alone (park_external_pr.go).
-			if p.Handoff != nil || p.Evidence == nil || p.WaitingOn == parkOwnerPriority || externalParkPRURL(p) != "" {
+			if p.Handoff != nil || p.Evidence == nil || p.WaitingOn == todobook.ParkOwnerPriority || todobook.ExternalParkPRURL(p) != "" {
 				return "", time.Time{}
 			}
 			if p.Evidence.URL != "" {
@@ -117,7 +118,7 @@ func inboxForwardWait(t Todo) (string, time.Time) {
 		}
 	}
 	if w := t.WaitState; t.Phase == assistantwire.TaskPhaseWaiting && w != nil && w.WaitingOn == assistantwire.WaitExternal {
-		return w.Target.Ref, t.runtimeAt
+		return w.Target.Ref, t.RuntimeAt
 	}
 	return "", time.Time{}
 }
@@ -365,7 +366,7 @@ func (s *Service) forwardStillCurrent(ctx context.Context, f inboxlink.Forward, 
 
 func sameForwardOwner(now, t Todo) bool {
 	if !taskOpen(now) || supervisorOf(now) != supervisorOf(t) || now.Origin != t.Origin ||
-		(todoParking(now) == nil) != (todoParking(t) == nil) {
+		(todobook.TodoParking(now) == nil) != (todobook.TodoParking(t) == nil) {
 		return false
 	}
 	return slices.EqualFunc(now.Agents, t.Agents, func(a, b TodoAgent) bool {
@@ -632,10 +633,10 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *record.Inbo
 	}
 
 	// An event is evidence for the supervisor to verify, not authorization to restart a parked worker.
-	if it.NowKey() == NowDoneMuted || t.Supervision != nil && t.Supervision.parking() != nil {
+	if it.NowKey() == NowDoneMuted || t.Supervision != nil && t.Supervision.Parking() != nil {
 		var delivery todoForwardDelivery
 		if !s.prFeedback.announceDelivered(s.inboxPRObservation(t, canonicalURL), func() bool {
-			delivery = s.fallbackInboxForwardToSupervisor(ctx, it, t, canonicalURL, envelope, reviewParked, check, nil)
+			delivery = s.fallbackInboxForwardToSupervisor(ctx, it, t, canonicalURL, envelope, todobook.ReviewParked, check, nil)
 			return delivery.status == TodoForwardFallback
 		}) {
 			return todoForwardDelivery{status: TodoForwardFallback, reason: "coalesced with the PR-status route", commitLedger: true, coalesced: true}
@@ -720,7 +721,7 @@ func (s *Service) retryUncertainInboxForward(ctx context.Context, it *record.Inb
 	}) {
 		return wait("original binding removed", false)
 	}
-	if todoParking(t) != nil || it.NowKey() == NowDoneMuted {
+	if todobook.TodoParking(t) != nil || it.NowKey() == NowDoneMuted {
 		return wait("waiting for the original task to resume", true)
 	}
 	am, ok := s.device(ctx, pending.MachineID.String())
@@ -1021,7 +1022,7 @@ func (s *Service) observeInboxCI(ctx context.Context, snap record.InboxItem, m t
 	if err != nil || identity.Provider != snap.Source || len(prs) != 1 || taskapp.NormalizePRURL(prs[0]) != taskapp.NormalizePRURL(m.canonicalURL) {
 		return false
 	}
-	match := ciPRURL.FindStringSubmatch(m.canonicalURL)
+	match := todobook.CiPRURL.FindStringSubmatch(m.canonicalURL)
 	if match == nil {
 		return false
 	}
@@ -1057,7 +1058,7 @@ func ciActivityKey(p stages.TodoPRStatus, url string) string {
 // Match the *current* failure to the exact archived activity. When in doubt,
 // collect the notification normally and let forwarding retry the forge read.
 func (s *Service) matchesCIActivity(ctx context.Context, url, last string) bool {
-	match := ciPRURL.FindStringSubmatch(url)
+	match := todobook.CiPRURL.FindStringSubmatch(url)
 	box, ok := s.todoOutbox()
 	if match == nil || !ok {
 		return false
@@ -1072,6 +1073,6 @@ func (s *Service) matchesCIActivity(ctx context.Context, url, last string) bool 
 		return false
 	}
 	t, ok := s.todoNow(owner)
-	facts := prFacts(t, url)
+	facts := todobook.PrFacts(t, url)
 	return ok && taskOpen(t) && facts != nil && facts.Checks == "failure" && facts.HeadOID == p.HeadOID && !facts.FailureEpisodeAt.After(at)
 }

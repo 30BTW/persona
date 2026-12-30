@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -315,10 +316,10 @@ func (s *Service) mergeTodos(ctx context.Context, targetID string, in todoMergeR
 		if source.DoneAt != nil || source.Cancelled() {
 			return topology.NewConflict(errors.New("source todo is already closed"))
 		}
-		if source.isConcern() {
+		if source.IsConcern() {
 			return topology.NewConflict(db.ErrConcernUnreported)
 		}
-		if todoHasActiveAgent(source) && !in.ForceWithActiveAgent {
+		if todobook.TodoHasActiveAgent(source) && !in.ForceWithActiveAgent {
 			return topology.NewConflict(errors.New("source todo has an active agent; release or stop it first, or pass force_with_active_agent=true"))
 		}
 		if err := s.taskCloseSnapshotError(source, time.Now()); err != nil {

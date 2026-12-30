@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -375,9 +376,9 @@ func TestOutageHoldDropsStaleOrClosedTask(t *testing.T) {
 				})
 			case "parked":
 				if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-					v.State = reviewParked
+					v.State = todobook.ReviewParked
 					v.Reviews = append(v.Reviews, TaskReview{
-						At: time.Now().UTC(), Verdict: reviewParked, Reason: "waiting on external check", Until: time.Now().Add(time.Hour).UTC(),
+						At: time.Now().UTC(), Verdict: todobook.ReviewParked, Reason: "waiting on external check", Until: time.Now().Add(time.Hour).UTC(),
 						WaitingOn: "external_event",
 					})
 					return true

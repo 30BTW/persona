@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -324,13 +325,13 @@ func TestTodosV2CriticalPathRanking(t *testing.T) {
 	s.todos.mu.Lock()
 	olderAt := now.Add(-3 * time.Hour)
 	s.todos.todos[older.ID].Supervision = &Supervision{
-		State: reviewNeedsUser, UpdatedAt: olderAt,
-		Reviews: []TaskReview{{At: olderAt, Verdict: reviewNeedsUser, Reason: "Approve isolated task?"}},
+		State: todobook.ReviewNeedsUser, UpdatedAt: olderAt,
+		Reviews: []TaskReview{{At: olderAt, Verdict: todobook.ReviewNeedsUser, Reason: "Approve isolated task?"}},
 	}
 	blockerAt := now.Add(-1 * time.Hour)
 	s.todos.todos[blocker.ID].Supervision = &Supervision{
-		State: reviewNeedsUser, UpdatedAt: blockerAt,
-		Reviews: []TaskReview{{At: blockerAt, Verdict: reviewNeedsUser, Reason: "Unblock downstream chain?"}},
+		State: todobook.ReviewNeedsUser, UpdatedAt: blockerAt,
+		Reviews: []TaskReview{{At: blockerAt, Verdict: todobook.ReviewNeedsUser, Reason: "Unblock downstream chain?"}},
 	}
 	s.todos.mu.Unlock()
 
@@ -398,14 +399,14 @@ func TestTodosV2SharedBlockers(t *testing.T) {
 	until := now.Add(4 * time.Hour)
 	makeParked := func(reason, waitingOn string, ev *ParkEvidence) *Supervision {
 		return &Supervision{
-			State: reviewParked, UpdatedAt: parkedAt,
+			State: todobook.ReviewParked, UpdatedAt: parkedAt,
 			Reviews: []TaskReview{{
-				At: parkedAt, Verdict: reviewParked, Reason: reason, Until: until, WaitingOn: waitingOn, Evidence: ev,
+				At: parkedAt, Verdict: todobook.ReviewParked, Reason: reason, Until: until, WaitingOn: waitingOn, Evidence: ev,
 			}},
 		}
 	}
-	s.todos.todos[prA.ID].Supervision = makeParked("Waiting on upstream PR", parkExternalEvent, &ParkEvidence{
-		Kind: parkExternalEvent, Target: "PR 88",
+	s.todos.todos[prA.ID].Supervision = makeParked("Waiting on upstream PR", todobook.ParkExternalEvent, &ParkEvidence{
+		Kind: todobook.ParkExternalEvent, Target: "PR 88",
 		URL: "https://GitHub.com/Acme/Core/pull/88/?w=1#discussion",
 	})
 	s.todos.todos[prB.ID].PRURL = "https://github.com/acme/core/pull/88/"
@@ -416,14 +417,14 @@ func TestTodosV2SharedBlockers(t *testing.T) {
 	s.todos.todos[prClosed.ID].PRURL = "https://github.com/acme/core/pull/88"
 	s.todos.todos[prClosed.ID].DoneAt = &doneAt
 
-	s.todos.todos[targetA.ID].Supervision = makeParked("Waiting on vendor response", parkSomeoneElse, &ParkEvidence{
+	s.todos.todos[targetA.ID].Supervision = makeParked("Waiting on vendor response", todobook.ParkSomeoneElse, &ParkEvidence{
 		Kind: "person_reply", Target: "  Vendor   Ops  ",
 	})
-	s.todos.todos[targetB.ID].Supervision = makeParked("Waiting on vendor response", parkSomeoneElse, &ParkEvidence{
+	s.todos.todos[targetB.ID].Supervision = makeParked("Waiting on vendor response", todobook.ParkSomeoneElse, &ParkEvidence{
 		Kind: "person_reply", Target: "vendor ops",
 	})
-	s.todos.todos[singleton.ID].Supervision = makeParked("Waiting on solo issue", parkExternalEvent, &ParkEvidence{
-		Kind: parkExternalEvent,
+	s.todos.todos[singleton.ID].Supervision = makeParked("Waiting on solo issue", todobook.ParkExternalEvent, &ParkEvidence{
+		Kind: todobook.ParkExternalEvent,
 		URL:  "https://github.com/acme/core/issues/501",
 	})
 	s.todos.mu.Unlock()

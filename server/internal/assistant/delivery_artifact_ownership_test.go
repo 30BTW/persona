@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -112,7 +113,7 @@ func TestAcceptedResearchDropsUnownedPRReferences(t *testing.T) {
 				t.Fatalf("unowned PR references blocked research acceptance: %v", err)
 			}
 			got := todoNow(s, todo.ID)
-			if got.DoneAt == nil || got.Supervision.State != reviewAccepted || got.PRURL != "" || len(got.PRs) != 0 || got.PRStatus != nil {
+			if got.DoneAt == nil || got.Supervision.State != todobook.ReviewAccepted || got.PRURL != "" || len(got.PRs) != 0 || got.PRStatus != nil {
 				t.Fatalf("research kept unowned delivery references: %+v", got)
 			}
 			if checkedRelated.Load() {

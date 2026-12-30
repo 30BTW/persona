@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -42,10 +43,10 @@ func (s *Service) ownerResultCompactTail(ctx context.Context, t Todo) bool {
 		return false
 	}
 	agents, gone, _, ok := s.ownerResultAgents(ctx, t, turn)
-	if !ok || !s.taskAgentsSettledCurrent(t, s.proveStoppedAgents(ctx, t, currentTaskAgents(agents, gone)), gone) {
+	if !ok || !s.taskAgentsSettledCurrent(t, s.proveStoppedAgents(ctx, t, todobook.CurrentTaskAgents(agents, gone)), gone) {
 		return false
 	}
-	for _, agent := range currentTaskAgents(agents, gone) {
+	for _, agent := range todobook.CurrentTaskAgents(agents, gone) {
 		if agent.MachineID != turn.Machine || agent.SessionID != turn.Session {
 			continue
 		}

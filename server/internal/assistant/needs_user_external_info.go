@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
@@ -34,7 +35,7 @@ func needsUserWakeEligible(t Todo) bool {
 	if !taskOpen(t) || t.Supervision == nil {
 		return false
 	}
-	return t.Supervision.state(t) == reviewNeedsUser && !ownerDecisionReturned(t.Supervision)
+	return t.Supervision.StateOf(t) == todobook.ReviewNeedsUser && !ownerDecisionReturned(t.Supervision)
 }
 
 // needsUserRoundKey returns a stable identifier for t's currently open needs_user round, truncated to microsecond
@@ -43,7 +44,7 @@ func (s *Service) needsUserRoundKey(t Todo) string {
 	if a, ok := s.accept.Ask(t.ID); ok && a.IsDecision() && a.AcceptedAt.IsZero() && !a.AskedAt.IsZero() && !a.Stale(taskFacts(t)) {
 		return a.AskedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 	}
-	if r := triageLatestReview(t.Supervision); r != nil && r.Verdict == reviewNeedsUser && !r.At.IsZero() {
+	if r := triageLatestReview(t.Supervision); r != nil && r.Verdict == todobook.ReviewNeedsUser && !r.At.IsZero() {
 		return r.At.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 	}
 	if t.Supervision != nil && t.Supervision.Waits != nil && !t.Supervision.Waits.Work.IsZero() {
@@ -62,7 +63,7 @@ func (s *Service) pendingNeedsUserSummary(t Todo) (question, recommend string) {
 		recommend = clip(oneLine(a.Recommend), 120)
 	}
 	if question == "" {
-		if r := triageLatestReview(t.Supervision); r != nil && r.Verdict == reviewNeedsUser {
+		if r := triageLatestReview(t.Supervision); r != nil && r.Verdict == todobook.ReviewNeedsUser {
 			question = clip(oneLine(cmp.Or(r.Reason, r.Note)), 240)
 			if recommend == "" {
 				recommend = clip(oneLine(r.Recommend), 120)
@@ -252,7 +253,7 @@ func (s *Service) tellNeedsUserCI(ctx context.Context, t Todo, p stages.TodoPRSt
 func (s *Service) claimedCIPRs(ctx context.Context, t Todo) []string {
 	forward := s.inboxTodoForwardOn(ctx)
 	return slices.DeleteFunc(append([]string{t.PRURL}, t.PRs...), func(url string) bool {
-		p := prFacts(t, url)
+		p := todobook.PrFacts(t, url)
 		return !forward || p == nil || !p.Own || !inboxlink.FilesCI(url)
 	})
 }
@@ -268,7 +269,7 @@ func (s *Service) needsUserAgentTurn(ctx context.Context, t Todo, c turns.TaskDo
 		return true
 	}
 	turnAt := cmp.Or(e.RecoveredEndAt, e.At)
-	if r := triageLatestReview(t.Supervision); r != nil && r.Verdict == reviewNeedsUser && !turnAt.After(r.At) {
+	if r := triageLatestReview(t.Supervision); r != nil && r.Verdict == todobook.ReviewNeedsUser && !turnAt.After(r.At) {
 		return true
 	}
 	summary := c.Reason

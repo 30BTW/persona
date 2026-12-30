@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -42,7 +43,7 @@ func TestJudgeCheckDeliversWithoutClosing(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	sampleAt(t, s, 0)
 	finishTurn(t, s, f, judgeWithChecks("live", true, true))
-	waitFor(t, "delivered for review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "delivered for review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	cur := todoNow(s, todo.ID)
 	if cur.DoneAt != nil || cur.Check == nil || cur.Check.Verdict != verdictDone {
 		t.Fatalf("delivered task %+v", cur)
@@ -61,7 +62,7 @@ func TestSampledTaskStillWaitsForReview(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	sampleAt(t, s, 20)
 	finishTurn(t, s, f, judgeWithChecks("live", true, true))
-	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	if todoNow(s, todo.ID).DoneAt != nil {
 		t.Fatal("a sampled task was closed")
 	}
@@ -85,7 +86,7 @@ func TestFailedCheckWaitsForReview(t *testing.T) {
 			s, f, todo := newSupervisedService(t)
 			sampleAt(t, s, 0)
 			finishTurn(t, s, f, tc.judge)
-			waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+			waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 			if todoNow(s, todo.ID).DoneAt != nil {
 				t.Fatal("closed though the check failed")
 			}
@@ -103,7 +104,7 @@ func TestDefaultReviewsEveryTask(t *testing.T) {
 		t.Fatalf("default share %d", got)
 	}
 	finishTurn(t, s, f, judgeWithChecks("live", true, true))
-	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	if cur := todoNow(s, todo.ID); cur.DoneAt != nil || len(cur.Supervision.Reviews) != 0 {
 		t.Fatalf("closed or reviewed at the default: %+v", cur)
 	}
@@ -169,10 +170,10 @@ func TestJudgeLeavesAReworkRoundToTheSupervisor(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	sampleAt(t, s, 0)
 	finishTurn(t, s, f, judgeWithChecks("live", true, false))
-	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	reviewTask(t, s, todo.ID, map[string]any{"verdict": "rework", "note": "截图没贴，另外把按钮文案改短"})
 	finishTurn(t, s, f, judgeWithChecks("live", true, true))
-	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	if todoNow(s, todo.ID).DoneAt != nil {
 		t.Fatal("the judge closed a rework round")
 	}
@@ -183,7 +184,7 @@ func TestJudgeLeavesAReopenedTaskToTheSupervisor(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	sampleAt(t, s, 0)
 	finishTurn(t, s, f, judgeWithChecks("live", true, true))
-	waitFor(t, "the first review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the first review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	reviewTask(t, s, todo.ID, map[string]any{"verdict": "accepted", "note": "验收通过",
 		"checks": completeReviewChecks(todoNow(s, todo.ID))})
 	if todoNow(s, todo.ID).DoneAt == nil {
@@ -193,7 +194,7 @@ func TestJudgeLeavesAReopenedTaskToTheSupervisor(t *testing.T) {
 		t.Fatal(err)
 	}
 	finishTurn(t, s, f, judgeWithChecks("live", true, true))
-	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	if todoNow(s, todo.ID).DoneAt != nil {
 		t.Fatal("the judge closed a reopened task again")
 	}

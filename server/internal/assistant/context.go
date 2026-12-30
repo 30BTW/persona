@@ -653,7 +653,7 @@ func (s *Service) planViewOf(p *TaskPlan, withLive bool) livesnapshot.PlanView {
 		if withLive && !t.Skipped && t.TodoID != "" {
 			inFlight = s.taskStartInFlight(t.TodoID)
 			if todo, ok := s.todoNow(t.TodoID); ok {
-				failedStart, done, hasAgent = todo.failedStart(), todo.DoneAt != nil, todoHasStartedAgent(todo)
+				failedStart, done, hasAgent = todo.FailedStart(), todo.DoneAt != nil, todoHasStartedAgent(todo)
 			}
 		}
 		tasks[i] = livesnapshot.NewPlanTaskView(t.Title, t.Supervisor, agyMode, t.OwnerStarted, t.Skipped, t.TodoID, t.Queue != nil, t.Error, inFlight, failedStart, done, hasAgent)

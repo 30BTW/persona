@@ -7,6 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"strings"
 	"time"
 
@@ -235,24 +236,24 @@ func (s *Service) taskWorks(ctx context.Context, t Todo, nativeLoop, keepReporte
 		s.logf("task %s: clearing close decline: %v", t.ID, err)
 	}
 	if keepAuto {
-		if !keepReportedWait && t.runtimeAt.Before(recoveredEndAt) && (t.hasTaskRuntime() || t.runtimeBlock != nil) {
+		if !keepReportedWait && t.RuntimeAt.Before(recoveredEndAt) && (t.HasTaskRuntime() || t.RuntimeBlock != nil) {
 			s.taskRuntimeWorking(ctx, t, now, recoveredEndAt, true)
 		}
 		return
 	}
 	var waitBefore time.Time
-	if nativeLoop && (t.Supervision.state(t) == reviewParked || t.Phase == assistantwire.TaskPhaseWaiting && t.WaitState != nil) {
-		if v := t.Supervision; v.state(t) == reviewRework && len(v.Reviews) > 0 && v.Reviews[len(v.Reviews)-1].Verdict == reviewRework {
+	if nativeLoop && (t.Supervision.StateOf(t) == todobook.ReviewParked || t.Phase == assistantwire.TaskPhaseWaiting && t.WaitState != nil) {
+		if v := t.Supervision; v.StateOf(t) == todobook.ReviewRework && len(v.Reviews) > 0 && v.Reviews[len(v.Reviews)-1].Verdict == todobook.ReviewRework {
 			waitBefore = v.Reviews[len(v.Reviews)-1].At
 		}
-		if !t.runtimeAt.Before(waitBefore) {
+		if !t.RuntimeAt.Before(waitBefore) {
 			return
 		}
 	}
 	if keepReportedWait {
 		// A park created after this declaration belongs to the recovered turn.
 		// Older parking/review state still ends, while the new declaration survives.
-		if park := t.Supervision.parking(); park == nil || park.At.Before(t.runtimeAt) {
+		if park := t.Supervision.Parking(); park == nil || park.At.Before(t.RuntimeAt) {
 			s.clearTaskCheck(ctx, t.ID)
 			if t.Supervision != nil {
 				s.supervisedWorking(ctx, t)
@@ -262,7 +263,7 @@ func (s *Service) taskWorks(ctx context.Context, t Todo, nativeLoop, keepReporte
 	}
 	s.interruptsSoon() // an interrupted receipt of it reads resumed now (interruptions.go)
 	s.cancelAgentWaitOnWork(ctx, t)
-	if t.hasTaskRuntime() || t.runtimeBlock != nil {
+	if t.HasTaskRuntime() || t.RuntimeBlock != nil {
 		s.taskRuntimeWorking(ctx, t, now, waitBefore, false)
 	} else {
 		s.clearTaskCheck(ctx, t.ID)
@@ -517,7 +518,7 @@ func (s *Service) canFastSettleDoneReport(ctx context.Context, machine, sid stri
 	if c.MachineID == "" {
 		c.MachineID = canon
 	}
-	reportAt, reported := taskReportedDone(t, c)
+	reportAt, reported := todobook.TaskReportedDone(t, c)
 	if !reported {
 		return false
 	}
@@ -538,8 +539,8 @@ func (s *Service) canFastSettleDoneReport(ctx context.Context, machine, sid stri
 			return false
 		}
 	}
-	gone := supersededAgents(t, rawAgents)
-	agents := s.proveStoppedAgents(ctx, t, currentTaskAgents(rawAgents, gone))
+	gone := todobook.SupersededAgents(t, rawAgents)
+	agents := s.proveStoppedAgents(ctx, t, todobook.CurrentTaskAgents(rawAgents, gone))
 	if !s.taskAgentsSettledCurrent(t, agents, gone) {
 		return false
 	}
@@ -557,7 +558,7 @@ func (s *Service) sessionReadyForFastDoneSettle(c proto.Session, reportAt, now t
 	text, _ := fleetstate.TurnError(c)
 	return taskapp.FastDoneSessionReady(c, now, logicalrow.HasPendingInput(&c), s.queuedFor(c.SessionID) > 0,
 		text != "", models.TransientRateLimited(c), limitwait.LimitTakenUp(c, now)) &&
-		taskAgentSettledReported(c, true, reportAt, false)
+		todobook.TaskAgentSettledReported(c, true, reportAt, false)
 }
 
 // scheduleTaskTurnSettle arms (or replaces) the per-session timer that settles machine/sid's ended
@@ -1123,7 +1124,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			return settleLater
 		}
 	}
-	if read && text != "" && !stopped && !turnread.Quiet(items) && current.Supervision.state(current) == reviewParked &&
+	if read && text != "" && !stopped && !turnread.Quiet(items) && current.Supervision.StateOf(current) == todobook.ReviewParked &&
 		(last.Loop != nil || fire.NativeLoopID != "") && !last.GoalTurn() {
 		s.finishNativeLoopPark(cctx, current, cmp.Or(fire.TS, since))
 	}
@@ -1137,8 +1138,8 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 	// Persona follows up on a supervised stop through supervisequeue.SigReview or sigIdle after judgment; the receipt need not wait.
 	// needs_user waits on the user instead. Read the latest todo in case it changed while reading the reply.
 	if current, ok := s.todoNow(t.ID); ok {
-		if current.DoneAt == nil && current.Supervision != nil && current.Supervision.state(current) != reviewNeedsUser {
-			body.Review = &receiptReview{State: taskapp.ReceiptReviewState(current.Supervision.state(current) == reviewPending), Criteria: len(current.Supervision.DoneWhen)}
+		if current.DoneAt == nil && current.Supervision != nil && current.Supervision.StateOf(current) != todobook.ReviewNeedsUser {
+			body.Review = &receiptReview{State: taskapp.ReceiptReviewState(current.Supervision.StateOf(current) == todobook.ReviewPending), Criteria: len(current.Supervision.DoneWhen)}
 		}
 		body.Criteria, body.CriteriaMore = taskapp.BriefCriteriaPreview(s.briefCriteriaNow(current), briefs.CriteriaMost)
 		body.PR = s.ownedReplyPR(cctx, current, last.MachineID, last.SessionID, text, replyAt)
@@ -1149,7 +1150,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 	// One receipt, one judgment and one supervision signal for each turn the runtime closed, whatever tells of its end
 	// and however often. The ledger says whether this turn was taken up before; its receipt has one id, so the feed
 	// says it too where a manager stopped between the two (task_turns.go).
-	end.Recovered = missedStart || t.automaticReviewFollowsTurn(end.At)
+	end.Recovered = missedStart || t.AutomaticReviewFollowsTurn(end.At)
 	turn, again := s.tasks.turns.Take(cctx, t.ID, t.ReopenedAt, last, items, end, named, since, turns.Done, "", "", func(e turns.TurnClose, st string) { s.projectReviewTurn(cctx, t, last, e, st) })
 	if again && turn.State != turns.Done {
 		return settleTaken // it had an interrupted receipt
@@ -1202,8 +1203,8 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		}
 		return settleTaken
 	}
-	skipZero := !read || stoppedOnPerson(last)
-	if cur, ok := s.todoNow(t.ID); ok && (cur.Phase == assistantwire.TaskPhaseWaiting || (cur.Supervision != nil && cur.Supervision.state(cur) == reviewNeedsUser)) {
+	skipZero := !read || todobook.StoppedOnPerson(last)
+	if cur, ok := s.todoNow(t.ID); ok && (cur.Phase == assistantwire.TaskPhaseWaiting || (cur.Supervision != nil && cur.Supervision.StateOf(cur) == todobook.ReviewNeedsUser)) {
 		skipZero = true
 	}
 	s.observeTaskSoftFail(cctx, t, last, items, false, skipZero)
@@ -1260,7 +1261,7 @@ func (s *Service) closedWhileRead(id string) bool {
 func (s *Service) taskHasNoOpenRound(id string) bool {
 	cur, ok := s.todoNow(id)
 	hasSup := cur.Supervision != nil
-	return roundbind.TaskHasNoOpenRound(ok, cur.DoneAt != nil, hasSup, hasSup && cur.Supervision.ResumedAt != nil, cur.Supervision.state(cur))
+	return roundbind.TaskHasNoOpenRound(ok, cur.DoneAt != nil, hasSup, hasSup && cur.Supervision.ResumedAt != nil, cur.Supervision.StateOf(cur))
 }
 
 func (s *Service) unheardPeersSettled(ctx context.Context, agents []proto.Session, provenStopped map[[2]string]bool, last proto.Session) turnSettle {
@@ -1357,7 +1358,7 @@ func (s *Service) routeToTask(ctx context.Context, conversation, todoID, text st
 			if err == nil {
 				err = s.accept.EndFeedback(ctx, todoID, pending.AskedAt)
 			}
-		} else if t.Supervision.state(t) == reviewUserCheck {
+		} else if t.Supervision.StateOf(t) == todobook.ReviewUserCheck {
 			now := time.Now()
 			rerouted, err = s.preflightUserCheckFeedbackPipeline(ctx, t, text, now)
 			if err == nil && rerouted {
@@ -1428,7 +1429,7 @@ func (s *Service) routeVerificationFeedback(ctx context.Context, conversation, i
 		}
 		return item, err
 	}
-	if t.Supervision.state(t) != reviewUserCheck || a.Stale(taskFacts(t)) {
+	if t.Supervision.StateOf(t) != todobook.ReviewUserCheck || a.Stale(taskFacts(t)) {
 		return assistantwire.FeedItem{}, i18n.Err("assistant-feishu_cards.already_handled")
 	}
 	now := time.Now()
@@ -1448,7 +1449,7 @@ func (s *Service) routeVerificationFeedback(ctx context.Context, conversation, i
 		return item, err
 	}
 	item, sendErr := s.routeToTaskChecked(ctx, conversation, id, text, func(cur Todo) bool {
-		return cur.DoneAt == nil && cur.Origin == conversation && cur.Supervision != nil && cur.Supervision.state(cur) == reviewUserCheck && !a.Stale(taskFacts(cur))
+		return cur.DoneAt == nil && cur.Origin == conversation && cur.Supervision != nil && cur.Supervision.StateOf(cur) == todobook.ReviewUserCheck && !a.Stale(taskFacts(cur))
 	})
 	if sendErr != nil && !sendUnknown(sendErr) && writeDelivered(sendErr) == "none" {
 		return item, sendErr

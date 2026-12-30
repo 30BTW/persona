@@ -111,11 +111,11 @@ func settledTodoView(t Todo) dc.SettledTodo {
 		if len(s.Reviews) > 0 {
 			lastReviewAt = s.Reviews[len(s.Reviews)-1].At
 		}
-		v = v.WithSupervision(s.state(t), s.Waits != nil, s.Round, lastReviewAt, s.DoneWhen)
+		v = v.WithSupervision(s.StateOf(t), s.Waits != nil, s.Round, lastReviewAt, s.DoneWhen)
 	}
 	agents := make([]dc.SettledAgent, 0, len(t.Agents))
 	for _, a := range t.Agents {
-		agents = append(agents, dc.NewSettledAgent(a.MachineID, a.SessionID, a.active(), a.LinkedAt))
+		agents = append(agents, dc.NewSettledAgent(a.MachineID, a.SessionID, a.Active(), a.LinkedAt))
 	}
 	return v.WithAgents(agents)
 }

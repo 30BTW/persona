@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -64,7 +65,7 @@ func TestProgressThenShortDeploymentCloseoutParks(t *testing.T) {
 			f.setItems(turnPage("deployment-closeout", reply, true)...)
 			cur, _ := s.backfillCloseout(t.Context(), todoNow(s, task.ID), machineSessions{c.MachineID: {list: sessions}}, now)
 			if sibling == "working" || sibling == "missing" {
-				if cur.Supervision.parking() != nil || cur.WaitState != nil {
+				if cur.Supervision.Parking() != nil || cur.WaitState != nil {
 					t.Fatal("an active or missing sibling was hidden by task parking")
 				}
 				return
@@ -78,8 +79,8 @@ func TestProgressThenShortDeploymentCloseoutParks(t *testing.T) {
 				t.Fatal("failed same-stop start repair")
 			}
 			cur = todoNow(s, task.ID)
-			p := cur.Supervision.parking()
-			d, ok := parkedDeployment(p)
+			p := cur.Supervision.Parking()
+			d, ok := todobook.ParkedDeployment(p)
 			if !ok || d.Commit != commit || cur.Phase != assistantwire.TaskPhaseWaiting || cur.WaitState == nil {
 				t.Fatalf("short head closeout never became a deployment wait: park=%+v wait=%+v", p, cur.WaitState)
 			}
@@ -91,12 +92,12 @@ func TestProgressThenShortDeploymentCloseoutParks(t *testing.T) {
 				if !s.taskStartMissed(t.Context(), task.ID, false, items, c) {
 					t.Fatal("failed to repair a new native turn")
 				}
-				if fresh := todoNow(s, task.ID); fresh.WaitState != nil || fresh.Supervision.parking() != nil {
+				if fresh := todoNow(s, task.ID); fresh.WaitState != nil || fresh.Supervision.Parking() != nil {
 					t.Fatal("a new native stop retained the old closeout wait")
 				}
 				return
 			}
-			if !p.Until.Equal(stopped.Add(reportedBlockRecheck)) {
+			if !p.Until.Equal(stopped.Add(todobook.ReportedBlockRecheck)) {
 				t.Fatal("recovery moved the original stop deadline")
 			}
 			if sibling == "late recovery" {
@@ -120,7 +121,7 @@ func TestProgressThenShortDeploymentCloseoutParks(t *testing.T) {
 			}
 			hub.deploy(strings.Repeat("c", 40))
 			s.sweepParkDeployments(now, strings.Repeat("c", 40))
-			if !pendingReviewSignal(s, task.ID) || todoNow(s, task.ID).Supervision.State != reviewPending {
+			if !pendingReviewSignal(s, task.ID) || todoNow(s, task.ID).Supervision.State != todobook.ReviewPending {
 				t.Fatal("serving build containment did not wake supervisor review")
 			}
 		})
@@ -161,10 +162,10 @@ func TestCloseoutStopDistinguishesJitterAndUnchangedRevFromNewerTurn(t *testing.
 				t.Fatal("failed to backfill closeout deployment wait")
 			}
 			cur := todoNow(s, task.ID)
-			if cur.WaitState == nil || cur.Supervision.parking() == nil {
-				t.Fatalf("closeout did not park deployment wait: wait=%+v park=%+v", cur.WaitState, cur.Supervision.parking())
+			if cur.WaitState == nil || cur.Supervision.Parking() == nil {
+				t.Fatalf("closeout did not park deployment wait: wait=%+v park=%+v", cur.WaitState, cur.Supervision.Parking())
 			}
-			if b := cur.currentRuntimeBlock(); b == nil || b.Rev != tc.initRev {
+			if b := cur.CurrentRuntimeBlock(); b == nil || b.Rev != tc.initRev {
 				t.Fatalf("closeout block rev = %+v, want %d", b, tc.initRev)
 			}
 			items := turnPage("current-deployment-wait", reply, true)
@@ -184,18 +185,18 @@ func TestCloseoutStopDistinguishesJitterAndUnchangedRevFromNewerTurn(t *testing.
 			}
 			fresh := todoNow(s, task.ID)
 			if tc.wantClear {
-				if fresh.WaitState != nil || fresh.Supervision.parking() != nil {
-					t.Fatalf("newer stop retained closeout wait/park: wait=%+v park=%+v", fresh.WaitState, fresh.Supervision.parking())
+				if fresh.WaitState != nil || fresh.Supervision.Parking() != nil {
+					t.Fatalf("newer stop retained closeout wait/park: wait=%+v park=%+v", fresh.WaitState, fresh.Supervision.Parking())
 				}
 				return
 			}
-			p := fresh.Supervision.parking()
-			d, ok := parkedDeployment(p)
+			p := fresh.Supervision.Parking()
+			d, ok := todobook.ParkedDeployment(p)
 			if !ok || d.Commit != commit || fresh.Phase != assistantwire.TaskPhaseWaiting || fresh.WaitState == nil {
 				t.Fatalf("timestamp jitter/unchanged rev cleared valid deployment wait: phase=%s wait=%+v park=%+v", fresh.Phase, fresh.WaitState, p)
 			}
-			if !p.Until.Equal(stopped.Add(reportedBlockRecheck)) {
-				t.Fatalf("park deadline moved: got %v, want %v", p.Until, stopped.Add(reportedBlockRecheck))
+			if !p.Until.Equal(stopped.Add(todobook.ReportedBlockRecheck)) {
+				t.Fatalf("park deadline moved: got %v, want %v", p.Until, stopped.Add(todobook.ReportedBlockRecheck))
 			}
 		})
 	}
@@ -217,11 +218,11 @@ func TestUnresolvedBlockedCloseoutKeepsOriginalRecheck(t *testing.T) {
 	f.setItems(turnPage("unresolved-wait", reply, true)...)
 	lists := machineSessions{c.MachineID: {list: []proto.Session{c}}}
 	cur, _ := s.backfillCloseout(t.Context(), todoNow(s, task.ID), lists, now)
-	b := cur.currentRuntimeBlock()
-	if b == nil || !b.Due.Equal(stopped.Add(reportedBlockRecheck)) {
+	b := cur.CurrentRuntimeBlock()
+	if b == nil || !b.Due.Equal(stopped.Add(todobook.ReportedBlockRecheck)) {
 		t.Fatalf("missing original durable recheck: %+v", b)
 	}
-	if cur.Supervision.parking() != nil {
+	if cur.Supervision.Parking() != nil {
 		t.Fatal("unresolved text invented a deployment subscription")
 	}
 	items := turnPage("current-blocked-closeout", reply, true)
@@ -232,7 +233,7 @@ func TestUnresolvedBlockedCloseoutKeepsOriginalRecheck(t *testing.T) {
 		t.Fatal("failed to exercise the retrospective start repair")
 	}
 	cur = todoNow(s, task.ID)
-	if got := cur.currentRuntimeBlock(); got == nil || !got.Due.Equal(b.Due) {
+	if got := cur.CurrentRuntimeBlock(); got == nil || !got.Due.Equal(b.Due) {
 		t.Fatal("same-turn start recovery erased the stopped closeout's recheck")
 	}
 	s.supervise.mu.Lock()
@@ -254,7 +255,7 @@ func TestUnresolvedBlockedCloseoutKeepsOriginalRecheck(t *testing.T) {
 		t.Fatalf("wrong supervisor %q", to)
 	}
 	s.backfillCloseout(t.Context(), cur, lists, now.Add(time.Hour))
-	if got := todoNow(s, task.ID).currentRuntimeBlock(); got == nil || !got.Due.Equal(b.Due) {
+	if got := todoNow(s, task.ID).CurrentRuntimeBlock(); got == nil || !got.Due.Equal(b.Due) {
 		t.Fatal("a repeated recovery postponed its deadline")
 	}
 }
@@ -304,7 +305,7 @@ func TestShortDeploymentHeadRequiresFreshUniqueTaskBinding(t *testing.T) {
 				row.Agents[0].LinkedAt = now
 			}
 			if scenario == "unreported owner instruction" {
-				if !row.Supervision.recordOwnerInstruction(c.MachineID, c.SessionID, assistantwire.OwnerInputApp, "new-instruction", "Continue with the updated scope", now) {
+				if !row.Supervision.RecordOwnerInstruction(c.MachineID, c.SessionID, assistantwire.OwnerInputApp, "new-instruction", "Continue with the updated scope", now) {
 					s.todos.mu.Unlock()
 					t.Fatal("fixture did not register the verified owner instruction")
 				}
@@ -330,10 +331,10 @@ func TestShortDeploymentHeadRequiresFreshUniqueTaskBinding(t *testing.T) {
 			f.setSessions(c.MachineID, c)
 			f.setItems(turnPage("invalid-deploy-binding", reply, true)...)
 			cur, _ := s.backfillCloseout(t.Context(), todoNow(s, task.ID), machineSessions{c.MachineID: {list: []proto.Session{c}}}, now)
-			if _, ok := parkedDeployment(cur.Supervision.parking()); ok {
-				t.Fatalf("%s invented an observable deployment binding: wait=%+v park=%+v", scenario, cur.WaitState, cur.Supervision.parking())
+			if _, ok := todobook.ParkedDeployment(cur.Supervision.Parking()); ok {
+				t.Fatalf("%s invented an observable deployment binding: wait=%+v park=%+v", scenario, cur.WaitState, cur.Supervision.Parking())
 			}
-			if (scenario == "newer work" || scenario == "before link" || scenario == "unreported owner instruction") && cur.currentRuntimeBlock() != nil {
+			if (scenario == "newer work" || scenario == "before link" || scenario == "unreported owner instruction") && cur.CurrentRuntimeBlock() != nil {
 				t.Fatal("an old closeout overwrote new work")
 			}
 		})
@@ -360,7 +361,7 @@ func TestProgressThenDatedCloseoutKeepsOriginalInstant(t *testing.T) {
 			f.setSessions(c.MachineID, c)
 			f.setItems(turnPage("dated-final-closeout", reply, true)...)
 			cur, _ := s.backfillCloseout(t.Context(), todoNow(s, task.ID), machineSessions{c.MachineID: {list: []proto.Session{c}}}, now)
-			p := cur.Supervision.parking()
+			p := cur.Supervision.Parking()
 			if p == nil || p.WaitingOn != parkDate || !p.Until.Equal(deadline) {
 				t.Fatalf("progress hid or moved the final date: %+v", p)
 			}
@@ -408,7 +409,7 @@ func TestRecoveredWaitReasonUsesByteLimitAndKeepsDeploymentSHA(t *testing.T) {
 			f.setItems(turnPage("cjk-recovered-wait", reply, true)...)
 			current, _ := s.backfillCloseout(t.Context(), todoNow(s, task.ID), machineSessions{c.MachineID: {list: []proto.Session{c}}}, now)
 			w := current.WaitState
-			if w == nil || current.Supervision.parking() == nil {
+			if w == nil || current.Supervision.Parking() == nil {
 				t.Fatalf("wait not recovered: %+v", w)
 			}
 			if len(w.Reason) > 600 {
@@ -419,7 +420,7 @@ func TestRecoveredWaitReasonUsesByteLimitAndKeepsDeploymentSHA(t *testing.T) {
 			}
 			if deployment {
 				suffix := commit + "]"
-				if !strings.HasSuffix(w.Reason, suffix) || w.Target.Ref != commit || runtimeDeploymentWait(w) == nil {
+				if !strings.HasSuffix(w.Reason, suffix) || w.Target.Ref != commit || todobook.RuntimeDeploymentWait(w) == nil {
 					t.Fatalf("deployment SHA or observer lost: %+v", w)
 				}
 			} else if !w.Until.Equal(deadline) {

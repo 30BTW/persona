@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -105,7 +106,7 @@ func TestTerminalReclaimProtectsTaskAndAttention(t *testing.T) {
 
 func TestTerminalReclaimKeepsAgentAwaitingOwnerVerification(t *testing.T) {
 	s, _, task := acceptedForUserCheck(t)
-	if task.Supervision.state(task) != reviewUserCheck || len(task.Agents) == 0 {
+	if task.Supervision.StateOf(task) != todobook.ReviewUserCheck || len(task.Agents) == 0 {
 		t.Fatal("fixture must be awaiting owner verification with a linked agent")
 	}
 	agent := task.Agents[0]

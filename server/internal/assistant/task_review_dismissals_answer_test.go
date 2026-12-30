@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -58,7 +59,7 @@ func TestTaskReviewDismissalInvalidAcceptanceKeepsIt(t *testing.T) {
 				at := time.Now()
 				mutateAnswerTodo(e, func(t *Todo) { t.DoneAt = &at })
 			case "ended review":
-				mutateAnswerTodo(e, func(t *Todo) { t.Supervision.State = reviewRework })
+				mutateAnswerTodo(e, func(t *Todo) { t.Supervision.State = todobook.ReviewRework })
 			case "ask read failure":
 				rereadAsks(e.s)
 				st.FailKey(acceptancetest.Key, errors.New("ask read failed"))
@@ -98,7 +99,7 @@ func TestTaskReviewDismissalInvalidAnswersKeepIt(t *testing.T) {
 					at := time.Now()
 					mutateAnswerTodo(e, func(t *Todo) { t.DoneAt = &at })
 				case "ended review":
-					mutateAnswerTodo(e, func(t *Todo) { t.Supervision.State = reviewRework })
+					mutateAnswerTodo(e, func(t *Todo) { t.Supervision.State = todobook.ReviewRework })
 				}
 				var ok bool
 				var err error

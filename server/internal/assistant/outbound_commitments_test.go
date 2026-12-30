@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -147,12 +148,12 @@ func TestOutboundPromiseEscalationAndExactTopicFulfillment(t *testing.T) {
 	if !signalled {
 		t.Fatal("expired promise did not signal its supervisor with the original source and wording")
 	}
-	if task := todoNow(s, e.Reply.TodoID); task.Supervision.State == reviewNeedsUser {
+	if task := todoNow(s, e.Reply.TodoID); task.Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatal("first expiry skipped supervisor handling and asked the owner immediately")
 	}
 	s.superviseWatch(ctx, e.DueAt.Add(24*time.Hour))
 	task := todoNow(s, e.Reply.TodoID)
-	if task.Supervision.State != reviewNeedsUser || len(task.Supervision.Reviews) == 0 {
+	if task.Supervision.State != todobook.ReviewNeedsUser || len(task.Supervision.Reviews) == 0 {
 		t.Fatalf("second expiry did not enter Needs you: %+v", task.Supervision)
 	}
 	review := task.Supervision.Reviews[len(task.Supervision.Reviews)-1]
@@ -185,7 +186,7 @@ func TestOutboundPromiseEscalationAndExactTopicFulfillment(t *testing.T) {
 		t.Fatal("confirmed update in the same topic did not fulfill the promise")
 	}
 	s.superviseWatch(ctx, e.DueAt.Add(25*time.Hour))
-	if task := todoNow(s, e.Reply.TodoID); task.Supervision.State == reviewNeedsUser {
+	if task := todoNow(s, e.Reply.TodoID); task.Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatal("fulfilled promise left its owner request active")
 	}
 	if task := todoNow(s, e.Reply.TodoID); !strings.Contains(task.Notes, e.FulfilledAt.Format(time.RFC3339)) &&
@@ -211,7 +212,7 @@ func TestOutboundPromiseSurvivesManagerReconstruction(t *testing.T) {
 	mustDo(t, restarted.ensureTodosLoaded(ctx))
 	restarted.superviseWatch(ctx, before[0].DueAt.Add(24*time.Hour))
 	task := todoNow(restarted, before[0].Reply.TodoID)
-	if task.Supervision.State != reviewNeedsUser || !strings.Contains(task.Notes, before[0].Reply.Text) {
+	if task.Supervision.State != todobook.ReviewNeedsUser || !strings.Contains(task.Notes, before[0].Reply.Text) {
 		t.Fatalf("restart lost the obligation or its escalation: %+v", task)
 	}
 	update.ID = "after-reconstruction"
@@ -556,7 +557,7 @@ func TestOutboundPromiseLaterRefusalKeepsEarlierUncertainSend(t *testing.T) {
 func TestOutboundPromiseFulfillmentRestoresPriorSupervisionAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	for _, previous := range []struct{ name, state string }{
-		{"ongoing", ""}, {"pending", reviewPending}, {"parked", reviewParked},
+		{"ongoing", ""}, {"pending", todobook.ReviewPending}, {"parked", todobook.ReviewParked},
 	} {
 		t.Run(previous.name, func(t *testing.T) {
 			st := taskRecoveryDatabase(t)
@@ -566,15 +567,15 @@ func TestOutboundPromiseFulfillmentRestoresPriorSupervisionAfterRestart(t *testi
 			id := promise.Reply.TodoID
 			_, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
 				v.State = previous.state
-				if v.State == reviewParked {
-					v.Reviews = append(v.Reviews, TaskReview{Verdict: reviewParked, At: time.Now(), Note: "Waiting for the source."})
+				if v.State == todobook.ReviewParked {
+					v.Reviews = append(v.Reviews, TaskReview{Verdict: todobook.ReviewParked, At: time.Now(), Note: "Waiting for the source."})
 				}
 				return true
 			})
 			mustDo(t, err)
 			due := promise.DueAt.Add(24 * time.Hour)
 			s.superviseWatch(ctx, due)
-			if got := todoNow(s, id).Supervision.State; got != reviewNeedsUser {
+			if got := todoNow(s, id).Supervision.State; got != todobook.ReviewNeedsUser {
 				t.Fatalf("escalation state = %q", got)
 			}
 			restarted, _, next, _ := outwardBot(t, st)
@@ -586,8 +587,8 @@ func TestOutboundPromiseFulfillmentRestoresPriorSupervisionAfterRestart(t *testi
 			if v.State != previous.state {
 				t.Fatalf("fulfillment changed %q into %q", previous.state, v.State)
 			}
-			if previous.state == reviewParked {
-				if park := v.parking(); park == nil || !park.ParkEndedAt.IsZero() {
+			if previous.state == todobook.ReviewParked {
+				if park := v.Parking(); park == nil || !park.ParkEndedAt.IsZero() {
 					t.Fatalf("fulfillment lost the open parking record: %+v", v.Reviews)
 				}
 			}

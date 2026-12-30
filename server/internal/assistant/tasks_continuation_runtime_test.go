@@ -118,7 +118,7 @@ func TestContinuationStopsAndReleasesNativeAgyRuntimeSession(t *testing.T) {
 			if !strings.Contains(res, "Antigravity runtime is disconnected") && (err == nil || !strings.Contains(err.Error(), "Antigravity runtime is disconnected")) {
 				t.Fatalf("failed runtime close: result=%q err=%v", res, err)
 			}
-			if len(e.f.started()) != 0 || !todoNow(e.s, "todo_agy").Agents[0].active() {
+			if len(e.f.started()) != 0 || !todoNow(e.s, "todo_agy").Agents[0].Active() {
 				t.Fatalf("failed close released agent or started replacement: starts=%d agents=%+v", len(e.f.started()), todoNow(e.s, "todo_agy").Agents)
 			}
 
@@ -246,7 +246,7 @@ func TestContinuationStopsAndReleasesOtherNonClaudeRuntimes(t *testing.T) {
 					if (err == nil || !strings.Contains(err.Error(), "interrupt timed out")) && !strings.Contains(res, "interrupt timed out") {
 						t.Fatalf("failed interrupt must stay fail-closed: res=%q err=%v", res, err)
 					}
-					if len(e.f.started()) != 0 || !todoNow(e.s, "todo_int").Agents[0].active() {
+					if len(e.f.started()) != 0 || !todoNow(e.s, "todo_int").Agents[0].Active() {
 						t.Fatal("failed interrupt released agent or started replacement")
 					}
 					failInterrupt.Store(false)
@@ -337,8 +337,8 @@ func TestContinuationUnlistedRuntimeFallsBackToCloseOnNoTerminal(t *testing.T) {
 		if err == nil && !strings.Contains(res, "dispatch failed") {
 			t.Fatalf("sessions list error must not fall back to session.close: %q %v", res, err)
 		}
-		if closeCalls.Load() != 0 || !todoNow(e.s, "todo_errlist").Agents[0].active() {
-			t.Fatalf("close=%d active=%v, want 0 and true", closeCalls.Load(), todoNow(e.s, "todo_errlist").Agents[0].active())
+		if closeCalls.Load() != 0 || !todoNow(e.s, "todo_errlist").Agents[0].Active() {
+			t.Fatalf("close=%d active=%v, want 0 and true", closeCalls.Load(), todoNow(e.s, "todo_errlist").Agents[0].Active())
 		}
 	})
 }
@@ -387,7 +387,7 @@ func TestContinuationIdleReadOnlySession(t *testing.T) {
 			}
 			failed := err != nil || strings.Contains(res, "dispatch failed")
 			if !tc.wantSuccess {
-				if !failed || !todoNow(e.s, todoID).Agents[0].active() || len(e.f.started()) != 0 {
+				if !failed || !todoNow(e.s, todoID).Agents[0].Active() || len(e.f.started()) != 0 {
 					t.Fatalf("expected refusal and active predecessor with no replacement: res=%q err=%v", res, err)
 				}
 				return
@@ -478,8 +478,8 @@ func TestContinuationRuntimeStopGuardsTerminalsAssistantsAndReadOnly(t *testing.
 			}
 			if tc.wantFail {
 				failed := err != nil || strings.Contains(res, "dispatch failed")
-				if !failed || !todoNow(e.s, "todo_guard").Agents[0].active() || len(e.f.started()) != 0 {
-					t.Fatalf("%s unexpectedly succeeded: res=%q err=%v active=%v starts=%d", tc.name, res, err, todoNow(e.s, "todo_guard").Agents[0].active(), len(e.f.started()))
+				if !failed || !todoNow(e.s, "todo_guard").Agents[0].Active() || len(e.f.started()) != 0 {
+					t.Fatalf("%s unexpectedly succeeded: res=%q err=%v active=%v starts=%d", tc.name, res, err, todoNow(e.s, "todo_guard").Agents[0].Active(), len(e.f.started()))
 				}
 			} else {
 				if err != nil || strings.Contains(res, "dispatch failed") {

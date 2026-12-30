@@ -16,7 +16,7 @@ func (s *Service) resolveSendReplyWake(ctx context.Context, self, machine, sessi
 	facts := agentwait.NewDefaultReplyWakeFacts(
 		omitted, handoff, false, cfg.ReplyWake.Saved(), s.supervisionMode(ctx), false, target.Loop != nil)
 	if t, ok := s.taskOf(ctx, machine, session); ok {
-		facts = facts.WithSupervisedTask(s.effectiveSupervisor(ctx, cfg, t) == self, t.Supervision.parking() != nil)
+		facts = facts.WithSupervisedTask(s.effectiveSupervisor(ctx, cfg, t) == self, t.Supervision.Parking() != nil)
 	}
 	return agentwait.ResolveDefaultReplyWake(facts)
 }

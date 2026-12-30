@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
@@ -52,7 +53,7 @@ func TestPRCoalesceCrossChannelSuppression(t *testing.T) {
 	if got := s.prCoalesceVerdict(prRoutedEvent{TodoID: "todo-1", PRURL: url, HeadSHA: "abc123", Kind: prEventKindCIFailure}, true); got != coalesce.VerdictEmit {
 		t.Fatalf("PR verdict = %v, want emit", got)
 	}
-	todo := Todo{ID: "todo-1", PRURL: url, PRStatus: &stages.TodoPRStatus{URL: url, HeadOID: "abc123", Checks: "failure"}, Supervision: &Supervision{State: reviewParked, Reviews: []TaskReview{{Verdict: reviewParked}}}}
+	todo := Todo{ID: "todo-1", PRURL: url, PRStatus: &stages.TodoPRStatus{URL: url, HeadOID: "abc123", Checks: "failure"}, Supervision: &Supervision{State: todobook.ReviewParked, Reviews: []TaskReview{{Verdict: todobook.ReviewParked}}}}
 	if got := s.prFeedback.prWindow.Peek(s.inboxPRObservation(todo, url)); got != coalesce.VerdictDuplicate {
 		t.Fatalf("inbox verdict = %v, want duplicate", got)
 	}
@@ -172,7 +173,7 @@ func TestPREventsRouteSettingOffUnchanged(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, mergePark(task.PRURL)); err != nil {
 		t.Fatal(err)
 	}
-	at := todoNow(s, task.ID).Supervision.parking().At
+	at := todoNow(s, task.ID).Supervision.Parking().At
 	reviewAt := at.Add(time.Second)
 	parkedStatus := stages.TodoPRStatus{
 		URL: task.PRURL, State: "open", HeadOID: "head-off-1", Conflicts: true, Checks: "failure", Review: "changes_requested",
@@ -223,7 +224,7 @@ func TestParkedPREventsResumeBoundAgent(t *testing.T) {
 				if _, err := reviewErr(s, task.ID, mergePark(task.PRURL)); err != nil {
 					t.Fatal(err)
 				}
-				at := todoNow(s, task.ID).Supervision.parking().At
+				at := todoNow(s, task.ID).Supervision.Parking().At
 				status := stages.TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "parked-head", CheckedAt: at.Add(2 * time.Second)}
 				switch kind {
 				case prEventKindReview:
@@ -306,7 +307,7 @@ func TestPREventsRouteIdleAgent(t *testing.T) {
 				if _, err := reviewErr(s, task.ID, mergePark(task.PRURL)); err != nil {
 					t.Fatal(err)
 				}
-				at := todoNow(s, task.ID).Supervision.parking().At
+				at := todoNow(s, task.ID).Supervision.Parking().At
 				reviewAt := at.Add(time.Second)
 				tc.status.ChangesRequestedAt = &reviewAt
 				tc.status.ActionableReview.SubmittedAt = reviewAt
@@ -570,7 +571,7 @@ func TestPREventsRouteSupervisorFallback(t *testing.T) {
 			if _, err := reviewErr(s, task.ID, mergePark(task.PRURL)); err != nil {
 				t.Fatal(err)
 			}
-			parkAt := todoNow(s, task.ID).Supervision.parking().At
+			parkAt := todoNow(s, task.ID).Supervision.Parking().At
 			reviewAt := parkAt.Add(time.Second)
 			parkedStatus := stages.TodoPRStatus{
 				URL:                task.PRURL,
@@ -590,7 +591,7 @@ func TestPREventsRouteSupervisorFallback(t *testing.T) {
 			if got := len(sentToAgent(f)) - beforeSends; got != 0 {
 				t.Fatalf("unavailable Agent unexpectedly got %d sends after park", got)
 			}
-			if cur := todoNow(s, task.ID); cur.Supervision.State != reviewPending || !pendingReviewSignal(s, task.ID) {
+			if cur := todoNow(s, task.ID); cur.Supervision.State != todobook.ReviewPending || !pendingReviewSignal(s, task.ID) {
 				t.Fatalf("parked review fallback failed: state=%q reviewSignal=%v", cur.Supervision.State, pendingReviewSignal(s, task.ID))
 			}
 
@@ -702,7 +703,7 @@ func TestPREventsRouteUncertainDeliveryPreservesSupervisionWakes(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, mergePark(task.PRURL)); err != nil {
 		t.Fatal(err)
 	}
-	parkAt := todoNow(s, task.ID).Supervision.parking().At
+	parkAt := todoNow(s, task.ID).Supervision.Parking().At
 	reviewAt := parkAt.Add(time.Second)
 	status := stages.TodoPRStatus{
 		URL: task.PRURL, State: "open", HeadOID: "head-uncertain-1", Conflicts: true, Checks: "failure", Review: "changes_requested",
@@ -719,7 +720,7 @@ func TestPREventsRouteUncertainDeliveryPreservesSupervisionWakes(t *testing.T) {
 			t.Fatal("expected deterministic client_msg_id on uncertain send")
 		}
 	}
-	if cur := todoNow(s, task.ID); cur.Supervision.State != reviewPending || !pendingReviewSignal(s, task.ID) {
+	if cur := todoNow(s, task.ID); cur.Supervision.State != todobook.ReviewPending || !pendingReviewSignal(s, task.ID) {
 		t.Fatalf("pass 1b uncertain delivery suppressed parked review wake: state=%q reviewSignal=%v", cur.Supervision.State, pendingReviewSignal(s, task.ID))
 	}
 
@@ -839,7 +840,7 @@ func TestPRStatusSupersededCancelledCheckHoldsParkAndRoutesRealFailures(t *testi
 			}
 			if !tc.wantFail {
 				red := prEventFallbackSignal(id, prRoutedEvent{PRURL: externalPRSource, HeadSHA: head, Kind: prEventKindCIFailure}, errors.New("unreachable"))
-				if len(sent) != 0 || queued || got.Supervision.State != reviewParked || got.Supervision.parking() == nil || s.prEventSignalStillHolds(ctx, got, red) {
+				if len(sent) != 0 || queued || got.Supervision.State != todobook.ReviewParked || got.Supervision.Parking() == nil || s.prEventSignalStillHolds(ctx, got, red) {
 					t.Fatalf("superseded cancelled check broke park or held fallback: sent=%q queued=%v state=%s", sent, queued, got.Supervision.State)
 				}
 				return
@@ -854,7 +855,7 @@ func TestPRStatusSupersededCancelledCheckHoldsParkAndRoutesRealFailures(t *testi
 			drain := make(chan struct{})
 			s.logicalHistory().InOrder(func() { close(drain) })
 			<-drain
-			if st := todoNow(s, id).Supervision.State; st == reviewParked {
+			if st := todoNow(s, id).Supervision.State; st == todobook.ReviewParked {
 				t.Fatalf("real ci_failure turn did not end park: state=%s", st)
 			}
 		})
@@ -1170,11 +1171,11 @@ func TestPREventsRouteOnlyToTheDeliveringTask(t *testing.T) {
 	})
 	for _, role := range roles[1:] {
 		t.Run(role, func(t *testing.T) {
-			if o := open[role]; len(o.sent) != 0 || len(o.queued) != 0 || o.state != reviewParked {
+			if o := open[role]; len(o.sent) != 0 || len(o.queued) != 0 || o.state != todobook.ReviewParked {
 				t.Fatalf("a PR the task only waits on gave it delivery work or ended its wait: sent %q, queued %v, %s", o.sent, o.queued, o.state)
 			}
 			for _, m := range []seen{merged[role], again[role]} {
-				if len(m.sent) != 0 || !slices.Equal(m.queued, []string{supervisequeue.SigReview}) || m.state != reviewPending {
+				if len(m.sent) != 0 || !slices.Equal(m.queued, []string{supervisequeue.SigReview}) || m.state != todobook.ReviewPending {
 					t.Fatalf("the merge did not wake the waiting task once: sent %q, queued %v, %s", m.sent, m.queued, m.state)
 				}
 			}
@@ -1266,7 +1267,7 @@ func TestPRInboxEventsReachOnlyTheDeliveringTask(t *testing.T) {
 		}
 	})
 	t.Run("review reminder", func(t *testing.T) {
-		if got := parkFollowUpSignals(waiter, now.Add(parkPRReviewAfter)); len(got) != 0 || waiter.Supervision.State != reviewParked {
+		if got := parkFollowUpSignals(waiter, now.Add(parkPRReviewAfter)); len(got) != 0 || waiter.Supervision.State != todobook.ReviewParked {
 			t.Fatalf("the waiting task was told to chase a review of a PR it does not deliver: %+v, %s", got, waiter.Supervision.State)
 		}
 	})
@@ -1295,7 +1296,7 @@ func TestAConflictWakeSavedBeforeTheDeliveryFlagIsNotToldAgain(t *testing.T) {
 			s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{12: {State: "open", HeadOID: "head-x", Own: true, Conflicts: true, SubmittedReview: stages.PrSubmittedReview{State: "COMMENTED", ID: c.review, SubmittedAt: now}}}}
 			s.sweepPRStatuses(ctx, now)
 			_, saved, err := s.updateSupervision(ctx, id, func(v *Supervision) (woke bool) {
-				if r := v.externalPRWake(); r != nil {
+				if r := v.ExternalPRWake(); r != nil {
 					r.ExternalPR.Delivers, woke = false, true // as a hub from before the flag saved it (a waited PR's wake has it false anyway)
 				}
 				return woke

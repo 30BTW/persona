@@ -8,6 +8,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -220,7 +221,7 @@ func (s *Service) handOverTask(ctx context.Context, t Todo, from, to string, at 
 				return false // a leader's, or moved meanwhile
 			}
 			v.Supervisor = to
-			pending = v.state(t) == reviewPending
+			pending = v.StateOf(t) == todobook.ReviewPending
 			return true
 		})
 		switch {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -98,7 +99,7 @@ func TestLinkedRunsInOneConversationKeepTheirOwnReasons(t *testing.T) {
 			t.Fatalf("round %d: the backfill run's assessment %+v, want the hub's evidence as the reason", round, mine)
 		}
 	}
-	waitFor(t, "the owner decision", func() bool { return todoNow(s, backfill.ID).Supervision.State == reviewNeedsUser })
+	waitFor(t, "the owner decision", func() bool { return todoNow(s, backfill.ID).Supervision.State == todobook.ReviewNeedsUser })
 	reviews := todoNow(s, backfill.ID).Supervision.Reviews
 	review := reviews[len(reviews)-1]
 	if strings.Contains(review.Reason, "930,000") || strings.Contains(review.Note, "930,000") ||

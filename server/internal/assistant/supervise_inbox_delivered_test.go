@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 func TestInboxDeliveredCommentOnlyRecordsProgress(t *testing.T) {
@@ -91,7 +93,7 @@ func TestInboxDeliveredCommentStillWakesSupervisor(t *testing.T) {
 		wait          func(v *Supervision)
 		want          []string
 	}{
-		{"pending review", "Please check the final result.", func(v *Supervision) { v.State = reviewPending }, []string{"signal=inbox", "这里是副本"}},
+		{"pending review", "Please check the final result.", func(v *Supervision) { v.State = todobook.ReviewPending }, []string{"signal=inbox", "这里是副本"}},
 		{"owner wait", "A different scope is needed.", func(v *Supervision) {
 			v.Waits = &OwnerWait{At: time.Now(), Reason: "The owner must choose the scope."}
 		}, []string{"signal=inbox"}},
@@ -137,7 +139,7 @@ func TestInboxDeliveredCommentWaitChangesDuringSend(t *testing.T) {
 			f.mu.Lock()
 			f.beforeSend = func() {
 				if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
-					v.State = reviewPending
+					v.State = todobook.ReviewPending
 					if initiallyParked {
 						v.State = ""
 					}

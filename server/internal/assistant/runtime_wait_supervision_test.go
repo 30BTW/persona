@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -48,7 +49,7 @@ func TestRuntimeSupervisorHandoffWakesImmediately(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := todoNow(s, task.ID)
-			if got.WaitState != nil || got.Supervision.parking() != nil {
+			if got.WaitState != nil || got.Supervision.Parking() != nil {
 				t.Fatal("supervisor handoff was left in an external wait")
 			}
 			s.supervise.mu.Lock()
@@ -88,15 +89,15 @@ func TestDoneWithUnobservedExternalWaitWakesSupervisor(t *testing.T) {
 				t.Fatal(err)
 			}
 			cur := todoNow(s, task.ID)
-			if cur.Phase != assistantwire.TaskPhaseDone || cur.WaitState != nil || cur.runtimeBlock != nil {
-				t.Fatalf("done report entered a wait: phase=%s wait=%+v block=%+v", cur.Phase, cur.WaitState, cur.runtimeBlock)
+			if cur.Phase != assistantwire.TaskPhaseDone || cur.WaitState != nil || cur.RuntimeBlock != nil {
+				t.Fatalf("done report entered a wait: phase=%s wait=%+v block=%+v", cur.Phase, cur.WaitState, cur.RuntimeBlock)
 			}
 
 			f.setItems(turnPage("done-turn", result, true)...)
 			agentTurn(s, f, proto.StatusDone, result, 0)
 			waitFor(t, "review signal", func() bool { return pendingReviewSignal(s, task.ID) })
 			cur = todoNow(s, task.ID)
-			if cur.Supervision.state(cur) != reviewPending || cur.Supervision.parking() != nil {
+			if cur.Supervision.StateOf(cur) != todobook.ReviewPending || cur.Supervision.Parking() != nil {
 				t.Fatalf("expected supervisor review after stop, got %+v", cur.Supervision)
 			}
 			releaseDigest(s)
@@ -217,7 +218,7 @@ func TestRuntimeExternalWaitDeliversParkedDue(t *testing.T) {
 			if tc.legacy {
 				s.todos.mu.Lock()
 				row := s.todos.todos[task.ID]
-				row.Phase, row.WaitState, row.runtimeAt = assistantwire.TaskPhaseWaiting, &wait, at
+				row.Phase, row.WaitState, row.RuntimeAt = assistantwire.TaskPhaseWaiting, &wait, at
 				s.todos.mu.Unlock()
 			} else {
 				c.UpdatedAt = now.Add(time.Minute)
@@ -237,7 +238,7 @@ func TestRuntimeExternalWaitDeliversParkedDue(t *testing.T) {
 				}
 			}
 			current, _ := s.backfillCloseout(t.Context(), todoNow(s, task.ID), machineSessions{"box": {list: []proto.Session{c}}}, now.Add(2*time.Minute))
-			p := current.Supervision.parking()
+			p := current.Supervision.Parking()
 			if p == nil || !p.Until.Equal(deadline) {
 				t.Fatalf("unobserved wait did not enter deadline supervision: %+v", p)
 			}
@@ -375,7 +376,7 @@ func TestUnobservedTicketDeadlineWakesSupervisor(t *testing.T) {
 			c.Status, c.State, c.UpdatedAt = proto.StatusDone, proto.StateIdle, at.Add(2*time.Minute)
 			f.setSessions(c.MachineID, c)
 			cur, _ := s.backfillCloseout(t.Context(), todoNow(s, task.ID), machineSessions{c.MachineID: {list: []proto.Session{c}}}, c.UpdatedAt)
-			if p := cur.Supervision.parking(); p == nil || !p.Until.Equal(deadline) || p.WaitingOn != parkExternalEvent {
+			if p := cur.Supervision.Parking(); p == nil || !p.Until.Equal(deadline) || p.WaitingOn != todobook.ParkExternalEvent {
 				t.Fatalf("unobserved ticket lost its timed recheck: %+v", p)
 			}
 			g, ok := parkedDueSignal(cur, deadline)

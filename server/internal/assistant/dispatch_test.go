@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -312,12 +313,12 @@ func TestDispatchedTaskIsSupervisedByTheMainConversation(t *testing.T) {
 		t.Fatalf("message:\n%s", n)
 	}
 	t.Logf("supervision message to the main conversation:\n%s", f.notices()[0])
-	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	raw, _ := json.Marshal(map[string]any{"todo_id": todo.ID, "verdict": "accepted", "note": "失败已列出"})
 	if res, err := s.runTool(ctx, "server", "conv1", "task_review", raw); err != nil || !strings.Contains(res, "accepted and closed") {
 		t.Fatalf("task_review: %s %v", res, err)
 	}
-	if done := todoNow(s, todo.ID); done.DoneAt == nil || done.Supervision.State != reviewAccepted {
+	if done := todoNow(s, todo.ID); done.DoneAt == nil || done.Supervision.State != todobook.ReviewAccepted {
 		t.Fatalf("accepted: %+v", done.Supervision)
 	}
 	// The caller still reads the result itself.

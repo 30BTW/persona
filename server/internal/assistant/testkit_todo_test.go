@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"net/http"
 	"net/http/httptest"
@@ -1749,7 +1750,7 @@ func batchPlansService(tb testing.TB, st *countingBatchPlanStore, omit ...string
 	// One open decision ask: a needs_user review on an open row, asked and not answered.
 	askTodoID := fmt.Sprintf("todo_plain%06d", batchPlansPlain-1)
 	askAt := at(2*batchPlansPieces + batchPlansPlain).Add(time.Minute)
-	s.todos.todos[askTodoID].Supervision = &Supervision{State: reviewNeedsUser, UpdatedAt: askAt}
+	s.todos.todos[askTodoID].Supervision = &Supervision{State: todobook.ReviewNeedsUser, UpdatedAt: askAt}
 	s.todos.mu.Unlock()
 	acceptancetest.PutAll(s.accept, map[string]*acceptance.Ask{askTodoID: {
 		Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: askAt, Reason: "Choose the rollout order", Recommend: "Use the first option",
@@ -2028,7 +2029,7 @@ func raiseDecision(t *testing.T, s *Service, f *fakeHub, todo Todo, allTodos []T
 	s.taskWorking(ctx, "box", sid, turns.StartRow{})
 	setAllBatchSessions(f, allTodos, sid, proto.StatusDone, "Ready for a decision.")
 	s.taskTurnEnded(ctx, "box", sid)
-	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	if _, err := reviewErr(s, todo.ID, decision); err != nil {
 		t.Fatalf("reviewErr(%s): %v", todo.ID, err)
 	}
@@ -2720,7 +2721,7 @@ func manyTodosOn(n int, o Options) *Service {
 				Cwd: "/code/app", Agent: "claude", Source: "plan"}},
 			Check: &TodoCheck{Verdict: "done", Reason: "PR merged, test added", At: done, WorkSince: at},
 			Supervision: &Supervision{Supervisor: "conv1", DoneWhen: []string{"PR merged to main", "a test covers landscape"},
-				ExpectMinutes: 30, State: reviewAccepted, UpdatedAt: done, Reviews: []TaskReview{{At: done, Verdict: reviewAccepted,
+				ExpectMinutes: 30, State: todobook.ReviewAccepted, UpdatedAt: done, Reviews: []TaskReview{{At: done, Verdict: todobook.ReviewAccepted,
 					Note: "merged and covered by a UI test", Checks: []ReviewCheck{{Criterion: "PR merged to main", Met: true,
 						Evidence: "merged at 3f2c1ab"}, {Criterion: "a test covers landscape", Met: true, Evidence: "LoginLandscapeUITests"}}}}}}
 	}

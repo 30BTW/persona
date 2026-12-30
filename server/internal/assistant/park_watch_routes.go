@@ -30,7 +30,7 @@ func (a watchControlAdapter) LockWrite() func() {
 }
 func (a watchControlAdapter) LookupWatch(id string, parkAt time.Time) (string, *db.ParkWatchCondition, time.Time, bool) {
 	t, ok := a.s.todoNow(id)
-	p := t.Supervision.parking()
+	p := t.Supervision.Parking()
 	if !ok || t.DoneAt != nil || p == nil || !p.At.Equal(parkAt) || p.WatchStopped || p.Evidence == nil || p.Evidence.Watch == nil {
 		return "", nil, time.Time{}, false
 	}
@@ -38,7 +38,7 @@ func (a watchControlAdapter) LookupWatch(id string, parkAt time.Time) (string, *
 }
 func (a watchControlAdapter) AuthorizeCheck(ctx context.Context, id string, parkAt time.Time, w *db.ParkWatchCondition) (bool, string, string, error) {
 	t, ok := a.s.todoNow(id)
-	p := t.Supervision.parking()
+	p := t.Supervision.Parking()
 	if !ok || p == nil || !p.At.Equal(parkAt) {
 		return false, "", "watch_inactive", nil
 	}
@@ -53,7 +53,7 @@ func (a watchControlAdapter) PutWatch(ctx context.Context, row db.ParkWatchRow) 
 func (a watchControlAdapter) StopLedger(ctx context.Context, id string, parkAt time.Time) error {
 	cancelledWait := false
 	_, changed, err := a.s.updateSupervision(ctx, id, func(v *Supervision) bool {
-		held := v.parking()
+		held := v.Parking()
 		if held == nil || !held.At.Equal(parkAt) {
 			return false
 		}

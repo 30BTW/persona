@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -36,7 +37,7 @@ func TestPRReviewWakeMessageDoesNotCompleteCriteria(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := todoNow(s, task.ID)
-			at := before.Supervision.parking().At
+			at := before.Supervision.Parking().At
 			status := stages.TodoPRStatus{State: state}
 			if state == "changes requested" {
 				status = reviewWakeStatus(t, source, at.Add(time.Second), at.Add(2*time.Second))
@@ -45,7 +46,7 @@ func TestPRReviewWakeMessageDoesNotCompleteCriteria(t *testing.T) {
 			s.sweepPRStatuses(ctx, at.Add(2*time.Second))
 			wokeBy := wakeBound(at.Add(2 * time.Second))
 			cur := todoNow(s, task.ID)
-			if cur.DoneAt != nil || cur.Supervision.State != reviewPending ||
+			if cur.DoneAt != nil || cur.Supervision.State != todobook.ReviewPending ||
 				!slices.Equal(cur.Supervision.DoneWhen, criteria) ||
 				!reflect.DeepEqual(cur.Supervision.Criteria, before.Supervision.Criteria) {
 				t.Fatal("a PR review wake completed the task or changed its criteria")
@@ -81,7 +82,7 @@ func TestPRReviewWakeMessageDoesNotCompleteCriteria(t *testing.T) {
 			}); err == nil || !strings.Contains(err.Error(), "has no check") {
 				t.Fatalf("want a missing-criterion-check refusal, got %v", err)
 			}
-			if got := todoNow(s, task.ID); got.DoneAt != nil || got.Supervision.State != reviewPending {
+			if got := todoNow(s, task.ID); got.DoneAt != nil || got.Supervision.State != todobook.ReviewPending {
 				t.Fatal("rejected acceptance changed the open review candidate")
 			}
 		})

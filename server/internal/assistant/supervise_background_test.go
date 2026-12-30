@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -225,7 +226,7 @@ func TestMainSupervisesWithoutStartingBackground(t *testing.T) {
 	failSupervisionIf(t, created.Origin != "conv1" || created.Supervision.Supervisor != "conv1", "the task moved: origin %q, supervisor %q", created.Origin, created.Supervision.Supervisor)
 	review := func(self, verdict, note string) (string, error) {
 		args := map[string]any{"todo_id": todo.ID, "verdict": verdict, "note": note}
-		if verdict == reviewAccepted {
+		if verdict == todobook.ReviewAccepted {
 			args["checks"] = completeReviewChecks(todoNow(s, todo.ID))
 		}
 		return runJSON(t, s, self, "task_review", args)
@@ -241,7 +242,7 @@ func TestMainSupervisesWithoutStartingBackground(t *testing.T) {
 	res, err := review("conv1", "accepted", "已合并，测试补了")
 	failSupervisionIf(t, err != nil || !strings.Contains(res, "accepted and closed"), "main's accept: %s %v", res, err)
 	done := todoNow(s, todo.ID)
-	failSupervisionIf(t, done.DoneAt == nil || done.Supervision.State != reviewAccepted || done.Supervision.Supervisor != "conv1" || done.Origin != "conv1", "accepted: %+v %+v", done, done.Supervision)
+	failSupervisionIf(t, done.DoneAt == nil || done.Supervision.State != todobook.ReviewAccepted || done.Supervision.Supervisor != "conv1" || done.Origin != "conv1", "accepted: %+v %+v", done, done.Supervision)
 	items, _, err := s.feed(ctx, "conv1", time.Time{})
 	requireSupervisionOK(t, err)
 	var accepted bool
@@ -252,7 +253,7 @@ func TestMainSupervisesWithoutStartingBackground(t *testing.T) {
 			continue
 		}
 		by[body.Note] = body.By
-		accepted = accepted || body.Verdict == reviewAccepted
+		accepted = accepted || body.Verdict == todobook.ReviewAccepted
 	}
 	failSupervisionIf(t, !accepted, "the main conversation's feed has no accepted review: %+v", items)
 	failSupervisionIf(t, by["补测试"] != "" || by["已合并，测试补了"] != "" || by["再补深色截图"] != "", "main wrote each review: %+v", by)
@@ -277,7 +278,7 @@ func TestBackgroundReviewIsLimitedToLegacyNotices(t *testing.T) {
 	accepted, reviewErr := review()
 	failSupervisionIf(t, reviewErr != nil || !strings.Contains(accepted, "accepted and closed"), "the old background supervisor could not finish its notified task: %s %v", accepted, reviewErr)
 	after := todoNow(s, todo.ID)
-	failSupervisionIf(t, after.DoneAt == nil || after.Supervision.State != reviewAccepted, "the legacy task did not close: %+v", after)
+	failSupervisionIf(t, after.DoneAt == nil || after.Supervision.State != todobook.ReviewAccepted, "the legacy task did not close: %+v", after)
 	settleService(t, s)
 }
 
@@ -306,7 +307,7 @@ func originReviewFixture(t *testing.T, busy bool) (*Service, *fakeHub, Todo) {
 	requireSupervisionOK(t, err)
 	todo := onlyTodo(s)
 	failSupervisionIf(t, todo.Origin != "bg1" || todo.Supervision == nil || todo.Supervision.Supervisor != "", "changed provenance: %+v", todo)
-	_, _, err = s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true })
+	_, _, err = s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true })
 	requireSupervisionOK(t, err)
 	return s, f, todo
 }
@@ -448,7 +449,7 @@ func TestNoMainAskFallbackDoesNotGrantCloseout(t *testing.T) {
 	e.listed("server", proto.Session{SessionID: "bg1", MachineID: "server", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle})
 	setSuperviseTimingsForTest(s, superviseTimings{gather: 1, every: 1, urgent: time.Hour})
 	s.sendDigest(ctx) // conv1 is gone: the actual delivery falls back to Origin=bg1 while To stays conv1
-	_, _, updateErr := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true })
+	_, _, updateErr := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true })
 	requireSupervisionOK(t, updateErr)
 	checkOriginReviewDenied(t, s, todo.ID)
 	e.settle()
@@ -470,7 +471,7 @@ func TestNoMainFailedStartNoticeDoesNotGrantCloseout(t *testing.T) {
 			}
 			setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 			_, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-				v.Supervisor, v.State = "conv1", reviewPending
+				v.Supervisor, v.State = "conv1", todobook.ReviewPending
 				v.DoneWhen = []string{"the start is recovered"}
 				return true
 			})
@@ -550,7 +551,7 @@ func TestLegacyBackgroundReviewWaitsForVisibleNoticeGrant(t *testing.T) {
 	}
 	failSupervisionIf(t, err != nil, "the visible legacy notice could not be accepted: %v", err)
 	accepted := todoNow(s, todo.ID)
-	failSupervisionIf(t, accepted.DoneAt == nil || accepted.Supervision.State != reviewAccepted, "the legacy task did not close: %+v", accepted)
+	failSupervisionIf(t, accepted.DoneAt == nil || accepted.Supervision.State != todobook.ReviewAccepted, "the legacy task did not close: %+v", accepted)
 	settleService(t, s)
 }
 func TestRehomeKeepsLegacyBackgroundCloseout(t *testing.T) {
@@ -812,7 +813,7 @@ func TestDigestToWithBackgroundSupervisor(t *testing.T) {
 	waits, err := s.createTodo(ctx, "别的对话等用户的任务", "", "side1", "")
 	requireSupervisionOK(t, err)
 	s.superviseTodo(ctx, waits.ID, "side1", []string{"做完"}, 30)
-	_, _, updateErr := s.updateSupervision(ctx, waits.ID, func(v *Supervision) bool { v.State = reviewNeedsUser; return true })
+	_, _, updateErr := s.updateSupervision(ctx, waits.ID, func(v *Supervision) bool { v.State = todobook.ReviewNeedsUser; return true })
 	requireSupervisionOK(t, updateErr)
 	for conv, want := range map[string]string{"side1": "side1", "bg1": "conv1", "gone": "conv1"} {
 		got, ok := s.defaultPlanSupervisor(ctx, conv, "")

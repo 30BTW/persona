@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"slices"
 	"testing"
 	"time"
@@ -52,7 +53,7 @@ func TestPersonReplyPersistsAndRecovers(t *testing.T) {
 			calls, afterJSON, beforeJSON, err)
 	}
 	rows, err := database.DB.ListTodoSupervision(ctx)
-	if err != nil || len(rows) != 1 || rows[0].State != reviewParked ||
+	if err != nil || len(rows) != 1 || rows[0].State != todobook.ReviewParked ||
 		string(rows[0].Reviews) != string(beforeRows[0].Reviews) {
 		t.Fatalf("a failed ledger write partially committed the reply: %+v, %v", rows, err)
 	}
@@ -80,7 +81,7 @@ func TestPersonReplyPersistsAndRecovers(t *testing.T) {
 	again.sweepDeploys(now.Add(time.Minute))
 	wokeBy := wakeBound(now.Add(time.Minute))
 	cur := todoNow(again, task.ID)
-	if reads != 1 || cur.DoneAt != nil || cur.Supervision.State != reviewPending ||
+	if reads != 1 || cur.DoneAt != nil || cur.Supervision.State != todobook.ReviewPending ||
 		cur.Supervision.Supervisor != before.Supervision.Supervisor ||
 		!slices.Equal(pendingKinds(again, task.ID), []string{supervisequeue.SigReview}) {
 		t.Fatalf("reconstruction did not retry the exact saved park: reads=%d state=%s supervisor=%q signals=%v",
@@ -140,7 +141,7 @@ func TestPersonReplyPersistsAndRecovers(t *testing.T) {
 	}
 	stored := todoNow(third, task.ID)
 	storedRaw, _ := json.Marshal(stored.Supervision.Reviews)
-	if stored.Supervision.State != reviewPending || string(storedRaw) != string(raw) {
+	if stored.Supervision.State != todobook.ReviewPending || string(storedRaw) != string(raw) {
 		t.Fatalf("the atomic receipt/transition did not survive restart: %s", storedRaw)
 	}
 	signals := watchSignals(stored, nil, now.Add(3*time.Minute))

@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
@@ -139,25 +140,25 @@ func TestTodosListFieldsProjectsRowsAfterRead(t *testing.T) {
 	parked.DoneAt, parked.DoneBy, parked.DoneReason, parked.Agents = nil, "", "", nil
 	parked.Notes = notes
 	ledger := parked.Supervision
-	ledger.State, ledger.Round, ledger.UpdatedAt = reviewParked, 4, last
+	ledger.State, ledger.Round, ledger.UpdatedAt = todobook.ReviewParked, 4, last
 	ledger.AutoReview, ledger.Waits, ledger.Investigation = &AutoReview{Judged: long}, &OwnerWait{Reason: long}, &investigationFindings{Version: 1}
 	ledger.Progress = &TaskProgress{At: at, Kind: "progress", Step: 2, Steps: 5, Line: long, Text: "Agent's own wording", Detail: long, Evidence: []string{long}}
 	ledger.Reviews = []TaskReview{
-		{At: at.Add(-time.Minute), Verdict: reviewNeedsUser, Reason: "older owner question"},
-		{At: at, Verdict: reviewNeedsUser, Reason: long, Note: long, Checks: []ReviewCheck{{Criterion: "PR merged to main", Evidence: long}}},
-		{At: at.Add(time.Minute), Verdict: reviewRework, Note: "intermediate round"},
-		{At: last, Verdict: reviewParked, Reason: "Waiting for a response", Note: long, Until: until, WaitingOn: "external_event", Parks: 3,
+		{At: at.Add(-time.Minute), Verdict: todobook.ReviewNeedsUser, Reason: "older owner question"},
+		{At: at, Verdict: todobook.ReviewNeedsUser, Reason: long, Note: long, Checks: []ReviewCheck{{Criterion: "PR merged to main", Evidence: long}}},
+		{At: at.Add(time.Minute), Verdict: todobook.ReviewRework, Note: "intermediate round"},
+		{At: last, Verdict: todobook.ReviewParked, Reason: "Waiting for a response", Note: long, Until: until, WaitingOn: "external_event", Parks: 3,
 			Evidence: &ParkEvidence{Kind: "external_event", Target: "Response", URL: "https://example.com/status", Wake: "Response arrives",
 				Ready: true, InteractionID: "interaction_fixture", RecordedBy: "conv1"}},
 	}
 	accepted := s.todos.todos[acceptedID].Supervision
 	acceptedAskAt := accepted.UpdatedAt.Add(-time.Minute)
-	accepted.Reviews = append([]TaskReview{{At: acceptedAskAt, Verdict: reviewNeedsUser, Reason: "Confirm the result"}}, accepted.Reviews...)
+	accepted.Reviews = append([]TaskReview{{At: acceptedAskAt, Verdict: todobook.ReviewNeedsUser, Reason: "Confirm the result"}}, accepted.Reviews...)
 	accepted.Progress = &TaskProgress{At: at, Kind: "done", Text: "Tests passed", Detail: long}
 	decision := s.todos.todos[decisionID]
 	decision.DoneAt, decision.DoneBy, decision.DoneReason = nil, "", ""
-	decision.Supervision.State, decision.Supervision.DoneWhen = reviewNeedsUser, nil
-	decision.Supervision.Reviews = []TaskReview{{At: at, Verdict: reviewNeedsUser, Note: "Choose a destination",
+	decision.Supervision.State, decision.Supervision.DoneWhen = todobook.ReviewNeedsUser, nil
+	decision.Supervision.Reviews = []TaskReview{{At: at, Verdict: todobook.ReviewNeedsUser, Note: "Choose a destination",
 		Checks: []ReviewCheck{{Criterion: "Deliver the report", Met: true, Evidence: "Report is ready"}}}}
 	plain := s.todos.todos[plainID]
 	plain.Supervision, plain.Notes = nil, " \r\n\t"
@@ -209,7 +210,7 @@ func TestTodosListFieldsProjectsRowsAfterRead(t *testing.T) {
 	assertTodoListField(t, row, "brief", map[string]any{"request": map[string]any{"at": at, "text": prefix}})
 	assertTodoListField(t, row, "lineage", []map[string]any{{"current": true}})
 	assertTodoListField(t, row, "supervision", map[string]any{
-		"supervisor": "conv1", "state": reviewParked, "round": 4, "updated_at": last,
+		"supervisor": "conv1", "state": todobook.ReviewParked, "round": 4, "updated_at": last,
 		"done_when": []string{"PR merged to main", "a test covers landscape"},
 		"criteria": []map[string]any{
 			{"criterion": "PR merged to main", "state": "pending"},
@@ -217,9 +218,9 @@ func TestTodosListFieldsProjectsRowsAfterRead(t *testing.T) {
 		},
 		"progress": map[string]any{"at": at, "kind": "progress", "step": 2, "steps": 5, "text": prefix},
 		"reviews": []map[string]any{
-			{"at": at, "verdict": reviewNeedsUser, "reason": prefix, "note": prefix,
+			{"at": at, "verdict": todobook.ReviewNeedsUser, "reason": prefix, "note": prefix,
 				"checks": []map[string]any{{"criterion": "PR merged to main", "met": false}}},
-			{"at": last, "verdict": reviewParked, "reason": "Waiting for a response", "note": prefix},
+			{"at": last, "verdict": todobook.ReviewParked, "reason": "Waiting for a response", "note": prefix},
 		},
 		"parked": map[string]any{"reason": "Waiting for a response", "until": until, "waiting_on": "external_event", "count": 3,
 			"evidence": map[string]any{"kind": "external_event", "target": "Response", "url": "https://example.com/status",
@@ -230,8 +231,8 @@ func TestTodosListFieldsProjectsRowsAfterRead(t *testing.T) {
 	acceptedSup := todoListJSON[map[string]json.RawMessage](t, acceptedRow["supervision"])
 	assertTodoListField(t, acceptedSup, "progress", map[string]any{"at": at, "kind": "done", "text": "Tests passed"})
 	assertTodoListField(t, acceptedSup, "reviews", []map[string]any{
-		{"at": acceptedAskAt, "verdict": reviewNeedsUser, "reason": "Confirm the result"},
-		{"at": accepted.UpdatedAt, "verdict": reviewAccepted, "note": "merged and covered by a UI test",
+		{"at": acceptedAskAt, "verdict": todobook.ReviewNeedsUser, "reason": "Confirm the result"},
+		{"at": accepted.UpdatedAt, "verdict": todobook.ReviewAccepted, "note": "merged and covered by a UI test",
 			"checks": []map[string]any{{"criterion": "PR merged to main", "met": true}, {"criterion": "a test covers landscape", "met": true}}},
 	})
 	decisionRow := todoListJSON[map[string]json.RawMessage](t, projected[2])
@@ -247,7 +248,7 @@ func TestTodosListFieldsProjectsRowsAfterRead(t *testing.T) {
 	}
 	decisionSup := todoListJSON[map[string]json.RawMessage](t, decisionRow["supervision"])
 	// The goal check is already represented in goal_review before this projection runs.
-	assertTodoListField(t, decisionSup, "reviews", []map[string]any{{"at": at, "verdict": reviewNeedsUser, "note": "Choose a destination"}})
+	assertTodoListField(t, decisionSup, "reviews", []map[string]any{{"at": at, "verdict": todobook.ReviewNeedsUser, "note": "Choose a destination"}})
 	plainRow := todoListJSON[map[string]json.RawMessage](t, projected[3])
 	for _, key := range projectionKeys {
 		if plainRow[key] != nil {
@@ -303,7 +304,7 @@ func todoListChecklistCount(v *Supervision) (met, total int) {
 			}
 		}
 	}
-	settled := !current && v.State == reviewAccepted && len(v.Reviews) > 0 && v.Reviews[len(v.Reviews)-1].Verdict == reviewAccepted
+	settled := !current && v.State == todobook.ReviewAccepted && len(v.Reviews) > 0 && v.Reviews[len(v.Reviews)-1].Verdict == todobook.ReviewAccepted
 	for _, criterion := range v.DoneWhen {
 		if passed, checked := latest[criterion]; checked || !settled {
 			total++
@@ -344,12 +345,12 @@ func TestTodosListFieldsKeepsChecklistCounts(t *testing.T) {
 	}
 	legacy.Supervision.DoneWhen = nil
 	legacy.Supervision.Reviews = []TaskReview{
-		{At: at.Add(-3 * time.Minute), Verdict: reviewRework, Checks: []ReviewCheck{{Criterion: "Send summary", Met: true}}},
-		{At: at.Add(-2 * time.Minute), Verdict: reviewNeedsUser, Checks: []ReviewCheck{
+		{At: at.Add(-3 * time.Minute), Verdict: todobook.ReviewRework, Checks: []ReviewCheck{{Criterion: "Send summary", Met: true}}},
+		{At: at.Add(-2 * time.Minute), Verdict: todobook.ReviewNeedsUser, Checks: []ReviewCheck{
 			{Criterion: "Confirm numbers", Met: true}, {Criterion: "Publish report", Met: false, Evidence: "Awaiting a decision"},
 		}},
-		{At: at.Add(-time.Minute), Verdict: reviewRework, Checks: []ReviewCheck{{Criterion: "Confirm numbers", Met: false}}},
-		{At: at, Verdict: reviewAccepted, Checks: []ReviewCheck{{Criterion: "Publish report", Met: true, Evidence: "Report is ready"}}},
+		{At: at.Add(-time.Minute), Verdict: todobook.ReviewRework, Checks: []ReviewCheck{{Criterion: "Confirm numbers", Met: false}}},
+		{At: at, Verdict: todobook.ReviewAccepted, Checks: []ReviewCheck{{Criterion: "Publish report", Met: true, Evidence: "Report is ready"}}},
 	}
 	s.todos.mu.Unlock()
 
@@ -388,10 +389,10 @@ func TestTodosListFieldsKeepsChecklistCounts(t *testing.T) {
 		t.Error("legacy review checks should be the only source of criteria")
 	}
 	assertTodoListField(t, legacySup, "reviews", []map[string]any{
-		{"at": at.Add(-2 * time.Minute), "verdict": reviewNeedsUser, "checks": []map[string]any{
+		{"at": at.Add(-2 * time.Minute), "verdict": todobook.ReviewNeedsUser, "checks": []map[string]any{
 			{"criterion": "Confirm numbers", "met": true}, {"criterion": "Publish report", "met": false},
 		}},
-		{"at": at, "verdict": reviewAccepted, "checks": []map[string]any{
+		{"at": at, "verdict": todobook.ReviewAccepted, "checks": []map[string]any{
 			{"criterion": "Publish report", "met": true}, {"criterion": "Send summary", "met": true}, {"criterion": "Confirm numbers", "met": false},
 		}},
 	})

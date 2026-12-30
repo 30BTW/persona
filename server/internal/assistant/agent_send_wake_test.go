@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -303,7 +304,7 @@ func TestAgentSendReplyDigestCoalescesWithTodoTurn(t *testing.T) {
 			}
 			if kind == supervisequeue.SigReview {
 				if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-					v.State = reviewPending
+					v.State = todobook.ReviewPending
 					return true
 				}); err != nil {
 					t.Fatal(err)

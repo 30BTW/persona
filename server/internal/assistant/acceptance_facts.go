@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -35,10 +36,10 @@ func taskFacts(t Todo) acceptance.Task {
 	}
 	v := t.Supervision
 	var refused time.Time
-	if r := triageLatestReview(v); r != nil && (r.Verdict != reviewAccepted || r.Cannot) {
+	if r := triageLatestReview(v); r != nil && (r.Verdict != todobook.ReviewAccepted || r.Cannot) {
 		refused = r.At
 	}
-	verifying := userCheckAsked(t) && (v.State == reviewUserCheck || v.State == reviewAccepted && t.DoneAt != nil && !t.stageVerified)
+	verifying := todobook.UserCheckAsked(t) && (v.State == todobook.ReviewUserCheck || v.State == todobook.ReviewAccepted && t.DoneAt != nil && !t.StageVerified)
 	return acceptance.NewTask(t.DoneAt, t.ReopenedAt, t.DoneBy).
-		Reviewed(v.state(t), refused, v.legacyOwnerPriorityReview() != nil, ownerDecisionReturned(v), verifying)
+		Reviewed(v.StateOf(t), refused, v.LegacyOwnerPriorityReview() != nil, ownerDecisionReturned(v), verifying)
 }

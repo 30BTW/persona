@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -97,9 +98,9 @@ func TestTaskCloseWorkRefusesCloseAndAllowsReporting(t *testing.T) {
 			}
 			_, err := s.toolTodoDone(ctx, "server", "conv1", "todo_complete", args)
 			check("todo_complete", err, false)
-			for _, verdict := range []string{reviewAccepted, reviewCancelled} {
+			for _, verdict := range []string{todobook.ReviewAccepted, todobook.ReviewCancelled} {
 				_, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": verdict})
-				check(verdict, err, verdict == reviewAccepted)
+				check(verdict, err, verdict == todobook.ReviewAccepted)
 			}
 			if close, err := s.autoDoneTodo(ctx, todo.ID, "Done", time.Now()); close || err == nil || !strings.Contains(err.Error(), "loop ("+kind+")") || strings.Contains(err.Error(), quote) {
 				t.Fatalf("automatic close was not held without disclosing the excerpt in logs: %v %v", close, err)
@@ -108,7 +109,7 @@ func TestTaskCloseWorkRefusesCloseAndAllowsReporting(t *testing.T) {
 			s.taskActivity.now = clock.Now
 			s.applyTaskDone(ctx, todo, time.Time{}, false, turns.TaskDoneCheck{Verdict: verdictDone}, nil)
 			after := todoNow(s, todo.ID)
-			if after.DoneAt != nil || after.Supervision.state(after) != reviewPending || len(s.pendingQuestions()) != 0 {
+			if after.DoneAt != nil || after.Supervision.StateOf(after) != todobook.ReviewPending || len(s.pendingQuestions()) != 0 {
 				t.Fatalf("the result did not enter review with follow-up work still protected: %+v", after)
 			}
 		})
@@ -146,13 +147,13 @@ func TestMainConversationAcceptRefusesUnfinishedBackgroundWork(t *testing.T) {
 	setTaskViewer(t, ft.s, "mac", row.SessionID, true)
 
 	_, err := runJSON(t, ft.s, "conv1", "task_review", map[string]any{
-		"todo_id": todo.ID, "verdict": reviewAccepted, "checks": completeReviewChecks(todo),
+		"todo_id": todo.ID, "verdict": todobook.ReviewAccepted, "checks": completeReviewChecks(todo),
 	})
 	var hold *taskCloseHoldError
 	if !errors.As(err, &hold) || hold.work == nil || hold.work.items != "background work" {
 		t.Fatalf("acceptance did not report unfinished background work: %v", err)
 	}
-	if after := todoNow(ft.s, todo.ID); after.DoneAt != nil || after.Supervision.state(after) != todo.Supervision.state(todo) {
+	if after := todoNow(ft.s, todo.ID); after.DoneAt != nil || after.Supervision.StateOf(after) != todo.Supervision.StateOf(todo) {
 		t.Fatalf("refused acceptance changed the task: %+v", after)
 	}
 }
@@ -179,7 +180,7 @@ func TestTaskCloseDeclineSurvivesRestartUntilAgentTurn(t *testing.T) {
 	if err := restart.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}
-	review := map[string]any{"todo_id": todo.ID, "verdict": reviewAccepted, "checks": completeReviewChecks(todo)}
+	review := map[string]any{"todo_id": todo.ID, "verdict": todobook.ReviewAccepted, "checks": completeReviewChecks(todo)}
 	if _, err := runJSON(t, restart, "conv1", "task_review", review); err == nil || !strings.Contains(err.Error(), "user declined") {
 		t.Fatalf("accepted after phone refusal: %v", err)
 	}
@@ -219,7 +220,7 @@ func TestTaskCloseWorkRefusesWithdrawal(t *testing.T) {
 	ft, todo, row := closeTestTodo(t)
 	s, ctx := ft.s, t.Context()
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.State = reviewNeedsUser
+		v.State = todobook.ReviewNeedsUser
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -227,11 +228,11 @@ func TestTaskCloseWorkRefusesWithdrawal(t *testing.T) {
 	row.Loop = closeTestLoop(t, time.Now(), "cron")
 	ft.d.setSessions("mac", []proto.Session{row})
 	_, err := runJSON(t, s, "conv1", "task_review", map[string]any{
-		"todo_id": todo.ID, "verdict": reviewAccepted, "withdraw_needs_user": true,
+		"todo_id": todo.ID, "verdict": todobook.ReviewAccepted, "withdraw_needs_user": true,
 		"note": "The supervisor wants to withdraw its request.",
 	})
 	if got := todoNow(s, todo.ID); err == nil || !strings.Contains(err.Error(), "loop (cron)") ||
-		got.DoneAt != nil || got.Supervision.State != reviewNeedsUser {
+		got.DoneAt != nil || got.Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("withdrawal lost the open decision: done=%v review=%q error=%v", got.DoneAt, got.Supervision.State, err)
 	}
 }
@@ -246,7 +247,7 @@ func TestTaskCloseWorkRefusesLeaderAndRehome(t *testing.T) {
 	row := proto.Session{MachineID: "box", SessionID: worker.Agents[0].SessionID, Status: proto.StatusIdle,
 		Loop: closeTestLoop(t, time.Now(), "cron")}
 	d.setSessions("box", []proto.Session{row})
-	for _, verdict := range []string{reviewAccepted, reviewCancelled} {
+	for _, verdict := range []string{todobook.ReviewAccepted, todobook.ReviewCancelled} {
 		raw, _ := json.Marshal(map[string]any{"todo_id": worker.ID, "verdict": verdict})
 		if _, err := s.leaderReview(ctx, lead.Agents[0], raw); err == nil || !strings.Contains(err.Error(), "loop (cron)") ||
 			!strings.Contains(err.Error(), "needs_user") || strings.Contains(err.Error(), "user_check") {
@@ -261,8 +262,8 @@ func TestTaskCloseWorkRefusesLeaderAndRehome(t *testing.T) {
 		t.Fatalf("closing the leader: %v %v", ok, err)
 	}
 	got, cancelled := s.rehomeWorker(ctx, todoNow(s, worker.ID))
-	if cancelled || got.DoneAt != nil || got.Supervision.state(got) != worker.Supervision.state(worker) {
-		t.Fatalf("rehome cancelled or changed the worker: cancelled=%v done=%v state=%q", cancelled, got.DoneAt, got.Supervision.state(got))
+	if cancelled || got.DoneAt != nil || got.Supervision.StateOf(got) != worker.Supervision.StateOf(worker) {
+		t.Fatalf("rehome cancelled or changed the worker: cancelled=%v done=%v state=%q", cancelled, got.DoneAt, got.Supervision.StateOf(got))
 	}
 }
 
@@ -288,7 +289,7 @@ func TestTaskReviewAcceptedIgnoresSystemCIWatchAndClearsWork(t *testing.T) {
 	}
 	row.Loop = nil
 	ft.d.setSessions("mac", []proto.Session{row})
-	if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": reviewAccepted, "checks": completeReviewChecks(todo)}); err != nil {
+	if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": todobook.ReviewAccepted, "checks": completeReviewChecks(todo)}); err != nil {
 		t.Fatalf("task_review(accepted) refused system CI watch: %v", err)
 	}
 	if e, ok := s.workEntry([2]string{"mac", row.SessionID}); !ok || todoNow(s, todo.ID).DoneAt == nil || e.WakeAt != nil || e.Work.CI != nil || e.Work.Phase != "" || e.Work.On != "" {
@@ -298,7 +299,7 @@ func TestTaskReviewAcceptedIgnoresSystemCIWatchAndClearsWork(t *testing.T) {
 	row2.UpdatedAt = now
 	row2.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, By: "model", Wait: "manual deploy", TurnAt: now, WakeAt: future}
 	ft2.d.setSessions("mac", []proto.Session{row2})
-	if _, err := runJSON(t, ft2.s, "conv1", "task_review", map[string]any{"todo_id": todo2.ID, "verdict": reviewAccepted, "checks": completeReviewChecks(todo2)}); err == nil || !strings.Contains(err.Error(), "scheduled wake") {
+	if _, err := runJSON(t, ft2.s, "conv1", "task_review", map[string]any{"todo_id": todo2.ID, "verdict": todobook.ReviewAccepted, "checks": completeReviewChecks(todo2)}); err == nil || !strings.Contains(err.Error(), "scheduled wake") {
 		t.Fatalf("non-CI scheduled wake did not block task_review(accepted): %v", err)
 	}
 }

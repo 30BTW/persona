@@ -221,7 +221,7 @@ func TestPlannedStartRetryAfterKeyExpiry(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.sweepAdmissionQueue(ctx)
-			if todo := todoNow(s, task.TodoID); !todo.failedStart() {
+			if todo := todoNow(s, task.TodoID); !todo.FailedStart() {
 				t.Fatalf("the wait didn't expire: %+v", todo)
 			}
 			reconnectDevice(s, h, true)
@@ -272,7 +272,7 @@ func TestPlannedStartRetryAfterKeyExpiry(t *testing.T) {
 					t.Fatal(err)
 				}
 				attempt := saved.Tasks[0].startAttempt
-				if !todo.failedStart() || attempt == nil || attempt.Key != oldKey {
+				if !todo.FailedStart() || attempt == nil || attempt.Key != oldKey {
 					t.Fatalf("an unconfirmed Agent's task changed: todo=%+v attempt=%+v", todo, attempt)
 				}
 			}
@@ -348,7 +348,7 @@ func TestManualRetryAfterThePriorStartsSessionStopped(t *testing.T) {
 				linked := todo.DoneAt == nil && len(todo.Agents) == 1
 				replaced := len(starts) == 1 && starts[0]["op_id"] != nil && starts[0]["op_id"] != oldOp && linked && todo.Agents[0].SessionID != oldID
 				adopted := len(starts) == 0 && linked && todo.Agents[0].SessionID == oldID
-				unchanged := len(starts) == 0 && !linked && todo.failedStart()
+				unchanged := len(starts) == 0 && !linked && todo.FailedStart()
 				if tc.fresh && !replaced || !tc.fresh && launcher == "" && !adopted || !tc.fresh && launcher != "" && !unchanged {
 					t.Fatalf("want a fresh start = %t, got starts=%v todo=%+v", tc.fresh, starts, todo)
 				}

@@ -19,7 +19,7 @@ func (s *Service) freshDispatchAgent(t Todo, now time.Time) SessionRef {
 		return SessionRef{}
 	}
 	a := t.Agents[0]
-	if !a.active() || a.SessionID == "" || a.LinkedAt.Before(t.CreatedAt) {
+	if !a.Active() || a.SessionID == "" || a.LinkedAt.Before(t.CreatedAt) {
 		return SessionRef{}
 	}
 	return SessionRef{MachineID: a.MachineID, SessionID: a.SessionID}

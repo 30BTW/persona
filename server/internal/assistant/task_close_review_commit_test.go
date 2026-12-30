@@ -14,10 +14,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 func TestTaskReviewOfAlreadyClosedTaskSurvivesRestart(t *testing.T) {
-	for _, verdict := range []string{reviewAccepted, reviewCancelled} {
+	for _, verdict := range []string{todobook.ReviewAccepted, todobook.ReviewCancelled} {
 		t.Run(verdict, func(t *testing.T) {
 			database := todoTestDB(t)
 			s, f, todo := newSupervisedServiceOn(t, database)
@@ -57,7 +58,7 @@ func TestTaskReviewOfAlreadyClosedTaskSurvivesRestart(t *testing.T) {
 
 func TestTaskReviewLateOwnerActivityCommitsNothing(t *testing.T) {
 	for _, reviewer := range []string{"conversation", "leader", "no ledger"} {
-		for _, verdict := range []string{reviewAccepted, reviewCancelled} {
+		for _, verdict := range []string{todobook.ReviewAccepted, todobook.ReviewCancelled} {
 			for _, activity := range []string{"message", "view"} {
 				for _, boundary := range []string{"ledger", "closure"} {
 					if reviewer == "no ledger" && boundary == "ledger" {
@@ -114,7 +115,7 @@ func TestTaskReviewLateOwnerActivityCommitsNothing(t *testing.T) {
 						lock, method := &s.supervise.writeMu, "updateSupervisionGuardedWithClose"
 						if boundary == "closure" {
 							lock = &s.todos.writing
-							if reviewer == "no ledger" && verdict == reviewCancelled {
+							if reviewer == "no ledger" && verdict == todobook.ReviewCancelled {
 								method = "commitReviewedTodo"
 							}
 						}
@@ -194,7 +195,7 @@ func TestTaskReviewLateOwnerActivityCommitsNothing(t *testing.T) {
 }
 
 func TestTaskReviewAllowsViewerDuringDatabaseWrite(t *testing.T) {
-	for _, verdict := range []string{reviewAccepted, reviewCancelled} {
+	for _, verdict := range []string{todobook.ReviewAccepted, todobook.ReviewCancelled} {
 		t.Run(verdict, func(t *testing.T) {
 			ctx := context.Background()
 			st := &reviewActivityStore{DB: todoTestDB(t)}

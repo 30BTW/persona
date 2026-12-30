@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -89,7 +90,7 @@ func TestUntouchedCancellationRechecksOwnerInputAtCommit(t *testing.T) {
 	todo := startedTask(t, s, f)
 	f.setItems(untouchedDispatchPrompt(t, s, todo))
 	setTaskViewer(t, s, "box", "s1", true)
-	args, err := json.Marshal(map[string]any{"todo_id": todo.ID, "verdict": reviewCancelled})
+	args, err := json.Marshal(map[string]any{"todo_id": todo.ID, "verdict": todobook.ReviewCancelled})
 	if err != nil {
 		t.Fatal(err)
 	}

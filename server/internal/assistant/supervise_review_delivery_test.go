@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -177,7 +178,7 @@ func TestAcceptedNeedsTheTasksPRLive(t *testing.T) {
 			}
 			failSupervisionIf(t, err == nil || !strings.Contains(err.Error(), tc.refuse) || (tc.forge.err == nil && !strings.Contains(err.Error(), "external_event")), "accepted (%v): %s", err, res)
 			failSupervisionIf(t, got.DoneAt != nil, "closed at %v", got.DoneAt)
-			if v := got.Supervision; v != nil && v.State == reviewAccepted {
+			if v := got.Supervision; v != nil && v.State == todobook.ReviewAccepted {
 				t.Fatalf("the ledger says accepted: %+v", v)
 			}
 		})
@@ -290,7 +291,7 @@ func TestAcceptedRemovesConfirmedNonPR(t *testing.T) {
 					t.Fatalf("confirmed non-PR still blocked acceptance: %v (%s)", err, res)
 				}
 				got := todoNow(s, todo.ID)
-				failSupervisionIf(t, got.DoneAt == nil || got.PRURL != "" || len(got.PRs) != 0 || got.Supervision.State != reviewAccepted, "not accepted without the false PR: %+v", got)
+				failSupervisionIf(t, got.DoneAt == nil || got.PRURL != "" || len(got.PRs) != 0 || got.Supervision.State != todobook.ReviewAccepted, "not accepted without the false PR: %+v", got)
 				stages := s.stages().All(ctx)
 				if st := stages[todo.ID]; st.PR != "" || len(st.PRs) != 0 || st.Deploy != nil {
 					t.Fatalf("false PR survived in stage storage: %+v", st)
@@ -702,7 +703,7 @@ func TestDefaultMergedGateParkAndWakeCloseoutLoop(t *testing.T) {
 	if _, err := s.runTool(ctx, "server", "conv1", "task_review", parkArgs); err != nil {
 		t.Fatalf("park failed: %v", err)
 	}
-	if got := todoNow(s, todo.ID); got.Supervision == nil || got.Supervision.State != reviewParked {
+	if got := todoNow(s, todo.ID); got.Supervision == nil || got.Supervision.State != todobook.ReviewParked {
 		t.Fatalf("task not parked: %+v", got.Supervision)
 	}
 
@@ -711,7 +712,7 @@ func TestDefaultMergedGateParkAndWakeCloseoutLoop(t *testing.T) {
 	forge.merged = true
 	forge.sha = mergeSHA
 	s.sweepPRStatuses(ctx, time.Now().Add(time.Minute))
-	if got := todoNow(s, todo.ID); got.Supervision.State != reviewPending {
+	if got := todoNow(s, todo.ID); got.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("parked PR did not wake on merge: state=%q", got.Supervision.State)
 	}
 

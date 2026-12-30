@@ -12,6 +12,7 @@ import (
 	"weak"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -599,7 +600,7 @@ func (s *Service) fetchBlockerPRFact(ctx context.Context, targetRef string) (tod
 }
 
 func parseGitHubPRBlockerRef(targetRef string) (repo string, number int, ok bool) {
-	if m := ciPRURL.FindStringSubmatch(targetRef); m != nil {
+	if m := todobook.CiPRURL.FindStringSubmatch(targetRef); m != nil {
 		n, err := strconv.Atoi(m[2])
 		if err == nil && n > 0 {
 			return m[1], n, true

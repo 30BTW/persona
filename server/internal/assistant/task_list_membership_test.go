@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -138,7 +139,7 @@ func TestCoreTaskListKeepsSharedLedgerHistoryPostgres(t *testing.T) {
 			_, err = st.LinkTodoAgent(ctx, agentID, "server", "agent-1", "Review Agent", "", "claude", "", now)
 			mustDo(t, err)
 			mustDo(t, st.ReleaseTodoAgent(ctx, agentID, "server", "agent-1", now))
-			mustDo(t, st.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: supervisedID, Supervisor: "owner", State: reviewPending, UpdatedAt: now}))
+			mustDo(t, st.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: supervisedID, Supervisor: "owner", State: todobook.ReviewPending, UpdatedAt: now}))
 			e := personalTodoEnv(t, st)
 			clock := todoViewClock(e)
 			setTodosV2Enabled(t, e.s, mode.v2)

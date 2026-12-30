@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -102,8 +103,8 @@ func TestDirectionTreeWithoutConversationHomesFoldsDeferredIntoSecretary(t *test
 	}
 	heldID := e.task("Held chat decision", func(td *Todo) {
 		td.Origin = "chat-home"
-		td.Supervision = &Supervision{Supervisor: "chat-home", State: reviewNeedsUser, UpdatedAt: recent,
-			Reviews: []TaskReview{{At: recent, Verdict: reviewNeedsUser, Reason: "Pick later", Recommend: "Preview", Options: options, Deadline: &deadline, Reversible: &reversible}}}
+		td.Supervision = &Supervision{Supervisor: "chat-home", State: todobook.ReviewNeedsUser, UpdatedAt: recent,
+			Reviews: []TaskReview{{At: recent, Verdict: todobook.ReviewNeedsUser, Reason: "Pick later", Recommend: "Preview", Options: options, Deadline: &deadline, Reversible: &reversible}}}
 	})
 	leadAsk := &acceptance.Ask{
 		Conclusion: true, Outcome: acceptance.OutcomeDecide, Reason: "Pick later", Recommend: "Preview",
@@ -112,8 +113,8 @@ func TestDirectionTreeWithoutConversationHomesFoldsDeferredIntoSecretary(t *test
 	leadHeldID := e.task("Held lead decision", func(td *Todo) {
 		td.Origin = "conv_lead"
 		td.DirectionID = "conv_lead"
-		td.Supervision = &Supervision{Supervisor: "conv_lead", State: reviewNeedsUser, UpdatedAt: recent,
-			Reviews: []TaskReview{{At: recent, Verdict: reviewNeedsUser, Reason: "Pick later", Recommend: "Preview", Options: options, Deadline: &deadline, Reversible: &reversible}}}
+		td.Supervision = &Supervision{Supervisor: "conv_lead", State: todobook.ReviewNeedsUser, UpdatedAt: recent,
+			Reviews: []TaskReview{{At: recent, Verdict: todobook.ReviewNeedsUser, Reason: "Pick later", Recommend: "Preview", Options: options, Deadline: &deadline, Reversible: &reversible}}}
 	})
 	acceptancetest.PutAll(e.s.accept, map[string]*acceptance.Ask{heldID: heldAsk, leadHeldID: leadAsk})
 

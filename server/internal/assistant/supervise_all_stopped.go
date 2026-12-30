@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"slices"
 	"time"
@@ -47,7 +48,7 @@ func allStoppedTaskGroups(tasks []Todo) map[string][]Todo {
 		}
 		return task.ID, task.DoneAt == nil, sup, len(task.Agents), func(j int) (string, string, string, string, bool) {
 			a := task.Agents[j]
-			return a.MachineID, a.SessionID, a.Source, a.Via, a.active()
+			return a.MachineID, a.SessionID, a.Source, a.Via, a.Active()
 		}
 	})
 	return taskapp.GroupValuesByComponents(comps, byID)
@@ -63,9 +64,9 @@ func allStoppedSignal(t Todo, tasks []Todo, sessions []proto.Session, now time.T
 	group := allStoppedTasks(t, tasks)
 	members, ok := taskapp.CollectAllStoppedMembers(sessions, len(group), func(i int) (bool, string, map[[2]string]bool, int, func(int) (string, string, bool)) {
 		task := group[i]
-		return task.DoneAt != nil || task.Cancelled(), task.Supervision.state(task), supersededAgents(task, sessions), len(task.Agents), func(j int) (string, string, bool) {
+		return task.DoneAt != nil || task.Cancelled(), task.Supervision.StateOf(task), todobook.SupersededAgents(task, sessions), len(task.Agents), func(j int) (string, string, bool) {
 			a := task.Agents[j]
-			return a.MachineID, a.SessionID, a.active()
+			return a.MachineID, a.SessionID, a.Active()
 		}
 	})
 	if !ok {
@@ -147,7 +148,7 @@ func (s *Service) checkedAllStopped(ctx context.Context, t Todo, g superviseSign
 func (s *Service) allStoppedGroup(ctx context.Context, t Todo, tasks []Todo, lists machineSessions) superviseGroup {
 	group := superviseGroup{tasks: allStoppedTasks(t, tasks)}
 	for _, task := range group.tasks {
-		if task.Supervision != nil && (task.Supervision.state(task) == reviewParked || task.Supervision.state(task) == reviewPending) {
+		if task.Supervision != nil && (task.Supervision.StateOf(task) == todobook.ReviewParked || task.Supervision.StateOf(task) == todobook.ReviewPending) {
 			return group // already known to be ineligible; no read is needed
 		}
 	}
@@ -167,7 +168,7 @@ func (s *Service) allStoppedGroup(ctx context.Context, t Todo, tasks []Todo, lis
 			return group // a current, answerable task-decision card still waits for the owner
 		}
 		for _, a := range task.Agents {
-			if a.active() {
+			if a.Active() {
 				machines[a.MachineID] = true
 				links[i][[2]string{a.MachineID, a.SessionID}] = true
 				if _, seen := lists[a.MachineID]; !seen {

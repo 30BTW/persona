@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -64,7 +65,7 @@ func stillWaiting(t *testing.T, s *Service, f *fakeHub, id string, sent int, whe
 	if delivered := workerSends(f)[sent:]; len(delivered) != 0 {
 		t.Fatalf("%s: the worker was told a choice: %q", when, delivered)
 	}
-	if todoNow(s, id).Supervision.State != reviewNeedsUser {
+	if todoNow(s, id).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("%s: the decision left needs_user", when)
 	}
 }

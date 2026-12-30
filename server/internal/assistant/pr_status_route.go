@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/coalesce"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/prfacts"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -62,7 +63,7 @@ type prRoutedEvent struct {
 
 func parkedPREvent(held *TaskReview, status stages.TodoPRStatus) bool {
 	return held != nil && !held.At.IsZero() && !status.CheckedAt.Before(held.At) &&
-		(parkWaitsOnPR(held, status.URL) || externalParkPRURL(held) == triageNormalizePRURL(status.URL))
+		(todobook.ParkWaitsOnPR(held, status.URL) || todobook.ExternalParkPRURL(held) == triageNormalizePRURL(status.URL))
 }
 
 func (ev prRoutedEvent) isFeedback() bool {
@@ -208,11 +209,11 @@ func (s *Service) prCoalesceVerdict(ev prRoutedEvent, parked bool) coalesce.Verd
 func (s *Service) inboxPRObservation(t Todo, canonicalURL string) coalesce.PRObservation {
 	class := coalesce.PRClassFeedback
 	head := ""
-	if f := prFacts(t, canonicalURL); f != nil {
+	if f := todobook.PrFacts(t, canonicalURL); f != nil {
 		head = f.HeadOID
 		class = coalesce.ClassifyInboxPR(f.State, f.Review, f.Checks, f.Conflicts)
 	}
-	parked := t.Supervision != nil && t.Supervision.parking() != nil
+	parked := t.Supervision != nil && t.Supervision.Parking() != nil
 	return coalesce.NewPRObservation(
 		coalesce.NewPRKey(t.ID, triageNormalizePRURL(canonicalURL)),
 		head, class, coalesce.PRSourceInbox, time.Now().UTC(),
@@ -285,13 +286,13 @@ func (s *Service) prEventSignalStillHolds(ctx context.Context, t Todo, g supervi
 	if t.PRURL != g.PRURL && !slices.Contains(t.PRs, g.PRURL) {
 		return false
 	}
-	if p := todoParking(t); p != nil && externalParkPRURL(p) == triageNormalizePRURL(g.PRURL) && p.ExternalPR != nil {
+	if p := todobook.TodoParking(t); p != nil && todobook.ExternalParkPRURL(p) == triageNormalizePRURL(g.PRURL) && p.ExternalPR != nil {
 		f := p.ExternalPR // the park's observation has no checks: a CI failure is held by the PR's own facts below
 		if strings.HasPrefix(g.Key, g.PRURL+"@"+f.HeadOID+":") && f.State == "open" && g.Report != prEventKindCIFailure {
 			return g.Report == prEventKindReview
 		}
 	}
-	p := prFacts(t, g.PRURL)
+	p := todobook.PrFacts(t, g.PRURL)
 	if p == nil {
 		return false
 	}
@@ -312,7 +313,7 @@ func (s *Service) prEventSignalStillHolds(ctx context.Context, t Todo, g supervi
 	case prEventKindCIFailure:
 		return p.Checks == "failure" && !prfacts.CIFailureEpisode(g.Key).Before(p.FailureEpisodeAt)
 	case prEventKindReview:
-		if g.PREventID != "" || parkedPREvent(todoParking(t), *p) {
+		if g.PREventID != "" || parkedPREvent(todobook.TodoParking(t), *p) {
 			return t.PRURL == g.PRURL && s.stages().PR(t.ID) == g.PRURL && !needsUserWakeEligible(t)
 		}
 		return p.Review == "changes_requested"

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -156,7 +157,7 @@ func listSupervision(v *Supervision) *todoListSupervision {
 		return nil
 	}
 	out := &todoListSupervision{Supervisor: v.Supervisor, State: v.State, Round: v.Round, UpdatedAt: v.UpdatedAt,
-		AutoReviewRunning: v.AutoReview != nil && v.AutoReview.State == autoRunning,
+		AutoReviewRunning: v.AutoReview != nil && v.AutoReview.State == todobook.AutoRunning,
 		AcceptanceRecheck: v.AcceptanceRecheck,
 		DoneWhen:          v.DoneWhen, Criteria: records.ListCriteria(v.Criteria)}
 	if p := v.Progress; p != nil {
@@ -167,9 +168,9 @@ func listSupervision(v *Supervision) *todoListSupervision {
 	if last := len(v.Reviews) - 1; last >= 0 {
 		// Notifications look back for the latest owner decision. Keep the final review last, in ledger order.
 		ownerReview := -1
-		if v.Reviews[last].Verdict != reviewNeedsUser {
+		if v.Reviews[last].Verdict != todobook.ReviewNeedsUser {
 			for i := last - 1; i >= 0; i-- {
-				if v.Reviews[i].Verdict == reviewNeedsUser {
+				if v.Reviews[i].Verdict == todobook.ReviewNeedsUser {
 					ownerReview = i
 					out.Reviews = append(out.Reviews, listReview(&v.Reviews[i]))
 					break

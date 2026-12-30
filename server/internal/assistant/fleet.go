@@ -399,7 +399,7 @@ func (s *Service) supersededCutoffs(opts ...inventoryOption) map[[2]string]time.
 		for i, a := range t.Agents {
 			agents[i] = fleetstate.NewOwnedAgentAt(a.MachineID, a.SessionID, a.ReleasedAt, a.DismissedAt)
 		}
-		return fleetstate.NewOwnedTaskAt(t.closedForGood(), t.DoneAt, agents)
+		return fleetstate.NewOwnedTaskAt(t.ClosedForGood(), t.DoneAt, agents)
 	})
 }
 

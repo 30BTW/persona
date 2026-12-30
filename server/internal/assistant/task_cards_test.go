@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -50,7 +51,7 @@ func TestTaskCardsKeepPlanningSlotThroughProgressAndAcceptance(t *testing.T) {
 		t.Fatalf("working: %+v, %v", cards, err)
 	}
 	done := at.Add(3 * time.Minute)
-	todo.DoneAt, todo.DoneBy, todo.Supervision.State, todo.Audience, todo.OwnerRequested = &done, db.DoneByReview, reviewAccepted, db.AudienceHuman, true
+	todo.DoneAt, todo.DoneBy, todo.Supervision.State, todo.Audience, todo.OwnerRequested = &done, db.DoneByReview, todobook.ReviewAccepted, db.AudienceHuman, true
 	putTodo(s, todo)
 	items = append(items, assistantwire.FeedItem{ID: "accepted", Kind: feedReceipt, Ref: todo.ID, At: done})
 	plan.Tasks[0].Error, plan.Tasks[0].ErrorCode = "stale launch error", "launcher_missing"
@@ -84,9 +85,9 @@ func TestTaskCardsDoNotCallCancellationAcceptanceOrDeleteOnEmptyPage(t *testing.
 		name, state string
 		todo        Todo
 	}{
-		{"cancelled", "cancelled", Todo{DoneAt: &at, DoneBy: db.DoneByCancelled, Supervision: &Supervision{State: reviewAccepted}}},
+		{"cancelled", "cancelled", Todo{DoneAt: &at, DoneBy: db.DoneByCancelled, Supervision: &Supervision{State: todobook.ReviewAccepted}}},
 		{"auto done", "done", Todo{DoneAt: &at, DoneBy: db.DoneByAuto, Audience: db.AudienceHuman, OwnerRequested: true}},
-		{"reopened", "not_started", Todo{Supervision: &Supervision{State: reviewAccepted}}},
+		{"reopened", "not_started", Todo{Supervision: &Supervision{State: todobook.ReviewAccepted}}},
 		{"start failed", "failed", Todo{DoneAt: &at, StartError: "Launcher unavailable"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

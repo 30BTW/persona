@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery/deliverytest"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -46,7 +47,7 @@ func assertDecisionRecorded(t *testing.T, s *Service, database *db.DB, todoID st
 	if got := askOf(s, todoID); got == nil || got.AcceptedAt.IsZero() || got.Answer == nil {
 		t.Fatalf("ask receipt not settled: %+v", got)
 	}
-	if state := todoNow(s, todoID).Supervision.State; state == reviewNeedsUser {
+	if state := todoNow(s, todoID).Supervision.State; state == todobook.ReviewNeedsUser {
 		t.Fatalf("supervision still needs_user")
 	}
 	if listedAsk(t, s, todoID) != nil {
@@ -384,7 +385,7 @@ func TestRecordedDecisionAGYIdentityAcrossRestart(t *testing.T) {
 		s, f := newQuietServiceTimed(t, overrideDB(database, store), superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
 		s.stopSuperviseTimers()
 		todo := onBoxTask(t, s, pane, "conv1", false, "The change is reviewed")
-		_, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true })
+		_, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true })
 		mustDo(t, err)
 		reviewTask(t, s, todo.ID, ryokanDecision())
 		setLink := func(t *testing.T, id, session string, add bool) {
@@ -424,7 +425,7 @@ func TestRecordedDecisionAGYIdentityAcrossRestart(t *testing.T) {
 			SetLink: func(t *testing.T, session string, add bool) { setLink(t, todo.ID, session, add) },
 			LinkState: func(session string) (time.Time, bool) {
 				a, ok := ownerAnswerLink(todoNow(s, todo.ID), proto.Session{MachineID: "box", SessionID: session})
-				return a.LinkedAt, ok && a.active()
+				return a.LinkedAt, ok && a.Active()
 			},
 			RollbackLink: func(session string, at time.Time) { s.rollbackResumeTodo(t.Context(), todo.ID, "box", session, at) },
 			ServeHTTP:    s.ServeHTTP,
@@ -464,7 +465,7 @@ func TestRecordedDecisionAGYResumableOfflinePreparedEntersResume(t *testing.T) {
 	s, f := newQuietServiceTimed(t, nil, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
 	s.stopSuperviseTimers()
 	todo := onBoxTask(t, s, entity, "conv1", false, "The change is reviewed")
-	_, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true })
+	_, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true })
 	mustDo(t, err)
 	reviewTask(t, s, todo.ID, ryokanDecision())
 	a := askOf(s, todo.ID)

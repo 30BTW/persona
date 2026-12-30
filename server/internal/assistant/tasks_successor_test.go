@@ -245,7 +245,7 @@ func newAgentOf(item assistantwire.FeedItem) string {
 func linkedSuccessors(s *Service, todo string) []string {
 	var out []string
 	for _, a := range todoNow(s, todo).Agents {
-		if a.SessionID != "sec00001" && a.active() {
+		if a.SessionID != "sec00001" && a.Active() {
 			out = append(out, a.SessionID)
 		}
 	}

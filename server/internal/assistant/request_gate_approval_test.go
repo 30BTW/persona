@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -31,7 +32,7 @@ func TestRequestGateOwnerReplyRound(t *testing.T) {
 	asked, answered := closed.Add(-time.Minute), closed.Add(time.Minute)
 	var s Service
 	dep := &Todo{ID: "dep", PartOf: "root", DoneAt: &closed, DoneBy: db.DoneByReview,
-		Supervision: &Supervision{State: reviewAccepted, Reviews: []TaskReview{{Verdict: reviewAccepted, UserCheck: true}}}}
+		Supervision: &Supervision{State: todobook.ReviewAccepted, Reviews: []TaskReview{{Verdict: todobook.ReviewAccepted, UserCheck: true}}}}
 	s.todos.todos = map[string]*Todo{"root": {ID: "root", RequireAcceptedAfter: true}, "piece": {ID: "piece", PartOf: "root", After: []string{"dep"}}, "dep": dep}
 	task := PlanTask{TodoID: "piece", RequestGate: "root"}
 	for _, tc := range []struct {

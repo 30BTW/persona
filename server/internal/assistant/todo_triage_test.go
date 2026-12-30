@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -173,7 +174,7 @@ func TestExplicitParkOutranksStoppedExternalWait(t *testing.T) {
 	now := time.Now()
 	todo := listedTodo{Todo: Todo{ID: "example", Stage: "review",
 		Agents:      []TodoAgent{{MachineID: "box", SessionID: "worker"}},
-		Supervision: &Supervision{State: reviewParked}}}
+		Supervision: &Supervision{State: todobook.ReviewParked}}}
 	session := proto.Session{MachineID: "box", SessionID: "worker", State: proto.StateIdle,
 		Work: &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal}}
 	check := func(want, rule string) {
@@ -233,7 +234,7 @@ func TestTriageWaitingForMergeUsesFreshMatchingPRFacts(t *testing.T) {
 		t.Errorf("unaccepted live task with a fresh open PR: %+v (counts as open: %v)", got, triageCountsAsOpen(live.Todo, got))
 	}
 	accepted := withFacts()
-	accepted.Supervision = &Supervision{Supervisor: "main", State: reviewAccepted, Reviews: []TaskReview{{At: now.Add(-time.Minute), Verdict: reviewAccepted}}}
+	accepted.Supervision = &Supervision{Supervisor: "main", State: todobook.ReviewAccepted, Reviews: []TaskReview{{At: now.Add(-time.Minute), Verdict: todobook.ReviewAccepted}}}
 	got = triageTodo(accepted, nil, now, time.Time{}, time.UTC, false)
 	if got.Section != triageDone || got.Rule != ruleAccepted || triageCountsAsOpen(accepted.Todo, got) {
 		t.Errorf("accepted task with a fresh open PR: %+v (counts as open: %v)", got, triageCountsAsOpen(accepted.Todo, got))
@@ -271,7 +272,7 @@ func TestTriageWaitingForMergeUsesFreshMatchingPRFacts(t *testing.T) {
 	}
 
 	decision := withFacts()
-	decision.Supervision = &Supervision{State: reviewNeedsUser}
+	decision.Supervision = &Supervision{State: todobook.ReviewNeedsUser}
 	assertNotPR("owner review", decision, nil)
 	decision = withFacts()
 	decision.Ask = &todoAsk{TodoDecisionAsk: assistantwire.TodoDecisionAsk{Outcome: acceptance.OutcomeDecide}}
@@ -311,7 +312,7 @@ func TestTriageNeverShelvesAConcern(t *testing.T) {
 		t.Fatalf("a concern whose agent failed to start days ago: %+v", got)
 	}
 	accepted := concern
-	accepted.Supervision = &Supervision{State: reviewAccepted, Reviews: []TaskReview{{Verdict: reviewAccepted, At: old}}}
+	accepted.Supervision = &Supervision{State: todobook.ReviewAccepted, Reviews: []TaskReview{{Verdict: todobook.ReviewAccepted, At: old}}}
 	live := concern
 	live.Delivery = &stages.TodoDelivery{State: stages.DeliveryLive, At: old}
 	for name, c := range map[string]Todo{"accepted": accepted, "deployed": live} {
@@ -337,11 +338,11 @@ func TestPRFactsCannotReopenCompletedTasks(t *testing.T) {
 		rule                         string
 		open                         bool
 	}{
-		{"accepted", reviewAccepted, stages.DeliveryPR, "", false, ruleAccepted, false},
+		{"accepted", todobook.ReviewAccepted, stages.DeliveryPR, "", false, ruleAccepted, false},
 		{"deployed", "", stages.DeliveryLive, "", false, ruleFinishedUnseen, true},
 		{"closed", "", stages.DeliveryPR, "", true, ruleClosed, false},
 		{"unfinished PR", "", stages.DeliveryPR, "", false, rulePROpen, true},
-		{"accepted concern", reviewAccepted, stages.DeliveryPR, db.KindConcern, false, "", true},
+		{"accepted concern", todobook.ReviewAccepted, stages.DeliveryPR, db.KindConcern, false, "", true},
 		{"deployed concern", "", stages.DeliveryLive, db.KindConcern, false, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -139,7 +140,7 @@ func TestDecisionTextCardDelivery(t *testing.T) {
 			}
 			got := askOf(s, todo.ID)
 			if tc.status != http.StatusOK {
-				if !got.AcceptedAt.IsZero() || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+				if !got.AcceptedAt.IsZero() || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 					t.Fatalf("retryable refusal answered: %+v", got)
 				}
 				s.waitWorkEvents()
@@ -153,7 +154,7 @@ func TestDecisionTextCardDelivery(t *testing.T) {
 			if answer.Delivered != delivered {
 				t.Errorf("delivery response: %q, want %q", answer.Delivered, delivered)
 			}
-			if got.AcceptedAt.IsZero() || todoNow(s, todo.ID).Supervision.State == reviewNeedsUser {
+			if got.AcceptedAt.IsZero() || todoNow(s, todo.ID).Supervision.State == todobook.ReviewNeedsUser {
 				t.Fatalf("still waits: %+v", got)
 			}
 			if tc.name == "retryable refusal" && (got.Answer == nil || got.Answer.Delivery != decisionAnswerPending) {

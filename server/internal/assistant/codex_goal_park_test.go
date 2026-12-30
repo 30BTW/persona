@@ -3,6 +3,7 @@
 package assistant
 
 import (
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"testing"
 	"time"
@@ -15,8 +16,8 @@ func goalParkedTodo(t *testing.T, s *Service, id string) Todo {
 	t.Helper()
 	at := time.Now().UTC().Add(-time.Minute)
 	if _, _, err := s.updateSupervision(t.Context(), id, func(v *Supervision) bool {
-		v.State = reviewParked
-		v.Reviews = append(v.Reviews, TaskReview{At: at, Until: at.Add(time.Hour), Verdict: reviewParked, Parks: 1})
+		v.State = todobook.ReviewParked
+		v.Reviews = append(v.Reviews, TaskReview{At: at, Until: at.Add(time.Hour), Verdict: todobook.ReviewParked, Parks: 1})
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -29,7 +30,7 @@ func TestCodexGoalTurnDoesNotWakeParkedTask(t *testing.T) {
 	todo = goalParkedTodo(t, s, todo.ID)
 	s.taskWorking(t.Context(), "box", todo.Agents[0].SessionID, turns.StartRow{GoalTurn: true})
 	current := todoNow(s, todo.ID)
-	if current.Supervision.parking() == nil {
+	if current.Supervision.Parking() == nil {
 		t.Fatal("a Codex goal continuation cleared the supervisor's park")
 	}
 }
@@ -52,7 +53,7 @@ func TestOrdinaryTurnStillWakesParkedTask(t *testing.T) {
 	s, _, todo := newSupervisedService(t)
 	todo = goalParkedTodo(t, s, todo.ID)
 	s.taskWorking(t.Context(), "box", todo.Agents[0].SessionID, turns.StartRow{})
-	if current := todoNow(s, todo.ID); current.Supervision.parking() != nil {
+	if current := todoNow(s, todo.ID); current.Supervision.Parking() != nil {
 		t.Fatal("an ordinary Agent turn did not end the park")
 	}
 }

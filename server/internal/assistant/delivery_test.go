@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -130,7 +131,7 @@ func TestSupervisedUndeliveredTellsWhereItIsHeld(t *testing.T) {
 		t.Fatalf("message:\n%s", n)
 	}
 	now := todoNow(s, todo.ID)
-	if now.DoneAt != nil || now.Supervision.State == reviewPending || !now.Delivery.Held() {
+	if now.DoneAt != nil || now.Supervision.State == todobook.ReviewPending || !now.Delivery.Held() {
 		t.Fatalf("todo: %+v %+v", now.Supervision, now.Delivery)
 	}
 }
@@ -197,7 +198,7 @@ func TestDeliveryReplyDoesNotAdvanceExplicitCompletionMode(t *testing.T) {
 	const pr = "https://github.com/example/app/pull/12"
 	s.setTaskStage(ctx, task.ID, "review", pr)
 	before := todoNow(s, task.ID)
-	if before.hasTaskRuntime() || before.Stage != "review" {
+	if before.HasTaskRuntime() || before.Stage != "review" {
 		t.Fatalf("expected a task with a PR and no runtime report: phase=%q stage=%q", before.Phase, before.Stage)
 	}
 	s.advanceTaskReply(ctx, before, "box", "s1", "Deployed and verified.")

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/orphans"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -142,7 +143,7 @@ func completedWorkerSets(todos map[string]*Todo) map[string]workerCompletion {
 			continue
 		}
 		group := groups[parent]
-		if t.DoneAt == nil || t.StartError != "" || t.Supervision.state(*t) != reviewAccepted {
+		if t.DoneAt == nil || t.StartError != "" || t.Supervision.StateOf(*t) != todobook.ReviewAccepted {
 			group.incomplete = true
 		} else {
 			group.accepted = append(group.accepted, t.ID+"@"+t.DoneAt.UTC().Format(time.RFC3339Nano))
@@ -210,7 +211,7 @@ func (s *Service) orphanWatch(ctx context.Context, now time.Time) {
 			found[t.ID] = q
 		} else if orphaned {
 			if group := workers[t.ID]; !group.incomplete && len(group.accepted) > 0 && slices.ContainsFunc(t.Agents, func(a TodoAgent) bool {
-				return a.active() && a.Source == sourceLeader
+				return a.Active() && a.Source == sourceLeader
 			}) {
 				o = o.WithAcceptedWorkers(group.key(), i18n.T(s.botLang(ctx), "assistant-tasks.workers_accepted", i18n.Args{"count": len(group.accepted)}))
 			}
@@ -241,8 +242,8 @@ func (s *Service) orphanWatch(ctx context.Context, now time.Time) {
 // its agents: a worker gone during it is still an orphan, so the supervisor hears of it and can review findings that
 // went stale meanwhile (#15578).
 func orphanWaitsOnDecision(t Todo) bool {
-	switch t.Supervision.state(t) {
-	case reviewPending, reviewNeedsUser, reviewParked, reviewTimedOut, reviewClosing:
+	switch t.Supervision.StateOf(t) {
+	case todobook.ReviewPending, todobook.ReviewNeedsUser, todobook.ReviewParked, reviewTimedOut, reviewClosing:
 		return true
 	}
 	return false
@@ -251,7 +252,7 @@ func orphanWaitsOnDecision(t Todo) bool {
 // queuedStartWaits says whether a start still queued for t waits on purpose: as orphanWaitsOnDecision, and also while
 // the owner checks the result, when no start is due (#17090).
 func queuedStartWaits(t Todo) bool {
-	return orphanWaitsOnDecision(t) || t.Supervision.state(t) == reviewUserCheck
+	return orphanWaitsOnDecision(t) || t.Supervision.StateOf(t) == todobook.ReviewUserCheck
 }
 
 func queuedTaskOrphan(planID string, t PlanTask, now time.Time) (orphans.Observation, bool) {
@@ -271,7 +272,7 @@ func (s *Service) orphanSignal(t Todo) (superviseSignal, bool) {
 	if !ok || t.Supervision == nil || t.DoneAt != nil {
 		return superviseSignal{}, false
 	}
-	if st := t.Supervision.state(t); st == reviewTimedOut || st == reviewClosing {
+	if st := t.Supervision.StateOf(t); st == reviewTimedOut || st == reviewClosing {
 		return superviseSignal{}, false
 	}
 	return superviseSignal{Todo: t.ID, Kind: sigOrphaned, Key: o.Key(), Machine: o.Machine(), Session: o.Session(),

@@ -643,6 +643,6 @@ func waitOnPR(s *Service, id, pr string, since time.Time) {
 	s.todos.mu.Lock()
 	defer s.todos.mu.Unlock()
 	w := s.todos.todos[id]
-	w.Phase, w.runtimeAt = assistantwire.TaskPhaseWaiting, since
+	w.Phase, w.RuntimeAt = assistantwire.TaskPhaseWaiting, since
 	w.WaitState = &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Kind: "pr", Ref: pr}}
 }

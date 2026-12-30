@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
@@ -457,7 +458,7 @@ func (s *Service) deviceControlLadder(ctx context.Context, ix proto.Interaction)
 // openReviewID is t's id while its supervision review is open (neither accepted nor cancelled), else empty.
 func openReviewID(t Todo, found bool) string {
 	if found && t.Supervision != nil {
-		if state := t.Supervision.state(t); state != reviewAccepted && state != reviewCancelled {
+		if state := t.Supervision.StateOf(t); state != todobook.ReviewAccepted && state != todobook.ReviewCancelled {
 			return t.ID
 		}
 	}
@@ -543,7 +544,7 @@ func (s *Service) chainDeclines(ctx context.Context, ix proto.Interaction, self 
 	}
 	t, found := s.cardTask(ctx, ix)
 	return found && t.Supervision != nil && t.Supervision.Supervisor == self &&
-		t.Supervision.state(t) != reviewAccepted && t.Supervision.state(t) != reviewCancelled
+		t.Supervision.StateOf(t) != todobook.ReviewAccepted && t.Supervision.StateOf(t) != todobook.ReviewCancelled
 }
 
 // custodyReleaseTools are the tools that stop or close an agent: within the caller's own custody they are the

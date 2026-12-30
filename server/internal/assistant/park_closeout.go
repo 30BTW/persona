@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
@@ -28,23 +29,12 @@ const (
 	sigParkedSummary     = "parked_summary"
 )
 
-type automaticPark struct {
-	Dependency string    `json:"dependency"`
-	Turn       string    `json:"turn"`
-	Count      int       `json:"count"`
-	FirstAt    time.Time `json:"first_at"`
-	SummaryDay string    `json:"summary_day,omitempty"`
-	SummaryTo  string    `json:"summary_to,omitempty"`
-}
-
 var (
 	reportedWaitDeadline = taskapp.ReportedWaitDeadline
 	reportedTimedAction  = taskapp.ReportedTimedAction
 	reportedWaitIntent   = taskapp.ReportedWaitIntent
 )
-var closeoutSource = lazyre.New(`https?://[^\s<>"]+`)
 var closeoutPRWait = lazyre.New(`(?i)\b(review|reviews|re-review|merge|merging)\b`)
-var closeoutOwnPRWork = lazyre.New(`(?i)\b(?:my|our|own)\s+(?:(?:final|upstream)\s+)*(?:review|merge|merging)\b|\b(?:i|we)\s+(?:(?:will|must|need to|have to)\s+)?(?:review|merge|finish|complete|fix|test|verify|deploy)\b|\b(?:review|merge|merging)\s+by\s+(?:me|us)\b`)
 
 // The optional park line uses task_review's existing evidence contract, not another waiting schema.
 func closeoutPark(reply string, previous *TaskReview, now time.Time, loc *time.Location) (Parked, bool) {
@@ -62,7 +52,7 @@ func closeoutPark(reply string, previous *TaskReview, now time.Time, loc *time.L
 		return Parked{}, false
 	}
 	// Own unfinished work stays actionable even beside an upstream PR or a recorded receipt.
-	if closeoutOwnPRWork.MatchString(c.Waiting) ||
+	if todobook.CloseoutOwnPRWork.MatchString(c.Waiting) ||
 		containsAny(c.Waiting, []string{"等我", "待我", "由我", "我来", "自己复审", "自己评审", "自分で", "私が"}) { // i18n-ignore: literal Agent closeout inputs.
 		return Parked{}, false
 	}
@@ -114,24 +104,24 @@ func closeoutPark(reply string, previous *TaskReview, now time.Time, loc *time.L
 		// Reuse an inspected receipt only when this closeout explicitly names the same target and source.
 		if previous != nil && previous.Evidence != nil && previous.Reply == nil && previous.Decided == "" &&
 			closeoutBinds(c, artifacts, previous.Evidence) {
-			input.WaitingOn, input.Evidence = previous.WaitingOn, previous.Evidence.clone()
+			input.WaitingOn, input.Evidence = previous.WaitingOn, previous.Evidence.Clone()
 			if input.Evidence.Kind == "date" {
 				input.Until = previous.Until.Format(time.RFC3339)
 			}
-		} else if deployment := reportedDeploymentWait(c.Waiting); deployment != nil {
-			input.WaitingOn = parkExternalEvent
-			input.Evidence = &ParkEvidence{Kind: parkExternalEvent, Target: c.Waiting, Wake: c.Waiting,
+		} else if deployment := todobook.ReportedDeploymentWait(c.Waiting); deployment != nil {
+			input.WaitingOn = todobook.ParkExternalEvent
+			input.Evidence = &ParkEvidence{Kind: todobook.ParkExternalEvent, Target: c.Waiting, Wake: c.Waiting,
 				NextActor: nextActorExternal, Deploy: deployment}
 		} else if at, dated := reportedWaitDeadline(c.Waiting, now, loc); dated {
 			input.WaitingOn, input.Until = parkDate, at.Format(time.RFC3339)
 			input.Evidence = &ParkEvidence{Kind: "date", Target: c.Waiting, Wake: c.Waiting, NextActor: nextActorExternal}
 		} else if source := prSource; source != "" && upstreamCloseout(c.Waiting) {
 			// The PR is an external object, not proof that a reviewer was contacted.
-			input.WaitingOn = parkExternalEvent
+			input.WaitingOn = todobook.ParkExternalEvent
 			input.Evidence = &ParkEvidence{Kind: "external_event", Target: c.Waiting, URL: source, Wake: c.Waiting,
 				NextActor: nextActorExternal}
 		} else if externalCloseout(c.Waiting) {
-			source := strings.TrimRight(closeoutSource.FindString(c.Waiting), ".,;)")
+			source := strings.TrimRight(todobook.CloseoutSource.FindString(c.Waiting), ".,;)")
 			if source == "" {
 				for _, a := range artifacts {
 					if a.Kind != "build" && a.Kind != "url" {
@@ -156,7 +146,7 @@ func closeoutPark(reply string, previous *TaskReview, now time.Time, loc *time.L
 			if source == "" || parkwatch.ReviewURL(source) {
 				return Parked{}, false // review/contact evidence must not be invented from a PR link
 			}
-			input.WaitingOn = parkExternalEvent
+			input.WaitingOn = todobook.ParkExternalEvent
 			input.Evidence = &ParkEvidence{Kind: "external_event", Target: c.Waiting, URL: source, Wake: c.Waiting,
 				NextActor: nextActorExternal}
 		}
@@ -183,7 +173,7 @@ func upstreamCloseout(waiting string) bool {
 
 func closeoutPRSource(reply string) string {
 	var source string
-	for _, link := range closeoutSource.FindAllString(reply, -1) {
+	for _, link := range todobook.CloseoutSource.FindAllString(reply, -1) {
 		link = triageNormalizePRURL(strings.TrimRight(link, ".,;)]}`"))
 		if !parkwatch.ReviewURL(link) {
 			continue
@@ -202,14 +192,14 @@ func (s *Service) backfillCloseout(ctx context.Context, t Todo, lists machineSes
 	if t.Supervision == nil || t.DoneAt != nil {
 		return t, false
 	}
-	st := t.Supervision.state(t)
-	if st != "" && st != reviewRework {
+	st := t.Supervision.StateOf(t)
+	if st != "" && st != todobook.ReviewRework {
 		return t, false
 	}
 	waiting := t.Phase == assistantwire.TaskPhaseWaiting && t.WaitState != nil
 	externalWithoutURL := waiting && t.WaitState.WaitingOn == assistantwire.WaitExternal &&
-		!waitsForSupervisor(t, t.WaitState) && runtimeWaitSource(t, t.WaitState) == ""
-	if externalWithoutURL && taskReportedDoneProgress(t) && runtimeDeploymentWait(t.WaitState) == nil {
+		!waitsForSupervisor(t, t.WaitState) && todobook.RuntimeWaitSource(t, t.WaitState) == ""
+	if externalWithoutURL && taskReportedDoneProgress(t) && todobook.RuntimeDeploymentWait(t.WaitState) == nil {
 		return t, false
 	}
 	timedRuntimeWait := externalWithoutURL || waiting && t.WaitState.WaitingOn == assistantwire.WaitDate
@@ -219,7 +209,7 @@ func (s *Service) backfillCloseout(ctx context.Context, t Todo, lists machineSes
 			return t, false
 		}
 	}
-	agents = currentTaskAgents(agents, supersededAgents(t, agents))
+	agents = todobook.CurrentTaskAgents(agents, todobook.SupersededAgents(t, agents))
 	if current, changed := s.backfillStoppedWait(ctx, t, agents, now); changed {
 		return current, true
 	}
@@ -335,7 +325,7 @@ func closeoutBinds(c proto.Closeout, artifacts []proto.WorkArtifact, e *ParkEvid
 func automaticDependency(p Parked) string {
 	e := p.Evidence
 	parts := []string{e.Kind, e.URL}
-	if e.Kind == parkExternalEvent && e.URL == "" {
+	if e.Kind == todobook.ParkExternalEvent && e.URL == "" {
 		parts = append(parts, e.Target)
 	}
 	if e.Contact != nil {
@@ -360,7 +350,7 @@ func runtimeCloseoutPark(t Todo, now time.Time) (Parked, bool) {
 	if t.Phase != assistantwire.TaskPhaseWaiting || w == nil {
 		return Parked{}, false
 	}
-	if b := t.currentRuntimeBlock(); b != nil {
+	if b := t.CurrentRuntimeBlock(); b != nil {
 		_, checksTab := runtimeWaitPR(w.Target.Ref)
 		if b.Recheck || checksTab {
 			return Parked{}, false // the recorded recheck covers unsupported waits and checks
@@ -378,10 +368,10 @@ func runtimeCloseoutPark(t Todo, now time.Time) (Parked, bool) {
 		if waitsForSupervisor(t, w) {
 			return Parked{}, false
 		}
-		e.Kind = parkExternalEvent
-		e.Deploy = runtimeDeploymentWait(w)
-		e.URL = runtimeWaitSource(t, w)
-		if githubParkPRURL(e.URL) != "" && upstreamCloseout(w.Reason) {
+		e.Kind = todobook.ParkExternalEvent
+		e.Deploy = todobook.RuntimeDeploymentWait(w)
+		e.URL = todobook.RuntimeWaitSource(t, w)
+		if todobook.GithubParkPRURL(e.URL) != "" && upstreamCloseout(w.Reason) {
 			e.PREvent = prEventTerminalOrReview
 			// i18n-ignore: literal Agent merge-wait input.
 			if containsAny(strings.ToLower(w.Reason), []string{"merge", "合入", "合并", "マージ"}) {
@@ -395,13 +385,13 @@ func runtimeCloseoutPark(t Todo, now time.Time) (Parked, bool) {
 			// The runtime report names the wait. A timer can bring it back without claiming a provider subscription.
 			deadline := w.Until
 			if deadline.IsZero() {
-				if t.runtimeAt.IsZero() {
+				if t.RuntimeAt.IsZero() {
 					return Parked{}, false
 				}
-				deadline = t.runtimeAt.Add(stages.UnobservedWait)
+				deadline = t.RuntimeAt.Add(stages.UnobservedWait)
 			}
 			return Parked{Reason: clip(oneLine(w.Reason), 200), Until: deadline,
-				WaitingOn: parkExternalEvent, Evidence: e}, true
+				WaitingOn: todobook.ParkExternalEvent, Evidence: e}, true
 		}
 	default:
 		return Parked{}, false // an owner decision or an unresolved reference goes through supervision
@@ -426,7 +416,7 @@ func (s *Service) parkCloseout(ctx context.Context, t Todo, c proto.Session, now
 	}
 	var p Parked
 	var ok bool
-	if t.hasTaskRuntime() {
+	if t.HasTaskRuntime() {
 		p, ok = runtimeCloseoutPark(t, now)
 	} else {
 		_, reply, _ := s.triageRead(ctx, c.MachineID, c)
@@ -447,7 +437,7 @@ func (s *Service) parkCloseout(ctx context.Context, t Todo, c proto.Session, now
 		return false
 	}
 	target, err := s.resolveParkTarget(ctx, t, p.Evidence)
-	if t.hasTaskRuntime() && p.WaitingOn == parkExternalEvent && p.Evidence.URL == "" && parkwatch.SourceURL(p.Evidence.Target) {
+	if t.HasTaskRuntime() && p.WaitingOn == todobook.ParkExternalEvent && p.Evidence.URL == "" && parkwatch.SourceURL(p.Evidence.Target) {
 		// Even a timed recheck must not treat a link back to the task or its supervisor as an external source.
 		source := *p.Evidence
 		source.URL = p.Evidence.Target
@@ -464,7 +454,7 @@ func (s *Service) parkCloseout(ctx context.Context, t Todo, c proto.Session, now
 		if (t.PRURL != p.Evidence.URL && !slices.Contains(t.PRs, p.Evidence.URL)) || err != nil || excluded[taskapp.NormalizePRURL(p.Evidence.URL)] {
 			return false
 		}
-		fact := prFacts(t, p.Evidence.URL)
+		fact := todobook.PrFacts(t, p.Evidence.URL)
 		if fact == nil || fact.CheckedAt.After(now) || now.Sub(fact.CheckedAt) > triagePRStatusFreshFor {
 			s.retryCloseoutBackfill(t.ID)
 			return false
@@ -478,7 +468,7 @@ func (s *Service) parkCloseout(ctx context.Context, t Todo, c proto.Session, now
 	turn := c.MachineID + "/" + c.SessionID + "@" + c.UpdatedAt.UTC().Format(time.RFC3339Nano)
 	latest, present := s.session(ctx, c.MachineID, c.SessionID)
 	recoveredStop := false
-	if b := t.currentRuntimeBlock(); b != nil && t.WaitState != nil {
+	if b := t.CurrentRuntimeBlock(); b != nil && t.WaitState != nil {
 		sameAgent := b.Agent.MachineID == c.MachineID && b.Agent.SessionID == c.SessionID
 		if b.Closeout {
 			recoveredStop, _ = roundbind.CloseoutStop(sameAgent, b.Since, b.Rev, c.UpdatedAt, c.Rev, sameTurn(c, b.Since), "", false)
@@ -496,7 +486,7 @@ func (s *Service) parkCloseout(ctx context.Context, t Todo, c proto.Session, now
 		return verifyParkTarget(cur, target) == nil && s.investigationTransitionError(ctx, cur, cur.Supervision, p.Evidence) == nil
 	}, func(v *Supervision) bool {
 		cur, exists := s.todoNow(t.ID)
-		if !exists || cur.DoneAt != nil || v.state(cur) != "" && v.state(cur) != reviewRework || v.Waits != nil ||
+		if !exists || cur.DoneAt != nil || v.StateOf(cur) != "" && v.StateOf(cur) != todobook.ReviewRework || v.Waits != nil ||
 			!v.UpdatedAt.Equal(t.Supervision.UpdatedAt) ||
 			!sameTaskRuntime(cur, t) ||
 			cur.PRURL != t.PRURL || !slices.Equal(cur.PRs, t.PRs) ||
@@ -507,7 +497,7 @@ func (s *Service) parkCloseout(ctx context.Context, t Todo, c proto.Session, now
 			return false
 		}
 		if prWait {
-			fact := prFacts(cur, p.Evidence.URL)
+			fact := todobook.PrFacts(cur, p.Evidence.URL)
 			if fact == nil || fact.State != "open" || fact.Draft || fact.Conflicts ||
 				fact.CheckedAt.After(now) || now.Sub(fact.CheckedAt) > triagePRStatusFreshFor ||
 				dependency != automaticDependency(p)+"|"+fact.HeadOID+"|"+fact.Review+"|"+fact.Checks {
@@ -527,9 +517,9 @@ func (s *Service) parkCloseout(ctx context.Context, t Todo, c proto.Session, now
 				return changed
 			}
 		}
-		v.State, v.Waits = reviewParked, nil
-		v.Reviews = append(v.Reviews, TaskReview{At: now.UTC(), Verdict: reviewParked, By: "closeout",
-			Reason: p.Reason, Until: p.Until, WaitingOn: p.WaitingOn, Parks: a.Count, Evidence: p.Evidence, Automatic: &a, WaitReading: v.captureParkReading(p, nil)})
+		v.State, v.Waits = todobook.ReviewParked, nil
+		v.Reviews = append(v.Reviews, TaskReview{At: now.UTC(), Verdict: todobook.ReviewParked, By: "closeout",
+			Reason: p.Reason, Until: p.Until, WaitingOn: p.WaitingOn, Parks: a.Count, Evidence: p.Evidence, Automatic: &a, WaitReading: v.CaptureParkReading(p, nil)})
 		parked = true
 		return true
 	})
@@ -556,7 +546,7 @@ func (s *Service) automaticParkSummaryTo(ctx context.Context, cfg Settings, t To
 
 // One morning batch, starting the day after admission; never one immediate model wake per new park.
 func (s *Service) automaticParkSummary(ctx context.Context, t Todo, now time.Time) (superviseSignal, bool) {
-	r := t.Supervision.parking()
+	r := t.Supervision.Parking()
 	if t.DoneAt != nil || r == nil || r.Automatic == nil || !now.Before(r.Until) {
 		return superviseSignal{}, false
 	}
@@ -577,7 +567,7 @@ func (s *Service) automaticParksTold(ctx context.Context, list []superviseSignal
 			continue
 		}
 		_, _, err := s.updateSupervision(ctx, g.Todo, func(v *Supervision) bool {
-			r := v.parking()
+			r := v.Parking()
 			if r == nil || r.Automatic == nil || g.Key != g.At.Format(time.DateOnly)+"|"+r.Automatic.Dependency {
 				return false
 			}
@@ -593,11 +583,11 @@ func (s *Service) automaticParksTold(ctx context.Context, list []superviseSignal
 // A final blocked closeout is not an ordinary progress report. Recover its durable wait even when an earlier
 // progress report initialized runtime working. A settled helper does not prevent the primary's deployment wait.
 func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []proto.Session, now time.Time) (Todo, bool) {
-	if !t.hasTaskRuntime() || len(agents) == 0 || t.Supervision.Waits != nil {
+	if !t.HasTaskRuntime() || len(agents) == 0 || t.Supervision.Waits != nil {
 		return t, false
 	}
 	var primary proto.Session
-	gone := supersededAgents(t, agents)
+	gone := todobook.SupersededAgents(t, agents)
 	for _, a := range t.Agents {
 		if a.ReleasedAt != nil || a.DismissedAt != nil || gone[[2]string{a.MachineID, a.SessionID}] {
 			continue
@@ -622,18 +612,18 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 	if primary.SessionID == "" || primary.UpdatedAt.After(now) {
 		return t, false
 	}
-	if work := t.Supervision.ownerSessionWork(primary.MachineID, primary.SessionID); work != nil &&
+	if work := t.Supervision.OwnerSessionWork(primary.MachineID, primary.SessionID); work != nil &&
 		work.Instruction != nil && work.Instruction.NeedsReport {
 		return t, false // a verified new owner instruction needs the supervisor's disposition first
 	}
 	if t.WaitState != nil {
-		if runtimeDeploymentWait(t.WaitState) != nil && s.parkCloseout(ctx, t, primary, now) {
+		if todobook.RuntimeDeploymentWait(t.WaitState) != nil && s.parkCloseout(ctx, t, primary, now) {
 			current, _ := s.todoNow(t.ID)
 			return current, true
 		}
 		return t, false
 	}
-	if (t.Phase != assistantwire.TaskPhaseWorking && t.Phase != assistantwire.TaskPhaseReviewing) || !primary.UpdatedAt.After(t.runtimeAt) {
+	if (t.Phase != assistantwire.TaskPhaseWorking && t.Phase != assistantwire.TaskPhaseReviewing) || !primary.UpdatedAt.After(t.RuntimeAt) {
 		return t, false
 	}
 	_, reply, _ := s.triageRead(ctx, primary.MachineID, primary)
@@ -658,8 +648,8 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 					declaration += " commit " + artifact.Ref
 				}
 			} else if artifact.Kind == "pr" {
-				for _, raw := range closeoutSource.FindAllString(artifact.Ref, -1) {
-					if url := githubParkPRURL(strings.TrimRight(raw, ").,;")); strings.HasPrefix(url, "https://github.com/nwverse/persona/pull/") && slices.Contains(polledPRs(t), url) {
+				for _, raw := range todobook.CloseoutSource.FindAllString(artifact.Ref, -1) {
+					if url := todobook.GithubParkPRURL(strings.TrimRight(raw, ").,;")); strings.HasPrefix(url, "https://github.com/nwverse/persona/pull/") && slices.Contains(todobook.PolledPRs(t), url) {
 						declaration += " " + strings.Join(reportedDeploymentHead.FindAllString(artifact.Ref, -1), " ")
 						break
 					}
@@ -672,11 +662,11 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 	if d := reportedTaskDeploymentWait(t, declaration, now); d != nil && co.Unblock != stages.UnblockUser && !strings.HasSuffix(co.Waiting, "…") {
 		deploymentNote := " [wait until local_hub nwverse/persona contains commit " + d.Commit + "]"
 		reason := knowledge.ClipBytes(oneLine(co.Waiting), 600-len(deploymentNote)) + deploymentNote
-		candidate := &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Ref: d.Commit, Summary: clip(oneLine(co.Waiting), 200)}, Reason: reason, Until: primary.UpdatedAt.Add(reportedBlockRecheck)}
-		if runtimeDeploymentWait(candidate) == nil {
+		candidate := &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Ref: d.Commit, Summary: clip(oneLine(co.Waiting), 200)}, Reason: reason, Until: primary.UpdatedAt.Add(todobook.ReportedBlockRecheck)}
+		if todobook.RuntimeDeploymentWait(candidate) == nil {
 			candidate.Reason = deploymentNote
 		}
-		if runtimeDeploymentWait(candidate) != nil {
+		if todobook.RuntimeDeploymentWait(candidate) != nil {
 			wait, phase = candidate, assistantwire.TaskPhaseWaiting
 		}
 	}
@@ -689,7 +679,7 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 			phase = assistantwire.TaskPhaseWaiting
 		}
 	}
-	if old := t.currentRuntimeBlock(); old != nil {
+	if old := t.CurrentRuntimeBlock(); old != nil {
 		if wait == nil {
 			return t, false // the existing reported blocker already owns its reminder and deadline
 		}
@@ -697,7 +687,7 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 			wait.Until = old.Due
 		}
 	}
-	block, _ := newTaskRuntimeBlock(t, SessionRef{MachineID: primary.MachineID, SessionID: primary.SessionID}, wait, "", co.Waiting, primary.UpdatedAt)
+	block, _ := todobook.NewTaskRuntimeBlock(t, SessionRef{MachineID: primary.MachineID, SessionID: primary.SessionID}, wait, "", co.Waiting, primary.UpdatedAt)
 	block.Closeout = true
 	block.Rev = cmp.Or(primary.Rev, latest.Rev)
 	if err := s.recordTaskRuntimeReport(ctx, t, primary.MachineID, primary.SessionID, upReportBlocked, phase, wait, "", block, primary.UpdatedAt); err != nil {

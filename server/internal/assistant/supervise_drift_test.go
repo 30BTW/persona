@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -124,10 +125,10 @@ func newDriftTestLeaderServiceOn(t *testing.T, st Store, now time.Time) (*Servic
 	todo.Supervision.DoneWhen = []string{"Benchmark table covering p95 latency and RAM", "Clear recommendation with trade-offs"}
 	todo.Supervision.Round = 2
 	todo.Supervision.StalledReworkRounds = 2
-	todo.Supervision.State = reviewRework
+	todo.Supervision.State = todobook.ReviewRework
 	todo.Supervision.Reviews = []TaskReview{
-		{At: now.Add(-35 * time.Minute), Verdict: reviewRework, Round: 1, ReworkKind: reworkRepeatedError, Note: "Missing RAM numbers; script failed with 403"},
-		{At: now.Add(-15 * time.Minute), Verdict: reviewRework, Round: 2, ReworkKind: reworkRepeatedError, Note: "Still failing with same 403 error on scraping endpoint"},
+		{At: now.Add(-35 * time.Minute), Verdict: todobook.ReviewRework, Round: 1, ReworkKind: reworkRepeatedError, Note: "Missing RAM numbers; script failed with 403"},
+		{At: now.Add(-15 * time.Minute), Verdict: todobook.ReviewRework, Round: 2, ReworkKind: reworkRepeatedError, Note: "Still failing with same 403 error on scraping endpoint"},
 	}
 	putTodo(s, todo)
 	s.driftCheckNow = func() time.Time { return now }
@@ -761,7 +762,7 @@ func TestDriftCheckTriggerThresholds(t *testing.T) {
 		todo := Todo{
 			ID: "todo_fast", CreatedAt: now.Add(-10 * time.Minute),
 			Supervision: &Supervision{
-				Supervisor: "lead1", State: reviewPending, Round: 0,
+				Supervisor: "lead1", State: todobook.ReviewPending, Round: 0,
 			},
 		}
 		if ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}, now); ok {
@@ -773,9 +774,9 @@ func TestDriftCheckTriggerThresholds(t *testing.T) {
 		todo := Todo{
 			ID: "todo_parked_long", CreatedAt: now.Add(-3 * time.Hour), StageKind: "general",
 			Supervision: &Supervision{
-				Supervisor: "lead1", State: reviewPending, Round: 0,
+				Supervisor: "lead1", State: todobook.ReviewPending, Round: 0,
 				Reviews: []TaskReview{
-					{Verdict: reviewParked, At: now.Add(-2*time.Hour - 50*time.Minute), ParkEndedAt: now.Add(-5 * time.Minute)},
+					{Verdict: todobook.ReviewParked, At: now.Add(-2*time.Hour - 50*time.Minute), ParkEndedAt: now.Add(-5 * time.Minute)},
 				},
 			},
 		}
@@ -788,7 +789,7 @@ func TestDriftCheckTriggerThresholds(t *testing.T) {
 		todo := Todo{
 			ID: "todo_research", CreatedAt: now.Add(-32 * time.Minute), StageKind: "general",
 			Supervision: &Supervision{
-				Supervisor: "lead1", State: reviewPending, Round: 0,
+				Supervisor: "lead1", State: todobook.ReviewPending, Round: 0,
 			},
 		}
 		ok, reason := shouldTriggerDriftCheck(todo, nil, superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview}, now)
@@ -800,7 +801,7 @@ func TestDriftCheckTriggerThresholds(t *testing.T) {
 			ID: "todo_nodiff", CreatedAt: now.Add(-15 * time.Minute),
 			StageKind: "code", // explicit code stage still counts as no-diff when AutoReview reported whyNoChange
 			Supervision: &Supervision{
-				Supervisor: "lead1", State: reviewPending, Round: 1,
+				Supervisor: "lead1", State: todobook.ReviewPending, Round: 1,
 				AutoReview: &AutoReview{State: autoFailed, Round: 1, Error: whyNoChange},
 			},
 		}
@@ -813,7 +814,7 @@ func TestDriftCheckTriggerThresholds(t *testing.T) {
 			ID: "todo_clean_code", CreatedAt: now.Add(-60 * time.Minute),
 			PRURL: "https://github.com/example/repo/pull/1",
 			Supervision: &Supervision{
-				Supervisor: "lead1", State: reviewPending, Round: 1,
+				Supervisor: "lead1", State: todobook.ReviewPending, Round: 1,
 				AutoReview: &AutoReview{State: autoClean, Round: 1},
 			},
 		}
@@ -823,7 +824,7 @@ func TestDriftCheckTriggerThresholds(t *testing.T) {
 	})
 
 	t.Run("parked and needs_user states never trigger", func(t *testing.T) {
-		for _, st := range []string{reviewParked, reviewNeedsUser, reviewUserCheck, reviewAccepted, reviewCancelled} {
+		for _, st := range []string{todobook.ReviewParked, todobook.ReviewNeedsUser, todobook.ReviewUserCheck, todobook.ReviewAccepted, todobook.ReviewCancelled} {
 			todo := Todo{
 				ID: "todo_" + st, CreatedAt: now.Add(-2 * time.Hour),
 				Supervision: &Supervision{
@@ -847,7 +848,7 @@ func TestDriftCheckCodeStageExpectNowAndParkedReviewExclusion(t *testing.T) {
 		codeTodo := Todo{
 			ID: "todo_code_no_pr", CreatedAt: now.Add(-35 * time.Minute), StageKind: "code",
 			Supervision: &Supervision{
-				Supervisor: "lead1", State: reviewPending, Round: 0,
+				Supervisor: "lead1", State: todobook.ReviewPending, Round: 0,
 			},
 		}
 		failSupervisionIf(t, isNonCodeOrNoDiffPhase(codeTodo, nil), "StageKind=code without PR must not be misclassified as non_code_phase")
@@ -863,7 +864,7 @@ func TestDriftCheckCodeStageExpectNowAndParkedReviewExclusion(t *testing.T) {
 		execTodo := Todo{
 			ID: "todo_exec_no_pr", CreatedAt: now.Add(-35 * time.Minute),
 			Supervision: &Supervision{
-				Supervisor: "lead1", State: reviewPending, Round: 0,
+				Supervisor: "lead1", State: todobook.ReviewPending, Round: 0,
 			},
 		}
 		brief := &briefs.TaskBrief{WorkModeNow: assistantwire.WorkModeExecute}
@@ -877,7 +878,7 @@ func TestDriftCheckCodeStageExpectNowAndParkedReviewExclusion(t *testing.T) {
 		todo := Todo{
 			ID: "todo_expect_override", CreatedAt: now.Add(-50 * time.Minute), StageKind: "general",
 			Supervision: &Supervision{
-				Supervisor: "lead1", State: reviewPending, Round: 0, ExpectMinutes: 20,
+				Supervisor: "lead1", State: todobook.ReviewPending, Round: 0, ExpectMinutes: 20,
 			},
 		}
 		brief := &briefs.TaskBrief{ExpectNow: 60}
@@ -894,11 +895,11 @@ func TestDriftCheckCodeStageExpectNowAndParkedReviewExclusion(t *testing.T) {
 		todo := Todo{
 			ID: "todo_parked_reviews", CreatedAt: now.Add(-15 * time.Minute),
 			Supervision: &Supervision{
-				Supervisor: "lead1", State: reviewPending, Round: 0,
+				Supervisor: "lead1", State: todobook.ReviewPending, Round: 0,
 				Reviews: []TaskReview{
-					{At: now.Add(-12 * time.Minute), Verdict: reviewParked, ParkEndedAt: now.Add(-11 * time.Minute)},
-					{At: now.Add(-9 * time.Minute), Verdict: reviewParked, ParkEndedAt: now.Add(-8 * time.Minute)},
-					{At: now.Add(-5 * time.Minute), Verdict: reviewParked, ParkEndedAt: now.Add(-4 * time.Minute)},
+					{At: now.Add(-12 * time.Minute), Verdict: todobook.ReviewParked, ParkEndedAt: now.Add(-11 * time.Minute)},
+					{At: now.Add(-9 * time.Minute), Verdict: todobook.ReviewParked, ParkEndedAt: now.Add(-8 * time.Minute)},
+					{At: now.Add(-5 * time.Minute), Verdict: todobook.ReviewParked, ParkEndedAt: now.Add(-4 * time.Minute)},
 				},
 			},
 		}
@@ -1304,12 +1305,12 @@ func TestDriftCheckStaleQueuedClearingAndClearSitesAndInFlightRace(t *testing.T)
 
 		// 5. toolTaskReview verdict=accepted user_check=true early return
 		s5, _, todo5 := newDriftTestLeaderService(t, now)
-		todo5.Supervision.State = reviewPending
+		todo5.Supervision.State = todobook.ReviewPending
 		putTodo(s5, todo5)
 		seedRecord(s5, todo5.ID)
 		args, _ := json.Marshal(map[string]any{
 			"todo_id":    todo5.ID,
-			"verdict":    reviewAccepted,
+			"verdict":    todobook.ReviewAccepted,
 			"user_check": true,
 			"note":       "Ready for owner check",
 		})

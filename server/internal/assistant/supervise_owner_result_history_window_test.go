@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/convattention"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
@@ -101,7 +102,7 @@ func TestOwnerResultHistoryOlderThan32TurnsDurable(t *testing.T) {
 
 		st.itemCalls.Store(0)
 		if _, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 		})); err != nil {
 			t.Fatalf("visible reply 45 turns earlier must be found and accepted: %v", err)
 		}
@@ -130,7 +131,7 @@ func TestOwnerResultHistoryOlderThan32TurnsDurable(t *testing.T) {
 		seedDurableConversationSession(t, f, st, "server", todo.Origin, "h1", 201, 0, seq-1, items)
 
 		if _, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 		})); err != nil {
 			t.Fatalf("older visible reply must still accept when a newer wake for the same turn ended silently: %v", err)
 		}
@@ -205,7 +206,7 @@ func TestOwnerResultHistoryOlderThan32TurnsLogicalRetiredSegment(t *testing.T) {
 			}
 
 			if _, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-				"verdict": reviewAccepted,
+				"verdict": todobook.ReviewAccepted,
 			})); err != nil {
 				t.Fatalf("%s: expected acceptance, got err=%v", tc.name, err)
 			}
@@ -285,7 +286,7 @@ func TestOwnerResultHistoryOlderThan32TurnsLogicalRetiredSegment(t *testing.T) {
 		})
 
 		if _, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 		})); err != nil {
 			t.Fatalf("retired durable segment must be found even when active segment is live-only: %v", err)
 		}
@@ -345,7 +346,7 @@ func TestOwnerResultHistoryOlderThan32TurnsNonDurableFallbackAndEarlyStop(t *tes
 		servePagedHistory(f, todo.Origin, "node-h1", items, 0, &calls)
 
 		if _, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 		})); err != nil {
 			t.Fatalf("non-durable fallback must find reply 40 turns earlier: %v", err)
 		}
@@ -395,7 +396,7 @@ func TestOwnerResultHistoryOlderThan32TurnsNonDurableFallbackAndEarlyStop(t *tes
 		servePagedHistory(f, todo.Origin, "node-h1", items, 5, nil)
 
 		_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 		}))
 		assertOwnerResultRefused(t, s, todo.ID, err)
 	})
@@ -412,7 +413,7 @@ func TestOwnerResultHistoryOlderThan32TurnsRefusalInvariants(t *testing.T) {
 
 		st.itemCalls.Store(0)
 		_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 		}))
 		assertOwnerResultRefused(t, s, todo.ID, err)
 		// Only the 4 tail pages should be read via ConversationItems; durableComplete skips Phase 2B.
@@ -525,7 +526,7 @@ func TestOwnerResultHistoryOlderThan32TurnsRefusalInvariants(t *testing.T) {
 			seedDurableConversationSession(t, f, st, "server", todo.Origin, "h1", 220, 0, lastSeq, items)
 
 			_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-				"verdict": reviewAccepted,
+				"verdict": todobook.ReviewAccepted,
 			}))
 			assertOwnerResultRefused(t, s, todo.ID, err)
 		})

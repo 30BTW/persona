@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -45,7 +46,7 @@ func (s *Service) criterionEvidenceRefreshRoutes() {
 			apierr.Write(w, http.StatusBadRequest, errors.New("PR is not linked to this task"))
 			return
 		}
-		match := ciPRURL.FindStringSubmatch(in.URL)
+		match := todobook.CiPRURL.FindStringSubmatch(in.URL)
 		forge, supported := s.forge().(prStatusForge)
 		if match == nil || !supported {
 			apierr.Write(w, http.StatusServiceUnavailable, errors.New("PR status provider unavailable"))

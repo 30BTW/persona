@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -71,7 +72,7 @@ func (h todayHost) PublishToday(ctx context.Context, item assistantwire.FeedItem
 
 func (h todayHost) TodayLocal(ctx context.Context, conversation string, now time.Time) assistantwire.TodayBody {
 	s := h.s
-	body := assistantwire.TodayBody{Date: now.Format(dayLayout)}
+	body := assistantwire.TodayBody{Date: now.Format(todobook.DayLayout)}
 	since := feedwindow.DayStart(now).Add(-6 * time.Hour)
 	if done, err := s.feedItems(ctx, conversation, since); err == nil {
 		body.Done = feed.ClosedReceipts(done, now.Location(), func(id string) (*time.Time, bool) {
@@ -84,7 +85,7 @@ func (h todayHost) TodayLocal(ctx context.Context, conversation string, now time
 		slices.SortFunc(mine, func(a, b Todo) int { return a.CreatedAt.Compare(b.CreatedAt) })
 		lists := machineSessions{}
 		for _, t := range mine {
-			if t.Supervision.state(t) == reviewPending {
+			if t.Supervision.StateOf(t) == todobook.ReviewPending {
 				body.PendingReview = append(body.PendingReview, assistantwire.TodayTask{ID: wireids.TodoID(t.ID), Title: t.Title, At: taskapp.ReviewSince(t.Supervision.PendingSince, t.Supervision.UpdatedAt).In(now.Location())})
 				continue
 			}
@@ -107,13 +108,13 @@ func (h todayHost) TodayDue(ctx context.Context, conversation string, now time.T
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return nil, err
 	}
-	date := now.Format(dayLayout)
+	date := now.Format(todobook.DayLayout)
 	rows, err := s.todos.read(records.ForLiveWork(ctx), nil, func(t *Todo) bool {
-		if t.DoneAt != nil || t.Origin != "" || t.DueDate == "" && t.DueAt == nil || isAskTodo(t.ID) || t.isConcern() ||
+		if t.DoneAt != nil || t.Origin != "" || t.DueDate == "" && t.DueAt == nil || isAskTodo(t.ID) || t.IsConcern() ||
 			t.ConversationID != "" && t.ConversationID != conversation || workspaceHasTaskWork(*t, false) {
 			return false
 		}
-		return t.DueDate == date || t.DueAt != nil && t.DueAt.In(now.Location()).Format(dayLayout) == date
+		return t.DueDate == date || t.DueAt != nil && t.DueAt.In(now.Location()).Format(todobook.DayLayout) == date
 	})
 	if err != nil {
 		return nil, err

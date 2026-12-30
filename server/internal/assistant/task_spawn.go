@@ -74,7 +74,7 @@ func (s *Service) taskSpawn(ctx context.Context, machine, session string, args j
 	ceiling, source := s.callerCapabilityCeiling(ctx, machine, session)
 	assigned := false
 	for _, agent := range t.Agents {
-		if agent.MachineID == machine && agent.SessionID == session && agent.active() &&
+		if agent.MachineID == machine && agent.SessionID == session && agent.Active() &&
 			(agent.Source == "manual" || agent.Source == sourceLeader || agent.Source == sourceWorker) {
 			assigned = true
 		}
@@ -226,7 +226,7 @@ func (s *Service) spawnTask(ctx context.Context, machine, session string) (Todo,
 // layer verdict (#11999): display ancestry, titles and directories never decide it.
 func spawnedCaller(t Todo, machine, session string) bool {
 	for _, a := range t.Agents {
-		if a.MachineID == machine && a.SessionID == session && a.active() && a.Source == sourceSpawned {
+		if a.MachineID == machine && a.SessionID == session && a.Active() && a.Source == sourceSpawned {
 			return true
 		}
 	}

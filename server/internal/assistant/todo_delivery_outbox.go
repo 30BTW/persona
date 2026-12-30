@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/freshness"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -104,7 +105,7 @@ func (s *Service) outboxOwnsReviewWake(ctx context.Context, g superviseSignal) (
 		return false, nil
 	}
 	t, ok := s.todoNow(g.Todo)
-	if !ok || t.Supervision == nil || len(t.Supervision.Reviews) == 0 || t.Supervision.Reviews[len(t.Supervision.Reviews)-1].Verdict != reviewParked {
+	if !ok || t.Supervision == nil || len(t.Supervision.Reviews) == 0 || t.Supervision.Reviews[len(t.Supervision.Reviews)-1].Verdict != todobook.ReviewParked {
 		return false, nil
 	}
 	box, ok := s.todoOutbox()

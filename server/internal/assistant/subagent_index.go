@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -33,7 +34,7 @@ func (s *Service) ensureLegacySubagentsLoaded(ctx context.Context) {
 		legacy = append(legacy, legacySubagent{dt.Machine, dt.Session, dt.FromMachine, dt.FromSession, "", proto.SubagentOriginDispatch})
 	}
 	noteAgentSource := func(machine, session, source string) {
-		if machine != "" && session != "" && (source == "assistant_start" || source == sourceSpawned || source == sourceReview || source == "dispatched") {
+		if machine != "" && session != "" && (source == "assistant_start" || source == sourceSpawned || source == todobook.SourceReview || source == "dispatched") {
 			legacy = append(legacy, legacySubagent{machine, session, "", "", "", source})
 		}
 	}

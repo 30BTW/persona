@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 const (
@@ -17,7 +18,7 @@ const (
 )
 
 func parkFollowUpSignals(t Todo, now time.Time) []superviseSignal {
-	p := todoParking(t)
+	p := todobook.TodoParking(t)
 	if p != nil && p.AgentWait != nil && p.AgentWait.RefusalPending {
 		return []superviseSignal{{Todo: t.ID, Kind: sigParkedDue, Key: parkKey(p) + wakeRefusalSuffix}}
 	}
@@ -42,7 +43,7 @@ func parkFollowUpSignals(t Todo, now time.Time) []superviseSignal {
 		}
 	}
 	o := p.ExternalPR
-	if o != nil && o.Delivers && o.URL == externalParkPRURL(p) && o.State == "open" && o.HeadOID != "" && // its own PR
+	if o != nil && o.Delivers && o.URL == todobook.ExternalParkPRURL(p) && o.State == "open" && o.HeadOID != "" && // its own PR
 		o.CurrentHeadReviewed != nil && !*o.CurrentHeadReviewed && !o.ReadySince.IsZero() &&
 		o.CheckedAt.Sub(o.ReadySince) >= parkPRReviewAfter && !now.Before(o.CheckedAt) &&
 		now.Sub(o.CheckedAt) <= deployRecheck+time.Minute {
@@ -65,7 +66,7 @@ func (s *Service) parkedDueDelivered(ctx context.Context, list []superviseSignal
 			continue
 		}
 		_, _, err := s.updateSupervision(ctx, g.Todo, func(v *Supervision) bool {
-			p := v.parking()
+			p := v.Parking()
 			if p != nil && p.AgentWait != nil && p.AgentWait.RefusalPending && g.Key == parkKey(p)+wakeRefusalSuffix {
 				p.AgentWait.RefusalPending = false
 				return true

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"slices"
 	"strings"
 	"testing"
@@ -189,8 +190,8 @@ func TestSetupCountTrustIsStartsOfAKindAlreadyStarted(t *testing.T) {
 
 func setupReviewed(id string, daysAgo float64, change func(*Todo)) Todo {
 	t := Todo{ID: id, Title: id, Origin: "conv1", Delivery: &stages.TodoDelivery{State: stages.DeliveryLive},
-		Supervision: &Supervision{Supervisor: "conv1", DoneWhen: []string{"tests pass", "deployed"}, State: reviewAccepted,
-			Reviews: []TaskReview{{At: setupAt(daysAgo), Verdict: reviewAccepted, Checks: []ReviewCheck{
+		Supervision: &Supervision{Supervisor: "conv1", DoneWhen: []string{"tests pass", "deployed"}, State: todobook.ReviewAccepted,
+			Reviews: []TaskReview{{At: setupAt(daysAgo), Verdict: todobook.ReviewAccepted, Checks: []ReviewCheck{
 				{Criterion: "tests pass", Met: true, Evidence: "CI run"}, {Criterion: "deployed", Met: true, Evidence: "version page"}}}}}}
 	if change != nil {
 		change(&t)
@@ -214,7 +215,7 @@ func TestSetupCountRetiredReviewSampleRecommendation(t *testing.T) {
 		setupReviewed("t11", 1, func(t *Todo) { t.ReopenedAt = &reopened }),
 		setupReviewed("t12", 1, func(t *Todo) { // accepted after a rework: the judge closes only a first round
 			t.Supervision.Round = 1
-			t.Supervision.Reviews = append([]TaskReview{{At: setupAt(2), Verdict: reviewRework}}, t.Supervision.Reviews...)
+			t.Supervision.Reviews = append([]TaskReview{{At: setupAt(2), Verdict: todobook.ReviewRework}}, t.Supervision.Reviews...)
 		}),
 		setupReviewed("t13", 1, func(t *Todo) { t.Supervision.DoneWhen, t.Supervision.Reviews[0].Checks = nil, nil }),
 		{ID: "t14", Title: "unsupervised", Origin: "conv1"},

@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/direction/directiontest"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -294,7 +295,7 @@ func TestAssignedOutsideDirectionReviewFallsBackToMain(t *testing.T) {
 			e.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "worker01", Agent: "claude", Status: proto.StatusDone})
 			// This ledger predates assignment validation. The worker has finished and is waiting for review.
 			v, _, err := e.s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
-				v.Supervisor, v.SupervisorSource, v.State = direction, "explicit", reviewPending
+				v.Supervisor, v.SupervisorSource, v.State = direction, "explicit", todobook.ReviewPending
 				return true
 			})
 			if err != nil {
@@ -368,7 +369,7 @@ func TestOfflineAssignedSupervisorKeepsReview(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("assigning the offline conversation: %d %s", w.Code, w.Body)
 	}
-	if _, _, err := e.s.updateSupervision(t.Context(), task.ID, func(v *Supervision) bool { v.State = reviewPending; return true }); err != nil {
+	if _, _, err := e.s.updateSupervision(t.Context(), task.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true }); err != nil {
 		t.Fatal(err)
 	}
 	e.s.superviseWatch(t.Context(), time.Now())

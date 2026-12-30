@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -84,7 +85,7 @@ func TestCoreTaskMCPListMatchesTaskPages(t *testing.T) {
 		now := e.s.viewBook.Now()
 		ask := &acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: now, Reason: "Choose a layout"}
 		if _, _, err := e.s.updateSupervision(ctx, id, func(v *Supervision) bool {
-			v.State = reviewNeedsUser
+			v.State = todobook.ReviewNeedsUser
 			return true
 		}); err != nil {
 			t.Fatal(err)
@@ -189,14 +190,14 @@ func TestCoreTaskMCPWritesShareTheTodoLedger(t *testing.T) {
 	if _, err := e.s.reusableTodo(ctx, "owner", id, false); err != nil {
 		t.Fatalf("the creating chat cannot plan on the saved task: %v", err)
 	}
-	if p := todoNow(e.s, id).Supervision.parking(); p == nil || p.Until.IsZero() {
+	if p := todoNow(e.s, id).Supervision.Parking(); p == nil || p.Until.IsZero() {
 		t.Fatalf("task_create saved an unbounded external wait: %+v", p)
 	}
 	res = call("task_update", `{"id":"`+id+`","notes":"Ready to review","quiet":true,"waiting_on":""}`)
 	if out := taskMCPReply[assistantwire.TaskWriteReply](t, res).Task; !out.Quiet || out.ID != created.ID || out.Notes != "Ready to review" || taskMCPReply[struct{ Status string }](t, res).Status != "Not started" {
 		t.Fatalf("update receipt: %s", res.Content[0].Text)
 	}
-	if p := todoNow(e.s, id).Supervision.parking(); p != nil {
+	if p := todoNow(e.s, id).Supervision.Parking(); p != nil {
 		t.Fatalf("task_update left a stale recheck: %+v", p)
 	}
 	path := "/api/v1/tasks/" + id

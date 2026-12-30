@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
@@ -175,7 +176,7 @@ func TestScheduledTodoNoProgressReasonIsEvidence(t *testing.T) {
 			}
 			cur, _ := s.todoNow(todo.ID)
 			review := cur.Supervision.Reviews[len(cur.Supervision.Reviews)-1]
-			if review.Verdict != reviewNeedsUser || !strings.HasPrefix(review.Reason, second.Reason) ||
+			if review.Verdict != todobook.ReviewNeedsUser || !strings.HasPrefix(review.Reason, second.Reason) ||
 				strings.Contains(review.Note, "working normally") || !strings.Contains(review.Note, second.Reason) {
 				t.Fatalf("the owner's question or its note is not the evidence: %+v", review)
 			}
@@ -201,7 +202,7 @@ func TestScheduledTodoAskWaitsForTheFloor(t *testing.T) {
 		t.Fatalf("the first no-progress run did not tell the supervisor: %+v", got)
 	}
 	_, second := assessTodoRun(t, s, task.ID, nil)
-	if cur, _ = s.todoNow(todo.ID); second.NoProgress != 2 || cur.Supervision.State == reviewNeedsUser {
+	if cur, _ = s.todoNow(todo.ID); second.NoProgress != 2 || cur.Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatalf("a 90-minute task went to the owner after two short windows: %+v %+v", second, cur.Supervision)
 	}
 	if supervisepure.SpinAfter(90) != 135*time.Minute || s.scheduleAskAfter(cur) != 135*time.Minute {
@@ -213,7 +214,7 @@ func TestScheduledTodoAskWaitsForTheFloor(t *testing.T) {
 	sc.Tasks[sc.IndexLocked(task.ID)].TodoProgress.Since = time.Now().Add(-136 * time.Minute)
 	sc.Mu.Unlock()
 	_, third := assessTodoRun(t, s, task.ID, nil)
-	if cur, _ = s.todoNow(todo.ID); third.NoProgress != 3 || cur.Supervision.State != reviewNeedsUser {
+	if cur, _ = s.todoNow(todo.ID); third.NoProgress != 3 || cur.Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("a stall past the floor did not reach the owner: %+v %+v", third, cur.Supervision)
 	}
 }
@@ -313,7 +314,7 @@ func TestScheduledTodoCheckDecisionGoesToSupervisor(t *testing.T) {
 			if got := sentToAgent(f)[sent:]; len(got) != 0 {
 				t.Fatalf("the owner's answer to the check went to the Agent at work: %q", got)
 			}
-			if st := todoNow(s, todo.ID).Supervision.State; st == reviewNeedsUser {
+			if st := todoNow(s, todo.ID).Supervision.State; st == todobook.ReviewNeedsUser {
 				t.Fatal("the to-do still waits on the owner")
 			}
 			s.supervise.mu.Lock()
@@ -367,7 +368,7 @@ func TestScheduledTodoCheckDecisionToldGoesToSupervisor(t *testing.T) {
 			if ok, err := s.decisionTold(ctx, todo.ID, label, ag.MachineID, ag.SessionID, label); err != nil || !ok {
 				t.Fatalf("the owner's answer was not taken: %v %v", ok, err)
 			}
-			if st := todoNow(s, todo.ID).Supervision.State; st == reviewNeedsUser {
+			if st := todoNow(s, todo.ID).Supervision.State; st == todobook.ReviewNeedsUser {
 				t.Fatal("the to-do still waits on the owner")
 			}
 			s.supervise.mu.Lock()

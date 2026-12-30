@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"slices"
 	"strconv"
 	"strings"
@@ -71,8 +72,8 @@ func placeholderEligibleTodo(t Todo) bool {
 	if t.Phase == assistantwire.TaskPhaseWaiting {
 		return false
 	}
-	switch v.state(t) {
-	case "", reviewRework:
+	switch v.StateOf(t) {
+	case "", todobook.ReviewRework:
 	default:
 		return false // waiting for review, the owner, user_check, parked, timeout or terminal: do not auto-resume
 	}
@@ -136,14 +137,14 @@ func (s *Service) placeholderTargetState(ctx context.Context, t Todo, last proto
 	if !reached {
 		return proto.Session{}, placeholderDefer
 	}
-	gone := supersededAgents(t, fresh)
+	gone := todobook.SupersededAgents(t, fresh)
 	expected := 0
 	for _, a := range t.Agents {
-		if a.active() && !gone[[2]string{a.MachineID, a.SessionID}] {
+		if a.Active() && !gone[[2]string{a.MachineID, a.SessionID}] {
 			expected++
 		}
 	}
-	active := s.proveStoppedAgents(ctx, t, currentTaskAgents(fresh, gone))
+	active := s.proveStoppedAgents(ctx, t, todobook.CurrentTaskAgents(fresh, gone))
 	if expected == 0 || len(active) != expected {
 		return proto.Session{}, placeholderDefer
 	}

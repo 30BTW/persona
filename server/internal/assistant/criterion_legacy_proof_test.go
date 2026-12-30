@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -29,7 +30,7 @@ func TestCriterionLegacyEvidenceWithoutRevisionNeverExpires(t *testing.T) {
 		{"unversioned file", []assistantwire.CriterionArtifact{{Kind: assistantwire.CriterionArtifactKindFile, Path: "/tmp/report.html", Stale: true}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			task := Todo{criterionObservations: []assistantwire.CriterionArtifact{
+			task := Todo{CriterionObservations: []assistantwire.CriterionArtifact{
 				{Kind: assistantwire.CriterionArtifactKindPr, URL: ref, CurrentHeadOid: "new-head", ObservedState: "review", ObservedAt: at.Format(time.RFC3339Nano), VersionChangedAt: at.Format(time.RFC3339Nano)},
 				{Kind: assistantwire.CriterionArtifactKindDeploy, CurrentBuild: "new-build", ObservedState: "not_in", ObservedAt: at.Format(time.RFC3339Nano), VersionChangedAt: at.Format(time.RFC3339Nano)},
 			}}
@@ -57,9 +58,9 @@ func TestCriterionMergedReferenceWithCheckedMergeCommitRemainsMet(t *testing.T) 
 		checks := completeReviewChecks(task)
 		checks[1].Evidence = "Both PRs merged; checked merge commit is in old-build; screenshot reviewed"
 		checks[1].Artifacts = []assistantwire.CriterionArtifact{{Kind: assistantwire.CriterionArtifactKindPr, URL: reference, HeadOid: merge}, {Kind: assistantwire.CriterionArtifactKindImage, Path: "/tmp/preview.png", MachineID: "box"}}
-		v.applyChecks(checks, at, "supervisor:conv1")
-		v.State = reviewUserCheck
-		v.Reviews = []TaskReview{{At: at, Verdict: reviewAccepted, Checks: checks}}
+		v.ApplyChecks(checks, at, "supervisor:conv1")
+		v.State = todobook.ReviewUserCheck
+		v.Reviews = []TaskReview{{At: at, Verdict: todobook.ReviewAccepted, Checks: checks}}
 		return true
 	})
 	if err != nil {

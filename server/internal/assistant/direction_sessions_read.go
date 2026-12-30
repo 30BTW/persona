@@ -92,7 +92,7 @@ func (s *Service) serveDirectionRead(w http.ResponseWriter, r *http.Request) {
 	dirs := tb.resolveEffectiveDirections(all, s.directionNames(ctx, cfg, titles, true))
 	out := convpins.NewDirectionRead(id, record.ShownName(titles[id].Title(), projects, projectsOK), record.Project, record.EndedAt, record.Notes, record.NotesAt, record.AutoReviewPolicy, record.Progress, []directionSession{})
 	for _, row := range tb.todos {
-		if dirs[row.ID] == id && (row.CancelledAt != nil || row.DoneAt != nil && row.closedForGood()) {
+		if dirs[row.ID] == id && (row.CancelledAt != nil || row.DoneAt != nil && row.ClosedForGood()) {
 			out.AddEnded(row.ID, row.Title, row.DoneAt, row.CancelledAt, row.Cancelled())
 		}
 	}
@@ -512,7 +512,7 @@ func (s *Service) toolDirectionGet(ctx context.Context, self string, args json.R
 	dirs := tb.resolveEffectiveDirections(all, names)
 	var ids []string
 	for _, t := range all {
-		if dirs[t.ID] == id && !t.closedForGood() && !t.Cancelled() {
+		if dirs[t.ID] == id && !t.ClosedForGood() && !t.Cancelled() {
 			ids = append(ids, t.ID)
 		}
 	}

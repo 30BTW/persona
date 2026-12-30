@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -220,7 +221,7 @@ func TestAgentCardSupervisionDefaultMainOnly(t *testing.T) {
 	openTask("Main->Lead task", "conv1", "lead1", "main-lead-worker", "manual", "")
 	openTask("Side task", "side1", "side1", "side-worker", "manual", "")
 	closedMainTodo := openTask("Done main", "conv1", "conv1", "closed-main-worker", "manual", "")
-	if _, _, err := e.s.updateSupervision(ctx, closedMainTodo.ID, func(v *Supervision) bool { v.State = reviewAccepted; return true }); err != nil {
+	if _, _, err := e.s.updateSupervision(ctx, closedMainTodo.ID, func(v *Supervision) bool { v.State = todobook.ReviewAccepted; return true }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.s.autoDoneTodo(ctx, closedMainTodo.ID, "accepted", time.Now().UTC()); err != nil {

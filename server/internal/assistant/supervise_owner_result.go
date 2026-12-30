@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/convattention"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"slices"
 	"strings"
 	"time"
@@ -86,7 +87,7 @@ func (s *Service) ownerResultRelayTurn(ctx context.Context, to string, msg relay
 func (s *Service) checkOwnerResultBeforeAccept(ctx context.Context, self string, t Todo, in conclusionInput) (*ownerResultDelivery, error) {
 	// A selected option in the current review is an owner action. An expired, superseded or previous
 	// decision does not establish that the owner settled the current result.
-	if r := triageLatestReview(t.Supervision); r != nil && r.Verdict == reviewNeedsUser {
+	if r := triageLatestReview(t.Supervision); r != nil && r.Verdict == todobook.ReviewNeedsUser {
 		if a, ok := s.accept.Ask(t.ID); ok && a.IsDecision() && a.OutsideID == "" && !a.ByDefault &&
 			!a.Superseded && !a.AcceptedAt.IsZero() && !a.AskedAt.Before(r.At) && !a.Stale(taskFacts(t)) &&
 			(a.OptionTaken || a.Chosen == "" && a.Response == "" && a.AgentReply == nil) {
@@ -113,7 +114,7 @@ func (s *Service) checkOwnerResultBeforeAccept(ctx context.Context, self string,
 	if !p.Tasks[i].Readonly || (!p.Tasks[i].UserRequested && !p.Tasks[i].OwnerDelivery && t.Audience != db.AudienceHuman) {
 		return nil, nil
 	}
-	if state := t.Supervision.state(t); state == reviewUserCheck || state == reviewNeedsUser {
+	if state := t.Supervision.StateOf(t); state == todobook.ReviewUserCheck || state == todobook.ReviewNeedsUser {
 		return nil, errOwnerResultNeedsReview
 	}
 	if t.Audience == db.AudienceAutonomous {
@@ -154,12 +155,12 @@ func (s *Service) ownerResultDelivery(ctx context.Context, self string, t Todo, 
 	}
 	turn, _, _ := s.tasks.turns.Lookup(ctx, t.ID)
 	agents, gone, archived, ok := s.ownerResultAgents(ctx, t, turn)
-	if !ok || !s.taskAgentsSettledCurrent(t, s.proveStoppedAgents(ctx, t, currentTaskAgents(agents, gone)), gone) {
+	if !ok || !s.taskAgentsSettledCurrent(t, s.proveStoppedAgents(ctx, t, todobook.CurrentTaskAgents(agents, gone)), gone) {
 		return nil
 	}
 	delivery.archived = archived
 	var resultTurnEnd time.Time
-	for _, agent := range currentTaskAgents(agents, gone) {
+	for _, agent := range todobook.CurrentTaskAgents(agents, gone) {
 		proof, isArchived := archived[SessionRef{MachineID: agent.MachineID, SessionID: agent.SessionID}]
 		if s.devs != nil && !isArchived {
 			// The final guard reads the same raw inventory, without the app's state decorations.
@@ -211,10 +212,10 @@ func (s *Service) ownerResultAgents(ctx context.Context, t Todo, turn turns.Task
 	agents []proto.Session, gone map[[2]string]bool, archived map[SessionRef]ownerResultArchivedProof, ok bool,
 ) {
 	agents = s.taskAgents(ctx, t)
-	gone = supersededAgents(t, agents)
+	gone = todobook.SupersededAgents(t, agents)
 	for _, link := range t.Agents {
 		key := [2]string{link.MachineID, link.SessionID}
-		if !link.active() || gone[key] {
+		if !link.Active() || gone[key] {
 			continue
 		}
 		listed := slices.ContainsFunc(agents, func(row proto.Session) bool {
@@ -706,7 +707,7 @@ func (d *ownerResultDelivery) current(s *Service, t Todo) bool {
 	if (t.Supervision == nil) != (d.task.Supervision == nil) || t.Supervision != nil && t.Supervision.Round != d.task.Supervision.Round {
 		return false
 	}
-	if state := t.Supervision.state(t); state == reviewUserCheck || state == reviewNeedsUser {
+	if state := t.Supervision.StateOf(t); state == todobook.ReviewUserCheck || state == todobook.ReviewNeedsUser {
 		return false
 	}
 	for _, observed := range d.agents {

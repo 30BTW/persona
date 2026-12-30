@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -73,7 +74,7 @@ func TestSupervisorReviewKeepsOwnerResultOpen(t *testing.T) {
 			if err != nil || strings.Contains(details, "audience: "+todo.Audience) != hasAudience {
 				t.Fatalf("todo_get has the wrong audience for %q: %s (%v)", todo.Audience, details, err)
 			}
-			fields := map[string]any{"todo_id": todo.ID, "verdict": reviewAccepted, "note": investigationAnswer, "outcome": tc.outcome}
+			fields := map[string]any{"todo_id": todo.ID, "verdict": todobook.ReviewAccepted, "note": investigationAnswer, "outcome": tc.outcome}
 			_, err = runJSON(t, s, self, "task_review", fields)
 			if !tc.blocked {
 				if err != nil || todoNow(s, todo.ID).DoneAt == nil {
@@ -93,7 +94,7 @@ func TestSupervisorReviewKeepsOwnerResultOpen(t *testing.T) {
 				t.Fatal("a failed delivery must not ask the owner to pass it")
 			}
 			if tc.inboxKind == KindMention || tc.outcome == acceptance.OutcomeCannot {
-				reviewTask(t, s, todo.ID, map[string]any{"verdict": reviewNeedsUser, "why_owner": "priority",
+				reviewTask(t, s, todo.ID, map[string]any{"verdict": todobook.ReviewNeedsUser, "why_owner": "priority",
 					"reason": "Is a second comparison needed?", "recommend": "Keep the result"})
 				ask, ok := s.todoAsks(ctx)[todo.ID]
 				if !ok || ask.Outcome != acceptance.OutcomeDecide || todoNow(s, todo.ID).DoneAt != nil {
@@ -116,7 +117,7 @@ func TestSupervisorReviewKeepsOwnerResultOpen(t *testing.T) {
 			}
 			current = todoNow(s, todo.ID)
 			ask, ok := s.accept.Ask(todo.ID)
-			if current.DoneAt != nil || current.Supervision.State != reviewUserCheck || !ok || !ask.AcceptedAt.IsZero() {
+			if current.DoneAt != nil || current.Supervision.State != todobook.ReviewUserCheck || !ok || !ask.AcceptedAt.IsZero() {
 				t.Fatalf("expected open owner verification: state=%s ask=%v open=%v", current.Supervision.State, ok, current.DoneAt == nil)
 			}
 			if _, ok := s.todoAsks(ctx)[todo.ID]; !ok {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/identity"
 	"net/http"
@@ -135,7 +136,7 @@ func (s *Service) checkDeployed(ctx context.Context, pr string) deployResult {
 
 // Closeouts also check upstream merge status when a running-build receipt already proves deployment.
 func (s *Service) checkPRDeployment(ctx context.Context, pr string, checkMerge bool) deployResult {
-	m := ciPRURL.FindStringSubmatch(pr)
+	m := todobook.CiPRURL.FindStringSubmatch(pr)
 	if m == nil {
 		return deployResult{State: stages.DeployUnverified}
 	}
@@ -324,7 +325,7 @@ func (r deployResult) mergeKnown(previouslyMerged bool) bool {
 }
 
 func (s *Service) knownDeployMerge(ctx context.Context, t Todo, pr string) bool {
-	if facts := prFacts(t, pr); facts != nil && facts.State == "merged" {
+	if facts := todobook.PrFacts(t, pr); facts != nil && facts.State == "merged" {
 		return true
 	}
 	st, _ := s.stages().Of(ctx, t.ID)
@@ -433,7 +434,7 @@ func (s *Service) sweepDeploys(now time.Time) {
 		}
 		w := *stage.Deploy
 		t, ok := s.todoNow(id)
-		if ok && t.DoneAt == nil && t.hasTaskRuntime() {
+		if ok && t.DoneAt == nil && t.HasTaskRuntime() {
 			continue // sweepPRs records observations for structured tasks
 		}
 		if !ok || now.Sub(w.Since) > deployWatchMost {
@@ -458,7 +459,7 @@ func (s *Service) sweepDeploys(now time.Time) {
 		case r.State == stages.DeployUnverified:
 			s.stages().Unwatch(ctx, id, w.Since) // nothing to check it against any more: left as it is
 		default:
-			facts := prFacts(t, w.PR)
+			facts := todobook.PrFacts(t, w.PR)
 			w.Merged = r.mergeKnown(w.Merged || w.State == stages.DeployOut || facts != nil && facts.State == "merged")
 			w.Hub, w.State, w.CheckedAt = cmp.Or(r.Hub, hub), r.State, now
 			s.stages().RenewWatch(ctx, id, w)
@@ -481,7 +482,7 @@ func (s *Service) sweepPRs(ctx context.Context, now time.Time, hub string, watch
 		return
 	}
 	for _, t := range s.todosWhere(ctx, "*", func(t *Todo) bool { return t.DoneAt == nil && !t.Cancelled() }) {
-		structured := t.hasTaskRuntime()
+		structured := t.HasTaskRuntime()
 		urls := []string{t.PRURL}
 		if structured {
 			if t.PRURL == "" && len(t.PRs) == 0 && t.Delivery == nil {
@@ -520,7 +521,7 @@ func (s *Service) sweepDeliveryPR(ctx context.Context, t Todo, pr, hub string, n
 		return
 	}
 	r := s.checkDeployed(ctx, pr)
-	if t.hasTaskRuntime() {
+	if t.HasTaskRuntime() {
 		if err := s.applyRuntimeDeploy(ctx, t, pr, r, now); err != nil {
 			s.logf("task %s: keep deployment observation: %v", t.ID, err)
 			return
@@ -534,7 +535,7 @@ func (s *Service) sweepDeliveryPR(ctx context.Context, t Todo, pr, hub string, n
 	seen.hub, seen.state, seen.at, seen.deployPR = hub, r.State, now, pr
 	probe.seen[key] = seen
 	probe.mu.Unlock()
-	if t.hasTaskRuntime() {
+	if t.HasTaskRuntime() {
 		return
 	}
 	switch r.State {

@@ -249,7 +249,7 @@ func (s *Service) sessionTaskSpaceRoot(machine, only string) *fleetinventory.Tas
 	s.todos.mu.RLock()
 	for _, todo := range s.todos.todos {
 		for _, agent := range todo.Agents {
-			if agent.active() {
+			if agent.Active() {
 				roots.Record(agent.MachineID, agent.SessionID, agent.Source, todo.ID, agent.Via, todo.DoneAt != nil)
 			}
 		}

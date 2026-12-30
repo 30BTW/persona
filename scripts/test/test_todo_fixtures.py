@@ -174,7 +174,8 @@ def go_json_names(path, struct):
 
 def row_keys():
     """Every field GET /api/v1/todos may write on a row: Todo's and those listedTodo adds (ask, decision_review, ...)."""
-    return go_json_names(ASSISTANT / "todos.go", "Todo") | go_json_names(ASSISTANT / "todo_ask.go", "listedTodo")
+    return (go_json_names(ASSISTANT / "task" / "book" / "todos.go", "Todo")
+            | go_json_names(ASSISTANT / "todo_ask.go", "listedTodo"))
 
 
 def line_keys():

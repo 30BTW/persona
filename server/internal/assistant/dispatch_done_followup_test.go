@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -87,7 +88,7 @@ func TestDoneAgentFollowupAfterUserCheckAndSendTask(t *testing.T) {
 		t.Fatalf("scope expansion failed: %v %s", refused, got)
 	}
 	cur := todoNow(s, todo.ID)
-	if cur.Supervision.state(cur) == reviewUserCheck || len(cur.Supervision.DoneWhen) != len(criteria) {
+	if cur.Supervision.StateOf(cur) == todobook.ReviewUserCheck || len(cur.Supervision.DoneWhen) != len(criteria) {
 		t.Fatalf("not reopened: %+v", cur)
 	}
 	startsBefore := len(f.started())

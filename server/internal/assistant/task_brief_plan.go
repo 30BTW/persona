@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchmatch"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
@@ -133,7 +134,7 @@ func (s *Service) takeOver(ctx context.Context, conversation string, t *PlanTask
 			t.ReadonlyOwnerApproved = s.freshReadonlyContinuation(ctx, taskapp.AuditedStartMachine(ctx), conversation, todo, t)
 			if !t.ReadonlyOwnerApproved {
 				s.observeReadonlyGuard(todo, conversation)
-				return i18n.Err(dispatchmatch.ReadonlyScopeOwnerErrorKey(todo.closedForGood()), i18n.Args{"todo": id})
+				return i18n.Err(dispatchmatch.ReadonlyScopeOwnerErrorKey(todo.ClosedForGood()), i18n.Args{"todo": id})
 			}
 		}
 	} else if err != nil {
@@ -177,7 +178,7 @@ func (s *Service) freshReadonlyContinuation(ctx context.Context, machine, conver
 		return false
 	}
 	_, stopped, listed, err := s.todoAgentStopPresenceRow(ctx, pred.agent)
-	return taskapp.ReadonlyContinuationMode(listed && stopped && err == nil && !todoHasActiveAgent(todo),
+	return taskapp.ReadonlyContinuationMode(listed && stopped && err == nil && !todobook.TodoHasActiveAgent(todo),
 		pred.agent.MachineID == t.Machine, s.planSupervisorOrchestrates(ctx, machine, conversation, []PlanTask{*t}), s.trustedInternalCaller(ctx, machine, conversation))
 }
 
@@ -215,7 +216,7 @@ func (s *Service) planBriefsFromOrigin(ctx context.Context, machine, conversatio
 				return fmt.Errorf("task %d: the scope of %s changed; read its brief and plan the continuation again", i+1, prev.ID)
 			}
 			if contract.ChangesFrom(brief) != (briefs.TaskContract{}) {
-				return dispatchmatch.ContinuationContractError(i+1, prev.ID, true, prev.closedForGood())
+				return dispatchmatch.ContinuationContractError(i+1, prev.ID, true, prev.ClosedForGood())
 			}
 			// Its own prompt stays its own; what done means is the brief's, as its scope changes left it.
 			// A continuation of an automatic brief keeps its current estimate. A manual or legacy brief becomes
@@ -243,7 +244,7 @@ func (s *Service) planBriefsFromOrigin(ctx context.Context, machine, conversatio
 		if current, ok := s.tbriefs.CommittedOfTodo(s, t.ReuseTodo); ok {
 			if contract.ChangesFrom(current) != (briefs.TaskContract{}) {
 				reused, _ := s.todoNow(t.ReuseTodo)
-				return dispatchmatch.ContinuationContractError(i+1, t.ReuseTodo, false, reused.closedForGood())
+				return dispatchmatch.ContinuationContractError(i+1, t.ReuseTodo, false, reused.ClosedForGood())
 			}
 			rec.TaskContract = briefs.TaskContract{WorkMode: current.WorkModeNow, CompletionMode: current.CompletionModeNow, WorkModeDeclared: current.WorkModeWasDeclared()}
 		} else {

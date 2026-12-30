@@ -14,6 +14,7 @@ import (
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -46,12 +47,12 @@ func (s *Service) findPlanParents(ctx context.Context, machine, self string, tas
 	var recentTodos []Todo
 	s.todos.mu.RLock()
 	for key, tid := range s.todos.activeBySession {
-		if t := s.todos.todos[tid]; t != nil && (t.DoneAt == nil || t.followUpStartFailed()) {
+		if t := s.todos.todos[tid]; t != nil && (t.DoneAt == nil || t.FollowUpStartFailed()) {
 			openAgents[key] = true
 		}
 	}
 	for id, todo := range s.todos.todos {
-		if todo.DoneAt != nil && !todo.failedStart() {
+		if todo.DoneAt != nil && !todo.FailedStart() {
 			for _, a := range todo.Agents {
 				if a.DismissedAt == nil && a.StartError == "" && a.MachineID != "" && a.SessionID != "" {
 					if key := [2]string{a.MachineID, a.SessionID}; todo.DoneAt.After(latestDone[key]) {
@@ -70,7 +71,7 @@ func (s *Service) findPlanParents(ctx context.Context, machine, self string, tas
 		}
 		if owned {
 			matchIDs = append(matchIDs, id)
-			if todo.DoneAt != nil && !todo.failedStart() && todo.Supervision != nil && todo.Supervision.state(*todo) == reviewAccepted && now.Sub(*todo.DoneAt) <= dispatchRecentClose {
+			if todo.DoneAt != nil && !todo.FailedStart() && todo.Supervision != nil && todo.Supervision.StateOf(*todo) == todobook.ReviewAccepted && now.Sub(*todo.DoneAt) <= dispatchRecentClose {
 				recentTodos = append(recentTodos, book[id])
 			}
 		}

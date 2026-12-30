@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
@@ -35,7 +36,7 @@ func (s *Service) snapshotOpenTodos(ctx context.Context, web string) ([]prompts.
 		case asked[t.ID]:
 		case t.DoneAt == nil:
 			list = append(list, copyTodoLocked(t))
-		case t.failedStart():
+		case t.FailedStart():
 			failed = append(failed, copyTodoLocked(t))
 		}
 	}
@@ -65,7 +66,7 @@ func (s *Service) snapshotOpenTodos(ctx context.Context, web string) ([]prompts.
 	})
 	out := make([]prompts.SnapshotOpenTodo, 0, len(list))
 	for _, t := range list {
-		out = append(out, livesnapshot.SnapshotOpenTodoRow(t.ID, t.Title, todoLink(web, t.ID), todoOwner(t), t.failedStart() && !t.hasPriorAgentRound()))
+		out = append(out, livesnapshot.SnapshotOpenTodoRow(t.ID, t.Title, todoLink(web, t.ID), todoOwner(t), t.FailedStart() && !t.HasPriorAgentRound()))
 	}
 	return out, len(out)
 }
@@ -195,7 +196,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 			}
 			review := ""
 			if t.Supervision != nil {
-				review = t.Supervision.state(t)
+				review = t.Supervision.StateOf(t)
 			}
 			var ask *todoAsk
 			if a, ok := asks[t.ID]; ok {
@@ -209,9 +210,9 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 			dismissed := decision != nil && decision.DismissalID != ""
 			atRest := st == "followup" || st == "unread" || st == "not_started"
 			switch {
-			case t.Delivery.WaitsForOwner() || !dismissed && (review == reviewNeedsUser || ask != nil && (ask.Outcome == acceptance.OutcomeDecide || ask.Outcome == acceptance.OutcomeCannot)):
+			case t.Delivery.WaitsForOwner() || !dismissed && (review == todobook.ReviewNeedsUser || ask != nil && (ask.Outcome == acceptance.OutcomeDecide || ask.Outcome == acceptance.OutcomeCannot)):
 				st = "owner_wait"
-			case atRest && (st == "unread" || review == reviewPending || deliveryAwaitsReview(t, agents) ||
+			case atRest && (st == "unread" || review == todobook.ReviewPending || deliveryAwaitsReview(t, agents) ||
 				ask != nil && (ask.Outcome == "" || ask.Outcome == acceptance.OutcomeDone)):
 				st = "awaiting_review"
 			}
@@ -240,7 +241,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 			}
 			if st == "not_started" {
 				switch {
-				case review == reviewParked:
+				case review == todobook.ReviewParked:
 					st = "parked"
 				case undispatchedExternalWait(t):
 					st = "waiting"
@@ -274,7 +275,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 		}
 		task := snapshotTask(t, st, agents, now)
 		if t.DoneAt == nil {
-			if task.Session == "" && !todoHasActiveAgent(t) {
+			if task.Session == "" && !todobook.TodoHasActiveAgent(t) {
 				children[t.ID].SetSnapshotProgress(&task)
 				if hasPrerequisites[t.ID] {
 					plan, err := s.readinessPlan(ctx, t)
@@ -314,7 +315,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 			task.CancelledReason = clip(oneLine(cmp.Or(t.CancelledReason, t.DoneReason)), 80)
 			if !projection.DirectCancelOverride(t.DoneBy, t.DoneReason) && t.Supervision != nil {
 				for i := len(t.Supervision.Reviews) - 1; i >= 0; i-- {
-					if r := t.Supervision.Reviews[i]; r.Verdict == reviewCancelled && r.Note != "" && projection.ReviewCancelApplies(r.At, t.ReopenedAt) {
+					if r := t.Supervision.Reviews[i]; r.Verdict == todobook.ReviewCancelled && r.Note != "" && projection.ReviewCancelApplies(r.At, t.ReopenedAt) {
 						task.CancelledReason = clip(oneLine(r.Note), 80)
 						break
 					}
@@ -336,15 +337,15 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 			// independent delivery approval is a different owner wait and keeps both its state and its priority (#5732).
 			task.Health, rank = "你选了不处理这个决定", 6 // i18n-ignore: the snapshot's words, as taskHealth has them
 		}
-		if v := t.Supervision; v.state(t) == reviewParked {
-			task.Health = parkedHealth(v.parked(), loc) // until when, in the owner's zone (parked.go)
+		if v := t.Supervision; v.StateOf(t) == todobook.ReviewParked {
+			task.Health = parkedHealth(v.ParkedOf(), loc) // until when, in the owner's zone (parked.go)
 		}
 		if st == taskStateCanWait {
 			task.Health, rank = "", 6 // the state already describes the deferred wait
 		}
 		if undispatchedExternalWait(t) {
 			task.Unstarted = false
-			if p := t.Supervision.parking(); p != nil {
+			if p := t.Supervision.Parking(); p != nil {
 				task.Health = clip(task.Health, 160)
 				if !now.Before(p.Until) {
 					rank = 0
@@ -364,9 +365,9 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 		}
 		if t.Supervision != nil {
 			task.DoneWhen = len(t.Supervision.DoneWhen)
-			if p := t.Supervision.Progress; p != nil && !isCodexRouteProgress(p) {
+			if p := t.Supervision.Progress; p != nil && !todobook.IsCodexRouteProgress(p) {
 				lead := taskLead(st, agents)
-				if livesnapshot.ShowProgressReport(st, t.Supervision.state(t), reviewUserCheck, taskStateSeenOpen, p.Kind, upReportProgress, task.Last, p.At, lead.UpdatedAt, t.DoneAt) {
+				if livesnapshot.ShowProgressReport(st, t.Supervision.StateOf(t), todobook.ReviewUserCheck, taskStateSeenOpen, p.Kind, upReportProgress, task.Last, p.At, lead.UpdatedAt, t.DoneAt) {
 					reported(&task, p, lead, loc)
 				}
 			}
@@ -374,7 +375,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 		var due time.Time
 		var highPriority bool
 		if task.Unstarted {
-			if d, ok := t.dueBy(loc); ok && !d.After(now.Add(24*time.Hour)) {
+			if d, ok := t.DueBy(loc); ok && !d.After(now.Add(24*time.Hour)) {
 				due = d
 			}
 			highPriority = t.Priority == db.PriorityHigh
@@ -421,7 +422,7 @@ func reported(task *prompts.SnapshotTask, p *TaskProgress, lead proto.Session, l
 }
 
 func taskState(t Todo, agents []proto.Session) string {
-	return livesnapshot.TaskStatus(t.failedStart() && !t.hasPriorAgentRound(), t.closedForGood(), t.Cancelled(), t.Supervision.state(t), reviewTimedOut, agents, time.Now())
+	return livesnapshot.TaskStatus(t.FailedStart() && !t.HasPriorAgentRound(), t.ClosedForGood(), t.Cancelled(), t.Supervision.StateOf(t), reviewTimedOut, agents, time.Now())
 }
 
 // snapshotDoneRule reuses the clients' triage decision table for owner decisions and the two open-at-rest Done

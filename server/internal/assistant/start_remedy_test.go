@@ -411,7 +411,7 @@ func TestSideSupervisorRetriesItsFailedStart(t *testing.T) {
 		return len(supervisionTo(f, "side1", sigFailed)) == 1
 	})
 	cur := todoNow(s, task.ID)
-	failSupervisionIf(t, !cur.failedStart() || len(cur.Agents) != 0, "expected a failed start with no Agent, got %+v", cur)
+	failSupervisionIf(t, !cur.FailedStart() || len(cur.Agents) != 0, "expected a failed start with no Agent, got %+v", cur)
 
 	checkRemedyRefused(t, s, "side2", "task_retry", task.ID, "task's current supervising conversation")
 	busyHealthy(d)
@@ -428,7 +428,7 @@ func TestMainRetriesAnotherConversationsTask(t *testing.T) {
 			s, f := sideRemedyService(t)
 			f.setFailStart(errors.New("the Agent could not start"))
 			task := startSideTask(t, s)
-			waitFor(t, "a failed start", func() bool { return todoNow(s, task.ID).failedStart() })
+			waitFor(t, "a failed start", func() bool { return todoNow(s, task.ID).FailedStart() })
 			if archive {
 				if _, err := s.archive().Set(t.Context(), "server", "side1", true, titleByUser); err != nil {
 					t.Fatal(err)

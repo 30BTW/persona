@@ -707,7 +707,7 @@ func (s *Service) usageOwners(ctx context.Context, sessions map[string][]string)
 	s.todos.mu.RLock()
 	for _, t := range s.todos.todos {
 		for _, a := range t.Agents {
-			owners.Link(a.MachineID, a.SessionID, t.ID, t.DirectionID, t.directionStored, a.LinkedAt, a.ReleasedAt, a.DismissedAt)
+			owners.Link(a.MachineID, a.SessionID, t.ID, t.DirectionID, t.DirectionStored, a.LinkedAt, a.ReleasedAt, a.DismissedAt)
 		}
 	}
 	s.todos.mu.RUnlock()

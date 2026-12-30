@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -145,7 +146,7 @@ func (s *Service) recordAutopullReplenishTodoDeleted(ctx context.Context, t Todo
 	ev := autopull.NewDeletedTodoEvent(
 		t.ID, t.Notes, t.DirectionID, supervisor, t.Origin,
 		t.DoneAt != nil && !t.Cancelled() && t.DoneBy != db.DoneByCancelled && t.StartError == "",
-		t.Cancelled() || t.CancelledAt != nil || t.DoneBy == db.DoneByCancelled || (t.Supervision != nil && t.Supervision.State == reviewCancelled),
+		t.Cancelled() || t.CancelledAt != nil || t.DoneBy == db.DoneByCancelled || (t.Supervision != nil && t.Supervision.State == todobook.ReviewCancelled),
 		t.CancelledAt, t.DoneAt, supUpdated, t.UpdatedAt, t.CreatedAt,
 	)
 	s.autopull.RecordReplenishTodoDeleted(ctx, s.store(), s.logf, ev, now)
@@ -237,12 +238,12 @@ func (s *Service) recoverSupervisor(ctx context.Context, cfg Settings, now time.
 		t, ok := s.todoNow(r.Task())
 		v := t.Supervision
 		if !ok || v == nil || t.DoneAt != nil || t.Cancelled() || t.CancelledAt != nil || t.StartError != "" || t.MergedInto != "" ||
-			t.CoveredBy != "" || t.isConcern() || t.planPending || t.Responsible != nil || t.ExternalRun != nil ||
+			t.CoveredBy != "" || t.IsConcern() || t.PlanPending || t.Responsible != nil || t.ExternalRun != nil ||
 			t.WaitingKind != "" || t.WaitingOn != "" || t.SomedayUntil != nil && t.SomedayUntil.After(now) || t.Delivery != nil && t.Delivery.Held() ||
-			v.parking() != nil || !r.ReviewAllows(v.State, v.UpdatedAt) || v.QuietUntil != nil && v.QuietUntil.After(now) {
+			v.Parking() != nil || !r.ReviewAllows(v.State, v.UpdatedAt) || v.QuietUntil != nil && v.QuietUntil.After(now) {
 			return "", ""
 		}
-		progressed := r.Moved(t.UpdatedAt, t.CreatedAt, t.runtimeAt, stuckHandledAt(v)) ||
+		progressed := r.Moved(t.UpdatedAt, t.CreatedAt, t.RuntimeAt, stuckHandledAt(v)) ||
 			v.Progress != nil && r.Moved(v.Progress.At) || v.ResumedAt != nil && r.Moved(*v.ResumedAt)
 		if progressed || t.ReopenedAt != nil && t.ReopenedAt.After(r.Created) {
 			return "", ""
@@ -258,11 +259,11 @@ func (s *Service) recoverSupervisor(ctx context.Context, cfg Settings, now time.
 			return "", ""
 		}
 		for _, a := range t.Agents {
-			w := v.ownerSessionWork(a.MachineID, a.SessionID)
+			w := v.OwnerSessionWork(a.MachineID, a.SessionID)
 			if r.Moved(a.LinkedAt) || w != nil && r.Moved(w.AssignedAt) {
 				return "", ""
 			}
-			if !a.active() {
+			if !a.Active() {
 				continue
 			}
 			c, ok := s.session(ctx, a.MachineID, a.SessionID)
@@ -698,7 +699,7 @@ func (s *Service) autopullGroupActive(g admissionline.GroupCap, sessionsByMachin
 		}
 		var agents []TodoAgent
 		for _, a := range t.Agents {
-			if a.active() {
+			if a.Active() {
 				agents = append(agents, a)
 			}
 		}
@@ -741,16 +742,16 @@ func (s *Service) autopullDirectionActive(ctx context.Context, dirID string, ses
 		if t == nil || t.DoneAt != nil || t.Cancelled() || !todoMatchesSupervisorDirection(*t, dirID, dirID, leaders) {
 			continue
 		}
-		if !t.planPending && directionIdle(t) {
+		if !t.PlanPending && directionIdle(t) {
 			continue
 		}
 		var agents []autopull.LinkedAgent
 		for _, a := range t.Agents {
-			if a.active() {
+			if a.Active() {
 				agents = append(agents, autopull.Link(a.MachineID, a.SessionID))
 			}
 		}
-		entries.Add(t.ID, t.planPending, agents)
+		entries.Add(t.ID, t.PlanPending, agents)
 	}
 	s.todos.mu.RUnlock()
 
@@ -832,7 +833,7 @@ func autopullPendingHasTodoCard(p autopull.PendingSnapshot, t Todo) bool {
 		return true
 	}
 	for _, a := range t.Agents {
-		if a.active() && p.HasSession(a.SessionID) {
+		if a.Active() && p.HasSession(a.SessionID) {
 			return true
 		}
 	}
@@ -903,11 +904,11 @@ func (s *Service) classifyAutopullDirectionTodos(ctx context.Context, cfg Settin
 		if todo == nil || !todoMatchesSupervisorDirection(*todo, dir.id, dir.id, cfg.Leaders) {
 			continue
 		}
-		if todo.DoneAt != nil || todo.Cancelled() || todo.isConcern() || isAskTodo(todo.ID) || strings.TrimSpace(todo.MergedInto) != "" {
+		if todo.DoneAt != nil || todo.Cancelled() || todo.IsConcern() || isAskTodo(todo.ID) || strings.TrimSpace(todo.MergedInto) != "" {
 			continue
 		}
 		out.openCount++
-		if (todo.Supervision != nil && (todo.Supervision.State == reviewNeedsUser || todo.Supervision.Waits != nil)) ||
+		if (todo.Supervision != nil && (todo.Supervision.State == todobook.ReviewNeedsUser || todo.Supervision.Waits != nil)) ||
 			(todo.WaitState != nil && todo.WaitState.WaitingOn == assistantwire.WaitUser) {
 			out.hasPendingDecision = true
 		}
@@ -919,7 +920,7 @@ func (s *Service) classifyAutopullDirectionTodos(ctx context.Context, cfg Settin
 		}
 		nonReadyIDs = append(nonReadyIDs, Todo{ID: todo.ID, PlanID: todo.PlanID, Agents: slices.Clone(todo.Agents)})
 		phase := strings.TrimSpace(string(todo.Phase))
-		if !todoHasActiveAgent(*todo) && !todo.planPending && (phase == "" || todo.Phase == assistantwire.TaskPhaseWaiting) {
+		if !todobook.TodoHasActiveAgent(*todo) && !todo.PlanPending && (phase == "" || todo.Phase == assistantwire.TaskPhaseWaiting) {
 			out.restOrExternalCount++
 		}
 	}
@@ -972,12 +973,12 @@ func (s *Service) directionHasOwnerBoostedReady(dirID string, cfg Settings, now 
 
 func autopullTodoStructurallyReady(t Todo, policy string, now time.Time) bool {
 	if t.DoneAt != nil || t.Cancelled() || t.StartError != "" ||
-		t.isConcern() || isAskTodo(t.ID) || strings.TrimSpace(t.MergedInto) != "" ||
-		strings.TrimSpace(string(t.Phase)) != "" || todoHasActiveAgent(t) || t.planPending ||
+		t.IsConcern() || isAskTodo(t.ID) || strings.TrimSpace(t.MergedInto) != "" ||
+		strings.TrimSpace(string(t.Phase)) != "" || todobook.TodoHasActiveAgent(t) || t.PlanPending ||
 		(t.SomedayUntil != nil && t.SomedayUntil.After(now)) || t.ItemType == db.ItemTypePersonal ||
 		strings.TrimSpace(t.WaitingKind) != "" || strings.TrimSpace(t.WaitingOn) != "" ||
 		(t.WaitState != nil && (t.WaitState.WaitingOn != "" || strings.TrimSpace(t.WaitState.Reason) != "" || (!t.WaitState.Until.IsZero() && t.WaitState.Until.After(now)))) ||
-		(t.Supervision != nil && (t.Supervision.parking() != nil || t.Supervision.Waits != nil || strings.TrimSpace(t.Supervision.State) != "")) ||
+		(t.Supervision != nil && (t.Supervision.Parking() != nil || t.Supervision.Waits != nil || strings.TrimSpace(t.Supervision.State) != "")) ||
 		(t.Delivery != nil && t.Delivery.Held()) || t.ExternalRun != nil ||
 		t.Responsible != nil || t.Audience == db.AudienceHuman || t.Thread != nil || t.Source != nil || strings.TrimSpace(t.InboxItem) != "" {
 		return false
@@ -1041,7 +1042,7 @@ func (s *Service) autopullAncestorsBlocked(ctx context.Context, machine string, 
 			anc.ItemType == db.ItemTypePersonal || anc.Audience == db.AudienceHuman || anc.ExternalRun != nil ||
 			strings.TrimSpace(anc.WaitingKind) != "" || strings.TrimSpace(anc.WaitingOn) != "" ||
 			(anc.WaitState != nil && (anc.WaitState.WaitingOn != "" || strings.TrimSpace(anc.WaitState.Reason) != "" || (!anc.WaitState.Until.IsZero() && anc.WaitState.Until.After(now)))) ||
-			(anc.Supervision != nil && (anc.Supervision.parking() != nil || anc.Supervision.Waits != nil || strings.TrimSpace(anc.Supervision.State) != "")) ||
+			(anc.Supervision != nil && (anc.Supervision.Parking() != nil || anc.Supervision.Waits != nil || strings.TrimSpace(anc.Supervision.State) != "")) ||
 			(anc.Delivery != nil && anc.Delivery.Held()) ||
 			autopullPendingHasTodoCard(pending, anc) || autopullTodoCategoryOrTextBlocked(anc, s.settings(ctx).Permissions.SavedPolicy()) || s.autopullTodoPolicyOrSpacesBlocked(ctx, machine, anc) {
 			return true
@@ -1137,7 +1138,7 @@ func (s *Service) autopullDirectionBoundRepos(ctx context.Context, dir autopullD
 	s.todos.mu.RLock()
 	var todoIDs []string
 	for _, t := range s.todos.todos {
-		if t == nil || t.Cancelled() || t.isConcern() || t.ItemType == db.ItemTypePersonal || !todoMatchesSupervisorDirection(*t, dir.id, dir.id, leaders) {
+		if t == nil || t.Cancelled() || t.IsConcern() || t.ItemType == db.ItemTypePersonal || !todoMatchesSupervisorDirection(*t, dir.id, dir.id, leaders) {
 			continue
 		}
 		if t.ID != "" {
@@ -1202,7 +1203,7 @@ func (s *Service) autopullReplenishQuality(ctx context.Context, dirID string, no
 	s.todos.mu.RLock()
 	var records []autopull.QualityRecord
 	for _, t := range s.todos.todos {
-		if t == nil || t.isConcern() || !todoMatchesSupervisorDirection(*t, dirID, dirID, leaders) {
+		if t == nil || t.IsConcern() || !todoMatchesSupervisorDirection(*t, dirID, dirID, leaders) {
 			continue
 		}
 		var supUpdated time.Time
@@ -1213,7 +1214,7 @@ func (s *Service) autopullReplenishQuality(ctx context.Context, dirID string, no
 			t.ID,
 			t.DoneAt != nil && !t.Cancelled() && t.DoneBy != db.DoneByCancelled && t.StartError == "",
 			autopull.HasReplenishMarker(t.Notes),
-			t.Cancelled() || t.CancelledAt != nil || t.DoneBy == db.DoneByCancelled || t.StartError != "" || (t.Supervision != nil && (t.Supervision.State == reviewCancelled || t.Supervision.State == reviewParked)) || (t.SomedayUntil != nil && t.SomedayUntil.After(now)),
+			t.Cancelled() || t.CancelledAt != nil || t.DoneBy == db.DoneByCancelled || t.StartError != "" || (t.Supervision != nil && (t.Supervision.State == todobook.ReviewCancelled || t.Supervision.State == todobook.ReviewParked)) || (t.SomedayUntil != nil && t.SomedayUntil.After(now)),
 			t.CancelledAt, t.DoneAt, supUpdated, t.UpdatedAt, t.CreatedAt,
 		))
 	}

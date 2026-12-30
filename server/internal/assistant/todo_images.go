@@ -18,18 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// TodoImage is the metadata an app needs to draw a to-do's picture and fetch its bytes privately. In particular it
-// never carries Data or a path on the manager or target machine.
-type TodoImage struct {
-	ID     string `json:"id"`
-	Mime   string `json:"mime"`
-	Width  int    `json:"width"`
-	Height int    `json:"height"`
-	URL    string `json:"url"`
-	Name   string `json:"name,omitempty"`
-	Size   int    `json:"size,omitempty"`
-}
-
 type todoImageStore interface {
 	TodoImageContent(context.Context, string, string) (db.TodoImage, error)
 	TodoImageContents(context.Context, string) ([]db.TodoImage, error)
@@ -157,7 +145,7 @@ func (s *Service) todoImageContent(ctx context.Context, todoID, imageID string) 
 	if !ok {
 		return db.TodoImage{}, db.ErrTodoImageNotFound
 	}
-	return taskapp.LookupTodoImageInMemory(todoID, imageID, t.Images, t.imageData, todoImageFields)
+	return taskapp.LookupTodoImageInMemory(todoID, imageID, t.Images, t.ImageData, todoImageFields)
 }
 
 func (s *Service) todoImageContents(ctx context.Context, t Todo) ([]db.TodoImage, error) {
@@ -167,7 +155,7 @@ func (s *Service) todoImageContents(ctx context.Context, t Todo) ([]db.TodoImage
 	if st, ok := s.store().(todoImageStore); ok {
 		return st.TodoImageContents(ctx, t.ID)
 	}
-	return taskapp.CollectTodoImagesInMemory(t.ID, t.Images, t.imageData, todoImageFields)
+	return taskapp.CollectTodoImagesInMemory(t.ID, t.Images, t.ImageData, todoImageFields)
 }
 
 func todoProtoImages(rows []db.TodoImage) []proto.Image { return taskapp.TodoProtoImages(rows) }

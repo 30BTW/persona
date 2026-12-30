@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
@@ -39,8 +40,8 @@ func checkDeliveryApproval(t *testing.T, s *Service, id, state, gate, unblock st
 
 func TestDeliveryApprovalFollowsPark(t *testing.T) {
 	for _, tc := range []struct{ waitingOn, kind, target, reason string }{
-		{parkSomeoneElse, "person_reply", "deployment agent", "Wait for the deployment agent to verify the build"},
-		{parkExternalEvent, "external_event", "release build", "Wait for the build to become available"},
+		{todobook.ParkSomeoneElse, "person_reply", "deployment agent", "Wait for the deployment agent to verify the build"},
+		{todobook.ParkExternalEvent, "external_event", "release build", "Wait for the build to become available"},
 		{parkDate, "date", "release window", "Wait for the scheduled release window"},
 	} {
 		t.Run(tc.waitingOn, func(t *testing.T) {
@@ -50,7 +51,7 @@ func TestDeliveryApprovalFollowsPark(t *testing.T) {
 			s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryPR, Gate: oldGate, Unblock: stages.UnblockUser, At: now})
 			checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, oldGate, stages.UnblockSupervisor) // its supervisor reads it first (#13191)
 			if _, err := reviewErr(s, task.ID, map[string]any{
-				"verdict": reviewParked, "reason": tc.reason, "waiting_on": tc.waitingOn, "until": now.Add(time.Hour).Format(time.RFC3339),
+				"verdict": todobook.ReviewParked, "reason": tc.reason, "waiting_on": tc.waitingOn, "until": now.Add(time.Hour).Format(time.RFC3339),
 				"evidence": testParkEvidence(tc.kind, tc.target, "https://example.com/releases/42", tc.reason),
 			}); err != nil {
 				t.Fatal(err)
@@ -68,9 +69,9 @@ func TestDeliveryApprovalFollowsRework(t *testing.T) {
 	s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryPR, Gate: oldGate, Unblock: stages.UnblockUser, At: time.Now().Add(-time.Hour)})
 	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, oldGate, stages.UnblockSupervisor) // its supervisor reads it first (#13191)
 
-	reviewTask(t, s, task.ID, map[string]any{"verdict": reviewRework, "note": "Add coverage for delayed replies"})
+	reviewTask(t, s, task.ID, map[string]any{"verdict": todobook.ReviewRework, "note": "Add coverage for delayed replies"})
 	cur := todoNow(s, task.ID)
-	if cur.Supervision.State != reviewRework || listedAsk(t, s, task.ID) != nil {
+	if cur.Supervision.State != todobook.ReviewRework || listedAsk(t, s, task.ID) != nil {
 		t.Fatalf("expected rework with no owner decision: %+v", cur.Supervision)
 	}
 	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, "", stages.UnblockAgent)
@@ -104,7 +105,7 @@ func TestDeliveryApprovalFollowsReopenedDecisionRound(t *testing.T) {
 
 	closeAndReopen(t, s, task.ID)
 	cur := todoNow(s, task.ID)
-	if r := triageLatestReview(cur.Supervision); r == nil || r.Verdict != reviewNeedsUser || !r.At.Before(*cur.ReopenedAt) {
+	if r := triageLatestReview(cur.Supervision); r == nil || r.Verdict != todobook.ReviewNeedsUser || !r.At.Before(*cur.ReopenedAt) {
 		t.Fatalf("the previous decision must stay in review history: %+v", r)
 	}
 	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, externalGate, stages.UnblockOther)
@@ -146,7 +147,7 @@ func TestDeliveryApprovalFollowsDecisionAndAcceptance(t *testing.T) {
 	s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryMerged, Gate: "Approve the next release", Unblock: stages.UnblockUser, At: time.Now()})
 	checkDeliveryApproval(t, s, task.ID, stages.DeliveryMerged, "Approve the next release", stages.UnblockSupervisor) // its supervisor reads it first (#13191)
 	f.judge = `{"changed":"The change is ready","how":"Open the updated screen"}`
-	reviewTask(t, s, task.ID, map[string]any{"verdict": reviewAccepted, "user_check": true,
+	reviewTask(t, s, task.ID, map[string]any{"verdict": todobook.ReviewAccepted, "user_check": true,
 		"checks": completeReviewChecks(todoNow(s, task.ID))})
 	checkDeliveryApproval(t, s, task.ID, stages.DeliveryMerged, "", "")
 	waitFor(t, "the verification ask", func() bool { return askOf(s, task.ID) != nil })

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -96,7 +97,7 @@ func (s *Service) toolTaskDecided(ctx context.Context, machine, self string, arg
 	if ok && asked.OutsideID != "" {
 		return "", fmt.Errorf("task %s is an outside decision: only its owner's Needs-you answer may settle it, not task_decided", t.ID)
 	}
-	if t.DoneAt == nil && t.Supervision.state(t) == reviewUserCheck || ok && t.DoneAt != nil && !asked.IsDecision() && asked.AcceptedAt.IsZero() {
+	if t.DoneAt == nil && t.Supervision.StateOf(t) == todobook.ReviewUserCheck || ok && t.DoneAt != nil && !asked.IsDecision() && asked.AcceptedAt.IsZero() {
 		return s.toolTaskDecidedUserCheck(ctx, machine, self, t.ID, a.Option, a.Said)
 	}
 	if ok && asked.IsDecision() && asked.AcceptedAt.IsZero() {
@@ -155,7 +156,7 @@ func (s *Service) toolTaskDecided(ctx context.Context, machine, self string, arg
 // verbally passed (passWords); other options are refused so the supervisor routes them to rework or agent_send.
 func (s *Service) toolTaskDecidedUserCheck(ctx context.Context, machine, self, id, option, said string) (string, error) {
 	if !passWords.MatchString(option) {
-		return "", fmt.Errorf("task %s is awaiting the owner's verification (user_check), not a multi-option decision: pass option \"Pass\" with the owner's approval words in said to pass and close it, or use task_review(verdict=%q) if they requested changes", id, reviewRework)
+		return "", fmt.Errorf("task %s is awaiting the owner's verification (user_check), not a multi-option decision: pass option \"Pass\" with the owner's approval words in said to pass and close it, or use task_review(verdict=%q) if they requested changes", id, todobook.ReviewRework)
 	}
 	policy := s.settings(ctx).Permissions.SavedPolicy()
 	turn := s.accept.BeginTurn(id)
@@ -163,7 +164,7 @@ func (s *Service) toolTaskDecidedUserCheck(ctx context.Context, machine, self, i
 	t, ok := s.todoNow(id)
 	asked, askOK := s.accept.Ask(id)
 	closed := ok && t.DoneAt != nil // its review or the auto-judge closed it; the round may still wait (acceptAskEndedForPolicy)
-	if !ok || !closed && t.Supervision.state(t) != reviewUserCheck ||
+	if !ok || !closed && t.Supervision.StateOf(t) != todobook.ReviewUserCheck ||
 		!askOK || asked.IsDecision() || asked.Conclusion && !closed || asked.AskedAt.IsZero() || !asked.AcceptedAt.IsZero() ||
 		asked.Ended(taskFacts(t), policy) || asked.Stale(taskFacts(t)) {
 		return "", fmt.Errorf("task %s has no personal verification waiting for the owner (answered, re-asked or closed meanwhile): nothing recorded", id)

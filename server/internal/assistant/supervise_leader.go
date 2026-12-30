@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"slices"
 	"strings"
 	"time"
@@ -87,7 +88,7 @@ func (s *Service) planTaskSupervisor(ctx context.Context, conversation string, t
 	cfg := s.settings(ctx)
 	supervisor := ""
 	for _, id := range []string{task.TodoID, task.ReuseTodo} {
-		if t, ok := s.todoNow(id); ok && t.Supervision.assigned() {
+		if t, ok := s.todoNow(id); ok && t.Supervision.Assigned() {
 			supervisor = t.Supervision.Supervisor
 			break
 		}
@@ -158,7 +159,7 @@ func (s *Service) plannedLead(ctx context.Context, t Todo, plans map[string]*Tas
 // leaders' workers, explicit transfers and tasks other conversations planned keep their recorded supervisor.
 func (s *Service) backfillPlanSupervisors(ctx context.Context) {
 	cfg := s.settings(ctx)
-	todos := trackedTodoHeaders(&s.todos, func(t *Todo) bool { return t.Supervision != nil && !t.Supervision.assigned() })
+	todos := trackedTodoHeaders(&s.todos, func(t *Todo) bool { return t.Supervision != nil && !t.Supervision.Assigned() })
 	plans, _ := loadTodoPlans(ctx, s, todos)
 	moved := map[string]map[string]bool{} // former supervisor → the tasks the lead took back
 	for _, t := range todos {
@@ -278,11 +279,11 @@ func (s *Service) digestTo(ctx context.Context, cfg Settings, g superviseSignal)
 	if (g.matterWake() || g.BgJob != nil || g.Kind == sigAgentSendReplies || g.TaskResultID != "") && g.To != "" {
 		return g.To
 	}
-	if t, ok := s.todoNow(g.Todo); ok && t.isConcern() && (g.Kind == sigParentCloseout || g.Kind == sigPRMerged) {
+	if t, ok := s.todoNow(g.Todo); ok && t.IsConcern() && (g.Kind == sigParentCloseout || g.Kind == sigPRMerged) {
 		return cfg.Main
 	}
 	// Explicit escalations keep their destination; needs_user alone is not an escalation.
-	if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil && t.Supervision.assigned() &&
+	if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil && t.Supervision.Assigned() &&
 		g.Kind != sigAsk && g.Kind != sigEscalated && g.Kind != sigStuckEscalated &&
 		!(g.Kind == sigDecide && g.Unreachable && g.Recipient != "" && g.To == cfg.Main) {
 		return s.effectiveSupervisor(ctx, cfg, t)
@@ -317,7 +318,7 @@ func (s *Service) digestTo(ctx context.Context, cfg Settings, g superviseSignal)
 	if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil {
 		sup := s.effectiveSupervisor(ctx, cfg, t)
 		if s.supervisionRoleOf(ctx, sup).IsLeader() {
-			if t.Supervision.state(t) == reviewNeedsUser {
+			if t.Supervision.StateOf(t) == todobook.ReviewNeedsUser {
 				return cfg.Main
 			}
 			return sup
@@ -354,13 +355,13 @@ func (s *Service) digestConversation(ctx context.Context, cfg Settings, g superv
 		}
 		return g.To
 	}
-	if t, ok := s.todoNow(g.Todo); ok && t.isConcern() && (g.Kind == sigParentCloseout || g.Kind == sigPRMerged) {
+	if t, ok := s.todoNow(g.Todo); ok && t.IsConcern() && (g.Kind == sigParentCloseout || g.Kind == sigPRMerged) {
 		return cfg.Main
 	}
 	if to == "" || to == cfg.BackgroundSupervisor {
 		return to
 	}
-	if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil && !t.Supervision.assigned() &&
+	if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil && !t.Supervision.Assigned() &&
 		s.sideDigestWaits(ctx, cfg, t.Supervision.Supervisor) {
 		return "" // an unmarked legacy side ledger hands over before any of its signals wake main
 	}
@@ -376,7 +377,7 @@ func (s *Service) digestConversation(ctx context.Context, cfg Settings, g superv
 			return cfg.Main
 		}
 	}
-	if t, ok := s.todoNow(g.Todo); ok && t.Supervision.assigned() && to == t.Supervision.Supervisor && to != cfg.Main && s.runtimeWithoutSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, to), to) {
+	if t, ok := s.todoNow(g.Todo); ok && t.Supervision.Assigned() && to == t.Supervision.Supervisor && to != cfg.Main && s.runtimeWithoutSupervisionPolicy(ctx, s.directionMachine(ctx, cfg, to), to) {
 		return "" // retain the assigned lead's work until it can receive policy; never route it to main
 	}
 	runtimeOrigin := false

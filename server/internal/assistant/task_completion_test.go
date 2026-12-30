@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"testing"
@@ -31,14 +32,14 @@ func TestTaskCompletionOwnBackgroundWorkNeedsNoReport(t *testing.T) {
 			f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Agent: "codex", Status: proto.StatusDone,
 				Background: []proto.BackgroundTask{{ID: "login-work", Kind: proto.BackgroundTaskKind(kind)}}})
 			s.taskTurnEnded(ctx, "box", "s1")
-			if todoNow(s, todo.ID).Supervision.State == reviewPending || strings.Contains(feedKinds(s, "conv1"), "receipt") {
+			if todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending || strings.Contains(feedKinds(s, "conv1"), "receipt") {
 				t.Fatal("running background work must not complete the task")
 			}
 			f.setItems(proto.Item{Kind: proto.KindNotice, Role: "system", Wake: true, Task: &proto.TaskNote{Kind: kind, TaskID: "login-work", ToolUseID: "login-tests", Status: "completed", Title: "Verify the login correction"}},
 				proto.Item{Kind: proto.KindText, Role: "assistant", Text: "The original login task is complete; its regression test passes and the correction is delivered."})
 			f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Agent: "codex", Status: proto.StatusDone})
 			s.taskTurnEnded(ctx, "box", "s1")
-			if todoNow(s, todo.ID).Supervision.State != reviewPending {
+			if todoNow(s, todo.ID).Supervision.State != todobook.ReviewPending {
 				t.Fatal("own background work completion must not require report_to_supervisor")
 			}
 		})
@@ -62,7 +63,7 @@ func TestTaskCompletionLimitContinueNeedsNoReport(t *testing.T) {
 			f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Agent: "codex", Status: proto.StatusDone})
 			f.judge = `{"verdict":"done","reason":"The resumed original task is complete"}`
 			s.taskTurnEnded(ctx, "box", "s1")
-			if todoNow(s, todo.ID).Supervision.State != reviewPending {
+			if todoNow(s, todo.ID).Supervision.State != todobook.ReviewPending {
 				t.Fatal("limit continuation must not require report_to_supervisor")
 			}
 		})
@@ -110,7 +111,7 @@ func TestTaskCompletionSideConversationGate(t *testing.T) {
 			f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", Status: proto.StatusDone, LastText: answer, UpdatedAt: time.Now()})
 			s.taskTurnEnded(ctx, "box", "s1")
 			current := todoNow(s, todo.ID)
-			if got := current.Supervision.State == reviewPending; got != tc.wantDone || current.DoneAt != nil {
+			if got := current.Supervision.State == todobook.ReviewPending; got != tc.wantDone || current.DoneAt != nil {
 				t.Fatalf("pending review = %v, want %v: %+v", got, tc.wantDone, current)
 			}
 			items, _, _ := s.feed(ctx, "conv1", time.Time{})
@@ -169,7 +170,7 @@ func TestTaskCompletionSideTurnNeedsFreshTaskReport(t *testing.T) {
 				if _, err := s.reportToSupervisor(ctx, "box", "s1", args, reportAt); err != nil {
 					t.Fatal(err)
 				}
-				if todoNow(s, todo.ID).Supervision.State == reviewPending {
+				if todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending {
 					t.Fatal("report alone must not set pending review")
 				}
 			}
@@ -183,7 +184,7 @@ func TestTaskCompletionSideTurnNeedsFreshTaskReport(t *testing.T) {
 			work := s.tasks.working[todo.ID]
 			s.tasks.mu.Unlock()
 			s.autoFinishTask(todo, work, true)
-			if got := todoNow(s, todo.ID).Supervision.State == reviewPending; got != tc.wantReview {
+			if got := todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending; got != tc.wantReview {
 				t.Fatalf("pending review = %v, want %v", got, tc.wantReview)
 			}
 		})
@@ -265,7 +266,7 @@ func TestTaskCompletionRejectsChangedAcceptanceCriteria(t *testing.T) {
 	work := s.tasks.working[todo.ID]
 	s.tasks.mu.Unlock()
 	s.autoFinishTask(todo, work, true)
-	if todoNow(s, todo.ID).Supervision.State == reviewPending {
+	if todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending {
 		t.Fatal("old criteria yielded pending review")
 	}
 }
@@ -321,7 +322,7 @@ func TestTaskCompletionRejectsAResumedTurnDuringJudgment(t *testing.T) {
 			}})
 			s.autoFinishTask(todo, work, true)
 			current := todoNow(s, todo.ID)
-			if !changed || current.DoneAt != nil || current.Supervision != nil && current.Supervision.State == reviewPending {
+			if !changed || current.DoneAt != nil || current.Supervision != nil && current.Supervision.State == todobook.ReviewPending {
 				t.Fatalf("stale judgment applied: changed=%v todo=%+v", changed, current)
 			}
 			if ok, err := s.finishCurrentTask(ctx, todo.ID, "stale write", work); err != nil || ok {

@@ -3,6 +3,7 @@
 package assistant
 
 import (
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"slices"
 	"testing"
@@ -55,7 +56,7 @@ func ownerReplyCloseTask(t *testing.T, devs Devices) (*Service, *fakeHub, Todo, 
 	ownerDeliveryHistory(f, agent.SessionID, items...)
 	setStatus(proto.StatusDone, proto.StateUnread, investigationAnswer)
 	s.taskTurnEnded(t.Context(), agent.MachineID, agent.SessionID)
-	waitFor(t, "supervisor review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "supervisor review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	turn, ok, _ := s.tasks.turns.Lookup(t.Context(), todo.ID)
 	if want := "reply:" + items[len(items)-1].ID; !ok || turn.Key != want {
 		t.Fatalf("missing reply-closed Agent turn: got %+v, want key %q", turn, want)

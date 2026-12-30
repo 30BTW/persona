@@ -589,7 +589,7 @@ func collectSelfCheckEfficiency(
 	entries := make([]indexedSample, 0, len(s.todos.todos))
 	var repoQueryIDs []string
 	for _, t := range s.todos.todos {
-		if t == nil || t.isConcern() {
+		if t == nil || t.IsConcern() {
 			continue
 		}
 		probe := isProbeTodo(t)

@@ -11,30 +11,10 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func TestCriteriaLegacyAndReordering(t *testing.T) {
-	v := supervisionFromRow(db.TodoSupervisionRow{DoneWhen: []string{"build", "test"}, Reviews: json.RawMessage("[]")})
-	if len(v.Criteria) != 2 || v.Criteria[0].State != "pending" || v.Criteria[0].At != nil || v.Criteria[0].By != "" {
-		t.Fatalf("legacy criteria: %+v", v.Criteria)
-	}
-	at := time.Now().UTC()
-	v.applyChecks([]ReviewCheck{{Criterion: "test", Met: true, Evidence: "go test: PASS"}}, at, "supervisor:main")
-	v.DoneWhen = []string{"test", "deploy", "build"}
-	v = v.clone()
-	if v.Criteria[0].Criterion != "test" || v.Criteria[0].State != "met" || v.Criteria[0].Evidence != "go test: PASS" ||
-		!v.Criteria[0].At.Equal(at) || v.Criteria[1].State != "pending" || v.Criteria[2].State != "pending" {
-		t.Fatalf("reordered criteria: %+v", v.Criteria)
-	}
-	copy := v.clone()
-	copy.Criteria[0].Evidence = "changed clone"
-	*copy.Criteria[0].At = at.Add(time.Hour)
-	if v.Criteria[0].Evidence != "go test: PASS" || !v.Criteria[0].At.Equal(at) {
-		t.Fatal("clone aliases the ledger")
-	}
-}
 
 func TestCriteriaReportRejectsChangedTask(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
@@ -64,7 +44,7 @@ func TestCriteriaReviewAndDecisionDigest(t *testing.T) {
 	}
 	v := todoNow(s, todo.ID).Supervision
 	r, c := v.Reviews[len(v.Reviews)-1], v.Criteria[0]
-	if v.State != reviewNeedsUser || r.WhyOwner != "priority" || r.Reason != args["reason"] ||
+	if v.State != todobook.ReviewNeedsUser || r.WhyOwner != "priority" || r.Reason != args["reason"] ||
 		r.Recommend != args["recommend"] || len(r.Options) != 2 || r.CostOfWaiting != args["cost_of_waiting"] ||
 		c.State != "met" || c.Evidence != "PR merged before rollout" || c.By != "supervisor:conv1" || c.At == nil || !c.At.Equal(r.At) {
 		t.Fatalf("decision or criterion lost: review %+v, criterion %+v", r, c)

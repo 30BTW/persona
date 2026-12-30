@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -78,7 +79,7 @@ func acceptReviewed(t *testing.T, s *Service, todo Todo, note string, criteria .
 	ctx := context.Background()
 	setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
 	s.superviseTodo(ctx, todo.ID, "conv1", criteria, 0)
-	args := map[string]any{"todo_id": todo.ID, "verdict": reviewAccepted, "checks": completeReviewChecks(todoNow(s, todo.ID))}
+	args := map[string]any{"todo_id": todo.ID, "verdict": todobook.ReviewAccepted, "checks": completeReviewChecks(todoNow(s, todo.ID))}
 	if note != "" {
 		args["note"] = note
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/wakemarks"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
@@ -39,7 +40,7 @@ func prMergeSignalKeyFor(prURL, generation string) string {
 }
 
 func concernGeneration(t Todo) string {
-	if !t.isConcern() || t.ReopenedAt == nil || t.ReopenedAt.IsZero() {
+	if !t.IsConcern() || t.ReopenedAt == nil || t.ReopenedAt.IsZero() {
 		return ""
 	}
 	return t.ReopenedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
@@ -52,8 +53,8 @@ func (s *Service) checkUnparkedPRMerged(ctx context.Context, t Todo, prURL strin
 	if t.DoneAt != nil || t.Cancelled() || t.StartError != "" || isAskTodo(t.ID) {
 		return nil, false, nil
 	}
-	if t.isConcern() {
-		if todoHasActiveAgent(t) {
+	if t.IsConcern() {
+		if todobook.TodoHasActiveAgent(t) {
 			return nil, false, nil
 		}
 		for _, c := range s.realPartOfChildren(t) {
@@ -62,17 +63,17 @@ func (s *Service) checkUnparkedPRMerged(ctx context.Context, t Todo, prURL strin
 			}
 		}
 	} else {
-		if t.Supervision == nil || t.Supervision.externalPRWake() != nil {
+		if t.Supervision == nil || t.Supervision.ExternalPRWake() != nil {
 			return nil, false, nil
 		}
 		// A park that waits on this PR is woken by its own supervisequeue.SigReview path (applyPRStatus). Any other park (a date, someone
 		// else, a handoff to another task) stays parked, but its supervisor still hears that the delivery is complete (#14049).
-		held := t.Supervision.parking()
-		if parkWaitsOnPR(held, prURL) {
+		held := t.Supervision.Parking()
+		if todobook.ParkWaitsOnPR(held, prURL) {
 			return nil, false, nil
 		}
-		switch t.Supervision.state(t) {
-		case reviewAccepted, reviewCancelled, reviewClosing, reviewUserCheck:
+		switch t.Supervision.StateOf(t) {
+		case todobook.ReviewAccepted, todobook.ReviewCancelled, reviewClosing, todobook.ReviewUserCheck:
 			return nil, false, nil
 		}
 	}
@@ -95,10 +96,10 @@ func (s *Service) checkUnparkedPRMerged(ctx context.Context, t Todo, prURL strin
 			break
 		}
 	}
-	if !inDelivery || (!t.isConcern() && parkWaitsOnPR(t.Supervision.parking(), delivery...)) {
+	if !inDelivery || (!t.IsConcern() && todobook.ParkWaitsOnPR(t.Supervision.Parking(), delivery...)) {
 		return nil, false, nil
 	}
-	targetFacts, ok := todoObservedPRState(t, prURL)
+	targetFacts, ok := todobook.TodoObservedPRState(t, prURL)
 	if !ok || !strings.EqualFold(targetFacts.State, "merged") {
 		return nil, false, nil
 	}
@@ -109,8 +110,8 @@ func (s *Service) checkUnparkedPRMerged(ctx context.Context, t Todo, prURL strin
 		if k == "" || k == targetKey {
 			continue
 		}
-		f, ok := todoObservedPRState(t, u)
-		if !ok || (!strings.EqualFold(f.State, "merged") && (t.isConcern() || !strings.EqualFold(f.State, "closed"))) {
+		f, ok := todobook.TodoObservedPRState(t, u)
+		if !ok || (!strings.EqualFold(f.State, "merged") && (t.IsConcern() || !strings.EqualFold(f.State, "closed"))) {
 			return nil, false, nil
 		}
 		if strings.EqualFold(f.State, "merged") && !seen[k] {
@@ -196,28 +197,28 @@ func (s *Service) hasPendingReviewSignal(todoID string) bool {
 // other delivery PR of the task remains open. Parked tasks (including unrelated active parks) and tasks already
 // carrying a PR-park or pending supervisequeue.SigReview wake are left untouched.
 func (s *Service) maybeEmitUnparkedPRMerged(ctx context.Context, todoID, prURL string, held *TaskReview, parkWoke, wasOpen bool, preStage string) error {
-	if parkWoke || parkWaitsOnPR(held, prURL) {
+	if parkWoke || todobook.ParkWaitsOnPR(held, prURL) {
 		return nil
 	}
 	cur, ok := s.todoNow(todoID)
 	if !ok {
 		return nil
 	}
-	if !cur.isConcern() {
-		if cur.Supervision == nil || parkWaitsOnPR(cur.Supervision.parking(), prURL) || cur.Supervision.externalPRWake() != nil {
+	if !cur.IsConcern() {
+		if cur.Supervision == nil || todobook.ParkWaitsOnPR(cur.Supervision.Parking(), prURL) || cur.Supervision.ExternalPRWake() != nil {
 			return nil
 		}
 		if s.hasPendingReviewSignal(cur.ID) {
 			return nil
 		}
-		st := cur.Supervision.state(cur)
-		recoverPRRead := st == reviewPending && deliveryverify.CanRecoverPendingReviewMerge(todoDeliveryVerification(cur))
-		if st == reviewPending && !wasOpen && !recoverPRRead {
+		st := cur.Supervision.StateOf(cur)
+		recoverPRRead := st == todobook.ReviewPending && deliveryverify.CanRecoverPendingReviewMerge(todoDeliveryVerification(cur))
+		if st == todobook.ReviewPending && !wasOpen && !recoverPRRead {
 			return nil
 		}
 		// A parked task's supervisor is not watching its PRs: a delivery PR first read merged while it waits (one only in
 		// its repository links, polled since #14049) is news too, once per PR (the marker below).
-		if !wasOpen && !recoverPRRead && preStage != "merge" && st != reviewNeedsUser && st != reviewTimedOut && st != reviewRework && st != reviewParked {
+		if !wasOpen && !recoverPRRead && preStage != "merge" && st != todobook.ReviewNeedsUser && st != reviewTimedOut && st != todobook.ReviewRework && st != todobook.ReviewParked {
 			return nil
 		}
 	}
@@ -241,7 +242,7 @@ func (s *Service) maybeEmitUnparkedPRMerged(ctx context.Context, todoID, prURL s
 		Key:           prMergeSignalKeyFor(prURL, generation),
 		GenerationKey: generation,
 	}
-	if cur.isConcern() {
+	if cur.IsConcern() {
 		if children, evidence, ready, err := s.checkParentCloseoutReady(ctx, cur); err == nil && ready {
 			key := parentCloseoutKey(cur, children)
 			if !s.pendingConcernCloseout(cur.ID, func(g superviseSignal) bool { return g.Kind == sigParentCloseout && g.Key == key }) {
@@ -256,7 +257,7 @@ func (s *Service) maybeEmitUnparkedPRMerged(ctx context.Context, todoID, prURL s
 // transient repository-store read failures.
 func (s *Service) prMergedDigestEntry(ctx context.Context, g superviseSignal, web string) (prompts.SuperviseEntry, bool, bool) {
 	t, ok := s.todoNow(g.Todo)
-	if !ok || t.DoneAt != nil || !t.isConcern() && (t.Supervision == nil || g.ClosedChildren != nil) {
+	if !ok || t.DoneAt != nil || !t.IsConcern() && (t.Supervision == nil || g.ClosedChildren != nil) {
 		return prompts.SuperviseEntry{}, false, false
 	}
 	otherMerged, ready, err := s.checkUnparkedPRMerged(ctx, t, g.PRURL)
@@ -275,7 +276,7 @@ func (s *Service) prMergedDigestEntry(ctx context.Context, g superviseSignal, we
 	if g.MergedPRs != nil {
 		otherMerged = g.MergedPRs // legacy queued relays render as before, with receipts only for their primary PR
 	}
-	wake := prompts.PRMergedWake{Language: lang, PRURL: g.PRURL, OtherPRs: otherMerged, Parked: parkedReason(v), Concern: t.isConcern()}
+	wake := prompts.PRMergedWake{Language: lang, PRURL: g.PRURL, OtherPRs: otherMerged, Parked: parkedReason(v), Concern: t.IsConcern()}
 	if g.ClosedChildren != nil {
 		wake.Children = g.ClosedChildren.Children
 	}
@@ -298,7 +299,7 @@ func (s *Service) prMergedDigestEntry(ctx context.Context, g superviseSignal, we
 
 // parkedReason is what task supervision v is parked for, "" when it is not parked.
 func parkedReason(v *Supervision) string {
-	if r := v.parking(); r != nil {
+	if r := v.Parking(); r != nil {
 		return r.Reason
 	}
 	return ""

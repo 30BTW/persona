@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"slices"
@@ -57,7 +58,7 @@ func (s *Service) cardTodoCwd(ctx context.Context, machine, sessionID, cwd strin
 func ownershipOf(t Todo, found, loaded bool) cardpolicy.InboxOwnership {
 	state := ""
 	if t.Supervision != nil {
-		state = t.Supervision.state(t)
+		state = t.Supervision.StateOf(t)
 	}
 	return cardpolicy.OwnershipFromState(loaded, found, t.Supervision != nil, state)
 }
@@ -94,8 +95,8 @@ func (s *Service) cardRouteDecisionCwd(ctx context.Context, machine, sessionID, 
 	}
 	d.ownership, d.standalone = ownershipOf(t, found, loaded), !found
 	if found && t.Supervision != nil {
-		switch t.Supervision.state(t) {
-		case reviewAccepted, reviewCancelled:
+		switch t.Supervision.StateOf(t) {
+		case todobook.ReviewAccepted, todobook.ReviewCancelled:
 		default:
 			if s.agentSupervised(t) {
 				if above, _ := s.supervisorAboveTask(ctx, t); above != "" && above != sessionID {
@@ -385,7 +386,7 @@ func (s *Service) syncGoneBackgroundCardRoutes(old, to string, except cardbook.S
 
 func scheduleTodoOpen(t Todo) bool {
 	v := t.Supervision
-	return taskOpen(t) && (v == nil || v.State != reviewAccepted && v.State != reviewCancelled)
+	return taskOpen(t) && (v == nil || v.State != todobook.ReviewAccepted && v.State != todobook.ReviewCancelled)
 }
 
 // scheduleFailureTarget resolves who handles a failed scheduled run instead of pushing it to the owner.

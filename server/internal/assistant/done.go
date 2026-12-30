@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -96,8 +97,8 @@ func effectiveWorkFor(t Todo, work time.Time, worked bool) (time.Time, bool) {
 // a turn (worked false: not known, a hub restarted since).
 func autoDoneSkip(t Todo, work time.Time, worked bool, oldTurns ...turns.TaskTurn) string {
 	work, worked = effectiveWorkFor(t, work, worked)
-	state := t.Supervision.state(t)
-	if len(oldTurns) > 0 && oldTurns[0].State == turns.Done && oldTurns[0].Work.Equal(work) && t.automaticReviewFollowsTurn(oldTurns[0].RecoveredEndAt, oldTurns[0].Work) {
+	state := t.Supervision.StateOf(t)
+	if len(oldTurns) > 0 && oldTurns[0].State == turns.Done && oldTurns[0].Work.Equal(work) && t.AutomaticReviewFollowsTurn(oldTurns[0].RecoveredEndAt, oldTurns[0].Work) {
 		state = "" // judge the recovered evidence while leaving supervision in place
 	}
 	return taskapp.AutoDoneSkip(t.Origin, t.Cancelled(), t.DoneAt != nil, state, t.ReopenedAt, work, worked)
@@ -170,7 +171,7 @@ func (s *Service) taskReplies(ctx context.Context, t Todo) (out []taskDoneReply,
 		}
 		r := taskDoneReply{
 			TaskDoneReply: prompts.TaskDoneReply{Machine: m.Name, From: from, Source: source, Ask: clipMiddle(ask, 500), Text: clipMiddle(text, 1500)},
-			structured:    t.hasTaskRuntime(), claimCurrent: clipMiddle(text, 20000),
+			structured:    t.HasTaskRuntime(), claimCurrent: clipMiddle(text, 20000),
 		}
 		if !r.structured {
 			r.pr = t.PRURL
@@ -232,7 +233,7 @@ func (s *Service) judgeTaskDone(ctx context.Context, t Todo) (turns.TaskDoneChec
 	}
 	brief, hasBrief := s.tbriefs.CommittedOfTodo(s, t.ID)
 	requiresDeployment := s.deliveryGateForMode(ctx, brief.CompletionModeNow) == deliveryGateLive
-	if t.Phase == assistantwire.TaskPhaseWaiting && (requiresDeployment || !t.observedDeploymentWait()) {
+	if t.Phase == assistantwire.TaskPhaseWaiting && (requiresDeployment || !t.ObservedDeploymentWait()) {
 		c := turns.TaskDoneCheck{Verdict: verdictWaiting}
 		if wait := t.WaitState; wait != nil {
 			c.Reason = clip(oneLine(wait.Reason), 40)
@@ -261,7 +262,7 @@ func (s *Service) judgeTaskDone(ctx context.Context, t Todo) (turns.TaskDoneChec
 	}
 	in := taskDoneInput{Owner: s.owner(ctx), Language: answerLanguage(s.hello(ctx).Locale),
 		Delivery: requiresDeployment, Title: t.Title, Notes: t.Notes, Replies: replies}
-	if t.hasStructuredDelivery(brief) {
+	if t.HasStructuredDelivery(brief) {
 		d := t.Delivery
 		if d == nil {
 			delivery, err := s.todoDeliveryPRs(ctx, t)
@@ -278,7 +279,7 @@ func (s *Service) judgeTaskDone(ctx context.Context, t Todo) (turns.TaskDoneChec
 			}
 		}
 		in.RuntimeDelivery = d
-		p := prFacts(t, t.PRURL)
+		p := todobook.PrFacts(t, t.PRURL)
 		in.RuntimeMergedPR = p != nil && p.State == "merged" || d.State == stages.DeliveryMerged
 	} else {
 		pr, otherPR := "", false
@@ -570,7 +571,7 @@ func (s *Service) autoFinishTaskMode(parent context.Context, t Todo, work time.T
 func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, worked bool, c turns.TaskDoneCheck, err error) (unstored bool) {
 	var closed, stored = time.Time{}, false // the round the judgment closes, once the ledger stores it: marked past the lock
 	defer markClosed(ctx, s, t.ID, &closed)
-	if cur, ok := s.todoNow(t.ID); ok && cur.hasTaskRuntime() && !sameTaskRuntime(t, cur) {
+	if cur, ok := s.todoNow(t.ID); ok && cur.HasTaskRuntime() && !sameTaskRuntime(t, cur) {
 		s.tasks.turns.DiscardJudgment(ctx, t.ID, work, false)
 		return
 	}
@@ -596,7 +597,7 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 		s.keepTaskCheck(ctx, t, work, c) // why it is (not) done, on the todo (task_check.go)
 	}
 	if err == nil && c.Delivery != nil && c.Verdict != verdictNotDone {
-		if brief, _ := s.tbriefs.CommittedOfTodo(s, t.ID); !t.hasStructuredDelivery(brief) {
+		if brief, _ := s.tbriefs.CommittedOfTodo(s, t.ID); !t.HasStructuredDelivery(brief) {
 			s.writeTaskDelivery(ctx, t.ID, *c.Delivery, true)
 		}
 	}
@@ -686,7 +687,7 @@ func (s *Service) applyTaskDone(ctx context.Context, t Todo, work time.Time, wor
 	if err == nil && worked && c.Verdict == verdictNotDone && c.ReasonKey == checkReasonSideTurn {
 		s.restoreParkAfterSideTurn(ctx, t.ID, work)
 	}
-	if err == nil && c.Verdict == verdictDone && t.Supervision.state(t) != reviewUserCheck &&
+	if err == nil && c.Verdict == verdictDone && t.Supervision.StateOf(t) != todobook.ReviewUserCheck &&
 		t.Supervision.Supervisor != "" && t.Origin != "" && !s.agentSupervised(t) &&
 		s.supervisionAllowed(ctx, superviseSignal{Kind: supervisequeue.SigReview}) {
 		if until := s.taskInputDeadline(ctx, t); s.taskActivityNow().Before(until) &&
@@ -823,7 +824,7 @@ func (s *Service) doneCheckRoute() {
 			Stage   string `json:"stage,omitempty"`
 		}{TaskDoneCheck: c, Applied: applied}
 		if cur, ok := s.todoNow(id); ok {
-			out.Stage = cur.displayStage(currentDelivery(cur))
+			out.Stage = cur.DisplayStage(currentDelivery(cur))
 		}
 		apierr.WriteJSON(w, out)
 	})

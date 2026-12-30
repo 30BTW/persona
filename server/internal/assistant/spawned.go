@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"slices"
 	"time"
@@ -201,12 +202,12 @@ func (s *Service) relayOrQueueOn(ctx context.Context, machine, to string, msg re
 
 // taskEndedNotice records another conversation's review in the planning chat without a push or relay hop (#4669).
 func (s *Service) taskEndedNotice(ctx context.Context, t Todo, accepted bool, note string) {
-	id, verdict, by := supervisorOf(t), reviewCancelled, ""
+	id, verdict, by := supervisorOf(t), todobook.ReviewCancelled, ""
 	if t.Origin == "" || id == "" || id == t.Origin || s.isMain(ctx, t.Origin) {
 		return
 	}
 	if accepted {
-		verdict = reviewAccepted
+		verdict = todobook.ReviewAccepted
 	}
 	if !s.isMain(ctx, id) {
 		titles, _ := s.titles.Snapshot()

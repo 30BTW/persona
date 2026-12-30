@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
@@ -95,7 +96,7 @@ func receiptCount(t *testing.T, s *Service) int {
 func reviewAndWait(t *testing.T, s *Service, id, verdict string) Todo {
 	t.Helper()
 	args := map[string]any{"todo_id": id, "verdict": verdict, "note": "Checked the PR and the screenshots"}
-	if verdict == reviewAccepted { // an acceptance proves every current criterion (#7830)
+	if verdict == todobook.ReviewAccepted { // an acceptance proves every current criterion (#7830)
 		args["checks"] = completeReviewChecks(todoNow(s, id))
 	}
 	raw, _ := json.Marshal(args)
@@ -139,7 +140,7 @@ func judgedAndTold(t *testing.T, judge string) (*Service, *fakeHub, Todo) {
 // The case of #7539: accepted, then its agent's own wakeup starts a turn that only confirms nothing is left and ends.
 func TestAcceptedPlanTaskStaysClosedOnALateDoneTurn(t *testing.T) {
 	s, f, todo := doneAndReviewed(t)
-	accepted := reviewAndWait(t, s, todo.ID, reviewAccepted)
+	accepted := reviewAndWait(t, s, todo.ID, todobook.ReviewAccepted)
 	if accepted.DoneBy != db.DoneByReview || accepted.PlanID == "" || accepted.ItemType != db.ItemTypeTask {
 		t.Fatalf("not a plan task accepted by its review: %+v", accepted)
 	}
@@ -163,7 +164,7 @@ func TestAcceptedPlanTaskStaysClosedOnALateDoneTurn(t *testing.T) {
 func TestAcceptedTaskStaysClosedWhenARunningTurnEndsAfterIt(t *testing.T) {
 	s, f, todo := judgedAndTold(t, `{"verdict":"not_done","reason":"notes still to tidy"}`)
 	agentTurn(s, f, proto.StatusWorking, "", 0) // it goes on for a moment, still the task's
-	accepted := reviewAndWait(t, s, todo.ID, reviewAccepted)
+	accepted := reviewAndWait(t, s, todo.ID, todobook.ReviewAccepted)
 	before, judged, receipted := supervisionOf(s, f, todo.ID), judgeCalls(f), receiptCount(t, s)
 
 	agentTurn(s, f, proto.StatusDone, "Also tidied the notes: PR https://github.com/o/r/pull/78 is merged", 0)
@@ -187,7 +188,7 @@ func TestAcceptedWhileItsTurnEndIsRead(t *testing.T) {
 	var judged, receipted int
 	f.hookReads(receiptHooks{before: func(read int) {
 		if read == 1 && accepted.ID == "" { // the receipt's read of the turn: the review comes in now
-			accepted = reviewAndWait(t, s, todo.ID, reviewAccepted)
+			accepted = reviewAndWait(t, s, todo.ID, todobook.ReviewAccepted)
 			before, judged, receipted = supervisionOf(s, f, todo.ID), judgeCalls(f), receiptCount(t, s)
 		}
 	}})
@@ -216,8 +217,8 @@ func TestLateJudgmentOfAnAcceptedTaskIsDropped(t *testing.T) {
 	judgedCopy := todoNow(s, todo.ID) // the task as the judge was handed it
 	waitFor(t, "the clock to pass the work's start", func() bool { return time.Now().After(work) })
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { // task_review, before it closes the to-do
-		v.State = reviewAccepted
-		v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: reviewAccepted})
+		v.State = todobook.ReviewAccepted
+		v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: todobook.ReviewAccepted})
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -226,7 +227,7 @@ func TestLateJudgmentOfAnAcceptedTaskIsDropped(t *testing.T) {
 		{Verdict: verdictUnsure, Reason: "cannot tell"}}
 	for _, c := range verdicts {
 		s.superviseJudged(ctx, judgedCopy, work, c, nil)
-		if v := todoNow(s, todo.ID).Supervision; v.State != reviewAccepted || len(pendingKinds(s, todo.ID)) != 0 {
+		if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewAccepted || len(pendingKinds(s, todo.ID)) != 0 {
 			t.Fatalf("judged %s while accepted: ledger %s, waiting %v", c.Verdict, v.State, pendingKinds(s, todo.ID))
 		}
 	}
@@ -235,7 +236,7 @@ func TestLateJudgmentOfAnAcceptedTaskIsDropped(t *testing.T) {
 	}
 	for _, c := range verdicts {
 		s.superviseJudged(ctx, judgedCopy, work, c, nil)
-		if v := todoNow(s, todo.ID).Supervision; v.State != reviewAccepted || len(pendingKinds(s, todo.ID)) != 0 {
+		if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewAccepted || len(pendingKinds(s, todo.ID)) != 0 {
 			t.Fatalf("judged %s once closed: ledger %s, waiting %v", c.Verdict, v.State, pendingKinds(s, todo.ID))
 		}
 	}
@@ -244,7 +245,7 @@ func TestLateJudgmentOfAnAcceptedTaskIsDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.superviseJudged(ctx, todoNow(s, todo.ID), time.Now(), verdicts[0], nil)
-	if v := todoNow(s, todo.ID).Supervision; v.State != reviewPending || !strings.Contains(strings.Join(pendingKinds(s, todo.ID), ","), supervisequeue.SigReview) {
+	if v := todoNow(s, todo.ID).Supervision; v.State != todobook.ReviewPending || !strings.Contains(strings.Join(pendingKinds(s, todo.ID), ","), supervisequeue.SigReview) {
 		t.Fatalf("work after the reopen judged done: ledger %s, waiting %v", v.State, pendingKinds(s, todo.ID))
 	}
 }
@@ -268,8 +269,8 @@ func TestLateJudgmentLeavesAnAcceptedTaskAsItWas(t *testing.T) {
 			judgedCopy := todoNow(s, todo.ID)
 			waitFor(t, "the clock to pass the work's start", func() bool { return time.Now().After(work) })
 			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { // task_review, before it closes the to-do
-				v.State = reviewAccepted
-				v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: reviewAccepted})
+				v.State = todobook.ReviewAccepted
+				v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: todobook.ReviewAccepted})
 				return true
 			}); err != nil {
 				t.Fatal(err)
@@ -287,7 +288,7 @@ func TestLateJudgmentLeavesAnAcceptedTaskAsItWas(t *testing.T) {
 				{Verdict: verdictDone, Reason: "live", Delivery: &stages.TodoDelivery{State: stages.DeliveryLive, At: time.Now()}}} {
 				s.applyTaskDone(ctx, judgedCopy, work, true, c, nil)
 				got := todoNow(s, todo.ID)
-				if got.Check != nil || got.Delivery != nil || got.Stage != was.Stage || got.Supervision.State != reviewAccepted ||
+				if got.Check != nil || got.Delivery != nil || got.Stage != was.Stage || got.Supervision.State != todobook.ReviewAccepted ||
 					len(pendingKinds(s, todo.ID)) != 0 {
 					t.Fatalf("judged %s late: check %+v, delivery %+v, stage %q (was %q), ledger %s, waiting %v", c.Verdict,
 						got.Check, got.Delivery, got.Stage, was.Stage, got.Supervision.State, pendingKinds(s, todo.ID))
@@ -319,7 +320,7 @@ func TestAcceptedPlanTaskReopensWhenItsConversationSendsMore(t *testing.T) {
 			}
 			done := time.Now()
 			putTodo(s, Todo{ID: "todo_a", Title: "Write the plan", Origin: "conv1", PlanID: "plan_1", CreatedAt: done.Add(-time.Hour),
-				DoneAt: &done, DoneBy: db.DoneByReview, Supervision: &Supervision{Supervisor: "conv1", State: reviewAccepted},
+				DoneAt: &done, DoneBy: db.DoneByReview, Supervision: &Supervision{Supervisor: "conv1", State: todobook.ReviewAccepted},
 				Agents: []TodoAgent{{MachineID: "box", SessionID: sid}}})
 			s.todos.mu.Lock()
 			delete(s.todos.activeBySession, [2]string{"box", sid}) // closed: as setTodoRow does
@@ -362,7 +363,7 @@ func TestAcceptedPlanTaskReopensWhenItsConversationSendsMore(t *testing.T) {
 // the task waits for review again.
 func TestAcceptedPlanTaskReopensForTheOwnersCardMessage(t *testing.T) {
 	s, f, todo := doneAndReviewed(t)
-	reviewAndWait(t, s, todo.ID, reviewAccepted)
+	reviewAndWait(t, s, todo.ID, todobook.ReviewAccepted)
 	if _, err := s.routeToTask(context.Background(), "conv1", todo.ID, "Please cover the landscape case too"); err != nil {
 		t.Fatalf("the owner's message on the card: %v", err)
 	}
@@ -371,7 +372,7 @@ func TestAcceptedPlanTaskReopensForTheOwnersCardMessage(t *testing.T) {
 		t.Fatalf("the owner's card message did not reopen it: %+v", got)
 	}
 	agentTurn(s, f, proto.StatusDone, "Landscape covered: PR https://github.com/o/r/pull/78 is merged", 0)
-	waitFor(t, "the review again", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review again", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	waitFor(t, "the second review message", func() bool { return supervisionOf(s, f, todo.ID).notices == 2 })
 }
 
@@ -381,7 +382,7 @@ func TestAcceptedPlanTaskReopensForTheOwnersCardMessage(t *testing.T) {
 func TestAcceptedPlanTaskReopensForACardMessageAfterItsAgentStopped(t *testing.T) {
 	s, f, todo := doneAndReviewed(t)
 	ctx := context.Background()
-	reviewAndWait(t, s, todo.ID, reviewAccepted)
+	reviewAndWait(t, s, todo.ID, todobook.ReviewAccepted)
 	stopped := proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude",
 		LastText: "Fixed it: PR https://github.com/o/r/pull/77 is merged", Status: proto.StatusOffline, State: proto.StateOffline,
 		UpdatedAt: time.Now(), Capabilities: &proto.SessionCapabilities{Read: true, Terminal: true}, ReadOnlyReason: "stopped"}
@@ -415,7 +416,7 @@ func TestAcceptedPlanTaskReopensForACardMessageAfterItsAgentStopped(t *testing.T
 		t.Fatalf("the owner's card message to a stopped task did not reopen it: %+v", got)
 	}
 	successor(proto.StatusDone, "Landscape covered: PR https://github.com/o/r/pull/78 is merged")
-	waitFor(t, "the review again", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review again", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	waitFor(t, "the second review message", func() bool { return supervisionOf(s, f, todo.ID).notices == 2 })
 }
 
@@ -430,7 +431,7 @@ func TestAcceptedWhileACutOffTurnEndIsRead(t *testing.T) {
 	var receipted int
 	f.hookReads(receiptHooks{before: func(read int) {
 		if read == 1 && accepted.ID == "" {
-			accepted = reviewAndWait(t, s, todo.ID, reviewAccepted)
+			accepted = reviewAndWait(t, s, todo.ID, todobook.ReviewAccepted)
 			before, receipted = supervisionOf(s, f, todo.ID), receiptCount(t, s)
 		}
 	}})
@@ -456,7 +457,7 @@ func TestAcceptedWhileACutOffTurnEndIsRead(t *testing.T) {
 func TestCancelledTaskStaysClosedOnALateDoneTurn(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	agentTurn(s, f, proto.StatusWorking, "", 0)
-	cancelled := reviewAndWait(t, s, todo.ID, reviewCancelled)
+	cancelled := reviewAndWait(t, s, todo.ID, todobook.ReviewCancelled)
 	if !cancelled.Cancelled() {
 		t.Fatalf("not cancelled: %+v", cancelled)
 	}

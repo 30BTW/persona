@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -65,8 +66,8 @@ func TestFailureAndRecoveryNoticesUseTheTaskOriginMachine(t *testing.T) {
 func TestScheduleFailureTargetHonorsOnlyActiveBindings(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	for _, td := range []Todo{
-		{ID: "accepted", Supervision: &Supervision{State: reviewAccepted}},
-		{ID: "cancelled", Supervision: &Supervision{State: reviewCancelled}},
+		{ID: "accepted", Supervision: &Supervision{State: todobook.ReviewAccepted}},
+		{ID: "cancelled", Supervision: &Supervision{State: todobook.ReviewCancelled}},
 		{ID: "done", DoneAt: new(time.Now()), Supervision: &Supervision{}},
 		{ID: "withdrawn", CancelledAt: new(time.Now()), Supervision: &Supervision{}},
 		{ID: "active", Supervision: &Supervision{}},

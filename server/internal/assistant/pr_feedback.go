@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/coalesce"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/prfacts"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
@@ -460,7 +461,7 @@ func (f *prFeedback) candidates(ctx context.Context, status stages.TodoPRStatus,
 }
 
 func (s *Service) discardStalePRFeedback(ctx context.Context, todoID string, previous *stages.TodoPRStatus, status stages.TodoPRStatus) {
-	if !ciPRURL.MatchString(status.URL) {
+	if !todobook.CiPRURL.MatchString(status.URL) {
 		return
 	}
 	head := status.HeadOID
@@ -478,7 +479,7 @@ func (s *Service) discardStalePRFeedback(ctx context.Context, todoID string, pre
 	s.prFeedback.locks.acquire(key)
 	defer s.prFeedback.locks.release(key)
 	t, ok := s.todoNow(todoID)
-	p := prFacts(t, status.URL)
+	p := todobook.PrFacts(t, status.URL)
 	if !ok || p == nil || p.State != status.State || p.HeadOID != status.HeadOID || !p.CheckedAt.Equal(status.CheckedAt) {
 		return
 	}
@@ -551,7 +552,7 @@ func (s *Service) refreshPRFeedback(ctx context.Context, todoID, url, head strin
 		return nil
 	}
 	status := s.prFeedbackBinding(t, url)
-	match := ciPRURL.FindStringSubmatch(url)
+	match := todobook.CiPRURL.FindStringSubmatch(url)
 	if status == nil || status.HeadOID != head || match == nil || !s.stagePRDelivers(ctx, todoID, url) {
 		return nil
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -35,7 +36,7 @@ func TestUserSpokePausesPendingAgentDecision(t *testing.T) {
 		got.AgentReply.SessionID != a.SessionID || got.AgentReply.At.IsZero() || got.AgentReply.ToldAt.IsZero() {
 		t.Fatalf("reply was not recorded and paused: %+v", got)
 	}
-	if !got.AcceptedAt.IsZero() || got.ByDefault || got.Chosen != "" || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if !got.AcceptedAt.IsZero() || got.ByDefault || got.Chosen != "" || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("the answer was guessed or the ask ended: ask %+v state %q", got, todoNow(s, todo.ID).Supervision.State)
 	}
 	pastDeadline(t, s, todo.ID)
@@ -43,7 +44,7 @@ func TestUserSpokePausesPendingAgentDecision(t *testing.T) {
 	if result, err := s.acceptTryAs(context.Background(), todo.ID, "", true); err != nil || result.taken {
 		t.Fatalf("an already-collected deadline took the default: %+v %v", result, err)
 	}
-	if got := sentToAgent(f)[sent:]; len(got) != 0 || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if got := sentToAgent(f)[sent:]; len(got) != 0 || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("sweep chose an option or ended the ask: sent %q, state %q", got, todoNow(s, todo.ID).Supervision.State)
 	}
 	waitFor(t, "the rendered decision directive", func() bool {
@@ -63,7 +64,7 @@ func TestUserPromptSubmitPausesPendingAgentDecision(t *testing.T) {
 		return got != nil && got.AgentReply != nil && got.AgentReply.MachineID == a.MachineID && got.AgentReply.SessionID == a.SessionID && !got.DueAt.IsZero()
 	})
 	waitFor(t, "the decision reply signal", func() bool { return signalled(s, f, todo.ID, sigDecisionReply, "task_decided") })
-	if todoNow(s, todo.ID).Supervision.State != reviewNeedsUser || askOf(s, todo.ID).Chosen != "" {
+	if todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser || askOf(s, todo.ID).Chosen != "" {
 		t.Fatal("hook guessed an option or ended the pending decision")
 	}
 }
@@ -344,7 +345,7 @@ func TestSideConversationHookDoesNotWithdrawDecision(t *testing.T) {
 		signalled(s, f, todo.ID, sigDecisionReply, "task_decided") {
 		t.Fatal("the side conversation emitted a decision_reply withdrawal signal")
 	}
-	if todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatal("the pending decision left needs_user")
 	}
 }
@@ -403,7 +404,7 @@ func TestRelayMessageDoesNotWithdrawDecision(t *testing.T) {
 		if signalled(s, f, todo.ID, sigDecisionReply, "task_decided") {
 			t.Fatal("the relay hook emitted a decision_reply signal")
 		}
-		if todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+		if todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 			t.Fatal("the pending decision left needs_user")
 		}
 	})
@@ -444,7 +445,7 @@ func TestInjectedNoticeDoesNotWithdrawDecision(t *testing.T) {
 	if signalled(s, f, todo.ID, sigDecisionReply, "task_decided") {
 		t.Fatal("an injected notice emitted a decision_reply signal")
 	}
-	if todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatal("the pending decision left needs_user")
 	}
 }
@@ -476,7 +477,7 @@ func TestAnotherSessionsMessageLeavesTheDecisionToTheOwner(t *testing.T) {
 	if got := askOf(s, todo.ID); got == nil || got.AgentReply != nil || !got.DueAt.IsZero() || got.Chosen != "" {
 		t.Fatalf("another session's message changed the pending decision: %+v", got)
 	}
-	if signalled(s, f, todo.ID, sigDecisionReply, "task_decided") || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if signalled(s, f, todo.ID, sigDecisionReply, "task_decided") || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatal("another session's message was handed to the supervisor as the owner's reply")
 	}
 	submit()

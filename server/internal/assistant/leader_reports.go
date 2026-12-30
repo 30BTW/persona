@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -177,9 +178,9 @@ func (s *Service) leaderReportsSync(ctx context.Context, now time.Time, stuckToo
 		taskOf[t.ID] = t
 		if r := triageLatestReview(t.Supervision); r != nil {
 			switch {
-			case r.Verdict == reviewAccepted && t.Supervision.State == reviewAccepted:
+			case r.Verdict == todobook.ReviewAccepted && t.Supervision.State == todobook.ReviewAccepted:
 				found = append(found, directionowner.ReviewReport(assistantwire.LeaderReached, t.ID, r.At))
-			case r.Verdict == reviewNeedsUser && t.Supervision.State == reviewNeedsUser && t.DoneAt == nil:
+			case r.Verdict == todobook.ReviewNeedsUser && t.Supervision.State == todobook.ReviewNeedsUser && t.DoneAt == nil:
 				found = append(found, directionowner.ReviewReport(assistantwire.LeaderDecision, t.ID, r.At))
 			}
 		}
@@ -303,17 +304,17 @@ func taskStuck(t Todo, tr todoTriage, reached bool, now time.Time) bool {
 	if notStarted(t) && tr.Section != triageWaiting {
 		return false
 	}
-	if t.Supervision != nil && t.Supervision.state(t) == reviewUserCheck {
+	if t.Supervision != nil && t.Supervision.StateOf(t) == todobook.ReviewUserCheck {
 		// The supervisor accepted and handed the final check to the owner: this wait is the owner's, not stalled work
 		// a leader report or sigLeaderStuck should nag about.
 		return false
 	}
-	if t.Supervision != nil && t.Supervision.state(t) == reviewParked {
+	if t.Supervision != nil && t.Supervision.StateOf(t) == todobook.ReviewParked {
 		// Parked until a time still ahead: that explicit external wait owns its own wake-up (parkedDueSignal raises
 		// parked_due at Until), so before its deadline it is the recorded plan, not stalled work. Exempt only inside
 		// the window: a legacy park with no Until, and a park whose time came (its parked_due can go unanswered, and
 		// hand-off parks carry no parked_due at all), stay on this rule so a wait nobody returns from is still told.
-		if r := t.Supervision.parking(); r != nil && !r.Until.IsZero() && now.Before(r.Until) {
+		if r := t.Supervision.Parking(); r != nil && !r.Until.IsZero() && now.Before(r.Until) {
 			return false
 		}
 	}
@@ -337,7 +338,7 @@ func leaderTaskStuckAfter(t Todo) time.Duration {
 // is stuck only while it waits on the owner (taskStuck). A concern waits for the main conversation's answer
 // (concerns.go) and keeps the rules it had.
 func notStarted(t Todo) bool {
-	return len(t.Agents) == 0 && t.Responsible == nil && !t.isConcern()
+	return len(t.Agents) == 0 && t.Responsible == nil && !t.IsConcern()
 }
 
 // agentSessionLists are the session lists, by machine, of the machines the tasks' active agents are on, each asked

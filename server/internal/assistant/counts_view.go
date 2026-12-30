@@ -233,7 +233,7 @@ func (s *Service) countTodosLight(ctx context.Context) error {
 		return traytell.ColdLifecycleCandidates(len(s.todos.todos), now, func(yield func(string, bool, *time.Time)) {
 			for _, t := range s.todos.todos {
 				if t != nil {
-					yield(t.ID, t.closedForGood(), t.DoneAt)
+					yield(t.ID, t.ClosedForGood(), t.DoneAt)
 				}
 			}
 		})
@@ -246,7 +246,7 @@ func (s *Service) countTodosLight(ctx context.Context) error {
 	liveIDs, coldDone := traytell.SelectLiveIDs(len(s.todos.todos), now, func(yield func(string, bool, *time.Time, string, bool, string, []string)) {
 		for _, t := range s.todos.todos {
 			if t != nil {
-				yield(t.ID, traytell.CanonicalClosed(nonClosed[t.ID], t.closedForGood()), t.DoneAt, t.Origin, len(t.Agents) > 0, t.PartOf, t.After)
+				yield(t.ID, traytell.CanonicalClosed(nonClosed[t.ID], t.ClosedForGood()), t.DoneAt, t.Origin, len(t.Agents) > 0, t.PartOf, t.After)
 			}
 		}
 	})

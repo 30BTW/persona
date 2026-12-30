@@ -31,8 +31,8 @@ func (s *Service) taskPlanApproval() {
 				break
 			}
 		}
-		if t.planPending != pending {
-			t.planPending, changed = pending, true
+		if t.PlanPending != pending {
+			t.PlanPending, changed = pending, true
 		}
 	}
 	s.todos.mu.Unlock()

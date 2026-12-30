@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -67,7 +68,7 @@ func TestDeferredUnsupervisedTurnRetriesWithoutInventory(t *testing.T) {
 			sweeps(t, s, todo.ID, 2)
 			got := todoNow(s, todo.ID)
 			if change == "same turn" {
-				if got.DoneAt != nil || got.Supervision == nil || got.Supervision.State != reviewPending {
+				if got.DoneAt != nil || got.Supervision == nil || got.Supervision.State != todobook.ReviewPending {
 					t.Fatalf("the durable completed turn did not reach review: %+v", got)
 				}
 				f.mu.Lock()
@@ -124,7 +125,7 @@ func TestDeferredUnsupervisedTurnRetriesFromDurableLedgerWithoutInventory(t *tes
 	}
 	clock.advance(taskUserIdle + time.Second)
 	sweeps(t, again, todo.ID, 2)
-	if got := todoNow(again, todo.ID); got.DoneAt != nil || got.Supervision == nil || got.Supervision.State != reviewPending {
+	if got := todoNow(again, todo.ID); got.DoneAt != nil || got.Supervision == nil || got.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("the restarted manager did not recover the turn for review: %+v", got)
 	}
 	f2.mu.Lock()

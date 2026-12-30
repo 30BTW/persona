@@ -5,6 +5,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistant/gitlabhost"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"strconv"
 )
 
@@ -37,7 +38,7 @@ func (h managedWorkspaceHost) ObserveWorkspaceMerge(ctx context.Context, todo, u
 
 // codeHostFor finds the review reader for a URL. Node adapters can identify review links with host-specific paths.
 func (s *Service) codeHostFor(ctx context.Context, url string) (codeHost, string) {
-	if ciPRURL.MatchString(url) {
+	if todobook.CiPRURL.MatchString(url) {
 		return githubHost{forge: s.forge()}, "github.com"
 	}
 	host, ok := repository.RemoteHost(url)
@@ -56,18 +57,13 @@ func (s *Service) codeHostFor(ctx context.Context, url string) (codeHost, string
 	return nil, host
 }
 
-// otherReviewCandidate also admits plain web links so a Node adapter can confirm their kind.
-func otherReviewCandidate(url string) bool {
-	return repository.OtherReviewLink(url) || repository.CheckLinkInput(repository.LinkInput{URL: url}) == nil
-}
-
 // githubHost is built-in GitHub: the deploy check's forge, read the way it always was (one merge read per check).
 type githubHost struct{ forge prForge }
 
 func (githubHost) Name() string { return "GitHub" }
 
 func (g githubHost) ReviewStatus(ctx context.Context, url string) (repository.ReviewStatus, error) {
-	m := ciPRURL.FindStringSubmatch(url)
+	m := todobook.CiPRURL.FindStringSubmatch(url)
 	if m == nil {
 		return repository.ReviewStatus{}, errNotReviewRequest
 	}

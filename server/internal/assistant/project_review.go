@@ -65,7 +65,7 @@ func (p *projectReview) taskBinding(ref SessionRef, task Todo, at time.Time) (pr
 		return projectReviewBinding{}, false
 	}
 	for _, active := range task.Agents {
-		if active.active() && active.MachineID == ref.MachineID && active.SessionID == ref.SessionID && (at.IsZero() || !at.Before(active.LinkedAt)) {
+		if active.Active() && active.MachineID == ref.MachineID && active.SessionID == ref.SessionID && (at.IsZero() || !at.Before(active.LinkedAt)) {
 			// Use the ledger's Postgres precision both before and after the task is reloaded.
 			linked := active.LinkedAt.UTC().Truncate(time.Microsecond)
 			return projectReviewBinding{SessionRef: ref, Project: task.Project, Todo: task.ID, LinkedAt: linked}, true

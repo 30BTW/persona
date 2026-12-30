@@ -522,7 +522,7 @@ func TestPlacementTaskRetryReenqueuesLogsAndGuardsDuplicateRemedy(t *testing.T) 
 	e.advance(admissionQueueMaxWait)
 	e.s.sweepPendingPlacement(ctx)
 
-	if todo := todoNow(e.s, todoID); todo.DoneAt == nil || !todo.failedStart() {
+	if todo := todoNow(e.s, todoID); todo.DoneAt == nil || !todo.FailedStart() {
 		t.Fatalf("precondition failed: todo must be failedStart after timeout: %+v", todo)
 	}
 

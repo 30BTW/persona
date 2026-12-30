@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -44,7 +45,7 @@ func TestTodayCardListsPendingReviewBeforeAgentState(t *testing.T) {
 			ctx, entered := context.Background(), time.Now().Add(-time.Minute).Truncate(time.Second) // when it began to wait for review
 			f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s1", State: tc.state, TurnError: tc.turnError})
 			if _, _, err := s.updateSupervisionAt(ctx, todo.ID, entered, func(v *Supervision) bool {
-				v.State = reviewPending
+				v.State = todobook.ReviewPending
 				return true
 			}); err != nil {
 				t.Fatal(err)
@@ -83,15 +84,15 @@ func TestTodayCardPendingReviewScopeAndOrder(t *testing.T) {
 		wantReview  bool
 		wantWaiting bool
 	}{
-		{"Older review", "conv1", reviewPending, "", false, true, false},
-		{"Newer review", "conv1", reviewPending, "", false, true, false},
-		{"Other conversation", "conv2", reviewPending, "", false, false, false},
-		{"Manually closed", "conv1", reviewPending, "", true, false, false},
-		{"Accepted", "conv1", reviewAccepted, "", true, false, false},
+		{"Older review", "conv1", todobook.ReviewPending, "", false, true, false},
+		{"Newer review", "conv1", todobook.ReviewPending, "", false, true, false},
+		{"Other conversation", "conv2", todobook.ReviewPending, "", false, false, false},
+		{"Manually closed", "conv1", todobook.ReviewPending, "", true, false, false},
+		{"Accepted", "conv1", todobook.ReviewAccepted, "", true, false, false},
 		{"Not supervised", "conv1", "", proto.StateUnread, false, false, false},
 		{"Ordinary question", "conv1", "", proto.StateNeedsYou, false, false, true},
 		{"Ordinary work", "conv1", "", proto.StateWorking, false, false, false},
-		{"Awaiting a decision", "conv1", reviewNeedsUser, proto.StateNeedsYou, false, false, true},
+		{"Awaiting a decision", "conv1", todobook.ReviewNeedsUser, proto.StateNeedsYou, false, false, true},
 	} {
 		at := now.Add(-48*time.Hour + time.Duration(i)*time.Minute).Truncate(time.Second) // created, began waiting for review or for the owner
 		todo, err := s.createTodo(ctx, tc.title, "", tc.origin, "")

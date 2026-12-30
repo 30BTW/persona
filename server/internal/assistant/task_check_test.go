@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -135,7 +136,7 @@ func TestEnsureDeliveryEvidenceApplyTaskDoneAndReviewReuse(t *testing.T) {
 	agentTurn(s, f, proto.StatusDone, "finished\ncommit: "+sha, 0)
 	waitFor(t, "review pending with delivery evidence", func() bool {
 		cur := todoNow(s, todo.ID)
-		return cur.Supervision.State == reviewPending && cur.Check != nil && cur.Check.DeliveryVerification != nil && len(f.notices()) >= 1
+		return cur.Supervision.State == todobook.ReviewPending && cur.Check != nil && cur.Check.DeliveryVerification != nil && len(f.notices()) >= 1
 	})
 	cur := todoNow(s, todo.ID)
 	wantBinding := "review:" + reviewKey(cur.Supervision)
@@ -272,7 +273,7 @@ func TestSupervisedTaskKeepsTheCheck(t *testing.T) {
 		t.Fatalf("a new turn kept the check: %+v", c)
 	}
 	agentTurn(s, f, proto.StatusDone, "PR 已合并", 0)
-	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Check == nil || got.Check.Verdict != verdictDone {
 		t.Fatalf("todo = %+v %+v", got, got.Check)
 	}

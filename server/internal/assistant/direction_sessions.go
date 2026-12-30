@@ -531,7 +531,7 @@ func (s *Service) directionSpecialSessions(ctx context.Context, cfg Settings) (m
 // waiting for its owner is not done) and supervised. Whatever the To-dos page files it under: a shelved task and one
 // the owner has seen hold their Agents too.
 func openSupervisedTask(t *Todo) bool {
-	return t != nil && t.CancelledAt == nil && !t.closedForGood() && t.Supervision != nil && t.Supervision.Supervisor != ""
+	return t != nil && t.CancelledAt == nil && !t.ClosedForGood() && t.Supervision != nil && t.Supervision.Supervisor != ""
 }
 
 // taskFollowers are the sessions placement rule 1 gives to their task: the active Agents of the open supervised tasks,
@@ -546,7 +546,7 @@ func (s *Service) taskFollowers() taskFollowers {
 			return
 		}
 		for _, a := range t.Agents {
-			if a.active() {
+			if a.Active() {
 				agents = append(agents, [2]string{a.MachineID, a.SessionID})
 			}
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -73,7 +74,7 @@ func TestOwnerPassWithMergedDeliveryAndOfflineAgent(t *testing.T) {
 		t.Fatalf("offline owner Pass: %d %s", rec.Code, rec.Body.String())
 	}
 	got := todoNow(s, todo.ID)
-	if got.DoneAt == nil || got.Supervision.State != reviewAccepted {
+	if got.DoneAt == nil || got.Supervision.State != todobook.ReviewAccepted {
 		t.Fatalf("Pass did not close task: %+v", got)
 	}
 }
@@ -162,7 +163,7 @@ func TestOwnerPassRepositoryBackedRound(t *testing.T) {
 					t.Fatalf("repository-backed owner Pass: %d %s", rec.Code, rec.Body.String())
 				}
 				got := todoNow(s, todo.ID)
-				if got.DoneAt == nil || got.Supervision.State != reviewAccepted || got.Supervision.Criteria[0].By != "user" {
+				if got.DoneAt == nil || got.Supervision.State != todobook.ReviewAccepted || got.Supervision.Criteria[0].By != "user" {
 					t.Fatalf("Pass lost completion or the earlier criterion approval: %+v", got)
 				}
 			}

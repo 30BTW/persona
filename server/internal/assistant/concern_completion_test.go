@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -167,7 +168,7 @@ func TestConcernPRMergedDigestPreservesConcernCopyWithSupervision(t *testing.T) 
 	s.todos.todos[concern.ID].Supervision = &Supervision{
 		Supervisor: "conv1",
 		DoneWhen:   []string{"Verify live"},
-		State:      reviewParked,
+		State:      todobook.ReviewParked,
 		Reviews:    []TaskReview{{Verdict: "park", Reason: "waiting for release window", At: now}},
 	}
 	s.todos.mu.Unlock()

@@ -47,7 +47,7 @@ func (s *Service) setProgressLine(ctx context.Context, id string, at time.Time, 
 	cur := s.todos.todos[id]
 	ok := cur != nil && cur.Supervision != nil && cur.Supervision.Progress != nil && cur.Supervision.Progress.At.Equal(at)
 	if ok {
-		v := cur.Supervision.clone()
+		v := cur.Supervision.Clone()
 		v.Progress.Line = line
 		cur.Supervision = v
 	}

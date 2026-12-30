@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -81,7 +82,7 @@ func TestOwnerPassFinishesTaskTerminal(t *testing.T) {
 			}
 			s.tasks.terminalRuns.Wait()
 			got := todoNow(s, task.ID)
-			if got.DoneAt == nil || got.Supervision.state(got) != reviewAccepted {
+			if got.DoneAt == nil || got.Supervision.StateOf(got) != todobook.ReviewAccepted {
 				t.Fatalf("Pass did not close the task as accepted: %+v", got)
 			}
 			if (closes == 1) != scenario.shouldClose || closes > 1 {

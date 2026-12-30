@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/cardreport"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
@@ -66,17 +67,7 @@ func (s *Service) askAcceptanceRound(ctx context.Context, t Todo, machine, sessi
 
 // ownerVerifies: deployed task t is the owner's to try (a big feature: a high-priority todo). Any other deployed task is checked and accepted by the supervising assistant (assistantAccepts), so the owner is not asked for each one (#3205): its "Please verify" card is not posted, and nothing waits for the owner.
 func (s *Service) ownerVerifies(t Todo) bool {
-	return t.Priority == "high" || s.ownerVerifiesAll || userCheckAsked(t)
-}
-
-// userCheckAsked: the supervisor's last review accepted task t and still wants the owner to look (user_check, #3240).
-func userCheckAsked(t Todo) bool {
-	v := t.Supervision
-	if v == nil || len(v.Reviews) == 0 {
-		return false
-	}
-	r := v.Reviews[len(v.Reviews)-1]
-	return r.Verdict == reviewAccepted && r.UserCheck
+	return t.Priority == "high" || s.ownerVerifiesAll || todobook.UserCheckAsked(t)
 }
 
 // assistantAccepts keeps ask a, which task t claimed in the book, card-less and accepted by the supervising assistant (ByAssistant): its stage moves to verified as when the owner passes it.
@@ -96,7 +87,7 @@ func (s *Service) assistantAccepts(ctx context.Context, t Todo, a acceptance.Ask
 
 // postAsk posts the card of ask a, which task t claimed in the book, when the bot can, and keeps a in the claim's place; true when its card went out. No card is due when the bot is off or not paired, or its task reports are off. A status that cannot be read (the manager away) is not that: the card is for later, and the ask waits for it without one (not NoCard), for retryAcceptance.
 func (s *Service) postAsk(ctx context.Context, t Todo, a acceptance.Ask) bool {
-	if !a.ForBriefing && (a.Conclusion || t.Supervision.state(t) == reviewUserCheck) {
+	if !a.ForBriefing && (a.Conclusion || t.Supervision.StateOf(t) == todobook.ReviewUserCheck) {
 		prepared, ok, err := s.accept.Prepare(ctx, t.ID, a, taskFacts(s.withReviewsNow(t)))
 		if err != nil {
 			s.logf("task %s: acceptance: save before send: %v (tried again on the next tick)", t.ID, err)

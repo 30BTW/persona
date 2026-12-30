@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -80,7 +81,7 @@ func newNeedsUserTaskWithLark(t *testing.T, st Store) (*Service, *fakeHub, Todo,
 	}
 	waitsForReview(t, s, f, todo.ID, "Waiting on owner decision before shipping.")
 	reviewTask(t, s, todo.ID, rolloutDecision())
-	if got := todoNow(s, todo.ID); got.Supervision == nil || got.Supervision.State != reviewNeedsUser {
+	if got := todoNow(s, todo.ID); got.Supervision == nil || got.Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("expected reviewNeedsUser, got %+v", got.Supervision)
 	}
 	if a := askOf(s, todo.ID); a == nil || !a.IsDecision() || !a.AcceptedAt.IsZero() {
@@ -167,7 +168,7 @@ func TestPRStatusChangesDuringNeedsUserWakeWithoutMutatingCard(t *testing.T) {
 
 			// Verify engineering NEVER mutated or dismissed the pending needs_user card upfront.
 			afterTodo := todoNow(s, todo.ID)
-			if afterTodo.DoneAt != nil || afterTodo.Supervision.State != reviewNeedsUser {
+			if afterTodo.DoneAt != nil || afterTodo.Supervision.State != todobook.ReviewNeedsUser {
 				t.Fatalf("wake prematurely changed task state: done=%v state=%q", afterTodo.DoneAt, afterTodo.Supervision.State)
 			}
 			afterAsk := askOf(s, todo.ID)
@@ -347,7 +348,7 @@ func TestInboxAndThreadAndPrereqSignalsWakeDuringNeedsUser(t *testing.T) {
 		if len(sentToAgent(f)) != beforeAgentSent {
 			t.Fatal("inbox signal bypassed supervision and sent directly to Agent during needs_user")
 		}
-		if got := askOf(s, todo.ID); got == nil || !got.AcceptedAt.IsZero() || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+		if got := askOf(s, todo.ID); got == nil || !got.AcceptedAt.IsZero() || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 			t.Fatalf("inbox wake mutated needs_user state or card: %+v", got)
 		}
 	})
@@ -394,7 +395,7 @@ func TestInboxAndThreadAndPrereqSignalsWakeDuringNeedsUser(t *testing.T) {
 			}
 			return false
 		})
-		if got := askOf(s, todo.ID); got == nil || !got.AcceptedAt.IsZero() || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+		if got := askOf(s, todo.ID); got == nil || !got.AcceptedAt.IsZero() || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 			t.Fatalf("thread wake mutated needs_user state or card: %+v", got)
 		}
 	})
@@ -421,7 +422,7 @@ func TestInboxAndThreadAndPrereqSignalsWakeDuringNeedsUser(t *testing.T) {
 			}
 			return false
 		})
-		if got := askOf(s, todo.ID); got == nil || !got.AcceptedAt.IsZero() || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+		if got := askOf(s, todo.ID); got == nil || !got.AcceptedAt.IsZero() || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 			t.Fatalf("prereq wake mutated needs_user state or card: %+v", got)
 		}
 	})
@@ -453,7 +454,7 @@ func TestNeedsUserExternalInfoSilentFinishKeepsCardIntact(t *testing.T) {
 
 	// Verify pending needs_user card remains 100% intact.
 	afterTodo := todoNow(s, todo.ID)
-	if afterTodo.DoneAt != nil || afterTodo.Supervision.State != reviewNeedsUser {
+	if afterTodo.DoneAt != nil || afterTodo.Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("silent finish changed task state: done=%v state=%q", afterTodo.DoneAt, afterTodo.Supervision.State)
 	}
 	afterAsk := askOf(s, todo.ID)
@@ -487,7 +488,7 @@ func TestTaskReviewSupersedesNeedsUserCleanlyAcrossVerdicts(t *testing.T) {
 				"reason":  "Collaborator merged PR #42 and verified all checks",
 				"note":    "PR #42 merged externally; task complete",
 			},
-			wantState:  reviewAccepted,
+			wantState:  todobook.ReviewAccepted,
 			wantClosed: true,
 			wantInAsk:  false,
 			wantReason: "Collaborator merged PR #42 and verified all checks",
@@ -499,7 +500,7 @@ func TestTaskReviewSupersedesNeedsUserCleanlyAcrossVerdicts(t *testing.T) {
 				"rework_kind": "external_input",
 				"note":        "Reviewer requested changes on PR #42; sending back to Agent",
 			},
-			wantState:  reviewRework,
+			wantState:  todobook.ReviewRework,
 			wantClosed: false,
 			wantInAsk:  false,
 			wantReason: "Reviewer requested changes on PR #42; sending back to Agent",
@@ -507,7 +508,7 @@ func TestTaskReviewSupersedesNeedsUserCleanlyAcrossVerdicts(t *testing.T) {
 		{
 			name:       "parked",
 			args:       parkedArgs,
-			wantState:  reviewParked,
+			wantState:  todobook.ReviewParked,
 			wantClosed: false,
 			wantInAsk:  false,
 			wantReason: "Waiting for external QA sign-off per thread reply",
@@ -519,7 +520,7 @@ func TestTaskReviewSupersedesNeedsUserCleanlyAcrossVerdicts(t *testing.T) {
 				"reason":  "PR #42 was closed upstream as duplicate",
 				"note":    "PR #42 closed upstream; no longer needed",
 			},
-			wantState:  reviewCancelled,
+			wantState:  todobook.ReviewCancelled,
 			wantClosed: true,
 			wantInAsk:  false,
 			wantReason: "PR #42 was closed upstream as duplicate",
@@ -538,7 +539,7 @@ func TestTaskReviewSupersedesNeedsUserCleanlyAcrossVerdicts(t *testing.T) {
 					{"label": "Wait until Monday", "leads_to": "Hold release until Monday"},
 				},
 			},
-			wantState:  reviewNeedsUser,
+			wantState:  todobook.ReviewNeedsUser,
 			wantClosed: false,
 			wantInAsk:  true,
 			wantReason: "PR approved externally; narrowing ask to deploy window",

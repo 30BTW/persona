@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
@@ -193,7 +194,7 @@ func (s *Service) inboxToAgent(ctx context.Context, g superviseSignal) {
 			return
 		}
 		v := t.Supervision
-		active := v != nil && (v.state(t) == "" || v.state(t) == reviewRework) && v.Waits == nil
+		active := v != nil && (v.StateOf(t) == "" || v.StateOf(t) == todobook.ReviewRework) && v.Waits == nil
 		e := turns.TaskInboxEvent{ID: namedClientID("task inbox\n" + t.ID + "\n" + g.Key), Key: g.Key, Todo: t.ID, Inbox: in}
 		e.Prompt = prompts.RenderInboxToAgent(prompts.InboxToAgent{Sender: in.Sender,
 			Preview: in.Preview, URL: in.URL, Count: in.Count, Event: e.ID})
@@ -207,7 +208,7 @@ func (s *Service) inboxToAgent(ctx context.Context, g superviseSignal) {
 			s.logf("task %s: inbox %s sent to its agent", t.ID, in.Item)
 			// Delivery already recorded the routed feed. A wait before or during the send still needs supervision.
 			if cur, ok := s.todoNow(t.ID); active && ok && taskOpen(cur) {
-				if v := cur.Supervision; v != nil && (v.state(cur) == "" || v.state(cur) == reviewRework) && v.Waits == nil {
+				if v := cur.Supervision; v != nil && (v.StateOf(cur) == "" || v.StateOf(cur) == todobook.ReviewRework) && v.Waits == nil {
 					return
 				}
 			}
@@ -259,7 +260,7 @@ func taskOpen(t Todo) bool { return t.DoneAt == nil && !t.Cancelled() }
 // does not wait for the owner's decision.
 func (s *Service) inboxSignalHolds(t Todo) bool {
 	v := t.Supervision
-	return v != nil && t.DoneAt == nil && v.state(t) != reviewNeedsUser && !s.agentSupervised(t)
+	return v != nil && t.DoneAt == nil && v.StateOf(t) != todobook.ReviewNeedsUser && !s.agentSupervised(t)
 }
 
 func inboxSignal(n inboxlink.News) superviseSignal {

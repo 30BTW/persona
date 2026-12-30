@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/idleclose"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -100,8 +101,8 @@ func TestDoneCloseOpenTodoGateRefusesUnsafeSessions(t *testing.T) {
 		reviews         []TaskReview
 	}{
 		{name: "active open todo"},
-		{name: "second active open todo", state: reviewParked, second: true, reviews: []TaskReview{{Verdict: reviewParked, Until: time.Now().Add(time.Hour), WaitingOn: parkExternalEvent}}},
-		{name: "user acceptance", state: reviewUserCheck, reviews: []TaskReview{{Verdict: reviewUserCheck, UserCheck: true}}},
+		{name: "second active open todo", state: todobook.ReviewParked, second: true, reviews: []TaskReview{{Verdict: todobook.ReviewParked, Until: time.Now().Add(time.Hour), WaitingOn: todobook.ParkExternalEvent}}},
+		{name: "user acceptance", state: todobook.ReviewUserCheck, reviews: []TaskReview{{Verdict: todobook.ReviewUserCheck, UserCheck: true}}},
 		{name: "missing todo row", missing: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -150,7 +151,7 @@ func TestDoneCloseOnParkedTodoLeavesNoOrphan(t *testing.T) {
 	s.todos.activeBySession[key] = todo.ID
 	td.Origin, td.Phase, td.DoneAt = "conv1", assistantwire.TaskPhaseDone, nil
 	td.WaitState = &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Until: now.Add(time.Hour)}
-	td.Supervision = &Supervision{State: reviewParked, Reviews: []TaskReview{{At: now, Verdict: reviewParked, Until: now.Add(time.Hour), WaitingOn: parkExternalEvent}}}
+	td.Supervision = &Supervision{State: todobook.ReviewParked, Reviews: []TaskReview{{At: now, Verdict: todobook.ReviewParked, Until: now.Add(time.Hour), WaitingOn: todobook.ParkExternalEvent}}}
 	s.todos.mu.Unlock()
 	if got := s.doneTaskAgents(); len(got) != 0 {
 		t.Fatalf("phase=done with done_at=null was treated as completed: %+v", got)

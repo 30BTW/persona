@@ -245,7 +245,7 @@ func (s *Service) todoVerdictsWithCopies(ctx context.Context, ids []string, gone
 	todos, want := open(), map[string]map[string]bool{}
 	for _, id := range todos {
 		for _, a := range ev[id].links {
-			if _, seen := read[[2]string{a.MachineID, a.SessionID}]; !seen && (a.Cwd == "" || ev[id].open && a.active()) {
+			if _, seen := read[[2]string{a.MachineID, a.SessionID}]; !seen && (a.Cwd == "" || ev[id].open && a.Active()) {
 				if want[a.MachineID] == nil {
 					want[a.MachineID] = map[string]bool{}
 				}
@@ -307,7 +307,7 @@ func (h toldHost) Evidence(ids []string, e *fleetinventory.ToldEvidence) {
 		}
 		e.Todo(id, t.open, t.conversations, kin)
 		for _, a := range t.links {
-			e.Run(id, h.s.canonical(a.MachineID), a.SessionID, identity.SpaceAt(a.Cwd), a.Cwd != "", a.active())
+			e.Run(id, h.s.canonical(a.MachineID), a.SessionID, identity.SpaceAt(a.Cwd), a.Cwd != "", a.Active())
 		}
 	}
 }

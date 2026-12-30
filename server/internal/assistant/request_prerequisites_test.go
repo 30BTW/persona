@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -73,7 +74,7 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 			t.Fatalf("judge completion: %t, %v", closed, err)
 		}
 		reportCleanFindings(t, env.s, todoNow(env.s, first.ID))
-		reviewTask(t, env.s, first.ID, map[string]any{"verdict": reviewAccepted, "note": "Checked the API output"})
+		reviewTask(t, env.s, first.ID, map[string]any{"verdict": todobook.ReviewAccepted, "note": "Checked the API output"})
 		env.s.sweepAdmissionQueue(ctx)
 		requestTestIdle(t, env.s)
 		requestTestBlockers(t, env.s, plan.ID, 2, second.ID)
@@ -81,7 +82,7 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 			t.Fatal(err)
 		}
 		if _, _, err := env.s.updateSupervision(ctx, second.ID, func(ledger *Supervision) bool {
-			ledger.State = reviewRework
+			ledger.State = todobook.ReviewRework
 			return true
 		}); err != nil {
 			t.Fatal(err)
@@ -90,7 +91,7 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 		requestTestIdle(t, env.s)
 		requestTestBlockers(t, env.s, plan.ID, 2, second.ID)
 		reportCleanFindings(t, env.s, todoNow(env.s, second.ID))
-		reviewTask(t, env.s, second.ID, map[string]any{"verdict": reviewAccepted, "note": "Checked the UI output"})
+		reviewTask(t, env.s, second.ID, map[string]any{"verdict": todobook.ReviewAccepted, "note": "Checked the UI output"})
 		// The accept's wake starts the dependent at once: let it land on this service before another takes over the
 		// database, whose recovery and sweeps must then not start it again (#18842).
 		requestTestIdle(t, env.s)
@@ -165,7 +166,7 @@ func TestRequestPrerequisitesUnconfirmedStartNeverReplays(t *testing.T) {
 	env.f.mu.Lock()
 	env.f.failStart = rpc.ErrClosed
 	env.f.mu.Unlock()
-	reviewTask(t, env.s, first.ID, map[string]any{"verdict": reviewAccepted, "note": "Verified the API"})
+	reviewTask(t, env.s, first.ID, map[string]any{"verdict": todobook.ReviewAccepted, "note": "Verified the API"})
 	env.s.sweepAdmissionQueue(ctx)
 	requestTestIdle(t, env.s)
 	loaded, err := env.s.loadPlan(ctx, plan.ID)
@@ -196,7 +197,7 @@ func TestRequestPrerequisitesCancelledTargetDoesNotStart(t *testing.T) {
 	if closed, err := env.s.reviewDoneTodo(ctx, dependent.ID, "Cancelled", false); err != nil || !closed {
 		t.Fatalf("cancel: %t, %v", closed, err)
 	}
-	reviewTask(t, env.s, first.ID, map[string]any{"verdict": reviewAccepted, "note": "Verified the API"})
+	reviewTask(t, env.s, first.ID, map[string]any{"verdict": todobook.ReviewAccepted, "note": "Verified the API"})
 	env.s.sweepAdmissionQueue(ctx)
 	requestTestIdle(t, env.s)
 	loaded, err := env.s.loadPlan(ctx, plan.ID)

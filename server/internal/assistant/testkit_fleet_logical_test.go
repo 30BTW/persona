@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/sharedresources"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/chatsearch/searchtext"
@@ -641,7 +642,7 @@ func externalPRParkArgs(source string) map[string]any {
 	evidence := testParkEvidence("external_event", "the upstream change", source, "The PR becomes terminal")
 	evidence["pr_event"] = "terminal"
 	return map[string]any{"verdict": "parked", "reason": "Waiting for the recorded external object",
-		"waiting_on": parkExternalEvent, "until": "2d",
+		"waiting_on": todobook.ParkExternalEvent, "until": "2d",
 		"evidence": evidence}
 }
 
@@ -738,7 +739,7 @@ func parkPersonReply(t *testing.T, s *Service, todo Todo, now time.Time) {
 		t.Fatalf("park person reply task: %v", err)
 	}
 	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
-		p := v.parking()
+		p := v.Parking()
 		if p == nil || len(v.Reviews) == 0 {
 			return false
 		}
@@ -752,12 +753,12 @@ func parkPersonReply(t *testing.T, s *Service, todo Todo, now time.Time) {
 // parkFor parks the supervised task of newSupervisedService for what, waiting on on, until until.
 func parkFor(t *testing.T, s *Service, id, what, on, until string) {
 	t.Helper()
-	if on == parkOwnerPriority {
+	if on == todobook.ParkOwnerPriority {
 		seedLegacyPark(t, s, id, what, on, until)
 	} else {
 		kind, target, sourceURL, wake := "person_reply", "the design team", "", "The design team replies with the requested decision"
 		switch on {
-		case parkExternalEvent:
+		case todobook.ParkExternalEvent:
 			kind, target, sourceURL, wake = "external_event", "the upstream release", "https://example.com/releases/next", "The upstream release is published"
 		case parkDate:
 			kind, target, sourceURL, wake = "date", "the agreed date", "https://example.com/events/agreed-window", "The recorded date arrives"
@@ -773,7 +774,7 @@ func parkFor(t *testing.T, s *Service, id, what, on, until string) {
 			t.Fatal(err)
 		}
 	}
-	if cur := todoNow(s, id); cur.Supervision.state(cur) != reviewParked {
+	if cur := todoNow(s, id); cur.Supervision.StateOf(cur) != todobook.ReviewParked {
 		t.Fatalf("not parked: %+v", cur.Supervision)
 	}
 }
@@ -814,7 +815,7 @@ func (d *ledgerDown) PutTodoSupervision(ctx context.Context, r db.TodoSupervisio
 // with that field reset, so the caller still compares every other field with before.
 func requireParkEnded(t *testing.T, before *Supervision, after []TaskReview, wokeBy time.Time) []TaskReview {
 	t.Helper()
-	park := before.parking()
+	park := before.Parking()
 	if park == nil {
 		t.Fatal("no current park to end")
 	}
@@ -829,7 +830,7 @@ func requireParkEnded(t *testing.T, before *Supervision, after []TaskReview, wok
 			continue
 		}
 		ended++
-		if r.Verdict != reviewParked || !r.At.Equal(park.At) || !was.ParkEndedAt.IsZero() {
+		if r.Verdict != todobook.ReviewParked || !r.At.Equal(park.At) || !was.ParkEndedAt.IsZero() {
 			t.Fatalf("park_ended_at changed on review %d (%s at %v, was %v), not on the park that ended (at %v)",
 				i, r.Verdict, r.At, was.ParkEndedAt, park.At)
 		}
@@ -886,8 +887,8 @@ func seedLegacyPark(t *testing.T, s *Service, id, reason, waitingOn, until strin
 		t.Fatal(err)
 	}
 	if _, _, err := s.updateSupervision(context.Background(), id, func(v *Supervision) bool {
-		v.State = reviewParked
-		v.Reviews = append(v.Reviews, TaskReview{At: at, Verdict: reviewParked, Reason: reason, Until: deadline, WaitingOn: waitingOn, Parks: 1})
+		v.State = todobook.ReviewParked
+		v.Reviews = append(v.Reviews, TaskReview{At: at, Verdict: todobook.ReviewParked, Reason: reason, Until: deadline, WaitingOn: waitingOn, Parks: 1})
 		return true
 	}); err != nil {
 		t.Fatal(err)

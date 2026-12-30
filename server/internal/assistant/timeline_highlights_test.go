@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/saved"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -393,7 +394,7 @@ func TestTimelineHighlightsBusOverlayDurableAndOldNodeCompat(t *testing.T) {
 	}
 	s.todos.todos["todo_pr"] = &Todo{
 		ID: "todo_pr", Title: "Review patch", Origin: "main-chat",
-		Supervision: &Supervision{State: reviewPending, UpdatedAt: t0.Add(11 * time.Minute)},
+		Supervision: &Supervision{State: todobook.ReviewPending, UpdatedAt: t0.Add(11 * time.Minute)},
 	}
 	s.todos.mu.Unlock()
 
@@ -766,7 +767,7 @@ func TestTimelineHighlightsStrictDecisionAndNeedsYouRules(t *testing.T) {
 	s.todos.todos = map[string]*Todo{
 		"todo_sup_review": {
 			ID: "todo_sup_review", Title: "Verify PR", Origin: "main-sup",
-			Supervision: &Supervision{State: reviewPending, UpdatedAt: t0.Add(230*time.Minute + 10*time.Second)},
+			Supervision: &Supervision{State: todobook.ReviewPending, UpdatedAt: t0.Add(230*time.Minute + 10*time.Second)},
 		},
 	}
 	s.todos.mu.Unlock()
@@ -996,7 +997,7 @@ func TestTimelineHighlightsDensityCap120TurnSupervisorFixture(t *testing.T) {
 	for k := 1; k <= 8; k++ {
 		s.todos.todos[fmt.Sprintf("todo_pr_%d", k)] = &Todo{
 			ID: fmt.Sprintf("todo_pr_%d", k), Title: "Pending supervisor review", Origin: "sup-120",
-			Supervision: &Supervision{State: reviewPending, UpdatedAt: t0.Add(time.Duration(k*12*5) * time.Minute)},
+			Supervision: &Supervision{State: todobook.ReviewPending, UpdatedAt: t0.Add(time.Duration(k*12*5) * time.Minute)},
 		}
 	}
 	s.todos.mu.Unlock()

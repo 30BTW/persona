@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
@@ -326,7 +327,7 @@ func TestOwnerResultDurableHistoryPartialSeparation(t *testing.T) {
 		})
 
 		_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-			"verdict": reviewAccepted, "reason": investigationAnswer,
+			"verdict": todobook.ReviewAccepted, "reason": investigationAnswer,
 		}))
 		assertOwnerResultRefused(t, s, todo.ID, err)
 	})
@@ -460,7 +461,7 @@ func TestOwnerResultRetiredFrozenSegmentWithTruncatedToolResult(t *testing.T) {
 	}
 
 	if _, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-		"verdict": reviewAccepted,
+		"verdict": todobook.ReviewAccepted,
 	})); err != nil {
 		t.Fatalf("retired frozen segment with truncated tool_result must allow visible-reply closure: %v", err)
 	}
@@ -546,13 +547,13 @@ func TestOwnerResultSiblingSupervisionRoundReasonClosure(t *testing.T) {
 
 		// Empty reason/note in sibling round must still refuse.
 		_, err := s.runTool(t.Context(), "server", second.Origin, "task_review", reviewRaw(t, second.ID, map[string]any{
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 		}))
 		assertOwnerResultRefused(t, s, second.ID, err)
 
 		// Explicit result in reason/note during sibling's open supervision round must accept and commit a notice.
 		if _, err := s.runTool(t.Context(), "server", second.Origin, "task_review", reviewRaw(t, second.ID, map[string]any{
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 			"reason":  investigationAnswer,
 		})); err != nil {
 			t.Fatalf("open sibling supervision round with explicit reason must close target task: %v", err)
@@ -571,7 +572,7 @@ func TestOwnerResultSiblingSupervisionRoundReasonClosure(t *testing.T) {
 		ownerDeliveryHistory(f, todo.Origin, nonSupervision)
 
 		_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-			"verdict": reviewAccepted,
+			"verdict": todobook.ReviewAccepted,
 			"reason":  investigationAnswer,
 		}))
 		assertOwnerResultRefused(t, s, todo.ID, err)

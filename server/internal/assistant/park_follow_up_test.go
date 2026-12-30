@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -44,7 +45,7 @@ func TestParkReadyPRUsesCurrentHeadAndFreshFacts(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, externalPRParkArgs(externalPRSource)); err != nil {
 		t.Fatal(err)
 	}
-	park := todoNow(s, task.ID).Supervision.parking()
+	park := todoNow(s, task.ID).Supervision.Parking()
 	start := park.At.Add(time.Minute)
 	reviewed := false // a provider read verified that the existing approval applies to an older head
 	pr := stages.TodoPRStatus{URL: externalPRSource, State: "open", HeadOID: "a", Review: "approved", CurrentHeadReviewed: &reviewed}
@@ -99,9 +100,9 @@ func TestExhaustedParkReminderAppearsInBriefingUntilHandled(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, externalPRParkArgs(externalPRSource)); err != nil {
 		t.Fatal(err)
 	}
-	until := todoNow(s, task.ID).Supervision.parking().Until
+	until := todoNow(s, task.ID).Supervision.Parking().Until
 	_, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
-		p := v.parking()
+		p := v.Parking()
 		p.DueAt, p.DueResends = until.Add(3*time.Hour), maxParkedDueResends
 		return true
 	})
@@ -121,7 +122,7 @@ func TestExhaustedParkReminderAppearsInBriefingUntilHandled(t *testing.T) {
 	if line := row(); !strings.Contains(line, "follow-up needed") || !strings.Contains(line, i18n.T(s.botLang(ctx), "assistant-briefing.park_reminder_unconfirmed")) {
 		t.Fatalf("exhausted park should be visible without claiming delivery: %q", line)
 	}
-	p := todoNow(s, task.ID).Supervision.parking()
+	p := todoNow(s, task.ID).Supervision.Parking()
 	s.relayDelivered(ctx, "conv1", relayMsg{Tool: superviseTool, Signals: encodeDigestSignals([]superviseSignal{
 		{Todo: task.ID, Kind: sigParkedDue, Key: parkKey(p)},
 	})})
@@ -129,7 +130,7 @@ func TestExhaustedParkReminderAppearsInBriefingUntilHandled(t *testing.T) {
 		t.Fatalf("confirmed delivery must be distinct from handling: %q", line)
 	}
 	if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
-		v.State = reviewPending
+		v.State = todobook.ReviewPending
 		return true
 	}); err != nil {
 		t.Fatal(err)

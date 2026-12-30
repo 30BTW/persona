@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/limitwait"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"strings"
 	"time"
@@ -308,7 +309,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 			Wait: clip(oneLine(c.TurnError), 200)}
 	}
 	runtimeWork := false
-	if task.hasTaskRuntime() && (w == nil || backgroundRule(c) && task.WaitState != nil) {
+	if task.HasTaskRuntime() && (w == nil || backgroundRule(c) && task.WaitState != nil) {
 		w, by, runtimeWork = taskRuntimeWork(task, s.lang(ctx)), "rule", true
 		if rep, ok := s.currentTurnSupervisorWork(machine, c.SessionID); ok {
 			w = closeout.MergeSupervisorWork(w, &rep, i18n.T(s.lang(ctx), "assistant-agents_triage.done"))
@@ -373,7 +374,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 	case answersAsk && continues(e.Work):
 		// Cut off before it answered: the turn that goes on from here is the answer.
 		e.Work.CloseoutAsk, answersAsk = closeoutAskSent, false
-	case !answersAsk && !closed && !task.hasTaskRuntime():
+	case !answersAsk && !closed && !task.HasTaskRuntime():
 		s.planCloseoutAsk(ctx, machine, c, &e)
 	}
 	if runtimeWork && !closed && c.ReadOnlyReason == "" && s.triageSwitches(ctx).Wake && e.Wakes < maxWakes(s.triageCfg(ctx)) {
@@ -381,7 +382,7 @@ func (s *Service) triageTurn(ctx context.Context, v *workView, machine string, c
 		startRuntimeCIWatch(task, &e, now, now.Add(turnrecovery.WakeAfter(0, e.Wakes)).UTC())
 	}
 	if e.WakeAt != nil && e.Work.On == proto.WaitExternal && e.Work.ResetsAt.IsZero() {
-		if !task.hasTaskRuntime() && ciWaitIntent(&e.Work) {
+		if !task.HasTaskRuntime() && ciWaitIntent(&e.Work) {
 			ask, reply, _ := turnread.LastOf(ctx, s, machine, c.SessionID)
 			startCIWatch(c, &e, time.Now(), ask, reply)
 		}
@@ -565,7 +566,7 @@ func (s *Service) reportWorkTurn1FailoverFailure(ctx context.Context, todo Todo,
 	if plan != nil {
 		_ = s.patchPlanTask(ctx, plan.ID, idx, func(pTask *PlanTask) { pTask.Error = err.Error() })
 	}
-	_, _ = s.failTodoIf(ctx, todo.ID, msg, func(t Todo) bool { return !todoHasActiveAgent(t) })
+	_, _ = s.failTodoIf(ctx, todo.ID, msg, func(t Todo) bool { return !todobook.TodoHasActiveAgent(t) })
 	s.taskStartFailed(ctx, todo, targetMachine, nil, msg)
 }
 
@@ -573,7 +574,7 @@ func (s *Service) workTurn1TodoEligible(t Todo, machine, sid string) bool {
 	if t.Cancelled() || s.isLeaderSession(machine, sid) || hasOtherTaskAgent(t, machine, sid) || s.followUpsHeld(machine, sid) || s.parkedSession(machine, sid) {
 		return false
 	}
-	st := t.Supervision.state(t)
+	st := t.Supervision.StateOf(t)
 	return st != reviewTimedOut && st != reviewClosing
 }
 
@@ -712,7 +713,7 @@ func (s *Service) tryWorkTurn1Failover(ctx context.Context, machine string, c pr
 	}
 	var oldAgent TodoAgent
 	for _, a := range todo.Agents {
-		if a.active() && a.MachineID == machine && a.SessionID == c.SessionID {
+		if a.Active() && a.MachineID == machine && a.SessionID == c.SessionID {
 			oldAgent = a
 			break
 		}

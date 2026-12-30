@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"maps"
 	"slices"
@@ -53,7 +54,7 @@ func goalSyncTodo(waiting bool) Todo {
 		Agents: []TodoAgent{{MachineID: "box", SessionID: "thread-1"}},
 	}
 	if waiting {
-		t.Supervision = &Supervision{State: reviewParked, Reviews: []TaskReview{{Verdict: reviewParked, At: time.Now().UTC()}}}
+		t.Supervision = &Supervision{State: todobook.ReviewParked, Reviews: []TaskReview{{Verdict: todobook.ReviewParked, At: time.Now().UTC()}}}
 	}
 	return t
 }

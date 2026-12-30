@@ -49,7 +49,7 @@ func TestCriterionArtifactsAgentReviewAndClone(t *testing.T) {
 	if todoNow(s, task.ID).Supervision.Criteria[0].Artifacts[0].Build != "build-1" {
 		t.Fatal("artifact aliases live ledger")
 	}
-	got.applyChecks([]ReviewCheck{{Criterion: task.Supervision.DoneWhen[0], Met: true, Artifacts: []assistantwire.CriterionArtifact{artifact}}}, at, "supervisor:conv1")
+	got.ApplyChecks([]ReviewCheck{{Criterion: task.Supervision.DoneWhen[0], Met: true, Artifacts: []assistantwire.CriterionArtifact{artifact}}}, at, "supervisor:conv1")
 	if got.Criteria[0].Artifacts[0].Build != "build-1" || got.Criteria[0].By != "supervisor:conv1" {
 		t.Fatal("review evidence lost")
 	}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -45,7 +46,7 @@ func TestTaskReviewIsRecordedByTheSupervisorsModel(t *testing.T) {
 	review := func(self, verdict string) {
 		t.Helper()
 		args := map[string]any{"todo_id": todo.ID, "verdict": verdict, "note": "补测试"}
-		if verdict == reviewAccepted {
+		if verdict == todobook.ReviewAccepted {
 			args["checks"] = completeReviewChecks(todoNow(s, todo.ID))
 		}
 		if _, err := runJSON(t, s, self, "task_review", args); err != nil {
@@ -53,17 +54,17 @@ func TestTaskReviewIsRecordedByTheSupervisorsModel(t *testing.T) {
 		}
 	}
 	tellLegacyBackground(t, s, f, todo.ID, bg)
-	review(bg, reviewRework)
-	review("conv1", reviewRework)
-	review(bg, reviewAccepted)
+	review(bg, todobook.ReviewRework)
+	review("conv1", todobook.ReviewRework)
+	review(bg, todobook.ReviewAccepted)
 	got := reviews()
 	if len(got) != 3 {
 		t.Fatalf("%d reviews recorded: %v", len(got), got)
 	}
 	for i, want := range []map[string]any{
-		{"todo": todo.ID, "verdict": reviewRework, "round": 1, "rework_rounds": 1, "conversation": bg, "role": availability.SupervisorBackground},
-		{"todo": todo.ID, "verdict": reviewRework, "round": 2, "rework_rounds": 2, "conversation": "conv1", "role": availability.SupervisorMain},
-		{"todo": todo.ID, "verdict": reviewAccepted, "round": 2, "rework_rounds": 2, "conversation": bg, "role": availability.SupervisorBackground},
+		{"todo": todo.ID, "verdict": todobook.ReviewRework, "round": 1, "rework_rounds": 1, "conversation": bg, "role": availability.SupervisorBackground},
+		{"todo": todo.ID, "verdict": todobook.ReviewRework, "round": 2, "rework_rounds": 2, "conversation": "conv1", "role": availability.SupervisorMain},
+		{"todo": todo.ID, "verdict": todobook.ReviewAccepted, "round": 2, "rework_rounds": 2, "conversation": bg, "role": availability.SupervisorBackground},
 	} {
 		for k, v := range want {
 			if got[i][k] != v {
@@ -72,7 +73,7 @@ func TestTaskReviewIsRecordedByTheSupervisorsModel(t *testing.T) {
 		}
 	}
 	// A second acceptance of the closed task is no acceptance of its own.
-	review("conv1", reviewAccepted)
+	review("conv1", todobook.ReviewAccepted)
 	if n := len(reviews()); n != 3 {
 		t.Fatalf("accepting a closed task was recorded: %d", n)
 	}
@@ -97,7 +98,7 @@ func TestTaskReviewIsRecordedByTheSupervisorsModel(t *testing.T) {
 	if concern.ID == "" {
 		t.Fatal("no concern recorded")
 	}
-	if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": concern.ID, "verdict": reviewAccepted}); err != nil {
+	if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": concern.ID, "verdict": todobook.ReviewAccepted}); err != nil {
 		t.Fatal(err)
 	}
 	if c := todoNow(s, concern.ID); c.DoneAt != nil {
@@ -105,34 +106,6 @@ func TestTaskReviewIsRecordedByTheSupervisorsModel(t *testing.T) {
 	}
 	if n := len(reviews()); n != 3 {
 		t.Fatalf("an acceptance that closed nothing was recorded: %d", n)
-	}
-}
-
-// What an acceptance took is the rounds since the task was last accepted, not the ledger's running count: a task
-// accepted, reopened and accepted again is not charged its earlier rounds twice.
-func TestReworkedSinceAccepted(t *testing.T) {
-	r := func(verdicts ...string) Supervision {
-		var v Supervision
-		for _, verdict := range verdicts {
-			v.Reviews = append(v.Reviews, TaskReview{Verdict: verdict})
-		}
-		return v
-	}
-	for _, c := range []struct {
-		v    Supervision
-		want int
-	}{
-		{r(), 0},
-		{r(reviewAccepted), 0},
-		{r(reviewRework), 1},
-		{r(reviewRework, reviewRework, reviewAccepted), 2},
-		{r(reviewRework, reviewRework, reviewAccepted, reviewRework, reviewAccepted), 1},
-		{r(reviewRework, reviewAccepted, reviewRework), 1},
-		{r(reviewRework, reviewNeedsUser, reviewParked, reviewRework, reviewAccepted), 2},
-	} {
-		if got := c.v.reworkedSinceAccepted(); got != c.want {
-			t.Errorf("%v: %d rounds, want %d", c.v.Reviews, got, c.want)
-		}
 	}
 }
 
@@ -145,7 +118,7 @@ func TestTaskLeadersReviewIsRecorded(t *testing.T) {
 	call := func(verdict string) {
 		t.Helper()
 		args := map[string]any{"todo_id": w.ID, "verdict": verdict, "note": "补测试"}
-		if verdict == reviewAccepted {
+		if verdict == todobook.ReviewAccepted {
 			args["checks"] = completeReviewChecks(todoNow(s, w.ID))
 		}
 		raw, _ := json.Marshal(args)
@@ -153,9 +126,9 @@ func TestTaskLeadersReviewIsRecorded(t *testing.T) {
 			t.Fatalf("%s: %+v", verdict, res)
 		}
 	}
-	call(reviewRework)
-	call(reviewAccepted)
-	call(reviewAccepted) // closed already: no acceptance of its own
+	call(todobook.ReviewRework)
+	call(todobook.ReviewAccepted)
+	call(todobook.ReviewAccepted) // closed already: no acceptance of its own
 	var got []map[string]any
 	for _, e := range testEvents(s) {
 		if e.Kind == availability.TaskReviewedEvent {
@@ -166,8 +139,8 @@ func TestTaskLeadersReviewIsRecorded(t *testing.T) {
 		t.Fatalf("%d reviews recorded: %v", len(got), got)
 	}
 	for i, want := range []map[string]any{
-		{"todo": w.ID, "verdict": reviewRework, "rework_rounds": 1, "conversation": "s1", "role": availability.SupervisorTaskLeader},
-		{"todo": w.ID, "verdict": reviewAccepted, "rework_rounds": 1, "conversation": "s1", "role": availability.SupervisorTaskLeader},
+		{"todo": w.ID, "verdict": todobook.ReviewRework, "rework_rounds": 1, "conversation": "s1", "role": availability.SupervisorTaskLeader},
+		{"todo": w.ID, "verdict": todobook.ReviewAccepted, "rework_rounds": 1, "conversation": "s1", "role": availability.SupervisorTaskLeader},
 	} {
 		for k, v := range want {
 			if got[i][k] != v {
@@ -246,7 +219,7 @@ func superviseRun(t *testing.T, patch string) (run map[string]any, modelList []m
 	review := func(verdict, note string) {
 		t.Helper()
 		args := map[string]any{"todo_id": todo.ID, "verdict": verdict, "note": note}
-		if verdict == reviewAccepted {
+		if verdict == todobook.ReviewAccepted {
 			args["checks"] = completeReviewChecks(todoNow(s, todo.ID))
 		}
 		res, err := runJSON(t, s, bg, "task_review", args)
@@ -255,8 +228,8 @@ func superviseRun(t *testing.T, patch string) (run map[string]any, modelList []m
 		}
 		run["review "+verdict] = plain(res)
 	}
-	review(reviewRework, "补测试")
-	review(reviewAccepted, "已合并，测试补了")
+	review(todobook.ReviewRework, "补测试")
+	review(todobook.ReviewAccepted, "已合并，测试补了")
 	settleService(t, s)
 
 	f.mu.Lock()

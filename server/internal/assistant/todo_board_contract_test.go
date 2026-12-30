@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -89,7 +90,7 @@ func TestTodoBoardPendingDecisionsFencePersistedRoundPostgres(t *testing.T) {
 	ask := &acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: at, Reason: "When should we ship?",
 		Options: []DecisionOption{{Label: "Friday"}, {Label: "Monday"}}}
 	e.s.todos.mu.Lock()
-	e.s.todos.todos[id].Supervision = &Supervision{State: reviewNeedsUser}
+	e.s.todos.todos[id].Supervision = &Supervision{State: todobook.ReviewNeedsUser}
 	e.s.todos.mu.Unlock()
 	if !e.s.accept.Ready(context.Background()) {
 		t.Fatal("load acceptance book")

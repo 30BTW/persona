@@ -267,7 +267,7 @@ func TestTaskPlanTodoIDTakesAFailedStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start to fail", func() bool { return todoNow(e.s, todo.ID).StartError != "" && e.s.taskStarting.Load() == 0 })
-	if failed := todoNow(e.s, todo.ID); !failed.failedStart() || failed.closedForGood() {
+	if failed := todoNow(e.s, todo.ID); !failed.FailedStart() || failed.ClosedForGood() {
 		t.Fatalf("not a failed start: %+v", failed)
 	}
 	if _, n := e.s.snapshotOpenTodos(ctx, ""); n != open {

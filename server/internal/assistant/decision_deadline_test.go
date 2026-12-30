@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -42,7 +43,7 @@ func TestReversibleDecisionTakesTheDefaultAtTheDeadline(t *testing.T) {
 	if a := askOf(s, todo.ID); a.AcceptedAt.IsZero() || !a.ByDefault || a.DueAt.IsZero() {
 		t.Fatalf("ask after the deadline: %+v", a)
 	}
-	if st := todoNow(s, todo.ID).Supervision.State; st == reviewNeedsUser {
+	if st := todoNow(s, todo.ID).Supervision.State; st == todobook.ReviewNeedsUser {
 		t.Fatalf("still waits for the user: %q", st)
 	}
 	s.sweepDecisionDeadlines(time.Now().Add(time.Hour))
@@ -85,7 +86,7 @@ func TestIrreversibleDecisionIsOnlyRemindedAtTheDeadline(t *testing.T) {
 	if !a.AcceptedAt.IsZero() || a.ByDefault || a.DueAt.IsZero() {
 		t.Fatalf("ask %+v", a)
 	}
-	if todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatal("no longer waits for the user")
 	}
 	// the list keeps the passed deadline beside "never": the row says how long it has waited past it (#18758)
@@ -143,7 +144,7 @@ func TestNeedsUserDoesNotDefaultWhenRecommendationCannotBeUndone(t *testing.T) {
 			if !a.AcceptedAt.IsZero() || a.ByDefault || a.DueAt.IsZero() {
 				t.Fatalf("ask after the deadline: %+v", a)
 			}
-			if todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+			if todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 				t.Fatal("no longer waits for the user")
 			}
 			if n := deadlinePushes(f, todo.ID); n != pushes+1 {
@@ -460,7 +461,7 @@ func TestTimeoutAutoDefaultNeverGrantsExecute(t *testing.T) {
 	ctx, store := t.Context(), &deadlineDecisionStore{newHeldRestartStore()}
 	e, todo, _ := setupHandoffFixture(t, store, "codex", "codex", "plan", proto.Session{SessionID: "agent01", Status: proto.StatusIdle, State: proto.StateIdle})
 	e.s.mainPlansWait = false
-	if _, _, err := e.s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Supervisor, v.State = "m1", reviewPending; return true }); err != nil {
+	if _, _, err := e.s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.Supervisor, v.State = "m1", todobook.ReviewPending; return true }); err != nil {
 		t.Fatal(err)
 	}
 	review := ryokanDecision()

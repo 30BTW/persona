@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 // #11584: built-in GitLab reads merge requests on gitlab.com and on the instances manager.json names, with that
@@ -65,13 +67,13 @@ func TestPRStatusPollsGitLabMergeRequests(t *testing.T) {
 	now := time.Now()
 	s.sweepPRStatuses(ctx, now)
 	got := todoNow(s, task.ID)
-	if got.PRStatus == nil || got.PRStatus.State != "open" || got.Supervision.State != reviewParked {
+	if got.PRStatus == nil || got.PRStatus.State != "open" || got.Supervision.State != todobook.ReviewParked {
 		t.Fatalf("open merge request: %+v", got.PRStatus)
 	}
 	gl.set("merged")
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 	got = todoNow(s, task.ID)
-	if got.DoneAt != nil || got.PRStatus.State != "merged" || got.Supervision.State != reviewPending || got.Stage != "merge" {
+	if got.DoneAt != nil || got.PRStatus.State != "merged" || got.Supervision.State != todobook.ReviewPending || got.Stage != "merge" {
 		t.Fatalf("merged merge request did not return to review: %+v, %+v", got.PRStatus, got.Supervision)
 	}
 }

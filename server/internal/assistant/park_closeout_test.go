@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/db"
@@ -107,7 +108,7 @@ func TestAutomaticCloseoutParkingAdmission(t *testing.T) {
 				t.Fatal("parking accepted or completed unfinished work")
 			}
 			if tc.want {
-				p := got.Supervision.parked()
+				p := got.Supervision.ParkedOf()
 				if p == nil || p.Evidence == nil || !p.Until.After(at) {
 					t.Fatalf("missing admitted evidence/deadline: %+v", p)
 				}
@@ -133,7 +134,7 @@ func TestAutomaticCloseoutThirdAttemptEscalatesAcrossReload(t *testing.T) {
 		if attempt > 1 {
 			// A real new turn ends parking. Serialize/reconstruct the ledger just as manager recovery does.
 			cur := todoNow(s, task.ID)
-			v := supervisionFromRow(cur.Supervision.row(task.ID))
+			v := todobook.SupervisionFromRow(cur.Supervision.Row(task.ID))
 			v.State = ""
 			s.todos.mu.Lock()
 			s.todos.todos[task.ID].Supervision = v
@@ -356,7 +357,7 @@ func TestAutomaticCloseoutParkingWriteFailureAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	recovered := todoNow(again, task.ID)
-	if recovered.Supervision.State != "parked" || recovered.Supervision.parked().Evidence.URL != "https://example.org/deployments/rollout-42" ||
+	if recovered.Supervision.State != "parked" || recovered.Supervision.ParkedOf().Evidence.URL != "https://example.org/deployments/rollout-42" ||
 		automaticMetadata(t, recovered.Supervision)["count"] != float64(1) {
 		t.Fatalf("PostgreSQL/reconstruction lost automatic wait evidence: %+v", recovered.Supervision)
 	}
@@ -471,11 +472,11 @@ func TestAutomaticCloseoutPassivePRAdmission(t *testing.T) {
 			g := superviseSignal{Todo: task.ID, Kind: sigIdle}
 			kept := s.screenMechanicalSignals(context.Background(), []superviseSignal{g}, now, now.Add(-time.Hour))
 			current := todoNow(s, task.ID)
-			if parked := current.Supervision.State == reviewParked; parked != tc.want || (len(kept) == 0) != tc.want {
+			if parked := current.Supervision.State == todobook.ReviewParked; parked != tc.want || (len(kept) == 0) != tc.want {
 				t.Fatalf("parked=%v, remaining idle=%d, want automatic=%v; ledger=%+v", parked, len(kept), tc.want, current.Supervision)
 			}
 			if tc.want {
-				r := current.Supervision.parking()
+				r := current.Supervision.Parking()
 				if r == nil || r.By != "closeout" || r.Evidence == nil || r.Evidence.Kind != "external_event" ||
 					r.Evidence.URL != source || r.Evidence.Contact != nil || r.Evidence.RecordedBy != "" {
 					t.Fatalf("passive PR evidence invented a sent request or lost its exact source: %+v", r)
@@ -507,9 +508,9 @@ func TestAutomaticCloseoutPassivePRUsesExistingWake(t *testing.T) {
 				t.Fatal("passive upstream PR wait did not automatically park")
 			}
 			current := todoNow(s, task.ID)
-			r := *current.Supervision.parking()
+			r := *current.Supervision.Parking()
 			r.Automatic = nil
-			if parkWaitsOnPR(&r, source) {
+			if todobook.ParkWaitsOnPR(&r, source) {
 				t.Fatal("automatic admission changed the separately owned manual external-event observer")
 			}
 			fact.CheckedAt = now.Add(time.Minute)
@@ -523,7 +524,7 @@ func TestAutomaticCloseoutPassivePRUsesExistingWake(t *testing.T) {
 				t.Fatal(err)
 			}
 			current, toAgent := todoNow(s, task.ID), state == "changes_requested" // a change request goes to the Agent (#25098); a merge or close wakes the supervisor (the owner, 2026-12-08)
-			if want := map[bool]string{false: reviewPending, true: reviewParked}[toAgent]; current.Supervision.State != want || pendingReviewSignal(s, task.ID) == toAgent || current.DoneAt != nil || (len(hub.sentToAgents()) == 1) != toAgent {
+			if want := map[bool]string{false: todobook.ReviewPending, true: todobook.ReviewParked}[toAgent]; current.Supervision.State != want || pendingReviewSignal(s, task.ID) == toAgent || current.DoneAt != nil || (len(hub.sentToAgents()) == 1) != toAgent {
 				t.Fatalf("existing PR observer lost the automatic source wait or accepted it: %+v; to Agents: %q", current.Supervision, hub.sentToAgents())
 			}
 		})
@@ -661,11 +662,11 @@ func TestAutomaticCloseoutReviewArtifactBinding(t *testing.T) {
 			s.todos.mu.Unlock()
 			kept := s.screenMechanicalSignals(context.Background(), []superviseSignal{{Todo: task.ID, Kind: sigIdle}}, now, now.Add(-time.Hour))
 			cur := todoNow(s, task.ID)
-			if parked := cur.Supervision.State == reviewParked; parked != tc.want || (len(kept) == 0) != tc.want {
+			if parked := cur.Supervision.State == todobook.ReviewParked; parked != tc.want || (len(kept) == 0) != tc.want {
 				t.Fatalf("parked=%v idle=%d want=%v", parked, len(kept), tc.want)
 			}
-			if tc.want && cur.Supervision.parking().Evidence.URL != tc.source {
-				t.Fatalf("wrong bound artifact: %+v", cur.Supervision.parking())
+			if tc.want && cur.Supervision.Parking().Evidence.URL != tc.source {
+				t.Fatalf("wrong bound artifact: %+v", cur.Supervision.Parking())
 			}
 			if cur.DoneAt != nil {
 				t.Fatal("an external wait was accepted as complete")
@@ -701,7 +702,7 @@ func TestAutomaticCloseoutPassivePRRequiresExternalActor(t *testing.T) {
 			c.LastText = strings.Replace(reviewArtifactCloseout, "maintainer-a/上游维护者复审", tc.waiting, 1)
 			f.setSessions(c.MachineID, c)
 			kept := s.screenMechanicalSignals(context.Background(), []superviseSignal{{Todo: task.ID, Kind: sigIdle}}, now, now.Add(-time.Hour))
-			if parked := todoNow(s, task.ID).Supervision.State == reviewParked; parked != tc.want || (len(kept) == 0) != tc.want {
+			if parked := todoNow(s, task.ID).Supervision.State == todobook.ReviewParked; parked != tc.want || (len(kept) == 0) != tc.want {
 				t.Fatalf("external actor admission parked=%v idle=%d want=%v", parked, len(kept), tc.want)
 			}
 		})
@@ -716,7 +717,7 @@ func TestAutomaticCloseoutStartupBackfill(t *testing.T) {
 	}
 	s.superviseWatch(ctx, now)
 	cur := todoNow(s, task.ID)
-	if cur.Supervision.State != reviewParked || cur.Supervision.parking().Evidence.URL != reviewArtifactURL {
+	if cur.Supervision.State != todobook.ReviewParked || cur.Supervision.Parking().Evidence.URL != reviewArtifactURL {
 		t.Fatalf("startup ignored the already-told external wait: %+v", cur.Supervision)
 	}
 	if a := automaticMetadata(t, cur.Supervision); a["count"] != float64(1) {
@@ -733,7 +734,7 @@ func TestAutomaticCloseoutStartupBackfill(t *testing.T) {
 		s.superviseWatch(ctx, now)
 	}
 	// Reconstruct the persisted ledger and forget startup memory, as after a manager restart.
-	v := supervisionFromRow(todoNow(s, task.ID).Supervision.row(task.ID))
+	v := todobook.SupervisionFromRow(todoNow(s, task.ID).Supervision.Row(task.ID))
 	s.todos.mu.Lock()
 	s.todos.todos[task.ID].Supervision = v
 	s.todos.mu.Unlock()
@@ -753,7 +754,7 @@ func TestAutomaticCloseoutStartupBackfill(t *testing.T) {
 	s.supervise.closeoutScanned = nil
 	s.supervise.mu.Unlock()
 	cur, _ = s.backfillCloseout(ctx, todoNow(s, task.ID), backfillInventory(c), now)
-	if cur.Supervision.State == reviewParked || len(cur.Supervision.Reviews) != 1 ||
+	if cur.Supervision.State == todobook.ReviewParked || len(cur.Supervision.Reviews) != 1 ||
 		automaticMetadata(t, cur.Supervision)["count"] != float64(1) {
 		t.Fatalf("same-turn startup hid an existing wake or spent another attempt: %+v", cur.Supervision)
 	}
@@ -799,7 +800,7 @@ func TestAutomaticCloseoutStartupBackfillReadinessAndGuards(t *testing.T) {
 				lists[c.MachineID] = machineList{err: errors.New("node inventory unavailable")}
 			}
 			cur, _ := s.backfillCloseout(context.Background(), task, lists, now)
-			if cur.Supervision.State == reviewParked {
+			if cur.Supervision.State == todobook.ReviewParked {
 				t.Fatalf("%s was hidden by startup parking", guard)
 			}
 			if guard == "missing inventory" || guard == "stale PR" || guard == "missing PR" {
@@ -807,7 +808,7 @@ func TestAutomaticCloseoutStartupBackfillReadinessAndGuards(t *testing.T) {
 				s.todos.todos[task.ID].PRStatus = &stages.TodoPRStatus{URL: reviewArtifactURL, State: "open", HeadOID: "head-1", CheckedAt: now}
 				s.todos.mu.Unlock()
 				cur, _ = s.backfillCloseout(context.Background(), todoNow(s, task.ID), backfillInventory(c), now)
-				if cur.Supervision.State != reviewParked {
+				if cur.Supervision.State != todobook.ReviewParked {
 					t.Fatalf("early %s consumed the one startup inspection", guard)
 				}
 			}
@@ -833,7 +834,7 @@ func TestAutomaticCloseoutStartupBackfillConsumesOldIdle(t *testing.T) {
 	s.supervise.pending[task.ID+"|report"] = superviseSignal{Todo: task.ID, Kind: "report", Key: "new-report"}
 	s.supervise.mu.Unlock()
 	s.superviseWatch(ctx, now)
-	if todoNow(s, task.ID).Supervision.State == reviewParked {
+	if todoNow(s, task.ID).Supervision.State == todobook.ReviewParked {
 		t.Fatal("startup hid an independently actionable report")
 	}
 	s.supervise.mu.Lock()
@@ -841,7 +842,7 @@ func TestAutomaticCloseoutStartupBackfillConsumesOldIdle(t *testing.T) {
 	s.supervise.mu.Unlock()
 	s.superviseWatch(ctx, now)
 	cur := todoNow(s, task.ID)
-	if cur.Supervision.State != reviewParked {
+	if cur.Supervision.State != todobook.ReviewParked {
 		t.Fatal("old untold idle prevented startup parking")
 	}
 	stopped, _, _ := s.tasks.turns.Lookup(ctx, task.ID)
@@ -875,7 +876,7 @@ func TestAutomaticCloseoutStartupBackfillChecksOnlyItsSource(t *testing.T) {
 			}
 			s.todos.mu.Unlock()
 			current, _ := s.backfillCloseout(context.Background(), todoNow(s, task.ID), backfillInventory(c), now)
-			if current.Supervision.State != reviewParked || current.Supervision.parking().Evidence.URL != source {
+			if current.Supervision.State != todobook.ReviewParked || current.Supervision.Parking().Evidence.URL != source {
 				t.Fatalf("unrelated missing PR facts blocked the evidenced wait: %+v", current.Supervision)
 			}
 		})
@@ -924,7 +925,7 @@ func TestAutomaticCloseoutStartupBackfillWriteFailureAndRecovery(t *testing.T) {
 	}
 	database.down.Store(false)
 	current, _ := s.backfillCloseout(ctx, todoNow(s, task.ID), backfillInventory(c), now)
-	if current.Supervision.State != reviewParked || automaticMetadata(t, current.Supervision)["count"] != float64(1) {
+	if current.Supervision.State != todobook.ReviewParked || automaticMetadata(t, current.Supervision)["count"] != float64(1) {
 		t.Fatalf("failed startup write consumed its inspection: %+v", current.Supervision)
 	}
 	again, _ := restartedOn(t, overrideDB(database.DB, database))
@@ -933,7 +934,7 @@ func TestAutomaticCloseoutStartupBackfillWriteFailureAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	reloaded := todoNow(again, task.ID)
-	if reloaded.Supervision.State != reviewParked || len(reloaded.Supervision.Reviews) != 1 ||
+	if reloaded.Supervision.State != todobook.ReviewParked || len(reloaded.Supervision.Reviews) != 1 ||
 		automaticMetadata(t, reloaded.Supervision)["count"] != float64(1) {
 		t.Fatalf("startup admission was not durable: %+v", reloaded.Supervision)
 	}
@@ -958,7 +959,7 @@ func TestAutomaticCloseoutStartupBackfillBudget(t *testing.T) {
 		s.superviseWatch(context.Background(), now)
 		parked := 0
 		for _, id := range ids {
-			if todoNow(s, id).Supervision.State == reviewParked {
+			if todoNow(s, id).Supervision.State == todobook.ReviewParked {
 				parked++
 			}
 		}

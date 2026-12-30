@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
@@ -200,8 +201,8 @@ func TestTodoAfterReadinessHonorsRequiredAcceptance(t *testing.T) {
 	s.todos.mu.Lock()
 	s.todos.todos[gPre.ID].DoneBy = db.DoneByReview
 	s.todos.todos[gPre.ID].Supervision = &Supervision{
-		State:   reviewAccepted,
-		Reviews: []TaskReview{{Verdict: reviewAccepted, At: now}},
+		State:   todobook.ReviewAccepted,
+		Reviews: []TaskReview{{Verdict: todobook.ReviewAccepted, At: now}},
 	}
 	s.todos.mu.Unlock()
 

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -25,7 +26,7 @@ func TestLiveContextSnapshotIncludesOpenTodoRoster(t *testing.T) {
 	}
 	s.todos.mu.Lock()
 	s.todos.todos["todo_old_live"].UpdatedAt = time.Now().Add(-30 * 24 * time.Hour)
-	s.todos.todos["todo_parked_live"].Supervision = &Supervision{State: reviewParked, UpdatedAt: time.Now(), Supervisor: "conversation"}
+	s.todos.todos["todo_parked_live"].Supervision = &Supervision{State: todobook.ReviewParked, UpdatedAt: time.Now(), Supervisor: "conversation"}
 	s.todos.mu.Unlock()
 
 	done := make(chan struct{})
@@ -64,7 +65,7 @@ func TestSnapshotOpenTodoRosterIncludesOldAdoptedPersonalAndParked(t *testing.T)
 		row.CreatedAt = now.Add(-time.Duration(i+1) * 24 * time.Hour)
 		row.UpdatedAt = now.Add(-30 * 24 * time.Hour)
 		if id == "todo_parked" {
-			row.Supervision = &Supervision{State: reviewParked, UpdatedAt: now, Supervisor: "conversation"}
+			row.Supervision = &Supervision{State: todobook.ReviewParked, UpdatedAt: now, Supervisor: "conversation"}
 		}
 		s.todos.mu.Unlock()
 	}

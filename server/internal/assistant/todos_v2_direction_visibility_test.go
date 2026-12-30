@@ -12,6 +12,7 @@ import (
 	"time"
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -71,9 +72,9 @@ func TestTodosV2DetailInheritsDirectionOnlyFromVisibleAncestors(t *testing.T) {
 		todo.DirectionID = "conv_lead_a"
 		todo.Agents = append(todo.Agents, TodoAgent{MachineID: "server", SessionID: "private", Cwd: identity.HealthDir("/home/owner")})
 	})
-	child := e.task("Child outside the private space", func(todo *Todo) { todo.PartOf, todo.directionStored = parent, false })
+	child := e.task("Child outside the private space", func(todo *Todo) { todo.PartOf, todo.DirectionStored = parent, false })
 	public := e.task("Visible parent", func(todo *Todo) { todo.DirectionID = "conv_lead_b" })
-	publicChild := e.task("Visible child", func(todo *Todo) { todo.PartOf, todo.directionStored = public, false })
+	publicChild := e.task("Visible child", func(todo *Todo) { todo.PartOf, todo.DirectionStored = public, false })
 	read := func(role, id string) (int, listedTodo) {
 		t.Helper()
 		w := doTopologyHTTP(e.s, role, http.MethodGet, "/api/v1/todos/"+id, "")
@@ -100,12 +101,12 @@ func TestTodosV2DirectionVisibilityHTTPListPaginatedAndSingle(t *testing.T) {
 	s := e.s
 	setTodosV2Enabled(t, s, false)
 	explicitParentID := e.task("Explicit parent", func(todo *Todo) { todo.DirectionID = "conv_lead_a" })
-	inheritedChildID := e.task("Inherited child", func(todo *Todo) { todo.PartOf, todo.directionStored = explicitParentID, false })
-	umbrellaID := e.task("Umbrella goal", func(todo *Todo) { todo.directionStored = false })
+	inheritedChildID := e.task("Inherited child", func(todo *Todo) { todo.PartOf, todo.DirectionStored = explicitParentID, false })
+	umbrellaID := e.task("Umbrella goal", func(todo *Todo) { todo.DirectionStored = false })
 	umbrellaChildID := e.task("Umbrella directed child", func(todo *Todo) {
-		todo.PartOf, todo.directionStored, todo.Supervision = umbrellaID, false, &Supervision{Supervisor: "conv_lead_b"}
+		todo.PartOf, todo.DirectionStored, todo.Supervision = umbrellaID, false, &Supervision{Supervisor: "conv_lead_b"}
 	})
-	umbrellaSiblingID := e.task("Umbrella undirected sibling", func(todo *Todo) { todo.PartOf, todo.directionStored = umbrellaID, false })
+	umbrellaSiblingID := e.task("Umbrella undirected sibling", func(todo *Todo) { todo.PartOf, todo.DirectionStored = umbrellaID, false })
 	mixedParentID := e.task("Mixed umbrella", func(todo *Todo) {})
 	mixedChildAID := e.task("Mixed child A", func(todo *Todo) { todo.PartOf, todo.DirectionID = mixedParentID, "conv_lead_a" })
 	mixedChildBID := e.task("Mixed child B", func(todo *Todo) { todo.PartOf, todo.DirectionID = mixedParentID, "conv_lead_b" })
@@ -252,7 +253,7 @@ func mustEditDir(t *testing.T, s *Service, id, dir string) {
 func assertReviewAuth(t *testing.T, s *Service, id, allowed string, rejected ...string) {
 	t.Helper()
 	args := todoUpdateArgs(t, map[string]any{
-		"todo_id": id, "verdict": reviewAccepted, "note": "Verified.",
+		"todo_id": id, "verdict": todobook.ReviewAccepted, "note": "Verified.",
 		"checks": []map[string]any{{"criterion": "Checks pass", "met": true, "evidence": "go test passed"}},
 	})
 	for _, caller := range rejected {

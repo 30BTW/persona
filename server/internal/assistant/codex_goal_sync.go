@@ -88,7 +88,7 @@ var goalResumeRetryDelay = time.Minute
 func taskGoalWait(t Todo) (bool, string) {
 	var parkAt time.Time
 	parked := false
-	if p := t.Supervision.parking(); p != nil {
+	if p := t.Supervision.Parking(); p != nil {
 		parked, parkAt = true, p.At
 	}
 	return codexgoal.WaitGeneration(t.DoneAt != nil, parked, parkAt,
@@ -243,7 +243,7 @@ func (s *Service) resumeCodexGoalForWake(ctx context.Context, t Todo, ref Sessio
 	result, err := s.goalSync.wake.RecoverLive(ctx, s.wakeStore(), wakeKey(ref), params.Generation, goalResumeRetryDelay, fresh,
 		func(callCtx context.Context, attempt int) error {
 			if cur, ok := s.todoNow(t.ID); attempt > 1 && ok && (cur.DoneAt != nil || !slices.ContainsFunc(cur.Agents, func(a TodoAgent) bool {
-				return a.active() && a.SessionID == ref.SessionID && s.canonical(a.MachineID) == ref.MachineID
+				return a.Active() && a.SessionID == ref.SessionID && s.canonical(a.MachineID) == ref.MachineID
 			})) {
 				return codexwake.ErrUnsupported // The task closed or released this session since the first attempt.
 			}

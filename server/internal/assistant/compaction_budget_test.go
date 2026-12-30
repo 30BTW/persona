@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -32,7 +33,7 @@ func TestCompactionEscalationAndOutputTruncationInDigestAndHandoff(t *testing.T)
 		Supervision: &Supervision{
 			Round:      1,
 			Supervisor: "conv1",
-			State:      reviewPending,
+			State:      todobook.ReviewPending,
 			AutoReview: &AutoReview{
 				Round:    1,
 				State:    autoBlocking,

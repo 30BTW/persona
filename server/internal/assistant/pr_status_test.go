@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/db"
@@ -34,7 +35,7 @@ func TestPRStatusPollsNodeAdapterDelivery(t *testing.T) {
 	now := time.Now().UTC()
 	s.sweepPRStatuses(ctx, now)
 	checkReviewAdapterCalls(t, d.takeCalls(), repositorywire.AdapterOpRepoGet, repositorywire.AdapterOpLinkResolve, repositorywire.AdapterOpPRGet)
-	facts := prFacts(todoNow(s, task.ID), adapterTaskLink)
+	facts := todobook.PrFacts(todoNow(s, task.ID), adapterTaskLink)
 	if facts == nil || facts.State != "open" || facts.Title != "Check the app" || !facts.Draft ||
 		facts.HeadOID != "0123456789abcdef0123456789abcdef01234567" || !facts.Own ||
 		facts.Review != "changes_requested" || facts.Checks != "failure" || !facts.Conflicts || !facts.CheckedAt.Equal(now) {
@@ -44,7 +45,7 @@ func TestPRStatusPollsNodeAdapterDelivery(t *testing.T) {
 	node.online = false
 	d.set("computer-a", node)
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
-	if got := prFacts(todoNow(s, task.ID), adapterTaskLink); got == nil || !got.CheckedAt.Equal(now) || got.State != "open" {
+	if got := todobook.PrFacts(todoNow(s, task.ID), adapterTaskLink); got == nil || !got.CheckedAt.Equal(now) || got.State != "open" {
 		t.Fatalf("offline poll changed the last observation: %+v", got)
 	}
 	if calls := d.takeCalls(); len(calls) != 0 {
@@ -55,7 +56,7 @@ func TestPRStatusPollsNodeAdapterDelivery(t *testing.T) {
 	d.set("computer-a", node)
 	next, revision := now.Add(2*deployRecheck), s.revision.ListRevision()
 	s.sweepPRStatuses(ctx, next)
-	if got := prFacts(todoNow(s, task.ID), adapterTaskLink); got == nil || !got.CheckedAt.Equal(next) || s.revision.ListRevision() != revision {
+	if got := todobook.PrFacts(todoNow(s, task.ID), adapterTaskLink); got == nil || !got.CheckedAt.Equal(next) || s.revision.ListRevision() != revision {
 		t.Fatalf("poll did not resume after reconnect, or finding the same facts changed the to-do list (#36284): %+v", got)
 	}
 }
@@ -77,7 +78,7 @@ func TestPRStatusPublishesObservedFactsAfterExplicitBlockerWrites(t *testing.T) 
 	var mu sync.Mutex
 	s.tpush.SetAfter(func(_ time.Duration, send func()) {
 		current, ok := s.todoNow(upstream.ID)
-		facts := prFacts(current, pr)
+		facts := todobook.PrFacts(current, pr)
 		wait, waitErr := st.ListTodoBlockersByTodo(ctx, waiter.ID)
 		mu.Lock()
 		var state observed
@@ -161,7 +162,7 @@ func TestPRStatusPollReturnsTerminalPRToSupervision(t *testing.T) {
 			s.deploy.forge = f
 			s.sweepPRStatuses(ctx, now)
 			got := todoNow(s, task.ID)
-			if got.DoneAt != nil || got.Supervision.State != reviewParked || got.PRStatus == nil || got.PRStatus.State != "open" {
+			if got.DoneAt != nil || got.Supervision.State != todobook.ReviewParked || got.PRStatus == nil || got.PRStatus.State != "open" {
 				t.Fatalf("ready PR lost its open parked task: %+v", got)
 			}
 			s.sweepPRStatuses(ctx, now.Add(time.Minute))
@@ -171,7 +172,7 @@ func TestPRStatusPollReturnsTerminalPRToSupervision(t *testing.T) {
 			f.status.State = terminal
 			s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 			got = todoNow(s, task.ID)
-			if got.DoneAt != nil || got.PRStatus.State != terminal || got.Supervision.State != reviewPending || got.Supervision.Parked != nil {
+			if got.DoneAt != nil || got.PRStatus.State != terminal || got.Supervision.State != todobook.ReviewPending || got.Supervision.Parked != nil {
 				t.Fatalf("terminal PR did not return to review, or auto-closed: %+v, %+v", got, got.Supervision)
 			}
 			if terminal == "merged" && got.Stage != "merge" {
@@ -209,7 +210,7 @@ func TestPRStatusFailurePreservesLastObservation(t *testing.T) {
 	f.statusErr = errors.New("forge unavailable")
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 	got := todoNow(s, task.ID)
-	if got.PRStatus == nil || *got.PRStatus != before || got.Supervision.State == reviewPending {
+	if got.PRStatus == nil || *got.PRStatus != before || got.Supervision.State == todobook.ReviewPending {
 		t.Fatalf("failure replaced facts or triggered acceptance: %+v", got)
 	}
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck+time.Minute))
@@ -228,7 +229,7 @@ func TestPRStatusDoesNotWakeAnUnrelatedLaterPark(t *testing.T) {
 	f := &statusForge{status: stages.TodoPRStatus{State: "merged"}}
 	s.deploy.forge = f
 	s.sweepPRStatuses(ctx, now)
-	if got := todoNow(s, task.ID); got.Supervision.State != reviewParked || got.DoneAt != nil {
+	if got := todoNow(s, task.ID); got.Supervision.State != todobook.ReviewParked || got.DoneAt != nil {
 		t.Fatalf("an already merged task's unrelated park was disturbed: %+v", got)
 	}
 }
@@ -258,7 +259,7 @@ func TestPRStatusIgnoresAReplacedPR(t *testing.T) {
 	}
 	s.setTaskStage(ctx, task.ID, "review", newURL)
 	mustDo(t, s.applyPRStatus(ctx, old, stages.TodoPRStatus{URL: oldURL, State: "merged", CheckedAt: time.Now()}))
-	if got := todoNow(s, task.ID); got.PRStatus != nil || got.Supervision.State != reviewParked || got.PRURL != newURL {
+	if got := todoNow(s, task.ID); got.PRStatus != nil || got.Supervision.State != todobook.ReviewParked || got.PRURL != newURL {
 		t.Fatalf("a stale response changed the replacement PR's task: %+v", got)
 	}
 }
@@ -291,7 +292,7 @@ func TestPRStatusTerminalPRLeavesAnUnrelatedParkAlone(t *testing.T) {
 			if got.PRStatus == nil || got.PRStatus.State != "merged" {
 				t.Fatalf("merged PR facts not kept: %+v", got.PRStatus)
 			}
-			if got.Supervision.State != reviewParked || pendingReviewSignal(s, task.ID) {
+			if got.Supervision.State != todobook.ReviewParked || pendingReviewSignal(s, task.ID) {
 				t.Fatalf("a merged PR woke a park for something else: %+v", got.Supervision)
 			}
 		})
@@ -332,7 +333,7 @@ func TestPRStatusTerminalPRLeavesAnUnparkedTaskAlone(t *testing.T) {
 	if got.PRStatus == nil || got.PRStatus.State != "merged" {
 		t.Fatalf("merged PR facts not kept: %+v", got.PRStatus)
 	}
-	if got.Supervision.State != before || got.Supervision.State == reviewPending || pendingReviewSignal(s, task.ID) {
+	if got.Supervision.State != before || got.Supervision.State == todobook.ReviewPending || pendingReviewSignal(s, task.ID) {
 		t.Fatalf("a merged PR changed an unparked task's supervision %q -> %q", before, got.Supervision.State)
 	}
 }
@@ -352,7 +353,7 @@ func TestPRStatusReplacedInFlightDoesNotWakeTheSupervisor(t *testing.T) {
 	st.PR = newURL // the replacement landed in the stages; the to-do is published next
 	setStage(s, task.ID, st)
 	mustDo(t, s.applyPRStatus(ctx, old, stages.TodoPRStatus{URL: oldURL, State: "merged", CheckedAt: time.Now()}))
-	if got := todoNow(s, task.ID); got.Supervision.State != reviewParked || pendingReviewSignal(s, task.ID) {
+	if got := todoNow(s, task.ID); got.Supervision.State != todobook.ReviewParked || pendingReviewSignal(s, task.ID) {
 		t.Fatalf("a replaced PR's observation woke the supervisor: %+v", got.Supervision)
 	}
 }
@@ -664,7 +665,7 @@ func TestPRStatusFollowsEveryPROfTheTask(t *testing.T) {
 	if tr := triageTodo(listedTodo{Todo: got}, noSessions, now, time.Time{}, time.UTC, false); tr.Section != triagePR {
 		t.Fatalf("a task whose earlier PR is open is not waiting for merge: %+v (review %q, status %q, open %d)", tr, triageReviewState(got), triageStatus(got, noSessions, now), len(triageOpenPRs(got, now)))
 	}
-	if got.Supervision.State != reviewParked {
+	if got.Supervision.State != todobook.ReviewParked {
 		t.Fatalf("woken while a PR is still open: %+v", got.Supervision)
 	}
 	raw, _ := json.Marshal(got)
@@ -675,7 +676,7 @@ func TestPRStatusFollowsEveryPROfTheTask(t *testing.T) {
 	f.byNumber[12] = stages.TodoPRStatus{State: "merged"}
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 	got = todoNow(s, task.ID)
-	if got.Supervision.State != reviewPending {
+	if got.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("last open PR merged without a wake: %+v", got.Supervision)
 	}
 	if f.calls[11] != 1 {
@@ -697,7 +698,7 @@ func TestPRStatusWakesAPRHoldOnlyAfterEveryPRIsRead(t *testing.T) {
 	f := &prsForge{byNumber: map[int]stages.TodoPRStatus{11: {State: "merged"}, 12: {State: "merged"}}}
 	s.deploy.forge = f
 	s.sweepPRStatuses(ctx, now)
-	if got := todoNow(s, task.ID); got.Supervision.State != reviewPending {
+	if got := todoNow(s, task.ID); got.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("all PRs merged, not woken: %+v", got.Supervision)
 	}
 }
@@ -847,8 +848,8 @@ func TestPRStatusConflictWakesDuringMergeParkAndDeduplicates(t *testing.T) {
 			}
 			sendPendingPRConflicts(t, s)
 			task, _ = s.todoNow(task.ID)
-			if task.PRStatus == nil || !task.PRStatus.Conflicts || task.Supervision.parking() == nil {
-				t.Fatalf("fact=%+v park=%+v", task.PRStatus, task.Supervision.parking())
+			if task.PRStatus == nil || !task.PRStatus.Conflicts || task.Supervision.Parking() == nil {
+				t.Fatalf("fact=%+v park=%+v", task.PRStatus, task.Supervision.Parking())
 			}
 			if notices := f.notices(); len(notices) != 1 || !strings.Contains(notices[0], task.PRURL) || !strings.Contains(notices[0], "conflicting-head") {
 				t.Fatalf("merge-parked conflict did not wake supervisor once: %q", notices)

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
@@ -157,14 +158,14 @@ func (s *Service) raiseScheduledTodo(ctx context.Context, task schedule.Task, ru
 		progress.Signaled = true
 	}
 	// A committed review is the outcome; its marker may still need saving after a partial write or restart.
-	if n := len(t.Supervision.Reviews); result.NoProgress >= 2 && t.Supervision.State == reviewNeedsUser && n > 0 {
+	if n := len(t.Supervision.Reviews); result.NoProgress >= 2 && t.Supervision.State == todobook.ReviewNeedsUser && n > 0 {
 		review := t.Supervision.Reviews[n-1]
-		if review.Verdict == reviewNeedsUser && strings.HasSuffix(review.Note, "\n"+progress.EscalationRun) {
+		if review.Verdict == todobook.ReviewNeedsUser && strings.HasSuffix(review.Note, "\n"+progress.EscalationRun) {
 			var err error
 			if review.By == "" {
 				_, _, err = s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
-					if n := len(v.Reviews); v.State == reviewNeedsUser && n > 0 {
-						if r := &v.Reviews[n-1]; r.At.Equal(review.At) && r.Note == review.Note && r.Verdict == reviewNeedsUser && r.By == "" {
+					if n := len(v.Reviews); v.State == todobook.ReviewNeedsUser && n > 0 {
+						if r := &v.Reviews[n-1]; r.At.Equal(review.At) && r.Note == review.Note && r.Verdict == todobook.ReviewNeedsUser && r.By == "" {
 							r.By = roundbind.ReviewByScheduleCheck
 							return true
 						}
@@ -185,11 +186,11 @@ func (s *Service) raiseScheduledTodo(ctx context.Context, task schedule.Task, ru
 	due := quiet > 0 && quiet >= s.scheduleAskAfter(t) &&
 		!autonomy.StallStaysWithSupervisor(policy, task.StallPolicy, progress.Snapshot.Waiting) &&
 		!autonomy.ParkedStallStaysWithSupervisor(policy, parkedExternally(t, time.Now()))
-	if result.NoProgress >= 2 && due && !progress.Escalated && t.Supervision.State != reviewNeedsUser {
+	if result.NoProgress >= 2 && due && !progress.Escalated && t.Supervision.State != todobook.ReviewNeedsUser {
 		change := i18n.T(lang, "assistant-schedule.todo_change")
 		wait := i18n.T(lang, "assistant-schedule.todo_wait")
 		args, _ := json.Marshal(map[string]any{
-			"todo_id": t.ID, "verdict": reviewNeedsUser, "why_owner": whyPriority,
+			"todo_id": t.ID, "verdict": todobook.ReviewNeedsUser, "why_owner": whyPriority,
 			"note":           detail + "\n" + progress.EscalationRun,
 			"reason":         i18n.T(lang, "assistant-schedule.todo_decide", i18n.Args{"reason": result.Reason}),
 			"prior_decision": i18n.T(lang, "assistant-decision_brief.none_recorded"),
@@ -223,7 +224,7 @@ func (s *Service) raiseScheduledTodo(ctx context.Context, task schedule.Task, ru
 // parkedExternally: t's supervisor parked it until a time still ahead, and the next step is neither the owner's nor
 // the Agent's. A quiet to-do is then as expected; when the time comes parked_due hands it back to the supervisor.
 func parkedExternally(t Todo, now time.Time) bool {
-	r := t.Supervision.parking()
+	r := t.Supervision.Parking()
 	return r != nil && r.Evidence != nil && r.Evidence.NextActor == nextActorExternal && r.Evidence.InteractionID == "" &&
 		now.Before(r.Until) && t.WaitingKind != db.WaitingKindOwnerDecision && t.WaitingKind != db.WaitingKindOwnerAction
 }

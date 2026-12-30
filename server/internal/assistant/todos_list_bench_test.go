@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -342,7 +343,7 @@ func todoFeedForBench(tb testing.TB, s *Service, id string, n int, old bool) {
 			}
 			kind, body = feedReceipt, r
 		default:
-			kind, body = feedReview, reviewFeedBody{Title: "fix the login crash", Verdict: reviewRework, Round: i / 4,
+			kind, body = feedReview, reviewFeedBody{Title: "fix the login crash", Verdict: todobook.ReviewRework, Round: i / 4,
 				Note: "the rotation case still crashes"}
 		}
 		raw, _ := json.Marshal(body)
@@ -504,7 +505,10 @@ func taskStepEvents(tb testing.TB, f *fakeHub) (s *Service, steps []string, even
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	step("the agent starts its turn")
 	agentTurn(s, f, proto.StatusDone, "Fixed the crash. PR https://github.com/o/r/pull/901 is open with a landscape UI test.", 0)
-	waitFor(tb, "pending review", func() bool { v := todoNow(s, todo.ID).Supervision; return v != nil && v.State == reviewPending })
+	waitFor(tb, "pending review", func() bool {
+		v := todoNow(s, todo.ID).Supervision
+		return v != nil && v.State == todobook.ReviewPending
+	})
 	step("its turn ends: judged, waits for review")
 	if out, bad := tool(tb, s, "task_review", map[string]any{"todo_id": todo.ID, "verdict": "rework", "note": "merge it",
 		"checks": []ReviewCheck{{Criterion: "PR merged to main", Met: false, Evidence: "open"}}}); bad {
@@ -517,7 +521,7 @@ func taskStepEvents(tb testing.TB, f *fakeHub) (s *Service, steps []string, even
 		tb.Fatalf("report clean findings: %v", err)
 	}
 	agentTurn(s, f, proto.StatusDone, "Merged https://github.com/o/r/pull/901 into main.", 0)
-	waitFor(tb, "pending review again", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(tb, "pending review again", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	step("its turn ends: judged, waits for review")
 	if out, bad := tool(tb, s, "task_review", map[string]any{"todo_id": todo.ID, "verdict": "accepted", "note": "merged",
 		"checks": []ReviewCheck{{Criterion: "PR merged to main", Met: true, Evidence: "https://github.com/o/r/pull/901 merged"},

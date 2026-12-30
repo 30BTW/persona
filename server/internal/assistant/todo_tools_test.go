@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -35,7 +36,7 @@ func TestUndispatchedExternalWaitRegistration(t *testing.T) {
 		}
 		id := idIn(t, res)
 		current := todoNow(e.s, id)
-		park := current.Supervision.parking()
+		park := current.Supervision.Parking()
 		if park == nil || !park.Until.Equal(current.UpdatedAt.Add(defaultAgentWait)) || current.Supervision.Supervisor != "conv1" {
 			t.Fatalf("unbounded or misrouted wait: %+v", current.Supervision)
 		}
@@ -52,20 +53,20 @@ func TestUndispatchedExternalWaitRegistration(t *testing.T) {
 		if _, err := e.tool("todo_update", map[string]any{"id": id, "waiting_on": current.WaitingOn}); err != nil {
 			t.Fatal(err)
 		}
-		if next := todoNow(e.s, id).Supervision.parking(); next == nil || !next.Until.Equal(park.Until) || !next.At.Equal(park.At) {
+		if next := todoNow(e.s, id).Supervision.Parking(); next == nil || !next.Until.Equal(park.Until) || !next.At.Equal(park.At) {
 			t.Fatalf("retry moved deadline: %+v", next)
 		}
 		explicit := time.Now().UTC().Add(3 * time.Hour).Truncate(time.Second)
 		if _, err := e.tool("todo_update", map[string]any{"id": id, "due": explicit.Format(time.RFC3339)}); err != nil {
 			t.Fatal(err)
 		}
-		if next := todoNow(e.s, id).Supervision.parking(); next == nil || !next.Until.Equal(explicit) {
+		if next := todoNow(e.s, id).Supervision.Parking(); next == nil || !next.Until.Equal(explicit) {
 			t.Fatalf("explicit deadline lost: %+v", next)
 		}
 		if _, err := e.tool("todo_update", map[string]any{"id": id, "waiting_kind": ""}); err != nil {
 			t.Fatal(err)
 		}
-		if next := todoNow(e.s, id); next.Supervision.parking() != nil || next.WaitingOn != "" {
+		if next := todoNow(e.s, id); next.Supervision.Parking() != nil || next.WaitingOn != "" {
 			t.Fatalf("uncleared wait: %+v", next)
 		}
 		if _, ok := e.s.digestEntry(ctx, g, ""); ok {
@@ -84,7 +85,7 @@ func TestUndispatchedWaitDependencyAndScopedSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := idIn(t, res)
-	if cur := todoNow(s, id); cur.Supervision.parking() != nil {
+	if cur := todoNow(s, id); cur.Supervision.Parking() != nil {
 		t.Fatal("dependency got a redundant timer")
 	}
 	if _, ready := s.todoAfterReadyState(ctx, todoNow(s, id)); ready {
@@ -109,7 +110,7 @@ func TestUndispatchedWaitDependencyAndScopedSnapshot(t *testing.T) {
 func TestTodoTools(t *testing.T) {
 	todoStores(t, func(t *testing.T, e *todoEnv, _ *db.DB) {
 		loc := e.s.location(context.Background())
-		day := time.Now().In(loc).AddDate(0, 0, 3).Format(dayLayout)
+		day := time.Now().In(loc).AddDate(0, 0, 3).Format(todobook.DayLayout)
 		remind := time.Now().In(loc).Add(2 * time.Hour).Format("2006-01-02 15:04")
 		res, err := e.tool("todo_create", map[string]any{"title": "Submit the homework", "notes": "course page link", "due": day,
 			"remind": remind, "priority": "high"})
@@ -143,7 +144,7 @@ func TestTodoTools(t *testing.T) {
 		if a < 0 || b < 0 || c < 0 || !(a < b && b < c) || !strings.Contains(list, "notes: course page link") {
 			t.Fatalf("list, by due date: %s", list)
 		}
-		if list, _ := e.tool("todo_list", map[string]any{"due_before": time.Now().In(loc).AddDate(0, 0, 2).Format(dayLayout)}); strings.Contains(list, id) ||
+		if list, _ := e.tool("todo_list", map[string]any{"due_before": time.Now().In(loc).AddDate(0, 0, 2).Format(todobook.DayLayout)}); strings.Contains(list, id) ||
 			!strings.Contains(list, idIn(t, soon)) || strings.Contains(list, idIn(t, other)) {
 			t.Fatalf("due_before: %s", list)
 		}

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -137,7 +138,7 @@ func TestTodoExternalRunWakesSupervision(t *testing.T) {
 		t.Fatalf("done: %d %s", w.Code, w.Body.String())
 	}
 	cur := todoNow(s, todo.ID)
-	if cur.Supervision == nil || cur.Supervision.State != reviewPending || !strings.Contains(strings.Join(pendingKinds(s, todo.ID), ","), supervisequeue.SigReview) {
+	if cur.Supervision == nil || cur.Supervision.State != todobook.ReviewPending || !strings.Contains(strings.Join(pendingKinds(s, todo.ID), ","), supervisequeue.SigReview) {
 		t.Fatalf("done did not wake review: ledger=%+v pending=%v", cur.Supervision, pendingKinds(s, todo.ID))
 	}
 
@@ -211,7 +212,7 @@ func TestTodoExternalRunReviewRollsBackAndRetries(t *testing.T) {
 		t.Fatalf("completion did not roll back: row = %+v, err = %v", stored, err)
 	}
 	if current := todoNow(s, todo.ID); current.ExternalRun == nil || current.ExternalRun.Status != assistantwire.TodoExternalRunStatusRunning ||
-		current.Supervision.State == reviewPending || len(pendingKinds(s, todo.ID)) != 0 {
+		current.Supervision.State == todobook.ReviewPending || len(pendingKinds(s, todo.ID)) != 0 {
 		t.Fatalf("failed transaction published partial state: %+v, pending = %v", current, pendingKinds(s, todo.ID))
 	}
 	if err := exec(drop); err != nil {
@@ -225,7 +226,7 @@ func TestTodoExternalRunReviewRollsBackAndRetries(t *testing.T) {
 		t.Fatalf("retry did not commit: row = %+v, err = %v", stored, err)
 	}
 	rows, err := database.ListTodoSupervision(ctx)
-	if err != nil || len(rows) != 1 || rows[0].TodoID != todo.ID || rows[0].State != reviewPending || rows[0].PendingSince == nil {
+	if err != nil || len(rows) != 1 || rows[0].TodoID != todo.ID || rows[0].State != todobook.ReviewPending || rows[0].PendingSince == nil {
 		t.Fatalf("retry did not store the review: rows = %+v, err = %v", rows, err)
 	}
 	restarted, _, _ := briefServiceOn(t, database, "Reload the release")
@@ -236,13 +237,13 @@ func TestTodoExternalRunReviewRollsBackAndRetries(t *testing.T) {
 	if signals := watchSignals(reloaded, nil, at); len(signals) != 1 || signals[0].Kind != supervisequeue.SigReview {
 		t.Fatalf("the reloaded review cannot be recovered: %+v", signals)
 	}
-	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = reviewRework; return true }); err != nil {
+	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewRework; return true }); err != nil {
 		t.Fatal(err)
 	}
 	if w := serve(s, http.MethodPut, path, done); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"changed":false`) {
 		t.Fatalf("replay after review: %d %s", w.Code, w.Body.String())
 	}
-	if current := todoNow(s, todo.ID); current.Supervision.State != reviewRework {
+	if current := todoNow(s, todo.ID); current.Supervision.State != todobook.ReviewRework {
 		t.Fatalf("replay reopened an already handled review: %+v", current.Supervision)
 	}
 
@@ -260,7 +261,7 @@ func TestTodoExternalRunReviewRollsBackAndRetries(t *testing.T) {
 		externalRunBody("workflow", "run-already-done", assistantwire.TodoExternalRunStatusDone, at)); w.Code != http.StatusOK {
 		t.Fatalf("first write already done: %d %s", w.Code, w.Body.String())
 	}
-	if current := todoNow(s, direct.ID); current.ExternalRun == nil || current.Supervision.State != reviewPending {
+	if current := todoNow(s, direct.ID); current.ExternalRun == nil || current.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("first done binding did not start review: %+v", current)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -305,16 +306,16 @@ func TestTodosV2BlockersMergedIntoSharedBlockersAndDedup(t *testing.T) {
 	until := doneNow.Add(4 * time.Hour)
 	for _, id := range []string{todo3.ID, todo4.ID} {
 		s.todos.todos[id].Supervision = &Supervision{
-			State:     reviewParked,
+			State:     todobook.ReviewParked,
 			UpdatedAt: parkedAt,
 			Reviews: []TaskReview{{
 				At:        parkedAt,
-				Verdict:   reviewParked,
+				Verdict:   todobook.ReviewParked,
 				Reason:    "waiting on shared PR",
 				Until:     until,
-				WaitingOn: parkExternalEvent,
+				WaitingOn: todobook.ParkExternalEvent,
 				Evidence: &ParkEvidence{
-					Kind: parkExternalEvent,
+					Kind: todobook.ParkExternalEvent,
 					URL:  prURLVariant,
 				},
 			}},
@@ -419,9 +420,9 @@ func TestTodosV2PrerequisiteTargetsOnListAndDetail(t *testing.T) {
 	now := time.Now().UTC()
 	s.todos.mu.Lock()
 	s.todos.todos[dependent.ID].After = []string{dep.ID}
-	s.todos.todos[parked.ID].Supervision = &Supervision{State: reviewParked, Reviews: []TaskReview{{
-		At: now, Verdict: reviewParked, WaitingOn: parkExternalEvent,
-		Evidence: &ParkEvidence{Kind: parkExternalEvent, Target: dep.ID},
+	s.todos.todos[parked.ID].Supervision = &Supervision{State: todobook.ReviewParked, Reviews: []TaskReview{{
+		At: now, Verdict: todobook.ReviewParked, WaitingOn: todobook.ParkExternalEvent,
+		Evidence: &ParkEvidence{Kind: todobook.ParkExternalEvent, Target: dep.ID},
 		Reason:   "Waiting for " + dep.ID,
 		Until:    now.Add(time.Hour),
 	}}}

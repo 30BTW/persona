@@ -12,6 +12,7 @@ import (
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -477,12 +478,12 @@ func TestAdmissionDirectionCountExcludesIdleAgents(t *testing.T) {
 	put(admissionDirTask("idle", "dir-1", "busy", "si", nil))
 	// A parked task.
 	put(admissionDirTask("parked", "dir-1", "busy", "sp", func(t *Todo) {
-		t.Supervision.State = reviewParked
-		t.Supervision.Reviews = []TaskReview{{Verdict: reviewParked, Until: until}}
+		t.Supervision.State = todobook.ReviewParked
+		t.Supervision.Reviews = []TaskReview{{Verdict: todobook.ReviewParked, Until: until}}
 	}))
 	// A task waiting for the owner's decision.
 	put(admissionDirTask("needs-user", "dir-1", "busy", "sn", func(t *Todo) {
-		t.Supervision.State = reviewNeedsUser
+		t.Supervision.State = todobook.ReviewNeedsUser
 	}))
 	// A task whose done judge is waiting on an owner decision.
 	put(admissionDirTask("owner-wait", "dir-1", "busy", "so", func(t *Todo) {

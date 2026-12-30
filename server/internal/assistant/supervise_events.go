@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
@@ -103,7 +104,7 @@ func (s *Service) taskNoticeOfStart(ctx context.Context, t Todo, machine, state,
 	g := superviseSignal{Todo: t.ID, Machine: cmp.Or(opt.where[0], machine), Session: opt.where[1], Detail: text, At: time.Now()}
 	switch state {
 	case "failed":
-		if t.failedStart() && !s.noteFailedStartWake(ctx, t, g.At) {
+		if t.FailedStart() && !s.noteFailedStartWake(ctx, t, g.At) {
 			return // the watch already told this failure
 		}
 		g.Kind, g.Key = sigFailed, key
@@ -140,7 +141,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 	releaseExecuteWakeTodo(s, t.ID)
 	followed = true
 	if current, ok := s.todoNow(t.ID); ok {
-		if p := current.Supervision.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
+		if p := current.Supervision.Parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
 			// A reply is not a watch observation and must not move the park; still reconcile a stale resumed_at
 			// left by a maintenance compaction edge so it cannot block acceptance forever (#33827).
 			clearSupervisionResumed(ctx, s, t.ID, work, c.Run)
@@ -152,8 +153,8 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		s.logf("task %s: closed since the work judged began: judged %s, dropped", t.ID, cmp.Or(c.Verdict, "with an error"))
 		return
 	}
-	st := t.Supervision.state(t)
-	if st == reviewUserCheck {
+	st := t.Supervision.StateOf(t)
+	if st == todobook.ReviewUserCheck {
 		// Fresh work still belongs to the supervisor; keep the owner's previous verification open.
 		reviewedAt := t.Supervision.UpdatedAt
 		for _, r := range t.Supervision.Reviews {
@@ -181,12 +182,12 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 	if err == nil && c.SentinelTurn && s.noteSentinelTurn(ctx, t, work) {
 		return
 	}
-	if err == nil && c.Verdict == verdictDone && st != reviewNeedsUser {
+	if err == nil && c.Verdict == verdictDone && st != todobook.ReviewNeedsUser {
 		detail, guard, unavailReason := c.Reason, db.TodoSupervisionGuard{Run: c.Run}, ""
 		if t.Supervision != nil {
 			if shouldRun, unavailable, reason := codereview.EvaluatePolicy(s.todoDirectionPolicy(ctx, t), s.autoReviewConfigTarget(ctx).Configured); shouldRun {
 				skip := whyReviewParked
-				if st != reviewParked {
+				if st != todobook.ReviewParked {
 					var started bool
 					if started, skip = s.autoReviewBegin(ctx, t, work, c.Reason, guard); started {
 						return skip == "" // the independent review owns this judgment until it ends; with why not: not known yet
@@ -201,7 +202,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		}
 		var closed, reviewHeld bool
 		v, _, uerr := s.updateSupervisionGuarded(ctx, t.ID, nil, func(v *Supervision) bool {
-			if p := v.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
+			if p := v.Parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
 				reviewHeld = true
 				return false
 			}
@@ -213,13 +214,13 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 				reviewHeld = true
 				return false // An owner check may have started while evaluating review eligibility.
 			}
-			if a := v.AutoReview; unavailReason != "" && !(v.state(t) == reviewPending && a != nil && a.Work == key && a.Error == unavailReason) {
+			if a := v.AutoReview; unavailReason != "" && !(v.StateOf(t) == todobook.ReviewPending && a != nil && a.Work == key && a.Error == unavailReason) {
 				now := time.Now().UTC()
 				v.AutoReview = &AutoReview{ID: "rv_" + randomHex(6), State: autoFailed, Work: key, Round: v.Round, Judged: clip(oneLine(c.Reason), 300), StartedAt: now, EndedAt: &now, Outcome: assistantwire.AutoReviewOutcomeUnavailable, Error: unavailReason}
-			} else if v.state(t) == reviewPending && v.Waits == nil && v.ResumedAt == nil {
+			} else if v.StateOf(t) == todobook.ReviewPending && v.Waits == nil && v.ResumedAt == nil {
 				return false
 			}
-			v.State, v.Waits, v.ResumedAt = reviewPending, nil, nil
+			v.State, v.Waits, v.ResumedAt = todobook.ReviewPending, nil, nil
 			return true
 		}, guard)
 		switch {
@@ -237,11 +238,11 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		s.signal(superviseSignal{Todo: t.ID, Kind: supervisequeue.SigReview, Key: reviewKey(&v), Detail: detail})
 		return
 	}
-	if st == reviewNeedsUser && c.Verdict != turns.VerdictNeedsUser {
+	if st == todobook.ReviewNeedsUser && c.Verdict != turns.VerdictNeedsUser {
 		clearSupervisionResumed(ctx, s, t.ID, work, c.Run)
 		return s.needsUserAgentTurn(ctx, t, c, err)
 	}
-	if st == reviewNeedsUser || st == reviewParked {
+	if st == todobook.ReviewNeedsUser || st == todobook.ReviewParked {
 		clearSupervisionResumed(ctx, s, t.ID, work, c.Run)
 		return // the supervisor knows it waits: for the user, or parked until its time (parked.go)
 	}
@@ -249,7 +250,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 	if c.Verdict != turns.VerdictNeedsUser && !outageUnjudged && s.settleSupervisedExecution(ctx, t.ID, c.Run) {
 		return // this stop belongs to work that is no longer current
 	}
-	if v := t.Supervision; t.DoneAt == nil && (v.State == reviewAccepted || v.State == reviewCancelled) && c.Verdict != turns.VerdictNeedsUser {
+	if v := t.Supervision; t.DoneAt == nil && (v.State == todobook.ReviewAccepted || v.State == todobook.ReviewCancelled) && c.Verdict != turns.VerdictNeedsUser {
 		// Closed by its review, open again only because its agent was sent more (taskWorking, #5892): what it did then
 		// is no task stopped short. Done, it waits for review again (above); an explicit owner action still waits for
 		// the owner (below); every other outcome leaves the supervisor out of it (#3111, #5732).
@@ -330,7 +331,7 @@ func reviewClosedSince(v *Supervision, work time.Time) bool {
 		return false
 	}
 	r := v.Reviews[len(v.Reviews)-1]
-	return (r.Verdict == reviewAccepted || r.Verdict == reviewCancelled) && r.At.After(work)
+	return (r.Verdict == todobook.ReviewAccepted || r.Verdict == todobook.ReviewCancelled) && r.At.After(work)
 }
 
 var verdictWords = map[string]string{verdictNotDone: "没做完", verdictWaiting: "在等别人或别的事", turns.VerdictNeedsUser: "要用户决定",
@@ -358,19 +359,19 @@ func (s *Service) noteOwnerWait(ctx context.Context, t Todo, work time.Time, rea
 		// task_review writes its terminal ledger before closing the todo. Check both at this single write boundary:
 		// otherwise a late judgment can recreate Waits after acceptance and then be closed with that wait still live.
 		closed = current.DoneAt != nil || reviewClosedSince(current.Supervision, work)
-		keepAutoHold = ok && e.State == turns.Done && e.Work.Equal(work) && current.automaticReviewFollowsTurn(e.RecoveredEndAt, work)
-		return !closed && (current.Supervision.state(current) != reviewNeedsUser || !s.accept.DecisionPending(current.ID, taskFacts(current)))
+		keepAutoHold = ok && e.State == turns.Done && e.Work.Equal(work) && current.AutomaticReviewFollowsTurn(e.RecoveredEndAt, work)
+		return !closed && (current.Supervision.StateOf(current) != todobook.ReviewNeedsUser || !s.accept.DecisionPending(current.ID, taskFacts(current)))
 	}, func(v *Supervision) bool {
-		if v.State == reviewUserCheck || v.Waits != nil && v.Waits.Work.Equal(work) && v.ResumedAt == nil {
-			untold = v.State != reviewUserCheck && ok && e.State == turns.Done && e.Work.Equal(work) && !(e.Signal != nil && taskapp.TurnSignalMatches(e.Signal.Kind, e.Signal.Key, e.Signal.Recipient, g.Kind, g.Key, g.Recipient, g.To)) // a manager stopped right after saving it
+		if v.State == todobook.ReviewUserCheck || v.Waits != nil && v.Waits.Work.Equal(work) && v.ResumedAt == nil {
+			untold = v.State != todobook.ReviewUserCheck && ok && e.State == turns.Done && e.Work.Equal(work) && !(e.Signal != nil && taskapp.TurnSignalMatches(e.Signal.Kind, e.Signal.Key, e.Signal.Recipient, g.Kind, g.Key, g.Recipient, g.To)) // a manager stopped right after saving it
 			return false
 		}
 		v.Waits = &OwnerWait{Work: work.UTC(), At: time.Now().UTC(), Reason: clip(oneLine(reason), 200)}
 		v.ResumedAt = nil
-		if v.State != reviewNeedsUser && !keepAutoHold {
+		if v.State != todobook.ReviewNeedsUser && !keepAutoHold {
 			v.State = ""
 			if v.Round > 0 {
-				v.State = reviewRework
+				v.State = todobook.ReviewRework
 			}
 		}
 		return true
@@ -420,7 +421,7 @@ func taskWorkingSince(s *Service, id string) time.Time {
 
 // checkStaleAccept runs stopped-round reconciliation first, then falls back to resumedReview.
 func checkStaleAccept(ctx context.Context, s *Service, tp *Todo, verdict string, allowReconcile bool) (func() bool, error) {
-	if verdict != reviewAccepted || tp.Supervision == nil || tp.DoneAt != nil {
+	if verdict != todobook.ReviewAccepted || tp.Supervision == nil || tp.DoneAt != nil {
 		return nil, nil
 	}
 	ctx = roundbind.WithAcceptJudge(ctx)
@@ -433,18 +434,18 @@ func checkStaleAccept(ctx context.Context, s *Service, tp *Todo, verdict string,
 		return s.resumedAcceptError(ctx, *tp)
 	}
 	ledgerRefusal := func() error {
-		if cur := *tp; cur.Supervision != nil && cur.DoneAt == nil && cur.Supervision.ResumedAt != nil && s.staleAcceptRefusalAtWork(cur.ID, reviewAccepted, true, true, cur.Supervision.ResumedAt) != nil {
+		if cur := *tp; cur.Supervision != nil && cur.DoneAt == nil && cur.Supervision.ResumedAt != nil && s.staleAcceptRefusalAtWork(cur.ID, todobook.ReviewAccepted, true, true, cur.Supervision.ResumedAt) != nil {
 			return detailErr()
 		}
 		return nil
 	}
 	return roundbind.CheckStaleAcceptWithFallback(tp.Supervision.ResumedAt != nil, suppressed, allowReconcile,
 		func() bool {
-			if !slices.ContainsFunc(tp.Agents, func(a TodoAgent) bool { return a.active() }) {
+			if !slices.ContainsFunc(tp.Agents, func(a TodoAgent) bool { return a.Active() }) {
 				return false
 			}
 			raw := s.withPersonWait(s.taskAgents(ctx, *tp))
-			active, activeDetail = roundbind.HasActiveWorkingAndDetail(s.proveStoppedAgents(ctx, *tp, currentTaskAgents(raw, supersededAgents(*tp, raw))))
+			active, activeDetail = roundbind.HasActiveWorkingAndDetail(s.proveStoppedAgents(ctx, *tp, todobook.CurrentTaskAgents(raw, todobook.SupersededAgents(*tp, raw))))
 			return active
 		}, func() bool { return confirmUnconfirmedIdle(ctx, s, tp, uKey, allowReconcile) }, func() bool { return tp.Supervision.ResumedAt == nil }, detailErr, ledgerRefusal,
 		func() func() bool { c, _ := resumedNoNewWork(ctx, s, *tp); return c },
@@ -454,7 +455,9 @@ func checkStaleAccept(ctx context.Context, s *Service, tp *Todo, verdict string,
 
 func (s *Service) acceptWriteRefusal(t Todo, open bool, at *time.Time, stillStopped func() bool) error {
 	_, pending := s.tasks.turns.Unconfirmed(context.Background(), t.ID)
-	return roundbind.AcceptWriteRefusal(t.ID, t.DoneAt == nil || open, pending, at, stillStopped, func() error { return s.staleAcceptRefusalAtWork(t.ID, reviewAccepted, t.DoneAt == nil, open, at) })
+	return roundbind.AcceptWriteRefusal(t.ID, t.DoneAt == nil || open, pending, at, stillStopped, func() error {
+		return s.staleAcceptRefusalAtWork(t.ID, todobook.ReviewAccepted, t.DoneAt == nil, open, at)
+	})
 }
 
 // Revalidate the ledger and working edge at precheck and again under completionMu (#33827).
@@ -480,7 +483,7 @@ func (s *Service) supervisedWorking(ctx context.Context, t Todo) {
 	b := &s.supervise
 	b.mu.Lock()
 	keys := []string{t.ID + "|" + supervisequeue.SigReview, t.ID + "|" + sigReviewNudge, t.ID + "|" + sigTimedOut, t.ID + "|" + sigEstimateDue, t.ID + "|" + sigOutageRecovery}
-	if p := t.Supervision.parking(); p == nil || p.AgentWait == nil || p.AgentWait.Outcome != agentWaitOutcomeTimeout || !p.DueAt.IsZero() || !p.DueDeliveredAt.IsZero() {
+	if p := t.Supervision.Parking(); p == nil || p.AgentWait == nil || p.AgentWait.Outcome != agentWaitOutcomeTimeout || !p.DueAt.IsZero() || !p.DueDeliveredAt.IsZero() {
 		keys = append(keys, t.ID+"|"+sigParkedDue)
 	}
 	forgetPendingLocked(s, keys...)
@@ -488,7 +491,7 @@ func (s *Service) supervisedWorking(ctx context.Context, t Todo) {
 	if t.Supervision != nil && t.Supervision.Investigation != nil {
 		if _, _, err := s.updateSupervisionGuarded(ctx, t.ID, func(cur Todo) bool { return cur.DoneAt == nil }, func(v *Supervision) bool {
 			if v.Investigation == nil || v.Investigation.Stale || v.Investigation.Version == 0 ||
-				v.State == reviewUserCheck && v.Investigation.Confirmed == v.Investigation.Version {
+				v.State == todobook.ReviewUserCheck && v.Investigation.Confirmed == v.Investigation.Version {
 				return false
 			}
 			v.Investigation.Stale = true
@@ -504,7 +507,7 @@ func (s *Service) supervisedWorking(ctx context.Context, t Todo) {
 	ownerWaitEnded, endedPendingReview := false, false
 	var endedOwnerWaitKey string
 	if _, _, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
-		if p := v.parking(); p != nil {
+		if p := v.Parking(); p != nil {
 			if w := p.AgentWait; w != nil && (w.Outcome != "" && w.WakeSentAt.IsZero() ||
 				w.Outcome == agentWaitOutcomeTimeout && p.DueAt.IsZero() && p.DueDeliveredAt.IsZero()) {
 				return false

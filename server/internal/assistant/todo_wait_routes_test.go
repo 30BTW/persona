@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -32,14 +33,14 @@ func TestTodosRoutesEmitTypedWait(t *testing.T) {
 
 		_, _, err := e.s.updateSupervision(ctx, parkedID, func(v *Supervision) bool {
 			v.Supervisor = "conv_main"
-			v.State = reviewParked
+			v.State = todobook.ReviewParked
 			v.UpdatedAt = now.Add(-15 * time.Minute)
 			v.Reviews = []TaskReview{{
 				At:        now.Add(-15 * time.Minute),
-				Verdict:   reviewParked,
+				Verdict:   todobook.ReviewParked,
 				Reason:    "Waiting for Alex to confirm the room quote",
 				Until:     until,
-				WaitingOn: parkSomeoneElse,
+				WaitingOn: todobook.ParkSomeoneElse,
 				Parks:     1,
 				Evidence: &ParkEvidence{
 					Kind:      "person_reply",

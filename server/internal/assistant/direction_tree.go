@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/sidebar"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -859,7 +860,7 @@ func (tb *treeBuild) treeDeadlines() {
 		if todo.DoneAt == nil {
 			tb.noteTreeDeadline(placed.Last.Add(leaderTaskStuckAfter(todo.Todo)))
 		}
-		if park := todo.Supervision.parking(); park != nil {
+		if park := todo.Supervision.Parking(); park != nil {
 			tb.noteTreeDeadline(park.Until)
 			if park.Handoff == nil && !park.DueAt.IsZero() && park.DueResends >= maxParkedDueResends {
 				tb.noteTreeDeadline(laterTime(park.DueAt, park.Until).Add(parkedDueResendAfter))
@@ -971,7 +972,7 @@ func (s *Service) copyTreeTodosLocked(selected map[string]bool) []listedTodo {
 }
 
 func hotTodoMeta(t *Todo) todolist.Meta {
-	m := todolist.NewMeta(t.ID, !t.closedForGood(), t.DoneAt, t.After)
+	m := todolist.NewMeta(t.ID, !t.ClosedForGood(), t.DoneAt, t.After)
 	parent := func(id string) {
 		if id != "" {
 			m.AddParent(id)
@@ -1188,7 +1189,7 @@ func (tb *treeBuild) leaderOf(t Todo) (treeAttach, bool) {
 	k := [2]string{tb.s.canonical(machine), sid}
 	for _, id := range tb.leaderAgent[k] {
 		if id != t.ID && tb.isOpen(id) && !tb.agentHidden(k[0], k[1]) && slices.ContainsFunc(tb.todos[id].Agents, func(a TodoAgent) bool {
-			return a.Source == sourceLeader && a.active() && a.MachineID == k[0] && a.SessionID == k[1]
+			return a.Source == sourceLeader && a.Active() && a.MachineID == k[0] && a.SessionID == k[1]
 		}) {
 			return treeAttach{task: id, agent: k}, true
 		}
@@ -1201,7 +1202,7 @@ func (tb *treeBuild) leaderOf(t Todo) (treeAttach, bool) {
 			continue
 		}
 		for _, l := range tb.todos[a.Via].Agents {
-			if l.Source == sourceLeader && l.active() && !tb.agentHidden(l.MachineID, l.SessionID) && (!found || l.LinkedAt.After(best.LinkedAt)) {
+			if l.Source == sourceLeader && l.Active() && !tb.agentHidden(l.MachineID, l.SessionID) && (!found || l.LinkedAt.After(best.LinkedAt)) {
 				best, found = l, true
 				at = treeAttach{task: a.Via, agent: [2]string{l.MachineID, l.SessionID}}
 			}
@@ -1248,7 +1249,7 @@ func (tb *treeBuild) directionOf(t Todo) string {
 
 // isUserCheck: an open task accepted by its supervisor awaiting optional owner verification (not blocking Needs you).
 func isUserCheck(t listedTodo) bool {
-	return t.DoneAt == nil && triageReviewState(t.Todo) == reviewUserCheck
+	return t.DoneAt == nil && triageReviewState(t.Todo) == todobook.ReviewUserCheck
 }
 
 // taskWaiting reports whether an open non-running task is waiting externally, matching todo/projection.
@@ -1267,7 +1268,7 @@ func (tb *treeBuild) taskWaiting(t listedTodo, v assistantwire.TodoSummary, hasV
 	if tb.waits[t.ID] != nil {
 		return true
 	}
-	return t.Supervision.state(t.Todo) == reviewParked
+	return t.Supervision.StateOf(t.Todo) == todobook.ReviewParked
 }
 
 // state returns listed task t's tree state (first match wins), following todo/projection for needs_you while
@@ -1295,7 +1296,7 @@ func (tb *treeBuild) stateWithRunning(t listedTodo, running bool) string {
 		return treePlanned
 	// The board's review bucket can still project to Working for older To-dos clients during its quiet window.
 	case tb.reviewing[t.ID] || (v.Section == assistantwire.TodoListSectionJustFinished || tr.Section != triageWorking) &&
-		(t.Supervision.state(t.Todo) == reviewPending || verifyAsk):
+		(t.Supervision.StateOf(t.Todo) == todobook.ReviewPending || verifyAsk):
 		return treeReview
 	case hasView && att.RecheckHidden() && !tb.carried[t.ID]:
 		return cond(running, treeWorking, treeWaiting)
@@ -1348,7 +1349,7 @@ func (tb *treeBuild) tree(names, conversations map[string]string) directionTree 
 		if state == treeWaiting {
 			if w := tb.waits[id]; w != nil && w.Kind.Valid() {
 				waitKind = w.Kind
-			} else if t.Supervision.state(t.Todo) == reviewParked {
+			} else if t.Supervision.StateOf(t.Todo) == todobook.ReviewParked {
 				waitKind = assistantwire.TodoWaitKindParked
 			}
 		}
@@ -1451,7 +1452,7 @@ func (tb *treeBuild) agents(id string, seen map[[2]string]bool) []treeAgent {
 	var active []TodoAgent
 	mine := map[[2]string]bool{}
 	for _, a := range t.Agents {
-		if a.active() && !tb.agentHidden(a.MachineID, a.SessionID) {
+		if a.Active() && !tb.agentHidden(a.MachineID, a.SessionID) {
 			active = append(active, a)
 			mine[[2]string{a.MachineID, a.SessionID}] = true
 		}

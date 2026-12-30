@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -73,8 +74,8 @@ func TestOwnerPresentWakesSupervisedTaskOnUserSpokeAndDedupes(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 	if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-		v.State = reviewNeedsUser
-		v.Reviews = append(v.Reviews, TaskReview{At: now, Verdict: reviewNeedsUser, WhyOwner: whyOnlyOwnerKnow,
+		v.State = todobook.ReviewNeedsUser
+		v.Reviews = append(v.Reviews, TaskReview{At: now, Verdict: todobook.ReviewNeedsUser, WhyOwner: whyOnlyOwnerKnow,
 			Reason: "Need owner sudo password to finish install"})
 		return true
 	}); err != nil {

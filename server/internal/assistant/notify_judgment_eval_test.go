@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models/modeleval"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -289,7 +290,7 @@ func classifyOwnerFacing(calls []modeleval.Call, env ownerFacingEnv) (class stri
 				invalid = append(invalid, "task_review: "+err.Error())
 			case !env.Tasks[strings.TrimSpace(rc.args.TodoID)]:
 				invalid = append(invalid, "task_review: no task "+rc.args.TodoID+" supervised here")
-			case rc.args.Verdict == reviewNeedsUser:
+			case rc.args.Verdict == todobook.ReviewNeedsUser:
 				raise(level(rc.decision.WhyOwner, false))
 			}
 		case "ask_user":

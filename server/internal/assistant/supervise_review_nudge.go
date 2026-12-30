@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,7 +27,7 @@ func pendingReviewNudgeKey(since time.Time) string {
 
 func (s *Service) signalPendingReviewNudge(ctx context.Context, t Todo, agents []proto.Session, lists machineSessions, now time.Time) {
 	v := t.Supervision
-	if ctx.Err() != nil || v == nil || t.DoneAt != nil || v.state(t) != reviewPending {
+	if ctx.Err() != nil || v == nil || t.DoneAt != nil || v.StateOf(t) != todobook.ReviewPending {
 		return
 	}
 	if deliveryverify.SuppressAuthBlockedReviewWake(todoDeliveryVerification(t), func() bool { return s.githubAuthReady(ctx) }) {

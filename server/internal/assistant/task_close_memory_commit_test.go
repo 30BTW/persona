@@ -10,10 +10,12 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 func TestMemoryReviewLateActivityLeavesClosureAndLedgerUnchanged(t *testing.T) {
-	for _, verdict := range []string{reviewAccepted, reviewCancelled} {
+	for _, verdict := range []string{todobook.ReviewAccepted, todobook.ReviewCancelled} {
 		for _, activity := range []string{"message", "view"} {
 			t.Run(verdict+"/"+activity, func(t *testing.T) {
 				ctx := context.Background()
@@ -24,7 +26,7 @@ func TestMemoryReviewLateActivityLeavesClosureAndLedgerUnchanged(t *testing.T) {
 				}
 				before := todoNow(s, todo.ID)
 				feed := feedKinds(s, todo.Origin)
-				ledger := before.Supervision.clone()
+				ledger := before.Supervision.Clone()
 				ledger.State = verdict
 				ledger.Round++
 
@@ -36,7 +38,7 @@ func TestMemoryReviewLateActivityLeavesClosureAndLedgerUnchanged(t *testing.T) {
 				var closed bool
 				var reviewErr error
 				go func() {
-					closed, reviewErr = s.reviewDoneTodoWithSupervision(ctx, todo.ID, "Checked", verdict == reviewAccepted, ledger, false)
+					closed, reviewErr = s.reviewDoneTodoWithSupervision(ctx, todo.ID, "Checked", verdict == todobook.ReviewAccepted, ledger, false)
 					close(done)
 				}()
 				defer func() {

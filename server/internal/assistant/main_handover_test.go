@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -24,7 +25,7 @@ func handoverFixture(t *testing.T) (s *Service, f *fakeHub, todo, led, side, clo
 	f.judge = `{"verdict":"done","reason":"PR 已合并"}`
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, "修好了，提了 PR", 0)
-	waitFor(t, "the review state", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review state", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead1"} })
 	mk := func(title, origin, supervisor string) Todo {
 		x, err := s.newTodo(ctx, title, "", origin, "", true)
@@ -80,7 +81,7 @@ func TestNewMainConversationTakesOverOpenTasks(t *testing.T) {
 		t.Fatalf("not handed over: origin %q, supervision %+v", got.Origin, got.Supervision)
 	}
 	v := got.Supervision
-	if v.State != reviewPending || v.Round != before.Round || strings.Join(v.DoneWhen, "|") != strings.Join(before.DoneWhen, "|") || got.DoneAt != nil {
+	if v.State != todobook.ReviewPending || v.Round != before.Round || strings.Join(v.DoneWhen, "|") != strings.Join(before.DoneWhen, "|") || got.DoneAt != nil {
 		t.Fatalf("the ledger changed: %+v (was %+v)", v, before)
 	}
 	requireMainHandoverCard(t, s, next, todo.ID, first)
@@ -134,7 +135,7 @@ func TestFormerMainConversationTasksHandedOverByThePass(t *testing.T) {
 		t.Fatalf("moved before the pass: %q", x.Supervision.Supervisor)
 	}
 	s.handOverFormerMainTasks(ctx)
-	if x := todoNow(s, todo.ID); x.Origin != "conv2" || x.Supervision.Supervisor != "conv2" || x.Supervision.State != reviewPending {
+	if x := todoNow(s, todo.ID); x.Origin != "conv2" || x.Supervision.Supervisor != "conv2" || x.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("after the pass: origin %q, supervision %+v", x.Origin, x.Supervision)
 	}
 	if l := todoNow(s, led.ID); l.Origin != "conv2" || l.Supervision.Supervisor != "lead1" {
@@ -214,7 +215,7 @@ func TestMainTaskHandoverKeepsMainSupervision(t *testing.T) {
 		t.Fatalf("PUT main: %d %s", w.Code, w.Body.String())
 	}
 	got := todoNow(s, todo.ID)
-	if got.Origin != "conv2" || got.Supervision.Supervisor != "conv2" || got.Supervision.State != reviewPending {
+	if got.Origin != "conv2" || got.Supervision.Supervisor != "conv2" || got.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("task after the switch: origin %q, supervision %+v", got.Origin, got.Supervision)
 	}
 	if wake := taskCardWake(s, "conv2", todo.ID); wake != wakeActive {
@@ -242,7 +243,7 @@ func TestMainTaskHandoverKeepsMainSupervision(t *testing.T) {
 		t.Fatalf("background acceptance: %s %v", res, err)
 	}
 	got = todoNow(s, todo.ID)
-	if got.DoneAt == nil || got.Supervision.State != reviewAccepted || got.Origin != "conv2" || got.Supervision.Supervisor != "conv2" {
+	if got.DoneAt == nil || got.Supervision.State != todobook.ReviewAccepted || got.Origin != "conv2" || got.Supervision.Supervisor != "conv2" {
 		t.Fatalf("accepted task: %+v, supervision %+v", got, got.Supervision)
 	}
 }

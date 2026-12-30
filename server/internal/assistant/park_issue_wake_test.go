@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 const parkedIssue = "https://github.com/example/app/issues/40"
@@ -20,27 +21,27 @@ func TestParkOnAnIssueIsWokenWhenItCloses(t *testing.T) {
 	now := time.Now()
 	evidence := testParkEvidence("external_event", "the maintainers", parkedIssue, "The maintainers close the issue")
 	if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": "parked", "reason": "Waiting for the maintainers to close the issue",
-		"waiting_on": parkExternalEvent, "evidence": evidence}); err != nil {
+		"waiting_on": todobook.ParkExternalEvent, "evidence": evidence}); err != nil {
 		t.Fatal(err)
 	}
 	forge := &fakeForge{issueState: "open"}
 	s.deploy.forge = forge
 	s.sweepPRStatusesBounded(now)
 	cur := todoNow(s, todo.ID)
-	if cur.Supervision.State != reviewParked || pendingReviewSignal(s, todo.ID) {
+	if cur.Supervision.State != todobook.ReviewParked || pendingReviewSignal(s, todo.ID) {
 		t.Fatalf("an open issue woke the park: state=%q signals=%v", cur.Supervision.State, pendingKinds(s, todo.ID))
 	}
-	if o := cur.Supervision.parking().ExternalIssue; o == nil || o.URL != parkedIssue || o.State != "open" {
+	if o := cur.Supervision.Parking().ExternalIssue; o == nil || o.URL != parkedIssue || o.State != "open" {
 		t.Fatalf("the issue's read was not kept on the park: %+v", o)
 	}
 	// Not read again within deployRecheck.
 	forge.issueState = "closed"
 	s.sweepPRStatusesBounded(now.Add(time.Minute))
-	if todoNow(s, todo.ID).Supervision.State != reviewParked {
+	if todoNow(s, todo.ID).Supervision.State != todobook.ReviewParked {
 		t.Fatal("read again before deployRecheck")
 	}
 	s.sweepPRStatusesBounded(now.Add(deployRecheck))
-	if got := todoNow(s, todo.ID).Supervision.State; got != reviewPending {
+	if got := todoNow(s, todo.ID).Supervision.State; got != todobook.ReviewPending {
 		t.Fatalf("state = %q after the issue closed, want pending_review", got)
 	}
 	b := &s.supervise
@@ -97,7 +98,7 @@ func TestParkIssueURLIsTheEvidenceItself(t *testing.T) {
 		"https://github.com/o/r/issues/99999999999999999999999":            "",
 		"see https://github.com/o/r/issues/40":                             "",
 	} {
-		r := &TaskReview{WaitingOn: parkExternalEvent, Evidence: &ParkEvidence{URL: raw}}
+		r := &TaskReview{WaitingOn: todobook.ParkExternalEvent, Evidence: &ParkEvidence{URL: raw}}
 		if got := parkIssueURL(r); got != want {
 			t.Errorf("parkIssueURL(%q) = %q, want %q", raw, got, want)
 		}

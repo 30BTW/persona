@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"strings"
 	"testing"
 	"time"
@@ -38,7 +39,7 @@ func TestLeaderConversationTaskIsSupervisedByItsLead(t *testing.T) {
 	}
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, "补了测试", 0)
-	waitFor(t, "second review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "second review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	reportCleanFindings(t, s, todo)
 	out, err = runJSON(t, s, "lead1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": "accepted", "note": "PR merged", "checks": completeReviewChecks(todoNow(s, todo.ID))})
 	failSupervisionIf(t, err != nil || !strings.Contains(out, "accepted and closed"), "lead acceptance: %s %v", out, err)
@@ -52,7 +53,7 @@ func TestMainReviewKeepsSupervisorWithLead(t *testing.T) {
 	s, f, todo := newLeaderService(t)
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, "做完了", 0)
-	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": "rework", "note": "补截图"}); err == nil {
 		t.Fatal("main chat was allowed to review a lead-supervised task")
 	}
@@ -74,7 +75,7 @@ func TestDigestGoesToMainWithoutAnExplicitLeader(t *testing.T) {
 	todo, err := s.createTodo(ctx, "甲", "做甲", "lead1", "")
 	requireSupervisionOK(t, err)
 	s.superviseTodo(ctx, todo.ID, "lead1", []string{"PR 合并"}, 0)
-	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = reviewPending; return true })))
+	requireSupervisionOK(t, supervisionChangeError(s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewPending; return true })))
 	s.signal(superviseSignal{Todo: todo.ID, Kind: supervisequeue.SigReview, Key: "1", Detail: "做完了"})
 	waitFor(t, "the main message", func() bool { return len(f.noticesTo("conv1")) == 1 })
 	requireSupervisionText(t, f.noticesTo("conv1")[0], "📋 督办", true, "main's supervision message:\n%s")
@@ -118,7 +119,7 @@ func TestDigestTo(t *testing.T) {
 	}
 	leaders := Settings{Main: "conv1", Leaders: []string{"lead1"}}
 	none := Settings{Main: "conv1"}
-	mains, leads, waits := mk("conv1", ""), mk("lead1", ""), mk("lead1", reviewNeedsUser)
+	mains, leads, waits := mk("conv1", ""), mk("lead1", ""), mk("lead1", todobook.ReviewNeedsUser)
 	for _, c := range []struct {
 		name string
 		cfg  Settings

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -50,8 +51,8 @@ func TestParkDelayConsentExternalDateParksUnchanged(t *testing.T) {
 		t.Fatalf("external date park refused: %v", err)
 	}
 	cur := todoNow(s, todo.ID)
-	if cur.Supervision.State != reviewParked || cur.Supervision.parking() == nil || askOf(s, todo.ID) != nil {
-		t.Fatalf("external wait did not park normally: state=%q parking=%+v ask=%+v", cur.Supervision.State, cur.Supervision.parking(), askOf(s, todo.ID))
+	if cur.Supervision.State != todobook.ReviewParked || cur.Supervision.Parking() == nil || askOf(s, todo.ID) != nil {
+		t.Fatalf("external wait did not park normally: state=%q parking=%+v ask=%+v", cur.Supervision.State, cur.Supervision.Parking(), askOf(s, todo.ID))
 	}
 }
 
@@ -66,7 +67,7 @@ func TestParkDelayConsentAsksBeforeParking(t *testing.T) {
 		t.Fatalf("park did not become a consent decision: %q", out)
 	}
 	cur := todoNow(s, todo.ID)
-	if cur.Supervision.State != reviewNeedsUser || cur.Supervision.parking() != nil {
+	if cur.Supervision.State != todobook.ReviewNeedsUser || cur.Supervision.Parking() != nil {
 		t.Fatalf("consent call parked: %+v", cur.Supervision)
 	}
 	if len(cur.Supervision.Reviews) != before+1 || cur.Supervision.Reviews[len(cur.Supervision.Reviews)-1].ParkDelay == nil {
@@ -88,10 +89,10 @@ func TestParkDelayConsentAgreeParksOnlyAfterAnswer(t *testing.T) {
 		t.Fatalf("agree answer: result=%+v err=%v", result, err)
 	}
 	cur := todoNow(s, todo.ID)
-	if cur.Supervision.State != reviewParked || cur.Supervision.parking() == nil {
+	if cur.Supervision.State != todobook.ReviewParked || cur.Supervision.Parking() == nil {
 		t.Fatalf("agreed delay was not parked: state=%q", cur.Supervision.State)
 	}
-	p := cur.Supervision.parking()
+	p := cur.Supervision.Parking()
 	wantUntil, _ := time.Parse(time.RFC3339Nano, a["until"].(string))
 	if !p.Until.Equal(wantUntil) || p.Reason != a["reason"] || p.Evidence == nil || p.Evidence.NextActor != "internal" {
 		t.Fatalf("original park was not preserved: %+v", p)
@@ -120,7 +121,7 @@ func TestParkDelayConsentNowDoesNotParkAndWakesSupervisor(t *testing.T) {
 		t.Fatalf("now answer: result=%+v err=%v", result, err)
 	}
 	cur := todoNow(s, todo.ID)
-	if cur.Supervision.State == reviewParked || cur.Supervision.parking() != nil {
+	if cur.Supervision.State == todobook.ReviewParked || cur.Supervision.Parking() != nil {
 		t.Fatalf("do-it-now answer parked: %+v", cur.Supervision)
 	}
 	r := cur.Supervision.Reviews[len(cur.Supervision.Reviews)-1]
@@ -161,7 +162,7 @@ func TestParkDelayConsentFreeTextAndFixedAnswersNeverPark(t *testing.T) {
 				}
 			}
 			cur := todoNow(s, todo.ID)
-			if cur.Supervision.State == reviewParked || cur.Supervision.parking() != nil {
+			if cur.Supervision.State == todobook.ReviewParked || cur.Supervision.Parking() != nil {
 				t.Fatalf("%s parked the task without agreeing: %+v", tc.name, cur.Supervision)
 			}
 		})
@@ -191,7 +192,7 @@ func TestParkDelayConsentMissingEvidenceAsksInsteadOfHardRefusal(t *testing.T) {
 				t.Fatalf("internal delay was hard-refused instead of asked: %v", err)
 			}
 			cur := todoNow(s, todo.ID)
-			if cur.Supervision.State != reviewNeedsUser || cur.Supervision.parking() != nil {
+			if cur.Supervision.State != todobook.ReviewNeedsUser || cur.Supervision.Parking() != nil {
 				t.Fatalf("missing-evidence delay did not reach consent: %+v", cur.Supervision)
 			}
 			parkDelayAsk(t, s, todo.ID)
@@ -208,7 +209,7 @@ func TestParkDelayConsentConditionedOwnNextStepStaysExternal(t *testing.T) {
 	if _, err := reviewErr(s, todo.ID, a); err != nil {
 		t.Fatal(err)
 	}
-	if cur := todoNow(s, todo.ID); cur.Supervision.State != reviewParked || askOf(s, todo.ID) != nil {
+	if cur := todoNow(s, todo.ID); cur.Supervision.State != todobook.ReviewParked || askOf(s, todo.ID) != nil {
 		t.Fatalf("conditioned external wait was converted to consent: %+v", cur.Supervision)
 	}
 }
@@ -253,7 +254,7 @@ func TestParkDelayConsentAnswerSurvivesRestartAndDoesNotReparkTwice(t *testing.T
 		t.Fatal(err)
 	}
 	cur := todoNow(again, todo.ID)
-	if cur.Supervision.State != reviewParked || cur.Supervision.parking() == nil || len(cur.Supervision.Reviews) != before {
+	if cur.Supervision.State != todobook.ReviewParked || cur.Supervision.Parking() == nil || len(cur.Supervision.Reviews) != before {
 		t.Fatalf("consented park lost after restart: state=%q reviews=%d want=%d", cur.Supervision.State, len(cur.Supervision.Reviews), before)
 	}
 	if result, err := again.chooseOption(context.Background(), todo.ID, "", label); err != nil || result.taken {

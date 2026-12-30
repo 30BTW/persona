@@ -476,7 +476,7 @@ func TestSuperviseTickSeesPlanUpdatedByExpiredRemedy(t *testing.T) {
 
 	s.superviseWatch(ctx, time.Now().Add(stuckAfter/2))
 
-	if todo := todoNow(s, expiring.TodoID); !todo.failedStart() {
+	if todo := todoNow(s, expiring.TodoID); !todo.FailedStart() {
 		t.Fatalf("the expired remedy did not fail its start: %+v", todo)
 	}
 	if reads := counting.reads.Load(); reads != 1 {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -65,7 +66,7 @@ func TestDecisionChatAnswerSettlesOnlyItsOriginalRound(t *testing.T) {
 		rows[0].Choice != "Use the alternative with a smaller limit." || rows[0].SourceMessage == "" {
 		t.Fatalf("task decision: %+v, %v", rows, err)
 	}
-	if listedAsk(t, s, todo.ID) != nil || todoNow(s, todo.ID).Supervision.State == reviewNeedsUser {
+	if listedAsk(t, s, todo.ID) != nil || todoNow(s, todo.ID).Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatal("the answered decision is still waiting for the owner")
 	}
 	if len(sentToAgent(f)) != sent+1 {
@@ -115,7 +116,7 @@ func TestDecisionChatFailedDeliveryKeepsTheCard(t *testing.T) {
 	}
 	rows, err := database.ListTodoDecisions(context.Background(), todo.ID, false)
 	if err != nil || len(rows) != 1 || listedAsk(t, s, todo.ID) != nil ||
-		todoNow(s, todo.ID).Supervision.State == reviewNeedsUser {
+		todoNow(s, todo.ID).Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatalf("recorded answer did not settle the round: %+v, %v", rows, err)
 	}
 	before.Undone = true // the completed answer clears the temporary dismissal, persisted with the round
@@ -149,7 +150,7 @@ func TestDecisionChatEndedAskKeepsDismissal(t *testing.T) {
 					at := time.Now()
 					s.todos.todos[todo.ID].DoneAt = &at
 				case "ended review":
-					s.todos.todos[todo.ID].Supervision.State = reviewRework
+					s.todos.todos[todo.ID].Supervision.State = todobook.ReviewRework
 				}
 				s.todos.mu.Unlock()
 			}

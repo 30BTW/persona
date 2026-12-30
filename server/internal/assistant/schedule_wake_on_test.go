@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -91,7 +92,7 @@ func TestLarkxReceiptRegistersDirectReplyWait(t *testing.T) {
 	if _, err := s.runTool(t.Context(), "server", "conv1", "task_review", followupArgs(t, args)); err != nil {
 		t.Fatal(err)
 	}
-	park := todoNow(s, todo.ID).Supervision.parking()
+	park := todoNow(s, todo.ID).Supervision.Parking()
 	if park == nil || park.Evidence.WakeOn == nil || !park.Evidence.WakeOn.Direct {
 		t.Fatalf("reply wait was not attached: %+v", park)
 	}
@@ -99,12 +100,12 @@ func TestLarkxReceiptRegistersDirectReplyWait(t *testing.T) {
 	own.Mine = true
 	chat.add(own)
 	s.schedule().CheckWakeOns(t.Context(), now.Add(time.Second))
-	if got := todoNow(s, todo.ID).Supervision.State; got != reviewParked {
+	if got := todoNow(s, todo.ID).Supervision.State; got != todobook.ReviewParked {
 		t.Fatalf("own message changed wait to %q", got)
 	}
 	chat.add(chatMsg("reply", "u-sam", "Sam", "Confirmed", now.Add(time.Second)))
 	s.schedule().CheckWakeOns(t.Context(), now.Add(2*time.Second))
-	if got := todoNow(s, todo.ID).Supervision.State; got != reviewPending {
+	if got := todoNow(s, todo.ID).Supervision.State; got != todobook.ReviewPending {
 		t.Fatalf("reply did not wake park: %q", got)
 	}
 }

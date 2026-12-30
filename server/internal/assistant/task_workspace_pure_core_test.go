@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -135,12 +136,12 @@ func testPureCoreBackgroundReads(t *testing.T) {
 		mustDo(t, st.CreateTodo(ctx, row))
 	}
 	reviews, err := json.Marshal([]TaskReview{{
-		At: before, Verdict: reviewParked, Until: now.Add(time.Hour), WaitingOn: "vendor", Reason: "Waiting for review", Parks: 1,
+		At: before, Verdict: todobook.ReviewParked, Until: now.Add(time.Hour), WaitingOn: "vendor", Reason: "Waiting for review", Parks: 1,
 	}})
 	mustDo(t, err)
 	for _, id := range []string{parked, deferred} {
 		mustDo(t, st.PutTodoSupervision(ctx, db.TodoSupervisionRow{
-			TodoID: id, Supervisor: lead, State: reviewParked, Reviews: reviews, UpdatedAt: before,
+			TodoID: id, Supervisor: lead, State: todobook.ReviewParked, Reviews: reviews, UpdatedAt: before,
 		}))
 	}
 	_, err = st.SetTodoSomeday(ctx, deferred, ptr(db.SomedayNoDate))
@@ -376,11 +377,11 @@ func testPureCoreParentAsk(t *testing.T) {
 	mustDo(t, err)
 	options := []DecisionOption{{Label: "Staged"}, {Label: "All at once"}}
 	reviews, err := json.Marshal([]TaskReview{{
-		At: now, Verdict: reviewNeedsUser, Reason: "Which rollout?", Recommend: "Staged",
+		At: now, Verdict: todobook.ReviewNeedsUser, Reason: "Which rollout?", Recommend: "Staged",
 		Options: options,
 	}})
 	mustDo(t, err)
-	mustDo(t, st.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: child, Supervisor: "conv1", State: reviewNeedsUser, Reviews: reviews, UpdatedAt: now}))
+	mustDo(t, st.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: child, Supervisor: "conv1", State: todobook.ReviewNeedsUser, Reviews: reviews, UpdatedAt: now}))
 	mustDo(t, st.PutSetting(ctx, acceptancetest.Key, map[string]*acceptance.Ask{
 		child: {AskedAt: now, Conclusion: true, Outcome: acceptance.OutcomeDecide, NoCard: true, Reason: "Which rollout?",
 			Recommend: "Staged", Options: options, MachineID: "box", SessionID: "rollout_agent"},

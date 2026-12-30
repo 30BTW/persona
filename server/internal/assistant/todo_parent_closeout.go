@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/wakemarks"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -32,7 +33,7 @@ func isPlainPersonalTodo(t Todo) bool {
 func parentCloseoutKey(parent Todo, children []Todo) string {
 	return taskapp.ParentCloseoutKey(parent.ReopenedAt, len(children), func(i int) (string, bool, bool, *time.Time) {
 		c := children[i]
-		return c.ID, c.Cancelled(), c.StartError != "" && !c.followUpStartFailed(), c.ReopenedAt
+		return c.ID, c.Cancelled(), c.StartError != "" && !c.FollowUpStartFailed(), c.ReopenedAt
 	})
 }
 
@@ -58,14 +59,14 @@ func parentCloseoutChildOutcome(c Todo) (string, string) {
 	cancelNote := ""
 	if c.Supervision != nil {
 		for i := len(c.Supervision.Reviews) - 1; i >= 0; i-- {
-			if r := c.Supervision.Reviews[i]; r.Verdict == reviewCancelled && strings.TrimSpace(r.Note) != "" {
+			if r := c.Supervision.Reviews[i]; r.Verdict == todobook.ReviewCancelled && strings.TrimSpace(r.Note) != "" {
 				cancelNote = r.Note
 				break
 			}
 		}
 	}
 	startErr := c.StartError
-	if c.followUpStartFailed() {
+	if c.FollowUpStartFailed() {
 		startErr = ""
 	}
 	return taskapp.ParentCloseoutChildOutcome(c.Cancelled(), c.CancelledReason, c.DoneReason, cancelNote, startErr,
@@ -74,11 +75,11 @@ func parentCloseoutChildOutcome(c Todo) (string, string) {
 
 func (s *Service) checkParentCloseoutReady(ctx context.Context, parent Todo) ([]Todo, []prompts.ParentCloseoutChild, bool, error) {
 	openParent := parent.DoneAt == nil && !parent.Cancelled() && parent.StartError == "" &&
-		!isAskTodo(parent.ID) && !isOutsideDecisionTodo(parent.ID) && !todoHasActiveAgent(parent)
+		!isAskTodo(parent.ID) && !isOutsideDecisionTodo(parent.ID) && !todobook.TodoHasActiveAgent(parent)
 	children := s.realPartOfChildren(parent)
 	if !taskapp.ParentCloseoutReady(openParent, len(children), func(i int) bool {
 		c := children[i]
-		return c.DoneAt == nil && !c.Cancelled() && c.StartError == "" || c.followUpStartFailed()
+		return c.DoneAt == nil && !c.Cancelled() && c.StartError == "" || c.FollowUpStartFailed()
 	}) {
 		return nil, nil, false, nil
 	}
@@ -131,7 +132,7 @@ func (s *Service) parentCloseoutSupervisor(ctx context.Context, cfg Settings, pa
 		}
 		return false
 	}
-	return taskapp.ResolveParentCloseoutSupervisor(parent.isConcern(), cfg.Main, supervisorOf(parent), parent.Origin, s.isLeaderRef, isLive, func() string {
+	return taskapp.ResolveParentCloseoutSupervisor(parent.IsConcern(), cfg.Main, supervisorOf(parent), parent.Origin, s.isLeaderRef, isLive, func() string {
 		return taskapp.SharedChildLeader(len(children), func(i int) (string, string) {
 			c, sup, orig := children[i], "", ""
 			if s.supervisionRoleOf(ctx, supervisorOf(c)).IsLeader() {
@@ -224,11 +225,11 @@ func (s *Service) maybeEmitParentCloseout(ctx context.Context, parent Todo) {
 	}
 	cfg := s.settings(ctx)
 	g := superviseSignal{Todo: parent.ID, Kind: sigParentCloseout, Key: key, To: s.parentCloseoutSupervisor(ctx, cfg, parent, children)}
-	if parent.isConcern() {
+	if parent.IsConcern() {
 		g.GenerationKey = concernGeneration(parent)
 		if delivery, err := s.todoDeliveryPRs(ctx, parent); err == nil {
 			for _, u := range delivery {
-				if facts, ok := todoObservedPRState(parent, u); ok && strings.EqualFold(facts.State, "merged") {
+				if facts, ok := todobook.TodoObservedPRState(parent, u); ok && strings.EqualFold(facts.State, "merged") {
 					g.MergedPRs = append(g.MergedPRs, u)
 				}
 			}
@@ -286,7 +287,7 @@ func (s *Service) sweepParentCloseout(ctx context.Context) {
 // parentCloseoutDigestEntry builds and revalidates a sigParentCloseout supervision entry at delivery time.
 func (s *Service) parentCloseoutDigestEntry(ctx context.Context, g superviseSignal, web string) (prompts.SuperviseEntry, bool, bool) {
 	t, ok := s.todoNow(g.Todo)
-	if !ok || t.DoneAt != nil || len(g.MergedPRs) > 0 && !t.isConcern() {
+	if !ok || t.DoneAt != nil || len(g.MergedPRs) > 0 && !t.IsConcern() {
 		return prompts.SuperviseEntry{}, false, false
 	}
 	children, promptChildren, ready, err := s.checkParentCloseoutReady(ctx, t)
@@ -308,7 +309,7 @@ func (s *Service) parentCloseoutDigestEntry(ctx context.Context, g superviseSign
 		ID: t.ID, Title: t.Title, Kind: sigParentCloseout, DoneWhen: doneWhen,
 		Link: todoLink(web, t.ID), Quiet: t.Quiet,
 		ParentCloseout: prompts.RenderParentCloseoutWake(prompts.ParentCloseoutWake{
-			Language: lang, Personal: isPlainPersonalTodo(t), Concern: t.isConcern(),
+			Language: lang, Personal: isPlainPersonalTodo(t), Concern: t.IsConcern(),
 			Children: promptChildren, MergedPRs: g.MergedPRs, Notes: clip(strings.TrimSpace(t.Notes), 1000),
 		}),
 	}

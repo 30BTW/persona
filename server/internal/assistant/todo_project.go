@@ -62,7 +62,7 @@ func ownProject(e *kb.Engine, t Todo) *kb.Project {
 // setCreatedDirection resolves creation context once and stores even an unassigned direction.
 func (s *Service) setCreatedDirection(ctx context.Context, row *db.TodoRow) {
 	tododir.SetCreatedDirection(row, s.todoNow,
-		func(t Todo) (string, bool) { return t.DirectionID, t.directionStored },
+		func(t Todo) (string, bool) { return t.DirectionID, t.DirectionStored },
 		func(t Todo) string { id, _, _ := s.directionForTodo(ctx, t); return id },
 		Todo{Supervision: &Supervision{Supervisor: row.Origin}},
 		func(id string) bool { return s.isLeader(ctx, id) })

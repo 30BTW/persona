@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -173,7 +174,7 @@ func TestParkEvidenceRecordsTheVerifiedInteractionWithoutSendingAnotherPrompt(t 
 	if evidence["interaction_id"] != ix.ID || evidence["kind"] != "external_event" || evidence["contact"] != nil {
 		t.Fatalf("park evidence did not keep the verified interaction without inventing a contact: %v", evidence)
 	}
-	if got := todoNow(s, todo.ID).Supervision; got.State != reviewParked || got.Parked == nil || got.Parked.Until.IsZero() {
+	if got := todoNow(s, todo.ID).Supervision; got.State != todobook.ReviewParked || got.Parked == nil || got.Parked.Until.IsZero() {
 		t.Fatalf("linking the prompt discarded the park or its fallback: %+v", got)
 	}
 	if len(f.pushed()) != pushes || len(f.notices()) != notices || len(sentToAgent(f)) != sends || len(s.pendingInteractions()) != cards {

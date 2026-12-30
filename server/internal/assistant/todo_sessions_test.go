@@ -545,7 +545,7 @@ func TestTodoLinkFollowsAnEngineSwitch(t *testing.T) {
 			gs.syncCodexGoalsForTask(context.Background(), todo)
 			todo.Supervision = &Supervision{}
 			c, stuck := stuckOf(todo, nil, false, time.Time{}, moved.Add(2*stuckAfter))
-			if now, calls := agentOf(todo, to.SessionID), d.Calls(); now == nil || !now.active() || now.Source != "manual" || agentOf(todo, from).active() || len(calls) != 1 || calls[0].SessionID.String() != to.SessionID || !stuck || c.since.Before(moved) {
+			if now, calls := agentOf(todo, to.SessionID), d.Calls(); now == nil || !now.Active() || now.Source != "manual" || agentOf(todo, from).Active() || len(calls) != 1 || calls[0].SessionID.String() != to.SessionID || !stuck || c.since.Before(moved) {
 				t.Fatalf("after the switch to %s: agents %+v, goal syncs %+v, stuck %v since %v", to.SessionID, todo.Agents, calls, stuck, c.since.Sub(moved))
 			}
 		}
@@ -592,7 +592,7 @@ func TestEngineSwitchHandsTheLeadersSourceToAnAutoLinkedSession(t *testing.T) {
 		e.sessions("box", old, to)
 		first := agentOf(todoNow(e.s, td), "codex-1")
 		e.sessions("box", to)
-		if now := agentOf(todoNow(e.s, td), "codex-1"); err != nil || first == nil || first.Source != "space" || !now.active() || now.Source != sourceLeader || now.Via != "plan-1" || agentOf(todoNow(e.s, td), "claude-1").active() {
+		if now := agentOf(todoNow(e.s, td), "codex-1"); err != nil || first == nil || first.Source != "space" || !now.Active() || now.Source != sourceLeader || now.Via != "plan-1" || agentOf(todoNow(e.s, td), "claude-1").Active() {
 			t.Fatalf("the leader's source did not move with its conversation: %v, linked first as %+v, now %+v", err, first, todoNow(e.s, td).Agents)
 		}
 	})

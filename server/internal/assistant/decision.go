@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -70,9 +71,6 @@ var (
 	decisionSettle = 10 * time.Minute
 )
 
-// DecisionOption is one option of a decision: its optional stable id, its localizable label, and what choosing it leads to.
-type DecisionOption = assistantwire.TodoDecisionOption
-
 func terminalResumeInstruction(label string, agents []TodoAgent) (bool, string) {
 	return taskapp.TerminalResumeInstruction(label, func(name string) bool {
 		return slices.ContainsFunc(agents, func(a TodoAgent) bool { return taskapp.TerminalSessionMatches(a.SessionID, name) })
@@ -91,7 +89,7 @@ func decisionTerminal(t Todo, label string, asked time.Time) *SessionRef {
 	}
 	var match *SessionRef
 	for _, a := range t.Agents {
-		if !a.active() || a.LinkedAt.After(asked) || !taskapp.TerminalSessionMatches(a.SessionID, name) {
+		if !a.Active() || a.LinkedAt.After(asked) || !taskapp.TerminalSessionMatches(a.SessionID, name) {
 			continue
 		}
 		if match != nil {
@@ -754,7 +752,7 @@ func (s *Service) ownerCannotAnswer(ctx context.Context, id, asked, response str
 	now := time.Now().UTC()
 	stays := response == respondExplainFirst || response == respondDecideYourself && acceptance.NeverDefault(a.WhyOwner)
 	v, _, err := s.updateSupervisionGuarded(ctx, id, nil, func(v *Supervision) bool {
-		if n := len(v.Reviews); n > 0 && v.Reviews[n-1].Verdict == reviewNeedsUser {
+		if n := len(v.Reviews); n > 0 && v.Reviews[n-1].Verdict == todobook.ReviewNeedsUser {
 			r := &v.Reviews[n-1]
 			r.OwnerResponse, r.OwnerResponseAt = response, now
 			r.RestateAt = now // told with this signal: not also as undecidable
@@ -765,10 +763,10 @@ func (s *Service) ownerCannotAnswer(ctx context.Context, id, asked, response str
 				r.ParkDelay.DidPark = false // a fixed answer is not explicit consent to postpone
 			}
 		}
-		if !stays && v.State == reviewNeedsUser {
+		if !stays && v.State == todobook.ReviewNeedsUser {
 			v.State = ""
 			if v.Round > 0 {
-				v.State = reviewRework
+				v.State = todobook.ReviewRework
 			}
 		}
 		return true
@@ -840,11 +838,11 @@ func ownerHeld(v *Supervision) bool {
 
 // ownerDecisionReturned says the latest needs_user review is back with its supervisor, so neither its ask nor the bare review may still look like a live owner decision. Fixed responses deliberately keep their existing visibility rules.
 func ownerDecisionReturned(v *Supervision) bool {
-	if v == nil || v.State != reviewNeedsUser || len(v.Reviews) == 0 {
+	if v == nil || v.State != todobook.ReviewNeedsUser || len(v.Reviews) == 0 {
 		return false
 	}
 	r := v.Reviews[len(v.Reviews)-1]
-	return r.Verdict == reviewNeedsUser && (!r.RecheckAt.IsZero() || !r.RestateAt.IsZero() && r.OwnerResponse == "")
+	return r.Verdict == todobook.ReviewNeedsUser && (!r.RecheckAt.IsZero() || !r.RestateAt.IsZero() && r.OwnerResponse == "")
 }
 
 // agedTaskDecision is shared by the read-only digest and the recheck sweep. Only the sweep requires a recommendation and excludes park extensions.
@@ -872,13 +870,13 @@ func (s *Service) markDecisionRecheck(ctx context.Context, id string, asked, at 
 	}
 	_, _, err := s.updateSupervisionGuarded(ctx, id, nil, func(v *Supervision) bool {
 		n := len(v.Reviews)
-		if v.State != reviewNeedsUser || n == 0 {
+		if v.State != todobook.ReviewNeedsUser || n == 0 {
 			eligible = false
 			return false
 		}
 		r := &v.Reviews[n-1]
 		a, ok := s.accept.Ask(id)
-		if r.Verdict != reviewNeedsUser || !ok || !a.AskedAt.Equal(asked) || r.At.After(asked) {
+		if r.Verdict != todobook.ReviewNeedsUser || !ok || !a.AskedAt.Equal(asked) || r.At.After(asked) {
 			eligible = false
 			return false
 		}
@@ -985,11 +983,11 @@ func (s *Service) raiseAgain(ctx context.Context, t Todo, returnedAt, now time.T
 // undecidableSignal: supervised task t waits for the owner (needs_user) with nothing they can answer — no decision of its is up, or the one up recommends nothing — and its supervisor was not told yet: the signal that hands it back, once (kept on its latest review, so a restart does not tell it again).
 func (s *Service) undecidableSignal(ctx context.Context, t Todo, now time.Time) (superviseSignal, bool) {
 	v := t.Supervision
-	if v == nil || t.DoneAt != nil || v.state(t) != reviewNeedsUser || len(v.Reviews) == 0 {
+	if v == nil || t.DoneAt != nil || v.StateOf(t) != todobook.ReviewNeedsUser || len(v.Reviews) == 0 {
 		return superviseSignal{}, false
 	}
 	r := v.Reviews[len(v.Reviews)-1]
-	legacy := v.legacyOwnerPriorityReview() != nil
+	legacy := v.LegacyOwnerPriorityReview() != nil
 	if !r.RestateAt.IsZero() || !legacy && now.Sub(r.At) < decisionSettle {
 		return superviseSignal{}, false
 	}
@@ -1004,7 +1002,7 @@ func (s *Service) undecidableSignal(ctx context.Context, t Todo, now time.Time) 
 	}
 	_, changed, err := s.updateSupervision(ctx, t.ID, func(v *Supervision) bool {
 		n := len(v.Reviews)
-		if v.State != reviewNeedsUser || n == 0 || !v.Reviews[n-1].At.Equal(r.At) || !v.Reviews[n-1].RestateAt.IsZero() {
+		if v.State != todobook.ReviewNeedsUser || n == 0 || !v.Reviews[n-1].At.Equal(r.At) || !v.Reviews[n-1].RestateAt.IsZero() {
 			return false
 		}
 		if current, ok := s.todoNow(t.ID); !ok || current.DoneAt != nil {

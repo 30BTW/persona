@@ -1414,11 +1414,11 @@ func attachTodoImages(s *Service, todoID string, png []byte, count int) {
 		return
 	}
 	cur.Images = nil
-	cur.imageData = map[string][]byte{}
+	cur.ImageData = map[string][]byte{}
 	for i := 0; i < count; i++ {
 		id := "todo-img-" + string(rune('a'+i))
 		cur.Images = append(cur.Images, TodoImage{ID: id, Mime: "image/png", Name: "capture-" + string(rune('a'+i)) + ".png", Size: len(png)})
-		cur.imageData[id] = png
+		cur.ImageData[id] = png
 	}
 }
 

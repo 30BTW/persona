@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"runtime"
 	"strings"
@@ -211,7 +212,7 @@ func testTaskReceiptRecheckRestoredAfterRestart(t *testing.T, st Store) {
 	second.superviseWatch(ctx, time.Now())
 	waitFor(t, "the restored completion review", func() bool {
 		current := onlyTodo(second)
-		return current.Supervision != nil && current.Supervision.Supervisor == "conv1" && current.Supervision.State == reviewPending && current.DoneAt == nil
+		return current.Supervision != nil && current.Supervision.Supervisor == "conv1" && current.Supervision.State == todobook.ReviewPending && current.DoneAt == nil
 	})
 	// Replaying the same closed turn after restoration is synchronous and must not add a second receipt or close the task.
 	second.taskTurnEnded(ctx, "box", "s1")
@@ -219,7 +220,7 @@ func testTaskReceiptRecheckRestoredAfterRestart(t *testing.T, st Store) {
 		t.Fatalf("same-turn replay produced %d receipts, want 1", got)
 	}
 	if current := onlyTodo(second); current.DoneAt != nil || current.Check == nil || current.Check.Verdict != verdictDone ||
-		current.Supervision == nil || current.Supervision.State != reviewPending {
+		current.Supervision == nil || current.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("same-turn replay changed completion or review: %+v", current)
 	}
 }

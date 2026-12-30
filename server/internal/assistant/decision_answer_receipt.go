@@ -203,7 +203,7 @@ func (s *Service) deliverDecisionAnswerOnce(ctx context.Context, id string, aske
 	readonlyHandoff := false
 	if receipt.ExecutionMode != "" {
 		pred, found := s.todoPredecessor(ctx, t)
-		readonlyHandoff = found && pred.agent.active() && pred.executionNeedsApproval() &&
+		readonlyHandoff = found && pred.agent.Active() && pred.executionNeedsApproval() &&
 			pred.agent.SessionID == receipt.SourceSession && pred.agent.MachineID == receipt.SourceMachine
 	}
 	grantsExecute := receipt.GrantsExecute || agentdelivery.OptionGrantsExecute(a.Options, cmp.Or(receipt.Answer, receipt.Choice))

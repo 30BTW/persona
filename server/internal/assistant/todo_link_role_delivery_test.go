@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -59,7 +60,7 @@ func TestAcceptanceRejectsRepositoryLinksChangedDuringVerification(t *testing.T)
 				t.Fatalf("acceptance used stale proof: edited=%v, err=%v", changed, err)
 			}
 			row, err := st.GetTodo(t.Context(), todo.ID)
-			if err != nil || row.DoneAt != nil || todoNow(s, todo.ID).Supervision.State == reviewAccepted {
+			if err != nil || row.DoneAt != nil || todoNow(s, todo.ID).Supervision.State == todobook.ReviewAccepted {
 				t.Fatalf("stale proof committed acceptance: row=%+v, err=%v", row, err)
 			}
 
@@ -143,7 +144,7 @@ func TestUserCheckPassRejectsChangedDeliveryLinks(t *testing.T) {
 	if row, err := st.GetTodo(ctx, todo.ID); err != nil || row.DoneAt != nil {
 		t.Fatalf("stale evidence closed the task: %+v, %v", row, err)
 	}
-	verify(pendingDeliveryRecheck(todoNow(s, todo.ID).Supervision).Key)
+	verify(todobook.PendingDeliveryRecheck(todoNow(s, todo.ID).Supervision).Key)
 	if result, err := s.acceptTry(ctx, todo.ID, ""); err != nil || !result.taken {
 		t.Fatalf("owner Pass after a fresh review: %+v, %v", result, err)
 	}

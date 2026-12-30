@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/db"
@@ -84,7 +85,7 @@ func (s *Service) syncSupervisorReportCloseout(ctx context.Context, machine, ses
 
 func (s *Service) checkCloseout(ctx context.Context, c *proto.Closeout, artifacts []proto.WorkArtifact) {
 	for _, a := range artifacts {
-		if a.Kind != "pr" || ciPRURL.FindString(a.Ref) == "" {
+		if a.Kind != "pr" || todobook.CiPRURL.FindString(a.Ref) == "" {
 			continue
 		}
 		c.Checked = closeoutChecked(s.checkPRDeployment(ctx, a.Ref, true))

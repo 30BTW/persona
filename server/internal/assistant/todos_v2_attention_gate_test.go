@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -372,7 +373,7 @@ func TestTodosV2AttentionDecisionGroups(t *testing.T) {
 			CreatedAt:   now,
 			UpdatedAt:   now,
 			Supervision: &Supervision{
-				State: reviewNeedsUser,
+				State: todobook.ReviewNeedsUser,
 				Reviews: []TaskReview{
 					{At: now, Verdict: "needs_user", Reason: reason},
 				},

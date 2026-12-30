@@ -584,3 +584,9 @@ func TestSessionReviewTerminalAnswerRequiresMatchingDurableOutcome(t *testing.T)
 		})
 	}
 }
+
+func (n *reviewNode) stoppedOf(f *fakeHub) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(n.stopped)
+}

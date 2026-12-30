@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -225,7 +226,7 @@ func TestDecisionRefreshRecheckCannotTakeDefault(t *testing.T) {
 	if a == nil || !a.AskedAt.Equal(old.AskedAt) || !a.AcceptedAt.IsZero() || a.ByDefault || !a.DueAt.IsZero() {
 		t.Errorf("the stale deadline handled the round: %+v", a)
 	}
-	if got := todoNow(s, todo.ID).Supervision.State; got != reviewNeedsUser {
+	if got := todoNow(s, todo.ID).Supervision.State; got != todobook.ReviewNeedsUser {
 		t.Errorf("the stale default ended needs_user: %q", got)
 	}
 }
@@ -442,7 +443,7 @@ func TestDecisionRefreshLetLieIsAnsweredOnPostgres(t *testing.T) {
 	if rec := answerAsk(s, todo.ID, map[string]string{"option": "直接全量"}); rec.Code != http.StatusOK {
 		t.Fatalf("not answerable: %d %s", rec.Code, rec.Body.String())
 	}
-	if state := todoNow(s, todo.ID).Supervision.State; state == reviewNeedsUser {
+	if state := todoNow(s, todo.ID).Supervision.State; state == todobook.ReviewNeedsUser {
 		t.Fatal("still waits for the owner after the answer")
 	}
 }
@@ -460,8 +461,8 @@ func TestDecisionRefreshUndecidableLeavesOwnerQueues(t *testing.T) {
 			waitsForReview(t, s, f, todo.ID, "The work is ready, but there is no owner-only decision.")
 			old := time.Now().Add(-92 * time.Hour).UTC()
 			if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool {
-				v.State = reviewNeedsUser
-				v.Reviews = append(v.Reviews, TaskReview{At: old, Verdict: reviewNeedsUser, Note: "A prepared draft waits with no decision to take"})
+				v.State = todobook.ReviewNeedsUser
+				v.Reviews = append(v.Reviews, TaskReview{At: old, Verdict: todobook.ReviewNeedsUser, Note: "A prepared draft waits with no decision to take"})
 				return true
 			}); err != nil {
 				t.Fatal(err)

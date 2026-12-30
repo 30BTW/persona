@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -17,7 +18,7 @@ import (
 func reviewOwnerDelivery(t *testing.T, s *Service, todo Todo, field string) error {
 	t.Helper()
 	_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{
-		"verdict": reviewAccepted, field: investigationAnswer,
+		"verdict": todobook.ReviewAccepted, field: investigationAnswer,
 	}))
 	return err
 }

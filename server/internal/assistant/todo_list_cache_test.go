@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -179,12 +180,12 @@ func TestTodoListResponseCacheRefreshesChangedInputs(t *testing.T) {
 		t.Fatalf("supervision was not assigned as expected: %+v", got.Supervision)
 	}
 	if _, _, err := env.s.updateSupervision(t.Context(), row.ID, func(supervision *Supervision) bool {
-		supervision.State = reviewPending
+		supervision.State = todobook.ReviewPending
 		return true
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := read(); got.Supervision == nil || got.Supervision.State != reviewPending {
+	if got := read(); got.Supervision == nil || got.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("supervision state not visible: %+v", got.Supervision)
 	}
 	if !env.s.noteProgress(t.Context(), row.ID, TaskProgress{Kind: "progress", Text: "Reading the notes", At: time.Now()}) {

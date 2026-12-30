@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -17,11 +18,6 @@ import (
 // language, so an open task whose agents stopped can say why it is not done ("Stopped, not done yet · waiting for CI").
 // It is kept with the task's stage and delivery (reportStagesKey: no migration), and only while the judgment is still
 // current. A new turn of one of its agents (taskWorking) or a reopen (setTodoRow) clears it: it judged earlier work.
-
-// TodoCheck is the hub's latest automatic completion judgment of a task (Todo.Check): Verdict one of done, not_done,
-// waiting, needs_user, undelivered, unsure; Reason the judge's one line ("" when it gave none); At when it was judged;
-// WorkSince the start of the stretch of work it judged.
-type TodoCheck = assistantwire.TaskCheck
 
 // Reasons the hub gives itself when it decides without the model (taskDoneWithoutModel), by i18n key: what is kept
 // on the check is in the user's language, while the judgment's own Reason stays as the supervisor reads it.
@@ -135,7 +131,7 @@ func reviewDeliveryEvidence(ctx context.Context, s *Service, t Todo, keep bool) 
 		existing = t.Check.DeliveryVerification
 	}
 	extra, reportBind := doneReportOf(t.Supervision, time.Time{})
-	cached, binding := deliveryverify.SelectReviewBindingForAuth(existing, reviewKey(t.Supervision), reportBind, t.Supervision.State == reviewPending, func() bool { return s != nil && s.githubAuthReady(ctx) })
+	cached, binding := deliveryverify.SelectReviewBindingForAuth(existing, reviewKey(t.Supervision), reportBind, t.Supervision.State == todobook.ReviewPending, func() bool { return s != nil && s.githubAuthReady(ctx) })
 	if !keep || cached != nil && !deliveryverify.HasMissingGate(cached) {
 		return cached
 	}

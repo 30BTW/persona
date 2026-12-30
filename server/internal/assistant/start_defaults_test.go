@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/startdefaults"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1307,8 +1308,8 @@ func TestCodexFallbackKeepsAgentResult(t *testing.T) {
 	assertSnapshot(progress)
 	f.sessions["box"][0].State = proto.StateUnread
 	todo, _ = s.todoNow(todo.ID)
-	todo.Supervision.State = reviewUserCheck
-	todo.Supervision.Reviews = []TaskReview{{At: replyAt, Verdict: reviewAccepted, UserCheck: true}}
+	todo.Supervision.State = todobook.ReviewUserCheck
+	todo.Supervision.Reviews = []TaskReview{{At: replyAt, Verdict: todobook.ReviewAccepted, UserCheck: true}}
 	putTodo(s, todo)
 	assertSnapshot("")
 

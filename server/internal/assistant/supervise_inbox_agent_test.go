@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -182,8 +183,8 @@ func TestInboxReviewsKeepReachingSupervisorAfterAcceptance(t *testing.T) {
 	s.todos.mu.Lock()
 	current := s.todos.todos[task.ID]
 	current.DoneAt = &now
-	current.Supervision.State = reviewAccepted
-	current.Supervision.Reviews = []TaskReview{{Verdict: reviewAccepted, At: now}}
+	current.Supervision.State = todobook.ReviewAccepted
+	current.Supervision.Reviews = []TaskReview{{Verdict: todobook.ReviewAccepted, At: now}}
 	s.todos.mu.Unlock()
 
 	it := linkedPRItem(s, "", "review:1", "Add a regression case for an expired request.")
@@ -238,8 +239,8 @@ func TestAcceptedTaskFeedbackDoesNotFollowClosedOrUnrelatedPRs(t *testing.T) {
 			s.todos.mu.Lock()
 			current := s.todos.todos[task.ID]
 			current.DoneAt = &now
-			current.Supervision.State = reviewAccepted
-			current.Supervision.Reviews = []TaskReview{{Verdict: reviewAccepted, At: now}}
+			current.Supervision.State = todobook.ReviewAccepted
+			current.Supervision.Reviews = []TaskReview{{Verdict: todobook.ReviewAccepted, At: now}}
 			if state == "cancelled" {
 				current.CancelledAt = &now
 			}

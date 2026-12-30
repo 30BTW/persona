@@ -31,9 +31,6 @@ var errConcernNoStore = errors.New("concerns need the hub's database")
 // errEmptyReport: a report must say what the owner was told.
 var errEmptyReport = errors.New("the report cannot be empty: say what the owner was told")
 
-// isConcern: t is a concern.
-func (t Todo) isConcern() bool { return t.Kind == db.KindConcern }
-
 // createConcern records a concern of the owner's: origin the main conversation, no agent; plan sets its due date,
 // priority and project as for any to-do. It needs the hub's database, or it could never be reported and closed.
 func (s *Service) createConcernWithImages(ctx context.Context, title, notes string, plan db.TodoEdit, ownerRequested bool, images []db.TodoImage, bindings ...*repository.CreateBindings) (Todo, error) {
@@ -57,7 +54,7 @@ func (s *Service) reportConcern(ctx context.Context, id, report, machine, sessio
 	if !ok {
 		return Todo{}, false, db.ErrTodoNotFound
 	}
-	if !cur.isConcern() {
+	if !cur.IsConcern() {
 		return Todo{}, false, db.ErrNotConcern
 	}
 	text := decisionText(report)
@@ -107,7 +104,7 @@ func (s *Service) toolConcernReport(ctx context.Context, machine, self string, a
 	if !ok {
 		return "", fmt.Errorf("no to-do %q: todo_list kind concern has the open concerns", a.ID)
 	}
-	if !t.isConcern() {
+	if !t.IsConcern() {
 		return "", fmt.Errorf("%s is not a concern: complete a to-do with todo_complete", t.ID)
 	}
 	out, closed, err := s.reportConcern(ctx, t.ID, a.Report, machine, self)

@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -247,7 +248,7 @@ func (s *Service) acceptOneVerification(ctx context.Context, it acceptVerificati
 // review accepted the work and leaves only the owner's optional check (user_check), and nothing about it waits on the
 // owner's approval.
 func verificationIneligible(t Todo) string {
-	if t.Supervision == nil || t.Supervision.state(t) != reviewUserCheck || !userCheckAsked(t) {
+	if t.Supervision == nil || t.Supervision.StateOf(t) != todobook.ReviewUserCheck || !todobook.UserCheckAsked(t) {
 		return skipNotVerification
 	}
 	if d := t.Delivery; d.Held() && d.Unblock == stages.UnblockUser {

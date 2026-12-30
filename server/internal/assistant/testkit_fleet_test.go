@@ -1382,7 +1382,7 @@ func newUnpinEnv(t *testing.T) *unpinEnv {
 			t.Fatalf("%q is not lead1's to begin with: %+v", task.Title, task.Supervision)
 		}
 	}
-	if !e.failed.failedStart() || !e.cancelled.closedForGood() {
+	if !e.failed.FailedStart() || !e.cancelled.ClosedForGood() {
 		t.Fatal("the failed start and the cancelled task are not what they should be")
 	}
 	e.leadNotices = len(f.noticesTo("lead1"))

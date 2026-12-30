@@ -36,7 +36,7 @@ func artifactViews(t Todo, artifacts []assistantwire.CriterionArtifact, proofAt 
 		// Expiry requires a pinned revision and provider evidence, never an old claim flag.
 		a.Stale = false
 
-		for _, observation := range t.criterionObservations {
+		for _, observation := range t.CriterionObservations {
 			if observation.Kind != a.Kind || triageNormalizePRURL(observation.URL) != triageNormalizePRURL(a.URL) || a.Kind == assistantwire.CriterionArtifactKindDeploy && observation.HeadOid != a.HeadOid {
 				continue
 			}

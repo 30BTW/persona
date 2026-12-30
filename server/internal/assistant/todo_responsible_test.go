@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -234,14 +235,14 @@ func TestDirectionTreeResponsibleStateAndCounts(t *testing.T) {
 
 	// 4. Responsible set via real PATCH, no linked agent, pending review -> review.
 	reviewRespID := e.task("External session pending review", func(td *Todo) {
-		td.Supervision = &Supervision{Supervisor: "conv_lead_a", State: reviewPending}
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", State: todobook.ReviewPending}
 		td.DirectionID = "conv_lead_a"
 	})
 	e.must("PATCH", "/api/v1/todos/"+reviewRespID, `{"responsible":{"kind":"session","name":"ci-watch"}}`)
 
 	// 5. Responsible set via real PATCH, no linked agent, needs_user -> needs_you.
 	needsRespID := e.task("External person needs owner", func(td *Todo) {
-		td.Supervision = &Supervision{Supervisor: "conv_lead_a", State: reviewNeedsUser}
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", State: todobook.ReviewNeedsUser}
 		td.DirectionID = "conv_lead_a"
 	})
 	e.must("PATCH", "/api/v1/todos/"+needsRespID, `{"responsible":{"kind":"person","name":"Riley"}}`)

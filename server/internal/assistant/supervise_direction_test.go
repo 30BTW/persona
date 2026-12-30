@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -80,7 +81,7 @@ func TestPlanningLeadOwnsStartupRemediesRetryAndCancellation(t *testing.T) {
 	if _, err := runJSON(t, s, "lead1", "task_review", map[string]any{"todo_id": task.ID, "verdict": "cancelled", "note": "Stop this task"}); err != nil {
 		t.Fatalf("lead could not cancel its planned task: %v", err)
 	}
-	if got := todoNow(s, task.ID); got.DoneAt == nil || got.Supervision.State != reviewCancelled || got.Supervision.Supervisor != "lead1" {
+	if got := todoNow(s, task.ID); got.DoneAt == nil || got.Supervision.State != todobook.ReviewCancelled || got.Supervision.Supervisor != "lead1" {
 		t.Fatalf("cancelled task lost ownership: %+v", got)
 	}
 }
@@ -135,7 +136,7 @@ func TestPlanningLeadOnlyEscalatesOwnerDecisionToMain(t *testing.T) {
 	if n := f.noticesTo("conv1")[0]; !strings.Contains(n, "signal=escalated") || strings.Contains(n, "signal=review") {
 		t.Fatalf("main received worker instructions: %s", n)
 	}
-	if got := todoNow(s, task.ID).Supervision; got.State != reviewNeedsUser || got.Supervisor != "lead1" {
+	if got := todoNow(s, task.ID).Supervision; got.State != todobook.ReviewNeedsUser || got.Supervisor != "lead1" {
 		t.Fatalf("escalation took ownership: %+v", got)
 	}
 	settleService(t, s)

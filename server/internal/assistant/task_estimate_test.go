@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -248,7 +249,7 @@ func TestDoneReportSuppressesQueuedEstimateDueAndRecordsActualTime(t *testing.T)
 	}
 
 	// The judge can run later; the earlier active report remains the single duration sample.
-	if r := s.recordBriefResult(ctx, todo, nil, nil, "", reviewAccepted); r == nil {
+	if r := s.recordBriefResult(ctx, todo, nil, nil, "", todobook.ReviewAccepted); r == nil {
 		t.Fatal("the supervisor review did not record a brief result")
 	}
 	brief = s.mustBrief(t, todo.ID)
@@ -283,7 +284,7 @@ func TestCompletionRoundsAndReviewFallback(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				s, _, todo, _ := startEstimateTask(t, nil, nil)
 				ctx := t.Context()
-				r := s.recordBriefResult(ctx, todo, nil, nil, tc.by, reviewAccepted)
+				r := s.recordBriefResult(ctx, todo, nil, nil, tc.by, todobook.ReviewAccepted)
 				if r == nil {
 					t.Fatal("recordBriefResult returned nil")
 				}

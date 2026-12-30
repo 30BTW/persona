@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -32,7 +33,7 @@ func TestTaskDecidedEndsADecisionTheOwnerAnsweredInChat(t *testing.T) {
 	if got, isErr := tool(t, s, "task_decided", map[string]any{"todo_id": todo.ID, "option": "直接全量"}); !isErr {
 		t.Fatalf("without the owner's words: %s", got)
 	}
-	if listedAsk(t, s, todo.ID) == nil || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+	if listedAsk(t, s, todo.ID) == nil || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatal("a refused call changed the decision")
 	}
 	if got, isErr := tool(t, s, "task_decided", map[string]any{"todo_id": todo.ID, "option": "直接全量", "said": said,
@@ -43,7 +44,7 @@ func TestTaskDecidedEndsADecisionTheOwnerAnsweredInChat(t *testing.T) {
 		t.Fatalf("sent to the agent again: %q", got)
 	}
 	if a := askOf(s, todo.ID); a.AcceptedAt.IsZero() || a.ByDefault || a.Chosen != "直接全量" || listedAsk(t, s, todo.ID) != nil ||
-		todoNow(s, todo.ID).Supervision.State == reviewNeedsUser {
+		todoNow(s, todo.ID).Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatalf("the decision still waits: %+v", a)
 	}
 	pastDeadline(t, s, todo.ID)
@@ -69,7 +70,7 @@ func TestTaskDecidedSendsTheOptionToTheAgent(t *testing.T) {
 	if got := sentToAgent(f)[sent:]; len(got) != 1 || !strings.Contains(got[0], "直接全量") {
 		t.Fatalf("to the agent: %q", got)
 	}
-	if listedAsk(t, s, todo.ID) != nil || todoNow(s, todo.ID).Supervision.State == reviewNeedsUser {
+	if listedAsk(t, s, todo.ID) != nil || todoNow(s, todo.ID).Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatal("the decision still waits")
 	}
 }
@@ -147,7 +148,7 @@ func TestTaskDecidedPassesOwnerUserCheckInChat(t *testing.T) {
 		a := askOf(s, todo.ID)
 		return a != nil && !a.AskedAt.IsZero()
 	})
-	if listedAsk(t, s, todo.ID) == nil || todoNow(s, todo.ID).Supervision.State != reviewUserCheck || todoNow(s, todo.ID).DoneAt != nil {
+	if listedAsk(t, s, todo.ID) == nil || todoNow(s, todo.ID).Supervision.State != todobook.ReviewUserCheck || todoNow(s, todo.ID).DoneAt != nil {
 		t.Fatalf("expected open user_check waiting on owner: todo=%+v ask=%+v", todoNow(s, todo.ID), askOf(s, todo.ID))
 	}
 
@@ -164,7 +165,7 @@ func TestTaskDecidedPassesOwnerUserCheckInChat(t *testing.T) {
 	}); !isErr || !strings.Contains(got, "user_check") {
 		t.Fatalf("non-pass option: %v %s", isErr, got)
 	}
-	if todoNow(s, todo.ID).DoneAt != nil || todoNow(s, todo.ID).Supervision.State != reviewUserCheck || listedAsk(t, s, todo.ID) == nil {
+	if todoNow(s, todo.ID).DoneAt != nil || todoNow(s, todo.ID).Supervision.State != todobook.ReviewUserCheck || listedAsk(t, s, todo.ID) == nil {
 		t.Fatal("refused call modified the waiting user_check")
 	}
 
@@ -175,7 +176,7 @@ func TestTaskDecidedPassesOwnerUserCheckInChat(t *testing.T) {
 		t.Fatalf("task_decided user_check pass: %s", got)
 	}
 	after := todoNow(s, todo.ID)
-	if after.DoneAt == nil || after.Supervision.State != reviewAccepted || listedAsk(t, s, todo.ID) != nil {
+	if after.DoneAt == nil || after.Supervision.State != todobook.ReviewAccepted || listedAsk(t, s, todo.ID) != nil {
 		t.Fatalf("expected closed accepted task after oral pass: done=%v state=%q ask=%+v", after.DoneAt, after.Supervision.State, listedAsk(t, s, todo.ID))
 	}
 	if a := askOf(s, todo.ID); a == nil || a.AcceptedAt.IsZero() {
@@ -314,7 +315,7 @@ func TestTaskDecidedPreservesExecutionCard(t *testing.T) {
 				t.Fatalf("decisionTold(%q): taken=%v err=%v", label, taken, err)
 			}
 		}
-		if listedAsk(t, s, todo.ID) == nil || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser || len(sentToAgent(f)) != sent {
+		if listedAsk(t, s, todo.ID) == nil || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser || len(sentToAgent(f)) != sent {
 			t.Fatal("refused answer changed the card or reached the agent")
 		}
 		if got, failed := tool(t, s, "task_decided", map[string]any{"todo_id": todo.ID, "option": "Keep read-only", "said": "Inspect only", "told_agent": told}); failed || listedAsk(t, s, todo.ID) != nil {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/githubwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -19,7 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-var ciPRURL = lazyre.New(`https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)\b`)
 var ciArtifactNumber = lazyre.New(`^#?[1-9][0-9]*$`)
 var ciArtifactRepo = lazyre.New(`^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)$`)
 
@@ -33,8 +33,8 @@ func sameCIWatch(a, b db.SessionWork) bool { return agentdelivery.SameCIWatch(a,
 // startRuntimeCIWatch uses a reported external wait for an exact, tracked PR
 // and fresh pending checks on its current head.
 func startRuntimeCIWatch(t Todo, e *db.SessionWork, now, fallback time.Time) {
-	for _, u := range polledPRs(t) {
-		p := prFacts(t, u)
+	for _, u := range todobook.PolledPRs(t) {
+		p := todobook.PrFacts(t, u)
 		pending := p != nil && p.State == "open" && p.HeadOID != "" &&
 			p.Checks == "pending" && !p.NeedsWork() && !p.CheckedAt.After(now) && now.Sub(p.CheckedAt) <= triagePRStatusFreshFor
 		if agentdelivery.StartRuntimeCIWatch(t.Phase, t.WaitState, u, sameReplyPR, pending, e, now, fallback) {
@@ -143,7 +143,7 @@ func (s *Service) ciChecks(ctx context.Context, e db.SessionWork, c proto.Sessio
 		}
 		return ciResult{}, time.Time{}, false
 	}
-	match := ciPRURL.FindStringSubmatch(result.PR.URL)
+	match := todobook.CiPRURL.FindStringSubmatch(result.PR.URL)
 	if len(match) != 3 || ci.Repo != "" && !strings.EqualFold(ci.Repo, match[1]) {
 		if retryable {
 			return ciResult{sourceError: true}, time.Time{}, true
@@ -303,7 +303,7 @@ func (s *Service) ciClosedTodo(ctx context.Context, machine, sid, existingProof 
 	s.todos.mu.RLock()
 	if id, open := s.todos.activeBySession[key]; open {
 		t := s.todos.todos[id]
-		held := t != nil && (t.Supervision.state(*t) == reviewTimedOut || t.Supervision.state(*t) == reviewClosing)
+		held := t != nil && (t.Supervision.StateOf(*t) == reviewTimedOut || t.Supervision.StateOf(*t) == reviewClosing)
 		s.todos.mu.RUnlock()
 		return held, "", nil
 	}

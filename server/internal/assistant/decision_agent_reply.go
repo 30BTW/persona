@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/closeout"
@@ -165,10 +166,10 @@ func (s *Service) decisionReplyTurnEnded(ctx context.Context, t Todo, last proto
 func (s *Service) handBackAgentDecision(ctx context.Context, id string, a acceptance.Ask) {
 	_, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
 		r := triageLatestReview(v)
-		if v.State != reviewNeedsUser || r == nil || r.At.After(a.AskedAt) || r.Verdict != reviewNeedsUser {
+		if v.State != todobook.ReviewNeedsUser || r == nil || r.At.After(a.AskedAt) || r.Verdict != todobook.ReviewNeedsUser {
 			return false
 		}
-		v.State = reviewPending
+		v.State = todobook.ReviewPending
 		return true
 	})
 	if err != nil {
@@ -226,14 +227,14 @@ func (s *Service) agentDecisionSpoke(ctx context.Context, r SessionRef, at time.
 		return
 	}
 	t, ok := s.todoNow(id)
-	state := t.Supervision.state(t)
-	if !ok || t.DoneAt != nil || state != reviewUserCheck && state != reviewNeedsUser {
+	state := t.Supervision.StateOf(t)
+	if !ok || t.DoneAt != nil || state != todobook.ReviewUserCheck && state != todobook.ReviewNeedsUser {
 		return // input can only answer a round that is already waiting on the owner
 	}
 	turn := s.accept.BeginTurn(id)
 	defer turn.End()
 	t, ok = s.todoNow(id)
-	if ok && t.Supervision.state(t) == reviewUserCheck {
+	if ok && t.Supervision.StateOf(t) == todobook.ReviewUserCheck {
 		if !s.accept.Concerns(ctx, id, at, taskFacts(t)) {
 			return
 		}
@@ -243,7 +244,7 @@ func (s *Service) agentDecisionSpoke(ctx context.Context, r SessionRef, at time.
 		}
 		return
 	}
-	if !ok || t.DoneAt != nil || t.Supervision == nil || t.Supervision.State != reviewNeedsUser {
+	if !ok || t.DoneAt != nil || t.Supervision == nil || t.Supervision.State != todobook.ReviewNeedsUser {
 		return
 	}
 	// Hook events carry no text. A node older than the prompt-source fix still reports a side
@@ -384,7 +385,7 @@ func (s *Service) agentDecisionPrompt(machine, session string, p map[string]any)
 	settle = func() {
 		_ = s.ensureTodosLoaded(context.Background())
 		t, ok := s.todoNow(s.ActiveTodoOf(machine, session))
-		if state := t.Supervision.state(t); ok && t.DoneAt == nil && (state == reviewNeedsUser || state == reviewUserCheck) {
+		if state := t.Supervision.StateOf(t); ok && t.DoneAt == nil && (state == todobook.ReviewNeedsUser || state == todobook.ReviewUserCheck) {
 			allow, seen := s.hookPromptAllowsDecision(context.Background(), r, at)
 			if !(allow && seen) && time.Since(at) < hookPromptSyncWait {
 				go func() {

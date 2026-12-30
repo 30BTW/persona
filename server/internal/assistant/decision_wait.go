@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -189,11 +190,11 @@ func (s *Service) directionWakeCheck(ctx context.Context, leader, excludeTodoID 
 	s.todos.mu.RUnlock()
 	items := make([]directionwake.Todo, 0, len(candidates))
 	for _, t := range candidates {
-		active := t.planPending || !directionIdle(&t) && s.directionAgentWorking(ctx, t)
+		active := t.PlanPending || !directionIdle(&t) && s.directionAgentWorking(ctx, t)
 		watch := false
 		var parkedUntil time.Time
 		if v := t.Supervision; v != nil {
-			if p := v.parking(); p != nil && !p.WatchStopped {
+			if p := v.Parking(); p != nil && !p.WatchStopped {
 				parkedUntil = p.Until
 				if p.Evidence != nil && (p.Evidence.Watch != nil || p.Evidence.Kind == "watch") || p.AgentWait != nil {
 					watch = true
@@ -264,11 +265,11 @@ func (s *Service) directionLeadIDs(ctx context.Context) ([]string, bool) {
 // directionAgentWorking reports whether t has a linked agent working a turn now: a working session, or
 // one whose state cannot be checked (fail closed: the direction may still be pushing it).
 func (s *Service) directionAgentWorking(ctx context.Context, t Todo) bool {
-	if v := t.Supervision; v != nil && v.State == reviewPending {
+	if v := t.Supervision; v != nil && v.State == todobook.ReviewPending {
 		return false // stopped for its supervisor's review: not work the direction is pushing (#33596)
 	}
 	for _, a := range t.Agents {
-		if !a.active() || a.StartError != "" {
+		if !a.Active() || a.StartError != "" {
 			continue
 		}
 		_, c, err := s.findAgent(ctx, a.MachineID, a.SessionID)

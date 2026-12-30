@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -347,7 +348,7 @@ func TestAgentQuestionNonOwnerRoutedAndSixClassesStillPush(t *testing.T) {
 	}
 	releasedAtHold(t, e, q, "conv1")
 	// A supervised task waiting for the user, with no assigned supervisor, sends its questions here rather than up its ladder.
-	requireSupervisionOK(t, supervisionChangeError(e.s.updateSupervision(context.Background(), e.todo.ID, func(v *Supervision) bool { v.State = reviewNeedsUser; return true })))
+	requireSupervisionOK(t, supervisionChangeError(e.s.updateSupervision(context.Background(), e.todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewNeedsUser; return true })))
 	tq := askQuestion("ix_q_task_needs_user", "worker-1")
 	tqDone := e.raise(tq)
 	waitFor(t, "task question routed to its supervisor", func() bool {

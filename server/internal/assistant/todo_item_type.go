@@ -33,7 +33,7 @@ func todoHasTaskWork(t Todo, linkedWork bool) bool {
 		t.Origin != "" ||
 		linkedWork ||
 		t.Kind == db.ItemTypeTask ||
-		(t.Supervision != nil && (len(t.Supervision.DoneWhen) > 0 || t.Supervision.hasDoneWhen || strings.TrimSpace(t.Supervision.Supervisor) != "")) ||
+		(t.Supervision != nil && (len(t.Supervision.DoneWhen) > 0 || t.Supervision.HasDoneWhen || strings.TrimSpace(t.Supervision.Supervisor) != "")) ||
 		(t.Brief != nil && len(t.Brief.DoneWhen) > 0)
 }
 

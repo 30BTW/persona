@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -821,11 +822,11 @@ func TestAutopullTodoFilterNegativeCases(t *testing.T) {
 			{ID: "t_wait_rt", Title: "Waiting runtime task", DirectionID: "lead1", WaitState: &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Reason: "external check"}, CreatedAt: base},
 		}, nil},
 		{"needs_user_and_owner_waits", []*Todo{
-			{ID: "t_needs", Title: "Needs owner choice", DirectionID: "lead1", Supervision: &Supervision{Supervisor: "lead1", State: reviewNeedsUser}, CreatedAt: base},
+			{ID: "t_needs", Title: "Needs owner choice", DirectionID: "lead1", Supervision: &Supervision{Supervisor: "lead1", State: todobook.ReviewNeedsUser}, CreatedAt: base},
 			{ID: "t_waits", Title: "Judge owner wait", DirectionID: "lead1", Supervision: &Supervision{Supervisor: "lead1", Waits: &OwnerWait{Reason: "Pick option", At: base}}, CreatedAt: base},
 		}, nil},
 		{"pending_approval_card_and_plan_pending", []*Todo{
-			{ID: "t_plan_pend", Title: "Awaiting plan card", DirectionID: "lead1", planPending: true, CreatedAt: base},
+			{ID: "t_plan_pend", Title: "Awaiting plan card", DirectionID: "lead1", PlanPending: true, CreatedAt: base},
 			{ID: "t_open_plan", Title: "Linked to open plan", DirectionID: "lead1", PlanID: "p_open", CreatedAt: base},
 			{ID: "t_owner_wait_card", Title: "Expired owner card", DirectionID: "lead1", CreatedAt: base},
 		}, func(s *Service, st *autopullTestStore) {
@@ -1397,7 +1398,7 @@ func TestAutopullInFlightSlotsCapsLauncherGroupsAndBoundMachines(t *testing.T) {
 				st.plans = append(st.plans, db.TaskPlanRow{ID: "plan_q", Conversation: "lead1", State: planStarted, Tasks: tasksJSON, CreatedAt: base, UpdatedAt: base})
 			}},
 			{"plan_pending_todo", func(s *Service, _ *fakeHub, _ *autopullTestStore) {
-				putTestTodo(s, &Todo{ID: "t_pending", Title: "Pending", DirectionID: "lead1", planPending: true, CreatedAt: base})
+				putTestTodo(s, &Todo{ID: "t_pending", Title: "Pending", DirectionID: "lead1", PlanPending: true, CreatedAt: base})
 			}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {

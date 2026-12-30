@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -40,9 +41,9 @@ func TestSupervisorWithdrawsItsNeedsUserQuietly(t *testing.T) {
 	res := reviewTask(t, s, todo.ID, withdrawArgs())
 
 	got := todoNow(s, todo.ID)
-	failSupervisionIf(t, got.DoneAt == nil || got.DoneBy != db.DoneByReview || got.Supervision.State != reviewAccepted, "after the withdrawal: done=%v by=%q state=%q, want accepted and closed", got.DoneAt, got.DoneBy, got.Supervision.State)
+	failSupervisionIf(t, got.DoneAt == nil || got.DoneBy != db.DoneByReview || got.Supervision.State != todobook.ReviewAccepted, "after the withdrawal: done=%v by=%q state=%q, want accepted and closed", got.DoneAt, got.DoneBy, got.Supervision.State)
 	r := triageLatestReview(got.Supervision)
-	failSupervisionIf(t, r == nil || r.Verdict != reviewAccepted || !r.WithdrewNeedsUser || r.SupersededReason == "", "latest review %+v, want an accepted withdrawal with its reason", r)
+	failSupervisionIf(t, r == nil || r.Verdict != todobook.ReviewAccepted || !r.WithdrewNeedsUser || r.SupersededReason == "", "latest review %+v, want an accepted withdrawal with its reason", r)
 	if n := len(f.pushed()); n != pushedBefore {
 		t.Fatalf("the withdrawal pushed %d more: %+v", n-pushedBefore, f.pushed()[pushedBefore:])
 	}
@@ -89,7 +90,7 @@ func TestOnlyTheSupervisorWithdrawsANeedsUser(t *testing.T) {
 			t.Fatal("another conversation withdrew the needs_user")
 		}
 		got := todoNow(s, todo.ID)
-		failSupervisionIf(t, got.DoneAt != nil || got.Supervision.State != reviewNeedsUser, "after a refused withdrawal: done=%v state=%q", got.DoneAt, got.Supervision.State)
+		failSupervisionIf(t, got.DoneAt != nil || got.Supervision.State != todobook.ReviewNeedsUser, "after a refused withdrawal: done=%v state=%q", got.DoneAt, got.Supervision.State)
 		if a := askOf(s, todo.ID); a == nil || a.Superseded || !a.AcceptedAt.IsZero() {
 			t.Fatalf("a refused withdrawal ended the decision: %+v", a)
 		}
@@ -104,7 +105,7 @@ func TestOnlyTheSupervisorWithdrawsANeedsUser(t *testing.T) {
 		args["checks"] = completeReviewChecks(todo)
 		raw, _ := json.Marshal(args)
 		requireSupervisionOK(t, supervisionEditError(s.runTool(context.Background(), "server", "main-0000-0000", "task_review", raw)))
-		if got := todoNow(s, todo.ID); got.DoneAt == nil || got.Supervision.State != reviewAccepted {
+		if got := todoNow(s, todo.ID); got.DoneAt == nil || got.Supervision.State != todobook.ReviewAccepted {
 			t.Fatalf("main's withdrawal: done=%v state=%q", got.DoneAt, got.Supervision.State)
 		}
 		if n := len(f.pushed()); n != pushed {
@@ -128,11 +129,11 @@ func TestWithdrawNeedsUserNeedsANeedsUser(t *testing.T) {
 			t.Fatalf("withdrawal %v accepted", args)
 		}
 	}
-	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.State != reviewPending {
+	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.State != todobook.ReviewPending {
 		t.Fatalf("after refused withdrawals: done=%v state=%q", got.DoneAt, got.Supervision.State)
 	}
 	// Who may withdraw, and from what.
-	waiting := Todo{ID: "todo_w", Supervision: &Supervision{Supervisor: "conv1", State: reviewNeedsUser}}
+	waiting := Todo{ID: "todo_w", Supervision: &Supervision{Supervisor: "conv1", State: todobook.ReviewNeedsUser}}
 	for _, tc := range []struct {
 		self   string
 		isMain bool
@@ -142,7 +143,7 @@ func TestWithdrawNeedsUserNeedsANeedsUser(t *testing.T) {
 			t.Errorf("%s (main %v): %v", tc.self, tc.isMain, err)
 		}
 	}
-	waiting.Supervision.State = reviewRework
+	waiting.Supervision.State = todobook.ReviewRework
 	if withdrawNeedsUserError(waiting, "conv1", false) == nil {
 		t.Error("withdrew a needs_user from a task in rework")
 	}
@@ -161,7 +162,7 @@ func TestSupervisorWithdrawsAnOwnerWait(t *testing.T) {
 	card := assistantwire.TodoAskCardID(todo.ID)
 	reviewTask(t, s, todo.ID, withdrawArgs())
 	got := todoNow(s, todo.ID)
-	failSupervisionIf(t, got.DoneAt == nil || got.Supervision.State != reviewAccepted || got.Supervision.Waits != nil, "after withdrawing the owner wait: done=%v state=%q waits=%+v", got.DoneAt, got.Supervision.State, got.Supervision.Waits)
+	failSupervisionIf(t, got.DoneAt == nil || got.Supervision.State != todobook.ReviewAccepted || got.Supervision.Waits != nil, "after withdrawing the owner wait: done=%v state=%q waits=%+v", got.DoneAt, got.Supervision.State, got.Supervision.Waits)
 	requireSupervisionEqual(t, len(f.pushed()), 0, "withdrawing the owner wait pushed %d")
 	failSupervisionIf(t, !toldResolved(f, card), "the hub was not told the owner wait is over")
 }

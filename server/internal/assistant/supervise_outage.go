@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -144,7 +145,7 @@ func (s *Service) isOutageCausedInterrupted(ctx context.Context, t Todo, g super
 	if g.Session != "" {
 		return sessionOutageCaused(supervisequeue.SessionForNotice(agents, g.Machine, g.Session, s.canonical, true))
 	}
-	for _, c := range currentTaskAgents(agents, supersededAgents(t, agents)) {
+	for _, c := range todobook.CurrentTaskAgents(agents, todobook.SupersededAgents(t, agents)) {
 		if sessionOutageCaused(c) {
 			return true
 		}
@@ -163,7 +164,7 @@ func (s *Service) isOutageCausedUnjudged(ctx context.Context, t Todo, c turns.Ta
 		return true
 	}
 	agents := s.taskAgents(ctx, t)
-	for _, agent := range currentTaskAgents(agents, supersededAgents(t, agents)) {
+	for _, agent := range todobook.CurrentTaskAgents(agents, todobook.SupersededAgents(t, agents)) {
 		if sessionOutageCaused(agent) {
 			return true
 		}
@@ -184,7 +185,7 @@ func (s *Service) taskOutageTargets(ctx context.Context, t Todo) (providers []st
 		}
 	}
 	agents := s.taskAgents(ctx, t)
-	for _, c := range currentTaskAgents(agents, supersededAgents(t, agents)) {
+	for _, c := range todobook.CurrentTaskAgents(agents, todobook.SupersededAgents(t, agents)) {
 		if c.Launcher != "" {
 			if pool, ok := s.gatewayPool(ctx, c.Launcher); ok {
 				addPool(pool)
@@ -527,8 +528,8 @@ func (s *Service) outageHoldStillValid(ctx context.Context, g superviseSignal) (
 		return Todo{}, nil, false
 	}
 	v := t.Supervision
-	st := v.state(t)
-	if (st != "" && st != reviewRework) || v.Waits != nil || v.handoffResult() != nil {
+	st := v.StateOf(t)
+	if (st != "" && st != todobook.ReviewRework) || v.Waits != nil || v.HandoffResult() != nil {
 		return Todo{}, nil, false
 	}
 	var latestAt time.Time
@@ -544,7 +545,7 @@ func (s *Service) outageHoldStillValid(ctx context.Context, g superviseSignal) (
 		}
 	}
 	agents := s.taskAgents(ctx, t)
-	current := currentTaskAgents(agents, supersededAgents(t, agents))
+	current := todobook.CurrentTaskAgents(agents, todobook.SupersededAgents(t, agents))
 	for _, c := range current {
 		if c.Status == proto.StatusWorking || c.State == proto.StateWorking {
 			return Todo{}, nil, false
@@ -666,11 +667,11 @@ func outageLang(language string) i18n.Lang {
 func (s *Service) outageLatestState(t Todo, agents []proto.Session, o *superviseOutage, language string) string {
 	l := outageLang(language)
 	var parts []string
-	if t.Supervision != nil && t.Supervision.state(t) == reviewRework && t.Supervision.Round > 0 {
+	if t.Supervision != nil && t.Supervision.StateOf(t) == todobook.ReviewRework && t.Supervision.Round > 0 {
 		parts = append(parts, i18n.T(l, "assistant-supervise_outage.rework_round", i18n.Args{"round": t.Supervision.Round}))
 	}
 	var latest proto.Session
-	for _, c := range currentTaskAgents(agents, supersededAgents(t, agents)) {
+	for _, c := range todobook.CurrentTaskAgents(agents, todobook.SupersededAgents(t, agents)) {
 		if latest.SessionID == "" || c.UpdatedAt.After(latest.UpdatedAt) {
 			latest = c
 		}

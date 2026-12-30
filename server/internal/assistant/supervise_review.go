@@ -37,6 +37,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
@@ -92,7 +93,7 @@ func (s *Service) canReviewLedger(ctx context.Context, self string, t Todo, v *S
 	}
 	// An unassigned non-leader task (such as a main-chat task after main changed) belongs to the current main
 	// conversation alone.
-	if !v.assigned() && !s.supervisionRoleOf(ctx, sup).IsLeader() && !s.isLeaderRef(sup) {
+	if !v.Assigned() && !s.supervisionRoleOf(ctx, sup).IsLeader() && !s.isLeaderRef(sup) {
 		return isMain
 	}
 	if sup == self {
@@ -181,7 +182,7 @@ type taskReviewCall struct {
 func (s *Service) checkTaskReviewParkAdmission(ctx context.Context, t Todo, p Parked, connections taskapp.ParkConnections) error {
 	c, held := s.fleet.cards.View(p.Evidence.InteractionID)
 	ownerHasCard := p.Evidence.NextActor == "owner" && held && c.Told() && !c.Claimed()
-	if err := parkwatch.Admission(p.Evidence.NextActor, p.ownerDate || parkEvidenceHasExternalObject(p.Evidence), ownerHasCard); err != nil {
+	if err := parkwatch.Admission(p.Evidence.NextActor, p.OwnerDate || parkEvidenceHasExternalObject(p.Evidence), ownerHasCard); err != nil {
 		return err
 	}
 	for _, a := range t.Agents {
@@ -195,7 +196,7 @@ func (s *Service) checkTaskReviewParkAdmission(ctx context.Context, t Todo, p Pa
 		}
 		listed, executing := taskapp.ParkPresence(s.deletionRows(ctx, a.MachineID, list, false), a.SessionID, func(c proto.Session) (time.Time, bool) {
 			c.MachineID = cmp.Or(c.MachineID, s.canonical(a.MachineID))
-			return taskReportedDone(t, c)
+			return todobook.TaskReportedDone(t, c)
 		})
 		if executing || s.queuedFor(a.SessionID) > 0 {
 			return fmt.Errorf("parked is refused: Agent %s on %s is still executing a turn or background work; wait for it to stop and submit task_review again", short(a.SessionID), a.MachineID)
@@ -261,17 +262,17 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 	// too, so it may carry the decision; whether it has to is known once the task is read (below).
 	var decision reviewDecision
 	decided := false
-	if a.Verdict == reviewNeedsUser || a.Verdict == reviewRework && (a.WhyOwner != "" || len(a.Options) > 0) {
+	if a.Verdict == todobook.ReviewNeedsUser || a.Verdict == todobook.ReviewRework && (a.WhyOwner != "" || len(a.Options) > 0) {
 		options := make([]DecisionOption, len(a.Options))
 		followUps := make([]*assistantwire.CompositeBotMessage, len(a.Options))
 		for i, opt := range a.Options {
-			if opt.DropsFindings != nil && (a.Verdict != reviewNeedsUser || len(opt.DropsFindings) == 0 || strings.TrimSpace(opt.Label) == "") {
+			if opt.DropsFindings != nil && (a.Verdict != todobook.ReviewNeedsUser || len(opt.DropsFindings) == 0 || strings.TrimSpace(opt.Label) == "") {
 				return taskReviewCall{}, errors.New("drops_findings requires a labeled needs_user option with non-empty IDs")
 			}
 			options[i] = opt.DecisionOption
 			followUps[i] = opt.FollowUpMessage
 		}
-		policy := decisionbrief.ForReview(ctx, a.Verdict == reviewNeedsUser)
+		policy := decisionbrief.ForReview(ctx, a.Verdict == todobook.ReviewNeedsUser)
 		d, err := readDecisionSpec(decisionSpec{
 			WhyOwner:        a.WhyOwner,
 			Headline:        a.Headline,
@@ -298,7 +299,7 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 	// A covered_by park (#31238) waits on another task's terminal state instead of a clock/external object, so it takes
 	// the narrow construction below and bypasses the ordinary evidence/consent checks.
 	var park Parked
-	if a.Verdict == reviewParked {
+	if a.Verdict == todobook.ReviewParked {
 		if coverEnabled && a.CoveredByTodoID != "" {
 			if strings.TrimSpace(a.Reason) == "" {
 				return taskReviewCall{}, fmt.Errorf("covered_by_todo_id parked requires a one-sentence reason")
@@ -346,11 +347,11 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		return "", err
 	}
 	a.TodoID = strings.TrimSpace(a.TodoID)
-	parkRequested := a.Verdict == reviewParked
-	if pre, ok := s.todoNow(a.TodoID); a.Verdict == reviewAccepted && ok && s.canReviewLedger(ctx, self, pre, pre.Supervision) {
+	parkRequested := a.Verdict == todobook.ReviewParked
+	if pre, ok := s.todoNow(a.TodoID); a.Verdict == todobook.ReviewAccepted && ok && s.canReviewLedger(ctx, self, pre, pre.Supervision) {
 		_, _ = checkStaleAccept(ctx, s, &pre, a.Verdict, true)
 	}
-	if a.Verdict == reviewAccepted || a.Verdict == reviewCancelled {
+	if a.Verdict == todobook.ReviewAccepted || a.Verdict == todobook.ReviewCancelled {
 		s.tasks.reviews.acquire(a.TodoID)
 		defer s.tasks.reviews.release(a.TodoID)
 	}
@@ -367,7 +368,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	var prAdmissionWarn string
 	// Only a brand-new wait gets the draft/closed admission fact check. Reparking an existing round is the
 	// supervisor correcting a captured wait; the PR sweep fence owns terminal facts there and must not be refused.
-	if parkRequested && park.Evidence != nil && t.Supervision.parking() == nil {
+	if parkRequested && park.Evidence != nil && t.Supervision.Parking() == nil {
 		warn, admitErr := s.admitPRWait(ctx, park.Evidence, nil)
 		if admitErr != nil {
 			return "", admitErr
@@ -427,16 +428,16 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return "", err
 		}
 	}
-	rechecking := a.Verdict == reviewAccepted && a.Outcome != acceptance.OutcomeCannot && pendingDeliveryRecheck(t.Supervision) != nil
+	rechecking := a.Verdict == todobook.ReviewAccepted && a.Outcome != acceptance.OutcomeCannot && todobook.PendingDeliveryRecheck(t.Supervision) != nil
 	if rechecking {
 		if err := s.confirmAcceptanceRecheck(ctx, t, a.DeliveryReviewKey); err != nil {
 			return "", err
 		}
 		a.UserCheck = true // the supervisor rechecks delivery; the owner still owns Pass.
 	}
-	a.UserCheck = a.UserCheck || a.Verdict == reviewAccepted && a.Outcome != acceptance.OutcomeCannot && autonomy.BoolSetting(s.settings(ctx).Permissions.SavedPolicy(), "tasks.require_owner_acceptance", s.settings(ctx).RequireOwnerAcceptance) // #38708
+	a.UserCheck = a.UserCheck || a.Verdict == todobook.ReviewAccepted && a.Outcome != acceptance.OutcomeCannot && autonomy.BoolSetting(s.settings(ctx).Permissions.SavedPolicy(), "tasks.require_owner_acceptance", s.settings(ctx).RequireOwnerAcceptance) // #38708
 	if a.OwnerCancelDecisionID != "" {
-		if a.Verdict != reviewCancelled || a.Note == "" {
+		if a.Verdict != todobook.ReviewCancelled || a.Note == "" {
 			return "", errors.New("owner_cancel_decision_id requires cancelled and a note explaining the owner's choice")
 		}
 	}
@@ -475,15 +476,15 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return "", err
 		}
 	}
-	if a.Verdict == reviewRework && t.DoneAt != nil && !t.followUpStartFailed() || (a.Verdict == reviewNeedsUser || parkRequested) && t.closedForGood() {
+	if a.Verdict == todobook.ReviewRework && t.DoneAt != nil && !t.FollowUpStartFailed() || (a.Verdict == todobook.ReviewNeedsUser || parkRequested) && t.ClosedForGood() {
 		return "", fmt.Errorf("task %s is done already (%s): hand out a new task for what is left", t.ID, cmp.Or(t.DoneReason, "closed"))
 	}
 	deferredScopeAdvisory := ""
-	if a.Verdict == reviewAccepted {
+	if a.Verdict == todobook.ReviewAccepted {
 		deferredScopeAdvisory = prompts.RenderProposalAcceptance(string(s.botLang(ctx)))
 	}
 	if a.DeferredScope != "" && a.FollowUpTodoID == "" && !taskapp.FollowUpAllowsNoTodo(a.FollowUpMode) {
-		if ask, ok := s.accept.Ask(t.ID); !a.UserCheck && ok && t.Supervision.state(t) == reviewNeedsUser && ask.Open(taskFacts(t)) {
+		if ask, ok := s.accept.Ask(t.ID); !a.UserCheck && ok && t.Supervision.StateOf(t) == todobook.ReviewNeedsUser && ask.Open(taskFacts(t)) {
 			// Closing this to-do would retire its decide card. Keep the original decision answerable.
 			return fmt.Sprintf("Task %s remains open with its existing owner decision. No acceptance was recorded.", t.ID), nil
 		}
@@ -492,7 +493,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 		deferredScopeAdvisory += " Note: deferred_scope was recorded without a linked follow_up_todo_id."
 	}
-	if t.DoneAt != nil && t.DoneBy == db.DoneByReview && a.Verdict == reviewAccepted && !a.UserCheck {
+	if t.DoneAt != nil && t.DoneBy == db.DoneByReview && a.Verdict == todobook.ReviewAccepted && !a.UserCheck {
 		plan, _, _ := s.taskTerminalPlan(ctx, t)
 		if plan.CloseTabOnAccept || plan.TerminalCleanup != "" {
 			s.sendsAccepted(ctx, t.ID, time.Now())
@@ -514,18 +515,18 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if err := restated(t, a.Verdict, decision); err != nil {
 		return "", err
 	}
-	if a.Verdict == reviewRework {
+	if a.Verdict == todobook.ReviewRework {
 		if err := deliveryverify.AuthMissingReworkError(todoDeliveryVerification(t), func() bool { return s.githubAuthReady(ctx) }, a.Note, a.Checks); err != nil {
 			return "", err
 		}
 	}
-	if a.Verdict == reviewRework && !decided {
-		if blocked, safetyCap, count := t.Supervision.reworkBlockedWithLimit(a.ReworkKind, modelLed, reworkCap); blocked {
-			return "", taskapp.ReworkCapError(t.ID, safetyCap, count, effectiveMaxReworkRounds(reworkCap), maxReworkRounds)
+	if a.Verdict == todobook.ReviewRework && !decided {
+		if blocked, safetyCap, count := t.Supervision.ReworkBlockedWithLimit(a.ReworkKind, modelLed, reworkCap); blocked {
+			return "", taskapp.ReworkCapError(t.ID, safetyCap, count, todobook.EffectiveMaxReworkRounds(reworkCap), todobook.MaxReworkRounds)
 		}
 	}
 	returned := t.Supervision != nil && slices.ContainsFunc(t.Supervision.Criteria, func(c db.TodoCriterion) bool { return c.ReturnPending })
-	if returned && a.Verdict == reviewAccepted && !a.UserCheck {
+	if returned && a.Verdict == todobook.ReviewAccepted && !a.UserCheck {
 		return "", fmt.Errorf("owner-returned criteria require owner verification; use user_check")
 	}
 	var returnedCriteria []db.TodoCriterion
@@ -542,7 +543,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		return "", err
 	}
 	verdict, note := a.Verdict, clip(a.Note, 2000)
-	if verdict == reviewRework {
+	if verdict == todobook.ReviewRework {
 		if err := s.preflightRolePipelineRework(ctx, t, note, checks, time.Now().UTC()); err != nil {
 			return "", err
 		}
@@ -552,16 +553,16 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	// #31238 keeps it out of the internal-delay consent card entirely.
 	coverPark := parkRequested && coverReg.targetID != ""
 	if parkRequested && !coverPark {
-		park.ownerDate, err = gate.Park(ctx, s.todoDB(), t.ID, park.WaitingOn, park.Evidence.Target, time.Now(), park.Until)
+		park.OwnerDate, err = gate.Park(ctx, s.todoDB(), t.ID, park.WaitingOn, park.Evidence.Target, time.Now(), park.Until)
 		if err != nil {
 			return "", err
 		}
-		if park.ownerDate {
+		if park.OwnerDate {
 			park.Evidence.NextActor = nextActorExternal
 		}
 	}
-	autonomousDelay := parkRequested && !coverPark && !park.ownerDate && internalParkDelay(park) && s.autonomousParkDelay(ctx, self, t, &park)
-	parkDelayConsent := parkRequested && !coverPark && !park.ownerDate && internalParkDelay(park) && !autonomousDelay
+	autonomousDelay := parkRequested && !coverPark && !park.OwnerDate && internalParkDelay(park) && s.autonomousParkDelay(ctx, self, t, &park)
+	parkDelayConsent := parkRequested && !coverPark && !park.OwnerDate && internalParkDelay(park) && !autonomousDelay
 	if parkDelayConsent {
 		// An internal date delay is not admitted silently. Turn this same call into a needs_user consent decision;
 		// the original park is kept on the review and appended only after the owner explicitly agrees.
@@ -569,24 +570,24 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		plan, _ := s.loadPlan(ctx, t.PlanID)
 		decision = parkDelayDecisionForLang(s.botLang(ctx), park, committedDue(t, plan, loc), loc)
 		decided = true
-		verdict = reviewNeedsUser
+		verdict = todobook.ReviewNeedsUser
 		checkSource = parkDelayCheck
 	}
-	if a.UserCheck && verdict != reviewAccepted {
+	if a.UserCheck && verdict != todobook.ReviewAccepted {
 		return "", fmt.Errorf("user_check applies to accepted only")
 	}
 	if a.UserCheck && a.Outcome == acceptance.OutcomeCannot {
 		return "", errors.New("outcome cannot is terminal and cannot request user_check; report what could not be delivered without asking for Pass")
 	}
-	closesTask := verdict == reviewCancelled || verdict == reviewAccepted && !a.UserCheck
+	closesTask := verdict == todobook.ReviewCancelled || verdict == todobook.ReviewAccepted && !a.UserCheck
 	var exempt taskCloseExempt
 	if closesTask {
 		exempt = taskCloseExempt{
-			viewers:             !background || verdict == reviewAccepted,
-			protectInteractions: background && verdict == reviewAccepted,
+			viewers:             !background || verdict == todobook.ReviewAccepted,
+			protectInteractions: background && verdict == todobook.ReviewAccepted,
 		}
 		if activityErr := s.taskCloseActivityErrorExcept(ctx, t, time.Now(), exempt); activityErr != nil {
-			if verdict == reviewCancelled && !background {
+			if verdict == todobook.ReviewCancelled && !background {
 				exempt.untouched = s.untouchedDispatch(ctx, t)
 			}
 			if exempt.untouched.SessionID == "" || s.taskCloseSnapshotErrorExcept(t, time.Now(), exempt) != nil {
@@ -627,18 +628,18 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 		return d
 	}
-	if verdict == reviewAccepted && t.Supervision != nil && t.Supervision.AutoReview != nil {
+	if verdict == todobook.ReviewAccepted && t.Supervision != nil && t.Supervision.AutoReview != nil {
 		ownerDecisionID = s.verifiedOwnerAutoReviewDecision(ctx, t, a.OwnerDeliveryDecisionID, autoTargetReviewStartedAt)
-		if err := codereview.AcceptQualityRefusal(t.Supervision.AutoReview.viewInput(t.ID, time.Now().UTC()), t.Supervision.AutoReview.Round, t.Supervision.Round, acceptDisposition(ownerDecisionID), reviewFallback); err != nil {
+		if err := codereview.AcceptQualityRefusal(t.Supervision.AutoReview.ViewInput(t.ID, time.Now().UTC()), t.Supervision.AutoReview.Round, t.Supervision.Round, acceptDisposition(ownerDecisionID), reviewFallback); err != nil {
 			return "", err
 		}
 	}
-	if verdict == reviewAccepted {
+	if verdict == todobook.ReviewAccepted {
 		if err := s.tasks.turns.CloseDeclineError(ctx, t.ID, t.DoneAt != nil); err != nil {
 			return "", err
 		}
 	}
-	restartUserCheck := t.Supervision.state(t) == reviewUserCheck && !closesTask && verdict != reviewAccepted && decisionbrief.ScheduledCheckOf(ctx) == ""
+	restartUserCheck := t.Supervision.StateOf(t) == todobook.ReviewUserCheck && !closesTask && verdict != todobook.ReviewAccepted && decisionbrief.ScheduledCheckOf(ctx) == ""
 	conclusion := conclusionInput{Outcome: cmp.Or(a.Outcome, acceptance.OutcomeDone), Reason: a.Reason, Link: a.Link, Links: a.Links, Note: note, Checks: checks}
 	var ownerDelivery *ownerResultDelivery
 	var delivery *reviewDelivery
@@ -647,12 +648,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if coverReg.targetID != "" {
 		gapDisposition = coveredByGapDisposition(gapDisposition, coverReg.target)
 	}
-	if verdict == reviewAccepted {
+	if verdict == todobook.ReviewAccepted {
 		if _, err = s.readonlyReportStage(ctx, t.ID); err != nil {
 			return "", err
 		}
 	}
-	if verdict == reviewAccepted && a.Outcome != acceptance.OutcomeCannot && !a.UserCheck && (t.DoneAt == nil || t.followUpStartFailed()) {
+	if verdict == todobook.ReviewAccepted && a.Outcome != acceptance.OutcomeCannot && !a.UserCheck && (t.DoneAt == nil || t.FollowUpStartFailed()) {
 		if ferr := s.investigationAggregateError(ctx, t, t.Supervision, a.Checks); ferr != nil {
 			s.recordCloseoutRejection(ctx, t.ID, ferr.Error(), time.Now())
 			return "", ferr
@@ -661,14 +662,14 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return "", err
 		}
 	}
-	if verdict == reviewAccepted { // delivery_gate: owner wait & criteria first, then PR/issue/deploy gate (supervise_review_delivery.go)
+	if verdict == todobook.ReviewAccepted { // delivery_gate: owner wait & criteria first, then PR/issue/deploy gate (supervise_review_delivery.go)
 		ctx = withFollowupWatchHints(ctx)
 		var staleErr error
 		stillStopped, staleErr = checkStaleAccept(ctx, s, &t, verdict, false)
 		if staleErr != nil {
 			return "", staleErr
 		}
-		if (t.DoneAt == nil || t.followUpStartFailed()) && t.Supervision != nil && t.Supervision.Waits != nil && !withdraw {
+		if (t.DoneAt == nil || t.FollowUpStartFailed()) && t.Supervision != nil && t.Supervision.Waits != nil && !withdraw {
 			w := *t.Supervision.Waits
 			return "", taskapp.OwnerWaitError(t.ID, w.Reason)
 		}
@@ -691,7 +692,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if err := s.outboundCompletionError(ctx, t.ID); err != nil {
 			return "", err
 		}
-		if (t.DoneAt == nil || t.followUpStartFailed()) && !a.UserCheck {
+		if (t.DoneAt == nil || t.FollowUpStartFailed()) && !a.UserCheck {
 			if ownerDelivery, err = s.checkOwnerResultBeforeAccept(ctx, self, t, conclusion); err != nil {
 				if a.Outcome == acceptance.OutcomeCannot && errors.Is(err, errOwnerResultNeedsReview) {
 					return "", errors.New("the owner needs this task's result: explain what could not be delivered in the original conversation, or use needs_user if the owner must decide")
@@ -705,7 +706,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			}
 		}
 	}
-	if verdict == reviewAccepted && a.Outcome != acceptance.OutcomeCannot && !withdraw && !a.UserCheck {
+	if verdict == todobook.ReviewAccepted && a.Outcome != acceptance.OutcomeCannot && !withdraw && !a.UserCheck {
 		if err := s.acceptOpenDecisionError(ctx, t); err != nil {
 			return "", err
 		}
@@ -715,7 +716,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	var pendingGuard *db.TodoReviewGuard
 	if a.UserCheck {
-		guard := delivery.guard(db.TodoReviewGuard{})
+		guard := reviewDeliveryGuard(delivery, db.TodoReviewGuard{})
 		pendingGuard = &guard
 	}
 	if a.UserCheck && t.DoneAt != nil {
@@ -731,15 +732,15 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	// use that durable receipt to release their dependents. user_check likewise persists the owner's personal verification.
 	// Dispatch-time topology is decided where the task is created, and nonterminal reviews still require an existing
 	// supervised task. Cancellation needs no such receipt ledger.
-	decisionPiece := verdict == reviewNeedsUser && t.Supervision == nil &&
+	decisionPiece := verdict == todobook.ReviewNeedsUser && t.Supervision == nil &&
 		(s.investigationDecisionPiece(ctx, self, t, decision.Reason) ||
 			decision.Headline != "" && decision.Headline != decision.Reason && s.investigationDecisionPiece(ctx, self, t, decision.Headline) ||
 			followUpDecisionPiece(s, ctx, self, t))
-	ledger := t.Supervision != nil || isMain && verdict == reviewAccepted || a.UserCheck || decisionPiece || ownerDelivery != nil
+	ledger := t.Supervision != nil || isMain && verdict == todobook.ReviewAccepted || a.UserCheck || decisionPiece || ownerDelivery != nil
 	if err := taskapp.DeferredScopeLedgerError(ledger, a.DeferredScope); err != nil {
 		return "", err
 	}
-	if t.Supervision == nil && (verdict == reviewRework || verdict == reviewNeedsUser && !decisionPiece || parkRequested) {
+	if t.Supervision == nil && (verdict == todobook.ReviewRework || verdict == todobook.ReviewNeedsUser && !decisionPiece || parkRequested) {
 		return "", fmt.Errorf("task %s is not supervised: send what is missing to its agent with agent_send, or ask the user in your answer", t.ID)
 	}
 	if parkRequested && s.agentSupervised(t) {
@@ -751,7 +752,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	parkConnections := taskapp.ParkConnections{}
 	var mrTimedRecheck bool
 	if parkRequested && coverReg.targetID == "" {
-		if e := park.Evidence; e != nil && e.PREvent != "" && githubParkPRURL(e.URL) == "" {
+		if e := park.Evidence; e != nil && e.PREvent != "" && todobook.GithubParkPRURL(e.URL) == "" {
 			host, _ := s.codeHostFor(ctx, e.URL)
 			if schedule.BareMergeRequestURL(e.URL) && (host == nil || e.PREvent == prEventTerminalOrReview) {
 				e.PREvent, mrTimedRecheck = "", true
@@ -779,7 +780,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if err != nil {
 			return "", err
 		}
-		if park.ownerDate || !internalParkDelay(park) {
+		if park.OwnerDate || !internalParkDelay(park) {
 			if err := verifyParkTarget(t, target); err != nil {
 				return "", err
 			}
@@ -794,8 +795,8 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if parkRequested && coverReg.targetID != "" {
 		park.Evidence = nil
 	}
-	reworkOverPre, _, _ := t.Supervision.reworkBlockedWithLimit(a.ReworkKind, modelLed, reworkCap)
-	mayRaiseDecision := verdict == reviewNeedsUser || verdict == reviewRework && decided && reworkOverPre
+	reworkOverPre, _, _ := t.Supervision.ReworkBlockedWithLimit(a.ReworkKind, modelLed, reworkCap)
+	mayRaiseDecision := verdict == todobook.ReviewNeedsUser || verdict == todobook.ReviewRework && decided && reworkOverPre
 	var intent decisionbrief.Intent
 	if mayRaiseDecision && !parkDelayConsent {
 		intent = decisionbrief.ReviewIntent(t.ID, decision.Headline, a.NewContext, decision.Options)
@@ -869,7 +870,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	var autoDisposition *assistantwire.AutoReviewDisposition
 	var closing *taskReviewClose
 	if closesTask {
-		closing = &taskReviewClose{reason: taskapp.ReviewCloseReason(verdict, note), accepted: verdict == reviewAccepted, exempt: exempt, ownerDelivery: ownerDelivery, expected: delivery.guard(db.TodoReviewGuard{Run: run, CoveredBy: coverReg.targetID, CoveredByScope: &db.CoveredByScopeGuard{Fingerprint: coverReg.fingerprint, RequireActiveAgent: true}})}
+		closing = &taskReviewClose{reason: taskapp.ReviewCloseReason(verdict, note), accepted: verdict == todobook.ReviewAccepted, exempt: exempt, ownerDelivery: ownerDelivery, expected: reviewDeliveryGuard(delivery, db.TodoReviewGuard{Run: run, CoveredBy: coverReg.targetID, CoveredByScope: &db.CoveredByScopeGuard{Fingerprint: coverReg.fingerprint, RequireActiveAgent: true}})}
 	}
 	if a.OwnerCancelDecisionID != "" {
 		if err := s.recordFollowUpAbandonment(ctx, self, t, strings.TrimSpace(a.OwnerCancelDecisionID)); err != nil {
@@ -883,9 +884,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	cancelWorkersGone := false
 	var staleCheckedAgents []TodoAgent
 	staleWorkersGone := false
-	if ledger && verdict == reviewCancelled {
+	if ledger && verdict == todobook.ReviewCancelled {
 		cancelCheckedAgents, cancelWorkersGone = s.checkStaleInvestigationCancelWorkers(ctx, t)
-	} else if ledger && verdict == reviewAccepted && (t.DoneAt == nil || t.followUpStartFailed()) {
+	} else if ledger && verdict == todobook.ReviewAccepted && (t.DoneAt == nil || t.FollowUpStartFailed()) {
 		staleCheckedAgents, staleWorkersGone = s.probeConfirmedStaleWorkers(ctx, t)
 	}
 	if ownerDelivery != nil && ownerDelivery.notice != nil {
@@ -894,18 +895,18 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return "", err
 		}
 	}
-	if verdict == reviewAccepted && (t.DoneAt == nil || t.followUpStartFailed()) {
+	if verdict == todobook.ReviewAccepted && (t.DoneAt == nil || t.FollowUpStartFailed()) {
 		deferredScopeAdvisory += s.reviewNextStepAdvisory(ctx, t, a.Note, a.Reason, a.DeferredScope, a.FollowUpTodoID)
 	}
 	var pipelineCommit *rolePipelineReviewCommit
 	var pipelineWrite *db.TodoRolePipelineWrite
 	pipelinePlannedVerdict := verdict
 	pipelineSkipped := false
-	if ledger && !a.UserCheck && (verdict == reviewAccepted || verdict == reviewCancelled || verdict == reviewRework) {
+	if ledger && !a.UserCheck && (verdict == todobook.ReviewAccepted || verdict == todobook.ReviewCancelled || verdict == todobook.ReviewRework) {
 		var planErr error
-		pipelineCommit, planErr = s.planRolePipelineReview(ctx, t, verdict, note, checks, "", time.Now().UTC(), verdict == reviewRework)
+		pipelineCommit, planErr = s.planRolePipelineReview(ctx, t, verdict, note, checks, "", time.Now().UTC(), verdict == todobook.ReviewRework)
 		if planErr != nil {
-			if verdict == reviewRework || pipelineCommit == nil {
+			if verdict == todobook.ReviewRework || pipelineCommit == nil {
 				return "", planErr
 			}
 			s.logf("task %s: task_review pipeline plan: %v", t.ID, planErr)
@@ -923,14 +924,14 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		var followUpErr error
 		var coverTargetErr error
 		var guard func(Todo) bool
-		if restartUserCheck || structuredDrop || selectorsResolved || a.FollowUpTodoID != "" || coverReg.targetID != "" || verdict == reviewParked || verdict == reviewAccepted || verdict == reviewCancelled {
+		if restartUserCheck || structuredDrop || selectorsResolved || a.FollowUpTodoID != "" || coverReg.targetID != "" || verdict == todobook.ReviewParked || verdict == todobook.ReviewAccepted || verdict == todobook.ReviewCancelled {
 			guard = func(cur Todo) bool {
-				curOpen = cur.DoneAt == nil || cur.followUpStartFailed()
-				if verdict == reviewAccepted && a.OwnerDeliveryDecisionID != "" && cur.Supervision != nil && cur.Supervision.AutoReview != nil {
+				curOpen = cur.DoneAt == nil || cur.FollowUpStartFailed()
+				if verdict == todobook.ReviewAccepted && a.OwnerDeliveryDecisionID != "" && cur.Supervision != nil && cur.Supervision.AutoReview != nil {
 					ownerDecisionID = s.verifiedOwnerAutoReviewDecision(ctx, cur, a.OwnerDeliveryDecisionID, cur.Supervision.AutoReview.StartedAt)
 				}
-				carryFindings = restartUserCheck && curOpen && cur.Supervision.state(cur) == reviewUserCheck &&
-					cur.Supervision.Investigation != nil && cur.Supervision.Investigation.current(cur, cur.Supervision)
+				carryFindings = restartUserCheck && curOpen && cur.Supervision.StateOf(cur) == todobook.ReviewUserCheck &&
+					cur.Supervision.Investigation != nil && cur.Supervision.Investigation.Current(cur, cur.Supervision)
 				if structuredDrop {
 					if findingErr = validateFindingDropOptions(cur, decision.Options, time.Time{}); findingErr != nil {
 						return false
@@ -968,14 +969,14 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					}
 					gapDisposition = coveredByGapDisposition(gapDisposition, target)
 				}
-				if verdict != reviewParked && verdict != reviewAccepted && verdict != reviewCancelled {
+				if verdict != todobook.ReviewParked && verdict != todobook.ReviewAccepted && verdict != todobook.ReviewCancelled {
 					return true
 				}
 				if !s.canReviewLedger(ctx, self, cur, cur.Supervision) {
 					unauthorized = true
 					return false
 				}
-				if verdict == reviewParked {
+				if verdict == todobook.ReviewParked {
 					if !parkChecked.IsZero() && (ctx.Err() != nil || !slices.EqualFunc(t.Agents, cur.Agents, sameOwnerResultAgent) ||
 						!s.taskWorkCurrent(t.ID, parkChecked) || s.tasks.starts.TaskStartOnWay(t.ID) ||
 						!parkConnections.Current(s.machineFresh, s.tasks.turns.ProofEpoch)) {
@@ -983,7 +984,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 						return false
 					}
 					parkTargetErr = verifyParkTarget(cur, target)
-					if parkTargetErr == nil && park.ownerDate {
+					if parkTargetErr == nil && park.OwnerDate {
 						_, parkTargetErr = gate.Park(ctx, s.todoDB(), cur.ID, park.WaitingOn, park.Evidence.Target, time.Now(), park.Until)
 					}
 					if parkTargetErr != nil {
@@ -991,17 +992,17 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					}
 				}
 				if park.Evidence != nil {
-					park.Evidence.SupervisorInitiated = verdict == reviewParked
+					park.Evidence.SupervisorInitiated = verdict == todobook.ReviewParked
 				}
-				if cur.DoneAt != nil && !cur.followUpStartFailed() {
+				if cur.DoneAt != nil && !cur.FollowUpStartFailed() {
 					return true
 				}
-				if verdict == reviewAccepted && !a.UserCheck &&
+				if verdict == todobook.ReviewAccepted && !a.UserCheck &&
 					(cur.InboxItem != t.InboxItem || cur.PlanID != t.PlanID || cur.Audience != t.Audience || !ownerDelivery.current(s, cur)) {
 					ownerResultChanged = true
 					return false
 				}
-				if verdict == reviewAccepted {
+				if verdict == todobook.ReviewAccepted {
 					if a.Outcome != acceptance.OutcomeCannot {
 						findingErr = s.requireMatterReport(ctx, cur)
 					}
@@ -1015,15 +1016,15 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 						return false
 					}
 				}
-				if !(verdict == reviewCancelled && (currentInvestigationCancelAllowed(cur) || staleInvestigationCancelAllowed(cur, cancelCheckedAgents, cancelWorkersGone))) {
+				if !(verdict == todobook.ReviewCancelled && (currentInvestigationCancelAllowed(cur) || staleInvestigationCancelAllowed(cur, cancelCheckedAgents, cancelWorkersGone))) {
 					findingErr = s.investigationTransitionErrorWithProbe(ctx, cur, cur.Supervision, park.Evidence, staleCheckedAgents, staleWorkersGone)
 				}
-				if findingErr == nil && verdict != reviewParked {
+				if findingErr == nil && verdict != todobook.ReviewParked {
 					var acceptedChecks []ReviewCheck
-					if verdict == reviewAccepted && a.Outcome != acceptance.OutcomeCannot {
+					if verdict == todobook.ReviewAccepted && a.Outcome != acceptance.OutcomeCannot {
 						acceptedChecks = checks
 					}
-					if verdict == reviewCancelled {
+					if verdict == todobook.ReviewCancelled {
 						findingErr = s.receivedFindingsCancelError(ctx, cur)
 					} else {
 						findingErr = s.receivedFindingsCloseError(cur, acceptedChecks)
@@ -1032,16 +1033,16 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				return findingErr == nil
 			}
 		}
-		if (delivery != nil || verdict == reviewRework) && t.Supervision != nil {
-			reviewEvidence = reviewDeliveryEvidence(ctx, s, t, verdict == reviewRework)
+		if (delivery != nil || verdict == todobook.ReviewRework) && t.Supervision != nil {
+			reviewEvidence = reviewDeliveryEvidence(ctx, s, t, verdict == todobook.ReviewRework)
 		}
-		reviewEvidence = delivery.withUncheckedPRs(reviewEvidence, time.Now().UTC())
+		reviewEvidence = delivery.WithUncheckedPRs(reviewEvidence, time.Now().UTC())
 		if closing == nil {
 			s.tasks.completionMu.Lock()
 		}
 		sg := db.TodoSupervisionGuard{Run: run, Delivery: pendingGuard}
 		if closing == nil {
-			sg.Pipeline, sg.ClearStartFailureAt = pipelineWrite, taskapp.StartFailureAt(t.failedStart(), t.DoneAt)
+			sg.Pipeline, sg.ClearStartFailureAt = pipelineWrite, taskapp.StartFailureAt(t.FailedStart(), t.DoneAt)
 			if coverReg.targetID != "" { // atomic covered_by edge + scope/agent guard
 				sg.CoveredByTarget, sg.CoveredByScope = coverReg.targetID, &db.CoveredByScopeGuard{Fingerprint: coverReg.fingerprint, RequireActiveAgent: true}
 			}
@@ -1051,8 +1052,8 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		// from an earlier round view (#33827 review P1).
 		v, ledgerChanged, err = s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
 			if rechecking {
-				pending := pendingDeliveryRecheck(v)
-				if pending == nil || pending.Key != a.DeliveryReviewKey || deliveryRecheckKey(ownerDeliveryReview(v).At, delivery) != pending.Key {
+				pending := todobook.PendingDeliveryRecheck(v)
+				if pending == nil || pending.Key != a.DeliveryReviewKey || deliveryRecheckKey(todobook.OwnerDeliveryReview(v).At, delivery) != pending.Key {
 					findingErr = db.ErrTodoDeliveryChanged
 					return false
 				}
@@ -1061,12 +1062,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				unauthorized = true
 				return false
 			}
-			if withdraw && v.State != reviewNeedsUser && v.Waits == nil {
+			if withdraw && v.State != todobook.ReviewNeedsUser && v.Waits == nil {
 				withdrawGone = true
 				return false
 			}
-			if verdict == reviewAccepted && v.AutoReview != nil {
-				in, disposition := v.AutoReview.viewInput(t.ID, time.Now().UTC()), acceptDisposition(ownerDecisionID)
+			if verdict == todobook.ReviewAccepted && v.AutoReview != nil {
+				in, disposition := v.AutoReview.ViewInput(t.ID, time.Now().UTC()), acceptDisposition(ownerDecisionID)
 				if autoReviewErr = codereview.AcceptQualityRefusal(in, v.AutoReview.Round, v.Round, disposition, reviewFallback); autoReviewErr != nil {
 					return false
 				}
@@ -1075,20 +1076,20 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					closing.expected.CheckTx = taskapp.AutoReviewAcceptTxCheck(ownerDecisionID, t.ID, t.CreatedAt, t.ReopenedAt, autoTargetReviewStartedAt, string(autoTargetReviewID), autoTargetReviewRound, autoTargetTaskRound)
 				}
 			}
-			if verdict == reviewCancelled && closing != nil {
+			if verdict == todobook.ReviewCancelled && closing != nil {
 				closing.expected.CheckTx = s.chainCancelHandoffTxCheck(closing.expected.CheckTx, t)
 			}
-			if verdict == reviewAccepted {
+			if verdict == todobook.ReviewAccepted {
 				if resumedErr = s.acceptWriteRefusal(t, curOpen, v.ResumedAt, stillStopped); resumedErr != nil {
 					return false
 				}
 			}
-			if verdict == reviewAccepted && (t.DoneAt == nil || t.followUpStartFailed()) && v.Waits != nil && !withdraw {
+			if verdict == todobook.ReviewAccepted && (t.DoneAt == nil || t.FollowUpStartFailed()) && v.Waits != nil && !withdraw {
 				w := *v.Waits
 				waiting = &w
 				return false
 			}
-			if verdict == reviewAccepted && a.Outcome != acceptance.OutcomeCannot {
+			if verdict == todobook.ReviewAccepted && a.Outcome != acceptance.OutcomeCannot {
 				gapDisposition = gapDisposition.WithDoneWhen(v.DoneWhen)
 				if gapErr := acceptedGaps.Recheck(a.Checks, note, a.Reason, gapDisposition, acceptlanding.DeclinesGap); gapErr != nil {
 					criteriaErr = gapErr
@@ -1105,33 +1106,33 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					return false
 				}
 			}
-			judgedDone = v.State == reviewPending
-			wasNeedsUser = v.state(t) == reviewNeedsUser
+			judgedDone = v.State == todobook.ReviewPending
+			wasNeedsUser = v.StateOf(t) == todobook.ReviewNeedsUser
 			if isMain && (v.Supervisor == "" || isFormerMain(s.settings(ctx), v.Supervisor) ||
-				!v.assigned() && !s.supervisionRoleOf(ctx, v.Supervisor).IsLeader() && !s.isLeaderRef(v.Supervisor)) {
+				!v.Assigned() && !s.supervisionRoleOf(ctx, v.Supervisor).IsLeader() && !s.isLeaderRef(v.Supervisor)) {
 				v.Supervisor = self // the main conversation takes over an old main conversation's task, not another conversation's
 			} else if v.Supervisor == "" {
 				v.Supervisor = t.Origin
 			}
-			if verdict == reviewRework {
-				if blocked, safetyCap, count := v.reworkBlockedWithLimit(a.ReworkKind, modelLed, reworkCap); blocked {
+			if verdict == todobook.ReviewRework {
+				if blocked, safetyCap, count := v.ReworkBlockedWithLimit(a.ReworkKind, modelLed, reworkCap); blocked {
 					if !decided || intent.Key() == "" {
 						refused, refusedSafetyCap, refusedCount = true, safetyCap, count // another rework took the last round meanwhile: nothing is written
 						return false
 					}
-					verdict, over, overSafetyCap, overCount = reviewNeedsUser, true, safetyCap, count
+					verdict, over, overSafetyCap, overCount = todobook.ReviewNeedsUser, true, safetyCap, count
 				}
 			}
-			if verdict == reviewParked {
-				renewWatch := latestParkReading(v).watchCanRenew(s.settings(ctx).WatchStall, time.Now(), park.Evidence)
+			if verdict == todobook.ReviewParked {
+				renewWatch := todobook.LatestParkReading(v).WatchCanRenew(s.settings(ctx).WatchStall, time.Now(), park.Evidence)
 				if coverPark {
 					// A covered-by park has no clock/evidence reading streak or re-park budget: its end is the target's
 					// terminal state. Count consecutive parks only for the review record.
 					park.Count = 1
-					if prev := v.parking(); prev != nil {
+					if prev := v.Parking(); prev != nil {
 						park.Count = prev.Parks + 1
 					}
-				} else if prev := v.parking(); prev != nil && prev.WaitReading == nil && !renewWatch && !reminderOnlyPark(park.Evidence) {
+				} else if prev := v.Parking(); prev != nil && prev.WaitReading == nil && !renewWatch && !todobook.ReminderOnlyPark(park.Evidence) {
 					// An active pre-upgrade park has no comparable reading. Keep its old
 					// budget until it ends; the next park establishes the first fingerprint.
 					if prev.Parks > reparkLimitForPolicy(modelLed) {
@@ -1140,33 +1141,33 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					}
 					park.Count = max(1, prev.Parks) + 1
 				} else {
-					waitReading, waitProgressErr = v.nextParkReading(park, checks, renewWatch)
+					waitReading, waitProgressErr = v.NextParkReading(park, checks, renewWatch)
 					if waitProgressErr != nil {
 						return false
 					}
-					park.Count, park.waitReading = waitReading.Count, waitReading
+					park.Count, park.WaitReading = waitReading.Count, waitReading
 				}
 			}
 			r := TaskReview{Link: validWebURL(a.Link), Links: append([]visualLink(nil), a.Links...), At: time.Now().UTC(), Verdict: verdict, Checks: checks, Note: note, Reason: a.Reason, UserCheck: a.UserCheck, By: roundbind.ScheduledCheckReviewBy(decisionbrief.ScheduledCheckOf(ctx)),
 				DeferredScope: a.DeferredScope, FollowUpTodoID: a.FollowUpTodoID, FollowUpMode: a.FollowUpMode, WithdrewNeedsUser: withdraw, Cannot: a.Outcome == acceptance.OutcomeCannot, VerifiedDelivery: delivery, DeliveryVerification: reviewEvidence, AutoReviewDisposition: autoDisposition, EvidenceDetail: strings.TrimSpace(acceptedGaps.SkippedNote())}
-			if verdict == reviewAccepted && (t.DoneAt == nil || t.followUpStartFailed()) {
-				r.UnconfirmedOwnerInstructions = v.unconfirmedOwnerInstructions(t.Agents)
+			if verdict == todobook.ReviewAccepted && (t.DoneAt == nil || t.FollowUpStartFailed()) {
+				r.UnconfirmedOwnerInstructions = v.UnconfirmedOwnerInstructions(t.Agents)
 			}
 			if r.UserCheck {
 				r.Reason, r.Link = strings.TrimSpace(a.Reason), validWebURL(a.Link)
 			}
 			reviewedAt = r.At
-			if carryFindings && (verdict == reviewNeedsUser || verdict == reviewParked) {
+			if carryFindings && (verdict == todobook.ReviewNeedsUser || verdict == todobook.ReviewParked) {
 				v.Investigation.RestartAt = reviewedAt
 			}
-			v.applyChecks(checks, r.At, "supervisor:"+self)
-			if verdict == reviewNeedsUser {
+			v.ApplyChecks(checks, r.At, "supervisor:"+self)
+			if verdict == todobook.ReviewNeedsUser {
 				r.DecisionKey = intent.Key()
 				r.WhyOwner, r.Headline, r.Reason, r.EvidenceDetail, r.Recommend = decision.WhyOwner, decision.Headline, decision.Reason, decision.EvidenceDetail, decision.Recommend
 				r.VisualEvidence = decision.VisualEvidence.Clone()
 				r.Options, r.CostOfWaiting, r.CanWait = decision.Options, decision.CostOfWaiting, held
 				if parkDelayConsent {
-					r.ParkDelay = &parkDelayState{Reason: park.Reason, Until: park.Until, WaitingOn: park.WaitingOn, Evidence: park.Evidence.clone(), Supervisor: self}
+					r.ParkDelay = &parkDelayState{Reason: park.Reason, Until: park.Until, WaitingOn: park.WaitingOn, Evidence: park.Evidence.Clone(), Supervisor: self}
 				}
 				if !findingDrop && !deadline.IsZero() {
 					at := deadline.UTC()
@@ -1177,8 +1178,8 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					r.Reversible = &rev
 				}
 			}
-			if verdict == reviewRework {
-				round, stalled := v.applyReworkAccounting(a.ReworkKind)
+			if verdict == todobook.ReviewRework {
+				round, stalled := v.ApplyReworkAccounting(a.ReworkKind)
 				r.Round, r.ReworkKind, r.StalledReworkRounds, r.QualityDefect = round, a.ReworkKind, stalled, a.QualityDefect
 				if pipelineCommit == nil || !pipelineCommit.Plan.Sync.Rerouted && !pipelineCommit.Plan.Sync.ReadOnlyBlocked {
 					r.Delivery = assistantwire.ManualRework{Attempt: randomHex(12), State: assistantwire.ReworkNotSent}
@@ -1188,14 +1189,14 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				pipelineWrite.Pipeline = nil
 				pipelineSkipped = true
 			}
-			if verdict == reviewParked {
+			if verdict == todobook.ReviewParked {
 				r.Reason, r.Until, r.WaitingOn, r.Parks = park.Reason, park.Until, park.WaitingOn, park.Count
 				r.WaitReading = waitReading
 				if park.Evidence != nil {
-					r.Evidence = park.Evidence.clone()
+					r.Evidence = park.Evidence.Clone()
 					r.Evidence.RecordedBy = self
 					if r.Evidence.WakeOn != nil {
-						r.Evidence.WakeOn.After(v.lastParkWakeOn())
+						r.Evidence.WakeOn.After(v.LastParkWakeOn())
 					}
 				} else if coverPark {
 					// The covered-by wait is bound to the target task; persist a lightweight kind marker so readers
@@ -1208,21 +1209,21 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				r.SupersededReason = supersededReason
 			}
 			v.State, v.Waits = verdict, nil // reviewed: the supervisor answered what the judge found
-			if verdict == reviewAccepted || verdict == reviewCancelled {
+			if verdict == todobook.ReviewAccepted || verdict == todobook.ReviewCancelled {
 				v.ResumedAt = nil
 			}
 			v.FollowedUpAt = &r.At
-			if verdict == reviewAccepted && a.UserCheck {
-				v.State = reviewUserCheck
+			if verdict == todobook.ReviewAccepted && a.UserCheck {
+				v.State = todobook.ReviewUserCheck
 			}
-			if priorReply != nil && verdict == reviewNeedsUser {
-				v.State = reviewPending
+			if priorReply != nil && verdict == todobook.ReviewNeedsUser {
+				v.State = todobook.ReviewPending
 			}
 			v.Reviews = append(v.Reviews, r)
-			if verdict == reviewNeedsUser && len(preparedVisual) > 0 {
-				v.decisionAskKey = r.At.UTC().Format(time.RFC3339Nano)
+			if verdict == todobook.ReviewNeedsUser && len(preparedVisual) > 0 {
+				v.DecisionAskKey = r.At.UTC().Format(time.RFC3339Nano)
 				for i, p := range preparedVisual {
-					v.decisionImages = append(v.decisionImages, db.DecisionImageInput{Position: i, Mime: p.mime, Name: p.name, Data: p.data})
+					v.DecisionImages = append(v.DecisionImages, db.DecisionImageInput{Position: i, Mime: p.mime, Name: p.name, Data: p.data})
 				}
 			}
 			return true
@@ -1279,14 +1280,14 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				s.todosChanged(ctx)
 				pipelineErr = s.finishRolePipelineReviewCommit(context.WithoutCancel(ctx), t, pipelineCommit, saved)
 			}
-		} else if !a.UserCheck && (verdict == reviewAccepted || verdict == reviewCancelled || verdict == reviewRework) {
+		} else if !a.UserCheck && (verdict == todobook.ReviewAccepted || verdict == todobook.ReviewCancelled || verdict == todobook.ReviewRework) {
 			pipelineSync, pipelineErr = s.syncRolePipelineTaskReviewRequest(ctx, t, verdict, note, checks, "", reviewedAt)
 		}
-		if pipelineErr == nil && verdict == reviewRework && pipelineCommit.Plan.Sync.Rerouted && !pipelineSync.Rerouted {
+		if pipelineErr == nil && verdict == todobook.ReviewRework && pipelineCommit.Plan.Sync.Rerouted && !pipelineSync.Rerouted {
 			pipelineErr = errors.New("the collaboration pipeline changed before the rework could be applied; retry task_review")
 		}
 		if pipelineErr != nil {
-			if verdict == reviewRework {
+			if verdict == todobook.ReviewRework {
 				return "", fmt.Errorf("recorded rework round %d, but the collaboration pipeline reroute failed: %v; the rework was not sent to the read-only reviewer. Retry task_review or finish the pipeline rework before continuing", v.Round, pipelineErr)
 			}
 			s.logf("task %s: task_review pipeline sync: %v", t.ID, pipelineErr)
@@ -1308,7 +1309,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		return "", criteriaErr
 	}
 	if refused {
-		return "", taskapp.ReworkCapError(t.ID, refusedSafetyCap, refusedCount, effectiveMaxReworkRounds(reworkCap), maxReworkRounds)
+		return "", taskapp.ReworkCapError(t.ID, refusedSafetyCap, refusedCount, todobook.EffectiveMaxReworkRounds(reworkCap), todobook.MaxReworkRounds)
 	}
 	if waitProgressErr != nil {
 		return "", waitProgressErr
@@ -1316,7 +1317,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if parks > 0 {
 		return "", taskapp.ReparkError(t.ID, parks)
 	}
-	if closing == nil && (coverReg.targetID != "" || t.failedStart()) {
+	if closing == nil && (coverReg.targetID != "" || t.FailedStart()) {
 		if cur, ok := s.todoNow(t.ID); ok {
 			t = cur
 		}
@@ -1335,16 +1336,16 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 		t, _ = s.todoNow(t.ID)
 	}
-	if v.AutoReview != nil && v.AutoReview.State == autoRunning && (verdict != reviewAccepted || !v.AutoReview.StartedAt.IsZero()) {
+	if v.AutoReview != nil && v.AutoReview.State == todobook.AutoRunning && (verdict != todobook.ReviewAccepted || !v.AutoReview.StartedAt.IsZero()) {
 		s.endAutoReview(ctx, t.ID, v.AutoReview.ID, reviewEnd{cancelled: codereview.WhyDecided})
 	}
-	if a.Verdict == reviewRework { // after the judge's done, a wrong "done" in the work stats (agents_work_wrong_done.go)
+	if a.Verdict == todobook.ReviewRework { // after the judge's done, a wrong "done" in the work stats (agents_work_wrong_done.go)
 		s.workEvent("", "", reviewReworkEvent, map[string]any{"todo": t.ID, "judged_done": judgedDone})
 	}
-	if verdict != reviewAccepted { // by the reviewer's model and effort; an acceptance once it closed the task (below)
+	if verdict != todobook.ReviewAccepted { // by the reviewer's model and effort; an acceptance once it closed the task (below)
 		s.taskReviewed(ctx, self, t.ID, verdict, a.ReworkKind, v)
 	}
-	if verdict == reviewRework || verdict == reviewNeedsUser || a.UserCheck || a.Outcome == acceptance.OutcomeCannot {
+	if verdict == todobook.ReviewRework || verdict == todobook.ReviewNeedsUser || a.UserCheck || a.Outcome == acceptance.OutcomeCannot {
 		s.setTaskStageKind(ctx, t.ID, "unverified", "", "", false)
 	}
 	releaseExecuteWakeTodo(s, t.ID)
@@ -1355,7 +1356,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	for _, k := range []string{sigAcceptanceRecheck, supervisequeue.SigReview, sigReviewNudge, sigIdle, supervisequeue.SigUnjudged, sigOutageRecovery, sigNeedsYou, sigStalled, sigNoProgress, sigAllStopped, sigTimedOut, sigOrphaned, sigRecovered, sigOverdue, sigEstimateDue, sigRecheck, sigUndecidable, sigDeliveryHold, sigOwnerCannot, sigParkedDue, sigCardlessWait, sigFailed, sigStuck, sigStuckEscalated} {
 		keys = append(keys, t.ID+"|"+k)
 	}
-	if verdict == reviewAccepted || verdict == reviewCancelled {
+	if verdict == todobook.ReviewAccepted || verdict == todobook.ReviewCancelled {
 		// Closed: a decision that ended a parking has nothing left to move. A review that leaves the task open, parking
 		// it again included, does not say its supervisor heard of the decision: that waits for its message (decidedPark).
 		keys = append(keys, t.ID+"|"+sigParkDecided)
@@ -1369,45 +1370,45 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	forgetPendingLocked(s, keys...)
 	s.forgetSupervisePendingPrefix(extPrefix)
 	b.mu.Unlock()
-	if verdict == reviewAccepted || verdict == reviewCancelled {
+	if verdict == todobook.ReviewAccepted || verdict == todobook.ReviewCancelled {
 		s.tasks.turns.RecordDirective(ctx, t.ID, supervisequeue.TurnAgent{}, reviewedAt) // a verdict is on the whole task
 		_ = s.retractSupervisedTurnSignals(ctx, t.ID, supervisequeue.DirectiveRetraction(supervisequeue.TurnAgent{}, reviewedAt))
-	} else if verdict == reviewRework {
+	} else if verdict == todobook.ReviewRework {
 		// Retract pre-review queued/pending signals at review time without stamping a future
 		// directive cutoff until the supervisor dispatches an actual instruction via agent_send.
 		_ = s.retractSupervisedTurnSignals(ctx, t.ID, supervisequeue.DirectiveRetraction(supervisequeue.TurnAgent{}, reviewedAt))
 	}
 	dismissFor := self
-	if verdict == reviewAccepted || verdict == reviewCancelled {
+	if verdict == todobook.ReviewAccepted || verdict == todobook.ReviewCancelled {
 		dismissFor = ""
 	}
 	s.dismissAgentSendReplyWaitsForTodo(dismissFor, t.ID, time.Now(), t.Agents...)
 	s.resetBackgroundBreakerForTodo(t.ID)
 	// How it ended against what was asked (task_brief_result.go): each criterion of the brief, as scope changes left them.
 	var result *briefs.BriefResult
-	if verdict == reviewAccepted || verdict == reviewCancelled {
+	if verdict == todobook.ReviewAccepted || verdict == todobook.ReviewCancelled {
 		result = s.recordBriefResult(ctx, t, checks, a.AlsoDone, "", verdict)
 	}
 	body := reviewFeedBody{Title: t.Title, Verdict: verdict, Round: v.Round, Note: note, Checks: checks, Result: result, SupersededReason: supersededReason}
-	if verdict == reviewRework {
+	if verdict == todobook.ReviewRework {
 		body.ReworkKind = a.ReworkKind
 	}
-	if verdict == reviewParked { // what it waits for is what the line says; an older app shows it as the note
+	if verdict == todobook.ReviewParked { // what it waits for is what the line says; an older app shows it as the note
 		body.Note, body.Until, body.WaitingOn = cmp.Or(note, park.Reason), park.Until, park.WaitingOn
 	}
 	if background { // it took no turn of t.Origin: the apps may draw this entry there as the only word of it
 		body.By = reviewByBackground
 	}
 	_, _ = s.appendFeedAt(ctx, cmp.Or(t.Origin, v.Supervisor), feedReview, t.ID, body, time.Now())
-	if wasNeedsUser && !(verdict == reviewNeedsUser && priorReply != nil) {
+	if wasNeedsUser && !(verdict == todobook.ReviewNeedsUser && priorReply != nil) {
 		// Supersede and clear any previous pending needs_user card across clients before posting any replacement card (#13112).
 		s.supersedeDecision(ctx, t.ID, supersededReason)
-	} else if verdict != reviewNeedsUser && verdict != reviewAccepted {
+	} else if verdict != todobook.ReviewNeedsUser && verdict != todobook.ReviewAccepted {
 		s.supersedeDecision(ctx, t.ID, supersededReason) // the review moved on: a decision still waiting on the owner is over (conclusion.go)
 	}
 	switch verdict {
-	case reviewAccepted, reviewCancelled:
-		if verdict == reviewAccepted && a.UserCheck {
+	case todobook.ReviewAccepted, todobook.ReviewCancelled:
+		if verdict == todobook.ReviewAccepted && a.UserCheck {
 			s.reports().Drop(t.ID)
 			s.supersedeDecision(ctx, t.ID, "")
 			s.sendsAccepted(ctx, t.ID, time.Now())
@@ -1432,8 +1433,8 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		acceptedHere := false
 		if t.DoneAt == nil || t.StartError != "" {
 			if t.DoneAt == nil {
-				acceptedHere = closed && verdict == reviewAccepted
-				if closed && verdict == reviewAccepted { // accepted and closed (availability_supervision.go)
+				acceptedHere = closed && verdict == todobook.ReviewAccepted
+				if closed && verdict == todobook.ReviewAccepted { // accepted and closed (availability_supervision.go)
 					s.taskReviewed(ctx, self, t.ID, verdict, a.ReworkKind, v)
 				}
 				// A failed start was closed already: its review clears the error without inventing completion effects.
@@ -1444,14 +1445,14 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					s.reports().Drop(t.ID)
 				case closed && ownerDelivery.messageID() != "":
 					s.reports().Drop(t.ID) // the checked reply or the committed notice carries this task's result
-					if verdict == reviewAccepted && !withdraw {
+					if verdict == todobook.ReviewAccepted && !withdraw {
 						cur := t
 						if latest, ok := s.todoNow(t.ID); ok {
 							cur = latest
 						}
 						s.deliverOwnerResultToOrigin(ctx, cur, ownerDelivery, conclusion, reviewedAt)
 					}
-				case closed && ledger && verdict == reviewAccepted:
+				case closed && ledger && verdict == todobook.ReviewAccepted:
 					keepOff := s.pushOwnerAccepted(ctx, self, t, note, a.Reason)
 					if ch, _ := s.taskOriginChannel(t); ch != channel.Feishu {
 						conclusion.KeepOffChat = keepOff
@@ -1467,13 +1468,13 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				}
 			}
 		}
-		if verdict == reviewAccepted {
+		if verdict == todobook.ReviewAccepted {
 			s.sendsAccepted(ctx, t.ID, time.Now()) // what was sent its agent before is answered: closed already, too (#7539)
 		}
 		s.clearDriftCheck(t.ID)
 		s.tasks.turns.ClearPlaceholder(ctx, t.ID, true)
 		backlogHint := s.supervisorBacklogHint(ctx, self, t.ID)
-		if verdict == reviewCancelled {
+		if verdict == todobook.ReviewCancelled {
 			s.oneShot.RevokeTodo(t.ID)
 			settleCancelledTask(ctx, s, t, self, note)
 			return fmt.Sprintf("Task %s is cancelled and closed; its Agent conversations stay usable. They will be stopped and "+
@@ -1499,7 +1500,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		verifiedBySup := false
 		if withdraw {
 			s.todoPushOver(t.ID) // the next push about the to-do may ring again; nothing new goes out now
-		} else if ledger && verdict == reviewAccepted {
+		} else if ledger && verdict == todobook.ReviewAccepted {
 			// Checked by the supervisor: its "Please verify" is passed, not left for the owner to press (#3240).
 			if ok, err := s.verifyBySupervisor(ctx, t.ID); err != nil {
 				s.logf("task %s: supervisor verify: %v", t.ID, err)
@@ -1508,7 +1509,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			}
 		}
 		return supervisepure.AcceptedReviewReply(t.ID, against+acceptedGaps.SkippedNote(), withdraw, verifiedBySup, acceptedHere && ownerDelivery != nil, carded), nil
-	case reviewNeedsUser:
+	case todobook.ReviewNeedsUser:
 		if priorReply != nil {
 			choice, err := s.keepPriorDecisionReply(ctx, t, decision, priorReply, reviewedAt)
 			if err != nil {
@@ -1574,7 +1575,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 		waitBacklogHint := ""
 		if !background {
-			waitBacklogHint = s.supervisorBacklogHintOnWait(ctx, self, t.ID, reviewNeedsUser)
+			waitBacklogHint = s.supervisorBacklogHintOnWait(ctx, self, t.ID, todobook.ReviewNeedsUser)
 		}
 		briefingOn, pushNotice := false, ""
 		if held {
@@ -1588,13 +1589,13 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 		return supervisepure.NeedsUserReviewReply(t.ID, deadlineStr, supervisepure.NoDefaultReason(ownerWaits, permconfirm.NoDefaultReason(decision.Options, decision.Recommend, decision.WhyOwner)), directionwake.NoWaitReason(notHeld, decisionDeadline, !acceptance.NeverDefault(decision.WhyOwner) && grantsByPress(decision.Options, decision.Recommend)), waitBacklogHint, visualNotice,
 			reversible, grantsByPress(decision.Options, decision.Recommend), ownerWaits, over, overSafetyCap, held, briefingOn, heldMainTold, pushNotice, carded, conclusion.Recommend != "", background,
-			overCount, reworkCap, maxTotalReworkRounds), nil
-	case reviewParked:
+			overCount, reworkCap, todobook.MaxTotalReworkRounds), nil
+	case todobook.ReviewParked:
 		if !ledgerChanged {
 			return "", errors.New("task changed before parking was recorded; review it again")
 		}
 		s.dropPendingSignals(t.ID, truth.Unattended)
-		if p := v.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
+		if p := v.Parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {
 			s.logf("task %s: watch parked at %s until %s", t.ID, p.At.Format(time.RFC3339Nano), p.Until.Format(time.RFC3339Nano))
 			s.startParkWatchSweep(context.WithoutCancel(ctx), time.Now().UTC())
 		} else if p != nil && p.Evidence != nil && p.Evidence.WakeOn != nil {
@@ -1621,10 +1622,10 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			}
 		}
 		if !background {
-			ans += s.supervisorBacklogHintOnWait(ctx, self, t.ID, reviewParked)
+			ans += s.supervisorBacklogHintOnWait(ctx, self, t.ID, todobook.ReviewParked)
 		}
 		ans += s.tasks.sendFailures.ParkWarning(self, time.Now(), s.location(ctx))
-		if park.Evidence.isScheduledRecheck() {
+		if park.Evidence.IsScheduledRecheck() {
 			return parkwatch.RecheckAnswer(t.ID, park.Until, assistantwire.WaitRecheckParked, ans), nil
 		}
 		return ans, nil
@@ -1632,8 +1633,8 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	s.clearBacklogHintForTask(self, t.ID)
 	if pipelineSync.Rerouted || pipelineSync.ReadOnlyBlocked {
 		reason := "routed to the collaboration pipeline's writable producing stage"
-		stalled := v.stalledReworkRounds()
-		return reworkescalation.Reply(v.Round, reworkCap, maxTotalReworkRounds, reason, a.ReworkKind, stalled, modelLed), nil
+		stalled := v.StalledReworkRoundsOf()
+		return reworkescalation.Reply(v.Round, reworkCap, todobook.MaxTotalReworkRounds, reason, a.ReworkKind, stalled, modelLed), nil
 	}
 	// The task's origin still owns delivery. Attribute an owner-only refusal to the supervisor who tried this rework.
 	deliveryCtx := context.WithValue(ctx, reworkReviewerKey{}, beginResumeReview(self))
@@ -1701,10 +1702,10 @@ func (s *Service) ReworkEmit(ctx context.Context, d map[string]any) {
 
 func (s *Service) ReworkOwner(ctx context.Context, id, reason string) error {
 	_, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
-		if v.State == reviewNeedsUser {
+		if v.State == todobook.ReviewNeedsUser {
 			return false
 		}
-		v.State, v.Waits = reviewNeedsUser, nil
+		v.State, v.Waits = todobook.ReviewNeedsUser, nil
 		return true
 	})
 	if err == nil {
@@ -1718,7 +1719,7 @@ func withdrawNeedsUserError(t Todo, self string, isMain bool) error {
 	if t.Supervision != nil {
 		sup = t.Supervision.Supervisor
 	}
-	return taskapp.WithdrawNeedsUserError(t.ID, t.Supervision != nil, isMain, sup, self, t.DoneAt != nil, t.Supervision.state(t), t.Supervision != nil && t.Supervision.Waits != nil)
+	return taskapp.WithdrawNeedsUserError(t.ID, t.Supervision != nil, isMain, sup, self, t.DoneAt != nil, t.Supervision.StateOf(t), t.Supervision != nil && t.Supervision.Waits != nil)
 }
 
 // followUpDecisionPiece permits an authorized supervisor of an ordinary supervised parent to open needs_user on a linked child.
@@ -1729,7 +1730,7 @@ func followUpDecisionPiece(s *Service, ctx context.Context, self string, child T
 	for _, parentID := range taskapp.LinkedParentIDs(child.PartOf, child.After) {
 		parent, ok := s.todoNow(parentID)
 		if taskapp.FollowUpDecisionPieceAllowed(ok, parent.DoneAt != nil,
-			parent.Supervision != nil && !parent.Supervision.Investigation.unreportedEmpty(), parent.Supervision != nil,
+			parent.Supervision != nil && !parent.Supervision.Investigation.UnreportedEmpty(), parent.Supervision != nil,
 			ok && s.canReviewLedger(ctx, self, parent, parent.Supervision), false, false, parentID != child.ID) {
 			return true
 		}
@@ -1742,11 +1743,11 @@ func (s *Service) requireMatterReport(ctx context.Context, t Todo) error {
 	if err != nil {
 		return err
 	}
-	declared := t.Supervision != nil && !t.Supervision.Investigation.unreportedEmpty()
+	declared := t.Supervision != nil && !t.Supervision.Investigation.UnreportedEmpty()
 	if !declared && stage.Readonly && taskapp.AllWorkersConfirmedNoReportChannel(stage.NoReportChannelSessions, len(t.Agents), func(i int) (bool, bool, bool, string, string) {
 		a := t.Agents[i]
 		failed := a.StartError != ""
-		return a.active() && !failed, a.ReleasedAt != nil && a.DismissedAt == nil && !failed, a.Source == sourceReview, s.canonical(a.MachineID), a.SessionID
+		return a.Active() && !failed, a.ReleasedAt != nil && a.DismissedAt == nil && !failed, a.Source == todobook.SourceReview, s.canonical(a.MachineID), a.SessionID
 	}) {
 		return nil
 	}
@@ -1771,11 +1772,11 @@ func (s *Service) acceptMatterStep(ctx context.Context, cur Todo, disposition ac
 	if !ok {
 		return db.ErrTodoNotFound
 	}
-	if root.DoneAt != nil || root.Cancelled() || root.isConcern() || isAskTodo(root.ID) || isOutsideDecisionTodo(root.ID) || effectiveTodoItemType(root, false) == db.ItemTypePersonal {
+	if root.DoneAt != nil || root.Cancelled() || root.IsConcern() || isAskTodo(root.ID) || isOutsideDecisionTodo(root.ID) || effectiveTodoItemType(root, false) == db.ItemTypePersonal {
 		return nil
 	}
 	open := func(t Todo) bool {
-		return !ancestors[t.ID] && (t.DoneAt == nil && t.StartError == "" || t.followUpStartFailed()) && !t.Cancelled() && !t.isConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) && t.ItemType != db.ItemTypePersonal
+		return !ancestors[t.ID] && (t.DoneAt == nil && t.StartError == "" || t.FollowUpStartFailed()) && !t.Cancelled() && !t.IsConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) && t.ItemType != db.ItemTypePersonal
 	}
 	// A named follow-up is a deliberate commitment. An unnamed sibling
 	// needs evidence of work, a bounded wait or a real pending decision.
@@ -1783,22 +1784,22 @@ func (s *Service) acceptMatterStep(ctx context.Context, cur Todo, disposition ac
 		if !open(t) {
 			return false
 		}
-		if p := t.Supervision.parking(); p != nil {
+		if p := t.Supervision.Parking(); p != nil {
 			if p.WaitingOn == parkCoveredBy {
 				_, err := s.validateCoveredByTarget(t.ID, t.CoveredBy)
 				return err == nil && t.CoveredBy != cur.ID
 			}
 			return p.Until.After(time.Now())
 		}
-		state := t.Supervision.state(t)
-		if state == reviewNeedsUser || state == reviewUserCheck {
+		state := t.Supervision.StateOf(t)
+		if state == todobook.ReviewNeedsUser || state == todobook.ReviewUserCheck {
 			a, ok := s.accept.Ask(t.ID)
 			return cardlessPendingAsk(t, a, ok) && a.RecheckAt.IsZero() && !ownerDecisionReturned(t.Supervision) && !a.Ended(taskFacts(t), "")
 		}
-		return todoHasActiveAgent(t) || t.PlanID != "" || t.Supervision != nil && t.Supervision.Supervisor != "" && (state == "working" || state == reviewPending || state == reviewRework)
+		return todobook.TodoHasActiveAgent(t) || t.PlanID != "" || t.Supervision != nil && t.Supervision.Supervisor != "" && (state == "working" || state == todobook.ReviewPending || state == todobook.ReviewRework)
 	}
 	followUp, _ := s.todoNow(disposition.FollowUpID())
-	carried := covered || disposition.FollowUpKnown() && open(followUp) || root.StartError == "" && todoHasActiveAgent(root)
+	carried := covered || disposition.FollowUpKnown() && open(followUp) || root.StartError == "" && todobook.TodoHasActiveAgent(root)
 	for id := range ancestors {
 		carried = carried || slices.ContainsFunc(s.realPartOfChildren(Todo{ID: id}), active)
 	}
@@ -1812,13 +1813,13 @@ func validateFollowUpDisposition(s *Service, parent Todo, followUpID, mode strin
 	linked := ok && gate.Linked(parent.ID, parent.PartOf, followUp.PartOf, followUp.After)
 	ask, hasAsk := s.accept.Ask(followUp.ID)
 	validDecision := ok && hasAsk && ask.IsDecision() && !ask.Superseded && !ask.Stale(taskFacts(followUp))
-	fState := followUp.Supervision.state(followUp)
-	hasOpenDecision := validDecision && followUp.DoneAt == nil && fState == reviewNeedsUser && ask.Open(taskFacts(followUp)) && ask.RecheckAt.IsZero() && !ownerDecisionReturned(followUp.Supervision)
+	fState := followUp.Supervision.StateOf(followUp)
+	hasOpenDecision := validDecision && followUp.DoneAt == nil && fState == todobook.ReviewNeedsUser && ask.Open(taskFacts(followUp)) && ask.RecheckAt.IsZero() && !ownerDecisionReturned(followUp.Supervision)
 	hasAnsweredDecision := validDecision && !ask.AcceptedAt.IsZero() && !ask.ByAssistant && !ask.BySupervisor
-	hasActiveAgent := ok && slices.ContainsFunc(followUp.Agents, func(a TodoAgent) bool { return a.active() })
+	hasActiveAgent := ok && slices.ContainsFunc(followUp.Agents, func(a TodoAgent) bool { return a.Active() })
 	hasActiveSup := ok && followUp.DoneAt == nil && followUp.Supervision != nil && followUp.Supervision.Supervisor != "" && taskapp.IsActiveSupervisionState(fState)
 	hasSchedule := ok && taskapp.HasScheduleTime(followUp.RemindAt, followUp.DueAt, followUp.DueDate, followUp.SomedayUntil)
-	hasPark := ok && followUp.Supervision != nil && fState == reviewParked && followUp.Supervision.parking() != nil
+	hasPark := ok && followUp.Supervision != nil && fState == todobook.ReviewParked && followUp.Supervision.Parking() != nil
 	return followUp, taskapp.ValidateFollowUpDisposition(mode, parent.ID, followUpID, ok, linked,
 		ok && followUp.DoneAt != nil, ok && followUp.Cancelled(), ok && followUp.StartError != "",
 		hasOpenDecision, hasAnsweredDecision, hasActiveAgent, ok && followUp.PlanID != "", hasActiveSup, hasSchedule, hasPark)
@@ -1875,7 +1876,7 @@ func (s *Service) commitReviewedTodo(ctx context.Context, id string, close *task
 	allowStaleCancel := ledger == nil && !close.accepted
 	var cancelChecked, staleChecked []TodoAgent
 	var cancelGone, staleGone bool
-	if pre, ok := s.todoNow(id); ok && (pre.DoneAt == nil || pre.followUpStartFailed()) {
+	if pre, ok := s.todoNow(id); ok && (pre.DoneAt == nil || pre.FollowUpStartFailed()) {
 		if allowStaleCancel {
 			cancelChecked, cancelGone = s.checkStaleInvestigationCancelWorkers(ctx, pre)
 		} else {
@@ -1883,7 +1884,7 @@ func (s *Service) commitReviewedTodo(ctx context.Context, id string, close *task
 		}
 	}
 	s.todos.writing.Lock()
-	if current, ok := s.todoNow(id); ok && (current.DoneAt == nil || current.followUpStartFailed()) {
+	if current, ok := s.todoNow(id); ok && (current.DoneAt == nil || current.FollowUpStartFailed()) {
 		if err := s.reviewInvestigationCloseErrorLocked(ctx, current, allowStaleCancel, cancelChecked, cancelGone, staleChecked, staleGone); err != nil {
 			s.todos.writing.Unlock()
 			return nil, err
@@ -1899,7 +1900,7 @@ func (s *Service) commitReviewedTodo(ctx context.Context, id string, close *task
 
 func (s *Service) reviewInvestigationCloseErrorLocked(ctx context.Context, t Todo, allowStaleCancellation bool, cancelChecked []TodoAgent, cancelGone bool, staleChecked []TodoAgent, staleGone bool) error {
 	if allowStaleCancellation {
-		if t.Supervision == nil || t.Supervision.Investigation.unreportedEmpty() || currentInvestigationCancelAllowed(t) || staleInvestigationCancelAllowed(t, cancelChecked, cancelGone) {
+		if t.Supervision == nil || t.Supervision.Investigation.UnreportedEmpty() || currentInvestigationCancelAllowed(t) || staleInvestigationCancelAllowed(t, cancelChecked, cancelGone) {
 			return s.receivedFindingsCancelError(ctx, t)
 		}
 	}
@@ -1926,7 +1927,7 @@ func (s *Service) reviewDoneTodoLocked(ctx context.Context, id string, close *ta
 	if err := guard(); err != nil {
 		return nil, nil, err
 	}
-	if t, ok := s.todoNow(id); ok && t.isConcern() {
+	if t, ok := s.todoNow(id); ok && t.IsConcern() {
 		return nil, nil, nil // only its report closes a concern (concerns.go)
 	}
 	now := time.Now().UTC()
@@ -1946,7 +1947,7 @@ func (s *Service) reviewDoneTodoLocked(ctx context.Context, id string, close *ta
 	if persisted {
 		var review *db.TodoSupervisionRow
 		if ledger != nil {
-			r := ledger.row(id)
+			r := ledger.Row(id)
 			review = &r
 		}
 		r, ok, err := st.ReviewTodo(ctx, id, close.reason, close.accepted, now, review, notice, close.expected, guard)
@@ -1965,7 +1966,7 @@ func (s *Service) reviewDoneTodoLocked(ctx context.Context, id string, close *ta
 		row = db.TodoRow{ID: t.ID, Title: t.Title, Notes: t.Notes, CreatedAt: t.CreatedAt, Origin: t.Origin, PlanID: t.PlanID,
 			ReopenedAt: t.ReopenedAt}
 		reviewClose(&row, close.reason, close.accepted, now)
-		t.keepPlan(&row)
+		t.KeepPlan(&row)
 		if close.expected.CoveredBy != "" {
 			row.CoveredBy = close.expected.CoveredBy
 		}
@@ -1985,9 +1986,9 @@ func (s *Service) reviewDoneTodoLocked(ctx context.Context, id string, close *ta
 		if t.DoneAt == nil || t.StartError != "" || s.supervisionDB() != nil {
 			before = copyTodoLocked(t) // its agents as they worked on it, before done releases them
 			if ledger != nil {
-				next := ledger.clone()
+				next := ledger.Clone()
 				if t.Supervision != nil {
-					next.Progress = t.Supervision.clone().Progress
+					next.Progress = t.Supervision.Clone().Progress
 				}
 				t.Supervision = next
 			}
@@ -2009,7 +2010,7 @@ func (s *Service) reviewDoneTodoLocked(ctx context.Context, id string, close *ta
 			s.broadcastFeedItem(ctx, notice.Conversation, feedwindow.FeedItemOfRow(*notice))
 		}
 		s.todoRowSet(ctx, doneKeys)
-		if before.failedStart() {
+		if before.FailedStart() {
 			s.republishTodoPlan(ctx, before)
 		}
 		s.afterReviewClose(ctx, before, row, close.accepted)
@@ -2030,7 +2031,7 @@ func (s *Service) afterReviewClose(ctx context.Context, before Todo, row db.Todo
 	id, reason := row.ID, row.DoneReason
 	s.clearDriftCheck(id)
 	// Recording an outcome and telling the planning conversation belong to a newly closed open task, not a failed start.
-	if before.DoneAt == nil || before.followUpStartFailed() {
+	if before.DoneAt == nil || before.FollowUpStartFailed() {
 		s.todoPushOver(id) // closed: nothing about it waits on the owner any more
 		if accepted && row.DoneAt != nil {
 			s.goRecordTaskOutcome(before, *row.DoneAt)
@@ -2052,7 +2053,7 @@ func (s *Service) afterReviewClose(ctx context.Context, before Todo, row db.Todo
 			go s.taskEndedNotice(context.WithoutCancel(ctx), t, accepted, reason)
 		}
 	}
-	if row.DoneAt != nil && (before.DoneAt == nil || before.failedStart()) {
+	if row.DoneAt != nil && (before.DoneAt == nil || before.FailedStart()) {
 		s.evaluateTodoAfterDependents(ctx, id)
 		s.evaluateParentCloseoutForChild(ctx, id)
 	}
@@ -2180,7 +2181,7 @@ func (s *Service) resumeStoppedTaskAgent(ctx context.Context, t Todo, c proto.Se
 // as a plain approval (two options: go ahead or not).
 func restated(t Todo, verdict string, d reviewDecision) error {
 	v := t.Supervision
-	if verdict != reviewNeedsUser || v == nil || len(v.Reviews) == 0 {
+	if verdict != todobook.ReviewNeedsUser || v == nil || len(v.Reviews) == 0 {
 		return nil
 	}
 	prev := v.Reviews[len(v.Reviews)-1]

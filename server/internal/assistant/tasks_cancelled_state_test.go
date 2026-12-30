@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -25,7 +26,7 @@ func TestTaskStateDistinguishesCancelledFromDone(t *testing.T) {
 		{"cancelled_at timestamp", Todo{ID: "t_stamp", DoneAt: &done, CancelledAt: &done, Origin: "conv1"}},
 		// DoneBy is a review, so only the supervision verdict makes this one cancelled: exercises that operand alone.
 		{"supervision cancel verdict", Todo{ID: "t_ledger", DoneAt: &done, DoneBy: db.DoneByReview,
-			Supervision: &Supervision{State: reviewCancelled}, Origin: "conv1"}},
+			Supervision: &Supervision{State: todobook.ReviewCancelled}, Origin: "conv1"}},
 	}
 	for _, c := range cancelledCases {
 		if !c.todo.Cancelled() {
@@ -46,7 +47,7 @@ func TestTaskStateDistinguishesCancelledFromDone(t *testing.T) {
 	}{
 		{"hub auto-completed", Todo{ID: "t_auto", DoneAt: &done, DoneBy: db.DoneByAuto, Origin: "conv1"}},
 		{"closed by a review acceptance", Todo{ID: "t_review", DoneAt: &done, DoneBy: db.DoneByReview,
-			Supervision: &Supervision{State: reviewAccepted}, Origin: "conv1"}},
+			Supervision: &Supervision{State: todobook.ReviewAccepted}, Origin: "conv1"}},
 		{"finished by the user by hand", Todo{ID: "t_user", DoneAt: &done, Origin: "conv1"}},
 	}
 	for _, c := range doneCases {
@@ -79,7 +80,7 @@ func TestReopenedAndRefinishedTaskReadsAsDone(t *testing.T) {
 
 	// A task cancelled again after the reopen gets a fresh marker, which wins and reads as cancelled once more.
 	recancelled := Todo{ID: "t_recancel", DoneAt: &done, DoneBy: db.DoneByCancelled,
-		Supervision: &Supervision{State: reviewCancelled}, Origin: "conv1"}
+		Supervision: &Supervision{State: todobook.ReviewCancelled}, Origin: "conv1"}
 	if got := taskState(recancelled, nil); got != "cancelled" {
 		t.Fatalf("a re-cancelled task reads as %q, want cancelled", got)
 	}

@@ -15,19 +15,20 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
 func legacyOwnerPark(t *testing.T, s *Service, id string) TaskReview {
 	t.Helper()
-	seedLegacyPark(t, s, id, "Whether to publish the prepared update", parkOwnerPriority, "7d")
-	return *todoNow(s, id).Supervision.parking()
+	seedLegacyPark(t, s, id, "Whether to publish the prepared update", todobook.ParkOwnerPriority, "7d")
+	return *todoNow(s, id).Supervision.Parking()
 }
 
 func requireLegacyNeedsYou(t *testing.T, s *Service, id string) Todo {
 	t.Helper()
 	cur := todoNow(s, id)
-	if cur.DoneAt != nil || cur.Supervision.State != reviewNeedsUser || cur.Supervision.Parked != nil {
+	if cur.DoneAt != nil || cur.Supervision.State != todobook.ReviewNeedsUser || cur.Supervision.Parked != nil {
 		t.Fatalf("legacy owner choice is still hidden or was closed: %+v", cur)
 	}
 	if tr := triageTodo(listedTodo{Todo: cur}, noSessions, time.Now(), time.Time{}, time.UTC, false); tr.Section != triageWaiting {
@@ -40,7 +41,7 @@ func legacyPastQuestion(t *testing.T, s *Service, id string, reversible bool) ac
 	t.Helper()
 	ctx := context.Background()
 	args := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
-		"verdict": reviewNeedsUser, "why_owner": "only_owner_knows", "reason": "Which rollout should be used?",
+		"verdict": todobook.ReviewNeedsUser, "why_owner": "only_owner_knows", "reason": "Which rollout should be used?",
 		"recommend": "Option A", "cost_of_waiting": "The rollout stays pending",
 		"options": []map[string]string{
 			{"label": "Option A", "leads_to": "Use the first prepared version"},
@@ -139,11 +140,11 @@ func TestLegacyOwnerPriorityRestatementBuildsARealDecision(t *testing.T) {
 	before := legacyOwnerPark(t, s, task.ID)
 	s.superviseWatch(ctx, time.Now())
 	requireLegacyNeedsYou(t, s, task.ID)
-	if _, err := reviewErr(s, task.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": reviewNeedsUser, "reason": before.Reason}); err == nil {
+	if _, err := reviewErr(s, task.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": todobook.ReviewNeedsUser, "reason": before.Reason}); err == nil {
 		t.Fatal("migration weakened admission to let an incomplete new decision through")
 	}
 	args := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
-		"verdict": reviewNeedsUser, "why_owner": whyVisible, "reason": before.Reason,
+		"verdict": todobook.ReviewNeedsUser, "why_owner": whyVisible, "reason": before.Reason,
 		"recommend": "Keep private", "cost_of_waiting": "The prepared update stays unpublished",
 		"options": []map[string]string{
 			{"label": "Keep private", "leads_to": "Leave the update unpublished"},
@@ -237,8 +238,8 @@ func TestLegacyOwnerPriorityCannotAnswerSupersededCard(t *testing.T) {
 }
 
 func TestLegacyOwnerVerificationStillEligible(t *testing.T) {
-	task := Todo{Supervision: &Supervision{State: reviewNeedsUser, Reviews: []TaskReview{{
-		Verdict: reviewParked, WaitingOn: parkOwnerPriority,
+	task := Todo{Supervision: &Supervision{State: todobook.ReviewNeedsUser, Reviews: []TaskReview{{
+		Verdict: todobook.ReviewParked, WaitingOn: todobook.ParkOwnerPriority,
 	}}}}
 	for _, conclusion := range []bool{false, true} {
 		a := acceptance.Ask{AskedAt: time.Now(), Conclusion: conclusion, Outcome: acceptance.OutcomeDone}
@@ -295,18 +296,18 @@ func checkLegacyOwnerPriorityAcrossRestart(t *testing.T, when string, deliverBef
 	}
 	again.superviseWatch(ctx, time.Now())
 	cur := todoNow(again, task.ID)
-	if cur.Supervision.State == reviewNeedsUser || cur.Supervision.State == reviewParked || cur.DoneAt != nil {
+	if cur.Supervision.State == todobook.ReviewNeedsUser || cur.Supervision.State == todobook.ReviewParked || cur.DoneAt != nil {
 		t.Fatalf("a real stored owner answer was lost or re-asked: %+v", cur.Supervision)
 	}
 	decisions, err := database.DB.ListTodoDecisions(ctx, task.ID, false)
-	r := cur.Supervision.decidedPark()
+	r := cur.Supervision.DecidedPark()
 	if err != nil || len(decisions) != 1 || r == nil || r.Decided != decisions[0].ID {
 		t.Fatalf("missing or duplicated owner decision: %+v, review %+v, %v", decisions, r, err)
 	}
 	again.sendDigest(ctx)
 	pending := pendingKinds(again, task.ID)
 	after := decisionsTold(hub)
-	r = todoNow(again, task.ID).Supervision.decidedPark()
+	r = todoNow(again, task.ID).Supervision.DecidedPark()
 	if len(pending) != 0 || before+after != 1 || r == nil || r.DecidedTold.IsZero() {
 		t.Fatalf("park decision across restart: %d messages before, %d after, pending %v, review %+v", before, after, pending, r)
 	}
@@ -321,7 +322,7 @@ func TestLegacyOwnerPriorityRetriesWritesAndReloads(t *testing.T) {
 	database.down.Store(true)
 	s.superviseWatch(ctx, time.Now())
 	cur := todoNow(s, task.ID)
-	if cur.Supervision.State != reviewParked || !cur.Supervision.Reviews[0].RestateAt.IsZero() || len(pendingKinds(s, task.ID)) != 0 {
+	if cur.Supervision.State != todobook.ReviewParked || !cur.Supervision.Reviews[0].RestateAt.IsZero() || len(pendingKinds(s, task.ID)) != 0 {
 		t.Fatal("a failed migration published its state or consumed its restatement")
 	}
 	database.down.Store(false)
@@ -357,7 +358,7 @@ func TestLegacyOwnerPriorityWaitsForDecisionLookupRecovery(t *testing.T) {
 	legacyOwnerPark(t, s, task.ID)
 	database.down.Store(true)
 	s.superviseWatch(ctx, time.Now())
-	if cur := todoNow(s, task.ID); cur.Supervision.State != reviewParked || !cur.Supervision.Reviews[0].RestateAt.IsZero() {
+	if cur := todoNow(s, task.ID); cur.Supervision.State != todobook.ReviewParked || !cur.Supervision.Reviews[0].RestateAt.IsZero() {
 		t.Fatal("migration guessed that no owner answer existed after its lookup failed")
 	}
 	database.down.Store(false)
@@ -373,7 +374,7 @@ func TestLegacyOwnerPriorityDoesNotRestateUnknownStoredAnswer(t *testing.T) {
 	legacyOwnerPark(t, s, task.ID)
 	// A restart between migration and restatement; the owner row committed before its park-end write.
 	if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
-		v.State = reviewNeedsUser
+		v.State = todobook.ReviewNeedsUser
 		return true
 	}); err != nil {
 		t.Fatal(err)
@@ -392,7 +393,7 @@ func TestLegacyOwnerPriorityDoesNotRestateUnknownStoredAnswer(t *testing.T) {
 	database.down.Store(false)
 	s.superviseWatch(ctx, time.Now().Add(12*time.Minute))
 	cur = todoNow(s, task.ID)
-	if cur.Supervision.State == reviewNeedsUser || cur.Supervision.decidedPark() == nil ||
+	if cur.Supervision.State == todobook.ReviewNeedsUser || cur.Supervision.DecidedPark() == nil ||
 		!slices.Equal(pendingKinds(s, task.ID), []string{sigParkDecided}) {
 		t.Fatalf("the stored answer did not win after lookup recovery: %+v, signals %v", cur.Supervision, pendingKinds(s, task.ID))
 	}
@@ -416,7 +417,7 @@ func TestLegacyOwnerPrioritySourceAuthority(t *testing.T) {
 			s.superviseWatch(ctx, time.Now())
 			cur := todoNow(s, task.ID)
 			owner := source == db.DecisionManual || source == db.DecisionCard || source == db.DecisionThread
-			if (cur.Supervision.State != reviewNeedsUser) != owner {
+			if (cur.Supervision.State != todobook.ReviewNeedsUser) != owner {
 				t.Fatalf("source %s changed the owner-wait authority: %+v", source, cur.Supervision)
 			}
 		})
@@ -424,7 +425,7 @@ func TestLegacyOwnerPrioritySourceAuthority(t *testing.T) {
 }
 
 func TestLegacyOwnerOtherWaitsAndClosedTasksStayUnchanged(t *testing.T) {
-	for _, kind := range []string{parkSomeoneElse, parkExternalEvent, parkDate, "closed", "newer review"} {
+	for _, kind := range []string{todobook.ParkSomeoneElse, todobook.ParkExternalEvent, parkDate, "closed", "newer review"} {
 		t.Run(kind, func(t *testing.T) {
 			s, _, task := newSupervisedServiceOn(t, taskRecoveryDatabase(t))
 			holdDigest(s)

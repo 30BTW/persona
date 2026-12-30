@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -355,7 +356,7 @@ func TestQuietConclusionPostsNoCard(t *testing.T) {
 	s, f, todo, posts, _ := conclusionService(t, false)
 	pushQuietFor(t, s, true)
 	waitsForReview(t, s, f, todo.ID, "查了，对方接口不对外开放，直连做不了。")
-	waitFor(t, "the review state", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+	waitFor(t, "the review state", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 	before := len(posts())
 	if before != 0 {
 		t.Fatalf("progress cards with the switch on:\n%s", strings.Join(posts(), "\n---\n"))

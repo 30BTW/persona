@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"net/http"
 	"net/http/httptest"
@@ -606,7 +607,7 @@ func TestSideHandoverLivenessOnNonHubComputer(t *testing.T) {
 		Supervision: &Supervision{
 			Supervisor:       "side-box",
 			SupervisorSource: "explicit",
-			State:            reviewPending,
+			State:            todobook.ReviewPending,
 			UpdatedAt:        reviewStart,
 		},
 	}

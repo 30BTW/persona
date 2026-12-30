@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -21,7 +22,7 @@ func ownerInstructionTask(t *testing.T) (*Service, *fakeHub, Todo, time.Time) {
 	agentTurn(s, f, proto.StatusDone, "The original result.", 0)
 	waitFor(t, "the task to await review", func() bool {
 		cur := todoNow(s, todo.ID)
-		return cur.Supervision != nil && cur.Supervision.State == reviewPending
+		return cur.Supervision != nil && cur.Supervision.State == todobook.ReviewPending
 	})
 	linked := todoNow(s, todo.ID).Agents[0].LinkedAt
 	at := time.Now().UTC()
@@ -49,56 +50,11 @@ func ownerReportItem(at time.Time, text string) proto.Item {
 	return proto.Item{Role: "assistant", Kind: proto.KindText, Text: text, TS: at}
 }
 
-func TestOwnerInstructionKeepsLatestPerSession(t *testing.T) {
-	v := &Supervision{}
-	first := time.Now().UTC()
-	second := first.Add(-time.Minute)
-	long := strings.Repeat("x", ownerInstructionExcerptMax+50)
-	if !v.recordOwnerInstruction("box", "s1", assistantwire.OwnerInputApp, "m1", "first", first) ||
-		!v.recordOwnerInstruction("box", "s1", assistantwire.OwnerInputApp, "m2", long, second) ||
-		!v.recordOwnerInstruction("box", "s2", assistantwire.OwnerInputApp, "m3", "other session", first) {
-		t.Fatal("owner instructions were not recorded")
-	}
-	failSupervisionIf(t, len(v.OwnerWork) != 2, "owner work = %+v", v.OwnerWork)
-	work := v.ownerSessionWork("box", "s1")
-	if work == nil || work.Instruction == nil || work.Instruction.Excerpt != long[:ownerInstructionExcerptMax]+"…" ||
-		!work.Instruction.At.Equal(second) || work.Instruction.Source != assistantwire.OwnerInputApp ||
-		work.Instruction.ClientMsgID != "m2" || !work.Instruction.NeedsReport {
-		t.Fatalf("latest clipped instruction = %+v", work)
-	}
-	other := v.ownerSessionWork("box", "s2")
-	failSupervisionIf(t, other == nil || other.Instruction == nil || other.Instruction.Excerpt != "other session", "other session = %+v", other)
-}
-
-func TestOwnerInstructionRedeliveryDoesNotRearmAfterAssignment(t *testing.T) {
-	for _, tc := range []struct {
-		name, source, clientMsgID string
-		redeliveredAt             time.Time
-	}{
-		{name: "app message id", source: assistantwire.OwnerInputApp, clientMsgID: "m1"},
-		{name: "app without an id", source: assistantwire.OwnerInputApp},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			v := &Supervision{}
-			at := time.Now().UTC()
-			failSupervisionIf(t, !v.recordOwnerInstruction("box", "s1", tc.source, tc.clientMsgID, "Keep the check open.", at), "owner instruction was not recorded")
-			failSupervisionIf(t, !v.recordAssignment("box", "s1", at.Add(time.Minute)), "Persona assignment was not recorded")
-			redeliveredAt := at
-			if tc.clientMsgID != "" {
-				redeliveredAt = at.Add(-time.Hour)
-			}
-			failSupervisionIf(t, v.recordOwnerInstruction("box", "s1", tc.source, tc.clientMsgID, "Keep the check open.", redeliveredAt), "a redelivery of the superseded instruction rearmed the guard")
-			work := v.ownerSessionWork("box", "s1")
-			failSupervisionIf(t, work == nil || work.Instruction == nil || work.Instruction.NeedsReport, "redelivery changed the superseded instruction: %+v", work)
-		})
-	}
-}
-
 func acceptOwnerInstructionTask(t *testing.T, s *Service, todo Todo, extra map[string]any) (string, error) {
 	t.Helper()
 	fields := map[string]any{
 		"todo_id": todo.ID,
-		"verdict": reviewAccepted,
+		"verdict": todobook.ReviewAccepted,
 		"note":    "Verified against the owner's instruction.",
 		"checks":  completeReviewChecks(todoNow(s, todo.ID)),
 	}
@@ -122,13 +78,13 @@ func TestOwnerInstructionMissingTranscriptDoesNotBlockAuthorizedAcceptance(t *te
 	}
 	got := todoNow(s, todo.ID)
 	review := triageLatestReview(got.Supervision)
-	failSupervisionIf(t, got.DoneAt == nil || review == nil || review.Verdict != reviewAccepted || review.UnconfirmedOwnerInstructions != 1, "acceptance did not record the missing evidence: %+v", got.Supervision)
+	failSupervisionIf(t, got.DoneAt == nil || review == nil || review.Verdict != todobook.ReviewAccepted || review.UnconfirmedOwnerInstructions != 1, "acceptance did not record the missing evidence: %+v", got.Supervision)
 }
 
 func TestOwnerInstructionUsesAssignmentOrderAcrossClockSkew(t *testing.T) {
 	s, _, todo, at := ownerInstructionTask(t)
 	s.notePersonaAssignment(context.Background(), "box", "s1", at.Add(time.Minute))
-	if work := todoNow(s, todo.ID).Supervision.ownerSessionWork("box", "s1"); work == nil || work.AssignedAt.IsZero() {
+	if work := todoNow(s, todo.ID).Supervision.OwnerSessionWork("box", "s1"); work == nil || work.AssignedAt.IsZero() {
 		t.Fatalf("prior Persona assignment was not recorded: %+v", work)
 	}
 
@@ -138,12 +94,12 @@ func TestOwnerInstructionUsesAssignmentOrderAcrossClockSkew(t *testing.T) {
 	s.todos.todos[todo.ID].Agents[0].LinkedAt = at.Add(24 * time.Hour)
 	s.todos.mu.Unlock()
 	s.noteOwnerInstruction(context.Background(), SessionRef{MachineID: "box", SessionID: "s1"}, "Keep the migration check open.", assistantwire.OwnerInputApp, "owner-message-clock-skew", at)
-	if work := todoNow(s, todo.ID).Supervision.ownerSessionWork("box", "s1"); work == nil || work.Instruction == nil || !work.Instruction.NeedsReport {
+	if work := todoNow(s, todo.ID).Supervision.OwnerSessionWork("box", "s1"); work == nil || work.Instruction == nil || !work.Instruction.NeedsReport {
 		t.Fatalf("owner instruction after assignment did not require a report: %+v", work)
 	}
 
 	s.notePersonaAssignment(context.Background(), "box", "s1", at.Add(2*time.Minute))
-	if work := todoNow(s, todo.ID).Supervision.ownerSessionWork("box", "s1"); work == nil || work.Instruction == nil || work.Instruction.NeedsReport {
+	if work := todoNow(s, todo.ID).Supervision.OwnerSessionWork("box", "s1"); work == nil || work.Instruction == nil || work.Instruction.NeedsReport {
 		t.Fatalf("later Persona assignment did not clear the report requirement: %+v", work)
 	}
 	if _, err := acceptOwnerInstructionTask(t, s, todo, nil); err != nil {
@@ -160,7 +116,7 @@ func TestOwnerInstructionScopeUpdateUsesCriteriaGuard(t *testing.T) {
 		t.Fatalf("scope update: %v", err)
 	}
 	cur := todoNow(s, todo.ID)
-	work := cur.Supervision.ownerSessionWork("box", "s1")
+	work := cur.Supervision.OwnerSessionWork("box", "s1")
 	failSupervisionIf(t, work == nil || !work.AssignedAt.After(at), "scope update did not record a newer Persona assignment: %+v", work)
 	if _, err := acceptOwnerInstructionTask(t, s, todo, map[string]any{"checks": completeReviewChecks(cur)[:2]}); err == nil ||
 		!strings.Contains(err.Error(), "has no check") {
@@ -178,7 +134,7 @@ func TestOwnerInstructionUserCheckIsExplicitOwnerConfirmation(t *testing.T) {
 		!strings.Contains(res, "user_check") {
 		t.Fatalf("explicit owner verification was refused: %s %v", res, err)
 	}
-	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.State != reviewUserCheck {
+	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.State != todobook.ReviewUserCheck {
 		t.Fatalf("owner confirmation did not keep the task for the owner: %+v", got.Supervision)
 	}
 }
@@ -208,11 +164,11 @@ func TestOwnerInstructionIgnoresUnverifiedInput(t *testing.T) {
 	agentTurn(s, f, proto.StatusDone, ownerReport("not_done", "still working", ""), 0)
 	waitFor(t, "the task to await review", func() bool {
 		cur := todoNow(s, todo.ID)
-		return cur.Supervision != nil && cur.Supervision.State == reviewPending
+		return cur.Supervision != nil && cur.Supervision.State == todobook.ReviewPending
 	})
 	linked := todoNow(s, todo.ID).Agents[0].LinkedAt
 	s.noteOwnerInstruction(context.Background(), SessionRef{MachineID: "box", SessionID: "s1"}, "This is a generated note.", "", "", linked.Add(time.Second))
-	if work := todoNow(s, todo.ID).Supervision.ownerSessionWork("box", "s1"); work != nil && work.Instruction != nil {
+	if work := todoNow(s, todo.ID).Supervision.OwnerSessionWork("box", "s1"); work != nil && work.Instruction != nil {
 		t.Fatalf("unverified input was recorded as owner-authored: %+v", work.Instruction)
 	}
 }
@@ -224,7 +180,7 @@ func TestOwnerInstructionSurvivesRestart(t *testing.T) {
 	agentTurn(s, f, proto.StatusDone, "No later report.", 0)
 	waitFor(t, "the task to await review", func() bool {
 		cur := todoNow(s, todo.ID)
-		return cur.Supervision != nil && cur.Supervision.State == reviewPending
+		return cur.Supervision != nil && cur.Supervision.State == todobook.ReviewPending
 	})
 	at := todoNow(s, todo.ID).Agents[0].LinkedAt.Add(time.Second)
 	text := "Keep the owner's migration check open."
@@ -233,7 +189,7 @@ func TestOwnerInstructionSurvivesRestart(t *testing.T) {
 	reloaded := newServiceOn(t, f, database)
 	reloaded.id = s.id
 	requireSupervisionOK(t, reloaded.ensureTodosLoaded(context.Background()))
-	work := todoNow(reloaded, todo.ID).Supervision.ownerSessionWork("box", "s1")
+	work := todoNow(reloaded, todo.ID).Supervision.OwnerSessionWork("box", "s1")
 	failSupervisionIf(t, work == nil || work.Instruction == nil || !work.Instruction.NeedsReport || work.Instruction.Excerpt != text || work.Instruction.Source != assistantwire.OwnerInputApp, "owner instruction did not survive restart: %+v", work)
 }
 
@@ -249,20 +205,4 @@ func TestTodoSupervisionPersistsOwnerWork(t *testing.T) {
 	requireSupervisionOK(t, database.PutTodoSupervision(ctx, db.TodoSupervisionRow{TodoID: "owner-work", Supervisor: "conv1", Reviews: json.RawMessage("[]"), OwnerWork: raw, UpdatedAt: now}))
 	rows, err := database.ListTodoSupervision(ctx)
 	failSupervisionIf(t, err != nil || len(rows) != 1 || !strings.Contains(string(rows[0].OwnerWork), "keep this instruction"), "owner work after reload: %+v (%v)", rows, err)
-}
-
-// Only the owner's own app proves the owner wrote the text (#22055): the Agent-message route is open to every full
-// device, so what it delivers is not an owner instruction, and neither is an older hub's "terminal" for that route.
-func TestOnlyTheAppsSendIsAnOwnerInstruction(t *testing.T) {
-	for _, source := range []string{assistantwire.InputAgentMessage, assistantwire.OwnerInputTerminal, "", "runtime", "user"} {
-		v := &Supervision{}
-		if v.recordOwnerInstruction("box", "s1", source, "m1", "Park the check.", time.Now().UTC()) {
-			t.Errorf("source %q was recorded as an owner instruction", source)
-		}
-		if len(v.OwnerWork) != 0 {
-			t.Errorf("source %q left owner work %+v", source, v.OwnerWork)
-		}
-	}
-	v := &Supervision{}
-	failSupervisionIf(t, !v.recordOwnerInstruction("box", "s1", assistantwire.OwnerInputApp, "m1", "Park the check.", time.Now().UTC()), "the app's own send was not recorded")
 }

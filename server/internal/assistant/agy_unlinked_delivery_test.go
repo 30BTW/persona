@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"strings"
 	"testing"
@@ -36,8 +37,8 @@ func TestAgyUnlinkedRelayUsesFinalRecipientAndCurrentInventory(t *testing.T) {
 				t.Fatalf("judge: %+v, %v", check, err)
 			}
 			if kind == sigNeedsUserExternalInfo {
-				todo.Supervision = todo.Supervision.clone()
-				todo.Supervision.State = reviewNeedsUser
+				todo.Supervision = todo.Supervision.Clone()
+				todo.Supervision.State = todobook.ReviewNeedsUser
 				pane.MachineID = "box"
 				s.tasks.turns.Take(ctx, todo.ID, todo.ReopenedAt, pane, nil, turns.TurnClose{}, false, todo.CreatedAt, turns.Done, "", "", nil)
 			}
@@ -79,7 +80,7 @@ func TestAgyUnlinkedRelayUsesFinalRecipientAndCurrentInventory(t *testing.T) {
 				t.Fatalf("redelivery kept the old candidate: %s", got)
 			}
 			f.setSessions("box", pane, candidate)
-			todo.Supervision = todo.Supervision.clone()
+			todo.Supervision = todo.Supervision.Clone()
 			todo.Supervision.Supervisor = "health-lead"
 			todo.Supervision.SupervisorSource = "explicit"
 			putTodo(s, todo)

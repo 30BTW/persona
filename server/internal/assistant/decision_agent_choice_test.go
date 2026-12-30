@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -27,7 +28,7 @@ func TestAgentDecisionExactChoiceSettlesWithoutSupervisor(t *testing.T) {
 			agentChoiceMessage(t, s, ref, letter)
 			got := askOf(s, todo.ID)
 			if got.AgentReply == nil || got.DueAt.IsZero() || got.AcceptedAt.IsZero() || got.ByDefault ||
-				!got.AgentReply.ToldAt.IsZero() || todoNow(s, todo.ID).Supervision.State == reviewNeedsUser {
+				!got.AgentReply.ToldAt.IsZero() || todoNow(s, todo.ID).Supervision.State == todobook.ReviewNeedsUser {
 				t.Fatalf("the exact choice still needs a supervisor: %+v", got)
 			}
 			index := int(letter[0] - 'A')
@@ -82,7 +83,7 @@ func TestAgentDecisionExactLabelSettlesAfterEarlierUnclearReply(t *testing.T) {
 			if got := askOf(s, todo.ID); got.AcceptedAt.IsZero() || got.Chosen != label || got.ByDefault {
 				t.Fatalf("a later exact label did not settle the decision: %+v", got)
 			}
-			if todoNow(s, todo.ID).Supervision.State == reviewNeedsUser {
+			if todoNow(s, todo.ID).Supervision.State == todobook.ReviewNeedsUser {
 				t.Fatal("the later exact label still waits for a supervisor")
 			}
 		})
@@ -96,7 +97,7 @@ func TestAgentDecisionUnclearTextDoesNotChoose(t *testing.T) {
 			a := askOf(s, todo.ID)
 			agentChoiceMessage(t, s, SessionRef{MachineID: a.MachineID, SessionID: a.SessionID}, text)
 			if got := askOf(s, todo.ID); got.AgentReply == nil || got.DueAt.IsZero() || !got.AcceptedAt.IsZero() ||
-				got.Chosen != "" || got.ByDefault || todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+				got.Chosen != "" || got.ByDefault || todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 				t.Fatalf("unclear text was guessed or left the default enabled: %+v", got)
 			}
 		})
@@ -117,7 +118,7 @@ func TestAgentDecisionWriteFailureKeepsTheAskPaused(t *testing.T) {
 	a := askOf(s, todo.ID)
 	agentChoiceMessage(t, s, SessionRef{MachineID: a.MachineID, SessionID: a.SessionID}, "B")
 	if got := askOf(s, todo.ID); got.AgentReply == nil || got.DueAt.IsZero() || !got.AcceptedAt.IsZero() || got.ByDefault ||
-		todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
+		todoNow(s, todo.ID).Supervision.State != todobook.ReviewNeedsUser {
 		t.Fatalf("a failed decision write ended the ask: %+v", got)
 	}
 	if rows, err := database.ListTodoDecisions(context.Background(), todo.ID, true); err != nil || len(rows) != 0 {

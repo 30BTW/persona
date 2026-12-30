@@ -8,6 +8,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 )
 
 func TestTaskFollowupOnlyRecordsConfirmedSupervisorSends(t *testing.T) {
@@ -38,11 +40,11 @@ func TestTaskFollowupOnlyRecordsConfirmedSupervisorSends(t *testing.T) {
 				if !got.UpdatedAt.Equal(todo.Supervision.UpdatedAt) || !got.PendingSince.Equal(*todo.Supervision.PendingSince) {
 					t.Fatal("a send changed the review round or its age")
 				}
-				restored := supervisionFromRow(got.row(todo.ID))
+				restored := todobook.SupervisionFromRow(got.Row(todo.ID))
 				if restored.FollowedUpAt == nil || !restored.FollowedUpAt.Equal(*got.FollowedUpAt) {
 					t.Fatal("follow-up did not survive the persisted row")
 				}
-				if got.clone().FollowedUpAt == got.FollowedUpAt {
+				if got.Clone().FollowedUpAt == got.FollowedUpAt {
 					t.Fatal("snapshot shares its mutable follow-up pointer")
 				}
 			}

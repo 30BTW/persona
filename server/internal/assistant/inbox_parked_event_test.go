@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -17,8 +18,8 @@ func TestInboxParkedEventWakesSupervisorWithoutStartingWorker(t *testing.T) {
 	holdDigest(s)
 	agent := task.Agents[0]
 	f.setSessions(agent.MachineID, proto.Session{MachineID: agent.MachineID, SessionID: agent.SessionID, Status: proto.StatusIdle, State: proto.StateIdle}, proto.Session{MachineID: agent.MachineID, SessionID: "conv1", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle})
-	task.Supervision.State = reviewParked
-	task.Supervision.Reviews = append(task.Supervision.Reviews, TaskReview{At: time.Now().Add(-time.Minute), Verdict: reviewParked, WaitingOn: parkExternalEvent})
+	task.Supervision.State = todobook.ReviewParked
+	task.Supervision.Reviews = append(task.Supervision.Reviews, TaskReview{At: time.Now().Add(-time.Minute), Verdict: todobook.ReviewParked, WaitingOn: todobook.ParkExternalEvent})
 	s.todos.mu.Lock()
 	s.todos.todos[task.ID].Supervision = task.Supervision
 	s.todos.mu.Unlock()
@@ -35,7 +36,7 @@ func TestInboxParkedEventWakesSupervisorWithoutStartingWorker(t *testing.T) {
 	if len(sentToAgent(f)) != before {
 		t.Fatal("parked worker was started before supervisor verification")
 	}
-	if todoNow(s, task.ID).Supervision.parking() == nil {
+	if todoNow(s, task.ID).Supervision.Parking() == nil {
 		t.Fatal("notification itself ended parking")
 	}
 }
@@ -58,15 +59,15 @@ func TestMutedInboxOnlyExactWaitWakesSupervisor(t *testing.T) {
 			object := "https://release.example.org/tickets/42"
 			agent := task.Agents[0]
 			f.setSessions(agent.MachineID, proto.Session{MachineID: agent.MachineID, SessionID: agent.SessionID, Status: proto.StatusIdle, State: proto.StateIdle}, proto.Session{MachineID: agent.MachineID, SessionID: "conv1", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle})
-			task.Supervision.State = reviewParked
-			task.Supervision.Reviews = append(task.Supervision.Reviews, TaskReview{At: at, Verdict: reviewParked, WaitingOn: parkExternalEvent, Evidence: &ParkEvidence{Kind: parkExternalEvent, URL: object}})
+			task.Supervision.State = todobook.ReviewParked
+			task.Supervision.Reviews = append(task.Supervision.Reviews, TaskReview{At: at, Verdict: todobook.ReviewParked, WaitingOn: todobook.ParkExternalEvent, Evidence: &ParkEvidence{Kind: todobook.ParkExternalEvent, URL: object}})
 			if scenario == "ordinary registered link" {
 				task.Supervision.State, task.Supervision.Reviews = "", nil
 				task.PRURL = linkedPRURL
 			}
 			if scenario == "runtime wait" {
 				task.Supervision.State, task.Supervision.Reviews = "", nil
-				task.Phase, task.runtimeAt = assistantwire.TaskPhaseWaiting, at
+				task.Phase, task.RuntimeAt = assistantwire.TaskPhaseWaiting, at
 				task.WaitState = &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Ref: object}}
 			}
 			s.todos.mu.Lock()
@@ -116,7 +117,7 @@ func TestMutedInboxOnlyExactWaitWakesSupervisor(t *testing.T) {
 				if it.NowKey() != NowDoneMuted {
 					t.Fatal("exception reopened an ordinary muted notification")
 				}
-				if scenario == "exact" && todoNow(s, task.ID).Supervision.parking() == nil {
+				if scenario == "exact" && todoNow(s, task.ID).Supervision.Parking() == nil {
 					t.Fatal("notification was treated as completed approval")
 				}
 				forwardedAt := it.TodoForward.ForwardedAt

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/overviewoutline"
 	"github.com/nwverse/persona/server/internal/assistant/reconcile"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -86,12 +87,12 @@ func (s *Service) collectTodoReadRows(ctx context.Context, briefs, resultReports
 }
 
 func fillHistoricalTodo(r *listedTodo, t *Todo) bool {
-	if t.StateRevision != r.StateRevision || !records.SameStoredTime(t.UpdatedAt, r.UpdatedAt) || r.historical != nil && t.historical.link.BriefID != r.historical.link.BriefID {
+	if t.StateRevision != r.StateRevision || !records.SameStoredTime(t.UpdatedAt, r.UpdatedAt) || r.Historical != nil && t.Historical.Link.BriefID != r.Historical.Link.BriefID {
 		return false
 	}
 	full := formatOwnedTodo(copyTodoLocked(t))
 	r.Notes, r.Supervision, r.CancelledReason = full.Notes, full.Supervision, full.CancelledReason
-	if b := t.historical.brief; b != nil {
+	if b := t.Historical.Brief; b != nil {
 		v := b.View()
 		r.Brief = &v
 		r.Todo = withoutRequestEcho(r.Todo, v)
@@ -102,8 +103,8 @@ func fillHistoricalTodo(r *listedTodo, t *Todo) bool {
 func historicalRows(rows []listedTodo) map[string]Todo {
 	out := map[string]Todo{}
 	for _, r := range rows {
-		if r.historical != nil {
-			r.Agents = r.historical.agents
+		if r.Historical != nil {
+			r.Agents = r.Historical.Agents
 			out[r.ID] = r.Todo
 		}
 	}
@@ -111,7 +112,7 @@ func historicalRows(rows []listedTodo) map[string]Todo {
 }
 
 func (piece *listedTodo) needsPiecePrerequisites() bool {
-	return piece.PartOf != "" && !(piece.historical != nil && piece.closedForGood())
+	return piece.PartOf != "" && !(piece.Historical != nil && piece.ClosedForGood())
 }
 
 func (s *Service) hydrateTodoReadRows(ctx context.Context, list []listedTodo, briefs, resultReports, lifecycle bool, ids map[string]bool, loc *time.Location) ([]listedTodo, error) {
@@ -404,7 +405,7 @@ func (s *Service) todoDetailNeighborhood(id string, directions bool) (map[string
 	for member := range ids {
 		hierarchy = append(hierarchy, listedTodo{Todo: copyTodoLocked(b.todos[member])})
 	}
-	if !t.directionStored && t.DirectionID == "" {
+	if !t.DirectionStored && t.DirectionID == "" {
 		for sibling := range b.childrenByTodo[t.PartOf] {
 			if !ids[sibling] {
 				hierarchy = append(hierarchy, listedTodo{Todo: copyTodoLocked(b.todos[sibling])})
@@ -549,7 +550,7 @@ func (s *Service) OverviewDigestInput(ctx context.Context) (assistantwire.Overvi
 		dueAutoOnly := t.cachedPlan != nil && slices.ContainsFunc(t.cachedPlan.Tasks, func(pt PlanTask) bool { return pt.TodoID == t.ID && pt.DueSource == dueAuto })
 		overviewdigest.ApplyDigestItemHydration(&item, section, t.StartWaiting, t.WaitingKind, supState, t.hasChildren, dueAutoOnly,
 			t.Ask != nil, strings.HasPrefix(t.ID, "todo_od_") && s.accept.OutsideWaits(t.ID),
-			t.Supervision != nil && t.Supervision.State == reviewPending && t.Supervision.Progress != nil && t.Supervision.Progress.Kind == "done", progressAt, criteria, in.Now)
+			t.Supervision != nil && t.Supervision.State == todobook.ReviewPending && t.Supervision.Progress != nil && t.Supervision.Progress.Kind == "done", progressAt, criteria, in.Now)
 		in.Items = append(in.Items, item)
 	}
 	in.Tasks = overviewdigest.TasksFrom(s.schedule().TasksView(ctx, nil))

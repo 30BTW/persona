@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -51,7 +52,7 @@ func TestAutoArchiveCandidatesFollowTheTodos(t *testing.T) {
 	s.todos.mu.Lock() // the reviewer's link, as linkReviewer leaves it: released, source review
 	at := time.Now()
 	s.todos.todos[todo.ID].Agents = append(s.todos.todos[todo.ID].Agents,
-		TodoAgent{MachineID: "box", SessionID: "rv", Source: sourceReview, ReleasedAt: &at})
+		TodoAgent{MachineID: "box", SessionID: "rv", Source: todobook.SourceReview, ReleasedAt: &at})
 	s.todos.mu.Unlock()
 
 	ids := func(now time.Time) []string {

@@ -50,7 +50,7 @@ func TestTodoGetReceivedInvestigationFindings(t *testing.T) {
 			if len(receiver.Agents) != 0 || receiver.Supervision != nil && receiver.Supervision.Investigation != nil {
 				t.Fatal("fixture must have no agents or own investigation")
 			}
-			before := parent.Supervision.Investigation.clone()
+			before := parent.Supervision.Investigation.Clone()
 			raw, _ := json.Marshal(map[string]any{"id": receiver.ID})
 			out, err := s.toolTodoGet(context.Background(), "", "conv1", raw)
 			if err != nil {

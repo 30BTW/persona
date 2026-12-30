@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -128,22 +129,22 @@ func (s *Service) mechanicalCheckAt(ctx context.Context, g *superviseSignal, now
 		return false, time.Time{}
 	}
 	v := t.Supervision
-	st := v.state(t)
-	if st != "" && st != reviewRework || v.Waits != nil || v.AutoReview != nil && v.AutoReview.State == autoRunning {
+	st := v.StateOf(t)
+	if st != "" && st != todobook.ReviewRework || v.Waits != nil || v.AutoReview != nil && v.AutoReview.State == todobook.AutoRunning {
 		return false, time.Time{}
 	}
 	agents, reached := s.taskAgentsReached(ctx, t)
 	if !reached {
 		return false, time.Time{}
 	}
-	gone := supersededAgents(t, agents)
-	agents = currentTaskAgents(agents, gone)
+	gone := todobook.SupersededAgents(t, agents)
+	agents = todobook.CurrentTaskAgents(agents, gone)
 	if g.Kind == sigIdle {
 		if retry, wake, conflict := supervisequeue.NativeIdleRetry(agents, now); !retry.IsZero() {
 			s.logWakeWithheld(g, boundary, wake, conflict)
 			return false, retry
 		}
-		if g.Unfinished && !g.UserStopped && !g.P0 && len(agents) == 1 && len(activeUnsupersededAgents(t, gone)) == 1 && !stoppedOnPerson(agents[0]) {
+		if g.Unfinished && !g.UserStopped && !g.P0 && len(agents) == 1 && len(activeUnsupersededAgents(t, gone)) == 1 && !todobook.StoppedOnPerson(agents[0]) {
 			stalled, live := supervisequeue.IdleShell(agents[0], g.At)
 			if live {
 				return false, now
@@ -180,11 +181,11 @@ func (s *Service) mechanicalCheckAt(ctx context.Context, g *superviseSignal, now
 // Callers establish reachability; both paths require the same safely stopped inventory.
 func (s *Service) mechanicalAgents(ctx context.Context, t Todo, agents []proto.Session, now time.Time) ([]proto.Session, time.Time, bool) {
 	v := t.Supervision
-	st := v.state(t)
-	if st != "" && st != reviewRework || v.Waits != nil || v.AutoReview != nil && v.AutoReview.State == autoRunning {
+	st := v.StateOf(t)
+	if st != "" && st != todobook.ReviewRework || v.Waits != nil || v.AutoReview != nil && v.AutoReview.State == todobook.AutoRunning {
 		return nil, time.Time{}, false
 	}
-	agents = currentTaskAgents(agents, supersededAgents(t, agents))
+	agents = todobook.CurrentTaskAgents(agents, todobook.SupersededAgents(t, agents))
 	if len(agents) == 0 {
 		return nil, time.Time{}, false
 	}
@@ -229,7 +230,7 @@ func (s *Service) mechanicalAgents(ctx context.Context, t Todo, agents []proto.S
 }
 
 func (s *Service) mechanicalPR(ctx context.Context, t Todo, agents []proto.Session, now time.Time, wake time.Time) (bool, time.Time) {
-	if t.hasTaskRuntime() {
+	if t.HasTaskRuntime() {
 		return false, wake // PR and deployment observations already update the stage ledger
 	}
 	d := t.Delivery

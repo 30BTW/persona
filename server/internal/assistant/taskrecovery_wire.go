@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/recovery"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
@@ -151,14 +152,14 @@ func (h taskRecoveryHost) AppendFeedOnce(ctx context.Context, id, conversation, 
 // state, no wait, no pending plan, no check that needs the owner or is done, no progress reported done.
 func recoveryTaskReady(t Todo, rec db.TodoRecoveryState) bool {
 	return activeRecoveryAgent(t, rec.MachineID, rec.SessionID) &&
-		t.Supervision.state(t) == "" && t.Supervision.Waits == nil && !t.planPending &&
+		t.Supervision.StateOf(t) == "" && t.Supervision.Waits == nil && !t.PlanPending &&
 		(t.Check == nil || t.Check.Verdict != turns.VerdictNeedsUser && t.Check.Verdict != verdictDone) &&
 		(t.Supervision.Progress == nil || t.Supervision.Progress.Kind != "done")
 }
 
 func activeRecoveryAgent(t Todo, machine, session string) bool {
-	if t.DoneAt != nil || t.Cancelled() || t.Supervision == nil || t.Supervision.State == reviewAccepted ||
-		t.Supervision.State == reviewParked || strings.TrimSpace(t.Origin) == "" {
+	if t.DoneAt != nil || t.Cancelled() || t.Supervision == nil || t.Supervision.State == todobook.ReviewAccepted ||
+		t.Supervision.State == todobook.ReviewParked || strings.TrimSpace(t.Origin) == "" {
 		return false
 	}
 	a, linked := findActiveLinkedAgent(t, machine, session)
@@ -168,7 +169,7 @@ func activeRecoveryAgent(t Todo, machine, session string) bool {
 
 func findActiveLinkedAgent(t Todo, machine, session string) (TodoAgent, bool) {
 	for _, a := range t.Agents {
-		if a.active() && a.MachineID == machine && a.SessionID == session {
+		if a.Active() && a.MachineID == machine && a.SessionID == session {
 			return a, true
 		}
 	}

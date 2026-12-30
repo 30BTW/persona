@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -258,20 +259,20 @@ func TestInternalAcceptedReviewDisposition(t *testing.T) {
 		continued      bool
 		wantBackground bool
 	}{
-		{name: "independent clean review", verdict: reviewAccepted, autoReview: true, wantBackground: true},
-		{name: "independent blocking review", verdict: reviewAccepted, autoReview: true, autoState: autoBlocking, wantBackground: true},
-		{name: "running review stays visible", verdict: reviewAccepted, autoReview: true, autoState: autoRunning},
-		{name: "failed review stays visible", verdict: reviewAccepted, autoReview: true, autoState: autoFailed},
-		{name: "cancelled review stays visible", verdict: reviewAccepted, autoReview: true, autoState: autoCancelled},
-		{name: "old-round review stays visible", verdict: reviewAccepted, autoReview: true, autoRound: 1},
-		{name: "rework", verdict: reviewAccepted, round: 1, wantBackground: true},
-		{name: "internal subtask", verdict: reviewAccepted, parent: "todo_parent", wantBackground: true},
-		{name: "continued task uses its current plan", verdict: reviewAccepted, autoReview: true, continued: true, wantBackground: true},
-		{name: "user requested wins over every internal source", verdict: reviewAccepted, autoReview: true, round: 2, parent: "todo_parent", userRequested: true},
-		{name: "owner verification stays visible", verdict: reviewAccepted, autoReview: true, userCheck: true},
-		{name: "needs user stays visible", verdict: reviewNeedsUser, autoReview: true},
-		{name: "ordinary supervised task stays visible", verdict: reviewAccepted},
-		{name: "missing plan fails open", verdict: reviewAccepted, autoReview: true, missingPlan: true},
+		{name: "independent clean review", verdict: todobook.ReviewAccepted, autoReview: true, wantBackground: true},
+		{name: "independent blocking review", verdict: todobook.ReviewAccepted, autoReview: true, autoState: autoBlocking, wantBackground: true},
+		{name: "running review stays visible", verdict: todobook.ReviewAccepted, autoReview: true, autoState: todobook.AutoRunning},
+		{name: "failed review stays visible", verdict: todobook.ReviewAccepted, autoReview: true, autoState: autoFailed},
+		{name: "cancelled review stays visible", verdict: todobook.ReviewAccepted, autoReview: true, autoState: autoCancelled},
+		{name: "old-round review stays visible", verdict: todobook.ReviewAccepted, autoReview: true, autoRound: 1},
+		{name: "rework", verdict: todobook.ReviewAccepted, round: 1, wantBackground: true},
+		{name: "internal subtask", verdict: todobook.ReviewAccepted, parent: "todo_parent", wantBackground: true},
+		{name: "continued task uses its current plan", verdict: todobook.ReviewAccepted, autoReview: true, continued: true, wantBackground: true},
+		{name: "user requested wins over every internal source", verdict: todobook.ReviewAccepted, autoReview: true, round: 2, parent: "todo_parent", userRequested: true},
+		{name: "owner verification stays visible", verdict: todobook.ReviewAccepted, autoReview: true, userCheck: true},
+		{name: "needs user stays visible", verdict: todobook.ReviewNeedsUser, autoReview: true},
+		{name: "ordinary supervised task stays visible", verdict: todobook.ReviewAccepted},
+		{name: "missing plan fails open", verdict: todobook.ReviewAccepted, autoReview: true, missingPlan: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -321,7 +322,7 @@ func TestInternalAcceptedReviewDisposition(t *testing.T) {
 			s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "conv1"})
 			args := map[string]any{"verdict": tc.verdict, "user_check": tc.userCheck}
 			args["auto_review_waiver"] = map[bool]any{true: map[string]any{"reason": "visibility fixture accepts the recorded review"}, false: nil}[tc.autoState == autoBlocking || tc.autoState == autoFailed]
-			if tc.verdict == reviewNeedsUser {
+			if tc.verdict == todobook.ReviewNeedsUser {
 				args["reason"] = "Choose whether the internal result should be published"
 				args["recommend"] = "Publish it"
 			}

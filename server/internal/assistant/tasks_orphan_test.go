@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/orphans"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -117,15 +118,15 @@ func TestTaskOrphan(t *testing.T) {
 		{"one agent is still open", Todo{}, []orphanAgent{failed, open}, ""},
 		{"no agent yet", Todo{}, nil, ""},
 		{"done", Todo{DoneAt: &done}, []orphanAgent{failed}, ""},
-		{"waits for its review", Todo{Supervision: &Supervision{State: reviewPending}}, []orphanAgent{failed}, ""},
-		{"waits for the user's decision", Todo{Supervision: &Supervision{State: reviewNeedsUser}}, []orphanAgent{failed}, ""},
+		{"waits for its review", Todo{Supervision: &Supervision{State: todobook.ReviewPending}}, []orphanAgent{failed}, ""},
+		{"waits for the user's decision", Todo{Supervision: &Supervision{State: todobook.ReviewNeedsUser}}, []orphanAgent{failed}, ""},
 		{"timed out", Todo{Supervision: &Supervision{State: reviewTimedOut}}, []orphanAgent{failed}, ""},
 		{"closing", Todo{Supervision: &Supervision{State: reviewClosing}}, []orphanAgent{failed}, ""},
-		{"in rework", Todo{Supervision: &Supervision{State: reviewRework}}, []orphanAgent{failed}, orphanError},
+		{"in rework", Todo{Supervision: &Supervision{State: todobook.ReviewRework}}, []orphanAgent{failed}, orphanError},
 		// The owner's check waits on the owner, not on purpose for its agents: a gone one is still an orphan (#17878).
-		{"owner's check, its agent closed", Todo{Supervision: &Supervision{State: reviewUserCheck}}, []orphanAgent{gone("s1", nil)}, orphanClosed},
-		{"owner's check, its agent ended on an error", Todo{Supervision: &Supervision{State: reviewUserCheck}}, []orphanAgent{failed}, orphanError},
-		{"owner's check, its computer is away", Todo{Supervision: &Supervision{State: reviewUserCheck}}, []orphanAgent{away}, orphanOffline},
+		{"owner's check, its agent closed", Todo{Supervision: &Supervision{State: todobook.ReviewUserCheck}}, []orphanAgent{gone("s1", nil)}, orphanClosed},
+		{"owner's check, its agent ended on an error", Todo{Supervision: &Supervision{State: todobook.ReviewUserCheck}}, []orphanAgent{failed}, orphanError},
+		{"owner's check, its computer is away", Todo{Supervision: &Supervision{State: todobook.ReviewUserCheck}}, []orphanAgent{away}, orphanOffline},
 	}
 	for _, c := range cases {
 		o, ok := taskOrphan(c.todo, c.agents, now)
@@ -415,8 +416,8 @@ func TestOrphanWaitsForAReconnectedNodeToListItsAgents(t *testing.T) {
 func TestAcceptedWorkersRearmOrphanedLeader(t *testing.T) {
 	now := time.Now().UTC()
 	root := &Todo{ID: "root"}
-	a := &Todo{ID: "a", PartOf: "root", DoneAt: &now, Supervision: &Supervision{State: reviewAccepted}}
-	b := &Todo{ID: "b", Agents: []TodoAgent{{Source: sourceWorker, Via: "root"}}, Supervision: &Supervision{State: reviewAccepted}}
+	a := &Todo{ID: "a", PartOf: "root", DoneAt: &now, Supervision: &Supervision{State: todobook.ReviewAccepted}}
+	b := &Todo{ID: "b", Agents: []TodoAgent{{Source: sourceWorker, Via: "root"}}, Supervision: &Supervision{State: todobook.ReviewAccepted}}
 	todos := map[string]*Todo{"root": root, "a": a, "b": b}
 	key := func() string { return completedWorkerSets(todos)["root"].key() }
 	if key() != "" {
@@ -427,11 +428,11 @@ func TestAcceptedWorkersRearmOrphanedLeader(t *testing.T) {
 	if first == "" || first != key() {
 		t.Fatal("accepted worker generation was not stable")
 	}
-	b.Supervision.State = reviewCancelled
+	b.Supervision.State = todobook.ReviewCancelled
 	if key() != "" {
 		t.Fatal("cancellation counted as acceptance")
 	}
-	b.Supervision.State = reviewAccepted
+	b.Supervision.State = todobook.ReviewAccepted
 	later := now.Add(time.Minute)
 	b.DoneAt = &later
 	if key() == first {
@@ -458,7 +459,7 @@ func TestOrphanedLeaderReceivesAcceptedWorkerGeneration(t *testing.T) {
 	if !ok || before.WorkerSet != "" {
 		t.Fatalf("open worker: %+v", before)
 	}
-	if _, _, err := s.updateSupervision(ctx, child.ID, func(v *Supervision) bool { v.State = reviewAccepted; return true }); err != nil {
+	if _, _, err := s.updateSupervision(ctx, child.ID, func(v *Supervision) bool { v.State = todobook.ReviewAccepted; return true }); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.reviewDoneTodo(ctx, child.ID, "accepted", true); err != nil {
@@ -472,7 +473,7 @@ func TestOrphanedLeaderReceivesAcceptedWorkerGeneration(t *testing.T) {
 	if _, ok := s.digestEntry(ctx, after, ""); !ok {
 		t.Fatal("completed generation cannot reach the supervisor")
 	}
-	if _, _, err := s.updateSupervision(ctx, root.ID, func(v *Supervision) bool { v.State = reviewNeedsUser; return true }); err != nil {
+	if _, _, err := s.updateSupervision(ctx, root.ID, func(v *Supervision) bool { v.State = todobook.ReviewNeedsUser; return true }); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := s.digestEntry(ctx, after, ""); ok {
@@ -577,7 +578,7 @@ func TestUserCheckOrphansGoneAgentsButNotAQueuedStart(t *testing.T) {
 			ctx := context.Background()
 			s, f, todo := acceptedForUserCheck(t)
 			s.stopSuperviseTimers() // keep the supervisor's signal pending while the test reads it
-			if got := todo.Supervision.state(todo); got != reviewUserCheck || len(todo.Agents) == 0 {
+			if got := todo.Supervision.StateOf(todo); got != todobook.ReviewUserCheck || len(todo.Agents) == 0 {
 				t.Fatalf("fixture: state %q, agents %+v; want the owner's check of an agent's work", got, todo.Agents)
 			}
 			now := time.Now()
@@ -587,11 +588,11 @@ func TestUserCheckOrphansGoneAgentsButNotAQueuedStart(t *testing.T) {
 			if o := listedOrphan(t, s, todo.ID); o == nil || o.Reason() != tc.want {
 				t.Fatalf("orphaned during the owner's check = %+v, want %q", o, tc.want)
 			}
-			for _, state := range []string{reviewUserCheck, reviewRework} {
+			for _, state := range []string{todobook.ReviewUserCheck, todobook.ReviewRework} {
 				_, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = state; return true })
 				mustDo(t, err)
 				s.superviseWatch(ctx, now.Add(tc.after))
-				if g, ok := pendingSuperviseSignal(s, todo.ID, sigOrphaned); ok != (state == reviewRework) || ok && g.Orphan != tc.want {
+				if g, ok := pendingSuperviseSignal(s, todo.ID, sigOrphaned); ok != (state == todobook.ReviewRework) || ok && g.Orphan != tc.want {
 					t.Fatalf("supervisor signal in %s = %+v %v, want %q once the check is over", state, g, ok, tc.want)
 				}
 			}
@@ -623,7 +624,7 @@ func TestUserCheckOrphansGoneAgentsButNotAQueuedStart(t *testing.T) {
 		if g.Orphan != orphanQueued {
 			t.Fatalf("fixture: the stalled queue was not escalated before the owner's check: %+v", g)
 		}
-		if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = reviewUserCheck; return true }); err != nil {
+		if _, _, err := s.updateSupervision(ctx, todo.ID, func(v *Supervision) bool { v.State = todobook.ReviewUserCheck; return true }); err != nil {
 			t.Fatal(err)
 		}
 		if e, ok := s.digestEntry(ctx, g, ""); ok {

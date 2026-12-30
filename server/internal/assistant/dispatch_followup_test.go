@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -66,7 +67,7 @@ func TestUserCheckScopeExpansionRestartsOriginalTask(t *testing.T) {
 		t.Fatal(got)
 	}
 	cur := todoNow(s, todo.ID)
-	if cur.DoneAt != nil || cur.Supervision.state(cur) == reviewUserCheck || cur.ReopenedAt == nil || len(cur.Supervision.DoneWhen) != len(criteria) {
+	if cur.DoneAt != nil || cur.Supervision.StateOf(cur) == todobook.ReviewUserCheck || cur.ReopenedAt == nil || len(cur.Supervision.DoneWhen) != len(criteria) {
 		t.Fatalf("scope did not restart work: %+v", cur)
 	}
 	if len(cur.Agents) != len(todo.Agents) || cur.Agents[0].SessionID != todo.Agents[0].SessionID {

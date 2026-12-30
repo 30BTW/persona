@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/turns"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -152,7 +153,7 @@ func acceptedPlanTask(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 	longTurn(s, f, proto.StatusWorking, "")
 	longTurn(s, f, proto.StatusDone, "Fixed it: PR https://github.com/o/r/pull/77 is merged")
 	waitFor(t, "the review message", func() bool { return supervisionOf(s, f, todo.ID).notices == 1 })
-	accepted := reviewAndWait(t, s, todo.ID, reviewAccepted)
+	accepted := reviewAndWait(t, s, todo.ID, todobook.ReviewAccepted)
 	waitFor(t, "the clock to pass the acceptance", func() bool { return time.Now().After(*accepted.DoneAt) })
 	return s, f, accepted
 }
@@ -173,7 +174,7 @@ func acceptedByBackground(t *testing.T) (s *Service, f *fakeHub, accepted Todo, 
 	longTurn(s, f, proto.StatusWorking, "")
 	longTurn(s, f, proto.StatusDone, "Fixed it: PR https://github.com/o/r/pull/77 is merged")
 	tellLegacyBackground(t, s, f, todo.ID, bg)
-	if _, err := runJSON(t, s, bg, "task_review", map[string]any{"todo_id": todo.ID, "verdict": reviewAccepted,
+	if _, err := runJSON(t, s, bg, "task_review", map[string]any{"todo_id": todo.ID, "verdict": todobook.ReviewAccepted,
 		"note": "Checked the PR and the screenshots", "checks": completeReviewChecks(todoNow(s, todo.ID))}); err != nil {
 		t.Fatalf("the legacy background supervisor's accept: %v", err)
 	}
@@ -283,7 +284,7 @@ func TestBackgroundSupervisorReopensATaskItAccepted(t *testing.T) {
 				t.Fatalf("the background supervisor's %s did not reopen it: %+v", tool, got)
 			}
 			longTurn(s, f, proto.StatusDone, "Landscape covered: PR https://github.com/o/r/pull/78 is merged")
-			waitFor(t, "the review again", func() bool { return todoNow(s, todo.ID).Supervision.State == reviewPending })
+			waitFor(t, "the review again", func() bool { return todoNow(s, todo.ID).Supervision.State == todobook.ReviewPending })
 			waitFor(t, "main's next review message", func() bool { return len(f.noticesTo("conv1")) > told })
 		})
 	}
@@ -349,7 +350,7 @@ func TestMoreForAnAcceptedTaskSurvivesARestart(t *testing.T) {
 				t.Fatalf("after the restart, the turn its %s queued left the task closed: %+v", c.via, got)
 			}
 			longTurn(restarted, hub, proto.StatusDone, "Landscape covered: PR https://github.com/o/r/pull/78 is merged")
-			waitFor(t, "the review again", func() bool { return todoNow(restarted, accepted.ID).Supervision.State == reviewPending })
+			waitFor(t, "the review again", func() bool { return todoNow(restarted, accepted.ID).Supervision.State == todobook.ReviewPending })
 			waitFor(t, "the review message after the restart", func() bool { return supervisionOf(restarted, hub, accepted.ID).notices == 1 })
 		})
 	}
@@ -417,7 +418,7 @@ func TestATurnDuringASendWaitsForItsAnswer(t *testing.T) {
 				if !o.ended {
 					longTurn(s, f, proto.StatusDone, "Landscape covered: PR https://github.com/o/r/pull/78 is merged")
 				}
-				waitFor(t, "the review again", func() bool { return todoNow(s, accepted.ID).Supervision.State == reviewPending })
+				waitFor(t, "the review again", func() bool { return todoNow(s, accepted.ID).Supervision.State == todobook.ReviewPending })
 				waitFor(t, "the next review message", func() bool { return supervisionOf(s, f, accepted.ID).notices > before.notices })
 			}))
 		}
@@ -479,11 +480,11 @@ func TestAnUnknownSendReopensOnTheAgentsNextTurn(t *testing.T) {
 				t.Fatalf("the turn %v after a send that may have arrived left the task closed: %+v", c.later, got)
 			}
 			longTurn(s, f, proto.StatusDone, "Landscape covered: PR https://github.com/o/r/pull/78 is merged")
-			waitFor(t, "the review again", func() bool { return todoNow(s, accepted.ID).Supervision.State == reviewPending })
+			waitFor(t, "the review again", func() bool { return todoNow(s, accepted.ID).Supervision.State == todobook.ReviewPending })
 			waitFor(t, "the next review message", func() bool { return supervisionOf(s, f, accepted.ID).notices > before.notices })
 
 			// That turn was the one the send asked for: the next one, after the task is accepted again, is other work.
-			again := reviewAndWait(t, s, accepted.ID, reviewAccepted)
+			again := reviewAndWait(t, s, accepted.ID, todobook.ReviewAccepted)
 			longTurn(s, f, proto.StatusWorking, "")
 			if got := todoNow(s, accepted.ID); got.DoneAt == nil || !got.DoneAt.Equal(*again.DoneAt) || got.DoneBy != db.DoneByReview {
 				t.Fatalf("the turn after the task was accepted again moved it: %+v", got)
@@ -528,7 +529,7 @@ func TestALiveSendNeverAnsweredEndsWithItsWait(t *testing.T) {
 			if !ended {
 				longTurn(s, f, proto.StatusDone, "Landscape covered: PR https://github.com/o/r/pull/78 is merged")
 			}
-			waitFor(t, "the review again", func() bool { return todoNow(s, accepted.ID).Supervision.State == reviewPending })
+			waitFor(t, "the review again", func() bool { return todoNow(s, accepted.ID).Supervision.State == todobook.ReviewPending })
 			waitFor(t, "the next review message", func() bool { return supervisionOf(s, f, accepted.ID).notices > before.notices })
 		})
 	}
@@ -636,7 +637,7 @@ func TestOverlappingSendsKeepTheHeldTurn(t *testing.T) {
 			if got := todoNow(s, accepted.ID); got.DoneAt != nil || got.ReopenedAt == nil {
 				t.Fatalf("a send for the task was taken, and the task stayed closed: %+v", got)
 			}
-			waitFor(t, "the review again", func() bool { return todoNow(s, accepted.ID).Supervision.State == reviewPending })
+			waitFor(t, "the review again", func() bool { return todoNow(s, accepted.ID).Supervision.State == todobook.ReviewPending })
 			waitFor(t, "the next review message", func() bool { return supervisionOf(s, f, accepted.ID).notices > before.notices })
 		})
 	}
@@ -709,7 +710,7 @@ func TestMoreForAnAcceptedTaskSurvivesARestartBeforeItsAnswer(t *testing.T) {
 			if c.before != "ended" {
 				longTurn(restarted, hub, proto.StatusDone, "Landscape covered: PR https://github.com/o/r/pull/78 is merged")
 			}
-			waitFor(t, "the review again", func() bool { return todoNow(restarted, accepted.ID).Supervision.State == reviewPending })
+			waitFor(t, "the review again", func() bool { return todoNow(restarted, accepted.ID).Supervision.State == todobook.ReviewPending })
 			waitFor(t, "the review message after the restart", func() bool { return supervisionOf(restarted, hub, accepted.ID).notices == 1 })
 		})
 	}
@@ -805,7 +806,7 @@ func TestASendOfMoreThatCannotBeKeptIsNotSent(t *testing.T) {
 					t.Fatalf("after the restart, the turn the send queued left the task closed: %+v", got)
 				}
 				longTurn(restarted, hub, proto.StatusDone, "Landscape covered: PR https://github.com/o/r/pull/78 is merged")
-				waitFor(t, "the review again", func() bool { return todoNow(restarted, accepted.ID).Supervision.State == reviewPending })
+				waitFor(t, "the review again", func() bool { return todoNow(restarted, accepted.ID).Supervision.State == todobook.ReviewPending })
 			})
 		}
 	}
@@ -903,7 +904,7 @@ func TestAHeldTurnOfAnAgentThatWentToAnotherTaskIsThatTasks(t *testing.T) {
 	}
 	note.sent(ctx, context.DeadlineExceeded)
 	closedUnchanged(t, s, accepted)
-	if got := todoNow(s, other.ID); got.DoneAt != nil || got.Supervision == nil || got.Supervision.State != reviewPending || got.Check == nil {
+	if got := todoNow(s, other.ID); got.DoneAt != nil || got.Supervision == nil || got.Supervision.State != todobook.ReviewPending || got.Check == nil {
 		t.Fatalf("the other task's turn end was not judged for main review: %+v", got)
 	}
 }
@@ -932,7 +933,7 @@ func TestASendForATaskReopenedMeanwhileIsForgotten(t *testing.T) {
 	if kept := keptSends(t, database); len(kept) != 0 {
 		t.Fatalf("still kept for a task that opened again: %+v", kept)
 	}
-	again := reviewAndWait(t, restarted, accepted.ID, reviewAccepted)
+	again := reviewAndWait(t, restarted, accepted.ID, todobook.ReviewAccepted)
 	longTurn(restarted, hub, proto.StatusWorking, "")
 	if got := todoNow(restarted, accepted.ID); got.DoneAt == nil || !got.DoneAt.Equal(*again.DoneAt) || got.DoneBy != db.DoneByReview {
 		t.Fatalf("the turn after the task was accepted again moved it: %+v", got)
@@ -971,7 +972,7 @@ func TestACardMessageWhoseNewAgentFailsLeavesTheTaskClosed(t *testing.T) {
 		t.Run(why, func(t *testing.T) {
 			ctx := context.Background()
 			s, f, todo := doneAndReviewed(t)
-			accepted := reviewAndWait(t, s, todo.ID, reviewAccepted)
+			accepted := reviewAndWait(t, s, todo.ID, todobook.ReviewAccepted)
 			before := supervisionOf(s, f, todo.ID)
 			f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude",
 				LastText: "Fixed it: PR https://github.com/o/r/pull/77 is merged", Status: proto.StatusOffline, State: proto.StateOffline,
@@ -1082,7 +1083,7 @@ func TestAHeldTurnStaysWhileItsAnswerOpensTheTask(t *testing.T) {
 			if !between {
 				t.Fatal("the answer did not open the task")
 			}
-			waitFor(t, "the review again", func() bool { return todoNow(s, accepted.ID).Supervision.State == reviewPending })
+			waitFor(t, "the review again", func() bool { return todoNow(s, accepted.ID).Supervision.State == todobook.ReviewPending })
 			waitFor(t, "the next review message", func() bool { return supervisionOf(s, f, accepted.ID).notices > before.notices })
 		})
 	}
@@ -1138,7 +1139,7 @@ func TestAnAcceptanceAgainEndsTheSendsBeforeIt(t *testing.T) {
 					t.Fatal("the restarted manager did not read the kept sends")
 				}
 			}
-			again := reviewAndWait(t, s, accepted.ID, reviewAccepted)
+			again := reviewAndWait(t, s, accepted.ID, todobook.ReviewAccepted)
 			if !again.DoneAt.Equal(*accepted.DoneAt) || again.DoneBy != db.DoneByReview || again.ReopenedAt != nil {
 				t.Fatalf("not accepted again as it stood: %+v", again)
 			}
@@ -1194,7 +1195,7 @@ func TestAQuitCommandToAStoppedTaskStartsNothing(t *testing.T) {
 		t.Run(strings.TrimSpace(text), func(t *testing.T) {
 			ctx := context.Background()
 			s, f, todo := doneAndReviewed(t)
-			accepted := reviewAndWait(t, s, todo.ID, reviewAccepted)
+			accepted := reviewAndWait(t, s, todo.ID, todobook.ReviewAccepted)
 			before := supervisionOf(s, f, todo.ID)
 			f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude",
 				LastText: "Fixed it: PR https://github.com/o/r/pull/77 is merged", Status: proto.StatusOffline, State: proto.StateOffline,

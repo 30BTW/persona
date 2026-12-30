@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -107,7 +108,7 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 		d := &dirs[i]
 		queue, card := queued[t.ID], cards[t.ID]
 		// Originless rows can contribute a stale wait, but never change task counts.
-		undispatched := len(t.Agents) == 0 && queue == nil && !parkDueExhausted(todoParking(t), now)
+		undispatched := len(t.Agents) == 0 && queue == nil && !parkDueExhausted(todobook.TodoParking(t), now)
 		if t.Origin != "" {
 			d.Open++
 			if undispatched {
@@ -165,8 +166,8 @@ func (s *Service) briefTaskWait(ctx context.Context, t Todo, agents []proto.Sess
 	base := prompts.BriefWait{TodoID: t.ID, Title: clip(oneLine(t.Title), 80)}
 	v := t.Supervision
 	if v != nil {
-		switch v.state(t) {
-		case reviewNeedsUser:
+		switch v.StateOf(t) {
+		case todobook.ReviewNeedsUser:
 			base.Kind, base.WaitingOn, base.Since = "needs_user", "owner", v.UpdatedAt
 			if len(v.Reviews) > 0 {
 				r := v.Reviews[len(v.Reviews)-1]
@@ -176,11 +177,11 @@ func (s *Service) briefTaskWait(ctx context.Context, t Todo, agents []proto.Sess
 				}
 			}
 			return base, true
-		case reviewPending:
+		case todobook.ReviewPending:
 			base.Kind, base.WaitingOn, base.Since = "review", "supervisor", taskapp.ReviewSince(v.PendingSince, v.UpdatedAt)
 			return base, true
-		case reviewParked:
-			if p := v.parking(); p != nil {
+		case todobook.ReviewParked:
+			if p := v.Parking(); p != nil {
 				base.Kind, base.WaitingOn, base.Since, base.Until, base.Reason = "parked", p.WaitingOn, p.At, p.Until, clip(oneLine(p.Reason), 120)
 				if parkDueExhausted(p, now) {
 					base.Kind, base.WaitingOn, base.Until = "park_follow_up", "supervisor", time.Time{}

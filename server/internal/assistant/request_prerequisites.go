@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
@@ -105,7 +106,7 @@ func (s *Service) requestBlockersForIDs(ctx context.Context, task PlanTask, ids 
 
 func (s *Service) requestPrerequisiteAccepted(ctx context.Context, dep Todo, parent string) bool {
 	review := triageLatestReview(dep.Supervision)
-	if dep.PartOf != parent || dep.Cancelled() || dep.StartError != "" || !todoPrerequisiteAccepted(dep) || review == nil || review.Verdict != reviewAccepted {
+	if dep.PartOf != parent || dep.Cancelled() || dep.StartError != "" || !todoPrerequisiteAccepted(dep) || review == nil || review.Verdict != todobook.ReviewAccepted {
 		return false
 	}
 	if !review.UserCheck {

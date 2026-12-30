@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/testkit"
 	"slices"
 	"strings"
@@ -436,7 +437,7 @@ func TestDirectRefusalForGoodEndsByKind(t *testing.T) {
 		refuseSendsTo(f, "side1", refusal)
 		tries, main := relayTries(f, "side1"), f.sentTo("conv1")
 		if _, _, err := s.updateSupervision(ctx, task.ID, func(v *Supervision) bool {
-			v.State = reviewPending
+			v.State = todobook.ReviewPending
 			return true
 		}); err != nil {
 			t.Fatal(err)
@@ -450,7 +451,7 @@ func TestDirectRefusalForGoodEndsByKind(t *testing.T) {
 			})
 		})
 		failSupervisionIf(t, len(triesOf(f, tries)) != 1 || s.queuedFor("side1") != 0 || f.sentTo("conv1") != main, "the refused supervision message was queued or moved")
-		if got := todoNow(s, task.ID); got.DoneAt != nil || got.Supervision.State != reviewPending {
+		if got := todoNow(s, task.ID); got.DoneAt != nil || got.Supervision.State != todobook.ReviewPending {
 			t.Fatalf("the task must stay open for review: %+v", got)
 		}
 	})

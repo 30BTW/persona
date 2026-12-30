@@ -14,6 +14,7 @@ import (
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/directionidle"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -35,9 +36,9 @@ func TestLeaderReportsReachedAndDecisionOncePerReview(t *testing.T) {
 	e.s.todos.mu.Lock()
 	e.s.todos.todos[a].PRURL = "https://example.com/pull/7"
 	e.s.todos.mu.Unlock()
-	e.review(a, reviewAccepted, "")
-	e.review(b, reviewNeedsUser, "Ship behind a flag, or wait for the SDK?")
-	e.review(mainTask, reviewAccepted, "")
+	e.review(a, todobook.ReviewAccepted, "")
+	e.review(b, todobook.ReviewNeedsUser, "Ship behind a flag, or wait for the SDK?")
+	e.review(mainTask, todobook.ReviewAccepted, "")
 
 	got := e.reports(time.Now(), false)
 	if len(got) != 2 {
@@ -71,8 +72,8 @@ func TestLeaderReportsReachedAndDecisionOncePerReview(t *testing.T) {
 	}
 
 	// A new review is news: reworked, then accepted again.
-	e.review(b, reviewRework, "")
-	e.review(b, reviewAccepted, "")
+	e.review(b, todobook.ReviewRework, "")
+	e.review(b, todobook.ReviewAccepted, "")
 	if got = e.reports(time.Now(), false); len(got) != 1 || got[0].Todo != b || got[0].Kind != "reached" {
 		t.Fatalf("a new review: %+v", got)
 	}
@@ -184,7 +185,7 @@ func TestLeaderReportsStuckWaitingAndEndedLeader(t *testing.T) {
 	e.leaders("conv_lead_a")
 	e.s.leaderReportsSync(context.Background(), time.Now(), false)
 	a := e.leaderTask("Pick the release branch", "conv_lead_a")
-	e.review(a, reviewNeedsUser, "")
+	e.review(a, todobook.ReviewNeedsUser, "")
 	if got := e.reports(time.Now(), false); len(got) != 1 || got[0].Kind != "decision" {
 		t.Fatalf("decision: %+v", got)
 	}
@@ -195,7 +196,7 @@ func TestLeaderReportsStuckWaitingAndEndedLeader(t *testing.T) {
 
 	e.leaders()
 	b := e.leaderTask("Another", "conv_lead_a")
-	e.review(b, reviewAccepted, "")
+	e.review(b, todobook.ReviewAccepted, "")
 	if got = e.reports(time.Now().Add(80*time.Hour), true); len(got) != 0 {
 		t.Fatalf("an ended leader's tasks: %+v", got)
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/orphans"
 	"github.com/nwverse/persona/server/internal/assistant/task/orphans/orphantest"
@@ -76,15 +77,15 @@ func TestBriefDirectionsListStoppedWork(t *testing.T) {
 	needs := task("Owner chooses the rollout")
 	released(needs, now.Add(-3*time.Hour))
 	edit(needs, func(v *Todo) {
-		v.Supervision.State, v.Supervision.UpdatedAt = reviewNeedsUser, now.Add(-2*time.Hour)
-		v.Supervision.Reviews = []TaskReview{{At: now.Add(-2 * time.Hour), Verdict: reviewNeedsUser, Reason: "choose a rollout"}}
+		v.Supervision.State, v.Supervision.UpdatedAt = todobook.ReviewNeedsUser, now.Add(-2*time.Hour)
+		v.Supervision.Reviews = []TaskReview{{At: now.Add(-2 * time.Hour), Verdict: todobook.ReviewNeedsUser, Reason: "choose a rollout"}}
 	})
 
 	review := task("Supervisor reviews the patch")
 	released(review, now.Add(-3*time.Hour))
 	pendingSince := now.Add(-90 * time.Minute)
 	edit(review, func(v *Todo) {
-		v.Supervision.State, v.Supervision.UpdatedAt, v.Supervision.PendingSince = reviewPending, now.Add(-90*time.Minute), &pendingSince
+		v.Supervision.State, v.Supervision.UpdatedAt, v.Supervision.PendingSince = todobook.ReviewPending, now.Add(-90*time.Minute), &pendingSince
 	})
 
 	question := task("Question task actual title")
@@ -105,8 +106,8 @@ func TestBriefDirectionsListStoppedWork(t *testing.T) {
 	released(parked, now.Add(-5*time.Hour))
 	parkedUntil := now.Add(24 * time.Hour)
 	edit(parked, func(v *Todo) {
-		v.Supervision.State = reviewParked
-		v.Supervision.Reviews = []TaskReview{{At: now.Add(-4 * time.Hour), Verdict: reviewParked, Until: parkedUntil,
+		v.Supervision.State = todobook.ReviewParked
+		v.Supervision.Reviews = []TaskReview{{At: now.Add(-4 * time.Hour), Verdict: todobook.ReviewParked, Until: parkedUntil,
 			WaitingOn: "vendor", Reason: "upstream API", Parks: 1}}
 	})
 
@@ -138,7 +139,7 @@ func TestBriefDirectionsListStoppedWork(t *testing.T) {
 	released(mainWait, now.Add(-3*time.Hour))
 	edit(mainWait, func(v *Todo) {
 		v.Origin = main
-		v.Supervision.State, v.Supervision.UpdatedAt = reviewNeedsUser, now.Add(-time.Hour)
+		v.Supervision.State, v.Supervision.UpdatedAt = todobook.ReviewNeedsUser, now.Add(-time.Hour)
 	})
 
 	e.f.setSessions("server", sessions...)
@@ -256,8 +257,8 @@ func TestBriefDirectionsUseHubZoneNamesAndTaskLinks(t *testing.T) {
 	todo := e.s.todos.todos[parked]
 	todo.Origin = lead
 	todo.Agents = []TodoAgent{{MachineID: "server", SessionID: "released-parked", LinkedAt: linkedAt, ReleasedAt: &releasedAt}}
-	todo.Supervision.State = reviewParked
-	todo.Supervision.Reviews = []TaskReview{{At: releasedAt, Verdict: reviewParked, Until: until, WaitingOn: "vendor"}}
+	todo.Supervision.State = todobook.ReviewParked
+	todo.Supervision.Reviews = []TaskReview{{At: releasedAt, Verdict: todobook.ReviewParked, Until: until, WaitingOn: "vendor"}}
 	e.s.todos.mu.Unlock()
 
 	dirs, _ := e.s.briefDirections(ctx, now, i18n.ZhHans, testWeb)

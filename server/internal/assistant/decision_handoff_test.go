@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -116,8 +117,8 @@ func TestStaleDecisionAcceptReturnsConflictWithRow(t *testing.T) {
 	raiseDecision(t, s, f, todo, todos, releaseDecision())
 	asked, _ := s.accept.Ask(todo.ID)
 	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
-		v.State = reviewRework
-		v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: reviewRework, Note: "new work"})
+		v.State = todobook.ReviewRework
+		v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: todobook.ReviewRework, Note: "new work"})
 		return true
 	}); err != nil {
 		t.Fatal(err)

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -38,7 +39,7 @@ func TestDoneTaskArchivesSupersededAgent(t *testing.T) {
 			return nil
 		}},
 		{name: "only a reviewer after it", edit: func(todo *Todo, _ *proto.Session) []Todo {
-			todo.Agents[1].Source, todo.Agents[1].ReleasedAt = sourceReview, &released
+			todo.Agents[1].Source, todo.Agents[1].ReleasedAt = todobook.SourceReview, &released
 			return nil
 		}},
 		{name: "resumed by the owner", edit: func(_ *Todo, row *proto.Session) []Todo {

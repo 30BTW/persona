@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -32,7 +33,7 @@ func tierReviews(now time.Time, prefix, role, model string, n, reopened int, fir
 	for i := n - 1; i >= 0; i-- {
 		at := now.Add(-firstAgo - time.Duration(i)*time.Hour)
 		todo := fmt.Sprintf("%s%d", prefix, i)
-		out = append(out, db.WorkEvent{At: at, Kind: availability.TaskReviewedEvent, Detail: map[string]any{"todo": todo, "verdict": reviewAccepted,
+		out = append(out, db.WorkEvent{At: at, Kind: availability.TaskReviewedEvent, Detail: map[string]any{"todo": todo, "verdict": todobook.ReviewAccepted,
 			"conversation": "bg", "role": role, "model": model, "effort": "medium"}})
 		if i < reopened {
 			out = append(out, db.WorkEvent{At: at.Add(30 * time.Minute), Kind: todoReopenedEvent, Detail: map[string]any{"todo": todo}})

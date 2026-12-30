@@ -389,9 +389,9 @@ TABLE = (
     # the wire and extension schema tests.
     (
         (("spec/fixtures/todo-detail/*", "spec/fixtures/todo-layout/*", "spec/fixtures/todo-view/README.md",
-          "spec/fixtures/agent-names/*", "schema/wire/todo-view.schema.json", "server/internal/assistant/todos.go",
-          "server/internal/assistant/todo_ask.go", "scripts/test/test_wire_schema.py",
-          "scripts/test/test_extension_schema.py"), ("scripts/test/test_todo_fixtures.py",)),
+          "spec/fixtures/agent-names/*", "schema/wire/todo-view.schema.json",
+          "server/internal/assistant/task/book/todos.go", "server/internal/assistant/todo_ask.go",
+          "scripts/test/test_wire_schema.py", "scripts/test/test_extension_schema.py"), ("scripts/test/test_todo_fixtures.py",)),
     ),
     # The counts surface table (#11900): its guard reads the table, its README, the needs-you cases its replays report
     # on, the plan's decisions and every file the table names; the lane differ's tests read the table and those cases.

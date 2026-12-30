@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/task/background"
+	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -34,7 +35,7 @@ import (
 func TestAllStoppedReviewPending(t *testing.T) {
 	now := time.Now()
 	task, agents := stoppedFixture(now)
-	task.Supervision.State = reviewPending
+	task.Supervision.State = todobook.ReviewPending
 	g, ok := allStoppedSignal(task, nil, agents, now)
 	failSupervisionIf(t, ok, "unexpected signal %+v", g)
 }
@@ -47,7 +48,7 @@ func TestAllStoppedSignal(t *testing.T) {
 		edit func(*Todo, []proto.Session)
 		want bool
 	}{
-		{"pending review", func(t *Todo, _ []proto.Session) { t.Supervision.State = reviewPending }, false},
+		{"pending review", func(t *Todo, _ []proto.Session) { t.Supervision.State = todobook.ReviewPending }, false},
 		{"at thirty minutes", func(*Todo, []proto.Session) {}, true},
 		{"twenty nine minutes", func(_ *Todo, a []proto.Session) { a[1].UpdatedAt = now.Add(-29 * time.Minute) }, false},
 		{"new state", func(_ *Todo, a []proto.Session) { a[1].StateSince = now.Add(-time.Minute) }, false},
@@ -66,14 +67,14 @@ func TestAllStoppedSignal(t *testing.T) {
 		{"offline", func(_ *Todo, a []proto.Session) { a[1].Status = proto.StatusOffline; a[1].State = proto.StateOffline }, false},
 		{"missing", func(_ *Todo, a []proto.Session) { a[1].SessionID = "other" }, false},
 		{"parked", func(task *Todo, _ []proto.Session) {
-			task.Supervision.State = reviewParked
-			task.Supervision.Reviews = []TaskReview{{Verdict: reviewParked, Until: future}}
+			task.Supervision.State = todobook.ReviewParked
+			task.Supervision.Reviews = []TaskReview{{Verdict: todobook.ReviewParked, Until: future}}
 		}, false},
 		{"done", func(task *Todo, _ []proto.Session) { task.DoneAt = &now }, false},
 		{"unsupervised", func(task *Todo, _ []proto.Session) { task.Supervision = nil }, false},
-		{"needs user without a card", func(task *Todo, _ []proto.Session) { task.Supervision.State = reviewNeedsUser }, true},
+		{"needs user without a card", func(task *Todo, _ []proto.Session) { task.Supervision.State = todobook.ReviewNeedsUser }, true},
 		{"needs user with a card", func(task *Todo, a []proto.Session) {
-			task.Supervision.State = reviewNeedsUser
+			task.Supervision.State = todobook.ReviewNeedsUser
 			a[0].PendingInteractions = 1
 		}, false},
 		{"assistant leader", func(_ *Todo, a []proto.Session) { a[0].Assistant = true }, true},
@@ -203,7 +204,7 @@ func TestAllStoppedNeedsUserTaskCard(t *testing.T) {
 	agents = agents[:1]
 	agents[0].SessionID = task.Agents[0].SessionID
 	f.setSessions("box", agents...)
-	task.Supervision.State = reviewNeedsUser
+	task.Supervision.State = todobook.ReviewNeedsUser
 	ctx := context.Background()
 	view := s.allStoppedGroup(ctx, task, []Todo{task}, machineSessions{})
 	_, ok := allStoppedSignal(task, view.tasks, view.sessions, now)
@@ -1304,7 +1305,7 @@ func TestAllStoppedLeaderRetry(t *testing.T) {
 						s.stopSuperviseTimers()
 						s.notePersonaAssignment(ctx, "box", lead, time.Now().Add(-time.Minute))
 						s.noteOwnerInstruction(ctx, SessionRef{MachineID: "box", SessionID: lead}, "Verify the result.", assistantwire.OwnerInputApp, "fresh", time.Now())
-						work := func() *ownerSessionWork { return todoNow(s, root.ID).Supervision.ownerSessionWork("box", lead) }
+						work := func() *ownerSessionWork { return todoNow(s, root.ID).Supervision.OwnerSessionWork("box", lead) }
 						before := work()
 						failSupervisionIf(t, before == nil || before.Instruction == nil || !before.Instruction.NeedsReport, "missing owner instruction")
 						at := before.AssignedAt
@@ -1851,7 +1852,7 @@ func TestAllStoppedJournal(t *testing.T) {
 			if mode == "transfer-bootstrap-noop" || mode == "transfer-stale-slot" || mode == "queued-assignment-roundtrip" || double || cold || untried || mode == "direction-intent" || mode == "side-snapshot" {
 				reload := func() {
 					live := todoNow(s, task.ID)
-					live.Supervision = supervisionFromRow(live.Supervision.row(task.ID))
+					live.Supervision = todobook.SupervisionFromRow(live.Supervision.Row(task.ID))
 					simulateSupervisionRestart(t, s)
 					s = newQuietServiceOnHub(t, f, st, shortSuperviseTimings, Options{})
 					s.noBackground = false
@@ -1871,7 +1872,7 @@ func TestAllStoppedJournal(t *testing.T) {
 					_, _, err := s.transferTaskLocked(ctx, task, "side", "")
 					requireSupervisionOK(t, err)
 					prior := todoNow(s, task.ID)
-					old := prior.Supervision.transferID
+					old := prior.Supervision.TransferID
 					var done chan struct{}
 					if mode == "direction-intent" {
 						n, err := (directionHandoffHost{s: s}).TransferSupervision(ctx, "side", "conv1", "server", now)
@@ -1919,7 +1920,7 @@ func TestAllStoppedJournal(t *testing.T) {
 					_, _, err = s.transferTaskLocked(ctx, live, "conv1", "")
 					requireSupervisionOK(t, err)
 					send()
-					failSupervisionIf(t, !settled || old == "" || live.Supervision.transferID == old || epoch.Hash != live.Supervision.transferID || epoch.Key != "conv1" || supervisorOf(todoNow(s, task.ID)) != "conv1" || after != epoch || read(assignment) != epoch || read(receipt) != marker || f.sentTo("conv1") != sent || open() != 0, "handoff owner=%s stable=%t fresh=%t repeated=%d", after.Key, read(assignment) == epoch, live.Supervision.transferID != old, f.sentTo("conv1"))
+					failSupervisionIf(t, !settled || old == "" || live.Supervision.TransferID == old || epoch.Hash != live.Supervision.TransferID || epoch.Key != "conv1" || supervisorOf(todoNow(s, task.ID)) != "conv1" || after != epoch || read(assignment) != epoch || read(receipt) != marker || f.sentTo("conv1") != sent || open() != 0, "handoff owner=%s stable=%t fresh=%t repeated=%d", after.Key, read(assignment) == epoch, live.Supervision.TransferID != old, f.sentTo("conv1"))
 					return
 				}
 				if mode == "transfer-stale-slot" || double || untried {
@@ -2514,7 +2515,7 @@ func TestAllStoppedReorganize(t *testing.T) {
 				failSupervisionIf(t, intent[row.TodoID] == "", "database lost handoff")
 			}
 			failSupervisionIf(t, intent[in.IDs[0]] == intent[in.IDs[1]], "shared handoff across tasks")
-			projected := todoNow(e.s, in.IDs[0]).Supervision.transferID
+			projected := todoNow(e.s, in.IDs[0]).Supervision.TransferID
 			if allow != nil {
 				e = newTodoEnv(t, st)
 				requireSupervisionOK(t, e.s.ensureTodosLoaded(ctx))
@@ -2541,7 +2542,7 @@ func TestAllStoppedReorganize(t *testing.T) {
 				slot := supervisequeue.AssignmentSlot(id)
 				receipt := supervisequeue.ReceiptSlot(id, "explicit:"+lead)
 				after := stopTestHistory(t, st)
-				failSupervisionIf(t, projected != intent[in.IDs[0]] || task.Supervision.transferID != intent[id] || history[slot].Hash != intent[id] || history[slot].Key != lead || after[slot] != history[slot] || after[receipt] != history[receipt] || allow != nil && err == nil, "split intent: projected=%t stored=%t queued=%t stable=%t surfaced=%t", projected == intent[in.IDs[0]], task.Supervision.transferID == intent[id], history[slot].Hash == intent[id], after[slot] == history[slot], err != nil)
+				failSupervisionIf(t, projected != intent[in.IDs[0]] || task.Supervision.TransferID != intent[id] || history[slot].Hash != intent[id] || history[slot].Key != lead || after[slot] != history[slot] || after[receipt] != history[receipt] || allow != nil && err == nil, "split intent: projected=%t stored=%t queued=%t stable=%t surfaced=%t", projected == intent[in.IDs[0]], task.Supervision.TransferID == intent[id], history[slot].Hash == intent[id], after[slot] == history[slot], err != nil)
 			}
 		})
 	}
@@ -2593,5 +2594,5 @@ func TestAllStoppedN1Return(t *testing.T) {
 		simulateSupervisionRestart(t, s)
 	}
 	next := stopTestHistory(t, st)
-	failSupervisionIf(t, f.sentTo("conv1") != 2 || !next[slot].At.After(first[receipt].At) || next[slot].Hash != live.Supervision.transferID || next[slot].Hash == first[slot].Hash || next[receipt].Hash != first[receipt].Hash || !next[receipt].At.After(next[slot].At), "N-1 return: sends=%d reused=%t", f.sentTo("conv1"), next[slot].Hash == first[slot].Hash)
+	failSupervisionIf(t, f.sentTo("conv1") != 2 || !next[slot].At.After(first[receipt].At) || next[slot].Hash != live.Supervision.TransferID || next[slot].Hash == first[slot].Hash || next[receipt].Hash != first[receipt].Hash || !next[receipt].At.After(next[slot].At), "N-1 return: sends=%d reused=%t", f.sentTo("conv1"), next[slot].Hash == first[slot].Hash)
 }
