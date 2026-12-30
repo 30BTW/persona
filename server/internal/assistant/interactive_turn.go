@@ -21,6 +21,7 @@ import (
 type interactiveTurnInput struct {
 	MainVersion string                 `json:"main_version,omitempty"`
 	Start       *appConversationStart  `json:"start,omitempty"`
+	Protected   *db.ExtensionTurnInput `json:"protected_workspace,omitempty"`
 	Workspace   *db.ExtensionTurnInput `json:"workspace,omitempty"`
 	Handoff     *queuedInboxHandoff    `json:"handoff,omitempty"`
 	Lang        i18n.Lang              `json:"lang,omitempty"`
@@ -88,14 +89,18 @@ func (s *Service) workspaceTurns() startops.WorkspaceTurns {
 	store, _ := s.store().(startops.WorkspaceStore)
 	return startops.NewWorkspaceTurns(store, func(ctx context.Context) (string, string) {
 		return s.settings(ctx).MachineID, s.launcherNow(ctx)
-	}, s.models().AssistantLaunchers, newGuestSessionID, s.interactiveTurnWake)
+	}, s.models().AssistantLaunchers, newGuestSessionID, s.interactiveTurnWake).WithAuthority(s.ext, s.spaceExtensionBinding)
 }
 
 func (s *Service) runInteractiveTurn(ctx context.Context, st startops.InteractiveStore, row db.AssistantTurn) {
 	var in interactiveTurnInput
+	err := json.Unmarshal(row.Input, &in)
+	if err == nil {
+		in.Workspace, err = startops.DecodeWorkspace(in.Workspace, in.Protected, in.Start != nil || in.Handoff != nil)
+	}
 	var result interactiveTurnResult
 	state, delay := "done", time.Duration(0)
-	if err := json.Unmarshal(row.Input, &in); err != nil {
+	if err != nil {
 		state, result = "failed", s.interactiveTurnError(ctx, in, err)
 	} else {
 		call, cancel := context.WithTimeout(i18n.With(ctx, in.Lang), startops.DefaultExecTimeout)
@@ -172,13 +177,7 @@ func (s *Service) executeInteractiveTurn(ctx context.Context, row db.AssistantTu
 
 func (s *Service) interactiveTurnError(ctx context.Context, in interactiveTurnInput, err error) interactiveTurnResult {
 	lang := in.Lang.Or(i18n.From(ctx))
-	var handoffMachine, workspaceMachine, startMachine, name string
-	if in.Handoff != nil && in.Handoff.Session != nil {
-		handoffMachine = in.Handoff.Session.MachineID
-	}
-	if in.Workspace != nil {
-		workspaceMachine = in.Workspace.Root.MachineID
-	}
+	var startMachine, name string
 	if in.Start != nil {
 		startMachine = in.Start.Start.MachineID
 	}
@@ -186,8 +185,7 @@ func (s *Service) interactiveTurnError(ctx context.Context, in interactiveTurnIn
 	if in.Start != nil || in.Handoff != nil {
 		cfg = s.settings(ctx)
 	}
-	machineID := startops.TurnTargetMachine(in.Handoff != nil && in.Handoff.Main, in.Start != nil && in.Start.Start.Main,
-		handoffMachine, workspaceMachine, startMachine, cfg.mainRouteMachine(), cfg.MachineID)
+	machineID := startops.WorkspaceErrorMachine(in.Handoff, in.Workspace, in.Start != nil && in.Start.Start.Main, startMachine, cfg.mainRouteMachine(), cfg.MachineID)
 	// Fleet summaries can fall back to the computer's ID when it has no name.
 	if m, ok := s.fleetMachineByID(machineID, false); ok && m.Name != m.ID && m.Name != machineID {
 		name = m.Name

@@ -7,10 +7,11 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db/workspace"
 	"github.com/nwverse/persona/server/internal/extension"
 )
 
-var ErrExtensionBindingConflict = errors.New("extension conversation binding changed or unavailable")
+var ErrExtensionBindingConflict = workspace.Conflict
 
 type ExtensionInstallation struct {
 	OwnerScope, ManagerScope, InstallationScope, ExtensionID string
@@ -22,6 +23,7 @@ type ExtensionConversationKey struct {
 }
 
 type ExtensionConversationBinding struct {
+	Policy *workspace.Policy
 	ExtensionConversationKey
 	Revision             int64
 	Status               string
@@ -30,13 +32,24 @@ type ExtensionConversationBinding struct {
 	CreatedAt, UpdatedAt time.Time
 }
 
-const extensionBindingInstallation = `owner_scope=$1 AND manager_scope=$2 AND installation_scope=$3 AND extension_id=$4`
-const extensionBindingObject = extensionBindingInstallation + ` AND scope_kind=$5 AND object_ref=$6`
+const extensionBindingInstallation = workspace.InstallationWhere
+const extensionBindingObject = workspace.ObjectWhere
+
+func (store *DB) ProtectedWorkspace(ctx context.Context, machine, session string) (*ExtensionConversationBinding, error) {
+	row := &ExtensionConversationBinding{}
+	err := store.pool.QueryRow(ctx, workspace.BySession, machine, session, conversationArchivedKey).
+		Scan(&row.OwnerScope, &row.ManagerScope, &row.InstallationScope, &row.ExtensionID, &row.ScopeKind, &row.ObjectRef,
+			&row.Conversation.MachineID, &row.Conversation.SessionID, &row.Revision, &row.Status, &row.Policy, &row.Archived)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	return row, err
+}
 
 func (store *DB) ActiveExtensionBinding(ctx context.Context, root assistantwire.SessionRef, manager string, installed extension.Record) (*ExtensionConversationBinding, error) {
 	row := &ExtensionConversationBinding{Conversation: root}
 	err := store.pool.QueryRow(ctx, `SELECT binding.owner_scope, binding.manager_scope, binding.installation_scope,
-		binding.extension_id, binding.scope_kind, binding.object_ref, binding.revision, binding.status
+		binding.extension_id, binding.scope_kind, binding.object_ref, binding.workspace_policy, binding.revision, binding.status
 		FROM extension_conversation_bindings binding
 		JOIN logical_conversations root ON root.machine_id=binding.machine_ref AND root.session_id=binding.logical_conversation_id
 		JOIN plugins plugin ON plugin.id=$4 AND COALESCE(NULLIF(plugin.public_id,''),plugin.id)=binding.extension_id
@@ -47,7 +60,7 @@ func (store *DB) ActiveExtensionBinding(ctx context.Context, root assistantwire.
 		AND root.deleted_at IS NULL AND NOT coalesce(archive.value->root.session_id <> 'null'::jsonb, false)`,
 		root.MachineID, root.SessionID, manager, installed.StorageKey(), ExtensionInstallationScope(installed.StorageKey(), installed.InstalledAt),
 		installed.ID, installed.UpdatedAt, installed.Version, conversationArchivedKey, installed.InstalledAt).
-		Scan(&row.OwnerScope, &row.ManagerScope, &row.InstallationScope, &row.ExtensionID, &row.ScopeKind, &row.ObjectRef, &row.Revision, &row.Status)
+		Scan(&row.OwnerScope, &row.ManagerScope, &row.InstallationScope, &row.ExtensionID, &row.ScopeKind, &row.ObjectRef, &row.Policy, &row.Revision, &row.Status)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -57,7 +70,7 @@ func (store *DB) ActiveExtensionBinding(ctx context.Context, root assistantwire.
 // ExtensionConversationBinding reads the object and its logical root in one snapshot. History never supplies a target.
 func (store *DB) ExtensionConversationBinding(ctx context.Context, key ExtensionConversationKey) (*ExtensionConversationBinding, error) {
 	row := &ExtensionConversationBinding{ExtensionConversationKey: key}
-	err := store.pool.QueryRow(ctx, `SELECT binding.revision, binding.status, binding.created_at, binding.updated_at,
+	err := store.pool.QueryRow(ctx, `SELECT binding.workspace_policy, binding.revision, binding.status, binding.created_at, binding.updated_at,
 		coalesce(root.machine_id,''), coalesce(root.session_id,''), coalesce(archive.value->root.session_id <> 'null'::jsonb, false)
 		FROM (SELECT * FROM extension_conversation_bindings WHERE `+extensionBindingObject+`
 			ORDER BY (status='active') DESC, revision DESC LIMIT 1) binding
@@ -65,7 +78,7 @@ func (store *DB) ExtensionConversationBinding(ctx context.Context, key Extension
 			AND root.session_id=binding.logical_conversation_id AND root.deleted_at IS NULL
 		LEFT JOIN settings archive ON archive.key=$7`,
 		key.OwnerScope, key.ManagerScope, key.InstallationScope, key.ExtensionID, key.ScopeKind, key.ObjectRef, conversationArchivedKey).
-		Scan(&row.Revision, &row.Status, &row.CreatedAt, &row.UpdatedAt, &row.Conversation.MachineID, &row.Conversation.SessionID, &row.Archived)
+		Scan(&row.Policy, &row.Revision, &row.Status, &row.CreatedAt, &row.UpdatedAt, &row.Conversation.MachineID, &row.Conversation.SessionID, &row.Archived)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -98,9 +111,11 @@ func endExtensionBinding(ctx context.Context, query conversationQuerier, key Ext
 	var ended int64
 	err := query.QueryRow(ctx, `UPDATE extension_conversation_bindings SET status=$8, revision=DEFAULT, updated_at=now()
 		WHERE `+extensionBindingObject+` AND revision=$7 AND status='active'
+  AND (workspace_policy IS NULL OR NOT EXISTS (SELECT 1 FROM settings
+   WHERE key=$11 AND value->logical_conversation_id <> 'null'::jsonb))
 		AND (machine_ref, logical_conversation_id) IS DISTINCT FROM ($9, $10)
 		RETURNING revision`, key.OwnerScope, key.ManagerScope, key.InstallationScope, key.ExtensionID, key.ScopeKind, key.ObjectRef,
-		revision, status, replacement.MachineID, replacement.SessionID).Scan(&ended)
+		revision, status, replacement.MachineID, replacement.SessionID, conversationArchivedKey).Scan(&ended)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrExtensionBindingConflict
 	}

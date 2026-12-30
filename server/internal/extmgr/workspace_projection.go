@@ -66,6 +66,11 @@ func (manager *Manager) workspaceAccess(ctx context.Context, by asker, name stri
 	if err != nil || row == nil || row.InstallationScope != identity.InstallationScope || manager.extensions.reg.SettingsMoved(identity.Extension, epoch) {
 		return workspaceAccess{}, errWorkspaceUnavailable
 	}
+	if row.Policy != nil {
+		if _, err := manager.VerifyWorkspace(ctx, row); err != nil {
+			return workspaceAccess{}, errWorkspaceUnavailable
+		}
+	}
 	if caller := principalOf(ctx); caller.Hub != "" && workspaceOwner(ctx) != row.OwnerScope {
 		return workspaceAccess{}, errWorkspaceUnavailable
 	}

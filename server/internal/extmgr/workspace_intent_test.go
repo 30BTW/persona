@@ -47,7 +47,7 @@ func TestWorkspaceIntentRejectsUntrustedInput(t *testing.T) {
 	if err := validate(listIntent); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"session_id", "machine_id", "extension_id", "owner_scope", "installation_scope", "manager_scope", "ui", "send_now", "system_prompt", "tools", "object_ref"} {
+	for _, field := range []string{"space", "sid", "manager", "tool_names", "session_id", "machine_id", "extension_id", "owner_scope", "installation_scope", "manager_scope", "ui", "send_now", "system_prompt", "tools", "object_ref"} {
 		if err := validate(strings.TrimSuffix(listIntent, "}") + `,"` + field + `":"obj_aaaa"}`); err == nil {
 			t.Errorf("accepted injected %s", field)
 		}
@@ -206,7 +206,7 @@ func TestWorkspaceBindingPostgres(t *testing.T) {
 	manager, ctx, source := workspaceFixture(t)
 	store, managerID := tokenRecordOn(t)
 	manager.store, manager.opts.ManagerID = store, managerID
-	resolve := func(raw string, want boundthread.Status) *assistantwire.SessionRef {
+	resolve := func(raw string, want boundthread.Status) (*assistantwire.SessionRef, WorkspaceIntent) {
 		t.Helper()
 		target, err := manager.ValidateWorkspaceIntent(ctx, source, "lists", json.RawMessage(raw))
 		if err != nil {
@@ -217,23 +217,22 @@ func TestWorkspaceBindingPostgres(t *testing.T) {
 		if err != nil || status != want || status.HasConversation() != (ref != nil) {
 			t.Fatalf("unexpected resolution: %v, %v, %v", status, ref, err)
 		}
-		return ref
+		return ref, target
 	}
-	resolve(listIntent, boundthread.StatusUnbound())
+	_, target := resolve(listIntent, boundthread.StatusUnbound())
+	key, err := manager.workspaceKey(ctx, target)
+	if err != nil {
+		t.Fatal(err)
+	}
 	root := assistantwire.SessionRef{MachineID: "machine", SessionID: "logical-" + randomHex(8)}
 	if err := store.AdoptConversation(ctx, root.MachineID, root.SessionID, "segment-"+root.SessionID, "codex", "history"); err != nil {
 		t.Fatal(err)
 	}
-	installation, _, _, err := manager.workspaceInstallation(ctx, source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	key := db.ExtensionConversationKey{ExtensionInstallation: installation, ScopeKind: "checklist", ObjectRef: "obj_7f2a"}
 	revision, err := store.CreateExtensionConversationBinding(ctx, key, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ref := resolve(`{"scope":"checklist","object_ref":"obj_7f2a"}`, boundthread.StatusActive()); *ref != root {
+	if ref, _ := resolve(`{"scope":"checklist","object_ref":"obj_7f2a"}`, boundthread.StatusActive()); *ref != root {
 		t.Fatalf("wrong root: %v", ref)
 	}
 	resolve(strings.Replace(listIntent, "obj_7f2a", "obj_abcd", 1), boundthread.StatusUnbound())

@@ -1330,6 +1330,9 @@ func (s *Service) SendParams(ctx context.Context, p SendParams) (map[string]any,
 // place (a channel's "answer again"), which preempts nothing.
 func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (map[string]any, error) {
 	received := time.Now()
+	if err := s.workspaceTurns().CheckFollowup(ctx, s.canonical(p.MachineID), p.SessionID, s.callerSpaceKnown); err != nil {
+		return nil, badRequest(i18n.Err("http-status.forbidden"))
+	}
 	if s.healthWriteDisabled(ctx, p.MachineID, p.SessionID) {
 		return nil, badRequest(errHealthDisabled)
 	}

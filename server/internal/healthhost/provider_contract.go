@@ -96,3 +96,9 @@ func (m claimedModule) RefreshClaimEvidence(ctx context.Context, ownership modap
 		InstallationGeneration: ownership.Target.InstallationGeneration,
 	}, evidence.PackageVersion, evidence.PackageDigest, actor)
 }
+
+// WorkspaceSpace uses the same verified claim as the builtin space policy.
+func (claimedModule) WorkspaceSpace(status modapi.InstallationProviderStatus) (string, bool) {
+	binding, ok := Binding(status)
+	return binding.Space(), ok && status.Writes()
+}

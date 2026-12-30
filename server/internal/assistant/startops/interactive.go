@@ -150,12 +150,18 @@ func TurnReceiptTarget(row *db.AssistantTurn) *assistantwire.SessionRef {
 		Workspace *struct {
 			Root assistantwire.SessionRef `json:"root"`
 		} `json:"workspace"`
+		Protected *struct {
+			Root assistantwire.SessionRef `json:"root"`
+		} `json:"protected_workspace"`
 		Handoff *struct {
 			Session *assistantwire.SessionRef `json:"session"`
 		} `json:"handoff"`
 	}
 	if len(row.Input) == 0 || json.Unmarshal(row.Input, &input) != nil {
 		return nil
+	}
+	if input.Protected != nil {
+		return &input.Protected.Root
 	}
 	if input.Workspace != nil {
 		return &input.Workspace.Root

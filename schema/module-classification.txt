@@ -794,6 +794,7 @@ go server/internal/db/dbtest core
 go server/internal/db/lockhealth core
 go server/internal/db/settingmap core
 go server/internal/db/todohistory core
+go server/internal/db/workspace core
 go server/internal/deeplink core
 go server/internal/depguard core
 go server/internal/devicecontrol core
@@ -855,6 +856,7 @@ go server/internal/extmgr/settingspatch core
 go server/internal/extmgr/sourcesubs core
 go server/internal/extmgr/storage core
 go server/internal/extmgr/twinmigrate core
+go server/internal/extmgr/workspacetarget core
 go server/internal/extmgr/xcall core
 go server/internal/extsignal core
 go server/internal/extwire core

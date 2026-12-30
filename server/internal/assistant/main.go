@@ -475,11 +475,9 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		ModuleAliasesChanged: bh.PublishManagerStatus,
 		EnableModule:         func(ctx context.Context, id string) error { return svc.moduleChanges.Enable(ctx, svc.store(), id) },
 		Store:                database, Build: build, ManagerID: o.ID, HubURL: hub, HubClient: httpClient, HubProofKey: extwire.ProofKey(token), HubRemote: deploy != "child",
-		WorkspaceTurns: func() extmgr.WorkspaceTurns {
-			return svc.workspaceTurns()
-		},
-		Logf: log.New(stderr, "extensions: ", log.LstdFlags).Printf,
-		Hub:  lazyHost{c: bh.Client, b: func() *BusHub { return bh }}, Devices: devs,
+		WorkspaceTurns: func() extmgr.WorkspaceTurns { return svc.workspaceTurns() },
+		Logf:           log.New(stderr, "extensions: ", log.LstdFlags).Printf,
+		Hub:            lazyHost{c: bh.Client, b: func() *BusHub { return bh }}, Devices: devs,
 		TranscriptionChanged: svc.transcriptionReadinessChanged,
 		TracksChanged:        svc.tracksChanged,
 		MCPToolsChanged:      svc.extensionToolsChanged,

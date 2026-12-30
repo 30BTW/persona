@@ -218,3 +218,16 @@ func TestEffectiveAdvertisedToolNamesFiltersOnlyHostDevices(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceSpaceUsesActiveClaim(t *testing.T) {
+	status := claimedStatus()
+	module := claimedModule{}
+	binding, _ := Binding(status)
+	if space, ok := module.WorkspaceSpace(status); !ok || space != binding.Space() {
+		t.Fatal("workspace did not use the claimed space")
+	}
+	status.Active = false
+	if _, ok := module.WorkspaceSpace(status); ok {
+		t.Fatal("inactive runtime admitted")
+	}
+}
