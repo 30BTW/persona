@@ -58,7 +58,15 @@ const { resetMessageFeedback } = await import("../../lib/message-send");
 const { loadPages } = await import("../../lib/lazy-page");
 const { preloadQueuePanel } = await import("../shell/chat/QueueStrip");
 const { SESSIONS_LOOKUP_FEATURE } = await import("../../lib/runtime-list");
-await Promise.all([initI18n("en"), loadPages(), preloadQueuePanel(), import("../../lib/outbox-receipts")]);
+await Promise.all([
+  initI18n("en"),
+  loadPages(),
+  preloadQueuePanel(),
+  import("../../lib/outbox-receipts"),
+  import("../../lib/feed-cache-idb"),
+  import("../../lib/transcript-reconcile"),
+  import("./carry-over"),
+]);
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const MID = "m1";
@@ -251,7 +259,9 @@ describe("ChatView Web queue recovery across reload and reconnect (#44284)", () 
       await act(async () => { await vi.advanceTimersByTimeAsync(i === 0 ? ms : 20); });
     }
     await act(async () => { await vi.dynamicImportSettled(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    for (let i = 0; i < 3; i++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+    }
   }
 
   async function mountChat(sid = SID, assistant = true) {

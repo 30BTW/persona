@@ -58,7 +58,7 @@ export function ExtensionNavPage({ extension, ui, state, onToggleSidebar }: { ex
         )}
       >
         {({
-          active, slotManager, place, isSubpage, goBack, owned, pages, name, title, conversationBindingReady,
+          active, slotManager, place, isSubpage, goBack, owned, pages, name, title, discussionPlacement, conversationBindingReady,
           discussionOpen, handleClose, sidePanel, panelOpen, setN, keptByPersona, closeLabel, openLabel, redrawLabel,
         }, content) => {
           const heading = <h1 className="min-w-0 truncate text-[14px] font-semibold text-ink">{title}</h1>;
@@ -86,7 +86,7 @@ export function ExtensionNavPage({ extension, ui, state, onToggleSidebar }: { ex
                 )}
                 {name && <span className="hidden min-w-0 truncate text-label text-ink-3 sm:inline">{name}</span>}
                 <span className="flex-1" />
-                {conversationBindingReady && discussionOpen && (
+                {discussionPlacement === "pinned" && conversationBindingReady && discussionOpen && (
                   <IconButton
                     data-ui-placement={extensionConversationPlacement.id}
                     icon="chat"

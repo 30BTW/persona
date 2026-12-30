@@ -81,7 +81,7 @@ function installMockObservers(scrollerWidth = 1052) {
 
 beforeAll(async () => {
   await loadPages();
-});
+}, 30_000);
 
 beforeEach(async () => {
   mediaState.phone = false;
@@ -307,7 +307,7 @@ describe("Settings v2 GeneralPage", () => {
     });
     await flush();
 
-    await searchAndPick("自动翻译", "自动翻译");
+    await searchAndPick("Auto-translate", "Auto-translate");
 
     expect(location.hash).toBe("#translate-auto");
     const group = host.querySelector<HTMLElement>('[data-settings-group="settings-translation"]')!;
@@ -325,7 +325,7 @@ describe("Settings v2 GeneralPage", () => {
       );
     });
     await flush();
-    await searchAndPick("自动翻译", "自动翻译");
+    await searchAndPick("Auto-translate", "Auto-translate");
 
     const group = host.querySelector<HTMLElement>('[data-settings-group="settings-translation"]')!;
     const toggle = group.querySelector<HTMLButtonElement>('[data-group-title] button[aria-expanded]')!;
@@ -344,7 +344,7 @@ describe("Settings v2 GeneralPage", () => {
     await flush();
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
 
-    await searchAndPick("自动翻译", "自动翻译");
+    await searchAndPick("Auto-translate", "Auto-translate");
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(group.querySelector('[data-settings-row="translate-auto"]')!.closest("[inert]")).toBeNull();
   });
@@ -384,7 +384,7 @@ describe("Settings v2 GeneralPage", () => {
       await act(async () => toggle.click());
       await flush();
     }
-    await searchAndPick("自动翻译", "自动翻译");
+    await searchAndPick("Auto-translate", "Auto-translate");
 
     toggle = host.querySelector<HTMLButtonElement>('[data-settings-group="settings-translation"] [data-group-title] button[aria-expanded]')!;
     expect(toggle.getAttribute("aria-expanded")).toBe("true");

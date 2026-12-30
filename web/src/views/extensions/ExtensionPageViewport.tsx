@@ -86,7 +86,7 @@ function useExtensionPage({ extension, ui, state: routeState }: PageTarget) {
       installation: findPlace.installation, rediscovering: findPlace.rediscovering, redraw: n },
     header: {
       active, slotManager, place, isSubpage, goBack, owned, pages, name, title,
-      conversationBindingReady, discussionOpen, handleClose, sidePanel, panelOpen, setN,
+      discussionPlacement, conversationBindingReady, discussionOpen, handleClose, sidePanel, panelOpen, setN,
       keptByPersona: t("extensions-extensionslots.kept_by_persona"),
       closeLabel: t("extensions-extensionslots.side_panel_close"),
       openLabel: t("extensions-extensionslots.side_panel_open"),

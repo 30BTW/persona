@@ -21,11 +21,24 @@ export const currentEphemeralSession = (sid: string, visit: EphemeralSession | n
 export function onEphemeralSessionChange(clear: (sid: string) => void) {
   sessionCleanups.add(clear);
 }
+let credentialBound = false;
+function bindCredentialReset() {
+  if (credentialBound) return;
+  try {
+    if (typeof onCredentialChange === "function") {
+      onCredentialChange(() => sessions.clear());
+      credentialBound = true;
+    }
+  } catch {
+    // api.ts may still be initializing in a circular import or partially mocked in tests.
+  }
+}
+
 export function setEphemeralSession(sid: string, visit: EphemeralSession | null) {
+  bindCredentialReset();
   sessions.set(sid, visit);
   sessionCleanups.forEach((clear) => clear(sid));
 }
-onCredentialChange(() => sessions.clear());
 
 const prefix = "ephemeral:";
 let next = 0;

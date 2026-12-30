@@ -5,7 +5,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerModule, resetModulesForTest } from "../core/module-host";
 import { initI18n, t } from "../i18n";
-import { taskWorkspace } from "../modules/task-workspace/module";
 import { setAgentDetails } from "../lib/context-usage";
 import { attentionSoundEnabled, setAttentionSoundEnabled } from "../lib/attention";
 import type { PaletteCommand } from "../lib/palette";
@@ -384,7 +383,14 @@ describe("Cmd+K Palette settings search & VS Code-style quick toggles", () => {
   });
 
   it("routes direction-notes to task-workspace when tasks_contracts_v1 is enabled and to memory otherwise", async () => {
-    registerModule(taskWorkspace);
+    // Core-only lane (#13932): register task-workspace through the module host with a synthetic descriptor.
+    registerModule({
+      id: "task-workspace",
+      feature: "module.task-workspace",
+      title: () => "Task Workspace",
+      description: () => "Task Workspace",
+      load: async () => ({}),
+    });
     try {
       const onNavigateSetting = vi.fn();
       await mount(makeProps({
