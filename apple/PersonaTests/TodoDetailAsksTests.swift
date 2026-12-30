@@ -142,7 +142,7 @@ struct TodoDetailAsksTests {
                               encoding: .utf8)
         for source in [classic, core] {
             #expect(source.contains("TodoDetailAskCard("))
-            #expect(source.contains("openAgent: { openAgent($0) }"))
+            #expect(source.contains("onOpenAgent: { openAgent($0) }"))
             #expect(source.contains("AskAboutDecision.open"))
             #expect(source.contains("openTodoDetail("))
             #expect(source.contains("Waiting on You [Tasks Kernel]"))

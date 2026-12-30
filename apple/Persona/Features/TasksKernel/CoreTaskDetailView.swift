@@ -485,7 +485,7 @@ struct CoreTaskDetailView: View {
                         TodoDetailAskCard(ask: detailAsk,
                                           todo: TodoStore.shared.todo(id: address.id.rawValue) ?? fallbackTodo(row),
                                           group: model.hub?.group ?? "",
-                                          openAgent: { openAgent($0) },
+                                          onOpenAgent: { openAgent($0) },
                                           discuss: { ask in
                                               let todo = TodoStore.shared.todo(id: address.id.rawValue) ?? fallbackTodo(row)
                                               AskAboutDecision.open(todo, ask: ask, model: model)

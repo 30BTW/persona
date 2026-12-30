@@ -396,7 +396,7 @@ struct TodoDetailView: View {
                     ForEach(Array(detailAsks.enumerated()), id: \.element.identity) { index, detailAsk in
                         if index > 0 { Divider() }
                         TodoDetailAskCard(ask: detailAsk, todo: todo, group: model.hub?.group ?? "",
-                                          openAgent: { openAgent($0) }, discuss: { discuss($0, todo: todo) })
+                                          onOpenAgent: { openAgent($0) }, discuss: { discuss($0, todo: todo) })
                     }
                     .themedRow()
                 }
@@ -1006,7 +1006,8 @@ struct TodoDetailAskCard: View {
     let ask: TodoDetailAsk
     let todo: TodoItem
     let group: String
-    let openAgent: (SessionKey) -> Void
+    /// Not `openAgent`: a stored property's name stays in the Release binary, and that is a DEBUG launch switch (#8306).
+    let onOpenAgent: (SessionKey) -> Void
     var discuss: ((TodoAsk) -> Void)? = nil
 
     var body: some View {
@@ -1034,7 +1035,7 @@ struct TodoDetailAskCard: View {
 
     private var reviewAction: (() -> Void)? {
         guard let key = ask.reviewSession else { return nil }
-        return { openAgent(key) }
+        return { onOpenAgent(key) }
     }
 
 }
