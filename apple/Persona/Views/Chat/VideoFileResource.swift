@@ -12,6 +12,69 @@ nonisolated struct VideoFileRange: Sendable {
     let data: Data
 }
 
+/// Bounded short exponential backoff retry policy for transient video Range chunk read failures (#37545).
+nonisolated struct VideoFileChunkRetry: Sendable {
+    typealias Sleep = @Sendable (Duration) async throws -> Void
+
+    static let `default` = VideoFileChunkRetry()
+
+    private static let transientHTTPStatuses: Set<Int> = [502, 503, 504]
+    private static let transientURLCodes: Set<URLError.Code> = [
+        .timedOut,
+        .networkConnectionLost,
+        .notConnectedToInternet,
+        .cannotConnectToHost,
+        .cannotFindHost,
+        .dnsLookupFailed,
+        .dataNotAllowed,
+        .internationalRoamingOff,
+        .callIsActive,
+    ]
+
+    let maxRetries: Int
+    let backoff: ExponentialBackoff
+    let sleep: Sleep
+
+    init(
+        maxRetries: Int = 3,
+        backoff: ExponentialBackoff = ExponentialBackoff(base: 0.5, cap: 2),
+        sleep: @escaping Sleep = { try await Task.sleep(for: $0) }
+    ) {
+        self.maxRetries = max(0, maxRetries)
+        self.backoff = backoff
+        self.sleep = sleep
+    }
+
+    static func shouldRetry(_ error: any Error) -> Bool {
+        if error.isCancellation { return false }
+        if let api = error as? APIError {
+            return transientHTTPStatuses.contains(api.status)
+        }
+        if let urlError = error as? URLError {
+            return transientURLCodes.contains(urlError.code)
+        }
+        let ns = error as NSError
+        guard ns.domain == NSURLErrorDomain else { return false }
+        return transientURLCodes.contains(URLError.Code(rawValue: ns.code))
+    }
+
+    func run<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
+        var attempt = 0
+        while true {
+            try Task.checkCancellation()
+            do {
+                return try await operation()
+            } catch {
+                try Task.checkCancellation()
+                guard attempt < maxRetries, Self.shouldRetry(error) else { throw error }
+                let delay = backoff.duration(forAttempt: attempt)
+                attempt += 1
+                try await sleep(delay)
+            }
+        }
+    }
+}
+
 nonisolated struct VideoFileSource: Sendable {
     typealias Read = @Sendable (Range<Int64>, String?) async throws -> VideoFileRange
     let read: Read
@@ -22,7 +85,16 @@ nonisolated struct VideoFileSource: Sendable {
         self.close = close
     }
 
-    init(api: APIClient, ref: FileRef, file: FileContent) {
+    func retrying(_ retry: VideoFileChunkRetry) -> VideoFileSource {
+        let base = read
+        return VideoFileSource(read: { range, revision in
+            try await retry.run {
+                try await base(range, revision)
+            }
+        }, close: close)
+    }
+
+    init(api: APIClient, ref: FileRef, file: FileContent, retry: VideoFileChunkRetry = .default) {
         let url = api.url("/api/v1/machines/\(ref.machineID)/file/download",
                           query: ["path": file.path, "cwd": ref.cwd ?? ""])
         let config = api.config
@@ -40,7 +112,7 @@ nonisolated struct VideoFileSource: Sendable {
             activeSession = created
             ownedSession = created
         }
-        self.init(read: { range, revision in
+        self = VideoFileSource(read: { range, revision in
             var request = URLRequest(url: url, timeoutInterval: 60)
             config.authorize(&request)
             clientMetadata.apply(to: &request)
@@ -78,7 +150,7 @@ nonisolated struct VideoFileSource: Sendable {
                 return VideoFileRange(range: metadata.range, total: metadata.total, revision: metadata.revision,
                                       mime: metadata.mime, data: data)
             } onCancel: { bytes.task.cancel() }
-        }, close: { ownedSession?.invalidateAndCancel() })
+        }, close: { ownedSession?.invalidateAndCancel() }).retrying(retry)
     }
 
     static var invalidResponse: APIError { APIError(status: 0, message: String(localized: "Couldn't read the whole video segment, or the server doesn't support streaming. Try again or update the hub.")) }
