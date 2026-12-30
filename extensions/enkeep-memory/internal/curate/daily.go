@@ -1139,6 +1139,7 @@ func (c *Curator) runDaily(ctx context.Context, day string, dry bool, priorRefus
 	// The units' Done records wait for the commit: they are taken out of the overlay here, so releasing the sidecar
 	// discards them instead of writing done-index.jsonl ahead of state.json, and put back right before Stage 5.
 	pendingDone := c.St.DirtyDoneRecords()
+	c.ageItemCommitments(maxDay(day, latestActiveDayOf(c.St.S)), run)
 	dropItems()
 	dropDone()
 	cp.setRecordingByKind(run.RecordingByKind)

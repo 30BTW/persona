@@ -590,6 +590,9 @@ func encodeStateTail(e *streamEncoder, comma *bool, s *State) error {
 	if err := writeSliceField(e, comma, "tombstones", s.Tombstones, true); err != nil {
 		return err
 	}
+	if err := writeSliceField(e, comma, "wrong_lineages", s.WrongLineages, true); err != nil {
+		return err
+	}
 	if err := writeMapField(e, comma, "types", s.Types, true); err != nil {
 		return err
 	}

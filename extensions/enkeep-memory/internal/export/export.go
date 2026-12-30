@@ -401,7 +401,9 @@ func StableInState(st *store.State, e *entry.Entry) bool {
 // in the resident exits by its categories and source space (entry.Resident: a category only once the user turned
 // K22.<category> on; a domain space's content only as interaction or persona), stable, and not life content when
 // the user chose "work only" at the first-run questions.
-func (c *compiler) usable(e *entry.Entry) bool { return Usable(c.st, e) }
+func (c *compiler) usable(e *entry.Entry) bool {
+	return Usable(c.st, e) && ((e.Commitment == nil && e.Type != "commitment") || !entry.PastCommitmentGrace(e, c.claimsToday()))
+}
 
 // Usable is the exits' shared gate for an entry of st (the overview card counts with it too).
 func Usable(st *store.State, e *entry.Entry) bool {
@@ -414,7 +416,8 @@ func Usable(st *store.State, e *entry.Entry) bool {
 	if e.Domain == entry.Life && st.Onboarding != nil && st.Onboarding.Use == entry.Work {
 		return false
 	}
-	return true
+	_, ok := entry.ContextualText(e.Shown(), e.Situation)
+	return ok
 }
 
 func (c *compiler) on(key string) bool { return entry.On(c.st.Switches, key) }
@@ -1075,7 +1078,7 @@ func (c *compiler) write(files []file) error {
 			continue
 		}
 		if f.path == InstructionsPath && prev != nil && onDisk && sameDay(prev.Written, today, c.loc()) && !subset(f.ids, prev.Entries) &&
-			!c.stale(prev.Entries) {
+			!c.stale(prev.Entries) && groundedInstructions(full) {
 			next.Files[f.path] = prev // once a day (hub exit adoption restarts the assistant on a change); withdrawals are not held back
 			c.rep.Deferred = true
 			c.rep.Files[f.path] = FileReport{Exit: f.exit, Bytes: prev.Bytes, Entries: len(prev.Entries)}
@@ -1156,6 +1159,23 @@ func (c *compiler) stale(ids []string) bool {
 		}
 	}
 	return false
+}
+
+// An older compiler could already have written an ungrounded instruction.
+// The daily write limit must not delay removing or repairing that line.
+func groundedInstructions(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for line := range strings.Lines(string(raw)) {
+		if text, bullet := strings.CutPrefix(line, "- "); bullet {
+			if _, ok := entry.ContextualText(text, ""); !ok {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func sameDay(written, today string, loc *time.Location) bool {

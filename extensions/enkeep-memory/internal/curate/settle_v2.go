@@ -637,7 +637,7 @@ func (c *Curator) RunSettleV2(day string, run *store.Run) (*SettleV2Report, erro
 	var slotOrder []string
 	for _, id := range sortedKeys(c.St.S.Entries) {
 		e := c.St.S.Entries[id]
-		if !settleV2EntryEligible(e) {
+		if !settleV2EntryEligible(e) || entry.PastCommitmentGrace(e, day) {
 			continue
 		}
 		// rule/trait keep the legacy promotion channel entirely.

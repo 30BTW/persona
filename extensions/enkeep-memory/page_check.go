@@ -38,7 +38,8 @@ const (
 // checkable: an entry that may be put to the user: not deleted, merged, retired or invalidated (a wrong mark keeps it
 // on the page, showing the mark).
 func checkable(e *entry.Entry) bool {
-	return !e.Deleted && e.MergedInto == "" && e.Status != entry.Retired && e.ValidTo == ""
+	return !e.Deleted && e.MergedInto == "" && e.ValidTo == "" &&
+		(e.Status != entry.Retired || markedWrong(lastMark(e.Verdicts)))
 }
 
 // pickFacet is U1–U6's choice: the facet's first ten by count × kinds of source, at least two abstract ones among

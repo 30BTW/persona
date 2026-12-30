@@ -336,7 +336,7 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 	}
 	// Check un-drained LiveDelta tombstones BEFORE creating or incrementing an entry so
 	// concurrent mark_wrong events arriving while Daily/Weekly runs never get resurrected.
-	if checkLiveDelta && c.isTombstonedByLiveDelta(e, id) {
+	if c.wrongLineageBlocks(e, id, checkLiveDelta) {
 		return ""
 	}
 	now := c.stamp()
@@ -350,7 +350,7 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 			if coldOld.Deleted || (!coldOld.Live() && !isExpiredRetired(coldOld)) {
 				return ""
 			}
-			if checkLiveDelta && c.isTombstonedByLiveDelta(coldOld, id) {
+			if c.wrongLineageBlocks(coldOld, id, checkLiveDelta) {
 				return ""
 			}
 			store.InternEntry(coldOld)
@@ -360,13 +360,13 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 	}
 	if old != nil {
 		if old.Deleted || !old.Live() {
-			if isExpiredRetired(old) && (!checkLiveDelta || !c.isTombstonedByLiveDelta(old, id)) {
+			if isExpiredRetired(old) && !c.wrongLineageBlocks(old, id, checkLiveDelta) {
 				old = c.mutateEntry(id)
 				c.recordExpiredRetiredSightingWithOpts(old, e, now, run, opts)
 			}
 			return ""
 		}
-		if checkLiveDelta && c.isTombstonedByLiveDelta(old, id) {
+		if c.wrongLineageBlocks(old, id, checkLiveDelta) {
 			return ""
 		}
 		old = c.mutateEntry(id)
@@ -381,7 +381,7 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 		twin = overlapTwin(s, e)
 	}
 	if old := twin; old != nil {
-		if checkLiveDelta && c.isTombstonedByLiveDelta(old, old.ID) {
+		if c.wrongLineageBlocks(old, old.ID, checkLiveDelta) {
 			return ""
 		}
 		// The same observation from the next part of a long unit (daily/16 parts overlap): one more sighting of it.
@@ -2120,8 +2120,25 @@ func (c *Curator) UserAct(id, act, value string) error {
 	if s.Entries[id] == nil {
 		return fmt.Errorf("no entry %s", id)
 	}
-	e := c.mutateEntry(id)
 	now := c.stamp()
+	if act == ActWrong {
+		_, err := c.MarkWrongBy(id, "user", value)
+		return err
+	}
+	if act == ActRight && len(s.WrongLineages) != 0 {
+		before := len(s.Entries[id].Verdicts)
+		if err := c.restoreWrongLineages([]entry.LineageTombstone{store.WrongLineageForEntry(s.Entries[id])},
+			entry.Verdict{Mark: ActRight, At: now, By: "user", Note: value}); err != nil {
+			return err
+		}
+		if len(s.Entries[id].Verdicts) > before {
+			if s.Entries[id].Facet == entry.Tools {
+				c.supersedeEnvironmentSlots(c.now().In(c.loc()).Format(time.DateOnly), "")
+			}
+			return nil
+		}
+	}
+	e := c.mutateEntry(id)
 	switch act {
 	case ActEdit:
 		e.User = &entry.UserEdit{Text: value, At: now}
@@ -2138,7 +2155,7 @@ func (c *Curator) UserAct(id, act, value string) error {
 		e.Deleted = false
 		key := tombKey(e.Person, e.Text)
 		s.Tombstones = slices.DeleteFunc(s.Tombstones, func(t entry.Tombstone) bool { return t.Facet == e.Facet && t.Key == key })
-	case ActRight, ActWrong, ActUnsure:
+	case ActRight, ActUnsure:
 		e.Verdicts = append(e.Verdicts, entry.Verdict{Mark: act, At: now, By: "user", Note: value})
 	case ActCatAdd:
 		if !e.AddCategory(value, entry.ByUser) {
@@ -2153,6 +2170,9 @@ func (c *Curator) UserAct(id, act, value string) error {
 	}
 	e.Updated = now
 	c.commitFullAt(entry.EvUser, e, "", act, "", now)
+	if act == ActRight && e.Facet == entry.Tools {
+		c.supersedeEnvironmentSlots(c.now().In(c.loc()).Format(time.DateOnly), "")
+	}
 	return nil
 }
 
@@ -2161,22 +2181,18 @@ func (c *Curator) UserAct(id, act, value string) error {
 // the user's phone. It takes the entry out of every exit and keeps it as a counter-example; the user can mark it
 // right on the page to bring it back. Call it with the store's lock held.
 func (c *Curator) MarkWrongBy(id, by, note string) (*entry.Entry, error) {
-	if err := c.St.EnsureColdFor(id); err != nil {
+	e, err := c.St.FaultIn(id)
+	if err != nil {
 		return nil, err
 	}
-	e := c.St.S.Entries[id]
 	if e == nil {
 		return nil, fmt.Errorf("no entry %s", id)
 	}
-	if n := len(e.Verdicts); n > 0 && e.Verdicts[n-1].Mark == ActWrong {
-		return e, nil // already wrong: nothing more
+	if err := c.retireWrongLineages([]entry.LineageTombstone{store.WrongLineageForEntry(e)},
+		entry.Verdict{Mark: ActWrong, At: c.stamp(), By: by, Note: note}); err != nil {
+		return nil, err
 	}
-	e = c.mutateEntry(id)
-	now := c.stamp()
-	e.Verdicts = append(e.Verdicts, entry.Verdict{Mark: ActWrong, At: now, By: by, Note: note})
-	e.Updated = now
-	c.commitFullAt(entry.EvUser, e, "", ActWrong+" by "+by, "", now)
-	return e, nil
+	return c.St.S.Entries[id], nil
 }
 
 // EntriesOf lists a facet's live entries (keep may narrow them), ordered as every view and exit orders them:

@@ -256,6 +256,7 @@ func (a *app) buildLiveDeltaTombstoneEvents(kind store.LiveDeltaKind, ids []stri
 			ledgerRef string
 			evIDs     []string
 			textFP    string
+			nearScope string
 			found     bool
 		)
 		addEv := func(s string) {
@@ -272,6 +273,7 @@ func (a *app) buildLiveDeltaTombstoneEvents(kind store.LiveDeltaKind, ids []stri
 				}
 				ledgerRef = strings.TrimSpace(e.LedgerRef)
 				textFP = strings.TrimSpace(e.Text)
+				nearScope = store.EntryObjectScope(e)
 			}
 		}
 		if ls != nil {
@@ -367,6 +369,7 @@ func (a *app) buildLiveDeltaTombstoneEvents(kind store.LiveDeltaKind, ids []stri
 			LedgerRef:       ledgerRef,
 			EvidenceIDs:     entry.NormalizeLineageIDs(evIDs),
 			TextFingerprint: textFP,
+			NearScope:       nearScope,
 			MarkedBy:        markedBy,
 			Reason:          strings.TrimSpace(reason),
 		})

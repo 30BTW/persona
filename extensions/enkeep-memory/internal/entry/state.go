@@ -29,7 +29,7 @@ func ApplyLifecycleDecay(entries map[string]*Entry, today string) LifecycleDecay
 		if e == nil || !e.Live() || e.Pinned {
 			continue
 		}
-		if IsEphemeral(e) {
+		if IsEphemeral(e) || PastCommitmentGrace(e, today) {
 			if !slices.Contains(e.Flags, FlagEphemeral) {
 				e.Flags = append(e.Flags, FlagEphemeral)
 				rep.EphemeralTagged++

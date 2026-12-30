@@ -242,6 +242,9 @@ func NeverDormant(e *Entry) bool {
 
 // EphemeralExpiredRecall reports whether e is ephemeral and has exceeded the 14-day active recall window.
 func EphemeralExpiredRecall(e *Entry, today string) bool {
+	if PastCommitmentGrace(e, today) {
+		return true
+	}
 	if e == nil || e.Pinned || NeverDormant(e) || !IsEphemeral(e) {
 		return false
 	}
@@ -251,6 +254,9 @@ func EphemeralExpiredRecall(e *Entry, today string) bool {
 
 // ShouldDormantEphemeral reports whether e is ephemeral and has exceeded the 30-day auto-dormant window.
 func ShouldDormantEphemeral(e *Entry, today string) bool {
+	if PastCommitmentGrace(e, today) {
+		return true
+	}
 	if e == nil || e.Pinned || NeverDormant(e) || !IsEphemeral(e) {
 		return false
 	}

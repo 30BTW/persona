@@ -192,6 +192,7 @@ type LiveDeltaEvent struct {
 	LedgerRef       string   `json:"ledger_ref,omitempty"`
 	EvidenceIDs     []string `json:"evidence_ids,omitempty"`
 	TextFingerprint string   `json:"text_fingerprint,omitempty"`
+	NearScope       string   `json:"near_scope,omitempty"`
 	MarkedBy        string   `json:"marked_by,omitempty"`
 	Reason          string   `json:"reason,omitempty"`
 
@@ -230,6 +231,7 @@ func (ev LiveDeltaEvent) LineageTombstone() entry.LineageTombstone {
 		LedgerRef:       strings.TrimSpace(ev.LedgerRef),
 		EvidenceIDs:     entry.NormalizeLineageIDs(ids),
 		TextFingerprint: norm.Q(ev.TextFingerprint),
+		NearScope:       ev.NearScope,
 		MarkedBy:        strings.TrimSpace(ev.MarkedBy),
 		MarkedAt:        strings.TrimSpace(ev.At),
 		Reason:          strings.TrimSpace(ev.Reason),
@@ -263,6 +265,9 @@ func LiveDeltaEventID(ev LiveDeltaEvent) string {
 		writePart(ev.At)
 		writePart(ev.LedgerRef)
 		writePart(norm.Q(ev.TextFingerprint))
+		if ev.NearScope != "" {
+			writePart(ev.NearScope)
+		}
 		writePart(ev.MarkedBy)
 		writePart(ev.Reason)
 		tids := slices.Clone(ev.TargetIDs)
@@ -902,29 +907,13 @@ func ApplyLiveDeltaOverlay(base *State, snap *LiveDeltaSnapshot) (*State, []entr
 			if by == "" {
 				by = "assistant"
 			}
-			markEntry := func(id string) {
-				if e := mutableEntry(id); e != nil {
-					if n := len(e.Verdicts); n == 0 || e.Verdicts[n-1].Mark != "wrong" {
-						e.Verdicts = append(e.Verdicts, entry.Verdict{
-							Mark: "wrong",
-							At:   ev.At,
-							By:   by,
-							Note: ev.Reason,
-						})
-					}
-					e.Updated = ev.At
-				}
+			specs := out.EventWrongLineages(ev)
+			for _, spec := range specs {
+				out.RememberWrongLineage(spec)
 			}
-			for _, rawID := range append(slices.Clone(ev.TargetIDs), ev.EvidenceIDs...) {
-				if id := stripDeltaIDPrefix(rawID); id != "" {
-					markEntry(id)
-				}
-			}
-			if ref := strings.TrimSpace(ev.LedgerRef); ref != "" {
-				for id, e := range out.Entries {
-					if e != nil && strings.TrimSpace(e.LedgerRef) == ref {
-						markEntry(id)
-					}
+			for id, e := range out.Entries {
+				if e != nil && IsEntrySuppressedByTombstones(e, id, specs) {
+					mutableEntry(id).MarkWrong(entry.Verdict{Mark: "wrong", At: ev.At, By: by, Note: ev.Reason})
 				}
 			}
 
@@ -938,16 +927,22 @@ func ApplyLiveDeltaOverlay(base *State, snap *LiveDeltaSnapshot) (*State, []entr
 			if by == "" {
 				by = "user"
 			}
+			verdict := entry.Verdict{Mark: "right", At: ev.At, By: by, Note: ev.Reason}
+			var removed []entry.LineageTombstone
+			for _, spec := range out.EventWrongLineages(ev) {
+				removed = append(removed, out.ClearWrongLineages(spec)...)
+			}
+			for id, e := range out.Entries {
+				if e != nil && IsEntrySuppressedByTombstones(e, id, removed) &&
+					!IsEntrySuppressedByTombstones(e, id, out.WrongLineages) {
+					mutableEntry(id).RestoreWrong(verdict)
+				}
+			}
 			restoreEntry := func(id string) {
 				if e := mutableEntry(id); e != nil {
 					e.Deleted = false
-					if n := len(e.Verdicts); n > 0 && e.Verdicts[n-1].Mark == "wrong" {
-						e.Verdicts = append(e.Verdicts, entry.Verdict{
-							Mark: "right",
-							At:   ev.At,
-							By:   by,
-							Note: ev.Reason,
-						})
+					if !IsEntrySuppressedByTombstones(e, id, out.WrongLineages) {
+						e.RestoreWrong(verdict)
 					}
 					e.Updated = ev.At
 				}
@@ -970,7 +965,7 @@ func ApplyLiveDeltaOverlay(base *State, snap *LiveDeltaSnapshot) (*State, []entr
 				continue
 			}
 			cand := ev.Entry.Clone()
-			if IsEntrySuppressedByTombstones(cand, cand.ID, activeTS) {
+			if IsEntrySuppressedByTombstones(cand, cand.ID, out.WrongLineages) || IsEntrySuppressedByTombstones(cand, cand.ID, activeTS) {
 				continue
 			}
 			origEvLen := len(cand.Evidence)
@@ -1342,7 +1337,7 @@ func IsEntrySuppressedByTombstones(e *entry.Entry, id string, tombstones []entry
 	if id = stripDeltaIDPrefix(id); id != "" {
 		ids = append(ids, id)
 	}
-	var ledgerRef, textQ, shownQ string
+	var ledgerRef, textQ, shownQ, scope string
 	if e != nil {
 		if eid := stripDeltaIDPrefix(e.ID); eid != "" && !slices.Contains(ids, eid) {
 			ids = append(ids, eid)
@@ -1352,9 +1347,15 @@ func IsEntrySuppressedByTombstones(e *entry.Entry, id string, tombstones []entry
 				ids = append(ids, m)
 			}
 		}
+		if merged := stripDeltaIDPrefix(e.MergedInto); merged != "" {
+			ids = append(ids, merged)
+		}
 		ledgerRef = strings.TrimSpace(e.LedgerRef)
 		textQ = norm.Q(e.Text)
-		shownQ = norm.Q(e.Shown())
+		shownQ = textQ
+		if shown := e.Shown(); shown != e.Text {
+			shownQ = norm.Q(shown)
+		}
 	}
 	for _, ts := range tombstones {
 		if ts.MatchesLineage(ledgerRef, ids) {
@@ -1364,6 +1365,14 @@ func IsEntrySuppressedByTombstones(e *entry.Entry, id string, tombstones []entry
 			fp := norm.Q(ts.TextFingerprint)
 			if fp != "" && ((textQ != "" && textQ == fp) || (shownQ != "" && shownQ == fp)) {
 				return true
+			}
+			if e != nil && ts.NearScope != "" {
+				if scope == "" {
+					scope = EntryObjectScope(e)
+				}
+				if scope == ts.NearScope && (nearWrongText(fp, textQ) || (shownQ != textQ && nearWrongText(fp, shownQ))) {
+					return true
+				}
 			}
 		}
 	}
@@ -1401,7 +1410,7 @@ func tombstonesOverlap(a, b entry.LineageTombstone) bool {
 		return true
 	}
 	fa, fb := norm.Q(a.TextFingerprint), norm.Q(b.TextFingerprint)
-	return fa != "" && fb != "" && fa == fb
+	return fa != "" && fb != "" && (fa == fb || (a.NearScope != "" && a.NearScope == b.NearScope && nearWrongText(fa, fb)))
 }
 
 func matchesAnyTombstone(ts entry.LineageTombstone, list []entry.LineageTombstone) bool {
@@ -1433,7 +1442,7 @@ func addUniqueTombstone(list []entry.LineageTombstone, ts entry.LineageTombstone
 	for i := range list {
 		if list[i].LedgerRef == ts.LedgerRef &&
 			slices.Equal(list[i].EvidenceIDs, ts.EvidenceIDs) &&
-			list[i].TextFingerprint == ts.TextFingerprint {
+			list[i].TextFingerprint == ts.TextFingerprint && list[i].NearScope == ts.NearScope {
 			list[i] = ts
 			return list
 		}

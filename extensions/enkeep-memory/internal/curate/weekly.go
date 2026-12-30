@@ -544,7 +544,9 @@ func (c *Curator) RunWeekly(ctx context.Context, week string, dry bool) (*store.
 					it.Status = "dormant"
 				}
 			case store.Fact:
-				if it.Status == "active" && !it.Pinned && it.LastSeen < addDays(today, -c.Config().StaleDays) {
+				if (it.Status == "active" || it.Status == "candidate" || it.Status == "stale") && itemPastDeadline(it, today) {
+					it.Status = "dormant"
+				} else if it.Status == "active" && !it.Pinned && it.LastSeen < addDays(today, -c.Config().StaleDays) {
 					it.Status = "stale"
 				}
 			}
@@ -1331,12 +1333,21 @@ func (c *Curator) applyItemClusterLocked(byID map[string]*store.Item, out schema
 		var ids []string
 		var ev []store.Evidence
 		for _, id := range cf.IDs {
-			if it := byID[id]; it != nil && it.Status != "merged" {
+			if it := byID[id]; it != nil && it.Status != "merged" && !slices.Contains(ids, id) {
 				ids = append(ids, id)
 				ev = append(ev, it.Evidence...)
 			}
 		}
 		if len(ids) < 2 {
+			continue
+		}
+		progress := true
+		for i, id := range ids {
+			for _, other := range ids[i+1:] {
+				progress = progress && itemStatusProgresses(byID[id], byID[other])
+			}
+		}
+		if progress {
 			continue
 		}
 		sort.Strings(ids)

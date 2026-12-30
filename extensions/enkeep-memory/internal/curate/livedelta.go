@@ -36,6 +36,7 @@ func (c *Curator) appendTombstoneLiveDelta(kind store.LiveDeltaKind, ids []strin
 		evIDs     []string
 		ledgerRef string
 		textFP    string
+		nearScope string
 	)
 	addTarget := func(raw string) {
 		id := stripLiveDeltaPrefix(raw)
@@ -62,6 +63,7 @@ func (c *Curator) appendTombstoneLiveDelta(kind store.LiveDeltaKind, ids []strin
 		}
 		if textFP == "" && ts.TextFingerprint != "" {
 			textFP = ts.TextFingerprint
+			nearScope = ts.NearScope
 		}
 	}
 	// Enrich lineage lock-free from the latest published snapshot (plus any un-drained LiveDelta) when available.
@@ -79,6 +81,9 @@ func (c *Curator) appendTombstoneLiveDelta(kind store.LiveDeltaKind, ids []strin
 					}
 					if textFP == "" && strings.TrimSpace(e.Text) != "" {
 						textFP = e.Text
+					}
+					if nearScope == "" && norm.Q(textFP) == norm.Q(e.Text) {
+						nearScope = store.EntryObjectScope(e)
 					}
 				}
 			}
@@ -99,6 +104,7 @@ func (c *Curator) appendTombstoneLiveDelta(kind store.LiveDeltaKind, ids []strin
 		LedgerRef:       ledgerRef,
 		EvidenceIDs:     entry.NormalizeLineageIDs(evIDs),
 		TextFingerprint: strings.TrimSpace(textFP),
+		NearScope:       nearScope,
 		MarkedBy:        by,
 		Reason:          strings.TrimSpace(reason),
 	}
@@ -121,17 +127,18 @@ func (c *Curator) EffectiveState(base *store.State) (*store.State, []entry.Linea
 	return c.St.LiveDelta().OverlayState(base)
 }
 
-// isTombstonedByLiveDelta performs an O(1) lock-free check against un-drained LiveDelta tombstones
-// so concurrent Daily/Weekly writes (c.Observe) never resurrect or count an entry marked wrong while running.
-func (c *Curator) isTombstonedByLiveDelta(e *entry.Entry, id string) bool {
-	if c == nil || c.St == nil {
-		return false
+// wrongLineageBlocks checks persisted corrections and, for ordinary writes,
+// corrections that arrived while the primary store was busy.
+func (c *Curator) wrongLineageBlocks(e *entry.Entry, id string, includePending bool) bool {
+	if store.IsEntrySuppressedByTombstones(e, id, c.St.S.WrongLineages) {
+		return true
 	}
-	snap := c.St.LiveDelta().Snapshot()
-	if snap == nil || len(snap.ActiveTombstones) == 0 {
-		return false
+	if includePending {
+		if snap := c.St.LiveDelta().Snapshot(); snap != nil {
+			return store.IsEntrySuppressedByTombstones(e, id, snap.ActiveTombstones)
+		}
 	}
-	return store.IsEntrySuppressedByTombstones(e, id, snap.ActiveTombstones)
+	return false
 }
 
 func (c *Curator) nextEpochLocked(stateEpoch uint64) uint64 {
@@ -607,18 +614,16 @@ func (c *Curator) drainLiveDeltaWithOptionsLocked(allowClearEpochs bool) (drainS
 			if !ts.Empty() {
 				activeTS = append(activeTS, ts)
 			}
-			c.applyLiveDeltaMarkWrongLocked(ev)
+			if err := c.applyLiveDeltaMarkWrongLocked(ev); err != nil {
+				return 0, applied, err
+			}
 			applied++
 
 		case store.LiveDeltaRestore:
-			ts := ev.LineageTombstone()
-			if !ts.Empty() {
-				activeTS = slices.DeleteFunc(activeTS, func(existing entry.LineageTombstone) bool {
-					return existing.MatchesLineage(ts.LedgerRef, ts.EvidenceIDs) ||
-						(ts.TextFingerprint != "" && existing.TextFingerprint != "" && norm.Q(existing.TextFingerprint) == norm.Q(ts.TextFingerprint))
-				})
+			activeTS = store.MergeLineageTombstones(activeTS, nil, c.St.S.EventWrongLineages(ev))
+			if err := c.applyLiveDeltaRestoreLocked(ev); err != nil {
+				return 0, applied, err
 			}
-			c.applyLiveDeltaRestoreLocked(ev)
 			applied++
 
 		case store.LiveDeltaFastObserve:
@@ -725,34 +730,17 @@ func (c *Curator) liveDeltaColdLocked(events []store.LiveDeltaEvent) error {
 	return err
 }
 
-func (c *Curator) applyLiveDeltaMarkWrongLocked(ev store.LiveDeltaEvent) {
+func (c *Curator) applyLiveDeltaMarkWrongLocked(ev store.LiveDeltaEvent) error {
 	by := strings.TrimSpace(ev.MarkedBy)
 	if by == "" {
 		by = "assistant"
 	}
-	seenIDs := map[string]bool{}
-	markEntry := func(id string) {
-		id = stripLiveDeltaPrefix(id)
-		if id == "" || seenIDs[id] {
-			return
-		}
-		seenIDs[id] = true
-		if c.St.S.Entries[id] != nil {
-			_, _ = c.MarkWrongBy(id, by, ev.Reason)
-		}
+	at := ev.At
+	if at == "" {
+		at = c.stamp()
 	}
-	for _, rawID := range ev.TargetIDs {
-		markEntry(rawID)
-	}
-	for _, rawID := range ev.EvidenceIDs {
-		markEntry(rawID)
-	}
-	if ref := strings.TrimSpace(ev.LedgerRef); ref != "" {
-		for id, e := range c.St.S.Entries {
-			if e != nil && strings.TrimSpace(e.LedgerRef) == ref {
-				markEntry(id)
-			}
-		}
+	if err := c.retireWrongLineages(c.St.S.EventWrongLineages(ev), entry.Verdict{Mark: ActWrong, At: at, By: by, Note: ev.Reason}); err != nil {
+		return err
 	}
 	if fn := c.liveDeltaTombstoneHook(); fn != nil {
 		fn(ev)
@@ -769,9 +757,10 @@ func (c *Curator) applyLiveDeltaMarkWrongLocked(ev store.LiveDeltaEvent) {
 			c.saveLedger(ls, false)
 		}
 	}
+	return nil
 }
 
-func (c *Curator) applyLiveDeltaRestoreLocked(ev store.LiveDeltaEvent) {
+func (c *Curator) applyLiveDeltaRestoreLocked(ev store.LiveDeltaEvent) error {
 	by := strings.TrimSpace(ev.MarkedBy)
 	if by == "" {
 		by = "user"
@@ -779,6 +768,10 @@ func (c *Curator) applyLiveDeltaRestoreLocked(ev store.LiveDeltaEvent) {
 	now := ev.At
 	if now == "" {
 		now = c.stamp()
+	}
+	verdict := entry.Verdict{Mark: ActRight, At: now, By: by, Note: ev.Reason}
+	if err := c.restoreWrongLineages(c.St.S.EventWrongLineages(ev), verdict); err != nil {
+		return err
 	}
 	seenIDs := map[string]bool{}
 	restoreEntry := func(id string) {
@@ -801,10 +794,9 @@ func (c *Curator) applyLiveDeltaRestoreLocked(ev store.LiveDeltaEvent) {
 			})
 			changed = true
 		}
-		if n := len(e.Verdicts); n > 0 && e.Verdicts[n-1].Mark == ActWrong {
+		if markedWrong(e) && !c.wrongLineageBlocks(e, id, false) {
 			e = c.mutateEntry(id)
-			e.Verdicts = append(e.Verdicts, entry.Verdict{Mark: ActRight, At: now, By: by, Note: ev.Reason})
-			changed = true
+			changed = e.RestoreWrong(verdict) || changed
 		}
 		if changed {
 			e.Updated = now
@@ -835,6 +827,10 @@ func (c *Curator) applyLiveDeltaRestoreLocked(ev store.LiveDeltaEvent) {
 			}
 		}
 	}
+	if by == "user" {
+		c.supersedeEnvironmentSlots(c.now().In(c.loc()).Format(time.DateOnly), "")
+	}
+	return nil
 }
 
 func (c *Curator) applyLiveDeltaFastObserveLocked(ev store.LiveDeltaEvent, activeTS []entry.LineageTombstone) bool {

@@ -95,6 +95,9 @@ func Settle(s *store.State, e *entry.Entry, t Tally, today string) (d Decision, 
 	if e.Status == entry.Retired || !e.Live() && e.Status != "" {
 		return Decision{e.Status, "not live"}, false
 	}
+	if entry.PastCommitmentGrace(e, today) {
+		return Decision{entry.Dormant, "commitment deadline grace period ended"}, false
+	}
 	// History-era isolation: an entry whose evidence is entirely era=history must
 	// never reach Stable through the legacy curate.Settle shortcuts — frequency
 	// promotion, SelfFact/PersonFact, the durable flag, oneShot, or the Clock A
@@ -305,6 +308,9 @@ func settleScoped(s *store.State, e *entry.Entry, t Tally, today string) (Decisi
 func settleScopedAfterTime(s *store.State, e *entry.Entry, t Tally, today string) (Decision, bool) {
 	if !e.Live() && e.Status != "" {
 		return Decision{e.Status, "not live"}, false
+	}
+	if entry.PastCommitmentGrace(e, today) {
+		return Decision{entry.Dormant, "commitment deadline grace period ended"}, false
 	}
 
 	clock := s.EntryClockOf(e)

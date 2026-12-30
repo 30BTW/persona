@@ -2437,8 +2437,8 @@ func CommitmentsDue(s *store.State, today string) (due, overdue []*entry.Entry) 
 	return due, overdue
 }
 
-// markCommitments flags past-due commitments with no sign of being done as possibly overdue, and takes the flag off
-// one that has since been done or moved; the status is left as it is. It returns how many are due soon and overdue.
+// markCommitments flags open, past-due commitments and makes them dormant
+// after the grace period. The weekly report still lists those past due.
 func (c *Curator) markCommitments(today string, run *store.Run) (due, overdue int) {
 	if c.St != nil && c.St.HasColdTier() && !c.St.ColdLoaded() {
 		coldCommitIDs := map[string]bool{}
@@ -2482,6 +2482,10 @@ func (c *Curator) markCommitments(today string, run *store.Run) (due, overdue in
 	}
 	for _, id := range sortedKeys(c.St.S.Entries) {
 		e := c.St.S.Entries[id]
+		if e.Live() && entry.PastCommitmentGrace(e, today) {
+			c.setStatus(e, entry.Dormant, "commitment deadline grace period ended", run.ID)
+			e = c.St.S.Entries[id]
+		}
 		if !late[e.ID] && slices.Contains(e.Flags, PossiblyOverdue) {
 			e = c.mutateEntry(id)
 			e.Flags = deleteFuncNil(e.Flags, func(f string) bool { return f == PossiblyOverdue })

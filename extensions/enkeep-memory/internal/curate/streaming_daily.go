@@ -941,7 +941,7 @@ func (c *Curator) consolidateStreamingExec(ctx context.Context, m model.Model, d
 		// than being misreported as model unavailability.
 		return stop
 	}
-	if err := c.runS3Tail(ctx, day, lockStore, checkPause,
+	if err := c.runS3Tail(ctx, day, run, lockStore, checkPause,
 		func() error { return c.cleanRelationsStreaming(ctx, checkPause, run) },
 		func() error { return c.learnTypesStreaming(ctx, checkPause, run) },
 		func() error {

@@ -152,8 +152,8 @@ func (c *compiler) commitmentLines(es []*entry.Entry) []line {
 		if e.Commitment == nil {
 			continue
 		}
-		t := oneLine(firstNonEmpty(e.Commitment.What, e.Shown()))
-		if len(Check(t, c.o.Lang)) > 0 {
+		t, ok := entry.ContextualText(oneLine(firstNonEmpty(e.Commitment.What, e.Shown())), e.Situation)
+		if !ok || len(Check(t, c.o.Lang)) > 0 {
 			continue
 		}
 		t = cutRunes(t, 80)

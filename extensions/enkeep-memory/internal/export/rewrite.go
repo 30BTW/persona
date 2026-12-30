@@ -33,6 +33,7 @@ const (
 	BadSecret      = "secret"
 	BadSelf        = "self_reference"
 	BadQuotesCard  = "quotes_card" // a people tip that copies an evaluation or inferred line (never_quote)
+	BadSituation   = "missing_situation"
 )
 
 var (
@@ -63,6 +64,9 @@ func Check(text, lang string) []string {
 	}
 	if norm.SelfReference(t, lang) {
 		bad = append(bad, BadSelf)
+	}
+	if _, ok := entry.ContextualText(t, ""); !ok {
+		bad = append(bad, BadSituation)
 	}
 	return bad
 }
@@ -119,7 +123,13 @@ func (c *compiler) texts(ctx context.Context, ws []want) map[string]string {
 		}
 		basis := Basis(e, w.mode)
 		if e.Export != nil && e.Export.User != "" {
-			out[e.ID] = e.Export.User
+			text, ok := entry.ContextualText(e.Export.User, e.Situation)
+			if ok && (text == e.Export.User || c.ok(e, w.mode, text)) {
+				out[e.ID] = text
+			} else {
+				out[e.ID] = ""
+				c.rep.Dropped = append(c.rep.Dropped, e.ID)
+			}
 			continue
 		}
 		if e.Export != nil && e.Export.Basis == basis && e.Export.Withheld && !ownWords(e) {
@@ -127,10 +137,12 @@ func (c *compiler) texts(ctx context.Context, ws []want) map[string]string {
 			c.rep.Dropped = append(c.rep.Dropped, e.ID)
 			continue
 		}
-		if e.Export != nil && e.Export.Basis == basis && c.ok(e, w.mode, e.Export.Text) {
-			out[e.ID] = e.Export.Text
-			c.rep.Reused++
-			continue
+		if e.Export != nil && e.Export.Basis == basis {
+			if text, ok := entry.ContextualText(e.Export.Text, e.Situation); ok && c.ok(e, w.mode, text) {
+				out[e.ID] = text
+				c.rep.Reused++
+				continue
+			}
 		}
 		need = append(need, w)
 		out[e.ID] = "" // placeholder in the map only: filled below or dropped
@@ -274,13 +286,20 @@ func (c *compiler) applyExportBatch(out map[string]string, idx int, part []want,
 			results = append(results, res)
 			continue
 		}
+		raw := text
+		text, _ = entry.ContextualText(text, e.Situation)
 		if !c.ok(e, w.mode, text) {
+			if text == "" {
+				text = raw
+			}
 			if text != "" {
 				res.RejectedReason = strings.Join(c.reject(e, text, w.mode), ",")
 			}
 			text = ""
-			if w.mode == ModePlain && c.ok(e, w.mode, e.Shown()) {
-				text = strings.TrimSpace(e.Shown())
+			if w.mode == ModePlain {
+				if fallback, ok := entry.ContextualText(e.Shown(), e.Situation); ok && c.ok(e, w.mode, fallback) {
+					text = strings.TrimSpace(fallback)
+				}
 			}
 		}
 		if text == "" {
@@ -397,9 +416,10 @@ type exportRewriteWant struct {
 
 func newExportRewriteWant(w want, i int) exportRewriteWant {
 	e := w.e
+	text, _ := entry.ContextualText(e.Shown(), e.Situation)
 	return exportRewriteWant{
 		item: exportRequestItem{I: i, Facet: string(e.Facet), Grain: string(e.Grain), Exit: w.exit, Mode: w.mode,
-			Text: e.Shown(), Situation: e.Situation, Choice: e.Choice, Rejected: e.Rejected, Why: e.Why, Exception: e.Exception,
+			Text: text, Situation: e.Situation, Choice: e.Choice, Rejected: e.Rejected, Why: e.Why, Exception: e.Exception,
 			Object: e.Object, Pitfall: e.Pitfall, Fix: e.Fix, Default: e.Default, Situations: slices.Clone(e.Situations), Type: e.Type},
 		mode:    w.mode,
 		own:     ownWords(e),

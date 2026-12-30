@@ -472,9 +472,10 @@ type State struct {
 
 	// v4: every facet's entries in one structure (internal/entry), and what feeds and uses them. The event log is
 	// not here: it is append-only in events.jsonl (AppendEvents).
-	Entries    map[string]*entry.Entry         `json:"entries,omitempty"`
-	Tombstones []entry.Tombstone               `json:"tombstones,omitempty"`
-	Types      map[entry.Facet][]entry.TypeDef `json:"types,omitempty"`
+	Entries       map[string]*entry.Entry         `json:"entries,omitempty"`
+	Tombstones    []entry.Tombstone               `json:"tombstones,omitempty"`
+	WrongLineages []entry.LineageTombstone        `json:"wrong_lineages,omitempty"`
+	Types         map[entry.Facet][]entry.TypeDef `json:"types,omitempty"`
 	// RulesMerged names the set of rules the rule merge last looked at (curate/rules_merge.go, 0.2.6).
 	RulesMerged   string                         `json:"rules_merged,omitempty"`
 	Contacts      map[string]*entry.Contact      `json:"contacts,omitempty"` // by "person:<id>"

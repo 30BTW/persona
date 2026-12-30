@@ -682,6 +682,7 @@ func (s *State) ReadProjection(now time.Time) *State {
 		SeedImports:             cloneSeedImports(s.SeedImports),
 		Entries:                 maps.Clone(s.Entries),
 		Tombstones:              slices.Clone(s.Tombstones),
+		WrongLineages:           s.WrongLineages, // immutable slice, replaced on mark/restore
 		ActiveDays:              slices.Clone(s.ActiveDays),
 		Switches:                maps.Clone(s.Switches),
 		DirtyRecordings:         maps.Clone(s.DirtyRecordings),

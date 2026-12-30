@@ -33,6 +33,7 @@ type LineageTombstone struct {
 	LedgerRef       string   `json:"ledger_ref,omitempty"`
 	EvidenceIDs     []string `json:"evidence_ids,omitempty"`     // sorted, deduplicated backing L0 entry IDs
 	TextFingerprint string   `json:"text_fingerprint,omitempty"` // optional normalized text fingerprint
+	NearScope       string   `json:"near_scope,omitempty"`       // exact object and applicability for approximate text matches
 	MarkedBy        string   `json:"marked_by,omitempty"`        // user | hub_mark_wrong | ledger_retire | portrait_reject | conflict_retire
 	MarkedAt        string   `json:"marked_at,omitempty"`        // YYYY-MM-DD or RFC 3339
 	Reason          string   `json:"reason,omitempty"`
@@ -74,6 +75,7 @@ func (t LineageTombstone) Canonical() LineageTombstone {
 		LedgerRef:       strings.TrimSpace(t.LedgerRef),
 		EvidenceIDs:     NormalizeLineageIDs(t.EvidenceIDs),
 		TextFingerprint: strings.TrimSpace(t.TextFingerprint),
+		NearScope:       strings.TrimSpace(t.NearScope),
 		MarkedBy:        strings.TrimSpace(t.MarkedBy),
 		MarkedAt:        strings.TrimSpace(t.MarkedAt),
 		Reason:          strings.TrimSpace(t.Reason),
