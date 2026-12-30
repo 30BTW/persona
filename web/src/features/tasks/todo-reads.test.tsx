@@ -496,6 +496,49 @@ it("refreshes the open detail if the revision probe skips the list read", async 
   expect(detail().textContent).toBe(full.notes);
 });
 
+it.each([200, 500])("rereads the open detail once after a Core 304 and a personal list response of %i", async (status) => {
+  const coreDetail = "/api/v1/tasks/" + projected.id;
+  const revision = "/api/v1/tasks/revision";
+  const personal = "/api/v1/modules/personal-todos/items";
+  const pending = deferred();
+  let pushed = false;
+  getState().features = ["tasks_contracts_v1", "module.personal-todos"];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url === revision) return new Response(null, { status: 304 });
+    if (url === personal) return pushed ? pending.promise : Response.json({ items: [] });
+    if (url === coreDetail) return Response.json({ task: full });
+    if (url.startsWith("/api/v1/tasks?")) {
+      return Response.json({ tasks: [] }, { headers: { "X-Persona-Tasks-Revision": listRevision, "X-Persona-Tasks-Owner-Rows": "1" } });
+    }
+    return Response.json({});
+  }));
+  await act(refreshTodos);
+  await show(<DetailProbe manager={row.manager} />);
+  expect(getCalls(coreDetail)).toHaveLength(1);
+
+  vi.useFakeTimers();
+  try {
+    pushed = true;
+    await act(async () => {
+      todosPushed();
+      await vi.dynamicImportSettled();
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(getCalls(revision)).toHaveLength(1);
+    expect(getCalls(personal)).toHaveLength(2);
+    expect(getCalls(coreDetail)).toHaveLength(1);
+    full = { ...full, notes: "Notes after the push" };
+    const response = status === 200 ? { items: [{ id: "personal-1", title: "Reminder" }] } : { error: "Unavailable" };
+    await act(async () => pending.resolve(Response.json(response, { status })));
+    if (status === 200) expect(getState().todos.map((item) => item.id)).toContain("personal-1");
+    else expect(getState().todosError).toBeTruthy();
+    expect(getCalls(coreDetail)).toHaveLength(2);
+    expect(detail().textContent).toBe(full.notes);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("waits for the full row before handing over and sends notes beyond the preview", async () => {
   const pending = deferred();
   holdDetail = pending.promise;

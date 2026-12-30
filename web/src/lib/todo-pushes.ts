@@ -52,15 +52,11 @@ async function refreshPushedTodos(epoch: number) {
       onResponse: (_headers, code) => { status = code; },
     });
     if (epoch !== pushedEpoch) return;
-    if (status === 304) {
+    // A Core 304 says nothing about personal items. The merged refresh below already invalidates
+    // open details, so only notify them here when the revision lets us skip the list entirely.
+    if (status === 304 && h[6]?.() !== false) {
       h[4]();
-      // A Core-only revision does not witness the personal domain: keep the coarse merged refresh so a personal
-      // push is never swallowed by a Core 304. Legacy whole-list revisions keep the cheap details-only path.
-      if (h[6] && h[6]() === false) {
-        // fall through to the full read below
-      } else {
-        return;
-      }
+      return;
     }
   } catch {
     // A manager can become old or unavailable between hello and this request. The original full read is the fallback
