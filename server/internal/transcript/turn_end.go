@@ -35,13 +35,31 @@ func LastTurnEnd(items []proto.Item) (key string, at time.Time) {
 	return "", time.Time{}
 }
 
+// WithoutCompletionPlaceholders keeps the native end and its actual reply
+// together when a runtime appends synthetic rows on reopening a transcript.
+// A placeholder alone cannot establish that a turn completed.
+func WithoutCompletionPlaceholders(items []proto.Item) []proto.Item {
+	end := len(items)
+	for end > 0 {
+		it := items[end-1]
+		if !resumePlaceholder(it) || it.Wake || it.Task != nil || it.Injected != nil || it.ModelRefusal != nil {
+			break
+		}
+		end--
+	}
+	if end > 0 && end < len(items) && items[end-1].Kind == "turn_duration" {
+		return items[:end]
+	}
+	return items
+}
+
 // LastTurnEndForSession excludes standalone compaction from task turn recovery. Older runtimes without turn_duration
 // may confirm a completed assistant reply with StatusDone. Claude Code and Codex require a native end.
 func LastTurnEndForSession(row proto.Session, items []proto.Item) (key string, at time.Time) {
 	if row.Compaction.Running() {
 		return "", time.Time{}
 	}
-	key, at = LastTurnEnd(items)
+	key, at = LastTurnEnd(WithoutCompletionPlaceholders(items))
 	if key == "" {
 		key, at = replyTurnEnd(row, items)
 	}

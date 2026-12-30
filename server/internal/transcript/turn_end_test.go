@@ -177,3 +177,30 @@ func TestLastTurnEndForSessionRejectsErrorCutoffRefusalAndPlaceholderReplies(t *
 		}
 	})
 }
+
+func TestNativeCompletionBehindRuntimePlaceholder(t *testing.T) {
+	at := time.Now().UTC()
+	end := proto.Item{ID: "finished", Kind: "turn_duration", TS: at}
+	tail := proto.Item{Role: "assistant", Kind: proto.KindText, Text: "No response requested.", RuntimePlaceholder: true}
+	row := proto.Session{Agent: "claude", Status: proto.StatusDone}
+	for _, tc := range []struct {
+		name  string
+		items []proto.Item
+		want  string
+	}{
+		{"empty page", nil, ""},
+		{"missing end", []proto.Item{tail}, ""},
+		{"repeated placeholders", []proto.Item{end, tail, tail}, end.ID},
+		{"rewritten end", []proto.Item{{ID: "replacement", Kind: "turn_duration", TS: at}, tail}, "replacement"},
+		{"same text", []proto.Item{end, {Role: "assistant", Kind: proto.KindText, Text: tail.Text}, tail}, ""},
+		{"owner input", []proto.Item{end, {Role: "user", Kind: proto.KindText, Text: tail.Text}, tail}, ""},
+		{"late tool result", []proto.Item{end, {Kind: proto.KindToolResult}, tail}, ""},
+		{"wake", []proto.Item{end, {Kind: proto.KindNotice, Wake: true}, tail}, ""},
+		{"interruption", []proto.Item{{ID: "stop", Kind: proto.KindNotice, Text: InterruptedNotice}, tail}, ""},
+	} {
+		key, stamp := LastTurnEndForSession(row, tc.items)
+		if key != tc.want || key != "" && !stamp.Equal(at) {
+			t.Errorf("%s: got (%q, %v), want key %q with original end time", tc.name, key, stamp, tc.want)
+		}
+	}
+}

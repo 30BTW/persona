@@ -33,7 +33,8 @@ func FetchLastTurns(ctx context.Context, base platform.Base, machine, sid string
 	if !res.Partial && !res.Fallback {
 		items = ResolveNeutralServerRestart(cctx, base, machine, sid, nil, res.Items, res.HasMore || res.MoreBefore || res.More, res.History)
 	}
-	earlier, last := SplitLastTurn(items)
+	// The judgment must read the same answer that the native end closed.
+	earlier, last := SplitLastTurn(transcript.WithoutCompletionPlaceholders(items))
 	return earlier, last, nil
 }
 
