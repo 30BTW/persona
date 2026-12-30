@@ -16,6 +16,8 @@ func TestInjectSignInIdentityAndMeshBranding(t *testing.T) {
 		Identity: SignInIdentity{AssistantName: DefaultBrandName, LookID: extension.DefaultLook},
 	}))
 	if !strings.Contains(def, `<title>Persona</title>`) || !strings.Contains(def, `href="app-icon-64.png"`) ||
+		!strings.Contains(def, `href="app-icon-dark-64.png"`) ||
+		!strings.Contains(def, `<meta name="apple-mobile-web-app-title" content="Persona" />`) ||
 		!strings.Contains(def, `<script id="persona-signin-identity" type="application/json">{"assistant_name":"Persona","look_id":"persona"}</script>`) {
 		t.Fatalf("unexpected default index: %s", def)
 	}
@@ -27,8 +29,10 @@ func TestInjectSignInIdentityAndMeshBranding(t *testing.T) {
 	if !strings.Contains(custom, `<title>Mochi &amp; &lt;/script&gt;&lt;Friends&gt;</title>`) ||
 		!strings.Contains(custom, `<meta name="apple-mobile-web-app-title" content="Mochi &amp; &lt;/script&gt;&lt;Friends&gt;" />`) ||
 		strings.Count(custom, "</script>") != 1 || !strings.Contains(custom, `\u003c/script\u003e`) ||
+		(strings.Contains(custom, "</script><") && !strings.Contains(custom, "</script></head>")) ||
 		!strings.Contains(custom, `href="api/v1/auth/identity/avatar/light?rev=rev1"`) ||
 		!strings.Contains(custom, `href="api/v1/auth/identity/avatar/dark?rev=rev1"`) ||
+		!strings.Contains(custom, `data-file="app-icon-64.png"`) ||
 		!strings.Contains(custom, `type="image/svg+xml"`) {
 		t.Fatalf("unexpected custom index: %s", custom)
 	}

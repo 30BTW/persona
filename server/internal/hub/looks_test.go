@@ -241,7 +241,7 @@ func TestManagerHelloWithColdExtensionLookRefDoesNotDeadlock(t *testing.T) {
 		}
 	}
 	client := &bus.Client{
-		Hub: srv.URL, Token: tok, HelloMethod: assistantwire.MethodHello,
+		Hub: srv.URL, Token: tok, HelloMethod: assistantwire.MethodHello, Backoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
 		HelloParams: func() any {
 			return map[string]any{"id": assistantwire.AssistantID, "host": "box", "os": "linux", "arch": "amd64", "deploy": "service", "version": "test", "capabilities": []string{assistantwire.CapabilityConfigOwn}}
 		},
@@ -258,12 +258,10 @@ func TestManagerHelloWithColdExtensionLookRefDoesNotDeadlock(t *testing.T) {
 			if err := waitHello(reqCtx, method == extwire.MethodHubCall); err != nil {
 				return nil, err
 			}
-			if method == extwire.MethodHubCall {
-				var hc extwire.HubCall
-				if json.Unmarshal(params, &hc) == nil && hc.Method == extwire.HubLookBundle {
-					totalBundleCalls.Add(1)
-					return bundle, nil
-				}
+			var hc extwire.HubCall
+			if method == extwire.MethodHubCall && json.Unmarshal(params, &hc) == nil && hc.Method == extwire.HubLookBundle {
+				totalBundleCalls.Add(1)
+				return bundle, nil
 			}
 			if method == assistantwire.MethodTools {
 				return assistantwire.ToolsResult{}, nil
@@ -276,11 +274,9 @@ func TestManagerHelloWithColdExtensionLookRefDoesNotDeadlock(t *testing.T) {
 				updates <- u
 			}
 		},
-		Backoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	runDone := make(chan struct{})
-	start := time.Now()
+	runDone, start := make(chan struct{}), time.Now()
 	go func() { _ = client.Run(runCtx); close(runDone) }()
 	t.Cleanup(func() { cancel(); <-runDone })
 	var reply busHelloReply
@@ -312,13 +308,17 @@ func TestManagerHelloWithColdExtensionLookRefDoesNotDeadlock(t *testing.T) {
 		}
 	}
 updatedOK:
+	// While managerHello reply is pending with cold LookCache, concurrent look fetches and resolveSignInIdentity degrade promptly without extensions.hub_call.
+	conn, pendingAt := h.busConnOf(assistantwire.AssistantID), time.Now()
+	conn.helloReplyPending.Store(1)
+	if _, err := h.fetchExtensionLookBundle(assistantwire.AssistantID, updatedRef, "aurora"); err == nil || !strings.Contains(err.Error(), errLookManagerHandshakePending.Error()) {
+		t.Fatalf("fetchExtensionLookBundle during pending hello = %v", err)
+	}
+	if res := h.resolveSignInIdentity(ctx, i18n.En, ""); res.identity.LookID != extension.DefaultLook || res.identity.AssistantName != defaultBrandName || totalBundleCalls.Load() != 0 || time.Since(pendingAt) > 200*time.Millisecond {
+		t.Fatalf("resolveSignInIdentity during pending hello = %+v bundles=%d elapsed=%v", res.identity, totalBundleCalls.Load(), time.Since(pendingAt))
+	}
+	conn.helloReplyPending.Store(0)
 	if res := h.resolveSignInIdentity(ctx, i18n.En, ""); res.identity.LookID != "aurora" || res.identity.AssistantName != "Aurora Next" || totalBundleCalls.Load() != 1 {
 		t.Fatalf("post-hello signIn=%+v bundles=%d", res.identity, totalBundleCalls.Load())
 	}
-	// Concurrent callers during an in-flight managerHello must skip the connecting manager instead of blocking.
-	h.busConnOf(assistantwire.AssistantID).helloReplyPending.Store(1)
-	if _, err := h.fetchExtensionLookBundle(assistantwire.AssistantID, ref, "aurora"); err == nil || !strings.Contains(err.Error(), errLookManagerHandshakePending.Error()) {
-		t.Fatalf("fetchExtensionLookBundle during pending hello = %v", err)
-	}
-	h.busConnOf(assistantwire.AssistantID).helloReplyPending.Store(0)
 }
