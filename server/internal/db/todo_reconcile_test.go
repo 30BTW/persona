@@ -53,6 +53,37 @@ func TestTodoReconcileProposalPersistenceAndDismissalIdentity(t *testing.T) {
 	if err != nil || !changed || confirmed.State != TodoReconcileProposalConfirmed {
 		t.Fatalf("confirmed=%+v changed=%v err=%v", confirmed, changed, err)
 	}
+
+	row.ID, row.EvidenceFingerprint = "rcp_3", strings.Repeat("c", 64)
+	row.Payload = json.RawMessage(strings.ReplaceAll(string(payload), `"rcp_1"`, `"rcp_3"`))
+	created, err = d.CreateTodoReconcileProposal(ctx, row)
+	if err != nil || !created {
+		t.Fatalf("third created=%v err=%v", created, err)
+	}
+	pendingPayload := json.RawMessage(`{"id":"rcp_3","todo_id":"todo_reconcile","evidence_grade":"A","evidence_kind":"external_completed","source":"workflow","external_ref":"run-1","summary":"done","proof_ref":"https://proof.example/run-1","observed_at":"2026-12-05T11:00:00Z","created_at":"2026-12-05T12:00:00Z","state":"confirmed","_settlement":{"status":"pending","actor":"owner"}}`)
+	decidedPayload, changed, err := d.DecideTodoReconcileProposalPayload(ctx, "todo_reconcile", "rcp_3", TodoReconcileProposalProposed,
+		TodoReconcileProposalConfirmed, now.Add(3*time.Minute+time.Second), pendingPayload)
+	if err != nil || !changed || decidedPayload.State != TodoReconcileProposalConfirmed {
+		t.Fatalf("decidedPayload=%+v changed=%v err=%v", decidedPayload, changed, err)
+	}
+	// A stale proposed -> dismissed CAS after DecideTodoReconcileProposalPayload must not overwrite confirmed.
+	staleDismiss, changed, err := d.DecideTodoReconcileProposalPayload(ctx, "todo_reconcile", "rcp_3", TodoReconcileProposalProposed,
+		TodoReconcileProposalDismissed, now.Add(3*time.Minute+2*time.Second), row.Payload)
+	if err != nil || changed || staleDismiss.State != TodoReconcileProposalConfirmed {
+		t.Fatalf("staleDismiss=%+v changed=%v err=%v", staleDismiss, changed, err)
+	}
+	settledPayload := json.RawMessage(`{"id":"rcp_3","todo_id":"todo_reconcile","evidence_grade":"A","evidence_kind":"external_completed","source":"workflow","external_ref":"run-1","summary":"done","proof_ref":"https://proof.example/run-1","observed_at":"2026-12-05T11:00:00Z","created_at":"2026-12-05T12:00:00Z","state":"confirmed","_settlement":{"status":"settled","actor":"owner"}}`)
+	updatedPayload, changed, err := d.UpdateTodoReconcileProposalPayload(ctx, "todo_reconcile", "rcp_3",
+		TodoReconcileProposalConfirmed, decidedPayload.Payload, settledPayload)
+	if err != nil || !changed || !strings.Contains(string(updatedPayload.Payload), `"settled"`) {
+		t.Fatalf("updatedPayload=%+v changed=%v err=%v", updatedPayload, changed, err)
+	}
+	// A stale payload CAS cannot regress settlement back to pending.
+	regressed, changed, err := d.UpdateTodoReconcileProposalPayload(ctx, "todo_reconcile", "rcp_3",
+		TodoReconcileProposalConfirmed, decidedPayload.Payload, pendingPayload)
+	if err != nil || changed || !strings.Contains(string(regressed.Payload), `"settled"`) {
+		t.Fatalf("regressed=%+v changed=%v err=%v", regressed, changed, err)
+	}
 	proposed, err := d.ListTodoReconcileProposals(ctx, "todo_reconcile", TodoReconcileProposalProposed)
 	if err != nil || len(proposed) != 0 {
 		t.Fatalf("proposed=%+v err=%v", proposed, err)

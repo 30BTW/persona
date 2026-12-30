@@ -203,8 +203,9 @@ func (d *DB) dialReconcileDecisionSession(ctx context.Context) (reconcileDecisio
 	return d.dialDedicatedConnContext(ctx, "reconcile-decision")
 }
 
-// LockTodoReconcileDecision serializes the legacy decision order for one proposal. The two-second bound covers backend
-// queueing, dialing and lock acquisition. A process-wide four-backend cap is acquired before opening a dedicated session.
+// LockTodoReconcileDecision serializes confirm, dismiss and automatic-close operations for one proposal. The two-second
+// bound covers backend queueing, dialing and lock acquisition. A process-wide four-backend cap is acquired before opening
+// a dedicated session.
 func (d *DB) LockTodoReconcileDecision(ctx context.Context, todoID, id string) (func(), error) {
 	lockCtx, cancel := context.WithTimeout(ctx, todoReconcileDecisionLockWait)
 	select {
@@ -271,6 +272,38 @@ func (d *DB) DecideTodoReconcileProposal(ctx context.Context, todoID, id, from, 
 	p, err := scanTodoReconcileProposal(d.pool.QueryRow(ctx, `UPDATE todo_reconcile_proposals
 		SET state = $4, decided_at = $5 WHERE todo_id = $1 AND id = $2 AND state = $3
 		RETURNING `+todoReconcileProposalColumns, todoID, id, from, to, at.UTC()))
+	if err == nil {
+		return p, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, err
+	}
+	p, err = d.TodoReconcileProposalByID(ctx, todoID, id)
+	return p, false, err
+}
+
+// DecideTodoReconcileProposalPayload atomically transitions state and writes the opaque proposal payload in one CAS.
+// When the row is no longer in state from, it returns changed=false and the current stored row without modifying it.
+func (d *DB) DecideTodoReconcileProposalPayload(ctx context.Context, todoID, id, from, to string, at time.Time, payload json.RawMessage) (*TodoReconcileProposal, bool, error) {
+	p, err := scanTodoReconcileProposal(d.pool.QueryRow(ctx, `UPDATE todo_reconcile_proposals
+		SET state = $4, decided_at = $5, payload = $6 WHERE todo_id = $1 AND id = $2 AND state = $3
+		RETURNING `+todoReconcileProposalColumns, todoID, id, from, to, at.UTC(), payload))
+	if err == nil {
+		return p, true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, err
+	}
+	p, err = d.TodoReconcileProposalByID(ctx, todoID, id)
+	return p, false, err
+}
+
+// UpdateTodoReconcileProposalPayload atomically advances the opaque proposal payload while state and payload match.
+// Comparing against fromPayload::jsonb keeps settlement progress monotonic even across concurrent callers.
+func (d *DB) UpdateTodoReconcileProposalPayload(ctx context.Context, todoID, id, state string, fromPayload, toPayload json.RawMessage) (*TodoReconcileProposal, bool, error) {
+	p, err := scanTodoReconcileProposal(d.pool.QueryRow(ctx, `UPDATE todo_reconcile_proposals
+		SET payload = $5 WHERE todo_id = $1 AND id = $2 AND state = $3 AND payload = $4::jsonb
+		RETURNING `+todoReconcileProposalColumns, todoID, id, state, fromPayload, toPayload))
 	if err == nil {
 		return p, true, nil
 	}

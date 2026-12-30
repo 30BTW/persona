@@ -25,6 +25,8 @@ type Store interface {
 	CreateTodoReconcileProposal(ctx context.Context, p db.TodoReconcileProposal) (bool, error)
 	LockTodoReconcileDecision(ctx context.Context, todoID, id string) (func(), error)
 	DecideTodoReconcileProposal(ctx context.Context, todoID, id, from, to string, at time.Time) (*db.TodoReconcileProposal, bool, error)
+	DecideTodoReconcileProposalPayload(ctx context.Context, todoID, id, from, to string, at time.Time, payload json.RawMessage) (*db.TodoReconcileProposal, bool, error)
+	UpdateTodoReconcileProposalPayload(ctx context.Context, todoID, id, state string, fromPayload, toPayload json.RawMessage) (*db.TodoReconcileProposal, bool, error)
 	ListTodoReconcileProposals(ctx context.Context, todoID, state string) ([]db.TodoReconcileProposal, error)
 	MarkTodoRecipientInvalid(ctx context.Context, id string, at time.Time) (bool, error)
 }
@@ -195,9 +197,24 @@ func (r *Reconciler) apply(ctx context.Context, row db.TodoRow, evidence Evidenc
 		return nil, err
 	}
 	if existing != nil {
-		p, err := proposalFromRow(existing)
-		if err != nil || p.State != db.TodoReconcileProposalProposed {
+		p, settlement, err := decodeStoredProposal(existing)
+		if err != nil {
 			return nil, err
+		}
+		if p.State == db.TodoReconcileProposalDismissed {
+			return nil, nil
+		}
+		if p.State == db.TodoReconcileProposalConfirmed {
+			if isProposalSettled(existing.State, settlement) {
+				return nil, nil
+			}
+			// Recover an interrupted automatic close under the same reopen and dynamic-protection gates.
+			if settlement != nil && settlement.Actor == settlementActorAuto {
+				if err := r.maybeAutoClose(ctx, row, p, mode, autoCloseGradeA, protection); err != nil {
+					return p, err
+				}
+			}
+			return nil, nil
 		}
 		// A proposal from an earlier open round remains visible for owner review, but can never auto-close that round.
 		if row.ReopenedAt != nil && !row.ReopenedAt.Before(p.CreatedAt) {
@@ -268,9 +285,17 @@ func (r *Reconciler) maybeAutoClose(ctx context.Context, row db.TodoRow, p *Prop
 	if err != nil {
 		return err
 	}
-	current, err := proposalFromRow(stored)
-	if err != nil || current == nil || current.State != db.TodoReconcileProposalProposed {
+	current, settlement, err := decodeStoredProposal(stored)
+	if err != nil || current == nil {
 		return err
+	}
+	if current.State == db.TodoReconcileProposalDismissed {
+		return nil
+	}
+	if current.State == db.TodoReconcileProposalConfirmed {
+		if isProposalSettled(stored.State, settlement) || settlement == nil || settlement.Actor != settlementActorAuto {
+			return nil
+		}
 	}
 	live, err := r.store.GetTodo(ctx, row.ID)
 	if errors.Is(err, db.ErrTodoNotFound) {
@@ -279,23 +304,63 @@ func (r *Reconciler) maybeAutoClose(ctx context.Context, row db.TodoRow, p *Prop
 	if err != nil || live == nil {
 		return err
 	}
-	// Preserve legacy terminal settlement when the todo completed before this automatic pass; close is then a no-op.
-	if live.DoneAt != nil {
-		_, _, err = r.store.DecideTodoReconcileProposal(ctx, live.ID, string(current.ID), db.TodoReconcileProposalProposed,
-			db.TodoReconcileProposalConfirmed, r.now())
-		return err
+	now := r.now().Truncate(time.Microsecond)
+	if current.State == db.TodoReconcileProposalProposed {
+		// Preserve terminal settlement when the todo completed before this automatic pass; close is then a no-op.
+		if live.DoneAt != nil {
+			settledAt := now
+			payload, err := encodeProposalWithSettlement(*current, db.TodoReconcileProposalConfirmed, now, proposalSettlement{
+				Status:     settlementSettled,
+				Actor:      settlementActorAuto,
+				ReopenedAt: cloneTimePtr(live.ReopenedAt),
+				SettledAt:  &settledAt,
+			})
+			if err != nil {
+				return err
+			}
+			_, _, err = r.store.DecideTodoReconcileProposalPayload(ctx, live.ID, string(current.ID),
+				db.TodoReconcileProposalProposed, db.TodoReconcileProposalConfirmed, now, payload)
+			return err
+		}
+		var ok bool
+		live, ok = r.autoCloseLive(ctx, current)
+		if !ok {
+			return nil
+		}
+		pending := proposalSettlement{
+			Status:     settlementPending,
+			Actor:      settlementActorAuto,
+			ReopenedAt: cloneTimePtr(live.ReopenedAt),
+		}
+		pendingPayload, err := encodeProposalWithSettlement(*current, db.TodoReconcileProposalConfirmed, now, pending)
+		if err != nil {
+			return err
+		}
+		// Linearize proposed -> confirmed with pending auto-settlement before invoking close.
+		updated, changed, err := r.store.DecideTodoReconcileProposalPayload(ctx, live.ID, string(current.ID),
+			db.TodoReconcileProposalProposed, db.TodoReconcileProposalConfirmed, now, pendingPayload)
+		if err != nil || !changed {
+			return err
+		}
+		stored = updated
+		current, settlement, err = decodeStoredProposal(stored)
+		if err != nil {
+			return err
+		}
+	} else {
+		// Recover an interrupted automatic confirmation, never closing a completed, reopened, or newly protected round.
+		if live.DoneAt != nil || reopenedAfterConfirm(live, current.DecidedAt, settlement) {
+			_, err = settleConfirmedProposal(ctx, r.store, stored, *current, settlement, now)
+			return err
+		}
+		var ok bool
+		live, ok = r.autoCloseLive(ctx, current)
+		if !ok {
+			_, err = settleConfirmedProposal(ctx, r.store, stored, *current, settlement, now)
+			return err
+		}
 	}
-	live, ok := r.autoCloseLive(ctx, current)
-	if !ok {
-		return nil
-	}
-	// Keep the legacy automatic order: confirm first, then close. Confirmed rows never enter this proposed-only path again.
-	_, changed, err := r.store.DecideTodoReconcileProposal(ctx, live.ID, string(current.ID), db.TodoReconcileProposalProposed,
-		db.TodoReconcileProposalConfirmed, r.now())
-	if err != nil || !changed {
-		return err
-	}
-	_, err = r.close(ctx, live.ID, evidenceDoneReason(current.Evidence, r.now()), current.ObservedAt, db.TodoProtectionGuard(func(ctx context.Context, tx pgx.Tx, row db.TodoRow) error {
+	_, err = r.close(ctx, live.ID, evidenceDoneReason(current.Evidence, now), current.ObservedAt, db.TodoProtectionGuard(func(ctx context.Context, tx pgx.Tx, row db.TodoRow) error {
 		if tx == nil {
 			if _, ok := r.autoCloseLive(ctx, current); !ok {
 				return errReconcileCloseSuppressed
@@ -316,9 +381,10 @@ func (r *Reconciler) maybeAutoClose(ctx context.Context, row db.TodoRow, p *Prop
 		}
 		return nil
 	}))
-	if errors.Is(err, errReconcileCloseSuppressed) {
-		return nil
+	if err != nil && !errors.Is(err, errReconcileCloseSuppressed) {
+		return err
 	}
+	_, err = settleConfirmedProposal(ctx, r.store, stored, *current, settlement, r.now().Truncate(time.Microsecond))
 	return err
 }
 

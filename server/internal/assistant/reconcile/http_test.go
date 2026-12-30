@@ -85,14 +85,14 @@ func TestConfirmRunsOwnerPathOnceAndNotAfterReopen(t *testing.T) {
 	recordCalls, closeCalls := 0, 0
 	handler := ConfirmHandler(h.store, fullTestCredentials, func(_ context.Context, decision db.TodoDecisionRow) error {
 		recordCalls++
-		if got := h.store.proposal(t).State; got != db.TodoReconcileProposalProposed {
-			t.Fatalf("record ran after confirmation: %q", got)
+		if got := h.store.proposal(t).State; got != db.TodoReconcileProposalConfirmed {
+			t.Fatalf("record ran before CAS confirmation: %q", got)
 		}
 		return nil
 	}, func(_ context.Context, todoID, reason string) error {
 		closeCalls++
-		if reason == "" || h.store.proposal(t).State != db.TodoReconcileProposalProposed {
-			t.Fatalf("close ran before record/confirmation or lost reason: %q", reason)
+		if reason == "" || h.store.proposal(t).State != db.TodoReconcileProposalConfirmed {
+			t.Fatalf("close ran before CAS confirmation or lost reason: %q", reason)
 		}
 		row := h.store.todos[todoID]
 		row.DoneAt, row.DoneReason = &now, reason
@@ -159,7 +159,7 @@ func TestConfirmRecordAndCloseFailuresRemainRetryable(t *testing.T) {
 			})
 			w, req := proposalRequestForTest("todo_1", "confirm", proposal.ID, "full")
 			handler.ServeHTTP(w, req)
-			if w.Code != http.StatusInternalServerError || h.store.proposal(t).State != db.TodoReconcileProposalProposed || h.store.todos["todo_1"].DoneAt != nil {
+			if w.Code != http.StatusInternalServerError || h.store.proposal(t).State != db.TodoReconcileProposalConfirmed || h.store.todos["todo_1"].DoneAt != nil {
 				t.Fatalf("failed confirm status=%d state=%s row=%+v", w.Code, h.store.proposal(t).State, h.store.todos["todo_1"])
 			}
 			if tc.recordErr != nil && closeCalls != 0 {
@@ -172,12 +172,12 @@ func TestConfirmRecordAndCloseFailuresRemainRetryable(t *testing.T) {
 			if w.Code != http.StatusOK || h.store.proposal(t).State != db.TodoReconcileProposalConfirmed || h.store.todos["todo_1"].DoneAt == nil {
 				t.Fatalf("retry status=%d state=%s row=%+v", w.Code, h.store.proposal(t).State, h.store.todos["todo_1"])
 			}
-			wantClose := 1
+			wantRecord, wantClose := 2, 1
 			if tc.firstCloseErr != nil {
-				wantClose = 2
+				wantRecord, wantClose = 1, 2
 			}
-			if recordCalls != 2 || closeCalls != wantClose {
-				t.Fatalf("record=%d close=%d, want close=%d", recordCalls, closeCalls, wantClose)
+			if recordCalls != wantRecord || closeCalls != wantClose {
+				t.Fatalf("record=%d close=%d, want record=%d close=%d", recordCalls, closeCalls, wantRecord, wantClose)
 			}
 		})
 	}
@@ -187,7 +187,13 @@ func TestConfirmCASFailureAfterCloseFinalizesWithoutDuplicateWork(t *testing.T) 
 	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
 	h := newHarness(db.TodoRow{ID: "todo_1", CreatedAt: now.Add(-2 * time.Hour)}, now)
 	proposal, _ := h.reconciler.ExternalAttestation(context.Background(), ModeRepair, false, h.attestation("todo_1"))
-	h.store.decideErr = errors.New("confirmation store unavailable")
+	// Fail only the final settled checkpoint after close has succeeded.
+	h.store.onUpdatePayload = func(toPayload json.RawMessage) error {
+		if strings.Contains(string(toPayload), `"settled"`) {
+			return errors.New("confirmation store unavailable")
+		}
+		return nil
+	}
 	recordCalls, closeCalls := 0, 0
 	handler := ConfirmHandler(h.store, fullTestCredentials, func(context.Context, db.TodoDecisionRow) error {
 		recordCalls++
@@ -204,11 +210,15 @@ func TestConfirmCASFailureAfterCloseFinalizesWithoutDuplicateWork(t *testing.T) 
 	if w.Code != http.StatusInternalServerError || recordCalls != 1 || closeCalls != 1 || h.store.todos["todo_1"].DoneAt == nil {
 		t.Fatalf("first confirm status=%d record=%d close=%d", w.Code, recordCalls, closeCalls)
 	}
-	h.store.decideErr = nil
+	h.store.onUpdatePayload = nil
 	w, req = proposalRequestForTest("todo_1", "confirm", proposal.ID, "full")
 	handler.ServeHTTP(w, req)
 	if w.Code != http.StatusOK || h.store.proposal(t).State != db.TodoReconcileProposalConfirmed || recordCalls != 1 || closeCalls != 1 {
 		t.Fatalf("retry status=%d state=%s record=%d close=%d", w.Code, h.store.proposal(t).State, recordCalls, closeCalls)
+	}
+	var action proposalAction
+	if err := json.Unmarshal(w.Body.Bytes(), &action); err != nil || action.Changed {
+		t.Fatalf("settlement-only retry action=%+v err=%v", action, err)
 	}
 }
 
