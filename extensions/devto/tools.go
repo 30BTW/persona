@@ -30,7 +30,6 @@ var readTools = []tool{
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	c, gen := a.snapshot()
 	switch name {
 	case "devto_articles":
 		var in struct {
@@ -50,8 +49,11 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			!validFreeText(in.Query, maxQueryChars) || !validFreeText(in.Tag, maxTagChars) {
 			return "", errors.New("invalid filters, page or limit")
 		}
-		items, err := c.articles(ctx, in.Tag, in.Page)
-		a.record(gen, err)
+		c, gen, seq := a.begin()
+		items, fromCache, err := c.articlesWithSource(ctx, in.Tag, in.Page)
+		if err != nil || !fromCache {
+			a.recordSeq(gen, seq, err)
+		}
 		if err != nil {
 			return "", err
 		}
@@ -78,13 +80,19 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if in.ID <= 0 {
 			return "", errors.New("invalid article ID")
 		}
-		item, err := c.article(ctx, in.ID)
-		a.record(gen, err)
+		c, gen, seq := a.begin()
+		item, fromCache, err := c.articleWithSource(ctx, in.ID)
+		if err != nil || !fromCache {
+			a.recordSeq(gen, seq, err)
+		}
 		if err != nil {
 			return "", err
 		}
-		comments, err := c.comments(ctx, in.ID)
-		a.record(gen, err)
+		commentsSeq := a.nextSeq(gen)
+		comments, commentsFromCache, err := c.commentsWithSource(ctx, in.ID)
+		if err != nil || !commentsFromCache {
+			a.recordSeq(gen, commentsSeq, err)
+		}
 		if err != nil {
 			return "", err
 		}

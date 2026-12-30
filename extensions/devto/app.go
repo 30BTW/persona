@@ -16,15 +16,26 @@ const connectorID = "devto"
 const pageUI = "articles"
 
 type app struct {
-	mu      sync.RWMutex
-	gen     uint64
-	client  *client
-	cfg     config
-	lastOK  time.Time
-	lastErr error
+	mu         sync.RWMutex
+	gen        uint64
+	nextReqSeq uint64
+	statusSeq  uint64
+	lastOKSeq  uint64
+	client     *client
+	cfg        config
+	lastOK     time.Time
+	lastErr    error
+	clock      func() time.Time
 }
 
 func newApp() *app { return &app{client: newClient(apiBase)} }
+
+func (a *app) now() time.Time {
+	if a.clock != nil {
+		return a.clock()
+	}
+	return time.Now()
+}
 
 // snapshot returns the endpoint client and its generation under a single read
 // lock. A request captures both, and record only writes state for the same
@@ -34,6 +45,27 @@ func (a *app) snapshot() (*client, uint64) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	return a.client, a.gen
+}
+
+// begin captures the endpoint client, generation, and a monotonic per-generation
+// request sequence so concurrent responses cannot overwrite newer health state.
+func (a *app) begin() (*client, uint64, uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.nextReqSeq++
+	return a.client, a.gen, a.nextReqSeq
+}
+
+// nextSeq allocates a new request sequence within gen for a subsequent
+// dependent network call (such as reading comments after an article).
+func (a *app) nextSeq(gen uint64) uint64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.gen != gen {
+		return 0
+	}
+	a.nextReqSeq++
+	return a.nextReqSeq
 }
 
 func (a *app) init(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
@@ -56,6 +88,7 @@ func (a *app) init(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any,
 	a.mu.Lock()
 	old = a.client
 	a.gen++
+	a.nextReqSeq, a.statusSeq, a.lastOKSeq = 0, 0, 0
 	a.cfg = cfg
 	// A new configuration starts a fresh lifecycle: drop stale status from the
 	// previous one rather than carrying a transient failure forward.
@@ -84,15 +117,45 @@ func (a *app) record(gen uint64, err error) {
 	if a.gen != gen {
 		return
 	}
+	a.nextReqSeq++
+	a.recordLocked(a.nextReqSeq, err)
+}
+
+// recordSeq applies a result only when it belongs to the current generation
+// and has not been superseded by a newer request sequence. Success timestamps
+// (lastOKSeq) are tracked independently of statusSeq so an out-of-order success
+// still records last_sync without clearing a newer error.
+func (a *app) recordSeq(gen, seq uint64, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.gen != gen || seq == 0 {
+		return
+	}
+	a.recordLocked(seq, err)
+}
+
+func (a *app) recordLocked(seq uint64, err error) {
 	if err == nil {
-		a.lastOK, a.lastErr = time.Now(), nil
+		if seq >= a.lastOKSeq {
+			a.lastOKSeq = seq
+			if now := a.now(); a.lastOK.IsZero() || now.After(a.lastOK) {
+				a.lastOK = now
+			}
+		}
+		if seq >= a.statusSeq {
+			a.statusSeq = seq
+			a.lastErr = nil
+		}
 		return
 	}
 	var ie inputError
 	if errors.Is(err, context.Canceled) || errors.Is(err, errNotFound) || errors.As(err, &ie) {
 		return
 	}
-	a.lastErr = err
+	if seq >= a.statusSeq {
+		a.statusSeq = seq
+		a.lastErr = err
+	}
 }
 
 func (a *app) status() map[string]any {

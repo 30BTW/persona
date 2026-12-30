@@ -89,26 +89,30 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	c, gen := a.snapshot()
 	if st.Mode == "detail" {
-		item, err := c.article(ctx, st.ArticleID)
-		a.record(gen, err)
+		c, gen, seq := a.begin()
+		item, fromCache, err := c.articleWithSource(ctx, st.ArticleID)
+		if err != nil || !fromCache {
+			a.recordSeq(gen, seq, err)
+		}
 		if err != nil {
 			return nil, err
 		}
-		comments, err := c.comments(ctx, st.ArticleID)
-		a.record(gen, err)
+		commentsSeq := a.nextSeq(gen)
+		comments, commentsFromCache, err := c.commentsWithSource(ctx, st.ArticleID)
+		if err != nil || !commentsFromCache {
+			a.recordSeq(gen, commentsSeq, err)
+		}
 		if err != nil {
 			return nil, err
 		}
 		return detailView(r, st, item, comments), nil
 	}
-	items, full, truncated, err := a.collectArticles(ctx, c, st.Page)
+	c, gen := a.snapshot()
+	items, full, truncated, err := a.collectArticles(ctx, c, gen, st.Page)
 	if err != nil {
-		a.record(gen, err)
 		return nil, err
 	}
-	a.record(gen, nil)
 	items = filterArticles(items, a.config(), st.Query, 0)
 	v := &wire.View{Title: t.articles, State: ext.EncodeState(st), Search: &wire.Search{Placeholder: t.search, Value: st.Query, Action: wire.Action{ID: "search"}}}
 	section := wire.Section{Title: fmt.Sprintf(t.results, len(items))}
@@ -148,13 +152,17 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 // a pointless loop. It caps the accumulated count at maxListItems and reports
 // truncation when the cap or the hard page ceiling is reached while the feed
 // still looks full.
-func (a *app) collectArticles(ctx context.Context, c *client, pageIndex int) (items []article, full, truncated bool, err error) {
+func (a *app) collectArticles(ctx context.Context, c *client, gen uint64, pageIndex int) (items []article, full, truncated bool, err error) {
 	seen := map[int64]bool{}
 	for n := 0; n <= pageIndex; n++ {
 		if len(items) >= maxListItems {
 			return items, false, true, nil
 		}
-		batch, err := c.articles(ctx, "", n+1)
+		seq := a.nextSeq(gen)
+		batch, fromCache, err := c.articlesWithSource(ctx, "", n+1)
+		if err != nil || !fromCache {
+			a.recordSeq(gen, seq, err)
+		}
 		if err != nil {
 			return nil, false, false, err
 		}

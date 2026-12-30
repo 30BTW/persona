@@ -17,10 +17,10 @@ import (
 
 // TestUpstreamInvalidJSONAndCommentsFailureRecordStatus reproduces two status
 // blind spots:
-// 1. Upstream HTTP 200 with corrupt/HTML non-JSON ("DEV returned invalid JSON")
-//    was silently ignored by app.record because it matched strings.Contains(..., "invalid").
-// 2. When article detail succeeds (or hits cache) and comments fail with an
-//    upstream error, neither devto_read nor the UI detail page recorded the error.
+//  1. Upstream HTTP 200 with corrupt/HTML non-JSON ("DEV returned invalid JSON")
+//     was silently ignored by app.record because it matched strings.Contains(..., "invalid").
+//  2. When article detail succeeds (or hits cache) and comments fail with an
+//     upstream error, neither devto_read nor the UI detail page recorded the error.
 func TestUpstreamInvalidJSONAndCommentsFailureRecordStatus(t *testing.T) {
 	t.Run("upstream_invalid_json_sets_error_status", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
