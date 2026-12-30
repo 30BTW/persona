@@ -493,6 +493,8 @@ func (d *DB) ConversationHistoryStats(ctx context.Context) (ConversationHistoryS
 // The rows picked are always one contiguous run of sequence numbers, so the page is everything between the first
 // and last picked seq. The bounds are computed once (a materialized CTE read through scalar subqueries, which
 // Postgres runs as init plans) and the page is a single index range scan on conversation_items_sequence.
+// Ties cannot change either bound. Ordering only by seq lets a backward index scan stop at the limit
+// without sorting tied rows. The outer query orders all blocks in each selected sequence.
 //
 // It used to be `seq IN (SELECT seq FROM selected)` with the CTE inlined. When the table's statistics did not know a
 // conversation (a session created after the last ANALYZE: every new segment of a logical conversation after an
@@ -509,12 +511,12 @@ func conversationItemsQuery(newest bool) string {
 		SELECT min(s.seq) AS lo, max(s.seq) AS hi FROM (
 			SELECT i.seq FROM conversation_items i JOIN conversation_histories h USING(machine_id,session_id)
 			WHERE i.machine_id=$1 AND i.session_id=$2 AND h.history=$3 AND i.seq>$4 AND i.seq<=$5
-			ORDER BY i.seq %s,i.position %s,i.item_id LIMIT $6
+			ORDER BY i.seq %s LIMIT $6
 		) s
 	) SELECT payload,complete,source_bytes FROM conversation_items i
 		WHERE i.machine_id=$1 AND i.session_id=$2 AND i.seq>$4 AND i.seq<=$5
 		AND i.seq>=(SELECT lo FROM bounds) AND i.seq<=(SELECT hi FROM bounds)
-		ORDER BY i.seq,i.position,i.item_id`, order, order)
+		ORDER BY i.seq,i.position,i.item_id`, order)
 }
 
 // ConversationItems returns bounded ordered rows of the expected generation.
