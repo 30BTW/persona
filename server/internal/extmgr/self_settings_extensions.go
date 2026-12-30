@@ -62,7 +62,7 @@ func (h *Manager) extensionSettings() []selfSetting {
 				return h.setExtensionEnabled(ctx, id, enabledTitle, v)
 			},
 		})
-		if hasSkippableWriteTools(p) {
+		if h.hasSkippableWriteTools(p) {
 			writeApprovalTitle := i18n.T(l, "hub-self_settings_extensions.write_approval_title", i18n.Args{"name": name})
 			out = append(out, selfSetting{
 				key:   extensionSettingPrefix + id + extensionSkipWriteApprovalSuffix,
@@ -350,7 +350,7 @@ func (h *Manager) extensionWriteApprovalText(ctx context.Context, id string) (st
 	if p == nil {
 		return "", fmt.Errorf("no extension %s", id)
 	}
-	if !hasSkippableWriteTools(p) {
+	if !h.hasSkippableWriteTools(p) {
 		return "", fmt.Errorf("%s has no write tools that can skip approval", id)
 	}
 	skip := h.extensions.skipWriteApproval(ctx, p)
@@ -380,7 +380,7 @@ func (h *Manager) setExtensionWriteApproval(ctx context.Context, id, title strin
 	if p.Record.Source == extension.SourceDev {
 		return nil, fmt.Errorf("%s is running in dev mode: stop or edit it there", id)
 	}
-	if !hasSkippableWriteTools(p) {
+	if !h.hasSkippableWriteTools(p) {
 		return nil, fmt.Errorf("%s has no write tools that can skip approval", id)
 	}
 	l := h.userLang()

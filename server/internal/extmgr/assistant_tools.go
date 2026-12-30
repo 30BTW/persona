@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extension/hostmodule"
+	"github.com/nwverse/persona/server/internal/extmgr/spacetools"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -42,6 +42,7 @@ const mcpToolsPoint = "mcp_tools"
 // and whether coding Agents get it. A read tool's agents flag is honoured for official-market packages, standard
 // built-ins shipped in the binary, and extension-dev packages (agentSkillsAllowed). A write tool's flag is always false.
 type offeredTool struct {
+	run    spacetools.Run
 	ext    *extension.Extension
 	item   extension.MCPToolItem
 	agents bool
@@ -137,7 +138,7 @@ func (h *Manager) offeredTools(ctx context.Context) []offeredTool {
 				continue
 			}
 			taken[name] = true
-			agents := item.Agents && agentSkillsAllowed(p, cachedSpec)
+			agents := item.Agents && agentSkillsAllowed(p, cachedSpec) && !h.toolGate().Protected(p, name)
 			if item.Access != wire.MCPToolAccessRead {
 				// Write tools never reach coding Agents in v1: every write is gated by the owner's per-use card
 				// (assistant_tools_write.go) on the assistant main-space path. The raw agents flag still binds the
@@ -222,7 +223,7 @@ func (slot Installation) readTool(name string) (offeredTool, *hubExtension) {
 	// path (extension review, adapters), where that gate is not applied. Check
 	// ownership before runtime readiness so the name is withheld even while the
 	// slot is not fully reconciled.
-	if slot.host != nil && slot.host.hostManagedToolName(slot.provider.Record.ID, name) {
+	if slot.host == nil || slot.host.hostManagedToolName(slot.provider.Record.ID, name) || slot.host.toolGate().Protected(slot.provider, name) {
 		return offeredTool{}, nil
 	}
 	runtime := slot.activeRuntime()
@@ -307,7 +308,7 @@ func (h *Manager) ExternalDataTool(name string) bool {
 // held and woken (Hold + Wait) before the call; the call itself is bounded by mcpToolCallTimeout. Errors are mapped
 // to model-facing text with the tool name, as connector errors are; nothing here retries.
 func (h *Manager) callMCPTool(ctx context.Context, by asker, t offeredTool, args json.RawMessage, assistant bool) proto.ToolResult {
-	if !h.moduleCallAllowed(ctx, t.ext, false) {
+	if !assistant && h.toolGate().Protected(t.ext, string(t.item.ID)) || !h.moduleCallAllowed(ctx, t.ext, false) {
 		return proto.TextResult(string(t.item.ID)+": the module provider is not active for this installation", true)
 	}
 	res := h.extensions.get(t.ext.Record.ID).invokeMCPTool(ctx, by, t, args, assistant)
@@ -344,7 +345,7 @@ func (hp *hubExtension) invokeMCPTool(ctx context.Context, by asker, t offeredTo
 	// package, which declares no connectors and so gets no 2-minute Spec.CallTimeout). Pass the two-minute bound as a
 	// per-call override so this method's contract (and the message below) holds; other calls to the same program keep
 	// their own timeout.
-	err := hp.proc.Call(host.WithCallTimeout(cctx, mcpToolCallTimeout), extwire.MCPToolsCallMethod, params, &raw)
+	err := t.run.Call(host.WithCallTimeout(cctx, mcpToolCallTimeout), hp.proc, extwire.MCPToolsCallMethod, params, &raw)
 	if err != nil {
 		var re *rpc.Error
 		switch {
@@ -397,90 +398,6 @@ func (h *Manager) extensionCallAllowed(ctx context.Context, assistant bool) bool
 		return false // extension read tools are offered in the owner main space only
 	}
 	return true
-}
-
-// mcpCallScope is the caller-space policy captured with a tool call. Approval Apply later runs without the node's
-// caller context, so a write card retains the exact policy its call was admitted under and rechecks it before do.
-type mcpCallScope struct {
-	main    bool
-	space   string
-	known   bool
-	session string
-	binding connector.SpaceBinding
-	guest   bool
-	marked  bool
-}
-
-func mcpCallScopeOf(ctx context.Context) mcpCallScope {
-	main, _, _ := connector.ToolCallScopeOf(ctx)
-	space, known, binding, guest, marked := connector.ToolCallSpaceOf(ctx)
-	session, _ := connector.ToolCallSessionOf(ctx)
-	return mcpCallScope{main: main, space: space, known: known, session: session, binding: binding, guest: guest, marked: marked}
-}
-
-func (scope mcpCallScope) allows(t offeredTool, assistant bool) bool {
-	if !scope.marked {
-		return true
-	}
-	if scope.guest {
-		return false
-	}
-	spaceBound := t.ext != nil && len(t.ext.Manifest.TrackKinds()) > 0
-	if !assistant {
-		return !spaceBound
-	}
-	if !scope.known {
-		return false
-	}
-	if scope.main {
-		return !spaceBound
-	}
-	if scope.binding.Space() != "" && scope.binding.Space() != scope.space {
-		return false
-	}
-	return spaceOfferAllows(t, exttools.SpaceBinding(scope.binding))
-}
-
-// scopeAllows additionally admits host-managed builtin-space tools through the composition's neutral policy. The
-// policy only supplements the declarative track-kind rule; it can never widen an ordinary tool's space access.
-func (h *Manager) scopeAllows(ctx context.Context, scope mcpCallScope, t offeredTool, assistant bool) bool {
-	if !scope.marked {
-		return true
-	}
-	if scope.guest {
-		return false
-	}
-	manifestBound := t.ext != nil && len(t.ext.Manifest.TrackKinds()) > 0
-	hostBound := h.hostSpaceTool(t)
-	bound := manifestBound || hostBound
-	if !assistant {
-		return !bound
-	}
-	if !scope.known {
-		return false
-	}
-	if scope.main {
-		return !bound
-	}
-	if scope.binding.Space() != "" && scope.binding.Space() != scope.space {
-		return false
-	}
-	if manifestBound && spaceOfferAllows(t, exttools.SpaceBinding(scope.binding)) {
-		return true
-	}
-	if !hostBound {
-		return false
-	}
-	call := exttools.NewSpaceCall(true, scope.space, scope.known, scope.session, scope.guest, false)
-	return h.hostSpaceAllows(ctx, t, call, exttools.SpaceBinding(scope.binding))
-}
-
-// mcpToolCallAllowed is the atomic dispatch-side half of exttools.SpaceCallAllowed. t is the exact offer resolved for
-// this call, so a registry/rebind race between discovery and execution cannot substitute another installation. A
-// space-kind tool is never a main or coding-Agent tool; in a non-main assistant space the pinned generation, grant,
-// kind and current offer must all match.
-func (h *Manager) mcpToolCallAllowed(ctx context.Context, assistant bool, t offeredTool) bool {
-	return h.scopeAllows(ctx, mcpCallScopeOf(ctx), t, assistant)
 }
 
 // assistantToolsKey is the identity of the offered set the assistant lists: each tool's extension id and version,

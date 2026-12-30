@@ -39,7 +39,7 @@ func (h *Manager) ReadOffers(ctx context.Context) map[string]assistantwire.ReadO
 	}
 	for _, t := range h.offeredTools(ctx) {
 		name := string(t.item.ID)
-		if delegableName(name) && t.item.Access == wire.MCPToolAccessRead {
+		if !h.toolGate().Protected(t.ext, name) && delegableName(name) && t.item.Access == wire.MCPToolAccessRead {
 			out[name] = assistantwire.ReadOffer{Tool: h.toolDef(ctx, t), Source: "ext:" + string(t.ext.Record.ID)}
 		}
 	}

@@ -2,224 +2,22 @@ package extmgr
 
 import (
 	"context"
-	"slices"
+	"encoding/json"
+	"strconv"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/spacetools"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type hostAdmitCall struct {
-	extensionID string
-	tool        string
-	call        exttools.SpaceCall
-	binding     exttools.SpaceBinding
-}
-
-func healthHostFixture(t *testing.T) (offeredTool, extension.Record, exttools.SpaceBinding) {
-	t.Helper()
-	installed := time.Date(2026, 12, 23, 1, 2, 3, 0, time.UTC)
-	record := extension.Record{
-		ID: healthhost.ProviderID, Enabled: true, InstalledAt: installed,
-	}
-	binding := exttools.NewSpaceBinding(
-		identity.SpaceHealth, identity.SpaceHealth, record.ID,
-		db.ExtensionInstallationScope(record.StorageKey(), installed),
-	)
-	tool := offeredTool{
-		ext:  &extension.Extension{Record: record, Manifest: &extension.Manifest{}},
-		item: extension.MCPToolItem{ID: healthhost.DeviceQueryTool},
-	}
-	return tool, record, binding
-}
-
-func newHostSpaceManager(admit bool) (*Manager, *[]hostAdmitCall) {
-	var calls []hostAdmitCall
-	h := &Manager{opts: Options{
-		HostSpaceBound: func(extensionID, toolID string) bool {
-			return extensionID == healthhost.ProviderID &&
-				slices.Contains(healthhost.DeviceToolNames(), toolID)
-		},
-		HostSpaceAdmit: func(_ context.Context, extensionID, toolID string, call exttools.SpaceCall, binding exttools.SpaceBinding) bool {
-			calls = append(calls, hostAdmitCall{extensionID, toolID, call, binding})
-			return admit
-		},
-	}}
-	return h, &calls
-}
-
-func TestHostSpaceAllowsDelegatesClaimPolicyWithEvidence(t *testing.T) {
-	tool, _, binding := healthHostFixture(t)
-	h, calls := newHostSpaceManager(true)
-	call := exttools.NewSpaceCall(true, identity.SpaceHealth, true, "conv-1", false, false)
-
-	if !h.hostSpaceAllows(context.Background(), tool, call, binding) {
-		t.Fatal("claimed health conversation with live binding must be allowed")
-	}
-	if len(*calls) != 1 {
-		t.Fatalf("admit calls = %d", len(*calls))
-	}
-	got := (*calls)[0]
-	if got.extensionID != healthhost.ProviderID || got.tool != healthhost.DeviceQueryTool {
-		t.Fatalf("admit target = %s/%s", got.extensionID, got.tool)
-	}
-	if got.call != call {
-		t.Fatalf("evidence = %+v, want %+v", got.call, call)
-	}
-	if got.binding.Installation() != binding.Installation() || got.binding.Space() != identity.SpaceHealth {
-		t.Fatalf("binding forwarded = %+v", got.binding)
-	}
-}
-
-func TestHostSpaceAllowsRequiresExactLiveRecord(t *testing.T) {
-	tool, record, binding := healthHostFixture(t)
-	h, calls := newHostSpaceManager(true)
-
-	// Stale generation: the plugin reinstalled, so the binding no longer matches the live record.
-	stale := record
-	stale.InstalledAt = record.InstalledAt.Add(time.Hour)
-	staleTool := offeredTool{ext: &extension.Extension{Record: stale}, item: tool.item}
-	if h.hostSpaceAllows(context.Background(), staleTool, healthSpaceCall(), binding) {
-		t.Fatal("reinstalled generation must be denied before the domain admit hook")
-	}
-	if len(*calls) != 0 {
-		t.Fatal("admit hook must not run for a stale record")
-	}
-
-	disabled := record
-	disabled.Enabled = false
-	disabledTool := offeredTool{ext: &extension.Extension{Record: disabled}, item: tool.item}
-	if h.hostSpaceAllows(context.Background(), disabledTool, healthSpaceCall(), binding) {
-		t.Fatal("disabled install must be denied")
-	}
-
-	// The domain policy itself can deny even with a matching record and binding.
-	denyH, denyCalls := newHostSpaceManager(false)
-	if denyH.hostSpaceAllows(context.Background(), tool, healthSpaceCall(), binding) {
-		t.Fatal("domain admit false must deny")
-	}
-	if len(*denyCalls) != 1 {
-		t.Fatal("domain admit is the shared predicate and must be consulted")
-	}
-}
-
-func TestHostSpaceToolClassificationIsStaticAndNarrow(t *testing.T) {
-	tool, _, _ := healthHostFixture(t)
-	h, _ := newHostSpaceManager(true)
-	if !h.hostSpaceTool(tool) {
-		t.Fatal("health device tool must be host-space classified")
-	}
-
-	legacy := tool
-	legacy.item = extension.MCPToolItem{ID: healthhost.Tool}
-	if h.hostSpaceTool(legacy) {
-		t.Fatal("legacy health_intake keeps the assistant root's own wiring and is not host-classified here")
-	}
-
-	other := tool
-	other.ext = &extension.Extension{Record: extension.Record{
-		ID: "lookalike-health", Enabled: true, InstalledAt: time.Now(),
-	}}
-	if h.hostSpaceTool(other) {
-		t.Fatal("another extension must not be classified as the builtin Health space tool")
-	}
-
-	manifestBound := tool
-	manifestBound.item = extension.MCPToolItem{ID: "some_track_tool"}
-	if h.hostSpaceTool(manifestBound) {
-		t.Fatal("non-device plugin tool must not use the host-space path")
-	}
-}
-
-func healthSpaceCall() exttools.SpaceCall {
-	return exttools.NewSpaceCall(true, identity.SpaceHealth, true, "conv-1", false, false)
-}
-
-func TestScopeAllowsHostSpaceMatrix(t *testing.T) {
-	tool, _, binding := healthHostFixture(t)
-	h, calls := newHostSpaceManager(true)
-
-	allowed := mcpCallScope{marked: true, known: true, space: identity.SpaceHealth, session: "conv-1", binding: binding}
-	if !h.scopeAllows(context.Background(), allowed, tool, true) {
-		t.Fatal("owner assistant in Health space allowed")
-	}
-
-	cases := []struct {
-		name      string
-		scope     mcpCallScope
-		assistant bool
-	}{
-		{"coding agent", allowed, false},
-		{"unknown space", mcpCallScope{marked: true, known: false, session: "c", binding: binding}, true},
-		{"main chat", mcpCallScope{marked: true, main: true, binding: binding}, true},
-		{"guest", mcpCallScope{marked: true, known: true, space: identity.SpaceHealth, guest: true, binding: binding}, true},
-		{"space mismatch", mcpCallScope{marked: true, known: true, space: "travel", session: "c", binding: binding}, true},
-		{"empty binding", mcpCallScope{marked: true, known: true, space: identity.SpaceHealth, session: "c"}, true},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if h.scopeAllows(context.Background(), tc.scope, tool, tc.assistant) {
-				t.Fatalf("scope %+v assistant=%v must be denied", tc.scope, tc.assistant)
-			}
-		})
-	}
-
-	// A false domain verdict denies discovery and execution alike.
-	denyH, _ := newHostSpaceManager(false)
-	if denyH.scopeAllows(context.Background(), allowed, tool, true) {
-		t.Fatal("domain denial must deny scope")
-	}
-	if len(*calls) != 1 {
-		t.Fatalf("admit calls after matrix = %d (only the one allowed case should reach the hook)", len(*calls))
-	}
-}
-
-func TestMcpToolCallAllowedReadsTrustedContext(t *testing.T) {
-	tool, _, binding := healthHostFixture(t)
-	h, calls := newHostSpaceManager(true)
-
-	ctx := connector.WithSpaceToolCallScope(
-		context.Background(), true, identity.SpaceHealth, true, false, "conv-from-ctx", binding,
-	)
-	if !h.mcpToolCallAllowed(ctx, true, tool) {
-		t.Fatal("context-scoped owner call must be allowed")
-	}
-	if len(*calls) != 1 || (*calls)[0].call.SessionID() != "conv-from-ctx" || !(*calls)[0].call.Assistant() {
-		t.Fatalf("context evidence not forwarded: %+v", *calls)
-	}
-
-	// The atomic gate re-runs the same decision for an execution marked as a coding agent.
-	if h.mcpToolCallAllowed(ctx, false, tool) {
-		t.Fatal("execution with assistant=false must be denied even with a valid context binding")
-	}
-
-	// No scope marked (direct in-process manager call) keeps the pre-existing offer-level behavior: the generic
-	// allows() path returns true for a marked-absent context; host policy is not consulted.
-	if !h.mcpToolCallAllowed(context.Background(), true, tool) {
-		t.Fatal("unmarked context follows legacy offer-level eligibility")
-	}
-}
-
-func TestGenericTrackKindToolKeepsGenericPath(t *testing.T) {
-	// A declarative track-kind extension must be decided by spaceOfferAllows, never by the Health host hook.
-	record, binding := spaceBindingFixture()
-	tool := spaceOfferFixture(record)
-	h, calls := newHostSpaceManager(true)
-
-	scope := mcpCallScope{marked: true, known: true, space: binding.Space(), session: "c", binding: binding}
-	if !h.scopeAllows(context.Background(), scope, tool, true) {
-		t.Fatal("generic spaces-granted track-kind tool should be allowed")
-	}
-	if len(*calls) != 0 {
-		t.Fatal("HostSpaceAdmit must not run for a declarative track-kind tool")
-	}
-}
 
 func TestInstallationScopeWithoutRegistryFailsClosed(t *testing.T) {
 	h := &Manager{}
@@ -315,5 +113,173 @@ func TestHostManagedToolOffersExecutionWithoutManifestDeclaration(t *testing.T) 
 	admit = false
 	if exttools.SpaceCallAllowed(t.Context(), h, healthCall, readName, binding) {
 		t.Fatal("a false domain admission must deny even with a valid binding")
+	}
+}
+
+type spaceClaim struct {
+	*testClaimedPolicy
+	status modapi.InstallationProviderStatus
+}
+
+func (c *spaceClaim) ModuleProviderStatus(context.Context) (modapi.InstallationProviderStatus, error) {
+	return c.status, nil
+}
+func (c *spaceClaim) WorkspaceSpace(modapi.InstallationProviderStatus) (string, bool) {
+	return "vault", true
+}
+
+func TestProtectedToolClaimSnapshot(t *testing.T) {
+	h, _ := extensionTestHub(t)
+	installMCPToolsExtension(t, h)
+	ctx := t.Context()
+	const name = "mcptest_find"
+	// Start the ordinary lazy fixture before taking the claim.
+	if r, ok := h.CallTool(ctx, "server", "c", name, json.RawMessage(`{}`), true); !ok || r.IsError {
+		t.Fatal(r)
+	}
+	p := h.extensions.reg.SnapshotExact("mcptest")
+	hp := h.extensions.runtimeAt("mcptest")
+	release := hp.proc.Hold()
+	defer release()
+	provider := &modapi.InstallationProvider{Extension: p.Record.ID, StorageKey: p.Record.StorageKey(), SpaceID: "storage",
+		InstallationGeneration: p.Record.InstalledAt.UnixMicro(), Identity: claimedProviderIdentity("manager", p)}
+	provider.Identity.Run = strconv.FormatUint(hp.proc.Generation(), 10)
+	c := &spaceClaim{&testClaimedPolicy{contract: modapi.ClaimedModuleContract{ID: "mcptest"}},
+		modapi.InstallationProviderStatus{Authority: modapi.ModuleOwnershipClaimed, Epoch: 1, Matched: true, Enabled: true, Active: true, Provider: provider}}
+	gate := spacetools.New(c, c, nil, nil, h.currentToolProcess)
+	b := connector.NewSpaceBinding("vault", "vault", p.Record.ID, provider.Identity.InstallationScope)
+	scope := spacetools.FromContext(connector.WithSpaceToolCallScope(ctx, true, "vault", true, false, "c", b), true)
+	if _, ok := gate.Dispatch(ctx, scope, p, "mcptest_missing", true, "c"); ok {
+		t.Fatal("undeclared tool accepted")
+	}
+	for _, key := range []*bool{&c.status.Active, &c.status.Enabled, &c.status.Matched} {
+		*key = false
+		if _, ok := gate.Dispatch(ctx, scope, p, name, true, "c"); ok {
+			t.Fatal("inactive provider accepted")
+		}
+		*key = true
+	}
+	c.status.Authority = modapi.ModuleOwnershipFrozen
+	if _, ok := gate.Dispatch(ctx, scope, p, name, true, "c"); ok {
+		t.Fatal("frozen provider accepted")
+	}
+	c.status.Authority = modapi.ModuleOwnershipClaimed
+	bad := connector.NewSpaceBinding("vault", "other", p.Record.ID, provider.Identity.InstallationScope)
+	if _, ok := gate.Admit(ctx, p, name, exttools.NewSpaceCall(true, "vault", true, "c", false, false), bad); ok {
+		t.Fatal("wrong kind accepted")
+	}
+	resolve := func() (spacetools.Run, bool) { return gate.Dispatch(ctx, scope, p, name, true, "c") }
+	run, ok := resolve()
+	if !ok {
+		t.Fatal("live claimed declaration denied")
+	}
+	var result wire.MCPToolCallResult
+	if err := run.Call(ctx, hp.proc, "mcp_tools.call", wire.MCPToolCallParams{Contribution: name, Args: wire.MCPToolArguments(`{}`)}, &result); err != nil || result.Text != "found: {}" {
+		t.Fatalf("read: %+v %v", result, err)
+	}
+	if err := run.Call(ctx, &host.Proc{}, "mcp_tools.call", nil, nil); err == nil {
+		t.Fatal("replacement process accepted")
+	}
+	c.status.Epoch++
+	if next, ok := resolve(); !ok || next == run {
+		t.Fatal("approval survived a claim change")
+	}
+	provider.InstallationGeneration++
+	if _, ok := resolve(); ok {
+		t.Fatal("same-version reinstall accepted")
+	}
+	provider.InstallationGeneration--
+	c.status.Matched = false
+	if _, ok := resolve(); ok {
+		t.Fatal("revoked grants accepted")
+	}
+	c.status.Matched = true
+	if err := h.extensions.reg.SetContribution(ctx, "mcptest", "mcp_tools", name, false, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := resolve(); ok {
+		t.Fatal("withdrawn declaration accepted")
+	}
+}
+
+func TestProtectedManifestToolCalls(t *testing.T) {
+	h, _ := extensionTestHub(t)
+	log := installMCPToolsExtension(t, h)
+	ctx := t.Context()
+	p, epoch := h.extensions.reg.SnapshotExactWithSettingsEpoch("mcptest")
+	if err := h.extensions.setWriteApproval(ctx, p, true, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if !h.extensions.skipWriteApproval(ctx, p) {
+		t.Fatal("ordinary writes must honor the preference")
+	}
+	scope, _ := h.InstallationScope("mcptest")
+	binding := connector.NewSpaceBinding("vault", "vault", "mcptest", scope)
+	live := true
+	h.opts.HostSpaceBound = func(id, name string) bool { return id == "mcptest" }
+	h.opts.HostSpaceAdmit = func(_ context.Context, id, name string, call exttools.SpaceCall, b connector.SpaceBinding) bool {
+		return live && b == binding && call.SessionID() == "c"
+	}
+	owner := connector.WithSpaceToolCallScope(ctx, true, "vault", true, false, "c", binding)
+	for _, other := range []context.Context{ctx,
+		connector.WithSpaceToolCallScope(ctx, true, "", true, false, "c", binding),
+		connector.WithSpaceToolCallScope(ctx, true, "work", true, false, "c", binding),
+		connector.WithSpaceToolCallScope(ctx, false, "vault", true, false, "c", binding),
+		connector.WithSpaceToolCallScope(ctx, true, "vault", true, true, "c", binding),
+		connector.WithSpaceToolCallScope(ctx, true, "vault", false, false, "c", binding),
+	} {
+		agents, private := h.AgentTools(other, true)
+		if mcpTestHasTool(agents, "mcptest_find") || mcpTestHasTool(private, "mcptest_find") {
+			t.Fatal("unauthorized listing")
+		}
+		if res, ok := h.CallTool(other, "server", "c", "mcptest_find", json.RawMessage(`{}`), true); !ok || !res.IsError {
+			t.Fatal("unauthorized call")
+		}
+	}
+	_, listed := h.AgentTools(owner, true)
+	if !mcpTestHasTool(listed, "mcptest_find") || !mcpTestHasTool(listed, "mcptest_save") {
+		t.Fatal("missing protected tools")
+	}
+	if res, ok := h.CallTool(owner, "server", "c", "mcptest_find", json.RawMessage(`{}`), true); !ok || res.IsError {
+		t.Fatal(res)
+	}
+	slot := Installation{host: h, provider: p, epoch: epoch}
+	if slot.activeRuntime() == nil {
+		t.Fatal("expected a serving installation")
+	}
+	if _, ok := slot.ReadTool(owner, "mcptest_find"); ok || !slot.CallReadTool(owner, "server", "c", "mcptest_find", nil, true).IsError {
+		t.Fatal("direct read bypass")
+	}
+	if _, ok := h.ReadOffers(owner)["mcptest_find"]; ok {
+		t.Fatal("delegation bypass")
+	}
+	if h.extensions.skipWriteApproval(ctx, p) || h.hasSkippableWriteTools(p) {
+		t.Fatal("skip still available")
+	}
+	cards := 0
+	h.opts.AskPrepared = func(ctx context.Context, ix proto.Interaction, op approval.Operation) (approval.Outcome, error) {
+		cards++
+		if !ix.Private || !op.OwnerOnly || op.OutwardUserConfirmable {
+			t.Fatal("protected card may be auto-approved")
+		}
+		if cards == 5 {
+			live = false
+		}
+		allow := true
+		answer := proto.Resolution{Allow: &allow, Remembered: cards == 3}
+		if cards == 4 {
+			answer.AnsweredBy = proto.AnsweredByAssistant
+		}
+		text, err := op.Apply(t.Context(), answer)
+		return approval.Outcome{Text: text}, err
+	}
+	for i, name := range []string{"mcptest_save", "mcptest_manage", "mcptest_save", "mcptest_save", "mcptest_save"} {
+		r, ok := h.CallTool(owner, "server", "c", name, json.RawMessage(`{"action":"list"}`), true)
+		if !ok || r.IsError != (i >= 2) || cards != i+1 {
+			t.Fatalf("%s cards=%d result=%+v", name, cards, r)
+		}
+	}
+	if ids := countMCPWriteRequestIDs(t, mcpWriteDoLogPath(log)); len(ids) != 2 || ids[0] == ids[1] {
+		t.Fatalf("do requests %v", ids)
 	}
 }

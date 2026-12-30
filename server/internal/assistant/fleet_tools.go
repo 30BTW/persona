@@ -226,7 +226,9 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if assistant && ctx.Value(asideCallerKey{}) == nil && s.agentCallerSpace(ctx, machine, session) == "" && !s.isBackgroundSession(ctx, session) {
 			ctx = connector.WithWorkspaceDiscovery(ctx, machine, session)
 		}
-		tools := s.mcpTools(ctx, assistant)
+		callerSpace, spaceKnown, binding := s.extensionSpaceCall(ctx, machine, session)
+		visitorID := s.visitor(ctx, machine, session)
+		tools := s.mcpTools(connector.WithSpaceToolCallScope(ctx, assistant, callerSpace, spaceKnown, visitorID != "", session, binding), assistant)
 		if !assistant {
 			tools = readAccess(s).Append(ctx, s.canonical(machine), session, tools)
 			if s.waitUntilAvailable(ctx, machine, session) {
@@ -300,8 +302,6 @@ func (s *Service) sessionMCPToolsVisible(ctx context.Context, machine, session s
 		if assistant && toolSetOf(ctx) == toolSetSupervise {
 			tools = roundTools(tools, s.independentSupervision(s.settings(ctx)) && s.isBackgroundCallerOn(ctx, machine, session))
 		}
-		callerSpace, spaceKnown, binding := s.extensionSpaceCall(ctx, machine, session)
-		visitorID := s.visitor(ctx, machine, session)
 		tools = exttools.FilterSpaceTools(ctx, tools, s.ext, exttools.NewSpaceCall(assistant, callerSpace, spaceKnown, session, false, visitorID != ""), binding)
 		prefs := s.ToolSettings(ctx)
 		tools = foldadapt.FilterBaselineForToolSet(toolSetOf(ctx), prefs.Folds(), tools, s.toolFoldingScene(ctx, machine, session, assistant, false, tools), prefs.SensitiveMode(), s.ext, visibility.Allowlist)
@@ -466,7 +466,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 	// Attach the conversation's caller-space/guest policy to the dispatch context. The manager enforces it against
 	// its own atomic offer resolution (extmgr/serve.go), so discovery and execution cannot diverge in a registry race.
 	_, callerGuest, guestErr := s.guestOf(ctx, machine, session)
-	if callerGuest || visitor != "" {
+	if guestErr != nil || callerGuest || visitor != "" {
 		spaceKnown = false // guests and visitors never take the owner's main-space or binding path
 	}
 	ctx = connector.WithSpaceToolCallScope(ctx, assistant, callerSpace, spaceKnown, callerGuest, session, connector.SpaceBinding(binding))

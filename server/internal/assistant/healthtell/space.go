@@ -109,14 +109,14 @@ func (p *SpacePolicy) HealthBinding(ctx context.Context, call exttools.SpaceCall
 		return exttools.SpaceBinding{}, healthhost.DenyDecision(healthhost.ReasonInstallation)
 	}
 	scope, ok := p.scopes.InstallationScope(healthhost.ProviderID)
-	if !ok || scope == "" {
+	if !ok || scope == "" || status.Provider.Identity.InstallationScope != "" && status.Provider.Identity.InstallationScope != scope {
 		return exttools.SpaceBinding{}, healthhost.DenyDecision(healthhost.ReasonInstallation)
 	}
 	return connector.NewSpaceBinding(binding.Space(), BuiltinSpaceKind, healthhost.ProviderID, scope), decision
 }
 
-// Bound reports whether toolID is a device catalog tool of the claimed Health extension. The classification is
-// static: the five device tools are Health-space products in every authority state, and Admit supplies the claim.
+// Bound recognizes only the legacy host catalog. Manifest offers use the
+// manager's installation snapshot and never need an entry in this catalog.
 func Bound(extensionID, toolID string) bool {
 	return extensionID == healthhost.ProviderID && slices.Contains(healthhost.DeviceToolNames(), toolID)
 }
@@ -127,11 +127,14 @@ func (p *SpacePolicy) Admit(ctx context.Context, extensionID, toolID string, cal
 	if !Bound(extensionID, toolID) {
 		return false
 	}
-	decision := p.Authorize(ctx, call)
-	if !decision.Allow() {
+	if p == nil || p.status == nil {
 		return false
 	}
-	if binding.Space() != identity.SpaceHealth || binding.Extension() != healthhost.ProviderID || !binding.Valid() {
+	status, err := p.status.ModuleProviderStatus(ctx)
+	if err != nil || !healthhost.AuthorizeTool(status, Evidence(call)).Allow() {
+		return false
+	}
+	if binding.Space() != identity.SpaceHealth || binding.Kind() != BuiltinSpaceKind || binding.Extension() != healthhost.ProviderID || !binding.Valid() {
 		return false
 	}
 	if p.scopes == nil {

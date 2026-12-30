@@ -122,12 +122,12 @@ func skipApprovalEnabledFor(s writeApprovalSettings, g writeApprovalGenerations,
 // hasSkippableWriteTools reports whether p's full manifest declares at least one mcp_tools item that is write-capable
 // (access write or mixed) and not an outward write (audience != human_external). Extensions without any eligible tool
 // expose no skip_write_approval switch in the API or UI.
-func hasSkippableWriteTools(p *extension.Extension) bool {
+func (h *Manager) hasSkippableWriteTools(p *extension.Extension) bool {
 	if p == nil || p.Full == nil {
 		return false
 	}
 	for _, item := range p.Full.MCPTools() {
-		if item.Access != wire.MCPToolAccessRead && !mcpOutward(item) {
+		if item.Access != wire.MCPToolAccessRead && !mcpOutward(item) && !h.toolGate().Protected(p, string(item.ID)) {
 			return true
 		}
 	}
@@ -202,7 +202,7 @@ func (ps *extensions) loadWriteApprovalsSaveLocked(ctx context.Context) error {
 // skipWriteApproval reports whether the owner opted in to skipping per-call approval cards for p's non-outward
 // mcp_tools writes. Errors loading settings fail closed (false: still ask for approval).
 func (ps *extensions) skipWriteApproval(ctx context.Context, p *extension.Extension) bool {
-	if ps == nil || p == nil {
+	if ps == nil || p == nil || ps.h != nil && !ps.h.hasSkippableWriteTools(p) {
 		return false
 	}
 	if err := ps.loadWriteApprovals(ctx); err != nil {
@@ -269,7 +269,7 @@ func (ps *extensions) setWriteApprovalGuarded(
 		cur := p
 		if guarded {
 			live := ps.reg.Snapshot(guardID)
-			if live == nil || live.ReadOnly() || live.Record.Source == extension.SourceDev || !hasSkippableWriteTools(live) || writeApprovalInstallGeneration(live) != expectedGeneration {
+			if live == nil || live.ReadOnly() || live.Record.Source == extension.SourceDev || !ps.h.hasSkippableWriteTools(live) || writeApprovalInstallGeneration(live) != expectedGeneration {
 				return fmt.Errorf("%s changed since the card was shown; nothing saved: get it again (%w)", settingKey, approval.ErrStale)
 			}
 			cur = live
@@ -407,7 +407,7 @@ func (ps *extensions) forgetWriteApproval(ctx context.Context, key string) {
 // decorateWriteApproval populates ExtensionView.SkipWriteApproval only when p declares at least one eligible
 // non-outward write tool.
 func (ps *extensions) decorateWriteApproval(ctx context.Context, v *ExtensionView, p *extension.Extension) {
-	if !hasSkippableWriteTools(p) {
+	if !ps.h.hasSkippableWriteTools(p) {
 		return
 	}
 	skip := ps.skipWriteApproval(ctx, p)
@@ -432,7 +432,7 @@ func (h *Manager) writeApprovalRoutes(api *http.ServeMux, full func(f func(w htt
 			writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", errors.New("skip: true or false"))
 			return
 		}
-		if !hasSkippableWriteTools(p) {
+		if !h.hasSkippableWriteTools(p) {
 			writeExtensionResponseError(w, r, http.StatusBadRequest, "no_write_tools", i18n.Err("hub-extension_routes.no_write_tools"))
 			return
 		}

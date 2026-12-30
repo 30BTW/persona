@@ -113,7 +113,9 @@ func (peers *Peers) NewExtensions(opts extmgr.Options, bus LocalBus, assistant A
 	// The Health builtin-space policy is composed here; extmgr itself stays domain-neutral. The Manager is created
 	// after the closures, so the policy binds to the live Manager through this forwarder.
 	var healthSpace *healthtell.SpacePolicy
-	opts.HostSpaceBound = healthtell.Bound
+	// Keep the whole provider isolated even on a store without a claim policy.
+	// Only the manager can admit a manifest offer against a verified claim.
+	opts.HostSpaceBound = func(id, _ string) bool { return id == healthhost.ProviderID }
 	opts.HostTools = func(extensionID string) []extmgr.HostToolDecl {
 		if extensionID != healthhost.ProviderID {
 			return nil

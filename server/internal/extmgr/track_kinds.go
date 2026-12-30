@@ -8,6 +8,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/spacetools"
 )
 
 // DomainTrackKinds returns the enabled extensions' declarative track kinds.
@@ -60,37 +62,27 @@ func (h *Manager) DomainTrackKindsJSON(context.Context) (json.RawMessage, error)
 	return json.Marshal(h.domainTrackKinds())
 }
 
-// recordInstallationMatches verifies the binding names the exact enabled runtime and its current installation
-// generation. Reinstalling the same logical id changes the scope and cannot inherit a space.
-func recordInstallationMatches(record extension.Record, binding exttools.SpaceBinding) bool {
-	if !binding.Valid() || record.ID != binding.Extension() || !record.Enabled || record.InstalledAt.IsZero() {
-		return false
+func (h *Manager) toolGate() spacetools.Gate {
+	return spacetools.New(h.opts.ClaimedModule, h, h.opts.HostSpaceBound, h.opts.HostSpaceAdmit, h.currentToolProcess)
+}
+
+func (h *Manager) currentToolProcess(p *extension.Extension, name string) *host.Proc {
+	live, epoch := h.extensions.reg.SnapshotExactWithSettingsEpoch(p.Record.ID)
+	if !sameExtensionRevision(p, live) || live.Problem != "" || !live.Record.Enabled {
+		return nil
 	}
-	return db.ExtensionInstallationScope(record.StorageKey(), record.InstalledAt) == binding.Installation()
-}
-
-// spaceRecordAllows is the manager's single authoritative space-binding decision. The expected installation scope
-// contains the stable storage identity and the exact installation generation, so uninstall/reinstall, a renamed
-// package, a disabled or unhealthy runtime, a revoked spaces grant, or a removed/disabled kind fails closed.
-func spaceRecordAllows(record extension.Record, binding exttools.SpaceBinding) bool {
-	return recordInstallationMatches(record, binding) &&
-		slices.Contains(record.Granted.Hub, extension.ScopeSpaces)
-}
-
-// hostSpaceTool reports whether the composition's domain policy binds this tool to a host-managed builtin space.
-func (h *Manager) hostSpaceTool(t offeredTool) bool {
-	return h.opts.HostSpaceBound != nil && t.ext != nil &&
-		h.opts.HostSpaceBound(t.ext.Record.ID, string(t.item.ID))
-}
-
-// hostSpaceAllows verifies the live installation generation and delegates the domain-specific claim and caller
-// decision to the composition policy. It deliberately does not require the generic spaces grant: a builtin Health
-// space predates the extension and is bound by the Manager from the claimed stable identity.
-func (h *Manager) hostSpaceAllows(ctx context.Context, t offeredTool, call exttools.SpaceCall, binding exttools.SpaceBinding) bool {
-	if !h.hostSpaceTool(t) || !recordInstallationMatches(t.ext.Record, binding) || h.opts.HostSpaceAdmit == nil {
-		return false
+	if h.hostManagedToolName(p.Record.ID, name) {
+		if !live.HostMCPToolEnabled(name) {
+			return nil
+		}
+	} else if !slices.Contains(live.Manifest.Items(mcpToolsPoint), name) {
+		return nil
 	}
-	return h.opts.HostSpaceAdmit(ctx, t.ext.Record.ID, string(t.item.ID), call, binding)
+	slot := Installation{host: h, provider: live, epoch: epoch}
+	if runtime := slot.activeRuntime(); runtime != nil {
+		return runtime.proc
+	}
+	return nil
 }
 
 // InstallationScope returns the current generation scope for an enabled extension (storage identity + installed
@@ -111,7 +103,7 @@ func (h *Manager) verifiedSpaceExtension(binding exttools.SpaceBinding) (*extens
 		return nil, false
 	}
 	p := h.extensions.reg.SnapshotExact(binding.Extension())
-	if p == nil || p.Problem != "" || p.Manifest == nil || !spaceOfferAllows(offeredTool{ext: p}, binding) {
+	if p == nil || p.Problem != "" || p.Manifest == nil || !spacetools.TrackAllows(p, binding) {
 		return nil, false
 	}
 	return p, true
@@ -127,19 +119,14 @@ func (h *Manager) VerifySpaceExtension(_ context.Context, binding exttools.Space
 // Offer resolution applies the contribution switch, shadowing and memory-source exclusions as every other call.
 func (h *Manager) ToolOffers() exttools.Offers {
 	out := exttools.Offers{}
+	gate := h.toolGate()
 	for _, t := range h.offeredTools(context.Background()) {
-		spaceBound := len(t.ext.Manifest.TrackKinds()) > 0 || h.hostSpaceTool(t)
-		out[string(t.item.ID)] = exttools.NewOffer(t.item.Access, spaceBound,
+		name := string(t.item.ID)
+		out[name] = exttools.NewOffer(t.item.Access, gate.Protected(t.ext, name),
 			func(ctx context.Context, call exttools.SpaceCall, binding exttools.SpaceBinding) bool {
-				return spaceOfferAllows(t, binding) || h.hostSpaceAllows(ctx, t, call, binding)
+				_, ok := gate.Admit(ctx, t.ext, name, call, binding)
+				return ok
 			})
 	}
 	return out
-}
-
-func spaceOfferAllows(t offeredTool, binding exttools.SpaceBinding) bool {
-	return t.ext != nil && spaceRecordAllows(t.ext.Record, binding) &&
-		slices.ContainsFunc(t.ext.Manifest.TrackKinds(), func(item extension.TrackKindItem) bool {
-			return item.ID == binding.Kind()
-		})
 }

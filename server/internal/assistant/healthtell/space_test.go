@@ -240,7 +240,6 @@ func TestAdmitRequiresExactLiveBinding(t *testing.T) {
 
 	// Revoked/disabled install flips the shared predicate even with a still-valid binding object.
 	src.status.Enabled = false
-	p.Invalidate()
 	if p.Admit(context.Background(), healthhost.ProviderID, healthhost.DeviceQueryTool, call, binding) {
 		t.Fatal("disabled install must not admit")
 	}

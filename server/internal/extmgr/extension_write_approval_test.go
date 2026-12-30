@@ -316,7 +316,7 @@ func TestWriteApprovalClearedOnUninstall(t *testing.T) {
 		t.Fatalf("stale skip entry remained in store: %+v", persisted)
 	}
 	// Sanity check helper on nil/empty extension.
-	if hasSkippableWriteTools(nil) || hasSkippableWriteTools(&extension.Extension{}) {
+	if h.hasSkippableWriteTools(nil) || h.hasSkippableWriteTools(&extension.Extension{}) {
 		t.Fatal("hasSkippableWriteTools(nil/empty) must be false")
 	}
 }
