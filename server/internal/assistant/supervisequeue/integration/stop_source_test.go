@@ -12,6 +12,7 @@ import (
 
 func TestQueuedStopAndTwoReportsKeepTheirSources(t *testing.T) {
 	orders := []string{"SQB", "SBQ", "QSB", "QBS", "BSQ", "BQS"}
+	var baseline string
 	for _, order := range orders {
 		t.Run(order, func(t *testing.T) {
 			scopeTest(t, func(t *testing.T, w *scopeWorld) {
@@ -28,7 +29,7 @@ func TestQueuedStopAndTwoReportsKeepTheirSources(t *testing.T) {
 				if sig.Key != stopKey || sig.Told == nil || sig.TakenBack {
 					t.Fatalf("stop not acknowledged at queue admission: %+v", sig)
 				}
-				// Gathering uses map order. Pin both the admitted batch and its handled mark to each order.
+				// Gathering uses sorted keys. Pin both the admitted batch and its handled mark to each order.
 				// With S/B/Q, the last mark is the question. The stop must not disappear on drain just because
 				// that question is already admitted: it is part of this message, not an earlier delivery.
 				orderQueuedStopBatch(t, w, order, *sig.Told, map[byte]string{
@@ -41,6 +42,11 @@ func TestQueuedStopAndTwoReportsKeepTheirSources(t *testing.T) {
 					t.Fatalf("want one message to the supervisor, got %+v", sends)
 				}
 				text := sends[0].Text
+				if baseline == "" {
+					baseline = text
+				} else if text != baseline {
+					t.Errorf("order %s produced different message than first order:\ngot:\n%s\nwant:\n%s", order, text, baseline)
+				}
 				stop, count := stopBatchEntry(text, "signal=idle+report")
 				report, reports := stopBatchEntry(text, "signal=report")
 				if count != 1 || !strings.Contains(stop, "session_id="+stopAgent) || !strings.Contains(stop, stopReason) ||
@@ -61,6 +67,124 @@ func TestQueuedStopAndTwoReportsKeepTheirSources(t *testing.T) {
 					t.Errorf("queue after delivery has %d messages", n)
 				}
 				checkStopBatchReceipts(t, w, sends[0].OnceID, stopKey, question, blocked)
+			})
+		})
+	}
+}
+
+func TestQueuedStopAndTwoReportsSeparateReportsDeterministicAcrossAllOrders(t *testing.T) {
+	// Exact #49067 scenario: both reports are outside worker's ended turn, so all three entries render separately.
+	// Repeated runs and all 6 signal permutations must deliver the exact same message, with worker named on signal=idle.
+	var runBaseline string
+	for run := range 10 {
+		scopeTest(t, func(t *testing.T, w *scopeWorld) {
+			w.waiting(true, [2]string{stopAgent, "question"}, [2]string{scopeOther, "blocked"})
+			w.busy(true)
+			w.life(func(svc *assistant.Service) { w.passes(svc) })
+			w.busy(false)
+			w.life(func(svc *assistant.Service) { w.passes(svc) })
+
+			sends := w.hub.snapshotSends()
+			if len(sends) != 1 || sends[0].SessionID != rewoundChat {
+				t.Fatalf("run %d: want one message to supervisor, got %+v", run, sends)
+			}
+			text := sends[0].Text
+			if runBaseline == "" {
+				runBaseline = text
+			} else if text != runBaseline {
+				t.Fatalf("run %d differed from run 0:\ngot:\n%s\nwant:\n%s", run, text, runBaseline)
+			}
+			idle, idleCount := stopBatchEntry(text, "signal=idle")
+			if idleCount != 1 || !strings.Contains(idle, "session_id="+stopAgent) || !strings.Contains(idle, stopReason) || strings.Contains(idle, scopeOther) {
+				t.Fatalf("run %d: want stop attributed to %s alone, got:\n%s", run, stopAgent, text)
+			}
+			if joined, n := stopBatchEntry(text, "signal=idle+report"); n != 0 {
+				t.Fatalf("run %d: unexpected joined stop entry: %s", run, joined)
+			}
+		})
+	}
+
+	orders := []string{"SQB", "SBQ", "QSB", "QBS", "BSQ", "BQS"}
+	for _, order := range orders {
+		t.Run(order, func(t *testing.T) {
+			scopeTest(t, func(t *testing.T, w *scopeWorld) {
+				w.waiting(true, [2]string{stopAgent, "question"}, [2]string{scopeOther, "blocked"})
+				question, blocked := w.said[0], w.said[1]
+				stopKey := w.work.Format(time.RFC3339Nano)
+				w.busy(true)
+				w.life(func(svc *assistant.Service) { w.passes(svc) })
+				sig := w.noted()
+				orderQueuedStopBatch(t, w, order, *sig.Told, map[byte]string{
+					'S': stopKey, 'Q': question.at.Format(time.RFC3339Nano), 'B': blocked.at.Format(time.RFC3339Nano),
+				})
+				w.busy(false)
+				w.life(func(svc *assistant.Service) { w.passes(svc) })
+				sends := w.hub.snapshotSends()
+				if len(sends) != 1 || sends[0].SessionID != rewoundChat {
+					t.Fatalf("want one message to supervisor, got %+v", sends)
+				}
+				if sends[0].Text != runBaseline {
+					t.Errorf("order %s produced different message:\ngot:\n%s\nwant:\n%s", order, sends[0].Text, runBaseline)
+				}
+			})
+		})
+	}
+}
+
+func TestQueuedStopAndTwoReportsSurviveQueuedReplacement(t *testing.T) {
+	orders := []string{"SQB", "SBQ", "QSB", "QBS", "BSQ", "BQS"}
+	var baseline string
+	for _, order := range orders {
+		t.Run(order, func(t *testing.T) {
+			scopeTest(t, func(t *testing.T, w *scopeWorld) {
+				question := w.kept(stopAgent, "question", w.work.Add(time.Second))
+				blocked := w.kept(scopeOther, "blocked", w.born.Add(-time.Millisecond))
+				stopKey := w.work.Format(time.RFC3339Nano)
+				w.raise(w.stopCopy(w.born), question.copy(), blocked.copy())
+				w.busy(true)
+				w.life(func(svc *assistant.Service) { w.passes(svc) })
+				sig := w.noted()
+				orderQueuedStopBatch(t, w, order, *sig.Told, map[byte]string{
+					'S': stopKey, 'Q': question.at.Format(time.RFC3339Nano), 'B': blocked.at.Format(time.RFC3339Nano),
+				})
+				// While the supervisor is still busy, another signal arrives and replaces the queued digest.
+				extra := w.kept(scopeOther, "progress", w.born.Add(time.Second))
+				w.more(extra.copy())
+				w.life(func(svc *assistant.Service) { w.passes(svc) })
+
+				var relay struct {
+					Queue map[string][]struct{ Text string }
+				}
+				if err := json.Unmarshal(w.st.rawSetting(relaySettingKey), &relay); err != nil || len(relay.Queue[rewoundChat]) != 1 {
+					t.Fatalf("want one replaced queued digest, got %+v (%v)", relay, err)
+				}
+				qText := relay.Queue[rewoundChat][0].Text
+				for _, want := range []string{stopReason, question.words, blocked.words, extra.words} {
+					if !strings.Contains(qText, want) {
+						t.Errorf("queued replacement missing %q:\n%s", want, qText)
+					}
+				}
+				if joined, n := stopBatchEntry(qText, "signal=idle+report"); n != 1 || !strings.Contains(joined, "session_id="+stopAgent) || !strings.Contains(joined, question.words) || strings.Contains(joined, blocked.words) {
+					t.Errorf("queued replacement did not keep stop+question joined under %s:\n%s", stopAgent, qText)
+				}
+
+				w.busy(false)
+				w.life(func(svc *assistant.Service) { w.passes(svc) })
+				sends := w.hub.snapshotSends()
+				if len(sends) != 1 || sends[0].SessionID != rewoundChat {
+					t.Fatalf("want one delivered message, got %+v", sends)
+				}
+				text := sends[0].Text
+				if baseline == "" {
+					baseline = text
+				} else if text != baseline {
+					t.Errorf("order %s produced different delivered message:\ngot:\n%s\nwant:\n%s", order, text, baseline)
+				}
+				for _, want := range []string{stopReason, question.words, blocked.words, extra.words} {
+					if !strings.Contains(text, want) {
+						t.Errorf("delivered message missing %q:\n%s", want, text)
+					}
+				}
 			})
 		})
 	}
@@ -292,7 +416,7 @@ func TestNonUnfinishedJudgedStopsKeepSourceAndSiblingAcrossQueueing(t *testing.T
 							if idleCount != 1 || !strings.Contains(idle, tc.wantDetail) ||
 								!strings.Contains(idle, wantLast) || strings.Contains(idle, blocked.words) ||
 								strings.Contains(idle, "session_id="+scopeOther) ||
-								(order == "SBQ" && !strings.Contains(idle, "session_id="+stopAgent)) {
+								!strings.Contains(idle, "session_id="+stopAgent) {
 								t.Errorf("want judged stop to retain %s source after ledger advance, got:\n%s", stopAgent, text)
 							}
 							entries := allStopBatchEntries(text, "signal=report")

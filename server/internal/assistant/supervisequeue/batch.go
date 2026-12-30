@@ -2,6 +2,7 @@ package supervisequeue
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -64,7 +65,8 @@ func ReleaseBatch[S any](current []S, pending map[string]S, now time.Time, urgen
 		known[idOf(g)] = true
 	}
 	var held []S
-	for id, g := range pending {
+	for _, id := range slices.Sorted(maps.Keys(pending)) {
+		g := pending[id]
 		ok, until := eligible(g)
 		if !ok || !urgent && (!known[id] || until.After(now.Add(time.Second))) {
 			continue
@@ -337,7 +339,8 @@ func SelectEntries[S any](list []S, check func(S) (prompts.SuperviseEntry, bool,
 // identity. A later wake sees the committed value or the next save floor.
 func Gather[S any](pending map[string]S, saving *map[string]bool, now time.Time, deadline func(S) time.Time, save func(S), prepare func(S) (S, bool)) []S {
 	var ready []S
-	for id, g := range pending {
+	for _, id := range slices.Sorted(maps.Keys(pending)) {
+		g := pending[id]
 		if at := deadline(g); !at.IsZero() {
 			if !now.Before(at) && !(*saving)[id] {
 				if *saving == nil {
@@ -360,7 +363,8 @@ func Gather[S any](pending map[string]S, saving *map[string]bool, now time.Time,
 func TakeDue[S any](pending map[string]S, waits map[string]bool, prepare func(S) (S, bool), blocked func(S) bool, take func(S) S) ([]S, map[string]S) {
 	held := make(map[string]S)
 	var ready []S
-	for id, row := range pending {
+	for _, id := range slices.Sorted(maps.Keys(pending)) {
+		row := pending[id]
 		g, active := prepare(row)
 		if active || waits[id] || blocked(g) {
 			held[id] = g
@@ -369,6 +373,15 @@ func TakeDue[S any](pending map[string]S, waits map[string]bool, prepare func(S)
 		}
 	}
 	return ready, held
+}
+
+// MarkQueued returns a copy of queued with mark applied to each element.
+func MarkQueued[S any](queued []S, mark func(*S)) []S {
+	out := slices.Clone(queued)
+	for i := range out {
+		mark(&out[i])
+	}
+	return out
 }
 
 // ReceiptDetail preserves the rendered park detail separately from the deduplication

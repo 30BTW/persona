@@ -135,3 +135,35 @@ func TestCardlessWaitRenderedForTaskLeader(t *testing.T) {
 		}
 	}
 }
+
+func TestSuperviseMultiAgentGroupNamesEveryAttributedEntry(t *testing.T) {
+	workerQ := SuperviseEntry{ID: "todo_stop", Title: "Two-agent task", Kind: "report", Report: "question", Machine: "server", Session: "worker", Said: "question from worker"}
+	helperB := SuperviseEntry{ID: "todo_stop", Title: "Two-agent task", Kind: "report", Report: "blocked", Machine: "server", Session: "helper", Said: "blocked from helper"}
+	workerStop := SuperviseEntry{ID: "todo_stop", Title: "Two-agent task", Kind: "idle", Detail: "tests missing", Machine: "server", Session: "worker", Last: "still missing tests"}
+
+	for _, order := range [][]SuperviseEntry{
+		{workerQ, helperB, workerStop},
+		{helperB, workerQ, workerStop},
+	} {
+		got := RenderSupervise(Supervise{Entries: order, PromptContextDedup: true})
+		var idleLine string
+		for _, line := range strings.Split(got, "\n") {
+			if strings.Contains(line, "signal=idle") {
+				idleLine = line
+				break
+			}
+		}
+		if !strings.Contains(idleLine, "在 server session_id=worker") {
+			t.Errorf("multi-agent grouped stop omitted its machine/session_id:\nline=%q\nfull:\n%s", idleLine, got)
+		}
+		if strings.Count(got, "session_id=worker") != 2 || strings.Count(got, "session_id=helper") != 1 {
+			t.Errorf("unexpected agent attribution counts:\n%s", got)
+		}
+	}
+
+	// Single-agent grouped task preserves existing session deduplication on subsequent entries.
+	single := RenderSupervise(Supervise{Entries: []SuperviseEntry{workerQ, workerStop}, PromptContextDedup: true})
+	if strings.Count(single, "session_id=worker") != 1 {
+		t.Errorf("single-agent grouped task should keep session deduplication:\n%s", single)
+	}
+}

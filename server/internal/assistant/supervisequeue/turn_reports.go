@@ -1,6 +1,7 @@
 package supervisequeue
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"sort"
@@ -72,7 +73,7 @@ func JoinTurnReports(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
 		return slices.Clone(list)
 	}
 	out := make([]prompts.SuperviseEntry, 0, len(list))
-	joined := map[int]prompts.SuperviseEntry{}
+	matched := map[int][]prompts.SuperviseEntry{}
 	taken := map[int]bool{}
 	for i, e := range list {
 		if e.Kind != "report" {
@@ -83,32 +84,46 @@ func JoinTurnReports(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
 		if !known || !ok || j < 0 {
 			continue
 		}
-		stop, had := joined[j]
-		if !had {
-			stop = list[j]
-			stop.Evidence = slices.Clone(stop.Evidence)
-		}
-		if stop.Reported == "" || ReportRank(e.Report) < ReportRank(stop.Reported) {
-			stop.Reported = e.Report
-		}
-		if stop.Said != "" && e.Said != "" && stop.Said != e.Said {
-			stop.Said += "\n—\n" + e.Said
-		} else if e.Said != "" {
-			stop.Said = e.Said
-		}
-		for _, x := range e.Evidence {
-			if !slices.Contains(stop.Evidence, x) {
-				stop.Evidence = append(stop.Evidence, x)
+		matched[j] = append(matched[j], e)
+		taken[i] = true
+	}
+	joined := make(map[int]prompts.SuperviseEntry, len(matched))
+	for j, reports := range matched {
+		slices.SortStableFunc(reports, func(a, b prompts.SuperviseEntry) int {
+			return cmp.Or(
+				cmp.Compare(ReportRank(a.Report), ReportRank(b.Report)),
+				cmp.Compare(a.Report, b.Report),
+				cmp.Compare(a.Step, b.Step),
+				cmp.Compare(a.Steps, b.Steps),
+				cmp.Compare(a.Said, b.Said),
+				cmp.Compare(a.DriftCheck, b.DriftCheck),
+				slices.Compare(a.Evidence, b.Evidence),
+			)
+		})
+		stop := list[j]
+		stop.Evidence = slices.Clone(stop.Evidence)
+		for _, e := range reports {
+			if stop.Reported == "" || ReportRank(e.Report) < ReportRank(stop.Reported) {
+				stop.Reported = e.Report
+			}
+			if stop.Said != "" && e.Said != "" && stop.Said != e.Said {
+				stop.Said += "\n—\n" + e.Said
+			} else if e.Said != "" {
+				stop.Said = e.Said
+			}
+			for _, x := range e.Evidence {
+				if !slices.Contains(stop.Evidence, x) {
+					stop.Evidence = append(stop.Evidence, x)
+				}
+			}
+			if e.Step > 0 {
+				stop.Step, stop.Steps = e.Step, e.Steps
+			}
+			if stop.DriftCheck == "" && e.DriftCheck != "" {
+				stop.DriftCheck = e.DriftCheck
 			}
 		}
-		if e.Step > 0 {
-			stop.Step, stop.Steps = e.Step, e.Steps
-		}
-		if stop.DriftCheck == "" && e.DriftCheck != "" {
-			stop.DriftCheck = e.DriftCheck
-		}
 		joined[j] = stop
-		taken[i] = true
 	}
 	for i, e := range list {
 		if taken[i] {
@@ -187,5 +202,51 @@ func SortEntries(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
 		return rank[e.Kind]
 	}
 	sort.SliceStable(list, func(i, j int) bool { return at(list[i]) < at(list[j]) })
+	// Order same-task, same-priority entries canonically in place so signal arrival
+	// order never changes how one task's entries render, while keeping cross-task order intact.
+	type taskTier struct {
+		id   string
+		tier int
+	}
+	slots := map[taskTier][]int{}
+	for i, e := range list {
+		if e.ID != "" {
+			k := taskTier{e.ID, at(e)}
+			slots[k] = append(slots[k], i)
+		}
+	}
+	for _, idxs := range slots {
+		if len(idxs) < 2 {
+			continue
+		}
+		group := make([]prompts.SuperviseEntry, len(idxs))
+		for k, pos := range idxs {
+			group[k] = list[pos]
+		}
+		slices.SortStableFunc(group, func(a, b prompts.SuperviseEntry) int {
+			return cmp.Or(
+				cmp.Compare(ReportRank(a.Report), ReportRank(b.Report)),
+				cmp.Compare(a.Report, b.Report),
+				cmp.Compare(a.Kind, b.Kind),
+				cmp.Compare(a.TurnMachine, b.TurnMachine),
+				cmp.Compare(a.Machine, b.Machine),
+				cmp.Compare(a.AgentID, b.AgentID),
+				cmp.Compare(a.Session, b.Session),
+				cmp.Compare(a.Round, b.Round),
+				cmp.Compare(a.TurnWork.UTC().UnixNano(), b.TurnWork.UTC().UnixNano()),
+				cmp.Compare(ReportRank(a.Reported), ReportRank(b.Reported)),
+				cmp.Compare(a.Reported, b.Reported),
+				cmp.Compare(a.Step, b.Step),
+				cmp.Compare(a.Steps, b.Steps),
+				cmp.Compare(a.Detail, b.Detail),
+				cmp.Compare(a.Said, b.Said),
+				cmp.Compare(a.DriftCheck, b.DriftCheck),
+				slices.Compare(a.Evidence, b.Evidence),
+			)
+		})
+		for k, pos := range idxs {
+			list[pos] = group[k]
+		}
+	}
 	return list
 }

@@ -32,6 +32,25 @@ func superviseTasks(entries []SuperviseEntry, dedup bool) [][]SuperviseEntry {
 	return tasks
 }
 
+// superviseMultiAgent reports whether a task's grouped entries name more than one distinct Agent.
+// Multi-agent groups print each attributed entry's machine and session so a later entry never looks
+// like it belongs to a preceding entry's Agent.
+func superviseMultiAgent(entries []SuperviseEntry) bool {
+	var first [2]string
+	for _, e := range entries {
+		if e.Machine == "" && e.Session == "" {
+			continue
+		}
+		cur := [2]string{e.Machine, e.Session}
+		if first == ([2]string{}) {
+			first = cur
+		} else if cur != first {
+			return true
+		}
+	}
+	return false
+}
+
 // shareSuperviseContext puts the task brief on the first signal and keeps the latest Agent output
 // with its source signal. Signal details and distinct evidence remain attached to their signals.
 func shareSuperviseContext(task []SuperviseEntry) {

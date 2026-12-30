@@ -159,6 +159,8 @@ var funcs = template.FuncMap{
 	},
 	// outputLanguage normalizes an owner/interface language code or native name into an English language name.
 	"outputLanguage": outputLanguage,
+	// multiAgent reports whether a grouped supervision task's entries come from more than one distinct Agent.
+	"multiAgent": superviseMultiAgent,
 }
 
 func outputLanguage(language string) string {
