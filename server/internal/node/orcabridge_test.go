@@ -171,7 +171,7 @@ func TestOrcaBridgeCodexChat(t *testing.T) {
 	}
 	call("session.watch", `{"since_seq":2,"history":"orca:ep-1.items4"}`, &struct{}{})
 	waitFor(t, "what the hub missed", func() bool { hub.mu.Lock(); defer hub.mu.Unlock(); return len(hub.items) > 0 })
-	if n.runtimes.resetWatches(); (orcaBridgeLocal{runtime: n.runtimeHost}).Watched(orcaisotest.CodexID) {
+	if n.runtimes.renewWatches(); (orcaBridgeLocal{runtime: n.runtimeHost}).Watched(orcaisotest.CodexID) {
 		t.Fatal("the chat is open without a hub")
 	}
 	if bad := o.Fake.Invalid(); len(bad) > 0 {

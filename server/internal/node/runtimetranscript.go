@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -229,17 +230,22 @@ func (n *Node) runtimeTranscriptCall(ctx context.Context, h *runtimeConn, method
 			return nil, err, true
 		}
 		if !sub {
-			attempt := n.runtimes.watch(h, p.SessionID, 0, "", connCtx)
+			attempt, ok := n.hubWatches().Watch(h.serial, p.SessionID, 0, "", connCtx)
+			if !ok {
+				return nil, sessionexec.ErrStaleGeneration, true
+			}
 			if _, err := call("session.watch", map[string]any{"session_id": p.SessionID, "since_seq": 0, "transcript": true}); err != nil {
 				n.logf("runtime %s: watch %s: %v", h.id(), p.SessionID, err)
-				n.runtimes.watchFailed(h, p.SessionID, attempt.token)
+				attempt.Failed()
 			}
 		}
 		return okResult(nil), nil, true
 	case method == "session.unwatch":
 		n.unwatch(p.SessionID)
 		if !sub {
-			n.runtimes.unwatch(p.SessionID)
+			if !n.hubWatches().Unwatch(p.SessionID) {
+				return nil, sessionexec.ErrStaleGeneration, true
+			}
 			_, _ = call("session.unwatch", map[string]any{"session_id": p.SessionID})
 		}
 		return okResult(nil), nil, true
@@ -267,27 +273,26 @@ func (n *Node) runtimeTranscriptCall(ctx context.Context, h *runtimeConn, method
 // any more: a session created from the phone has none until its first turn): what the node read of the old one goes,
 // and while the hub watches the session the watch moves to where its items come from now. The pushes from there carry
 // another history, so the apps take the conversation again from the start (docs/protocol/protocol.md "Continuity of items").
-func (n *Node) transcriptMoved(h *runtimeConn, id string) {
+//
+// attempt is the request h is due for the same list anyway (takeSessionList). It says where the content is now, so h is
+// asked once; without one h is asked here, unless the watch's hub connection is gone.
+func (n *Node) transcriptMoved(h *runtimeConn, id string, attempt runtimereg.Attempt) {
 	n.forgetFile(id)
-	if !n.runtimes.isWatched(id) {
+	book := n.hubWatches()
+	parent, watched := book.Watched(id)
+	if !watched {
 		return
 	}
 	n.unwatch(id)
-	parent := n.runtimes.watchParent(id)
-	if parent == nil {
-		return
-	}
-	if n.runtimeTranscript(id) != "" {
+	if parent != nil && n.runtimeTranscript(id) != "" {
 		if err := n.watchFor(parent, id, 0); err != nil {
 			n.logf("runtime %s: watch %s's transcript: %v", h.id(), id, err)
 		}
 	}
-	attempt := n.runtimes.watch(h, id, 0, "", parent)
-	go func() {
-		if err := n.runtimeWatch(h, id, attempt.since); err != nil {
-			n.runtimes.watchFailed(h, id, attempt.token)
-		}
-	}()
+	if attempt == (runtimereg.Attempt{}) {
+		attempt, _ = book.Moved(h.serial, id)
+	}
+	go n.runtimeWatch(h, id, attempt)
 }
 
 // forgetFile drops what was read of session id's transcript (it moved to another file).
@@ -297,17 +302,6 @@ func (n *Node) forgetFile(id string) {
 	delete(n.paths, id)
 	delete(n.pathsAt, id)
 	n.mu.Unlock()
-}
-
-// isWatched: the hub watches session id, one of a runtime's.
-func (b *runtimeRegistry) isWatched(id string) bool {
-	if b == nil {
-		return false
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	_, ok := b.watching[id]
-	return ok
 }
 
 // mergeRuntimeTranscript completes the row of a runtime session whose conversation is a transcript on this machine

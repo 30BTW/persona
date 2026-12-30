@@ -201,7 +201,7 @@ func TestRuntimeRewindResetsRewatchCursor(t *testing.T) {
 				defer hub.mu.Unlock()
 				return len(hub.items) == 2
 			})
-			if got := n.runtimes.lastPushed("rewind"); got != tc.want {
+			if got := n.runtimes.watches.Load().Cursor("rewind"); got != tc.want {
 				t.Fatalf("cursor after rewrite = %d, want %d", got, tc.want)
 			}
 			_ = rt.conn.Close()
@@ -303,29 +303,16 @@ func TestRuntimeDeltaWaitsForPendingDelta(t *testing.T) {
 	})
 }
 
-func TestRuntimeWatchHistoryLifecycle(t *testing.T) {
-	for _, action := range []string{"unwatch", "reset", "unwatched"} {
-		t.Run(action, func(t *testing.T) {
-			n, _ := runtimeNode(t)
-			_, h := listedRuntime(t, n, "lifecycle")
-			push := func(seq int) {
-				n.runtimeEvent(h, "session.items", json.RawMessage(fmt.Sprintf(`{"session_id":"lifecycle","history":"h","to_seq":%d,"items":[]}`, seq)))
-			}
-			if action != "unwatched" {
-				n.runtimes.watch(h, "lifecycle", 20, "", nil)
-			}
-			push(20)
-			switch action {
-			case "unwatch":
-				n.runtimes.unwatch("lifecycle")
-			case "reset":
-				n.runtimes.resetWatches()
-			}
-			n.runtimes.watch(h, "lifecycle", 20, "", nil)
-			push(5)
-			if got := n.runtimes.lastPushed("lifecycle"); got != 5 {
-				t.Fatalf("new watch retained old history after %s: cursor %d, want 5", action, got)
-			}
-		})
+// A push read before another connection took the session over must not move the cursor its successor is asked from.
+func TestRuntimeWatchReplacedConnectionCannotMoveTheCursor(t *testing.T) {
+	n, _ := runtimeNode(t)
+	_, old := listedRuntime(t, n, "handover")
+	gen, _ := n.runtimes.ownsGen(old, "handover") // where the old connection's push was when the new one listed
+	next, _ := listedRuntime(t, n, "other")
+	pushRuntimeRetryList(t, next, runtimeRetryList("handover"))
+	book := n.runtimes.watches.Load()
+	book.Watch(n.runtimes.ownerOf("handover").serial, "handover", 20, "new", t.Context())
+	if n.runtimes.acceptItems(book, old, "handover", gen, 99, "old", false) || book.Cursor("handover") != 20 {
+		t.Fatalf("the replaced connection moved the cursor to %d", book.Cursor("handover"))
 	}
 }

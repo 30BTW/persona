@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -109,7 +110,9 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 		if p.ToSeq != nil {
 			last = max(last, *p.ToSeq)
 		}
-		n.runtimes.pushed(p.SessionID, last, p.History, p.FromSeq != nil && *p.FromSeq == 0)
+		if !n.runtimes.acceptItems(n.hubWatches(), h, p.SessionID, pushGen, last, p.History, p.FromSeq != nil && *p.FromSeq == 0) {
+			return
+		}
 		n.runtimeUserInputsFlights.invalidate(p.SessionID)
 		if n.peer != nil {
 			scopeKey := n.runtimeTrackKey(h, pushGen, p.SessionID)
@@ -230,16 +233,38 @@ func (n *Node) normalizeRuntimeRowsWithForkDenied(h *runtimeConn, list []proto.S
 	)
 }
 
-// runtimeWatch asks a runtime to push a session's new items, from since on; for a session whose conversation is a
-// transcript here (transcript: true), only its live text. The caller owns the registered attempt and handles an error;
-// success leaves its registration untouched.
-func (n *Node) runtimeWatch(h *runtimeConn, id string, since int) error {
+// hubWatches is the book of watched sessions of n's own hub connection, nil (an ended book) once another connection is
+// served or n's has ended: what n still runs then must not touch the next one's watches.
+func (n *Node) hubWatches() *runtimereg.Watches {
+	book := n.runtimes.watches.Load() // before the look at the binding: attach binds first, then renews the book
+	if rh := n.runtimeHost; rh != nil && rh.hub.Load() != runtimeEndpoint(n) {
+		return nil
+	}
+	return book
+}
+
+// acceptItems moves the cursor of session id to the end of a push from h, made while h answered for id under profile
+// generation gen. False, and nothing moved, when h does no longer: the push is another connection's past.
+func (b *runtimeRegistry) acceptItems(book *runtimereg.Watches, h *runtimeConn, id string, gen uint64, seq int, history string, reset bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if now, ok := b.ownsGenLocked(h, id); !ok || now != gen {
+		return false
+	}
+	book.Advance(id, seq, history, reset)
+	return true
+}
+
+// runtimeWatch makes attempt: it asks h to push session id's new items; for a session whose conversation is a
+// transcript here (transcript: true), only its live text. An attempt that no longer counts is not made.
+func (n *Node) runtimeWatch(h *runtimeConn, id string, attempt runtimereg.Attempt) {
+	since, history, ok := attempt.Request()
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), runtimeCallTimeout)
 	defer cancel()
 	params := map[string]any{"session_id": id, "since_seq": since}
-	n.runtimes.mu.Lock()
-	history := n.runtimes.lastHistory[id]
-	n.runtimes.mu.Unlock()
 	if history != "" {
 		params["history"] = history
 	}
@@ -247,10 +272,9 @@ func (n *Node) runtimeWatch(h *runtimeConn, id string, since int) error {
 		params["since_seq"], params["transcript"] = 0, true
 	}
 	if err := h.peer.Call(ctx, "session.watch", params, nil); err != nil {
+		attempt.Failed()
 		n.logger.Printf("runtime %s: watch %s: %v", h.id(), id, err)
-		return err
 	}
-	return nil
 }
 
 // runtimeAsk forwards a runtime's question / plan / permission to the phone and returns the answer; {dismiss: true}

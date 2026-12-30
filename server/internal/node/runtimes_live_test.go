@@ -107,8 +107,8 @@ func TestRuntimeLiveForwardSanitizeAndCleanup(t *testing.T) {
 	}
 
 	// Watch both sessions, but agy-2 is idle so only agy-1 may forward.
-	n.runtimes.watch(h, "agy-1", 0, "", context.Background())
-	n.runtimes.watch(h, "agy-2", 0, "", context.Background())
+	n.runtimes.watches.Load().Watch(h.serial, "agy-1", 0, "", context.Background())
+	n.runtimes.watches.Load().Watch(h.serial, "agy-2", 0, "", context.Background())
 
 	sendLive("agy-2", map[string]any{"verb": "Thinking", "tokens_down": 10, "at": "2026-12-02T07:00:01.250Z"})
 	sendLive("agy-foreign", map[string]any{"verb": "Thinking", "tokens_down": 10, "at": "2026-12-02T07:00:01.250Z"})
@@ -306,7 +306,7 @@ func TestRuntimeLiveDoesNotOverrideClaudePane(t *testing.T) {
 	h.hello.Runtime = "ext"
 	b, _ := json.Marshal(map[string]any{"sessions": []proto.Session{{SessionID: sidA, Agent: "claude", Status: proto.StatusWorking}}})
 	host.event(h, "runtime.sessions", b)
-	n.runtimes.watch(h, sidA, 0, "", context.Background())
+	n.runtimes.watches.Load().Watch(h.serial, sidA, 0, "", context.Background())
 
 	lb, _ := json.Marshal(map[string]any{"session_id": sidA, "live": map[string]any{"verb": "Fake", "tokens_down": 123, "at": "2026-12-02T07:00:01.500Z"}})
 	host.event(h, "session.live", lb)

@@ -129,7 +129,7 @@ func TestRuntimeSessionInATranscript(t *testing.T) {
 		t.Fatal("the send did not reach the runtime")
 	}
 	runtimeSessionCall(t, hub, "session.unwatch", map[string]any{"session_id": "paseo-a1"})
-	if len(host.got("session.unwatch")) != 1 || n.runtimes.isWatched("paseo-a1") {
+	if _, watched := n.runtimes.watches.Load().Watched("paseo-a1"); len(host.got("session.unwatch")) != 1 || watched {
 		t.Fatal("unwatch not passed on")
 	}
 }
@@ -534,7 +534,7 @@ func TestRuntimeTranscriptEchoAcrossTheMove(t *testing.T) {
 	runtimeSessionCall(t, hub, "session.watch", map[string]any{"session_id": "paseo-a7", "since_seq": 0})
 	_ = host.peer.Notify("session.items", map[string]any{"session_id": "paseo-a7", "to_seq": 40, "items": []proto.Item{
 		{ID: "40#0", Seq: 40, Role: "assistant", Kind: proto.KindText, Text: "ready"}}})
-	waitFor(t, "the runtime's items pushed", func() bool { return n.runtimes.lastPushed("paseo-a7") == 40 })
+	waitFor(t, "the runtime's items pushed", func() bool { return n.runtimes.watches.Load().Cursor("paseo-a7") == 40 })
 	send := func(cm, text string) {
 		t.Helper()
 		if _, err := nodeCall(t, n, "session.send", map[string]any{"session_id": "paseo-a7", "text": text, "client_msg_id": cm}); err != nil {
@@ -544,7 +544,7 @@ func TestRuntimeTranscriptEchoAcrossTheMove(t *testing.T) {
 	send("cm-tied", "run the tests please")
 	_ = host.peer.Notify("session.items", map[string]any{"session_id": "paseo-a7", "to_seq": 41, "items": []proto.Item{
 		{ID: "41#0", Seq: 41, Role: "user", Kind: proto.KindText, Text: "run the tests please", ClientMsgID: "cm-tied", TS: time.Now()}}})
-	waitFor(t, "the runtime's line pushed", func() bool { return n.runtimes.lastPushed("paseo-a7") == 41 })
+	waitFor(t, "the runtime's line pushed", func() bool { return n.runtimes.watches.Load().Cursor("paseo-a7") == 41 })
 	send("cm-late", "and then deploy")
 	// Claude Code has written both into the transcript, and the runtime's list names it now.
 	now := time.Now()

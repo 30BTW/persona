@@ -4,16 +4,9 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// runtimeLiveEntry tracks the last live status pushed to the hub for a watched runtime session.
-type runtimeLiveEntry struct {
-	host *runtimeConn
-	live *proto.SessionLive
-}
 
 // runtimeLiveEvent handles a runtime's "session.live" push for one of its working, watched sessions.
 // Claude terminal panes remain owned by claudestatus.go and ignore runtime live pushes.
@@ -29,90 +22,46 @@ func (n *Node) runtimeLiveEvent(h *runtimeConn, params json.RawMessage) {
 		return
 	}
 	sanitized := runtimereg.SanitizeLive(p.Live, time.Now())
-	if out, send := n.runtimes.setLive(h, p.SessionID, sanitized); send {
-		n.pushLive(p.SessionID, out)
+	if n.runtimes.acceptLive(n.hubWatches(), h, p.SessionID, sanitized) {
+		n.pushLive(p.SessionID, sanitized)
 	}
 }
 
-// setLive records a runtime's live status for a watched working session and reports whether the hub should be notified.
-func (b *runtimeRegistry) setLive(h *runtimeConn, id string, live *proto.SessionLive) (*proto.SessionLive, bool) {
-	if b == nil || h == nil || id == "" {
-		return nil, false
+// acceptLive records in book what h says session id is doing and reports whether the hub is to be told. A status counts
+// only from the runtime answering for a session that works; its end (nil) only for the status h gave itself.
+func (b *runtimeRegistry) acceptLive(book *runtimereg.Watches, h *runtimeConn, id string, live *proto.SessionLive) bool {
+	if live == nil {
+		return book.EndLiveFrom(h.serial, id)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if live == nil {
-		prev, ok := b.live[id]
-		if !ok || prev.host != h {
-			return nil, false
-		}
-		delete(b.live, id)
-		return nil, true
-	}
-	if b.conns[h.serial] != h || b.owner[id] != h {
-		return nil, false
-	}
-	if _, watching := b.watching[id]; !watching {
-		return nil, false
+	return b.worksLocked(h, id) && book.ShowLive(h.serial, id, *live)
+}
+
+// worksLocked: h is the connected runtime answering for session id and lists it working. Callers hold b.mu.
+func (b *runtimeRegistry) worksLocked(h *runtimeConn, id string) bool {
+	if h == nil || b.conns[h.serial] != h || b.owner[id] != h {
+		return false
 	}
 	h.mu.Lock()
-	watched := h.watched[id]
-	row, hasRow := h.rowLocked(id)
-	h.mu.Unlock()
-	if !watched || !hasRow || row.Status != proto.StatusWorking {
-		return nil, false
-	}
-	if prev, ok := b.live[id]; ok && prev.host == h && claude.SameLive(prev.live, live) {
-		return nil, false
-	}
-	if b.live == nil {
-		b.live = map[string]runtimeLiveEntry{}
-	}
-	b.live[id] = runtimeLiveEntry{host: h, live: live}
-	return live, true
+	defer h.mu.Unlock()
+	row, ok := h.rowLocked(id)
+	return ok && row.Status == proto.StatusWorking
 }
 
-// clearLive drops any cached live status for id and reports whether a non-nil status had been pushed.
-func (b *runtimeRegistry) clearLive(id string) bool {
-	if b == nil || id == "" {
-		return false
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if _, ok := b.live[id]; !ok {
-		return false
-	}
-	delete(b.live, id)
-	return true
-}
-
-// reconcileLive drops cached live entries whose session is no longer owned by the same connected runtime,
-// is no longer watched, or is no longer working, returning the session IDs that need a live: null push.
-func (b *runtimeRegistry) reconcileLive() []string {
+// reconcileLive ends the live statuses in book whose session is no longer owned by the same connected runtime, is no longer
+// watched, or is no longer working, returning the session IDs that need a live: null push.
+func (b *runtimeRegistry) reconcileLive(book *runtimereg.Watches) []string {
 	if b == nil {
 		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.live) == 0 {
-		return nil
-	}
-	var cleared []string
-	for id, entry := range b.live {
-		keep := false
-		if entry.host != nil && b.conns[entry.host.serial] == entry.host && b.owner[id] == entry.host {
-			if _, watching := b.watching[id]; watching {
-				entry.host.mu.Lock()
-				watched := entry.host.watched[id]
-				row, hasRow := entry.host.rowLocked(id)
-				entry.host.mu.Unlock()
-				keep = watched && hasRow && row.Status == proto.StatusWorking
-			}
-		}
-		if !keep {
-			delete(b.live, id)
-			cleared = append(cleared, id)
+	var ended []string
+	for id, serial := range book.LiveFrom() {
+		if !(book.On(serial, id) && b.worksLocked(b.conns[serial], id)) && book.EndLiveFrom(serial, id) {
+			ended = append(ended, id)
 		}
 	}
-	return cleared
+	return ended
 }

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -41,14 +42,9 @@ type runtimeRegistry struct {
 	owner     map[string]*runtimeConn
 	processes nodekit.SessionProcesses // where each listed session runs, recorded before the list is seen
 	underWay  nodekit.StartsUnderWay
-	// watching: sessions the hub watches -> the last seq pushed for each, so a runtime that reconnects is asked to
-	// watch them again from where the phone is.
-	watching    map[string]int
-	lastHistory map[string]string // the history each watched cursor belongs to
-	// watchParents: the hub connection each watch belongs to, including a runtime-only watch before its transcript exists.
-	watchParents map[string]context.Context
-	// live: session id -> last non-nil SessionLive pushed to the hub by an external runtime (runtimes_live.go).
-	live map[string]runtimeLiveEntry
+	// watches is the serving hub connection's book of watched sessions, replaced under mu (renewWatches). A Node goes
+	// through hubWatches, which does not hand it the book of the connection that replaced its own.
+	watches atomic.Pointer[runtimereg.Watches]
 	// known: session id -> the runtime that listed it or said it has it, kept after it leaves the list. A runtime
 	// lists only its recent sessions (DSH: the latest 80 of thousands), but an older one is still its own: calls
 	// about it go to that runtime, never to the terminal host as a Claude session to resume (that sent a DSH
@@ -192,7 +188,9 @@ type unclaimedID struct {
 const maxKnown = 8192
 
 func newRuntimeRegistry() *runtimeRegistry {
-	return &runtimeRegistry{conns: map[int]*runtimeConn{}, owner: map[string]*runtimeConn{}, watching: map[string]int{}, lastHistory: map[string]string{}, watchParents: map[string]context.Context{}, known: map[string]knownSession{}, remoteSessions: map[string]struct{}{}, unclaimed: map[string]unclaimedID{}, warned: map[string]bool{}, lastInstance: map[string]string{}, lastDataDir: map[string]string{}, originStarts: map[string]*runtimereg.PendingToken[*runtimeConn]{}, guestStarts: map[string]*runtimereg.PendingToken[*runtimeConn]{}, rejoins: runtimeextras.NewRejoins(time.Now()), cards: resident.NewCardTimes(""), forkLines: runtimereg.NewForkLineCache(4000), pendingROStarts: map[*runtimeConn]int{}, pendingROSessions: map[string]int{}, taintedKnownROSessions: map[string]bool{}, windowTaintedROSessions: map[*runtimeConn]map[uint64]map[string]bool{}, taintedROSessions: map[string]bool{}, taintedWindowSeq: map[string]uint64{}, taintedWindowOwner: map[string]*runtimeConn{}, windowKnownOwners: map[*runtimeConn]map[uint64]map[string]bool{}}
+	b := &runtimeRegistry{conns: map[int]*runtimeConn{}, owner: map[string]*runtimeConn{}, known: map[string]knownSession{}, remoteSessions: map[string]struct{}{}, unclaimed: map[string]unclaimedID{}, warned: map[string]bool{}, lastInstance: map[string]string{}, lastDataDir: map[string]string{}, originStarts: map[string]*runtimereg.PendingToken[*runtimeConn]{}, guestStarts: map[string]*runtimereg.PendingToken[*runtimeConn]{}, rejoins: runtimeextras.NewRejoins(time.Now()), cards: resident.NewCardTimes(""), forkLines: runtimereg.NewForkLineCache(4000), pendingROStarts: map[*runtimeConn]int{}, pendingROSessions: map[string]int{}, taintedKnownROSessions: map[string]bool{}, windowTaintedROSessions: map[*runtimeConn]map[uint64]map[string]bool{}, taintedROSessions: map[string]bool{}, taintedWindowSeq: map[string]uint64{}, taintedWindowOwner: map[string]*runtimeConn{}, windowKnownOwners: map[*runtimeConn]map[uint64]map[string]bool{}}
+	b.renewWatches()
+	return b
 }
 
 func (b *runtimeRegistry) forkLineCache() *runtimereg.ForkLineCache {
@@ -920,22 +918,11 @@ func (b *runtimeRegistry) readyLocked() []*runtimeConn {
 	return out
 }
 
-// resetWatches forgets what the hub watched (another hub connection, or none, from now on). Runtimes are not asked to
-// stop: an unwatch could reach one after the next hub has watched the session again, and what they push meanwhile is
-// harmless (the hub drops items nobody subscribed to).
-func (b *runtimeRegistry) resetWatches() {
+// renewWatches gives the hub connection served from now on (or none) an empty book and ends the last one's.
+func (b *runtimeRegistry) renewWatches() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.watching = map[string]int{}
-	b.lastHistory = map[string]string{}
-	b.watchParents = map[string]context.Context{}
-	b.live = nil
-	for _, h := range b.conns {
-		h.mu.Lock()
-		h.watched = map[string]bool{}
-		h.watchTokens = map[string]uint64{}
-		h.mu.Unlock()
-	}
+	b.watches.Swap(&runtimereg.Watches{}).End()
 }
 
 // assistantIn is the connected runtime that runs assistant conversations (caps.assistant in its hello) whose process
@@ -2311,7 +2298,7 @@ func (b *runtimeRegistry) add(peer *rpc.Peer) *runtimeConn {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.serial++
-	h := &runtimeConn{serial: b.serial, peer: peer, acceptedAt: time.Now(), watched: map[string]bool{}, watchTokens: map[string]uint64{}}
+	h := &runtimeConn{serial: b.serial, peer: peer, acceptedAt: time.Now()}
 	b.conns[h.serial] = h
 	b.desktopMembershipRev++
 	return h
@@ -2325,6 +2312,7 @@ func (b *runtimeRegistry) remove(h *runtimeConn) []string {
 	bumpDesktop := !h.ready || isAgyDesktopRuntimeHello(h.hello)
 	h.mu.Unlock()
 	delete(b.conns, h.serial)
+	b.watches.Load().Left(h.serial)
 	for id, owner := range b.taintedWindowOwner {
 		if owner == h {
 			delete(b.taintedWindowOwner, id)
@@ -2419,42 +2407,22 @@ func (b *runtimeRegistry) recomputeOwners() {
 	}
 }
 
-// runtimeWatchAttempt is one registered session.watch RPC. The token changes for every explicit or automatic attempt;
-// since is the sequence to resume from. A failure may clear watched only while it still belongs to this attempt.
-type runtimeWatchAttempt struct {
-	since int
-	token uint64
-}
-
-// beginWatchLocked installs a fresh attempt while watched continues to suppress duplicate automatic calls, including
-// while the RPC is pending. Callers hold b.mu and h.mu.
-func (b *runtimeRegistry) beginWatchLocked(h *runtimeConn, id string, since int) runtimeWatchAttempt {
-	h.nextWatchToken++
-	if h.watched == nil {
-		h.watched = map[string]bool{}
-	}
-	if h.watchTokens == nil {
-		h.watchTokens = map[string]uint64{}
-	}
-	h.watched[id] = true
-	h.watchTokens[id] = h.nextWatchToken
-	return runtimeWatchAttempt{since: since, token: h.nextWatchToken}
-}
-
-// setSessions records a runtime's list and returns the watched sessions this connection has not been asked to watch
-// yet (with the sequence and generation of each attempt), and the sessions it now runs that another runtime started
-// for the hub lately, which it has not been told of yet (runtime.driven).
-func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) (map[string]runtimeWatchAttempt, []string) {
+// setSessions is takeSessionList for a list whose rows are the caller's.
+func (b *runtimeRegistry) setSessions(h *runtimeConn, list []proto.Session) (map[string]runtimereg.Attempt, []string) {
 	return b.setSessionList(h, list, agyRowExtras{}, nil)
 }
 
-func (b *runtimeRegistry) setSessionList(h *runtimeConn, list []proto.Session, agy agyRowExtras, waits map[runtimeInputKey]runtimeInputReport) (map[string]runtimeWatchAttempt, []string) {
-	return b.takeSessionList(h, slices.Clone(list), agy, waits)
+func (b *runtimeRegistry) setSessionList(h *runtimeConn, list []proto.Session, agy agyRowExtras, waits map[runtimeInputKey]runtimeInputReport) (map[string]runtimereg.Attempt, []string) {
+	return b.takeSessionList(h, slices.Clone(list), agy, waits, b.watches.Load())
 }
 
 // takeSessionList transfers the rows to the registry. A publisher that keeps
 // reading its snapshot after this call must supply an independent copy.
-func (b *runtimeRegistry) takeSessionList(h *runtimeConn, list []proto.Session, extras agyRowExtras, waits map[runtimeInputKey]runtimeInputReport) (map[string]runtimeWatchAttempt, []string) {
+//
+// It returns the session.watch request due for each session that book (of the hub connection the list is taken in for,
+// watchesOf) watches and this connection was not asked for yet, and the sessions it now runs that another runtime
+// started for the hub lately, which it has not been told of yet (runtime.driven).
+func (b *runtimeRegistry) takeSessionList(h *runtimeConn, list []proto.Session, extras agyRowExtras, waits map[runtimeInputKey]runtimeInputReport, book *runtimereg.Watches) (map[string]runtimereg.Attempt, []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.conns[h.serial] != h || h.superseded {
@@ -2503,7 +2471,7 @@ func (b *runtimeRegistry) takeSessionList(h *runtimeConn, list []proto.Session, 
 	h.mu.Unlock()
 	b.backAgain(rt) // its rows while it was away (runtimeaway.go): this list says what it has
 	b.recomputeOwners()
-	rewatch := map[string]runtimeWatchAttempt{}
+	rewatch := map[string]runtimereg.Attempt{}
 	var driven []string
 	now := time.Now()
 	h.mu.Lock()
@@ -2545,8 +2513,8 @@ func (b *runtimeRegistry) takeSessionList(h *runtimeConn, list []proto.Session, 
 			h.drivenTold[s.SessionID] = true
 			driven = append(driven, s.SessionID)
 		}
-		if since, ok := b.watching[s.SessionID]; ok && !h.watched[s.SessionID] {
-			rewatch[s.SessionID] = b.beginWatchLocked(h, s.SessionID, since)
+		if attempt, due := book.Listed(h.serial, s.SessionID); due {
+			rewatch[s.SessionID] = attempt
 		}
 	}
 	h.mu.Unlock()
@@ -2982,112 +2950,6 @@ func (b *runtimeRegistry) launcherRuntime(name string) *runtimeConn {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.launcherOwners()[name]
-}
-
-func (b *runtimeRegistry) watch(h *runtimeConn, id string, since int, history string, parent context.Context) runtimeWatchAttempt {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if cur, ok := b.watching[id]; !ok || since > cur || history != "" && history != b.lastHistory[id] {
-		b.watching[id] = since
-	}
-	if history != "" {
-		b.lastHistory[id] = history
-	}
-	if parent != nil {
-		b.watchParents[id] = parent
-	} else {
-		delete(b.watchParents, id)
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return b.beginWatchLocked(h, id, since)
-}
-
-// watchFailed releases a failed attempt so the next list can retry it. watched is connection-private: clearing h's
-// current attempt cannot clear another owner's state, whether this connection is temporarily not the owner or another
-// connection has taken over. The registered serial fences a departed connection, while the token fences newer attempts
-// and unwatch/reset generations. Success deliberately has no registry write: watched covers pending and established watches.
-func (b *runtimeRegistry) watchFailed(h *runtimeConn, id string, token uint64) {
-	if b == nil || h == nil || token == 0 {
-		return
-	}
-	if h.onWatchFailed != nil {
-		defer h.onWatchFailed()
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.conns[h.serial] != h {
-		return
-	}
-	if _, ok := b.watching[id]; !ok {
-		return
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.watched[id] && h.watchTokens[id] == token {
-		delete(h.watched, id)
-		delete(h.watchTokens, id)
-	}
-}
-
-func (b *runtimeRegistry) unwatch(id string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	delete(b.watching, id)
-	delete(b.lastHistory, id)
-	delete(b.watchParents, id)
-	for _, h := range b.conns {
-		h.mu.Lock()
-		delete(h.watched, id)
-		delete(h.watchTokens, id)
-		h.mu.Unlock()
-	}
-}
-
-// watchedOn: the hub watches session id, and connection h was asked to watch it (watch, setSessions).
-func (b *runtimeRegistry) watchedOn(h *runtimeConn, id string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	_, watching := b.watching[id]
-	return watching && h.watched[id]
-}
-
-// watchParent is the connection a transcriptMoved watch must inherit, including when the original watch was runtime-only.
-// A parent already gone is forgotten rather than given a persistent replacement.
-func (b *runtimeRegistry) watchParent(id string) context.Context {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	parent := b.watchParents[id]
-	if parent != nil && parent.Err() != nil {
-		delete(b.watchParents, id)
-		return nil
-	}
-	return parent
-}
-
-// lastPushed is the last seq pushed for a watched session (0: not watched, or nothing yet).
-func (b *runtimeRegistry) lastPushed(id string) int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.watching[id]
-}
-
-// pushed tracks the current history's cursor, including replacements that shorten it.
-func (b *runtimeRegistry) pushed(id string, seq int, history string, reset bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	cur, ok := b.watching[id]
-	if !ok {
-		return
-	}
-	if reset || history != "" && history != b.lastHistory[id] || seq > cur {
-		b.watching[id] = seq
-	}
-	if history != "" {
-		b.lastHistory[id] = history
-	}
 }
 
 // sessionInPane is the session a runtime runs in the terminal pane (its list's pane_id, as own writes it: node ownPane
@@ -3671,11 +3533,15 @@ func (b *runtimeRegistry) ownsGen(h *runtimeConn, id string) (uint64, bool) {
 	if b == nil || h == nil || id == "" {
 		return 0, false
 	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.ownsGenLocked(h, id)
+}
+
+func (b *runtimeRegistry) ownsGenLocked(h *runtimeConn, id string) (uint64, bool) {
 	if parent, _, ok := splitRuntimeChild(id); ok {
 		id = parent
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	if b.conns[h.serial] != h || h.superseded {
 		return 0, false
 	}

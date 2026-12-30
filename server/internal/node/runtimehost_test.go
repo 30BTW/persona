@@ -173,10 +173,7 @@ func TestRuntimeStaysAcrossHubConnections(t *testing.T) {
 	if _, ok := listed(t, b)["session-1"]; !ok {
 		t.Fatal("the next connection does not list the runtime's session")
 	}
-	rh.reg.mu.Lock()
-	watching := len(rh.reg.watching)
-	rh.reg.mu.Unlock()
-	if watching != 0 {
+	if _, watched := rh.reg.watches.Load().Watched("session-1"); watched {
 		t.Fatal("the last connection's watches carried over (the hub watches afresh)")
 	}
 	if _, err := nodeCall(t, b, "session.send", map[string]any{"session_id": "session-1", "text": "back", "client_msg_id": "m-1"}); err != nil {
@@ -192,6 +189,17 @@ func TestRuntimeStaysAcrossHubConnections(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if rh.current() != b || len(rt.hubStates()) != 3 {
 		t.Fatalf("a stale detach took over: current %p, hub pushes %v", rh.current(), rt.hubStates())
+	}
+
+	// Neither does what the old connection still runs: its unwatch and its push leave the new one's watch alone.
+	if _, err := nodeCall(t, b, "session.watch", map[string]any{"session_id": "session-1", "since_seq": 5}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = nodeCall(t, a, "session.unwatch", map[string]any{"session_id": "session-1"})
+	h := rh.reg.ownerOf("session-1")
+	a.runtimeEvent(h, "session.items", json.RawMessage(`{"session_id":"session-1","to_seq":99,"items":[]}`))
+	if book := rh.reg.watches.Load(); err == nil || !book.On(h.serial, "session-1") || book.Cursor("session-1") != 5 || len(rt.got("session.unwatch")) != 0 {
+		t.Fatalf("the replaced hub connection changed its successor's watch: cursor %d, unwatch: %v", book.Cursor("session-1"), err)
 	}
 }
 

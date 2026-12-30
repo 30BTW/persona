@@ -148,7 +148,7 @@ func (n *Node) agyOutsideCall(ctx context.Context, method, id string, params jso
 		}
 		return agyOutsideError(ls.SendCascadeMessage(ctx, conversation, text))
 	}
-	after := echoAfter{seq: n.runtimes.lastPushed(id), in: echoInRuntime} // the companion's row shows agy's line
+	after := echoAfter{seq: n.hubWatches().Cursor(id), in: echoInRuntime} // the companion's row shows agy's line
 	if err := n.sendWithEcho(id, opts.ClientMsgID, msg.Text, len(msg.Images), after, msg.Source, nil, send); err != nil {
 		return nil, err, true
 	}

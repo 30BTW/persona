@@ -170,7 +170,7 @@ func TestEngineUsePreservesLegacyRuntime(t *testing.T) {
 	first, second := connect(proto.EnginePaseo), connect("other")
 	const id = "paseo-legacy"
 	registry.setSessions(first, []proto.Session{{SessionID: id, Status: proto.StatusWorking}})
-	registry.watch(first, id, 17, "", t.Context())
+	registry.watches.Load().Watch(first.serial, id, 17, "", t.Context())
 	for _, step := range []struct {
 		request string
 		owner   *runtimeConn
@@ -186,7 +186,7 @@ func TestEngineUsePreservesLegacyRuntime(t *testing.T) {
 			t.Fatalf("%s: launcher listing and dispatch disagree", step.request)
 		}
 		rows := registry.appendSessions(nil)
-		if len(rows) != 1 || rows[0].SessionID != id || registry.ownerOf(id) != first || !registry.watchedOn(first, id) || registry.lastPushed(id) != 17 {
+		if len(rows) != 1 || rows[0].SessionID != id || registry.ownerOf(id) != first || !registry.watches.Load().On(first.serial, id) || registry.watches.Load().Cursor(id) != 17 {
 			t.Fatalf("%s: lost the running session or watch cursor: %+v", step.request, rows)
 		}
 	}

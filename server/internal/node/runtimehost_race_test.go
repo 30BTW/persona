@@ -482,17 +482,15 @@ func TestRuntimeHostConcurrentAttachHostOffAndWatchesInvariant(t *testing.T) {
 	b.eng.name = proto.EnginePaseo
 	rh.attach(a)
 	rh.attach(b)
-	rh.reg.mu.Lock()
-	rh.reg.watching["session-b"] = 11
-	rh.reg.mu.Unlock()
+	rh.reg.watches.Load().Watch(1, "session-b", 11, "", t.Context())
 	detachTestHub(rh, a)
 
 	rh.reg.mu.Lock()
-	gotSeq := rh.reg.watching["session-b"]
+	gotSeq := rh.reg.watches.Load().Cursor("session-b")
 	off := rh.reg.hostOff
 	rh.reg.mu.Unlock()
 	if gotSeq != 11 {
-		t.Fatalf("stale detach(a) wiped b's watch: watching[session-b] = %d, want 11", gotSeq)
+		t.Fatalf("stale detach(a) wiped b's watch: its cursor = %d, want 11", gotSeq)
 	}
 	if off == nil || off(proto.EnginePaseo) {
 		t.Fatalf("hostOff does not match attached Paseo node: off(paseo)=%v", off != nil && off(proto.EnginePaseo))

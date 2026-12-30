@@ -7,11 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -37,7 +37,7 @@ func runtimeRetryConn(n *Node) *runtimeConn {
 }
 
 // automaticRetryWatch establishes a hub watch on one real runtime connection, then replaces that connection. Its next
-// list makes setSessions start an automatic watch on the new connection.
+// list makes takeSessionList start an automatic watch on the new connection.
 func automaticRetryWatch(t *testing.T) (*Node, *runtimeHub, *fakeRuntime) {
 	t.Helper()
 	n, hub := runtimeNode(t)
@@ -56,17 +56,24 @@ func automaticRetryWatch(t *testing.T) (*Node, *runtimeHub, *fakeRuntime) {
 // waitForAutomaticWatchFailure waits until the asynchronous caller has cleared the failed attempt. The old implementation
 // never clears it, so the next list exposes the bug.
 func waitForAutomaticWatchFailure(t *testing.T, n *Node, h *runtimeConn, id string) {
-	waitFor(t, "the automatic watch failure to clear its registration", func() bool { return !n.runtimes.watchedOn(h, id) })
+	waitFor(t, "the automatic watch failure to clear its registration", func() bool { return !n.runtimes.watches.Load().On(h.serial, id) })
 }
 
-// runtimeRetryWatchFailed observes the completion of watchFailed itself rather than assuming another RPC is a barrier.
-func runtimeRetryWatchFailed(h *runtimeConn) <-chan struct{} {
-	ch := make(chan struct{})
-	var once sync.Once
-	h.mu.Lock()
-	h.onWatchFailed = func() { once.Do(func() { close(ch) }) }
-	h.mu.Unlock()
-	return ch
+type watchFailureLog chan struct{}
+
+func (c watchFailureLog) Write(line []byte) (int, error) {
+	if strings.Contains(string(line), ": watch ") {
+		c <- struct{}{}
+	}
+	return len(line), nil
+}
+
+// runtimeRetryWatchFailed tells when the next failed automatic watch is dealt with: the node logs it once it has
+// released the attempt.
+func runtimeRetryWatchFailed(n *Node) <-chan struct{} {
+	failed := make(watchFailureLog, 1)
+	n.logger.SetOutput(failed)
+	return failed
 }
 
 func TestRuntimeWatchRetriesAfterTransientError(t *testing.T) {
@@ -155,108 +162,15 @@ func TestRuntimeWatchPendingAttemptFencesOlderFailure(t *testing.T) {
 	if got := len(host.got("session.watch")); got != 2 {
 		t.Fatalf("newer explicit watch calls = %d, want 2", got)
 	}
-	failed := runtimeRetryWatchFailed(h)
+	failed := runtimeRetryWatchFailed(n)
 	close(release)
 	<-failed
-	if !n.runtimes.watchedOn(h, runtimeRetrySession) {
+	if !n.runtimes.watches.Load().On(h.serial, runtimeRetrySession) {
 		t.Fatal("stale attempt A failure cleared successful attempt B")
 	}
 	pushRuntimeRetryList(t, host, runtimeRetryList(runtimeRetrySession))
 	if got := len(host.got("session.watch")); got != 2 {
 		t.Fatalf("stale attempt A failure scheduled %d total calls, want 2", got)
-	}
-}
-
-func TestRuntimeWatchStaleFailureCannotClearRewatch(t *testing.T) {
-	for _, reset := range []bool{false, true} {
-		name := "unwatch"
-		if reset {
-			name = "reset"
-		}
-		t.Run(name, func(t *testing.T) {
-			n, hub, host := automaticRetryWatch(t)
-			started := make(chan struct{})
-			release := make(chan struct{})
-			var calls atomic.Int32
-			host.mu.Lock()
-			host.answer = func(method string, params json.RawMessage) (any, error) {
-				if method != "session.watch" {
-					return map[string]any{"ok": true}, nil
-				}
-				if calls.Add(1) == 1 {
-					close(started)
-					<-release
-					return nil, errors.New("stale watch failure")
-				}
-				return map[string]any{"ok": true}, nil
-			}
-			host.mu.Unlock()
-			h := runtimeRetryConn(n)
-
-			pushRuntimeRetryList(t, host, runtimeRetryList(runtimeRetrySession))
-			select {
-			case <-started:
-			case <-time.After(5 * time.Second):
-				t.Fatal("timed out holding the stale automatic watch")
-			}
-			if reset {
-				n.runtimes.resetWatches()
-			} else {
-				runtimeSessionCall(t, hub, "session.unwatch", map[string]any{"session_id": runtimeRetrySession})
-			}
-			runtimeSessionCall(t, hub, "session.watch", map[string]any{"session_id": runtimeRetrySession, "since_seq": 12})
-			failed := runtimeRetryWatchFailed(h)
-			close(release)
-			<-failed
-			if !n.runtimes.watchedOn(h, runtimeRetrySession) {
-				t.Fatal("stale failure cleared the new watch generation")
-			}
-			pushRuntimeRetryList(t, host, runtimeRetryList(runtimeRetrySession))
-			if got := len(host.got("session.watch")); got != 2 {
-				t.Fatalf("watch calls after the stale failure = %d, want 2", got)
-			}
-		})
-	}
-}
-
-func TestRuntimeWatchStaleFailureCannotClearNewConnection(t *testing.T) {
-	n, _, oldHost := automaticRetryWatch(t)
-	started := make(chan struct{})
-	release := make(chan struct{})
-	oldHost.mu.Lock()
-	oldHost.answer = func(method string, params json.RawMessage) (any, error) {
-		if method == "session.watch" {
-			close(started)
-			<-release
-			return nil, errors.New("old connection watch failure")
-		}
-		return map[string]any{"ok": true}, nil
-	}
-	oldHost.mu.Unlock()
-	oldConn := runtimeRetryConn(n)
-	pushRuntimeRetryList(t, oldHost, runtimeRetryList(runtimeRetrySession))
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out holding the old connection's watch")
-	}
-
-	newHost := dialRuntime(t, n, dshHello())
-	pushRuntimeRetryList(t, newHost, runtimeRetryList(runtimeRetrySession))
-	waitFor(t, "the new connection's watch", func() bool { return len(newHost.got("session.watch")) == 1 })
-	newConn := runtimeRetryConn(n)
-	if newConn == oldConn {
-		t.Fatal("the replacement connection did not become the owner")
-	}
-	failed := runtimeRetryWatchFailed(oldConn)
-	close(release)
-	<-failed
-	if !n.runtimes.watchedOn(newConn, runtimeRetrySession) {
-		t.Fatal("an error on the old connection serial cleared the new connection")
-	}
-	pushRuntimeRetryList(t, newHost, runtimeRetryList(runtimeRetrySession))
-	if got := len(newHost.got("session.watch")); got != 1 {
-		t.Fatalf("new connection watch calls = %d, want 1", got)
 	}
 }
 
@@ -402,12 +316,88 @@ func TestReviewRuntimeWatchFailureDuringOwnershipGap(t *testing.T) {
 	// The session can briefly disappear while its automatic watch is still pending. The failed RPC belongs to this
 	// same live connection, so listing the session again must retry it even though ownership was empty at the error.
 	pushRuntimeRetryList(t, host, map[string]any{"sessions": []map[string]any{}})
-	h := runtimeRetryConn(n)
-	failed := runtimeRetryWatchFailed(h)
+	failed := runtimeRetryWatchFailed(n)
 	close(release)
 	<-failed
 	pushRuntimeRetryList(t, host, runtimeRetryList(runtimeRetrySession))
 	waitFor(t, "retry when the same connection lists the session again", func() bool {
 		return len(host.got("session.watch")) == 2
 	})
+}
+
+// The first list of a new connection may also say that the conversation is in a transcript now. That is one request,
+// and it is made even when the hub connection the watch came from is gone.
+func TestRuntimeWatchMovedOnFirstListAsksOnce(t *testing.T) {
+	for _, gone := range []bool{false, true} {
+		n, hub := runtimeNode(t)
+		first := dialRuntime(t, n, paseoHello())
+		row := map[string]any{"session_id": "moved-first", "agent": "claude", "status": "working"}
+		list := map[string]any{"sessions": []map[string]any{row}}
+		pushRuntimeRetryList(t, first, list)
+		watch := map[string]any{"session_id": "moved-first", "since_seq": 7}
+		if !gone {
+			runtimeSessionCall(t, hub, "session.watch", watch)
+		} else if _, err := nodeCall(t, n, "session.watch", watch); err != nil { // its context ends with the call
+			t.Fatal(err)
+		}
+		_ = first.conn.Close()
+		waitFor(t, "the first runtime to leave", func() bool { return runtimeGone(n, "paseo") })
+		sdkTranscript(t, n, sdkSession, "written meanwhile")
+		row["transcript"] = sdkSession
+		next := dialRuntime(t, n, paseoHello())
+		pushRuntimeRetryList(t, next, list)
+		waitFor(t, "the new connection's watch", func() bool { return len(next.got("session.watch")) > 0 })
+		pushRuntimeRetryList(t, next, list)
+		if calls := next.got("session.watch"); len(calls) != 1 || !strings.Contains(string(calls[0]), `"transcript":true`) {
+			t.Fatalf("hub connection gone %v: asked with %s, want one request for the live text", gone, calls)
+		}
+	}
+}
+
+// switchingEndpoint is a hub connection replaced while a list is taken in for it, once the list was bound to it.
+type switchingEndpoint struct {
+	*Node
+	replace func()
+}
+
+func (e switchingEndpoint) foundTranscripts(m map[string]string) map[string]string {
+	e.replace()
+	return m
+}
+
+func TestRuntimeListForReplacedHubLeavesTheNextWatches(t *testing.T) {
+	old, _ := testNode(t)
+	next, _ := testNode(t)
+	rh, h, _ := runtimePush(t, 0)
+	var book *runtimereg.Watches
+	var attempt runtimereg.Attempt
+	rh.attach(switchingEndpoint{old, func() {
+		rh.attach(next)
+		book = rh.reg.watches.Load()
+		attempt, _ = book.Watch(h.serial, "watched", 5, "", t.Context())
+		book.ShowLive(h.serial, "watched", proto.SessionLive{Verb: "Working"})
+		book.Watch(h.serial+1, "due", 6, "", t.Context()) // on another connection: h is still to be asked
+	}})
+	rh.event(h, "runtime.sessions", json.RawMessage(`{"sessions":[{"session_id":"watched","status":"done","transcript":"`+sdkSession+`"},{"session_id":"due"}]}`))
+	if rh.reg.ownerOf("watched") != h {
+		t.Fatal("the list's rows were not taken in")
+	}
+	if since, _, ok := attempt.Request(); !ok || since != 5 || book.LiveFrom()["watched"] != h.serial || book.On(h.serial, "due") {
+		t.Fatalf("the replaced hub's list changed the next one's watches: request %d %v, live from %v, due asked %v", since, ok, book.LiveFrom(), book.On(h.serial, "due"))
+	}
+}
+
+func TestRuntimeWatchMovedAfterItsHubWentIsNotAsked(t *testing.T) {
+	n, _ := testNode(t)
+	rh, h, _ := runtimePush(t, 0)
+	rh.attach(n)
+	parent, cancel := context.WithCancel(t.Context())
+	book, rows := rh.reg.watches.Load(), []proto.Session{{SessionID: "moved"}}
+	attempt, _ := book.Watch(h.serial, "moved", 7, "", parent)
+	rewatch, _ := rh.reg.takeSessionList(h, rows, agyRowExtras{}, nil, book)
+	cancel() // after the list was taken in, before what moved in it is followed
+	n.publishRuntimeList(h, nil, rows, []string{"moved"}, rewatch, nil)
+	if _, _, ok := attempt.Request(); !ok {
+		t.Fatal("asked again for a hub connection that is gone")
+	}
 }

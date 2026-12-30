@@ -344,16 +344,15 @@ func (n *Node) takeOverInRuntime(ctx context.Context, h *runtimeConn, p runtimeS
 // (runtimeTranscriptCall). Without this the open chat showed no live text until it was opened again (#8130). Asked
 // before the takeover answers, so the runtime follows the session before the message that follows it starts a turn.
 func (n *Node) watchTakenOver(h *runtimeConn, id string) {
+	book := n.hubWatches()
 	n.mu.Lock()
 	w := n.watches[id]
 	n.mu.Unlock()
-	if w == nil || w.parent == nil || w.ctx.Err() != nil || n.runtimes.watchedOn(h, id) {
+	if w == nil || w.parent == nil || w.ctx.Err() != nil || book.On(h.serial, id) {
 		return
 	}
-	attempt := n.runtimes.watch(h, id, 0, "", w.parent)
-	if err := n.runtimeWatch(h, id, attempt.since); err != nil {
-		n.runtimes.watchFailed(h, id, attempt.token)
-	}
+	attempt, _ := book.Watch(h.serial, id, 0, "", w.parent)
+	n.runtimeWatch(h, id, attempt)
 }
 
 // continueInRuntime is a message to a Claude session not running anywhere on a machine whose engine is a runtime: the
