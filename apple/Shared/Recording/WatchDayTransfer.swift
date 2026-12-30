@@ -1,6 +1,7 @@
 #if os(watchOS)
 import Foundation
 import Observation
+import PersonaClientInfo
 import WatchConnectivity
 import WatchKit
 
