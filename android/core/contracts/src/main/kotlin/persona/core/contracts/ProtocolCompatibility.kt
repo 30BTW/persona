@@ -6,6 +6,7 @@ import java.util.Locale
 object ProtocolCompatibility {
     const val CAPABILITY = "persona_contracts_v1"
     val pairingMasterKeyUris = listOf("android-keystore://persona.hub-data.master", "android-keystore://jarvis.hub-data.master")
+    val pushInfoContexts = listOf("persona push v1", "jarvis push v1")
     const val LEGACY_PANE_PREFERENCES = "jarvis-panes"
     const val LEGACY_WEB_TOKEN_KEY = "jarvis.token"
     const val LEGACY_WEB_TOKEN_ID_KEY = "jarvis.tokenId"

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -244,7 +245,7 @@ func (p *Pusher) sendLiveActivityThen(d Device, token string, payload map[string
 		}
 	}
 	// Office network mode sends no Live Activity: iOS reads its content-state in the clear (private_network.go).
-	if p == nil || token == "" || !p.reachable(d) || p.privateOnly || (p.drQuarantined != nil && p.drQuarantined()) {
+	if p == nil || token == "" || !p.reachable(d) || p.privateOnly || (d.PushService != "" && d.PushService != relayproto.ServiceAPNs) || (p.drQuarantined != nil && p.drQuarantined()) {
 		tell(pushRefused)
 		close(done)
 		return done
@@ -435,6 +436,40 @@ func (p *Pusher) sendBuiltWithTracked(meta pushTrackMeta, build localized, colla
 		}
 		payload, body := b.payload, b.body
 		event := pushburst.TrafficEvent(payload, pushType)
+		if p.unifiedPushed(d) {
+			sealed, err := p.sealForBytes(d, payload)
+			if err != nil {
+				p.logf("unifiedpush %s: seal: %v", d.Name, err)
+				sealErr := fmt.Errorf("seal: %w", err)
+				p.pushed(d, sealErr)
+				meta.cardLog.Record("device", "failed", "prepare_failed")
+				tracker.record(pushRefused, sealErr)
+				continue
+			}
+			p.notePush(d, nil, event, "unifiedpush", "attempt", 0, int64(len(body)), 0)
+			p.sends.Add(1)
+			go func(d Device) {
+				defer p.sends.Done()
+				started := time.Now()
+				res, err := p.postUnifiedPushLogged(d, pushType, priority, relayCollapseID(collapseID), sealed, retryWaits, retryBudget, meta.cardLog)
+				status := http.StatusOK
+				if res.gone {
+					status = http.StatusGone
+				}
+				p.noteSendResult(d, nil, event, "unifiedpush", err, status, int64(len(body)), time.Since(started))
+				switch {
+				case err != nil:
+					p.logf("unifiedpush %s: %v", d.Name, err)
+					tracker.record(sendFailure(err), err)
+				case res.gone:
+					p.forgetIfCurrent(d)
+					tracker.record(pushRefused, errors.New("unifiedpush endpoint gone"))
+				default:
+					tracker.record(pushAccepted, nil)
+				}
+			}(d)
+			continue
+		}
 		if p.relayed(d) {
 			sealed, err := p.sealFor(d, payload)
 			if err != nil {

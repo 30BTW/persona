@@ -514,6 +514,46 @@ class Notifier @Inject constructor(
 
     fun dismissStopped() = manager.cancel("stopped", EVENT_ID)
 
+    /**
+     * Posts a notification decrypted from an out-of-band sealed push (FCM or UnifiedPush) using the same
+     * channels and tags as live WebSocket delivery so both paths collapse onto one shade entry.
+     */
+    fun postSealedPush(
+        tag: String,
+        channel: String,
+        title: String,
+        subtitle: String?,
+        body: String,
+        session: SessionKey?,
+        interactionId: String?,
+        createdAt: String?,
+        silent: Boolean,
+        link: String? = null,
+    ) {
+        val builder = base(channel).forSession(session)
+            .setContentTitle(title.ifBlank { context.getString(R.string.notify_public_title) })
+            .setContentText(body.ifBlank { subtitle.orEmpty() })
+            .setSubText(subtitle?.takeIf { it.isNotBlank() })
+            .setSilent(silent)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+        if (body.isNotBlank()) {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(body.take(2000)))
+        }
+        if (interactionId != null) {
+            builder.setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .addExtras(android.os.Bundle().apply {
+                    putBoolean(EXTRA_REQUEST, true)
+                    if (!createdAt.isNullOrBlank()) putString(ActionReceiver.EXTRA_CREATED_AT, createdAt)
+                })
+        }
+        val intent = link?.takeIf { it.isNotBlank() }?.let(::openAppLink)
+            ?: open(session, request = interactionId)
+        builder.setContentIntent(intent)
+        post(tag, EVENT_ID, builder.build())
+    }
+
     private fun base(channel: String, lockDetails: Boolean = showLockDetails) = NotificationCompat.Builder(context, channel)
         .setSmallIcon(persona.core.designsystem.R.drawable.ic_stat)
         .setVisibility(if (lockDetails) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)

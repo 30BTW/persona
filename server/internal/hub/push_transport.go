@@ -217,14 +217,24 @@ func (p *Pusher) renewGrant(d Device) (Device, error) {
 	if p.privateOnly {
 		return d, errRelayOff
 	}
-	if d.APNSToken == "" || d.Topic == "" {
-		return d, fmt.Errorf("device has no token to register")
+	var req relayproto.RegisterRequest
+	switch d.PushService {
+	case relayproto.ServiceFCM:
+		if d.PushToken == "" || d.Topic == "" {
+			return d, fmt.Errorf("device has no token to register")
+		}
+		req = relayproto.RegisterRequest{Service: relayproto.ServiceFCM, FCMToken: d.PushToken, Topic: d.Topic}
+	default:
+		if d.APNSToken == "" || d.Topic == "" {
+			return d, fmt.Errorf("device has no token to register")
+		}
+		env := d.APNSEnv
+		if env != "sandbox" {
+			env = "production"
+		}
+		req = relayproto.RegisterRequest{APNSToken: d.APNSToken, Env: env, Topic: d.Topic}
 	}
-	env := d.APNSEnv
-	if env != "sandbox" {
-		env = "production"
-	}
-	body, _ := json.Marshal(relayproto.RegisterRequest{APNSToken: d.APNSToken, Env: env, Topic: d.Topic})
+	body, _ := json.Marshal(req)
 	resp, err := p.relay.Post(d.RelayURL+"/v1/register", "application/json", bytes.NewReader(body))
 	if err != nil {
 		return d, err
@@ -268,13 +278,102 @@ func (p *Pusher) renewGrant(d Device) (Device, error) {
 	return d, nil
 }
 
-// sealFor seals a push's payload to the device's key, stamped with when it was sealed (the phone shows only
+// postUnifiedPushLogged posts an HPKE-sealed payload directly to a device's UnifiedPush distributor endpoint,
+// retrying transient network / 429 / 5xx failures and treating 404 / 410 as a gone endpoint.
+func (p *Pusher) postUnifiedPushLogged(d Device, pushType, priority, topic string, sealed []byte, waits []time.Duration, budget time.Duration, log pushapp.CardLog) (res relayResult, err error) {
+	p.sendMu.RLock()
+	defer p.sendMu.RUnlock()
+	if !p.currentPushTarget(d) {
+		log.Record("unifiedpush", "failed", "registration_changed")
+		return res, errRegistrationChanged
+	}
+	defer func() {
+		if !res.gone && !errors.Is(err, errRegistrationChanged) {
+			p.pushedAs(d, pushType, err)
+		}
+	}()
+	var status int
+	var first error
+	tries, changed := pushapp.Retry(waits, budget, p.now(), p.now, p.sleepFor, func() bool { return p.currentPushTarget(d) }, func() bool {
+		res, status, err = p.postUnifiedPushOnce(d, pushType, priority, topic, sealed)
+		log.Response("unifiedpush", status)
+		if first == nil {
+			first = err
+		}
+		return err != nil && relayRetryable(status)
+	})
+	if changed {
+		log.Record("unifiedpush", "failed", "registration_changed")
+		return relayResult{}, errRegistrationChanged
+	}
+	switch {
+	case tries == 1:
+	case err == nil:
+		p.logf("unifiedpush %s: %s push went through on try %d, after %v", d.Name, pushType, tries, first)
+	default:
+		err = fmt.Errorf("%w (%d tries)", err, tries)
+	}
+	return res, err
+}
+
+func (p *Pusher) postUnifiedPushOnce(d Device, pushType, priority, topic string, sealed []byte) (relayResult, int, error) {
+	if p.privateOnly {
+		return relayResult{}, -1, errRelayOff
+	}
+	if !p.validUnifiedPushEndpoint(d.PushEndpoint) {
+		return relayResult{}, -1, fmt.Errorf("%w: invalid unifiedpush endpoint", errNotSent)
+	}
+	hr, err := http.NewRequest(http.MethodPost, d.PushEndpoint, bytes.NewReader(sealed))
+	if err != nil {
+		return relayResult{}, -1, fmt.Errorf("%w: %v", errNotSent, err)
+	}
+	hr.Header.Set("Content-Type", "application/octet-stream")
+	if pushType == "background" {
+		hr.Header.Set("TTL", "3600")
+		hr.Header.Set("Urgency", "normal")
+	} else {
+		hr.Header.Set("TTL", "86400")
+		if priority == "5" {
+			hr.Header.Set("Urgency", "normal")
+		} else {
+			hr.Header.Set("Urgency", "high")
+		}
+	}
+	if topic != "" {
+		hr.Header.Set("Topic", topic)
+	}
+	client := p.unifiedPush
+	if client == nil {
+		client = newUnifiedPushClient()
+	}
+	sent := time.Now()
+	resp, err := client.Do(hr)
+	if err != nil {
+		return relayResult{}, 0, err
+	}
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		_ = resp.Body.Close()
+	}()
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		p.logf("unifiedpush %s: %s push accepted in %d ms", d.Name, pushType, time.Since(sent).Milliseconds())
+		return relayResult{}, resp.StatusCode, nil
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+		p.logf("unifiedpush %s: %s endpoint gone (%d)", d.Name, pushType, resp.StatusCode)
+		return relayResult{gone: true}, resp.StatusCode, nil
+	default:
+		return relayResult{}, resp.StatusCode, &relayRefusal{status: resp.StatusCode, msg: "unifiedpush"}
+	}
+}
+
+// sealForBytes seals a push's payload to the device's key, stamped with when it was sealed (the phone shows only
 // "New messages" for one older than a day, so a replayed old one tells nothing new). Texts too long for one push (an
 // ask_user question, a long command) are shortened until it fits: the full text is in the app.
-func (p *Pusher) sealFor(d Device, payload map[string]any) (string, error) {
+func (p *Pusher) sealForBytes(d Device, payload map[string]any) ([]byte, error) {
 	pub, err := pushcrypto.PublicKey(d.PushKey)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	stamped := make(map[string]any, len(payload)+1)
 	for k, v := range payload {
@@ -283,9 +382,13 @@ func (p *Pusher) sealFor(d Device, payload map[string]any) (string, error) {
 	stamped["iat"] = p.now().Unix()
 	plain, err := fitAlert(stamped, relayMaxPlain)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	sealed, err := pushcrypto.Seal(pub, plain)
+	return pushcrypto.Seal(pub, plain)
+}
+
+func (p *Pusher) sealFor(d Device, payload map[string]any) (string, error) {
+	sealed, err := p.sealForBytes(d, payload)
 	if err != nil {
 		return "", err
 	}

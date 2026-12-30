@@ -30,6 +30,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apns"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/fcm"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/pushcrypto"
@@ -47,11 +48,20 @@ type Config struct {
 	ProxySecret string `json:"proxy_secret,omitempty"`
 	// APNsBase replaces Apple's host: only for the end-to-end script (scripts/test/relay_sim_e2e.sh).
 	APNsBase string `json:"apns_base,omitempty"`
+	// FCM is optional Firebase Cloud Messaging HTTP v1 configuration; nil or empty runs APNs only.
+	FCM *fcm.Config `json:"fcm,omitempty"`
+	// FCMBase replaces Google's FCM host for local end-to-end tests.
+	FCMBase string `json:"fcm_base,omitempty"`
 }
 
 // Sender is what the relay needs from APNs (apns.Client; a fake in tests).
 type Sender interface {
 	Send(ctx context.Context, r apns.Request) (apns.Result, error)
+}
+
+// FCMSender is what the relay needs from FCM (fcm.Client; a fake in tests).
+type FCMSender interface {
+	Send(ctx context.Context, r fcm.Request) (fcm.Result, error)
 }
 
 const (
@@ -72,6 +82,7 @@ const (
 // Server serves the relay API.
 type Server struct {
 	apns        Sender
+	fcm         FCMSender
 	aead        cipher.AEAD
 	topics      map[string]bool
 	proxySecret string
@@ -79,6 +90,11 @@ type Server struct {
 	now         func() time.Time
 
 	pushLimit, regLimit, voipLimit *limiter
+}
+
+// SetFCM attaches an optional FCM HTTP v1 sender to the relay.
+func (s *Server) SetFCM(sender FCMSender) {
+	s.fcm = sender
 }
 
 // New builds a server around a sender and the grant secret (32 bytes).
@@ -112,10 +128,11 @@ func (s *Server) served(topic string) bool {
 
 // grant is what a grant seals: where to push.
 type grant struct {
-	Token string `json:"t"`
-	Env   string `json:"e"`
-	Topic string `json:"p"`
-	At    int64  `json:"i"`
+	Service string `json:"s,omitempty"` // "" or "apns" for APNs; "fcm" for FCM
+	Token   string `json:"t"`
+	Env     string `json:"e,omitempty"`
+	Topic   string `json:"p"`
+	At      int64  `json:"i"`
 }
 
 func (s *Server) seal(g grant) string {
@@ -154,7 +171,7 @@ var hexCollapse = lazyre.New(`^[0-9a-f]{1,64}$`)
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /relay/v1/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]any{"ok": true, "apns": s.apns != nil, "push_types": relayproto.PushTypes})
+		writeJSON(w, 200, map[string]any{"ok": true, "apns": s.apns != nil, "fcm": s.fcm != nil, "push_types": relayproto.PushTypes})
 	})
 	mux.HandleFunc("POST /relay/v1/register", s.register)
 	mux.HandleFunc("POST /relay/v1/push", s.push)
@@ -250,6 +267,27 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &body) {
 		return
 	}
+	svc := strings.ToLower(strings.TrimSpace(body.Service))
+	if svc == "" && body.FCMToken != "" && body.APNSToken == "" {
+		svc = relayproto.ServiceFCM
+	}
+	if svc == relayproto.ServiceFCM {
+		switch {
+		case !relayproto.ValidFCMToken(body.FCMToken):
+			writeErr(w, http.StatusBadRequest, "fcm_token is invalid")
+		case strings.HasSuffix(body.Topic, relayproto.VoIPTopicSuffix) || !s.topics[body.Topic]:
+			writeErr(w, http.StatusForbidden, "topic not served by this relay")
+		default:
+			g := grant{Service: relayproto.ServiceFCM, Token: body.FCMToken, Topic: body.Topic, At: s.now().Unix()}
+			s.logf("register fcm %s (%s)", short(g.Token), g.Topic)
+			writeJSON(w, 200, map[string]any{"grant": s.seal(g)})
+		}
+		return
+	}
+	if svc != "" && svc != relayproto.ServiceAPNs {
+		writeErr(w, http.StatusBadRequest, "service must be apns or fcm")
+		return
+	}
 	switch {
 	case !hexToken.MatchString(body.APNSToken):
 		writeErr(w, http.StatusBadRequest, "apns_token must be hex")
@@ -273,9 +311,24 @@ var liveActivityKeys = []string{"timestamp", "event", "content-state", "stale-da
 func (s *Server) push(w http.ResponseWriter, r *http.Request) {
 	g, err := s.open(bearerGrant(r))
 	var req PushRequest
-	switch {
-	case err != nil:
+	if err != nil {
 		writeErr(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	if g.Service == relayproto.ServiceFCM {
+		switch {
+		case strings.HasSuffix(g.Topic, relayproto.VoIPTopicSuffix) || !s.topics[g.Topic]:
+			writeErr(w, http.StatusForbidden, "topic not served by this relay")
+		case s.fcm == nil:
+			writeErr(w, http.StatusServiceUnavailable, "fcm not configured")
+		case !s.pushLimit.allow(g.Token, s.now):
+			writeErr(w, http.StatusTooManyRequests, "too many pushes for this device")
+		case decodeJSONBody(w, r, &req):
+			s.sendFCM(w, r.Context(), g, req)
+		}
+		return
+	}
+	switch {
 	case !s.served(g.Topic):
 		writeErr(w, http.StatusForbidden, "topic not served by this relay")
 	case s.apns == nil:
@@ -284,6 +337,53 @@ func (s *Server) push(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusTooManyRequests, "too many pushes for this device")
 	case decodeJSONBody(w, r, &req):
 		s.send(w, r.Context(), g, req)
+	}
+}
+
+func (s *Server) sendFCM(w http.ResponseWriter, ctx context.Context, g grant, req PushRequest) {
+	if req.Type != "alert" && req.Type != "background" {
+		writeErr(w, http.StatusBadRequest, "fcm supports only alert or background")
+		return
+	}
+	if req.CollapseID != "" && !hexCollapse.MatchString(req.CollapseID) {
+		writeErr(w, http.StatusBadRequest, "collapse_id must be lowercase hex")
+		return
+	}
+	if !validSealed(req.Sealed) {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("sealed must be a base64 HPKE payload of at most %d characters", relayproto.MaxSealed))
+		return
+	}
+	priority := "normal"
+	if req.Type == "alert" && req.Priority != "5" {
+		priority = "high"
+	}
+	out := fcm.Request{
+		Token:       g.Token,
+		Priority:    priority,
+		CollapseKey: req.CollapseID,
+		Data:        map[string]string{"e": req.Sealed},
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	sent := s.now()
+	res, err := s.fcm.Send(ctx, out)
+	if err != nil {
+		s.logf("push fcm %s %s: %v", req.Type, short(out.Token), err)
+		writeErr(w, http.StatusBadGateway, "fcm: "+err.Error())
+		return
+	}
+	s.logf("push fcm %s %s: %d %s in %d ms", req.Type, short(out.Token), res.Status, res.ErrorCode, s.now().Sub(sent).Milliseconds())
+	switch {
+	case res.Status == http.StatusOK:
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	case res.Gone():
+		writeJSON(w, http.StatusGone, map[string]any{"reason": res.ErrorCode})
+	default:
+		status := http.StatusUnprocessableEntity
+		if res.Status == http.StatusTooManyRequests || res.Status >= 500 {
+			status = http.StatusBadGateway
+		}
+		writeJSON(w, status, map[string]any{"error": fmt.Sprintf("fcm %d", res.Status), "reason": res.ErrorCode})
 	}
 }
 
@@ -615,6 +715,14 @@ func Run(ctx context.Context, path string) error {
 	srv, err := New(cfg, client, secret, log.Printf)
 	if err != nil {
 		return err
+	}
+	if cfg.FCM != nil && cfg.FCM.Configured() {
+		fcmClient, err := fcm.New(*cfg.FCM)
+		if err != nil {
+			return fmt.Errorf("relay fcm: %w", err)
+		}
+		fcmClient.SetBase(cfg.FCMBase)
+		srv.SetFCM(fcmClient)
 	}
 	ln, err := osproc.Listen("tcp", cfg.Listen)
 	if err != nil {

@@ -13,6 +13,10 @@ type PushRequest struct {
 }
 
 const (
+	ServiceAPNs        = "apns"
+	ServiceFCM         = "fcm"
+	ServiceUnifiedPush = "unifiedpush"
+
 	VoIPTopicSuffix = ".voip" // PushKit tokens register under <bundle id>.voip.
 	DefaultVoIPTTL  = 30
 	MaxVoIPTTL      = 60
@@ -21,6 +25,20 @@ const (
 
 // PushTypes is the capability list returned by /relay/v1/health.
 var PushTypes = []string{"alert", "background", "liveactivity", "voip"}
+
+// ValidFCMToken reports whether token has the shape of an FCM registration token
+// (16-4096 printable non-whitespace ASCII characters).
+func ValidFCMToken(token string) bool {
+	if len(token) < 16 || len(token) > 4096 {
+		return false
+	}
+	for i := 0; i < len(token); i++ {
+		if token[i] < '!' || token[i] > '~' {
+			return false
+		}
+	}
+	return true
+}
 
 // ClampVoIPTTL normalizes a VoIP push TTL in seconds to DefaultVoIPTTL..MaxVoIPTTL.
 func ClampVoIPTTL(ttl int) int {
@@ -61,7 +79,9 @@ func CleanVoIPRegistration(token, grant, errMsg string) (string, string, string)
 
 // RegisterRequest is exchanged for a grant at /relay/v1/register.
 type RegisterRequest struct {
-	APNSToken string `json:"apns_token"`
-	Env       string `json:"env"`
+	Service   string `json:"service,omitempty"`
+	APNSToken string `json:"apns_token,omitempty"`
+	FCMToken  string `json:"fcm_token,omitempty"`
+	Env       string `json:"env,omitempty"`
 	Topic     string `json:"topic"` // the bundle id, or "<bundle id>.voip" for a PushKit token
 }

@@ -18,6 +18,13 @@ type Device struct {
 	APNSToken    string `json:"apns_token,omitempty"`
 	APNSEnv      string `json:"apns_env,omitempty"`
 	Topic        string `json:"topic,omitempty"`
+	// PushService selects the push transport ("", "apns", "fcm", "unifiedpush"). Empty behaves as "apns"
+	// for rolling-upgrade compatibility with older Apple clients.
+	PushService string `json:"push_service,omitempty"`
+	// PushToken holds the provider registration token for non-APNs transports (e.g. FCM).
+	PushToken string `json:"push_token,omitempty"`
+	// PushEndpoint holds the HTTPS distributor URL for direct UnifiedPush delivery.
+	PushEndpoint string `json:"push_endpoint,omitempty"`
 	// Pushing through the relay (docs/operations/push-relay.md): the phone's public key (base64 X9.63), the relay's URL and the
 	// grant it gave the phone.
 	PushKey    string `json:"push_key,omitempty"`
@@ -107,7 +114,7 @@ func (d *DB) UpsertDevice(ctx context.Context, v Device) error {
 }
 
 func (d *DB) Devices(ctx context.Context) ([]Device, error) {
-	rows, err := d.pool.Query(ctx, `SELECT device_id, name, kind, apns_token, apns_env, topic, push_key, relay_url, relay_grant, credential, updated_at, prefs, credential_id, locale, relay_error, features, registered_at, last_push_at, voip_token, voip_grant, voip_error FROM devices ORDER BY registered_at DESC, device_id DESC`)
+	rows, err := d.pool.Query(ctx, `SELECT device_id, name, kind, apns_token, apns_env, topic, push_key, relay_url, relay_grant, credential, updated_at, prefs, credential_id, locale, relay_error, features, registered_at, last_push_at, voip_token, voip_grant, voip_error, push_service, push_token, push_endpoint FROM devices ORDER BY registered_at DESC, device_id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +126,7 @@ func collectDevices(rows pgx.Rows) ([]Device, error) {
 		var v Device
 		var prefs []byte
 		var lastPush *time.Time
-		err := r.Scan(&v.DeviceID, &v.Name, &v.Kind, &v.APNSToken, &v.APNSEnv, &v.Topic, &v.PushKey, &v.RelayURL, &v.RelayGrant, &v.Credential, &v.UpdatedAt, &prefs, &v.CredentialID, &v.Locale, &v.RelayError, &v.Features, &v.RegisteredAt, &lastPush, &v.VoIPToken, &v.VoIPGrant, &v.VoIPError)
+		err := r.Scan(&v.DeviceID, &v.Name, &v.Kind, &v.APNSToken, &v.APNSEnv, &v.Topic, &v.PushKey, &v.RelayURL, &v.RelayGrant, &v.Credential, &v.UpdatedAt, &prefs, &v.CredentialID, &v.Locale, &v.RelayError, &v.Features, &v.RegisteredAt, &lastPush, &v.VoIPToken, &v.VoIPGrant, &v.VoIPError, &v.PushService, &v.PushToken, &v.PushEndpoint)
 		if lastPush != nil {
 			v.LastPushAt = *lastPush
 		}
