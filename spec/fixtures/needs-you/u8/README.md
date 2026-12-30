@@ -174,8 +174,8 @@ model reports present ids in `expected.counts_view.available` and absent ids in
 ## Known differences
 
 Each `known_differences` entry marks today's drift for one client (`server`, `web`, `apple`, `android`,
-`harmony`). The corpus carries 10 marks across 10 of the 24 scenarios (apple 10; android 0;
-harmony 0); the server, Web and Harmony carry none. `known_differences_baseline.json` pins those per-client
+`harmony`). The corpus carries 9 marks across 9 of the 24 scenarios (apple 9; android 0;
+harmony 0); the server, Web, Android and Harmony carry none. `known_differences_baseline.json` pins those per-client
 counts as a ceiling that only goes down: a new mark fails until a production fix removes an old one, and
 removing a mark requires lowering the baseline in the same change:
 

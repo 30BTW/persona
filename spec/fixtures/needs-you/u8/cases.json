@@ -2618,24 +2618,8 @@
       "source": [
         "web/src/views/assistant/use-main-waiting.ts:113",
         "web/src/views/shell/navigation/Sidebar.tsx:610",
-        "apple/Persona/Views/Assistant/AssistantSidebarDirections.swift:428"
-      ],
-      "known_differences": [
-        {
-          "client": "apple",
-          "decision": "U8-P2-1-APPLE-SCOPE-AMBIGUITY",
-          "why": "Apple mainCounts merges the raw tree count and direct requests, so both main-scope requests draw on the main tray.",
-          "source": [
-            "apple/Persona/Views/Assistant/AssistantSidebarDirections.swift:428",
-            "apple/Persona/Views/Assistant/AssistantSidebarDirections.swift:430",
-            "apple/Persona/Views/Assistant/AssistantSidebarDirections.swift:445",
-            "apple/Persona/Views/Assistant/AssistantSidebarDirections.swift:447"
-          ],
-          "replace": {
-            "surface_totals.main_tray": 2,
-            "surface_totals.main_badge": 0
-          }
-        }
+        "apple/Persona/Views/Assistant/AssistantSidebarPlaces.swift:357",
+        "apple/Persona/Views/Assistant/AssistantSidebarRowBuilders.swift:101"
       ],
       "expected": {
         "converged": true,

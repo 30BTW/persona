@@ -927,7 +927,7 @@ class NeedsYouU8FixtureTests(unittest.TestCase):
                 for ref in mark["source"]:
                     self.assertIsNone(check_source_ref(ref), ref)
                     checked += 1
-        self.assertEqual(checked, 136)
+        self.assertEqual(checked, 133)
 
     def state_from_events(self, events, mutate=None):
         case = copy.deepcopy(self.cases["unsupervised_failed_start_counted"])
