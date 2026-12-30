@@ -67,7 +67,10 @@ type Config struct {
 func parseConfig(raw json.RawMessage) (Config, error) {
 	var c Config
 	if len(raw) > 0 {
-		if err := json.Unmarshal(raw, &c); err != nil {
+		if err := decodeStrictObject(raw, &c, strictObjectOpts{
+			allowEmpty:     true,
+			knownExactKeys: configKnownKeys,
+		}); err != nil {
 			return c, errors.New("the settings are not the form's JSON")
 		}
 	}
@@ -111,7 +114,8 @@ type checkState struct {
 	OK bool
 }
 
-// Plugin is one run of the extension: its settings and key (fixed for the run: the hub restarts it on a change).
+// Plugin is one run of the extension: its settings and key (guarded by mu so re-initialization cannot race with
+// concurrent tool or UI handlers).
 type Plugin struct {
 	logger *log.Logger
 	lang   i18n.Lang
@@ -123,10 +127,49 @@ type Plugin struct {
 
 	hist         history
 	mu           sync.Mutex
+	gen          uint64
 	check        *checkState
 	inflight     map[string]*genFlight
 	receipts     map[string]genReceipt
 	receiptOrder []string
+}
+
+type pluginSnapshot struct {
+	lang   i18n.Lang
+	cfg    Config
+	cfgErr error
+	base   string
+	key    string
+	gen    uint64
+}
+
+func cloneConfig(c Config) Config {
+	if c.GenerateAudio != nil {
+		v := *c.GenerateAudio
+		c.GenerateAudio = &v
+	}
+	if c.WaitSeconds != nil {
+		v := *c.WaitSeconds
+		c.WaitSeconds = &v
+	}
+	return c
+}
+
+func (p *Plugin) snapshot() pluginSnapshot {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	lang := p.lang
+	if lang == "" {
+		lang = i18n.Default
+	}
+	return pluginSnapshot{
+		lang:   lang,
+		cfg:    cloneConfig(p.cfg),
+		cfgErr: p.cfgErr,
+		base:   p.base,
+		key:    p.key,
+		gen:    p.gen,
+	}
 }
 
 // New is a run with nothing set yet: initialize sets the settings.
@@ -158,13 +201,17 @@ func (p *Plugin) service(cfg Config) string {
 
 // client is a client for the run's saved settings and key, or why there is none.
 func (p *Plugin) client() (*ark.Client, error) {
-	if p.key == "" {
+	return p.clientFrom(p.snapshot())
+}
+
+func (p *Plugin) clientFrom(snap pluginSnapshot) (*ark.Client, error) {
+	if snap.key == "" {
 		return nil, errNoKey
 	}
-	if p.cfgErr != nil {
-		return nil, p.cfgErr
+	if snap.cfgErr != nil {
+		return nil, snap.cfgErr
 	}
-	return ark.New(p.base, p.key, p.http)
+	return ark.New(snap.base, snap.key, p.http)
 }
 
 var errNoKey = errors.New("no Volcengine Ark API key")
@@ -197,33 +244,43 @@ func (p *Plugin) start(init *ext.Init, dataDir string) {
 	if _, baseErr := ark.ValidateBaseURL(base); err == nil && baseErr != nil {
 		err = baseErr
 	}
-	if l := i18n.Resolve(init.Hub.Locale); l != "" {
-		p.lang = l
+	lang := i18n.Resolve(init.Hub.Locale)
+	if lang == "" {
+		lang = i18n.Default
 	}
-	p.cfg, p.cfgErr = cfg, err
-	p.base = base
-	p.key = strings.TrimSpace(init.Secrets[SecretKey])
+	key := strings.TrimSpace(init.Secrets[SecretKey])
 	p.hist.load(dataDir)
-	p.seedReceiptsFromHistory()
+	recs := p.hist.list()
+
+	p.mu.Lock()
+	p.lang = lang
+	p.cfg, p.cfgErr = cloneConfig(cfg), err
+	p.base = base
+	p.key = key
+	p.check = nil
+	p.gen++
+	p.seedReceiptsFromRecordsLocked(recs)
+	p.mu.Unlock()
+
 	if fromEnv := strings.TrimSpace(os.Getenv(EnvService)); fromEnv != "" {
-		p.logf("the service is %s", fromEnv)
+		p.logf("the service is %s", ark.Redact(fromEnv, ""))
 	}
 	switch {
-	case p.cfgErr != nil:
-		p.logf("the settings are invalid: %v", p.cfgErr)
-	case p.key == "":
+	case err != nil:
+		p.logf("the settings are invalid: %v", err)
+	case key == "":
 		p.logf("no API key yet: no video until one is saved")
 	default:
-		p.logf("ready: model %s, service %s, %d kept tasks", p.cfg.Model, hostOf(p.base), len(p.hist.list()))
+		p.logf("ready: model %s, service %s, %d kept tasks", cfg.Model, hostOf(base), len(recs))
 	}
 }
 
-// hostOf is a service URL's host, for messages.
+// hostOf is a service URL's host, for messages. Malformed URLs are redacted so embedded credentials or queries never leak.
 func hostOf(base string) string {
-	if u, err := url.Parse(base); err == nil && u.Host != "" {
+	if u, err := url.Parse(base); err == nil && u.Host != "" && u.Hostname() != "" && !strings.Contains(u.Host, "@") {
 		return u.Host
 	}
-	return base
+	return ark.Redact(base, "")
 }
 
 // settings answers settings.check: the key about to be saved, tried on the models endpoint, which spends no
@@ -233,68 +290,84 @@ func (p *Plugin) settings(ctx context.Context, method string, raw json.RawMessag
 		return nil, ext.UnknownMethod("settings." + method)
 	}
 	var params wire.SettingsCheckParams
-	if err := json.Unmarshal(raw, &params); err != nil {
+	if err := decodeStrictObject(raw, &params, strictObjectOpts{knownExactKeys: settingsCheckKnownKeys}); err != nil {
 		return nil, &ext.Error{Code: "invalid_params", Message: err.Error()}
 	}
+	snap := p.snapshot()
 	key := strings.TrimSpace(params.Secrets[SecretKey])
 	if key == "" {
 		return wire.SettingsCheckResult{Ok: true}, nil // nothing to try: the secret is required, the hub sends one to save
 	}
 	cfg, err := parseConfig(params.Config)
 	if err != nil {
-		return wire.SettingsCheckResult{Ok: false, Error: i18n.T(p.lang, "config_invalid", i18n.Args{"why": p.why(err)})}, nil
+		return wire.SettingsCheckResult{Ok: false, Error: i18n.T(snap.lang, "config_invalid", i18n.Args{"why": p.whyIn(snap.lang, err)})}, nil
 	}
 	base := p.service(cfg)
 	client, err := ark.New(base, key, ext.SettingsCheckClient(params))
 	if err != nil {
-		return wire.SettingsCheckResult{Ok: false, Error: i18n.T(p.lang, "config_invalid", i18n.Args{"why": p.why(err)})}, nil
+		return wire.SettingsCheckResult{Ok: false, Error: i18n.T(snap.lang, "config_invalid", i18n.Args{"why": p.whyIn(snap.lang, err)})}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, checkMost)
 	defer cancel()
 	if err := client.CheckKey(ctx); err != nil {
-		return wire.SettingsCheckResult{Ok: false, Error: p.serviceText(err, base)}, nil
+		return wire.SettingsCheckResult{Ok: false, Error: p.serviceTextIn(snap.lang, err, base)}, nil
 	}
 	return wire.SettingsCheckResult{Ok: true}, nil
 }
 
 // why is a parameter or settings error in the owner's words.
 func (p *Plugin) why(err error) string {
+	return p.whyIn(p.snapshot().lang, err)
+}
+
+func (p *Plugin) whyIn(l i18n.Lang, err error) string {
 	if v, ok := ark.AsValidation(err); ok {
 		args := i18n.Args{"field": v.Field}
 		for k, val := range v.Args {
 			args[k] = val
 		}
-		return i18n.T(p.lang, "v_"+v.Code, args)
+		key := "v_" + v.Code
+		if v.Code == "prompt_too_long" {
+			key = "v_prompt_long"
+		}
+		if text := i18n.T(l, key, args); text != key {
+			return text
+		}
+		return v.Message
 	}
 	return err.Error()
 }
 
 // serviceText is a failed service call in the owner's words; every message is already redacted by the client.
 func (p *Plugin) serviceText(err error, base string) string {
+	return p.serviceTextIn(p.snapshot().lang, err, base)
+}
+
+func (p *Plugin) serviceTextIn(l i18n.Lang, err error, base string) string {
 	var e *ark.Error
 	switch {
 	case errors.As(err, &e):
 		switch e.Kind {
 		case ark.KindAuth:
-			return i18n.T(p.lang, "key_rejected")
+			return i18n.T(l, "key_rejected")
 		case ark.KindRateLimited:
-			return i18n.T(p.lang, "rate_limited")
+			return i18n.T(l, "rate_limited")
 		case ark.KindServer:
-			return i18n.T(p.lang, "service_error")
+			return i18n.T(l, "service_error")
 		case ark.KindNetwork:
-			return i18n.T(p.lang, "network_error", i18n.Args{"host": hostOf(base)})
+			return i18n.T(l, "network_error", i18n.Args{"host": hostOf(base)})
 		case ark.KindTimeout:
-			return i18n.T(p.lang, "timeout_error")
+			return i18n.T(l, "timeout_error")
 		case ark.KindMalformed:
-			return i18n.T(p.lang, "bad_response")
+			return i18n.T(l, "bad_response")
 		default:
-			return i18n.T(p.lang, "request_error", i18n.Args{"why": e.Message})
+			return i18n.T(l, "request_error", i18n.Args{"why": e.Message})
 		}
 	default:
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-			return i18n.T(p.lang, "timeout_error")
+			return i18n.T(l, "timeout_error")
 		}
-		return i18n.T(p.lang, "service_error")
+		return i18n.T(l, "service_error")
 	}
 }
 

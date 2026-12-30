@@ -1,15 +1,15 @@
 package volcvideo
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/volc-video/internal/ark"
 	"github.com/nwverse/persona-extensions/extensions/volc-video/internal/i18n"
@@ -60,7 +60,7 @@ func (p *Plugin) mcpTools(ctx context.Context, method string, raw json.RawMessag
 	switch method {
 	case "call":
 		var params wire.MCPToolCallParams
-		if err := json.Unmarshal(raw, &params); err != nil {
+		if err := decodeStrictObject(raw, &params, strictObjectOpts{knownExactKeys: mcpCallKnownKeys}); err != nil {
 			return nil, coded("invalid_params", err.Error())
 		}
 		if params.Contribution == ToolCheck {
@@ -72,7 +72,7 @@ func (p *Plugin) mcpTools(ctx context.Context, method string, raw json.RawMessag
 		return nil, ext.NoContribution(string(params.Contribution))
 	case "describe":
 		var params wire.MCPToolCallParams
-		if err := json.Unmarshal(raw, &params); err != nil {
+		if err := decodeStrictObject(raw, &params, strictObjectOpts{knownExactKeys: mcpCallKnownKeys}); err != nil {
 			return nil, coded("invalid_params", err.Error())
 		}
 		switch params.Contribution {
@@ -84,7 +84,7 @@ func (p *Plugin) mcpTools(ctx context.Context, method string, raw json.RawMessag
 		return nil, ext.NoContribution(string(params.Contribution))
 	case "do":
 		var params wire.MCPToolDoParams
-		if err := json.Unmarshal(raw, &params); err != nil {
+		if err := decodeStrictObject(raw, &params, strictObjectOpts{knownExactKeys: mcpDoKnownKeys}); err != nil {
 			return nil, coded("invalid_params", err.Error())
 		}
 		if params.Contribution == ToolGenerate {
@@ -101,32 +101,26 @@ func (p *Plugin) mcpTools(ctx context.Context, method string, raw json.RawMessag
 // coded is an error the model acts on: a stable code and one sentence in the owner's language.
 func coded(code, message string) *ext.Error { return &ext.Error{Code: code, Message: message} }
 
-// decodeArgs decodes a tool's arguments, refusing a field the tool does not declare and trailing JSON.
-func decodeArgs(raw json.RawMessage, v any) error {
-	if len(bytes.TrimSpace(raw)) == 0 {
-		raw = json.RawMessage("{}")
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return err
-	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return errors.New("the arguments have more than one JSON value")
-	}
-	return nil
+// decodeArgs decodes a tool's arguments strictly, refusing undeclared, case-folded, duplicate, null-valued,
+// invalid UTF-8, lone UTF-16 surrogate, bare-null, and trailing JSON inputs.
+func decodeArgs(raw json.RawMessage, v any, allowedKeys map[string]struct{}) error {
+	return decodeStrictObject(raw, v, strictObjectOpts{
+		allowEmpty:       true,
+		exactKeys:        allowedKeys,
+		forbidNullFields: true,
+	})
 }
 
 // paramsFrom merges the tool's arguments over the saved settings and checks the result.
-func (p *Plugin) paramsFrom(a generateArgs) (ark.Params, error) {
+func (p *Plugin) paramsFrom(cfg Config, a generateArgs) (ark.Params, error) {
 	params := ark.Params{
-		Model:         p.cfg.Model,
+		Model:         cfg.Model,
 		Prompt:        a.Prompt,
-		Resolution:    p.cfg.Resolution,
-		Ratio:         p.cfg.Ratio,
-		Duration:      p.cfg.Duration,
+		Resolution:    cfg.Resolution,
+		Ratio:         cfg.Ratio,
+		Duration:      cfg.Duration,
 		FPS:           ark.FPS[0],
-		GenerateAudio: p.cfg.GenerateAudio,
+		GenerateAudio: cfg.GenerateAudio,
 		Seed:          a.Seed,
 	}
 	if strings.TrimSpace(a.Model) != "" {
@@ -174,20 +168,43 @@ func paramsFingerprint(params ark.Params) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (p *Plugin) seedReceiptsFromHistory() {
-	recs := p.hist.list()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.inflight = map[string]*genFlight{}
-	p.receipts = map[string]genReceipt{}
-	p.receiptOrder = nil
-	// Seed oldest first so newest entries survive FIFO eviction.
+func recordFallbackFingerprint(r Record) string {
+	if r.RequestFingerprint != "" {
+		return r.RequestFingerprint
+	}
+	if r.Prompt == "" || strings.HasSuffix(r.Prompt, "…") {
+		return ""
+	}
+	params := ark.Params{
+		Model:         r.Model,
+		Prompt:        strings.TrimSpace(r.Prompt),
+		Resolution:    r.Resolution,
+		Ratio:         r.Ratio,
+		Duration:      r.Duration,
+		FPS:           ark.FPS[0],
+		GenerateAudio: r.GenerateAudio,
+		Seed:          r.Seed,
+	}
+	if err := params.Validate(); err != nil {
+		return ""
+	}
+	return paramsFingerprint(params)
+}
+
+func (p *Plugin) seedReceiptsFromRecordsLocked(recs []Record) {
+	if p.inflight == nil {
+		p.inflight = map[string]*genFlight{}
+	}
+	if p.receipts == nil {
+		p.receipts = map[string]genReceipt{}
+	}
+	// Seed oldest first so newest entries survive FIFO eviction, without wiping active in-flight calls.
 	for i := len(recs) - 1; i >= 0; i-- {
 		r := recs[i]
 		if r.RequestID == "" || r.ID == "" {
 			continue
 		}
-		p.recordReceiptLocked(r.RequestID, r.RequestFingerprint, r.ID)
+		p.recordReceiptLocked(r.RequestID, recordFallbackFingerprint(r), r.ID)
 	}
 }
 
@@ -206,7 +223,15 @@ func (p *Plugin) recordReceiptLocked(reqID, fp, taskID string) {
 	p.receipts[reqID] = genReceipt{fingerprint: fp, taskID: taskID}
 }
 
-func (p *Plugin) replayTask(ctx context.Context, client *ark.Client, taskID string, params ark.Params) (any, error) {
+func cloneToolResult(res any) any {
+	if r, ok := res.(*wire.MCPToolCallResult); ok && r != nil {
+		cp := *r
+		return &cp
+	}
+	return res
+}
+
+func (p *Plugin) replayTask(ctx context.Context, snap pluginSnapshot, client *ark.Client, reqID, fp, taskID string, params ark.Params) (any, error) {
 	task := &ark.Task{ID: taskID, Model: params.Model, State: ark.StateQueued}
 	if rec, ok := p.hist.find(taskID); ok {
 		task.Model = firstNonEmpty(rec.Model, params.Model)
@@ -215,36 +240,43 @@ func (p *Plugin) replayTask(ctx context.Context, client *ark.Client, taskID stri
 		task.ErrorMessage = rec.Error
 	}
 	if !task.State.Terminal() {
+		if ctx.Err() != nil {
+			return nil, coded("timeout", i18n.T(snap.lang, "timeout_error"))
+		}
 		task = p.refresh(ctx, client, task)
-		p.keep(task, params)
+		if ctx.Err() != nil {
+			return nil, coded("timeout", i18n.T(snap.lang, "timeout_error"))
+		}
+		p.keepWithRequest(task, params, reqID, fp, snap.lang)
 	}
-	return p.taskResult(task, params)
+	return p.taskResult(snap.lang, task, params)
 }
 
 // generate is ToolGenerate's do: create the task at most once per request_id, then wait a bounded while for it,
 // and answer with the video or the task the owner can ask about again.
 func (p *Plugin) generate(ctx context.Context, requestID string, raw json.RawMessage) (any, error) {
+	snap := p.snapshot()
 	reqID := strings.TrimSpace(requestID)
-	if reqID == "" || len(reqID) > maxRequestIDBytes {
-		return nil, coded("invalid_params", i18n.T(p.lang, "invalid_params", i18n.Args{"why": "request_id is required"}))
+	if reqID == "" || len(reqID) > maxRequestIDBytes || !utf8.ValidString(reqID) || strings.IndexFunc(reqID, unicode.IsControl) >= 0 {
+		return nil, coded("invalid_params", i18n.T(snap.lang, "invalid_params", i18n.Args{"why": "request_id is required"}))
 	}
 	var args generateArgs
-	if err := decodeArgs(raw, &args); err != nil {
-		return nil, coded("invalid_params", i18n.T(p.lang, "invalid_params", i18n.Args{"why": err.Error()}))
+	if err := decodeArgs(raw, &args, generateArgsKeys); err != nil {
+		return nil, coded("invalid_params", i18n.T(snap.lang, "invalid_params", i18n.Args{"why": err.Error()}))
 	}
-	if p.cfgErr != nil {
-		return nil, coded("invalid_config", i18n.T(p.lang, "config_invalid", i18n.Args{"why": p.why(p.cfgErr)}))
+	if snap.cfgErr != nil {
+		return nil, coded("invalid_config", i18n.T(snap.lang, "config_invalid", i18n.Args{"why": p.whyIn(snap.lang, snap.cfgErr)}))
 	}
-	client, err := p.client()
+	client, err := p.clientFrom(snap)
 	if err != nil {
 		if errors.Is(err, errNoKey) {
-			return nil, coded("not_configured", i18n.T(p.lang, "not_configured"))
+			return nil, coded("not_configured", i18n.T(snap.lang, "not_configured"))
 		}
-		return nil, coded("invalid_config", i18n.T(p.lang, "config_invalid", i18n.Args{"why": p.why(err)}))
+		return nil, coded("invalid_config", i18n.T(snap.lang, "config_invalid", i18n.Args{"why": p.whyIn(snap.lang, err)}))
 	}
-	params, err := p.paramsFrom(args)
+	params, err := p.paramsFrom(snap.cfg, args)
 	if err != nil {
-		return nil, coded("invalid_params", i18n.T(p.lang, "invalid_params", i18n.Args{"why": p.why(err)}))
+		return nil, coded("invalid_params", i18n.T(snap.lang, "invalid_params", i18n.Args{"why": p.whyIn(snap.lang, err)}))
 	}
 	fp := paramsFingerprint(params)
 
@@ -254,31 +286,31 @@ func (p *Plugin) generate(ctx context.Context, requestID string, raw json.RawMes
 		if rc, ok := p.receipts[reqID]; ok {
 			p.mu.Unlock()
 			if rc.fingerprint != "" && rc.fingerprint != fp {
-				return nil, coded("invalid_params", i18n.T(p.lang, "invalid_params", i18n.Args{"why": "request_id already used for different parameters"}))
+				return nil, coded("invalid_params", i18n.T(snap.lang, "invalid_params", i18n.Args{"why": "request_id already used for different parameters"}))
 			}
-			return p.replayTask(ctx, client, rc.taskID, params)
+			return p.replayTask(ctx, snap, client, reqID, fp, rc.taskID, params)
 		}
 		if existing, ok := p.inflight[reqID]; ok {
 			if existing.fingerprint != fp {
 				p.mu.Unlock()
-				return nil, coded("invalid_params", i18n.T(p.lang, "invalid_params", i18n.Args{"why": "request_id already used for different parameters"}))
+				return nil, coded("invalid_params", i18n.T(snap.lang, "invalid_params", i18n.Args{"why": "request_id already used for different parameters"}))
 			}
 			p.mu.Unlock()
 			select {
 			case <-existing.done:
 			case <-ctx.Done():
-				return nil, coded("timeout", i18n.T(p.lang, "timeout_error"))
+				return nil, coded("timeout", i18n.T(snap.lang, "timeout_error"))
 			}
 			if existing.taskID != "" {
 				if existing.leaderCanceled {
 					continue
 				}
-				return existing.res, existing.err
+				return cloneToolResult(existing.res), existing.err
 			}
 			if existing.leaderCanceled && ctx.Err() == nil {
 				continue
 			}
-			return existing.res, existing.err
+			return cloneToolResult(existing.res), existing.err
 		}
 		if p.inflight == nil {
 			p.inflight = map[string]*genFlight{}
@@ -309,68 +341,72 @@ func (p *Plugin) generate(ctx context.Context, requestID string, raw json.RawMes
 	defer cancel()
 	task, err := client.CreateTask(createCtx, params)
 	if err != nil {
-		ret = p.toolError(err)
+		ret = p.toolErrorIn(snap, err)
 		return nil, ret
 	}
 	fl.taskID = task.ID
-	p.keepWithRequest(task, params, reqID, fp)
+	p.keepWithRequest(task, params, reqID, fp, snap.lang)
 	p.mu.Lock()
 	p.recordReceiptLocked(reqID, fp, task.ID)
 	p.mu.Unlock()
 
 	p.logf("task %s created: model %s, %d s, %s, %s", task.ID, params.Model, params.Duration, params.Resolution, params.Ratio)
-	if task.State.Terminal() || p.cfg.wait() == 0 {
-		res, ret = p.taskResult(task, params)
+	if task.State.Terminal() || snap.cfg.wait() == 0 {
+		res, ret = p.taskResult(snap.lang, task, params)
 		return res, ret
 	}
-	wait := time.Duration(p.cfg.wait()) * time.Second
+	wait := time.Duration(snap.cfg.wait()) * time.Second
 	last := task
 	pollCtx, pollCancel := context.WithTimeout(ctx, wait)
 	defer pollCancel()
 	task, err = client.PollTask(pollCtx, task.ID, ark.PollOptions{Interval: pollInterval, Timeout: wait})
 	if err == nil {
-		p.keep(task, params)
+		p.keep(task, params, snap.lang)
 		p.logf("task %s succeeded", task.ID)
-		res, ret = p.taskResult(task, params)
+		res, ret = p.taskResult(snap.lang, task, params)
 		return res, ret
 	}
 	if failed, ok := ark.AsTaskFailed(err); ok {
-		p.keep(task, params)
+		p.keep(task, params, snap.lang)
 		p.logf("task %s failed (%s)", task.ID, failed.Code)
-		ret = coded("task_failed", i18n.T(p.lang, "generate_failed", i18n.Args{"id": task.ID, "why": failureText(p.lang, failed)}))
+		ret = coded("task_failed", i18n.T(snap.lang, "generate_failed", i18n.Args{"id": task.ID, "why": failureText(snap.lang, failed)}))
 		return nil, ret
 	}
 	// Out of time, or the caller went away: answer with the task as last read and let the owner ask again. A really
 	// cancelled call is not an answer.
 	if ctx.Err() != nil {
-		ret = coded("timeout", i18n.T(p.lang, "timeout_error"))
+		ret = coded("timeout", i18n.T(snap.lang, "timeout_error"))
 		return nil, ret
 	}
 	if task == nil {
 		task = last // the poll's own context ran out inside a read: the task as it was is all we have
 	} else {
-		p.keep(task, params)
+		p.keep(task, params, snap.lang)
 	}
 	task = p.refresh(ctx, client, task)
-	p.keep(task, params)
-	res, ret = p.taskResult(task, params)
+	if ctx.Err() != nil {
+		ret = coded("timeout", i18n.T(snap.lang, "timeout_error"))
+		return nil, ret
+	}
+	p.keep(task, params, snap.lang)
+	res, ret = p.taskResult(snap.lang, task, params)
 	return res, ret
 }
 
 // taskResult is a task as the model reads it: the video when it is ready, the task's state otherwise.
-func (p *Plugin) taskResult(task *ark.Task, params ark.Params) (any, error) {
+func (p *Plugin) taskResult(l i18n.Lang, task *ark.Task, params ark.Params) (any, error) {
 	switch task.State {
 	case ark.StateSucceeded:
-		return &wire.MCPToolCallResult{Text: i18n.T(p.lang, "generate_ready", i18n.Args{
+		return &wire.MCPToolCallResult{Text: i18n.T(l, "generate_ready", i18n.Args{
 			"id": task.ID, "model": task.Model, "duration": params.Duration, "url": task.VideoURL,
 		})}, nil
 	case ark.StateFailed:
-		return nil, coded("task_failed", i18n.T(p.lang, "generate_failed", i18n.Args{
-			"id": task.ID, "why": failureText(p.lang, &ark.TaskFailedError{TaskID: task.ID, Code: task.ErrorCode, Message: task.ErrorMessage}),
+		return nil, coded("task_failed", i18n.T(l, "generate_failed", i18n.Args{
+			"id": task.ID, "why": failureText(l, &ark.TaskFailedError{TaskID: task.ID, Code: task.ErrorCode, Message: task.ErrorMessage}),
 		}))
 	default:
-		return &wire.MCPToolCallResult{Text: i18n.T(p.lang, "task_running", i18n.Args{
-			"id": task.ID, "state": p.stateWord(task.State),
+		return &wire.MCPToolCallResult{Text: i18n.T(l, "task_running", i18n.Args{
+			"id": task.ID, "state": p.stateWordIn(l, task.State),
 		})}, nil
 	}
 }
@@ -388,69 +424,74 @@ func (p *Plugin) refresh(ctx context.Context, client *ark.Client, last *ark.Task
 
 // checkTask is ToolCheck's call: one read of a task, answering its state and, when it succeeded, the video.
 func (p *Plugin) checkTask(ctx context.Context, raw json.RawMessage) (any, error) {
+	snap := p.snapshot()
 	var args checkArgs
-	if err := decodeArgs(raw, &args); err != nil {
-		return nil, coded("invalid_params", i18n.T(p.lang, "invalid_params", i18n.Args{"why": err.Error()}))
+	if err := decodeArgs(raw, &args, checkArgsKeys); err != nil {
+		return nil, coded("invalid_params", i18n.T(snap.lang, "invalid_params", i18n.Args{"why": err.Error()}))
 	}
 	id := strings.TrimSpace(args.ID)
 	if id == "" {
-		return nil, coded("invalid_params", i18n.T(p.lang, "v_bad_id"))
+		return nil, coded("invalid_params", i18n.T(snap.lang, "v_bad_id"))
 	}
-	client, err := p.client()
+	client, err := p.clientFrom(snap)
 	if err != nil {
 		if errors.Is(err, errNoKey) {
-			return nil, coded("not_configured", i18n.T(p.lang, "not_configured"))
+			return nil, coded("not_configured", i18n.T(snap.lang, "not_configured"))
 		}
-		return nil, coded("invalid_config", i18n.T(p.lang, "config_invalid", i18n.Args{"why": p.why(err)}))
+		return nil, coded("invalid_config", i18n.T(snap.lang, "config_invalid", i18n.Args{"why": p.whyIn(snap.lang, err)}))
 	}
 	rctx, cancel := context.WithTimeout(ctx, readMost)
 	defer cancel()
 	task, err := client.GetTask(rctx, id)
 	if err != nil {
-		return nil, p.toolError(err)
+		return nil, p.toolErrorIn(snap, err)
 	}
-	p.touch(task)
+	p.touchIn(snap.lang, task)
 	switch task.State {
 	case ark.StateSucceeded:
-		return &wire.MCPToolCallResult{Text: i18n.T(p.lang, "check_ready", i18n.Args{
+		return &wire.MCPToolCallResult{Text: i18n.T(snap.lang, "check_ready", i18n.Args{
 			"id": task.ID, "model": task.Model, "url": task.VideoURL,
 		})}, nil
 	case ark.StateFailed:
-		return &wire.MCPToolCallResult{Text: i18n.T(p.lang, "check_failed", i18n.Args{
-			"id": task.ID, "why": failureText(p.lang, &ark.TaskFailedError{TaskID: task.ID, Code: task.ErrorCode, Message: task.ErrorMessage}),
+		return &wire.MCPToolCallResult{Text: i18n.T(snap.lang, "check_failed", i18n.Args{
+			"id": task.ID, "why": failureText(snap.lang, &ark.TaskFailedError{TaskID: task.ID, Code: task.ErrorCode, Message: task.ErrorMessage}),
 		})}, nil
 	default:
-		return &wire.MCPToolCallResult{Text: i18n.T(p.lang, "check_running", i18n.Args{
-			"id": task.ID, "model": task.Model, "state": p.stateWord(task.State),
+		return &wire.MCPToolCallResult{Text: i18n.T(snap.lang, "check_running", i18n.Args{
+			"id": task.ID, "model": task.Model, "state": p.stateWordIn(snap.lang, task.State),
 		})}, nil
 	}
 }
 
 // describe is ToolGenerate's card text: what the task will make and that it is billed. It reads the arguments
-// leniently: a card must still say something when the model sent a value the run will refuse.
+// leniently for semantic validation failures while refusing ambiguous or corrupted JSON so confirmation cards never
+// display misleading parameters.
 func (p *Plugin) describe(raw json.RawMessage) string {
+	snap := p.snapshot()
 	var args generateArgs
-	_ = json.Unmarshal(raw, &args)
+	if err := decodeArgs(raw, &args, generateArgsKeys); err != nil {
+		return i18n.T(snap.lang, "describing_plain", i18n.Args{"prompt": i18n.T(snap.lang, "no_prompt")})
+	}
 	prompt := clipText(strings.TrimSpace(args.Prompt), 300)
 	if prompt == "" {
-		prompt = i18n.T(p.lang, "no_prompt")
+		prompt = i18n.T(snap.lang, "no_prompt")
 	}
-	params, err := p.paramsFrom(args)
+	params, err := p.paramsFrom(snap.cfg, args)
 	if err != nil {
-		return i18n.T(p.lang, "describing_plain", i18n.Args{"prompt": prompt})
+		return i18n.T(snap.lang, "describing_plain", i18n.Args{"prompt": prompt})
 	}
-	return i18n.T(p.lang, "describing", i18n.Args{
+	return i18n.T(snap.lang, "describing", i18n.Args{
 		"duration": params.Duration, "model": params.Model, "resolution": params.Resolution, "ratio": params.Ratio, "prompt": prompt,
 	})
 }
 
 // keep stores a task read from the service.
-func (p *Plugin) keep(task *ark.Task, params ark.Params) {
-	p.keepWithRequest(task, params, "", "")
+func (p *Plugin) keep(task *ark.Task, params ark.Params, l i18n.Lang) {
+	p.keepWithRequest(task, params, "", "", l)
 }
 
 // keepWithRequest stores a task read from the service along with its idempotency receipt metadata when provided.
-func (p *Plugin) keepWithRequest(task *ark.Task, params ark.Params, reqID, fp string) {
+func (p *Plugin) keepWithRequest(task *ark.Task, params ark.Params, reqID, fp string, l i18n.Lang) {
 	if task == nil {
 		return
 	}
@@ -462,7 +503,7 @@ func (p *Plugin) keepWithRequest(task *ark.Task, params ark.Params, reqID, fp st
 			r.RequestID = reqID
 			r.RequestFingerprint = fp
 		}
-		r.Error = failureText(p.lang, &ark.TaskFailedError{TaskID: task.ID, Code: task.ErrorCode, Message: task.ErrorMessage})
+		r.Error = failureText(l, &ark.TaskFailedError{TaskID: task.ID, Code: task.ErrorCode, Message: task.ErrorMessage})
 		if task.State != ark.StateFailed {
 			r.Error = ""
 		}
@@ -474,7 +515,7 @@ func (p *Plugin) keepWithRequest(task *ark.Task, params ark.Params, reqID, fp st
 			RequestID: reqID, RequestFingerprint: fp,
 			Error: func() string {
 				if task.State == ark.StateFailed {
-					return failureText(p.lang, &ark.TaskFailedError{TaskID: task.ID, Code: task.ErrorCode, Message: task.ErrorMessage})
+					return failureText(l, &ark.TaskFailedError{TaskID: task.ID, Code: task.ErrorCode, Message: task.ErrorMessage})
 				}
 				return ""
 			}(),
@@ -485,6 +526,10 @@ func (p *Plugin) keepWithRequest(task *ark.Task, params ark.Params, reqID, fp st
 
 // touch updates a task the history already keeps (a task started elsewhere is not added to it).
 func (p *Plugin) touch(task *ark.Task) {
+	p.touchIn(p.snapshot().lang, task)
+}
+
+func (p *Plugin) touchIn(l i18n.Lang, task *ark.Task) {
 	if task == nil {
 		return
 	}
@@ -494,13 +539,10 @@ func (p *Plugin) touch(task *ark.Task) {
 		r.Model = firstNonEmpty(task.Model, r.Model)
 		r.Error = ""
 		if task.State == ark.StateFailed {
-			r.Error = failureText(p.lang, &ark.TaskFailedError{TaskID: task.ID, Code: task.ErrorCode, Message: task.ErrorMessage})
+			r.Error = failureText(l, &ark.TaskFailedError{TaskID: task.ID, Code: task.ErrorCode, Message: task.ErrorMessage})
 		}
 	})
 }
-
-// stateWord is a state in the owner's language.
-func (p *Plugin) stateWord(s ark.State) string { return i18n.T(p.lang, stateKey(s)) }
 
 // stateKey is a state's catalogue key; an unknown state reads as unknown (the client already refuses those).
 func stateKey(s ark.State) string {
@@ -519,34 +561,34 @@ func failureText(l i18n.Lang, e *ark.TaskFailedError) string {
 	return clipText(e.Message, 400)
 }
 
-// toolError is a failed service call as a coded error for the model.
-func (p *Plugin) toolError(err error) error {
+// toolErrorIn is a failed service call as a coded error for the model.
+func (p *Plugin) toolErrorIn(snap pluginSnapshot, err error) error {
 	if v, ok := ark.AsValidation(err); ok {
-		return coded("invalid_params", i18n.T(p.lang, "invalid_params", i18n.Args{"why": p.why(v)}))
+		return coded("invalid_params", i18n.T(snap.lang, "invalid_params", i18n.Args{"why": p.whyIn(snap.lang, v)}))
 	}
 	var e *ark.Error
 	switch {
 	case errors.As(err, &e):
 		switch e.Kind {
 		case ark.KindAuth:
-			return coded("key_rejected", i18n.T(p.lang, "key_rejected"))
+			return coded("key_rejected", i18n.T(snap.lang, "key_rejected"))
 		case ark.KindRateLimited:
-			return coded("rate_limited", i18n.T(p.lang, "rate_limited"))
+			return coded("rate_limited", i18n.T(snap.lang, "rate_limited"))
 		case ark.KindServer:
-			return coded("service_unavailable", i18n.T(p.lang, "service_error"))
+			return coded("service_unavailable", i18n.T(snap.lang, "service_error"))
 		case ark.KindNetwork:
-			return coded("service_unavailable", i18n.T(p.lang, "network_error", i18n.Args{"host": hostOf(p.base)}))
+			return coded("service_unavailable", i18n.T(snap.lang, "network_error", i18n.Args{"host": hostOf(snap.base)}))
 		case ark.KindTimeout:
-			return coded("timeout", i18n.T(p.lang, "timeout_error"))
+			return coded("timeout", i18n.T(snap.lang, "timeout_error"))
 		case ark.KindMalformed:
-			return coded("bad_response", i18n.T(p.lang, "bad_response"))
+			return coded("bad_response", i18n.T(snap.lang, "bad_response"))
 		default:
-			return coded("request_refused", i18n.T(p.lang, "request_error", i18n.Args{"why": e.Message}))
+			return coded("request_refused", i18n.T(snap.lang, "request_error", i18n.Args{"why": e.Message}))
 		}
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return coded("timeout", i18n.T(p.lang, "timeout_error"))
+		return coded("timeout", i18n.T(snap.lang, "timeout_error"))
 	default:
-		return coded("failed", i18n.T(p.lang, "create_failed", i18n.Args{"why": err.Error()}))
+		return coded("failed", i18n.T(snap.lang, "create_failed", i18n.Args{"why": ark.Redact(err.Error(), snap.key)}))
 	}
 }
 

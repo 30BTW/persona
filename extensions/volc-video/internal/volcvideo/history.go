@@ -2,8 +2,10 @@ package volcvideo
 
 import (
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,6 +18,9 @@ const historyFile = "history.json"
 
 // historyMost is how many tasks the page keeps; older ones are dropped.
 const historyMost = 50
+
+// historyFileMaxBytes caps how much history.json data is read from disk.
+const historyFileMaxBytes = 2 << 20
 
 // Record is one task the extension made, as the page shows it. The API key is never part of it; a video link is, so
 // the owner can open the result while the link lasts.
@@ -44,29 +49,73 @@ type history struct {
 	records []Record
 }
 
-// load reads the tasks kept in dir (none when the file is absent or unreadable: a broken file costs the page's
-// history, not the extension).
+func validRecordState(s ark.State) bool {
+	switch s {
+	case ark.StateQueued, ark.StateRunning, ark.StateSucceeded, ark.StateFailed:
+		return true
+	}
+	return false
+}
+
+func cloneRecord(r Record) Record {
+	if r.Seed != nil {
+		v := *r.Seed
+		r.Seed = &v
+	}
+	if r.GenerateAudio != nil {
+		v := *r.GenerateAudio
+		r.GenerateAudio = &v
+	}
+	return r
+}
+
+// load reads the tasks kept in dir (none when the file is absent, oversized, symlinked, or unreadable: a broken file
+// costs the page's history, not the extension).
 func (h *history) load(dir string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.records = nil
+	h.path = ""
 	if dir == "" {
 		return
 	}
 	h.path = filepath.Join(dir, historyFile)
-	raw, err := os.ReadFile(h.path)
+	info, err := os.Lstat(h.path)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > historyFileMaxBytes {
+		return
+	}
+	f, err := os.Open(h.path)
 	if err != nil {
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, historyFileMaxBytes+1))
+	_ = f.Close()
+	if err != nil || len(raw) > historyFileMaxBytes {
 		return
 	}
 	var kept []Record
 	if json.Unmarshal(raw, &kept) != nil {
 		return
 	}
+	seen := make(map[string]struct{}, len(kept))
 	for i := range kept {
-		if kept[i].State == "" {
+		r := kept[i]
+		r.ID = strings.TrimSpace(r.ID)
+		if r.ID == "" || !validRecordState(r.State) {
 			continue
 		}
-		h.records = append(h.records, kept[i])
+		if _, dup := seen[r.ID]; dup {
+			continue
+		}
+		if r.State == ark.StateSucceeded {
+			if !httpsLink(r.VideoURL) {
+				continue
+			}
+		} else if r.VideoURL != "" && !httpsLink(r.VideoURL) {
+			r.VideoURL = ""
+		}
+		seen[r.ID] = struct{}{}
+		h.records = append(h.records, cloneRecord(r))
 		if len(h.records) == historyMost {
 			break
 		}
@@ -77,7 +126,7 @@ func (h *history) load(dir string) {
 func (h *history) add(r Record) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.put(r)
+	h.put(cloneRecord(r))
 	h.save()
 }
 
@@ -100,7 +149,11 @@ func (h *history) update(id string, f func(*Record)) bool {
 func (h *history) list() []Record {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]Record(nil), h.records...)
+	out := make([]Record, len(h.records))
+	for i, r := range h.records {
+		out[i] = cloneRecord(r)
+	}
+	return out
 }
 
 // find returns a copy of the task record with id, if kept.
@@ -109,7 +162,7 @@ func (h *history) find(id string) (Record, bool) {
 	defer h.mu.Unlock()
 	for _, r := range h.records {
 		if r.ID == id {
-			return r, true
+			return cloneRecord(r), true
 		}
 	}
 	return Record{}, false
@@ -124,7 +177,7 @@ func (h *history) unfinished(n int) []Record {
 		if r.State.Terminal() {
 			continue
 		}
-		out = append(out, r)
+		out = append(out, cloneRecord(r))
 		if len(out) == n {
 			break
 		}

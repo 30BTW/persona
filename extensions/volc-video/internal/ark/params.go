@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // DefaultBaseURL is the public Ark API the client targets unless a stand-in is configured.
@@ -123,6 +124,9 @@ func (p *Params) fillDefaults() {
 // rate, a duration outside the model's range, a seed out of range, or audio on a model that has none is refused.
 func (p *Params) Validate() error {
 	p.fillDefaults()
+	if !utf8.ValidString(p.Prompt) {
+		return invalid("prompt", "prompt_invalid", "the prompt contains invalid UTF-8")
+	}
 	p.Prompt = strings.TrimSpace(p.Prompt)
 	if p.Prompt == "" {
 		return invalid("prompt", "prompt_empty", "the prompt is empty")

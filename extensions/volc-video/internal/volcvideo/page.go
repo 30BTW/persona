@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/volc-video/internal/ark"
 	"github.com/nwverse/persona-extensions/extensions/volc-video/internal/i18n"
@@ -23,16 +25,19 @@ func (p *Plugin) renderStatus(_ context.Context, r *ext.UIRequest) (*wire.View, 
 
 // uiLang is the language the page's caller reads, else the hub's.
 func (p *Plugin) uiLang(r *ext.UIRequest) i18n.Lang {
-	if l := i18n.Resolve(r.Locale); l != "" {
-		return l
+	if r != nil {
+		if l := i18n.Resolve(r.Locale); l != "" {
+			return l
+		}
 	}
-	return p.lang
+	return p.snapshot().lang
 }
 
 func (p *Plugin) statusView(l i18n.Lang) *wire.View {
+	snap := p.snapshot()
 	t := func(key string, args ...i18n.Args) string { return i18n.T(l, key, args...) }
 	v := &wire.View{Title: t("title")}
-	if p.key == "" {
+	if snap.key == "" {
 		v.Sections = []wire.Section{{Key: "setup", Items: []wire.Component{
 			{Type: "text", Key: "need_key", Text: t("need_key_title"), Style: "title"},
 			{Type: "text", Key: "need_key_text", Text: t("need_key_text")},
@@ -43,17 +48,17 @@ func (p *Plugin) statusView(l i18n.Lang) *wire.View {
 	}
 	connection := []wire.Component{
 		{Type: "row", Key: "key", Title: t("key"), Value: t("key_set"), Badge: &wire.Badge{Text: t("ok"), Tone: "positive"}},
-		{Type: "row", Key: "model", Title: t("model"), Value: p.cfg.Model},
-		{Type: "row", Key: "endpoint", Title: t("endpoint"), Value: hostOf(p.base)},
+		{Type: "row", Key: "model", Title: t("model"), Value: snap.cfg.Model},
+		{Type: "row", Key: "endpoint", Title: t("endpoint"), Value: hostOf(snap.base)},
 		p.checkRow(l),
 		{Type: "button", Key: "check", Title: t("check_button"), Action: &wire.Action{ID: "check"}},
 	}
-	if p.cfgErr != nil {
+	if snap.cfgErr != nil {
 		connection = append(connection, wire.Component{Type: "text", Key: "config_invalid",
-			Text: i18n.T(l, "config_invalid", i18n.Args{"why": p.why(p.cfgErr)}), Style: "secondary"})
+			Text: i18n.T(l, "config_invalid", i18n.Args{"why": p.whyIn(l, snap.cfgErr)}), Style: "secondary"})
 	}
 	v.Sections = []wire.Section{{Key: "connection", Title: t("section_connection"), Items: connection}}
-	v.Sections = append(v.Sections, p.historySection(l))
+	v.Sections = append(v.Sections, p.historySection(l, snap.key))
 	return v
 }
 
@@ -78,7 +83,7 @@ func (p *Plugin) checkRow(l i18n.Lang) wire.Component {
 }
 
 // historySection is the recent tasks, newest first, and the refresh button.
-func (p *Plugin) historySection(l i18n.Lang) wire.Section {
+func (p *Plugin) historySection(l i18n.Lang, key string) wire.Section {
 	t := func(key string, args ...i18n.Args) string { return i18n.T(l, key, args...) }
 	records := p.hist.list()
 	section := wire.Section{Key: "history", Title: t("section_history"), Footer: t("footer")}
@@ -91,9 +96,13 @@ func (p *Plugin) historySection(l i18n.Lang) wire.Section {
 		if prompt == "" {
 			prompt = t("no_prompt")
 		}
-		subtitle := strings.Join(nonEmpty(r.Model, r.CreatedAt.Local().Format("01-02 15:04")), " · ")
+		var ts string
+		if !r.CreatedAt.IsZero() {
+			ts = r.CreatedAt.Local().Format("01-02 15:04")
+		}
+		subtitle := strings.Join(nonEmpty(r.Model, ts), " · ")
 		if r.Error != "" {
-			subtitle += " · " + clipText(r.Error, 120)
+			subtitle += " · " + clipText(ark.Redact(r.Error, key), 120)
 		}
 		row := wire.Component{Type: "row", Key: "task:" + r.ID, Title: prompt, Subtitle: subtitle, Value: p.stateWordIn(l, r.State),
 			Badge: stateBadge(l, r.State)}
@@ -134,9 +143,10 @@ func (p *Plugin) statusAction(ctx context.Context, r *ext.UIRequest) (*wire.Acti
 
 // checkAction is the page's key check.
 func (p *Plugin) checkAction(ctx context.Context, l i18n.Lang) *wire.ActionResult {
-	client, err := p.client()
+	snap := p.snapshot()
+	client, err := p.clientFrom(snap)
 	if err != nil {
-		why := p.why(err)
+		why := p.whyIn(l, err)
 		if errors.Is(err, errNoKey) {
 			why = i18n.T(l, "not_configured")
 		}
@@ -145,12 +155,16 @@ func (p *Plugin) checkAction(ctx context.Context, l i18n.Lang) *wire.ActionResul
 	cctx, cancel := context.WithTimeout(ctx, checkMost)
 	defer cancel()
 	err = client.CheckKey(cctx)
-	p.mu.Lock()
-	p.check = &checkState{At: time.Now(), OK: err == nil}
-	p.mu.Unlock()
+	if ctx.Err() == nil {
+		p.mu.Lock()
+		if p.gen == snap.gen {
+			p.check = &checkState{At: time.Now(), OK: err == nil}
+		}
+		p.mu.Unlock()
+	}
 	if err != nil {
 		p.logf("key check failed: %v", err)
-		return &wire.ActionResult{View: p.statusView(l), Toast: i18n.T(l, "toast_check_failed", i18n.Args{"why": p.serviceText(err, p.base)})}
+		return &wire.ActionResult{View: p.statusView(l), Toast: i18n.T(l, "toast_check_failed", i18n.Args{"why": p.serviceTextIn(l, err, snap.base)})}
 	}
 	p.logf("key check ok")
 	return &wire.ActionResult{View: p.statusView(l), Toast: i18n.T(l, "toast_check_ok")}
@@ -158,25 +172,35 @@ func (p *Plugin) checkAction(ctx context.Context, l i18n.Lang) *wire.ActionResul
 
 // refreshAction reads every unfinished task the page keeps (at most refreshMost) and updates it.
 func (p *Plugin) refreshAction(ctx context.Context) {
-	client, err := p.client()
+	snap := p.snapshot()
+	client, err := p.clientFrom(snap)
 	if err != nil {
 		return
 	}
 	rctx, cancel := context.WithTimeout(ctx, refreshTimeout)
 	defer cancel()
 	for _, r := range p.hist.unfinished(refreshMost) {
+		if rctx.Err() != nil {
+			break
+		}
 		task, err := client.GetTask(rctx, r.ID)
 		if err != nil {
 			continue
 		}
-		p.touch(task)
+		p.touchIn(snap.lang, task)
 	}
 }
 
-// httpsLink says whether a link can go in a view (a link must be https).
+// httpsLink says whether a link can go in a view (an absolute https URL with a non-empty hostname and no userinfo).
 func httpsLink(raw string) bool {
+	if raw == "" || !utf8.ValidString(raw) {
+		return false
+	}
+	if strings.IndexFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return false
+	}
 	u, err := url.Parse(raw)
-	return err == nil && u.Scheme == "https" && u.Host != ""
+	return err == nil && u.Scheme == "https" && u.Host != "" && u.Hostname() != "" && u.User == nil
 }
 
 // nonEmpty is the strings that are not empty, in order.
