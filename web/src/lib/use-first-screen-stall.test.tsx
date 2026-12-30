@@ -9,7 +9,7 @@ const controller = vi.hoisted(() => ({
   create: vi.fn(),
 }));
 
-vi.mock("../views/FirstScreenStallController", () => ({
+vi.mock("./first-screen-stall-controller", () => ({
   createFirstScreenController: controller.create,
 }));
 

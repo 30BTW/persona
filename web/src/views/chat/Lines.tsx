@@ -23,7 +23,7 @@ import { Icon } from "../../ui/icons";
 import { MarkdownOnDemand } from "../../ui/MarkdownOnDemand";
 import { SegmentView, type RenderTraceInput } from "./SegmentView";
 import { LatestReplyId } from "./latest-message-time";
-import { CompactDivider } from "./Steps";
+import { CompactDivider } from "./CompactDivider";
 import { t } from "../../i18n";
 import { ScrollFold } from "./fold-scroll";
 import { lazyPage } from "../../lib/lazy-page";

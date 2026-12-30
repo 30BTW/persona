@@ -56,7 +56,7 @@ import type { ContextRef } from "../../lib/links";
 import { useIsLatestMessage } from "./latest-message-time";
 import { QuoteStack } from "./Quote";
 import { PathTextOnDemand } from "../../ui/PathTextOnDemand";
-import { MessagePictures } from "./Steps";
+import { MessagePictures } from "./LazyPhotos";
 import { useFoldScroll } from "./fold-scroll";
 import { useChatContext } from "./chat-context";
 import { useFreshWords } from "./fresh-words";

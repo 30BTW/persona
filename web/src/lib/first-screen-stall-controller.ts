@@ -1,15 +1,15 @@
-import { appSocketReady, isOpen, onAppSocket, onAppSocketOpen } from "../lib/store";
+import { appSocketReady, isOpen, onAppSocket, onAppSocketOpen } from "./store";
 import {
   FirstScreenWatchdog,
   firstScreenPhase,
   newAnonymousNavigationID,
   type FirstScreenPhase,
-} from "../lib/first-screen-watchdog-engine";
+} from "./first-screen-watchdog-engine";
 import {
   DiagnosticReportQueue,
   startDiagnosticReportQueue,
-} from "../lib/diagnostic-report-queue";
-import type { FirstScreenRouteReadiness } from "../lib/use-first-screen-stall";
+} from "./diagnostic-report-queue";
+import type { FirstScreenRouteReadiness } from "./use-first-screen-stall";
 
 export interface FirstScreenController {
   update(input: FirstScreenRouteReadiness): void;

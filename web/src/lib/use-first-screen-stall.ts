@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { FirstScreenPhase } from "../lib/first-screen-watchdog-engine";
+import type { FirstScreenPhase } from "./first-screen-watchdog-engine";
 
 export interface FirstScreenRouteReadiness {
   routeKey: string;
@@ -32,7 +32,7 @@ export function useFirstScreenStall({
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    void import("../views/FirstScreenStallController").then((module) => {
+    void import("./first-screen-stall-controller").then((module) => {
       if (!live) return;
       const created = module.createFirstScreenController({ onStall, onClear });
       controller.current = created;

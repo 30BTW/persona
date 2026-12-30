@@ -25,7 +25,7 @@ import type { LatestPlan } from "./latest-plan";
 /** Re-exported for callers/tests that resolve the shared map from the chat view module. */
 export { AwaitingMapContext };
 import { Answer } from "./SegmentView";
-import { NoticeRow, Thumb } from "./Steps";
+import { Thumb } from "./LazyPhotos";
 import { TurnStatusCapsule } from "./TurnStatusCapsule";
 import { LiveThinking as LiveThinkingLine } from "./ThinkingCard";
 import { retryWords } from "./running-status-words";
@@ -36,13 +36,19 @@ import { t } from "../../i18n";
 export const workActionRow = onDemand(() => import("./ActionRow"));
 export const workWorkflowCard = onDemand(() => import("./WorkflowCard"));
 export const workTaskCard = onDemand(() => import("./TaskCard"));
+const workNoticeRow = onDemand(() => import("./Steps"));
 
 /** Preloads the opened-summary row and task card chunks (used by tests that assert synchronously after expand). */
-export const preloadWorkDetails = () => Promise.all([workActionRow.load(), workWorkflowCard.load(), workTaskCard.load()]);
+export const preloadWorkDetails = () => Promise.all([workActionRow.load(), workWorkflowCard.load(), workTaskCard.load(), workNoticeRow.load()]);
 
 function ActionRow(props: ComponentProps<typeof import("./ActionRow").ActionRow>) {
   const mod = workActionRow.useModule(true);
   return mod ? <mod.ActionRow {...props} /> : null;
+}
+
+function NoticeRow(props: ComponentProps<typeof import("./Steps").NoticeRow>) {
+  const mod = workNoticeRow.useModule(true);
+  return mod ? <mod.NoticeRow {...props} /> : null;
 }
 
 function WorkflowCallCard(props: ComponentProps<typeof import("./WorkflowCard").WorkflowCallCard>) {
