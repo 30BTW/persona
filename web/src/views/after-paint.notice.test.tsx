@@ -5,28 +5,44 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// A fetch of the chunk while the network is gone or the Persona server was redeployed under the page: after
-// vi.resetModules every load of ItemsLoadErrorNotice.tsx fails with the browser's error, and `failed` counts the tries.
-// (Thrown from the factory itself, Vitest would wrap it in an error of its own.)
-const failed = { n: 0 };
-const unreachable = () => {
-  failed.n += 1;
-  throw new TypeError("Failed to fetch dynamically imported module: https://persona.example/assets/ItemsLoadErrorNotice.js");
-};
-function offline() {
-  vi.resetModules();
-  vi.doMock("./chat/ItemsLoadErrorNotice", () => ({
+// A fetch of the chunk while the network is gone or the Persona server was redeployed under the page: toggle a single
+// hoisted mock mode instead of queuing overlapping vi.doUnmock/vi.doMock pairs across tests (in Vitest's mocker,
+// concurrent resolveMocks() calls can drain pendingIds out of order when an async unmock overlaps the next doMock).
+const { failed, noticeMode, unreachable } = vi.hoisted(() => {
+  const failed = { n: 0 };
+  const noticeMode: { current: "real" | "offline" | "crash" } = { current: "real" };
+  const unreachable = () => {
+    failed.n += 1;
+    throw new TypeError("Failed to fetch dynamically imported module: https://persona.example/assets/ItemsLoadErrorNotice.js");
+  };
+  return { failed, noticeMode, unreachable };
+});
+vi.mock("./chat/ItemsLoadErrorNotice", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./chat/ItemsLoadErrorNotice")>();
+  return {
     get ItemsLoadErrorNotice() {
-      return unreachable();
+      if (noticeMode.current === "offline") return unreachable();
+      if (noticeMode.current === "crash") {
+        return () => {
+          throw new Error("a render crash");
+        };
+      }
+      return actual.ItemsLoadErrorNotice;
     },
     get ItemsLoadErrorHint() {
-      return unreachable();
+      if (noticeMode.current === "offline") return unreachable();
+      if (noticeMode.current === "crash") return () => null;
+      return actual.ItemsLoadErrorHint;
     },
-  }));
+  };
+});
+function offline() {
+  vi.resetModules();
+  noticeMode.current = "offline";
 }
 function online() {
   vi.resetModules();
-  vi.doUnmock("./chat/ItemsLoadErrorNotice");
+  noticeMode.current = "real";
 }
 
 // What stands for PageBoundary: the shell going down shows here.
@@ -52,7 +68,7 @@ let root: Root;
 
 beforeEach(() => {
   vi.resetModules();
-  vi.doUnmock("./chat/ItemsLoadErrorNotice");
+  noticeMode.current = "real";
   failed.n = 0;
   host = document.createElement("div");
   document.body.appendChild(host);
@@ -155,12 +171,7 @@ describe("the items-load error notice and hint, prefetched after the first rende
   });
 
   it("let any other error go on to the shell's boundary, as before the move", async () => {
-    vi.doMock("./chat/ItemsLoadErrorNotice", () => ({
-      ItemsLoadErrorNotice: () => {
-        throw new Error("a render crash");
-      },
-      ItemsLoadErrorHint: () => null,
-    }));
+    noticeMode.current = "crash";
     const parts = await import("./after-paint");
     await parts.preloadAfterPaint();
     act(() =>

@@ -1646,16 +1646,20 @@ describe("Settings v2 Automation expert folds", () => {
     await initI18n("zh-Hans");
     const { direction_decisions_wait, ...older } = fullAssistantProfile;
     const baseFetch = installApiMock();
+    let releaseWorkProfile!: () => void;
+    const workProfileReady = new Promise<void>((resolve) => { releaseWorkProfile = resolve; });
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (String(input).split("?")[0].endsWith("/assistant") && new Headers(init?.headers).get("X-Persona-Manager") === "work") {
+        await workProfileReady;
         return json({ ...older, ...(has ? { direction_decisions_wait } : {}), manager: "work" });
       }
       return baseFetch(input, init);
     }));
-    // The current assistant has the setting. The one in the address has not been read.
+    // The current assistant has the setting. The one in the address has not answered yet.
     Object.assign(getState(), { assistant: { ...fullAssistantProfile } });
     await renderAutomation("/settings?manager=work");
     expect(await searchDecisionsWait()).toBeUndefined();
+    releaseWorkProfile();
     await act(async () => navigate("/settings?tab=automation&manager=work"));
     await act(async () => vi.dynamicImportSettled());
     await flush();
