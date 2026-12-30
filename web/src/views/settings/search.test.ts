@@ -3,6 +3,7 @@
 // every language, and every entry lands on something a page draws.
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { HOME_FEATURE } from "../../lib/shell-entry";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -543,13 +544,15 @@ describe("the settings search's index", () => {
       ["ui-look.sidebar_conversation_tree", "appearance", "sidebar-conversation-tree"],
       ["settings-ui-layout.item_msg_react", "appearance", "message-reactions"],
       ["settings-devmode.title", "general", "developing-persona"],
-      ["settings-notifications.island", "notifications", "notify-island"],
-      ["push-intercepts.held_entry", "notifications", "held-pushes"],
+      ["settings-notifications.island", "notifications", "system"],
+      ["push-intercepts.held_entry", "notifications", "low-distraction"],
       ["settings-messages.coding_mix_label", "notifications", "messages-mix-coding"],
       ["settings-memory-quality.title", "memory", "memory-quality"],
       ["settings-assistantsettings.approval_inline_preview", "safety", "approval-inline-preview"],
+      ["settings-assistantsettings.approval_inline_preview_max_chars", "safety", "approval-inline-preview"],
       ["settings-repositories.mirror_defaults_mode", "repositories", "repository-mirror-default-mode"],
-      ["settings-assistantsettings.migration_entry", "assistant", "runs-on-move"],
+      ["settings-repositories.mirror_defaults_interval", "repositories", "repository-mirror-defaults"],
+      ["settings-assistantsettings.migration_entry", "assistant", "runs-on"],
       ["settings-knowledgetopics.open_map", "knowledge", "knowledge-map"],
       ["settings-v2.devices_local_appearance", "devices", "device-local-appearance"],
     ];
@@ -571,7 +574,10 @@ describe("the settings search's index", () => {
     expect(chinese.searchV2Settings("侧栏 终端").items.map((item) => item.anchor)).toEqual(
       expect.arrayContaining(["sidebar-shell"]),
     );
-    // Cross-field query combining category name + row hint/title
+    // Cross-field query combining v2 or legacy category name + row hint/title
+    expect(chinese.searchV2Settings("常规 动效").items).toContainEqual(
+      expect.objectContaining({ category: "general", anchor: "reply-motion" }),
+    );
     expect(chinese.searchV2Settings("通用 动效").items).toContainEqual(
       expect.objectContaining({ category: "general", anchor: "reply-motion" }),
     );
@@ -590,6 +596,47 @@ describe("the settings search's index", () => {
     expect(english.searchV2Settings(exactTitle).items[0]).toEqual(
       expect.objectContaining({ anchor: "sidebar-agents-always-show" }),
     );
+  });
+
+  it("resolves v2 destination categories before matching category-qualified queries", () => {
+    // approval-inline-preview lives on legacy tab `persona` but maps to v2 category `safety`.
+    expect(english.searchV2Settings("safety preview recipient").items).toContainEqual(
+      expect.objectContaining({ category: "safety", anchor: "approval-inline-preview" }),
+    );
+    expect(english.searchV2Settings("permissions preview recipient").items).toContainEqual(
+      expect.objectContaining({ category: "safety", anchor: "approval-inline-preview" }),
+    );
+    expect(chinese.searchV2Settings("权限 预览").items).toContainEqual(
+      expect.objectContaining({ category: "safety", anchor: "approval-inline-preview" }),
+    );
+  });
+
+  it("filters hub-capability-gated agent rows while keeping Show Agents in navigation always searchable", () => {
+    const { t, searchSettings, searchV2Settings } = english;
+    const findAnchors = (key: string, hubFeatures: readonly string[]) =>
+      searchV2Settings(t(key), false, false, false, null, true, { hubFeatures }).items.map((item) => item.anchor);
+
+    // Without capabilities: feature-gated rows are omitted; sidebar-agents-always-show stays available.
+    expect(findAnchors("terminal-full.mode_group", [])).not.toContain("terminal-mode");
+    expect(findAnchors("settings-agents.sidebar_shell", [])).not.toContain("sidebar-shell");
+    expect(findAnchors("settings.put_in_terminal", [])).not.toContain("put-in-terminal");
+    expect(findAnchors("settings-agents.sidebar_terminals", ["sessions_dimensions"])).not.toContain("sidebar-terminals");
+    expect(findAnchors("settings-agents.sidebar_agents_always_show", [])).toContain("sidebar-agents-always-show");
+
+    // With capabilities enabled: each row is discoverable at its own anchor in both searchSettings and searchV2Settings.
+    expect(findAnchors("terminal-full.mode_group", ["herdr_client"])).toContain("terminal-mode");
+    expect(findAnchors("settings-agents.sidebar_shell", [HOME_FEATURE])).toContain("sidebar-shell");
+    expect(findAnchors("settings.put_in_terminal", [HOME_FEATURE])).toContain("put-in-terminal");
+    expect(findAnchors("settings-agents.sidebar_terminals", [])).toContain("sidebar-terminals");
+    expect(searchSettings(t("terminal-full.mode_group"), false, false, null, true, []).groups.map((g) => g.anchor))
+      .not.toContain("terminal-mode");
+  });
+
+  it("supports uncapped searchV2Settings results for broad queries while keeping default limit at 40", () => {
+    const capped = english.searchV2Settings("a");
+    const uncapped = english.searchV2Settings("a", false, false, false, null, true, { limit: Infinity });
+    expect(capped.items.length).toBe(40);
+    expect(uncapped.items.length).toBeGreaterThan(40);
   });
 
   it("refreshes the settings search index immediately when language changes dynamically", async () => {

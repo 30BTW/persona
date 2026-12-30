@@ -15,7 +15,8 @@ import {
   type SettingsCategoryId,
 } from "../../lib/settings/compat-routes";
 import type { IconName } from "../../ui/icons";
-import { scoreSettingsMatch, searchSettings } from "../settings/search";
+import { tabInfo } from "../settings/nav";
+import { collectSearchableGroups, scoreSettingsMatch } from "../settings/search";
 
 export type V2GroupId = keyof typeof SETTINGS_CATEGORY_GROUPS;
 export type V2CategoryId = SettingsCategoryId;
@@ -128,6 +129,13 @@ export const V2_EXTRA_SEARCH: readonly {
   { category: "automation", integrationSub: "admission", anchor: "admission-per-machine", labelKey: "settings-admission.section_machines_override", keywordsKey: "settings-admission.search_keywords" },
 ];
 
+export interface SearchV2Options {
+  /** Maximum number of setting items to return (default 40; pass Infinity to return all matches). */
+  limit?: number;
+  /** Hub feature flags used to filter capability-gated rows (`terminal-mode`, `sidebar-*`, `put-in-terminal`). */
+  hubFeatures?: readonly string[] | null;
+}
+
 /** Live cross-page search across all 19 categories, shared Settings rows, and v2 controls, ranked by relevance. */
 export function searchV2Settings(
   rawQuery: string,
@@ -136,6 +144,7 @@ export function searchV2Settings(
   taskWorkspace?: boolean,
   features?: readonly FeatureDecision[] | null,
   hasDirectionDecisionsWait?: boolean,
+  options?: SearchV2Options,
 ): { categories: V2CategoryMeta[]; items: V2SearchResult[]; topCategoryScore?: number } {
   const q = rawQuery.trim();
   if (!q) return { categories: [], items: [] };
@@ -160,7 +169,7 @@ export function searchV2Settings(
     const title = t(extra.labelKey);
     const cat = categoryMeta(extra.category);
     const keywords = [t(extra.keywordsKey), ...(extra.extraKeywordKeys ?? []).map((k) => t(k))];
-    const score = scoreSettingsMatch(q, title, keywords, [categoryLabel(cat), cat.id]);
+    const score = scoreSettingsMatch(q, title, keywords, [categoryLabel(cat), cat.id, categoryHint(cat)]);
     if (score > 0) {
       push({
         key: `${extra.category}/${extra.anchor}/${title}`,
@@ -174,15 +183,30 @@ export function searchV2Settings(
     }
   }
 
-  const shared = searchSettings(rawQuery, hasInboxSources, hasWebShells, features, hasDirectionDecisionsWait);
-  for (const g of shared.groups) {
+  // Resolve each shared entry's v2 destination category BEFORE matching category keywords so cross-category
+  // moves (e.g., legacy `persona` -> v2 `safety`) match queries qualified by their v2 category name/id.
+  const candidates = collectSearchableGroups({
+    hasInboxSources,
+    hasWebShells,
+    features,
+    hasDirectionDecisionsWait,
+    hubFeatures: options?.hubFeatures,
+  });
+  for (const g of candidates) {
     const url = new URL(`/settings?tab=${encodeURIComponent(g.tab)}${g.anchor ? `#${encodeURIComponent(g.anchor)}` : ""}`, "https://example.invalid");
     const route = resolveSettingsV2Route(url, { taskWorkspace });
     const category: V2CategoryId = route?.category ?? "general";
     const integrationSub = category === "integrations" ? g.sub ?? route?.integrationSub : undefined;
     const anchor = route?.anchor ?? g.anchor;
     const cat = categoryMeta(category);
-    const score = scoreSettingsMatch(q, g.group, [g.hint], [categoryLabel(cat), cat.id, g.tab]);
+    const legacyTab = tabInfo(g.tab);
+    const score = scoreSettingsMatch(
+      q,
+      g.group,
+      [g.hint],
+      [categoryLabel(cat), cat.id, categoryHint(cat), legacyTab.label, g.tab],
+    );
+    if (score <= 0) continue;
     push({
       key: `${category}/${integrationSub ?? ""}/${anchor ?? ""}/${g.group}`,
       category,
@@ -195,10 +219,11 @@ export function searchV2Settings(
     });
   }
 
-  const items = [...seen.values()]
+  const limit = options?.limit ?? 40;
+  const sorted = [...seen.values()]
     .sort((a, b) => (b.item.score ?? 0) - (a.item.score ?? 0) || a.order - b.order)
-    .slice(0, 40)
     .map((entry) => entry.item);
+  const items = Number.isFinite(limit) ? sorted.slice(0, limit) : sorted;
 
   return {
     categories: scoredCategories.map((x) => x.meta),

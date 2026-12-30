@@ -1,6 +1,8 @@
 import { t } from "../../i18n";
+import { api } from "../../lib/api";
 import { BASE } from "../../lib/base";
-import { useDeclaredResult } from "../../lib/extension-declared";
+import { extRoot } from "../../lib/extension-api";
+import { useDeclaredResult, watchDeclaredList } from "../../lib/extension-declared";
 
 export interface ExtensionWebShell {
   extension: string;
@@ -21,6 +23,15 @@ function webShellCookieName(secure: boolean): string {
 
 export function useWebShells(skip = false): ExtensionWebShell[] {
   return useDeclaredResult<ExtensionWebShell>("web-shells", "web_shells", 0, { skip }).items;
+}
+
+export function watchWebShells(onItems: (items: ExtensionWebShell[]) => void): () => void {
+  return watchDeclaredList<ExtensionWebShell>(
+    () => api<Record<string, ExtensionWebShell[]>>(`${extRoot()}/-/web-shells`),
+    "web_shells",
+    0,
+    onItems,
+  );
 }
 
 export function readWebShellCookie(

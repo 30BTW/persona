@@ -363,19 +363,23 @@ describe("Cmd+K Palette settings search & VS Code-style quick toggles", () => {
     expect(runSplit).toHaveBeenCalledTimes(1);
   });
 
-  it("caps settings hits by default and expands inline to reveal all matches even beyond 24", async () => {
+  it("caps settings hits by default and expands inline to reveal all matches beyond 40 with true totalCount", async () => {
+    await initI18n("en");
     const onClose = vi.fn();
-    await mount(makeProps({ query: "e", onClose }));
+    await mount(makeProps({ query: "a", onClose }));
 
     const initialCount = document.querySelectorAll("[data-setting-anchor]").length;
     expect(initialCount).toBeLessThanOrEqual(6);
     const moreBtn = document.querySelector<HTMLButtonElement>("[data-settings-show-more]");
     expect(moreBtn).not.toBeNull();
+    const expectedTotal = searchPaletteSettings("a", { features: [HOME_FEATURE, "herdr_client"], expandAll: true }).totalCount;
+    expect(expectedTotal).toBeGreaterThan(40);
+    expect(moreBtn!.textContent).toContain(String(expectedTotal));
 
     await act(async () => moreBtn!.click());
     await flush();
     expect(onClose).not.toHaveBeenCalled();
-    expect(document.querySelectorAll("[data-setting-anchor]").length).toBeGreaterThan(24);
+    expect(document.querySelectorAll("[data-setting-anchor]").length).toBeGreaterThan(40);
     expect(document.querySelector("[data-settings-show-more]")).toBeNull();
   });
 
@@ -452,5 +456,89 @@ describe("Cmd+K Palette settings search & VS Code-style quick toggles", () => {
       assistant: newerAssistant,
     }));
     expect(document.querySelector('[data-setting-anchor="direction-decisions-wait"]')).not.toBeNull();
+  });
+
+  it("preserves explicit ?manager= and owned integration manager scope on assistant-scoped Palette links", async () => {
+    const priorUrl = location.pathname + location.search + location.hash;
+    try {
+      // Case 1: explicit ?manager=assistant-b while global shown manager is assistant-a
+      history.replaceState(null, "", "/settings?tab=safety&manager=assistant-b");
+      const onNavigateSetting = vi.fn();
+      await mount(makeProps({
+        route: { name: "settings" },
+        manager: "assistant-a",
+        query: t("settings-assistantsettings.approval_inline_preview"),
+        onNavigateSetting,
+      }));
+      const safetyRow = await waitForEl<HTMLButtonElement>('[data-setting-anchor="approval-inline-preview"]');
+      await act(async () => safetyRow.click());
+      expect(onNavigateSetting).toHaveBeenCalledWith("/settings?tab=safety&manager=assistant-b#approval-inline-preview");
+
+      // Non-assistant-scoped categories (e.g. hub) do not carry ?manager=
+      onNavigateSetting.mockClear();
+      await mount(makeProps({
+        route: { name: "settings" },
+        manager: "assistant-a",
+        query: t("settings-hubsettings.auto_update"),
+        onNavigateSetting,
+      }));
+      const hubRow = await waitForEl<HTMLButtonElement>('[data-setting-anchor="hub-auto-update"]');
+      await act(async () => hubRow.click());
+      expect(onNavigateSetting).toHaveBeenCalledWith("/settings?tab=hub#hub-auto-update");
+
+      // Case 2: owned integration address for assistant-b
+      onNavigateSetting.mockClear();
+      history.replaceState(null, "", "/settings?tab=integrations&integration=builtin%3Alark%40assistant-b");
+      await mount(makeProps({
+        route: { name: "settings" },
+        manager: "assistant-a",
+        query: t("settings-assistantsettings.approval_inline_preview"),
+        onNavigateSetting,
+      }));
+      const ownedSafetyRow = await waitForEl<HTMLButtonElement>('[data-setting-anchor="approval-inline-preview"]');
+      await act(async () => ownedSafetyRow.click());
+      expect(onNavigateSetting).toHaveBeenCalledWith("/settings?tab=safety&manager=assistant-b#approval-inline-preview");
+    } finally {
+      history.replaceState(null, "", priorUrl);
+    }
+  });
+
+  it("includes Web Shell in Cmd+K when web_shells extensions are available and hides it otherwise", async () => {
+    const onNavigateSetting = vi.fn();
+    await mount(makeProps({
+      query: t("settings-webshell.label"),
+      hasWebShells: false,
+      onNavigateSetting,
+    }));
+    expect(document.querySelector('[data-setting-anchor="web-shell"]')).toBeNull();
+
+    await mount(makeProps({
+      query: t("settings-webshell.label"),
+      hasWebShells: true,
+      onNavigateSetting,
+    }));
+    const row = await waitForEl<HTMLButtonElement>('[data-setting-anchor="web-shell"]');
+    await act(async () => row.click());
+    expect(onNavigateSetting).toHaveBeenCalledWith("/settings?tab=appearance#web-shell");
+  });
+
+  it("omits hub-capability-gated rows in Cmd+K when unsupported and uses design-token chip radius", async () => {
+    await mount(makeProps({
+      query: t("terminal-full.mode_group"),
+      features: [],
+    }));
+    expect(document.querySelector('[data-setting-anchor="terminal-mode"]')).toBeNull();
+
+    await mount(makeProps({
+      query: t("settings-agents.sidebar_agents_always_show"),
+      features: [],
+    }));
+    const row = await waitForEl<HTMLButtonElement>('[data-setting-anchor="sidebar-agents-always-show"]');
+    const pill = row.querySelector<HTMLElement>("[data-setting-state]");
+    const gear = row.querySelector<HTMLElement>('[data-open-in-settings="sidebar-agents-always-show"]');
+    expect(pill?.className).toContain("rounded-chip");
+    expect(pill?.className).not.toContain("rounded-[");
+    expect(gear?.className).toContain("rounded-chip");
+    expect(gear?.className).not.toContain("rounded-[");
   });
 });

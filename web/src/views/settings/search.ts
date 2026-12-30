@@ -10,6 +10,7 @@ import { enabledSettingsSearch } from "../../core/module-settings";
 import { registeredModules } from "../../core/module-host";
 import { integrationSearchGroups, integrationSearchKeywords } from "./integrations-registration";
 import { isLegacyIntegrationTab } from "../../lib/deep-links";
+import { HOME_FEATURE } from "../../lib/shell-entry";
 import { tabInfo, TABS, type Tab } from "./nav";
 import { resolveNamedSettingsLocation, type NamedFeatureSettingsTargetId } from "../../lib/settings/feature-targets";
 import type { FeatureDecision } from "../../lib/types";
@@ -321,7 +322,7 @@ function buildSharedIndex(): SearchGroup[] {
   { tab: "persona", group: t("settings-assistantsettings.readonly_mode"), anchor: "readonly-mode" },
   { tab: "persona", group: t("settings-assistantsettings.approval_mirror_main"), anchor: "approval-mirror-main" },
   { tab: "persona", group: t("settings-assistantsettings.approval_inline_preview"), hint: t("settings-assistantsettings.approval_inline_preview_hint"), anchor: "approval-inline-preview" },
-  { tab: "persona", group: t("settings-assistantsettings.approval_inline_preview_max_chars"), hint: t("settings-assistantsettings.approval_inline_preview_max_chars_hint"), anchor: "approval-inline-preview-max-chars" },
+  { tab: "persona", group: t("settings-assistantsettings.approval_inline_preview_max_chars"), hint: t("settings-assistantsettings.approval_inline_preview_max_chars_hint"), anchor: "approval-inline-preview" },
   { tab: "persona", group: t("settings-assistantsettings.rule_suggestions"), hint: t("assistant-rulesuggestion.label"), anchor: "rule-suggestions" },
   {
     tab: "persona",
@@ -372,12 +373,12 @@ function buildSharedIndex(): SearchGroup[] {
   { tab: "persona", group: t("settings-repositories.title"), anchor: "repositories" },
   { tab: "persona", group: t("settings-repositories.mirror_defaults_title"), hint: t("settings-repositories.mirror_defaults_mode_hint"), anchor: "repository-mirror-defaults" },
   { tab: "persona", group: t("settings-repositories.mirror_defaults_mode"), hint: t("settings-repositories.mirror_defaults_mode_hint"), anchor: "repository-mirror-default-mode" },
-  { tab: "persona", group: t("settings-repositories.mirror_defaults_interval"), hint: t("settings-repositories.mirror_defaults_interval_hint"), anchor: "repository-mirror-default-interval" },
+  { tab: "persona", group: t("settings-repositories.mirror_defaults_interval"), hint: t("settings-repositories.mirror_defaults_interval_hint"), anchor: "repository-mirror-defaults" },
   // Each skill row carries its pin state as a pill: manually pinned, or the default folded state (#28673).
   { tab: "persona", group: t("settings-skills.title"), hint: words(t("settings-v2.cap_manual_pinned"), t("settings-v2.cap_default_folded")), anchor: "skills" },
-  { tab: "persona", group: path(t("settings-v2.cat_skills"), t("settings-v2.cli_write_boundary_title")), hint: t("settings-v2.cli_write_boundary_title"), anchor: "cli-write-boundary" },
+  { tab: "persona", group: path(t("settings-v2.cat_skills"), t("settings-v2.cli_write_boundary_title")), hint: t("settings-v2.cli_write_boundary_title"), anchor: "skills" },
   { tab: "persona", group: t("settings-assistantsettings.machine"), hint: t("settings-assistantsettings.runs_on_title"), anchor: "runs-on-machine" },
-  { tab: "persona", group: t("settings-assistantsettings.migration_entry"), hint: t("settings-assistantsettings.migration_entry_hint"), anchor: "runs-on-move" },
+  { tab: "persona", group: t("settings-assistantsettings.migration_entry"), hint: t("settings-assistantsettings.migration_entry_hint"), anchor: "runs-on" },
   { tab: "persona", group: t("settings-assistantsettings.cwd"), anchor: "runs-on-cwd" },
   { tab: "persona", group: t("settings-assistantsettings.main_place"), anchor: "runs-on" },
   { tab: "persona", group: t("settings-assistantsettings.main_runtime"), anchor: "runs-on" },
@@ -428,14 +429,14 @@ function buildSharedIndex(): SearchGroup[] {
   { tab: "notifications", group: t("settings-notifications.system_always"), anchor: "notify-system-always" },
   { tab: "notifications", group: t("settings-notifications.webpush_title"), hint: t("settings-notifications.webpush_test_label"), anchor: "system" },
   { tab: "notifications", group: t("settings-notifications.sound"), anchor: "notify-sound" },
-  { tab: "notifications", group: t("settings-notifications.island"), hint: t("settings-notifications.island_hint"), anchor: "notify-island" },
+  { tab: "notifications", group: t("settings-notifications.island"), hint: t("settings-notifications.island_hint"), anchor: "system" },
   { tab: "notifications", group: t("settings-notifications.urgent_computers"), anchor: "notify-urgent-computers" },
   { tab: "notifications", group: t("settings-notifications.input"), anchor: "notify-input" },
   { tab: "notifications", group: t("settings-notifications.done_title"), anchor: "done" },
   { tab: "notifications", group: t("settings-notifications.quiet"), hint: words(t("settings-notifications.quiet_start"), t("settings-notifications.quiet_end")), anchor: "notify-quiet" },
   // the hub's switch (#8157), by its group, which it draws on any hub and while it loads (LowDistractionSettings.tsx)
   { tab: "notifications", group: t("settings-notifications.low_distraction"), hint: t("settings-notifications.low_distraction_hint"), anchor: "low-distraction" },
-  { tab: "notifications", group: t("push-intercepts.held_entry"), hint: t("push-intercepts.held_entry_hint"), anchor: "held-pushes" },
+  { tab: "notifications", group: t("push-intercepts.held_entry"), hint: t("push-intercepts.held_entry_hint"), anchor: "low-distraction" },
   { tab: "notifications", group: t("settings-notifications.decay_title"), hint: words(t("settings-notifications.decay_toggle"), t("settings-notifications.decay_toggle_hint")), anchor: "attention-decay" },
   { tab: "notifications", group: t("settings-notifications.extension_alerts_title"), hint: t("settings-notifications.extension_alerts_footer"), anchor: "extension-alerts" },
   // manual mark as read moved from Persona Server to Notifications (#44167); the switch is the hub's
@@ -606,16 +607,60 @@ export const SEARCH_INDEX: SearchGroup[] = new Proxy([] as SearchGroup[], {
   },
 });
 
+export interface SettingsSearchOptions {
+  hasInboxSources?: boolean;
+  hasWebShells?: boolean;
+  features?: readonly FeatureDecision[] | null;
+  hasDirectionDecisionsWait?: boolean;
+  hubFeatures?: readonly string[] | null;
+}
+
+/** Collects every Settings search entry available in the active configuration, without legacy-tab prefiltering. */
+export function collectSearchableGroups(opts: SettingsSearchOptions = {}): SearchGroup[] {
+  const {
+    hasInboxSources = false,
+    hasWebShells = false,
+    features,
+    hasDirectionDecisionsWait = true,
+    hubFeatures,
+  } = opts;
+  const baseIndexed = getSearchIndex().filter((g) => {
+    if (g.sub === "-sources" || g.sub?.startsWith("-sources:")) return hasInboxSources;
+    if (g.tab === "persona" && g.anchor === "inbox-todo-forward") return !hasInboxSources;
+    if (g.anchor === "direction-decisions-wait") return hasDirectionDecisionsWait;
+    if (hubFeatures) {
+      if (g.anchor === "terminal-mode") return hubFeatures.includes("herdr_client");
+      if (g.anchor === "sidebar-terminals") return !hubFeatures.includes("sessions_dimensions");
+      if (g.anchor === "sidebar-shell" || g.anchor === "put-in-terminal") return hubFeatures.includes(HOME_FEATURE);
+    }
+    return true;
+  }).map((g): SearchGroup => {
+    if (!g.target) return g;
+    const resolved = resolveNamedSettingsLocation(g.target, features);
+    return { ...g, tab: resolved.category, anchor: resolved.anchor };
+  });
+  const indexed: SearchGroup[] = hasWebShells
+    ? [...baseIndexed, { tab: "appearance", group: t("settings-webshell.label"), anchor: "web-shell" }]
+    : baseIndexed;
+  const showMailbox = mailReading().kind === "full";
+  return [...indexed, ...moduleSearchEntries(), ...moduleDetailEntries()].filter(
+    (g) => g.anchor !== "mail" || showMailbox,
+  );
+}
+
 /** The search box's matches: categories by label / hint, and page groups and settings by their heading, label, or hint.
  *  `hasWebShells` exposes the Appearance Web Shell row only when at least one web_shells extension is installed.
  *  `hasDirectionDecisionsWait` is false when the assistant's profile has no `direction_decisions_wait` (an older hub, or not
- *  read yet): no page draws the row then. */
+ *  read yet): no page draws the row then.
+ *  `hubFeatures` filters hub-capability-gated rows (`terminal-mode`, `sidebar-terminals`, `sidebar-shell`, `put-in-terminal`)
+ *  when provided. */
 export function searchSettings(
   query: string,
   hasInboxSources = false,
   hasWebShells = false,
   features?: readonly FeatureDecision[] | null,
   hasDirectionDecisionsWait = true,
+  hubFeatures?: readonly string[] | null,
 ): { tabs: Tab[]; groups: SearchGroup[] } {
   if (!fold(query)) return { tabs: [], groups: [] };
   const searchableTabs = TABS.filter((k) => !isLegacyIntegrationTab(k));
@@ -630,24 +675,15 @@ export function searchSettings(
   });
   scoredTabs.sort((a, b) => b.score - a.score || a.order - b.order);
 
-  const baseIndexed = getSearchIndex().filter((g) => {
-    if (g.sub === "-sources" || g.sub?.startsWith("-sources:")) return hasInboxSources;
-    if (g.tab === "persona" && g.anchor === "inbox-todo-forward") return !hasInboxSources;
-    if (g.anchor === "direction-decisions-wait") return hasDirectionDecisionsWait;
-    return true;
-  }).map((g): SearchGroup => {
-    if (!g.target) return g;
-    const resolved = resolveNamedSettingsLocation(g.target, features);
-    return { ...g, tab: resolved.category, anchor: resolved.anchor };
+  const allGroups = collectSearchableGroups({
+    hasInboxSources,
+    hasWebShells,
+    features,
+    hasDirectionDecisionsWait,
+    hubFeatures,
   });
-  const indexed: SearchGroup[] = hasWebShells
-    ? [...baseIndexed, { tab: "appearance", group: t("settings-webshell.label"), anchor: "web-shell" }]
-    : baseIndexed;
-  const showMailbox = mailReading().kind === "full";
-  const allGroups = [...indexed, ...moduleSearchEntries(), ...moduleDetailEntries()];
   const scoredGroups: { group: SearchGroup; score: number; order: number }[] = [];
   allGroups.forEach((g, order) => {
-    if (g.anchor === "mail" && !showMailbox) return;
     const cat = tabInfo(g.tab);
     const s = scoreSettingsMatch(query, g.group, [g.hint], [cat.label, g.tab]);
     if (s > 0) scoredGroups.push({ group: g, score: s, order });

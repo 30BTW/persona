@@ -44,7 +44,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "main-compact-window", "idle-auto-compact", "idle-release",
   ]],
   ["persona", { category: "safety" }, [
-    "coding-agent-permission", "coding-agent-role-permissions", "agent-approval-routing", "default-permissions", "assistant-write-boundary", "readonly-mode", "approval-mirror-main", "approval-inline-preview", "approval-inline-preview-max-chars", "rule-suggestions", "owner-reply-approval", "standing-authorizations",
+    "coding-agent-permission", "coding-agent-role-permissions", "agent-approval-routing", "default-permissions", "assistant-write-boundary", "readonly-mode", "approval-mirror-main", "approval-inline-preview", "rule-suggestions", "owner-reply-approval", "standing-authorizations",
   ]],
   ["persona", { category: "memory" }, [
     "knows", "memory-dreaming", "memory-turn-display", "memory-quality",
@@ -53,9 +53,9 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "memory-quality-budget-fairness", "memory-quality-quality-report",
     "standing-memory", "direction-notes", "task-lessons",
   ]],
-  ["persona", { category: "repositories" }, ["repositories", "repository-mirror-defaults", "repository-mirror-default-mode", "repository-mirror-default-interval"]],
-  ["persona", { category: "skills" }, ["skills", "cli-write-boundary"]],
-  ["persona", { category: "assistant" }, ["runs-on", "runs-on-machine", "runs-on-move", "runs-on-cwd"]],
+  ["persona", { category: "repositories" }, ["repositories", "repository-mirror-defaults", "repository-mirror-default-mode"]],
+  ["persona", { category: "skills" }, ["skills"]],
+  ["persona", { category: "assistant" }, ["runs-on", "runs-on-machine", "runs-on-cwd"]],
   ["avatar", { category: "assistant" }, ["avatar"]],
   ["hub", { category: "hub" }, [
     "hub-recovery", "hub-version", "hub-channel", "hub-check-interval", "hub-update", "hub-auto-update", "hub-computer-auto-update", "hub-hide-update-notice", "hub-dev-backup", "hub-sharing-site",
@@ -75,8 +75,8 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
   ]],
   ["messaging", { category: "notifications" }, ["messages-entry", "messages-sources", "messages-collab", "messages-agents", "messages-mix-coding"]],
   ["notifications", { category: "notifications" }, [
-    "system", "notify-system", "notify-system-always", "notify-sound", "notify-island", "notify-urgent-computers", "notify-input",
-    "done", "notify-quiet", "low-distraction", "held-pushes", "attention-decay", "extension-alerts", "read-group",
+    "system", "notify-system", "notify-system-always", "notify-sound", "notify-urgent-computers", "notify-input",
+    "done", "notify-quiet", "low-distraction", "attention-decay", "extension-alerts", "read-group",
   ]],
   ["shortcuts", { category: "shortcuts" }, [
     "shortcuts-all", "shortcuts-terminal", ...[...SHORTCUTS, ...LOCAL_SHORTCUTS].map((shortcut) => `shortcut-${shortcut.id}`),
