@@ -125,7 +125,13 @@ class HttpMessageTransport(
                     }
                     // A successful receipt still needs the transcript to replace the local bubble: an item tagged with
                     // this id, or (older hubs; Claude Code keeps its own id for the message) one with its words.
-                    val shown = transcriptEvidence(request, createdAt, allowTextMatch)
+                    val shown = try {
+                        transcriptEvidence(request, createdAt, allowTextMatch)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
                     return shown ?: MessageEvidence.Receipt(result)
                 }
             }

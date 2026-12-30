@@ -1615,6 +1615,343 @@ class OutboxMessageSenderTest {
         sender.close()
     }
 
+    @Test fun backgroundAutoReconcileSettlesPending202DeliveriesWithoutResending() = runTest {
+        data class Case(val id: String, val evidence: MessageEvidence, val expected: OutboxState)
+        for (c in listOf(
+            Case("accepted", MessageEvidence.Receipt(MessageTransportResult.Accepted), OutboxState.Sent),
+            Case("shown", MessageEvidence.Shown, OutboxState.Shown),
+            Case("held", MessageEvidence.Receipt(MessageTransportResult.Held), OutboxState.Held),
+        )) {
+            val store = MemoryOutboxStore()
+            val transport = FakeTransport(online = true, supportsClientOps = true)
+            val sender = OutboxMessageSender(
+                scope,
+                store,
+                transport,
+                backgroundScope,
+                reviewTimeoutMillis = 30_000,
+                reconciliationTimeoutMillis = 3_000,
+                reconcilePollIntervalsMillis = listOf(2_000L, 4_000L, 6_000L),
+            )
+            runCurrent()
+            // Initial POST + one deduplicated immediate retry both return 202 pending (NoReceipt) -> Unknown.
+            transport.answers += MessageTransportResult.NoReceipt
+            transport.answers += MessageTransportResult.NoReceipt
+            sender.send(session, "cold start message", c.id)
+            runCurrent()
+            assertEquals(c.id, OutboxState.Unknown, store.state(c.id))
+            assertEquals(c.id, 2, transport.requests.size)
+            assertTrue(c.id, transport.lookups.isEmpty())
+
+            // Poll #1 at +2s: op is still pending (null) -> stays Unknown, no extra POST.
+            advanceTimeBy(2_000)
+            runCurrent()
+            assertEquals(c.id, listOf(c.id), transport.lookups)
+            assertEquals(c.id, OutboxState.Unknown, store.state(c.id))
+            assertEquals(c.id, 2, transport.requests.size)
+
+            // Hub finishes delivering before Poll #2 at +6s (+4s backoff).
+            transport.evidence[c.id] = c.evidence
+            advanceTimeBy(3_999)
+            runCurrent()
+            assertEquals(c.id, 1, transport.lookups.size)
+            advanceTimeBy(1)
+            runCurrent()
+            assertEquals(c.id, c.expected, store.state(c.id))
+            assertEquals(c.id, 2, transport.lookups.size)
+            assertEquals("${c.id} background polling must never re-POST", 2, transport.requests.size)
+
+            // Deadline coroutine is cancelled once settled: advancing past reviewTimeoutMillis never polls again or escalates.
+            advanceTimeBy(30_000)
+            runCurrent()
+            assertEquals(c.id, c.expected, store.state(c.id))
+            assertEquals(c.id, 2, transport.lookups.size)
+            assertEquals(c.id, 2, transport.requests.size)
+            sender.close()
+        }
+    }
+
+    @Test fun backgroundAutoReconcileRunsFinalCheckBeforeEscalatingToNeedsConfirmation() = runTest {
+        // 1. Still unresolved at every poll and at the final check -> escalates to NeedsConfirmation with zero extra POSTs.
+        val store = MemoryOutboxStore()
+        val transport = FakeTransport(online = true, supportsClientOps = true)
+        val sender = OutboxMessageSender(
+            scope,
+            store,
+            transport,
+            backgroundScope,
+            reviewTimeoutMillis = 15_000,
+            reconciliationTimeoutMillis = 1_000,
+            reconcilePollIntervalsMillis = listOf(2_000L, 4_000L, 6_000L),
+        )
+        runCurrent()
+        transport.answers += MessageTransportResult.NoReceipt
+        transport.answers += MessageTransportResult.NoReceipt
+        sender.send(session, "still pending", "timeout-msg")
+        runCurrent()
+        assertEquals(OutboxState.Unknown, store.state("timeout-msg"))
+        assertEquals(2, transport.requests.size)
+
+        // Polls at 2s, 6s, 12s -> still Unknown before 15s deadline.
+        advanceTimeBy(14_999)
+        runCurrent()
+        assertEquals(3, transport.lookups.size)
+        assertEquals(OutboxState.Unknown, store.state("timeout-msg"))
+        assertEquals(2, transport.requests.size)
+
+        // At 15s: final read-only reconcile (#4) still returns null -> escalates to NeedsConfirmation.
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(4, transport.lookups.size)
+        assertEquals(OutboxState.NeedsConfirmation, store.state("timeout-msg"))
+        assertEquals(2, transport.requests.size)
+        sender.close()
+
+        // 2. Evidence lands right before the 15s deadline -> final check settles to Sent without ever showing NeedsConfirmation.
+        val lateStore = MemoryOutboxStore()
+        val lateTransport = FakeTransport(online = true, supportsClientOps = true)
+        val lateSender = OutboxMessageSender(
+            scope,
+            lateStore,
+            lateTransport,
+            backgroundScope,
+            reviewTimeoutMillis = 15_000,
+            reconciliationTimeoutMillis = 1_000,
+            reconcilePollIntervalsMillis = listOf(2_000L, 4_000L, 6_000L),
+        )
+        runCurrent()
+        lateTransport.answers += MessageTransportResult.NoReceipt
+        lateTransport.answers += MessageTransportResult.NoReceipt
+        lateSender.send(session, "late finish", "late-msg")
+        runCurrent()
+        advanceTimeBy(14_000)
+        runCurrent()
+        assertEquals(3, lateTransport.lookups.size)
+        assertEquals(OutboxState.Unknown, lateStore.state("late-msg"))
+
+        lateTransport.evidence["late-msg"] = MessageEvidence.Receipt(MessageTransportResult.Accepted)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(4, lateTransport.lookups.size)
+        assertEquals(OutboxState.Sent, lateStore.state("late-msg"))
+        assertFalse(lateStore.transitions.any { it.second == OutboxState.NeedsConfirmation })
+        assertEquals(2, lateTransport.requests.size)
+        lateSender.close()
+    }
+
+    @Test fun backgroundAutoReconcileHandlesNotDeliveredReceiptsWithOpRotation() = runTest {
+        val store = MemoryOutboxStore()
+        val transport = FakeTransport(online = true, supportsClientOps = true)
+        val sender = OutboxMessageSender(
+            scope,
+            store,
+            transport,
+            backgroundScope,
+            reviewTimeoutMillis = 30_000,
+            reconciliationTimeoutMillis = 1_000,
+            reconcilePollIntervalsMillis = listOf(2_000L),
+        )
+        runCurrent()
+        transport.answers += MessageTransportResult.NoReceipt
+        transport.answers += MessageTransportResult.NoReceipt
+        sender.send(session, "retryable failure", "retryable-none")
+        runCurrent()
+        assertEquals(OutboxState.Unknown, store.state("retryable-none"))
+        val originalOpId = store.entries.value.single { it.clientMessageId == "retryable-none" }.operationId
+
+        // Reconcile learns the op ended with delivered="none" and retryable=true -> rotates opId and waits via stall loop.
+        transport.evidence["retryable-none"] = MessageEvidence.Receipt(
+            MessageTransportResult.HubError("assistant_offline", "none", "restarting", retryable = true),
+        )
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(OutboxState.WaitingForNetwork, store.state("retryable-none"))
+        val rotatedOpId = store.entries.value.single { it.clientMessageId == "retryable-none" }.operationId
+        assertTrue("retryable delivered=none receipt must rotate opId", rotatedOpId != originalOpId)
+        assertEquals(2, transport.requests.size)
+
+        // Stall loop retries cleanly under the rotated opId at +10s.
+        transport.evidence.remove("retryable-none")
+        transport.answers += MessageTransportResult.Accepted
+        advanceTimeBy(10_000)
+        runCurrent()
+        assertEquals(OutboxState.Sent, store.state("retryable-none"))
+        assertEquals(3, transport.requests.size)
+        assertEquals(rotatedOpId, transport.requests.last().opId)
+        sender.close()
+    }
+
+    @Test fun backgroundAutoReconcilePausesWhileOfflineAndResumesWhenOnline() = runTest {
+        val store = MemoryOutboxStore()
+        val transport = FakeTransport(online = false, supportsClientOps = false)
+        store.enqueue(OutboxEntry("offline-msg", session, "waiting offline", state = OutboxState.Unknown, createdAt = 100))
+        val sender = OutboxMessageSender(
+            scope,
+            store,
+            transport,
+            backgroundScope,
+            reviewTimeoutMillis = 30_000,
+            reconciliationTimeoutMillis = 1_000,
+            reconcilePollIntervalsMillis = listOf(2_000L, 4_000L),
+        )
+        runCurrent()
+
+        // Offline across multiple poll intervals -> zero reconcile calls.
+        advanceTimeBy(12_000)
+        runCurrent()
+        assertTrue("offline sender must not spin reconcile polls", transport.lookups.isEmpty())
+        assertEquals(OutboxState.Unknown, store.state("offline-msg"))
+
+        // Back online: drain runs catch-up reconcile (still null), then background poll settles it at +2s.
+        transport.readyToSend.value = true
+        runCurrent()
+        assertEquals(1, transport.lookups.size)
+        assertEquals(OutboxState.Unknown, store.state("offline-msg"))
+
+        transport.evidence["offline-msg"] = MessageEvidence.Shown
+        advanceTimeBy(2_000)
+        runCurrent()
+        assertEquals(2, transport.lookups.size)
+        assertEquals(OutboxState.Shown, store.state("offline-msg"))
+        assertTrue(transport.requests.isEmpty())
+        sender.close()
+    }
+
+    @Test fun backgroundAutoReconcileDoesNotClobberActiveComposerRetry() = runTest {
+        val store = MemoryOutboxStore()
+        val lookupStarted = CompletableDeferred<Unit>()
+        val finishLookup = CompletableDeferred<MessageEvidence?>()
+        val transport = object : MessageTransport {
+            override val readyToSend = MutableStateFlow(true)
+            override val supportsClientOps = true
+            override suspend fun reconcile(request: MessageRequest, createdAt: Long, allowTextMatch: Boolean): MessageEvidence? {
+                lookupStarted.complete(Unit)
+                return finishLookup.await()
+            }
+            override suspend fun send(request: MessageRequest): MessageTransportResult = error("Unexpected automatic resend")
+        }
+        val sender = OutboxMessageSender(
+            scope,
+            store,
+            transport,
+            backgroundScope,
+            reviewTimeoutMillis = 10_000,
+            reconciliationTimeoutMillis = 5_000,
+            reconcilePollIntervalsMillis = listOf(1_000L),
+        )
+        runCurrent()
+        // Enqueue after startup drain so only the background review poll invokes transport.reconcile().
+        store.enqueue(OutboxEntry("composer-msg", session, "hello", state = OutboxState.Unknown, createdAt = 100))
+        runCurrent()
+        assertFalse(lookupStarted.isCompleted)
+
+        // Wait for background poll #1 at +1s to move the row into Verifying and suspend inside transport.reconcile().
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertTrue(lookupStarted.isCompleted)
+        assertEquals(OutboxState.Verifying, store.state("composer-msg"))
+
+        // User initiates manual composer retry while the background poll is in flight.
+        sender.beginComposerRetry("composer-msg", "manual-op")
+        assertEquals(OutboxState.Sending, store.state("composer-msg"))
+        assertEquals("manual-op", store.entries.value.single().operationId)
+
+        // Stale background poll finishes with a non-delivered receipt: must not overwrite Sending or manual-op.
+        finishLookup.complete(MessageEvidence.Receipt(MessageTransportResult.HubError("input_draft", "none", retryable = false)))
+        runCurrent()
+        assertEquals(OutboxState.Sending, store.state("composer-msg"))
+        assertEquals("manual-op", store.entries.value.single().operationId)
+
+        // Even past the original review deadline, the active composer operation remains intact and completes cleanly.
+        advanceTimeBy(15_000)
+        runCurrent()
+        assertEquals(OutboxState.Sending, store.state("composer-msg"))
+        assertEquals("manual-op", store.entries.value.single().operationId)
+        sender.recordComposerDelivery("composer-msg", ComposerDelivery(DeliveryState.Sent), "manual-op", MessageTransportResult.Accepted)
+        assertEquals(OutboxState.Sent, store.state("composer-msg"))
+        sender.close()
+    }
+
+    @Test fun boundedReconcileModelPreservesOwnershipAndOperationInvariants() = runTest {
+        val outcomes = listOf<MessageEvidence?>(
+            null,
+            MessageEvidence.Receipt(MessageTransportResult.NoReceipt),
+            MessageEvidence.Receipt(MessageTransportResult.HubError("assistant_offline", "none", retryable = true)),
+            MessageEvidence.Receipt(MessageTransportResult.Accepted),
+            MessageEvidence.Shown,
+        )
+        repeat(outcomes.size * 3) { iteration ->
+            val store = MemoryOutboxStore()
+            val lookupStarted = CompletableDeferred<Unit>()
+            val finishLookup = CompletableDeferred<MessageEvidence?>()
+            val transport = object : MessageTransport {
+                override val readyToSend = MutableStateFlow(true)
+                override val supportsClientOps = true
+                override suspend fun reconcile(request: MessageRequest, createdAt: Long, allowTextMatch: Boolean): MessageEvidence? {
+                    lookupStarted.complete(Unit)
+                    return finishLookup.await()
+                }
+                override suspend fun send(request: MessageRequest): MessageTransportResult = error("Unexpected automatic resend")
+            }
+            val sender = OutboxMessageSender(
+                scope, store, transport, backgroundScope,
+                reviewTimeoutMillis = 60_000,
+                reconciliationTimeoutMillis = 5_000,
+                reconcilePollIntervalsMillis = listOf(1_000L),
+            )
+            runCurrent()
+            store.enqueue(OutboxEntry("seeded-msg", session, "hello", state = OutboxState.Unknown, createdAt = 100))
+            runCurrent()
+            advanceTimeBy(1_000)
+            runCurrent()
+            assertTrue(lookupStarted.isCompleted)
+
+            val outcome = outcomes[iteration % outcomes.size]
+            when ((iteration / outcomes.size) % 3) {
+                1 -> {
+                    val manualOp = "manual-$iteration"
+                    sender.beginComposerRetry("seeded-msg", manualOp)
+                    finishLookup.complete(outcome)
+                    runCurrent()
+                    val stale = store.entries.value.single()
+                    assertEquals(OutboxState.Sending, stale.state)
+                    assertEquals(manualOp, stale.operationId)
+                    sender.recordComposerDelivery(
+                        "seeded-msg", ComposerDelivery(DeliveryState.Unknown), manualOp, MessageTransportResult.NoReceipt,
+                    )
+                    val completed = store.entries.value.single()
+                    assertEquals(OutboxState.Unknown, completed.state)
+                    assertEquals(manualOp, completed.operationId)
+                }
+                2 -> {
+                    assertTrue(sender.discard("seeded-msg"))
+                    finishLookup.complete(outcome)
+                    runCurrent()
+                    assertEquals(OutboxState.Cancelled, store.state("seeded-msg"))
+                }
+                else -> {
+                    finishLookup.complete(outcome)
+                    runCurrent()
+                    val current = store.entries.value.single()
+                    when (outcome) {
+                        MessageEvidence.Shown -> assertEquals(OutboxState.Shown, current.state)
+                        is MessageEvidence.Receipt if outcome.result == MessageTransportResult.Accepted ->
+                            assertEquals(OutboxState.Sent, current.state)
+                        is MessageEvidence.Receipt if outcome.result is MessageTransportResult.HubError -> {
+                            assertEquals(OutboxState.WaitingForNetwork, current.state)
+                            assertTrue(current.operationId != "seeded-msg")
+                        }
+                        else -> {
+                            assertEquals(OutboxState.Unknown, current.state)
+                            assertEquals("seeded-msg", current.operationId)
+                        }
+                    }
+                }
+            }
+            sender.close()
+        }
+    }
+
     private class GraceFakeTransport(
         online: Boolean,
         var graceMillis: Long = 0L,

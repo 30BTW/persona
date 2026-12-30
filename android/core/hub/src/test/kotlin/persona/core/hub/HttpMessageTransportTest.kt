@@ -358,6 +358,16 @@ class HttpMessageTransportTest {
                     responses.send(MockResponse().setBody("""{"items":[]}"""))
                     assertNull(transport.reconcile(message, 0))
                     repeat(2) { withTimeout(5000) { requests.receive() } }
+
+                    // 8. Authoritative done/200 receipt survives a transient /items read failure.
+                    val okBody = Base64.getEncoder().encodeToString("""{"ok":true}""".toByteArray())
+                    responses.send(MockResponse().setBody("""{"state":"done","result":{"status":200,"body":"$okBody"}}"""))
+                    responses.send(MockResponse().setResponseCode(503))
+                    assertEquals(
+                        MessageEvidence.Receipt(MessageTransportResult.Accepted),
+                        transport.reconcile(message, 0),
+                    )
+                    repeat(2) { withTimeout(5000) { requests.receive() } }
                 } finally { jobs.cancel() }
             }
         }
