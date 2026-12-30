@@ -9,7 +9,10 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-const supervisionFinishBareTool = "supervision_finish"
+const (
+	supervisionFinishBareTool = "supervision_finish"
+	interactionAnswerBareTool = "interaction_answer"
+)
 
 // isSilentFinishTailNoise reports only the known Gemini trailing empty-reply
 // / generation-error shapes that a completed silent supervision_finish round can
@@ -42,7 +45,7 @@ func silentFinishDisposition(toolName string, toolArgs json.RawMessage, output s
 		}
 		return "invalid"
 	}
-	if bare != supervisionFinishBareTool {
+	if bare != supervisionFinishBareTool && bare != interactionAnswerBareTool {
 		return ""
 	}
 	body := strings.TrimSpace(agyToolOutput(output))
@@ -60,10 +63,10 @@ func silentFinishDisposition(toolName string, toolArgs json.RawMessage, output s
 	if receipt.Visibility == "user" {
 		return "user"
 	}
+	if receipt.Noop || receipt.Downgraded {
+		return "invalid"
+	}
 	if receipt.Visibility == "silent" {
-		if receipt.Noop || receipt.Downgraded {
-			return "invalid"
-		}
 		return "silent"
 	}
 	return ""

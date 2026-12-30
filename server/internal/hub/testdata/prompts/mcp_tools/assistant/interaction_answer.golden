@@ -1,6 +1,6 @@
 {
   "name": "interaction_answer",
-  "description": "Answer a routed card as supervisor/internal reviewer (including routed internal assistant cards; never your own or a non-routed assistant card). Use wake-up IDs; maintenance session_id may be empty. Prefer answer_items (not with legacy answers). Each exact question takes options: one offered label (single-choice), several (multi-select), one terminal label/number, or one free-text answer if optionless. Permissions/plans use allow and reason. Answers become task decisions. Secrets/forms, outward messages, spending, irreversible and trust/Bypass approvals need the owner (ask_escalate for tasks).",
+  "description": "Answer a routed card (including routed internal assistant cards; never your own or a non-routed assistant card). Use wake-up IDs (maintenance session_id may be empty). Prefer answer_items over answers: exact question with label(s), terminal choice, or free text if optionless. Permissions/plans use allow and reason (saved as task decisions). Owner handles secrets, outward sends, spending, irreversible and trust/Bypass approvals (ask_escalate). Set finish_silent=true to also close supervision silently.",
   "input_schema": {
     "type": "object",
     "required": [
@@ -11,15 +11,15 @@
     "properties": {
       "machine": {
         "type": "string",
-        "description": "id/name from agents_list"
+        "description": "from agents_list"
       },
       "session_id": {
         "type": "string",
-        "description": "session id or 8-char prefix"
+        "description": "id or 8-char prefix"
       },
       "interaction_id": {
         "type": "string",
-        "description": "waiting id from agents_list"
+        "description": "card id"
       },
       "answer_items": {
         "type": "array",
@@ -46,15 +46,23 @@
       },
       "answers": {
         "type": "object",
-        "description": "legacy question→label(s) or free text; never with answer_items"
+        "description": "legacy; never with answer_items"
       },
       "allow": {
         "type": "boolean",
-        "description": "permission/plan: true allows, false denies"
+        "description": "allow/deny permission/plan"
       },
       "reason": {
         "type": "string",
-        "description": "why; saved as task decision"
+        "description": "saved as task decision"
+      },
+      "finish_silent": {
+        "type": "boolean",
+        "description": "also close supervision silently"
+      },
+      "finish_summary": {
+        "type": "string",
+        "description": "silent summary (defaults to reason)"
       }
     }
   }

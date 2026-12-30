@@ -79,6 +79,12 @@ func (w *Work) called(name string, input json.RawMessage) {
 		}
 		_ = json.Unmarshal(input, &in)
 		w.silent = in.Visibility == "silent"
+	case "interaction_answer":
+		var in struct {
+			FinishSilent bool `json:"finish_silent"`
+		}
+		_ = json.Unmarshal(input, &in)
+		w.replied, w.silent = false, in.FinishSilent
 	case "schedule_run_quiet":
 		w.silent = true
 	default:

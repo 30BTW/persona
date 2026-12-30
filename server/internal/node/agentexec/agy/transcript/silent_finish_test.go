@@ -369,3 +369,43 @@ func TestSilentFinishRecognizesDefaultAPIAndCallMCPTool(t *testing.T) {
 		})
 	}
 }
+
+func TestAtomicInteractionAnswerSilentFinishParser(t *testing.T) {
+	t.Run("silent receipt suppresses trailing generation error", func(t *testing.T) {
+		raw := strings.Join([]string{
+			`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-21T11:20:03Z","content":"routed card"}`,
+			`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-21T11:20:04Z","tool_calls":[{"name":"mcp_persona_interaction_answer","args":{"interaction_id":"ix1","allow":true,"reason":"safe","finish_silent":true}}]}`,
+			`{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-12-21T11:20:08Z","content":"{\"level\":\"triage\",\"result\":\"Allowed.\",\"summary\":\"safe\",\"visibility\":\"silent\"}"}`,
+			`{"step_index":3,"type":"PLANNER_RESPONSE","status":"ERROR","error":"response encountered a generation error","created_at":"2026-12-21T11:20:09Z"}`,
+		}, "\n") + "\n"
+		steps, _ := agytranscript.ParseSteps([]byte(raw), "conv-ia-silent")
+		turn := agytranscript.SummarizeTurn(steps)
+		if turn.TurnError() != "" || turn.TurnErrorKind() != "" {
+			t.Fatalf("expected tail noise suppressed, got turn_error=%q kind=%q", turn.TurnError(), turn.TurnErrorKind())
+		}
+	})
+
+	for _, tc := range []struct {
+		name    string
+		content string
+	}{
+		{"promoted", `{"visibility":"user","noop":true,"downgraded":true,"result":"Allowed."}`},
+		{"noop", `{"ok":true,"noop":true,"result":"Allowed."}`},
+		{"finish_error", `{"ok":true,"noop":true,"finish_error":"expired","result":"Allowed."}`},
+		{"plain_text", `Allowed; delivered.`},
+	} {
+		t.Run(tc.name+" preserves trailing generation error", func(t *testing.T) {
+			raw := strings.Join([]string{
+				`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","created_at":"2026-12-21T11:20:03Z","content":"routed card"}`,
+				`{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-21T11:20:04Z","tool_calls":[{"name":"mcp_persona_interaction_answer","args":{"interaction_id":"ix1","allow":true,"reason":"safe","finish_silent":true}}]}`,
+				`{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-12-21T11:20:08Z","content":` + strconv.Quote(tc.content) + `}`,
+				`{"step_index":3,"type":"PLANNER_RESPONSE","status":"ERROR","error":"response encountered a generation error","created_at":"2026-12-21T11:20:09Z"}`,
+			}, "\n") + "\n"
+			steps, _ := agytranscript.ParseSteps([]byte(raw), "conv-ia-"+tc.name)
+			turn := agytranscript.SummarizeTurn(steps)
+			if !strings.Contains(turn.TurnError(), "generation error") {
+				t.Fatalf("%s must preserve generation error, got %q", tc.name, turn.TurnError())
+			}
+		})
+	}
+}

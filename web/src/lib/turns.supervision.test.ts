@@ -428,4 +428,38 @@ describe("supervision rounds", () => {
     });
     expect(withErr.some((l) => l.kind === "apiError")).toBe(true);
   });
+
+  it("folds trailing generation errors for atomic silent interaction_answer and keeps promoted/noop/plain fail-visible", () => {
+    const detachOpts = { background: true, main: true, pushGrading: true, detachBackground: true } as const;
+    const answer = call(2, "mcp__persona__interaction_answer", {
+      interaction_id: "ix1", allow: true, reason: "Safe git status", finish_silent: true,
+    });
+    const genErr: Item = {
+      id: "e4#0", seq: 4, role: "assistant", kind: "text", ts: "2026-12-21T11:20:09Z",
+      text: "API Error: response encountered a generation error", is_error: true,
+    };
+
+    const silentReceipt = JSON.stringify({
+      result: "Allowed.", visibility: "silent", level: "triage", summary: "Safe git status", hint: "Output one short closing sentence.",
+    });
+    const folded = chatLines([user(1), answer, result(3, answer, silentReceipt), genErr], detachOpts);
+    expect(folded.some((l) => l.kind === "apiError")).toBe(false);
+    expect(folded[0]?.kind).toBe("supervision");
+    const withErr = withSessionTurnError(folded, {
+      turn_error: "response encountered a generation error",
+      turn_error_kind: "transient",
+    });
+    expect(withErr.some((l) => l.kind === "apiError")).toBe(false);
+
+    for (const badReceipt of [
+      JSON.stringify({ result: "Allowed.", visibility: "user", noop: true, downgraded: true, summary: "Promoted" }),
+      JSON.stringify({ result: "Allowed.", ok: true, noop: true, message: "Not active" }),
+      JSON.stringify({ result: "Allowed.", ok: true, noop: true, finish_error: "hold expired" }),
+      "Allowed; delivered.",
+    ]) {
+      const visible = chatLines([user(1), answer, result(3, answer, badReceipt), genErr], detachOpts);
+      expect(visible.some((l) => l.kind === "apiError")).toBe(true);
+      expect(visible.some((l) => l.kind === "supervision")).toBe(false);
+    }
+  });
 });

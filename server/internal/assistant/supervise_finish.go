@@ -4,10 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/db"
@@ -170,16 +167,9 @@ func (s *Service) quietInternalAcceptedReview(ctx context.Context, todoID string
 // toolSupervisionFinish records the caller's disposition in its persisted MCP result.
 // The transcript remains intact; clients fold the entire triage turn, not just its input.
 func (s *Service) toolSupervisionFinish(ctx context.Context, self string, args json.RawMessage) (string, error) {
-	var a struct {
-		Visibility string `json:"visibility"`
-		Summary    string `json:"summary"`
-	}
-	if err := json.Unmarshal(args, &a); err != nil {
+	visibility, summary, err := supervisepure.ParseFinishArgs(args)
+	if err != nil {
 		return "", err
-	}
-	a.Summary = strings.TrimSpace(a.Summary)
-	if (a.Visibility != "silent" && a.Visibility != "user") || a.Summary == "" || utf8.RuneCountInString(a.Summary) > 1000 {
-		return "", errors.New("visibility must be silent or user, with a summary of 1–1000 characters")
 	}
 	key, b := s.supervisionHoldKey(ctx, self), &s.supervise
 	b.mu.Lock()
@@ -256,20 +246,20 @@ func (s *Service) toolSupervisionFinish(ctx context.Context, self string, args j
 			}
 		}
 	}
-	if !hold.active(time.Now()) || a.Visibility == "silent" && hold.Visible {
+	if !hold.active(time.Now()) || visibility == "silent" && hold.Visible {
 		if endedUncertain.active(now) {
 			b.retirements.Unlock(&b.mu)
 			return "", supervisepure.ErrFinishInactive
 		}
-		if a.Visibility == "silent" && hold.active(recheckNow) && hold.Visible {
+		if visibility == "silent" && hold.active(recheckNow) && hold.Visible {
 			b.retirements.Unlock(&b.mu)
-			return supervisepure.PromotedSilentFinishReceipt(a.Summary)
+			return supervisepure.PromotedSilentFinishReceipt(summary)
 		}
 		b.retirements.Unlock(&b.mu)
 		return supervisepure.FinishRefusal(!initialHold.At.IsZero(), initialHold.active(now), hasPending || activeCount > 0, needCheck, readOK)
 	}
 	level := "triage"
-	if a.Visibility == "user" {
+	if visibility == "user" {
 		level = "user"
 		if err := s.promoteSupervisionLockedForRelay(ctx, key, matchedRelayID); err != nil {
 			b.retirements.Unlock(&b.mu)
@@ -280,5 +270,5 @@ func (s *Service) toolSupervisionFinish(ctx context.Context, self string, args j
 		return "", err
 	}
 	b.retirements.Unlock(&b.mu)
-	return supervisepure.FinishReceipt(a.Visibility, a.Summary, level)
+	return supervisepure.FinishReceipt(visibility, summary, level)
 }

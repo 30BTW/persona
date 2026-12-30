@@ -1241,8 +1241,8 @@ function supervisionDisposition(
       if (strictDetach ? !strictInternalEscalate(result) : (!result || receiptOf(result)?.background !== true)) return "user";
       continue;
     }
-    if (!result || name !== "task_review" && name !== "supervision_finish") continue;
-    let receipt: { background?: boolean; visibility?: string } | undefined;
+    if (!result || name !== "task_review" && name !== "supervision_finish" && name !== "interaction_answer") continue;
+    let receipt: { background?: boolean; visibility?: string; noop?: boolean; downgraded?: boolean } | undefined;
     try { receipt = JSON.parse(stripToolResultTimestampHeaders(result.text ?? "")); } catch { /* Legacy receipts carry no flags. */ }
     if (name === "task_review") {
       // A server clip marks large arguments with zz_persona_clipped while leaving stored.complete/full_size empty
@@ -1255,7 +1255,7 @@ function supervisionDisposition(
       if ((verdict === "parked" || verdict === "rework" || strictDetach) && taskReviewEscalatedToOwner(result)) return "user";
     } else {
       if (receipt?.visibility === "user") return "user";
-      silent ||= receipt?.visibility === "silent";
+      if (receipt?.noop !== true && receipt?.downgraded !== true) silent ||= receipt?.visibility === "silent";
     }
   }
   return silent ? "silent" : undefined;
@@ -1310,7 +1310,7 @@ function lastSilentFinishSeq(ordered: readonly Item[], results: ReadonlyMap<stri
     const use = useByResultId.get(it.id);
     if (use) {
       const { bareName } = readPersonaToolCall(use);
-      if (bareName === "supervision_finish") {
+      if (bareName === "supervision_finish" || bareName === "interaction_answer") {
         try {
           const receipt = JSON.parse(stripToolResultTimestampHeaders(it.text ?? "")) as { visibility?: string; noop?: boolean; downgraded?: boolean };
           if (receipt?.noop === true || receipt?.downgraded === true) return -1;
@@ -1369,7 +1369,7 @@ function hasCompletedSilentFinishLine(line: ChatLine): boolean {
       if (step.kind !== "tool") continue;
       if (!step.result || step.result.is_error) return false;
       const { bareName } = readPersonaToolCall(step.use);
-      if (bareName === "supervision_finish") {
+      if (bareName === "supervision_finish" || bareName === "interaction_answer") {
         try {
           const receipt = JSON.parse(stripToolResultTimestampHeaders(step.result.text ?? "")) as { visibility?: string; noop?: boolean; downgraded?: boolean };
           if (receipt?.visibility === "user" || receipt?.noop === true || receipt?.downgraded === true) return false;
@@ -1729,7 +1729,8 @@ function turnLines(t: Turn, live: boolean, results?: ReadonlyMap<string, Item>, 
         const { bareName, input } = readPersonaToolCall(step.use);
         // An in-flight silent supervision finish still owns the turn (no empty-response fallback yet). This is the
         // origin/main behavior for every turn.
-        if (!step.result) return bareName === "supervision_finish" && input?.visibility === "silent";
+        if (!step.result) return bareName === "supervision_finish" && input?.visibility === "silent" ||
+          bareName === "interaction_answer" && input?.finish_silent === true;
         // The successful silent review-tool completion exemption is limited to routed internal card-review turns so a
         // normal user question that only calls a review tool keeps its original No-response/Retry outcome. An explicit
         // no-op supervision_finish receipt records no disposition, so it must not take the exemption either.

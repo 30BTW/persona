@@ -99,12 +99,17 @@ func ReceiptApplies(name, verdict string, close bool) bool {
 
 // ReceiptAppliesArgs parses a tool call's JSON arguments and applies ReceiptApplies. It is the
 // pure, table-tested argument boundary so the root defer needs no encoding/json import.
+// An atomic interaction_answer with finish_silent=true closes the round like supervision_finish.
 func ReceiptAppliesArgs(name string, args []byte) bool {
 	var a struct {
-		Verdict string `json:"verdict"`
-		Close   bool   `json:"close"`
+		Verdict      string `json:"verdict"`
+		Close        bool   `json:"close"`
+		FinishSilent bool   `json:"finish_silent"`
 	}
 	_ = json.Unmarshal(args, &a)
+	if name == "interaction_answer" {
+		return a.FinishSilent
+	}
 	return ReceiptApplies(name, a.Verdict, a.Close)
 }
 

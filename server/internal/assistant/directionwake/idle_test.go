@@ -213,6 +213,8 @@ func TestReceiptAppliesArgs(t *testing.T) {
 		{"needs_user json", "task_review", `{"verdict":"needs_user"}`, false},
 		{"close archive", "agent_archive", `{"close":true}`, true},
 		{"plain archive", "agent_archive", `{"close":false}`, false},
+		{"atomic silent interaction_answer", "interaction_answer", `{"allow":true,"finish_silent":true}`, true},
+		{"plain interaction_answer excluded", "interaction_answer", `{"allow":true}`, false},
 		{"malformed args are non-trigger", "task_review", `{not json`, false},
 		{"nil args", "todo_complete", ``, true},
 	} {

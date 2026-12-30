@@ -33,7 +33,7 @@ export interface TurnEnd {
 }
 
 const STOP_REASONS = new Set(["end_turn", "max_tokens", "max_turn_requests", "refusal"]);
-const FINISH = "mcp__persona__supervision_finish", QUIET = "mcp__persona__schedule_run_quiet";
+const FINISH = "mcp__persona__supervision_finish", QUIET = "mcp__persona__schedule_run_quiet", ANSWER = "mcp__persona__interaction_answer";
 
 function scanWork(steps: readonly EndStep[]) {
   let reply = 0, tools = 0, tr = 0, open = true, quiet = false, last = "", user = false;
@@ -46,8 +46,9 @@ function scanWork(steps: readonly EndStep[]) {
     }
     tools += calls.length;
     if (!open) continue;
-    const names = calls.map(call => { const { name, args } = (call ?? {}) as { name?: string; args?: unknown }; return mapToolCall(name, args).toolName; });
-    quiet ||= names.includes(QUIET);
+    const mapped = calls.map(call => { const { name, args } = (call ?? {}) as { name?: string; args?: unknown }; return mapToolCall(name, args); });
+    const names = mapped.map(m => m.toolName);
+    quiet ||= names.includes(QUIET) || mapped.some(m => m.toolName === ANSWER && (m.toolInput as { finish_silent?: unknown } | undefined)?.finish_silent === true);
     open = type !== "USER_INPUT" && names.every(name => name === FINISH || name === QUIET);
     if (open && !reply && planner && typeof step.content === "string") reply = [...step.content.trim()].length;
   }

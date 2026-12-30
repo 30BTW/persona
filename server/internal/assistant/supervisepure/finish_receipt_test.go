@@ -2,6 +2,7 @@ package supervisepure
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -159,6 +160,152 @@ func TestBackgroundToolProgressOtherTools(t *testing.T) {
 			if BackgroundToolProgress(tool, `{"visibility":"user"}`) {
 				t.Fatalf("%q credited", tool)
 			}
+		}
+	})
+}
+
+func TestAttachFinishResultAndIsSilentFinishReceipt(t *testing.T) {
+	silent, err := FinishReceipt("silent", "Approved git status.", "triage")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := AttachFinishResult(silent, "Allowed; delivered.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asStrings map[string]string
+	if err := json.Unmarshal([]byte(merged), &asStrings); err != nil {
+		t.Fatalf("merged silent receipt must remain string-valued JSON: %v (%s)", err, merged)
+	}
+	if asStrings["result"] != "Allowed; delivered." || asStrings["visibility"] != "silent" || asStrings["summary"] != "Approved git status." || asStrings["hint"] != SilentFinishClosingHint {
+		t.Fatalf("unexpected merged silent receipt: %+v", asStrings)
+	}
+	if !IsSilentFinishReceipt(merged) {
+		t.Fatalf("expected merged silent receipt to satisfy IsSilentFinishReceipt: %s", merged)
+	}
+
+	promoted, err := PromotedSilentFinishReceipt("Already notified owner.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergedPromoted, err := AttachFinishResult(promoted, "Allowed; delivered.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if IsSilentFinishReceipt(mergedPromoted) {
+		t.Fatalf("promoted receipt must not be silent: %s", mergedPromoted)
+	}
+
+	noop, err := FinishRefusal(false, false, false, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mergedNoop, err := AttachFinishResult(noop, "Allowed; delivered.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if IsSilentFinishReceipt(mergedNoop) {
+		t.Fatalf("noop receipt must not be silent: %s", mergedNoop)
+	}
+
+	mergedErr, err := AttachFinishResult("", "Allowed; delivered.", errors.New("hold expired"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errObj map[string]any
+	if err := json.Unmarshal([]byte(mergedErr), &errObj); err != nil {
+		t.Fatal(err)
+	}
+	if errObj["result"] != "Allowed; delivered." || errObj["ok"] != true || errObj["noop"] != true || errObj["finish_error"] != "hold expired" {
+		t.Fatalf("unexpected finish_error receipt: %+v", errObj)
+	}
+	if _, hasVis := errObj["visibility"]; hasVis || IsSilentFinishReceipt(mergedErr) {
+		t.Fatalf("finish_error receipt must stay fail-visible: %s", mergedErr)
+	}
+	if IsSilentFinishReceipt("Allowed; delivered.") {
+		t.Fatalf("plain-text interaction_answer must not be silent")
+	}
+}
+
+func TestParseFinishArgsAndRunWithSilentFinish(t *testing.T) {
+	if vis, sum, err := ParseFinishArgs(json.RawMessage(`{"visibility":"silent","summary":"  ok  "}`)); err != nil || vis != "silent" || sum != "ok" {
+		t.Fatalf("ParseFinishArgs valid: vis=%q sum=%q err=%v", vis, sum, err)
+	}
+	if _, _, err := ParseFinishArgs(json.RawMessage(`{"visibility":"other","summary":"ok"}`)); err == nil {
+		t.Fatal("expected error for invalid visibility")
+	}
+	if _, _, err := ParseFinishArgs(json.RawMessage(`{"visibility":"silent","summary":""}`)); err == nil {
+		t.Fatal("expected error for empty summary")
+	}
+
+	t.Run("oversized finish_summary fails before running primary tool", func(t *testing.T) {
+		ran := false
+		raw, _ := json.Marshal(map[string]any{"finish_silent": true, "finish_summary": strings.Repeat("a", 1001)})
+		if _, err := RunWithSilentFinish(raw, func() (string, error) { ran = true; return "ok", nil }, func(json.RawMessage) (string, error) {
+			t.Fatal("finish should not run")
+			return "", nil
+		}); err == nil || ran {
+			t.Fatalf("expected error before run, ran=%v err=%v", ran, err)
+		}
+	})
+
+	t.Run("failed primary tool never invokes finish", func(t *testing.T) {
+		wantErr := errors.New("not found")
+		_, err := RunWithSilentFinish(json.RawMessage(`{"finish_silent":true,"finish_summary":"x"}`),
+			func() (string, error) { return "", wantErr },
+			func(json.RawMessage) (string, error) { t.Fatal("finish must not run on error"); return "", nil })
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("got %v, want %v", err, wantErr)
+		}
+	})
+
+	t.Run("finish_silent omitted preserves plain output", func(t *testing.T) {
+		out, err := RunWithSilentFinish(json.RawMessage(`{"reason":"routine"}`),
+			func() (string, error) { return "Allowed; delivered.", nil },
+			func(json.RawMessage) (string, error) { t.Fatal("finish must not run"); return "", nil })
+		if err != nil || out != "Allowed; delivered." {
+			t.Fatalf("got (%q, %v)", out, err)
+		}
+	})
+
+	t.Run("summary falls back to reason then primary output", func(t *testing.T) {
+		var gotSummary string
+		out, err := RunWithSilentFinish(json.RawMessage(`{"finish_silent":true,"reason":"  Allowed check.  "}`),
+			func() (string, error) { return "Allowed; delivered.", nil },
+			func(f json.RawMessage) (string, error) {
+				vis, sum, err := ParseFinishArgs(f)
+				if err != nil || vis != "silent" {
+					t.Fatalf("bad finish args %s: %v", f, err)
+				}
+				gotSummary = sum
+				return FinishReceipt(vis, sum, "triage")
+			})
+		if err != nil || gotSummary != "Allowed check." || !IsSilentFinishReceipt(out) {
+			t.Fatalf("reason fallback failed: summary=%q out=%q err=%v", gotSummary, out, err)
+		}
+
+		gotSummary = ""
+		out, err = RunWithSilentFinish(json.RawMessage(`{"finish_silent":true}`),
+			func() (string, error) { return "Allowed;\n  delivered.", nil },
+			func(f json.RawMessage) (string, error) {
+				vis, sum, err := ParseFinishArgs(f)
+				if err != nil {
+					return "", err
+				}
+				gotSummary = sum
+				return FinishReceipt(vis, sum, "triage")
+			})
+		if err != nil || gotSummary != "Allowed; delivered." || !IsSilentFinishReceipt(out) {
+			t.Fatalf("output fallback failed: summary=%q out=%q err=%v", gotSummary, out, err)
+		}
+	})
+
+	t.Run("finish error keeps primary output as fail-visible noop", func(t *testing.T) {
+		out, err := RunWithSilentFinish(json.RawMessage(`{"finish_silent":true,"finish_summary":"ok"}`),
+			func() (string, error) { return "Allowed; delivered.", nil },
+			func(json.RawMessage) (string, error) { return "", ErrFinishExpired })
+		if err != nil || IsSilentFinishReceipt(out) || !strings.Contains(out, `"finish_error"`) || !strings.Contains(out, "Allowed; delivered.") {
+			t.Fatalf("expected fail-visible finish_error receipt, got (%q, %v)", out, err)
 		}
 	})
 }

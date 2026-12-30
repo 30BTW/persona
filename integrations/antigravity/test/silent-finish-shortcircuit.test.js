@@ -531,3 +531,36 @@ for (const [marker, { expectError, label }] of [
     assert.equal(received().filter((m) => m.method === 'session/cancel').length, 0)
   })
 }
+
+test('stepsToItems and transcriptStateEvidence fold trailing generation errors after atomic silent interaction_answer and preserve fail-visible boundaries', () => {
+  const answerCall = {
+    step_index: 1,
+    type: 'PLANNER_RESPONSE',
+    status: 'DONE',
+    created_at: '2026-12-21T11:20:04Z',
+    model: 'gemini-4-neon-medium',
+    tool_calls: [{ name: 'mcp_persona_interaction_answer', args: { interaction_id: 'ix1', allow: true, reason: 'Safe.', finish_silent: true } }],
+  }
+  const silentSteps = [
+    explicitInput(0, 'routed card'),
+    answerCall,
+    receiptStep(2, '{"level":"triage","result":"Allowed.","summary":"Safe.","visibility":"silent"}'),
+    generationErrorStep(3),
+  ]
+  const mappedSilent = stepsToItems(silentSteps)
+  assert.equal(mappedSilent.turnError, undefined)
+  assert.equal(mappedSilent.items.some((it) => typeof it.text === 'string' && it.text.includes('API Error')), false)
+  assert.equal(transcriptStateEvidence(silentSteps).last?.failed, false)
+
+  for (const [label, body] of [
+    ['promoted', '{"downgraded":true,"level":"user","noop":true,"result":"Allowed.","visibility":"user"}'],
+    ['noop', '{"noop":true,"ok":true,"result":"Allowed."}'],
+    ['finish_error', '{"finish_error":"hold expired","noop":true,"ok":true,"result":"Allowed."}'],
+    ['plain_text', 'Allowed; delivered.'],
+  ]) {
+    const steps = [explicitInput(0, 'routed card'), answerCall, receiptStep(2, body), generationErrorStep(3)]
+    const mapped = stepsToItems(steps)
+    assert.match(String(mapped.turnError?.turn_error || ''), /generation error/, `${label} must preserve trailing generation error`)
+    assert.equal(transcriptStateEvidence(steps).last?.failed, true, `${label} must stay failed`)
+  }
+})

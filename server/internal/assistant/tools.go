@@ -261,6 +261,9 @@ func (s *Service) runWithBackgroundProgress(ctx context.Context, call ToolCall, 
 	res, err := run()
 	if err == nil && supervisepure.BackgroundToolProgress(call.Name, res) {
 		s.noteBackgroundToolProgress(ctx, ref, call)
+		if call.Name == "interaction_answer" && supervisepure.IsSilentFinishReceipt(res) {
+			s.background.Progress(ref, "supervision_finish", "")
+		}
 	}
 	return res, err
 }
@@ -426,7 +429,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		})
 		return s.toolKB(ctx, name, args)
 	case "interaction_answer":
-		return s.toolInteractionAnswer(ctx, self, args)
+		return supervisepure.RunWithSilentFinish(args, func() (string, error) { return s.toolInteractionAnswer(ctx, self, args) }, func(f json.RawMessage) (string, error) { return s.toolSupervisionFinish(ctx, self, f) })
 	case "ask_escalate":
 		return s.toolAskEscalate(ctx, self, args) // ask_route.go
 	case "secret_run":

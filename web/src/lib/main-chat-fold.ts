@@ -420,6 +420,8 @@ function roundSignal(items: readonly Item[], results?: ReadonlyMap<string, Item>
     if (name === "notify_user") { if (strictDetach || !backgroundNewsNotice(input)) return "owner"; continue; }
     if (name === "supervision_finish") {
       if (input?.visibility === "user" || !result?.is_error && receiptOf(result ?? it)?.visibility === "user") return "owner";
+    } else if (name === "interaction_answer") {
+      if (result && !result.is_error && receiptOf(result)?.visibility === "user") return "owner";
     } else if (name === "task_review") {
       if (!input || isClippedObj(input)) return "owner";
       if (input.verdict === "needs_user") return "owner";
@@ -503,7 +505,8 @@ function silentFinishRecorded(items: readonly Item[], results?: ReadonlyMap<stri
   const reaction = silentReactionFinish(items, results);
   if (reaction >= 0) return reaction;
   return items.findLastIndex((it) => {
-    if (it.kind !== "tool_use" || readPersonaToolCall(it).bareName !== "supervision_finish") return false;
+    const bare = it.kind === "tool_use" ? readPersonaToolCall(it).bareName : undefined;
+    if (bare !== "supervision_finish" && bare !== "interaction_answer") return false;
     const res = pairedResult(it, results);
     const receipt = res && !res.is_error ? receiptOf(res) : undefined;
     return receipt?.visibility === "silent" && receipt.noop !== true && receipt.downgraded !== true;

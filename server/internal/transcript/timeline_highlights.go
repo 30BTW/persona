@@ -327,6 +327,8 @@ func extractToolResultHighlight(ev *highlightEvent, it proto.Item) {
 	if strings.HasPrefix(cleaned, "{") {
 		var obj struct {
 			Visibility  string `json:"visibility"`
+			Noop        bool   `json:"noop"`
+			Downgraded  bool   `json:"downgraded"`
 			Background  bool   `json:"background"`
 			Dismiss     bool   `json:"dismiss"`
 			Reason      string `json:"reason"`
@@ -343,7 +345,9 @@ func extractToolResultHighlight(ev *highlightEvent, it proto.Item) {
 		}
 		if json.Unmarshal([]byte(cleaned), &obj) == nil {
 			ev.isDecisionJSON = true
-			ev.supervisionFinishVis = obj.Visibility
+			if obj.Visibility == "user" || (obj.Visibility == "silent" && !obj.Noop && !obj.Downgraded) {
+				ev.supervisionFinishVis = obj.Visibility
+			}
 			ev.taskReviewBackground = obj.Background
 			if obj.Dismiss || obj.Cancel || obj.Cancelled || obj.Pending || obj.Remembered ||
 				obj.AutoStarted || obj.Defaulted ||
@@ -621,7 +625,7 @@ func evaluateTurnHighlights(turn []highlightEvent, origin string, pendingSet, st
 		switch use.supervisionTool {
 		case "notify_user", "ask_user", "urgent_call":
 			promoted = true
-		case "supervision_finish":
+		case "supervision_finish", "interaction_answer":
 			switch res.supervisionFinishVis {
 			case "user":
 				promoted = true

@@ -311,7 +311,7 @@ func metaGenericToolNeedsContent(name string) bool {
 	case "update_steps", "todo_write", "update_plan",
 		"invoke_subagent", "send_message", "manage_subagents",
 		"manage_task", "schedule", "run_workflow",
-		"supervision_finish", "message_react",
+		"supervision_finish", "interaction_answer", "message_react",
 		"call_mcp_tool", "persona_tool_call", "persona_call":
 		return true
 	default:

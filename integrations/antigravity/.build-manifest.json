@@ -6,7 +6,7 @@
   "typeDeclarations": {
     "src/types/queue-journal.d.ts": "94098d378d8fa382834abbc8f89ea2dfde11a1cbe1ac90d2b8d75dccd73da8fd",
     "src/types/runtime-sdk.d.ts": "060385527c318962793e4e1d2cc2e24001434390888a5c23d85f47db0c49b83b",
-    "src/types/turn-lifecycle-dependencies.d.ts": "6d38d9b24da80cf4989aff6f931667ec95488b214ceeb9edf86a4972333b255e"
+    "src/types/turn-lifecycle-dependencies.d.ts": "c941977dcd3dd155035a8ff4dc1de5d4a6cea98d149c7b1a11aeb8c270df52e2"
   },
   "files": {
     "src/acp.js": {
@@ -75,9 +75,9 @@
       "outSha256": "8698f96cfe51c7a5fc3e0c9ac9d961f8dd97654d9e8fd25f834ea7d13b14e3c8"
     },
     "src/map.js": {
-      "srcSha256": "8d5aff6c1d411bcd0bfa6ba3e0cd769f802c46630de7f9b5694f22c1da608ad9",
+      "srcSha256": "948a1c2cd38a2e3c73afb5e75f660a158ef62dba039c0b43b6745de024b3d6be",
       "out": "lib/map.js",
-      "outSha256": "ee57bf70a8605fd0f3e50383f6c17d606b2c65cf579e1d9a056915496fd9cda3"
+      "outSha256": "11a2d8dd4e493b920e35b5a59550b78ca365fbfa8f0cf9338556f435111874f4"
     },
     "src/media-guard.js": {
       "srcSha256": "7626077ba77083f1bebb910bc51a32697464a10218832ea1b96c0c6ef7d44946",
@@ -95,9 +95,9 @@
       "outSha256": "6f0f5fa4d531390c210797b2310f3fb6d74881538a46b62d6c4e10c11ca4bfca"
     },
     "src/navigation-prose.js": {
-      "srcSha256": "eb3656d193675c32e21a841a5c497b4d57d47d03d518632cf4f44018f8558d93",
+      "srcSha256": "9edb52e1c373bc92b00363280436edc9a74212b80b91694c0f5cd6666dca620b",
       "out": "lib/navigation-prose.js",
-      "outSha256": "46e52d9a883fb1fe6f382d4cf22f0ac1052955b173c15c67ebd089ad025d2a5e"
+      "outSha256": "73c298700536ae9a8f56ea4eae20379698f4b0326bb00bd7b46a65b74a78cf56"
     },
     "src/oauth-account.js": {
       "srcSha256": "540244d06ccff6147838c6ab41d27ef7aebe2ee87f13873b97a90a905521a925",
@@ -185,9 +185,9 @@
       "outSha256": "3de3d89b6e554bf478e09f01844954725b86cfae450a41adb608127e86ab3621"
     },
     "src/turn-end.ts": {
-      "srcSha256": "b7b21f3f1b41cdfaee9f48e23a811d4828904a47ce78e130b1b558373c10fdd6",
+      "srcSha256": "78570750f8783322b4ebed6c044e58cb5827c8798cf27e7cd2b5e91fdc8a5259",
       "out": "lib/turn-end.js",
-      "outSha256": "9938152a7975105edd6dd30b62290c5b3cc9ef7c49103f5a3266040511687011"
+      "outSha256": "986bcc86d6cb8c0826d92894535797ce81c0caafc5be9a64e0e1890ee56eb068"
     },
     "src/turn-lifecycle.ts": {
       "srcSha256": "571aa90dc2dd02a9dbf96743d65ec5d33f80a8ce17e44ddd9e21d50d8d707db4",

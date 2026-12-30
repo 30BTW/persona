@@ -100,4 +100,26 @@ describe("summarizeBackgroundRound", () => {
     expect(summarizeBackgroundRound(round([child], { live: true }))).toBeUndefined();
     expect(summarizeBackgroundRound(child)).toBeUndefined();
   });
+
+  it("extracts the audit summary from atomic silent interaction_answer without altering plain interaction_answer", () => {
+    const atomic = tool(
+      "mcp__persona__interaction_answer",
+      { interaction_id: "ix1", allow: true, reason: "Fallback reason", finish_silent: true },
+      { text: '{"result":"Allowed.","visibility":"silent","summary":"Approved read-only git status."}' },
+    );
+    expect(summarizeBackgroundRound(round([segment({ steps: [atomic] })]))).toEqual(words("Approved read-only git status."));
+
+    const atomicFallback = tool(
+      "interaction_answer",
+      { interaction_id: "ix1", allow: true, reason: "Fallback reason", finish_silent: true },
+    );
+    expect(summarizeBackgroundRound(round([segment({ steps: [atomicFallback] })]))).toEqual(words("Fallback reason"));
+
+    const plain = tool(
+      "interaction_answer",
+      { interaction_id: "ix1", allow: true, reason: "Ordinary answer reason" },
+      { text: "Allowed; delivered." },
+    );
+    expect(summarizeBackgroundRound(round([segment({ steps: [plain] })]))).toBeUndefined();
+  });
 });

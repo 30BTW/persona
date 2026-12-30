@@ -3,7 +3,7 @@ declare module "*/map.js" {
   export function isCompletedGenericResult(step: object | null | undefined): boolean;
   export function completedReply(step: TurnStep): step is TurnStep & { content: string };
   export function isPlannerErrorStep(step: object | undefined): boolean;
-  export function mapToolCall(name: string | undefined, args: unknown): { toolName: string };
+  export function mapToolCall(name: string | undefined, args: unknown): { toolName: string; toolInput?: unknown };
   export function parseTranscriptBuffer(text: Buffer): { out: TurnStep[] };
   export function cleanUserText(value: unknown, opts?: { allowFusedTrailing?: boolean; legacyCompat?: boolean }): string;
   export function isCompactCommand(value: string): boolean;

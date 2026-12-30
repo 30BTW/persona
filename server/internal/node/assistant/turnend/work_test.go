@@ -169,3 +169,12 @@ func TestTheLineHasNoWordsOfTheConversation(t *testing.T) {
 		}
 	}
 }
+
+func TestAtomicInteractionAnswerSilentEnd(t *testing.T) {
+	if line := turn(well(""), "end_turn", called("mcp__persona__interaction_answer", `{"interaction_id":"ix1","allow":true,"finish_silent":true}`)); line != "" {
+		t.Fatalf("atomic silent interaction_answer should not log turn_end_without_text, got %q", line)
+	}
+	if line := turn(well(""), "end_turn", called("mcp__persona__interaction_answer", `{"interaction_id":"ix1","allow":true}`)); !strings.Contains(line, "tools=1") {
+		t.Fatalf("plain interaction_answer without reply should still log turn_end_without_text, got %q", line)
+	}
+}

@@ -66,9 +66,12 @@ function isRealAnswer(item: Item | undefined): item is Item {
 
 /** Whether a terminal review-tool receipt explicitly records no disposition. The server's supervision_finish path
  *  for a call that matched no active hold returns a non-error `{"ok":true,"noop":true}` receipt (with no visibility
- *  field): it closes nothing, so it must neither count as positive closure nor exempt the turn from No-response/Retry. */
+ *  field): it closes nothing, so it must neither count as positive closure nor exempt the turn from No-response/Retry.
+ *  An atomic `interaction_answer(..., finish_silent: true)` carries a string `result` proving the card itself was
+ *  answered even when the optional silent-finish disposition was a no-op. */
 export function isNoopReviewReceipt(result: Item | undefined): boolean {
-  return receiptOf(result)?.noop === true;
+  const receipt = receiptOf(result);
+  return receipt?.noop === true && typeof receipt.result !== "string";
 }
 
 function seqOf(item: { seq?: number } | undefined): number {

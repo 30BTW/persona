@@ -322,3 +322,89 @@ func TestFoldBackgroundKeepsGenerationErrorAfterLaterOrdinaryTool(t *testing.T) 
 		})
 	}
 }
+
+func TestAtomicInteractionAnswerSilentFinishFoldingAndBoundaries(t *testing.T) {
+	base := time.Date(2026, 12, 21, 11, 20, 0, 0, time.UTC)
+	opening := proto.Item{
+		ID: "u1", Seq: 1, Role: "user", Kind: proto.KindText, TS: base,
+		Source: &proto.MessageSource{Kind: proto.SourceSupervision},
+		Text:   "<persona-supervision level=\"triage\" />\nrouted card approval",
+	}
+	answerUse := proto.Item{
+		ID: "call1", Seq: 2, Role: "assistant", Kind: proto.KindToolUse, TS: base.Add(time.Second),
+		ToolName:  "mcp__persona__interaction_answer",
+		ToolUseID: "ia-1",
+		ToolInput: json.RawMessage(`{"interaction_id":"ix1","allow":true,"reason":"safe test","finish_silent":true}`),
+	}
+	genErr := proto.Item{
+		ID: "err1", Seq: 4, Role: "assistant", Kind: proto.KindText, TS: base.Add(3 * time.Second),
+		IsError: true,
+		Text:    "API Error: response encountered a generation error",
+	}
+
+	t.Run("valid silent receipt folds trailing generation error and satisfies turn resume", func(t *testing.T) {
+		items := []proto.Item{
+			opening,
+			answerUse,
+			{
+				ID: "res1", Seq: 3, Role: "user", Kind: proto.KindToolResult, TS: base.Add(2 * time.Second),
+				ToolUseID: "ia-1",
+				Text:      `{"hint":"Output one short closing sentence.","level":"triage","result":"Allowed.","summary":"Approved safe test.","visibility":"silent"}`,
+			},
+			genErr,
+		}
+		if !CompletedSilentSupervisionRound(items) {
+			t.Fatalf("CompletedSilentSupervisionRound = false, want true")
+		}
+		folded := FoldBackground(items, BackgroundFoldOptions{})
+		if len(folded) != 1 || folded[0].Kind != proto.KindFold {
+			t.Fatalf("expected atomic silent round to fold, got %+v", folded)
+		}
+		// FoldWork preserves the silent receipt pair so partial replays keep the disposition.
+		workFolded := FoldWork(items[:3])
+		foundRes := false
+		for _, it := range workFolded {
+			if it.ID == "res1" {
+				foundRes = true
+			}
+		}
+		if !foundRes {
+			t.Fatalf("expected FoldWork to preserve atomic silent receipt pair, got %+v", workFolded)
+		}
+	})
+
+	t.Run("promoted, noop, finish_error, and plain-text receipts stay fail-visible", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			receipt string
+			isErr   bool
+		}{
+			{"promoted", `{"downgraded":true,"level":"user","noop":true,"result":"Allowed.","summary":"Approved.","visibility":"user"}`, false},
+			{"noop", `{"message":"not active","noop":true,"ok":true,"result":"Allowed."}`, false},
+			{"finish_error", `{"finish_error":"hold expired","noop":true,"ok":true,"result":"Allowed."}`, false},
+			{"plain_text", `Allowed; delivered.`, false},
+			{"tool_error", `permission denied`, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				items := []proto.Item{
+					opening,
+					answerUse,
+					{
+						ID: "res1", Seq: 3, Role: "user", Kind: proto.KindToolResult, TS: base.Add(2 * time.Second),
+						ToolUseID: "ia-1",
+						IsError:   tc.isErr,
+						Text:      tc.receipt,
+					},
+					genErr,
+				}
+				if CompletedSilentSupervisionRound(items) {
+					t.Fatalf("%s must not qualify as CompletedSilentSupervisionRound", tc.name)
+				}
+				folded := FoldBackground(items, BackgroundFoldOptions{})
+				if len(folded) == 1 && folded[0].Kind == proto.KindFold {
+					t.Fatalf("%s must stay visible, got folded %+v", tc.name, folded)
+				}
+			})
+		}
+	})
+}

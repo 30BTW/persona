@@ -492,6 +492,9 @@ func roundBoundaryFacts(group []proto.Item, pending, plans map[string]bool) time
 					facts.OwnerContent = true
 					continue
 				}
+			} else if name == "interaction_answer" && result != nil && !result.IsError && supervisionFinishVisibility(*result) == "user" {
+				facts.OwnerContent = true
+				continue
 			}
 			if reason := ownerFacingToolLock(it, name, input, result); reason != "" {
 				setLockReason(&facts, reason)

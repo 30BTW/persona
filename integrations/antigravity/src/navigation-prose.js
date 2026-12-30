@@ -75,7 +75,7 @@ export function boundNavAnswerText(raw, prose, maxLen) {
 }
 
 const NAV_DECISION_TOOLS = new Set(["AskUserQuestion", "ExitPlanMode", "ask_user"]);
-const NAV_SUPERVISION_TOOLS = new Set(["notify_user", "ask_user", "supervision_finish", "task_review", "ask_escalate"]);
+const NAV_SUPERVISION_TOOLS = new Set(["notify_user", "ask_user", "supervision_finish", "interaction_answer", "task_review", "ask_escalate"]);
 const NAV_MCP_SERVERS = new Set(MCP_SERVER_NAMES);
 const NAV_AGY_MCP_RE = new RegExp(`^mcp_(?:${MCP_SERVER_NAMES.join("|")})(?:_[0-9a-fA-F]{8,16})?_([a-z][a-z0-9_]*)$`);
 

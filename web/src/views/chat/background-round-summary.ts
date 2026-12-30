@@ -93,6 +93,12 @@ export function summarizeBackgroundRound(line: ChatLine): BackgroundSummary | un
         const text = summaryText(receipt?.summary) || summaryText(args?.summary);
         if (text) return { kind: "text", text };
       }
+      if (name === "interaction_answer") {
+        const receipt = receiptOf(step.result);
+        const text = summaryText(receipt?.summary)
+          || (args?.finish_silent === true ? summaryText(args?.finish_summary) || summaryText(args?.reason) : "");
+        if (text) return { kind: "text", text };
+      }
       if (name === "task_review" && step.result && !reviewed) {
         const verdict = args?.verdict;
         if (!reviewVerdict(verdict)) continue;
