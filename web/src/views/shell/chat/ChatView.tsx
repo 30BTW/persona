@@ -48,6 +48,11 @@ import { canInterruptAgentRow, getSession, getState, hubHas, listenSession, mark
 import type { ChatRecoveryScope, EchoInput } from "../../chat/transcript-catch-up";
 import { useStoreRows } from "../../../lib/store-rows";
 import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../../../lib/ui-placements-client";
+import { LINK_ROUTING_CHOOSE_MACHINE, projectLinkRouting } from "../../../views/link/link-routing-placements";
+
+const LinkRoutingPickerHost = lazy(() =>
+  import("../../../views/link/LinkRoutingPickerOverlay").then((m) => ({ default: m.LinkRoutingPickerHost })),
+);
 import { resolvedRegionsOf } from "../../../lib/ui-placements-resolve";
 import type { TimelineReadPolicy } from "../../../lib/timeline-policy";
 import { useCodexThread, waitsForFirstMessage } from "../../../lib/codex-waiting";
@@ -861,6 +866,10 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
     : undefined, [publicPlacements, readOnlyPlacements, phoneViewport]);
   const chromePlacements = useMemo(
     () => projectConversationChrome(publicPlacements, phoneViewport ? "compact" : "regular"),
+    [publicPlacements, phoneViewport],
+  );
+  const linkRoutingProjection = useMemo(
+    () => projectLinkRouting(publicPlacements, phoneViewport ? "compact" : "regular"),
     [publicPlacements, phoneViewport],
   );
   const panelDrawn = !maximized || narrowPage;
@@ -7126,7 +7135,16 @@ function ActiveChatView({ mid, sid, ephemeral, assistant, assistantManager, star
   // a link tapped in the chat opens what it opens as the chat's manager, and markdown links carry originating session context.
   return (
     <LinkManager.Provider value={session?.manager}>
-      <ReviewSourceContext.Provider value={reviewSource}>{page}</ReviewSourceContext.Provider>
+      <ReviewSourceContext.Provider value={reviewSource}>{page}
+        {linkRoutingProjection.showChooseMachine && (
+          <Suspense fallback={null}>
+            <LinkRoutingPickerHost
+              data-ui-placement={LINK_ROUTING_CHOOSE_MACHINE}
+              formFactor={phoneViewport ? "compact" : "regular"}
+            />
+          </Suspense>
+        )}
+      </ReviewSourceContext.Provider>
     </LinkManager.Provider>
   );
 }

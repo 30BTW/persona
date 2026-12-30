@@ -561,6 +561,26 @@ export const WEB_UI_PLACEMENTS_RELEASED: Readonly<Record<string, Readonly<Partia
       ],
     },
   },
+  "core/link-routing": {
+    "web:compact": {
+      region_id: "core/link-routing",
+      scope: "web:compact",
+      count_rule: "none",
+      entries: [
+        { id: "core/link-routing.choose-machine", visibility: "hidden" },
+        { id: "core/link-routing.remember-rule", visibility: "hidden" },
+      ],
+    },
+    "web:regular": {
+      region_id: "core/link-routing",
+      scope: "web:regular",
+      count_rule: "none",
+      entries: [
+        { id: "core/link-routing.choose-machine", visibility: "hidden" },
+        { id: "core/link-routing.remember-rule", visibility: "hidden" },
+      ],
+    },
+  },
   "core/composer.actions": {
     "web:compact": {
       region_id: "core/composer.actions",

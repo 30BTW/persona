@@ -22,6 +22,7 @@ import { conversationChromePlacementBinding } from "../views/chat/conversation-c
 import { navRailBucketPlacementBinding } from "../views/chat/nav-rail-bucket-placements";
 import { conversationHeaderPlacementBinding } from "../views/chat/conversation-header-placements";
 import { messageFooterPlacementBinding, messageMorePlacementBinding } from "../views/chat/message-footer-placements";
+import { linkRoutingPlacementBinding } from "../views/link/link-routing-placements";
 import { messageProcessBlocksPlacementBinding } from "../views/chat/message-process-blocks-placements";
 import { selectionToolbarPlacementBinding } from "../views/chat/selection-toolbar-placements";
 import { conversationTaskTrayPlacementBinding } from "../views/assistant/conversation-task-tray-placements";
@@ -154,6 +155,9 @@ const boundHosts: Readonly<Record<string, { region: string; entries: Readonly<Re
   "core/message.footer:web/src/views/chat/ReplyTranslationButton.tsx": messageFooterPlacementBinding,
   "core/message.footer:web/src/views/chat/MessageOutlineSlot.tsx": messageFooterPlacementBinding,
   "core/message.footer:web/src/views/chat/MessageReactions.tsx": messageFooterPlacementBinding,
+  "core/link-routing:web/src/views/shell/chat/ChatView.tsx": linkRoutingPlacementBinding,
+  "core/link-routing:web/src/views/session/TerminalPanel.tsx": linkRoutingPlacementBinding,
+  "core/link-routing:web/src/views/link/LinkRoutingPickerOverlay.tsx": linkRoutingPlacementBinding,
   "core/message.selection-toolbar:web/src/views/chat/CommentBar.tsx": selectionToolbarPlacementBinding,
   "core/message.selection-toolbar:web/src/views/chat/PinnedMessagePanel.tsx": selectionToolbarPlacementBinding,
   "core/media.online-meetings:web/src/modules/recording/meetings/MeetingsPage.tsx": onlineMeetingsPlacementBinding,

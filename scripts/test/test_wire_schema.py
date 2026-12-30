@@ -332,6 +332,11 @@ def device_pref_frames():
         yield case["expected"]["definition"], f"{where}.expected.value", case["expected"]["value"]
 
 
+def link_routing_values():
+    for where, case in domain_cases("link-routing"):
+        yield case["expected"]["definition"], f"{where}.expected.value", case["expected"]["value"]
+
+
 def live_calls_values():
     """(definition, sample) of every value of the calls going on now (#21320)."""
     for where, c in domain_cases("live-calls"):
@@ -495,6 +500,7 @@ SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "card-links.schema.json": card_links,
            "criterion-evidence.schema.json": criterion_evidence,
            "device-prefs.schema.json": device_pref_frames,
+           "link-routing.schema.json": link_routing_values,
            "extension-notifications.schema.json": extension_notifications,
            "extension-schedules.schema.json": extension_schedules,
            "agent-view.schema.json": agent_views, "collab.schema.json": collab_values, "conversation-tray.schema.json": conversation_trays,

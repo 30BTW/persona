@@ -107,6 +107,11 @@ import { projectHealthStarter } from "../views/health-starter-placements";
 import { projectInboxDetailToolbar } from "../views/inbox/inbox-detail-toolbar-placements";
 import { projectInboxListToolbar } from "../views/inbox/inbox-list-toolbar-placements";
 import { projectWebPreviewToolbar } from "../views/link/web-preview-toolbar-placements";
+import {
+  LINK_ROUTING_CHOOSE_MACHINE,
+  LINK_ROUTING_REMEMBER_RULE,
+  projectLinkRouting,
+} from "../views/link/link-routing-placements";
 import { projectDevicesActions } from "../views/machines/devices-actions-placements";
 import { projectOnlineMeetings } from "../views/meetings/online-meetings-placements";
 import { projectMessagesWorkspaceToolbar } from "../views/messages/messages-workspace-placements";
@@ -896,6 +901,18 @@ describe("Web secondary placement projectors (placements = undefined) vs ui-plac
     assertObservedCountRule(gen.count_rule, lim.pinned.length === 0 && lim.more.length === gen.entries.length ? "overflow" : "none");
   });
 
+  // cross-machine link routing: both entries are hidden by default; the projection is the positive gate.
+  checkSecondary("core/link-routing", ({ formFactor, gen, limitProbe }) => {
+    const res = projectLinkRouting(undefined, formFactor);
+    assertBooleanVisibility(gen, {
+      [LINK_ROUTING_CHOOSE_MACHINE]: res.showChooseMachine,
+      [LINK_ROUTING_REMEMBER_RULE]: res.showRememberRule,
+    });
+    const lim = projectLinkRouting(limitProbe, formFactor);
+    expect(lim.showChooseMachine).toBe(true);
+    expect(lim.showRememberRule).toBe(true);
+  });
+
   // 34-42. controls that keep their place
   for (const binding of FIXED_BINDINGS) {
     checkSecondary(binding.region, ({ formFactor, gen, limitProbe }) => {
@@ -996,6 +1013,7 @@ const SECONDARY_PROJECTORS: ReadonlyArray<
   ["core/media.online-meetings", projectOnlineMeetings],
   ["core/media.health-starter", projectHealthStarter],
   ["core/web-and-document-preview.toolbar", projectWebPreviewToolbar],
+  ["core/link-routing", (placements, formFactor) => projectLinkRouting(placements, formFactor)],
   ...FIXED_BINDINGS.map((binding): [string, (p: PublicPlacements | undefined, f: UIPlacementFormFactor) => unknown] =>
     [binding.region, (placements, formFactor) => projectFixedPlacements(binding, placements, formFactor)]),
 ];

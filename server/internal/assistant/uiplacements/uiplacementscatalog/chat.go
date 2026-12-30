@@ -486,6 +486,13 @@ func chatRegionDecls() []regionDecl {
 			},
 		},
 		{
+			id: "core/link-routing", domain: "chat", countRule: CountRuleNone,
+			entries: []entryDecl{
+				webEntry("core/link-routing.choose-machine", hidden),
+				webEntry("core/link-routing.remember-rule", hidden),
+			},
+		},
+		{
 			id: composerActions, domain: "chat", countRule: CountRuleOverflow,
 			webOrder: composerWebOrder(),
 			releasedOrders: map[assistantwire.UIPlacementScope][]assistantwire.UIPlacementID{

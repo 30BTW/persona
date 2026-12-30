@@ -1,0 +1,336 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "link-routing.schema.json",
+  "title": "Cross-machine link routing",
+  "description": "Owner-configured declarative rules that decide which computer and browser opens a link, the browsers discovered on a machine, and the one-shot native open request. The hub stores the config in the devices manager; rules name machines and opaque browser/profile ids only, never local paths.",
+  "x-out": {
+    "go": "server/internal/linkwire/link_routing_gen.go",
+    "ts": "web/src/lib/link-routing-wire.ts"
+  },
+  "$defs": {
+    "LinkRoutingDefaultChoice": {
+      "type": "string",
+      "x-enum": "closed",
+      "description": "What a left-click does when no rule matches. open_local keeps the existing client behaviour; ask shows the machine picker.",
+      "enum": [
+        "open_local",
+        "ask"
+      ]
+    },
+    "LinkRoutingRuleKind": {
+      "type": "string",
+      "x-enum": "closed",
+      "description": "The action one rule takes. open_machine requires target_machine_id; open_local opens on the current device; ask prompts the owner.",
+      "enum": [
+        "open_machine",
+        "open_local",
+        "ask"
+      ]
+    },
+    "LinkRoutingRuleID": {
+      "type": "string",
+      "x-id": "LinkRoutingRuleID",
+      "description": "A hub-issued opaque id for one routing rule, stable across revisions."
+    },
+    "LinkRoutingRequestID": {
+      "type": "string",
+      "x-id": "LinkRoutingRequestID",
+      "minLength": 8,
+      "maxLength": 128,
+      "description": "Client-chosen id; the node dedupes repeated submissions for a short TTL."
+    },
+    "LinkRoutingBrowserID": {
+      "type": "string",
+      "x-id": "LinkRoutingBrowserID",
+      "maxLength": 128,
+      "description": "Opaque browser id discovered on the target machine; empty selects its default browser."
+    },
+    "LinkRoutingProfileID": {
+      "type": "string",
+      "x-id": "LinkRoutingProfileID",
+      "maxLength": 128,
+      "description": "Opaque profile id discovered on the target machine; empty selects the default profile."
+    },
+    "LinkRoutingRule": {
+      "type": "object",
+      "description": "One declarative routing rule. Scope fields are optional and narrow the rule (source session, source machine, host regex, port). host_pattern is a Go RE2 expression, at most 256 characters; it is precompiled on the hub.",
+      "required": [
+        "id",
+        "action"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/LinkRoutingRuleID"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": -10000,
+          "maximum": 10000,
+          "description": "Within the same scope, higher priority wins; ties keep revision order."
+        },
+        "source_machine_id": {
+          "$ref": "ids.schema.json#/$defs/MachineID",
+          "description": "Only links that originate on this machine match."
+        },
+        "session_id": {
+          "$ref": "ids.schema.json#/$defs/SessionID",
+          "description": "Only links from this session match; ignored without source_machine_id."
+        },
+        "host_pattern": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "RE2 expression matched against the URL host (case-insensitive on the hub)."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Optional TCP port scope."
+        },
+        "action": {
+          "$ref": "#/$defs/LinkRoutingRuleKind"
+        },
+        "target_machine_id": {
+          "$ref": "ids.schema.json#/$defs/MachineID",
+          "description": "The machine that opens the URL for open_machine rules."
+        },
+        "browser_id": {
+          "$ref": "#/$defs/LinkRoutingBrowserID"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/LinkRoutingProfileID"
+        },
+        "allow_private_network": {
+          "type": "boolean",
+          "description": "Explicit opt-in for private/link-local destinations on this targeted rule. Cloud metadata addresses are always blocked regardless."
+        }
+      }
+    },
+    "LinkRoutingConfig": {
+      "type": "object",
+      "description": "The owner's cross-device link routing configuration stored under the link_routing.v1 settings key.",
+      "required": [
+        "version",
+        "revision",
+        "default_action",
+        "rules"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Schema version; currently 1."
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Optimistic-lock revision, incremented on every accepted PUT."
+        },
+        "default_action": {
+          "$ref": "#/$defs/LinkRoutingDefaultChoice"
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/LinkRoutingRule"
+          }
+        }
+      }
+    },
+    "LinkRoutingConfigInput": {
+      "type": "object",
+      "description": "PUT body: the desired configuration and the revision the client read. The hub rejects a stale revision with 409 and returns the current config.",
+      "required": [
+        "revision",
+        "default_action",
+        "rules"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "default_action": {
+          "$ref": "#/$defs/LinkRoutingDefaultChoice"
+        },
+        "rules": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/LinkRoutingRuleInput"
+          }
+        }
+      }
+    },
+    "LinkRoutingRuleInput": {
+      "type": "object",
+      "description": "PUT input rule: id optional; the hub assigns one when omitted. One declarative routing rule.",
+      "required": [
+        "action"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/LinkRoutingRuleID"
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": -10000,
+          "maximum": 10000,
+          "description": "Within the same scope, higher priority wins; ties keep revision order."
+        },
+        "source_machine_id": {
+          "$ref": "ids.schema.json#/$defs/MachineID",
+          "description": "Only links that originate on this machine match."
+        },
+        "session_id": {
+          "$ref": "ids.schema.json#/$defs/SessionID",
+          "description": "Only links from this session match; ignored without source_machine_id."
+        },
+        "host_pattern": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "RE2 expression matched against the URL host (case-insensitive on the hub)."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535,
+          "description": "Optional TCP port scope."
+        },
+        "action": {
+          "$ref": "#/$defs/LinkRoutingRuleKind"
+        },
+        "target_machine_id": {
+          "$ref": "ids.schema.json#/$defs/MachineID",
+          "description": "The machine that opens the URL for open_machine rules."
+        },
+        "browser_id": {
+          "$ref": "#/$defs/LinkRoutingBrowserID"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/LinkRoutingProfileID"
+        },
+        "allow_private_network": {
+          "type": "boolean",
+          "description": "Explicit opt-in for private/link-local destinations on this targeted rule. Cloud metadata addresses are always blocked regardless."
+        }
+      }
+    },
+    "BrowserVendor": {
+      "type": "string",
+      "x-enum": "closed",
+      "description": "Browser family discovered on a node. Chromium-family browsers report chromium; Firefox reports firefox.",
+      "enum": [
+        "chromium",
+        "firefox",
+        "other"
+      ]
+    },
+    "BrowserProfile": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "is_default"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/LinkRoutingProfileID",
+          "description": "Opaque profile id, stable for the machine; never a filesystem path."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "is_default": {
+          "type": "boolean"
+        }
+      }
+    },
+    "BrowserInfo": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "vendor",
+        "profiles"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/LinkRoutingBrowserID",
+          "description": "Opaque browser id, stable for the machine; never a filesystem path."
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "vendor": {
+          "$ref": "#/$defs/BrowserVendor"
+        },
+        "profiles": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/BrowserProfile"
+          }
+        }
+      }
+    },
+    "BrowsersListReply": {
+      "type": "object",
+      "required": [
+        "browsers"
+      ],
+      "properties": {
+        "browsers": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/BrowserInfo"
+          }
+        }
+      }
+    },
+    "OpenURLRequest": {
+      "type": "object",
+      "description": "POST /api/v1/machines/{mid}/open-url body. The hub and node re-validate the URL; the node launches an argv array with no shell.",
+      "required": [
+        "url",
+        "request_id"
+      ],
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192
+        },
+        "request_id": {
+          "$ref": "#/$defs/LinkRoutingRequestID"
+        },
+        "browser_id": {
+          "$ref": "#/$defs/LinkRoutingBrowserID"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/LinkRoutingProfileID"
+        },
+        "allow_private_network": {
+          "type": "boolean",
+          "description": "Single explicit owner confirmation that permits a private/link-local destination. Cloud metadata is always refused."
+        }
+      }
+    },
+    "OpenURLReply": {
+      "type": "object",
+      "required": [
+        "opened"
+      ],
+      "properties": {
+        "opened": {
+          "type": "boolean",
+          "description": "True once the browser launch has been accepted by the node."
+        }
+      }
+    }
+  }
+}

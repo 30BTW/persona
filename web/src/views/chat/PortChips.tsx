@@ -37,7 +37,11 @@ function PortChipRow({ text, mid, sid, cwd }: { text: string; mid: string; sid: 
   return (
     <div className="mt-2 flex max-w-full flex-wrap gap-1.5" data-testid="port-chips">
       {links.map((l) => (
-        <PortChip key={`${l.port}${l.path}${l.secure}`} link={l} state={state(l.port)} machine={machine?.name || mid} onOpen={() => openPanel({ kind: "preview", mid, sid, cwd, port: l.port, path: l.path })} />
+        <PortChip key={`${l.port}${l.path}${l.secure}`} link={l} state={state(l.port)} machine={machine?.name || mid} onOpen={() => {
+          // Port chips always target the agent computer's loopback/tunnel port: the preview panel draws that machine's
+          // own localhost, and routing rules must never send it to another machine's same-named port.
+          openPanel({ kind: "preview", mid, sid, cwd, port: l.port, path: l.path });
+        }} />
       ))}
     </div>
   );

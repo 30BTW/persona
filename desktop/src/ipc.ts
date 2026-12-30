@@ -1,10 +1,10 @@
 import type { DesktopSwitchHubResult, DesktopSwitchHubOptions, DesktopHubRosterEntry } from "../../spec/desktop-bridge.js";
-import { app, Notification } from "electron";
+import { app, Notification, shell } from "electron";
 import { DesktopDictation, dictationHelperPath } from "./dictation.js";
 import { DesktopMeetingTranscription, meetingTranscriptionHelperPath } from "./meeting-transcription.js";
 import { setBadge } from "./badge.js";
 import type { BrowserWindow } from "electron";
-import { inHub } from "./urls.js";
+import { externalBrowserURL, inHub } from "./urls.js";
 import { notificationRoute } from "./contract.cjs";
 import type { HubAddress } from "./urls.js";
 import type { IslandStatus } from "./island-model.js";
@@ -242,7 +242,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   (window as unknown as NodeJS.EventEmitter).on("desktop-background", onBackground);
   const onQuit = (event: Electron.Event) => { if (!event.defaultPrevented) cleanupDictation(); }; // kept on: nothing ends
   app.on("before-quit", onQuit);
-  const handlers = ["desktop:switch-hub", "desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close"];
+  const handlers = ["desktop:switch-hub", "desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close", "desktop:open-external-url"];
   const listeners: Array<[string, Parameters<typeof ipc.on>[1]]> = [];
   const listen = (name: string, handler: Parameters<typeof ipc.on>[1]) => {
     listeners.push([name, handler]);
@@ -261,6 +261,17 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
       }
     }
     return deps.switchHub(url, managerId ? { managerId } : undefined);
+  });
+  ipc.handle("desktop:open-external-url", async (event, url: unknown) => {
+    if (!foregroundAuthorized(event)) return { ok: false, error: "denied" as const };
+    const safeURL = externalBrowserURL(typeof url === "string" ? url : "");
+    if (!safeURL) return { ok: false, error: "invalid" as const };
+    try {
+      await shell.openExternal(safeURL);
+      return { ok: true as const };
+    } catch {
+      return { ok: false, error: "failed" as const };
+    }
   });
   listen("desktop:hub-roster", (event, report: unknown) => { if (authorized(event)) deps.setHubRoster?.(report); });
   listen("desktop:hub-rosters", event => { event.returnValue = authorized(event) ? deps.hubRosters?.() ?? [] : []; });

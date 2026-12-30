@@ -827,7 +827,12 @@ export class FullFeed {
   private openWebLink(e: MouseEvent, uri: string) {
     if (!linkOpens(e, this.mouseTracked, this.pointer)) return; // the click is herdr's (lib/terminal-clicks.ts)
     const url = webLink(uri);
-    if (url) openLink(url, undefined, getSession(this.mid, this.target)?.manager);
+    if (url) openLink(url, undefined, getSession(this.mid, this.target)?.manager, {
+      sourceMachineId: this.mid,
+      sessionId: this.target,
+      surface: "terminal",
+      gesture: "left",
+    });
   }
 
   // ── the clipboard ─────────────────────────────────────

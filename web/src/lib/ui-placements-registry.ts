@@ -378,6 +378,16 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
       ],
     },
   ],
+  "conversation.link-routing": [
+    {
+      ...items("core/link-routing", "core/link-routing.choose-machine", "core/link-routing.remember-rule"),
+      migratedHosts: [
+        "web/src/views/shell/chat/ChatView.tsx",
+        "web/src/views/session/TerminalPanel.tsx",
+        "web/src/views/link/LinkRoutingPickerOverlay.tsx",
+      ],
+    },
+  ],
   "conversation.overlay-and-side-chat": [
     surface("core/conversation.overlay"),
     surface("core/conversation.side-chat"),

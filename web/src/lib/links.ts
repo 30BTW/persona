@@ -34,6 +34,7 @@ import { removeStoredValue, storedValue, storeValue } from "./compatibility";
 import { registerSignInPreserver } from "./sign-in-preservation";
 import { onCredentialChange } from "./api";
 import { credentialChangeTracker } from "./credential-change";
+import type { LinkRoutingContext } from "./link-routing-engine";
 
 /** An Agent's or a task's link opens in the side panel: Agents open there (lib/agent-open.ts) and there is room. */
 const beside = () => agentOpenMode() === "panel" && !mediaMatches(NARROW);
@@ -384,15 +385,70 @@ export function machineHostnames(mid: string): string[] {
   return h ? [h] : [];
 }
 
+/** Opens a blank tab synchronously inside the click gesture. Cross-machine routing awaits the config read and the
+ *  decision, and a window.open after that await loses user activation; this placeholder keeps it, then is navigated
+ *  to the local target or closed when routing claims the click. */
+export function openGesturePopup(): Window | null {
+  if (typeof window === "undefined" || typeof window.open !== "function") return null;
+  const popup = window.open("about:blank", "_blank");
+  if (popup) {
+    try {
+      // The placeholder is same-origin about:blank; sever its opener before navigating to an external page so the
+      // destination cannot perform reverse tabnabbing against the Persona window.
+      popup.opener = null;
+    } catch {
+      // Some browsers freeze opener assignment; the placeholder itself is already a blank document.
+    }
+  }
+  return popup;
+}
+
+export function dismissGesturePopup(popup: Window | null | undefined): void {
+  if (popup && !popup.closed) popup.close();
+}
+
+function navigateGesturePopup(popup: Window | null | undefined, safeURL: string): void {
+  if (popup && !popup.closed) {
+    try {
+      popup.location.href = safeURL;
+      return;
+    } catch {
+      // Fall through to a fresh tab if the placeholder was blocked or detached.
+    }
+  }
+  window.open(safeURL, "_blank", "noopener,noreferrer");
+}
+
 /** Opens a link where it belongs (see the top of this file). `title` names it in the panel until the page says;
  *  `manager`: the one whose chat it is in (useLinkManager), which reads the document or post it opens in the panel. */
-export function openLink(url: string, title?: string, manager?: string) {
+export function openLink(
+  url: string,
+  title?: string,
+  manager?: string,
+  routingContext?: LinkRoutingContext,
+  gesturePopup?: Window | null,
+) {
   const preview = previewTarget(url);
   if (preview) {
+    dismissGesturePopup(gesturePopup);
     openPanel({ kind: "preview", ...preview });
     return;
   }
   const r = linkRoute(url);
+  if (r.kind === "web" && routingContext) {
+    // The routing engine/config load only when a conversation link carries its source context; keep it out of first screen.
+    const popup = gesturePopup ?? openGesturePopup();
+    void import("./link-routing-interaction").then(async (interaction) => {
+      const claimed = await interaction.handleLinkRoutingClick({
+        url,
+        context: routingContext,
+        gesturePopup: popup,
+        openLocal: () => openLink(url, title, manager, undefined, popup),
+      });
+      if (!claimed) openLink(url, title, manager, undefined, popup);
+    });
+    return;
+  }
   switch (r.kind) {
     case "session":
       navigate({ name: "session", mid: r.mid, sid: r.sid });
@@ -424,17 +480,36 @@ export function openLink(url: string, title?: string, manager?: string) {
     case "doc":
     case "moments": {
       const safe = safeWebURL(url);
-      if (!safe) return;
+      if (!safe) {
+        dismissGesturePopup(gesturePopup);
+        return;
+      }
       if (opensInApp(safe)) {
+        dismissGesturePopup(gesturePopup);
         openPanel({ kind: "link", url: safe, title: title || undefined, manager: otherManager(manager) });
         return;
       }
-      window.open(safe, "_blank", "noopener,noreferrer");
+      navigateGesturePopup(gesturePopup, safe);
       return;
     }
     case "web": {
       const safe = safeWebURL(url);
-      if (safe) window.open(safe, "_blank", "noopener,noreferrer");
+      if (!safe) {
+        dismissGesturePopup(gesturePopup);
+        return;
+      }
+      // The Electron shell opens external links with the system browser through the validated IPC bridge; the
+      // browser build and a missing bridge keep the ordinary new tab. The bridge helper stays off the first screen.
+      if (typeof window !== "undefined" && window.personaDesktop?.openExternalURL) {
+        dismissGesturePopup(gesturePopup);
+        void import("./desktop-external").then(({ openInLocalBrowser }) =>
+          openInLocalBrowser(safe).then((result) => {
+            if (!result.ok) window.open(safe, "_blank", "noopener,noreferrer");
+          }),
+        );
+        return;
+      }
+      navigateGesturePopup(gesturePopup, safe);
       return;
     }
     case "system": {

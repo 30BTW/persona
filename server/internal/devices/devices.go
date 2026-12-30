@@ -241,6 +241,7 @@ type Devices struct {
 	fleetUpdates fleetUpdates
 	tailcat      tailcatDialer
 	engines      engineChoices
+	linkRouting  linkRoutingBook // the owner-wide cross-machine link routing config (link_routing.go)
 	// clipboard: the machines the user turned clipboard sharing on for (clipboard.go).
 	clipboard machineSwitches
 	// fileTransfer: the machines the user turned file transfer on for (transfer_settings.go).

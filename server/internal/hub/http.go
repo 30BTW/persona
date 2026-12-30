@@ -142,8 +142,7 @@ func (h *Hub) registerAPIRoutes(api *http.ServeMux) {
 	artifactapp.RegisterStateRoutes(api, h.artifactStateRoutesDeps())
 	register(h.fileRoutes, h.machineFileRoutes, h.gitRoutes)
 	register(h.agentSettingsRoutes, h.sessionRoutes, h.paneRoutes, h.nodeDoctorRoutes)
-	register(h.machineProcRoutes, h.machineToolchainRoutes, h.machineServicesRoutes,
-		h.machineNetworkRoutes, h.machineStorageRoutes, h.nodeUpdateRelayRoutes)
+	register(h.machineProcRoutes, h.machineToolchainRoutes, h.machineServicesRoutes, h.machineNetworkRoutes, h.machineStorageRoutes, h.nodeUpdateRelayRoutes)
 	api.HandleFunc("GET /api/v1/interactions", func(w http.ResponseWriter, r *http.Request) {
 		pendingCards, _ := h.reported.cards.Snapshot()
 		ixs := visibleInteractions(pendingCards, h.requestHasElicitation(r))
@@ -175,7 +174,15 @@ func (h *Hub) registerAPIRoutes(api *http.ServeMux) {
 	lookupload.RegisterRoutes(api, h.lookUploadDeps())
 	register(h.usageRoutesRelayed, h.transferRoutesRelayed, h.inboxRoutesRelayed, h.extensionRoutesRelayed, h.contentSearchRouteRelayed)
 	api.HandleFunc("GET /api/v1/ws", h.serveWS)
-	register(h.tokenRoutes, h.readOnlySessionRoutes, h.portRoutes, h.pairRoutes)
+	register(h.tokenRoutes, h.readOnlySessionRoutes, h.portRoutes, h.pairRoutes, func(api *http.ServeMux) {
+		httpauth.RegisterLinkRoutingRoutes(api, httpauth.NewLinkRouting(func(fn func(http.ResponseWriter, *http.Request, httpauth.LinkMachine)) http.HandlerFunc {
+			return h.withMachine(func(w http.ResponseWriter, r *http.Request, m *Machine) {
+				fn(w, r, httpauth.MachineAdapter(m.call, m.announces))
+			})
+		}, func(r *http.Request) bool { return userDeviceWrite(principalOf(r.Context())) }, func(r *http.Request, mid string) string { return principalOf(r.Context()).ID + "|" + mid }, func(r *http.Request, mid, action string, raw []byte) {
+			h.machineAudit(r.Context(), mid, action, trustActor(principalOf(r.Context())), raw)
+		}, callErr))
+	})
 	previeworigin.RegisterRoutes(api, h.previewDeps())
 	register(h.managerRoutes, h.linkRoutes, h.publicRoutes, h.androidAppRoutes, h.peerRoutes, h.runtimeCLIRoutes)
 	register(h.componentRoutes)
@@ -879,8 +886,7 @@ func (h *Hub) noteInlineViewPage(machine, sid string, items []proto.Item, histor
 			text = "" // the manager must read and validate the complete item
 		}
 		cards = append(cards, proto.Item{
-			ID: it.ID, Seq: it.Seq, Role: it.Role, Kind: it.Kind,
-			Text: text, TS: it.TS, FullSize: it.FullSize, RetiredSegment: it.RetiredSegment,
+			ID: it.ID, Seq: it.Seq, Role: it.Role, Kind: it.Kind, Text: text, TS: it.TS, FullSize: it.FullSize, RetiredSegment: it.RetiredSegment,
 		})
 		if allSettledSoFar && settled[i] {
 			settledCount++
@@ -890,8 +896,7 @@ func (h *Hub) noteInlineViewPage(machine, sid string, items []proto.Item, histor
 	}
 	if len(cards) > 0 {
 		h.asstOf(h.sessionOwner(machine, sid)).notify(assistantwire.EventInlineViewPage, assistantwire.SessionItems{
-			MachineID: machine, SessionID: sid, Items: cards,
-			History: history, SettledCount: settledCount, HasNewer: hasNewer,
+			MachineID: machine, SessionID: sid, Items: cards, History: history, SettledCount: settledCount, HasNewer: hasNewer,
 		})
 	}
 }
@@ -1575,9 +1580,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 	report := assistantwire.StartEnded{MachineID: m.cfg.ID, SessionID: p.ResumeSessionID, Launcher: resolvedLauncher, OK: err == nil, Start: start}
 	if results != nil {
 		report.Result = &assistantwire.AgentStartResult{
-			ID: assistantwire.AgentStartResultID(randomHex(16)), SessionID: wireids.SessionID(res.Session.SessionID),
-			Starting: res.Session.Starting, PickedModel: p.Model, PlannedModel: model,
-			Launcher: res.Session.Launcher, Model: res.Session.Model, Instead: res.Instead,
+			ID: assistantwire.AgentStartResultID(randomHex(16)), SessionID: wireids.SessionID(res.Session.SessionID), Starting: res.Session.Starting, PickedModel: p.Model, PlannedModel: model, Launcher: res.Session.Launcher, Model: res.Session.Model, Instead: res.Instead,
 		}
 	}
 	if replay != nil {
@@ -1636,9 +1639,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 		}
 		recCtx, recCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		recRes, recErr := callAssistant(recCtx, h.asstOf(owner), assistantwire.AgentExternalOriginMethod, assistantwire.AgentExternalOriginParams{
-			MachineID: wireids.MachineID(m.cfg.ID), SessionID: wireids.SessionID(res.Session.SessionID),
-			Role: extRole, Extension: wireids.ExtensionID(pr.Extension), Origin: startOrigin, OriginRef: startOriginRef,
-			Create: p.ResumeSessionID == "", Resume: p.ResumeSessionID != "",
+			MachineID: wireids.MachineID(m.cfg.ID), SessionID: wireids.SessionID(res.Session.SessionID), Role: extRole, Extension: wireids.ExtensionID(pr.Extension), Origin: startOrigin, OriginRef: startOriginRef, Create: p.ResumeSessionID == "", Resume: p.ResumeSessionID != "",
 		})
 		recCancel()
 		if recErr != nil {
@@ -1657,9 +1658,7 @@ func (h *Hub) startSessionWith(w http.ResponseWriter, r *http.Request, p session
 			parentMachine = ""
 		}
 		res.Session.SetSubagentProvenance(
-			cmp.Or(res.Session.ParentMachineID(), parentMachine),
-			res.Session.A2ATaskID(),
-			cmp.Or(res.Session.SubagentOrigin(), p.SubagentOrigin),
+			cmp.Or(res.Session.ParentMachineID(), parentMachine), res.Session.A2ATaskID(), cmp.Or(res.Session.SubagentOrigin(), p.SubagentOrigin),
 		)
 	}
 	if hasLinks && res.Session.SessionID != "" {

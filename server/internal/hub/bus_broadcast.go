@@ -63,6 +63,7 @@ var managerMessageTypes = map[string]bool{
 	"file_transfer":          true,
 	"held_start":             true,
 	"persona_session_filter": true, // the Persona-only session filter changed (devices persona_session_filter.go)
+	"link_routing.changed":   true, // cross-machine link routing rules changed (devices link_routing.go)
 }
 
 // hubMessageTypes reserves hub-owned events even when an extension declares the same name.

@@ -106,6 +106,7 @@ GET /api/v1/machines/{mid}/git/review
 GET /api/v1/machines/{mid}/git/show
 GET /api/v1/machines/{mid}/git/status
 GET /api/v1/machines/{mid}/grok-settings
+GET /api/v1/machines/{mid}/browsers
 GET /api/v1/machines/{mid}/network
 GET /api/v1/machines/{mid}/omp-settings
 GET /api/v1/machines/{mid}/panes
@@ -242,6 +243,7 @@ POST /api/v1/machines/{mid}/panes/close_finished
 POST /api/v1/machines/{mid}/panes/git
 POST /api/v1/machines/{mid}/panes/split
 POST /api/v1/machines/{mid}/ports/{port}/open
+POST /api/v1/machines/{mid}/open-url
 POST /api/v1/machines/{mid}/preview/grant
 POST /api/v1/machines/{mid}/preview/start
 POST /api/v1/machines/{mid}/processes/{pid}/kill

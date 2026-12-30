@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "default action keeps local open",
+      "expected": {"definition": "LinkRoutingDefaultChoice", "value": "open_local"}
+    },
+    {
+      "name": "rule action opens on a machine",
+      "expected": {"definition": "LinkRoutingRuleKind", "value": "open_machine"}
+    },
+    {
+      "name": "put input rule without id",
+      "expected": {"definition": "LinkRoutingRuleInput", "value": {"action": "open_machine", "target_machine_id": "mac"}}
+    },
+    {
+      "name": "rule id",
+      "expected": {"definition": "LinkRoutingRuleID", "value": "rule_01HXYZ"}
+    },
+    {
+      "name": "fully scoped machine rule",
+      "expected": {
+        "definition": "LinkRoutingRule",
+        "value": {
+          "id": "rule_01HXYZ",
+          "priority": 10,
+          "source_machine_id": "studio",
+          "session_id": "sess_abc",
+          "host_pattern": "^example\\.com$",
+          "port": 443,
+          "action": "open_machine",
+          "target_machine_id": "macbook",
+          "browser_id": "chromium-chrome",
+          "profile_id": "chromium-default",
+          "allow_private_network": true
+        }
+      }
+    },
+    {
+      "name": "config with one rule",
+      "expected": {
+        "definition": "LinkRoutingConfig",
+        "value": {
+          "version": 1,
+          "revision": 3,
+          "default_action": "open_local",
+          "rules": [
+            {
+              "id": "rule_01HXYZ",
+              "action": "open_machine",
+              "target_machine_id": "macbook",
+              "host_pattern": "^docs\\.example\\.com$"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "config input for optimistic put",
+      "expected": {
+        "definition": "LinkRoutingConfigInput",
+        "value": {
+          "revision": 3,
+          "default_action": "ask",
+          "rules": []
+        }
+      }
+    },
+    {
+      "name": "chromium vendor",
+      "expected": {"definition": "BrowserVendor", "value": "chromium"}
+    },
+    {
+      "name": "browser profile",
+      "expected": {
+        "definition": "BrowserProfile",
+        "value": {"id": "chromium-default", "name": "Default", "is_default": true}
+      }
+    },
+    {
+      "name": "browser info",
+      "expected": {
+        "definition": "BrowserInfo",
+        "value": {
+          "id": "chromium-chrome",
+          "name": "Google Chrome",
+          "vendor": "chromium",
+          "profiles": [
+            {"id": "chromium-default", "name": "Default", "is_default": true}
+          ]
+        }
+      }
+    },
+    {
+      "name": "browsers list reply",
+      "expected": {
+        "definition": "BrowsersListReply",
+        "value": {
+          "browsers": [
+            {
+              "id": "firefox-default",
+              "name": "Firefox",
+              "vendor": "firefox",
+              "profiles": [
+                {"id": "firefox-default", "name": "default-release", "is_default": true}
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "open url request",
+      "expected": {
+        "definition": "OpenURLRequest",
+        "value": {
+          "url": "https://example.com/a?b=1#c",
+          "request_id": "req_0123456789abcdef",
+          "browser_id": "chromium-chrome",
+          "profile_id": "chromium-default",
+          "allow_private_network": false
+        }
+      }
+    },
+    {
+      "name": "open url reply",
+      "expected": {"definition": "OpenURLReply", "value": {"opened": true}}
+    }
+  ]
+}

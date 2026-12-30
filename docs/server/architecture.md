@@ -1393,6 +1393,12 @@ in `server/internal/nodecmd/machine_probe.go`. The probe methods share one provi
 - A2A sends carry their original parameters into the send path. A wake builds an automatic resume from the
   allowed fields only. Both continue after the same route fence. The outer reload slot stays occupied until
   `rpc.AfterReply` runs after the write, or until the handler returns for a direct call.
+- `node.browsers.list` and `node.open_url` (`open_url_v1`, bound with `nodeRPC` in
+  `server/internal/node/browser_bridge.go`) support cross-machine link routing. Discovery returns browser and
+  profile metadata only; open validates the URL through `server/internal/netaddr/linkurl.go` and launches an argv
+  array with no shell. Cloud metadata addresses are always refused; private/loopback addresses require the caller's
+  explicit consent.
+  The hub answers `node_outdated` for a node that does not announce the capability.
 
 ### Resident session execution
 

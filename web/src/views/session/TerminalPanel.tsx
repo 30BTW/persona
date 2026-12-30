@@ -7,7 +7,7 @@
 // Beside that single-pane surface the panel has a second, "Full view" (docs/integrations/terminal.md "Full herdr UI"): herdr's own
 // client with its sidebar, tabs and splits (terminal/FullTerminal.tsx). The header's switch chooses, and the two give
 // way to each other with a short slide and fade. Each surface draws its own controls into the header's slot.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { resumeAgent, useResume } from "../../lib/agent-resume";
 import { isStoppedAgent, sessionTitle, activityOf } from "../../lib/format";
@@ -15,6 +15,23 @@ import { machineWithHub } from "../../lib/mesh";
 import { registerShortcut } from "../../lib/shortcuts";
 import { getSession, useStore } from "../../lib/store";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
+import { LINK_ROUTING_CHOOSE_MACHINE, projectLinkRouting } from "../link/link-routing-placements";
+
+const LinkRoutingPickerHost = lazy(() =>
+  import("../link/LinkRoutingPickerOverlay").then((m) => ({ default: m.LinkRoutingPickerHost })),
+);
+
+function TerminalLinkRoutingHost() {
+  const placements = usePublicUIPlacements();
+  const projection = useMemo(() => projectLinkRouting(placements, "regular"), [placements]);
+  return (
+    projection.showChooseMachine && (
+      <Suspense fallback={null}>
+        <LinkRoutingPickerHost data-ui-placement={LINK_ROUTING_CHOOSE_MACHINE} formFactor="regular" />
+      </Suspense>
+    )
+  );
+}
 import { NARROW, useMedia } from "../../lib/viewport";
 import { lineCount } from "../../lib/terminal";
 import { isPaneAddress } from "../../lib/terminals";
@@ -818,6 +835,7 @@ export function TerminalPanel({
 
   return (
     <div ref={root} className="@container flex min-h-0 flex-1 flex-col">
+      <TerminalLinkRoutingHost />
       {standalone ? (
         <header data-terminal-header className="flex h-11 shrink-0 items-center gap-2 border-b border-line bg-page/85 px-3 backdrop-blur-md">
           {onToggleSidebar && (

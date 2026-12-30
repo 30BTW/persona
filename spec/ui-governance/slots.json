@@ -1291,6 +1291,17 @@
           "containers": ["build"]
         }
       }
+    },
+    {
+      "client": "web",
+      "surface": "link-routing",
+      "adapter": "react",
+      "binding": {
+        "web/src/views/link/link-routing-placements.ts": {"builders": ["projectLinkRouting"]},
+        "web/src/views/link/LinkRoutingPickerOverlay.tsx": {"containers": ["LinkRoutingPickerHost"], "bindings": ["LinkRoutingPickerHost"]},
+        "web/src/views/shell/chat/ChatView.tsx": {"bindings": ["LinkRoutingPickerHost"]},
+        "web/src/views/session/TerminalPanel.tsx": {"bindings": ["TerminalLinkRoutingHost"]}
+      }
     }
   ],
   "migrations": [

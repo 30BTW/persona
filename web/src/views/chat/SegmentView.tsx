@@ -477,7 +477,7 @@ export const Answer = memo(function Answer({ item, streaming, mid, sid, lineId, 
       {cut && <p className="mb-1 text-[13px] leading-[1.384615] text-ink-2" data-cut-short>{t("chat-messageactions.cut_short")}</p>}
       <BlockShareContext.Provider value={shareBlock}>
         <CardItem.Provider value={item?.id ? { id: item.id, text } : null}>
-          <MessageBody ref={answerRef} text={text} mid={mid} cwd={cwd} itemId={item?.id} fingerprint={item?.source_fingerprint} live={live} fade={fade}
+          <MessageBody ref={answerRef} text={text} mid={mid} sid={sid} cwd={cwd} itemId={item?.id} fingerprint={item?.source_fingerprint} live={live} fade={fade}
             virtualSessionKey={!live && mid && sid ? `${mid}/${sid}` : undefined}
             virtualSegmentKey={!live ? (lineId ?? item?.id) : undefined} />
         </CardItem.Provider>

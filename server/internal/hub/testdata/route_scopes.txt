@@ -535,6 +535,7 @@ launchers.read       GET /api/v1/launchers
 -                    GET /api/v1/launchers/{name}
 -                    GET /api/v1/launchers/{name}/quota
 -                    GET /api/v1/launchers/{name}/uses
+-                    GET /api/v1/link-routing/config
 -                    GET /api/v1/looks
 machines.read        GET /api/v1/machines
 -                    GET /api/v1/machines/live-rate
@@ -548,6 +549,7 @@ machines.read        GET /api/v1/machines/{id}/usage
 -                    GET /api/v1/machines/{mid}/botmux
 -                    GET /api/v1/machines/{mid}/browser
 -                    GET /api/v1/machines/{mid}/browser/cookies
+-                    GET /api/v1/machines/{mid}/browsers
 -                    GET /api/v1/machines/{mid}/claude-dirs
 -                    GET /api/v1/machines/{mid}/claude-live-replies
 -                    GET /api/v1/machines/{mid}/claude-settings
@@ -1249,6 +1251,7 @@ agents.control       POST /api/v1/interactions/{id}/resolve
 -                    POST /api/v1/machines/{mid}/iphone/{action}
 -                    POST /api/v1/machines/{mid}/link-switch
 -                    POST /api/v1/machines/{mid}/node-update/{action}
+-                    POST /api/v1/machines/{mid}/open-url
 -                    POST /api/v1/machines/{mid}/panes
 -                    POST /api/v1/machines/{mid}/panes/agent
 -                    POST /api/v1/machines/{mid}/panes/close
@@ -1642,6 +1645,7 @@ kb.write             PUT /api/v1/kb/docs/{id}/content
 -                    PUT /api/v1/kb/topics/{id}/organizing
 kb.write             PUT /api/v1/kb/{kind}/{id}
 -                    PUT /api/v1/launchers/{name}
+-                    PUT /api/v1/link-routing/config
 -                    PUT /api/v1/looks/current
 -                    PUT /api/v1/machines/persona-session-filter
 -                    PUT /api/v1/machines/{id}/name

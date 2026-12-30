@@ -3,31 +3,26 @@ package node
 import (
 	"context"
 	"errors"
-	"runtime"
-	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
+	"github.com/nwverse/persona/server/internal/linkwire"
 	"github.com/nwverse/persona/server/internal/node/computerport"
-	"github.com/nwverse/persona/server/internal/node/machineops/displays"
-	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/node/preview/linkbrowser"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
-// browserBridgeFor returns the active computer-use module's ego bridge (overridden in tests).
 var browserBridgeFor = computerport.Browser
 
 var errBrowserUnavailable = errors.New("ego browser is unavailable on this node: the computer-use module is not built in or is switched off")
 
-// enrichBrowserStatus adds macOS peripheral fields and stamps Checked when browser status is active.
-func enrichBrowserStatus(ctx context.Context, b proto.Browser) proto.Browser {
-	if runtime.GOOS == "darwin" {
-		b.ScreenSharing = termhost.ScreenSharing(ctx)
-		b.Displays = displays.ScreenDisplays(ctx, b.ScreenSharing)
-		b.ScreenVideo = screenVideoStatus(ctx)
-		b.ScreenInput = screenInputStatus(ctx)
-		b.PhoneScreen = phoneScreenStatus(ctx)
-	}
-	if runtime.GOOS == "darwin" || b.Backend != "" || b.Installed || b.SetUp || b.Ready || b.Enabled || b.Note != "" || b.Job != nil {
-		b.Checked = time.Now().UTC()
-	}
-	return b
+func init() {
+	nodeRPC(nodeproto.MethodBrowsersList, func(_ *Node, _ context.Context, _ struct{}) (linkwire.BrowsersListReply, error) {
+		return linkbrowser.List(), nil
+	})
+	nodeRPC(nodeproto.MethodOpenURL, func(_ *Node, ctx context.Context, p linkwire.OpenURLRequest) (linkwire.OpenURLReply, error) {
+		err := linkbrowser.Open(ctx, linkbrowser.NewRequest(p.URL, string(p.RequestID), string(p.BrowserID), string(p.ProfileID), p.AllowPrivateNetwork))
+		if err != nil {
+			return linkwire.OpenURLReply{}, err
+		}
+		return linkwire.OpenURLReply{Opened: true}, nil
+	})
 }

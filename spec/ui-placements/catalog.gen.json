@@ -7472,6 +7472,89 @@
       ]
     },
     {
+      "region_id": "core/link-routing",
+      "domain": "chat",
+      "count_rule": "none",
+      "scopes": {
+        "web:compact": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/link-routing.choose-machine",
+              "core/link-routing.remember-rule"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/link-routing.choose-machine",
+              "core/link-routing.remember-rule"
+            ]
+          }
+        },
+        "web:regular": {
+          "released": {
+            "count_rule": "none",
+            "order": [
+              "core/link-routing.choose-machine",
+              "core/link-routing.remember-rule"
+            ]
+          },
+          "recommended": {
+            "count_rule": "none",
+            "order": [
+              "core/link-routing.choose-machine",
+              "core/link-routing.remember-rule"
+            ]
+          }
+        }
+      },
+      "entries": [
+        {
+          "id": "core/link-routing.choose-machine",
+          "scopes": {
+            "web:compact": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "web:regular": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/link-routing.remember-rule",
+          "scopes": {
+            "web:compact": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "web:regular": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
       "region_id": "core/composer.actions",
       "domain": "chat",
       "count_rule": "overflow",

@@ -256,6 +256,11 @@ export type DesktopKnownHubEntry =
   | { readonly url: string; readonly name?: string; readonly label?: string; readonly added?: number }
   | { readonly removed: string; readonly at: number };
 
+export interface DesktopOpenExternalResult {
+  readonly ok: boolean;
+  readonly error?: "invalid" | "denied" | "unavailable" | "failed";
+}
+
 export interface DesktopBridge {
   /** Counts for retained Hubs, keyed by normalized Hub base address. Absent in older version-1 shells. */
   hubBadges?(): Readonly<Record<string, number>>;
@@ -300,6 +305,8 @@ export interface DesktopBridge {
   getLaunchAtLogin(): Promise<DesktopLaunchAtLogin>;
   /** Opens the shell-owned local options window. Older shells omit this additive capability. */
   openLocalSettings?(): void;
+  /** Opens a validated http(s) URL in the system browser. Older shells omit this additive capability. */
+  openExternalURL?(url: string): Promise<DesktopOpenExternalResult>;
   /** The notch island (#7669); absent in shells before it. */
   getIsland?(): Promise<DesktopIsland>;
   setIslandEnabled?(enabled: boolean): Promise<DesktopIsland>;

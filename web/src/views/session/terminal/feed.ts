@@ -1310,7 +1310,12 @@ export class TerminalFeed {
     const url = webLink(uri);
     if (!url) return;
     this.linkHit = true;
-    openLink(url, undefined, getSession(this.mid, this.sid)?.manager);
+    openLink(url, undefined, getSession(this.mid, this.sid)?.manager, {
+      sourceMachineId: this.mid,
+      sessionId: this.sid,
+      surface: "terminal",
+      gesture: "left",
+    });
   }
 
   /** Driving, a plain click is a click in the terminal at that cell (`terminal_click`); a drag selects instead. */
