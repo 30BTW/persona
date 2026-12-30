@@ -3,6 +3,7 @@ package organization
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +13,40 @@ import (
 )
 
 const orgModelPagesMax = 20
+
+// planPresetTask is the subset of a plan task the snapshot projects as the selected preset tier.
+type planPresetTask struct {
+	Tier           string `json:"tier"`
+	TodoID         string `json:"todo_id"`
+	ReservedTodoID string `json:"reserved_todo_id"`
+}
+
+// planPresets decodes the plan rows' tasks and maps every started or reserved to-do id to its selected tier.
+func (b *organizationBuild) planPresets(ids []string) map[string]string {
+	out := map[string]string{}
+	rows, err := b.s.PlanPresetRows(b.ctx, ids)
+	if err != nil {
+		return out
+	}
+	for _, row := range rows {
+		var tasks []planPresetTask
+		if json.Unmarshal(row.Tasks, &tasks) != nil {
+			continue
+		}
+		for _, task := range tasks {
+			if task.Tier == "" {
+				continue
+			}
+			if task.TodoID != "" {
+				out[task.TodoID] = task.Tier
+			}
+			if task.ReservedTodoID != "" {
+				out[task.ReservedTodoID] = task.Tier
+			}
+		}
+	}
+	return out
+}
 
 func (b *organizationBuild) readModelSources() {
 	planIDs := map[string]bool{}
@@ -26,7 +61,7 @@ func (b *organizationBuild) readModelSources() {
 			ids = append(ids, id)
 		}
 		slices.Sort(ids)
-		for todo, tier := range b.s.StorePlanPresets(b.ctx, ids) {
+		for todo, tier := range b.planPresets(ids) {
 			b.presetByTodo[todo] = tier
 		}
 	}

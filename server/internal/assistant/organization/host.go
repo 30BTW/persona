@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -89,18 +90,25 @@ type Host interface {
 	DirectionNames() map[string]string
 	BriefLinks() (map[string]string, map[string]map[string]BriefLink)
 	Initial() (map[[2]string]proto.Session, map[string][]proto.Session, map[string]error)
-	StorePlanPresets(ctx context.Context, ids []string) map[string]string
+	// PlanPresetRows returns the plan rows whose task JSON carries tier presets; the snapshot decodes and projects them.
+	PlanPresetRows(ctx context.Context, ids []string) ([]db.TaskPlanRow, error)
 	Tree() Tree
 	Leads() []string
 	Canonical(string) string
-	SupervisorSeats() ([]supervisionstore.Record, map[string]string)
-	ResolveTaskScope(task Task) (scope, raw, status, reason, source string)
+	// SupervisorDirectory returns the active supervisor records, the localized private-space name and the set of
+	// spaces configured private; the snapshot projects private names onto space nodes.
+	SupervisorDirectory(ctx context.Context) (seats []supervisionstore.Record, privateName string, privateSpaces map[string]bool)
+	// TaskScopeFacts returns the direction/leader facts the task-scope fallback composes.
+	TaskScopeFacts(task Task) (seatIsSpace bool, directionLead string, directionKnown bool, agentSupervised bool, uniqueLeaderKnown bool)
 	Direction(id string) (current bool, machine, project string, at time.Time)
 	ReadMachine(machine string) ([]proto.Session, error)
 	ListDevices() ([]assistantwire.Device, error)
 	ListInteractions() ([]proto.Interaction, error)
-	Admission() (assistantwire.AdmissionSettings, map[string]int, map[string]int, bool)
-	MachineFreshness(machine string, device assistantwire.Device, now time.Time) (fleet bool, shownUntil, previousConnection, connectedAt time.Time, sample *proto.MetricSample, silent bool)
+	// AdmissionClaims returns the raw admission settings and claim maps under the admission lock; the snapshot filters
+	// zero claims and canonicalizes machine names.
+	AdmissionClaims() (cfg assistantwire.AdmissionSettings, machineClaims map[string]int, directionClaims map[string]int, acceptLoaded bool)
+	// DeviceFreshness returns the fleet/device facts the snapshot combines into a machine availability state.
+	DeviceFreshness(machine string, device assistantwire.Device, now time.Time) (fleet bool, shownUntil time.Time, shown bool, previousConnection, connectedAt time.Time, sample *proto.MetricSample, silent bool)
 	DirectionRunning(direction string) int
 	DirectionCap(direction, project string, cfg assistantwire.AdmissionSettings) int
 	WorkingSessions(machine string) (count int, ok bool)
@@ -207,7 +215,14 @@ func Build(ctx context.Context, h Host, now time.Time) snapshot {
 			}
 		}
 	}
-	b.admission, b.machineClaims, b.directionClaims, b.acceptLoaded = h.Admission()
+	var rawMachineClaims map[string]int
+	b.admission, rawMachineClaims, b.directionClaims, b.acceptLoaded = h.AdmissionClaims()
+	b.machineClaims = map[string]int{}
+	for machine, count := range rawMachineClaims {
+		if count != 0 {
+			b.machineClaims[h.Canonical(machine)] = count
+		}
+	}
 	b.indexSubagents()
 	b.makeSupervisorNodes()
 	b.makeWorkNodes()

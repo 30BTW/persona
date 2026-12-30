@@ -9,7 +9,6 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
-	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -40,9 +39,8 @@ type viewsPorts struct {
 	GuestOf                              func(ctx context.Context, machine string, session string) ([]string, bool, error)
 	HealthCardAction                     func(w http.ResponseWriter, r *http.Request, st views.ViewActionStore, conversation string, key string, in wire.ViewActionInput)
 	IsBackground                         func(ctx context.Context, id string) bool
-	IsTimelineImportanceEligible         func(ctx context.Context, machine string, sid string) bool
 	LastTurnAPIError                     func(ctx context.Context, machine string, sid string) string
-	LoadHighlightItemMeta                func(ctx context.Context, machine string, session string, history string, inputs []proto.UserInputPosition, stars []saved.Star) map[string]db.ConversationItemSummary
+	TimelineHistory                      func(ctx context.Context) views.TimelineHistoryStore
 	MainChat                             func(ctx context.Context) (string, string)
 	OpenTaskPlansForSession              func(ctx context.Context, session string) []time.Time
 	OutwardReader                        func(ctx context.Context, machine string, session string) bool
@@ -51,7 +49,7 @@ type viewsPorts struct {
 	PageRoutines                         func() views.PageRoutines
 	PendingInteractionsForSession        func(machine string, session string) []proto.Interaction
 	PushPageAlert                        func(ctx context.Context, n assistantwire.Notification)
-	ReadTimelineImportanceItems          func(ctx context.Context, machine string, sid string, wantHistory string, wantTurns int, allowLiveFallback bool) (string, []proto.Item, bool)
+	LogicalTimelinePage                  func(ctx context.Context, conversation *db.LogicalConversation, before *int, limit int) (items []proto.Item, hasMore bool, err error)
 	RedactedNotice                       func(ctx context.Context, l i18n.Lang, space string) (string, string)
 	RunTaskNow                           func(ctx context.Context, id string, now time.Time) (proto.Session, error)
 	SameMachine                          func(a string, b string) bool
@@ -61,7 +59,7 @@ type viewsPorts struct {
 	StartingPageScope                    func(ctx context.Context, machine, session string) (outward, routine, starting bool)
 	SupervisionHoldKey                   func(ctx context.Context, self string) string
 	TimelineHighlightsEnabled            func(ctx context.Context) bool
-	TimelineImportanceFingerprint        func(ctx context.Context) (string, error)
+	PurposeModelFingerprint              func(ctx context.Context, purpose string) (string, error)
 	TimelineImportancePurposeModel       func() *ai.Client
 	UserSpoke                            func(ctx context.Context, r assistantwire.SessionRef)
 	ViewActionRetryable                  func(l i18n.Lang, err error) (bool, string)
@@ -158,16 +156,12 @@ func (h viewsHost) IsBackground(ctx context.Context, id string) bool {
 	return h.viewsPorts.IsBackground(ctx, id)
 }
 
-func (h viewsHost) IsTimelineImportanceEligible(ctx context.Context, machine string, sid string) bool {
-	return h.viewsPorts.IsTimelineImportanceEligible(ctx, machine, sid)
-}
-
 func (h viewsHost) LastTurnAPIError(ctx context.Context, machine string, sid string) string {
 	return h.viewsPorts.LastTurnAPIError(ctx, machine, sid)
 }
 
-func (h viewsHost) LoadHighlightItemMeta(ctx context.Context, machine string, session string, history string, inputs []proto.UserInputPosition, stars []saved.Star) map[string]db.ConversationItemSummary {
-	return h.viewsPorts.LoadHighlightItemMeta(ctx, machine, session, history, inputs, stars)
+func (h viewsHost) TimelineHistory(ctx context.Context) views.TimelineHistoryStore {
+	return h.viewsPorts.TimelineHistory(ctx)
 }
 
 func (h viewsHost) MainChat(ctx context.Context) (string, string) { return h.viewsPorts.MainChat(ctx) }
@@ -208,8 +202,8 @@ func (h viewsHost) PushPageAlert(ctx context.Context, n assistantwire.Notificati
 	h.viewsPorts.PushPageAlert(ctx, n)
 }
 
-func (h viewsHost) ReadTimelineImportanceItems(ctx context.Context, machine string, sid string, wantHistory string, wantTurns int, allowLiveFallback bool) (string, []proto.Item, bool) {
-	return h.viewsPorts.ReadTimelineImportanceItems(ctx, machine, sid, wantHistory, wantTurns, allowLiveFallback)
+func (h viewsHost) LogicalTimelinePage(ctx context.Context, conversation *db.LogicalConversation, before *int, limit int) ([]proto.Item, bool, error) {
+	return h.viewsPorts.LogicalTimelinePage(ctx, conversation, before, limit)
 }
 
 func (h viewsHost) RedactedNotice(ctx context.Context, l i18n.Lang, space string) (string, string) {
@@ -246,8 +240,8 @@ func (h viewsHost) TimelineHighlightsEnabled(ctx context.Context) bool {
 	return h.viewsPorts.TimelineHighlightsEnabled(ctx)
 }
 
-func (h viewsHost) TimelineImportanceFingerprint(ctx context.Context) (string, error) {
-	return h.viewsPorts.TimelineImportanceFingerprint(ctx)
+func (h viewsHost) PurposeModelFingerprint(ctx context.Context, purpose string) (string, error) {
+	return h.viewsPorts.PurposeModelFingerprint(ctx, purpose)
 }
 
 func (h viewsHost) TimelineImportancePurposeModel() *ai.Client {

@@ -389,16 +389,17 @@ func (s *Service) viewsComp() *views.Component {
 		DetachPendingApprovalsOnOwnerMessage: func(machine, session string) {
 			clarifyFlow.OwnerSpoke(resolvePortFor(s), machine, session)
 		},
-		ExitRedacts:                  s.exitRedacts,
-		GuestOf:                      s.guestOf,
-		HealthCardAction:             s.healthTell().CardAction,
-		InfoTagFailure:               infotag.Failure,
-		IsBackground:                 s.isBackground,
-		IsTimelineImportanceEligible: s.isTimelineImportanceEligible,
+		ExitRedacts:      s.exitRedacts,
+		GuestOf:          s.guestOf,
+		HealthCardAction: s.healthTell().CardAction,
+		InfoTagFailure:   infotag.Failure,
+		IsBackground:     s.isBackground,
+		TimelineHistory: func(ctx context.Context) views.TimelineHistoryStore {
+			return s.historyDB(ctx)
+		},
 		LastTurnAPIError: func(ctx context.Context, machine, sid string) string {
 			return s.schedule().LastTurnAPIError(ctx, machine, sid)
 		},
-		LoadHighlightItemMeta:         s.loadHighlightItemMeta,
 		MainChat:                      s.mainChat,
 		ModelPaused:                   modelPaused,
 		OpenTaskPlansForSession:       s.openTaskPlansForSession,
@@ -408,8 +409,23 @@ func (s *Service) viewsComp() *views.Component {
 		PageRoutines:                  func() views.PageRoutines { return guardedPageRoutines{Component: s.pageRoutine(), s: s} },
 		PendingInteractionsForSession: s.pendingInteractionsForSession,
 		PushPageAlert:                 s.pushPageAlert,
-		ReadTimelineImportanceItems:   s.readTimelineImportanceItems,
-		RedactedNotice:                s.redactedNotice,
+		LogicalTimelinePage: func(ctx context.Context, conv *db.LogicalConversation, before *int, limit int) ([]proto.Item, bool, error) {
+			st, ok := s.store().(logicalhistory.LogicalConversationStore)
+			if !ok {
+				return nil, false, nil
+			}
+			page, err := s.logicalHistory().Page(ctx, st, conv, historyParams{
+				SessionID:  conv.SessionID,
+				Before:     before,
+				Limit:      limit,
+				LazyImages: true,
+			})
+			if err != nil {
+				return nil, false, err
+			}
+			return page.Items, page.HasMore != nil && *page.HasMore, nil
+		},
+		RedactedNotice: s.redactedNotice,
 		RunTaskNow: func(ctx context.Context, id string, now time.Time) (proto.Session, error) {
 			return s.schedule().RunTaskNow(ctx, id, now)
 		},
@@ -421,9 +437,11 @@ func (s *Service) viewsComp() *views.Component {
 			start, known, _ := s.startingToolCatalog(ctx, machine, session)
 			return known && (start.Outward() || s.visitor(ctx, machine, session) != ""), start.Origin() == conversationhistory.OriginTask && known, known
 		},
-		SupervisionHoldKey:             s.supervisionHoldKey,
-		TimelineHighlightsEnabled:      s.timelineHighlightsEnabled,
-		TimelineImportanceFingerprint:  s.timelineImportanceFingerprint,
+		SupervisionHoldKey:        s.supervisionHoldKey,
+		TimelineHighlightsEnabled: s.timelineHighlightsEnabled,
+		PurposeModelFingerprint: func(ctx context.Context, purpose string) (string, error) {
+			return s.models().ModelFingerprint(ctx, purpose)
+		},
 		TimelineImportancePurposeModel: s.timelineImportancePurposeModel,
 		UserSpoke:                      s.UserSpoke,
 		ViewActionRetryable:            viewActionRetryable,

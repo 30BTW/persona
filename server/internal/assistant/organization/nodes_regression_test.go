@@ -63,8 +63,10 @@ type freshnessHost struct {
 	sample      *proto.MetricSample
 }
 
-func (h *freshnessHost) MachineFreshness(_ string, _ assistantwire.Device, _ time.Time) (bool, time.Time, time.Time, time.Time, *proto.MetricSample, bool) {
-	return true, time.Time{}, h.connectedAt, h.connectedAt, h.sample, false
+func (h *freshnessHost) RemoteSessionListComplete() bool { return false }
+
+func (h *freshnessHost) DeviceFreshness(_ string, _ assistantwire.Device, _ time.Time) (bool, time.Time, bool, time.Time, time.Time, *proto.MetricSample, bool) {
+	return true, time.Time{}, false, h.connectedAt, h.connectedAt, h.sample, false
 }
 
 // TestMachineAvailabilityClampsLiveReceivedAtAfterBuildNow verifies [P1-4]: a live metric sample

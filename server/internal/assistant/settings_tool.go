@@ -151,11 +151,6 @@ func (s *Service) timelineImportancePurposeModel() *ai.Client {
 	return s.models().PurposeModel(models.PurposeTimelineImportance)
 }
 
-// timelineImportanceFingerprint is the timeline importance purpose's model fingerprint (judgments are cached by it).
-func (s *Service) timelineImportanceFingerprint(ctx context.Context) (string, error) {
-	return s.models().ModelFingerprint(ctx, models.PurposeTimelineImportance)
-}
-
 func settingProposalDigest(key, action, before, after string) string {
 	return settings.ProposalDigest(key, action, before, after)
 }

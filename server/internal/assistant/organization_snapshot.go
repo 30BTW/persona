@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -44,7 +44,6 @@ func orgMainNodeID(cfg Settings) string {
 	}
 	return "main:" + cfg.Main
 }
-func orgDirectionNodeID(id string) string { return "direction:" + id }
 func orgRuntimeState(session *proto.Session, sub *proto.Subagent, task *listedTodo, key [2]string, fresh orgAvailability, acceptLoaded bool) (*string, string, orgAvailability) {
 	var input organization.Task
 	if task != nil {
@@ -304,43 +303,38 @@ func (h *orgHost) Tasks() map[string]organization.Task {
 }
 func (h *orgHost) Leads() []string                 { return h.tb.leads }
 func (h *orgHost) Canonical(machine string) string { return h.s.canonical(machine) }
-func (h *orgHost) SupervisorSeats() ([]supervisionstore.Record, map[string]string) {
-	seats, _ := h.s.supervisors(h.ctx).ActiveSupervisors(h.ctx)
-	private := map[string]string{}
+func (h *orgHost) SupervisorDirectory(ctx context.Context) ([]supervisionstore.Record, string, map[string]bool) {
+	seats, _ := h.s.supervisors(ctx).ActiveSupervisors(ctx)
+	privateName := h.s.privateSpaceName(ctx)
+	privateSpaces := map[string]bool{}
 	for _, seat := range seats {
-		if seat.IsSpace() && h.s.privateSupervisor(h.ctx, seat.Space) {
-			private[seat.Space] = h.s.privateSpaceName(h.ctx)
+		if seat.IsSpace() && h.s.privateSupervisor(ctx, seat.Space) {
+			privateSpaces[seat.Space] = true
 		}
 	}
-	return seats, private
+	return seats, privateName, privateSpaces
 }
 
-func (h *orgHost) ResolveTaskScope(task organization.Task) (scope, raw, status, reason, source string) {
+// TaskScopeFacts reads the supervision seat, current direction and task-leader facts the organization snapshot
+// composes into its runtime scope. The fallback precedence and labels stay in the organization package.
+func (h *orgHost) TaskScopeFacts(task organization.Task) (bool, string, bool, bool, bool) {
 	t := unwrapOrgTask(task)
-	mainID := orgMainNodeID(h.cfg)
 	if t == nil {
-		return mainID, h.cfg.Main, orgUnknown, "task_unavailable", "supervision_supervisor"
+		return false, "", false, false, false
 	}
 	todo := t.t.Todo
 	if todo.Supervision == nil || todo.Supervision.Supervisor == "" {
-		return mainID, h.cfg.Main, orgAvailable, "", "direction_tree_secretary_fallback"
+		return false, "", false, false, false
 	}
 	supervisor := todo.Supervision.Supervisor
-	if supervisor == h.cfg.Main {
-		return mainID, supervisor, orgAvailable, "", "supervision_supervisor"
-	}
+	seatIsSpace := false
 	if seat, _ := h.s.activeSupervisor(h.ctx, supervisor); seat.IsSpace() {
-		return orgDirectionNodeID(supervisor), supervisor, orgAvailable, "", "supervision_supervisor"
+		seatIsSpace = true
 	}
-	if lead, _, ok := h.s.directionForTodo(h.ctx, todo); ok {
-		return orgDirectionNodeID(lead), lead, orgAvailable, "", "supervision_supervisor"
-	}
-	if h.s.agentSupervised(todo) {
-		if _, ok := h.s.uniqueLeaderSupervisorAbove(todo); !ok {
-			return "", supervisor, orgUnknown, "ambiguous_or_missing_task_leader", "supervision_supervisor"
-		}
-	}
-	return mainID, supervisor, orgUnknown, "direction_unresolved_secretary_fallback", "direction_tree_secretary_fallback"
+	lead, _, directionKnown := h.s.directionForTodo(h.ctx, todo)
+	agentSupervised := h.s.agentSupervised(todo)
+	_, uniqueLeaderKnown := h.s.uniqueLeaderSupervisorAbove(todo)
+	return seatIsSpace, lead, directionKnown, agentSupervised, uniqueLeaderKnown
 }
 
 func (h *orgHost) Direction(id string) (current bool, machine, project string, at time.Time) {
@@ -367,16 +361,14 @@ func (h *orgHost) ListInteractions() ([]proto.Interaction, error) {
 	err := h.s.call(h.ctx, DeviceAll, DeviceInteractionsList, map[string]any{}, &pending)
 	return pending.Interactions, err
 }
-func (h *orgHost) Admission() (assistantwire.AdmissionSettings, map[string]int, map[string]int, bool) {
+func (h *orgHost) AdmissionClaims() (assistantwire.AdmissionSettings, map[string]int, map[string]int, bool) {
 	cfg := h.s.admissionSettings(h.ctx)
 	loaded := h.s.accept.Loaded()
 	h.s.admission.mu.Lock()
 	defer h.s.admission.mu.Unlock()
 	machines := make(map[string]int, len(h.s.admission.machineClaims))
 	for machine, count := range h.s.admission.machineClaims {
-		if count != 0 {
-			machines[h.s.canonical(machine)] = count
-		}
+		machines[machine] = count
 	}
 	directions := make(map[string]int, len(h.s.admission.directionClaims))
 	for direction, count := range h.s.admission.directionClaims {
@@ -384,19 +376,18 @@ func (h *orgHost) Admission() (assistantwire.AdmissionSettings, map[string]int, 
 	}
 	return cfg, machines, directions, loaded
 }
-func (h *orgHost) MachineFreshness(machine string, device assistantwire.Device, now time.Time) (fleet bool, shownUntil, previousConnection, connectedAt time.Time, sample *proto.MetricSample, silent bool) {
-	if h.s.devs == nil {
-		return false, time.Time{}, time.Time{}, time.Time{}, nil, false
-	}
-	fleet = h.s.fleetOn()
-	if shown, found := h.s.devs.Shown(machine); fleet && found {
+func (h *orgHost) DeviceFreshness(machine string, device assistantwire.Device, now time.Time) (bool, time.Time, bool, time.Time, time.Time, *proto.MetricSample, bool) {
+	fleet := h.s.fleetOn()
+	shown, found := h.s.devs.Shown(machine)
+	shownUntil := time.Time{}
+	if found {
 		shownUntil = shown.Until
 	}
-	previousConnection = h.s.fleet.list.Previous(machine).Connection()
-	connectedAt = h.s.devs.ConnectedAt(machine)
-	_, sample, _ = h.s.devs.MachineResources(machine)
-	silent, _ = h.s.silentNode(device, sample, now)
-	return fleet, shownUntil, previousConnection, connectedAt, sample, silent
+	previousConnection := h.s.fleet.list.Previous(machine).Connection()
+	connectedAt := h.s.devs.ConnectedAt(machine)
+	_, sample, _ := h.s.devs.MachineResources(machine)
+	silent, _ := h.s.silentNode(device, sample, now)
+	return fleet, shownUntil, found, previousConnection, connectedAt, sample, silent
 }
 func (h *orgHost) DirectionRunning(direction string) int { return h.s.directionCountLocked(direction) }
 func (h *orgHost) DirectionCap(direction, project string, cfg AdmissionSettings) int {
@@ -411,34 +402,12 @@ func (h *orgHost) BriefCriteria(id string) ([]string, bool) {
 	brief, ok := h.s.tbriefs.OfTodo(h.s, id)
 	return brief.Criteria, ok
 }
-func (h *orgHost) StorePlanPresets(ctx context.Context, ids []string) map[string]string {
-	out := map[string]string{}
+func (h *orgHost) PlanPresetRows(ctx context.Context, ids []string) ([]db.TaskPlanRow, error) {
 	store := h.s.store()
 	if store == nil {
-		return out
+		return nil, nil
 	}
-	rows, err := h.s.tasks.planBook.ByID(ctx, store, ids)
-	if err != nil {
-		return out
-	}
-	for _, row := range rows {
-		var tasks []PlanTask
-		if json.Unmarshal(row.Tasks, &tasks) != nil {
-			continue
-		}
-		for _, task := range tasks {
-			if task.Tier == "" {
-				continue
-			}
-			if task.TodoID != "" {
-				out[task.TodoID] = task.Tier
-			}
-			if task.ReservedTodoID != "" {
-				out[task.ReservedTodoID] = task.Tier
-			}
-		}
-	}
-	return out
+	return h.s.tasks.planBook.ByID(ctx, store, ids)
 }
 func (h *orgHost) Transcript(ctx context.Context, machine, session string, before int) ([]proto.Item, bool, bool, *bool, error) {
 	params := map[string]any{"session_id": session, "limit": 500, "lazy_images": true}

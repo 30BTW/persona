@@ -409,7 +409,7 @@ func (c *Component) maybeEnqueueTimelineBackfill(ctx context.Context, machine, s
 	if len(missing) == 0 && len(recover) == 0 {
 		return false
 	}
-	if !c.host.IsTimelineImportanceEligible(ctx, machine, sid) {
+	if !c.timelineImportanceEligible(ctx, machine, sid) {
 		return false
 	}
 	mid, session := wireids.MachineID(machine), wireids.SessionID(sid)
@@ -421,7 +421,7 @@ func (c *Component) maybeEnqueueTimelineBackfill(ctx context.Context, machine, s
 	}
 	// Quick check: do not advertise pending backfill when no model is configured (unless a test chat hook is set).
 	if c.timelineImportanceChat == nil {
-		if _, err := c.host.TimelineImportanceFingerprint(ctx); ai.IsNotConfigured(err) {
+		if _, err := c.timelineImportanceFingerprint(ctx); ai.IsNotConfigured(err) {
 			return false
 		}
 	}
@@ -454,7 +454,7 @@ func (c *Component) executeTimelineImportanceJob(ctx context.Context, job timeli
 	if job.backfill {
 		wantTail = timelineImportanceBackfillMax + 4
 	}
-	history, items, ok := c.host.ReadTimelineImportanceItems(ctx, string(job.machine), string(job.session), job.wantHistory, wantTail, !job.backfill)
+	history, items, ok := c.readTimelineImportanceItems(ctx, string(job.machine), string(job.session), job.wantHistory, wantTail, !job.backfill)
 	if !ok || history == "" || len(items) == 0 {
 		if job.backfill {
 			c.timelineImportanceWorkers.noteFailure(job.machine, job.session, time.Now())
@@ -477,7 +477,7 @@ func (c *Component) executeTimelineImportanceJob(ctx context.Context, job timeli
 	}
 	modelFP := ""
 	if c.timelineImportanceChat == nil {
-		fp, err := c.host.TimelineImportanceFingerprint(ctx)
+		fp, err := c.timelineImportanceFingerprint(ctx)
 		if ai.IsNotConfigured(err) {
 			return
 		}

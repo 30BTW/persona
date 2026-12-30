@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -76,7 +77,7 @@ func (b *organizationBuild) makeSupervisorNodes() {
 	main.Drift = orgNoValue[string](orgUnknown, "authoritative_drift_producer_missing", "organization_snapshot")
 	b.addNode(main)
 
-	seats, privateNames := b.s.SupervisorSeats()
+	seats, privateName, privateSpaces := b.s.SupervisorDirectory(b.ctx)
 	for _, seat := range seats {
 		id := seat.ID
 		name := strings.TrimSpace(b.names[id])
@@ -91,7 +92,7 @@ func (b *organizationBuild) makeSupervisorNodes() {
 		if seat.IsSpace() {
 			node.Scope, node.SpaceSlug = "space", seat.Space
 			node.DisplayName = cmp.Or(seat.Name, seat.Space)
-			if privateName := privateNames[seat.Space]; privateName != "" {
+			if privateSpaces[seat.Space] && privateName != "" {
 				node.DisplayName = privateName
 			}
 		}
@@ -148,11 +149,38 @@ func (b *organizationBuild) indexSubagents() {
 	}
 }
 
+// resolveTaskScope composes the supervision seat, direction and task-leader facts into the runtime scope fallback
+// chain. The labels and precedence are the organization snapshot's own rule.
+func (b *organizationBuild) resolveTaskScope(task Task) (scope, raw, status, reason, source string) {
+	mainID := orgMainNodeID(b.cfg)
+	if task == nil {
+		return mainID, b.cfg.main, orgUnknown, "task_unavailable", "supervision_supervisor"
+	}
+	supervisor := task.Supervisor()
+	if !task.HasSupervision() || supervisor == "" {
+		return mainID, b.cfg.main, orgAvailable, "", "direction_tree_secretary_fallback"
+	}
+	if supervisor == b.cfg.main {
+		return mainID, supervisor, orgAvailable, "", "supervision_supervisor"
+	}
+	seatIsSpace, directionLead, directionKnown, agentSupervised, uniqueLeaderKnown := b.s.TaskScopeFacts(task)
+	if seatIsSpace {
+		return orgDirectionNodeID(supervisor), supervisor, orgAvailable, "", "supervision_supervisor"
+	}
+	if directionKnown {
+		return orgDirectionNodeID(directionLead), directionLead, orgAvailable, "", "supervision_supervisor"
+	}
+	if agentSupervised && !uniqueLeaderKnown {
+		return "", supervisor, orgUnknown, "ambiguous_or_missing_task_leader", "supervision_supervisor"
+	}
+	return mainID, supervisor, orgUnknown, "direction_unresolved_secretary_fallback", "direction_tree_secretary_fallback"
+}
+
 // todoRuntimeScope resolves runtime ownership, not organizational DirectionID.
 // The existing secretary fallback is named as such; an unresolved direction is
 // never upgraded to a fully proved lineage.
 func (b *organizationBuild) todoRuntimeScope(t Task) (string, string, orgAvailability) {
-	scope, raw, status, reason, source := b.s.ResolveTaskScope(t)
+	scope, raw, status, reason, source := b.resolveTaskScope(t)
 	return scope, raw, orgObserved(status, reason, source, nil)
 }
 
@@ -360,6 +388,20 @@ func (b *organizationBuild) readMachineSources() {
 	}
 }
 
+// machineFreshness combines the fleet/device facts into the six values the availability projection consumes.
+// Without the local fleet component the snapshot has no connection or grace evidence, so it reports zeros.
+func (b *organizationBuild) machineFreshness(machine string, device assistantwire.Device) (fleet bool, shownUntil, previousConnection, connectedAt time.Time, sample *proto.MetricSample, silent bool) {
+	if b.s.RemoteSessionListComplete() {
+		return false, time.Time{}, time.Time{}, time.Time{}, nil, false
+	}
+	fleet, rawShownUntil, shown, previousConnection, connectedAt, sample, silent := b.s.DeviceFreshness(machine, device, b.now)
+	shownUntil = time.Time{}
+	if fleet && shown {
+		shownUntil = rawShownUntil
+	}
+	return fleet, shownUntil, previousConnection, connectedAt, sample, silent
+}
+
 func (b *organizationBuild) machineAvailability(machine string) orgAvailability {
 	if b.deviceListErr != nil {
 		return orgObserved(orgUnknown, "machine_list_unavailable", "devices_list", nil)
@@ -368,8 +410,7 @@ func (b *organizationBuild) machineAvailability(machine string) orgAvailability 
 	if !ok {
 		return orgObserved(orgUnknown, "machine_not_listed", "devices_list", nil)
 	}
-	shownUntil := time.Time{}
-	fleet, shownUntil, previousConn, currentConn, sample, silent := b.s.MachineFreshness(machine, device, b.now)
+	fleet, shownUntil, previousConn, currentConn, sample, silent := b.machineFreshness(machine, device)
 	if device.StatusTimedOut && !device.Reachable {
 		return orgObserved(orgUnknown, "machine_status_timeout", "devices_list", nil)
 	}

@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
-	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -81,12 +80,10 @@ type Host interface {
 	HealthCardAction(w http.ResponseWriter, r *http.Request, st ViewActionStore, conversation string, key string, in wire.ViewActionInput)
 	// IsBackground is Service.isBackground.
 	IsBackground(ctx context.Context, id string) bool
-	// IsTimelineImportanceEligible is Service.isTimelineImportanceEligible.
-	IsTimelineImportanceEligible(ctx context.Context, machine string, sid string) bool
 	// LastTurnAPIError is Service.lastTurnAPIError.
 	LastTurnAPIError(ctx context.Context, machine string, sid string) string
-	// LoadHighlightItemMeta is Service.loadHighlightItemMeta.
-	LoadHighlightItemMeta(ctx context.Context, machine string, session string, history string, inputs []proto.UserInputPosition, stars []saved.Star) map[string]db.ConversationItemSummary
+	// TimelineHistory returns the durable conversation history store with its enablement gate (nil when off).
+	TimelineHistory(ctx context.Context) TimelineHistoryStore
 	// MainChat is Service.mainChat.
 	MainChat(ctx context.Context) (string, string)
 	// OpenTaskPlansForSession is Service.openTaskPlansForSession.
@@ -103,8 +100,9 @@ type Host interface {
 	PendingInteractionsForSession(machine string, session string) []proto.Interaction
 	// PushPageAlert is Service.pushPageAlert.
 	PushPageAlert(ctx context.Context, n assistantwire.Notification)
-	// ReadTimelineImportanceItems is Service.readTimelineImportanceItems.
-	ReadTimelineImportanceItems(ctx context.Context, machine string, sid string, wantHistory string, wantTurns int, allowLiveFallback bool) (string, []proto.Item, bool)
+	// LogicalTimelinePage serves one logical-history page of the given conversation for the timeline tail scan;
+	// hasMore reports whether another older page exists.
+	LogicalTimelinePage(ctx context.Context, conversation *db.LogicalConversation, before *int, limit int) (items []proto.Item, hasMore bool, err error)
 	// RedactedNotice is Service.redactedNotice.
 	RedactedNotice(ctx context.Context, l i18n.Lang, space string) (string, string)
 	// RunTaskNow is Service.runTaskNow.
@@ -123,8 +121,8 @@ type Host interface {
 	SupervisionHoldKey(ctx context.Context, self string) string
 	// TimelineHighlightsEnabled is Service.timelineHighlightsEnabled.
 	TimelineHighlightsEnabled(ctx context.Context) bool
-	// TimelineImportanceFingerprint is Service.timelineImportanceFingerprint.
-	TimelineImportanceFingerprint(ctx context.Context) (string, error)
+	// PurposeModelFingerprint is the models owner's binding fingerprint for a purpose.
+	PurposeModelFingerprint(ctx context.Context, purpose string) (string, error)
 	// TimelineImportancePurposeModel is Service.timelineImportancePurposeModel.
 	TimelineImportancePurposeModel() *ai.Client
 	// UserSpoke is Service.UserSpoke.
