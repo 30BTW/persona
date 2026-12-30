@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agyinput"
 	agytranscript "github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
 )
 
@@ -633,5 +634,66 @@ func TestRestoreTurnInputFromFullUnsettledSameSizeAndSettledReverify(t *testing.
 	state4, ok := agytranscript.RestoreTurnInputFromFull(root, fullInfo, benchConvID, &target, nil, state3, tSettled)
 	if !ok || state4 == nil || target.Content() != promptV2 {
 		t.Fatalf("settled re-verification must pick up 25%%-offset rewrite: ok=%v got=%q", ok, target.Content())
+	}
+}
+
+func TestReadMetaExportRetriedWarningPreservesThinkingAndToolBytes(t *testing.T) {
+	dir := t.TempDir()
+	brainDir := filepath.Join(dir, "brain", benchConvID)
+	logsDir := filepath.Join(brainDir, ".system_generated", "logs")
+	if err := os.MkdirAll(logsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Second)
+	thinking := strings.Repeat("deep reasoning trace ", 80) // > 1.6 KiB, slimmed to "x" in meta mode
+	fileBody := strings.Repeat("generated code line\n", 100)
+	var b strings.Builder
+	fmt.Fprintf(&b, `{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","status":"DONE","created_at":%q,"content":"Retry me."}`+"\n", t0.Format(time.RFC3339Nano))
+	fmt.Fprintf(&b, `{"step_index":1,"type":"PLANNER_RESPONSE","status":"DONE","created_at":%q,"model":"gemini-3-pro","input_tokens":500,"output_tokens":40,"thinking":%q,"content":"⚠ NOT_FOUND (code 404): Requested entity was not found.","tool_calls":[{"name":"write_file","args":{"Path":"/tmp/a.go","Content":%q}}]}`+"\n",
+		t1.Format(time.RFC3339Nano), thinking, fileBody)
+	transcriptPath := filepath.Join(logsDir, "transcript.jsonl")
+	if err := os.WriteFile(transcriptPath, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	retryJSON := fmt.Sprintf(`{"version":1,"retries":[{"recovery":"continue","base":-1,"inputCount":1,"text":"Retry me.","startedAt":%d,"retriedAt":%d,"endedAt":null}]}`,
+		t0.UnixMilli(), t1.Add(time.Second).UnixMilli())
+	if err := os.WriteFile(filepath.Join(brainDir, agyinput.RetryFileName), []byte(retryJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root, err := agytranscript.Brain(dir, benchConvID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	info, err := root.Stat(agytranscript.TranscriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retries := agyinput.ReadRetries(root)
+	if retries == nil || len(retries.Markers()) != 1 {
+		t.Fatalf("ReadRetries = %+v, want 1 marker", retries)
+	}
+
+	metaSteps, _, _, _, err := agytranscript.ReadMetaExport(root, agytranscript.TranscriptPath, info, benchConvID, nil, nil, info.ModTime().Add(2*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullSteps, _ := agytranscript.ParseSteps([]byte(b.String()), benchConvID)
+
+	metaPrepared := agytranscript.PrepareInputs(metaSteps, nil, retries)
+	fullPrepared := agytranscript.PrepareInputs(fullSteps, nil, retries)
+	if metaPrepared[1].Content() != "" || fullPrepared[1].Content() != "" {
+		t.Fatalf("expected warning planner content to be cleared: meta=%q full=%q", metaPrepared[1].Content(), fullPrepared[1].Content())
+	}
+
+	metaUsage := agytranscript.ExtractUsage(metaPrepared)
+	fullUsage := agytranscript.ExtractUsage(fullPrepared)
+	if metaUsage.ContextStats() != fullUsage.ContextStats() {
+		t.Fatalf("warning planner context stats diverged after slimming:\nmeta=%+v\nfull=%+v", metaUsage.ContextStats(), fullUsage.ContextStats())
+	}
+	if metaUsage.ContextStats().ConversationBytes < int64(len(thinking)) {
+		t.Fatalf("ConversationBytes=%d lost real thinking bytes (thinking len=%d)", metaUsage.ContextStats().ConversationBytes, len(thinking))
 	}
 }

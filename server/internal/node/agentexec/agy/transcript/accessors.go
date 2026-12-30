@@ -271,8 +271,15 @@ func (s *AgyStep) SetUpdatedAt(v string) *AgyStep { s.updatedAt = v; return s }
 
 // SetContent sets the content field and returns s for chaining.
 func (s *AgyStep) SetContent(v string) *AgyStep {
+	if s.metaBytesSet {
+		switch stepType(s.typ) {
+		case "SYSTEM_MESSAGE", "USER_INPUT", "PLANNER_RESPONSE":
+			s.metaPrimaryBytes = max(0, s.metaPrimaryBytes-transcript.SampleContextBytes(s.content)+transcript.SampleContextBytes(v))
+		default:
+			s.metaBytesSet = false
+		}
+	}
 	s.content = v
-	s.metaBytesSet = false
 	return s
 }
 

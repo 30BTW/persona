@@ -604,8 +604,10 @@ func filterRetriedInputs(Steps []AgyStep, retries *agyinput.Retries) []AgyStep {
 	out := make([]AgyStep, 0, len(Steps)-len(hidden))
 	for i, step := range Steps {
 		if warnings[i] {
+			if step.metaBytesSet {
+				step.metaPrimaryBytes = max(0, step.metaPrimaryBytes-transcript.SampleContextBytes(step.content))
+			}
 			step.content = "" // Keep tool calls on the same planner step.
-			step.metaBytesSet = false
 		}
 		if !hidden[i] {
 			out = append(out, step)
