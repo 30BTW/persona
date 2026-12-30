@@ -844,6 +844,15 @@ seeded their agent (which lists the sessions, and listing scans for the pane's d
 the clock and the scan, so the real scan recorded the real time and the earlier stubbed time never passed the rescan
 limit; both failed on every run (#17724, fixed by #17739).
 
+## `ctx, cancel := …` can write to the variable a goroutine reads (2026-12-30, #50659)
+
+At the top level of a function `ctx, cancel := context.WithTimeout(ctx, …)` declares only `cancel` and sets the parameter
+`ctx`. A goroutine started above it that uses `ctx` reads that same variable, so it may go by the shorter context. The
+tests passed, since both contexts carry the same values, and no lane runs these packages under `-race`. Give the second
+context a name of its own, run `go test -race` for a new goroutine, and keep a test that fails without the detector: a
+context's `fmt.Sprint` names what it is derived from, and `runtime.GOMAXPROCS(1)` lets the function get to the write first
+(`TestStartBotChatGoesByTheContextOfItsRequest`).
+
 ## Take a baseline after the background work already scheduled (2026-12-01, #19497, #19483, #19484)
 
 - `TestTerminalResumeTextAnswerKeepsDecisionOpen` counts every device call after raising a decision, to prove a refused

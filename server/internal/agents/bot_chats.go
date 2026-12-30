@@ -273,12 +273,12 @@ func (b *botChatStartBook) start(ctx context.Context, target botChatTarget, clie
 	if flight.target != target {
 		return nil, botChatFail(http.StatusConflict, BotChatConflict, "clientId was already used for another bot")
 	}
-	ctx, cancel := context.WithTimeout(ctx, botChatAnswer)
+	waits, cancel := context.WithTimeout(ctx, botChatAnswer) // not ctx again: the start reads that one meanwhile (#50659)
 	defer cancel()
 	select {
 	case <-flight.done:
 		return flight.receipt, flight.err
-	case <-ctx.Done():
+	case <-waits.Done():
 		return nil, botChatFail(http.StatusBadGateway, BotChatUnavailable, "the new chat is not there yet; try again with the same clientId")
 	}
 }
