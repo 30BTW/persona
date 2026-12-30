@@ -136,7 +136,7 @@ func (n *Node) assistantSessionRoute(id string, pass *listRound) (assistant bool
 	n.mu.Lock()
 	ok := n.processes.Has(id)
 	a := n.panes.View().Agent(id)
-	knownPath := n.paths[id]
+	knownPath := n.localTranscripts.Paths().Path(id)
 	n.mu.Unlock()
 	if ok || n.externalStarts.has(id) || n.isRoundFork(id) {
 		return true, ""

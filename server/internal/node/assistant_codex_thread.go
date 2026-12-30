@@ -251,11 +251,7 @@ func (n *Node) openAssistantCodex(ctx context.Context, c *nodeassistant.CodexCon
 	n.mu.Lock()
 	c.Process().Named(sessionID)
 	if threadPath != "" {
-		n.paths[sessionID] = threadPath // Codex said so (CODEX_HOME may not be ~/.codex)
-		if n.pathsAt == nil {
-			n.pathsAt = map[string]time.Time{}
-		}
-		n.pathsAt[sessionID] = time.Now()
+		n.localTranscripts.Paths().Set(sessionID, threadPath, time.Now()) // Codex said so (CODEX_HOME may not be ~/.codex)
 	}
 	n.mu.Unlock()
 	if c.Process().StartedWith().Agent == "codex" {

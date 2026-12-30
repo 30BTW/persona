@@ -273,9 +273,6 @@ type Node struct {
 	mu      sync.Mutex
 	deltaMu sync.Mutex // orders the session.delta sends (emitDelta, flushPartial)
 	state   *stateFile
-	files   map[string]*transcript.File // session id -> parsed transcript
-	paths   map[string]string           // session id -> transcript path
-	pathsAt map[string]time.Time        // when a path was last reported or chosen (transcriptPath looks again after 30 s)
 	// agyShown: agy pane row -> the conversation it showed when it was last listed (agyaliases.go).
 	agyShown map[string]agyShown
 	// agyStopped: agy conversation -> the pane the user closed or stopped it in, and when (agystopped.go).
@@ -340,6 +337,7 @@ type Node struct {
 	fulls            map[string]*fullClient  // client id -> a full herdr client running for the web (fullclient.go)
 	focus            focusState              // focus sync for the full views (focus.go)
 	listPolicy       sessionlist.Book
+	localTranscripts transcriptindex.LocalCache
 	boxDrafts        inputbox.DraftMemory       // pane -> the draft the box probe last found there (boxprobe.go)
 	checkpoints      checkpointTracker          // per-turn working-tree snapshots (checkpoint.go)
 	driving          map[string]bool            // session id -> Persona is working its TUI (a picker it opened is not "blocked")
@@ -534,8 +532,6 @@ type Node struct {
 	workspaceDirs workspaceDirectoryCache
 
 	// fileUse: when each parsed transcript in files was last asked for (a counter), to drop the least recently used.
-	fileUse map[string]uint64
-	useTick uint64
 
 	// Execution authority is published as one snapshot. Transport changes only invalidate it.
 	policy               execpolicy.PolicyStore
@@ -704,8 +700,6 @@ func New(version string, args ...any) (*Node, error) {
 		exe:     exe,
 		bin:     bin,
 		logger:  log.New(errreport.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix),
-		files:   map[string]*transcript.File{},
-		paths:   map[string]string{},
 		watches: map[string]*watch{},
 
 		metas:    map[string]quickMeta{},
