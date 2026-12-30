@@ -98,7 +98,7 @@ func (n *Node) assistantUserSetup(s map[string]any, cwd, profile string) {
 // userSkillsOff is the skillOverrides a conversation in a private profile takes from the user's own settings.json (in
 // userClaudeDir): its entries whose value is "off", less the names the conversation's own settings files set (its
 // profile's settings.json, cwd's .claude/settings.json and settings.local.json), which keep their values. nil in any
-// other profile. The skill catalog (visibleClaudeSkills) reads the same, so it lists what the conversation can use.
+// other profile. The skill catalog (localext.VisibleClaudeSkills) reads the same, so it lists what the conversation can use.
 func (n *Node) userSkillsOff(profile, cwd string) map[string]any {
 	if !n.privateProfile(profile) {
 		return nil

@@ -511,3 +511,40 @@ func TestCodexRewindTargetItemIDAndFreshExpectedHistory(t *testing.T) {
 		}
 	})
 }
+
+// A Codex service that is recognized but whose revert call fails must keep the service error: the node must not
+// degrade to typing /rewind into a terminal. There is no pane bound to the session here, so any fallback would fail
+// with the terminal-unsupported error instead of the revert failure.
+func TestCodexRewindServiceFailureDoesNotDegradeToKeys(t *testing.T) {
+	n := remoteTestNode(t)
+	home := t.TempDir()
+	f, _ := connectRemoteFixture(t, n, home, "rewind-fail", remoteRaw)
+	turns := []historyTurn{
+		{thread: remoteRaw, id: "a", ordinal: 0, status: "completed", items: [][2]string{userItem("ua", "first"), answerItem("aa", "First answer")}},
+		{thread: remoteRaw, id: "b", ordinal: 1, status: "completed", items: [][2]string{userItem("ub", "second"), answerItem("ab", "Second answer")}},
+	}
+	id := paginatedCodex(t, n, home, remoteRaw, turns)
+	f.mu.Lock()
+	f.reject, f.rejectCode, f.rejectMessage = "thread/revert", -32000, "revert unavailable"
+	f.response = func(method string, _ map[string]any) (any, bool) {
+		if method == "thread/turns/list" {
+			rows := []codexRewindTurn{rewindTurn("a", "first"), rewindTurn("b", "second")}
+			return map[string]any{"data": rows}, true
+		}
+		return nil, false
+	}
+	f.mu.Unlock()
+	after := 0
+	_, err := n.rewind(context.Background(), id, rewindOpts{
+		Prompt: "second", Occurrence: 1, PromptsAfter: &after, Restore: RestoreConversation,
+	})
+	if err == nil {
+		t.Fatal("expected the Codex revert failure to be returned")
+	}
+	if !strings.Contains(err.Error(), "revert unavailable") {
+		t.Fatalf("want the service failure, got %v", err)
+	}
+	if f.count("thread/revert") != 1 {
+		t.Fatalf("revert calls = %d, want 1", f.count("thread/revert"))
+	}
+}

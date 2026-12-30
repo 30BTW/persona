@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -48,7 +47,7 @@ func (n *Node) selectedFiles(ctx context.Context, text, cwd, launcher, runtime s
 		return nil, fileSelectionUnavailable(ctx)
 	}
 	if rt := n.assistantRuntime(launcher); rt != nil {
-		if !n.runtimeSupportsPromptFiles(rt) {
+		if !n.promptFilesSupported(rt) {
 			return nil, fileRuntimeUnsupported(ctx)
 		}
 	} else if n.runtimeOf(launcher) != nil || launcher == agyRuntimeID || n.isManagedAgyLauncher(launcher) {
@@ -91,28 +90,20 @@ func fileRuntimeUnsupported(ctx context.Context) error {
 	return fileSelectionRefusal(ctx, "assistant-schedule.file_runtime_unsupported")
 }
 
-// runtimeSupportsPromptFiles reports whether h is the verified local built-in Antigravity companion
-// running as a local (non-daemon, non-remote) assistant runtime sharing this node's filesystem.
-func (n *Node) runtimeSupportsPromptFiles(h *runtimeConn) bool {
-	if n == nil || !n.isBuiltinAgyRuntime(h) || !h.assistant() || h.remoteAgent() || h.agent() != agyAgent {
+// localPromptFiles is the capability a runtime agent offers for task file references: only the verified local
+// built-in Antigravity companion sharing this node's filesystem implements it. The connection's hello selected the
+// agent once; the public flow asks the capability instead of comparing its name.
+type localPromptFiles interface {
+	localPromptFiles(n *Node, h *runtimeConn) bool
+}
+
+// promptFilesSupported reports whether h's selected agent accepts task file references.
+func (n *Node) promptFilesSupported(h *runtimeConn) bool {
+	if h == nil {
 		return false
 	}
-	if n.runtimeHost != nil {
-		h.mu.Lock()
-		inst := h.hello.Instance
-		peer := h.pid
-		h.mu.Unlock()
-		cur := n.runtimeHost.builtinAgyInstance()
-		if cur == "" || cur != inst {
-			return false
-		}
-		if spawned := n.runtimeHost.builtinAgyPID(); spawned > 0 && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
-			if peer <= 0 || (peer != spawned && !strictDescendant(peer, spawned, parentPID)) {
-				return false
-			}
-		}
-	}
-	return true
+	capability, ok := h.runs().(localPromptFiles)
+	return ok && capability.localPromptFiles(n, h)
 }
 
 // promptFileRuntimeFor resolves the runtime behind a runtime-routed send or validation check and reports
@@ -129,12 +120,12 @@ func (n *Node) promptFileRuntimeFor(id, launcher string, onRuntime *runtimeConn,
 		if owner == nil || (onRuntime != nil && owner != onRuntime) {
 			return nil, false
 		}
-		if !n.runtimeSupportsPromptFiles(owner) {
+		if !n.promptFilesSupported(owner) {
 			return nil, false
 		}
 		return owner, true
 	}
-	if !n.runtimeSupportsPromptFiles(onRuntime) {
+	if !n.promptFilesSupported(onRuntime) {
 		return nil, false
 	}
 	return onRuntime, true

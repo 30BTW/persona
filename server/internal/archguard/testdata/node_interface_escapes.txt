@@ -5,8 +5,6 @@
 #
 # This list only loses lines: python3 scripts/ci/lower_baselines.py --only node-interface-escapes drops the ones that
 # are gone.
-agentexec/claude.ModeReflowPort.RanExecution any-result
-agentexec/claude.ModeReflowPort.StateGet any-result
 agentexec/codex/codexspare.Port.Lock lock-method
 agentexec/modelpool.GatewayPort.KeptProbe any-result
 agentexec/modelpool.UpdatePorts.AssistantEnv any-result

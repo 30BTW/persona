@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/localext"
 )
 
 func TestSkillCatalogIsolationProfilesDeletionAndFailure(t *testing.T) {
@@ -149,13 +150,13 @@ func TestClaudeSkillCatalogDoesNotBypassCustomizationOrSkillPermissions(t *testi
 		`{"permissions":{"ask":["Skill"]}}`,
 	} {
 		writeFile(t, filepath.Join(profile, "settings.json"), settings)
-		if _, err := visibleClaudeSkills(entries, profile, cwd); err == nil {
+		if _, err := localext.VisibleClaudeSkills(entries, profile, cwd, readSettingsFile, readClaudeManagedSettings); err == nil {
 			t.Fatalf("exact-file adapter must not bypass policy: %s", settings)
 		}
 	}
 	writeFile(t, filepath.Join(profile, "settings.json"), `{}`)
 	writeFile(t, filepath.Join(profile, "remote-settings.json"), `{"strictPluginOnlyCustomization":["skills"]}`)
-	if _, err := visibleClaudeSkills(entries, profile, cwd); err == nil {
+	if _, err := localext.VisibleClaudeSkills(entries, profile, cwd, readSettingsFile, readClaudeManagedSettings); err == nil {
 		t.Fatal("managed policy cache must not be bypassed by exact-file instructions")
 	}
 }
@@ -198,7 +199,7 @@ func TestClaudeSkillCatalogFollowsManagedSettings(t *testing.T) {
 	visible := func() ([]string, error) {
 		entries := []assistantskills.Entry{{Name: "review", Path: "/fixture/review/SKILL.md"}, {Name: "deploy", Path: "/fixture/deploy/SKILL.md"}}
 		// The launcher's settings, a lower layer than the administrator's, turn review on.
-		out, err := visibleClaudeSkills(entries, profile, cwd, map[string]any{"skillOverrides": map[string]any{"review": "on"}})
+		out, err := localext.VisibleClaudeSkills(entries, profile, cwd, readSettingsFile, readClaudeManagedSettings, map[string]any{"skillOverrides": map[string]any{"review": "on"}})
 		names := []string{}
 		for _, e := range out {
 			names = append(names, e.Name)

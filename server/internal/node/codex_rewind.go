@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexresume"
-	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -59,13 +58,6 @@ func codexMethodMissing(err error) bool {
 	return errors.As(err, &native) && native.Code == -32601
 }
 
-// Read oldest first. A target's occurrence and prompts_after count the inputs that opened a turn, legacy rollback counts turns.
-// The pagination, legacy fallback and page-repeat guard live in codexresume; the node keeps its row type so the
-// assistant rewind path and tests keep the full item shape.
-func readCodexRewindTurns(ctx context.Context, c *nodeassistant.CodexConn, id string) ([]codexRewindTurn, error) {
-	return codexresume.ReadTurns[codexRewindTurn](ctx, codexresume.CallerFunc(c.Call), id, codexMethodMissing)
-}
-
 func (n *Node) rewindCodex(ctx context.Context, id string, o rewindOpts) (map[string]any, error) {
 	if o.Restore != RestoreConversation || !n.canRewindCodex(id) {
 		return nil, rewindError(rewindUnsupported, "This Codex session needs a shared app-server and persistent paginated history to rewind.")
@@ -97,7 +89,7 @@ func (n *Node) rewindCodex(ctx context.Context, id string, o rewindOpts) (map[st
 	if state.Thread.Status.Type == "active" {
 		return nil, rewindError(rewindBusy, "Wait for Codex to become idle before rewinding.")
 	}
-	turns, err := readCodexRewindTurns(ctx, c.wire, t.id)
+	turns, err := codexresume.ReadTurns[codexRewindTurn](ctx, codexresume.CallerFunc(c.wire.Call), t.id, codexMethodMissing)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +167,7 @@ func (n *Node) rewindCodex(ctx context.Context, id string, o rewindOpts) (map[st
 	}
 	// Read back the native result before publishing success. A concurrent native input must never be hidden locally.
 	invalidateCodexPaginated(c.spec.Home)
-	remaining, err := readCodexRewindTurns(ctx, c.wire, t.id)
+	remaining, err := codexresume.ReadTurns[codexRewindTurn](ctx, codexresume.CallerFunc(c.wire.Call), t.id, codexMethodMissing)
 	if err != nil {
 		return nil, rewindError(rewindFailed, "Codex rewound the conversation. Could not verify its current history: %v", err)
 	}

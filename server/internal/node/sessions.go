@@ -625,7 +625,9 @@ func (n *Node) decorateIn(s *proto.Session, pass *listRound) {
 	}
 	n.setTerminalQuotaScope(s)
 	n.normalizeSessionRowModel(s) // keep the echoed model for display, clearing stand-in markers ("<synthetic>")
-	n.applyLauncherContextWindow(s, pass.agyFacts())
+	if s.ContextTokens > 0 && s.Launcher != "" && s.ModelFallback == nil {
+		n.cli(s.Agent).fillWindow(s, pass.agyFacts())
+	}
 	n.addContextInventory(s, pass)
 	if s.Title == "" && s.HerdrTabName() == "" {
 		s.Title = filepath.Base(s.Cwd)

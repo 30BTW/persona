@@ -245,8 +245,8 @@ func TestPromptFilesLocalBuiltinAgyValidationAndDelivery(t *testing.T) {
 	n.dir = filepath.Join(n.home, ".persona")
 	assistantHub(hub)
 	fr, conn := dialBuiltinAgyForPromptFiles(t, n, "builtin-files-1", nil)
-	if !n.runtimeSupportsPromptFiles(conn) {
-		t.Fatal("verified local built-in agy should satisfy runtimeSupportsPromptFiles")
+	if !n.promptFilesSupported(conn) {
+		t.Fatal("verified local built-in agy should satisfy the localPromptFiles capability")
 	}
 
 	// Register a Persona-managed agy launcher backed by the same verified built-in companion.

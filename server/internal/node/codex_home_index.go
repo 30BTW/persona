@@ -602,6 +602,15 @@ func (c codexCLI) contextSources(s *proto.Session, detail bool) (profile, transc
 	return c.n.codexHomeOf(s.SessionID), transcriptPath, nil, nil
 }
 
+// fillWindow keeps the window the Codex service/rollout recorded: the managed launcher catalog must not overwrite
+// the native value.
+func (codexCLI) fillWindow(*proto.Session, *agyRound) {}
+
+// findRollout is this source's current rollout path for the session.
+func (c codexCLI) findRollout(id string, pass *listRound) string {
+	return c.n.codexPathIn(id, pass.rolloutFacts())
+}
+
 // codexPaneRow is the row of a live Codex pane, of the thread in home.
 type codexPaneRow struct {
 	*listedPane

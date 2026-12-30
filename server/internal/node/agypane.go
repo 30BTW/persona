@@ -592,6 +592,11 @@ func (c agyCLI) runtimeMode(s *proto.Session) {
 	s.PermissionMode = runtimeextras.AgyShownMode(s.PermissionMode, saved)
 }
 
+// fillWindow reads this Antigravity conversation's own usage metadata; it never falls back to a managed launcher.
+func (c agyCLI) fillWindow(s *proto.Session, pass *agyRound) {
+	c.n.resolveAgyContextWindowIn(s, pass)
+}
+
 func (c agyCLI) runtimeRow(s *proto.Session, _ []proto.Session, remote, assistant bool, now time.Time, pass *listRound) {
 	n, facts := c.n, pass.agyFacts()
 	h := n.runtimes.ownerOf(s.SessionID)

@@ -25,6 +25,11 @@ type skillCatalogRequest struct {
 
 type skillOwnerKey struct{}
 
+// launcherSkills is the source that discovers the skills of an assistant launcher's execution environment.
+type launcherSkills interface {
+	discoverSkills(ctx context.Context, in *skillCatalogRequest) ([]assistantskills.Entry, bool, error)
+}
+
 func withSkillOwner(ctx context.Context, owner string) context.Context {
 	return context.WithValue(ctx, skillOwnerKey{}, owner)
 }
@@ -51,7 +56,7 @@ func (n *Node) skillCatalog(ctx context.Context, in skillCatalogRequest) (assist
 			return out, errors.New(assistantwire.ConfigDirClaudeOnly)
 		}
 		in.Launcher = agyLauncher
-		entries, err = n.agySkillCatalog(in)
+		entries, _, err = agyCLI{plainCLI{n}}.discoverSkills(ctx, &in)
 	} else {
 		if in.Launcher == "" && in.SessionID != "" && n.state != nil {
 			if st, ok := n.state.get(in.SessionID); ok && st.Launcher != "" &&
@@ -68,43 +73,11 @@ func (n *Node) skillCatalog(ctx context.Context, in skillCatalogRequest) (assist
 		if agentErr != nil {
 			return out, agentErr
 		}
-		switch agent {
-		case "codex":
-			entries, out.Complete, err = n.codexSkillCatalog(ctx, in)
-		case "claude":
-			in.ConfigDir, err = n.assistantProfileSelection(ctx, in.SessionID, in.Launcher, in.ConfigDir, in.SessionID != "")
-			if err != nil {
-				return out, err
-			}
-			profile := n.assistantConfigDir(in.Launcher, in.ConfigDir)
-			if profile == "" {
-				profile = filepath.Join(n.home, ".claude")
-			}
-			roots := []assistantskills.Root{{Path: filepath.Join(profile, "skills"), Source: "user"}}
-			for dir, depth := filepath.Clean(in.Cwd), 0; depth < 64; depth++ {
-				rel, _ := filepath.Rel(in.Cwd, dir)
-				roots = append(roots, assistantskills.Root{Path: filepath.Join(dir, ".claude", "skills"), Source: "project · " + rel})
-				parent := filepath.Dir(dir)
-				if parent == dir {
-					break
-				}
-				dir = parent
-			}
-			// Bounded local roots, not a claim to enumerate bundled, remote or plugin-only commands.
-			entries, err = assistantskills.LocalCatalog(roots)
-			if err == nil {
-				var own map[string]any
-				if settings := n.launcherOwnSettings(ctx, in.Launcher); settings != "" {
-					own, err = readLauncherSettings(settings, in.Cwd, n.home)
-					if err != nil {
-						return out, errors.New("cannot establish the launcher's skill settings")
-					}
-				}
-				// The user's skill switches a private profile carries (assistant_user_setup.go) come before the launcher's.
-				entries, err = visibleClaudeSkills(entries, profile, in.Cwd, map[string]any{"skillOverrides": n.userSkillsOff(profile, in.Cwd)}, own)
-			}
-		default:
+		provider, ok := n.cli(agent).(launcherSkills)
+		if !ok {
 			err = errors.New("skill selection is unavailable for this runtime")
+		} else {
+			entries, out.Complete, err = provider.discoverSkills(ctx, &in)
 		}
 	}
 	if err != nil {
@@ -138,8 +111,42 @@ func readClaudeManagedSettings() ([]map[string]any, error) {
 		claudeLinuxManagedSettings, claudeLinuxManagedSettingsDirs, os.Getenv("ProgramFiles"), readSettingsFile)
 }
 
-func visibleClaudeSkills(entries []assistantskills.Entry, profile, cwd string, launcherSettings ...map[string]any) ([]assistantskills.Entry, error) {
-	return localext.VisibleClaudeSkills(entries, profile, cwd, readSettingsFile, readClaudeManagedSettings, launcherSettings...)
+func (c claudeCLI) discoverSkills(ctx context.Context, in *skillCatalogRequest) ([]assistantskills.Entry, bool, error) {
+	n := c.n
+	var err error
+	in.ConfigDir, err = n.assistantProfileSelection(ctx, in.SessionID, in.Launcher, in.ConfigDir, in.SessionID != "")
+	if err != nil {
+		return nil, false, err
+	}
+	profile := n.assistantConfigDir(in.Launcher, in.ConfigDir)
+	if profile == "" {
+		profile = filepath.Join(n.home, ".claude")
+	}
+	roots := []assistantskills.Root{{Path: filepath.Join(profile, "skills"), Source: "user"}}
+	for dir, depth := filepath.Clean(in.Cwd), 0; depth < 64; depth++ {
+		rel, _ := filepath.Rel(in.Cwd, dir)
+		roots = append(roots, assistantskills.Root{Path: filepath.Join(dir, ".claude", "skills"), Source: "project · " + rel})
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	// Bounded local roots, not a claim to enumerate bundled, remote or plugin-only commands.
+	entries, err := assistantskills.LocalCatalog(roots)
+	if err != nil {
+		return nil, false, err
+	}
+	var own map[string]any
+	if settings := n.launcherOwnSettings(ctx, in.Launcher); settings != "" {
+		own, err = readLauncherSettings(settings, in.Cwd, n.home)
+		if err != nil {
+			return nil, false, errors.New("cannot establish the launcher's skill settings")
+		}
+	}
+	// The user's skill switches a private profile carries (assistant_user_setup.go) come before the launcher's.
+	entries, err = localext.VisibleClaudeSkills(entries, profile, in.Cwd, readSettingsFile, readClaudeManagedSettings, map[string]any{"skillOverrides": n.userSkillsOff(profile, in.Cwd)}, own)
+	return entries, false, err
 }
 
 func (n *Node) selectedSkills(ctx context.Context, id, cwd, launcher, text string, execution modelExecution) ([]assistantskills.Entry, error) {

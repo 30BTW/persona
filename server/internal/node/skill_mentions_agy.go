@@ -1,13 +1,12 @@
 package node
 
 import (
+	"context"
 	"errors"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/node/localext"
 )
-
-const agySkillWalkDepth = localext.AgySkillWalkDepth
 
 // agySkillRuntime resolves whether in targets a runtime-backed assistant and verifies that it is a
 // connected, assistant-capable Antigravity (agy) runtime. Non-agy runtimes, non-assistant runtime
@@ -77,17 +76,16 @@ func (n *Node) agySkillCatalog(in skillCatalogRequest) ([]assistantskills.Entry,
 	if !in.readOnly && n.assistantDirectoryPrepared(in.Cwd) {
 		n.assistantRuntimeSkills(in.Cwd)
 	}
-	entries, err := assistantskills.LocalCatalog(n.agySkillRoots(in.Cwd))
+	roots := localext.AgySkillRoots(in.Cwd, n.home, n.agyDataRoot())
+	entries, err := assistantskills.LocalCatalog(roots)
 	if err != nil {
 		return nil, err
 	}
-	return dedupeSkillsByName(entries), nil
+	return localext.DedupeSkillsByName(entries), nil
 }
 
-func (n *Node) agySkillRoots(cwd string) []assistantskills.Root {
-	return localext.AgySkillRoots(cwd, n.home, n.agyDataRoot())
-}
-
-func dedupeSkillsByName(entries []assistantskills.Entry) []assistantskills.Entry {
-	return localext.DedupeSkillsByName(entries)
+// discoverSkills is the Antigravity runtime source's local skill catalog.
+func (c agyCLI) discoverSkills(_ context.Context, in *skillCatalogRequest) ([]assistantskills.Entry, bool, error) {
+	entries, err := c.n.agySkillCatalog(*in)
+	return entries, false, err
 }

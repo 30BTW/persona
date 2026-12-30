@@ -450,38 +450,3 @@ func (n *Node) setRuntimeSessionContext(s *proto.Session, m quickMeta) {
 	}
 	s.SetContextBreakdown(transcript.BuildContextBreakdown(m.contextStats, int(s.ContextTokens), int(s.ContextWindow), autoCompact, m.contextFullWindow))
 }
-
-// applyLauncherContextWindow fills ContextWindow on a decorated non-Codex row (such as a cached offline Claude row)
-// whose transcript reported tokens without a recorded window before Launcher or the launcher catalog was available.
-func (n *Node) applyLauncherContextWindow(s *proto.Session, pass *agyRound) {
-	if n == nil || s == nil || s.ContextTokens == 0 || s.Launcher == "" || s.Agent == "codex" || s.ModelFallback != nil {
-		return
-	}
-	if s.Agent == agyAgent {
-		n.resolveAgyContextWindowIn(s, pass)
-		return
-	}
-	if s.ContextWindow != 0 && s.ContextWindow != claudeWindow {
-		return
-	}
-	l, ok := n.managedLauncher(s.Launcher)
-	if !ok {
-		return
-	}
-	var req string
-	if s.RequestedModel != nil {
-		req = *s.RequestedModel
-	}
-	w := launcherContextWindow(l, int(s.ContextTokens), s.Model, req)
-	if w > 0 {
-		s.ContextWindow = proto.Tokens32(w)
-		if existing := s.ContextBreakdown(); existing != nil {
-			cp := existing.Clone()
-			cp.Free = proto.Int(max(int(s.ContextWindow)-int(s.ContextTokens), 0))
-			if autoCompact := n.sessionAutoCompactThreshold(s.SessionID, s.Launcher, int(s.ContextWindow)); autoCompact > 0 && cp.AutoCompactThreshold == nil {
-				cp.AutoCompactThreshold = proto.Int(autoCompact)
-			}
-			s.SetContextBreakdown(cp)
-		}
-	}
-}

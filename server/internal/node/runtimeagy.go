@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -245,6 +246,31 @@ func (agyRuntime) keepsText(n *Node, h *runtimeConn, session string) bool {
 
 func (agyRuntime) callError(err error, launcher string) error {
 	return runtimeextras.NormalizeAgyPreExecError(true, err, cmp.Or(launcher, agyAgent))
+}
+
+// localPromptFiles reports whether this connection is the verified local built-in Antigravity companion sharing
+// the node's filesystem, which is the only runtime allowed to attach task file references. The hello selected this
+// agent, so the public flow asks the capability instead of comparing the agent name.
+func (agyRuntime) localPromptFiles(n *Node, h *runtimeConn) bool {
+	if n == nil || h == nil || !h.assistant() || h.remoteAgent() || !n.isBuiltinAgyRuntime(h) {
+		return false
+	}
+	if n.runtimeHost != nil {
+		h.mu.Lock()
+		inst := h.hello.Instance
+		peer := h.pid
+		h.mu.Unlock()
+		cur := n.runtimeHost.builtinAgyInstance()
+		if cur == "" || cur != inst {
+			return false
+		}
+		if spawned := n.runtimeHost.builtinAgyPID(); spawned > 0 && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+			if peer <= 0 || (peer != spawned && !strictDescendant(peer, spawned, parentPID)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (agyRuntime) startOptions(ctx context.Context, n *Node, h *runtimeConn, p runtimeStartParams, session string, readonly bool, params map[string]any) (account startAccount, err error) {

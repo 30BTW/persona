@@ -331,22 +331,23 @@ func (n *Node) findOwnTranscriptPath(id string, pass *listRound) string {
 	}
 	// Looking again is for a Claude transcript's newer copy in another projects directory. A cached non-Claude path
 	// with no live rollout agent is returned directly. A live rollout instead rechecks its continuation segments.
-	kind := n.rolloutAgent(id)
-	if known && !isClaudeTranscript(p, id) && kind == "" {
+	// The source is selected once from the pane; Codex and TRAE answer in their own order and then the other's.
+	var readers []rolloutReader
+	if a, ok := n.panes.View().AgentOK(id); ok {
+		readers = n.rolloutReaders(a.Agent)
+	}
+	if known && !isClaudeTranscript(p, id) && len(readers) == 0 {
 		n.setPath(id, p)
 		return p
 	}
 	// A live Codex or compatible-CLI agent's conversation is its rollout: the projects directories have nothing of it.
-	if kind != "" {
+	if len(readers) > 0 {
 		found := ""
-		if kind == traexAgent {
-			found = n.traexPathIn(id, pass.rolloutFacts())
-		}
-		if found == "" {
-			found = n.codexPathIn(id, pass.rolloutFacts())
-		}
-		if found == "" && kind != traexAgent {
-			found = n.traexPathIn(id, pass.rolloutFacts())
+		for _, reader := range readers {
+			found = reader.findRollout(id, pass)
+			if found != "" {
+				break
+			}
 		}
 		if found != "" {
 			n.setPath(id, found)
@@ -394,16 +395,6 @@ func (n *Node) cachedPathSkipsTraex(id, p string, pass *listRound) bool {
 // than a Codex or compatible-CLI rollout (rollout-<time>-<id>.jsonl) or another agent's history.
 func isClaudeTranscript(path, id string) bool {
 	return filepath.Base(path) == id+".jsonl"
-}
-
-// rolloutAgent is the kind of a live agent whose conversation is a rollout (Codex, the compatible CLI), "" for any
-// other: such an agent never has a Claude transcript to look for.
-func (n *Node) rolloutAgent(id string) string {
-	a, ok := n.panes.View().AgentOK(id)
-	if ok && (a.Agent == "codex" || a.Agent == traexAgent) {
-		return a.Agent
-	}
-	return ""
 }
 
 // setPath remembers session id's transcript path; transcriptPath looks for a newer copy after half a minute.

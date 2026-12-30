@@ -156,6 +156,11 @@ func (traexCLI) owner(m paneSend) paneOwner { return traexSend{codexSend{paneSen
 func (traexCLI) live(r *listedPane) liveRow { return traexPaneRow{r} }
 func (traexCLI) resumable() bool            { return true }
 
+// findRollout is TRAE's own rollout path for the session.
+func (c traexCLI) findRollout(id string, pass *listRound) string {
+	return c.n.traexPathIn(id, pass.rolloutFacts())
+}
+
 // endedTraexLocked is the TRAE sessions live at the last list and no more, now that agents are. n.mu is held.
 func (n *Node) endedTraexLocked(agents map[string]host.Agent) (ended []string) {
 	live := map[string]bool{}

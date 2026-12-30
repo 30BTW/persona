@@ -29,7 +29,7 @@ assistant.W122InterruptDeps                       21
 agentexec/modelpool.AssistantModesPort            19
 assistant.W122GuestOwnerDeps                      20
 assistant.W122GuestToolsDiscoveryDeps             20
-machineops/local.BrowserHost                      20
+machineops/local.BrowserHost                      19
 assistant.W122GuestSessionDeps                    19
 agentexec/modelpool.terminalInput                 18
 assistant.GateDeps                                18
@@ -49,7 +49,7 @@ agentexec/modelswitch.ModelCommandPort            13
 agentexec/termhost.ClaudeSpeedDeps                13
 assistant.UsageTurnDeps                           13
 assistant.W122BoundaryPathDeps                    12
-compactbeforeinput.Gate                           13
+compactbeforeinput.Gate                           11
 sessionexec/assistant.EditRuntime                 13
 assistant.MemoryDeps                              12
 assistant.W122GuestDeleteDeps                     12
@@ -68,7 +68,7 @@ agentexec/modelpool.terminalHost                  9
 assistant.SettingsDoc                             9
 assistant.WarmProxy                               9
 assistant.w122ReleaseDeps                         9
-machineops/local.CopyHost                         9
+machineops/local.CopyHost                         7
 agentexec/agy.IdleHost                            8
 agentexec/claude.ReadyProbe                       8
 agentexec/termhost/herdr.StartDeps                8
@@ -179,7 +179,6 @@ assistant.gateScriptDeps                          2
 assistant.w122FailureDeps                         2
 assistant/tuisubmit.Pane                          2
 hooks.link                                        2
-nodekit.Streams                                   2
 screenport.HelperSigner                           2
 screenport.Status                                 2
 agentexec.Checkpointer                            1
@@ -218,6 +217,5 @@ larkgate.RelayPeer                                1
 machineops/doctor.UpdateSnapshotSource            1
 mcpcatalog.rpcCoded                               1
 nodekit.Attestor                                  1
-nodekit.subImager                                 1
 screenport.HelperInstaller                        1
 turnresume.PeerCall                               1

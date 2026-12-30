@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/keyqueue"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
@@ -35,8 +36,8 @@ type switchHandoff struct {
 type switchShare struct {
 	sessions assistant.Sessions
 	mu       sync.Mutex
-	titles   map[string]string  // custom titles awaiting a transcript (rename.go); titleMu before mu
-	starts   startreceipt.Store // resident start-idempotency waiters; the disk receipt stays authoritative
+	titles   claude.PendingTitles // custom titles awaiting a transcript (agentexec/claude)
+	starts   startreceipt.Store   // resident start-idempotency waiters; the disk receipt stays authoritative
 	// pending: the switches waiting for a message, of sessions with no state record (a recorded session keeps its own
 	// in the record).
 	pending      map[string]proto.PendingSwitch

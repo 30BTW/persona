@@ -144,7 +144,7 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 		return nil, rewindError(rewindBusy, "Wait for Codex to become idle before rewinding.")
 	}
 
-	turns, err := readCodexRewindTurns(rctx, cx, rawID)
+	turns, err := codexresume.ReadTurns[codexRewindTurn](rctx, codexresume.CallerFunc(cx.Call), rawID, codexMethodMissing)
 	if err != nil {
 		return nil, rewindError(rewindFailed, "Could not read Codex turns: %v", err)
 	}
@@ -200,7 +200,7 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 	}
 
 	// Verify readback before publishing success.
-	remaining, err := readCodexRewindTurns(rctx, cx, rawID)
+	remaining, err := codexresume.ReadTurns[codexRewindTurn](rctx, codexresume.CallerFunc(cx.Call), rawID, codexMethodMissing)
 	if err != nil {
 		return nil, rewindError(rewindFailed, "Codex rewound the conversation. Could not verify its current history: %v", err)
 	}

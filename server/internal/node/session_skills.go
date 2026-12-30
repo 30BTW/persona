@@ -8,11 +8,17 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 // sessionSkillCatalog derives the execution environment from the target, never from client paths or launchers.
 // A catalog read does not join, resume or start a conversation.
+// paneSkills is the terminal source that answers the skill catalog of one live pane. Only Claude Code implements it.
+type paneSkills interface {
+	skillsInPane(ctx context.Context, owner, id string, a host.Agent) (assistantskills.Catalog, error)
+}
+
 func (n *Node) sessionSkillCatalog(ctx context.Context, owner, id string) (assistantskills.Catalog, error) {
 	unavailable := func() (assistantskills.Catalog, error) {
 		return assistantskills.Catalog{}, skillSelectionError(assistantskills.ErrReference)
@@ -21,25 +27,50 @@ func (n *Node) sessionSkillCatalog(ctx context.Context, owner, id string) (assis
 		return unavailable()
 	}
 	if c, t, err := n.codexOwnerCtx(ctx, id); err == nil {
-		if !filepath.IsAbs(t.cwd) {
-			return unavailable()
-		}
-		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		defer cancel()
-		var out codexSkillList
-		if err := c.wire.Call(ctx, "skills/list", map[string]any{"cwds": []string{t.cwd}, "forceReload": true}, &out); err != nil {
-			return unavailable()
-		}
-		entries, complete, err := n.codexSkillEntries(t.cwd, out)
-		if err != nil {
-			return unavailable()
-		}
-		// The exact connection (and its actual CODEX_HOME) is the execution boundary. Never probe another launcher.
-		scope, _ := json.Marshal([]string{owner, n.machineID, id, t.cwd, c.spec.Home, c.generation})
-		return assistantskills.Catalog{Version: 1, Complete: complete, Skills: assistantskills.Bind(string(scope), entries)}, nil
+		return codexCLI{plainCLI{n}}.threadSkills(ctx, owner, id, c, t)
 	}
 	a, live := n.agent(id)
-	if !live || a.Agent != "claude" || !filepath.IsAbs(a.Cwd) || n.pendingSwitch(id) != nil {
+	if !live {
+		return unavailable()
+	}
+	source, ok := n.cli(a.Agent).(paneSkills)
+	if !ok {
+		return unavailable()
+	}
+	return source.skillsInPane(ctx, owner, id, a)
+}
+
+// threadSkills reads the skill catalog of a Codex app-server thread, keeping the connection and thread as the
+// execution boundary. A service failure never falls back to another CLI.
+func (c codexCLI) threadSkills(ctx context.Context, owner, id string, remote *codexRemote, t remoteThread) (assistantskills.Catalog, error) {
+	unavailable := func() (assistantskills.Catalog, error) {
+		return assistantskills.Catalog{}, skillSelectionError(assistantskills.ErrReference)
+	}
+	if !filepath.IsAbs(t.cwd) {
+		return unavailable()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var out localext.CodexSkillList
+	if err := remote.wire.Call(ctx, "skills/list", map[string]any{"cwds": []string{t.cwd}, "forceReload": true}, &out); err != nil {
+		return unavailable()
+	}
+	entries, complete, err := localext.CodexSkillEntries(t.cwd, c.n.home, out)
+	if err != nil {
+		return unavailable()
+	}
+	// The exact connection (and its actual CODEX_HOME) is the execution boundary. Never probe another launcher.
+	scope, _ := json.Marshal([]string{owner, c.n.machineID, id, t.cwd, remote.spec.Home, remote.generation})
+	return assistantskills.Catalog{Version: 1, Complete: complete, Skills: assistantskills.Bind(string(scope), entries)}, nil
+}
+
+// skillsInPane builds the catalog from the live Claude pane's recorded launcher and cwd.
+func (c claudeCLI) skillsInPane(ctx context.Context, owner, id string, a host.Agent) (assistantskills.Catalog, error) {
+	n := c.n
+	unavailable := func() (assistantskills.Catalog, error) {
+		return assistantskills.Catalog{}, skillSelectionError(assistantskills.ErrReference)
+	}
+	if !filepath.IsAbs(a.Cwd) || n.pendingSwitch(id) != nil {
 		return unavailable()
 	}
 	h, _, err := n.paneHost(a.PaneID)
@@ -54,12 +85,8 @@ func (n *Node) sessionSkillCatalog(ctx context.Context, owner, id string) (assis
 	if launcher == "" {
 		return unavailable()
 	}
-	catalog, err := n.skillCatalog(ctx, skillCatalogRequest{Owner: owner, Machine: n.machineID, SessionID: id,
+	return n.skillCatalog(ctx, skillCatalogRequest{Owner: owner, Machine: n.machineID, SessionID: id,
 		Cwd: a.Cwd, Launcher: launcher, Scope: id})
-	if err != nil {
-		return unavailable()
-	}
-	return catalog, nil
 }
 
 func (n *Node) sessionSelectedSkills(ctx context.Context, id, text string) ([]assistantskills.Entry, error) {

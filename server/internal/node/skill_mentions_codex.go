@@ -13,14 +13,11 @@ import (
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
-// codexSkillList is the codex app-server skills/list reply shape; the pure
-// projection lives in node/localext (W8-1b #33387).
-type codexSkillList = localext.CodexSkillList
-
+// codexSkillCatalog queries the selected live Codex process or probes the launcher app-server.
 func (n *Node) codexSkillCatalog(ctx context.Context, in skillCatalogRequest) ([]assistantskills.Entry, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	var out codexSkillList
+	var out localext.CodexSkillList
 	n.mu.Lock()
 	p := n.processes.Session(in.SessionID)
 	n.mu.Unlock()
@@ -33,16 +30,17 @@ func (n *Node) codexSkillCatalog(ctx context.Context, in skillCatalogRequest) ([
 	} else if err := n.probeCodexSkills(ctx, in.Launcher, cwd, params, &out); err != nil {
 		return nil, false, err
 	}
-	return n.codexSkillEntries(cwd, out)
+	return localext.CodexSkillEntries(cwd, n.home, out)
 }
 
-func (n *Node) codexSkillEntries(cwd string, out codexSkillList) ([]assistantskills.Entry, bool, error) {
-	return localext.CodexSkillEntries(cwd, n.home, out)
+// discoverSkills is the Codex launcher source's catalog entry.
+func (c codexCLI) discoverSkills(ctx context.Context, in *skillCatalogRequest) ([]assistantskills.Entry, bool, error) {
+	return c.n.codexSkillCatalog(ctx, *in)
 }
 
 // probeCodexSkills initializes the selected launcher's app-server without opening a thread or running a model.
 // This preserves wrapper CODEX_HOME/config/profile flags instead of guessing roots from the node's HOME.
-func (n *Node) probeCodexSkills(ctx context.Context, launcher, cwd string, params map[string]any, out *codexSkillList) error {
+func (n *Node) probeCodexSkills(ctx context.Context, launcher, cwd string, params map[string]any, out *localext.CodexSkillList) error {
 	shell, err := interactiveShell()
 	if err != nil {
 		return err

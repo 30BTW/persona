@@ -37,6 +37,27 @@ type cliSource interface {
 	// contextSources are where s's context came from: its configuration directory, its tools and, for detail, its
 	// transcript and the tools put off.
 	contextSources(s *proto.Session, detail bool) (profile, transcriptPath string, tools, deferred []string)
+	// fillWindow completes a row's context window from what this CLI's managed launcher or usage source knows.
+	fillWindow(s *proto.Session, pass *agyRound)
+}
+
+// rolloutReader is a CLI whose conversation file is a rollout rather than a <id>.jsonl Claude transcript. Only
+// Codex and TRAE implement it.
+type rolloutReader interface {
+	findRollout(id string, pass *listRound) string
+}
+
+// rolloutReaders orders the rollout sources of the live agent: its own first and the other rollout family after it,
+// so an empty home still lets the compatible CLI answer. The agent name is read in this one selection point.
+func (n *Node) rolloutReaders(agent string) []rolloutReader {
+	plain := plainCLI{n}
+	switch cmp.Or(agent, "claude") {
+	case "codex":
+		return []rolloutReader{codexCLI{plain}, traexCLI{plain}}
+	case traexAgent:
+		return []rolloutReader{traexCLI{plain}, codexCLI{plain}}
+	}
+	return nil
 }
 
 // cli is the one place that asks which CLI a session runs. A row that names none is a Claude Code's.
@@ -82,6 +103,33 @@ func (plainCLI) desktopArchived(string) bool                                    
 func (plainCLI) resumable() bool                                                               { return false }
 func (plainCLI) contextSources(*proto.Session, bool) (profile, path string, tools, deferred []string) {
 	return
+}
+
+// fillWindow is the generic launcher lookup every CLI without its own usage source keeps.
+func (c plainCLI) fillWindow(s *proto.Session, _ *agyRound) {
+	if s.ContextWindow != 0 && s.ContextWindow != claudeWindow {
+		return
+	}
+	l, ok := c.n.managedLauncher(s.Launcher)
+	if !ok {
+		return
+	}
+	var req string
+	if s.RequestedModel != nil {
+		req = *s.RequestedModel
+	}
+	w := launcherContextWindow(l, int(s.ContextTokens), s.Model, req)
+	if w > 0 {
+		s.ContextWindow = proto.Tokens32(w)
+		if existing := s.ContextBreakdown(); existing != nil {
+			cp := existing.Clone()
+			cp.Free = proto.Int(max(int(s.ContextWindow)-int(s.ContextTokens), 0))
+			if autoCompact := c.n.sessionAutoCompactThreshold(s.SessionID, s.Launcher, int(s.ContextWindow)); autoCompact > 0 && cp.AutoCompactThreshold == nil {
+				cp.AutoCompactThreshold = proto.Int(autoCompact)
+			}
+			s.SetContextBreakdown(cp)
+		}
+	}
 }
 
 // liveRow is how the CLI of a live pane completes its row. livePaneRow keeps the order of the steps. One that answers

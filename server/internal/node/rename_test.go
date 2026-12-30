@@ -5,15 +5,25 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// writeAssistantTranscript writes the transcript Claude starts with its first turn.
+func writeAssistantTranscript(t *testing.T, home, id string) string {
+	t.Helper()
+	p := filepath.Join(home, ".claude", "projects", "-home-me--persona-assistant", id+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(`{"type":"user","sessionId":"`+id+`"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
 
 func TestRenameHerdrTabIfCurrentRejectsStaleInventory(t *testing.T) {
 	n, f, cwd := herdrNode(t)
@@ -48,118 +58,8 @@ func TestRenameHerdrTabIfCurrentRejectsStaleInventory(t *testing.T) {
 	}
 }
 
-// shortTitleWait makes a kept title look for its transcript every few milliseconds, for a second at most.
-func shortTitleWait(t *testing.T) {
-	t.Helper()
-	retry, wait := titleRetry, titleWait
-	titleRetry, titleWait = 5*time.Millisecond, time.Second
-	t.Cleanup(func() { titleRetry, titleWait = retry, wait })
-}
-
-// writeAssistantTranscript writes the transcript Claude starts with its first turn.
-func writeAssistantTranscript(t *testing.T, home, id string) string {
-	t.Helper()
-	p := filepath.Join(home, ".claude", "projects", "-home-me--persona-assistant", id+".jsonl")
-	writeFile(t, p, `{"type":"user","sessionId":"`+id+`"}`+"\n")
-	return p
-}
-
-// customTitles are the titles the custom-title lines of a transcript give, in order.
-func customTitles(t *testing.T, p string) []string {
-	t.Helper()
-	raw, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []string
-	for _, line := range strings.Split(string(raw), "\n") {
-		var l struct {
-			Type        string `json:"type"`
-			CustomTitle string `json:"customTitle"`
-		}
-		if json.Unmarshal([]byte(line), &l) == nil && l.Type == "custom-title" {
-			out = append(out, l.CustomTitle)
-		}
-	}
-	return out
-}
-
-func keptTitles(n *Node) int {
-	s := n.switches()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.titles)
-}
-
-// The Feishu /agent names its conversation right after starting it, before Claude has written the transcript: the
-// title waits for it, the newest of two renames wins, and a rename once the transcript is there is written at once
-// (#5866).
-func TestRenameRightAfterAnAssistantStart(t *testing.T) {
-	shortTitleWait(t)
-	n, home := testNode(t)
-	const id = "0e000000-0000-4000-8000-0000000000c1"
-	n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: id, Agent: "claude"}))
-	first, second := "first title", "second title"
-	for _, title := range []*string{&first, &second} {
-		if err := n.renameSession(context.Background(), id, nil, title); err != nil {
-			t.Fatalf("rename before the transcript: %v", err)
-		}
-	}
-	p := writeAssistantTranscript(t, home, id)
-	waitFor(t, "the kept title", func() bool { return len(customTitles(t, p)) > 0 })
-	third := "third title"
-	if err := n.renameSession(context.Background(), id, nil, &third); err != nil {
-		t.Fatalf("rename once the transcript is there: %v", err)
-	}
-	if got, want := customTitles(t, p), []string{second, third}; !slices.Equal(got, want) {
-		t.Fatalf("custom titles %q, want %q", got, want)
-	}
-	if k := keptTitles(n); k != 0 {
-		t.Fatalf("%d title(s) still kept", k)
-	}
-}
-
-// A conversation whose process ends before it wrote a transcript drops the title it was given: nothing is written
-// into a transcript that appears later.
-func TestRenameBeforeATranscriptThatNeverComes(t *testing.T) {
-	shortTitleWait(t)
-	n, home := testNode(t)
-	n2, _ := testNode(t)
-	n2.share.Store(n.switches()) // the next connection shares the resident title table
-	const id = "0e000000-0000-4000-8000-0000000000c2"
-	proc := testProc(agentexec.ProcessStart{ID: id, Agent: "claude"}, exitWatched)
-	n.processes.Register(id, "", proc)
-	title := "never written"
-	if err := n.renameSession(context.Background(), id, nil, &title); err != nil {
-		t.Fatalf("rename before the transcript: %v", err)
-	}
-	if got := keptTitles(n2); got != 1 {
-		t.Fatalf("the next connection sees %d kept titles, want 1", got)
-	}
-	exits(proc)
-	waitFor(t, "the kept title to be dropped", func() bool { return keptTitles(n) == 0 })
-	waitFor(t, "the shared title to be dropped on the next connection", func() bool { return keptTitles(n2) == 0 })
-	p := writeAssistantTranscript(t, home, id)
-	time.Sleep(30 * time.Millisecond)
-	if got := customTitles(t, p); len(got) != 0 {
-		t.Fatalf("custom titles %q written after the process ended", got)
-	}
-}
-
-// A session this node neither runs nor has a transcript of is still not found.
-func TestRenameUnknownSession(t *testing.T) {
-	n, _ := testNode(t)
-	title := "anything"
-	err := n.renameSession(context.Background(), "0e000000-0000-4000-8000-0000000000c3", nil, &title)
-	if err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("err = %v, want not found", err)
-	}
-	if k := keptTitles(n); k != 0 {
-		t.Fatalf("%d title(s) kept for an unknown session", k)
-	}
-}
-
-// Codex keeps its own title: never append Claude's custom-title record to a Codex rollout.
+// TestRenameCodexUsesItsAppServer drives the Codex rename source; the same-session identity rechecks are covered
+// through the session.rename entry in integration/sessionops.
 func TestRenameCodexUsesItsAppServer(t *testing.T) {
 	n, f, _ := effortPane(t)
 	title := "  Review  the build "

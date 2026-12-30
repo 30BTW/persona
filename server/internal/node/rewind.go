@@ -6,22 +6,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/host"
+	claudeexec "github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// session.rewind drives Claude Code's own /rewind for an idle session (#2436). The pane is a TUI with no API, so the
-// node types /rewind, walks the list of prompts to the one the app named, picks what to restore and confirms — and
-// before every key it reads the screen again and stops (Esc out of the panel, nothing restored) when it is not what the
-// last key should have left. Which prompt is the app's to say (its text, which of the identical ones counted from the
-// end, how many prompts came after it); that the screen shows the same, in the list and then in full on the
-// confirmation, is checked here. Recorded screens: screen/testdata/claude-2.1.318-rewind-*.
+// session.rewind drives Claude Code's own /rewind for an idle terminal session (#2436). The pane is a TUI with no
+// API, so the node types /rewind, walks the list of prompts to the one the app named, picks what to restore and
+// confirms; the Claude source owns the key sequence and re-reads the screen before every key. Recorded screens:
+// screen/testdata/claude-2.1.318-rewind-*.
 //
 // Claude Code does not delete the rewound part of the transcript: the file is a tree (parentUuid) and the next prompt
-// is written as a child of the one before the target. The rewound turns stay in the file, and a session read straight
-// through shows them (docs/lessons/agents.md "Driving Claude Code `/rewind`").
+// is written as a child of the one before the target. The rewound turns stay in the file (transcript/branch.go), and a
+// session read straight through shows them (docs/lessons/agents.md "Driving Claude Code `/rewind`").
 
 // Restore choices of session.rewind.
 const (
@@ -31,12 +30,15 @@ const (
 
 // Codes of a rewind that did not happen (a dialog_open / input_draft refusal keeps its own).
 const (
-	rewindBusy        = "rewind_busy"        // the session is working or waiting on a dialog
-	rewindUnsupported = "rewind_unsupported" // this session has no supported native rewind
-	rewindNothing     = "rewind_nothing"     // Claude has no prompt to go back to
-	rewindMismatch    = "rewind_mismatch"    // the prompt is not where the app saw it
-	rewindFailed      = "rewind_failed"      // the screen was not what a step needed
+	rewindBusy        = "rewind_busy"
+	rewindUnsupported = "rewind_unsupported"
+	rewindNothing     = "rewind_nothing"
+	rewindMismatch    = "rewind_mismatch"
+	rewindFailed      = "rewind_failed"
 )
+
+// rewindTotalLimit bounds the whole rewind call, including the runtime and Codex sources.
+const rewindTotalLimit = 90 * time.Second
 
 type rewindOpts struct {
 	// Prompt is the user's message to go back to, as the app shows it.
@@ -49,12 +51,12 @@ type rewindOpts struct {
 	Restore string `json:"restore"`
 	// TargetItemID is the exact item id of the target user message (preferred on headless Assistant sessions, #18238).
 	TargetItemID string `json:"target_item_id,omitempty"`
-	// ExpectedHistory is an optimistic concurrency token matching the session's current Span.History (#18238).
+	// ExpectedHistory is the optimistic concurrency token matching the session's current Span.History (#18238).
 	ExpectedHistory string `json:"expected_history,omitempty"`
 	// Reason records whether this rewind was triggered directly ("rewind") or for an in-place edit ("edit", #18238).
 	Reason proto.RewindReason `json:"reason,omitempty"`
-	// Stop asks to stop a turn that is still running first and then rewind (Claude Code Assistant conversations). An
-	// older node does not know it and refuses a working session as before.
+	// Stop asks to stop a running turn first and then rewind (Claude Code Assistant conversations). An older node does
+	// not know it and refuses a working session as before.
 	Stop bool `json:"stop,omitempty"`
 	// ExpectedBoundary is the preview's Boundary: a rewind that would take more than was confirmed is refused.
 	ExpectedBoundary string `json:"expected_boundary,omitempty"`
@@ -62,7 +64,7 @@ type rewindOpts struct {
 	ReportCut bool `json:"report_cut,omitempty"`
 }
 
-// runtimeParams is o as a runtime takes it.
+// runtimeParams is o as a runtime connection takes it.
 func (o rewindOpts) runtimeParams(id, restore string) map[string]any {
 	params := map[string]any{"session_id": id, "restore": restore}
 	if o.Prompt != "" {
@@ -79,103 +81,8 @@ func (o rewindOpts) runtimeParams(id, restore string) map[string]any {
 	return params
 }
 
-// How long the steps wait for the TUI. Variables so the tests need not wait.
-var (
-	rewindTick       = 40 * time.Millisecond
-	rewindStepWait   = 900 * time.Millisecond // a key's effect on screen, and an empty box with nothing restored
-	rewindOpenWait   = 5 * time.Second        // /rewind opening, its confirmation screen
-	rewindDoneWait   = 10 * time.Second       // the panel closing after the final enter
-	rewindDraftWait  = 3 * time.Second        // the prompt back in the box, and out of it again
-	rewindMaxSteps   = 2000                   // prompts walked at most
-	rewindTotalLimit = 90 * time.Second       // the whole call
-	rewindCleanWait  = 3 * time.Second        // closing the panel after a failure
-)
-
 func rewindError(code, format string, args ...any) error {
 	return &rpc.Error{Code: code, Message: fmt.Sprintf(format, args...)}
-}
-
-// rewindRun is one session.rewind: the pane, and the last screen read.
-type rewindRun struct {
-	n    *Node
-	pane string
-}
-
-// read is the pane's visible screen as plain text.
-func (r *rewindRun) read(ctx context.Context) (string, error) {
-	return r.n.readPane(ctx, r.pane, "visible", 60)
-}
-
-// readInput is the screen with colors where the host has them (only colors tell a draft from Claude's grey
-// suggestion), else without.
-func (r *rewindRun) readInput(ctx context.Context) (string, error) {
-	if !r.n.plainScreen(r.pane) {
-		if s, err := r.n.readPaneANSI(ctx, r.pane, "visible", 60); err == nil {
-			return s, nil
-		}
-	}
-	return r.read(ctx)
-}
-
-// until reads the screen every tick until ok accepts it, or the wait is over (false).
-func (r *rewindRun) until(ctx context.Context, wait time.Duration, ok func(plain string) bool) (string, bool, error) {
-	end := time.Now().Add(wait)
-	for {
-		s, err := r.read(ctx)
-		if err != nil {
-			return "", false, err
-		}
-		if ok(s) {
-			return s, true, nil
-		}
-		if time.Now().After(end) {
-			return s, false, nil
-		}
-		select {
-		case <-ctx.Done():
-			return s, false, ctx.Err()
-		case <-time.After(rewindTick):
-		}
-	}
-}
-
-// press sends one key and waits for the panel to look different from prev (a key that changes nothing — Up on the
-// first prompt — leaves it as it is: changed false).
-func (r *rewindRun) press(ctx context.Context, prev, key string) (string, bool, error) {
-	if err := r.n.sendKeys(ctx, r.pane, key); err != nil {
-		return "", false, err
-	}
-	return r.until(ctx, rewindStepWait, func(s string) bool { return s != prev })
-}
-
-// panel is the /rewind panel on a screen of the given kind, nil when the screen shows another.
-func panel(plain, kind string) *screen.RewindScreen {
-	if p := screen.ParseRewind(plain); p != nil && p.Kind == kind {
-		return p
-	}
-	return nil
-}
-
-// close leaves the panel with Esc (twice from the confirmation screen), whatever state the run is in; it uses a
-// context of its own so a cancelled request still cleans up.
-func (r *rewindRun) close(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rewindCleanWait+time.Second)
-	defer cancel()
-	for i := 0; i < 3; i++ {
-		s, err := r.read(ctx)
-		if err != nil || screen.ParseRewind(s) == nil {
-			return
-		}
-		if _, _, err := r.press(ctx, s, "esc"); err != nil {
-			return
-		}
-	}
-}
-
-// abort closes the panel and returns err.
-func (r *rewindRun) abort(ctx context.Context, err error) error {
-	r.close(ctx)
-	return err
 }
 
 // rewind runs session.rewind for the session id (see the comment at the top of this file).
@@ -269,7 +176,8 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 		return nil, rewindError(rewindUnsupported, "这个会话没有在终端里运行，不能回退。")
 	}
 	a, _ := n.agent(id)
-	if a.Agent != "" && a.Agent != "claude" {
+	rewinder, ok := n.cli(a.Agent).(paneRewinder)
+	if !ok {
 		return nil, rewindError(rewindUnsupported, "只有 Claude 会话能回退。")
 	}
 	if !n.canTypeText(pane) {
@@ -279,174 +187,71 @@ func (n *Node) rewind(ctx context.Context, id string, o rewindOpts) (map[string]
 	case proto.StatusWorking, proto.StatusBlocked, proto.StatusOffline:
 		return nil, rewindError(rewindBusy, "Claude 正在工作或在等你回答，等它停下来再回退。")
 	}
-	var targetUUID string
-	needTargetResolve := strings.TrimSpace(o.TargetItemID) != "" && (strings.TrimSpace(o.Prompt) == "" || o.Occurrence < 1)
-	if o.ExpectedHistory != "" || needTargetResolve {
-		f, ferr := n.file(id)
-		if ferr == nil {
-			if _, _, rerr := f.RefreshSpan(); rerr != nil && needTargetResolve {
-				return nil, rewindError(rewindFailed, "Could not read the conversation history: %v", rerr)
-			}
-			if o.ExpectedHistory != "" {
-				if cur := f.End().History; cur != "" && cur != o.ExpectedHistory {
-					return nil, rewindError(rewindMismatch, "The conversation changed before rewinding. Reload and try again.")
-				}
-			}
-			if needTargetResolve {
-				prompt, occ, after, uuid, listed, found := f.ResolveRewindItem(o.TargetItemID)
-				if !found {
-					return nil, rewindError(rewindMismatch, "The selected message was not found in the active conversation.")
-				}
-				if !listed {
-					return nil, rewindError(rewindUnsupported, "This message cannot be rewound from the terminal.")
-				}
-				o.Prompt, o.Occurrence, o.PromptsAfter = prompt, occ, &after
-				targetUUID = uuid
-			}
-		} else if needTargetResolve {
-			return nil, rewindError(rewindMismatch, "The selected message was not found in the active conversation.")
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, rewindTotalLimit)
-	defer cancel()
-	r := &rewindRun{n: n, pane: pane}
+	return rewinder.rewindPane(ctx, id, pane, a, o)
+}
 
-	// Nothing is pressed while a dialog has the keyboard or the box holds a draft.
-	ansi, err := r.readInput(ctx)
+// paneRewinder is the terminal source that can drive its own /rewind panel. Only Claude Code has one.
+type paneRewinder interface {
+	rewindPane(ctx context.Context, id, pane string, a host.Agent, o rewindOpts) (map[string]any, error)
+}
+
+// rewindPane delegates the key sequence to the Claude owner package over the node's narrow host.
+func (c claudeCLI) rewindPane(ctx context.Context, id, pane string, _ host.Agent, o rewindOpts) (map[string]any, error) {
+	prompt, restore, codeRestored, inputCleared, err := claudeexec.Rewind(ctx, rewindHost{n: c.n}, id, pane,
+		o.Prompt, o.Occurrence, o.PromptsAfter, o.Restore, o.TargetItemID, o.ExpectedHistory)
 	if err != nil {
 		return nil, err
 	}
-	switch code, in := screen.CheckClaude(ansi); {
-	case code == screen.DialogOpen:
-		return nil, refusal(code, "电脑上的终端正开着一个对话框，没有回退：先回答或关掉它。", nil)
-	case code == screen.InputDraft:
-		return nil, refusal(code, "电脑上的输入框里有没发出去的内容，没有回退：先发出或清掉它。", map[string]any{"draft": in.Text})
-	case !in.Box:
-		return nil, rewindError(rewindFailed, "没在终端上看到 Claude 的输入框，没有回退。")
-	}
-
-	// Open the panel: /rewind typed into the box (checked), then enter.
-	if err := n.sendText(ctx, pane, "/rewind"); err != nil {
-		return nil, err
-	}
-	if err := r.expectTyped(ctx); err != nil {
-		return nil, err
-	}
-	if err := n.sendKeys(ctx, pane, "enter"); err != nil {
-		return nil, err
-	}
-	s, found, err := r.until(ctx, rewindOpenWait, func(s string) bool { return screen.ParseRewind(s) != nil })
-	if err != nil {
-		return nil, err
-	}
-	if !found {
-		r.clearBox(ctx) // the box may still hold /rewind
-		return nil, rewindError(rewindFailed, "没有打开 Claude 的回退界面，什么都没改。")
-	}
-	list := panel(s, screen.RewindList)
-	if list == nil {
-		if p := screen.ParseRewind(s); p != nil && p.Kind == screen.RewindNothing {
-			return nil, r.abort(ctx, rewindError(rewindNothing, "Claude 里没有可以回退到的消息。"))
-		}
-		return nil, r.abort(ctx, rewindError(rewindFailed, "回退界面和预期的不一样，什么都没改。"))
-	}
-
-	// Walk up from (current) to the prompt: every step is one Up, and the row it lands on is read. Where the prompt
-	// sits is counted as Claude's list counts (asListed).
-	if sel := list.Selected(); sel == nil || !sel.Current {
-		return nil, r.abort(ctx, rewindError(rewindFailed, "回退列表的光标不在最后，什么都没改。"))
-	}
-	walk := n.asListed(id, o)
-	steps, seen := 0, 0
-	for seen < walk.Occurrence {
-		if steps >= rewindMaxSteps {
-			return nil, r.abort(ctx, rewindError(rewindMismatch, "回退列表太长，没有找到这条消息。"))
-		}
-		next, changed, err := r.press(ctx, s, "up")
-		if err != nil {
-			return nil, r.abort(ctx, err)
-		}
-		list = panel(next, screen.RewindList)
-		if !changed || list == nil || list.Selected() == nil || list.Selected().Current {
-			return nil, r.abort(ctx, rewindError(rewindMismatch, "Claude 的回退列表里没有找到这条消息（可能已经被回退过）。什么都没改。"))
-		}
-		s = next
-		steps++
-		if screen.RewindShows(list.Selected().Text, o.Prompt) {
-			seen++
-		}
-	}
-	if walk.PromptsAfter != nil && steps != *walk.PromptsAfter+1 {
-		return nil, r.abort(ctx, rewindError(rewindMismatch, "回退列表里这条消息的位置和对话里看到的不一致，什么都没改。可以到电脑上回退。"))
-	}
-
-	// The confirmation screen quotes the whole message: it has to be the one asked for.
-	if err := n.sendKeys(ctx, pane, "enter"); err != nil {
-		return nil, r.abort(ctx, err)
-	}
-	next, found, err := r.until(ctx, rewindOpenWait, func(s string) bool { return panel(s, screen.RewindOptions) != nil })
-	if err != nil {
-		return nil, r.abort(ctx, err)
-	}
-	opts := panel(next, screen.RewindOptions)
-	if !found || opts == nil {
-		return nil, r.abort(ctx, rewindError(rewindFailed, "选中这条消息后没出现回退选项，什么都没改。"))
-	}
-	if !screen.RewindShows(opts.Message, o.Prompt) {
-		return nil, r.abort(ctx, rewindError(rewindMismatch, "确认界面上的消息和要回退到的不是同一条，什么都没改。"))
-	}
-	s = next
-
-	// What to restore: by its label, not its number (without code changes there are fewer choices). Code and
-	// conversation for a prompt with no code changes after it comes down to the conversation alone.
-	want, codeRestored := screen.RewindChoiceConversation, false
-	if o.Restore == RestoreCodeAndConv && opts.Choice(screen.RewindChoiceBoth) != nil {
-		want, codeRestored = screen.RewindChoiceBoth, true
-	}
-	target := opts.Choice(want)
-	for moves := 0; ; moves++ {
-		cur := opts.SelectedChoice()
-		if target == nil || cur == nil || moves > 6 {
-			return nil, r.abort(ctx, rewindError(rewindFailed, "回退选项里没有「%s」，什么都没改。", want))
-		}
-		if cur.Number == target.Number {
-			break
-		}
-		key := "down"
-		if cur.Number > target.Number {
-			key = "up"
-		}
-		next, _, err := r.press(ctx, s, key)
-		if err != nil {
-			return nil, r.abort(ctx, err)
-		}
-		opts = panel(next, screen.RewindOptions)
-		if opts == nil || !screen.RewindShows(opts.Message, o.Prompt) {
-			return nil, r.abort(ctx, rewindError(rewindFailed, "选择回退方式时界面变了，什么都没改。"))
-		}
-		target = opts.Choice(want)
-		s = next
-	}
-	if sel := opts.SelectedChoice(); sel == nil || sel.Label != want {
-		return nil, r.abort(ctx, rewindError(rewindFailed, "光标没停在「%s」上，什么都没改。", want))
-	}
-
-	// Confirm. From here the rewind may have happened whatever goes wrong, so nothing is pressed to undo it.
-	if err := n.sendKeys(ctx, pane, "enter"); err != nil {
-		return nil, err
-	}
-	if _, closed, err := r.until(ctx, rewindDoneWait, func(s string) bool { return screen.ParseRewind(s) == nil && !screen.Choosing(s) }); err != nil {
-		return nil, err
-	} else if !closed {
-		return nil, rewindError(rewindFailed, "确认之后回退界面还开着：到电脑上看看终端。")
-	}
-	res := map[string]any{"prompt": o.Prompt, "restore": RestoreConversation, "code_restored": codeRestored}
-	if codeRestored {
+	res := map[string]any{"prompt": prompt, "restore": RestoreConversation, "code_restored": codeRestored, "input_cleared": inputCleared}
+	if restore == RestoreCodeAndConv {
 		res["restore"] = RestoreCodeAndConv
 	}
-	res["input_cleared"] = r.takePromptOutOfBox(ctx, o.Prompt)
-	n.forgetRewoundAt(id, o, targetUUID)
 	return res, nil
+}
+
+// rewindHost adapts the Node operations the Claude rewind sequence needs.
+type rewindHost struct{ n *Node }
+
+func (h rewindHost) ReadPane(ctx context.Context, pane string) (string, error) {
+	return h.n.readPane(ctx, pane, "visible", 60)
+}
+
+func (h rewindHost) ReadInput(ctx context.Context, pane string) (string, error) {
+	if !h.n.plainScreen(pane) {
+		if s, err := h.n.readPaneANSI(ctx, pane, "visible", 60); err == nil {
+			return s, nil
+		}
+	}
+	return h.n.readPane(ctx, pane, "visible", 60)
+}
+
+func (h rewindHost) SendKeys(ctx context.Context, pane string, keys ...string) error {
+	return h.n.sendKeys(ctx, pane, keys...)
+}
+
+func (h rewindHost) SendText(ctx context.Context, pane, text string) error {
+	return h.n.sendText(ctx, pane, text)
+}
+
+func (h rewindHost) Refusal(code, message, draft string) error {
+	data := map[string]any{}
+	if draft != "" {
+		data["draft"] = draft
+	}
+	return refusal(code, message, data)
+}
+
+func (h rewindHost) RewindFile(id string) (*transcript.File, error) {
+	return h.n.file(id)
+}
+
+func (h rewindHost) AsListed(id, prompt string, occurrence int, promptsAfter *int) (int, *int) {
+	got := h.n.asListed(id, rewindOpts{Prompt: prompt, Occurrence: occurrence, PromptsAfter: promptsAfter})
+	return got.Occurrence, got.PromptsAfter
+}
+
+func (h rewindHost) ForgetRewound(id, prompt string, occurrence int, targetUUID string) {
+	h.n.forgetRewoundAt(id, rewindOpts{Prompt: prompt, Occurrence: occurrence}, targetUUID)
 }
 
 // asListed is where the app's prompt sits in Claude's /rewind list (#5397): the app counts every message of the user's
@@ -512,97 +317,5 @@ func (n *Node) applyRewound(id string, f *transcript.File, span transcript.Span)
 	n.mu.Unlock()
 	if watched {
 		n.pushItems(id, nil, span)
-	}
-}
-
-// expectTyped checks that the box holds just /rewind (and Claude's command menu), clearing it and stopping when
-// it holds anything else.
-func (r *rewindRun) expectTyped(ctx context.Context) error {
-	end := time.Now().Add(rewindStepWait)
-	var in screen.Input
-	for {
-		s, err := r.readInput(ctx)
-		if err != nil {
-			return err
-		}
-		in = screen.ClaudeInput(s)
-		if strings.TrimSpace(in.Text) == "/rewind" {
-			return nil
-		}
-		if time.Now().After(end) {
-			break
-		}
-		time.Sleep(rewindTick)
-	}
-	if in.Draft && screen.RewindDraftIs(in.Text, "/rewind") {
-		r.clearBox(ctx)
-	}
-	return rewindError(rewindFailed, "输入框里不是 /rewind，没有回退。")
-}
-
-// clearBox empties the box when it holds just what this run typed (/rewind).
-func (r *rewindRun) clearBox(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rewindCleanWait)
-	defer cancel()
-	s, err := r.readInput(ctx)
-	if err != nil {
-		return
-	}
-	if in := screen.ClaudeInput(s); in.Draft && strings.TrimSpace(in.Text) == "/rewind" {
-		_ = r.n.sendKeys(ctx, r.pane, screen.ClearKeys...)
-	}
-}
-
-// takePromptOutOfBox: Claude puts the rewound prompt back into its input box; the app puts it into its own, so the
-// box is emptied (the keys are pressed once and only on a box that holds the prompt, as the box was empty when the rewind
-// began). The panel can close before that restore arrives, so an empty box is final only after the clear was pressed,
-// or after staying empty for one key-effect grace. It reports whether the box is empty in the end.
-func (r *rewindRun) takePromptOutOfBox(ctx context.Context, prompt string) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rewindDraftWait+rewindCleanWait)
-	defer cancel()
-	end := time.Now().Add(rewindDraftWait)
-	pressed := false
-	var emptySince time.Time
-	for {
-		s, err := r.readInput(ctx)
-		if err != nil {
-			return false
-		}
-		now := time.Now()
-		switch in := screen.ClaudeInput(s); {
-		case !in.Box:
-			emptySince = time.Time{}
-		case !in.Draft:
-			if pressed {
-				return true
-			}
-			if emptySince.IsZero() {
-				emptySince = now
-			}
-			if now.Sub(emptySince) >= rewindStepWait {
-				return true // Claude restored nothing during the grace
-			}
-		case !pressed && screen.RewindDraftIs(in.Text, prompt):
-			emptySince = time.Time{}
-			// A one-row box is emptied the way a send clears a draft (no hint on screen); a taller one only by Ctrl+C.
-			keys := []string{"ctrl+c"}
-			if in.Clearable != "" {
-				keys = screen.ClearKeys
-			}
-			if err := r.n.sendKeys(ctx, r.pane, keys...); err != nil {
-				return false
-			}
-			pressed = true
-		case !pressed:
-			return false // something else is in the box: not ours to clear
-		}
-		if now.After(end) {
-			return false
-		}
-		select {
-		case <-ctx.Done():
-			return false
-		case <-time.After(rewindTick):
-		}
 	}
 }
