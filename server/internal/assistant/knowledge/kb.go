@@ -720,7 +720,7 @@ func (s *Component) kbArchiveLane(ctx context.Context, e *kb.Engine, r *Rounds) 
 		return
 	}
 	// The chat compression and project scan steps moved to the dedicated chat-compression lane (kb_lanes.go), where
-	// they share the selected writer and the kbHeavyScan heavy-disk lock.
+	// they share the disk lock and track pressure deferrals separately.
 	// Recordings: those past recording_days go, or keep only their minutes until minutes_days (every run: a setting may
 	// just have shortened), complete ones get their summary (their minutes are the minutes lane's). The retention is
 	// the knowledge base's own and runs without the recording module too (kb.RetentionWithoutRecordingModule); the

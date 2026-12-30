@@ -210,7 +210,7 @@ func (s *Store) withdrawPrivateSummaryLocked(kind, id string) error {
 	if privateSummaryKind(prefix) != kind || !s.recordEvents() {
 		return nil
 	}
-	ref, err := s.lastPrivateSummary(kbwire.SourceID(prefix + ":" + SafeID(id)))
+	ref, err := s.lastSummary(kbwire.SourceID(prefix + ":" + SafeID(id)))
 	if err != nil || ref.SourceID == "" || strings.HasPrefix(string(ref.SourceRevision), "withdraw-") {
 		return err
 	}
@@ -219,18 +219,18 @@ func (s *Store) withdrawPrivateSummaryLocked(kind, id string) error {
 	return s.publishSummaryRef(ref)
 }
 
-func (s *Store) lastPrivateSummary(source kbwire.SourceID) (kbwire.DurableSourceRef, error) {
+func (s *Store) lastSummary(source kbwire.SourceID) (kbwire.DurableSourceRef, error) {
 	j := &s.sourceEvents
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if err := s.loadSourceEventsLocked(); err != nil {
 		return kbwire.DurableSourceRef{}, err
 	}
-	if j.privateLatest == nil {
-		j.privateLatest = make(map[kbwire.SourceID]kbwire.DurableSourceRef)
+	if j.summaryLatest == nil {
+		j.summaryLatest = make(map[kbwire.SourceID]kbwire.DurableSourceRef)
 	}
-	for j.privateThrough < kbwire.EventPosition(len(j.files)) {
-		event, err := s.readSourceEventLocked(j.privateThrough + 1)
+	for j.summaryThrough < kbwire.EventPosition(len(j.files)) {
+		event, err := s.readSourceEventLocked(j.summaryThrough + 1)
 		if err != nil {
 			return kbwire.DurableSourceRef{}, err
 		}
@@ -239,11 +239,14 @@ func (s *Store) lastPrivateSummary(source kbwire.SourceID) (kbwire.DurableSource
 				continue
 			}
 			prefix, _, _ := strings.Cut(string(ref.SourceID), ":")
-			if privateSummaryKind(prefix) != "" {
-				j.privateLatest[ref.SourceID] = ref
+			// Project logs and decisions share the summary source ID.
+			rev := string(ref.SourceRevision)
+			if privateSummaryKind(prefix) != "" || (prefix == "project" &&
+				!strings.HasPrefix(rev, "log-") && !strings.HasPrefix(rev, "decision-")) {
+				j.summaryLatest[ref.SourceID] = ref
 			}
 		}
-		j.privateThrough = event.Position
+		j.summaryThrough = event.Position
 	}
-	return j.privateLatest[source], nil
+	return j.summaryLatest[source], nil
 }

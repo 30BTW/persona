@@ -416,6 +416,10 @@ func (c *Component) retainSummaryMaterial(ctx context.Context, e *kb.Engine, con
 	if kind == kb.KindProject || kind == kb.KindPerson {
 		if kb.PrivateProfileLine(material.Content) || outboundtext.PrivacySignal(material.Content) {
 			c.retainStatus(position, "sensitive")
+			rev := string(ref.SourceRevision)
+			if kind == kb.KindProject && !strings.HasPrefix(rev, "log-") && !strings.HasPrefix(rev, "decision-") {
+				c.host.Logf("kb: project=%s reason=summary_privacy_check", slug)
+			}
 			return nil, c.supersedeSummary(ctx, consumer, event, ref)
 		}
 	}

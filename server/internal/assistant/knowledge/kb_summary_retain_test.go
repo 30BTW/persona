@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -422,5 +423,62 @@ func TestRetainWithdrawsBlockedAndDeletedSummaries(t *testing.T) {
 	p.fail = false
 	if n, err := consume(); n != 3 || err != nil || writes != 3 || !slices.Equal(p.retired, []kbwire.SourceID{"project:removed", "project:classified", "person:editor"}) {
 		t.Fatal(n, err, writes, p.retired)
+	}
+}
+
+func TestDiskSummaryPrivacyBlockAndRetry(t *testing.T) {
+	h := newFakeHub()
+	var logs []string
+	h.setLogf(func(format string, args ...any) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	})
+	c := &Component{host: h, memoryRetainer: &retainTestProvider{}}
+	st, err := kb.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.RecordSourceEvents = func() bool { return true }
+	e := &kb.Engine{Store: st}
+	if err := st.PutProject(&kb.Project{Slug: "bridge", Name: "Private title", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	path := st.Path(kb.KindProject, "bridge", "summary.md")
+	edit := func(body string, age time.Duration) *kbwire.RetainMaterial {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := time.Now().Add(-age)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		e.ReconcileProjectSummaries(t.Context())
+		events, err := st.SourceEventReceipts(0, 10)
+		if err != nil || len(events) == 0 {
+			t.Fatalf("read summary receipts: count=%d err=%v", len(events), err)
+		}
+		event := events[len(events)-1]
+		m, err := c.retainSummaryMaterial(t.Context(), e, "writer", event.SourceRefs[0], nil, event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	if edit("Build contact +1 (202) 555-0142.", 2*time.Minute) != nil {
+		t.Fatal("privacy check allowed restricted content")
+	}
+	e.ReconcileProjectSummaries(t.Context())
+	sourceEventHead(t, e, 1)
+	const clean = "Build ready for review."
+	if m := edit(clean, time.Minute); m == nil || m.Content != clean {
+		t.Fatal("clean revision was not available for delivery")
+	}
+	sourceEventHead(t, e, 2)
+	want := []string{
+		"kb: retain position=1 status=sensitive",
+		"kb: project=bridge reason=summary_privacy_check",
+	}
+	if !slices.Equal(logs, want) {
+		t.Fatal("expected the retain outcome and a project privacy diagnostic without content")
 	}
 }

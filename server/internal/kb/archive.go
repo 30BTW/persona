@@ -155,6 +155,9 @@ type Engine struct {
 	Retries    *Retries
 	ownRetries Retries
 
+	// Project refresh skips unchanged files. The journal remains authoritative after a restart.
+	summaryScans map[string]fileTime // guarded by Store.applyMu
+
 	// itemAliasScanNext throttles the background scan for hollow duplicate aliases (items_alias_dedup.go).
 	itemAliasScanMu   sync.Mutex
 	itemAliasScanNext time.Time

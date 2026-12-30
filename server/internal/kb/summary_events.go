@@ -120,7 +120,11 @@ func (e *Engine) RepublishProjectSummary(id string) (slug, status string, err er
 		return "", "", ErrNotFound
 	}
 	slug = project.Slug
-	s := e.Store
+	return e.Store.republishProjectSummary(slug, fileTime{})
+}
+
+// The owner command and background refresh both hold applyMu. Only refresh supplies a file stamp.
+func (s *Store) republishProjectSummary(slug string, stamp fileTime) (string, string, error) {
 	if !s.recordEvents() {
 		return slug, SummaryRepublishDisabled, nil
 	}
@@ -134,13 +138,16 @@ func (e *Engine) RepublishProjectSummary(id string) (slug, status string, err er
 	if !ok {
 		return slug, "", ErrNotFound
 	}
-	if !current.Live() || current.Status == "ignored" || current.referenceOnly() || current.LocalOnly ||
-		len(current.SensitiveCategories) != 0 {
+	if current.Slug != slug || !eligibleProjectSummary(current) {
 		return slug, "", ErrInvalidProjectSource
 	}
 	material, err := s.readSummaryLocked("project:" + slug)
 	if err != nil {
 		return slug, "", err
+	}
+	if stamp.ok && (material.Ref.ObservedAt.UnixNano() != stamp.mod || int64(len(material.Content)) != stamp.size ||
+		statFile(s.path(KindProject, slug, "summary.md")) != stamp) {
+		return slug, "", nil // Changed during the read. Retry on a later pass.
 	}
 	if material.Ref.SourceID == "" || strings.TrimSpace(material.Content) == "" {
 		return slug, SummaryRepublishEmpty, nil
@@ -151,6 +158,17 @@ func (e *Engine) RepublishProjectSummary(id string) (slug, status string, err er
 	}
 	if exists {
 		return slug, SummaryRepublishExisting, nil
+	}
+	if stamp.ok {
+		// A touch changes the revision even when the latest published bytes are identical.
+		last, err := s.lastSummary(material.Ref.SourceID)
+		if err != nil {
+			return slug, "", err
+		}
+		if last.SourceEpoch == material.Ref.SourceEpoch && last.Digest == material.Ref.Digest &&
+			!strings.HasPrefix(string(last.SourceRevision), "withdraw-") {
+			return slug, SummaryRepublishExisting, nil
+		}
 	}
 	if err := s.publishSummaryRef(material.Ref); err != nil {
 		return slug, "", err

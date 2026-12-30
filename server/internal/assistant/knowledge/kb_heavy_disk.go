@@ -26,6 +26,8 @@ const kbHeavyDiskPressureMax = 30 * time.Minute
 const (
 	kbHeavyStartup     = "startup_passes"
 	kbHeavyScan        = "archive_scan"
+	kbHeavyProjects    = "project_scan"
+	kbSummaryReceipts  = "summary_receipts"
 	kbHeavyRecPrune    = "recordings_prune"
 	kbHeavyPrune       = "daily_prune"
 	kbHeavyIndex       = "search_index"

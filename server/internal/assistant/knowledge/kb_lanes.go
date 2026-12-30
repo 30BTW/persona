@@ -185,6 +185,7 @@ func (c *Component) LaneSet(r *Rounds) *kbLanes {
 // one lane consume the other lane's maintenance interval.
 type kbScanMaintenance struct {
 	last        time.Time
+	summaries   time.Time
 	compression kbCompressionScans
 	projects    kbProjectScans
 }
@@ -196,6 +197,15 @@ func (c *Component) kbMaintainScans(ctx context.Context, e *kb.Engine, scans *kb
 		return
 	}
 	scans.last = now
+	// A deferred full scan stays due on every kick. Check summary stamps on their own
+	// cadence, before either pressure gate, while still yielding to backups and snapshots.
+	if scans.summaries.IsZero() || now.Sub(scans.summaries) >= kbScanEvery {
+		c.guarded(ctx, func() {
+			if c.heavyDiskStep(ctx, e, kbSummaryReceipts, false, e.ReconcileProjectSummaries) {
+				scans.summaries = now
+			}
+		})
+	}
 	c.guarded(ctx, func() { c.kbCompressionLane(ctx, e, &scans.compression) })
 	c.kbProjectUpkeep(ctx, e, &scans.projects)
 }
@@ -299,9 +309,8 @@ type kbProjectScans struct {
 func (c *Component) kbProjectUpkeep(ctx context.Context, e *kb.Engine, scans *kbProjectScans) {
 	now := time.Now()
 	if scans.due(now) {
-		// The full project scan takes the same heavy-disk lock as chat compression (kbHeavyScan): a host tool holding
-		// it defers the scan and it stays due because ran is not called.
-		session, ok := c.beginHeavyDisk(ctx, e, kbHeavyScan, true)
+		// Share the disk lock with compression, but keep independent pressure deadlines.
+		session, ok := c.beginHeavyDisk(ctx, e, kbHeavyProjects, true)
 		if !ok {
 			return
 		}
