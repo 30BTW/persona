@@ -708,17 +708,17 @@ class SpatialPopupCardRouter(
         const val BACKLOG_SUMMARY_KIND = "backlog_summary"
 
         private val APPROVE_PHRASES = setOf(
-            "同意", "允许", "批准", "确认", "确认同意", "可以", "好", "好的", "approve", "allow", "yes", "ok",
+            "同意", "允许", "批准", "确认", "确认同意", "可以", "好", "好的", "approve", "allow", "yes", "ok", // i18n-ignore: on-device popup voice command tokens
         )
         private val DENY_PHRASES = setOf(
-            "不同意", "不允许", "先别允许", "先别同意", "不要", "拒绝", "不行", "deny", "reject", "no",
+            "不同意", "不允许", "先别允许", "先别同意", "不要", "拒绝", "不行", "deny", "reject", "no", // i18n-ignore: on-device popup voice command tokens
             "don't allow", "dont allow",
         )
-        private val DISMISS_PHRASES = setOf("跳过", "先不管", "关闭", "dismiss", "skip", "close")
+        private val DISMISS_PHRASES = setOf("跳过", "先不管", "关闭", "dismiss", "skip", "close") // i18n-ignore: on-device popup voice command tokens
 
         /** Exact whole-sentence voice token; negation is checked before approval and there is no substring matching. */
         fun parsePopupVoiceCommand(text: String): PopupVoiceCommand {
-            val normalized = text.trim().lowercase(Locale.ROOT).trimEnd('。', '.', '！', '!', '，', ',')
+            val normalized = text.trim().lowercase(Locale.ROOT).trimEnd('。', '.', '！', '!', '，', ',') // i18n-ignore: CJK/ASCII punctuation trimming for voice input
             if (normalized.isEmpty()) return PopupVoiceCommand.Unrecognized
             return when {
                 normalized in DENY_PHRASES -> PopupVoiceCommand.Deny

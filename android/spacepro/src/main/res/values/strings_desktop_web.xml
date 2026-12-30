@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="spacepro_desktop_web_subtitle">Connect to the Persona server running on your Mac.</string>
+    <string name="spacepro_desktop_web_connect_mac">Connect Mac</string>
+    <string name="spacepro_desktop_web_scan_qr">Scan QR</string>
+    <string name="spacepro_desktop_web_demo">Demo</string>
+    <string name="spacepro_desktop_web_voice">Voice</string>
+    <string name="spacepro_desktop_web_mac_found">Mac found at %1$s</string>
+    <string name="spacepro_desktop_web_looking_for_mac">Looking for your Mac on the local network…</string>
+    <string name="spacepro_desktop_web_pairing_link">Pairing link or HTTPS address</string>
+    <string name="spacepro_desktop_web_pairing_placeholder">persona://pair?… or https://hub.example.com</string>
+    <string name="spacepro_desktop_web_device_token">Device token (optional for full pairing links)</string>
+    <string name="spacepro_desktop_web_token_placeholder">Token</string>
+    <string name="spacepro_desktop_web_pairing_failed">Pairing failed. Check the link and try again.</string>
+    <string name="spacepro_desktop_web_connecting">Connecting…</string>
+    <string name="spacepro_desktop_web_pair">Pair</string>
+    <string name="spacepro_desktop_web_password_sign_in">Password sign-in</string>
+    <string name="spacepro_desktop_web_ssh_tunnel">SSH tunnel</string>
+    <string name="spacepro_desktop_web_native_fallback">Use native Spatial UI fallback</string>
+    <string name="spacepro_desktop_web_setup_title">Connection setup</string>
+    <string name="spacepro_desktop_web_close">Close</string>
+    <string name="spacepro_desktop_web_capsule_voice">Voice</string>
+    <string name="spacepro_desktop_web_capsule_scan">Scan</string>
+    <string name="spacepro_desktop_web_capsule_setup">Setup</string>
+    <string name="spacepro_desktop_web_capsule_exit">Exit</string>
+    <string name="spacepro_desktop_web_capsule_native">Native</string>
+    <string name="spacepro_desktop_web_no_route_title">Connected to Hub, but no secure desktop route is available</string>
+    <string name="spacepro_desktop_web_no_route_body">The native connection is active, but the paired addresses do not include an HTTPS or loopback HTTP route for the WebView. Open connection settings to review pairing, or return to the native spatial UI.</string>
+    <string name="spacepro_desktop_web_use_native_ui">Use native spatial UI</string>
+    <string name="spacepro_desktop_web_open_connection_settings">Open connection settings</string>
+</resources>

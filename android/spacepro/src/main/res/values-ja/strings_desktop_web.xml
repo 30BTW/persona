@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="spacepro_desktop_web_subtitle">Mac で稼働している Persona サーバーに接続します。</string>
+    <string name="spacepro_desktop_web_connect_mac">Mac に接続</string>
+    <string name="spacepro_desktop_web_scan_qr">QR をスキャン</string>
+    <string name="spacepro_desktop_web_demo">デモ</string>
+    <string name="spacepro_desktop_web_voice">音声</string>
+    <string name="spacepro_desktop_web_mac_found">Mac を検出しました：%1$s</string>
+    <string name="spacepro_desktop_web_looking_for_mac">ローカルネットワーク上の Mac を探しています…</string>
+    <string name="spacepro_desktop_web_pairing_link">ペアリングリンクまたは HTTPS アドレス</string>
+    <string name="spacepro_desktop_web_pairing_placeholder">persona://pair?… または https://hub.example.com</string>
+    <string name="spacepro_desktop_web_device_token">デバイストークン（完全なペアリングリンクでは省略可）</string>
+    <string name="spacepro_desktop_web_token_placeholder">トークン</string>
+    <string name="spacepro_desktop_web_pairing_failed">ペアリングに失敗しました。リンクを確認して再試行してください。</string>
+    <string name="spacepro_desktop_web_connecting">接続中…</string>
+    <string name="spacepro_desktop_web_pair">ペアリング</string>
+    <string name="spacepro_desktop_web_password_sign_in">パスワードでサインイン</string>
+    <string name="spacepro_desktop_web_ssh_tunnel">SSH トンネル</string>
+    <string name="spacepro_desktop_web_native_fallback">ネイティブ空間 UI に切り替え</string>
+    <string name="spacepro_desktop_web_setup_title">接続設定</string>
+    <string name="spacepro_desktop_web_close">閉じる</string>
+    <string name="spacepro_desktop_web_capsule_voice">音声</string>
+    <string name="spacepro_desktop_web_capsule_scan">スキャン</string>
+    <string name="spacepro_desktop_web_capsule_setup">設定</string>
+    <string name="spacepro_desktop_web_capsule_exit">終了</string>
+    <string name="spacepro_desktop_web_capsule_native">ネイティブ</string>
+    <string name="spacepro_desktop_web_no_route_title">Hub に接続済みですが、安全なデスクトップルートがありません</string>
+    <string name="spacepro_desktop_web_no_route_body">ネイティブ接続は有効ですが、ペアリング済みアドレスに WebView 用の HTTPS またはループバック HTTP ルートが含まれていません。接続設定でペアリングを確認するか、ネイティブ空間 UI に戻ってください。</string>
+    <string name="spacepro_desktop_web_use_native_ui">ネイティブ空間 UI を使う</string>
+    <string name="spacepro_desktop_web_open_connection_settings">接続設定を開く</string>
+</resources>

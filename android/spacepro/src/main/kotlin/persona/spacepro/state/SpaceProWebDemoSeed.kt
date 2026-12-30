@@ -40,7 +40,7 @@ internal object SpaceProWebDemoSeed {
         ),
         Machine(
             id = "studio-m2",
-            name = "Studio 开发机",
+            name = "Studio 开发机", // i18n-ignore: Space Pro demo fixture
             kind = "mac",
             online = true,
             hostname = "studio-dev.local",
@@ -75,7 +75,7 @@ internal object SpaceProWebDemoSeed {
         agentSession(
             machineId = "macbook-16",
             sessionId = "sess-claude-ui",
-            title = "修复 WebView 滚动与触控热区",
+            title = "修复 WebView 滚动与触控热区", // i18n-ignore: Space Pro demo fixture
             cwd = "/home/demo/Projects/spacepro",
             repoRoot = "/home/demo/Projects/spacepro",
             branch = "feat/webview-polish",
@@ -87,8 +87,8 @@ internal object SpaceProWebDemoSeed {
             state = "needs_you",
             updatedAt = "2026-12-26T11:28:00Z",
             stateSince = "2026-12-26T11:25:00Z",
-            lastText = "我准备修改滚动条和触控命中区域，是否允许执行构建？",
-            activity = "等待批准 npm run build",
+            lastText = "我准备修改滚动条和触控命中区域，是否允许执行构建？", // i18n-ignore: Space Pro demo fixture
+            activity = "等待批准 npm run build", // i18n-ignore: Space Pro demo fixture
             pendingInteractions = 1,
             paneId = "w1:p1",
             permissionMode = "default",
@@ -97,14 +97,14 @@ internal object SpaceProWebDemoSeed {
                 phase = "blocked",
                 on = "user",
                 needsYou = 1,
-                line = "等待批准构建",
-                wait = "允许运行 npm run build",
+                line = "等待批准构建", // i18n-ignore: Space Pro demo fixture
+                wait = "允许运行 npm run build", // i18n-ignore: Space Pro demo fixture
             ),
         ),
         agentSession(
             machineId = "macbook-16",
             sessionId = "sess-codex-build",
-            title = "核对 PICO Space Pro 构建与安装脚本",
+            title = "核对 PICO Space Pro 构建与安装脚本", // i18n-ignore: Space Pro demo fixture
             cwd = "/home/demo/Projects/spacepro",
             repoRoot = "/home/demo/Projects/spacepro",
             branch = "feat/pico-space-pro",
@@ -116,8 +116,8 @@ internal object SpaceProWebDemoSeed {
             state = "working",
             updatedAt = "2026-12-26T11:27:00Z",
             stateSince = "2026-12-26T11:24:00Z",
-            lastText = "正在核对 Gradle 任务、SDK 路径和安装脚本参数。",
-            activity = "运行构建脚本静态检查",
+            lastText = "正在核对 Gradle 任务、SDK 路径和安装脚本参数。", // i18n-ignore: Space Pro demo fixture
+            activity = "运行构建脚本静态检查", // i18n-ignore: Space Pro demo fixture
             pendingInteractions = 0,
             paneId = "w1:p2",
             permissionMode = "workspace-write",
@@ -127,7 +127,7 @@ internal object SpaceProWebDemoSeed {
         agentSession(
             machineId = "studio-m2",
             sessionId = "sess-claude-perf",
-            title = "检查头显端长列表滚动性能",
+            title = "检查头显端长列表滚动性能", // i18n-ignore: Space Pro demo fixture
             cwd = "/home/demo-dev/work/spacepro-release",
             repoRoot = "/home/demo-dev/work/spacepro-release",
             branch = "release/2026-12",
@@ -139,8 +139,8 @@ internal object SpaceProWebDemoSeed {
             state = "working",
             updatedAt = "2026-12-26T11:26:00Z",
             stateSince = "2026-12-26T11:22:00Z",
-            lastText = "正在比对 WebView 惯性滚动和空间窗口的触控坐标。",
-            activity = "采集滚动帧耗时",
+            lastText = "正在比对 WebView 惯性滚动和空间窗口的触控坐标。", // i18n-ignore: Space Pro demo fixture
+            activity = "采集滚动帧耗时", // i18n-ignore: Space Pro demo fixture
             pendingInteractions = 0,
             paneId = "w2:p1",
             permissionMode = "acceptEdits",
@@ -154,15 +154,15 @@ internal object SpaceProWebDemoSeed {
             id = "ix-approve-webview-build",
             machineId = "macbook-16",
             sessionId = "sess-claude-ui",
-            sessionTitle = "修复 WebView 滚动与触控热区",
+            sessionTitle = "修复 WebView 滚动与触控热区", // i18n-ignore: Space Pro demo fixture
             cwd = "/home/demo/Projects/spacepro",
             kind = "permission",
             createdAt = "2026-12-26T11:26:30Z",
             toolName = "Bash",
-            toolTitle = "运行构建验证",
+            toolTitle = "运行构建验证", // i18n-ignore: Space Pro demo fixture
             toolUseId = "tool-webview-build",
-            summary = "Claude Code 请求运行 npm run build",
-            reason = "构建 Web 资源并检查 TypeScript 输出。",
+            summary = "Claude Code 请求运行 npm run build", // i18n-ignore: Space Pro demo fixture
+            reason = "构建 Web 资源并检查 TypeScript 输出。", // i18n-ignore: Space Pro demo fixture
             toolInput = buildJsonObject {
                 put("command", "npm run build")
                 put("description", "Build web bundle")
@@ -178,14 +178,14 @@ internal object SpaceProWebDemoSeed {
                 seq = 1,
                 ts = "2026-12-26T11:20:00Z",
                 role = "user",
-                text = "请排查 PICO 头显 WebView 滚动回弹与按钮触控热区偏小的问题，并跑一遍前端构建验证。",
+                text = "请排查 PICO 头显 WebView 滚动回弹与按钮触控热区偏小的问题，并跑一遍前端构建验证。", // i18n-ignore: Space Pro demo fixture
             ),
             textItem(
                 id = "webview-assistant-1",
                 seq = 2,
                 ts = "2026-12-26T11:21:00Z",
                 role = "assistant",
-                text = "我会先检查 `overflow`、惯性滚动和 44dp 命中区域，再补空间窗内的验证步骤。",
+                text = "我会先检查 `overflow`、惯性滚动和 44dp 命中区域，再补空间窗内的验证步骤。", // i18n-ignore: Space Pro demo fixture
             ),
             toolItem(
                 id = "webview-tool-read",
@@ -194,21 +194,21 @@ internal object SpaceProWebDemoSeed {
                 toolName = "Read",
                 toolUseId = "tool-read-webview-css",
                 command = null,
-                text = "读取 WebView 样式与触控事件处理代码",
+                text = "读取 WebView 样式与触控事件处理代码", // i18n-ignore: Space Pro demo fixture
             ),
             toolResultItem(
                 id = "webview-tool-result",
                 seq = 4,
                 ts = "2026-12-26T11:23:00Z",
                 toolUseId = "tool-read-webview-css",
-                text = "已定位：滚动容器缺少 overscroll 配置，底部操作区的点击热区只有 32dp。",
+                text = "已定位：滚动容器缺少 overscroll 配置，底部操作区的点击热区只有 32dp。", // i18n-ignore: Space Pro demo fixture
             ),
             textItem(
                 id = "webview-assistant-2",
                 seq = 5,
                 ts = "2026-12-26T11:24:00Z",
                 role = "assistant",
-                text = "已排查并修复 WebView 滚动与触控热区：为容器增加 overscroll-behavior: contain，并将操作按钮热区扩至 44×44dp，准备执行 npm run build 验证。",
+                text = "已排查并修复 WebView 滚动与触控热区：为容器增加 overscroll-behavior: contain，并将操作按钮热区扩至 44×44dp，准备执行 npm run build 验证。", // i18n-ignore: Space Pro demo fixture
             ),
             toolItem(
                 id = "webview-tool-build",
@@ -217,7 +217,7 @@ internal object SpaceProWebDemoSeed {
                 toolName = "Bash",
                 toolUseId = "tool-webview-build",
                 command = "npm run build",
-                text = "准备构建 Web 资源",
+                text = "准备构建 Web 资源", // i18n-ignore: Space Pro demo fixture
             ),
         ),
         SessionKey("macbook-16", "sess-codex-build") to listOf(
@@ -226,14 +226,14 @@ internal object SpaceProWebDemoSeed {
                 seq = 1,
                 ts = "2026-12-26T11:21:00Z",
                 role = "user",
-                text = "核对 PICO Space Pro 的构建与安装脚本，避免本机 SDK 路径污染验收环境。",
+                text = "核对 PICO Space Pro 的构建与安装脚本，避免本机 SDK 路径污染验收环境。", // i18n-ignore: Space Pro demo fixture
             ),
             textItem(
                 id = "build-assistant-1",
                 seq = 2,
                 ts = "2026-12-26T11:24:00Z",
                 role = "assistant",
-                text = "正在逐项检查 Gradle 参数、APK 输出目录和 adb 安装命令。",
+                text = "正在逐项检查 Gradle 参数、APK 输出目录和 adb 安装命令。", // i18n-ignore: Space Pro demo fixture
             ),
         ),
         SessionKey("studio-m2", "sess-claude-perf") to listOf(
@@ -242,14 +242,14 @@ internal object SpaceProWebDemoSeed {
                 seq = 1,
                 ts = "2026-12-26T11:22:00Z",
                 role = "user",
-                text = "长会话列表滚动时观察掉帧，重点看 WebView 与空间窗口合成层。",
+                text = "长会话列表滚动时观察掉帧，重点看 WebView 与空间窗口合成层。", // i18n-ignore: Space Pro demo fixture
             ),
             textItem(
                 id = "perf-assistant-1",
                 seq = 2,
                 ts = "2026-12-26T11:25:00Z",
                 role = "assistant",
-                text = "先采集滚动帧耗时，再对比触控热区调整前后的输入延迟。",
+                text = "先采集滚动帧耗时，再对比触控热区调整前后的输入延迟。", // i18n-ignore: Space Pro demo fixture
             ),
         ),
     )

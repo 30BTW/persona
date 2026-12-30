@@ -80,68 +80,32 @@ private fun isResidualBootstrapPath(loadedUrl: String?, hubUrl: String): Boolean
 }
 
 @Composable
-private fun rememberMacShellStrings(selectedLanguageTag: String): MacShellStrings {
-    val configuration = LocalConfiguration.current
-    val effectiveTag = SpatialLocale.resolveEffectiveTag(
-        selectedLanguageTag,
-        configuration.locales.get(0)?.toLanguageTag(),
-    )
-    return if (effectiveTag == SpatialLocale.ZH_HANS) {
-        MacShellStrings(
-            subtitle = "连接到运行在 Mac 上的 Persona 服务",
-            connectMac = "连接 Mac",
-            scanQr = "扫码配对",
-            demo = "体验模式",
-            voice = "语音",
-            macFound = "已找到 Mac：%1\$s",
-            lookingForMac = "正在局域网中查找你的 Mac…",
-            pairingLink = "配对链接或 HTTPS 地址",
-            pairingPlaceholder = "persona://pair?… 或 https://hub.example.com",
-            deviceToken = "设备令牌（完整配对链接可留空）",
-            tokenPlaceholder = "令牌",
-            pairingFailed = "配对失败，请检查链接后重试。",
-            connecting = "连接中…",
-            pair = "配对",
-            passwordSignIn = "密码登录",
-            sshTunnel = "SSH 隧道",
-            nativeFallback = "切换回原生空间视图",
-            setupTitle = "连接设置",
-            close = "关闭",
-            capsuleVoice = "语音",
-            capsuleScan = "扫码",
-            capsuleSetup = "设置",
-            capsuleExit = "退出",
-            capsuleNative = "原生视图",
-        )
-    } else {
-        MacShellStrings(
-            subtitle = "Connect to the Persona server running on your Mac.",
-            connectMac = "Connect Mac",
-            scanQr = "Scan QR",
-            demo = "Demo",
-            voice = "Voice",
-            macFound = "Mac found at %1\$s",
-            lookingForMac = "Looking for your Mac on the local network…",
-            pairingLink = "Pairing link or HTTPS address",
-            pairingPlaceholder = "persona://pair?… or https://hub.example.com",
-            deviceToken = "Device token (optional for full pairing links)",
-            tokenPlaceholder = "Token",
-            pairingFailed = "Pairing failed. Check the link and try again.",
-            connecting = "Connecting…",
-            pair = "Pair",
-            passwordSignIn = "Password sign-in",
-            sshTunnel = "SSH tunnel",
-            nativeFallback = "Use native Spatial UI fallback",
-            setupTitle = "Connection setup",
-            close = "Close",
-            capsuleVoice = "Voice",
-            capsuleScan = "Scan",
-            capsuleSetup = "Setup",
-            capsuleExit = "Exit",
-            capsuleNative = "Native",
-        )
-    }
-}
+private fun rememberMacShellStrings(): MacShellStrings = MacShellStrings(
+    subtitle = stringResource(R.string.spacepro_desktop_web_subtitle),
+    connectMac = stringResource(R.string.spacepro_desktop_web_connect_mac),
+    scanQr = stringResource(R.string.spacepro_desktop_web_scan_qr),
+    demo = stringResource(R.string.spacepro_desktop_web_demo),
+    voice = stringResource(R.string.spacepro_desktop_web_voice),
+    macFound = stringResource(R.string.spacepro_desktop_web_mac_found),
+    lookingForMac = stringResource(R.string.spacepro_desktop_web_looking_for_mac),
+    pairingLink = stringResource(R.string.spacepro_desktop_web_pairing_link),
+    pairingPlaceholder = stringResource(R.string.spacepro_desktop_web_pairing_placeholder),
+    deviceToken = stringResource(R.string.spacepro_desktop_web_device_token),
+    tokenPlaceholder = stringResource(R.string.spacepro_desktop_web_token_placeholder),
+    pairingFailed = stringResource(R.string.spacepro_desktop_web_pairing_failed),
+    connecting = stringResource(R.string.spacepro_desktop_web_connecting),
+    pair = stringResource(R.string.spacepro_desktop_web_pair),
+    passwordSignIn = stringResource(R.string.spacepro_desktop_web_password_sign_in),
+    sshTunnel = stringResource(R.string.spacepro_desktop_web_ssh_tunnel),
+    nativeFallback = stringResource(R.string.spacepro_desktop_web_native_fallback),
+    setupTitle = stringResource(R.string.spacepro_desktop_web_setup_title),
+    close = stringResource(R.string.spacepro_desktop_web_close),
+    capsuleVoice = stringResource(R.string.spacepro_desktop_web_capsule_voice),
+    capsuleScan = stringResource(R.string.spacepro_desktop_web_capsule_scan),
+    capsuleSetup = stringResource(R.string.spacepro_desktop_web_capsule_setup),
+    capsuleExit = stringResource(R.string.spacepro_desktop_web_capsule_exit),
+    capsuleNative = stringResource(R.string.spacepro_desktop_web_capsule_native),
+)
 
 private data class MacShellStrings(
     val subtitle: String,
@@ -228,7 +192,7 @@ private fun DesktopSpatialCapsule(
 ) {
     val context = LocalContext.current
     val palette = LocalSpatialPalette.current
-    val strings = rememberMacShellStrings(state.selectedLanguageTag)
+    val strings = rememberMacShellStrings()
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(SpatialTokens.PillRadius))
@@ -416,7 +380,7 @@ private fun HubDesktopWebView(
     val systemLanguageTag = rememberUpdatedState(configuration.locales.get(0)?.toLanguageTag())
     val access = state.hubWebAccess
     if (access == null) {
-        LiveWebAccessUnavailableCard(controller = controller, state = state)
+        LiveWebAccessUnavailableCard(controller = controller)
         return
     }
 
@@ -427,7 +391,7 @@ private fun HubDesktopWebView(
         )
     }
     if (initialRawTargetUrl == null) {
-        LiveWebAccessUnavailableCard(controller = controller, state = state)
+        LiveWebAccessUnavailableCard(controller = controller)
         return
     }
 
@@ -449,7 +413,7 @@ private fun HubDesktopWebView(
             )
         }
         if (initialTargetUrl == null) {
-            LiveWebAccessUnavailableCard(controller = controller, state = state)
+            LiveWebAccessUnavailableCard(controller = controller)
             return@PinnedHubTlsGate
         }
         var handoff by remember(initialTargetUrl, access, reloadNonce, webViewHubUrl) {
@@ -638,19 +602,9 @@ private fun HubDesktopWebView(
 @Composable
 private fun LiveWebAccessUnavailableCard(
     controller: SpatialAppController,
-    state: SpatialUiState,
 ) {
-    val configuration = LocalConfiguration.current
-    val isChinese = SpatialLocale.resolveEffectiveTag(
-        state.selectedLanguageTag,
-        configuration.locales.get(0)?.toLanguageTag(),
-    ) == SpatialLocale.ZH_HANS
-    val title = if (isChinese) "已连接真实 Hub，但暂无安全桌面地址" else "Connected to Hub, but no secure desktop route is available"
-    val body = if (isChinese) {
-        "当前原生连接已建立，但配对地址中没有可用于 WebView 的 HTTPS 或回环 HTTP 路线。请打开连接设置检查配对，或先切回原生空间视图。"
-    } else {
-        "The native connection is active, but the paired addresses do not include an HTTPS or loopback HTTP route for the WebView. Open connection settings to review pairing, or return to the native spatial UI."
-    }
+    val title = stringResource(R.string.spacepro_desktop_web_no_route_title)
+    val body = stringResource(R.string.spacepro_desktop_web_no_route_body)
 
     Column(
         modifier = Modifier
@@ -674,11 +628,11 @@ private fun LiveWebAccessUnavailableCard(
             Text(body, color = MacSecondary, style = TextStyle(fontSize = 15.sp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MacPrimaryButton(
-                    text = if (isChinese) "切换回原生空间视图" else "Use native spatial UI",
+                    text = stringResource(R.string.spacepro_desktop_web_use_native_ui),
                     onClick = controller::switchToNativeSpatialUi,
                 )
                 MacSecondaryButton(
-                    text = if (isChinese) "打开连接设置" else "Open connection settings",
+                    text = stringResource(R.string.spacepro_desktop_web_open_connection_settings),
                     onClick = controller::openManualPairingSettings,
                 )
             }
@@ -694,7 +648,7 @@ private fun MacConnectionPage(
     onVoiceOrb: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val strings = rememberMacShellStrings(state.selectedLanguageTag)
+    val strings = rememberMacShellStrings()
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -883,7 +837,7 @@ private fun ConnectionSetupOverlay(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val strings = rememberMacShellStrings(state.selectedLanguageTag)
+    val strings = rememberMacShellStrings()
     val sshTunnel by controller.sshTunnelView.collectAsState(initial = SshTunnelForm())
     val sshActions = remember(controller) {
         SshTunnelActions(
