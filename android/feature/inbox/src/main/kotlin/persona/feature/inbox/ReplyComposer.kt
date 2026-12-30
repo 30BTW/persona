@@ -167,7 +167,13 @@ class ReplyComposer(
                 val current = state.value
                 if (!current.loading && !current.sending) {
                     val clientId = current.draft.clientId
-                    val delivery = repository.replyStatus(target, clientId)
+                    val delivery = try {
+                        repository.replyStatus(target, clientId)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        return@collect
+                    }
                     // The answer is about the draft as it was when it was asked for: an edit (a new id) or a send
                     // started meanwhile stays as it is (#9907).
                     mutableState.update { now ->

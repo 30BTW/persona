@@ -8,6 +8,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -124,7 +126,10 @@ class InboxDraftTest {
         var onReplyStatus: (suspend (ReplyTarget, String) -> ReplyDelivery)? = null,
         var onReply: (suspend (ReplyTarget, ReplyRequest) -> Unit)? = null,
     ) : InboxRepository by base {
+        val updates = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
         val sentRequests = mutableListOf<ReplyRequest>()
+
+        override fun replyUpdates(target: ReplyTarget): Flow<Unit> = updates
 
         override suspend fun readDraft(target: ReplyTarget): ReplyDraft? =
             onReadDraft?.invoke(target) ?: base.readDraft(target)
@@ -392,5 +397,191 @@ class InboxDraftTest {
         assertFalse(senderComposer.state.value.sending)
         assertEquals(ReplyDelivery.Ready, senderComposer.state.value.delivery)
         assertEquals(ReplyError.SenderChanged, senderComposer.state.value.error)
+    }
+
+    @Test fun replyUpdatesCollectorSurvivesTransientStatusFailureAndReconcilesLaterPush() = runTest {
+        val mention = LarkMention(userId = "ou_1", name = "Alice")
+        val persisted = ReplyDraft(
+            text = "@Alice Working reply",
+            clientId = "cid-live",
+            ai = true,
+            mentions = listOf(mention),
+        )
+        val base = FakeInboxRepository().apply { draft = persisted }
+        var statusCalls = 0
+        val observedClientIds = mutableListOf<String>()
+        val repository = FaultyDraftRepository(
+            base = base,
+            onReplyStatus = { _, clientId ->
+                observedClientIds += clientId
+                when (++statusCalls) {
+                    1 -> ReplyDelivery.Queued
+                    2 -> throw IllegalStateException("transient status failure")
+                    3 -> throw Error("non-exception status failure")
+                    4 -> ReplyDelivery.WaitingForNetwork
+                    5 -> ReplyDelivery.Sent
+                    else -> throw IllegalStateException("post-sent transient failure")
+                }
+            },
+        )
+        val composer = ReplyComposer(repository, ReplyTarget.Lark("feed-updates-recover"), backgroundScope)
+        runCurrent()
+        assertEquals(1, statusCalls)
+        assertEquals(ReplyDelivery.Queued, composer.state.value.delivery)
+        assertEquals(persisted, composer.state.value.draft)
+        assertFalse(composer.state.value.sent)
+        assertNull(composer.state.value.error)
+
+        // First push fails with an Exception: collector stays alive and existing state stays intact.
+        assertTrue(repository.updates.tryEmit(Unit))
+        runCurrent()
+        assertEquals(2, statusCalls)
+        assertEquals(ReplyDelivery.Queued, composer.state.value.delivery)
+        assertEquals(persisted, composer.state.value.draft)
+        assertFalse(composer.state.value.sent)
+        assertNull(composer.state.value.error)
+
+        // Second push fails with a non-Exception Throwable: collector still stays alive without corrupting state.
+        assertTrue(repository.updates.tryEmit(Unit))
+        runCurrent()
+        assertEquals(3, statusCalls)
+        assertEquals(ReplyDelivery.Queued, composer.state.value.delivery)
+        assertEquals(persisted, composer.state.value.draft)
+        assertFalse(composer.state.value.sent)
+        assertNull(composer.state.value.error)
+
+        // Subsequent pushes reconcile delivery status through WaitingForNetwork to Sent.
+        assertTrue(repository.updates.tryEmit(Unit))
+        runCurrent()
+        assertEquals(4, statusCalls)
+        assertEquals(ReplyDelivery.WaitingForNetwork, composer.state.value.delivery)
+        assertEquals(persisted, composer.state.value.draft)
+        assertFalse(composer.state.value.sent)
+        assertNull(composer.state.value.error)
+
+        assertTrue(repository.updates.tryEmit(Unit))
+        runCurrent()
+        assertEquals(5, statusCalls)
+        assertTrue(composer.state.value.sent)
+        assertEquals(ReplyDelivery.Ready, composer.state.value.delivery)
+        assertEquals("", composer.state.value.draft.text)
+        assertNull(composer.state.value.error)
+        assertEquals(List(5) { "cid-live" }, observedClientIds)
+
+        // A transient status error after Sent must not clobber the sent state or surface a false error.
+        assertTrue(repository.updates.tryEmit(Unit))
+        runCurrent()
+        assertEquals(6, statusCalls)
+        assertTrue(composer.state.value.sent)
+        assertEquals(ReplyDelivery.Ready, composer.state.value.delivery)
+        assertEquals("", composer.state.value.draft.text)
+        assertNull(composer.state.value.error)
+    }
+
+    @Test fun replyUpdatesCollectorRethrowsCancellationWithoutSwallowing() = runTest {
+        var statusCalls = 0
+        var collectorJob: Job? = null
+        val repository = FaultyDraftRepository(
+            onReplyStatus = { _, _ ->
+                when (++statusCalls) {
+                    1 -> ReplyDelivery.Ready
+                    2 -> {
+                        collectorJob = currentCoroutineContext()[Job]
+                        throw CancellationException("reply updates cancelled")
+                    }
+                    else -> ReplyDelivery.Sent
+                }
+            },
+        )
+        val composer = ReplyComposer(repository, ReplyTarget.Inbox("item-updates-cancel"), backgroundScope)
+        runCurrent()
+        composer.update("Keep my draft")
+        runCurrent()
+        val draftBeforeCancel = composer.state.value.draft
+
+        assertTrue(repository.updates.tryEmit(Unit))
+        runCurrent()
+        assertEquals(2, statusCalls)
+        assertNotNull(collectorJob)
+        assertTrue(collectorJob!!.isCancelled)
+        assertEquals(draftBeforeCancel, composer.state.value.draft)
+        assertFalse(composer.state.value.sent)
+        assertNull(composer.state.value.error)
+
+        // Cancelled collector must not process further updates.
+        assertTrue(repository.updates.tryEmit(Unit))
+        runCurrent()
+        assertEquals(2, statusCalls)
+        assertEquals(draftBeforeCancel, composer.state.value.draft)
+        assertFalse(composer.state.value.sent)
+    }
+
+    @Test fun replyUpdatesStatusFailurePreservesUserDraftAndErrorStateWithoutOverwriting() = runTest {
+        val mention = LarkMention(userId = "ou_2", name = "Bob")
+        val initialDraft = ReplyDraft(
+            text = "@Bob In-progress draft",
+            clientId = "cid-editing",
+            ai = true,
+            mentions = listOf(mention),
+        )
+        val base = FakeInboxRepository().apply { draft = initialDraft }
+        var failSave = false
+        var statusCalls = 0
+        val repository = FaultyDraftRepository(
+            base = base,
+            onSaveDraft = { target, draft ->
+                if (failSave) throw IllegalStateException("disk full")
+                base.saveDraft(target, draft)
+            },
+            onReplyStatus = { _, _ ->
+                when (++statusCalls) {
+                    1 -> ReplyDelivery.Ready
+                    2 -> throw RuntimeException("backend 503")
+                    3 -> throw RuntimeException("network drop")
+                    else -> ReplyDelivery.Refused
+                }
+            },
+        )
+        val composer = ReplyComposer(repository, ReplyTarget.Lark("feed-updates-draft"), backgroundScope)
+        runCurrent()
+        assertEquals(initialDraft, composer.state.value.draft)
+        assertTrue(composer.state.value.canEdit)
+        assertNull(composer.state.value.error)
+
+        // Transient background failure must not clear/overwrite the user's draft or flash an error.
+        assertTrue(repository.updates.tryEmit(Unit))
+        runCurrent()
+        assertEquals(2, statusCalls)
+        assertEquals(initialDraft, composer.state.value.draft)
+        assertTrue(composer.state.value.canEdit)
+        assertEquals(ReplyDelivery.Ready, composer.state.value.delivery)
+        assertFalse(composer.state.value.sent)
+        assertNull(composer.state.value.error)
+
+        // If a real DraftSave notice is already visible, a background status failure must not clobber it.
+        failSave = true
+        composer.update("@Bob In-progress draft edited")
+        runCurrent()
+        val editedDraft = composer.state.value.draft
+        assertEquals("@Bob In-progress draft edited", editedDraft.text)
+        assertTrue(editedDraft.ai)
+        assertEquals(listOf(mention), editedDraft.mentions)
+        assertEquals(ReplyError.DraftSave, composer.state.value.error)
+
+        assertTrue(repository.updates.tryEmit(Unit))
+        runCurrent()
+        assertEquals(3, statusCalls)
+        assertEquals(editedDraft, composer.state.value.draft)
+        assertEquals(ReplyError.DraftSave, composer.state.value.error)
+        assertEquals(ReplyDelivery.Ready, composer.state.value.delivery)
+        assertTrue(composer.state.value.canEdit)
+
+        // Collector stays alive and applies subsequent status updates without losing the edited draft.
+        assertTrue(repository.updates.tryEmit(Unit))
+        runCurrent()
+        assertEquals(4, statusCalls)
+        assertEquals(editedDraft, composer.state.value.draft)
+        assertEquals(ReplyDelivery.Refused, composer.state.value.delivery)
+        assertEquals(ReplyError.DraftSave, composer.state.value.error)
     }
 }
