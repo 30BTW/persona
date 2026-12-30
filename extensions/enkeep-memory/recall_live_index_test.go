@@ -62,7 +62,7 @@ func oracleQueryLiveRecallCandidates(
 		}
 	}
 
-	qTerms := memsrc.TokenizeRecallQueryTerms(req.Query)
+	qTerms, occRuns := memsrc.TokenizeRecallQueryTerms(req.Query)
 	if len(qTerms) > 64 {
 		qTerms = qTerms[:64]
 	}
@@ -80,10 +80,9 @@ func oracleQueryLiveRecallCandidates(
 	totalDocs := 0
 
 	var cands, sidecarCands []liveScanCand
-	var aBuf, bBuf [16]string
-	record := func(aM, bM uint64, eM, pM uint16) bool {
-		hit := aM | bM
-		for m := hit; m != 0; m &= m - 1 {
+	var tBuf [32]string
+	record := func(tM uint64, eM, pM uint16) bool {
+		for m := tM; m != 0; m &= m - 1 {
 			df[bits.TrailingZeros64(m)]++
 		}
 		for m := eM; m != 0; m &= m - 1 {
@@ -92,7 +91,7 @@ func oracleQueryLiveRecallCandidates(
 		for m := pM; m != 0; m &= m - 1 {
 			projDF[bits.TrailingZeros16(m)]++
 		}
-		return hit != 0 || eM != 0 || pM != 0
+		return tM != 0 || eM != 0 || pM != 0
 	}
 
 	if in.State != nil {
@@ -101,10 +100,10 @@ func oracleQueryLiveRecallCandidates(
 				continue
 			}
 			totalDocs++
-			mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], e, nil, nil, derived.entityNames)
-			aM, bM, eM, pM := matcher.Match(mt)
-			if record(aM, bM, eM, pM) {
-				cands = append(cands, liveScanCand{e: e, anchorMask: aM, bodyMask: bM, entMask: eM, projMask: pM})
+			texts := memsrc.ExtractRecallMatchText(tBuf[:0], e, nil, nil, derived.entityNames)
+			tM, eM, pM := matcher.Match(texts)
+			if record(tM, eM, pM) {
+				cands = append(cands, liveScanCand{e: e, termMask: tM, entMask: eM, projMask: pM})
 			}
 		}
 	}
@@ -114,16 +113,15 @@ func oracleQueryLiveRecallCandidates(
 			continue
 		}
 		totalDocs++
-		mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], nil, &derived.sidecars[i], nil, nil)
-		aM, bM, eM, pM := matcher.Match(mt)
-		if record(aM, bM, eM, pM) {
-			sidecarCands = append(sidecarCands, liveScanCand{sidecarIdx: i, anchorMask: aM, bodyMask: bM, entMask: eM, projMask: pM})
+		texts := memsrc.ExtractRecallMatchText(tBuf[:0], nil, &derived.sidecars[i], nil, nil)
+		tM, eM, pM := matcher.Match(texts)
+		if record(tM, eM, pM) {
+			sidecarCands = append(sidecarCands, liveScanCand{sidecarIdx: i, termMask: tM, entMask: eM, projMask: pM})
 		}
 	}
 
 	stats := &memsrc.RecallCorpusStats{TotalDocs: totalDocs}
 	var allWeights [64]int
-	var activeMask uint64
 	if len(qTerms) > 0 {
 		stats.TermDF = make([]int, len(qTerms))
 		for i := range qTerms {
@@ -131,69 +129,31 @@ func oracleQueryLiveRecallCandidates(
 			allWeights[i] = memsrc.RecallTermIDFWeight(df[i], totalDocs)
 		}
 		if totalDocs >= 500 {
-			memsrc.SuppressRecallBigramValleys(qTerms, stats.TermDF, allWeights[:len(qTerms)])
-		}
-		for i := range qTerms {
-			if allWeights[i] > 0 {
-				activeMask |= uint64(1) << uint(i)
-			}
+			memsrc.SuppressRecallBigramValleys(occRuns, stats.TermDF, allWeights[:len(qTerms)])
 		}
 	}
-	var entWeights, projWeights [16]int
-	var entSpecific, projSpecific [16]bool
 	if len(ents) > 0 {
 		stats.EntityDF = make(map[string]int, len(ents))
 		for i, ent := range ents {
 			stats.EntityDF[ent] = entDF[i]
-			entWeights[i], entSpecific[i] = memsrc.RecallStructuredTermWeight(entDF[i], totalDocs, true)
 		}
 	}
 	if len(projs) > 0 {
 		stats.ProjectDF = make(map[string]int, len(projs))
 		for i, pr := range projs {
 			stats.ProjectDF[pr] = projDF[i]
-			projWeights[i], projSpecific[i] = memsrc.RecallStructuredTermWeight(projDF[i], totalDocs, false)
 		}
 	}
-	if activeMask == 0 && len(ents) == 0 && len(projs) == 0 {
+	scorer := memsrc.NewRecallContentScorer(qTerms, allWeights[:len(qTerms)], stats.TermDF, entDF[:len(ents)], projDF[:len(projs)], totalDocs)
+	if scorer.ActiveMask() == 0 && len(ents) == 0 && len(projs) == 0 {
 		if len(wantIDs) > 0 {
 			return projectExplicitLiveIDs(in, wantIDs, derived, allowLife, opts, day), stats
 		}
 		return nil, stats
 	}
 
-	weightsSlice := allWeights[:len(qTerms)]
-	queryBudget := memsrc.RecallQueryIDFBudget(qTerms, weightsSlice, stats.TermDF)
-	minFloor := memsrc.RecallMinRelevanceFloor(totalDocs, queryBudget)
-	effSlots := memsrc.RecallQueryEffectiveTermCount(qTerms)
-
 	scoreCand := func(c liveScanCand) (int, bool) {
-		aMask := c.anchorMask & activeMask
-		bMask := c.bodyMask & activeMask &^ aMask
-		if aMask == 0 && bMask == 0 && c.entMask == 0 && c.projMask == 0 {
-			return 0, false
-		}
-		contentScore, specHits := 0, 0
-		for m := c.entMask; m != 0; m &= m - 1 {
-			i := bits.TrailingZeros16(m)
-			contentScore += entWeights[i]
-			if entSpecific[i] {
-				specHits++
-			}
-		}
-		for m := c.projMask; m != 0; m &= m - 1 {
-			i := bits.TrailingZeros16(m)
-			contentScore += projWeights[i]
-			if projSpecific[i] {
-				specHits++
-			}
-		}
-		termScore, distinctHits := memsrc.ScoreRecallTermMasks(qTerms, weightsSlice, bMask, aMask)
-		contentScore += termScore
-		if (specHits == 0 && effSlots >= 4 && distinctHits < 2) || contentScore < minFloor {
-			return 0, false
-		}
-		return contentScore, true
+		return scorer.Score(c.termMask, c.entMask, c.projMask, 0)
 	}
 
 	const maxLiveCandidates = 32
@@ -1450,11 +1410,11 @@ func TestRecallLiveIndex_InlineDF1DecodingAndAnchorBit(t *testing.T) {
 		t.Fatal("missing doc-2-body")
 	}
 
-	// Verify exact inline slot fields for CJK bigram anchor & body.
+	// Verify exact inline slot fields for CJK bigram (uniform matching: no anchor bit).
 	rAnc := []rune(cjkAnc)
 	sCJKAnc, ok := inv.cjkBigrams.lookup(cjkBigramKey(rAnc[0], rAnc[1]))
-	if !ok || !sCJKAnc.isInline || sCJKAnc.inlineDoc != doc1ID || !sCJKAnc.inlineAnc {
-		t.Fatalf("unexpected CJK anchor inline slot: %+v (want doc=%d anc=true)", sCJKAnc, doc1ID)
+	if !ok || !sCJKAnc.isInline || sCJKAnc.inlineDoc != doc1ID || sCJKAnc.inlineAnc {
+		t.Fatalf("unexpected CJK inline slot: %+v (want doc=%d anc=false)", sCJKAnc, doc1ID)
 	}
 	rBody := []rune(cjkBody)
 	sCJKBody, ok := inv.cjkBigrams.lookup(cjkBigramKey(rBody[0], rBody[1]))
@@ -1462,11 +1422,11 @@ func TestRecallLiveIndex_InlineDF1DecodingAndAnchorBit(t *testing.T) {
 		t.Fatalf("unexpected CJK body inline slot: %+v (want doc=%d anc=false)", sCJKBody, doc2ID)
 	}
 
-	// Verify exact inline slot fields for 2-char ASCII short word anchor & body.
+	// Verify exact inline slot fields for 2-char ASCII short word (uniform matching: no anchor bit).
 	kQ7, _ := asciiShortKeyBytes("q7")
 	sQ7, ok := inv.asciiShort.lookup(kQ7)
-	if !ok || !sQ7.isInline || sQ7.inlineDoc != doc1ID || !sQ7.inlineAnc {
-		t.Fatalf("unexpected ASCII anchor inline slot: %+v (want doc=%d anc=true)", sQ7, doc1ID)
+	if !ok || !sQ7.isInline || sQ7.inlineDoc != doc1ID || sQ7.inlineAnc {
+		t.Fatalf("unexpected ASCII inline slot: %+v (want doc=%d anc=false)", sQ7, doc1ID)
 	}
 	kZ9, _ := asciiShortKeyBytes("z9")
 	sZ9, ok := inv.asciiShort.lookup(kZ9)
@@ -1550,11 +1510,11 @@ func TestRecallLiveIndex_ScoringAndBitsetBoundaries(t *testing.T) {
 		for n := 500; n <= 1000 && foundN == 0; n++ {
 			for d := 1; d <= 20; d++ {
 				w := memsrc.RecallTermIDFWeight(d, n)
-				if w == memsrc.RecallMinRelevanceFloor(n, w) {
+				if w == memsrc.RecallMinRelevanceFloor(n) {
 					foundN, foundDF, useBroadEnt = n, d, false
 					break
 				}
-				if w > 0 && w+150 == memsrc.RecallMinRelevanceFloor(n, w) {
+				if w > 0 && w+150 == memsrc.RecallMinRelevanceFloor(n) {
 					foundN, foundDF, useBroadEnt = n, d, true
 					break
 				}
@@ -1775,12 +1735,105 @@ func TestRecallLiveIndex_QueryCtxCancelInDiffAndFallback(t *testing.T) {
 
 	// 2. Mid-loop cancel inside resolveToken fallback scan ("a b" has zero indexable keys).
 	fbCtx := newCountdownCancelCtx(3)
-	var aBuf, bBuf [16]string
-	rt := inv.resolveToken(fbCtx, "a b", true, nil, aBuf[:0], bBuf[:0])
+	var tBuf [32]string
+	rt := inv.resolveToken(fbCtx, "a b", true, nil, tBuf[:0])
 	if rt.mode != invModeMissing {
 		t.Fatalf("expected invModeMissing on mid-loop fallback cancel, got mode=%v", rt.mode)
 	}
 	if got := fbCtx.calls.Load(); got != 3 {
 		t.Fatalf("resolveToken fallback ctx.Err calls=%d, want 3", got)
 	}
+}
+
+// TestRecallLiveIndex_RankingNoiseInvariants verifies parity between the live
+// inverted index and the brute-force oracle for repeated-CJK occ-run valley
+// suppression, pure-project single-hit rejection with free-text queries, and
+// uniform content scoring without free-text anchor boosts.
+func TestRecallLiveIndex_RankingNoiseInvariants(t *testing.T) {
+	opts := memsrc.DefaultRecallIndexOptions()
+	opts.NowDay = "2026-12-25"
+
+	t.Run("repeated_cjk_bigram_valley_suppression", func(t *testing.T) {
+		rA, rB, rC, rD, rE, rF := rune(0x7700), rune(0x7701), rune(0x7702), rune(0x7703), rune(0x7704), rune(0x7705)
+		ab := string([]rune{rA, rB})
+		cd := string([]rune{rC, rD})
+		ef := string([]rune{rE, rF})
+		beSeam := string([]rune{rB, rE})
+		query := string([]rune{rA, rB, rC, rD, rA, rB, rE, rF})
+
+		entries := make(map[string]*entry.Entry, 600)
+		for i := 0; i < 600; i++ {
+			id := fmt.Sprintf("rep-%04d", i)
+			txt := fmt.Sprintf("background filler %d", i)
+			switch {
+			case i < 18:
+				txt = ab + " " + cd + " real words"
+			case i < 36:
+				txt = ef + " real tail"
+			case i == 36:
+				txt = beSeam + " post-repeat valley seam only"
+			}
+			entries[id] = &entry.Entry{
+				ID: id, Facet: entry.World, Status: entry.Stable, Domain: "work",
+				Text: txt, ActiveDays: []string{"2026-12-10"}, Sessions: 2, Count: 2,
+				Last: "2026-12-24", Updated: "2026-12-24T09:00:00Z",
+				Evidence: []entry.Evidence{{Role: "user", Who: entry.WhoSelf, Day: "2026-12-10"}},
+			}
+		}
+		st := &store.State{Entries: entries}
+		in := RecallProjectionInputs{State: st}
+		der := buildRecallSnapshotDerived(in, recallSnapshotKey{state: st})
+		inv := buildRecallLiveIndexCtx(context.Background(), st, der.entityNames, der.excluded, 1, 0, 1)
+
+		req := memsrc.RecallRequest{
+			Trigger: memsrc.RecallTriggerTurnOpen, Domain: memsrc.WireDomainWork,
+			IsOwnerPrivateSpace: true, Query: query,
+		}
+		gotItems, gotStats := queryLiveRecallCandidatesWithIndex(context.Background(), inv, in, der, req, opts)
+		wantItems, wantStats := oracleQueryLiveRecallCandidates(in, der, req, opts)
+		assertLiveRecallParity(t, "repeated-cjk-valley", gotItems, gotStats, wantItems, wantStats)
+		for _, it := range gotItems {
+			if it.ID == "rep-0036" {
+				t.Fatal("post-repeat valley-only doc rep-0036 must be suppressed via occRuns")
+			}
+		}
+	})
+
+	t.Run("pure_project_single_hit_rejected_with_free_text", func(t *testing.T) {
+		entries := make(map[string]*entry.Entry, 600)
+		for i := 0; i < 600; i++ {
+			id := fmt.Sprintf("prj-%04d", i)
+			txt := fmt.Sprintf("background item %d", i)
+			var scopes []entry.Scope
+			switch i {
+			case 0:
+				txt = "unrelated project note"
+				scopes = []entry.Scope{{Kind: "project", Name: "projzephyr"}}
+			case 1:
+				txt = "quorumcalibration handbook"
+				scopes = []entry.Scope{{Kind: "project", Name: "projzephyr"}}
+			}
+			entries[id] = &entry.Entry{
+				ID: id, Facet: entry.World, Status: entry.Stable, Domain: "work",
+				Text: txt, Scopes: scopes, ActiveDays: []string{"2026-12-10"}, Sessions: 2, Count: 2,
+				Last: "2026-12-24", Updated: "2026-12-24T09:00:00Z",
+				Evidence: []entry.Evidence{{Role: "user", Who: entry.WhoSelf, Day: "2026-12-10"}},
+			}
+		}
+		st := &store.State{Entries: entries}
+		in := RecallProjectionInputs{State: st}
+		der := buildRecallSnapshotDerived(in, recallSnapshotKey{state: st})
+		inv := buildRecallLiveIndexCtx(context.Background(), st, der.entityNames, der.excluded, 1, 0, 1)
+
+		req := memsrc.RecallRequest{
+			Trigger: memsrc.RecallTriggerTurnOpen, Domain: memsrc.WireDomainWork,
+			IsOwnerPrivateSpace: true, Query: "quorumcalibration", Projects: []string{"projzephyr"},
+		}
+		gotItems, gotStats := queryLiveRecallCandidatesWithIndex(context.Background(), inv, in, der, req, opts)
+		wantItems, wantStats := oracleQueryLiveRecallCandidates(in, der, req, opts)
+		assertLiveRecallParity(t, "pure-project-reject", gotItems, gotStats, wantItems, wantStats)
+		if len(gotItems) != 1 || gotItems[0].ID != "prj-0001" {
+			t.Fatalf("got %+v, want only prj-0001 (pure-project prj-0000 must be rejected)", gotItems)
+		}
+	})
 }

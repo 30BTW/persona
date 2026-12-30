@@ -2158,8 +2158,7 @@ type liveRecallHit struct {
 type liveScanCand struct {
 	e          *entry.Entry
 	sidecarIdx int
-	anchorMask uint64
-	bodyMask   uint64
+	termMask   uint64
 	entMask    uint16
 	projMask   uint16
 }

@@ -486,11 +486,11 @@ func TestBroadDomains_IDFRarityOutranksCommonTermsAndBaseRank(t *testing.T) {
 		{Token: "cd", RunID: 1, Pos: 2},
 	}
 	weights := []int{200, 420, 300}
-	sc3, hits3 := ScoreRecallTermMasks(cjkTerms, weights, 0b011, 0) // pos 0 & 1 overlap
+	sc3, hits3 := ScoreRecallTermMasks(cjkTerms, weights, 0b011) // pos 0 & 1 overlap
 	if sc3 != 420 || hits3 != 1 {
 		t.Fatalf("3-char overlap scored (%d, %d), want (420, 1)", sc3, hits3)
 	}
-	sc4, hits4 := ScoreRecallTermMasks(cjkTerms, weights, 0b111, 0) // pos 0 + pos 2 = 500 > 420
+	sc4, hits4 := ScoreRecallTermMasks(cjkTerms, weights, 0b111) // pos 0 + pos 2 = 500 > 420
 	if sc4 != 500 || hits4 != 2 {
 		t.Fatalf("4-char match scored (%d, %d), want (500, 2)", sc4, hits4)
 	}
@@ -500,7 +500,7 @@ func TestBroadDomains_IDFRarityOutranksCommonTermsAndBaseRank(t *testing.T) {
 	// remain intact.
 	valleyDF := []int{600, 12, 800}
 	valleyW := []int{450, 900, 420}
-	SuppressRecallBigramValleys(cjkTerms, valleyDF, valleyW)
+	SuppressRecallBigramValleys([][]int{{0, 1, 2}}, valleyDF, valleyW)
 	if valleyW[0] != 450 || valleyW[1] != 0 || valleyW[2] != 420 {
 		t.Fatalf("valley suppression produced %v, want [450 0 420]", valleyW)
 	}

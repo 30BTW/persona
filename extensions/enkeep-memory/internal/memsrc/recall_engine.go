@@ -50,13 +50,11 @@ const (
 	// recallMinContentRelevanceSmallCorpus is the absolute floor on bounded
 	// small corpora (< 500 docs, e.g. hot-index-only tests/benchmarks).
 	recallMinContentRelevanceSmallCorpus = 350
-	// recallMinQueryCoveragePct requires a matched candidate to cover at least
-	// 16% of the bounded non-overlapping query IDF mass so incidental filler hits
-	// on unrecorded topics are rejected instead of padding the response.
-	recallMinQueryCoveragePct = 16
-	// recallQueryBudgetCap caps the denominator of relative coverage on very
-	// long queries so multi-clause questions remain recallable.
-	recallQueryBudgetCap = 6000
+	// recallCosineNormBudget is the query IDF mass threshold above which large-
+	// corpus (>= 500 docs) free-text scores are scaled by sqrt(4000/queryBudget)
+	// so long multi-clause queries cannot clear the relevance floor via scattered
+	// weak overlaps.
+	recallCosineNormBudget = 4000
 	// recallUnseenTermBudgetWeight is the query-mass weight assigned to terms
 	// absent from the corpus (df == 0), ensuring unrecorded-topic queries keep a
 	// realistic denominator instead of shrinking to leftover filler words.
@@ -71,14 +69,13 @@ const (
 )
 
 // ScoreRecallTermMasks computes the exact IDF-weighted content score and count
-// of independent (non-overlapping) matched terms from 64-bit match masks.
+// of independent (non-overlapping) matched terms from a 64-bit term match mask.
 // For CJK bigrams within the same contiguous run (RunID > 0), adjacent bigrams
 // (Pos and Pos+1) share a character and are resolved via optimal non-overlapping
 // interval selection (O(n), zero allocations) so a single 3-character overlap
 // cannot masquerade as two independent matches.
-func ScoreRecallTermMasks(terms []RecallQueryTerm, weights []int, bodyMask, anchorMask uint64) (contentScore int, distinctHits int) {
-	allMask := bodyMask | anchorMask
-	if allMask == 0 || len(terms) == 0 {
+func ScoreRecallTermMasks(terms []RecallQueryTerm, weights []int, termMask uint64) (contentScore int, distinctHits int) {
+	if termMask == 0 || len(terms) == 0 {
 		return 0, 0
 	}
 	n := len(terms)
@@ -115,13 +112,10 @@ func ScoreRecallTermMasks(terms []RecallQueryTerm, weights []int, bodyMask, anch
 
 	for i := 0; i < n; i++ {
 		bit := uint64(1) << uint(i)
-		if allMask&bit == 0 || i >= len(weights) || weights[i] <= 0 {
+		if termMask&bit == 0 || i >= len(weights) || weights[i] <= 0 {
 			continue
 		}
 		w := weights[i]
-		if anchorMask&bit != 0 {
-			w += w / 3
-		}
 		t := terms[i]
 		if t.RunID == 0 {
 			flushRun()
@@ -154,8 +148,8 @@ func ScoreRecallTermMasks(terms []RecallQueryTerm, weights []int, bodyMask, anch
 }
 
 // RecallQueryIDFBudget computes the non-overlapping IDF query mass used for
-// relative coverage gating. Terms cut off as too common contribute 0; unseen
-// terms (df == 0) contribute recallUnseenTermBudgetWeight so queries on
+// cosine query-length normalization. Terms cut off as too common contribute 0;
+// unseen terms (df == 0) contribute recallUnseenTermBudgetWeight so queries on
 // unrecorded topics keep a realistic denominator.
 func RecallQueryIDFBudget(terms []RecallQueryTerm, weights, df []int) int {
 	n := len(terms)
@@ -173,7 +167,7 @@ func RecallQueryIDFBudget(terms []RecallQueryTerm, weights, df []int) int {
 			mask |= uint64(1) << uint(i)
 		}
 	}
-	budget, _ := ScoreRecallTermMasks(terms[:n], effWeights[:n], mask, 0)
+	budget, _ := ScoreRecallTermMasks(terms[:n], effWeights[:n], mask)
 	return budget
 }
 
@@ -191,46 +185,41 @@ func RecallQueryEffectiveTermCount(terms []RecallQueryTerm) int {
 		ones[i] = 1
 		mask |= uint64(1) << uint(i)
 	}
-	_, hits := ScoreRecallTermMasks(terms[:n], ones[:n], mask, 0)
+	_, hits := ScoreRecallTermMasks(terms[:n], ones[:n], mask)
 	return hits
 }
 
 // SuppressRecallBigramValleys zeroes out statistically obvious cross-word
-// boundary seams inside contiguous CJK runs using only corpus DF counts (no
-// dictionary or stopword list). When two real words sit adjacent (AB + CD),
-// the boundary bigram BC has far lower DF than both neighbors (a >=3x local
-// valley) or has tiny DF (<=20) right next to a >=20x more frequent neighbor.
-// Zeroing such seams stops accidental cross-word pairs from masquerading as
-// ultra-rare vocabulary terms.
-func SuppressRecallBigramValleys(terms []RecallQueryTerm, df, weights []int) {
-	n := len(terms)
-	if len(df) < n {
-		n = len(df)
-	}
-	if len(weights) < n {
-		n = len(weights)
-	}
-	for i := 0; i < n; i++ {
-		if terms[i].RunID == 0 || weights[i] <= 0 {
-			continue
-		}
-		d := df[i]
-		if d <= 0 {
-			continue
-		}
-		leftDF, rightDF := 0, 0
-		if i > 0 && terms[i-1].RunID == terms[i].RunID && terms[i-1].Pos == terms[i].Pos-1 {
-			leftDF = df[i-1]
-		}
-		if i+1 < n && terms[i+1].RunID == terms[i].RunID && terms[i+1].Pos == terms[i].Pos+1 {
-			rightDF = df[i+1]
-		}
-		if leftDF >= 3*d && rightDF >= 3*d {
-			weights[i] = 0
-			continue
-		}
-		if d <= 20 && (leftDF >= 20*d || rightDF >= 20*d) {
-			weights[i] = 0
+// boundary seams inside contiguous CJK runs using pre-dedup occurrence runs
+// (occRuns) and corpus DF counts (no dictionary or stopword list). When two
+// real words sit adjacent (AB + CD), the boundary bigram BC has far lower DF
+// than both neighbors (a >=3x local valley) or has tiny DF (<=20) right next
+// to a >=20x more frequent neighbor. Inspecting pre-dedup occurrence runs
+// preserves true adjacency even when a bigram repeats earlier in the query.
+func SuppressRecallBigramValleys(occRuns [][]int, df, weights []int) {
+	for _, run := range occRuns {
+		for p, idx := range run {
+			if idx < 0 || idx >= len(df) || idx >= len(weights) || weights[idx] <= 0 {
+				continue
+			}
+			d := df[idx]
+			if d <= 0 {
+				continue
+			}
+			leftDF, rightDF := 0, 0
+			if p > 0 && run[p-1] >= 0 && run[p-1] < len(df) {
+				leftDF = df[run[p-1]]
+			}
+			if p+1 < len(run) && run[p+1] >= 0 && run[p+1] < len(df) {
+				rightDF = df[run[p+1]]
+			}
+			if leftDF >= 3*d && rightDF >= 3*d {
+				weights[idx] = 0
+				continue
+			}
+			if d <= 20 && (leftDF >= 20*d || rightDF >= 20*d) {
+				weights[idx] = 0
+			}
 		}
 	}
 }
@@ -306,21 +295,149 @@ func RecallTermIDFWeight(df, totalDocs int) int {
 
 // RecallMinRelevanceFloor returns the shared minimum content relevance score
 // required by both live lookup and hot-index selection.
-func RecallMinRelevanceFloor(totalDocs, queryIDFBudget int) int {
-	floor := RecallMinContentRelevanceScore
+func RecallMinRelevanceFloor(totalDocs int) int {
 	if totalDocs < 500 {
-		floor = recallMinContentRelevanceSmallCorpus
+		return recallMinContentRelevanceSmallCorpus
 	}
-	if queryIDFBudget > 0 {
-		eff := queryIDFBudget
-		if eff > recallQueryBudgetCap {
-			eff = recallQueryBudgetCap
-		}
-		if rel := eff * recallMinQueryCoveragePct / 100; rel > floor {
-			floor = rel
+	return RecallMinContentRelevanceScore
+}
+
+// RecallContentScorer is the shared zero-allocation content scorer and
+// relevance gate used identically by hot-index ranking and live overflow lookup.
+type RecallContentScorer struct {
+	terms        []RecallQueryTerm
+	termWeights  [64]int
+	activeMask   uint64
+	termCount    int
+	effSlots     int
+	queryBudget  int
+	normScale    float64
+	minFloor     int
+	entWeights   [16]int
+	entSpecific  [16]bool
+	entCount     int
+	projWeights  [16]int
+	projSpecific [16]bool
+	projCount    int
+}
+
+// NewRecallContentScorer constructs a stack-allocated scorer from query terms,
+// post-suppression term weights, term/entity/project DFs, and total corpus size.
+func NewRecallContentScorer(terms []RecallQueryTerm, termWeights, termDF, entDF, projDF []int, totalDocs int) RecallContentScorer {
+	var s RecallContentScorer
+	n := len(terms)
+	if n > 64 {
+		n = 64
+	}
+	s.terms = terms[:n]
+	s.termCount = n
+	for i := 0; i < n && i < len(termWeights); i++ {
+		if termWeights[i] > 0 {
+			s.termWeights[i] = termWeights[i]
+			s.activeMask |= uint64(1) << uint(i)
 		}
 	}
-	return floor
+	s.effSlots = RecallQueryEffectiveTermCount(s.terms)
+	s.queryBudget = RecallQueryIDFBudget(s.terms, s.termWeights[:n], termDF)
+	s.minFloor = RecallMinRelevanceFloor(totalDocs)
+	s.normScale = 1.0
+	if totalDocs >= 500 && s.queryBudget > recallCosineNormBudget {
+		s.normScale = math.Sqrt(float64(recallCosineNormBudget) / float64(s.queryBudget))
+	}
+	en := len(entDF)
+	if en > 16 {
+		en = 16
+	}
+	s.entCount = en
+	for i := 0; i < en; i++ {
+		s.entWeights[i], s.entSpecific[i] = RecallStructuredTermWeight(entDF[i], totalDocs, true)
+	}
+	pn := len(projDF)
+	if pn > 16 {
+		pn = 16
+	}
+	s.projCount = pn
+	for i := 0; i < pn; i++ {
+		s.projWeights[i], s.projSpecific[i] = RecallStructuredTermWeight(projDF[i], totalDocs, false)
+	}
+	return s
+}
+
+// ActiveMask returns the bitmask of query terms with positive IDF weight.
+func (s *RecallContentScorer) ActiveMask() uint64 { return s.activeMask }
+
+// MinFloor returns the minimum content relevance score required to pass gating.
+func (s *RecallContentScorer) MinFloor() int { return s.minFloor }
+
+// QueryBudget returns the non-overlapping IDF query mass.
+func (s *RecallContentScorer) QueryBudget() int { return s.queryBudget }
+
+// NormScale returns the cosine query-length normalization factor (<= 1.0).
+func (s *RecallContentScorer) NormScale() float64 { return s.normScale }
+
+// EntityWeight returns the precomputed weight and specificity of entity index i.
+func (s *RecallContentScorer) EntityWeight(i int) (int, bool) {
+	if i < 0 || i >= s.entCount {
+		return 0, false
+	}
+	return s.entWeights[i], s.entSpecific[i]
+}
+
+// ProjectWeight returns the precomputed weight and specificity of project index i.
+func (s *RecallContentScorer) ProjectWeight(i int) (int, bool) {
+	if i < 0 || i >= s.projCount {
+		return 0, false
+	}
+	return s.projWeights[i], s.projSpecific[i]
+}
+
+// Score evaluates a candidate's matched query terms, entities, projects, and
+// tool scopes using cosine query-length normalization and all shared relevance
+// gates without heap allocations.
+func (s *RecallContentScorer) Score(termMask uint64, entMask, projMask uint16, scopeHits int) (int, bool) {
+	activeHits := termMask & s.activeMask
+	if activeHits == 0 && entMask == 0 && projMask == 0 && scopeHits == 0 {
+		return 0, false
+	}
+	termScore, distinctTermHits := ScoreRecallTermMasks(s.terms, s.termWeights[:s.termCount], activeHits)
+	if s.normScale < 1.0 && termScore > 0 {
+		termScore = int(math.Round(float64(termScore) * s.normScale))
+	}
+	structScore := scopeHits * 500
+	specHits := scopeHits
+	entOrScopeHits := scopeHits
+	for m := entMask; m != 0; m &= m - 1 {
+		i := bits.TrailingZeros16(m)
+		if i < s.entCount {
+			structScore += s.entWeights[i]
+			if s.entSpecific[i] {
+				specHits++
+			}
+			entOrScopeHits++
+		}
+	}
+	for m := projMask; m != 0; m &= m - 1 {
+		i := bits.TrailingZeros16(m)
+		if i < s.projCount {
+			structScore += s.projWeights[i]
+			if s.projSpecific[i] {
+				specHits++
+			}
+		}
+	}
+	// Reject pure-project single hits whenever free-text query terms are present
+	// and no entity/scope or active query term matches.
+	if s.termCount > 0 && entOrScopeHits == 0 && distinctTermHits == 0 {
+		return 0, false
+	}
+	if specHits == 0 && s.effSlots >= 4 && distinctTermHits < 2 {
+		return 0, false
+	}
+	contentScore := structScore + termScore
+	if contentScore < s.minFloor {
+		return 0, false
+	}
+	return contentScore, true
 }
 
 // RecallTrace is the deterministic selection trace surfaced in warnings/tests.
@@ -650,7 +767,7 @@ func appendMatchingToolErrorExtras(cands, extras []RecallItem, scope, sig string
 // breaks near-ties).
 func rankRecallCandidates(req RecallRequest, items, dfCorpus []RecallItem, stats *RecallCorpusStats, injected map[string]struct{}, limit int, tr *RecallTrace) []RecallItem {
 	wantKinds := normalizeKindFilter(req.Kinds)
-	queryTerms := TokenizeRecallQueryTerms(req.Query)
+	queryTerms, occRuns := TokenizeRecallQueryTerms(req.Query)
 	taskType := strings.ToLower(strings.TrimSpace(req.TaskType))
 	scopes := normalizeToolScopes(req.ToolScopes)
 	entities, projects := NormalizeRecallRequestAnchors(req.Entities, req.Projects)
@@ -665,19 +782,30 @@ func rankRecallCandidates(req RecallRequest, items, dfCorpus []RecallItem, stats
 		return nil
 	}
 	var qm RecallTokenMatcher
-	if len(queryTerms) > 0 {
-		qm = NewRecallTokenMatcher(queryTerms, nil, nil)
+	if len(queryTerms) > 0 || len(entities) > 0 || len(projects) > 0 {
+		qm = NewRecallTokenMatcher(queryTerms, entities, projects)
 	}
-	termWeights, effTotalDocs, queryBudget := computeRecallTermWeights(queryTerms, &qm, dfCorpus, stats)
-	minFloor := RecallMinRelevanceFloor(effTotalDocs, queryBudget)
-	effSlots := RecallQueryEffectiveTermCount(queryTerms)
+	termWeights, effDFs, effTotalDocs := computeRecallTermWeights(queryTerms, occRuns, &qm, dfCorpus, stats)
+	var entDFBuf, projDFBuf [16]int
+	for i, ent := range entities {
+		if stats != nil && stats.EntityDF != nil {
+			entDFBuf[i] = stats.EntityDF[ent]
+		}
+	}
+	for i, p := range projects {
+		if stats != nil && stats.ProjectDF != nil {
+			projDFBuf[i] = stats.ProjectDF[p]
+		}
+	}
+	scorer := NewRecallContentScorer(queryTerms, termWeights, effDFs, entDFBuf[:len(entities)], projDFBuf[:len(projects)], effTotalDocs)
+	hasContentQuery := len(queryTerms) > 0 || len(scopes) > 0 || len(entities) > 0 || len(projects) > 0
 
 	type scored struct {
 		it    RecallItem
 		score int
 	}
 	rows := make([]scored, 0, len(items))
-	var aBuf, bBuf [16]string
+	var tBuf [32]string
 	for i := range items {
 		it := items[i]
 		if len(wantKinds) > 0 && !containsString(wantKinds, NormalizeRecallKind(it.Kind)) {
@@ -687,7 +815,7 @@ func rankRecallCandidates(req RecallRequest, items, dfCorpus []RecallItem, stats
 			tr.RejectReasons["blacklisted_item"]++
 			continue
 		}
-		s := ruleScoreWithWeights(&it, taskType, queryTerms, &qm, termWeights, aBuf[:0], bBuf[:0], minFloor, effSlots, effTotalDocs, stats, scopes, entities, projects)
+		s := ruleScoreWithScorer(&it, taskType, hasContentQuery, &qm, &scorer, tBuf[:0], scopes)
 		if s <= 0 {
 			tr.RejectReasons["no_signal_match"]++
 			continue
@@ -714,22 +842,22 @@ func rankRecallCandidates(req RecallRequest, items, dfCorpus []RecallItem, stats
 	return out
 }
 
-func computeRecallTermWeights(queryTerms []RecallQueryTerm, qm *RecallTokenMatcher, dfCorpus []RecallItem, stats *RecallCorpusStats) ([]int, int, int) {
+func computeRecallTermWeights(queryTerms []RecallQueryTerm, occRuns [][]int, qm *RecallTokenMatcher, dfCorpus []RecallItem, stats *RecallCorpusStats) ([]int, []int, int) {
 	if len(queryTerms) == 0 {
 		total := len(dfCorpus)
 		if stats != nil && stats.TotalDocs > total {
 			total = stats.TotalDocs
 		}
-		return nil, total, 0
+		return nil, nil, total
 	}
 	weights := make([]int, len(queryTerms))
 	effDFs := make([]int, len(queryTerms))
 	hotDF := make([]int, len(queryTerms))
-	var aBuf, bBuf [16]string
+	var tBuf [32]string
 	for i := range dfCorpus {
-		mt := ExtractRecallMatchText(aBuf[:0], bBuf[:0], nil, nil, &dfCorpus[i], nil)
-		aMask, bMask, _, _ := qm.Match(mt)
-		for m := aMask | bMask; m != 0; m &= m - 1 {
+		texts := ExtractRecallMatchText(tBuf[:0], nil, nil, &dfCorpus[i], nil)
+		tMask, _, _ := qm.Match(texts)
+		for m := tMask; m != 0; m &= m - 1 {
 			hotDF[bits.TrailingZeros64(m)]++
 		}
 	}
@@ -747,9 +875,9 @@ func computeRecallTermWeights(queryTerms []RecallQueryTerm, qm *RecallTokenMatch
 			weights[i] = RecallTermIDFWeight(effDF, total)
 		}
 		if total >= 500 {
-			SuppressRecallBigramValleys(queryTerms, effDFs, weights)
+			SuppressRecallBigramValleys(occRuns, effDFs, weights)
 		}
-		return weights, total, RecallQueryIDFBudget(queryTerms, weights, effDFs)
+		return weights, effDFs, total
 	}
 	totalDocs := len(dfCorpus)
 	if totalDocs == 0 {
@@ -757,23 +885,16 @@ func computeRecallTermWeights(queryTerms []RecallQueryTerm, qm *RecallTokenMatch
 			effDFs[i] = 1
 			weights[i] = RecallTermIDFWeight(1, 1)
 		}
-		return weights, 1, RecallQueryIDFBudget(queryTerms, weights, effDFs)
+		return weights, effDFs, 1
 	}
 	for i := range queryTerms {
 		effDFs[i] = hotDF[i]
 		weights[i] = RecallTermIDFWeight(hotDF[i], totalDocs)
 	}
 	if totalDocs >= 500 {
-		SuppressRecallBigramValleys(queryTerms, effDFs, weights)
+		SuppressRecallBigramValleys(occRuns, effDFs, weights)
 	}
-	return weights, totalDocs, RecallQueryIDFBudget(queryTerms, weights, effDFs)
-}
-
-// RecallMatchText holds the canonical stack-backed anchor and body text views
-// shared by hot-index ranking, sidecar lookup, and live entry scanning.
-type RecallMatchText struct {
-	Anchors []string
-	Body    []string
+	return weights, effDFs, totalDocs
 }
 
 // IsOpaqueRecallRef reports whether s is a machine-generated reference token
@@ -848,39 +969,39 @@ func AppendEntryEntityAnchors(dst []string, e *entry.Entry, entityNames map[stri
 	return appendNonEmpty(dst, e.ObservedSceneTypes...)
 }
 
-// ExtractRecallMatchText is the single shared extractor for matchable anchor
-// and body text across live *entry.Entry records, sidecar RecallSource records,
-// and hot-index RecallItem records. Pass stack-backed slices for zero-alloc scans.
-func ExtractRecallMatchText(anchorBuf, bodyBuf []string, e *entry.Entry, src *RecallSource, it *RecallItem, entityNames map[string][]string) RecallMatchText {
-	anchors, body := anchorBuf[:0], bodyBuf[:0]
+// ExtractRecallMatchText is the single shared extractor for uniform matchable
+// text across live *entry.Entry records, sidecar RecallSource records, and
+// hot-index RecallItem records. Pass a stack-backed slice for zero-alloc scans.
+func ExtractRecallMatchText(buf []string, e *entry.Entry, src *RecallSource, it *RecallItem, entityNames map[string][]string) []string {
+	texts := buf[:0]
 	switch {
 	case e != nil:
-		anchors = appendNonEmpty(anchors, e.OriginVersion, e.TaskHint)
-		anchors = AppendEntryEntityAnchors(anchors, e, entityNames)
+		texts = appendNonEmpty(texts, e.OriginVersion, e.TaskHint)
+		texts = AppendEntryEntityAnchors(texts, e, entityNames)
 		text := e.Text
 		if e.User != nil && e.User.Text != "" {
 			text = e.User.Text
 		}
-		body = appendNonEmpty(body, text, e.Situation, e.Choice, e.Fix, e.Pitfall)
-		body = appendNonEmpty(body, e.Steps...)
-		body = appendNonEmpty(body, e.AntiPatterns...)
+		texts = appendNonEmpty(texts, text, e.Situation, e.Choice, e.Fix, e.Pitfall)
+		texts = appendNonEmpty(texts, e.Steps...)
+		texts = appendNonEmpty(texts, e.AntiPatterns...)
 	case src != nil:
-		anchors = appendNonEmpty(anchors, src.SourceRef, src.TaskHint, src.Object)
-		anchors = appendNonEmpty(anchors, src.Entities...)
-		body = appendNonEmpty(body, src.Text, src.Situation, src.Choice, src.Fix, src.Pitfall)
-		body = appendNonEmpty(body, src.Steps...)
-		body = appendNonEmpty(body, src.AntiPatterns...)
+		texts = appendNonEmpty(texts, src.SourceRef, src.TaskHint, src.Object)
+		texts = appendNonEmpty(texts, src.Entities...)
+		texts = appendNonEmpty(texts, src.Text, src.Situation, src.Choice, src.Fix, src.Pitfall)
+		texts = appendNonEmpty(texts, src.Steps...)
+		texts = appendNonEmpty(texts, src.AntiPatterns...)
 	case it != nil:
-		anchors = appendNonEmpty(anchors, it.SourceRef)
+		texts = appendNonEmpty(texts, it.SourceRef)
 		if it.Triggers != nil {
-			anchors = appendNonEmpty(anchors, it.Triggers.TaskHint)
-			anchors = appendNonEmpty(anchors, it.Triggers.Entities...)
+			texts = appendNonEmpty(texts, it.Triggers.TaskHint)
+			texts = appendNonEmpty(texts, it.Triggers.Entities...)
 		}
-		body = appendNonEmpty(body, it.Text, it.DoInstead)
-		body = appendNonEmpty(body, it.Steps...)
-		body = appendNonEmpty(body, it.AntiPatterns...)
+		texts = appendNonEmpty(texts, it.Text, it.DoInstead)
+		texts = appendNonEmpty(texts, it.Steps...)
+		texts = appendNonEmpty(texts, it.AntiPatterns...)
 	}
-	return RecallMatchText{Anchors: anchors, Body: body}
+	return texts
 }
 
 type recallTokenSet struct {
@@ -950,7 +1071,7 @@ func (s *recallTokenSet) matchSlice(texts []string, matched uint64) uint64 {
 }
 
 // RecallTokenMatcher matches up to 64 query terms, 16 entities, and 16 projects
-// against a RecallMatchText in a single zero-allocation pass per text slice.
+// against a uniform text slice in a single zero-allocation pass.
 type RecallTokenMatcher struct {
 	querySet, structSet recallTokenSet
 	hasQuery, hasStruct bool
@@ -981,41 +1102,43 @@ func NewRecallTokenMatcher(qTerms []RecallQueryTerm, ents, projs []string) Recal
 	return m
 }
 
-// Match returns disjoint anchor and body query-term masks plus entity and
-// project match masks across mt.
-func (m *RecallTokenMatcher) Match(mt RecallMatchText) (anchorMask, bodyMask uint64, entMask, projMask uint16) {
+// Match returns the query-term match mask plus entity and project match masks
+// across texts.
+func (m *RecallTokenMatcher) Match(texts []string) (termMask uint64, entMask, projMask uint16) {
 	if m.hasQuery {
-		anchorMask = m.querySet.matchSlice(mt.Anchors, 0)
-		bodyMask = m.querySet.matchSlice(mt.Body, anchorMask) &^ anchorMask
+		termMask = m.querySet.matchSlice(texts, 0)
 	}
 	if m.hasStruct {
-		sm := m.structSet.matchSlice(mt.Body, m.structSet.matchSlice(mt.Anchors, 0))
+		sm := m.structSet.matchSlice(texts, 0)
 		entMask, projMask = uint16(sm), uint16(sm>>16)
 	}
-	return anchorMask, bodyMask, entMask, projMask
+	return termMask, entMask, projMask
 }
 
 func ruleScore(it RecallItem, taskType string, queryTerms, scopes, entities, projects []string) int {
 	scopes = normalizeToolScopes(scopes)
 	entities, projects = NormalizeRecallRequestAnchors(entities, projects)
 	var qts []RecallQueryTerm
-	var weights []int
-	var qm RecallTokenMatcher
+	var weights, termDF []int
 	if len(queryTerms) > 0 {
 		qts = make([]RecallQueryTerm, len(queryTerms))
 		weights = make([]int, len(queryTerms))
+		termDF = make([]int, len(queryTerms))
 		for i, t := range queryTerms {
 			qts[i] = RecallQueryTerm{Token: t}
 			weights[i] = RecallTermIDFWeight(1, 1)
+			termDF[i] = 1
 		}
-		qm = NewRecallTokenMatcher(qts, nil, nil)
 	}
-	var aBuf, bBuf [16]string
-	return ruleScoreWithWeights(&it, taskType, qts, &qm, weights, aBuf[:0], bBuf[:0], recallMinContentRelevanceSmallCorpus, len(qts), 0, nil, scopes, entities, projects)
+	qm := NewRecallTokenMatcher(qts, entities, projects)
+	var entDFBuf, projDFBuf [16]int
+	scorer := NewRecallContentScorer(qts, weights, termDF, entDFBuf[:len(entities)], projDFBuf[:len(projects)], 0)
+	hasContentQuery := len(qts) > 0 || len(scopes) > 0 || len(entities) > 0 || len(projects) > 0
+	var tBuf [32]string
+	return ruleScoreWithScorer(&it, taskType, hasContentQuery, &qm, &scorer, tBuf[:0], scopes)
 }
 
-func ruleScoreWithWeights(it *RecallItem, taskType string, queryTerms []RecallQueryTerm, qm *RecallTokenMatcher, termWeights []int, aBuf, bBuf []string, minFloor, effSlots, effTotalDocs int, stats *RecallCorpusStats, scopes, entities, projects []string) int {
-	hasContentQuery := len(queryTerms) > 0 || len(scopes) > 0 || len(entities) > 0 || len(projects) > 0
+func ruleScoreWithScorer(it *RecallItem, taskType string, hasContentQuery bool, qm *RecallTokenMatcher, scorer *RecallContentScorer, tBuf, scopes []string) int {
 	hasExplicitSignal := hasContentQuery || taskType != ""
 
 	taskSignal := 0
@@ -1031,70 +1154,20 @@ func ruleScoreWithWeights(it *RecallItem, taskType string, queryTerms []RecallQu
 	}
 
 	contentScore := 0
-	specificStructuredHits := 0
-	if it.Triggers != nil {
-		for _, sc := range scopes {
-			if scopeMatches(*it, sc) {
-				contentScore += 500
-				specificStructuredHits++
-			}
-		}
-	}
-	addStructScore := func(df int, isEnt bool) {
-		w, spec := RecallStructuredTermWeight(df, effTotalDocs, isEnt)
-		contentScore += w
-		if spec {
-			specificStructuredHits++
-		}
-	}
-	for _, ent := range entities {
-		if (it.Triggers != nil && triggerContains(it.Triggers.Entities, ent)) || ContainsQueryTokenFold(it.Text, ent) {
-			df := 0
-			if stats != nil && stats.EntityDF != nil {
-				df = stats.EntityDF[ent]
-			}
-			addStructScore(df, true)
-		}
-	}
-	// Project anchors live on SourceRef / triggers and must never dereference
-	// a nil Triggers pointer. NormalizeRecallRequestAnchors already excludes any
-	// project present in entities so the same token is not double-scored.
-	for _, p := range projects {
-		if (it.Triggers != nil && triggerContains(it.Triggers.Entities, p)) ||
-			ContainsQueryTokenFold(it.SourceRef, p) ||
-			ContainsQueryTokenFold(it.Text, p) {
-			df := 0
-			if stats != nil && stats.ProjectDF != nil {
-				df = stats.ProjectDF[p]
-			}
-			addStructScore(df, false)
-		}
-	}
-
-	distinctTermHits := 0
-	if len(queryTerms) > 0 {
-		limit := len(queryTerms)
-		if limit > 64 {
-			limit = 64
-		}
-		mt := ExtractRecallMatchText(aBuf, bBuf, nil, nil, it, nil)
-		anchorMask, bodyMask, _, _ := qm.Match(mt)
-		var termScore int
-		termScore, distinctTermHits = ScoreRecallTermMasks(queryTerms[:limit], termWeights[:limit], bodyMask, anchorMask)
-		contentScore += termScore
-	}
-
-	// Minimum relevance gate: whenever the request supplies query text, entities,
-	// projects, or tool scopes, require real IDF-weighted content relevance above
-	// the corpus-scaled floor. On multi-slot free-text queries (>= 4 non-overlapping
-	// slots) with no specific structured entity/project/scope match, also require
-	// >= 2 non-overlapping matched terms so a single accidental bigram or 3-char
-	// filler overlap cannot clear the floor alone.
 	if hasContentQuery {
-		if specificStructuredHits == 0 && effSlots >= 4 && distinctTermHits < 2 {
-			return 0
+		scopeHits := 0
+		if it.Triggers != nil {
+			for _, sc := range scopes {
+				if scopeMatches(*it, sc) {
+					scopeHits++
+				}
+			}
 		}
-		if contentScore < minFloor {
+		texts := ExtractRecallMatchText(tBuf, nil, nil, it, nil)
+		termMask, entMask, projMask := qm.Match(texts)
+		var ok bool
+		contentScore, ok = scorer.Score(termMask, entMask, projMask, scopeHits)
+		if !ok {
 			return 0
 		}
 	} else if hasExplicitSignal && taskSignal == 0 {
@@ -1607,7 +1680,7 @@ func isAllDigits(s string) bool {
 }
 
 func tokenizeRecallQuery(q string) []string {
-	terms := TokenizeRecallQueryTerms(q)
+	terms, _ := TokenizeRecallQueryTerms(q)
 	if len(terms) == 0 {
 		return nil
 	}
@@ -1619,20 +1692,31 @@ func tokenizeRecallQuery(q string) []string {
 }
 
 // TokenizeRecallQueryTerms returns deduplicated query terms with CJK run
-// positions so downstream IDF scoring can resolve non-overlapping CJK spans.
-func TokenizeRecallQueryTerms(q string) []RecallQueryTerm {
+// positions for non-overlapping span scoring, plus pre-dedup CJK occurrence
+// run index sequences (occRuns) so valley suppression preserves true adjacency
+// even when a bigram repeats across or within runs.
+func TokenizeRecallQueryTerms(q string) ([]RecallQueryTerm, [][]int) {
 	q = strings.ToLower(strings.TrimSpace(q))
 	if q == "" {
-		return nil
+		return nil, nil
 	}
 	var terms []RecallQueryTerm
-	seen := map[string]bool{}
-	add := func(tok string, runID, pos int) {
-		if len(tok) < 2 || recallQueryStopwords[tok] || isAllDigits(tok) || seen[tok] || len(terms) >= 64 {
-			return
+	var occRuns [][]int
+	seenIdx := map[string]int{}
+	add := func(tok string, runID, pos int) int {
+		if len(tok) < 2 || recallQueryStopwords[tok] || isAllDigits(tok) {
+			return -1
 		}
-		seen[tok] = true
+		if idx, ok := seenIdx[tok]; ok {
+			return idx
+		}
+		if len(terms) >= 64 {
+			return -1
+		}
+		idx := len(terms)
+		seenIdx[tok] = idx
 		terms = append(terms, RecallQueryTerm{Token: tok, RunID: runID, Pos: pos})
+		return idx
 	}
 	var ascii strings.Builder
 	var compact strings.Builder
@@ -1661,8 +1745,12 @@ func TokenizeRecallQueryTerms(q string) []RecallQueryTerm {
 		if len(cjk) >= 2 {
 			runID := nextRunID
 			nextRunID++
+			run := make([]int, 0, len(cjk)-1)
 			for i := 0; i+1 < len(cjk) && i < 48; i++ {
-				add(string(cjk[i:i+2]), runID, i)
+				run = append(run, add(string(cjk[i:i+2]), runID, i))
+			}
+			if len(run) > 0 {
+				occRuns = append(occRuns, run)
 			}
 		}
 		cjk = nil
@@ -1691,7 +1779,7 @@ func TokenizeRecallQueryTerms(q string) []RecallQueryTerm {
 	flushASCII()
 	flushCompact()
 	flushCJK()
-	return terms
+	return terms, occRuns
 }
 
 func normalizeKindFilter(kinds []string) []string {

@@ -540,7 +540,7 @@ func buildCompactPostingTable(
 	// Pass 0: zero-allocation histogram & total pair count across 256 contiguous key bins.
 	var hist [256]uint32
 	var totalPairs uint64
-	var aBuf, bBuf [16]string
+	var tBuf [32]string
 	countEmit := func(k uint32) {
 		hist[k>>histShift]++
 		totalPairs++
@@ -549,14 +549,7 @@ func buildCompactPostingTable(
 		if i&255 == 0 && ctx != nil && ctx.Err() != nil {
 			return invPostingTable{}, false, nil
 		}
-		mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], e, nil, nil, entityNames)
-		for _, s := range mt.Anchors {
-			if len(s) < 2 {
-				continue
-			}
-			scanFn(s, countEmit)
-		}
-		for _, s := range mt.Body {
+		for _, s := range memsrc.ExtractRecallMatchText(tBuf[:0], e, nil, nil, entityNames) {
 			if len(s) < 2 {
 				continue
 			}
@@ -643,16 +636,8 @@ func buildCompactPostingTable(
 				return invPostingTable{}, false, nil
 			}
 			curDocID = uint32(i)
-			mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], e, nil, nil, entityNames)
-			curAnchor = hasAnchor
-			for _, s := range mt.Anchors {
-				if len(s) < 2 {
-					continue
-				}
-				scanFn(s, collectEmit)
-			}
 			curAnchor = false
-			for _, s := range mt.Body {
+			for _, s := range memsrc.ExtractRecallMatchText(tBuf[:0], e, nil, nil, entityNames) {
 				if len(s) < 2 {
 					continue
 				}
@@ -919,7 +904,7 @@ func buildFrequentASCIIWords(
 
 	const maxSketch = 2048
 	sketch := make(map[string]*int, maxSketch)
-	var aBuf, bBuf [16]string
+	var tBuf [32]string
 	var wordBuf [invWordMaxLen]byte
 	addWord := func(w []byte) {
 		if ptr, ok := sketch[string(w)]; ok {
@@ -947,13 +932,7 @@ func buildFrequentASCIIWords(
 		if (i/step)&255 == 0 && ctx != nil && ctx.Err() != nil {
 			return invWordTable{}, false
 		}
-		mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], docs[i], nil, nil, entityNames)
-		for _, s := range mt.Anchors {
-			if len(s) >= invWordMinLen {
-				scanASCIIWordsOnly(s, &wordBuf, nil, addWord)
-			}
-		}
-		for _, s := range mt.Body {
+		for _, s := range memsrc.ExtractRecallMatchText(tBuf[:0], docs[i], nil, nil, entityNames) {
 			if len(s) >= invWordMinLen {
 				scanASCIIWordsOnly(s, &wordBuf, nil, addWord)
 			}
@@ -997,13 +976,7 @@ func buildFrequentASCIIWords(
 		}
 		curDocStamp = uint32(i) + 1
 		curIsPublic = uint32(i) < publicCount
-		mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], e, nil, nil, entityNames)
-		for _, s := range mt.Anchors {
-			if len(s) >= invWordMinLen {
-				scanASCIIWordsOnly(s, &wordBuf, nil, countWord)
-			}
-		}
-		for _, s := range mt.Body {
+		for _, s := range memsrc.ExtractRecallMatchText(tBuf[:0], e, nil, nil, entityNames) {
 			if len(s) >= invWordMinLen {
 				scanASCIIWordsOnly(s, &wordBuf, nil, countWord)
 			}
@@ -1070,13 +1043,7 @@ func buildFrequentASCIIWords(
 			return invWordTable{}, false
 		}
 		curWordDocID = uint32(i)
-		mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], e, nil, nil, entityNames)
-		for _, s := range mt.Anchors {
-			if len(s) >= invWordMinLen {
-				scanASCIIWordsOnly(s, &wordBuf, nil, setBit)
-			}
-		}
-		for _, s := range mt.Body {
+		for _, s := range memsrc.ExtractRecallMatchText(tBuf[:0], e, nil, nil, entityNames) {
 			if len(s) >= invWordMinLen {
 				scanASCIIWordsOnly(s, &wordBuf, nil, setBit)
 			}
@@ -1209,7 +1176,7 @@ func buildRecallLiveIndexCtxErr(
 	var pairBuf []uint64
 	var ok bool
 	var err error
-	idx.cjkBigrams, ok, err = buildCompactPostingTable(ctx, docs, entityNames, publicCount, bitsetThresh, bitsetWords, 18, 22, true, &pairBuf, scanCJKOnly)
+	idx.cjkBigrams, ok, err = buildCompactPostingTable(ctx, docs, entityNames, publicCount, bitsetThresh, bitsetWords, 18, 22, false, &pairBuf, scanCJKOnly)
 	if !ok {
 		return nil, err
 	}
@@ -1218,7 +1185,7 @@ func buildRecallLiveIndexCtxErr(
 		return nil, err
 	}
 	var shortWordBuf [invWordMaxLen]byte
-	idx.asciiShort, ok, err = buildCompactPostingTable(ctx, docs, entityNames, publicCount, bitsetThresh, bitsetWords, 6, 10, true, &pairBuf, func(s string, emit func(uint32)) {
+	idx.asciiShort, ok, err = buildCompactPostingTable(ctx, docs, entityNames, publicCount, bitsetThresh, bitsetWords, 6, 10, false, &pairBuf, func(s string, emit func(uint32)) {
 		scanASCIIWordsOnly(s, &shortWordBuf, emit, nil)
 	})
 	if !ok {
@@ -1412,8 +1379,7 @@ const (
 )
 
 type invVerifiedDoc struct {
-	docID    uint32
-	inAnchor bool
+	docID uint32
 }
 
 type invResolvedToken struct {
@@ -1557,27 +1523,10 @@ func matchSingleTokenInDoc(
 	entityNames map[string][]string,
 	tokLower string,
 	isASCII, needBoundary bool,
-	aBuf, bBuf []string,
-) (matched bool, inAnchor bool) {
-	mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], e, nil, nil, entityNames)
-	if singleTokenMatchInSlice(mt.Anchors, tokLower, isASCII, needBoundary) {
-		return true, true
-	}
-	if singleTokenMatchInSlice(mt.Body, tokLower, isASCII, needBoundary) {
-		return true, false
-	}
-	return false, false
-}
-
-func matchSingleTokenInAnchors(
-	e *entry.Entry,
-	entityNames map[string][]string,
-	tokLower string,
-	isASCII, needBoundary bool,
-	aBuf, bBuf []string,
+	tBuf []string,
 ) bool {
-	mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], e, nil, nil, entityNames)
-	return singleTokenMatchInSlice(mt.Anchors, tokLower, isASCII, needBoundary)
+	texts := memsrc.ExtractRecallMatchText(tBuf[:0], e, nil, nil, entityNames)
+	return singleTokenMatchInSlice(texts, tokLower, isASCII, needBoundary)
 }
 
 type invKeyRef struct {
@@ -1616,7 +1565,7 @@ func (idx *recallLiveInvertedIndex) resolveToken(
 	rawTok string,
 	allowLife bool,
 	suppressed map[uint32]struct{},
-	aBuf, bBuf []string,
+	tBuf []string,
 ) invResolvedToken {
 	tok := strings.ToLower(rawTok)
 	if len(tok) < 2 || idx == nil || idx.docLimit(allowLife) == 0 {
@@ -1740,8 +1689,8 @@ func (idx *recallLiveInvertedIndex) resolveToken(
 					continue
 				}
 			}
-			if ok, inAnc := matchSingleTokenInDoc(idx.docs[d], idx.entityNames, tok, isASCII, needBoundary, aBuf, bBuf); ok {
-				verified = append(verified, invVerifiedDoc{docID: d, inAnchor: inAnc})
+			if matchSingleTokenInDoc(idx.docs[d], idx.entityNames, tok, isASCII, needBoundary, tBuf) {
+				verified = append(verified, invVerifiedDoc{docID: d})
 			}
 		}
 		if len(verified) == 0 {
@@ -1866,8 +1815,8 @@ func (idx *recallLiveInvertedIndex) resolveToken(
 				continue
 			}
 		}
-		if ok, inAnc := matchSingleTokenInDoc(idx.docs[d], idx.entityNames, tok, isASCII, needBoundary, aBuf, bBuf); ok {
-			verified = append(verified, invVerifiedDoc{docID: d, inAnchor: inAnc})
+		if matchSingleTokenInDoc(idx.docs[d], idx.entityNames, tok, isASCII, needBoundary, tBuf) {
+			verified = append(verified, invVerifiedDoc{docID: d})
 		}
 	}
 
@@ -1888,11 +1837,10 @@ func (idx *recallLiveInvertedIndex) resolveToken(
 }
 
 type candAccSlot struct {
-	docID      uint32 // docID+1 (0 = empty)
-	anchorMask uint64
-	bodyMask   uint64
-	entMask    uint16
-	projMask   uint16
+	docID    uint32 // docID+1 (0 = empty)
+	termMask uint64
+	entMask  uint16
+	projMask uint16
 }
 
 type candAccumulator struct {
@@ -1980,7 +1928,7 @@ func queryLiveRecallCandidatesWithIndex(
 		}
 	}
 
-	qTerms := memsrc.TokenizeRecallQueryTerms(req.Query)
+	qTerms, occRuns := memsrc.TokenizeRecallQueryTerms(req.Query)
 	if len(qTerms) > 64 {
 		qTerms = qTerms[:64]
 	}
@@ -1993,7 +1941,7 @@ func queryLiveRecallCandidatesWithIndex(
 	}
 
 	matcher := memsrc.NewRecallTokenMatcher(qTerms, ents, projs)
-	var aBuf, bBuf [16]string
+	var tBuf [32]string
 
 	var suppressed map[uint32]struct{}
 	var deltaEntries []*entry.Entry
@@ -2050,9 +1998,9 @@ func queryLiveRecallCandidatesWithIndex(
 				continue
 			}
 			totalDocs--
-			mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], inv.docs[d], nil, nil, inv.entityNames)
-			aM, bM, eM, pM := matcher.Match(mt)
-			for m := aM | bM; m != 0; m &= m - 1 {
+			texts := memsrc.ExtractRecallMatchText(tBuf[:0], inv.docs[d], nil, nil, inv.entityNames)
+			tM, eM, pM := matcher.Match(texts)
+			for m := tM; m != 0; m &= m - 1 {
 				supDF[bits.TrailingZeros64(m)]++
 			}
 			for m := eM; m != 0; m &= m - 1 {
@@ -2073,10 +2021,9 @@ func queryLiveRecallCandidatesWithIndex(
 			continue
 		}
 		totalDocs++
-		mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], e, nil, nil, derived.entityNames)
-		aM, bM, eM, pM := matcher.Match(mt)
-		hitMask := aM | bM
-		for m := hitMask; m != 0; m &= m - 1 {
+		texts := memsrc.ExtractRecallMatchText(tBuf[:0], e, nil, nil, derived.entityNames)
+		tM, eM, pM := matcher.Match(texts)
+		for m := tM; m != 0; m &= m - 1 {
 			extraDF[bits.TrailingZeros64(m)]++
 		}
 		for m := eM; m != 0; m &= m - 1 {
@@ -2085,8 +2032,8 @@ func queryLiveRecallCandidatesWithIndex(
 		for m := pM; m != 0; m &= m - 1 {
 			extraProjDF[bits.TrailingZeros16(m)]++
 		}
-		if hitMask != 0 || eM != 0 || pM != 0 {
-			deltaCands = append(deltaCands, liveScanCand{e: e, anchorMask: aM, bodyMask: bM, entMask: eM, projMask: pM})
+		if tM != 0 || eM != 0 || pM != 0 {
+			deltaCands = append(deltaCands, liveScanCand{e: e, termMask: tM, entMask: eM, projMask: pM})
 		}
 	}
 	for i := range derived.sidecars {
@@ -2095,10 +2042,9 @@ func queryLiveRecallCandidatesWithIndex(
 			continue
 		}
 		totalDocs++
-		mt := memsrc.ExtractRecallMatchText(aBuf[:0], bBuf[:0], nil, &derived.sidecars[i], nil, nil)
-		aM, bM, eM, pM := matcher.Match(mt)
-		hitMask := aM | bM
-		for m := hitMask; m != 0; m &= m - 1 {
+		texts := memsrc.ExtractRecallMatchText(tBuf[:0], nil, &derived.sidecars[i], nil, nil)
+		tM, eM, pM := matcher.Match(texts)
+		for m := tM; m != 0; m &= m - 1 {
 			extraDF[bits.TrailingZeros64(m)]++
 		}
 		for m := eM; m != 0; m &= m - 1 {
@@ -2107,8 +2053,8 @@ func queryLiveRecallCandidatesWithIndex(
 		for m := pM; m != 0; m &= m - 1 {
 			extraProjDF[bits.TrailingZeros16(m)]++
 		}
-		if hitMask != 0 || eM != 0 || pM != 0 {
-			sidecarCands = append(sidecarCands, liveScanCand{sidecarIdx: i, anchorMask: aM, bodyMask: bM, entMask: eM, projMask: pM})
+		if tM != 0 || eM != 0 || pM != 0 {
+			sidecarCands = append(sidecarCands, liveScanCand{sidecarIdx: i, termMask: tM, entMask: eM, projMask: pM})
 		}
 	}
 
@@ -2118,7 +2064,7 @@ func queryLiveRecallCandidatesWithIndex(
 	var entDF, projDF [16]int
 
 	for i := range qTerms {
-		rt := inv.resolveToken(ctx, qTerms[i].Token, allowLife, suppressed, aBuf[:0], bBuf[:0])
+		rt := inv.resolveToken(ctx, qTerms[i].Token, allowLife, suppressed, tBuf[:0])
 		if ctx != nil && ctx.Err() != nil {
 			return nil, nil
 		}
@@ -2133,7 +2079,7 @@ func queryLiveRecallCandidatesWithIndex(
 		df[i] = d
 	}
 	for i, ent := range ents {
-		rt := inv.resolveToken(ctx, ent, allowLife, suppressed, aBuf[:0], bBuf[:0])
+		rt := inv.resolveToken(ctx, ent, allowLife, suppressed, tBuf[:0])
 		if ctx != nil && ctx.Err() != nil {
 			return nil, nil
 		}
@@ -2148,7 +2094,7 @@ func queryLiveRecallCandidatesWithIndex(
 		entDF[i] = d
 	}
 	for i, pr := range projs {
-		rt := inv.resolveToken(ctx, pr, allowLife, suppressed, aBuf[:0], bBuf[:0])
+		rt := inv.resolveToken(ctx, pr, allowLife, suppressed, tBuf[:0])
 		if ctx != nil && ctx.Err() != nil {
 			return nil, nil
 		}
@@ -2169,7 +2115,6 @@ func queryLiveRecallCandidatesWithIndex(
 
 	stats := &memsrc.RecallCorpusStats{TotalDocs: totalDocs}
 	var allWeights [64]int
-	var activeMask uint64
 	if len(qTerms) > 0 {
 		stats.TermDF = make([]int, len(qTerms))
 		for i := range qTerms {
@@ -2177,30 +2122,23 @@ func queryLiveRecallCandidatesWithIndex(
 			allWeights[i] = memsrc.RecallTermIDFWeight(df[i], totalDocs)
 		}
 		if totalDocs >= 500 {
-			memsrc.SuppressRecallBigramValleys(qTerms, stats.TermDF, allWeights[:len(qTerms)])
-		}
-		for i := range qTerms {
-			if allWeights[i] > 0 {
-				activeMask |= uint64(1) << uint(i)
-			}
+			memsrc.SuppressRecallBigramValleys(occRuns, stats.TermDF, allWeights[:len(qTerms)])
 		}
 	}
-	var entWeights, projWeights [16]int
-	var entSpecific, projSpecific [16]bool
 	if len(ents) > 0 {
 		stats.EntityDF = make(map[string]int, len(ents))
 		for i, ent := range ents {
 			stats.EntityDF[ent] = entDF[i]
-			entWeights[i], entSpecific[i] = memsrc.RecallStructuredTermWeight(entDF[i], totalDocs, true)
 		}
 	}
 	if len(projs) > 0 {
 		stats.ProjectDF = make(map[string]int, len(projs))
 		for i, pr := range projs {
 			stats.ProjectDF[pr] = projDF[i]
-			projWeights[i], projSpecific[i] = memsrc.RecallStructuredTermWeight(projDF[i], totalDocs, false)
 		}
 	}
+	scorer := memsrc.NewRecallContentScorer(qTerms, allWeights[:len(qTerms)], stats.TermDF, entDF[:len(ents)], projDF[:len(projs)], totalDocs)
+	activeMask := scorer.ActiveMask()
 	if activeMask == 0 && len(ents) == 0 && len(projs) == 0 {
 		if len(wantIDs) > 0 {
 			return projectExplicitLiveIDs(in, wantIDs, derived, allowLife, opts, day), stats
@@ -2208,11 +2146,7 @@ func queryLiveRecallCandidatesWithIndex(
 		return nil, stats
 	}
 
-	weightsSlice := allWeights[:len(qTerms)]
-	queryBudget := memsrc.RecallQueryIDFBudget(qTerms, weightsSlice, stats.TermDF)
-	minFloor := memsrc.RecallMinRelevanceFloor(totalDocs, queryBudget)
-	effSlots := memsrc.RecallQueryEffectiveTermCount(qTerms)
-
+	minFloor := scorer.MinFloor()
 	var deferEntMask, deferProjMask uint16
 	deferMaxScore := 0
 	isBroadBitset := func(rt *invResolvedToken) bool {
@@ -2225,15 +2159,15 @@ func queryLiveRecallCandidatesWithIndex(
 		return false
 	}
 	for i := range ents {
-		if !entSpecific[i] && isBroadBitset(&resolvedEnts[i]) {
+		if w, spec := scorer.EntityWeight(i); !spec && isBroadBitset(&resolvedEnts[i]) {
 			deferEntMask |= uint16(1) << uint(i)
-			deferMaxScore += entWeights[i]
+			deferMaxScore += w
 		}
 	}
 	for i := range projs {
-		if !projSpecific[i] && isBroadBitset(&resolvedProjs[i]) {
+		if w, spec := scorer.ProjectWeight(i); !spec && isBroadBitset(&resolvedProjs[i]) {
 			deferProjMask |= uint16(1) << uint(i)
-			deferMaxScore += projWeights[i]
+			deferMaxScore += w
 		}
 	}
 	if deferMaxScore >= minFloor {
@@ -2249,35 +2183,15 @@ func queryLiveRecallCandidatesWithIndex(
 			rt := &resolvedTerms[i]
 			switch rt.mode {
 			case invModeExactTable:
-				if rt.slot.isBitset() {
-					forEachPosting(rt.table, rt.slot, docLimit, func(d uint32, _ bool) {
-						if suppressed != nil {
-							if _, skip := suppressed[d]; skip {
-								return
-							}
+				forEachPosting(rt.table, rt.slot, docLimit, func(d uint32, _ bool) {
+					if suppressed != nil {
+						if _, skip := suppressed[d]; skip {
+							return
 						}
-						slot := acc.getOrInsert(d)
-						if matchSingleTokenInAnchors(inv.docs[d], inv.entityNames, rt.tokLower, rt.isASCII, rt.needBoundary, aBuf[:0], bBuf[:0]) {
-							slot.anchorMask |= bit
-						} else {
-							slot.bodyMask |= bit
-						}
-					})
-				} else {
-					forEachPosting(rt.table, rt.slot, docLimit, func(d uint32, inAnc bool) {
-						if suppressed != nil {
-							if _, skip := suppressed[d]; skip {
-								return
-							}
-						}
-						slot := acc.getOrInsert(d)
-						if inAnc {
-							slot.anchorMask |= bit
-						} else {
-							slot.bodyMask |= bit
-						}
-					})
-				}
+					}
+					slot := acc.getOrInsert(d)
+					slot.termMask |= bit
+				})
 			case invModeVerified:
 				if rt.hasWordBS {
 					forEachWordBitset(&inv.asciiWords, rt.wordSlot, docLimit, func(d uint32) {
@@ -2287,20 +2201,12 @@ func queryLiveRecallCandidatesWithIndex(
 							}
 						}
 						slot := acc.getOrInsert(d)
-						if matchSingleTokenInAnchors(inv.docs[d], inv.entityNames, rt.tokLower, rt.isASCII, rt.needBoundary, aBuf[:0], bBuf[:0]) {
-							slot.anchorMask |= bit
-						} else {
-							slot.bodyMask |= bit
-						}
+						slot.termMask |= bit
 					})
 				}
 				for _, vd := range rt.verified {
 					slot := acc.getOrInsert(vd.docID)
-					if vd.inAnchor {
-						slot.anchorMask |= bit
-					} else {
-						slot.bodyMask |= bit
-					}
+					slot.termMask |= bit
 				}
 			}
 		}
@@ -2363,35 +2269,6 @@ func queryLiveRecallCandidatesWithIndex(
 		}
 	}
 
-	scoreMasks := func(anchorMask, bodyMask uint64, entMask, projMask uint16) (int, bool) {
-		aMask := anchorMask & activeMask
-		bMask := bodyMask & activeMask &^ aMask
-		if aMask == 0 && bMask == 0 && entMask == 0 && projMask == 0 {
-			return 0, false
-		}
-		contentScore, specHits := 0, 0
-		for m := entMask; m != 0; m &= m - 1 {
-			i := bits.TrailingZeros16(m)
-			contentScore += entWeights[i]
-			if entSpecific[i] {
-				specHits++
-			}
-		}
-		for m := projMask; m != 0; m &= m - 1 {
-			i := bits.TrailingZeros16(m)
-			contentScore += projWeights[i]
-			if projSpecific[i] {
-				specHits++
-			}
-		}
-		termScore, distinctHits := memsrc.ScoreRecallTermMasks(qTerms, weightsSlice, bMask, aMask)
-		contentScore += termScore
-		if (specHits == 0 && effSlots >= 4 && distinctHits < 2) || contentScore < minFloor {
-			return 0, false
-		}
-		return contentScore, true
-	}
-
 	testDeferred := func(rt *invResolvedToken, d uint32) bool {
 		if rt.mode == invModeExactTable {
 			return bitsetTest(rt.table.bitsets, rt.slot.bitsetIndex()*rt.table.bitsetWords, d)
@@ -2444,7 +2321,7 @@ func queryLiveRecallCandidatesWithIndex(
 					pMask |= uint16(1) << uint(idxBit)
 				}
 			}
-			score, ok := scoreMasks(s.anchorMask, s.bodyMask, eMask, pMask)
+			score, ok := scorer.Score(s.termMask, eMask, pMask, 0)
 			if !ok {
 				continue
 			}
@@ -2460,7 +2337,7 @@ func queryLiveRecallCandidatesWithIndex(
 	}
 
 	for _, c := range deltaCands {
-		score, ok := scoreMasks(c.anchorMask, c.bodyMask, c.entMask, c.projMask)
+		score, ok := scorer.Score(c.termMask, c.entMask, c.projMask, 0)
 		if !ok {
 			continue
 		}
@@ -2501,7 +2378,7 @@ func queryLiveRecallCandidatesWithIndex(
 	}
 
 	for _, c := range sidecarCands {
-		if _, ok := scoreMasks(c.anchorMask, c.bodyMask, c.entMask, c.projMask); !ok {
+		if _, ok := scorer.Score(c.termMask, c.entMask, c.projMask, 0); !ok {
 			continue
 		}
 		if it, _, ok := memsrc.ProjectRecallSource(derived.sidecars[c.sidecarIdx], opts, day); ok && !seen[it.ID] {
