@@ -372,5 +372,123 @@ class ReleasePushRelayGateTest(ReleaseHarness):
         self.assertNotIn("push relay: configured", result.stdout)
 
 
+class ReleaseIpaOnlyAndAscTimeoutTest(ReleaseHarness):
+    """release.sh keeps UPLOADER=asc compatible with default ASC_TIMEOUT and supports IPA_PATH recovery (#33470)."""
+
+    def setUp(self):
+        super().setUp()
+        self.asc_record = self.root / "asc-cli-record.json"
+        (self.staged / "scripts/release/asc_cli.py").write_text(
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "rec = Path(os.environ['FAKE_ASC_CLI_RECORD'])\n"
+            "calls = json.loads(rec.read_text()) if rec.exists() else []\n"
+            "calls.append({'argv': sys.argv[1:], 'ASC_TIMEOUT': os.environ.get('ASC_TIMEOUT')})\n"
+            "rec.write_text(json.dumps(calls))\n"
+            "sys.exit(0)\n",
+            encoding="utf-8",
+        )
+
+    def test_ipa_path_uploads_without_running_archive_or_export(self):
+        ipa = self.root / "Persona.ipa"
+        meta = self.root / "ipa-export.json"
+        ipa.write_bytes(b"signed-ipa")
+        meta.write_text("{}", encoding="utf-8")
+        result = self.run_release({
+            "NO_UPLOAD": "",
+            "IPA_PATH": str(ipa),
+            "IPA_METADATA": str(meta),
+            "FAKE_ASC_CLI_RECORD": str(self.asc_record),
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.archive_record.exists(), "IPA_PATH recovery must skip archive")
+        self.assertFalse(self.record.exists(), "IPA_PATH recovery must skip exportArchive")
+        calls = json.loads(self.asc_record.read_text(encoding="utf-8"))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["ASC_TIMEOUT"], "180s")
+        self.assertEqual(
+            calls[0]["argv"],
+            ["upload-ipa", "--ipa", str(ipa), "--output", "table", "--repo-root", str(self.staged), "--build-number", "202612020001", "--metadata", str(meta)],
+        )
+
+    def test_ipa_path_rejects_no_upload_combination(self):
+        ipa = self.root / "Persona.ipa"
+        ipa.write_bytes(b"signed-ipa")
+        result = self.run_release({
+            "NO_UPLOAD": "1",
+            "IPA_PATH": str(ipa),
+            "FAKE_ASC_CLI_RECORD": str(self.asc_record),
+        })
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("IPA_PATH cannot be combined with NO_UPLOAD=1", result.stderr)
+        self.assertFalse(self.asc_record.exists())
+
+    def test_no_asc_upload_keeps_symbol_upload_and_skips_asc_upload(self):
+        symbols_record = self.root / "symbols-record.json"
+        (self.staged / "scripts/release/upload_symbols.py").write_text(
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "rec = os.environ.get('FAKE_SYMBOLS_RECORD')\n"
+            "if rec:\n"
+            "    Path(rec).write_text(json.dumps(sys.argv[1:]))\n"
+            "sys.exit(0)\n",
+            encoding="utf-8",
+        )
+        # NO_UPLOAD=1 skips both dSYM upload and ASC upload.
+        res_no_upload = self.run_release({
+            "NO_UPLOAD": "1",
+            "NO_ASC_UPLOAD": "",
+            "UPLOADER": "asc",
+            "FAKE_ASC_CLI_RECORD": str(self.asc_record),
+            "FAKE_SYMBOLS_RECORD": str(symbols_record),
+        })
+        self.assertEqual(res_no_upload.returncode, 0, res_no_upload.stderr)
+        self.assertFalse(symbols_record.exists(), "NO_UPLOAD=1 must keep skipping upload_symbols.py")
+        self.assertFalse(self.asc_record.exists(), "NO_UPLOAD=1 must skip ASC upload")
+
+        # NO_ASC_UPLOAD=1 exports the signed IPA and still runs upload_symbols.py, skipping only ASC upload.
+        res_no_asc = self.run_release({
+            "NO_UPLOAD": "",
+            "NO_ASC_UPLOAD": "1",
+            "UPLOADER": "asc",
+            "FAKE_ASC_CLI_RECORD": str(self.asc_record),
+            "FAKE_SYMBOLS_RECORD": str(symbols_record),
+        })
+        self.assertEqual(res_no_asc.returncode, 0, res_no_asc.stderr)
+        self.assertTrue(self.record.exists(), "NO_ASC_UPLOAD=1 must export the signed IPA")
+        self.assertTrue(symbols_record.exists(), "NO_ASC_UPLOAD=1 must still run upload_symbols.py")
+        self.assertFalse(self.asc_record.exists(), "NO_ASC_UPLOAD=1 must skip ASC upload")
+
+        # IPA_PATH cannot be combined with NO_ASC_UPLOAD=1 either.
+        ipa = self.root / "Persona.ipa"
+        ipa.write_bytes(b"signed-ipa")
+        res_conflict = self.run_release({
+            "NO_UPLOAD": "",
+            "NO_ASC_UPLOAD": "1",
+            "IPA_PATH": str(ipa),
+            "FAKE_ASC_CLI_RECORD": str(self.asc_record),
+        })
+        self.assertNotEqual(res_conflict.returncode, 0)
+        self.assertIn("IPA_PATH cannot be combined with NO_ASC_UPLOAD=1", res_conflict.stderr)
+
+    def test_uploader_asc_keeps_backward_compatibility_and_passes_asc_timeout(self):
+        result = self.run_release({
+            "NO_UPLOAD": "",
+            "UPLOADER": "asc",
+            "ASC_TIMEOUT": "240s",
+            "FAKE_ASC_CLI_RECORD": str(self.asc_record),
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(self.archive_record.exists())
+        self.assertTrue(self.record.exists())
+        calls = json.loads(self.asc_record.read_text(encoding="utf-8"))
+        self.assertEqual([c["argv"][0] for c in calls], ["check", "builds"])
+        self.assertEqual(calls[1]["ASC_TIMEOUT"], "240s")
+        self.assertEqual(
+            calls[1]["argv"],
+            ["builds", "upload", "--ipa", "build-release/export/Persona.ipa", "--build-number", "202612020001", "--output", "table"],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

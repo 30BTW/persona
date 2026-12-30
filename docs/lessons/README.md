@@ -39,6 +39,7 @@ and keep feature decisions in their module guides. Follow the current guide when
 ## Clients and platforms
 
 - [`ios.md`](ios.md) Apple layouts, gestures, performance, accessibility, localization and watchOS
+- [`ios-asc-upload-recovery.md`](ios-asc-upload-recovery.md) App Store Connect reservation timeouts, persisted IPA artifacts and recovery uploads
 - [`macos.md`](macos.md) Mac behavior, screen sharing, Electron windows and earlier native clients
 - [`extension-stream-apple.md`](extension-stream-apple.md) Apple extension stream reduction, routing and evidence
 - [`android.md`](android.md) Compose, large screens, services, emulators and release builds

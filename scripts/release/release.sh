@@ -2,9 +2,11 @@
 # Archive a Release build (iPhone app with the embedded watch app) and upload it to App Store Connect.
 #
 #   ./scripts/release/release.sh [build-number]            # archive + check + upload
-#   NO_UPLOAD=1 ./scripts/release/release.sh               # archive + check + export only (build-release/export)
+#   NO_UPLOAD=1 ./scripts/release/release.sh               # archive + check + export only (skips dSYM and ASC upload)
+#   NO_ASC_UPLOAD=1 ./scripts/release/release.sh           # archive + check + dSYM upload + export only (skips ASC upload)
 #   NO_PUBLISH=1 ./scripts/release/release.sh              # TestFlight only, no personad at publish.site_url (publish.sh)
 #   UPLOADER=asc ./scripts/release/release.sh              # export the ipa, check it, upload it with asc (asc_cli.py)
+#   IPA_PATH=Persona.ipa ./scripts/release/release.sh [n]  # verify an already-exported signed ipa and upload with asc
 #
 # The App Store Connect API key, bundle id and team come from the config (docs/operations/config.md). Builds into build-release/
 # so it never touches the simulator build. The export re-signs manually with the "Persona App Store" / "Persona Watch
@@ -26,6 +28,28 @@ if [ -n "${PERSONA_RELEASE_SOURCE:-}" ]; then
 fi
 _env=$(python3 scripts/persona_config.py env) || exit $?
 eval "$_env"; unset _env
+# Reuse an already-exported signed IPA without re-running the multi-hour archive and export (#33470).
+if [ -n "${IPA_PATH:-}" ]; then
+  if [ -n "${NO_UPLOAD:-}" ]; then
+    echo "IPA_PATH cannot be combined with NO_UPLOAD=1" >&2
+    exit 1
+  fi
+  if [ -n "${NO_ASC_UPLOAD:-}" ]; then
+    echo "IPA_PATH cannot be combined with NO_ASC_UPLOAD=1" >&2
+    exit 1
+  fi
+  UPLOAD_ARGS=(--ipa "$IPA_PATH" --output table --repo-root "$PWD")
+  if [ -n "${1:-}" ]; then
+    UPLOAD_ARGS+=(--build-number "$1")
+  fi
+  if [ -n "${IPA_METADATA:-}" ]; then
+    UPLOAD_ARGS+=(--metadata "$IPA_METADATA")
+  fi
+  ASC_CLI="${PERSONA_WORKFLOW_TOOLS:+$PERSONA_WORKFLOW_TOOLS/}scripts/release/asc_cli.py"
+  ASC_TIMEOUT="${ASC_TIMEOUT:-180s}" python3 "$ASC_CLI" upload-ipa "${UPLOAD_ARGS[@]}"
+  echo "Exported IPA uploaded. It appears in App Store Connect → TestFlight in ~10–30 min (python3 scripts/release/asc_testflight.py wait 45 ${1:-<build>})."
+  exit 0
+fi
 python3 scripts/persona_config.py xcconfig
 # A TestFlight / App Store build must name the push relay, or a phone that installs it makes every hub without its own
 # APNs key drop its relay and stop pushing (#25892): stop before the archive, and check the archived App below.
@@ -38,10 +62,10 @@ python3 scripts/privacy_check.py
 # fails after a ten-minute archive (a new entitlement invalidates them, docs/operations/release.md "entitlements"). Needs the API key.
 if [ -f "${ASC_KEY_PATH:-}" ]; then python3 scripts/release/asc_signing.py --check >/dev/null; fi
 # Export the ipa and check it like NO_UPLOAD does, then upload it with asc instead of xcodebuild.
-EXPORT_ONLY="${NO_UPLOAD:-}"
+EXPORT_ONLY="${NO_UPLOAD:-${NO_ASC_UPLOAD:-}}"
 if [ "${UPLOADER:-}" = asc ]; then
   # Stop on a missing key now, not after a ten-minute archive.
-  [ -n "${NO_UPLOAD:-}" ] || python3 scripts/release/asc_cli.py check >/dev/null
+  [ -n "${NO_UPLOAD:-}" ] || [ -n "${NO_ASC_UPLOAD:-}" ] || python3 scripts/release/asc_cli.py check >/dev/null
   EXPORT_ONLY=1
 fi
 OUT=build-release
@@ -137,11 +161,11 @@ if [ -n "$EXPORT_ONLY" ]; then
   IPA_DIR=""
   python3 scripts/release/entitlements.py check "$OUT/export/Persona.ipa"
 fi
-if [ -z "${NO_UPLOAD:-}" ] && [ "${UPLOADER:-}" = asc ]; then
-  python3 scripts/release/asc_cli.py builds upload --ipa "$OUT/export/Persona.ipa" --build-number "$BUILD" --output table
+if [ -z "${NO_UPLOAD:-}" ] && [ -z "${NO_ASC_UPLOAD:-}" ] && [ "${UPLOADER:-}" = asc ]; then
+  ASC_TIMEOUT="${ASC_TIMEOUT:-180s}" python3 scripts/release/asc_cli.py builds upload --ipa "$OUT/export/Persona.ipa" --build-number "$BUILD" --output table
 fi
 git tag -f "testflight/$BUILD" >/dev/null 2>&1 || true
-if [ -n "${NO_UPLOAD:-}" ]; then
+if [ -n "${NO_UPLOAD:-}" ] || [ -n "${NO_ASC_UPLOAD:-}" ]; then
   echo "Build $BUILD archived and exported to $OUT/export (not uploaded)."
 else
   echo "Build $BUILD uploaded. It appears in App Store Connect → TestFlight in ~10–30 min (python3 scripts/release/asc_testflight.py wait 45 $BUILD)."
@@ -149,6 +173,6 @@ fi
 
 # The same release of personad for anyone to install (publish.sh, docs/operations/release.md "Publishing personad"), versioned with this
 # build's number. Not with NO_UPLOAD or NO_PUBLISH, nor when the config has no publish.site_url.
-if [ -z "${NO_UPLOAD:-}" ] && [ -z "${NO_PUBLISH:-}" ] && [ -n "${PERSONA_PUBLISH_URL:-}" ]; then
+if [ -z "${NO_UPLOAD:-}" ] && [ -z "${NO_ASC_UPLOAD:-}" ] && [ -z "${NO_PUBLISH:-}" ] && [ -n "${PERSONA_PUBLISH_URL:-}" ]; then
   VERSION="$(git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)-$BUILD" ./scripts/release/publish.sh
 fi

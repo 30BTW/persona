@@ -389,6 +389,20 @@ jobs:
           # Apple stages a separate local clone with --shared for release verification.
           fetch-depth: 0
           persist-credentials: false
+      - name: Check out compatible workflow release tooling
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.merge_commit }}
+          path: .persona-workflow-tools
+          sparse-checkout: scripts
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Stage compatible workflow release tooling outside the source tree
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/persona-workflow-tools"
+          mv .persona-workflow-tools "$RUNNER_TEMP/persona-workflow-tools"
+          printf 'PERSONA_WORKFLOW_TOOLS=%s\n' "$RUNNER_TEMP/persona-workflow-tools" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: release-pr-plan-${{ needs.plan.outputs.pr }}
@@ -507,15 +521,58 @@ jobs:
           meta="${PERSONA_META_WEARABLES:-NO}"
           python3 scripts/ci/apple_release_source.py --source "$GITHUB_WORKSPACE" --destination "$RUNNER_TEMP/apple-release-source" --meta "$meta"
           printf 'PERSONA_RELEASE_SOURCE=%s\n' "$RUNNER_TEMP/apple-release-source" >> "$GITHUB_ENV"
-      - name: Archive, export and upload the formal iPhone/Watch build
+      - name: Archive and export the formal iPhone/Watch IPA
         env:
           RUSTUP_TOOLCHAIN: '1.98.0'
           NO_PUBLISH: '1'
+          NO_ASC_UPLOAD: '1'
+          PLAN_COMMIT: ${{ needs.plan.outputs.commit }}
         run: |
           set -euo pipefail
           build="$(python3 -c 'import json; print(json.load(open("release/plan.json"))["build"])')"
           printf 'PERSONA_TESTFLIGHT_BUILD=%s\n' "$build" >> "$GITHUB_ENV"
-          scripts/release/release.sh "$build"
+          "$PERSONA_WORKFLOW_TOOLS/scripts/release/release.sh" "$build"
+          ipa="$PERSONA_RELEASE_SOURCE/build-release/export/Persona.ipa"
+          test -f "$ipa"
+          stage="$RUNNER_TEMP/ios-exported-ipa"
+          rm -rf "$stage"
+          mkdir -p "$stage"
+          cp "$ipa" "$stage/Persona.ipa"
+          checkout_sha="$(git rev-parse HEAD)"
+          python3 "$PERSONA_WORKFLOW_TOOLS/scripts/release/asc_cli.py" export-metadata \
+            --ipa "$stage/Persona.ipa" \
+            --out "$stage/ipa-export.json" \
+            --build-number "$build" \
+            --source-ref "$PLAN_COMMIT" \
+            --checkout-sha "$checkout_sha" \
+            --source-sha "$GITHUB_SHA" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT"
+          printf 'PERSONA_IPA_PATH=%s\n' "$stage/Persona.ipa" >> "$GITHUB_ENV"
+          printf 'PERSONA_IPA_METADATA=%s\n' "$stage/ipa-export.json" >> "$GITHUB_ENV"
+          printf 'PERSONA_IPA_READY=1\n' >> "$GITHUB_ENV"
+      - name: Persist the exported signed IPA before ASC upload
+        if: always() && !cancelled() && env.PERSONA_IPA_READY == '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-pr-apple-ipa-${{ needs.plan.outputs.pr }}-${{ needs.plan.outputs.commit }}
+          path: |
+            ${{ runner.temp }}/ios-exported-ipa/Persona.ipa
+            ${{ runner.temp }}/ios-exported-ipa/ipa-export.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: Upload the formal iPhone/Watch IPA to TestFlight
+        env:
+          ASC_TIMEOUT: '180s'
+        run: |
+          set -euo pipefail
+          (cd "$PERSONA_RELEASE_SOURCE" && python3 "$PERSONA_WORKFLOW_TOOLS/scripts/release/asc_cli.py" upload-ipa \
+            --repo-root "$PERSONA_RELEASE_SOURCE" \
+            --ipa "$PERSONA_IPA_PATH" \
+            --metadata "$PERSONA_IPA_METADATA" \
+            --build-number "$PERSONA_TESTFLIGHT_BUILD" \
+            --output table)
       - name: Wait for VALID and attach Internal/Friends with Beta App Review
         run: python3 scripts/release/asc_testflight.py wait 45 "$PERSONA_TESTFLIGHT_BUILD"
       - name: Read back TestFlight processing and tester state without resubmitting

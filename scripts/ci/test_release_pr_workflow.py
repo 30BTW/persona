@@ -703,14 +703,22 @@ class ReleaseWorkflowTests(unittest.TestCase):
     def test_ios_testflight_release_workflows_use_xcode_27_for_duo_sdk(self):
         self.assertEqual(self.pr["jobs"]["cli-web"]["runs-on"], "macos-latest")
         cases = (
-            ("release-pr.yml", self.pr["jobs"]["apple"], "Archive, export and upload the formal iPhone/Watch build"),
+            (
+                "release-pr.yml",
+                self.pr["jobs"]["apple"],
+                "Archive and export the formal iPhone/Watch IPA",
+                "Persist the exported signed IPA before ASC upload",
+                "Upload the formal iPhone/Watch IPA to TestFlight",
+            ),
             (
                 "ios-release.yml",
                 self.ios_release["jobs"]["ios-testflight-release"],
-                "Archive, export and upload the formal iPhone/Watch build to TestFlight",
+                "Archive and export the formal iPhone/Watch IPA",
+                "Persist the exported signed IPA before ASC upload",
+                "Upload the signed iPhone/Watch IPA to TestFlight",
             ),
         )
-        for workflow_name, job, archive_step_name in cases:
+        for workflow_name, job, archive_step_name, persist_step_name, upload_step_name in cases:
             with self.subTest(workflow=workflow_name):
                 self.assertEqual(job["runs-on"], "xcode-27")
                 steps = job["steps"]
@@ -718,7 +726,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
                     step for step in steps if step.get("name") == "Select and verify Xcode 27 for native iPhone Duo SDK"
                 )
                 archive_step = next(step for step in steps if step.get("name") == archive_step_name)
+                persist_step = next(step for step in steps if step.get("name") == persist_step_name)
+                upload_step = next(step for step in steps if step.get("name") == upload_step_name)
                 self.assertLess(steps.index(select_step), steps.index(archive_step))
+                self.assertLess(steps.index(archive_step), steps.index(persist_step))
+                self.assertLess(steps.index(persist_step), steps.index(upload_step))
                 script = select_step["run"]
                 self.assertIn("/Applications/Xcode_27.2.app/Contents/Developer", script)
                 self.assertIn("/Applications/Xcode.app/Contents/Developer", script)
@@ -1015,7 +1027,7 @@ else:
         # the run: the upload output is teed into the evidence artifact and
         # merged into ios-testflight.json (#34601).
         steps = self.ios_release["jobs"]["ios-testflight-release"]["steps"]
-        upload = next(s for s in steps if s.get("name") == "Archive, export and upload the formal iPhone/Watch build to TestFlight")
+        upload = next(s for s in steps if s.get("name") == "Upload the signed iPhone/Watch IPA to TestFlight")
         self.assertIn("tee release-evidence/asc-upload.log", upload["run"])
         self.assertIn("pipefail", upload["run"])
         record = next(s for s in steps if s.get("name") == "Record the store verification evidence")
