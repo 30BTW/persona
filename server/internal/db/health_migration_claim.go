@@ -120,8 +120,9 @@ func sameHealthHeads(current map[string]HealthMigrationHead, expected []HealthMi
 // ClaimHealthMigration performs the sole ownership flip. It verifies the stored verification digest and exact current
 // head tuple while holding plugin, space, head, quota, lease and authority locks, then commits CLAIMED, epoch+1, the
 // generation-3 rollback receipt and run state in one short transaction. No converter or network call occurs inside.
+// first says that this call moved the ownership: a replay with the same digest succeeds without it.
 func (d *DB) ClaimHealthMigration(ctx context.Context, migrationID string, epoch int64,
-	verificationDigest [32]byte) (out HealthAuthority, err error) {
+	verificationDigest [32]byte) (out HealthAuthority, first bool, err error) {
 	err = pgx.BeginTxFunc(ctx, d.pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
 		run, heads, err := lockHealthMigrationRunTx(ctx, d, tx, migrationID, epoch, true, true, false)
 		if err != nil {
@@ -189,10 +190,10 @@ func (d *DB) ClaimHealthMigration(ctx context.Context, migrationID string, epoch
 			WHERE migration_id=$1`, migrationID, recovery); err != nil {
 			return err
 		}
-		out.State, out.Epoch = HealthAuthorityClaimed, epoch+1
+		out.State, out.Epoch, first = HealthAuthorityClaimed, epoch+1, true
 		return nil
 	})
-	return out, err
+	return out, first && err == nil, err
 }
 
 func maxHealthWatermark(watermarks map[string]int64) int64 {

@@ -516,6 +516,10 @@ func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, exp
 		return nil, err
 	}
 	defer tx.Rollback(context.WithoutCancel(ctx)) //nolint:errcheck
+	// One page of a long history can take longer than the pool allows a statement.
+	if _, err := tx.Exec(ctx, `SET LOCAL statement_timeout = '0'`); err != nil {
+		return nil, err
+	}
 	var authorityState string
 	var authorityEpoch int64
 	if err := tx.QueryRow(ctx, `SELECT state, epoch FROM health_authority WHERE singleton=1`).
@@ -532,10 +536,6 @@ func (d *DB) readHealthLegacySource(ctx context.Context, expected *[32]byte, exp
 		Watermarks:    map[string]int64{},
 	}
 	if pages != nil {
-		// The converter works on a page while this transaction waits.
-		if _, err := tx.Exec(ctx, `SET LOCAL idle_in_transaction_session_timeout = '0'`); err != nil {
-			return nil, err
-		}
 		if err := pages.readTellOrder(ctx, tx); err != nil {
 			return nil, err
 		}

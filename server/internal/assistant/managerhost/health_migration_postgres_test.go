@@ -11,16 +11,20 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/healthhost"
 )
+
+func TestMain(m *testing.M) { os.Exit(dbtest.Main(m)) }
 
 const (
 	claimTestSpace   = "health-claim-managerhost-0001"
@@ -38,9 +42,9 @@ func (i claimTestTarget) InspectHealthMigrationTarget(context.Context) (healthho
 
 type claimTestDrain struct{}
 
-func (claimTestDrain) DrainLegacyHealth(context.Context) error  { return nil }
-func (claimTestDrain) ResumeLegacyHealth(context.Context) error { return nil }
-func (claimTestDrain) StartClaimedHealth(context.Context) error { return nil }
+func (claimTestDrain) DrainLegacyHealth(context.Context) error          { return nil }
+func (claimTestDrain) ResumeLegacyHealth(context.Context) error         { return nil }
+func (claimTestDrain) StartClaimedHealth(context.Context, string) error { return nil }
 
 // claimTestConverter is the production converter with a fault put behind it.
 type claimTestConverter struct {
@@ -62,7 +66,8 @@ type claimTest struct {
 	target    db.HealthMigrationTarget
 	converter claimTestConverter
 	available int64
-	starts    int // how often the package's program was started
+	starts    int    // how often the package's program was started
+	binary    string // the package's program
 }
 
 func newClaimTest(t *testing.T) *claimTest {
@@ -86,7 +91,7 @@ func newClaimTest(t *testing.T) *claimTest {
 		t.Fatalf("build the Health extension: %v\n%s", err, out)
 	}
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	f := &claimTest{T: t, db: database, available: 1 << 40}
+	f := &claimTest{T: t, db: database, available: 1 << 40, binary: binary}
 	f.exec(`INSERT INTO extension_storage_spaces(id,plugin,extension_key,installed_at,state)
 		VALUES('health-migration-detached-space',NULL,'',NULL,'{}') ON CONFLICT (id) DO NOTHING`)
 	f.exec(`INSERT INTO plugins(id,source,version,manifest,granted,enabled,public_id,package_digest,installed_at,updated_at)
@@ -290,7 +295,7 @@ func TestHealthClaimOfLargeSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify: %v", err)
 	}
-	if _, err := service.Claim(t.Context(), id, healthhost.MigrationVerificationDigest(readback)); err != nil {
+	if _, _, err := service.Claim(t.Context(), id, healthhost.MigrationVerificationDigest(readback)); err != nil {
 		t.Fatalf("claim: %v", err)
 	}
 	f.wantAuthority(db.HealthAuthorityClaimed)
@@ -303,6 +308,155 @@ func TestHealthClaimOfLargeSource(t *testing.T) {
 	}
 	if n := f.count(`SELECT max(octet_length(value_bytes)) FROM extension_records`); n > 96<<10 {
 		t.Fatalf("a record of %d bytes is over the limit", n)
+	}
+}
+
+// The converter works while nothing of the source read is open: with a single connection in the pool, that connection is
+// free during every page.
+func TestHealthClaimConvertsWithoutHoldingAConnection(t *testing.T) {
+	f := newClaimTest(t)
+	f.seed(20, 100, 10)
+	id := f.freeze(f.service())
+	if err := f.db.LimitPoolForTest(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	pages := 0
+	f.converter.fault = func(_ db.HealthLegacyPage, ops []db.HealthMigrationSeedOp) ([]db.HealthMigrationSeedOp, error) {
+		pages++
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		if _, err := f.db.HealthAuthoritySnapshot(ctx); err != nil {
+			return nil, fmt.Errorf("the pool is taken while page %d is converted: %w", pages, err)
+		}
+		return ops, nil
+	}
+	service := f.service()
+	if err := service.Import(t.Context(), id); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	imported := pages
+	if _, err := service.Verify(t.Context(), id); err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if imported == 0 || pages != 2*imported {
+		t.Fatalf("%d pages converted by the import, %d with the verification", imported, pages)
+	}
+}
+
+// A source that is no longer the confirmed one is found before the converter sees any of it.
+func TestHealthClaimConvertsNothingOfAChangedSource(t *testing.T) {
+	f := newClaimTest(t)
+	f.seed(20, 100, 10)
+	id := f.freeze(f.service())
+	f.exec(`UPDATE settings SET value='[]' WHERE key='assistant.tasks'`) // workout evidence, which a freeze does not close
+	pages := 0
+	f.converter.fault = func(_ db.HealthLegacyPage, ops []db.HealthMigrationSeedOp) ([]db.HealthMigrationSeedOp, error) {
+		pages++
+		return ops, nil
+	}
+	if err := f.service().Import(t.Context(), id); !errors.Is(err, db.ErrHealthMigrationConflict) || pages != 0 {
+		t.Fatalf("import of a changed source = %v after %d converted pages", err, pages)
+	}
+}
+
+// hold takes a table lock in a transaction of its own. The channel closes when it has it; release gives it back.
+func (f *claimTest) hold(lock string) (held chan struct{}, release func()) {
+	held, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		_ = f.db.Transaction(f.Context(), func(tx pgx.Tx) error {
+			if _, err := tx.Exec(f.Context(), "LOCK TABLE "+lock); err != nil {
+				return err
+			}
+			close(held)
+			select {
+			case <-done:
+			case <-f.Context().Done():
+			}
+			return nil
+		})
+	}()
+	return held, sync.OnceFunc(func() { close(done) })
+}
+
+// waitsFor returns when someone waits for a lock on table.
+func (f *claimTest) waitsFor(table string) {
+	f.Helper()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for deadline := time.After(20 * time.Second); f.count(`SELECT count(*) FROM pg_locks WHERE NOT granted AND relation='`+table+`'::regclass`) == 0; {
+		select {
+		case <-tick.C:
+		case <-deadline:
+			f.Fatalf("nothing waits for %s", table)
+		}
+	}
+}
+
+// The commit decides. The claim is a success when its caller goes away before it is read back, and when it cannot be read
+// back at all.
+func TestHealthClaimStandsOnceCommitted(t *testing.T) {
+	for name, gone := range map[string]bool{"the caller has gone": true, "it cannot be read back": false} {
+		t.Run(name, func(t *testing.T) {
+			f := newClaimTest(t)
+			f.seed(1, 1, 1)
+			wait := time.Minute
+			if !gone {
+				wait = time.Second
+			}
+			service := f.service(healthhost.WithMigrationDrainTimeout(wait))
+			id := f.freeze(service)
+			if err := service.Import(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+			readback, err := service.Verify(t.Context(), id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The claim stops before its commit until another transaction queues for the ownership, which gets it at the
+			// commit and so holds up the readback.
+			held, commit := f.hold("health_migration_runs IN SHARE MODE")
+			<-held
+			ctx, leave := context.WithCancel(t.Context())
+			defer leave()
+			type result struct {
+				authority db.HealthAuthority
+				first     bool
+				err       error
+			}
+			results := make(chan result, 1)
+			go func() {
+				var r result
+				r.authority, r.first, r.err = service.Claim(ctx, id, healthhost.MigrationVerificationDigest(readback))
+				results <- r
+			}()
+			f.waitsFor("health_migration_runs")
+			held, read := f.hold("health_authority IN ACCESS EXCLUSIVE MODE")
+			defer read()
+			f.waitsFor("health_authority")
+			commit()
+			<-held
+			f.waitsFor("health_authority")
+			var r result
+			if gone {
+				leave()
+				select {
+				case r = <-results:
+				case <-time.After(300 * time.Millisecond): // long enough for a canceled read to come back
+					read()
+					r = <-results
+				}
+			} else {
+				r = <-results
+			}
+			if r.err != nil || !r.first || r.authority.State != db.HealthAuthorityClaimed || r.authority.Epoch != 3 { // frozen as 2
+				t.Fatalf("claim = %+v, first=%v, %v", r.authority, r.first, r.err)
+			}
+			if read := r.authority.Target.SpaceID != ""; read != gone {
+				t.Fatalf("read back: %v, want %v", read, gone)
+			}
+			read()
+			f.wantAuthority(db.HealthAuthorityClaimed)
+		})
 	}
 }
 
@@ -518,7 +672,7 @@ func TestHealthClaimOfEmptySource(t *testing.T) {
 		t.Fatalf("verify: %+v, %v", readback, err)
 	}
 	for range 2 {
-		authority, err := service.Claim(t.Context(), id, healthhost.MigrationVerificationDigest(readback))
+		authority, _, err := service.Claim(t.Context(), id, healthhost.MigrationVerificationDigest(readback))
 		if err != nil || authority.State != db.HealthAuthorityClaimed || authority.Epoch != 3 {
 			t.Fatalf("claim: %+v, %v", authority, err)
 		}

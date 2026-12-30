@@ -11,6 +11,7 @@ type HealthMigrationInstallation struct {
 	ContributionsComplete bool                  `json:"contributions_complete"`
 	ConverterSupported    bool                  `json:"converter_supported"`
 	Problem               string                `json:"problem,omitempty"`
+	Development           bool                  `json:"-"` // built locally: it works without a claim
 }
 
 // HealthMigrationBackupEvidence proves a protected, recoverable backup without carrying its path or credentials.

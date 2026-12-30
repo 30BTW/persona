@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -266,6 +267,27 @@ func hasEnvKey(env []string, key string) bool {
 		}
 	}
 	return false
+}
+
+// ErrExtensionOff is an extension, or the module it supplies, that is switched off.
+var ErrExtensionOff = errors.New("the extension is switched off")
+
+// StartExtension restarts id once, for who, and waits for its program: nil when it is up, ctx's error when that ends
+// first, and why it failed otherwise.
+func (h *Manager) StartExtension(ctx context.Context, id, who string) error {
+	p := h.extensions.reg.SnapshotExact(id)
+	if p != nil && !(p.Record.Enabled && h.claimedModuleContributes(id)) {
+		return ErrExtensionOff
+	}
+	if err := h.extensions.restart(ctx, p, who); err != nil {
+		return err
+	}
+	hp := h.extensions.runtimeAt(id)
+	if hp == nil || hp.proc == nil {
+		return host.ErrNotRunning
+	}
+	defer hp.proc.Hold()() // also one that starts only when something needs it
+	return hp.proc.Wait(ctx)
 }
 
 // restart stops and starts an enabled extension immediately, clearing any OOM/crash backoff or circuit-breaker pause.

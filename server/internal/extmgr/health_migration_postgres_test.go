@@ -66,7 +66,7 @@ func (d *e2eDrain) ResumeLegacyHealth(context.Context) error {
 	d.mu.Unlock()
 	return nil
 }
-func (d *e2eDrain) StartClaimedHealth(context.Context) error {
+func (d *e2eDrain) StartClaimedHealth(context.Context, string) error {
 	d.mu.Lock()
 	d.started++
 	d.mu.Unlock()
@@ -477,15 +477,15 @@ func TestHealthMigrationRealPluginCrashResumeVerifyClaimAndSeq(t *testing.T) {
 		}
 	}
 	verificationDigest := healthhost.MigrationVerificationDigest(readback)
-	if _, err := service2.Claim(f.ctx, migrationID, verificationDigest); err != nil {
-		t.Fatalf("claim: %v", err)
+	if _, first, err := service2.Claim(f.ctx, migrationID, verificationDigest); err != nil || !first {
+		t.Fatalf("claim: first=%v, %v", first, err)
 	}
 	authority, err := f.database.HealthAuthoritySnapshot(f.ctx)
 	if err != nil || authority.State == db.HealthAuthorityClaimed && authority.Target.SpaceID != e2eSpaceID {
 		t.Fatalf("authority = %+v, %v", authority, err)
 	}
-	if f.drain.started != 1 {
-		t.Fatalf("claimed runtime starts = %d", f.drain.started)
+	if guidance := service2.StartClaimed(f.ctx, "owner"); guidance != nil || f.drain.started != 1 {
+		t.Fatalf("claimed runtime starts = %d, guidance %v", f.drain.started, guidance)
 	}
 
 	// Bind a normal run and commit through the ordinary public RecordStore path.
@@ -750,7 +750,7 @@ func reinstalledHealth(t *testing.T, enabled bool, previousCollections []string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Claim(f.ctx, id, healthhost.MigrationVerificationDigest(verified)); err != nil {
+	if _, _, err := service.Claim(f.ctx, id, healthhost.MigrationVerificationDigest(verified)); err != nil {
 		t.Fatal(err)
 	}
 	space.Reinstall(t, old, &row)

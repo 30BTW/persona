@@ -167,6 +167,8 @@ export interface HealthClaimExecuteResponse {
   epoch?: number;
   migration_id?: string;
   warning?: string;
+  /** What is left to know about the extension's program after a committed takeover. */
+  guidance?: string[];
 }
 
 export interface HealthClaimAbortResponse {

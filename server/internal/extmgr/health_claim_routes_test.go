@@ -84,7 +84,7 @@ func (s *fakeClaimMigrationService) Verify(context.Context, string) (*db.HealthM
 	return s.verifyReadback, s.verifyErr
 }
 
-func (s *fakeClaimMigrationService) Claim(context.Context, string, [32]byte) (db.HealthAuthority, error) {
+func (s *fakeClaimMigrationService) Claim(context.Context, string, [32]byte) (db.HealthAuthority, bool, error) {
 	s.claims++
 	if s.claimErr == nil {
 		s.policy.ownership.State = modapi.ModuleOwnershipClaimed
@@ -92,8 +92,10 @@ func (s *fakeClaimMigrationService) Claim(context.Context, string, [32]byte) (db
 	if s.currentRun != nil {
 		s.currentRun.Phase = db.HealthMigrationClaimed
 	}
-	return s.claimAuthority, s.claimErr
+	return s.claimAuthority, s.claimErr == nil, s.claimErr
 }
+
+func (s *fakeClaimMigrationService) StartClaimed(context.Context, string) []string { return nil }
 
 func (s *fakeClaimMigrationService) Resume(_ context.Context, migrationID string) (*db.HealthMigrationRun, error) {
 	s.lastMigrationID = migrationID
@@ -195,9 +197,7 @@ func newHealthClaimRouteTest(t *testing.T, state string, recordMutations ...func
 		},
 		verifyReadback: &db.HealthMigrationVerificationReadback{RecordCount: 42},
 		claimAuthority: db.HealthAuthority{
-			State: modapi.ModuleOwnershipClaimed,
-			Epoch: policy.ownership.Epoch + 1,
-		},
+			State: modapi.ModuleOwnershipClaimed, Epoch: policy.ownership.Epoch + 1},
 		recovery: db.HealthMigrationRecoveryManifest{
 			MigrationID: "hm4_test_run", Phase: "VERIFIED", AllowedDirections: []string{"abort_or_claim"},
 		},

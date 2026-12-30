@@ -39,7 +39,7 @@ func (h *Manager) InspectClaimedMigrationTarget(ctx context.Context, contract mo
 	if p == nil || p.Full == nil {
 		return out, fmt.Errorf("claimed module %s is not installed", contract.ID)
 	}
-	out.Problem = p.Problem
+	out.Problem, out.Development = p.Problem, moduleslot.DevelopmentPackage(contract, p.Record)
 	out.Official = h.installedOfficialPackage(ctx, p.Record)
 	out.Signed = out.Official
 	out.Remote = p.Record.Remote != nil

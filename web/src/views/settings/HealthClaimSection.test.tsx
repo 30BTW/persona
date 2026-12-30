@@ -9,6 +9,7 @@ import type { HubExtensionDetail } from "../../lib/extensions";
 import type { HealthClaimView, HealthMigrationPreflightReport } from "../../lib/health-claim";
 import { resetManagerChoice } from "../../lib/manager-choice";
 import { setRoster } from "../../lib/managers";
+import { toast } from "../../ui/atoms";
 
 vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), toast: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -210,6 +211,7 @@ function claimRequests() {
 beforeEach(() => {
   setPairedToken("synthetic-health-claim-token");
   detail = OFFICIAL_HEALTH;
+  vi.mocked(toast).mockClear();
   requests = [];
   statusResponse = { status: 200, body: BASE_LEGACY_VIEW };
   preflightResponse = { status: 200, body: { ...BASE_LEGACY_VIEW, preflight: makePreflight() } };
@@ -365,15 +367,19 @@ describe("HealthClaimSection", () => {
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="health-claim-abort-open-btn"]')!.click());
     await flush();
     statusResponse = { status: 200, body: { ...BASE_LEGACY_VIEW, epoch: 5 } };
+    abortResponse = { status: 200, body: { ok: true, recovery: FROZEN_VIEW.recovery, guidance: ["restore_legacy_module", "retry_from_new_preflight"] } };
     await act(async () => document.querySelector<HTMLButtonElement>('[data-testid="health-claim-abort-confirm-btn"]')!.click());
     await flush();
 
     expect(claimRequests().some((r) => r.method === "POST" && r.url.includes("/abort"))).toBe(true);
     expect(claimDisclosureButton()).toBeNull();
+    // What the hidden section would have said is in the notice.
+    expect(toast).toHaveBeenCalledExactlyOnceWith("已中止迁移，记录都已保留 · 已有记录已恢复可用。在此扩展接管之前，健康功能仍然停用。", "ok");
   });
 
   it("allows resuming a FROZEN migration while official health is disabled", async () => {
     statusResponse = { status: 200, body: FROZEN_VIEW };
+    resumeResponse = { status: 200, body: { ok: true, claim: CLAIMED_VIEW, guidance: ["extension_off"] } };
     renderDetail({ ...OFFICIAL_HEALTH, enabled: false });
     await flush();
 
@@ -382,6 +388,7 @@ describe("HealthClaimSection", () => {
     const resumeReq = claimRequests().find((r) => r.method === "POST" && r.url.includes("/resume"))!;
     expect(resumeReq.body).toEqual({ migration_id: "hm4_paused_run_99" });
     expect(claimDisclosureButton()).toBeNull();
+    expect(toast).toHaveBeenCalledExactlyOnceWith("迁移已续跑并完成接管 · Health 扩展已关闭，打开后即可使用。", "ok");
   });
 
   it.each([
@@ -630,6 +637,57 @@ describe("HealthClaimSection", () => {
     const resumeReq = claimRequests().find((r) => r.method === "POST" && r.url.includes("/resume"))!;
     expect(resumeReq.body).toEqual({ migration_id: "hm4_paused_run_99" });
     expect(host.querySelector('[data-health-claim-state="CLAIMED"]')).not.toBeNull();
+  });
+
+  it.each([
+    { guidance: ["extension_starting"], says: "Health 扩展正在启动" },
+    { guidance: ["extension_start_failed"], says: "Health 扩展没有启动成功，可以到扩展页重启" },
+    { guidance: ["extension_off"], says: "Health 扩展已关闭" },
+    { guidance: null, says: "" },
+  ])("shows a finished takeover as done, with the program's state beside it: $guidance", async ({ guidance, says }) => {
+    statusResponse = { status: 200, body: FROZEN_VIEW };
+    resumeResponse = { status: 200, body: { ok: true, claim: CLAIMED_VIEW, guidance } };
+    renderDetail(OFFICIAL_HEALTH);
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="health-claim-resume-btn"]')!.click());
+    await flush();
+    expect(host.querySelector("[data-health-claim-claimed]")?.textContent).toContain("正式接管");
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(toast).toHaveBeenCalledExactlyOnceWith("迁移已续跑并完成接管", "ok");
+    const note = host.querySelector("[data-health-claim-guidance]");
+    if (says) expect(note?.textContent).toContain(says);
+    else expect(note).toBeNull();
+  });
+
+  it("offers the reconnect alone after a reinstall and forgets the earlier program advice", async () => {
+    const reconnect = { source: BASE_TARGET.space_id, request_id: "restore-same-version" };
+    statusResponse = { status: 200, body: FROZEN_VIEW };
+    resumeResponse = { status: 200, body: { ok: true, claim: { ...CLAIMED_VIEW, reconnect }, guidance: ["extension_start_failed"] } };
+    renderDetail(OFFICIAL_HEALTH);
+    await flush();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="health-claim-resume-btn"]')!.click());
+    await flush();
+    expect(claimDisclosureButton()?.textContent).toContain("需要接回");
+    expect(host.querySelector("[data-health-claim-guidance]")).toBeNull();
+    expect(host.querySelector("[data-health-claim-claimed]")).toBeNull();
+
+    statusResponse.body = CLAIMED_VIEW;
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="health-reconnect"]')!.click());
+    await flush();
+    expect(host.querySelector("[data-health-claim-claimed]")).not.toBeNull();
+    expect(host.querySelector("[data-health-claim-guidance]")).toBeNull();
+  });
+
+  it("shows only why a reconnect is unsafe when a stale page resumes a takeover finished elsewhere", async () => {
+    statusResponse = { status: 200, body: FROZEN_VIEW };
+    resumeResponse = { status: 409, body: { error: "already claimed", code: "health_claim_failed", guidance: ["repair_current_installation"] } };
+    renderDetail(OFFICIAL_HEALTH);
+    await flush();
+    statusResponse = { status: 200, body: { ...CLAIMED_VIEW, reconnect_blocker: "Check your backup." } };
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="health-claim-resume-btn"]')!.click());
+    await flush();
+    expect(host.textContent).toContain("Check your backup.");
+    expect(host.querySelector("[data-health-claim-guidance]")).toBeNull();
   });
 
   it("confirms and executes abort from FROZEN back to LEGACY", async () => {

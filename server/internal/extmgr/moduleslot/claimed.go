@@ -42,6 +42,13 @@ func MatchesPackage(p *extension.Extension, official bool,
 		GrantsComplete(p, contract) && ContributionsComplete(p.Full, contract)
 }
 
+// DevelopmentPackage reports a locally built development/test package, which has no market origin and may retain ordinary
+// extension behavior. Any market-origin package is a possible takeover target and stays isolated until an explicit claim,
+// including when the current market cannot be read; provenance failure must not fail open.
+func DevelopmentPackage(contract modapi.ClaimedModuleContract, record extension.Record) bool {
+	return contract.AllowUnclaimedDevelopment && record.Origin == "" && record.MarketKey == ""
+}
+
 // GrantsComplete checks a loaded installation against its own approved manifest
 // and the host's required collections. Extra grants are allowed.
 func GrantsComplete(p *extension.Extension, contract modapi.ClaimedModuleContract) bool {

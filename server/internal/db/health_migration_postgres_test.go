@@ -224,9 +224,15 @@ func TestHealthMigrationSeedCrashResumeVerifyAndClaim(t *testing.T) {
 		[32]byte{4}, readback.Heads, true); err != nil {
 		t.Fatalf("save verification: %v", err)
 	}
-	claimed, err := f.db.ClaimHealthMigration(f.ctx, migrationID, f.epoch, [32]byte{4})
-	if err != nil {
-		t.Fatalf("claim: %v", err)
+	claimed, moved, err := f.db.ClaimHealthMigration(f.ctx, migrationID, f.epoch, [32]byte{4})
+	if err != nil || !moved {
+		t.Fatalf("claim: first=%v, %v", moved, err)
+	}
+	if again, first, err := f.db.ClaimHealthMigration(f.ctx, migrationID, f.epoch, [32]byte{4}); err != nil || first || again.Epoch != claimed.Epoch {
+		t.Fatalf("the same claim again = %+v, first=%v, %v", again, first, err)
+	}
+	if _, first, err := f.db.ClaimHealthMigration(f.ctx, migrationID, f.epoch, [32]byte{5}); !errors.Is(err, ErrHealthMigrationConflict) || first {
+		t.Fatalf("a claim with another digest: first=%v, %v", first, err)
 	}
 	if claimed.State != HealthAuthorityClaimed || claimed.Epoch != f.epoch+1 {
 		t.Fatalf("claimed = %+v", claimed)
@@ -593,12 +599,33 @@ func TestHealthMigrationSnapshotKeysetAcrossAllTables(t *testing.T) {
 }
 
 func (f *healthMigrationFixture) walk(digest [32]byte) (*HealthLegacySource, []HealthLegacyPage, error) {
-	var pages []HealthLegacyPage
-	source, err := f.db.WalkHealthLegacy(f.ctx, f.epoch, digest, "health", f.water, func(page HealthLegacyPage) error {
-		pages = append(pages, page)
-		return nil
-	})
-	return source, pages, err
+	return f.db.ReadHealthLegacyPages(f.ctx, f.epoch, digest, "health", f.water)
+}
+
+// The read of a long history is not cut off by the time the pool allows a statement: a row that reports the setting says
+// so from inside the read.
+func TestHealthLegacyReadHasNoStatementTimeout(t *testing.T) {
+	d, err := Open(t.Context(), migratedDatabase(t, AllSets), AllSets, WithStatementTimeout(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	enableHealthAuthorityForTest(t, d)
+	if _, err := d.pool.Exec(t.Context(), `ALTER TABLE health_strength_exercises RENAME TO replaced;
+		CREATE VIEW health_strength_exercises AS SELECT '00000000-0000-4000-8000-000000000001'::uuid AS id,
+			'timeout ' || current_setting('statement_timeout') AS name`); err != nil {
+		t.Fatal(err)
+	}
+	f := &healthMigrationFixture{db: d, ctx: t.Context(), epoch: 1}
+	f.freeze(t)
+	source, err := d.SnapshotHealthLegacySource(t.Context(), f.epoch, f.water)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, pages, err := f.walk(source.Digest) // the digest covers the row, so both reads saw the same setting
+	if err != nil || len(pages) == 0 || !strings.Contains(string(pages[0].Rows), `"timeout 0"`) {
+		t.Fatalf("pages = %s, %v", pages, err)
+	}
 }
 
 func setHealthMigrationSetting(t *testing.T, f *healthMigrationFixture, key, value string) {

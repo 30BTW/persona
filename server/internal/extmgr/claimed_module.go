@@ -230,10 +230,7 @@ func (h *Manager) moduleCallAllowed(ctx context.Context, p *extension.Extension,
 	}
 	contract := policy.Contract()
 	if authority.State == modapi.ModuleOwnershipLegacy {
-		// A locally built development/test package has no market origin and may retain ordinary extension behavior.
-		// Any market-origin package is a possible takeover target and stays isolated until an explicit claim,
-		// including when the current market cannot be read; provenance failure must not fail open.
-		return contract.AllowUnclaimedDevelopment && p.Record.Origin == "" && p.Record.MarketKey == ""
+		return moduleslot.DevelopmentPackage(contract, p.Record)
 	}
 	if authority.State != modapi.ModuleOwnershipClaimed {
 		return false

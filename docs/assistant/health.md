@@ -511,8 +511,8 @@ hub's database only. The built-in Health archive remains read-only after the cla
 
 ### How a claim moves the data
 
-The Manager reads the frozen tables in pages of about 4 MiB (`db.WalkHealthLegacy`) and the installed package converts
-one page at a time in its isolated process, so the size of a history is not bounded by a protocol frame. A page stands
+The Manager reads the frozen tables into pages of about 4 MiB (`db.ReadHealthLegacyPages`), checks the digest and ends
+the transaction. Then the installed package converts one page at a time in its isolated process, so the size of a history is not bounded by a protocol frame. A page stands
 on its own: it repeats the sources, devices or sets its rows refer to, and the Manager keeps one copy of a record that
 several pages produce. A workout report that does not fit one record is stored in `devices_workout_parts`, as an
 uploaded report is, after insignificant spaces and HTML escapes are taken out. One that is still over the 1 MiB the
@@ -541,6 +541,31 @@ Going on needs the confirmed installation, unchanged. An undo does not: switchin
 replacing its package does not stand in its way. It needs proof that the records are its own: the writer lease, the frozen
 epoch, the migration id, the storage space of that installation, no ordinary write, and the count and digest of what was
 imported. An extension that was removed during a freeze under an older release is not restored by itself.
+
+Once a storage space is frozen, or has been part of any takeover, even an undone one, it takes no ordinary write until a
+claim (`checkHealthMigrationWriteFenceTx` in `server/internal/db/health_migration.go`). A program writes there when it
+starts. One that was running before the freeze goes on, drained. One that is started again during the freeze, or after an
+undo, fails and is given up on after a few tries. So a committed claim turns the module's switch on and then starts the
+program once. The request whose transaction moved the ownership does that. Another request that finishes the same
+takeover succeeds and starts nothing, and one that fails starts nothing.
+
+The answer is a success as soon as the owner has changed. The ownership is read back once, also when the caller has gone,
+and only one that does not match is an error. What is left to know about the program is told in `guidance`, which the
+claim, its resume and the undo all carry. While the extension is switched off its page shows no takeover section, so the
+notice of the finished step says it.
+
+When the claimed extension was installed again, the page asks to reconnect the records first and leaves that guidance out,
+as a program without its records cannot work. Reconnecting forgets it: the restore starts the program itself.
+
+| `guidance` code | Meaning |
+| --- | --- |
+| `extension_starting` | not up yet when the wait of 45 seconds ended |
+| `extension_start_failed` | did not start, or did not take up its work after an undo; restart it on its page |
+| `extension_off` | the extension or its module is switched off |
+| `restore_legacy_module` | undone; the official package records nothing until a claim |
+
+An undo starts nothing and only tells a program that runs to go on. A development package, built locally and from no market,
+works without a claim, so `restore_legacy_module` is not said of it.
 
 ## Water and protein
 

@@ -31,17 +31,7 @@ func TestHealthPagesStandOnTheirOwn(t *testing.T) {
 		}
 		var pages []page
 		var sizes []int
-		w := &healthPageWriter{referenced: map[string][]json.RawMessage{}, emit: func(p HealthLegacyPage) error {
-			var decoded page
-			if err := json.Unmarshal(p.Rows, &decoded); err != nil {
-				return err
-			}
-			if p.Domain != "archive" || !decoded.Partial {
-				return fmt.Errorf("page %s partial=%v", p.Domain, decoded.Partial)
-			}
-			pages, sizes = append(pages, decoded), append(sizes, len(p.Rows))
-			return nil
-		}}
+		w := &healthPageWriter{referenced: map[string][]json.RawMessage{}}
 		send := func(spec healthSourceTable, rows []string) {
 			for _, row := range rows {
 				if err := w.row(spec, json.RawMessage(row)); err != nil {
@@ -51,12 +41,20 @@ func TestHealthPagesStandOnTheirOwn(t *testing.T) {
 			if err := w.flush(); err != nil {
 				t.Fatal(err)
 			}
+			pages, sizes = nil, nil
+			for _, p := range w.pages {
+				var decoded page
+				if err := json.Unmarshal(p.Rows, &decoded); err != nil || p.Domain != "archive" || !decoded.Partial {
+					t.Fatalf("page %s partial=%v, %v", p.Domain, decoded.Partial, err)
+				}
+				pages, sizes = append(pages, decoded), append(sizes, len(p.Rows))
+			}
+			w.pages = nil
 		}
 		send(table("health_archive_sources"), []string{`{"id":1}`, `{"id":2}`, `{"id":3}`})
 		if len(pages) != 1 || len(pages[0].Sources) != 3 {
 			t.Fatalf("source pages = %+v", pages)
 		}
-		pages, sizes = nil, nil
 
 		var rows, want []string
 		for i := range rapid.IntRange(0, 12).Draw(t, "samples") {

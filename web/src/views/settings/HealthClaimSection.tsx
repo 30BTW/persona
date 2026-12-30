@@ -249,6 +249,10 @@ export function HealthClaimSection({
     setBackupDirty(true);
   };
 
+  // While the extension is off the section goes away with the last step, so the toast carries the first thing left to know.
+  const toastDone = (text: string, codes?: string[] | null) =>
+    toast(disabled && codes?.length ? `${text} · ${healthClaimGuidanceLabel(codes[0])}` : text, "ok");
+
   const runPreflight = async () => {
     if (offline || actionBusy) return;
     setActionBusy("preflight");
@@ -304,6 +308,7 @@ export function HealthClaimSection({
       } else {
         await refreshStatus();
       }
+      if (result.guidance?.length) setFailureRecovery({ guidance: result.guidance });
       toast(t("settings-extensions.health_claim_completed_toast"), "ok");
       onChanged?.();
     } catch (error) {
@@ -333,7 +338,8 @@ export function HealthClaimSection({
       } else {
         await refreshStatus();
       }
-      toast(t("settings-extensions.health_claim_resumed_toast"), "ok");
+      if (result.guidance?.length) setFailureRecovery({ guidance: result.guidance });
+      toastDone(t("settings-extensions.health_claim_resumed_toast"), result.guidance);
       onChanged?.();
     } catch (error) {
       if (!isAbort(error)) {
@@ -358,7 +364,7 @@ export function HealthClaimSection({
       setAbortOpen(false);
       setFailureRecovery({ recovery: res.recovery, guidance: res.guidance });
       setActionNotice(t("settings-extensions.health_claim_aborted_notice"));
-      toast(t("settings-extensions.health_claim_aborted_toast"), "ok");
+      toastDone(t("settings-extensions.health_claim_aborted_toast"), res.guidance);
       await refreshStatus();
       onChanged?.();
     } catch (error) {
@@ -393,6 +399,8 @@ export function HealthClaimSection({
     if (!reconnect || actionBusy || offline) return;
     setActionBusy("reconnect");
     setActionError("");
+    setActionNotice("");
+    setFailureRecovery(null);
     try {
       await reconnectHealthRecords(detail.id, reconnect, client);
       await refreshStatus();
@@ -836,12 +844,15 @@ export function HealthClaimSection({
             </div>
           )}
 
-          {/* Failure guidance in non-FROZEN states (e.g. failed execute before status transition) */}
-          {state !== "FROZEN" && failureRecovery && guidance.length > 0 && (
+          {/* Guidance in non-FROZEN states: after a failed execute, or beside a finished takeover whose program is not up.
+              A needed reconnect comes first: until it is done, earlier advice does not help. */}
+          {state !== "FROZEN" && !needsReconnect && failureRecovery && guidance.length > 0 && (
             <div className="flex flex-col gap-1.5 px-4 py-3" data-health-claim-guidance>
-              <div className="text-label font-medium text-ink">
-                {t("settings-extensions.health_claim_recovery_heading")}
-              </div>
+              {state !== "CLAIMED" && (
+                <div className="text-label font-medium text-ink">
+                  {t("settings-extensions.health_claim_recovery_heading")}
+                </div>
+              )}
               <ul className="flex flex-col gap-1">
                 {guidance.map((code) => (
                   <li key={code} className="flex items-start gap-2 text-label leading-snug text-ink-2">

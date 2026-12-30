@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -95,9 +96,22 @@ type MigrationRecordOp = db.HealthMigrationSeedOp
 // background rounds, wait for already admitted work and reconcile uncertain outbound results before FROZEN.
 type MigrationDrain interface {
 	DrainLegacyHealth(context.Context) error
+	// ResumeLegacyHealth lets a drained program work again. None that runs is no failure.
 	ResumeLegacyHealth(context.Context) error
-	StartClaimedHealth(context.Context) error
+	// StartClaimedHealth starts the program anew, once and for who, and waits until ctx ends for it to be up.
+	StartClaimedHealth(ctx context.Context, who string) error
 }
+
+// What the owner reads about the program after a claim or an undo that is committed, as guidance codes.
+const (
+	guidanceStarting      = "extension_starting"
+	guidanceStartFailed   = "extension_start_failed"
+	guidanceOff           = "extension_off"
+	guidanceNeedsTakeover = "restore_legacy_module"
+)
+
+// ErrMigrationProgramOff is a program that was not started because the owner has it switched off.
+var ErrMigrationProgramOff = errors.New("the health extension is switched off")
 
 type migrationConfig struct {
 	managerID     string
@@ -515,8 +529,9 @@ type migrationPlan struct {
 	manifest json.RawMessage
 }
 
-// convertPlan reads the frozen source page by page and orders what the converter makes of it. Pages repeat the rows
-// their own rows refer to, so the same record can come more than once; two different values for one key are an error.
+// convertPlan reads the frozen source and then, with no transaction open, converts it page by page and orders the result.
+// Pages repeat the rows their own rows refer to, so the same record can come more than once; two different values for one
+// key are an error.
 func (s *MigrationService) convertPlan(ctx context.Context, run *db.HealthMigrationRun) (migrationPlan, error) {
 	var plan migrationPlan
 	water, err := s.legacyWaterState(ctx)
@@ -526,20 +541,23 @@ func (s *MigrationService) convertPlan(ctx context.Context, run *db.HealthMigrat
 	if s.cfg.converter == nil {
 		return plan, errors.New("health migration converter is unavailable")
 	}
-	var all []plannedMigrationOp
-	source, err := s.cfg.store.WalkHealthLegacy(ctx, run.Epoch, run.SnapshotDigest, run.Target.InstallationID, water,
-		func(page db.HealthLegacyPage) error {
-			ops, err := s.cfg.converter.ConvertHealthLegacy(ctx, run.Target, page)
-			if err != nil {
-				return err
-			}
-			for _, op := range ops {
-				all = append(all, plannedMigrationOp{domain: page.Domain, op: op})
-			}
-			return nil
-		})
+	source, pages, err := s.cfg.store.ReadHealthLegacyPages(ctx, run.Epoch, run.SnapshotDigest, run.Target.InstallationID, water)
 	if err != nil {
 		return plan, err
+	}
+	var all []plannedMigrationOp
+	for i, page := range pages {
+		if err := ctx.Err(); err != nil {
+			return plan, err
+		}
+		pages[i] = db.HealthLegacyPage{} // a converted page is not kept
+		ops, err := s.cfg.converter.ConvertHealthLegacy(ctx, run.Target, page)
+		if err != nil {
+			return plan, err
+		}
+		for _, op := range ops {
+			all = append(all, plannedMigrationOp{domain: page.Domain, op: op})
+		}
 	}
 	sort.Slice(all, func(i, j int) bool {
 		if all[i].op.Collection != all[j].op.Collection {
@@ -724,37 +742,55 @@ func (s *MigrationService) Verify(ctx context.Context, migrationID string) (*db.
 	return readback, nil
 }
 
-// Claim atomically flips ownership and then starts the exact trusted runtime outside the database transaction. A
-// startup failure after commit leaves CLAIMED intact; it never restores LEGACY or attempts reverse sync.
-func (s *MigrationService) Claim(ctx context.Context, migrationID string, verificationDigest [32]byte) (db.HealthAuthority, error) {
+// Claim atomically flips ownership. first says that this call did: another request may have finished the same migration
+// before it, and then only that one starts the program (StartClaimed). An error means that the claim is not known to be
+// committed for this target. A committed one is read back even when the caller has gone, and stands when it cannot be read.
+func (s *MigrationService) Claim(ctx context.Context, migrationID string, verificationDigest [32]byte) (_ db.HealthAuthority, first bool, _ error) {
 	defer s.closeConverter()
 	if err := s.requireTrigger(); err != nil {
-		return db.HealthAuthority{}, err
+		return db.HealthAuthority{}, false, err
 	}
 	run, err := s.cfg.store.HealthMigrationRun(ctx, migrationID)
 	if err != nil {
-		return db.HealthAuthority{}, err
+		return db.HealthAuthority{}, false, err
 	}
-	claimed, err := s.cfg.store.ClaimHealthMigration(ctx, migrationID, run.Epoch, verificationDigest)
+	claimed, first, err := s.cfg.store.ClaimHealthMigration(ctx, migrationID, run.Epoch, verificationDigest)
 	if err != nil {
-		return claimed, err
+		return claimed, false, err
 	}
-	authority, err := s.cfg.store.HealthAuthoritySnapshot(ctx)
+	readCtx, cancel := s.drainContext(context.WithoutCancel(ctx))
+	defer cancel()
+	authority, err := s.cfg.store.HealthAuthoritySnapshot(readCtx)
 	if err != nil {
-		return claimed, err
+		return claimed, first, nil
 	}
 	if authority.State != db.HealthAuthorityClaimed || authority.Epoch != run.Epoch+1 ||
 		authority.Target.SpaceID != run.Target.SpaceID {
-		return claimed, fmt.Errorf("health claim readback did not match committed target")
+		return claimed, false, fmt.Errorf("health claim readback did not match committed target")
 	}
-	if s.cfg.drain != nil {
-		startCtx, cancel := s.drainContext(ctx)
-		defer cancel()
-		if err := s.cfg.drain.StartClaimedHealth(startCtx); err != nil {
-			return authority, fmt.Errorf("health claimed but runtime start needs repair: %w", err)
-		}
+	return authority, first, nil
+}
+
+// StartClaimed starts the program of a committed claim once, for who. One that ran is still drained. One that was started
+// again during the freeze, or after an earlier takeover was undone, failed: its space takes no write until the claim, not
+// even that of a start, and it may have been given up on. The answer says what is left when the program is not up: the
+// claim stands whatever becomes of it.
+func (s *MigrationService) StartClaimed(ctx context.Context, who string) (guidance []string) {
+	if s.cfg.drain == nil {
+		return nil
 	}
-	return authority, nil
+	startCtx, cancel := s.drainContext(ctx)
+	defer cancel()
+	switch err := s.cfg.drain.StartClaimedHealth(startCtx, who); {
+	case err == nil:
+		return nil
+	case errors.Is(err, ErrMigrationProgramOff):
+		return []string{guidanceOff}
+	case errors.Is(err, context.DeadlineExceeded):
+		return []string{guidanceStarting}
+	default:
+		return []string{guidanceStartFailed}
+	}
 }
 
 // Resume validates the durable interrupted attempt against the current authority and installation before the owner
@@ -897,12 +933,34 @@ func (s *MigrationService) Abort(ctx context.Context, migrationID string) (db.He
 	if err != nil {
 		return manifest, err
 	}
-	if s.cfg.drain != nil {
-		if err := s.cfg.drain.ResumeLegacyHealth(context.WithoutCancel(ctx)); err != nil {
-			return manifest, fmt.Errorf("health authority restored but legacy runtime resume failed: %w", err)
-		}
-	}
+	s.resumeUndone(ctx, &manifest)
 	return manifest, nil
+}
+
+// resumeUndone lets a program that runs work again after a committed undo and says in manifest what is left to know. The
+// official package commits no record without a claim, so Health stays off with it, running or not.
+func (s *MigrationService) resumeUndone(ctx context.Context, manifest *db.HealthMigrationRecoveryManifest) {
+	if s.cfg.drain == nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	directions := slices.DeleteFunc(manifest.AllowedDirections, func(code string) bool { return code == guidanceNeedsTakeover })
+	if !s.developmentPackage(ctx) {
+		directions = append([]string{guidanceNeedsTakeover}, directions...)
+	}
+	if err := s.cfg.drain.ResumeLegacyHealth(ctx); err != nil {
+		directions = append(directions, guidanceStartFailed)
+	}
+	manifest.AllowedDirections = directions
+}
+
+// developmentPackage reports an installed package that works without a claim.
+func (s *MigrationService) developmentPackage(ctx context.Context) bool {
+	if s.cfg.installations == nil {
+		return false
+	}
+	installation, _ := s.cfg.installations.InspectHealthMigrationTarget(ctx) // known even when the rest cannot be read
+	return installation.Development
 }
 
 func (s *MigrationService) abortFrozenWithoutRun(ctx context.Context) (db.HealthMigrationRecoveryManifest, error) {
@@ -931,11 +989,7 @@ func (s *MigrationService) abortFrozenWithoutRun(ctx context.Context) (db.Health
 		PackageVersion: before.Evidence.PackageVersion, PackageDigest: before.Evidence.PackageDigest,
 		Cleaned: true, AllowedDirections: []string{"legacy_authority_restored", "retry_preflight_after_fix"},
 	}
-	if s.cfg.drain != nil {
-		if err := s.cfg.drain.ResumeLegacyHealth(context.WithoutCancel(ctx)); err != nil {
-			return manifest, fmt.Errorf("health authority restored but legacy runtime resume failed: %w", err)
-		}
-	}
+	s.resumeUndone(ctx, &manifest)
 	return manifest, nil
 }
 

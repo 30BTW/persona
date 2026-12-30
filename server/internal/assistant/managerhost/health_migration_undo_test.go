@@ -93,7 +93,7 @@ func TestHealthClaimIsUndoneWhateverBecameOfTheInstallation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := service.Claim(t.Context(), id, healthhost.MigrationVerificationDigest(readback)); err != nil {
+			if _, _, err := service.Claim(t.Context(), id, healthhost.MigrationVerificationDigest(readback)); err != nil {
 				t.Fatal(err)
 			}
 			f.wantAuthority(db.HealthAuthorityClaimed)

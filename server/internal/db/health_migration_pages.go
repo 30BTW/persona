@@ -41,7 +41,7 @@ var healthReferenced = func() map[string]string {
 // healthPageWriter cuts the frozen rows into pages while they are read.
 type healthPageWriter struct {
 	installationID string
-	emit           func(HealthLegacyPage) error
+	pages          []HealthLegacyPage
 	referenced     map[string][]json.RawMessage
 	tellOrder      map[string]int64
 
@@ -112,7 +112,7 @@ func (w *healthPageWriter) row(spec healthSourceTable, raw json.RawMessage) erro
 	return nil
 }
 
-// flush sends the collected rows as a page of rows only.
+// flush makes a page of rows only of the collected rows.
 func (w *healthPageWriter) flush() error {
 	if len(w.fields) == 0 {
 		return nil
@@ -133,7 +133,8 @@ func (w *healthPageWriter) page(domain string, rows map[string]any) error {
 	if err != nil {
 		return err
 	}
-	return w.emit(HealthLegacyPage{Domain: domain, Rows: raw})
+	w.pages = append(w.pages, HealthLegacyPage{Domain: domain, Rows: raw})
+	return nil
 }
 
 // readTellOrder numbers the tells by the old delivery rule, created_at then id bytes.
@@ -152,7 +153,7 @@ func (w *healthPageWriter) readTellOrder(ctx context.Context, tx pgx.Tx) error {
 	return err
 }
 
-// singles sends what a domain has once: its settings and the numbers that depend on rows of other pages.
+// singles adds what a domain has once: its settings and the numbers that depend on rows of other pages.
 func (w *healthPageWriter) singles(settings map[string]json.RawMessage, manifest HealthMigrationSourceManifest) error {
 	intake := map[string]any{"has_entries": manifest.Tables["health_intake"].Rows > 0, "water_pending": manifest.Settings.WaterPending}
 	for field, key := range map[string]string{"settings": "health.intake", "items": "health.items",
@@ -172,7 +173,7 @@ func (w *healthPageWriter) singles(settings map[string]json.RawMessage, manifest
 	return w.page("devices", map[string]any{"tell_count": len(w.tellOrder)})
 }
 
-// workouts sends the accepted reports and returns the digest each one must still have after the import.
+// workouts adds the accepted reports and returns the digest each one must still have after the import.
 func (w *healthPageWriter) workouts(ctx context.Context, tx pgx.Tx, settings map[string]json.RawMessage) (map[string][32]byte, error) {
 	workouts, err := healthLegacyWorkouts(settings, func(ids []uuid.UUID) (map[string]json.RawMessage, error) {
 		rows, err := tx.Query(ctx, `SELECT id::text, report FROM health_strength_workouts WHERE id = ANY($1::uuid[])`, ids)
@@ -215,12 +216,16 @@ func (w *healthPageWriter) workouts(ctx context.Context, tx pgx.Tx, settings map
 	return reports, w.flush()
 }
 
-// WalkHealthLegacy reads the frozen source once more and sends it page by page. The committed snapshot digest is
-// checked when the last row is read: a caller must drop every page when this returns an error.
-func (d *DB) WalkHealthLegacy(ctx context.Context, expectedEpoch int64, expectedDigest [32]byte, installationID string,
-	water HealthLegacyWaterState, emit func(HealthLegacyPage) error) (*HealthLegacySource, error) {
-	return d.readHealthLegacySource(ctx, &expectedDigest, expectedEpoch, false, water,
-		&healthPageWriter{installationID: installationID, emit: emit, referenced: map[string][]json.RawMessage{}})
+// ReadHealthLegacyPages reads the frozen source once more, as converter pages. It returns them after its transaction has
+// ended, and none unless the source still has the committed snapshot digest.
+func (d *DB) ReadHealthLegacyPages(ctx context.Context, expectedEpoch int64, expectedDigest [32]byte, installationID string,
+	water HealthLegacyWaterState) (*HealthLegacySource, []HealthLegacyPage, error) {
+	w := &healthPageWriter{installationID: installationID, referenced: map[string][]json.RawMessage{}}
+	source, err := d.readHealthLegacySource(ctx, &expectedDigest, expectedEpoch, false, water, w)
+	if err != nil {
+		return nil, nil, err
+	}
+	return source, w.pages, nil
 }
 
 type healthLegacyWorkout struct {

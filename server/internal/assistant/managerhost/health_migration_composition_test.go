@@ -33,32 +33,28 @@ func (s fakeHealthDrainSource) ResumeExtensions(context.Context, []string) extmg
 	return s.report
 }
 
+func (s fakeHealthDrainSource) StartExtension(context.Context, string, string) error { return nil }
+
+// The item says what became of a program that runs. A report without it is one of a program that does not run.
 func TestHealthMigrationResumeUsesItemResultNotDrainedFlag(t *testing.T) {
-	report := extmgr.ExtensionDrainReport{
-		AllSafe: true,
-		Drained: false,
-		Extensions: []extmgr.ExtensionDrainItem{{
-			ID:     wireids.ExtensionID(healthhost.ProviderID),
-			Result: wire.DrainResult{Resumed: true},
-		}},
-	}
-	drain := healthMigrationDrain{source: fakeHealthDrainSource{report: report}}
-	if err := drain.ResumeLegacyHealth(t.Context()); err != nil {
-		t.Fatalf("resume with Resumed=true and Drained=false: %v", err)
-	}
-	if err := drain.StartClaimedHealth(t.Context()); err != nil {
-		t.Fatalf("claimed start should use the same item result: %v", err)
-	}
-
-	report.Extensions[0].Error = "process failed"
-	if err := drain.ResumeLegacyHealth(t.Context()); err == nil {
-		t.Fatal("resume ignored item error")
-	}
-
-	report.Extensions[0].Error = ""
-	report.Extensions[0].Result.Resumed = false
-	if err := drain.ResumeLegacyHealth(t.Context()); err == nil {
-		t.Fatal("resume ignored Result.Resumed=false")
+	for name, tc := range map[string]struct {
+		item  *extmgr.ExtensionDrainItem
+		fails bool
+	}{
+		"resumed":     {&extmgr.ExtensionDrainItem{Result: wire.DrainResult{Resumed: true}}, false},
+		"not resumed": {&extmgr.ExtensionDrainItem{}, true},
+		"failed":      {&extmgr.ExtensionDrainItem{Result: wire.DrainResult{Resumed: true}, Error: "process failed"}, true},
+		"not running": {nil, false},
+	} {
+		report := extmgr.ExtensionDrainReport{AllSafe: true}
+		if tc.item != nil {
+			tc.item.ID = wireids.ExtensionID(healthhost.ProviderID)
+			report.Extensions = []extmgr.ExtensionDrainItem{{ID: "other", Error: "not ours"}, *tc.item}
+		}
+		err := healthMigrationDrain{source: fakeHealthDrainSource{report: report}}.ResumeLegacyHealth(t.Context())
+		if (err != nil) != tc.fails {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

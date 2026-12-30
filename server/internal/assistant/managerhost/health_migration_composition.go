@@ -32,6 +32,7 @@ type healthMigrationInspectionSource interface {
 type healthMigrationDrainSource interface {
 	DrainExtensions(context.Context, extmgr.ExtensionDrainRequest) extmgr.ExtensionDrainReport
 	ResumeExtensions(context.Context, []string) extmgr.ExtensionDrainReport
+	StartExtension(ctx context.Context, id, who string) error
 }
 
 type healthMigrationProcess interface {
@@ -102,6 +103,14 @@ func (f *healthMigrationManagerForwarder) ResumeExtensions(
 	return manager.ResumeExtensions(ctx, ids)
 }
 
+func (f *healthMigrationManagerForwarder) StartExtension(ctx context.Context, id, who string) error {
+	manager, err := f.manager()
+	if err != nil {
+		return err
+	}
+	return manager.StartExtension(ctx, id, who)
+}
+
 func (f *healthMigrationManagerForwarder) StartOfflineMigrationConverter(
 	ctx context.Context, target db.HealthMigrationTarget, commandOverride, dirOverride string) (
 	*extmgr.OfflineMigrationProcess, error) {
@@ -163,34 +172,33 @@ func (d healthMigrationDrain) DrainLegacyHealth(ctx context.Context) error {
 	return nil
 }
 
+// ResumeLegacyHealth reads the Health item, not report.Drained: the report can be AllSafe with Drained=false when the
+// program already runs. A report without the item is one of a program that does not run: nothing is left to resume.
 func (d healthMigrationDrain) ResumeLegacyHealth(ctx context.Context) error {
 	if d.source == nil {
 		return errors.New("extension manager is unavailable")
 	}
-	return healthMigrationResumeError(d.source.ResumeExtensions(ctx, []string{healthhost.ProviderID}))
-}
-
-func (d healthMigrationDrain) StartClaimedHealth(ctx context.Context) error {
-	return d.ResumeLegacyHealth(ctx)
-}
-
-// healthMigrationResumeError deliberately checks the Health item rather than report.Drained. The generic resume report
-// can be AllSafe with Drained=false when the extension process is already running or resumed by another path; the
-// item's Error and Result.Resumed are the authoritative completion signals.
-func healthMigrationResumeError(report extmgr.ExtensionDrainReport) error {
-	for _, item := range report.Extensions {
-		if item.ID != wireids.ExtensionID(healthhost.ProviderID) {
-			continue
-		}
-		if item.Error != "" {
+	for _, item := range d.source.ResumeExtensions(ctx, []string{healthhost.ProviderID}).Extensions {
+		switch {
+		case item.ID != wireids.ExtensionID(healthhost.ProviderID):
+		case item.Error != "":
 			return errors.New(item.Error)
-		}
-		if !item.Result.Resumed {
+		case !item.Result.Resumed:
 			return errors.New("health extension resume did not complete")
 		}
-		return nil
 	}
-	return errors.New("health extension resume report is missing")
+	return nil
+}
+
+func (d healthMigrationDrain) StartClaimedHealth(ctx context.Context, who string) error {
+	if d.source == nil {
+		return errors.New("extension manager is unavailable")
+	}
+	err := d.source.StartExtension(ctx, healthhost.ProviderID, who)
+	if errors.Is(err, extmgr.ErrExtensionOff) {
+		return healthhost.ErrMigrationProgramOff
+	}
+	return err
 }
 
 type healthMigrationConverter struct {
