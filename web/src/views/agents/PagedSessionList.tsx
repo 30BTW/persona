@@ -4,6 +4,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { followHinted } from "../../lib/hinted-read";
+import { drawnFrom } from "../../lib/drawn-list";
 import { onShownHint } from "../../lib/shown-hints";
 import { filterQuery, SessionList, type ListCounts, type ListFilters } from "../../lib/session-list";
 import { boundedCounts } from "../../lib/sessions";
@@ -577,6 +578,7 @@ export function PagedSessionList<T>({ root, path, identity, compare, removeIdent
   const rowAt = (i: number): T | null => !earlier ? presentedRows[i] : i === earlier.recent ? null : presentedRows[i > earlier.recent ? i - 1 : i];
 
   const container = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => drawnFrom(list)(container.current)); // the one flat list's; a section notes its own rows
   const [margin, setMargin] = useState(0);
   const getScrollElement = useCallback(() => scrollParent(container.current), []);
   const virtual = useVirtualizer({

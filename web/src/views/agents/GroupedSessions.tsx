@@ -18,6 +18,7 @@ import { getState, onHubEvent, useStore } from "../../lib/store";
 import { SectionList } from "../../lib/section-list";
 import { selectSidebarMachines } from "../../lib/sidebar-machines";
 import { computerSections, groupMachines, holdsPlace, JUST_FINISHED_KEY, type ComputerSection, type GroupDimension, type SessionGroup, type SessionPlace } from "../../lib/session-groups";
+import { drawnFrom } from "../../lib/drawn-list";
 import { onShownHint } from "../../lib/shown-hints";
 import { useFolded } from "../../lib/use-folded";
 import { nestUnderParents, type StableRowOrder } from "../../lib/side-sessions";
@@ -538,12 +539,13 @@ function GroupRows<T>({ group, dimension, scope, source, renderRow, onExcluded, 
     }
     onLocateMiss?.();
   }, [locating, isOpen, page.loaded, page.loading, page.loadingMore, page.error, page.hasMore, page.rows.length, arranged, list, onLocateMiss]);
+  const drawn = useMemo(() => drawnFrom(list), [list]);
   const more = () => {
     if (visibleRows.length <= effectiveLimit) void list.more().catch(() => {});
     setLimit(effectiveLimit + PAGE_SIZE);
   };
   return <>
-    {rows.map((row) => <div key={identity(row)} data-session-row="">
+    {rows.map((row) => <div key={identity(row)} ref={drawn} data-session-row="">
       {nesting?.nested.has(row) ? <div data-nested-session className={SESSION_LIST_STYLE.nestedRow}>{renderRow(row, dimension, group)}</div> : renderRow(row, dimension, group)}
     </div>)}
     {page.loading && (!page.loaded || page.loadingMore) && !rows.length && <ListLoading />}

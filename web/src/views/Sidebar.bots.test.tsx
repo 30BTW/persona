@@ -4,7 +4,7 @@
 // "Remove from list".
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} })) as typeof window.matchMedia;
@@ -24,6 +24,7 @@ import { connect, disconnect, flushPushes, getState, refresh, reset } from "../l
 import { setAgentGrouping } from "../lib/sidebar-api";
 import type { Session } from "../lib/types";
 import { Sidebar } from "./shell/navigation/Sidebar";
+import { SidebarRowHoverHost } from "./SidebarRowHover";
 import { NAV_CONVERSATION_ROW_SECONDARY_HINTS, NAV_CONVERSATION_ROW_TIMESTAMP } from "./sidebar-placements";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -239,6 +240,7 @@ describe.each([["the complete list", false], ["pages by account", true]])("the n
   const twin = asking("twin", "attic", waiting("Attic notes", "Attic plan"));
   const chat = (machine_id: string, session_id: string, title: string): Session => ({ machine_id, session_id, title, cwd: "/home/example", status: "blocked", state: "needs_you", bot: { id: "b-1", name: "Bot", home: false } });
   let epoch: string, hold: boolean, held: { release: () => void; names: (string | undefined)[] } | undefined;
+  let whole: AgentSession[] | undefined; // what the whole list answers with, when that is not what an account's section gets
   // a list, and each open section of it, reads once in two seconds at most
   const settle = async () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(2_100); });
@@ -266,18 +268,18 @@ describe.each([["the complete list", false], ["pages by account", true]])("the n
   ];
 
   beforeEach(async () => {
-    [epoch, hold, held] = ["r", false, undefined];
+    [epoch, hold, held, whole] = ["r", false, undefined, undefined];
     let prefs = "{}"; // the hub keeps the pins it is sent
     vi.stubGlobal("WebSocket", Socket);
     vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
       const { pathname: path, searchParams: q } = new URL(url, "https://example.invalid");
       if (path === "/api/v1/agents/prefs") return new Response(init?.method === "PUT" ? (prefs = init.body as string) : prefs);
       if (path === "/api/v1/agents/sessions") {
-        const mine = listed.filter((s) => !q.get("group") || s.accountId === q.get("group")), since = q.get("since");
-        if (q.has("counts")) return response({ total: mine.length, revision: epoch, machine: {}, project: {}, group: Object.fromEntries(mine.map((s) => [s.accountId ?? "", 1])), state: { needs_you: 2 } });
+        const mine = q.get("group") ? listed.filter((s) => s.accountId === q.get("group")) : whole ?? listed, since = q.get("since");
+        if (q.has("counts")) return response({ total: mine.length, revision: epoch, machine: {}, project: {}, group: Object.fromEntries((q.get("group") ? mine : listed).map((s) => [s.accountId ?? "", 1])), state: { needs_you: 2 } });
         // another start of the hub does not know the revision
         if (since && !epoch.startsWith(since)) return new Response(JSON.stringify({ error: "expired", code: "revision_expired" }), { status: 409 });
-        const sent = !paged || !since ? mine : since === epoch ? [] : mine.filter((s) => s === listed[0]);
+        const sent = !paged || !since ? mine : since === epoch ? [] : mine.filter((s) => s.id === listed[0].id || s === listed[1]);
         const answer = response(paged ? { sessions: sent, remove: [], added: [], has_more: false, total: mine.length, revision: epoch } : { sessions: sent });
         // the read the lines are drawn from: by account that is the section's, not the whole list's beside it
         if (!hold || (paged && q.get("group") !== listed[0].accountId)) return answer;
@@ -343,6 +345,53 @@ describe.each([["the complete list", false], ["pages by account", true]])("the n
     await act(async () => held!.release());
     await settle();
     expect(lines()).toEqual(expected());
+  });
+
+  it("keeps an open hover card with the row it is over, whatever the whole list has of it", async () => {
+    const says = (row: AgentSession, ask?: string, previewText?: string): AgentSession => ({ ...row, previewText, bot: { ...row.bot!, ask, waiting: row.bot!.waiting!.map((w) => ({ ...w, ask })) } });
+    const mine = asking("research", "studio", waiting("Login page", "Sketch"));
+    const is = async (row: AgentSession, theirs = twin) => {
+      listed = [row, theirs, other];
+      epoch += "+";
+      await push({ type: "agents", session_ids: [row.id, theirs.id] });
+    };
+    const card = () => document.querySelector("[data-sidebar-row-hover-card]")?.textContent;
+    const box = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 260, 32)); // over a row without a height it closes
+    const media = vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ matches: /pointer: fine/.test(query), media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
+    onTestFinished(() => { box.mockRestore(); media.mockRestore(); });
+    act(() => root.render(<><Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} /><SidebarRowHoverHost /></>));
+    await flush();
+    // the whole list, which a paged one reads beside its sections: the same row, an older one, and none (it is not among the first)
+    for (const beside of [undefined, [says(mine, "Words of long ago", "Older still"), twin, other], [twin, other]]) {
+      if (beside && !paged) continue;
+      whole = beside;
+      for (const line of [0, 1]) {
+        await is(says(mine, "Which paper first?", "The draft is on your desk"));
+        const over = () => (line ? rows().find((a) => a.querySelector("[data-bot-question]") && a.getAttribute("href")?.includes("/studio/"))! : rowOf("Bot on studio"));
+        act(() => { over().focus(); over().dispatchEvent(new PointerEvent("pointerover", { pointerType: "mouse", bubbles: true, relatedTarget: document.body })); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+        await act(async () => { await vi.dynamicImportSettled(); });
+        expect(card()).toContain("Which paper first?");
+        await is(says(mine, "Which paper second?"), says(twin, "Another computer's words"));
+        expect(card()).toContain("Which paper second?");
+        await is(says(mine), says(twin, "Another computer's words"));
+        expect(card()).toContain(stateName("needs_you"));
+        expect(card()).not.toMatch(/paper|draft|long ago|Older|Another computer's/);
+        expect(document.activeElement).toBe(over()); // the row keeps the focus
+        act(() => over().dispatchEvent(new PointerEvent("pointerout", { pointerType: "mouse", bubbles: true, relatedTarget: document.body })));
+        expect(card()).toBeUndefined();
+      }
+    }
+    // the bot leaves the list, and by account its section with it: so does the card, whatever the whole list says
+    whole = paged ? [says(mine, "Words of long ago"), twin, other] : undefined;
+    await is(says(mine, "Which paper first?"));
+    act(() => rowOf("Bot on studio").dispatchEvent(new PointerEvent("pointerover", { pointerType: "mouse", bubbles: true, relatedTarget: document.body })));
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(card()).toContain("Which paper first?");
+    listed = [twin, other];
+    epoch = "t";
+    await push({ type: "agents", session_ids: [mine.id] });
+    expect(card()).toBeUndefined();
   });
 
   // a row can come without all that the bot's chats say and which chats they are, and with everything else it had

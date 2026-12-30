@@ -11,7 +11,7 @@ export { botRowOf };
 
 /** The chat's name under its bot's: a Home Chat nobody named is titled after the bot, so it is named for what it is, and
  *  another chat nobody named goes by what the bot's list calls it, once that was read. */
-export const botChatTitle = (session: Session, title: string) => (session.bot?.untitled ? listedChatTitle(session.machine_id, session.session_id) || title : session.bot?.home && title.trim() === (session.bot.name ?? "").trim() ? t("bot-chats.home") : title);
+export const botChatTitle = (session: Session, title: string) => (session.bot?.untitled ? listedChatTitle(session.machine_id, session.bot.id, session.session_id) || title : session.bot?.home && title.trim() === (session.bot.name ?? "").trim() ? t("bot-chats.home") : title);
 
 /** The header action that lists the bot's chats; none while the hub cannot list them. */
 export const botChatsAction = (row: AgentSession | undefined) => (botChatTarget(row) ? { menuKey: "bot-chats", label: t("bot-chats.action"), testId: "bot-chats-action" } : undefined);

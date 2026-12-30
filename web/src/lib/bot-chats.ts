@@ -63,19 +63,21 @@ const path = (x: BotChatTarget) => `/agents/sessions/${enc(x.rowId)}/chats`;
 const names = (x: BotChatTarget, answer: { machineId?: unknown; botId?: unknown } | null | undefined) => answer?.machineId === x.machineId && answer.botId === x.botId;
 
 export async function fetchBotChats(target: BotChatTarget, signal?: AbortSignal): Promise<BotChats> {
+  const asked = ++reads;
   const answer = await api<Partial<BotChats>>(path(target), { signal, dedupe: false });
   if (!names(target, answer)) throw new BotChatMismatch();
   const seen = new Set<string>();
   const chats = (Array.isArray(answer.chats) ? answer.chats : []).filter((c) => typeof c?.chatId === "string" && c.chatId && !seen.has(c.chatId) && seen.add(c.chatId));
+  // the dialog and the line over a closed chat's card can both ask: an answer that a later read has overtaken changes nothing
   const bot = `${target.machineId}/${target.botId}`;
-  for (const [chat, said] of words) if (said.bot === bot) words.delete(chat); // a chat the hub lists no more goes with its words
-  for (const c of chats) if (c.sessionId) words.set(`${target.machineId}/${c.sessionId}`, { bot, title: c.title?.trim() ?? "" });
+  if (asked > (words.get(bot)?.asked ?? 0)) words.set(bot, { asked, titles: new Map(chats.map((c) => [c.sessionId, c.title?.trim()])) });
   return { machineId: target.machineId, botId: target.botId, canCreate: answer.canCreate === true, chats };
 }
 
-const words = new Map<string, { bot: string; title: string }>();
-/** What the last list of its bot's chats called a chat, for one nobody has named: the last words asked in it. */
-export const listedChatTitle = (mid: string, sid: string): string => words.get(`${mid}/${sid}`)?.title ?? "";
+let reads = 0;
+const words = new Map<string, { asked: number; titles: ReadonlyMap<string | undefined, string | undefined> }>();
+/** What the last list of its bot's chats calls a chat, for one nobody has named: the last words asked in it. */
+export const listedChatTitle = (mid: string, botId: string, sid: string): string => words.get(`${mid}/${botId}`)?.titles.get(sid) ?? "";
 
 export interface GroupedBotChats {
   home?: BotChat;

@@ -286,6 +286,75 @@ describe("BotChatsDialog", () => {
   });
 });
 
+describe("what a bot's list calls a chat", () => {
+  const target = () => botChatTarget(row)!;
+  const called = (sid = "u1", mid = "m1") => botChatTitle({ machine_id: mid, session_id: sid, title: "Home", cwd: "/x", status: "offline", bot: { id: "b-1", name: "Helper", home: false, untitled: true } } as Session, "");
+  const titled = (title?: string, over: object = {}) => list({ chats: title ? [{ chatId: "u", sessionId: "u1", title, closed: true }] : [], ...over });
+  const refused = () => answer({ error: "gone", code: "bot_chat_unavailable" }, 409);
+  let out: ((r: Response) => void)[];
+  /** Reads that are all on their way, answered in the order the test says. */
+  const reads = (n: number) => Array.from({ length: n }, () => fetchBotChats(target()).catch(() => undefined));
+  const answered = async (i: number, r: Response) => { out[i](r); await settle(); };
+  beforeEach(async () => {
+    out = [];
+    on = (path) => (path.endsWith("/chats") ? titled("Tidy the notes") : undefined);
+    await fetchBotChats(target());
+    expect(called()).toBe("Tidy the notes");
+    on = (path) => (path.endsWith("/chats") ? new Promise((r) => { out.push(r); }) : undefined);
+  });
+
+  it("is the last word of the newest read, in whatever order the answers come", async () => {
+    reads(3);
+    await settle();
+    expect(out).toHaveLength(3);
+    await answered(1, titled());
+    expect(called()).toBe("");
+    await answered(0, titled("Tidy the notes"));
+    expect(called()).toBe("");
+    await answered(2, titled("Sort the photos"));
+    expect(called()).toBe("Sort the photos");
+  });
+
+  it("is not lost with a read that fails, nor brought back by an older one after it", async () => {
+    reads(3);
+    await settle();
+    await answered(2, refused());
+    expect(called()).toBe("Tidy the notes");
+    await answered(1, titled());
+    expect(called()).toBe("");
+    await answered(0, titled("Tidy the notes"));
+    expect(called()).toBe("");
+    // a read that failed says nothing of the one before it
+    reads(2);
+    await settle();
+    await answered(4, refused());
+    await answered(3, titled("Sort the photos"));
+    expect(called()).toBe("Sort the photos");
+  });
+
+  it("is each computer's own, though bot and chat have the same ids there", async () => {
+    const there = { ...target(), machineId: "m2" };
+    const [here, away] = [fetchBotChats(target()), fetchBotChats(there)];
+    await settle();
+    await answered(1, titled("On the other computer", { machineId: "m2" }));
+    await answered(0, titled());
+    await Promise.all([here, away]);
+    expect([called(), called("u1", "m2")]).toEqual(["", "On the other computer"]);
+  });
+
+  it("stays gone when the dialog's own read is the late one", async () => {
+    const show = (open: boolean) => act(async () => root.render(<BotChatsDialog open={open} onClose={() => {}} row={row} sid="home1" />));
+    await show(true);
+    await settle();
+    reads(1); // the line over a closed chat's card asks too (BotAnswerPlace.tsx)
+    await settle();
+    await answered(1, titled());
+    await answered(0, titled("Tidy the notes"));
+    expect(called()).toBe("");
+    await show(false);
+  });
+});
+
 describe("a bot's chat page", () => {
   const session = (home: boolean, over: Partial<Session> = {}): Session => ({ machine_id: "m1", session_id: "home1", title: "Helper", cwd: "/x", status: "idle", state: "idle", bot: { id: "b-1", name: "Helper", home }, ...over }) as Session;
 

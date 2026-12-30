@@ -503,6 +503,39 @@ for (const [width, viewport] of [["wide", DESKTOP], ["phone", PHONE]] as const) 
     await expect(line.locator("[data-bot-chat]")).toHaveText("Login page is blank");
   });
 
+  // #50839: the dialog and the line over the closed chat's card read the bot's chats at the same time
+  test(`a late list of chats gives a chat no title that a later one no longer has (${width})`, async ({ openApp }) => {
+    const { state, options, pushSessions } = hub();
+    Object.assign(state.sessions.find((s) => s.session_id === "fix-old")!, { title: "Home", bot: { id: "b-fix", name: "Frontend fix", home: false, untitled: true } });
+    const page = await openApp({ ...options, viewport, path: "/inbox" });
+    const name = page.locator("[data-chat-title]"), box = page.locator("textarea[data-composer-input]").first(), place = page.locator("[data-bot-answer-place]");
+    let first: (() => void) | undefined, later = 0;
+    await page.route("**/chats", async (route) => {
+      const late = !first && !later;
+      if (late) await new Promise<void>((r) => { first = r; });
+      else later++;
+      await route.fulfill({ json: { machineId: "studio", botId: "b-fix", canCreate: true, chats: late ? state.chats : state.chats.filter((c) => c.sessionId !== "fix-old") } });
+    });
+    await page.goto(new URL("/s/studio/fix-old", page.url()).href);
+    await expect.poll(() => Boolean(first)).toBe(true); // the line's read, held back
+    await expect(name).toHaveText("Earlier chat");
+    const folded = page.locator("[data-composer-collapsed-bar]");
+    if (await folded.isVisible()) await folded.click();
+    await box.fill("One more thing");
+    await page.getByTestId("bot-chats-action").click();
+    await expect(page.getByTestId("bot-chat-new")).toBeVisible(); // the dialog's, answered
+    expect(later).toBeGreaterThan(0);
+    first!();
+    await page.keyboard.press("Escape");
+    await expect(place).toHaveText("The chat that asked this is closed. Your answer goes to Frontend fix’s home chat."); // what the first one was asked for
+    Object.assign(state.sessions.find((s) => s.session_id === "fix-old")!, { updated_at: new Date(NOW + 1000).toISOString(), last_text: "More" });
+    pushSessions();
+    await page.waitForTimeout(300);
+    await expect(name).toHaveText("Earlier chat");
+    await expect(box).toHaveValue("One more thing");
+    await noOverflow(page);
+  });
+
   test(`a card whose chat gets another name keeps its place, the words typed and the caret (${width})`, async ({ openApp }) => {
     const { state, options } = hub();
     const answers: { path: string; body: unknown }[] = [];
@@ -531,6 +564,47 @@ for (const [width, viewport] of [["wide", DESKTOP], ["phone", PHONE]] as const) 
     expect(state.posts).toEqual([]);
   });
 }
+
+// #50839: by account each group is read by itself, and the whole list beside them has its first page only
+for (const beside of ["without the bot", "with the bot as it was"]) test(`the hover card follows the group its row is in, the whole list ${beside}`, async ({ openApp }) => {
+  const { state, options } = hub();
+  const old = state.rows.find((r) => r.title === "Frontend fix")!;
+  let revision = 1;
+  const listed = <T,>(rows: T[], q: URLSearchParams) => ({ sessions: q.has("since") && q.get("since") === `r${revision}` ? [] : rows, remove: [], added: [], has_more: false, total: rows.length, revision: `r${revision}` });
+  const api: typeof options.api = (request) => {
+    const q = new URLSearchParams(request.search);
+    if (request.path === "/agents/sessions") {
+      const group = q.get("group"), rows = group ? state.rows.filter((r) => r.accountId === group) : state.rows.flatMap((r) => (r.title !== "Frontend fix" ? [r] : beside === "without the bot" ? [] : [old]));
+      if (q.has("counts")) return { body: { total: rows.length, revision: `r${revision}`, machine: {}, project: {}, state: {}, group: Object.fromEntries((group ? rows : state.rows).map((r) => [r.accountId, 1])) } };
+      return { body: listed(rows, q) };
+    }
+    if (request.path === "/sessions" && request.method === "GET") return { body: q.has("counts") ? { total: 0, revision: "s1", machine: {}, project: {}, state: {}, group: {} } : { ...listed(state.sessions, new URLSearchParams()), revision: "s1" } };
+    return options.api(request);
+  };
+  const page = await openApp({ ...options, features: [...options.features, "sessions_list"], api, viewport: DESKTOP, path: "/inbox", storage: { "persona.personalBrowseBy": "group" } });
+  const row = sidebar(page).locator("a:has([data-bot-avatar])").filter({ hasText: "Frontend fix" }), hover = page.locator("[data-sidebar-row-hover-card]");
+  const is = async (facts: Record<string, unknown>) => {
+    state.rows = state.rows.map((r) => (r.title === "Frontend fix" ? { ...r, bot: { ...r.bot, ...facts } } : r));
+    await page.clock.setFixedTime(new Date(NOW + ++revision * 3_000)); // a list reads once in two seconds at most
+    state.send!({ type: "agents", session_ids: [old.id] });
+  };
+  await is({ ask: "Which one first?" });
+  await expect(row).toBeVisible();
+  await row.hover();
+  await expect(hover).toContainText("Which one first?");
+  await is({ ask: "Which one then?" });
+  await expect(hover).toContainText("Which one then?");
+  await is({ ask: undefined, sessionId: undefined, waiting: [{ id: "q1", terminalOnly: true }] });
+  await expect(hover).not.toContainText("Which one");
+  await expect(hover).not.toContainText("Roll back");
+  await expect(hover).toContainText("Needs you");
+  await shot(page, `hover-group-${beside.split(" ")[0]}`);
+  state.rows = state.rows.filter((r) => r.title !== "Frontend fix"); // the group is gone, and the card with it
+  await page.clock.setFixedTime(new Date(NOW + ++revision * 3_000));
+  state.send!({ type: "agents", session_ids: [] });
+  await expect(row).toHaveCount(0);
+  await expect(hover).toHaveCount(0);
+});
 
 async function openAll(openApp: OpenAppFn, options: Parameters<OpenAppFn>[0]) {
   const page = await openApp({ ...options, viewport: DESKTOP, path: "/inbox" });

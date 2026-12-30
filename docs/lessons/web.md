@@ -2848,3 +2848,12 @@ hub leaves the title out on purpose, and each stand-in put it back. Before you f
 it may have meant that, and give a surface one function for the name rather than `a || b || c` of its own: the sidebar,
 the system notification, Main chat's tray and the answered history each had one, and a fix of the chain alone would have
 missed them. Test it with a page that does know the name, and with the field going away while the card waits.
+
+## Ask the list a row is drawn from, and let the newest read win (#50839)
+
+The hover card looked its row up in the whole list of Bots. By account each section reads by itself, so the whole list can
+have the row older or not at all, and the card went back to words the row had already dropped. A lookup by id across lists
+needs the list as well. The test had one list, where both are the same: give the two different answers.
+
+One dialog guarded its own reads against a late answer, and a title kept on the side was written by every read, also those of
+another view. What more than one reader writes has to check the order itself, by when each read was asked.

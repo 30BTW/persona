@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 const startingLabel = () => t("sidebar.subtask_starting");
@@ -9,6 +9,7 @@ import { awaitsReply, justFinished, replyAsk, sessionSource, sourceName } from "
 import { agentRoute } from "../lib/agent-bot";
 import { botLine, botStateName, type BotState, personalLines } from "../lib/bot-rows";
 import { providerLabel, type AgentSession, useAgentRows } from "../lib/agents";
+import { listOf } from "../lib/drawn-list";
 import { fetchMessages, mergeMessages, personalAgentDraftKey } from "../lib/agent-more";
 import { sessionHarnessLabel } from "../lib/agent-chatlist-filter";
 import { sessionKey } from "../lib/child-sessions";
@@ -292,9 +293,17 @@ function SessionDetails({ detail, row, placement }: { detail: Extract<RowHoverDe
 
 const BOT_MARK = { needs_you: "needs_you", working: "working", paused: "idle", unavailable: "offline", idle: "idle" } as const satisfies Record<BotState, string>;
 
-function PersonalDetails({ title, agent: opened, placement }: { title: string; agent: AgentSession; placement: ProjectedSidebarHoverCard }) {
-  // the row, or a bot's question line, as the hub has it now, not as it was when the card opened
-  const agent = useAgentRows((rows) => rows.flatMap(personalLines).find((line) => line.id === opened.id)) ?? opened;
+const never = () => () => {};
+
+function PersonalDetails({ title, agent: opened, row, onClose, placement }: { title: string; agent: AgentSession; row: HTMLElement; onClose: () => void; placement: ProjectedSidebarHoverCard }) {
+  // the row, or a bot's question line, as the list it is drawn from has it now, not as it was when the card opened. The card
+  // goes with it
+  const list = listOf(row);
+  const now = (rows: readonly AgentSession[]) => rows.flatMap(personalLines).find((line) => line.id === opened.id);
+  const own = useSyncExternalStore(list?.subscribe ?? never, () => list && now(list.getSnapshot().rows as AgentSession[]));
+  const complete = useAgentRows((rows) => (list ? undefined : now(rows)));
+  const line = own ?? complete, agent = line ?? opened;
+  useEffect(() => { if (!line && (list || !row.isConnected)) onClose(); }, [line, list, row, onClose]);
   const bot = agent.bot;
   const to = agentRoute(agent);
   const draft = draftLine({ text: storedPageDraft(to.name === "session" ? `${to.mid}/${to.sid}` : personalAgentDraftKey(agent.id)), quoted: false });
@@ -333,6 +342,7 @@ function PersonalDetails({ title, agent: opened, placement }: { title: string; a
     if (id === NAV_HOVER_MACHINE && bot?.machineName) return [<Detail key={id} label={t("sidebar-row-hover.computer")} icon="machine" placementId={id}>{bot.machineName}</Detail>];
     return [];
   });
+  if (list && !line) return null;
   return (
     <CardContent
       title={title}
@@ -388,7 +398,7 @@ export default function SidebarRowHoverCard({ hover: { row, sidebar, detail }, o
 
   return createPortal(
     <div ref={panel} id={id} role="tooltip" data-sidebar-row-hover-card className={cx("pointer-events-none fixed z-40", HOVER_CARD_SURFACE_CLASS)}>
-      {"session" in detail ? <SessionDetails detail={detail} row={row} placement={placement} /> : <PersonalDetails title={detail.title} agent={detail.agent} placement={placement} />}
+      {"session" in detail ? <SessionDetails detail={detail} row={row} placement={placement} /> : <PersonalDetails title={detail.title} agent={detail.agent} row={row} onClose={onClose} placement={placement} />}
     </div>,
     document.body,
   );
