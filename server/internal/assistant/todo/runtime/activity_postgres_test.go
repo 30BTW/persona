@@ -15,21 +15,21 @@ func TestInboxFailurePostgresHandoff(t *testing.T) {
 	var rows, sends int
 	confirm := func() (bool, error) { return true, nil }
 	file := func(at time.Time) (bool, error) { rows++; return false, nil }
-	deliver := func() error { sends++; return nil }
+	deliver := func(time.Time) error { sends++; return nil }
 	const key = "inbox.ci_failed.test"
 	interrupted := errors.New("interrupted")
-	if err := box.RouteActivity(ctx, key, now, time.Time{}, "task", true, confirm, file, func() error { return interrupted }); !errors.Is(err, interrupted) {
+	if err := box.RouteActivity(ctx, key, now, time.Time{}, "task", true, confirm, file, func(time.Time) error { return interrupted }); !errors.Is(err, interrupted) {
 		t.Fatal(err)
 	}
 	// A second task cannot take over a saved handoff while the original
 	// observation is replayed. A setting change uses the same receipt.
 	for _, task := range []string{"other", "task", "other", "task"} {
 		restarted := runtime.NewOutbox(store)
-		if err := restarted.RouteActivity(ctx, key, now.Add(time.Second), time.Time{}, task, false, confirm, file, func() error {
+		if err := restarted.RouteActivity(ctx, key, now.Add(time.Second), time.Time{}, task, false, confirm, file, func(time.Time) error {
 			if task != "task" {
 				t.Fatal("second task took over")
 			}
-			return deliver()
+			return deliver(time.Time{})
 		}); err != nil {
 			t.Fatal(err)
 		}

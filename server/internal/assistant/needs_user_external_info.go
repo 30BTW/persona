@@ -3,6 +3,7 @@ package assistant
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -184,7 +185,6 @@ func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *sta
 	if normURL == "" {
 		return false
 	}
-	headPart := cmp.Or(strings.TrimSpace(status.HeadOID), "nohead")
 	round := s.needsUserRoundKey(t)
 	emit := func(summary, key string) {
 		g := superviseSignal{Key: key, Detail: clip(oneLine(summary), 500), ExternalSource: clip(status.URL, 160), PRURL: status.URL}
@@ -215,58 +215,41 @@ func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *sta
 		return false
 	}
 
-	if status.Review == "approved" {
-		reviewChanged := prev == nil ||
-			prev.Review != "approved" ||
-			(status.HeadOID != "" && prev.HeadOID != status.HeadOID) ||
-			(status.SubmittedReview.ID > 0 && status.SubmittedReview.ID != prev.SubmittedReview.ID)
-		if reviewChanged {
-			key := "pr:" + normURL + ":approved@" + headPart
-			if status.SubmittedReview.ID > 0 {
-				key += fmt.Sprintf(":rev:%d", status.SubmittedReview.ID)
-			}
-			summary := fmt.Sprintf("PR %s was approved (checks: %s).", status.URL, cmp.Or(status.Checks, "none"))
-			emit(summary, key)
-		}
-	}
-
-	if status.Review == "changes_requested" {
-		reviewChanged := prev == nil ||
-			prev.Review != "changes_requested" ||
-			(status.HeadOID != "" && prev.HeadOID != status.HeadOID) ||
-			(status.ChangesRequestedAt != nil && (prev.ChangesRequestedAt == nil || !status.ChangesRequestedAt.Equal(*prev.ChangesRequestedAt))) ||
-			(status.ActionableReview.ID > 0 && status.ActionableReview.ID != prev.ActionableReview.ID)
-		if reviewChanged {
-			key := "pr:" + normURL + ":changes_requested@" + headPart
-			switch {
-			case status.ActionableReview.ID > 0:
-				key += fmt.Sprintf(":rev:%d", status.ActionableReview.ID)
-			case status.ChangesRequestedAt != nil:
-				key += ":" + status.ChangesRequestedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
-			}
-			summary := fmt.Sprintf("PR %s has changes requested", status.URL)
-			if status.ActionableReview.Author != "" {
-				summary += " by " + status.ActionableReview.Author
-			}
-			if status.ActionableReview.Body != "" {
-				summary += ": " + clip(oneLine(status.ActionableReview.Body), 240)
-			} else {
-				summary += "."
-			}
-			emit(summary, key)
-		}
-	}
-
-	if status.Conflicts && status.HeadOID != "" && (prev == nil || !prev.Conflicts || prev.HeadOID != status.HeadOID) {
-		summary := fmt.Sprintf("PR %s at head %s now has merge conflicts.", status.URL, shortSHA(status.HeadOID))
-		emit(summary, "pr:"+normURL+":conflict@"+status.HeadOID)
-	}
-
-	if prev != nil && status.Checks != prev.Checks && (status.Checks == "success" || status.Checks == "failure") {
-		summary := fmt.Sprintf("PR %s CI checks changed from %s to %s.", status.URL, cmp.Or(prev.Checks, "none"), status.Checks)
-		emit(summary, "pr:"+normURL+":checks:"+status.Checks+"@"+headPart)
-	}
+	claimed := status.Own && status.HeadOID != "" && inboxFilesCI(status.URL) // tellNeedsUserCI tells of its failures
+	status.News(prev, normURL, claimed, emit)
 	return false
+}
+
+// tellNeedsUserCI tells the supervisor of a failure the Inbox claim took while t waits on the owner: once per commit and
+// recovery, as its item in the Inbox does not (superviseInbox). A failure t met before it asked went the usual way.
+func (s *Service) tellNeedsUserCI(ctx context.Context, t Todo, p stages.TodoPRStatus, previous *stages.TodoPRStatus, wake func(superviseSignal) error) error {
+	box, ok := s.todoOutbox()
+	if !ok {
+		return errors.New("missing CI receipt store")
+	}
+	recovered, err := ciRecoveredAt(ctx, box, p, previous)
+	if err != nil {
+		return err
+	}
+	seen := previous != nil && previous.Checks == "failure" && previous.HeadOID == p.HeadOID
+	return box.TellActivity(ctx, "inbox.ci_told."+namedClientID(t.ID+"\n"+ciRecoveryKey(p)), p.CheckedAt, recovered, seen, func(since time.Time) error {
+		if !needsUserWakeEligible(t) {
+			return nil
+		}
+		key := "pr:" + cmp.Or(triageNormalizePRURL(p.URL), p.URL) + ":checks:failure@" + p.HeadOID + ":" + since.UTC().Format(time.RFC3339Nano)
+		summary := fmt.Sprintf("PR %s at head %s has a CI failure: %s.", p.URL, shortSHA(p.HeadOID), cmp.Or(oneLine(p.FailingCheck.Name), "checks failed"))
+		g := superviseSignal{Key: key, Detail: clip(summary, 500), ExternalSource: clip(p.URL, 160), PRURL: p.URL}
+		if g, ok := s.needsUserExternalInfoSignal(ctx, t, g, s.needsUserRoundKey(t)); ok {
+			return wake(g)
+		}
+		return nil
+	})
+}
+
+// claimsCI: the PR status claim tells of a CI notification about url for t, once forwarding reads the pull request.
+func (s *Service) claimsCI(ctx context.Context, t Todo, url string) bool {
+	p := prFacts(t, url)
+	return p != nil && p.Own && inboxFilesCI(url) && s.inboxTodoForwardOn(ctx)
 }
 
 // needsUserAgentTurn wakes t's supervisor when one of t's agents ended a turn while t still waits on an open owner

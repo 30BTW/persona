@@ -310,7 +310,7 @@ func (s *Service) prEventSignalStillHolds(ctx context.Context, t Todo, g supervi
 		return g.PREventID != "" && g.Key == ev.supervisorKey() && s.prFeedbackBinding(t, g.PRURL) != nil &&
 			!needsUserWakeEligible(t)
 	case prEventKindCIFailure:
-		return p.Checks == "failure" && (p.FailureEpisodeAt.IsZero() || strings.HasSuffix(g.Key, "#"+p.FailureEpisodeAt.UTC().Format(time.RFC3339Nano)))
+		return p.Checks == "failure" && !prfacts.CIFailureEpisode(g.Key).Before(p.FailureEpisodeAt)
 	case prEventKindReview:
 		if g.PREventID != "" || parkedPREvent(todoParking(t), *p) {
 			return t.PRURL == g.PRURL && s.stages().PR(t.ID) == g.PRURL && !needsUserWakeEligible(t)

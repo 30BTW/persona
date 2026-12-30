@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/prfacts"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -263,7 +264,7 @@ func (s *Service) deliverPRFeedback(ctx context.Context, t Todo, ev prRoutedEven
 
 func (s *Service) queuePRFallback(ctx context.Context, t Todo, ev prRoutedEvent, answer prRouteAnswer) error {
 	if t.Supervision == nil {
-		return answer.cause
+		return s.relayUnsupervisedCI(ctx, t, ev, answer)
 	}
 	// Register the PR-channel announcement with the shared window so a concurrent Inbox parked fallback for the
 	// same head collapses onto this wake instead of raising a second supervision round (#34981). The durable wake
@@ -281,6 +282,32 @@ func (s *Service) queuePRFallback(ctx context.Context, t Todo, ev prRoutedEvent,
 		}
 	}
 	return s.enqueuePRStatusWake(ctx, g, []todoruntime.Key{answer.fallback})
+}
+
+// relayUnsupervisedCI tells the conversation an unsupervised task came from of a CI failure its Agent could not take, as
+// Inbox forwarding does. Without one the next replay tries the Agent again.
+func (s *Service) relayUnsupervisedCI(ctx context.Context, t Todo, ev prRoutedEvent, answer prRouteAnswer) error {
+	box, ok := s.todoOutbox()
+	if !ok || !ev.Inbox || ev.Kind != prEventKindCIFailure {
+		return answer.cause
+	}
+	e, found, err := box.Lookup(ctx, answer.fallback)
+	if err != nil || !found {
+		return err
+	}
+	machine, conv := s.resolveFallbackSupervisorConversation(ctx, t)
+	if machine == "" || conv == "" {
+		return errors.Join(answer.cause, box.Discard(ctx, e))
+	}
+	id := namedClientID("pr_event-fallback\n" + answer.fallback.Round())
+	if ok, why := s.relayFallbackNotice(ctx, t, machine, conv, id, ev.PRURL, answer.cause.Error(), formatPREventForAgent(t, ev)); !ok {
+		return errors.New(why)
+	}
+	next, won, err := box.Dispatch(ctx, e, todoruntime.NewTransport(todoruntime.Relay(), id, machine, conv))
+	if err != nil || !won {
+		return err
+	}
+	return box.Ack(ctx, next)
 }
 
 // enqueuePRStatusWake stores the exact existing supervisor wake as the next route of the same PR envelope.
@@ -406,5 +433,8 @@ func (s *Service) verifyInboxCI(ctx context.Context, box todoruntime.Outbox, ev 
 		return false, box.ResolveActivity(ctx, ev.ActivityKey, ev.CheckedAt)
 	}
 	latest.FailureEpisodeAt = episode
+	if again := prfacts.CIFailureEpisode(ev.EventID); again.After(episode) {
+		latest.FailureEpisodeAt = again // another task saw the recovery before it
+	}
 	return latest.State == "open" && latest.Checks == "failure" && prFailureEvent(latest, ev.TodoID, false, nil).EventID == ev.EventID, nil
 }

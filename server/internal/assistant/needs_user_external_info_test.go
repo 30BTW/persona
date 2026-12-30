@@ -138,16 +138,12 @@ func TestPRStatusChangesDuringNeedsUserWakeWithoutMutatingCard(t *testing.T) {
 			if tc.initial != nil {
 				initStatus := *tc.initial
 				initStatus.URL, initStatus.CheckedAt = url, now
-				if err := s.applyPRStatus(ctx, todoNow(s, todo.ID), initStatus); err != nil {
-					t.Fatal(err)
-				}
+				mustDo(t, s.applyPRStatus(ctx, todoNow(s, todo.ID), initStatus))
 			}
 
 			next := tc.incoming
 			next.URL, next.CheckedAt = url, now.Add(time.Minute)
-			if err := s.applyPRStatus(ctx, todoNow(s, todo.ID), next); err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, s.applyPRStatus(ctx, todoNow(s, todo.ID), next))
 
 			waitFor(t, "external info wake delivered", func() bool {
 				for _, n := range f.notices()[beforeNotices:] {
@@ -407,9 +403,7 @@ func TestInboxAndThreadAndPrereqSignalsWakeDuringNeedsUser(t *testing.T) {
 		ctx := context.Background()
 		s, f, todo, _, _ := setupNeedsUserTaskWithLark(t, nil)
 		prereq, err := s.createTodo(ctx, "Prepare rollout checklist", "Prepare checklist", "conv1", "")
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, err)
 		s.todos.mu.Lock()
 		s.todos.todos[todo.ID].After = []string{prereq.ID}
 		s.todos.mu.Unlock()
@@ -579,9 +573,7 @@ func TestTaskReviewSupersedesNeedsUserCleanlyAcrossVerdicts(t *testing.T) {
 			// Verify feed audit entry recorded SupersededReason. Query by todo rather than the conversation's bounded
 			// page: earlier tests in a shared Postgres shard can fill that page while this test runs.
 			feed, err := database.FeedByRef(ctx, todo.ID, []string{feedReview}, 10)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, err)
 			foundFeedReason := false
 			for _, item := range feed {
 				if item.Conversation == todo.Origin {
@@ -621,9 +613,7 @@ func TestTaskReviewSupersedesNeedsUserCleanlyAcrossVerdicts(t *testing.T) {
 			// Every non-outcome row still fails just as the original empty-list assertion did.
 			s.tasks.outcomeRuns.Wait()
 			decisions, err := database.ListTodoDecisions(ctx, todo.ID, true)
-			if err != nil {
-				t.Fatal(err)
-			}
+			mustDo(t, err)
 			for _, decision := range decisions {
 				if decision.Source != db.DecisionOutcome {
 					t.Fatalf("supersession fabricated a decision row: %+v", decision)
@@ -680,13 +670,9 @@ func TestNeedsUserExternalInfoIdempotentDedupeAcrossSweepsAndRestart(t *testing.
 
 	// Simulate hub restart on the same database: re-emitting the exact same signal key must remain deduped!
 	reloaded, nextHub := newQuietServiceOn(t, database)
-	if err := reloaded.ensureTodosLoaded(ctx); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, reloaded.ensureTodosLoaded(ctx))
 	reloadedTodo := todoNow(reloaded, todo.ID)
-	if err := reloaded.enqueueTodoWake(ctx, signal); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, reloaded.enqueueTodoWake(ctx, signal))
 	reloaded.sendDigest(ctx)
 	if len(nextHub.notices()) != 0 {
 		t.Fatalf("restarted service emitted duplicate wake for already-delivered signal key: %q", nextHub.notices())

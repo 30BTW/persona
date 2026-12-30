@@ -16,11 +16,12 @@ type activityReceipt struct {
 	Filed     bool
 	HandedOff bool
 	Resolved  bool
+	Again     bool `json:",omitempty"` // First follows a recovery
 }
 
 func (r activityReceipt) Observe(at, recovered time.Time) activityReceipt {
 	if r.First.IsZero() || recovered.After(r.Latest) || r.Resolved && at.After(r.Latest) {
-		return activityReceipt{First: at, Latest: at}
+		return activityReceipt{First: at, Latest: at, Again: !r.First.IsZero()}
 	}
 	if at.After(r.Latest) {
 		r.Latest = at
@@ -31,7 +32,10 @@ func (r activityReceipt) Observe(at, recovered time.Time) activityReceipt {
 // RouteActivity pins the Inbox row before saving it and the recipient before
 // delivery. All callbacks must be idempotent. They run outside transactions.
 // The observation claim or the outbox can resume after either callback fails.
-func (o Outbox) RouteActivity(ctx context.Context, key string, at, recovered time.Time, owner string, filter bool, confirm func() (bool, error), file func(time.Time) (bool, error), deliver func() error) error {
+// deliver gets when the failure came back after a recovery, zero for the first
+// one. The recipient may not have seen that recovery, so its own clock can still
+// name the failure it was already sent.
+func (o Outbox) RouteActivity(ctx context.Context, key string, at, recovered time.Time, owner string, filter bool, confirm func() (bool, error), file func(time.Time) (bool, error), deliver func(again time.Time) error) error {
 	var r activityReceipt
 	if _, err := o.settings.Setting(ctx, key, &r); err != nil {
 		return err
@@ -81,7 +85,11 @@ func (o Outbox) RouteActivity(ctx context.Context, key string, at, recovered tim
 	if r.HandedOff || !r.First.Equal(first) || owner == "" || r.Owner != owner {
 		return nil
 	}
-	if err := deliver(); err != nil {
+	var again time.Time
+	if r.Again {
+		again = first
+	}
+	if err := deliver(again); err != nil {
 		return err
 	}
 	return update(func(v *activityReceipt) {
@@ -89,6 +97,48 @@ func (o Outbox) RouteActivity(ctx context.Context, key string, at, recovered tim
 			v.HandedOff = true
 		}
 	})
+}
+
+// TellActivity tells a task's supervisor of a stretch of failures once, whatever checks join it and whichever pass or
+// restart finishes the telling. seen: the task observed the failure before there was a record of it.
+func (o Outbox) TellActivity(ctx context.Context, key string, at, recovered time.Time, seen bool, tell func(since time.Time) error) error {
+	type telling struct {
+		Since time.Time
+		Done  bool
+	}
+	over := func(v telling) bool { return v.Since.IsZero() || recovered.After(v.Since) && at.After(recovered) }
+	var v telling
+	if _, err := o.settings.Setting(ctx, key, &v); err != nil || !over(v) && (v.Done || at.Before(v.Since)) {
+		return err
+	}
+	update := func(change func(*telling)) error {
+		raw, err := o.settings.UpdateSetting(ctx, key, func(raw json.RawMessage) (json.RawMessage, error) {
+			var cur telling
+			if len(raw) > 0 {
+				if err := json.Unmarshal(raw, &cur); err != nil {
+					return nil, err
+				}
+			}
+			change(&cur)
+			return json.Marshal(cur)
+		})
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, &v)
+	}
+	if err := update(func(cur *telling) {
+		if over(*cur) {
+			*cur = telling{Since: at, Done: seen && cur.Since.IsZero()}
+		}
+	}); err != nil || v.Done {
+		return err
+	}
+	since := v.Since
+	if err := tell(since); err != nil {
+		return err
+	}
+	return update(func(cur *telling) { cur.Done = cur.Done || cur.Since.Equal(since) })
 }
 
 // ResolveActivity remembers recovery seen only during dispatch, including

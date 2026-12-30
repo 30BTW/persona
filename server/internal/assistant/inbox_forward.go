@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
@@ -688,12 +689,7 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *record.Inbo
 			delivery = s.fallbackInboxForwardToSupervisor(ctx, it, t, canonicalURL, envelope, reviewParked)
 			return delivery.status == TodoForwardFallback
 		}) {
-			return todoForwardDelivery{
-				status:       TodoForwardFallback,
-				reason:       "coalesced with the PR-status route",
-				commitLedger: true,
-				coalesced:    true,
-			}
+			return todoForwardDelivery{status: TodoForwardFallback, reason: "coalesced with the PR-status route", commitLedger: true, coalesced: true}
 		}
 		return delivery
 	}
@@ -717,14 +713,7 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *record.Inbo
 	params := inboxcontext.ForwardParams(c.SessionID, text, clientMsgID)
 	if err := s.call(sctx, c.MachineID, DeviceSessionSend, params, nil); err != nil {
 		if sendUnknown(err) {
-			return todoForwardDelivery{
-				status:      todoForwardUncertain,
-				machineID:   c.MachineID,
-				sessionID:   c.SessionID,
-				clientMsgID: clientMsgID,
-				reason:      clip(oneLine(err.Error()), 240),
-				uncertain:   true,
-			}
+			return todoForwardDelivery{status: todoForwardUncertain, machineID: c.MachineID, sessionID: c.SessionID, clientMsgID: clientMsgID, reason: clip(oneLine(err.Error()), 240), uncertain: true}
 		}
 		return s.fallbackInboxForwardToSupervisor(ctx, it, t, canonicalURL, envelope, clip(oneLine(err.Error()), 240))
 	}
@@ -732,28 +721,14 @@ func (s *Service) deliverInboxForwardToTodo(ctx context.Context, it *record.Inbo
 	if working {
 		status = TodoForwardQueued
 	}
-	return todoForwardDelivery{
-		status:       status,
-		machineID:    c.MachineID,
-		sessionID:    c.SessionID,
-		clientMsgID:  clientMsgID,
-		commitLedger: true,
-	}
+	return todoForwardDelivery{status: status, machineID: c.MachineID, sessionID: c.SessionID, clientMsgID: clientMsgID, commitLedger: true}
 }
 
 // retryUncertainInboxForward resolves a previously ambiguous (sendUnknown) delivery exclusively through the original
 // node's idempotent send/resume path using the same client_msg_id, never emitting an independent supervisor fallback.
 func (s *Service) retryUncertainInboxForward(ctx context.Context, it *record.InboxItem, t Todo, canonicalURL, envelope string, pending inboxTodoForwardRecord, clientMsgID string) todoForwardDelivery {
 	stayUncertain := func(reason string) todoForwardDelivery {
-		return todoForwardDelivery{
-			status:      todoForwardUncertain,
-			machineID:   pending.MachineID,
-			sessionID:   pending.SessionID,
-			clientMsgID: clientMsgID,
-			wasResume:   pending.WasResume,
-			reason:      clip(oneLine(reason), 240),
-			uncertain:   true,
-		}
+		return todoForwardDelivery{status: todoForwardUncertain, machineID: pending.MachineID, sessionID: pending.SessionID, clientMsgID: clientMsgID, wasResume: pending.WasResume, reason: clip(oneLine(reason), 240), uncertain: true}
 	}
 
 	am, ok := s.device(ctx, pending.MachineID)
@@ -801,13 +776,7 @@ func (s *Service) retryUncertainInboxForward(ctx context.Context, it *record.Inb
 		if _, err := s.resumeAndSend(ctx, supervisorSelf, am, *matched, params, resumeWhy, envelope, "", nil); err != nil {
 			return stayUncertain(err.Error())
 		}
-		return todoForwardDelivery{
-			status:       TodoForwardResumed,
-			machineID:    matched.MachineID,
-			sessionID:    matched.SessionID,
-			clientMsgID:  clientMsgID,
-			commitLedger: true,
-		}
+		return todoForwardDelivery{status: TodoForwardResumed, machineID: matched.MachineID, sessionID: matched.SessionID, clientMsgID: clientMsgID, commitLedger: true}
 	}
 
 	working := matched.Status == proto.StatusWorking || matched.State == proto.StateWorking
@@ -821,13 +790,7 @@ func (s *Service) retryUncertainInboxForward(ctx context.Context, it *record.Inb
 	if working {
 		status = TodoForwardQueued
 	}
-	return todoForwardDelivery{
-		status:       status,
-		machineID:    matched.MachineID,
-		sessionID:    matched.SessionID,
-		clientMsgID:  clientMsgID,
-		commitLedger: true,
-	}
+	return todoForwardDelivery{status: status, machineID: matched.MachineID, sessionID: matched.SessionID, clientMsgID: clientMsgID, commitLedger: true}
 }
 
 // resolveFallbackSupervisorConversation picks the supervising conversation for a mandatory inbox auto-forward fallback.
@@ -930,36 +893,25 @@ func (s *Service) fallbackInboxForwardToSupervisor(ctx context.Context, it *reco
 	reason = clip(oneLine(reason), 240)
 	machineID, convID := s.resolveFallbackSupervisorConversation(ctx, t)
 	if machineID == "" || convID == "" {
-		return todoForwardDelivery{
-			status:       TodoForwardFailed,
-			reason:       reason + " (no supervising conversation)",
-			commitLedger: false,
-		}
+		return todoForwardDelivery{status: TodoForwardFailed, reason: reason + " (no supervising conversation)", commitLedger: false}
 	}
 	key := namedClientID("inbox-todo-forward-fallback\n" + it.ID + "\n" + t.ID + "\n" + it.Last)
 	envelope, err := s.budgetInboxForward(ctx, machineID, convID, key, it, canonicalURL, envelope)
 	if err != nil {
 		return todoForwardDelivery{status: TodoForwardFailed, reason: err.Error()}
 	}
-	msg := relayMsg{
-		From:      t.ID,
-		FromTitle: i18n.T(s.lang(ctx), "assistant-conversations.task_notice_source", i18n.Args{"title": clip(oneLine(t.Title), 60)}),
-		Tool:      noticeTool,
-		Text:      inboxcontext.ForwardFallbackNotice(t.Title, t.ID, canonicalURL, reason, envelope),
-		OnceID:    key,
-		At:        time.Now().UTC(),
-	}
-	accepted, failReason := s.deliverFallbackRelay(ctx, machineID, convID, msg)
+	accepted, failReason := s.relayFallbackNotice(ctx, t, machineID, convID, key, canonicalURL, reason, envelope)
 	if accepted {
-		return todoForwardDelivery{
-			status:       TodoForwardFallback,
-			machineID:    machineID,
-			sessionID:    convID,
-			reason:       reason,
-			commitLedger: true,
-		}
+		return todoForwardDelivery{status: TodoForwardFallback, machineID: machineID, sessionID: convID, reason: reason, commitLedger: true}
 	}
 	return todoForwardDelivery{status: TodoForwardFailed, reason: reason + " (" + failReason + ")"}
+}
+
+func (s *Service) relayFallbackNotice(ctx context.Context, t Todo, machineID, convID, onceID, url, reason, body string) (accepted bool, failReason string) {
+	return s.deliverFallbackRelay(ctx, machineID, convID, relayMsg{
+		From: t.ID, FromTitle: i18n.T(s.lang(ctx), "assistant-conversations.task_notice_source", i18n.Args{"title": clip(oneLine(t.Title), 60)}),
+		Tool: noticeTool, Text: inboxcontext.ForwardFallbackNotice(t.Title, t.ID, url, reason, body), OnceID: onceID, At: time.Now().UTC(),
+	})
 }
 
 func (s *Service) recordTodoForwardAudit(ctx context.Context, it *record.InboxItem, t Todo, canonicalURL, status, machineID, sessionID, reason string) {
@@ -1008,16 +960,14 @@ func (s *Service) forwardInboxFailure(ctx context.Context, t Todo, held *TaskRev
 	if !ok {
 		return errors.New("missing CI receipt store")
 	}
-	var recovered time.Time
-	if previous != nil && previous.Checks != "" && previous.Checks != "failure" {
-		recovered = previous.CheckedAt
-	}
-	if recovered, err = box.RecoveredActivity(ctx, ciRecoveryKey(p), recovered, p.CheckedAt); err != nil {
+	recovered, err := ciRecoveredAt(ctx, box, p, previous)
+	if err != nil {
 		return err
 	}
 	parked := parkedPREvent(held, p)
 	waiting := held != nil && held.AgentWait != nil && held.AgentWait.Outcome == ""
-	eligible := t.Supervision != nil && !waiting && !needsUserWakeEligible(t) && (forward || parked || s.prEventsRouteToAgentOn(ctx)) && (forward || parked || p.URL == t.PRURL)
+	supervised := t.Supervision != nil || forward && (t.Origin != "" || slices.ContainsFunc(t.Agents, func(a TodoAgent) bool { return a.ReleasedAt == nil && a.DismissedAt == nil }))
+	eligible := supervised && !waiting && !needsUserWakeEligible(t) && (forward || parked || s.prEventsRouteToAgentOn(ctx)) && (forward || parked || p.URL == t.PRURL)
 	file := func(at time.Time) (bool, error) {
 		thing := inboxcontext.FailureNotice(s.lang(ctx), link.CanonicalURL, identity.Path, f.Branch, cmp.Or(p.Title, p.URL), p.HeadOID, f.Name, namedClientID(key+at.UTC().Format(time.RFC3339Nano)), at)
 		it := &record.InboxItem{ID: source.ItemID(identity.Provider, thing.Thread, thing.Last), Source: identity.Provider, Account: identity.Provider, StartedAt: thing.At, Count: 1, SourceTrusted: new(bool)}
@@ -1031,9 +981,13 @@ func (s *Service) forwardInboxFailure(ctx context.Context, t Todo, held *TaskRev
 	ev := prFailureEvent(p, t.ID, parked, held)
 	ev.Inbox, ev.ActivityKey = forward, key
 	confirm := func() (bool, error) { return s.verifyInboxCI(ctx, box, ev, p.FailureEpisodeAt) }
-	return box.RouteActivity(ctx, key, p.CheckedAt, recovered, owner, forward, confirm, file, func() error {
+	return box.RouteActivity(ctx, key, p.CheckedAt, recovered, owner, forward, confirm, file, func(again time.Time) error {
 		if err := s.settleInboxFailure(ctx, p, ""); err != nil {
 			return err
+		}
+		if again.After(p.FailureEpisodeAt) { // this task missed the recovery: its own clock names the failure it was sent
+			p.FailureEpisodeAt = again
+			ev.EventID = prFailureEvent(p, t.ID, parked, held).EventID
 		}
 		return s.deliverPRFeedback(ctx, t, ev)
 	})
@@ -1055,6 +1009,13 @@ func (s *Service) leaveInboxFailure(ctx context.Context, p stages.TodoPRStatus) 
 		}
 	}
 	return s.settleInboxFailure(ctx, p, "")
+}
+
+func ciRecoveredAt(ctx context.Context, box todoruntime.Outbox, p stages.TodoPRStatus, previous *stages.TodoPRStatus) (at time.Time, err error) {
+	if previous != nil && previous.Checks != "" && previous.Checks != "failure" {
+		at = previous.CheckedAt
+	}
+	return box.RecoveredActivity(ctx, ciRecoveryKey(p), at, p.CheckedAt)
 }
 
 func ciRecoveryKey(p stages.TodoPRStatus) string {

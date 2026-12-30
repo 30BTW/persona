@@ -686,6 +686,11 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 		}
 		wakeErr = errors.Join(wakeErr, s.enqueuePRStatusWake(ctx, g, fallback, covers...))
 	}
+	if eventStatus.Checks != status.Checks {
+		if err := s.tellNeedsUserCI(ctx, t, status, claim.Previous, func(g superviseSignal) error { wake(g); return wakeErr }); err != nil {
+			return err
+		}
+	}
 	if claim.ExternalOnly { // a PR the task only waits on: nothing goes to its Agent, the requested event wakes the park
 		_, err := s.applyExternalParkPRStatus(ctx, t, held, status, false, false, false, wake)
 		return errors.Join(err, wakeErr)

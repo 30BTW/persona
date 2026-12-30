@@ -1051,6 +1051,13 @@ func CIFailureEventID(digest string, id int64, name string, episodeAt time.Time)
 	return base
 }
 
+// CIFailureEpisode is the episode start that ends an identity from CIFailureEventID or a key that ends in one, zero
+// when it names none.
+func CIFailureEpisode(id string) time.Time {
+	at, _ := time.Parse(time.RFC3339Nano, id[strings.LastIndex(id, "#")+1:])
+	return at
+}
+
 // CheckState collapses GitHub status/conclusion strings to success, failure, or pending.
 func CheckState(state string) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
