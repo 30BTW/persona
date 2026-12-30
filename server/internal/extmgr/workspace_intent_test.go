@@ -47,7 +47,7 @@ func TestWorkspaceIntentRejectsUntrustedInput(t *testing.T) {
 	if err := validate(listIntent); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"space", "sid", "manager", "tool_names", "session_id", "machine_id", "extension_id", "owner_scope", "installation_scope", "manager_scope", "ui", "send_now", "system_prompt", "tools", "object_ref"} {
+	for _, field := range []string{"space", "space_id", "sid", "manager", "tool_names", "session_id", "machine_id", "extension_id", "owner_scope", "installation_scope", "manager_scope", "ui", "send_now", "system_prompt", "tools", "object_ref"} {
 		if err := validate(strings.TrimSuffix(listIntent, "}") + `,"` + field + `":"obj_aaaa"}`); err == nil {
 			t.Errorf("accepted injected %s", field)
 		}

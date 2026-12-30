@@ -1,9 +1,8 @@
 package extmgr
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"slices"
@@ -11,9 +10,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/workspacetarget/workspacetargettest"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/healthhost"
+	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/testkit/claimtest"
 )
 
 const workspaceURL = "/api/v1/extensions/example-lists/-/ui/lists/conversation/"
@@ -29,74 +34,69 @@ func workspaceReplace(operation string, revision int64) string {
 
 func TestWorkspaceHTTPFirstTurn(t *testing.T) {
 	manager, _, _, store := workspaceTurnFixture(t)
-	server := httptest.NewServer(manager.routes())
-	t.Cleanup(server.Close)
-	type reply struct {
-		status int
-		body   map[string]any
+	route := workspacetargettest.NewRoute(manager.routes(), "example-lists", "lists", manager.cfg.Token, listIntent)
+	route.CheckFirstTurn(t, map[string]string{firstWorkspaceOp: deviceToken(firstWorkspaceOp, roleFull), otherWorkspaceOp: deviceToken(otherWorkspaceOp, roleFull)}, func(n int) { checkWorkspaceRows(t, store, n) })
+}
+
+func TestWorkspaceHTTPProtectedSpace(t *testing.T) {
+	for _, domain := range []struct{ id, page, scope, space string }{
+		{healthhost.ProviderID, "home", "health", "health"},
+		{"space-conversations", "space", "space", "reading-room"},
+	} {
+		t.Run(domain.id, func(t *testing.T) {
+			manager, ctx, _, store := workspaceTurnFixture(t)
+			var revoke, restore, invalidate func()
+			var track connector.SpaceBinding
+			if domain.id == healthhost.ProviderID {
+				base, claim, _, installed := newClaimedUpgradeHarness(t, claimedUpgradeOptions{})
+				claim.ownership.Evidence = modapi.PackageEvidence{PackageVersion: installed.Record.Version, PackageDigest: installed.Record.PackageDigest}
+				manager.extensions, manager.opts.Store = base.extensions, base.opts.Store
+				manager.moduleSwitch.Store(base.moduleSwitch.Load())
+				manager.opts.ClaimedModule = workspacetargettest.WithWorkspaceSpace(claim, healthhost.ClaimedModule(nil))
+				proc := host.Start(ctx, host.Spec{ID: domain.id, Command: selfExecutable(), Env: []string{"PERSONA_TEST_PLUGIN=mcptools"}, CleanEnv: true, RPC: true, Startup: true})
+				t.Cleanup(proc.Stop)
+				waitLong(t, "claimed runtime ready", proc.Ready)
+				manager.extensions.byID = map[string]*hubExtension{domain.id: {id: domain.id, proc: proc, recallNotBefore: installed.Record.InstalledAt, recordUpdatedAt: installed.Record.UpdatedAt}}
+				revoke = func() { claim.ownership.State = modapi.ModuleOwnershipFrozen }
+				restore = func() { claim.ownership.State = modapi.ModuleOwnershipClaimed }
+				invalidate = func() { claim.ownership.Target.SpaceID = "other-storage" }
+			} else {
+				manifest := claimtest.Manifest(t, "../../../extensions/space-conversations/persona-extension.json")
+				if err := manager.extensions.reg.AddHubJSON(manifest, nil, true); err != nil {
+					t.Fatal(err)
+				}
+				source := manager.extensions.reg.GetExact(domain.id)
+				track = workspacetargettest.RegisterTrack(t, store, source, domain.space)
+				grants := source.Record.Granted.Hub
+				revoke = func() { source.Record.Granted.Hub = nil }
+				restore = func() { source.Record.Granted.Hub = grants }
+				invalidate = func() { track = connector.SpaceBinding{} }
+			}
+			installed := manager.extensions.reg.GetExact(domain.id)
+			if err := store.PutExtension(ctx, installed.Record); err != nil {
+				t.Fatal(err)
+			}
+			turns := manager.opts.WorkspaceTurns().(startops.WorkspaceTurns).WithAuthority(manager, func(_ context.Context, slug string) (connector.SpaceBinding, bool) {
+				return track, track.Space() == slug
+			})
+			manager.opts.WorkspaceTurns = func() WorkspaceTurns { return turns }
+			route := workspacetargettest.NewRoute(manager.routes(), domain.id, domain.page, manager.cfg.Token, fmt.Sprintf(`{"scope":%q,"object_ref":"obj_7f2a"}`, domain.scope))
+			route.CheckProtectedBinding(t, domain.space, firstWorkspaceOp, otherWorkspaceOp, func(root string) error {
+				return store.PutSetting(ctx, "assistant.archived", map[string]time.Time{root: time.Now()})
+			})
+			revoke()
+			t.Run("revoked", func(t *testing.T) { route.CheckUnavailable(t, firstWorkspaceOp) })
+			restore()
+			installed.Record.Enabled = false
+			t.Run("disabled", func(t *testing.T) { route.CheckUnavailable(t, firstWorkspaceOp) })
+			installed.Record.Enabled = true
+			installed.Record.InstalledAt = installed.Record.InstalledAt.Add(time.Second)
+			t.Run("reinstalled", func(t *testing.T) { route.CheckUnavailable(t, firstWorkspaceOp) })
+			installed.Record.InstalledAt = installed.Record.InstalledAt.Add(-time.Second)
+			invalidate()
+			t.Run("invalid_space_policy", func(t *testing.T) { route.CheckUnavailable(t, firstWorkspaceOp) })
+		})
 	}
-	post := func(token, action, body string) reply {
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+workspaceURL+action, strings.NewReader(body))
-		if err != nil {
-			t.Error(err)
-			return reply{}
-		}
-		request.Header.Set("Authorization", "Bearer "+token)
-		response, err := server.Client().Do(request)
-		if err != nil {
-			t.Error(err)
-			return reply{}
-		}
-		defer response.Body.Close()
-		result := reply{status: response.StatusCode}
-		if err := json.NewDecoder(response.Body).Decode(&result.body); err != nil {
-			t.Error(err)
-		}
-		return result
-	}
-	initial := post(manager.cfg.Token, "resolve", workspaceResolve)
-	if initial.status != 200 || !reflect.DeepEqual(initial.body, map[string]any{"status": "unbound", "revision": float64(0), "start_available": true}) {
-		t.Fatalf("preflight: %+v", initial)
-	}
-	checkWorkspaceRows(t, store, 0)
-	results := make(chan reply, 2)
-	start := make(chan struct{})
-	for _, operation := range []string{firstWorkspaceOp, otherWorkspaceOp} {
-		token := deviceToken(operation, roleFull)
-		go func() {
-			<-start
-			results <- post(token, "send", workspaceSend(operation))
-		}()
-	}
-	close(start)
-	winner, loser := <-results, <-results
-	if winner.status != 200 {
-		winner, loser = loser, winner
-	}
-	operation, _ := winner.body["turn_id"].(string)
-	if winner.status != 200 || loser.status != 409 || operation != firstWorkspaceOp && operation != otherWorkspaceOp {
-		t.Fatalf("competing sends: %+v, %+v", winner, loser)
-	}
-	if replay := post(manager.cfg.Token, "send", workspaceSend(operation)); !reflect.DeepEqual(replay, winner) {
-		t.Fatalf("replay: %+v vs %+v", replay, winner)
-	}
-	delete(winner.body, "turn_id")
-	if !reflect.DeepEqual(winner.body, loser.body) || loser.body["status"] != "active" || loser.body["revision"].(float64) <= 0 {
-		t.Fatalf("conflict: %+v vs %+v", loser, winner)
-	}
-	root := winner.body["conversation"].(map[string]any)
-	if len(root) != 2 || root["mid"] != "machine" || !strings.HasPrefix(root["sid"].(string), "root-") {
-		t.Fatalf("unexpected target: %v", root)
-	}
-	winner.body["start_available"] = true
-	if resolved := post(manager.cfg.Token, "resolve", workspaceResolve); !reflect.DeepEqual(resolved, winner) {
-		t.Fatalf("second visit: %+v", resolved)
-	}
-	changed := post(manager.cfg.Token, "send", strings.Replace(workspaceSend(operation), "Review", "Changed", 1))
-	if changed.status != 409 || changed.body["code"] != "operation_reused" {
-		t.Fatalf("changed draft: %+v", changed)
-	}
-	checkWorkspaceRows(t, store, 1)
 }
 
 func TestWorkspaceHTTPAuthority(t *testing.T) {
@@ -126,7 +126,7 @@ func TestWorkspaceHTTPAuthority(t *testing.T) {
 			t.Fatalf("invalid %s: %d %v", action, code, body)
 		}
 	}
-	for _, field := range []string{"owner", "installation", "session_id", "machine_id", "system_prompt", "tools", "send_now"} {
+	for _, field := range []string{"owner", "installation", "session_id", "machine_id", "space_id", "system_prompt", "tools", "send_now"} {
 		extra := `"` + field + `":"injected",`
 		bad("send", `{`+extra+workspaceSend(firstWorkspaceOp)[1:])
 		bad("resolve", `{"intent":{`+extra+listIntent[1:]+`}`)
@@ -160,7 +160,7 @@ func TestWorkspaceHTTPLifecycle(t *testing.T) {
 	post := func(action, payload string, want int, state string) map[string]any {
 		t.Helper()
 		code, body := call(t, handler, "POST", workspaceURL+action, manager.cfg.Token, payload)
-		if code != want || body["status"] != state || (body["conversation"] != nil) != (state == "active" || state == "archived") {
+		if _, space := body["space_id"]; space || code != want || body["status"] != state || (body["conversation"] != nil) != (state == "active" || state == "archived") {
 			t.Fatalf("%s: %d %v, want %d %s", action, code, body, want, state)
 		}
 		return body

@@ -22,10 +22,14 @@ func (s UIConversationStatus) Valid() bool {
 	return false
 }
 
+// UIConversationSpaceID identifies the Assistant space (session.space) verified by the host.
+type UIConversationSpaceID string
+
 type UIConversationBinding struct {
-	Status         UIConversationStatus `json:"status"`
-	Revision       int64                `json:"revision"`
-	Conversation   *UIConversationRef   `json:"conversation,omitempty"`
-	StartAvailable proto.OptionalBool   `json:"start_available,omitzero"`
-	TurnID         proto.StartOpID      `json:"turn_id,omitempty"`
+	Status         UIConversationStatus  `json:"status"`
+	Revision       int64                 `json:"revision"`
+	Conversation   *UIConversationRef    `json:"conversation,omitempty"`
+	StartAvailable proto.OptionalBool    `json:"start_available,omitzero"`
+	TurnID         proto.StartOpID       `json:"turn_id,omitempty"`
+	SpaceID        UIConversationSpaceID `json:"space_id,omitempty"`
 }

@@ -104,17 +104,17 @@ func (f *fixture) verify(ctx context.Context) (workspacetarget.VerifiedWorkspace
 func TestWorkspaceRequiresUniqueRegisteredSpace(t *testing.T) {
 	ctx := t.Context()
 	f := newFixture(t, nil, false)
-	if _, err := f.verify(ctx); err != nil {
-		t.Fatal(err)
+	if target, err := f.verify(ctx); err != nil || target.SpaceID() != "private" {
+		t.Fatalf("registered space: %q, %v", target.SpaceID(), err)
 	}
 	other := f.tracks[0]
 	other.Slug = "other"
 	f.tracks = append(f.tracks, other)
-	if _, err := f.verify(ctx); err == nil {
+	if target, err := f.verify(ctx); !errors.Is(err, workspacetarget.ErrUnavailable) || target.SpaceID() != "" {
 		t.Fatal("ambiguous object selected a track")
 	}
 	f.tracks = nil
-	if _, err := f.verify(ctx); err == nil {
+	if target, err := f.verify(ctx); !errors.Is(err, workspacetarget.ErrUnavailable) || target.SpaceID() != "" {
 		t.Fatal("missing track downgraded to main")
 	}
 }
@@ -127,21 +127,38 @@ func TestWorkspaceClaimGeneration(t *testing.T) {
 		t.Fatal(err)
 	}
 	scope, err := f.Scope(ctx, "owner", f.source, target, 0)
-	if err != nil || scope.Policy.Space != "private" {
-		t.Fatalf("claim: %v", err)
+	if err != nil || scope.Policy.Space != "private" || target.SpaceID() != "private" {
+		t.Fatalf("claim: %q, %v", target.SpaceID(), err)
 	}
 	f.status.Epoch++
 	if _, err := f.Scope(ctx, "owner", f.source, target, 0); err == nil {
 		t.Fatal("superseded claim")
 	}
 	f.status.Provider.InstallationGeneration++
-	if _, err := f.verify(ctx); err == nil {
+	if target, err := f.verify(ctx); !errors.Is(err, workspacetarget.ErrUnavailable) || target.SpaceID() != "" {
 		t.Fatal("another installation")
 	}
 	f.status.Active = false
 	f.status.Provider.InstallationGeneration--
-	if _, err := f.verify(ctx); err == nil {
+	if target, err := f.verify(ctx); !errors.Is(err, workspacetarget.ErrUnavailable) || target.SpaceID() != "" {
 		t.Fatal("inactive claim")
+	}
+}
+
+func TestOrdinaryWorkspaceHasNoSpaceID(t *testing.T) {
+	manifest := &extension.Manifest{ID: "example", Version: "1.0.0",
+		Contributes:        map[string]json.RawMessage{"ui": json.RawMessage(`[{"id":"page","title":"Notes","placement":"extension_page"}]`)},
+		ConversationScopes: []wire.ConversationScope{{ID: "notes", UI: []wire.WorkspaceUIID{"page"}, Operations: []wire.WorkspaceOperation{wire.WorkspaceOperationRead}}}}
+	reg := extension.NewRegistry(t.TempDir(), nil, nil, 0)
+	if err := reg.AddHubJSON(manifest, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	source := reg.GetExact(manifest.ID)
+	source.Record.InstalledAt = time.Unix(1700000000, 0)
+	h := workspacetarget.New("manager", reg, nil, nil, nil)
+	target, err := h.Verify(t.Context(), "owner", source, "page", json.RawMessage(intent))
+	if err != nil || target.Protected() || target.SpaceID() != "" {
+		t.Fatalf("ordinary workspace: %q, %v", target.SpaceID(), err)
 	}
 }
 

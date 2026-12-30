@@ -68,6 +68,14 @@ type VerifiedWorkspaceTarget struct {
 
 func (t VerifiedWorkspaceTarget) Protected() bool { return t.policy != nil }
 
+// SpaceID is the host-verified Assistant space, if the target is protected.
+func (t VerifiedWorkspaceTarget) SpaceID() string {
+	if !t.Protected() {
+		return ""
+	}
+	return t.binding.Space()
+}
+
 func (h Host) Verify(ctx context.Context, owner string, source *extension.Extension, page wire.WorkspaceUIID, raw json.RawMessage) (VerifiedWorkspaceTarget, error) {
 	var empty VerifiedWorkspaceTarget
 	if owner == "" || source == nil || source.Record.InstalledAt.IsZero() {

@@ -29,8 +29,12 @@ type Record struct {
 	OwnerScope, ManagerScope, InstallationScope, ExtensionID, ScopeKind, ObjectRef string
 }
 
-func Present(status boundthread.Status, root *assistantwire.SessionRef, revision int64) extwire.UIConversationBinding {
-	body := extwire.UIConversationBinding{Status: extwire.UIConversationStatus(status.Wire()), Revision: revision}
+func Present(status boundthread.Status, root *assistantwire.SessionRef, revision int64, spaceID string) extwire.UIConversationBinding {
+	body := extwire.UIConversationBinding{
+		Status:   extwire.UIConversationStatus(status.Wire()),
+		Revision: revision,
+		SpaceID:  extwire.UIConversationSpaceID(spaceID),
+	}
 	if root != nil {
 		body.Conversation = &extwire.UIConversationRef{Machine: wireids.MachineID(root.MachineID), Session: wireids.SessionID(root.SessionID)}
 	}

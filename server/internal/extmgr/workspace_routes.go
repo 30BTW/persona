@@ -81,7 +81,7 @@ func (manager *Manager) serveWorkspaceConversation(writer http.ResponseWriter, r
 		writeWorkspaceError(writer, err)
 		return
 	}
-	body := boundthreadadapt.Present(binding.status, binding.conversation, binding.revision)
+	body := boundthreadadapt.Present(binding.status, binding.conversation, binding.revision, target.verified.SpaceID())
 	switch {
 	case err != nil:
 		writer.Header().Set("Content-Type", "application/json; charset=utf-8")
