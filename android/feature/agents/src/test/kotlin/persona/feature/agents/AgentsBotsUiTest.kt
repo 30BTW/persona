@@ -45,6 +45,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import persona.core.navigation.ConversationKind
 import persona.core.contracts.CoreText
+import persona.core.contracts.FoldedAs
 import persona.core.contracts.Interaction
 import persona.core.contracts.Machine
 import persona.core.contracts.Question
@@ -239,6 +240,38 @@ class AgentsBotsUiTest {
         chip().assertExists()
         row("Garden").assertIsDisplayed()
         row("mybot").assertDoesNotExist()
+    }
+
+    /** Two questions wait in one row of the badge, and in none once that is quiet. Each still leads to the chat that asked it. */
+    @Test fun theNeedsYouFilterCountsABotsChatsAsTheTabsBadgeDoes() {
+        service.bots.value = listOf(bot("Helper", AgentBotStatus.NeedsYou, needsYou = 2, session = "home").copy(botId = "b-1",
+            waiting = listOf(BotQuestion("i1", "side", "Paint", "Which color?"), BotQuestion("i2", "home", ask = "Which source?"))))
+        val home = Session("laptop", "home", title = "Helper", status = "blocked", state = "needs_you", bot = SessionBot("b-1", "Helper", home = true))
+        val rows = MutableStateFlow(listOf(home, home.copy(sessionId = "side", title = "Paint", foldedUnder = "home", foldedAs = FoldedAs.SIDE, bot = SessionBot("b-1", "Helper"))))
+        fun card(id: String, chat: String, under: String? = null) = Interaction(id, machineId = "laptop", sessionId = chat, foldedUnder = under,
+            foldedAs = under?.let { FoldedAs.SIDE }, kind = "question", agent = "claude", questions = listOf(Question("Which?")))
+        show(sessions = object : SessionsRepository {
+            override val sessions = rows
+            override val machines = MutableStateFlow(listOf(Machine("laptop", "Laptop", online = true)))
+            override suspend fun refresh() = Unit
+        }, interactions = object : InteractionCenter {
+            override val pending = MutableStateFlow(listOf(card("q1", "side", under = "home"), card("q2", "home")))
+            override suspend fun refresh() = Unit
+            override suspend fun resolve(id: String, resolution: Resolution) = Unit
+        })
+        fun chip(says: String) = assertEquals(says, rule.onNodeWithTag("agents-status-1").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].joinToString())
+        fun leads(spoken: String, chat: String) {
+            rule.onNodeWithContentDescription(spoken).assertIsDisplayed().performClick()
+            assertEquals(chat, (opened.last() as ChatRoute).sessionId)
+        }
+        chip("Needs you 1")
+        leads("Helper, Which color?, Asked in “Paint”", "side")
+        rows.value = rows.value.map { if (it.key == home.key) it.copy(quiet = true) else it }
+        rule.waitForIdle()
+        // A filter that would keep nothing the badge counts is not offered.
+        rule.onNode(hasTestTag("agents-status-1") and hasContentDescription("Needs you", substring = true)).assertDoesNotExist()
+        leads("Helper, Which color?, Asked in “Paint”", "side")
+        leads("Helper, Which source?, Asked in the main chat", "home")
     }
 
     @Test fun aSearchThatOnlyABotAnswersIsNoEmptyList() {

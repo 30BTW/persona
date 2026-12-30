@@ -2,6 +2,7 @@ package persona.core.domain.sort
 
 import java.time.Instant
 import persona.core.contracts.AgentState
+import persona.core.contracts.Interaction
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentBot
@@ -47,14 +48,29 @@ fun List<AgentBot>.owning(session: Session): AgentBot? =
     session.bot?.id?.takeIf(String::isNotEmpty)?.let { id -> firstOrNull { it.botId == id && it.machineId == session.machineId } }
 
 /**
- * How many chats of the [waiting] bots have no row among the sessions that wait, [rows]: those the Needs you filter adds to
- * them, so its number is the tab badge's. A side chat that asks has a row of its own; the main chat has none beside the
- * section. A bot whose waiting chats the hub does not name counts once, unless a chat of its has a row.
+ * How many rows the tab's badge counts for the [waiting] bots beyond the list's own [rows]: the Needs you filter adds them,
+ * so its number is the badge's. A question waits in the row of its chat, or of the chat that one is folded into (its [cards]
+ * say so, else its session), on the bot's own computer, and a row counts once. What the badge leaves out ([needsYouBadgeRows])
+ * is left out here too, though its bot still waits. A bot whose waiting chats the hub does not name counts by its main chat,
+ * unless a chat of its has a row.
  */
-fun waitingBotsBeside(waiting: List<AgentBot>, rows: Set<SessionKey>, sessions: Map<SessionKey, Session>): Int = waiting.sumOf { bot ->
-    val asking = bot.waiting.mapNotNullTo(HashSet(), bot::chatOf)
-    if (asking.isNotEmpty()) asking.count { it !in rows }
-    else if (rows.any { key -> key == bot.chat || bot.botId != null && key.machineId == bot.machineId && sessions[key]?.bot?.id == bot.botId }) 0 else 1
+fun waitingBotsBeside(waiting: List<AgentBot>, rows: Set<SessionKey>, sessions: Map<SessionKey, Session>,
+    cards: List<Interaction> = emptyList(), mutes: AgentPreferences = AgentPreferences()): Int {
+    fun shown(key: SessionKey) = sessions[key]?.let { it.archived || it.hiddenByDirectory } != true
+    val homes = cards.filterNot { it.isDisplayMirror }.associate { it.sessionKey to it.homeKey }
+    val beside = HashSet<SessionKey>()
+    var withoutChat = 0
+    for (bot in waiting) {
+        val asking = bot.waiting.mapNotNull(bot::chatOf)
+        val main = bot.chat
+        when {
+            asking.isNotEmpty() -> asking.filter(::shown).mapTo(beside) { homes[it] ?: sessions[it]?.foldedUnderKey ?: it }
+            rows.any { key -> key == main || bot.botId != null && key.machineId == bot.machineId && sessions[key]?.bot?.id == bot.botId } -> Unit
+            main == null -> withoutChat++
+            else -> beside += main
+        }
+    }
+    return withoutChat + needsYouBadgeRows((beside - rows).filter(::shown).map { NeedsYouRow(it, emptyList(), null) }, sessions, mutes).size
 }
 
 /** Bots another one shares its name with: only their rows say which computer they are on. */

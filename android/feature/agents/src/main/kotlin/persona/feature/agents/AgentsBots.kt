@@ -35,6 +35,7 @@ import persona.core.designsystem.Tokens
 import persona.core.designsystem.agentMark
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.domain.sort.AgentBotLine
+import persona.core.domain.sort.AgentPreferences
 import persona.core.domain.sort.AgentQuickFilter
 import persona.core.domain.sort.NeedsYouRow
 import persona.core.domain.sort.activeAt
@@ -132,13 +133,14 @@ internal fun questionRoute(chat: SessionKey, question: BotQuestion, row: Session
     ChatRoute(chat.machineId, chat.sessionId, kind = ConversationKind.Agent, side = question.closed || row?.isFoldedSide == true)
 
 /**
- * How many waiting bots the Needs you filter adds to the waiting sessions' [rows]: those whose chat has no row of its own
- * here stand in the section, which that filter keeps as well. None on a [page] that does not show the section.
+ * How many of the waiting bots' chats the Needs you filter adds to the waiting sessions' [rows]: those the tab's badge counts
+ * and the list leaves to the section. None on a [page] that does not show the section.
  */
 @Composable
-internal fun rememberWaitingBotsBeside(page: AgentsPageState?, rows: List<NeedsYouRow>, sessions: Map<SessionKey, Session>): Int {
+internal fun rememberWaitingBotsBeside(page: AgentsPageState?, rows: List<NeedsYouRow>, sessions: Map<SessionKey, Session>, pending: List<Interaction>): Int {
     val waiting = page?.waitingBots.orEmpty()
-    return remember(waiting, rows, sessions) { waitingBotsBeside(waiting, rows.mapTo(HashSet()) { it.key }, sessions) }
+    val mutes = page?.preferences?.mutes ?: AgentPreferences()
+    return remember(waiting, rows, sessions, pending, mutes) { waitingBotsBeside(waiting, rows.mapTo(HashSet()) { it.key }, sessions, pending, mutes) }
 }
 
 /** What a card says when its answer goes to the bot's main chat, since the chat that asked is closed; null wherever that is not certain. */

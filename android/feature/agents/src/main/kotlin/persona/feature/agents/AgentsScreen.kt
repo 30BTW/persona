@@ -303,7 +303,7 @@ internal fun AgentsScreen(
         needsYouBadgeRows(actionableRows, sessionsByKey, AgentPreferences()).size
     }
     val quickCounts = page.list.counts + (AgentQuickFilter.NeedsYou to
-        countedNeedsYou + rememberWaitingBotsBeside(page.takeIf { directory.pinned(DirectoryBots) }, actionableRows, sessionsByKey))
+        countedNeedsYou + rememberWaitingBotsBeside(page.takeIf { directory.pinned(DirectoryBots) }, actionableRows, sessionsByKey, pending))
     val messagesBySession = AgentMessagesBySession(outbox)
     // Each row's own card (the one that came first) and how many it has, as on the space page (#3964).
     val requestCards = AgentRequestCards(pending)

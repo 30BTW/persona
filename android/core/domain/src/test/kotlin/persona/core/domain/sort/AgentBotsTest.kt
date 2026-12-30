@@ -11,6 +11,7 @@ import persona.core.contracts.Direction
 import persona.core.contracts.DirectionAgent
 import persona.core.contracts.DirectionTask
 import persona.core.contracts.DirectionTree
+import persona.core.contracts.Interaction
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
 import persona.core.contracts.SessionBot
@@ -21,6 +22,8 @@ import persona.core.contracts.api.AgentBot
 import persona.core.contracts.api.AgentBotStatus
 import persona.core.contracts.api.BotQuestion
 import persona.core.contracts.api.SessionListCounts
+import persona.core.contracts.generated.AgentPhase
+import persona.core.contracts.generated.AgentView
 
 /** The Bots section's rows and words (#41195), the same rules as the web's and iOS's. */
 class AgentBotsTest {
@@ -96,6 +99,52 @@ class AgentBotsTest {
         val both = side.copy(waiting = listOf(sideQuestion, sideQuestion.copy(id = "q2"), BotQuestion("q3", sessionId = "home")))
         assertEquals(1, waitingBotsBeside(listOf(both), rows, sessions))
         assertEquals("a chat that asks twice is one", 2, waitingBotsBeside(listOf(both), emptySet(), sessions))
+    }
+
+    private val home = Session("studio", "home", state = "needs_you", bot = SessionBot("b-1", "Helper", home = true))
+    private val side = Session("studio", "side", state = "needs_you", bot = SessionBot("b-1", "Helper"))
+    private fun card(id: String, chat: Session) = Interaction(id, machineId = chat.machineId, sessionId = chat.sessionId, foldedUnder = chat.foldedUnder, kind = "question")
+
+    /**
+     * The Needs you filter's number, which is the list's rows and what the section adds to them, against the tab badge's own count
+     * of the same [sessions] and [cards]. The section covers the main chat, so the list has no row for it. [asking]: the chats the
+     * bot's row names a question of, unless it is not [named]. [listed]: the sessions the list has read.
+     */
+    private fun checkCount(what: String, expected: Int, sessions: List<Session>, asking: List<Session>, cards: List<Interaction> = asking.map { card("card-${it.sessionId}", it) },
+        listed: List<Session> = sessions, named: Boolean = true) {
+        fun rows(sessions: List<Session>, cards: List<Interaction>) = needsYouRows(needsYouCards(cards, sessions.associateBy { it.key }), needsYouWaiting(sessions))
+        val bot = bot("Helper", AgentBotStatus.NeedsYou).copy(botId = "b-1", sessionId = "home",
+            waiting = if (named) asking.mapIndexed { i, chat -> BotQuestion("q$i", sessionId = chat.sessionId) } else emptyList())
+        assertEquals("$what: the badge", expected, needsYouBadge(rows(sessions, cards), sessions.associateBy { it.key }, AgentPreferences()))
+        val covered = sessions.filter { it.bot?.home == true && it.machineId == bot.machineId }.mapTo(HashSet()) { it.key }
+        val list = rows(listed.filter { it.key !in covered }, cards.filter { it.homeKey !in covered && it.sessionKey !in covered })
+        val byKey = listed.associateBy { it.key }
+        assertEquals("$what: the filter", expected, needsYouBadge(list, byKey, AgentPreferences()) + waitingBotsBeside(listOf(bot), list.mapTo(HashSet()) { it.key }, byKey, cards))
+    }
+
+    @Test fun theFilterLeavesOutTheMainChatTheTabsBadgeLeavesOut() {
+        checkCount("the main chat asks", 1, listOf(home), listOf(home))
+        checkCount("both ask", 2, listOf(home, side), listOf(home, side))
+        for ((what, left) in mapOf("quiet" to home.copy(quiet = true), "archived" to home.copy(archived = true),
+            "muted or held, as its manager says" to home.copy(view = AgentView(AgentPhase.NeedsYou, counted = false, rank = 0)))) for (named in listOf(true, false)) {
+            checkCount("$what, questions named: $named", 0, listOf(left), listOf(left), named = named)
+            checkCount("$what beside a side chat, questions named: $named", 1, listOf(left, side), listOf(left, side), named = named)
+        }
+        checkCount("an archived side chat", 0, listOf(side.copy(archived = true)), listOf(side))
+        // The same ids on another computer are another bot's chats.
+        val there = home.copy(machineId = "laptop", quiet = true)
+        checkCount("quiet on another computer", 1, listOf(home, there), listOf(home), cards = listOf(card("here", home), card("there", there)))
+    }
+
+    @Test fun aFoldedSideChatWaitsInTheRowItIsFoldedInto() {
+        fun folded(under: String) = side.copy(foldedUnder = under)
+        val inMain = folded("home")
+        checkCount("folded into the main chat", 1, listOf(home, inMain), listOf(inMain))
+        checkCount("both ask", 1, listOf(home, inMain), listOf(home, inMain))
+        checkCount("both ask, the side chat not read yet", 1, listOf(home, inMain), listOf(home, inMain), listed = listOf(home))
+        val work = Session("studio", "work", state = "needs_you")
+        checkCount("into a chat with a row of its own", 1, listOf(work, folded("work")), listOf(folded("work")), cards = listOf(card("w", work), card("s", folded("work"))))
+        checkCount("into a quiet main chat", 0, listOf(home.copy(quiet = true), inMain), listOf(inMain))
     }
 
     @Test fun likeNamedBotsAreToldApartAndASessionsBotIsFoundByItsId() {
