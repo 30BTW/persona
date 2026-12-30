@@ -52,6 +52,24 @@ func (s *Store) checkProjectDetailWrite(slug, field string) error {
 	return nil
 }
 
+// projectMemoryWriteTarget follows merges for delayed memory writes. The caller holds metaMu through persistence.
+func (s *Store) projectMemoryWriteTarget(slug, field string) (string, error) {
+	target, exists, err := s.resolveLiveProjectSlug(slug)
+	if err != nil {
+		return "", err
+	}
+	if exists && target == "" {
+		return "", fmt.Errorf("project %s is merged with no live target: %w", slug, ErrNotFound)
+	}
+	if target != "" {
+		slug = target
+	}
+	if err := s.checkProjectDetailWrite(slug, field); err != nil {
+		return "", err
+	}
+	return slug, nil
+}
+
 // canonicalSourceURL accepts HTTP(S) pointers. GitHub issue and pull-request URLs
 // share the same repository number namespace, including links to comments.
 func canonicalSourceURL(raw string) (id, link string) {

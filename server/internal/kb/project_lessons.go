@@ -181,7 +181,8 @@ func (e *Engine) UpdateProjectLessons(slug string, plan func(ProjectLessons) ([]
 	}()
 	s.metaMu.Lock()
 	defer s.metaMu.Unlock()
-	if err := s.checkProjectDetailWrite(slug, "project lessons"); err != nil {
+	slug, err := s.projectMemoryWriteTarget(slug, "project lessons")
+	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()

@@ -127,7 +127,8 @@ func (e *Engine) AppendProjectMemoryBatch(slug string, records []ProjectMemoryRe
 	}
 	s.metaMu.Lock()
 	defer s.metaMu.Unlock()
-	if err := s.checkProjectDetailWrite(slug, "project memory"); err != nil {
+	slug, err := s.projectMemoryWriteTarget(slug, "project memory")
+	if err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -135,7 +136,6 @@ func (e *Engine) AppendProjectMemoryBatch(slug string, records []ProjectMemoryRe
 	var (
 		all      []ProjectMemoryRecord
 		existing map[string]bool
-		err      error
 	)
 	if anyLinks {
 		all, existing, err = s.projectMemoryRecordsLocked(slug)
@@ -483,7 +483,8 @@ func (e *Engine) SettleAcceptedProjectMemory(slug string, in AcceptedProjectMemo
 	defer s.invalidatePrompt()
 	s.metaMu.Lock()
 	defer s.metaMu.Unlock()
-	if err := s.checkProjectDetailWrite(slug, "project memory"); err != nil {
+	slug, err := s.projectMemoryWriteTarget(slug, "project memory")
+	if err != nil {
 		return err
 	}
 	s.mu.Lock()
@@ -807,6 +808,7 @@ func (e *Engine) RetireProjectMemoryDetailed(slug, id, reason, by string, now ti
 	}()
 	s.metaMu.Lock()
 	defer s.metaMu.Unlock()
+	// Retirement is scoped to the project the caller authorized.
 	if err := s.checkProjectDetailWrite(slug, "project memory"); err != nil {
 		return ProjectMemoryRecord{}, "", err
 	}

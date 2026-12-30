@@ -316,6 +316,8 @@ func (e *Engine) ApplyExtension(kind, id string, u Update, w ExtensionWrite) (Ex
 			target.id = p.Slug
 		}
 	}
+	// Resolve additions before checking exclusions and ownership on the surviving project.
+	u.Projects = e.liveProjectSlugs(u.Projects)
 	if target.id != "" {
 		var removed []IgnoredField
 		u, removed = e.withoutRemoved(kind, target.id, u) // links the user removed are theirs to make again

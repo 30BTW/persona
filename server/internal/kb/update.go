@@ -861,6 +861,11 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 	if keyed {
 		replay.ownedFields = UpdateFields(u)
 	}
+	// Replays use their recorded targets. Extension updates resolve slugs before checking exclusions.
+	linkSlugs := u.Projects
+	if !keyed && writer == UserWriter {
+		linkSlugs = e.liveProjectSlugs(linkSlugs)
+	}
 	switch kind {
 	case KindProject:
 		if uu.createsEntity() {
@@ -1071,8 +1076,8 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 	case KindChat:
 		var linked []*Project
 		if !keyed {
-			for _, slug := range u.Projects {
-				if pr, ok := e.liveProject(slug); ok && !slices.ContainsFunc(linked, func(p *Project) bool { return p.Slug == pr.Slug }) {
+			for _, slug := range linkSlugs {
+				if pr, ok := e.Store.Project(slug); ok {
 					linked = append(linked, pr)
 				}
 			}
@@ -1087,7 +1092,7 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 				return e.Store.putEntity(KindProject, pr.Slug, pr, &pr.Tagging, true, linkReplay)
 			}
 			if keyed {
-				return e.Store.updateLinkedProjects(u.Projects, true, func(pr *Project) error {
+				return e.Store.updateLinkedProjects(linkSlugs, true, func(pr *Project) error {
 					if err := updateProject(pr); err != nil {
 						return err
 					}
@@ -1203,10 +1208,6 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 			return "", ErrNotFound
 		}
 		var linked []string
-		linkSlugs := u.Projects
-		if !keyed {
-			linkSlugs = e.liveProjectSlugs(u.Projects)
-		}
 		if err := e.Store.updateLinkedProjects(linkSlugs, keyed, func(pr *Project) error {
 			pr.People = addUnique(pr.People, p.ID)
 			if u.Lock == nil || *u.Lock {
@@ -1315,10 +1316,6 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 		protectUpdate(u, &it.Tagging, le)
 		if u.Note != "" {
 			it.Note = oneLine(u.Note)
-		}
-		linkSlugs := u.Projects
-		if !keyed {
-			linkSlugs = e.liveProjectSlugs(u.Projects)
 		}
 		if err := e.Store.updateLinkedProjects(linkSlugs, keyed, func(pr *Project) error {
 			ref := kind + "/" + SafeID(it.ID)
@@ -1432,10 +1429,6 @@ func (e *Engine) apply(kind, id string, uu UserUpdate, le linkEdit, writer strin
 		tagUpdate(u, &r.Tagging)
 		applySensitiveCategories(uu.SensitiveCategories, &r.Tagging)
 		protectUpdate(u, &r.Tagging, le)
-		linkSlugs := u.Projects
-		if !keyed {
-			linkSlugs = e.liveProjectSlugs(u.Projects)
-		}
 		if err := e.Store.updateLinkedProjects(linkSlugs, keyed, func(pr *Project) error {
 			ref := kind + "/" + string(r.ID)
 			pr.Items = addUnique(pr.Items, ref)

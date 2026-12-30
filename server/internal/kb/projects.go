@@ -241,7 +241,7 @@ func (s *Store) resolveLiveProjectSlug(slug string) (target string, exists bool,
 // liveProjectSlugs resolves project slugs along merge chains to their deduplicated live target slugs, dropping
 // missing, cyclic or broken-chain slugs.
 func (e *Engine) liveProjectSlugs(slugs []string) []string {
-	out := make([]string, 0, len(slugs))
+	var out []string
 	for _, slug := range slugs {
 		if p, ok := e.liveProject(slug); ok {
 			out = addUnique(out, p.Slug)
