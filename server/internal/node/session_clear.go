@@ -11,9 +11,12 @@ import (
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -26,6 +29,19 @@ type sessionClearLaunch struct {
 	execution                                                modelExecution
 	previous                                                 sessionState
 	title                                                    string
+	// freshID is the id a Claude fresh start preallocates; "" for the other families and the restored starts.
+	freshID string
+	// sameID says the fresh start is expected to bind the session id (Antigravity reuses its id).
+	sameID bool
+}
+
+// terminalSite is the verified terminal a clear operation acts on.
+type terminalSite struct {
+	id  string
+	key string
+	a   host.Agent
+	h   host.Host
+	ref host.PaneRef
 }
 
 type sessionClearKey struct{}
@@ -37,6 +53,22 @@ func clearingSession(ctx context.Context) *sessionClearLaunch {
 
 func clearUnsupported(reason string) error {
 	return refusal(proto.CodeClearUnsupported, reason, nil)
+}
+
+// clearOwner is what one terminal CLI answers for clearing its own conversation: whether it is busy, how its launch
+// is planned and its composer checked, how its pane binding is released and its fresh or restored session started,
+// and what its identity cleanup needs. The shared flow only orders these steps.
+type clearOwner interface {
+	stillOpen(id string) error
+	clearBusy(id string, current host.Agent) bool
+	prepareClear(ctx context.Context, site terminalSite, p *sessionClearLaunch) error
+	checkComposer(ctx context.Context, site terminalSite, p *sessionClearLaunch) error
+	releaseForClear(site terminalSite, p *sessionClearLaunch) string
+	openEmpty(ctx context.Context, site terminalSite, p *sessionClearLaunch) (*proto.Session, error)
+	restoreClear(ctx context.Context, site terminalSite, p *sessionClearLaunch, shells []string, dir string) error
+	clearOldIdentity(site terminalSite, p *sessionClearLaunch, newID string)
+	finishSameID(site terminalSite, p *sessionClearLaunch)
+	withdrawExclusions(site terminalSite, p *sessionClearLaunch)
 }
 
 // clearSession replaces an idle terminal conversation in its own pane. The previous transcript stays available
@@ -69,47 +101,28 @@ func (n *Node) clearSession(ctx context.Context, id, title string) (devicewire.S
 	if err != nil {
 		return result, err
 	}
+	site := terminalSite{id: id, key: a.PaneID, a: a, h: h, ref: ref}
 	engine := n.engineOf(a)
-	if err := n.checkClearIdle(ctx, id, a, h); err != nil {
+	owner, ok := n.cli(engine).(clearOwner)
+	if !ok {
+		return result, clearUnsupported(engine + " sessions cannot be cleared")
+	}
+	if err := n.checkClearIdle(ctx, site, owner); err != nil {
+
 		return result, err
 	}
-	plan, err := n.planSessionClear(ctx, id, title, engine, a)
+	p, err := n.planClear(ctx, site, owner, title)
 	if err != nil {
 		return result, err
 	}
-	if engine == "codex" {
-		// Reading the screen here does not dismiss a pager or a pending question.
-		s, err := n.codexScreen(ctx, a.PaneID)
-		if err != nil {
-			return result, unreadBoxRefusal()
-		}
-		if s.View != screen.CodexComposer {
-			return result, refusal(screen.DialogOpen, "the Codex composer is not available", nil)
-		}
-		if s.Draft != "" {
-			return result, refusal(screen.InputDraft, codexask.DraftMessage(s.Draft), nil)
-		}
-	} else if err := n.checkPaneFor(ctx, a.PaneID, engine, sendOpts{readBox: true}); err != nil {
+	if err := owner.checkComposer(ctx, site, p); err != nil {
 		return result, err
 	}
-	if engine == agyAgent {
-		shown, err := n.readPane(ctx, a.PaneID, "visible", 60)
-		if err != nil {
-			return result, unreadBoxRefusal()
-		}
-		shownMode := agyPanePermissionMode(shown)
-		if agyHasDraft(shown) && shownMode == "" {
-			return result, refusal(screen.InputDraft, "the Antigravity composer has an unsent draft", nil)
-		}
-		if shownMode == proto.ModePlan {
-			plan.mode = shownMode
-		}
-	}
-	if err := n.checkClearIdle(ctx, id, a, h); err != nil {
+	if err := n.checkClearIdle(ctx, site, owner); err != nil {
 		return result, err
 	}
-	row := proto.Session{SessionID: id, Agent: engine, Launcher: plan.launcher, Cwd: plan.cwd, PaneID: a.PaneID,
-		TabID: a.TabID, WorkspaceID: a.WorkspaceID, Status: proto.StatusIdle, Starting: true, UpdatedAt: time.Now().UTC()}
+	row := proto.Session{SessionID: id, Agent: engine, Launcher: p.launcher, Cwd: p.cwd, PaneID: site.a.PaneID,
+		TabID: site.a.TabID, WorkspaceID: site.a.WorkspaceID, Status: proto.StatusIdle, Starting: true, UpdatedAt: time.Now().UTC()}
 	if !n.switches().begin(id, row) {
 		return result, refusal(proto.CodeClearBusy, "the agent is starting again", nil)
 	}
@@ -123,43 +136,44 @@ func (n *Node) clearSession(ctx context.Context, id, title string) (devicewire.S
 
 	work, stop := context.WithTimeout(context.WithoutCancel(ctx), switchBudget)
 	defer stop()
-	newID, err := n.restartClearedSession(work, plan, a, h, ref)
+	newID, err := n.restartClearedSession(work, site, owner, p)
 	if err != nil {
 		return result, err
 	}
 	return devicewire.SessionClearResult{OK: true, SessionID: wireids.SessionID(newID), PreviousSessionID: wireids.SessionID(id)}, nil
 }
 
-func (n *Node) checkClearIdle(ctx context.Context, id string, a host.Agent, h host.Host) error {
-	if err := n.refreshHosts(ctx, h); err != nil {
+func (n *Node) checkClearIdle(ctx context.Context, site terminalSite, owner clearOwner) error {
+	if err := n.refreshHosts(ctx, site.h); err != nil {
 		return clearUnsupported("could not verify the current terminal Agent")
 	}
-	current, live := n.agent(id)
-	if !live || current.PaneID != a.PaneID || n.engineOf(current) != n.engineOf(a) || len(n.alsoOpenIn(id)) != 0 {
+
+	current, live := n.agent(site.id)
+	if !live || current.PaneID != site.a.PaneID || n.engineOf(current) != n.engineOf(site.a) || len(n.alsoOpenIn(site.id)) != 0 {
+
 		return clearUnsupported("the Agent does not have a unique live terminal")
 	}
-	if n.restarting(id) || n.clearSessionBusy(id, current) {
+	if n.restarting(site.id) || n.clearSessionBusy(site.id, current, owner) {
 		return refusal(proto.CodeClearBusy, "the Agent must be idle before clearing its context", nil)
 	}
 	return nil
 }
 
-func (n *Node) clearSessionBusy(id string, current host.Agent) bool {
+// clearSessionBusy holds the shared status/work-send conditions; the owner adds its own signs of a running turn.
+func (n *Node) clearSessionBusy(id string, current host.Agent, owner clearOwner) bool {
 	if current.AgentStatus != proto.StatusIdle && current.AgentStatus != proto.StatusDone ||
 		n.workSent.recent(current.PaneID, time.Now()) {
 		return true
 	}
-	switch n.engineOf(current) {
-	case "claude":
-		return n.backgroundWork(id) != "" || n.cx.hasOutsideAsk(id)
-	case "codex":
-		_, t, err := n.codexOwner(id)
-		return err == nil && t.turn != "" || n.cx.hasApproval(id) || n.cx.hasBlockingAsk(id, n.codexPath(id))
-	}
-	return false
+
+	return owner.clearBusy(id, current)
+
 }
 
-func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a host.Agent) (*sessionClearLaunch, error) {
+// planClear resolves the launcher and the launch record common to every family, then lets the owner work out its
+// own cwd, mode, effort and conversation identity and validate the launcher.
+func (n *Node) planClear(ctx context.Context, site terminalSite, owner clearOwner, title string) (*sessionClearLaunch, error) {
+	id, engine := site.id, n.engineOf(site.a)
 	launcher, known := n.engineOwnLauncher(id, engine)
 	if !known || n.offLauncher(id) {
 		return nil, refusal(proto.CodeSwitchLauncherMissing, "the Agent's current launcher could not be resolved", nil)
@@ -168,112 +182,10 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 	p := &sessionClearLaunch{id: id, launcher: launcher, engine: engine, previous: prev, title: cmp.Or(title, prev.InheritedTitle)}
 	p.execution = n.ranExecution(id, launchRestoreOf(prev))
 	p.execution.TaskInstructions = prev.TaskInstructions
-	switch engine {
-	case "claude":
-		p.cwd = n.switchCwd(id, a)
-		r := n.resumeWith(id, sendOpts{})
-		p.mode, p.effort = r.mode, cmp.Or(r.effort, prev.ModelEffort)
-		p.execution.ConfigDir = r.execution.ConfigDir
-		_, _, err := n.checkSwitchLauncher(ctx, id, launcher, p.execution.Model)
-		if p.execution.ConfigDir != "" {
-			if pinErr := n.checkPinnedClaudeProfile(ctx, launcher, p.execution.ConfigDir); pinErr != nil {
-				return nil, refusal(proto.CodeSwitchConfigDir, pinErr.Error(), nil)
-			}
-			var coded *rpc.Error
-			if errors.As(err, &coded) && coded.Code == proto.CodeSwitchConfigDir {
-				err = n.checkSwitchConfigDir(id, launcher, p.execution.ConfigDir, true)
-			}
-		}
-		if err != nil {
-			return nil, modelswitch.AsSwitchError(err, clearUnsupported)
-		}
-		if err := validModes(p.mode, p.effort); err != nil {
-			return nil, clearUnsupported(err.Error())
-		}
-		if m := n.metaOf(id); m.titleManual && title == "" {
-			p.title = m.title
-		}
-	case "codex":
-		p.cwd = cmp.Or(prev.Cwd, n.codexCwd(id), a.ForegroundCwd, a.Cwd)
-		p.mode = n.codexPermissionMode(id)
-		p.execution.Effort = prev.ModelEffort
-		if !isCodexWaitID(id) {
-			codexPath := n.codexPath(id)
-			if codexPath == "" {
-				return nil, clearUnsupported("the original Codex thread could not be located for recovery")
-			}
-			n.forgetMeta(codexPath)
-			m := n.metaOf(id)
-			rolloutModel := m.model
-			if m.speed.Model != "" && !m.speed.At.Before(m.modelAt) {
-				rolloutModel = m.speed.Model
-			}
-			if rolloutModel != "" {
-				p.execution.Model = rolloutModel
-			}
-			if m.effort != "" {
-				p.execution.Effort = m.effort
-			}
-			if p.mode == "" && m.mode == "never" && m.sandbox == "danger-full-access" {
-				p.mode = proto.ModeBypass
-			}
-			if c, t, err := n.codexOwner(id); err == nil {
-				// Clearing starts a new thread, so carry forward the next turn's settings.
-				pendingModel, pendingEffort := n.pendingCodexSettings(id, c, t, nil).Values()
-				p.execution.Model = cmp.Or(pendingModel, t.model, p.execution.Model)
-				p.execution.Effort = cmp.Or(pendingEffort, t.effort, p.execution.Effort)
-				if levels := c.efforts(p.execution.Model); len(levels) == 0 || (p.execution.Effort != "" && !slices.Contains(levels, p.execution.Effort)) {
-					p.execution.Effort = ""
-				}
-			} else if p.execution.Model != "" {
-				if entry, listed := codexModelEffortsIn(codexHomeOf(codexPath), p.execution.Model); listed {
-					if len(entry.Levels) == 0 || (p.execution.Effort != "" && !slices.Contains(entry.Levels, p.execution.Effort)) {
-						p.execution.Effort = ""
-					}
-				}
-			}
-			if p.execution.Model != prev.Model {
-				p.execution.Fingerprint = ""
-			}
-			if title == "" && m.titleManual {
-				p.title = m.title
-			}
-		}
-		if err := n.cli(engine).(switchTarget).checkLauncher(ctx, launcher, p.execution.Model); err != nil {
-			return nil, modelswitch.AsSwitchError(err, clearUnsupported)
-		}
-		if argv, _ := n.codexLauncher(ctx, launcher); !isCodexWaitID(id) {
-			if _, err := n.codexReadonlyArgs(launcher, argv, p.mode); err != nil {
-				return nil, clearUnsupported(err.Error())
-			}
-		}
-	case agyAgent:
-		p.cwd = agyCLI{plainCLI{n}}.cwd(id, a)
-		n.mu.Lock()
-		modes := n.modes[id]
-		n.mu.Unlock()
-		p.mode = cmp.Or(modes.Mode, prev.AppMode, proto.ModeDefault)
-		if p.mode == "auto" && n.agyAutoModeUnavailable(launcher) {
-			return nil, clearUnsupported("the launcher cannot restart Antigravity in its current permission mode")
-		}
-		p.agyConversation = n.agyConversation(id, a.PaneID)
-		if p.agyConversation == "" {
-			return nil, clearUnsupported("the original Antigravity conversation could not be identified for recovery")
-		}
-		p.agyCleared = []string{p.agyConversation}
-		if raw := panebind.ReportedConversation(a); raw != "" && raw != p.agyConversation {
-			p.agyCleared = append(p.agyCleared, raw)
-		}
-		if p.execution.Model == "" {
-			p.execution.Model = n.agyTranscriptModel(id, a.PaneID)
-		}
-		p.execution.Effort = n.clearAgyEffort(launcher, p.execution.Model, prev.ModelEffort, modes)
-		if err := n.cli(engine).(switchTarget).checkLauncher(ctx, launcher, ""); err != nil {
-			return nil, modelswitch.AsSwitchError(err, clearUnsupported)
-		}
-		if _, err := n.agyPaneStartModel(ctx, launcher, p.execution.Model, p.execution.Effort); err != nil {
-			return nil, clearUnsupported(err.Error())
-		}
+
+	if err := owner.prepareClear(ctx, site, p); err != nil {
+		return nil, err
+
 	}
 	if !filepath.IsAbs(p.cwd) || !dirExists(p.cwd) {
 		return nil, clearUnsupported("the Agent's working directory could not be located")
@@ -281,157 +193,392 @@ func (n *Node) planSessionClear(ctx context.Context, id, title, engine string, a
 	return p, nil
 }
 
-func (n *Node) clearAgyEffort(launcher, model, prevEffort string, modes sessionModes) string {
-	if proto.IsOrchestratorModelID(model) {
-		return ""
-	}
-	if e := agyModelEffort(model); e != "" {
-		return e
-	}
-	effort := prevEffort
-	if modes.Effort != "" && (modes.agyEffortModel == "" || model == "" || agySameModel(model, modes.agyEffortModel)) {
-		effort = modes.Effort
-	} else if modes.Model != nil {
-		// setAgyPaneModes always reconciles effort on a model switch; an empty modes.Effort means none applies.
-		effort = ""
-	}
-	if model != "" && effort != "" {
-		if entry, found := n.agyCatalogFor(launcher, model); found && (len(entry.efforts) == 0 || !slices.Contains(entry.efforts, effort)) {
-			return ""
-		}
-	}
-	return effort
-}
-
-func (n *Node) restartClearedSession(ctx context.Context, p *sessionClearLaunch, a host.Agent, h host.Host, ref host.PaneRef) (string, error) {
+func (n *Node) restartClearedSession(ctx context.Context, site terminalSite, owner clearOwner, p *sessionClearLaunch) (string, error) {
 	stillIdle := func() error {
-		if current, ok := n.agent(p.id); ok && current.PaneID == a.PaneID && n.clearSessionBusy(p.id, current) {
+		if current, ok := n.agent(p.id); ok && current.PaneID == site.a.PaneID && n.clearSessionBusy(p.id, current, owner) {
 			return refusal(proto.CodeClearBusy, "the Agent became busy before it could exit", nil)
 		}
 		return nil
 	}
-	if quit, err := n.quitAgentRounds(ctx, p.id, a.PaneID, h, stillIdle); err != nil || !quit {
+	if quit, err := n.quitAgentRounds(ctx, p.id, site.a.PaneID, site.h, stillIdle); err != nil || !quit {
 		var coded *rpc.Error
 		if errors.As(err, &coded) && coded.Code == proto.CodeClearBusy {
 			return "", err
 		}
 		return "", refusal(proto.CodeClearNotStopped, fmt.Sprintf("the Agent did not quit: %v", err), nil)
 	}
-	shells, dir, err := n.shellAfterQuit(ctx, p.id, n.stillOpen(p.engine), a, h, ref)
+
+	shells, dir, err := n.shellAfterQuit(ctx, p.id, owner.stillOpen, site.a, site.h, site.ref)
+
 	if err != nil {
 		return "", refusal(proto.CodeClearFailedStopped, err.Error(), nil)
 	}
 	// A pane can outlive its process's cached identity. Drop the binding only after confirming that the shell is back.
-	n.mu.Lock()
-	if p.engine == agyAgent {
-		known := append(slices.Clone(p.agyCleared), p.agyConversation, panebind.ReportedConversation(a))
-		p.agyCleared = n.panes.ClearAgyPane(n.paneGrants(), a.PaneID, p.id, known...)
-		delete(n.agyShown, p.id)
-	} else {
-		n.panes.ClearPane(n.paneGrants(), a.PaneID, p.id)
-	}
-	mark := n.personaTabLocked(n.panes.View(), a)
-	n.mu.Unlock()
-	// The cleared conversation restarts with a fresh session id; drop the old
-	// session's in-memory fold "Always" grants with it (fold_grants.go).
+	mark := owner.releaseForClear(site, p)
+	// The cleared conversation restarts with a fresh session id; drop the old session's in-memory fold "Always"
+	// grants with it (fold_grants.go).
 	n.foldGrants.ClearSession(p.id)
 
-	start, cancel := switchStartCtx(context.WithValue(ctx, sessionClearKey{}, p), a, h, ref, shells, dir, p.cwd)
-	var freshID string
-	if p.engine == "claude" {
-		freshID = newUUID()
-	}
-	var fresh *proto.Session
-	var startErr error
-	if p.engine == agyAgent {
-		launch, err := n.launcherFor(h.Kind())
-		if err == nil {
-			fresh, err = n.startWorkAgent(start, launch, p.cwd, p.launcher, p.engine, p.execution.Model,
-				p.execution.Effort, p.mode, "", a.WorkspaceID, "")
-		}
-		startErr = err
-	} else {
-		fresh, startErr = n.startOnce(start, p.cwd, p.launcher, "", "", a.WorkspaceID, p.mode, p.effort, "", freshID, p.engine, p.execution)
-	}
+	retry := &retryStart{id: p.id, previous: p.previous}
+	retryCtx := withRetryStart(ctx, retry)
+	freshCtx := context.WithValue(retryCtx, sessionClearKey{}, p)
+	start, cancel := switchStartCtx(freshCtx, site.a, site.h, site.ref, shells, dir, p.cwd)
+	fresh, startErr := owner.openEmpty(start, site, p)
 	cancel()
-	if startErr == nil && (fresh == nil || fresh.PaneID != a.PaneID || (fresh.SessionID == p.id) != (p.engine == agyAgent)) {
-		startErr = fmt.Errorf("the fresh session did not bind to the expected terminal")
+	if startErr == nil {
+		startErr = sessionexec.FreshBindingError(fresh, site.a.PaneID, p.id, p.sameID)
 	}
 	if startErr != nil {
-		if freshID != "" {
-			n.state.detachPane(freshID)
+		if maybeDelivered(startErr) {
+			// The command may have reached a CLI that is still starting: stop where it is, without a second start,
+			// pane clear or rollback to the old conversation.
+			return "", startErr
 		}
-		shells, dir, err = n.clearPane(ctx, p.id, n.stillOpen(p.engine), a, h, ref)
+
+		if p.freshID != "" {
+			n.state.detachPane(p.freshID)
+		}
+		shells, dir, err = n.clearPane(ctx, p.id, owner.stillOpen, site.a, site.h, site.ref)
+
 		if err == nil {
-			err = n.restoreClearedSession(ctx, p, a, h, ref, shells, dir)
+			err = owner.restoreClear(retryCtx, site, p, shells, dir)
 		}
 		n.logf("session %s: clear start failed: %v; recovery: %v", p.id, startErr, err)
 		if err != nil {
-			if p.engine == agyAgent {
-				n.panes.UnclearAgy(a.PaneID, p.agyCleared...)
-			}
+			owner.withdrawExclusions(site, p)
 			return "", refusal(proto.CodeClearFailedStopped, fmt.Sprintf("the fresh start failed (%v), and the previous session could not resume (%v)", startErr, err), nil)
 		}
 		return "", refusal(proto.CodeClearFailed, "the fresh start failed and the previous session resumed in its terminal", nil)
 	}
 	if fresh.SessionID != p.id {
 		n.state.detachPane(p.id)
-		if p.engine == "codex" {
-			n.forgetCodexJoin(p.id)
-			n.setCodexPending(p.id, nil)
-		}
-		n.carryTodo(ctx, h, ref, a)
-		if launch, ok := h.(host.Launcher); ok && mark == p.id {
-			n.markPersonaTab(ctx, launch, ref, fresh.SessionID)
+		owner.clearOldIdentity(site, p, fresh.SessionID)
+		n.carryTodo(ctx, site.h, site.ref, site.a)
+		if launch, ok := site.h.(host.Launcher); ok && mark == p.id {
+			n.markPersonaTab(ctx, launch, site.ref, fresh.SessionID)
 		}
 	} else {
-		n.state.clearContext(p.id)
+		n.state.clearContext(p.id, p.previous)
 		n.mu.Lock()
 		delete(n.modes, p.id)
 		n.mu.Unlock()
-		if p.engine == agyAgent && p.execution.Effort != "" {
-			st, _ := n.state.get(p.id)
-			n.noteAgySwitch(p.id, "", "", cmp.Or(st.Model, p.execution.Model), p.execution.Effort, true)
-		}
+		owner.finishSameID(site, p)
 	}
 	n.switches().setPending(p.id, nil)
 	return fresh.SessionID, nil
 }
 
-func (n *Node) restoreClearedSession(ctx context.Context, p *sessionClearLaunch, a host.Agent, h host.Host, ref host.PaneRef, shells []string, dir string) error {
-	ctx, cancel := switchStartCtx(ctx, a, h, ref, shells, dir, p.cwd)
-	defer cancel()
-	switch p.engine {
-	case "codex":
-		if isCodexWaitID(p.id) {
-			// An empty Codex without a native thread has nothing to resume. Recreate its empty waiting row.
-			ctx = context.WithValue(ctx, clearRestoreWaitKey{}, p.id)
-			_, err := n.startOnce(ctx, p.cwd, p.launcher, "", "", a.WorkspaceID, p.mode, "", "", "", p.engine, p.execution)
-			return err
+// ---- Claude Code ----
+
+func (c claudeCLI) clearBusy(id string, _ host.Agent) bool {
+	n := c.n
+	return n.backgroundWork(id) != "" || n.cx.hasOutsideAsk(id)
+}
+
+func (c claudeCLI) prepareClear(ctx context.Context, site terminalSite, p *sessionClearLaunch) error {
+	n := c.n
+	p.cwd = n.switchCwd(p.id, site.a)
+	r := n.resumeWith(p.id, sendOpts{})
+	p.mode, p.effort = r.mode, cmp.Or(r.effort, p.previous.ModelEffort)
+	p.execution.ConfigDir = r.execution.ConfigDir
+	_, _, err := n.checkSwitchLauncher(ctx, p.id, p.launcher, p.execution.Model)
+	if p.execution.ConfigDir != "" {
+		if pinErr := n.checkPinnedClaudeProfile(ctx, p.launcher, p.execution.ConfigDir); pinErr != nil {
+			return refusal(proto.CodeSwitchConfigDir, pinErr.Error(), nil)
 		}
-		launch, argv, err := n.codexResumeArgv(ctx, p.launcher, p.mode, p.cwd, p.execution)
-		if err != nil {
-			return err
+		var coded *rpc.Error
+		if errors.As(err, &coded) && coded.Code == proto.CodeSwitchConfigDir {
+			err = n.checkSwitchConfigDir(p.id, p.launcher, p.execution.ConfigDir, true)
 		}
-		argv = codexTaskArgs(argv, codexKeptTaskInstructions(p.previous))
-		st := p.previous
-		st.Cwd = p.cwd
-		return n.resumeCodex(ctx, launch, p.id, st, argv, "", a.WorkspaceID, "")
-	case agyAgent:
-		n.panes.UnclearAgy(a.PaneID, p.agyCleared...) // rollback deliberately resumes the conversation that was excluded
-		launch, err := n.launcherFor(h.Kind())
-		if err != nil {
-			return err
-		}
-		_, err = n.startWorkAgentWithResume(ctx, launch, p.cwd, p.launcher, agyAgent, p.execution.Model,
-			p.execution.Effort, p.mode, "", a.WorkspaceID, "", p.agyConversation)
-		n.state.undoEngineSwitch(p.id, switchHandoff{record: p.previous}, p.previous.Launcher != "")
-		return err
-	default:
-		_, err := n.startOnce(ctx, p.cwd, p.launcher, "", p.id, a.WorkspaceID, p.mode, p.effort, "", "", p.engine, p.execution)
-		n.state.undoEngineSwitch(p.id, switchHandoff{record: p.previous}, p.previous.Launcher != "")
+	}
+	if err != nil {
+		return modelswitch.AsSwitchError(err, clearUnsupported)
+	}
+	if err := validModes(p.mode, p.effort); err != nil {
+		return clearUnsupported(err.Error())
+	}
+	if m := n.metaOf(p.id); m.titleManual && p.title == "" {
+		p.title = m.title
+	}
+	return nil
+}
+
+func (c claudeCLI) checkComposer(ctx context.Context, site terminalSite, _ *sessionClearLaunch) error {
+	if err := c.n.checkPaneFor(ctx, site.a.PaneID, c.n.engineOf(site.a), sendOpts{readBox: true}); err != nil {
 		return err
 	}
+	return nil
+}
+
+func (c claudeCLI) releaseForClear(site terminalSite, p *sessionClearLaunch) string {
+	n := c.n
+	n.mu.Lock()
+	n.panes.ClearPane(n.paneGrants(), site.a.PaneID, p.id)
+	mark := n.personaTabLocked(n.panes.View(), site.a)
+	n.mu.Unlock()
+	return mark
+}
+
+func (c claudeCLI) openEmpty(ctx context.Context, site terminalSite, p *sessionClearLaunch) (*proto.Session, error) {
+	p.freshID = newUUID()
+	return c.n.startOnce(ctx, p.cwd, p.launcher, "", "", site.a.WorkspaceID, p.mode, p.effort, "", p.freshID, p.engine, p.execution)
+}
+
+func (c claudeCLI) restoreClear(ctx context.Context, site terminalSite, p *sessionClearLaunch, shells []string, dir string) error {
+	start, cancel := switchStartCtx(ctx, site.a, site.h, site.ref, shells, dir, p.cwd)
+	defer cancel()
+	_, err := c.n.startOnce(start, p.cwd, p.launcher, "", p.id, site.a.WorkspaceID, p.mode, p.effort, "", "", p.engine, p.execution)
+	c.n.state.undoEngineSwitch(p.id, switchHandoff{record: p.previous}, p.previous.Launcher != "", retryStartFrom(ctx))
+	return err
+}
+
+func (c claudeCLI) clearOldIdentity(_ terminalSite, _ *sessionClearLaunch, _ string) {}
+
+func (c claudeCLI) finishSameID(_ terminalSite, _ *sessionClearLaunch) {}
+
+func (c claudeCLI) withdrawExclusions(_ terminalSite, _ *sessionClearLaunch) {}
+
+// ---- Codex ----
+
+func (c codexCLI) clearBusy(id string, current host.Agent) bool {
+	n := c.n
+	_, t, err := n.codexOwner(id)
+	return err == nil && t.turn != "" || n.cx.hasApproval(id) || n.cx.hasBlockingAsk(id, n.codexPath(id))
+}
+
+func (c codexCLI) prepareClear(ctx context.Context, site terminalSite, p *sessionClearLaunch) error {
+	n := c.n
+	p.cwd = cmp.Or(p.previous.Cwd, n.codexCwd(p.id), site.a.ForegroundCwd, site.a.Cwd)
+	p.mode = n.codexPermissionMode(p.id)
+	p.execution.Effort = p.previous.ModelEffort
+	if !isCodexWaitID(p.id) {
+		codexPath := n.codexPath(p.id)
+		if codexPath == "" {
+			return clearUnsupported("the original Codex thread could not be located for recovery")
+		}
+		n.forgetMeta(codexPath)
+		m := n.metaOf(p.id)
+		rolloutModel := m.model
+		if m.speed.Model != "" && !m.speed.At.Before(m.modelAt) {
+			rolloutModel = m.speed.Model
+		}
+		if rolloutModel != "" {
+			p.execution.Model = rolloutModel
+		}
+		if m.effort != "" {
+			p.execution.Effort = m.effort
+		}
+		if p.mode == "" && m.mode == "never" && m.sandbox == "danger-full-access" {
+			p.mode = proto.ModeBypass
+		}
+		var pendingModel, pendingEffort, threadModel, threadEffort string
+		var levels []string
+		haveLevels := false
+		if co, t, err := n.codexOwner(p.id); err == nil {
+			// Clearing starts a new thread, so carry forward the next turn's settings.
+			pendingModel, pendingEffort = n.pendingCodexSettings(p.id, co, t, nil).Values()
+			threadModel, threadEffort = t.model, t.effort
+			levels = co.efforts(cmp.Or(pendingModel, t.model, p.execution.Model))
+			haveLevels = true
+		} else if p.execution.Model != "" {
+			if entry, listed := codexModelEffortsIn(codexHomeOf(codexPath), p.execution.Model); listed {
+				levels, haveLevels = entry.Levels, true
+			}
+		}
+		newModel, newEffort, resetFingerprint := codex.ClearModelEffort(
+			p.execution.Model, p.execution.Effort, pendingModel, pendingEffort,
+			threadModel, threadEffort, p.previous.Model, levels, haveLevels)
+		p.execution.Model, p.execution.Effort = newModel, newEffort
+		if resetFingerprint {
+			p.execution.Fingerprint = ""
+		}
+		if p.title == "" && m.titleManual {
+			p.title = m.title
+		}
+	}
+	if err := n.cli(p.engine).(switchTarget).checkLauncher(ctx, p.launcher, p.execution.Model); err != nil {
+		return modelswitch.AsSwitchError(err, clearUnsupported)
+	}
+	if argv, _ := n.codexLauncher(ctx, p.launcher); !isCodexWaitID(p.id) {
+		if _, err := n.codexReadonlyArgs(p.launcher, argv, p.mode); err != nil {
+			return clearUnsupported(err.Error())
+		}
+	}
+	return nil
+}
+
+func (c codexCLI) checkComposer(ctx context.Context, site terminalSite, _ *sessionClearLaunch) error {
+	// Reading the screen here does not dismiss a pager or a pending question.
+	s, err := c.n.codexScreen(ctx, site.a.PaneID)
+	if err != nil {
+		return unreadBoxRefusal()
+	}
+	if s.View != screen.CodexComposer {
+		return refusal(screen.DialogOpen, "the Codex composer is not available", nil)
+	}
+	if s.Draft != "" {
+		return refusal(screen.InputDraft, codexask.DraftMessage(s.Draft), nil)
+	}
+	return nil
+}
+
+func (c codexCLI) releaseForClear(site terminalSite, p *sessionClearLaunch) string {
+	n := c.n
+	n.mu.Lock()
+	n.panes.ClearPane(n.paneGrants(), site.a.PaneID, p.id)
+	mark := n.personaTabLocked(n.panes.View(), site.a)
+	n.mu.Unlock()
+	return mark
+}
+
+func (c codexCLI) openEmpty(ctx context.Context, site terminalSite, p *sessionClearLaunch) (*proto.Session, error) {
+	fresh, err := c.n.startOnce(ctx, p.cwd, p.launcher, "", "", site.a.WorkspaceID, p.mode, p.effort, "", "", p.engine, p.execution)
+	return fresh, err
+}
+
+func (c codexCLI) restoreClear(ctx context.Context, site terminalSite, p *sessionClearLaunch, shells []string, dir string) error {
+	n := c.n
+	start, cancel := switchStartCtx(ctx, site.a, site.h, site.ref, shells, dir, p.cwd)
+	defer cancel()
+	if isCodexWaitID(p.id) {
+		// An empty Codex without a native thread has nothing to resume. Recreate its empty waiting row.
+		start = context.WithValue(start, clearRestoreWaitKey{}, p.id)
+		_, err := n.startOnce(start, p.cwd, p.launcher, "", "", site.a.WorkspaceID, p.mode, "", "", "", p.engine, p.execution)
+		return err
+	}
+	launch, argv, err := n.codexResumeArgv(start, p.launcher, p.mode, p.cwd, p.execution)
+	if err != nil {
+		return err
+	}
+	argv = codexTaskArgs(argv, codexKeptTaskInstructions(p.previous))
+	st := p.previous
+	st.Cwd = p.cwd
+	return n.resumeCodex(start, launch, p.id, st, argv, "", site.a.WorkspaceID, "")
+}
+
+func (c codexCLI) clearOldIdentity(_ terminalSite, p *sessionClearLaunch, _ string) {
+	c.n.forgetCodexJoin(p.id)
+	c.n.setCodexPending(p.id, nil)
+}
+
+func (c codexCLI) finishSameID(_ terminalSite, _ *sessionClearLaunch) {}
+
+func (c codexCLI) withdrawExclusions(_ terminalSite, _ *sessionClearLaunch) {}
+
+// ---- Antigravity ----
+
+func (c agyCLI) clearBusy(string, host.Agent) bool { return false }
+
+func (c agyCLI) clearAgyEffort(launcher, model, prevEffort string, modes sessionModes) string {
+	found, efforts := false, []string(nil)
+	if entry, ok := c.n.agyCatalogFor(launcher, model); ok {
+		found, efforts = true, entry.efforts
+	}
+	return agy.ClearEffort(model, prevEffort, modes.Effort, modes.agyEffortModel, modes.Model != nil, found, efforts)
+}
+
+func (c agyCLI) prepareClear(ctx context.Context, site terminalSite, p *sessionClearLaunch) error {
+	n := c.n
+	p.cwd = c.cwd(p.id, site.a)
+	n.mu.Lock()
+	modes := n.modes[p.id]
+	n.mu.Unlock()
+	p.mode = cmp.Or(modes.Mode, p.previous.AppMode, proto.ModeDefault)
+	if p.mode == "auto" && n.agyAutoModeUnavailable(p.launcher) {
+		return clearUnsupported("the launcher cannot restart Antigravity in its current permission mode")
+	}
+	p.agyConversation = n.agyConversation(p.id, site.a.PaneID)
+	if p.agyConversation == "" {
+		return clearUnsupported("the original Antigravity conversation could not be identified for recovery")
+	}
+	p.sameID = true
+	p.agyCleared = []string{p.agyConversation}
+	if raw := panebind.ReportedConversation(site.a); raw != "" && raw != p.agyConversation {
+		p.agyCleared = append(p.agyCleared, raw)
+	}
+	if p.execution.Model == "" {
+		p.execution.Model = n.agyTranscriptModel(p.id, site.a.PaneID)
+	}
+	p.execution.Effort = c.clearAgyEffort(p.launcher, p.execution.Model, p.previous.ModelEffort, modes)
+	if err := n.cli(p.engine).(switchTarget).checkLauncher(ctx, p.launcher, ""); err != nil {
+		return modelswitch.AsSwitchError(err, clearUnsupported)
+	}
+	if _, err := n.agyPaneStartModel(ctx, p.launcher, p.execution.Model, p.execution.Effort); err != nil {
+		return clearUnsupported(err.Error())
+	}
+	return nil
+}
+
+func (c agyCLI) checkComposer(ctx context.Context, site terminalSite, p *sessionClearLaunch) error {
+	n := c.n
+	if err := n.checkPaneFor(ctx, site.a.PaneID, p.engine, sendOpts{readBox: true}); err != nil {
+		return err
+	}
+	shown, err := n.readPane(ctx, site.a.PaneID, "visible", 60)
+	if err != nil {
+		return unreadBoxRefusal()
+	}
+	shownMode := agyPanePermissionMode(shown)
+	if agyHasDraft(shown) && shownMode == "" {
+		return refusal(screen.InputDraft, "the Antigravity composer has an unsent draft", nil)
+	}
+	if shownMode == proto.ModePlan {
+		p.mode = shownMode
+	}
+	return nil
+}
+
+func (c agyCLI) releaseForClear(site terminalSite, p *sessionClearLaunch) string {
+	n := c.n
+	n.mu.Lock()
+	known := append(slices.Clone(p.agyCleared), p.agyConversation, panebind.ReportedConversation(site.a))
+	p.agyCleared = n.panes.ClearAgyPane(n.paneGrants(), site.a.PaneID, p.id, known...)
+	delete(n.agyShown, p.id)
+	mark := n.personaTabLocked(n.panes.View(), site.a)
+	n.mu.Unlock()
+	return mark
+}
+
+func (c agyCLI) openEmpty(ctx context.Context, site terminalSite, p *sessionClearLaunch) (*proto.Session, error) {
+	launch, err := c.n.launcherFor(site.h.Kind())
+	if err != nil {
+		return nil, err
+	}
+	return c.n.startWorkAgent(ctx, launch, p.cwd, p.launcher, p.engine, p.execution.Model,
+		p.execution.Effort, p.mode, "", site.a.WorkspaceID, "")
+}
+
+func (c agyCLI) restoreClear(ctx context.Context, site terminalSite, p *sessionClearLaunch, shells []string, dir string) error {
+	n := c.n
+	start, cancel := switchStartCtx(ctx, site.a, site.h, site.ref, shells, dir, p.cwd)
+	defer cancel()
+	n.panes.UnclearAgy(site.a.PaneID, p.agyCleared...) // rollback deliberately resumes the conversation that was excluded
+	launch, err := n.launcherFor(site.h.Kind())
+	if err != nil {
+		return err
+	}
+	_, err = n.startWorkAgentWithResume(start, launch, p.cwd, p.launcher, agyAgent, p.execution.Model,
+		p.execution.Effort, p.mode, "", site.a.WorkspaceID, "", p.agyConversation)
+	n.state.undoEngineSwitch(p.id, switchHandoff{record: p.previous}, p.previous.Launcher != "", retryStartFrom(ctx))
+	return err
+}
+
+func (c agyCLI) clearOldIdentity(_ terminalSite, _ *sessionClearLaunch, _ string) {}
+
+func (c agyCLI) finishSameID(site terminalSite, p *sessionClearLaunch) {
+	if p.execution.Effort == "" {
+		return
+	}
+	n := c.n
+	st, _ := n.state.get(p.id)
+	n.noteAgySwitch(p.id, "", "", cmp.Or(st.Model, p.execution.Model), p.execution.Effort, true)
+}
+
+func (c agyCLI) withdrawExclusions(site terminalSite, p *sessionClearLaunch) {
+	if len(p.agyCleared) == 0 {
+		return
+	}
+	c.n.panes.UnclearAgy(site.a.PaneID, p.agyCleared...)
 }
 
 type clearRestoreWaitKey struct{}

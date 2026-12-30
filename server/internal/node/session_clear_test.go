@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/screen"
 )
 
 func checkClearResult(t *testing.T, n *Node, f *fakeHerdr, old, cwd, wantID string) string {
@@ -228,6 +229,16 @@ func TestSessionClearAgy(t *testing.T) {
 		t.Fatalf("rename without a companion = %v, want %v", err, host.ErrUnsupported) // only a companion renames agy (#35580)
 	}
 	checkClearTitle(t, n, id, "My agent") // kept by the clear, and left by the refused rename
+}
+
+func TestSessionClearAgyRefusesOpenDialog(t *testing.T) {
+	n, f, _, id := clearAgyNode(t)
+	modal := "Do you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel\n"
+	f.setScreens(clearPaneID, modal, modal)
+	_, err := request(t, n, nodeproto.MethodSessionClear, map[string]any{"session_id": id})
+	if refusalCode(err) != screen.DialogOpen || len(drove(f)) != 0 {
+		t.Fatalf("clear with open Antigravity modal = %v, want %s and no terminal input; inputs: %v", err, screen.DialogOpen, drove(f))
+	}
 }
 
 func checkClearTitle(t *testing.T, n *Node, id, want string) {

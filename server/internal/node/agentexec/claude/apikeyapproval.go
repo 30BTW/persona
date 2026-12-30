@@ -1,4 +1,4 @@
-package node
+package claude
 
 import (
 	"bytes"
@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 )
 
 // An interactive Claude Code that finds ANTHROPIC_API_KEY set and has not seen that key before stops at "Detected a
@@ -30,29 +28,15 @@ func claudeKeySuffix(key string) string {
 	return key
 }
 
-// claudeGlobalConfig is the global config file Claude Code reads for an environment (delegated to
-// claude.GlobalConfigPath).
-func claudeGlobalConfig(env []string) string { return claude.GlobalConfigPath(env) }
-
-// envValue is k's value in env as claude will see it: syscall.Exec passes env as it is, and getenv takes the first.
-func envValue(env []string, k string) string {
-	for _, kv := range env {
-		if strings.HasPrefix(kv, k+"=") {
-			return kv[len(k)+1:]
-		}
-	}
-	return ""
-}
-
-// approveClaudeAPIKey records the ANTHROPIC_API_KEY of env as approved in Claude Code's global config. Nothing is
+// ApproveAPIKey records the ANTHROPIC_API_KEY of env as approved in Claude Code's global config. Nothing is
 // written when there is no key, the key is approved already, or there is no config yet (a first run shows Claude's
 // own onboarding anyway, with the user there).
-func approveClaudeAPIKey(env []string) error {
-	suffix := claudeKeySuffix(envValue(env, "ANTHROPIC_API_KEY"))
+func ApproveAPIKey(env []string) error {
+	suffix := claudeKeySuffix(envValueFirst(env, "ANTHROPIC_API_KEY"))
 	if suffix == "" {
 		return nil
 	}
-	path := claudeGlobalConfig(env)
+	path := GlobalConfigPath(env)
 	// Most launches find the key approved already: that is read without the lock, so they never wait on a claude. A
 	// read that fails here (a claude halfway through a save) is done again under the lock.
 	if c, err := readClaudeKeyResponses(path); err == nil && (c == nil || c.approves(suffix)) {

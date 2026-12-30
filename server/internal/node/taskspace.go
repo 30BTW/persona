@@ -91,7 +91,7 @@ func (ts *taskSpace) current() string {
 
 // startPlaceOf is what launch proves of the pane a start put session id in. In Orca it claims the tab for the session.
 func startPlaceOf(ctx context.Context, launch host.Launcher, pane, id string) startPlace {
-	at := startPlace{pane: pane, task: taskSpaceIn(ctx, launch), adopted: adoptedPane(ctx) != nil, cleared: clearingSession(ctx)}
+	at := startPlace{pane: pane, task: taskSpaceIn(ctx, launch), adopted: adoptedPane(ctx) != nil, cleared: clearingSession(ctx), retry: retryStartFrom(ctx)}
 	if h, ok := launch.(*orcaHost); ok {
 		at.taskHost, at.owner, at.backend = host.Orca, h.claimTerminalOwner(pane, id), localws.LaunchFrom(ctx) != nil
 	}

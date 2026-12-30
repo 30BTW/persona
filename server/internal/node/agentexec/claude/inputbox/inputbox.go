@@ -72,3 +72,31 @@ func (m *DraftMemory) Forget(pane string) {
 	defer m.mu.Unlock()
 	delete(m.texts, pane)
 }
+
+// PromptText is the text of the last ❯ row of a plain screen, with the rows
+// under it when a rule closes them, trimmed; ok false when no row starts with ❯.
+func PromptText(screenText string) (string, bool) {
+	lines := strings.Split(screenText, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		rest, ok := strings.CutPrefix(strings.TrimSpace(lines[i]), "❯")
+		if !ok {
+			continue
+		}
+		rows := []string{strings.TrimSpace(rest)}
+		for j, l := range lines[i+1:] {
+			if strings.HasPrefix(strings.TrimSpace(l), "──") {
+				for _, r := range lines[i+1 : i+1+j] {
+					rows = append(rows, strings.TrimSpace(r))
+				}
+				break
+			}
+		}
+		return strings.TrimSpace(strings.Join(rows, "\n")), true
+	}
+	return "", false
+}
+
+// PromptEmpty reports an empty prompt box or the placeholder Try "…" text.
+func PromptEmpty(text string) bool {
+	return text == "" || strings.HasPrefix(text, `Try "`)
+}

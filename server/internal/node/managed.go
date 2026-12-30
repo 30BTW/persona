@@ -902,7 +902,7 @@ func (o *claudeLaunchOwner) beforeTicket(name string, resp *launcherEnvResponse,
 		}
 	}
 	if !resp.Local && !crossManagedProfileEnv(env, name, nodeDir) {
-		if err := approveClaudeAPIKey(env); err != nil { // apikeyapproval.go: else Claude asks whether to use the key, default No
+		if err := claude.ApproveAPIKey(env); err != nil { // agentexec/claude/apikeyapproval.go: else Claude asks whether to use the key, default No
 			fmt.Fprintf(os.Stderr, "personad launch %s: could not mark the API key as approved for Claude Code: %v\n", name, err)
 		}
 	}

@@ -524,7 +524,7 @@ func (n *Node) resumeParked(ctx context.Context, c *engineCarry, resume func() e
 	prev, had := n.state.get(p.parked)
 	err := resume()
 	if err != nil && !maybeDelivered(err) {
-		n.state.undoEngineSwitch(p.parked, switchHandoff{record: prev}, had)
+		n.state.undoEngineSwitch(p.parked, switchHandoff{record: prev}, had, nil)
 	}
 	return err
 }

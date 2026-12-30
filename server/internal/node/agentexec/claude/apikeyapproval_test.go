@@ -1,4 +1,4 @@
-package node
+package claude
 
 import (
 	"encoding/json"
@@ -46,7 +46,7 @@ func TestLaunchApprovesTheLaunchersKeyForClaude(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := []string{"HOME=" + home, "ANTHROPIC_BASE_URL=http://gw.example.com", "ANTHROPIC_API_KEY=" + testLauncherKey + "\n"}
-	if err := approveClaudeAPIKey(env); err != nil {
+	if err := ApproveAPIKey(env); err != nil {
 		t.Fatal(err)
 	}
 	cfg, approved, rejected := readKeyResponses(t, path)
@@ -65,7 +65,7 @@ func TestLaunchApprovesTheLaunchersKeyForClaude(t *testing.T) {
 
 	// Approved already: the file is not written again.
 	before, _ := os.ReadFile(path)
-	if err := approveClaudeAPIKey(env); err != nil {
+	if err := ApproveAPIKey(env); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
@@ -82,7 +82,7 @@ func TestLaunchFindsClaudesConfigAndLeavesItAloneWithoutAKey(t *testing.T) {
 	home, profile := t.TempDir(), t.TempDir()
 	suffix := claudeKeySuffix(testLauncherKey)
 
-	if err := approveClaudeAPIKey([]string{"HOME=" + home, "ANTHROPIC_API_KEY=" + testLauncherKey}); err != nil {
+	if err := ApproveAPIKey([]string{"HOME=" + home, "ANTHROPIC_API_KEY=" + testLauncherKey}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".claude.json")); !os.IsNotExist(err) {
@@ -93,7 +93,7 @@ func TestLaunchFindsClaudesConfigAndLeavesItAloneWithoutAKey(t *testing.T) {
 	_ = os.WriteFile(inProfile, []byte(`{}`), 0o644)
 	_ = os.Chmod(inProfile, 0o644) // past the umask
 	_ = os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{}`), 0o600)
-	if err := approveClaudeAPIKey([]string{"HOME=" + home, "CLAUDE_CONFIG_DIR=" + profile, "ANTHROPIC_API_KEY=" + testLauncherKey}); err != nil {
+	if err := ApproveAPIKey([]string{"HOME=" + home, "CLAUDE_CONFIG_DIR=" + profile, "ANTHROPIC_API_KEY=" + testLauncherKey}); err != nil {
 		t.Fatal(err)
 	}
 	if _, approved, _ := readKeyResponses(t, inProfile); !slices.Equal(approved, []string{suffix}) {
@@ -111,14 +111,14 @@ func TestLaunchFindsClaudesConfigAndLeavesItAloneWithoutAKey(t *testing.T) {
 	legacy := filepath.Join(legacyHome, ".claude", ".config.json")
 	_ = os.WriteFile(legacy, []byte(`{"theme":"dark"}`), 0o600)
 	_ = os.WriteFile(filepath.Join(legacyHome, ".claude.json"), []byte(`{}`), 0o600)
-	if got := claudeGlobalConfig([]string{"HOME=" + legacyHome}); got != legacy {
+	if got := GlobalConfigPath([]string{"HOME=" + legacyHome}); got != legacy {
 		t.Errorf("a non-empty legacy .config.json is the one Claude reads: %s", got)
 	}
-	if got := claudeGlobalConfig([]string{"HOME=" + legacyHome, "CLAUDE_CODE_CUSTOM_OAUTH_URL=https://x.example.com"}); got != legacy {
+	if got := GlobalConfigPath([]string{"HOME=" + legacyHome, "CLAUDE_CODE_CUSTOM_OAUTH_URL=https://x.example.com"}); got != legacy {
 		t.Errorf("legacy wins over the custom-oauth name too: %s", got)
 	}
 	_ = os.WriteFile(legacy, nil, 0o600)
-	if got := claudeGlobalConfig([]string{"HOME=" + legacyHome}); got != filepath.Join(legacyHome, ".claude.json") {
+	if got := GlobalConfigPath([]string{"HOME=" + legacyHome}); got != filepath.Join(legacyHome, ".claude.json") {
 		t.Errorf("an empty legacy file with .claude.json present is not used: %s", got)
 	}
 
@@ -128,7 +128,7 @@ func TestLaunchFindsClaudesConfigAndLeavesItAloneWithoutAKey(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(linkHome, ".claude.json")); err != nil {
 		t.Fatal(err)
 	}
-	if err := approveClaudeAPIKey([]string{"HOME=" + linkHome, "ANTHROPIC_API_KEY=" + testLauncherKey}); err != nil {
+	if err := ApproveAPIKey([]string{"HOME=" + linkHome, "ANTHROPIC_API_KEY=" + testLauncherKey}); err != nil {
 		t.Fatal(err)
 	}
 	if _, approved, _ := readKeyResponses(t, target); !slices.Equal(approved, []string{suffix}) {
@@ -139,7 +139,7 @@ func TestLaunchFindsClaudesConfigAndLeavesItAloneWithoutAKey(t *testing.T) {
 	}
 
 	before, _ := os.ReadFile(target)
-	if err := approveClaudeAPIKey([]string{"HOME=" + linkHome, "ANTHROPIC_AUTH_TOKEN=tok"}); err != nil {
+	if err := ApproveAPIKey([]string{"HOME=" + linkHome, "ANTHROPIC_AUTH_TOKEN=tok"}); err != nil {
 		t.Fatal(err)
 	}
 	if after, _ := os.ReadFile(target); string(after) != string(before) {
@@ -170,7 +170,7 @@ func TestLaunchApprovesUnderClaudesConfigLock(t *testing.T) {
 		close(saved)
 		_ = os.Remove(lock)
 	}()
-	if err := approveClaudeAPIKey(env); err != nil {
+	if err := ApproveAPIKey(env); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -195,7 +195,7 @@ func TestLaunchApprovesUnderClaudesConfigLock(t *testing.T) {
 	old := time.Now().Add(-time.Minute)
 	_ = os.Chtimes(lock, old, old)
 	start := time.Now()
-	if err := approveClaudeAPIKey(env); err != nil {
+	if err := ApproveAPIKey(env); err != nil {
 		t.Fatal(err)
 	}
 	if time.Since(start) > 2*time.Second {
@@ -225,7 +225,7 @@ func TestLaunchLockIsOnlyTakenToWriteAndAlwaysEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	if err := approveClaudeAPIKey(env); err != nil {
+	if err := ApproveAPIKey(env); err != nil {
 		t.Fatal(err)
 	}
 	if time.Since(start) > time.Second {
@@ -239,7 +239,7 @@ func TestLaunchLockIsOnlyTakenToWriteAndAlwaysEnds(t *testing.T) {
 	old := time.Now().Add(-time.Minute)
 	_ = os.Chtimes(lock, old, old)
 	done := make(chan error, 1)
-	go func() { done <- approveClaudeAPIKey(env) }()
+	go func() { done <- ApproveAPIKey(env) }()
 	select {
 	case err := <-done:
 		if err == nil {
@@ -254,7 +254,7 @@ func TestLaunchLockIsOnlyTakenToWriteAndAlwaysEnds(t *testing.T) {
 
 	// The first of two values is the one claude sees.
 	other := t.TempDir()
-	if got := claudeGlobalConfig([]string{"HOME=" + other, "HOME=" + home}); got != filepath.Join(other, ".claude.json") {
+	if got := GlobalConfigPath([]string{"HOME=" + other, "HOME=" + home}); got != filepath.Join(other, ".claude.json") {
 		t.Errorf("first HOME not used: %s", got)
 	}
 }

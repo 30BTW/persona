@@ -615,6 +615,50 @@ type startPlace struct {
 	owner            *orcaTerminalOwner
 	backend, adopted bool                // adopted: the user's pane, not a tab the start opened
 	cleared          *sessionClearLaunch // the conversation Clear Context replaces, nil for none
+	retry            *retryStart         // same-id clear/restart credential, nil for ordinary starts
+}
+
+// retryStart is the one-shot credential of a same-id clear start and its rollback. It never enters the record or a
+// stored field; the address is shared with the start path so it can report the failed model instance it wrote.
+type retryStart struct {
+	id       string
+	previous sessionState
+	failed   *recordwire.QueuedModel
+}
+
+type retryStartKey struct{}
+
+func withRetryStart(ctx context.Context, start *retryStart) context.Context {
+	return context.WithValue(ctx, retryStartKey{}, start)
+}
+
+func retryStartFrom(ctx context.Context) *retryStart {
+	r, _ := ctx.Value(retryStartKey{}).(*retryStart)
+	return r
+}
+
+// retryGroupOf projects the record groups the retry rule owns into the
+// record package's value type.
+func retryGroupOf(v sessionState) record.RetryGroup {
+	g := record.NewRetryGroup(v.Tasks, v.TaskID, v.WorkspaceID, v.WorkspaceHost, v.WorkspaceLabel,
+		v.PendingSwitch, v.PendingModel)
+	return g
+}
+
+// keepUltracode preserves an ultracode observation written during the retry
+// window; the record package cannot name the root-only ultracode type.
+func keepUltracode(v *sessionState, cur, before sessionState) {
+	if cur.Ultracode != before.Ultracode {
+		v.Ultracode = cur.Ultracode
+	}
+}
+
+// keepDuringRetry merges the record-owned groups through the record rule and
+// keeps the root-only ultracode observation. Callers hold persistMu and mu.
+func (v *sessionState) keepDuringRetry(cur, before sessionState) {
+	record.NewRetryFieldSet(&v.Tasks, &v.TaskID, &v.WorkspaceID, &v.WorkspaceHost, &v.WorkspaceLabel,
+		&v.PendingSwitch, &v.PendingModel).Keep(retryGroupOf(cur), retryGroupOf(before))
+	keepUltracode(v, cur, before)
 }
 
 // startTerminal records v, a start that has its pane, under the id its session has now (current), which it returns. The
@@ -656,10 +700,18 @@ func (s *stateFile) startTerminal(ctx context.Context, id string, current func(s
 		v.PersonaTab = !at.adopted || previous.PersonaTab && previous.Pane == v.Pane
 	}
 	v.inheritCleared(at.cleared)
+	if at.retry != nil && at.retry.id == id && had {
+		// A same-id clear start must not overwrite tasks, placement, the model pick or ultracode edits written
+		// between planning the clear and this write.
+		v.keepDuringRetry(previous, at.retry.previous)
+	}
 	s.putPersistLocked(id, v)
 
 	clear := false
 	if failed != nil {
+		if at.retry != nil {
+			at.retry.failed = failed
+		}
 		if cur, ok := s.get(id); ok && cur.PendingModel == failed {
 			clear = true
 		}
@@ -723,6 +775,11 @@ func (s *stateFile) startCodexWait(id string, at startPlace, launcher, cwd, mode
 	v := codexStarted(launcher, cwd, mode, e, began)
 	v.Pane, v.OrcaBackendWorkspace = at.pane, at.backend
 	v.inheritCleared(at.cleared)
+	if at.retry != nil && at.retry.id == id {
+		if cur, had := s.get(id); had {
+			v.keepDuringRetry(cur, at.retry.previous)
+		}
+	}
 	s.put(id, v)
 }
 
@@ -1202,16 +1259,37 @@ func (s *stateFile) updateRecordLocked(id string, initial *sessionState, change 
 }
 
 // undoEngineSwitch rolls back an engine-switch or Clear Context failure. With a record before the start (had), the
-// original row copy is put back through the startup-replacement path; without one, history and pending switch are
-// cleared. The put-back window can cover a task, queued model or ultracode write made meanwhile; pre-existing behavior.
-func (s *stateFile) undoEngineSwitch(id string, restore switchHandoff, had bool) {
-	if had {
-		s.put(id, restore.record)
+// original row copy is put back through the startup-replacement path, keeping tasks, placement, model pick and
+// ultracode edits written meanwhile; without one, history and pending switch are cleared. The retry credential names
+// the same-id Clear Context attempt whose own failed model marker is undone with the launch.
+func (s *stateFile) undoEngineSwitch(id string, restore switchHandoff, had bool, retry *retryStart) {
+	if !had {
+		s.update(id, func(v *sessionState) bool {
+			return record.ClearEngineSwitchHistory(&v.EngineHistory, &v.PendingSwitch)
+		})
 		return
 	}
-	s.update(id, func(v *sessionState) bool {
-		return record.ClearEngineSwitchHistory(&v.EngineHistory, &v.PendingSwitch)
-	})
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	s.mu.Lock()
+	_, exists := s.Sessions[id]
+	merged := restore.record
+	merged, ok := s.preserveLocked(id, merged)
+	if !ok {
+		s.mu.Unlock()
+		return
+	}
+	if exists && retry != nil && retry.id == id {
+		cur := s.Sessions[id]
+		// The failed marker this same start wrote is part of the launch rollback; a newer pick is a later edit and
+		// stays. Normalize the current row only for that exact marker so keepDuringRetry sees the snapshot pair.
+		if retry.failed != nil && cur.PendingModel == retry.failed && cur.PendingSwitch == retry.previous.PendingSwitch {
+			cur.PendingModel = retry.previous.PendingModel
+		}
+		merged.keepDuringRetry(cur, retry.previous)
+	}
+	s.indexStartAlias(id, merged.LaunchTranscript)
+	s.storeAndUnlock(id, merged)
 }
 
 // transferEngineHistory records the stretches a switch hands to a session starting under it (nil withdraws them
@@ -3448,12 +3526,19 @@ func (s *stateFile) replayRestart(id string, startedMicros, previous, at int64) 
 	return applied
 }
 
-// clearContext clears the compaction marks of a same-id Clear Context success in one write. An all-empty row still
-// writes once; a missing row writes nothing.
-func (s *stateFile) clearContext(id string) {
+// clearContext clears the compaction marks of a same-id Clear Context success in one write. The start row kept the
+// tasks, model pick and ultracode groups of the current row; groups still equal to the clear snapshot are the ones a
+// new conversation would reset, so they are cleared here. Groups changed during the window (including a cancellation)
+// stay. An all-empty row still writes once; a missing row writes nothing.
+func (s *stateFile) clearContext(id string, before sessionState) {
 	s.update(id, func(v *sessionState) bool {
 		v.AutomaticCompacts, v.Compaction, v.IdleCompaction = nil, nil, nil
 		v.AgyIdleUncompactable, v.AgyIdleCompacted = nil, nil
+		record.NewRetryFieldSet(&v.Tasks, &v.TaskID, &v.WorkspaceID, &v.WorkspaceHost, &v.WorkspaceLabel,
+			&v.PendingSwitch, &v.PendingModel).ResetUnchanged(retryGroupOf(*v), retryGroupOf(before))
+		if v.Ultracode == before.Ultracode {
+			v.Ultracode = nil
+		}
 		return true
 	})
 }

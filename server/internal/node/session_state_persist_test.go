@@ -590,7 +590,7 @@ func TestStatePersistenceSendsPendingRestrictions(t *testing.T) {
 		want  *proto.BoundaryConstraints
 	}{
 		"put":               {func(s *stateFile) { s.put(id, row) }, pending},
-		"put back":          {func(s *stateFile) { s.undoEngineSwitch(id, switchHandoff{record: row}, true) }, pending},
+		"put back":          {func(s *stateFile) { s.undoEngineSwitch(id, switchHandoff{record: row}, true, nil) }, pending},
 		"restore":           {func(s *stateFile) { s.Sessions[id] = row; s.undoLaunchSwitch(id, launchRestoreOf(row), true, "") }, pending},
 		"create":            {func(s *stateFile) { s.updateOrCreate(id, row, func(*sessionState) bool { return true }) }, pending},
 		"load":              {func(s *stateFile) { s.merge(map[string]sessionState{id: row}) }, pending},
@@ -672,7 +672,7 @@ func TestStatePersistenceNeverLoosensRestrictions(t *testing.T) {
 		"load": func(s *stateFile, id, _ string, v sessionState) { s.merge(map[string]sessionState{id: v}) },
 		"put":  func(s *stateFile, id, _ string, v sessionState) { s.put(id, v) },
 		"put back": func(s *stateFile, id, _ string, v sessionState) {
-			s.undoEngineSwitch(id, switchHandoff{record: v}, v.Visitor)
+			s.undoEngineSwitch(id, switchHandoff{record: v}, v.Visitor, nil)
 		},
 		"start": func(s *stateFile, id, _ string, v sessionState) { s.acceptStart(id, startOf(v), "", "") },
 		"agy start": func(s *stateFile, id, _ string, v sessionState) {

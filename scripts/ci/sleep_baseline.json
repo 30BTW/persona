@@ -214,7 +214,7 @@
   "server/internal/modules/voice/voice_test.go": 3,
   "server/internal/netaddr/watch_test.go": 1,
   "server/internal/netaddr/watch_windows_test.go": 1,
-  "server/internal/node/apikeyapproval_test.go": 1,
+  "server/internal/node/agentexec/claude/apikeyapproval_test.go": 1,
   "server/internal/node/archive_live_test.go": 1,
   "server/internal/node/assistant_gatescript_unix_test.go": 2,
   "server/internal/node/assistant_keep_test.go": 3,

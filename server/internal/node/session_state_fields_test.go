@@ -92,7 +92,7 @@ var recordOperations = map[string]func(s *stateFile, in sessionState){
 	"load": func(s *stateFile, in sessionState) { s.merge(map[string]sessionState{recordFieldID: in}) },
 	"put":  func(s *stateFile, in sessionState) { s.put(recordFieldID, in) },
 	"put back": func(s *stateFile, in sessionState) {
-		s.undoEngineSwitch(recordFieldID, switchHandoff{record: in}, true)
+		s.undoEngineSwitch(recordFieldID, switchHandoff{record: in}, true, nil)
 	},
 	"adopt": func(s *stateFile, in sessionState) { s.adoptSwitch(recordFieldID, switchHandoff{record: in}) },
 	"restore": func(s *stateFile, in sessionState) {
@@ -243,12 +243,12 @@ func TestStateFieldsWithOneRecord(t *testing.T) {
 	if len(s.Sessions) != 0 {
 		t.Error("restore made a record without an existing row")
 	}
-	s.undoEngineSwitch(recordFieldID, switchHandoff{}, false)
+	s.undoEngineSwitch(recordFieldID, switchHandoff{}, false, nil)
 	if len(s.Sessions) != 0 {
 		t.Error("put back made a record")
 	}
 	s.Sessions[recordFieldID] = full
-	s.undoEngineSwitch(recordFieldID, switchHandoff{}, false)
+	s.undoEngineSwitch(recordFieldID, switchHandoff{}, false, nil)
 	want.EngineHistory, want.PendingSwitch = nil, nil
 	requireRecord(t, s.Sessions[recordFieldID], want)
 	// A pending switch and a queued model take each other's place; a queue that failed leaves the switch.
