@@ -231,7 +231,7 @@ class ExtensionConversationPresentationTest {
     }
 
     @Test
-    fun verifiedSessionOnlyAllowsValidActiveOrArchivedBindingsAndRespectsCurrentVisit() = runTest {
+    fun onlyActiveBindingsAllowFullScreenWhileArchivedHistoryStaysEmbedded() = runTest {
         val presenter = ExtensionConversationPresenter(initialWidthDp = 960f)
         val page = SimulatedPage(presenter)
         val visit = page.open(defaultIntent)
@@ -253,9 +253,15 @@ class ExtensionConversationPresentationTest {
         assertFalse(presenter.uiState.value.showComposerDock)
         assertEquals("Trip discussion", presenter.uiState.value.headerTitle)
 
-        // Archived binding keeps verified session for read-only embedded chat + open full action.
+        // Archived binding keeps verified session only for read-only embedded chat.
         presenter.applyBinding(ExtensionConversationBinding.Archived(key, title = "Archived trip"))
         assertTrue(presenter.uiState.value.isArchived)
+        assertEquals(key, presenter.uiState.value.boundSession)
+        assertNull(presenter.host.verifiedSession(visit))
+        assertFalse(presenter.startNew())
+        assertFalse(presenter.openBoundSession())
+        assertTrue(page.openedSessions.isEmpty())
+        presenter.applyBinding(ExtensionConversationBinding.Active(key))
         assertEquals(key, presenter.host.verifiedSession(visit))
         assertTrue(presenter.openBoundSession())
         assertEquals(listOf(key), page.openedSessions)

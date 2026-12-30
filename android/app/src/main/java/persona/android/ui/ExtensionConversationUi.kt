@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +40,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -135,16 +137,25 @@ internal fun ShellExtensionConversationHost(
     }
     val scope = rememberCoroutineScope()
     val suppressPanel = remember { mutableStateOf(false) }
-    val presenter = remember(session.identity, scope) {
+    val assistant = currentAssistant()
+    val namespace = assistant.group
+    val defaultManager = assistant.roster?.defaultId
+    val presenter = remember(session, scope, namespace, defaultManager, assistant.choice.generation) {
+        val socket = session.savedPromptsConnection
+        val actions = session.actions
+        val client = if (socket != null && actions != null && !defaultManager.isNullOrBlank()) {
+            ExtensionConversationClient(namespace, defaultManager, actions::completeRow, socket)
+        } else null
         ExtensionConversationPresenter(
-            canPresent = { session.demo == null },
+            canPresent = { session.demo == null && it.account == session.identity },
+            resolveBinding = client?.let { it::connect },
+            actions = client?.actions ?: ExtensionConversationActions(),
             scope = scope,
         )
     }
     DisposableEffect(presenter) {
         onDispose { presenter.dismiss() }
     }
-    val namespace = currentAssistant().group
     CompositionLocalProvider(LocalExtensionConversationPanelSuppression provides suppressPanel) {
         ExtensionConversationHostContainer(
             presenter = presenter,
@@ -177,7 +188,9 @@ internal fun ExtensionConversationHostContainer(
     renderEmbeddedChat: @Composable (SessionKey, Boolean) -> Unit = { _, _ -> },
     content: @Composable () -> Unit,
 ) {
-    val uiState by presenter.uiState.collectAsState()
+    val uiState by key(presenter) { presenter.uiState.collectAsState() }
+    // Resizing replaces the surface, but must not cancel a submitted turn.
+    val actionScope = rememberCoroutineScope()
     val palette = PersonaTheme.palette
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -227,6 +240,7 @@ internal fun ExtensionConversationHostContainer(
                     ) {
                         ExtensionConversationSurface(
                             state = uiState,
+                            scope = actionScope,
                             presenter = presenter,
                             renderEmbeddedChat = renderEmbeddedChat,
                         )
@@ -254,6 +268,7 @@ internal fun ExtensionConversationHostContainer(
                     ) {
                         ExtensionConversationSurface(
                             state = uiState,
+                            scope = actionScope,
                             presenter = presenter,
                             renderEmbeddedChat = renderEmbeddedChat,
                         )
@@ -314,18 +329,18 @@ internal fun EmbeddedExtensionChat(
  */
 @Composable
 internal fun ExtensionConversationSurface(
+    scope: kotlinx.coroutines.CoroutineScope,
     state: ExtensionConversationUiState,
     presenter: ExtensionConversationPresenter,
     modifier: Modifier = Modifier,
     renderEmbeddedChat: @Composable (SessionKey, Boolean) -> Unit = { _, _ -> },
 ) {
-    val scope = rememberCoroutineScope()
     val boundSession = state.boundSession
     Column(modifier.fillMaxSize()) {
         ExtensionConversationHeader(
             title = state.headerTitle ?: stringResource(R.string.app_ext_collab_title),
             subtitle = state.subtitle,
-            showOpenFull = boundSession != null,
+            showOpenFull = boundSession != null && !state.isArchived,
             openFullEnabled = state.busyAction == null,
             onOpenFull = { scope.launch { presenter.openBoundSession() } },
             onClose = presenter::dismiss,
@@ -338,11 +353,15 @@ internal fun ExtensionConversationSurface(
         )
         if (boundSession != null) {
             if (state.isArchived) {
-                ExtensionConversationArchivedBanner(
-                    busyAction = state.busyAction,
-                    feedback = state.feedback,
-                    onStartNew = { scope.launch { presenter.startNew() } },
-                )
+                ExtensionConversationArchivedBanner()
+            } else if (state.draft.isNotBlank()) {
+                // A competing first send can connect the page without delivering this draft.
+                Column(Modifier.fillMaxWidth().padding(Tokens.Space.m)) {
+                    Text(stringResource(R.string.app_ext_collab_unsent), style = PersonaTheme.type.caption)
+                    SelectionContainer {
+                        Text(state.draft, modifier = Modifier.heightIn(max = Tokens.Size.slimBar).verticalScroll(rememberScrollState()))
+                    }
+                }
             }
             Box(
                 Modifier
@@ -350,7 +369,7 @@ internal fun ExtensionConversationSurface(
                     .fillMaxWidth()
                     .testTag(if (state.isArchived) ExtensionConversationTags.STATE_ARCHIVED else ExtensionConversationTags.STATE_ACTIVE),
             ) {
-                renderEmbeddedChat(boundSession, state.isArchived)
+                key(state.visitSequence, boundSession, state.isArchived) { renderEmbeddedChat(boundSession, state.isArchived) }
             }
             if (!state.isArchived && state.feedback != null) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.page, vertical = Tokens.Space.s)) {
@@ -366,6 +385,9 @@ internal fun ExtensionConversationSurface(
                     .padding(horizontal = Tokens.Space.page, vertical = Tokens.Space.l),
                 verticalArrangement = Arrangement.spacedBy(Tokens.Space.m),
             ) {
+                if (state.busyAction != null) {
+                    Text(stringResource(R.string.app_ext_collab_processing), style = PersonaTheme.type.callout)
+                }
                 when (val binding = state.binding) {
                     is ExtensionConversationBinding.Unbound -> ExtensionConversationUnboundStage(
                         suggestedPrompt = binding.suggestedPrompt,
@@ -373,17 +395,19 @@ internal fun ExtensionConversationSurface(
                     )
                     is ExtensionConversationBinding.Invalidated -> ExtensionConversationInvalidatedCard(
                         reason = binding.reason,
+                        hasDraft = state.draft.isNotBlank(),
                         busyAction = state.busyAction,
                         feedback = state.feedback,
                         onReconnect = { scope.launch { presenter.reconnect() } },
                         onStartNew = { scope.launch { presenter.startNew() } },
                     )
-                    else -> ExtensionConversationUnsupportedCard(
-                        reason = (binding as? ExtensionConversationBinding.Unsupported)?.reason,
+                    is ExtensionConversationBinding.Unsupported -> if (state.busyAction == null) ExtensionConversationUnsupportedCard(
+                        reason = binding.notice?.let { stringResource(it.stringRes()) } ?: binding.reason,
                         busyAction = state.busyAction,
                         feedback = state.feedback,
                         onRetry = { scope.launch { presenter.retry() } },
                     )
+                    else -> Unit
                 }
             }
             ExtensionConversationComposerDock(
@@ -581,52 +605,20 @@ private fun ScopeChipSection(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ExtensionConversationArchivedBanner(
-    busyAction: ExtensionConversationActionKind?,
-    feedback: ExtensionConversationFeedback?,
-    onStartNew: () -> Unit,
-) {
+private fun ExtensionConversationArchivedBanner() {
     val palette = PersonaTheme.palette
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .background(palette.surface)
-            .padding(horizontal = Tokens.Space.page, vertical = Tokens.Space.m),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+    Row(
+        Modifier.fillMaxWidth().background(palette.surface).padding(horizontal = Tokens.Space.page, vertical = Tokens.Space.m),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
     ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.m),
-            verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
-            itemVerticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
-            ) {
-                JIcon(PersonaIcons.archive, contentDescription = null, size = Tokens.Size.markS, tint = palette.ink2)
-                Text(
-                    text = stringResource(R.string.app_ext_collab_archived_notice),
-                    style = PersonaTheme.type.caption,
-                    color = palette.ink2,
-                )
-            }
-            JButton(
-                text = stringResource(R.string.app_ext_collab_start_new),
-                onClick = onStartNew,
-                kind = JButtonKind.Secondary,
-                size = JButtonSize.Small,
-                icon = PersonaIcons.compose,
-                loading = busyAction == ExtensionConversationActionKind.StartNew,
-                enabled = busyAction == null || busyAction == ExtensionConversationActionKind.StartNew,
-                modifier = Modifier.testTag(ExtensionConversationTags.START_NEW_BUTTON),
-            )
-        }
-        if (feedback != null) {
-            ExtensionConversationInlineFeedback(feedback)
-        }
+        JIcon(PersonaIcons.archive, contentDescription = null, size = Tokens.Size.markS, tint = palette.ink2)
+        Text(
+            text = stringResource(R.string.app_ext_collab_archived_notice),
+            style = PersonaTheme.type.caption,
+            color = palette.ink2,
+        )
     }
     JDivider()
 }
@@ -696,6 +688,7 @@ private fun ExtensionConversationUnboundStage(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExtensionConversationInvalidatedCard(
+    hasDraft: Boolean,
     reason: String?,
     busyAction: ExtensionConversationActionKind?,
     feedback: ExtensionConversationFeedback?,
@@ -754,7 +747,7 @@ private fun ExtensionConversationInvalidatedCard(
                     size = JButtonSize.Medium,
                     icon = PersonaIcons.compose,
                     loading = busyAction == ExtensionConversationActionKind.StartNew,
-                    enabled = busyAction == null || busyAction == ExtensionConversationActionKind.StartNew,
+                    enabled = hasDraft && busyAction == null,
                     modifier = Modifier.testTag(ExtensionConversationTags.START_NEW_BUTTON),
                 )
             }
@@ -871,7 +864,7 @@ private fun ExtensionConversationComposerDock(
                 placeholder = stringResource(R.string.app_ext_collab_draft_placeholder),
                 minLines = 3,
                 maxLines = 6,
-                enabled = state.busyAction != ExtensionConversationActionKind.SendDraft,
+                enabled = state.busyAction == null,
                 autofill = false,
                 readingContent = true,
                 modifier = Modifier.fillMaxWidth().testTag(ExtensionConversationTags.DRAFT_INPUT),
@@ -958,5 +951,8 @@ private fun ExtensionConversationFeedbackMessage.stringRes(): Int = when (this) 
     ExtensionConversationFeedbackMessage.SendNotConnected -> R.string.app_ext_collab_send_not_connected
     ExtensionConversationFeedbackMessage.ActionUnavailable -> R.string.app_ext_collab_action_unavailable
     ExtensionConversationFeedbackMessage.ActionFailed -> R.string.app_ext_collab_action_failed
+    ExtensionConversationFeedbackMessage.Unavailable -> R.string.app_ext_collab_unavailable
+    ExtensionConversationFeedbackMessage.Uncertain -> R.string.app_ext_collab_uncertain
+    ExtensionConversationFeedbackMessage.Reused -> R.string.app_ext_collab_reused
     ExtensionConversationFeedbackMessage.OpenFullFailed -> R.string.app_ext_collab_open_failed
 }

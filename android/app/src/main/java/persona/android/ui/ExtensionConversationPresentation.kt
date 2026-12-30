@@ -3,6 +3,8 @@ package persona.android.ui
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,6 +56,8 @@ internal sealed interface ExtensionConversationBinding {
     data class Active(
         val sessionKey: SessionKey,
         val title: String? = null,
+        val revision: Long = 0,
+        val space: ExtensionSpace? = null,
     ) : ExtensionConversationBinding {
         override val status: ExtensionConversationStatus = ExtensionConversationStatus.Active
     }
@@ -73,12 +77,14 @@ internal sealed interface ExtensionConversationBinding {
 
     data class Invalidated(
         val reason: String? = null,
+        val revision: Long = 0,
     ) : ExtensionConversationBinding {
         override val status: ExtensionConversationStatus = ExtensionConversationStatus.Invalidated
     }
 
     data class Unsupported(
         val reason: String? = null,
+        val notice: ExtensionConversationFeedbackMessage? = null,
     ) : ExtensionConversationBinding {
         override val status: ExtensionConversationStatus = ExtensionConversationStatus.Unsupported
     }
@@ -89,7 +95,7 @@ internal fun ExtensionConversationBinding.normalize(): ExtensionConversationBind
         val machine = sessionKey.machineId.trim()
         val session = sessionKey.sessionId.trim()
         if (machine.isEmpty() || session.isEmpty()) ExtensionConversationBinding.Unsupported()
-        else ExtensionConversationBinding.Active(SessionKey(machine, session), title?.trim()?.takeIf(String::isNotEmpty))
+        else copy(sessionKey = SessionKey(machine, session), title = title?.trim()?.takeIf(String::isNotEmpty))
     }
     is ExtensionConversationBinding.Archived -> {
         val machine = sessionKey.machineId.trim()
@@ -100,9 +106,9 @@ internal fun ExtensionConversationBinding.normalize(): ExtensionConversationBind
     is ExtensionConversationBinding.Unbound ->
         ExtensionConversationBinding.Unbound(suggestedPrompt?.trim()?.takeIf(String::isNotEmpty))
     is ExtensionConversationBinding.Invalidated ->
-        ExtensionConversationBinding.Invalidated(reason?.trim()?.takeIf(String::isNotEmpty))
+        copy(reason = reason?.trim()?.takeIf(String::isNotEmpty))
     is ExtensionConversationBinding.Unsupported ->
-        ExtensionConversationBinding.Unsupported(reason?.trim()?.takeIf(String::isNotEmpty))
+        copy(reason = reason?.trim()?.takeIf(String::isNotEmpty))
 }
 
 /** Returns the host-verified bound session key only for active/archived bindings with non-blank identifiers. */
@@ -147,6 +153,9 @@ internal enum class ExtensionConversationFeedbackMessage {
     ActionUnavailable,
     ActionFailed,
     OpenFullFailed,
+    Unavailable,
+    Uncertain,
+    Reused,
 }
 
 internal data class ExtensionConversationFeedback(
@@ -157,8 +166,9 @@ internal data class ExtensionConversationFeedback(
 /** Optional host actions wired when server binding RPCs exist. Unwired actions keep local draft state without faking success. */
 internal data class ExtensionConversationActions(
     val sendDraft: (suspend (draft: String, visit: ExtensionConversationVisit) -> ExtensionConversationBinding?)? = null,
-    val startNew: (suspend (draft: String, visit: ExtensionConversationVisit) -> ExtensionConversationBinding?)? = null,
+    val startNew: (suspend (draft: String, revision: Long, visit: ExtensionConversationVisit) -> ExtensionConversationBinding?)? = null,
     val reconnect: (suspend (draft: String, visit: ExtensionConversationVisit) -> ExtensionConversationBinding?)? = null,
+    val recheck: (suspend (ExtensionConversationVisit) -> ExtensionConversationBinding)? = null,
     val retry: (suspend (visit: ExtensionConversationVisit) -> ExtensionConversationBinding?)? = null,
 )
 
@@ -227,6 +237,16 @@ internal class ExtensionConversationPresenter(
     private var visitSequence: Long = 0L
     private var bindingSequence: Long = 0L
     private var resolveJob: Job? = null
+    private var actionJob: Job? = null
+
+    private suspend fun <T> visitWork(block: suspend () -> T): T = coroutineScope {
+        actionJob = coroutineContext.job
+        try {
+            block()
+        } finally {
+            if (actionJob === coroutineContext.job) actionJob = null
+        }
+    }
 
     private val mutableState = MutableStateFlow(snapshot())
     val uiState: StateFlow<ExtensionConversationUiState> = mutableState.asStateFlow()
@@ -248,7 +268,7 @@ internal class ExtensionConversationPresenter(
             closeVisit(visit)
 
         override suspend fun verifiedSession(visit: ExtensionConversationVisit): SessionKey? =
-            verifiedSessionFor(visit)
+            verifyForNavigation(visit)
     }
 
     private fun isAvailable(origin: ExtensionConversationOrigin): Boolean {
@@ -261,9 +281,15 @@ internal class ExtensionConversationPresenter(
     private fun panelAllowed(): Boolean =
         allowPanelOverlay && supportsPanel() && ExtensionWorkspacePresentation.Panel in availablePresentations
 
-    private fun resetInternal() {
+    private fun cancelWork() {
+        actionJob?.cancel()
+        actionJob = null
         resolveJob?.cancel()
         resolveJob = null
+    }
+
+    private fun resetInternal() {
+        cancelWork()
         visitSequence++
         bindingSequence++
         visit = null
@@ -291,8 +317,7 @@ internal class ExtensionConversationPresenter(
 
     internal fun openVisit(nextVisit: ExtensionConversationVisit): Boolean {
         if (!isAvailable(nextVisit.origin) || !nextVisit.isCurrent()) return false
-        resolveJob?.cancel()
-        resolveJob = null
+        cancelWork()
 
         val seq = ++visitSequence
         bindingSequence++
@@ -308,6 +333,7 @@ internal class ExtensionConversationPresenter(
         )
         context = (resolveContext(nextVisit) ?: ExtensionConversationContextSummary()).sanitized()
         binding = initialBinding(nextVisit).normalize()
+        if (resolveBinding != null && scope != null) busyAction = ExtensionConversationActionKind.Retry
         publish()
 
         val resolver = resolveBinding
@@ -318,6 +344,10 @@ internal class ExtensionConversationPresenter(
                 val resolved = try {
                     resolver(nextVisit).normalize()
                 } catch (cancelled: CancellationException) {
+                    if (visit === nextVisit && !nextVisit.isCurrent()) {
+                        resetInternal()
+                        publish()
+                    }
                     throw cancelled
                 } catch (_: Exception) {
                     ExtensionConversationBinding.Unsupported()
@@ -329,6 +359,7 @@ internal class ExtensionConversationPresenter(
                     }
                     return@launch
                 }
+                busyAction = null
                 binding = resolved
                 feedback = null
                 publish()
@@ -343,9 +374,18 @@ internal class ExtensionConversationPresenter(
         publish()
     }
 
-    internal fun verifiedSessionFor(target: ExtensionConversationVisit): SessionKey? {
+    private suspend fun verifyForNavigation(target: ExtensionConversationVisit): SessionKey? {
         if (visit !== target || !target.isCurrent()) return null
-        return binding.verifiedBoundSession()
+        val active = binding as? ExtensionConversationBinding.Active ?: return null
+        val check = actions.recheck ?: return active.sessionKey
+        val latest = visitWork { check(target) }
+        if (visit !== target || !target.isCurrent() || binding !== active) return null
+        if (latest != active) {
+            binding = latest
+            publish()
+            return null
+        }
+        return active.sessionKey
     }
 
     /**
@@ -425,8 +465,7 @@ internal class ExtensionConversationPresenter(
     /** Updates the active visit's binding state while keeping the user's editable local draft intact. */
     fun applyBinding(next: ExtensionConversationBinding) {
         if (ensureCurrentVisit() == null) return
-        resolveJob?.cancel()
-        resolveJob = null
+        cancelWork()
         bindingSequence++
         binding = next.normalize()
         busyAction = null
@@ -440,7 +479,7 @@ internal class ExtensionConversationPresenter(
         unavailable: ExtensionConversationFeedbackMessage,
     ): Boolean {
         val active = ensureCurrentVisit() ?: return false
-        if (busyAction != null) return false
+        if (busyAction != null || binding is ExtensionConversationBinding.Archived) return false
         if (handler == null) {
             feedback = ExtensionConversationFeedback(ExtensionConversationFeedbackTone.Info, unavailable)
             publish()
@@ -448,13 +487,12 @@ internal class ExtensionConversationPresenter(
         }
 
         val seq = visitSequence
-        val sentDraft = active.draft
         busyAction = kind
         feedback = null
         publish()
 
         try {
-            val next = handler(active)
+            val next = visitWork { handler(active) }
             if (seq != visitSequence || visit !== active || !active.isCurrent()) {
                 if (visit === active && !active.isCurrent()) {
                     resetInternal()
@@ -466,14 +504,7 @@ internal class ExtensionConversationPresenter(
                 resolveJob?.cancel()
                 resolveJob = null
                 bindingSequence++
-                val normalized = next.normalize()
-                binding = normalized
-                if (kind == ExtensionConversationActionKind.SendDraft &&
-                    normalized is ExtensionConversationBinding.Active &&
-                    active.draft == sentDraft
-                ) {
-                    active.draft = ""
-                }
+                binding = next.normalize()
             }
             return true
         } catch (cancelled: CancellationException) {
@@ -493,6 +524,7 @@ internal class ExtensionConversationPresenter(
             return false
         } finally {
             if (seq == visitSequence && visit === active) {
+                if (!active.isCurrent()) resetInternal()
                 busyAction = null
                 publish()
             }
@@ -513,10 +545,12 @@ internal class ExtensionConversationPresenter(
     }
 
     suspend fun startNew(): Boolean {
+        val invalidated = binding as? ExtensionConversationBinding.Invalidated ?: return false
+        val text = ensureCurrentVisit()?.draft?.trim()?.takeIf { it.isNotEmpty() } ?: return false
         val startHandler = actions.startNew
         return runAction(
             kind = ExtensionConversationActionKind.StartNew,
-            handler = startHandler?.let { fn -> { v -> fn(v.draft, v) } },
+            handler = startHandler?.let { fn -> { v -> fn(text, invalidated.revision, v) } },
             unavailable = ExtensionConversationFeedbackMessage.ActionUnavailable,
         )
     }
@@ -539,10 +573,10 @@ internal class ExtensionConversationPresenter(
         )
     }
 
-    /** Hands off a host-verified active or archived binding to the full Assistant route on explicit user gesture. */
+    /** Hands off a freshly verified active binding to the full Assistant route on explicit user gesture. */
     suspend fun openBoundSession(): Boolean {
         val active = ensureCurrentVisit() ?: return false
-        if (busyAction != null || binding.verifiedBoundSession() == null) return false
+        if (busyAction != null || binding !is ExtensionConversationBinding.Active) return false
 
         val seq = visitSequence
         busyAction = ExtensionConversationActionKind.OpenFull
@@ -587,6 +621,7 @@ internal class ExtensionConversationPresenter(
             return false
         } finally {
             if (seq == visitSequence && visit === active) {
+                if (!active.isCurrent()) resetInternal()
                 busyAction = null
                 publish()
             }

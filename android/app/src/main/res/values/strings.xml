@@ -243,6 +243,11 @@
     <string name="app_ext_collab_draft_preserved">Your draft is preserved below.</string>
     <string name="app_ext_collab_send">Send</string>
     <string name="app_ext_collab_send_not_connected">Draft kept safely here. Sending from this panel isn\'t connected yet.</string>
+    <string name="app_ext_collab_processing">Connecting…</string>
+    <string name="app_ext_collab_unavailable">This discussion is temporarily unavailable. Try again later.</string>
+    <string name="app_ext_collab_uncertain">Delivery is still unconfirmed. Try again to check without resending.</string>
+    <string name="app_ext_collab_reused">This request was already used. Reconnect to check the discussion.</string>
+    <string name="app_ext_collab_unsent">Discussion reconnected. Your draft was not sent.</string>
     <string name="app_ext_collab_archived_notice">This discussion is archived. You can continue reading its history.</string>
     <string name="app_ext_collab_start_new">Start new discussion</string>
     <string name="app_ext_collab_invalidated_title">Discussion link needs an update</string>

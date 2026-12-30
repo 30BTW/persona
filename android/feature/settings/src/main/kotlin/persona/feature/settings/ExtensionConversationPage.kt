@@ -23,6 +23,22 @@ class ExtensionConversationPage(
     private var pending: Request? = null
     private var visit: Visit? = null
     private var draft = ""
+    // A dismissed sheet may reopen on this page. An uncertain write can only resume its receipt.
+    private var operation: String? = null
+    private var sentDraft: String? = null
+
+    private var target: TurnTarget? = null
+
+    /** Host-only evidence for this object. Never exposed to an extension, persisted or shared across pages. */
+    data class TurnTarget(val key: SessionKey, val revision: Long, val space: String?, val spaceId: String?)
+
+    interface ScopedVisit : ExtensionConversationVisit {
+        var pendingTurn: String?
+        var turnTarget: TurnTarget?
+        fun confirmTurn()
+        fun revoke()
+    }
+
     private var previous: ExtensionConversationIntent? = null
 
     private fun modes() = access.presentations(origin.extension, origin.ui)
@@ -44,9 +60,16 @@ class ExtensionConversationPage(
     }
 
     internal fun leave() {
+        clearObject()
         previous = null
-        draft = ""
         dismiss()
+    }
+
+    private fun clearObject() {
+        operation = null
+        sentDraft = null
+        target = null
+        draft = ""
     }
 
     private fun dismiss() {
@@ -68,7 +91,9 @@ class ExtensionConversationPage(
         if (request == null || request !== pending || request.modes != modes()) return false
         dismiss()
         // Context and prompt refine the same object. Neither changes its identity or supplies text.
-        if (previous?.scope != intent.scope || previous?.objectRef != intent.objectRef) draft = ""
+        if (previous?.scope != intent.scope || previous?.objectRef != intent.objectRef) {
+            clearObject()
+        }
         previous = intent
         val next = Visit(intent, request)
         visit = next
@@ -77,7 +102,29 @@ class ExtensionConversationPage(
         return false
     }
 
-    private inner class Visit(override val intent: ExtensionConversationIntent, val request: Request) : ExtensionConversationVisit {
+    private inner class Visit(override val intent: ExtensionConversationIntent, val request: Request) : ScopedVisit {
+        override var turnTarget: TurnTarget?
+            get() = target.takeIf { isCurrent() }
+            set(value) { if (isCurrent()) target = value }
+
+        override var pendingTurn: String?
+            get() = operation.takeIf { isCurrent() }
+            set(value) {
+                if (!isCurrent()) return
+                operation = value
+                sentDraft = if (value == null) null else draft
+            }
+
+        override fun confirmTurn() {
+            if (!isCurrent()) return
+            if (draft == sentDraft) draft = ""
+            pendingTurn = null
+        }
+
+        override fun revoke() {
+            if (visit === this) this@ExtensionConversationPage.revoke()
+        }
+
         override val origin get() = this@ExtensionConversationPage.origin
         private var routing = false
         override fun isCurrent() = visit === this && request.modes == modes()

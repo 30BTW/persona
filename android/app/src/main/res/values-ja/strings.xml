@@ -242,6 +242,11 @@
     <string name="app_ext_collab_draft_preserved">下書きはそのまま下に保持されています。</string>
     <string name="app_ext_collab_send">送信</string>
     <string name="app_ext_collab_send_not_connected">下書きは一時保存されています。この画面からの送信はまだ接続されていません。</string>
+    <string name="app_ext_collab_processing">処理中…</string>
+    <string name="app_ext_collab_unavailable">現在この会話は利用できません。しばらくしてからお試しください。</string>
+    <string name="app_ext_collab_uncertain">送信を確認できません。再試行すると、再送せずに結果を確認します。</string>
+    <string name="app_ext_collab_reused">このリクエストは使用済みです。再接続して会話を確認してください。</string>
+    <string name="app_ext_collab_unsent">会話に再接続しました。以下の下書きは未送信です。</string>
     <string name="app_ext_collab_archived_notice">この会話はアーカイブ済みです。履歴は引き続き閲覧できます。</string>
     <string name="app_ext_collab_start_new">新しい会話を始める</string>
     <string name="app_ext_collab_invalidated_title">会話の関連付けが更新されました</string>

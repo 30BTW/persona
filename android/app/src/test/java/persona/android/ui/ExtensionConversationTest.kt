@@ -12,8 +12,6 @@ import persona.core.contracts.api.ExtensionConversationVisit
 import persona.core.contracts.generated.ExtensionConversationIntent
 import persona.core.contracts.generated.ExtensionConversationScopeID
 import persona.core.contracts.generated.ExtensionWorkspaceObjectRef
-import persona.core.navigation.ChatRoute
-import persona.core.navigation.ConversationKind
 
 class ExtensionConversationTest {
     private var active = true
@@ -51,31 +49,42 @@ class ExtensionConversationTest {
     }
 
     @Test fun onlyTheVerifiedKeyOnTheOriginatingGroupOpensAnAssistant() = runTest {
-        val routes = mutableListOf<ChatRoute>()
         val namespace = "g00000001"
-        assertTrue(openExtensionConversation(visit, bound, namespace, "default", {
-            assertEquals(SessionKey("machine~g00000001", "session"), it.key)
+        val local = SessionKey("machine~g00000001", "session")
+        assertEquals(local, verifiedExtensionConversationKey(visit, bound, namespace, "default") {
+            assertEquals(local, it.key)
             row.copy(machineId = it.machineId)
-        }, routes::add))
-        assertEquals(listOf(ChatRoute("machine~g00000001", "session", ConversationKind.Assistant)), routes)
+        })
+        assertNull(verifiedExtensionConversationKey(visit, bound, namespace, "default") { row })
         assertEquals("unsent", visit.draft)
     }
 
     @Test fun anUnstampedRowBelongsOnlyToTheVerifiedDefaultManager() = runTest {
-        val routes = mutableListOf<ChatRoute>()
-        assertTrue(openExtensionConversation(visit, bound, null, "manager", { row.copy(manager = null) }, routes::add))
-        assertEquals(ChatRoute("machine", "session", ConversationKind.Assistant), routes.single())
+        assertEquals(bound, verifiedExtensionConversationKey(visit, bound, null, "manager") { row.copy(manager = null) })
+    }
+
+    @Test fun aSpaceNeedsIndependentHostEvidenceAndExactOwnership() = runTest {
+        val target = row.copy(space = "one", spaceId = "desk")
+        val proof = ExtensionSpace("one", "desk")
+        assertEquals(bound, verifiedExtensionConversationKey(visit, bound, null, "default", proof) { target })
+        assertEquals(bound, verifiedExtensionConversationKey(visit, bound, null, "default", ExtensionSpace(null, "desk")) { target })
+        assertNull(verifiedExtensionConversationKey(visit, bound, null, "default") { target })
+        for (wrong in listOf(row, target.copy(space = null), target.copy(spaceId = null), target.copy(space = "two"),
+            target.copy(spaceId = "other"), target.copy(deleted = true), target.copy(archived = true),
+            target.copy(assistant = false), target.copy(manager = "other"), target.copy(sessionId = "other"))) {
+            assertNull(verifiedExtensionConversationKey(visit, bound, null, "default", proof) { wrong })
+        }
     }
 
     @Test fun mismatchedOrMissingRowsAndRetiredLookupsNeverNavigate() = runTest {
         for (candidate in listOf(null, row.copy(machineId = "other"), row.copy(sessionId = "other"),
             row.copy(deleted = true), row.copy(space = "private"), row.copy(assistant = false), row.copy(manager = null), row.copy(manager = "other"))) {
-            assertFalse(openExtensionConversation(visit, bound, null, "default", { candidate }) { fail() })
+            assertNull(verifiedExtensionConversationKey(visit, bound, null, "default") { candidate })
         }
         for (invalid in listOf(SessionKey("", "s"), SessionKey("m", " "), SessionKey("m~g00000002", "s"))) {
-            assertFalse(openExtensionConversation(visit, invalid, null, "default", { error("unexpected lookup") }) { fail() })
+            assertNull(verifiedExtensionConversationKey(visit, invalid, null, "default") { error("unexpected lookup") })
         }
-        assertFalse(openExtensionConversation(visit, bound, null, "default", { active = false; row }) { fail() })
-        assertFalse(openExtensionConversation(visit, bound, null, "default", { error("stale lookup") }) { fail() })
+        assertNull(verifiedExtensionConversationKey(visit, bound, null, "default") { active = false; row })
+        assertNull(verifiedExtensionConversationKey(visit, bound, null, "default") { error("stale lookup") })
     }
 }

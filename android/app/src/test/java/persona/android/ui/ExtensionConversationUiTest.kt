@@ -1,6 +1,10 @@
 package persona.android.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.captureToImage
+import java.io.File
 import android.content.res.Configuration
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
@@ -87,9 +91,18 @@ class ExtensionConversationUiTest {
         return visit
     }
 
+    private fun capture(tag: String, name: String) {
+        val directory = System.getenv("PERSONA_DISCUSSION_SHOTS") ?: return
+        val bitmap = rule.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
+        File(directory, "$name.png").outputStream().use {
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+    }
+
     @Test
     fun tabletPanelAndPhoneSheetSwitchAutomaticallyAndBackGestureDismissesPanel() {
         val presenter = ExtensionConversationPresenter(initialWidthDp = 960f)
+        presenter.setActions(ExtensionConversationActions(sendDraft = { _, _ -> null }))
         var containerWidth by mutableStateOf(960.dp)
         var backTrigger: (() -> Unit)? = null
 
@@ -127,6 +140,8 @@ class ExtensionConversationUiTest {
         rule.onNodeWithText("Shared here").assertIsDisplayed()
         rule.onNodeWithText("Not shared").assertIsDisplayed()
 
+        capture(ExtensionConversationTags.PANEL, "wide-light")
+
         // Narrowing below 840dp degrades to Sheet while keeping draft intact.
         presenter.setDraft("Keep this note")
         containerWidth = 390.dp
@@ -134,6 +149,8 @@ class ExtensionConversationUiTest {
         rule.onNodeWithTag(ExtensionConversationTags.SHEET).assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithTag(ExtensionConversationTags.PANEL).fetchSemanticsNodes().size)
         assertEquals("Keep this note", presenter.uiState.value.draft)
+
+        capture(ExtensionConversationTags.SHEET, "narrow-light")
 
         // Widening back returns to Panel, and system Back dismisses cleanly while keeping underlying page.
         containerWidth = 960.dp
@@ -215,11 +232,15 @@ class ExtensionConversationUiTest {
         assertEquals(boundKey to false, embeddedArgs)
         assertEquals(0, rule.onAllNodesWithTag(ExtensionConversationTags.COMPOSER_DOCK).fetchSemanticsNodes().size)
 
-        // 5. Archived bound state: shows soft archived banner + Start new button + read-only embedded chat.
+        // 5. Archived bound state: history only, without writable destinations.
         presenter.applyBinding(ExtensionConversationBinding.Archived(boundKey, title = "Outline discussion"))
         rule.waitForIdle()
         rule.onNodeWithTag(ExtensionConversationTags.STATE_ARCHIVED).assertIsDisplayed()
-        rule.onNodeWithTag(ExtensionConversationTags.START_NEW_BUTTON).assertIsDisplayed()
+        for (tag in listOf(ExtensionConversationTags.START_NEW_BUTTON, ExtensionConversationTags.OPEN_FULL_BUTTON,
+            ExtensionConversationTags.COMPOSER_DOCK)) {
+            assertEquals(0, rule.onAllNodesWithTag(tag).fetchSemanticsNodes().size)
+        }
+        capture(ExtensionConversationTags.PANEL, "archived-dark")
         rule.onNodeWithText("embedded-archived-chat").assertIsDisplayed()
         assertEquals(boundKey to true, embeddedArgs)
     }
@@ -250,6 +271,11 @@ class ExtensionConversationUiTest {
             R.string.app_ext_collab_draft_preserved,
             R.string.app_ext_collab_send,
             R.string.app_ext_collab_send_not_connected,
+            R.string.app_ext_collab_processing,
+            R.string.app_ext_collab_uncertain,
+            R.string.app_ext_collab_unavailable,
+            R.string.app_ext_collab_reused,
+            R.string.app_ext_collab_unsent,
             R.string.app_ext_collab_archived_notice,
             R.string.app_ext_collab_start_new,
             R.string.app_ext_collab_invalidated_title,

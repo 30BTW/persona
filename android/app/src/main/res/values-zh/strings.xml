@@ -242,6 +242,11 @@
     <string name="app_ext_collab_draft_preserved">你的草稿已完整保留在下方。</string>
     <string name="app_ext_collab_send">发送</string>
     <string name="app_ext_collab_send_not_connected">草稿已暂存，当前视图暂未接入发送，消息尚未发出。</string>
+    <string name="app_ext_collab_processing">正在处理…</string>
+    <string name="app_ext_collab_unavailable">讨论暂时不可用，请稍后重试。</string>
+    <string name="app_ext_collab_uncertain">还不能确认是否已发送。重试只会查询结果，不会重复发送。</string>
+    <string name="app_ext_collab_reused">这次请求已用过，请重新连接查看讨论。</string>
+    <string name="app_ext_collab_unsent">已重新连接讨论。以下草稿尚未发送。</string>
     <string name="app_ext_collab_archived_notice">这段讨论已归档，你仍可继续浏览历史记录。</string>
     <string name="app_ext_collab_start_new">开始新讨论</string>
     <string name="app_ext_collab_invalidated_title">原讨论关联已更新</string>
