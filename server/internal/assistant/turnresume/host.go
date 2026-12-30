@@ -13,6 +13,7 @@ import (
 
 // Ledger is the durable turn execution store. *db.DB implements it.
 type Ledger interface {
+	RecordFirstOwnerTurnInput(context.Context, string, string, string, int64, []byte, []byte) error
 	RecordOwnerTurnInput(context.Context, string, string, string, int64, []byte, []byte) error
 	RecordSystemTurnInput(context.Context, string, string, string, int64, []byte, []byte) error
 	RecordTurnStop(context.Context, string, string) error

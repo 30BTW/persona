@@ -460,6 +460,13 @@ func (s *fakeTurnStore) TurnExecutionExists(_ context.Context, _, _, id string) 
 	_, ok := s.rows[id]
 	return ok, nil
 }
+func (s *fakeTurnStore) RecordFirstOwnerTurnInput(ctx context.Context, machine, session, id string, epoch int64, hash, fp []byte) error {
+	if err := s.RecordOwnerTurnInput(ctx, machine, session, id, epoch, hash, fp); err != nil {
+		return err
+	}
+	s.rows[id].FirstOwnerInput = true
+	return nil
+}
 func (s *fakeTurnStore) RecordOwnerTurnInput(_ context.Context, machine, session, id string, epoch int64, hash, fp []byte) error {
 	s.ownerCalls++
 	s.ownerGen++
@@ -646,7 +653,7 @@ func (h *fakeTurnHost) ReadOnlyPhysical(_ context.Context, _, method string, par
 		return json.Marshal(turnResumePage{Items: h.items})
 	case "session.item":
 		p, _ := params.(map[string]any)
-		id, _ := p["id"].(string)
+		id, _ := p["item_id"].(string)
 		if full, ok := h.fullItems[id]; ok {
 			return json.Marshal(full)
 		}

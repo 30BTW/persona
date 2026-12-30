@@ -30,6 +30,7 @@ type TurnExecution struct {
 	SegmentMachine, SegmentSession string
 	OwnerGeneration                int64
 	OwnerTextHash                  []byte
+	FirstOwnerInput                bool
 	StopGeneration                 int64
 	InputSeq, CheckpointSeq        int64
 	CheckpointRef                  string
@@ -111,7 +112,7 @@ func scanTurnExecution(row pgx.Row) (*TurnExecution, error) {
 		&t.SegmentMachine, &t.SegmentSession, &t.OwnerGeneration, &t.OwnerTextHash, &t.StopGeneration,
 		&t.InputSeq, &t.CheckpointSeq, &t.CheckpointRef, &t.ConfigFingerprint,
 		&t.State, &t.Reason, &t.Attempt, &t.AutoResumeCount, &t.ClaimToken,
-		&t.ClaimExpiresAt, &t.CreatedAt, &t.UpdatedAt, &t.DispatchedAt, &t.FinishedAt)
+		&t.ClaimExpiresAt, &t.CreatedAt, &t.UpdatedAt, &t.DispatchedAt, &t.FinishedAt, &t.FirstOwnerInput)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -121,13 +122,19 @@ func scanTurnExecution(row pgx.Row) (*TurnExecution, error) {
 const turnExecutionColumns = `history_wait_at,logical_machine,logical_session,client_msg_id,epoch,segment_id,
  segment_machine,segment_session,owner_generation,owner_text_hash,stop_generation,input_seq,checkpoint_seq,
  checkpoint_ref,config_fingerprint,state,reason,attempt,auto_resume_count,claim_token,
- claim_expires_at,created_at,updated_at,dispatched_at,finished_at`
+ claim_expires_at,created_at,updated_at,dispatched_at,finished_at,first_owner_input`
 
 // RecordOwnerTurnInput durably vouches for one authenticated owner input.
 // Retrying the same message ID does not advance the generation or reset a
 // terminal/recovery state. A different ID supersedes earlier unfinished turns.
 func (d *DB) RecordOwnerTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte) error {
-	return d.recordTurnInput(ctx, machine, session, clientMsgID, epoch, textHash, configHash, false)
+	return d.recordTurnInput(ctx, machine, session, clientMsgID, epoch, textHash, configHash, false, false)
+}
+
+// RecordFirstOwnerTurnInput records an opening message already sent to a new
+// session. Its transcript timestamp can precede the entire adoption retry loop.
+func (d *DB) RecordFirstOwnerTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte) error {
+	return d.recordTurnInput(ctx, machine, session, clientMsgID, epoch, textHash, configHash, false, true)
 }
 
 // RecordSystemTurnInput durably vouches for one manager-initiated turn
@@ -135,10 +142,10 @@ func (d *DB) RecordOwnerTurnInput(ctx context.Context, machine, session, clientM
 // relay). It supersedes earlier unfinished system turns, but never cancels an
 // unfinished foreground owner turn waiting to settle or recover.
 func (d *DB) RecordSystemTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte) error {
-	return d.recordTurnInput(ctx, machine, session, clientMsgID, epoch, textHash, configHash, true)
+	return d.recordTurnInput(ctx, machine, session, clientMsgID, epoch, textHash, configHash, true, false)
 }
 
-func (d *DB) recordTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte, system bool) error {
+func (d *DB) recordTurnInput(ctx context.Context, machine, session, clientMsgID string, epoch int64, textHash, configHash []byte, system, firstOwner bool) error {
 	if machine == "" || session == "" || clientMsgID == "" || epoch <= 0 {
 		return nil // first starts and unlogged callers are outside this ledger
 	}
@@ -216,10 +223,10 @@ func (d *DB) recordTurnInput(ctx context.Context, machine, session, clientMsgID 
 		}
 		_, err = tx.Exec(ctx, `INSERT INTO conversation_turn_executions(
 		  logical_machine,logical_session,client_msg_id,epoch,segment_id,segment_machine,segment_session,
-		  owner_generation,owner_text_hash,stop_generation,input_seq,config_fingerprint)
-		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		  owner_generation,owner_text_hash,stop_generation,input_seq,config_fingerprint,first_owner_input)
+		 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		 ON CONFLICT(logical_machine,logical_session,client_msg_id) DO UPDATE SET updated_at=now()`,
-			machine, session, clientMsgID, epoch, segmentID, segmentMachine, segmentSession, generation, textHash, stopGeneration, inputSeq, configHash)
+			machine, session, clientMsgID, epoch, segmentID, segmentMachine, segmentSession, generation, textHash, stopGeneration, inputSeq, configHash, firstOwner)
 		return err
 	})
 }

@@ -501,3 +501,30 @@ func TestReviewRefusedBudgetSQL(t *testing.T) {
 		}
 	}
 }
+
+func TestTurnFirstOwnerInputSurvivesRegistrationRetry(t *testing.T) {
+	d, _ := historyDB(t)
+	ctx := t.Context()
+	if err := d.AdoptConversation(ctx, "box", "chat", "segment", "claude", "source"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id    string
+		first bool
+	}{{"opening", true}, {"later", false}} {
+		record := d.RecordOwnerTurnInput
+		if tc.first {
+			record = d.RecordFirstOwnerTurnInput
+		}
+		if err := record(ctx, "box", "chat", tc.id, 1, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.RecordOwnerTurnInput(ctx, "box", "chat", tc.id, 1, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := d.RecoverableTurns(ctx, "box", "chat", 10)
+		if err != nil || len(rows) != 1 || rows[0].ClientMsgID != tc.id || rows[0].FirstOwnerInput != tc.first {
+			t.Fatalf("after %s retry: rows=%+v err=%v", tc.id, rows, err)
+		}
+	}
+}

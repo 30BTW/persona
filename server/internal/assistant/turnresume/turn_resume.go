@@ -337,18 +337,23 @@ func (c *Component) reconcile(ctx context.Context, t db.TurnExecution, end *prot
 		}
 		return
 	}
+	// Only a new session can have received the owner input before registration.
+	var admission []time.Time
+	if !t.FirstOwnerInput {
+		admission = []time.Time{t.CreatedAt}
+	}
 	assess := func(items []proto.Item) (transcript.TurnResumeBoundary, transcript.TurnResumeReason) {
 		if t.State == db.TurnResuming {
 			previous := t.ResumeClaims() - 1
 			if t.Reason == db.TurnResumeLastTry {
 				previous-- // the refused first dispatch left no prompt
 			}
-			return transcript.AssessClaimedContinuation(items, t.ClientMsgID, int(t.CheckpointSeq), t.OwnerTextHash, transcript.AutoResumeClientIDPrefix+t.ClaimToken, cause, previous)
+			return transcript.AssessClaimedContinuation(items, t.ClientMsgID, int(t.CheckpointSeq), t.OwnerTextHash, transcript.AutoResumeClientIDPrefix+t.ClaimToken, cause, previous, admission...)
 		}
 		// An ordinary missing-reply prompt before restart belongs to the
 		// same owner input. System turns require a fresh opening.
 		settled := !transcript.IsSystemTurnID(t.ClientMsgID)
-		return transcript.AssessTurnResumeWithCause(items, t.ClientMsgID, t.OwnerTextHash, cause, settled)
+		return transcript.AssessTurnResumeWithCause(items, t.ClientMsgID, t.OwnerTextHash, cause, settled, admission...)
 	}
 	boundary, reason := assess(pageItems)
 	if len(pageItems) == 0 && t.State != db.TurnResuming {
@@ -665,7 +670,7 @@ func (c *Component) awaitInput(ctx context.Context, t db.TurnExecution, items []
 		if t.HistoryWaitAt == nil && time.Since(t.UpdatedAt) < turnResumeInputGrace {
 			return
 		}
-		if transcript.AnsweredSince(items, t.CreatedAt) {
+		if transcript.AnsweredRewordedInput(items, t.CreatedAt, t.OwnerTextHash) {
 			// The input could not be identified, but the conversation went on to an answer.
 			c.finish(ctx, t, db.TurnNeedsManual, "an answer followed an input the transcript does not identify")
 		} else {
@@ -925,7 +930,7 @@ func (c *Component) hydrateTruncatedUserItems(ctx context.Context, machineID, ph
 		checked++
 		raw, err := c.host.ReadOnlyPhysical(ctx, machineID, "session.item", map[string]any{
 			"session_id": physicalSession,
-			"id":         it.ID,
+			"item_id":    it.ID,
 		})
 		if err != nil {
 			continue

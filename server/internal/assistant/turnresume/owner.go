@@ -21,7 +21,7 @@ import (
 // here is what makes the durable ledger reachable. Failures are coverage gaps,
 // never reasons to block the owner's message.
 func (c *Component) RecordOwner(ctx context.Context, machine, physicalSession, input, finalText string, params map[string]any) {
-	c.recordTurn(ctx, machine, physicalSession, input, finalText, params, false)
+	c.recordTurn(ctx, machine, physicalSession, input, finalText, params, Ledger.RecordOwnerTurnInput)
 }
 
 // RecordSystem vouches for one manager-initiated turn (supervision, scheduled
@@ -31,7 +31,7 @@ func (c *Component) RecordSystem(ctx context.Context, machine, physicalSession, 
 	if input != "" && !transcript.IsSystemTurnID(input) {
 		input = transcript.SystemTurnClientIDPrefix + input
 	}
-	c.recordTurn(ctx, machine, physicalSession, input, finalText, params, true)
+	c.recordTurn(ctx, machine, physicalSession, input, finalText, params, Ledger.RecordSystemTurnInput)
 }
 
 // RecordManagerCall records any manager-initiated assistant send (supervision,
@@ -112,7 +112,7 @@ func (c *Component) RecordManagerCall(ctx context.Context, machine, method strin
 	c.RecordSystem(recordCtx, machine, sessionID, turnID, text, p)
 }
 
-func (c *Component) recordTurn(ctx context.Context, machine, physicalSession, input, finalText string, params map[string]any, system bool) {
+func (c *Component) recordTurn(ctx context.Context, machine, physicalSession, input, finalText string, params map[string]any, record func(Ledger, context.Context, string, string, string, int64, []byte, []byte) error) {
 	ledger := c.ledger()
 	st := c.logicalStore()
 	if ledger == nil || st == nil || input == "" || transcript.IsAutoResumeContinuationID(input) {
@@ -158,14 +158,8 @@ func (c *Component) recordTurn(ctx context.Context, machine, physicalSession, in
 		conv = fresh
 	}
 	digest := sha256.Sum256([]byte(strings.TrimSpace(finalText)))
-	if system {
-		if err := ledger.RecordSystemTurnInput(ctx, conv.MachineID, conv.SessionID, input, conv.Epoch, digest[:], turnConfigFingerprint(conv)); err != nil {
-			c.host.Logf("turn recovery %s: record system input: %v", shortID(physicalSession), err)
-		}
-		return
-	}
-	if err := ledger.RecordOwnerTurnInput(ctx, conv.MachineID, conv.SessionID, input, conv.Epoch, digest[:], turnConfigFingerprint(conv)); err != nil {
-		c.host.Logf("turn recovery %s: record owner input: %v", shortID(physicalSession), err)
+	if err := record(ledger, ctx, conv.MachineID, conv.SessionID, input, conv.Epoch, digest[:], turnConfigFingerprint(conv)); err != nil {
+		c.host.Logf("turn recovery %s: record turn input: %v", shortID(physicalSession), err)
 	}
 }
 

@@ -219,11 +219,15 @@ func (c *Component) recordFirstTurn(ctx context.Context, machine, session, clien
 	if c.ledger() == nil || machine == "" || session == "" || clientID == "" {
 		return
 	}
+	record := Ledger.RecordFirstOwnerTurnInput
+	if system {
+		record = Ledger.RecordSystemTurnInput
+	}
 	deadline := time.Now().Add(20 * time.Second)
 	delay := 500 * time.Millisecond
 	for {
 		recordCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		c.recordTurn(recordCtx, machine, session, clientID, text, params, system)
+		c.recordTurn(recordCtx, machine, session, clientID, text, params, record)
 		cancel()
 		store, ok := c.host.Store().(turnExecutionExistence)
 		if ok {
