@@ -758,3 +758,63 @@ func TestListProposalsExposesUnsettledOwnerConfirmationUntilSettledOrClosed(t *t
 		}
 	})
 }
+
+func TestListProposalsDeduplicatesConcurrentProposedToConfirmedTransition(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+
+	t.Run("proposed then unsettled owner-confirmed between state queries returns one confirmed entry", func(t *testing.T) {
+		h := newHarness(db.TodoRow{ID: "todo_1", CreatedAt: now.Add(-2 * time.Hour)}, now)
+		proposal, err := h.reconciler.ExternalAttestation(context.Background(), ModeRepair, false, h.attestation("todo_1"))
+		if err != nil || proposal == nil {
+			t.Fatalf("create proposal=%+v err=%v", proposal, err)
+		}
+		var transitioned bool
+		h.store.onListProposals = func(state string) {
+			// Commit proposed -> confirmed (pending owner) after the proposed query and before the confirmed query.
+			if state == db.TodoReconcileProposalConfirmed && !transitioned {
+				transitioned = true
+				_, _, _ = Confirm(context.Background(), h.store, "todo_1", string(proposal.ID),
+					func(context.Context, db.TodoDecisionRow) error { return errors.New("transient record failure") },
+					func(context.Context, string, string) error { return nil })
+			}
+		}
+		listed, err := ListProposals(context.Background(), h.store, "todo_1")
+		if err != nil {
+			t.Fatalf("ListProposals err=%v", err)
+		}
+		if len(listed) != 1 || listed[0].ID != proposal.ID || listed[0].State != db.TodoReconcileProposalConfirmed {
+			t.Fatalf("expected single deduplicated confirmed proposal, got=%+v", listed)
+		}
+	})
+
+	t.Run("proposed then settled confirmed between state queries omits stale proposed entry", func(t *testing.T) {
+		h := newHarness(db.TodoRow{ID: "todo_1", CreatedAt: now.Add(-2 * time.Hour)}, now)
+		proposal, err := h.reconciler.ExternalAttestation(context.Background(), ModeRepair, false, h.attestation("todo_1"))
+		if err != nil || proposal == nil {
+			t.Fatalf("create proposal=%+v err=%v", proposal, err)
+		}
+		var transitioned bool
+		h.store.onListProposals = func(state string) {
+			if state == db.TodoReconcileProposalConfirmed && !transitioned {
+				transitioned = true
+				_, _, _ = Confirm(context.Background(), h.store, "todo_1", string(proposal.ID),
+					func(context.Context, db.TodoDecisionRow) error { return nil },
+					func(_ context.Context, todoID, reason string) error {
+						h.store.mu.Lock()
+						defer h.store.mu.Unlock()
+						row := h.store.todos[todoID]
+						row.DoneAt, row.DoneReason = &now, reason
+						h.store.todos[todoID] = row
+						return nil
+					})
+			}
+		}
+		listed, err := ListProposals(context.Background(), h.store, "todo_1")
+		if err != nil {
+			t.Fatalf("ListProposals err=%v", err)
+		}
+		if len(listed) != 0 {
+			t.Fatalf("expected settled proposal to be omitted without stale duplicate, got=%+v", listed)
+		}
+	})
+}

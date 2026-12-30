@@ -26,6 +26,7 @@ type fakeStore struct {
 	byID             map[string]string
 	onGetTodo        func() error
 	onListBlockers   func() error
+	onListProposals  func(state string)
 	blockerErr       error
 	observedErr      error
 	proposalErr      error
@@ -210,6 +211,12 @@ func (f *fakeStore) UpdateTodoReconcileProposalPayload(_ context.Context, todoID
 }
 
 func (f *fakeStore) ListTodoReconcileProposals(_ context.Context, todoID, state string) ([]db.TodoReconcileProposal, error) {
+	f.mu.Lock()
+	onList := f.onListProposals
+	f.mu.Unlock()
+	if onList != nil {
+		onList(state)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []db.TodoReconcileProposal

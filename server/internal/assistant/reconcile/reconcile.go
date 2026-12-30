@@ -408,7 +408,8 @@ func (r *Reconciler) maybeAutoClose(ctx context.Context, row db.TodoRow, p *Prop
 
 // ListProposals is the read-only detail projection source. Settled confirmations and dismissed rows never reappear;
 // unsettled owner-confirmed rows stay discoverable while the todo remains open in the same round so failed
-// confirmations can be retried after a refresh.
+// confirmations can be retried after a refresh. Merging by proposal ID keeps concurrent proposed -> confirmed
+// transitions free of duplicate entries.
 func ListProposals(ctx context.Context, store Store, todoID string) ([]Proposal, error) {
 	if store == nil {
 		return []Proposal{}, nil
@@ -421,13 +422,13 @@ func ListProposals(ctx context.Context, store Store, todoID string) ([]Proposal,
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Proposal, 0, len(proposedRows))
+	byID := make(map[assistantwire.ReconcileProposalID]Proposal, len(proposedRows))
 	for i := range proposedRows {
 		p, err := proposalFromRow(&proposedRows[i])
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, *p)
+		byID[p.ID] = *p
 	}
 	type pendingOwnerProposal struct {
 		proposal   Proposal
@@ -439,6 +440,8 @@ func ListProposals(ctx context.Context, store Store, todoID string) ([]Proposal,
 		if err != nil {
 			return nil, err
 		}
+		// Any row observed in confirmed supersedes an earlier proposed snapshot of the same proposal.
+		delete(byID, p.ID)
 		if settlement == nil || settlement.Actor != settlementActorOwner || isProposalSettled(confirmedRows[i].State, settlement) {
 			continue
 		}
@@ -454,9 +457,13 @@ func ListProposals(ctx context.Context, store Store, todoID string) ([]Proposal,
 				if reopenedAfterConfirm(row, item.proposal.DecidedAt, item.settlement) {
 					continue
 				}
-				out = append(out, item.proposal)
+				byID[item.proposal.ID] = item.proposal
 			}
 		}
+	}
+	out := make([]Proposal, 0, len(byID))
+	for _, p := range byID {
+		out = append(out, p)
 	}
 	slices.SortFunc(out, func(a, b Proposal) int {
 		if cmp := a.CreatedAt.Compare(b.CreatedAt); cmp != 0 {
