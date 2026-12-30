@@ -54,7 +54,6 @@ describe("the topic tree map's sources", () => {
       localStorage.setItem(KB_TOPIC_TREE_KEY, on ? "1" : "0");
       act(() => root.render(<KnowledgeMap key={String(on)} onToggleSidebar={() => {}} />));
       await answer("/api/v1/kb/topics", { items: on ? rows : [rows[1]] });
-      await answer("/api/v1/assistant", {});
       if (on) await answer("/api/v1/kb/topics/garden", { detail: { kind: "topics", id: "garden", path: "", meta: { name: "garden" }, points: [], links: [] } });
       await answer("/api/v1/kb/topics/beds", { detail: { kind: "topics", id: "beds", path: "", meta: { name: "beds" }, links: [link("c1", "Seed swap chat"), link("c2", "Planting plan")],
         points: [{ id: "p1", kind: "fact", text: "Raised beds drain well", sources: [{ kind: "chats", id: "c1" }, { kind: "chats", id: "c2" }] }, { id: "p2", kind: "fact", text: "Mulch in May", sources: [{ kind: "chats", id: "c2" }] }] } });

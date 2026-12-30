@@ -93,7 +93,7 @@ it.each(coreOnly ? ["core-only build"] : ["hub off", "local switch off"])("%s li
   expect(requested.every((url) => url.endsWith("/file"))).toBe(true);
   expect(chunk).not.toHaveBeenCalled();
   expect(catalog).not.toHaveBeenCalled();
-  expect(t("office.opening")).toBe("office.opening");
+  expect(t("office.reading_preview")).toBe("office.reading_preview");
 });
 
 it.skipIf(coreOnly)("loads the renderer and its language only when an Office file opens, then reacts to the switch", async () => {

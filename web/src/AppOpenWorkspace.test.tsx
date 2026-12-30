@@ -64,6 +64,7 @@ beforeEach(() => {
   shared = "machine";
   saves = [];
   localStorage.clear();
+  localStorage.setItem("sidebar.agents.always_show", "1");
   sessionStorage.clear();
   vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
     const path = new URL(url, "http://fixture").pathname;

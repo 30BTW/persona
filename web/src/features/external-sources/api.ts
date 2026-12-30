@@ -1,5 +1,5 @@
 // Wire types for the external source bindings and policies endpoints.
-import { api, ApiError, credentialOwner, enc, onCredentialChange } from "../../lib/api";
+import { ApiError, credentialOwner, enc, onCredentialChange } from "../../lib/api";
 import type { LeaderInfo } from "../../lib/direction-names";
 import type {
   Direction,
@@ -740,15 +740,8 @@ export async function readScopedDirectionTree(
   });
 
   try {
-    const useScopedClient = initialRoster !== null || explicit;
-    const raw = useScopedClient
-      ? await externalClient(manager, "direction-tree").read<unknown>(path, { signal, fresh: true })
-      : await api<unknown>(path, { signal, dedupe: false });
+    const raw = await externalClient(manager, "direction-tree").read<unknown>(path, { signal, fresh: true });
     if (!scopedTreeFence.isCurrent(handle, env())) return { status: "stale" };
-    if (!useScopedClient) {
-      const settledRoster = currentRoster();
-      if (settledRoster && settledRoster.default !== targetManager) return { status: "stale" };
-    }
     if (!scopedTreeFence.accept(handle, env())) return { status: "stale" };
     const tree = normalizeScopedDirectionTree(raw);
     const snapshot: ScopedDirectionTreeSnapshot = {

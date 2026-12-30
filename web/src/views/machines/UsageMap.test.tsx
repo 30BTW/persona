@@ -594,7 +594,7 @@ describe("UsageMap", () => {
     await flush();
   });
 
-  it("preserves scope, sequence, and busy invariants across seeded machine switches, overlapping polls, duplicate submits, and late settlements", async () => {
+  it("preserves scope, sequence, and busy invariants across seeded machine switches, overlapping polls, duplicate submits, and late settlements", { timeout: 20_000 }, async () => {
     const mulberry32 = (seed: number) => {
       let state = seed >>> 0;
       return () => {

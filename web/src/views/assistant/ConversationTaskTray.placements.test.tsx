@@ -150,6 +150,7 @@ describe("core/conversation.task-tray placements (#28869 Phase 8-2)", () => {
     expect(projectConversationTaskTray(hiddenBar, "regular")).toEqual({
       showBar: false,
       capsuleOrder: [],
+      showDecisionReplyImages: false,
     });
   });
 
@@ -162,6 +163,7 @@ describe("core/conversation.task-tray placements (#28869 Phase 8-2)", () => {
     expect(zero).toEqual({
       showBar: true,
       capsuleOrder: ["needs", "running", "verify", "parked", "review", "finished", "wrapup", "summary"],
+      showDecisionReplyImages: false,
     });
   });
 

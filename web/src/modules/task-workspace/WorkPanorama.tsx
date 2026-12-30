@@ -6,6 +6,7 @@ import { todoID } from "../../lib/ids-wire";
 import { servedChangeClaim } from "../../lib/task-story";
 import type { TodoJourneyNextAction, TodoServedStory, TodoStoryChange } from "../../lib/task-story-journey";
 import { Button, cx, PageLoading } from "../../ui/atoms";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Icon } from "../../ui/icons";
 import { When } from "../../ui/When";
 import { useJourney } from "../../views/assistant/TaskStory";
@@ -179,7 +180,15 @@ function Progress({ story }: { story: TodoServedStory }) {
         {change.at && <When className="text-ink-3" at={change.at} />}
       </div>
       <p>{change.text}</p>
-      {change.evidence && <details className="text-meta"><summary className="cursor-pointer text-accent-ink">{t("task-workspace.story_evidence")}</summary>{change.evidence}</details>}
+      {change.evidence && (
+        <DisclosureSection
+          className="text-meta"
+          headerClassName="inline-flex items-center gap-1 cursor-pointer text-accent-ink"
+          header={t("task-workspace.story_evidence")}
+        >
+          {change.evidence}
+        </DisclosureSection>
+      )}
     </li>)}</ul>;
 }
 
@@ -212,20 +221,30 @@ function StoryFlow({ story, task, summary }: { story: TodoServedStory; task: Wor
         </Step>
         <Step icon="target" title={t("task-workspace.story_goal")}>
           <p>{goal && goal !== task.title ? goal : t("task-workspace.story_no_goal")}</p>
-          {ask?.options?.some(o => o.leads_to) && <details className="mt-1">
-            <summary className="cursor-pointer text-meta text-accent-ink">{t("task-workspace.story_options")}</summary>
-            {ask.options.map((option, i) => option.leads_to && <p key={i} className="mt-1">{option.label} · {option.leads_to}</p>)}
-          </details>}
-          {criteria.length > 0 && <details className="mt-1">
-            <summary className="cursor-pointer text-meta text-accent-ink">{t("task-workspace.story_criteria", { count: criteria.length })}</summary>
-            {criteria.map((criterion, i) => <div key={i} className="mt-2">
-              <p>{criterion.criterion}</p>
-              {criterion.state === "met" && <p className="text-submeta">{criterion.verification === "verified" ?
-                t("task-story.criterion_verified_short") : criterion.verification === "reported" ?
-                  t("task-story.criterion_reported_met") : t("task-story.criterion_met_unknown")}</p>}
-              {criterion.evidence_text && <p className="text-meta text-ink-2">{criterion.evidence_text}</p>}
-            </div>)}
-          </details>}
+          {ask?.options?.some(o => o.leads_to) && (
+            <DisclosureSection
+              className="mt-1"
+              headerClassName="inline-flex items-center gap-1 cursor-pointer text-meta text-accent-ink"
+              header={t("task-workspace.story_options")}
+            >
+              {ask.options.map((option, i) => option.leads_to && <p key={i} className="mt-1">{option.label} · {option.leads_to}</p>)}
+            </DisclosureSection>
+          )}
+          {criteria.length > 0 && (
+            <DisclosureSection
+              className="mt-1"
+              headerClassName="inline-flex items-center gap-1 cursor-pointer text-meta text-accent-ink"
+              header={t("task-workspace.story_criteria", { count: criteria.length })}
+            >
+              {criteria.map((criterion, i) => <div key={i} className="mt-2">
+                <p>{criterion.criterion}</p>
+                {criterion.state === "met" && <p className="text-submeta">{criterion.verification === "verified" ?
+                  t("task-story.criterion_verified_short") : criterion.verification === "reported" ?
+                    t("task-story.criterion_reported_met") : t("task-story.criterion_met_unknown")}</p>}
+                {criterion.evidence_text && <p className="text-meta text-ink-2">{criterion.evidence_text}</p>}
+              </div>)}
+            </DisclosureSection>
+          )}
         </Step>
       </ol>
       <div className="mt-4 rounded-control border border-line bg-field px-3 py-2.5">

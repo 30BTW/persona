@@ -61,7 +61,7 @@ vi.mock("./router", async (orig) => ({
   navigate: runtimeMocks.navigate,
   useRoute: () => ({ name: "persona" as const, sid: "conv-1" }),
 }));
-vi.mock("../views/AssistantSwitcher", () => ({ switchAssistant: runtimeMocks.switchAssistant }));
+vi.mock("./assistant-switch", () => ({ switchAssistant: runtimeMocks.switchAssistant }));
 
 import { normalizedHubURL, rosterForHub } from "./desktop-hub-rosters";
 import { DesktopMultiHubRuntime } from "./desktop-multi-hub-runtime";

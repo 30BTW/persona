@@ -22,12 +22,16 @@ export function effortOfModel(row: Pick<AgentModel, "effort_models" | "effort_op
 
 /** The launchers on `mid` with the default of `purpose` (the hub's own when absent: "New agent"). `host`: what a start in
  *  that engine host can run (New Agent's Open in, #19313); absent, the computer's default host. */
-export function machineLaunchers(mid: string, opts: { purpose?: string; host?: string; manager?: string; signal?: AbortSignal } = {}): Promise<MachineLaunchers> {
+export function machineLaunchers(mid: string, opts: { purpose?: string; host?: string; manager?: string; signal?: AbortSignal; priority?: "high" | "low" | "auto" } = {}): Promise<MachineLaunchers> {
   const query = new URLSearchParams();
   if (opts.purpose) query.set("purpose", opts.purpose);
   if (opts.host) query.set("host", opts.host);
   const q = query.size ? `?${query}` : "";
-  return api<MachineLaunchers>(`/machines/${enc(mid)}/launchers${q}`, { signal: opts.signal, headers: opts.manager ? { [MANAGER_HEADER]: opts.manager } : undefined }).then((r) => {
+  return api<MachineLaunchers>(`/machines/${enc(mid)}/launchers${q}`, {
+    signal: opts.signal,
+    ...(opts.priority ? { priority: opts.priority } : {}),
+    headers: opts.manager ? { [MANAGER_HEADER]: opts.manager } : undefined,
+  }).then((r) => {
     ingestLauncherDrivers(mid, r.launchers);
     return r;
   });

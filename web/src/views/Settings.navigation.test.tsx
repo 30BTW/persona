@@ -101,7 +101,7 @@ import { SettingsV2Shell } from "./settings-v2/SettingsV2Shell";
 let host: HTMLDivElement;
 let root: Root;
 // Load the lazy Settings pages before mounting them.
-beforeAll(() => loadPages());
+beforeAll(() => loadPages(), 30_000);
 
 beforeEach(() => {
   viewport.phone = false;

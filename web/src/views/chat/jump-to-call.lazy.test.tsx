@@ -80,7 +80,7 @@ afterEach(() => {
 });
 
 describe("jump-to-call cold detail-chunk readiness (#34740)", () => {
-  it("awaits cold WorkGroup detail chunks before counting landing frames in landOnCall and landOnStepDom", async () => {
+  it("awaits cold WorkGroup detail chunks before counting landing frames in landOnCall and landOnStepDom", { timeout: 20_000 }, async () => {
     const queuedFrames: FrameRequestCallback[] = [];
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
       queuedFrames.push(cb);

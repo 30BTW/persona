@@ -23,6 +23,8 @@ vi.hoisted(() => {
 vi.mock("../../lib/store", () => ({
   useStore: (select: (state: { machines: typeof scope.machines }) => unknown) => select({ machines: scope.machines }),
   refreshAssistant: scope.refreshAssistant,
+  onUIPlacementMessage: vi.fn(() => () => {}),
+  onHubEvent: vi.fn(() => () => {}),
 }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }), PersonaAvatar: () => null }));
 vi.mock("../assistant/PersonaPicker", () => ({ PersonaPicker: () => null }));

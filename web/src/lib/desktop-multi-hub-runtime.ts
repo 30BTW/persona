@@ -8,7 +8,7 @@ import { personaConversationCards, useManagerBadges } from "./manager-attention"
 import { refreshReadiness } from "./readiness";
 import { navigate, useRoute, type Route } from "./router";
 import { routeAfterSwitch } from "./persona-nav";
-import { switchAssistant } from "../views/AssistantSwitcher";
+import { switchAssistant } from "./assistant-switch";
 import { directoryVisibleCards, useAgentSessions, useCounts } from "./sessions";
 import { useStore } from "./store";
 import type { AgentMutes } from "./agent-groups";

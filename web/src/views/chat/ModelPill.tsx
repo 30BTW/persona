@@ -622,9 +622,9 @@ export const AssistantModelPill = memo(function AssistantModelPill({
   useEffect(() => {
     if (!shown || !scope) return;
     if (realCatalogLauncher && !skipProbeForSetup) void readModels(mid, catalogLauncher, { purpose: "assistant", again: true, first: true, host: modelHost, ...(useDefaultManager ? { defaultManagerOnly: true } : {}) });
-    if (isMain) void readMainDefault(mid, { again: true });
-    if (supervisor) void readSuperviseDefault(mid, { again: true });
-    void readAssistantLaunchers(mid, useDefaultManager ? { again: true, defaultManagerOnly: true } : { again: true }).then(() => {
+    if (isMain) void readMainDefault(mid, { again: true, priority: "high" });
+    if (supervisor) void readSuperviseDefault(mid, { again: true, priority: "high" });
+    void readAssistantLaunchers(mid, useDefaultManager ? { again: true, defaultManagerOnly: true, priority: "high" } : { again: true, priority: "high" }).then(() => {
       const currentScope = useDefaultManager ? assistantCatalogScope(true) : assistantCatalogScope();
       if (scope !== currentScope) return;
       for (const l of (useDefaultManager ? assistantLaunchers(mid, true) : assistantLaunchers(mid)).info?.launchers ?? []) {

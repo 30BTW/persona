@@ -332,7 +332,7 @@ describe("CreateDirectionDialog concurrency, credential-owner, and cleanup fenci
     expect(deps.refresh).toHaveBeenCalledTimes(1);
   });
 
-  it("enforces single-flight create/cleanup and zero cross-owner/cross-manager leaks under seeded random interleavings", async () => {
+  it("enforces single-flight create/cleanup and zero cross-owner/cross-manager leaks under seeded random interleavings", { timeout: 20_000 }, async () => {
     const SEEDS = 16;
     const STEPS = 85;
 

@@ -26,7 +26,7 @@ const ROOTS = [
 const NOT_DRAWN = [
   "ui/icon-library/", "ui/icons.tsx", "admin/icons.tsx",
   "views/extensions/icon-map.ts", "lib/extension-ui-slots.ts", "lib/extension-wire.ts", "lib/extension-ui.ts",
-  "lib/router.ts", "lib/shortcuts.ts", "lib/tracks.ts",
+  "lib/router.ts", "lib/persona-nav.ts", "lib/shortcuts.ts", "lib/tracks.ts",
 ];
 
 type Meta = { name: string; aliases: string[] };

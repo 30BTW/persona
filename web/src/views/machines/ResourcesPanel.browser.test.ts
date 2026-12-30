@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -29,7 +29,29 @@ it.skipIf(process.platform !== "linux")("shows the versioned queue in three lang
     await server.listen();
     const address = server.httpServer?.address();
     if (!address || typeof address === "string") throw new Error("missing isolated browser fixture port");
-    const candidates = [process.env.CHROME_BIN, "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/usr/bin/chromium", chromium.executablePath()].filter((path): path is string => !!path);
+    const own = chromium.executablePath();
+    const cached: string[] = [];
+    const at = own?.lastIndexOf("/chromium-") ?? -1;
+    if (own && at >= 0) {
+      const cache = own.slice(0, at);
+      const tail = own.slice(own.indexOf("/", at + 1));
+      try {
+        const builds = (await readdir(cache))
+          .filter((d) => /^chromium-\d+$/.test(d))
+          .sort((a, b) => Number(b.slice(9)) - Number(a.slice(9)));
+        for (const d of builds) cached.push(`${cache}/${d}${tail}`);
+      } catch { /* cache directory absent */ }
+    }
+    const candidates = [
+      process.env.CHROME_BIN,
+      "/usr/bin/google-chrome",
+      "/usr/bin/google-chrome-stable",
+      "/opt/google/chrome/chrome",
+      "/usr/bin/chromium",
+      "/usr/bin/chromium-browser",
+      own,
+      ...cached,
+    ].filter((path): path is string => !!path);
     let executablePath: string | undefined;
     for (const path of candidates) { try { await access(path); executablePath = path; break; } catch { /* try the next installed browser */ } }
     if (!executablePath) throw new Error("remote runner requires its installed Chrome for resource UI verification");

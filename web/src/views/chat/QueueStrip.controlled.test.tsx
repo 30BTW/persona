@@ -48,6 +48,8 @@ vi.mock("../../lib/store", () => ({
   // the default panel's photos ask whether the hub and the computer are reachable (ChatPicture.tsx)
   subscribe: mocks.subscribe,
   getState: mocks.getState,
+  onUIPlacementMessage: vi.fn(() => () => {}),
+  onHubEvent: vi.fn(() => () => {}),
 }));
 vi.mock("./queue-restore", () => ({
   restoreQueued: mocks.restoreQueued,

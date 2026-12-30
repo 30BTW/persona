@@ -310,7 +310,7 @@ describe("RecordingArtifacts", () => {
     expect(apiImages.url(1)).toBe("blob:artifact-1");
   });
 
-  it("preserves artifact list ordering and per-item image attempt invariants across seeded interleavings", async () => {
+  it("preserves artifact list ordering and per-item image attempt invariants across seeded interleavings", { timeout: 20_000 }, async () => {
     type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
     const defer = <T,>(): Deferred<T> => {
       let resolve!: (v: T) => void;

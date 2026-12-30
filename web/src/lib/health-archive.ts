@@ -1,12 +1,12 @@
 // Existing Health data stays in the permanent Core read-only archive (#13430, #41609).
 // This file owns only that read-only routing rule; it never imports a feature module.
-import { hubServes, moduleFeature } from "../core/module-host";
+import { hubServes, moduleFeature, moduleOn } from "../core/module-host";
 import type { Route } from "./router";
 
 export const HEALTH_TRACK = "health";
 
 function healthServed(): boolean {
-  return hubServes(moduleFeature(HEALTH_TRACK), undefined, undefined, true);
+  return moduleOn(HEALTH_TRACK) || hubServes(moduleFeature(HEALTH_TRACK), undefined, undefined, true);
 }
 
 /** Whether the built-in Health space must use its read-only default-panel view. The legacy built-in Web Health

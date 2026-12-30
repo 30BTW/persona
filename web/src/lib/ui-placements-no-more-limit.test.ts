@@ -176,9 +176,9 @@ describe("No-More Web regions ignore limit even under truncate", () => {
     const adopted = projectConversationTaskTray(makeAdoptedWithLimit(CONVERSATION_TASK_TRAY_REGION, "web:regular", allTrayEntries, limit), "regular");
     const server = projectConversationTaskTray(makeServerResolved(CONVERSATION_TASK_TRAY_REGION, "web:regular", "truncate", allTrayEntries, limit), "regular");
 
-    expect(limitOnly).toEqual({ showBar: true, capsuleOrder: defaultCapsules });
+    expect(limitOnly).toEqual({ showBar: true, capsuleOrder: defaultCapsules, showDecisionReplyImages: false });
     for (const projected of [adopted, server]) {
-      expect(projected).toEqual({ showBar: true, capsuleOrder: allCapsules });
+      expect(projected).toEqual({ showBar: true, capsuleOrder: allCapsules, showDecisionReplyImages: false });
     }
   });
 

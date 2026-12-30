@@ -98,6 +98,7 @@ import {
 } from "../views/chat/message-process-blocks-placements";
 import { projectRewind } from "../views/chat/rewind-placements";
 import { projectNavRailBucket } from "../views/chat/nav-rail-bucket-placements";
+import { projectQueueWait } from "../views/chat/queue-wait-placements";
 import {
   releasedSelectionToolbarSpec,
   resolveSelectionToolbarPlacements,
@@ -875,6 +876,16 @@ describe("Web secondary placement projectors (placements = undefined) vs ui-plac
     assertObservedCountRule(gen.count_rule, lim.showPin ? "none" : "truncate");
   });
 
+  // 32d. core/conversation.queue-wait
+  checkSecondary("core/conversation.queue-wait", ({ formFactor, gen, limitProbe }) => {
+    const res = projectQueueWait(undefined, formFactor);
+    assertBooleanVisibility(gen, {
+      "core/conversation.queue-view-output": res.showViewOutput,
+    });
+    const lim = projectQueueWait(limitProbe, formFactor);
+    assertObservedCountRule(gen.count_rule, lim.showViewOutput ? "none" : "truncate");
+  });
+
   // 33. core/web-and-document-preview.toolbar
   checkSecondary("core/web-and-document-preview.toolbar", ({ formFactor, gen, limitProbe }) => {
     const res = projectWebPreviewToolbar(undefined, formFactor);
@@ -950,6 +961,7 @@ const SECONDARY_PROJECTORS: ReadonlyArray<
 > = [
   ["core/conversation.checkpoint-fork", projectCheckpointFork],
   ["core/conversation.nav-rail-bucket", projectNavRailBucket],
+  ["core/conversation.queue-wait", projectQueueWait],
   ["core/navigation.page-pin", projectPagePin],
   ["core/conversation.rewind", projectRewind],
   ["core/conversation.compact-window", projectCompactWindow],

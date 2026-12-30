@@ -213,6 +213,7 @@ describe("/clear in terminal Agent sessions (#22891)", () => {
   });
 
   it.each(["supported", undefined] as const)("uses the clear endpoint and follows the new session ID with reported support %s", async (support) => {
+    vi.stubGlobal("location", { pathname: "/s/hub/s1", search: "", hash: "" });
     captured.state = { main: "c1", features: ["session_clear"] };
     captured.machines[0] = { ...captured.machines[0], session_clear: support };
     captured.session = agentSession({ agent: "codex" });

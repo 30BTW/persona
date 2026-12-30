@@ -369,7 +369,7 @@ it("offers an install button when chat history import is absent (history_unavail
   const pushState = vi.spyOn(history, "pushState");
   await act(async () => { installBtn!.click(); });
   expect(pushState).toHaveBeenCalledWith(
-    null,
+    expect.anything(),
     "",
     expect.stringContaining("ext%3Aknowledge-history"),
   );

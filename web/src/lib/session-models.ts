@@ -155,16 +155,16 @@ const superviseReads = new Map<string, Promise<void>>();
 export const superviseDefault = (mid: string): LauncherDefault | null | undefined => superviseDefaults.get(machineKey(mid, catalogScope("assistant")));
 
 /** Reads it: once, or `again` (a push changed the conversation, an opening of the panel). */
-export function readSuperviseDefault(mid: string, o: { again?: boolean } = {}): Promise<void> {
+export function readSuperviseDefault(mid: string, o: { again?: boolean; priority?: "high" | "low" | "auto" } = {}): Promise<void> {
   return readPurposeDefault(mid, SUPERVISE_PURPOSE, superviseDefaults, superviseReads, o);
 }
 
 /** Main-only settings are separate from the new-conversation catalog's default. */
 export const mainDefault = (mid: string): LauncherDefault | null | undefined => mainDefaults.get(machineKey(mid, catalogScope("assistant"))) ?? undefined;
-export function readMainDefault(mid: string, o: { again?: boolean } = {}): Promise<void> {
+export function readMainDefault(mid: string, o: { again?: boolean; priority?: "high" | "low" | "auto" } = {}): Promise<void> {
   const key = machineKey(mid, catalogScope("assistant"));
   const fallback = () => readPurposeDefault(mid, "assistant.main", mainDefaults, mainReads, o);
-  const reading = assistantReads.get(key) ?? (mergedMain.has(key) && o.again ? readAssistantLaunchers(mid, { again: true }) : undefined);
+  const reading = assistantReads.get(key) ?? (mergedMain.has(key) && o.again ? readAssistantLaunchers(mid, { again: true, priority: o.priority }) : undefined);
   if (!reading) return mergedMain.has(key) ? Promise.resolve() : fallback();
   return reading.catch(() => undefined).then(() => {
     if (mergedMain.has(key) || key !== machineKey(mid, catalogScope("assistant"))) return;
@@ -172,13 +172,13 @@ export function readMainDefault(mid: string, o: { again?: boolean } = {}): Promi
   });
 }
 
-function readPurposeDefault(mid: string, purpose: string, defaults: Map<string, LauncherDefault | null>, pending: Map<string, Promise<void>>, o: { again?: boolean }): Promise<void> {
+function readPurposeDefault(mid: string, purpose: string, defaults: Map<string, LauncherDefault | null>, pending: Map<string, Promise<void>>, o: { again?: boolean; priority?: "high" | "low" | "auto" }): Promise<void> {
   const scope = catalogScope("assistant");
   const key = machineKey(mid, scope);
   const reading = pending.get(key);
   if (reading) return reading;
   if (defaults.has(key) && !o.again) return Promise.resolve();
-  const read = machineLaunchers(mid, { purpose, manager: scope.manager }).then(
+  const read = machineLaunchers(mid, { purpose, manager: scope.manager, priority: o.priority }).then(
     (r) => void defaults.set(key, r.default ?? null),
     () => undefined, // An older hub has no main purpose: retain the shared default.
   ).finally(() => {
@@ -190,7 +190,7 @@ function readPurposeDefault(mid: string, purpose: string, defaults: Map<string, 
 }
 
 /** Reads them: once (a pill that needs the default), or `again` behind the ones shown (an opening of the panel). */
-export function readAssistantLaunchers(mid: string, o: { again?: boolean; defaultManagerOnly?: boolean } = {}): Promise<void> {
+export function readAssistantLaunchers(mid: string, o: { again?: boolean; defaultManagerOnly?: boolean; priority?: "high" | "low" | "auto" } = {}): Promise<void> {
   const scope = catalogScope("assistant", Boolean(o.defaultManagerOnly));
   const key = machineKey(mid, scope);
   const reading = assistantReads.get(key);
@@ -199,7 +199,7 @@ export function readAssistantLaunchers(mid: string, o: { again?: boolean; defaul
   if (had?.info && !o.again) return Promise.resolve();
   assistantMachines.set(key, { info: had?.info, loading: true });
   changed();
-  const read = machineLaunchers(mid, { purpose: "assistant", manager: scope.manager }).then(
+  const read = machineLaunchers(mid, { purpose: "assistant", manager: scope.manager, priority: o.priority }).then(
     (r) => {
       if ("main_default" in r) {
         mainDefaults.set(key, r.main_default ?? null);

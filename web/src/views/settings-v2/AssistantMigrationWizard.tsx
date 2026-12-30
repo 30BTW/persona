@@ -3,6 +3,7 @@ import { hasKey, t } from "../../i18n";
 import { ApiError, credentialOwner, errorText, isAbort, subscribeCredentialOwner, type api } from "../../lib/api";
 import { uuid } from "../../lib/format";
 import { Button, Dialog, Loading, Switch } from "../../ui/atoms";
+import { DisclosureSection } from "../../ui/DisclosureSection";
 import { Row, settingsInputClass } from "../settings/SettingsParts";
 import { plainErrorText } from "./plain-error-text";
 
@@ -676,10 +677,11 @@ function PlanView({ plan, targetName }: { plan: MigrationPlan; targetName: strin
         )}
       </section>
 
-      <details className="text-meta">
-        <summary className="cursor-pointer touch-hit py-1 text-ink-2">
-          {t("settings-assistantsettings.migration_items_disclosure")}
-        </summary>
+      <DisclosureSection
+        className="text-meta"
+        headerClassName="inline-flex items-center gap-1 cursor-pointer touch-hit py-1 text-ink-2"
+        header={t("settings-assistantsettings.migration_items_disclosure")}
+      >
         <ul className="mt-2 flex flex-col gap-2">
           {items.map((item) => (
             <li key={`${item.kind}-${item.id}`} className="min-w-0 break-words">
@@ -691,7 +693,7 @@ function PlanView({ plan, targetName }: { plan: MigrationPlan; targetName: strin
             </li>
           ))}
         </ul>
-      </details>
+      </DisclosureSection>
 
       <p className="text-label leading-relaxed text-ink-3">
         {t("settings-assistantsettings.migration_confirm_scope")}
@@ -701,10 +703,11 @@ function PlanView({ plan, targetName }: { plan: MigrationPlan; targetName: strin
           {t("settings-assistantsettings.migration_blocked_confirm_hint")}
         </p>
       )}
-      <details className="text-label text-ink-3">
-        <summary className="cursor-pointer touch-hit py-1">
-          {t("settings-assistantsettings.migration_technical_details")}
-        </summary>
+      <DisclosureSection
+        className="text-label text-ink-3"
+        headerClassName="inline-flex items-center gap-1 cursor-pointer touch-hit py-1"
+        header={t("settings-assistantsettings.migration_technical_details")}
+      >
         <pre className="mt-1 whitespace-pre-wrap break-words font-mono">
           {[
             `${t("settings-assistantsettings.migration_plan_digest")}: ${plan.plan_digest}`,
@@ -713,7 +716,7 @@ function PlanView({ plan, targetName }: { plan: MigrationPlan; targetName: strin
             ...plan.notices,
           ].join("\n")}
         </pre>
-      </details>
+      </DisclosureSection>
     </div>
   );
 }
@@ -750,12 +753,13 @@ function BatchView({ batch, pollError }: { batch: MigrationBatch; pollError: str
               </p>
             )}
             {step.error && (
-              <details className="mt-1 text-label text-ink-3">
-                <summary className="cursor-pointer touch-hit py-1">
-                  {t("settings-assistantsettings.migration_step_error_details")}
-                </summary>
+              <DisclosureSection
+                className="mt-1 text-label text-ink-3"
+                headerClassName="inline-flex items-center gap-1 cursor-pointer touch-hit py-1"
+                header={t("settings-assistantsettings.migration_step_error_details")}
+              >
                 <pre className="whitespace-pre-wrap break-words font-mono">{step.error}</pre>
-              </details>
+              </DisclosureSection>
             )}
           </li>
         ))}
@@ -766,12 +770,13 @@ function BatchView({ batch, pollError }: { batch: MigrationBatch; pollError: str
 
 function TechnicalDetails({ detail }: { detail: string }) {
   return (
-    <details className="text-label text-ink-3">
-      <summary className="cursor-pointer touch-hit py-1">
-        {t("settings-assistantsettings.migration_technical_details")}
-      </summary>
+    <DisclosureSection
+      className="text-label text-ink-3"
+      headerClassName="inline-flex items-center gap-1 cursor-pointer touch-hit py-1"
+      header={t("settings-assistantsettings.migration_technical_details")}
+    >
       <pre className="mt-1 whitespace-pre-wrap break-words font-mono">{detail}</pre>
-    </details>
+    </DisclosureSection>
   );
 }
 

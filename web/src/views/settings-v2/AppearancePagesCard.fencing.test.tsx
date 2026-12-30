@@ -69,7 +69,8 @@ vi.mock("../../lib/api", async (orig) => ({
   },
 }));
 
-vi.mock("../../lib/feed-cache", () => ({
+vi.mock("../../lib/feed-cache", async (orig) => ({
+  ...(await orig<typeof import("../../lib/feed-cache")>()),
   feedCacheScope: () => harness.currentFeedScope,
 }));
 

@@ -556,7 +556,10 @@ describe("remembering hub module flags across reloads (#14431)", () => {
 
     // Voice chat slots reactively load and draw now that the live hello enabled it.
     expect(second.spies.voiceLoad).toHaveBeenCalledTimes(1);
-    expect(dom.querySelector("[data-voice-action]")).not.toBeNull();
+    await vi.waitFor(async () => {
+      await flush();
+      expect(dom.querySelector("[data-voice-action]")).not.toBeNull();
+    });
     expect(dom.querySelector("[data-voice-tail]")?.textContent).toBe("s");
     expect(dom.querySelector("[data-voice-bar]")).not.toBeNull();
     expect(dom.querySelector("[data-voice-mark]")?.textContent).toBe("ix-1");

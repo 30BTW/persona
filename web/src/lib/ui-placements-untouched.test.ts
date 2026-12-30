@@ -56,8 +56,20 @@ function standard(source: UIPlacementResolvedSource): PublicPlacements {
 
 /** Everything but the record of who chose it. */
 const drawn = (projected: object) => JSON.parse(JSON.stringify(projected, (key, value) =>
-  ["live", "adopted", "source", "overflow"].includes(key) ? undefined
+  ["live", "adopted", "source", "overflow", "explicitPinned"].includes(key) ? undefined
     : value instanceof Map ? [...value] : value instanceof Set ? [...value] : value));
+
+/** Turn-memory's `source === "override"` distinguishes an explicit layout hide from the default-hidden baseline
+ *  (so Settings › Memory's opt-in switch can reveal it when unset, #45637); compare what is actually drawn. */
+const messageProcessBlocks: typeof projectMessageProcessBlocks = (placements, formFactor) => {
+  const plan = projectMessageProcessBlocks(placements, formFactor);
+  return {
+    ...plan,
+    renderOrder: plan.order,
+    turnMemoryPlacement: plan.showTurnMemory ? "pinned" : "unset",
+    isDefaultOrder: plan.order.length === 5 && plan.order[2] === "core/message.answer-body",
+  };
+};
 
 /** The order of what the composer hides, and a hidden draft tool being named, show nowhere. */
 const composer: typeof resolveComposerLayout = (placements, formFactor) => {
@@ -68,7 +80,7 @@ const composer: typeof resolveComposerLayout = (placements, formFactor) => {
 describe("an untouched layout draws what the hub declares", () => {
   // Otherwise a template that changes one entry of an area, or a first edit there, would move others with it.
   it.each(Object.entries({
-    projectAgentsDirectory, projectConversationTaskTray, projectDevicesActions, projectInboxDetailToolbar, projectMessageProcessBlocks,
+    projectAgentsDirectory, projectConversationTaskTray, projectDevicesActions, projectInboxDetailToolbar, projectMessageProcessBlocks: messageProcessBlocks,
     projectMessagesWorkspaceToolbar, projectSidebarAgents, projectSidebarConversations, projectSidebarHoverCard,
     composer, resolveMessageFooterPlacements, resolveSelectionToolbarPlacements, resolveSidebarConversationMenuPlacements,
   }))("%s", (_, project) => {

@@ -37,6 +37,14 @@ export function useManagerTaskContracts(manager?: string): boolean {
   return managerContractsEnabled(roster, manager || shown, hub);
 }
 
+/** Side-effect-free variant of `useManagerTaskContracts()` that reads only already-loaded roster and store state (zero fetches). */
+export function useManagerTaskContractsReadOnly(manager?: string): boolean {
+  const shown = useShownManager();
+  const roster = useSyncExternalStore(onRoster, currentRoster, currentRoster);
+  const hub = useStoreHubContracts();
+  return managerContractsEnabled(roster, manager || shown, hub);
+}
+
 function managerContractsEnabled(
   roster: ReturnType<typeof useRoster>,
   manager: string | null | undefined,

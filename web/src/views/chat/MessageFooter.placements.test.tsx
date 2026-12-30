@@ -482,12 +482,6 @@ describe("MessageActions + ReplyBar live `core/message.footer` integration", () 
       ...chat,
       rewind: { block: liveValue(""), code: true, run: rewindRun, checkpointFork },
     };
-    registerCheckpointSession("m/s", [
-      { id: "u1", role: "user", kind: "text", text: "one" },
-      { id: "u2", role: "user", kind: "text", text: "two" },
-    ] as unknown as Parameters<typeof registerCheckpointSession>[1], [
-      { turn: 1, changed: 1 },
-    ] as unknown as Parameters<typeof registerCheckpointSession>[2]);
     const snapshot = (forkVisibility: "hidden" | "more", order?: string[]) => makePublicSnapshot({
       revision: `rev-fork-${forkVisibility}-${order ? "ordered" : "default"}`,
       overrides: [{
@@ -504,6 +498,12 @@ describe("MessageActions + ReplyBar live `core/message.footer` integration", () 
     let current = snapshot("hidden");
     installPlacementsFetch(() => current);
     await connectHub(true);
+    registerCheckpointSession("m/s", [
+      { id: "u1", role: "user", kind: "text", text: "one" },
+      { id: "u2", role: "user", kind: "text", text: "two" },
+    ] as unknown as Parameters<typeof registerCheckpointSession>[1], [
+      { turn: 1, changed: 1 },
+    ] as unknown as Parameters<typeof registerCheckpointSession>[2]);
     await act(async () => {
       root.render(
         <ChatActionsContext.Provider value={richChat}>
@@ -534,10 +534,6 @@ describe("MessageActions + ReplyBar live `core/message.footer` integration", () 
       rewind: { block: liveValue(""), code: true, run: rewindRun, checkpointFork: vi.fn() },
     };
     const load = vi.fn(async () => [{ turn: 1, ref: "refs/persona/checkpoints/s/1", hash: "a", created_at: "", changed: 1 }]);
-    watchCheckpointSession("m/s", [
-      { id: "u1", role: "user", kind: "text", text: "one" },
-      { id: "u2", role: "user", kind: "text", text: "two" },
-    ] as unknown as Parameters<typeof watchCheckpointSession>[1], load);
     const current = makePublicSnapshot({
       revision: "rev-fork-on-request",
       overrides: [{
@@ -553,6 +549,10 @@ describe("MessageActions + ReplyBar live `core/message.footer` integration", () 
     });
     installPlacementsFetch(() => current);
     await connectHub(true);
+    watchCheckpointSession("m/s", [
+      { id: "u1", role: "user", kind: "text", text: "one" },
+      { id: "u2", role: "user", kind: "text", text: "two" },
+    ] as unknown as Parameters<typeof watchCheckpointSession>[1], load);
     await act(async () => {
       root.render(
         <ChatActionsContext.Provider value={richChat}>
@@ -588,10 +588,6 @@ describe("MessageActions + ReplyBar live `core/message.footer` integration", () 
     const load = vi.fn(() => new Promise<{ turn: number; ref: string; hash: string; created_at: string; changed: number }[]>((resolve) => {
       resolveLoad = resolve;
     }));
-    watchCheckpointSession("m/s", [
-      { id: "u1", role: "user", kind: "text", text: "one" },
-      { id: "u2", role: "user", kind: "text", text: "two" },
-    ] as unknown as Parameters<typeof watchCheckpointSession>[1], load);
     const current = makePublicSnapshot({
       revision: "rev-rewind-code-race",
       overrides: [{
@@ -606,6 +602,10 @@ describe("MessageActions + ReplyBar live `core/message.footer` integration", () 
     });
     installPlacementsFetch(() => current);
     await connectHub(true);
+    watchCheckpointSession("m/s", [
+      { id: "u1", role: "user", kind: "text", text: "one" },
+      { id: "u2", role: "user", kind: "text", text: "two" },
+    ] as unknown as Parameters<typeof watchCheckpointSession>[1], load);
     await act(async () => {
       root.render(
         <ChatActionsContext.Provider value={richChat}>

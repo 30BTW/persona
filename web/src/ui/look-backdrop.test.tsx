@@ -819,11 +819,11 @@ describe("compiled CSS Frosted Glass rules (#17761, #17793, #24677)", () => {
 
     expect(resolvePropCascade(terminalHeader, "height", cssRules, wide)).toBe("45px");
     expect(resolvePropCascade(terminalHeader, "-webkit-app-region", cssRules, wide)).toBe("drag");
-    expect(resolvePropCascade(terminalHeader, "padding-left", cssRules, wide)).toBe("146px");
+    expect(resolvePropCascade(terminalHeader, "padding-left", cssRules, wide)).toBe("202px");
     expect(resolvePropCascade(nestedTerminalHeader, "padding-left", cssRules, wide)).toBe("1rem");
 
     shell.dataset.macBay = "hidden";
-    expect(resolvePropCascade(terminalHeader, "padding-left", cssRules, wide)).toBe("200px");
+    expect(resolvePropCascade(terminalHeader, "padding-left", cssRules, wide)).toBe("256px");
 
     expect(resolvePropCascade(mainTitle, "-webkit-app-region", cssRules, wide)).toBe("no-drag");
     expect(resolvePropCascade(asideTitle, "-webkit-app-region", cssRules, wide)).toBe("no-drag");

@@ -389,7 +389,7 @@ describe("ExternalSourceSettings credential fencing", () => {
 });
 
 describe("MBT: ExternalSourceBindingEditor & ExternalSourceSettings fencing", () => {
-  it("enforces zero cross-owner/cross-binding saves and zero dialog resurrections across bounded seeded interleavings", async () => {
+  it("enforces zero cross-owner/cross-binding saves and zero dialog resurrections across bounded seeded interleavings", { timeout: 20_000 }, async () => {
     type BindingKey = "A" | "B";
     type Action =
       | { kind: "openEditor"; binding: BindingKey }

@@ -56,7 +56,8 @@ import {
   type IntegrationsRoute,
 } from "../../lib/settings-href";
 import { useStore } from "../../lib/store";
-import { useManagerTaskContracts } from "../../lib/todos-split";
+import { useManagerTaskContractsReadOnly } from "../../lib/todos-split";
+import { watchRoster } from "../../lib/managers";
 import { useInboxSourcesShown } from "../../lib/subscriptions";
 import { subscribeLocalUILab } from "../../lib/ui-lab-preferences";
 import { localUILabChoice } from "../../lib/labs-catalog";
@@ -154,8 +155,6 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
     profile: Record<string, unknown>;
   } | null>(null);
   const hasInboxSources = useInboxSourcesShown() === true;
-  const taskContracts = useManagerTaskContracts(targetManager);
-  const taskWorkspace = taskContracts && moduleOn("task-workspace");
   const keepPanelOpen = useKeepPanelComposerOpen();
   const scrollMode = useSyncExternalStore(subscribeSettingsScrollMode, readSettingsScrollMode, () => false);
   const focusMode = useSyncExternalStore(subscribeSettingsFocusMode, readSettingsFocusMode, () => false);
@@ -179,15 +178,21 @@ export function SettingsV2Shell({ onToggleSidebar }: { onToggleSidebar: () => vo
   const [wideIntegrations, setWideIntegrations] = useState(false);
   const [spiedCategory, setSpiedCategory] = useState<V2CategoryId | null>(null);
   const [layoutReturn, setLayoutReturn] = useState<{ sourceLabel: string } | null>(null);
+  const integrationAddress = useMemo(
+    () => readIntegrationsAddress(loc.search, loc.path, loc.hash),
+    [loc.search, loc.path, loc.hash],
+  );
+  const addressUnavailable = integrationAddress?.route.view.kind === "unavailable";
+  const taskContracts = useManagerTaskContractsReadOnly(targetManager);
+  useEffect(() => {
+    if (!addressUnavailable) watchRoster();
+  }, [addressUnavailable]);
+  const taskWorkspace = taskContracts && moduleOn("task-workspace");
   const resolvedRoute = useMemo(() => {
     return resolveSettingsV2Route(new URL(loc.path + loc.search + loc.hash, "https://example.invalid"), {
       taskWorkspace,
     });
   }, [loc.path, loc.search, loc.hash, taskWorkspace]);
-  const integrationAddress = useMemo(
-    () => readIntegrationsAddress(loc.search, loc.path, loc.hash),
-    [loc.search, loc.path, loc.hash],
-  );
   const legacySub = resolvedRoute?.integrationSub;
   const integration = useMemo(() => integrationAddress?.route ??
     (legacySub ? decodeIntegrationsRoute("integrations", legacySub, queryParams) : undefined),

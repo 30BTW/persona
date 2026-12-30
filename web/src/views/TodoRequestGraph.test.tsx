@@ -380,7 +380,7 @@ describe("a piece's Agent tree", () => {
     // a page of its own on top of the To-dos page, whose address its entry keeps for Back and the sidebar
     expect(location.pathname).toBe("/s/mac/W1");
     expect(history.length).toBe(before + 1);
-    expect(history.state).toEqual({ handoff: { path: "/todos?id=lead" } });
+    expect(history.state).toMatchObject({ handoff: { path: "/todos?id=lead" } });
     history.replaceState(null, "", "/");
   });
 

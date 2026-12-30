@@ -238,8 +238,10 @@ it("keeps every entry dismissible before its chunk, then keeps selection and dia
   await open();
   const disconnect = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((r) => r.textContent === "断开当前浏览器…")!;
   await act(async () => disconnect.click());
-  await act(async () => { await vi.dynamicImportSettled(); });
-  await flush();
-  expect(document.querySelector('[role="menu"]')).toBeNull();
-  expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull();
+  await vi.waitFor(async () => {
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await flush();
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.body.querySelector('[role="dialog"][aria-modal="true"]')).not.toBeNull();
+  }, { timeout: 5000 });
 }, 60_000);

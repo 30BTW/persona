@@ -17,7 +17,11 @@ let host: HTMLDivElement;
 let root: Root;
 let gate: Promise<void>;
 
-vi.mock("../../lib/first-screen-gate", () => ({ afterFirstMessages: () => gate }));
+vi.mock("../../lib/first-screen-gate", () => ({
+  afterFirstMessages: () => gate,
+  afterStartupSidebar: () => gate,
+  isMainFirstScreenPending: () => false,
+}));
 
 function holdGate() {
   let open!: () => void;

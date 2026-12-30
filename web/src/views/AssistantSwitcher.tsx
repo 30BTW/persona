@@ -9,12 +9,10 @@ import { t } from "../i18n";
 import { errorText } from "../lib/api";
 import { useAssistantIdentity } from "../lib/assistant-identity";
 import { BREATHING, connStatus, phaseTone, type ConnPhase } from "../lib/connection";
-import { chooseManager, useShownManager } from "../lib/manager-choice";
+import { useShownManager } from "../lib/manager-choice";
 import { useManagerBadges } from "../lib/manager-attention";
 import { loadRoster, managerHostName, managerOf, statusLine, switcherLine, switcherShowsSeveral, useRoster, type InstallCode, type Manager } from "../lib/managers";
-import { refreshReadiness } from "../lib/readiness";
-import { navigate, type Route } from "../lib/router";
-import { routeAfterSwitch } from "../lib/persona-nav";
+import type { Route } from "../lib/router";
 import { sameValue } from "../lib/stable-lines";
 import { useStore } from "../lib/store";
 import { AppMark } from "../ui/AppMark";
@@ -49,18 +47,8 @@ const preloadMenu = () => void SwitcherMenu.preload().catch(() => {});
 // rather than asking for a new one (which ends the old).
 const codes = new Map<string, InstallCode>();
 
-/** Makes `m` the current assistant and shows the page that is its own: a page about one thing of the assistant left
- *  behind goes back to that thing's list (lib/persona-nav.ts routeAfterSwitch). */
-export function switchAssistant(m: Manager, route: Route) {
-  chooseManager(m.id);
-  const to = routeAfterSwitch(route);
-  if (to) {
-    if (route.name === "extension") navigate(to, true);
-    else navigate(to);
-  }
-  void refreshReadiness({ force: true });
-  toast(t("sidebar.switched_to", { name: m.name }), "ok");
-}
+import { switchAssistant } from "../lib/assistant-switch";
+export { switchAssistant };
 
 /** `pages`: pages the menu holds as rows (none now: every page is in the sidebar's list), `activeKey` the open one's key. */
 type SwitcherProps = { phase: ConnPhase; online: number; total: number; route: Route; pages?: NavPage[]; activeKey?: string; settingsInSidebar?: boolean; /** The folded sidebar's rail: the face alone opens the same menu. */ compact?: boolean };

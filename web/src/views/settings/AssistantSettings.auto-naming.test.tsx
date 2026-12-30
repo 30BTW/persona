@@ -11,6 +11,7 @@ vi.mock("../../lib/managers", () => ({
 }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }), PersonaAvatar: () => null }));
 vi.mock("./Skills", () => ({ SkillsGroup: () => null }));
+vi.mock("./DirectionNotes", () => ({ DirectionNotes: () => null, directionNotesDeps: () => ({}) }));
 vi.mock("./InboxTwinSettings", () => ({ InboxTwinSettings: () => null }));
 vi.mock("./StandingAuthorizations", () => ({ StandingAuthorizations: () => null }));
 vi.mock("./OutboundMessages", () => ({ OutboundMessages: () => null }));

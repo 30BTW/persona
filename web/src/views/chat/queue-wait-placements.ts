@@ -2,7 +2,8 @@
 // The adjacent copy-command button is an atomic copy operation and is not governed here. The entry ships
 // hidden; without a layout feed (older hub or unadopted layout) the action keeps its shipped position.
 import type { PublicPlacements } from "../../lib/ui-placements-client";
-import { projectUIPlacements, webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
+import { effectiveUIPlacements } from "../../lib/ui-placements-effective";
+import { webUIPlacementScope, type UIPlacementFormFactor } from "../../lib/ui-placements-projection";
 import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui-placements-registry";
 import type { UIPlacementVisibility } from "../../lib/ui-placements-wire";
 
@@ -29,11 +30,8 @@ export function projectQueueWait(
   formFactor: UIPlacementFormFactor,
 ): ProjectedQueueWait {
   if (!placements) return LEGACY_QUEUE_WAIT;
-  const bucket = projectUIPlacements(
-    placements.layout,
-    placements.recommendation,
-    webUIPlacementScope(formFactor),
-  ).find((item) => item.region_id === QUEUE_WAIT_REGION);
+  const bucket = effectiveUIPlacements(placements, webUIPlacementScope(formFactor))
+    .find((item) => item.region_id === QUEUE_WAIT_REGION);
   if (!bucket) return LEGACY_QUEUE_WAIT;
   const visibility = new Map<string, UIPlacementVisibility>();
   for (const entry of bucket.entries ?? []) {

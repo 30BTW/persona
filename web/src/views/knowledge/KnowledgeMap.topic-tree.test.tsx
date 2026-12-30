@@ -57,7 +57,6 @@ describe("the knowledge map with the topic tree switch", () => {
       act(() => root.render(<KnowledgeMap key={String(on)} onToggleSidebar={() => {}} />));
       expect(listURL().search).toBe("");
       await answer("/api/v1/kb/topics", { items: [rows[1]] });
-      await answer("/api/v1/assistant", {});
       await answer("/api/v1/kb/topics/beds", detail("beds", [{ id: "p1", kind: "fact", text: "Raised beds drain well" }]));
       expect(host.querySelector("svg[data-map]")!.getAttribute("aria-label")).toBe("Mind map: Knowledge");
       expect(host.textContent).not.toContain("Garden");
@@ -69,7 +68,6 @@ describe("the knowledge map with the topic tree switch", () => {
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
     expect(listURL().searchParams.get("groups")).toBe("1");
     await answer("/api/v1/kb/topics", { items: rows });
-    await answer("/api/v1/assistant", {});
     await answer("/api/v1/kb/topics/garden", detail("garden", []));
     await answer("/api/v1/kb/topics/beds", detail("beds", [{ id: "p1", kind: "fact", text: "Raised beds drain well" }]));
     const labels = [...host.querySelectorAll("svg[data-map] g[role=button][tabindex]")].map((g) => g.getAttribute("aria-label"));

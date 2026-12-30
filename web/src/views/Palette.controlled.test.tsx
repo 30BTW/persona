@@ -96,7 +96,8 @@ vi.mock("../lib/manager-choice", () => ({
   shownManager: () => mocks.shownManager(),
 }));
 
-vi.mock("../lib/conversation-deleted", () => ({
+vi.mock("../lib/conversation-deleted", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/conversation-deleted")>()),
   conversationDeleted: (...args: unknown[]) => mocks.conversationDeleted(...args),
   conversationDeletionScope: (...args: unknown[]) => mocks.conversationDeletionScope(...args),
   conversationDeletionRevision: (...args: unknown[]) => mocks.conversationDeletionRevision(...args),

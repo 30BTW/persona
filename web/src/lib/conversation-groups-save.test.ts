@@ -438,14 +438,16 @@ describe("atomic conversation group writes", () => {
     expect(movedTask?.conversations.find((c) => c.session_id === "c-task")?.tags).toEqual(["b"]);
     expect(writes()).toHaveLength(1);
 
+    // Pinned chats can move directly into any sidebar tag group (#45539), atomically unpinning on the server.
     const pinAction = capture()!;
     const pinProfile = getState().assistant!;
     patchAssistant({ settings_revision: "rev-10", pinned_conversations: [{ conversation_id: "c-task", machine_id: "hub" }] });
-    expect(resolveMenuGroupAction(pinAction, pinProfile.conversations[0], () => ({
+    const pinResolved = resolveMenuGroupAction(pinAction, pinProfile.conversations[0], () => ({
       profile: pinProfile,
       groups: conversationGroups(pinProfile),
       chats: pinProfile.conversations,
-    }), "b")).toEqual({ hold: "pinned" });
+    }), "b");
+    expect("context" in pinResolved).toBe(true);
 
     // Hidden Pinned section lets pinned chats join groups during rebind too.
     const hiddenPinResolved = resolveMenuGroupAction(pinAction, pinProfile.conversations[0], () => ({

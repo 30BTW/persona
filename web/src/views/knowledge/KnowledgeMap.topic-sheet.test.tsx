@@ -54,7 +54,6 @@ describe("the topic tree map on a narrow screen", () => {
       localStorage.setItem(KB_TOPIC_TREE_KEY, on ? "1" : "0");
       act(() => root.render(<KnowledgeMap key={String(on)} onToggleSidebar={() => {}} />));
       await answer("/api/v1/kb/topics", { items: on ? rows : [rows[1]] });
-      await answer("/api/v1/assistant", {});
       if (on) await answer("/api/v1/kb/topics/garden", detail("garden", []));
       await answer("/api/v1/kb/topics/beds", detail("beds", [{ id: "p1", kind: "fact", text: "Raised beds drain well" }]));
       expect(host.querySelector("[data-tree-sheet]")).toBeNull();

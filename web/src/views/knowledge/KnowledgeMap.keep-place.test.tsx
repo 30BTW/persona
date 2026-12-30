@@ -53,7 +53,6 @@ const open = async (on = true) => {
   localStorage.setItem(KB_TOPIC_TREE_KEY, on ? "1" : "0");
   act(() => root.render(<KnowledgeMap key={Math.random()} onToggleSidebar={() => {}} />));
   await answer("/api/v1/kb/topics", { items: rows });
-  await answer("/api/v1/assistant", {});
   await answer("/api/v1/kb/topics/garden", detail("garden", []));
   await answer("/api/v1/kb/topics/beds", detail("beds", [{ id: "p1", kind: "fact", text: "Raised beds drain well" }]));
 };
@@ -88,7 +87,6 @@ describe("the topic tree map keeps where it was left", () => {
     localStorage.setItem(KB_TOPIC_TREE_KEY, "0");
     act(() => root.render(<KnowledgeMap onToggleSidebar={() => {}} />));
     await answer("/api/v1/kb/topics", { items: [rows[1]] });
-    await answer("/api/v1/assistant", {});
     await answer("/api/v1/kb/topics/beds", detail("beds", [{ id: "p1", kind: "fact", text: "x" }]));
     expect(panel()).toContain("Knowledge");
     expect(localStorage.getItem("persona.kbmap.place:")).toContain("t:beds");

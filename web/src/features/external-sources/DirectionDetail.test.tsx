@@ -113,9 +113,11 @@ function deferred<T = unknown>(): Deferred<T> {
 beforeEach(async () => {
   await initI18n("en");
   apiMock.mockReset();
-  apiMock.mockImplementation(async (path) => path === "/assistant/leaders"
-    ? { leaders: [{ id: "dir_core", name: "Core Platform" }] }
-    : {});
+  apiMock.mockImplementation(async (path) => {
+    if (path === "/managers") return { default: "assistant", managers: [{ id: "assistant", name: "Assistant", online: true }] };
+    if (path === "/assistant/leaders") return { leaders: [{ id: "dir_core", name: "Core Platform" }] };
+    return {};
+  });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -239,6 +241,7 @@ describe("Direction detail", () => {
   it("clears the previous direction's filed detail title when navigating to another direction", async () => {
     let resolveBeta!: (value: unknown) => void;
     apiMock.mockImplementation((path) => {
+      if (path === "/managers") return Promise.resolve({ default: "assistant", managers: [{ id: "assistant", name: "Assistant", online: true }] });
       if (path === "/assistant/leaders") return Promise.resolve({ leaders: [] });
       if (path === "/assistant/directions/dir_alpha") {
         return Promise.resolve({ id: "dir_alpha", name: "Alpha Initiative", sessions: [] });
