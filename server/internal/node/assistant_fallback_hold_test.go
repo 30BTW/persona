@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -55,7 +56,7 @@ func TestProtectedConversationDoesNotSwitchToTheFallback(t *testing.T) {
 					t.Fatal("protected failure entered automatic model recovery")
 				}
 			}
-			if nowOf(p).Model.Model != "primary-model" || n.modelRecovery(id) != nil || n.recoveryReg().Lookup(id) != nil || len(sent) != 0 {
+			if nowOf(p).Model.Model != "primary-model" || n.modelRecovery(id) != nil || n.recoveries().Of(id) != nil || len(sent) != 0 {
 				t.Fatal("protected failure changed model or queued an immediate retry")
 			}
 		})
@@ -81,6 +82,11 @@ func TestAssistantFallbackHoldBounds(t *testing.T) {
 	if got := hold().heldFallback(id, "codex", from); got.Model != "primary-model" {
 		t.Fatalf("another launcher was held: %+v", got)
 	}
+	failed := func(n *Node) bool { // the first failure on the configured model goes to another one at once
+		p := testProcAt(agentexec.ProcessStart{ID: id, Launcher: "claude"}, agentexec.ProcessRun{}, from)
+		n.processes.Register(id, "", p)
+		return n.failTurn(p).Switches()
+	}
 	n := hold()
 	other := modelExecution{Model: "other-model", Fingerprint: "fp2"}
 	got := n.heldFallback(id, "claude", other)
@@ -92,30 +98,21 @@ func TestAssistantFallbackHoldBounds(t *testing.T) {
 		t.Fatalf("the hold outlived another pick: %+v", got)
 	}
 	n = hold()
-	n.fallbacks[id].until = time.Now().Add(-time.Second)
+	n.processes.Hold(id, "claude", from.Execution, to.Execution, nil, time.Now().Add(-nodeassistant.HoldDuration-time.Second))
 	if got := n.heldFallback(id, "claude", from); got.Model != "primary-model" {
 		t.Fatalf("the hold outlived its time: %+v", got)
 	}
-	n.mu.Lock()
-	r := n.newAssistantRecovery(id, "claude", from, "primary-model", "primary-model", "")
-	n.mu.Unlock()
-	if !r.retried["primary-model"] {
+	if !failed(n) {
 		t.Fatal("a refusal soon after a fallback answered still retries on the same model")
 	}
 	n = hold()
 	n.contextCompacted(id)
-	n.mu.Lock()
-	r = n.newAssistantRecovery(id, "claude", from, "primary-model", "primary-model", "")
-	n.mu.Unlock()
-	if r.retried["primary-model"] || n.heldFallback(id, "claude", from).Model != "primary-model" {
+	if failed(n) || n.heldFallback(id, "claude", from).Model != "primary-model" {
 		t.Fatal("a compaction left the hold or its sticky window")
 	}
 	n = hold()
-	n.fallbacks[id].at = time.Now().Add(-assistantRefusalSticky - time.Minute)
-	n.mu.Lock()
-	r = n.newAssistantRecovery(id, "claude", from, "primary-model", "primary-model", "")
-	n.mu.Unlock()
-	if r.retried["primary-model"] {
+	n.processes.Hold(id, "claude", from.Execution, to.Execution, nil, time.Now().Add(-nodeassistant.RefusalSticky-time.Minute))
+	if failed(n) {
 		t.Fatal("a refusal long after the last fallback skipped the same-model retry")
 	}
 }
@@ -149,27 +146,29 @@ func TestAssistantHoldStartsOnlyWhenTheSwitchAnswered(t *testing.T) {
 		n := assistantNode(t)
 		p := testProcAt(agentexec.ProcessStart{ID: id, Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "fallback-model"})
 		n.processes.Register(id, "", p)
-		n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {launcher: "claude", from: modelExecution{Model: "primary-model"}, switched: c.switched}})
+		first := testProcAt(agentexec.ProcessStart{ID: id, Launcher: "claude"}, agentexec.ProcessRun{}, modelExecution{Model: "primary-model"})
+		n.processes.Register(id, "", first)
+		n.retried(first, []string{"fallback-model"}[:map[bool]int{true: 1}[c.switched]]...)
+		n.processes.Register(id, "", p)
 		n.clearAssistantRecovery(p, c.answered)
-		f := n.fallbacks[id]
-		if (f != nil) != c.want || f != nil && (f.to.Model != "fallback-model" || f.from.Model != "primary-model") {
-			t.Errorf("%s: hold %+v, want one: %v", c.name, f, c.want)
+		got := n.heldFallback(id, "claude", modelExecution{Model: "primary-model"})
+		if n.processes.Holding(id) != c.want || (got.Model == "fallback-model") != c.want {
+			t.Errorf("%s: runs on %q, held: %v, want: %v", c.name, got.Model, n.processes.Holding(id), c.want)
 		}
 	}
 }
 
 // A hub restart hands the holds to the next connection with the conversations.
 func TestAssistantHandoverKeepsTheFallbackHold(t *testing.T) {
-	k := newAssistantKeeper()
 	a, b := assistantNode(t), assistantNode(t)
-	a.keeperState, b.keeperState = k, k
+	residentOf(a, b)
 	const id = "11111111-2222-3333-4444-555555555555"
 	keptProc(t, a, id, "claude")
 	a.mu.Lock()
 	a.holdFallback(id, "claude", modelExecution{Model: "primary-model"}, modelExecution{Model: "fallback-model"})
 	a.mu.Unlock()
 	a.handOverAssistants()
-	k.adopt(b)
+	b.takeOverAssistants()
 	if got := b.heldFallback(id, "claude", modelExecution{Model: "primary-model"}); got.Model != "fallback-model" {
 		t.Fatalf("the hold was lost over the handover: %+v", got)
 	}
@@ -192,4 +191,15 @@ func TestAssistantGatewayQuotaKeepsTheResetWait(t *testing.T) {
 	if kinds := n.claudeResultKinds(id); assistantRecoverable(true, gateway, kinds) {
 		t.Fatalf("the gateway quota started local recovery: kinds %v", kinds)
 	}
+}
+
+// holdFallback keeps conversation id on to, which answered just now after a recovery moved it away from from.
+func (n *Node) holdFallback(id, launcher string, from, to modelExecution) {
+	n.processes.Hold(id, launcher, from.Execution, to.Execution, to.opening, time.Now())
+}
+
+// heldFallback is what conversation id's message asking for asked runs on.
+func (n *Node) heldFallback(id, launcher string, asked modelExecution) modelExecution {
+	execution, _ := n.heldFallbackWithExpiry(id, launcher, asked)
+	return execution
 }

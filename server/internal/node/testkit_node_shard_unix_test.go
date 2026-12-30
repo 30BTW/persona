@@ -20,11 +20,11 @@ import (
 // --- W10-1e3 assistant cluster shared helpers (Refs #33387) ---
 // Moved from assistant*/guest* shard-tagged test files so every shard compiles them.
 
-// connectionEndProcs starts, as a node without a resident keeper runs them, a conversation that ignores SIGTERM, one
+// connectionEndProcs starts, as a node that serves one connection runs them, a conversation that ignores SIGTERM, one
 // that ends on it, and a warm spare.
 func connectionEndProcs(t *testing.T, n *Node) (stubborn, polite, spare *nodeassistant.Process) {
 	t.Helper()
-	k := newAssistantKeeper() // keptShell's bookkeeping only: n has no keeper
+	k := newResidentShare() // keptShell's bookkeeping only: n is not on it
 	stubborn = keptShell(t, k, "11111111-2222-3333-4444-000000000031", `trap '' TERM; echo ready; exec sleep 60`)
 	polite = keptShell(t, k, "11111111-2222-3333-4444-000000000032", `echo ready; exec cat`)
 	spare = keptShell(t, k, "11111111-2222-3333-4444-000000000033", `echo ready; exec cat`)
@@ -50,7 +50,7 @@ func allExited(t *testing.T, what string, procs ...*nodeassistant.Process) {
 
 // keptShell starts script under /bin/sh as a kept conversation's process, leading its own process group as
 // spawnClaude's does, and returns once the script has printed its first line (whatever it set up is in place).
-func keptShell(t *testing.T, k *assistantKeeper, id, script string) *nodeassistant.Process {
+func keptShell(t *testing.T, k *residentShare, id, script string) *nodeassistant.Process {
 	t.Helper()
 	cmd := exec.Command("/bin/sh", "-c", script)
 	cmd.SysProcAttr = osproc.GroupAttr()
@@ -83,11 +83,11 @@ func keptShell(t *testing.T, k *assistantKeeper, id, script string) *nodeassista
 			t.Errorf("%s still running after SIGKILL", id)
 		}
 	})
-	k.registerSession(p)
+	nodeassistant.NewSeat(k.kept, nil, nil, nil).Keep(p)
 	return p
 }
 
-// shortenKeeperStop sets stopAll's waits for one test.
+// shortenKeeperStop sets the end's waits for one test.
 func shortenKeeperStop(t *testing.T, grace, kill time.Duration) {
 	oldGrace, oldKill := keeperStopGrace, keeperKillWait
 	keeperStopGrace, keeperKillWait = grace, kill

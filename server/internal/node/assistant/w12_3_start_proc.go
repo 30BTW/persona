@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"strings"
 	"time"
 
@@ -144,7 +143,7 @@ func (p *Process) StartRefusal(err error) error {
 // lines and keeping the sanitized tail on the process for startup failure
 // reporting. The node adapter closes the process stderr-done channel when the
 // pipe ends.
-func (p *Process) WatchStderr(logger *log.Logger, stderr io.ReadCloser) {
+func (p *Process) WatchStderr(logf func(string, ...any), stderr io.ReadCloser) {
 	id, launcher, born := p.ID(), p.start.Launcher, p.start.Born
 	if p.stderrDone != nil {
 		defer close(p.stderrDone)
@@ -161,7 +160,7 @@ func (p *Process) WatchStderr(logger *log.Logger, stderr io.ReadCloser) {
 			}
 		}
 		if strings.Contains(l, "rror") {
-			logger.Printf("assistant %s: %s", firstN(id, 8), secretref.MaskFreeText(l))
+			logf("assistant %s: %s", firstN(id, 8), secretref.MaskFreeText(l))
 		}
 		if clean := strings.TrimSpace(stripANSI(l)); clean != "" {
 			tail = append(tail, clean)
@@ -172,16 +171,16 @@ func (p *Process) WatchStderr(logger *log.Logger, stderr io.ReadCloser) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		logger.Printf("assistant %s: stderr read: %v", firstN(id, 8), err)
+		logf("assistant %s: stderr read: %v", firstN(id, 8), err)
 		_, _ = io.Copy(io.Discard, stderr)
 	}
 	stopReason := p.LastState().StopReason
 	if stopReason != "" {
-		logger.Printf("assistant %s: stopped by node after %s: %s", shortID(p.ID()), time.Since(born).Round(time.Millisecond), stopReason)
+		logf("assistant %s: stopped by node after %s: %s", shortID(p.ID()), time.Since(born).Round(time.Millisecond), stopReason)
 		return
 	}
 	if lived := time.Since(born); lived < assistantEarlyExit && len(tail) > 0 {
-		logger.Printf("assistant %s: %s exited %s after it started: %s",
+		logf("assistant %s: %s exited %s after it started: %s",
 			firstN(id, 8), launcher, lived.Round(time.Millisecond), strings.Join(tail, " | "))
 	}
 }

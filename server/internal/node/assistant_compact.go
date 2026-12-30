@@ -41,8 +41,8 @@ func (n *Node) takeWarmOverflowHeal(id string, p *nodeassistant.Process) (taken 
 	if !n.processes.TakeWarmOverflowHeal(id, p) {
 		return nil, false
 	}
-	keepLaunch(&n.policy, p)
-	n.retireAuthority(true, p, false) // n->k (#33387)
+	p.KeepLaunch(&n.policy)
+	n.seat().Forget(p, false) // n->k (#33387)
 	return p, true
 }
 
@@ -581,7 +581,7 @@ func (d w122CompactDeps) DeleteSnapshot(id string) {
 	delete(d.n.assistantState.compactDoneSnapshots, id)
 }
 func (d w122CompactDeps) ForgetWriteLaunchKept(id string)   { d.n.forgetWriteLaunchKept(id) }
-func (d w122CompactDeps) HasWriteLaunchKept(id string) bool { return d.n.hasWriteLaunchKept(id) }
+func (d w122CompactDeps) HasWriteLaunchKept(id string) bool { return d.n.policy.HasLaunch(id) }
 
 type w122CompactRuntimeConn struct{ h *runtimeConn }
 

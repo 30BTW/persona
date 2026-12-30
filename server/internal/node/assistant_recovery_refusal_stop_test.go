@@ -140,8 +140,8 @@ esac; done`)
 			if got := len(strings.Split(strings.TrimSpace(f.file("cli-argv")), "\n")); got != 1 {
 				t.Fatalf("refusal restarted CLI %d times, want 1", got)
 			}
-			if p := f.proc(id); p == nil || nowOf(p).Busy || !strings.Contains(p.LastState().TurnErr.Text, tc.text) || f.n.recoveryReg().Lookup(id) != nil {
-				t.Fatalf("idle state after refusal: proc=%+v recovery=%v", p, f.n.recoveryReg().Lookup(id))
+			if p := f.proc(id); p == nil || nowOf(p).Busy || !strings.Contains(p.LastState().TurnErr.Text, tc.text) || f.n.recoveries().Of(id) != nil {
+				t.Fatalf("idle state after refusal: proc=%+v recovery=%v", p, f.n.recoveries().Of(id))
 			}
 			path := filepath.Join(f.dir, id+".jsonl")
 			kept := []string{
@@ -190,7 +190,7 @@ esac; done`)
 	if got := strings.Count(f.file("user.jsonl"), `"type":"user"`); got != 3 || strings.Contains(f.file("cli-argv"), "--model third-model") {
 		t.Fatalf("mid-chain refusal: attempts=%d argv=\n%s", got, f.file("cli-argv"))
 	}
-	if p := f.proc(id); p == nil || nowOf(p).Busy || !strings.Contains(p.LastState().TurnErr.Text, "safeguards flagged") || f.n.recoveryReg().Lookup(id) != nil {
-		t.Fatalf("mid-chain refusal state: proc=%+v recovery=%v", p, f.n.recoveryReg().Lookup(id))
+	if p := f.proc(id); p == nil || nowOf(p).Busy || !strings.Contains(p.LastState().TurnErr.Text, "safeguards flagged") || f.n.recoveries().Of(id) != nil {
+		t.Fatalf("mid-chain refusal state: proc=%+v recovery=%v", p, f.n.recoveries().Of(id))
 	}
 }

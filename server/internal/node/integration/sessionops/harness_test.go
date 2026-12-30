@@ -59,8 +59,9 @@ type testNode struct {
 	ended     chan struct{}       // closed once the node returned
 
 	mu      sync.Mutex
-	asked   func(method string) // called when the node asks the manager something, before the answer; nil does nothing
-	changed chan struct{}       // closed at each list the node pushes, then replaced
+	asked   func(method string)       // called when the node asks the manager something, before the answer; nil does nothing
+	heard   func(name, params string) // called with mu held at each event the node sends; nil does nothing
+	changed chan struct{}             // closed at each list the node pushes, then replaced
 	rows    map[string]proto.Session
 	told    map[string][]string // the parameters of the events the node sent, by name
 }
@@ -223,6 +224,9 @@ func (n *testNode) configure(servers ...proto.CodexServer) {
 func (n *testNode) event(name string, params json.RawMessage) {
 	n.mu.Lock()
 	n.told[name] = append(n.told[name], string(params))
+	if n.heard != nil {
+		n.heard(name, string(params))
+	}
 	n.mu.Unlock()
 	var list struct {
 		Sessions []proto.Session `json:"sessions"`

@@ -58,7 +58,6 @@ assistant.W122GuestVisitorAccountDeps             11
 computerport.BrowserBridge                        11
 larkgateport.Gate                                 11
 assistant.CompactionSettingsDeps                  9
-assistant.HoldDeps                                10
 assistant.W122CompactReferenceDeps                10
 assistant.w122ProbeDeps                           10
 assistant.w122RouteFailureDeps                    10

@@ -839,7 +839,7 @@ func TestRuntimeAssistantEnvironmentPersistentWorkerCloseAndResume(t *testing.T)
 
 func TestRuntimeAssistantEnvironmentDisconnectBetweenHubConnectionsReleasesKeeperLeases(t *testing.T) {
 	api := newFakeAPI(t)
-	keeper := newAssistantKeeper()
+	keeper := newResidentShare()
 	// Short: t.TempDir() carries this long test name, and the socket path must stay under the unix limit (108 bytes on Linux).
 	sockDir, err := os.MkdirTemp("", "rte")
 	if err != nil {
@@ -856,7 +856,7 @@ func TestRuntimeAssistantEnvironmentDisconnectBetweenHubConnectionsReleasesKeepe
 	}
 
 	n, hub := runtimeNodeOn(t, shared)
-	n.keeperState = keeper
+	keeper.joins(n)
 	t.Cleanup(func() { n.gates().Close() })
 	assistantHub(hub)
 	_ = prepareRuntimeAssistantEnvironment(t, n, true)
@@ -881,7 +881,7 @@ func TestRuntimeAssistantEnvironmentDisconnectBetweenHubConnectionsReleasesKeepe
 	detachTestHub(shared, n)
 	_ = host.conn.Close()
 	waitFor(t, "keeper leases released while hub detached", func() bool {
-		gp := keeper.gateProxies.Existing()
+		gp := keeper.gates.Existing()
 		return gp != nil && addressesOf(gp, sid, "") == 0
 	})
 	if code, _ := send(t, "GET", base+"/api/v1/me", ""); code != http.StatusNotFound {

@@ -60,7 +60,7 @@ on the Mac, ssh machines go offline for 2–8 s, and their sessions disappear fr
   the Lark bot is `botSend` in `modules/lark/message.go`; channel extensions are `channelForward` in `assistant/channels_plugin.go`) all goes through `assistant.send` (bots and channel extensions now use it only to open new chats; continuing uses `session.send_once` via `sendOnce`), and **the node on the assistant's machine** starts a headless claude:
   `zsh -ic "<launcher> \"$@\"" … -p --input-format stream-json --output-format stream-json --include-partial-messages` (`spawnClaude` in `node/assistant_start.go`),
   in its own process group (`Setpgid`), with pipes for stdin / stdout.
-- Streaming output: `readAssistant` accumulates `text_delta` in memory in `p.partial` and sends a `session.delta` every 80 ms (`readAssistant`, `emitLive` in `node/assistant.go`); the hub forwards it to subscribers
+- Streaming output: `AssistantLine` accumulates `text_delta` in memory in `p.partial` and sends a `session.delta` every 80 ms (`AssistantLine`, `emitLive` in `node/assistant.go`); the hub forwards it to subscribers
   (`onEvent` in `hub/machine.go`, the `session.delta` branch). Text being generated exists only in memory; finished messages are in Claude Code's own transcript.
 - When the hub restarts: the node's connection drops → `Node.Serve` returns → `reapAssistants` stops all assistant processes (`reapAssistants` in `node/assistant_reap.go`); the local node is killed with the hub by the cgroup anyway.
   **A resident node (`node --attach`) is no different**: one `Node` per hub connection, and a new connection stops the old one (`Attach` in `node/attach.go`), taking its assistant processes with it.
@@ -215,7 +215,7 @@ The assistant's claude no longer belongs to a single hub connection:
 
 - The hub machine runs a **resident node** (`scripts/deploy/node-launchd.sh install`; on Linux the systemd user service `personad-node`, in its own cgroup).
   The hub still starts `personad node --stdio`, which only relays when it finds the resident node listening (`Relay` in `node/attach.go`). A hub restart only kills the relay process.
-- In the resident node, when a connection ends, its Claude and Codex chats are handed to the process-level `assistantKeeper`; the next connection's `Node`
+- In the resident node, when a connection ends, its Claude and Codex chats are handed to the process-level `assistant.Resident`; the next connection's `Node`
   takes them over (`adopt`) before loading state, and from then on the chats' output (streamed text, turn ends, background task changes) is reported to the new `Node`, that is, the new hub.
   Codex approvals resume with the same interaction ID and expiry through the next connection; disconnects do not imply refusal or permission. Ordinary and connector approvals remain separate. Explicit cancellation, expiry, and the bounded reconnect window still stop waiting.
   On takeover, the background task list and the text being generated are reported again. `Attach` waits for the previous connection to finish handing over before serving the next, so two `Node`s never compete.

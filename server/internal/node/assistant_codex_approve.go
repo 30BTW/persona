@@ -23,8 +23,8 @@ func (n *Node) detachAssistantForRestart(p *nodeassistant.Process, tasksRevision
 	if !n.processes.DetachForRestart(p, tasksRevision, recovering) {
 		return false
 	}
-	keepLaunch(&n.policy, p)
-	n.retireAuthority(true, p, true) // replacement: retire session only, keep the chain for the successor rebind (#33387 P1)
+	p.KeepLaunch(&n.policy)
+	n.seat().Forget(p, true) // replacement: retire session only, keep the chain for the successor rebind (#33387 P1)
 	return true
 }
 

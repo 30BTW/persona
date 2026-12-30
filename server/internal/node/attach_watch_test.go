@@ -251,7 +251,7 @@ func TestResidentPendingNeedsTheSocketAndALook(t *testing.T) {
 	if !slices.Contains(n.capabilities(), nodeproto.ResidentPending) {
 		t.Fatal("not announced with a resident node's socket on the computer")
 	}
-	n.keeperState = newAssistantKeeper() // a resident node's Node
+	residentOf(n) // a resident node's Node
 	if slices.Contains(n.capabilities(), nodeproto.ResidentPending) {
 		t.Fatal("a resident node's own Node announced it")
 	}

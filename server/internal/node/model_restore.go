@@ -103,7 +103,7 @@ func (n *Node) stopIdleAssistant(id string, p *nodeassistant.Process) bool {
 		return false
 	}
 	n.mu.Lock()
-	if n.processes.Session(id) != p || n.recoveryReg().Lookup(id) != nil {
+	if n.processes.Session(id) != p || n.recoveries().Of(id) != nil {
 		n.mu.Unlock()
 		return false
 	}
@@ -113,7 +113,7 @@ func (n *Node) stopIdleAssistant(id string, p *nodeassistant.Process) bool {
 		return false
 	}
 	n.takeAssistantLocked(id)
-	n.retireAuthority(true, p, false)
+	n.seat().Forget(p, false)
 	n.mu.Unlock()
 	p.Stop()
 	return true
@@ -190,7 +190,7 @@ func (n *Node) restoreModel(ctx context.Context, id string) (map[string]any, err
 	}
 	n.mu.Lock()
 	p := n.processes.Session(id)
-	recovering := n.recoveryReg().Lookup(id) != nil
+	recovering := n.recoveries().Of(id) != nil
 	n.mu.Unlock()
 	if recovering || n.hookFlights.active(id) {
 		return nil, modelswitch.ErrRestoreBusy()

@@ -93,7 +93,7 @@ func TestManagedClaudeToolResultKeepsCallTime(t *testing.T) {
 		}
 	}
 	// During a handoff the previous transcript does not describe the replacement.
-	n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {running: true}})
+	n.failTurn(p)
 	if r := n.assistantSessionsIn(nil)[0]; r.Activity != "" || r.ActivityAt != nil || !r.UpdatedAt.Equal(nowOf(p).LastActive) || r.Status != proto.StatusWorking {
 		t.Fatal("a recovery inherited activity from the old process")
 	}

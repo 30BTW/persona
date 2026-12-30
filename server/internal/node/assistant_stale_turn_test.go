@@ -160,7 +160,7 @@ func TestAQuietTurnStaysWorkingUnlessItEnded(t *testing.T) {
 		{"printed recently", "idle", []string{staleUser, staleEnded}, func(_ *Node, p *nodeassistant.Process) { p.Printed() }},
 		{"background tasks", "idle", []string{staleUser, staleEnded}, func(n *Node, p *nodeassistant.Process) { feedAssistant(n, p, tasksLine("a monitor")) }},
 		{"compacting", "idle", []string{staleUser, staleEnded}, func(_ *Node, p *nodeassistant.Process) { p.CompactionAsked("", time.Now()) }},
-		{"model recovery", "idle", []string{staleUser, staleEnded}, func(n *Node, p *nodeassistant.Process) { n.recoveryReg().Set(p.ID(), &assistantTurnRecovery{}) }},
+		{"model recovery", "idle", []string{staleUser, staleEnded}, func(n *Node, p *nodeassistant.Process) { n.retried(p) }},
 		{"exited", "idle", []string{staleUser, staleEnded}, func(_ *Node, p *nodeassistant.Process) { alreadyEnded(p) }},
 	}
 	for _, c := range cases {
@@ -244,9 +244,9 @@ func TestStaleTurnRejectionLogs(t *testing.T) {
 	p.HoldTurn()
 	p.Printed()
 	check("", usual) // healthy turn
-	n.recoveryReg().Set(p.ID(), &assistantTurnRecovery{})
+	n.retried(p)
 	check("recovering", quietIsStale())
-	n.recoveryReg().Delete(p.ID())
+	n.recoveries().Drop(p.ID())
 	check("state_changed", quietIsStale())
 	check("", quietIsStale()) // recheck cooldown
 }

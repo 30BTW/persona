@@ -49,7 +49,8 @@ func W122BoundaryConfinementKey(d W122BoundaryPathDeps, ctx context.Context, ses
 		process = d.W122BoundaryProcess(session)
 	}
 	if process != nil {
-		policy, cwd := process.start.WritePolicy, process.start.Cwd
+		started := process.StartedWith() // the caller's roots are a list of its own
+		policy, cwd := started.WritePolicy, started.Cwd
 		return writeboundary.ConfinementKey(d.W122BoundaryHome(), !policy.IsZero(), policy.OSSandbox,
 			d.W122BoundaryRoots(policy, cmp.Or(cwd, convCwd)))
 	}

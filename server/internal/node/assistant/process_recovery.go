@@ -8,7 +8,7 @@ import (
 )
 
 // TurnAsked is that turn, the execution it runs on and the chain it belongs to (nil: none), at one moment.
-func (p *Process) TurnAsked() (asked agentexec.AskedTurn, execution modelswitch.Execution, chain TurnChain) {
+func (p *Process) TurnAsked() (asked agentexec.AskedTurn, execution modelswitch.Execution, chain *Recovery) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return agentexec.AskedTurn{ReplyModel: p.replyModel, RepliedAt: p.repliedAt, Busy: p.busy, Compacts: p.manual || p.compacting}, p.model, p.turnRecovery
@@ -29,14 +29,14 @@ func (p *Process) ReleaseTurn() {
 }
 
 // AnswerFor makes r the chain of the turn p runs.
-func (p *Process) AnswerFor(r TurnChain) {
+func (p *Process) AnswerFor(r *Recovery) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.turnRecovery = r
 }
 
 // LeaveRecovery ends p's part in chain r (nil: none), unless p answers for another one by now.
-func (p *Process) LeaveRecovery(r TurnChain) {
+func (p *Process) LeaveRecovery(r *Recovery) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if r != nil && p.turnRecovery == r {
@@ -45,7 +45,7 @@ func (p *Process) LeaveRecovery(r TurnChain) {
 }
 
 // EndRecovery ends the turn chain r held, and p's part in r.
-func (p *Process) EndRecovery(r TurnChain) {
+func (p *Process) EndRecovery(r *Recovery) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.finishTurnLocked()

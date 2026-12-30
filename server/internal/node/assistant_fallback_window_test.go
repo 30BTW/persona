@@ -69,12 +69,10 @@ func TestAssistantRecoveryChoosesAFallbackThatHoldsTheConversation(t *testing.T)
 		`{"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"id":"`+id+`","cwd":"/example"}}`+"\n"+
 			`{"timestamp":"2026-01-01T00:00:01Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":193884},"last_token_usage":{"input_tokens":193884},"model_context_window":1000000}}}`+"\n")
 	n.setPath(id, rollout)
-	p := testProc(agentexec.ProcessStart{ID: id, Agent: "codex"})
+	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "codex", Launcher: "codex"}, agentexec.ProcessRun{}, modelExecution{Model: "big-1m"})
 	n.processes.Register(id, "", p)
-	r := &assistantTurnRecovery{retried: map[string]bool{"big-1m": true}, used: map[string]bool{"big-1m": true}, running: true,
-		from: modelExecution{Model: "big-1m"}}
-	n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: r})
-	n.runAssistantRecovery(p, r, "codex", "", modelExecution{Model: "big-1m"}, "big-1m", false)
+	n.retried(p)
+	n.runAssistantRecovery(p, n.failTurn(p))
 	if selected != "wide-2m" {
 		t.Fatalf("selected %q, want wide-2m", selected)
 	}

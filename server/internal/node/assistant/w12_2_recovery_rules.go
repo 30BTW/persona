@@ -147,13 +147,10 @@ func W122HandleRouteFailure(d w122RouteFailureDeps, id, launcher, model string, 
 	}
 }
 
-// w122RouteNoteDeps is the lock/state side noteModelRouteUnavailable needs.
+// w122RouteNoteDeps is what W122NoteRouteUnavailable needs.
 type w122RouteNoteDeps interface {
-	W122Lock()
-	W122Unlock()
 	W122ClaudeArg(launcher, model string) string
-	W122NoteUnavailable(launcher, model string)
-	W122DeleteFallbackIfModel(id, launcher, model string)
+	W122RouteUnavailable(id, launcher, model, resolved string)
 }
 
 // W122NoteRouteUnavailable records the model and its resolved gateway arg as
@@ -162,14 +159,7 @@ func W122NoteRouteUnavailable(d w122RouteNoteDeps, id, launcher, model string) {
 	if launcher == "" || model == "" {
 		return
 	}
-	resolved := d.W122ClaudeArg(launcher, model)
-	d.W122Lock()
-	d.W122NoteUnavailable(launcher, model)
-	if resolved != "" && resolved != model {
-		d.W122NoteUnavailable(launcher, resolved)
-	}
-	d.W122DeleteFallbackIfModel(id, launcher, model)
-	d.W122Unlock()
+	d.W122RouteUnavailable(id, launcher, model, d.W122ClaudeArg(launcher, model))
 }
 
 // w122FailureDeps supplies the protected-conversation predicate and the

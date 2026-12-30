@@ -109,8 +109,7 @@ func W122ClearMarker(d w122ClearMarkerDeps, id string) {
 type w122ReleaseLockedDeps interface {
 	W122RecoveryMark(id string) *proto.ModelRecovery
 	W122Session(id string) W122ModelSession
-	W122DeleteFallback(id string)
-	W122Unavailable() map[string]time.Time
+	W122ServedAgain(id, launcher, configured string, marker *proto.ModelRecovery)
 	W122PutLocked(id string, r *proto.ModelRecovery)
 }
 
@@ -124,7 +123,6 @@ func W122ReleaseLocked(d w122ReleaseLockedDeps, id, configured string) bool {
 			marker = st.Recovery()
 		}
 	}
-	d.W122DeleteFallback(id)
 	launcher := ""
 	if marker != nil && marker.Choice != nil {
 		launcher = marker.Choice.Launcher
@@ -134,9 +132,7 @@ func W122ReleaseLocked(d w122ReleaseLockedDeps, id, configured string) bool {
 			launcher = st.Launcher()
 		}
 	}
-	for _, k := range assistantrecovery.DropUnavailableKeys(d.W122Unavailable(), launcher, configured, marker) {
-		delete(d.W122Unavailable(), k)
-	}
+	d.W122ServedAgain(id, launcher, configured, marker)
 	if marker == nil {
 		return false
 	}

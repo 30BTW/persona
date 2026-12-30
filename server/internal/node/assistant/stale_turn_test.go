@@ -191,7 +191,7 @@ func TestStaleTurnPredicatesAndProbeClassification(t *testing.T) {
 func answeredThread(thread, turn, reply string) (*CodexConn, func() agentexec.CodexMessage) {
 	in := &appServerStdin{reply: json.RawMessage(reply)}
 	p := newProcess(agentexec.ProcessStart{Agent: "codex", Stdin: in})
-	in.conn = NewCodexConn(p, agentexec.CodexLink{Thread: thread, Turn: turn}, nil, nil, nil)
+	in.conn = NewCodexConn(p, agentexec.CodexLink{Thread: thread, Turn: turn}, nil)
 	return in.conn, func() agentexec.CodexMessage { return in.asked }
 }
 

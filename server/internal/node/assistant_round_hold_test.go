@@ -267,7 +267,7 @@ func TestStopSettledReleasesLockGuardsActiveAndCleansCodexKey(t *testing.T) {
 		}},
 		{name: "active recovery", set: func(n *Node, p *nodeassistant.Process) func() {
 			n.mu.Lock()
-			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{p.ID(): {proc: p}})
+			n.retried(p)
 			n.mu.Unlock()
 			return func() {}
 		}},
@@ -307,7 +307,7 @@ func TestStopSettledReleasesLockGuardsActiveAndCleansCodexKey(t *testing.T) {
 
 		const sid = "77777777-7777-4777-8777-777777777777"
 		p := testProcAt(agentexec.ProcessStart{ID: sid, Agent: "codex", Cmd: &exec.Cmd{}, Stdin: &closeProbeStdin{}, Born: time.Now().Add(-time.Minute)}, agentexec.ProcessRun{TasksObserved: true}, modelExecution{})
-		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "codex-settled-key"}, nil, nil, nil)
+		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "codex-settled-key"}, nil)
 		quietNow(t, p)
 		n.mu.Lock()
 		n.processes.Register(sid, "", p)

@@ -15,7 +15,7 @@ import (
 // (assistantSessionsIn: busy, or a round's process that has not settled), and everything that waits for the
 // conversation reads that row: the manager holds the messages other conversations send it until the row stops saying
 // working (assistant/conversations.go drainRelays), and a deployment waits for the main conversation to be idle. The
-// stream's lines are what clear it (readAssistant: the turn's result; commandLifecycle), and a line that never comes or
+// stream's lines are what clear it (AssistantLine: the turn's result; commandLifecycle), and a line that never comes or
 // comes in an order the node does not expect leaves working behind for good: the main conversation once said working
 // for hours with no turn running, and its next turn's result was what ended it.
 //
@@ -51,7 +51,7 @@ func (n *Node) reconcileStaleTurnWith(p *nodeassistant.Process, timing nodeassis
 		return false
 	}
 	n.mu.Lock()
-	_, recovering := n.recoveryReg().Get(p.ID())
+	recovering := n.recoveries().Of(p.ID()) != nil
 	n.mu.Unlock()
 	now := time.Now()
 	reason, quiet, out := p.LookStale(recovering, now, timing)
@@ -88,7 +88,7 @@ func (n *Node) maybeProbeStaleCodexTurn(p *nodeassistant.Process, timing nodeass
 
 // codexTurnOwned: p is its conversation's process and no recovery has its turn (n.mu held).
 func (n *Node) codexTurnOwned(p *nodeassistant.Process) bool {
-	return n.processes.Session(p.ID()) == p && n.recoveryReg().Lookup(p.ID()) == nil
+	return n.processes.Session(p.ID()) == p && n.recoveries().Of(p.ID()) == nil
 }
 
 func (n *Node) probeStaleCodexTurn(p *nodeassistant.Process, turn agentexec.QuietTurn) {
@@ -175,8 +175,8 @@ func (n *Node) endQuietCodexTurn(p *nodeassistant.Process, turn agentexec.QuietT
 		return false
 	}
 	if recycle {
-		keepLaunch(&n.policy, p)
-		n.retireAuthority(true, p, false) // n->k while Node.mu is held; p and c locks are released
+		p.KeepLaunch(&n.policy)
+		n.seat().Forget(p, false) // n->k while Node.mu is held; p and c locks are released
 	}
 	return true
 }

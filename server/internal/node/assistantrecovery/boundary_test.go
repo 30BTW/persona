@@ -177,40 +177,6 @@ func TestBackwardClockAndNilGuards(t *testing.T) {
 		t.Fatal("backward clock NaturalExpiry = false, want true")
 	}
 
-	// Zero-value Registry must support Set, nil match/fn, and nil receiver without panicking.
-	var zero Registry[int]
-	zero.Set("a", 7)
-	if got, ok := zero.Get("a"); !ok || got != 7 {
-		t.Fatalf("zero Registry.Get = (%d, %v), want (7, true)", got, ok)
-	}
-	if zero.DeleteIf("a", nil, nil) {
-		t.Fatal("DeleteIf(nil match) returned true")
-	}
-	zero.Range(nil)
-
-	var nilReg *Registry[int]
-	nilReg.Set("a", 1)
-	if got := nilReg.Lookup("a"); got != 0 {
-		t.Fatalf("nil Registry.Lookup = %d, want 0", got)
-	}
-	if _, ok := nilReg.Get("a"); ok {
-		t.Fatal("nil Registry.Get returned true")
-	}
-	nilReg.Delete("a")
-	if _, ok := nilReg.Pop("a"); ok {
-		t.Fatal("nil Registry.Pop returned true")
-	}
-	if nilReg.DeleteIf("a", func(int) bool { return true }, nil) {
-		t.Fatal("nil Registry.DeleteIf returned true")
-	}
-	if nilReg.Len() != 0 {
-		t.Fatalf("nil Registry.Len = %d, want 0", nilReg.Len())
-	}
-	nilReg.Range(func(string, int) bool { return true })
-	if m := nilReg.Clone(); len(m) != 0 {
-		t.Fatalf("nil Registry.Clone = %v, want empty", m)
-	}
-
 	// Nil retry budgets and nil PersistedModelAvailable callbacks must not panic.
 	if SameModelRetry(nil, "m1") {
 		t.Fatal("SameModelRetry(nil) returned true")

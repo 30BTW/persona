@@ -106,7 +106,7 @@ func TestAssistantClaudeSystemPromptArgv(t *testing.T) {
 			}
 			execution := cliExec()
 			execution.SupervisionInstructions = tc.system
-			p, err := f.n.spawnClaudeWithOS(tc.goos, newUUID(), t.TempDir(), "claude", false, false, spawnRound{}, execution)
+			p, err := f.n.startClaude(tc.goos, newUUID(), t.TempDir(), "claude", false, false, spawnRound{}, execution)
 			if tc.name == "write failure" {
 				var pathErr *os.PathError
 				if p != nil || !errors.As(err, &pathErr) || pathErr.Path != dir || f.file("cli-argv") != "" {
@@ -1238,12 +1238,8 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 		var id string
 		var first *nodeassistant.Process
 		node.logger = log.New(&injectLogWriter{onRestart: func() {
-			ask := agentexec.CodexMessage{
-				ID:     agentexec.CodexRequestID(json.RawMessage(`"injected-ask"`)),
-				Method: "item/tool/requestUserInput",
-				Params: agentexec.CodexPayload(json.RawMessage(`{"threadId":"` + id + `","itemId":"injected-item","questions":[{"id":"q1","question":"proceed?"}]}`)),
-			}
-			first.Codex().Receive(ask)
+			node.readAssistant(first, strings.NewReader(`{"id":"injected-ask","method":"item/tool/requestUserInput","params":{"threadId":"`+id+
+				`","itemId":"injected-item","questions":[{"id":"q1","question":"proceed?"}]}}`+"\n"))
 		}}, "", 0)
 		raw, err := nodeCall(t, node, "assistant.send", map[string]any{
 			"launcher": "codex", "cwd": cwd, "text": "initial turn", "supervision_instructions": "",

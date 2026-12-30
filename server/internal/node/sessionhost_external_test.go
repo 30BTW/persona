@@ -95,7 +95,7 @@ func TestExternalAdapterStateRoundTripsAndRefusesOthers(t *testing.T) {
 // An external adapter conversation is handed over only with the target it was started on, and restored only by the
 // runtime of the same adapter.
 func TestExternalRunnerRefusesWithoutItsTarget(t *testing.T) {
-	if _, err := (externalRunner{}).handOff(t.TempDir(), testProc(agentexec.ProcessStart{ID: "external-no-target"}), 0, nil); err == nil {
+	if _, err := (externalRunner{}).handOff(t.TempDir(), testProc(agentexec.ProcessStart{ID: "external-no-target"}), 0); err == nil {
 		t.Fatal("handed over without a recorded target")
 	}
 	record, _ := json.Marshal(runnerRecord{Conv: "c1", Launcher: proto.ExternalLauncherName("acme", "fast")})
@@ -112,24 +112,21 @@ func TestExternalRunnerRefusesWithoutItsTarget(t *testing.T) {
 
 func TestStartExternalHostedRefusesAnUnknownAdapter(t *testing.T) {
 	n := &Node{}
-	err := n.startExternalHosted(t.Context(), nodeassistant.NewRunner("c1", "", nil), "c1", proto.ExternalLauncherName("acme", "fast"),
-		exec.Command("/bin/true"))
+	_, err := n.hostExternal(t.Context(), nodeassistant.NewRunner("c1", "", nil), "c1", proto.ExternalLauncherName("acme", "fast"))
 	var wire *rpc.Error
 	if !errors.As(err, &wire) || wire.Code != "adapter_unavailable" {
-		t.Fatalf("startExternalHosted = %v, want adapter_unavailable", err)
+		t.Fatalf("hostExternal = %v, want adapter_unavailable", err)
 	}
 }
 
-// Until the conversation is live, a cancelled startup kills what it launched; a launch after the cancellation never
-// runs; once detached, the end of the RPC that started it kills nothing.
+// Until the conversation is live, a cancelled startup kills what it launched, at once when the cancellation came while it
+// started; once detached, the end of the RPC that started it kills nothing.
 func TestExternalStartupLaunchKillsOnlyUntilDetached(t *testing.T) {
 	n := &Node{}
 	ctx, done := n.beginExternalStartup(t.Context(), "c1")
 	startup := externalStartupOf(ctx)
-	var started, killed int
-	if err := startup.launch(func() error { started++; return nil }, func() { killed++ }); err != nil {
-		t.Fatal(err)
-	}
+	var killed int
+	startup.launched(func() { killed++ })
 	if !n.externalStarts.has("c1") {
 		t.Fatal("the startup is not pending")
 	}
@@ -139,11 +136,12 @@ func TestExternalStartupLaunchKillsOnlyUntilDetached(t *testing.T) {
 		defer startup.mu.Unlock()
 		return startup.kill == nil
 	})
-	if started != 1 || killed != 1 {
-		t.Fatalf("started %d killed %d", started, killed)
+	if killed != 1 {
+		t.Fatalf("killed %d", killed)
 	}
-	if err := startup.launch(func() error { started++; return nil }, func() { killed++ }); err == nil || started != 1 {
-		t.Fatalf("launch after the cancellation = %v, started %d", err, started)
+	startup.launched(func() { killed++ })
+	if err := finishExternalStartup(ctx); err == nil || killed != 2 {
+		t.Fatalf("started across the cancellation = %v, killed %d", err, killed)
 	}
 	done()
 	if n.externalStarts.has("c1") {
@@ -153,26 +151,13 @@ func TestExternalStartupLaunchKillsOnlyUntilDetached(t *testing.T) {
 	ctx, done = n.beginExternalStartup(t.Context(), "c2")
 	startup = externalStartupOf(ctx)
 	killed = 0
-	if err := startup.launch(func() error { return nil }, func() { killed++ }); err != nil {
-		t.Fatal(err)
-	}
+	startup.launched(func() { killed++ })
 	if err := finishExternalStartup(ctx); err != nil {
 		t.Fatal(err)
 	}
 	done()
 	if killed != 0 {
 		t.Fatal("a detached adapter was killed with its startup")
-	}
-
-	ctx, done = n.beginExternalStartup(t.Context(), "c3")
-	startup = externalStartupOf(ctx)
-	failed := errors.New("no such adapter command")
-	if err := startup.launch(func() error { return failed }, func() { killed++ }); !errors.Is(err, failed) {
-		t.Fatalf("launch = %v", err)
-	}
-	done()
-	if killed != 0 {
-		t.Fatal("killed an adapter that never started")
 	}
 }
 

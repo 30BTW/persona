@@ -8,7 +8,7 @@ import (
 )
 
 // RunnerStreams carries a hosted CLI's stdout and stderr from the runner's
-// event reader to the node's line readers (readAssistant, watchAssistantStderr)
+// event reader to the node's line readers (Process.Read, watchAssistantStderr)
 // and knows how far they applied the runner's sequence. Each output event is
 // handed over whole and the writer waits until its reader has taken it, as
 // io.Pipe does. An event counts as applied only once its reader comes back for

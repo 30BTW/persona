@@ -260,8 +260,7 @@ func TestAssistantLarkReconnectFailsClosedUntilRefresh(t *testing.T) {
 	first := newScriptHub(t, func(context.Context, proto.Interaction) (any, error) {
 		return proto.Resolution{Allow: boolp(true)}, nil
 	}, notifyOK)
-	keeper := newAssistantKeeper()
-	first.n.keeperState = keeper
+	keeper := residentOf(first.n)
 	setScriptLark(first, gateRefreshConfig("/old", "allow"), nil)
 	_ = first.n.assistantLark(context.Background())
 	first.n.handOverAssistants()
@@ -269,8 +268,8 @@ func TestAssistantLarkReconnectFailsClosedUntilRefresh(t *testing.T) {
 	next := newScriptHub(t, func(context.Context, proto.Interaction) (any, error) {
 		return proto.Resolution{Allow: boolp(true)}, nil
 	}, notifyOK)
-	next.n.keeperState = keeper
-	keeper.adopt(next.n)
+	keeper.joins(next.n)
+	next.n.takeOverAssistants()
 	setScriptLark(next, gateRefreshConfig("/new", "allow"), func(context.Context, proto.AssistantLark) (proto.AssistantLark, error) {
 		return proto.AssistantLark{}, errors.New("reconnect refresh unavailable")
 	})

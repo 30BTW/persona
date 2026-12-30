@@ -955,7 +955,7 @@ func (n *Node) reviewOwner() *Node {
 }
 
 func (n *Node) askCodexReview(ctx context.Context, ix proto.Interaction) proto.Resolution {
-	res, ok, err := nodeassistant.AskResumableWith(ctx, ix, n.keeper() != nil, time.Until(ix.ExpiresAt), nodeclient.ResumeRetry, time.Now,
+	res, ok, err := nodeassistant.AskResumableWith(ctx, ix, n.handsOn != nil, time.Until(ix.ExpiresAt), nodeclient.ResumeRetry, time.Now,
 		func(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool, error) {
 			if owner := n.reviewOwner(); owner != nil {
 				return owner.askOnce(ctx, ix)

@@ -430,18 +430,18 @@ func TestExternalMergeCatalogRevisionKeepsActualProcess(t *testing.T) {
 	id, cwd := execution.External.SessionID, t.TempDir()
 	p := externalMergeStart(t, f, launcher, cwd, execution)
 	state, _ := f.n.state.get(id)
-	keeper := newAssistantKeeper()
-	f.n.keeperState = keeper
+	keeper := residentOf(f.n)
 	f.n.handOverAssistants()
 	f.n.external.Close()
-	t.Cleanup(keeper.stopAll)
+	t.Cleanup(keeper.end)
 	binding := *execution.External
 	binding.Revision = "sha256:" + strings.Repeat("2", 64)
 	execution.External = &binding
 	update(binding.Revision)
 
 	next := codexTestNode(t)
-	next.home, next.dir, next.bin, next.keeperState = f.n.home, f.n.dir, f.n.bin, keeper
+	next.home, next.dir, next.bin = f.n.home, f.n.dir, f.n.bin
+	keeper.joins(next)
 	next.state.put(id, state)
 	g := &cliFixture{n: next, fh: withFakeHub(t, next), dir: f.dir}
 	externalMergeModelReply(g, launcher, execution)
@@ -452,7 +452,7 @@ func TestExternalMergeCatalogRevisionKeepsActualProcess(t *testing.T) {
 	}
 	t.Cleanup(next.external.Close)
 	t.Cleanup(func() { next.stopAssistant(id) })
-	if adopted := keeper.adopt(next); len(adopted) != 1 || adopted[0] != p {
+	if adopted := next.takeOverAssistants(); len(adopted) != 1 || adopted[0] != p {
 		t.Fatal("resident handover lost the native external process")
 	}
 	resolved, current := next.assistantModel(context.Background(), id)

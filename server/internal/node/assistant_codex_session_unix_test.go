@@ -18,7 +18,7 @@ func TestCodexAssistantOwnSessionAndGroupCleanup(t *testing.T) {
 	r.n.mu.Lock()
 	r.n.modes, r.n.metas, r.n.bgScans = map[string]sessionModes{}, map[string]quickMeta{}, map[string]*bgScan{}
 	r.n.mu.Unlock()
-	p, err := r.n.spawnCodex("", cwd, "codex", false, false)
+	p, err := r.n.spawnCodex(cwd, "codex", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}

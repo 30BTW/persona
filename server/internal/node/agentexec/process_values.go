@@ -209,6 +209,28 @@ type CodexMessage struct {
 	Error  *nodeproto.CodexError `json:"error"`
 }
 
+// CodexAsk is one request of the app-server's own (an approval, a question) the node has not answered yet, as a
+// handover carries it.
+type CodexAsk struct {
+	ID        CodexRequestID `json:"id"`
+	Method    string         `json:"method"`
+	Params    CodexPayload   `json:"params,omitempty"`
+	ExpiresAt time.Time      `json:"expires_at"`
+}
+
+// SpareNeed is what a conversation about to start needs of a process kept warm for it. A warm one was started for an
+// ordinary conversation, with the built-in tools and memory of one.
+type SpareNeed struct {
+	Launcher, Cwd string
+	Fingerprint   string // of its execution on the process's launcher
+	WritePolicy   proto.AssistantWriteBoundary
+	SameProfile   bool // Claude Code: the process runs in its configuration directory
+	MCPRevision   string
+	Categories    CategoriesState
+	// ToolSearchRefused: the process's endpoint refused tool search since it started (#10365).
+	ToolSearchRefused bool
+}
+
 // ControlRequestID names a control request the node sent Claude Code.
 type ControlRequestID string
 

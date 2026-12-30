@@ -9,9 +9,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"log"
-	"os"
 	"path/filepath"
 	"time"
 
@@ -85,25 +82,6 @@ func AwaitList(done <-chan struct{}, wait time.Duration) bool {
 	case <-t.C:
 		return false
 	}
-}
-
-// StopUnread records the first stdout-read error under the process
-// lock and stops a process whose output the node can no longer read (a line
-// longer than the scanner's buffer: a big image or tool result). Nobody drains
-// its stdout any more, so it would block on its next write and never exit,
-// leaving its conversation busy for good; stopped, its exit watcher cleans up.
-// os.ErrClosed is the pipe closed by cmd.Wait: the process has already exited.
-func (p *Process) StopUnread(logger *log.Logger, name string, err error) {
-	if err == nil || errors.Is(err, os.ErrClosed) {
-		return
-	}
-	logger.Printf("assistant %s: stdout read: %v", name, err)
-	p.mu.Lock()
-	if p.unreadErr == nil {
-		p.unreadErr = err
-	}
-	p.mu.Unlock()
-	p.Stop()
 }
 
 // StoredCwd relocates a stored conversation directory that no longer exists

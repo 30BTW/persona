@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,18 +25,10 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/turnresume"
-	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-)
-
-const assistantShellReady = "__PERSONA_ASSISTANT_SHELL_READY__"
-
-// An assistant process that exits within assistantEarlyExit of starting failed to start: its last assistantStderrTail
-// stderr lines go to the log.
-const (
-	assistantGroupSweep = time.Second
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // assistantStartWait: how long a send that started a fresh process waits for its first output before answering. A
@@ -97,8 +87,8 @@ func assistantStartupRefusal(err error) error {
 	return host.Mark(refusal(assistantwire.CodeAssistantStartFailed, err.Error(), data), err)
 }
 
-// spawnAssistant starts the conversation's process for its launcher's agent: claude -p (spawnClaude) or codex
-// app-server (spawnCodex). A new Codex conversation (id "") gets its id from Codex.
+// spawnAssistant starts the conversation's process for its launcher's agent: claude -p (startClaude) or codex
+// app-server (spawnAssistantAppServer). A new Codex conversation (id "") gets its id from Codex.
 func (n *Node) spawnAssistant(id, cwd, launcher string, resume, spare bool, options ...modelExecution) (*nodeassistant.Process, error) {
 	return n.spawnAssistantWith(id, cwd, launcher, resume, spare, spawnRound{}, options...)
 }
@@ -137,15 +127,13 @@ func (n *Node) spawnAssistantWith(id, cwd, launcher string, resume, spare bool, 
 		// Refuse instead of falling through to the Claude spawner, which would start the wrong agent on this id.
 		return nil, unsupportedAgentTypeError(traexAgent)
 	}
-	if rt, ok := runnerRuntimes[agent].(codexRunner); ok {
-		// Codex runs its app-server through its runtime adapter, hosted in a runner with runner hosting on
-		// (sessionhost_codex.go).
-		return rt.spawn(n, id, cwd, launcher, resume, spare, "", options...)
+	if _, ok := runnerRuntimes[agent].(codexRunner); ok {
+		return n.spawnAssistantAppServer(agent, id, cwd, launcher, resume, spare, "", options...)
 	}
 	if id == "" {
 		id = newUUID()
 	}
-	return n.spawnClaudeWith(id, cwd, launcher, resume, spare, round, options...)
+	return n.startClaude(runtime.GOOS, id, cwd, launcher, resume, spare, round, options...)
 }
 
 // visitorMCPAndTools returns the isolated MCP and tool flags for a visitor-tree conversation: Persona's MCP server
@@ -219,9 +207,9 @@ func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, arg
 	} else {
 		prefix += "unset CLAUDE_CODE_EFFORT_LEVEL; "
 	}
-	argv := append([]string{shell, shellFlag(shell), prefix + `echo ` + assistantShellReady + `; ` + command + ` "$@"`, "persona"}, args...)
+	argv := append([]string{shell, shellFlag(shell), prefix + `echo ` + nodeassistant.ShellReadyLine + `; ` + command + ` "$@"`, "persona"}, args...)
 	if runtime.GOOS == "windows" {
-		argv = shellCLICommand(context.Background(), shell, prefix+"[Console]::Out.WriteLine("+powerShellQuote(assistantShellReady)+"); "+command, args).Args
+		argv = shellCLICommand(context.Background(), shell, prefix+"[Console]::Out.WriteLine("+powerShellQuote(nodeassistant.ShellReadyLine)+"); "+command, args).Args
 	}
 	if _, managed := n.managed.Launcher(launcher); !managed {
 		base := env
@@ -235,15 +223,8 @@ func (n *Node) assistantCLICommand(shell, launcher, cwd string, itself bool, arg
 	return cmd
 }
 
-func (n *Node) spawnClaude(id, cwd, launcher string, resume, spare bool, options ...modelExecution) (*nodeassistant.Process, error) {
-	return n.spawnClaudeWith(id, cwd, launcher, resume, spare, spawnRound{}, options...)
-}
-
-func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, round spawnRound, options ...modelExecution) (*nodeassistant.Process, error) {
-	return n.spawnClaudeWithOS(runtime.GOOS, id, cwd, launcher, resume, spare, round, options...)
-}
-
-func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare bool, round spawnRound, options ...modelExecution) (*nodeassistant.Process, error) {
+// startClaude prepares a Claude Code process for goos and has the conversation's owner run it.
+func (n *Node) startClaude(goos, id, cwd, launcher string, resume, spare bool, round spawnRound, options ...modelExecution) (*nodeassistant.Process, error) {
 	if goos == "windows" {
 		home, _ := os.UserHomeDir()
 		cwd = claudeHomeStartDirectory(goos, "claude", cwd, home, n.assistantDirOf(".persona/assistant"))
@@ -493,7 +474,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	cleanupMCP := func() {}
 	cleanupAdapter := func() {}
 	started := false
-	defer func() {
+	defer func() { // from its start on the process lets go of them (CleanUp)
 		if !started {
 			cleanupMCP()
 			cleanupAdapter()
@@ -568,32 +549,6 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	}
 	cmd.SysProcAttr = osproc.GroupAttr() // so stop() can kill the whole group
 	msysCmdLine(cmd)
-	var stdin io.WriteCloser
-	var stdout, stderr io.ReadCloser
-	if runner != nil {
-		ctx, cancel := context.WithTimeout(startCtx, 30*time.Second)
-		if proto.IsExternalLauncher(launcher) {
-			// Its own runtime (external:<adapter id>), handed over with its adapter's target (sessionhost_external.go).
-			err = n.startExternalHosted(ctx, runner, id, launcher, cmd)
-		} else {
-			err = runner.Start(ctx, noderunner.CommandSpec(cmd))
-		}
-		cancel()
-		if err != nil {
-			if proto.IsExternalLauncher(launcher) {
-				return nil, externalAdapterError(startCtx, err)
-			}
-			// As a direct start said it, with why the runner could not start the child (noderunner Launch).
-			return nil, fmt.Errorf("start %s: %w", launcher, err)
-		}
-		stdin, stdout, stderr = runner, runner.Stdout(), runner.Stderr()
-		cmd.Process, _ = os.FindProcess(runner.Meta().ChildPID)
-	}
-	started = true
-	if tuiLine != nil {
-		// The bridge reads its spec before anything else; one that cannot take it is a start that failed (awaitStart).
-		_, _ = stdin.Write(tuiLine)
-	}
 	processExecution := execution
 	processExecution.StartupContext = nil // a live or resident process must never keep the completed RPC's context
 	processExecution.Visitor = visitor
@@ -611,8 +566,15 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	if tui {
 		mode, effort = tuiMode, tuiEffort // its start flags: nothing to set by control request (syncAssistantModes)
 	}
-	p := nodeassistant.NewProcess(agentexec.ProcessStart{ID: agentexec.SessionID(id), Agent: "claude", Launcher: launcher, Cwd: cwd, Cmd: cmd, Stdin: stdin, PIDStart: assistantPIDStart(cmd),
-		Born: time.Now(), LastActive: time.Now(), Mode: mode, Effort: effort, CanBypass: startMode == proto.ModeBypass, FixedEffort: fixedEffort,
+	effects := assistantClaudeStart{n: n, spare: spare, isolated: isolated, router: router, main: execution.IsMain, inbox: execution.Origin == originInbox}
+	if proto.IsExternalLauncher(launcher) {
+		// Its own runtime (external:<adapter id>), handed over with its adapter's target.
+		if effects.external, err = n.hostExternal(startCtx, runner, id, launcher); err != nil {
+			return nil, externalAdapterError(startCtx, err)
+		}
+	}
+	launch := nodeassistant.NewLaunch(agentexec.ProcessStart{Agent: "claude", Cmd: cmd,
+		Mode: mode, Effort: effort, CanBypass: startMode == proto.ModeBypass, FixedEffort: fixedEffort,
 		Fingerprint: n.executionFingerprint(launcher, processExecution), ProcKey: procKey, CatalogDigest: catalog, MCPRevision: mounts.Revision,
 		NoAskSkills: noAskSkills, NoAsk: noAsk, WritePolicy: writePolicy,
 		Categories: categories.Value, CategoriesKnown: categories.Known, CategoriesFile: categoriesFile,
@@ -620,81 +582,90 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 		CompactIdleAt: compaction.idle(), DeclaredWindow: compaction.declared(), Endpoint: compaction.endpoint,
 		ToolSearchEnv: toolSearch.env, ToolSearchOff: toolSearch.forceOff,
 		Round: round.anchor != "" && !round.rewind, RequireInit: round.anchor != "", ToolSet: round.toolSet,
-		TUI: tui, TUINote: tuiNote, PromptSuggestions: promptSuggestions, InputJournal: inputJournal, InputLaunch: inputLaunch, ControlWait: n.controlWait, StartupWait: n.startupWait}, agentexec.ProcessRun{}, processExecution.Execution, processExecution.opening)
-	p.WatchedOn(runner, cacheProxy, false)
-	startedCacheProxy = true
-	if cacheProxy != nil && !visitor && !router {
-		n.cacheWarmPool().Put(id, cacheProxy, launcher, processExecution.Execution, n.executionFingerprint(launcher, modelExecution{}))
-	}
-	if !guest && !execution.TurnResumeToolsDisabled && !tui && !proto.IsExternalLauncher(launcher) {
-		p.AwaitsTools(n.logf)
-	}
-	local, isLocal := n.managed.Launcher(launcher)
-	isLocal = isLocal && local.Local && !tui
-	if isLocal && !resume {
-		p.OwesFirstTurn(n.localFirstTurnOf(startCtx, launcher, configDir))
-	}
-	n.bindOwner(p)
-	p.Lives()
-	if !spare {
-		n.publishSession(p)
-		if !isolated { // so a node started afresh still knows a protected main one (write_boundary_starts.go)
-			n.recordWriteBoundaryStart(id, execution.IsMain, execution.Origin == originInbox, writePolicy)
+		TUI: tui, TUINote: tuiNote, PromptSuggestions: promptSuggestions, InputJournal: inputJournal, InputLaunch: inputLaunch, ControlWait: n.controlWait, StartupWait: n.startupWait},
+		processExecution.Execution, processExecution.opening, runner, effects).Resumes(resume).Through(cacheProxy).Says(tuiLine).
+		Holds(cleanupMCP, cleanupAdapter, releaseGates)
+	if local, managed := n.managed.Launcher(launcher); managed && local.Local && !tui {
+		var dir, note string
+		if !resume {
+			dir, note = n.localFirstTurnOf(startCtx, launcher, configDir)
 		}
+		launch.AsksLocal(localAnswerWait, dir, note)
 	}
-	stderrLogger := n.logger
-	if runner != nil {
-		stderrLogger = log.New(io.Discard, "", 0)
+	p, err := n.startPrepared(startCtx, id, cwd, launcher, launch)
+	started, startedCacheProxy = p != nil, p != nil
+	if err == nil {
+		return p, nil
 	}
-	go p.WatchStderr(stderrLogger, stderr)
-	go n.readAssistant(p, stdout)
-	go n.watchClaudeExit(p, cmd, cacheProxy, cleanupMCP, cleanupAdapter, releaseGates)
-	if proto.IsExternalLauncher(launcher) {
-		if err := p.ConfirmExternalInitialize(startCtx, 5*time.Second,
-			externalAdapterGroupSweep+externalAdapterPipeGrace,
-			func(err error) error { return externalAdapterError(startCtx, err) }, n.logger); err != nil {
-			return nil, err
-		}
+	if p == nil && proto.IsExternalLauncher(launcher) {
+		err = externalAdapterError(startCtx, err)
 	}
-	if isLocal {
-		if err := n.awaitLocalLauncher(startCtx, p, resume); err != nil {
-			return nil, err
-		}
-	}
-	return p, nil
+	return nil, err
 }
 
-// watchClaudeExit waits for a Claude process (direct or runner-hosted, started here or adopted from an earlier node
-// process) to end and takes it out of the node's tables, then releases what its start held.
-func (n *Node) watchClaudeExit(p *nodeassistant.Process, cmd *exec.Cmd, cacheProxy nodeassistant.WarmProxy, cleanupMCP, cleanupAdapter, releaseGates func()) {
-	defer p.ExitHandled()
-	id, launcher, runner := p.ID(), p.StartedWith().Launcher, p.RunnerProc()
-	var waitErr error
-	if runner != nil {
-		waitErr = runner.Wait()
-	} else {
-		waitErr = cmd.Wait()
+// startPrepared has the owner run a prepared start of conversation id, "" for one its CLI is still to name. The process
+// comes with an error too when it ran and the start failed all the same.
+func (n *Node) startPrepared(ctx context.Context, id, cwd, launcher string, launch *nodeassistant.Launch) (*nodeassistant.Process, error) {
+	target, _, err := n.resolveAssistant(ctx, id, nodeassistant.Input{})
+	if err != nil {
+		return nil, err
 	}
-	// Out of the tables before anything slower: the pid is free for the system to reuse from here on.
-	// A retry that recycles its tripped proxy is already taking over this turn.
-	owner, wasSpare, recovery := n.detachReaped(p, id, "", func() bool { return !p.Stopped() || !p.CacheWarmTripped() })
-	if cacheProxy != nil {
-		cacheProxy.CloseListener()
-	}
-	if proto.IsExternalLauncher(launcher) {
-		if !osproc.SweepGroup(cmd.Process.Pid, externalAdapterGroupSweep) {
-			n.logger.Printf("assistant %s: external process group cleanup budget exhausted", short(id))
+	plan := agentexec.LaunchPlan{LaunchRequest: agentexec.LaunchRequest{Purpose: agentexec.HostedAssistant, Launcher: proto.Launcher{Name: launcher}}}
+	was := target.Ref()
+	_, err = target.Start(ctx, plan, agentexec.StartParams{SessionID: wireids.SessionID(id), Dir: cwd}, launch)
+	if err != nil && target.Ref() == was {
+		if !proto.IsExternalLauncher(launcher) { // with why the runner could not start the child (noderunner Launch)
+			err = fmt.Errorf("start %s: %w", launcher, err)
 		}
-	} else if runner == nil && p.Stopped() {
-		osproc.SweepGroup(cmd.Process.Pid, assistantGroupSweep)
+		return nil, err
 	}
-	cleanupMCP()
-	cleanupAdapter()
-	releaseGates()
-	nodeassistant.RemoveCategoriesFile(p.StartedWith().CategoriesFile)
-	p.Ended()
-	n.retireAuthority(true, p, false) // kept by a handover while its group was being swept
-	if wasSpare {
+	return target.Ref().Process(), err
+}
+
+// assistantClaudeStart is what a start of Claude Code changes on n outside its process.
+type assistantClaudeStart struct {
+	n                                    *Node
+	spare, isolated, router, main, inbox bool
+	external                             *externalHosting // nil for no external adapter
+}
+
+func (s assistantClaudeStart) Launched(id string, r *nodeassistant.Runner) {
+	if s.external != nil {
+		s.external.launched(id, r)
+	}
+}
+
+func (s assistantClaudeStart) Installed(p *nodeassistant.Process) {
+	n, id, launcher := s.n, p.ID(), p.StartedWith().Launcher
+	if !p.StartedWith().Visitor && !s.router {
+		p.KeepsWarm(n.cacheWarmPool(), n.executionFingerprint(launcher, modelExecution{}))
+	}
+	n.seat().Connects(p)
+	p.Lives()
+	if s.spare {
+		return
+	}
+	n.publishSession(p)
+	if !s.isolated { // so a node started afresh still knows a protected main one (write_boundary_starts.go)
+		n.recordWriteBoundaryStart(id, s.main, s.inbox, p.StartedWith().WritePolicy)
+	}
+}
+
+// Claude Code opens no thread: its conversation has an id before it starts.
+func (assistantClaudeStart) OpenThread(*nodeassistant.Process) error { return nil }
+func (assistantClaudeStart) ThreadOpened(*nodeassistant.Process)     {}
+
+var _ nodeassistant.ProcessEvents = (*Node)(nil)
+
+// AssistantExited takes a process that ended, started here or adopted from an earlier node process, out of the node's
+// tables, has it let go of what its start held, and says so to everyone.
+func (n *Node) AssistantExited(p *nodeassistant.Process, waitErr error) {
+	// Out of the tables before anything slower: the pid is free for the system to reuse from here on.
+	id, _ := nodeassistant.ExitSnapshot(p) // "": its start says itself that it failed
+	owner, wasSpare, recovery := n.detachReaped(p)
+	p.CleanUp()
+	n.seat().Forget(p, false) // kept by a handover while its group was being swept
+	if wasSpare || id == "" {
 		return
 	}
 	if recovery != nil {
@@ -744,12 +715,3 @@ func (n *Node) localFirstTurnOf(ctx context.Context, launcher, configDir string)
 	return dir, i18n.T(i18n.From(ctx), "node-assistant-start.local_config_dir",
 		i18n.Args{"launcher": launcher, "dir": dir})
 }
-
-// awaitLocalLauncher checks a local launcher's program answers initialize
-// before the first message; see node/assistant.AwaitLocalLauncher.
-func (n *Node) awaitLocalLauncher(ctx context.Context, p *nodeassistant.Process, resume bool) error {
-	return p.AwaitLocalLauncher(ctx, localAnswerWait, assistantStopWait, resume, n.logger)
-}
-
-// assistantStopWait bounds the wait for a stopped process to be reaped: stop gives a shell this long before SIGKILL.
-const assistantStopWait = 7 * time.Second

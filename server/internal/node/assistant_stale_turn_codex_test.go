@@ -25,10 +25,9 @@ func staleCodexNode(t *testing.T, quiet time.Duration, started ...func(*procNow)
 	t.Helper()
 	n := assistantNode(t)
 	p := procNow{ProcessStart: agentexec.ProcessStart{ID: "codex-stale-1", Agent: "codex", Stdin: &frameSink{}, Born: time.Now().Add(-quiet)}, ProcessRun: agentexec.ProcessRun{Busy: true}}.proc(started...)
-	n.bindOwner(p)
-	c, _ := n.newCodexConn(p, agentexec.CodexLink{Thread: p.ID(), Turn: "turn-1"}, nil)
+	n.seat().Connects(p)
+	c := nodeassistant.NewCodexConn(p, agentexec.CodexLink{Thread: p.ID(), Turn: "turn-1"}, nil)
 	redirectFrames(p, func([]byte) error { return errors.New("wedged pipe") })
-	t.Cleanup(func() { forgetCodexLedger(c) })
 	n.processes.Register(p.ID(), "", p)
 	return n, p, c
 }
@@ -427,7 +426,7 @@ func TestCodexStaleTurnRecycleChecksOriginalProcess(t *testing.T) {
 }
 
 func TestCodexReceiveUpdatesLastOutOnlyForCurrentMainTurn(t *testing.T) {
-	_, p, c := staleCodexNode(t, 20*time.Minute)
+	n, p, c := staleCodexNode(t, 20*time.Minute)
 	beforeOut := p.LastOut()
 
 	// Pure JSON-RPC reply frame (Method == "") must NOT advance p.lastOut.
@@ -465,12 +464,12 @@ func TestCodexReceiveUpdatesLastOutOnlyForCurrentMainTurn(t *testing.T) {
 				t.Fatal(err)
 			}
 			beforeOut := p.LastOut()
-			c.Receive(agentexec.CodexMessage{Method: "item/reasoning/textDelta", Params: params})
+			n.readAssistant(p, strings.NewReader(`{"method":"item/reasoning/textDelta","params":`+string(params)+"}\n"))
 			if changed := p.LastOut() != beforeOut; changed != test.advances {
 				t.Fatalf("notification advanced last output = %t, want %t", changed, test.advances)
 			}
 			beforeOut = p.LastOut()
-			c.Receive(agentexec.CodexMessage{ID: agentexec.CodexRequestID(json.RawMessage(`7`)), Method: "item/unknown/request", Params: params}) // refused at once, nobody is asked
+			n.readAssistant(p, strings.NewReader(`{"id":7,"method":"item/unknown/request","params":`+string(params)+"}\n")) // refused at once, nobody is asked
 			if changed := p.LastOut() != beforeOut; changed != test.advances {
 				t.Fatalf("request advanced last output = %t, want %t", changed, test.advances)
 			}

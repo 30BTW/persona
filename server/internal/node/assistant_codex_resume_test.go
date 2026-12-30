@@ -71,15 +71,14 @@ func TestCodexApprovalSurvivesReconnect(t *testing.T) {
 			}
 			t.Run(kind+"/"+name, func(t *testing.T) {
 				a, b := codexTestNode(t), codexTestNode(t)
-				k := newAssistantKeeper()
-				a.keeperState = k
-				b.keeperState = k
+				k := residentOf(a)
+				k.joins(b)
 				a.setPolicy(olCfg(), time.Now().Add(time.Hour))
 				// Default mode: Full access would let the connector send through without a card (#25228).
 				a.noteModes(testThread, "default", "")
 				p := keptProc(t, a, testThread, "codex")
-				a.bindOwner(p)
-				c := nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "key"}, nil, nil, nil)
+				a.seat().Connects(p)
+				c := nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "key"}, nil)
 				first, _, disconnect := approvalPeer(t, a)
 				second, answer, _ := approvalPeer(t, b)
 				done := make(chan any, 1)
@@ -98,7 +97,7 @@ func TestCodexApprovalSurvivesReconnect(t *testing.T) {
 				}
 				disconnect()
 				a.handOverAssistants()
-				k.adopt(b)
+				b.takeOverAssistants()
 				resumed := receiveApproval(t, second)
 				if resumed.ID != original.ID || !resumed.ExpiresAt.Equal(original.ExpiresAt) {
 					t.Fatal("reconnect replaced the approval or extended its expiry")
@@ -134,10 +133,10 @@ func TestCodexDisconnectedApprovalStopsWaiting(t *testing.T) {
 	for _, reason := range []string{"stop", "expiry", "reconnect-timeout"} {
 		t.Run(reason, func(t *testing.T) {
 			n := codexTestNode(t)
-			n.keeperState = newAssistantKeeper()
+			residentOf(n)
 			p := testProc(agentexec.ProcessStart{})
-			n.bindOwner(p)
-			c := nodeassistant.NewCodexConn(p, agentexec.CodexLink{}, nil, nil, nil)
+			n.seat().Connects(p)
+			c := nodeassistant.NewCodexConn(p, agentexec.CodexLink{}, nil)
 			asked, _, disconnect := approvalPeer(t, n)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -168,13 +167,12 @@ func TestCodexDisconnectedApprovalStopsWaiting(t *testing.T) {
 
 func TestCodexReportsToAdoptedNode(t *testing.T) {
 	a, b := codexTestNode(t), codexTestNode(t)
-	k := newAssistantKeeper()
-	a.keeperState, b.keeperState = k, k
+	residentOf(a, b)
 	oldHub, newHub := withFakeHub(t, a), withFakeHub(t, b)
 	p, c, _ := newFakeCodex(t, a, t.TempDir(), func(s *procNow) { s.ID = testThread })
 	a.publishSession(p)
 	a.handOverAssistants()
-	k.adopt(b)
+	b.takeOverAssistants()
 	a.codexNotified(c, "item/agentMessage/delta", json.RawMessage(`{"delta":"continued"}`))
 	waitFor(t, "delta on new connection", func() bool {
 		newHub.mu.Lock()

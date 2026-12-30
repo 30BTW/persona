@@ -1125,12 +1125,14 @@ func (s *stateFile) forgetToldTasks(id string, told []string) {
 // commitAssistantTasks is the only way a process's list reaches its record: commit applies once, on the connection p is on
 // (n while none is bound). persistMu comes before every lock the commit takes and is the only one held as the record is
 // written, so lists reach the hub in the order they were committed.
-func (n *Node) commitAssistantTasks(p *nodeassistant.Process, commit taskCommit) {
+func (n *Node) commitAssistantTasks(p *nodeassistant.Process, change nodeassistant.TaskChange) {
 	for here := false; !here; {
 		o := ownerOf(p, n)
 		o.state.persistMu.Lock()
 		_, recorded := o.state.get(p.ID())
-		tasks, save, applied := o.applyTaskCommit(p, n, commit, recorded)
+		o.mu.Lock()
+		tasks, save, applied := o.seat().ChangeTasks(p, change, recorded, o.assistantState.recoveryClosed)
+		o.mu.Unlock()
 		if here = applied; save {
 			o.state.setAssistantTasksPersistLocked(launchOf(p, p.ID()), tasks)
 		}

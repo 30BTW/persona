@@ -1,7 +1,6 @@
 package resident
 
 import (
-	"sync"
 	"sync/atomic"
 
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
@@ -102,11 +101,11 @@ func (r *Router[C]) Release() bool {
 // reconnect/no-handoff contract is testable in isolation.
 //
 // Lock contract: Sessions is a typed collection, not a lock of its own. Every
-// access is serialized by the Resident session lock the node assembly holds
-// (assistantKeeper.mu, documented in assistant_keep.go). Compound
+// access is serialized by the Resident session lock its owner holds
+// (assistant.Resident.mu). Compound
 // claim/check/delete sections take that lock once and call several methods
 // without releasing it, so the table and the keeper's other cross-connection
-// state (stoppedTasks, fallbacks, policy) change atomically. The resident
+// state (stopped, holds, policy) change atomically. The resident
 // package tests serialize access with their own mutex to exercise the same
 // contract.
 //
@@ -126,15 +125,6 @@ func NewSessions[P comparable]() *Sessions[P] {
 // Set records p for id. Caller holds the Resident session lock.
 func (s *Sessions[P]) Set(id string, p P) { s.m[id] = p }
 
-// StoreLocked locks mu, records p, and unlocks it: the single-write fast path
-// for a birth/restore that does not join a compound section. Compound claim/check
-// sections still lock the owner's mutex once and call Set directly.
-func (s *Sessions[P]) StoreLocked(mu sync.Locker, id string, p P) {
-	mu.Lock()
-	s.Set(id, p)
-	mu.Unlock()
-}
-
 // Ensure records p for id only when id is absent or holds another entry. It is
 // an idempotent back-fill for a process the caller already knows is current.
 // Caller holds the Resident session lock.
@@ -153,9 +143,6 @@ func (s *Sessions[P]) Get(id string) (P, bool) {
 // Has reports whether id currently holds exactly p (identity comparison).
 // Caller holds the Resident session lock.
 func (s *Sessions[P]) Has(id string, p P) bool { return s.m[id] == p }
-
-// Present reports whether id has any entry. Caller holds the Resident lock.
-func (s *Sessions[P]) Present(id string) bool { _, ok := s.m[id]; return ok }
 
 // Delete removes id. Caller holds the Resident session lock.
 func (s *Sessions[P]) Delete(id string) { delete(s.m, id) }

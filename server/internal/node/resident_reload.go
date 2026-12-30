@@ -284,7 +284,7 @@ func (r *ResidentReload) Resume() {
 // Prepare is the pre-execution step of a resident reload or update. It waits, bounded by the handoff grace, for
 // admitted RPCs to finish so the replacement does not switch the process image mid-RPC, then pauses admission so new
 // work gets node_restarting during the exec gap. It never waits for an answering turn or a background task: every
-// session runs in a detached session host and the exit handover (ArmRunnerHandover plus assistantKeeper.stopAll)
+// session runs in a detached session host and the exit handover (ArmRunnerHandover plus residentShare.end)
 // hands busy conversations to the replacement mid-turn. Conversations this process still owns directly (no runner
 // or not handover-capable) are stopped here as before; runner-hosted, registered sessions are left for the exit
 // handover. A pre-transfer headless pause (SetHeadlessPaused) stays in force until the manager clears it.
@@ -356,10 +356,10 @@ func (r *ResidentReload) Prepare(ctx context.Context) error {
 	nodeassistant.EachLive(func(p *nodeassistant.Process) bool {
 		registered := registeredAssistant(p)
 		if registered && handoverCapable(p) {
-			return true // handed to the next node process at the exit (assistantKeeper.stopAll)
+			return true // handed to the next node process at the exit (residentShare.end)
 		}
 		if registered {
-			stopForRestart(p)
+			p.StopForRestart(restartRecords{})
 		} else {
 			p.Stop()
 		}

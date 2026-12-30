@@ -213,7 +213,7 @@ func TestManagedCodexAssistantProxyEnv(t *testing.T) {
 	withFakeHub(t, n)
 	const proxy = "http://override.example:8080"
 	n.setCatalog([]proto.ManagedLauncher{{Name: "managed-proxy", Agent: "codex", Proxy: "http://proxy.example:3128", Env: "HTTPS_PROXY=" + proxy}})
-	p, err := n.spawnCodex("", t.TempDir(), "managed-proxy", false, false)
+	p, err := n.spawnCodex(t.TempDir(), "managed-proxy", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -174,10 +174,7 @@ func (d w122ModelDeps) W122ModelRecovery(id string) *proto.ModelRecovery {
 func (d w122ModelDeps) W122RecoveryFrom(id string) (modelswitch.Execution, bool) {
 	d.n.mu.Lock()
 	defer d.n.mu.Unlock()
-	if cur := d.n.recoveryReg().Lookup(id); cur != nil {
-		return cur.from.Execution, true
-	}
-	return modelswitch.Execution{}, false
+	return d.n.recoveries().AskedFor(id)
 }
 func (d w122ModelDeps) W122Put(id string, r *proto.ModelRecovery) { d.n.putModelRecovery(id, r) }
 func (d w122ModelDeps) W122PutLocked(id string, r *proto.ModelRecovery) {
@@ -206,9 +203,10 @@ func (d w122ModelDeps) W122RecoveryMark(id string) *proto.ModelRecovery {
 func (d w122ModelDeps) W122RecoveryMarksAll() map[string]*proto.ModelRecovery {
 	return d.n.recoveryMarks
 }
-func (d w122ModelDeps) W122Unavailable() map[string]time.Time { return d.n.unavailable }
-func (d w122ModelDeps) W122DeleteFallback(id string)          { delete(d.n.fallbacks, id) }
-func (d w122ModelDeps) W122Release(id, configured string)     { d.n.releaseModelRecovery(id, configured) }
+func (d w122ModelDeps) W122ServedAgain(id, launcher, configured string, marker *proto.ModelRecovery) {
+	d.n.processes.ServedAgain(id, launcher, configured, marker)
+}
+func (d w122ModelDeps) W122Release(id, configured string) { d.n.releaseModelRecovery(id, configured) }
 func (d w122ModelDeps) W122Probe(ctx context.Context, launcher, model string) bool {
 	return d.n.launcherModelAnswers(ctx, launcher, model)
 }

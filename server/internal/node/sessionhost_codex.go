@@ -9,14 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
-	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/sessionhost"
@@ -33,10 +31,10 @@ import (
 //   - The adapter state is the session's process record (the one a Claude conversation carries) plus the JSON-RPC state
 //     the app-server shares with its client: thread and turn ids, the next request id and the ids of the requests it has
 //     not answered yet, and every request of its own the node has not answered (an approval, a question) with when it
-//     expires (codexProtocolLedger).
+//     expires (nodeassistant.CodexConn.Unanswered).
 //   - The node that takes the session over numbers its requests above every id the earlier one used, so a late answer
 //     to one of those is never taken for an answer to a new one, and asks each unanswered approval again under the same
-//     interaction id and its original expiry (resumeCodexAsk): the hub keeps one card, and a disconnect never answers it.
+//     interaction id and its original expiry (nodeassistant.CodexConn.AskAgain): the hub keeps one card, and a disconnect never answers it.
 //   - Inputs go on numbered above what the runner already wrote (Runner.ContinueInputs, keyed by the runner name), so nothing
 //     the handover replays reaches the app-server twice.
 
@@ -50,14 +48,6 @@ func init() {
 	runnerRuntimes[runnerRuntimeCodex] = codexRunner{agent: runnerRuntimeCodex}
 	// traex: hand over old live sessions only; assistant_start.go and assistant_codex_spawn.go still refuse new starts.
 	runnerRuntimes[traexAgent] = codexRunner{agent: traexAgent}
-}
-
-// codexPendingAsk is one request of the app-server's own (an approval, a question) the node has not answered yet.
-type codexPendingAsk struct {
-	ID        json.RawMessage `json:"id"`
-	Method    string          `json:"method"`
-	Params    json.RawMessage `json:"params,omitempty"`
-	ExpiresAt time.Time       `json:"expires_at"`
 }
 
 // codexHandoverSendNowDoubt is the only Send-now state handed over: the queue
@@ -107,80 +97,16 @@ type codexHandover struct {
 	EndedTurnID  string `json:"ended_turn_id,omitempty"`
 	Interrupted  bool   `json:"turn_interrupted,omitempty"`
 	// NextID is the last request id the node used; Pending the ids of those the app-server has not answered.
-	NextID      int64               `json:"next_id"`
-	Pending     []int64             `json:"pending,omitempty"`
-	Asks        []codexPendingAsk   `json:"asks,omitempty"`
-	Files       map[string][]string `json:"files,omitempty"`
-	SpeedModel  string              `json:"speed_model,omitempty"`
-	ServiceTier string              `json:"service_tier,omitempty"`
-	RefuseAsks  bool                `json:"refuse_asks,omitempty"`
+	NextID      int64                `json:"next_id"`
+	Pending     []int64              `json:"pending,omitempty"`
+	Asks        []agentexec.CodexAsk `json:"asks,omitempty"`
+	Files       map[string][]string  `json:"files,omitempty"`
+	SpeedModel  string               `json:"speed_model,omitempty"`
+	ServiceTier string               `json:"service_tier,omitempty"`
+	RefuseAsks  bool                 `json:"refuse_asks,omitempty"`
 	// SendNowDoubt preserves either unconfirmed stage of Send now across
 	// the runner handoff; older snapshots omit it and restore without a doubt.
 	SendNowDoubt *codexHandoverSendNowDoubt `json:"send_now_doubt,omitempty"`
-}
-
-// codexProtocolLedger keeps what the connection itself does not: the app-server's own requests the node has not answered.
-type codexProtocolLedger struct {
-	codexask.Ledger[codexPendingAsk]
-}
-
-func (l *codexProtocolLedger) asked(a codexPendingAsk)    { l.Asked(string(a.ID), a.Params, a) }
-func (l *codexProtocolLedger) pending() []codexPendingAsk { return l.Pending() }
-
-// codexLedgers is the ledger of each nodeassistant.CodexConn that has one (newCodexConn), until its process ended or was handed over.
-var codexLedgers sync.Map // *nodeassistant.CodexConn -> *codexProtocolLedger
-
-// newCodexConn connects p to its app-server and keeps the protocol ledger: requests of the app-server's own are
-// noted before they are served, stale frames are skipped, and an answer written settles the request.
-func (n *Node) newCodexConn(p *nodeassistant.Process, link agentexec.CodexLink, nameGates func(id string)) (*nodeassistant.CodexConn, *codexProtocolLedger) {
-	l := &codexProtocolLedger{}
-	writeFrame := func(b []byte) error {
-		if l.Stale(b) {
-			return nil
-		}
-		if err := p.Write(b); err != nil {
-			return err
-		}
-		l.Wrote(b)
-		return nil
-	}
-	c := nodeassistant.NewCodexConn(p, link, nameGates, writeFrame, func(c *nodeassistant.CodexConn, m agentexec.CodexMessage) {
-		switch {
-		case m.Method != "" && len(m.ID) > 0:
-			l.asked(codexPendingAsk{ID: json.RawMessage(m.ID), Method: m.Method, Params: json.RawMessage(m.Params), ExpiresAt: time.Now().Add(nodeclient.HookTimeout).UTC()})
-			n.handleCodex(c, m)
-		case m.Method != "":
-			if m.Method == "turn/completed" {
-				c.DropAsks(l.TurnCompleted(json.RawMessage(m.Params)))
-			}
-			n.handleCodex(c, m)
-		}
-	})
-	codexLedgers.Store(c, l)
-	return c, l
-}
-
-// forgetCodexLedger drops c's ledger once its process ended.
-func forgetCodexLedger(c *nodeassistant.CodexConn) { codexLedgers.Delete(c) }
-
-func codexLedgerOf(c *nodeassistant.CodexConn) *codexProtocolLedger {
-	if l, ok := codexLedgers.Load(c); ok {
-		return l.(*codexProtocolLedger)
-	}
-	return nil
-}
-
-// resumeCodexAsk asks an approval or question the earlier node process had not answered again, as nodeassistant.CodexConn.serve does,
-// but waiting no longer than its original expiry: the interaction id is derived from the request, so the hub sees the
-// same card, and one that expired during the handover is answered the way an expired wait is. It asks only after
-// replayed returns: the output since the saved state can hold the end of the request's turn.
-func (n *Node) resumeCodexAsk(c *nodeassistant.CodexConn, l *codexProtocolLedger, a codexPendingAsk, replayed func(context.Context)) {
-	l.asked(a)
-	ctx, cancel := context.WithDeadline(context.Background(), a.ExpiresAt)
-	c.Serve(ctx, cancel, agentexec.CodexMessage{ID: agentexec.CodexRequestID(a.ID), Method: a.Method, Params: agentexec.CodexPayload(a.Params)}, func(ctx context.Context) bool {
-		replayed(ctx)
-		return l.Open(string(a.ID))
-	}, n.codexDecider(c))
 }
 
 // prepareCodexRunner starts the runner an app-server conversation runs in, named by its process key, with a gate
@@ -235,17 +161,11 @@ type codexRunner struct {
 
 var _ runnerRuntime = codexRunner{}
 
-// spawn starts a conversation's app-server: in a runner with runner hosting on, as the node's child otherwise
-// (spawnAssistantAppServer). mode is the thread's starting permission mode ("" for the conversation's own).
-func (r codexRunner) spawn(n *Node, id, cwd, launcher string, resume, spare bool, mode string, options ...modelExecution) (*nodeassistant.Process, error) {
-	return n.spawnAssistantAppServer(r.agent, id, cwd, launcher, resume, spare, mode, options...)
+func (r codexRunner) handOff(_ string, p *nodeassistant.Process, cursor uint64) ([]byte, error) {
+	return r.checkpoint(p, cursor, true)
 }
 
-func (r codexRunner) handOff(_ string, p *nodeassistant.Process, cursor uint64, gp runnerLeases) ([]byte, error) {
-	return r.checkpoint(p, cursor, gp, true)
-}
-
-func (r codexRunner) checkpoint(p *nodeassistant.Process, cursor uint64, gp runnerLeases, detach bool) ([]byte, error) {
+func (r codexRunner) checkpoint(p *nodeassistant.Process, cursor uint64, detach bool) ([]byte, error) {
 	c := p.Codex()
 	if c == nil || !p.Hosted() {
 		return nil, errors.New("not an app-server conversation")
@@ -253,13 +173,11 @@ func (r codexRunner) checkpoint(p *nodeassistant.Process, cursor uint64, gp runn
 	if p.StartedWith().Agent != r.agent {
 		return nil, fmt.Errorf("a %s conversation in a %s runner", p.StartedWith().Agent, r.agent)
 	}
-	h := codexHandover{Version: codexHandoverVersion, Agent: r.agent, Proc: recordOf(p, cursor, gp)}
+	h := codexHandover{Version: codexHandoverVersion, Agent: r.agent, Proc: recordOf(p, cursor)}
 	if h.Proc.Conv == "" {
 		return nil, errors.New("the conversation has no session id yet")
 	}
-	if l := codexLedgerOf(c); l != nil {
-		h.Asks = l.pending()
-	}
+	h.Asks = c.Unanswered()
 	link, pending := c.Stands()
 	h.Key, h.VisitorID, h.MemDir = link.Key, string(link.VisitorID), link.MemDir
 	h.ResumeHome, h.ResumeThread, h.ResumePath = link.ResumeHome, link.ResumeThread, link.ResumePath
@@ -275,9 +193,8 @@ func (r codexRunner) checkpoint(p *nodeassistant.Process, cursor uint64, gp runn
 		h.ThreadPath = o.paths[h.Proc.Conv]
 		o.mu.Unlock()
 	}
-	// The ledger goes with the state: nothing of this process answers for the conversation any more.
 	if detach {
-		forgetCodexLedger(c)
+		c.HandedOver()
 	}
 	return json.Marshal(h)
 }
@@ -344,7 +261,7 @@ func (r codexRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hos
 		Thread: h.ThreadID, Turn: h.TurnID, EndedTurn: h.EndedTurnID, NextID: max(h.NextID, slices.Max(append([]int64{0}, h.Pending...))), Files: h.Files,
 		SpeedModel: h.SpeedModel, ServiceTier: h.ServiceTier, RefuseAsks: h.RefuseAsks}
 	h.SendNowDoubt.restore(&link)
-	c, ledger := n.newCodexConn(p, link, nil)
+	c := nodeassistant.NewCodexConn(p, link, nil)
 	runner.Attach(client, meta, entry.OutSeq)
 	if h.ThreadPath != "" {
 		n.mu.Lock()
@@ -359,13 +276,11 @@ func (r codexRunner) restore(ctx context.Context, n *Node, entry sessionhost.Hos
 	n.publishSession(p)
 	p.Lives()
 	for _, a := range h.Asks { // before anything is read: the end of their turn must find them
-		if h.EndedTurnID == "" || codexask.AskTurn(a.Params) != h.EndedTurnID {
-			n.resumeCodexAsk(c, ledger, a, func(ctx context.Context) { runner.AwaitApplied(ctx, client.OutSeq(), runnerHandoverWithin) })
+		if h.EndedTurnID == "" || codexask.AskTurn(json.RawMessage(a.Params)) != h.EndedTurnID {
+			c.AskAgain(a, func(ctx context.Context) { runner.AwaitApplied(ctx, client.OutSeq(), runnerHandoverWithin) }, n.codexDecider(c))
 		}
 	}
-	go n.watchCodexStderr(p, r.agent, h.Key, runner.Stderr())
-	go n.readCodex(c, runner.Stdout())
-	go n.watchCodexExit(p, c, h.Key, runner.Wait, releaseGates)
+	p.Watch(releaseGates)
 	if len(h.Pending) > 0 {
 		n.logf("runner conv=%s: %d app-server request(s) of the earlier node unanswered: their late answers are dropped", short(id), len(h.Pending))
 	}

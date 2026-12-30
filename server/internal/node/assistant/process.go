@@ -86,7 +86,7 @@ type Process struct {
 	fingerprint string
 	// turnRecovery belongs to the turn currently answering on this process. A newer request may cancel the
 	// conversation-map entry, but must not rewrite this older turn's retry budget before its result arrives.
-	turnRecovery    TurnChain
+	turnRecovery    *Recovery
 	catalogDigest   string // startup snapshot, protected by mu
 	toolLists       ListedTools
 	busy            bool
@@ -175,11 +175,12 @@ type Process struct {
 	// stopped: stop() was called, so its exit waiter sweeps stragglers from its process group before it closes exited.
 	stopFlag atomic.Bool
 	watched  atomic.Bool // WatchedOn was called
+	atEnd    []func()    // CleanUp lets go of these, in order; set before anything watches p
 
 	// retire: a message that needs every tool (or carries a same-role supervision-policy text revision) went into
 	// this process while it worked; it is let go once it settled (assistant_round.go roundSettled), so the next
 	// message starts fresh. settleArmed: that look is on its way (settleSoon). retiring mirrors retire for lock-free
-	// checks in readAssistant.
+	// checks in Process.Read.
 	retire, settleArmed bool
 	retiring            atomic.Bool
 	// awaited: a message that needs every tool waits for this round's process to end its turn (assistant_round.go
@@ -187,12 +188,12 @@ type Process struct {
 	// (the interrupt path), and awaitStopped says so to the wait.
 	awaited, awaitStopped bool
 	// lastOut: the last output or turn send, as nanoseconds since born on the monotonic clock (printed, quiet).
-	// reading: the line reader is on a line now, so the lines behind it are not read yet (readAssistant).
+	// reading: the line reader is on a line now, so the lines behind it are not read yet (Process.Read).
 	lastOut atomic.Int64
 	reading atomic.Int32
 	// initSeen: it printed its system/init. Claude Code prints one as each turn starts (measured on 2.1.322): the first
 	// starts the turn of the message that started the process, already busy, and every later one starts a turn the
-	// node may not have asked for (readAssistant).
+	// node may not have asked for (Process.Read).
 	initSeen bool
 	// staleLooked: when its turn was last checked against runtime state (assistant_stale_turn.go).
 	staleLooked time.Time
@@ -339,14 +340,15 @@ func (p *Process) PrintsInstead() bool {
 // Profile is the session profile p's model has.
 func (p *Process) Profile() assistantwire.SessionProfile { return p.model.SessionProfile }
 
-// LineBegan: the reader is on a line of p's, until lineRead.
-func (p *Process) LineBegan() { p.reading.Add(1) }
-
-// StdoutEnded: p's stdout reached its end.
-func (p *Process) StdoutEnded() { p.stdoutDone.Close() }
-
 // FirstLine closes when p printed its first line; nil for Codex.
 func (p *Process) FirstLine() <-chan struct{} { return p.ready }
+
+// KeepsWarm has pool keep p's prompt cache warm while p answers through a proxy; stamp is the policy it started under.
+func (p *Process) KeepsWarm(pool *WarmPool, stamp string) {
+	if p.cacheProxy != nil {
+		pool.Put(p.id, p.cacheProxy, p.start.Launcher, p.Runs(), stamp)
+	}
+}
 
 // ReplyBegan tells p's cache proxy which reply its request got.
 func (p *Process) ReplyBegan(message string) {
@@ -479,7 +481,7 @@ func (p *Process) Write(line []byte) error {
 	return err
 }
 
-// Started marks the process as having started: its first JSON line came out (a round's: its init, readAssistant).
+// Started marks the process as having started: its first JSON line came out (a round's: its init, Process.Read).
 func (p *Process) Started() {
 	if p.ready != nil {
 		p.readyOnce.Do(func() { close(p.ready) })
@@ -512,7 +514,7 @@ func (p *Process) Alive() bool {
 // (reaped), even while its group is still being swept and exited is still open.
 func (p *Process) Attributable() bool { return !p.reaped.Load() && p.Alive() }
 
-func (p *Process) beginTurnLocked(clientID string, execution modelswitch.Execution, recovery TurnChain, fromRecovery bool) bool {
+func (p *Process) beginTurnLocked(clientID string, execution modelswitch.Execution, recovery *Recovery, fromRecovery bool) bool {
 	wasBusy := p.busy
 	if p.runner != nil && !wasBusy {
 		p.runner.TurnBegan(clientID)
@@ -648,7 +650,7 @@ func (p *Process) Row(recovering bool, settle time.Duration) agentexec.ProcessRo
 
 // BeginTurn makes p work on the input that goes in next. background marks the turn as automated/injected in the same
 // lock the turn starts under.
-func (p *Process) BeginTurn(clientID string, execution modelswitch.Execution, recovery TurnChain, fromRecovery, background bool) {
+func (p *Process) BeginTurn(clientID string, execution modelswitch.Execution, recovery *Recovery, fromRecovery, background bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastTurnBackground = background
@@ -657,7 +659,7 @@ func (p *Process) BeginTurn(clientID string, execution modelswitch.Execution, re
 }
 
 // BeginClaudeTurn is beginTurn for a Claude process; it says whether a turn ran already.
-func (p *Process) BeginClaudeTurn(clientID string, execution modelswitch.Execution, recovery TurnChain, fromRecovery bool) (wasBusy bool) {
+func (p *Process) BeginClaudeTurn(clientID string, execution modelswitch.Execution, recovery *Recovery, fromRecovery bool) (wasBusy bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	wasBusy = p.beginTurnLocked(clientID, execution, recovery, fromRecovery)

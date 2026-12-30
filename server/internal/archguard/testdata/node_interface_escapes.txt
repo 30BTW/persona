@@ -23,8 +23,6 @@ agentexec/termhost/herdr.StartDeps.LockDir lock-method
 assistant.GateDeps.EditableCall any-result
 assistant.GateDeps.LockSkills lock-method
 assistant.GateDeps.UnlockSkills lock-method
-assistant.HoldDeps.Lock lock-method
-assistant.HoldDeps.Unlock lock-method
 assistant.MemoryDeps.LockMemory lock-method
 assistant.MemoryDeps.UnlockMemory lock-method
 assistant.ProfileDeps.NodeLock lock-method

@@ -35,7 +35,7 @@ import (
 // Commit or Rollback) over the stdio session host (runnerSessionHost), with a runtime adapter per runtime
 // (runnerRuntime) for what the host does not know:
 //
-//   - A hot update's exit (ArmRunnerHandover, then assistantKeeper.stopAll) runs Coordinator.Run: the snapshot stage
+//   - A hot update's exit (ArmRunnerHandover, then residentShare.end) runs Coordinator.Run: the snapshot stage
 //     stops reading each runner at an exact applied cursor (nodeassistant.Runner.HandOff) and writes generation N+1
 //     (persona.handover/v2, run/handover); the spawn stage is the exit itself. Nothing is stopped.
 //   - A starting resident (AdoptOrReclaimRunners) keeps the sessions of the generation no node took over yet,

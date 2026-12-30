@@ -287,7 +287,7 @@ func TestCommitTasksFillsMissingLaunchMetadataFromProcess(t *testing.T) {
 	hub := map[string]sessionState{}
 	tasksHub(t, n, hub)
 
-	n.commitAssistantTasks(p, adoptedTasks{n: n})
+	n.commitAssistantTasks(p, nodeassistant.TasksTakenOver(n))
 	if row := hub[id]; row.Cwd != cwd || row.Launcher != "codex" || !slices.Equal(row.Tasks, nowOf(p).Tasks) {
 		t.Fatalf("task sync did not restore missing launch metadata: %+v", row)
 	}
@@ -401,8 +401,7 @@ func TestCodexTaskSyncFollowsKeeperOwner(t *testing.T) {
 	for _, timing := range []string{"during handover gap", "after adoption"} {
 		t.Run(timing, func(t *testing.T) {
 			first, next := assistantNode(t), assistantNode(t)
-			first.keeperState = newAssistantKeeper()
-			next.keeperState = first.keeper()
+			residentOf(first, next)
 
 			p, conn, _, firstHub := installCodexTaskFixture(t, first)
 			nextHub := map[string]sessionState{}
@@ -424,7 +423,7 @@ func TestCodexTaskSyncFollowsKeeperOwner(t *testing.T) {
 					t.Fatalf("keeper did not accept the list: %v at revision %d (%v)", tasks, revision, err)
 				}
 			}
-			adopted := next.keeper().adopt(next)
+			adopted := next.takeOverAssistants()
 			if len(adopted) != 1 || adopted[0] != p {
 				t.Fatalf("keeper adopted %v, want the original process", adopted)
 			}
@@ -472,7 +471,7 @@ func TestCodexTaskSyncFollowsKeeperOwner(t *testing.T) {
 // checkTaskOwner has a conversation on real nodes take steps, comparing it with the model after each.
 func checkTaskOwner(t *testing.T, tb rapid.TB, w codexapptest.TaskOwner, steps []codexapptest.TaskStep) {
 	nodes, hubs, procs := []*Node{}, []map[string]sessionState{}, []*nodeassistant.Process{}
-	keeper, answers := map[bool]*assistantKeeper{false: newAssistantKeeper()}[w.Standalone], make(chan string, 1)
+	keeper, answers := map[bool]*residentShare{false: newResidentShare()}[w.Standalone], make(chan string, 1)
 	node := func() *Node { return nodes[len(nodes)-1] }
 	w.Check(tb, codexapptest.TaskNodes{
 		Connect: func() {
@@ -480,19 +479,19 @@ func checkTaskOwner(t *testing.T, tb rapid.TB, w codexapptest.TaskOwner, steps [
 			if len(nodes) > 0 {
 				record, _ = node().state.get(testThread)
 			}
-			n.keeperState = keeper
 			tasksHub(t, n, hub)
 			n.state.put(testThread, record)
 			if nodes, hubs = append(nodes, n), append(hubs, hub); keeper != nil {
-				n.resumeAssistants(keeper.adopt(n))
+				keeper.joins(n)
+				n.resumeAssistants(n.takeOverAssistants())
 			}
 		},
 		Leave: func() { node().handOverAssistants() },
 		Start: func() {
 			p := testProc(agentexec.ProcessStart{ID: testThread, Agent: map[bool]string{true: "codex", false: "claude"}[w.Codex], Stdin: &frameSink{}})
 			if w.Codex {
-				node().bindOwner(p)
-				nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: fmt.Sprint("codex-", len(procs)), Thread: testThread}, nil, nil, nil)
+				node().seat().Connects(p)
+				nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: fmt.Sprint("codex-", len(procs)), Thread: testThread}, nil)
 				redirectFrames(p, func(request []byte) error {
 					var m agentexec.CodexMessage
 					if json.Unmarshal(request, &m) != nil || len(answers) == 0 {
@@ -553,8 +552,7 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 	for _, timing := range []string{"kept", "adopted", "replaced after adoption"} {
 		t.Run(timing, func(t *testing.T) {
 			old, next := codexTestNode(t), codexTestNode(t)
-			old.keeperState = newAssistantKeeper()
-			next.keeperState = old.keeper()
+			residentOf(old, next)
 			p, conn, _, oldHub := installCodexTaskFixture(t, old)
 			oldState := oldHub[p.ID()]
 			nextHub := map[string]sessionState{}
@@ -567,13 +565,13 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 			var replacement *nodeassistant.Process
 			if timing != "kept" {
 				next.state.put(p.ID(), oldState)
-				if adopted := next.keeper().adopt(next); len(adopted) != 1 || adopted[0] != p {
+				if adopted := next.takeOverAssistants(); len(adopted) != 1 || adopted[0] != p {
 					t.Fatalf("adopted %v, want original process", adopted)
 				}
 				if timing == "replaced after adoption" {
 					replacement = testProc(agentexec.ProcessStart{ID: agentexec.SessionID(p.ID())})
 					next.processes.Register(p.ID(), "", replacement)
-					next.keeper().registerSession(replacement) // replacement generation owns the authority
+					next.seat().Keep(replacement) // replacement generation owns the authority
 					next.state.update(p.ID(), func(st *sessionState) bool { st.Tasks = []string{"replacement task"}; return true })
 				}
 			}
@@ -582,7 +580,7 @@ func TestCodexFailedStopFollowsExactKeeperProcess(t *testing.T) {
 				t.Fatal(err)
 			}
 			if timing == "kept" {
-				if adopted := next.keeper().adopt(next); len(adopted) != 0 {
+				if adopted := next.takeOverAssistants(); len(adopted) != 0 {
 					t.Fatalf("failed Stop left the keeper able to adopt %v", adopted)
 				}
 				next.state.merge(map[string]sessionState{p.ID(): oldState})
@@ -609,8 +607,7 @@ func TestAdoptedTasksPersistAfterStateReload(t *testing.T) {
 	for _, name := range []string{"observed list replaces hub ledger", "failed list preserves hub ledger", "Claude list replaces hub ledger", "silent Claude preserves hub ledger"} {
 		t.Run(name, func(t *testing.T) {
 			old, next := codexTestNode(t), codexTestNode(t)
-			old.keeperState = newAssistantKeeper()
-			next.keeperState = old.keeper()
+			residentOf(old, next)
 			next.bgWait.ps = func() map[int]psRow { return map[int]psRow{} } // the session list's real ps can outlast the waits below
 			p, conn, _, oldHub := installCodexTaskFixture(t, old, func(v *procNow) { v.Tasks, v.TasksObserved = nil, false })
 			codex := p
@@ -620,7 +617,7 @@ func TestAdoptedTasksPersistAfterStateReload(t *testing.T) {
 				old.processes.Register(p.ID(), "", p)
 			}
 			old.handOverAssistants()
-			adopted := next.keeper().adopt(next)
+			adopted := next.takeOverAssistants()
 			if len(adopted) != 1 || adopted[0] != p {
 				t.Fatalf("adopted %v, want original process", adopted)
 			}
@@ -736,8 +733,7 @@ func TestCodexRecoveryRechecksInventoryAtDetach(t *testing.T) {
 			hub.mu.Lock()
 			hub.onContext = func(context.Context) { once.Do(func() { close(preflight) }) }
 			hub.mu.Unlock()
-			recovery := &assistantTurnRecovery{}
-			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{p.ID(): recovery})
+			recovery := n.retried(p)
 			unlock := n.assistantExec().Life().Take(p.ID())
 			var releaseOnce sync.Once
 			release := func() { releaseOnce.Do(unlock) }
@@ -993,7 +989,7 @@ func TestRecoverAssistantTasksClearedOnceTold(t *testing.T) {
 		if id == rearmed { // the send started its process, which re-armed the watch before the send returned
 			p := testProcAt(agentexec.ProcessStart{ID: agentexec.SessionID(id)}, agentexec.ProcessRun{Tasks: []string{"watch CI again"}}, modelExecution{})
 			n.publishSession(p)
-			n.commitAssistantTasks(p, adoptedTasks{n: n}) // its background_tasks_changed
+			n.commitAssistantTasks(p, nodeassistant.TasksTakenOver(n)) // its background_tasks_changed
 		}
 		return nil
 	})

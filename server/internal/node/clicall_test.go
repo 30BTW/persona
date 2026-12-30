@@ -763,7 +763,7 @@ func TestMCPAssistantOnlyFromTheAssistantsProcesses(t *testing.T) {
 	n.mu.Lock()
 	n.processes.TakeSpare()
 	n.processes.Register("", "proc-k", testProc(agentexec.ProcessStart{Cmd: self}, func(p *nodeassistant.Process) {
-		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-k"}, nil, nil, nil)
+		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-k"}, nil)
 	}))
 	n.mu.Unlock()
 	check(mcpTools(true, "proc-k"), true, "proc-k")
@@ -812,7 +812,7 @@ func TestMCPAssistantFromARuntime(t *testing.T) {
 	n.state.put("session-r", sessionState{Cwd: identity.AssistantDir(n.home)})
 	n.mu.Lock()
 	n.processes.Register("", "proc-k", testProc(agentexec.ProcessStart{Cmd: &exec.Cmd{Process: &os.Process{Pid: 1 << 22}}}, func(p *nodeassistant.Process) {
-		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-k"}, nil, nil, nil)
+		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-k"}, nil)
 	}))
 	n.mu.Unlock()
 	for _, c := range []struct {
@@ -876,7 +876,7 @@ func TestMCPAssistantWithoutPeer(t *testing.T) {
 	n, _ := testNode(t)
 	n.processes.Register("s1", "", testProc(agentexec.ProcessStart{ID: "s1", Cmd: &exec.Cmd{Process: &os.Process{Pid: 100}}}))
 	n.processes.Register("", "proc-k", testProc(agentexec.ProcessStart{Cmd: &exec.Cmd{Process: &os.Process{Pid: 200}}}, func(p *nodeassistant.Process) {
-		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-k"}, nil, nil, nil)
+		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-k"}, nil)
 	}))
 	n.state.put("session-r", sessionState{Cwd: identity.AssistantDir(n.home)})
 	n.state.put("session-w", sessionState{Cwd: filepath.Join(n.home, "work")})

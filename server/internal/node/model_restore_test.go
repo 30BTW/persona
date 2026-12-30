@@ -4,6 +4,7 @@ package node
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -646,9 +647,7 @@ func TestRestoreModelRefusesActiveRecovery(t *testing.T) {
 				p, counter = rsProc(rsID)
 				e.setProc(p)
 			}
-			e.n.mu.Lock()
-			e.n.recoveryReg().Replace(map[string]*assistantTurnRecovery{rsID: {proc: p}})
-			e.n.mu.Unlock()
+			e.n.retried(cmp.Or(p, testProc(agentexec.ProcessStart{ID: rsID, Agent: "claude"})))
 			if _, err := e.n.restoreModel(context.Background(), rsID); refusalCode(err) != modelswitch.RestoreBusy {
 				t.Fatalf("err = %v, want %s", err, modelswitch.RestoreBusy)
 			}
@@ -667,7 +666,7 @@ func TestRestoreModelRefusesActiveRecovery(t *testing.T) {
 				t.Fatalf("unexpected ModelRestore during active recovery: %+v", s.ModelRestore)
 			}
 			e.n.mu.Lock()
-			e.n.recoveryReg().Delete(rsID)
+			e.n.recoveries().Drop(rsID)
 			e.n.mu.Unlock()
 			res, err := e.n.restoreModel(context.Background(), rsID)
 			if err != nil {

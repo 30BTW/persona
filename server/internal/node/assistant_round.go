@@ -42,7 +42,7 @@ import (
 // Code (not Codex, an agent runtime or a guest), roundMinClaude or later, an idle
 // process with no background tasks, and an anchor found on the transcript's latest chain (nodeassistant.ParseRoundAnchor). Anything else
 // sends as before and says why in the answer (context "kept"); a round whose process does not start is sent once more
-// as before. A round's process has started when it prints its init (readAssistant): one that refuses the anchor prints
+// as before. A round's process has started when it prints its init (AssistantLine): one that refuses the anchor prints
 // only a result with no turn and exits 1.
 
 // The answer's context: the round started from the first turn (fresh), or went in as before (kept), and why.
@@ -203,18 +203,18 @@ func settleFor() time.Duration { return cmp.Or(time.Duration(assistantSettle.Loa
 // stopSettled stops p, the conversation's process, once it settled, waiting up to assistantSettle for it; the caller
 // holds the conversation's assistantLife lock, so no send starts a turn meanwhile. The last look and removal from
 // the process directory are taken under n.mu and p.mu, which the reader takes to mark a turn Claude Code starts on its own
-// (readAssistant), and both locks are released before p.stop() runs. True when p is stopped or had exited; false,
+// (AssistantLine), and both locks are released before p.stop() runs. True when p is stopped or had exited; false,
 // with p left running, when it works by then, printed all along, is no longer the conversation's process, or ctx ended.
 func (n *Node) stopSettled(ctx context.Context, p *nodeassistant.Process) bool {
 	deadline := time.Now().Add(settleFor())
 	for {
 		subagentActive := p.StartedWith().Agent == "claude" && p.Alive() && n.hasRunningSubagent(p.ID())
 		n.mu.Lock()
-		held := subagentActive || n.hookFlights.active(p.ID()) || n.recoveryReg().Lookup(p.ID()) != nil
+		held := subagentActive || n.hookFlights.active(p.ID()) || n.recoveries().Of(p.ID()) != nil
 		look, current := n.processes.LetGoAndTake(p, held, settleFor())
 		if look.Stop && current {
-			keepLaunch(&n.policy, p)
-			n.retireAuthority(true, p, false) // p released: n->k, not p->k (#33387)
+			p.KeepLaunch(&n.policy)
+			n.seat().Forget(p, false) // p released: n->k, not p->k (#33387)
 		}
 		n.mu.Unlock()
 		if look.Stop && look.Alive {
@@ -320,7 +320,7 @@ func (n *Node) awaitRoundTurn(ctx context.Context, p *nodeassistant.Process) {
 	defer tick.Stop()
 	for {
 		n.mu.Lock()
-		current, recovering := n.processes.Session(p.ID()) == p, n.recoveryReg().Lookup(p.ID()) != nil
+		current, recovering := n.processes.Session(p.ID()) == p, n.recoveries().Of(p.ID()) != nil
 		n.mu.Unlock()
 		if recovering {
 			n.cancelAssistantRecovery(p.ID())

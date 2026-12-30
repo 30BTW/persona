@@ -219,7 +219,7 @@ func TestInboxCodexOmitsMemoryPromptWritableRootsAndAutoAllow(t *testing.T) {
 	// 1. OriginInbox Codex start + turn: no memory dir, no codexMemoryPrompt, no memory writableRoot.
 	inboxTrace := t.TempDir()
 	t.Setenv("PERSONA_FAKE_CODEX_TRACE", inboxTrace)
-	pInbox, err := n.spawnCodex("", cwd, "codex", false, false, modelExecution{
+	pInbox, err := n.spawnCodex(cwd, "codex", false, "", modelExecution{
 		Origin:              originInbox,
 		OriginKnown:         true,
 		InboxPermissionMode: proto.ModeDefault,
@@ -269,7 +269,7 @@ func TestInboxCodexOmitsMemoryPromptWritableRootsAndAutoAllow(t *testing.T) {
 	t.Setenv("PERSONA_FAKE_CODEX_THREAD", "codex-ordinary-thread")
 	ordTrace := t.TempDir()
 	t.Setenv("PERSONA_FAKE_CODEX_TRACE", ordTrace)
-	pOrd, err := n.spawnCodex("", cwd, "codex", false, false, modelExecution{Origin: "user", OriginKnown: true})
+	pOrd, err := n.spawnCodex(cwd, "codex", false, "", modelExecution{Origin: "user", OriginKnown: true})
 	if err != nil {
 		t.Fatalf("spawnCodex ordinary: %v", err)
 	}

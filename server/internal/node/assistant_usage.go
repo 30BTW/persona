@@ -23,7 +23,7 @@ func sendAssistantUsageRetry(ctx context.Context, n *Node, id, cwd, launcher, te
 // promptTooLong delegates to assistantrecovery.PromptTooLong for root call sites.
 func promptTooLong(result string) bool { return assistantrecovery.PromptTooLong(result) }
 
-// checkTurnUsage runs after a claude turn ended (readAssistant's result).
+// checkTurnUsage runs after a claude turn ended (AssistantLine's result).
 func (n *Node) checkTurnUsage(p *nodeassistant.Process, tooLong bool) {
 	n.checkTurnUsageWith(p, tooLong, sendAssistantUsageRetry)
 }

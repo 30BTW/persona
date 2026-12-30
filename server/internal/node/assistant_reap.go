@@ -76,14 +76,14 @@ func (e assistantStopEffects) LetGo(id string) *nodeassistant.Process {
 	e.n.mu.Lock()
 	defer e.n.mu.Unlock()
 	p := e.n.takeAssistantLocked(id)
-	e.n.retireAuthority(true, p, false)
+	e.n.seat().Forget(p, false)
 	return p
 }
 
 func (e assistantStopEffects) TurnStopped(p *nodeassistant.Process, failed bool) {
-	e.n.commitAssistantTasks(p, interruptedTurn{failed: failed})
+	e.n.commitAssistantTasks(p, nodeassistant.TurnInterrupted(failed))
 	if failed {
-		ownerOf(p, e.n).retireAuthority(true, p, false)
+		ownerOf(p, e.n).seat().Forget(p, false)
 	}
 }
 
@@ -117,7 +117,7 @@ func (n *Node) stopAssistantProcess(id string) {
 func (n *Node) stopAssistantProcessAndForgetTasks(id string) {
 	n.mu.Lock()
 	p := n.takeAssistantLocked(id)
-	n.retireAuthority(true, p, false)
+	n.seat().Forget(p, false)
 	n.mu.Unlock()
 	if p != nil {
 		p.ForgetTaskInventory()
@@ -131,7 +131,7 @@ func (n *Node) takeAssistant(id string) *nodeassistant.Process {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	p := n.takeAssistantLocked(id)
-	n.retireAuthority(true, p, false)
+	n.seat().Forget(p, false)
 	if p != nil && p.Codex() != nil {
 		p.InvalidateUpdateTasks()
 	}
@@ -140,14 +140,8 @@ func (n *Node) takeAssistant(id string) *nodeassistant.Process {
 
 func (n *Node) takeAssistantLocked(id string) *nodeassistant.Process {
 	p := n.processes.Session(id)
-	keepLaunch(&n.policy, p) // for its replacement while there is no policy to go by; before the table forgets it, since launch policy is read without n.mu
+	p.KeepLaunch(&n.policy) // for its replacement while there is no policy to go by; before the table forgets it, since launch policy is read without n.mu
 	return n.processes.Take(id)
-}
-
-func (n *Node) retireAuthority(ok bool, p *nodeassistant.Process, keepRecovery bool) { // keepRecovery only for a same-id restart replacement retaining its chain (#33387 P1); callers must not hold p.mu (n->k->p)
-	if k := n.keeper(); ok && p != nil && k != nil {
-		k.forget(p, keepRecovery)
-	}
 }
 
 // stopAtConnectionEnd ends the conversations ids, the warm spare, and any already-retired assistant process owned by
@@ -169,7 +163,7 @@ func (n *Node) stopAtConnectionEnd(ids []string, spare *nodeassistant.Process) {
 	for _, id := range ids {
 		n.cancelAssistantRecovery(id)
 		if p := n.takeAssistant(id); p != nil {
-			stopForRestart(p)
+			p.StopForRestart(restartRecords{})
 			add(p)
 		}
 	}
@@ -200,23 +194,23 @@ func (n *Node) stopAllAssistants() {
 // stopAndWait's own bounds, and a margin.
 func reaperStopWait() time.Duration { return keeperStopGrace + keeperKillWait + time.Second }
 
-// stopForRestart ends p because its node process goes away. Only a shutdown that wins the stop race for a registered,
-// busy process may leave restart evidence. Ordinary retirement and warm spares never do.
-func stopForRestart(p *nodeassistant.Process) {
-	if !p.BeginStop(true) {
+// restartRecords notes in a conversation's record that its node process ended while it was at work, for the next one.
+type restartRecords struct{}
+
+func (restartRecords) Interrupted(p *nodeassistant.Process, id string) {
+	n := ownerOf(p, nil)
+	if n == nil {
 		return
 	}
-	if n := ownerOf(p, nil); n != nil && p.Attributable() {
-		id, busy := nodeassistant.ExitSnapshot(p)
-		if st, ok := n.state.get(id); busy && ok && id != "" && st.StopCause == proto.StopUnknown {
-			at := max(time.Now().UnixNano(), st.StopCauseAt+1)
-			if err := nodeassistant.QueueRestart(n.dir, id, st.StartedAt, st.StopCauseAt, at); err != nil {
-				n.logf("queue restart: %v", err)
-			}
-			n.state.stopForRestart(id, st.StartedAt, st.StopCauseAt, at)
-		}
+	st, ok := n.state.get(id)
+	if !ok || st.StopCause != proto.StopUnknown {
+		return
 	}
-	p.SignalStop()
+	at := max(time.Now().UnixNano(), st.StopCauseAt+1)
+	if err := nodeassistant.QueueRestart(n.dir, id, st.StartedAt, st.StopCauseAt, at); err != nil {
+		n.logf("queue restart: %v", err)
+	}
+	n.state.stopForRestart(id, st.StartedAt, st.StopCauseAt, at)
 }
 
 // compactIdle sends /compact to an idle process before releasing it and reports it as session maintenance.
@@ -292,7 +286,7 @@ func (n *Node) compactIdle(p *nodeassistant.Process) {
 
 // recoversOrHooks: a recovery of id's turn or a hook of its CLI is under way.
 func (n *Node) recoversOrHooks(id string) bool {
-	return n.recoveryReg().Lookup(id) != nil || n.hookFlights.active(id)
+	return n.recoveries().Of(id) != nil || n.hookFlights.active(id)
 }
 
 // subagentUnder: a subagent works under p.
@@ -315,7 +309,7 @@ func (n *Node) reapAssistants(ctx context.Context) {
 			ids := n.assistantIDsLocked()
 			spare := n.processes.TakeSpare()
 			n.mu.Unlock()
-			if n.keeper() != nil { // a resident node: the next connection takes them over (assistant_keep.go)
+			if n.handsOn != nil { // a resident node: the next connection takes them over (assistant_keep.go)
 				if spare != nil {
 					spare.Stop()
 				}
@@ -422,7 +416,7 @@ func (n *Node) reapIdleHeld(id string, p *nodeassistant.Process, skipped bool) {
 		return
 	}
 	n.takeAssistantLocked(id)
-	n.retireAuthority(true, p, false)
+	n.seat().Forget(p, false)
 	if p.Codex() != nil {
 		p.InvalidateUpdateTasks()
 	}

@@ -34,8 +34,6 @@ type quietStdin struct{ closed int }
 func (s *quietStdin) Write(b []byte) (int, error) { return len(b), nil }
 func (s *quietStdin) Close() error                { s.closed++; return nil }
 
-func discardLogger() *log.Logger { return log.New(io.Discard, "", 0) }
-
 func TestStartFailureRedactsSecretsAndKeepsTheConversationID(t *testing.T) {
 	const id = "a4406000-0000-4000-8000-000000000016"
 	for _, conversation := range []string{id, ""} {
@@ -56,7 +54,7 @@ func TestAnAssistantThatDoesNotStartSaysWhy(t *testing.T) {
 	const id = "0c000000-0000-4000-8000-000000000021"
 	said := func(born time.Time, lines string) string {
 		var buf bytes.Buffer
-		newProcess(agentexec.ProcessStart{ID: id, Launcher: "claude", Born: born}).WatchStderr(log.New(&buf, "", 0), io.NopCloser(strings.NewReader(lines)))
+		newProcess(agentexec.ProcessStart{ID: id, Launcher: "claude", Born: born}).WatchStderr(log.New(&buf, "", 0).Printf, io.NopCloser(strings.NewReader(lines)))
 		return buf.String()
 	}
 	if out := said(time.Now(), "Welcome\nopen terminal failed: not a terminal\n"); !strings.Contains(out, "assistant 0c000000: claude exited") || !strings.Contains(out, "Welcome | open terminal failed: not a terminal") {
@@ -75,7 +73,7 @@ func TestAnAssistantThatDoesNotStartSaysWhy(t *testing.T) {
 func TestAwaitLocalLauncherHandshakeFailureStopsTheProcess(t *testing.T) {
 	in := &quietStdin{}
 	p := newProcess(agentexec.ProcessStart{ID: "abc12345", Agent: "claude", Launcher: "localcc", Stdin: in})
-	err := p.AwaitLocalLauncher(context.Background(), 20*time.Millisecond, 10*time.Millisecond, false, discardLogger())
+	err := p.AwaitLocalLauncher(context.Background(), 20*time.Millisecond, 10*time.Millisecond, false)
 	var refused *rpc.Error
 	if !errors.As(err, &refused) || refused.Code != assistantwire.CodeAssistantStartFailed {
 		t.Fatalf("an unanswering launcher: %v", err)
@@ -89,7 +87,7 @@ func TestAwaitLocalLauncherSuccessLeavesTheProcess(t *testing.T) {
 	in := &answeringStdin{}
 	p := newProcess(agentexec.ProcessStart{ID: "abc12345", Agent: "claude", Launcher: "localcc", Stdin: in})
 	in.p = p
-	if err := p.AwaitLocalLauncher(context.Background(), time.Second, 10*time.Millisecond, false, discardLogger()); err != nil || p.Stopped() || in.closed != 0 {
+	if err := p.AwaitLocalLauncher(context.Background(), time.Second, 10*time.Millisecond, false); err != nil || p.Stopped() || in.closed != 0 {
 		t.Fatalf("an answering launcher: %v, stopped %v", err, p.Stopped())
 	}
 }
@@ -117,7 +115,7 @@ func TestConfirmExternalInitializeTimeoutEndsTheGroup(t *testing.T) {
 	}
 	p := newProcess(agentexec.ProcessStart{ID: "abc12345", Agent: "claude", Launcher: proto.ExternalLauncherName("adapter", "target"), Cmd: cmd, Stdin: &quietStdin{}})
 	go func() { _ = cmd.Wait(); close(p.exitCh) }()
-	err := p.ConfirmExternalInitialize(context.Background(), 20*time.Millisecond, 10*time.Second, func(error) error { return nil }, discardLogger())
+	err := p.ConfirmExternalInitialize(context.Background(), 20*time.Millisecond, 10*time.Second)
 	var refused *rpc.Error
 	if !errors.As(err, &refused) || refused.Code != "adapter_timeout" {
 		t.Fatalf("an unanswering adapter: %v", err)
@@ -169,7 +167,7 @@ func TestAssistantStderrSurvivesWait(t *testing.T) {
 	}
 	p := stderrWaitProcess()
 	close(p.exitCh)
-	go p.WatchStderr(log.New(io.Discard, "", 0), stderr)
+	go p.WatchStderr(t.Logf, stderr)
 	select {
 	case <-p.stderrDone:
 	case <-time.After(2 * time.Second):
@@ -204,7 +202,7 @@ func TestAssistantStderrLongLineDoesNotBlockWait(t *testing.T) {
 	}
 	closeWriter()
 	p := stderrWaitProcess()
-	go p.WatchStderr(log.New(io.Discard, "", 0), stderr)
+	go p.WatchStderr(t.Logf, stderr)
 	if err := cmd.Wait(); err != nil {
 		t.Fatalf("long stderr line blocked or broke the process: %v", err)
 	}

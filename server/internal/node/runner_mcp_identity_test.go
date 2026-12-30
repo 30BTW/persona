@@ -115,7 +115,7 @@ func TestAdoptedRunnerPreservesMCPAssistantIdentity(t *testing.T) {
 	b := residentFixture(t, dir, "v2")
 	adoptOrReclaimRunnersIn(ctx, dir, "v2", func(string, ...any) {})
 	b.n.installRunnerAdoptions()
-	adopted := b.n.keeper().adopt(b.n)
+	adopted := b.n.takeOverAssistants()
 	if len(adopted) != 1 || adopted[0].ID() != id {
 		t.Fatalf("adopted = %v, want [%s]", adopted, id)
 	}
@@ -266,7 +266,7 @@ func TestAdoptedRunnerLegacyAndInvalidChildStartTime(t *testing.T) {
 			bf := residentFixture(t, dir, "v2")
 			adoptOrReclaimRunnersIn(ctx, dir, "v2", func(string, ...any) {})
 			bf.n.installRunnerAdoptions()
-			adopted := bf.n.keeper().adopt(bf.n)
+			adopted := bf.n.takeOverAssistants()
 			if len(adopted) != 1 || adopted[0].ID() != id {
 				t.Fatalf("adopted = %v, want [%s]", adopted, id)
 			}
@@ -311,7 +311,7 @@ func TestAdoptedRunnerLegacyAndInvalidChildStartTime(t *testing.T) {
 		cf := residentFixture(t, dir, "v2")
 		adoptOrReclaimRunnersIn(ctx, dir, "v2", func(string, ...any) {})
 		cf.n.installRunnerAdoptions()
-		adopted := cf.n.keeper().adopt(cf.n)
+		adopted := cf.n.takeOverAssistants()
 		if len(adopted) != 1 {
 			t.Fatalf("cleanup adoption failed: %v", adopted)
 		}

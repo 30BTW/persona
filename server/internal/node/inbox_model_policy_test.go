@@ -54,7 +54,7 @@ func TestInboxCodexStartupKeyKeepsOrigin(t *testing.T) {
 	}
 	n, _ := testNode(t)
 	p := testProc(agentexec.ProcessStart{ID: "thread-session", Origin: originInbox}, func(p *nodeassistant.Process) {
-		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-inbox"}, nil, nil, nil)
+		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-inbox"}, nil)
 	})
 	n.mu.Lock()
 	n.processes.Register("", "proc-inbox", p)
@@ -876,9 +876,7 @@ func TestInboxReattestationOverridesActiveFallbackHold(t *testing.T) {
 			}
 			f.idle(t, id)
 			first := f.proc(id)
-			f.n.mu.Lock()
-			f.n.holdFallback(id, "claude", from, fallback)
-			f.n.mu.Unlock()
+			f.n.processes.Hold(id, "claude", from.Execution, fallback.Execution, nil, time.Now())
 			tc.hold(f, first)
 			argvBefore, stdinBefore := f.file("cli-argv"), f.file("stdin.jsonl")
 			asked := from
@@ -1028,6 +1026,7 @@ func TestInboxDoesNotAdoptOrdinaryToolSpare(t *testing.T) {
 		t.Fatal("the guarded matching spare was consumed")
 	}
 	ordinaryAlias := testProc(agentexec.ProcessStart{ID: "ordinary-alias-spare", Agent: "claude", Launcher: "claude", Cwd: n.home, Born: time.Now(), Fingerprint: n.executionFingerprint("claude", modelExecution{})})
+	n.processes.TakeSpare()
 	n.processes.KeepSpare(ordinaryAlias)
 	if got := n.adoptSpareFor(n.home, "claude", "default", modelExecution{Origin: "user"}); got != ordinaryAlias {
 		t.Fatal("an ordinary origin alias rejected a spare with the same built-in tool policy")

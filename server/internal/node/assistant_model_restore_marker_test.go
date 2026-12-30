@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
-	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -46,8 +45,7 @@ func TestRestoreModelHonorsTheNodeRecoveryMarker(t *testing.T) {
 	if r := n.modelRecovery(id); r == nil {
 		t.Fatal("the state-only marker is not visible before restore")
 	}
-	n.fallbacks = map[string]*assistantFallback{id: {launcher: "claude", from: modelExecution{Model: "primary-model"},
-		to: modelExecution{Model: "fallback-model"}, at: time.Now(), until: time.Now().Add(assistantFallbackHold)}}
+	n.holdFallback(id, "claude", modelExecution{Model: "primary-model"}, modelExecution{Model: "fallback-model"})
 	// An idle process the restore closes (a proc with the seams stop() needs, like rsProc).
 	c := &closeStub{}
 	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude", Stdin: c, Cmd: &exec.Cmd{}}, agentexec.ProcessRun{}, modelExecution{Model: "fallback-model"})
@@ -84,9 +82,8 @@ func TestRestoreModelHonorsLauncherDefaultRecovery(t *testing.T) {
 	}
 	n.paths[id] = path
 	n.putModelRecovery(id, &proto.ModelRecovery{From: "", ProbeFrom: "primary-model", To: "fallback-model", Reason: proto.ModelRecoveryReasonServer})
-	n.fallbacks = map[string]*assistantFallback{id: {launcher: "claude", from: modelExecution{Model: ""},
-		to: modelExecution{Model: "fallback-model"}, at: time.Now(), until: time.Now().Add(assistantFallbackHold)}}
-	n.unavailable = map[string]time.Time{assistantrecovery.UnavailableKey("claude", "primary-model"): time.Now().Add(time.Hour)}
+	n.holdFallback(id, "claude", modelExecution{Model: ""}, modelExecution{Model: "fallback-model"})
+	n.processes.ModelUnavailable("claude", time.Now(), "primary-model")
 	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude", Stdin: &closeStub{}, Cmd: &exec.Cmd{}}, agentexec.ProcessRun{}, modelExecution{Model: "fallback-model"})
 	n.processes.Register(id, "", p)
 	out, err := n.restoreModel(context.Background(), id)
@@ -102,10 +99,7 @@ func TestRestoreModelHonorsLauncherDefaultRecovery(t *testing.T) {
 	if got := n.heldFallback(id, "claude", modelExecution{Model: ""}); got.Model != "" {
 		t.Fatalf("manual restore pinned or held the default: %+v", got)
 	}
-	n.mu.Lock()
-	_, unavailable := n.unavailable[assistantrecovery.UnavailableKey("claude", "primary-model")]
-	n.mu.Unlock()
-	if unavailable {
+	if n.processes.Unavailable("claude", "primary-model", "") {
 		t.Fatal("manual restore left the concrete default unavailable")
 	}
 }

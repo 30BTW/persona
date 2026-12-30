@@ -4377,23 +4377,22 @@ under the same lock and include changes made earlier in that batch.
 The node runs two lifetimes. `resident.Resident` is built once per process and holds the L1 kernel that must survive a
 manager disconnect and a binary exec: the permission occurrence store and the approval/active-ask handles. A `Node` is
 an L2 connection generation; a reconnect or hot upgrade builds a fresh one while the Resident and the shared
-`assistantrecovery.Registry` persist. Keep that split explicit and do not reintroduce a W6-1-style `Handle[T]`/`Table[K,V]`
+`assistant.Recoveries` persist. Keep that split explicit and do not reintroduce a W6-1-style `Handle[T]`/`Table[K,V]`
 indirection around the kernel: W6-5 deleted those transitional primitives and the write-only `processHotUpgrade`
 container, and the one live handle (`runnerRecords`) is now a concrete `resident.RecordStore`.
 
 Some handover state is still a package global on purpose. `node.AdoptOrReclaimRunners` and `node.ArmRunnerHandover` run
-from `nodecmd` before any `Node` or `Resident` exists, so the eight process-scope tables (`runnerSlots`, `runnerInputs`,
-`runnerHandover`, `runnerRecords`, `handoverHerdr`, `live`, `liveCompanions`, `codexLedgers`) remain package
+from `nodecmd` before any `Node` or `Resident` exists, so the seven process-scope tables (`runnerSlots`, `runnerInputs`,
+`runnerHandover`, `runnerRecords`, `handoverHerdr`, `live`, `liveCompanions`) remain package
 singletons, the first two and `live` in `node/assistant` beside the `Runner` and `Process` they belong to and the others in the root. The rule is not "route everything through the Resident"; it is "route instance-reachable state through the
 Resident/Node and keep only genuinely process-scope, pre-construction tables as globals." Never add a second binding or a
 parallel state machine for the same table; the hot-upgrade handover has exactly one authority per row.
 
-Lock order across the generations is `Node.mu -> assistantKeeper.mu -> assistantrecovery.Registry.mu`, with
+Lock order across the generations is `Node.mu -> assistant.Resident.mu -> assistant.Recoveries.mu -> assistant.Owner.mu`, with
 `Output.Order.mu -> Node.mu`, `Node.mu -> state.mu` and `titleMu -> switchShare.mu` elsewhere. The cross-generation
-recovery chain field `assistantTurnRecovery.done` is guarded by the shared `Registry.mu`, **not** by the `Node.mu` of the
-generation that spawned the worker: after an upgrade the adopted Node `b` can clear the channel while a test or the old
-Node `a`'s handover waits on it, and holding `a.mu` does not exclude `b`'s clear. Read, set and clear `done` only through
-the registry helpers; a wait-loop snapshots the registry under the lock.
+recovery chain (`assistant.Recovery`) is guarded by the shared `Recoveries.mu`, **not** by the `Node.mu` of the generation
+that spawned the worker: after an upgrade the adopted Node `b` can end the attempt while the old Node `a`'s handover waits
+on it, and holding `a.mu` does not exclude `b`. Its fields are private to `node/assistant`; wait with `Recoveries.Sending`.
 
 Before changing this area, run the opt-in dual-binary isolation gate
 `W64_RESIDENT_UPGRADE_E2E=1 go test -count=1 -timeout=20m -run TestResidentUpgrade ./internal/nodecmd/`. It builds and

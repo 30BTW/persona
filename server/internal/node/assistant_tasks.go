@@ -52,79 +52,6 @@ func launchOf(p *nodeassistant.Process, id string) assistantLaunch {
 	return assistantLaunch{id: id, cwd: p.StartedWith().Cwd, launcher: p.StartedWith().Launcher}
 }
 
-// taskCommit is one thing a process learned about its background tasks: a list read, a list or an event it reported, how
-// a Stop ended, or what it knew when a connection took it over. commit applies it once and says whether p's list, tasks,
-// goes to its conversation's record (commitAssistantTasks). Node.mu and keeper.mu are held.
-type taskCommit interface {
-	commit(p *nodeassistant.Process, at taskHolder) (tasks []string, save bool)
-}
-
-// taskHolder is who has p's conversation as a commit applies: n is the connection p is on, current whether p is the
-// conversation's process there, kept whether p waits in the keeper for the next connection.
-type taskHolder struct {
-	n             *Node
-	current, kept bool
-	recorded      bool // the conversation has a record on n
-}
-
-// applyTaskCommit applies commit to p on n, unless p moved to another connection meanwhile (false: nothing was done).
-// It locks Node.mu, then keeper.mu; none is held when it returns.
-func (n *Node) applyTaskCommit(p *nodeassistant.Process, from *Node, commit taskCommit, recorded bool) (tasks []string, save, here bool) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	at := taskHolder{n: n, current: n.processes.Session(p.ID()) == p, recorded: recorded}
-	if keeper := n.keeper(); keeper != nil {
-		keeper.mu.Lock()
-		defer keeper.mu.Unlock()
-		at.kept = !at.current && keeper.sessions.Has(p.ID(), p)
-	}
-	if ownerOf(p, from) != n {
-		return nil, false, false
-	}
-	tasks, save = commit.commit(p, at)
-	return tasks, save, true
-}
-
-// observedTasks is what p's lines or its connection told.
-type observedTasks struct{ nodeassistant.TaskNews }
-
-func (c observedTasks) commit(p *nodeassistant.Process, at taskHolder) ([]string, bool) {
-	return p.Observe(c.TaskNews, at.current, at.kept)
-}
-
-// adoptedTasks is what a process taken over by n had learned. One that reported no list yet is left out: nil says nothing
-// about what the record still has to tell the conversation.
-type adoptedTasks struct{ n *Node }
-
-func (c adoptedTasks) commit(p *nodeassistant.Process, at taskHolder) ([]string, bool) {
-	tasks, told := p.ToldTasks()
-	return tasks, told && at.current && at.n == c.n && !p.Stopped() && !p.StoppingTasks()
-}
-
-// interruptedTurn is the end of a Codex Stop; failed: its thread did not take it, so the process is let go.
-type interruptedTurn struct{ failed bool }
-
-func (c interruptedTurn) commit(p *nodeassistant.Process, at taskHolder) (tasks []string, save bool) {
-	n := at.n
-	left := !at.current && !at.kept && (n.processes.Session(p.ID()) != nil || n.assistantState.recoveryClosed)
-	p.TasksStopped(!left)
-	if left {
-		return nil, false
-	}
-	if c.failed {
-		if at.kept {
-			keepLaunch(&n.keeper().launches, p) // for its replacement
-			n.keeper().sessions.Delete(p.ID())
-		} else if at.current {
-			n.takeAssistantLocked(p.ID())
-		}
-	}
-	if n.keeper() != nil && (at.kept || !at.recorded) {
-		n.keeper().sessions.RememberStop(p)
-	}
-	return nil, !at.kept || c.failed
-}
-
 // requestTaskSync schedules one reader and coalesces triggers into a trailing
 // read. The shared completion closes once the worker has drained those triggers.
 func requestTaskSync(p *nodeassistant.Process) <-chan struct{} { return scheduleTaskSync(p, true) }
@@ -156,7 +83,7 @@ func runTaskSync(p *nodeassistant.Process) {
 // commitTaskRead applies one completed read of p's background terminals.
 func commitTaskRead(p *nodeassistant.Process, revision uint64, tasks []string, err error) {
 	read := nodeassistant.NewTaskListRead(revision, tasks, err)
-	ownerOf(p, nil).commitAssistantTasks(p, observedTasks{read})
+	ownerOf(p, nil).commitAssistantTasks(p, nodeassistant.TasksObserved(read))
 	n := ownerOf(p, nil)
 	committed, changed := read.Outcome()
 	if committed && err != nil && !errors.Is(err, context.Canceled) {
@@ -187,14 +114,14 @@ func refreshCodexTasks(ctx context.Context, p *nodeassistant.Process, retiring, 
 // run now.
 func (n *Node) recordBackgroundTasksChanged(p *nodeassistant.Process, raw json.RawMessage) (tasks []string, changed bool, err error) {
 	s := nodeassistant.NewTaskSnapshot(raw)
-	ownerOf(p, n).commitAssistantTasks(p, observedTasks{s})
+	ownerOf(p, n).commitAssistantTasks(p, nodeassistant.TasksObserved(s))
 	return s.Outcome()
 }
 
 // recordStreamTaskEvent takes a task_started, task_updated or task_notification event in, under the same rule.
 func (n *Node) recordStreamTaskEvent(p *nodeassistant.Process, subtype string, line []byte) (handled, changed bool) {
 	e := nodeassistant.NewTaskEvent(subtype, line)
-	ownerOf(p, n).commitAssistantTasks(p, observedTasks{e})
+	ownerOf(p, n).commitAssistantTasks(p, nodeassistant.TasksObserved(e))
 	return e.Outcome()
 }
 

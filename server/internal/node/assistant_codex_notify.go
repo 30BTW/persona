@@ -3,29 +3,12 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// readCodex handles everything the app-server writes: responses, notifications, and requests to us (approvals…).
-func (n *Node) readCodex(c *nodeassistant.CodexConn, r io.Reader) {
-	n.readCodexWithLimit(c, r, nodeassistant.DefaultCodexLineMax)
-}
-
-func (n *Node) readCodexWithLimit(c *nodeassistant.CodexConn, r io.Reader, maxLine int) {
-	err := nodeassistant.ScanCodexJSONLines(r, maxLine, func(line []byte) {
-		var m agentexec.CodexMessage
-		if json.Unmarshal(line, &m) != nil {
-			return
-		}
-		c.Receive(m)
-	})
-	c.Process().StopUnread(ownerOf(c.Process(), n).logger, "codex "+c.StartedWith().Key, err) // the exit goroutine in spawnCodex cleans up
-}
 
 // handleCodex answers a request of the app-server's own and takes in what it notified.
 func (n *Node) handleCodex(c *nodeassistant.CodexConn, m agentexec.CodexMessage) {

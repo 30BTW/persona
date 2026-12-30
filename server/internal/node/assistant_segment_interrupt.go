@@ -93,7 +93,7 @@ type w122InterruptDeps struct{ w122SegmentDeps }
 func (d w122InterruptDeps) W122InterruptProcess(id string) (*nodeassistant.Process, bool) {
 	d.n.mu.Lock()
 	defer d.n.mu.Unlock()
-	return d.n.processes.Session(id), d.n.recoveryReg().Lookup(id) != nil
+	return d.n.processes.Session(id), d.n.recoveries().Of(id) != nil
 }
 func (d w122InterruptDeps) W122InterruptRuntimeSessionID(id string) bool { return runtimeSessionID(id) }
 func (d w122InterruptDeps) W122InterruptAgyOpenHeld(id string) bool {

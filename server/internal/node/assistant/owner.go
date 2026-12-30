@@ -12,11 +12,12 @@ import (
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 )
 
-// SpareMaxAge is how long a warm spare may sit before the sweep lets it go.
+// SpareMaxAge is how long a process kept warm may be adopted, and is kept: what it loaded at its start (CLAUDE.md,
+// memory, tools) may have changed since. A new one is warmed once it is half as old.
 const SpareMaxAge = 10 * time.Minute
 
 // Owner has the assistant processes of one connection: the conversations' index, the provisional keys a process has
-// before its thread is named, and the warm spare. The zero Owner has none.
+// before its thread is named, the warm spare, and what it knows of their models (Holds). The zero Owner has none.
 //
 // Whoever changes the tables holds the Node's mutex too, so a caller that has it sees them stand still between a check
 // and what it does next. Reading does without that mutex. mu covers one look or one change, with what a process says of
@@ -28,6 +29,7 @@ type Owner struct {
 	bySession map[string]*Process
 	byKey     map[string]*Process
 	spare     *Process
+	holds     Holds
 }
 
 // Register has p found by conversation id and by its provisional key; "" leaves that name out.
@@ -52,6 +54,26 @@ func (o *Owner) registerLocked(id, key string, p *Process) {
 	}
 }
 
+// Install has p found by its conversation and its app-server's provisional key. It does not when p was asked to end or its
+// Wait returned, since its exit may have looked for it here already; a name p has here goes then too. p is looked at and
+// registered under both locks, so its conversation is not named in between, and an exit that comes later finds it.
+func (o *Owner) Install(p *Process) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Stopped() || !p.Attributable() {
+		o.leaveAllLocked(p.ID(), p)
+		return false
+	}
+	key := ""
+	if p.cx != nil {
+		key = p.cx.key
+	}
+	o.registerLocked(p.ID(), key, p)
+	return true
+}
+
 // Forget removes only the exiting generation, and says whether it had the conversation. The two names can be reassigned
 // independently when a new process resumes the same session.
 func (o *Owner) Forget(id, key string, p *Process) bool {
@@ -69,6 +91,10 @@ func (o *Owner) Forget(id, key string, p *Process) bool {
 func (o *Owner) ForgetProc(id string, p *Process) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	return o.leaveAllLocked(id, p)
+}
+
+func (o *Owner) leaveAllLocked(id string, p *Process) bool {
 	maps.DeleteFunc(o.byKey, func(_ string, current *Process) bool { return current == p })
 	return o.leaveLocked(id, p)
 }
@@ -181,11 +207,16 @@ func (o *Owner) Spare() *Process {
 	return o.spare
 }
 
-// KeepSpare keeps p warm for the next conversation, in place of the one there was.
-func (o *Owner) KeepSpare(p *Process) {
+// KeepSpare keeps p warm for the next conversation. It does not when another one is kept already, or when p exited
+// meanwhile: its exit has looked for it here before it came.
+func (o *Owner) KeepSpare(p *Process) bool {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if o.spare != nil || !p.Attributable() {
+		return false
+	}
 	o.spare = p
+	return true
 }
 
 // TakeSpare takes the warm process out.

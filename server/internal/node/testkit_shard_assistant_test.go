@@ -417,7 +417,7 @@ func (f *cliFixture) idle(t *testing.T, id string) {
 // turnOver: conversation id has a registered process that is not busy, and no recovery holds its turn.
 func (f *cliFixture) turnOver(id string) bool {
 	f.n.mu.Lock()
-	p, recovering := f.n.processes.Session(id), f.n.recoveryReg().Lookup(id) != nil
+	p, recovering := f.n.processes.Session(id), f.n.recoveries().Of(id) != nil
 	f.n.mu.Unlock()
 	if p == nil || recovering {
 		return false
@@ -611,8 +611,8 @@ func feedAssistant(n *Node, p *nodeassistant.Process, lines ...string) {
 	n.readAssistant(p, strings.NewReader(strings.Join(lines, "\n")+"\n"))
 }
 
-func compactsNow(p *nodeassistant.Process) bool { asked, _, _ := p.TurnAsked(); return asked.Compacts }
-func chainNow(p *nodeassistant.Process) any     { _, _, chain := p.TurnAsked(); return chain }
+func compactsNow(p *nodeassistant.Process) bool                 { asked, _, _ := p.TurnAsked(); return asked.Compacts }
+func chainNow(p *nodeassistant.Process) *nodeassistant.Recovery { _, _, r := p.TurnAsked(); return r }
 
 // beginsIdleCompaction has p compact as the sweep has it before letting it go.
 func beginsIdleCompaction(t *testing.T, p *nodeassistant.Process) {

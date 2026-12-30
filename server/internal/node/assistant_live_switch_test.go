@@ -416,7 +416,11 @@ func conversationHolds(n *Node) map[string]func(on bool) {
 		"recovery": func(on bool) {
 			n.mu.Lock()
 			defer n.mu.Unlock()
-			n.recoveryReg().Replace(map[bool]map[string]*assistantTurnRecovery{true: {testThread: {}}}[on])
+			if on {
+				n.retried(testProc(agentexec.ProcessStart{ID: testThread, Agent: "codex"}))
+			} else {
+				n.recoveries().Drop(testThread)
+			}
 		},
 		"hook": codexapptest.Lasting(func() func() { return n.hookFlights.enter(testThread) }),
 		"live question": codexapptest.Lasting(func() func() {
@@ -556,8 +560,8 @@ func processDoing(t *testing.T, n *Node, w codexapptest.EditWaits) (p *nodeassis
 	p = start.proc()
 	doing := []string{"release", "terminal", "compaction", "manual", "busy", "held message", "control"}
 	if w.Codex {
-		n.bindOwner(p)
-		nodeassistant.NewCodexConn(p, agentexec.CodexLink{}, nil, nil, nil)
+		n.seat().Connects(p)
+		nodeassistant.NewCodexConn(p, agentexec.CodexLink{}, nil)
 		doing = append(doing, "turn", "question")
 	}
 	var ends []func()

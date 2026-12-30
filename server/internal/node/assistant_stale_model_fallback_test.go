@@ -472,7 +472,7 @@ done
 	if st.Model == "bad-haiku" {
 		t.Fatalf("failed recovery fallback model poisoned sessionState.Model: %+v", st)
 	}
-	if !f.n.isModelUnavailable("claude", "bad-haiku") {
+	if !f.n.processes.Unavailable("claude", "bad-haiku", oneMillionSuffix) {
 		t.Fatalf("expected bad-haiku to be marked unavailable on claude")
 	}
 
@@ -565,7 +565,7 @@ done
 			if !ok || st.Model != "" || st.ModelFingerprint != "launcher-default" {
 				t.Fatalf("expected stale st.Model to be cleared after %s, got: %+v (ok=%v)", tc.name, st, ok)
 			}
-			if !f.n.isModelUnavailable("claude", "stale-model") {
+			if !f.n.processes.Unavailable("claude", "stale-model", oneMillionSuffix) {
 				t.Fatalf("expected stale-model to be marked unavailable on claude")
 			}
 
@@ -626,7 +626,7 @@ func TestAssistantCodexPersistedModelNotFoundClearsSessionState(t *testing.T) {
 		if st.Model != "" || st.ModelFingerprint != "launcher-default" {
 			t.Fatalf("expected persisted codex model to be cleared, got: %+v", st)
 		}
-		if !n.isModelUnavailable("codex", "stale-codex") {
+		if !n.processes.Unavailable("codex", "stale-codex", oneMillionSuffix) {
 			t.Fatalf("expected stale-codex to be marked unavailable on codex")
 		}
 	})
@@ -661,7 +661,7 @@ func TestAssistantCodexPersistedModelNotFoundClearsSessionState(t *testing.T) {
 		if st.Model != "explicit-codex" {
 			t.Fatalf("explicit codex pick was unexpectedly cleared: %+v", st)
 		}
-		if n.isModelUnavailable("codex", "explicit-codex") {
+		if n.processes.Unavailable("codex", "explicit-codex", oneMillionSuffix) {
 			t.Fatalf("explicit codex pick should not be marked unavailable globally")
 		}
 	})
@@ -730,7 +730,7 @@ done
 		if st.Model != "explicit-missing" {
 			t.Fatalf("explicit model pick was cleared on failure: %+v", st)
 		}
-		if f.n.isModelUnavailable("claude", "explicit-missing") {
+		if f.n.processes.Unavailable("claude", "explicit-missing", oneMillionSuffix) {
 			t.Fatalf("explicit model pick was marked unavailable globally")
 		}
 	})
@@ -755,7 +755,7 @@ done
 			if st, _ := n.state.get(id); st.Model != "kept-model" {
 				t.Fatalf("%q unexpectedly cleared persisted model: %+v", errText, st)
 			}
-			if n.isModelUnavailable("claude", "kept-model") {
+			if n.processes.Unavailable("claude", "kept-model", oneMillionSuffix) {
 				t.Fatalf("%q unexpectedly marked model unavailable", errText)
 			}
 		}
@@ -935,7 +935,7 @@ done
 		f := cliTest(t)
 		writeFakeClaudeTranscript(t, f.n, claudeConversation)
 		f.n.mu.Lock()
-		f.n.noteUnavailable("claude", "primary-model")
+		f.n.processes.ModelUnavailable("claude", time.Now(), "primary-model")
 		f.n.mu.Unlock()
 		f.n.state.put(claudeConversation, sessionState{
 			Launcher:         "claude",
@@ -984,7 +984,7 @@ done
 		if st, _ := n.state.get(id); st.Model != "primary-model" {
 			t.Fatalf("explicit pick matching r.From == r.To was unexpectedly cleared: %+v", st)
 		}
-		if n.isModelUnavailable("claude", "primary-model") {
+		if n.processes.Unavailable("claude", "primary-model", oneMillionSuffix) {
 			t.Fatalf("explicit pick matching r.From == r.To was unexpectedly marked unavailable")
 		}
 	})

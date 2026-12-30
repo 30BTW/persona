@@ -53,7 +53,7 @@ func SameChoice(a, b Choice) bool {
 }
 
 // Hold is the pure timing/identity state of one conversation's last model switch that answered. It is the node-free
-// projection of the root package's assistantFallback record.
+// projection of node/assistant's hold.
 type Hold struct {
 	launcher string
 	from     Choice

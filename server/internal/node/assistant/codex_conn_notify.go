@@ -13,7 +13,11 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-func (c *CodexConn) Receive(m agentexec.CodexMessage) {
+// Receive takes one message of an app-server that is no process of the node's, or an answer to a request of the node's.
+func (c *CodexConn) Receive(m agentexec.CodexMessage) { c.receive(m, nil, nil) }
+
+// receive takes m, which line said, for started as Read has it. line is nil when whoever has it does not hand it on.
+func (c *CodexConn) receive(m agentexec.CodexMessage, started ProcessEvents, line []byte) {
 	if m.Method == "" && len(m.ID) > 0 {
 		var id int64
 		if json.Unmarshal(json.RawMessage(m.ID), &id) != nil {
@@ -43,8 +47,15 @@ func (c *CodexConn) Receive(m agentexec.CodexMessage) {
 		c.mu.Unlock()
 		defer c.p.reading.Add(-1)
 	}
-	if c.onMessage != nil {
-		c.onMessage(m)
+	if c.p == nil {
+		if c.onMessage != nil {
+			c.onMessage(m)
+		}
+		return
+	}
+	c.noteAsked(m)
+	if line != nil {
+		c.p.events(started).AssistantLine(c.p, line)
 	}
 }
 

@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/noderunner/runnerproto"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -302,14 +305,15 @@ func TestExternalCancelCompletedStartupDoesNotOwnProcessLifetime(t *testing.T) {
 	f, launcher, execution, _ := externalAssistantFixture(t)
 	ctx, finish := f.n.beginExternalStartup(t.Context(), execution.External.SessionID)
 	defer finish()
-	// The shared startup lifecycle (launch under the startup lock, kill until detached) is what the hosted
+	// The shared startup lifecycle (kill until detached) is what the hosted
 	// external path uses too; drive it with a real short-lived command here instead of the removed direct wrapper.
 	startup := externalStartupOf(ctx)
 	cmd := exec.Command("/bin/sh", "-c", "/bin/sleep 0.1")
 	kill := func() { _ = osproc.StopGroup(cmd.Process.Pid, true) }
-	if err := startup.launch(cmd.Start, kill); err != nil {
+	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	startup.launched(kill)
 	if err := finishExternalStartup(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -374,4 +378,52 @@ func TestExternalCancelAfterModeSyncDoesNotLeakBusy(t *testing.T) {
 	if busy {
 		t.Fatal("canceled external send leaked p.busy = true on an idle process")
 	}
+}
+
+// cancelledAsItRan has the startup cancelled between the program's start and the node hearing of it.
+type cancelledAsItRan struct {
+	assistantClaudeStart
+	cancel func()
+}
+
+func (s cancelledAsItRan) Launched(id string, r *nodeassistant.Runner) {
+	s.cancel()
+	s.assistantClaudeStart.Launched(id, r)
+}
+
+// An adapter that prints at once and is cancelled as it starts is read to its end: its runner lets go of the
+// conversation's launch slot, and the conversation can be started again.
+func TestExternalCancelAsTheAdapterStartsFreesItsSlot(t *testing.T) {
+	f, launcher, execution, _ := externalAssistantFixture(t)
+	id, printed := execution.External.SessionID, filepath.Join(f.dir, "printed")
+	ctx, finish := f.n.beginExternalStartup(t.Context(), id)
+	defer finish()
+	runner, err := f.n.prepareRunnerProcess(ctx, id, id, runnerproto.Resources{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosting, err := f.n.hostExternal(ctx, runner, id, launcher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", `echo '{"type":"system","subtype":"init"}'; echo 1 > "$0"; exec cat`, printed)
+	cmd.SysProcAttr = osproc.GroupAttr()
+	effects := cancelledAsItRan{assistantClaudeStart{n: f.n, external: hosting}, func() {
+		cliWait(t, "the adapter's first line", func() bool { return f.file("printed") != "" })
+		f.n.cancelExternalStartups(id)
+	}}
+	p, err := f.n.startPrepared(ctx, id, f.dir, launcher, nodeassistant.NewLaunch(agentexec.ProcessStart{Agent: "claude", Cmd: cmd}, execution.Execution, nil, runner, effects))
+	if err == nil || p == nil {
+		t.Fatalf("a start cancelled once its program ran: process %v, %v", p, err)
+	}
+	select {
+	case <-runner.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("nobody read the cancelled adapter: its runner never ended")
+	}
+	again, err := f.n.prepareRunnerProcess(t.Context(), id, id, runnerproto.Resources{}, false)
+	if err != nil {
+		t.Fatal("the conversation cannot be started again: ", err)
+	}
+	again.Abort()
 }

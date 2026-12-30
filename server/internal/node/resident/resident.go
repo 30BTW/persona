@@ -14,7 +14,7 @@
 // Lock-order contract (every compound section must still take locks in this
 // order):
 //
-//	Node.mu -> assistantKeeper.mu -> assistantrecovery.Registry.mu
+//	Node.mu -> assistant.Resident.mu -> assistant.Recoveries.mu
 //	Output.Order.mu -> Node.mu
 //	Node.mu -> state.mu
 //	titleMu -> switchShare.mu

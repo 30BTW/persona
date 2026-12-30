@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
 // Exercise the main conversation's actual command constructor and shell resolver,
@@ -65,7 +67,7 @@ func TestMainAssistantPowerShellCommandRoundTrip(t *testing.T) {
 			t.Cleanup(func() { _ = cmd.Process.Kill() })
 			reader := bufio.NewReader(stdout)
 			line, err := reader.ReadString('\n')
-			if err != nil || strings.TrimSpace(line) != assistantShellReady {
+			if err != nil || strings.TrimSpace(line) != nodeassistant.ShellReadyLine {
 				t.Fatalf("shell readiness before stdin: %q, %v; stderr=%s", line, err, stderr.String())
 			}
 			input := "exact\r\n中文 ' $[]\n"
@@ -93,7 +95,7 @@ func TestMainAssistantPowerShellCommandRoundTrip(t *testing.T) {
 			failed := n.assistantCLICommand(shell, "claude", dir, itself, []string{"-test.run=^TestPowerShell7HelperProcess$", "--", "exit"}, env)
 			out, err = failed.CombinedOutput()
 			var exit *exec.ExitError
-			if !errors.As(err, &exit) || exit.ExitCode() != 23 || strings.TrimSpace(string(out)) != assistantShellReady {
+			if !errors.As(err, &exit) || exit.ExitCode() != 23 || strings.TrimSpace(string(out)) != nodeassistant.ShellReadyLine {
 				t.Fatalf("main assistant exit: %v, %s", err, out)
 			}
 		})

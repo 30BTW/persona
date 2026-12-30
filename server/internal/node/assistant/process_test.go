@@ -33,9 +33,9 @@ func TestReapableGuardsActiveProcessState(t *testing.T) {
 			p.lifecycle = true
 			p.written = []agentexec.ProcessInput{{At: now}}
 		}},
-		{name: "active codex turn", codex: true, set: func(p *Process) { NewCodexConn(p, agentexec.CodexLink{Turn: "turn-1"}, nil, nil, nil) }},
+		{name: "active codex turn", codex: true, set: func(p *Process) { NewCodexConn(p, agentexec.CodexLink{Turn: "turn-1"}, nil) }},
 		{name: "pending codex ask", codex: true, set: func(p *Process) {
-			NewCodexConn(p, agentexec.CodexLink{}, nil, nil, nil).asks["ask-1"] = func() {}
+			NewCodexConn(p, agentexec.CodexLink{}, nil).asks["ask-1"] = func() {}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -172,7 +172,7 @@ func TestCallersChangeOnlyTheirCopies(t *testing.T) {
 	files := map[string][]string{"item": {"a.go"}}
 	p := newProcess(agentexec.ProcessStart{Agent: "codex", Stdin: &quietStdin{}, Cmd: &exec.Cmd{Args: []string{"codex"}},
 		WritePolicy: proto.AssistantWriteBoundary{WritableRoots: dirs}})
-	c := NewCodexConn(p, agentexec.CodexLink{Files: files}, nil, nil, nil)
+	c := NewCodexConn(p, agentexec.CodexLink{Files: files}, nil)
 	if _, told := p.ToldTasks(); told {
 		t.Fatal("a list nobody reported is told")
 	}

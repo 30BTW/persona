@@ -211,7 +211,7 @@ func TestCodexHooksReviewLocalization(t *testing.T) {
 
 func TestCodexReviewReconnectKeepsOccurrence(t *testing.T) {
 	n, _ := testNode(t)
-	n.keeperState = newAssistantKeeper()
+	n.handsOn = newResidentShare().kept
 	next, _ := testNode(t)
 	first := withFakeHub(t, n)
 	second := withFakeHub(t, next)

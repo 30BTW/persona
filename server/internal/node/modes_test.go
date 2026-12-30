@@ -414,7 +414,7 @@ func TestSetModesRestartGuardsActiveAndReplacedProcess(t *testing.T) {
 		}},
 		{name: "active recovery", set: func(n *Node, p *nodeassistant.Process) func() {
 			n.mu.Lock()
-			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {proc: p}})
+			n.retried(p)
 			n.mu.Unlock()
 			return func() {}
 		}},

@@ -1,7 +1,7 @@
 // Package assistant owns the processes that run Persona's own conversations on a
 // computer: the Claude Code or Codex process (Process), its app-server
 // connection (CodexConn), and the tables that say which conversation has which
-// (Owner, Residents). Their state is private here. Other packages start from
+// (Owner, Resident). Their state is private here. Other packages start from
 // NewProcess, ask the Owner by value, and change a process only through the
 // operations it names.
 //

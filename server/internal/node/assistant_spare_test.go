@@ -40,6 +40,7 @@ func TestMainWriteBoundaryRejectsSpareWithPreviousProfile(t *testing.T) {
 			protected := n.assistantWriteLaunchPolicy(t.Context(), main)
 			proc = startedLike(proc, func(s *procNow) { s.WritePolicy = protected })
 			n.mu.Lock()
+			n.processes.TakeSpare()
 			n.processes.KeepSpare(proc)
 			n.editPolicy(func(c *proto.AssistantLark) { c.WriteBoundary.Mode = proto.AssistantWriteOff })
 			n.mu.Unlock()

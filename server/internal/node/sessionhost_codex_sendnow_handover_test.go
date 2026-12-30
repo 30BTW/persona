@@ -87,7 +87,7 @@ func TestCodexRunnerHandoverCarriesSendNowDoubt(t *testing.T) {
 	if !ok {
 		t.Fatal("the runner was not handed over")
 	}
-	blob, err := codexRunner{agent: runnerRuntimeCodex}.handOff(dir, p, cursor, nil)
+	blob, err := codexRunner{agent: runnerRuntimeCodex}.handOff(dir, p, cursor)
 	if err != nil {
 		t.Fatal(err)
 	}

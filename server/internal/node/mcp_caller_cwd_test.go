@@ -19,7 +19,7 @@ func TestMCPCallerCwdFromProcessRecord(t *testing.T) {
 	n.processes.Register("exited", "", testProc(agentexec.ProcessStart{ID: "exited", Cwd: "/home/u/.persona/health", Cmd: &exec.Cmd{Process: &os.Process{Pid: 400}}}, alreadyEnded))
 
 	n.processes.Register("", "proc-key", testProc(agentexec.ProcessStart{Cwd: "/home/u/.persona/health", Cmd: &exec.Cmd{Process: &os.Process{Pid: 500}}}, func(p *nodeassistant.Process) {
-		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-key"}, nil, nil, nil)
+		nodeassistant.NewCodexConn(p, agentexec.CodexLink{Key: "proc-key"}, nil)
 	}))
 	n.processes.KeepSpare(testProc(agentexec.ProcessStart{ID: "spare", Cwd: "/home/u/.persona/assistant", Cmd: &exec.Cmd{Process: &os.Process{Pid: 600}}}))
 	for _, tc := range []struct {

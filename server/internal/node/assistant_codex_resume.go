@@ -14,7 +14,7 @@ type codexApprovalOwner struct{}
 
 // askCodexOwner asks each retry through the connection that owns the conversation then: a reconnect adopts it.
 func (n *Node) askCodexOwner(ctx context.Context, c *nodeassistant.CodexConn, ix proto.Interaction) (proto.Resolution, bool, error) {
-	return nodeassistant.AskResumable(ctx, ix, n.keeper() != nil,
+	return nodeassistant.AskResumable(ctx, ix, n.handsOn != nil,
 		func(ctx context.Context, ix proto.Interaction) (proto.Resolution, bool, error) {
 			return ownerOf(c.Process(), n).askOnce(ctx, ix)
 		},

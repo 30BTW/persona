@@ -199,13 +199,6 @@ func (n *Node) assistantWriteLaunchPolicyKnown(ctx context.Context, execution mo
 func (n *Node) assistantWriteLaunchPolicyCurrent(ctx context.Context, execution modelExecution) (policy proto.AssistantWriteBoundary, known, current bool) {
 	return nodeassistant.W122BoundaryLaunchPolicyCurrent(w122BoundaryDeps{n}, ctx, execution.IsMain, execution.Origin == originInbox)
 }
-func keepLaunch(store interface {
-	Keep(string, proto.AssistantWriteBoundary)
-}, p *nodeassistant.Process) {
-	if p != nil {
-		nodeassistant.W122BoundaryKeepLaunch(store, p.ID(), p.StartedWith().Agent, p.StartedWith().WritePolicy)
-	}
-}
 func (n *Node) launchWritePolicy(ctx context.Context, id string, execution modelExecution) proto.AssistantWriteBoundary {
 	if !execution.IsMain || execution.Origin == originInbox {
 		return proto.AssistantWriteBoundary{}
@@ -213,7 +206,6 @@ func (n *Node) launchWritePolicy(ctx context.Context, id string, execution model
 	n.policySnapshot(ctx)
 	return n.policy.Launch(id)
 }
-func (n *Node) hasWriteLaunchKept(id string) bool { return n.policy.HasLaunch(id) }
 func (n *Node) currentWritePolicy(ctx context.Context) (proto.AssistantWriteBoundary, int64, bool) {
 	return n.policySnapshot(ctx).Boundary()
 }

@@ -62,11 +62,10 @@ func TestExternalAdapterResidentHandoverLoadsColdInventory(t *testing.T) {
 	p := f.proc(id)
 	pid := nowOf(p).Cmd.Process.Pid
 	state, _ := f.n.state.get(id)
-	keeper := newAssistantKeeper()
-	f.n.keeperState = keeper
+	keeper := residentOf(f.n)
 	f.n.handOverAssistants()
 	f.n.external.Close()
-	t.Cleanup(keeper.stopAll)
+	t.Cleanup(keeper.end)
 	update("sha256:" + strings.Repeat("2", 64))
 	binding := *execution.External
 	binding.Revision = "sha256:" + strings.Repeat("2", 64)
@@ -74,7 +73,7 @@ func TestExternalAdapterResidentHandoverLoadsColdInventory(t *testing.T) {
 
 	next := codexTestNode(t)
 	next.home, next.dir, next.bin = f.n.home, f.n.dir, f.n.bin
-	next.keeperState = keeper
+	keeper.joins(next)
 	next.state.put(id, state)
 	withFakeHub(t, next)
 	var err error
@@ -87,7 +86,7 @@ func TestExternalAdapterResidentHandoverLoadsColdInventory(t *testing.T) {
 	if _, ok := next.external.lookup(launcher); ok {
 		t.Fatal("new resident connection unexpectedly inherited the old registry cache")
 	}
-	if adopted := keeper.adopt(next); len(adopted) != 1 || adopted[0] != p || ownerOf(p, f.n) != next {
+	if adopted := next.takeOverAssistants(); len(adopted) != 1 || adopted[0] != p || ownerOf(p, f.n) != next {
 		t.Fatal("resident handover did not adopt the existing process")
 	}
 	if _, err := next.assistantSend(t.Context(), id, cwd, launcher, "after handover", nil, "default", "", execution); err != nil {
@@ -419,7 +418,7 @@ func TestExternalAdapterStderrIsSanitized(t *testing.T) {
 	buf := &syncBuffer{}
 	f := cliTest(t)
 	f.n.logger.SetOutput(buf)
-	p.WatchStderr(f.n.logger, io.NopCloser(strings.NewReader("error: synthetic-private-credential\nadapter_source_options_ignored\nadapter_revision_mismatch\n")))
+	p.WatchStderr(f.n.logf, io.NopCloser(strings.NewReader("error: synthetic-private-credential\nadapter_source_options_ignored\nadapter_revision_mismatch\n")))
 	if strings.Contains(buf.String(), "synthetic-private-credential") || strings.Contains(strings.Join(p.LastState().Stderr, " "), "synthetic-private-credential") {
 		t.Fatal("adapter stderr leaked a credential to logs or session state")
 	}

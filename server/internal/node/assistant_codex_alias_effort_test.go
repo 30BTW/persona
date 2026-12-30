@@ -122,7 +122,7 @@ func TestCodexAssistantAliasColdSpawnAndWarmAcceptUltra(t *testing.T) {
 				p = n.processes.Spare()
 				n.mu.Unlock()
 			} else {
-				p, err = n.spawnCodexWithMode("", cwd, "cx_test", false, false, proto.ModeBypass, execution)
+				p, err = n.spawnCodex(cwd, "cx_test", false, proto.ModeBypass, execution)
 			}
 			if err != nil || p == nil {
 				t.Fatalf("spawn: %v, process %v", err, p != nil)
@@ -140,7 +140,7 @@ func TestAssistantSpawnsKeepModelAndAgentValidation(t *testing.T) {
 	if err := n.assistantWarm(t.TempDir(), "invalid;launcher", modelExecution{Effort: "ultra"}); err == nil || !strings.Contains(err.Error(), "invalid launcher") {
 		t.Fatalf("warmup must validate the launcher name before probing its kind: %v", err)
 	}
-	if _, err := n.spawnCodexWithMode("", t.TempDir(), "coding-gateway", false, false, "", modelExecution{Model: "not a model", Effort: "ultra"}); err == nil || err.Error() != "invalid model" {
+	if _, err := n.spawnCodex(t.TempDir(), "coding-gateway", false, "", modelExecution{Model: "not a model", Effort: "ultra"}); err == nil || err.Error() != "invalid model" {
 		t.Fatalf("invalid Codex model: %v", err)
 	}
 	// A call already dispatched to Claude must not acquire Codex-only levels from the command's spelling.

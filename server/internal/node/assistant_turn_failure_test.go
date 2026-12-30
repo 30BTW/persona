@@ -6,9 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
@@ -73,7 +73,7 @@ func TestAssistantTurnFailureFromResult(t *testing.T) {
 func printedError(line string) func(*nodeassistant.Process) {
 	return func(p *nodeassistant.Process) {
 		p.WatchedOn(nil, nil, false)
-		p.WatchStderr(log.New(io.Discard, "", 0), io.NopCloser(strings.NewReader(line+"\n")))
+		p.WatchStderr(func(string, ...any) {}, io.NopCloser(strings.NewReader(line+"\n")))
 	}
 }
 
@@ -115,7 +115,7 @@ func TestAssistantUnexpectedExitErrorLifecycle(t *testing.T) {
 	t.Run("unreadable stdout sets user turn error", func(t *testing.T) {
 		n := assistantNode(t)
 		p := testProcAt(agentexec.ProcessStart{ID: "22222222-2222-3333-4444-555555555555"}, agentexec.ProcessRun{Busy: true}, modelExecution{})
-		p.StopUnread(log.New(io.Discard, "", 0), "", errors.New("bufio.Scanner: token too long https://gateway.example.com/secret?token=abc"))
+		p.Read(n, iotest.ErrReader(errors.New("bufio.Scanner: token too long https://gateway.example.com/secret?token=abc")))
 		n.recordAssistantExitError(p.ID(), p, nil)
 
 		s := proto.Session{SessionID: p.ID(), Status: proto.StatusIdle}

@@ -462,8 +462,8 @@ func TestAssistantControlPastDeadlineKeepsStage(t *testing.T) {
 		t.Fatalf("cancelled = %#v", err)
 	}
 	n := codexTestNode(t)
-	if _, err := n.spawnClaudeWith("conv-cancel", t.TempDir(), "claude", false, false, spawnRound{}, modelExecution{StartupContext: cancelled}); !errors.Is(err, context.Canceled) {
-		t.Fatalf("spawnClaudeWith with canceled StartupContext = %v, want context.Canceled", err)
+	if _, err := n.spawnClaude("conv-cancel", t.TempDir(), "claude", false, false, modelExecution{StartupContext: cancelled}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a start with a canceled StartupContext = %v, want context.Canceled", err)
 	}
 }
 

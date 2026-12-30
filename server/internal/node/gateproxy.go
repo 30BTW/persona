@@ -42,12 +42,12 @@ func (h gateHost) GatePolicy(ctx context.Context, command string) execpolicy.Sna
 	return n.pullPolicy(ctx)
 }
 
-// gateOwner has the gate proxy. A resident node has one for the process (assistantKeeper): the conversations it keeps
+// gateOwner has the gate proxy. A resident node has one for the process (residentShare): the conversations it keeps
 // from one connection to the next keep their addresses, and a call the next connection's Node lets through is the one
 // they send. Otherwise it is the Node's.
 func (n *Node) gateOwner() *larkgate.Gates {
-	if k := n.keeper(); k != nil {
-		return &k.gateProxies
+	if n.sharedGates != nil {
+		return n.sharedGates
 	}
 	return &n.gateProxies
 }

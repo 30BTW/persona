@@ -502,7 +502,7 @@ func TestAgyCompanionConsecutiveHandover(t *testing.T) {
 	runnerHandover.Lock()
 	runnerHandover.dataDir = co.data
 	runnerHandover.Unlock()
-	newAssistantKeeper().stopAll()
+	newResidentShare().end()
 	parkResidentExit(t)
 	co.host.setAgyBridge(false)
 	adoptOrReclaimRunnersIn(t.Context(), co.data, "middle", t.Logf)
@@ -511,7 +511,7 @@ func TestAgyCompanionConsecutiveHandover(t *testing.T) {
 	next.autoCompanions = true
 	next.setAgyBridge(true)
 	t.Cleanup(func() { next.setAgyBridge(false) })
-	n := &Node{runtimeHost: next, dir: co.data, keeperState: newAssistantKeeper()}
+	n := &Node{runtimeHost: next, dir: co.data, handsOn: newResidentShare().kept}
 	n.installRunnerAdoptions()
 	co.takenOverBy(t, next)
 }

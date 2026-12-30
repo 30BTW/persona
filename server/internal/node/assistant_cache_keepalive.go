@@ -16,14 +16,6 @@ import (
 )
 
 func (n *Node) cacheWarmPool() *nodeassistant.WarmPool {
-	if k := n.keeper(); k != nil {
-		k.mu.Lock()
-		defer k.mu.Unlock()
-		if k.cacheWarm == nil {
-			k.cacheWarm = nodeassistant.NewWarmPool()
-		}
-		return k.cacheWarm
-	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.assistantState.cacheWarm == nil {

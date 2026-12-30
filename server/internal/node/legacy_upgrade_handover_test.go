@@ -263,7 +263,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		// Simulate a legacy node_hot_update_v1 exit (pre-v2 snapshot, pre-companion record):
 		// write update.json and the Claude v1 handover record, remove the companion record,
 		// and detach both runners without writing run/handover/gen-1.json.
-		if err := writeRunnerRecord(data, recordOf(p, p.RunnerProc().AppliedCursor(), nil), nil); err != nil {
+		if err := writeRunnerRecord(data, recordOf(p, p.RunnerProc().AppliedCursor()), nil); err != nil {
 			t.Fatal(err)
 		}
 		if err := writeRunnerTx(data, &runnerTx{
@@ -292,7 +292,7 @@ func TestLegacyHotUpdateUpgradeAdoptsClaudeAndReplacesUnrecordedCompanion(t *tes
 		bf.n.runtimeHost = nextHost
 
 		bf.n.installRunnerAdoptions()
-		adopted := bf.n.keeper().adopt(bf.n)
+		adopted := bf.n.takeOverAssistants()
 		bf.n.resumeAssistants(adopted)
 		if len(adopted) != 1 || adopted[0].ID() != convID {
 			t.Fatalf("adopted Claude conversations = %v, want [%s]", adopted, convID)

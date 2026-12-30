@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -22,7 +22,7 @@ const (
 )
 
 // TestFakeCodexConversation is no test: it is the Codex of a conversation, which opens its thread, says so in the file
-// opened, and exits by itself once the file leave is there. Started again, it exits at once.
+// opened, with its process id for the test to end it by. Started again, it exits at once.
 func TestFakeCodexConversation(t *testing.T) {
 	home := os.Getenv(conversationHome)
 	if home == "" {
@@ -47,20 +47,9 @@ func TestFakeCodexConversation(t *testing.T) {
 			result["codexHome"] = filepath.Join(home, ".codex")
 		case "thread/start":
 			result["thread"] = map[string]any{"id": conversationThread}
+			_ = os.WriteFile(filepath.Join(home, "opened"), []byte(strconv.Itoa(os.Getpid())), 0o600) // before the answer: the node asks for the tools right after it
 		}
 		_ = out.Encode(map[string]any{"id": m.ID, "result": result})
-		if m.Method == "thread/start" {
-			_ = os.WriteFile(filepath.Join(home, "opened"), nil, 0o600)
-			go func() {
-				tick := time.NewTicker(5 * time.Millisecond)
-				defer tick.Stop()
-				for range tick.C {
-					if _, err := os.Stat(filepath.Join(home, "leave")); err == nil {
-						os.Exit(0)
-					}
-				}
-			}()
-		}
 	}
 }
 
@@ -89,21 +78,31 @@ func TestStartThatExitedLeavesTheProtectedRecord(t *testing.T) {
 		n.configure()
 		exited := make(chan bool, 1)
 		var once sync.Once
+		handled := make(chan struct{})
 		n.mu.Lock()
+		n.heard = func(name, params string) { // the last thing the node does about an exit is to clear the conversation's live text
+			if name == "session.delta" && strings.Contains(params, conversationThread) {
+				n.heard = nil
+				close(handled)
+			}
+		}
 		n.asked = func(method string) {
-			if _, err := os.Stat(filepath.Join(home, "opened")); method != "mcp.tools" || err != nil {
+			opened, err := os.ReadFile(filepath.Join(home, "opened"))
+			if method != "mcp.tools" || err != nil {
 				return
 			}
 			once.Do(func() { // the start waits for this answer
-				_ = os.WriteFile(filepath.Join(home, "leave"), nil, 0o600)
-				done := false
-				tick := time.NewTicker(5 * time.Millisecond)
-				defer tick.Stop()
-				for late := time.Now().Add(patience); !done && time.Now().Before(late); <-tick.C {
-					// The last thing the node does about an exit is to clear the conversation's live text.
-					done = slices.ContainsFunc(n.events("session.delta"), func(p string) bool { return strings.Contains(p, conversationThread) })
+				if pid, err := strconv.Atoi(string(opened)); err == nil {
+					if p, err := os.FindProcess(pid); err == nil {
+						_ = p.Kill()
+					}
 				}
-				exited <- done
+				select {
+				case <-handled:
+					exited <- true
+				case <-time.After(patience):
+					exited <- false
+				}
 			})
 		}
 		n.mu.Unlock()

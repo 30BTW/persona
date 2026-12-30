@@ -111,13 +111,6 @@ func (n *Node) categoriesStale(p *nodeassistant.Process, cwd string) bool {
 	return categoriesStricter(p.CurrentCategories(), want)
 }
 
-func (n *Node) categoriesStaleSpareLocked(p *nodeassistant.Process) bool {
-	if p == nil || p.StartedWith().Guest {
-		return false
-	}
-	return p.CurrentCategories() != n.processCategoriesLocked(p.StartedWith().Cwd, "")
-}
-
 func (n *Node) categoriesChangeWord(p *nodeassistant.Process, cwd string) string {
 	n.mu.Lock()
 	want := n.processCategoriesLocked(cmp.Or(cwd, p.StartedWith().Cwd), p.ID())
