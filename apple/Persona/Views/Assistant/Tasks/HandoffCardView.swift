@@ -258,7 +258,7 @@ private enum HandoffWrapUpRequest {
 }
 
 /// Neutral entry in the main conversation's action bar for open Inbox items handed off to this conversation (#5932).
-/// Keeps `InboxStore.shared.items` reads scoped to this child view (P5) and collapses to zero height when empty.
+/// Watches only the handed-off items (P5) and collapses to zero height when empty.
 struct WrapUpEntry: View {
     var conversation: String
     var open: Bool
@@ -266,7 +266,7 @@ struct WrapUpEntry: View {
     private var inbox: InboxStore { .shared }
 
     var body: some View {
-        let items = HandoffWrapUp.items(inbox.scopedItems, sessionID: conversation)
+        let items = HandoffWrapUp.items(inbox.scopedHandedOff, sessionID: conversation)
         if !items.isEmpty || open {
             Button {
                 Haptics.tap()
@@ -298,7 +298,7 @@ struct WrapUpTray: View {
     private var inbox: InboxStore { .shared }
 
     var body: some View {
-        let items = HandoffWrapUp.items(inbox.scopedItems, sessionID: conversation)
+        let items = HandoffWrapUp.items(inbox.scopedHandedOff, sessionID: conversation)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: Theme.Space.s) {
                 Text("Wrap Up [Action Bar]")

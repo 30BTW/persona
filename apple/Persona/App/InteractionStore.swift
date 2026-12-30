@@ -95,6 +95,8 @@ final class InteractionStore {
     @ObservationIgnored var cardLookupsStale: Set<SessionKey> = []
     @ObservationIgnored var cardSessionsListed: Set<SessionKey> = []
     @ObservationIgnored var lastListedRows: [String: [SessionKey: Session]] = [:]
+    /// Each hub's listed rows by key, and the lists they were read from (`SessionListModel.rowsStamp`).
+    @ObservationIgnored var listedRowsIndex: [String: (stamps: Set<UInt64>, rows: [SessionKey: Session])] = [:]
     @ObservationIgnored var cardSessionsGone: Set<SessionKey> = []
 
     /// When each group's whole list of pending interactions was last asked for (`NotificationWithdrawal.stale`).

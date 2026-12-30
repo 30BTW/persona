@@ -152,6 +152,11 @@ private extension HubLink {
             if group == model.hub?.group { model.followNeedsYou() }
         }
         list.outside = { [weak model] rows in model?.landSessionSummaries(rows, group: group) }
+        list.changedRows = { [weak model, weak list] rows in
+            guard let model, let list else { return }
+            model.landSessionDelta(rows, of: list.rows, group: group)
+            if group == model.hub?.group { model.followNeedsYou() }
+        }
         lists[group] = list
         return list
     }
@@ -354,6 +359,10 @@ private extension HubLink {
             model.landSessionSummaries(rows, group: scope.hub)
         }
         page.outside = { [weak model] rows in model?.landSessionSummaries(rows, group: scope.hub) }
+        page.changedRows = { [weak model, weak page] rows in
+            guard let model, let page else { return }
+            model.landSessionDelta(rows, of: page.rows, group: scope.hub)
+        }
         sections[scope] = page
         await page.select(scope.query)
     }
@@ -436,18 +445,31 @@ extension AppModel {
         let rows = keepingUndeletedConversations(rows)
         // Merge against the raw unfolded rows in `sessionsByMachine`, not folded `allSessions`: otherwise a folded
         // `.unread` state from a side session would overwrite the parent's own raw state on a later page landing (#13524).
-        let old = sessionsByMachine.values.flatMap { $0 }.filter { $0.group == group }
-        let index = Dictionary(old.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        let incoming = rows.map { $0.preservingDetails(from: index[$0.key]) }
+        // Only the computers the rows are of: the others' lists are left as they are, not copied and compared (#50715).
+        var updates: [MachineRef: [Session]] = [:]
+        for (ref, rows) in Dictionary(grouping: rows, by: \.machineRef) {
+            let old = sessionsByMachineNow[ref] ?? []
+            let asked = Set(rows.map(\.sessionID))
+            var held: [String: Session] = [:]
+            for row in old where asked.contains(row.sessionID) && held[row.sessionID] == nil { held[row.sessionID] = row }
+            updates[ref] = Self.merging(rows.map { $0.preservingDetails(from: held[$0.sessionID]) }, into: old)
+        }
         if heldRetryRestoration != nil || !heldRetryReceipts.isEmpty {
             reconcileHeldRetries(Dictionary(grouping: rows.filter { $0.undelivered != nil }, by: \.machineRef))
         }
-        applySessions(Dictionary(grouping: Self.merging(incoming, into: old), by: \.machineRef), complete: false, summaries: true)
+        applySessions(updates, complete: false, summaries: true)
         // The lists' rows changed: a pending card's session they no longer hold is looked up (hidden, or off the page),
         // and the counts read the cards again.
         rememberListedRows(group)
         lookUpCardSessions()
         countBadges()
+    }
+
+    /// A window's delta: only the rows it brought (`SessionListModel.changedRows`). While held messages wait to be
+    /// settled against the lists, the whole `window` lands, as they are settled by rows that did not change too.
+    func landSessionDelta(_ rows: [Session], of window: [Session], group: String) {
+        let settling = heldRetryRestoration != nil || !heldRetryReceipts.isEmpty
+        landSessionSummaries(settling ? rows + window : rows, group: group) // the first copy of a row wins
     }
 
     /// `old` with each row `incoming` has replaced where it is (one copy), then the rows it did not have, in their order.

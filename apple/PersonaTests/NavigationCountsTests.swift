@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import PersonaWire
 import Testing
 @testable import Persona
@@ -86,6 +87,57 @@ struct NavigationCountsTests {
         #expect(model.todoNavigationCount == 9)
         #expect(model.assistantBadges.isEmpty && !model.othersWaiting, "the switcher must have Inbox's part")
         #expect(model.appIconCount { Issue.record("authoritative totals cannot read the legacy Inbox"); return 8 } == 0)
+    }
+
+    /// A frame comes with every step an agent takes, mostly with the same numbers (#50715).
+    @Test func aFrameTellsOnlyTheSurfacesWhoseNumberChanged() async throws {
+        let model = try await app([try paired("home"), try paired("other", group: "other")])
+        try await roster(["assistant"], group: "", model: model)
+        try await roster(["assistant"], group: "other", model: model)
+        try push(Self.frame("assistant", agents: 2, todos: 5, persona: 1), group: "", model: model)
+        try push(Self.frame("assistant", agents: 1, todos: 7, persona: 0), group: "other", model: model)
+        func told(_ data: Data, group: String = "") throws -> [String] {
+            let told = LockedValue<[String]>([])
+            withObservationTracking { _ = model.todoNavigationCount } onChange: { told.value.append("todos") }
+            withObservationTracking { _ = model.tabCount(.agentsNeedsYou) } onChange: { told.value.append("agents") }
+            withObservationTracking { _ = model.badges } onChange: { told.value.append("badges") }
+            try push(data, group: group, model: model)
+            return told.value.sorted()
+        }
+        #expect(try told(Self.frame("assistant", agents: 2, todos: 5, persona: 1, rev: 2)) == [])
+        #expect(try told(Self.frame("assistant", agents: 1, todos: 9, rev: 2), group: "other").contains("todos") == false,
+                "another hub's to-dos are not in the drawer")
+        #expect(try told(Self.frame("assistant", agents: 2, todos: 6, persona: 1, rev: 3)) == ["todos"])
+        #expect(model.todoNavigationCount == 6)
+        #expect(try told(Self.frame("assistant", agents: 3, todos: 6, persona: 1, rev: 4)).contains("agents"))
+        #expect(model.tabCount(.agentsNeedsYou) == .authoritative(4))
+    }
+
+    /// The hub's own number stands for the to-dos: their list landing again draws no badge again.
+    @Test func aToDosPushLeavesAnAuthoritativeCountAlone() async throws {
+        let model = try await app([try paired("home")])
+        try await roster(["assistant"], group: "", model: model)
+        try push(Self.frame("assistant", agents: 2, todos: 5), group: "", model: model)
+        let todo = try JSON.decoder.decode(TodoItem.self, from: Data(#"{"id":"todo-fixture","title":"Fixture","status":"open"}"#.utf8))
+        let store = TodoStore.shared, held = store.todos
+        defer { store.todos = held }
+        let told = LockedValue(false)
+        withObservationTracking { _ = model.todoNavigationCount } onChange: { told.value = true }
+        store.todos = held + [todo]
+        #expect(!told.value && model.todoNavigationCount == 5)
+    }
+
+    /// Whoever watched a count is told when its hub is no longer paired, though the answers were asked for before.
+    @Test func aChangeOfPairingsTellsWhoeverWatchedACount() async throws {
+        let model = try await app([try paired("home")])
+        try await roster(["assistant"], group: "", model: model)
+        try push(Self.frame("assistant", agents: 2, todos: 5), group: "", model: model)
+        let told = LockedValue(false)
+        withObservationTracking { _ = model.todoNavigationCount } onChange: { told.value = true }
+        model.registry.hubs = [try paired("replacement")]
+        model.buildLinks()
+        #expect(told.value)
+        #expect(model.todoNavigationCount == nil)
     }
 
     @Test func zeroIsAuthoritativeAndOnlyAnOldHelloEnablesFallback() async throws {
@@ -237,5 +289,15 @@ struct NavigationCountsTests {
 
     private func push(_ data: Data, group: String, model: AppModel) throws {
         model.handle(try #require(ServerEvent.decode(data)), group: group)
+    }
+}
+
+private nonisolated final class LockedValue<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: Value
+    init(_ initial: Value) { storage = initial }
+    var value: Value {
+        get { lock.withLock { storage } }
+        set { lock.withLock { storage = newValue } }
     }
 }

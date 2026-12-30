@@ -209,6 +209,11 @@ in one place, move that read into a small child view. Actions read unobserved va
 - Fixed before: the chat subtitle read `machines`, so every machine heartbeat recomputed the page and all its rows
   (`docs/apple/ios-state.md`, step 5); writing a trace array in `body` made `RootView` observe it and redraw for ever (commit `d2289dee5`).
 
+- Fixed before: the Inbox's unread count read all of `items`, and every navigation count read the whole counts store, so
+  mail that asks nothing and a counts frame with the same numbers both redrew the tab bar and the sidebar (#50715). A
+  number derived from a collection is worked out where the collection lands, compared, and written only when it differs
+  (`InboxStore.needsYou`, `NavigationCounts.Answer`); its readers never touch the collection, not even for `count`.
+
 - Fixed before: three reads that made whole pages run on every switch between Assistant and Agents, where nothing they
   draw changes (#5438, measured with `-perfCounts YES`, bodies per switch):
   - `AgentsList`'s body worked out whether the list is out of sight from `model.selectedTab`, the strip's `moving` and

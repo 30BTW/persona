@@ -353,7 +353,7 @@ struct AssistantActionBar: View {
         let pipelineDeferred = rolesEnabled
             ? Set(todos.values.filter { $0.rolePipeline != nil }.filter { store.decisionHidden($0) }.map(\.id))
             : Set<String>()
-        let hasWrapUp = isMain && model.api != nil ? HandoffWrapUp.hasItems(InboxStore.shared.scopedItems, sessionID: conversation) : false
+        let hasWrapUp = isMain && model.api != nil ? HandoffWrapUp.hasItems(InboxStore.shared.scopedHandedOff, sessionID: conversation) : false
         return ActionBarInputs(
             conversation: conversation, main: main, group: group, isMain: isMain, todos: todos,
             sessions: sessions, interactions: interactions, plans: plans, feed: feed, now: now,

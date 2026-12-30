@@ -8,9 +8,26 @@ import PersonaWire
     static let demo = "demo"
 
     private let folder: URL?
-    private var store = CountsViewStore()
-    private var demoStore = CountsViewStore()
-    private var active: [String: String] = [:]
+    @ObservationIgnored private var store = CountsViewStore() { didSet { settle() } }
+    @ObservationIgnored private var demoStore = CountsViewStore() { didSet { settle() } }
+    @ObservationIgnored private var active: [String: String] = [:] { didSet { settle() } }
+    /// What each surface asked for and was told. A frame comes with every step an agent takes, mostly with the same
+    /// numbers: a surface is drawn again only when its own answer changes (#50715).
+    @ObservationIgnored private var answers: [Question: Answer] = [:]
+    /// Bumped when the pairings change and `answers` is emptied: whoever watched one of them asks again.
+    private var pairingsRevision = 0
+
+    private struct Question: Hashable {
+        let ids: Set<CountsID>
+        /// The manager by group; nil for all of them.
+        let scopes: [String: String?]
+        let demo: Bool
+    }
+
+    @Observable final class Answer {
+        fileprivate(set) var value: CountsResolution
+        init(_ value: CountsResolution) { self.value = value }
+    }
     @ObservationIgnored private var pairings: [String: [String]] = [:]
     @ObservationIgnored private var restored = false
     @ObservationIgnored private var reading: Task<CountsViewStore.Snapshot, Never>?
@@ -32,6 +49,8 @@ import PersonaWire
             next[group]?.contains(key) == true
         }) { _, current in current }
         pairings = next
+        answers = [:]
+        pairingsRevision += 1
         if selected != active { active = selected }
         if previous != store.snapshot { save() }
     }
@@ -98,7 +117,29 @@ import PersonaWire
     func forgetDemo() { demoStore.signOut(of: Self.demo) }
 
     func resolve(_ ids: Set<CountsID>, in scopes: [String: CountsViewStore.Scope], demo: Bool) -> CountsResolution {
-        if demo, let scope = scopes[""] { return demoStore.resolve(ids, in: [Self.demo: scope]) }
+        let managers = scopes.mapValues { scope -> String? in
+            if case .manager(let id) = scope { return id }
+            return nil
+        }
+        let question = Question(ids: ids, scopes: managers, demo: demo)
+        _ = pairingsRevision
+        if let answer = answers[question] { return answer.value }
+        let answer = Answer(work(question))
+        answers[question] = answer
+        return answer.value
+    }
+
+    private func settle() {
+        for (question, answer) in answers {
+            let next = work(question)
+            if answer.value != next { answer.value = next }
+        }
+    }
+
+    private func work(_ question: Question) -> CountsResolution {
+        let ids = question.ids
+        let scopes = question.scopes.mapValues { $0.map(CountsViewStore.Scope.manager) ?? .allManagers }
+        if question.demo, let scope = scopes[""] { return demoStore.resolve(ids, in: [Self.demo: scope]) }
         var paired: [String: CountsViewStore.Scope] = [:]
         for (group, scope) in scopes {
             guard let key = active[group] else { return .unavailable }

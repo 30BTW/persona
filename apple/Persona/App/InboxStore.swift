@@ -30,6 +30,7 @@ final class InboxStore {
         didSet {
             itemsRevision &+= 1
             syncItemsIndexAndCells()
+            settleNeedsYou()
         }
     }
     /// A synchronous cache stamp for every assignment and in-place optimistic item mutation.
@@ -121,6 +122,7 @@ final class InboxStore {
         items = saved.items
         self.history = history
         rebuildItemIndexes()
+        settleNeedsYou()
         if !saved.items.isEmpty, let stored = saved.storedCursor {
             cursor = stored
             cursorRevision = itemsRevision
@@ -287,10 +289,7 @@ final class InboxStore {
     /// The items the pages list: the current assistant's, on a hub with several (`AppModel.assistantScope`,
     /// docs/assistant/managers.md "Pages"). `items` stays whole, so another assistant's item still opens as itself from a
     /// notification or a link.
-    var scopedItems: [InboxItem] {
-        guard let scope = AppModel.shared.assistantScope else { return items }
-        return items.filter { scope.has($0.manager) }
-    }
+    var scopedItems: [InboxItem] { scoped(items) }
 
     // MARK: Done's history (#2200)
 
@@ -461,23 +460,45 @@ final class InboxStore {
         save()
     }
 
-    /// The Inbox widget's Needs You count includes the current assistant's read and unread open action items.
-    var actionCount: Int { scopedItems.filter { !$0.isDone && $0.triage == .action }.count }
+    /// The open items in Needs you, whole and in the list's order, and how many of them are unread by manager. Worked
+    /// out once per change of `items` and written only when they differ, so what the shell and the conversation show of
+    /// the Inbox is not drawn again for a push about anything else in it (#50715). The avatar dot and the sidebar's
+    /// Inbox row read the count many times over while an iPhone Duo turns; filtering every item each time once ran a
+    /// Debug build out of the scene's 10 seconds (0x8BADF00D, #4206).
+    private(set) var needsYou: [InboxItem] = []
+    /// The open items handed off to a conversation, kept the same way: its Wrap Up entry and tray list them.
+    private(set) var handedOff: [InboxItem] = []
+    private var unreadByManager: [String?: Int] = [:]
 
-    /// Unread open items in Needs you. Counted once per change of the items or of the current assistant and kept: the
-    /// avatar dot and the sidebar's Inbox row both read it. A turn of an iPhone Duo in the background drew that row many times
-    /// over; a Debug build filtering (and copying) every item each time ran out of the scene's 10 seconds (0x8BADF00D,
-    /// #4206). Reading `items` and the scope here keeps the readers redrawn when either changes.
+    private func settleNeedsYou() {
+        let open = items.filter { !$0.isDone && $0.triage == .action }
+        if open != needsYou { needsYou = open }
+        let handed = items.filter { !$0.isDone && $0.handoffs?.isEmpty == false }
+        if handed != handedOff { handedOff = handed }
+        var unread: [String?: Int] = [:]
+        for item in open where item.isUnreadAction { unread[item.manager, default: 0] += 1 }
+        if unread != unreadByManager { unreadByManager = unread }
+    }
+
+    /// `needsYou` of the current assistant (`scopedItems`).
+    var scopedNeedsYou: [InboxItem] { scoped(needsYou) }
+
+    /// `handedOff` of the current assistant.
+    var scopedHandedOff: [InboxItem] { scoped(handedOff) }
+
+    private func scoped(_ items: [InboxItem]) -> [InboxItem] {
+        guard let scope = AppModel.shared.assistantScope else { return items }
+        return items.filter { scope.has($0.manager) }
+    }
+
+    /// The Inbox widget's Needs You count includes the current assistant's read and unread open action items.
+    var actionCount: Int { scopedNeedsYou.count }
+
+    /// Unread open items in Needs you, the current assistant's.
     var unreadCount: Int {
         let scope = AppModel.shared.assistantScope
-        let revision = itemsRevision
-        if let memo = unreadMemo, memo.revision == revision, memo.scope == scope { _ = items.count; return memo.count }
-        var count = 0
-        for item in items where item.isUnreadAction && (scope?.has(item.manager) ?? true) { count += 1 }
-        unreadMemo = (revision, scope, count)
-        return count
+        return unreadByManager.reduce(0) { $0 + (scope.has($1.key) ? $1.value : 0) }
     }
-    @ObservationIgnored private var unreadMemo: (revision: UInt64, scope: AssistantScope?, count: Int)?
 
     /// Pulls the list. Opening and reconnecting join a read already in flight.
     func reload() {

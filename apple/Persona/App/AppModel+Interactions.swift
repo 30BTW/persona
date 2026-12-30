@@ -45,15 +45,25 @@ extension AppModel {
         interactionStore.lastListedRows[group] = currentListedRows(group)
     }
 
-    func forgetListedRows() { interactionStore.lastListedRows = [:] }
+    func forgetListedRows() {
+        interactionStore.lastListedRows = [:]
+        interactionStore.listedRowsIndex = [:]
+    }
 
     private func currentListedRows(_ group: String) -> [SessionKey: Session]? {
         guard let list = sessionLists.lists[group], list.paged || list.complete else { return nil }
+        let pages = sessionLists.sections.filter { $0.key.hub == group }.map(\.value)
+        // A landing asks several times over; the rows are indexed once. Reading them keeps the views that ask watching.
+        _ = list.rows.count
+        for page in pages { _ = page.rows.count }
+        let stamps = Set(pages.map(\.rowsStamp)).union([list.rowsStamp])
+        if let held = interactionStore.listedRowsIndex[group], held.stamps == stamps { return held.rows }
         var rows: [SessionKey: Session] = [:]
         for row in list.rows where rows[row.key] == nil { rows[row.key] = row }
-        for (scope, page) in sessionLists.sections where scope.hub == group {
+        for page in pages {
             for row in page.rows where rows[row.key] == nil { rows[row.key] = row }
         }
+        interactionStore.listedRowsIndex[group] = (stamps, rows)
         return rows
     }
 
@@ -75,9 +85,11 @@ extension AppModel {
     var directoryVisibleInteractions: [Interaction] { directoryVisibleInteractions(reading: cardSessionResolver()) }
 
     private var visibilityWatchedSessions: Set<SessionKey> {
-        var keys = Set(interactionStore.interactions.values.lazy.filter { !$0.isSessionless }.map(\.sessionKey))
-        for s in allSessions where !s.assistant && s.countedState == .needsYou { keys.insert(s.key) }
-        return keys
+        let keys = Set(interactionStore.interactions.values.lazy.filter { !$0.isSessionless }.map(\.sessionKey))
+        let waiting = agentsNeedingYouNow
+            ?? Set(sessionsNow.lazy.filter { !$0.assistant && $0.countedState == .needsYou }.map(\.key))
+        agentsNeedingYouNow = waiting
+        return keys.union(waiting)
     }
 
     /// Asks for the rows of pending cards' sessions that no list holds, four at a time until each is answered.

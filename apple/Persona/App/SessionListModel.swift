@@ -3,6 +3,16 @@ import Observation
 import PersonaAppCore
 import PersonaWire
 
+/// Stamps for `SessionListModel.rowsStamp`: never reused, so a projection of several lists can tell by them alone
+/// whether it still stands, whichever list objects it was built from.
+@MainActor enum SessionListStamp {
+    private static var last: UInt64 = 0
+    static func next() -> UInt64 {
+        last &+= 1
+        return last
+    }
+}
+
 /// One filtered, frozen list window. HTTP work is serialized; changing the query cancels and fences the old work.
 /// Delta upserts outside the window do not become rows. Their overlay only prevents a later frozen page resurrecting
 /// old values, and is released when the snapshot is exhausted or the query resets.
@@ -11,7 +21,11 @@ import PersonaWire
 @MainActor @Observable final class SessionListModel<Row: Decodable & Equatable & Sendable> {
     typealias Page = SessionListPage<Row>
     typealias Fetch = @MainActor (SessionListQuery, String?, String?) async throws -> Page
-    private(set) var rows: [Row] = []
+    private(set) var rows: [Row] = [] {
+        didSet { rowsStamp = SessionListStamp.next() }
+    }
+    /// Names the current `rows` (`SessionListStamp`).
+    @ObservationIgnored private(set) var rowsStamp = SessionListStamp.next()
     private(set) var counts: SessionListCounts?
     /// Incremented whenever `counts` is replaced by a hub answer or cleared, so views can key local adjustments
     /// to the exact counts snapshot (#13524).
@@ -57,6 +71,10 @@ import PersonaWire
     @ObservationIgnored private var fetch: Fetch
     @ObservationIgnored private var fetchCounts: @MainActor (SessionListQuery) async throws -> SessionListCounts
     @ObservationIgnored var changed: (([Row]) -> Void)?
+    /// The rows a delta brought to a window: the ones it changed there, then the ones outside it; empty when it only
+    /// removed some. When set, a window's delta calls this alone, in place of `changed` with every loaded row and
+    /// `outside`, so what lands costs what came and not what is held (#50715). A whole answer still calls `changed`.
+    @ObservationIgnored var changedRows: (([Row]) -> Void)?
     /// A complete row/count publication landed, including a delta that changed only counts.
     @ObservationIgnored var published: (() -> Void)?
     /// Rows a delta brought that are not in the window (sessions started after it was read, or further down): they
@@ -367,24 +385,23 @@ import PersonaWire
                 guard self.generation == gen else { return }
                 let landing = SDKOperations.beginLanding("read", "sessions")
                 defer { SDKOperations.endLanding(landing, rows: upserts.count + removals.count) }
-                let window = Set(self.rows.map(self.id))
-                var rows = self.rows.compactMap { row -> Row? in
-                    let key = self.id(row)
-                    return removals.contains(key) ? nil : upserts[key] ?? row
-                }
-                let beyond = upserts.filter { !window.contains($0.key) && !removals.contains($0.key) }
-                    .sorted { $0.key < $1.key }.map { $0.value }
-                if self.complete { rows += beyond } // a new session belongs to the whole collection
+                let merged = self.merging(upserts, removals: removals)
+                let beyond = merged.beyond
                 self.countRowIDs = embeddedCounts == nil ? nil : embeddedIDs
                 if !self.complete { self.setHubCounts(counts) }
                 self.keep(order)
-                if rows != self.rows { self.rows = rows; self.changed?(rows) }
-                if !self.complete, !beyond.isEmpty { self.outside?(beyond) }
+                if let rows = merged.rows { self.rows = rows }
+                if !self.complete, let changedRows = self.changedRows {
+                    if merged.rows != nil || !beyond.isEmpty { changedRows(merged.changed + beyond) }
+                } else {
+                    if merged.rows != nil { self.changed?(self.rows) }
+                    if !self.complete, !beyond.isEmpty { self.outside?(beyond) }
+                }
                 if self.hasMore {
                     for key in removals { self.overlays[key] = nil; self.removed.insert(key) }
                     for (key, row) in upserts where !removals.contains(key) { self.overlays[key] = row; self.removed.remove(key) }
                 }
-                self.total = self.complete ? rows.count : total
+                self.total = self.complete ? self.rows.count : total
                 self.revision = target // only the last successful delta page advances the checkpoint
                 self.error = nil
                 self.recoveries = 0
@@ -411,6 +428,30 @@ import PersonaWire
             dirty = false
             if !loaded { await run(first: true) } else { await synchronizeRead() }
         }
+    }
+
+    /// A delta laid over the held rows. `rows` is nil when none of them changed: an empty delta looks at no row at all
+    /// (#41917). `changed` are the held rows it replaced, `beyond` the ones not held (a complete copy takes them in).
+    private func merging(_ upserts: [String: Row], removals: Set<String>) -> (rows: [Row]?, changed: [Row], beyond: [Row]) {
+        guard !upserts.isEmpty || !removals.isEmpty else { return (nil, [], []) }
+        var next: [Row] = []
+        next.reserveCapacity(rows.count + upserts.count)
+        var changed: [Row] = []
+        var held = Set<String>()
+        for row in rows {
+            let key = id(row)
+            if removals.contains(key) { continue }
+            guard let new = upserts[key] else { next.append(row); continue }
+            held.insert(key)
+            if new != row { changed.append(new) }
+            next.append(new)
+        }
+        let removed = next.count != rows.count
+        let beyond = upserts.filter { !held.contains($0.key) && !removals.contains($0.key) }
+            .sorted { $0.key < $1.key }.map { $0.value }
+        if complete { next += beyond } // a new session belongs to the whole collection
+        let same = changed.isEmpty && !removed && (!complete || beyond.isEmpty)
+        return (same ? nil : next, changed, beyond)
     }
 
     /// A fresh frozen window at least `depth` rows deep (or all there is), swapped in at once: the rows on screen stay
