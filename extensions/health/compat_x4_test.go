@@ -979,7 +979,7 @@ func TestTellLoopWaitsForClaimAndEnable(t *testing.T) {
 func checkHealthReadTools(t *testing.T, m wire.Manifest) {
 	t.Helper()
 	const protectedToolsBuild = 202612310000
-	want := map[string]bool{"health_context": true, "health_workouts": true, "health_catalog_search": true, "health_plans": true, "health_intake_settings": true}
+	want := map[string]bool{"health_context": true, "health_workouts": true, "health_catalog_search": true, "health_plans": true, "health_intake_settings": true, "health_summary": true}
 	if m.Contributes == nil || m.Engines == nil {
 		t.Fatal("missing contributions or engine floor")
 	}

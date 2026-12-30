@@ -42,8 +42,8 @@ const (
 type RecordStore struct {
 	hub        *ext.Hub
 	mu         sync.Mutex
-	sets       timeline[Set]
-	workouts   timeline[Workout]
+	sets       recordio.Timeline[Set]
+	workouts   recordio.Timeline[Workout]
 	latestEnds []workoutPair
 	byExercise map[ExerciseID][]*Set
 	byWorkout  map[WorkoutID][]*Set
@@ -633,7 +633,7 @@ func (s *RecordStore) ListSets(ctx context.Context, filter SetFilter) ([]Set, er
 	if err := s.refreshSets(ctx); err != nil {
 		return nil, err
 	}
-	rows := s.sets.ordered
+	rows := s.sets.Ordered
 	if filter.WorkoutID != "" {
 		rows = s.byWorkout[filter.WorkoutID]
 	} else if filter.ActiveOnly && filter.ExerciseID != "" {

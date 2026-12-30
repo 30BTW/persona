@@ -76,7 +76,7 @@ func (svc *service) callHealthRead(ctx context.Context, p wire.MCPToolCallParams
 		return nil, errReadArgs
 	}
 	if errors.Is(err, strength.ErrHistoryPending) {
-		return nil, &ext.Error{Code: "unavailable", Message: "Strength history is still loading. Repeat the same read to continue."}
+		return nil, &ext.Error{Code: "unavailable", Message: "Health history is still loading. Repeat the same read to continue."}
 	}
 	return nil, &ext.Error{Code: "unavailable", Message: "Health data is unavailable."}
 }
@@ -112,6 +112,8 @@ func (svc *service) healthRead(ctx context.Context, p wire.MCPToolCallParams) (a
 			return nil, err
 		}
 		return st.ReadPlans(strength.BoundedHistory(ctx), a.ID)
+	case "health_summary":
+		return svc.readSummary(ctx, st, p.Args)
 	case "health_workouts":
 		return svc.readWorkouts(ctx, st, p.Args)
 	}

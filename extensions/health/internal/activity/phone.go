@@ -102,14 +102,15 @@ func (a *Activity) phoneFailure(ctx context.Context, err error, now time.Time) r
 	if err != nil || snapshot.AsOf.IsZero() || a.phone.SelectedDevice() != unavailable.DeviceID {
 		return result
 	}
-	if values, ok := snapshot.dailyValues(); ok {
+	if values, _, ok := snapshot.dailyValues(); ok {
 		result.asOf, result.values = snapshot.AsOf, values
 	}
 	return result
 }
 
-func (s CachedSummary) dailyValues() (map[string]map[devices.DataType]float64, bool) {
+func (s CachedSummary) dailyValues() (map[string]map[devices.DataType]float64, map[string]float64, bool) {
 	var rows map[string]struct {
+		Protein      *float64 `json:"protein"`
 		Steps        *float64 `json:"steps"`
 		ActiveEnergy *float64 `json:"active_energy"`
 		SleepHours   *float64 `json:"sleep"`
@@ -118,25 +119,29 @@ func (s CachedSummary) dailyValues() (map[string]map[devices.DataType]float64, b
 		} `json:"heart_rate"`
 	}
 	if err := json.Unmarshal(s.Rows, &rows); err != nil || rows == nil || s.WindowDays < 1 {
-		return nil, false
+		return nil, nil, false
 	}
 	loc := time.UTC
 	if s.TimeZone != "" {
 		var err error
 		loc, err = time.LoadLocation(s.TimeZone)
 		if err != nil {
-			return nil, false
+			return nil, nil, false
 		}
 	}
 	last := calendarDate(s.AsOf, loc)
 	firstDay := last.AddDate(0, 0, 1-s.WindowDays).Format(time.DateOnly)
 	lastDay := last.Format(time.DateOnly)
 	result := make(map[string]map[devices.DataType]float64)
+	protein := make(map[string]float64)
 	for day, row := range rows {
 		if day < firstDay || day > lastDay {
 			continue
 		}
 		values := make(map[devices.DataType]float64, len(phoneMetrics))
+		if row.Protein != nil && *row.Protein >= 0 {
+			protein[day] = *row.Protein
+		}
 		if row.Steps != nil && *row.Steps >= 0 {
 			values[devices.TypeSteps] = *row.Steps
 		}
@@ -153,7 +158,7 @@ func (s CachedSummary) dailyValues() (map[string]map[devices.DataType]float64, b
 			result[day] = values
 		}
 	}
-	return result, true
+	return result, protein, true
 }
 
 func (a *Activity) HealthStatus(ctx context.Context, req healthapi.StatusRequest) (healthapi.Status, error) {

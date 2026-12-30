@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -20,7 +21,11 @@ import (
 // receipts and large raw-report chunks in exact-grant collections. The host
 // owns installation partitioning; all identity fields below still come from
 // the trusted caller binding and are persisted explicitly.
-type RecordStore struct{ hub *ext.Hub }
+type RecordStore struct {
+	hub       *ext.Hub
+	historyMu sync.Mutex
+	history   recordio.Timeline[WorkoutInterval]
+}
 
 // NewRecordStore constructs the production Devices store. Callers should only
 // use it after checking storage_records and the device collection grants.
@@ -542,17 +547,22 @@ func (s *RecordStore) GetWorkoutReceipt(ctx context.Context, key string) (Workou
 	if err != nil || !found {
 		return WorkoutReceipt{}, false, err
 	}
+	receipt, err := s.decodeReceipt(ctx, record)
+	return receipt, err == nil, err
+}
+
+func (s *RecordStore) decodeReceipt(ctx context.Context, record recordio.Record) (WorkoutReceipt, error) {
 	var dto legacyWorkoutReceiptDTO
 	if err := json.Unmarshal(record.Data, &dto); err != nil {
-		return WorkoutReceipt{}, false, err
+		return WorkoutReceipt{}, err
 	}
 	if err := s.hydrateWorkoutRaw(ctx, &dto.workoutReceiptDTO); err != nil {
-		return WorkoutReceipt{}, false, err
+		return WorkoutReceipt{}, err
 	}
 	if len(dto.CompatRaw) == 0 {
 		dto.CompatRaw = dto.LegacyReport
 	}
-	return workoutReceiptFromDTO(dto.workoutReceiptDTO), true, nil
+	return workoutReceiptFromDTO(dto.workoutReceiptDTO), nil
 }
 
 func (s *RecordStore) SaveWorkoutReceipt(ctx context.Context, receipt WorkoutReceipt) (WorkoutReceipt, bool, error) {

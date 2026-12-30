@@ -57,8 +57,8 @@ func TestBoundedHistoryResumesWithoutPartialResults(t *testing.T) {
 	for _, high := range []int64{3, 6} {
 		ctx := context.WithValue(t.Context(), historyBudgetKey{}, &historyBudget{remaining: 3})
 		rows, err := store.ListSets(ctx, filter)
-		if !errors.Is(err, ErrHistoryPending) || len(rows) != 0 || store.sets.high != high {
-			t.Fatalf("high=%d rows=%v err=%v", store.sets.high, rows, err)
+		if !errors.Is(err, ErrHistoryPending) || len(rows) != 0 || store.sets.High != high {
+			t.Fatalf("high=%d rows=%v err=%v", store.sets.High, rows, err)
 		}
 	}
 	rows, err := store.ListSets(BoundedHistory(t.Context()), filter)

@@ -16,6 +16,9 @@
     },
     "health_intake_settings": {
       "description": "查看饮水和蛋白质开关、每日目标、默认杯量及饮水提醒设置。"
+    },
+    "health_summary": {
+      "description": "按本地日期汇总饮水、蛋白质、力量训练、手机活动、睡眠、心率和已保存的运动。Apple 健康可能已包含同步的蛋白质，请勿将手机和本地总量相加。"
     }
   },
   "ui": {

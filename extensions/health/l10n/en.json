@@ -16,6 +16,9 @@
     },
     "health_intake_settings": {
       "description": "Read water and protein switches, daily goals, cup size and the water reminder schedule."
+    },
+    "health_summary": {
+      "description": "Summarize intake, strength training, phone activity, sleep, heart rate and saved workouts by local day. Apple Health may include synced protein. Never add phone and local protein totals."
     }
   },
   "ui": {

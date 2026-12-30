@@ -3,32 +3,15 @@ package strength
 import (
 	"cmp"
 	"context"
-	"errors"
 	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/health/internal/recordio"
-	"github.com/nwverse/persona/sdk/go/ext"
-	"github.com/nwverse/persona/sdk/go/wire"
 )
 
-// Existing sort keys are opaque IDs, and imports and edits can arrive out of
-// time order. A sort-key range or an early stop on sequence would lose sets.
-// Build the time index once per store in bounded pages, then request only
-// revisions after the last complete round. These two collections retain
-// tombstones. Never advance the watermark on a failed page.
-type timeline[T any] struct {
-	high    int64
-	byKey   map[string]*T
-	ordered []*T
-}
-
-// A cold history index may span many host pages. Limit the number of
-// changed records indexed in a tool call. A retry resumes after the last
-// processed sequence, without ever exposing an incomplete history.
-var ErrHistoryPending = errors.New("strength history is still loading")
+var ErrHistoryPending = recordio.ErrHistoryPending
 
 type historyBudgetKey struct{}
 type historyBudget struct{ remaining int }
@@ -38,69 +21,12 @@ func BoundedHistory(ctx context.Context) context.Context {
 	return context.WithValue(ctx, historyBudgetKey{}, &historyBudget{remaining: 4096})
 }
 
-// refresh returns the first position that changed. Normal logging only sorts
-// the new tail. An undo or a backfill rebuilds the derived order from memory.
-func (idx *timeline[T]) refresh(ctx context.Context, hub *ext.Hub, collection string, decode func(recordio.Record) (*T, error), compare func(*T, *T) int) (int, error) {
-	changes := map[string]*T{}
+func remainingHistory(ctx context.Context) *int {
 	budget, _ := ctx.Value(historyBudgetKey{}).(*historyBudget)
-	last := idx.high
-	var pending error
-	high, err := recordio.ScanEach(ctx, hub, wire.RecordsScanParams{
-		Collection: collection, Order: "seq_asc", AfterSeq: ext.RecordSequence(idx.high), Limit: ext.RecordScanLimit,
-	}, nil, func(r recordio.Record) (bool, error) {
-		if budget != nil {
-			if budget.remaining == 0 {
-				pending = ErrHistoryPending
-				return false, nil
-			}
-			budget.remaining--
-			last = r.Seq
-		}
-		row, err := decode(r)
-		if row != nil {
-			changes[r.Key] = row
-		}
-		return true, err
-	})
-	if err != nil {
-		return 0, err
+	if budget == nil {
+		return nil
 	}
-	if high < idx.high {
-		var fresh timeline[T]
-		_, err := fresh.refresh(ctx, hub, collection, decode, compare)
-		if err != nil && err != ErrHistoryPending {
-			return 0, err
-		}
-		*idx = fresh
-		return 0, err
-	}
-	if pending != nil {
-		high = last
-	}
-	idx.high = high
-	start := len(idx.ordered)
-	if len(changes) == 0 {
-		return start, pending
-	}
-	if idx.byKey == nil {
-		idx.byKey = changes
-	} else {
-		for key, row := range changes {
-			if idx.byKey[key] != nil || start > 0 && compare(row, idx.ordered[start-1]) < 0 {
-				start = 0
-			}
-			idx.byKey[key] = row
-		}
-	}
-	if start == 0 {
-		changes = idx.byKey
-		idx.ordered = idx.ordered[:0]
-	}
-	for _, row := range changes {
-		idx.ordered = append(idx.ordered, row)
-	}
-	slices.SortFunc(idx.ordered[start:], compare)
-	return start, pending
+	return &budget.remaining
 }
 
 func decodeSet(r recordio.Record) (*Set, error) {
@@ -141,7 +67,7 @@ func compareWorkouts(a, b *Workout) int {
 }
 
 func (s *RecordStore) refreshSets(ctx context.Context) error {
-	start, err := s.sets.refresh(ctx, s.hub, colSets, decodeSet, compareSets)
+	start, err := s.sets.Refresh(ctx, remainingHistory(ctx), s.hub, colSets, decodeSet, compareSets)
 	if err != nil && err != ErrHistoryPending {
 		return err
 	}
@@ -149,7 +75,7 @@ func (s *RecordStore) refreshSets(ctx context.Context) error {
 		s.byExercise = map[ExerciseID][]*Set{}
 		s.byWorkout = map[WorkoutID][]*Set{}
 	}
-	for _, row := range s.sets.ordered[start:] {
+	for _, row := range s.sets.Ordered[start:] {
 		if row.DeletedAt == nil {
 			s.byExercise[row.ExerciseID] = append(s.byExercise[row.ExerciseID], row)
 		}
@@ -235,7 +161,7 @@ func (s *RecordStore) workoutWindow(ctx context.Context, from, until time.Time, 
 	if err := s.refreshWorkouts(ctx); err != nil {
 		return nil, err
 	}
-	return selectWorkouts(s.workouts.ordered, from, until, offset, limit), nil
+	return selectWorkouts(s.workouts.Ordered, from, until, offset, limit), nil
 }
 
 // Among sessions starting before the phone's end we need only the two
@@ -258,7 +184,7 @@ func (p *workoutPair) add(w *Workout) {
 }
 
 func (s *RecordStore) refreshWorkouts(ctx context.Context) error {
-	start, err := s.workouts.refresh(ctx, s.hub, colWorkouts, decodeWorkout, compareWorkouts)
+	start, err := s.workouts.Refresh(ctx, remainingHistory(ctx), s.hub, colWorkouts, decodeWorkout, compareWorkouts)
 	if err != nil && err != ErrHistoryPending {
 		return err
 	}
@@ -267,7 +193,7 @@ func (s *RecordStore) refreshWorkouts(ctx context.Context) error {
 	if start > 0 {
 		pair = s.latestEnds[start-1]
 	}
-	for _, w := range s.workouts.ordered[start:] {
+	for _, w := range s.workouts.Ordered[start:] {
 		pair.add(w)
 		s.latestEnds = append(s.latestEnds, pair)
 	}
@@ -283,7 +209,7 @@ func (s *RecordStore) phoneCandidates(ctx context.Context, end time.Time) (worko
 	if err := s.refreshWorkouts(ctx); err != nil {
 		return workoutPair{}, err
 	}
-	i := sort.Search(len(s.workouts.ordered), func(i int) bool { return !s.workouts.ordered[i].Start.Before(end) })
+	i := sort.Search(len(s.workouts.Ordered), func(i int) bool { return !s.workouts.Ordered[i].Start.Before(end) })
 	if i == 0 {
 		return workoutPair{}, nil
 	}
