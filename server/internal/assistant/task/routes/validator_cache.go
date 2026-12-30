@@ -85,12 +85,12 @@ func (c *PageValidatorCache) Record(query, revision, tag, taskRevision string) {
 }
 
 // TaskValidatorKey builds the composite lightweight revision key for GET /api/v1/tasks.
-func TaskValidatorKey(taskRev string, rows, categories, gen, moves uint64, storeVer string) string {
+func TaskValidatorKey(taskRev string, rows, categories, gen uint64, storeVer string) string {
 	if taskRev == "" {
 		return ""
 	}
 	return taskRev + "|" + strconv.FormatUint(rows, 10) + "|" + strconv.FormatUint(categories, 10) +
-		"|" + strconv.FormatUint(gen, 10) + "|" + strconv.FormatUint(moves, 10) + "|" + storeVer
+		"|" + strconv.FormatUint(gen, 10) + "|" + storeVer
 }
 
 // TaskValidatorRevision returns the combined lightweight revision key, task revision, and committed

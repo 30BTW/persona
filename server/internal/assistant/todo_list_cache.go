@@ -48,6 +48,7 @@ type todoListResponseCache struct {
 	history        todolist.Projection[[]workspaceHistoryRow]
 	tasks          todolist.Projection[routes.ListSnapshot]
 	taskValidators routes.PageValidatorCache
+	runTracker     todolist.RunTracker
 }
 
 func (s *Service) todoListSource(ctx context.Context) todolist.Source {

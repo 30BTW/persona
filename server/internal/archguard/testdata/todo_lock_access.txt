@@ -240,14 +240,12 @@
 (*Service).todoOfThread: mu
 (*Service).todoReadyRound: mu
 (*Service).todoRoutes: mu
-(*Service).todoRunsOn: mu
 (*Service).todoScopedWith: mu
 (*Service).todoSupersededFor: mu
 (*Service).todoTakeRefused: mu
 (*Service).todoViewRoutes: mu
 (*Service).ViewWake: mu
 (*Service).todosLoaded: mu
-(*Service).todosOnRuns: mu
 (*Service).todosSaid: mu
 (*Service).touchCriterionObservationMemory: mu
 (*Service).treeTodos: mu
@@ -285,6 +283,7 @@
 (*todoBook).takeResumeTerminal: mu
 (*todoBook).unlockMutated: mu
 (*todoBook).warm: mu
+(*todoBook).withActiveRunsRead: mu
 (*todoBook).workspaceHierarchyRows: mu
 (directionHandoffHost).TransferSupervision: mu
 (managedWorkspaceHost).OwnedWorktreeBlocked: mu

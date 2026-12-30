@@ -67,7 +67,7 @@ func (port briefTodoPort) WorkspaceBoardRevision(ctx context.Context, query moda
 		return "", nil
 	}
 	cfg := s.todoListSettings(ctx)
-	return workspace.BoardRevisionDigest(ctx, s.todoListSource(ctx).WithTaskChanges(s.revision.Writes(), s.viewBook.Moves()),
+	return workspace.BoardRevisionDigest(ctx, s.todoListSource(ctx),
 		s.revision.Instance(), s.viewBook.Now(), cfg.Zone.Location(), todoRevisionPrefsOf(cfg), s.todoDirectionLabels(ctx, cfg), views)
 }
 

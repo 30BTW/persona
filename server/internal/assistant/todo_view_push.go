@@ -8,7 +8,9 @@ import (
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/revision"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The To-dos view stays fresh (#10226; docs/assistant/todos.md "Live WebSocket pushes"). The view book in
@@ -91,42 +93,57 @@ func (s *Service) todoViewsSeen(gen, writes uint64, p todoProjection, ids map[st
 
 // ---- the runs ----
 
+func (s *Service) markTodoRunsChanged(machine string, refreshTree bool) {
+	if s.runCtx().Err() == nil {
+		s.viewBook.MarkMachine(s, machine)
+		if refreshTree {
+			s.refreshDirectionTree(false)
+		}
+	}
+}
+
 // todoRunsChanged schedules a recheck for open to-dos with runs on machine after its list, cards, or seen turns change.
 func (s *Service) todoRunsChanged(machine string, refreshTree bool) {
-	if s.runCtx().Err() != nil || !s.todoRunsOn(machine) { // before the view lock: the to-dos' lock is never taken under it
-		return
-	}
-	s.viewBook.MarkMachine(s, machine)
-	if refreshTree {
-		s.refreshDirectionTree(false)
+	if s.runCtx().Err() == nil && s.todoRunsOn(machine) {
+		s.markTodoRunsChanged(machine, refreshTree)
 	}
 }
 
-// todoRunsOn: an open to-do has an active run on machine (activeBySession, as the direction tree reads it).
-func (s *Service) todoRunsOn(machine string) bool {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	for k := range s.todos.activeBySession {
-		if k[0] == machine {
-			return true
-		}
-	}
-	return false
+func (b *todoBook) withActiveRunsRead(fn func(map[[2]string]string, map[string]*Todo)) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	fn(b.activeBySession, b.todos)
 }
 
-// todosOnRuns are the to-dos whose views a change of the runs on machines can change: the open ones with an active
-// run there (activeBySession; a failed start's runs never ran, and it holds none), with what their views read
-// (todosAroundLocked). The to-dos are let go before any session is read.
-func (s *Service) todosOnRuns(machines map[string]bool) map[string]bool {
-	s.todos.mu.RLock()
-	defer s.todos.mu.RUnlock()
-	heads := map[string]bool{}
-	for k, id := range s.todos.activeBySession {
-		if machines[k[0]] {
-			heads[id] = true
-		}
+func (s *Service) todoRunEvents() todolist.RunEvents[Todo] {
+	return todolist.RunEvents[Todo]{
+		Tracker: &s.todoListResponses.runTracker, Canonical: s.canonical, ReadRuns: s.todos.withActiveRunsRead,
+		Meta:        func(t *Todo) (*time.Time, string) { return t.SeenAt, t.PartOf },
+		FoldedUnder: s.foldedUnderWithMachine,
+		ParkedInteraction: func(t *Todo) string {
+			if t.DoneAt == nil && hasParkInteractionLink(t.Supervision) {
+				return t.Supervision.Parked.Evidence.InteractionID
+			}
+			return ""
+		},
+		Mark: s.markTodoRunsChanged, IsTreeMachine: s.directionTreeMachine, RefreshTree: func() { s.refreshDirectionTree(false) },
 	}
-	return s.todosAroundLocked(heads)
+}
+
+func todoRunsChangedForSessions(s *Service, source, machine string, sessions []proto.Session, refreshTree bool) bool {
+	return s.runCtx().Err() == nil && s.todoRunEvents().SessionsChanged(source, machine, sessions, refreshTree)
+}
+
+func (s *Service) todoRunsOn(machine string) (ok bool) {
+	s.todos.withActiveRunsRead(func(active map[[2]string]string, _ map[string]*Todo) { ok = todolist.HasActiveRunOn(machine, active) })
+	return ok
+}
+
+func (s *Service) todosOnRuns(machines map[string]bool) (ids map[string]bool) {
+	s.todos.withActiveRunsRead(func(active map[[2]string]string, _ map[string]*Todo) {
+		ids = s.todosAroundLocked(todolist.ActiveRunTodoIDs(machines, active))
+	})
+	return ids
 }
 
 // A change can affect any ancestor that rolls it up. Read each such row's whole

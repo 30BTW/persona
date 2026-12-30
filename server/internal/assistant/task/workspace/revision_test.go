@@ -40,6 +40,11 @@ func TestBoardRevisionDigestDeterminismAndSensitivity(t *testing.T) {
 	if err != nil || again != base {
 		t.Fatalf("repeat digest = %q, want %q", again, base)
 	}
+	// Run move counters alone must not bust the settled board validator once settled views match.
+	moved, err := BoardRevisionDigest(ctxEn, makeSrc("10", nil, false, 1, 2, 3, 9), "inst-1", now, time.UTC, "p1", labels, nil)
+	if err != nil || moved != base {
+		t.Fatalf("moves-only digest = (%q, %v), want %q", moved, err, base)
+	}
 	scoped, err := BoardRevisionDigest(ctxEn, makeSrc("10", nil, true, 1, 2, 3, 4), "inst-1", now, time.UTC, "p1", labels, nil)
 	if err != nil || scoped != "" {
 		t.Fatalf("scoped digest = (%q, %v), want empty", scoped, err)
@@ -60,9 +65,6 @@ func TestBoardRevisionDigestDeterminismAndSensitivity(t *testing.T) {
 		}},
 		{"gen", func() (string, error) {
 			return BoardRevisionDigest(ctxEn, makeSrc("10", nil, false, 1, 2, 9, 4), "inst-1", now, time.UTC, "p1", labels, nil)
-		}},
-		{"moves", func() (string, error) {
-			return BoardRevisionDigest(ctxEn, makeSrc("10", nil, false, 1, 2, 3, 9), "inst-1", now, time.UTC, "p1", labels, nil)
 		}},
 		{"day", func() (string, error) {
 			return BoardRevisionDigest(ctxEn, makeSrc("10", nil, false, 1, 2, 3, 4), "inst-1", now.Add(24*time.Hour), time.UTC, "p1", labels, nil)

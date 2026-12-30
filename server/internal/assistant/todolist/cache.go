@@ -48,7 +48,7 @@ func (s Source) ValidatorSnapshot(ctx context.Context) (key, storeVer string, ok
 			return "", "", false, err
 		}
 	}
-	return v.validatorKey(s.moves), v.store, true, nil
+	return v.validatorKey(), v.store, true, nil
 }
 
 func (s Source) version(ctx context.Context) (Version, error) {

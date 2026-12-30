@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1350,26 +1349,7 @@ func (s *Service) heldOnlySessions() map[[2]string]bool {
 // cardStateChanged refreshes todo views and the direction tree when a card is routed, escalated, or resolved, even if
 // the machine's serialized session list did not change (for example, flipping Delegating on a pending card or updating
 // a cross-machine folded sub-agent's card).
-func (s *Service) cardStateChanged(ix proto.Interaction) {
-	mid := s.canonical(ix.MachineID)
-	underMid, under, _, _ := s.foldedUnderWithMachine(mid, ix.SessionID)
-	if under == "" && ix.FoldedUnder != "" {
-		under, underMid = ix.FoldedUnder, ix.FoldedUnderMachineID
-	}
-	notify := func(machine string) {
-		if machine == "" {
-			return
-		}
-		s.todoRunsChanged(machine, true)
-	}
-	notify(mid)
-	if under != "" {
-		parentMid := s.canonical(cmp.Or(underMid, mid))
-		if parentMid != mid {
-			notify(parentMid)
-		}
-	}
-}
+func (s *Service) cardStateChanged(ix proto.Interaction) { s.todoRunEvents().CardStateChanged(ix) }
 
 // pendingIx is one pending interaction; false when it is not pending.
 func (s *Service) pendingIx(id string) (proto.Interaction, bool) {

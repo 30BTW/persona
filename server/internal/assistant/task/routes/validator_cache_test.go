@@ -132,7 +132,7 @@ func TestServeListPageValidatorEarly304SkipsHydration(t *testing.T) {
 		}
 		w := httptest.NewRecorder()
 		revFn := func() (string, string, string) {
-			return TaskValidatorKey(taskRev, rowsRev, 1, 2, 3, storeVer), taskRev, storeVer
+			return TaskValidatorKey(taskRev, rowsRev, 1, 2, storeVer), taskRev, storeVer
 		}
 		qKey, beforeStoreVer, early := cache.TryEarlyNotModified(w, r, page, true, i18n.En, true, revFn)
 		if early {

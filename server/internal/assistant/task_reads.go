@@ -79,7 +79,7 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	source := s.todoListSource(ctx).WithTaskChanges(s.revision.Writes(), moves)
 	eligibleEarly304 := full && !page.HasCursor()
 	revFn := func() (string, string, string) {
-		return routes.TaskValidatorRevision(ctx, source, func() string { return s.currentTaskRevision(ctx, s.todoListSettings(ctx), moves) })
+		return routes.TaskValidatorRevision(ctx, source, func() string { return s.currentTaskRevision(ctx, s.todoListSettings(ctx), 0) })
 	}
 	earlyQueryKey, beforeStoreVer, early304 := s.todoListResponses.taskValidators.TryEarlyNotModified(w, r, page, eligibleEarly304, i18n.From(ctx), full, revFn)
 	if early304 {

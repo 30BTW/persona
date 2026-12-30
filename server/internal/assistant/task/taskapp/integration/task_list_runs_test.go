@@ -342,8 +342,9 @@ func TestTaskListPlanningEarly304(t *testing.T) {
 	})
 }
 
-// A refresh of the page builds the list once also while an Agent works, which changes the runs most seconds. The list is
-// good until the runs change again, whether that is while it is built or later.
+// Unrelated sessions and working-step jitter on an already-working linked Agent leave the kept list warm without
+// rebuilding. Real linked-run state changes invalidate the kept list once, stay warm across the settle window, and
+// discard a build when another linked run changes mid-build.
 func TestListBuiltWhileRunsChangeIsKept(t *testing.T) {
 	withRuns(t, func(r *runsReader) {
 		check := func(what string, want ...string) {
@@ -357,15 +358,17 @@ func TestListBuiltWhileRunsChangeIsKept(t *testing.T) {
 		check("nothing changed", "1+0", "0+0")
 		for _, id := range []string{"run_1", "run_2"} {
 			r.move(id, "works")
-			check(id+" went on", "1+0", "0+0")
+			check(id+" working jitter", "0+0")
+		}
+		r.move("run_2", "asks")
+		check("unrelated run_2 asks", "0+0")
+		for _, state := range []string{"asks", "works", "rests", "works"} {
+			r.move("run_1", state)
+			check("run_1 "+state, "1+0", "0+0")
 			advance(900 * time.Millisecond)
-			check(id+" went on 900 ms ago", "0+0")
-			r.move(id, "works")
-			check(id+" went on once more", "1+0", "0+0")
-			advance(200 * time.Millisecond)
-			check(id+"'s first step was looked at", "0+0")
+			check("run_1 "+state+" 900 ms ago", "0+0")
 			advance(time.Minute)
-			check(id+" went on a minute ago", "0+0")
+			check("run_1 "+state+" a minute ago", "0+0")
 		}
 		for _, moment := range buildMoments {
 			for _, kept := range []bool{true, false} { // whether there is a list from before, which is checked first
@@ -373,9 +376,11 @@ func TestListBuiltWhileRunsChangeIsKept(t *testing.T) {
 					r.write("Title when " + moment)
 					advance(time.Minute)
 				}
-				r.move("run_1", "works")
-				r.meanwhile(moment, func() { r.move("run_2", "works") })
+				r.move("run_1", "asks")
+				r.meanwhile(moment, func() { r.move("run_3", "asks") })
 				check(fmt.Sprintf("a run changed when %s, with a list from before %t", moment, kept), "1+1", "0+0")
+				r.move("run_1", "works")
+				r.move("run_3", "works")
 				advance(time.Minute)
 			}
 		}
@@ -465,10 +470,12 @@ func TestOpenAndClosedTasksReadTogetherBuildNoMoreLists(t *testing.T) {
 				after      []string
 			}{
 				{"a task was written before the pair", func() { r.write("Before " + reads[0]) }, nil, true, 1, []string{"0+0"}},
-				{"a run went on before the pair", func() { r.move("run_1", "works") }, nil, true, 1, []string{"0+0"}},
-				{"the second joined before the run went on", func() { r.move("run_1", "works") }, func() { r.move("run_2", "works") }, true, 1, []string{"1+0", "0+0"}},
-				{"the run went on before the second started", func() { r.move("run_1", "works") }, func() { r.move("run_2", "works") }, false, 2, []string{"0+0"}},
+				{"a linked run changed before the pair", func() { r.move("run_1", "asks") }, nil, true, 1, []string{"0+0"}},
+				{"the second joined before another linked run changed", func() { r.move("run_1", "asks") }, func() { r.move("run_3", "asks") }, true, 1, []string{"1+0", "0+0"}},
+				{"another linked run changed before the second started", func() { r.move("run_1", "asks") }, func() { r.move("run_3", "asks") }, false, 2, []string{"0+0"}},
 			} {
+				r.move("run_1", "works")
+				r.move("run_3", "works")
 				advance(time.Minute)
 				tc.invalidate()
 				synctest.Wait()
