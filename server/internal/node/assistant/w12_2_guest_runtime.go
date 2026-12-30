@@ -62,7 +62,8 @@ func W122GuestSessionFlag(d W122GuestFlagDeps, subagentSep, id string, visitor b
 	if directOK && match(direct) {
 		return true
 	}
-	if visitorListed {
+	// The prebound Codex visitor ID identifies a visitor only. A router needs its own profile.
+	if visitor && visitorListed {
 		return true
 	}
 	return provisionalOK && match(provisional)
