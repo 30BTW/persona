@@ -93,7 +93,7 @@ func TestCompactionTerminalCommit(t *testing.T) {
 	t.Run("revoked guest writes nothing", func(t *testing.T) {
 		n, w, _ := dedupeNode(t)
 		n.state.put(id, sessionState{Launcher: "claude", Cwd: t.TempDir()})
-		n.state.revokeGuest(id, "meeting")
+		n.state.RevokeGuest(id, "meeting", "")
 		writes := countingPersist(n)
 		before := len(w.changed())
 		n.compactionEnded(id, "failure")

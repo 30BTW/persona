@@ -15,6 +15,12 @@ import (
 	execassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 )
 
+// guestRevoker is the single state deletion entry the guest cores use to
+// revoke a session; the node state itself owns the tombstone and its ordering.
+type guestRevoker interface {
+	RevokeGuest(id, kind, cwd string)
+}
+
 // W122GuestDeleteDeps is the node state and process surface room deletion uses.
 type W122GuestDeleteDeps interface {
 	AwaitStateLoaded(ctx context.Context) error
@@ -28,7 +34,6 @@ type W122GuestDeleteDeps interface {
 	RevokedGuestInfo(id string) (kind, cwd string, revoked bool)
 	RuntimeListedInfo(id string) (cwd string, hasRow, hasBelongs bool)
 	CancelAssistantRecovery(id string)
-	RevokeGuestWithCwd(id, kind, cwd string)
 	RevokeRuntimeGuestStart(ctx context.Context, id string)
 	// StopRoomProcess stops a local room process and reports whether it is
 	// still running.
@@ -36,7 +41,7 @@ type W122GuestDeleteDeps interface {
 }
 
 // W122GuestDeleteRoom removes one meeting room and its files.
-func W122GuestDeleteRoom(d W122GuestDeleteDeps, ctx context.Context, params json.RawMessage) error {
+func W122GuestDeleteRoom(d W122GuestDeleteDeps, rows guestRevoker, ctx context.Context, params json.RawMessage) error {
 	if err := d.AwaitStateLoaded(ctx); err != nil {
 		return err
 	}
@@ -64,7 +69,7 @@ func W122GuestDeleteRoom(d W122GuestDeleteDeps, ctx context.Context, params json
 	d.CancelAssistantRecovery(sessionID)
 	if isRuntime {
 		if known || listedMatched || revokedMatched {
-			d.RevokeGuestWithCwd(sessionID, execassistant.GuestMeeting, cmp.Or(stCwd, listedRowCwd, dir))
+			rows.RevokeGuest(sessionID, execassistant.GuestMeeting, cmp.Or(stCwd, listedRowCwd, dir))
 			d.RevokeRuntimeGuestStart(context.Background(), sessionID)
 		}
 	} else {

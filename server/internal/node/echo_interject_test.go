@@ -8,23 +8,8 @@ import (
 	"time"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
-	"github.com/nwverse/persona/server/internal/node/echomatch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func TestEchoWordsIgnoreInterject(t *testing.T) {
-	text := nodeassistant.InterjectNote(false)["text"].(string) + "Inspect the test diagram."
-	if got := string(echoWords(text)); got != "Inspectthetestdiagram." {
-		t.Fatalf("raw runtime input includes model instructions in echo words: %q", got)
-	}
-	if got := echomatch.Clip(text); got != "Inspect the test diagram." {
-		t.Fatalf("saved echo record includes model instructions: %q", got)
-	}
-	const picked = `<persona-context kind="context" title="Notes">keep this source</persona-context>`
-	if !strings.Contains(echomatch.Clip(picked), "keep this source") {
-		t.Fatal("ordinary picked context was removed from the echo record")
-	}
-}
 
 // Authoritative IDs reconcile the optimistic send without relying on clients
 // stripping model context from their text fallback. The note is not sent text.

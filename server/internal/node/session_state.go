@@ -1388,7 +1388,7 @@ func (s *stateFile) codexAssistantCwds() map[string]string {
 	defer s.mu.Unlock()
 	cwds := map[string]string{}
 	for id, v := range s.Sessions {
-		if validID(id) && (v.Cwd != "" || canRestoreCodexAssistant(v)) {
+		if validID(id) && (v.Cwd != "" || v.canRestoreCodexAssistant()) {
 			cwds[id] = v.Cwd
 		}
 	}
@@ -2061,54 +2061,37 @@ func (s *stateFile) provisionalGuestRoom(id string) string {
 	return s.provisionalGuestRooms.Get(id)
 }
 
-// revokeGuest permanently revokes guest session id in memory and persists a fail-closed empty-tools record
-// when persisted guest state existed, preventing aborted/escalated/deleted guest sessions from losing isolation.
-func (s *stateFile) revokeGuest(id, kind string) {
-	s.revokeGuestWithCwd(id, kind, "")
+// guestRevocation is the explicit evidence for revoking a guest session. A
+// nil pointer is an ordinary removal (abandoning an unstarted launch or
+// deleting a non-guest record), which must not invent guest state or stamp a
+// new start time.
+type guestRevocation struct {
+	kind string
+	cwd  string
 }
 
-func (s *stateFile) revokeGuestWithCwd(id, kind, cwd string) {
-	if s == nil || id == "" {
-		return
-	}
-	s.persistMu.Lock()
-	defer s.persistMu.Unlock()
-	s.mu.Lock()
-	old := s.Sessions[id]
-	prevRev := s.revokedGuests[id]
-	roomID := cmp.Or(strings.TrimSpace(old.GuestRoomID), strings.TrimSpace(s.provisionalGuestRooms.Take(id)))
-	old = s.dropLocked(id)
-	effectiveKind := record.SpecificGuestKind(kind, old.GuestKind, prevRev.kind)
-	tombstoneKind := cmp.Or(effectiveKind, "revoked")
-	effectiveCwd := cmp.Or(strings.TrimSpace(cwd), strings.TrimSpace(old.Cwd), strings.TrimSpace(prevRev.cwd))
-	if s.revokedGuests == nil {
-		s.revokedGuests = map[string]revokedGuest{}
-	}
-	s.revokedGuests[id] = revokedGuest{kind: tombstoneKind, cwd: effectiveCwd}
-	if roomID != "" {
-		if s.revokedGuestRooms == nil {
-			s.revokedGuestRooms = map[string]revokedGuest{}
-		}
-		prevRoom := s.revokedGuestRooms[roomID]
-		s.revokedGuestRooms[roomID] = revokedGuest{kind: cmp.Or(record.SpecificGuestKind(prevRoom.kind, effectiveKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, effectiveCwd)}
-	}
-	persist := s.persist
-	s.mu.Unlock()
-	if persist != nil {
-		old.Guest, old.GuestKind, old.GuestRoomID = []string{}, tombstoneKind, ""
-		old.RevokedGuestRoomID = cmp.Or(roomID, strings.TrimSpace(old.RevokedGuestRoomID))
-		old.Cwd = cmp.Or(old.Cwd, effectiveCwd)
-		if old.StartedAt.IsZero() {
-			old.StartedAt = time.Now().UTC()
-		}
-		persist(id, old)
-	}
+// RevokeGuest permanently revokes guest session id in memory and persists a
+// fail-closed empty-tools record when a persisted record or explicit
+// revocation evidence exists, preventing aborted/escalated/deleted guest
+// sessions from losing isolation. Empty kind and cwd are still explicit
+// revocation evidence: the row is tombstoned and a missing row is sent too.
+func (s *stateFile) RevokeGuest(id, kind, cwd string) {
+	s.removeSession(id, &guestRevocation{kind: kind, cwd: cwd})
 }
 
-// delete removes session id from in-memory state (used when permanently deleting or aborting a guest meeting room).
-// When the session carried any guest state (Guest, GuestKind, or GuestRoomID), it is recorded as revoked in memory
-// and persisted with empty tools and a non-empty tombstone kind so subsequent RPCs and restarts stay fail-closed.
-func (s *stateFile) delete(id string) {
+// abandonStart drops the record of a start that never became a delivered
+// session, without treating it as a guest revocation.
+func (s *stateFile) abandonStart(id string) {
+	s.removeSession(id, nil)
+}
+
+// removeSession is the single deletion implementation for explicit guest
+// revocation, abandoning a start and ordinary session deletion. The row is
+// dropped and the revocation book updated inside one persistMu→mu critical
+// section, so a new start cannot claim the id between the drop and the
+// tombstone book update. The pending taint/boundary books and the provisional
+// room of other ids are left untouched.
+func (s *stateFile) removeSession(id string, revoke *guestRevocation) {
 	if s == nil || id == "" {
 		return
 	}
@@ -2119,10 +2102,15 @@ func (s *stateFile) delete(id string) {
 	prevRev := s.revokedGuests[id]
 	roomID := cmp.Or(strings.TrimSpace(old.GuestRoomID), strings.TrimSpace(s.provisionalGuestRooms.Take(id)))
 	old = s.dropLocked(id)
-	wasGuest := (had && (old.Guest != nil || old.GuestKind != "" || old.GuestRoomID != "")) || roomID != ""
-	effKind := record.SpecificGuestKind(old.GuestKind, prevRev.kind)
-	tombstoneKind := cmp.Or(effKind, "revoked")
-	effectiveCwd := cmp.Or(strings.TrimSpace(old.Cwd), strings.TrimSpace(prevRev.cwd))
+	wasGuest := revoke != nil || (had && (old.Guest != nil || old.GuestKind != "" || old.GuestRoomID != "")) || roomID != ""
+	explicit := revoke != nil
+	explicitKind, explicitCwd := "", ""
+	if revoke != nil {
+		explicitKind, explicitCwd = revoke.kind, revoke.cwd
+	}
+	effectiveKind := record.GuestRevocationKind(explicit, explicitKind, old.GuestKind, prevRev.kind)
+	tombstoneKind := cmp.Or(effectiveKind, "revoked")
+	effectiveCwd := record.GuestRevocationCwd(explicit, explicitCwd, old.Cwd, prevRev.cwd)
 	if wasGuest {
 		if s.revokedGuests == nil {
 			s.revokedGuests = map[string]revokedGuest{}
@@ -2133,7 +2121,10 @@ func (s *stateFile) delete(id string) {
 				s.revokedGuestRooms = map[string]revokedGuest{}
 			}
 			prevRoom := s.revokedGuestRooms[roomID]
-			s.revokedGuestRooms[roomID] = revokedGuest{kind: cmp.Or(record.SpecificGuestKind(prevRoom.kind, effKind), guestMeeting), cwd: cmp.Or(prevRoom.cwd, effectiveCwd)}
+			s.revokedGuestRooms[roomID] = revokedGuest{
+				kind: record.GuestRevocationRoomKind(prevRoom.kind, effectiveKind),
+				cwd:  cmp.Or(prevRoom.cwd, effectiveCwd),
+			}
 		}
 	}
 	persist, onDelete := s.persist, s.onDelete
@@ -2142,10 +2133,40 @@ func (s *stateFile) delete(id string) {
 		old.Guest, old.GuestKind, old.GuestRoomID = []string{}, tombstoneKind, ""
 		old.RevokedGuestRoomID = cmp.Or(roomID, strings.TrimSpace(old.RevokedGuestRoomID))
 		old.Cwd = cmp.Or(old.Cwd, effectiveCwd)
+		// Only an explicit revocation stamps a missing/zero-time row; ordinary
+		// deletion never backfills a start time, even for a guest row.
+		if record.ShouldStampStartedAt(explicit, old.StartedAt.IsZero()) {
+			old.StartedAt = time.Now().UTC()
+		}
 		persist(id, old)
 	} else if !wasGuest && onDelete != nil {
 		onDelete(id)
 	}
+}
+
+// reuseCodexDirectory fills an empty Codex assistant directory only while the
+// row still carries the identity the offline evidence was gathered for. The
+// manager pointer is compared by identity, so a new pointer holding the same
+// text still counts as a manager change; the three creation/incarnation ids
+// must match as well. Any conflict leaves the row untouched and returns "".
+// A directory already equal to cwd is returned without a write.
+func (s *stateFile) reuseCodexDirectory(id, cwd, creation, incarnation, todo string, manager *string, current func() *string) (resolved string) {
+	s.update(id, func(v *sessionState) bool {
+		if current() != manager || !v.canRestoreCodexAssistant() ||
+			v.CreationID != creation || v.Incarnation != incarnation || v.TodoCreationID != todo {
+			return false
+		}
+		if v.Cwd != "" {
+			if v.Cwd == cwd {
+				resolved = cwd
+			}
+			return false
+		}
+		v.Cwd = cwd
+		resolved = cwd
+		return true
+	})
+	return resolved
 }
 
 // ---- compaction, idle and context-recovery operations (#33387) ----

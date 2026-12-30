@@ -920,6 +920,12 @@ func (s RuntimeSession) GuestRoom() string { return s.guestRoom }
 // ModesGate is the read/validation/refusal projection side of a mode update:
 // session facts, origin/agent classification, the mode/effort validators and
 // the node's coded/i18n error projection.
+// guestRevoker is the state deletion entry mode escalation uses; the node
+// state owns the revocation tombstone and its ordering.
+type guestRevoker interface {
+	RevokeGuest(id, kind, cwd string)
+}
+
 // UpdatePorts is the port the mode-update engine runs against.
 type UpdatePorts interface {
 	AwaitStateLoaded(ctx context.Context) error
@@ -950,7 +956,6 @@ type UpdatePorts interface {
 	SetAutoDegraded(id string, degraded bool)
 	SetRuntimeModeAck(id string, handle any, mode string)
 	SetProcModelEffort(proc any, effort string, set bool)
-	RevokeGuest(id, kind string)
 	SessionProc(id string) any
 	ProcAlive(proc any) bool
 	ProcAgent(proc any) string
@@ -1011,7 +1016,7 @@ type UpdatePorts interface {
 // UpdateModes is the port-driven body of the node's updateModesWithInput. It
 // preserves the exact gate order, lock scope, call ordering and early returns;
 // every effect, lock and projection is supplied by ports.
-func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed *bool, appliedKind *string, queued any, p UpdatePorts) error {
+func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed *bool, appliedKind *string, queued any, p UpdatePorts, rows guestRevoker) error {
 	markChanged := func() {
 		if changed != nil {
 			*changed = true
@@ -1233,7 +1238,7 @@ func UpdateModes(ctx context.Context, id, mode, effort string, pending, changed 
 					}
 				}
 				if err == nil && isGuest && guestModeEscalation(permMode) {
-					p.RevokeGuest(id, guestKind)
+					rows.RevokeGuest(id, guestKind, "")
 					p.CloseUnattested(ctx, h, id)
 					return errors.New("guest runtime session escalated permission mode")
 				}

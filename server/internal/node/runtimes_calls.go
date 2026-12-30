@@ -1283,7 +1283,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		enforcedMode := h.enforcedReadonlyMode(st.Launcher)
 		out, err := call("session.modes", modeParams)
 		if useGuestPolicy && err != nil {
-			n.abortUnattestedGuest(ctx, h, pendingGuest, "")
+			nodeassistant.W122GuestAbortUnattestedGuest(w122GuestDeps{n: n}, n.state, ctx, h, pendingGuest, "")
 		}
 		resMode, resModel, resEffort := runtimeextras.DecodeRuntimeModesResponse(out, err)
 		if err != nil && !isInbox && !useGuestPolicy && !n.isVisitorSession(p.SessionID) && (h.agent() == agyAgent || h.agent() == cursorAgent) && p.PermissionMode == "auto" && runtimeextras.IsRuntimeAutoModeUnavailableErr(h.agent(), cursorAgent, err) {
@@ -1300,7 +1300,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		}
 		if err == nil && useGuestPolicy && resMode != "" && resMode != proto.ModeDefault {
 			if isGuest {
-				n.state.revokeGuest(p.SessionID, guestKind)
+				n.state.RevokeGuest(p.SessionID, guestKind, "")
 			}
 			n.closeUnattestedRuntimeSession(ctx, h, p.SessionID)
 			return nil, errors.New("guest runtime session escalated permission mode"), true

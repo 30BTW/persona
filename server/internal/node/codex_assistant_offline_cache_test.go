@@ -67,7 +67,7 @@ func TestOfflineCodexAssistantNegativeCache(t *testing.T) {
 			}
 			cwd := identity.AssistantDir(n.home)
 			write(cwd)
-			got := n.resolvedCodexAssistantDir(id, sessionState{}, nil)
+			got := n.resolvedCodexAssistantDir(id, "", nil)
 			if got != cwd {
 				t.Fatalf("directory after the rollout became valid: %q, want %q", got, cwd)
 			}
@@ -96,12 +96,49 @@ func TestOfflineCodexAssistantBackfillKeepsConcurrentState(t *testing.T) {
 		})
 		return false
 	}
-	if got := n.resolvedCodexAssistantDir(id, sessionState{}, nil); got != "" {
+	if got := n.resolvedCodexAssistantDir(id, "", nil); got != "" {
 		t.Fatalf("restored the previous directory despite a concurrent update: %q", got)
 	}
 	got, ok := n.state.get(id)
 	if !ok || got.Cwd != changedCwd || !slices.Equal(got.Tasks, []string{"current task"}) ||
 		got.AppMode != "plan" || got.SegmentOperation != "retained-operation" {
 		t.Fatalf("backfill overwrote state: %+v", got)
+	}
+}
+
+func TestReuseCodexDirectoryRechecksCurrentIdentity(t *testing.T) {
+	snapshot := new(string)
+	live := snapshot
+	current := func() *string { return live }
+	base := func() sessionState {
+		return sessionState{Launcher: "codex", CreationID: "c", Incarnation: "i", TodoCreationID: "t"}
+	}
+	cases := []struct {
+		name   string
+		edit   func(*stateFile)
+		want   string
+		writes int
+	}{
+		{"fill empty once", func(s *stateFile) { s.Sessions["id"] = base() }, "/dir", 1},
+		{"same value writes nothing", func(s *stateFile) { st := base(); st.Cwd = "/dir"; s.Sessions["id"] = st }, "/dir", 0},
+		{"manager pointer replaced with equal text", func(s *stateFile) { other := *snapshot; live = &other; s.Sessions["id"] = base() }, "", 0},
+		{"creation changed", func(s *stateFile) { st := base(); st.CreationID = "new"; s.Sessions["id"] = st }, "", 0},
+		{"incarnation changed", func(s *stateFile) { st := base(); st.Incarnation = "new"; s.Sessions["id"] = st }, "", 0},
+		{"todo changed", func(s *stateFile) { st := base(); st.TodoCreationID = "new"; s.Sessions["id"] = st }, "", 0},
+		{"no longer eligible", func(s *stateFile) { st := base(); st.RuntimeAssistant = true; s.Sessions["id"] = st }, "", 0},
+		{"row gone", func(s *stateFile) { delete(s.Sessions, "id") }, "", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			live = snapshot
+			s := newState()
+			tc.edit(s)
+			writes := 0
+			s.persist = func(string, sessionState) { writes++ }
+			got := s.reuseCodexDirectory("id", "/dir", "c", "i", "t", snapshot, current)
+			if got != tc.want || writes != tc.writes {
+				t.Fatalf("resolved=%q want %q writes=%d want %d", got, tc.want, writes, tc.writes)
+			}
+		})
 	}
 }

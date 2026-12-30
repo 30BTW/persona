@@ -26,7 +26,7 @@ func TestUpdateModesReadonlyEffortOnlyEscalationRefusedBeforeAck(t *testing.T) {
 	f.modesReply = proto.ModeBypass
 	f.refuseErr = refused
 
-	err := UpdateModes(context.Background(), "ro-agy-1", "", "high", nil, nil, nil, nil, f)
+	err := UpdateModes(context.Background(), "ro-agy-1", "", "high", nil, nil, nil, nil, f, f)
 	if !errors.Is(err, refused) {
 		t.Fatalf("UpdateModes error = %v, want the refusal", err)
 	}
@@ -57,7 +57,7 @@ func TestUpdateModesReadonlyEffortOnlyDefaultReplyDoesNotCacheMode(t *testing.T)
 	f := newReadonlyLiveFake()
 	f.modesReply = proto.ModeDefault
 
-	if err := UpdateModes(context.Background(), "ro-agy-2", "", "high", nil, nil, nil, nil, f); err != nil {
+	if err := UpdateModes(context.Background(), "ro-agy-2", "", "high", nil, nil, nil, nil, f, f); err != nil {
 		t.Fatalf("UpdateModes effort-only with default reply: %v", err)
 	}
 	if f.ackCalls != 1 || f.lastAckMode != "" {
@@ -80,7 +80,7 @@ func TestUpdateModesReadonlyReplyMatchesLauncher(t *testing.T) {
 			f := newReadonlyLiveFake()
 			f.enforcedMode, f.modesReply = locked, reply
 			f.refuseErr = errors.New("mode change refused")
-			err := UpdateModes(t.Context(), "locked", "", "high", nil, nil, nil, nil, f)
+			err := UpdateModes(t.Context(), "locked", "", "high", nil, nil, nil, nil, f, f)
 			if (err == nil) != (reply == "" || reply == locked) || f.ackCalls != 1 || f.nonEmptyAckCalls != 0 ||
 				f.clearPlanCalls != 1 || f.curMode != "" || f.lastAckMode != "" {
 				t.Fatalf("locked=%q reply=%q err=%v ack=%q cached=%q", locked, reply, err, f.lastAckMode, f.curMode)

@@ -355,7 +355,7 @@ func TestUpdateModesBypassNonRestartableAndStoppedFallback(t *testing.T) {
 			procKnown:  true,
 			restartErr: errors.New("unknown launcher"),
 		}
-		err := UpdateModes(context.Background(), "sid-a", proto.ModeBypass, "", nil, nil, nil, nil, f)
+		err := UpdateModes(context.Background(), "sid-a", proto.ModeBypass, "", nil, nil, nil, nil, f, f)
 		status, code := httpStatusForRPC(err)
 		if status != http.StatusConflict || code != proto.CodeModesBypassUnavailable {
 			t.Fatalf("status=%d code=%q err=%v, want 409 %s", status, code, err, proto.CodeModesBypassUnavailable)
@@ -376,7 +376,7 @@ func TestUpdateModesBypassNonRestartableAndStoppedFallback(t *testing.T) {
 		}
 		var changed bool
 		var applied string
-		err := UpdateModes(context.Background(), "sid-a", proto.ModeBypass, "high", nil, &changed, &applied, nil, f)
+		err := UpdateModes(context.Background(), "sid-a", proto.ModeBypass, "high", nil, &changed, &applied, nil, f, f)
 		if err != nil {
 			t.Fatalf("UpdateModes fallback error: %v", err)
 		}

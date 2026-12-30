@@ -68,8 +68,8 @@ func TestHasGuestRoomIDFollowsEveryWrite(t *testing.T) {
 	}
 
 	// delete and revokeGuestWithCwd: the live record is gone (what is left is the revoked room's tombstone).
-	s.delete("agy-b")
-	s.revokeGuestWithCwd("agy-c", guestMeeting, "/tmp/c")
+	s.abandonStart("agy-b")
+	s.RevokeGuest("agy-c", guestMeeting, "/tmp/c")
 	for _, room := range []string{"room-b", "room-c"} {
 		if _, ok := live(room); ok {
 			t.Fatalf("%s still live after it was removed", room)
@@ -118,6 +118,79 @@ func BenchmarkHasGuestRoomIDMiss(b *testing.B) {
 	for i := range b.N {
 		if _, ok := s.hasGuestRoomID(fmt.Sprintf("agy-%d", i%4400)); ok {
 			b.Fatal("a session id was taken for a room")
+		}
+	}
+}
+
+func TestGuestRemovalSequence(t *testing.T) {
+	id, otherID := "00000000-0000-4000-8000-000000000021", "00000000-0000-4000-8000-000000000022"
+	// Explicit revocation sends an empty-list tombstone for a missing row and stamps it; the present-row shape is
+	// covered by the runtime guard tests and kind/cwd rules by sessionexec/record tests.
+	s, writes, sentID := newState(), 0, ""
+	var sent sessionState
+	s.persist = func(gotID string, v sessionState) { writes++; sentID, sent = gotID, v }
+	s.RevokeGuest(id, "", "")
+	if writes != 1 || sentID != id || sent.Guest == nil || len(sent.Guest) != 0 || sent.GuestKind != "revoked" || sent.StartedAt.IsZero() {
+		t.Fatalf("missing-row revoke id=%q row=%+v writes=%d", sentID, sent, writes)
+	}
+	// Ordinary removal calls onDelete even when absent, persists nothing, never stamps a zero time or erases the
+	// existing book; a provisional room is captured into the revoked-room tombstone.
+	s2, deletes, persists := newState(), 0, 0
+	s2.onDelete = func(string) { deletes++ }
+	s2.persist = func(string, sessionState) { persists++ }
+	s2.RevokeGuest("old", guestMeeting, "/prev")
+	s2.Sessions[id] = sessionState{Launcher: agyAgent, Cwd: "/old"}
+	s2.abandonStart("plain")
+	s2.abandonStart(id)
+	if deletes != 2 || persists != 1 {
+		t.Fatalf("deletes=%d persists=%d, want 2 and 1", deletes, persists)
+	}
+	for rid, want := range map[string]bool{"old": true, id: false} {
+		if _, ok := s2.revokedGuestKind(rid); ok != want {
+			t.Fatalf("revokedGuestKind(%q)=%v, want %v", rid, ok, want)
+		}
+	}
+	s2.reserveGuestRoom(otherID, "room-2")
+	s2.abandonStart(otherID)
+	if s2.provisionalGuestRoom(otherID) != "" || persists != 2 {
+		t.Fatalf("provisional=%q persists=%d", s2.provisionalGuestRoom(otherID), persists)
+	}
+	if v, ok := s2.hasGuestRoomID("room-2"); !ok || v.Guest == nil || len(v.Guest) != 0 {
+		t.Fatalf("provisional room not captured as revoked tombstone: %+v ok=%v", v, ok)
+	}
+	// Late writes and a late load cannot resurrect a locally revoked id; the load only supplements the book.
+	s5 := newState()
+	s5.RevokeGuest(id, guestMeeting, "")
+	s5.updateOrCreate(id, sessionState{Launcher: agyAgent}, func(v *sessionState) bool { v.Launcher = agyAgent; return true })
+	if s5.put(id, sessionState{Launcher: agyAgent, Guest: []string{"new"}}) {
+		t.Fatal("put accepted a write over a revocation")
+	}
+	if _, ok := s5.get(id); ok {
+		t.Fatal("a late write resurrected a revoked id")
+	}
+	s5.merge(map[string]sessionState{id: {Guest: []string{}, GuestKind: "meeting", Cwd: "/loaded"}})
+	if _, ok := s5.get(id); ok {
+		t.Fatal("load resurrected a locally revoked id")
+	}
+	if kind, cwd, ok := s5.revokedGuestInfo(id); !ok || kind != guestMeeting || cwd != "/loaded" {
+		t.Fatalf("loaded revocation info = %q,%q,%v", kind, cwd, ok)
+	}
+}
+func TestGuestRevokeCannotRaceWithOccupancy(t *testing.T) {
+	for range 200 {
+		s := newState()
+		s.Sessions["00000000-0000-4000-8000-000000000025"] = sessionState{Launcher: agyAgent, Guest: []string{"m"}, GuestKind: guestMeeting}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); s.RevokeGuest("00000000-0000-4000-8000-000000000025", guestMeeting, "") }()
+		go func() {
+			defer wg.Done()
+			s.updateOrCreate("00000000-0000-4000-8000-000000000025", sessionState{Launcher: agyAgent}, func(v *sessionState) bool { v.Launcher = agyAgent; return true })
+		}()
+		wg.Wait()
+		_, revoked := s.revokedGuestKind("00000000-0000-4000-8000-000000000025")
+		if st, live := s.get("00000000-0000-4000-8000-000000000025"); live || !revoked {
+			t.Fatalf("occupancy=%+v live=%v revoked=%v", st, live, revoked)
 		}
 	}
 }
@@ -235,7 +308,7 @@ func TestVisitorClaimRecheckUnderLock(t *testing.T) {
 	}
 
 	revoked := newState()
-	revoked.revokeGuest(id, guestVisitor)
+	revoked.RevokeGuest(id, guestVisitor, "")
 	if err := revoked.claimVisitor(id, map[string]bool{}, "", "", "", "", time.Time{}); !errors.Is(err, nodekit.ErrVisitorMismatch) {
 		t.Fatalf("revoked claim err=%v, want ErrVisitorMismatch", err)
 	}

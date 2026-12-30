@@ -75,7 +75,7 @@ func (f *liveModeUpdateFake) SetRuntimeModeAck(_ string, _ any, mode string) {
 	}
 }
 func (f *liveModeUpdateFake) SetProcModelEffort(any, string, bool) {}
-func (f *liveModeUpdateFake) RevokeGuest(string, string)           {}
+func (f *liveModeUpdateFake) RevokeGuest(string, string, string)    {}
 func (f *liveModeUpdateFake) SessionProc(string) any               { return f.proc }
 func (f *liveModeUpdateFake) ProcAlive(any) bool                   { return false }
 func (f *liveModeUpdateFake) ProcAgent(any) string                 { return "" }
@@ -175,7 +175,7 @@ func (f *liveModeUpdateFake) RuntimeAwayError(context.Context, string) error { r
 
 func TestUpdateModesLiveAgentCapturesPrePlanBeforeFollow(t *testing.T) {
 	f := &liveModeUpdateFake{curMode: proto.ModeBypass}
-	if err := UpdateModes(context.Background(), "s1", proto.ModePlan, "", nil, nil, nil, nil, f); err != nil {
+	if err := UpdateModes(context.Background(), "s1", proto.ModePlan, "", nil, nil, nil, nil, f, f); err != nil {
 		t.Fatalf("UpdateModes(plan): %v", err)
 	}
 	want := []string{"tui:plan", "preserve:bypassPermissions->plan", "follow:plan"}

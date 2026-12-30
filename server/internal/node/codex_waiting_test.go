@@ -588,7 +588,7 @@ func TestCodexWaitPromotionToARevokedGuest(t *testing.T) {
 	n, _, _, _ := codexWaitHerdr(t)
 	id := startWaiting(t, n).SessionID
 	w := n.panes.View().WaitByID(id)
-	n.state.revokeGuest(startThread, guestMeeting)
+	n.state.RevokeGuest(startThread, guestMeeting, "")
 	saved := map[string]sessionState{}
 	n.state.persist = func(id string, v sessionState) { saved[id] = v }
 	tok := bindReadonlyReport(t, n, "w1:p2", w.ID())

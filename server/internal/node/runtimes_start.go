@@ -469,7 +469,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 	}
 	if err := h.peer.CallWithCancelGrace(ctx, "session.start", params, &res, grace); err != nil {
 		_ = answered("", err)
-		n.abortUnattestedGuest(ctx, h, pendingGuest, "")
+		nodeassistant.W122GuestAbortUnattestedGuest(w122GuestDeps{n: n}, n.state, ctx, h, pendingGuest, "")
 		if startScope != "" && startSID != p.SessionID && startSID != p.Resume {
 			n.existingSourceProxy().ReleaseScope(startScope)
 		}
@@ -496,7 +496,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		return nil, nil, err
 	}
 	if visitorIsolated {
-		if err := n.verifyAttestedGuestStart(ctx, h, pendingGuest, s, ""); err != nil {
+		if err := nodeassistant.W122GuestVerifyAttestedGuestStart(w122GuestDeps{n: n}, n.state, ctx, h, pendingGuest, s, ""); err != nil {
 			return nil, nil, err
 		}
 	}

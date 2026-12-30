@@ -120,7 +120,7 @@ func (n *Node) assistantGuestDelete(params json.RawMessage) (any, error) {
 	return n.assistantGuestDeleteCtx(context.Background(), params)
 }
 func (n *Node) assistantGuestDeleteCtx(ctx context.Context, params json.RawMessage) (any, error) {
-	if err := nodeassistant.W122GuestDeleteRoom(w122GuestDeps{n: n}, ctx, params); err != nil {
+	if err := nodeassistant.W122GuestDeleteRoom(w122GuestDeps{n: n}, n.state, ctx, params); err != nil {
 		return nil, err
 	}
 	return map[string]any{"deleted": true}, nil
@@ -457,15 +457,6 @@ func (n *Node) beginGuestIsolation(h *runtimeConn, kind string, tools []string, 
 	}
 	return pending, &agentexec.GuestIsolation{Token: token, Policy: guestRuntimePolicy{Kind: kind, Tools: slices.Clone(tools), Cwd: cwd, StripBuiltinTools: true, IsolateOwnerSetup: true}}
 }
-func (n *Node) abortUnattestedGuest(ctx context.Context, h *runtimeConn, pending *pendingGuestStart, revokeKind string) {
-	if pending == nil {
-		return
-	}
-	nodeassistant.W122GuestAbortUnattestedGuest(w122GuestDeps{n: n}, ctx, h, pending, revokeKind)
-}
-func (n *Node) verifyAttestedGuestStart(ctx context.Context, h *runtimeConn, pending *pendingGuestStart, s proto.Session, revokeKind string) error {
-	return nodeassistant.W122GuestVerifyAttestedGuestStart(w122GuestDeps{n: n}, ctx, h, pending, s, revokeKind)
-}
 func (n *Node) assistantDirOf(rel string) string {
 	return nodeassistant.W122GuestAssistantDirOf(n.dir, n.home, rel)
 }
@@ -522,11 +513,6 @@ func (d w122GuestDeps) RuntimeListedInfo(id string) (cwd string, hasRow, hasBelo
 	return "", false, h != nil
 }
 func (d w122GuestDeps) CancelAssistantRecovery(id string) { d.n.cancelAssistantRecovery(id) }
-func (d w122GuestDeps) RevokeGuestWithCwd(id, kind, cwd string) {
-	if d.n.state != nil {
-		d.n.state.revokeGuestWithCwd(id, kind, cwd)
-	}
-}
 func (d w122GuestDeps) RevokeRuntimeGuestStart(ctx context.Context, id string) {
 	if d.n.runtimes == nil {
 		return
@@ -808,11 +794,6 @@ func (d w122GuestDeps) AbortGuestStartIfUnattested(pending any) (string, bool) {
 }
 func (d w122GuestDeps) AttestedGuestSessionOf(pending any) (string, bool) {
 	return d.n.runtimes.attestedGuestSessionOf(pending.(*pendingGuestStart))
-}
-func (d w122GuestDeps) RevokeGuestState(id, kind string) {
-	if d.n.state != nil {
-		d.n.state.revokeGuest(id, kind)
-	}
 }
 func (d w122GuestDeps) CloseRuntimeSession(ctx context.Context, h any, id string) {
 	d.n.closeUnattestedRuntimeSession(ctx, h.(*runtimeConn), id)

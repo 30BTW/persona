@@ -95,7 +95,7 @@ func TestDispatchReadonlyPreToolExecutionGuard(t *testing.T) {
 		{"Bash", "echo x > /work/repo/out.txt", true, true}, {"Bash", "git status", true, false},
 		{"Write", "", true, true}, {"ExitPlanMode", "", true, true}, {"Bash", "echo x > /work/repo/out.txt", false, false},
 	} {
-		n.state.delete("ro-1") // a record stays read-only while it lasts
+		n.state.abandonStart("ro-1") // a record stays read-only while it lasts
 		n.state.put("ro-1", sessionState{Launcher: "claude", Cwd: "/work/repo", DispatchReadonly: tc.ro})
 		raw, _ := json.Marshal(map[string]any{"command": tc.cmd})
 		if dec, blocked := n.dispatchReadonlyDecision(context.Background(), sockRequest{}, hookInput{HookEventName: "PreToolUse", SessionID: "ro-1", ToolName: tc.tool, Cwd: "/work/repo", ToolInput: raw}); blocked != tc.want || (blocked && dec == nil) {

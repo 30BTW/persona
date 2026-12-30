@@ -598,8 +598,8 @@ func TestStatePersistenceSendsPendingRestrictions(t *testing.T) {
 		"switch, no record": {func(s *stateFile) { s.adoptSwitch(id, switchHandoff{record: row}) }, pending},
 		"switch":            {func(s *stateFile) { s.put(id, row); s.adoptSwitch(id, switchHandoff{record: switched}) }, both},
 		"switch without":    {func(s *stateFile) { s.put(id, row); s.adoptSwitch(id, switchHandoff{record: row}) }, pending},
-		"revoke":            {func(s *stateFile) { s.revokeGuest(id, guestMeeting) }, pending},
-		"delete":            {func(s *stateFile) { s.reserveGuestRoom(id, "room"); s.delete(id) }, pending},
+		"revoke":            {func(s *stateFile) { s.RevokeGuest(id, guestMeeting, "") }, pending},
+		"delete":            {func(s *stateFile) { s.reserveGuestRoom(id, "room"); s.abandonStart(id) }, pending},
 	} {
 		t.Run(name, func(t *testing.T) {
 			wire, n := new(stateRPCBuffer), &Node{state: newState()}
@@ -704,8 +704,8 @@ func TestStatePersistenceNeverLoosensRestrictions(t *testing.T) {
 			s.Sessions["start"] = v
 			s.transferPaneStart(id, "w1:p1", "start", true, time.Now, testPlacement(other, "", time.Time{}), other)
 		},
-		"revoke": func(s *stateFile, id, _ string, v sessionState) { s.revokeGuest(id, v.GuestKind) },
-		"delete": func(s *stateFile, id, _ string, _ sessionState) { s.delete(id) },
+		"revoke": func(s *stateFile, id, _ string, v sessionState) { s.RevokeGuest(id, v.GuestKind, "") },
+		"delete": func(s *stateFile, id, _ string, _ sessionState) { s.abandonStart(id) },
 	}
 	rapid.Check(t, func(t *rapid.T) {
 		s, sent := newState(), map[string]sessionState{}

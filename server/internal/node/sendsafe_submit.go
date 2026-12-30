@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/echomatch"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -348,7 +349,7 @@ func (n *Node) watchPrompt(id, text string) *promptWatch {
 	if err != nil {
 		return nil
 	}
-	return &promptWatch{path: p, off: st.Size(), start: st.Size(), identity: st, want: echoWords(text), prompt: text}
+	return &promptWatch{path: p, off: st.Size(), start: st.Size(), identity: st, want: echomatch.Words(text), prompt: text}
 }
 
 // noteBox pins a draft observed for this send before a recovery Enter. A later
@@ -430,14 +431,14 @@ func (w *promptWatch) isPrompt(line []byte, lineOff int64) bool {
 		if e.Operation != "enqueue" || json.Unmarshal(e.Content, &content) != nil {
 			return false
 		}
-		words, image = echoWords(content), imageChip.MatchString(content)
+		words, image = echomatch.Words(content), imageChip.MatchString(content)
 		raw = content
 	case "user":
 		var meta transcript.Meta
 		for _, it := range transcript.ParseLine(0, line, &meta) {
 			switch {
 			case it.Role == "user" && it.Kind == proto.KindText && it.From == "":
-				words = append(words, echoWords(it.Text)...)
+				words = append(words, echomatch.Words(it.Text)...)
 			case it.Role == "user" && it.Kind == proto.KindImage && it.ToolUseID == "": // not a tool result's picture
 				image = true
 			}

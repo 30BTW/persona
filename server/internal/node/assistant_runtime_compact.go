@@ -278,11 +278,11 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		if isGuest {
 			if attestedID, ok := n.runtimes.abortGuestStartIfUnattested(compactPendingGuest); ok && attestedID != "" {
 				if guestEscalated {
-					n.state.revokeGuest(attestedID, guestKind)
+					n.state.RevokeGuest(attestedID, guestKind, "")
 				}
 				n.closeUnattestedRuntimeSession(ctx, host, attestedID)
 			} else if guestEscalated {
-				n.state.revokeGuest(id, guestKind)
+				n.state.RevokeGuest(id, guestKind, "")
 				n.closeUnattestedRuntimeSession(ctx, host, id)
 			}
 		}

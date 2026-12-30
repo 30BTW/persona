@@ -36,7 +36,7 @@ func TestUpdateModesExplainsOnlyReadonlyPermissionChanges(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := codexPathFake{&liveModeUpdateFake{dispatchReadonly: tc.readonly}}
-			err := UpdateModes(t.Context(), "s1", tc.mode, tc.effort, nil, nil, nil, nil, f)
+			err := UpdateModes(t.Context(), "s1", tc.mode, tc.effort, nil, nil, nil, nil, f, f)
 			refused, ok := errors.AsType[*rpc.Error](err)
 			if !ok || refused.Code != proto.CodeModesUnsupported || !strings.Contains(string(refused.Data), `"delivered":"none"`) {
 				t.Fatalf("refusal = %#v, want %s with delivered none", err, proto.CodeModesUnsupported)

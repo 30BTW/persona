@@ -272,7 +272,7 @@ func (n *Node) realDir(dir string) string {
 type codexSparePort struct{ n *Node }
 
 func (p codexSparePort) AbandonFreshStart(id string) {
-	p.n.state.delete(id)
+	p.n.state.abandonStart(id)
 	p.n.mu.Lock()
 	delete(p.n.paths, id)
 	delete(p.n.pathsAt, id)

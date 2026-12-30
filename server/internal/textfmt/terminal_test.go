@@ -202,3 +202,36 @@ func TestLauncherErrorSummaryKeepsPlainUnicode(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// Launcher check output is escape-stripped and summarized to one error line;
+// the node-level secret/address redaction wraps these same primitives.
+func TestLauncherErrorStripsEscapesAndStartupNoise(t *testing.T) {
+	cases := map[string]string{
+		"startup noise and error": "Restart Zsh to retry gitstatus initialization: \x1b[32mexec zsh\x1b[39m\n" +
+			"\x1b]1337;RemoteHost=dev@workstation\x07\x1b]1337;CurrentDir=/Users/dev\x07\n" +
+			"Error: No Cursor IDE installation found.",
+		"flattened noise": "Restart Zsh to retry gitstatus initialization: \x1b[32mexec zsh\x1b[39m " +
+			"\x1b]1337;RemoteHost=dev@workstation\x07\x1b]1337;CurrentDir=/Users/dev\x07... " +
+			"Error: No Cursor IDE installation found.",
+	}
+	for name, in := range cases {
+		if got, want := LauncherErrorSummary(StripTerminalEscapes(in), 400), "Error: No Cursor IDE installation found."; got != want {
+			t.Errorf("%s: launcher summary = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestLauncherErrorNeverKeepsEscapes(t *testing.T) {
+	raw := "\x1b[1;31mfatal:\x1b[0m upstream refused\n" +
+		"\x1b]1337;CurrentDir=/Users/dev\x07"
+	got := LauncherErrorSummary(StripTerminalEscapes(raw), 400)
+	if strings.ContainsRune(got, 0x1b) || strings.ContainsRune(got, '\x07') {
+		t.Fatalf("escapes left in %q", got)
+	}
+	if got != "fatal: upstream refused" {
+		t.Fatalf("got %q", got)
+	}
+	if again := StripTerminalEscapes(got); again != got {
+		t.Fatalf("the output is not clean text: %q", again)
+	}
+}

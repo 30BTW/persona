@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/node/echomatch"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -261,7 +262,7 @@ func TestFirstWatchAttachesLateWithoutCountingOldImagePrompt(t *testing.T) {
 	n, _, home := herdrNode(t)
 	cwd := mkdir(t, filepath.Join(home, "proj"))
 	text := "fix the flaky test"
-	watch := &promptWatch{want: echoWords(text), after: time.Now()}
+	watch := &promptWatch{want: echomatch.Words(text), after: time.Now()}
 	if n.firstWatchTaken(startID, watch) {
 		t.Fatal("a nonexistent transcript confirmed delivery")
 	}

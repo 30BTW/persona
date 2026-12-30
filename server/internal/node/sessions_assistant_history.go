@@ -126,7 +126,7 @@ func (n *Node) codexAssistantHistory(q historywire.Query, ownedOnly bool) ([]ses
 	pass := newListRound()
 	var out []sessionhistory.Item[historywire.Row]
 	for id, storedCwd := range cwds {
-		cwd := n.resolvedCodexAssistantDir(id, sessionState{Cwd: storedCwd}, pass.codexFacts())
+		cwd := n.resolvedCodexAssistantDir(id, storedCwd, pass.codexFacts())
 		if cwd == "" {
 			continue
 		}

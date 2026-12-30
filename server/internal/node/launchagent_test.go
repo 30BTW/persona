@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"net"
 	"os"
 	"os/exec"
@@ -120,7 +121,7 @@ func (f *fakeLaunchd) run(_ context.Context, args ...string) (string, error) {
 	switch args[0] {
 	case "print":
 		label, ok := strings.CutPrefix(args[1], "gui/501/")
-		if !ok || !isNodeLaunchdLabel(label) {
+		if !ok || !doctor.IsNodeLaunchdLabel(label) {
 			f.t.Errorf("print %v", args)
 		}
 		if label != f.label || !f.loaded {
@@ -161,7 +162,7 @@ func (f *fakeLaunchd) run(_ context.Context, args ...string) (string, error) {
 }
 
 // fakeTarget is the agent as the fake launchctl names it.
-const fakeTarget = "gui/501/" + NodeLaunchdLabel
+const fakeTarget = "gui/501/" + doctor.NodeLaunchdLabel
 
 // launchdDoctor is a doctor whose only checks of interest are the LaunchAgent's: the plist under today's label in a
 // temp home, launchctl faked.
@@ -169,9 +170,9 @@ func launchdDoctor(t *testing.T, plist string, loaded bool, spawn string) (Docto
 	t.Helper()
 	home := t.TempDir()
 	if plist != "" {
-		writeLaunchAgent(t, home, NodeLaunchdLabel, plist)
+		writeLaunchAgent(t, home, doctor.NodeLaunchdLabel, plist)
 	}
-	return launchdDoctorAt(t, home, NodeLaunchdLabel, loaded, spawn)
+	return launchdDoctorAt(t, home, doctor.NodeLaunchdLabel, loaded, spawn)
 }
 
 // launchdDoctorAt is launchdDoctor for the plists already in home, with launchd running the agent called label (when
@@ -551,10 +552,10 @@ func TestNodeDoctorOptionsStayInsideTheNode(t *testing.T) {
 	}
 	// No agent in this home: today's loose plist label or an active SMAppService node agent on this Mac.
 	if runtime.GOOS == "darwin" {
-		wantLoose := opts.LaunchAgent == NodeLaunchAgentPath(e.n.home, NodeLaunchdLabel) &&
-			strings.HasSuffix(opts.LaunchdTarget, "/"+NodeLaunchdLabel)
-		wantBundle := opts.LaunchAgent == SMAppServiceNodeLaunchdLabel &&
-			strings.HasSuffix(opts.LaunchdTarget, "/"+SMAppServiceNodeLaunchdLabel)
+		wantLoose := opts.LaunchAgent == NodeLaunchAgentPath(e.n.home, doctor.NodeLaunchdLabel) &&
+			strings.HasSuffix(opts.LaunchdTarget, "/"+doctor.NodeLaunchdLabel)
+		wantBundle := opts.LaunchAgent == doctor.SMAppServiceNodeLaunchdLabel &&
+			strings.HasSuffix(opts.LaunchdTarget, "/"+doctor.SMAppServiceNodeLaunchdLabel)
 		if !wantLoose && !wantBundle {
 			t.Errorf("LaunchAgent %q %q", opts.LaunchAgent, opts.LaunchdTarget)
 		}
@@ -568,7 +569,7 @@ func TestNodeDoctorOptionsStayInsideTheNode(t *testing.T) {
 // The doctor looks at the one whose plist is there and, with both there, at the
 // one launchd has loaded: that is the running node, and the one --fix has to reload.
 func TestPickNodeLaunchdLabel(t *testing.T) {
-	const fresh, legacy, bundled = NodeLaunchdLabel, legacyNodeLaunchdLabel, SMAppServiceNodeLaunchdLabel
+	const fresh, legacy, bundled = doctor.NodeLaunchdLabel, doctor.LegacyNodeLaunchdLabel, doctor.SMAppServiceNodeLaunchdLabel
 	for _, tc := range []struct {
 		name           string
 		plists, loaded []string
@@ -597,13 +598,13 @@ func TestPickNodeLaunchdLabel(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			for _, label := range tc.plists {
-				writeLaunchAgent(t, home, label, strings.Replace(oldNodePlist, NodeLaunchdLabel, label, 1))
+				writeLaunchAgent(t, home, label, strings.Replace(oldNodePlist, doctor.NodeLaunchdLabel, label, 1))
 			}
 			var calls []string
 			launchctl := func(_ context.Context, args ...string) (string, error) {
 				calls = append(calls, strings.Join(args, " "))
 				label, _ := strings.CutPrefix(args[1], "gui/501/")
-				if args[0] != "print" || !isNodeLaunchdLabel(label) {
+				if args[0] != "print" || !doctor.IsNodeLaunchdLabel(label) {
 					t.Errorf("launchctl %q", args)
 				}
 				if !slices.Contains(tc.loaded, label) {
@@ -633,16 +634,16 @@ func TestPickNodeLaunchdLabel(t *testing.T) {
 // The agent from before the rename is checked and fixed under its own label: its plist rewritten, launchd asked for
 // it, and nothing written under today's label (a second agent would start a second node at the next login).
 func TestDoctorFixesTheAgentUnderTheOldLabel(t *testing.T) {
-	legacyPlist := strings.Replace(oldNodePlist, NodeLaunchdLabel, legacyNodeLaunchdLabel, 1)
-	const target = "gui/501/" + legacyNodeLaunchdLabel
+	legacyPlist := strings.Replace(oldNodePlist, doctor.NodeLaunchdLabel, doctor.LegacyNodeLaunchdLabel, 1)
+	const target = "gui/501/" + doctor.LegacyNodeLaunchdLabel
 	for _, both := range []bool{false, true} {
 		home := t.TempDir()
-		legacy := writeLaunchAgent(t, home, legacyNodeLaunchdLabel, legacyPlist)
-		fresh := NodeLaunchAgentPath(home, NodeLaunchdLabel)
+		legacy := writeLaunchAgent(t, home, doctor.LegacyNodeLaunchdLabel, legacyPlist)
+		fresh := NodeLaunchAgentPath(home, doctor.NodeLaunchdLabel)
 		if both { // reinstalled under today's label, not loaded: launchd still runs the old one
-			writeLaunchAgent(t, home, NodeLaunchdLabel, oldNodePlist)
+			writeLaunchAgent(t, home, doctor.NodeLaunchdLabel, oldNodePlist)
 		}
-		opts, f := launchdDoctorAt(t, home, legacyNodeLaunchdLabel, true, "daemon")
+		opts, f := launchdDoctorAt(t, home, doctor.LegacyNodeLaunchdLabel, true, "daemon")
 		if opts.LaunchAgent != legacy || opts.LaunchdTarget != target {
 			t.Fatalf("both %v: picked %q %q", both, opts.LaunchAgent, opts.LaunchdTarget)
 		}
@@ -670,10 +671,10 @@ func TestDoctorFixesTheAgentUnderTheOldLabel(t *testing.T) {
 
 func TestDoctorHandlesSMAppServiceNodeAgent(t *testing.T) {
 	home := t.TempDir()
-	opts, f := launchdDoctorAt(t, home, SMAppServiceNodeLaunchdLabel, true, "interactive")
+	opts, f := launchdDoctorAt(t, home, doctor.SMAppServiceNodeLaunchdLabel, true, "interactive")
 	f.loaded = true
 	f.spawn = "interactive"
-	withLaunchAgent(&opts, context.Background(), home, "gui/501", SMAppServiceNodeLaunchdLabel, f.run)
+	withLaunchAgent(&opts, context.Background(), home, "gui/501", doctor.SMAppServiceNodeLaunchdLabel, f.run)
 	f.calls = nil
 	opts.Fix = true
 	rep := RunDoctor(context.Background(), opts)
@@ -684,7 +685,7 @@ func TestDoctorHandlesSMAppServiceNodeAgent(t *testing.T) {
 	if len(rep.Fixed) != 0 || len(f.calls) == 0 || slices.ContainsFunc(f.calls, func(call string) bool { return !strings.HasPrefix(call, "print ") }) {
 		t.Errorf("SMAppService fix should not rewrite or bootout/bootstrap: fixed=%v calls=%q", rep.Fixed, f.calls)
 	}
-	if _, err := os.Stat(NodeLaunchAgentPath(home, NodeLaunchdLabel)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(NodeLaunchAgentPath(home, doctor.NodeLaunchdLabel)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("legacy plist should not be created under %s", home)
 	}
 
@@ -693,37 +694,10 @@ func TestDoctorHandlesSMAppServiceNodeAgent(t *testing.T) {
 	f.calls = nil
 	rep = RunDoctor(context.Background(), opts)
 	c = wantStatus(t, rep, launchdCheck, DoctorWarn, "")
-	if !strings.Contains(c.Detail, "daemon") || !strings.Contains(c.Hint, "Persona Link.app") || !slices.Equal(c.Items, []string{SMAppServiceNodeLaunchdLabel}) {
+	if !strings.Contains(c.Detail, "daemon") || !strings.Contains(c.Hint, "Persona Link.app") || !slices.Equal(c.Items, []string{doctor.SMAppServiceNodeLaunchdLabel}) {
 		t.Errorf("stale SMAppService check = %+v", c)
 	}
 	if len(rep.Fixed) != 0 || len(f.calls) == 0 || slices.ContainsFunc(f.calls, func(call string) bool { return !strings.HasPrefix(call, "print ") }) {
 		t.Errorf("stale SMAppService fix should not bootout/bootstrap: fixed=%v calls=%q", rep.Fixed, f.calls)
-	}
-}
-
-func TestIsNodeLaunchdLabel(t *testing.T) {
-	for name, want := range map[string]bool{
-		SMAppServiceNodeLaunchdLabel:         true,
-		SMAppServiceConnectorLaunchdLabel:    false,
-		NodeLaunchdLabel:                     true,
-		legacyNodeLaunchdLabel:               true,
-		"":                                   false,
-		"0":                                  false,
-		"application.com.apple.Terminal.123": false,
-		"com.persona.hub":                    false,
-	} {
-		if isNodeLaunchdLabel(name) != want {
-			t.Errorf("%q: %v", name, !want)
-		}
-	}
-	for name, want := range map[string]bool{
-		SMAppServiceNodeLaunchdLabel:      true,
-		SMAppServiceConnectorLaunchdLabel: true,
-		NodeLaunchdLabel:                  false,
-		legacyNodeLaunchdLabel:            false,
-	} {
-		if isSMAppServiceLaunchdLabel(name) != want {
-			t.Errorf("isSMAppServiceLaunchdLabel(%q) = %v, want %v", name, !want, want)
-		}
 	}
 }

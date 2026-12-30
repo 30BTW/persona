@@ -543,7 +543,7 @@ func (n *Node) attestSessionGuest(reg *runtimeRegistry, h *runtimeConn, params j
 			_, stored := n.state.get(sid)
 			if revoked || !stored || !reg.originEpochMatches(sid, rec.Epoch()) {
 				if stored && !revoked && proofKind != guestVisitor {
-					n.state.revokeGuest(sid, proofKind)
+					n.state.RevokeGuest(sid, proofKind, "")
 				}
 				if proofKind != guestVisitor {
 					n.state.discardGuestRoom(sid)
@@ -555,7 +555,7 @@ func (n *Node) attestSessionGuest(reg *runtimeRegistry, h *runtimeConn, params j
 	}
 	if !reg.recordGuestAttested(rec, sid) {
 		if requireFresh && n.state != nil && rec.Kind() != guestVisitor {
-			n.state.revokeGuest(sid, rec.Kind())
+			n.state.RevokeGuest(sid, rec.Kind(), "")
 		}
 		reg.clearAttestedWorkerPID(h, sid, workerPID)
 		return nil, &rpc.Error{Code: "invalid_guest_token", Message: "guest attestation token was aborted"}

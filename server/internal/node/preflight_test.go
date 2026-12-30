@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 )
 
 // preflightHome is a home with Claude Code's directory (settings, a skill linked from elsewhere, a link to nothing) and
@@ -328,7 +329,7 @@ func TestParsePreflight(t *testing.T) {
 
 func TestLaunchedVia(t *testing.T) {
 	// The node's agent under today's label or the one a Mac set up before the rename keeps.
-	for _, label := range []string{NodeLaunchdLabel, legacyNodeLaunchdLabel} {
+	for _, label := range []string{doctor.NodeLaunchdLabel, doctor.LegacyNodeLaunchdLabel} {
 		for want, env := range map[string]map[string]string{
 			"ssh":     {"SSH_CONNECTION": "192.0.2.2 50000 192.0.2.1 22", "XPC_SERVICE_NAME": label},
 			"launchd": {"XPC_SERVICE_NAME": label},

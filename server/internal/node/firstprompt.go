@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/echomatch"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -46,7 +47,7 @@ func (n *Node) firstPrompt(ctx context.Context, pane, id, prompt string, a *host
 	}
 	watch := n.watchPrompt(id, prompt)
 	if watch == nil {
-		watch = &promptWatch{want: echoWords(prompt)} // a new transcript can appear only after the first prompt
+		watch = &promptWatch{want: echomatch.Words(prompt)} // a new transcript can appear only after the first prompt
 	}
 	watch.after = since
 	draft := n.firstDraftFor(id, prompt)
@@ -179,7 +180,7 @@ func (n *Node) typeFirstAfterDialog(pane, id, prompt string) string {
 	typedAt := time.Now()
 	watch := n.watchPrompt(id, prompt) // as firstPrompt: the transcript may only appear with this message
 	if watch == nil {
-		watch = &promptWatch{want: echoWords(prompt)}
+		watch = &promptWatch{want: echomatch.Words(prompt)}
 	}
 	watch.after = typedAt
 	draft := n.firstDraftFor(id, prompt)

@@ -5,6 +5,7 @@ package node
 import (
 	"context"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,7 +23,7 @@ import (
 func TestLiveLaunchAgentFix(t *testing.T) {
 	label := fmt.Sprintf("com.example.persona-doctor-live.%d", os.Getpid())
 	path := filepath.Join(t.TempDir(), label+".plist")
-	plist := strings.NewReplacer(NodeLaunchdLabel, label, "/Users/a&amp;b/.persona/bin/personad", "/bin/sleep",
+	plist := strings.NewReplacer(doctor.NodeLaunchdLabel, label, "/Users/a&amp;b/.persona/bin/personad", "/bin/sleep",
 		"<string>node</string><string>--attach</string>", "<string>600</string>",
 		"/Users/a&amp;b/.persona/node-attach.log", "/dev/null").Replace(oldNodePlist)
 	if err := os.WriteFile(path, []byte(plist), 0o644); err != nil {

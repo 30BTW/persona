@@ -248,16 +248,18 @@ type W122GuestStartDeps interface {
 	W122GuestOwnerDeps
 	AbortGuestStartIfUnattested(pending any) (string, bool)
 	AttestedGuestSessionOf(pending any) (string, bool)
-	RevokeGuestState(id, kind string)
 	CloseRuntimeSession(ctx context.Context, h any, id string)
 }
 
 // W122GuestAbortUnattestedGuest aborts an unattested guest start and closes its
 // runtime session when the session is not an existing owner session.
-func W122GuestAbortUnattestedGuest(d W122GuestStartDeps, ctx context.Context, h, pending any, revokeKind string) {
+func W122GuestAbortUnattestedGuest(d W122GuestStartDeps, rows guestRevoker, ctx context.Context, h, pending any, revokeKind string) {
+	if pending == nil {
+		return
+	}
 	if sid, ok := d.AbortGuestStartIfUnattested(pending); ok && sid != "" && !W122GuestIsKnownOwnerSession(d, pending, sid) {
 		if revokeKind != "" {
-			d.RevokeGuestState(sid, revokeKind)
+			rows.RevokeGuest(sid, revokeKind, "")
 		}
 		d.CloseRuntimeSession(ctx, h, sid)
 	}
@@ -265,14 +267,14 @@ func W122GuestAbortUnattestedGuest(d W122GuestStartDeps, ctx context.Context, h,
 
 // W122GuestVerifyAttestedGuestStart validates the attested start against the
 // advertised session and aborts/revokes/closes on mismatch.
-func W122GuestVerifyAttestedGuestStart(d W122GuestStartDeps, ctx context.Context, h, pending any, s proto.Session, revokeKind string) error {
+func W122GuestVerifyAttestedGuestStart(d W122GuestStartDeps, rows guestRevoker, ctx context.Context, h, pending any, s proto.Session, revokeKind string) error {
 	attestedID, attested := d.AttestedGuestSessionOf(pending)
 	return nodekit.CheckAttestedGuestStart(attestedID, attested, s.SessionID, s.PermissionMode,
 		func() (string, bool) { return d.AbortGuestStartIfUnattested(pending) },
 		func(sid string) bool { return W122GuestIsKnownOwnerSession(d, pending, sid) },
 		func(sid string) {
 			if revokeKind != "" {
-				d.RevokeGuestState(sid, revokeKind)
+				rows.RevokeGuest(sid, revokeKind, "")
 			}
 		},
 		func(sid string) { d.CloseRuntimeSession(ctx, h, sid) })

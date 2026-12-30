@@ -165,13 +165,13 @@ func (n *Node) assistantSessionRoute(id string, pass *listRound) (assistant bool
 			if ((st.RuntimeAssistant || len(st.Guest) > 0 && pass.guestDirs().ext(n, st.Cwd)) && st.Pane == "") || n.roomFor(st.GuestKind, st.Cwd, pass) {
 				return true, "" // a guest by its directory and the tools its record names: a revoked one has none (assistant_guest.go)
 			}
-			if cwd := n.resolvedCodexAssistantDir(id, st, pass.codexFacts()); cwd != "" {
+			if cwd := n.resolvedCodexAssistantDir(id, st.Cwd, pass.codexFacts()); cwd != "" {
 				if st.Cwd == "" {
 					return true, cwd
 				}
 				return true, ""
 			}
-			if canRestoreCodexAssistant(st) && (st.OriginKnown || identity.IsAssistantDir(st.Cwd)) {
+			if st.canRestoreCodexAssistant() && (st.OriginKnown || identity.IsAssistantDir(st.Cwd)) {
 				if _, known := n.codexSource(id); known || st.Launcher == "codex" || strings.HasPrefix(id, "c0de-") {
 					return true, ""
 				}
@@ -524,7 +524,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	}
 	st, _ := n.state.get(id)
 	if resume && cwd == "" && st.Cwd == "" {
-		cwd = n.resolvedCodexAssistantDir(id, st, nil)
+		cwd = n.resolvedCodexAssistantDir(id, st.Cwd, nil)
 	}
 	if executionOption(options).Strict {
 		if err := n.checkTaskDirectory(id, cwd, launcher); err != nil {
@@ -1171,7 +1171,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			n.stopAssistantProcess(id)
 			n.notifySessionsSoon()
 		} else if preStateWritten && id != "" {
-			n.state.delete(id)
+			n.state.abandonStart(id)
 		}
 		if rewindBackupPath != "" {
 			n.restorePendingRewindReset(id, rewindOrigPath, rewindBackupPath)
@@ -2522,7 +2522,7 @@ func (n *Node) recoverAssistantTaskBatch(ctx context.Context, send func(id, text
 		if ctx.Err() != nil {
 			return
 		}
-		if attempted[id] || n.resolvedCodexAssistantDir(id, st, nil) == "" {
+		if attempted[id] || n.resolvedCodexAssistantDir(id, st.Cwd, nil) == "" {
 			continue
 		}
 		tasks := st.Tasks

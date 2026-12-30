@@ -22,7 +22,7 @@ func TestOfflineCodexAssistantRejectsUnprovenOwnership(t *testing.T) {
 		payload map[string]any
 		alter   func(*testing.T, *Node, string)
 	}{
-		{name: "bare rollout", alter: func(_ *testing.T, n *Node, _ string) { n.state.delete(id) }},
+		{name: "bare rollout", alter: func(_ *testing.T, n *Node, _ string) { n.state.abandonStart(id) }},
 		{name: "stored pane", alter: func(_ *testing.T, n *Node, _ string) {
 			n.state.update(id, func(st *sessionState) bool { st.Pane = "pane"; return true })
 		}},
@@ -98,7 +98,7 @@ func TestOfflineCodexAssistantRejectsUnprovenOwnership(t *testing.T) {
 				if tc.alter != nil {
 					tc.alter(t, n, path)
 				}
-				if dir := n.resolvedCodexAssistantDir(id, sessionState{}, pass.codexFacts()); dir != "" {
+				if dir := n.resolvedCodexAssistantDir(id, "", pass.codexFacts()); dir != "" {
 					t.Fatalf("restored %q with pass = %t", dir, pass != nil)
 				}
 				if rows := n.codexAssistantsAtRestIn(nil, pass); len(rows) != 0 {
@@ -202,10 +202,10 @@ func TestOfflineCodexAssistantScopedManager(t *testing.T) {
 			writeOfflineAssistantHeaderAt(t, path, id, cwd, nil)
 			n.state.put(id, sessionState{Launcher: "codex"})
 		}
-		if got := n.resolvedCodexAssistantDir(other, sessionState{}, pass.codexFacts()); got != "" {
+		if got := n.resolvedCodexAssistantDir(other, "", pass.codexFacts()); got != "" {
 			t.Fatalf("claimed another manager's directory %q with pass=%t", got, pass != nil)
 		}
-		if got := n.resolvedCodexAssistantDir(own, sessionState{}, pass.codexFacts()); !sameOnDisk(got, n.sessionScope.dir) { // as found on disk
+		if got := n.resolvedCodexAssistantDir(own, "", pass.codexFacts()); !sameOnDisk(got, n.sessionScope.dir) { // as found on disk
 			t.Fatalf("scoped directory = %q with pass=%t, want %q", got, pass != nil, n.sessionScope.dir)
 		}
 	}
@@ -223,16 +223,16 @@ func TestOfflineCodexAssistantConfiguredManager(t *testing.T) {
 		writeOfflineAssistantHeader(t, n.home, id, dir, nil)
 		n.state.put(id, sessionState{Launcher: "codex"})
 	}
-	if got := n.resolvedCodexAssistantDir(builtin, sessionState{}, nil); got != "" {
+	if got := n.resolvedCodexAssistantDir(builtin, "", nil); got != "" {
 		t.Fatalf("claimed %q before node.configure", got)
 	}
 	if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.resolvedCodexAssistantDir(builtin, sessionState{}, nil); got != "" {
+	if got := n.resolvedCodexAssistantDir(builtin, "", nil); got != "" {
 		t.Fatalf("missing manager_id claimed an unproven built-in directory: %q", got)
 	}
-	if got := n.resolvedCodexAssistantDir(own, sessionState{}, nil); got != "" {
+	if got := n.resolvedCodexAssistantDir(own, "", nil); got != "" {
 		t.Fatalf("missing manager_id claimed another manager's directory: %q", got)
 	}
 	if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box", "manager_id": ""}); err != nil {
@@ -241,16 +241,16 @@ func TestOfflineCodexAssistantConfiguredManager(t *testing.T) {
 	if got := n.assistantManagerID.Load(); got == nil || *got != "assistant" {
 		t.Fatalf("explicit empty manager ID was not normalized to the built-in manager: %v", got)
 	}
-	if got := n.resolvedCodexAssistantDir(builtin, sessionState{}, nil); got != identity.HealthDir(n.home) {
+	if got := n.resolvedCodexAssistantDir(builtin, "", nil); got != identity.HealthDir(n.home) {
 		t.Fatalf("built-in manager directory = %q", got)
 	}
 	if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box", "manager_id": manager}); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.resolvedCodexAssistantDir(own, sessionState{}, newListRound().codexFacts()); got != cwd {
+	if got := n.resolvedCodexAssistantDir(own, "", newListRound().codexFacts()); got != cwd {
 		t.Fatalf("directory after manager handoff = %q, want %q", got, cwd)
 	}
-	if got := n.resolvedCodexAssistantDir(builtin, sessionState{}, nil); got != "" {
+	if got := n.resolvedCodexAssistantDir(builtin, "", nil); got != "" {
 		t.Fatalf("claimed the built-in manager's directory after handoff: %q", got)
 	}
 	n.state.update(own, func(st *sessionState) bool {
@@ -264,7 +264,7 @@ func TestOfflineCodexAssistantConfiguredManager(t *testing.T) {
 	if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box", "manager_id": nil}); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.resolvedCodexAssistantDir(own, sessionState{}, nil); got != "" {
+	if got := n.resolvedCodexAssistantDir(own, "", nil); got != "" {
 		t.Fatalf("an unowned connection claimed %q", got)
 	}
 	if rows := n.codexAssistantsAtRestIn(nil, newListRound()); len(rows) != 0 {
@@ -296,7 +296,7 @@ func TestOfflineCodexAssistantOldManagerStoredDirectories(t *testing.T) {
 	} {
 		t.Run(filepath.Base(cwd), func(t *testing.T) {
 			n.state.put(testThread, sessionState{Launcher: "codex", Cwd: cwd, OriginKnown: true})
-			if got := n.resolvedCodexAssistantDir(testThread, sessionState{Cwd: cwd}, nil); got != "" {
+			if got := n.resolvedCodexAssistantDir(testThread, cwd, nil); got != "" {
 				t.Fatalf("omitted manager_id accepted stored directory %q", got)
 			}
 			if _, err := request(t, n, "session.send", map[string]any{"session_id": testThread, "text": "continue"}); !errors.Is(err, errAssistantDirectoryUnverified) {
@@ -307,7 +307,7 @@ func TestOfflineCodexAssistantOldManagerStoredDirectories(t *testing.T) {
 	}
 	writeOfflineAssistantHeader(t, n.home, testThread, owned, nil)
 	n.state.put(testThread, sessionState{Launcher: "codex", OriginKnown: true})
-	if got := n.resolvedCodexAssistantDir(testThread, sessionState{}, nil); got != "" {
+	if got := n.resolvedCodexAssistantDir(testThread, "", nil); got != "" {
 		t.Fatalf("a legacy connection without a manager attestation backfilled missing cwd %q", got)
 	}
 	n.state.put(testThread, sessionState{Launcher: "codex", Cwd: owned, OriginKnown: true})

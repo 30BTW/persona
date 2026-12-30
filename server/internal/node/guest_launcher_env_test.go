@@ -347,7 +347,7 @@ func TestGuestSocketGuardsAroundLauncherBootstrap(t *testing.T) {
 	n.mu.Lock()
 	n.processes.Register(guestID, "", pRev)
 	n.mu.Unlock()
-	n.state.revokeGuest(guestID, guestMeeting)
+	n.state.RevokeGuest(guestID, guestMeeting, "")
 	revokedOut := dialRaw(fmt.Sprintf(`{"kind":"launcher.env","name":"gw","launch_key":%q}`, key))
 	if revokedOut["error"] != asideScriptRefusal || revokedOut["env"] != nil {
 		t.Fatalf("launcher.env from revoked guest = %v, want %q", revokedOut, asideScriptRefusal)

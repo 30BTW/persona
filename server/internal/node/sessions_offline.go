@@ -368,7 +368,7 @@ func (n *Node) codexAssistantsAtRestIn(seen map[string]bool, pass *listRound) []
 		if seen[id] {
 			continue
 		}
-		cwd := n.resolvedCodexAssistantDir(id, sessionState{Cwd: stored}, pass.codexFacts())
+		cwd := n.resolvedCodexAssistantDir(id, stored, pass.codexFacts())
 		if cwd == "" {
 			continue
 		}

@@ -305,7 +305,7 @@ func (n *Node) updateModesWithInput(ctx context.Context, id, mode, effort string
 	if queued != nil {
 		q = queued
 	}
-	return modelpool.UpdateModes(ctx, id, mode, effort, pending, changed, appliedKind, q, updateDeps{n: n, planHistory: n.state})
+	return modelpool.UpdateModes(ctx, id, mode, effort, pending, changed, appliedKind, q, updateDeps{n: n, planHistory: n.state}, n.state)
 }
 
 type planHistory interface {
@@ -518,7 +518,6 @@ func (d updateDeps) SetRuntimeModeAck(id string, h any, mode string) {
 func (d updateDeps) SetProcModelEffort(proc any, effort string, set bool) {
 	d.n.setProcModelEffort(proc.(*nodeassistant.Process), effort, set)
 }
-func (d updateDeps) RevokeGuest(id, kind string) { d.n.state.revokeGuest(id, kind) }
 func (d updateDeps) SessionProc(id string) any {
 	d.n.mu.Lock()
 	p := d.n.processes.Session(id)
