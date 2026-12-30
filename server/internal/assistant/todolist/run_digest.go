@@ -66,6 +66,22 @@ type sessionDigest struct {
 	attentionReason string
 }
 
+// ObserveRunInputs builds and records a narrowed RunDigest check only when ctx has an active,
+// non-validating cache observer, skipping digest construction and re-check closure setup otherwise.
+func ObserveRunInputs[R any](
+	ctx context.Context,
+	sessions map[[2]string]proto.Session,
+	failed map[string]bool,
+	cards map[[2]string][]proto.Interaction,
+	read func(context.Context) R,
+	parts func(R) (map[[2]string]proto.Session, map[string]bool, map[[2]string][]proto.Interaction),
+) {
+	if !ObservingInputs(ctx) {
+		return
+	}
+	ObserveInput(ctx, RunInputsDigest(ctx, sessions, failed, cards), RunInputsDigestOf(read, parts))
+}
+
 // RunInputsDigestOf adapts a reader returning a caller-defined struct into a RunDigest re-check closure.
 func RunInputsDigestOf[R any](read func(context.Context) R, parts func(R) (map[[2]string]proto.Session, map[string]bool, map[[2]string][]proto.Interaction)) func(context.Context) RunDigest {
 	return func(ctx context.Context) RunDigest {

@@ -173,7 +173,13 @@ func WithInputs(ctx context.Context, inputs *Inputs) context.Context {
 // InputsFromContext returns the dependency recorder attached to ctx.
 func InputsFromContext(ctx context.Context) (*Inputs, bool) {
 	inputs, ok := ctx.Value(inputsKey{}).(*Inputs)
-	return inputs, ok
+	return inputs, ok && inputs != nil
+}
+
+// ObservingInputs reports whether ctx has an active, non-validating cache observer.
+func ObservingInputs(ctx context.Context) bool {
+	inputs, ok := InputsFromContext(ctx)
+	return ok && !inputs.validating
 }
 
 // ObserveInput records observed and re-reads it on a later lookup. A validation read does not append another check.
