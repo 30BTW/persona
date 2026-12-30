@@ -11,6 +11,9 @@ Keep Task dispatch helpers in Task-owned modules and leave shared scheduler and 
   conversation is insufficient evidence, even when its tools and reply look identical.
   Check both the raw delivery ID from `session.send_once` and its logical conversation form (#49805). An empty
   original draft can prove an unchanged close, while a rebuilt draft may have lost a staged write.
+  The turn-end check and execution record can finish in either order (#50350). Test an idle session both with and
+  without a trailing checkpoint. Cancelling the scheduled input on handoff and cancelling the answer itself have
+  different meanings. Verify the latter by its own delivery ID.
 
 - After a restart, a scheduled turn can outlive the hub's in-memory round (#32639). Check the latest prompt's
   source when deciding whether a caller is unattended. Clearing `user_requested` alone left audited dispatch

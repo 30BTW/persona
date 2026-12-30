@@ -69,6 +69,7 @@ type edges struct {
 	ConversationDisabled        func(ctx context.Context, machine, session string) bool
 	FinishRestart               func(context.Context, db.TurnExecution, string, string) (bool, error)
 	ReplyAttempted              func(context.Context, db.TurnExecution) (bool, error)
+	SystemTurnDone              func(context.Context, string, string, string)
 }
 
 // Option sets one injected root edge.
@@ -108,6 +109,11 @@ func WithFinishRestart(f func(context.Context, db.TurnExecution, string, string)
 }
 func WithReplyAttempted(f func(context.Context, db.TurnExecution) (bool, error)) Option {
 	return func(e *edges) { e.ReplyAttempted = f }
+}
+
+// WithSystemTurnDone observes a committed system turn without replaying its input.
+func WithSystemTurnDone(f func(context.Context, string, string, string)) Option {
+	return func(e *edges) { e.SystemTurnDone = f }
 }
 
 type funcHost struct {
@@ -153,6 +159,7 @@ type Component struct {
 	conversationDisabled func(ctx context.Context, machine, session string) bool
 	finishRestart        func(context.Context, db.TurnExecution, string, string) (bool, error)
 	replyAttempted       func(context.Context, db.TurnExecution) (bool, error)
+	systemTurnDone       func(context.Context, string, string, string)
 	scanned              db.TurnExecution // the last row of the sweep's previous page
 }
 
@@ -173,6 +180,7 @@ func New(h Host, opts ...Option) *Component {
 		conversationDisabled: e.ConversationDisabled,
 		finishRestart:        e.FinishRestart,
 		replyAttempted:       e.ReplyAttempted,
+		systemTurnDone:       e.SystemTurnDone,
 	}
 }
 

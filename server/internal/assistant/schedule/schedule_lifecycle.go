@@ -196,6 +196,21 @@ func closedRun(s proto.Session, items []proto.Item) bool {
 }
 
 func runClosureFailure(s proto.Session, items []proto.Item) string {
+	if reason := runWorkFailure(s, items); reason != "" {
+		return reason
+	}
+	if key, _ := transcript.LastTurnEndForSession(s, items); key == "" {
+		if !schedulewatch.RunPromptAnswered(items, 0, TurnDurationKind) {
+			return "unfinished_turn"
+		}
+		return "missing_turn_end"
+	}
+	return ""
+}
+
+// The live session and transcript veto a stop, unfinished work or another
+// wait even when an independent execution record supplies the turn end.
+func runWorkFailure(s proto.Session, items []proto.Item) string {
 	switch {
 	case s.Status == proto.StatusOffline:
 		return "offline"
@@ -215,12 +230,6 @@ func runClosureFailure(s proto.Session, items []proto.Item) string {
 		if it.Kind == proto.KindNotice && it.Text == transcript.InterruptedNotice {
 			return "interrupted"
 		}
-	}
-	if key, _ := transcript.LastTurnEndForSession(s, items); key == "" {
-		if !schedulewatch.RunPromptAnswered(items, 0, TurnDurationKind) {
-			return "unfinished_turn"
-		}
-		return "missing_turn_end"
 	}
 	return ""
 }

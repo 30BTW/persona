@@ -297,7 +297,7 @@ func (s *Service) mainRouteForResume(ctx context.Context) (string, string) {
 }
 
 func (s *Service) turnResumeComponent() *turnresume.Component {
-	return turnresume.New(s.turnResumeHost(),
+	return turnresume.New(s.turnResumeHost(), turnresume.WithSystemTurnDone(s.schedule().ReconcileAnswer),
 		turnresume.WithConversationDisabled(s.healthWriteDisabled),
 		turnresume.WithFinishRestart(missingreply.RestartNotice(s, s.broadcastFeedItem)),
 		turnresume.WithReplyAttempted(missingreply.ReplyAttempted(s)),

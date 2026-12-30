@@ -51,7 +51,8 @@ func nativeReceiptEnd(ask, answer, end proto.Item) bool {
 }
 
 // receiptTurn selects the scheduled prompt or the exact answer relay that
-// continues it. A previous turn always needs its own matching native end.
+// continues it. An answer without a native end still needs a verified
+// execution record or the current session's stable Done reply below.
 func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current bool) {
 	card := r.OwnerAnswer.Card != ""
 	if card && (r.OwnerAnswer.Delivery == "" || !r.WaitingAtExit) {
@@ -111,9 +112,7 @@ func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current 
 	native := end.Kind == TurnDurationKind
 	if native {
 		proof = proof[:len(proof)-1]
-	} else if !card || !current {
-		// Only a current answer can use the live runtime's Done + stable
-		// reply fallback. closedRun checks the actual session below.
+	} else if !card {
 		return nil, false
 	}
 	answer := proof[len(proof)-1]
@@ -163,12 +162,37 @@ func (c *Component) reconcileReceiptHistory(ctx context.Context, runs []Schedule
 		if len(turn) == 0 || (current && !reconnect && r.OwnerAnswer.Card == "") {
 			continue
 		}
+		recorded, usable := c.answerExecution(ctx, r, turn)
+		if !usable {
+			continue
+		}
+		// A newer input owns the session row. Only an end belonging to the
+		// earlier input can settle it without consulting that row.
+		end, _ := transcript.LastTurnEnd(turn)
+		if !current && end == "" && !recorded {
+			continue
+		}
 		text := turnAPIError(turn)
 		if current {
 			// A reconnect can miss the entire working-to-idle edge. Apply the
 			// same live checks as ReconcileRun for a current result.
 			s, ok := c.ownSession(ctx, r.MachineID, r.SessionID)
-			if !ok || (s.Status != proto.StatusDone && s.Status != proto.StatusIdle) || !closedRun(s, turn) || !c.stillEnded(ctx, r.MachineID, r.SessionID, turn) {
+			if !ok || (s.Status != proto.StatusDone && s.Status != proto.StatusIdle) {
+				continue
+			}
+			if r.OwnerAnswer.Card != "" && s.Capabilities != nil && s.Capabilities.StopCause.UserStopped() {
+				continue
+			}
+			if recorded && end == "" {
+				// A completed answer survives the transition from Done to
+				// Idle. A checkpoint by itself is never completion evidence.
+				if runWorkFailure(s, turn) != "" {
+					continue
+				}
+			} else if !closedRun(s, turn) {
+				continue
+			}
+			if !c.stillEnded(ctx, r.MachineID, r.SessionID, turn) {
 				continue
 			}
 			if s.TurnError != "" {

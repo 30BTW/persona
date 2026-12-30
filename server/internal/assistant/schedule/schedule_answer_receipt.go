@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -211,4 +212,59 @@ func answerResultRecorded(it proto.Item) bool {
 		}
 	}
 	return true
+}
+
+type answerExecutionStore interface {
+	TurnExecutionForReply(context.Context, string, string, string) (*db.TurnExecution, error)
+}
+
+// answerExecution checks the answer's own input. Recording a new system
+// input can cancel its predecessor, so the scheduled prompt's execution
+// state says nothing about the answer. A missing ledger keeps the original
+// transcript checks. A known pending or cancelled row cannot be overridden.
+func (c *Component) answerExecution(ctx context.Context, r ScheduleRun, turn []proto.Item) (recorded, usable bool) {
+	if r.OwnerAnswer.Card == "" {
+		return false, true
+	}
+	st, ok := c.store().(answerExecutionStore)
+	if !ok {
+		return false, true
+	}
+	input := transcript.SystemTurnClientIDPrefix + r.OwnerAnswer.Delivery
+	row, err := st.TurnExecutionForReply(ctx, r.MachineID, r.SessionID, input)
+	if err != nil || row == nil {
+		return false, err == nil
+	}
+	if row.State != db.TurnDone || row.Machine != r.MachineID || row.Session != r.SessionID || row.ClientMsgID != input ||
+		row.CreatedAt.Before(r.OwnerAnswer.Asked.Truncate(time.Microsecond)) || row.FinishedAt == nil || row.FinishedAt.Before(row.CreatedAt) {
+		return false, false
+	}
+	segment, _, valid := receiptItemID(turn[0].ID)
+	if !valid || segment != "" && segment != row.SegmentID ||
+		segment == "" && (row.SegmentMachine != r.MachineID || row.SegmentSession != r.SessionID) {
+		return false, false
+	}
+	return true, runWorkFailure(proto.Session{}, turn) == ""
+}
+
+// ReconcileAnswer is the second possible observation edge: the turn-end
+// callback and the ledger write can run in either order. Reuse the bounded
+// history reader only for the matching run, including after a restart.
+func (c *Component) ReconcileAnswer(ctx context.Context, machine, sid, delivery string) {
+	if !strings.HasPrefix(delivery, "relay-") || ctx.Err() != nil || !c.currentWriter() || c.host.Hello(ctx).Assistant.Standby {
+		return
+	}
+	sc, err := c.LockedSchedule(ctx)
+	if err != nil {
+		return
+	}
+	now := c.scheduleNow()
+	for _, r := range sc.Runs {
+		if r.MachineID == machine && r.SessionID == sid && r.OwnerAnswer.Delivery == delivery && recentReceipt(r, now) {
+			sc.Mu.Unlock()
+			c.reconcileReceiptHistory(ctx, []ScheduleRun{r}, "", false)
+			return
+		}
+	}
+	sc.Mu.Unlock()
 }

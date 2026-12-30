@@ -799,6 +799,9 @@ func (c *Component) finish(ctx context.Context, t db.TurnExecution, state, reaso
 		c.host.Logf("turn resume %s: could not settle the turn: %v", shortID(t.Session), err)
 	} else if changed {
 		c.host.Logf("turn resume %s: %s", shortID(t.Session), reason)
+		if state == db.TurnDone && c.systemTurnDone != nil && transcript.IsSystemTurnID(t.ClientMsgID) {
+			c.systemTurnDone(ctx, t.Machine, t.Session, strings.TrimPrefix(t.ClientMsgID, transcript.SystemTurnClientIDPrefix))
+		}
 	}
 }
 

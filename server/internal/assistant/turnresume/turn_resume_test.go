@@ -1529,3 +1529,41 @@ func TestInterruptedSupervisionReviewResumesOnce(t *testing.T) {
 		t.Fatalf("claims=%d sends=%v", store.claimCalls, host.sentMethods)
 	}
 }
+
+// A lost race or a non-system input must not manufacture a completion event.
+func TestSystemTurnDoneOnlyAfterCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, state string
+		want               int
+	}{
+		{"answer", transcript.SystemTurnClientIDPrefix + "relay-card", db.TurnDone, 1},
+		{"owner", rapidOwnerID, db.TurnDone, 0},
+		{"cancelled", transcript.SystemTurnClientIDPrefix + "relay-card", db.TurnCancelled, 0},
+		{"failed", transcript.SystemTurnClientIDPrefix + "relay-card", db.TurnNeedsManual, 0},
+		{"stale claim", transcript.SystemTurnClientIDPrefix + "relay-card", db.TurnDone, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newResumeHarness()
+			row := h.row()
+			row.ClientMsgID = tc.input
+			h.fs.rows[tc.input] = &row
+			observed := 0
+			c := New(h.host, WithSystemTurnDone(func(ctx context.Context, machine, sid, input string) {
+				if machine != row.Machine || sid != row.Session || input != "relay-card" || h.fs.rows[tc.input].State != db.TurnDone {
+					t.Fatal("wrong occurrence or observed before commit")
+				}
+				observed++
+			}))
+			attempt := row
+			if tc.name == "stale claim" {
+				attempt.ClaimToken = "expired"
+			}
+			for range 2 {
+				c.finish(t.Context(), attempt, tc.state, "fixture")
+			}
+			if observed != tc.want || h.sends() != 0 {
+				t.Fatalf("got %d observations, want %d", observed, tc.want)
+			}
+		})
+	}
+}

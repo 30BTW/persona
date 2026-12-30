@@ -2246,8 +2246,11 @@ execution, the scheduler also requires the owner's exact answer relay, paired ac
 and the usual checks for that run. A recurring task only needs to save its note when the note changes. The scheduler
 records an unchanged close of the original draft separately from a saved revision. A missing draft or a placeholder
 rebuilt after a restart cannot establish that nothing changed (#49805). Reconnect uses the same bounded history read.
-A later input can supersede the session status, so only a native end tied to the earlier answer can settle it then.
-Missing or ambiguous evidence leaves the result unconfirmed. This check never sends another message, renews a grant or confirms external delivery.
+When a later input or compaction overtakes the reply, the scheduler can use the exact answer relay's completed
+execution record in place of a missing native end (#50350). Committing that record triggers another receipt check
+if the earlier observation ran first. A pending or cancelled answer cannot be counted as successful. The original
+scheduled input can itself have been superseded by the answer. Missing or ambiguous evidence leaves the result
+unconfirmed. This check never sends another message, renews a grant or confirms external delivery.
 
 A user edit takes precedence over updates from a run that started before that edit. The editor sends the note's
 revision when changing its text. If a run already saved a newer note, the hub rejects the stale edit so the user can
