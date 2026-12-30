@@ -204,7 +204,7 @@
    - **Server** (`shipped`): Rows, order, counts, chat list and one chat per request, measured on an isolated Orca 1.4.327 (#50238).
    - **Web** (`gap`): In review as #50325 (#50239).
    - **iOS** (`gap`): In review as #50297 (#50237).
-   - **Android** (`gap`): In review as #50313 (#50240).
+   - **Android** (`gap`): Merged in #50313, with #50642, #50652 and #50724 (#50240). The chat switcher is off by default. Not verified on a phone yet.
    - **Harmony** (`gap`): No Bots list yet.
 5. **Exit bar**: Every client that lists bots reaches a question in the Home Chat, a side chat and a closed chat, and a new chat asked for twice or without an answer is one chat.
 6. **Evidence**:

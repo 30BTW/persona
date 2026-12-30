@@ -187,7 +187,7 @@ items:
         note: "In review as #50297 (#50237)."
       android:
         status: gap
-        note: "In review as #50313 (#50240)."
+        note: "Merged in #50313, with #50642, #50652 and #50724 (#50240). The chat switcher is off by default. Not verified on a phone yet."
       harmony:
         status: gap
         note: No Bots list yet.
