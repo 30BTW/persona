@@ -18,8 +18,8 @@ from zoneinfo import ZoneInfo
 
 from . import calendar_card, feed, outbound, transport
 from .agent_trusted import (
-    AGENT_TRUSTED_SCOPE_DM, AGENT_TRUSTED_SCOPE_GROUP, AGENT_TRUSTED_WILDCARD_SENDER, BOT_SENDER_TYPES,
-    classify_trusted_chat_kind, format_trusted_requester_context,
+    AGENT_TRUSTED_SCOPE_ALL, AGENT_TRUSTED_SCOPE_DM, AGENT_TRUSTED_SCOPE_GROUP, AGENT_TRUSTED_WILDCARD_SENDER,
+    BOT_SENDER_TYPES, classify_trusted_chat_kind, format_trusted_requester_context,
     match_trusted_prefix, trusted_scope_rank,
 )
 from .guest_pace import HOLD_NOTICE_REF, GuestPace
@@ -133,6 +133,21 @@ AGENT_FRESH_SECONDS = 600
 AGENT_CONTEXT_MESSAGES = 20
 MENTION_CONTEXT_MESSAGES = 50
 MEMBERS_CACHE_SECONDS = 300
+MEMBERS_CACHE_MOST = 256
+_CATCH_STOP = object()
+
+
+def _cache_put(cache, key, value, now, ttl, limit):
+    """Store value under key while keeping cache bounded by limit, evicting expired entries first."""
+    cache[key] = value
+    if len(cache) <= limit:
+        return
+    expired = [k for k, entry in cache.items() if now - entry[0] >= ttl]
+    for k in expired:
+        cache.pop(k, None)
+    while len(cache) > limit:
+        oldest = min(cache, key=lambda k: cache[k][0])
+        cache.pop(oldest, None)
 # channel.receive's chat_members: a direct chat is the user and one other person; a group's or topic group's count
 # comes from its chat info, read at most once per chat every MEMBERS_CACHE_SECONDS (_chat_member_count).
 DIRECT_MEMBERS = 2
@@ -778,6 +793,7 @@ class Connector:
         self._catch_stop = threading.Event()
         self._catch_queue = queue.Queue()
         self._catch_pending = False
+        self._catch_pending_gen = None
         self._worker_lock = threading.Lock()
         self._workers = set()
         self._closed = False
@@ -889,6 +905,7 @@ class Connector:
             self._member_counts = {}
             self._open_chat_ids = {}
             self._account_gen += 1
+            generation = self._account_gen
             self._reaction_failure = None
         if self.messaging and not self.store.get_meta("messaging_owner"):
             self.store.set_meta("messaging_owner", self._account_id)
@@ -900,17 +917,31 @@ class Connector:
             self.guest_pace.resume(account["id"])
             self._start_guest_pace()
         if not self._closed:
-            threading.Thread(target=self._listen, args=(self._stop,), name="larkx-listen", daemon=True).start()
+            threading.Thread(
+                target=self._listen, args=(self._stop, generation), name="larkx-listen", daemon=True,
+            ).start()
         self._linked.wait(LINK_WAIT_SECONDS)
 
-    def _listen(self, stop):
+    def _generation_active(self, generation):
+        if generation is None:
+            return True
+        with self._lock:
+            return self._signed_in and self._account_gen == generation
+
+    def _listen(self, stop, generation=None):
         thread = threading.current_thread()
         with self._worker_lock:
             if self._closed:
                 return
             self._workers.add(thread)
         try:
-            self.backend.listen(self._on_live, self._on_link, stop)
+            def on_live(m):
+                self._on_live(m, generation=generation)
+
+            def on_link(state):
+                self._on_link(state, generation=generation)
+
+            self.backend.listen(on_live, on_link, stop)
         finally:
             with self._worker_lock:
                 self._workers.discard(threading.current_thread())
@@ -942,7 +973,7 @@ class Connector:
             self._close_event.set()
             self._dirty.set()
             self._catch_stop.set()
-            self._catch_queue.put(None)
+            self._catch_queue.put(_CATCH_STOP)
         if self._catch_thread is not None:
             self._catch_thread.join(30)
             with self._worker_lock:
@@ -956,10 +987,12 @@ class Connector:
                 worker.join(30)
         self.store.close()
 
-    def _on_live(self, m):
+    def _on_live(self, m, generation=None):
         """A message pushed on the long connection: kept like any other, the user's own hook command goes to their
         hook, and their own /agent to the assistant. Fetched history never does either (catch_up calls on_message), so
         a restart handles nothing twice."""
+        if not self._generation_active(generation):
+            return
         prior_chat = self.store.chat(m["chat"]) if m.get("chat") else None
         if self.on_message(m):
             if m.get("type") != "SYSTEM":
@@ -1017,9 +1050,11 @@ class Connector:
             self.store.release_send(key)
             self._log("auto reaction failed: %s" % type(e).__name__)
 
-    def _on_link(self, state):
+    def _on_link(self, state, generation=None):
         """The long connection went up, went down, or the session is over."""
         with self._lock:
+            if generation is not None and (not self._signed_in or self._account_gen != generation):
+                return
             self._link_up = state == "up"
             if state == "expired":
                 self._signed_in = False
@@ -1028,51 +1063,60 @@ class Connector:
         self._linked.set()
         if state == "up":
             with self._worker_lock:
-                if not self._catch_pending and not self._closed:
+                if not self._closed and (not self._catch_pending or self._catch_pending_gen != generation):
                     self._catch_pending = True
+                    self._catch_pending_gen = generation
                     if self._catch_thread is None:
                         self._catch_thread = threading.Thread(target=self._catch_worker, name="larkx-catch-up", daemon=True)
                         self._workers.add(self._catch_thread)
                         self._catch_thread.start()
-                    self._catch_queue.put(True)
+                    self._catch_queue.put(generation)
 
     def _catch_worker(self):
         while True:
             item = self._catch_queue.get()
             try:
-                if item is None:
+                if item is _CATCH_STOP:
                     return
-                self.catch_up()
+                self.catch_up(generation=item if isinstance(item, int) and not isinstance(item, bool) else None)
             finally:
                 with self._worker_lock:
-                    self._catch_pending = False
+                    if self._catch_queue.empty():
+                        self._catch_pending = False
+                        self._catch_pending_gen = None
                     self._catch_queue.task_done()
 
-    def catch_up(self):
+    def catch_up(self, generation=None):
         """Syncs existing conversations from the feed, pulls initial unread messages for the inbox, and closes gaps."""
-        self._sync_feed_on_connect()
+        if not self._generation_active(generation):
+            return
+        self._sync_feed_on_connect(generation=generation)
         for chat in self.store.chats(CATCH_UP_CHATS):
-            if self._catch_stop.is_set():
+            if self._catch_stop.is_set() or not self._generation_active(generation):
                 return
             try:
                 info = self.backend.chat_info(chat["id"]) or {}
+                if not self._generation_active(generation):
+                    return
                 if chat.get("kind") == "group":
                     self._record_mute(chat["id"], info)
-                self._fetch_gap(chat["id"], info)
+                self._fetch_gap(chat["id"], info, generation=generation)
             except Exception as e:
                 self._log("catching up failed: %s" % type(e).__name__)
 
-    def _sync_feed_on_connect(self):
+    def _sync_feed_on_connect(self, generation=None):
         """Populate known conversations from Feishu's feed and close the gaps it shows: chats the store has messages
         of, muted ones included, and unread chats it has nothing of, so a freshly signed-in account sees existing unread
         DMs and mentions right away and a reconnect also brings chats that wrote for the first time while down."""
         feed_fn = getattr(self.backend, "feed_cards", None)
-        if not feed_fn or not self._signed_in:
+        if not feed_fn or not self._signed_in or not self._generation_active(generation):
             return
         try:
             result = feed_fn(limit=FEED_SYNC_LIMIT, include_done=False, include_box=True) or {}
         except Exception as e:
             self._log("syncing feed failed: %s" % type(e).__name__)
+            return
+        if self._catch_stop.is_set() or not self._generation_active(generation):
             return
         now = time.time()
         chats = result.get("chats") or []
@@ -1081,7 +1125,7 @@ class Connector:
             self.store.upsert_feed_chats(valid_chats, now)
         behind = []
         for item in valid_chats:
-            if self._catch_stop.is_set():
+            if self._catch_stop.is_set() or not self._generation_active(generation):
                 return
             last_pos = int(item.get("last_position") or 0)
             known = self.store.newest_position(item["id"])
@@ -1095,12 +1139,12 @@ class Connector:
                 behind.append((item, last_pos - max(unread, CONTEXT_LINES) + 1, last_pos))
         behind.sort(key=lambda gap: (0 if gap[0].get("kind") == "dm" else 1, -(gap[0].get("last_at") or 0)))
         for item, first, last_pos in behind[:FEED_GAP_CHATS]:
-            if self._catch_stop.is_set():
+            if self._catch_stop.is_set() or not self._generation_active(generation):
                 return
             first = max(first, last_pos - CATCH_UP_MESSAGES + 1, 1)
             try:
                 for m in self.backend.history(item["id"], list(range(first, last_pos + 1))):
-                    if self._catch_stop.is_set():
+                    if self._catch_stop.is_set() or not self._generation_active(generation):
                         return
                     self.on_message(m)
             except Exception as e:
@@ -1109,14 +1153,14 @@ class Connector:
         # last, and never for a chat that was behind: one whose gap is still open would look complete ever after.
         gaps = {item["id"] for item, _, _ in behind}
         for m in result.get("messages") or []:
-            if self._catch_stop.is_set():
+            if self._catch_stop.is_set() or not self._generation_active(generation):
                 return
             if isinstance(m, dict) and m.get("id") and m.get("chat") and m["chat"] not in gaps:
                 self.on_message(m)
         if chats:
             self._dirty.set()
 
-    def _fetch_gap(self, chat, info):
+    def _fetch_gap(self, chat, info, generation=None):
         """Fetches what the store lacks of a chat up to the newest position its chat info reports, the newest
         CATCH_UP_MESSAGES at most. A chat the store has nothing of is left alone: its history is not backfilled."""
         newest = (info or {}).get("last_position") or 0
@@ -1124,7 +1168,7 @@ class Connector:
         if known and newest > known:
             first = max(known + 1, newest - CATCH_UP_MESSAGES + 1)
             for m in self.backend.history(chat, list(range(first, newest + 1))):
-                if self._catch_stop.is_set():
+                if self._catch_stop.is_set() or not self._generation_active(generation):
                     return
                 self.on_message(m)
 
@@ -1364,7 +1408,10 @@ class Connector:
         return prefix, None
 
     def _trusted_needs_chat_kind(self, m, me, sender_rules, sources, mentioned, mentioned_text):
-        scoped = [r for r in sender_rules if r.scope in (AGENT_TRUSTED_SCOPE_DM, AGENT_TRUSTED_SCOPE_GROUP)]
+        scoped = [
+            r for r in sender_rules
+            if r.scope in (AGENT_TRUSTED_SCOPE_DM, AGENT_TRUSTED_SCOPE_GROUP, AGENT_TRUSTED_SCOPE_ALL)
+        ]
         if not scoped:
             return False
         for r in scoped:
@@ -1588,7 +1635,8 @@ class Connector:
         if trusted_scope:
             try:
                 self.store.register_trusted_request(
-                    m["id"], m["chat"], m["sender"], trusted_scope, trigger, m.get("at") or time.time()
+                    m["id"], m["chat"], m["sender"], trusted_scope, trigger, m.get("at") or time.time(),
+                    account=me,
                 )
             except Exception as error:
                 self._log("recording a trusted request failed: %s" % type(error).__name__)
@@ -1804,6 +1852,8 @@ class Connector:
     def _hand_over_guest(self, m, message, paced=False):
         """True once the hub took the request, False when it will not be answered. A paced request also stops when the
         owner takes the conversation over between two tries, and is None when the hub is busy with an earlier one."""
+        with self._lock:
+            me = self._account_id
         for wait in AGENT_RETRY_SECONDS + [None]:
             if paced and self.guest_pace.yielded(m["id"]):
                 return False
@@ -1825,7 +1875,9 @@ class Connector:
                 # Only a successful handover opens the local answer guard. The hub remains the authority on whether
                 # a turn may run; this row identifies the exact request and destination an answer may use.
                 try:
-                    self.store.register_guest_request(m["id"], m["chat"], m["sender"], m.get("at") or time.time())
+                    self.store.register_guest_request(
+                        m["id"], m["chat"], m["sender"], m.get("at") or time.time(), account=me,
+                    )
                 except Exception as e:
                     self._log("recording a guest request failed: %s" % type(e).__name__)
                 return True
@@ -2095,7 +2147,7 @@ class Connector:
                 payload["region"] = region
             if locale:
                 payload["locale"] = locale
-        parent = self.store.message(m["parent"]) if hooks.quote and m.get("parent") else None
+        parent = self._same_chat_message(m["chat"], m["parent"]) if hooks.quote and m.get("parent") else None
         if parent:
             payload["quote"] = _hook_message(parent)
         if hooks.context:
@@ -2139,7 +2191,9 @@ class Connector:
                 return []
             prev = self._members_cache.get(chat_id)
             if not prev or prev[1] <= limit or now - prev[0] >= ttl:
-                self._members_cache[chat_id] = (time.time(), limit, list(members))
+                now_put = time.time()
+                _cache_put(self._members_cache, chat_id, (now_put, limit, list(members)),
+                           now_put, ttl, MEMBERS_CACHE_MOST)
         # Only backfill missing canonical real names; never overwrite global names with per-group nicknames.
         for item in members:
             uid = str(item.get("id") or "")
@@ -2177,8 +2231,8 @@ class Connector:
         count = count if type(count) is int and count > 0 else 0
         with self._lock:
             if self._signed_in and self._account_gen == gen:
-                self._member_counts[chat_id] = (now, count)
-                self._open_chat_ids[chat_id] = (now, open_id)
+                _cache_put(self._member_counts, chat_id, (now, count), now, MEMBERS_CACHE_SECONDS, MEMBERS_CACHE_MOST)
+                _cache_put(self._open_chat_ids, chat_id, (now, open_id), now, MEMBERS_CACHE_SECONDS, MEMBERS_CACHE_MOST)
         return count
 
     def _chat_open_id(self, chat_id):
@@ -2204,8 +2258,8 @@ class Connector:
             return ""
         with self._lock:
             if self._signed_in and self._account_gen == gen:
-                self._member_counts[chat_id] = (now, count)
-                self._open_chat_ids[chat_id] = (now, open_id)
+                _cache_put(self._member_counts, chat_id, (now, count), now, MEMBERS_CACHE_SECONDS, MEMBERS_CACHE_MOST)
+                _cache_put(self._open_chat_ids, chat_id, (now, open_id), now, MEMBERS_CACHE_SECONDS, MEMBERS_CACHE_MOST)
         return open_id
 
     def _trusted_requester_notice(self, m, trusted_scope):
@@ -2323,7 +2377,7 @@ class Connector:
         if guest is not None:
             kept = self.store.message(guest["id"])
             if (kept is None or kept["chat"] != guest["chat"] or kept["sender"] != guest["sender"]
-                    or kept["sender"] == me):
+                    or kept["sender"] == me or (guest.get("account") and guest["account"] != me)):
                 raise RpcError("访客请求与原消息不一致", CANNOT_SEND)
             return self._guest_channel_send(p, ref, raw, guest, signed_in, me)
         request = self.store.message(p.get("reply_to") or "") if p.get("reply_to") else None
@@ -2409,7 +2463,8 @@ class Connector:
     def _trusted_reply_route(self, request, me):
         trusted = self.store.trusted_request(request["id"])
         if (trusted is None or trusted["chat"] != request["chat"] or trusted["sender"] != request["sender"]
-                or request["sender"] == me or request.get("recalled")):
+                or request["sender"] == me or request.get("recalled")
+                or (trusted.get("account") and trusted["account"] != me)):
             raise RpcError("没有可以回复的 %s 消息" % self.prefix, CANNOT_SEND)
         trigger = trusted.get("trigger") or self.prefix
         self._refresh_routes_if_changed()
@@ -3970,8 +4025,10 @@ class Connector:
             preview["attachments"] = attachments
         return preview
 
-    def _quoted_preview(self, reply_to):
-        m = self.store.message(reply_to)
+    def _quoted_preview(self, chat, reply_to):
+        if not isinstance(reply_to, str) or not reply_to.strip():
+            return "", "", False, 0
+        m = self._same_chat_message(chat, reply_to)
         if m is None:
             return reply_to, "", False, 0
         full = (m["text"] or "[\u6d88\u606f]").replace("\n", " ")
@@ -3989,11 +4046,11 @@ class Connector:
         quote_trunc = False
         quote_runes = 0
         if args.get("reply_to"):
-            reply_to, reply_preview, quote_trunc, quote_runes = self._quoted_preview(args["reply_to"])
+            reply_to, reply_preview, quote_trunc, quote_runes = self._quoted_preview(row["chat"], args["reply_to"])
         else:
             root = row.get("root") or row.get("parent") or ""
             if root and root not in ("0", row["id"]):
-                reply_to, reply_preview, quote_trunc, quote_runes = self._quoted_preview(root)
+                reply_to, reply_preview, quote_trunc, quote_runes = self._quoted_preview(row["chat"], root)
         extra_truncated = original_cut or quote_trunc
         extra_runes = len(original) if original_cut else quote_runes
         return self._preview_common(
@@ -4078,8 +4135,8 @@ class Connector:
             target_name, target_id, target_kind = title, chat, "dm" if kind == "dm" else "group"
             reply_in_thread = _reply_in_thread(args)
             if args.get("reply_to"):
-                quoted = self._quoted(args["reply_to"], reply_in_thread)
-                reply_to, reply_preview, quote_trunc, quote_runes = self._quoted_preview(args["reply_to"])
+                quoted = self._quoted(chat, args["reply_to"], reply_in_thread)
+                reply_to, reply_preview, quote_trunc, quote_runes = self._quoted_preview(chat, args["reply_to"])
         elif name == "larkx_send_dm":
             user = _required(args, "user")
             if _at_all_arg(args):
@@ -4153,9 +4210,9 @@ class Connector:
             with self._cards_lock:
                 self._cards.setdefault(taken[0], taken[1])
 
-    def _quoted(self, reply_to, reply_in_thread=None):
+    def _quoted(self, chat, reply_to, reply_in_thread=None):
         """The confirmation's line for reply_to: where the reply goes and which message it answers."""
-        m = self.store.message(reply_to)
+        m = self._same_chat_message(chat, reply_to) if isinstance(reply_to, str) else None
         if m is None:
             return "回复：话题里的一条消息（这里没有它的内容）\n"
         text = (m["text"] or "[消息]").replace("\n", " ")
@@ -4342,33 +4399,44 @@ class Connector:
                 self.store.finish_send(key, result)
                 return {"text": result}
         if name == "larkx_send":
-            chat = _required(args, "chat")
-            text, specs = _content(args)
-            text, at_all = _action_text(args, text)
-            replayed, done = self._replay_existing_claim(key)
-            if replayed:
-                return _send_action_result(done)
-            self._require_group_for_at_all(chat, at_all)
-            mentions = _mentions(args, text, at_all)
-            reply_in_thread = _reply_in_thread(args)
-            if not specs:
-                return _send_action_result(self._send_once(key, chat, text, args.get("reply_to"), mentions, at_all,
-                                                           reply_in_thread=reply_in_thread))
-            self._need_signed_in()
-            media, card = self._confirmed(name, args, specs, key)
-            return _send_action_result(self._claim(key) or self._send(key, chat, text, args.get("reply_to"), mentions,
-                                                                    media, card, at_all, reply_in_thread=reply_in_thread))
+            with self._session_lock:
+                chat = _required(args, "chat")
+                text, specs = _content(args)
+                text, at_all = _action_text(args, text)
+                replayed, done = self._replay_existing_claim(key)
+                if replayed:
+                    return _send_action_result(done)
+                self._require_group_for_at_all(chat, at_all)
+                mentions = _mentions(args, text, at_all)
+                reply_in_thread = _reply_in_thread(args)
+                if not specs:
+                    return _send_action_result(self._send_once(key, chat, text, args.get("reply_to"), mentions, at_all,
+                                                               reply_in_thread=reply_in_thread))
+                self._need_signed_in()
+                media, card = self._confirmed(name, args, specs, key)
+                return _send_action_result(self._claim(key) or self._send(key, chat, text, args.get("reply_to"), mentions,
+                                                                        media, card, at_all, reply_in_thread=reply_in_thread))
         if name == "larkx_send_dm":
-            self._need_signed_in()
-            if _at_all_arg(args):
-                raise RpcError("@所有人 不能用于私聊；请改用群聊的 larkx_send。", "invalid_params")
-            user = _required(args, "user")
-            text, specs = _content(args)
-            media, card = self._confirmed(name, args, specs, key) if specs else ([], None)
-            done = self._claim(key)
-            if done:
-                return _send_action_result(done)
-            return _send_action_result(self._send(key, self.backend.create_chat(user), text, None, (), media, card))
+            with self._session_lock:
+                self._need_signed_in()
+                if _at_all_arg(args):
+                    raise RpcError("@所有人 不能用于私聊；请改用群聊的 larkx_send。", "invalid_params")
+                user = _required(args, "user")
+                text, specs = _content(args)
+                replayed, done = self._replay_existing_claim(key)
+                if replayed:
+                    return _send_action_result(done)
+                media, card = self._confirmed(name, args, specs, key) if specs else ([], None)
+                done = self._claim(key)
+                if done:
+                    return _send_action_result(done)
+                try:
+                    chat = self.backend.create_chat(user)
+                except Exception:
+                    self.store.release_send(key)
+                    self._give_back_card(card)
+                    raise
+                return _send_action_result(self._send(key, chat, text, None, (), media, card))
         raise RpcError("没有这个操作：%s" % name)
 
     # recall (docs/protocol/connector-protocol.md "recall.can" / "recall.do")
@@ -4385,7 +4453,7 @@ class Connector:
         action = _required(p, "action")
         message_ref = _required(p, "message_ref")
         key = "recall:" + request_id
-        with self._recall_lock:
+        with self._session_lock, self._recall_lock:
             claimed, prev = self.store.claim_send(key)
             if not claimed and prev in ("done", "already_recalled"):
                 return {"status": prev}
@@ -4442,7 +4510,7 @@ class Connector:
     def _send(self, key, chat, text, reply_to, mentions=(), media=(), card=None, at_all=False, reply_in_thread=None):
         root = reply_to or None
         if reply_to and reply_in_thread is not False:
-            quoted = self.store.message(reply_to) or {}
+            quoted = self._same_chat_message(chat, reply_to) or {}
             quoted_root = (quoted.get("root") or "").strip()
             # A main-stream quote's root points to the earlier message, not to the topic to reply in.
             if quoted_root not in ("", "0", reply_to) and self._in_topic(quoted, quoted_root):
@@ -4753,7 +4821,8 @@ class Connector:
         else:
             key = hashlib.sha256(("%s|%s|%s" % (thread, p.get("last"), text)).encode()).hexdigest()
         chat, _, root = thread.partition(":")
-        self._send_once("reply:" + key, chat, text, root or None, mentions)
+        with self._session_lock:
+            self._send_once("reply:" + key, chat, text, root or None, mentions)
         return {}
 
     def inbox_settle(self, p):
@@ -4948,7 +5017,7 @@ class Connector:
         elif not media:
             out["text"] = "[消息]"
         if m["parent"]:
-            quoted = self.store.message(m["parent"])
+            quoted = self._same_chat_message(m["chat"], m["parent"])
             if quoted:
                 out["reply_to"] = {"id": quoted["id"], "from": quoted["sender_name"], "text": quoted["text"][:200]}
         return out

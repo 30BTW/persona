@@ -14,6 +14,7 @@ from . import docs, outbound
 from .connector import ARCHIVE_MEDIA_MOST, _title, media_mime, rfc3339
 from .emoji import EMOJI
 from .real import _safe_http_url
+from .wire import RpcError
 
 PREFIX = "/api/v1/messaging/larkx/"
 LARK_PREFIX = "/api/v1/lark/"
@@ -530,7 +531,10 @@ def dispatch(c, method, path, q, body):
                 raise Problem()
             verify_destination(c, row["chat"])
             args = {"chat": row["chat"], "message_id": mid, "key": change["key"], "active": not change.get("remove")}
-            c._reaction_target(args)
+            try:
+                c._reaction_target(args)
+            except RpcError:
+                raise Problem() from None
             try:
                 c.actions_do({"name": "larkx_react", "args": args, "request_id": "messaging-" + uuid.uuid4().hex})
             except Exception:

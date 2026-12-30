@@ -26,13 +26,13 @@ CREATE TABLE IF NOT EXISTS pending_reactions (
   account TEXT NOT NULL, request TEXT NOT NULL, receipt TEXT NOT NULL UNIQUE, PRIMARY KEY (account, request));
 CREATE TABLE IF NOT EXISTS guest_requests (
   id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL, claimed INTEGER NOT NULL DEFAULT 0,
-  created_at REAL NOT NULL DEFAULT 0);
+  created_at REAL NOT NULL DEFAULT 0, account TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS guest_pace (
   account TEXT NOT NULL, chat TEXT NOT NULL, topic TEXT NOT NULL DEFAULT '', state TEXT NOT NULL,
   updated_at REAL NOT NULL DEFAULT 0, PRIMARY KEY (account, chat, topic));
 CREATE TABLE IF NOT EXISTS trusted_requests (
   id TEXT PRIMARY KEY, chat TEXT NOT NULL, sender TEXT NOT NULL, scope TEXT NOT NULL DEFAULT '',
-  trigger TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL DEFAULT 0);
+  trigger TEXT NOT NULL DEFAULT '', created_at REAL NOT NULL DEFAULT 0, account TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS command_threads (
   command_group TEXT NOT NULL, chat TEXT NOT NULL, thread TEXT NOT NULL, created_at REAL NOT NULL,
@@ -154,6 +154,11 @@ class Store:
         for col in ("held", "yielded"):
             if col not in columns:
                 self._db.execute("ALTER TABLE guest_requests ADD COLUMN %s INTEGER NOT NULL DEFAULT 0" % col)
+        if "account" not in columns:
+            self._db.execute("ALTER TABLE guest_requests ADD COLUMN account TEXT NOT NULL DEFAULT ''")
+        columns = {r["name"] for r in self._db.execute("PRAGMA table_info(trusted_requests)")}
+        if "account" not in columns:
+            self._db.execute("ALTER TABLE trusted_requests ADD COLUMN account TEXT NOT NULL DEFAULT ''")
         # Older chats have no verified mute or feed state. Keep their existing inbox behavior until a refresh succeeds.
         columns = {r["name"] for r in self._db.execute("PRAGMA table_info(chats)")}
         if "mute" not in columns:
@@ -578,12 +583,13 @@ class Store:
     def clear_reaction(self, account, request):
         self._do("DELETE FROM pending_reactions WHERE account = ? AND request = ?", account, request)
 
-    def register_guest_request(self, msg_id, chat, sender, created_at):
+    def register_guest_request(self, msg_id, chat, sender, created_at, account=""):
         """Records a request handed to the hub. The row is durable so a later answer can be checked after a restart."""
         self._do(
-            "INSERT INTO guest_requests (id, chat, sender, claimed, created_at) VALUES (?, ?, ?, 0, ?)"
-            " ON CONFLICT (id) DO UPDATE SET chat = excluded.chat, sender = excluded.sender",
-            msg_id, chat, sender, created_at)
+            "INSERT INTO guest_requests (id, chat, sender, claimed, created_at, account) VALUES (?, ?, ?, 0, ?, ?)"
+            " ON CONFLICT (id) DO UPDATE SET chat = excluded.chat, sender = excluded.sender,"
+            " account = CASE WHEN excluded.account != '' THEN excluded.account ELSE guest_requests.account END",
+            msg_id, chat, sender, created_at, str(account or ""))
 
     def guest_request(self, msg_id):
         return self._one("SELECT * FROM guest_requests WHERE id = ?", msg_id)
@@ -640,13 +646,15 @@ class Store:
         row = self._one("SELECT result FROM sends WHERE key = ?", key)
         return None if row is None else row["result"] or ""
 
-    def register_trusted_request(self, msg_id, chat, sender, scope, trigger, created_at):
+    def register_trusted_request(self, msg_id, chat, sender, scope, trigger, created_at, account=""):
         """Records a trusted-sender full /agent request handed to the hub so channel.send can verify it across restarts."""
         self._do(
-            "INSERT INTO trusted_requests (id, chat, sender, scope, trigger, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+            "INSERT INTO trusted_requests (id, chat, sender, scope, trigger, created_at, account)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)"
             " ON CONFLICT (id) DO UPDATE SET chat = excluded.chat, sender = excluded.sender,"
-            " scope = excluded.scope, trigger = excluded.trigger",
-            msg_id, chat, sender, scope, trigger, created_at)
+            " scope = excluded.scope, trigger = excluded.trigger,"
+            " account = CASE WHEN excluded.account != '' THEN excluded.account ELSE trusted_requests.account END",
+            msg_id, chat, sender, scope, trigger, created_at, str(account or ""))
 
     def trusted_request(self, msg_id):
         return self._one("SELECT * FROM trusted_requests WHERE id = ?", msg_id)

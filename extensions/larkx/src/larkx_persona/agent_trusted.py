@@ -60,7 +60,7 @@ class TrustedRule:
         if self.scope == AGENT_TRUSTED_SCOPE_GROUP:
             return chat_kind == "group"
         if self.scope == AGENT_TRUSTED_SCOPE_ALL:
-            return True
+            return chat_kind in ("dm", "group")
         return False
 
 

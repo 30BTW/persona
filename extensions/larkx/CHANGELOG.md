@@ -1,5 +1,13 @@
 # larkx changelog
 
+## 0.27.1 - 2026-12-30
+
+- Fence long-connection listener (`_on_link` / `_on_live`) and catch-up workers by session generation so stale callbacks from a signed-out or superseded account cannot overwrite a new session's link state, mark it expired, deliver messages across accounts, or drop the new session's catch-up.
+- Bind `guest_requests` and `trusted_requests` to the owning account so delayed `channel.send` answers cannot reply under a different signed-in account; serialize `larkx_send`, `larkx_send_dm`, `inbox.reply` and `recall.do` under `_session_lock`; release the send claim and return the confirmation card if `larkx_send_dm` fails in `create_chat`.
+- Scope confirmation quote previews, `_send` topic-root resolution, hook quote payloads and thread-page replies to same-chat messages only, and verify pin chat/message ownership in `pin_remove` before deleting a pin.
+- Fail closed for `agent_trusted_rules` `scope="all"` when conversation type is unknown or conflicting, and probe multi-visitor group conversations per ready sender in `guest_pace` so newly arrived visitors wait for their own owner-activity check.
+- Guard `wire.Peer.serve()` against non-object JSON frames, wake pending RPC callers immediately on hub stream EOF, map invalid reaction targets in `messaging.py` to HTTP 400 `invalid_params`, and cap in-memory member and chat metadata caches.
+
 ## 0.27.0 - 2026-12-30
 
 - Add `guest_reply_delay_seconds` (advanced, 0–7200, default `0` = off, nothing changes) to give the owner time before a visitor gets a first AI answer. Messages a visitor sends while waiting become one request. If the owner writes, reacts, edits or recalls an AI answer, or reads the waiting message, that answer is not given and the conversation stays quiet for `guest_owner_takeover_cooldown_seconds` (default 1800).

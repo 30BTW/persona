@@ -196,6 +196,7 @@ class Probe:
     ready: bool  # a request would go out after this look
     floor: int
     sent: dict
+    ready_senders: frozenset = field(default_factory=frozenset)
     owner: str = ""  # what showed the owner
     owner_at: float = 0.0
     recalled: set = field(default_factory=set)
@@ -492,11 +493,13 @@ class GuestPace:
     def _probe(self, conv, now):
         visitors = list(conv.visitors.values())
         cold = [v for v in visitors if v.pending and not v.hosted_at]
+        ready_senders = frozenset(s for s, v in conv.visitors.items() if self._ready(v, now))
         return Probe(conv, conv.epoch, conv.sends, conv.since(), conv.watched(),
                      {i: mark for v in visitors for i, mark in v.answers.items()}, conv.earlier(),
                      {e["id"]: e["position"] for v in cold for e in v.pending}, min((v.opened for v in cold), default=0),
-                     [e["id"] for v in visitors for e in v.pending], any(self._ready(v, now) for v in visitors),
-                     conv.floor, {i: list(known) for i, known in conv.sent.items()})
+                     [e["id"] for v in visitors for e in v.pending], bool(ready_senders),
+                     conv.floor, {i: list(known) for i, known in conv.sent.items()},
+                     ready_senders=ready_senders)
 
     def _settle(self, p, now):
         """Applies what a look found, and takes the requests that may go to the hub now."""
@@ -524,7 +527,7 @@ class GuestPace:
             for found in (v.answers, v.earlier):
                 found.update((i, mark) for i, mark in p.marks.items() if i in found and found[i] is None)
         # A request that came due during the look waits for one of its own.
-        ready = [(s, v) for s, v in conv.visitors.items() if p.ready and self._ready(v, now)]
+        ready = [(s, v) for s, v in conv.visitors.items() if s in p.ready_senders and self._ready(v, now)]
         launches = []
         if ready and (p.blind or p.failed and conv.misses + 1 < PROBE_TRIES):
             conv.misses, conv.retry_at = conv.misses + 1, now + POLL_SECONDS

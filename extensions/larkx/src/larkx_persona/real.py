@@ -3220,12 +3220,26 @@ class RealBackend:
             pins = [p for p in raw if isinstance(p, dict) and not _pin_number(p.get("deletedTime"))]
             if not pins:
                 raise SendPreparationError("message is not pinned")
-            pin = pins[0]
-            pin_id = _pin_id(pin.get("id"), "pin_id")
-            raw_chat = pin.get("chatId")
+            matched = None
+            saw_foreign_chat = False
+            for candidate in pins:
+                raw_mid = candidate.get("messageId")
+                if raw_mid not in (None, "", 0, "0") and _pin_id(raw_mid, "message_id") != mid:
+                    continue
+                raw_chat = candidate.get("chatId")
+                if raw_chat not in (None, "", 0, "0"):
+                    cand_chat = _pin_id(raw_chat, "chat_id")
+                    if cand_chat != chat_id:
+                        saw_foreign_chat = True
+                        continue
+                matched = candidate
+                break
+            if matched is None:
+                if saw_foreign_chat:
+                    raise SendPreparationError("pin belongs to a different chat")
+                raise SendPreparationError("message is not pinned")
+            pin_id = _pin_id(matched.get("id"), "pin_id")
             pin_chat = chat_id
-            if raw_chat not in (None, "", 0, "0"):
-                pin_chat = _pin_id(raw_chat, "chat_id")
         except (Expired, RateLimitedError, SendRejectedError, SendPreparationError):
             raise
         except Exception as e:

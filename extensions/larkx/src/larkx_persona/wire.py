@@ -24,23 +24,36 @@ class Peer:
         self._write_lock = threading.Lock()
         self._calls_lock = threading.Lock()
         self._calls = {}
+        self._closed = False
         self._next = 0
         self._pool = ThreadPoolExecutor(max_workers=8)
 
     def serve(self):
         """Runs until the hub closes the stream."""
-        for line in self._reader:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                msg = json.loads(line)
-            except ValueError:
-                continue
-            if msg.get("method"):
-                self._pool.submit(self._answer, msg)
-            elif msg.get("id") and not msg.get("event"):
-                self._resolve(msg)
+        try:
+            for line in self._reader:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(msg, dict):
+                    continue
+                if msg.get("method"):
+                    self._pool.submit(self._answer, msg)
+                elif msg.get("id") and not msg.get("event"):
+                    self._resolve(msg)
+        finally:
+            with self._calls_lock:
+                self._closed = True
+                pending = list(self._calls.values())
+                self._calls.clear()
+            for call in pending:
+                call["answer"] = {"error": {"message": "hub connection closed", "code": "closed"}}
+                call["done"].set()
+            self._pool.shutdown(wait=False)
 
     def _answer(self, msg):
         out = {"id": msg.get("id")}
@@ -70,6 +83,8 @@ class Peer:
     def call(self, method, params, timeout=30):
         """Asks the hub and waits for its answer."""
         with self._calls_lock:
+            if self._closed:
+                raise RpcError("hub connection closed", "closed")
             self._next += 1
             key = "p%d" % self._next
             call = {"done": threading.Event(), "answer": None}
