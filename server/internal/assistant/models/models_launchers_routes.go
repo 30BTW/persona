@@ -824,9 +824,11 @@ func (c *Component) MachineLauncherRoutes() {
 		}
 		for i, l := range shown {
 			shown[i].DisplayName = shownName(l.ConfiguredLauncher)
+			shown[i].QuotaRoute = c.launcherQuotaRoute(ctx, d.ID, l.Launcher)
 		}
 		for i, l := range left {
 			left[i].DisplayName = shownName(l.ConfiguredLauncher)
+			left[i].QuotaRoute = c.launcherQuotaRoute(ctx, d.ID, l.Launcher)
 		}
 		if purpose == "" || purpose == "agent.new" {
 			c.populateDefaultPermissionModes(ctx, mid, d.Reachable, shown, stored)

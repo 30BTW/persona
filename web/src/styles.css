@@ -1738,7 +1738,7 @@ a.path-link { text-decoration-color: transparent; }
   @media (pointer: coarse) { --tool-gap-max: 8px; }
   @container composer (width >= 420px) { --tool-words: 56px; }
   .touch-hit::before { inset-inline: min(0px, max(50% - 22px, 1px - var(--tool-gap))); }
-  &:not([data-dictating]):has(> :nth-child(10)) {
+  &:not([data-dictating]):has(> :nth-child(9)):where(:has(> :nth-child(10), > [data-ui-placement="core/composer.quota-ring"])) {
     --tools: 8;
     .touch-hit::before { inset-inline: calc(var(--tool-gap) / -2); }
     [data-ui-placement="core/composer.model"] { min-width: 0; }
@@ -1755,8 +1755,18 @@ a.path-link { text-decoration-color: transparent; }
       [data-ui-placement="core/composer.model"] > :last-child > * { height: 100%; align-items: center; }
       [data-ui-placement="core/composer.model"] [data-pill-engine] { order: -1; }
     }
+    @container composer (width < 297px) { [data-ui-placement="core/composer.model"] { padding-inline: 0; } }
   }
   &:not([data-dictating]):has(> :nth-child(14)) { --tools: 12; }
+  /* The quota ring gives way first (ComposerQuotaRing.tsx wraps its words away), and leaves a row that has no room for
+     one button more: Stop and Send stay in reach. */
+  @container composer (width < 297px) { &:has(> :nth-child(11)) > [data-ui-placement="core/composer.quota-ring"] { display: none; } }
+  @container composer (width < 328px) { &:has(> :nth-child(12)) > [data-ui-placement="core/composer.quota-ring"] { display: none; } }
+  @container composer (width < 359px) { &:has(> :nth-child(13)) > [data-ui-placement="core/composer.quota-ring"] { display: none; } }
+  @container composer (width < 390px) { &:has(> :nth-child(14)) > [data-ui-placement="core/composer.quota-ring"] { display: none; } }
+  @container composer (width < 421px) { &:has(> :nth-child(15)) > [data-ui-placement="core/composer.quota-ring"] { display: none; } }
+  /* Send's area for a finger then ends with the row. */
+  &:not([data-dictating]):has(> :nth-child(9)):has(> [data-ui-placement="core/composer.quota-ring"]) > :last-child::before { inset-inline-end: 0; }
 }
 /* The same for a ✕ in a tile's top-right corner (an attachment's remove): the area grows out of the corner instead, up
    through the 6 px gap above a row of tiles (no further) and right as far as touch-hit reaches, and only --hit-in-x /

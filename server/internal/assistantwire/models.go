@@ -40,6 +40,23 @@ type LauncherRecovery struct {
 type ConfiguredLauncher struct {
 	proto.Launcher
 	AgentType string `json:"agent_type,omitempty"`
+	// QuotaRoute is set on the answer only; nil from a manager before it.
+	QuotaRoute *LauncherQuotaRoute `json:"quota_route,omitempty"`
+}
+
+// LauncherQuotaRoute says whose subscription quota the sessions of a launcher draw on, on the machine and in the
+// manager that answers. An empty one is an answer too: a provider's paid API, or a gateway that no usage source reads.
+type LauncherQuotaRoute struct {
+	// Source is the token of the usage source that reads the launcher's gateway, the one its seats carry
+	// (UsageSeat.Source, proto.PublicUsageSource).
+	Source string `json:"source,omitempty"`
+	// Provider is the provider whose accounts serve it: claude, codex, antigravity, or auto for the launcher's own.
+	Provider string `json:"provider,omitempty"`
+	// ModelPools maps a model ID to the name its use is counted under in the source: a window's model, or a provider;
+	// "" when that name is not one to send out.
+	ModelPools map[string]string `json:"model_pools,omitempty"`
+	// Local: the accounts the computer itself is signed in to.
+	Local bool `json:"local,omitempty"`
 }
 
 // GatewayModelSyncState is the sync state reported with a managed provider's gateway catalog.

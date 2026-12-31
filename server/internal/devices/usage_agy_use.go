@@ -15,12 +15,20 @@ import (
 // whether every quota it has is used up and until when, so the sidebar's list tells the accounts apart without the
 // clients working it out themselves.
 
-// usageAnswer is usageWindowsAnswer with Use set on its Antigravity accounts. It runs on the answer, after same-account
-// rows are folded and each row's launchers are known, so a folded row keeps where it is used.
+// usageAnswer is usageWindowsAnswer with Use and each window's ModelScope set on its Antigravity accounts, and the pool
+// seats that have no account. It runs on the answer, after same-account rows are folded and each row's launchers are
+// known, so a folded row keeps where it is used.
 func (d *Devices) usageAnswer(accounts []proto.UsageAccount, hidden []string, now time.Time) map[string]any {
 	out := usageWindowsAnswer(accounts, hidden, now)
 	if shown, ok := out["accounts"].([]proto.UsageAccount); ok {
-		out["accounts"] = d.withAgyAccountUse(shown, now)
+		answered := d.withAgyAccountUse(shown, now)
+		for i := range answered {
+			answered[i].Windows = scopedUsageWindows(answered[i])
+		}
+		out["accounts"] = answered
+		if unread := unreadUsageSeats(d.usageGW.poolSeats(now), shown, hidden); len(unread) > 0 {
+			out["unread_seats"] = unread
+		}
 	}
 	return out
 }

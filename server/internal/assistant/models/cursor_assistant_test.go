@@ -20,6 +20,10 @@ type cursorAssistantTestHost struct {
 	launchers []proto.Launcher
 }
 
+func (h *cursorAssistantTestHost) GatewayPool(context.Context, string) (GatewayQuotaPool, bool) {
+	return GatewayQuotaPool{}, false
+}
+
 func (h *cursorAssistantTestHost) Call(ctx context.Context, device, method string, params, out any) error {
 	if device == h.device.ID && method == assistantwire.DeviceLaunchersList {
 		if rawOut, ok := out.(*json.RawMessage); ok {

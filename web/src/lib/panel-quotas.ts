@@ -62,7 +62,7 @@ export function antigravityPoolFamily(value: string | undefined): AntigravityPoo
   return undefined;
 }
 
-function canonicalLocalProvider(provider: string): string {
+export function canonicalLocalProvider(provider: string): string {
   const canonical = canonicalUsageProvider(provider);
   return canonical === "antigravity-desktop" ? "antigravity" : canonical;
 }

@@ -1244,7 +1244,7 @@ func UnhealthyUnavailable(lang i18n.Lang, where string, left []UnhealthyLauncher
 			reason = i18n.T(lang, "assistant-model_pick.unhealthy_with_error", i18n.Args{"reason": reason, "error": line})
 		}
 		v := UnavailableLauncher{Name: l.Name, DisplayName: l.DisplayName, Kind: "launcher",
-			Agent: cmp.Or(l.AgentType, l.Agent), Code: UnavailableUnhealthy, Reason: reason}
+			Agent: cmp.Or(l.AgentType, l.Agent), Code: UnavailableUnhealthy, Reason: reason, QuotaRoute: l.QuotaRoute}
 		if notLoggedIn {
 			v.AuthStatus = assistantwire.LauncherAuthNotLoggedIn
 		}

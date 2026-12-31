@@ -22,6 +22,7 @@ export interface AssistantLauncher {
   agent?: string;
   agent_type?: string;
   base_url?: string;
+  quota_route?: import("./types").LauncherQuotaRoute;
   assistant?: boolean;
   supervision_policy?: boolean;
   source?: string;

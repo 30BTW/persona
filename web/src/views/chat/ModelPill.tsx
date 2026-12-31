@@ -396,7 +396,7 @@ export const AgentModelPill = memo(function AgentModelPill({ session }: { sessio
   const workflow = ultracodeOn(session) ? {} : view.engine === "codex" && session.effort === CODEX_ULTRA ? { label: t("ultracode.codex_ultra_title"), title: t("ultracode.codex_ultra_title") } : undefined;
   return (
     <>
-      {opens && <LazyComposerQuotaRing machineId={mid} selection={pending ?? view} />}
+      {opens && <LazyComposerQuotaRing machineId={mid} selection={pending ?? view} session={session} />}
       <ModelPill
         current={current}
         pending={pending}
@@ -645,14 +645,15 @@ export const AssistantModelPill = memo(function AssistantModelPill({
   }, [mid]);
   if (!mid) return null;
   if (hideForSetup) return null;
-  const view = assistantPillView(chat, setup, info, realCatalogLauncher ? (useDefaultManager ? modelList(mid, catalogLauncher, "assistant", modelHost, true) : modelList(mid, catalogLauncher, "assistant", modelHost)) : {});
+  const list = realCatalogLauncher ? (useDefaultManager ? modelList(mid, catalogLauncher, "assistant", modelHost, true) : modelList(mid, catalogLauncher, "assistant", modelHost)) : {};
+  const view = assistantPillView(chat, setup, info, list);
   const split = session && ["claude", "codex"].includes(view.engine);
   const actual = split && session.model_pick && (session.requested_model || session.model) ? pillView(session, modelList(mid, sessionLauncher(session), "assistant", modelHost)) : undefined;
   const waiting = actual && (actual.model !== view.model || actual.effort !== view.effort || actual.engine !== view.engine) ? view : undefined;
   const workflow = view.engine === "codex" && view.effort === CODEX_ULTRA ? { label: t("ultracode.codex_ultra_title"), title: t("ultracode.codex_ultra_title") } : undefined;
   return (
     <>
-      <LazyComposerQuotaRing machineId={mid} selection={pendingSwitch ?? { ...view, provider: catalogLauncher }} />
+      <LazyComposerQuotaRing machineId={mid} selection={pendingSwitch ?? { ...view, provider: catalogLauncher }} assistant={{ info, models: list.list?.models, model: pendingSwitch ? undefined : setup.model }} />
       <ModelPill current={waiting && actual ? actual : view} pending={pendingSwitch ?? waiting} loading={view.loading} failed={view.failed}
         open={Boolean(anchor)} onOpen={toggle} onPreload={preloadPanel} workflow={workflow} buttonRef={button}
         effortControl={split ? {} : undefined} />

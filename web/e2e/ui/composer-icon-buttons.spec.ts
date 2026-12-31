@@ -1,5 +1,5 @@
 import type { Locator } from "@playwright/test";
-import { AGENT_ID, AGENT_SESSION, expect, MACHINE, MAIN_ID, MAIN_SESSION, test, type OpenAppFn } from "./fixtures/mock-hub";
+import { AGENT_ID, AGENT_SESSION, AT, expect, MACHINE, MAIN_ID, MAIN_SESSION, test, type OpenAppFn } from "./fixtures/mock-hub";
 
 // A composer button with only its icon left is a circle, whatever words it carried in a wider composer, and the row of
 // them stays inside the composer. Real layout only: jsdom has neither container queries nor a layout.
@@ -26,19 +26,21 @@ const SESSION = {
   context_tokens: 60_000, context_window: 200_000, cwd: "/demo/project", repo_root: "/demo/project",
 };
 
-/** The session's page with the buttons `placed`, a turn running and a draft written, its composer `width` px wide. */
-async function crowded(openApp: OpenAppFn, width: number, viewport = { width: 1280, height: 720 }, placed = PLACED, session = SESSION) {
+/** The session's page with the buttons `placed`, a turn running and a draft written, its composer `width` px wide or as
+ *  wide as the screen lets it be. */
+async function crowded(openApp: OpenAppFn, width: number | undefined, viewport = { width: 1280, height: 720 }, placed = PLACED, session = SESSION, more: { theme?: "light" | "dark"; api?: Record<string, unknown> } = {}) {
   const page = await openApp({
-    path: "/settings?tab=appearance", viewport,
+    path: "/settings?tab=appearance", viewport, theme: more.theme,
     features: ["voice_dictation", "ui_placements_v1", "ui_placements_entry_presentation_v1"], hello: { ui_placements_owner: OWNER },
     api: ({ path }) => path === "/navigation/placements" ? { body: placements(placed) }
       // the account's own choice of queue or steer, which the follow-up button shows
       : path === "/assistant" ? { body: { machine_id: MACHINE.id, main: MAIN_ID, conversations: [MAIN_SESSION], tasks: [], memory: [], interject_background: false } }
       : path === "/sessions" ? { body: { sessions: [MAIN_SESSION, session] } }
-      : path === `/sessions/${MACHINE.id}/${AGENT_ID}` ? { body: { session } } : undefined,
+      : path === `/sessions/${MACHINE.id}/${AGENT_ID}` ? { body: { session } }
+      : more.api?.[path] ? { body: more.api[path] } : undefined,
   });
   await page.goto(`/s/${MACHINE.id}/${AGENT_ID}`);
-  await page.addStyleTag({ content: `[class*="@container/composer"] { width: ${width}px !important; max-width: none !important; }` });
+  if (width) await page.addStyleTag({ content: `[class*="@container/composer"] { width: ${width}px !important; max-width: none !important; }` });
   const input = page.locator("[data-composer-input]"), folded = page.locator("[data-composer-collapsed-bar]");
   // a phone starts with the composer folded: its input is in the page, not on the screen
   await input.or(folded).filter({ visible: true }).first().waitFor();
@@ -118,6 +120,60 @@ for (const touch of [false, true]) {
         }
         expect(await engineMarkCut(toolbar)).toBeLessThan(0.5);
       });
+    }
+  });
+}
+
+// The quota ring of an account pool says the most ("2/3 · 60%"), and is the first to give way. The real widths of the
+// narrowest phones, whose composer takes the screen but its margins.
+const RING = "core/composer.quota-ring";
+const SOME = [...FEW, "core/composer.attach-plan", METER];
+const POOL = {
+  "/usage/windows": { accounts: [80, 40, 0].map((left, i) => ({
+    id: `seat-${i}`, provider: "claude", name: `Seat ${i}`, sources: ["Example relay"], sampled_at: AT, seats: [{ source: "src-1", state: "available" }],
+    windows: [{ label: "7d", window_minutes: 10080, used_percent: 100 - left, resets_at: "2026-12-01T08:00:00Z" }],
+  })) },
+  [`/machines/${MACHINE.id}/launchers`]: { launchers: [{ name: "claude", quota_route: { source: "src-1", provider: "claude" } }] },
+};
+for (const theme of ["light", "dark"] as const) {
+  test.describe(`an account pool's quota on a phone, ${theme}`, () => {
+    test.use({ hasTouch: true, isMobile: true });
+    for (const width of [320, 390]) {
+      for (const [row, placed] of [["an ordinary", FEW], ["a fuller", SOME], ["a crowded", PLACED]] as const) {
+        test(`leaves Stop and Send whole and in reach in ${row} composer on a ${width} px screen`, async ({ openApp }) => {
+          const toolbar = await crowded(openApp, undefined, { width, height: 720 }, [...placed], SESSION, { theme, api: POOL });
+          const ring = toolbar.locator(`[data-ui-placement="${RING}"]`);
+          await expect(ring).toHaveText("2/3 · 60%"); // loaded, shown or not
+          for (const id of ["composer-stop", "composer-send"]) {
+            const button = toolbar.getByTestId(id);
+            await expect(button).toBeVisible();
+            const { size, missed, outside } = await button.evaluate((button) => {
+              const box = button.getBoundingClientRect(), y = box.y + box.height / 2;
+              return {
+                size: Math.min(box.width, box.height),
+                missed: Array.from({ length: Math.floor(box.width) }, (_, i) => box.x + i + 0.5).filter((x) => !button.contains(document.elementFromPoint(x, y))).length,
+                outside: Math.max(0, -box.left, box.right - innerWidth),
+              };
+            });
+            // A button squeezed to nothing has no pixel to miss: its size comes first.
+            expect(size, `${id}: its shorter side`).toBeGreaterThanOrEqual(28);
+            expect({ missed, outside }, id).toEqual({ missed: 0, outside: 0 });
+            await button.click({ trial: true });
+          }
+          const { needed, given } = await toolbar.evaluate((row) => ({ needed: row.scrollWidth, given: row.clientWidth }));
+          expect(needed, "the row's own width").toBeLessThanOrEqual(given);
+          // What is left of it is a whole ring and whole words, or nothing.
+          const cut = await ring.evaluate((button) => {
+            const row = button.firstElementChild!, shown = row.getBoundingClientRect();
+            return [...row.children].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.top < shown.bottom - 1 && (r.left < shown.left - 0.5 || r.right > shown.right + 0.5)).length;
+          });
+          expect(cut).toBe(0);
+          if (width === 390 && placed === FEW) {
+            await ring.click();
+            await expect(toolbar.page().getByRole("dialog").getByText("Seat 0")).toBeVisible();
+          }
+        });
+      }
     }
   });
 }

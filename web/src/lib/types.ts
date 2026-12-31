@@ -1578,8 +1578,22 @@ export interface Delegate {
   deadline?: string;
 }
 
+/** Whose subscription quota a launcher's sessions draw on, resolved by the hub's manager as dispatch does. Empty: a paid
+ *  API, or a gateway no usage source reads. Absent: a manager that does not say. */
+export interface LauncherQuotaRoute {
+  /** The usage source of its gateway (`UsageAccount.seats[].source`). */
+  source?: string;
+  /** The provider whose accounts serve it; "auto": the launcher's own. */
+  provider?: string;
+  /** A model ID → the name its use is counted under: a window's `model`, or a provider. */
+  model_pools?: Record<string, string>;
+  /** The accounts the computer itself is signed in to. */
+  local?: boolean;
+}
+
 export interface Launcher {
   name: string;
+  quota_route?: LauncherQuotaRoute;
   /** A verified separate runtime channel, independent of ordinary Assistant support. */
   supervision_policy?: boolean;
   /** A verified built-in companion enforcing Persona's Inbox origin attestation and isolation policy. */

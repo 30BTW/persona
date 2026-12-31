@@ -26,7 +26,26 @@ export interface UsageWindow {
   /** Where scheduling stops using this window's account, 0-100; it can differ per account and per window. Absent
    *  when the hub (older, or no such rule) does not say: nothing is drawn then (#13173). */
   protect_percent?: number;
+  /** For `model`, this window replaces the account's own window of the same length instead of counting next to it. */
+  exclusive?: boolean;
+  /** The Antigravity model group it measures ("gemini", "claude/gpt"), wherever the source named it; absent from older hubs. */
+  model_scope?: string;
 }
+/** Whether a gateway can give a seat work, by its own list. "cooling" comes back on its own, "paused" does not,
+ *  "disabled" was taken out of the pool, "unknown" is an out-of-date list. */
+export type UsageSeatState = "available" | "cooling" | "paused" | "disabled" | "unknown" | (string & {});
+/** An account's place in one usage source (docs/server/usage-windows.md "Seats of an account pool"). */
+export interface UsageSeat {
+  /** The source's opaque ID, as a launcher's `quota_route.source` names it. */
+  source: string;
+  /** Absent when the source does not say which of its accounts it can use. */
+  state?: UsageSeatState;
+  recovers_at?: string;
+  /** The gateway's answer per model; a model that is not listed is not known to be offered. */
+  models?: { names: string[]; state: UsageSeatState; recovers_at?: string }[];
+}
+/** A seat of a pool that has no account in the answer: no name and no reading. */
+export type UnreadUsageSeat = UsageSeat & { provider: string };
 /** UsageAccount.use: "active" (an agent works on it, on `active_on`), "standby" (signed in and waiting) or "cooling"
  *  (every quota it has is used up until `cooling_until`, which is also set on an active account whose quota ran out). */
 export interface UsageAccountUse {
@@ -64,6 +83,8 @@ export interface UsageAccount {
    *  (docs/server/usage-windows.md "Account details"). The values never enter this shared answer. */
   has_account_details?: boolean;
   sources?: string[];
+  /** Its places in those sources, with what each gateway says of using it; absent from older hubs. */
+  seats?: UsageSeat[];
   /** The computers (by name) that read it (#1907); an older hub only says `local`. */
   machines?: string[];
   /** Per-machine local launcher names whose readings backed this account (e.g. `{"m1": ["agy", "agy-alt"]}`). */
@@ -678,18 +699,21 @@ export interface UsageRefresh {
   hidden_providers?: string[];
   can_refresh?: boolean;
   details?: UsageAccount[];
+  unread_seats?: UnreadUsageSeat[];
 }
 
 // The poll and Refresh now share one sequence: the newest request decides, whichever kind it is.
 let sequence = 0;
+let extras: Pick<UsageRefresh, "can_refresh" | "unread_seats"> | undefined;
 /** The hub's manager answers Refresh now: its last answer said `can_refresh` (an older one does not). */
-let refreshable = false;
-export const usageCanRefresh = () => refreshable;
+export const usageCanRefresh = () => extras?.can_refresh === true;
+/** The pool seats the last answer lists without an account; a view drawing them subscribes with useUsageWindows. */
+export const usageUnreadSeats = () => extras?.unread_seats;
 /** The Refresh now in flight, for the credential it was made with: the poll leaves the windows to it meanwhile. */
 let refreshing: { owner: string } | undefined;
 
 function take(r: UsageRefresh) {
-  refreshable = r.can_refresh === true;
+  extras = { can_refresh: r.can_refresh, unread_seats: r.unread_seats };
   if (listeners.size) publishUsage(r.accounts ?? emptyAccounts, true, r.hidden_providers?.map(canonicalUsageProvider) ?? noProviders);
 }
 
@@ -724,7 +748,7 @@ function pollUsage() {
       .catch((e: unknown) => {
         if (!current()) return;
         const missing = e instanceof ApiError && e.status === 404;
-        if (missing) refreshable = false;
+        if (missing) extras = undefined;
         publishUsage(missing ? emptyAccounts : usageAccounts.slice(), missing ? false : usageReady, missing ? noProviders : usageHidden);
       });
   };
@@ -735,7 +759,7 @@ function pollUsage() {
     activeOwner = next;
     sequence++;
     refreshing = undefined;
-    refreshable = false;
+    extras = undefined;
     publishUsage(emptyAccounts, false, noProviders);
     if (getToken()) load();
   };
@@ -764,7 +788,7 @@ function subscribeUsage(listener: () => void) {
       expiryTimer = undefined;
       sequence++;
       refreshing = undefined;
-      refreshable = false;
+      extras = undefined;
       usageAccounts = emptyAccounts;
       usageHidden = noProviders;
       usageReady = false;

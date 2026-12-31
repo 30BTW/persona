@@ -390,6 +390,7 @@ func (u *usageWindowsHub) mergeLocked(sources []usageSource, now time.Time) []pr
 			acct := sample.UsageAccount
 			// what a node says of where it came from is not taken: it is this machine, by the name it has now
 			acct.Local, acct.Machines, acct.MachineIDs, acct.MachineLaunchers, acct.Sources, acct.Problem, acct.Ref = true, []string{name}, []wireids.MachineID{wireids.MachineID(id)}, nil, nil, "", ""
+			acct.Seats = nil
 			acct.Origin = id + "/" + strconv.Itoa(n)
 			acct.CodexAccountKey, acct.Details = sample.AccountKey, sample.Details
 			if acct.ReadingSource == proto.UsageReadingLocalFile && !validLocalFileUsageSource(sample.SourceKey) {
@@ -840,6 +841,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 		}
 		latestSnapshotOnly := acct.Provider == "codex" || (provider == antigravityUsageProvider && hasAccountKey)
 		var sources, machines []string
+		var seats []proto.UsageSeat
 		var machineIDs []wireids.MachineID
 		for i, m := range members {
 			if !claudeDetails && acct.AccountLabel == "" {
@@ -864,6 +866,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 			acct.LocalReadings = append(acct.LocalReadings, m.LocalReadings...)
 			acct.Local = acct.Local || m.Local
 			sources = append(sources, m.Sources...)
+			seats = append(seats, m.Seats...)
 			machines = append(machines, m.Machines...)
 			if len(m.MachineIDs) > 0 {
 				machineIDs = append(machineIDs, m.MachineIDs...)
@@ -901,6 +904,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 		if acct.Windows == nil {
 			acct.Windows = []proto.UsageWindow{} // a JSON list, not null: clients filter it as one
 		}
+		acct.Seats = usageSeatsBySource(seats)
 		acct.Sources, acct.Machines, acct.MachineIDs = uniqueSorted(sources), uniqueSorted(machines), uniqueSortedMachineIDs(machineIDs)
 		acct.HasAccountDetails = acct.Details != nil
 		acct.Ref, acct.Origin = firstOf(members, func(m proto.UsageAccount) string { return m.Ref }), firstOf(members, func(m proto.UsageAccount) string { return m.Origin })

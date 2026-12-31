@@ -52,7 +52,7 @@ func reconcileForwardedUsage(accounts []proto.UsageAccount, now time.Time) []pro
 		if !compatibleForwardedUsage(*a, b, now) {
 			continue
 		}
-		a.Sources = b.Sources
+		a.Sources, a.Seats = b.Sources, b.Seats
 		if b.Name != "" && !strings.EqualFold(b.Name, b.Provider) {
 			a.Name = b.Name
 		}

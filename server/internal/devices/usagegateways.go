@@ -399,12 +399,18 @@ func (g *usageGateways) accounts(now time.Time) []proto.UsageAccount {
 				extensionIDs[[2]string{canonicalUsageProvider(a.Provider), a.Ref}]++
 			}
 		}
+		seats := st.seats(s.ID, now)
 		for n, a := range st.samples {
 			if now.Sub(a.SampledAt) > usageHubMaxAge {
 				continue
 			}
 			a.Windows = slices.Clone(a.Windows)
 			a.Sources = []string{s.Name}
+			seat, listed := seats[a.Ref]
+			if !listed || a.Ref == "" {
+				seat = proto.UsageSeat{Source: proto.PublicUsageSource(s.ID)}
+			}
+			a.Seats = []proto.UsageSeat{seat}
 			if a.Pass {
 				// Extension rows never merge. Prefer their own account ID so a reorder does not retarget a pin.
 				a.Origin = s.ID + "#" + strconv.Itoa(n)

@@ -54,6 +54,9 @@ type UsageWindow struct {
 	// instead of counting next to it. Only a window that names a Model carries it, and only when the source declared
 	// it: without the word, use counts against both windows (docs/assistant/model-profiles.md "Quota routing").
 	Exclusive bool `json:"exclusive,omitempty"`
+	// ModelScope is the Antigravity model group the window measures, "gemini" or "claude/gpt" (AntigravityQuotaScope).
+	// The manager sets it on the answer: a source may name the group in Model, in Group or only in the account's name.
+	ModelScope string `json:"model_scope,omitempty"`
 }
 
 // UsageBalance is a prepaid account's remaining amount as its provider reports it (#11825), for a provider that has
@@ -112,6 +115,9 @@ type UsageAccount struct {
 	// (docs/server/usage-windows.md "Account pool gateways"). An account both saw lists both.
 	Local   bool     `json:"local,omitempty"`
 	Sources []string `json:"sources,omitempty"`
+	// Seats are the account's places in the usage sources that reported it, one per source, set by the manager. A
+	// client matches Source with a launcher's quota_route and reads there whether the gateway can give the account work.
+	Seats []UsageSeat `json:"seats,omitempty"`
 	// Machines are the names of the computers whose agents' files reported it (#1907), set with Local; clients name
 	// those instead of a word like "this computer", which reads as the device in hand.
 	Machines []string `json:"machines,omitempty"`
@@ -168,6 +174,47 @@ type UsageAccount struct {
 	// Origin distinguishes unidentified sources. On a machine it uses the machine ID and source digest or legacy
 	// answer position. On a gateway it uses the reference or a gateway-scoped position. It stays in the usage manager.
 	Origin string `json:"-"`
+}
+
+// UsageSeatState is whether a gateway can give an account (or one model on it) work, by the gateway's own list.
+type UsageSeatState string
+
+const (
+	UsageSeatAvailable UsageSeatState = "available"
+	UsageSeatCooling   UsageSeatState = "cooling"  // a cooldown or a used-up quota; it comes back on its own
+	UsageSeatPaused    UsageSeatState = "paused"   // held for another reason (quarantined, needs a sign-in, no such model)
+	UsageSeatDisabled  UsageSeatState = "disabled" // taken out of the pool on purpose
+	UsageSeatUnknown   UsageSeatState = "unknown"  // the list is out of date
+)
+
+// UsageSeat is one account of a usage source, for a client that shows an account pool. It is display-only: dispatch
+// reads GatewayAccount.
+type UsageSeat struct {
+	// Source is the usage source's token (PublicUsageSource).
+	Source string `json:"source"`
+	// State is empty when the source does not list its accounts' scheduling state (only a relay does): the account's
+	// windows are then all that is known.
+	State UsageSeatState `json:"state,omitempty"`
+	// RecoversAt is when the gateway's cooldown ends; zero when it gave no time.
+	RecoversAt time.Time `json:"recovers_at,omitzero"`
+	// Models is the gateway's roster when it answers per model. A model that is not in it is not known to be offered.
+	Models []UsageSeatModel `json:"models,omitempty"`
+	// Ref is the account's identity at its gateway (UsageAccount.Ref). Hub-internal: never sent out.
+	Ref string `json:"-"`
+}
+
+// UsageSeatModel is the gateway's answer for one model on a seat.
+type UsageSeatModel struct {
+	Names      []string       `json:"names"` // the model's ID, then the public IDs that route to it (PublicModelName)
+	State      UsageSeatState `json:"state"`
+	RecoversAt time.Time      `json:"recovers_at,omitzero"`
+}
+
+// UnreadUsageSeat is a seat the gateway lists that has no row among the usage accounts, so that a pool's total does
+// not leave it out. It carries no name.
+type UnreadUsageSeat struct {
+	Provider string `json:"provider"`
+	UsageSeat
 }
 
 // UsageRowID is an opaque display row identifier, distinct from an upstream account key.

@@ -742,6 +742,8 @@ type UnavailableLauncher struct {
 	Reason      string     `json:"reason"`
 	ResetsAt    *time.Time `json:"resets_at,omitempty"` // known subscription reset; unavailable entries remain unselectable
 	Instead     string     `json:"instead,omitempty"`   // the launcher set up to run the assistant for this one here (assistantFor), by name
+	// QuotaRoute is the unhealthy launcher's: a session it already runs still shows its quota, used up as it may be.
+	QuotaRoute *assistantwire.LauncherQuotaRoute `json:"quota_route,omitempty"`
 }
 
 // mainChatUnavailable lists what the main chat's model panel shows as unavailable on machine, with why in lang: the

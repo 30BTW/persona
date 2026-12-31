@@ -19,5 +19,5 @@ export function LazyComposerQuotaRing(props: ComponentProps<typeof Ring>) {
       live = false;
     };
   }, [ready]);
-  return ready ? <Ring {...props} /> : <span aria-hidden="true" className="h-7 w-16 shrink-0" />;
+  return ready ? <Ring {...props} /> : <span aria-hidden="true" className="h-7 w-16 shrink-99999" />;
 }

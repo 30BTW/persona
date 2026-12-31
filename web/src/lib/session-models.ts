@@ -41,7 +41,7 @@ export interface ModelList {
 // ── what was read, kept for the page's life ──────────────────────────────────
 
 const lists = new Map<string, ModelList>();
-const machines = new Map<string, { launchers?: Launcher[]; loading?: boolean }>();
+const machines = new Map<string, { launchers?: Launcher[]; unavailable?: UnavailableLauncher[]; loading?: boolean }>();
 const reads = new Map<string, { promise: Promise<void>; hidden: Set<string> }>();
 const machineReads = new Map<string, Promise<void>>();
 // Typed IDs belong to the launcher across hosts and purposes. Each read keeps the deletions it overlapped even after they finish.
@@ -125,6 +125,8 @@ export const modelList = (mid: string, launcher: string, purpose?: "assistant", 
 
 /** The launchers of `mid` as last read; undefined before the first answer. */
 export const machineLauncherList = (mid: string): Launcher[] | undefined => machines.get(machineKey(mid))?.launchers;
+/** The ones left out of that list, such as one whose quota is used up: a session may still run on it. */
+export const machineUnavailableLaunchers = (mid: string) => machines.get(machineKey(mid))?.unavailable;
 
 /** What a Persona chat's pill and panel read of its computer (`?purpose=assistant`, #5033): the launchers that can run
  *  assistant chats, the main chat's default (Model configuration › Main chat), and what can't run them, with why. */
@@ -337,11 +339,11 @@ function readLaunchers(mid: string): Promise<void> {
   const reading = machineReads.get(key);
   if (reading) return reading;
   const had = machines.get(key);
-  machines.set(key, { launchers: had?.launchers, loading: true });
+  machines.set(key, { ...had, loading: true });
   changed();
   const read = machineLaunchers(mid, { purpose: "agent.new", manager: scope.manager }).then(
-    (r) => void machines.set(key, { launchers: r.launchers ?? [] }),
-    () => void machines.set(key, { launchers: had?.launchers }),
+    (r) => void machines.set(key, { launchers: r.launchers ?? [], unavailable: r.unavailable }),
+    () => void machines.set(key, had ?? {}),
   ).finally(() => {
     machineReads.delete(key);
     changed();
