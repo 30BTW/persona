@@ -770,7 +770,9 @@ func (n *Node) pollAgents(ctx context.Context) {
 		if revs := n.publishGen(list, gen, n.sessionListIncompleteWithWriters(pass, true, decision.incomplete)); len(revs) > 0 {
 			n.ports.Kick() // a tool call ran: it may have started (or stopped) a server (ports.go)
 		}
-		n.feedOwnerLines(list, pass) // the lines the Agents' transcripts gained, for the manager alone (ownerlines.go)
+		if n.peer != nil {
+			n.ownerLines.Feed(n.peer, list, ownerLinePoll{n, pass}) // the lines the Agents' transcripts gained, for the manager alone
+		}
 	}
 }
 

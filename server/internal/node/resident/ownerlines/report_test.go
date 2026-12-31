@@ -1,4 +1,4 @@
-package node
+package ownerlines
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -26,7 +27,7 @@ type ownerLinesFixture struct {
 	t     *testing.T
 	dir   string
 	clock time.Time
-	r     *ownerLineReport
+	r     *Report
 	rows  []ownerRow
 	taken [][]assistantwire.OwnerLine
 	fail  error // the manager's answer while set
@@ -56,8 +57,8 @@ func newOwnerLinesFixture(t *testing.T, sessions ...string) *ownerLinesFixture {
 }
 
 // report is a report over the fixture's file, as a node that starts again makes.
-func (f *ownerLinesFixture) report() *ownerLineReport {
-	r := newOwnerLineReport(filepath.Join(f.dir, ownerLinesFile), f.t.Logf)
+func (f *ownerLinesFixture) report() *Report {
+	r := New(f.dir, f.t.Logf)
 	r.now = func() time.Time { return f.clock }
 	return r
 }
@@ -392,29 +393,27 @@ func TestOwnerMarksSayWhatTheLineCarries(t *testing.T) {
 }
 
 func TestManagerFeaturesTurnTheReportOnAndOff(t *testing.T) {
-	n, _ := testNode(t)
-	if n.managerOwnerLines.Load() {
+	var c Connection
+	if c.taken.Load() {
 		t.Fatal("on before any manager said so")
 	}
+	owner, none := []string{assistantwire.ManagerFeatureOwnerLines}, []string{}
 	for _, tt := range []struct {
-		name   string
-		params map[string]any
-		want   bool
+		name     string
+		features *[]string
+		full     bool
+		want     bool
 	}{
-		{"a manager that takes it", map[string]any{"machine_id": "computer",
-			"manager_features": []string{assistantwire.ManagerFeatureOwnerLines}}, true},
-		{"partial configuration", map[string]any{"keep_sessions": []string{}}, true},
-		{"an older manager's full configuration", map[string]any{"machine_id": "computer"}, false},
-		{"a manager's own partial configuration", map[string]any{"manager_features": []string{assistantwire.ManagerFeatureOwnerLines}}, true},
-		{"one that stopped", map[string]any{"machine_id": "computer",
-			"manager_features": []string{}}, false},
+		{"a manager that takes it", &owner, true, true},
+		{"partial configuration", nil, false, true},
+		{"an older manager's full configuration", nil, true, false},
+		{"a manager's own partial configuration", &owner, false, true},
+		{"one that stopped", &none, true, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := nodeCall(t, n, "node.configure", tt.params); err != nil {
-				t.Fatal(err)
-			}
-			if got := n.managerOwnerLines.Load(); got != tt.want {
-				t.Fatalf("managerOwnerLines = %v, want %v", got, tt.want)
+			c.Configure(tt.features, tt.full)
+			if got := c.taken.Load(); got != tt.want {
+				t.Fatalf("taken = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -698,7 +697,7 @@ func TestOwnerLinesMarkAProgramsOneShotPrompt(t *testing.T) {
 // state still loads.
 func TestOneShotIsProgramKeepsTheOfflineListsExceptions(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
-	n, home := testNode(t)
+	home := t.TempDir()
 	const (
 		plain    = "5d500000-0000-4000-8000-0000000000a1"
 		runtime  = "5d500000-0000-4000-8000-0000000000a2"
@@ -709,11 +708,12 @@ func TestOneShotIsProgramKeepsTheOfflineListsExceptions(t *testing.T) {
 		driven   = "5d500000-0000-4000-8000-0000000000a7"
 		under    = "5d500000-0000-4000-8000-0000000000a8"
 	)
-	recordtest.Set(n.state, driven, recordtest.Row{Cwd: "/src/app"})
+	records := recordtest.New(map[string]recordtest.Row{driven: {Cwd: "/src/app"}})
 	projects := filepath.Join(home, ".claude", "projects")
 	app := func(id string) string { return filepath.Join(projects, "-src-app", id+".jsonl") }
-	persona := n.personaProjectDirs()
-	stateDir := filepath.Join(projects, nonAlnum.ReplaceAllString(filepath.Join(identity.DataDir(home), "guest"), "-"), under+".jsonl")
+	persona := claude.PersonaProjectPrefixes([]string{identity.DataDir(home)})
+	oneShots := NewOneShots(map[string]bool{unlisted: true}, map[string]bool{forked: true}, persona, records)
+	stateDir := filepath.Join(projects, strings.TrimSuffix(claude.PersonaProjectPrefixes([]string{filepath.Join(identity.DataDir(home), "guest")})[0], "-"), under+".jsonl")
 	for _, tc := range []struct {
 		s    proto.Session
 		path string
@@ -728,13 +728,13 @@ func TestOneShotIsProgramKeepsTheOfflineListsExceptions(t *testing.T) {
 		{proto.Session{SessionID: driven}, app(driven), false},
 		{proto.Session{SessionID: under}, stateDir, false},
 	} {
-		got := n.oneShotIsProgram(&tc.s, tc.path, map[string]bool{unlisted: true}, map[string]bool{forked: true}, persona)
+		got := oneShots.program(&tc.s, tc.path)
 		if got != tc.want {
 			t.Errorf("%s: a program's = %v, want %v", tc.s.SessionID, got, tc.want)
 		}
 	}
-	n.state.BeginLoad()
-	if n.oneShotIsProgram(&proto.Session{SessionID: plain}, app(plain), nil, nil, persona) {
+	records.BeginLoad()
+	if NewOneShots(nil, nil, persona, records).program(&proto.Session{SessionID: plain}, app(plain)) {
 		t.Error("taken for a program's while the state loads")
 	}
 }

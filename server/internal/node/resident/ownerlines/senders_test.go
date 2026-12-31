@@ -1,4 +1,4 @@
-package node
+package ownerlines
 
 import (
 	"context"
@@ -220,13 +220,9 @@ func TestSendersRequestBounds(t *testing.T) {
 	if !(proto.SendersRequest{Lines: []proto.SenderQuery{ok}}).Valid() {
 		t.Error("a good request was refused")
 	}
-	n, _ := testNode(t)
-	if _, err := n.handleMethod(context.Background(), proto.MethodSessionsSenders, json.RawMessage(`{"lines":[]}`)); err == nil {
+	var c Connection
+	if _, err := c.Senders(context.Background(), proto.SendersRequest{}); err == nil {
 		t.Error("an empty request was answered")
-	}
-	res, err := n.handleMethod(context.Background(), proto.MethodSessionsSenders, json.RawMessage(`{"lines":[{"key":"a","at":"2026-11-25T09:00:00Z","session":"s","windows":["abcdef"],"lookback_s":60}]}`))
-	if got, ok := res.(proto.SendersResult); err != nil || !ok || !got.Stats.Complete {
-		t.Errorf("through the method table: %#v, %v", res, err)
 	}
 }
 
@@ -298,11 +294,18 @@ func TestSendersCacheOutlivesARestart(t *testing.T) {
 	}
 }
 
+// dirsNode is a node of which the matcher asks only its projects directories.
+type dirsNode []string
+
+func (dirsNode) Echoed(_ string, items []proto.Item) []proto.Item  { return items }
+func (n dirsNode) TranscriptDirs() (projects, codexHomes []string) { return n, nil }
+
 // findSenders is the node's one matcher for its own callers: queries built with proto.SenderQueryFor, the same answer
 // as the method, and lines it cannot look for left out rather than refused.
 func TestFindSendersForNodeCallers(t *testing.T) {
-	n, home := testNode(t)
-	projects := filepath.Join(home, ".claude", "projects")
+	projects := filepath.Join(t.TempDir(), ".claude", "projects")
+	var c Connection
+	c.Bind(dirsNode{projects}, t.TempDir(), t.Logf)
 	words := "Lane report: the owner-line queue drains on reconnect, tested twice."
 	sendersWrite(t, filepath.Join(projects, "-p", "lane.jsonl"),
 		claudeToolLine(t, sendersT0.Add(-20*time.Second), "/home/u", "Bash", map[string]any{"command": "herdr pane run w1:p4 '" + words + "'"}))
@@ -316,7 +319,7 @@ func TestFindSendersForNodeCallers(t *testing.T) {
 	var x senderIndex
 	roots := senderRoots{claude: []string{projects}}
 	direct := x.query(context.Background(), proto.SendersRequest{Lines: []proto.SenderQuery{q}}, roots, sendersT0.Add(time.Hour))
-	got := n.findSenders(context.Background(), []proto.SenderQuery{q, {Key: "no windows", At: sendersT0, Lookback: 60}})
+	got := c.findSenders(context.Background(), []proto.SenderQuery{q, {Key: "no windows", At: sendersT0, Lookback: 60}})
 	if len(got.Senders) != 1 || got.Senders[0] != (proto.SenderMatch{Key: "line-1", Session: "lane", Tool: "Bash", Pane: "w1:p4", DelayMS: 20000}) ||
 		len(direct.Senders) != 1 || direct.Senders[0] != got.Senders[0] {
 		t.Fatalf("findSenders %+v, query %+v", got, direct)

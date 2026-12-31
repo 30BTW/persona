@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/resident"
+	"github.com/nwverse/persona/server/internal/node/resident/ownerlines"
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -179,7 +180,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 	carry := &connectionCarry{
 		bg:         &bgCarry{},
 		finished:   &finishedCarry{},
-		ownerLines: newOwnerLineReport(filepath.Join(config.DataDir, ownerLinesFile), logf),
+		ownerLines: ownerlines.New(config.DataDir, logf),
 		readonly:   readonlyreport.OpenShared(filepath.Join(config.DataDir, "run", "readonly-report-grants.json"), logf),
 	}
 	defer carry.readonly.RevokeAll() // process exit ends every carried reporting grant
@@ -192,7 +193,7 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 	// Finish the last periodic snapshot before the keeper transfers ownership.
 	wg.Go(func() { recordRunners(ctx) })
 	defer share.end() // after the last connection handed them over: this resident node is ending
-	defer carry.ownerLines.stop()
+	defer carry.ownerLines.Stop()
 	defer wg.Wait()
 	defer cancel() // cancel a served connection before waiting for it
 	// A new transport is served once its first line says what it is (attach_resume.go): read beside the loop, so one

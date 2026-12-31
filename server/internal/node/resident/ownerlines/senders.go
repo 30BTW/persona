@@ -1,4 +1,4 @@
-package node
+package ownerlines
 
 import (
 	"bufio"
@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/usagemeter"
 )
 
 // sessions.senders (proto.MethodSessionsSenders, #22324): which session on this computer sent a line into one of its
@@ -107,14 +108,12 @@ type senderRoots struct {
 	claude, codex []string
 }
 
-func init() { nodeRPC(proto.MethodSessionsSenders, (*Node).sessionsSenders) } // a node method of no session's
-
-// sessionsSenders answers sessions.senders: the manager's owner_messages asking about lines nothing it read proves.
-func (n *Node) sessionsSenders(ctx context.Context, req proto.SendersRequest) (proto.SendersResult, error) {
+// Senders answers sessions.senders: the manager's owner_messages asking about lines nothing it read proves.
+func (c *Connection) Senders(ctx context.Context, req proto.SendersRequest) (proto.SendersResult, error) {
 	if !req.Valid() {
 		return proto.SendersResult{}, errors.New("sessions.senders: want 1 to 5000 lines, each with a key, a time, a lookback and 1 to 3 runs of words")
 	}
-	return n.findSenders(ctx, req.Lines), nil
+	return c.findSenders(ctx, req.Lines), nil
 }
 
 // findSenders is this computer's one sender matcher, for every caller in the node (sessions.senders, the owner-line
@@ -129,7 +128,7 @@ func (n *Node) sessionsSenders(ctx context.Context, req proto.SendersRequest) (p
 // line, often in the same second. So a line can be asked about at once. What can still be missed is a call in a line
 // being written while the search reads (no newline yet), a transcript that cannot be read, or one left unread at the
 // caller's deadline: each makes Stats.Complete false, and such a line is worth asking about again shortly.
-func (n *Node) findSenders(ctx context.Context, lines []proto.SenderQuery) proto.SendersResult {
+func (c *Connection) findSenders(ctx context.Context, lines []proto.SenderQuery) proto.SendersResult {
 	lines = slices.DeleteFunc(slices.Clone(lines), func(l proto.SenderQuery) bool {
 		return l.Key == "" || l.At.IsZero() || l.Lookback <= 0 || len(l.Windows) == 0
 	})
@@ -139,24 +138,20 @@ func (n *Node) findSenders(ctx context.Context, lines []proto.SenderQuery) proto
 	if len(lines) == 0 {
 		return proto.SendersResult{Senders: []proto.SenderMatch{}, Stats: proto.SendersStats{Complete: true}}
 	}
-	roots := senderRoots{claude: n.projectDirs()}
-	for _, home := range []string{n.codexHome(), n.legacyCodexHome()} {
+	projects, codexHomes := c.node.TranscriptDirs()
+	roots := senderRoots{claude: projects}
+	for _, home := range codexHomes {
 		if dir := filepath.Join(home, "sessions"); !slices.Contains(roots.codex, dir) {
 			roots.codex = append(roots.codex, dir)
 		}
 	}
-	n.senders.mu.Lock()
-	if n.senders.path == "" && n.dir != "" {
-		n.senders.path = filepath.Join(n.dir, sendersCacheFile)
-	}
-	n.senders.mu.Unlock()
 	req := proto.SendersRequest{Lines: lines}
 	done := make(chan proto.SendersResult, 1)
 	go func() {
 		// Never unlocked: the thread ends with this goroutine, and its lowered priority with it.
 		runtime.LockOSThread()
 		lowerThreadPriority()
-		done <- n.senders.query(ctx, req, roots, time.Now())
+		done <- c.senders.query(ctx, req, roots, time.Now())
 	}()
 	return <-done
 }
@@ -385,7 +380,7 @@ func senderTranscripts(roots senderRoots, since time.Time) []senderTranscript {
 					dir := filepath.Join(sessions, y.Name(), m.Name(), d.Name())
 					files, _ := os.ReadDir(dir)
 					for _, f := range files {
-						if !f.IsDir() && strings.HasSuffix(f.Name(), ".jsonl") && rolloutID(f.Name()) != "" {
+						if !f.IsDir() && strings.HasSuffix(f.Name(), ".jsonl") && usagemeter.CodexRolloutID(f.Name()) != "" {
 							add(filepath.Join(dir, f.Name()), f, true)
 						}
 					}
@@ -413,7 +408,7 @@ func (x *senderIndex) refresh(ctx context.Context, t senderTranscript, need time
 	if f == nil {
 		f = &senderFile{Codex: t.codex, Session: filepath.Base(strings.TrimSuffix(t.path, ".jsonl"))}
 		if t.codex {
-			f.Session = rolloutID(t.path)
+			f.Session = usagemeter.CodexRolloutID(t.path)
 		}
 		if t.size >= sendersSeekLeast {
 			f.Start = senderSeek(fh, need, t.size, t.codex)

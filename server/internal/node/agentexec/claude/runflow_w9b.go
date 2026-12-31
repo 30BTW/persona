@@ -173,9 +173,9 @@ func containsString(xs []string, want string) bool {
 	return false
 }
 
-// ClassifyOneShotProgram is the pure classification core of the node's oneShotIsProgram: the session kind/flags, the
-// unlisted/forked row maps and the Persona project prefixes. The node adds its live state-loading/state-table gate on
-// top, because that reads the Node's mutable session book. A line a one-shot run wrote is a program's prompt unless one
+// ClassifyOneShotProgram is the pure classification core of ownerlines.OneShots: the session kind/flags, the
+// unlisted/forked row maps and the Persona project prefixes. OneShots adds the live state-loading/state-table gate on
+// top, because that reads the node's mutable session book. A line a one-shot run wrote is a program's prompt unless one
 // of these exceptions holds.
 func ClassifyOneShotProgram(s *proto.Session, p string, unlisted, forked map[string]bool, personaPrefixes []string) bool {
 	id := s.SessionID

@@ -19,6 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -73,6 +74,7 @@ import (
 	previewlocal "github.com/nwverse/persona/server/internal/node/preview/local"
 	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/resident/listpush"
+	"github.com/nwverse/persona/server/internal/node/resident/ownerlines"
 	"github.com/nwverse/persona/server/internal/node/resident/sessionlist"
 	"github.com/nwverse/persona/server/internal/node/resident/update"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -259,12 +261,9 @@ type Node struct {
 	toolVisibility toolVisibilityCache
 	// missingPersonaMCP bounds the zero-Persona-tool startup rebuild fallback per conversation.
 	missingPersonaMCP mcpcatalog.MissingGuard
-	// managerOwnerLines: the manager named assistantwire.ManagerFeatureOwnerLines in node.configure, so the node reads
-	// its Agents' new lines and reports them to it (ownerlines.go). Connection-local.
-	managerOwnerLines atomic.Bool
-	// ownerLines is the report (ownerlines.go): a resident node's, carried from connection to connection (attach.go),
-	// else made on first use (n.mu).
-	ownerLines *ownerLineReport
+	// ownerLines reports the lines written into this computer's Agent sessions to a manager that takes them, and finds
+	// who sent one (resident/ownerlines).
+	ownerLines ownerlines.Connection
 	// mcpWaits are the local calls that asked for progress updates, owned by the resident package.
 	mcpWaits resident.MCPWaits
 	// The LCU stdio session and its MCP machinery live in the computer-use module (nodecua); this root keeps only the
@@ -284,7 +283,6 @@ type Node struct {
 	// agyCompactions holds checkpoint cursors. Each cursor is accessed under its session's typing lock.
 	agyCompactions     map[string]*agyCompactionCursor
 	projectGlobs       atomic.Int64          // counts project lookups (globProjects)
-	senders            senderIndex           // the sending calls in this disk's transcripts (senders.go)
 	projectDirectories projectDirectoryCache // directory entries shared by session discovery and the usage sweep
 	dirProbes          localpath.Probes      // bounded availability probes for Claude and Antigravity directories
 	// liveClaudeScans counts liveClaudes calls, each a glob+stat+proc scan of every sessions/*.json directory.
@@ -700,6 +698,7 @@ func New(version string, args ...any) (*Node, error) {
 		runtimes:            newRuntimeRegistry(),
 	}
 	n.claudeDirs = machineops.NewClaudeDirs(claudeDirHost{n: n}, claudeDirHost{n: n}, claudeDirHost{n: n}, claudeDirHost{n: n}, machineops.HostProcessSource{})
+	n.ownerLines.Bind(ownerLineNode{n}, dir, n.logger.Printf)
 	n.initFileEngines()
 	n.boot.node, n.boot.host = time.Now().UTC(), sysmon.BootTime()
 	// The screen-share module's per-node media service (live video, Phone Screen, RFB login). The host reads n's mux,
@@ -953,7 +952,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 			case <-reaped:
 			case <-time.After(reaperStopWait()):
 			}
-			n.ownerLineReport().stop()
+			n.ownerLines.Stop()
 		}()
 	}
 	go n.meterUsage(ctx, n.stateReady)
@@ -3537,6 +3536,18 @@ func writeFileAtomic(path string, b []byte) error { return writeAtomic(path, byt
 
 func writeAtomic(path string, r io.Reader) error { return localpath.WriteAtomic(path, r) }
 
+// clipBytes cuts s to at most most bytes on a rune boundary.
+func clipBytes(s string, most int) (string, bool) {
+	if len(s) <= most {
+		return s, false
+	}
+	end := most
+	for end > 0 && !utf8.RuneStart(s[end]) {
+		end--
+	}
+	return s[:end], true
+}
+
 func shellQuote(s string) string { return osproc.ShellQuote(s) }
 
 // herdrVersion is the herdr host's version ("" without one): node.info's herdr_version.
@@ -3732,9 +3743,7 @@ func (n *Node) nodeConfigure(_ context.Context, params json.RawMessage) (any, er
 	if c.HubFeatures != nil || c.MachineID != "" {
 		n.mcpWaits.Enable(c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.MCPWait))
 	}
-	if c.ManagerFeatures != nil || c.MachineID != "" {
-		n.managerOwnerLines.Store(c.ManagerFeatures != nil && slices.Contains(*c.ManagerFeatures, assistantwire.ManagerFeatureOwnerLines))
-	}
+	n.ownerLines.Configure(c.ManagerFeatures, c.MachineID != "")
 	if c.CursorHistory != nil {
 		n.setCursorHistory(*c.CursorHistory)
 	} else if c.MachineID != "" {

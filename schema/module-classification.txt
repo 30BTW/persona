@@ -1164,6 +1164,7 @@ go server/internal/node/preview/local core
 go server/internal/node/preview/linkbrowser core
 go server/internal/node/resident core
 go server/internal/node/resident/listpush core
+go server/internal/node/resident/ownerlines core
 go server/internal/node/resident/sessionlist core
 go server/internal/node/resident/update core
 go server/internal/node/resumesignintest core

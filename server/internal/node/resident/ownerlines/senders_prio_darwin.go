@@ -1,4 +1,4 @@
-package node
+package ownerlines
 
 import "golang.org/x/sys/unix"
 
