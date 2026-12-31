@@ -310,11 +310,25 @@ describe("Large Text non-clipping CSS and layout guards (#51271)", () => {
     // No fixed 15px-34px heights on interactive/text controls
     expect(css).not.toMatch(/(?<!min-)(?<!max-)(?<!line-)height:\s*(?:1[5-9]|2\d|3[0-4])px\s*;/);
 
-    // Narrow header & popover anchoring invariants (#51305)
-    expect(css).toMatch(/\.tw-canvas-title-group\s*\{[^}]*flex:\s*0 1 auto;[^}]*min-width:\s*0;/s);
+    // Narrow header & popover anchoring invariants (#51305, #51330)
+    // Title group stays unclipped so .touch-hit::before 44px targets and focus rings are never cut off.
+    const titleGroupBlock = css.match(/\.tw-canvas-title-group\s*\{[^}]*\}/s)?.[0] ?? "";
+    expect(titleGroupBlock).toContain("flex: 0 1 auto;");
+    expect(titleGroupBlock).toContain("min-width: 0;");
+    expect(titleGroupBlock).not.toMatch(/\boverflow\s*:\s*(?:hidden|clip)\b/);
     expect(css).toMatch(/\.tw-canvas-tabs\s+\[role="tablist"\]\s*\{[^}]*min-width:\s*0;/s);
-    expect(css).toMatch(/@container\s*\(max-width:\s*34rem\)\s*\{[\s\S]*?\.tw-canvas-action-label[\s\S]*?\.tw-canvas-tabs\s*\{[^}]*min-width:\s*56px;/);
-    expect(css).toMatch(/\.tw-display-options-popover\s*\{[^}]*right:\s*12px;[^}]*width:\s*min\(300px,\s*calc\(100%\s*-\s*24px\)\);[^}]*max-width:\s*calc\(100vw\s*-\s*24px\);/s);
+
+    const narrowContainerBlock = css.match(/@container\s*\(max-width:\s*34rem\)\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(narrowContainerBlock).toContain(".tw-canvas-action-label");
+    expect(narrowContainerBlock).toContain("min-width: calc(var(--spacing) * 14);");
+    expect(narrowContainerBlock).not.toMatch(/\b\d+px\b/);
+
+    const popoverBlock = css.match(/\.tw-display-options-popover\s*\{[^}]*\}/s)?.[0] ?? "";
+    expect(popoverBlock).toContain("right: calc(var(--spacing) * 3);");
+    expect(popoverBlock).toContain("width: min(calc(var(--spacing) * 75), calc(100% - var(--spacing) * 6));");
+    expect(popoverBlock).toContain("max-width: calc(100vw - var(--spacing) * 6);");
+    expect(popoverBlock).toContain("max-height: min(calc(var(--spacing) * 115), calc(100dvh - var(--spacing) * 24));");
+    expect(popoverBlock.replace(/border:\s*1px\s+solid\s+var\(--line\);/, "")).not.toMatch(/\b\d+px\b/);
   });
 
   it("uses min-height on UsageMap, Fleet, and TerminalPanel text-bearing controls", () => {

@@ -1469,7 +1469,6 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: 42%;
-  overflow: hidden;
 }
 
 .tw-canvas-tabs {
@@ -1543,17 +1542,17 @@
 
 @container (max-width: 34rem) {
   .tw-canvas-header {
-    gap: 6px;
+    gap: calc(var(--spacing) * 1.5);
   }
 
   .tw-canvas-title-group {
-    gap: 4px;
+    gap: var(--spacing);
     max-width: 40%;
   }
 
   .tw-canvas-actions,
   .tw-canvas-narrow-actions {
-    gap: 4px;
+    gap: var(--spacing);
   }
 
   .tw-canvas-action-label,
@@ -1563,21 +1562,21 @@
   }
 
   .tw-canvas-compact-btn {
-    padding-inline: 7px;
+    padding-inline: calc(var(--spacing) * 1.75);
     gap: 0;
   }
 
   .tw-display-options-trigger {
-    padding: 4px 7px;
-    gap: 4px;
+    padding: var(--spacing) calc(var(--spacing) * 1.75);
+    gap: var(--spacing);
   }
 
   .tw-canvas-tabs {
-    min-width: 56px;
+    min-width: calc(var(--spacing) * 14);
   }
 
   .tw-canvas-tabs [role="tablist"] {
-    gap: 10px;
+    gap: calc(var(--spacing) * 2.5);
   }
 }
 
@@ -1595,18 +1594,18 @@
  * Refresh / New task actions never push the popover past the left viewport edge. */
 .tw-display-options-popover {
   position: absolute;
-  top: calc(100% + 6px);
-  right: 12px;
+  top: calc(100% + var(--spacing) * 1.5);
+  right: calc(var(--spacing) * 3);
   z-index: 40;
-  width: min(300px, calc(100% - 24px));
-  max-width: calc(100vw - 24px);
-  max-height: min(460px, calc(100dvh - 96px));
+  width: min(calc(var(--spacing) * 75), calc(100% - var(--spacing) * 6));
+  max-width: calc(100vw - var(--spacing) * 6);
+  max-height: min(calc(var(--spacing) * 115), calc(100dvh - var(--spacing) * 24));
   overflow-y: auto;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: calc(var(--spacing) * 2.5);
+  padding: calc(var(--spacing) * 3);
   border-radius: var(--radius-card);
   border: 1px solid var(--line);
   background: var(--surface);
@@ -1616,8 +1615,8 @@
 
 @container (min-width: 40rem) {
   .tw-display-options-popover {
-    right: 16px;
-    width: min(300px, calc(100% - 32px));
+    right: calc(var(--spacing) * 4);
+    width: min(calc(var(--spacing) * 75), calc(100% - var(--spacing) * 8));
   }
 }
 
