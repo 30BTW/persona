@@ -32,18 +32,23 @@ import (
 
 const wiringSynthAnswer = `{
   "summary": [],
-  "observations": [
+  "facts": [
     {
-      "facet": "interaction",
-      "type": "rule",
-      "text": "Synthetic wiring rule: water the seed trays only from the blue can.",
-      "kind": "rule",
-      "ctx": "real",
-      "chg": false,
-      "unc": false,
-      "evidence": [{"n": 1, "quote": "Water the seed trays only from the blue can.", "speaker": "Me"}]
+      "claim": "Newer imported message",
+      "about": "chats/h2-open-dm",
+      "when": "2025-06-15",
+      "kind": "status",
+      "moment": "kb_lookup",
+      "impact": "report the newer imported message status",
+      "impact_object": "Synthetic h2-open-dm",
+      "domain": "work",
+      "confidence": "high",
+      "evidence": [{"n": 1, "quote": "Newer imported message", "speaker": "SynthPol"}]
     }
-  ]
+  ],
+  "mentions": [],
+  "assertions": [],
+  "observations": []
 }`
 
 type wiringFakeCaller struct {
@@ -179,6 +184,8 @@ func newQueuedH2App(t *testing.T, mode string) (*app, *store.Store) {
 		t.Fatalf("enqueue wiring item: %v", err)
 	}
 	a.c.UpdateConfig(func(cf *curate.Config) {
+		cf.Language = "en"
+		cf.OwnerAliases = []string{"SynthPol"}
 		cf.HistoryLane.Mode = mode
 	})
 	return a, st
@@ -247,9 +254,12 @@ func TestRunHistoryExecuteShadowWiring(t *testing.T) {
 		t.Fatalf("extract-done count=%d err=%v, want 1", doneN, err)
 	}
 	// No history entries reached state.json in shadow.
-	for id := range st.S.Entries {
+	for id, e := range st.S.Entries {
 		if len(id) >= 3 && id[:3] == "h3-" {
 			t.Fatalf("shadow must not write h3 entries to state: %s", id)
+		}
+		if e != nil && len(e.Evidence) > 0 && e.Evidence[0].Era == entry.EraHistory {
+			t.Fatalf("shadow must not write era=history entries to state: %s", id)
 		}
 	}
 }
@@ -1523,7 +1533,7 @@ func TestAppCloseDrainsHistoryRoundCheckpoint(t *testing.T) {
 	defer reopened.Close()
 	historyEntries := 0
 	for _, e := range reopened.S.Entries {
-		if strings.HasPrefix(e.ID, "h3-") {
+		if e != nil && (strings.HasPrefix(e.ID, "h3-") || (len(e.Evidence) > 0 && e.Evidence[0].Era == entry.EraHistory)) {
 			historyEntries++
 		}
 	}

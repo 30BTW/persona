@@ -637,7 +637,7 @@ func TestDrainHistoryLaneZeroLossAndLiveDeltaResume(t *testing.T) {
 			t.Fatal(err)
 		}
 		item2 := history.QueueItem{
-			Chat: "h2-open-dm", Day: "2025-06-14", Fingerprint: "fp-wiring-2",
+			Chat: "h2-lark-dm", Day: "2025-06-10", Fingerprint: "fp-wiring-2",
 			Era: history.EraHistory, Source: "synth-im", Batch: "wiring-test",
 			EnqueuedAt: "2026-12-01T00:00:01Z", Kind: history.QueueKindEnqueued,
 		}
@@ -694,7 +694,7 @@ func TestDrainHistoryLaneZeroLossAndLiveDeltaResume(t *testing.T) {
 		defer reopened.Close()
 		found := 0
 		for _, e := range reopened.S.Entries {
-			if e != nil && strings.Contains(e.Text, "blue can") {
+			if e != nil && strings.Contains(e.Text, "Newer imported message") {
 				found++
 			}
 		}

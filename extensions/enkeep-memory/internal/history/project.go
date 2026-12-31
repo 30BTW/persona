@@ -145,8 +145,10 @@ type UnitProjection struct {
 	DoneRecord       *ExtractDoneRecord `json:"-"`
 	IdentityVerified bool               `json:"-"`
 	KBVerified       bool               `json:"-"`
+	ViaDailyPipeline bool               `json:"-"`
 	KBMeta           *KBMeta            `json:"-"`
 	KBDay            *KBDay             `json:"-"`
+	SourceKBDays     map[string]*KBDay  `json:"-"`
 	AnswerBytes      int                `json:"answer_bytes"`
 	Observations     int                `json:"observations"`
 	Facts            int                `json:"facts,omitempty"`
@@ -246,12 +248,6 @@ func mapDomain(d string) string {
 	default:
 		return ""
 	}
-}
-
-// projectObservation builds one history entry (or nil when the observation is
-// non-real context). Every evidence row is stamped EraHistory.
-func projectObservation(item QueueItem, idx int, o contractObsWire, nowRFC, promptVersion string) *entry.Entry {
-	return projectObservationWithOptions(item, idx, o, nowRFC, ProjectOptions{PromptVersion: promptVersion})
 }
 
 func projectObservationWithOptions(item QueueItem, idx int, o contractObsWire, nowRFC string, opts ProjectOptions) *entry.Entry {
@@ -746,11 +742,19 @@ func PrepareEntryForCommit(incoming, existing *entry.Entry, incomingEv, existing
 	}
 	newerLast := incoming.Last != "" && incoming.Last > existing.Last
 	earlierFirst := incoming.First != "" && (existing.First == "" || incoming.First < existing.First)
-	if len(addedEv) == 0 && !newerLast && !earlierFirst {
+
+	// R3-P1-2: compute actual post-MergeCategories state on a clone first so
+	// user-removed categories or work-method facets where MergeCategories is a
+	// no-op never trigger spurious CommitWrite / undo journal records.
+	out := existing.Clone()
+	out.MergeCategories(incoming)
+	catsOrSpaceChanged := out.OriginSpace != existing.OriginSpace ||
+		!slices.Equal(out.Categories, existing.Categories) ||
+		!slices.Equal(out.CatsRemoved, existing.CatsRemoved)
+	if len(addedEv) == 0 && !newerLast && !earlierFirst && !catsOrSpaceChanged {
 		return existing, nil, CommitUnchanged
 	}
 
-	out := existing.Clone()
 	if out.Status == "" {
 		out.Status = entry.Candidate
 	}

@@ -15,6 +15,9 @@ import (
 // ErrBadMonth is returned when a YYYY-MM month key is malformed or unsafe as a path.
 var ErrBadMonth = errors.New("history: month must be YYYY-MM")
 
+// ErrLogLineTooLong is returned when a single JSONL record exceeds maxLogLine.
+var ErrLogLineTooLong = errors.New("history: log line exceeds limit")
+
 // maxLogLine bounds a single JSONL record while streaming sidecar logs (16 MiB is far
 // above any queue/fingerprint/watermark record and below the store's own line bounds).
 const maxLogLine = 16 << 20
@@ -26,6 +29,10 @@ const maxLogLine = 16 << 20
 type AppendOnlyLog struct {
 	path string
 	mu   sync.Mutex
+	// writeBatchHook is an optional test seam that overrides writing+syncing
+	// a batch payload in AppendLines so atomic rollback on write/sync failure
+	// can be tested deterministically.
+	writeBatchHook func(f *os.File, payload []byte) error
 }
 
 // NewAppendOnlyLog returns a log rooted at path (the parent directory is created on append).
@@ -50,27 +57,63 @@ func (l *AppendOnlyLog) AppendJSON(v any) error {
 
 // AppendLine appends one raw JSON line; a trailing newline is added if absent.
 func (l *AppendOnlyLog) AppendLine(line []byte) error {
+	return l.AppendLines([][]byte{line})
+}
+
+// AppendLines appends one or more raw JSON lines in a single contiguous Write
+// followed by fsync. On any write or sync failure, the file is truncated back
+// to its pre-append size and synced so partial batches cannot split across
+// crash/error boundaries (R4-P0-2).
+func (l *AppendOnlyLog) AppendLines(lines [][]byte) error {
+	if len(lines) == 0 {
+		return nil
+	}
+	total := 0
+	for _, line := range lines {
+		total += len(line) + 1
+	}
+	payload := make([]byte, 0, total)
+	for _, line := range lines {
+		payload = append(payload, line...)
+		if len(line) == 0 || line[len(line)-1] != '\n' {
+			payload = append(payload, '\n')
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(l.path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
 	}
-	payload := make([]byte, 0, len(line)+1)
-	payload = append(payload, line...)
-	if len(payload) == 0 || payload[len(payload)-1] != '\n' {
-		payload = append(payload, '\n')
-	}
-	if _, err := f.Write(payload); err != nil {
+	fi, err := f.Stat()
+	if err != nil {
 		_ = f.Close()
 		return err
 	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return err
+	origSize := fi.Size()
+
+	writeAndSync := func() error {
+		if l.writeBatchHook != nil {
+			return l.writeBatchHook(f, payload)
+		}
+		n, werr := f.Write(payload)
+		if werr != nil {
+			return werr
+		}
+		if n != len(payload) {
+			return io.ErrShortWrite
+		}
+		return f.Sync()
+	}
+	if werr := writeAndSync(); werr != nil {
+		rollbackErr := errors.Join(f.Truncate(origSize), f.Sync(), f.Close())
+		if rollbackErr != nil {
+			return fmt.Errorf("%w (log rollback failed: %v)", werr, rollbackErr)
+		}
+		return werr
 	}
 	return f.Close()
 }
@@ -166,7 +209,7 @@ var ErrStopStream = errors.New("history: stop stream")
 func readLineBounded(br *bufio.Reader) ([]byte, error) {
 	line, err := br.ReadBytes('\n')
 	if len(line) > maxLogLine {
-		return nil, fmt.Errorf("history: log line exceeds %d bytes", maxLogLine)
+		return nil, fmt.Errorf("%w (%d bytes)", ErrLogLineTooLong, maxLogLine)
 	}
 	return line, err
 }

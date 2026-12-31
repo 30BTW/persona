@@ -88,7 +88,11 @@ func (w *Window) Supply(claim string, ev []store.Evidence, known ...string) ([]s
 	}
 	cited := map[int]bool{}
 	for _, e := range ev {
-		cited[e.N] = true
+		if n, _, ok := w.LineFor(e); ok {
+			cited[n] = true
+		} else {
+			cited[e.N] = true
+		}
 	}
 	var near []int // every other shown line of the window, nearest first
 	for n := range w.Shown {
@@ -135,7 +139,7 @@ func (w *Window) Supply(claim string, ev []store.Evidence, known ...string) ([]s
 			if utf8.RuneCountInString(quote) > MaxQuote {
 				quote = string([]rune(quote)[:MaxQuote])
 			}
-			ev = append(ev, store.Evidence{Chat: w.Chat, Day: w.Day, N: n, Speaker: l.Speaker, Role: voice.Role(l, w.Kind), Quote: quote})
+			ev = append(ev, store.Evidence{Chat: w.Chat, Day: w.DayOf(n), N: w.OrigNOf(n), Speaker: l.Speaker, Role: voice.Role(l, w.Kind), Quote: quote})
 			found = true
 			break
 		}
@@ -171,7 +175,7 @@ func quoted(ev []store.Evidence, d string) bool {
 // inCitedLine finds the detail in the rest of a cited line and gives that line's part around it as evidence.
 func (w *Window) inCitedLine(ev []store.Evidence, d string) (store.Evidence, bool) {
 	for _, e := range ev {
-		l, ok := w.All[e.N]
+		_, l, ok := w.LineFor(e)
 		if !ok || e.Chat != w.Chat || !carries(l.Body, d) {
 			continue
 		}

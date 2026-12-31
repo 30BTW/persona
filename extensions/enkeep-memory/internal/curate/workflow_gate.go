@@ -107,7 +107,7 @@ func directUserWorkflowLinesForUnit(u *Unit, w *verify.Window, own []obsEvidence
 	out := make([]obsEvidence, 0, len(own))
 	for _, x := range own {
 		if u != nil && len(u.WhoAuthority) > 0 {
-			switch u.WhoAuthority[x.N] {
+			switch u.WhoAuthority[x.winN()] {
 			case entry.AuthReportedByOther, entry.AuthAIInferred, entry.AuthAutomatedDispatch:
 				continue
 			}
@@ -211,13 +211,14 @@ func sharedContentWords(a, b string) int {
 }
 
 // withWorkflowStimulus keeps cited assistant and other-person lines as context
-// alongside the user's own primary evidence. Deduplication is by line number
-// and quote; the user's rows stay first.
+// alongside the user's own primary evidence. Deduplication is by calendar day,
+// line number, and quote so cross-day evidence rows sharing the same day-local
+// line number are never collapsed; the user's rows stay first.
 func withWorkflowStimulus(own, all []obsEvidence) []obsEvidence {
 	out := slices.Clone(own)
 	seen := make(map[string]bool, len(all))
 	key := func(x obsEvidence) string {
-		return strconv.Itoa(x.N) + "\x00" + x.Quote
+		return x.Day + "\x00" + strconv.Itoa(x.N) + "\x00" + x.Quote
 	}
 	for _, x := range out {
 		seen[key(x)] = true

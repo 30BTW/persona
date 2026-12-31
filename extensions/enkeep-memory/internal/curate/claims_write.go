@@ -203,13 +203,20 @@ func filterEvidenceByUnit(ev []entry.Evidence, unit string) []entry.Evidence {
 }
 
 // claimObserveOpts controls how per-group claims are derived and filtered when
-// observing a sighting (e.g. draining a LiveDelta fast-path event).
+// observing a sighting (e.g. draining a LiveDelta fast-path event) and allows
+// ObserveHistoryLockedWithPreStage to pin the pre-staged timestamp, pre-normalized
+// state, and target ID so Phase 3 live commits stay field-for-field equivalent
+// to Phase 1 pre-staged snapshots.
 type claimObserveOpts struct {
-	explicitObs     []entry.ClaimObs
-	hasExplicitObs  bool
-	deltaOnly       bool
-	authEpochs      map[string]uint64
-	baseForgetEpoch uint64
+	explicitObs          []entry.ClaimObs
+	hasExplicitObs       bool
+	deltaOnly            bool
+	authEpochs           map[string]uint64
+	baseForgetEpoch      uint64
+	stampOverride        string
+	pinnedTargetID       string
+	pinnedViaOverlapTwin bool
+	preNormalized        bool
 }
 
 // initNewEntryClaims populates e.Claims for a newly created entry carrying

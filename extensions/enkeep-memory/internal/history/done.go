@@ -1,7 +1,9 @@
 package history
 
 import (
+	"bytes"
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,10 +33,20 @@ type ExtractDoneRecord struct {
 	// marker records. Optional/omitempty so pre-E2 markers decode empty.
 	Prompt string `json:"prompt,omitempty"`
 	At     string `json:"at"`
+	// ExtractAt is the immutable extraction-batch timestamp matching RawEntry.At
+	// from the original fresh extraction. Mode-switch replays update At without
+	// overwriting ExtractAt so peer-pack recovery remains stable across mode
+	// transitions (R5-P0-1). Legacy records without ExtractAt fall back to At.
+	ExtractAt string `json:"extract_at,omitempty"`
 	// Month is the YYYY-MM archive month.
 	Month string `json:"month"`
 	// ArchiveKey is RawEntry.Key inside the monthly archive.
-	ArchiveKey      string `json:"archive_key"`
+	ArchiveKey string `json:"archive_key"`
+	// ArchiveDigest binds this done marker to the exact RawEntry revision
+	// (ArchiveDigest(rawEntry)) written by the same extraction so an older done
+	// marker can never vouch for a later uncommitted RawEntry appended under the
+	// same ArchiveKey (R3-P0-1).
+	ArchiveDigest   string `json:"archive_digest,omitempty"`
 	AnswerBytes     int    `json:"answer_bytes"`
 	Observations    int    `json:"observations"`
 	Facts           int    `json:"facts,omitempty"`
@@ -56,6 +68,17 @@ type ExtractDoneRecord struct {
 	// policy-change replay distinguishes metadata-bearing archives from legacy
 	// archives that never sent display names or entity metadata.
 	InputHasContext bool `json:"input_has_context,omitempty"`
+	// SourceDays mirrors RawEntry.SourceDays (all contributing calendar days of a
+	// composite pack or cross-day verified entry) so replay privacy guards check
+	// every contributing day fail-closed.
+	SourceDays []string `json:"source_days,omitempty"`
+	// SourceDayFingerprints maps each contributing calendar day in SourceDays to
+	// its extraction-time canonical SHA-256 content fingerprint so policy-change
+	// replays fail closed if any contributing day drifted after editing (P0-2).
+	SourceDayFingerprints map[string]string `json:"source_day_fingerprints,omitempty"`
+	// ViaDailyPipeline marks that this extraction was verified through the shared
+	// daily pipeline and archived its verified projection.
+	ViaDailyPipeline bool `json:"via_daily_pipeline,omitempty"`
 }
 
 // ExtractDoneStore is the append-only extraction-done log with a folded
@@ -87,20 +110,93 @@ func (s *Store) ExtractDone() *ExtractDoneStore {
 
 // Append persists one done marker and updates the folded index.
 func (d *ExtractDoneStore) Append(rec ExtractDoneRecord) error {
+	return d.AppendBatch([]ExtractDoneRecord{rec})
+}
+
+// AppendBatch persists one or more done markers atomically in a single
+// contiguous log write+fsync (with truncate rollback on failure) and updates
+// the folded index only after durable sync succeeds (R4-P0-2).
+func (d *ExtractDoneStore) AppendBatch(recs []ExtractDoneRecord) error {
+	if len(recs) == 0 {
+		return nil
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if rec.Key == "" {
-		rec.Key = QueueKey(rec.Chat, rec.Day, rec.Fingerprint)
+	if err := d.loadLocked(); err != nil {
+		return err
 	}
-	if err := d.log.AppendJSON(rec); err != nil {
+	normRecs := make([]ExtractDoneRecord, len(recs))
+	lines := make([][]byte, len(recs))
+	for i, rec := range recs {
+		if rec.Key == "" {
+			rec.Key = QueueKey(rec.Chat, rec.Day, rec.Fingerprint)
+		}
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(rec); err != nil {
+			return err
+		}
+		normRecs[i] = rec
+		lines[i] = bytes.TrimRight(buf.Bytes(), "\n")
+	}
+	if err := d.log.AppendLines(lines); err != nil {
 		return err
 	}
 	if d.cache == nil {
 		d.cache = map[string]ExtractDoneRecord{}
 	}
-	d.cache[rec.Key] = rec
+	for _, rec := range normRecs {
+		d.cache[rec.Key] = rec
+	}
 	d.cacheOK = true
 	return nil
+}
+
+// EffectiveExtractAt returns the immutable extraction-batch timestamp for r,
+// falling back to At for legacy done records written before ExtractAt existed.
+func (r ExtractDoneRecord) EffectiveExtractAt() string {
+	if r.ExtractAt != "" {
+		return r.ExtractAt
+	}
+	return r.At
+}
+
+// PeerRecordsForDay returns committed ExtractDoneRecords of the same chat
+// whose multi-day pack SourceDays/SourceDayFingerprints cover (day, fp),
+// ordered newest-first by EffectiveExtractAt. Used as defense-in-depth recovery
+// when a crash persisted a peer day's done marker in a multi-day pack before
+// this day's own done marker was written (R4-P0-2 & R5-P0-1).
+func (d *ExtractDoneStore) PeerRecordsForDay(chat, day, fp string) ([]ExtractDoneRecord, error) {
+	if chat == "" || day == "" || fp == "" {
+		return nil, nil
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err := d.loadLocked(); err != nil {
+		return nil, err
+	}
+	var out []ExtractDoneRecord
+	for _, rec := range d.cache {
+		if rec.Chat != chat || rec.Day == day || len(rec.SourceDays) <= 1 {
+			continue
+		}
+		if !slices.Contains(rec.SourceDays, day) {
+			continue
+		}
+		if rec.SourceDayFingerprints[day] != fp {
+			continue
+		}
+		out = append(out, rec)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ei, ej := out[i].EffectiveExtractAt(), out[j].EffectiveExtractAt()
+		if ei != ej {
+			return ei > ej
+		}
+		return out[i].Key > out[j].Key
+	})
+	return out, nil
 }
 
 // loadLocked folds the whole log into the latest record per key.

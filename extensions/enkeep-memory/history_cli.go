@@ -624,20 +624,48 @@ func filterReplayProjectionForPrivacyAndForget(_ context.Context, _ history.KBRe
 	if p.ArchivedRaw != nil && history.ArchivedMetadataMatchesPrivacy(*p.ArchivedRaw, pf) {
 		return nil, len(p.Entries)
 	}
-	// R4-P0-05-source & R5 P0-1: when the active privacy policy differs from the
-	// archive's policy, re-verify against the single-read fingerprint-verified KB
-	// day and identity-matching non-empty chat metadata; fail closed otherwise.
+	// R4-P0-05-source, R5 P0-1, & H03: when the active privacy policy differs from
+	// the archive's policy, re-verify against the single-read fingerprint-verified
+	// KB day AND every contributing day recorded in SourceDays (for multi-day
+	// composite packs) plus identity-matching non-empty chat metadata; fail closed
+	// if any contributing day is missing or matches the active privacy policy.
 	policyChanged := p.DoneRecord == nil || p.DoneRecord.PrivacyGuard != activeGuard
 	if activeGuard != "" && policyChanged {
 		if !p.KBVerified || p.KBDay == nil || !kbMetaMatchesChat(p.KBMeta, p.Item.Chat) || strings.TrimSpace(p.KBMeta.Name) == "" {
 			return nil, len(p.Entries)
 		}
-		for _, m := range p.KBDay.Messages {
-			parsed := norm.Parse(m.N, m.Text)
-			if len(cfg.PrivateKeywords) > 0 && (triage.PrivateLine(parsed.Body, cfg.PrivateKeywords) || triage.PrivateLine(parsed.Speaker, cfg.PrivateKeywords)) {
-				return nil, len(p.Entries)
+		checkKBDay := func(day *history.KBDay) bool {
+			if day == nil {
+				return false
 			}
-			if len(cfg.BlockSenders) > 0 && triage.BlockedSender(parsed.Speaker, cfg.BlockSenders) {
+			for _, m := range day.Messages {
+				parsed := norm.Parse(m.N, m.Text)
+				if len(cfg.PrivateKeywords) > 0 && (triage.PrivateLine(parsed.Body, cfg.PrivateKeywords) || triage.PrivateLine(parsed.Speaker, cfg.PrivateKeywords)) {
+					return false
+				}
+				if len(cfg.BlockSenders) > 0 && triage.BlockedSender(parsed.Speaker, cfg.BlockSenders) {
+					return false
+				}
+			}
+			return true
+		}
+		if !checkKBDay(p.KBDay) {
+			return nil, len(p.Entries)
+		}
+		var sourceDays []string
+		if p.ArchivedRaw != nil && len(p.ArchivedRaw.SourceDays) > 0 {
+			sourceDays = append(sourceDays, p.ArchivedRaw.SourceDays...)
+		}
+		if p.DoneRecord != nil && len(p.DoneRecord.SourceDays) > 0 {
+			sourceDays = append(sourceDays, p.DoneRecord.SourceDays...)
+		}
+		for _, sd := range sourceDays {
+			sd = strings.TrimSpace(sd)
+			if sd == "" || sd == p.Item.Day {
+				continue
+			}
+			sday := p.SourceKBDays[sd]
+			if !checkKBDay(sday) {
 				return nil, len(p.Entries)
 			}
 		}
@@ -807,14 +835,15 @@ func runHistoryReplayWithOptions(stateDir, month string, opts historyReplayOptio
 	}
 
 	out := &historyReplayReport{
-		Command:        "history-replay",
-		DryRun:         !opts.Apply,
-		Apply:          opts.Apply,
-		Month:          month,
-		AsOf:           opts.AsOf,
-		Report:         rep,
-		EntryIDsAdded:  []string{},
-		EntryIDsMerged: []string{},
+		Command:                        "history-replay",
+		DryRun:                         !opts.Apply,
+		Apply:                          opts.Apply,
+		Month:                          month,
+		AsOf:                           opts.AsOf,
+		Report:                         rep,
+		SkippedUnverifiedIdentityUnits: rep.SkippedUnverifiedIdentityUnits,
+		EntryIDsAdded:                  []string{},
+		EntryIDsMerged:                 []string{},
 	}
 
 	st.Lock()

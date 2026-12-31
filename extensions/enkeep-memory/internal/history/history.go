@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 )
 
 // DirName is the sidecar directory name inside the extension data directory.
@@ -46,11 +47,13 @@ type Store struct {
 	root     string
 	readOnly bool
 
-	dirtyLog   *AppendOnlyLog
-	dirtySet   *DirtySet
-	queueLog   *Queue
-	typedQueue *TypedQueue
-	watermarks *WatermarkStore
+	dirtyLog     *AppendOnlyLog
+	dirtySet     *DirtySet
+	queueLog     *Queue
+	typedQueue   *TypedQueue
+	watermarks   *WatermarkStore
+	rawArchiveMu sync.Mutex
+	rawArchive   *MonthlyRawArchive
 }
 
 // OpenReadOnly constructs a Store handle without creating directories on disk.
@@ -130,12 +133,24 @@ func (s *Store) DayFPLog(month string) (*AppendOnlyLog, error) {
 }
 
 // RawArchive is the monthly packed raw-answer archive. On a read-only Store it
-// returns a handle without creating history/raw/ on disk.
+// returns a handle without creating history/raw/ on disk. Writable stores share
+// one MonthlyRawArchive singleton per Store so concurrent workers serialize
+// appends on the same mutex rather than interleaving gzip members.
 func (s *Store) RawArchive() (*MonthlyRawArchive, error) {
 	if s.readOnly {
 		return NewMonthlyRawArchiveReadOnly(s.root), nil
 	}
-	return NewMonthlyRawArchive(s.root)
+	s.rawArchiveMu.Lock()
+	defer s.rawArchiveMu.Unlock()
+	if s.rawArchive != nil {
+		return s.rawArchive, nil
+	}
+	arch, err := NewMonthlyRawArchive(s.root)
+	if err != nil {
+		return nil, err
+	}
+	s.rawArchive = arch
+	return arch, nil
 }
 
 // DigestKeys is the monthly cold Digest key log.

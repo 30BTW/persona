@@ -335,16 +335,19 @@ func TestRunExecuteMemoryYieldBeforeRun(t *testing.T) {
 // signal stops the round and the remaining items stay pending.
 func TestRunExecuteDailyYieldSignalPerUnit(t *testing.T) {
 	hs, kb, q, _ := setupExecutorStore(t, 3)
-	var yc atomic.Int32
+	sink := &memorySink{}
 	cfg := DefaultExecConfig()
 	cfg.Mode = ModePilot
 	cfg.MaxConcurrency = 1
 	cfg.MaxUnitsPerRun = 10
 	cfg.Model = &fakeCaller{answer: `{"observations":[]}`}
-	cfg.Sink = &memorySink{}
+	cfg.Sink = sink
 	cfg.MemorySample = func() int64 { return 100 }
 	cfg.YieldCheck = func(context.Context) (bool, string) {
-		if yc.Add(1) >= 3 {
+		sink.mu.Lock()
+		doneUnits := len(sink.commits)
+		sink.mu.Unlock()
+		if doneUnits >= 1 {
 			return true, "daily_run_active"
 		}
 		return false, ""

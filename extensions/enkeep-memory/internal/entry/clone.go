@@ -114,3 +114,66 @@ func (e *Entry) Clone() *Entry {
 	}
 	return &cp
 }
+
+// CloneAsHistoryCandidate returns a deep copy of e with history-lane
+// invariants enforced: Candidate status, Count=0, and EraHistory stamped on
+// every evidence row. Intended for restoring freshly archived/verified history
+// projections before store ingestion.
+func (e *Entry) CloneAsHistoryCandidate() *Entry {
+	cp := e.Clone()
+	if cp == nil {
+		return nil
+	}
+	cp.Status = Candidate
+	cp.Count = 0
+	for i := range cp.Evidence {
+		cp.Evidence[i].Era = EraHistory
+	}
+	return cp
+}
+
+// EvidenceDays returns the sorted unique calendar days (YYYY-MM-DD) referenced
+// by e's evidence rows, First, and Last fields.
+func (e *Entry) EvidenceDays() []string {
+	if e == nil {
+		return nil
+	}
+	seen := make(map[string]bool, len(e.Evidence)+2)
+	var out []string
+	add := func(d string) {
+		if len(d) >= 10 {
+			d = d[:10]
+		}
+		if d != "" && !seen[d] {
+			seen[d] = true
+			out = append(out, d)
+		}
+	}
+	add(e.First)
+	add(e.Last)
+	for _, ev := range e.Evidence {
+		add(ev.Day)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// MatchesPrivacy reports whether e's text or any evidence row's quote, speaker,
+// or ref triggers matchText or matchSpeaker.
+func (e *Entry) MatchesPrivacy(matchText, matchSpeaker func(string) bool) bool {
+	if e == nil {
+		return false
+	}
+	if matchText != nil && matchText(e.Text) {
+		return true
+	}
+	for _, ev := range e.Evidence {
+		if matchText != nil && (matchText(ev.Quote) || matchText(ev.Speaker) || matchText(ev.Ref)) {
+			return true
+		}
+		if matchSpeaker != nil && matchSpeaker(ev.Speaker) {
+			return true
+		}
+	}
+	return false
+}

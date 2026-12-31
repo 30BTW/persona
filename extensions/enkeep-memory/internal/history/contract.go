@@ -7,13 +7,11 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/kbsrc"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/model"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/prompts"
-	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/provenance"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/schema"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/speaker"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/triage"
@@ -280,6 +278,9 @@ type DailyInputContext struct {
 	Entity string
 	// MailSourceID is meta.source_id for mail units.
 	MailSourceID string
+	// Space is the chat's KB space (meta.space, e.g. "health", "work", "family")
+	// used for default sensitivity and standing-exit classification.
+	Space string
 	// Tags are chat metadata tags for speaker resolution.
 	Tags []string
 	// Owner is the resolved user identity (kb.owner + owner_aliases) used by
@@ -296,221 +297,19 @@ type DailyInputContext struct {
 }
 
 // BuildDailyInputWithContext maps one queued history unit, its KB day and its
-// resolved speaker/chat context into schema.DailyInput. It mirrors the daily
-// pipeline's speaker attribution (Lines[i].Who via speaker.Resolve, Owner,
-// Known, ChatName and Kind) while preserving privacy filtering and graceful
-// fallback when metadata is absent.
+// resolved speaker/chat context into schema.DailyInput. It delegates directly
+// to the shared single/multi-day pack builder (1-day special case) so live
+// extraction, multi-day packing, and speaker attribution share one path.
 func BuildDailyInputWithContext(item QueueItem, day KBDay, ictx DailyInputContext, language string, prov *schema.Provenance, privacy ...InputPrivacy) schema.DailyInput {
-	if language == "" {
-		language = "en"
-	}
 	var pf InputPrivacy
 	if len(privacy) > 0 {
 		pf = privacy[0]
 	}
-	if pf.DisplayName == "" && strings.TrimSpace(ictx.ChatName) != "" {
-		pf.DisplayName = strings.TrimSpace(ictx.ChatName)
-	}
-
-	parsedLines := make([]norm.Line, 0, len(day.Messages))
-	for _, m := range day.Messages {
-		if !pf.admit(m) {
-			continue
-		}
-		l := norm.Parse(m.N, m.Text)
-		l.AutomatedAuthor = m.AutomatedAuthor
-		parsedLines = append(parsedLines, l)
-	}
-
-	entityKind, chatID, normRef := provenance.SplitRef(item.Chat)
-	if strings.TrimSpace(ictx.Entity) != "" {
-		entityKind = strings.TrimSpace(ictx.Entity)
-	}
-	if entityKind == "" {
-		entityKind = "chats"
-	}
-	if chatID == "" {
-		chatID = item.Chat
-	}
-	if normRef == "" {
-		normRef = unitRef(item.Chat)
-	}
-	src := strings.TrimSpace(ictx.Source)
-	if src == "" {
-		src = strings.TrimSpace(item.Source)
-	}
-	if src == "" && entityKind == "chats" {
-		s, _, _ := strings.Cut(chatID, "-")
-		src = s
-	}
-
-	metaKind := strings.TrimSpace(ictx.Kind)
-	resolved := speaker.Resolve(speaker.Unit{
-		Entity:       entityKind,
-		Source:       src,
-		Kind:         metaKind,
-		ID:           chatID,
-		MailSourceID: strings.TrimSpace(ictx.MailSourceID),
-		Tags:         ictx.Tags,
-		Members:      ictx.Members,
-		Lines:        parsedLines,
-	}, ictx.Owner)
-
-	privatePersonID := map[string]bool{}
-	if len(pf.Keywords) > 0 {
-		for _, m := range ictx.Members {
-			if m.ID == "" {
-				continue
-			}
-			if privatePersonRef(m.ID, pf.Keywords) || triage.PrivateLine(m.Name, pf.Keywords) {
-				privatePersonID[m.ID] = true
-			}
-		}
-	}
-
-	lines := make([]schema.MsgLine, 0, len(parsedLines))
-	speakers := make(map[string]bool, len(parsedLines))
-	whoPeople := make(map[string]bool)
-	var bodies strings.Builder
-	for _, l := range parsedLines {
-		who := resolved.Who[l.N]
-		if len(pf.Keywords) > 0 && who != "" {
-			if pid := speaker.PersonID(who); pid != "" && (privatePersonID[pid] || privatePersonRef(pid, pf.Keywords)) {
-				who = ""
-			} else if triage.PrivateLine(who, pf.Keywords) {
-				who = ""
-			}
-		}
-		lines = append(lines, schema.MsgLine{
-			N:       l.N,
-			Time:    l.Time,
-			Speaker: l.Speaker,
-			Text:    l.Body,
-			Who:     who,
-		})
-		if q := norm.Q(l.Speaker); q != "" {
-			speakers[q] = true
-		}
-		if pid := speaker.PersonID(who); pid != "" {
-			whoPeople[pid] = true
-		}
-		bodies.WriteString(l.Body)
-		bodies.WriteByte('\n')
-	}
-
-	kind := metaKind
-	if kind == "" {
-		kind = item.Source
-	}
-	chat := item.Chat
-	chatName := strings.TrimSpace(ictx.ChatName)
-	if chatName == "" {
-		chatName = item.Chat
-	}
-	chatPrivate, namePrivate := pf.privateChatIdentity(item.Chat)
-	if namePrivate {
-		chatName = ""
-		if chatPrivate {
-			chat = ""
-		}
-	}
-
-	ownerNames := ictx.OwnerNames
-	if len(ownerNames) == 0 {
-		ownerNames = ictx.Owner.Names
-	}
-	var filteredOwner []string
-	for _, n := range ownerNames {
-		n = strings.TrimSpace(n)
-		if n == "" {
-			continue
-		}
-		if len(pf.Keywords) > 0 && triage.PrivateLine(n, pf.Keywords) {
-			continue
-		}
-		filteredOwner = append(filteredOwner, n)
-	}
-
-	var known []schema.Entity
-	canonText := ""
-	canonReady := false
-	rawBodies := bodies.String()
-	seenPeople := map[string]bool{}
-	for _, m := range ictx.Members {
-		if m.ID == "" || seenPeople[m.ID] {
-			continue
-		}
-		name := strings.TrimSpace(m.Name)
-		if name == "" {
-			continue
-		}
-		if len(pf.Keywords) > 0 && (privatePersonID[m.ID] || privatePersonRef(m.ID, pf.Keywords) || triage.PrivateLine(name, pf.Keywords)) {
-			continue
-		}
-		qName := norm.Q(name)
-		matched := whoPeople[m.ID] || speakers[qName]
-		if !matched && utf8.RuneCountInString(name) >= 2 && qName != "" {
-			if !canonReady {
-				canonText = norm.Q(rawBodies)
-				canonReady = true
-			}
-			matched = strings.Contains(canonText, qName)
-		}
-		if !matched {
-			continue
-		}
-		seenPeople[m.ID] = true
-		var aliases []string
-		for _, a := range m.Aliases {
-			a = strings.TrimSpace(a)
-			if a == "" {
-				continue
-			}
-			if len(pf.Keywords) > 0 && triage.PrivateLine(a, pf.Keywords) {
-				continue
-			}
-			aliases = append(aliases, a)
-		}
-		known = append(known, schema.Entity{
-			ID:      "people/" + m.ID,
-			Type:    "person",
-			Name:    name,
-			Aliases: aliases,
-		})
-	}
-	for _, proj := range ictx.Projects {
-		id := strings.TrimSpace(proj.ID)
-		name := strings.TrimSpace(proj.Name)
-		if id == "" || name == "" {
-			continue
-		}
-		if len(pf.Keywords) > 0 && (privateProjectRef(id, pf.Keywords) || triage.PrivateLine(name, pf.Keywords)) {
-			continue
-		}
-		if !strings.HasPrefix(id, "projects/") {
-			id = "projects/" + id
-		}
-		known = append(known, schema.Entity{ID: id, Type: "project", Name: name})
-	}
-	if entityKind == "chats" && !chatPrivate && !(len(pf.Keywords) > 0 && triage.PrivateLine(normRef, pf.Keywords)) {
-		known = append(known, schema.Entity{ID: normRef, Type: "chat", Name: chatName})
-	}
-
-	in := schema.DailyInput{
-		Day:        item.Day,
-		Chat:       chat,
-		ChatName:   chatName,
-		Kind:       kind,
-		Owner:      filteredOwner,
-		Lines:      lines,
-		Known:      known,
-		Language:   language,
-		UserWord:   UserWordFor(language),
-		Source:     item.Source,
-		Graph:      false,
-		Provenance: prov,
-	}
-	return in
+	comp := buildCompositePackInput([]packCandidate{{
+		Ranked: RankedQueueItem{Item: item},
+		Day:    day,
+	}}, ictx, language, prov, pf)
+	return comp.Input
 }
 
 // ownerNamesOf extracts the deduplicated owner display-name list from kb.owner
@@ -694,6 +493,7 @@ func (c *speakerContextCache) resolveUnit(ctx context.Context, meta KBMeta) Dail
 		Kind:         meta.Kind,
 		Source:       meta.Source,
 		MailSourceID: meta.SourceID,
+		Space:        meta.Space,
 		Tags:         meta.Tags,
 		Owner:        owner,
 		OwnerNames:   ownerNames,
@@ -903,21 +703,14 @@ func (c *speakerContextCache) contextHasPrivacyMatchStrict(ctx context.Context, 
 	return false, nil
 }
 
-// UserWordFor returns the prompt's word for the user in the target language.
-// It is a small deterministic subset of the curate norm.UserWord mapping for
-// the languages the history fixtures and deployments use; unknown tags fall
-// back to the English "the user".
+// UserWordFor returns the prompt's word for the user in the target language,
+// delegating to the shared norm.UserWord mapping with an English fallback when
+// language is empty.
 func UserWordFor(language string) string {
-	switch {
-	case len(language) >= 2 && (language[:2] == "zh" || language == "zh-Hans" || language == "zh-Hant"):
-		return "用户"
-	case len(language) >= 2 && language[:2] == "ja":
-		return "ユーザー"
-	case len(language) >= 2 && language[:2] == "ko":
-		return "사용자"
-	default:
-		return "the user"
+	if strings.TrimSpace(language) == "" {
+		return norm.UserWord("en")
 	}
+	return norm.UserWord(language)
 }
 
 // RenderContractRequest renders the fixed daily extraction prompt/schema request for

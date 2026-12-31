@@ -388,6 +388,8 @@ type Unit struct {
 	// ObsFP and ObsHash are, for a document or meeting unit, its entry's fingerprint and its content's hash: what the
 	// commit of the day's daily pass records (docobserved.go) so a later day's pickup of it can be told unchanged.
 	ObsFP, ObsHash string
+	// Era, when set (e.g. entry.EraHistory), stamps every evidence row emitted by entryEvidenceWith.
+	Era string
 	// docSuspect is the whole-document suspect category that held back self-attribution for an authored doc.
 	docSuspect string
 }

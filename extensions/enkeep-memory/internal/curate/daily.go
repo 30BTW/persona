@@ -3033,7 +3033,7 @@ func itemGateWithOptions(w *verify.Window, class string, it schema.Item, ev []st
 	// names the user or the user agreed to it (except automated billing/bank mail senders for triaged CatFinance facts).
 	assistant, weakSelf := false, false
 	for _, e := range ev {
-		l := w.All[e.N]
+		_, l, _ := w.LineFor(e)
 		if speaker.QuotedIn(w.Kind, l.Body, e.Quote) { // mail, and group quote blocks
 			continue
 		}
@@ -3785,7 +3785,8 @@ func structural(c *Curator, done *store.Done, u *Unit, as []schema.Assertion, al
 // ownLine says whether one of the cited lines is the owner's own words.
 func ownLine(w *verify.Window, ev []store.Evidence) bool {
 	for _, e := range ev {
-		if voice.Own(w.All[e.N]) {
+		_, l, _ := w.LineFor(e)
+		if voice.Own(l) {
 			return true
 		}
 	}

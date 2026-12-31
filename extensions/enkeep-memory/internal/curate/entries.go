@@ -92,7 +92,20 @@ const maxEvidence = 60
 // overlapTwin is a live action of the same facet (and person) citing one of the same lines of the same unit and day
 // with nearly the same text: what two overlapping parts of one long unit both saw (dailyOverlapTokens).
 func overlapTwin(s *store.State, e *entry.Entry) *entry.Entry {
-	if e.Grain != entry.Action || s.EntryEvidenceCount(e) == 0 {
+	if s == nil {
+		return nil
+	}
+	return overlapTwinInMap(s, s.Entries, e)
+}
+
+// FindOverlapTwin returns the lexicographically smallest live overlap twin of e
+// across pool using the exact same matching rules as Curator.Observe (R4-P1-2).
+func FindOverlapTwin(s *store.State, pool map[string]*entry.Entry, e *entry.Entry) *entry.Entry {
+	return overlapTwinInMap(s, pool, e)
+}
+
+func overlapTwinInMap(s *store.State, pool map[string]*entry.Entry, e *entry.Entry) *entry.Entry {
+	if e == nil || e.Grain != entry.Action || s.EntryEvidenceCount(e) == 0 || len(pool) == 0 {
 		return nil
 	}
 	type at struct {
@@ -112,9 +125,9 @@ func overlapTwin(s *store.State, e *entry.Entry) *entry.Entry {
 	if len(lines) == 0 && len(quotes) == 0 {
 		return nil
 	}
-	for _, id := range sortedKeys(s.Entries) {
-		o := s.Entries[id]
-		if o.Grain != entry.Action || o.Facet != e.Facet || o.Person != e.Person || o.Deleted || !o.Live() {
+	for _, id := range sortedKeys(pool) {
+		o := pool[id]
+		if o == nil || o.Grain != entry.Action || o.Facet != e.Facet || o.Person != e.Person || o.Deleted || !o.Live() {
 			continue
 		}
 		oEv := s.EntryEvidence(o)
@@ -292,20 +305,58 @@ func (c *Curator) observePrimaryLocked(e *entry.Entry, run string, checkLiveDelt
 	return c.observePrimaryWithClaimsLocked(e, run, checkLiveDelta, claimObserveOpts{})
 }
 
-func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, checkLiveDelta bool, opts claimObserveOpts) string {
-	s := c.St.S
-	if tombstoned(s, e.Facet, e.Text, e.Person) {
-		return ""
+func allHistoryEvidenceRows(ev []entry.Evidence) bool {
+	if len(ev) == 0 {
+		return false
 	}
-	if s.SecondaryObservation(e) || blockedUntrustedAgentAuthority(s, e) {
-		return ""
-	}
-	// Pre-ingest credential guard: never persist a raw credential inside an inline quote.
-	for i := range e.Evidence {
-		if e.Evidence[i].Quote != "" && verify.Secret(e.Evidence[i].Quote) {
-			e.Evidence[i].Quote = verify.Redact(e.Evidence[i].Quote)
+	for _, row := range ev {
+		if row.Era != entry.EraHistory {
+			return false
 		}
 	}
+	return true
+}
+
+func evidenceDaySpan(ev []entry.Evidence) (string, string) {
+	first, last := "", ""
+	for _, row := range ev {
+		if row.Day == "" {
+			continue
+		}
+		if first == "" || row.Day < first {
+			first = row.Day
+		}
+		if last == "" || row.Day > last {
+			last = row.Day
+		}
+	}
+	return first, last
+}
+
+func isProtectedHistoryTarget(old *entry.Entry) bool {
+	if old == nil {
+		return false
+	}
+	if old.Deleted || !old.Live() || entry.IsTrueUserOwned(old) {
+		return true
+	}
+	if old.Export != nil && strings.TrimSpace(old.Export.User) != "" {
+		return true
+	}
+	return false
+}
+
+// normalizeIncomingObservedEntry applies Curator.Observe's pre-ID normalization
+// (secret quote redaction, single primary domain unification, default Grain and
+// Origin, guardrail exemption, and v0.6 memory class). Shared with
+// ObserveHistoryLockedWithPreStage so pre-staged snapshots match live commits
+// field-for-field (R3-P1-1). Callers set Clock separately (entry.ClockOf in
+// observePrimaryWithClaimsLocked; State.EntryClockOf in lazy-checked paths).
+func normalizeIncomingObservedEntry(s *store.State, e *entry.Entry) {
+	if e == nil {
+		return
+	}
+	e.RedactSecretQuotes(verify.Secret, verify.Redact)
 	unifySinglePrimaryDomain(s, e)
 	if e.Grain == "" {
 		e.Grain = entry.Action
@@ -326,27 +377,65 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 	} else if e.MemoryClass == "" && entry.ClassifyOpsRunbook(e) {
 		entry.ApplyMemoryClassV06(e, entry.ClassEnvProcedure)
 	}
+}
+
+func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, checkLiveDelta bool, opts claimObserveOpts) string {
+	s := c.St.S
+	if tombstoned(s, e.Facet, e.Text, e.Person) {
+		return ""
+	}
+	if s.SecondaryObservation(e) || blockedUntrustedAgentAuthority(s, e) {
+		return ""
+	}
+	if !opts.preNormalized {
+		normalizeIncomingObservedEntry(s, e)
+	}
 	if e.Clock == "" {
 		e.Clock = entry.ClockOf(e)
 	}
+	isHistory := allHistoryEvidenceRows(e.Evidence)
 	id := EntryID(e.Facet, e.Grain, e.Text, e.Person)
 	diagnosticKey := entry.ToolErrorKey(e)
 	if diagnosticKey != "" {
 		id = "t-" + diagnosticKey
+	}
+	if opts.pinnedTargetID != "" && !opts.pinnedViaOverlapTwin {
+		id = opts.pinnedTargetID
 	}
 	// Check un-drained LiveDelta tombstones BEFORE creating or incrementing an entry so
 	// concurrent mark_wrong events arriving while Daily/Weekly runs never get resurrected.
 	if c.wrongLineageBlocks(e, id, checkLiveDelta) {
 		return ""
 	}
-	now := c.stamp()
-	day := ""
-	if len(e.Evidence) > 0 {
-		day = e.Evidence[0].Day
+	now := opts.stampOverride
+	if now == "" {
+		now = c.stamp()
+	}
+	minDay, maxDay := evidenceDaySpan(e.Evidence)
+	day := maxDay
+	if opts.pinnedTargetID != "" && opts.pinnedViaOverlapTwin {
+		old := s.Entries[opts.pinnedTargetID]
+		if old != nil {
+			if isHistory && isProtectedHistoryTarget(old) {
+				return ""
+			}
+			if c.wrongLineageBlocks(old, old.ID, checkLiveDelta) {
+				return ""
+			}
+			old = c.mutateEntry(old.ID)
+			patch := c.mergeSightingDeltaForModeWithOpts(old, e, day, false, run, opts)
+			old.Updated = now
+			c.commitPatchAt(entry.EvObserve, old, "", "again (overlapping part)", run, now, patch)
+			c.recordObservedForClaimsReread(old.ID, e.Evidence)
+			return old.ID
+		}
 	}
 	old := s.Entries[id]
 	if old == nil && c.St.HasColdTier() && !c.St.ColdLoaded() {
 		if coldOld, ok, err := c.St.LookupColdOnly(id); err == nil && ok && coldOld != nil {
+			if isHistory && isProtectedHistoryTarget(coldOld) {
+				return ""
+			}
 			if coldOld.Deleted || (!coldOld.Live() && !isExpiredRetired(coldOld)) {
 				return ""
 			}
@@ -359,6 +448,9 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 		}
 	}
 	if old != nil {
+		if isHistory && isProtectedHistoryTarget(old) {
+			return ""
+		}
 		if old.Deleted || !old.Live() {
 			if isExpiredRetired(old) && !c.wrongLineageBlocks(old, id, checkLiveDelta) {
 				old = c.mutateEntry(id)
@@ -377,10 +469,13 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 		return id
 	}
 	var twin *entry.Entry
-	if diagnosticKey == "" {
+	if diagnosticKey == "" && opts.pinnedTargetID == "" {
 		twin = overlapTwin(s, e)
 	}
 	if old := twin; old != nil {
+		if isHistory && isProtectedHistoryTarget(old) {
+			return ""
+		}
 		if c.wrongLineageBlocks(old, old.ID, checkLiveDelta) {
 			return ""
 		}
@@ -392,38 +487,53 @@ func (c *Curator) observePrimaryWithClaimsLocked(e *entry.Entry, run string, che
 		c.recordObservedForClaimsReread(old.ID, e.Evidence)
 		return old.ID
 	}
-	e.ID = id
-	if e.Status == entry.Stable && s.NeedsCorroboration(e, len(HistoryFreeOccurrences(e))) {
-		e.Status = entry.Candidate
-	}
-	if e.Status == "" {
-		e.Status = entry.Candidate
-		// Only T0 user-sovereign origins (SelfReport / FromOnboarding) start Stable; S6 assistant_note starts Candidate.
-		if e.Origin == entry.SelfReport || e.Origin == entry.FromOnboarding {
-			e.Status = entry.Stable
-		}
-	}
-	if e.First == "" {
-		e.First, e.Last = day, day
-	}
-	if e.Count == 0 {
-		e.Count = 1
-	}
-	if e.Facet == entry.World && e.Predicate != "" && e.ValidFrom == "" {
-		e.ValidFrom = e.First // a relation holds from when it was first seen until newer evidence says otherwise
-	}
-	e.Scopes, e.ScopeDefaulted = accumulateScopesForMode(c.applicabilityMergeMode(), ScopeParty{}, scopePartyOfInState(c.St.S, e))
-	rawObs := initNewEntryClaimsWithOpts(e, opts)
+	rawObs := initNewObservedEntryCore(c, s, e, id, minDay, maxDay, isHistory, now, c.applicabilityMergeMode(), opts)
 	if c.fastObsSink != nil && len(rawObs) > 0 {
 		c.fastObsSink[id] = append(c.fastObsSink[id], rawObs...)
 	}
-	entry.AccumulateObservedProvenance(e, e.Evidence, c.quoteHintLookup())
-	recountOwn(e)
-	e.Updated = now
 	c.putNewEntry(e)
 	c.commitFullAt(entry.EvObserve, e, "", "", run, now)
 	c.recordObservedForClaimsReread(id, e.Evidence)
 	return id
+}
+
+// initNewObservedEntryCore initializes a brand-new observed entry (status, count,
+// date span, valid_from, scopes, Claims, observed provenance, recount, Updated).
+// Shared by Curator.Observe and ObserveHistoryLockedWithPreStage so pre-staged
+// snapshots are field-for-field equivalent to the live commit (P1-2).
+func initNewObservedEntryCore(c *Curator, s *store.State, e *entry.Entry, id, minDay, maxDay string, isHistory bool, now, mergeMode string, opts claimObserveOpts) []entry.ClaimObs {
+	e.ID = id
+	if isHistory {
+		// History invariants: newly observed all-history entries stay Candidate with Count=0.
+		e.Status = entry.Candidate
+		e.Count = 0
+	} else {
+		if e.Status == entry.Stable && s.NeedsCorroboration(e, len(HistoryFreeOccurrences(e))) {
+			e.Status = entry.Candidate
+		}
+		if e.Status == "" {
+			e.Status = entry.Candidate
+			// Only T0 user-sovereign origins (SelfReport / FromOnboarding) start Stable; S6 assistant_note starts Candidate.
+			if e.Origin == entry.SelfReport || e.Origin == entry.FromOnboarding {
+				e.Status = entry.Stable
+			}
+		}
+		if e.Count == 0 {
+			e.Count = 1
+		}
+	}
+	if e.First == "" {
+		e.First, e.Last = minDay, maxDay
+	}
+	if e.Facet == entry.World && e.Predicate != "" && e.ValidFrom == "" {
+		e.ValidFrom = e.First // a relation holds from when it was first seen until newer evidence says otherwise
+	}
+	e.Scopes, e.ScopeDefaulted = accumulateScopesForMode(mergeMode, ScopeParty{}, scopePartyOfInState(s, e))
+	rawObs := initNewEntryClaimsWithOpts(e, opts)
+	entry.AccumulateObservedProvenance(e, s.EntryEvidence(e), c.quoteHintLookup())
+	recountOwn(e)
+	e.Updated = now
+	return rawObs
 }
 
 // mergeSightingDelta applies mergeSighting (and optional scope union) to old and returns the minimal v2 EventPatch.
@@ -457,7 +567,19 @@ func mergeSightingDeltaCoreWithOpts(c *Curator, old, e *entry.Entry, day string,
 		if c != nil {
 			reread = c.claimsReread
 		}
-		claimsBase, claimsFroze, claimsSkip = prepareHostClaimsForMutation(old, reread)
+		// H07: when merging history-era evidence onto an entry that already carries
+		// Claims, preserve Rejected state and never re-bless previously unreadable or
+		// mismatched Claims by refreshing Seen.
+		if allHistoryEvidenceRows(e.Evidence) && old.Claims != nil {
+			if old.Claims.Rejected() {
+				claimsSkip = true
+			} else if ok, _ := old.Claims.ReadableFor(old.Evidence); !ok {
+				claimsSkip = true
+			}
+		}
+		if !claimsSkip {
+			claimsBase, claimsFroze, claimsSkip = prepareHostClaimsForMutation(old, reread)
+		}
 	}
 	prevEvLen := len(old.Evidence)
 	prevFirst, prevLast := old.First, old.Last
@@ -473,15 +595,17 @@ func mergeSightingDeltaCoreWithOpts(c *Curator, old, e *entry.Entry, day string,
 	prevEv := slices.Clone(old.Evidence)
 	var deltaEv []entry.Evidence
 	if opts.deltaOnly && !opts.hasExplicitObs {
-		prevLines := make(map[string]bool, len(prevEv))
+		prevEra := make(map[string]string, len(prevEv))
 		for _, row := range prevEv {
-			prevLines[fmt.Sprintf("%s@%s#%d#%d", row.Ref, row.Day, row.N, row.Seq)] = true
+			k := fmt.Sprintf("%s@%s#%d#%d", row.Ref, row.Day, row.N, row.Seq)
+			prevEra[k] = row.Era
 		}
 		deltaEv = []entry.Evidence{}
 		for _, row := range e.Evidence {
 			k := fmt.Sprintf("%s@%s#%d#%d", row.Ref, row.Day, row.N, row.Seq)
-			if !prevLines[k] {
-				prevLines[k] = true
+			oldEra, exists := prevEra[k]
+			if !exists || (oldEra == entry.EraHistory && row.Era != entry.EraHistory) {
+				prevEra[k] = row.Era
 				deltaEv = append(deltaEv, row)
 			}
 		}
@@ -590,21 +714,31 @@ func (c *Curator) quoteHintLookup() entry.SessionHintLookup {
 }
 
 // mergeSighting adds a new sighting's evidence and count (one per session and day).
+// When a live sighting arrives at the exact (Ref, Day, N, Seq) coordinate of an
+// existing EraHistory row, live identity takes precedence: the history row is
+// upgraded in-place to the live row and counts as a fresh live sighting (P0-1)
+// so history-purge can never delete a live-confirmed entry.
 func mergeSighting(old, e *entry.Entry, day string, hints entry.SessionHintLookup) {
-	seen := map[string]bool{}
-	lines := map[string]bool{}
-	for _, ev := range old.Evidence {
-		seen[ev.Ref+"@"+ev.Day] = true
-		lines[fmt.Sprintf("%s@%s#%d#%d", ev.Ref, ev.Day, ev.N, ev.Seq)] = true
+	liveSeen := map[string]bool{}
+	lineIdx := map[string]int{}
+	for i, ev := range old.Evidence {
+		if ev.Era != entry.EraHistory {
+			liveSeen[ev.Ref+"@"+ev.Day] = true
+		}
+		lineIdx[fmt.Sprintf("%s@%s#%d#%d", ev.Ref, ev.Day, ev.N, ev.Seq)] = i
 	}
 	fresh := false
 	for _, ev := range e.Evidence {
-		if !seen[ev.Ref+"@"+ev.Day] {
+		if ev.Era != entry.EraHistory && !liveSeen[ev.Ref+"@"+ev.Day] {
 			fresh = true
+			liveSeen[ev.Ref+"@"+ev.Day] = true
 		}
-		if k := fmt.Sprintf("%s@%s#%d#%d", ev.Ref, ev.Day, ev.N, ev.Seq); !lines[k] {
-			lines[k] = true
+		k := fmt.Sprintf("%s@%s#%d#%d", ev.Ref, ev.Day, ev.N, ev.Seq)
+		if idx, exists := lineIdx[k]; !exists {
+			lineIdx[k] = len(old.Evidence)
 			old.Evidence = append(old.Evidence, ev)
+		} else if old.Evidence[idx].Era == entry.EraHistory && ev.Era != entry.EraHistory {
+			old.Evidence[idx] = ev
 		}
 	}
 	// Persist ObservedSceneTypes and ObservedUserWeeks monotonically BEFORE trimEvidence(maxEvidence=60)
@@ -629,21 +763,68 @@ func mergeSighting(old, e *entry.Entry, day string, hints entry.SessionHintLooku
 	if fresh {
 		old.Count++
 	}
-	if day != "" && (old.Last == "" || day > old.Last) {
-		old.Last = day
+	minEvDay, maxEvDay := evidenceDaySpan(e.Evidence)
+	if day != "" {
+		if maxEvDay == "" || day > maxEvDay {
+			maxEvDay = day
+		}
+		if minEvDay == "" || day < minEvDay {
+			minEvDay = day
+		}
 	}
-	if day != "" && (old.First == "" || day < old.First) {
-		old.First = day
+	if maxEvDay != "" && (old.Last == "" || maxEvDay > old.Last) {
+		old.Last = maxEvDay
+	}
+	if minEvDay != "" && (old.First == "" || minEvDay < old.First) {
+		old.First = minEvDay
 	}
 	recountOwn(old)
 }
 
-// trimEvidence keeps the newest maxEvidence lines (Count remembers the sightings whose lines went).
+// trimEvidence keeps up to maxEvidence lines (Count remembers sightings whose lines went).
+// Live (non-history) evidence rows are NEVER evicted by EraHistory rows so historical
+// backfill can never turn a mixed-era live entry into an all-history entry that
+// history-purge would delete.
 func trimEvidence(ev []entry.Evidence) []entry.Evidence {
 	if len(ev) <= maxEvidence {
 		return ev
 	}
-	return slices.Clone(ev[len(ev)-maxEvidence:])
+	var liveIdx, histIdx []int
+	for i := range ev {
+		if ev[i].Era == entry.EraHistory {
+			histIdx = append(histIdx, i)
+		} else {
+			liveIdx = append(liveIdx, i)
+		}
+	}
+	if len(liveIdx) == 0 || len(histIdx) == 0 {
+		return slices.Clone(ev[len(ev)-maxEvidence:])
+	}
+	keep := make([]bool, len(ev))
+	keepLive := liveIdx
+	if len(keepLive) > maxEvidence {
+		keepLive = keepLive[len(keepLive)-maxEvidence:]
+	}
+	for _, idx := range keepLive {
+		keep[idx] = true
+	}
+	rem := maxEvidence - len(keepLive)
+	if rem > 0 {
+		keepHist := histIdx
+		if len(keepHist) > rem {
+			keepHist = keepHist[len(keepHist)-rem:]
+		}
+		for _, idx := range keepHist {
+			keep[idx] = true
+		}
+	}
+	out := make([]entry.Evidence, 0, maxEvidence)
+	for i := range ev {
+		if keep[i] {
+			out = append(out, ev[i])
+		}
+	}
+	return out
 }
 
 // occurrences are the distinct (unit, day) of an entry's own evidence.

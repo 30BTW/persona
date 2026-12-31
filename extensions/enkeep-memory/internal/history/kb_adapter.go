@@ -65,6 +65,7 @@ func (a *KBSourceAdapter) GetChatMeta(ctx context.Context, chatID string) (KBMet
 		Kind:     meta.Kind,
 		Source:   meta.Source,
 		SourceID: meta.SourceID,
+		Space:    meta.Space,
 		People:   append([]string(nil), meta.People...),
 		Projects: append([]string(nil), meta.Projects...),
 		Tags:     append([]string(nil), meta.Tags...),

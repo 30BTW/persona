@@ -801,3 +801,16 @@ type TypeDef struct {
 	Seen    int    `json:"seen"`
 	Renamed string `json:"renamed,omitempty"` // the user renamed or merged it into this one
 }
+
+// RedactSecretQuotes applies redact to any inline evidence quote matching
+// isSecret on a newly constructed or hydrated Entry.
+func (e *Entry) RedactSecretQuotes(isSecret func(string) bool, redact func(string) string) {
+	if e == nil || isSecret == nil || redact == nil {
+		return
+	}
+	for i := range e.Evidence {
+		if e.Evidence[i].Quote != "" && isSecret(e.Evidence[i].Quote) {
+			e.Evidence[i].Quote = redact(e.Evidence[i].Quote)
+		}
+	}
+}

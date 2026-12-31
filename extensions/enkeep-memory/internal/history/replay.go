@@ -45,32 +45,121 @@ func VerifiedQuoteDigest(line int, quote string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func collectVerifiedQuoteDigests(p *UnitProjection, lineBody map[int]string) []string {
-	if p == nil || len(lineBody) == 0 {
-		return nil
+// VerifiedQuoteDigestForDay returns the SHA-256 hex fingerprint of one verified
+// (day, lineNumber, segmentedCanonicalQuote) citation pair for cross-day evidence
+// rows whose day differs from the archive row's primary day.
+func VerifiedQuoteDigestForDay(day string, line int, quote string) string {
+	day = strings.TrimSpace(day)
+	segs := norm.CanonicalSegments(quote)
+	if day == "" || line <= 0 || len(segs) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	_, _ = h.Write([]byte(day))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(strconv.Itoa(line)))
+	for _, seg := range segs {
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(seg))
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func sourceLineKey(day string, line int) string {
+	return strings.TrimSpace(day) + "#" + strconv.Itoa(line)
+}
+
+// collectVerifiedQuoteDigests hashes verified (day, line, quote) pairs across
+// single-day and cross-day evidence rows of freshly projected entries, and
+// optionally populates sourceLineWho ("YYYY-MM-DD#N" -> who) for cross-day rows.
+func collectVerifiedQuoteDigests(p *UnitProjection, primaryDay string, dayBodies map[string]map[int]string, dayLineWho map[string]map[int]string) ([]string, map[string]string) {
+	if p == nil || len(dayBodies) == 0 {
+		return nil, nil
 	}
 	seen := make(map[string]bool)
 	var out []string
+	var sourceWho map[string]string
 	for _, e := range p.Entries {
 		if e == nil {
 			continue
 		}
 		for _, ev := range e.Evidence {
-			body, ok := lineBody[ev.N]
+			evDay := strings.TrimSpace(ev.Day)
+			if evDay == "" {
+				evDay = primaryDay
+			}
+			bodies := dayBodies[evDay]
+			if len(bodies) == 0 {
+				continue
+			}
+			body, ok := bodies[ev.N]
 			if !ok {
 				continue
 			}
 			if hit, _ := norm.Match(ev.Quote, body); !hit {
 				continue
 			}
-			if d := VerifiedQuoteDigest(ev.N, ev.Quote); d != "" && !seen[d] {
+			var d string
+			if evDay == primaryDay {
+				d = VerifiedQuoteDigest(ev.N, ev.Quote)
+			} else {
+				d = VerifiedQuoteDigestForDay(evDay, ev.N, ev.Quote)
+				if whoMap := dayLineWho[evDay]; whoMap != nil {
+					if who, hasWho := whoMap[ev.N]; hasWho {
+						if sourceWho == nil {
+							sourceWho = make(map[string]string)
+						}
+						sourceWho[sourceLineKey(evDay, ev.N)] = who
+					}
+				}
+			}
+			if d != "" && !seen[d] {
 				seen[d] = true
 				out = append(out, d)
 			}
 		}
 	}
 	sort.Strings(out)
-	return out
+	return out, sourceWho
+}
+
+// restoreVerifiedProjection reconstructs a UnitProjection from a daily-pipeline
+// archived RawEntry (PipelineVersion != ""), preserving exact curate.EntryIDs,
+// Era=history/Candidate/Count=0 invariants, cross-day evidence, and Supply-added
+// evidence without re-running lenient projection over raw rejected items.
+func restoreVerifiedProjection(item QueueItem, raw RawEntry, nowRFC string) *UnitProjection {
+	p := &UnitProjection{
+		Item:             item,
+		AsOf:             asOfDay(nowRFC),
+		RawAnswer:        raw.Text,
+		AnswerBytes:      len(raw.Text),
+		NonRealFiltered:  raw.NonRealFiltered,
+		ViaDailyPipeline: true,
+		Entries:          make([]*entry.Entry, 0, len(raw.VerifiedEntries)),
+	}
+	if parsed, err := parseContractAnswer(raw.Text); err == nil {
+		p.Observations = parsed.TotalObservations
+		p.Facts = parsed.TotalFacts
+		if p.NonRealFiltered == 0 {
+			for _, o := range parsed.Observations {
+				if settle.IsNonRealContext(o.Ctx) {
+					p.NonRealFiltered++
+				}
+			}
+			for _, f := range parsed.Facts {
+				if settle.IsNonRealContext(f.Ctx) {
+					p.NonRealFiltered++
+				}
+			}
+		}
+	}
+	for _, ve := range raw.VerifiedEntries {
+		if ve == nil {
+			continue
+		}
+		p.Entries = append(p.Entries, ve.CloneAsHistoryCandidate())
+	}
+	return p
 }
 
 // ReplayOptions controls one month replay.
@@ -143,6 +232,11 @@ func doneRecordMatchesArchive(rec ExtractDoneRecord, e RawEntry, month string) b
 		return false
 	}
 	if rec.Key != "" && rec.Key != QueueKey(rec.Chat, rec.Day, rec.Fingerprint) {
+		return false
+	}
+	// R4-P0-1: when extract-done binds an exact ArchiveDigest, strictly require
+	// the selected RawEntry to match that digest (never vouch for another version).
+	if rec.ArchiveDigest != "" && ArchiveDigest(e) != rec.ArchiveDigest {
 		return false
 	}
 	return true
@@ -241,10 +335,11 @@ func ReplayArchiveMonth(ctx context.Context, hs *Store, month string, opts Repla
 			recCopy = &rc
 		}
 		var (
-			lineBody   map[int]string
-			kbVerified bool
-			kbMetaPtr  *KBMeta
-			kbDayPtr   *KBDay
+			lineBody     map[int]string
+			kbVerified   bool
+			kbMetaPtr    *KBMeta
+			kbDayPtr     *KBDay
+			sourceKBDays map[string]*KBDay
 		)
 		if opts.KB != nil && item.Chat != "" && item.Day != "" {
 			if day, derr := opts.KB.ReadDay(ctx, item.Chat, item.Day); derr == nil {
@@ -265,15 +360,110 @@ func ReplayArchiveMonth(ctx context.Context, hs *Store, month string, opts Repla
 					}
 					kbVerified = true
 				}
+				allSourceDays := e.SourceDays
+				if hasRec && len(rec.SourceDays) > 0 {
+					allSourceDays = append(append([]string(nil), e.SourceDays...), rec.SourceDays...)
+				}
+				sourceDayFPs := make(map[string]string, len(e.SourceDayFingerprints))
+				if hasRec {
+					for k, v := range rec.SourceDayFingerprints {
+						sourceDayFPs[k] = v
+					}
+				}
+				for k, v := range e.SourceDayFingerprints {
+					sourceDayFPs[k] = v
+				}
+				if len(allSourceDays) > 0 {
+					sourceKBDays = make(map[string]*KBDay, len(allSourceDays))
+					sourceKBDays[item.Day] = kbDayPtr
+					for _, sd := range allSourceDays {
+						sd = strings.TrimSpace(sd)
+						if sd == "" || sd == item.Day {
+							continue
+						}
+						if _, already := sourceKBDays[sd]; already {
+							continue
+						}
+						sday, sderr := opts.KB.ReadDay(ctx, item.Chat, sd)
+						if sderr != nil {
+							// P0-2: missing/unreadable contributing day invalidates
+							// KB verification so privacy policy changes fail closed.
+							kbVerified = false
+							continue
+						}
+						// P0-2: verify extraction-time content fingerprint for every
+						// extra contributing day so edited source days cannot bypass
+						// newly added privacy rules on replay.
+						wantFP := strings.TrimSpace(sourceDayFPs[sd])
+						gotSrcFP := FingerprintDay(item.Chat, sd, CanonicalDayLines(sday.Messages), time.Time{}).Fingerprint
+						if wantFP == "" || gotSrcFP != wantFP {
+							kbVerified = false
+						}
+						sdayCopy := sday
+						sourceKBDays[sd] = &sdayCopy
+					}
+				}
 			}
 		}
-		p, perr := ProjectUnitWithOptions(item, e.Text, nowRFC, ProjectOptions{
-			PromptVersion:           promptVersion,
-			LineWho:                 e.LineWho,
-			LineSpeaker:             e.LineSpeaker,
-			LineBody:                lineBody,
-			VerifyObservationQuotes: kbVerified,
-		})
+		var (
+			p    *UnitProjection
+			perr error
+		)
+		if e.PipelineVersion != "" {
+			// New daily-pipeline archive: restore exact verified entries (curate.EntryID,
+			// cross-day + Supply evidence) without re-admitting rejected raw items.
+			p = restoreVerifiedProjection(item, e, nowRFC)
+			if kbVerified {
+				// Re-verify every restored evidence quote against KB line bodies
+				// (covering all contributing SourceDays when present).
+				bodiesByDay := map[string]map[int]string{item.Day: lineBody}
+				for sd, sday := range sourceKBDays {
+					if sd == item.Day || sday == nil {
+						continue
+					}
+					bm := make(map[int]string, len(sday.Messages))
+					for _, m := range sday.Messages {
+						bm[m.N] = norm.Parse(m.N, m.Text).Body
+					}
+					bodiesByDay[sd] = bm
+				}
+				kept := make([]*entry.Entry, 0, len(p.Entries))
+				for _, ent := range p.Entries {
+					if ent == nil || len(ent.Evidence) == 0 {
+						continue
+					}
+					allOK := true
+					for _, ev := range ent.Evidence {
+						evDay := strings.TrimSpace(ev.Day)
+						if evDay == "" {
+							evDay = item.Day
+						}
+						bm := bodiesByDay[evDay]
+						body, ok := bm[ev.N]
+						if !ok {
+							allOK = false
+							break
+						}
+						if hit, _ := norm.Match(ev.Quote, body); !hit {
+							allOK = false
+							break
+						}
+					}
+					if allOK {
+						kept = append(kept, ent)
+					}
+				}
+				p.Entries = kept
+			}
+		} else {
+			p, perr = ProjectUnitWithOptions(item, e.Text, nowRFC, ProjectOptions{
+				PromptVersion:           promptVersion,
+				LineWho:                 e.LineWho,
+				LineSpeaker:             e.LineSpeaker,
+				LineBody:                lineBody,
+				VerifyObservationQuotes: kbVerified,
+			})
+		}
 		if p != nil {
 			rawCopy := e
 			p.ArchivedRaw = &rawCopy
@@ -282,15 +472,35 @@ func ReplayArchiveMonth(ctx context.Context, hs *Store, month string, opts Repla
 			p.KBVerified = kbVerified
 			p.KBMeta = kbMetaPtr
 			p.KBDay = kbDayPtr
+			p.SourceKBDays = sourceKBDays
 		}
 		return p, identityVerified, kbVerified, perr
 	}
 
 	asOf := asOfDay(opts.AsOf)
 	for _, g := range groups {
-		chosen, err := selectLastValidRawEntry(g.records)
-		if err != nil {
-			return rep, err
+		var chosen RawEntry
+		var err error
+		// R3-P0-1 & R4-P0-1: when extract-done binds this key to a specific
+		// ArchiveDigest, strictly require that exact committed revision. If it
+		// is missing from the monthly archive, refuse to fall back to another
+		// uncommitted/different RawEntry under the same ArchiveKey. Only legacy
+		// records with ArchiveDigest == "" use the last-valid compatibility path.
+		if len(g.records) > 0 {
+			if rec, hasRec := doneByArchiveKey[g.records[0].Key]; hasRec && rec.ArchiveDigest != "" {
+				matched, ok := selectRawEntryByDigest(g.records, rec.ArchiveDigest)
+				if !ok {
+					rep.SkippedUnverifiedIdentityUnits++
+					continue
+				}
+				chosen = matched
+			}
+		}
+		if chosen.Key == "" {
+			chosen, err = selectLastValidRawEntry(g.records)
+			if err != nil {
+				return rep, err
+			}
 		}
 		p, verifiedID, kbVerified, perr := projectRaw(chosen)
 		if perr != nil {
@@ -301,42 +511,13 @@ func ReplayArchiveMonth(ctx context.Context, hs *Store, month string, opts Repla
 			continue
 		}
 		if opts.RequireVerifiedCitations && p != nil {
-			var verifiedSet map[string]bool
-			if len(chosen.VerifiedQuotes) > 0 {
-				verifiedSet = make(map[string]bool, len(chosen.VerifiedQuotes))
-				for _, h := range chosen.VerifiedQuotes {
-					verifiedSet[h] = true
-				}
-			}
 			kept := make([]*entry.Entry, 0, len(p.Entries))
 			for _, ent := range p.Entries {
 				if ent == nil || len(ent.Evidence) == 0 {
 					rep.SkippedNoEvidence++
 					continue
 				}
-				if chosen.LineWho == nil || (!kbVerified && len(verifiedSet) == 0) {
-					rep.SkippedUnverifiedCitation++
-					continue
-				}
-				citOK := true
-				for _, ev := range ent.Evidence {
-					if ev.N <= 0 || strings.TrimSpace(ev.Quote) == "" {
-						citOK = false
-						break
-					}
-					if _, hasLine := chosen.LineWho[ev.N]; !hasLine {
-						citOK = false
-						break
-					}
-					if !kbVerified {
-						dig := VerifiedQuoteDigest(ev.N, ev.Quote)
-						if dig == "" || !verifiedSet[dig] {
-							citOK = false
-							break
-						}
-					}
-				}
-				if !citOK {
+				if !EntryCitationsVerified(ent, &chosen, kbVerified) {
 					rep.SkippedUnverifiedCitation++
 					continue
 				}
@@ -381,8 +562,9 @@ func FilterVerifiedReplayEntries(p *UnitProjection) (kept []*entry.Entry, skippe
 }
 
 // EntryCitationsVerified checks whether every evidence row on ent is backed by
-// verified LineWho plus either zero-model KB line-body verification or an
-// extraction-time VerifiedQuotes digest on raw.
+// verified LineWho (or SourceLineWho for cross-day evidence) plus either
+// zero-model KB line-body verification or an extraction-time VerifiedQuotes
+// digest on raw.
 func EntryCitationsVerified(ent *entry.Entry, raw *RawEntry, kbVerified bool) bool {
 	if ent == nil || len(ent.Evidence) == 0 || raw == nil || raw.LineWho == nil {
 		return false
@@ -401,17 +583,51 @@ func EntryCitationsVerified(ent *entry.Entry, raw *RawEntry, kbVerified bool) bo
 		if ev.N <= 0 || strings.TrimSpace(ev.Quote) == "" {
 			return false
 		}
-		if _, hasLine := raw.LineWho[ev.N]; !hasLine {
-			return false
+		evDay := strings.TrimSpace(ev.Day)
+		crossDay := evDay != "" && raw.Day != "" && evDay != raw.Day
+		if crossDay {
+			if raw.SourceLineWho == nil {
+				return false
+			}
+			if _, hasLine := raw.SourceLineWho[sourceLineKey(evDay, ev.N)]; !hasLine {
+				return false
+			}
+		} else {
+			if _, hasLine := raw.LineWho[ev.N]; !hasLine {
+				return false
+			}
 		}
 		if !kbVerified {
-			dig := VerifiedQuoteDigest(ev.N, ev.Quote)
+			var dig string
+			if crossDay {
+				dig = VerifiedQuoteDigestForDay(evDay, ev.N, ev.Quote)
+			} else {
+				dig = VerifiedQuoteDigest(ev.N, ev.Quote)
+			}
 			if dig == "" || !verifiedSet[dig] {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// selectRawEntryByDigest scans archived records for a single key in reverse
+// append order and returns the last parseable record whose ArchiveDigest
+// matches wantDigest (R3-P0-1).
+func selectRawEntryByDigest(records []RawEntry, wantDigest string) (RawEntry, bool) {
+	wantDigest = strings.TrimSpace(wantDigest)
+	if wantDigest == "" {
+		return RawEntry{}, false
+	}
+	for i := len(records) - 1; i >= 0; i-- {
+		if ArchiveDigest(records[i]) == wantDigest {
+			if _, err := parseContractAnswer(records[i].Text); err == nil {
+				return records[i], true
+			}
+		}
+	}
+	return RawEntry{}, false
 }
 
 // selectLastValidRawEntry scans archived records for a single key in reverse

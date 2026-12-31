@@ -68,8 +68,67 @@ type Window struct {
 	// a line spelling them out. Not the projects the knowledge base files the unit under: that a chat is filed under a
 	// project does not make every line in it about that project.
 	Names []string
+	// LineDay maps a window-local (composite) line number N to its original YYYY-MM-DD day
+	// when one window packs multiple consecutive days of a single chat. Absent or empty
+	// entries fall back to Window.Day (the exact 1-day special case).
+	LineDay map[int]string
+	// LineOrigN maps a window-local (composite) line number N to its original day-local line
+	// number when one window packs multiple consecutive days of a single chat. Absent or
+	// non-positive entries fall back to N (the exact 1-day special case).
+	LineOrigN map[int]int
 	// Missing is the detail the last Supply found in no line (for the rejection log).
 	Missing string
+}
+
+// DayOf returns the calendar day associated with window-local line number n,
+// falling back to w.Day for single-day windows.
+func (w *Window) DayOf(n int) string {
+	if w != nil && len(w.LineDay) > 0 {
+		if d := w.LineDay[n]; d != "" {
+			return d
+		}
+	}
+	if w == nil {
+		return ""
+	}
+	return w.Day
+}
+
+// OrigNOf returns the original day-local line number associated with window-local
+// line number n, falling back to n for single-day windows.
+func (w *Window) OrigNOf(n int) int {
+	if w != nil && len(w.LineOrigN) > 0 {
+		if orig := w.LineOrigN[n]; orig > 0 {
+			return orig
+		}
+	}
+	return n
+}
+
+// LineFor resolves an anchored store.Evidence back to its window-local line number
+// and norm.Line. Single-day windows (LineDay and LineOrigN unset) take a direct O(1)
+// lookup by e.N; multi-day composite windows match both Day and original line number.
+func (w *Window) LineFor(e store.Evidence) (int, norm.Line, bool) {
+	if w == nil {
+		return 0, norm.Line{}, false
+	}
+	if len(w.LineDay) == 0 && len(w.LineOrigN) == 0 {
+		l, ok := w.All[e.N]
+		return e.N, l, ok
+	}
+	wantDay := e.Day
+	if wantDay == "" {
+		wantDay = w.Day
+	}
+	if l, ok := w.All[e.N]; ok && w.DayOf(e.N) == wantDay && w.OrigNOf(e.N) == e.N {
+		return e.N, l, true
+	}
+	for n, l := range w.All {
+		if w.DayOf(n) == wantDay && w.OrigNOf(n) == e.N {
+			return n, l, true
+		}
+	}
+	return 0, norm.Line{}, false
 }
 
 // OwnerSpoke says whether the owner wrote in the window.
@@ -161,7 +220,7 @@ func (w *Window) Evidence(evs []schema.Evidence) (out []store.Evidence, reject s
 		if w.isBot(l) {
 			flags = addFlag(flags, FromBot)
 		}
-		out = append(out, store.Evidence{Chat: w.Chat, Day: w.Day, N: e.N, Speaker: l.Speaker, Role: voice.Role(l, w.Kind), Quote: quote})
+		out = append(out, store.Evidence{Chat: w.Chat, Day: w.DayOf(e.N), N: w.OrigNOf(e.N), Speaker: l.Speaker, Role: voice.Role(l, w.Kind), Quote: quote})
 	}
 	return out, "", flags
 }
@@ -207,7 +266,7 @@ func (w *Window) Assertion(a schema.Assertion, sNames, oNames []string, sIsPerso
 	}
 	named := func(names []string) bool {
 		for _, e := range ev {
-			l := w.All[e.N]
+			_, l, _ := w.LineFor(e)
 			for _, n := range names {
 				if w.IsOwner(n) || voice.Generic(n) {
 					// The owner is named by speaking or by an @-mention / real name, never by a generic word in
@@ -230,7 +289,7 @@ func (w *Window) Assertion(a schema.Assertion, sNames, oNames []string, sIsPerso
 	if slices.Contains(SpeakerBound, a.P) && sIsPerson {
 		bySubject := false
 		for _, e := range ev {
-			l := w.All[e.N]
+			_, l, _ := w.LineFor(e)
 			for _, n := range sNames {
 				if norm.Q(l.Speaker) == norm.Q(n) || (w.IsOwner(n) && l.Speaker == norm.Me) {
 					bySubject = true
@@ -280,27 +339,52 @@ var (
 // relative day) in the cited lines. Processing time must never become event time.
 func (w *Window) datesOff(claim, when string, ev []store.Evidence) bool {
 	var text strings.Builder
+	var evDays []string
+	var relDays []string
 	for _, e := range ev {
-		text.WriteString(w.All[e.N].Body)
+		_, l, _ := w.LineFor(e)
+		text.WriteString(l.Body)
 		text.WriteString("\n")
+		d := e.Day
+		if d == "" {
+			d = w.Day
+		}
+		if d != "" && !slices.Contains(evDays, d) {
+			evDays = append(evDays, d)
+		}
+		if d != "" && relative.MatchString(l.Body) && !slices.Contains(relDays, d) {
+			relDays = append(relDays, d)
+		}
+	}
+	if len(evDays) == 0 && w.Day != "" {
+		evDays = []string{w.Day}
+	}
+	matchesEvDay := func(d string) bool {
+		return slices.Contains(evDays, d)
+	}
+	nearRelDay := func(d string, days int) bool {
+		return slices.ContainsFunc(relDays, func(evDay string) bool { return near(d, evDay, days) })
 	}
 	cited := text.String()
-	if when != "" && when != w.Day {
-		if !anyDate.MatchString(cited) && !relative.MatchString(cited) {
-			return true
+	// H10: when must either equal one of the cited evidence days, appear as an
+	// explicit date in the cited text, or fall near the day of a cited line that
+	// actually contains a relative-time phrase (never borrowing proximity from an
+	// unrelated cited day that has no relative phrase).
+	if when != "" && !matchesEvDay(when) {
+		if !anyDate.MatchString(cited) {
+			if len(relDays) == 0 || !nearRelDay(when, 14) {
+				return true
+			}
 		}
 	}
 	for _, d := range anyDate.FindAllString(claim, -1) {
-		if d == w.Day || strings.Contains(norm.Q(cited), norm.Q(d)) {
+		if matchesEvDay(d) || strings.Contains(norm.Q(cited), norm.Q(d)) {
 			continue
 		}
-		// "next Wednesday" can become a date, but only one near the day it was said.
-		if relative.MatchString(cited) && near(d, w.Day, 14) {
+		// "next Wednesday" can become a date, but only one near the day of the line that said it.
+		if len(relDays) > 0 && nearRelDay(d, 14) {
 			continue
 		}
-		return true
-	}
-	if when != "" && when != w.Day && !anyDate.MatchString(cited) && !near(when, w.Day, 14) {
 		return true
 	}
 	return false

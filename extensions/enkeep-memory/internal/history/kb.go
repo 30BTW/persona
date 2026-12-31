@@ -61,6 +61,7 @@ type KBMeta struct {
 	Kind     string
 	Source   string
 	SourceID string
+	Space    string
 	People   []string
 	Projects []string
 	Tags     []string
