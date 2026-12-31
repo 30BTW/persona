@@ -2,6 +2,7 @@ package configuration
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -12,6 +13,8 @@ import (
 )
 
 const maxNumber = 9007199254740991
+
+var maxNumberLimit = strconv.FormatInt(maxNumber, 10)
 
 // CheckDocument checks a producer's whole snapshot, including the typed defaults
 // and effective values. An older client may display an unknown kind read-only;
@@ -210,18 +213,27 @@ func ValueError(f Field, raw json.RawMessage) string {
 		if f.Number == nil || (token[0] != '-' && (token[0] < '0' || token[0] > '9')) {
 			return "type"
 		}
-		if code := wireNumberError(token, f.Number.Integer); code != "" {
+		dec := parseWireDecimal(token)
+		if code := dec.validate(f.Number.Integer); code != "" {
 			return code
 		}
-		n, err := strconv.ParseFloat(token, 64)
-		if err != nil {
-			return "range"
+		if f.Number.Minimum != nil {
+			minDec, ok := floatBoundDecimal(*f.Number.Minimum)
+			if !ok {
+				return "range"
+			}
+			if cmpWireDecimal(dec, minDec) < 0 {
+				return "minimum"
+			}
 		}
-		if f.Number.Minimum != nil && n < *f.Number.Minimum {
-			return "minimum"
-		}
-		if f.Number.Maximum != nil && n > *f.Number.Maximum {
-			return "maximum"
+		if f.Number.Maximum != nil {
+			maxDec, ok := floatBoundDecimal(*f.Number.Maximum)
+			if !ok {
+				return "range"
+			}
+			if cmpWireDecimal(dec, maxDec) > 0 {
+				return "maximum"
+			}
 		}
 	default:
 		return "unsupported"
@@ -229,11 +241,19 @@ func ValueError(f Field, raw json.RawMessage) string {
 	return ""
 }
 
-// wireNumberError checks the exact portable magnitude and integrality of a
-// valid JSON number. Float64 can round a fractional number onto an integer or
-// onto the portable boundary. Keep the exponent as a count, so even an enormous
-// exponent needs no more storage than its spelling.
-func wireNumberError(token string, integer bool) string {
+// wireDecimal represents a valid JSON number exactly as (-1)^negative * 0.<digits> * 10^point
+// with leading and trailing zeros stripped from digits (empty digits denotes zero).
+type wireDecimal struct {
+	negative bool
+	digits   string
+	point    int64
+}
+
+// parseWireDecimal parses a valid JSON number (or FormatFloat 'e' output) into its
+// normalized decimal form without float64 rounding or unbounded allocations for large
+// exponents.
+func parseWireDecimal(token string) wireDecimal {
+	negative := strings.HasPrefix(token, "-")
 	mantissa := strings.TrimPrefix(token, "-")
 	var exponent int64
 	if i := strings.IndexAny(mantissa, "eE"); i >= 0 {
@@ -245,19 +265,63 @@ func wireNumberError(token string, integer bool) string {
 	whole, fraction, _ := strings.Cut(mantissa, ".")
 	digits := strings.TrimLeft(whole+fraction, "0")
 	if digits == "" {
-		return ""
+		return wireDecimal{}
 	}
 	// Position of the decimal point relative to the first significant digit.
 	point := int64(len(digits)-len(fraction)) + exponent
 	digits = strings.TrimRight(digits, "0")
-	limit := strconv.FormatInt(maxNumber, 10)
-	if point > int64(len(limit)) || (point == int64(len(limit)) && digits > limit) {
+	return wireDecimal{negative: negative, digits: digits, point: point}
+}
+
+func (d wireDecimal) validate(integer bool) string {
+	if d.digits == "" {
+		return ""
+	}
+	if d.point > int64(len(maxNumberLimit)) || (d.point == int64(len(maxNumberLimit)) && d.digits > maxNumberLimit) {
 		return "range"
 	}
-	if integer && point < int64(len(digits)) {
+	if integer && d.point < int64(len(d.digits)) {
 		return "integer"
 	}
 	return ""
+}
+
+func floatBoundDecimal(v float64) (wireDecimal, bool) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return wireDecimal{}, false
+	}
+	return parseWireDecimal(strconv.FormatFloat(v, 'e', -1, 64)), true
+}
+
+func cmpWireDecimal(a, b wireDecimal) int {
+	aZero, bZero := a.digits == "", b.digits == ""
+	switch {
+	case aZero && bZero:
+		return 0
+	case aZero:
+		if b.negative {
+			return 1
+		}
+		return -1
+	case bZero:
+		if a.negative {
+			return -1
+		}
+		return 1
+	case a.negative != b.negative:
+		if a.negative {
+			return -1
+		}
+		return 1
+	}
+	mag := cmp.Compare(a.point, b.point)
+	if mag == 0 {
+		mag = strings.Compare(a.digits, b.digits)
+	}
+	if a.negative {
+		return -mag
+	}
+	return mag
 }
 
 func hasOption(options []Option, value string) bool {

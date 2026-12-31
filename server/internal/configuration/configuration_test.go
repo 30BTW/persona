@@ -3,10 +3,16 @@ package configuration
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
+	"math/big"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 )
 
 func example(t *testing.T) Document {
@@ -156,4 +162,127 @@ func TestNumberChecksWireRangeAndIntegralityBeforeRounding(t *testing.T) {
 			t.Errorf("ValueError(%s, integer=%v) = %q; want %q", tc.raw, tc.integer, code, tc.want)
 		}
 	}
+}
+
+func floatPtr(v float64) *float64 { return &v }
+
+func TestNumberBoundsCompareExactDecimals(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		opts NumberOptions
+		want string
+	}{
+		{"just below integer minimum", "4.9999999999999999", NumberOptions{Minimum: floatPtr(5)}, "minimum"},
+		{"just above integer maximum", "120.000000000000005", NumberOptions{Maximum: floatPtr(120)}, "maximum"},
+		{"just below decimal minimum", "0.0999999999999999999", NumberOptions{Minimum: floatPtr(0.1)}, "minimum"},
+		{"just above decimal maximum", "0.1000000000000000001", NumberOptions{Maximum: floatPtr(0.1)}, "maximum"},
+		{"exact decimal bound match", "0.1", NumberOptions{Minimum: floatPtr(0.1), Maximum: floatPtr(0.1)}, ""},
+		{"tiny positive inside [0,1]", "1e-400", NumberOptions{Minimum: floatPtr(0), Maximum: floatPtr(1)}, ""},
+		{"tiny negative below zero minimum", "-1e-400", NumberOptions{Minimum: floatPtr(0), Maximum: floatPtr(1)}, "minimum"},
+		{"tiny positive above zero maximum", "1e-400", NumberOptions{Maximum: floatPtr(0)}, "maximum"},
+		{"huge negative exponent below zero minimum", "-1e-99999999999999999", NumberOptions{Minimum: floatPtr(0)}, "minimum"},
+		{"huge negative exponent above zero maximum", "1e-99999999999999999", NumberOptions{Maximum: floatPtr(0)}, "maximum"},
+		{"signed zero satisfies [0,0] integer", "-0.0e999999", NumberOptions{Integer: true, Minimum: floatPtr(0), Maximum: floatPtr(0)}, ""},
+		{"non-finite NaN minimum fails closed", "1", NumberOptions{Minimum: floatPtr(math.NaN())}, "range"},
+		{"non-finite +Inf maximum fails closed", "1", NumberOptions{Maximum: floatPtr(math.Inf(1))}, "range"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := Field{Kind: Number, Number: &tc.opts}
+			if got := ValueError(f, json.RawMessage(tc.raw)); got != tc.want {
+				t.Fatalf("ValueError(%s, %+v) = %q, want %q", tc.raw, tc.opts, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNumberValidationMatchesExactRationalOracle(t *testing.T) {
+	maxRat := big.NewRat(maxNumber, 1)
+	negMaxRat := big.NewRat(-maxNumber, 1)
+	canonicalBoundRat := func(v float64) *big.Rat {
+		r, ok := new(big.Rat).SetString(strconv.FormatFloat(v, 'e', -1, 64))
+		if !ok {
+			t.Fatalf("invalid float64 bound %v", v)
+		}
+		return r
+	}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		integer := rapid.Bool().Draw(rt, "integer")
+		hasMin := rapid.Bool().Draw(rt, "hasMin")
+		hasMax := rapid.Bool().Draw(rt, "hasMax")
+
+		bounds := []float64{-9007199254740991, -120, -5.5, -0.1, 0, 0.1, 5, 10, 120, 9007199254740991}
+		opts := NumberOptions{Integer: integer}
+		var minRat, maxRatBound *big.Rat
+		if hasMin {
+			v := rapid.SampledFrom(bounds).Draw(rt, "min")
+			opts.Minimum = &v
+			minRat = canonicalBoundRat(v)
+		}
+		if hasMax {
+			v := rapid.SampledFrom(bounds).Draw(rt, "max")
+			opts.Maximum = &v
+			maxRatBound = canonicalBoundRat(v)
+		}
+
+		// Generate both arbitrary scientific decimals and near-bound perturbations.
+		var token string
+		switch rapid.IntRange(0, 2).Draw(rt, "kind") {
+		case 0:
+			sign := ""
+			if rapid.Bool().Draw(rt, "neg") {
+				sign = "-"
+			}
+			whole := fmt.Sprintf("%d", rapid.IntRange(0, 999999).Draw(rt, "whole"))
+			frac := ""
+			if rapid.Bool().Draw(rt, "hasFrac") {
+				frac = "." + fmt.Sprintf("%0*d", rapid.IntRange(1, 6).Draw(rt, "fracLen"), rapid.IntRange(0, 999999).Draw(rt, "fracVal"))
+			}
+			exp := ""
+			if rapid.Bool().Draw(rt, "hasExp") {
+				exp = fmt.Sprintf("e%d", rapid.IntRange(-25, 25).Draw(rt, "expVal"))
+			}
+			token = sign + whole + frac + exp
+		case 1:
+			// Near a chosen bound within 10^-20 (below float64 ULP).
+			base := rapid.SampledFrom(bounds).Draw(rt, "anchor")
+			delta := rapid.SampledFrom([]string{"-1e-20", "0", "1e-20", "-1", "1"}).Draw(rt, "delta")
+			baseRat := canonicalBoundRat(base)
+			dRat, _ := new(big.Rat).SetString(delta)
+			sum := new(big.Rat).Add(baseRat, dRat)
+			token = sum.FloatString(20)
+			if rapid.Bool().Draw(rt, "trimZeros") {
+				token = strings.TrimRight(strings.TrimRight(token, "0"), ".")
+			}
+		default:
+			token = rapid.SampledFrom([]string{
+				"0", "-0", "-0.0", "1e-400", "-1e-400",
+				"9007199254740991", "-9007199254740991",
+				"9007199254740991.00000000000000000001",
+				"-9007199254740991.00000000000000000001",
+				"9007199254740992", "-9007199254740992",
+			}).Draw(rt, "edge")
+		}
+
+		rat, ok := new(big.Rat).SetString(token)
+		if !ok {
+			rt.Fatalf("generated invalid decimal %q", token)
+		}
+		want := ""
+		switch {
+		case rat.Cmp(maxRat) > 0 || rat.Cmp(negMaxRat) < 0:
+			want = "range"
+		case integer && !rat.IsInt():
+			want = "integer"
+		case minRat != nil && rat.Cmp(minRat) < 0:
+			want = "minimum"
+		case maxRatBound != nil && rat.Cmp(maxRatBound) > 0:
+			want = "maximum"
+		}
+		got := ValueError(Field{Kind: Number, Number: &opts}, json.RawMessage(token))
+		if got != want {
+			rt.Fatalf("ValueError(%q, %+v) = %q, want %q", token, opts, got, want)
+		}
+	})
 }

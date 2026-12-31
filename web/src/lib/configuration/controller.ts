@@ -86,22 +86,95 @@ function problem(e: unknown): Problem {
 const aborted = (e: unknown) => e instanceof DOMException && e.name === "AbortError";
 const sameList = (a?: string[], b?: string[]) => !!a && !!b && a.length === b.length && a.every((v, i) => v === b[i]);
 
+interface ExactDecimal {
+  negative: boolean;
+  digits: string;
+  point: bigint;
+}
+
+const MAX_NUMBER_LIMIT = String(Number.MAX_SAFE_INTEGER);
+const MAX_NUMBER_LEN = BigInt(MAX_NUMBER_LIMIT.length);
+const MAX_EXPONENT_DIGITS = 10;
+const SATURATED_EXPONENT = 10_000_000_000n;
+const DECIMAL_RE = /^([+-])?(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/;
+
+function parseExactDecimal(token: string): ExactDecimal | null {
+  const m = DECIMAL_RE.exec(token);
+  if (!m) return null;
+  const negative = m[1] === "-";
+  const whole = m[2] ?? "";
+  const fraction = m[3] ?? m[4] ?? "";
+  let exponent = 0n;
+  if (m[5]) {
+    const expNeg = m[5].startsWith("-");
+    const expDigits = m[5].replace(/^[+-]/, "").replace(/^0+/, "");
+    if (expDigits.length > MAX_EXPONENT_DIGITS) {
+      exponent = expNeg ? -SATURATED_EXPONENT : SATURATED_EXPONENT;
+    } else if (expDigits) {
+      exponent = expNeg ? -BigInt(expDigits) : BigInt(expDigits);
+    }
+  }
+  const combined = (whole + fraction).replace(/^0+/, "");
+  if (!combined) return { negative: false, digits: "", point: 0n };
+  const point = BigInt(combined.length - fraction.length) + exponent;
+  const digits = combined.replace(/0+$/, "");
+  return { negative, digits, point };
+}
+
+function compareExactDecimal(a: ExactDecimal, b: ExactDecimal): number {
+  const aZero = a.digits === "";
+  const bZero = b.digits === "";
+  if (aZero && bZero) return 0;
+  if (aZero) return b.negative ? 1 : -1;
+  if (bZero) return a.negative ? -1 : 1;
+  if (a.negative !== b.negative) return a.negative ? -1 : 1;
+  let mag = a.point < b.point ? -1 : a.point > b.point ? 1 : 0;
+  if (mag === 0) mag = a.digits < b.digits ? -1 : a.digits > b.digits ? 1 : 0;
+  return a.negative ? -mag : mag;
+}
+
+function boundToExactDecimal(v: number): ExactDecimal | null {
+  return Number.isFinite(v) ? parseExactDecimal(String(v)) : null;
+}
+
+function outOfPortableRange(d: ExactDecimal): boolean {
+  return d.digits !== "" && (d.point > MAX_NUMBER_LEN || (d.point === MAX_NUMBER_LEN && d.digits > MAX_NUMBER_LIMIT));
+}
+
 /** A typed number as a value: "" or anything that isn't a finite number in the portable range is not one. */
 export function parseNumber(raw: string): number | null {
   const s = raw.trim();
   if (!s) return null;
+  const dec = parseExactDecimal(s);
+  if (!dec || outOfPortableRange(dec)) return null;
   const n = Number(s);
-  return safeNumber(n) ? n : null;
+  return safeNumber(n) ? (Object.is(n, -0) ? 0 : n) : null;
 }
 
 /** What a typed draft means for `field`: its value, or the field code of what is wrong with it. */
 export function draftValue(field: KnownField, raw: string): { value: FieldValue } | { code: string } {
   if (field.kind === "number") {
     const s = raw.trim();
-    const n = s ? Number(s) : Number.NaN;
-    if (!s || Number.isNaN(n)) return { code: "type" };
-    const code = checkValue(field, n);
-    return code ? { code } : { value: n };
+    if (!s) return { code: "type" };
+    const dec = parseExactDecimal(s);
+    if (!dec) return { code: "type" };
+    if (outOfPortableRange(dec)) return { code: "range" };
+    if (dec.digits !== "" && field.number.integer && dec.point < BigInt(dec.digits.length)) {
+      return { code: "integer" };
+    }
+    if (field.number.minimum !== undefined) {
+      const minDec = boundToExactDecimal(field.number.minimum);
+      if (!minDec) return { code: "range" };
+      if (compareExactDecimal(dec, minDec) < 0) return { code: "minimum" };
+    }
+    if (field.number.maximum !== undefined) {
+      const maxDec = boundToExactDecimal(field.number.maximum);
+      if (!maxDec) return { code: "range" };
+      if (compareExactDecimal(dec, maxDec) > 0) return { code: "maximum" };
+    }
+    const n = Number(s);
+    if (!safeNumber(n)) return { code: "range" };
+    return { value: Object.is(n, -0) ? 0 : n };
   }
   const code = checkValue(field, raw);
   return code ? { code } : { value: raw };

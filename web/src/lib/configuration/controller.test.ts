@@ -6,8 +6,8 @@
 import { describe, expect, it, vi } from "vitest";
 import shared from "../../../../schema/configuration/all-types.json";
 import type { ChangeRule, ConfigurationGuidance } from "./guidance";
-import { ConfigurationController } from "./controller";
-import { ConfigurationError, type ConfigurationSource, type ConfigurationUpdate } from "./contract";
+import { ConfigurationController, draftValue, parseNumber } from "./controller";
+import { ConfigurationError, type ConfigurationSource, type ConfigurationUpdate, type NumberField } from "./contract";
 import { httpConfigurationSource, type ConfigurationRequest } from "./http";
 
 interface Field {
@@ -349,6 +349,56 @@ describe("typed text", () => {
     ctl.setDraft("interval", "40");
     ctl.saveDraft("interval");
     expect(m.updates[0].body.changes).toEqual({ interval: 40 });
+  });
+
+  it("numbers: preserves exact decimal spelling across bounds, integrality, and portable range", async () => {
+    const decimalDoc = clone(example);
+    for (const f of decimalDoc.groups.flatMap((g) => g.fields)) {
+      if (f.id === "interval") {
+        f.default = 0.05;
+        f.number = { minimum: 0, maximum: 0.1 };
+      }
+    }
+    decimalDoc.values.interval = 0.05;
+    const { ctl, m } = await ready(manual(), decimalDoc);
+
+    // Out-of-bound decimal that rounds to 0.1 in float64 must fail locally with maximum, not save 0.1.
+    ctl.setDraft("interval", "0.1000000000000000001");
+    ctl.saveDraft("interval");
+    expect(ctl.snapshot().fields.interval.error).toEqual({ code: "maximum" });
+    expect(m.updates).toHaveLength(0);
+
+    // Tiny negative number that rounds to -0 in float64 must fail locally with minimum.
+    ctl.setDraft("interval", "-1e-400");
+    ctl.saveDraft("interval");
+    expect(ctl.snapshot().fields.interval.error).toEqual({ code: "minimum" });
+    expect(m.updates).toHaveLength(0);
+
+    // Exact bound and tiny positive inside [0, 0.1] remain valid.
+    const ratioField: NumberField = { id: "ratio", kind: "number", title: "Ratio", default: 0.1, number: { minimum: 0.1, maximum: 0.1 } };
+    expect(draftValue(ratioField, "0.1")).toEqual({ value: 0.1 });
+    expect(draftValue(ratioField, "0.0999999999999999999")).toEqual({ code: "minimum" });
+    expect(draftValue(ratioField, "0.1000000000000000001")).toEqual({ code: "maximum" });
+
+    const rangeField: NumberField = { id: "range", kind: "number", title: "Range", default: 5, number: { minimum: 5, maximum: 120 } };
+    expect(draftValue(rangeField, "4.9999999999999999")).toEqual({ code: "minimum" });
+    expect(draftValue(rangeField, "120.000000000000005")).toEqual({ code: "maximum" });
+
+    const intField: NumberField = { id: "count", kind: "number", title: "Count", default: 1, number: { integer: true } };
+    expect(draftValue(intField, "1.00000000000000001")).toEqual({ code: "integer" });
+    expect(draftValue(intField, "1e-99999999999999999")).toEqual({ code: "integer" });
+    expect(draftValue(intField, "30e-1")).toEqual({ value: 3 });
+    expect(draftValue(intField, "1e+2")).toEqual({ value: 100 });
+    expect(draftValue(intField, "-0.0e999999")).toEqual({ value: 0 });
+    expect(draftValue(intField, "9007199254740991.01")).toEqual({ code: "range" });
+    expect(draftValue(intField, "0x10")).toEqual({ code: "type" });
+
+    const unitField: NumberField = { id: "unit", kind: "number", title: "Unit", default: 0, number: { minimum: 0, maximum: 1 } };
+    expect(draftValue(unitField, "1e-400")).toEqual({ value: 0 });
+    expect(draftValue({ ...unitField, number: { maximum: 0 } }, "1e-400")).toEqual({ code: "maximum" });
+
+    expect(parseNumber("9007199254740991.01")).toBeNull();
+    expect(parseNumber("9007199254740991")).toBe(9007199254740991);
   });
 
   it("Discard drops the draft", async () => {
