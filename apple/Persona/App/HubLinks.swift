@@ -704,7 +704,7 @@ extension AppModel {
                 link.routePromotion = nil
                 if promotion.generation == link.live.generation, promotion.path == self.connection.pathGeneration,
                    candidates.contains(promotion.sample.candidate), !tunnels.contains(where: \.always),
-                   HubTransport.via(promotion.sample.candidate.url) == nil {
+                   HubTransport.via(promotion.sample.candidate.url, pairing: promotion.sample.candidate.config.routeID) == nil {
                     self.attemptAnswered(group, [promotion.sample], since: start)
                     return promotion.sample.candidate.config
                 }
@@ -876,7 +876,7 @@ extension AppModel {
         guard routesInForeground, connection.networkUp, !link.isDemo, !link.live.suspended,
               link.live.state == .connected, let config = link.live.currentConfig else { return false }
         // A fallback tunnel has its own direct recovery watcher. An always-on tunnel must retain control.
-        return HubTransport.via(config.url) == nil && !hubTunnels(link.group).contains(where: \.always)
+        return HubTransport.via(config.url, pairing: config.routeID) == nil && !hubTunnels(link.group).contains(where: \.always)
     }
 
     func recheckDirectRoutes<C: Clock>(_ link: HubLink, clock: C = ContinuousClock()) async where C.Duration == Duration {
@@ -1018,7 +1018,7 @@ extension AppModel {
                 ? addressBoard.didAnswer(group, config.url)
                 : addressBoard.takeAnswered(group, config.url)
             if let dial = link.routeDial, dial.generation == link.live.generation, dial.path == connection.pathGeneration,
-               verified, HubTransport.via(config.url) == nil {
+               verified, HubTransport.via(config.url, pairing: config.routeID) == nil {
                 let candidates = HubRoute.candidates(registry, group: group)
                 if !HubRoute.usesManualOrder(candidates),
                    let candidate = candidates.first(where: { HubRoute.key($0.url) == HubRoute.key(config.url) }) {
@@ -1154,6 +1154,12 @@ extension AppModel {
         guard let i = registry.hubs.firstIndex(where: { $0.id == id }) else { return }
         var r = registry
         change(&r.hubs[i])
+        // A first or last tunnel changes the primary's routing scope, even before the next dial.
+        let updated = r.hubs[i]
+        if registry.hubs[i].config.routeID != updated.config.routeID,
+           r.primary(updated.group)?.id == id, let link = link(updated.group) {
+            link.fallback = link.fallback.scoped(to: updated.config.routeID)
+        }
         registry = r
         saveRegistry(r)
     }

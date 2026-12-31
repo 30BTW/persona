@@ -635,7 +635,7 @@ nonisolated enum PreviewStreamLogic {
             percentEncodedPathSuffix: "/api/v1/machines/\(encMachine)/preview/connect",
             queryItems: items
         )!
-        var req = URLRequest(url: HubTransport.resolve(wsURL, hub: config.url), timeoutInterval: 40)
+        var req = URLRequest(url: config.routed(wsURL), timeoutInterval: 40)
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         return req

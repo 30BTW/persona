@@ -176,15 +176,15 @@ final class LarkMedia {
     /// Where the player streams `url` from: a hub path under the hub's address with its query kept, a named manager's as
     /// `url(_:manager:)` names it (AVPlayer sends no header but the bearer), through the hub's tunnel or proxy when the
     /// app routes it there (HubTransport); a full URL as it is.
-    nonisolated static func streamURL(_ url: String, hub: URL, manager: String?) -> URL {
+    nonisolated static func streamURL(_ url: String, hub: URL, manager: String?, pairing: String? = nil) -> URL {
         guard url.hasPrefix("/") else { return URL(string: url) ?? hub }
         guard !url.hasPrefix("//"), let named = URLComponents(string: Self.url(url, manager: manager)),
-              var c = URLComponents(url: hub, resolvingAgainstBaseURL: false) else { return HubTransport.resolve(hub.appending(path: url), hub: hub) }
+              var c = URLComponents(url: hub, resolvingAgainstBaseURL: false) else { return HubTransport.resolve(hub.appending(path: url), hub: hub, pairing: pairing) }
         var base = c.percentEncodedPath
         while base.hasSuffix("/") { base.removeLast() }
         c.percentEncodedPath = base + named.percentEncodedPath
         c.percentEncodedQuery = named.percentEncodedQuery
-        return HubTransport.resolve(c.url ?? hub.appending(path: url), hub: hub)
+        return HubTransport.resolve(c.url ?? hub.appending(path: url), hub: hub, pairing: pairing)
     }
 
     private nonisolated static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
@@ -400,7 +400,7 @@ struct LarkPlayerView: View {
         }
         .task {
             guard let cfg = AppModel.shared.config else { return }
-            let full = LarkMedia.streamURL(url, hub: cfg.url, manager: manager)
+            let full = LarkMedia.streamURL(url, hub: cfg.url, manager: manager, pairing: cfg.routeID)
             var auth = URLRequest(url: full)
             cfg.authorize(&auth) // the Access token only when `full` is on the hub's own address
             let asset = AVURLAsset(url: full, options: ["AVURLAssetHTTPHeaderFieldsKey": auth.allHTTPHeaderFields ?? [:]])

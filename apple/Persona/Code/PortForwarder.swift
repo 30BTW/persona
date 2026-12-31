@@ -226,7 +226,7 @@ final class PortForwarder {
             from: config.url,
             percentEncodedPathSuffix: "/api/v1/machines/\(HubPath.segment(key.machine))/ports/\(key.port)/connect"
         )!
-        var req = URLRequest(url: HubTransport.resolve(wsURL, hub: config.url), timeoutInterval: PortForward.handshakeTimeout)
+        var req = URLRequest(url: config.routed(wsURL), timeoutInterval: PortForward.handshakeTimeout)
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         return req

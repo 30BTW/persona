@@ -346,7 +346,7 @@ nonisolated extension APIClient {
         if base.hasSuffix("/") { base.removeLast() }
         comps.percentEncodedPath = base + "/api/v1/sessions/\(machine)/\(session)/items/\(id)/\(what)"
         if !queryItems.isEmpty { comps.queryItems = queryItems }
-        return HubTransport.resolve(comps.url!, hub: config.url)
+        return config.routed(comps.url!)
     }
 
     struct NewerResponse: Decodable, Sendable {

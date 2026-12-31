@@ -11,6 +11,20 @@ nonisolated struct ServerConfig: Codable, Hashable, Sendable {
     var spkiPin: HubTLSPin?
     var spkiPinNext: HubTLSPin?
 
+    // Derived from the pairing at runtime. Keep the credential format unchanged.
+    private(set) var routeID: String?
+    private enum CodingKeys: String, CodingKey { case url, token, access, spkiPin, spkiPinNext }
+
+    func scoped(to pairing: String?) -> Self {
+        var result = self
+        result.routeID = pairing
+        return result
+    }
+
+    func routed(_ requestURL: URL) -> URL {
+        HubTransport.resolve(requestURL, hub: url, pairing: routeID)
+    }
+
     var spkiPinSet: SPKIPinSet? {
         spkiPin.map { SPKIPinSet(primary: $0.spki, next: spkiPinNext?.spki) }
     }
@@ -446,7 +460,7 @@ nonisolated struct APIClient: Sendable {
         if let encodedQuery = comps.percentEncodedQuery, encodedQuery.contains("+") {
             comps.percentEncodedQuery = encodedQuery.replacingOccurrences(of: "+", with: "%2B")
         }
-        return direct ? comps.url! : HubTransport.resolve(comps.url!, hub: config.url)
+        return direct ? comps.url! : config.routed(comps.url!)
     }
 
     /// A path for the request line. Callers escape ids themselves (`kbDetail`: a slug with Chinese in it, an id with

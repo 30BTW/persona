@@ -9,9 +9,19 @@ import Foundation
 /// extensions never route anything.
 public nonisolated enum HubTransport {
     private static let lock = NSLock()
-    nonisolated(unsafe) private static var routes: [String: URL] = [:]
-    /// When each hub's requests began to go through the tunnel they go through now (`since`).
-    nonisolated(unsafe) private static var routedAt: [String: Date] = [:]
+    // The same loopback address can name different hubs behind different tunnels.
+    // An unpaired probe has its own namespace and never borrows a saved route.
+    private struct RouteKey: Hashable {
+        let pairing: String?
+        let address: String
+    }
+
+    private struct Route {
+        let local: URL
+        let since: Date
+    }
+
+    nonisolated(unsafe) private static var routes: [RouteKey: Route] = [:]
 
     /// A hub address as the routes key it: without the trailing slash.
     public static func key(_ url: URL) -> String {
@@ -19,52 +29,50 @@ public nonisolated enum HubTransport {
     }
 
     /// The tunnel's address for requests to `hub` from now on; nil: straight to the hub again.
-    public static func route(_ hub: URL, via local: URL?) {
+    public static func route(_ hub: URL, via local: URL?, pairing: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
-        let k = key(hub)
-        if routes[k] != local { routedAt[k] = local == nil ? nil : Date() }
-        routes[k] = local
+        let k = RouteKey(pairing: pairing, address: key(hub))
+        if routes[k]?.local != local {
+            routes[k] = local.map { Route(local: $0, since: Date()) }
+        }
     }
 
     /// Requests to `hub` go straight to it again, unless another tunnel routes them by now: a hub can have more than
     /// one way through, and closing one must not take the route of the one that replaced it.
-    public static func unroute(_ hub: URL, from local: URL) {
+    public static func unroute(_ hub: URL, from local: URL, pairing: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
-        if routes[key(hub)] == local {
-            routes[key(hub)] = nil
-            routedAt[key(hub)] = nil
-        }
+        let k = RouteKey(pairing: pairing, address: key(hub))
+        if routes[k]?.local == local { routes[k] = nil }
     }
 
     /// The tunnel requests to `hub` go through, nil when they go straight to it.
-    public static func via(_ hub: URL) -> URL? {
+    public static func via(_ hub: URL, pairing: String? = nil) -> URL? {
         lock.lock()
         defer { lock.unlock() }
-        return routes[key(hub)]
+        return routes[RouteKey(pairing: pairing, address: key(hub))]?.local
     }
 
     /// When requests to `hub` began to go through the tunnel they go through now; nil when they go straight to it. A
     /// tunnel's own connection stays on the network it was made on (hub transcription's Wi-Fi rule,
     /// `MeetingTranscriptionRule.mayStream`).
-    public static func since(_ hub: URL) -> Date? {
+    public static func since(_ hub: URL, pairing: String? = nil) -> Date? {
         lock.lock()
         defer { lock.unlock() }
-        return routes[key(hub)] == nil ? nil : routedAt[key(hub)]
+        return routes[RouteKey(pairing: pairing, address: key(hub))]?.since
     }
 
     public static func clearAll() {
         lock.lock()
         defer { lock.unlock() }
         routes = [:]
-        routedAt = [:]
     }
 
     /// `url` (the hub's address or anything under it) as it is reached: the tunnel's scheme, host and port when the hub
     /// is routed through one, the path and query kept.
-    public static func resolve(_ url: URL, hub: URL) -> URL {
-        guard let local = via(hub), var comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+    public static func resolve(_ url: URL, hub: URL, pairing: String? = nil) -> URL {
+        guard let local = via(hub, pairing: pairing), var comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let target = URLComponents(url: local, resolvingAgainstBaseURL: false) else { return url }
         // A WebSocket keeps its kind: ws(s) to the hub is ws through the tunnel (the tunnel itself is plain TCP).
         let scheme = comps.scheme?.lowercased()

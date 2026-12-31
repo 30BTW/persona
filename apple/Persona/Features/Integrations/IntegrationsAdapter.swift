@@ -54,7 +54,7 @@ nonisolated struct IntegrationsHubScope: Equatable, Sendable {
 
     static func routedBaseURL(for config: ServerConfig) -> URL {
         // HubTransport looks up routes by the original configured address.
-        normalizedBaseURL(from: HubTransport.resolve(config.url, hub: config.url))
+        normalizedBaseURL(from: config.routed(config.url))
     }
 }
 

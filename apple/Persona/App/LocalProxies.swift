@@ -316,7 +316,7 @@ final class LocalProxies {
             let port = try await forward.listen(preferring: ports[id] ?? 0)
             guard current(), forwards[id]?.forward === forward, let url = forward.localURL else { throw CancellationError() }
             ports[id] = port
-            HubTransport.route(hub, via: url)
+            HubTransport.route(hub, via: url, pairing: id)
             routed.insert(id)
             recent.insert(id)
             states[id] = .up
@@ -351,8 +351,9 @@ final class LocalProxies {
         if forget { recent.remove(id) }
         states[id] = nil
         guard let o = forwards.removeValue(forKey: id) else { return }
+        let local = o.forward.localURL
         o.forward.stop()
-        if let url = o.forward.localURL { HubTransport.unroute(o.hub, from: url) }
+        if let local { HubTransport.unroute(o.hub, from: local, pairing: id) }
     }
 
     /// Every forward closes (the app went to the background on the phone: iOS would cut them anyway; back in front,

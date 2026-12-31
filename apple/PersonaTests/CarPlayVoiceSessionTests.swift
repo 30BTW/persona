@@ -55,7 +55,7 @@ struct CarPlayVoiceSessionTests {
         link.live.suspended = true
 
         #expect(model.assistantMain == nil)
-        #expect(HubTransport.via(hub.config.url) == nil)
+        #expect(HubTransport.via(hub.config.url, pairing: hub.id) == nil)
 
         let rig = VoiceRig()
         let makeDeps: @MainActor (String) -> VoiceDeps = { g in
@@ -76,7 +76,7 @@ struct CarPlayVoiceSessionTests {
         #expect(fakeHub.paths.contains { $0 == "/api/v1/extensions" })
         #expect(LocalProxies.shared.routed.contains(hubID))
 
-        let localURL = try #require(HubTransport.via(hub.config.url))
+        let localURL = try #require(HubTransport.via(hub.config.url, pairing: hub.id))
         #expect(localURL.host() == "127.0.0.1")
 
         let firstSocket = try #require(rig.socket)
@@ -95,7 +95,7 @@ struct CarPlayVoiceSessionTests {
         calls.end(.left, from: .carPlay)
         model.callEnded(group: group)
         #expect(!LocalProxies.shared.routed.contains(hubID))
-        #expect(HubTransport.via(hub.config.url) == nil)
+        #expect(HubTransport.via(hub.config.url, pairing: hub.id) == nil)
         #expect(LocalProxies.shared.recent.contains(hubID))
 
         // Resuming the ended CarPlay call re-establishes the tunnel before opening the new voice WebSocket.
@@ -108,7 +108,7 @@ struct CarPlayVoiceSessionTests {
         )
         #expect(resumeFailure == nil)
         #expect(LocalProxies.shared.routed.contains(hubID))
-        let resumedLocal = try #require(HubTransport.via(hub.config.url))
+        let resumedLocal = try #require(HubTransport.via(hub.config.url, pairing: hub.id))
         #expect(rig.sockets.count == 2)
         let secondSocket = try #require(rig.socket)
         #expect(secondSocket.request.url?.scheme == "ws")
@@ -145,7 +145,7 @@ struct CarPlayVoiceSessionTests {
         let link = try #require(model.link(group))
         link.live.suspended = true
         model.closeTunnelsForBackground()
-        #expect(HubTransport.via(hub.config.url) == nil)
+        #expect(HubTransport.via(hub.config.url, pairing: hub.id) == nil)
 
         let rig = VoiceRig()
         let failure = await CarPlayVoiceSession.start(
@@ -176,7 +176,7 @@ struct CarPlayVoiceSessionTests {
         let group = "g-" + hubID
         let rawURL = URL(string: "https://\(hubID).invalid")!
         let tunnelURL = URL(string: "http://127.0.0.1:52991")!
-        defer { HubTransport.route(rawURL, via: nil) }
+        defer { HubTransport.route(rawURL, via: nil, pairing: hubID) }
 
         var hub = PairedHub(id: hubID, config: ServerConfig(url: rawURL, token: "t-ssh"), group: group)
         hub.ssh = SSHRoute(host: "ssh.example.com", user: "me", hostKey: "SHA256:carplay-test", always: true)
@@ -197,7 +197,7 @@ struct CarPlayVoiceSessionTests {
         var routeCalls = 0
         link.live.route = {
             routeCalls += 1
-            HubTransport.route(rawURL, via: tunnelURL)
+            HubTransport.route(rawURL, via: tunnelURL, pairing: hubID)
             return hubConfig
         }
 

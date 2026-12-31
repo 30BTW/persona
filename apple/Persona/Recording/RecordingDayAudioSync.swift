@@ -518,7 +518,7 @@ final class RecordingDayAudioSync {
             return false
             #endif
         },
-        tunnel: @escaping () -> Date? = { AppModel.shared.api.flatMap { HubTransport.since($0.config.url) } },
+        tunnel: @escaping () -> Date? = { AppModel.shared.api.flatMap { HubTransport.since($0.config.url, pairing: $0.config.routeID) } },
         meteredUntil: @escaping () -> Date? = {
             #if os(iOS)
             return MeetingNetwork.shared.latest.meteredUntil

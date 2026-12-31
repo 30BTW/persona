@@ -1087,7 +1087,7 @@ extension MeetingTranscription.Deps {
                  grant.begin(name, expired: expired)
                  return { grant.end() }
              },
-             tunnel: { AppModel.shared.api.flatMap { HubTransport.since($0.config.url) } },
+             tunnel: { AppModel.shared.api.flatMap { HubTransport.since($0.config.url, pairing: $0.config.routeID) } },
              meteredUntil: { MeetingNetwork.shared.latest.meteredUntil })
     }
 }

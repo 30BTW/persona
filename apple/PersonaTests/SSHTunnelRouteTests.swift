@@ -33,6 +33,35 @@ struct SSHTunnelRouteTests {
         #expect(api.url("/api/v1/machines").host() == "hub.example.com")
     }
 
+    @Test func restoredPairingsWithTheSameAddressKeepSeparateRoutes() throws {
+        let base = try #require(URL(string: "http://127.0.0.1:9001"))
+        let alternate = try #require(URL(string: "https://alternate.invalid"))
+        let second = try #require(URL(string: "http://127.0.0.1:52002"))
+        var a = PairedHub(config: ServerConfig(url: base, token: "first"))
+        a.ssh = SSHRoute(host: "first.example.com", user: "test", hostKey: "SHA256:first")
+        a.addresses = [HubAddress(url: alternate)]
+        var b = PairedHub(config: ServerConfig(url: base, token: "second"))
+        b.ssh = SSHRoute(host: "second.example.com", user: "test", hostKey: "SHA256:second")
+        let data = try JSONEncoder().encode([a, b])
+        let saved = try #require(JSONSerialization.jsonObject(with: data) as? [[String: Any]])
+        let config = try #require(saved[0]["config"] as? [String: Any])
+        #expect(config["routeID"] == nil)
+        let restored = try JSONDecoder().decode([PairedHub].self, from: data)
+        #expect(restored == [a, b])
+        #expect(restored[0].configs.map(\.routeID) == [a.id, a.id])
+        HubTransport.route(base, via: tunnel, pairing: a.id)
+        HubTransport.route(base, via: second, pairing: b.id)
+        defer {
+            HubTransport.route(base, via: nil, pairing: a.id)
+            HubTransport.route(base, via: nil, pairing: b.id)
+        }
+        let clients = restored.map { APIClient(config: $0.config) }
+        #expect(clients.map { $0.url("/api/v1/machines").port } == [tunnel.port, second.port])
+        #expect(clients[0].url("/api/v1/health", direct: true).port == base.port)
+        #expect(restored[0].configs[1].routed(alternate) == alternate)
+        #expect(ServerConfig(url: base, token: "probe").routed(base) == base)
+    }
+
     @Test func closingOneTunnelLeavesTheRouteAnotherOneSet() {
         // A hub with two ways through: the one taking over routes first, the one it replaces closes afterwards
         // (AppModel.only), and must not take the new route with it.

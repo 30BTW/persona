@@ -997,7 +997,7 @@ final class LiveConnection {
                                       todoReceipts: Self.asksTodoReceipts(RequestClientMetadata.current), countsView: usesCountsView,
                                       uiPlacements: usesUIPlacements)
         let wsURL = WebSocketKeepAlive.webSocketURL(from: config.url, percentEncodedPathSuffix: "/api/v1/ws", queryItems: wsQuery)!
-        var req = URLRequest(url: HubTransport.resolve(wsURL, hub: config.url))
+        var req = URLRequest(url: config.routed(wsURL))
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         RequestClientMetadata.current.apply(to: &req)
@@ -1020,7 +1020,7 @@ final class LiveConnection {
     nonisolated static func fetchHello(_ config: ServerConfig, timeout: Duration = .seconds(15)) async throws -> HubHello {
         let wsURL = WebSocketKeepAlive.webSocketURL(from: config.url, percentEncodedPathSuffix: "/api/v1/ws",
                                                     queryItems: Self.queryItems(EventCursor()))!
-        var req = URLRequest(url: HubTransport.resolve(wsURL, hub: config.url))
+        var req = URLRequest(url: config.routed(wsURL))
         config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         RequestClientMetadata.current.apply(to: &req)

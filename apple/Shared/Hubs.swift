@@ -85,7 +85,22 @@ nonisolated struct HubHello: Hashable, Sendable {
 nonisolated struct PairedHub: Codable, Hashable, Sendable, Identifiable {
     /// The app's own id for the pairing (stable; the hub's `hub_id` is only known once it answered).
     var id: String
-    var config: ServerConfig
+    private var savedConfig: ServerConfig
+    private enum CodingKeys: String, CodingKey {
+        case id, savedConfig = "config", group, hubID, hubName, deviceID, watch, watchDeviceID, mesh
+        case addedAt, ssh, inAppTunnel, localProxy, tradedPairing, addresses, automaticAddresses
+    }
+
+    // Plain direct connections retain their original configuration.
+    private var routeID: String? { ssh != nil || inAppTunnel != nil || localProxy != nil ? id : nil }
+
+    // The pairing ID survives reconnects and credential rotation. A copied configuration
+    // must not carry its previous owner's route into this pairing or the keychain.
+    var config: ServerConfig {
+        get { savedConfig.scoped(to: routeID) }
+        set { savedConfig = newValue.scoped(to: nil) }
+    }
+
     /// The group it is in ("" = the default group).
     var group: String = ""
     var hubID: String?
@@ -119,7 +134,7 @@ nonisolated struct PairedHub: Codable, Hashable, Sendable, Identifiable {
     init(id: String = PairedHub.newID(), config: ServerConfig, group: String = "", hubID: String? = nil, hubName: String? = nil,
          deviceID: String? = nil, watch: ServerConfig? = nil, mesh: [MeshHub]? = nil, addedAt: Date = .now) {
         self.id = id
-        self.config = config
+        self.savedConfig = config.scoped(to: nil)
         self.group = group
         self.hubID = hubID
         self.hubName = hubName
@@ -147,7 +162,8 @@ nonisolated struct PairedHub: Codable, Hashable, Sendable, Identifiable {
     /// credential and only its own Cloudflare Access token.
     var configs: [ServerConfig] {
         [config] + (addresses ?? []).map {
-            ServerConfig(url: $0.url, token: config.token, access: $0.access, spkiPin: $0.spkiPin, spkiPinNext: $0.spkiPinNext)
+            ServerConfig(url: $0.url, token: savedConfig.token, access: $0.access, spkiPin: $0.spkiPin, spkiPinNext: $0.spkiPinNext)
+                .scoped(to: routeID)
         }
     }
 

@@ -131,18 +131,20 @@ struct LocalProxyRouteTests {
         let route = LocalProxyRoute(port: proxy.port, targetHost: "127.0.0.1", targetPort: hub.port)
         let local = try await proxies.open("h1", route: route, hub: paired)
         defer { proxies.close("h1") }
-        #expect(HubTransport.via(paired) == local && proxies.routed.contains("h1") && proxies.states["h1"] == .up)
+        #expect(HubTransport.via(paired, pairing: "h1") == local && proxies.routed.contains("h1") && proxies.states["h1"] == .up)
         // The app's own requests to the hub's address, as APIClient makes them: they land on the hub behind the proxy.
-        let api = APIClient(config: ServerConfig(url: paired, token: "t"))
+        var owner = PairedHub(id: "h1", config: ServerConfig(url: paired, token: "t"))
+        owner.localProxy = route
+        let api = APIClient(config: owner.config)
         let url = api.url("/api/v1/health")
         #expect(url.host() == "127.0.0.1" && url.port == local.port)
         let (data, resp) = try await APIClient.uncachedSession.data(from: url)
         #expect((resp as? HTTPURLResponse)?.statusCode == 200 && String(decoding: data, as: UTF8.self).contains(#""hub_id":"hub-test""#))
         // A WebSocket to the hub goes to the same place.
-        let ws = HubTransport.resolve(URL(string: "ws://hub-behind-proxy.invalid:18660/api/v1/ws")!, hub: paired)
+        let ws = HubTransport.resolve(URL(string: "ws://hub-behind-proxy.invalid:18660/api/v1/ws")!, hub: paired, pairing: "h1")
         #expect(ws.absoluteString == "ws://127.0.0.1:\(local.port!)/api/v1/ws")
         proxies.close("h1")
-        #expect(HubTransport.via(paired) == nil && !proxies.routed.contains("h1"))
+        #expect(HubTransport.via(paired, pairing: "h1") == nil && !proxies.routed.contains("h1"))
         #expect((try? await APIClient.uncachedSession.data(from: url)) == nil) // the listener is gone
     }
 
@@ -161,7 +163,7 @@ struct LocalProxyRouteTests {
             _ = try await proxies.open("h1", route: route, hub: paired)
             Issue.record("took a proxy that is not there")
         } catch SOCKS5Error.unreachable {}
-        #expect(HubTransport.via(paired) == nil && !proxies.routed.contains("h1"))
+        #expect(HubTransport.via(paired, pairing: "h1") == nil && !proxies.routed.contains("h1"))
         guard case .down? = proxies.states["h1"] else {
             Issue.record("no reason kept: \(String(describing: proxies.states["h1"]))")
             return
@@ -186,7 +188,7 @@ struct LocalProxyRouteTests {
         #expect(ContinuousClock.now - start < .milliseconds(450)) // did not wait for the old one
         _ = try? await old.value
         try await Task.sleep(for: .milliseconds(100))
-        #expect(HubTransport.via(paired) == local && proxies.routed.contains("h1"))
+        #expect(HubTransport.via(paired, pairing: "h1") == local && proxies.routed.contains("h1"))
     }
 
     /// A connection through the forward ends cleanly both ways: its writing ended, it still gets the answer; the
@@ -270,7 +272,7 @@ struct LocalProxyRouteTests {
             hub.localProxy = LocalProxyRoute(port: proxy.port, targetHost: "127.0.0.1", targetPort: fake.port, always: always)
             defer { LocalProxies.shared.close(id) }
             #expect(await model(hub).tunnelRoute(hub.group) == hub.config)
-            #expect(HubTransport.via(hub.config.url)?.host() == "127.0.0.1" && LocalProxies.shared.routed.contains(id))
+            #expect(HubTransport.via(hub.config.url, pairing: hub.id)?.host() == "127.0.0.1" && LocalProxies.shared.routed.contains(id))
             #expect(LocalProxies.shared.watchesDirect(id) == !always, "always: \(always)")
         }
     }
@@ -293,7 +295,7 @@ struct LocalProxyRouteTests {
             return String(decoding: data, as: UTF8.self)
         }
         #expect(body.contains(#""hub_id":"hub-test""#))
-        #expect(HubTransport.via(hub.config.url) == nil && !LocalProxies.shared.routed.contains(hub.id))
+        #expect(HubTransport.via(hub.config.url, pairing: hub.id) == nil && !LocalProxies.shared.routed.contains(hub.id))
         #expect(LocalProxies.shared.recent.contains(hub.id))
     }
 
@@ -337,7 +339,7 @@ struct LocalProxyRouteTests {
         _ = try await LocalProxies.shared.open(hub.id, route: hub.localProxy!, hub: hub.config.url)
         #expect(LocalProxies.shared.recent.contains(hub.id))
         #expect(await model(hub).tunnelRoute(hub.group) == hub.config)
-        #expect(HubTransport.via(hub.config.url) == nil && !LocalProxies.shared.routed.contains(hub.id))
+        #expect(HubTransport.via(hub.config.url, pairing: hub.id) == nil && !LocalProxies.shared.routed.contains(hub.id))
     }
 
     /// The hub's other way took over (the SSH tunnel routed it after the proxy): the proxy closing leaves that route.
@@ -345,10 +347,10 @@ struct LocalProxyRouteTests {
         let (fake, proxy) = try await hubAndProxy()
         defer { fake.stop(); proxy.stop() }
         let url = URL(string: "http://rt-takeover.invalid:18660")!, ssh = URL(string: "http://127.0.0.1:52003")!
-        defer { HubTransport.route(url, via: nil) }
+        defer { HubTransport.route(url, via: nil, pairing: "rt-takeover") }
         _ = try await LocalProxies.shared.open("rt-takeover", route: LocalProxyRoute(port: proxy.port, targetHost: "127.0.0.1", targetPort: fake.port), hub: url)
-        HubTransport.route(url, via: ssh)
+        HubTransport.route(url, via: ssh, pairing: "rt-takeover")
         LocalProxies.shared.close("rt-takeover")
-        #expect(HubTransport.via(url) == ssh)
+        #expect(HubTransport.via(url, pairing: "rt-takeover") == ssh)
     }
 }
