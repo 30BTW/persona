@@ -9,21 +9,36 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import persona.core.contracts.AgentsChangedEvent
+import persona.core.contracts.BotBlockedCode
+import persona.core.contracts.BotRef
+import persona.core.contracts.ErrorEvent
 import persona.core.contracts.Hello
+import persona.core.contracts.Interaction
+import persona.core.contracts.OrcaOnly
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentBot
 import persona.core.contracts.api.AgentBots
 import persona.core.contracts.api.AgentBotsApi
+import persona.core.contracts.api.BotChat
+import persona.core.contracts.api.BotChatsApi
+import persona.core.contracts.api.BotTarget
 import persona.core.contracts.api.HubConnection
 import persona.core.contracts.api.OutboxMessage
+import persona.core.contracts.isInOrcaOnly
 
 /**
  * One hub's bots (docs/android/android.md "Bots"). The last answer is kept with the pairing, so a page draws it before the
@@ -36,12 +51,26 @@ class AgentBotsRepository(
     private val snapshots: ListSnapshotStore? = null,
     private val gapMillis: Long = READ_GAP_MILLIS,
     outbox: Flow<List<OutboxMessage>> = flowOf(emptyList()),
+    /** From the kept list on, never the empty one before it: a bot's chat that comes back to it is news. */
     sessions: Flow<List<Session>> = flowOf(emptyList()),
+    cards: Flow<List<Interaction>> = flowOf(emptyList()),
+    /** The chats the hub refused as handled in Orca only, whatever was asked of them. */
+    refusals: Flow<SessionKey> = emptyFlow(),
+    /** Lists a bot's chats, to see that one is open again which is outside the list of sessions. */
+    private val chats: BotChatsApi? = null,
 ) : AgentBots {
     private val state = MutableStateFlow<List<AgentBot>>(emptyList())
     override val bots: Flow<List<AgentBot>> = state.asStateFlow()
     private val restoredState = MutableStateFlow(snapshots == null)
     override val restored: Flow<Boolean> = restoredState.asStateFlow()
+
+    private val heldState = MutableStateFlow(OrcaOnly())
+    override val orcaOnly: StateFlow<OrcaOnly> = heldState.asStateFlow()
+    private val lock = Mutex()
+    private var book = OrcaOnlyBook()
+    /** The rows as the hub last gave them, and which question they answered: a slower answer to an earlier one is dropped. */
+    private var rows = emptyList<AgentBot>()
+    private var answered = 0L
 
     private val reopeningState = MutableStateFlow<Set<SessionKey>>(emptySet())
     override val reopening: Flow<Set<SessionKey>> = reopeningState.asStateFlow()
@@ -59,10 +88,56 @@ class AgentBotsRepository(
 
     private val restoredJob = scope.async {
         try {
-            snapshots.restore<List<AgentBot>>(SNAPSHOT_KEY)?.let { state.value = it }
+            lock.withLock {
+                snapshots.restore<OrcaOnlyBook.Kept>(ORCA_ONLY_KEY)?.let { book = OrcaOnlyBook(it) }
+                snapshots.restore<List<AgentBot>>(SNAPSHOT_KEY)?.let { rows = it }
+                show()
+            }
         } finally {
             restoredState.value = true
         }
+    }
+
+    init {
+        val _ = scope.launch {
+            sessions.map { list -> list.mapNotNull { row -> row.bot?.let { row.key to it } }.toMap() }.distinctUntilChanged().collect { note { listed(it) } }
+        }
+        val _ = scope.launch {
+            var told = emptySet<Pair<String, String?>>()
+            cards.collect { list ->
+                // Each once: a card this phone still has with the mark is no new word on its bot.
+                val marked = list.filter(Interaction::isInOrcaOnly)
+                val news = marked.filter { it.id to it.createdAt !in told }
+                told = marked.mapTo(HashSet()) { it.id to it.createdAt }
+                if (news.isNotEmpty()) note { news.forEach { blocked(it.sessionKey, it.bot) } }
+            }
+        }
+        val _ = scope.launch { refusals.collect(::refused) }
+        val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            connection.events.collect { event -> if (event is ErrorEvent && event.code == BotBlockedCode) event.sessionKey?.let { refused(it) } }
+        }
+    }
+
+    /** The hub refused something for [chat] with [BotBlockedCode]. */
+    suspend fun refused(chat: SessionKey) = note { blocked(chat) }
+
+    /** The hub refused to list, open or start the chats of [target]. */
+    suspend fun refused(target: BotTarget) = note { blocked(BotRef(target.machineId, target.botId)) }
+
+    private suspend fun note(word: OrcaOnlyBook.() -> Unit) {
+        restoredJob.await()
+        lock.withLock {
+            val before = book.kept
+            book.word()
+            if (book.kept != before) { show(); snapshots.save(ORCA_ONLY_KEY, book.kept) }
+        }
+    }
+
+    /** Under [lock]: the rows as they may be shown. One that has not been read again since its bot was held says what it said before. */
+    private fun show() {
+        val held = book.state
+        heldState.value = held
+        state.value = rows.map { if (!it.blocked && it.ref in held.bots) it.inOrcaOnly() else it }
     }
 
     override suspend fun follow() = withContext(Dispatchers.IO) {
@@ -81,19 +156,36 @@ class AgentBotsRepository(
     }
 
     private suspend fun read() {
+        val asked = lock.withLock { book.ask() }
         val read = api.read()
         // Pins only order the rows: one that cannot be read keeps the order as it was, and never the rows themselves.
-        val known = state.value.filter(AgentBot::pinned).mapTo(HashSet(), AgentBot::id)
+        val known = lock.withLock { rows.filter(AgentBot::pinned).mapTo(HashSet(), AgentBot::id) }
         var pins: Set<String> = known
         if (read.isNotEmpty()) quietly { pins = api.pins() }
         val listed = read.map { it.copy(pinned = it.id in pins) }
-        if (listed == state.value) return
-        state.value = listed
-        snapshots.save(SNAPSHOT_KEY, listed)
+        val awaited = lock.withLock {
+            if (asked < answered) return
+            answered = asked
+            val before = book.kept
+            book.read(listed, asked)
+            val changed = listed != rows
+            rows = listed
+            show()
+            if (changed) snapshots.save(SNAPSHOT_KEY, listed)
+            if (book.kept != before) snapshots.save(ORCA_ONLY_KEY, book.kept)
+            book.awaited()
+        }
+        // The list of sessions need not have every chat of a bot that is free again; the bot's own list has.
+        for (target in listed.filter { it.ref in awaited }.mapNotNull(AgentBot::target)) quietly {
+            val since = lock.withLock { book.ask() }
+            val offered = chats?.list(target)?.chats.orEmpty().mapNotNull(BotChat::sessionId)
+            note { offered(BotRef(target.machineId, target.botId), offered, since) }
+        }
     }
 
     internal companion object {
         const val SNAPSHOT_KEY = "agent-bots"
+        const val ORCA_ONLY_KEY = "bots-in-orca"
         /** The least time between two reads while changes keep coming. */
         const val READ_GAP_MILLIS = 1_000L
     }

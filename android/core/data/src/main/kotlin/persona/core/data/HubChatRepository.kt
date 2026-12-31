@@ -1,5 +1,6 @@
 package persona.core.data
 
+import persona.core.contracts.OrcaOnly
 import persona.core.contracts.CoreText.Key
 import persona.core.contracts.*
 import persona.core.contracts.api.*
@@ -428,7 +429,8 @@ class HubChatRepository(
                             }
                             keys.forEach(::requestSync)
                         }
-                        else -> event.sessionKey?.let { key -> update(key) {
+                        // A bot that is handled in Orca only is no failure of its chat's: the page says so, and starts anew once it is open again.
+                        else -> event.sessionKey?.takeUnless { event.code == BotBlockedCode && orcaOnly != null }?.let { key -> update(key) {
                             if (it.continuity.asynchronous) recordAsyncError(it, event.error.ifBlank { DataText.of(Key.UnknownError) })
                             else it.eventError = event.error.ifBlank { DataText.of(Key.UnknownError) }
                             firstPageIn(it)
@@ -651,7 +653,25 @@ class HubChatRepository(
         }
     }
 
-    override fun observeStructure(session: SessionKey): Flow<ChatSnapshot> = flow {
+    /** What is handled in Orca only, once [connectBots] says so; such a chat is neither read nor followed. */
+    @Volatile private var orcaOnly: StateFlow<OrcaOnly>? = null
+    private fun inOrcaOnly(session: SessionKey): Boolean = orcaOnly?.value?.holds(session) == true
+
+    /** Installed before any page observes a chat. */
+    fun connectBots(orcaOnly: StateFlow<OrcaOnly>) { this.orcaOnly = orcaOnly }
+
+    /**
+     * A chat that is handled in Orca only shows nothing of what this phone has of it, and its live updates stop at once. What
+     * is kept stays on the disk, and the chat is opened anew once it may be read again.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun observeStructure(session: SessionKey): Flow<ChatSnapshot> {
+        val held = orcaOnly ?: return follow(session)
+        return held.map { it.holds(session) }.distinctUntilChanged()
+            .flatMapLatest { if (it) flowOf(ChatSnapshot(loading = false, verified = false)) else follow(session) }
+    }
+
+    private fun follow(session: SessionKey): Flow<ChatSnapshot> = flow {
         var retained = false
         try {
             cache.retain(session)
@@ -695,7 +715,7 @@ class HubChatRepository(
                     entry.references--
                     if (entry.references == 0) {
                         entry.closedAt = ++closes
-                        if (releaseAfterMillis > 0) {
+                        if (releaseAfterMillis > 0 && !inOrcaOnly(session)) {
                             entry.lingering = true
                             entry.release = entry.scope.launch {
                                 delay(releaseAfterMillis)
@@ -1387,7 +1407,7 @@ class HubChatRepository(
     }
 
     private fun requestSync(key: SessionKey) {
-        if (connection.state.value != ConnectionState.Online) return
+        if (connection.state.value != ConnectionState.Online || inOrcaOnly(key)) return
         val entry = synchronized(entries) {
             entries[key]?.takeIf { it.references > 0 || it.lingering || it.awaited } ?: return
         }

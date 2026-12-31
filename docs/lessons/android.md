@@ -1452,3 +1452,25 @@ outlives the change as well: the page's opened card, a kept list, and a notifica
 every paired group. Reading it to draw a notification again gave a request of one hub the lock screen setting of another. Ask for
 `knownPreferences(GroupKeys.namespaceOf(machineId))`, take null as "show nothing on the lock screen", and test with two groups whose
 settings differ: with one hub, or two that agree, the mistake does not show.
+
+## What a later answer says can be older (#51008)
+
+A block of a bot reaches the app by a row it reads, a list and cards that are pushed, and requests that are refused. The row read
+before the block can come after all of them and open the chat again, and the list still has the chat while the row already says that it
+is blocked. Give each question a number, let an answer count only against words from before it was asked, and take a chat's return to
+the list as news only once it was gone. A fixed order of events in a test hides all of this: the state came to rest wrongly only
+in a simulation that delivers pushes in order and answers whenever they like. A kept list restored at a start is no news either.
+
+## A refusal speaks for one try (#51008)
+
+"Not delivered" on a refusal is about the request it answers. When an earlier try of the same message ended without a receipt, that one
+may have arrived. The queue loses this on the way: a message the user sends again goes back to Queued, and offline to Waiting, both of
+which look like never sent. Keep the doubt with the entry until a try is decided, and test the refusal after a lost answer, after a
+retry by hand and after a try that never left the phone.
+
+## A hub that is back at once leaves no gap to see (#51008)
+
+`connection.state` is a `StateFlow`: a hub that restarts and answers within a moment goes from Online to Online for a collector that was
+busy, so the cards were not read again and a card the hub had dropped stayed on the phone. Go by the hello as well
+(`currentHello.generation`), which is another one for every socket. The first read after a reconnect in `GroupRuntime` only holds the
+sending gate and throws its answer away.

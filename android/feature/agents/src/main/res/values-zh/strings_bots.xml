@@ -5,6 +5,7 @@
     </plurals>
     <string name="agents_bot_paused">已暂停</string>
     <string name="agents_bot_no_chat">%2$s 上没有打开与 %1$s 的聊天</string>
+    <string name="agents_bot_in_orca">请在 Orca 中处理 %1$s：你在它所在的电脑上屏蔽了它的文件夹。</string>
     <string name="agents_bot_question_in">在「%1$s」中提问</string>
     <string name="agents_bot_question_main">在主聊天中提问</string>
     <string name="agents_bot_question_other">在另一个聊天中提问</string>

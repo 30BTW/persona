@@ -1,5 +1,7 @@
 package persona.core.domain
 
+import persona.core.contracts.BotBlockedCode
+
 /** Transport-independent decisions; human-readable server messages never affect recovery. */
 enum class FailureCategory { Network, Pairing, Certificate, Incompatible, LocalPermission, Other }
 enum class FailureAction {
@@ -16,6 +18,8 @@ enum class FailureReason {
     KnowledgeDisabled, KnowledgeUnavailable, KnowledgeReadOnly,
     // The provider does not run on that computer (docs/integrations/launchers.md "Device scope and on-demand delivery").
     ProviderOutOfScope,
+    // The user blocked the bot's folder on its computer: it is handled in Orca only (core:contracts OrcaOnly).
+    InOrcaOnly,
 }
 
 /**
@@ -98,6 +102,7 @@ fun mapOperationFailure(
         "not_logged_in" -> result(FailureReason.NotLoggedIn, FailureAction.ConnectModel)
         "auth_failed" -> result(FailureReason.AuthFailed, FailureAction.EditProvider)
         "launcher_out_of_scope", "launcher_own_service" -> result(FailureReason.ProviderOutOfScope, FailureAction.EditProvider)
+        BotBlockedCode -> result(FailureReason.InOrcaOnly, FailureAction.None)
         // The assistant's process restarting: it comes back by itself in a few seconds.
         "assistant_offline" -> result(FailureReason.AssistantRestarting, FailureAction.Retry)
         else -> null

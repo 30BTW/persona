@@ -16,6 +16,7 @@ import persona.core.contracts.api.DeviceNotificationPreferences
 import persona.core.contracts.api.InteractionCenter
 import persona.core.contracts.api.QuietHours
 import persona.core.contracts.api.SessionsRepository
+import persona.core.contracts.inOrcaOnly
 import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
@@ -239,5 +240,18 @@ class PendingRequestCatchUpTest {
         assertTrue(NotificationPolicy.hushForCatchUp(quiet, now, ZoneId.of("UTC")))
         assertFalse(NotificationPolicy.hushForCatchUp(quiet, now, ZoneId.of("Asia/Tokyo")))
         assertFalse(NotificationPolicy.hushForCatchUp(quiet.copy(tz = "not-a-zone"), now, ZoneId.of("Asia/Tokyo")))
+    }
+
+    /** A request that is handled in Orca only (#51008) starts no notification. One on the shade is drawn again, never taken down. */
+    @Test fun aRequestHandledInOrcaAlertsNobodyAndIsNotTakenDown() = runBlocking {
+        val held = request.copy(bot = persona.core.contracts.SessionBot("b-1", "Helper")).inOrcaOnly()
+        val fixture = Fixture(listOf(held), emptyList())
+        fixture.delivery.catchUp()
+        fixture.delivery.accept(persona.core.contracts.NotifyEvent("interaction", "machine", "session", interactionId = "request"))
+        assertEquals(emptyList<Any>(), fixture.posted)
+        val shown = Fixture(listOf(held), emptyList(), notified = mutableSetOf("request"))
+        shown.delivery.catchUp()
+        assertEquals(emptyList<Any>() to emptyList<String>(), shown.posted to shown.retracted)
+        assertEquals(listOf("request"), shown.retitled.map { it.first })
     }
 }

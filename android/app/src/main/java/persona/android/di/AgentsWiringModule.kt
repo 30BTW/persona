@@ -124,6 +124,14 @@ private fun groupAgentsState(stack: GroupStack, assistant: AssistantConversation
     val bindings = AgentsOperationsBindings(PersistentAgentOperations(operations, data.operations, HubChatTransport(connection)), assistant) { key ->
         if (current()) notifier.retractSession(names.key(key))
     }
+    // A finished turn's notification quotes the chat, which is not shown here once its bot is handled in Orca only. Its requests stay, to read only.
+    val _ = data.coroutineScope.launch {
+        var known = emptySet<SessionKey>()
+        stack.agentBots?.orcaOnly?.collect { held ->
+            (held.chats - known).forEach { notifier.retractSeen(names.key(it)) }
+            known = held.chats
+        }
+    }
     val drafts = AgentsDraftSource { key ->
         data.drafts.observe(DraftKey.Chat(key)).map { AgentDraft(it.text, it.attachments.isNotEmpty()) }
     }

@@ -28,6 +28,8 @@ import persona.core.contracts.api.ExtensionNotificationClaim
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
 import persona.core.contracts.api.SessionsRepository
+import persona.core.contracts.inOrcaOnly
+import persona.core.contracts.isInOrcaOnly
 import persona.core.navigation.AppTab
 import persona.core.navigation.NotificationRoute
 import persona.core.navigation.TerminalRoute
@@ -224,6 +226,7 @@ class Notifier @Inject constructor(
             .addExtras(android.os.Bundle().apply {
                 putBoolean(EXTRA_REQUEST, true)
                 putString(ActionReceiver.EXTRA_CREATED_AT, ix.createdAt)
+                putBoolean(EXTRA_IN_ORCA, ix.isInOrcaOnly)
                 if (note != null) { putBoolean(EXTRA_OCCURRENCE_GUARD, true); putString(EXTRA_NOTE, note) }
             })
             .setStyle(NotificationCompat.BigTextStyle().bigText(detail.take(2000)))
@@ -254,8 +257,8 @@ class Notifier @Inject constructor(
         preferences.knownPreferences(GroupKeys.namespaceOf(ix.machineId)) ?: preferences.preferences.value?.let { DeviceNotificationPreferences() }
 
     /**
-     * What the hub calls a bot's waiting request can change, or be taken back, while its notification is on the shade: that one
-     * is drawn again with the title [requests] have now, silently and as old as it was. One no longer there is not brought back.
+     * What the hub calls a bot's waiting request can change, or be taken back, while its notification is on the shade, and so
+     * can whether it is answered here at all: that one is drawn again as [requests] have it now, silently and as old as it was. One no longer there is not brought back.
      * It is on the shade already, so of its hub group's settings only the lock screen's matters. Where they are not [known] the old title still
      * goes at once, with nothing on the lock screen, and the details come back there when that group, asked now, allows them.
      */
@@ -272,15 +275,19 @@ class Notifier @Inject constructor(
         }
     }
 
-    /** Draws the notification [ix] has on the shade once more; false when it has none. [retitled]: only one with another title, else only one that has this one still. */
+    /**
+     * Draws the notification [ix] has on the shade once more; false when it has none. [retitled]: only one with another title, or
+     * from before its bot was handled in Orca only or no longer is; else only one that says this still.
+     */
     @Synchronized
     private fun redraw(ix: Interaction, lockDetails: Boolean, retitled: Boolean): Boolean {
         val notice = runCatching { context.getSystemService(NotificationManager::class.java).activeNotifications }.getOrNull().orEmpty()
             .firstOrNull { it.id == EVENT_ID && it.tag == interactionTag(ix.id) && it.notification.extras.getBoolean(EXTRA_REQUEST) }?.notification
         if (notice == null || ix.bot == null || notice.extras.getString(ActionReceiver.EXTRA_CREATED_AT) != ix.createdAt ||
-            (notice.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() != requestTitle(ix)) != retitled) return false
+            (notice.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() != requestTitle(ix) ||
+                notice.extras.getBoolean(EXTRA_IN_ORCA) != ix.isInOrcaOnly) != retitled) return false
         return try {
-            postInteraction(ix, notice.extras.getString(EXTRA_NOTE), hushed = true, deliveryPreferences = DeviceNotificationPreferences(lockDetails = lockDetails), postedAt = notice.`when`)
+            postInteraction(ix, notice.extras.getString(EXTRA_NOTE).takeUnless { ix.isInOrcaOnly }, hushed = true, deliveryPreferences = DeviceNotificationPreferences(lockDetails = lockDetails), postedAt = notice.`when`)
         } catch (_: RuntimeException) { false } // The system took no notification just now: this one waits for the next change.
     }
 
@@ -491,6 +498,12 @@ class Notifier @Inject constructor(
             context.getString(R.string.notify_result_open_chat), assistant, createdAt = createdAt)
     }
 
+    /** A tap on a request whose bot is handled in Orca only: it comes back as it is now, without buttons and without a sound. */
+    internal fun inOrca(id: String, ix: Interaction?, session: SessionKey?, assistant: Boolean?, createdAt: String? = null) {
+        if (ix == null || !postInteraction(ix.inOrcaOnly(), note = null, hushed = true))
+            actionResult(id, session, NotificationActionResult.InOrca, assistant, createdAt)
+    }
+
     internal fun actionResult(id: String, session: SessionKey?, result: NotificationActionResult, assistant: Boolean?, createdAt: String? = null) {
         val (title, detail) = actionResultCopy(result) ?: return
         resultNotice(id, session, context.getString(title), context.getString(detail), assistant,
@@ -619,5 +632,7 @@ class Notifier @Inject constructor(
         private const val EXTRA_REQUEST = "persona.request"
         private const val EXTRA_OCCURRENCE_GUARD = "persona.occurrence_guard"
         private const val EXTRA_NOTE = "persona.note"
+        /** On a request's notification: it was drawn as one that is handled in Orca only. */
+        private const val EXTRA_IN_ORCA = "persona.in_orca"
     }
 }

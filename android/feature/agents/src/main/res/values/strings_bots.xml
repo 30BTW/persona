@@ -6,6 +6,7 @@
     </plurals>
     <string name="agents_bot_paused">Paused</string>
     <string name="agents_bot_no_chat">The chat with %1$s isn\'t open on %2$s</string>
+    <string name="agents_bot_in_orca">%1$s is handled in Orca, because you blocked its folder on its computer.</string>
     <string name="agents_bot_question_in">Asked in “%1$s”</string>
     <string name="agents_bot_question_main">Asked in the main chat</string>
     <string name="agents_bot_question_other">Asked in another chat</string>

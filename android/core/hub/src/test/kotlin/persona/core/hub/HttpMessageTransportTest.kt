@@ -368,6 +368,18 @@ class HttpMessageTransportTest {
                         transport.reconcile(message, 0),
                     )
                     repeat(2) { withTimeout(5000) { requests.receive() } }
+
+                    // 9. A chat that is not to be read (#51008): the receipt alone, whatever it says, and no request for the chat.
+                    for ((body, expected) in listOf(
+                        """{"state":"done","result":{"status":200,"body":"$okBody"}}""" to MessageEvidence.Receipt(MessageTransportResult.Accepted),
+                        """{"state":"unknown","result":null}""" to MessageEvidence.Receipt(MessageTransportResult.NoReceipt),
+                        """{"state":"pending"}""" to null,
+                    )) {
+                        responses.send(MockResponse().setBody(body))
+                        assertEquals(body, expected, transport.reconcile(message.copy(receiptOnly = true), 0))
+                        assertEquals("/api/v1/ops/stable-id", withTimeout(5000) { requests.receive() }.path)
+                        assertTrue(requests.tryReceive().isFailure)
+                    }
                 } finally { jobs.cancel() }
             }
         }

@@ -21,6 +21,8 @@
     <string name="notify_result_duplicate_detail">已记录这次操作，请打开会话核对结果，不要重复提交。</string>
     <string name="notify_result_readonly_title">不能在手机上审批</string>
     <string name="notify_result_readonly_detail">这个会话只能查看，请打开会话或到电脑上处理。</string>
+    <string name="notify_result_in_orca_title">请在 Orca 中处理</string>
+    <string name="notify_result_in_orca_detail">这个机器人需要在 Orca 中处理，这里没有发送任何内容。</string>
     <string name="notify_result_open_chat">请打开会话查看。</string>
     <string name="notify_result_check_chat">请打开会话核对结果，不要重复提交。</string>
     <string name="notify_result_not_sent_title">没发出去</string>

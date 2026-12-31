@@ -66,10 +66,17 @@ open class ActionReceiver : BroadcastReceiver() {
                         onInteraction = { session = it.sessionKey; request = it },
                         expiresAt = intent.getStringExtra(EXTRA_EXPIRES_AT),
                         createdAt = createdAt,
+                        asked = session,
                         onProgress = { if (!quiet) dependencies.notifier().pending(id, session, it, assistant, createdAt) },
                     )
                     if (result == NotificationActionResult.NotSent) {
                         dependencies.notifier().notSent(id, request, session, assistant, createdAt)
+                        return@withTimeout
+                    }
+                    if (result == NotificationActionResult.InOrca) {
+                        // Only what still waits comes back as a request.
+                        val waiting = dependencies.interactions().pending.value.firstOrNull { it.id == id && (createdAt == null || it.createdAt == createdAt) }
+                        dependencies.notifier().inOrca(id, waiting, session, assistant, createdAt)
                         return@withTimeout
                     }
                     if (result != NotificationActionResult.Locked) dependencies.notifier().retract(id, createdAt)

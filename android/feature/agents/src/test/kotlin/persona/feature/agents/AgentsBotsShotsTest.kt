@@ -141,6 +141,10 @@ class AgentsBotsShotsTest {
     @Test @Config(qualifiers = "ja-w400dp-h1000dp-xhdpi") fun questionsInJapanese() { mount(asking()); save("bots-questions-ja") }
     @Test @Config(qualifiers = "en-w360dp-h1100dp-xhdpi", fontScale = 1.8f) fun questionsInLargeText() { mount(asking()); save("bots-questions-large-text") }
 
+    /** The first two are handled in Orca only: name, state, count and place as before, and none of their words. */
+    @Test fun handledInOrcaInEveryStyle() { mount(asking().mapIndexed { at, bot -> if (at < 2) bot.inOrcaOnly() else bot }); everyLook("bots-in-orca") }
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h1000dp-xhdpi") fun handledInOrcaInChinese() { mount(asking().map(AgentBot::inOrcaOnly)); save("bots-in-orca-zh") }
+
     @Test fun byComputerFoldedAndOneBot() {
         val (model, service) = mount(botsInEveryState(now))
         rule.runOnIdle { model.grouping(AgentGrouping.MachineSpace) }

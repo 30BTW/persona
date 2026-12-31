@@ -67,6 +67,7 @@ internal data class OngoingStatus(
             state: ConnectionState, fleet: FleetState, quiet: Boolean = false, details: Boolean = false,
             pending: List<Interaction> = emptyList(),
         ): OngoingStatus {
+            @Suppress("NAME_SHADOWING") val fleet = FleetSummary.withoutOrcaWords(fleet, pending)
             // A disconnected snapshot must not look like current work or expose an old request.
             if (state != ConnectionState.Online || FleetSummary.isEmpty(fleet) || quiet) return connection(state)
             val needsYou = fleet.needsYou.coerceAtLeast(0)

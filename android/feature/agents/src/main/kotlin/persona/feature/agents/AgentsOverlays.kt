@@ -322,8 +322,10 @@ internal fun AgentsOverlaysHost(
             onDismiss = { requestDetail = null }, onOpenChat = {
                 requestDetail = null
                 open(it.sessionKey)
-            }, onAnswer = model::answer, readOnly = current == null || delivery[request.id] == RequestDelivery.Sent,
-            onTerminal = if (session?.canTerminal == false) null else ({
+            }, onAnswer = model::answer,
+            // One that is answered in Orca only can go without having been handled: it still says where it is answered.
+            readOnly = current == null && !request.isInOrcaOnly || delivery[request.id] == RequestDelivery.Sent,
+            onTerminal = if (session?.canTerminal == false || request.isInOrcaOnly) null else ({
                 requestDetail = null
                 navigator.navigate(TerminalRoute(request.machineId, request.sessionId))
             }), machine = machine,

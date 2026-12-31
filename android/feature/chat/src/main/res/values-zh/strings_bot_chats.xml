@@ -18,4 +18,15 @@
     <string name="chat_bot_answered_there">这个聊天已关闭，回答会发到 %1$s 的主聊天。草稿和在这里发送的消息仍留在当前聊天。</string>
     <string name="chat_bot_replaced_open">打开新的主聊天</string>
     <string name="chat_bot_chat_starting">正在新建…</string>
+    <string name="chat_bot_in_orca">请在 Orca 中处理这个机器人</string>
+    <string name="chat_bot_in_orca_why">你在它所在的电脑上屏蔽了它的文件夹，因此这里不显示它的聊天，也不能发送消息或回答问题。</string>
+    <string name="chat_bot_in_orca_why_kept">你在它所在的电脑上屏蔽了它的文件夹，因此这里不显示它的聊天，也不能发送消息或回答问题。你在这部手机上写的内容仍然保留。</string>
+    <string name="chat_bot_in_orca_default">这个机器人</string>
+    <string name="chat_bot_in_orca_draft">你的草稿</string>
+    <string name="chat_bot_in_orca_unsent">未发送</string>
+    <string name="chat_bot_in_orca_uncertain">无法确定是否已送达</string>
+    <string name="chat_delivery_bot_in_orca">未发送：这个机器人需要在 Orca 中处理</string>
+    <plurals name="chat_bot_in_orca_files">
+        <item quantity="other">草稿中有 %1$d 个文件</item>
+    </plurals>
 </resources>

@@ -1,3 +1,4 @@
 <resources>
     <string name="designsystem_bot_main_chat">主聊天</string>
+    <string name="designsystem_feedback_in_orca_only">请在 Orca 中处理这个机器人。</string>
 </resources>

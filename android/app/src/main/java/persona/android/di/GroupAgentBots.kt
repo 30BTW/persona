@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import persona.core.contracts.OrcaOnly
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentBot
 import persona.core.contracts.api.AgentBots
@@ -23,6 +24,9 @@ internal fun AgentBots.inGroup(names: GroupNames): AgentBots {
         override val bots = source.bots.map { list -> list.map { it.copy(machineId = names.machineId(it.machineId)) } }
         override val restored = source.restored
         override val reopening = source.reopening.map { chats -> chats.mapTo(HashSet(), names::key) }
+        override val orcaOnly = source.orcaOnly.map { held ->
+            OrcaOnly(held.bots.mapTo(HashSet()) { it.copy(machineId = names.machineId(it.machineId)) }, held.chats.mapTo(HashSet(), names::key))
+        }
         override suspend fun follow() = source.follow()
     }
 }
@@ -46,5 +50,8 @@ internal fun mergedAgentBots(hubs: List<AgentBots>): AgentBots? = if (hubs.size 
     override val bots: Flow<List<AgentBot>> = combine(hubs.map { it.bots }) { lists -> lists.asList().flatten() }
     override val restored: Flow<Boolean> = combine(hubs.map { it.restored }) { flags -> flags.all { it } }
     override val reopening: Flow<Set<SessionKey>> = combine(hubs.map { it.reopening }) { sets -> sets.flatMapTo(HashSet()) { it } }
+    override val orcaOnly: Flow<OrcaOnly> = combine(hubs.map { it.orcaOnly }) { all ->
+        OrcaOnly(all.flatMapTo(HashSet()) { it.bots }, all.flatMapTo(HashSet()) { it.chats })
+    }
     override suspend fun follow(): Unit = coroutineScope { hubs.forEach { launch { it.follow() } } }
 }

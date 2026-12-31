@@ -46,6 +46,7 @@ import persona.core.designsystem.ListTapMotionKind
 import persona.core.domain.sort.AgentGrouping
 import persona.core.domain.sort.AgentListSettings
 import persona.core.domain.sort.AgentQuickFilter
+import persona.core.domain.sort.waitsForYou
 import persona.core.navigation.ChatRoute
 import persona.core.navigation.ConversationKind
 
@@ -224,6 +225,22 @@ class AgentsBotsTest {
 
     private val asks = research.copy(botId = "b-1", waiting = listOf(BotQuestion("q1", "side", "Paint", "Which color?"),
         BotQuestion("q2", "chat-Research bot", ask = "Which one?"), BotQuestion("q3", ask = "Proceed?")))
+
+    /** Handled in Orca only (#51008): the row stays what it was, and a tap says so instead of opening anything. */
+    @Test fun aBlockedBotStaysListedAndOpensNothing() = runTest {
+        val model = start()
+        val before = model.names
+        val waiting = service.bots.value.count { it.waitsForYou }
+        service.bots.value = service.bots.value.map { it.copy(waiting = listOf(BotQuestion("q1", "side", "Paint", "Which color?"))).inOrcaOnly() }
+        runCurrent()
+        assertEquals(before, model.names)
+        val rows = requireNotNull(model.page.value.bots).rows
+        assertEquals(waiting, rows.count { it.waitsForYou })
+        val bot = rows.first()
+        assertNull(model.openBot(bot, "Laptop"))
+        assertEquals(AgentText(R.string.agents_bot_in_orca, bot.name), model.notice.value)
+        assertNull(model.openQuestion(bot, bot.waiting.single()))
+    }
 
     @Test fun aQuestionOpensTheChatThatAskedItAndIsTheOneLit() = runTest {
         service.bots.value = listOf(garden, asks, mine)

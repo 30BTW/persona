@@ -92,13 +92,15 @@ class PersonaWidget : GlanceAppWidget() {
         val feed = dependencies.fleet()
         feed.settled()
         val sessions = dependencies.sessions()
+        val interactions = dependencies.interactions()
         // Read inside the composition: while Glance keeps this session, updateAll() only recomposes it.
         provideContent {
             val fleet by feed.state.collectAsState()
             val paired by feed.paired.collectAsState()
+            val pending by interactions.pending.collectAsState()
             val revision by WidgetLook.revision.collectAsState()
             val look = remember(revision) { WidgetLook.current(context) }
-            Content(context, look, paired, fleet) { key -> sessions.assistant(key) }
+            Content(context, look, paired, FleetSummary.withoutOrcaWords(fleet, pending)) { key -> sessions.assistant(key) }
         }
     }
 

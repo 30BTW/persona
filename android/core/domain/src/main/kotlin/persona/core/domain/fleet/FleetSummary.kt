@@ -4,7 +4,9 @@ import persona.core.contracts.CoreText
 import persona.core.contracts.CoreText.Key
 import persona.core.contracts.FleetItem
 import persona.core.contracts.FleetState
+import persona.core.contracts.Interaction
 import persona.core.contracts.SessionKey
+import persona.core.contracts.isInOrcaOnly
 
 /**
  * Reading the hub's fleet summary (server/internal/hub/liveactivity.go buildFleet: needs you first, oldest request
@@ -48,6 +50,13 @@ object FleetSummary {
     fun key(item: FleetItem): SessionKey? {
         val slash = item.id.indexOf('/')
         return if (slash <= 0 || slash == item.id.lastIndex) null else SessionKey(item.id.substring(0, slash), item.id.substring(slash + 1))
+    }
+
+    /** [state] without what the [cards] ask whose bot is handled in Orca only: such a row says whose it is and that it waits, in its place. */
+    fun withoutOrcaWords(state: FleetState, cards: List<Interaction>): FleetState {
+        val held = cards.filter(Interaction::isInOrcaOnly).associateBy { it.id }
+        if (held.isEmpty()) return state
+        return state.copy(items = state.items.map { item -> held[item.interaction]?.let { item.copy(title = it.bot?.name.orEmpty(), detail = "") } ?: item })
     }
 
     /** Waiting on the user (iOS Item.needsYou); kinds this client does not know are requests too (iOS reads them as screen). */

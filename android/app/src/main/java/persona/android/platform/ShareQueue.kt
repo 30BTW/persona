@@ -159,7 +159,8 @@ class ShareQueue @Inject constructor(
                     if (persona.core.contracts.GroupKeys.namespaceOf(target.machineId) == null && runtime.groupOf(target.machineId)?.data === owner.data)
                         owner.data.messages.send(target, body, id, null, null, null, via)
                     else runtime.messages.send(target, body, id, null, null, null, via)
-                })
+                },
+                held = { target -> runtime.groupOf(target.machineId)?.data?.messages?.isInOrcaOnly(persona.core.contracts.GroupKeys.rawKey(target)) == true })
         }
     } }
 
@@ -246,6 +247,8 @@ internal suspend fun deliverQueuedShare(
     upload: suspend (String, File, String, Boolean) -> String,
     main: suspend (String, String, String) -> Unit,
     agent: suspend (SessionKey, String, String, String) -> Unit,
+    /** Its bot is handled in Orca only by now: no file goes to the computer, and the outbox keeps the words, with the files' names, as not sent. */
+    held: (SessionKey) -> Boolean = { false },
 ): Boolean {
     var entry = JsonCodec.decodeFromString<QueuedShare>(file.readText())
     fun save() = writePlatformFile(file, JsonCodec.encodeToString(QueuedShare.serializer(), entry))
@@ -254,9 +257,11 @@ internal suspend fun deliverQueuedShare(
         if (System.currentTimeMillis() - file.lastModified() > DRAFT_MAX_AGE_MILLIS) file.parentFile!!.deleteRecursively()
         return false
     }
-    if (entry.attachments.isNotEmpty() && entry.finalText == null) {
+    val agentChat = entry.machine?.let { SessionKey(it, requireNotNull(entry.session)) }
+    val withheld = agentChat != null && held(agentChat)
+    if (entry.attachments.isNotEmpty() && entry.finalText == null && !withheld) {
         if (!connected) return true
-        val target = entry.machine?.let { SessionKey(it, requireNotNull(entry.session)) } ?: prepareMain(MessageVia.Share) ?: return true
+        val target = agentChat ?: prepareMain(MessageVia.Share) ?: return true
         for (index in entry.attachments.indices) {
             val attachment = entry.attachments[index]
             if (attachment.path != null) continue
@@ -268,11 +273,11 @@ internal suspend fun deliverQueuedShare(
         }
     }
     val text = entry.finalText ?: formatSharedContent(entry.title, entry.text,
-        entry.attachments.map { requireNotNull(it.path) }, entry.note, entry.asContext, untitled)
+        entry.attachments.map { it.path ?: it.name.takeIf { withheld } ?: error("Not uploaded yet") }, entry.note, entry.asContext, untitled)
     if (entry.finalText == null) { entry = entry.copy(finalText = text); save() }
     check(text.isNotBlank())
-    if (entry.machine == null) main(text, entry.id, MessageVia.Share)
-    else agent(SessionKey(requireNotNull(entry.machine), requireNotNull(entry.session)), text, entry.id, MessageVia.Share)
+    if (agentChat == null) main(text, entry.id, MessageVia.Share)
+    else agent(agentChat, text, entry.id, MessageVia.Share)
     // Core outbox has committed the complete message, including all uploaded paths.
     check(file.parentFile!!.deleteRecursively())
     return false

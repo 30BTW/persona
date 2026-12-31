@@ -13,6 +13,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
+import persona.core.contracts.BotRef
+import persona.core.contracts.OrcaOnly
+import persona.core.contracts.SessionBot
 import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentBot
 import persona.core.contracts.api.AgentBots
@@ -32,6 +35,7 @@ class GroupAgentBotsTest {
         override val bots = MutableStateFlow(names.map { AgentBot(id = "bot_$it:endpoint", name = it, machineId = "desktop", sessionId = "chat") })
         override val restored = MutableStateFlow(true)
         override val reopening = MutableStateFlow(emptySet<SessionKey>())
+        override val orcaOnly = MutableStateFlow(OrcaOnly())
         override suspend fun follow() {
             following.incrementAndGet()
             try { awaitCancellation() } finally { following.decrementAndGet() }
@@ -63,6 +67,18 @@ class GroupAgentBotsTest {
         assertEquals(emptySet<SessionKey>(), bots.reopening.first())
         hubs[1].reopening.value = setOf(SessionKey("desktop", "chat"))
         assertEquals(setOf(SessionKey("desktop~g0a1b2c3d", "chat")), bots.reopening.first())
+    }
+
+    /** Handled in Orca only on one hub (#51008): the bot of the same id, on a computer of the same id, of another hub is not. */
+    @Test fun aBlockHoldsOnItsOwnHubAlone() = runBlocking {
+        val hubs = listOf(Hub("mybot"), Hub("mybot"))
+        val bots = requireNotNull(merged(hubs[0], hubs[1]))
+        assertEquals(OrcaOnly(), bots.orcaOnly.first())
+        hubs[1].orcaOnly.value = OrcaOnly(setOf(BotRef("desktop", "b-1")), setOf(SessionKey("desktop", "chat")))
+        val held = bots.orcaOnly.first()
+        assertEquals(OrcaOnly(setOf(BotRef("desktop~g0a1b2c3d", "b-1")), setOf(SessionKey("desktop~g0a1b2c3d", "chat"))), held)
+        val bot = SessionBot("b-1", "mybot")
+        assertEquals(listOf(false, true), listOf("desktop", "desktop~g0a1b2c3d").map { held.holds(SessionKey(it, "side"), bot) })
     }
 
     @Test fun aPageThatShowsThemKeepsEveryHubCurrent() = runBlocking {

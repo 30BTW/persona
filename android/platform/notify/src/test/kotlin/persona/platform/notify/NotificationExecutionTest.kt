@@ -1,10 +1,13 @@
 package persona.platform.notify
 
 import persona.core.contracts.*
+import persona.core.contracts.BotInOrcaException
+import persona.core.contracts.SessionBot
 import persona.core.contracts.api.DeviceNotificationPreferences
 import persona.core.contracts.api.InteractionCenter
 import persona.core.contracts.api.InteractionGoneException
 import persona.core.contracts.api.SessionsRepository
+import persona.core.contracts.inOrcaOnly
 import persona.core.navigation.AppTab
 import persona.core.navigation.NotificationRoute
 import persona.core.navigation.TerminalRoute
@@ -338,6 +341,50 @@ class NotificationExecutionTest {
         assertEquals(NotificationActionResult.NotSent, executor.execute(request.id, "allow", null, { false }))
         assertTrue(claims.isEmpty())
         assertEquals(0, center.writes)
+    }
+
+    /** Handled in Orca only (#51008): a direct reply from an old notification sends nothing, and a refused one is no answer. */
+    @Test fun aRequestHandledInOrcaIsNeverAnsweredFromTheShade() = runBlocking {
+        val request = Interaction("ix", "studio", "side", kind = "permission", createdAt = "2030-01-01T00:00:00Z", bot = SessionBot("b-1", "Helper"))
+        class Hub(shown: Interaction, var now: Interaction) : InteractionCenter {
+            override val pending = MutableStateFlow(listOf(shown))
+            var online = true
+            var answers = 0
+            override suspend fun refresh() { if (!online) throw java.io.IOException("offline"); pending.value = listOf(now) }
+            override suspend fun resolve(id: String, resolution: Resolution) { answers++; throw BotInOrcaException() }
+        }
+        val claims = mutableSetOf<String>()
+        suspend fun tap(hub: Hub) = NotificationActionExecutor(hub, claim = claims::add, claimed = { it in claims }, release = { id, _ -> claims -= id })
+            .execute("ix", "deny", "Not like this", { false }, createdAt = request.createdAt)
+        val marked = Hub(request, request.inOrcaOnly())
+        assertEquals(NotificationActionResult.InOrca, tap(marked))
+        assertEquals(0 to emptySet<String>(), marked.answers to claims.toSet())
+        // Known here, and the hub cannot be asked: "tap again" would be wrong.
+        val away = Hub(request.inOrcaOnly(), request).apply { online = false }
+        assertEquals(NotificationActionResult.InOrca, tap(away))
+        // The hub is the first to say it: the phone has not answered, and can once the bot is free.
+        val refusing = Hub(request, request)
+        assertEquals(NotificationActionResult.InOrca, tap(refusing))
+        assertEquals(1 to emptySet<String>(), refusing.answers to claims.toSet())
+        assertEquals(NotificationActionResult.InOrca, tap(refusing))
+        assertEquals("not a second tap on an answer", 2, refusing.answers)
+    }
+
+    /** The hub or the bot's computer started again meanwhile and does not put the request up any more: nobody has handled it. */
+    @Test fun aRequestOfABlockedBotThatIsNoLongerListedIsNotCalledHandled() = runBlocking {
+        val request = Interaction("ix", "studio", "side", kind = "permission", createdAt = "2030-01-01T00:00:00Z", bot = SessionBot("b-1", "Helper"))
+        class Hub(shown: List<Interaction>, val held: Set<SessionKey>) : InteractionCenter {
+            override val pending = MutableStateFlow(shown)
+            override suspend fun refresh() { pending.value = emptyList() }
+            override suspend fun resolve(id: String, resolution: Resolution) = error("Nothing is answered")
+            override fun isInOrcaOnly(session: SessionKey) = session in held
+        }
+        suspend fun tap(shown: List<Interaction>, held: Set<SessionKey>) = NotificationActionExecutor(Hub(shown, held), claim = { true })
+            .execute("ix", "allow", null, { false }, createdAt = request.createdAt, asked = request.sessionKey)
+        assertEquals("known by its card", NotificationActionResult.InOrca, tap(listOf(request.inOrcaOnly()), emptySet()))
+        assertEquals("known by its chat", NotificationActionResult.InOrca, tap(listOf(request), setOf(request.sessionKey)))
+        assertEquals("after a cold start", NotificationActionResult.InOrca, tap(emptyList(), setOf(request.sessionKey)))
+        assertEquals("any other is handled", NotificationActionResult.Gone, tap(listOf(request), setOf(SessionKey("laptop", "side"))))
     }
 
     @Test fun aSessionThatCannotApproveIsAnsweredOnTheComputer() = runBlocking {

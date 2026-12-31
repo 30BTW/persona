@@ -11,6 +11,7 @@ import persona.core.contracts.api.DeviceNotificationPreferences
 import persona.core.contracts.api.DoneNotification
 import persona.core.contracts.api.InteractionCenter
 import persona.core.contracts.api.SessionsRepository
+import persona.core.contracts.isInOrcaOnly
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.filter
@@ -168,6 +169,8 @@ internal class NotificationDelivery(
                     val key = SessionKey(event.machineId, event.sessionId)
                     val ix = interactions.pending.value.firstOrNull { it.id == id && it.sessionKey == key } ?: return@deliver true
                     if (ix.isDisplayMirror || ix.isSupervisorHeld) return@deliver true
+                    // Nothing alerts for a request that is handled in Orca only. One that is on the shade stays there, to read only ([retitle]).
+                    if (ix.isInOrcaOnly) return@deliver true
                     if (NotificationPolicy.expired(ix)) { retractCard(id, ix.createdAt); return@deliver true }
                     if (session == null || !suppressed(session)) postInteraction(ix, event.quiet, settings.takeIf { deliveryId != null })
                 } else if (session == null || !suppressed(session)) {
@@ -211,6 +214,7 @@ internal class NotificationDelivery(
             if (
                 !groupSettings.input ||
                 delivered ||
+                ix.isInOrcaOnly ||
                 (ix.manager ?: "assistant") in groupSettings.mutedManagers.orEmpty()
             ) return@forEach
             if (groupSettings.muteWhileDesktop == true && desktopOnline(ix.machineId) == true) return@forEach

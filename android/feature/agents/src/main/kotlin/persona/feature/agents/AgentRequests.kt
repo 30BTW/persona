@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import persona.core.contracts.*
+import persona.core.contracts.isInOrcaOnly
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PhIcons
 import persona.core.domain.answer.*
@@ -77,7 +78,7 @@ internal fun RequestCard(
                 when (request.kind) {
                     // A password card (#1137), as in the chat: why, and every command exactly as it will run.
                     "permission" -> if (request.isSecretRun) SecretRunSummary(request)
-                    else if (request.isSecretHandoff) SecretHandoffSummary(request) else {
+                    else if (request.isSecretHandoff) SecretHandoffSummary(request) else if (!request.isInOrcaOnly) {
                         val summary = request.permissionSummary()
                         val wholeLinks = request.hasEditableText || request.hasSenderOptions || request.lintReport != null || request.ownerProposal == true
                         val input = request.toolInput as? JsonObject

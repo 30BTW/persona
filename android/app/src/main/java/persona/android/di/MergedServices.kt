@@ -197,6 +197,7 @@ internal fun mergedInteractions(stacks: GroupStacks): InteractionCenter = object
         list.map { it.repositories.interactions.lostAnswers }.merge()
     }
     override suspend fun refresh() = stacks.forEach { it.repositories.interactions.refresh() }
+    override fun isInOrcaOnly(session: SessionKey) = stacks.of(session.machineId)?.let { it.repositories.interactions.isInOrcaOnly(it.names.raw(session)) } == true
     // Only the request's own group: another group answering says nothing about this one (#5697).
     override suspend fun refresh(id: String) = stacks.use(GroupKeys.namespaceOf(id)) { it.repositories.interactions.refresh() }
     override suspend fun resolve(id: String, resolution: Resolution) {

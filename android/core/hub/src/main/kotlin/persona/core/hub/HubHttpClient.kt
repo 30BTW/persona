@@ -16,6 +16,10 @@ import javax.net.SocketFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -290,6 +294,10 @@ class HubHttpClient(
      */
     @Volatile var access: (HttpUrl) -> persona.core.contracts.api.HubAccess? = { null }
 
+    private val _refusedBotChats = MutableSharedFlow<persona.core.contracts.SessionKey>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** The chats this hub refused a request for because their bot is handled in Orca only, whichever request it was. */
+    val refusedBotChats: SharedFlow<persona.core.contracts.SessionKey> = _refusedBotChats.asSharedFlow()
+
     /** The pin the endpoint at [url] presented in its last TLS handshake. */
     internal fun seenPin(url: HttpUrl): String? = seenPins[tlsKey(url.host, url.port)]
 
@@ -381,6 +389,7 @@ class HubHttpClient(
                     response.close()
                     throw HubFailure(if (token != null) HubError.AccessRejected else HubError.AccessRequired, status = status)
                 }
+                refusedBotChat(request.url, response)?.let(_refusedBotChats::tryEmit)
                 response
             }
             .addNetworkInterceptor { chain ->

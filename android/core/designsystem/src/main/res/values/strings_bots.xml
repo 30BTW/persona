@@ -1,3 +1,4 @@
 <resources>
     <string name="designsystem_bot_main_chat">Main chat</string>
+    <string name="designsystem_feedback_in_orca_only">This bot is handled in Orca. Go on there.</string>
 </resources>

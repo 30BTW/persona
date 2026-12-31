@@ -23,6 +23,12 @@ class NotificationActionJournal @Inject constructor(@ApplicationContext context:
         return true
     }
 
+    /** Gives the claim of [id] back: the hub refused the answer and took nothing of it. */
+    @Synchronized
+    internal fun release(id: String, createdAt: String? = null) {
+        val _ = preferences.edit().remove(digest(id, createdAt)).commit()
+    }
+
     /**
      * Whether this phone already claimed [id], that is, sent its answer or was about to; only reads, never claims. A request
      * gone from the hub that this phone claimed was most likely answered by this phone, not on the computer (#2483).

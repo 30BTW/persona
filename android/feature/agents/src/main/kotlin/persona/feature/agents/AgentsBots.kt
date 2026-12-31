@@ -234,6 +234,8 @@ private fun BotRow(bot: AgentBot, now: Instant, position: GroupPosition, selecte
 private fun BotQuestionRow(bot: AgentBot, question: BotQuestion, closed: Boolean, computer: String?, position: GroupPosition, selected: Boolean,
     onOpen: (() -> Unit)?, modifier: Modifier) {
     val chat = when {
+        // Handled in Orca only: which chat asked is not told, so nothing is said of it.
+        bot.blocked -> null
         question.sessionId != null && question.sessionId == bot.sessionId -> stringResource(R.string.agents_bot_question_main)
         question.chatTitle != null -> stringResource(R.string.agents_bot_question_in, question.chatTitle.orEmpty())
         else -> stringResource(R.string.agents_bot_question_other)

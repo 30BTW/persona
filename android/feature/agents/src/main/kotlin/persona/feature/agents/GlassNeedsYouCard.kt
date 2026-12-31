@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import persona.core.contracts.*
+import persona.core.contracts.isInOrcaOnly
 import persona.core.designsystem.*
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcon
@@ -148,7 +149,7 @@ internal fun GlassNeedsYouCardRow(
     val enabled = online && !effectiveReadOnly && approvable && !expired && !request.answerLocked && !RequestDeliveries.locks(delivery)
     val question = request.quickQuestion()
     val place = if (showsPlace) glassPlaceLine(request.chatTitle(res), machine) else ""
-    val permissionText = if (request.kind == "permission") request.permissionSummary().text.text() else ""
+    val permissionText = if (request.kind == "permission" && !request.isInOrcaOnly) request.permissionSummary().text.text() else ""
     val askLine = glassRequestAskLine(request, res, permissionText)
     val answer: (AnswerAction) -> Unit = { onAnswer(request, it, AnswerDraft(), false) }
     val blockedNote = when {

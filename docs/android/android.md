@@ -671,6 +671,47 @@ Who it serves: the same people, once a bot talks to them in more than one chat.
 - Tests: `HttpBotChatsTest`, `BotChatsRepositoryTest`, `BotChatsTest` (`core:domain`), `BotChatsSheetTest`, `ChatBotsTest`,
   `GroupAgentBotsTest`; screenshots `BotChatsShotsTest` in `build/bot-chats-shots/`.
 
+### A bot handled in Orca only (#51008)
+
+Who it serves: people who blocked the folder of one of their bots on its computer. The owner's decision is that such a bot is handled
+in Orca only. The hub decides it and refuses the rest (docs/protocol/protocol.md "Agent directory visibility"); the app says so and
+offers nothing that would be refused.
+
+- **What says it**: `bot.blocked` on the bot's row, on a session or on a card, HTTP 403 with the code `bot_blocked`, and the `error`
+  frame that a new subscription to its chat gets, with that code. Nothing else: not a missing field, an empty list, a computer that is away,
+  a Hide rule, another 403, a chat that fails to load or falls silent, or an older hub. A subscription that was open gets no word of its
+  own, so an open page follows the bots' rows. It holds for one bot id on one computer of one hub group, never for a name (`BotRef`, `OrcaOnly` in `core:contracts`).
+- **One state per hub group** (`OrcaOnlyBook`, kept by `AgentBotsRepository` on the phone as `bots-in-orca`): the first word that says so
+  holds the bot and its known chats. Rows, pushes and refusals overtake each other, so a row frees a bot only when it was asked for after
+  the last word that held it, and so does a chat that was gone from the list and is back. A failed read, an empty list and a restart
+  change nothing. A chat opens again only once the hub offers it: in the list, by its bot's row (`sessionId`), or in the bot's own list of
+  chats, which is read once for a chat outside the listed page.
+- **The bots' rows** keep their name, state, counts and place, without their words. A tap says to handle the bot in Orca.
+- **An open chat** (`rememberBotInOrca`, `BotInOrcaPage`, in `ShellChat` and `ChatDestination`): the page stays where it is, with a neutral
+  notice in place of the conversation, the composer, the cards, the pickers and the files and terminal over it. There is no button to
+  Orca. The draft and the messages that did not go can be read and copied. `HubChatRepository` stops following the chat at once and
+  gives out none of what it has; what is on the disk stays. The page follows the bots, so it opens again by itself, with its draft.
+- **Cards** stay with their id, place and count, to read only and without what they ask (`Interaction.inOrcaOnly`, made from the few fields
+  that say which card it is, so a new field stays out by itself). `HubInteractionCenter` refuses every answer before it is sent, however
+  old the screen it was given on. A refused answer is no answer. The hub's next word on a card opens it again, not the bot's row.
+  A hub or a computer that starts again meanwhile does not put the card up any more, also not after the block: it goes with the next list and
+  is never brought back from what the phone kept, and nothing calls it answered. The bot's row still counts it.
+- **Notifications**: a request on the shade is drawn again without its words and buttons, silently and as old as it was; none is
+  posted for one that is not there yet. A direct reply sends nothing and brings the request back to read only. If the hub is the first to
+  refuse, the claim is given back, since nothing was answered. A button of a request that is no longer listed says where it is
+  answered, not that it was handled. A finished turn's notification of such a chat is taken away.
+- **Messages** (`OutboxMessageSender.connectBots`): what waits to be sent is taken off the queue as the block comes, also while offline, and
+  never goes by itself afterwards; it stands as not sent, for the user to send. `bot_blocked` is about one try: after one whose outcome is
+  not known, also one the user sent again, the message stays "needs review" under its id and is not sent again. Its receipt on the hub may
+  still settle it (`MessageRequest.receiptOnly`); the chat is not read for that. A share still in the queue uploads nothing.
+- **New chats** keep to the rules above for a refusal: a first try is over, one after an unknown outcome keeps its id.
+- **Lists that still have such a session** (rare: it normally leaves them) show it by the bot's name, without words and actions.
+- Tests: `OrcaOnlyContractTest`, `OrcaOnlyRulesTest`, `OrcaOnlyBookTest` (with a hub whose words overtake each other at random),
+  `BotInOrcaTest`, `AgentBotsRepositoryTest`, `BotChatsRepositoryTest`, `BotRefusalsTest`, `BotInOrcaPageTest`, `AgentsBotsTest`,
+  `InteractionNotificationPostingTest`, `NotificationExecutionTest`, `PendingRequestCatchUpTest`, `GroupAgentBotsTest`, `PlatformEntryTest`,
+  and `BotInOrcaHubTest`, the app's own runtime and network stack against two made-up hubs that use the same ids;
+  screenshots in `build/bot-in-orca-shots/` and `build/bots-shots/`.
+
 ## Orca worktrees: create, rename and delete (#17054)
 
 Who it serves: people who run Agents in Orca worktrees on their computers (Agents, not Assistant). The same flows as the

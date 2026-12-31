@@ -140,6 +140,7 @@ class HttpMessageTransport(
     }
 
     private suspend fun transcriptEvidence(request: MessageRequest, createdAt: Long, allowTextMatch: Boolean): MessageEvidence? {
+        if (request.receiptOnly) return null
         val items = HubChatTransport(connection).items(request.session, ItemsQuery()).items
         val shown = items.any { item ->
             MessageEcho.carries(item, request.clientMessageId) || MessageEcho.carries(item, request.opId) ||

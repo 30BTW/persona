@@ -168,6 +168,29 @@ class BotChatsRepositoryTest {
         }
     }
 
+    /** Refused because the bot is handled in Orca only (#51008): the rules for a refusal hold, and the bot is locked here. */
+    @Test fun aBlockedBotsStartKeepsToTheRulesOfARefusal() = scoped { scope ->
+        class Blocked : IOException("refused"), HubCodedFailure { override val status = 403; override val code = "bot_blocked" }
+        val locked = java.util.Collections.synchronizedList(mutableListOf<BotTarget>())
+        val hub = Hub()
+        val chats = BotChatsRepository(hub, journal(temporary.newFolder()), scope) { locked += it }
+        hub.answer = { throw Blocked() }
+        assertTrue(runCatching { chats.create(target) }.exceptionOrNull() is Blocked)
+        assertEquals("the first try is over", null, chats.earlier(target))
+        assertEquals(listOf(target), locked)
+        hub.answer = { throw IOException("cut off") }
+        assertTrue(runCatching { chats.create(target) }.isFailure)
+        hub.answer = { throw Blocked() }
+        assertTrue(runCatching { chats.create(target) }.exceptionOrNull() is Blocked)
+        assertEquals("it says nothing of the try before", BotChatStart.Unconfirmed, chats.earlier(target))
+        assertEquals(3, hub.asked.size)
+        // Lifted: only the user's tap finishes it, under its id.
+        hub.answer = {}
+        val made = chats.create(target)
+        assertEquals(hub.asked[1].second, hub.asked[3].second)
+        assertEquals(made, chats.create(target))
+    }
+
     @Test fun anUnknownAttemptThatEndsUnresolvedIsOver() = scoped { scope ->
         val hub = Hub()
         val chats = BotChatsRepository(hub, journal(temporary.newFolder()), scope)

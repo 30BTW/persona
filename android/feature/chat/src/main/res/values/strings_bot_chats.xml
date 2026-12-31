@@ -18,4 +18,16 @@
     <string name="chat_bot_answered_there">This chat is closed, so your answer goes to %1$s\'s main chat. Your draft and the messages you send here stay in this one.</string>
     <string name="chat_bot_replaced_open">Open new main chat</string>
     <string name="chat_bot_chat_starting">Starting…</string>
+    <string name="chat_bot_in_orca">Handle this bot in Orca</string>
+    <string name="chat_bot_in_orca_why">You blocked its folder on its computer, so its chats aren\'t shown here, and you can\'t send messages or answer it here.</string>
+    <string name="chat_bot_in_orca_why_kept">You blocked its folder on its computer, so its chats aren\'t shown here, and you can\'t send messages or answer it here. What you wrote on this phone is still here.</string>
+    <string name="chat_bot_in_orca_default">This bot</string>
+    <string name="chat_bot_in_orca_draft">Your draft</string>
+    <string name="chat_bot_in_orca_unsent">Not sent</string>
+    <string name="chat_bot_in_orca_uncertain">It isn\'t certain whether this arrived</string>
+    <string name="chat_delivery_bot_in_orca">Not sent, because this bot is handled in Orca</string>
+    <plurals name="chat_bot_in_orca_files">
+        <item quantity="one">%1$d file in the draft</item>
+        <item quantity="other">%1$d files in the draft</item>
+    </plurals>
 </resources>

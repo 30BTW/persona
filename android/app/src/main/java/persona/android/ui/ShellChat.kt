@@ -179,6 +179,11 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
     }
     fun closeFiles() { pane = null; openedFileMachine = null; openedPath = null; openedLine = null }
     if (editor != null && storedComposer == null) return
+    rememberBotInOrca(key, metadata, wiring?.bots)?.let { bot ->
+        val outbox by session.sender.outbox.collectAsStateWithLifecycle()
+        BotInOrcaPage(bot, storedComposer, outbox.unsentTo(key)) { if (!closed) navigator.back() }
+        return
+    }
     val hostAbilities by session.hostAbilities.collectAsStateWithLifecycle()
     val translationSettings = wiring?.translationSettings
     val translationPrefs = translationSettings?.prefs?.collectAsStateWithLifecycle()?.value

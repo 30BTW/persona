@@ -1283,9 +1283,13 @@ internal class AgentsViewModel(
         bots?.fold(folded, query, epoch) ?: return
         if (query.isEmpty()) localChange { preferences.foldBots(folded) }
     }
-    /** The chat a tap on [bot]'s row opens; null when it has none open on its [computer], which the page then says. */
+    /**
+     * The chat a tap on [bot]'s row opens; null when it has none open on its [computer] or is handled in Orca only, and the
+     * page then says which.
+     */
     fun openBot(bot: persona.core.contracts.api.AgentBot, computer: String?): SessionKey? = bot.chat.also { chat ->
         if (chat != null) bots?.opened(chat)
+        else if (bot.blocked) _notice.value = AgentText(R.string.agents_bot_in_orca, bot.name)
         else _notice.value = AgentText(R.string.agents_bot_no_chat, bot.name, computer ?: bot.machineName ?: bot.machineId)
     }
     /** The chat a tap on one of [bot]'s questions opens, lit as that question; null when it cannot be opened from here. */

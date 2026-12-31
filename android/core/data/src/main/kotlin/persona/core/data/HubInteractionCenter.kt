@@ -83,7 +83,7 @@ class HubInteractionCenter(
                         if (!stale && incoming.id !in discarded && !endedOccurrence(incoming, endedHere) && !earlierThanEnded(incoming, ended)) {
                             // Looking and supervisor-held cards stay quiet until handed over or escalated (#17453).
                             val replacement = previous != null && laterTime(incoming.createdAt, previous.createdAt)
-                            val announces = !incoming.delegating && (previous == null || previous.delegating || replacement)
+                            val announces = !incoming.delegating && !incoming.isInOrcaOnly && (previous == null || previous.delegating || replacement)
                             // A live card may be raised again after a hub withdrawal. An older replay is rejected above,
                             // so accepting this event also lets a later snapshot keep the card the hub just raised.
                             ended.remove(incoming.id)
@@ -109,9 +109,56 @@ class HubInteractionCenter(
             } }
         }
         scope.launch {
-            // A resumed socket already had the pending snapshot and every answer missed (#1574).
-            connection.state.collect { if (it == ConnectionState.Online && !connection.resumed) quietly { refresh() } }
+            // A resumed socket already had the pending snapshot and every answer missed (#1574). A hub that is back at once may
+            // leave no other state to be seen in between: its new hello says that it started again.
+            combine(connection.state, connection.currentHello) { state, hello -> (state == ConnectionState.Online) to hello?.generation }.distinctUntilChanged()
+                .collect { (online, _) -> if (online && !connection.resumed) quietly { refresh() } }
         }
+    }
+
+    /**
+     * Follows what the user handles in Orca only ([OrcaOnly]): the cards of a bot or chat that joins it are to read only from
+     * then on, where they are, unanswered. The hub's next word on a card decides it again, so none is locked twice; where a
+     * bot leaves and the hub had nothing to say of a card, it is asked. [onRefused] hears of a chat whose answer it refused.
+     */
+    fun connectBots(orcaOnly: StateFlow<OrcaOnly>, onRefused: suspend (SessionKey) -> Unit) {
+        refusedAnswer = onRefused
+        inOrca = orcaOnly
+        val _ = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            var known = OrcaOnly()
+            orcaOnly.collect { held ->
+                val joined = OrcaOnly(held.bots - known.bots, held.chats - known.chats)
+                val left = (known.bots - held.bots).isNotEmpty() || (known.chats - held.chats).isNotEmpty()
+                known = held
+                if (!joined.isEmpty) keepInOrca { joined.holds(it.sessionKey, it.bot) }
+                if (left && pending.value.any { it.isInOrcaOnly && !held.holds(it.sessionKey, it.bot?.copy(blocked = false)) }) quietly { refresh() }
+            }
+        }
+    }
+
+    @Volatile private var refusedAnswer: suspend (SessionKey) -> Unit = {}
+    @Volatile private var inOrca: StateFlow<OrcaOnly>? = null
+    override fun isInOrcaOnly(session: SessionKey): Boolean = inOrca?.value?.holds(session) == true
+
+    /** Cards locked while a list is on its way, by id and occurrence: of an older list too, and only where that list has them. */
+    private val lockedMeanwhile = mutableSetOf<Pair<String, String?>>()
+
+    private suspend fun keepInOrca(held: (Interaction) -> Boolean) {
+        restored.await()
+        lock.withLock {
+            val locked = mutablePending.value.filter { !it.isInOrcaOnly && held(it) }.mapTo(HashSet()) { it.id to it.createdAt }
+            if (locked.isEmpty()) return
+            if (refreshing.isLocked) lockedMeanwhile += locked
+            mutablePending.update { list -> list.map { if (it.id to it.createdAt in locked) it.inOrcaOnly() else it } }
+            snapshots.save("interactions", mutablePending.value)
+        }
+    }
+
+    /** An answer the hub refused because the bot is handled in Orca only: the card stays, unanswered and to read only. */
+    private suspend fun answerRefused(card: Interaction?, failure: Exception) {
+        if (card == null || !isBotBlocked(failure)) return
+        keepInOrca { it.id == card.id && it.createdAt == card.createdAt }
+        refusedAnswer(card.sessionKey)
     }
 
     override suspend fun refresh() = refreshing.withLock {
@@ -145,12 +192,14 @@ class HubInteractionCenter(
                         snapshot
                     }
                 }
+                // The hub, or the bot's computer, does not put a card up again that it started anew without: a lock is no card.
+                merged.replaceAll { id, card -> if (id to card.createdAt in lockedMeanwhile && !card.isInOrcaOnly) card.inOrcaOnly() else card }
                 deliveryRevisions.keys.retainAll(merged.keys)
                 mutablePending.value = merged.values.toList()
                 snapshots.save("interactions", mutablePending.value)
             }
         } finally {
-            lock.withLock { changes.clear() }
+            lock.withLock { changes.clear(); lockedMeanwhile.clear() }
         }
     }
 
@@ -184,6 +233,8 @@ class HubInteractionCenter(
             // A displayed card pins its occurrence. The live copy may have locked it since the user tapped.
             val target = displayed ?: current
             val live = current?.takeIf { it.createdAt == target?.createdAt } ?: target
+            // The user's own block: nothing is sent, wherever the answer was given and however old that screen is.
+            if (live?.isInOrcaOnly == true) throw BotInOrcaException()
             when (live?.answerDeliveryState) {
                 AnswerDelivery.Queued -> if (!interruptQueued || live.canInterruptAnswer != true) {
                     return ResolveOutcome(status = AnswerDelivery.Queued.wire)
@@ -222,6 +273,7 @@ class HubInteractionCenter(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
+            answerRefused(card, failure)
             // A live delivery state can settle an uncertain HTTP request before its retry window ends.
             val delivery = lock.withLock {
                 mutablePending.value.firstOrNull { it.id == id && it.createdAt == card?.createdAt }?.answerDeliveryState
@@ -278,7 +330,10 @@ class HubInteractionCenter(
 
     override suspend fun replyOwnerApproval(interaction: Interaction, phrase: String) {
         restored.await()
-        transport.replyOwnerApproval(interaction, phrase)
+        if (pending.value.any { it.id == interaction.id && it.isInOrcaOnly }) throw BotInOrcaException()
+        try { transport.replyOwnerApproval(interaction, phrase) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { answerRefused(interaction, failure); throw failure }
         lock.withLock { end(interaction.id, here = true, occurrence = interaction.createdAt) }
     }
 
@@ -357,6 +412,7 @@ class HubInteractionCenter(
     }
 
     private suspend fun change(id: String, interaction: Interaction?) {
+        lockedMeanwhile.removeAll { it.first == id } // The hub's own word on the card counts from here.
         if (interaction == null) deliveryRevisions.remove(id)
         else noteDelivery(mutablePending.value.firstOrNull { it.id == id }, interaction)
         val changeRevision = ++revision

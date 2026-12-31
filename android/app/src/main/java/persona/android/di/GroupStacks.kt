@@ -145,8 +145,12 @@ class GroupStacks @Inject constructor(
             override fun reconnect() = group.reconnect()
             override fun send(message: JsonObject) = connection.send(message)
         }
+        val botChats = HttpBotChats(connection) { current() }
         val agentBots = AgentBotsRepository(HttpAgentBots(connection) { current() }, view, data.coroutineScope, repositories.snapshots,
-            outbox = data.messages.outbox, sessions = repositories.sessions.sessions)
+            outbox = data.messages.outbox, sessions = repositories.sessions.sinceRestored, cards = repositories.interactions.pending,
+            refusals = connection.http.refusedBotChats, chats = botChats)
+        repositories.connectBots(agentBots)
+        data.messages.connectBots(agentBots.orcaOnly, agentBots::refused)
         val plain = createChatWiring(data, repositories, connection, view, ::current,
             usage = app.quota.machines(data, connection)::usageWindows,
             // The conversation's Undo of the assistant's calendar write (iOS `CalendarTool.remove`): this phone's own
@@ -154,7 +158,7 @@ class GroupStacks @Inject constructor(
             // only phone these cards can undo on: a card made on another phone has no event here and says so.
             quickResults = persona.core.contracts.api.PhoneQuickResults { id -> AndroidPhoneTools(app) { true }.removeCalendarEvent(id) },
             translationSettings = translationSettings)
-            .copy(bots = agentBots, botChats = BotChatsRepository(HttpBotChats(connection) { current() }, data.botChats, data.coroutineScope))
+            .copy(bots = agentBots, botChats = BotChatsRepository(botChats, data.botChats, data.coroutineScope, agentBots::refused))
         val sidebarNavigation = SidebarNavigationRepository(
             api = HttpNavigationApi(connection) { current() },
             connection = view,

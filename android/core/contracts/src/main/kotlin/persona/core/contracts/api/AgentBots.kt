@@ -11,7 +11,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
+import persona.core.contracts.BotRef
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.OrcaOnly
 import persona.core.contracts.SessionKey
 
 /** What a bot is doing: a closed set the hub decides. A word this app does not know yet reads as [Idle]. */
@@ -59,12 +61,21 @@ data class AgentBot(
     val waiting: List<BotQuestion> = emptyList(),
     /** The user pinned it, on any client. */
     val pinned: Boolean = false,
+    /** The user blocked its folder on its computer, so it is handled in Orca only ([OrcaOnly]). Absent says nothing. */
+    val blocked: Boolean = false,
 ) {
     /** What its chats are asked for by; null while the hub offers none. */
-    val target: BotTarget? get() = botId?.takeIf { chatsAvailable }?.let { BotTarget(id, machineId, it) }
+    val target: BotTarget? get() = botId?.takeIf { chatsAvailable && !blocked }?.let { BotTarget(id, machineId, it) }
 
     /** Its open chat, the computer's ordinary Agent chat; null while there is none to open from here. */
-    val chat: SessionKey? get() = sessionId?.let { SessionKey(machineId, it) }
+    val chat: SessionKey? get() = sessionId?.takeUnless { blocked }?.let { SessionKey(machineId, it) }
+
+    /** The row as it may be shown while the bot is handled in Orca only: its name, state, counts and place, without its words and chats. */
+    fun inOrcaOnly(): AgentBot = copy(blocked = true, sessionId = null, ask = null, preview = null, chatsAvailable = false,
+        waiting = waiting.map { BotQuestion(it.id, terminalOnly = true) })
+
+    /** Which bot it is; null from a hub that does not name it, and never told by the name then. */
+    val ref: BotRef? get() = botId?.let { BotRef(machineId, it) }
 
     companion object {
         /**
@@ -88,6 +99,7 @@ data class AgentBot(
                 sessionId = bot.text("sessionId"),
                 botId = bot.text("botId"),
                 chatsAvailable = bot.flag("chatsAvailable"),
+                blocked = bot.flag("blocked"),
                 waiting = (bot["waiting"] as? JsonArray).orEmpty().mapNotNull { value ->
                     val question = value as? JsonObject ?: return@mapNotNull null
                     BotQuestion(
@@ -107,7 +119,7 @@ data class AgentBot(
                 ask = bot.text("ask"),
                 preview = row.text("previewText"),
                 activeAtMs = (row["rankTimeMs"] as? JsonPrimitive)?.longOrNull?.coerceAtLeast(0) ?: 0,
-            )
+            ).let { if (it.blocked) it.inOrcaOnly() else it }
         }
 
         private fun JsonObject.flag(key: String): Boolean =
@@ -139,6 +151,9 @@ interface AgentBots {
      * nobody here knows whether it takes the answers to its questions.
      */
     val reopening: Flow<Set<SessionKey>> get() = flowOf(emptySet())
+
+    /** What the user handles in Orca only, kept on this phone: known until the hub says otherwise, not by a read that fails. */
+    val orcaOnly: Flow<OrcaOnly> get() = flowOf(OrcaOnly())
 
     /**
      * Keeps [bots] current for as long as it runs, while a page shows them: it reads the list now, after a reconnect and

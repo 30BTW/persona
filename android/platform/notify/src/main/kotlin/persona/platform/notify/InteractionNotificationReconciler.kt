@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import persona.core.contracts.GroupKeys
 import persona.core.contracts.Interaction
+import persona.core.contracts.isInOrcaOnly
 
 /**
  * Takes down request notifications whose request is no longer pending (#3401). A reconnect that did not resume misses
@@ -46,11 +47,11 @@ internal class InteractionNotificationReconciler(
 }
 
 /**
- * Gives [retitle] the bots' waiting requests whenever one of them is called something else: told by an event, or found in the
- * list after a reconnect or a restart that missed it. The next change does not wait for what a hub is asked about the one before.
+ * Gives [retitle] the bots' waiting requests whenever one of them is called something else, or its bot begins or ends being
+ * handled in Orca only: told by an event, or found in the list after a reconnect or a restart that missed it. The next change does not wait for what a hub is asked about the one before.
  */
 internal suspend fun followRequestTitles(pending: Flow<List<Interaction>>, retitle: suspend (List<Interaction>) -> Unit) = coroutineScope {
     pending.map { list -> list.filter { it.bot != null } }
-        .distinctUntilChangedBy { list -> list.map { listOf(it.id, it.createdAt, it.sessionTitle, it.bot?.name) } }
+        .distinctUntilChangedBy { list -> list.map { listOf(it.id, it.createdAt, it.sessionTitle, it.bot?.name, it.isInOrcaOnly) } }
         .collect { requests -> launch(start = CoroutineStart.UNDISPATCHED) { retitle(requests) } }
 }

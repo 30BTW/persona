@@ -65,6 +65,20 @@ class PlatformEntryTest {
         assertTrue(sent.all { it.third == persona.core.contracts.api.MessageVia.Share })
     }
 
+    /** Shared to a bot's chat before the bot came to be handled in Orca only (#51008): no file goes to its computer, and the words are the outbox's to keep. */
+    @Test fun aQueuedShareForABlockedBotUploadsNothing() = runTest {
+        val directory = temporary.newFolder()
+        val file = File(directory, "entry.json")
+        writePlatformFile(file, JsonCodec.encodeToString(QueuedShare.serializer(), QueuedShare("share-id", "", "Look at this", machine = "box", session = "side1",
+            attachments = listOf(SharedAttachment("first", "photo.jpg")), queued = true)))
+        val sent = mutableListOf<Triple<SessionKey, String, String>>()
+        assertFalse(deliverQueuedShare(file, true, "Shared content", { error("Not the main chat") }, { _, _, _, _ -> error("Nothing is uploaded") },
+            { _, _, _ -> error("Not the main chat") }, { target, text, id, _ -> sent += Triple(target, text, id) }, held = { it == SessionKey("box", "side1") }))
+        assertEquals(SessionKey("box", "side1") to "share-id", sent.single().let { it.first to it.third })
+        assertTrue("Look at this" in sent.single().second && "photo.jpg" in sent.single().second)
+        assertFalse(directory.exists())
+    }
+
     @Test fun mainConversationUploadsGoToTheShareOwnersHub() = runTest {
         // #4816: the selected (non-primary) group's main target has a plain id the primary group would claim.
         val directory = temporary.newFolder()

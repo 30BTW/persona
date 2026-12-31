@@ -5,6 +5,7 @@
     </plurals>
     <string name="agents_bot_paused">一時停止中</string>
     <string name="agents_bot_no_chat">%2$sで%1$sとのチャットが開かれていません</string>
+    <string name="agents_bot_in_orca">%1$s は Orca で操作してください。フォルダーをコンピューター側でブロックしています。</string>
     <string name="agents_bot_question_in">「%1$s」での質問</string>
     <string name="agents_bot_question_main">メインチャットでの質問</string>
     <string name="agents_bot_question_other">別のチャットでの質問</string>

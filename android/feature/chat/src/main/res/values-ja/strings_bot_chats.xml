@@ -18,4 +18,15 @@
     <string name="chat_bot_answered_there">このチャットは終了しているため、回答は%1$sのメインチャットに届きます。下書きとここで送るメッセージは、このチャットに残ります。</string>
     <string name="chat_bot_replaced_open">新しいメインチャットを開く</string>
     <string name="chat_bot_chat_starting">作成中…</string>
+    <string name="chat_bot_in_orca">このボットは Orca で操作してください</string>
+    <string name="chat_bot_in_orca_why">このボットのフォルダーをコンピューター側でブロックしているため、チャットはここに表示されず、メッセージの送信や回答もできません。</string>
+    <string name="chat_bot_in_orca_why_kept">このボットのフォルダーをコンピューター側でブロックしているため、チャットはここに表示されず、メッセージの送信や回答もできません。このスマートフォンで書いた内容は残っています。</string>
+    <string name="chat_bot_in_orca_default">このボット</string>
+    <string name="chat_bot_in_orca_draft">下書き</string>
+    <string name="chat_bot_in_orca_unsent">未送信</string>
+    <string name="chat_bot_in_orca_uncertain">届いたかどうか確認できません</string>
+    <string name="chat_delivery_bot_in_orca">未送信：このボットは Orca で操作してください</string>
+    <plurals name="chat_bot_in_orca_files">
+        <item quantity="other">下書きにファイルが %1$d 件あります</item>
+    </plurals>
 </resources>

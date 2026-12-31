@@ -21,6 +21,8 @@
     <string name="notify_result_duplicate_detail">この操作は記録済みです。もう一度送信せず、チャットを開いて結果を確認してください。</string>
     <string name="notify_result_readonly_title">このスマートフォンでは承認できません</string>
     <string name="notify_result_readonly_detail">このチャットは閲覧のみです。チャットを開くか、コンピューターで対応してください。</string>
+    <string name="notify_result_in_orca_title">Orca で操作してください</string>
+    <string name="notify_result_in_orca_detail">このボットは Orca で操作します。ここからは何も送信していません。</string>
     <string name="notify_result_open_chat">チャットを開いて確認してください。</string>
     <string name="notify_result_check_chat">チャットを開いて結果を確認してください。再送信はしないでください。</string>
     <string name="notify_result_not_sent_title">送信されていません</string>

@@ -2231,6 +2231,8 @@ data class SessionBot(
     val home: Boolean = false,
     /** Nobody has named the chat: its title is only the word its app shows for one, which is dropped when it is read. */
     val untitled: Boolean = false,
+    /** The user blocked the bot's folder on its computer: the bot is handled in Orca only ([OrcaOnly]). Absent says nothing. */
+    val blocked: Boolean = false,
 )
 object SessionBotSerializer : WireSerializer<SessionBot>(SessionBot.generatedSerializer())
 object SessionSerializer : WireSerializer<Session>(Session.generatedSerializer()) {
@@ -2241,12 +2243,14 @@ object SessionSerializer : WireSerializer<Session>(Session.generatedSerializer()
         if (raw != null) {
             val id = raw.id.trim()
             val name = raw.name.trim()
-            val normalized = if (id.isEmpty() && name.isEmpty()) null else SessionBot(id = id, name = name, home = raw.home, untitled = raw.untitled && !raw.home)
+            val normalized = if (id.isEmpty() && name.isEmpty() && !raw.blocked) null
+                else raw.copy(id = id, name = name, untitled = raw.untitled && !raw.home)
             if (normalized != raw) result = result.copy(bot = normalized)
         }
         // "Home" or "Grok Chat" there is no name (#50238): dropped here, no list, search or rename takes it for one. Only the
         // hub knows; a chat somebody gave that very name keeps it.
         if (result.bot?.untitled == true) result = result.copy(title = "")
+        if (result.bot?.blocked == true) result = result.inOrcaOnly()
         val pending = result.pendingModel
         if (pending != null) {
             val model = pending.model.trim()
@@ -2278,7 +2282,8 @@ object InteractionSerializer : WireSerializer<Interaction>(Interaction.generated
      * when the hub gives it no title: a bot's card then has none, and says whose it is.
      */
     override fun deserialize(decoder: kotlinx.serialization.encoding.Decoder): Interaction = super.deserialize(decoder).let {
-        if (it.bot != null && (it.bot.untitled && !it.bot.home || isGenericTitle(it.sessionTitle))) it.copy(sessionTitle = null) else it
+        if (it.isInOrcaOnly) it.inOrcaOnly()
+        else if (it.bot != null && (it.bot.untitled && !it.bot.home || isGenericTitle(it.sessionTitle))) it.copy(sessionTitle = null) else it
     }
 }
 /** What the hub calls a session it gives no title for (its `fleetinventory.GenericTitle`). */

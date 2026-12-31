@@ -17,6 +17,7 @@ import persona.core.contracts.api.BotChatsApi
 import persona.core.contracts.api.BotTarget
 import persona.core.contracts.api.OneShotOperationKind
 import persona.core.contracts.api.hubCodedFailure
+import persona.core.contracts.isBotBlocked
 
 /**
  * One hub's bot chats (docs/android/android.md "A bot's chats"). A start is claimed on disk before it is asked for and
@@ -27,13 +28,22 @@ class BotChatsRepository(
     private val api: BotChatsApi,
     private val journal: OneShotOperationJournal,
     private val scope: CoroutineScope,
+    /** Hears of a bot the hub refuses because it is handled in Orca only. */
+    private val onBlocked: suspend (BotTarget) -> Unit = {},
 ) : BotChats {
     private val starting = HashMap<BotTarget, CompletableDeferred<SessionKey>>()
 
-    override suspend fun list(target: BotTarget): BotChatList = api.list(target)
+    override suspend fun list(target: BotTarget): BotChatList = heard(target) { api.list(target) }
 
     override suspend fun open(target: BotTarget, chat: BotChat): SessionKey =
-        chat.sessionId?.let { SessionKey(target.machineId, it) } ?: api.open(target, chat.chatId)
+        chat.sessionId?.let { SessionKey(target.machineId, it) } ?: heard(target) { api.open(target, chat.chatId) }
+
+    private suspend fun <T> heard(target: BotTarget, ask: suspend () -> T): T = try { ask() }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) {
+            if (isBotBlocked(failure)) onBlocked(target)
+            throw failure
+        }
 
     override suspend fun create(target: BotTarget): SessionKey = synchronized(starting) {
         // One that has ended is not joined: a tap right after a failure asks again.
@@ -59,7 +69,7 @@ class BotChatsRepository(
         if (target.kept(OneShotOperationKind.BotChatUnresolved) != null) throw BotChatUnresolved()
         val (claim, firstAttempt) = journal.claim(OneShotOperationKind.BotChat, target.machineId, target.place)
         try {
-            return api.create(target, claim.id)
+            return heard(target) { api.create(target, claim.id) }
         } catch (failure: Exception) {
             when (hubCodedFailure(failure)?.status) {
                 // Refused at its first attempt: that id is done, and nothing came of it. After an attempt nobody knows the end

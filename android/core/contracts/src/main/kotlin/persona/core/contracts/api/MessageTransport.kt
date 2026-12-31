@@ -33,6 +33,8 @@ data class MessageRequest(
     val images: List<ImagePayload> = emptyList(),
     /** Explicit follow-up delivery intent (`true` = steer, `false` = queue, `null` = omit). */
     val steer: Boolean? = null,
+    /** Only the hub's own receipt may tell what became of it: its chat is handled in Orca only and is not read. */
+    val receiptOnly: Boolean = false,
 ) {
     val headers: Map<String, String> get() = ProtocolCompatibility.operationHeaders(opId) + ("X-Persona-Features" to AgentMessageHoldFeature)
 }

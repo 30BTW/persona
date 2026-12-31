@@ -45,6 +45,7 @@ fun operationFeedback(error: Throwable): OperationFeedback {
         return operationFeedback(mapOperationFailure("already_handled", "none", false))
     if (error is persona.core.contracts.api.InteractionPromptChangedException)
         return operationFeedback(mapOperationFailure("prompt_changed", "none", false))
+    if (error is persona.core.contracts.BotInOrcaException) return operationFeedback(mapOperationFailure(error.code, error.delivered, false))
     if (error is persona.core.contracts.api.LauncherRetryUnsupportedException)
         return OperationFeedback(UiText.Res(R.string.designsystem_retry_launcher_unsupported), FailureAction.None)
     val failure = HubFailure.from(error)
@@ -156,5 +157,6 @@ private fun codedFeedback(reason: FailureReason): Int? = when (reason) {
     FailureReason.AuthFailed -> R.string.designsystem_feedback_auth_failed
     FailureReason.AssistantRestarting -> R.string.designsystem_feedback_assistant_restarting
     FailureReason.ProviderOutOfScope -> R.string.designsystem_feedback_provider_out_of_scope
+    FailureReason.InOrcaOnly -> R.string.designsystem_feedback_in_orca_only
     else -> null
 }

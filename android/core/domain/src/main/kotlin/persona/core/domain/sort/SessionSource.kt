@@ -19,8 +19,10 @@ import persona.core.contracts.isTraeCliId
  */
 
 val Session.hasSource: Boolean get() = !sourceKind.isNullOrEmpty()
-val Session.canRead: Boolean get() = !hasSource || capabilities?.read == true
-val Session.canSend: Boolean get() = !unlisted && !isArchivedAgent && !isStoppedAgent && (!hasSource || capabilities?.send == true)
+/** Nothing is done in it from here: a row read for history alone, or the chat of a bot that is handled in Orca only. */
+private val Session.outOfHand: Boolean get() = unlisted || bot?.blocked == true
+val Session.canRead: Boolean get() = bot?.blocked != true && (!hasSource || capabilities?.read == true)
+val Session.canSend: Boolean get() = !outOfHand && !isArchivedAgent && !isStoppedAgent && (!hasSource || capabilities?.send == true)
 /**
  * Working only because background work (tasks, subagents, workflows, or waiting commands) outlived the foreground turn:
  * there is no active foreground turn to interrupt or queue behind (aligned with Web #17647 / #17656).
@@ -34,8 +36,8 @@ val Session.isForegroundWorking: Boolean
     get() = status == "working" && !isBackgroundOnly()
 
 val Session.canInterrupt: Boolean
-    get() = !unlisted && !isStoppedAgent && !isBackgroundOnly() && (!hasSource || capabilities?.interrupt == true)
-val Session.canApprove: Boolean get() = !unlisted && !isStoppedAgent && (!hasSource || capabilities?.approve == true)
+    get() = !outOfHand && !isStoppedAgent && !isBackgroundOnly() && (!hasSource || capabilities?.interrupt == true)
+val Session.canApprove: Boolean get() = !outOfHand && !isStoppedAgent && (!hasSource || capabilities?.approve == true)
 
 /** A desktop Codex (or app-server/driver-declared) async question is answered by sending a message to its owning window. */
 fun Session.canAnswerInteraction(request: Interaction): Boolean {
@@ -54,19 +56,19 @@ fun Session.canAnswerInteraction(request: Interaction): Boolean {
 }
 
 /** A pane in a terminal engine: the terminal and its keys; closing and renaming where the node says nothing else ([canClose], [canRename]). */
-val Session.canTerminal: Boolean get() = !unlisted && (!hasSource || capabilities?.terminal == true)
+val Session.canTerminal: Boolean get() = !outOfHand && (!hasSource || capabilities?.terminal == true)
 /**
  * Close the agent: the node's capabilities.close where it says (a runtime's session closes without a terminal, #6294),
  * else a terminal's, as before.
  */
-val Session.canClose: Boolean get() = capabilities?.close ?: canTerminal
+val Session.canClose: Boolean get() = bot?.blocked != true && (capabilities?.close ?: canTerminal)
 /**
  * Rename it: the node's capabilities.rename where it says (a runtime's session renames without a terminal, #6294), else a
  * terminal's: its tab and Claude's /rename.
  */
-val Session.canRename: Boolean get() = capabilities?.rename ?: canTerminal
+val Session.canRename: Boolean get() = bot?.blocked != true && (capabilities?.rename ?: canTerminal)
 /** Join a Codex app-server thread live: offered until it is attached. */
-val Session.canAttach: Boolean get() = hasSource && capabilities?.attach == true && !attached
+val Session.canAttach: Boolean get() = !outOfHand && hasSource && capabilities?.attach == true && !attached
 /**
  * Unified takeover capability for a read-only session (w7-f5), reconciling [Session.driver]'s
  * [persona.core.contracts.DriverTakeoverWire] affordance with per-session eligibility (`capabilities.takeover`
@@ -75,7 +77,7 @@ val Session.canAttach: Boolean get() = hasSource && capabilities?.attach == true
  */
 val Session.takeoverCapability: TakeoverCapability?
     get() {
-        if (canSend) return null
+        if (canSend || bot?.blocked == true) return null
         val caps = capabilities ?: return null
         val d = driver
         val driverTakeover = d?.takeover

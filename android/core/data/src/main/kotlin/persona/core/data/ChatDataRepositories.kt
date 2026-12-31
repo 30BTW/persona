@@ -3,6 +3,7 @@ package persona.core.data
 import android.content.Context
 import persona.core.contracts.HubScope
 import persona.core.contracts.Item
+import persona.core.contracts.OrcaOnly
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
 import persona.core.contracts.agentReadVersion
@@ -10,9 +11,12 @@ import persona.core.contracts.api.ChatTransport
 import persona.core.contracts.api.HubConnection
 import persona.core.contracts.api.HubPreferences
 import persona.core.contracts.api.HubPreferencesTransport
+import persona.core.contracts.inOrcaOnly
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -93,11 +97,16 @@ class ChatDataRepositories private constructor(
         }
     }
     val interactions = HubInteractionCenter(transport, connection, scope, snapshots, sessions.sessions)
+    private val orcaOnly = MutableStateFlow(OrcaOnly())
     /** Pairing-scoped settlement tracker for recorded to-do answers (`todo_send_state`, #25289 / #25446). */
     val todoSendReceipts = TodoSendStateRepository(connection, scope)
-    /** [sessions] as the pages show them: an agent whose card was just answered here is at work (#4525). */
+    /**
+     * [sessions] as the pages show them: an agent whose card was just answered here is at work (#4525), and a chat that is
+     * handled in Orca only, while the list still has it, is without its words.
+     */
     val shownSessions: StateFlow<List<Session>> = agentViewedSessions(answeredSessions(sessions.sessions, interactions),
         interactions.pending, preferences?.preferences?.map { it.mutes } ?: flowOf(persona.core.contracts.api.HubPreferenceSet()))
+        .combine(orcaOnly) { list, held -> if (held.isEmpty) list else list.map { if (held.holds(it.key, it.bot)) it.inOrcaOnly() else it } }
         .stateIn(scope, SharingStarted.Eagerly, sessions.sessions.value)
     /** [sessions] with [shownSessions] as its list, for the pages that take a repository (the Persona tab). */
     val shownRepository = sessions.showing(shownSessions)
@@ -106,6 +115,13 @@ class ChatDataRepositories private constructor(
             chatScrollSeen(repository, scope) { key -> sessions.sessions.value.firstOrNull { it.key == key } }
         }, transcript = transcript,
         awaitingTranscript = awaitingTranscript, releaseAfterMillis = CLOSED_CHAT_RELEASE_MILLIS, continuityFactory = continuityFactory)
+
+    /** What the user handles in Orca only ([OrcaOnly]), for the cards, the chats and the lists of this pairing. Called once, before any page. */
+    fun connectBots(bots: AgentBotsRepository) {
+        chats.connectBots(bots.orcaOnly)
+        interactions.connectBots(bots.orcaOnly, bots::refused)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { bots.orcaOnly.collect { orcaOnly.value = it } }
+    }
 
     suspend fun close(discard: Boolean = false) = withContext(NonCancellable + Dispatchers.IO) {
         job.cancelAndJoin()

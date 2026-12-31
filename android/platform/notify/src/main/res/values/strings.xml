@@ -21,6 +21,8 @@
     <string name="notify_result_duplicate_detail">Your action was recorded. Open the chat to check the result instead of submitting again.</string>
     <string name="notify_result_readonly_title">Can\'t approve on this phone</string>
     <string name="notify_result_readonly_detail">This chat is view-only. Open it or handle it on your computer.</string>
+    <string name="notify_result_in_orca_title">Handle it in Orca</string>
+    <string name="notify_result_in_orca_detail">This bot is handled in Orca. Nothing was sent from here.</string>
     <string name="notify_result_open_chat">Open the chat to check.</string>
     <string name="notify_result_check_chat">Open the chat to check the result. Don\'t submit again.</string>
     <string name="notify_result_not_sent_title">Not sent</string>

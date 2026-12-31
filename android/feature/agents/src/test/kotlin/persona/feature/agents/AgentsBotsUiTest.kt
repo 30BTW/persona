@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
@@ -42,6 +44,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import persona.core.contracts.inOrcaOnly
 import persona.core.navigation.ConversationKind
 import persona.core.contracts.CoreText
 import persona.core.contracts.FoldedAs
@@ -260,6 +263,54 @@ class AgentsBotsUiTest {
         // It ends meanwhile: the sheet stays for a look, with what the hub last put on the card.
         cards.value = emptyList()
         assertEquals(0, count("Helper · Trip"))
+    }
+
+    /** Handled in Orca only (#51008): row and cards stand where they stood, say none of it, and offer no answer in the list or on the sheet. */
+    @Config(application = RequestSheetTestApplication::class)
+    @Test fun aBlockedBotsRowAndCardsAreToReadOnlyAndWithoutTheirWords() {
+        val side = SessionBot("b-1", "Helper")
+        val question = Interaction("q1", machineId = "laptop", sessionId = "side", sessionTitle = "Trip", kind = "question", agent = "claude", createdAt = "2026-12-30T09:00:00Z",
+            questions = listOf(Question("Which color?", options = listOf(QuestionOption("Red"), QuestionOption("Blue")))), bot = side)
+        val permission = question.copy(id = "p1", sessionId = "other", kind = "permission", questions = null, toolName = "Bash", summary = "rm -rf build", createdAt = "2026-12-30T09:01:00Z")
+        val open = bot("Helper", AgentBotStatus.NeedsYou, needsYou = 2, ask = "Which color?", session = "home").copy(botId = "b-1", waiting = listOf(BotQuestion("i1", "side", "Trip", "Which color?")))
+        service.bots.value = listOf(open)
+        val cards = MutableStateFlow(listOf(question, permission))
+        val answers = mutableListOf<String>()
+        show(sessions = object : SessionsRepository {
+            override val sessions = MutableStateFlow(emptyList<Session>())
+            override val machines = MutableStateFlow(listOf(Machine("laptop", "Laptop", online = true)))
+            override suspend fun refresh() = Unit
+        }, interactions = object : InteractionCenter {
+            override val pending = cards
+            override suspend fun refresh() = Unit
+            override suspend fun resolve(id: String, resolution: Resolution) { answers += id }
+        })
+        fun count(text: String): Int { rule.waitForIdle(); return rule.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().size }
+        val words = listOf("Which color?", "Red", "rm -rf build", "Trip")
+        for (word in words) assertTrue("before: $word", count(word) > 0)
+        val waiting = rule.onNodeWithTag("agents-status-1").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single()
+        service.bots.value = listOf(open.inOrcaOnly()); cards.value = listOf(question.inOrcaOnly(), permission.inOrcaOnly())
+        for (word in words + listOf("Allow", "Deny", "Tool")) assertEquals(word, 0, count(word))
+        assertEquals("counted as before", waiting, rule.onNodeWithTag("agents-status-1").fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single())
+        assertEquals("both cards say where", 2, count("Only Orca can accept this answer."))
+        rule.onNodeWithContentDescription("Helper, Needs you, Open Orca on Laptop to answer").assertHasNoClickAction()
+        shot("bots-in-orca-cards")
+        rule.onNodeWithContentDescription("Helper, Needs you, 2").performClick(); rule.waitForIdle()
+        assertEquals(emptyList<NavKey>(), opened)
+        assertTrue(count("Helper is handled in Orca") > 0)
+        rule.onNodeWithText("Helper has a question", useUnmergedTree = true).performClick()
+        for (word in words + listOf("Submit", "Send", "Open terminal")) assertEquals("the sheet: $word", 0, count(word))
+        // The hub starts again and does not put it up any more: nobody has handled it.
+        val said = count("Only Orca can accept this answer.")
+        cards.value = emptyList()
+        assertEquals("the sheet goes on saying where", said - 2, count("Only Orca can accept this answer."))
+        for (word in listOf("Handled", "history")) assertEquals(word, 0, count(word))
+        assertEquals(emptyList<String>(), answers)
+    }
+
+    private fun shot(name: String) {
+        val out = java.io.File(System.getProperty("persona.shots") ?: "build/bots-shots").also { it.mkdirs() }
+        java.io.File(out, "$name.png").outputStream().use { rule.onRoot().captureToImage().asAndroidBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     /**

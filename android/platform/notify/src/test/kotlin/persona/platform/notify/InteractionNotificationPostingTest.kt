@@ -24,12 +24,15 @@ import persona.core.contracts.InteractionResolvedEvent
 import persona.core.contracts.JsonCodec
 import persona.core.contracts.Machine
 import persona.core.contracts.NotifyEvent
+import persona.core.contracts.Question
+import persona.core.contracts.QuestionOption
 import persona.core.contracts.Session
 import persona.core.contracts.SessionBot
 import persona.core.contracts.Resolution
 import persona.core.contracts.api.DeviceNotificationPreferences
 import persona.core.contracts.api.InteractionCenter
 import persona.core.contracts.api.SessionsRepository
+import persona.core.contracts.inOrcaOnly
 import persona.core.designsystem.PendingStatus
 import persona.core.navigation.NotificationRoute
 
@@ -230,6 +233,41 @@ class InteractionNotificationPostingTest {
             assertEquals("Paint" to selected.lockDetails, shown())
             notifier.retract("q")
         }
+    }
+
+    /** Its bot is handled in Orca only from now on (#51008): no words, no buttons, no sound, and the request still waits. */
+    @Test fun aRequestHandledInOrcaStaysOnTheShadeToReadOnly() = runBlocking {
+        val notifier = notifier(Groups(shows) { shows })
+        val question = asked(null).copy(kind = "question", canClarify = false, questions = listOf(Question("Which color?", options = listOf(QuestionOption("Blue"), QuestionOption("Green")))))
+        val secret = asked(null).copy(id = "p", canClarify = false, summary = "rm -rf build")
+        fun notice(id: String) = app.getSystemService(NotificationManager::class.java).activeNotifications.single { it.tag == "interaction:$id" }.notification
+        fun words(id: String) = notice(id).extras.let { all -> all.keySet().joinToString { "${all.get(it)}" } } + notice(id).publicVersion?.extras
+        val pending = MutableStateFlow(listOf(question, secret))
+        val following = launch(Dispatchers.Unconfined) { followRequestTitles(pending) { notifier.retitle(it) { shows } } }
+        pending.value.forEach { notifier.postInteraction(it, false, shows) }
+        notifier.notSent("p", secret, secret.sessionKey, assistant = null, createdAt = secret.createdAt)
+        assertEquals(listOf(2, 2), listOf("q", "p").map { notice(it).actions.size })
+        assertTrue("it said so before", app.getString(R.string.notify_result_not_sent_detail) in words("p") && "Which color?" in words("q"))
+        val posted = notice("q").`when`
+        pending.value = pending.value.map { it.inOrcaOnly() }
+        for (id in listOf("q", "p")) {
+            assertEquals("a reply box and every button are gone", 0, notice(id).actions?.size ?: 0)
+            assertTrue(words(id), "Orca" in words(id) && "Helper" in words(id))
+            for (word in listOf("Which color?", "Blue", "rm -rf", app.getString(R.string.notify_result_not_sent_detail))) assertTrue("$id says $word", word !in words(id))
+            assertTrue("alerts nobody", notice(id).sound == null && notice(id).groupAlertBehavior == Notification.GROUP_ALERT_SUMMARY)
+        }
+        assertEquals(posted, notice("q").`when`)
+        assertEquals("still waiting", setOf("q", "p"), notifier.showingRequests())
+        // Free again: as it was, in its place.
+        pending.value = listOf(question, secret)
+        assertEquals(listOf(2, 2), listOf("q", "p").map { notice(it).actions.size })
+        // A button the phone still showed: the request comes back as it is now.
+        notifier.inOrca("q", question, question.sessionKey, assistant = null, createdAt = question.createdAt)
+        assertEquals(0, notice("q").actions?.size ?: 0)
+        notifier.inOrca("cold", null, question.sessionKey, assistant = null, createdAt = question.createdAt)
+        assertTrue(words("cold"), app.getString(R.string.notify_result_in_orca_detail) in words("cold"))
+        following.cancel()
+        listOf("q", "p", "cold").forEach { notifier.retract(it) }
     }
 
     @Test fun irreversibleQuestionPostsOnlyTheOpenAction() {

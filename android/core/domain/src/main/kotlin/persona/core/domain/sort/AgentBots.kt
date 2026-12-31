@@ -52,12 +52,13 @@ fun List<AgentBot>.owning(session: Session): AgentBot? =
  * so its number is the badge's. A question waits in the row of its chat, or of the chat that one is folded into (its [cards]
  * say so, else its session), on the bot's own computer, and a row counts once. What the badge leaves out ([needsYouBadgeRows])
  * is left out here too, though its bot still waits. A bot whose waiting chats the hub does not name counts by its main chat,
- * unless a chat of its has a row.
+ * unless a chat of its has a row: its session says whose it is, or the card in it, which stays when the session is no longer listed.
  */
 fun waitingBotsBeside(waiting: List<AgentBot>, rows: Set<SessionKey>, sessions: Map<SessionKey, Session>,
     cards: List<Interaction> = emptyList(), mutes: AgentPreferences = AgentPreferences()): Int {
     fun shown(key: SessionKey) = sessions[key]?.let { it.archived || it.hiddenByDirectory } != true
-    val homes = cards.filterNot { it.isDisplayMirror }.associate { it.sessionKey to it.homeKey }
+    val own = cards.filterNot { it.isDisplayMirror }
+    val homes = own.associate { it.sessionKey to it.homeKey }
     val beside = HashSet<SessionKey>()
     var withoutChat = 0
     for (bot in waiting) {
@@ -65,7 +66,8 @@ fun waitingBotsBeside(waiting: List<AgentBot>, rows: Set<SessionKey>, sessions: 
         val main = bot.chat
         when {
             asking.isNotEmpty() -> asking.filter(::shown).mapTo(beside) { homes[it] ?: sessions[it]?.foldedUnderKey ?: it }
-            rows.any { key -> key == main || bot.botId != null && key.machineId == bot.machineId && sessions[key]?.bot?.id == bot.botId } -> Unit
+            rows.any { key -> key == main || bot.botId != null && key.machineId == bot.machineId && sessions[key]?.bot?.id == bot.botId } ||
+                bot.botId != null && own.any { it.bot?.id == bot.botId && it.machineId == bot.machineId && it.homeKey in rows } -> Unit
             main == null -> withoutChat++
             else -> beside += main
         }

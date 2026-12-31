@@ -3,6 +3,7 @@ package persona.core.contracts.api
 import persona.core.contracts.DelegatedAnswer
 import persona.core.contracts.Interaction
 import persona.core.contracts.Resolution
+import persona.core.contracts.SessionKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,6 +23,11 @@ interface InteractionCenter {
     /** [refresh], as far as request [id] is concerned: merged over hub groups, only the group it belongs to (#5697). */
     suspend fun refresh(id: String) = refresh()
     suspend fun resolve(id: String, resolution: Resolution)
+    /**
+     * Whether what [session] asks is answered in Orca only. Also of a request that is no longer listed: the hub does not put one
+     * up again that it started anew without, and that does not mean that anybody answered it.
+     */
+    fun isInOrcaOnly(session: SessionKey): Boolean = false
     /** Hide this card on this device durably, without contacting or answering its source. */
     suspend fun discardLocal(id: String) { error("Local dismissal is unavailable") }
     /** [resolve], with what the hub said about it ([ResolveOutcome]). */

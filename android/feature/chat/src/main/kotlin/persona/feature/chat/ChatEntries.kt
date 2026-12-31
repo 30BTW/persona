@@ -313,6 +313,11 @@ fun ChatDestination(
     val error by (editor?.error ?: remember { MutableStateFlow<Int?>(null) }).collectAsStateWithLifecycle()
     ComposerFocusAskEffect(session, composer)
     if (editor != null && composer == null) return
+    rememberBotInOrca(session, roleSession, wiring?.bots)?.let { bot ->
+        val outbox by services.messages().outbox.collectAsStateWithLifecycle()
+        BotInOrcaPage(bot, composer, outbox.unsentTo(session), (onHistoryBack ?: navigator::back).takeIf { showTopBar })
+        return
+    }
     val focus = LocalFocusManager.current
     var openedPath by androidx.compose.runtime.saveable.rememberSaveable(route.machineId, route.sessionId) { mutableStateOf<String?>(null) }
     var openedLine by androidx.compose.runtime.saveable.rememberSaveable(route.machineId, route.sessionId) { mutableStateOf<Int?>(null) }

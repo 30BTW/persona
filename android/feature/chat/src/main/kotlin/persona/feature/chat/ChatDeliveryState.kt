@@ -111,6 +111,7 @@ internal fun refusalText(code: String?, hubWords: String? = null): UiText = when
     "codex_waiting" -> UiText.Res(R.string.chat_delivery_codex_waiting)
     "codex_first_unconfirmed" -> UiText.Res(R.string.chat_delivery_codex_first_unconfirmed)
     "op_id_reused" -> UiText.Res(R.string.chat_delivery_op_id_reused)
+    persona.core.contracts.BotBlockedCode -> UiText.Res(R.string.chat_delivery_bot_in_orca)
     "invalid" -> UiText.Res(R.string.chat_delivery_invalid)
     // The provider does not run on this computer (docs/integrations/launchers.md "Device scope and on-demand delivery").
     "launcher_out_of_scope", "launcher_own_service" -> UiText.Res(R.string.chat_delivery_out_of_scope)
