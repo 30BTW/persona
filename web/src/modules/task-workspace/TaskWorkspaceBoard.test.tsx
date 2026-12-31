@@ -50,6 +50,20 @@ const flush = async () => {
   }
 };
 
+async function openDisplayOptions(container: HTMLElement) {
+  const trigger = container.querySelector<HTMLButtonElement>('[data-testid="tw-display-options-trigger"]');
+  if (trigger && trigger.getAttribute("aria-expanded") !== "true") {
+    act(() => trigger.click());
+    await flush();
+  }
+}
+
+async function clickDisplayOption(container: HTMLElement, testId: string) {
+  await openDisplayOptions(container);
+  act(() => container.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!.click());
+  await flush();
+}
+
 function setInputValue(el: HTMLInputElement, value: string) {
   const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!;
   desc.set!.call(el, value);
@@ -2015,11 +2029,12 @@ describe("TaskWorkspaceDetailContext", () => {
     );
     await flush();
 
-    // 1. Default global overview is Summary; switch to Direction board with one click
+    // 1. Default global overview is Summary; switch to Direction board via Display Options popover
+    expect(host.querySelector('[data-testid="tw-display-options-trigger"]')).not.toBeNull();
+    await openDisplayOptions(host);
     expect(host.querySelector('[data-testid="tw-overview-mode-switch"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="tw-direction-kanban"]')).toBeNull();
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
-    await flush();
+    await clickDisplayOption(host, "tw-overview-mode-board");
 
     // 2. Renders Uncategorized pinned first, followed by named Direction columns
     const cols = [...host.querySelectorAll<HTMLElement>('[data-testid="tw-kanban-column"]')];
@@ -2111,9 +2126,10 @@ describe("TaskWorkspaceDetailContext", () => {
     expect(onSelectTask).toHaveBeenCalledWith("todo_a1", "team-mgr");
     expect(host.querySelector('[data-testid="tw-kanban-drawer"]')).toBeNull();
 
-    // 8. Entering single-direction workspace hides mode switch and multi-column board (keeps calm summary)
+    // 8. Entering single-direction workspace hides Display Options trigger and multi-column board (keeps calm summary)
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-scope-dir-dir_release"]')!.click());
     await flush();
+    expect(host.querySelector('[data-testid="tw-display-options-trigger"]')).toBeNull();
     expect(host.querySelector('[data-testid="tw-overview-mode-switch"]')).toBeNull();
     expect(host.querySelector('[data-testid="tw-direction-kanban"]')).toBeNull();
     expect(host.querySelector('[data-testid="tw-overview-panel"]')).not.toBeNull();
@@ -2415,10 +2431,8 @@ describe("TaskWorkspaceDetailContext", () => {
     expect(host.querySelector('[data-testid="tw-metric-needs-you"]')?.textContent).toContain("1");
 
     // 3. Switch to Direction Kanban, then toggle to grouped-by-parent mode to inspect parent-card convergence
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
-    await flush();
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-kanban-nesting-toggle"]')!.click());
-    await flush();
+    await clickDisplayOption(host, "tw-overview-mode-board");
+    await clickDisplayOption(host, "tw-kanban-nesting-toggle");
 
     // Empty directions (Backlog A & Backlog B) are hidden by default; only Uncategorized + Polish are shown
     let cols = [...host.querySelectorAll<HTMLElement>('[data-testid="tw-kanban-column"]')];
@@ -2473,6 +2487,7 @@ describe("TaskWorkspaceDetailContext", () => {
     expect(reorganizeCalls[0]).toEqual({ ids: ["p_1"], direction_id: "dir_empty_a", include_children: true });
 
     // 6. Toggle empty directions visible -> reveals all columns
+    await openDisplayOptions(host);
     const emptyToggle = host.querySelector<HTMLButtonElement>('[data-testid="tw-kanban-toggle-empty"]')!;
     expect(emptyToggle).not.toBeNull();
     expect(emptyToggle.getAttribute("aria-pressed")).toBe("false");
@@ -2627,10 +2642,8 @@ describe("TaskWorkspaceDetailContext", () => {
     await flush();
 
     // Open Direction Kanban tab and switch to grouped-by-parent mode to move parent card p_1 directly
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
-    await flush();
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-kanban-nesting-toggle"]')!.click());
-    await flush();
+    await clickDisplayOption(host, "tw-overview-mode-board");
+    await clickDisplayOption(host, "tw-kanban-nesting-toggle");
 
     // Initially Source (p_1 + c_same) and Other (c_cross + g_cross) are both visible.
     let cols = [...host.querySelectorAll<HTMLElement>('[data-testid="tw-kanban-column"]')];
@@ -2899,8 +2912,7 @@ describe("TaskWorkspaceDetailContext", () => {
     await flush();
 
     // Switch right pane to Direction Kanban so we can verify multi-repo filtering syncs both panes.
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
-    await flush();
+    await clickDisplayOption(host, "tw-overview-mode-board");
     expect(host.querySelectorAll('[data-testid="tw-kanban-column"]')).toHaveLength(2);
 
     // Open filter popover: >5 repos automatically shows compact repository search input.
@@ -3322,8 +3334,7 @@ describe("TaskWorkspaceDetailContext", () => {
 
     // 3. Switch to Direction Kanban and collapse the left rail -> hides the splitter, animates smoothly,
     //    and preserves inert + aria-hidden; expanding restores the splitter at 356px.
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
-    await flush();
+    await clickDisplayOption(host, "tw-overview-mode-board");
     const railToggle = host.querySelector<HTMLButtonElement>('[data-testid="tw-toggle-rail"]')!;
     expect(railToggle).not.toBeNull();
     act(() => railToggle.click());
@@ -3680,12 +3691,12 @@ describe("TaskWorkspaceDetailContext", () => {
     await flush();
 
     // Switch to Direction Kanban (default nesting mode = "auto")
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
-    await flush();
+    await clickDisplayOption(host, "tw-overview-mode-board");
 
     const kanbanShell = host.querySelector<HTMLElement>('[data-testid="tw-direction-kanban"]')!;
     expect(kanbanShell.getAttribute("data-nesting-mode")).toBe("auto");
 
+    await openDisplayOptions(host);
     const nestingToggle = host.querySelector<HTMLButtonElement>('[data-testid="tw-kanban-nesting-toggle"]')!;
     expect(nestingToggle).not.toBeNull();
     expect(nestingToggle.getAttribute("aria-pressed")).toBe("false");
@@ -3777,8 +3788,7 @@ describe("TaskWorkspaceDetailContext", () => {
     ).toBeNull();
 
     // Toggle back to "auto" restores smart flattening and updates localStorage
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-kanban-nesting-toggle"]')!.click());
-    await flush();
+    await clickDisplayOption(host, "tw-kanban-nesting-toggle");
     expect(localStorage.getItem(KANBAN_NESTING_MODE_STORAGE_KEY)).toBe("auto");
     expect(
       host.querySelector('[data-testid="tw-kanban-column"][data-direction-id="dir_arch"] [data-testid="tw-kanban-umbrella-bar"]'),
@@ -4053,8 +4063,7 @@ describe("TaskWorkspaceDetailContext", () => {
     await flush();
 
     // Open Direction Kanban (default "auto" mode lifts umb_arch into header bar)
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
-    await flush();
+    await clickDisplayOption(host, "tw-overview-mode-board");
 
     const menuBtn = host.querySelector<HTMLButtonElement>('[data-testid="tw-kanban-umbrella-menu-btn-umb_arch"]')!;
     expect(menuBtn).not.toBeNull();
@@ -4332,8 +4341,7 @@ describe("TaskWorkspaceDetailContext", () => {
     await flush();
 
     // Open Direction Kanban (default "auto" mode)
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
-    await flush();
+    await clickDisplayOption(host, "tw-overview-mode-board");
 
     // 1. Flattened column: direct child of lifted umbrella hides duplicate umbrella parent chip
     const archCol = host.querySelector<HTMLElement>('[data-testid="tw-kanban-column"][data-direction-id="dir_arch"]')!;
@@ -4358,8 +4366,7 @@ describe("TaskWorkspaceDetailContext", () => {
     );
 
     // 4. Toggling to "grouped" mode keeps both cross-direction / closed-parent chips visible
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-kanban-nesting-toggle"]')!.click());
-    await flush();
+    await clickDisplayOption(host, "tw-kanban-nesting-toggle");
     expect(
       host.querySelector<HTMLElement>(
         '[data-testid="tw-kanban-card"][data-task-id="cross_only"] [data-testid="tw-kanban-parent-chip"]',
@@ -5297,8 +5304,7 @@ describe("TaskWorkspaceDetailContext", () => {
     expect(initialToggle?.getAttribute("aria-label")).toBe(t("tasks-core.collapse_sidebar"));
 
     // 2. Switching to Overview (Board/Kanban) and every governance tab keeps tw-toggle-rail present.
-    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
-    await flush();
+    await clickDisplayOption(host, "tw-overview-mode-board");
     expect(host.querySelector('[data-testid="tw-toggle-rail"]')).not.toBeNull();
 
     for (const tabId of ["tw-tab-decisions", "tw-tab-conflicts", "tw-tab-mergetrain", "tw-tab-maintenance", "tw-tab-overview"]) {

@@ -120,10 +120,17 @@ it("requires a visible toolbar placement even for a remembered panorama", async 
     refreshTick={0} openTaskById={props.tasks} taskById={props.summaries} hydratedTitles={{}} directionByTask={new Map()}
     directionOptions={[]} workspaceTaskOptions={[]} resolveTitle={id => id} onSelectTask={noop} onRefresh={noop}
     onRefreshConflicts={noop} onDecisionCountChange={noop} onMergeTrainCountChange={noop} />));
+  const openDisplayOptions = async () => {
+    const trigger = host.querySelector<HTMLButtonElement>('[data-testid="tw-display-options-trigger"]');
+    if (trigger && trigger.getAttribute("aria-expanded") !== "true") {
+      await act(async () => trigger.click());
+    }
+  };
   const switcher = () => host.querySelector('[data-testid="tw-overview-mode-panorama"]');
   try {
     localStorage.setItem(key, "panorama");
     await canvas();
+    await openDisplayOptions();
     expect(switcher()).toBeNull();
     expect(load).not.toHaveBeenCalled();
     view.mockReturnValue({
@@ -136,10 +143,12 @@ it("requires a visible toolbar placement even for a remembered panorama", async 
       })),
     });
     await canvas();
+    await openDisplayOptions();
     expect(switcher()?.getAttribute("aria-checked")).toBe("true");
     expect(rows()).toHaveLength(2);
     view.mockReturnValue(undefined);
     await canvas();
+    await openDisplayOptions();
     expect(switcher()).toBeNull();
     expect(rows()).toHaveLength(0);
   } finally {

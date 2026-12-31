@@ -586,7 +586,7 @@ export function PaneTerminal({
                 <button
                   type="button"
                   onClick={() => feed.takeOver()}
-                  className="h-6 shrink-0 whitespace-nowrap rounded-chip bg-ink px-2.5 text-[12px] font-medium text-surface transition-transform duration-150 active:scale-[0.96]"
+                  className="min-h-6 shrink-0 whitespace-nowrap rounded-chip bg-ink px-2.5 py-0.5 text-label font-medium text-surface transition-transform duration-150 active:scale-[0.96]"
                 >
                   {t("session-terminalpanel.take_control")}
                 </button>
@@ -605,7 +605,7 @@ export function PaneTerminal({
             <button
               type="button"
               onClick={backToLatest}
-              className="pointer-events-auto inline-flex h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface px-3 text-[12px] font-medium text-ink shadow-raised transition-transform duration-150 active:scale-[0.96]"
+              className="pointer-events-auto inline-flex min-h-7 items-center gap-1.5 whitespace-nowrap rounded-full bg-surface px-3 py-1 text-label font-medium text-ink shadow-raised transition-transform duration-150 active:scale-[0.96]"
               style={{ animation: "fade-up 180ms ease-out both" }}
             >
               <Icon name="arrowDown" size={13} />
@@ -933,7 +933,7 @@ function ResumeLine({ mid, sid, closed }: { mid: string; sid: string; closed: bo
  */
 function HistoryStatus({ v, scheme, onLoad }: { v: FeedView; scheme?: "light" | "dark"; onLoad: () => void }) {
   const pill =
-    "inline-flex h-6 max-w-full items-center gap-1.5 self-end whitespace-nowrap rounded-full bg-surface/90 px-2.5 text-submeta text-ink-3 shadow-raised backdrop-blur-sm";
+    "inline-flex min-h-6 max-w-full items-center gap-1.5 self-end whitespace-nowrap rounded-full bg-surface/90 px-2.5 py-0.5 text-submeta text-ink-3 shadow-raised backdrop-blur-sm";
   const motion = { animation: "fade-in 160ms ease-out both" };
   if (v.loadingOlder) {
     const text = t("session-terminalpanel.loading_older");
@@ -1015,7 +1015,7 @@ function ModeSwitch({ v, onChange }: { v: FeedView; onChange: (drive: boolean) =
       role="radiogroup"
       label={t("session-terminalpanel.mode_label")}
       data-grid={grid ? `${grid.cols}x${grid.rows}` : undefined}
-      className="flex h-7 shrink-0 items-center rounded-control p-0.5"
+      className="flex min-h-7 shrink-0 items-center rounded-control p-0.5"
       thumbClassName="rounded-chip"
     >
       {options.map(([label, value, title]) => {
@@ -1033,7 +1033,7 @@ function ModeSwitch({ v, onChange }: { v: FeedView; onChange: (drive: boolean) =
             title={title}
             onClick={() => onChange(value)}
             className={cx(
-              "relative z-[1] h-6 whitespace-nowrap rounded-chip px-2 text-label font-medium transition-colors duration-150",
+              "relative z-[1] min-h-6 whitespace-nowrap rounded-chip px-2 py-0.5 text-label font-medium transition-colors duration-150",
               drive === value ? (busy ? "text-ink-2" : "text-ink") : "text-ink-3 hover:text-ink",
             )}
           >

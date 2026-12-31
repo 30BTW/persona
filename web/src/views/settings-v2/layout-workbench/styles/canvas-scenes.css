@@ -176,13 +176,13 @@
 .uil-drop-slot-pill {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 7px;
+  min-height: 24px;
+  padding: 2px 7px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
   background: var(--surface);
   color: var(--accent-ink);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 500;
   white-space: nowrap;
   pointer-events: none;
@@ -226,7 +226,7 @@
   padding: 2px 4px 5px;
   border-bottom: 1px solid var(--line);
   color: var(--accent-ink);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 600;
 }
 
@@ -235,7 +235,7 @@
   align-items: center;
   gap: 6px;
   padding: 2px 4px;
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-2);
 }
 
@@ -257,14 +257,14 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 10px;
+  min-height: 26px;
+  padding: 3px 10px;
   border-radius: 999px;
   border: 1.5px dashed color-mix(in srgb, var(--red) 48%, var(--line-strong));
   background: var(--surface);
   box-shadow: var(--shadow-card);
   color: var(--ink-2);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 500;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
@@ -282,7 +282,7 @@
   border: 1px solid var(--line);
   background: var(--surface);
   box-shadow: var(--shadow-card);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-3);
   white-space: nowrap;
 }
@@ -295,14 +295,14 @@
   align-items: center;
   gap: 6px;
   max-width: 260px;
-  height: 28px;
-  padding: 0 10px;
+  min-height: 28px;
+  padding: 3px 10px;
   border-radius: 999px;
   border: 1px solid var(--accent);
   background: var(--surface);
   color: var(--ink);
   box-shadow: var(--shadow-overlay);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 600;
   white-space: nowrap;
 }

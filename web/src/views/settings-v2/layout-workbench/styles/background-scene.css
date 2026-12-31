@@ -61,7 +61,7 @@
 
 .uil-tl-header-desc {
   margin: 0;
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-3);
   line-height: 1.45;
 }
@@ -72,13 +72,13 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 20px;
-  padding: 0 7px;
+  min-height: 24px;
+  padding: 2px 7px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--field);
   color: var(--ink-2);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -108,13 +108,13 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 11px;
+  min-height: 28px;
+  padding: 3px 11px;
   border-radius: var(--radius-control);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -143,8 +143,8 @@
 
 .uil-tl-reset-scope-btn {
   gap: 5px;
-  height: 28px;
-  padding: 0 9px;
+  min-height: 28px;
+  padding: 3px 9px;
   border: 1px solid var(--line);
   background: var(--surface);
 }
@@ -273,7 +273,7 @@
 .uil-tl-chat-header-name {
   font-size: var(--text-meta);
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.35;
   color: var(--ink);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -281,8 +281,8 @@
 }
 
 .uil-tl-chat-header-sub {
-  font-size: var(--text-submeta);
-  line-height: 1.25;
+  font-size: var(--text-label);
+  line-height: 1.35;
   color: var(--ink-3);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -300,12 +300,12 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 22px;
-  padding: 0 8px;
+  min-height: 24px;
+  padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--surface);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -394,7 +394,7 @@
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--ink-3);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -427,13 +427,13 @@
 .uil-tl-group-pos-chip {
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 6px;
+  min-height: 20px;
+  padding: 2px 6px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--inset);
   color: var(--ink-3);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 500;
   white-space: nowrap;
   flex-shrink: 0;
@@ -506,7 +506,7 @@
 }
 
 .uil-tl-preview-item-title {
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 500;
   color: var(--ink);
   overflow: hidden;
@@ -515,7 +515,7 @@
 }
 
 .uil-tl-preview-item-sub {
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-2);
   line-height: 1.4;
 }
@@ -648,7 +648,7 @@
 
 .uil-tl-chat-card-sub {
   margin: 0;
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-2);
   line-height: 1.48;
   overflow-wrap: anywhere;
@@ -667,10 +667,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
-  padding: 0 12px;
+  min-height: 28px;
+  padding: 3px 12px;
   border-radius: var(--radius-control);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -736,7 +736,7 @@
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--ink-2);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
@@ -787,7 +787,7 @@
 }
 
 .uil-tl-chat-notice-title {
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 600;
   color: var(--ink);
   overflow: hidden;
@@ -798,12 +798,12 @@
 .uil-tl-outside-tag {
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 6px;
+  min-height: 20px;
+  padding: 2px 6px;
   border-radius: 999px;
   background: var(--accent-tint);
   color: var(--accent-ink);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -812,13 +812,13 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: 18px;
-  padding: 0 6px;
+  min-height: 20px;
+  padding: 2px 6px;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: var(--inset);
   color: var(--ink-2);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -890,12 +890,12 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 8px;
+  min-height: 24px;
+  padding: 2px 8px;
   border-radius: 999px;
   background: var(--field);
   color: var(--ink-2);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -953,7 +953,7 @@
 }
 
 .uil-tl-protected-count {
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -965,7 +965,7 @@
 
 .uil-tl-protected-intro {
   margin: 9px 0 8px;
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-2);
   line-height: 1.45;
 }
@@ -996,13 +996,13 @@
 }
 
 .uil-tl-protected-item-title {
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 600;
   color: var(--ink);
 }
 
 .uil-tl-protected-item-desc {
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-2);
   line-height: 1.4;
 }
@@ -1065,11 +1065,11 @@
   align-items: center;
   justify-content: center;
   min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  min-height: 20px;
+  padding: 2px 5px;
   border-radius: 999px;
   background: var(--field);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 600;
   color: var(--ink-2);
   font-variant-numeric: tabular-nums;
@@ -1077,7 +1077,7 @@
 
 .uil-tl-card-desc {
   margin: 2px 0 0;
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-3);
   line-height: 1.4;
 }
@@ -1132,7 +1132,7 @@
 }
 
 .uil-tl-row-desc {
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-3);
   line-height: 1.4;
 }
@@ -1141,13 +1141,13 @@
 .uil-tl-source-tag {
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 5px;
+  min-height: 20px;
+  padding: 2px 5px;
   border-radius: 999px;
   border: 1px solid transparent;
   background: var(--inset);
   color: var(--ink-3);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 500;
   white-space: nowrap;
 }
@@ -1163,7 +1163,7 @@
   align-items: center;
   justify-content: center;
   width: 24px;
-  height: 24px;
+  min-height: 24px;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--surface);
@@ -1208,13 +1208,13 @@
 }
 
 .uil-tl-filter-pill {
-  height: 24px;
-  padding: 0 9px;
+  min-height: 24px;
+  padding: 2px 9px;
   border-radius: calc(var(--radius-control) - 2px);
   border: none;
   background: transparent;
   color: var(--ink-2);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -1235,7 +1235,7 @@
   margin: 0;
   padding: 18px 14px;
   text-align: center;
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-3);
 }
 
@@ -1256,20 +1256,20 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  height: 28px;
-  padding: 0 14px;
+  min-height: 28px;
+  padding: 3px 14px;
   background: var(--canvas);
   border-bottom: 1px solid var(--line);
 }
 
 .uil-tl-class-group-title {
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   font-weight: 600;
   color: var(--ink-2);
 }
 
 .uil-tl-class-group-count {
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -1341,7 +1341,7 @@
   align-items: center;
   gap: 8px;
   padding: 12px 14px;
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-2);
 }
 
@@ -1433,7 +1433,7 @@
 
 .uil-tl-unsupported-desc {
   margin: 0;
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   color: var(--ink-2);
   line-height: 1.5;
 }
@@ -1456,7 +1456,7 @@
   border: 1px dashed var(--line-strong);
   background: color-mix(in srgb, var(--inset) 65%, var(--surface));
   color: var(--ink-2);
-  font-size: var(--text-submeta);
+  font-size: var(--text-label);
   text-align: left;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;

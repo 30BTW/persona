@@ -595,7 +595,7 @@ export function PreviewSidebar({
             onClick={pickItem("core/navigation.sidebar-header", "core/navigation.switch-assistant")}
           >
             <AssistantAvatar id="default" name={assistantName} isDefault size={32} status="green" />
-            <span className="min-w-0 flex-1 truncate text-meta leading-tight font-medium text-ink">{assistantName}</span>
+            <span className="min-w-0 flex-1 truncate text-meta font-medium text-ink">{assistantName}</span>
             <Icon name="chevron" size={12} className="shrink-0 text-ink-3" />
           </button>
           <div className={cx("flex items-center gap-0.5", hasLabeledHeaderBtn ? "flex-wrap" : "shrink-0")}>

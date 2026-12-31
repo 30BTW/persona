@@ -273,6 +273,8 @@ describe("TaskWorkspace group colors from conversation_groups", () => {
     expect(neutralOverviewTaskDir).toBeNull();
 
     // 3. Multi-column Direction Kanban column headers color grouped columns and leave ungrouped & uncategorized neutral
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-display-options-trigger"]')!.click());
+    await flush();
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
     await flush();
 
@@ -378,6 +380,8 @@ describe("TaskWorkspace group colors from conversation_groups", () => {
     });
     await renderBoard("team-mgr");
 
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-display-options-trigger"]')!.click());
+    await flush();
     act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
     await flush();
 
