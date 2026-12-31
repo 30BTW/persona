@@ -14,6 +14,7 @@ import (
 
 const (
 	onDate      = "date"
+	customRange = "custom"
 	yesterday   = "yesterday"
 	weekToDate  = "week_to_date"
 	lastWeek    = "last_week"
@@ -28,13 +29,15 @@ var (
 )
 
 func calendarReport(name string) bool {
-	return name == onDate || name == yesterday || name == weekToDate || name == lastWeek || name == monthToDate || name == lastMonth
+	return name == onDate || name == customRange || name == yesterday || name == weekToDate || name == lastWeek || name == monthToDate || name == lastMonth
 }
 
 type usageSelection struct {
-	Range  string             `json:"range"`
-	Date   *string            `json:"date"`
-	Filter map[string]*string `json:"filter"`
+	Range     string             `json:"range"`
+	Date      *string            `json:"date"`
+	StartDate *string            `json:"start_date"`
+	EndDate   *string            `json:"end_date"`
+	Filter    map[string]*string `json:"filter"`
 }
 
 func reportingDate(raw string, loc *time.Location) (time.Time, error) {
@@ -51,11 +54,46 @@ func reportingDate(raw string, loc *time.Location) (time.Time, error) {
 	return day, nil
 }
 
+// selectedDates resolves range=date and range=custom before opening the store.
+func (q usageSelection) selectedDates(now time.Time) (time.Time, int, error) {
+	last := q.Date
+	if q.Range == customRange {
+		if q.StartDate == nil || q.EndDate == nil {
+			return time.Time{}, 0, errors.New("range=custom requires both start_date and end_date")
+		}
+		last = q.EndDate
+	} else if last == nil {
+		return time.Time{}, 0, errors.New("range=date requires a date in YYYY-MM-DD format")
+	}
+	end, err := reportingDate(*last, now.Location())
+	if err != nil {
+		return time.Time{}, 0, err
+	}
+	if *last > now.Format(time.DateOnly) {
+		return time.Time{}, 0, errors.New("date cannot be in the future in the reporting time zone")
+	}
+	if q.StartDate == nil {
+		return end, 1, nil
+	}
+	start, err := reportingDate(*q.StartDate, now.Location())
+	if err != nil {
+		return time.Time{}, 0, err
+	}
+	days := usage.CalendarDays(start, end, now.Location())
+	if days < 1 || days > 31 {
+		return time.Time{}, 0, errors.New("start_date through end_date must span 1 to 31 calendar dates")
+	}
+	return end, days, nil
+}
+
 // readUsage takes one clock reading so a rollover cannot change the end date
 // between choosing the reporting window and reading the snapshot.
 func (s *server) readUsage(q usageSelection) (usage.Range, error) {
 	if q.Date != nil && q.Range != onDate {
 		return usage.Range{}, fmt.Errorf("date can only be used with range=date")
+	}
+	if q.Range != customRange && (q.StartDate != nil || q.EndDate != nil) {
+		return usage.Range{}, errors.New("start_date and end_date can only be used with range=custom")
 	}
 	// A map preserves case. A misspelled or null field must never silently
 	// broaden the request to all computers, models or launchers.
@@ -81,19 +119,12 @@ func (s *server) readUsage(q usageSelection) (usage.Range, error) {
 	switch q.Range {
 	case "today":
 		days = 1
-	case onDate:
-		if q.Date == nil {
-			return usage.Range{}, fmt.Errorf("range=date requires a date in YYYY-MM-DD format")
-		}
-		date, err := reportingDate(*q.Date, s.loc)
+	case onDate, customRange:
+		var err error
+		end, days, err = q.selectedDates(end)
 		if err != nil {
 			return usage.Range{}, err
 		}
-		if *q.Date > end.Format(time.DateOnly) {
-			return usage.Range{}, fmt.Errorf("date cannot be in the future in the reporting time zone")
-		}
-		end = date
-		days = 1
 	case yesterday:
 		// Yesterday can be 23 or 25 hours long. Anchor the local date at noon.
 		end = time.Date(end.Year(), end.Month(), end.Day()-1, 12, 0, 0, 0, s.loc)
@@ -117,7 +148,7 @@ func (s *server) readUsage(q usageSelection) (usage.Range, error) {
 		end = time.Date(end.Year(), end.Month(), 0, 12, 0, 0, 0, s.loc)
 		days = end.Day()
 	default:
-		return usage.Range{}, fmt.Errorf("range must be today, yesterday, 7d, 30d, week_to_date, last_week, month_to_date, last_month or date")
+		return usage.Range{}, errors.New("range must be today, yesterday, 7d, 30d, week_to_date, last_week, month_to_date, last_month, date or custom")
 	}
 	var r usage.Range
 	err := s.st.View(func(st *store.State) error {
