@@ -298,3 +298,53 @@ test("parsePairCodeReply falls back past empty strings, accepts numeric tls, and
   assert.equal(quotedParsed.hub.url.href, "https://hub.example.com/");
   assert.equal(quotedParsed.initialURL, "https://hub.example.com/#token=jp_large_json");
 });
+
+const MEMBER_FP = "B".repeat(43);
+const NEXT_FP = "C".repeat(43);
+const MEMBER_NEXT_FP = "D".repeat(43);
+
+function pairLink(extra: readonly (readonly [string, string])[]): string {
+  return `persona://pair?${new URLSearchParams([
+    ["url", "http://192.0.2.10:18660"], ["tls", "18662"], ["fp", SAMPLE_FP], ["fp_next", NEXT_FP], ["token", "jp_mesh"], ["hub", "hub-a"],
+    ...extra.map(([name, value]): [string, string] => [name, value]),
+  ])}`;
+}
+
+function hubInput(raw: string) {
+  const parsed = parseConnectInput(raw);
+  assert.equal(parsed.kind, "hub");
+  return parsed;
+}
+
+test("a pairing link pins each linked hub to its own key and never to the main hub's", () => {
+  const parsed = hubInput(pairLink([
+    ["alt", "https://198.51.100.7:18662"],
+    ["via", "https://203.0.113.5:18662"], ["via_fp", MEMBER_FP], ["via_fp_next", MEMBER_NEXT_FP],
+    ["via", "https://member.example"], ["via_fp", ""], ["via_fp_next", ""],
+  ]));
+  assert.deepEqual(parsed.pin, { origin: "https://192.0.2.10:18662", fp: SAMPLE_FP, fpNext: NEXT_FP });
+  assert.deepEqual(parsed.altPins, { "https://198.51.100.7:18662": SAMPLE_FP });
+  assert.equal(parsed.altPinNext, NEXT_FP);
+  assert.deepEqual(parsed.via?.map(hub => hub.url.href), ["https://203.0.113.5:18662/", "https://member.example/"]);
+  assert.deepEqual(parsed.viaPins, { "https://203.0.113.5:18662/": { pin: MEMBER_FP, pinNext: MEMBER_NEXT_FP } });
+});
+
+test("linked hub fingerprints that do not line up with the addresses reject the link", () => {
+  const via = ["via", "https://203.0.113.5:18662"] as const;
+  assert.throws(() => parseConnectInput(pairLink([via, ["via", "https://member.example"], ["via_fp", MEMBER_FP]])), /valid pairing link/);
+  assert.throws(() => parseConnectInput(pairLink([via, ["via_fp", "short"]])), /valid pairing link/);
+  assert.equal(hubInput(pairLink([via])).viaPins, undefined);
+  assert.deepEqual(hubInput(pairLink([via, ["via_fp", MEMBER_FP], ["via_fp_next", "x"], ["via_fp_next", "y"]])).viaPins, {
+    "https://203.0.113.5:18662/": { pin: MEMBER_FP },
+  });
+});
+
+test("a pair-code reply carries linked hub keys from its own lists", () => {
+  const parsed = hubInput(JSON.stringify({
+    pair_url: "persona://pair?url=https%3A%2F%2Fhub.example&token=jp_reply&hub=hub-a",
+    via: ["https://203.0.113.5:18662", "https://member.example"],
+    via_fp: [MEMBER_FP, ""],
+    via_fp_next: [MEMBER_NEXT_FP, ""],
+  }));
+  assert.deepEqual(parsed.viaPins, { "https://203.0.113.5:18662/": { pin: MEMBER_FP, pinNext: MEMBER_NEXT_FP } });
+});

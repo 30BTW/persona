@@ -112,7 +112,7 @@ test("pinned TLS sessions enforce exact-origin requests and refresh when mainWin
   assert.notEqual(refreshAt, -1, "reused mainWindow must refresh session pin");
   assert.notEqual(loadAt, -1, "reused mainWindow must load initial pairing URL when queued");
   assert.ok(refreshAt < loadAt, "reused mainWindow must refresh pin and clear connections before loadURL(initial)");
-  assert.ok(reused.includes("initial || windowPins.get(mainWindow) !== sessionPinKey(activePinFor(owner))"),
+  assert.ok(reused.includes("initial || windowPins.get(mainWindow) !== sessionPinKey(activePinFor(owner, hubRoute))"),
     "reused mainWindow must refresh on initial URL or active pin changes");
 
   const freshLoad = showMain.slice(showMain.indexOf("if (owner) {"), showMain.indexOf("await current.loadURL(targetURL)"));

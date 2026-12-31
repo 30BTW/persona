@@ -7,10 +7,10 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import ts from "typescript";
 import { HubSwitcher, extractHubsHandoff, parseHubSwitch, savedHubRoutes, type HubConnection } from "../src/hub-switch.js";
-import { buildSavedHubRoute } from "../src/hub-route.js";
 import { JSONStore } from "../src/store.js";
 import { parseHubAddress } from "../src/urls.js";
 import { loadStrings } from "../src/strings.js";
+import { buildSavedHubRoute } from "./saved-route.js";
 
 const first = parseHubAddress("https://first.example/persona/");
 const second = parseHubAddress("https://second.example/");

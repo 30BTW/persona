@@ -21,7 +21,8 @@ import { lazyPage, preloadPages } from "./lib/lazy-page";
 import type { ToastLiftProps } from "./ui/toast-lift";
 import { drawerA11y, focusBack, useDrawerDrag } from "./lib/drawer";
 import { focusPageFallback, pageOpener } from "./lib/page-focus";
-import { acceptHubs, here, rememberHub, takeHubs } from "./lib/hubs";
+import { acceptHubs, rememberHub, takeHubs } from "./lib/hubs";
+import { hubToRemember } from "./lib/desktop-hub-rosters";
 import { holdImportLink, takeImportLink } from "./lib/import-link";
 import { stripBase } from "./lib/base";
 import { useSessionPanels } from "./lib/panel-memory-session";
@@ -46,7 +47,7 @@ import { ConnectionPill } from "./views/ConnectionPill";
 import { watchEdgeAuthPreservation } from "./lib/edge-auth-notice";
 import { NARROW, useKeyboardFrame, useMedia } from "./lib/viewport";
 import { usePhoneNavMode } from "./lib/phone-nav";
-import { connect, disconnect, getState, reset, routeSessionStatus, subscribe, type State, useHubUnreachable, useStore } from "./lib/store";
+import { connect, disconnect, getState, onHubEvent, reset, routeSessionStatus, subscribe, type State, useHubUnreachable, useStore } from "./lib/store";
 import { onMachineTitle } from "./lib/attention-reads";
 import { currentRoster, managerOf, onRoster, watchRoster } from "./lib/managers";
 import { onManagerChoice, shownManager, useChosenManager } from "./lib/manager-choice";
@@ -258,7 +259,14 @@ export { openMergePRs, supersededFailedStarts, triage };
 registerTodoTriageLoader(async () => ({ triage, supersededFailedStarts, openMergePRs }));
 
 // What the desktop app's tray can start (#21379): its own chunk, loaded only in an app that has the bridge's setLive.
-if (typeof window !== "undefined" && window.personaDesktop?.setLive) void import("./lib/desktop-live-offers").then((m) => m.startDesktopOffers());
+const desktop = typeof window === "undefined" ? undefined : window.personaDesktop;
+if (desktop?.setLive) void import("./lib/desktop-live-offers").then((m) => m.startDesktopOffers());
+if (desktop?.reportHubSession) {
+  onHubEvent("hello", (msg) => {
+    const token = getToken();
+    void import("./lib/desktop-hub-session").then((m) => m.reportHubSession(msg, token));
+  });
+}
 
 export function App() {
   const route = useRoute();
@@ -266,7 +274,7 @@ export function App() {
   const isFileOpen = route.name === "file-open";
   const isReport = route.name === "report";
   const [authed, setAuthed] = useState(() => !linked?.token && Boolean(getToken()));
-  const [joining, setJoining] = useState(() => Boolean(linked?.token));
+  const [joining, setJoining] = useState(() => Boolean(linked?.token || (desktop?.takeHubSignIn && !getToken())));
   const [linkError, setLinkError] = useState("");
 
   useEffect(() => authed ? startOutboxRechecks() : undefined, [authed]);
@@ -287,16 +295,17 @@ export function App() {
   // token pasted while the first join is in flight is still stripped from the address bar by the hashchange listener;
   // only the redundant join is skipped here.
   const joinInFlight = useRef(false);
-  const joinToken = useCallback(async (token: string) => {
-    if (!token || joinInFlight.current) return;
+  const joinToken = useCallback(async (token?: string, rejectedToken?: string) => {
+    if (!(token ?? desktop?.takeHubSignIn) || joinInFlight.current) return;
     joinInFlight.current = true;
-    setLinkError("");
+    if (token) setLinkError("");
     setJoining(true);
-    const viewLink = isViewLinkToken(token);
+    const viewLink = isViewLinkToken(token ?? "");
     try {
       openRestCatalogGate();
-      const { openLinkedToken } = await import("./lib/auth");
-      await openLinkedToken(token);
+      if (token) await (await import("./lib/auth")).openLinkedToken(token);
+      else if (!await (await import("./lib/desktop-hub-session")).signInFromDesktop(rejectedToken)) return;
+      setLinkError("");
       setAuthed(true);
     } catch (err) {
       const msg = errorText(err);
@@ -313,8 +322,7 @@ export function App() {
 
   // A token link present at load (the module scope already wiped it from the address bar before React ran).
   useEffect(() => {
-    if (!linked?.token) return;
-    void joinToken(linked.token);
+    if (linked?.token || !getToken()) void joinToken(linked?.token || undefined);
   }, [joinToken]);
 
   // A token link pasted into the address bar of the already-open sign-in page changes only the fragment (UX review
@@ -334,6 +342,7 @@ export function App() {
   useEffect(() => {
     handleUnauthorized((reason = "http_401") => {
       const wasTemporary = isTemporaryViewSession();
+      const rejectedToken = getToken();
       if (reason === "http_401") setToken("", undefined, reason, latestHttp401Diagnostics());
       else setToken("", undefined, reason);
       reset();
@@ -342,8 +351,9 @@ export function App() {
       // say why the sign-in page is back: a temporary view link expired, or this browser's credential was revoked
       setLinkError(t(wasTemporary ? "app.view_link_expired" : "app.signed_out"));
       setAuthed(false);
+      if (!wasTemporary && reason === "http_401") void joinToken(undefined, rejectedToken);
     });
-  }, []);
+  }, [joinToken]);
 
   const exitReadOnlyView = useCallback(() => {
     clearTemporaryViewToken();
@@ -565,7 +575,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
   const readOnlyExpiresAt = useStore((s) => s.readOnlyExpiresAt);
   // this hub goes on the list of hubs to switch between, under the name it gives itself
   const hubName = useStore((s) => s.hubName);
-  useEffect(() => void rememberHub(here(), hubName), [hubName]);
+  useEffect(() => void rememberHub(hubToRemember(), hubName), [hubName]);
   // the conversation on the page: a session's (`/s/…`), or the pane a tab (`/t/…`) opens on
   const target = useStore((s) => pageTarget(s, route));
   const loaded = useStore((s) => s.loaded);

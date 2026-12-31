@@ -441,6 +441,7 @@ form { display: flex; flex-direction: column; gap: 10px; margin: 0; }
   font-size: 12px;
   font-weight: 500;
 }
+#input-detect-text { flex: 1 1 180px; min-width: 0; }
 .mini-badge {
   display: inline-flex;
   align-items: center;
@@ -751,6 +752,56 @@ form { display: flex; flex-direction: column; gap: 10px; margin: 0; }
 .switch input:checked + .switch-track .switch-thumb { transform: translateX(16px); }
 .switch input:disabled + .switch-track { opacity: 0.45; cursor: not-allowed; }
 .switch input:focus-visible + .switch-track { box-shadow: 0 0 0 3px var(--focus-ring); }
+
+.card-title { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.member-list, .address-list { list-style: none; margin: 0; padding: 0; }
+.member-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.member-list[hidden] { display: none; }
+.member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--inset);
+  box-shadow: 0 0 0 1px var(--line);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+.address-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.address-row.is-disabled .address-copy, .address-row.is-disabled > .status-dot { opacity: 0.5; }
+.address-copy { flex: 1 1 200px; min-width: 0; }
+.address-url { display: block; font-family: var(--font-mono); font-size: 12.5px; color: var(--ink); overflow-wrap: anywhere; }
+.address-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: 11.5px; color: var(--ink-2); }
+.address-state { font-variant-numeric: tabular-nums; }
+.address-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+form.status-row, form.address-actions { flex-direction: row; }
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+.icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--focus-ring); }
+.icon-btn:disabled { opacity: 0.32; cursor: not-allowed; }
+#connection-pin-wrap { padding-left: 0; }
+.add-row { display: flex; gap: 8px; }
+.add-row .input-well { flex: 1; min-width: 0; height: 38px; }
 
 /* Compact Settings fallback when expanded from narrow recovery window */
 @media (max-width: 600px) {

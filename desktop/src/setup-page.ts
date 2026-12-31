@@ -18,11 +18,12 @@ const FILES = new Map<string, readonly [string, string]>([
   ["/setup.html", ["setup.html", "text/html; charset=utf-8"]],
   ["/setup.css", ["setup.css", "text/css; charset=utf-8"]],
   ["/setup.cjs", ["setup.cjs", "text/javascript; charset=utf-8"]],
+  ["/setup-connections.cjs", ["setup-connections.cjs", "text/javascript; charset=utf-8"]],
   ["/app-icon.png", ["app-icon.png", "image/png"]],
   ["/app-icon-dark.png", ["app-icon-dark.png", "image/png"]],
 ]);
 
-/** The file and content type behind a request of the setup scheme: only a GET or HEAD of one of the page's three
+/** The file and content type behind a request of the setup scheme: only a GET or HEAD of one of the page's
  *  files, so no path a page asks for reaches the filesystem or another file of the app. */
 export function setupAsset(raw: string, method = "GET"): SetupAsset | undefined {
   if (method !== "GET" && method !== "HEAD") return undefined;

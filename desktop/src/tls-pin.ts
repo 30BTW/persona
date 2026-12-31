@@ -3,6 +3,12 @@ import { X509Certificate, createHash, timingSafeEqual } from "node:crypto";
 export interface HubPin {
   readonly origin: string;
   readonly fp: string;
+  readonly fpNext?: string;
+}
+
+export interface KeyPins {
+  readonly pin: string;
+  readonly pinNext?: string;
 }
 
 export interface CertificateVerifyRequest {
@@ -23,6 +29,21 @@ function normalizeHostname(hostname: string): string {
 /** Validate an unpadded base64url SHA-256 SPKI fingerprint (43 characters). */
 export function isValidPin(fp: string): boolean {
   return PIN_PATTERN.test(fp);
+}
+
+export function keyPins(fp: string | undefined, fpNext?: string | undefined): KeyPins | undefined {
+  if (!fp || !isValidPin(fp)) return undefined;
+  return { pin: fp, ...(fpNext && fpNext !== fp && isValidPin(fpNext) ? { pinNext: fpNext } : {}) };
+}
+
+export function rotateKeyPins(current: KeyPins, fp: string | undefined, fpNext: string | undefined): KeyPins {
+  if (!fp || !isValidPin(fp) || (fpNext && !isValidPin(fpNext))) return current;
+  if (fp !== current.pin && fp !== current.pinNext) return current;
+  return keyPins(fp, fpNext) ?? current;
+}
+
+export function hubPin(origin: string, pins: KeyPins): HubPin {
+  return { origin, fp: pins.pin, ...(pins.pinNext ? { fpNext: pins.pinNext } : {}) };
 }
 
 /** Compute the Hub-compatible unpadded base64url SHA-256 SPKI pin of a PEM or DER X.509 certificate. */
@@ -94,6 +115,9 @@ export function verifyPinnedCertificate(
   const actual = certificateSPKIPin(request.certificateData);
   if (!actual || !isValidPin(actual)) return -2;
   const a = Buffer.from(actual, "utf8");
-  const b = Buffer.from(pin.fp, "utf8");
-  return a.length === b.length && timingSafeEqual(a, b) ? 0 : -2;
+  const accepted = [pin.fp, ...(pin.fpNext && isValidPin(pin.fpNext) ? [pin.fpNext] : [])];
+  return accepted.some(fp => {
+    const b = Buffer.from(fp, "utf8");
+    return a.length === b.length && timingSafeEqual(a, b);
+  }) ? 0 : -2;
 }

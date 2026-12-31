@@ -495,3 +495,17 @@ the same cause. Recheck scrolling, folding and layout separately with synthetic 
   retained WebContents on host destruction; BaseWindow does not own their lifetime.
 - Detached HTML sandbox views are siblings of Hub views. Hide them when their Hub goes into the background,
   while retaining the page-requested visibility independently so a round trip cannot reveal a hidden sandbox.
+
+## One Hub at several addresses (#47253)
+
+- Node's `http.request` ignores `createConnection` when `agent` is `false`: it makes a new agent that opens its own
+  connection, by default to port 80. To send a request over a TLS socket whose certificate was already checked, leave
+  `agent` out, and test that a server with another key receives nothing.
+- `session.fromPartition` storage is per address, so moving a window to another address of the same Hub loads a page
+  without a sign-in. Compare Hub identity and certificates in the main process before handing a token to that page.
+- A `hub_id`, a reported address and a reported fingerprint are all claims that any server can copy. Key saved sign-ins by
+  group, join groups only when both sides list each other, and test with a server that copies another Hub's ID.
+- Take a queued deep link out of its variable before handling it. The handler may queue the link again for Local Settings,
+  and clearing the variable afterwards loses it.
+- A window that stays open keeps its own copy of the saved route. When Local Settings changes the saved route, change that
+  copy too. Otherwise the window's next `hello` writes the old address list back.

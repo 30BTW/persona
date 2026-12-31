@@ -1,8 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
-import type { DesktopBridge, DesktopDictationEvent, DesktopHtmlSandbox, DesktopHtmlSandboxEvent, DesktopHtmlSandboxOpenOptions, DesktopHtmlSandboxStatus, DesktopHtmlSandboxUpdateOptions, DesktopIslandState, DesktopLive, DesktopLiveAction, DesktopMeetingTranscriptionEvent, DesktopNotification, DesktopRing, DesktopRingAction, DesktopPresence, DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome, DesktopHubRosterReport, DesktopHubRosterEntry, DesktopKnownHubEntry, DesktopOpenExternalResult } from "../../spec/desktop-bridge";
+import type { DesktopBridge, DesktopDictationEvent, DesktopHtmlSandbox, DesktopHtmlSandboxEvent, DesktopHtmlSandboxOpenOptions, DesktopHtmlSandboxStatus, DesktopHtmlSandboxUpdateOptions, DesktopIslandState, DesktopLive, DesktopLiveAction, DesktopMeetingTranscriptionEvent, DesktopNotification, DesktopRing, DesktopRingAction, DesktopPresence, DesktopSurfaceStyle, DesktopThemeSource, DesktopWindowChrome, DesktopHubRosterReport, DesktopHubRosterEntry, DesktopKnownHubEntry, DesktopOpenExternalResult, DesktopHubGroup, DesktopHubSessionReport, DesktopPairHubOptions, DesktopSwitchHubResult } from "../../spec/desktop-bridge";
 import type { DesktopTerminalLocal } from "../../spec/desktop-bridge";
 
-// Fixed, self-contained CommonJS capabilities; no arbitrary IPC, tokens, socket messages or Node access.
 // The annotation makes every version-1 capability, including its signature, a compile-time requirement.
 // A route for this page waits in the main process until the page's app listens (page-routes.ts, #10282): a new
 // document does not listen yet, and onOpenNotification says when it does, after its listener is in place.
@@ -248,6 +247,23 @@ const api = Object.freeze({
     return () => ipcRenderer.removeListener("desktop:select-manager", listener);
   },
   syncKnownHubs(entries: readonly DesktopKnownHubEntry[]) { ipcRenderer.send("desktop:known-hubs", entries); },
+  reportHubSession(report: DesktopHubSessionReport) { ipcRenderer.send("desktop:hub-session", report); },
+  async takeHubSignIn(): Promise<string | undefined> {
+    const token: unknown = await ipcRenderer.invoke("desktop:hub-sign-in-take").catch(() => undefined);
+    return typeof token === "string" && token ? token : undefined;
+  },
+  async forgetHubSignIn(rejectedToken?: string): Promise<void> {
+    await ipcRenderer.invoke("desktop:hub-sign-in-forget", rejectedToken).catch(() => undefined);
+  },
+  pairHub(link: string, options?: DesktopPairHubOptions): Promise<DesktopSwitchHubResult> {
+    return ipcRenderer.invoke("desktop:pair-hub", link, options);
+  },
+  hubGroups(): readonly DesktopHubGroup[] { return ipcRenderer.sendSync("desktop:hub-groups") ?? []; },
+  onHubGroupsChange(callback: (groups: readonly DesktopHubGroup[]) => void): () => void {
+    const listener = (_event: Electron.IpcRendererEvent, groups: readonly DesktopHubGroup[]) => callback(groups);
+    ipcRenderer.on("desktop:hub-groups-changed", listener);
+    return () => ipcRenderer.removeListener("desktop:hub-groups-changed", listener);
+  },
   dictationSupported() { return ipcRenderer.sendSync("desktop:dictation-supported") === true; },
   startDictation(options?: { readonly lang?: string }) { return ipcRenderer.invoke("desktop:dictation-start", options); },
   stopDictation() { ipcRenderer.send("desktop:dictation-stop"); },

@@ -76,6 +76,15 @@ describe("goToHub", () => {
 
 
 describe("hubMenuItems", () => {
+  it("leaves out the current hub's other addresses in the desktop app", () => {
+    const spare = { url: "https://spare.example", added: 3 };
+    const address = (url: string) => ({ url, source: "paired", enabled: true, online: true, inUse: false });
+    vi.stubGlobal("personaDesktop", { hubGroups: () => [{ url: current.url, current: true, members: 0, addresses: [address(current.url), address(`${spare.url}/`)] }] });
+    expect(hubMenuItems([...hubs, spare], { current: current.url }).map((item) => item.key)).toEqual([`hub:${hub.url}`]);
+    vi.stubGlobal("personaDesktop", undefined);
+    expect(hubMenuItems([...hubs, spare], { current: current.url }).map((item) => item.key)).toEqual([`hub:${hub.url}`, `hub:${spare.url}`]);
+  });
+
   it("preserves menu rows and handles a synchronous custom switch", async () => {
     const onSwitch = vi.fn();
     const items = hubMenuItems(hubs, { current: () => current.url, onSwitch });

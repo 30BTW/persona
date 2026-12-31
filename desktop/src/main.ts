@@ -1,30 +1,56 @@
 import { ActiveRouteController, HubViewManager, SessionHandlerOwners, setHubViewLive } from "./hub-views.js";
 import { hubViewWindow } from "./hub-view-window.js";
 import { HubSwitcher, applyKnownHubEntries, extractHubsHandoff, savedHubRoutes, cleanHubEntries, type HubConnection, type HubHandoffEntry } from "./hub-switch.js";
-import { networkInterfaces } from "node:os";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { BaseWindow, WebContentsView, BrowserWindow, Menu, app, clipboard, desktopCapturer, dialog, nativeTheme, net, protocol, screen, shell, powerMonitor, powerSaveBlocker, Notification } from "electron";
+import { isDeepStrictEqual } from "node:util";
+import { BaseWindow, WebContentsView, BrowserWindow, Menu, app, clipboard, desktopCapturer, dialog, nativeTheme, net, protocol, safeStorage, screen, session, shell, powerMonitor, powerSaveBlocker, Notification } from "electron";
 import type { ContextMenuParams, Session, WebContents } from "electron";
 import { parseDeepLink, parseHubAddress, inHub, allowHubPermission } from "./urls.js";
 import { AdminWindow, bindImagePreviewCleanup, ImagePreviewWindow, keepNavigation, openNewWindowLink, type HubLinkTargets } from "./hub-links.js";
 import type { HubAddress } from "./urls.js";
-import { appPairingURL } from "./pairing.js";
-import { parseConnectInput, usesViaPairing, withInitialToken } from "./connect-input.js";
+import { pairingIsKnown, parsePairingLink } from "./pairing.js";
+import { parseConnectInput, withInitialToken } from "./connect-input.js";
+import type { HubConnectInput } from "./connect-input.js";
+import {
+  combineGroups,
+  combineSavedRoutes,
+  directAddresses,
+  editAddresses,
+  groupContains,
+  groupForPairing,
+  memberAddresses,
+  mergePairing,
+  namesOtherHub,
+  pairingChanges,
+  pairingEntries,
+  pinsByOrigin,
+  replacedPins,
+  sameHubGroup,
+  singleAddressGroup,
+  toHubGroup,
+} from "./hub-group.js";
+import type { HubGroup } from "./hub-group.js";
+import { CredentialHandoffs, GroupCredentialStore, confirmDeviceToken, signInKey } from "./group-credentials.js";
+import { applyHubSessionReport, describeHubGroup } from "./hub-session-sync.js";
+import { describeConnection } from "./connection-settings.js";
+import type { AddressProbe, ConnectionEdit, ConnectionEditResult, ConnectionSnapshot } from "./connection-settings.js";
+import { networkFingerprint, watchNetwork } from "./network-watch.js";
 import { classifyConnectError } from "./connect-errors.js";
 import {
   HubRouteController,
   HubRoutePreferences,
-  buildSavedHubRoute,
   inspectCandidate,
   isConnectivityFailureError,
   pairingCandidates,
   parseSavedHubRoute,
   pickRoute,
   probePairing,
+  raceCandidates,
   routeCandidates,
 } from "./hub-route.js";
-import type { SavedHubRoute } from "./hub-route.js";
-import { allowPinnedSessionRequest, isValidPin, verifyPinnedCertificate } from "./tls-pin.js";
+import type { RouteCandidate, SavedHubRoute } from "./hub-route.js";
+import { allowPinnedSessionRequest, hubPin, isValidPin, keyPins, verifyPinnedCertificate } from "./tls-pin.js";
 import type { HubPin } from "./tls-pin.js";
 import { HtmlSandboxController, isSandboxedWindowOpen } from "./html-sandbox.js";
 import { setBadge } from "./badge.js";
@@ -78,7 +104,7 @@ import { DesktopLiveState, liveMenu, startsLive } from "./live.js";
 import { DesktopRinger } from "./ring.js";
 import { grantDisplay, pickScreen, screenSound } from "./display-capture.js";
 import type { LiveLabels } from "./live.js";
-import type { DesktopLive, DesktopLiveAction, DesktopSwitchHubOptions } from "../../spec/desktop-bridge.js";
+import type { DesktopHubGroup, DesktopLive, DesktopLiveAction, DesktopSwitchHubOptions, DesktopSwitchHubResult } from "../../spec/desktop-bridge.js";
 import { ISLAND_SCHEME } from "./island-page.js";
 
 installSmokeCapture();
@@ -107,6 +133,7 @@ interface KeptHub {
   usable(): boolean;
   pendingManagerId?: string | undefined;
   managerReady: boolean;
+  signIn: number;
   claimShellState(): void;
   dispose(): void;
 }
@@ -450,6 +477,7 @@ let pendingDeepLink: string | undefined;
 let setupWindow: BrowserWindow | undefined;
 let screenLocked = false;
 let presenceTimer: ReturnType<typeof setInterval> | undefined;
+let stopNetworkWatch: (() => void) | undefined;
 const hubWindow = new HubWindowLifecycle<BrowserWindow | undefined>();
 const store = () => JSONStore.inUserData(app.getPath("userData"));
 const windowZoom = new WindowZoom(process.platform, zoomFactor => store().update({ zoomFactor }));
@@ -471,47 +499,17 @@ function persistHubDirectory(): void {
   void store().update({ recentHubs, hubLabels: Object.fromEntries(hubLabels) });
 }
 
-function routeMemberAddresses(route: SavedHubRoute | undefined): readonly string[] {
-  if (!route) return [];
-  const members = new Set<string>();
-  for (const candidate of [...(route.alt ?? []), ...(route.via ?? [])]) {
-    const value = candidate.trim();
-    if (value && value !== route.primary) members.add(value);
-  }
-  return [...members];
-}
-
-function routeDirectAddresses(route: SavedHubRoute | undefined): readonly string[] {
-  if (!route) return [];
-  const addresses = new Set<string>();
-  for (const candidate of route.alt ?? []) {
-    const value = candidate.trim();
-    if (value && value !== route.primary) addresses.add(value);
-  }
-  return [...addresses];
-}
-
-function routeViaAddresses(route: SavedHubRoute | undefined): readonly string[] {
-  if (!route) return [];
-  const direct = routeDirectAddresses(route);
-  const addresses = new Set<string>();
-  for (const candidate of route.via ?? []) {
-    const value = candidate.trim();
-    if (value && value !== route.primary && !direct.includes(value)) addresses.add(value);
-  }
-  return [...addresses];
-}
-
 /** 2 for a primary or direct alternate address, 1 for a relay member address, 0 otherwise. */
 function routeAddressRank(route: SavedHubRoute | undefined, address: string): 0 | 1 | 2 {
   if (!route) return 0;
-  if (route.primary === address || routeDirectAddresses(route).includes(address)) return 2;
-  if (routeViaAddresses(route).includes(address)) return 1;
-  return 0;
+  if (route.primary === address) return 2;
+  if (route.addresses?.some(entry => entry.url === address && entry.source === "mesh")) return 0;
+  if (directAddresses(route).includes(address)) return 2;
+  return memberAddresses(route).includes(address) ? 1 : 0;
 }
 
 function keptHubAddressRank(kept: KeptHub, address: string): 0 | 1 | 2 {
-  if (kept.route) return routeAddressRank(kept.route, address);
+  if (kept.route) return routeAddressRank(kept.route, address) || (kept.owner.url.href === address ? 1 : 0);
   return kept.key === address || kept.owner.url.href === address ? 2 : 0;
 }
 
@@ -587,7 +585,7 @@ function retainedHub(address: string, hubId?: string): KeptHub | undefined {
 function hubAliasAddresses(kept: KeptHub): readonly string[] {
   if (!kept.route) return [...new Set<string>([kept.key, kept.owner.url.href])];
   const aliases = new Set<string>([kept.key]);
-  for (const address of new Set<string>([kept.owner.url.href, ...routeMemberAddresses(kept.route)])) {
+  for (const address of new Set<string>([kept.owner.url.href, ...directAddresses(kept.route), ...memberAddresses(kept.route)])) {
     if (!address || address === kept.key) continue;
     const routeMatch = lookupSavedHubRoute(address);
     if (routeMatch.kind !== "unique" || routeIdentity(routeMatch.match) !== routeIdentity(kept.route)) continue;
@@ -599,7 +597,13 @@ function hubAliasAddresses(kept: KeptHub): readonly string[] {
   return [...aliases];
 }
 
-function syncKnownHubs(entries: readonly HubHandoffEntry[]): void {
+function syncKnownHubs(entries: readonly HubHandoffEntry[], fromActiveView: boolean): void {
+  const listed = (route: SavedHubRoute | undefined) => entries.some(entry => {
+    if (!("url" in entry)) return false;
+    const { href } = parseHubAddress(entry.url).url;
+    const saved = findSavedHubRoute(href);
+    return saved ? saved.primary === route?.primary : routeAddressRank(route, href) > 0;
+  });
   recentHubs = applyKnownHubEntries({
     entries,
     recentHubs,
@@ -612,8 +616,11 @@ function syncKnownHubs(entries: readonly HubHandoffEntry[]): void {
     onRemoved: address => {
       const kept = retainedHub(address);
       if (kept && kept !== hubViews.active && !kept.protected()) { hubViews.forget(kept); kept.dispose(); }
+      const route = findSavedHubRoute(address);
+      if (fromActiveView && !listed(route)) forgetSavedGroup(route);
     },
   });
+  if (fromActiveView) for (const route of removedGroups.values()) if (listed(route)) restoreSavedGroup(route);
   persistHubDirectory();
   syncHubShell();
   if (!replacedInSetup && !process.env.PERSONA_HUB_URL && hubViews.active && hubViews.views.length < hubViews.limit && recentHubs.some(key => !retainedHub(parseHubAddress(key).url.href))) {
@@ -689,20 +696,27 @@ const pageRoutes = new WeakMap<BrowserWindow, PageRoutes>();
 function openRoute(window: BrowserWindow | undefined, route: string): void {
   if (window && !window.isDestroyed()) pageRoutes.get(window)?.open(route);
 }
-function activePinFor(address: HubAddress | undefined): HubPin | undefined {
+function activePinFor(address: HubAddress | undefined, route: SavedHubRoute | undefined): HubPin | undefined {
   if (!address) return undefined;
-  const fp = hubPins[address.url.origin];
-  if (!fp || !isValidPin(fp)) return undefined;
-  return { origin: address.url.origin, fp };
+  const { href, origin } = address.url;
+  const entry = route?.addresses?.find(known => known.url === href)
+    ?? Object.values(hubRoutes).flatMap(known => known.addresses ?? []).find(known => known.url === href && known.source !== "mesh" && !known.member);
+  const pins = entry ? keyPins(entry.pin, entry.pinNext) : keyPins(hubPins[origin]);
+  return pins && address.url.protocol === "https:" ? hubPin(origin, pins) : undefined;
 }
 const windowPins = new WeakMap<BrowserWindow, string | undefined>();
 const windowHtmlSandboxes = new WeakMap<BrowserWindow, HtmlSandboxController>();
 function sessionPinKey(pin: HubPin | undefined): string | undefined {
   return pin ? `${pin.origin}#${pin.fp}` : undefined;
 }
+function windowPinFor(window: BrowserWindow, owner: HubAddress): HubPin | undefined {
+  const kept = keptWindows.get(window);
+  return activePinFor(owner, kept && window !== mainWindow ? kept.route : hubRoute);
+}
 async function applySessionPin(window: BrowserWindow, owner: HubAddress): Promise<void> {
   if (window.isDestroyed()) return;
-  const pin = activePinFor(owner);
+  const currentPin = () => windowPinFor(window, owner);
+  const pin = currentPin();
   const ses = window.webContents.session;
   const sandbox = windowHtmlSandboxes.get(window);
   if (sandbox) {
@@ -721,7 +735,7 @@ async function applySessionPin(window: BrowserWindow, owner: HubAddress): Promis
       hostname: request.hostname,
       certificateData: request.certificate.data,
       verificationResult: request.verificationResult,
-    }, pin));
+    }, currentPin() ?? pin));
   });
   windowPins.set(window, sessionPinKey(pin));
   await ses.closeAllConnections();
@@ -776,12 +790,8 @@ function stopRouteController(): void {
   activeRouteController.stop();
 }
 
-/** Main-process hint for online and interface changes. It stays in memory and never authorizes a route. */
 function routeNetwork(): string {
-  const interfaces = Object.entries(networkInterfaces()).flatMap(([name, addresses]) =>
-    (addresses ?? []).filter(address => !address.internal).map(address => JSON.stringify([name, address.cidr ?? address.address])),
-  );
-  return JSON.stringify([net.isOnline(), ...interfaces.sort()]);
+  return networkFingerprint(net.isOnline());
 }
 
 function preferencesFor(route: SavedHubRoute): HubRoutePreferences {
@@ -798,7 +808,7 @@ async function pickSavedRoute(route: SavedHubRoute, signal?: AbortSignal): Promi
   if (candidates.length === 1) return candidates[0]?.hub;
   const preferences = preferencesFor(route);
   const network = routeNetwork();
-  const options = { preferences, network: routeNetwork, ...(signal ? { signal } : {}) };
+  const options = { preferences, network: routeNetwork, manualOrder: route.manualOrder === true, ...(signal ? { signal } : {}) };
   const picked = await pickRoute(candidates, options);
   if (signal?.aborted || routeNetwork() === network) return picked?.hub;
   return (await pickRoute(candidates, options))?.hub;
@@ -831,6 +841,7 @@ const hubSwitcher = new HubSwitcher({
     switchingHub = value;
     if (value) stopRouteController();
     else {
+      void drainHubReports();
       const rollback = deferredSetupRollback;
       deferredSetupRollback = undefined;
       if (rollback && !quitting && isCurrentSetupAttempt(rollback.attemptId, rollback.generation, rollback.hubHref)) {
@@ -865,8 +876,10 @@ const hubSwitcher = new HubSwitcher({
     const nextRoutes = { ...hubRoutes };
     if (previous.route) nextRoutes[previous.route.primary] = previous.route;
     if (target.route) nextRoutes[target.route.primary] = target.route;
-    await store().update({ hub: target.route?.primary ?? target.hub.url.href, hubRoute: target.route, hubRoutes: nextRoutes });
+    const pins = pinsByOrigin(Object.values(nextRoutes), hubPins);
+    await store().update({ hub: target.route?.primary ?? target.hub.url.href, hubRoute: target.route, hubRoutes: nextRoutes, pins });
     hubRoutes = nextRoutes;
+    hubPins = pins;
     recordPersistedHub(target.hub, target.route, hubPins, false);
   },
   commit: () => {
@@ -890,7 +903,7 @@ const hubSwitcher = new HubSwitcher({
     deliverManagerSelection(pending.view);
     replacedInSetup = false;
     rememberHub(pending.view.key);
-    if (handoff?.length) syncKnownHubs(handoff);
+    if (handoff?.length) syncKnownHubs(handoff, true);
     else syncHubShell();
     if (!pending.fresh && handoff?.length && !pending.view.window.isDestroyed() && inHub(pending.view.owner, pending.view.window.webContents.getURL())) {
       pending.view.window.webContents.send("desktop:hubs-handoff", handoff);
@@ -930,18 +943,28 @@ function switchHub(rawUrl: string, options?: DesktopSwitchHubOptions) {
   return hubSwitcher.switchHub(rawUrl, options);
 }
 
-async function rerouteTo(target: HubAddress, signal: AbortSignal, reason: "latency" | "failure"): Promise<boolean> {
+let manualRoute: { readonly href: string; readonly network: string } | undefined;
+let reroutes = 0;
+async function rerouteTo(
+  candidate: RouteCandidate,
+  signal: AbortSignal,
+  reason: "latency" | "failure" | "manual",
+  initialURL?: string,
+): Promise<boolean> {
+  const target = candidate.hub;
+  const manual = reason === "manual";
+  reroutes++;
   return activeRouteController.withReroute(async () => {
     const route = hubRoute;
     const previousHub = hub;
     if (signal.aborted || quitting || switchingHub || !route || !previousHub || previousHub.url.href === target.url.href) return false;
     if (!mainWindow || mainWindow.isDestroyed()) return false;
-    if (setupWindow && !setupWindow.isDestroyed()) return false;
+    if (!manual && setupWindow && !setupWindow.isDestroyed()) return false;
     const network = routeNetwork();
     if (reason === "latency") {
       const owner = mainWindow;
       if (owner !== hubViews.active?.window) return false;
-      if (!await confirmRouteSession(target, signal, applySessionPin, {
+      if (!await confirmGroupSignIn(candidate, route, signal) && !await confirmRouteSession(target, signal, applySessionPin, {
         hasLiveSession: session => sessionOwners.has(session),
         trackProbe: contents => {
           probeContents.add(contents);
@@ -952,13 +975,14 @@ async function rerouteTo(target: HubAddress, signal: AbortSignal, reason: "laten
           !owner.isVisible() || screenLocked || Boolean(hubViews.active && multiHub.hubBusy(hubViews.active.key)) || (setupWindow && !setupWindow.isDestroyed()) ||
           routeNetwork() !== network) return false;
     }
-    const replacement = replaceMainWindow(target, window => window.destroy());
+    const replacement = replaceMainWindow(target, route, window => window.destroy());
+    if (initialURL) pendingInitialURL = { origin: target.url.origin, href: initialURL };
     const generation = hubWindow.generation;
     const ownsTarget = () => !switchingHub && hubRoute === route && hubWindow.generation === generation && hub?.url.href === target.url.href;
     try {
       await replacement;
       if (!ownsTarget() || quitting) return false;
-      if (!signal.aborted && (!setupWindow || setupWindow.isDestroyed())) {
+      if (!signal.aborted && (manual || !setupWindow || setupWindow.isDestroyed())) {
         const loaded = await showMain();
         if (loaded && !loaded.isDestroyed() && ownsTarget() && !signal.aborted && routeNetwork() === network) return true;
       }
@@ -967,7 +991,7 @@ async function rerouteTo(target: HubAddress, signal: AbortSignal, reason: "laten
     }
     if (!quitting && ownsTarget()) {
       try {
-        const restore = replaceMainWindow(previousHub, window => window.destroy());
+        const restore = replaceMainWindow(previousHub, route, window => window.destroy());
         const restoredGeneration = hubWindow.generation;
         await restore;
         if (quitting || hubRoute !== route || hubWindow.generation !== restoredGeneration) return false;
@@ -976,7 +1000,448 @@ async function rerouteTo(target: HubAddress, signal: AbortSignal, reason: "laten
       } catch { /* The regular connection recovery flow can retry the previous route. */ }
     }
     return false;
-  }, () => Boolean(mainWindow && !mainWindow.isDestroyed() && hubRoute && activeRouteController.currentRoute === hubRoute && activeRouteController.currentWindow === mainWindow));
+  }, () => Boolean(mainWindow && !mainWindow.isDestroyed() && hubRoute && activeRouteController.currentRoute === hubRoute && activeRouteController.currentWindow === mainWindow)).finally(() => {
+    reroutes--;
+    if (initialURL) pendingInitialURL = undefined;
+    if (hub?.url.href === target.url.href) manualRoute = manual ? { href: target.url.href, network: routeNetwork() } : undefined;
+    if (manual) syncRouteController();
+    publishHubGroups();
+    void drainHubReports();
+  });
+}
+
+const groupCredentials = new GroupCredentialStore(join(app.getPath("userData"), "hub-sign-ins.json"), {
+  available: () => safeStorage.isEncryptionAvailable() &&
+    (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text"),
+  encrypt: plain => safeStorage.encryptString(plain),
+  decrypt: sealed => safeStorage.decryptString(sealed),
+});
+const signInHandoffs = new CredentialHandoffs();
+const pendingHubReports = new Map<KeptHub, unknown>();
+let drainingHubReports = false;
+let addressProbes: { readonly primary?: string; readonly results: ReadonlyMap<string, AddressProbe> } = { results: new Map() };
+const TOKEN_CHECK_INTERVAL_MS = 60_000;
+const tokenChecks = new WeakMap<KeptHub, number>();
+const removedGroups = new Map<string, SavedHubRoute>();
+
+async function confirmGroupSignIn(candidate: RouteCandidate, route: SavedHubRoute, signal: AbortSignal): Promise<boolean> {
+  const key = signInKey(route);
+  const token = key && groupCredentials.tokenFor(key, candidate.hub.url.href);
+  if (!token || (await inspectCandidate(candidate, signal)).outcome !== "answers") return false;
+  return confirmDeviceToken(candidate, token, signal);
+}
+
+function groupOf(kept: KeptHub): HubGroup {
+  return kept.route ? toHubGroup(kept.route, hubPins) : singleAddressGroup(kept.owner, hubPins);
+}
+
+function currentGroup(): HubGroup | undefined {
+  if (hubRoute) return toHubGroup(hubRoute, hubPins);
+  return hub ? singleAddressGroup(hub, hubPins) : undefined;
+}
+
+function knownGroups(): readonly SavedHubRoute[] {
+  const current = currentGroup();
+  return [...(current ? [current] : []), ...Object.values(hubRoutes).filter(route => route.primary !== current?.primary)];
+}
+
+function hubGroupsFor(viewer: KeptHub | undefined): readonly DesktopHubGroup[] {
+  return knownGroups().map(route => {
+    const active = route.primary === currentGroup()?.primary
+      ? hub?.url.href
+      : hubViews.views.find(view => view.key === route.primary)?.owner.url.href;
+    return describeHubGroup(toHubGroup(route, hubPins), active, viewer?.key === route.primary);
+  });
+}
+
+function publishHubGroups(): void {
+  for (const kept of hubViews.views) {
+    if (kept.usable() && inHub(kept.owner, kept.window.webContents.getURL())) {
+      kept.window.webContents.send("desktop:hub-groups-changed", hubGroupsFor(kept));
+    }
+  }
+  if (setupWindow && !setupWindow.isDestroyed()) setupWindow.webContents.send("desktop:connection-changed");
+}
+
+function groupsBusy(): boolean {
+  return quitting || switchingHub || reroutes > 0 || Boolean(latestSetupAttempt);
+}
+
+function withdrawReplacedPins(before: SavedHubRoute | undefined, after: HubGroup): Promise<void> {
+  const key = signInKey(after);
+  return key ? groupCredentials.withdraw(key, replacedPins(before, after)).catch(() => {}) : Promise.resolve();
+}
+
+async function commitHubGroup(next: HubGroup): Promise<void> {
+  const previous = hubRoutes[next.primary];
+  const active = hubViews.active;
+  const duplicates = Object.values(hubRoutes).filter(route =>
+    route.primary !== next.primary && route.primary !== active?.key && sameHubGroup(route, next));
+  const group = duplicates.reduce<HubGroup>((target, other) => combineGroups(target, other), next);
+  if (previous && isDeepStrictEqual(previous, group)) return;
+  const routes = { ...hubRoutes, [group.primary]: group };
+  for (const duplicate of duplicates) delete routes[duplicate.primary];
+  const isCurrent = currentGroup()?.primary === group.primary;
+  const known = previous ?? (isCurrent ? hubRoute : undefined);
+  if (known) routePreferences.set(group, preferencesFor(known));
+  hubRoutes = routes;
+  hubPins = pinsByOrigin(Object.values(routes), hubPins);
+  if (isCurrent) hubRoute = group;
+  if (lastPersistedHub?.hub && (lastPersistedHub.route?.primary ?? lastPersistedHub.hub.url.href) === group.primary) {
+    lastPersistedHub = { ...lastPersistedHub, route: group, pins: { ...hubPins } };
+  }
+  const merged = new Set(duplicates.map(route => route.primary));
+  for (const kept of [...hubViews.views]) {
+    if (kept.key === group.primary) kept.route = group;
+    else if (merged.has(kept.key) && !kept.protected()) { hubViews.forget(kept); kept.dispose(); }
+  }
+  for (const { window, owner } of [...hubViews.views]) {
+    if (!window.isDestroyed() && windowPins.get(window) !== sessionPinKey(windowPinFor(window, owner))) await applySessionPin(window, owner);
+  }
+  const groupKey = normalizeHubKey(group.primary);
+  recentHubs = [...new Set(recentHubs.map(key => merged.has(parseHubAddress(key).url.href) && groupKey ? groupKey : key))];
+  if (!process.env.PERSONA_HUB_URL) {
+    await store().update({ hubRoutes, recentHubs, pins: hubPins, ...(isCurrent && hubRoute ? { hub: hubRoute.primary, hubRoute } : {}) });
+  }
+  const outdated = new Set([previous, ...duplicates].map(signInKey));
+  outdated.delete(signInKey(group));
+  for (const key of outdated) if (key) await groupCredentials.forget(key).catch(() => {});
+  syncHubShell();
+  syncRouteController();
+  publishHubGroups();
+}
+
+async function drainHubReports(): Promise<void> {
+  if (drainingHubReports) return;
+  drainingHubReports = true;
+  try {
+    while (!groupsBusy()) {
+      const next = pendingHubReports.entries().next().value;
+      if (!next) return;
+      const [kept, report] = next;
+      pendingHubReports.delete(kept);
+      if (!kept.usable()) continue;
+      const signIn = kept.signIn;
+      const signedOut = () => kept.signIn !== signIn;
+      const current = () => kept.usable() && !signedOut();
+      const update = await applyHubSessionReport(report, {
+        owner: kept.owner,
+        group: () => groupOf(kept),
+        pin: () => activePinFor(kept.owner, kept.route),
+        current,
+        signedOut,
+        credentials: groupCredentials,
+        inspect: candidate => inspectCandidate(candidate),
+        mayCheckToken: () => {
+          const now = Date.now();
+          if (now - (tokenChecks.get(kept) ?? 0) < TOKEN_CHECK_INTERVAL_MS) return false;
+          tokenChecks.set(kept, now);
+          return true;
+        },
+        accepts: (address, token, signal) => confirmDeviceToken(verifiedCandidate(parseHubAddress(address), groupOf(kept)), token, signal),
+      }).catch(() => undefined);
+      if (!update || !current()) continue;
+      if (groupsBusy()) {
+        if (!pendingHubReports.has(kept)) pendingHubReports.set(kept, report);
+        return;
+      }
+      const group = update(groupOf(kept));
+      if (group) await commitHubGroup(group).catch(() => {});
+    }
+  } finally {
+    drainingHubReports = false;
+  }
+}
+
+async function takeGroupSignIn(kept: KeptHub): Promise<string | undefined> {
+  const contents = kept.window.webContents;
+  const handoff = signInHandoffs.take(contents.id, contents.mainFrame.url);
+  if (!handoff) return undefined;
+  const pin = activePinFor(kept.owner, kept.route);
+  const { outcome } = await inspectCandidate({
+    hub: kept.owner, center: false, address: 0, hubId: handoff.hubId, allowCenter: true, ...(pin ? { pin } : {}),
+  });
+  if (!kept.usable() || !inHub(kept.owner, contents.mainFrame.url)) return undefined;
+  if (outcome === "unreachable") signInHandoffs.allow(contents.id, handoff);
+  return outcome === "answers" ? groupCredentials.tokenFor(handoff.key, kept.owner.url.href) : undefined;
+}
+
+async function clearGroupSessions(kept: KeptHub): Promise<void> {
+  const partitions = join(app.getPath("userData"), "Partitions");
+  const inOtherHub = (address: string) =>
+    Object.values(hubRoutes).some(route => route.primary !== kept.key && routeAddressRank(route, address) > 0) ||
+    hubViews.views.some(view => view !== kept && keptHubAddressRank(view, address) > 0) ||
+    recentHubs.some(key => { const { href } = parseHubAddress(key).url; return href !== kept.key && href === address; });
+  await Promise.all(groupOf(kept).addresses.map(async ({ url }) => {
+    if (url === kept.owner.url.href || inOtherHub(url)) return;
+    const partition = hubPartition(parseHubAddress(url));
+    if (!existsSync(join(partitions, partition.replace(/^persist:/, "")))) return;
+    await session.fromPartition(partition).clearStorageData({ storages: ["cookies", "localstorage", "indexdb"] });
+  }));
+}
+
+async function forgetGroupSignIn(kept: KeptHub, rejectedToken?: string): Promise<void> {
+  const key = signInKey(kept.route);
+  if (rejectedToken !== undefined) {
+    if (key) await groupCredentials.forget(key, rejectedToken);
+    return;
+  }
+  kept.signIn++;
+  pendingHubReports.delete(kept);
+  if (!key) return;
+  signInHandoffs.dropGroup(key);
+  await groupCredentials.forget(key);
+  await clearGroupSessions(kept);
+}
+
+function forgetSavedGroup(route: SavedHubRoute | undefined): void {
+  if (!route || route.primary === currentGroup()?.primary) return;
+  const key = signInKey(route);
+  if (key) {
+    signInHandoffs.dropGroup(key);
+    void groupCredentials.forget(key).catch(() => {});
+  }
+  removedGroups.set(route.primary, route);
+  const { [route.primary]: _removed, ...remaining } = hubRoutes;
+  hubRoutes = remaining;
+  void store().update({ hubRoutes }).catch(() => {});
+  publishHubGroups();
+}
+
+function restoreSavedGroup(route: SavedHubRoute): void {
+  removedGroups.delete(route.primary);
+  if (hubRoutes[route.primary]) return;
+  hubRoutes = { ...hubRoutes, [route.primary]: route };
+  void store().update({ hubRoutes }).catch(() => {});
+  publishHubGroups();
+}
+
+function verifiedCandidate(address: HubAddress, group: HubGroup): RouteCandidate {
+  const pin = activePinFor(address, group);
+  return {
+    hub: address, center: false, address: 0, allowCenter: true,
+    ...(group.hubId ? { hubId: group.hubId } : {}), ...(pin ? { pin } : {}),
+  };
+}
+
+function pairingProbes(input: HubConnectInput, group: SavedHubRoute | undefined): readonly RouteCandidate[] {
+  return pairingCandidates(input).map(candidate => {
+    const { href, origin } = candidate.hub.url;
+    const saved = group?.addresses?.find(entry => entry.url === href);
+    const keys = candidate.pin ? undefined : keyPins(saved?.pin, saved?.pinNext);
+    return keys ? { ...candidate, pin: hubPin(origin, keys) } : candidate;
+  });
+}
+
+async function signInToCurrentGroup(input: HubConnectInput): Promise<boolean> {
+  const group = currentGroup();
+  const window = mainWindow;
+  if (!group || !hub || !window || !isMainViewHealthy(window)) return false;
+  const linked = new Set(pairingEntries(input).map(entry => entry.url));
+  const candidates = group.addresses.filter(entry => entry.enabled && linked.has(entry.url))
+    .map(entry => verifiedCandidate(parseHubAddress(entry.url), { ...group, ...(input.hubId ? { hubId: input.hubId } : {}) }));
+  const here = candidates.find(candidate => candidate.hub.url.href === hub?.url.href);
+  if (here && (await inspectCandidate(here)).outcome === "answers") {
+    if (window !== mainWindow || window.isDestroyed()) return false;
+    const loaded = await window.loadURL(withInitialToken(here.hub, input.initialURL))
+      .then(() => true, (error: unknown) => !isConnectivityFailureError(String(error)));
+    if (!loaded || window.isDestroyed()) return false;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    return true;
+  }
+  const { winner } = await raceCandidates(candidates.filter(candidate => candidate !== here), {
+    preferences: preferencesFor(group), network: routeNetwork, manualOrder: group.manualOrder === true,
+  });
+  return winner ? rerouteTo(winner, new AbortController().signal, "manual", withInitialToken(winner.hub, input.initialURL)) : false;
+}
+
+async function confirmGroupChange(group: SavedHubRoute, input: HubConnectInput): Promise<boolean> {
+  const changes = pairingChanges(group, input);
+  if (changes.length === 0) return true;
+  const options = {
+    type: "question" as const,
+    message: desktopStrings.pair_hub_confirm!.replace("{hub}", group.hubName ?? new URL(group.primary).host),
+    detail: changes.map(({ url, newKey }) => {
+      const { host } = new URL(url);
+      return newKey ? desktopStrings.pair_hub_new_key!.replace("{address}", host) : host;
+    }).join("\n"),
+    buttons: [desktopStrings.pair_hub_add!, desktopStrings.quit_live_cancel!],
+    defaultId: 1,
+    cancelId: 1,
+  };
+  const { response } = hostWindow && !hostWindow.isDestroyed()
+    ? await dialog.showMessageBox(hostWindow, options)
+    : await dialog.showMessageBox(options);
+  return response === 0;
+}
+
+async function pairHub(raw: string, options: { readonly label?: string; readonly knownHubs?: unknown }): Promise<DesktopSwitchHubResult> {
+  const link = parsePairingLink(raw, { allowLoopbackHTTP: allowLoopbackVia() });
+  if (!link) return { ok: false, error: desktopStrings.err_invalid_url_title! };
+  if (knownGroups().some(route => namesOtherHub(route, link))) {
+    pendingDeepLink = raw;
+    await showSetup();
+    return { ok: false, cancelled: true };
+  }
+  const existing = groupForPairing(knownGroups(), link);
+  const input = existing?.hubId ? { ...link, hubId: existing.hubId } : link;
+  if (existing && !await confirmGroupChange(existing, input)) return { ok: false, cancelled: true };
+  const preferences = new HubRoutePreferences();
+  const probed = await probePairing(pairingProbes(input, existing), { preferences, network: routeNetwork });
+  if (!probed.winner) {
+    const mismatch = probed.tried.some(tried => tried.outcome === "not_your_hub");
+    const info = classifyConnectError(probed.tried[0]?.error ?? new Error("ERR_CONNECTION_REFUSED"), Boolean(input.pin));
+    return { ok: false, error: desktopStrings[mismatch ? "pair_hub_mismatch" : `err_${info.code}_title`] ?? desktopStrings.err_unknown_title! };
+  }
+  const next = probed.winner.hub;
+  const latest = groupForPairing(knownGroups(), input);
+  if (groupsBusy() || latest?.primary !== existing?.primary) return { ok: false, error: desktopStrings.switch_hub_unavailable! };
+  const route = mergePairing(latest, input, next);
+  if (!routePreferences.has(route)) routePreferences.set(route, preferences);
+  if (route.primary === currentGroup()?.primary) {
+    void withdrawReplacedPins(latest, route);
+    await commitHubGroup(route);
+    return await signInToCurrentGroup(input) ? { ok: true } : { ok: false, error: desktopStrings.switch_hub_failed! };
+  }
+  const target = new URL(withInitialToken(next, input.initialURL));
+  const known = [
+    ...(cleanHubEntries(options.knownHubs) ?? []),
+    { url: route.primary.replace(/\/+$/, ""), added: Date.now(), ...(options.label ? { label: options.label } : {}) },
+  ];
+  target.hash = `${target.hash.slice(1)}&${new URLSearchParams({ hubs: JSON.stringify(known) })}`;
+  const openView = () => hubViews.views.find(view => view.key === route.primary);
+  if (openView()?.protected()) return { ok: false, error: desktopStrings.switch_hub_unavailable! };
+  const result = await hubSwitcher.openVerified(async () => {
+    const retained = openView();
+    if (retained?.protected()) throw new Error("ERR_HUB_IN_USE");
+    if (retained) { hubViews.forget(retained); retained.dispose(); }
+    await withdrawReplacedPins(latest, route);
+    return { hub: next, route };
+  }, target.href);
+  if (result.ok) publishHubGroups();
+  return result;
+}
+
+async function openPairingLink(raw: string): Promise<void> {
+  const input = parsePairingLink(raw, { allowLoopbackHTTP: allowLoopbackVia() });
+  if (!input) return;
+  const group = currentGroup();
+  if (group && pairingIsKnown(group, input) && !groupsBusy() && await signInToCurrentGroup(input).catch(() => false)) return;
+  pendingDeepLink = raw;
+  await showSetup();
+}
+
+function takePairingLink(): string | undefined {
+  if (!pendingDeepLink || parseDeepLink(pendingDeepLink)?.kind !== "pair-app") return undefined;
+  const link = pendingDeepLink;
+  pendingDeepLink = undefined;
+  return link;
+}
+
+function connectionSnapshot(): ConnectionSnapshot | undefined {
+  const group = currentGroup();
+  if (!group) return undefined;
+  return describeConnection(group, connectionFailed ? undefined : hub?.url.href, addressProbes.primary === group.primary ? addressProbes.results : new Map());
+}
+
+async function testAddresses(): Promise<ConnectionSnapshot | undefined> {
+  const group = currentGroup();
+  if (!group) return undefined;
+  const probes = await Promise.all(group.addresses.map(async (entry): Promise<[string, AddressProbe]> => {
+    const started = performance.now();
+    const { outcome } = await inspectCandidate(verifiedCandidate(parseHubAddress(entry.url), group));
+    return [entry.url, { outcome, ...(outcome === "answers" ? { rttMs: Math.round(performance.now() - started) } : {}) }];
+  }));
+  addressProbes = { primary: group.primary, results: new Map(probes) };
+  return connectionSnapshot();
+}
+
+async function openAddress(target: HubAddress): Promise<boolean> {
+  const previous = hub;
+  hub = target;
+  hubWindow.replace();
+  reroutes++;
+  try {
+    const opened = Boolean(await showMain());
+    if (opened) {
+      manualRoute = { href: target.url.href, network: routeNetwork() };
+      recordPersistedHub(target, hubRoute, { ...hubPins });
+    } else if (hub === target) hub = previous;
+    return opened;
+  } catch {
+    if (hub === target) hub = previous;
+    return false;
+  } finally {
+    reroutes--;
+    publishHubGroups();
+    void drainHubReports();
+  }
+}
+
+async function addPairedAddresses(raw: string): Promise<ConnectionEditResult> {
+  const group = currentGroup();
+  let parsed;
+  try { parsed = parseConnectInput(raw, { allowLoopbackHTTP: allowLoopbackVia() }); } catch { return { ok: false, error: "invalid" }; }
+  if (!group || parsed.kind !== "hub") return { ok: false, error: "invalid" };
+  const sameHub = parsed.hubId && group.hubId ? parsed.hubId === group.hubId : Boolean(groupForPairing([group], parsed));
+  if (!sameHub) return { ok: false, error: "different_hub" };
+  const input = { ...parsed, ...(group.hubId ? { hubId: group.hubId } : {}) };
+  const { winner, tried } = await probePairing(pairingProbes(input, group), { preferences: new HubRoutePreferences(), network: routeNetwork });
+  if (!winner) return { ok: false, error: tried.some(result => result.outcome === "not_your_hub") ? "different_hub" : "unreachable" };
+  const latest = currentGroup();
+  if (!latest || groupsBusy() || latest.primary !== group.primary) return { ok: false, error: "unavailable" };
+  const next = mergePairing(latest, input, winner.hub);
+  void withdrawReplacedPins(latest, next);
+  await commitHubGroup(next);
+  const key = signInKey(next);
+  for (const entry of next.addresses) {
+    if (key && !groupContains(latest, entry.url)) await groupCredentials.allowManual(key, entry.url);
+  }
+  return { ok: true };
+}
+
+async function editConnection(edit: ConnectionEdit): Promise<ConnectionEditResult> {
+  const group = currentGroup();
+  if (!group || !hub || groupsBusy()) return { ok: false, error: "unavailable" };
+  if (edit.action === "use") {
+    const entry = group.addresses.find(known => known.url === edit.url);
+    if (!entry?.enabled) return { ok: false, error: "invalid" };
+    const candidate = verifiedCandidate(parseHubAddress(entry.url), group);
+    const inUse = candidate.hub.url.href === hub.url.href;
+    if (inUse && !connectionFailed) return { ok: true };
+    const { outcome } = await inspectCandidate(candidate);
+    if (outcome !== "answers") return { ok: false, error: outcome === "not_your_hub" ? "different_hub" : "unreachable" };
+    const latest = currentGroup();
+    if (!latest || groupsBusy() || latest.primary !== group.primary) return { ok: false, error: "unavailable" };
+    await commitHubGroup(latest);
+    const switched = !inUse && mainWindow && !mainWindow.isDestroyed()
+      ? await rerouteTo(candidate, new AbortController().signal, "manual")
+      : await openAddress(candidate.hub);
+    return switched ? { ok: true } : { ok: false, error: "unreachable" };
+  }
+  if (edit.action === "add" && /^(?:persona|jarvis):\/\//i.test(edit.url.trim())) {
+    return addPairedAddresses(edit.url);
+  }
+  const result = editAddresses(group, edit, connectionFailed ? undefined : hub.url.href);
+  if (!result.ok) return result;
+  if (edit.action === "add") {
+    const added = result.group.addresses.at(-1)!;
+    const { outcome } = await inspectCandidate(verifiedCandidate(parseHubAddress(added.url), result.group));
+    if (outcome === "not_your_hub") return { ok: false, error: "different_hub" };
+    if (groupsBusy() || currentGroup()?.primary !== group.primary) return { ok: false, error: "unavailable" };
+    const latest = editAddresses(currentGroup()!, edit, hub.url.href);
+    if (!latest.ok) return latest;
+    await commitHubGroup(latest.group);
+    const key = signInKey(latest.group);
+    if (key) await groupCredentials.allowManual(key, added.url);
+    return { ok: true };
+  }
+  const key = signInKey(result.group);
+  const withdrawn = key && edit.action === "remove" ? groupCredentials.withdraw(key, [edit.url]) : undefined;
+  await commitHubGroup(result.group);
+  await withdrawn;
+  return { ok: true };
 }
 
 function syncRouteController(): void {
@@ -987,7 +1452,7 @@ function syncRouteController(): void {
     activeHref: hub?.url.href,
     create: () => {
       if (!hub || !hubRoute) return undefined;
-      const candidates = routeCandidates(hubRoute, hubPins, { allowLoopbackHTTP: allowLoopbackVia() });
+      const candidates = routeCandidates(hubRoute, hubPins, { allowLoopbackHTTP: allowLoopbackVia(), active: hub });
       if (candidates.length <= 1) return undefined;
       return new HubRouteController({
         route: hubRoute,
@@ -996,12 +1461,19 @@ function syncRouteController(): void {
         allowLoopbackHTTP: allowLoopbackVia(),
         preferences: preferencesFor(hubRoute),
         network: routeNetwork,
+        holdRoute: () => manualRoute !== undefined && manualRoute.href === hub?.url.href && manualRoute.network === routeNetwork(),
         canRecheck: () => !quitting && !screenLocked && !(hubViews.active && multiHub.hubBusy(hubViews.active.key)) && (!setupWindow || setupWindow.isDestroyed()) &&
           Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
-        onReroute: (target, signal, reason) => rerouteTo(target.hub, signal, reason),
+        onReroute: rerouteTo,
       });
     },
   });
+  if (activeRouteController.current) {
+    stopNetworkWatch ??= watchNetwork({ read: routeNetwork, changed: () => { void activeRouteController.current?.refreshNetwork(); } });
+  } else {
+    stopNetworkWatch?.();
+    stopNetworkWatch = undefined;
+  }
 }
 
 function attachFailoverWatch(window: BrowserWindow, owner: HubAddress): void {
@@ -1034,15 +1506,7 @@ function navigateFromDeepLink(raw: string): void {
     return;
   }
   if (link.kind === "open" && link.route) openRoute(mainWindow, link.route);
-  if (link.kind === "pair-app") {
-    const pairing = appPairingURL(hub, raw, {
-      ...(hubRoute?.hubId ? { hubId: hubRoute.hubId } : {}),
-      allowLoopbackHTTP: allowLoopbackVia(),
-    });
-    if (pairing) {
-      void mainWindow?.loadURL(pairing);
-    }
-  }
+  if (link.kind === "pair-app") { void openPairingLink(raw).catch(() => {}); return; }
   if (link.kind === "pair-link") {
     // Link pairing belongs to the separate local app, not to the hub-loaded page. No automatic pairing here.
     void showSetup();
@@ -1165,11 +1629,12 @@ function createImagePreviewWindow(owner: HubAddress, session: Session): BrowserW
 }
 
 // A different hub needs a new window and its own persistent session, not navigation of the old window.
-async function replaceMainWindow(next: HubAddress, close: (window: BrowserWindow) => void): Promise<void> {
+async function replaceMainWindow(next: HubAddress, route: SavedHubRoute | undefined, close: (window: BrowserWindow) => void): Promise<void> {
   const previous = mainWindow;
   if (!previous || previous.isDestroyed()) { clearSetupAttemptState(); hubWindow.replace(); return; }
   // Sub-path containment is not equality: /old/ is inside a new / hub, but still needs its own origin-isolated session.
-  if (inHub(next, previous.webContents.getURL()) && (() => { try { return parseHubAddress(previous.webContents.getURL()).url.href === next.url.href; } catch { return false; } })()) return;
+  const sameGroup = keptWindows.get(previous)?.key === (route?.primary ?? next.url.href);
+  if (sameGroup && inHub(next, previous.webContents.getURL()) && (() => { try { return parseHubAddress(previous.webContents.getURL()).url.href === next.url.href; } catch { return false; } })()) return;
   // Setting hub first lets closeToTray destroy this window without putting the old hub back on screen.
   hub = next;
   lastMainHubURL = undefined;
@@ -1207,7 +1672,7 @@ async function showMain(): Promise<BrowserWindow | undefined> {
         ? pendingInitialURL.href
         : undefined;
       pendingInitialURL = undefined;
-      if (initial || windowPins.get(mainWindow) !== sessionPinKey(activePinFor(owner))) {
+      if (initial || windowPins.get(mainWindow) !== sessionPinKey(activePinFor(owner, hubRoute))) {
         await applySessionPin(mainWindow, owner);
         if (quitting || owner !== hub || generation !== hubWindow.generation || mainWindow.isDestroyed()) return undefined;
       }
@@ -1595,7 +2060,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
   showLinkMenu = installLinkMenu(current, () => mainWindow === current ? hub : undefined, desktopStrings, { Menu, clipboard }, host);
   // Tier 1 native HTML sandbox (ADR-2): frame-level navigation + webRequest blocking and non-persistent detached views.
   const htmlSandbox = new HtmlSandboxController(current, {
-    getPin: () => activePinFor(owner),
+    getPin: () => activePinFor(owner, keptWindows.get(current)?.route ?? route),
     isHostDestroyed: () => host.isDestroyed(),
   });
   windowHtmlSandboxes.set(current, htmlSandbox);
@@ -1647,7 +2112,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     setHubViewLive(multiHub, kept.key, current.webContents, initialLive);
     initialBadge = 0;
     initialIsland = initialLive = initialRoster = undefined;
-    if (initialKnownHubs) syncKnownHubs(initialKnownHubs);
+    if (initialKnownHubs) syncKnownHubs(initialKnownHubs, hubViews.active === kept);
     else syncHubShell();
     initialKnownHubs = undefined;
   };
@@ -1655,6 +2120,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     key: route?.primary ?? owner.url.href, window: current, view, owner, route, ringer,
     crashed: false,
     managerReady: false,
+    signIn: 0,
     claimShellState,
     protected: () => multiHub.hubBusy(kept.key) || ringer.size > 0,
     usable: () => !kept.crashed && !current.isDestroyed(),
@@ -1678,6 +2144,14 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     dispose: () => { htmlSandbox.dispose(); current.destroy(); },
   };
   keptWindows.set(current, kept);
+  const contentsId = current.webContents.id;
+  current.webContents.on("did-navigate", (_event, url) => {
+    const hubId = kept.route?.hubId;
+    const key = signInKey(kept.route);
+    if (hubId && key && inHub(owner, url) && groupCredentials.tokenFor(key, owner.url.href)) {
+      signInHandoffs.allow(contentsId, { key, hubId, owner });
+    } else signInHandoffs.drop(contentsId);
+  });
   // Each retained page owns its badge regardless of which Hub is foreground.
   installHubBadgeReset(current, () => undefined, () => {
     initialBadge = 0;
@@ -1756,8 +2230,15 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     syncKnownHubs: raw => {
       const entries = cleanHubEntries(raw);
       if (!entries) return;
-      if (ownsShellState()) syncKnownHubs(entries);
+      if (ownsShellState()) syncKnownHubs(entries, hubViews.active === kept);
       else initialKnownHubs = entries;
+    },
+    hubSession: {
+      report: value => { pendingHubReports.set(kept, value); void drainHubReports(); },
+      take: () => takeGroupSignIn(kept),
+      forget: rejectedToken => forgetGroupSignIn(kept, rejectedToken),
+      pair: (link, pairOptions) => pairHub(link, pairOptions),
+      groups: () => hubGroupsFor(kept),
     },
     routes,
     island: {
@@ -1806,8 +2287,7 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
     if (quitting || owner !== hub || generation !== hubWindow.generation || current.isDestroyed()) return;
     if (state.maximized) current.maximize();
     current.show();
-    if (pendingDeepLink) navigateFromDeepLink(pendingDeepLink);
-    pendingDeepLink = undefined;
+    flushPendingDeepLink();
   });
   current.webContents.on("render-process-gone", () => {
     preview.close();
@@ -1849,6 +2329,8 @@ async function createHubView(owner: HubAddress, route: SavedHubRoute | undefined
       syncHubShell();
     }
     kept.pendingManagerId = undefined;
+    pendingHubReports.delete(kept);
+    signInHandoffs.drop(contentsId);
     if (!hubViews.active && hostWindow && !hostWindow.isDestroyed()) hostWindow.hide();
   });
   if (owner) {
@@ -1894,7 +2376,12 @@ async function showSetup(): Promise<void> {
   if (quitting || !entries) return;
   const isSettings = Boolean(mainWindow && !mainWindow.isDestroyed());
   if (!isSettings) syncBadge();
-  if (setupWindow && !setupWindow.isDestroyed()) { setupWindow.show(); setupWindow.focus(); return; }
+  if (setupWindow && !setupWindow.isDestroyed()) {
+    setupWindow.show();
+    setupWindow.focus();
+    if (pendingDeepLink) setupWindow.webContents.send("desktop:setup-pair-link");
+    return;
+  }
   const isRecovery = !isSettings && connectionFailed && Boolean(hub);
   const bounds = isSettings
     ? { width: 760, height: 560, minWidth: 640, minHeight: 480 }
@@ -2009,6 +2496,8 @@ async function showSetup(): Promise<void> {
     hub: () => configuredHubAddress(),
     hasMainWindow: () => Boolean(mainWindow && !mainWindow.isDestroyed()),
     connectionFailed: () => connectionFailed,
+    pairingLink: takePairingLink,
+    connection: { snapshot: connectionSnapshot, test: testAddresses, edit: editConnection },
     onVerifiedLinkPin: pin => {
       if (isValidPin(pin.fp)) verifiedLinkPins.set(pin.origin, pin.fp);
     },
@@ -2032,8 +2521,11 @@ async function showSetup(): Promise<void> {
       let nextInitialURL: string | undefined = parsed.autoSignIn ? parsed.initialURL : undefined;
       let nextRoute: SavedHubRoute | undefined;
 
-      const candidates = pairingCandidates({ ...parsed, ...(verifiedPin ? { pin: verifiedPin } : {}) });
-      if (candidates.length > 1) {
+      const input = { ...parsed, ...(verifiedPin ? { pin: verifiedPin } : {}) };
+      const savedGroup = groupForPairing(knownGroups(), input);
+      const recognized = savedGroup?.primary === parsed.hub.url.href && (!parsed.hubId || parsed.hubId === savedGroup.hubId);
+      const candidates = pairingProbes(input, savedGroup);
+      if (candidates.length > 1 || (parsed.hubId && !recognized)) {
         const preferences = new HubRoutePreferences();
         const probeAbort = new AbortController();
         const cancelProbe = () => probeAbort.abort();
@@ -2066,31 +2558,27 @@ async function showSetup(): Promise<void> {
         }
         next = probed.winner.hub;
         nextInitialURL = withInitialToken(probed.winner.hub, parsed.initialURL);
-        nextRoute = buildSavedHubRoute({
-          primary: parsed.hub,
-          ...(parsed.hubId ? { hubId: parsed.hubId } : {}),
-          ...(parsed.alt ? { alt: parsed.alt } : {}),
-          ...(usesViaPairing(parsed) ? { via: parsed.via } : {}),
-          ...(!probed.winner.center ? { answeredMember: probed.winner.hub } : {}),
-        });
-        if (nextRoute) routePreferences.set(nextRoute, preferences);
-      } else if (
-        hubRoute &&
-        parsed.hub.url.href === hubRoute.primary &&
-        (!parsed.hubId || parsed.hubId === hubRoute.hubId)
-      ) {
-        nextRoute = hubRoute;
+        nextRoute = mergePairing(savedGroup, input, next);
+        routePreferences.set(nextRoute, preferences);
+      } else if (savedGroup) {
+        nextRoute = parsed.autoSignIn || verifiedPin ? mergePairing(savedGroup, input, next) : savedGroup;
         if (!parsed.autoSignIn) {
           const probeAbort = new AbortController();
           const cancelProbe = () => probeAbort.abort();
           setup.once("closed", cancelProbe);
           try {
-            next = await pickSavedRoute(nextRoute, probeAbort.signal) ?? next;
+            const answering = await pickSavedRoute(nextRoute, probeAbort.signal);
+            if (answering && answering.url.href !== next.url.href) next = answering;
+            else if (!parsed.hubId && (await inspectCandidate(verifiedCandidate(next, toHubGroup(nextRoute)), probeAbort.signal)).outcome === "not_your_hub") {
+              nextRoute = mergePairing(undefined, input, next);
+              const outdated = signInKey(savedGroup);
+              if (outdated && savedGroup.primary === nextRoute.primary) void groupCredentials.forget(outdated).catch(() => {});
+            }
           } finally {
             if (!setup.isDestroyed()) setup.removeListener("closed", cancelProbe);
           }
         }
-      }
+      } else if (parsed.pin?.fpNext) nextRoute = mergePairing(undefined, input, next);
 
       const previous = connectQueue;
       let generation: number | undefined;
@@ -2105,7 +2593,7 @@ async function showSetup(): Promise<void> {
       activeConnection = attempt;
       try {
         stopRouteController();
-        await replaceMainWindow(next, window => window.destroy());
+        await replaceMainWindow(next, nextRoute, window => window.destroy());
         if (quitting || setup.isDestroyed()) return { ok: false, replaced: true, error: "The hub connection was replaced before it finished." };
         const generationValue = hubWindow.generation;
         generation = generationValue;
@@ -2113,6 +2601,7 @@ async function showSetup(): Promise<void> {
         beginSetupAttempt(attemptId, generationValue, next.url.href);
         hub = next;
         hubRoute = nextRoute;
+        if (nextRoute) void withdrawReplacedPins(savedGroup, toHubGroup(nextRoute, hubPins));
         if (verifiedPin || parsed.altPins) {
           hubPins = {
             ...hubPins,
@@ -2145,6 +2634,9 @@ async function showSetup(): Promise<void> {
           if (replacing) replacedInSetup = true;
           if (previousRoute) hubRoutes[previousRoute.primary] = previousRoute;
           if (nextRoute) hubRoutes[nextRoute.primary] = nextRoute;
+          const connected = keptWindows.get(loadedWindow);
+          if (connected) connected.route = nextRoute;
+          publishHubGroups();
           recordSetupSaveSettled(attemptId, generationValue, next, nextRoute, savedPins);
         } catch (error) {
           // Do not leave a live window using a hub that the setup state no longer owns.
@@ -2171,7 +2663,7 @@ async function showSetup(): Promise<void> {
               !attempt.previousConnectionFailed &&
               mainWindow &&
               !mainWindow.isDestroyed() &&
-              windowPins.get(mainWindow) === sessionPinKey(activePinFor(previousHub))
+              windowPins.get(mainWindow) === sessionPinKey(activePinFor(previousHub, hubRoute))
             ) {
               syncRouteController();
               return;
@@ -2230,7 +2722,7 @@ async function showSetup(): Promise<void> {
           hubWindow.replace();
           failedWindow.destroy();
         }
-        const info = classifyConnectError(error, Boolean(activePinFor(next)));
+        const info = classifyConnectError(error, Boolean(activePinFor(next, hubRoute)));
         hub = previousHub;
         hubRoute = previousRoute;
         hubPins = previousPins;
@@ -2259,6 +2751,7 @@ async function showSetup(): Promise<void> {
             reconcileToPersistedHub();
           }
         }
+        void drainHubReports();
       }
       };
       const result = previous.catch(() => {}).then(run);
@@ -2278,6 +2771,7 @@ else {
   app.on("second-instance", (_event, argv) => {
     const raw = argv.find(value => /^(?:persona|jarvis):\/\//i.test(value));
     if (raw) navigateFromDeepLink(raw);
+    if (raw && parseDeepLink(raw)?.kind === "pair-app") return;
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (!isMainViewHealthy(mainWindow)) {
         mainWindowRecovery.onUserActivate();
@@ -2311,12 +2805,14 @@ else {
     powerMonitor.on("lock-screen", () => { screenLocked = true; publishPresence(); });
     powerMonitor.on("unlock-screen", () => {
       screenLocked = false;
+      void activeRouteController.current?.handleActiveFailure();
       publishPresence();
       mainWindowRecovery.onPowerWake("unlock-screen");
     });
     powerMonitor.on("suspend", () => { screenLocked = true; publishPresence(); });
     // Resume by itself is not proof that the person unlocked the computer; only unlock-screen restores presence.
     powerMonitor.on("resume", () => {
+      void activeRouteController.current?.handleActiveFailure();
       publishPresence();
       mainWindowRecovery.onPowerWake("resume");
     });
@@ -2380,7 +2876,11 @@ else {
     hubRoute = hub && !process.env.PERSONA_HUB_URL
       ? parseSavedHubRoute(saved?.hubRoute, { expectedPrimary: hub, allowLoopbackHTTP: allowLoopbackVia() })
       : undefined;
-    hubRoutes = savedHubRoutes(saved?.hubRoutes, hubRoute, allowLoopbackVia());
+    hubRoutes = combineSavedRoutes(savedHubRoutes(saved?.hubRoutes, hubRoute, allowLoopbackVia()), hubPins, hubRoute?.primary);
+    if (hubRoute) hubRoute = hubRoutes[hubRoute.primary];
+    else if (hub && !process.env.PERSONA_HUB_URL) hubRoute = hubRoutes[hub.url.href];
+    recentHubs = [...new Set(recentHubs.map(key => normalizeHubKey(findSavedHubRoute(parseHubAddress(key).url.href)?.primary) ?? key))];
+    await groupCredentials.load();
     if (hub && hubRoute) {
       hub = await pickSavedRoute(hubRoute) ?? hub;
     }
@@ -2423,6 +2923,7 @@ app.on("before-quit", event => {
   if (pendingHubView) { hubViews.discard(pendingHubView); pendingHubView = undefined; }
   pendingHubHandoff = undefined;
   if (presenceTimer) clearInterval(presenceTimer);
+  stopNetworkWatch?.();
   stopRouteController();
 });
 app.on("will-quit", event => {

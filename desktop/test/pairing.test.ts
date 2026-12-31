@@ -1,82 +1,63 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { appPairingURL } from "../src/pairing.js";
-import { parseHubAddress } from "../src/urls.js";
+import { pairingIsKnown, parsePairingLink } from "../src/pairing.js";
 import { NEEDS_YOU_OVERLAY } from "../src/badge-art.js";
+import { toHubGroup } from "../src/hub-group.js";
 
-const hub = parseHubAddress("https://hub.example/persona");
+const PIN = "A".repeat(43);
+const NEXT = "B".repeat(43);
+const strict = { allowLoopbackHTTP: false };
 
-test("a same-hub app pairing link goes through the existing web sign-in", () => {
-  const pairing = appPairingURL(hub, "persona://pair?url=https%3A%2F%2Fhub.example%3A443%2Fpersona&token=jp_example&fp=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
-  assert.equal(pairing, "https://hub.example/persona/?token=jp_example");
+function link(params: readonly (readonly [string, string])[]): string {
+  return `persona://pair?${new URLSearchParams(params.map(([name, value]): [string, string] => [name, value]))}`;
+}
 
-  const directHub = parseHubAddress("https://192.0.2.10:18662/persona");
-  const directPairing = appPairingURL(
-    directHub,
-    "persona://pair?url=http%3A%2F%2F192.0.2.10%3A18660%2Fpersona&tls=18662&fp=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&token=jp_direct",
-  );
-  assert.equal(directPairing, "https://192.0.2.10:18662/persona/?token=jp_direct");
+function known(group: Parameters<typeof toHubGroup>[0], raw: string, options = strict, pins = {}): boolean {
+  const input = parsePairingLink(raw, options);
+  assert.ok(input, raw);
+  return pairingIsKnown(toHubGroup(group, pins), input);
+}
+
+test("only complete app pairing links are parsed, with the token kept out of the query", () => {
+  const parsed = parsePairingLink("persona://pair/?url=https%3A%2F%2Fhub.example%2Fpersona&token=jp_slash", strict);
+  assert.equal(parsed?.hub.url.href, "https://hub.example/persona/");
+  assert.equal(parsed?.initialURL, "https://hub.example/persona/#token=jp_slash");
+  for (const raw of [
+    "persona://pair?url=https%3A%2F%2Fhub.example&token=",
+    "persona://pair/extra?url=https%3A%2F%2Fhub.example&token=jp_extra",
+    "persona://link?url=https%3A%2F%2Fhub.example&token=jp_link",
+    "https://hub.example/?token=jp_example",
+    "https://hub.example/",
+  ]) assert.equal(parsePairingLink(raw, strict), undefined, raw);
 });
 
-test("an external pairing link cannot hand a token to a different origin", () => {
-  assert.equal(appPairingURL(hub, "persona://pair?url=https%3A%2F%2Fother.example&token=jp_example"), undefined);
-  assert.equal(appPairingURL(hub, "persona://pair?url=https%3A%2F%2Fhub.example%2Fother&token=jp_example"), undefined);
-  assert.equal(appPairingURL(parseHubAddress("https://192.0.2.10:18662"), "persona://pair?url=http%3A%2F%2F192.0.2.10%3A18660&tls=18662&token=jp_unpinned"), undefined);
-  assert.equal(appPairingURL(hub, "persona://pair?url=https%3A%2F%2Fhub.example&token="), undefined);
-  assert.equal(appPairingURL(hub, "https://hub.example/?token=jp_example"), undefined);
+test("a link signs in directly only when every address and key is already saved for the hub", () => {
+  const group = { primary: "https://hub.example/", hubId: "hub-a", alt: ["https://192.0.2.10:18662/"], via: ["https://member.example/"] };
+  const base = [["url", "https://hub.example"], ["hub", "hub-a"], ["token", "jp_known"]] as const;
+  assert.equal(known(group, link(base)), true);
+  assert.equal(known(group, link([...base, ["via", "https://member.example"]])), true);
+  assert.equal(known(group, link([...base, ["alt", "https://new.example"]])), false);
+  assert.equal(known(group, link([...base, ["via", "https://other-member.example"]])), false);
+  assert.equal(known(group, link([["url", "https://hub.example"], ["hub", "hub-b"], ["token", "jp_other"]])), false);
+  assert.equal(known(group, link([["url", "https://other.example"], ["token", "jp_other"]])), false);
+
+  const direct = [["url", "http://192.0.2.10:18660"], ["tls", "18662"], ["hub", "hub-a"], ["token", "jp_pin"]] as const;
+  const pins = { "https://192.0.2.10:18662": PIN };
+  assert.equal(known(group, link([...direct, ["fp", PIN]]), strict, pins), true);
+  assert.equal(known(group, link([...direct, ["fp", NEXT]]), strict, pins), false);
+  assert.equal(known(group, link([...direct, ["fp", PIN], ["fp_next", NEXT]]), strict, pins), false);
 });
 
-test("appPairingURL accepts trailing-slash pair links and rejects extra paths or raw control characters", () => {
-  assert.equal(
-    appPairingURL(hub, "persona://pair/?url=https%3A%2F%2Fhub.example%2Fpersona&token=jp_slash"),
-    "https://hub.example/persona/?token=jp_slash",
-  );
-  assert.equal(
-    appPairingURL(hub, "persona://pair/extra?url=https%3A%2F%2Fhub.example%2Fpersona&token=jp_extra"),
-    undefined,
-  );
-  assert.equal(
-    appPairingURL(hub, "persona://pair?url=https%3A%2F%2Fhub.example%2Fpersona&token=jp_ctrl\n"),
-    undefined,
-  );
-  assert.equal(
-    appPairingURL(hub, "persona://pair?url=https%3A%2F%2Fhub.example%2Fpersona&token=jp_ctrl\r"),
-    undefined,
-  );
-});
-
-test("appPairingURL matches a hub connected through an alt or via member candidate when hub id is present", () => {
-  const member = parseHubAddress("https://member.example.com/");
-  const altHub = parseHubAddress("https://alt.example.com:18662/");
-  const viaLink = "persona://pair?url=https%3A%2F%2Fcenter.internal%3A18662&hub=hub-center&alt=https%3A%2F%2Falt.example.com%3A18662&via=https%3A%2F%2Fmember.example.com&token=jp_via";
-
-  assert.equal(appPairingURL(member, viaLink), "https://member.example.com/?token=jp_via");
-  assert.equal(appPairingURL(member, viaLink, { hubId: "hub-center" }), "https://member.example.com/?token=jp_via");
-  assert.equal(appPairingURL(member, viaLink, { hubId: "hub-other" }), undefined);
-  assert.equal(appPairingURL(altHub, viaLink), "https://alt.example.com:18662/?token=jp_via");
-  assert.equal(appPairingURL(altHub, viaLink, { hubId: "hub-other" }), undefined);
-
-  // Missing hub id refuses via matching (matches iOS usesViaPairing).
-  const viaNoHub = "persona://pair?url=https%3A%2F%2Fcenter.internal%3A18662&via=https%3A%2F%2Fmember.example.com&token=jp_via";
-  assert.equal(appPairingURL(member, viaNoHub), undefined);
-
-  // Plaintext http:// via is rejected unless loopback HTTP is explicitly allowed.
-  const plainMember = parseHubAddress("http://member.example.com/");
-  const viaPlain = "persona://pair?url=https%3A%2F%2Fcenter.internal%3A18662&hub=hub-center&via=http%3A%2F%2Fmember.example.com&token=jp_via";
-  assert.equal(appPairingURL(plainMember, viaPlain), undefined);
-  assert.equal(appPairingURL(plainMember, viaPlain, { allowLoopbackHTTP: true }), undefined);
-
-  const loopbackMember = parseHubAddress("http://127.0.0.1:18661/");
-  const viaLoopback = "persona://pair?url=http%3A%2F%2F127.0.0.1%3A18660&hub=hub-center&via=http%3A%2F%2F127.0.0.1%3A18661&token=jp_loop";
-  assert.equal(appPairingURL(loopbackMember, viaLoopback), undefined);
-  assert.equal(appPairingURL(loopbackMember, viaLoopback, { allowLoopbackHTTP: true }), "http://127.0.0.1:18661/?token=jp_loop");
-});
-
-test("a pairing link without a hub id can sign in at the active LAN address", () => {
-  const lan = parseHubAddress("http://home.example:18660/persona");
+test("a pairing link without a hub id matches the active LAN address, and plain linked hubs are dropped", () => {
   const raw = "persona://pair?url=https://hub.example/persona&alt=http://home.example:18660/persona&token=jp_lan";
-  assert.equal(appPairingURL(lan, raw), "http://home.example:18660/persona/?token=jp_lan");
-  assert.equal(appPairingURL(parseHubAddress("http://home.example:18660"), raw), undefined);
+  assert.equal(known({ primary: "http://home.example:18660/persona/", alt: ["https://hub.example/persona/"] }, raw), true);
+  assert.equal(known({ primary: "http://home.example:18660/" }, raw), false);
+
+  const viaPlain = "persona://pair?url=https%3A%2F%2Fcenter.example&hub=hub-a&via=http%3A%2F%2Fmember.example.com&token=jp_via";
+  assert.deepEqual(parsePairingLink(viaPlain, { allowLoopbackHTTP: true })?.via ?? [], []);
+  const viaLoopback = "persona://pair?url=http%3A%2F%2F127.0.0.1%3A18660&hub=hub-a&via=http%3A%2F%2F127.0.0.1%3A18661&token=jp_loop";
+  assert.deepEqual(parsePairingLink(viaLoopback, strict)?.via ?? [], []);
+  assert.equal(parsePairingLink(viaLoopback, { allowLoopbackHTTP: true })?.via?.[0]?.url.href, "http://127.0.0.1:18661/");
 });
 
 test("the Windows overlay is a visible local asset", () => {

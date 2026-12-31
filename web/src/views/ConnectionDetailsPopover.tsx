@@ -4,7 +4,10 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { BREATHING, connPhase, phaseTitle, phaseTone, type ConnLink, type ConnPhase } from "../lib/connection";
+import type { DesktopHubGroup } from "../../../spec/desktop-bridge";
 import { connFacts, phaseExplanation } from "../lib/connection-details";
+import { availableAddresses, useHubGroups } from "../lib/desktop-hub-session";
+import { hostOf } from "../lib/hubs";
 import { reconnectNow, type Conn } from "../lib/store";
 import { Button, cx, EASE, useNow } from "../ui/atoms";
 
@@ -21,6 +24,8 @@ export interface ConnectionDetailsViewProps {
   now: number;
   trying: boolean;
   onRetry: () => void;
+  group?: DesktopHubGroup;
+  onOpenSettings?: () => void;
 }
 
 function Dot({ phase }: { phase: ConnPhase }) {
@@ -29,7 +34,7 @@ function Dot({ phase }: { phase: ConnPhase }) {
 }
 
 /** Pure presentational view for the connection details popover. */
-export function ConnectionDetailsView({ conn, link, now, trying, onRetry }: ConnectionDetailsViewProps) {
+export function ConnectionDetailsView({ conn, link, now, trying, onRetry, group, onOpenSettings }: ConnectionDetailsViewProps) {
   const phase = connPhase(conn, link);
   const facts = connFacts(phase, link, now);
   return (
@@ -51,6 +56,17 @@ export function ConnectionDetailsView({ conn, link, now, trying, onRetry }: Conn
             {facts.map((f) => <li key={f}>{f}</li>)}
           </ul>
         )}
+        {group?.activeUrl && (
+          <div className="flex flex-col gap-2 text-label">
+            <div>
+              <p className="break-words font-mono text-ink">{hostOf(group.activeUrl)}</p>
+              <p className="text-ink-3">{t("hubs.addresses_available", { count: availableAddresses(group) })}</p>
+            </div>
+            {onOpenSettings ? (
+              <Button tone="secondary" onClick={onOpenSettings} className="w-full">{t("hubs.manage_addresses")}</Button>
+            ) : null}
+          </div>
+        )}
         {phase !== "online" && (
           /* host-protected reconnect control inside connection details */
           <Button tone="primary" icon="retry" busy={trying} onClick={onRetry} className="w-full">
@@ -69,6 +85,8 @@ export function ConnectionDetails({ conn, link, now: fixed, deps }: { conn: Conn
   const now = fixedNow === undefined ? tick : typeof fixedNow === "function" ? fixedNow() : fixedNow;
   // a click shows that it is trying for a moment (the socket answers within that, or the next try's line says when)
   const [trying, setTrying] = useState(false);
+  const group = useHubGroups().find((known) => known.current);
+  const openLocalSettings = typeof window === "undefined" ? undefined : window.personaDesktop?.openLocalSettings;
   const tryingRef = useRef(false);
   useEffect(() => {
     if (!trying) {
@@ -88,5 +106,5 @@ export function ConnectionDetails({ conn, link, now: fixed, deps }: { conn: Conn
     setTrying(true);
     (deps?.reconnectNow ?? reconnectNow)();
   };
-  return <ConnectionDetailsView conn={conn} link={link} now={now} trying={trying} onRetry={onRetry} />;
+  return <ConnectionDetailsView conn={conn} link={link} now={now} trying={trying} onRetry={onRetry} group={group} onOpenSettings={openLocalSettings && (() => openLocalSettings())} />;
 }

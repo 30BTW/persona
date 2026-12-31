@@ -20,5 +20,11 @@
   "name": "Name",
   "rename_hint": "Changes the name in this browser only. Clear it to use the server's own name.",
   "other_hubs": "Other servers",
-  "undo": "Undo"
+  "undo": "Undo",
+  "address_or_link": "Address or pairing link",
+  "address_or_link_hint": "Paste a pairing link to add and sign in to a server in one step, or enter the address of its web page.",
+  "will_pair": "Connects and signs in to {host}",
+  "addresses_available": "Available addresses: {count}",
+  "linked_servers": "Linked servers: {count}",
+  "manage_addresses": "Manage addresses"
 }

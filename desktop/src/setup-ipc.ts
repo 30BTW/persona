@@ -4,6 +4,8 @@ import type { BrowserWindow } from "electron";
 import { parseConnectInput } from "./connect-input.js";
 import type { ShortcutSurface, EntryPreferences } from "./entry-preferences.js";
 import { DesktopIPCOwner } from "./ipc-owner.js";
+import { parseConnectionEdit } from "./connection-settings.js";
+import type { ConnectionEdit, ConnectionEditResult, ConnectionSnapshot } from "./connection-settings.js";
 import type { HubPin } from "./tls-pin.js";
 import { externalBrowserURL } from "./urls.js";
 import type { HubAddress } from "./urls.js";
@@ -50,6 +52,12 @@ export function installSetupIPC(window: BrowserWindow, deps: {
   readonly connectionFailed: () => boolean;
   readonly connect: (raw: string) => Promise<ConnectResponse>;
   readonly onVerifiedLinkPin?: (pin: HubPin) => void;
+  readonly pairingLink?: () => string | undefined;
+  readonly connection?: {
+    readonly snapshot: () => ConnectionSnapshot | undefined;
+    readonly test: () => Promise<ConnectionSnapshot | undefined>;
+    readonly edit: (edit: ConnectionEdit) => Promise<ConnectionEditResult>;
+  };
 }): () => void {
   let disposed = false;
   const fromSetup = (event: Electron.IpcMainInvokeEvent): boolean => {
@@ -65,7 +73,7 @@ export function installSetupIPC(window: BrowserWindow, deps: {
     }
   };
   // Setup owns separate channels: closing it must not remove the hub window's login-item handlers.
-  const names = ["desktop:hub-get", "desktop:hub-set", "desktop:open-external", "desktop:link-status", "desktop:link-command", "desktop:setup-login-get", "desktop:setup-login-set", "desktop:setup-shortcut-set"];
+  const names = ["desktop:hub-get", "desktop:hub-set", "desktop:open-external", "desktop:link-status", "desktop:link-command", "desktop:setup-login-get", "desktop:setup-login-set", "desktop:setup-shortcut-set", "desktop:setup-pair-link-take", "desktop:connection-get", "desktop:connection-test", "desktop:connection-edit"];
   const releaseOwnership = setupIPCOwner.install();
   for (const name of names) ipcMain.removeHandler(name);
   ipcMain.handle("desktop:hub-get", async event => {
@@ -96,6 +104,13 @@ export function installSetupIPC(window: BrowserWindow, deps: {
       };
     }
     return deps.connect(value);
+  });
+  ipcMain.handle("desktop:setup-pair-link-take", event => fromSetup(event) ? deps.pairingLink?.() : undefined);
+  ipcMain.handle("desktop:connection-get", event => fromSetup(event) ? deps.connection?.snapshot() : undefined);
+  ipcMain.handle("desktop:connection-test", event => fromSetup(event) ? deps.connection?.test() : undefined);
+  ipcMain.handle("desktop:connection-edit", async (event, value: unknown): Promise<ConnectionEditResult> => {
+    const edit = fromSetup(event) ? parseConnectionEdit(value) : undefined;
+    return edit && deps.connection ? deps.connection.edit(edit) : { ok: false, error: "invalid" };
   });
   ipcMain.handle("desktop:open-external", async (event, value: unknown) => {
     if (!fromSetup(event) || typeof value !== "string") return;

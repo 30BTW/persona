@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from "react";
-import type { DesktopBridge, DesktopHubRosterEntry } from "../../../spec/desktop-bridge";
+import type { DesktopBridge, DesktopHubGroup, DesktopHubGroupAddress, DesktopHubRosterEntry } from "../../../spec/desktop-bridge";
+import { here } from "./hubs";
 import { sameValue } from "./stable-lines";
 
 const EMPTY: readonly DesktopHubRosterEntry[] = Object.freeze([]);
@@ -7,6 +8,22 @@ export function normalizedHubURL(value: string): string { return value.replace(/
 export function rosterForHub(url: string, rosters: readonly DesktopHubRosterEntry[]): DesktopHubRosterEntry | undefined {
   const key = normalizedHubURL(url);
   return rosters.find((entry) => [entry.url, ...entry.aliases].some((alias) => normalizedHubURL(alias) === key));
+}
+export const addedDirectly = (address: DesktopHubGroupAddress) => !address.member && (address.source === "paired" || address.source === "manual");
+export function groupOfHub(url: string, groups: readonly DesktopHubGroup[]): DesktopHubGroup | undefined {
+  const same = (known: string) => normalizedHubURL(known) === normalizedHubURL(url);
+  return groups.find((group) => group.current && group.addresses.some((address) => address.inUse && same(address.url))) ??
+    groups.find((group) => same(group.url)) ??
+    groups.find((group) => group.addresses.some((address) => same(address.url) && addedDirectly(address)));
+}
+const hubGroups = (): readonly DesktopHubGroup[] => (typeof window === "undefined" ? undefined : window.personaDesktop?.hubGroups?.()) ?? [];
+export function outsideCurrentHub(): (hub: { readonly url: string }) => boolean {
+  const groups = hubGroups();
+  return (hub) => !groupOfHub(hub.url, groups)?.current;
+}
+export function hubToRemember(): string {
+  const group = hubGroups().find((known) => known.current && known.addresses.some((address) => address.inUse && !addedDirectly(address)));
+  return group ? normalizedHubURL(group.url) : here();
 }
 const noop = () => () => {};
 /** Snapshot reads are synchronous IPC. Cache them until the shell publishes a change. */

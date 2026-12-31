@@ -633,6 +633,23 @@ retryButton.addEventListener("click", async () => {
 
 localSettingsButton.addEventListener("click", showLocalSettings);
 
+async function fillPairingLink() {
+  const link = await window.desktopSetup.takePairingLink?.().catch(() => undefined);
+  if (!link || isConnecting) return;
+  if (currentMode === "recovery") showLocalSettings();
+  currentTab = "hub";
+  currentView = "hub";
+  field.value = link;
+  clearError();
+  syncLayout();
+  updateInputDetection();
+  try {
+    inputDetectText.textContent = t("pair_link_opened", { host: new URL(new URL(link).searchParams.get("url")).host });
+  } catch {}
+  connectSubmit.focus();
+}
+window.desktopSetup.onPairingLink?.(() => void fillPairingLink());
+
 for (const tab of railTabs) {
   tab.addEventListener("click", () => {
     currentTab = tab.dataset.tabTarget || "hub";
@@ -818,6 +835,7 @@ void window.desktopSetup.getHub().then(async hub => {
 
   syncLayout();
   updateInputDetection();
+  await fillPairingLink();
 
   try {
     const login = await window.desktopSetup.getLaunchAtLogin();

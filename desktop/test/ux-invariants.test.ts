@@ -15,7 +15,6 @@ import { fileMenuTarget, localFile } from "../src/file-menu.js";
 import { AdminWindow, isHubAdmin, keepNavigation, openNewWindowLink } from "../src/hub-links.js";
 import {
   HubRoutePreferences,
-  buildSavedHubRoute,
   isConnectivityFailureError,
   parseSavedHubRoute,
   pickRoute,
@@ -59,6 +58,7 @@ import { UpdateController, reduceUpdate, updateMenu } from "../src/update-state.
 import { externalBrowserURL, hubRoute, inHub, parseDeepLink, parseHubAddress } from "../src/urls.js";
 import { WindowZoom } from "../src/window-zoom.js";
 import { restoreWindow } from "../src/window-state.js";
+import { buildSavedHubRoute } from "./saved-route.js";
 
 /**
  * Wave 1 B4 Part 1 (#40625): Desktop local verification aligned with docs/review/ux-invariants.md
@@ -942,7 +942,7 @@ test("U4: deep links, hub routes, route selection and window geometry reconcile 
   const primary = parseHubAddress("https://primary.example/");
   const savedRoute = buildSavedHubRoute({
     primary,
-    hubId: " hub-1 ",
+    hubId: "hub-1",
     alt: [parseHubAddress("https://alt.example/"), primary, parseHubAddress("https://alt.example/")],
     via: [parseHubAddress("https://via.example/"), parseHubAddress("https://alt.example/")],
   });

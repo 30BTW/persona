@@ -165,6 +165,37 @@
               </button>
             </form>
           </div>
+
+          <div id="connection-settings" class="card settings-only" role="group" aria-labelledby="connection-heading" hidden>
+            <form id="connection-test" class="status-row">
+              <h3 id="connection-heading" class="card-title" data-i18n="connection_title"></h3>
+              <input id="connection-test-submit" class="btn btn-secondary btn-sm" type="submit" value="">
+            </form>
+            <div class="status-meta">
+              <span id="connection-status-dot" class="status-dot status-dot--muted" aria-hidden="true"></span>
+              <div id="connection-status" class="status-text"></div>
+            </div>
+            <ul id="connection-members" class="member-list" data-i18n-aria-label="connection_members" hidden></ul>
+            <p class="hint" data-i18n="connection_order_hint"></p>
+            <ol id="connection-addresses" class="address-list" data-i18n-aria-label="connection_addresses"></ol>
+            <div id="connection-feedback" class="feedback-banner" role="status" hidden></div>
+            <form id="connection-add" novalidate>
+              <label class="field-label" for="connection-url" data-i18n="connection_add_label"></label>
+              <div class="add-row">
+                <div class="input-well">
+                  <input id="connection-url" type="text" inputmode="url" data-i18n-placeholder="connection_add_placeholder" autocomplete="off" autocapitalize="off" spellcheck="false">
+                </div>
+                <input id="connection-add-submit" class="btn btn-secondary" type="submit" value="">
+              </div>
+              <details id="connection-pin-wrap" class="error-tech">
+                <summary data-i18n="connection_pin_label"></summary>
+                <div class="input-well">
+                  <input id="connection-pin" type="text" data-i18n-aria-label="connection_pin_label" autocomplete="off" autocapitalize="off" spellcheck="false">
+                </div>
+                <p class="hint" data-i18n="connection_pin_hint"></p>
+              </details>
+            </form>
+          </div>
         </section>
 
         <!-- Friendly structured error card (shared by Onboarding Hub & Offline Recovery) -->
@@ -332,5 +363,6 @@
   </div>
 
   <script src="setup.cjs"></script>
+  <script src="setup-connections.cjs"></script>
 </body>
 </html>

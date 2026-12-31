@@ -125,7 +125,11 @@ export interface MeshHub {
   name: string;
   online?: boolean;
   self?: boolean;
+  center?: boolean;
   endpoints?: string[];
+  tls_port?: number;
+  fp?: string;
+  fp_next?: string;
 }
 
 /** A plan or task list a folded call wrote (the hub keeps it with the fold, transcript.foldTaskSnapshots): `replace:

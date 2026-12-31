@@ -1,3 +1,4 @@
+import { toHubGroup } from "../src/hub-group.js";
 import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -423,6 +424,7 @@ const electronStub = {
   net: { isOnline: () => true, fetch: async () => new Response("") },
   protocol: { registerSchemesAsPrivileged() {}, handle() {} },
   screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1440, height: 900 } }], getPrimaryDisplay: () => ({ id: 1 }) },
+  safeStorage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "keychain", encryptString: text => Buffer.from(text, "utf8").map(byte => byte ^ 0x5a), decryptString: sealed => Buffer.from(sealed.map(byte => byte ^ 0x5a)).toString("utf8") },
   shell: { openExternal: async () => {} },
   powerMonitor: Object.assign(new EventEmitter(), { getSystemIdleTime: () => 0 }),
   powerSaveBlocker: { start: () => 1, stop() {}, isStarted: () => false },
@@ -873,8 +875,8 @@ test("switching to a via member address preserves hubRoute and hubId for both co
   });
   assert.equal(cold.switchResult?.ok, true, "cold switch to via member must succeed");
   assert.equal(cold.saved?.hub, hubB, "cold switch via member must persist canonical primary hub address");
-  assert.deepEqual(cold.saved?.hubRoute, hubBRoute, "cold switch via member must preserve full hubRoute including hubId and via");
-  assert.deepEqual(cold.saved?.hubRoutes?.[hubB], hubBRoute, "hubRoutes entry must remain intact after cold switch");
+  assert.deepEqual(cold.saved?.hubRoute, toHubGroup(hubBRoute), "cold switch via member must preserve full hubRoute including hubId and via");
+  assert.deepEqual(cold.saved?.hubRoutes?.[hubB], toHubGroup(hubBRoute), "hubRoutes entry must remain intact after cold switch");
   const coldRoster = cold.rosters.find(entry => entry.url === hubB);
   assert.ok(coldRoster?.aliases.includes("https://relay-b.example"), "switched hub roster aliases must include via member");
 
@@ -891,7 +893,7 @@ test("switching to a via member address preserves hubRoute and hubId for both co
   assert.equal(warm.totalCreatedViews, 2, "warm switch to via member must reuse retained background view without creating a duplicate");
   assert.equal(warm.liveViews.length, 2, "exactly two hub views should remain retained");
   assert.equal(warm.saved?.hub, hubB, "warm switch via member must persist canonical primary hub address");
-  assert.deepEqual(warm.saved?.hubRoute, hubBRoute, "warm switch via member must preserve hubRoute and hubId");
+  assert.deepEqual(warm.saved?.hubRoute, toHubGroup(hubBRoute), "warm switch via member must preserve hubRoute and hubId");
 });
 
 test("prewarmRecentHubs deduplicates stored via member entries against the saved route primary", async () => {
@@ -943,8 +945,8 @@ test("shared via relay cold switch refuses to guess a saved route when the targe
   assert.equal(result.switchResult?.ok, true, "ambiguous relay switch must still open the requested address");
   assert.equal(result.saved?.hub, "https://relay.example.test/", "ambiguous relay switch must not persist the stale primary of either saved route");
   assert.equal(result.saved?.hubRoute, undefined, "ambiguous relay switch must not reuse either saved route");
-  assert.deepEqual(result.saved?.hubRoutes?.[hubA], routeA, "saved routes must remain available after an ambiguous switch");
-  assert.deepEqual(result.saved?.hubRoutes?.[hubB], routeB, "saved routes must remain available after an ambiguous switch");
+  assert.deepEqual(result.saved?.hubRoutes?.[hubA], toHubGroup(routeA), "saved routes must remain available after an ambiguous switch");
+  assert.deepEqual(result.saved?.hubRoutes?.[hubB], toHubGroup(routeB), "saved routes must remain available after an ambiguous switch");
 });
 
 test("removing a shared via relay keeps retained views, recent hubs, labels, and aliases of both groups", async () => {
@@ -1043,7 +1045,7 @@ test("shared via relay switch disambiguates saved routes by the hub identity rep
   });
   assert.equal(sameGroup.switchResult?.ok, true, "switch resolved by the reported hub identity must succeed");
   assert.equal(sameGroup.saved?.hub, hubB, "a target reporting beta's group must resolve to beta's saved route");
-  assert.deepEqual(sameGroup.saved?.hubRoute, routeB, "the resolved route must keep beta's hub identifier");
+  assert.deepEqual(sameGroup.saved?.hubRoute, toHubGroup(routeB), "the resolved route must keep beta's hub identifier");
   assert.equal(sameGroup.liveViews.length, 1, "reusing the retained beta view must not create a duplicate");
 
   const otherGroup = await runViaMainScenario({
@@ -1057,8 +1059,8 @@ test("shared via relay switch disambiguates saved routes by the hub identity rep
   });
   assert.equal(otherGroup.switchResult?.ok, true, "switch resolved to the other group's route must succeed");
   assert.equal(otherGroup.saved?.hub, hubA, "a target reporting alpha's group must resolve to alpha's saved route");
-  assert.deepEqual(otherGroup.saved?.hubRoute, routeA, "the resolved route must keep alpha's hub identifier");
-  assert.deepEqual(otherGroup.saved?.hubRoutes?.[hubB], routeB, "the previous route must remain saved");
+  assert.deepEqual(otherGroup.saved?.hubRoute, toHubGroup(routeA), "the resolved route must keep alpha's hub identifier");
+  assert.deepEqual(otherGroup.saved?.hubRoutes?.[hubB], toHubGroup(routeB), "the previous route must remain saved");
 });
 
 test("an exact primary or direct alt address wins over another saved route's via match", async () => {
@@ -1085,8 +1087,8 @@ test("an exact primary or direct alt address wins over another saved route's via
   });
   assert.equal(byPrimary.switchResult?.ok, true, "switch to an exact primary address must succeed");
   assert.equal(byPrimary.saved?.hub, hubB, "an exact primary address must resolve to its own saved route");
-  assert.deepEqual(byPrimary.saved?.hubRoute, directRoute, "the exact primary route must keep its hub identifier and alt");
-  assert.deepEqual(byPrimary.saved?.hubRoutes?.[hubA], primaryViaRoute, "the route that only lists the address as a via member must remain saved");
+  assert.deepEqual(byPrimary.saved?.hubRoute, toHubGroup(directRoute), "the exact primary route must keep its hub identifier and alt");
+  assert.deepEqual(byPrimary.saved?.hubRoutes?.[hubA], toHubGroup(primaryViaRoute), "the route that only lists the address as a via member must remain saved");
 
   const directViaRoute = { primary: hubA, hubId: "alpha-hub-id", via: [altB] };
   const byDirect = await runViaMainScenario({
@@ -1101,7 +1103,7 @@ test("an exact primary or direct alt address wins over another saved route's via
   });
   assert.equal(byDirect.switchResult?.ok, true, "switch to an exact direct alt address must succeed");
   assert.equal(byDirect.saved?.hub, hubB, "an exact direct alt address must resolve to its own saved route");
-  assert.deepEqual(byDirect.saved?.hubRoute, directRoute, "the exact direct route must keep its hub identifier and alt");
+  assert.deepEqual(byDirect.saved?.hubRoute, toHubGroup(directRoute), "the exact direct route must keep its hub identifier and alt");
 });
 
 test("removing an exact primary address keeps the route that only lists it as a via member", async () => {

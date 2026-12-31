@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash, createSign, generateKeyPairSync } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer as createHTTPServer } from "node:http";
 import { createServer as createHTTPSServer } from "node:https";
@@ -14,7 +13,6 @@ import {
   HubRouteController,
   HubRoutePreferences,
   ROUTE_STAGGER_MS,
-  buildSavedHubRoute,
   classifyHealthResponse,
   inspectCandidate,
   isConnectivityFailureError,
@@ -28,44 +26,10 @@ import {
 import type { CandidateInspector, HubRouteControllerOptions, ProbeOutcome, RouteCandidate } from "../src/hub-route.js";
 import { JSONStore } from "../src/store.js";
 import { parseHubAddress } from "../src/urls.js";
+import { makeSelfSignedCert } from "./self-signed-cert.js";
+import { buildSavedHubRoute } from "./saved-route.js";
 
 const source = (name: string) => readFile(join(import.meta.dirname, "..", "..", "src", name), "utf8");
-
-function derLength(len: number): Buffer {
-  if (len < 0x80) return Buffer.from([len]);
-  const bytes: number[] = [];
-  let n = len;
-  while (n > 0) {
-    bytes.unshift(n & 0xff);
-    n >>= 8;
-  }
-  return Buffer.from([0x80 | bytes.length, ...bytes]);
-}
-const derTag = (tag: number, content: Buffer): Buffer => Buffer.concat([Buffer.from([tag]), derLength(content.length), content]);
-const derSequence = (...items: Buffer[]): Buffer => derTag(0x30, Buffer.concat(items));
-const derBitString = (content: Buffer): Buffer => derTag(0x03, Buffer.concat([Buffer.from([0x00]), content]));
-const derOID = (oidBytes: number[]): Buffer => derTag(0x06, Buffer.from(oidBytes));
-
-function makeSelfSignedCert(): { key: string; cert: string; pin: string } {
-  const { publicKey, privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
-  const spki = publicKey.export({ type: "spki", format: "der" });
-  const pin = createHash("sha256").update(spki).digest("base64url");
-  const sigAlg = derSequence(derOID([0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02]));
-  const cn = derSequence(derTag(0x31, derSequence(derOID([0x55, 0x04, 0x03]), derTag(0x0c, Buffer.from("127.0.0.1", "utf8")))));
-  const validity = derSequence(
-    derTag(0x17, Buffer.from("250101000000Z", "ascii")),
-    derTag(0x17, Buffer.from("350101000000Z", "ascii")),
-  );
-  const tbs = derSequence(derTag(0xa0, derTag(0x02, Buffer.from([0x02]))), derTag(0x02, Buffer.from([0x01])), sigAlg, cn, validity, cn, spki);
-  const signature = createSign("SHA256").update(tbs).sign(privateKey);
-  const certDer = derSequence(tbs, sigAlg, derBitString(signature));
-  const b64 = certDer.toString("base64").match(/.{1,64}/g)!.join("\n");
-  return {
-    key: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-    cert: `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`,
-    pin,
-  };
-}
 
 class FakeClock {
   nowMs = 1_000_000;
@@ -141,7 +105,7 @@ function timedProbes(clock: FakeClock, samples: () => readonly (number | ProbeOu
 function rttController(
   clock: FakeClock,
   samples: () => readonly (number | ProbeOutcome | undefined)[],
-  options?: Pick<HubRouteControllerOptions, "canRecheck" | "network" | "inspect">,
+  options?: Partial<Pick<HubRouteControllerOptions, "canRecheck" | "network" | "inspect" | "route" | "holdRoute">>,
 ) {
   const probes = timedProbes(clock, samples);
   const reroutes: string[] = [];
@@ -869,7 +833,7 @@ test("isConnectivityFailureError distinguishes network outages from aborts", () 
 
 test("main.ts probes every multi-address pairing before loading and wires saved route recovery", async () => {
   const main = await source("main.ts");
-  assert.match(main, /const candidates = pairingCandidates\([^;]+\);\s+if \(candidates.length > 1\) \{/, "connect must probe when any alternate address is eligible");
+  assert.match(main, /const candidates = pairingProbes\([^;]+\);\s+if \(candidates.length > 1 \|\| \(parsed.hubId && !recognized\)\) \{/, "connect must probe alternate addresses and verify an unrecognized hub identifier");
   assert.match(main, /probePairing\(candidates,/);
   assert.match(main, /hubRoute/, "main.ts must persist and restore saved route candidates");
   assert.match(main, /HubRouteController/, "main.ts must drive member fallback and center recovery");
@@ -1539,5 +1503,134 @@ test("bounded seeded switchTo interleavings discard pre-commit failures, keep fa
       }
     }
     controller.stop();
+  }
+});
+
+test("a network change confirms a faster route after five seconds and a failed route after one", async () => {
+  for (const [current, confirmMs] of [[200, 5_000], ["unreachable", 1_000]] as const) {
+    const clock = new FakeClock();
+    let network = "network-a";
+    const { controller, reroutes, started } = rttController(clock, () => [current, 20, "unreachable"], { network: () => network });
+    network = "network-b";
+    const refresh = controller.refreshNetwork();
+    await clock.advance(300);
+    await refresh;
+    assert.deepEqual(reroutes, [], "one probe must not switch the route");
+    const probes = started.length;
+    await clock.advance(confirmMs - 400);
+    assert.equal(started.length, probes);
+    await clock.advance(1_000);
+    assert.deepEqual(reroutes, [secondary.hub.url.href]);
+    controller.stop();
+  }
+});
+
+test("a manually chosen address stays in use until the network changes or the address fails", async () => {
+  const clock = new FakeClock();
+  let samples: readonly (number | ProbeOutcome)[] = [200, 20, "unreachable"];
+  let held = true;
+  const { controller, reroutes, recheck } = rttController(clock, () => samples, { holdRoute: () => held });
+  await recheck();
+  await recheck();
+  assert.deepEqual(reroutes, []);
+  held = false;
+  await recheck();
+  await recheck();
+  assert.deepEqual(reroutes, [secondary.hub.url.href]);
+  controller.stop();
+
+  held = true;
+  samples = ["unreachable", 20, "unreachable"];
+  const failing = rttController(clock, () => samples, { holdRoute: () => held });
+  const failure = failing.controller.handleActiveFailure();
+  await clock.advance(300);
+  await failure;
+  assert.deepEqual(failing.reroutes, [secondary.hub.url.href]);
+  failing.controller.stop();
+});
+
+test("a manual order prefers the first address that answers in time over a faster later one", async () => {
+  const candidates = [primary, secondary, third];
+  const race = async (manualOrder: boolean, samples: readonly (number | ProbeOutcome)[]) => {
+    const clock = new FakeClock();
+    const probes = timedProbes(clock, () => samples);
+    const racing = raceCandidates(candidates, { manualOrder, inspect: probes.inspect, ...clock.options });
+    await clock.advance(5_000);
+    return (await racing).winner?.hub.url.href;
+  };
+  assert.equal(await race(true, [900, 10, 10]), primary.hub.url.href);
+  assert.equal(await race(false, [900, 10, 10]), secondary.hub.url.href);
+  assert.equal(await race(true, ["unreachable", 10, 10]), secondary.hub.url.href);
+  assert.equal(await race(true, [2_800, 10, 10]), secondary.hub.url.href);
+});
+
+test("route candidates follow the saved address order, skip disabled and offline entries, and use each address's own pins", () => {
+  const pin = "B".repeat(43), next = "C".repeat(43), member = "D".repeat(43);
+  const route = {
+    primary: "https://192.0.2.10:18662/",
+    hubId: "hub-a",
+    addresses: [
+      { url: "https://member.example/", source: "mesh" as const, enabled: true, member: true as const, pin: member },
+      { url: "https://192.0.2.10:18662/", source: "paired" as const, enabled: true, pin, pinNext: next },
+      { url: "https://off.example/", source: "manual" as const, enabled: false },
+      { url: "https://asleep.example/", source: "mesh" as const, enabled: true, member: true as const, offline: true as const },
+    ],
+  };
+  const found = routeCandidates(route, { "https://member.example": "A".repeat(43) });
+  assert.deepEqual(found.map(candidate => candidate.hub.url.href), ["https://member.example/", "https://192.0.2.10:18662/"]);
+  assert.equal(found[0]?.pin?.fp, member);
+  assert.deepEqual(found[1]?.pin, { origin: "https://192.0.2.10:18662", fp: pin, fpNext: next });
+  assert.ok(found.every(candidate => candidate.hubId === "hub-a" && candidate.allowCenter));
+  assert.equal(routeCandidates({ ...route, hubId: undefined } as unknown as Parameters<typeof routeCandidates>[0]).length, 1);
+});
+
+test("saved routes read the address list and still read routes written before it", () => {
+  const saved = parseSavedHubRoute({
+    primary: "https://hub.example/",
+    hubId: "hub-a",
+    hubName: "Home",
+    manualOrder: true,
+    addresses: [
+      { url: "https://hub.example/", source: "paired", enabled: true },
+      { url: "ftp://bad.example/", source: "manual", enabled: true },
+      { url: "https://hub.example/", source: "manual", enabled: true },
+      { url: "https://spare.example/", source: "manual", enabled: false, pin: "short" },
+      { url: "https://spare.example/", source: "manual", enabled: false },
+    ],
+  });
+  assert.equal(saved?.hubName, "Home");
+  assert.equal(saved?.manualOrder, true);
+  assert.deepEqual(saved?.addresses?.map(entry => [entry.url, entry.source, entry.enabled]), [
+    ["https://hub.example/", "paired", true],
+    ["https://spare.example/", "manual", false],
+  ]);
+  assert.deepEqual(parseSavedHubRoute({ primary: "https://hub.example/", alt: ["https://spare.example/"] }), {
+    primary: "https://hub.example/",
+    alt: ["https://spare.example/"],
+  });
+});
+
+test("a lost connection follows the user's address order and still switches when the address in use is no longer listed", async () => {
+  const [first, second] = ["https://first.example/", "https://second.example/"];
+  const entries = [
+    { url: first, source: "manual" as const, enabled: true },
+    { url: second, source: "manual" as const, enabled: true },
+    { url: "https://listed.example/", source: "mesh" as const, enabled: true, offline: true as const },
+  ];
+  for (const active of ["https://listed.example/", "https://gone.example/"]) {
+    const route = { primary: first, hubId: "hub-a", manualOrder: true as const, addresses: entries };
+    const preferences = new HubRoutePreferences();
+    const network = "home";
+    const [slow, fast] = routeCandidates(route);
+    preferences.record(network, [{ candidate: slow!, rttMs: 400, outcome: "answers" }, { candidate: fast!, rttMs: 5, outcome: "answers" }]);
+    const rerouted: string[] = [];
+    const controller = new HubRouteController({
+      route, active: parseHubAddress(active), preferences, network: () => network,
+      inspect: async candidate => ({ outcome: candidate.hub.url.href === active ? "unreachable" : "answers" }),
+      onReroute: async candidate => { rerouted.push(candidate.hub.url.href); return true; },
+    });
+    await controller.handleActiveFailure();
+    controller.stop();
+    assert.deepEqual(rerouted, [first], active);
   }
 });
