@@ -13,21 +13,18 @@ let shut: (key: string) => boolean;
 const row = (over: Partial<AgentBot> = {}, id = "bot_a:endpoint") => ({ id, title: "Helper", bot: { botId: "b1", machineId: "m1", status: "idle", ...over } }) as AgentSession;
 const chat = (sid: string, over: object = {}, mid = "m1", id = "b1") => ({ machine_id: mid, session_id: sid, bot: { id, name: "Helper", ...over } }) as Session;
 
-/** Reads the state as the views do, without one: what the hooks return on the next draw. */
+/** A page of its own, and what its views read (useBotRowShut, useBotChatShut). */
 async function load() {
   vi.resetModules();
-  const react = { useSyncExternalStore: (_: unknown, now: () => unknown) => now() };
-  vi.doMock("react", async (original) => ({ ...(await original<object>()), ...react }));
   mod = await import("./bot-shut");
   await import("./bot-blocked");
-  shut = (key) => mod.useBotRowShut(key);
+  shut = (key) => mod.shut.has(key);
 }
 beforeEach(async () => {
   localStorage.clear();
   setToken("t1");
   await load();
 });
-afterEach(() => { vi.doUnmock("react"); });
 
 describe("a bot kept to Orca", () => {
   it("is what its row says, with every chat of it, on its computer only", () => {
@@ -131,5 +128,117 @@ describe("a refused request", () => {
     done(new Response(JSON.stringify(REFUSED), { status: 403, headers: { "Content-Type": "application/json" } }));
     expect(await late).toBe("bot_blocked");
     expect(heard).toEqual([]);
+  });
+});
+
+describe("a row registered by hand", () => {
+  // while nothing is blocked it says nothing of its bot
+  const plain = (id = "bot_hand:endpoint") => ({ id, title: "My helper" }) as AgentSession;
+
+  it("closes the bot's chat and opens it without a word on the bot, by its id", () => {
+    mod.botNews({ chats: [chat("home"), chat("home", {}, "m2")] });
+    mod.botNews({ rows: [plain()] });
+    mod.botNews({ rows: [row({ blocked: true }, "bot_hand:endpoint")] });
+    expect(["bot_hand:endpoint", "m1/home", "m2/home"].map(shut)).toEqual([true, true, false]);
+    mod.botNews({ rows: [plain("bot_other:endpoint")] });
+    mod.botNews({ chats: [chat("home")] }); // the list is ahead of the row
+    expect(["bot_hand:endpoint", "m1/home"].map(shut)).toEqual([true, true]);
+    mod.botNews({ rows: [plain()] });
+    expect(["bot_hand:endpoint", "m1/home"].map(shut)).toEqual([false, false]);
+  });
+
+  it("keeps the chat closed until the chat has a row of its own again", () => {
+    mod.botNews({ chats: [chat("home")] });
+    mod.botNews({ rows: [row({ blocked: true }, "bot_hand:endpoint")] });
+    mod.botNews({ rows: [plain()] });
+    expect(["bot_hand:endpoint", "m1/home"].map(shut)).toEqual([false, true]);
+    mod.botNews({ chats: [chat("home")] });
+    expect(shut("m1/home")).toBe(false);
+  });
+
+  it("is told of a restarted server without the bot's id first, and is known by its id over a reload", async () => {
+    mod.botNews({ chats: [chat("home")] });
+    mod.botNews({ rows: [row({ botId: undefined, blocked: true }, "bot_hand:endpoint")] });
+    expect(["bot_hand:endpoint", "m1/home"].map(shut)).toEqual([true, false]); // whose it is, nobody knows
+    mod.botNews({ rows: [row({ blocked: true }, "bot_hand:endpoint")] });
+    expect(shut("m1/home")).toBe(true);
+    mod.botNews({ rows: [row({ botId: undefined, blocked: true }, "bot_hand:endpoint")] });
+    await load();
+    expect(["bot_hand:endpoint", "m1/home"].map(shut)).toEqual([true, true]);
+    mod.botNews({ rows: [plain()] });
+    mod.botNews({ chats: [chat("home")] });
+    expect(["bot_hand:endpoint", "m1/home"].map(shut)).toEqual([false, false]);
+  });
+
+  it("is opened by no old copy that a list hands out again", () => {
+    const old = plain();
+    mod.botNews({ chats: [chat("home")] });
+    mod.botNews({ rows: [old] });
+    mod.botNews({ rows: [row({ blocked: true }, "bot_hand:endpoint")] });
+    mod.botNews({ rows: [old] });
+    expect(["bot_hand:endpoint", "m1/home"].map(shut)).toEqual([true, true]);
+  });
+});
+
+describe("a list that starts anew", () => {
+  const json = (body: object, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const plain = { id: "bot_a:endpoint", title: "My helper" };
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Its first page has one other bot, and the changes since then have run out. `rows` answers a row that is read by its id. */
+  async function list(rows: (id: string) => Response | Promise<Response>) {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const { pathname, searchParams } = new URL(url, "http://hub"), id = decodeURIComponent(pathname.split("/agents/sessions/")[1] ?? "");
+      if (id) { asked.push(id); return Promise.race([rows(id), new Promise<never>((_, no) => init?.signal?.addEventListener("abort", () => no(new DOMException("", "AbortError"))))]); }
+      if (searchParams.has("since")) return json({ code: "revision_expired", error: "expired" }, 409);
+      return json({ sessions: [row({ botId: "b2" }, "bot_b:endpoint")], remove: [], added: [], has_more: false, total: 9, revision: "r1", machine: {}, project: {}, state: {}, group: {} });
+    }));
+    const { changedListeners, personalSessions } = await import("./agents"), { listenSession } = await import("./store");
+    return { asked, listen: (sid: string) => listenSession("m1", sid, {}), name: (...ids: string[]) => changedListeners.forEach((l) => l(ids)), load: async () => { await personalSessions.load(); await new Promise((r) => setTimeout(r, 20)); } };
+  }
+
+  it("has a named row that it lacks read by its id, for a bot with a chat open here", async () => {
+    const l = await list((id) => json({ session: row({ blocked: true }, id) }));
+    mod.botNews({ chats: [chat("home"), chat("other", {}, "m1", "b2")], });
+    mod.botNews({ rows: [row({ botId: "b3" }, "bot_c:endpoint")] });
+    await l.load();
+    l.name("bot_a:endpoint");
+    await l.load();
+    expect(l.asked).toEqual([]); // no chat of a bot is open: the next request says it
+    l.listen("home");
+    l.name("bot_a:endpoint", "bot_b:endpoint", "bot_c:endpoint");
+    await l.load();
+    expect(l.asked).toEqual(["bot_a:endpoint"]); // not the listed one, nor one of a bot that is not open
+    expect(["m1/home", "m1/other"].map(shut)).toEqual([true, false]);
+  });
+
+  it("takes nothing but the mark for a block, and nothing but the row for its end", async () => {
+    let answer: () => Response = () => json({ session: plain });
+    const l = await list(() => answer());
+    mod.botNews({ chats: [chat("home")] });
+    l.listen("home");
+    await l.load();
+    const read = async (next: typeof answer) => { answer = next; l.name("bot_a:endpoint"); await l.load(); return [shut("bot_a:endpoint"), shut("m1/home")]; };
+    const nothing = [() => json({ code: "not_found" }, 404), () => json({ code: "node_unreachable" }, 502), () => json({ session: row({ botId: undefined, blocked: true, machineId: "m1" }, "bot_z:endpoint") })];
+    for (const next of [...nothing, () => json({ session: plain }), () => json({ session: row({ status: "unavailable" }) }), () => json({ session: row({ blocked: true, machineId: "m2" }) })]) expect((await read(next))[1]).toBe(false);
+    mod.botNews({ rows: [row({ blocked: true })] });
+    for (const next of [...nothing, () => json({ session: row({ botId: undefined, blocked: true }) })]) expect(await read(next)).toEqual([true, true]);
+    expect(await read(() => json({ session: plain }))).toEqual([false, true]);
+    expect(l.asked.length).toBe(11);
+  });
+
+  it("asks again for what was blocked before a reload, and hears no answer that is older than the row", async () => {
+    mod.botNews({ chats: [chat("home")] });
+    mod.botNews({ rows: [row({ blocked: true })] });
+    await load();
+    let done = (_: Response) => {};
+    const l = await list(() => new Promise<Response>((r) => { done = r; }));
+    await l.load();
+    expect(l.asked).toEqual(["bot_a:endpoint"]);
+    mod.botNews({ rows: [row({ blocked: true })] });
+    done(json({ session: plain })); // from before
+    await new Promise((r) => setTimeout(r, 20));
+    expect(["bot_a:endpoint", "m1/home"].map(shut)).toEqual([true, true]);
   });
 });

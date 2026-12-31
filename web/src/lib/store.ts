@@ -1400,6 +1400,9 @@ export function listenSession(mid: string, sid: string, l: SessionListener) {
   };
 }
 
+/** The chats something on this page listens to, each as `<computer>/<session>`. */
+export const listenedChats = () => [...sessionListeners.keys()];
+
 /** Tests only: how many sessions have a listener set. */
 export function sessionListenerKeysForTests() {
   return sessionListeners.size;

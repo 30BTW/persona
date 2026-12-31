@@ -301,7 +301,7 @@ export function setPersonalPageCounts(on: boolean) { pageCounts = on; }
 export const personalSessions = new SessionList<AgentSession>("/agents/sessions", (s) => s.id, personalOrder, undefined, undefined, {
   pageCounts: () => pageCounts,
   // a changed row can be on no page that was loaded: a bot that is blocked says so there too (lib/bot-blocked.ts)
-  onDelta: (rows) => botNews({ rows }),
+  onDelta: (rows) => botNews({ rows, change: true }),
 });
 export function setAgentListMode(enabled: boolean) {
   bounded = enabled;

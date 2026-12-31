@@ -1,12 +1,13 @@
 // What stands in place of a bot's chat, or of its own page, while its owner keeps the bot to Orca (lib/bot-blocked.ts):
 // what to do in one line, and what was typed or left unsent here, to copy. Nothing is read, sent or opened from it. The
 // view it replaces is gone with its subscription, dialogs and box, and comes back when the hub says the bot is open.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { agentPath } from "../../lib/agent-more";
 import { personalAgentDraftKey, refreshAgentSessions, useAgentRows, type AgentSession, type Outgoing } from "../../lib/agents";
 import { api } from "../../lib/api";
-import { botNews, bots, shut, useShut } from "../../lib/bot-shut";
+import { isRow } from "../../lib/bot-blocked";
+import { again, botNews, shut, useShut } from "../../lib/bot-shut";
 import { handledInApp } from "../../lib/bot-rows";
 import { storedPageDraft } from "../../lib/drafts";
 import { entryReason, outboxKey, type OutboxEntry } from "../../lib/outbox";
@@ -46,14 +47,17 @@ const NOTHING: readonly Outgoing[] = [];
  *  (`out`). */
 export function BlockedBot({ mid = "", sid = "", row = "", out = NOTHING }: { mid?: string; sid?: string; row?: string; out?: readonly Outgoing[] }) {
   const kept = useKept(mid, sid, row, out);
-  const blocked = useShut(() => bots.has(shut.get(`${mid}/${sid}`) ?? "")), was = useRef(blocked);
+  const open = useShut(() => again.has(`${mid}/${sid}`));
   const [busy, setBusy] = useState(false);
   // the bot's rows say whether it is open, the chat's own row whether the chat is: reading them asks for nothing in it
   const retry = useCallback(async () => {
     setBusy(true);
     try {
       await refreshAgentSessions();
-      if (row) botNews({ rows: [(await api<{ session: AgentSession }>(agentPath(row))).session] });
+      // by the id of the row that said so, as the list can have it on a page that is not loaded
+      const of = shut.get(`${mid}/${sid}`), own = row || (of && [...shut].find(([what, bot]) => bot === of && isRow(what))?.[0]);
+      const told = own && (await api<{ session: AgentSession }>(agentPath(own)).catch(() => undefined))?.session;
+      if (told) botNews({ rows: [told] });
       const found = sid ? await exactSession(mid, sid) : undefined;
       if (found) { botNews({ chats: [found] }); applyCompleteSessions([found]); }
     } catch {
@@ -62,11 +66,9 @@ export function BlockedBot({ mid = "", sid = "", row = "", out = NOTHING }: { mi
       setBusy(false);
     }
   }, [mid, sid, row]);
-  // once its bot is open again a chat only waits for its row; of a bot that no row called blocked, nothing says that
-  useEffect(() => {
-    if (was.current && !blocked) void retry();
-    was.current = blocked;
-  }, [blocked, retry]);
+  // once its bot is open again a chat only waits for a row of its own, also when that was before this was drawn. Of a bot that
+  // no row called blocked, nothing says that it is open.
+  useEffect(() => { if (open) void retry(); }, [open, retry]);
   return (
     <div data-bot-blocked className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-6">
       <div role="status" className="flex flex-1 flex-col justify-center py-6">

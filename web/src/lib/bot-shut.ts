@@ -8,13 +8,15 @@ import { feedCacheScope, scopedKey } from "./feed-cache";
 import type { Interaction, Session } from "./types";
 
 /** What the hub says that can be about such a bot: rows of the personal Agents' lists, of the sessions (as it sent them,
- *  never a copy made here), cards, and the path of a request it refused for it. */
-export type BotNews = { rows: readonly Pick<AgentSession, "id" | "bot">[] } | { chats: readonly Pick<Session, "machine_id" | "session_id" | "bot">[] } | { cards: readonly Interaction[] } | { refused: string };
+ *  never a copy made here), cards, and the path of a request it refused for it. `change`: all that changed in the list. */
+export type BotNews = { rows: readonly Pick<AgentSession, "id" | "bot">[]; change?: true } | { chats: readonly Pick<Session, "machine_id" | "session_id" | "bot">[] } | { cards: readonly Interaction[] } | { refused: string };
 
 /** A blocked bot, by `<computer>/<bot>`. */
 export const bots = new Set<string>();
 /** What stays closed, a chat (`<computer>/<session>`) or a bot's row (its id), and the bot it is of ("": not told). */
 export const shut = new Map<string, string>();
+/** The shut chats of a bot that is open again: each waits for a row of its own (views/chat/BlockedBot.tsx asks for it). */
+export const again = new Set<string>();
 
 let hear: ((news: BotNews) => void) | undefined;
 let waiting: BotNews[] = [];
@@ -31,10 +33,12 @@ export const shutKey = () => scopedKey(feedCacheScope(), "bots-blocked") ?? "";
 export function restoreShut() {
   bots.clear();
   shut.clear();
+  again.clear();
   try {
-    const [was, closed] = JSON.parse(storedValue(shutKey())!) as [string[], [string, string][]];
+    const [was, closed, waits = []] = JSON.parse(storedValue(shutKey())!) as [string[], [string, string][], string[]?];
     for (const bot of was) bots.add(bot);
     for (const [what, bot] of closed) shut.set(what, bot);
+    for (const chat of waits) again.add(chat);
   } catch {
     // nothing was kept
   }
