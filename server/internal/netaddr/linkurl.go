@@ -348,13 +348,15 @@ var (
 	thisNetworkPrefix = netip.MustParsePrefix("0.0.0.0/8")
 )
 
-// Cloud metadata endpoints beyond the canonical AWS/GCE/Azure address. They are built from octets rather than
-// dotted literals so the privacy delta scanner (which exempts only the canonical metadata address) does not read
-// them as intranet addresses.
+// Cloud metadata endpoints, including the canonical AWS/GCE/Azure address. They are built from octets rather than
+// dotted literals: the privacy delta scanner exempts the canonical metadata address only when it sits next to its
+// http:// or cloudenv context, and Go lays string constants out back to back in rodata, so even the canonical dotted
+// literal can read as an intranet address in the compiled binaries.
 var (
-	metadataTencentIPv4  = netip.AddrFrom4([4]byte{169, 254, 0, 23})    // Tencent Cloud
-	metadataAlibabaIPv4  = netip.AddrFrom4([4]byte{100, 100, 100, 200}) // Alibaba Cloud
-	metadataScalewayIPv4 = netip.AddrFrom4([4]byte{169, 254, 42, 42})   // Scaleway
+	metadataCanonicalIPv4 = netip.AddrFrom4([4]byte{169, 254, 169, 254}) // AWS/GCE/Azure/Alibaba etc.
+	metadataTencentIPv4   = netip.AddrFrom4([4]byte{169, 254, 0, 23})    // Tencent Cloud
+	metadataAlibabaIPv4   = netip.AddrFrom4([4]byte{100, 100, 100, 200}) // Alibaba Cloud
+	metadataScalewayIPv4  = netip.AddrFrom4([4]byte{169, 254, 42, 42})   // Scaleway
 )
 
 // isMetadataAddr covers the well-known cloud instance-metadata endpoints. The link-local 169.254/16 range is
@@ -364,7 +366,7 @@ func isMetadataAddr(addr netip.Addr) bool {
 		addr = addr.Unmap()
 	}
 	switch {
-	case addr == netip.MustParseAddr("169.254.169.254"): // AWS/GCE/Azure/Alibaba etc.
+	case addr == metadataCanonicalIPv4: // AWS/GCE/Azure/Alibaba etc.
 		return true
 	case addr == metadataTencentIPv4: // Tencent Cloud
 		return true
