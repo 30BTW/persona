@@ -920,3 +920,99 @@ func TestCorrelateReleaseKeepsEstablishedSurvivor(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectSourceDemotesActiveAutonomousOwnedPRCI(t *testing.T) {
+	ctx := context.Background()
+	s, _, _, _ := forwardHub(t, nil)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.todos.mu.Lock()
+	if s.todos.todos == nil {
+		s.todos.todos = map[string]*Todo{}
+	}
+	s.todos.todos["todo_active_61"] = &Todo{
+		ID:        "todo_active_61",
+		Title:     "Fix PR 61",
+		Audience:  "autonomous",
+		PRURL:     "https://github.com/example/repo/pull/61",
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	s.todos.todos["todo_waiting_62"] = &Todo{
+		ID:          "todo_waiting_62",
+		Title:       "Waiting PR 62",
+		Audience:    "autonomous",
+		WaitingKind: "owner_decision",
+		PRURL:       "https://github.com/example/repo/pull/62",
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	s.todos.mu.Unlock()
+
+	src := assistantwire.InboxSource{
+		ID:      "github",
+		Name:    "GitHub",
+		Trusted: true,
+		Things: []connector.InboxThing{
+			{
+				Thread: "ci:example/repo@feat-61",
+				Kind:   "ci_failed",
+				Label:  "CI 失败",
+				Title:  "repo · feat-61 的 CI 失败",
+				URL:    "https://github.com/example/repo/actions?query=branch%3Afeat-61",
+				At:     now,
+				Last:   now.Format(time.RFC3339),
+				Tier:   connector.TierAction,
+				Why:    "规则：你开着的 PR 的 CI 失败",
+				Tags:   []connector.Tag{{Key: connector.TagExternalObject, Value: "https://github.com/example/repo/pull/61"}},
+			},
+			{
+				Thread: "ci:example/repo@feat-62",
+				Kind:   "ci_failed",
+				Label:  "CI 失败",
+				Title:  "repo · feat-62 的 CI 失败",
+				URL:    "https://github.com/example/repo/actions?query=branch%3Afeat-62",
+				At:     now.Add(-time.Minute),
+				Last:   now.Add(-time.Minute).Format(time.RFC3339),
+				Tier:   connector.TierAction,
+				Why:    "规则：你开着的 PR 的 CI 失败",
+				Tags:   []connector.Tag{{Key: connector.TagExternalObject, Value: "https://github.com/example/repo/pull/62"}},
+			},
+			{
+				Thread: "ci-billing:example",
+				Kind:   "ci_failed",
+				Label:  "Actions 受限",
+				Title:  "example · GitHub Actions 账单/额度受限",
+				URL:    "https://github.com/settings/billing",
+				At:     now.Add(-2 * time.Minute),
+				Last:   now.Add(-2 * time.Minute).Format(time.RFC3339),
+				Tier:   connector.TierAction,
+				Why:    "规则：GitHub Actions 账单或消费额度受限（非代码 CI 失败）",
+				Tags:   []connector.Tag{{Key: connector.TagExternalObject, Value: "https://github.com/example/repo/pull/61"}},
+			},
+		},
+	}
+
+	if err := s.InboxCollected(ctx, assistantwire.InboxRound{Epoch: "e1", Seq: 1, Sources: []assistantwire.InboxSource{src}}); err != nil {
+		t.Fatalf("InboxCollected: %v", err)
+	}
+
+	items := map[string]*record.InboxItem{}
+	for _, it := range s.inbox.look().Items() {
+		if it.Connector != nil {
+			items[it.Connector.Thread] = it
+		}
+	}
+	if got := items["ci:example/repo@feat-61"]; got == nil || got.Tier != record.TierFYI || got.Reason != "该 PR 正由自主任务处理，CI 失败由任务跟进" {
+		t.Fatalf("expected active-autonomous PR CI failure to demote to fyi, got %+v", got)
+	}
+	if got := items["ci:example/repo@feat-62"]; got == nil || got.Tier != record.TierAction {
+		t.Fatalf("expected waiting-on-owner PR CI failure to stay action, got %+v", got)
+	}
+	if got := items["ci-billing:example"]; got == nil || got.Tier != record.TierAction {
+		t.Fatalf("expected account billing notice to stay action, got %+v", got)
+	}
+}

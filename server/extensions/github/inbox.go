@@ -18,14 +18,16 @@ import (
 // Inbox holds one account's unread work, grouped by thread or CI branch.
 // Watch drives a single poller. Direct and subscription reads use Collect.
 type Inbox struct {
-	mu           sync.Mutex
-	things       map[string]*wire.InboxThing    // by thread
-	seen         map[wire.NotificationID]string // notification id -> the updated_at already read
-	lastModified string                         // of the last notifications answer, for If-Modified-Since
-	fullAt       time.Time                      // the last read without If-Modified-Since
-	ci           map[string]*ciMeta             // CI items, by thread (inbox_ci.go)
-	repos        map[string]repoMeta            // repositories' default branches (inbox_ci.go)
-	marks        map[string]*readMark           // by thread: whether its thing was read on GitHub
+	mu             sync.Mutex
+	things         map[string]*wire.InboxThing    // by thread
+	seen           map[wire.NotificationID]string // notification id -> the updated_at already read
+	lastModified   string                         // of the last notifications answer, for If-Modified-Since
+	fullAt         time.Time                      // the last read without If-Modified-Since
+	ci             map[string]*ciMeta             // CI items, by thread (inbox_ci.go)
+	repos          map[string]repoMeta            // repositories' default branches (inbox_ci.go)
+	marks          map[string]*readMark           // by thread: whether its thing was read on GitHub
+	billingAt      map[string]time.Time           // owner -> last emitted ci-billing notification time
+	billingThreads map[string]bool                // original ci:repo@branch threads folded into ci-billing
 	// epoch is the account epoch (account.go) everything above was read under: what a poll that began under
 	// another one read is dropped (enter).
 	epoch uint64
@@ -47,7 +49,7 @@ func (st *Inbox) Reset(epoch uint64, unsettled bool) {
 	defer st.mu.Unlock()
 	st.epoch, st.unsettled, st.polled, st.left = epoch, unsettled, false, st.left || len(st.things) > 0 || unsettled
 	st.things, st.seen = map[string]*wire.InboxThing{}, map[wire.NotificationID]string{}
-	st.ci, st.repos, st.marks = nil, nil, nil
+	st.ci, st.repos, st.marks, st.billingAt, st.billingThreads = nil, nil, nil, nil, nil
 	st.lastModified, st.fullAt = "", time.Time{}
 }
 
@@ -109,9 +111,10 @@ const (
 	ForgetAfter       = 8 * 24 * time.Hour // things kept for the hub to settle its items, like its own inboxForget
 	contextMoves      = 8                  // newest comments / reviews in a thing's context
 
-	NotificationsPage    = 50 // unread notifications per page
-	MaxNotificationPages = 5  // pages read per poll; past them the list is incomplete (missedAgain)
-	ReadAfter            = 2  // list reads in a row a thing must be missing from to count as read on GitHub (readMark)
+	NotificationsPage    = 50             // unread notifications per page
+	MaxNotificationPages = 5              // pages read per poll; past them the list is incomplete (missedAgain)
+	ReadAfter            = 2              // list reads in a row a thing must be missing from to count as read on GitHub (readMark)
+	billingCooldown      = 24 * time.Hour // coalesce repeat account-billing notices per owner
 )
 
 type Notification = wire.Notification
@@ -311,6 +314,8 @@ func (c *Poller) ApplyNotifications(ctx context.Context, ns []Notification, comp
 	pending := map[string]*wire.InboxThing{}
 	ciUpdates := map[string]*ciMeta{}
 	recheckCI := map[string]bool{}
+	billingPending := map[string]time.Time{}
+	billingThreads := map[string]bool{}
 	o := c.rules
 	for _, n := range ns {
 		kind, label := classify(n)
@@ -379,6 +384,26 @@ func (c *Poller) ApplyNotifications(ctx context.Context, ns []Notification, comp
 					seen[n.ID] = stamp
 					continue
 				}
+				if meta.billingOwner != "" {
+					billingThreads[thread] = true
+					thread = BillingThread(meta.billingOwner)
+					unread[thread] = true
+					if !st.enter(epoch) {
+						return false, false
+					}
+					lastBilling, ok := st.billingAt[meta.billingOwner]
+					_, alreadyPending := billingPending[meta.billingOwner]
+					olderBilling := pending[thread] != nil && n.UpdatedAt.Before(pending[thread].At)
+					if st.things[thread] != nil && n.UpdatedAt.Before(st.things[thread].At) {
+						olderBilling = true
+					}
+					st.mu.Unlock()
+					if (ok && now.Sub(lastBilling) < billingCooldown) || alreadyPending || olderBilling {
+						seen[n.ID] = stamp
+						continue
+					}
+					billingPending[meta.billingOwner] = now
+				}
 				ciUpdates[thread] = meta
 				delete(recheckCI, thread)
 			}
@@ -402,7 +427,10 @@ func (c *Poller) ApplyNotifications(ctx context.Context, ns []Notification, comp
 			seen[n.ID] = stamp
 			continue
 		}
-		thing.Thread, thing.Kind, thing.Label = thread, kind, label
+		if thing.Label == "" {
+			thing.Label = label
+		}
+		thing.Thread, thing.Kind = thread, kind
 		last := thing.Last // describe's newest comment or review names a PR's or issue's move; else the notification
 		if last == "" {
 			last = stamp
@@ -459,6 +487,18 @@ func (c *Poller) ApplyNotifications(ctx context.Context, ns []Notification, comp
 	}
 	for thread, meta := range ciUpdates {
 		st.ci[thread] = meta
+	}
+	if len(billingPending) > 0 && st.billingAt == nil {
+		st.billingAt = make(map[string]time.Time, len(billingPending))
+	}
+	for owner, at := range billingPending {
+		st.billingAt[owner] = at
+	}
+	if len(billingThreads) > 0 && st.billingThreads == nil {
+		st.billingThreads = make(map[string]bool, len(billingThreads))
+	}
+	for th := range billingThreads {
+		st.billingThreads[th] = true
 	}
 	for thread := range recheckCI {
 		if m := st.ci[thread]; m != nil {
@@ -582,6 +622,8 @@ func (st *Inbox) Settle(threads []string, o Rules, previousAccount string, keepS
 	for _, t := range threads {
 		if why := o.over(t); why != "" {
 			out[t] = why
+		} else if st.billingThreads[t] && st.things[t] == nil {
+			out[t] = "GitHub：已合并至账户 Actions 账单受限提醒"
 		} else if closing && st.things[t] == nil {
 			out[t] = previousAccount
 		}

@@ -20,6 +20,8 @@ type fakeCI struct {
 	mu            sync.Mutex
 	notifications []map[string]any
 	runs          map[string]string // branch -> workflow_runs JSON
+	checkSuites   map[int64]string  // suite_id -> check_runs JSON
+	annotations   map[int64]string  // check_run_id -> annotations JSON array
 	branches      map[string]bool
 	prMerged      bool
 }
@@ -68,6 +70,28 @@ func (f *fakeCI) server(t *testing.T) *connector {
 				runs = "[]"
 			}
 			w.Write([]byte(`{"workflow_runs":` + runs + `}`))
+		case strings.HasPrefix(p, "/repos/example-org/example-repo/check-suites/") && strings.HasSuffix(p, "/check-runs"):
+			mid := strings.TrimSuffix(strings.TrimPrefix(p, "/repos/example-org/example-repo/check-suites/"), "/check-runs")
+			if f.checkSuites != nil {
+				for id, body := range f.checkSuites {
+					if mid == jsonNumber(id) {
+						w.Write([]byte(`{"check_runs":` + body + `}`))
+						return
+					}
+				}
+			}
+			w.Write([]byte(`{"check_runs":[]}`))
+		case strings.HasPrefix(p, "/repos/example-org/example-repo/check-runs/") && strings.HasSuffix(p, "/annotations"):
+			mid := strings.TrimSuffix(strings.TrimPrefix(p, "/repos/example-org/example-repo/check-runs/"), "/annotations")
+			if f.annotations != nil {
+				for id, body := range f.annotations {
+					if mid == jsonNumber(id) {
+						w.Write([]byte(body))
+						return
+					}
+				}
+			}
+			w.Write([]byte(`[]`))
 		case strings.HasPrefix(p, "/repos/example-org/example-repo/branches/"):
 			if f.branches[strings.TrimPrefix(p, "/repos/example-org/example-repo/branches/")] {
 				w.Write([]byte(`{}`))
@@ -284,4 +308,101 @@ func keys(m map[string]wire.ConnectorInboxThing) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func jsonNumber(v int64) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// Account payment/billing failures fold across branches into one ci-billing:<owner> item with 24h cooldown,
+// settle legacy per-branch items on follow-up/settle, and close once Actions runs normally again.
+func TestCIBillingFailuresCoalesceAndCooldown(t *testing.T) {
+	oldRecheck := ciRecheck
+	ciRecheck = 0
+	t.Cleanup(func() { ciRecheck = oldRecheck })
+
+	f := &fakeCI{
+		branches: map[string]bool{"main": true, "feat/x": true, "feat/y": true},
+		runs: map[string]string{
+			"main":   `[{"name":"CI","event":"push","status":"completed","conclusion":"failure","check_suite_id":901,"updated_at":"2026-12-31T07:50:49Z"}]`,
+			"feat/x": `[{"name":"CI","event":"pull_request","status":"completed","conclusion":"failure","check_suite_id":902,"updated_at":"2026-12-31T07:38:29Z"}]`,
+		},
+		checkSuites: map[int64]string{
+			901: `[{"id":8001,"name":"verify","status":"completed","conclusion":"failure","output":{"annotations_count":1}}]`,
+			902: `[{"id":8002,"name":"verify","status":"completed","conclusion":"failure","output":{"annotations_count":1}}]`,
+		},
+		annotations: map[int64]string{
+			8001: `[{"annotation_level":"failure","message":"The job was not started because recent account payments have failed or your spending limit needs to be increased."}]`,
+			8002: `[{"annotation_level":"failure","message":"The job was not started because recent account payments have failed or your spending limit needs to be increased."}]`,
+		},
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	f.noteAt("101", "CI workflow run failed for feat/x branch", "example-org/example-repo", now)
+	f.noteAt("100", "CI workflow run failed for main branch", "example-org/example-repo", now.Add(-2*time.Minute))
+
+	c := f.server(t)
+	if _, _, err := c.poller().Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got := things(t, c)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 coalesced billing thing, got %d: %v", len(got), keys(got))
+	}
+	th, ok := got["ci-billing:example-org"]
+	if !ok {
+		t.Fatalf("missing ci-billing:example-org, got %v", keys(got))
+	}
+	if th.Label != "Actions 受限" || th.Title != "example-org · GitHub Actions 账单/额度受限" || th.URL != "https://github.com/settings/billing" {
+		t.Fatalf("unexpected billing thing: %+v", th)
+	}
+
+	// Settle closes stale per-branch CI items that were just folded into ci-billing:example-org.
+	over, _ := c.inbox.Settle([]string{"ci:example-org/example-repo@feat/x", "ci:example-org/example-repo@main"}, c.options().rules(), "prev", nil)
+	if over["ci:example-org/example-repo@feat/x"] != "GitHub：已合并至账户 Actions 账单受限提醒" || over["ci:example-org/example-repo@main"] != "GitHub：已合并至账户 Actions 账单受限提醒" {
+		t.Fatalf("unexpected settle output: %+v", over)
+	}
+
+	// Another push while billing cooldown is active must not bump or update ci-billing:example-org.
+	f.mu.Lock()
+	f.runs["feat/y"] = `[{"name":"CI","event":"pull_request","status":"completed","conclusion":"failure","check_suite_id":902,"updated_at":"2026-12-31T08:00:00Z"}]`
+	f.mu.Unlock()
+	f.noteAt("102", "CI workflow run failed for feat/y branch", "example-org/example-repo", now.Add(5*time.Minute))
+	c.inbox.Refresh()
+	if _, _, err := c.poller().Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if after := things(t, c)["ci-billing:example-org"]; !after.At.Equal(th.At) {
+		t.Fatalf("billing notice was bumped during 24h cooldown: before=%v after=%v", th.At, after.At)
+	}
+
+	// Once Actions recovers, FollowUpCI settles ci-billing:example-org.
+	f.mu.Lock()
+	f.runs["feat/x"] = `[{"name":"CI","event":"pull_request","status":"completed","conclusion":"success","updated_at":"2026-12-31T08:10:00Z"}]`
+	f.mu.Unlock()
+	if !c.poller().FollowUpCI(context.Background()) {
+		t.Fatal("expected FollowUpCI to settle billing notice after success")
+	}
+	if done := things(t, c)["ci-billing:example-org"]; done.Done != "read" || done.Why != "GitHub：Actions 已恢复运行" {
+		t.Fatalf("unexpected settled billing item: %+v", done)
+	}
+}
+
+// Scheduled workflow failures on default branches (e.g. cron sync) enter as FYI instead of Needs you.
+func TestCIScheduledWorkflowOnDefaultBranchIsFYI(t *testing.T) {
+	f := &fakeCI{
+		branches: map[string]bool{"main": true},
+		runs: map[string]string{
+			"main": `[{"name":"Sync Upstream","event":"schedule","status":"completed","conclusion":"failure","check_suite_id":0,"updated_at":"2026-12-31T04:40:38Z"}]`,
+		},
+	}
+	f.note("201", "Sync Upstream workflow run failed for main branch", "example-org/example-repo")
+	c := f.server(t)
+	if _, _, err := c.poller().Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	th := things(t, c)["ci:example-org/example-repo@main"]
+	if string(th.Tier) != "fyi" || th.Why != "规则：定时工作流 CI 失败" {
+		t.Fatalf("expected scheduled main failure to be fyi, got tier=%q why=%q", th.Tier, th.Why)
+	}
 }

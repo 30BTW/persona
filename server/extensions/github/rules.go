@@ -104,6 +104,21 @@ func (r CIRun) Failed() bool {
 // CIThread is the one item of a repository's branch: reruns and later failures join it.
 func CIThread(repo, branch string) string { return "ci:" + repo + "@" + branch }
 
+// BillingThread is the single Inbox thread collapsing GitHub Actions billing/payment blocks per owner.
+func BillingThread(owner string) string { return "ci-billing:" + strings.ToLower(owner) }
+
+func SplitBillingThread(thread string) (owner string, ok bool) {
+	owner, ok = strings.CutPrefix(thread, "ci-billing:")
+	return owner, ok && owner != ""
+}
+
+func IsBillingFailureMessage(msg string) bool {
+	lower := strings.ToLower(msg)
+	return strings.Contains(lower, "recent account payments have failed") ||
+		strings.Contains(lower, "spending limit needs to be increased") ||
+		strings.Contains(lower, "account payments have failed")
+}
+
 func SplitCIThread(thread string) (repo, branch string, ok bool) {
 	rest, ok := strings.CutPrefix(thread, "ci:")
 	if !ok {
@@ -137,6 +152,12 @@ func (o Rules) Exclusion(thread string) int {
 	if strings.HasPrefix(thread, "notification:") {
 		return LegacyNotification
 	}
+	if _, ok := SplitBillingThread(thread); ok {
+		if o.CI() == CIOff {
+			return DisabledCI
+		}
+		return Included
+	}
 	repo := thread
 	if r, branch, ok := SplitCIThread(thread); ok {
 		repo = r
@@ -164,6 +185,14 @@ func ActionsURL(repoURL, branch string) string {
 
 func RunsPath(repo, branch string) string {
 	return "/repos/" + repo + "/actions/runs?" + url.Values{"branch": {branch}, "per_page": {"20"}}.Encode()
+}
+
+func CheckSuiteRunsPath(repo string, suiteID int64) string {
+	return fmt.Sprintf("/repos/%s/check-suites/%d/check-runs?per_page=10", repo, suiteID)
+}
+
+func CheckRunAnnotationsPath(repo string, runID int64) string {
+	return fmt.Sprintf("/repos/%s/check-runs/%d/annotations?per_page=5", repo, runID)
 }
 
 type WorkflowRun = wire.WorkflowRun

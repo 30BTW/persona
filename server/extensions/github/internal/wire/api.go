@@ -11,10 +11,17 @@ import (
 type WorkflowStatus string
 
 type WorkflowRun struct {
-	Name       string         `json:"name"`
-	Status     WorkflowStatus `json:"status"`
-	Conclusion string         `json:"conclusion"`
-	UpdatedAt  time.Time      `json:"updated_at"`
+	Name         string         `json:"name"`
+	Event        string         `json:"event"`
+	Status       WorkflowStatus `json:"status"`
+	Conclusion   string         `json:"conclusion"`
+	CheckSuiteID int64          `json:"check_suite_id"`
+	UpdatedAt    time.Time      `json:"updated_at"`
+}
+
+type CheckRunAnnotation struct {
+	AnnotationLevel string `json:"annotation_level"`
+	Message         string `json:"message"`
 }
 
 // ReadArgs is a decoded read request. SearchPath includes the query and result
@@ -189,8 +196,9 @@ type checkRun struct {
 		Slug string `json:"slug"`
 	} `json:"app"`
 	Output struct {
-		Title   string `json:"title"`
-		Summary string `json:"summary"`
+		Title            string `json:"title"`
+		Summary          string `json:"summary"`
+		AnnotationsCount int    `json:"annotations_count"`
 	} `json:"output"`
 }
 
