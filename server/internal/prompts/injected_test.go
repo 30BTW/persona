@@ -460,3 +460,28 @@ func TestParseInjectedRoutedCard(t *testing.T) {
 		t.Fatal("plain text mimicking routed card header matched without metadata line")
 	}
 }
+
+func TestParseAskTodoAnswersThreadWithoutArrow(t *testing.T) {
+	// Real assistant/ask_answer.answer_thread.golden: a Lark topic reply is a bare choice, with no "question → " prefix.
+	golden, err := os.ReadFile("../assistant/testdata/prompts/ask_todo.answer_thread.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(golden)
+	if got := ParseInjected(text); got == nil || got.State != "ask_todo_answered" {
+		t.Fatalf("state = %+v, want ask_todo_answered", got)
+	}
+	choices := ParseAskTodoAnswers(text)
+	if len(choices) != 1 || choices[0].Question != "" || choices[0].Choice != "Merge it, no tag" {
+		t.Fatalf("choices = %+v", choices)
+	}
+
+	// The to-do decision branch still requires the arrow, so an ordinary list is not accepted.
+	plain := RenderAskTodoAnswer(AskTodoAnswer{
+		When: "11-08 15:04", TodoID: "todo_x", Questions: []string{"Q?"},
+		Choices: []AskTodoChoice{{Choice: "just a bare line"}},
+	})
+	if got := ParseAskTodoAnswers(plain); len(got) != 0 {
+		t.Fatalf("non-thread bare list parsed: %+v", got)
+	}
+}

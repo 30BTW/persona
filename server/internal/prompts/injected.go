@@ -438,6 +438,37 @@ func ParseAskLaterAnswers(text string) []AskTodoChoice {
 	return nil
 }
 
+// ParseAskTodoAnswers extracts owner choices from an ask_todo_answered notice (classified by ParseInjected).
+func ParseAskTodoAnswers(text string) []AskTodoChoice {
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		thread := strings.HasPrefix(l, "用户在这条待办绑定的飞书话题里回复了：")
+		if !thread && !strings.HasPrefix(l, "用户在这条待办里记下了决定：") {
+			continue
+		}
+		raw := parseAskLaterBullets(lines[i+1:])
+		out := make([]AskTodoChoice, 0, len(raw))
+		for _, entry := range raw {
+			reason := ""
+			if j := strings.LastIndex(entry, "（理由："); j >= 0 {
+				reason = strings.TrimSuffix(entry[j+len("（理由："):], "）")
+				entry = entry[:j]
+			}
+			choice, ok := splitAskLaterAnswer(entry, nil)
+			// A Lark topic reply carries only the choice, no question prefix; the to-do branch still needs " → ".
+			if !ok && thread {
+				choice, ok = AskTodoChoice{Choice: entry}, entry != ""
+			}
+			if ok {
+				choice.Reason = reason
+				out = append(out, choice)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
 // The lines of assistant/ask_answer that say how a question that became a to-do ended: closed without an answer, or
 // its recommended options taken at the deadline; any other ending is the owner's answer.
 const (

@@ -181,7 +181,7 @@ func (o Options) ReadMessages(
 			if !since.IsZero() && it.TS.Before(since) {
 				continue
 			}
-			msg, ok := MessageWithReceipts(it, receipts, isFirstUser)
+			msg, ok := projectMessage(it, receipts, isFirstUser, true)
 			if !ok {
 				continue
 			}
