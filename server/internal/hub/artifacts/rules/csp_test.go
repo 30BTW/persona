@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	"github.com/nwverse/persona/server/internal/hub/artifacts/rules"
 )
 
 func TestExactCSPHeadersPerNetworkLevel(t *testing.T) {

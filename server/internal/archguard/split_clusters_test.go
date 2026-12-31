@@ -1294,7 +1294,7 @@ var movedClusters = []struct {
 	// If-Match / key query parsers and their bounds, ReturnTo validation, online-status and document-navigation
 	// predicates, the caller permission rules, the state JSON projections, the HTML head-insertion runtime injector
 	// and the secret-content scanner moved from artifacts_state.go, artifacts_inject.go and artifacts_scan.go into
-	// hub/artifactrules, a library with no Host. artifacts_inject.go and artifacts_scan.go are deleted outright, so
+	// hub/artifacts/rules, a library with no Host. artifacts_inject.go and artifacts_scan.go are deleted outright, so
 	// their file prefixes are locked too. Lane H5 then moved the whole artifacts_bundle.go ingestion pipeline
 	// (MIME allowlist, credential/path hygiene, absolute-asset warnings, file/manifest validation, content digest,
 	// ZIP top-level unwrap and safe extraction) into the same package; artifacts_bundle.go is deleted and its prefix
@@ -1302,7 +1302,7 @@ var movedClusters = []struct {
 	// DTOs and routing, and calls the package through its exported entry points. The bundle pipeline now uses
 	// artifactrules.File directly (the root artifactFileInput record is gone); only the rate-limit ingress tests
 	// stay in artifacts_bundle_test.go.
-	{"hub", "hub/artifactrules", []string{"artifacts_inject", "artifacts_scan", "artifacts_bundle"}, []string{
+	{"hub", "hub/artifacts/rules", []string{"artifacts_inject", "artifacts_scan", "artifacts_bundle"}, []string{
 		"isArtifactPlatformPath", "artifactPublishingMethodAllowed", "artifactPublishingWriteRoute",
 		"artifactOwnerCookieName", "onlyArtifactOwnerCookie", "artifactOwnerSID", "setArtifactOwnerCookie",
 		"artifactOwnerCookie", "artifactOwnerDevCookie", "artifactStateHeader",

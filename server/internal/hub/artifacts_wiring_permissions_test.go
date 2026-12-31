@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
+	"github.com/nwverse/persona/server/internal/hub/artifacts/rules"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 )
 

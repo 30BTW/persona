@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/hub/artifactrules"
 	artifactapp "github.com/nwverse/persona/server/internal/hub/artifacts/app"
+	"github.com/nwverse/persona/server/internal/hub/artifacts/rules"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/publicpage"
 )

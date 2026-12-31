@@ -900,9 +900,9 @@ go server/internal/herdr core
 go server/internal/herdrcore core
 go server/internal/host core
 go server/internal/hub core
-go server/internal/hub/artifactrules core
 go server/internal/hub/artifacts core
 go server/internal/hub/artifacts/app core
+go server/internal/hub/artifacts/rules core
 go server/internal/hub/clientop core
 go server/internal/hub/clientop/clientoptest core
 go server/internal/hub/clientop/integration core

@@ -54,7 +54,7 @@ func TestPlacesThatSealAreKnown(t *testing.T) {
 		"internal/hub/peer_federation.go":                      2, // root federationPort SealKey adapter
 		"internal/hub/devices_service.go":                      1, // the hub's key: the computers' connector credentials
 		"internal/hub/previeworigin/previeworigin.go":          1, // the hub's HKDF-derived session key: self-contained preview session cookies, never stored
-		"internal/hub/artifacts_store.go":                      1, // the hub's key via HKDF ("persona/artifacts/link-seal/v1"): published_artifacts.token_sealed
+		"internal/hub/artifacts/artifacts_store.go":            1, // the hub's key via HKDF ("persona/artifacts/link-seal/v1"): published_artifacts.token_sealed
 		"internal/operations/dr/crypto.go":                     1, // offline PSDR0001 DR archive chunk encryption (AES-256-GCM), never stored in Postgres
 		"internal/hub/push_transport.go":                       1, // a phone's push key (pushcrypto)
 		"internal/pushcrypto/pushcrypto.go":                    1, // HPKE to a phone

@@ -3,7 +3,7 @@ package artifactrules_test
 import (
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	"github.com/nwverse/persona/server/internal/hub/artifacts/rules"
 )
 
 // Moved from hub/sharing_test.go (TestShareSourceKeyGroupsIPv6Prefix) in F-6p (#34788). The root forwarder calls
