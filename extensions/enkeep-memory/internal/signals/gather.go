@@ -144,7 +144,7 @@ func gather(ctx context.Context, o Options, day string, sd *side) (*gathered, er
 		now := o.now()
 		sharedBackoff := hubapi.HasItemsBackoff(o.Hub)
 		for _, s := range sessions {
-			if s.Updated.Before(g.Start) || !s.Started.Before(g.End) || (!s.Assistant && !o.Agents.Allows(s.Machine)) {
+			if s.Updated.Before(g.Start) || !s.Started.Before(g.End) || o.later[s.Ref()] || (!s.Assistant && !o.Agents.Allows(s.Machine)) {
 				continue
 			}
 			ref := sessionRef(s.Session)

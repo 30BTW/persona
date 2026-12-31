@@ -62,6 +62,8 @@ type Options struct {
 	// call to the model.
 	Frame   *Frame
 	OnFrame func(*Frame)
+
+	later map[string]bool // sessions whose first item is after the day, by Session.Ref (Run)
 }
 
 // unlocked runs fn through Options.Unlocked.
@@ -120,6 +122,13 @@ func Run(ctx context.Context, st *store.State, day string, o Options) (res *Resu
 		return nil, err
 	}
 	res = &Result{Hits: map[string]int{}}
+	// Sources skips these too. Copied here because gather runs with the store's lock released.
+	o.later = map[string]bool{}
+	for id, s := range st.SeenSessions {
+		if s != nil && day < s.First {
+			o.later[id] = true
+		}
+	}
 	var g *gathered
 	o.unlocked(func() { g, err = gather(ctx, o, day, sd) })
 	if err != nil {

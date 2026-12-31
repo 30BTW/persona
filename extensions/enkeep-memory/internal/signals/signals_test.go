@@ -339,6 +339,37 @@ func TestFoldedPageIncremental(t *testing.T) {
 	}
 }
 
+// A session known to start after the day is not read for it, and is read from the day it starts. The listing gives no
+// start here; a session nothing is known of yet is read.
+func TestLaterSessionNotRead(t *testing.T) {
+	const next = "2026-01-06"
+	h := &fakeHub{full: map[string][]hubapi.Item{
+		"today": items(0, [2]string{kUser, "x"}),
+		"new":   items(0, [2]string{kUser, "x"}),
+		"later": items(24*60, [2]string{kUser, "x"}),
+	}}
+	for id := range h.full {
+		h.sessions = append(h.sessions, hubapi.Session{Machine: "m1", ID: id, Updated: at(48 * 60)})
+	}
+	st := newState()
+	st.SeenSessions = map[string]*store.SeenSession{"m1/today": {First: day}, "m1/later": {First: next}}
+	o := opts(t, h, nil, st)
+	for d, want := range map[string][]string{day: {"new", "today"}, next: {"later", "new", "today"}} {
+		h.queries = nil
+		if _, err := Run(context.Background(), st, d, o); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, q := range h.queries {
+			got = append(got, q.Session)
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: read %v, want %v", d, got, want)
+		}
+	}
+}
+
 // One correction of the same issue in one session only is not an entry yet.
 func TestLedgerOneSessionIsNotEnough(t *testing.T) {
 	h := &fakeHub{full: map[string][]hubapi.Item{
