@@ -378,6 +378,7 @@ What these agents do not do here, and why:
 - Supervision (`report_to_supervisor`, done checks) reaches an agent Persona can send to. pi qualifies once its extension is in; cursor and agy qualify for a message through herdr, and nothing more.
 - **Enforced read-only tasks.** Codex can start a terminal with `--sandbox read-only`. For agy, the launch resolver
   checks the computer's advertised `enforce_readonly` support and requires the companion for enforced read-only dispatch.
+  Automatic and session reviews use the same check when they choose a reviewer, before they copy the worktree.
   The node refuses a request to enforce read-only in an agy pane before opening it (`readonly_unsupported`), even if
   the launcher accepts Plan. See `server/internal/assistant/models/launch_catalog.go` and `server/internal/node/control.go`.
   The CLI Plan option described above concerns a new pane's permission mode only.

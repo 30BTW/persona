@@ -268,8 +268,10 @@ type autoReviewHub struct {
 	mu              sync.Mutex
 	hello           assistant.Hello
 	sessions        map[string][]proto.Session
+	launchers       []proto.Launcher
 	transcript      map[string][]proto.Item
 	starts          []map[string]any
+	snapshots       int
 	sends           []recordedSend
 	logs            []string
 	startErr        error
@@ -353,7 +355,13 @@ func (h *autoReviewHub) DeviceCall(ctx context.Context, call assistant.DeviceCal
 				Hunks:  []proto.GitHunk{{OldStart: 1, NewStart: 1, Lines: []string{"+return nil"}}},
 			}},
 		})
+	case assistant.DeviceLaunchersList:
+		if h.launchers == nil {
+			return json.RawMessage(`{}`), nil
+		}
+		return json.Marshal(map[string]any{"launchers": h.launchers})
 	case "worktree.snapshot":
+		h.snapshots++
 		entered, release := h.snapshotEntered, h.releaseSnapshot
 		if entered != nil || release != nil {
 			h.snapshotEntered = nil

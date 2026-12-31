@@ -220,9 +220,6 @@ func ListReadonlyReviewers(
 	hidden []string,
 	scopeOK func(models.StoredLauncher) bool,
 ) []assistantwire.SessionReviewOption {
-	hasCompanion := slices.ContainsFunc(launchers, func(l assistantwire.ConfiguredLauncher) bool {
-		return cmp.Or(l.AgentType, l.Agent) == "agy" && (compat.Source(l.Source) == proto.HostAgy || l.BuiltinCompanion)
-	})
 	hasClaude := false
 	seen := map[string]bool{}
 	var out []assistantwire.SessionReviewOption
@@ -265,7 +262,7 @@ func ListReadonlyReviewers(
 				continue
 			}
 		case "agy":
-			if src != proto.HostAgy && !l.BuiltinCompanion && !(src == "persona" && hasCompanion) {
+			if !models.LauncherReadonlyCompatible(l) {
 				continue
 			}
 		default:

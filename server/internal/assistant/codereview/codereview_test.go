@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -188,8 +189,9 @@ func TestListReadonlyReviewers(t *testing.T) {
 	launchers := []assistantwire.ConfiguredLauncher{
 		{Launcher: proto.Launcher{Name: "claude", DisplayName: "Claude Code", Source: "builtin"}},
 		{Launcher: proto.Launcher{Name: "codex", Agent: "codex", Source: "zshrc"}},
-		{Launcher: proto.Launcher{Name: "agy", Agent: "agy", Source: proto.HostAgy, BuiltinCompanion: true}},
-		{Launcher: proto.Launcher{Name: "managed-agy", Agent: "agy", Source: "persona"}},
+		{Launcher: proto.Launcher{Name: "agy", Agent: "agy", Source: proto.HostAgy, BuiltinCompanion: true, EnforceReadonly: true}},
+		{Launcher: proto.Launcher{Name: "managed-agy", Agent: "agy", Source: "persona", EnforceReadonly: true}},
+		{Launcher: proto.Launcher{Name: "agy@work", Agent: "agy", Source: proto.AgyProfileSource, EnforceReadonly: true}},
 		{Launcher: proto.Launcher{Name: "paseo-agy", Agent: "agy", Source: "paseo", Assistant: true}},
 		{Launcher: proto.Launcher{Name: "agy-shell", Agent: "agy", Source: "zshrc"}},
 		{Launcher: proto.Launcher{Name: "omp", Agent: "omp", Source: "zshrc"}},
@@ -212,9 +214,19 @@ func TestListReadonlyReviewers(t *testing.T) {
 	for _, opt := range got {
 		names = append(names, opt.Launcher)
 	}
-	want := []string{"claude", "codex", "agy", "managed-agy", "msg-gw"}
+	want := []string{"claude", "codex", "agy", "managed-agy", "agy@work", "msg-gw"}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("ListReadonlyReviewers = %v, want %v (%+v)", names, want, got)
+	}
+
+	unsandboxed := slices.Clone(launchers)
+	for i := range unsandboxed {
+		unsandboxed[i].EnforceReadonly = false
+	}
+	for _, opt := range codereview.ListReadonlyReviewers(unsandboxed, stored, nil, nil) {
+		if opt.Agent == "agy" {
+			t.Fatalf("listed %q, which this machine cannot hold read-only", opt.Launcher)
+		}
 	}
 
 	// Machine without a non-runtime Claude installation must not list managed Messages API providers.

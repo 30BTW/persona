@@ -394,6 +394,7 @@ func (s *Component) startSessionReview(w http.ResponseWriter, r *http.Request) {
 		Caller:             assistantwire.LaunchCallerInput{Ceiling: "readonly", ParentMachine: machine, ParentSession: c.SessionID, Outbound: "denied"},
 		SkipModelDefaults:  true,
 		KeepLegacyDefaults: true,
+		FailClosedReadonly: true,
 		OutAgent:           &startAgent,
 	})
 	rcancel()

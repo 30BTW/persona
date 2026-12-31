@@ -263,8 +263,8 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 					Machine: run.MachineID, Workdir: repoRoot, Launcher: cand.Launcher,
 					Model: cand.Model, Effort: cand.Effort, Capability: "readonly", ReadonlyWork: true, Todo: todoID,
 				},
-				DraftFn: launchadapt.DraftFromAutoReview, Caller: assistantwire.LaunchCallerInput{Ceiling: "readonly", Outbound: "denied"},
-				SkipModelDefaults: cand.Launcher != "", KeepLegacyDefaults: true, OutAgent: &startAgent,
+				DraftFn: launchadapt.DraftFromAutoReview, EntryPoint: "auto_review", Caller: assistantwire.LaunchCallerInput{Ceiling: "readonly", Outbound: "denied"},
+				SkipModelDefaults: cand.Launcher != "", KeepLegacyDefaults: true, FailClosedReadonly: true, OutAgent: &startAgent,
 			})
 			return res, startAgent, rerr
 		})
