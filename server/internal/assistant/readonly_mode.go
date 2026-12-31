@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const readonlyModeKey = "assistant.readonly_mode"
@@ -37,5 +38,13 @@ func (s *Service) setReadonlyMode(ctx context.Context, raw json.RawMessage) (*ow
 	if assign == nil {
 		return &ownChange{summary: change.Summary()}, nil
 	}
-	return &ownChange{batchProfile: &reversibleSetting{assign: assign}, cardText: change.CardText(), apply: change.ApplyFunc()}, nil
+	// Relaxing the enforced read-only ceiling to prompt-only is an owner-only boundary change: neither the
+	// assistant in an autonomous turn nor an external-content turn may make it on the owner's behalf. The same
+	// class travels through the single and batch cards, which take the highest class across items.
+	return &ownChange{
+		batchProfile:  &reversibleSetting{assign: assign},
+		cardText:      change.CardText(),
+		apply:         change.ApplyFunc(),
+		decisionClass: proto.DecisionInPerson,
+	}, nil
 }

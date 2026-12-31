@@ -6,17 +6,24 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -287,8 +294,9 @@ func TestReadonlyModeToolConfirmation(t *testing.T) {
 			go func() { done <- tool(`{"action":"set","key":"assistant.readonly_mode","value":"prompt"}`) }()
 			card := awaitBatchCard(t, f.batchTestHub)
 			if readReadonlyMode(t, s, "assistant") != permissions.ReadonlySandbox || !strings.Contains(card.Summary, permissions.ReadonlyPrompt) ||
-				!strings.Contains(card.Summary, permissions.ReadonlySandbox) || card.ToolName != "persona_settings" {
-				t.Fatalf("changed before approval, or missing warning: %+v", card)
+				!strings.Contains(card.Summary, permissions.ReadonlySandbox) || card.ToolName != "persona_settings" ||
+				card.DecisionClass != proto.DecisionInPerson {
+				t.Fatalf("changed before approval, or missing owner-only class/warning: %+v", card)
 			}
 			raw, _ := json.Marshal(tc.answer)
 			if _, err := s.Action(ctx, assistant.Action{Op: "answer", InteractionID: card.ID, Answer: raw}); err != nil {
@@ -304,6 +312,195 @@ func TestReadonlyModeToolConfirmation(t *testing.T) {
 			}
 			if r := tool(`{"action":"get","key":"assistant.readonly_mode"}`); r.IsError || r.Content[0].Text != tc.want {
 				t.Fatalf("confirmed setting = %+v, want %q", r, tc.want)
+			}
+		})
+	}
+}
+
+// Relaxing the read-only ceiling is owner-only: autonomous/outside turns and mixed batches keep the card; an
+// assistant allow never applies, and the owner's yes/no applies or declines the whole batch.
+func TestReadonlyModeOwnerApprovalInAutonomousAndOutsideTurns(t *testing.T) {
+	const single = `{"action":"set","key":"assistant.readonly_mode","value":"prompt"}`
+	const mixedBatch = `{"action":"batch","changes":[
+		{"action":"set","key":"assistant.readonly_mode","value":"prompt"},
+		{"action":"set","key":"assistant.task_lessons","value":false}]}`
+	for _, tc := range []struct {
+		name    string
+		outside bool
+		args    string
+	}{
+		{"autonomous clean turn single", false, single},
+		{"autonomous clean turn mixed batch", false, mixedBatch},
+		{"outside content turn single", true, single},
+		{"outside content turn mixed batch", true, mixedBatch},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, svc, hub := autonomousTurn(t, tc.outside)
+			before := toolText(callSettingsTool(ctx, svc, "main-1", map[string]string{"action": "get", "key": "assistant.readonly_mode"}))
+			done := make(chan proto.ToolResult, 1)
+			go func() {
+				done <- svc.Tool(ctx, assistant.ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "main-1", Arguments: json.RawMessage(tc.args)})
+			}()
+			var card proto.Interaction
+			select {
+			case card = <-hub.cards:
+			case res := <-done:
+				t.Fatalf("read-only mode change ran cardlessly: %s", toolText(res))
+			case <-ctx.Done():
+				t.Fatal("timed out waiting for the owner card")
+			}
+			if card.DecisionClass != proto.DecisionInPerson {
+				t.Fatalf("card class = %q, want %q", card.DecisionClass, proto.DecisionInPerson)
+			}
+			// An assistant-attributed allow is not the owner's approval.
+			yes := true
+			raw, _ := json.Marshal(proto.Resolution{Allow: &yes, AnsweredBy: proto.AnsweredByAssistant})
+			if _, err := svc.Action(ctx, assistant.Action{Op: "answer", InteractionID: card.ID, Answer: raw}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("settings tool did not return after the assistant answer")
+			}
+			if after := toolText(callSettingsTool(ctx, svc, "main-1", map[string]string{"action": "get", "key": "assistant.readonly_mode"})); after != before {
+				t.Fatalf("assistant answer changed read-only mode: %q -> %q", before, after)
+			}
+		})
+	}
+
+	// The owner's yes/no applies or declines the mixed batch.
+	for _, allow := range []bool{true, false} {
+		t.Run(map[bool]string{true: "owner yes", false: "owner no"}[allow], func(t *testing.T) {
+			ctx, svc, hub := autonomousTurn(t, false)
+			done := make(chan proto.ToolResult, 1)
+			go func() {
+				done <- svc.Tool(ctx, assistant.ToolCall{Name: "persona_settings", MachineID: "server", SessionID: "main-1",
+					Arguments: json.RawMessage(mixedBatch)})
+			}()
+			var card proto.Interaction
+			select {
+			case card = <-hub.cards:
+			case res := <-done:
+				t.Fatalf("batch ran without a card: %s", toolText(res))
+			case <-ctx.Done():
+				t.Fatal("timed out waiting for batch card")
+			}
+			if card.DecisionClass != proto.DecisionInPerson {
+				t.Fatalf("batch class = %q, want in_person", card.DecisionClass)
+			}
+			raw, _ := json.Marshal(proto.Resolution{Allow: &allow})
+			if _, err := svc.Action(ctx, assistant.Action{Op: "answer", InteractionID: card.ID, Answer: raw}); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case res := <-done:
+				if res.IsError {
+					t.Fatalf("batch result: %+v", res)
+				}
+			case <-ctx.Done():
+				t.Fatal("batch did not return")
+			}
+			wantMode, wantLessons := permissions.ReadonlySandbox, "true"
+			if allow {
+				wantMode, wantLessons = permissions.ReadonlyPrompt, "false"
+			}
+			if got := toolText(callSettingsTool(ctx, svc, "main-1", map[string]string{"action": "get", "key": "assistant.readonly_mode"})); got != wantMode {
+				t.Fatalf("readonly_mode = %q, want %q", got, wantMode)
+			}
+			if got := toolText(callSettingsTool(ctx, svc, "main-1", map[string]string{"action": "get", "key": "assistant.task_lessons"})); got != wantLessons {
+				t.Fatalf("task_lessons = %q, want %q", got, wantLessons)
+			}
+		})
+	}
+}
+
+// Restart keeps the class in the persisted interaction; the owner applies it, an assistant answer never does.
+func TestReadonlyModeOwnerApprovalRestartPostgres(t *testing.T) {
+	if os.Getenv(dbtest.Env) == "" {
+		t.Skip("requires " + dbtest.Env)
+	}
+	for _, tc := range []struct {
+		name      string
+		args      string
+		assistant bool
+	}{
+		{"single owner", `{"action":"set","key":"assistant.readonly_mode","value":"prompt"}`, false},
+		{"mixed batch owner", `{"action":"batch","changes":[
+			{"action":"set","key":"assistant.readonly_mode","value":"prompt"},
+			{"action":"set","key":"assistant.task_lessons","value":false}]}`, false},
+		{"single assistant answer", `{"action":"set","key":"assistant.readonly_mode","value":"prompt"}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			url := pooltest.Migrated(t, db.ManagerSet, true)
+			first, _, _ := pooltest.OpenObserved(t, url)
+			initial := repositorystore.New(first)
+			if err := initial.PutSetting(ctx, settings.ProfileKey, map[string]any{
+				"main": "conv1", "machine_id": "server",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			old, oldHub := newMenuManager(t, initial, false)
+			wait, cancel := context.WithCancel(ctx)
+			defer cancel()
+			done := make(chan proto.ToolResult, 1)
+			go func() { done <- callSettingsTool(wait, old, "conv1", json.RawMessage(tc.args)) }()
+			card := awaitBatchCard(t, oldHub.batchTestHub)
+
+			// Lose the old pool and waiter, as a restart would.
+			first.Close()
+			cancel()
+			<-done
+
+			second, observer, _ := pooltest.OpenObserved(t, url)
+			store := repositorystore.New(second)
+			restarted, _ := newMenuManager(t, store, true)
+			restarted.FleetUp(ctx)
+
+			// The stored class survived; the storage format is unchanged.
+			var payload []byte
+			if !pollGuidedUntil(5*time.Second, func() bool {
+				return observer.QueryRow(ctx, "SELECT payload FROM interactions WHERE id=$1", card.ID).Scan(&payload) == nil
+			}) {
+				t.Fatalf("interaction %s was not persisted", card.ID)
+			}
+			var stored proto.Interaction
+			if err := json.Unmarshal(payload, &stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored.DecisionClass != proto.DecisionInPerson {
+				t.Fatalf("restored class = %q, want in_person", stored.DecisionClass)
+			}
+			if got := toolText(callSettingsTool(ctx, restarted, "conv1", map[string]string{"action": "get", "key": "assistant.readonly_mode"})); got != permissions.ReadonlySandbox {
+				t.Fatalf("mode changed before the owner answered after restart: %q", got)
+			}
+
+			wantState := db.PreparedApprovalCompleted
+			if tc.assistant {
+				// The action records, but an assistant allow does not apply; the row ends cancelled.
+				yes := true
+				raw, _ := json.Marshal(proto.Resolution{Allow: &yes, AnsweredBy: proto.AnsweredByAssistant})
+				if _, err := restarted.Action(ctx, assistant.Action{Op: "answer", InteractionID: card.ID, Answer: raw}); err != nil {
+					t.Fatalf("assistant answer: %v", err)
+				}
+				if got := toolText(callSettingsTool(ctx, restarted, "conv1", map[string]string{"action": "get", "key": "assistant.readonly_mode"})); got != permissions.ReadonlySandbox {
+					t.Fatalf("assistant answer after restart changed mode to %q", got)
+				}
+				wantState = db.PreparedApprovalCancelled
+			} else {
+				// The owner applies it exactly once.
+				answerCard(t, ctx, restarted, card.ID, true)
+				if _, err := restarted.Action(ctx, assistant.Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":true}`)}); err == nil {
+					t.Fatal("duplicate owner approval succeeded")
+				}
+				if got := toolText(callSettingsTool(ctx, restarted, "conv1", map[string]string{"action": "get", "key": "assistant.readonly_mode"})); got != permissions.ReadonlyPrompt {
+					t.Fatalf("owner approval after restart did not apply: %q", got)
+				}
+			}
+			state, _, _, _, _, err := store.GetPreparedApproval(ctx, card.ID)
+			if err != nil || state != wantState {
+				t.Fatalf("prepared approval state=%q err=%v, want %q", state, err, wantState)
 			}
 		})
 	}
@@ -381,6 +578,93 @@ func TestReadonlyModeManagersKeepIndependentSettings(t *testing.T) {
 			if got := readReadonlyMode(t, s, id); got != want {
 				t.Fatalf("pass %d manager %s: %q, want %q", pass, id, got, want)
 			}
+		}
+	}
+}
+
+// Read-only tasks keep protection at launch and on resume; the card relaxes only future policy, not an existing ceiling.
+func TestReadonlyTaskLaunchAndResumeKeepProtection(t *testing.T) {
+	for _, launcher := range []string{"claude", "codex"} {
+		for _, mode := range []string{permissions.ReadonlyPrompt, permissions.ReadonlySandbox} {
+			t.Run(launcher+"/"+mode, func(t *testing.T) {
+				ctx := t.Context()
+				st := &standingHoldMemStore{fleetTestStore: newFleetTestStore()}
+				if err := st.PutSetting(ctx, settings.ProfileKey, assistant.Settings{
+					Main: "main-1", MachineID: "server",
+					Permissions: savedtest.With(permissions.Settings{}, "readonly_mode", mode),
+				}); err != nil {
+					t.Fatal(err)
+				}
+				seedGuidedOwner(t, st, "main-1")
+				hub := newGuidedPgHub()
+				var startMu sync.Mutex
+				var starts []map[string]any
+				hub.onSessionStart = func(machine string, raw json.RawMessage) (json.RawMessage, error, bool) {
+					var p map[string]any
+					_ = json.Unmarshal(raw, &p)
+					startMu.Lock()
+					starts = append(starts, p)
+					startMu.Unlock()
+					hub.mu.Lock()
+					hub.sessions[machine] = []proto.Session{{
+						SessionID: "agent-1", MachineID: machine, Cwd: "/code/app", Launcher: launcher,
+						Status:       proto.StatusOffline,
+						Capabilities: &proto.SessionCapabilities{Send: false, StopCause: proto.StopUnknown},
+					}}
+					hub.mu.Unlock()
+					return json.RawMessage(`{"session":{"session_id":"agent-1","machine_id":"box","status":"working"}}`), nil, true
+				}
+				startCount := func() int { startMu.Lock(); defer startMu.Unlock(); return len(starts) }
+				svc := newStandingHoldMemService(t, st, &standingHoldBroadcastHub{guidedPgHub: hub})
+				if _, text := callTaskPlan(t, svc, "main-1", map[string]any{
+					"title": "RO", "prompt": "read only", "machine": "box", "cwd": "/code/app",
+					"launcher": launcher, "readonly": true, "goal": "learn", "done_when": []string{"x"},
+				}); strings.Contains(text, "needs the owner") || strings.Contains(text, "error") {
+					t.Fatalf("task plan did not start: %s", text)
+				}
+				if !pollGuidedUntil(5*time.Second, func() bool { return startCount() == 1 }) {
+					t.Fatal("task did not start")
+				}
+				// Sandbox keeps the hard guard; prompt uses instructions alone.
+				wantEnforced := mode == permissions.ReadonlySandbox
+				startMu.Lock()
+				first := starts[0]
+				startMu.Unlock()
+				flag, sent := first["enforce_readonly"]
+				if sent != wantEnforced || sent && flag != true {
+					t.Fatalf("enforce_readonly=%v present=%v, want %v", flag, sent, wantEnforced)
+				}
+				wantMode := map[string]string{"claude": proto.ModeBypass, "codex": "default"}[launcher]
+				if launcher == "codex" && mode == permissions.ReadonlySandbox {
+					wantMode = proto.ModePlan
+				}
+				if got := first["permission_mode"]; got != wantMode {
+					t.Fatalf("launch permission_mode=%v, want %s", got, wantMode)
+				}
+				// Resume reuses the ceiling and must not claim the guard away.
+				raw, _ := json.Marshal(map[string]any{
+					"machine": "box", "session_id": "agent-1", "text": "continue",
+					"resume": true, "resume_why": "keep the task context",
+				})
+				if res := svc.Tool(ctx, assistant.ToolCall{Name: "agent_send", MachineID: "server", SessionID: "main-1", Arguments: raw}); res.IsError {
+					t.Fatalf("resume: %s", toolText(res))
+				}
+				if !pollGuidedUntil(5*time.Second, func() bool { return startCount() == 2 }) {
+					startMu.Lock()
+					got := starts
+					startMu.Unlock()
+					t.Fatalf("resume did not start: %v", got)
+				}
+				startMu.Lock()
+				second := starts[1]
+				startMu.Unlock()
+				if second["resume_session_id"] != "agent-1" {
+					t.Fatalf("resume params=%v", second)
+				}
+				if flag, sent := second["enforce_readonly"]; sent && flag == true {
+					t.Fatalf("resume must not claim the guard away: %v", second)
+				}
+			})
 		}
 	}
 }

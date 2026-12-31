@@ -305,7 +305,7 @@ func TestPersonaSettingsBatchMultiKeyAndMixedTrustAtomicApply(t *testing.T) {
 	}()
 
 	card := awaitBatchCard(t, hub)
-	if card.ToolName != "persona_settings" || card.DecisionClass != proto.DecisionDirection {
+	if card.ToolName != "persona_settings" || card.DecisionClass != proto.DecisionInPerson {
 		t.Fatalf("unexpected card metadata: tool=%q class=%q", card.ToolName, card.DecisionClass)
 	}
 	for _, want := range []string{
@@ -585,7 +585,7 @@ func TestPersonaSettingsBatchSecurityBoundariesAndLocales(t *testing.T) {
 	go func() {
 		done <- callSettingsTool(ctx, s, "c1", map[string]any{
 			"changes": []map[string]any{
-				{"action": "set", "key": "assistant.readonly_mode", "value": "prompt"},
+				{"action": "set", "key": "assistant.max_rework_rounds", "value": 3},
 				{"action": "set", "key": "assistant.recording_audio_days", "value": 7},
 			},
 		})
