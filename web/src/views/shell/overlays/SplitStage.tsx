@@ -61,13 +61,12 @@ import {
 } from "../../../lib/split-stage";
 import {
   endSplitDrag,
-  hasSplitDragData,
-  readSplitDragPayload,
   startSplitDrag,
   useActiveSplitDrag,
   useSplitDragPointer,
   type SplitDragPayload,
 } from "../../../lib/split-drag";
+import { hasSplitDragData, readSplitDragPayload } from "../../../lib/split-drop";
 import { getSession, getState, useStore } from "../../../lib/store";
 import type { Machine, Session } from "../../../lib/types";
 import { useFixedPlacements } from "../../../lib/ui-placements-fixed";

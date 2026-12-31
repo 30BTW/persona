@@ -448,6 +448,7 @@
   "lib-inbox-events.state_waiting",
   "lib-inbox-events.todo_added",
   "lib-inbox.doc_",
+  "lib-inbox.done_failed",
   "lib-inbox.kind_mail",
   "lib-inbox.lark",
   "lib-inbox.refresh_failed",

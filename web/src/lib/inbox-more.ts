@@ -14,9 +14,9 @@ import type { InboxStoredSources } from "./inbox-sources-wire";
 import { itemHeaders, sameManager, stampedHeaders } from "./manager-choice";
 import type { OutboxImage } from "./outbox";
 import {
-  beginList, droppedChanges, endList, historyNext, inboxLookupKey, isDone, itemKey, keepSameItems, keepStamp, listed,
-  patchItem, patchItems, pendingDone, pendingHandoffs, putMark, readCredentialOwner, reloadInbox, replyHintsAfterRead,
-  routesAsked, sameItem, set, settleMark, STALE_ACTION_DAYS, state, storedItem, uncertainReplyKey, undoMarks,
+  beginList, droppedChanges, endList, historyNext, inboxLookupKey, isDone, itemKey, keepSameItems,
+  pendingDone, pendingHandoffs, putMark, readCredentialOwner, reloadInbox, replyHintsAfterRead,
+  routesAsked, sameItem, set, settleMark, STALE_ACTION_DAYS, state, uncertainReplyKey,
   unsentReplies, withPending, type DocRow, type DocStatus, type DoneCursor, type DoneMark, type DraftAgentOptions,
   type InboxHandoff, type InboxItem, type InboxMuteOption, type InboxState, type InboxTriage,
 } from "./inbox";
@@ -351,6 +351,47 @@ export function loadRoutedItem(id: string, manager: string | undefined): Promise
     .finally(() => { if (owner === readCredentialOwner()) set({ routing: state.routing.filter((x) => x !== key) }); });
   routesAsked.set(key, read);
   return read;
+}
+
+function patchItems(fn: (it: InboxItem) => InboxItem) {
+  set({ items: state.items.map(fn), history: state.history.map(fn) });
+}
+
+function patchItem(ref: { id: string; manager?: string }, fn: (it: InboxItem) => InboxItem) {
+  patchItems((it) => sameItem(it, ref) ? fn(it) : it);
+}
+
+/** The list's copy of an item (by id and manager), if it has it. */
+function listed(ref: { id: string; manager?: string }): InboxItem | undefined {
+  return state.items.find((x) => sameItem(x, ref));
+}
+
+function storedItem(ref: { id: string; manager?: string }): InboxItem | undefined {
+  return listed(ref) ?? state.history.find((x) => sameItem(x, ref));
+}
+
+/** The hub's copy of an item in place of the one shown. An answer about one item comes from its manager alone, which
+ *  doesn't stamp it (the merged list does): it keeps the stamp it had, so its group and its next requests stay its own. */
+function keepStamp(fresh: InboxItem, before: InboxItem): InboxItem {
+  return fresh.manager || !before.manager ? fresh : { ...fresh, manager: before.manager };
+}
+
+/** Whether an item has a mark whose request is still out. */
+function markOut(id: string): boolean {
+  const e = pendingDone.get(id);
+  return !!e && e.tookAt === undefined;
+}
+
+/** Marks that did not go through: the current copies (maybe fresher than when they were marked) take
+ * back the done state they had (and the reason, for a mark that set one), except those with a newer mark still out. */
+function undoMarks(was: Map<string, DoneMark>, withReason = false) {
+  patchItems((it) => {
+    const k = inboxLookupKey(it);
+    const w = was.get(k);
+    if (!w || markOut(k)) return it;
+    const back = { ...it, done_at: w.done_at, done_by: w.done_by };
+    return withReason ? { ...back, reason: w.reason } : back;
+  });
 }
 
 /** Internal bridge for lazy Inbox-page writes in lib/inbox-writes.ts. */

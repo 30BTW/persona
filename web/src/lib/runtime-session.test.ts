@@ -993,6 +993,32 @@ describe("chat switching and paced timer cleanup", () => {
 });
 
 describe("unlisted historical agy sessions and in-flight list hints", () => {
+  it.each([
+    { count: 64, revision: "r32", gap: false, reads: 1 },
+    { count: 64, revision: "r64", gap: false, reads: 1 },
+    { count: 65, revision: "r32", gap: false, reads: 2 },
+    { count: 2, revision: "r0", gap: true, reads: 2 },
+    { count: 2, revision: "unknown", gap: false, reads: 2 },
+  ])("reconciles a listed session against a bounded chain of unrelated hints %o", async ({ count, revision, gap, reads }) => {
+    const first = deferred<ReturnType<typeof page>>();
+    vi.mocked(api).mockReturnValueOnce(first.promise);
+    const model = loader();
+    const loading = model.load();
+    await tick();
+    for (let i = 0; i < count; i++) {
+      model.hint({ since: gap && i === 1 ? "gap" : `r${i}`, revision: `r${i + 1}`, changed: [["demo", "other"]] });
+    }
+    first.resolve({ ...page(), revision });
+    await loading;
+    if (reads === 1) {
+      model.hint({ since: `r${count}`, revision: "next", changed: [] });
+      await tick();
+      expect(states.at(-1)?.snapshot?.revision).toBe(revision);
+    }
+    expect(api).toHaveBeenCalledTimes(reads);
+    expect(commit).toHaveBeenLastCalledWith(row());
+  });
+
   it("commits a slow unlisted agy /info row and stops polling even when unrelated sessions_list hints arrive in flight", async () => {
     vi.useFakeTimers();
     const sid = "agy-11111111-2222-4333-8444-555555555555";

@@ -2873,6 +2873,10 @@ their namespaces were listed whole. The functions that read them moved to files 
 What waits for such a chunk must not offer the wrong thing meanwhile: the error card holds its Retry back until
 it knows the fix. A further divider of 2.4 KB freed 39 B, as its lazy frame costs as much, so it stayed.
 
+Catalog entries match prefixes. The first screen's `lib-inbox.undo` entry also covers `lib-inbox.undone_failed`,
+which a single-item action can read before the full catalog arrives (#51337). Check both directions of the
+action with the rest of the catalog held back, then release it and check the bulk action.
+
 ## A missing field can be an answer, not a gap (#50607)
 
 Cards had a chain of stand-ins for an empty or generic title: direction, session row, to-do, folder. For a bot's card the

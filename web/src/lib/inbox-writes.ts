@@ -7,14 +7,13 @@ import { statusOf } from "./inbox-suggestion";
 import { itemHeaders, otherManager, stampedHeaders } from "./manager-choice";
 import {
   BULK_BATCH,
-  bulkMessage,
-  setAllDone as applyDone,
-  type BulkOutcome,
   droppedChanges,
   inboxLookupKey,
+  isDone,
   itemKey,
   readCredentialOwner,
   reloadInbox,
+  setAllDone as applyDone,
   type BulkAction,
   type BulkResult,
   unsentReplies,
@@ -38,8 +37,6 @@ import {
   muteCovers,
   replaceItem,
 } from "./inbox-more";
-
-export { bulkMessage };
 
 async function bulkOne(action: BulkAction, targets: InboxItem[], manager: string | undefined, owner: string): Promise<BulkResult> {
   const items = targets.map((it) => ({ id: it.id, version: it.version }));
@@ -99,8 +96,68 @@ async function bulkRequest(action: BulkAction, targets: InboxItem[]): Promise<Bu
   return { result, failed };
 }
 
+/** The toast after a bulk request. */
+export function bulkMessage(action: BulkAction | boolean, r: BulkResult): string {
+  const a: BulkAction = action === true ? "done" : action === false ? "reopen" : action;
+  const moved = r.changed.length;
+  const fresh = r.skipped.filter((s) => s.reason === "changed").length;
+  const head = !moved
+    ? t(a === "reopen" ? "lib-inbox.bulk_undone_none" : "lib-inbox.bulk_done_none")
+    : t(a === "reopen" ? "lib-inbox.bulk_undone" : a === "dismiss" ? "lib-inbox.bulk_cleaned" : "lib-inbox.bulk_done", { count: moved });
+  return fresh ? t("lib-inbox.bulk_fresh", { head, count: fresh }) : head;
+}
+
+type BulkOutcome = { result: BulkResult; failed: { items: InboxItem[]; error: unknown }[] };
+
+function bulkTargets(items: InboxItem[], done: boolean, undoable: boolean) {
+  const { listed } = inboxWriteBridge;
+  const seen = new Set<string>();
+  return items
+    .map((it) => listed(it) ?? (!done && !undoable ? it : undefined))
+    .filter((it): it is InboxItem => !!it && isDone(it) !== done && !seen.has(itemKey(it)) && !!seen.add(itemKey(it)));
+}
+
+async function applyBulk(a: BulkAction, targets: InboxItem[]) {
+  const { putMark, patchItems, settleMark, keepStamp, set, withPending, undoMarks } = inboxWriteBridge;
+  const owner = readCredentialOwner();
+  const done = a !== "reopen";
+  const before = new Map(targets.map((it) => [inboxLookupKey(it), it]));
+  const now = new Date().toISOString();
+  const by = a === "dismiss" ? "dismissed" : "user";
+  const mark: DoneMark = { done_at: done ? now : null, done_by: done ? by : null };
+  for (const key of before.keys()) putMark(key, mark);
+  patchItems((it) => before.has(inboxLookupKey(it)) ? { ...it, ...mark } : it);
+  try {
+    const { result: r, failed } = await bulkRequest(a, targets);
+    if (owner !== readCredentialOwner()) return;
+    const lost = new Set(failed.flatMap((f) => f.items.map(inboxLookupKey)));
+    const left = new Set([...(r.skipped ?? []).map(inboxLookupKey), ...lost]);
+    const fresh = new Map((r.changed ?? []).map((it) => [inboxLookupKey(it), it]));
+    before.forEach((_, key) => settleMark(key, mark, !left.has(key), fresh.get(key)));
+    const replace = (it: InboxItem) => {
+      const updated = fresh.get(inboxLookupKey(it));
+      return updated ? keepStamp(updated, it) : it;
+    };
+    const state = getInbox();
+    set({ items: withPending(state.items.map(replace)), history: withPending(state.history.map(replace)) });
+    if (left.size) undoMarks(new Map([...before].filter(([key]) => left.has(key))));
+    if ((r.skipped ?? []).some((s) => s.reason === "changed")) void reloadInbox();
+    const head = bulkMessage(a, r);
+    const message = failed.length ? t("lib-inbox.bulk_partly", { head, count: lost.size, error: errorText(failed[0].error) }) : head;
+    return { moved: r.changed ?? [], failed: failed.length > 0, message };
+  } catch (e) {
+    if (owner !== readCredentialOwner()) return;
+    before.forEach((_, key) => settleMark(key, mark, false));
+    undoMarks(before);
+    toast(t(!done ? "lib-inbox.undone_failed" : a === "dismiss" ? "lib-inbox.clean_failed" : "lib-inbox.done_failed", { error: errorText(e) }), "error");
+  }
+}
+
+const bulkWrite = { targets: bulkTargets, apply: applyBulk };
+
+/** Clean up all (the view's open items), Mark all as seen / Clear all (a section), and their Undo. */
 export function setAllDone(items: InboxItem[], action: BulkAction | boolean, undoable = true): Promise<void> {
-  return applyDone(items, action, bulkRequest, undoable);
+  return applyDone(items, action, bulkWrite, undoable);
 }
 
 export async function retryFailedItems(targets: InboxItem[]): Promise<void> {

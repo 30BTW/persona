@@ -641,29 +641,6 @@ function set(patch: Partial<InboxState>) {
   listeners.forEach((l) => l());
 }
 
-function patchItems(fn: (it: InboxItem) => InboxItem) {
-  set({ items: state.items.map(fn), history: state.history.map(fn) });
-}
-
-function patchItem(ref: { id: string; manager?: string }, fn: (it: InboxItem) => InboxItem) {
-  patchItems((it) => sameItem(it, ref) ? fn(it) : it);
-}
-
-/** The list's copy of an item (by id and manager), if it has it. */
-function listed(ref: { id: string; manager?: string }): InboxItem | undefined {
-  return state.items.find((x) => sameItem(x, ref));
-}
-
-function storedItem(ref: { id: string; manager?: string }): InboxItem | undefined {
-  return listed(ref) ?? state.history.find((x) => sameItem(x, ref));
-}
-
-/** The hub's copy of an item in place of the one shown. An answer about one item comes from its manager alone, which
- *  doesn't stamp it (the merged list does): it keeps the stamp it had, so its group and its next requests stay its own. */
-function keepStamp(fresh: InboxItem, before: InboxItem): InboxItem {
-  return fresh.manager || !before.manager ? fresh : { ...fresh, manager: before.manager };
-}
-
 /** A done / open mark still being sent: what the item shows until the hub answers. A mute's mark also carries its
  * reason ("Muted: <name>"). */
 export type DoneMark = Pick<InboxItem, "done_at" | "done_by" | "reason">;
@@ -696,12 +673,6 @@ function pruneMarks() {
   }
 }
 
-/** Whether an item has a mark whose request is still out. */
-function markOut(id: string): boolean {
-  const e = pendingDone.get(id);
-  return !!e && e.tookAt === undefined;
-}
-
 /** Lays the marks over a list from the hub. Without a request number (an answer that came after the hub took the
  * marks) only the marks still out are laid. */
 function withPending(items: InboxItem[], seq?: number): InboxItem[] {
@@ -730,18 +701,6 @@ function settleMark(key: string, mark: DoneMark, taken: boolean, hub?: InboxItem
     if (hub) e.mark = { done_at: hub.done_at, done_by: hub.done_by };
   } else pendingDone.delete(key);
   pruneMarks();
-}
-
-/** Marks that did not go through: the current copies (maybe fresher than when they were marked) take
- * back the done state they had (and the reason, for a mark that set one), except those with a newer mark still out. */
-function undoMarks(was: Map<string, DoneMark>, withReason = false) {
-  patchItems((it) => {
-    const k = inboxLookupKey(it);
-    const w = was.get(k);
-    if (!w || markOut(k)) return it;
-    const back = { ...it, done_at: w.done_at, done_by: w.done_by };
-    return withReason ? { ...back, reason: w.reason } : back;
-  });
 }
 
 let stopWatching: (() => void) | undefined;
@@ -1074,59 +1033,23 @@ subscribeOwner((owner) => {
   resetInboxState();
 });
 
-/** The toast after a bulk request. */
-export function bulkMessage(action: BulkAction | boolean, r: BulkResult): string {
-  const a: BulkAction = action === true ? "done" : action === false ? "reopen" : action;
-  const moved = r.changed.length;
-  const fresh = r.skipped.filter((s) => s.reason === "changed").length;
-  const head = !moved
-    ? t(a === "reopen" ? "lib-inbox.bulk_undone_none" : "lib-inbox.bulk_done_none")
-    : t(a === "reopen" ? "lib-inbox.bulk_undone" : a === "dismiss" ? "lib-inbox.bulk_cleaned" : "lib-inbox.bulk_done", { count: moved });
-  return fresh ? t("lib-inbox.bulk_fresh", { head, count: fresh }) : head;
-}
+/** The Inbox page loads the write and result messages. Keep Undo here with the same owner and target checks. */
+type BulkWrite = {
+  targets: (items: InboxItem[], done: boolean, undoable: boolean) => InboxItem[];
+  apply: (action: BulkAction, targets: InboxItem[]) => Promise<{ moved: InboxItem[]; message: string; failed: boolean } | undefined>;
+};
 
-export type BulkOutcome = { result: BulkResult; failed: { items: InboxItem[]; error: unknown }[] };
-
-/** Clean up all (the view's open items), Mark all as seen / Clear all (a section), and their Undo. */
-export async function setAllDone(items: InboxItem[], action: BulkAction | boolean, bulkRequest: (action: BulkAction, targets: InboxItem[]) => Promise<BulkOutcome>, undoable = true): Promise<void> {
+export async function setAllDone(items: InboxItem[], action: BulkAction | boolean, write: BulkWrite, undoable = true): Promise<void> {
   const owner = readCredentialOwner();
-  const a: BulkAction = action === true ? "done" : action === false ? "reopen" : action;
+  const a = action === true ? "done" : action === false ? "reopen" : action;
   const done = a !== "reopen";
-  const seen = new Set<string>();
-  const targets = items
-    .map((it) => listed(it) ?? (!done && !undoable ? it : undefined))
-    .filter((it): it is InboxItem => !!it && isDone(it) !== done && !seen.has(itemKey(it)) && !!seen.add(itemKey(it)));
+  const targets = write.targets(items, done, undoable);
   if (!targets.length) return;
-  const before = new Map(targets.map((it) => [inboxLookupKey(it), it]));
-  const now = new Date().toISOString();
-  const by = a === "dismiss" ? "dismissed" : "user";
-  const mark: DoneMark = { done_at: done ? now : null, done_by: done ? by : null };
-  for (const key of before.keys()) putMark(key, mark);
-  patchItems((it) => before.has(inboxLookupKey(it)) ? { ...it, ...mark } : it);
-  try {
-    const { result: r, failed } = await bulkRequest(a, targets);
-    if (owner !== readCredentialOwner()) return;
-    const lost = new Set(failed.flatMap((f) => f.items.map(inboxLookupKey)));
-    const left = new Set([...(r.skipped ?? []).map(inboxLookupKey), ...lost]);
-    const fresh = new Map((r.changed ?? []).map((it) => [inboxLookupKey(it), it]));
-    before.forEach((_, key) => settleMark(key, mark, !left.has(key), fresh.get(key)));
-    const replace = (it: InboxItem) => {
-      const updated = fresh.get(inboxLookupKey(it));
-      return updated ? keepStamp(updated, it) : it;
-    };
-    set({ items: withPending(state.items.map(replace)), history: withPending(state.history.map(replace)) });
-    if (left.size) undoMarks(new Map([...before].filter(([key]) => left.has(key))));
-    if ((r.skipped ?? []).some((s) => s.reason === "changed")) void reloadInbox();
-    const moved = r.changed ?? [];
-    const undo = undoable && done && moved.length ? { label: t("lib-inbox.undo"), run: () => void setAllDone(moved, "reopen", bulkRequest, false) } : undefined;
-    if (failed.length) toast(t("lib-inbox.bulk_partly", { head: bulkMessage(a, r), count: lost.size, error: errorText(failed[0].error) }), "error", undo);
-    else toast(bulkMessage(a, r), "ok", undo);
-  } catch (e) {
-    if (owner !== readCredentialOwner()) return;
-    before.forEach((_, key) => settleMark(key, mark, false));
-    undoMarks(before);
-    toast(t(!done ? "lib-inbox.undone_failed" : a === "dismiss" ? "lib-inbox.clean_failed" : "lib-inbox.done_failed", { error: errorText(e) }), "error");
-  }
+  const result = await write.apply(a, targets);
+  if (owner !== readCredentialOwner()) return;
+  const moved = result?.moved ?? [];
+  const undo = undoable && done && moved.length ? { label: t("lib-inbox.undo"), run: () => void setAllDone(moved, "reopen", write, false) } : undefined;
+  if (result) toast(result.message, result.failed ? "error" : "ok", undo);
 }
 
 /** A policy's tier (docs/assistant/inbox.md "Policies"): "" leaves the tier to triage. */
@@ -1249,7 +1172,7 @@ export function resetInboxForTests() {
 // The list's state and the helpers that change it, for lib/inbox-more.ts only: the Inbox page's half, which loads with
 // the page and the cards that act on an item rather than with the first screen.
 export {
-  type InboxState, state, set, patchItems, patchItem, listed, storedItem, keepStamp, withPending, replyHintsAfterRead,
-  pendingDone, beginList, endList, putMark, settleMark, undoMarks, historyNext, routesAsked, pendingHandoffs,
+  type InboxState, state, set, withPending, replyHintsAfterRead,
+  pendingDone, beginList, endList, putMark, settleMark, historyNext, routesAsked, pendingHandoffs,
   readCredentialOwner,
 };

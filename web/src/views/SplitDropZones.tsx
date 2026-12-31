@@ -4,7 +4,8 @@
 import { useState } from "react";
 import { t } from "../i18n";
 import { navigate } from "../lib/router";
-import { endSplitDrag, readSplitDragPayload, useSplitDragPointer } from "../lib/split-drag";
+import { endSplitDrag, useSplitDragPointer } from "../lib/split-drag";
+import { readSplitDragPayload } from "../lib/split-drop";
 import { cx } from "../ui/atoms";
 
 export function SplitDropZones({ mid, sid }: { mid: string; sid: string; onClose: () => void }) {

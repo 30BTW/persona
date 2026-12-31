@@ -31,11 +31,10 @@ import {
   endSplitDrag,
   getActiveSplitDrag,
   getSplitDragPointer,
-  parseSplitDragPayload,
-  readSplitDragPayload,
   setSplitDragPointer,
   startSplitDrag,
 } from "./split-drag";
+import { parseSplitDragPayload, readSplitDragPayload } from "./split-drop";
 import type { Session } from "./types";
 
 function fakeSession(id: string, machine = "node-a"): Session {
@@ -212,6 +211,21 @@ describe("split-stage layout model", () => {
 
     moveOrDockPane(sixAfterAuto[5]!.id, sixAfterAuto[0]!.id, "left");
     expect(countPanes(getSplitStageState().layout)).toBe(MAX_SPLIT_PANES);
+  });
+
+  it("can read a text-only drop after capture clears the active drag", () => {
+    const session = { kind: "session", mid: "demo", sid: "draft", assistant: true, title: "Trip" } as const;
+    const carried = new Map<string, string>();
+    const transfer = {
+      setData: (key: string, data: string) => carried.set(key, data),
+      getData: (key: string) => key === "text/plain" ? carried.get(key) : "",
+    } as unknown as DataTransfer;
+    startSplitDrag(session, transfer);
+    window.dispatchEvent(new Event("drop"));
+    expect(getActiveSplitDrag()).toBeNull();
+    expect(readSplitDragPayload(transfer)).toEqual(session);
+    carried.set("text/plain", JSON.stringify(session));
+    expect(readSplitDragPayload(transfer)).toBeNull();
   });
 
   it("handles sidebar clicks inside Split Stage, drag-to-split from single chat, and split-drag bus payloads", () => {

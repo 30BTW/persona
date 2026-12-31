@@ -98,9 +98,8 @@ export class SessionDetailLoader {
   private hintedAt = 0;
   /** The index revision the exact lookup's last answer stands at: "" when there is none to build on. */
   private at = "";
-  /** Unrelated incremental hints observed while a load is in flight, used to advance `at` without re-polling. */
-  private inFlightHints: Array<{ since: string; revision: string }> = [];
-  private inFlightNeedsReload = false;
+  /** Contiguous revisions from unrelated hints during one read, including the first hint's starting point. */
+  private inFlightRevisions: string[] = [];
   constructor(
     private mid: string,
     private sid: string,
@@ -117,8 +116,7 @@ export class SessionDetailLoader {
       do {
         if (this.stopped || generation !== this.generation) return;
         this.queued = false;
-        this.inFlightHints = [];
-        this.inFlightNeedsReload = false;
+        this.inFlightRevisions = [];
         this.at = "";
         this.controller = new AbortController();
         // an earlier failure's words, or "no such session", stay until an answer replaces them
@@ -128,22 +126,11 @@ export class SessionDetailLoader {
           if (this.lookup() && !this.legacy) {
             const { row, revision, liveUnlisted } = await exactLookup(this.mid, this.sid, this.controller.signal);
             if (this.stopped || generation !== this.generation) return;
+            const revisions = this.inFlightRevisions;
             let nextAt = revision;
-            if (!this.queued && this.inFlightHints.length > 0) {
-              const hints = this.inFlightHints;
-              let idx = -1;
-              if (revision !== "") {
-                if (hints[0].since === revision) idx = 0;
-                else {
-                  const found = hints.findIndex((h) => h.revision === revision);
-                  if (found >= 0) idx = found + 1;
-                }
-              }
-              if (idx >= 0) {
-                if (idx < hints.length) nextAt = hints[hints.length - 1].revision;
-              } else {
-                this.queued = true;
-              }
+            if (!this.queued && revisions.length) {
+              if (revisions.includes(revision)) nextAt = revisions[revisions.length - 1];
+              else this.queued = true;
             }
             const cached = this.cache();
             const stale = Boolean(row?.unlisted && (this.queued || (cached && !cached.unlisted)));
@@ -249,14 +236,13 @@ export class SessionDetailLoader {
       return;
     }
     if (this.inFlight) {
-      if (unrelated && !this.inFlightNeedsReload && this.inFlightHints.length < 64) {
-        const last = this.inFlightHints[this.inFlightHints.length - 1];
-        if (!last || last.revision === msg.since) {
-          this.inFlightHints.push({ since: msg.since as string, revision: msg.revision as string });
-          return;
-        }
+      const revisions = this.inFlightRevisions;
+      // Up to 64 consecutive changes. A gap or a change to this session requires a fresh lookup.
+      if (unrelated && !this.queued && revisions.length <= 64 && (!revisions.length || revisions.at(-1) === msg.since)) {
+        if (!revisions.length) revisions.push(msg.since as string);
+        revisions.push(msg.revision as string);
+        return;
       }
-      this.inFlightNeedsReload = true;
       this.queued = true;
       return;
     }
@@ -305,8 +291,7 @@ export class SessionDetailLoader {
     this.controller?.abort();
     this.inFlight = undefined;
     this.queued = false;
-    this.inFlightHints = [];
-    this.inFlightNeedsReload = false;
+    this.inFlightRevisions = [];
     this.legacy = false;
     return this.load();
   }
@@ -318,8 +303,7 @@ export class SessionDetailLoader {
     clearTimeout(this.paced);
     this.paced = undefined;
     this.queued = false;
-    this.inFlightHints = [];
-    this.inFlightNeedsReload = false;
+    this.inFlightRevisions = [];
     this.controller?.abort();
   }
 }
