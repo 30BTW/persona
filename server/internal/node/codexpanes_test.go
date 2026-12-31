@@ -5,8 +5,10 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -92,12 +94,9 @@ func TestCodexPanesAreFoundByTheThreadInTheirTitle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var page struct {
-		Items []proto.Item `json:"items"`
-	}
-	b, _ := json.Marshal(out)
-	if err := json.Unmarshal(b, &page); err != nil {
-		t.Fatal(err)
+	var page struct{ Items []proto.Item }
+	if b, _ := json.Marshal(out); json.Unmarshal(b, &page) != nil {
+		t.Fatal("unmarshal items")
 	}
 	var texts []string
 	for _, it := range page.Items {
@@ -107,5 +106,19 @@ func TestCodexPanesAreFoundByTheThreadInTheirTitle(t *testing.T) {
 	}
 	if len(texts) != 2 || texts[1] != "再看一下主分支" {
 		t.Fatalf("user messages %q", texts)
+	}
+	// Post-startup non-Herdr pane refuses older rollout after mtime bump, then claims fresh rollout.
+	bump, nonHerdr, fresh, codexDir := time.Now().Add(2*time.Second), pane("orca:t9:p1", "", proto.StatusIdle), "0a000000-0000-4000-8000-000000000006", filepath.Join(home, ".codex")
+	if err := os.Chtimes(rolloutPath(codexDir, otherNew), bump, bump); err != nil {
+		t.Fatal(err)
+	}
+	if n.setAgents([]host.Agent{resumed, nonHerdr}); slices.ContainsFunc(slices.Collect(maps.Values(n.panes.View().AgentsSnapshot())), func(a host.Agent) bool { return a.PaneID == "orca:t9:p1" }) || slices.ContainsFunc(n.sessionList(context.Background(), false), func(s proto.Session) bool { return s.PaneID == "orca:t9:p1" }) {
+		t.Fatal("non-Herdr pane claimed older rollout after mtime bump")
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(rolloutPath(codexDir, newThread)), "rollout-"+bump.Format("2006-01-02T15-04-05")+"-"+fresh+".jsonl"), []byte(`{"timestamp":"`+bump.UTC().Format(time.RFC3339)+`","type":"session_meta","payload":{"id":"`+fresh+`","cwd":"`+cwd+`"}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if func() { expireRollouts(codexDir, false); n.setAgents([]host.Agent{resumed, nonHerdr}) }(); n.panes.View().AgentsSnapshot()[fresh].PaneID != "orca:t9:p1" {
+		t.Fatal("non-Herdr pane did not claim fresh rollout")
 	}
 }

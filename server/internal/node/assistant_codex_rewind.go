@@ -140,7 +140,7 @@ func (c codexCLI) rewindAssistant(ctx context.Context, id string, o rewindOpts) 
 	if state.Thread.ID != "" && state.Thread.ID != rawID {
 		return nil, rewindError(rewindMismatch, "The Codex conversation changed.")
 	}
-	if state.Thread.Status.Type == "active" {
+	if state.Thread.Status.Type() == "active" {
 		return nil, rewindError(rewindBusy, "Wait for Codex to become idle before rewinding.")
 	}
 

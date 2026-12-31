@@ -184,7 +184,7 @@ func (f *remoteFixture) serve(w http.ResponseWriter, r *http.Request) {
 				if len(ids) > 1 {
 					ids = ids[1:]
 				}
-				result = map[string]any{"data": ids}
+				result = map[string]any{"data": append([]string{}, ids...)}
 			}
 		case "thread/read":
 			f.mu.Lock()

@@ -572,7 +572,11 @@ func (n *Node) unavailableCodexRow(s proto.Session) proto.Session {
 			}
 			ownerThread = thread
 			edit, sendNow := ownerQueueControls(owner, thread)
-			return codexhome.NewOwnerSnapshot(owner.spec.ID, thread.status, thread.parent, thread.turn,
+			status := thread.status
+			if n.codexExitedIdle(id, thread) {
+				status = proto.StatusOffline
+			}
+			return codexhome.NewOwnerSnapshot(owner.spec.ID, status, thread.parent, thread.turn,
 				thread.title, thread.cwd, thread.model, thread.effort, thread.joined, edit, sendNow), true
 		},
 		n.withdrawnQueuedIDs,

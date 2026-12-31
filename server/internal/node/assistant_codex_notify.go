@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -84,7 +85,7 @@ func (n *Node) codexNotified(c *nodeassistant.CodexConn, method string, params j
 			}
 			return
 		}
-		if codexItemClearsLiveText(ev.ItemType()) && p.CodexClearCompletedLiveOnToolStart(ev.ItemID()) {
+		if codexdaemon.ItemClearsLiveText(ev.ItemType()) && p.CodexClearCompletedLiveOnToolStart(ev.ItemID()) {
 			n.emitLive(p, "")
 		}
 	case "item/agentMessage/delta":
@@ -120,7 +121,7 @@ func (n *Node) codexNotified(c *nodeassistant.CodexConn, method string, params j
 				if accepted, itemID := p.CodexMessageEnded(ev.ItemID(), ev.ItemPhase(), ev.ItemText()); accepted {
 					n.emitLiveItem(p, ev.ItemText(), itemID) // until the item arrives from the rollout
 				}
-			} else if codexItemClearsLiveText(ev.ItemType()) && p.CodexClearCompletedLiveOnToolEnd(ev.ItemID()) {
+			} else if codexdaemon.ItemClearsLiveText(ev.ItemType()) && p.CodexClearCompletedLiveOnToolEnd(ev.ItemID()) {
 				// Clear completed commentary even if a tool's item/started was missed.
 				n.emitLive(p, "")
 			}

@@ -45,6 +45,8 @@ func (c *codexRemote) request(m agentexec.CodexMessage, second bool) {
 		return
 	}
 	paths := append([]string(nil), t.files[r.ItemID]...)
+	phoneAsk := !t.externalTurn && (t.personaTurn != "" || t.startingPersonaTurn || c.release.Reserved(r.ThreadID))
+	askExitEpoch := c.n.codices.exits.Epoch(t.publicID)
 	c.mu.Unlock()
 	c.n.mu.Lock()
 	machineID := c.n.machineID
@@ -74,9 +76,11 @@ func (c *codexRemote) request(m agentexec.CodexMessage, second bool) {
 	response := plan.Respond()
 	commandOrFileApproval := plan.CommandOrFileApproval()
 	ctx, cancel := context.WithCancel(c.ctx)
-	ask := &remoteAsk{cancel: cancel, thread: r.ThreadID, interaction: ix.ID}
+	ask := &remoteAsk{cancel: cancel, thread: r.ThreadID, interaction: ix.ID, phoneTurn: phoneAsk, exitEpoch: askExitEpoch}
 	c.mu.Lock()
-	if !codexask.CanRegisterClaim(c.ready, c.finished[key], c.asks[key] != nil) {
+	tCur, stillLoaded := c.threads[r.ThreadID]
+	staleExited := !stillLoaded || !tCur.joined || (c.n.codices.exits.IsExited(tCur.publicID) && !phoneAsk)
+	if staleExited || !codexask.CanRegisterClaim(c.ready, c.finished[key], c.asks[key] != nil) {
 		c.mu.Unlock()
 		cancel()
 		return
@@ -196,12 +200,17 @@ func (c *codexRemote) askRemote(ctx context.Context, ix proto.Interaction, paren
 func (c *codexRemote) confirmPlan(ctx context.Context, t remoteThread, plan *remotePlan) {
 	defer func() {
 		plan.cancel()
+		shouldRelease := false
 		c.mu.Lock()
 		if current := c.threads[t.id]; current.plan == plan {
 			current.plan = nil
 			c.threads[t.id] = current
+			shouldRelease = c.n.codices.exits.IsExited(t.publicID) && c.threadReleasableLocked(current)
 		}
 		c.mu.Unlock()
+		if shouldRelease {
+			c.enqueueBackgroundReleases([]string{t.publicID})
+		}
 	}()
 	if ctx.Err() != nil || c.n.sessionBlocked(t.publicID, t.cwd) {
 		return
@@ -291,13 +300,13 @@ func (c *codexRemote) verifyPlan(ctx context.Context, t remoteThread, plan *remo
 		return remoteThreadData{}, err
 	}
 	d := reply.Thread
-	if d.ID != t.id || d.Status.Type != "idle" {
+	if d.ID != t.id || d.Status.Type() != "idle" {
 		return remoteThreadData{}, codexdaemon.ErrPlanSuperseded
 	}
 	var latestID, latestStatus string
 	if len(d.Turns) != 0 {
 		latest := d.Turns[len(d.Turns)-1]
-		latestID, latestStatus = latest.ID, latest.Status
+		latestID, latestStatus = latest.ID(), latest.Status()
 	} else if d.HistoryMode == "paginated" {
 		if latestID, latestStatus, err = codex.LatestTurn(ctx, c.wire.Call, t.id); err != nil {
 			return remoteThreadData{}, err

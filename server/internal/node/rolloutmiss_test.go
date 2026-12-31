@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -409,12 +408,7 @@ func TestRolloutPathMissesNotAskedAboutAreLetGo(t *testing.T) {
 	misses := func() []string {
 		cache.lock("test-list-rollout-misses")
 		defer cache.unlock()
-		var out []string
-		for id := range cache.misses {
-			out = append(out, id)
-		}
-		slices.Sort(out)
-		return out
+		return cache.lookups.MissIDs()
 	}
 	for range 2 {
 		expireRollouts(codex, true)
@@ -424,9 +418,7 @@ func TestRolloutPathMissesNotAskedAboutAreLetGo(t *testing.T) {
 		t.Fatalf("misses after two listings in a row = %v, want both", got)
 	}
 	cache.lock("test-age-rollout-miss")
-	m := cache.misses[forgotten]
-	m.asked = m.asked.Add(-missKeptFor - time.Minute)
-	cache.misses[forgotten] = m
+	cache.lookups.AgeMiss(forgotten, codexhistory.MissKeptFor+time.Minute)
 	cache.unlock()
 	expireRollouts(codex, true)
 	rollouts(codex)
@@ -614,9 +606,9 @@ func TestRolloutPathNamesListedDuringAChangeAreNotKept(t *testing.T) {
 	}
 	cache := rolloutCacheFor(codex)
 	cache.lock("test-read-recent-stamp")
-	kept := cache.recentStamp
+	kept := cache.lookups.HasRecentStamp()
 	cache.unlock()
-	if kept != nil {
+	if kept {
 		t.Fatal("names listed while a directory changed were kept")
 	}
 }
@@ -655,9 +647,7 @@ func TestRolloutPathMissAskedAgainIsKept(t *testing.T) {
 	}
 	cache := rolloutCacheFor(codex)
 	cache.lock("test-seed-rollout-miss")
-	m := cache.misses[id]
-	m.asked = m.asked.Add(-missKeptFor - time.Minute)
-	cache.misses[id] = m
+	cache.lookups.AgeMiss(id, codexhistory.MissKeptFor+time.Minute)
 	cache.unlock()
 	if p := rolloutPath(codex, id); p != "" { // asked about again
 		t.Fatalf("no rollout: %q", p)
@@ -665,7 +655,7 @@ func TestRolloutPathMissAskedAgainIsKept(t *testing.T) {
 	expireRollouts(codex, true)
 	rollouts(codex)
 	cache.lock("test-check-rollout-miss")
-	_, kept := cache.misses[id]
+	kept := cache.lookups.HasMiss(id)
 	cache.unlock()
 	if !kept {
 		t.Fatal("a miss asked about again was let go")

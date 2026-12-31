@@ -74,8 +74,19 @@ func (n *Node) rewindCodex(ctx context.Context, id string, o rewindOpts) (map[st
 	if t.turn != "" || t.status == proto.StatusWorking || t.status == proto.StatusBlocked {
 		return nil, rewindError(rewindBusy, "Wait for Codex to finish its current turn before rewinding.")
 	}
-	if err := c.join(ctx, id, true); err != nil {
+	exited := n.codices != nil && n.codices.exits.IsExited(id)
+	unreserve := c.reserveSend(t.id)
+	defer func() {
+		unreserve()
+		if exited {
+			c.enqueueBackgroundReleases([]string{id})
+		}
+	}()
+	if err := c.joinWithMode(ctx, id, true, !exited, false); err != nil {
 		return nil, err
+	}
+	if exited {
+		n.codices.exits.NoteTransientJoin(id)
 	}
 	var state struct {
 		Thread remoteThreadData `json:"thread"`
@@ -86,7 +97,7 @@ func (n *Node) rewindCodex(ctx context.Context, id string, o rewindOpts) (map[st
 	if state.Thread.ID != t.id {
 		return nil, rewindError(rewindMismatch, "The native Codex conversation changed.")
 	}
-	if state.Thread.Status.Type == "active" {
+	if state.Thread.Status.Type() == "active" {
 		return nil, rewindError(rewindBusy, "Wait for Codex to become idle before rewinding.")
 	}
 	turns, err := codexresume.ReadTurns[codexRewindTurn](ctx, codexresume.CallerFunc(c.wire.Call), t.id, codexMethodMissing)
