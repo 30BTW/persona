@@ -106,6 +106,9 @@ def check_handshake(data, manifest, platform, build):
 def check_published(body, plan, platform):
     build = catalog.released_build()
     changed = {entry["manifest"]["id"] for entry in plan["entries"]}
+    # Removing a deferred release can make a signed fallback the current release.
+    failed = {item["id"] for item in plan.get("failed_extensions", ())}
+    changed.update(name for name, _ in catalog.WITHDRAWN if name in failed)
     for entry in body["extensions"]:
         name = entry["manifest"]["id"]
         release, package = catalog.selected_package([*entry.get("releases", ()), entry], build, platform)

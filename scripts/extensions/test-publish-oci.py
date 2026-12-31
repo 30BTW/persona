@@ -69,6 +69,17 @@ class StableReleaseTests(CatalogFixture, unittest.TestCase):
             entry = publisher.published_entry(self.release("3.0.0", ">=202612310000", name), previous)
             self.assertEqual(len(entry["releases"]), 1)
             self.assertTrue(catalog.withdrawn(old))
+            self.assertEqual(catalog.deferred_entry(previous), self.release("1.0.0", "", name))
+
+    def test_windows_only_winners_survive_a_floor_increase(self):
+        current = self.release("3.0.0", ">=202612310000")
+        linux = self.release("2.3.0", ">=202612250000")
+        amd = self.release("2.2.0", ">=202612250000")
+        arm = self.release("2.1.0", ">=202612250000")
+        for entry, platform in ((linux, "linux-amd64"), (amd, "windows-amd64"), (arm, "windows-arm64")):
+            entry["packages"][0]["platforms"] = [platform]
+        prior = dict(self.entry, releases=[linux, amd, arm])
+        self.assertEqual(catalog.retained_releases(current, prior), [linux, amd, arm])
 
     def test_metadata_only_recovery_uses_exact_signed_history_once(self):
         base = self.release("0.1.1", ">=202612230238", "health")
@@ -113,6 +124,14 @@ class StableReleaseTests(CatalogFixture, unittest.TestCase):
                 else:
                     with self.assertRaisesRegex(ValueError, "initialize reported '1.2.2'"):
                         checker.check_published(body, plan, "linux-amd64")
+
+    @mock.patch.object(catalog, "WITHDRAWN", {("demo", "2.0.0")})
+    def test_withdrawal_rechecks_a_deferred_fallback_even_when_it_is_now_current(self):
+        checker = load("check_program_version", "check-program-version.py")
+        plan = {"entries": [], "failed_extensions": [{"id": "demo"}]}
+        with mock.patch.object(oci, "verify_package", side_effect=oci.Missing):
+            with self.assertRaises(oci.Missing):
+                checker.check_published({"extensions": [self.entry]}, plan, "linux-amd64")
 
 
 class ManagedSecretsCompatibilityTests(unittest.TestCase):

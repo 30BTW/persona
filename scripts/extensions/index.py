@@ -231,12 +231,17 @@ def check_source(generation, base_ref, body, *, base_catalog=None, prior_payload
     if not isinstance(body, dict) or not isinstance(body.get("extensions"), list):
         raise ValueError("catalog body must be a JSON object with an extensions array")
     entries = body["extensions"]
-    if generation["mode"] == "bootstrap":
+    bootstrap = generation["mode"] == "bootstrap"
+    if bootstrap:
         # Bootstrap is only for the frozen Release migration. Later catalogs
         # must not bypass versions-mode source and compatibility checks.
         if not bootstrap_catalog_is_frozen(prior) or any(
                 not isinstance(entry, dict) or "releases" in entry for entry in entries):
             raise ValueError("bootstrap requires the frozen Release catalog without releases")
+    for entry in entries:
+        if any(catalog.withdrawn(r) for r in [entry, *entry.get("releases", ())]):
+            raise ValueError(f"{entry['manifest']['id']}: withdrawn release cannot be published")
+    if bootstrap:
         return
     # Recompute the same deterministic resolution the publisher used: an automatic patch keeps the
     # tracked manifest version, so the catalog inventory is the resolved target, not the raw tree.
@@ -250,17 +255,18 @@ def check_source(generation, base_ref, body, *, base_catalog=None, prior_payload
     expected = catalog.expected_catalog_inventory(source_inventory, prior, changed_ids)
     current_by_id = {entry["manifest"]["id"]: entry for entry in entries}
     source_ids = {owned["manifest"]["id"] for owned in source_inventory}
-    # Failed extensions keep their prior catalog entry (or stay absent for a first publish). Their
+    # Failed extensions keep the non-withdrawn part of their prior signed entry. Their
     # deferred map is signed provenance; the healthy inventory below stays strictly resolved.
     expected_by_id = {item["manifest"]["id"]: item for item in expected}
-    for extension_id, baseline in catalog.deferred_extensions(generation).items():
+    deferred = catalog.deferred_extensions(generation)
+    for extension_id, baseline in deferred.items():
         if extension_id not in source_ids:
             raise ValueError(f"{extension_id}: deferred extension is absent from the trusted source inventory")
-        previous = prior.get(extension_id)
+        previous = catalog.deferred_entry(prior.get(extension_id))
         current_entry = current_by_id.get(extension_id)
         if previous is None:
             if current_entry is not None:
-                raise ValueError(f"{extension_id}: a deferred first release must remain absent from the catalog")
+                raise ValueError(f"{extension_id}: no signed fallback for deferred extension")
             expected_by_id.pop(extension_id, None)
         else:
             if current_entry is None:
@@ -276,7 +282,7 @@ def check_source(generation, base_ref, body, *, base_catalog=None, prior_payload
         if extension_id in prior_deferred:
             if baseline != prior_deferred[extension_id]:
                 raise ValueError(f"{extension_id}: deferred baseline must preserve its earliest commit")
-        elif previous is None:
+        elif extension_id not in prior:
             expected_baseline = catalog.DEFERRED_INITIAL_BASELINE
             if baseline != expected_baseline:
                 raise ValueError(f"{extension_id}: deferred baseline must anchor at the predecessor source commit")
@@ -292,13 +298,11 @@ def check_source(generation, base_ref, body, *, base_catalog=None, prior_payload
     current = sorted((catalog.entry_inventory(entry) for entry in entries), key=lambda e: e["manifest"]["id"])
     if catalog.canonical_json(current) != catalog.canonical_json(expected):
         raise ValueError("generated catalog does not match deterministically resolved source inventory")
-    deferred = catalog.deferred_extensions(generation)
     for entry in entries:
         extension_id = entry["manifest"]["id"]
         previous = prior.get(extension_id)
-        if any(catalog.withdrawn(r) for r in [entry, *entry.get("releases", ())]):
-            raise ValueError(f"{extension_id}: withdrawn release cannot be published")
         if extension_id in deferred:
+            previous = catalog.deferred_entry(previous)
             if len(entry.get("releases", ())) != len(previous.get("releases", ())):
                 raise ValueError(f"{extension_id}: deferred extension must preserve its signed releases")
             if previous.get("releases"):

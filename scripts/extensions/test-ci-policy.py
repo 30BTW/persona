@@ -158,7 +158,7 @@ class PublishPolicyTests(unittest.TestCase):
         self.assertIn("needs.programs.result == 'success'", sign)
 
     def test_published_handshakes_gate_the_exact_artifact_before_signing(self):
-        self.assertIn("releases/latest/download/cli-web-release.json", job(self.text, "gate"))
+        self.assertIn("releases/latest/download/latest.json", job(self.text, "gate"))
         for name in ("packages", "anonymous", "programs", "sign"):
             self.assertIn("PERSONA_RELEASE_BUILD: ${{ needs.gate.outputs.build }}", job(self.text, name))
         programs = job(self.text, "programs")

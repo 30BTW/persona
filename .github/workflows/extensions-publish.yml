@@ -78,7 +78,7 @@ jobs:
         id: stable
         run: |
           set -euo pipefail
-          curl -fsSL https://github.com/nwverse/persona/releases/latest/download/cli-web-release.json |
+          curl -fsSL https://github.com/nwverse/persona/releases/latest/download/latest.json |
             jq -er 'select(.channel == "release" and (.build | type == "number")) | "build=\(.build)"' >> "$GITHUB_OUTPUT"
       - name: Check whether the checked-out commit is already the current main tip
         id: main-tip

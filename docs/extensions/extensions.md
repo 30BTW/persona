@@ -3241,11 +3241,13 @@ sent only as `Authorization: Bearer` to the marketplace's own origin (for a GitH
 - The hub selects the highest semantic version that passes strict manifest validation and supports its build. It gives priority to versions that have a package for its platform. If no compatible version has a matching package, the highest compatible version is shown with the platform problem. Equal versions with equal platform support follow array order, with the top-level release considered last. Catalog display, install previews, bundle dependencies and automatic upgrades use the selected release.
 - If strict manifest parsing fails, the hub may extract bounded display metadata only from well-formed catalog JSON with a safe ID and version, and only when a valid `engines.persona` excludes the hub's positive build number. Compatible manifests, manifests without a range and development hubs (build zero) always require strict parsing. A malformed top-level manifest drops the entry; a strictly rejected alternative with matching ID and valid packages is skipped with a warning. When every valid release is blocked by the hub build, the highest version stays visible with a localized compatibility problem and has no installable package.
 - This is still `market_version: 1`. Earlier hubs ignore `releases` and use the top-level manifest and packages. Keep that version and its immutable archives compatible with the older hubs the marketplace supports. Include every alternative in the exact payload bytes covered by the existing signature.
-- For official publishers, the workflow reads the latest stable Hub build from the release's `cli-web-release.json`
+- For official publishers, the workflow reads the latest stable Hub build from the release's `latest.json`
   once per run. Alongside the newest release it retains only the newest compatible package per Hub platform from
-  the signed predecessor. The top-level release stays in place for older readers. When the stable Hub catches up,
-  the next publication removes redundant alternatives even if no package changed.
+  the signed predecessor, including both Windows architectures. The top-level release stays in place for older readers.
+  When the stable Hub catches up, the next publication removes redundant alternatives even if no package changed.
 - List explicitly withdrawn extension and version pairs in `WITHDRAWN` in `scripts/extensions/catalog.py` (#50430).
+  A failed update keeps only non-withdrawn signed releases. If the top-level release itself was withdrawn,
+  omit the deferred extension until a replacement can be published safely.
   To recover an already lost alternative, pin its exact version and signed distribution commit in `RECOVER` (#51114).
   The signer rechecks retained manifests, packages and translations against the signed source. Before signing, isolated
   platform jobs download each changed or fallback package selected by the stable Hub and check its process handshake.

@@ -52,6 +52,7 @@ PACKAGE_MOST = 200 * 1024 * 1024
 MAX_CATALOG_BYTES = 16 * 1024 * 1024
 RELEASE_MOST = 16
 HUB_PLATFORMS = ("darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64")
+MARKET_PLATFORMS = HUB_PLATFORMS + ("windows-amd64", "windows-arm64")
 # These packages require handover code absent from the released Hub (#50430).
 WITHDRAWN = {("knowledge-history", "2.0.0"), ("voice", "1.6.1")}
 # The signed predecessor already lost this release (#51114). Import only this exact
@@ -264,6 +265,7 @@ def needs_fallback(manifest, previous):
         raise ValueError(f"x-speech-provider / speech.provide requires engines.persona >= {SPEECH_PROVIDER_BUILD}")
     check_repository_hosts_floor(manifest)
     return (raises_floor(manifest, previous)
+            and not withdrawn(previous)
             and not understates_secrets_floor(previous["manifest"])
             and not understates_speech_provider_floor(previous["manifest"]))
 
@@ -347,6 +349,17 @@ def withdrawn(release):
     return (m["id"], m["version"]) in WITHDRAWN
 
 
+def deferred_entry(previous):
+    """Keep signed history minus withdrawals. Never promote a newer schema to the legacy slot."""
+    if previous is None or withdrawn(previous):
+        return None
+    entry = previous.copy()
+    kept = [r for r in entry.pop("releases", ()) if not withdrawn(r)]
+    if kept:
+        entry["releases"] = kept
+    return entry
+
+
 def selected_package(releases, build, platform):
     """The Hub prefers the newest compatible release with a package for its own platform."""
     for release in releases:  # descending SemVer, top-level last
@@ -390,7 +403,7 @@ def retained_releases(current, previous):
             candidates.append(recover_release(m["id"], version, commit))
             candidates.sort(key=lambda r: version_key(r["manifest"]["version"]), reverse=True)
     # At most one extra release per Hub platform, plus current, fits within RELEASE_MOST.
-    winners = [selected_package([current, *candidates], build, p)[0] for p in HUB_PLATFORMS]
+    winners = [selected_package([current, *candidates], build, p)[0] for p in MARKET_PLATFORMS]
     return [r for r in candidates if r in winners]
 
 
