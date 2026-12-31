@@ -644,20 +644,25 @@ func CountComponents(els []any) int {
 	return n
 }
 
-// StripImages replaces any Feishu Card JSON 2.0 img elements (including inside collapsible_panel
-// or column_set) with safe grey notation text preserving their alt caption, so an expired or
-// cross-tenant img_key can never cause an interactive card to be dropped or lose its buttons.
-// Returns (cardJSON, false) when the card contains no img elements or cannot be parsed.
+// StripImages removes Feishu Card JSON 2.0 img elements (including inside collapsible_panel,
+// column_set, interactive_container, form, and note) and strips embedded Markdown images
+// (`![alt](...)`, `![alt][...]`) from markdown/lark_md elements, div text/fields,
+// collapsible_panel header titles, and table lark_md/default cells while preserving fenced,
+// indented, and inline code spans as well as non-markdown table columns (such as options).
+// img elements with alt captions are replaced with safe grey notation text so an expired or
+// cross-tenant img_key never causes an interactive card to be dropped or lose its buttons.
+// Returns (cardJSON, false) when nothing changed, the card cannot be parsed, or stripping
+// would leave the card body empty.
 func StripImages(cardJSON string) (string, bool) {
 	var root map[string]any
 	if err := json.Unmarshal([]byte(cardJSON), &root); err != nil {
 		return cardJSON, false
 	}
-	body, ok := root["body"].(map[string]any)
-	if !ok {
-		return cardJSON, false
+	container := root
+	if body, ok := root["body"].(map[string]any); ok {
+		container = body
 	}
-	els, ok := body["elements"].([]any)
+	els, ok := container["elements"].([]any)
 	if !ok || len(els) == 0 {
 		return cardJSON, false
 	}
@@ -665,7 +670,7 @@ func StripImages(cardJSON string) (string, bool) {
 	if !changed || len(next) == 0 {
 		return cardJSON, false
 	}
-	body["elements"] = next
+	container["elements"] = next
 	var b bytes.Buffer
 	enc := json.NewEncoder(&b)
 	enc.SetEscapeHTML(false)
@@ -696,6 +701,33 @@ func stripImagesInElements(els []any) ([]any, bool) {
 			continue
 		}
 		switch m["tag"] {
+		case "markdown", "lark_md":
+			if stripMarkdownTextObject(m) {
+				changed = true
+			}
+		case "div":
+			if stripMarkdownTextObject(m["text"]) {
+				changed = true
+			}
+			if fields, ok := m["fields"].([]any); ok {
+				for _, rawField := range fields {
+					field, ok := rawField.(map[string]any)
+					if !ok {
+						continue
+					}
+					if stripMarkdownTextObject(field["text"]) {
+						changed = true
+					}
+				}
+			}
+			if extra, ok := m["extra"].(map[string]any); ok && extra["tag"] == "img" {
+				delete(m, "extra")
+				changed = true
+			}
+		case "table":
+			if stripImagesInTable(m) {
+				changed = true
+			}
 		case "column_set":
 			cols, _ := m["columns"].([]any)
 			keptCols := make([]any, 0, len(cols))
@@ -727,7 +759,23 @@ func stripImagesInElements(els []any) ([]any, bool) {
 				}
 				m["columns"] = keptCols
 			}
-		case "collapsible_panel", "form", "interactive_container":
+		case "collapsible_panel":
+			if hdr, ok := m["header"].(map[string]any); ok {
+				if stripMarkdownTextObject(hdr["title"]) {
+					changed = true
+				}
+			}
+			if sub, ok := m["elements"].([]any); ok {
+				keptSub, subChanged := stripImagesInElements(sub)
+				if subChanged {
+					changed = true
+					if len(keptSub) == 0 && len(sub) > 0 {
+						continue
+					}
+					m["elements"] = keptSub
+				}
+			}
+		case "form", "interactive_container", "note":
 			if sub, ok := m["elements"].([]any); ok {
 				keptSub, subChanged := stripImagesInElements(sub)
 				if subChanged {
@@ -742,4 +790,205 @@ func stripImagesInElements(els []any) ([]any, bool) {
 		out = append(out, m)
 	}
 	return out, changed
+}
+
+func isMarkdownTag(tag any) bool {
+	s, ok := tag.(string)
+	return ok && (s == "markdown" || s == "lark_md")
+}
+
+func stripMarkdownTextObject(v any) bool {
+	m, ok := v.(map[string]any)
+	if !ok || !isMarkdownTag(m["tag"]) {
+		return false
+	}
+	content, ok := m["content"].(string)
+	if !ok {
+		return false
+	}
+	stripped := stripMarkdownImagesFixedPoint(content)
+	if stripped == content {
+		return false
+	}
+	m["content"] = stripped
+	return true
+}
+
+func stripImagesInTable(m map[string]any) bool {
+	cols, _ := m["columns"].([]any)
+	rows, _ := m["rows"].([]any)
+	if len(cols) == 0 || len(rows) == 0 {
+		return false
+	}
+	mdCols := make(map[string]bool, len(cols))
+	for _, rawCol := range cols {
+		col, ok := rawCol.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := col["name"].(string)
+		if name == "" {
+			continue
+		}
+		rawDT, exists := col["data_type"]
+		if !exists || rawDT == nil {
+			mdCols[name] = true
+			continue
+		}
+		dt, ok := rawDT.(string)
+		if !ok {
+			continue
+		}
+		dt = strings.TrimSpace(dt)
+		if dt == "" || dt == "lark_md" {
+			mdCols[name] = true
+		}
+	}
+	if len(mdCols) == 0 {
+		return false
+	}
+	changed := false
+	for _, rawRow := range rows {
+		row, ok := rawRow.(map[string]any)
+		if !ok {
+			continue
+		}
+		for colName := range mdCols {
+			val, ok := row[colName].(string)
+			if !ok {
+				continue
+			}
+			stripped := stripMarkdownImagesFixedPoint(val)
+			if stripped != val {
+				row[colName] = stripped
+				changed = true
+			}
+		}
+	}
+	return changed
+}
+
+const maxStripMarkdownImagePasses = 64
+
+// stripMarkdownImagesFixedPoint removes Markdown image constructs (`![alt](dest)` and
+// `![alt][ref]`) outside fenced/indented code blocks, reference link definitions, and inline
+// code spans, looping to a fixed point with a strict monotonic progress bound so adversarial
+// or nested carriers converge in a single StripImages call.
+func stripMarkdownImagesFixedPoint(s string) string {
+	if !strings.Contains(s, "![") {
+		return s
+	}
+	cur := s
+	prevCount := countUnescapedBangBrackets(cur)
+	if prevCount == 0 {
+		return cur
+	}
+	for pass := 0; pass < maxStripMarkdownImagePasses && prevCount > 0; pass++ {
+		next := transformMarkdownProseLines(cur, stripMarkdownImagesLine)
+		if next == cur {
+			return cur
+		}
+		nextCount := countUnescapedBangBrackets(next)
+		cur = next
+		if nextCount >= prevCount {
+			return cur
+		}
+		prevCount = nextCount
+	}
+	return cur
+}
+
+func countUnescapedBangBrackets(s string) int {
+	n := 0
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] == '!' && s[i+1] == '[' && !escapedAt(s[:i]) {
+			n++
+		}
+	}
+	return n
+}
+
+func stripMarkdownImagesLine(line string) string {
+	if !strings.Contains(line, "![") {
+		return line
+	}
+	return stripMarkdownImagesSpan(line, false)
+}
+
+func stripMarkdownImagesSpan(s string, inLink bool) string {
+	if !strings.Contains(s, "![") {
+		return s
+	}
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); {
+		if end, kind := nextNonProseSpan(s, i); kind != nonProseNone {
+			span := s[i:end]
+			switch kind {
+			case nonProseImage:
+				repl := stripSingleMarkdownImage(span, inLink)
+				if strings.HasPrefix(repl, "[") && len(out) > 0 && out[len(out)-1] == '!' && !escapedAtBytes(out[:len(out)-1]) {
+					out[len(out)-1] = '\\'
+					out = append(out, '!')
+				}
+				if len(repl) > 0 && repl[len(repl)-1] == '!' && end < len(s) && s[end] == '[' {
+					repl = repl[:len(repl)-1] + `\!`
+				}
+				out = append(out, repl...)
+			case nonProseExplicitLink, nonProseRefLink:
+				if closeBracket := findClosingBracket(span, 0); closeBracket > 0 && strings.Contains(span[1:closeBracket], "![") {
+					out = append(out, '[')
+					out = append(out, stripMarkdownImagesSpan(span[1:closeBracket], true)...)
+					out = append(out, span[closeBracket:]...)
+					i = end
+					continue
+				}
+				out = append(out, span...)
+			case nonProseFeishuTag:
+				if strings.Contains(span, "![") {
+					if gt := strings.IndexByte(span, '>'); gt > 0 {
+						if closeStart := strings.LastIndex(span, "</"); closeStart > gt {
+							out = append(out, span[:gt+1]...)
+							out = append(out, stripMarkdownImagesSpan(span[gt+1:closeStart], inLink)...)
+							out = append(out, span[closeStart:]...)
+							i = end
+							continue
+						}
+					}
+				}
+				out = append(out, span...)
+			default:
+				out = append(out, span...)
+			}
+			i = end
+			continue
+		}
+		out = append(out, s[i])
+		i++
+	}
+	return string(out)
+}
+
+func stripSingleMarkdownImage(span string, inLink bool) string {
+	closeBracket := findClosingBracket(span, 1)
+	if closeBracket < 1 || closeBracket+1 >= len(span) {
+		return span
+	}
+	nextCh := span[closeBracket+1]
+	if !((nextCh == '(' && span[len(span)-1] == ')') || (nextCh == '[' && span[len(span)-1] == ']')) {
+		return span
+	}
+	rawAlt := strings.TrimSpace(span[2:closeBracket])
+	if rawAlt != "" && strings.Contains(rawAlt, "![") {
+		rawAlt = strings.TrimSpace(stripMarkdownImagesSpan(rawAlt, true))
+	}
+	if rawAlt != "" {
+		label := strings.TrimSpace(imageAltEscaper.Replace(unescapeMarkdownPunct(rawAlt)))
+		if label != "" {
+			return label
+		}
+	}
+	if inLink {
+		return "image"
+	}
+	return "[image]"
 }
