@@ -91,4 +91,29 @@ describe("the fetch wrapper", () => {
     h.unhook();
     expect(h.scope.fetch).toBe(h.original);
   });
+
+  it("invokes an optional wrap hook synchronously around the underlying fetch call", async () => {
+    const h = harness(async () => new Response("{}", { status: 201 }));
+    const order: string[] = [];
+    const ends: number[] = [];
+    h.original.mockImplementationOnce(() => {
+      order.push("inner");
+      return Promise.resolve(new Response("{}", { status: 201 }));
+    });
+    h.setGive({
+      headers: {},
+      wrap(run) {
+        order.push("before");
+        const out = run();
+        order.push("after");
+        return out;
+      },
+      end: (status) => ends.push(status),
+    });
+    const res = await h.scope.fetch("/p/api/v1/sessions/m/s/messages", { method: "POST" });
+    await settle();
+    expect(res.status).toBe(201);
+    expect(order).toEqual(["before", "inner", "after"]);
+    expect(ends).toEqual([201]);
+  });
 });

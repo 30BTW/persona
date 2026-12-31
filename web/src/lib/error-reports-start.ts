@@ -4,12 +4,18 @@
 // While the hello has `telemetry_sdk`, the Sentry SDK (lib/sentry/sentry-start.ts) takes the page's errors instead of the
 // error reports, and its page loads and requests instead of lib/rum/'s page views and request spans.
 import { api, ApiError } from "./api";
-import { ERROR_REPORTS_FEATURE, opCrumb, pathPattern, reportFreeze, scrubText, setErrorContext, setFreezeDropListener, setSdkReporter, startErrorReports, type SendResult } from "./error-reports";
+import { ERROR_REPORTS_FEATURE, opCrumb, pathPattern, reportFreeze, scrubText, setErrorContext, setFreezeDropListener, setSdkReporter, startErrorReports, type SdkReporter, type SendResult } from "./error-reports";
 import { startFreezeWatch } from "./freeze-watch";
 import { devModeSince, watchSockets } from "./dev-probe";
 import type { ErrorReport } from "./extension-wire";
 import { uuid } from "./format";
+import type { SdkTraceBridge } from "./rum/rum";
+import type { SentryHandle } from "./sentry/sentry-start";
 import { getState, subscribe } from "./store";
+import type { Measure } from "./web-telemetry";
+
+/** Browser keepalive requests share a 64 KiB cap; leave headroom for headers and framing. */
+export const TELEMETRY_KEEPALIVE_MAX_BYTES = 60_000;
 
 export async function sendErrorReports(reports: ErrorReport[]): Promise<SendResult> {
   try {
@@ -18,6 +24,150 @@ export async function sendErrorReports(reports: ErrorReport[]): Promise<SendResu
   } catch (e) {
     return { ok: false, status: e instanceof ApiError ? e.status : 0 };
   }
+}
+
+export async function sendWebMeasures(measures: Measure[], keepalive = true): Promise<boolean> {
+  const bytes = new TextEncoder().encode(JSON.stringify({ measures })).byteLength;
+  const r = await api<{ enabled?: boolean }>("/telemetry/web", {
+    method: "POST",
+    json: { measures },
+    keepalive: keepalive && bytes <= TELEMETRY_KEEPALIVE_MAX_BYTES,
+  });
+  return r.enabled !== false;
+}
+
+export interface TelemetryStackBridge {
+  sdk: () => boolean;
+  sdkTrace: SdkTraceBridge;
+}
+
+export interface TelemetryStackDeps {
+  features: () => readonly string[];
+  subscribe: (fn: () => void) => () => void;
+  loadSdk: () => Promise<SentryHandle | null>;
+  loadRum: (bridge: TelemetryStackBridge) => Promise<(() => void) | null>;
+  onSdkChange: (sdk: SdkReporter | null) => void;
+}
+
+/**
+ * Coordinates the Sentry SDK (`telemetry_sdk`) and page RUM (`telemetry_rum`) lifecycles deterministically:
+ * - When both are enabled, Sentry initializes first (so its fetch instrumentation wraps inner and `sdk()` is true
+ *   before RUM attaches its outer fetch hook and trace bridge), avoiding duplicate fetch hooks or conflicting `traceparent`.
+ * - If RUM was already running and `telemetry_sdk` turns on later, RUM stops first so Sentry hooks fetch before RUM restarts.
+ * - Rapid feature toggles are serialized through a single reconciler loop; stale async completions are stopped immediately.
+ */
+export function watchTelemetryStacks(deps: TelemetryStackDeps): () => void {
+  let sdkHandle: SentryHandle | null = null;
+  let rumStop: (() => void) | null = null;
+  let sdkFailed = false;
+  let rumFailed = false;
+  let reconciling = false;
+  let pending = false;
+  let disposed = false;
+
+  const bridge: TelemetryStackBridge = {
+    sdk: () => Boolean(sdkHandle?.active()),
+    sdkTrace: {
+      trace: (kind) => (sdkHandle?.active() ? sdkHandle.trace(kind) : null),
+      captureFetch: (run) => (sdkHandle?.active() ? sdkHandle.captureFetch(run) : { result: run(), trace: null }),
+    },
+  };
+
+  const stopRumNow = () => {
+    if (!rumStop) return;
+    const stop = rumStop;
+    rumStop = null;
+    try {
+      stop();
+    } catch {
+      // stopping goes on
+    }
+  };
+
+  const stopSdkNow = () => {
+    if (!sdkHandle) return;
+    const h = sdkHandle;
+    sdkHandle = null;
+    deps.onSdkChange(null);
+    try {
+      h.stop();
+    } catch {
+      // stopping goes on
+    }
+  };
+
+  const reconcile = async () => {
+    if (reconciling) {
+      pending = true;
+      return;
+    }
+    reconciling = true;
+    try {
+      while (!disposed) {
+        pending = false;
+        const feats = deps.features();
+        const wantSdk = feats.includes("telemetry_sdk");
+        const wantRum = feats.includes("telemetry_rum");
+        if (!wantSdk) sdkFailed = false;
+        if (!wantRum) rumFailed = false;
+
+        // Unhook RUM before starting Sentry so Sentry always wraps fetch inner and RUM wraps fetch outer.
+        if (rumStop && (!wantRum || (wantSdk && !sdkHandle && !sdkFailed))) {
+          stopRumNow();
+        }
+
+        if (!wantSdk && sdkHandle) {
+          stopSdkNow();
+        }
+
+        if (wantSdk && !sdkHandle && !sdkFailed) {
+          const h = await deps.loadSdk().catch(() => null);
+          if (disposed || !deps.features().includes("telemetry_sdk")) {
+            h?.stop();
+            pending = true;
+            continue;
+          }
+          if (h) {
+            sdkHandle = h;
+            deps.onSdkChange(h);
+          } else {
+            sdkFailed = true;
+          }
+          if (pending) continue;
+        }
+
+        if (wantRum && !rumStop && !rumFailed) {
+          const stopRum = await deps.loadRum(bridge).catch(() => null);
+          const nowFeats = deps.features();
+          const stillWantRum = !disposed && nowFeats.includes("telemetry_rum");
+          const needSdkFirst = !disposed && nowFeats.includes("telemetry_sdk") && !sdkHandle && !sdkFailed;
+          if (!stillWantRum || needSdkFirst) {
+            stopRum?.();
+            pending = true;
+            continue;
+          }
+          if (stopRum) rumStop = stopRum;
+          else rumFailed = true;
+        }
+
+        if (!pending) break;
+      }
+    } finally {
+      reconciling = false;
+    }
+  };
+
+  const trigger = () => {
+    if (!disposed) void reconcile();
+  };
+  const unsub = deps.subscribe(trigger);
+  trigger();
+  return () => {
+    disposed = true;
+    unsub();
+    stopRumNow();
+    stopSdkNow();
+  };
 }
 
 export function startDiagnostics() {
@@ -48,10 +198,7 @@ export function startDiagnostics() {
     void import("./web-telemetry")
       .then((m) =>
         m.startWebTelemetry({
-          send: async (measures) => {
-            const r = await api<{ enabled?: boolean }>("/telemetry/web", { method: "POST", json: { measures } });
-            return r.enabled !== false;
-          },
+          send: (measures) => sendWebMeasures(measures, true),
           enabled: () => getState().features.includes(m.TELEMETRY_FEATURE),
         }),
       )
@@ -60,50 +207,15 @@ export function startDiagnostics() {
   startTelemetry();
   subscribe(startTelemetry);
 
-  // The Sentry SDK, only while the hello says `telemetry_sdk` (lib/sentry/sentry-start.ts, loaded then and not before):
-  // it takes the page's errors from the error reports while it runs; stopped, and the errors given back, when a hello no
-  // longer says it.
-  let sdk: Promise<{ stop(): void } | null> | null = null;
-  let sdkOn = false;
-  const watchSdk = () => {
-    const on = getState().features.includes("telemetry_sdk");
-    if (on && !sdk) {
-      sdk = import("./sentry/sentry-start")
-        .then((m) => m.startSentry({ pathPattern, scrubText }))
-        .then((h) => {
-          if (h && sdk) {
-            setSdkReporter(h);
-            sdkOn = true;
-          }
-          return h;
-        })
-        .catch(() => null);
-    } else if (!on && sdk) {
-      const running = sdk;
-      sdk = null;
-      sdkOn = false;
-      setSdkReporter(null);
-      void running.then((h) => h?.stop());
-    }
-  };
-  watchSdk();
-  subscribe(watchSdk);
-
-  // The page's operations and traces, only while the hello says `telemetry_rum` (lib/rum/rum.ts, loaded then and not
-  // before); stopped, with the fetch wrapper taken off, when a hello no longer says it.
-  let rum: Promise<(() => void) | null> | null = null;
-  const watchRum = () => {
-    const on = getState().features.includes("telemetry_rum");
-    if (on && !rum) {
-      rum = import("./rum/rum-start").then((m) => m.startPageRum({ pathPattern, crumb: opCrumb, errorContext: setErrorContext, sdk: () => sdkOn })).catch(() => null);
-    } else if (!on && rum) {
-      const running = rum;
-      rum = null;
-      void running.then((stop) => stop?.());
-    }
-  };
-  watchRum();
-  subscribe(watchRum);
+  // Coordinate Sentry SDK (`telemetry_sdk`) and page RUM (`telemetry_rum`) so Sentry initializes before RUM hooks
+  // fetch and both stacks share a single trace bridge without duplicate fetch wrappers or conflicting traceparent.
+  watchTelemetryStacks({
+    features: () => getState().features,
+    subscribe,
+    loadSdk: () => import("./sentry/sentry-start").then((m) => m.startSentry({ pathPattern, scrubText })),
+    loadRum: (bridge) => import("./rum/rum-start").then((m) => m.startPageRum({ pathPattern, crumb: opCrumb, errorContext: setErrorContext, ...bridge })),
+    onSdkChange: setSdkReporter,
+  });
 
   // Developing Persona (docs/operations/developing-persona.md): wrap the socket before the app opens it and load the recorder.
   if (devModeSince()) {

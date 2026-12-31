@@ -6,12 +6,14 @@ type Entry = PerformanceEntry & { interactionId?: number; value?: number; hadRec
 function harness(opts: { nav?: Partial<PerformanceNavigationTiming>; types?: string[]; enabled?: boolean } = {}) {
   const handlers = new Map<string, (entries: Entry[]) => void>();
   const sent: Measure[][] = [];
+  const keepalives: (boolean | undefined)[] = [];
   let hide: () => void = () => {};
   let on = opts.enabled ?? true;
   let serverOn = true;
   const stop = startWebTelemetry({
-    send: async (m) => {
+    send: async (m, keepalive) => {
       sent.push(m);
+      keepalives.push(keepalive);
       return serverOn;
     },
     enabled: () => on,
@@ -29,6 +31,7 @@ function harness(opts: { nav?: Partial<PerformanceNavigationTiming>; types?: str
   const entry = (e: Partial<Entry>) => ({ name: "", entryType: "", startTime: 0, duration: 0, toJSON: () => ({}), ...e }) as Entry;
   return {
     sent,
+    keepalives,
     stop,
     emit: (type: string, ...es: Partial<Entry>[]) => handlers.get(type)?.(es.map(entry)),
     observed: () => [...handlers.keys()],
@@ -104,5 +107,56 @@ describe("web telemetry", () => {
     h.emit("long-animation-frame", { duration: 70 });
     await flushTimers();
     expect(h.sent).toHaveLength(1);
+  });
+
+  it("passes keepalive=true on hide and flushes vitals even while a periodic send is still in flight", async () => {
+    const handlers = new Map<string, (entries: Entry[]) => void>();
+    const calls: Array<{ measures: Measure[]; keepalive?: boolean }> = [];
+    let releasePeriodic!: () => void;
+    let hide!: () => void;
+    const stop = startWebTelemetry({
+      send: (measures, keepalive) => {
+        calls.push({ measures, keepalive });
+        if (!keepalive) {
+          return new Promise<boolean>((resolve) => {
+            releasePeriodic = () => resolve(true);
+          });
+        }
+        return Promise.resolve(true);
+      },
+      enabled: () => true,
+      observe: (type, fn) => {
+        handlers.set(type, fn);
+        return () => handlers.delete(type);
+      },
+      navigation: () => undefined,
+      onHidden: (fn) => {
+        hide = fn;
+        return () => {};
+      },
+    });
+    const entry = (e: Partial<Entry>) => ({ name: "", entryType: "", startTime: 0, duration: 0, toJSON: () => ({}), ...e }) as Entry;
+    handlers.get("long-animation-frame")?.([entry({ duration: 80 })]);
+    await flushTimers();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.keepalive).toBe(false);
+
+    // While the periodic send is still pending, page hides with LCP/INP/CLS recorded.
+    handlers.get("largest-contentful-paint")?.([entry({ startTime: 1400 })]);
+    handlers.get("event")?.([entry({ duration: 150, interactionId: 3 })]);
+    handlers.get("layout-shift")?.([entry({ value: 0.04 })]);
+    hide();
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual({
+      keepalive: true,
+      measures: [
+        { name: "lcp", value: 1400 },
+        { name: "inp", value: 150 },
+        { name: "cls", value: 40 },
+      ],
+    });
+    releasePeriodic();
+    await Promise.resolve();
+    stop();
   });
 });

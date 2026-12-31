@@ -8,6 +8,8 @@
 /** What the operation that takes a request gives it, and hears back. */
 export interface RequestHook {
   headers: Record<string, string>;
+  /** Optional wrapper around the underlying fetch call (e.g. to capture Sentry's request trace context). */
+  wrap?<T>(run: () => T): T;
   /** The response's status as its headers arrive; 0 when it never got there, -1 when it was aborted. */
   end(status: number, at: number): void;
 }
@@ -51,7 +53,7 @@ export function hookFetch(scope: FetchScope, opts: { origin: string; base: strin
       }
     }
     const taken = hook;
-    const pending = original.call(globalThis, input, next);
+    const pending = taken.wrap ? taken.wrap(() => original.call(globalThis, input, next)) : original.call(globalThis, input, next);
     pending.then(
       (res) => taken.end(res.status, opts.now()),
       (e: unknown) => taken.end(e instanceof DOMException && e.name === "AbortError" ? -1 : 0, opts.now()),

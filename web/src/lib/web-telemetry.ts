@@ -22,7 +22,7 @@ type Entry = PerformanceEntry & { interactionId?: number; value?: number; hadRec
 
 export type WebTelemetryDeps = {
   /** Sends measures; false when the server says telemetry is off (sending stops). */
-  send: (measures: Measure[]) => Promise<boolean>;
+  send: (measures: Measure[], keepalive?: boolean) => Promise<boolean>;
   /** Whether the hello still says `telemetry`. */
   enabled: () => boolean;
   /** Watches one performance entry type (PerformanceObserver, buffered); null where the browser has none. */
@@ -51,11 +51,16 @@ function navigationEntry(): PerformanceNavigationTiming | undefined {
 }
 
 function whenHidden(fn: () => void): () => void {
-  const listener = () => {
+  const onVisibility = () => {
     if (document.visibilityState === "hidden") fn();
   };
-  document.addEventListener("visibilitychange", listener);
-  return () => document.removeEventListener("visibilitychange", listener);
+  const onPageHide = () => fn();
+  document.addEventListener("visibilitychange", onVisibility);
+  if (typeof window !== "undefined") window.addEventListener("pagehide", onPageHide);
+  return () => {
+    document.removeEventListener("visibilitychange", onVisibility);
+    if (typeof window !== "undefined") window.removeEventListener("pagehide", onPageHide);
+  };
 }
 
 /** Starts measuring and sending; the returned function stops both. */
@@ -97,22 +102,36 @@ export function startWebTelemetry(deps: WebTelemetryDeps): () => void {
     if (lcp > 0 || inp > 0 || cls > 0) push("cls", cls * 1000);
     lcp = inp = cls = 0;
   };
-  const flush = async () => {
-    if (stopped || sending || !deps.enabled() || queue.length === 0) return;
-    sending = true;
-    try {
-      const on = await deps.send(queue.splice(0, BATCH)).catch(() => true);
-      if (!on) stop();
-    } finally {
-      sending = false;
+  const flush = async (keepalive = false) => {
+    if (stopped || !deps.enabled() || queue.length === 0) return;
+    if (!keepalive) {
+      if (sending) return;
+      sending = true;
+      try {
+        const on = await deps.send(queue.splice(0, BATCH), false).catch(() => true);
+        if (!on) stop();
+      } finally {
+        sending = false;
+      }
+      return;
+    }
+    // Page is hiding/unloading: drain queued batches synchronously with keepalive even if a periodic flush is in flight.
+    while (!stopped && deps.enabled() && queue.length > 0) {
+      const batch = queue.splice(0, BATCH);
+      void deps
+        .send(batch, true)
+        .then((on) => {
+          if (!on) stop();
+        })
+        .catch(() => {});
     }
   };
-  const timer = setInterval(() => void flush(), FLUSH_MS);
+  const timer = setInterval(() => void flush(false), FLUSH_MS);
   stops.push(() => clearInterval(timer));
   stops.push(
     (deps.onHidden ?? whenHidden)(() => {
       pageView();
-      void flush();
+      void flush(true);
     }),
   );
 

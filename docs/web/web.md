@@ -3643,7 +3643,9 @@ its own lazy chunk, so the first screen carries none of it. The page measures it
   timing with an interaction id) and the cumulative layout shift (`cls`, in thousandths, shifts after input left
   out); each long frame of 50 ms or more (`long_frame`, `longtask` where the browser has no `long-animation-frame`).
 - **Numbers only**: a name and a value per measure. No URL, text, element or anything the user did.
-- **Sending**: every 60 seconds, at most 50 measures a request and 100 waiting (more are dropped). An answer
+- **Sending**: every 60 seconds and on `visibilitychange` (hidden) / `pagehide` with `keepalive: true` (when the JSON
+  payload fits within `TELEMETRY_KEEPALIVE_MAX_BYTES`, 60 KB, under the browser's 64 KiB cap) so tab hides and closes
+  do not drop LCP/INP/CLS, at most 50 measures a request and 100 waiting (more are dropped). An answer
   `{"enabled": false}` stops the measuring and the sending; the manager records only the listed names, each within
   its range, and only from the user's own full devices.
 
@@ -3797,8 +3799,12 @@ when a hello no longer says it. The first screen and the early catalogs carry no
   ([server.md](../server/server.md) "Operations"); Web Vitals; interactions (INP), named by their kind only; long tasks
   and long animation frames, with the script's path and function name but never its `invoker`; every resource the
   page loads (scripts, styles, images, media and others, each by its URL's template); user timing marks and measures,
-  the app's own only (named `persona.`, such as the Inbox's), since a page's others come from its browser extensions
-  and would say which the person has installed (#36508); element timing; back/forward cache restores (`bfcacheMetricsIntegration`, a `trace_metric`; it sees only a restore,
+  the app's own only — `watchUserMeasures` observes all allowlisted `persona.*` measures and marks (including
+  `persona.palette.*`, `persona.office.*`, `persona.kb.*`, `persona.tasks.*`, `persona.overview.*`,
+  `persona.chat.switch.*` and `persona.inbox.*`, excluding `persona.health.*` which `watchHealthMarks` handles, and
+  blocking paths, dynamic numeric IDs or foreign extension entries) so timings emitted after route idle timeout or
+  during in-page tab switches are never lost while `userTimingIntegration` ignores both foreign and `persona.*` entries
+  to prevent duplication (#36508, #51190); element timing; back/forward cache restores (`bfcacheMetricsIntegration`, a `trace_metric`; it sees only a restore,
   since the SDK starts after the first screen); a streamed response until its body is in. Release health sessions too.
 - **The link on spans** (`lib/sentry/net.ts`, #36371, #36508): each request span and each trace's root span (the page
   load's too, which begins before the hook that adds it) carries the connection when it started (`network.online`,
@@ -3879,10 +3885,15 @@ when a hello no longer says it. The first screen and the early catalogs carry no
 - **Stopping**: when a hello no longer says `telemetry_sdk`, or the server answers `{"enabled": false}`, the profiler
   and the recorder are stopped before the SDK closes, the recorder without sending its last segment: both outlive the
   SDK's `close()`, and the recorder sends through the transport directly.
-- **Our own spans** (above) keep what the SDK has no word for: the named operations (`chat.send`, `composer.input`, …)
-  and long frames resolved to source files. While the SDK runs, `lib/rum/` sends no page views and no request spans and
-  adds no `traceparent`: the SDK does. `lib/web-telemetry.ts` still measures the page load, including the part before the
-  SDK starts.
+- **Our own spans** (above) keep what the SDK has no word for: the named operations (`chat.send`, `chat.switch`,
+  `composer.input`, …), layout probes and long frames resolved to source files. When both `telemetry_sdk` and
+  `telemetry_rum` are enabled, `watchTelemetryStacks` in `lib/error-reports-start.ts` initializes Sentry first before
+  RUM wraps `fetch`, eliminating concurrent fetch-hook or duplicate `traceparent` races (#51190). While the SDK runs,
+  `lib/rum/` sends no page views and no request spans and adds no `traceparent` (the SDK does); instead, operations
+  adopt the active Sentry route/rollover trace and synchronously bind to Sentry's outgoing request `trace_id` via
+  `SdkTraceBridge`, while unowned `long_frame` and `probe` spans parent to the reported Sentry route span (or omit
+  `parent_id` when none exists, never referencing an unsent local `view.span`). When `telemetry_sdk` is off, pure RUM
+  behavior is unchanged. `lib/web-telemetry.ts` still measures the page load, including the part before the SDK starts.
 
 ## On computers
 

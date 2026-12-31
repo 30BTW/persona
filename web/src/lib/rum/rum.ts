@@ -106,6 +106,23 @@ interface Op {
   keys?: number[];
   /** When the last key's frame was painted. */
   typedUntil?: number;
+  /** True once this operation adopted Sentry's request trace context from its first traced fetch. */
+  requestBound?: boolean;
+}
+
+/** Active Sentry trace context shared with RUM when both `telemetry_sdk` and `telemetry_rum` run. */
+export interface SdkTraceContext {
+  traceId: string;
+  parentSpanId?: string;
+  sampled?: boolean;
+}
+
+/** Bridge provided by `lib/sentry/sentry-start.ts` so RUM operations, long frames and probes link into Sentry traces. */
+export interface SdkTraceBridge {
+  /** Current Sentry trace context: `"op"` for user operations, `"view"` for view-scoped spans (long_frame, probe). */
+  trace(forKind: "op" | "view"): SdkTraceContext | null;
+  /** Runs the underlying fetch call so Sentry's request span context can be captured synchronously. */
+  captureFetch?<T>(run: () => T): { result: T; trace: SdkTraceContext | null };
 }
 
 interface View {
@@ -145,6 +162,8 @@ export interface RumDeps {
   /** Whether the Sentry SDK runs (lib/sentry/sentry-start.ts): it then traces the page loads, navigations and requests
    *  itself, so no page view or request span is sent here and no `traceparent` added; operations and long frames are. */
   sdk?(): boolean;
+  /** Shared trace context bridge while the Sentry SDK runs (lib/sentry/sentry-start.ts). */
+  sdkTrace?: SdkTraceBridge;
   base?: string;
   /** The page's own build (names.ts entryBuild), on every span; none for a development build. */
   build?: string;
@@ -264,6 +283,23 @@ export function startRum(deps: RumDeps): () => void {
   let last = here();
   let view: View | null = null;
 
+  function safeSdkTrace(kind: "op" | "view"): SdkTraceContext | null {
+    if (!deps.sdk?.()) return null;
+    try {
+      const ctx = deps.sdkTrace?.trace(kind) ?? null;
+      return ctx && ctx.traceId ? ctx : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function bindOpTrace(op: Op, ctx: SdkTraceContext | null) {
+    if (!ctx) return;
+    op.trace = ctx.traceId;
+    op.parent = ctx.parentSpanId || undefined;
+    if (typeof ctx.sampled === "boolean") op.sampled = ctx.sampled;
+  }
+
   function beginView(page: string) {
     view = { trace: newTraceId(), span: newSpanId(), sampled: ratioKnown && random() < ratio, undecided: !ratioKnown, buffer: [], start: now(), page, longFrames: 0, blocking: 0, ops: 0, net: link.snapshot() };
   }
@@ -271,7 +307,27 @@ export function startRum(deps: RumDeps): () => void {
   function decideView(v: View) {
     v.undecided = false;
     v.sampled = random() < ratio;
-    if (v.sampled) v.buffer.forEach(emit);
+    if (v.sampled) {
+      const sdkOn = Boolean(deps.sdk?.());
+      const sdkCtx = sdkOn ? safeSdkTrace("view") : null;
+      for (const s of v.buffer) {
+        if (!sdkOn) {
+          emit(s);
+        } else if (sdkCtx) {
+          if (sdkCtx.sampled !== false) {
+            const next: WebSpan = { ...s, trace_id: sdkCtx.traceId };
+            if (sdkCtx.parentSpanId) next.parent_id = sdkCtx.parentSpanId;
+            else delete next.parent_id;
+            emit(next);
+          }
+        } else {
+          // Never reference the unsent local view.span when Sentry owns page views.
+          const next: WebSpan = { ...s };
+          if (next.parent_id === v.span) delete next.parent_id;
+          emit(next);
+        }
+      }
+    }
     v.buffer = [];
   }
 
@@ -296,14 +352,15 @@ export function startRum(deps: RumDeps): () => void {
   function begin(input: Input, at: number, opts: { name?: string | null; source?: Source; fallback?: string | null; parent?: Op; max?: number; attach?: boolean; page?: string; paint?: boolean }): Op {
     while (open.length >= MAX_OPEN) end(open[0]!, "cancelled");
     const parent = opts.parent;
+    const sdkCtx = parent ? null : safeSdkTrace("op");
     const op: Op = {
       name: opts.name ?? null,
       source: opts.name ? (opts.source ?? "fixed") : "none",
       fallback: opts.fallback ?? null,
-      trace: parent?.trace ?? newTraceId(),
+      trace: parent?.trace ?? sdkCtx?.traceId ?? newTraceId(),
       span: newSpanId(),
-      parent: parent?.span,
-      sampled: parent ? parent.sampled : ratioKnown && random() < ratio,
+      parent: parent ? parent.span : sdkCtx?.parentSpanId || undefined,
+      sampled: parent ? parent.sampled : typeof sdkCtx?.sampled === "boolean" ? sdkCtx.sampled : ratioKnown && random() < ratio,
       start: at,
       page: opts.page ?? view?.page ?? last.page,
       input,
@@ -566,10 +623,22 @@ export function startRum(deps: RumDeps): () => void {
     }
     const span = newSpanId();
     // the SDK's own request spans and trace context while it runs
-    const traced = op.sampled && !deps.sdk?.();
+    const sdkOn = Boolean(deps.sdk?.());
+    const traced = op.sampled && !sdkOn;
     const headers: Record<string, string> = traced ? { traceparent: traceparent(op.trace, span, true), "X-Client-Request-Id": span } : {};
+    const captureFetch = sdkOn ? deps.sdkTrace?.captureFetch : undefined;
     return {
       headers,
+      wrap: captureFetch
+        ? <T>(run: () => T): T => {
+            const captured = captureFetch(run);
+            if (captured.trace && !op.requestBound) {
+              bindOpTrace(op, captured.trace);
+              op.requestBound = true;
+            }
+            return captured.result;
+          }
+        : undefined,
       end(status, endAt) {
         tried.end(status, endAt);
         op.pending--;
@@ -625,7 +694,9 @@ export function startRum(deps: RumDeps): () => void {
       beginView(next.page);
       const name = next.chat && !sameChat ? "chat.switch" : "nav";
       const latest = open[open.length - 1];
-      const op = latest && latest.attachUntil >= 0 && at - latest.start <= PRESS_MS ? latest : begin("route", at, { name, source: "route", page: next.page });
+      const reused = Boolean(latest && latest.attachUntil >= 0 && at - latest.start <= PRESS_MS);
+      const op = reused ? latest! : begin("route", at, { name, source: "route", page: next.page });
+      if (reused && !op.requestBound && op.requests === 0) bindOpTrace(op, safeSdkTrace("op"));
       rename(op, name, "route");
       // A switch still waiting for its chat's data when the person goes on never gets it: it ends cancelled now, not
       // at SWITCH_MAX_MS as a timeout that counts a wait nobody had.
@@ -742,9 +813,26 @@ export function startRum(deps: RumDeps): () => void {
         view.longFrames++;
         view.blocking += Number(attrs.blocking) || 0;
       }
-      const span = (trace: string, parent: string): WebSpan => ({ trace_id: trace, span_id: newSpanId(), parent_id: parent, kind: "long_frame", name: "long_frame", start: epoch(e.startTime), duration: ms(e.duration), attrs });
+      const span = (trace: string, parent?: string): WebSpan => ({
+        trace_id: trace,
+        span_id: newSpanId(),
+        ...(parent ? { parent_id: parent } : {}),
+        kind: "long_frame",
+        name: "long_frame",
+        start: epoch(e.startTime),
+        duration: ms(e.duration),
+        attrs,
+      });
       if (owner?.sampled) emit(span(owner.trace, owner.span));
-      else if (view?.undecided) {
+      else if (deps.sdk?.()) {
+        const sdkCtx = safeSdkTrace("view");
+        if (sdkCtx) {
+          if (sdkCtx.sampled !== false) emit(span(sdkCtx.traceId, sdkCtx.parentSpanId));
+        } else if (view?.undecided) {
+          // Never reference the unsent local view.span when Sentry owns page views.
+          if (view.buffer.length < MAX_VIEW_BUFFER) view.buffer.push(span(view.trace));
+        } else if (view?.sampled) emit(span(view.trace));
+      } else if (view?.undecided) {
         if (view.buffer.length < MAX_VIEW_BUFFER) view.buffer.push(span(view.trace, view.span));
       } else if (view?.sampled) emit(span(view.trace, view.span));
     }
@@ -761,17 +849,23 @@ export function startRum(deps: RumDeps): () => void {
   let rules: RuleCounts | null = null;
   const probe = () => {
     const v = view;
-    if (stopped || !v?.sampled || doc.visibilityState === "hidden" || open.some((o) => o.name)) return;
+    if (stopped || !v || doc.visibilityState === "hidden" || open.some((o) => o.name)) return;
+    const sdkOn = Boolean(deps.sdk?.());
+    const sdkCtx = sdkOn ? safeSdkTrace("view") : null;
+    const sampled = sdkCtx ? sdkCtx.sampled !== false : v.sampled;
+    if (!sampled) return;
     const at = now();
     const measured = probeLayout(doc, now, true);
     const counted = now();
     if (rules?.sheets !== sheetCount(doc)) rules = ruleCounts(doc);
     const counts = pageCounts(doc);
     const end = now();
+    const traceId = sdkCtx?.traceId ?? v.trace;
+    const parentId = sdkOn ? sdkCtx?.parentSpanId : v.span;
     emit({
-      trace_id: v.trace,
+      trace_id: traceId,
       span_id: newSpanId(),
-      parent_id: v.span,
+      ...(parentId ? { parent_id: parentId } : {}),
       kind: "probe",
       name: "layout",
       start: epoch(at),
