@@ -35,6 +35,9 @@ import (
 
 const triageConcurrency = 4
 
+// Each pass shares only the source batch. Selection and visibility remain per item.
+type triageMemoryKey struct{}
+
 // inboxTriageRev is the revision of the tier criteria (prompts/inbox/tiers.md). Every tiering stamps it on the item
 // (TriageRev), the model's or the rules'. Raise it when the criteria change in a way that should reach items already
 // sorted: each open "Needs you" item tiered under an older revision is sorted again once by the model (assist.Sorter),
@@ -73,6 +76,7 @@ func (s *Service) triageInbox(ctx context.Context) {
 	ctx = context.WithoutCancel(ctx)
 	go func() {
 		defer b.triaging.Unlock()
+		triageCtx := context.WithValue(ctx, triageMemoryKey{}, s.extensionMemoryBatch(ctx))
 		sem := make(chan struct{}, triageConcurrency)
 		var wg sync.WaitGroup
 		for _, r := range todo {
@@ -81,7 +85,7 @@ func (s *Service) triageInbox(ctx context.Context) {
 			go func(r ledger.Ref) {
 				defer wg.Done()
 				defer func() { <-sem }()
-				if w := s.triage(ctx, r); w != nil {
+				if w := s.triage(triageCtx, r); w != nil {
 					// Undone, the item is untriaged again: the next pass asks the model again.
 					if failed := s.inbox.SaveWrites(ctx, []*ledger.Write{w}, "its triage"); !failed[r.ID()] {
 						s.reconcileItemExternalEntityState(ctx, r)

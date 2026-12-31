@@ -9,17 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func TestRefreshLabelsStayWithinClosedSets(t *testing.T) {
-	for _, tc := range []struct{ raw, want string }{
-		{"event", "event"},
-		{"fallback_ttl", "fallback_ttl"},
-		{"", "unknown"},
-		{"provider-specific detail that must not become a label", "other"},
-	} {
-		if got := ReasonLabel(tc.raw); got != tc.want {
-			t.Errorf("ReasonLabel(%q) = %q, want %q", tc.raw, got, tc.want)
-		}
-	}
+func TestSceneLabelsStayWithinClosedSets(t *testing.T) {
 	for _, tc := range []struct{ raw, want string }{
 		{"work_space", "work_space"},
 		{"", "unknown"},

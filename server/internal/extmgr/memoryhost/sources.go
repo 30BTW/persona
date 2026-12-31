@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/extmgr/memoryrpc"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
@@ -60,27 +58,8 @@ func DefaultMemoryReadBounds() MemoryReadBounds {
 
 // The bounds of one page as memory.schema.json states them: a page's own fields beyond them fail the answer.
 const (
-	memoryPageEntriesMost  = memoryrpc.PageEntriesMost
-	memoryAfterMost        = memoryrpc.AfterMost
-	memorySourceCacheFresh = memoryrpc.SourceCacheFresh
-)
-
-// memoryChangedEvent is the optional JSON payload carried by a memory extension's
-// "memory.changed" notification (extwire.EventMemoryChanged). All fields are optional so
-// simple emitters can send an empty object while delta-aware extensions can scope
-// invalidation to one contribution and deduplicate repeated or out-of-order updates via
-// a monotonically increasing data_generation.
-type memoryChangedEvent struct {
-	Contribution   string `json:"contribution,omitempty"`
-	DataGeneration uint64 `json:"data_generation,omitempty"`
-	Reason         string `json:"reason,omitempty"`
-}
-
-const (
-	memoryChangedAccepted  = "accepted"
-	memoryChangedDuplicate = "duplicate"
-	memoryChangedStale     = "stale"
-	memoryChangedInvalid   = "invalid"
+	memoryPageEntriesMost = memoryrpc.PageEntriesMost
+	memoryAfterMost       = memoryrpc.AfterMost
 )
 
 type memorySourceKey struct {
@@ -97,33 +76,24 @@ type memoryScopeBackoff struct {
 }
 
 type memorySourceState struct {
-	runtime                       Runtime
-	procGen                       uint64
-	epoch                         uint64
-	lifetime                      context.Context
-	cancel                        context.CancelFunc
-	lastGen                       uint64
-	dirty                         bool
-	cached                        MemorySourceRead
-	cachedAt                      time.Time
-	cachedOK                      bool
-	nextRead, settled, cachedRead uint64
-	failures                      int
-	retryAt                       time.Time
-	probing                       bool
-	probeOrder                    uint64
+	runtime           Runtime
+	procGen           uint64
+	epoch             uint64
+	lifetime          context.Context
+	cancel            context.CancelFunc
+	nextRead, settled uint64
+	failures          int
+	retryAt           time.Time
+	probing           bool
+	probeOrder        uint64
 	// timeouts holds independent caller-budget backoff per MemoryTimeoutScope.
-	timeouts    map[MemoryTimeoutScope]*memoryScopeBackoff
-	dirtyReason string
-	lastFailed  bool
+	timeouts map[MemoryTimeoutScope]*memoryScopeBackoff
 }
 
 type Tracker struct {
-	mu              sync.Mutex
-	entries         map[memorySourceKey]*memorySourceState
-	engines         *Config
-	reconfigured    map[memorySourceKey]bool
-	targetedPending bool
+	mu      sync.Mutex
+	entries map[memorySourceKey]*memorySourceState
+	engines *Config
 
 	now            func() time.Time
 	openCaller     func(extension string) Caller
@@ -138,7 +108,7 @@ type Tracker struct {
 }
 
 // Uncached v1 scene reads have no pool lease. Invalidate them on a
-// configuration, policy or data change while the request is in flight.
+// configuration or policy change while the request is in flight.
 // Both methods run under mu.
 func (t *Tracker) sceneContext() context.Context {
 	if t.sceneLifetime == nil {
@@ -187,64 +157,21 @@ func (t *Tracker) clock() time.Time {
 func (t *Tracker) DropExtension(ids ...string) {
 	t.mu.Lock()
 	t.invalidateScenes()
-	t.targetedPending = false
 	for key := range t.entries {
 		if slices.Contains(ids, key.extension) {
 			t.entries[key].cancel()
 			delete(t.entries, key)
-			if t.reconfigured == nil {
-				t.reconfigured = map[memorySourceKey]bool{}
-			}
-			t.reconfigured[key] = true
 		}
 	}
 	t.mu.Unlock()
-	// Take the method cache lock only after releasing the entry lock; the two caches never nest.
+	// Take the method cache lock only after releasing the entry lock.
 	t.dropMethods(ids...)
 }
 
-func (t *Tracker) markChanged(hp Runtime, epoch, procGen uint64, keys []memorySourceKey, dataGen uint64, current func() bool) string {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if !current() {
-		return memoryChangedStale
-	}
-	changed, stale := false, false
-	for _, key := range keys {
-		prev := t.entries[key]
-		st := t.sourceState(key, hp, procGen, epoch)
-		restarted := prev != nil && prev != st
-		if dataGen > 0 {
-			if dataGen <= st.lastGen {
-				stale = stale || dataGen < st.lastGen
-				continue
-			}
-			st.lastGen = dataGen
-		}
-		st.dirty = true
-		st.cachedOK = false
-		st.cancel()
-		st.lifetime, st.cancel = context.WithCancel(context.Background())
-		st.probing = false
-		st.lastFailed = false
-		st.dirtyReason = memoryrpc.ChangedDirtyReason(restarted, dataGen)
-		changed = true
-	}
-	if changed {
-		t.invalidateScenes()
-		t.targetedPending = true
-		return memoryChangedAccepted
-	}
-	if stale {
-		return memoryChangedStale
-	}
-	return memoryChangedDuplicate
-}
-
-func (t *Tracker) markProcessUp(hp Runtime, keys []memorySourceKey) bool {
+func (t *Tracker) markProcessUp(hp Runtime, keys []memorySourceKey) {
 	procGen := t.procGeneration(hp)
 	if procGen == 0 {
-		return false
+		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -254,32 +181,20 @@ func (t *Tracker) markProcessUp(hp Runtime, keys []memorySourceKey) bool {
 		if st == nil || (st.runtime == hp && st.procGen == procGen) {
 			continue
 		}
-		if st.runtime == hp && st.procGen == 0 && !st.cachedOK && !st.lastFailed {
+		if st.runtime == hp && st.procGen == 0 {
 			st.procGen = procGen
 			continue
 		}
-		st = t.sourceState(key, hp, procGen, st.epoch)
-		st.dirty = true
-		st.dirtyReason = memoryrpc.PullReasonPluginRestart
+		t.sourceState(key, hp, procGen, st.epoch)
 		changed = true
 	}
 	if changed {
 		t.invalidateScenes()
-		t.targetedPending = true
 	}
-	return changed
-}
-
-func (t *Tracker) takeTargeted() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	targeted := t.targetedPending
-	t.targetedPending = false
-	return targeted
 }
 
 // sourceState is called with mu held. A new run or settings revision owns
-// its own cache, notification sequence and circuit breaker.
+// its own circuit breaker.
 func (t *Tracker) sourceState(key memorySourceKey, hp Runtime, procGen, epoch uint64) *memorySourceState {
 	st := t.entries[key]
 	if st != nil && st.runtime == hp && st.procGen == procGen && st.epoch == epoch {
@@ -301,16 +216,13 @@ type memoryReadLease struct {
 	state       *memorySourceState
 	ctx         context.Context
 	order       uint64
-	reason      string
-	cached      MemorySourceRead
-	reuse       bool
 	scope       MemoryTimeoutScope
 	scopeState  *memoryScopeBackoff
 	sharedProbe bool
 	scopeProbe  bool
 }
 
-func (t *Tracker) beginRead(key memorySourceKey, hp Runtime, gen, epoch uint64, cfg *Config, targeted, scene bool, scope MemoryTimeoutScope, current func() bool) (memoryReadLease, error) {
+func (t *Tracker) beginRead(key memorySourceKey, hp Runtime, gen, epoch uint64, cfg *Config, scene bool, scope MemoryTimeoutScope, current func() bool) (memoryReadLease, error) {
 	now := t.clock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -319,23 +231,11 @@ func (t *Tracker) beginRead(key memorySourceKey, hp Runtime, gen, epoch uint64, 
 	}
 	prev := t.entries[key]
 	restarted := prev != nil && (prev.runtime != hp || prev.procGen != gen)
-	fresh := memoryrpc.SourceFreshWindow(scene)
-	reconfigured := t.reconfigured[key]
-	// A legacy scene may borrow the pool but cannot consume a pending
-	// restart notification or create a new cache entry after a settings change.
 	if scene && cfg == nil && (prev == nil || restarted || prev.epoch != epoch) {
-		return memoryReadLease{ctx: t.sceneContext(), reason: memoryrpc.ResolvePullReason(restarted, false, false, reconfigured, false, "", time.Time{}, now, fresh)}, nil
+		return memoryReadLease{ctx: t.sceneContext()}, nil
 	}
 	st := t.sourceState(key, hp, gen, epoch)
-	if !scene {
-		delete(t.reconfigured, key)
-	}
 	lease := memoryReadLease{state: st, ctx: st.lifetime, scope: scope}
-	if memoryrpc.CanReuseSourceCache(targeted, st.dirty, st.cachedOK, st.cachedAt, now, fresh) {
-		lease.cached, lease.reuse = cloneMemorySourceRead(st.cached), true
-	} else {
-		lease.reason = memoryrpc.ResolvePullReason(restarted, st.dirty, st.lastFailed, reconfigured, st.cachedOK, st.dirtyReason, st.cachedAt, now, fresh)
-	}
 	// Evaluate the shared breaker and the caller-budget scope without mutating
 	// probe state. Only after both admit a read are probe slots claimed, so a
 	// rejected scope read never leaves the shared probing flag set.
@@ -350,16 +250,7 @@ func (t *Tracker) beginRead(key memorySourceKey, hp Runtime, gen, epoch uint64, 
 		scopeDue = !scopeState.retryAt.IsZero() && !now.Before(scopeState.retryAt) && !scopeState.probing
 	}
 	if sharedBlocked || scopeBlocked {
-		// A healthy cached answer still serves pool reads while a breaker is
-		// open; scene reads and cache misses report the skip.
-		if !scene && lease.reuse {
-			return lease, nil
-		}
 		return lease, ErrSourceBackoff
-	}
-	if sharedDue && !scene && lease.reuse {
-		// A due pool read keeps serving the cached answer without a probe.
-		return lease, nil
 	}
 	if sharedDue {
 		st.probing = true
@@ -406,7 +297,7 @@ func scopeLabel(scope MemoryTimeoutScope) string {
 	return string(scope)
 }
 
-func (t *Tracker) finishRead(lease memoryReadLease, read MemorySourceRead, scene, tried bool, parentErr error) {
+func (t *Tracker) finishRead(lease memoryReadLease, read MemorySourceRead, tried bool, parentErr error) {
 	now := t.clock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -479,31 +370,14 @@ func (t *Tracker) finishRead(lease memoryReadLease, read MemorySourceRead, scene
 	}
 	releaseSharedProbe()
 	releaseScopeProbe()
-	if !scene && tried && lease.order > st.cachedRead {
-		st.cachedRead = lease.order
-		st.cachedOK = read.Err == nil
-		st.lastFailed = !st.cachedOK
-		if st.cachedOK {
-			st.dirty, st.dirtyReason = false, ""
-			st.cached, st.cachedAt = cloneMemorySourceRead(read), now
-		}
-	}
 }
 
-func cloneMemorySourceRead(r MemorySourceRead) MemorySourceRead {
-	r.Pages = slices.Clone(r.Pages)
-	r.Drops = maps.Clone(r.Drops)
-	return r
-}
-
-// memorySourceGeneration changes whenever an extension changes (installed, upgraded, removed, switched, set up), so
-// the assistant's cache of what the memory sources answered is read again (memory_extension_source.go there).
 var memorySourceGeneration atomic.Uint64
 
 // memorySourcesChanged is told by changed: the memory sources are read again at the next assembly.
 func memorySourcesChanged() { memorySourceGeneration.Add(1) }
 
-// ConfigChanged drops per-source cache entries for the changed extension and bumps the configuration generation.
+// ConfigChanged invalidates active reads for the changed extension and bumps the configuration generation.
 func (ps *Sources) ConfigChanged(c extension.Change) {
 	if ps != nil {
 		if c.Old != nil && c.Old.Record.ID != "" && c.Old.Record.ID != c.ID {
@@ -515,7 +389,7 @@ func (ps *Sources) ConfigChanged(c extension.Change) {
 	memorySourcesChanged()
 }
 
-// MemorySourcesGeneration is the extensions' generation: a different one means a cached read may be out of date.
+// MemorySourcesGeneration tracks configuration and purge changes across a read.
 func (h *Service) MemorySourcesGeneration() uint64 {
 	if h.started() && h.sources != nil {
 		ps := h.sources
@@ -533,76 +407,8 @@ func (h *Service) MemorySourcesGeneration() uint64 {
 	return memorySourceGeneration.Load() + memorypurge.Revision()
 }
 
-// Changed handles a running extension's "memory.changed" notification (extwire.EventMemoryChanged): it verifies
-// that the sender declares memory_sources, resolves the target contribution(s), deduplicates monotonic data_generation
-// values per process instance, invalidates only the affected source(s), and notifies downstream caches to refresh.
-func (ps *Sources) Changed(hp Runtime, p *extension.Extension, params json.RawMessage) {
-	if ps == nil || hp == nil || p == nil {
-		telemetry.MemoryChanged(memoryChangedInvalid)
-		return
-	}
-	id := p.Record.ID
-	live, epoch := ps.registry.SnapshotExactWithSettingsEpoch(id)
-	if live == nil || epoch&1 != 0 || ps.lookup(id) != hp || !memoryRuntimeEpoch(hp, epoch) {
-		ps.reportChanged(id, "", 0, "", memoryChangedStale, false, false)
-		return
-	}
-	if !extension.DeclaresMemorySources(p) {
-		if hp.MemorySignals().warned.CompareAndSwap(false, true) {
-			ps.logf("plugin %s: memory.changed ignored: extension does not declare memory_sources", id)
-		}
-		ps.reportChanged(id, "", 0, "", memoryChangedInvalid, false, false)
-		return
-	}
-	var ev memoryChangedEvent
-	if trimmed := strings.TrimSpace(string(params)); trimmed != "" && trimmed != "null" {
-		if err := json.Unmarshal(params, &ev); err != nil {
-			if hp.MemorySignals().warned.CompareAndSwap(false, true) {
-				ps.logf("plugin %s: memory.changed ignored: malformed params: %v", id, err)
-			}
-			ps.reportChanged(id, "", 0, "", memoryChangedInvalid, false, false)
-			return
-		}
-	}
-	contrib := strings.TrimSpace(ev.Contribution)
-	var keys []memorySourceKey
-	for _, src := range ps.registry.MemorySources() {
-		if !src.On || src.Extension != id {
-			continue
-		}
-		if contrib != "" && src.Contribution != contrib {
-			continue
-		}
-		keys = append(keys, memorySourceKey{extension: src.Extension, contribution: src.Contribution})
-	}
-	if len(keys) == 0 {
-		if contrib != "" && hp.MemorySignals().warned.CompareAndSwap(false, true) {
-			ps.logf("plugin %s: memory.changed ignored: unknown or disabled contribution %q", id, contrib)
-		}
-		ps.reportChanged(id, contrib, ev.DataGeneration, ev.Reason, memoryChangedInvalid, false, false)
-		return
-	}
-	gen := ps.tracker.procGeneration(hp)
-	result := ps.tracker.markChanged(hp, epoch, gen, keys, ev.DataGeneration, func() bool {
-		return ps.memorySourceCurrent(id, hp, epoch, gen)
-	})
-	changed := result == memoryChangedAccepted
-	notified := false
-	if changed && ps.notify != nil {
-		ps.notify()
-		notified = true
-	}
-	ps.reportChanged(id, contrib, ev.DataGeneration, ev.Reason, result, changed, notified)
-}
-
-// reportChanged logs only the bounded contribution and reason fields and sends the low-cardinality result metric.
-func (ps *Sources) reportChanged(id, contribution string, dataGeneration uint64, reason, result string, changed, notified bool) {
-	telemetry.MemoryChanged(result)
-	if ps.logf != nil {
-		ps.logf("plugin %s: memory.changed %s contribution=%q data_generation=%d reason=%q changed=%t notified=%t",
-			id, result, contribution, dataGeneration, reason, changed, notified)
-	}
-}
+// Changed accepts legacy notifications. Reads fetch current entries on demand.
+func (*Sources) Changed(Runtime, *extension.Extension, json.RawMessage) {}
 
 func (ps *Sources) SourceUp(hp Runtime, p *extension.Extension) {
 	if ps == nil || hp == nil || p == nil || ps.get(p.Record.ID) != hp || !ps.sameRevision(ps.registry.SnapshotExact(p.Record.ID), p) || !extension.DeclaresMemorySources(p) {
@@ -614,8 +420,8 @@ func (ps *Sources) SourceUp(hp Runtime, p *extension.Extension) {
 			keys = append(keys, memorySourceKey{extension: src.Extension, contribution: src.Contribution})
 		}
 	}
-	if len(keys) > 0 && ps.tracker.markProcessUp(hp, keys) && ps.notify != nil {
-		ps.notify()
+	if len(keys) > 0 {
+		ps.tracker.markProcessUp(hp, keys)
 	}
 }
 
@@ -635,16 +441,12 @@ type memorySceneRead struct {
 	includeAssistantOnly bool
 }
 
-// MemorySourceReads reads the active unfiltered v1 pools, ordered by extension id. When
-// triggered by a live memory.changed event, unchanged healthy sibling sources whose cached read is still within the
-// periodic freshness window are reused so only the invalidated source(s) are re-read; periodic polling and config
-// refreshes read every active source. A contribution whose program does not run, or whose read fails, says why and
-// is logged; before startup there is one read, failed with errMemoryNotStarted.
+// MemorySourceReads reads active unfiltered v1 sources on demand, ordered by extension id.
 func (h *Service) MemorySourceReads(ctx context.Context, b MemoryReadBounds) []MemorySourceRead {
 	return h.memoryReads(ctx, b, nil, false)
 }
 
-// MemorySceneReads asks for candidates. Only unfiltered reads can populate the shared cache.
+// MemorySceneReads asks for candidates.
 // The assembler checks visibility for both paths and matches the unfiltered fallback locally.
 func (h *Service) MemorySceneReads(ctx context.Context, b MemoryReadBounds, scene wire.MemoryEntriesParams) []MemorySourceRead {
 	return h.memoryReads(ctx, b, &memorySceneRead{MemoryEntriesParams: scene}, false)
@@ -682,7 +484,6 @@ func (h *Service) memoryReads(ctx context.Context, b MemoryReadBounds, scene *me
 	if cfg != nil && scene == nil {
 		return nil
 	}
-	targeted := scene != nil || ps.tracker.takeTargeted()
 	results := make([]memoryReadResult, len(targets))
 	var work sync.WaitGroup
 	for i, target := range targets {
@@ -694,7 +495,7 @@ func (h *Service) memoryReads(ctx context.Context, b MemoryReadBounds, scene *me
 				}}
 				return
 			}
-			results[i] = ps.readMemorySource(ctx, b, scene, cfg, target, targeted)
+			results[i] = ps.readMemorySource(ctx, b, scene, cfg, target)
 		}
 		if cfg == nil {
 			read()
@@ -719,7 +520,7 @@ func (h *Service) memoryReads(ctx context.Context, b MemoryReadBounds, scene *me
 			case errors.Is(r.Err, ErrSourceBackoff):
 				// A skipped source is otherwise invisible: record the reason with
 				// extension/contribution/scope only, never entry text or query content.
-				ps.logf("plugin %s contribution %s scope %s: memory.entries skipped: source backing off, no cached answer",
+				ps.logf("plugin %s contribution %s scope %s: memory.entries skipped: source backing off",
 					r.Extension, r.Contribution, scopeLabel(b.TimeoutScope))
 			case errors.Is(r.Err, ErrReadNotGranted):
 			case cfg == nil:
@@ -791,7 +592,7 @@ func (ps *Sources) validMemoryRead(r memoryReadResult) bool {
 	return r.lease.ctx != nil && r.lease.ctx.Err() == nil && ps.memorySourceCurrent(r.read.Extension, r.hp, r.epoch, r.generation)
 }
 
-func (ps *Sources) readMemorySource(ctx context.Context, b MemoryReadBounds, scene *memorySceneRead, cfg *Config, target memoryEngineTarget, targeted bool) (out memoryReadResult) {
+func (ps *Sources) readMemorySource(ctx context.Context, b MemoryReadBounds, scene *memorySceneRead, cfg *Config, target memoryEngineTarget) (out memoryReadResult) {
 	src, binding := target.source, target.binding
 	r := &out.read
 	*r = MemorySourceRead{Extension: src.Extension, Contribution: src.Contribution, Name: src.ExtensionName}
@@ -825,14 +626,12 @@ func (ps *Sources) readMemorySource(ctx context.Context, b MemoryReadBounds, sce
 	}
 	out.generation = gen
 	key := memorySourceKey{extension: src.Extension, contribution: src.Contribution}
-	out.lease, r.Err = ps.tracker.beginRead(key, out.hp, gen, epoch, cfg, targeted, scene != nil, b.TimeoutScope, func() bool {
+	out.lease, r.Err = ps.tracker.beginRead(key, out.hp, gen, epoch, cfg, scene != nil, b.TimeoutScope, func() bool {
 		return ps.memorySourceCurrent(key.extension, out.hp, epoch, gen)
 	})
 	lease := out.lease
 	if r.Err != nil || !ps.validMemoryRead(out) {
-		if errors.Is(r.Err, ErrSourceBackoff) && lease.reuse {
-			*r = lease.cached
-		} else if r.Err == nil {
+		if r.Err == nil {
 			r.Err = ErrSourceChanged
 		}
 		return out
@@ -855,14 +654,9 @@ func (ps *Sources) readMemorySource(ctx context.Context, b MemoryReadBounds, sce
 		tried = readMemoryEngine(readCtx, caller, capabilities, b, *binding, *scene, r)
 	case scene != nil && out.hp != nil && ps.tracker.readScene(readCtx, out.hp, gen, caller, b, scene.MemoryEntriesParams, r):
 		tried = true
-	case lease.reuse:
-		*r = lease.cached
 	default:
 		tried = true
-		start := ps.tracker.clock()
-		var pages int
-		r.Pages, pages, r.Err = readMemoryQueryCounted(readCtx, caller, &wire.MemoryEntriesParams{Contribution: src.Contribution}, b, &r.Drops)
-		ps.logf("%s", memoryrpc.FormatFullPullLog(src.Extension, src.Contribution, lease.reason, ps.tracker.clock().Sub(start), pages, r.Err == nil))
+		r.Pages, _, r.Err = readMemoryQueryCounted(readCtx, caller, &wire.MemoryEntriesParams{Contribution: src.Contribution}, b, &r.Drops)
 	}
 	if binding == nil && scene == nil && gen == 0 && r.Err == nil {
 		ps.tracker.mu.Lock()
@@ -876,7 +670,7 @@ func (ps *Sources) readMemorySource(ctx context.Context, b MemoryReadBounds, sce
 		r.Err = ErrSourceChanged
 		return out
 	}
-	ps.tracker.finishRead(lease, *r, scene != nil, tried, ctx.Err())
+	ps.tracker.finishRead(lease, *r, tried, ctx.Err())
 	return out
 }
 
@@ -924,7 +718,7 @@ func (c fencedMemoryCaller) Call(ctx context.Context, method string, params, out
 }
 
 // readMemoryPages follows the contribution's existing opaque cursors until the source ends. A failed page, repeated
-// cursor or exhausted resource budget fails the whole read: an incomplete prefix must never become the recall cache.
+// cursor or exhausted resource budget fails the whole read: never return a partial result.
 // readMemoryPages follows the contribution's cursors without collecting
 // dimension diagnostics (tests and callers that do not log them).
 func readMemoryPages(ctx context.Context, proc Caller, contribution string, b MemoryReadBounds) ([]wire.MemoryEntriesResult, error) {

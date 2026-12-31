@@ -315,7 +315,7 @@ func TestEntityProvenanceTailAndWholeLineBudget(t *testing.T) {
 	setEntry("qa origin rule")
 	f := s.assembleForConversation(ctx, "qa-plain-1", memoryapp.RoleRecall)
 	f.Scene = f.Scene.WithQuery("qa-origin")
-	a := s.assembleExtension(ctx, f, s.cachedExtensionMemoryBatch(ctx))
+	a := s.assembleExtension(ctx, f, s.extensionMemoryBatch(ctx))
 	if len(a.Entries) != 1 || !strings.HasPrefix(a.Entries[0].Text, "qa origin rule") || !strings.Contains(a.Entries[0].Text, "QA Origin") {
 		t.Fatalf("dynamic recall provenance tail missing: %+v", a.Entries)
 	}

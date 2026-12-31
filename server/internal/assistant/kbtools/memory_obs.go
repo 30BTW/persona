@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
-	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/telemetry"
@@ -26,19 +25,6 @@ func SceneLabel(scene string) string {
 		return scene
 	}
 	return "other"
-}
-
-// ReasonLabel maps the cache's internal trigger reason to its closed metric set.
-func ReasonLabel(reason string) string {
-	switch reason {
-	case memrecall.CacheRefreshCold, memrecall.CacheRefreshEvent, memrecall.CacheRefreshGenerationChanged,
-		memrecall.CacheRefreshFallbackTTL, memrecall.CacheRefreshDayRollover, memrecall.CacheRefreshRetry:
-		return reason
-	case "":
-		return "unknown"
-	default:
-		return "other"
-	}
 }
 
 // Standing reports the real rendered section bytes and logs only when the role-based warning line is crossed. The
@@ -104,25 +90,4 @@ func handoffRoleLabel(role string) string {
 	default:
 		return "other"
 	}
-}
-
-// Refresh reports one merged source read and its cache-refresh outcome. sources and failed count provider
-// contributions; discarded means the generation changed while reading and the result was not committed.
-func ObserveRefresh(logf func(string, ...any), reason string, sourceGeneration uint64, entries, sources, failed int, discarded bool) {
-	reason = ReasonLabel(reason)
-	outcome := "ok"
-	switch {
-	case discarded:
-		outcome = "discarded"
-	case failed > 0 && failed < sources:
-		outcome = "partial"
-	case failed > 0:
-		outcome = "failed"
-	}
-	if logf != nil {
-		logf("memory: extension refresh reason=%s source_generation=%d entries=%d failed=%d outcome=%s",
-			reason, sourceGeneration, entries, failed, outcome)
-	}
-	telemetry.MemoryEntriesPull(reason, outcome)
-	telemetry.MemoryCacheRefresh(reason, outcome)
 }

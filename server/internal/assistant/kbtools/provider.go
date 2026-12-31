@@ -22,18 +22,6 @@ func MergeProviderReads(reads []extmgr.MemorySourceRead) memoryapp.Merged {
 	return memoryapp.MergeSources(sources)
 }
 
-// FailedSourceReads counts provider contributions that failed in one merged read; logs keep only this count, never
-// contribution names or error text tied to a source.
-func FailedSourceReads(reads []extmgr.MemorySourceRead) int {
-	failed := 0
-	for _, r := range reads {
-		if r.Err != nil {
-			failed++
-		}
-	}
-	return failed
-}
-
 // SceneQueryAllowed screens outbound queries before either scene or unified recall.
 func SceneQueryAllowed(query, space string) bool {
 	return !strings.HasPrefix(space, "guest-") && (query == "" || memoryQueryAllowed(query))
@@ -113,7 +101,7 @@ func ReadTrustedEntries(ctx context.Context, provider any, scene memoryapp.Scene
 // ReadTrustedIndex loads a pre-indexed (source, entryID) to-do index for
 // direct recall validity verification without cross-source deduplication. When
 // provider is scene-configured, it builds the index from live MemorySceneReads;
-// otherwise it delegates to loadBatch for O(1) warm-cache reuse.
+// otherwise it delegates to loadBatch for a direct read.
 func ReadTrustedIndex(ctx context.Context, provider any, scene memoryapp.Scene, loadBatch func(context.Context) (*memoryapp.RecallTodoIndex, bool)) (*memoryapp.RecallTodoIndex, bool) {
 	if ctx == nil || ctx.Err() != nil || provider == nil {
 		return nil, false

@@ -376,11 +376,9 @@ type Manager struct {
 	// The lease round's clock (nil: time.Now; tests move it).
 	extensionLeaseNow func() time.Time
 
-	// memorySourcesChangedCb notifies downstream memory caches of live memory.changed events (memory_sources.go).
-	memorySourcesChangedCb atomic.Pointer[func(context.Context)]
-	purgeMu                sync.Mutex
-	purgeOnce              sync.Once
-	purgeWake              chan struct{}
+	purgeMu   sync.Mutex
+	purgeOnce sync.Once
+	purgeWake chan struct{}
 
 	// kbPostsMu drains admitted connector posts before disabling ingestion and deleting saved content.
 	kbPostsMu sync.RWMutex

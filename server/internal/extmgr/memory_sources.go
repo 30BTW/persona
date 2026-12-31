@@ -34,12 +34,7 @@ func (ps *extensions) memoryHost() *memoryhost.Sources {
 		}
 		return nil
 	}
-	notify := func() {
-		if ps.h != nil {
-			ps.h.notifyMemorySourcesChanged(ps.runtimeContext(nil))
-		}
-	}
-	return memoryhost.NewSources(ps.reg, &ps.memory, lookup, sameExtensionRevision, notify, ps.logf)
+	return memoryhost.NewSources(ps.reg, &ps.memory, lookup, sameExtensionRevision, ps.logf)
 }
 
 func (h *Manager) memoryService() *memoryhost.Service {
@@ -59,26 +54,6 @@ func (h *Manager) memoryService() *memoryhost.Service {
 
 func (h *Manager) resolvePurgeEngine(target assistantwire.PurgeTarget) memorypurge.Engine {
 	return h.memoryService().ResolvePurgeEngine(target)
-}
-
-// OnMemorySourcesChanged registers a non-blocking callback invoked whenever a running memory extension reports a
-// live data mutation via the "memory.changed" event so downstream caches can refresh immediately without waiting
-// for the periodic polling interval.
-func (h *Manager) OnMemorySourcesChanged(fn func(context.Context)) {
-	if fn == nil {
-		h.memorySourcesChangedCb.Store(nil)
-		return
-	}
-	h.memorySourcesChangedCb.Store(&fn)
-}
-
-func (h *Manager) notifyMemorySourcesChanged(ctx context.Context) {
-	if h == nil {
-		return
-	}
-	if cb := h.memorySourcesChangedCb.Load(); cb != nil && *cb != nil {
-		(*cb)(ctx)
-	}
 }
 
 // memoryConnector says whether connector c is an extension's that declares memory_sources: the extension that runs it

@@ -6,7 +6,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -238,7 +237,7 @@ func TestResolveProjectCrossInputAliasConflict(t *testing.T) {
 	}
 }
 
-func TestRecallQuotaFatigueAndCacheProperties(t *testing.T) {
+func TestRecallQuotaAndFatigueProperties(t *testing.T) {
 	t.Run("quota and channel selection preserve budget, dedup, and isolation", func(t *testing.T) {
 		idPool := []string{"e1", " e1 ", "e2", "portrait:one", "profile:two", "lr-1", "person:p1", ""}
 		rawPool := []string{"", "e1", "portrait:one", "profile:two", "lr-1", "person:p1"}
@@ -404,67 +403,5 @@ func TestRecallQuotaFatigueAndCacheProperties(t *testing.T) {
 				}
 			}
 		})
-	})
-
-	t.Run("cache retry backoff is monotonic and bounded and concurrent access stays race-free", func(t *testing.T) {
-		rapid.Check(t, func(rt *rapid.T) {
-			a := rapid.IntRange(-10, 200).Draw(rt, "failuresA")
-			b := rapid.IntRange(a, 200).Draw(rt, "failuresB")
-			ba := RetryBackoff(a)
-			bb := RetryBackoff(b)
-			if ba < CacheRetryBase || ba > CacheRetryMax || bb < CacheRetryBase || bb > CacheRetryMax {
-				rt.Fatalf("backoff out of bounds: a=%d->%s b=%d->%s", a, ba, b, bb)
-			}
-			if bb < ba {
-				rt.Fatalf("backoff not monotonic: a=%d->%s > b=%d->%s", a, ba, b, bb)
-			}
-		})
-
-		var mu sync.Mutex
-		gen := uint64(1)
-		version := 0
-		cache := NewBatchCache(func(context.Context) ([]string, ReadOutcome) {
-			mu.Lock()
-			v := version
-			mu.Unlock()
-			return []string{fmt.Sprintf("v-%d", v)}, (ReadOutcome{}).WithSource(false)
-		}, func() uint64 {
-			mu.Lock()
-			defer mu.Unlock()
-			return gen
-		}, func(b []string) bool { return len(b) > 0 }, nil)
-
-		ctx := t.Context()
-		var wg sync.WaitGroup
-		for w := range 4 {
-			wg.Add(1)
-			go func(worker int) {
-				defer wg.Done()
-				for i := range 25 {
-					switch (worker + i) % 4 {
-					case 0:
-						_, _ = cache.Get(ctx, 50*time.Millisecond, context.DeadlineExceeded)
-					case 1:
-						_ = cache.Cached(ctx)
-					case 2:
-						mu.Lock()
-						version++
-						if i%5 == 0 {
-							gen++
-						}
-						mu.Unlock()
-						cache.NotifyChange(ctx)
-					case 3:
-						cache.Invalidate()
-					}
-				}
-			}(w)
-		}
-		wg.Wait()
-		waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		if err := cache.Wait(waitCtx); err != nil {
-			t.Fatalf("cache.Wait failed: %v", err)
-		}
 	})
 }

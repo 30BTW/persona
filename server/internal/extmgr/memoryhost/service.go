@@ -30,7 +30,6 @@ type Sources struct {
 	tracker      *Tracker
 	registry     *extension.Registry
 	lookup       func(string) Runtime
-	notify       func()
 	logf         func(string, ...any)
 }
 
@@ -53,8 +52,8 @@ type Service struct {
 
 // NewSources connects the manager's live registry and process lookup to a
 // tracker that is shared across calls and survives individual process restarts.
-func NewSources(reg *extension.Registry, tracker *Tracker, lookup func(string) Runtime, same func(*extension.Extension, *extension.Extension) bool, notify func(), logf func(string, ...any)) *Sources {
-	return &Sources{registry: reg, tracker: tracker, lookup: lookup, sameRevision: same, notify: notify, logf: logf}
+func NewSources(reg *extension.Registry, tracker *Tracker, lookup func(string) Runtime, same func(*extension.Extension, *extension.Extension) bool, logf func(string, ...any)) *Sources {
+	return &Sources{registry: reg, tracker: tracker, lookup: lookup, sameRevision: same, logf: logf}
 }
 
 func New(sources *Sources, store any, member, started func() bool, cfg *Config) *Service {

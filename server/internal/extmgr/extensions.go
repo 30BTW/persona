@@ -327,7 +327,7 @@ type extensions struct {
 	runtimeLocks map[string]*runtimeApplyLock
 	// messaging coalesces the messaging sources' changes before they reach the apps (extension_messaging.go).
 	messaging messagingChanges
-	// memory tracks per-source memory.changed invalidations and targeted single-source refreshes (memory_sources.go).
+	// memory tracks active reads and per-source backoff (memory_sources.go).
 	memory memoryhost.Tracker
 	// dropLogs folds repeated contribution-mismatch drop lines per (extension, gate, target)
 	// (drop_log_ratelimit.go); it only aggregates log output, the drop gates themselves are unchanged.

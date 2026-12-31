@@ -64,101 +64,6 @@ func TestMemoryExtensionMerge(t *testing.T) {
 	}
 }
 
-// The cache reads each generation, and again sooner after a failed read.
-func TestMemoryExtensionCache(t *testing.T) {
-	if got := extmgr.DefaultMemoryReadBounds().CallTimeout; got != 10*time.Second {
-		t.Fatalf("extension call timeout = %s, want 10s", got)
-	}
-	ctx := context.Background()
-	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
-	r := &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Name: "QA Memory",
-		Pages: qaMemoryPage(wire.MemoryEntry{ID: "qa-a", Text: "qa: a", Status: "active", Standing: true})}}}
-	advance := func(d time.Duration) { r.Mu.Lock(); now = now.Add(d); r.Mu.Unlock() }
-	c := &memoryExtensionCache{r: r, now: func() time.Time { r.Mu.Lock(); defer r.Mu.Unlock(); return now }}
-	for range 3 {
-		if b, err := c.MemoryExtensionEntries(ctx, true); err != nil || len(b.Entries) != 1 || !b.Entries[0].IsStanding() {
-			t.Fatalf("%+v %v", b, err)
-		}
-	}
-	if n := r.ReadsNow(t, c.cache()); n != 1 {
-		t.Fatalf("read %d times within a minute, want 1", n)
-	}
-	r.Mu.Lock()
-	r.Gen++
-	r.Mu.Unlock()
-	_, _ = c.MemoryExtensionEntries(ctx, true)
-	if n := r.ReadsNow(t, c.cache()); n != 2 {
-		t.Fatalf("an extension changed: read %d times, want 2", n)
-	}
-	// A minute later the kept batch is used at once and read again in the background.
-	advance(memrecall.CacheFresh + time.Second)
-	if b, err := c.MemoryExtensionEntries(ctx, true); err != nil || len(b.Entries) != 1 {
-		t.Fatalf("a stale batch is used while read again: %+v %v", b, err)
-	}
-	if n := r.ReadsNow(t, c.cache()); n != 3 {
-		t.Fatalf("a minute later: read %d times, want 3", n)
-	}
-	r.Mu.Lock()
-	r.Out = []extmgr.MemorySourceRead{{Extension: "qa-memory", Err: errors.New("not_ready: loading")}}
-	r.Gen++
-	r.Mu.Unlock()
-	if b, _ := c.MemoryExtensionEntries(ctx, true); len(b.Entries) != 1 {
-		t.Fatalf("a failed source after generation change keeps last good batch: %+v", b)
-	}
-	if n := r.ReadsNow(t, c.cache()); n != 4 {
-		t.Fatalf("a failed read: read %d times, want 4", n)
-	}
-	advance(memrecall.CacheRetryBase + time.Second)
-	_, _ = c.MemoryExtensionEntries(ctx, true)
-	if n := r.ReadsNow(t, c.cache()); n != 5 {
-		t.Fatalf("after a failure: read %d times, want 5", n)
-	}
-	// The extensions' manager is a source as soon as the service is given it; a fake that reads none is not.
-	s := newTestService(t, newFakeHub())
-	s.setMemorySources(struct{}{})
-	if s.memoryExtension != nil {
-		t.Fatal("a manager without memory sources became one")
-	}
-	s.setMemorySources(r)
-	if _, ok := s.memoryExtension.(*memoryExtensionCache); !ok {
-		t.Fatalf("source %T", s.memoryExtension)
-	}
-}
-
-// Standing never waits for a cold generation; a read ending on an older generation is followed within the same wait.
-func TestMemoryExtensionCacheNoWaitAndGeneration(t *testing.T) {
-	ctx := context.Background()
-	r := &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Name: "QA Memory",
-		Pages: qaMemoryPage(wire.MemoryEntry{ID: "qa-a", Text: "qa: a", Status: "active", Standing: true})}}}
-	c := &memoryExtensionCache{r: r}
-	if b := c.CachedMemoryExtensionEntries(ctx); len(b.Entries) != 0 {
-		t.Fatalf("no batch yet: %+v", b)
-	}
-	if n := r.ReadsNow(t, c.cache()); n != 1 {
-		t.Fatalf("the standing context started %d reads, want 1", n)
-	}
-	if b := c.CachedMemoryExtensionEntries(ctx); len(b.Entries) != 1 {
-		t.Fatalf("the next message: %+v", b)
-	}
-	// An extension changes while the next read runs: that read is of the older generation, so a second is made.
-	r.Mu.Lock()
-	r.Gen++
-	r.OnRead = func(n int) {
-		if n == 2 {
-			r.Mu.Lock()
-			r.Gen++
-			r.Mu.Unlock()
-		}
-	}
-	r.Mu.Unlock()
-	if b, err := c.MemoryExtensionEntries(ctx, true); err != nil || len(b.Entries) != 1 {
-		t.Fatalf("after a change during the read: %+v %v", b, err)
-	}
-	if n := r.ReadsNow(t, c.cache()); n != 3 {
-		t.Fatalf("read %d times, want 3 (the one of the older generation, then the current)", n)
-	}
-}
-
 func TestDecisionsQueryMemoryTags(t *testing.T) {
 	s, _, st, _ := memoryAssembleService(t)
 	s.memoryEntries = &memEntrySource{}
@@ -317,7 +222,7 @@ func TestStandingMemorySection(t *testing.T) {
 	if got := s.withStandingMemory(ctx, "qa-machine", "qa-main", "- 现在：qa"); got != "- 现在：qa" {
 		t.Errorf("no entries = %q", got)
 	}
-	s.memoryExtension = &memoryExtensionCache{r: &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Err: errors.New("no answer in 5s")}}}}
+	s.memoryExtension = &memoryExtensionReader{r: &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Err: errors.New("no answer in 5s")}}}}
 	if got := s.standingMemorySection(ctx, "qa-machine", "qa-main"); got != "" {
 		t.Errorf("a failed source = %q", got)
 	}
@@ -402,7 +307,7 @@ func TestInboxMemoryContext(t *testing.T) {
 	}
 }
 
-// A targeted recall reaches the last page of a large source after it passes through mapping, the shared cache and the public tool handler. The output budget is applied after the tag match, not to a prefix of the source.
+// A targeted recall reaches the last page of a large source after it passes through mapping and the public tool handler. The output budget is applied after the tag match, not to a prefix of the source.
 func TestDecisionsQueryMemoryBeyondFirstThousand(t *testing.T) {
 	s, _, st, _ := memoryAssembleService(t)
 	s.memoryEntries = &memEntrySource{}
@@ -419,7 +324,7 @@ func TestDecisionsQueryMemoryBeyondFirstThousand(t *testing.T) {
 		}
 		pages = append(pages, page)
 	}
-	s.memoryExtension = &memoryExtensionCache{r: &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Pages: pages}}}}
+	s.memoryExtension = &memoryExtensionReader{r: &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Pages: pages}}}}
 	raw, err := s.toolEntries(t.Context(), "qa-machine", "qa-main", "decisions_query", json.RawMessage(`{"tag":"qa-late-project"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -856,5 +761,46 @@ func TestLeaderPendingClassificationRecall(t *testing.T) {
 				t.Fatalf("reads=%d section=%q waiting=%t", r.Primary, text, s.infoTagWaiting.Has(sid))
 			}
 		})
+	}
+}
+
+func TestStandingWithdrawalOnNextRead(t *testing.T) {
+	s := &Service{}
+	r := &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Pages: qaMemoryPage(wire.MemoryEntry{ID: "qa-a", Text: "sample", Status: "active", Standing: true})}}}
+	s.setMemorySources(r)
+	if len(s.extensionMemoryBatch(t.Context()).Entries) != 1 {
+		t.Fatal("missing initial entry")
+	}
+	r.Out = nil
+	if len(s.extensionMemoryBatch(t.Context()).Entries) != 0 {
+		t.Fatal("withdrawn entry reused")
+	}
+}
+
+func TestDirectStandingDropsChangedSettings(t *testing.T) {
+	r := &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Pages: qaMemoryPage(extQAPlain)}}}
+	r.OnRead = func(int) { r.Gen++ }
+	reader := &memoryExtensionReader{r: r}
+	b, err := reader.MemoryExtensionEntries(t.Context(), true)
+	if err == nil || len(b.Entries) != 0 {
+		t.Fatal("returned entries across a settings change")
+	}
+}
+
+func TestStandingGenerationChangeBeforeAssemblyIsUnconfirmed(t *testing.T) {
+	s := &Service{}
+	r := &kbtoolstest.PoolReader{Out: []extmgr.MemorySourceRead{{Extension: "qa-memory", Pages: qaMemoryPage(wire.MemoryEntry{ID: "qa-a", Text: "sample", Status: "active", Standing: true})}}}
+	s.setMemorySources(r)
+	ctx := memrecall.WithStandingTracker(t.Context())
+	b := s.extensionMemoryBatch(ctx).standingOnly()
+	if len(b.Entries) != 1 || !memrecall.StandingEmptyConfirmed(ctx, false) {
+		t.Fatal("expected a healthy standing read")
+	}
+	r.Gen++
+	if entries, _ := s.memorySources(ctx, nil, b, assembleFor{}); len(entries) != 0 {
+		t.Fatal("returned stale standing entries")
+	}
+	if memrecall.StandingEmptyConfirmed(ctx, false) {
+		t.Fatal("discarded standing read confirmed an empty set")
 	}
 }

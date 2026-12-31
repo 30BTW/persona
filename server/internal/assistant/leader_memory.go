@@ -75,7 +75,7 @@ func (s *Service) leaderProjectMemoryEntriesWith(ctx context.Context, machine, s
 	defer func() { s.journalMemory(ctx, session, "leader", "leader_project", delivered, slug) }()
 	f := assembleFor{}
 	s.checkMemoryApplicability(ctx, &f, session, "leader", slug)
-	b := s.cachedExtensionMemoryBatch(ctx)
+	b := s.extensionMemoryBatch(ctx)
 	checkDedup := dedup
 	if checkDedup == nil {
 		checkDedup = s.standingTurnDedup(ctx, machine, session, b)

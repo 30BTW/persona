@@ -1994,28 +1994,18 @@ A malformed `where`/`who`/`when` block, an unknown `mode`/place kind/executor/ev
   is the hub's; an extension that pre-filters only hides entries the user's rules would have let through.
 - **Bounds**: 5 seconds per call and at most 1 MB per answer. The hub follows the existing cursors to the end, with
   no page or entry-count cutoff, and caches the complete source. A complete read is bounded by 2 minutes and 128 MiB
-  of answers; exceeding either limit or repeating a cursor fails the read, never caches a truncated prefix. Scene
+  of answers; exceeding either limit or repeating a cursor fails the read, no truncated prefix is used. Scene
   output budgets apply after relevance and visibility filtering. An entry that breaks a rule above (an unknown `status`
   included) is dropped alone, never repaired, and an id seen before is dropped too; the rest of the page is kept.
 - **Errors**: the base error codes, or `not_ready` (the entries are not loaded yet) and `failed` with a one-line
   message. A timeout, an answer that is too large, a page whose own fields (`entries` as an array, `tagged`, `has_more`,
   `after`, `standing_bytes`) do not hold to the schema, or a program that does not run fails that contribution.
-  The manager logs the failure and commits the providers that answered, even if they returned no entries. A failed
-  provider cannot roll back another provider's corrections or withdrawals. Only when none answered can the previous
-  nonempty batch survive, for at most 15 minutes from the first such failure in the same configuration. The manager
-  never falls back to the extension's text.
+  The manager logs the failure and uses only providers that answered this read. It never substitutes an earlier batch.
 - **Who calls**: the manager only, for the owner's personal assemblies; no other extension, device or token can.
-- **How often**: `memory.changed` triggers a refresh, with a 15-minute fallback (`memoryExtensionFresh`) and a
-  refresh on day rollover. Any configuration change (install, upgrade, removal, a switch, settings) reads again
-  at the next assembly. If any provider failed, the next assembly can retry after 10 seconds
-  (`memoryExtensionRetry`), then 20 and at most 30 seconds until a complete read succeeds. One
-  read runs at a time, in the background: once the result is older than that, an assembly still uses it and the read
-  for the next one starts; only an assembly with no result of the current extensions (the first read, or right after
-  a change) waits, for at most 3 seconds (`memoryExtensionWait`), and goes without the extension's entries after that;
-  a read that ends after yet another change is followed by one of the current extensions within the same 3 seconds.
-  The standing context of an owner's message never waits (`CachedMemoryExtensionEntries`): it takes the result it has
-  for the current extensions, or none, and the read that starts serves the next message, so a message's context is
-  never held up by a memory source. Several memory extensions are merged: an untagged
+- **How often**: the manager reads standing entries on demand. An assembly may wait for the provider.
+  `memory.changed` is accepted for compatibility and does not cancel or schedule reads. An in-flight read
+  can return a snapshot taken before a concurrent withdrawal. The next read asks the provider again.
+  Several memory extensions are merged: an untagged
   one's entries are in no track (the strictest rule), a tagged one's keep theirs, and an id another one gave first is
   dropped.
 

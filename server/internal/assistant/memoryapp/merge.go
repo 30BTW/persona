@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/sdk/go/wire"
-	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 )
 
 // SourceRead is a detached result from one shared memory provider.
@@ -34,16 +33,16 @@ type Merged struct {
 	names           []string
 	standingBytes   int
 	drops, semantic map[string]int
-	outcome         memrecall.ReadOutcome
+	failed          bool
 }
 
-func (m Merged) Entries() []Entry               { return m.entries }
-func (m Merged) Tagged() bool                   { return m.tagged }
-func (m Merged) Names() []string                { return m.names }
-func (m Merged) Budget() int                    { return m.standingBytes }
-func (m Merged) Drops() map[string]int          { return m.drops }
-func (m Merged) SemanticDrops() map[string]int  { return m.semantic }
-func (m Merged) Outcome() memrecall.ReadOutcome { return m.outcome }
+func (m Merged) Entries() []Entry              { return m.entries }
+func (m Merged) Tagged() bool                  { return m.tagged }
+func (m Merged) Names() []string               { return m.names }
+func (m Merged) Budget() int                   { return m.standingBytes }
+func (m Merged) Drops() map[string]int         { return m.drops }
+func (m Merged) SemanticDrops() map[string]int { return m.semantic }
+func (m Merged) Failed() bool                  { return m.failed }
 
 // TrustedEntries returns validated entries retaining per-source (source, id)
 // records without cross-source deduplication for recall validity verification.
@@ -63,14 +62,14 @@ func (m Merged) RecallTodoIndex() *RecallTodoIndex {
 	return NewRecallTodoIndex(m.TrustedEntries())
 }
 
-// CachedPool restores the validated entries and trust metadata of a cache hit.
+// CachedPool carries the validated entries for this assembly.
 func CachedPool(entries []Entry, tagged bool, names []string, budget int, drops map[string]int, generation *uint64) Merged {
 	return Merged{entries: entries, tagged: tagged, names: names, standingBytes: budget, drops: drops, generation: generation}
 }
 
 func (m Merged) Generation() *uint64 { return m.generation }
 
-// ForScene restricts a detached view without changing the cached source pool.
+// ForScene restricts a detached view without changing the source pool.
 func (m Merged) ForScene(scene Scene) Merged {
 	m.entries = scene.FilterEntries(m.entries)
 	return m
@@ -153,7 +152,7 @@ func mergeSources(reads []SourceRead, assemblyOrder bool) Merged {
 	var semantic map[string]int
 	seen := map[string]bool{}
 	for _, r := range reads {
-		out.outcome = out.outcome.WithSource(r.failed)
+		out.failed = out.failed || r.failed
 		if r.failed {
 			continue
 		}

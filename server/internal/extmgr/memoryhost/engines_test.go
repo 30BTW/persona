@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -83,53 +82,15 @@ func TestEngineReadTimeout(t *testing.T) {
 	}
 }
 
-func TestMemoryPoolRejectsOutOfOrderCacheWrites(t *testing.T) {
-	h := testService(t)
-
-	m := h.sources.tracker
-	m.generationOf = func(Runtime) uint64 { return 1 }
-	var calls atomic.Int32
-	first, release := make(chan struct{}), make(chan struct{})
-	m.openCaller = func(string) Caller {
-		return memoryEngineCaller(func(ctx context.Context, _ string, _, out any) error {
-			if calls.Add(1) == 1 {
-				close(first)
-				select {
-				case <-release:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-				return fixtureMemoryAnswer(out, "older")
-			}
-			return fixtureMemoryAnswer(out, "newer")
-		})
-	}
-	bounds := memoryTestBounds()
-	bounds.CallTimeout = 3 * time.Second
-	done := make(chan []MemorySourceRead, 1)
-	go func() { done <- h.MemorySourceReads(t.Context(), bounds) }()
-	waitMemorySignal(t, first, "first pool call")
-	assertMemoryText(t, h.MemorySourceReads(t.Context(), bounds), "newer")
-	close(release)
-	assertMemoryText(t, <-done, "older")
-	m.mu.Lock()
-	m.targetedPending = true
-	m.mu.Unlock()
-	assertMemoryText(t, h.MemorySourceReads(t.Context(), bounds), "newer")
-	if calls.Load() != 2 {
-		t.Fatalf("pool reuse unexpectedly made another request: %d", calls.Load())
-	}
-}
-
 func TestRetiredMemoryReadCannotReplaceCurrentLease(t *testing.T) {
 	var tracker Tracker
 	hp := &testRuntime{}
 	key := memorySourceKey{"example", "memory"}
-	current, err := tracker.beginRead(key, hp, 2, 1, nil, false, false, MemoryTimeoutScopeUnspecified, func() bool { return true })
+	current, err := tracker.beginRead(key, hp, 2, 1, nil, false, MemoryTimeoutScopeUnspecified, func() bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tracker.beginRead(key, hp, 1, 1, nil, false, false, MemoryTimeoutScopeUnspecified, func() bool { return false }); !errors.Is(err, ErrSourceChanged) {
+	if _, err := tracker.beginRead(key, hp, 1, 1, nil, false, MemoryTimeoutScopeUnspecified, func() bool { return false }); !errors.Is(err, ErrSourceChanged) {
 		t.Fatalf("retired process acquired a lease: %v", err)
 	}
 	if current.ctx.Err() != nil {

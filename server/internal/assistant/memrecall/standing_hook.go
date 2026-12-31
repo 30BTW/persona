@@ -13,14 +13,14 @@ type standingHook struct {
 	scope       string
 	confirmed   bool
 	recorded    bool
-	cacheSeen   bool
-	cacheHealth bool
+	readSeen    bool
+	readHealth  bool
 	deferCommit bool
 	commit      func()
 }
 
 // WithStandingTracker attaches a per-read standing-section tracker to ctx so
-// BatchCache.Cached and standing memory assembly can report the rendered standing
+// standing memory assembly can report the rendered standing
 // section, its canonical visibility scope key, and whether an empty result was
 // confirmed by a healthy read.
 func WithStandingTracker(ctx context.Context) context.Context {
@@ -29,7 +29,7 @@ func WithStandingTracker(ctx context.Context) context.Context {
 
 // EnsureStandingTracker returns ctx unchanged when it already carries a standing
 // tracker, or attaches a fresh tracker so callers outside ResolveStanding still
-// capture source and cache health for the current read.
+// capture source health for the current read.
 func EnsureStandingTracker(ctx context.Context) context.Context {
 	if standingHookOf(ctx) != nil {
 		return ctx
@@ -37,16 +37,16 @@ func EnsureStandingTracker(ctx context.Context) context.Context {
 	return WithStandingTracker(ctx)
 }
 
-// RecordStandingReadFailure records a non-cache source read error on ctx's
+// RecordStandingReadFailure records a source read error on ctx's
 // standing tracker so an empty batch from a failed read is never treated as a
 // confirmed empty standing set.
 func RecordStandingReadFailure(ctx context.Context) {
-	recordCacheHealth(ctx, false)
+	RecordReadHealth(ctx, false)
 }
 
 // StandingEmptyConfirmed reports whether the standing tracker on ctx recorded an
-// empty read that is confirmed healthy (noExtension is true, no source/cache
-// health failure was recorded, or the cache read reported healthy).
+// empty read that is confirmed healthy (noExtension is true, no source
+// health failure was recorded, or the source reported healthy).
 func StandingEmptyConfirmed(ctx context.Context, noExtension bool) bool {
 	if noExtension {
 		return true
@@ -54,7 +54,7 @@ func StandingEmptyConfirmed(ctx context.Context, noExtension bool) bool {
 	if h := standingHookOf(ctx); h != nil {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		return !h.cacheSeen || h.cacheHealth
+		return !h.readSeen || h.readHealth
 	}
 	return false
 }
@@ -67,11 +67,12 @@ func standingHookOf(ctx context.Context) *standingHook {
 	return h
 }
 
-func recordCacheHealth(ctx context.Context, healthy bool) {
+// RecordReadHealth tracks whether an empty standing result is authoritative.
+func RecordReadHealth(ctx context.Context, healthy bool) {
 	if h := standingHookOf(ctx); h != nil {
 		h.mu.Lock()
-		h.cacheSeen = true
-		h.cacheHealth = healthy
+		h.readSeen = true
+		h.readHealth = healthy
 		h.mu.Unlock()
 	}
 }
@@ -90,25 +91,6 @@ func ReportStandingScoped(ctx context.Context, section, scope string, confirmedE
 		h.section = section
 		h.scope = scope
 		h.confirmed = section == "" && confirmedEmpty
-		h.recorded = true
-		h.mu.Unlock()
-	}
-	return section
-}
-
-// ReportStandingFromCache records section and visibility scope key on ctx and returns section
-// unchanged. When section is empty, confirmedEmpty is true only if noExtension is true, or
-// BatchCache reported a healthy (!failed) read, or no BatchCache was involved.
-func ReportStandingFromCache(ctx context.Context, section, scope string, noExtension bool) string {
-	if h := standingHookOf(ctx); h != nil {
-		h.mu.Lock()
-		confirmed := false
-		if section == "" {
-			confirmed = noExtension || !h.cacheSeen || h.cacheHealth
-		}
-		h.section = section
-		h.scope = scope
-		h.confirmed = confirmed
 		h.recorded = true
 		h.mu.Unlock()
 	}

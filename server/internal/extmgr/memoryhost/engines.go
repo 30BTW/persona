@@ -119,7 +119,6 @@ func (t *Tracker) ReplaceEngines(c *Config) {
 		c = nil
 	}
 	t.engines = c
-	t.targetedPending = false
 	memorySourcesChanged()
 }
 

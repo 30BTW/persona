@@ -307,21 +307,6 @@ func (f *PoolReader) MemorySourcesGeneration() uint64 {
 	return f.Gen
 }
 
-// ReadsNow waits for the background cache refresh before checking the count.
-func (f *PoolReader) ReadsNow(t *testing.T, c interface{ Wait(context.Context) error }) int {
-	t.Helper()
-	waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := c.Wait(waitCtx); err != nil {
-		t.Fatal("the background read did not finish in 5s")
-	}
-	f.Mu.Lock()
-	defer f.Mu.Unlock()
-	return f.Reads
-}
-
-// TurnReader counts only targeted engine calls. A legacy cache refresh
-// remains available even with no primary selected.
 type TurnReader struct {
 	platformtest.GuestExt
 	SceneReader

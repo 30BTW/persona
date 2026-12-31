@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -64,8 +63,6 @@ type fakeMemoryExt struct {
 	mu      sync.Mutex
 	gen     uint64
 	reads   []extmgr.MemorySourceRead
-	onChang []func(context.Context)
-	readHit chan struct{}
 	queries []string
 }
 
@@ -73,14 +70,7 @@ func (f *fakeMemoryExt) MemorySourceReads(_ context.Context, _ extmgr.MemoryRead
 	f.mu.Lock()
 	out := make([]extmgr.MemorySourceRead, len(f.reads))
 	copy(out, f.reads)
-	hit := f.readHit
 	f.mu.Unlock()
-	if hit != nil {
-		select {
-		case hit <- struct{}{}:
-		default:
-		}
-	}
 	return out
 }
 
@@ -88,21 +78,6 @@ func (f *fakeMemoryExt) MemorySourcesGeneration() uint64 {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.gen
-}
-
-func (f *fakeMemoryExt) OnMemorySourcesChanged(fn func(context.Context)) {
-	f.mu.Lock()
-	f.onChang = append(f.onChang, fn)
-	f.mu.Unlock()
-}
-
-func (f *fakeMemoryExt) notify(ctx context.Context) {
-	f.mu.Lock()
-	fns := append([]func(context.Context){}, f.onChang...)
-	f.mu.Unlock()
-	for _, fn := range fns {
-		fn(ctx)
-	}
 }
 
 func (f *fakeMemoryExt) MemoryRecall(_ context.Context, _ string, p wire.MemoryRecallParams) (wire.MemoryRecallResult, error) {
@@ -146,7 +121,7 @@ func requestContextText(t *testing.T, s *assistant.Service, ctx context.Context,
 	}
 }
 
-func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
+func TestFirstTurnStandingHeadersAndDirectReads(t *testing.T) {
 	const machine = "server"
 	ctx := t.Context()
 	store := &firstTurnStore{
@@ -210,8 +185,7 @@ func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
 	}
 
 	memExt := &fakeMemoryExt{
-		gen:     1,
-		readHit: make(chan struct{}, 16),
+		gen: 1,
 		reads: []extmgr.MemorySourceRead{{
 			Extension: "memory-ext",
 			Pages: []wire.MemoryEntriesResult{{
@@ -221,21 +195,6 @@ func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
 		}},
 	}
 	s.SetExtensions(memExt)
-
-	// Warm the memory extension cache deterministically before first-turn checks.
-	_ = requestContextText(t, s, ctx, machine, "warmup-main", "/home/user/.persona/assistant", "")
-	<-memExt.readHit
-	warmed := false
-	for range 1000 {
-		runtime.Gosched()
-		if strings.Contains(requestContextText(t, s, ctx, machine, "warmup-main", "/home/user/.persona/assistant", ""), standingKeep.Text) {
-			warmed = true
-			break
-		}
-	}
-	if !warmed {
-		t.Fatal("warmup-main did not load standing memory into cache")
-	}
 
 	// Defect A: first-turn standing memory during Start() must allow trusted starts and fail closed on untrusted/non-owner starts.
 	cases := []struct {
@@ -359,7 +318,7 @@ func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
 		t.Fatalf("supervision header produced another enkeep query: %q", queries)
 	}
 
-	// Defect D + C: generation bump with timeout retains previous standing rules; subsequent recovery revokes removed rule immediately.
+	// Defect D + C: a failed read cannot reuse previous standing rules; subsequent recovery revokes removed rule immediately.
 	openSession := "start-main-1"
 	turn1 := requestContextText(t, s, ctx, machine, openSession, "/home/user/.persona/assistant", "")
 	if !strings.Contains(turn1, standingKeep.Text) || !strings.Contains(turn1, standingRevoke.Text) {
@@ -372,17 +331,10 @@ func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
 	memExt.reads = []extmgr.MemorySourceRead{{Extension: "memory-ext", Err: errors.New("memory.entries timeout")}}
 	memExt.mu.Unlock()
 	turn2 := requestContextText(t, s, ctx, machine, openSession, "/home/user/.persona/assistant", "")
-	if !strings.Contains(turn2, standingKeep.Text) || !strings.Contains(turn2, standingRevoke.Text) {
-		t.Fatalf("generation bump + timeout wiped standing memory:\n%s", turn2)
-	}
-	<-memExt.readHit
-	// After the failed background read commits, standing memory must still be retained.
-	turn2After := requestContextText(t, s, ctx, machine, openSession, "/home/user/.persona/assistant", "")
-	if !strings.Contains(turn2After, standingKeep.Text) || !strings.Contains(turn2After, standingRevoke.Text) {
-		t.Fatalf("standing memory vanished after failed generation read committed:\n%s", turn2After)
+	if strings.Contains(turn2, standingKeep.Text) || strings.Contains(turn2, standingRevoke.Text) {
+		t.Fatal("failed read reused standing memory")
 	}
 
-	// Extension recovers with standingRevoke removed; NotifyChange refreshes cache and open conversation drops revoked rule immediately.
 	memExt.mu.Lock()
 	memExt.reads = []extmgr.MemorySourceRead{{
 		Extension: "memory-ext",
@@ -392,22 +344,11 @@ func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
 		}},
 	}}
 	memExt.mu.Unlock()
-	memExt.notify(ctx)
-	<-memExt.readHit
-	var turn3 string
-	for range 1000 {
-		runtime.Gosched()
-		turn3 = requestContextText(t, s, ctx, machine, openSession, "/home/user/.persona/assistant", "")
-		if !strings.Contains(turn3, standingRevoke.Text) {
-			break
-		}
-	}
+	turn3 := requestContextText(t, s, ctx, machine, openSession, "/home/user/.persona/assistant", "")
 	if strings.Contains(turn3, standingRevoke.Text) || !strings.Contains(turn3, standingKeep.Text) {
 		t.Fatalf("revoked standing rule did not disappear on next turn:\n%s", turn3)
 	}
 
-	// Regression lock 1: post-compaction first full snapshot during a memory.entries timeout does not
-	// reuse pre-compaction empty cache and still delivers the last retained non-empty standing list.
 	hookRaw, err := json.Marshal(assistantwire.ContextParams{
 		SessionID:    openSession,
 		Cwd:          "/home/user/.persona/assistant",
@@ -452,9 +393,8 @@ func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
 		}
 		postCompactText = res.Text
 	}
-	<-memExt.readHit
-	if !strings.Contains(postCompactText, standingKeep.Text) || strings.Contains(postCompactText, standingRevoke.Text) {
-		t.Fatalf("post-compaction first full snapshot during timeout lost retained standing or revived revoked rule:\n%s", postCompactText)
+	if strings.Contains(postCompactText, standingKeep.Text) || strings.Contains(postCompactText, standingRevoke.Text) {
+		t.Fatalf("post-compaction timeout reused old rules:\n%s", postCompactText)
 	}
 
 	// Regression lock 2: when base snapshot overflows livesnapshot.Fit budget (6000 runes) and truncates,
@@ -481,8 +421,7 @@ func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
 	})
 	t.Cleanup(s2.Close)
 	memExt2 := &fakeMemoryExt{
-		gen:     1,
-		readHit: make(chan struct{}, 8),
+		gen: 1,
 		reads: []extmgr.MemorySourceRead{{
 			Extension: "memory-ext",
 			Pages: []wire.MemoryEntriesResult{{
@@ -492,16 +431,7 @@ func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
 		}},
 	}
 	s2.SetExtensions(memExt2)
-	_ = requestContextText(t, s2, ctx, machine, openSession, "/home/user/.persona/assistant", "")
-	<-memExt2.readHit
-	var truncatedText string
-	for range 1000 {
-		runtime.Gosched()
-		truncatedText = requestContextText(t, s2, ctx, machine, openSession, "/home/user/.persona/assistant", "")
-		if strings.Contains(truncatedText, standingKeep.Text) {
-			break
-		}
-	}
+	truncatedText := requestContextText(t, s2, ctx, machine, openSession, "/home/user/.persona/assistant", "")
 	if !strings.Contains(truncatedText, prompts.SnapshotCut()) {
 		t.Fatalf("expected livesnapshot.Fit to truncate oversized base snapshot (missing %q):\nlen=%d", prompts.SnapshotCut(), len(truncatedText))
 	}

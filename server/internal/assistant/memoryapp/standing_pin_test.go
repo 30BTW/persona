@@ -8,7 +8,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
@@ -417,24 +416,12 @@ func TestStandingPinsRejectStaleTurnOverwrite(t *testing.T) {
 		}
 	})
 
-	t.Run("confirmed empty newer turn advances watermark while cold and failed reads do not", func(t *testing.T) {
+	t.Run("confirmed empty newer turn advances watermark while failed reads do not", func(t *testing.T) {
 		ctx := context.Background()
 
 		// Subcase A: no prior pin; confirmed empty newer turn finishes first and blocks late older write.
 		var pins Pins
 		vEmpty := pins.Open("mac", "chat-empty-first", "")
-		healthyEmptyCache := memrecall.NewBatchCache(
-			func(context.Context) ([]Entry, memrecall.ReadOutcome) {
-				return nil, memrecall.ReadOutcome{}.WithSource(false)
-			},
-			func() uint64 { return 1 },
-			func(b []Entry) bool { return len(b) > 0 },
-			nil,
-		)
-		if _, err := healthyEmptyCache.Get(ctx, 5*time.Second, context.DeadlineExceeded); err != nil {
-			t.Fatalf("warm healthy empty cache: %v", err)
-		}
-
 		oldSelected := make(chan struct{})
 		emptyDone := make(chan struct{})
 		done := make(chan struct{})
@@ -450,11 +437,10 @@ func TestStandingPinsRejectStaleTurnOverwrite(t *testing.T) {
 		<-oldSelected
 		turnNew := vEmpty.Begin()
 		readCtx := memrecall.EnsureStandingTracker(ctx)
-		emptyBatch := healthyEmptyCache.Cached(readCtx)
-		selected, snapNew := turnNew.Select(emptyBatch)
+		selected, snapNew := turnNew.Select(nil)
 		confirmed := memrecall.StandingEmptyConfirmed(readCtx, false)
 		if len(selected) != 0 || !confirmed {
-			t.Fatalf("healthy empty cache expected confirmed empty: len=%d confirmed=%v", len(selected), confirmed)
+			t.Fatalf("healthy empty read expected confirmed empty: len=%d confirmed=%v", len(selected), confirmed)
 		}
 		turnNew.RememberEmpty(snapNew, confirmed)
 		close(emptyDone)
@@ -480,91 +466,28 @@ func TestStandingPinsRejectStaleTurnOverwrite(t *testing.T) {
 			t.Fatalf("confirmed empty turn did not clear pin and block stale write: state=%+v appliedTurn=%d", st, vClear.appliedTurn)
 		}
 
-		// Subcase C: cold cache read does not advance watermark or clear prior pin.
-		vCold := pins.Open("mac", "chat-cold-cache", "")
-		tSeed := vCold.Begin()
-		_, snapSeed := tSeed.Select([]Entry{ruleOld})
-		tSeed.Remember(snapSeed, []proto.AssistantEntry{ruleOld.Assistant("English")})
-		seedState := vCold.state.Load()
+		stateBeforeFail := vClear.state.Load()
+		appliedBeforeFail := vClear.appliedTurn
 
-		releaseCold := make(chan struct{})
-		coldCache := memrecall.NewBatchCache(
-			func(context.Context) ([]Entry, memrecall.ReadOutcome) {
-				<-releaseCold
-				return []Entry{ruleNew}, memrecall.ReadOutcome{}.WithSource(false)
-			},
-			func() uint64 { return 1 },
-			func(b []Entry) bool { return len(b) > 0 },
-			nil,
-		)
-		tHealthy := vCold.Begin()
-		_, snapHealthy := tHealthy.Select([]Entry{ruleNew})
-
-		tCold := vCold.Begin()
-		coldCtx := memrecall.EnsureStandingTracker(ctx)
-		coldBatch := coldCache.Cached(coldCtx)
-		_, snapCold := tCold.Select(coldBatch)
-		coldConfirmed := memrecall.StandingEmptyConfirmed(coldCtx, false)
-		if coldConfirmed {
-			t.Fatal("cold cache read must not be reported as confirmed empty")
-		}
-		tCold.RememberEmpty(snapCold, coldConfirmed)
-		if vCold.state.Load() != seedState || vCold.appliedTurn != 1 {
-			t.Fatalf("cold cache mutated prior pin or watermark: state=%+v appliedTurn=%d", vCold.state.Load(), vCold.appliedTurn)
-		}
-		close(releaseCold)
-		_ = coldCache.Wait(ctx)
-
-		// Healthy turn started before the cold turn still commits cleanly.
-		tHealthy.Remember(snapHealthy, []proto.AssistantEntry{ruleNew.Assistant("English")})
-		if st := vCold.state.Load(); st == nil || len(st.rows) != 1 || st.rows[0].id != "rule-new" {
-			t.Fatalf("cold cache blocked healthy turn: got %+v", st)
-		}
-
-		// Subcase D: failed cache read and non-cache read error leave prior pin & watermark untouched.
-		failedCache := memrecall.NewBatchCache(
-			func(context.Context) ([]Entry, memrecall.ReadOutcome) {
-				return nil, memrecall.ReadOutcome{}.WithSource(true)
-			},
-			func() uint64 { return 1 },
-			func(b []Entry) bool { return len(b) > 0 },
-			nil,
-		)
-		_, _ = failedCache.Get(ctx, 5*time.Second, context.DeadlineExceeded)
-		stateBeforeFail := vCold.state.Load()
-		appliedBeforeFail := vCold.appliedTurn
-
-		tFail := vCold.Begin()
-		failCtx := memrecall.EnsureStandingTracker(ctx)
-		failBatch := failedCache.Cached(failCtx)
-		_, snapFail := tFail.Select(failBatch)
-		if memrecall.StandingEmptyConfirmed(failCtx, false) {
-			t.Fatal("failed cache read must not be reported as confirmed empty")
-		}
-		tFail.RememberEmpty(snapFail, memrecall.StandingEmptyConfirmed(failCtx, false))
-		if vCold.state.Load() != stateBeforeFail || vCold.appliedTurn != appliedBeforeFail {
-			t.Fatalf("failed cache read mutated pin or watermark: state=%+v appliedTurn=%d", vCold.state.Load(), vCold.appliedTurn)
-		}
-
-		tErr := vCold.Begin()
+		tErr := vClear.Begin()
 		errCtx := memrecall.EnsureStandingTracker(ctx)
 		memrecall.RecordStandingReadFailure(errCtx)
 		_, snapErr := tErr.Select(nil)
 		if memrecall.StandingEmptyConfirmed(errCtx, false) {
-			t.Fatal("non-cache source read error must not be reported as confirmed empty")
+			t.Fatal("source read error must not be reported as confirmed empty")
 		}
 		tErr.RememberEmpty(snapErr, memrecall.StandingEmptyConfirmed(errCtx, false))
-		if vCold.state.Load() != stateBeforeFail || vCold.appliedTurn != appliedBeforeFail {
-			t.Fatalf("non-cache source error mutated pin or watermark: state=%+v appliedTurn=%d", vCold.state.Load(), vCold.appliedTurn)
+		if vClear.state.Load() != stateBeforeFail || vClear.appliedTurn != appliedBeforeFail {
+			t.Fatalf("source error mutated pin or watermark: state=%+v appliedTurn=%d", vClear.state.Load(), vClear.appliedTurn)
 		}
 
-		// Subcase E: no memory extension configured confirms empty and advances watermark.
+		// Subcase C: no memory extension configured confirms empty and advances watermark.
 		noExtCtx := memrecall.EnsureStandingTracker(ctx)
 		if !memrecall.StandingEmptyConfirmed(noExtCtx, true) {
 			t.Fatal("noExtension=true must confirm empty")
 		}
 
-		// Subcase F: non-standing-only batch under RememberEmpty & RememberResult checks standing candidates.
+		// Subcase D: non-standing-only batch under RememberEmpty & RememberResult checks standing candidates.
 		vNonStanding := pins.Open("mac", "chat-non-standing-only", "")
 		noteOnly := standingEntry(t, "note-only", "Non-standing project fact", false)
 		tPre := vNonStanding.Begin()
