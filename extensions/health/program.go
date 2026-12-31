@@ -103,6 +103,9 @@ type service struct {
 	hostInstallation string
 	// hostState caches the host-owned enablement/notification gate.
 	hostState healthStatePort
+
+	conversationPrefs *conversationPreferencesStore
+
 	// Only completed, approved writes are remembered, with a digest of the
 	// host arguments instead of a copy of health data.
 	writeMu   sync.Mutex
@@ -217,6 +220,9 @@ func (svc *service) initializeFeatures(_ context.Context, init *ext.Init, hub *e
 	recordsReady := hub != nil && ownerRef != "" && installationRef != "" &&
 		slices.Contains(capabilities, wire.HubCapabilityStorageRecords) && granted != nil
 	allowedWrites := make(map[healthapi.Capability]bool)
+	if recordsReady && hasRecordCollections(granted, conversationPreferencesCollection) {
+		allowedWrites[healthapi.CapabilityConversationPreferencesWrite] = true
+	}
 
 	notifier := svc.options.Notifier
 	notifyGranted := init != nil && slices.Contains(init.Granted.Hub, "notify")

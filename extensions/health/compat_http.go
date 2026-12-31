@@ -37,6 +37,8 @@ const (
 	compatWorkoutIDPath = compatWorkoutsPath + "/{id}"
 	compatMediaPath     = compatPrefix + "/extensions/-health-intake/-/image/{token}"
 
+	compatConversationPreferencesPath = compatPrefix + "/preferences/conversation"
+
 	compatToolsIntakePath   = compatPrefix + "/tools/intake"
 	compatToolsStrengthPath = compatPrefix + "/tools/strength"
 	compatCardsActionPath   = compatPrefix + "/cards/action"
@@ -65,6 +67,7 @@ func (svc *service) compatHTTP() http.Handler {
 	mux.HandleFunc("POST "+compatImportPath, svc.compatImportWater)
 	mux.HandleFunc("POST "+compatReminderPath, svc.compatWaterReminder)
 	mux.HandleFunc("POST "+compatTellPath, svc.compatWhenOn("shortcuts", quickTell, svc.compatTell))
+	mux.HandleFunc("GET "+compatConversationPreferencesPath, svc.compatGetConversationPreferences)
 	mux.HandleFunc("POST "+compatWorkoutsPath, svc.compatWorkout)
 	mux.HandleFunc("GET "+compatWorkoutIDPath, svc.compatWorkoutReceipt)
 	mux.HandleFunc("GET "+compatMediaPath, svc.compatMedia)
@@ -123,6 +126,23 @@ func (svc *service) compatLanguage(r *http.Request) string {
 }
 
 func compatMessage(lang, key string) string { return text(lang, key) }
+
+func (svc *service) compatGetConversationPreferences(w http.ResponseWriter, r *http.Request) {
+	// The standard GET mux pattern also matches HEAD.
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if store := svc.currentConversationPreferences(); store != nil {
+		prefs, _, err := store.load(r.Context())
+		if err == nil {
+			compatWriteJSON(w, http.StatusOK, prefs)
+			return
+		}
+	}
+	compatWriteError(w, http.StatusServiceUnavailable, "unavailable", compatMessage(svc.compatLanguage(r), "compat.error.unavailable"))
+}
 
 func compatDecodeJSON(r *http.Request, w http.ResponseWriter, limit int64, dst any, disallowUnknown, requireEOF bool) error {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))

@@ -81,6 +81,8 @@ const (
 	CapabilityStrengthWrite Capability = "strength.write"
 	CapabilityArchiveWrite  Capability = "archive.write"
 	CapabilityDeviceWrite   Capability = "device.write"
+
+	CapabilityConversationPreferencesWrite Capability = "conversation_preferences.write"
 )
 
 // Access fails closed. The integration sheet constructs it from actual host

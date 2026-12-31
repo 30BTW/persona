@@ -54,9 +54,14 @@ func (svc *service) initialize(ctx context.Context, init *ext.Init, hub *ext.Hub
 	}
 
 	eligible := healthRuntimeEligible(init, hub)
+	grant := healthRecordsGrant(init, hub)
 	var offlineCache *offlineCacheStore
-	if hasRecordCollections(healthRecordsGrant(init, hub), offlineCacheCollection) {
+	if hasRecordCollections(grant, offlineCacheCollection) {
 		offlineCache = &offlineCacheStore{hub: hub}
+	}
+	var conversationPrefs *conversationPreferencesStore
+	if hasRecordCollections(grant, conversationPreferencesCollection) {
+		conversationPrefs = &conversationPreferencesStore{hub: hub, state: svc.stateGate()}
 	}
 	drainSupported := init != nil && slices.Contains(init.Hub.Capabilities, wire.HubCapabilityExtensionDrain)
 	svc.drainMu.Lock()
@@ -64,6 +69,7 @@ func (svc *service) initialize(ctx context.Context, init *ext.Init, hub *ext.Hub
 	svc.runContext = ctx
 	svc.hub = hub
 	svc.offlineCache = offlineCache
+	svc.conversationPrefs = conversationPrefs
 	svc.httpClient = nil
 	svc.assembly++
 	svc.drainEpoch++

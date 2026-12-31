@@ -118,6 +118,9 @@ func (svc *service) action(ctx context.Context, req *ext.UIRequest) (*wire.Actio
 		return &wire.ActionResult{View: svc.unavailableView(lang, true)}, nil
 	}
 	if route.Area == healthapi.AreaHome {
+		if req.Action == saveConversationPreferences {
+			return svc.saveConversationPreferences(ctx, req)
+		}
 		if req.Action == "back" {
 			return &wire.ActionResult{View: svc.homeView(ctx, req)}, nil
 		}
@@ -231,6 +234,7 @@ func (svc *service) homeView(ctx context.Context, req *ext.UIRequest) *wire.View
 			}
 		}
 	}
+	settings, showSettings := svc.conversationPreferencesSection(probeCtx, lang)
 	rows := make([]wire.Component, 0, len(areas))
 	for _, area := range areas {
 		look := presentation(area)
@@ -296,6 +300,9 @@ func (svc *service) homeView(ctx context.Context, req *ext.UIRequest) *wire.View
 				Items: []wire.Component{{Type: "text", Text: text(lang, "home.privacy_body"), Style: "caption"}},
 			},
 		},
+	}
+	if showSettings {
+		view.Sections = append(view.Sections, settings)
 	}
 	addWorkspaceButton(view, req)
 	return view
