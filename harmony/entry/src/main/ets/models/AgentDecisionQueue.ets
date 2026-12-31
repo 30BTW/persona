@@ -15,6 +15,8 @@ import {
   interactionCanSubmit,
   interactionCreatedAt,
   interactionIsOpen,
+  interactionOutboundBodyBlocked,
+  interactionOutwardCard,
   interactionRequiresCardInput,
   interactionRequiresFullCardReview,
   interactionRequiresNonReviewCardInput,
@@ -72,7 +74,8 @@ export class AgentDecisionCard {
     if (!interactionCanSubmit(this.request)) return [];
     if (this.request.kind === 'permission') {
       if (interactionRequiresNonReviewCardInput(this.request) || this.request.fields.length > 0) return [];
-      if (interactionRequiresFullCardReview(this.request)) return ['deny'];
+      if (interactionRequiresFullCardReview(this.request) || interactionOutwardCard(this.request) ||
+        interactionOutboundBodyBlocked(this.request)) return ['deny'];
       return ['allow', 'deny'];
     }
     if (interactionRequiresCardInput(this.request)) return [];
@@ -200,14 +203,16 @@ export class AgentDecisionQueue {
   private path(card:AgentDecisionCard):string { return '/api/v1/interactions/'+encodeURIComponent(card.request.id)+'/resolve'; }
   async answer(root:ClientModel,row:ResourceRow,card:AgentDecisionCard,choice:string,op:string,visible:()=>boolean):Promise<void> {
     if (!card.quickOptions().includes(choice)) return;
-    if (isQuickApproveChoice(choice) && interactionRequiresCardInput(card.request)) return;
+    if (isQuickApproveChoice(choice) && (interactionRequiresCardInput(card.request) ||
+      interactionOutwardCard(card.request) || interactionOutboundBodyBlocked(card.request))) return;
     const values:Record<string,Object>={};
     if (card.request.kind==='question') values[card.request.fields[0].key]=choice;
     await this.answerForm(root,row,card,card.request.kind==='question' ? 'answer' : choice,values,op,visible);
   }
   async answerForm(root:ClientModel,row:ResourceRow,card:AgentDecisionCard,option:string,values:Record<string,Object>,op:string,visible:()=>boolean,fromCard:boolean=false):Promise<void> {
     if (!visible() || !this.enabled(root,row,card)) return;
-    if (!fromCard && isQuickApproveChoice(option) && interactionRequiresCardInput(card.request)) {
+    if (!fromCard && isQuickApproveChoice(option) && (interactionRequiresCardInput(card.request) ||
+      interactionOutwardCard(card.request) || interactionOutboundBodyBlocked(card.request))) {
       this.error = 'request_updated';
       return;
     }
@@ -243,6 +248,7 @@ export class AgentDecisionQueue {
           occurrence: interactionCreatedAt(actual.request) || undefined,
           body: submittedResolution,
           payloadRequiresReview: interactionRequiresFullCardReview(actual.request),
+          payloadIsOutwardCard: interactionOutwardCard(actual.request) || interactionOutboundBodyBlocked(actual.request),
           liveLoaded: [],
           fetchLiveCards: async (): Promise<readonly QuickApprovalCardSnapshot[]> => liveSnapshots,
           resolve: async (): Promise<Record<string, Object>> =>

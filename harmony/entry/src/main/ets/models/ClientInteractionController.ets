@@ -10,7 +10,7 @@ import {
 } from '../core/QuickApprovalGuard';
 import type { QuickApprovalCardSnapshot } from '../core/QuickApprovalGuard';
 import type { DemoRepository } from './DemoRepository';
-import { DELEGATED_KEPT_MAX, buildOwnerApprovalReplyBody, decodeInteractionDecision, extractOwnerApprovalPhrase, firstBlockingDecision, interactionCanSubmit, interactionCanUseOwnerApprovalPhrase, interactionCreatedAt, interactionRawData, interactionRequiresFullCardReview, interactionResolution, isPersonaAskUserQuestion, parseDelegatedQuestions, parseResolutionInfo, reanswerErrorKey } from './InteractionDecision';
+import { DELEGATED_KEPT_MAX, buildOwnerApprovalReplyBody, decodeInteractionDecision, extractOwnerApprovalPhrase, firstBlockingDecision, interactionCanSubmit, interactionCanUseOwnerApprovalPhrase, interactionCreatedAt, interactionOutboundBodyBlocked, interactionOutwardCard, interactionRawData, interactionRequiresFullCardReview, interactionResolution, isPersonaAskUserQuestion, parseDelegatedQuestions, parseResolutionInfo, reanswerErrorKey } from './InteractionDecision';
 import type { DelegatedAnswer, DelegatedQuestion } from '../core/DelegateDecisions';
 import { answeredViaToWire, parseAnsweredVia } from '../core/SupervisionFleet';
 import { type AgentAttentionCard, agentAttentionCards } from './AgentAttention';
@@ -920,7 +920,7 @@ export class ClientInteractionController {
     const expectedSession = request.session || session;
     const occurrence = interactionCreatedAt(request) || undefined;
     if (needsQuickGuard) {
-      if (interactionRequiresFullCardReview(request)) {
+      if (interactionRequiresFullCardReview(request) || interactionOutwardCard(request) || interactionOutboundBodyBlocked(request)) {
         this.model.error = 'request_updated';
         return;
       }
@@ -956,6 +956,7 @@ export class ClientInteractionController {
           occurrence: occurrence,
           body: submittedResolution!,
           payloadRequiresReview: interactionRequiresFullCardReview(request),
+          payloadIsOutwardCard: interactionOutwardCard(request) || interactionOutboundBodyBlocked(request),
           liveLoaded: this.liveObservedCardSnapshots(),
           fetchLiveCards: async (): Promise<readonly QuickApprovalCardSnapshot[]> => {
             if (typeof repo.decisions !== 'function') {

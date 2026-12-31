@@ -8,6 +8,7 @@ import { OutboundSenderPicker } from './OutboundSenderPicker';
 import { SecondOpinionPanel } from './SecondOpinionPanel';
 import { supportsSecondOpinion } from '../core/CrossModelReview';
 import { NativeEnvironment, nativeEnvironment } from '../platform/NativeEnvironment';
+import { Haptics } from '../platform/Haptics';
 import { CardDetailsFormat } from './CardDetailsSheet';
 import { Disclosure } from './Disclosure';
 import type { CardActionState, ReplyDraftCardActions, WriteBackCardActions } from '../core/CardActions';
@@ -668,8 +669,10 @@ export struct AssistantActivityCards {
   aboutToAppear(): void { this.updateReceiptView(); }
   // Refresh by-value host slots on replacement, without rebuilding the editor or sender picker.
   @Local private messageActionRevision: number = 0;
+  @Local private suggestionExpanded: boolean = false;
   @Monitor('item') itemChanged(): void {
     this.messageActionRevision++;
+    this.suggestionExpanded = false;
     this.updateReceiptView();
   }
   @Monitor('feed.items', 'feed.todos', 'feed.todosReady', 'feed.todoError', 'feed.busyKeys', 'feed.uncertainKeys', 'model.sessions', 'model.machines', 'model.unresolvedWrites', 'model.selected', 'model.profile', 'model.pendingDecisions', 'model.decision', 'model.connected')
@@ -1202,15 +1205,37 @@ export struct AssistantActivityCards {
             .width('100%')
         }
         MarkdownText({
-          text: foldCardText(
-            this.formatFeedMarkdown(
-              Wire.text(this.body, 'summary') || Wire.text(this.body, 'text') || Wire.text(this.body, 'draft'),
-              Wire.bool(this.body, 'outward_write')
-            ),
-            { maxLines: 5 }
-          ).text,
+          text: this.suggestionExpanded
+            ? this.formatFeedMarkdown(
+                Wire.text(this.body, 'summary') || Wire.text(this.body, 'text') || Wire.text(this.body, 'draft'),
+                Wire.bool(this.body, 'outward_write')
+              )
+            : foldCardText(
+                this.formatFeedMarkdown(
+                  Wire.text(this.body, 'summary') || Wire.text(this.body, 'text') || Wire.text(this.body, 'draft'),
+                  Wire.bool(this.body, 'outward_write')
+                ),
+                { maxLines: 5 }
+              ).text,
           onLink: (address: string): void => this.onLink(address)
         })
+        if (foldCardText(
+          this.formatFeedMarkdown(
+            Wire.text(this.body, 'summary') || Wire.text(this.body, 'text') || Wire.text(this.body, 'draft'),
+            Wire.bool(this.body, 'outward_write')
+          ),
+          { maxLines: 5 }
+        ).truncated || (Wire.text(this.body, 'summary') || Wire.text(this.body, 'text') || Wire.text(this.body, 'draft')).length > 280) {
+          Disclosure({
+            open: this.suggestionExpanded,
+            kind: 'full',
+            viewId: 'assistant.suggestion.details.' + Wire.text(this.item, 'id'),
+            onToggle: (): void => {
+              Haptics.selection();
+              this.suggestionExpanded = !this.suggestionExpanded;
+            }
+          })
+        }
       }.width('100%').alignItems(HorizontalAlign.Start).padding(Tokens.page)
         .backgroundColor(Colors.surface)
         .borderRadius(PhoneStyle.cardRadius).clip(true)

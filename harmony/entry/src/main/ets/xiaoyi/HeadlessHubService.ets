@@ -74,6 +74,7 @@ import {
 import { approvalImpact } from '../core/ApprovalExplanation';
 import {
   guardQuickApproval,
+  interactionOutwardCard,
   isQuickApprovePayload,
   payloadEstablishesReviewState,
   payloadRequiresReview,
@@ -469,8 +470,8 @@ function decodeSessions(rows: Record<string, Object>[]): XiaoYiSession[] {
 }
 
 function requiresForegroundReview(data: Record<string, Object>, id: string, kind: string): boolean {
-  if (payloadRequiresReview(data) || Wire.bool(data, 'display_only') || Wire.text(data, 'mirror_of') || Wire.bool(data, 'outward_write') ||
-    Wire.has(data, 'message_preview') || !evaluateInteractiveApprovalSafety(data, 'approval', id, kind, true).canApproveInline) return true;
+  if (payloadRequiresReview(data) || Wire.bool(data, 'display_only') || Wire.text(data, 'mirror_of') || interactionOutwardCard(data) ||
+    !evaluateInteractiveApprovalSafety(data, 'approval', id, kind, true).canApproveInline) return true;
   if (kind !== 'permission') return false;
   if (Wire.text(data, 'kind') !== kind || Wire.has(data, 'decision_class') ||
     (Wire.has(data, 'tool_input') && hasSensitiveXiaoYiText(JSON.stringify(data['tool_input'])))) return true;
@@ -483,8 +484,8 @@ function requiresForegroundReview(data: Record<string, Object>, id: string, kind
 // arguments and plan modes cannot safely be combined into an inline approval.
 function outerRequiresReview(row: Record<string, Object>, data: Record<string, Object>, id: string, kind: string): boolean {
   if (row === data) return false;
-  if (payloadRequiresReview(row) || Wire.bool(row, 'display_only') || Wire.text(row, 'mirror_of') || Wire.bool(row, 'outward_write') ||
-    Wire.has(row, 'message_preview') || Wire.has(row, 'decision_class') ||
+  if (payloadRequiresReview(row) || Wire.bool(row, 'display_only') || Wire.text(row, 'mirror_of') || interactionOutwardCard(row) ||
+    Wire.has(row, 'decision_class') ||
     !evaluateInteractiveApprovalSafety(row, 'approval', id, kind, true).canApproveInline) return true;
   for (const key of ['tool_name', 'tool_input', 'plan_then']) {
     if (Wire.has(row, key) && JSON.stringify(row[key]) !== JSON.stringify(data[key])) return true;

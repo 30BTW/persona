@@ -1,5 +1,7 @@
 /** Pure headless XiaoYi business logic shared by Intents Kit, On-Device A2A, and AgentUI cards. No platform imports. */
 
+import { interactionOutwardCard, outwardMessageChannel } from './QuickApprovalGuard.ts';
+
 export interface XiaoYiMachine {
   id: string;
   name: string;
@@ -421,6 +423,7 @@ export function parseXiaoYiInteraction(row: Record<string, Object>): XiaoYiInter
     if (Array.isArray(blocks) && (blocks as Object[]).length > 0) hasVoiceLintHardBlocks = true;
   }
   const requiresReview = payloadRequiresReview(row);
+  const outwardCard = interactionOutwardCard(row);
   const reviewStateEstablished = payloadEstablishesReviewState(row);
   return {
     id: id,
@@ -445,7 +448,7 @@ export function parseXiaoYiInteraction(row: Record<string, Object>): XiaoYiInter
     hasVoiceLintHardBlocks: hasVoiceLintHardBlocks,
     requiresReview: requiresReview,
     reviewStateEstablished: reviewStateEstablished,
-    requiresAppReview: requiresReview
+    requiresAppReview: requiresReview || outwardCard
   };
 }
 
@@ -462,7 +465,8 @@ export function buildApprovalPayload(decision: XiaoYiInteraction): XiaoYiApprova
     if (decision.hasRequiredFields || decision.toolName === 'secret_run' || decision.toolName === 'secret_handoff') {
       return { kind: 'needs_screen', reason: 'secret_fields' };
     }
-    if (decision.hasSenderOptions || decision.hasEditableText || decision.hasVoiceLintHardBlocks) {
+    if (decision.hasSenderOptions || decision.hasEditableText || decision.hasVoiceLintHardBlocks ||
+      outwardMessageChannel(decision.toolName)) {
       return { kind: 'needs_screen', reason: 'outbound_review_required' };
     }
     const body: Record<string, Object> = {};

@@ -315,7 +315,8 @@ export function permissionOccurrenceKey(
   hasEditableText: boolean,
   editableText: string,
   draftSha256Value: string = '',
-  hardBlockSignature: string = ''
+  hardBlockSignature: string = '',
+  previewSignature: string = ''
 ): string {
   return [
     machine,
@@ -327,7 +328,8 @@ export function permissionOccurrenceKey(
     editableText,
     senderOptionsSignature(options),
     draftSha256Value,
-    hardBlockSignature
+    hardBlockSignature,
+    previewSignature
   ].join('\u0000');
 }
 

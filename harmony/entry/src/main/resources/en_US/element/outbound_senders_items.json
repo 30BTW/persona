@@ -255,6 +255,58 @@
     {
       "name": "permission_body_no_text",
       "value": "No text body; only the subject and attachments are sent."
+    },
+    {
+      "name": "permission_body_to",
+      "value": "To"
+    },
+    {
+      "name": "permission_body_mentions",
+      "value": "Mentions"
+    },
+    {
+      "name": "permission_body_reply",
+      "value": "Reply"
+    },
+    {
+      "name": "permission_body_sender",
+      "value": "Sender"
+    },
+    {
+      "name": "permission_body_truncated_meta",
+      "value": "Part of this message is hidden ({reason}). The full text is {original} characters."
+    },
+    {
+      "name": "permission_body_truncated_meta_unknown_length",
+      "value": "Part of this message is hidden ({reason}). The full text length is unknown."
+    },
+    {
+      "name": "permission_body_truncated_editable",
+      "value": "The edited text will be sent."
+    },
+    {
+      "name": "permission_body_truncated_review",
+      "value": "I have reviewed the full visible text and want to approve it"
+    },
+    {
+      "name": "permission_truncation_reason_transport_cap",
+      "value": "cut for transport"
+    },
+    {
+      "name": "permission_truncation_reason_preview_cap",
+      "value": "message too long for the preview"
+    },
+    {
+      "name": "permission_truncation_reason_summary_cap",
+      "value": "message too long for the summary"
+    },
+    {
+      "name": "permission_truncation_reason_card_cap",
+      "value": "message too long for the card"
+    },
+    {
+      "name": "permission_truncation_reason_unknown",
+      "value": "length limit"
     }
   ]
 }

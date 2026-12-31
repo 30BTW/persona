@@ -112,15 +112,20 @@ const {
   interactionResolution,
   interactionHistoryResolution,
   interactionOutboundBodyReview,
-  interactionOutboundBodyBlocked
+  interactionOutboundBodyBlocked,
+  interactionOutwardCard,
+  TRUNCATED_REVIEW_ACK_KEY
 } = await import('../entry/src/main/ets/models/InteractionDecision.ets');
+const { interactionOutwardCard: wireInteractionOutwardCard, quickApprovalSnapshotFromWire, canQuickAnswerCard, guardQuickApproval, outwardMessageChannel } = await import('../entry/src/main/ets/core/QuickApprovalGuard.ts');
 
 const { AgentDecisionCard, AgentDecisionQueue } = await import('../entry/src/main/ets/models/AgentDecisionQueue.ets');
 const { InteractionHistoryModel } = await import('../entry/src/main/ets/models/InteractionHistory.ets');
 const { HubRepository } = await import('../entry/src/main/ets/models/HubRepository.ets');
 const { EndpointConfig, HttpFailure } = await import('sender-perm:transport');
-const { Decision, ResourceRow } = await import('../entry/src/main/ets/models/Wire.ets');
-const { buildApprovalPayload } = await import('../entry/src/main/ets/core/XiaoYiActions.ts');
+const { Decision, ResourceRow, Wire } = await import('../entry/src/main/ets/models/Wire.ets');
+const DecisionModel = await import('../entry/src/main/ets/models/InteractionDecision.ets');
+const OutboundSendersModel = await import('../entry/src/main/ets/core/OutboundSenders.ts');
+const { buildApprovalPayload, parseXiaoYiInteraction } = await import('../entry/src/main/ets/core/XiaoYiActions.ts');
 const { parseAgentCardPayload } = await import('../entry/src/main/ets/core/AgentCardPayload.ts');
 
 function makePermissionDecision(extra = {}) {
@@ -874,14 +879,26 @@ test('outbound body completeness gate: truncation, textless content, missing bod
   assert.deepEqual(interactionResolution(full, 'allow', {}), { allow: true });
 
   const truncated = makePermissionDecision({
-    message_preview: { body: 'cut prefix', truncated: true, truncation_reason: 'preview_cap', attachments: ['a.pdf'] }
+    message_preview: { body: 'cut prefix', truncated: true, truncation_reason: 'preview_cap', original_runes: 9001, attachments: ['a.pdf'] }
   });
   const truncatedReview = interactionOutboundBodyReview(truncated);
   assert.equal(truncatedReview.blocked, true);
+  assert.equal(truncatedReview.truncated, true);
+  assert.equal(truncatedReview.truncationReason, 'preview_cap');
+  assert.equal(truncatedReview.originalRunes, 9001);
+  assert.equal(truncatedReview.reviewableTruncation, true);
   assert.equal(truncatedReview.attachments.length, 1);
   assert.throws(() => interactionResolution(truncated, 'allow', {}), /outbound_body_incomplete/);
   assert.throws(() => interactionResolution(truncated, 'allow_session', {}), /outbound_body_incomplete/);
   assert.deepEqual(interactionResolution(truncated, 'deny', {}), { allow: false });
+  // Explicit in-card review of the full visible text and notice unlocks Allow, never Always.
+  const reviewed = interactionResolution(truncated, 'allow', { [TRUNCATED_REVIEW_ACK_KEY]: true });
+  assert.deepEqual(reviewed, { allow: true });
+  assert.equal(TRUNCATED_REVIEW_ACK_KEY in reviewed, false);
+  assert.throws(() => interactionResolution(truncated, 'allow_session', { [TRUNCATED_REVIEW_ACK_KEY]: true }), /outbound_body_incomplete/);
+  const emptyTruncation = makePermissionDecision({ message_preview: { body: '  ', truncated: true, truncation_reason: 'preview_cap' } });
+  assert.equal(interactionOutboundBodyReview(emptyTruncation).reviewableTruncation, false);
+  assert.throws(() => interactionResolution(emptyTruncation, 'allow', { [TRUNCATED_REVIEW_ACK_KEY]: true }), /outbound_body_incomplete/);
 
   // A complete editable draft supersedes the cut preview.
   const edited = makePermissionDecision({
@@ -911,11 +928,24 @@ test('outbound body completeness gate: truncation, textless content, missing bod
   assert.equal(interactionOutboundBodyBlocked(missing), true);
   assert.throws(() => interactionResolution(missing, 'allow', {}), /outbound_body_incomplete/);
 
-  // No preview keeps existing behavior; decision_class alone must not gate.
+  // Outward cards without a preview and without a non-blank editable draft fail closed.
   const previewLess = makePermissionDecision({ outward_write: true, tool_name: 'larkcli', summary: 'lark-cli file send' });
-  assert.equal(interactionOutboundBodyReview(previewLess), null);
-  assert.deepEqual(interactionResolution(previewLess, 'allow', {}), { allow: true });
-  const classOnly = makePermissionDecision({ decision_class: 'outward', summary: 'ordinary extension write' });
+  const previewLessReview = interactionOutboundBodyReview(previewLess);
+  assert.equal(previewLessReview.blocked, true);
+  assert.equal(previewLessReview.missingPreview, true);
+  assert.equal(previewLessReview.reasonKey, 'permission_body_missing');
+  assert.equal(interactionOutboundBodyBlocked(previewLess), true);
+  assert.throws(() => interactionResolution(previewLess, 'allow', {}), /outbound_body_incomplete/);
+  assert.throws(() => interactionResolution(previewLess, 'allow', { [TRUNCATED_REVIEW_ACK_KEY]: true }), /outbound_body_incomplete/);
+  assert.deepEqual(interactionResolution(previewLess, 'deny', {}), { allow: false });
+  // Blank editable text does not complete an outward card.
+  const blankEditable = makePermissionDecision({ tool_name: 'message_send', editable_text: '   \n\t' });
+  assert.equal(interactionOutboundBodyReview(blankEditable).blocked, true);
+  // A non-blank editable draft is itself the complete body.
+  const editableOnly = makePermissionDecision({ tool_name: 'message_send', editable_text: 'Full draft' });
+  assert.equal(interactionOutboundBodyReview(editableOnly).blocked, false);
+  const classOnly = makePermissionDecision({ decision_class: 'outward', tool_name: 'Bash', summary: 'ordinary extension write' });
+  assert.equal(interactionOutwardCard(classOnly), false);
   assert.equal(interactionOutboundBodyReview(classOnly), null);
   assert.deepEqual(interactionResolution(classOnly, 'allow', {}), { allow: true });
 
@@ -933,8 +963,448 @@ test('permission form shares the body gate and renders the standard preview in t
     new URL('../entry/src/main/ets/components/InteractionDecisionForm.ets', import.meta.url),
     'utf8'
   );
-  assert.match(formSrc, /!interactionOutboundBodyBlocked\(this\.request\)/);
+  assert.match(formSrc, /!interactionOutboundBodyBlocked\(this\.request,\s*this\.currentAckTruncatedReview\(\)\)/);
   assert.match(formSrc, /interactionOutboundBodyReview\(this\.request\)/);
   assert.match(formSrc, /permissionOutboundPreviewSection\(\)/);
   assert.match(formSrc, /interaction\.permission\.outbound_body/);
+  assert.match(formSrc, /interaction\.permission\.outbound_target/);
+  assert.match(formSrc, /interaction\.permission\.outbound_mentions/);
+  assert.match(formSrc, /interaction\.permission\.outbound_reply/);
+  assert.match(formSrc, /interaction\.permission\.outbound_sender_readonly/);
+  assert.match(formSrc, /interaction\.permission\.outbound_truncation_notice/);
+  assert.match(formSrc, /interaction\.permission\.truncated_review/);
+  assert.match(formSrc, /permissionOutboundPreviewSection[\s\S]*outbound_attachments/);
+  assert.match(formSrc, /TRUNCATED_REVIEW_ACK_KEY/);
+});
+
+test('outbound preview decodes target, mentions, reply, sender, attachments and truncation metadata for editable and non-editable cards', () => {
+  const basePreview = {
+    channel: 'larkx_send',
+    target_name: 'Ops room',
+    target_id: 'oc_1',
+    target_kind: 'group',
+    mentions: ['@all', ' Alex ', '@Sam'],
+    reply_preview: 'Alex: see below',
+    sender_label: 'Persona Bot',
+    sender_identity: 'bot',
+    sender_key: 'larkcli:bot',
+    attachments: ['a.pdf', ' b.xlsx '],
+    body: 'Full body',
+    truncated: true,
+    truncation_reason: 'preview_cap',
+    original_runes: 8001
+  };
+  const editable = makePermissionDecision({ tool_name: 'larkx_send', outward_write: true, editable_text: 'Edited body', message_preview: basePreview });
+  const review = interactionOutboundBodyReview(editable);
+  assert.equal(review.targetName, 'Ops room');
+  assert.equal(review.targetId, 'oc_1');
+  assert.equal(review.targetKind, 'group');
+  assert.deepEqual(review.mentions, ['@all', 'Alex', '@Sam']);
+  assert.equal(review.replyPreview, 'Alex: see below');
+  assert.equal(review.senderLabel, 'Persona Bot');
+  assert.equal(review.senderIdentity, 'bot');
+  assert.equal(review.senderKey, 'larkcli:bot');
+  assert.deepEqual(review.attachments, ['a.pdf', 'b.xlsx']);
+  assert.equal(review.truncated, true);
+  assert.equal(review.truncationReason, 'preview_cap');
+  assert.equal(review.originalRunes, 8001);
+  assert.equal(review.blocked, false);
+  assert.equal(review.hasEditableDraft, true);
+  assert.deepEqual(interactionResolution(editable, 'allow', {}), { allow: true });
+
+  const structuredReply = makePermissionDecision({
+    tool_name: 'mail_send', outward_write: true,
+    message_preview: { body: 'Hello', reply_preview: { sender: 'Alex', text: 'See below' }, attachments: ['a.pdf'] }
+  });
+  assert.equal(interactionOutboundBodyReview(structuredReply).replyPreview, 'Alex: See below');
+
+  const cut = makePermissionDecision({ tool_name: 'larkx_send', outward_write: true, message_preview: basePreview });
+  const cutReview = interactionOutboundBodyReview(cut);
+  assert.equal(cutReview.blocked, true);
+  assert.equal(cutReview.reviewableTruncation, true);
+  assert.throws(() => interactionResolution(cut, 'allow', {}), /outbound_body_incomplete/);
+  assert.deepEqual(interactionResolution(cut, 'allow', { [TRUNCATED_REVIEW_ACK_KEY]: true }), { allow: true });
+  assert.equal(interactionOutboundBodyBlocked(cut, false), true);
+  assert.equal(interactionOutboundBodyBlocked(cut, true), false);
+});
+
+test('shared interactionOutwardCard mirrors server IsOutwardCard across eight channels, outward flag, preview and non-blank editable draft', async () => {
+  const channels = ['message_send', 'larkx_send', 'larkx_send_dm', 'larkx_edit', 'mail_send', 'collab_send', 'mcp_outward', 'larkcli'];
+  for (const channel of channels) {
+    assert.equal(outwardMessageChannel(' ' + channel.toUpperCase() + ' '), true, channel);
+    assert.equal(interactionOutwardCard(makePermissionDecision({ tool_name: channel })), true, channel);
+    const blocked = makePermissionDecision({ tool_name: channel });
+    assert.equal(interactionOutboundBodyReview(blocked).blocked, true, channel);
+    assert.throws(() => interactionResolution(blocked, 'allow', {}), /outbound_body_incomplete/, channel);
+    const snap = quickApprovalSnapshotFromWire({
+      id: 'ix-' + channel, manager: 'work', machine_id: 'm1', session_id: 's1', kind: 'permission', status: 'open', tool_name: channel
+    });
+    assert.equal(snap.requiresInput, true, channel);
+    assert.equal(canQuickAnswerCard('ix-' + channel, undefined, true, false, [snap]), false, channel);
+    assert.equal(canQuickAnswerCard('ix-' + channel, undefined, false, false, [snap]), true, channel);
+  }
+  assert.equal(outwardMessageChannel('Bash'), false);
+  assert.equal(wireInteractionOutwardCard({ tool_name: 'Bash', outward_write: true }), true);
+  assert.equal(wireInteractionOutwardCard({ tool_name: 'Bash', message_preview: { body: '' } }), true);
+  assert.equal(wireInteractionOutwardCard({ tool_name: 'Bash', editable_text: ' draft ' }), true);
+  assert.equal(wireInteractionOutwardCard({ tool_name: 'Bash', editable_text: '   ' }), false);
+  assert.equal(wireInteractionOutwardCard({ tool_name: 'Read' }), false);
+  assert.equal(interactionOutwardCard(makePermissionDecision({ tool_name: 'Bash', outward_write: true })), true);
+  assert.equal(interactionOutwardCard(makePermissionDecision({ tool_name: 'Bash', message_preview: { body: '' } })), true);
+  assert.equal(interactionOutwardCard(makePermissionDecision({ tool_name: 'Bash', editable_text: '  ' })), false);
+
+  const stubOwner = { scope: () => 'hub-1:work' };
+  const previewCard = new AgentDecisionCard(stubOwner, 'work', 'm1', 's1', {
+    id: 'perm-out', kind: 'permission', status: 'open', tool_name: 'larkx_send', summary: 'Send', created_at: '2026-12-01T10:00:00Z',
+    message_preview: { body: 'Full body' }
+  });
+  const channelCard = new AgentDecisionCard(stubOwner, 'work', 'm1', 's1', {
+    id: 'perm-ch', kind: 'permission', status: 'open', tool_name: 'mail_send', summary: 'Send', created_at: '2026-12-01T10:00:00Z'
+  });
+  assert.deepEqual(previewCard.quickOptions(), ['deny']);
+  assert.deepEqual(channelCard.quickOptions(), ['deny']);
+
+  await assert.rejects(
+    () => guardQuickApproval({
+      id: 'ix-out', body: { allow: true }, payloadIsOutwardCard: true,
+      fetchLiveCards: async () => [], resolve: async () => 'done'
+    }),
+    /needs_in_app_confirmation/
+  );
+  assert.equal(await guardQuickApproval({
+    id: 'ix-out', body: { allow: false }, payloadIsOutwardCard: true,
+    fetchLiveCards: async () => [], resolve: async () => 'denied'
+  }), 'denied');
+
+  const cardWithChannel = parseAgentCardPayload({
+    variant: 'approval', decisionId: 'p1', decisionKind: 'permission', canApproveInline: true, toolName: 'message_send'
+  });
+  assert.equal(cardWithChannel.canApproveInline, false);
+  assert.equal(buildApprovalPayload({ ...{
+    id: 'p1', machineId: 'm1', sessionId: 's1', kind: 'permission', status: 'open', summary: 'Send',
+    toolName: 'message_send', createdAt: '2026-12-01T10:00:00Z', delegating: false, muted: false, quiet: false,
+    planThen: '', hasRequiredFields: false
+  } }).kind, 'needs_screen');
+
+  const parsedOutward = parseXiaoYiInteraction({
+    id: 'xy-out', kind: 'permission', status: 'open', tool_name: 'Bash', message_preview: { body: 'Preview' }
+  });
+  assert.equal(parsedOutward.requiresAppReview, true);
+  assert.equal(buildApprovalPayload(parsedOutward).kind, 'needs_screen');
+  const parsedEditable = parseXiaoYiInteraction({
+    id: 'xy-edit', kind: 'permission', status: 'open', tool_name: 'Bash', editable_text: 'draft'
+  });
+  assert.equal(parsedEditable.hasEditableText, true);
+  assert.equal(parsedEditable.requiresAppReview, true);
+  const parsedPreview = parseXiaoYiInteraction({
+    id: 'xy-preview', kind: 'permission', status: 'open', tool_name: 'Bash', message_preview: {}
+  });
+  assert.equal(parsedPreview.requiresAppReview, true);
+  assert.equal(buildApprovalPayload(parsedPreview).kind, 'needs_screen');
+});
+
+test('inbox suggestion fold and read-only editable preview expose one inline expand, with new copy in every locale', () => {
+  const assistantSrc = readFileSync(
+    new URL('../entry/src/main/ets/components/AssistantApprovalCard.ets', import.meta.url), 'utf8'
+  );
+  assert.match(assistantSrc, /@Local\s+private\s+suggestionExpanded:\s*boolean\s*=\s*false;/);
+  const suggestion = assistantSrc.slice(assistantSrc.indexOf('inboxSuggestion()'), assistantSrc.indexOf('@Builder unsupported'));
+  assert.match(suggestion, /foldCardText\(/);
+  assert.match(suggestion, /maxLines:\s*5/);
+  assert.match(suggestion, /text:\s*this\.suggestionExpanded\s*\?\s*this\.formatFeedMarkdown\([^]*?:\s*foldCardText\([^]*?maxLines:\s*5\s*\}\s*\)\.text/);
+  const suggestionDisclosure = suggestion.match(/Disclosure\(\{\s*open:\s*this\.suggestionExpanded,\s*kind:\s*'full',\s*viewId:\s*'assistant\.suggestion\.details\.'\s*\+\s*Wire\.text\(this\.item,\s*'id'\),\s*onToggle:\s*\(\):\s*void\s*=>\s*\{\s*Haptics\.selection\(\);\s*this\.suggestionExpanded\s*=\s*!this\.suggestionExpanded;\s*\}\s*\}\)/g) || [];
+  assert.equal(suggestionDisclosure.length, 1);
+  assert.match(assistantSrc, /@Monitor\('item'\)\s*itemChanged\(\): void \{[^]*?this\.suggestionExpanded\s*=\s*false;[^]*?\}/);
+
+  const formSrc = readFileSync(
+    new URL('../entry/src/main/ets/components/InteractionDecisionForm.ets', import.meta.url), 'utf8'
+  );
+  assert.match(formSrc, /@Local\s+private\s+editablePreviewExpanded:\s*boolean\s*=\s*false;/);
+  assert.match(formSrc, /@Local\s+private\s+ackTruncatedReview:\s*boolean\s*=\s*false;/);
+  const markdownExpanded = formSrc.match(/MarkdownText\(\{[^]*?text:\s*this\.readOnly\s*&&\s*this\.currentEditablePreviewExpanded\(\)\s*\?\s*this\.renderOutwardMarkdown\(this\.currentEditedTextDraft\(\)\)\s*:\s*foldCardText\(this\.renderOutwardMarkdown\(this\.currentEditedTextDraft\(\)\),\s*\{\s*maxLines:\s*4\s*\}\)\.text[^]*?\}\)/);
+  assert.ok(markdownExpanded, 'markdown read-only editable preview must switch from 4-line fold to full text');
+  assert.match(formSrc, /if\s*\(this\.readOnly\s*&&\s*this\.currentEditablePreviewExpanded\(\)\)\s*\{\s*Text\(this\.isOutwardApproval\(\)\s*\?\s*this\.renderOutwardPlain\(this\.currentEditedTextDraft\(\)\)\s*:\s*this\.currentEditedTextDraft\(\)\)[^]*?\.id\('interaction\.permission\.editable_preview\.expanded'\)/);
+  assert.match(formSrc, /foldCardText\(this\.isOutwardApproval\(\)\s*\?\s*this\.renderOutwardPlain\(this\.currentEditedTextDraft\(\)\)\s*:\s*this\.currentEditedTextDraft\(\),\s*\{\s*maxLines:\s*4\s*\}\)\.text[^]*?\.maxLines\(4\)[^]*?\.id\('interaction\.permission\.editable_preview\.folded'\)/);
+  const toggles = formSrc.match(/Disclosure\(\{\s*open:\s*this\.currentEditablePreviewExpanded\(\),\s*kind:\s*'full',\s*viewId:\s*'interaction\.permission\.editable_preview\.toggle',\s*onToggle:\s*\(\)\s*=>\s*\{\s*Haptics\.tap\(\);\s*this\.ensureOccurrenceScoped\(\);\s*this\.editablePreviewExpanded\s*=\s*!this\.currentEditablePreviewExpanded\(\);\s*\}\s*\}\)/g) || [];
+  assert.equal(toggles.length, 2, 'both markdown and plain read-only editable preview branches need one full expand disclosure');
+  const resetForm = formSrc.match(/^  private resetForm\(\): void \{[^]*?^  \}/m);
+  assert.ok(resetForm);
+  assert.match(resetForm[0], /this\.ackTruncatedReview\s*=\s*false;/);
+  assert.match(resetForm[0], /this\.editablePreviewExpanded\s*=\s*false;/);
+
+  const required = [
+    'permission_body_to', 'permission_body_mentions', 'permission_body_reply', 'permission_body_sender',
+    'permission_body_truncated_meta', 'permission_body_truncated_meta_unknown_length',
+    'permission_body_truncated_editable', 'permission_body_truncated_review',
+    'permission_truncation_reason_transport_cap', 'permission_truncation_reason_preview_cap',
+    'permission_truncation_reason_summary_cap', 'permission_truncation_reason_card_cap',
+    'permission_truncation_reason_unknown'
+  ];
+  const maps = new Map();
+  for (const loc of ['base', 'en_US', 'zh_CN', 'ja_JP']) {
+    const parsed = JSON.parse(readFileSync(
+      new URL(`../entry/src/main/resources/${loc}/element/outbound_senders_items.json`, import.meta.url), 'utf8'
+    ));
+    maps.set(loc, new Map(parsed.string.map((entry) => [entry.name, entry.value])));
+  }
+  const baseKeys = [...maps.get('base').keys()].sort();
+  for (const loc of ['en_US', 'zh_CN', 'ja_JP']) {
+    assert.deepEqual([...maps.get(loc).keys()].sort(), baseKeys, `${loc} keys must match base`);
+  }
+  for (const key of required) {
+    for (const loc of ['base', 'en_US', 'zh_CN', 'ja_JP']) {
+      assert.ok(String(maps.get(loc).get(key) || '').trim().length > 0, `${loc} missing ${key}`);
+    }
+  }
+});
+
+
+function formMethod(source, name) {
+  const match = source.match(new RegExp(`^  private (?:async )?${name}\\([^]*?^  \\}`, 'm'));
+  assert.ok(match, `missing InteractionDecisionForm.${name}`);
+  return match[0];
+}
+
+function createFormHarness() {
+  const source = readFileSync(
+    new URL('../entry/src/main/ets/components/InteractionDecisionForm.ets', import.meta.url), 'utf8'
+  );
+  const names = [
+    'resetForm', 'refreshApprovalExplanation', 'ensureOccurrenceScoped', 'permissionSenderState',
+    'currentEditedTextDraft', 'currentAckHardBlocks', 'currentAckTruncatedReview', 'currentEditablePreviewExpanded',
+    'supportsVoiceEditReason', 'shouldShowEditReasonChips', 'currentEditReason', 'permissionHardBlockSatisfied',
+    'permissionTextEdited', 'permissionEditedTextBlank', 'permissionHasDenyReason', 'canRespond',
+    'permissionAllowed', 'answerValues'
+  ];
+  const methods = names.map((name) => formMethod(source, name));
+  const requestChanged = source.match(/^  @Monitor\('request'[^\n]*requestChanged\(\): void \{ this\.resetForm\(\); \}$/m);
+  assert.ok(requestChanged, 'missing one-line requestChanged monitor');
+  const classSource = `class Form {\n${methods.join('\n')}\n${requestChanged[0].replace(/^  @Monitor\([^)]*\)\s*/, '')}\n}`;
+  const bindings = {
+    Wire,
+    tr: (key) => key,
+    ...OutboundSendersModel,
+    ...DecisionModel
+  };
+  const Form = new Function(
+    ...Object.keys(bindings),
+    stripTypeScriptTypes(classSource, { mode: 'transform' }) + '\nreturn Form;'
+  )(...Object.values(bindings));
+  const form = new Form();
+  Object.assign(form, {
+    request: null,
+    readOnly: false,
+    busy: false,
+    explainMounted: false,
+    selected: 'allow',
+    textValues: {},
+    questionPicks: {},
+    formValues: {},
+    questionOptions: {},
+    senderChoice: '',
+    editedTextDraft: '',
+    editingOutboundText: false,
+    ackHardBlocks: false,
+    ackTruncatedReview: false,
+    editablePreviewExpanded: false,
+    editReason: '',
+    activeOccurrenceKey: '',
+    denyExplaining: false,
+    detailsOpen: false,
+    reviewReportExpanded: false,
+    reviewReportExpandedUid: '',
+    aiExplanation: '',
+    aiExplanationKey: '',
+    aiExplanationSeq: 0,
+    admission: () => true,
+    taskQueue: undefined,
+    taskCard: undefined,
+    taskAgent: undefined,
+    model: {
+      connected: false,
+      demo: false,
+      language: 'en',
+      profile: {},
+      rosterDefaultId: '',
+      canApprove: () => true
+    }
+  });
+  return form;
+}
+
+function truncatedOutwardCard(id, preview = {}) {
+  return makePermissionDecision({
+    id,
+    tool_name: 'larkx_send',
+    outward_write: true,
+    message_preview: {
+      body: 'cut prefix',
+      truncated: true,
+      truncation_reason: 'preview_cap',
+      original_runes: 9001,
+      ...preview
+    }
+  });
+}
+
+function editableOutwardCard(id, text) {
+  return makePermissionDecision({
+    id,
+    tool_name: 'larkx_send',
+    outward_write: true,
+    editable_text: text
+  });
+}
+
+test('interactionOccurrenceKey includes normalized preview body and truncation metadata so same-id preview changes rotate the key', () => {
+  const base = truncatedOutwardCard('key-card', { body: 'Line one\r\nLine two' });
+  const lf = truncatedOutwardCard('key-card', { body: 'Line one\nLine two' });
+  assert.equal(interactionOccurrenceKey(base), interactionOccurrenceKey(lf), 'line endings normalize to LF');
+  assert.notEqual(interactionOccurrenceKey(base), interactionOccurrenceKey(truncatedOutwardCard('key-card', { body: 'Line one\nChanged' })));
+  assert.notEqual(interactionOccurrenceKey(base), interactionOccurrenceKey(truncatedOutwardCard('key-card', { body: 'Line one\nLine two', truncation_reason: 'summary_cap' })));
+  assert.notEqual(interactionOccurrenceKey(base), interactionOccurrenceKey(truncatedOutwardCard('key-card', { body: 'Line one\nLine two', original_runes: 12000 })));
+  assert.notEqual(interactionOccurrenceKey(base), interactionOccurrenceKey(truncatedOutwardCard('key-card', { body: 'Line one\nLine two', truncated: false, truncation_reason: '' })));
+  const missing = makePermissionDecision({ id: 'key-card', tool_name: 'larkx_send', outward_write: true });
+  const plain = makePermissionDecision({ id: 'key-card', tool_name: 'Bash' });
+  assert.notEqual(interactionOccurrenceKey(missing), interactionOccurrenceKey(plain), 'missingPreview is part of the key');
+  assert.notEqual(interactionOccurrenceKey(missing), interactionOccurrenceKey(base));
+});
+
+test('InteractionDecisionForm synchronously resets truncation review ack across card id, preview body and truncation metadata changes', () => {
+  const cardA = truncatedOutwardCard('trunc-card', { body: 'cut body A' });
+  const cardB = truncatedOutwardCard('other-card', { body: 'cut body B' });
+  const sameIdNewBody = truncatedOutwardCard('trunc-card', { body: 'cut body A updated' });
+  const sameIdNewReason = truncatedOutwardCard('trunc-card', { body: 'cut body A updated', truncation_reason: 'summary_cap' });
+  const sameIdMissingPreview = makePermissionDecision({ id: 'trunc-card', tool_name: 'larkx_send', outward_write: true });
+
+  const form = createFormHarness();
+  form.request = cardA;
+  form.resetForm();
+  assert.equal(form.currentAckTruncatedReview(), false);
+  assert.equal(form.permissionAllowed(), false);
+  form.ackTruncatedReview = true;
+  assert.equal(form.currentAckTruncatedReview(), true);
+  assert.equal(form.permissionAllowed(), true);
+  assert.equal(form.answerValues()[TRUNCATED_REVIEW_ACK_KEY], true);
+
+  // D1(a): different request id.
+  form.request = cardB;
+  assert.equal(form.currentAckTruncatedReview(), false, 'sync getter must drop stale ack before requestChanged');
+  form.requestChanged();
+  assert.equal(form.ackTruncatedReview, false);
+  assert.equal(form.permissionAllowed(), false);
+  assert.equal(TRUNCATED_REVIEW_ACK_KEY in form.answerValues(), false);
+
+  // D1(b): same request id, updated preview body.
+  form.request = cardA;
+  form.resetForm();
+  form.ackTruncatedReview = true;
+  assert.equal(form.currentAckTruncatedReview(), true);
+  form.request = sameIdNewBody;
+  assert.equal(form.currentAckTruncatedReview(), false, 'same id with new preview body must rotate synchronously');
+  form.requestChanged();
+  assert.equal(form.ackTruncatedReview, false);
+  assert.equal(form.permissionAllowed(), false);
+  assert.equal(TRUNCATED_REVIEW_ACK_KEY in form.answerValues(), false);
+
+  // D1(b): same request id and body, updated truncation_reason.
+  form.request = sameIdNewBody;
+  form.resetForm();
+  form.ackTruncatedReview = true;
+  form.request = sameIdNewReason;
+  assert.equal(form.currentAckTruncatedReview(), false, 'same id with new truncation reason must rotate synchronously');
+  form.requestChanged();
+  assert.equal(form.ackTruncatedReview, false);
+  assert.equal(form.permissionAllowed(), false);
+  assert.equal(TRUNCATED_REVIEW_ACK_KEY in form.answerValues(), false);
+
+  // Same id preview removed must also reset and stay fail-closed.
+  form.request = cardA;
+  form.resetForm();
+  form.ackTruncatedReview = true;
+  form.request = sameIdMissingPreview;
+  assert.equal(form.currentAckTruncatedReview(), false, 'same id missing-preview transition must rotate synchronously');
+  form.requestChanged();
+  assert.equal(form.ackTruncatedReview, false);
+  assert.equal(form.permissionAllowed(), false);
+  assert.equal(TRUNCATED_REVIEW_ACK_KEY in form.answerValues(), false);
+
+  // ensureOccurrenceScoped also clears the stored ack when a stale callback runs after a card switch.
+  form.request = cardA;
+  form.resetForm();
+  form.ackTruncatedReview = true;
+  form.request = cardB;
+  assert.equal(form.currentAckTruncatedReview(), false);
+  form.ensureOccurrenceScoped();
+  assert.equal(form.ackTruncatedReview, false);
+  assert.equal(form.permissionAllowed(), false);
+  assert.equal(TRUNCATED_REVIEW_ACK_KEY in form.answerValues(), false);
+});
+
+test('InteractionDecisionForm resets read-only editable preview expansion across new id and same-id editable updates', () => {
+  const cardA = editableOutwardCard('edit-card', 'Editable preview A');
+  const cardB = editableOutwardCard('edit-other', 'Editable preview B');
+  const sameId = editableOutwardCard('edit-card', 'Editable preview A updated');
+
+  const form = createFormHarness();
+  form.readOnly = true;
+  form.request = cardA;
+  form.resetForm();
+  form.editablePreviewExpanded = true;
+  assert.equal(form.currentEditablePreviewExpanded(), true);
+
+  // D2(a): different request id.
+  form.request = cardB;
+  assert.equal(form.currentEditablePreviewExpanded(), false, 'sync getter must drop stale expansion before requestChanged');
+  form.requestChanged();
+  assert.equal(form.editablePreviewExpanded, false);
+
+  // D2(b): same id with new editable_text/raw.
+  form.request = cardA;
+  form.resetForm();
+  form.readOnly = true;
+  form.editablePreviewExpanded = true;
+  assert.equal(form.currentEditablePreviewExpanded(), true);
+  form.request = sameId;
+  assert.equal(form.currentEditablePreviewExpanded(), false);
+  form.requestChanged();
+  assert.equal(form.editablePreviewExpanded, false);
+
+  form.request = cardA;
+  form.resetForm();
+  form.readOnly = true;
+  form.editablePreviewExpanded = true;
+  form.request = cardB;
+  assert.equal(form.currentEditablePreviewExpanded(), false);
+  form.ensureOccurrenceScoped();
+  assert.equal(form.editablePreviewExpanded, false);
+});
+
+test('AssistantActivityCards itemChanged resets inbox suggestion expansion on item replacement', () => {
+  const source = readFileSync(
+    new URL('../entry/src/main/ets/components/AssistantApprovalCard.ets', import.meta.url), 'utf8'
+  );
+  const itemChanged = source.match(/@Monitor\('item'\)\s*itemChanged\(\): void \{[^]*?^  \}/m);
+  assert.ok(itemChanged, 'missing itemChanged');
+  const updateReceiptView = source.match(/^  private updateReceiptView\(\): void \{[^]*?^  \}/m);
+  assert.ok(updateReceiptView, 'missing updateReceiptView');
+  const classSource = `class Activity {
+    messageActionRevision = 0;
+    suggestionExpanded = false;
+    item = {};
+    ${itemChanged[0].replace(/^@Monitor\('item'\)\s*/, '')}
+    ${updateReceiptView[0]}
+  }`;
+  const Activity = new Function(
+    'Wire',
+    stripTypeScriptTypes(classSource, { mode: 'transform' }) + '\nreturn Activity;'
+  )(Wire);
+  const view = new Activity();
+  view.item = { id: 'suggestion-1', kind: 'inbox_suggestion', body: { text: 'first suggestion' } };
+  view.suggestionExpanded = true;
+  assert.equal(view.suggestionExpanded, true);
+  view.item = { id: 'suggestion-2', kind: 'inbox_suggestion', body: { text: 'second suggestion' } };
+  view.itemChanged();
+  assert.equal(view.suggestionExpanded, false);
+  assert.equal(view.messageActionRevision, 1);
 });

@@ -255,6 +255,58 @@
     {
       "name": "permission_body_no_text",
       "value": "无正文，仅发送主题和附件。"
+    },
+    {
+      "name": "permission_body_to",
+      "value": "发送给"
+    },
+    {
+      "name": "permission_body_mentions",
+      "value": "提及"
+    },
+    {
+      "name": "permission_body_reply",
+      "value": "回复"
+    },
+    {
+      "name": "permission_body_sender",
+      "value": "发送身份"
+    },
+    {
+      "name": "permission_body_truncated_meta",
+      "value": "此消息部分内容被隐藏（{reason}）。全文共 {original} 个字符。"
+    },
+    {
+      "name": "permission_body_truncated_meta_unknown_length",
+      "value": "此消息部分内容被隐藏（{reason}）。全文长度未知。"
+    },
+    {
+      "name": "permission_body_truncated_editable",
+      "value": "将发送编辑后的文本。"
+    },
+    {
+      "name": "permission_body_truncated_review",
+      "value": "我已查看全部可见文本，确认批准"
+    },
+    {
+      "name": "permission_truncation_reason_transport_cap",
+      "value": "超出传输长度"
+    },
+    {
+      "name": "permission_truncation_reason_preview_cap",
+      "value": "超出预览长度"
+    },
+    {
+      "name": "permission_truncation_reason_summary_cap",
+      "value": "超出摘要长度"
+    },
+    {
+      "name": "permission_truncation_reason_card_cap",
+      "value": "超出卡片长度"
+    },
+    {
+      "name": "permission_truncation_reason_unknown",
+      "value": "长度限制"
     }
   ]
 }

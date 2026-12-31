@@ -255,6 +255,58 @@
     {
       "name": "permission_body_no_text",
       "value": "本文はなく、件名と添付ファイルのみ送信されます。"
+    },
+    {
+      "name": "permission_body_to",
+      "value": "送信先"
+    },
+    {
+      "name": "permission_body_mentions",
+      "value": "メンション"
+    },
+    {
+      "name": "permission_body_reply",
+      "value": "返信"
+    },
+    {
+      "name": "permission_body_sender",
+      "value": "送信元"
+    },
+    {
+      "name": "permission_body_truncated_meta",
+      "value": "このメッセージの一部は非表示です（{reason}）。全文は {original} 文字です。"
+    },
+    {
+      "name": "permission_body_truncated_meta_unknown_length",
+      "value": "このメッセージの一部は非表示です（{reason}）。全文の長さは不明です。"
+    },
+    {
+      "name": "permission_body_truncated_editable",
+      "value": "編集後のテキストが送信されます。"
+    },
+    {
+      "name": "permission_body_truncated_review",
+      "value": "表示された全文を確認したうえで承認します"
+    },
+    {
+      "name": "permission_truncation_reason_transport_cap",
+      "value": "転送上限で切り詰め"
+    },
+    {
+      "name": "permission_truncation_reason_preview_cap",
+      "value": "プレビュー上限を超過"
+    },
+    {
+      "name": "permission_truncation_reason_summary_cap",
+      "value": "要約上限を超過"
+    },
+    {
+      "name": "permission_truncation_reason_card_cap",
+      "value": "カード上限を超過"
+    },
+    {
+      "name": "permission_truncation_reason_unknown",
+      "value": "長さ制限"
     }
   ]
 }

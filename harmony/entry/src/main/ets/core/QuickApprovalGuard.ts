@@ -8,6 +8,24 @@
 export const QUICK_APPROVAL_NEEDS_CONFIRMATION: string = 'needs_in_app_confirmation';
 export const INTERACTION_INPUT_CATEGORY: string = 'INTERACTION_INPUT';
 
+/** The eight outward message channels, mirrored from server `proto.OutwardMessageChannel`. */
+export const OUTWARD_MESSAGE_CHANNELS: readonly string[] = [
+  'message_send',
+  'larkx_send',
+  'larkx_send_dm',
+  'larkx_edit',
+  'mail_send',
+  'collab_send',
+  'mcp_outward',
+  'larkcli'
+];
+
+/** Mirrors server `proto.OutwardMessageChannel`: trims and lowercases the channel name. */
+export function outwardMessageChannel(channel: string): boolean {
+  const clean = (channel || '').trim().toLowerCase();
+  return clean.length > 0 && OUTWARD_MESSAGE_CHANNELS.includes(clean);
+}
+
 export interface QuickApprovalCardSnapshot {
   id: string;
   createdAt?: string;
@@ -51,6 +69,7 @@ export interface QuickApprovalGuardOptions<T> {
   occurrence?: string;
   body: Record<string, Object>;
   payloadRequiresReview?: boolean;
+  payloadIsOutwardCard?: boolean;
   liveLoaded?: readonly QuickApprovalCardSnapshot[];
   fetchLiveCards: () => Promise<readonly QuickApprovalCardSnapshot[]>;
   resolve: (body: Record<string, Object>) => Promise<T>;
@@ -65,6 +84,43 @@ function readStr(obj: Record<string, Object> | null, key: string): string {
   if (!obj) return '';
   const value = obj[key];
   return typeof value === 'string' ? (value as string) : '';
+}
+
+function hasPreviewObject(obj: Record<string, Object> | null, snakeKey: string, camelKey: string): boolean {
+  if (!obj) return false;
+  if (Object.keys(obj).includes(snakeKey)) {
+    const value = obj[snakeKey];
+    return value !== undefined && value !== null;
+  }
+  if (Object.keys(obj).includes(camelKey)) {
+    const value = obj[camelKey];
+    return value !== undefined && value !== null;
+  }
+  return false;
+}
+
+function recordIsOutwardCard(obj: Record<string, Object> | null): boolean {
+  if (!obj) return false;
+  if (readBoolLoose(obj, 'outward_write') || readBoolLoose(obj, 'outwardWrite')) return true;
+  if (hasPreviewObject(obj, 'message_preview', 'messagePreview')) return true;
+  if (readStr(obj, 'editable_text').trim().length > 0 || readStr(obj, 'editableText').trim().length > 0) return true;
+  return outwardMessageChannel(readStr(obj, 'tool_name') || readStr(obj, 'toolName'));
+}
+
+/**
+ * Mirrors server `proto.Interaction.IsOutwardCard`: `outward_write`, a present `message_preview`, a non-blank
+ * `editable_text`, or one of the eight outward channels. Reads a wire row, its nested `interaction`, or a
+ * camelCase card map, and is fail-closed when any layer marks the card outward.
+ */
+export function interactionOutwardCard(payload: Record<string, Object> | null | undefined): boolean {
+  const root = asRecord(payload);
+  if (!root) return false;
+  if (recordIsOutwardCard(root)) return true;
+  const nested = asRecord(root['interaction']);
+  if (nested && recordIsOutwardCard(nested)) return true;
+  const data = asRecord(root['data']);
+  if (data && recordIsOutwardCard(data)) return true;
+  return false;
 }
 
 function readBoolStrict(obj: Record<string, Object> | null, key: string): boolean | undefined {
@@ -302,6 +358,8 @@ export function quickApprovalSnapshotFromWire(
 
   const requiresInput =
     requiresReview ||
+    interactionOutwardCard(row) ||
+    interactionOutwardCard(data) ||
     tool === 'secret_handoff' ||
     tool === 'secret_run' ||
     readBoolLoose(data, 'requires_input') ||
@@ -408,7 +466,7 @@ function matchesGuardTarget<T>(card: QuickApprovalCardSnapshot, options: QuickAp
  */
 export async function guardQuickApproval<T>(options: QuickApprovalGuardOptions<T>): Promise<T> {
   if (isQuickApprovePayload(options.body)) {
-    if (options.payloadRequiresReview === true) {
+    if (options.payloadRequiresReview === true || options.payloadIsOutwardCard === true) {
       throw new Error(QUICK_APPROVAL_NEEDS_CONFIRMATION);
     }
     const loaded = options.liveLoaded || [];
