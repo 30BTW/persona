@@ -561,8 +561,8 @@ for (const [size, viewport, theme] of SIZES) {
   });
 
   // The row of the asking chat was read as the rule was set, and says hidden. The card without the mark comes first, the list much later.
-  for (const after of ["nothing hides it", "a rule still hides its folder", "a rule hides its folder from then on"] as const) test(`the Inbox counts a card through the end of the block, when ${after} (${size})`, async ({ openApp, page }) => {
-    const h = hub(), hides = after !== "nothing hides it", posts: string[] = [], side = h.state.chats[1], open = h.card;
+  for (const after of ["nothing hides it", "a rule still hides its folder", "a rule hides its folder from then on", "it is blocked once more, and a rule hides its folder after that"] as const) test(`the Inbox counts a card through the end of the block, when ${after} (${size})`, async ({ openApp, page }) => {
+    const h = hub(), hides = after !== "nothing hides it", again = after.startsWith("it is blocked"), posts: string[] = [], side = h.state.chats[1], open = h.card;
     const ordinary = (sid: string, over: Json = {}): Json => ({ ...h.card, id: `i-${sid}`, session_id: sid, session_title: `Chat ${sid}`, bot: undefined, questions: [{ question: `Ready with ${sid}?`, header: "", multi_select: false, options: [{ label: "Yes", description: "" }] }], ...over });
     const row = (sid: string, over: Json = {}): Json => ({ ...side, session_id: sid, title: `Chat ${sid}`, bot: undefined, ...over });
     const four = ["one", "two", "three", "four"], hidden = [row("away", { hidden_by_directory: true }), row("own", { session_hidden: true })];
@@ -617,6 +617,16 @@ for (const [size, viewport, theme] of SIZES) {
     }, [ASK, "Login page"]);
     h.lift();
     h.state.rows = [{ ...h.state.rows[0], bot: { ...(h.state.rows[0].bot as Json), status: "needs_you", needsYou: 1, openItems: 1, waiting: [{ id: "q1", terminalOnly: true }] } }, h.state.rows[1]];
+    let answer = () => {};
+    if (again) {
+      // the first end: nothing hides the folder, and the answer that says so is late
+      let read = 0;
+      const late = new Promise<void>((done) => { answer = done; });
+      await page.route(/\/api\/v1\/sessions\?.*session_id=side/, async (route) => { if (read++) return route.fallback(); await late; await route.fulfill({ json: { sessions: [side], remove: [], added: [], has_more: false, total: 1, revision: "s2" } }); });
+      h.state.send!({ type: "interaction", interaction: open });
+      await expect.poll(() => read).toBe(1);
+      h.state.send!({ type: "interaction", interaction: h.state.cards[0] });
+    }
     exact = hides ? [{ ...side, hidden_by_directory: true }, ...hidden] : hidden; // the hub has no row of it for the first moment, and sends the card again with that
     asked.length = 0;
     h.state.cards = [open, ...h.state.cards.slice(1)];
@@ -629,6 +639,8 @@ for (const [size, viewport, theme] of SIZES) {
     }
     h.state.send!({ type: "interaction", interaction: open });
     h.state.send!({ type: "agents", session_ids: ["bot_studio:endpoint"] });
+    answer();
+    if (again) await page.waitForTimeout(300);
     if (hides) await expect(rows).toHaveCount(4);
     else await expect(rows.filter({ hasText: ASK })).toHaveCount(1);
     expect(asked.filter((sid) => sid === "side").length).toBeGreaterThan(0); // its row was read, without waiting for the list
