@@ -4,22 +4,52 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
-// PromptSuggestionsEnabled reports whether the process was started with --prompt-suggestions. The flag is fixed at
-// construction, so it needs no lock.
-func (p *Process) PromptSuggestionsEnabled() bool { return p.promptSuggestions }
-
-// PromptSuggestionPauseEligible reports whether the running process is a headless Claude started with
-// --prompt-suggestions whose stdin is still open, so a pause control request can reach it.
-func (p *Process) PromptSuggestionPauseEligible() bool {
-	return p.start.Agent == "claude" && p.promptSuggestions && p.stdin != nil && p.Alive()
+// PauseSuggestions has every running headless Claude that was started with --prompt-suggestions, and still takes
+// requests, stop or go on printing them. The Node's mutex is not held.
+func (o *Owner) PauseSuggestions(paused bool) {
+	for _, p := range o.Active() {
+		if p.start.Agent != "claude" || !p.promptSuggestions || p.stdin == nil || !p.Alive() {
+			continue
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = p.Control(ctx, map[string]any{"subtype": "set_prompt_suggestions_paused", "paused": paused})
+		}()
+	}
 }
 
-// ClaudePromptSuggestionEligible reads the turn state under p.mu and applies the shared native-suggestion predicate.
-func (p *Process) ClaudePromptSuggestionEligible() bool {
+// AwaitSuggestion has b wait for what p suggests after the turn that just ended, if p does.
+func (p *Process) AwaitSuggestion(b *NativeSuggestionBook, h NativeSuggestionHost) {
+	if p.promptSuggestions && p.suggests() {
+		b.ArmClaudeWait(p.ID(), 0, h)
+	}
+}
+
+// Suggested has b keep what p suggested, unless p's turn is not one to suggest after.
+func (p *Process) Suggested(b *NativeSuggestionBook, raw string, h NativeSuggestionHost) {
+	if p.suggests() {
+		b.Set(p.ID(), raw, h)
+	}
+}
+
+// SampleNext has b ask c's app-server what the owner may say next, once turn of thread completed and nothing waits.
+func (c *CodexConn) SampleNext(b *NativeSuggestionBook, thread, turn string, completed bool, h NativeSuggestionHost) {
+	c.mu.Lock()
+	unsupported, hasAsks := c.sampleUnsupported, len(c.asks) > 0
+	c.mu.Unlock()
+	if c.p.sampleEligible(completed, thread, turn, unsupported, hasAsks) {
+		b.StartCodexSample(c.p.ID(), c, thread, turn, c.markSampleUnsupported, c.p.sampleIdle, h)
+	}
+}
+
+// suggests reads the turn state under p.mu and applies the shared native-suggestion predicate.
+func (p *Process) suggests() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return ClaudePromptSuggestionEligible(
@@ -37,9 +67,9 @@ func (p *Process) SetTurnBackgroundFromInput(text string, supervision bool) {
 	p.lastTurnBackground = background
 }
 
-// CodexAssistantSampleEligible reads the process state under p.mu and applies the shared native-suggestion predicate together
+// sampleEligible reads the process state under p.mu and applies the shared native-suggestion predicate together
 // with the connection's unsupported flag and waiting asks.
-func (p *Process) CodexAssistantSampleEligible(turnOK bool, threadID, turnID string, unsupported, hasAsks bool) bool {
+func (p *Process) sampleEligible(turnOK bool, threadID, turnID string, unsupported, hasAsks bool) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return CodexAssistantSampleEligible(
@@ -50,18 +80,11 @@ func (p *Process) CodexAssistantSampleEligible(turnOK bool, threadID, turnID str
 	)
 }
 
-// CodexSampleIdle reports whether no turn is active and no error stands; the sample request may run.
-func (p *Process) CodexSampleIdle() bool {
+// sampleIdle reports whether no turn is active and no error stands; the sample request may run.
+func (p *Process) sampleIdle() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return !p.busy && !p.compacting && p.turnError == ""
-}
-
-// SampleState reads the latched unsupported state and waiting asks together under c.mu.
-func (c *CodexConn) SampleState() (unsupported, hasAsks bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.sampleUnsupported, len(c.asks) > 0
 }
 
 // HasWaitingAsks reports whether the app-server has questions waiting for an answer.
@@ -71,8 +94,8 @@ func (c *CodexConn) HasWaitingAsks() bool {
 	return len(c.asks) > 0
 }
 
-// MarkSampleUnsupported latches that thread/sample is unavailable for this connection.
-func (c *CodexConn) MarkSampleUnsupported() {
+// markSampleUnsupported latches that thread/sample is unavailable for this connection.
+func (c *CodexConn) markSampleUnsupported() {
 	c.mu.Lock()
 	c.sampleUnsupported = true
 	c.mu.Unlock()

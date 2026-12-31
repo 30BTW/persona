@@ -450,9 +450,7 @@ done
 	waitIdle := func(id string) {
 		t.Helper()
 		waitFor(t, "tui idle", func() bool {
-			n.mu.Lock()
-			p := n.processes.Session(id)
-			n.mu.Unlock()
+			p := n.localSessionProc(id)
 			if p == nil {
 				return false
 			}
@@ -465,9 +463,7 @@ done
 		t.Fatal(err)
 	}
 	waitIdle(id)
-	n.mu.Lock()
-	p1 := n.processes.Session(id)
-	n.mu.Unlock()
+	p1 := n.localSessionProc(id)
 	if !p1.StartedWith().TUI {
 		t.Fatal("expected interactive assistant-tui process")
 	}
@@ -482,9 +478,7 @@ done
 		t.Fatal(err)
 	}
 	waitIdle(id)
-	n.mu.Lock()
-	p2 := n.processes.Session(id)
-	n.mu.Unlock()
+	p2 := n.localSessionProc(id)
 	if p2 == p1 || !p2.StartedWith().TUI {
 		t.Fatalf("expected fresh assistant-tui process; same=%v tui=%v", p2 == p1, p2.StartedWith().TUI)
 	}
@@ -497,9 +491,7 @@ done
 	n.setSessionCategories(id, nil, true)
 	_, err = n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "turn 3 busy"}, modelExecution{Interactive: true})
 	assertConversationBusy(t, err)
-	n.mu.Lock()
-	stillP2 := n.processes.Session(id)
-	n.mu.Unlock()
+	stillP2 := n.localSessionProc(id)
 	if stillP2 != p2 {
 		t.Fatal("busy assistant-tui process was replaced on categories_unknown")
 	}
@@ -510,9 +502,7 @@ done
 		t.Fatal(err)
 	}
 	waitIdle(id)
-	n.mu.Lock()
-	p3 := n.processes.Session(id)
-	n.mu.Unlock()
+	p3 := n.localSessionProc(id)
 	if p3 == p2 || !p3.StartedWith().TUI {
 		t.Fatalf("expected fresh assistant-tui process on unknown; same=%v tui=%v", p3 == p2, p3.StartedWith().TUI)
 	}
@@ -537,9 +527,7 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 	waitIdle := func(id string) {
 		t.Helper()
 		waitFor(t, "codex idle", func() bool {
-			n.mu.Lock()
-			p := n.processes.Session(id)
-			n.mu.Unlock()
+			p := n.localSessionProc(id)
 			if p == nil {
 				return false
 			}
@@ -553,9 +541,7 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 	}
 	t.Cleanup(func() { n.stopAssistant(id) })
 	waitIdle(id)
-	n.mu.Lock()
-	p1 := n.processes.Session(id)
-	n.mu.Unlock()
+	p1 := n.localSessionProc(id)
 	if val, ok := envCategories(nowOf(p1).Cmd.Env); !ok || val != "" {
 		t.Fatalf("codex turn 1 env: ok=%v val=%q, want general empty string", ok, val)
 	}
@@ -567,9 +553,7 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(id)
-	n.mu.Lock()
-	p2 := n.processes.Session(id)
-	n.mu.Unlock()
+	p2 := n.localSessionProc(id)
 	if p2 != p1 {
 		t.Fatal("unchanged categories needlessly restarted codex app-server")
 	}
@@ -581,9 +565,7 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(id)
-	n.mu.Lock()
-	p3 := n.processes.Session(id)
-	n.mu.Unlock()
+	p3 := n.localSessionProc(id)
 	if p3 == p1 {
 		t.Fatal("sensitive categories reused the live codex app-server that still had PERSONA_CATEGORIES=")
 	}
@@ -597,9 +579,7 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 	n.setSessionCategories(id, nil, true)
 	_, err = n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "codex", text: "turn 4 busy"})
 	assertConversationBusy(t, err)
-	n.mu.Lock()
-	stillP3 := n.processes.Session(id)
-	n.mu.Unlock()
+	stillP3 := n.localSessionProc(id)
 	if stillP3 != p3 {
 		t.Fatal("active codex app-server was replaced on categories_unknown")
 	}
@@ -610,9 +590,7 @@ func TestCodexAppServerCategoriesStaleRestartsAndRefusesBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitIdle(id)
-	n.mu.Lock()
-	p4 := n.processes.Session(id)
-	n.mu.Unlock()
+	p4 := n.localSessionProc(id)
 	if p4 == p3 {
 		t.Fatal("idle codex app-server was not restarted on categories_unknown")
 	}
@@ -658,7 +636,8 @@ func TestSpareRejectsAndReplacesStaleCategories(t *testing.T) {
 			// assistant.prepare sets general categories -> pre-prepare spare must be rejected by adoptSpare and replaced by assistantWarm.
 			execOpt := modelExecution{ConfigDir: nowOf(beforePrep).Model.ConfigDir}
 			cwd = prepareCategoriesDir(t, n, ".persona/assistant", []string{})
-			if got := n.adoptSpare(cwd, agent, execOpt); got != nil {
+			execOpt.FixedInstructions, _ = nodeassistant.ReadPreparedInstructions(cwd, agent != "claude") // as a send has them
+			if got := n.adoptSpareFor(cwd, agent, "", execOpt); got != nil {
 				t.Fatal("pre-prepare spare with absent PERSONA_CATEGORIES was adopted after assistant.prepare")
 			}
 			if err := n.assistantWarm(cwd, agent, execOpt); err != nil {
@@ -682,7 +661,7 @@ func TestSpareRejectsAndReplacesStaleCategories(t *testing.T) {
 
 			// Changing the directory's default categories invalidates generalSpare too.
 			prepareCategoriesDir(t, n, ".persona/assistant", []string{"health"})
-			if got := n.adoptSpare(cwd, agent, execOpt); got != nil {
+			if got := n.adoptSpareFor(cwd, agent, "", execOpt); got != nil {
 				t.Fatal("spare with PERSONA_CATEGORIES= was adopted after directory categories changed to health")
 			}
 			if err := n.assistantWarm(cwd, agent, execOpt); err != nil {
@@ -705,7 +684,7 @@ func TestSpareRejectsAndReplacesStaleCategories(t *testing.T) {
 			}
 
 			// Matching spare is adopted cleanly.
-			if got := n.adoptSpare(cwd, agent, execOpt); got != healthSpare {
+			if got := n.adoptSpareFor(cwd, agent, "", execOpt); got != healthSpare {
 				t.Fatal("up-to-date spare was not adopted")
 			}
 		})

@@ -368,6 +368,34 @@ func TestAChainHoldsTheTurnUntilItsAttemptIsDelivered(t *testing.T) {
 	}
 }
 
+// A Stop and a newer message may cancel one chain at the same time. The message starts its turn as soon as it finds no
+// chain, so the turn that the chain held is over by then, and the Stop lets go of no other. Run with -race.
+func TestACancelledChainIsGoneOnceItsTurnIsOver(t *testing.T) {
+	var o Owner
+	rs := NewRecoveries()
+	p := runningOn(&o, "conv", "a")
+	rs.Next(&o, p, nil, NewFailure(failedWords, nil), failedVerdict())
+	p.mu.Lock()
+	go rs.Cancel("conv", p)
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		for rs.Of("conv") != nil {
+			runtime.Gosched()
+		}
+	}()
+	select {
+	case <-gone:
+		t.Error("the chain is gone while it still holds the turn")
+	case <-time.After(100 * time.Millisecond): // long enough to have found it gone
+	}
+	p.mu.Unlock()
+	<-gone
+	if asked, _, _ := p.TurnAsked(); asked.Busy {
+		t.Error("the cancelled chain left the turn held")
+	}
+}
+
 // The next connection has a lock of its own. An attempt of the one before that ends as p fails there again leaves p's turn to
 // whichever chain is left, before or after it. Run with -race.
 func TestAChainThatEndsLeavesTheTurnToTheNextOne(t *testing.T) {
@@ -469,6 +497,28 @@ func (r *sessionRecord) ModelAnswers(context.Context, string, string) bool {
 }
 
 func (*sessionRecord) MarksChanged() {}
+
+// A connection may be handed over between a change of the mark and its save: the save finds no mark here any more, and must
+// not take that for one that ended. Run with -race.
+func TestASaveAfterAHandOverKeepsTheRecordedMark(t *testing.T) {
+	var o Owner
+	r := &sessionRecord{mark: &proto.ModelRecovery{From: "primary-model", To: "fallback-model"}}
+	o.recording.Lock()
+	saved := make(chan struct{})
+	go func() {
+		defer close(saved)
+		o.PutMark(r, "conv", &proto.ModelRecovery{From: "primary-model", To: "fallback-model", Returning: true})
+	}()
+	for _, known := o.mark("conv"); !known; _, known = o.mark("conv") {
+		runtime.Gosched()
+	}
+	o.LeaveHolds()
+	o.recording.Unlock()
+	<-saved
+	if kept := r.session().Recovery(); kept == nil || kept.To != "fallback-model" {
+		t.Fatalf("the record lost its mark: %+v", kept)
+	}
+}
 
 // After a restart only the record has the mark. The configured model answers while the mark is cleared: it does not come
 // back, here or in the record, whichever of the two looks first. Run with -race.

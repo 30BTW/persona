@@ -195,6 +195,9 @@ func (c *CodexConn) RememberQueue(ctx context.Context, thread string) {
 
 // RefreshQueue serializes notification-driven edit recovery with user actions.
 func (c *CodexConn) RefreshQueue(thread string, notify func()) {
+	if c == nil || thread == "" {
+		return
+	}
 	c.queueCache.RefreshRevision(string(c.p.Identity().ID), c, func(c *CodexConn, _ string) ([]string, []string, string, error) {
 		defer c.queueRecovery.Begin()()
 		if current, _, open := c.Usable(); !open || current != thread || !c.p.Attributable() || c.p.Stopped() {

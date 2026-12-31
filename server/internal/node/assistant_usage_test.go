@@ -107,7 +107,7 @@ func TestCheckTurnUsageRetriesARefusedMessageOnce(t *testing.T) {
 	}
 
 	// Nothing impossible in it: a conversation that is really too long keeps its error.
-	n.usageRetried = nil
+	n.usageRetried = nodeassistant.UsageRetries{}
 	n.checkTurnUsage(proc(alreadyEnded), n.recoveries().SendsAgain(id))
 	if sent() != 1 {
 		t.Errorf("sent without a repair: %s", logs.String())

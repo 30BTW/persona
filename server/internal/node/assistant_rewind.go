@@ -54,15 +54,27 @@ func (n *Node) rewindAssistant(ctx context.Context, id string, o rewindOpts) (ma
 	if n.runtimeAssistant(id) {
 		return n.rewindRuntimeAssistant(ctx, id, o)
 	}
-	agent := n.assistantConversationAgent(ctx, id, st)
-	switch agent {
-	case "claude":
-		return n.rewindClaudeAssistant(ctx, id, o)
-	case "codex":
-		return n.rewindCodexAssistant(ctx, id, o)
-	default:
-		return nil, rewindError(rewindUnsupported, "This assistant launcher does not support rewinding yet.")
+	rewinder, ok := n.cli(n.assistantConversationAgent(ctx, id, st)).(assistantRewinder)
+	if !ok {
+		return nil, errAssistantRewind()
 	}
+	return rewinder.rewindAssistant(ctx, id, o)
+}
+
+// assistantRewinder is a CLI whose conversations can be rewound while they run as processes of the node's own.
+type assistantRewinder interface {
+	rewindAssistant(ctx context.Context, id string, o rewindOpts) (map[string]any, error)
+	// rewindsRow says whether a listed row of the node's can be rewound, and whether to any point of it. It never waits.
+	rewindsRow(s *proto.Session, st record.View, pass *listRound) (supported, anyPoint bool)
+}
+
+// rewindPlanner is one that finds the place to cut in the transcript, so it can say beforehand what goes.
+type rewindPlanner interface {
+	planRewind(f *transcript.File, o rewindOpts, waiting []agentexec.ProcessInput) (transcript.RewindPlan, error)
+}
+
+func errAssistantRewind() error {
+	return rewindError(rewindUnsupported, "This assistant launcher does not support rewinding yet.")
 }
 
 func (n *Node) rewindRuntimeAssistant(ctx context.Context, id string, o rewindOpts) (map[string]any, error) {
@@ -113,7 +125,7 @@ func (n *Node) rewindRuntimeAssistant(ctx context.Context, id string, o rewindOp
 	} else if err := n.limitTurnParams(cctx, h, id, st.Launcher(), params, false, true); err != nil {
 		return nil, err
 	}
-	if h.agent() == agyAgent && st.IsMain() && st.RuntimeAssistant() && st.Origin() != originInbox && st.Guest() == nil {
+	if n.confinesWrites(h) && st.IsMain() && st.RuntimeAssistant() && st.Origin() != originInbox && st.Guest() == nil {
 		if err := n.applyRuntimeWriteProfile(cctx, h, id, cwd, st, params); err != nil {
 			return nil, err
 		}
@@ -154,7 +166,8 @@ func (n *Node) assistantConversationAgent(ctx context.Context, id string, st rec
 	return "claude"
 }
 
-func (n *Node) rewindClaudeAssistant(ctx context.Context, id string, o rewindOpts) (map[string]any, error) {
+func (c claudeCLI) rewindAssistant(ctx context.Context, id string, o rewindOpts) (map[string]any, error) {
+	n := c.n
 	if n.execution().LosesRewinds() { // as before any point could be chosen: a cut or a held message would not outlive this node
 		o.Reason, o.Stop, o.ExpectedBoundary = proto.RewindReasonEdit, false, ""
 	}
@@ -169,10 +182,9 @@ func (n *Node) rewindClaudeAssistant(ctx context.Context, id string, o rewindOpt
 	}
 	version, alive, busy := "", p != nil && p.Alive(), false
 	if alive {
-		other := p.StartedWith().Agent != "claude"
-		version, busy = p.RewindState()
-		if other {
-			return nil, rewindError(rewindUnsupported, "This assistant launcher does not support rewinding yet.")
+		var rewinds bool
+		if version, busy, rewinds = p.RewindState(); !rewinds {
+			return nil, errAssistantRewind()
 		}
 		if busy = busy || n.occupied(p); busy && !o.Stop {
 			return nil, rewindError(rewindBusy, "Wait for the session to become idle before rewinding.")
@@ -204,7 +216,7 @@ func (n *Node) rewindClaudeAssistant(ctx context.Context, id string, o rewindOpt
 		}
 	}
 
-	plan, err := claudeRewindPlan(f, o, nil)
+	plan, err := c.planRewind(f, o, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +239,7 @@ func (n *Node) rewindClaudeAssistant(ctx context.Context, id string, o rewindOpt
 		if _, _, err = f.RefreshSpan(); err != nil {
 			err = rewindError(rewindFailed, "Could not read the conversation history: %v", err)
 		} else {
-			plan, err = claudeRewindPlan(f, o, waiting)
+			plan, err = c.planRewind(f, o, waiting)
 		}
 		// One that started after all goes in again too when it is cut: it was waiting when the owner confirmed.
 		held = slices.DeleteFunc(waiting, func(w agentexec.ProcessInput) bool {
@@ -292,10 +304,10 @@ func (n *Node) rewindClaudeAssistant(ctx context.Context, id string, o rewindOpt
 	}), nil
 }
 
-// claudeRewindPlan finds where to cut. Rewinding goes by the exact item, whoever wrote it. An edit replaces one of the owner's
+// planRewind finds where to cut. Rewinding goes by the exact item, whoever wrote it. An edit replaces one of the owner's
 // own messages, and a request that names its message by words (an older client) keeps counting only those. waiting: the messages
 // that go in again after it, wherever they are by now.
-func claudeRewindPlan(f *transcript.File, o rewindOpts, waiting []agentexec.ProcessInput) (plan transcript.RewindPlan, err error) {
+func (claudeCLI) planRewind(f *transcript.File, o rewindOpts, waiting []agentexec.ProcessInput) (plan transcript.RewindPlan, err error) {
 	if o.Reason != proto.RewindReasonEdit && strings.TrimSpace(o.TargetItemID) != "" {
 		if plan, err = f.PlanRewindPoint(o.TargetItemID); err != nil {
 			return plan, rewindError(rewindFailed, "Could not read the conversation history: %v", err)
@@ -405,18 +417,17 @@ func (n *Node) assistantRewindForbidden(id, cwd string, st record.View, pass *li
 	return n.guestRewindForbidden(id, cwd, st, pass)
 }
 
-// claudeAssistantRewindSupported reports whether a Claude assistant session row can advertise capabilities.rewind=true.
-// Non-blocking: uses live process version, cached claudeV, or cached quickMeta version (never shells out during listing).
-func (n *Node) claudeAssistantRewindSupported(id, cwd string, st record.View, pass *listRound) bool {
-	if n.assistantRewindForbidden(id, cwd, st, pass) {
-		return false
+// rewindsRow goes by the version of the live process, the cached one of the CLI or the transcript's (it never shells out
+// during listing).
+func (c claudeCLI) rewindsRow(s *proto.Session, st record.View, pass *listRound) (supported, anyPoint bool) {
+	n, id := c.n, s.SessionID
+	if n.assistantRewindForbidden(id, s.Cwd, st, pass) {
+		return false, false
 	}
 	version := ""
 	n.mu.Lock()
 	if p := n.processes.Session(id); p != nil && p.Alive() {
-		if p.StartedWith().Agent == "claude" {
-			version, _ = p.RewindState()
-		}
+		version, _, _ = p.RewindState()
 	}
 	n.mu.Unlock()
 	if version == "" {
@@ -429,7 +440,8 @@ func (n *Node) claudeAssistantRewindSupported(id, cwd string, st record.View, pa
 			n.mu.Unlock()
 		}
 	}
-	return versionAtLeast(version, roundMinClaude)
+	supported = versionAtLeast(version, roundMinClaude)
+	return supported, supported && !n.execution().LosesRewinds()
 }
 
 // assistantRewindCaps sets rewind/edit_in_place capabilities on headless Assistant rows during decorateIn (#18238).
@@ -452,24 +464,17 @@ func (n *Node) assistantRewindCaps(s *proto.Session, st record.View, pass *listR
 		s.PendingEffort = &effort
 		s.EffortChangeFailed = failed
 	}
-	agent := cmp.Or(s.Agent, "claude")
 	if s.IsSubagent || s.Archived {
 		s.Capabilities.Rewind = proto.Bool(false)
 		s.Capabilities.EditInPlace, s.Capabilities.RewindAnyPoint = false, false
 		return
 	}
-	var supported bool
-	switch agent {
-	case "claude":
-		supported = n.claudeAssistantRewindSupported(s.SessionID, s.Cwd, st, pass)
-	case "codex":
-		supported = n.codexAssistantRewindSupported(s.SessionID, s.Cwd, st, pass)
-	default:
-		supported = false
+	supported, anyPoint := false, false
+	if rewinder, ok := n.cli(s.Agent).(assistantRewinder); ok {
+		supported, anyPoint = rewinder.rewindsRow(s, st, pass)
 	}
 	s.Capabilities.Rewind = proto.Bool(supported)
-	s.Capabilities.EditInPlace = supported
-	s.Capabilities.RewindAnyPoint = supported && agent == "claude" && !n.execution().LosesRewinds()
+	s.Capabilities.EditInPlace, s.Capabilities.RewindAnyPoint = supported, anyPoint
 }
 
 // runtimeRewindCaps narrows rewind capabilities on runtime rows in sessions.go so listed capabilities
@@ -636,8 +641,13 @@ func (n *Node) previewRewind(ctx context.Context, id, target string) (assistantw
 	if n.state != nil {
 		st, _ = n.state.Get(id)
 	}
-	if n.execution().LosesRewinds() || !n.isAssistantSession(id) || n.runtimeAssistant(id) || n.isVisitorSession(id) || st.Visitor() ||
-		n.assistantRewindForbidden(id, st.Cwd(), st, nil) || n.assistantConversationAgent(ctx, id, st) != "claude" {
+	refused := n.execution().LosesRewinds() || !n.isAssistantSession(id) || n.runtimeAssistant(id) || n.isVisitorSession(id) || st.Visitor() ||
+		n.assistantRewindForbidden(id, st.Cwd(), st, nil)
+	var planner rewindPlanner
+	if !refused {
+		planner, _ = n.cli(n.assistantConversationAgent(ctx, id, st)).(rewindPlanner)
+	}
+	if planner == nil {
 		return assistantwire.RewindPreview{}, rewindError(rewindUnsupported, "This conversation does not support rewinding to this point.")
 	}
 	f, err := n.file(id)
@@ -645,7 +655,7 @@ func (n *Node) previewRewind(ctx context.Context, id, target string) (assistantw
 		return assistantwire.RewindPreview{}, rewindError(rewindNothing, "There is no message to rewind to.")
 	}
 	n.refresh(id, f) // the lines it reads are pushed, not lost to the clients watching
-	plan, err := claudeRewindPlan(f, rewindOpts{TargetItemID: target}, nil)
+	plan, err := planner.planRewind(f, rewindOpts{TargetItemID: target}, nil)
 	if err != nil {
 		return assistantwire.RewindPreview{}, err
 	}

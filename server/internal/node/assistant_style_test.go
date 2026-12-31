@@ -191,6 +191,7 @@ func TestStyleOnlyChangeWhileBusyDeliversAndRecycles(t *testing.T) {
 	}
 	f.idle(t, id)
 	p1 := f.proc(id)
+	f.n.contextCompacted(id) // the card a conversation opened with stays until then
 	// An ordinary chat (no role) at work in the background: a role change here would be refused.
 	feedAssistant(f.n, p1, tasksLine("watch deployment"))
 	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "new card while busy"}, cliExec().withStyle(&cardV2)); err != nil {
@@ -280,7 +281,7 @@ func TestStyleInstructionsWarmSpareIsolation(t *testing.T) {
 		t.Fatal("the warm RPC lost the card")
 	}
 	t.Cleanup(spare.Stop)
-	if n.adoptSpare(cwd, "claude", modelExecution{}) != nil {
+	if n.adoptSpareFor(cwd, "claude", "", modelExecution{}) != nil {
 		t.Fatal("a spare with a card was adopted by a conversation without one")
 	}
 }

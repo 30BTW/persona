@@ -738,6 +738,8 @@ func paneEnvKeys() []string {
 // claudeCLI is Claude Code. A row that names no agent is one too.
 type claudeCLI struct{ plainCLI }
 
+func (claudeCLI) readsClaudeFile() bool { return true }
+
 func (claudeCLI) owner(m paneSend) paneOwner { return claudeSend{m} }
 func (claudeCLI) live(r *listedPane) liveRow { return claudePaneRow{r} }
 func (claudeCLI) resumable() bool            { return true }

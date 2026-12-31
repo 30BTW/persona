@@ -357,7 +357,7 @@ func TestSupervisionWarmSpareIsolation(t *testing.T) {
 				if instructions != "" {
 					other.SupervisionInstructions = ""
 				}
-				if n.adoptSpare(cwd, agent, other) != nil {
+				if n.adoptSpareFor(cwd, agent, "", other) != nil {
 					t.Fatal("warm spare leaked between supervisor and ordinary roles")
 				}
 			}

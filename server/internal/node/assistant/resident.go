@@ -180,7 +180,9 @@ func (s Seat) HandOver() (stop []*Process) {
 		stop = append(stop, p)
 	}
 	s.at.holds.Add(s.owner.LeaveHolds())
-	s.at.last = s.owner.passLast(nil)
+	if last := s.owner.passLast(nil); last != nil { // a connection hands over twice, the second time with nothing left
+		s.at.last = last
+	}
 	return stop
 }
 

@@ -305,7 +305,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *list
 	// inside the 30-minute TTL (a resend wrote a fresh JSONL and the process exited), that real row wins with its
 	// status, last reply and revision; inserting the idle snapshot first would mark the id seen and shadow the real
 	// offline record's state, reply and version (#24951).
-	for _, s := range n.compactDoneSnapshotRows(now) {
+	for _, s := range n.assistantState.settledCompactions.Rows(now) {
 		if seen[s.SessionID] {
 			continue
 		}

@@ -463,7 +463,7 @@ func TestIdleConversationRestartsWhenItsLauncherRefusedToolSearch(t *testing.T) 
 	g.n.mu.Unlock()
 	t.Cleanup(spare.Stop)
 	g.n.noteToolSearchRefused("claude", nowOf(spare).Model.Model, spare.StartedWith().Endpoint)
-	if got := g.n.adoptSpare(cwd, "claude", cliExec()); got != nil {
+	if got := g.n.adoptSpareFor(cwd, "claude", "", cliExec()); got != nil {
 		t.Fatal("a spare started with tool search on was adopted after its endpoint refused it")
 	}
 }
@@ -485,7 +485,7 @@ func TestWarmReplacesASpareMadeStaleByAToolSearchRefusal(t *testing.T) {
 	stale := spare()
 	t.Cleanup(stale.Stop)
 	f.n.noteToolSearchRefused("claude", nowOf(stale).Model.Model, stale.StartedWith().Endpoint)
-	if got := f.n.adoptSpare(cwd, "claude", execution); got != nil {
+	if got := f.n.adoptSpareFor(cwd, "claude", "", execution); got != nil {
 		t.Fatal("a spare started with tool search on was adopted after its endpoint refused it")
 	}
 	if err := f.n.assistantWarm(cwd, "claude", execution); err != nil {
@@ -497,7 +497,7 @@ func TestWarmReplacesASpareMadeStaleByAToolSearchRefusal(t *testing.T) {
 	}
 	t.Cleanup(fresh.Stop)
 	cliWait(t, "the stale spare to stop", func() bool { return !stale.Alive() })
-	if got := f.n.adoptSpare(cwd, "claude", execution); got != fresh {
+	if got := f.n.adoptSpareFor(cwd, "claude", "", execution); got != fresh {
 		t.Fatal("the spare started with every tool loaded was not adopted")
 	}
 }

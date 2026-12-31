@@ -14,21 +14,36 @@ import (
 	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
-func (n *Node) adoptSpareFor(cwd, launcher, mode string, options ...modelExecution) *nodeassistant.Process {
-	if mode == proto.ModeBypass { // a Codex spare is fine: its policy goes with each turn
-		n.mu.Lock()
-		sp := n.processes.Spare()
-		n.mu.Unlock()
-		if sp == nil || sp.StartedWith().Agent != "codex" {
-			return nil
-		}
-	}
-	return n.adoptSpare(cwd, launcher, options...)
+// spareRules is what the CLI of a warm process asks of the start it is kept for.
+type spareRules interface {
+	// keepsSpare: a process started now can wait for a conversation to come.
+	keepsSpare(execution modelExecution) bool
+	// spareProfile is the profile that conversation will run in, when none is asked for.
+	spareProfile(ctx context.Context, launcher, asked string) (string, error)
 }
 
-// adoptSpare hands the warm spare process to a new conversation when it fits (same directory and launcher, fresh).
-func (n *Node) adoptSpare(cwd, launcher string, options ...modelExecution) *nodeassistant.Process {
-	p := n.adoptSpareProc(cwd, launcher, options...)
+func (plainCLI) keepsSpare(modelExecution) bool { return true }
+func (plainCLI) spareProfile(_ context.Context, _, asked string) (string, error) {
+	if asked != "" {
+		return "", errors.New(assistantwire.ConfigDirClaudeOnly)
+	}
+	return "", nil
+}
+
+// An interactive Claude Code needs the mode: it would start before its mode is known, and one in print mode would be
+// adopted by a conversation that asked for interactive.
+func (claudeCLI) keepsSpare(execution modelExecution) bool { return !execution.Interactive }
+func (c claudeCLI) spareProfile(ctx context.Context, launcher, asked string) (string, error) {
+	return c.n.assistantProfileSelection(ctx, "", launcher, asked, false)
+}
+
+// TRAE requires the origin at startup.
+func (traexCLI) keepsSpare(modelExecution) bool { return false }
+
+// adoptSpareFor hands the warm spare process to a new conversation in mode when it fits (same directory and launcher,
+// fresh).
+func (n *Node) adoptSpareFor(cwd, launcher, mode string, options ...modelExecution) *nodeassistant.Process {
+	p := n.adoptSpareProc(cwd, launcher, mode, options...)
 	if p != nil { // now the conversation's: recorded as its start (write_boundary_starts.go)
 		execution := executionOption(options)
 		n.recordWriteBoundaryStart(p.ID(), execution.IsMain, execution.Origin == originInbox, p.StartedWith().WritePolicy)
@@ -36,12 +51,12 @@ func (n *Node) adoptSpare(cwd, launcher string, options ...modelExecution) *node
 	return p
 }
 
-func (n *Node) adoptSpareProc(cwd, launcher string, options ...modelExecution) *nodeassistant.Process {
+func (n *Node) adoptSpareProc(cwd, launcher, mode string, options ...modelExecution) *nodeassistant.Process {
 	writePolicy := n.assistantWriteLaunchPolicy(context.Background(), executionOption(options))
 	n.mu.Lock()
 	p := n.processes.Spare()
 	n.mu.Unlock()
-	if p == nil {
+	if p == nil || mode == proto.ModeBypass && !p.TakesModeEachTurn() {
 		return nil
 	}
 	stale, _ := n.staleCatalog(context.Background(), p, nil)
@@ -63,7 +78,7 @@ func (n *Node) adoptSpareProc(cwd, launcher string, options ...modelExecution) *
 	}
 	// A warm spare was started with the ordinary built-in list and shared auto-memory. Inbox must start cold with its
 	// restricted tools and without shared auto-memory (#21454).
-	if execution.Origin == originInbox || execution.Visitor || with.Visitor || with.Agent == traexAgent {
+	if execution.Origin == originInbox || execution.Visitor || with.Visitor {
 		return nil
 	}
 	n.processes.AdoptSpare()
@@ -112,9 +127,8 @@ func (n *Node) assistantWarm(cwd, launcher string, options ...modelExecution) er
 	if err != nil {
 		return err
 	}
-	if agent == traexAgent || (agent == "claude" && execution.Interactive) {
-		// TRAE requires the origin at startup. Interactive Claude needs the mode: it would start before its mode is
-		// known, and one in print mode would be adopted by a conversation that asked for interactive.
+	cli := n.cli(agent)
+	if !cli.keepsSpare(execution) {
 		n.mu.Lock()
 		old := n.processes.TakeSpare()
 		n.mu.Unlock()
@@ -122,16 +136,12 @@ func (n *Node) assistantWarm(cwd, launcher string, options ...modelExecution) er
 			old.Stop()
 		}
 		return nil
-	} else if agent == "claude" {
-		execution.ConfigDir, err = n.assistantProfileSelection(context.Background(), "", launcher, execution.ConfigDir, false)
-		if err != nil {
-			return err
-		}
-	} else if execution.ConfigDir != "" {
-		return errors.New(assistantwire.ConfigDirClaudeOnly)
+	}
+	if execution.ConfigDir, err = cli.spareProfile(context.Background(), launcher, execution.ConfigDir); err != nil {
+		return err
 	}
 	if execution.FixedInstructions == "" {
-		execution.FixedInstructions, _ = nodeassistant.ReadPreparedInstructions(cwd, agent != "claude")
+		execution.FixedInstructions, _ = nodeassistant.ReadPreparedInstructions(cwd, !cli.readsClaudeFile())
 	}
 	writePolicy := n.assistantWriteLaunchPolicy(context.Background(), execution)
 	n.mu.Lock()

@@ -308,16 +308,14 @@ func TestOfflineCodexAssistantLiveProcessChecksManager(t *testing.T) {
 			}
 			requireOfflineCodexFrame(t, trace, "thread-resume", map[string]string{"threadId": testThread})
 			requireOfflineCodexFrame(t, trace, "turn-start", map[string]string{"threadId": testThread})
-			n.mu.Lock()
-			p := n.processes.Session(testThread)
-			n.mu.Unlock()
+			p := n.localSessionProc(testThread)
 			if p == nil || !p.Alive() || p.StartedWith().Cwd != cwd {
 				t.Fatal("fixture did not establish a live process in the original manager's directory")
 			}
 			waitFor(t, "the original turn to finish", func() bool {
-				_, state := n.segmentTurn(testThread)
+				_, state := nodeassistant.W122SegmentTurn(w122InterruptDeps{n.state, w122SegmentDeps{n}}, testThread)
 				observed := nowOf(p).TasksObserved
-				return state.Status == proto.StatusIdle && observed
+				return state.Status() == proto.StatusIdle && observed
 			})
 			codexapptest.ClearTrace(t, trace)
 			if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box", "manager_id": next.id}); err != nil {
@@ -330,7 +328,7 @@ func TestOfflineCodexAssistantLiveProcessChecksManager(t *testing.T) {
 				t.Fatalf("compact returned %v", err)
 			}
 			n.codexNotified(p.Codex(), "turn/started", json.RawMessage(`{"turn":{"id":"confirmed-turn"}}`))
-			if conn, state := n.segmentTurn(testThread); conn != p.Codex() || state.Status != proto.StatusWorking || state.Reason.refused() {
+			if conn, state := nodeassistant.W122SegmentTurn(w122InterruptDeps{n.state, w122SegmentDeps{n}}, testThread); conn != p.Codex() || state.Status() != proto.StatusWorking || state.Reason().Refused() {
 				t.Fatalf("segment interrupt precondition = %+v", state)
 			}
 			if _, err := requestCtx(t, ctx, n, "assistant.segment.interrupt", map[string]any{

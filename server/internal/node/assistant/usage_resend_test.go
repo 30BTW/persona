@@ -34,15 +34,16 @@ func writeImpossibleUsageTranscript(t *testing.T, path string) {
 }
 
 func TestUsageRetryCooldownDue(t *testing.T) {
-	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
-	if !UsageRetryCooldownDue(time.Time{}, now) {
-		t.Fatal("zero lastRetry must allow retry")
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	var r UsageRetries
+	if !r.Take("conv", now) {
+		t.Fatal("the first retry was refused")
 	}
-	if UsageRetryCooldownDue(now.Add(-UsageRetryEvery), now) {
-		t.Fatal("retry at exact UsageRetryEvery boundary must still be suppressed")
+	if r.Take("conv", now.Add(UsageRetryEvery)) || !r.Take("other", now) {
+		t.Fatal("a retry within the cooldown was allowed, or it held another conversation up")
 	}
-	if !UsageRetryCooldownDue(now.Add(-UsageRetryEvery-time.Second), now) {
-		t.Fatal("retry after UsageRetryEvery must be allowed")
+	if !r.Take("conv", now.Add(UsageRetryEvery+time.Second)) {
+		t.Fatal("a retry after the cooldown was refused")
 	}
 }
 

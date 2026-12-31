@@ -40,14 +40,7 @@ func (n *Node) checkTurnUsage(p *nodeassistant.Process, again *nodeassistant.Aga
 	if n.processes.Session(id) == p {
 		taken, _ = n.takeUnlessTurningLocked(id)
 	}
-	now := time.Now()
-	retries := taken != nil && nodeassistant.UsageRetryCooldownDue(n.usageRetried[id], now)
-	if retries {
-		if n.usageRetried == nil {
-			n.usageRetried = map[string]time.Time{}
-		}
-		n.usageRetried[id] = now
-	}
+	retries := taken != nil && n.usageRetried.Take(id, time.Now())
 	n.mu.Unlock()
 	release()
 	if taken == nil {

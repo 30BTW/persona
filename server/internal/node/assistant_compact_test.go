@@ -418,9 +418,7 @@ func TestCompactingAStoppedRoomKeepsItsRestrictions(t *testing.T) {
 	if code := refusalCode(n.assistantCompact(context.Background(), room, true)); code != "not_running" {
 		t.Fatalf("only_running on a room that is not running: %q", code)
 	}
-	n.mu.Lock()
-	p := n.processes.Session(room)
-	n.mu.Unlock()
+	p := n.localSessionProc(room)
 	if st, _ := recordtest.Get(n.state, room); p != nil || st.Compaction != nil {
 		t.Fatalf("only_running started it: process %v, compaction %+v", p != nil, st.Compaction)
 	}
@@ -528,9 +526,7 @@ func TestCompactingAGuestOnAnotherAgentIsRefused(t *testing.T) {
 		if _, err := n.spawnAssistant(id, dir, "work", true, false); !errors.Is(err, errGuestAgent) {
 			t.Fatalf("%s started on a Codex launcher: %v", id, err)
 		}
-		n.mu.Lock()
-		p := n.processes.Session(id)
-		n.mu.Unlock()
+		p := n.localSessionProc(id)
 		if st, _ := recordtest.Get(n.state, id); p != nil || st.Compaction != nil {
 			t.Fatalf("%s: process %v, compaction %+v", id, p != nil, st.Compaction)
 		}
@@ -560,9 +556,7 @@ func TestCompactingOnlyRunningLeavesAStoppedOneAlone(t *testing.T) {
 	if code := refusalCode(err); code != "not_running" {
 		t.Fatalf("only_running on a room that is not running: %v", err)
 	}
-	n.mu.Lock()
-	p := n.processes.Session(room)
-	n.mu.Unlock()
+	p := n.localSessionProc(room)
 	if st, _ := recordtest.Get(n.state, room); p != nil || st.Compaction != nil {
 		t.Fatalf("only_running: process %v, compaction %+v", p != nil, st.Compaction)
 	}

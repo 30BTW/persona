@@ -147,6 +147,25 @@ func (rs *Recoveries) Follows(r *Recovery, p *Process) {
 func (rs *Recoveries) Drop(id string) (r *Recovery, held bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	return rs.dropLocked(id)
+}
+
+// Cancel is Drop, and lets go of the turn that the chain held of p, the conversation's process (nil: none). Whoever finds
+// no chain any more may start p's next turn, so the old one is over by then.
+func (rs *Recoveries) Cancel(id string, p *Process) {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	r, held := rs.dropLocked(id)
+	if r == nil || p == nil {
+		return
+	}
+	p.AnswerFor(r) // the end of the chain does not rewrite whose turn p runs
+	if held {
+		p.ReleaseTurn()
+	}
+}
+
+func (rs *Recoveries) dropLocked(id string) (r *Recovery, held bool) {
 	r = rs.byID[id]
 	delete(rs.byID, id)
 	delete(rs.again, id)

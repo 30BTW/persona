@@ -8,11 +8,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Wave 12-2 segment-interrupt refusal closed set and runtime-row predicate.
-// The node root keeps its own segmentTurnRefusal value type and JSON encoding
-// because white-box tests call its lowercase refused method and build the root
-// segmentTurnState; these codes and predicates are the node-free source.
-
 const (
 	W122InterruptCodeTurnChanged    = "segment_turn_changed"
 	W122InterruptCodeTurnUnverified = "segment_turn_unverified"

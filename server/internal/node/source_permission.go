@@ -6,6 +6,7 @@ import (
 	"net"
 	"strconv"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -62,12 +63,14 @@ func (n *Node) sourcePermissionWith(pids []int, parent func(int) (int, error), s
 		for _, w := range n.runtimes.allAssistantWorkersWithParent(parent) {
 			owners.Bind(w.pid, nodekit.Antigravity(w.session, w.procID.Start, w.runtimePID,
 				func() (string, string, bool, bool) {
-					if w.closed || w.revoked || w.host == nil || n.isReadonlyProtected(w.host, w.session) || w.host.agent() != agyAgent || !runtimeWorkerLineageValid(w, parent) || !n.runtimeWorkerBoundToSession(w.host, w.session) {
+					if w.closed || w.revoked || w.host == nil || n.isReadonlyProtected(w.host, w.session) {
 						return "", "", false, false
 					}
-					guest, _, _, _, _ := n.guestSessionInfo(w.session, "")
-					ack := n.runtimeModeAckOf(w.session)
-					return ack.Mode(), n.runtimePermissionMode(w.host, w.session), n.assistantOrigin(w.session) == originInbox, !guest && ack.By(w.host)
+					witness, ok := n.cli(w.host.agent()).(workerWitness)
+					if !ok || !runtimeWorkerLineageValid(w, parent) || !n.runtimeWorkerBoundToSession(w.host, w.session) {
+						return "", "", false, false
+					}
+					return witness.workerMode(w.host, w.session)
 				}))
 		}
 	}
@@ -86,46 +89,70 @@ func (n *Node) processAttestor(pid int, id string) nodekit.Attestor {
 		defer n.mu.Unlock()
 		return n.processes.Session(id) == p && p.Attributable() && !p.Stopped() && !p.StartedWith().Guest
 	}
-	switch p.StartedWith().Agent {
-	case "claude":
-		return nodekit.Claude(id, nil, func() string {
-			return secgate.SourceClaudeMode(n.isDispatchReadonly(id), func() string {
-				release, held := p.TryHoldSettings()
-				if !held {
-					return ""
-				}
-				defer release()
-				mode, _ := p.Acknowledged()
-				return mode
-			})
-		}, func() string {
-			if !current() {
-				return ""
-			}
-			return strconv.FormatInt(p.StartedWith().Born.UnixNano(), 10)
-		}, nil)
-	case "codex":
-		return nodekit.Codex(p.StartedWith().PIDStart, procStartMarkOf, func() (nodekit.CodexPolicy, string, string, string, bool) {
-			c := p.Codex()
-			if c == nil || c.Process() != p || p.ID() != id || !current() {
-				return nodekit.CodexPolicy{}, "", "", "", false
-			}
+	witness, ok := n.cli(p.StartedWith().Agent).(processWitness)
+	if !ok {
+		return nil
+	}
+	return witness.attestProcess(p, id, current)
+}
+
+// processWitness is a CLI that can prove the permission mode conversation id has in p, its process, while current holds.
+type processWitness interface {
+	attestProcess(p *nodeassistant.Process, id string, current func() bool) nodekit.Attestor
+}
+
+// workerWitness is a CLI whose runtime can do so for a conversation it runs in a worker of its own: the mode it
+// acknowledged, the one asked of it, whether the conversation is the Inbox's, and whether all that stands.
+type workerWitness interface {
+	workerMode(h *runtimeConn, session string) (acknowledged, asked string, inbox, ok bool)
+}
+
+func (c agyCLI) workerMode(h *runtimeConn, session string) (acknowledged, asked string, inbox, ok bool) {
+	guest, _, _, _, _ := c.n.guestSessionInfo(session, "")
+	ack := c.n.runtimeModeAckOf(session)
+	return ack.Mode(), c.n.runtimePermissionMode(h, session), c.n.assistantOrigin(session) == originInbox, !guest && ack.By(h)
+}
+
+func (c claudeCLI) attestProcess(p *nodeassistant.Process, id string, current func() bool) nodekit.Attestor {
+	return nodekit.Claude(id, nil, func() string {
+		return secgate.SourceClaudeMode(c.n.isDispatchReadonly(id), func() string {
 			release, held := p.TryHoldSettings()
 			if !held {
-				return nodekit.CodexPolicy{}, "", "", "", false
+				return ""
 			}
 			defer release()
-			mode := n.codexPermissionMode(id)
-			if n.state != nil {
-				if st, ok := n.state.Get(id); ok && (st.AppMode() != "" && mode != st.AppMode() || st.Guest() != nil || st.SegmentRetired() || st.Origin() == originInbox) {
-					return nodekit.CodexPolicy{}, "", "", "", false
-				}
-			}
-			policy, thread, turn, active := c.Proof()
-			return policy, thread, turn, mode, active && p.Origin() != originInbox && current()
+			mode, _ := p.Acknowledged()
+			return mode
 		})
-	}
-	return nil
+	}, func() string {
+		if !current() {
+			return ""
+		}
+		return strconv.FormatInt(p.StartedWith().Born.UnixNano(), 10)
+	}, nil)
+}
+
+func (cli codexCLI) attestProcess(p *nodeassistant.Process, id string, current func() bool) nodekit.Attestor {
+	n := cli.n
+	return nodekit.Codex(p.StartedWith().PIDStart, procStartMarkOf, func() (nodekit.CodexPolicy, string, string, string, bool) {
+		c := p.Codex()
+		if c == nil || c.Process() != p || p.ID() != id || !current() {
+			return nodekit.CodexPolicy{}, "", "", "", false
+		}
+		release, held := p.TryHoldSettings()
+		if !held {
+			return nodekit.CodexPolicy{}, "", "", "", false
+		}
+		defer release()
+		mode := n.codexPermissionMode(id)
+		if n.state != nil {
+			if st, ok := n.state.Get(id); ok && (st.AppMode() != "" && mode != st.AppMode() || st.Guest() != nil || st.SegmentRetired() || st.Origin() == originInbox) {
+				return nodekit.CodexPolicy{}, "", "", "", false
+			}
+		}
+		policy, thread, turn, active := c.Proof()
+		return policy, thread, turn, mode, active && p.Origin() != originInbox && current()
+	})
 }
 
 func permissionClass(mode string) string { return nodekit.PermissionClass(mode) }

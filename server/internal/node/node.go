@@ -443,7 +443,7 @@ type Node struct {
 
 	// usageRetried: when a conversation's message was last sent again after its transcript's usage was repaired
 	// (assistant_usage.go): once in a while at most. Under mu; nil until the first.
-	usageRetried map[string]time.Time
+	usageRetried nodeassistant.UsageRetries
 
 	// Antigravity automatic compaction. Policy, account reservations, and per-session
 	// tracking each own their synchronization; pendingIxSessions stores immutable snapshots.
@@ -582,18 +582,18 @@ type Node struct {
 // a bare n.<field> selector. Lock discipline is unchanged (n.mu or the field's
 // own mutex); test-pinned assistant fields stay on Node.
 type assistantState struct {
-	cacheWarm            *nodeassistant.WarmPool              // warm launcher cache pool (assistant_cache_keepalive.go)
-	skillImports         assistantskills.Importer             // native skill-directory importer
-	compactDoneSnapshots map[string]compactDoneSnapshot       // Compaction=Done rows for conversations with no live process or transcript (#24951), guarded by mu
-	assistantCategories  map[string]agentexec.CategoriesState // session id -> last manager-attested categories
-	roundForks           map[string]string                    // forked supervision round id -> base supervisor id
-	recoveries           *nodeassistant.Recoveries            // shared by generations/keeper
-	recoveryClosed       bool                                 // the ending Node halted recovery attempts
-	profileSeedMu        sync.Mutex                           // orders assistant profile hook-seed across starts
-	assistantSkillsMu    sync.Mutex                           // native skill dirs/instructions across concurrent prepares
-	resumeSignIn         resumeSignInCache                    // launcher sign-in per profile for resume
-	ctxOpenTodoIndex     map[string]string                    // last raw Todo index across compaction (baseline only)
-	ctxTools             map[string][]string                  // tools the assistant process last started with
+	cacheWarm           *nodeassistant.WarmPool              // warm launcher cache pool (assistant_cache_keepalive.go)
+	skillImports        assistantskills.Importer             // native skill-directory importer
+	settledCompactions  nodeassistant.SettledCompactions     // Compaction=Done rows for conversations with no live process or transcript (#24951)
+	assistantCategories map[string]agentexec.CategoriesState // session id -> last manager-attested categories
+	roundForks          map[string]string                    // forked supervision round id -> base supervisor id
+	recoveries          *nodeassistant.Recoveries            // shared by generations/keeper
+	recoveryClosed      bool                                 // the ending Node halted recovery attempts
+	profileSeedMu       sync.Mutex                           // orders assistant profile hook-seed across starts
+	assistantSkillsMu   sync.Mutex                           // native skill dirs/instructions across concurrent prepares
+	resumeSignIn        resumeSignInCache                    // launcher sign-in per profile for resume
+	ctxOpenTodoIndex    map[string]string                    // last raw Todo index across compaction (baseline only)
+	ctxTools            map[string][]string                  // tools the assistant process last started with
 }
 
 // activeAskTable returns the process-long ask table for a resident Node, or the
@@ -1258,7 +1258,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 	}
 	if method == "assistant.send" || method == "session.send" || method == proto.MethodSessionSendUnseen || method == assistantwire.DeviceAssistantAnswerAgain || method == assistantwire.DeviceSessionSendOnce {
-		if err := nodeassistant.W122SegmentSendRefusal(w122SegmentDeps{n}, n.state, ctx, params); err != nil {
+		if err := nodeassistant.W122SegmentSendRefusal(ctx, n.state, params); err != nil {
 			return nil, err
 		}
 	}
@@ -1497,7 +1497,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if a2aOpt.urgent() || a2aOpt.Interrupt {
 			ctx = withA2APriority(ctx, a2aOpt)
 		}
-		if err := nodeassistant.W122SegmentSendRefusal(w122SegmentDeps{n}, n.state, ctx, params); err != nil {
+		if err := nodeassistant.W122SegmentSendRefusal(ctx, n.state, params); err != nil {
 			return nil, err
 		}
 		ctx = promptLanguageContext(ctx, params)
@@ -3200,7 +3200,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		queue, err := n.editQueue(ctx, p.SessionID, a.Keep, a.Expected)
 		return map[string]any{"queue": queue}, err
 	case proto.MethodSessionQueueWithdraw:
-		return n.assistantWithdraw(ctx, p.SessionID, tuisubmit.Withdrawal(params))
+		return n.processes.Withdraw(ctx, p.SessionID, tuisubmit.Withdrawal(params))
 	case "session.queue.send_now": // #6088
 		send := n.sendQueuedNow
 		if n.isAssistantSession(p.SessionID) {

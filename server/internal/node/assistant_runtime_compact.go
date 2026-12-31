@@ -77,17 +77,38 @@ func (n *Node) assistantCompactRuntime(ctx context.Context, id string, onlyRunni
 			return n.runtimeAway(ctx, label)
 		}
 	}
-	if !onlyRunning && len(origin) != 0 && origin[0] == "auto" && host.agent() == agyAgent {
-		return n.autoCompactAgyRuntime(ctx, host, id)
+	if !onlyRunning && len(origin) != 0 && origin[0] == "auto" {
+		if cli, ok := n.cli(host.agent()).(runtimeCompacter); ok {
+			return cli.autoCompact(ctx, host, id)
+		}
 	}
 	_, err := n.startRuntimeCompactionLocked(ctx, host, id, true, false, onlyRunning)
 	return err
 }
 
+// runtimeCompacter is a CLI whose companion compacts on an account it shares with others and tells more of it.
+type runtimeCompacter interface {
+	autoCompact(ctx context.Context, h *runtimeConn, id string) error
+	// compactChannel is the account conversation id runs on through launcher.
+	compactChannel(ctx context.Context, h *runtimeConn, id, launcher string) (*agyChannelSpec, error)
+	// compactBegun and compactSent are said around the request; stopped: the list showed the conversation as stopped.
+	compactBegun(id string, assistant bool)
+	compactSent(id string, at time.Time) (stopped bool)
+}
+
+func (c agyCLI) compactChannel(ctx context.Context, h *runtimeConn, id, launcher string) (*agyChannelSpec, error) {
+	return c.n.agyChannelForRuntime(c.n.withSessionAgySource(ctx, id), h, launcher)
+}
+func (c agyCLI) compactBegun(id string, assistant bool) {
+	c.n.prewarmMCPDiscovery(id, assistant, localext.AgyPrewarmQuery(id, assistant))
+}
+func (c agyCLI) compactSent(id string, at time.Time) bool { return c.n.clearAgyStopped(id, at) }
+
 // The manager decides when the main conversation and direction leads are due.
 // Share the account gate with silent compacts. A busy refusal lets queued
 // messages through immediately.
-func (n *Node) autoCompactAgyRuntime(ctx context.Context, host *runtimeConn, id string) error {
+func (c agyCLI) autoCompact(ctx context.Context, host *runtimeConn, id string) error {
+	n := c.n
 	if err := n.awaitStateLoaded(ctx); err != nil {
 		return err
 	}
@@ -115,14 +136,14 @@ func (n *Node) autoCompactAgyRuntime(ctx context.Context, host *runtimeConn, id 
 	}
 	// Visible compactions settle at the first checkpoint. A probe uses the
 	// silent protocol so a checkpoint admits input without releasing the account.
-	c, err := n.startRuntimeCompactionLocked(ctx, host, id, true, permit.IsProbe(), false)
+	started, err := n.startRuntimeCompactionLocked(ctx, host, id, true, permit.IsProbe(), false)
 	if err != nil {
 		finish(err)
 		return err
 	}
 	go func() {
-		<-c.done
-		finish(c.result())
+		<-started.done
+		finish(started.result())
 	}()
 	return nil
 }
@@ -180,10 +201,12 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		return nil, refusal(proto.CodeLauncherIncompatible, i18n.T(i18n.From(ctx), "rpc-errors.inbox_launcher_unsupported"), map[string]any{"retryable": false, "reason": "inbox_launcher_unsupported"})
 	}
 	var agyChannel *agyChannelSpec
-	if host != nil && host.agent() == agyAgent && st.Launcher() != "" {
-		var err error
-		agyChannel, err = n.agyChannelForRuntime(n.withSessionAgySource(ctx, id), host, st.Launcher())
-		if err != nil {
+	var own runtimeCompacter
+	if host != nil {
+		own, _ = n.cli(host.agent()).(runtimeCompacter)
+	}
+	if own != nil && st.Launcher() != "" {
+		if agyChannel, err = own.compactChannel(ctx, host, id, st.Launcher()); err != nil {
 			return nil, err
 		}
 	}
@@ -198,8 +221,8 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 	if err != nil {
 		return nil, err
 	}
-	if host != nil && host.agent() == agyAgent && id != "" && !noOwnerData {
-		n.prewarmMCPDiscovery(id, isAssistant || isInbox, localext.AgyPrewarmQuery(id, isAssistant || isInbox))
+	if own != nil && id != "" && !noOwnerData {
+		own.compactBegun(id, isAssistant || isInbox)
 	}
 	var agyCompaction *agyCompactionCursor
 	localAgy := localAgyCompactionRuntime(host)
@@ -214,7 +237,7 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 	}
 	req := agentexec.SendRequest{SilentCompaction: silent, Compaction: compaction.generation, Reading: agentexec.ReadCompaction}
 	req.Text, req.CompactOnly = nodekit.CompactText(compactText, cwd, localAgy)
-	if main && host != nil && host.agent() == agyAgent {
+	if main && host != nil && n.confinesWrites(host) {
 		req.Writes = agentexec.NewWriteBoundary(writeProfile.ForRuntime(host.supportsWriteProfiles()))
 	}
 	if noOwnerData {
@@ -292,7 +315,7 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		n.finishRuntimeCompaction(id, compaction, err)
 		return nil, err
 	}
-	if host.agent() == agyAgent && n.clearAgyStopped(id, sentAt) {
+	if own != nil && own.compactSent(id, sentAt) {
 		n.publishSessionsSoon()
 	}
 	if (isAssistant || isInbox) && !isGuest {

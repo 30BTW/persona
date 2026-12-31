@@ -59,7 +59,7 @@ func TestCompactDoneSnapshotYieldsToRealOfflineTranscript(t *testing.T) {
 		IsMain:      true,
 		Compaction:  &proto.Compaction{State: proto.CompactionDone, StartedAt: finished.Add(-time.Minute), FinishedAt: &finished},
 	})
-	n.rememberCompactDoneSnapshot(id, cwd)
+	n.assistantState.settledCompactions.Settled(id, cwd, time.Now().UTC())
 
 	rowsFor := func(list []proto.Session) []proto.Session {
 		var rows []proto.Session

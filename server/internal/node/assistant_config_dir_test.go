@@ -258,10 +258,10 @@ func TestAssistantProfileSelectionBoundaries(t *testing.T) {
 		p := f.n.processes.Spare()
 		f.n.mu.Unlock()
 		t.Cleanup(p.Stop)
-		if got := f.n.adoptSpare(cwd, "claude", modelExecution{ConfigDir: second}); got != nil {
+		if got := f.n.adoptSpareFor(cwd, "claude", "", modelExecution{ConfigDir: second}); got != nil {
 			t.Fatal("a new conversation adopted another profile's warm process")
 		}
-		if got := f.n.adoptSpare(cwd, "claude", modelExecution{ConfigDir: first}); got != p {
+		if got := f.n.adoptSpareFor(cwd, "claude", "", modelExecution{ConfigDir: first}); got != p {
 			t.Fatal("a matching warm process was not reused")
 		}
 	})
@@ -357,7 +357,7 @@ done
 		p := f.n.processes.Spare()
 		f.n.mu.Unlock()
 		t.Cleanup(p.Stop)
-		if got := f.n.adoptSpare(cwd, "claude"); got != nil {
+		if got := f.n.adoptSpareFor(cwd, "claude", ""); got != nil {
 			t.Fatal("a start with no resolved profile adopted a profiled spare")
 		}
 	})

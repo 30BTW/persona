@@ -164,7 +164,7 @@ func (d StopDecision) Allowed() bool { return d.allow }
 func (d StopDecision) Reason() StopReason { return d.reason }
 
 // DecideStopBackground refines the old `Status == Working || Blocked` blanket
-// refusal in node.stopAgyBackground (#32423 Go side).
+// refusal in the node's agyCLI.stopBackground (#32423 Go side).
 //
 // Fail-closed rules:
 //   - a blocked/approval-waiting session is always refused (never interrupt a

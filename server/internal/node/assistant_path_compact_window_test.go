@@ -293,7 +293,7 @@ func TestAssistantPathLauncherCompactWindowRPC(t *testing.T) {
 		t.Fatalf("warm spare on PATH launcher = %+v, want IsMain=true MainCompactWindow=400000", spare)
 	}
 	start := modelExecution{IsMain: true, MainCompactWindow: f.n.mainWindowOn("customcc", 400_000), ConfigDir: nowOf(spare).Model.ConfigDir}
-	if f.n.adoptSpare(warmCwd, "customcc", start) != spare {
+	if f.n.adoptSpareFor(warmCwd, "customcc", "", start) != spare {
 		t.Fatal("main conversation start did not adopt warm spare on PATH launcher")
 	}
 	spare.Stop()

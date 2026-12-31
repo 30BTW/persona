@@ -1,26 +1,19 @@
 package assistant
 
-import (
-	"time"
-)
-
-// Wave 12-2 compaction sweep decisions. The node root owns the session state,
-// process map and compaction records; these functions hold the running-id
-// scan and orphan-generation decision behind narrow ports.
+import "time"
 
 const (
 	w122CompactSweepExitedMessage    = "\u538b\u7f29\u65f6\u8fdb\u7a0b\u9000\u51fa\u4e86\uff0c\u6ca1\u6709\u538b\u5b8c"
 	w122CompactSweepRestartedMessage = "\u538b\u7f29\u8fdb\u884c\u4e2d\u8fdb\u7a0b\u88ab\u91cd\u542f\uff0c\u538b\u7f29\u6ca1\u6709\u5b8c\u6210"
 )
 
-// W122CompactSweepDeps is the node surface the compaction sweep uses.
-type W122CompactSweepDeps interface {
+// CompactionRecords is what the sessions' records say of a compaction.
+type CompactionRecords interface {
 	RunningCompactionStart(id string) (time.Time, bool)
-	SweepProc(id string) *Process
 	EndCompaction(id, failure string)
 }
 
-// W122CompactSweepCompactions ends running compaction records whose process
+// SweepCompactions ends the compactions of ids, whose records say they run, whose process
 // is gone: it exited, or the node restarted under them. It also ends a running
 // record whose registered process is alive but no longer compacting: an owner
 // send that needed a process restart mid-compaction (#21579) stops the
@@ -37,13 +30,13 @@ type W122CompactSweepDeps interface {
 // generation does not match the running record (a replacement process has the
 // zero generation). A live process that still carries compaction flags owns
 // the compaction outright and is left alone.
-func W122CompactSweepCompactions(d W122CompactSweepDeps, running func() []string) {
-	for _, id := range running() {
+func (o *Owner) SweepCompactions(d CompactionRecords, ids []string) {
+	for _, id := range ids {
 		recordStart, ok := d.RunningCompactionStart(id)
 		if !ok {
 			continue // the completion reader finalized it while the sweep was running
 		}
-		p := d.SweepProc(id)
+		p := o.Session(id)
 		switch {
 		case p == nil || !p.Alive():
 			d.EndCompaction(id, w122CompactSweepExitedMessage)

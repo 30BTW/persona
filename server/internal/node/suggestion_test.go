@@ -200,9 +200,8 @@ func TestNativeSuggestionNodeWiring(t *testing.T) {
 		}
 		f.mu.Unlock()
 		completed(n, c, "turn-1")
-		waitFor(t, "sampleUnsupported latched", func() bool {
-			unsupported, _ := c.SampleState()
-			return unsupported
+		waitFor(t, "the first sample refused", func() bool {
+			return len(f.sent("thread/sample")) == 1 && !n.listPolicy.Suggestions().Pending(testThread)
 		})
 		completed(n, c, "turn-2")
 		if n.listPolicy.Suggestions().Pending(testThread) || len(f.sent("thread/sample")) != 1 {

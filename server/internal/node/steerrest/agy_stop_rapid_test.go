@@ -10,7 +10,7 @@ import (
 )
 
 // TestAgyStop_AdapterGate_Rapid is property #7: the Node adapter that feeds
-// stopAgyBackground's row into the turnfsm StopGate must preserve the
+// agyCLI.stopBackground's row into the turnfsm StopGate must preserve the
 // fail-closed safety boundary across random session projections. It is the
 // node-adapter half of the #32423 fix: a background-held Working row with no
 // active foreground driver is the single new allow cell.

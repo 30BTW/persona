@@ -146,7 +146,7 @@ func TestCodexDisconnectedApprovalStopsWaiting(t *testing.T) {
 			}
 			done := make(chan string, 1)
 			go func() {
-				done <- nodeassistant.W123CodexAskPhoneDecision(ctx, w123CodexApproveDeps{n: n, c: c}, proto.Interaction{ID: "approval", ExpiresAt: expiry}, "accept", "acceptForSession", "decline")
+				done <- c.AskPhone(ctx, codexApprovals{n: n, c: c}, proto.Interaction{ID: "approval", ExpiresAt: expiry})
 			}()
 			receiveApproval(t, asked)
 			disconnect()

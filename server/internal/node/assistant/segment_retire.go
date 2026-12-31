@@ -22,45 +22,26 @@ type SegmentRecords interface {
 	RestoreSegment(id string, epoch int64) (stale bool)
 }
 
-// W122SegmentRuntimeState is the portable runtime-row projection used by the
-// retirement busy gates.
+// W122SegmentRuntimeState is what the runtime that runs a conversation says of it at one moment. The zero one: no runtime
+// does.
 type W122SegmentRuntimeState struct {
-	present  bool
-	listed   bool
-	agy      bool
-	row      proto.Session
-	agyTurn  bool
-	agySwarm bool
+	present bool
+	row     proto.Session
+	turn    bool
+	works   bool
+	settled func() (status string, ok bool)
 }
 
-// NewW122SegmentRuntimeState builds the runtime projection.
-func NewW122SegmentRuntimeState(present, listed, agy bool, row proto.Session, agyTurn, agySwarm bool) W122SegmentRuntimeState {
-	return W122SegmentRuntimeState{present: present, listed: listed, agy: agy, row: row, agyTurn: agyTurn, agySwarm: agySwarm}
+// NewW122SegmentRuntimeState is conversation row's: turn and works are what its CLI knows beyond the row of a turn and of
+// background work. settled says that nothing goes on there and the status to tell; it may read files, so it is asked only
+// when nothing else refuses, and never kept.
+func NewW122SegmentRuntimeState(row proto.Session, turn, works bool, settled func() (status string, ok bool)) W122SegmentRuntimeState {
+	return W122SegmentRuntimeState{present: true, row: row, turn: turn, works: works, settled: settled}
 }
-
-// Present reports whether a runtime owns the conversation.
-func (r W122SegmentRuntimeState) Present() bool { return r.present }
-
-// Listed reports whether the runtime lists the session.
-func (r W122SegmentRuntimeState) Listed() bool { return r.listed }
-
-// Agy reports whether the runtime is the Antigravity agent.
-func (r W122SegmentRuntimeState) Agy() bool { return r.agy }
-
-// Row returns the listed runtime session row.
-func (r W122SegmentRuntimeState) Row() proto.Session { return r.row }
-
-// AgyTurnActive reports an active Antigravity turn.
-func (r W122SegmentRuntimeState) AgyTurnActive() bool { return r.agyTurn }
-
-// AgySwarm reports Antigravity swarm work.
-func (r W122SegmentRuntimeState) AgySwarm() bool { return r.agySwarm }
 
 // W122SegmentRetireDeps lists the process, execution-lock and runtime operations the retire/restore flow uses. The
 // record comparison and commit go through SegmentRecords; no write closure or store lock crosses this interface.
 type W122SegmentRetireDeps interface {
-	W122SegmentRefusalDeps
-
 	W122SegmentsRetire(id string) (func(), bool)
 	W122SegmentsRestore(id string) (func(), bool)
 	W122WritesTryTake(id string) (func(), bool)
@@ -79,8 +60,8 @@ type W122SegmentRetireDeps interface {
 }
 
 // w122SegmentBusy builds the conversation-busy refusal with the given i18n key.
-func w122SegmentBusy(d W122SegmentRefusalDeps, ctx context.Context, key string) error {
-	return d.W122SegmentRefusal(W122InterruptCodeBusy, i18n.T(i18n.From(ctx), key))
+func w122SegmentBusy(ctx context.Context, key string) error {
+	return queueRefusal(W122InterruptCodeBusy, i18n.T(i18n.From(ctx), key), nil)
 }
 
 // W122SegmentRetire seals or retires a conversation segment after the busy gates pass.
@@ -90,26 +71,26 @@ func W122SegmentRetire(d W122SegmentRetireDeps, rows SegmentRecords, ctx context
 		rows.SealSegment(id, superseded)
 		return map[string]bool{"ok": true}, nil
 	}
-	if err := W122SegmentEpochRefusal(d, rows, ctx, id, epoch, false); err != nil {
+	if err := W122SegmentEpochRefusal(ctx, rows, id, epoch, false); err != nil {
 		return nil, err
 	}
 	segUnlock, ok := d.W122SegmentsRetire(id)
 	if !ok {
-		return nil, w122SegmentBusy(d, ctx, "rpc-errors.assistant_supervision_busy")
+		return nil, w122SegmentBusy(ctx, "rpc-errors.assistant_supervision_busy")
 	}
 	defer segUnlock()
 	unlock, ok := d.W122WritesTryTake(id)
 	if !ok {
-		return nil, w122SegmentBusy(d, ctx, "rpc-errors.assistant_supervision_busy")
+		return nil, w122SegmentBusy(ctx, "rpc-errors.assistant_supervision_busy")
 	}
 	defer unlock()
 	life, ok := d.W122LifeTryTake(id)
 	if !ok {
-		return nil, w122SegmentBusy(d, ctx, "rpc-errors.assistant_supervision_busy")
+		return nil, w122SegmentBusy(ctx, "rpc-errors.assistant_supervision_busy")
 	}
 	defer life()
 	if d.W122SegmentHasInteraction(id) || !d.W122InputIdle(id) || d.W122ActiveCompaction(id) {
-		return nil, w122SegmentBusy(d, ctx, "assistant-conversation_segments.busy")
+		return nil, w122SegmentBusy(ctx, "assistant-conversation_segments.busy")
 	}
 	process := d.W122ProcessSession(id)
 	if process != nil {
@@ -118,26 +99,26 @@ func W122SegmentRetire(d W122SegmentRetireDeps, rows SegmentRecords, ctx context
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if runtime := d.W122RuntimeState(id); runtime.Present() {
-		row := runtime.Row()
+	if runtime := d.W122RuntimeState(id); runtime.present {
+		row := runtime.row
 		if row.Status == proto.StatusWorking || row.Status == proto.StatusBlocked || row.Starting ||
 			len(row.Queued) > 0 || len(row.Background) > 0 || W122InterruptRowSubagentRunning(row) ||
-			runtime.AgyTurnActive() || runtime.AgySwarm() {
-			return nil, w122SegmentBusy(d, ctx, "rpc-errors.assistant_supervision_busy")
+			runtime.turn || runtime.works {
+			return nil, w122SegmentBusy(ctx, "rpc-errors.assistant_supervision_busy")
 		}
 	}
 	// A card or input can arrive while the runtime is answering the background inventory probe.
 	if d.W122SegmentHasInteraction(id) || !d.W122InputIdle(id) {
-		return nil, w122SegmentBusy(d, ctx, "assistant-conversation_segments.busy")
+		return nil, w122SegmentBusy(ctx, "assistant-conversation_segments.busy")
 	}
 	busy, stale := rows.RetireSegment(id, epoch, func(commit func()) bool {
 		return d.WithIdleProcess(id, process, commit)
 	})
 	if busy {
-		return nil, w122SegmentBusy(d, ctx, "rpc-errors.assistant_supervision_busy")
+		return nil, w122SegmentBusy(ctx, "rpc-errors.assistant_supervision_busy")
 	}
 	if stale {
-		return nil, segmentStaleError(d, ctx, true)
+		return nil, segmentStaleError(ctx, true)
 	}
 	d.W122CancelRecovery(id)
 	d.W122SendHeld(ctx, id) // it takes none any more: the owner is told of those that still waited
@@ -146,19 +127,19 @@ func W122SegmentRetire(d W122SegmentRetireDeps, rows SegmentRecords, ctx context
 
 // W122SegmentRestore lifts retirement after the fence and lock gates pass.
 func W122SegmentRestore(d W122SegmentRetireDeps, rows SegmentRecords, ctx context.Context, id string, epoch int64) (any, error) {
-	if err := W122SegmentEpochRefusal(d, rows, ctx, id, epoch, true); err != nil {
+	if err := W122SegmentEpochRefusal(ctx, rows, id, epoch, true); err != nil {
 		return nil, err
 	}
 	segUnlock, ok := d.W122SegmentsRestore(id)
 	if !ok {
-		return nil, w122SegmentBusy(d, ctx, "rpc-errors.assistant_supervision_busy")
+		return nil, w122SegmentBusy(ctx, "rpc-errors.assistant_supervision_busy")
 	}
 	defer segUnlock()
 	st := rows.SegmentState(id)
 	if !st.Found() {
 		return map[string]bool{"ok": true}, nil
 	}
-	if err := segmentStaleError(d, ctx, st.Stale(epoch, true)); err != nil {
+	if err := segmentStaleError(ctx, st.Stale(epoch, true)); err != nil {
 		return nil, err
 	}
 	if !st.Retired() {
@@ -168,16 +149,16 @@ func W122SegmentRestore(d W122SegmentRetireDeps, rows SegmentRecords, ctx contex
 	// cannot interleave with a close, compaction, or interrupt on the retired session.
 	unlock, ok := d.W122WritesTryTake(id)
 	if !ok {
-		return nil, w122SegmentBusy(d, ctx, "rpc-errors.assistant_supervision_busy")
+		return nil, w122SegmentBusy(ctx, "rpc-errors.assistant_supervision_busy")
 	}
 	defer unlock()
 	life, ok := d.W122LifeTryTake(id)
 	if !ok {
-		return nil, w122SegmentBusy(d, ctx, "rpc-errors.assistant_supervision_busy")
+		return nil, w122SegmentBusy(ctx, "rpc-errors.assistant_supervision_busy")
 	}
 	defer life()
 	if stale := rows.RestoreSegment(id, epoch); stale {
-		return nil, segmentStaleError(d, ctx, true)
+		return nil, segmentStaleError(ctx, true)
 	}
 	return map[string]bool{"ok": true}, nil
 }

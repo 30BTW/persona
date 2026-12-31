@@ -394,7 +394,7 @@ func TestGateProxyHealthNewCodexConversationGoesOnceAfterTheCard(t *testing.T) {
 				r.n.mu.Lock()
 				r.n.processes.KeepSpare(p)
 				r.n.mu.Unlock()
-				if p = r.n.adoptSpare(cwd, "codex"); p == nil {
+				if p = r.n.adoptSpareFor(cwd, "codex", ""); p == nil {
 					t.Fatal("the spare was not handed out")
 				}
 			}

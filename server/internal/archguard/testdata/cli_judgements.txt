@@ -2,12 +2,12 @@
 # node_coupling_guards_test.go says how the count is read and what it does not see. The total only falls: when a branch
 # leaves the root, lower the CLI's count here; when the last one goes, delete its line. A new CLI joins through its
 # agentexec package and the driver interface, never through a name comparison in the root.
-agy 154
-claude 173
-codex 166
+agy 137
+claude 142
+codex 129
 cursor 38
 kiro 2
 omp 15
 opencode 11
 pi 15
-traex 32
+traex 30

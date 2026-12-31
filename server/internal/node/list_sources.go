@@ -44,6 +44,10 @@ type cliSource interface {
 	paneReady(ctx context.Context, pane string, opts sendOpts) error
 	// steerGate reports whether a steer may press Escape into this CLI's pane now.
 	steerGate(id string) bool
+	// readsClaudeFile says its fixed instructions are those written for CLAUDE.md, not for AGENTS.md.
+	readsClaudeFile() bool
+	spareRules
+	coldCompaction
 	// steerBeforeEscape runs this CLI's check immediately before the steer Escape; nil when it has none.
 	steerBeforeEscape(ctx context.Context, id, pane string, opts sendOpts) error
 }
@@ -107,6 +111,7 @@ func (plainCLI) runtimeMode(*proto.Session)                                     
 func (plainCLI) runtimeRow(*proto.Session, []proto.Session, bool, bool, time.Time, *listRound) {}
 func (plainCLI) toolLoop(*proto.Session, *listRound)                                           {}
 func (plainCLI) desktopArchived(string) bool                                                   { return false }
+func (plainCLI) readsClaudeFile() bool                                                         { return false }
 func (plainCLI) resumable() bool                                                               { return false }
 func (plainCLI) contextSources(*proto.Session, bool) (profile, path string, tools, deferred []string) {
 	return

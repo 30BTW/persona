@@ -150,3 +150,25 @@ func TestAHalfAnswerIsClearedUntilTheNextProcessSpeaks(t *testing.T) {
 		t.Error("the stopped process's exit takes the new answer down")
 	}
 }
+
+// A connection hands over as its context ends and again as Serve returns, by then with nothing left. The process that had
+// the conversation last is still known after that: its late words do not appear once a later one had the conversation.
+func TestLateTextStaysOutAfterARepeatedHandOver(t *testing.T) {
+	r := newTestResident()
+	first, next := seatAt(r, "first"), seatAt(r, "next")
+	ended := func(s seated, name string) *liveProc {
+		p := newLiveProc(name)
+		s.Publish(p.Process)
+		s.owner.ForgetProc(liveID, p.Process)
+		s.Forget(p.Process, false)
+		return p
+	}
+	earlier := ended(first, "earlier")
+	first.HandOver()
+	first.HandOver()
+	next.TakeOver()
+	ended(next, "later")
+	if next.Shows(earlier.Process, "late words") {
+		t.Fatal("the words of the process before last appear")
+	}
+}

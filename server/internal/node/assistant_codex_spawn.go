@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
@@ -23,7 +24,7 @@ import (
 func (n *Node) codexAssistantArgs(key string, boundary bool) []string {
 	args := []string{"--disable", "memories", "--enable", "mcp_tool_list_changed"}
 	if boundary {
-		args = append(args, n.codexBoundaryArgs(key)...)
+		args = append(args, codexhooks.BoundaryArgs(n.codexBoundaryCommand(key))...)
 	}
 	return args
 }

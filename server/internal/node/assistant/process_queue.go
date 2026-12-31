@@ -115,9 +115,9 @@ func (p *Process) EditQueue(ctx context.Context, keep []int, expected []string, 
 	return answer, true, err
 }
 
-// CancelSupervision takes back the supervision messages Claude Code has not started, and tells how many.
+// CancelSupervision takes back the supervision messages Claude Code has not started, and tells how many. nil has none.
 func (p *Process) CancelSupervision(ctx context.Context) (cancelled int, err error) {
-	if !p.Alive() || p.start.Agent != "claude" {
+	if p == nil || !p.Alive() || p.start.Agent != "claude" {
 		return 0, nil
 	}
 	for _, w := range p.SupervisionInputs() {

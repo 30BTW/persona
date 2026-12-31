@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"time"
@@ -71,6 +72,19 @@ type compactInput struct {
 	} `json:"message"`
 	Type string `json:"type"`
 }
+
+// Compact has p compact what it has in its context now: over its app-server, or as the user's command, which is made only
+// for a CLI that reads one.
+func (p *Process) Compact(ctx context.Context, command func() string) error {
+	if p.cx != nil {
+		return p.cx.Compact(ctx)
+	}
+	return p.WriteCompact(command())
+}
+
+// KeepsRefusedTurn: p goes on from the turns it has in memory, so one that is cut from its transcript is gone only for the
+// next process.
+func (p *Process) KeepsRefusedTurn() bool { return p.start.Agent == "claude" }
 
 // WriteCompact sends p the compaction command.
 func (p *Process) WriteCompact(command string) error {

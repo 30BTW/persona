@@ -131,15 +131,8 @@ func (n *Node) cancelAssistantRecovery(id string) {
 		return
 	}
 	n.mu.Lock()
-	r, held := n.recoveries().Drop(id)
-	p := n.seat().Holder(id) // also between two connections: a Codex stays there after a Stop
-	if r != nil && p != nil {
-		p.AnswerFor(r) // cancellation of the map entry does not rewrite this process's busy turn
-	}
+	n.recoveries().Cancel(id, n.seat().Holder(id)) // also between two connections: a Codex stays there after a Stop
 	n.mu.Unlock()
-	if held && p != nil {
-		p.ReleaseTurn()
-	}
 }
 
 // recoverAssistantResult reserves this model's same-model retry or, after it fails, a move to the next model. True keeps

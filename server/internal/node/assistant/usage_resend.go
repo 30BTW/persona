@@ -17,10 +17,20 @@ const (
 	UsageResendTimeout = time.Minute
 )
 
-// UsageRetryCooldownDue reports whether enough time has passed since lastRetry
-// to allow another automatic retry after transcript usage repair.
-func UsageRetryCooldownDue(lastRetry, now time.Time) bool {
-	return now.Sub(lastRetry) > UsageRetryEvery
+// UsageRetries are when a conversation's refused message was last sent again after its transcript's usage was repaired.
+// The zero value has none. The Node's mutex is held.
+type UsageRetries struct{ at map[string]time.Time }
+
+// Take says whether conversation id's message may go again now, and counts it when it may.
+func (r *UsageRetries) Take(id string, now time.Time) bool {
+	if now.Sub(r.at[id]) <= UsageRetryEvery {
+		return false
+	}
+	if r.at == nil {
+		r.at = map[string]time.Time{}
+	}
+	r.at[id] = now
+	return true
 }
 
 // RepairUsage sets the impossible usage that replies in p's transcript reported since the last look to 0: how many there

@@ -87,7 +87,7 @@ func TestAssistantCompactionRPCAndSpare(t *testing.T) {
 				t.Fatalf("stored scope %v", st.IsMain)
 			}
 			n.processes.KeepSpare(p)
-			if main && n.adoptSpare(p.StartedWith().Cwd, p.StartedWith().Launcher, modelExecution{ConfigDir: nowOf(p).Model.ConfigDir}) != nil { // only the scope differs
+			if main && n.adoptSpareFor(p.StartedWith().Cwd, p.StartedWith().Launcher, "", modelExecution{ConfigDir: nowOf(p).Model.ConfigDir}) != nil { // only the scope differs
 				t.Fatal("a main process was adopted for an ordinary conversation")
 			}
 		})

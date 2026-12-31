@@ -47,11 +47,15 @@ func (o *Owner) allMarks() map[string]*proto.ModelRecovery {
 }
 
 // RecordMark has the session's record keep conversation id's mark. One after the other, each with the mark as it is then,
-// so the record ends with the last one. The Node's mutex is not held.
+// so the record ends with the last one. Once LeaveHolds took the marks away the record is the next connection's, and stays
+// as it is. The Node's mutex is not held.
 func (o *Owner) RecordMark(d MarkRecords, id string) {
 	o.recording.Lock()
 	defer o.recording.Unlock()
-	r, _ := o.mark(id)
+	r, known := o.mark(id)
+	if !known {
+		return
+	}
 	d.KeepMark(id, r)
 }
 

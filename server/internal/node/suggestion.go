@@ -18,17 +18,7 @@ func (n *Node) SuggestionEligible(id string) bool {
 
 func (n *Node) NotifySuggestionsChanged() { n.notifySessionsSoon() }
 
-func (n *Node) PauseClaudePromptSuggestions(paused bool) {
-	n.mu.Lock()
-	var sends []func(context.Context, map[string]any) error
-	for _, p := range n.processes.Active() {
-		if p.PromptSuggestionPauseEligible() {
-			sends = append(sends, p.Control)
-		}
-	}
-	n.mu.Unlock()
-	nodeassistant.PauseClaudePromptSuggestions(paused, sends)
-}
+func (n *Node) PauseClaudePromptSuggestions(paused bool) { n.processes.PauseSuggestions(paused) }
 
 func (n *Node) LogSuggestion(format string, args ...any) { n.logf(format, args...) }
 
@@ -49,33 +39,4 @@ func (n *Node) claudePromptSuggestionsWanted(ctx context.Context, launcher, orig
 		v = n.claudeV.get(ctx)
 	}
 	return nodeassistant.ClaudePromptSuggestionsWanted(n.listPolicy.Suggestions().Enabled(), launcher, origin, isolated, router, spare, tui, round.anchor != "", exec.SupervisionRole, exec.Source.Routine, v)
-}
-
-func (n *Node) armClaudePromptSuggestionWait(p *nodeassistant.Process) {
-	if p == nil || !p.PromptSuggestionsEnabled() {
-		return
-	}
-	if p.ClaudePromptSuggestionEligible() {
-		n.listPolicy.Suggestions().ArmClaudeWait(p.ID(), 0, n)
-	}
-}
-
-func (n *Node) recordClaudePromptSuggestion(p *nodeassistant.Process, raw string) {
-	if p == nil {
-		return
-	}
-	if p.ClaudePromptSuggestionEligible() {
-		n.listPolicy.Suggestions().Set(p.ID(), raw, n)
-	}
-}
-
-func (n *Node) maybeSampleCodexAssistant(p *nodeassistant.Process, c *nodeassistant.CodexConn, threadID, turnID string, turnOK bool) {
-	if p == nil || c == nil {
-		return
-	}
-	unsupported, hasAsks := c.SampleState()
-	if !p.CodexAssistantSampleEligible(turnOK, threadID, turnID, unsupported, hasAsks) {
-		return
-	}
-	n.listPolicy.Suggestions().StartCodexSample(p.ID(), c, threadID, turnID, c.MarkSampleUnsupported, p.CodexSampleIdle, n)
 }

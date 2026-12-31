@@ -72,6 +72,19 @@ func TestCodexPermissionModesReachThreadAndTurn(t *testing.T) {
 					if proof.Class != permissionClass(tc.mode) {
 						t.Fatalf("thread and turn proof: %+v", proof)
 					}
+					asked := nodekit.Owners{} // before another process takes the conversation, under the same id
+					asked.Bind(os.Getpid(), n.processAttestor(os.Getpid(), p.ID()))
+					proves := func() bool {
+						return asked.Proof([]int{os.Getpid()}, p.ID(), "task_spawn", json.RawMessage(`{}`)).Valid()
+					}
+					if proves() != proof.Valid() {
+						t.Fatal("the process proves something else than the call did")
+					}
+					n.processes.Register(p.ID(), "", testProc(agentexec.ProcessStart{ID: agentexec.SessionID(p.ID()), Agent: "codex"}))
+					if proves() {
+						t.Fatal("a replaced process still proved the conversation's permission")
+					}
+					n.processes.Register(p.ID(), "", p)
 					n.noteModes(p.ID(), proto.ModePlan, "")
 					if read().Valid() {
 						t.Fatal("stale turn proof survived a mode change")

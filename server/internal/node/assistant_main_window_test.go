@@ -214,7 +214,7 @@ func TestAssistantMainCompactWindowWarmSpare(t *testing.T) {
 			t.Cleanup(spare.Stop)
 			// What admitAssistant runs a new main conversation's first message with.
 			start := modelExecution{IsMain: true, MainCompactWindow: n.mainWindowOn(tt.launcher, 400_000), ConfigDir: nowOf(spare).Model.ConfigDir}
-			if n.adoptSpare(cwd, tt.launcher, start) != spare {
+			if n.adoptSpareFor(cwd, tt.launcher, "", start) != spare {
 				t.Fatal("the main conversation's start did not adopt the spare warmed for it")
 			}
 		})

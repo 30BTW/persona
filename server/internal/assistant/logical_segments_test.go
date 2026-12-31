@@ -394,37 +394,38 @@ func TestLogicalModesPersistOnlyAfterPhysicalAcknowledgement(t *testing.T) {
 func TestLogicalPreparationRecoversTheDurablePositiveReceipt(t *testing.T) {
 	s, f, d, _ := logicalPair(t, "codex")
 	ctx := t.Context()
-	if err := d.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "rejected", ""); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, d.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "rejected", ""))
 	request, _ := json.Marshal(logicalSwitchRequest{OperationID: "recover", ExpectedEpoch: 1, MachineID: "server", Launcher: "codex"})
-	if err := d.BeginConversationSwitch(ctx, "server", "side-chat", db.ConversationSwitch{OperationID: "recover", ExpectedEpoch: 1, SourceSegment: "one", Request: request}); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.PutConversationHandoff(ctx, "server", "side-chat", "recover", json.RawMessage(`{"summary":"saved summary"}`)); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, d.BeginConversationSwitch(ctx, "server", "side-chat", db.ConversationSwitch{OperationID: "recover", ExpectedEpoch: 1, SourceSegment: "one", Request: request}))
+	mustDo(t, d.PutConversationHandoff(ctx, "server", "side-chat", "recover", json.RawMessage(`{"summary":"saved summary"}`)))
 	if won, err := d.ClaimConversationPreparation(ctx, "server", "side-chat", "recover", ""); err != nil || !won {
 		t.Fatalf("claim: %v %v", won, err)
 	}
-	if err := d.RecordConversationPreparedCandidate(ctx, db.ConversationPreparedCandidate{MachineID: "server", SessionID: "recovered-target", LogicalMachine: "server", LogicalSession: "side-chat", OperationID: "recover"}); err != nil {
-		t.Fatal(err)
+	f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
+		return segmentTarget{Registered: true, Engine: "codex", Prepare: true, SupervisionPolicy: true}, nil
+	})
+	// Without a receipt that says so the source keeps the conversation, whatever session the node names.
+	asked, retired := 0, 0
+	f.answerNode("assistant.segment.retire", func(string, json.RawMessage) (any, error) { retired++; return map[string]bool{"ok": true}, nil })
+	for _, reply := range []map[string]any{{"unknown": true}, {"session_id": "recovered-target"}, {"prepared": true}} {
+		f.answerNode("assistant.segment.receipt", func(string, json.RawMessage) (any, error) { asked++; return reply, nil })
+		c, _ := d.LogicalConversation(ctx, "server", "side-chat")
+		mustDo(t, s.advanceLogicalConversation(ctx, d, c))
+		if c, _ = d.LogicalConversation(ctx, "server", "side-chat"); c.Epoch != 1 || retired != 0 || asked == 0 {
+			t.Fatalf("asked %d times, %d retired, on %v: %+v", asked, retired, reply, c)
+		}
 	}
+	mustDo(t, d.RecordConversationPreparedCandidate(ctx, db.ConversationPreparedCandidate{MachineID: "server", SessionID: "recovered-target", LogicalMachine: "server", LogicalSession: "side-chat", OperationID: "recover"}))
 	for _, method := range []string{"assistant.segment.prepare", "assistant.segment.receipt"} {
 		f.answerNode(method, func(string, json.RawMessage) (any, error) {
 			t.Fatal("persisted positive receipt was ignored")
 			return nil, errors.New("node receipt cache lost")
 		})
 	}
-	f.answerNode("assistant.segment.check", func(string, json.RawMessage) (any, error) {
-		return segmentTarget{Registered: true, Engine: "codex", Prepare: true, SupervisionPolicy: true}, nil
-	})
 	// Recreate the manager's projection book; no in-memory start receipt survives.
 	s.logicalHistory().ResetDeviceState()
 	c, _ := d.LogicalConversation(ctx, "server", "side-chat")
-	if err := s.advanceLogicalConversation(ctx, d, c); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, s.advanceLogicalConversation(ctx, d, c))
 	c, _ = d.LogicalConversation(ctx, "server", "side-chat")
 	a, _ := c.Active()
 	if a.SessionID != "recovered-target" || c.Epoch != 2 {
@@ -516,14 +517,10 @@ func TestLogicalForwardRollbackRestoresALaterSourceSegment(t *testing.T) {
 	s, f, d, _ := logicalPair(t, "codex")
 	ctx := t.Context()
 	activatePair(t, d)
-	if err := d.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "accepted", ""); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, d.ResolveConversationSwitch(ctx, "server", "side-chat", "operation", "accepted", ""))
 	// Start the next switch from segment two, rather than from the original root.
 	p, _ := json.Marshal(logicalSwitchRequest{OperationID: "second-switch", ExpectedEpoch: 2, MachineID: "server", Launcher: "pi"})
-	if err := d.BeginConversationSwitch(ctx, "server", "side-chat", db.ConversationSwitch{OperationID: "second-switch", ExpectedEpoch: 2, SourceSegment: "two", Request: p}); err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, d.BeginConversationSwitch(ctx, "server", "side-chat", db.ConversationSwitch{OperationID: "second-switch", ExpectedEpoch: 2, SourceSegment: "two", Request: p}))
 	if err := d.PutConversationHandoff(ctx, "server", "side-chat", "second-switch", json.RawMessage(`{"summary":"second summary"}`)); err != nil {
 		t.Fatal(err)
 	}

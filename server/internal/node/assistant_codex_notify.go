@@ -41,7 +41,7 @@ func (n *Node) codexNotified(c *nodeassistant.CodexConn, method string, params j
 		// The persistent queue changed out of band (TUI, another client, auto-drain). Refresh the
 		// projection cache so the next session list shows the new queue without a wire read on it.
 		if ev.ThreadID() == "" || ev.ThreadID() == thread {
-			n.refreshAssistantCodexQueue(c, thread)
+			c.RefreshQueue(thread, func() { n.notifySessionsSoon() })
 		}
 	case "turn/plan/updated":
 		if c.PlanUpdated(ev.ThreadID(), ev.TurnID(), params) {
@@ -163,7 +163,7 @@ func (n *Node) codexNotified(c *nodeassistant.CodexConn, method string, params j
 		n.emitLive(p, "")
 		if !recovering {
 			if !manual {
-				n.maybeSampleCodexAssistant(p, c, thread, ev.TurnObjectID(), turnOK)
+				c.SampleNext(n.listPolicy.Suggestions(), thread, ev.TurnObjectID(), turnOK, n)
 			}
 			n.notifySessions()
 			if p.Retiring() {

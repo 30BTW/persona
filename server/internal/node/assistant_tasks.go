@@ -207,8 +207,10 @@ func (n *Node) assistantStopBackgroundTasks(ctx context.Context, id string) ([]s
 	p := n.processes.Session(id)
 	n.mu.Unlock()
 	if p == nil || !p.Alive() {
-		if row, h, ok := n.runtimes.rowOf(id); ok && h != nil && h.agent() == agyAgent {
-			return n.stopAgyBackground(ctx, h, id, row)
+		if row, h, ok := n.runtimes.rowOf(id); ok && h != nil {
+			if cli, stops := n.cli(h.agent()).(backgroundStopper); stops {
+				return cli.stopBackground(ctx, h, id, row)
+			}
 		}
 		n.clearTasks(id)
 		n.notifySessionsSoon()
@@ -235,9 +237,15 @@ func (n *Node) assistantStopBackgroundTasks(ctx context.Context, id string) ([]s
 	return subagentlife.Names(i18n.From(ctx), stopped), nil
 }
 
-// stopAgyBackground ends the request background work holds open (#32474/#32423): agy stops those commands and the
+// backgroundStopper is a CLI whose runtime ends a conversation's background work and keeps the conversation.
+type backgroundStopper interface {
+	stopBackground(ctx context.Context, h *runtimeConn, id string, row proto.Session) ([]string, error)
+}
+
+// stopBackground ends the request background work holds open (#32474/#32423): agy stops those commands and the
 // runtime keeps its FIFO queue, admitting the head as a new turn. A live foreground turn or owner question is refused; only a background-held Working projection passes the turnfsm StopGate.
-func (n *Node) stopAgyBackground(ctx context.Context, h *runtimeConn, id string, row proto.Session) ([]string, error) {
+func (c agyCLI) stopBackground(ctx context.Context, h *runtimeConn, id string, row proto.Session) ([]string, error) {
+	n := c.n
 	if !steerrest.AgyStopAllow(row, n.runtimes.agyTurnActive(h, id)) {
 		return nil, refusal(assistantwire.CodeConversationBusy, i18n.T(i18n.From(ctx), "rpc-errors.assistant_stop_background_busy"), map[string]any{"reason": assistantwire.BusyReasonTurn})
 	}
@@ -290,7 +298,7 @@ func (n *Node) runningSubagentSet(ids []string) map[string]bool {
 // observed (or is empty) is left to the ordinary active decision: the #13246 guard seeds task fields directly in
 // tests and must not trigger a probe or recycle.
 func (n *Node) categoriesIdleRecycleAllowed(ctx context.Context, p *nodeassistant.Process) bool {
-	if p.StartedWith().Agent != "claude" || !p.OnlyReportedTasks() || n.hasRunningSubagent(p.ID()) {
+	if !p.HostsSubagents() || !p.OnlyReportedTasks() || n.hasRunningSubagent(p.ID()) {
 		return false
 	}
 	return p.RefreshClaudeTasks(ctx) == 0 && !n.hasRunningSubagent(p.ID())

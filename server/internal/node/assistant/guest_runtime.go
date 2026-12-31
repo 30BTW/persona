@@ -1,18 +1,16 @@
 // Wave 12-2 guest visitor session core: session flag predicates, live visitor
-// process accounting, socket request binding, runtime ask admission, the
-// pre-start known-session snapshot and visitor tool discovery. Root state,
-// process registries and locks stay behind the narrow dep interfaces.
+// process accounting, the pre-start known-session snapshot and visitor tool
+// discovery. Root state, process registries and locks stay behind the narrow
+// dep interfaces.
 package assistant
 
 import (
 	"context"
-	"net"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	execassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
-	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -130,46 +128,6 @@ func W122GuestVisitorsNow(d W122GuestVisitorAccountDeps) (at nodekit.VisitorProc
 		}
 	}
 	return at, live
-}
-
-// W122GuestBindRequest binds a socket tool request to the visitor session its
-// peer process belongs to, rewriting the request in place. It reports whether
-// the request may still be of an unidentified visitor.
-func W122GuestBindRequest(d W122GuestProcessDeps, ctx context.Context, c net.Conn, req *nodeclient.Request) bool {
-	if req.Kind != "mcp.tools" && req.Kind != "mcp.call" && req.Kind != "cli.call" {
-		return true
-	} else if err := d.AwaitStateLoaded(ctx); err != nil {
-		return req.Kind == "mcp.tools" // which says itself that the records are not there
-	}
-	id, unsure := W122GuestRequestOf(d, c, 0)
-	if len(unsure) == 1 && req.SessionID == unsure[0] {
-		id, unsure = unsure[0], nil
-	}
-	if id != "" {
-		req.SessionID = id
-		if d.PaneCaller(req.Pane) != id {
-			req.Pane = ""
-		}
-		if d.TaskCodexCaller(req.CodexThreadID) != id {
-			req.CodexThreadID = ""
-		}
-	}
-	return len(unsure) == 0
-}
-
-// W122GuestRuntimeMayAsk reports whether runtime h may ask for tools as session:
-// inside a visitor session, only as that one; and not for a session it does
-// not run, or none, while it runs a visitor's (unnamed: that is asked too).
-func W122GuestRuntimeMayAsk(d W122GuestProcessDeps, ctx context.Context, h any, session string, unnamed bool) bool {
-	if err := d.AwaitStateLoaded(ctx); err != nil {
-		return false
-	}
-	pid := d.RuntimeConnPID(h)
-	if id, unsure := W122GuestVisitorIn(d, d.Lineage(pid), 0, pid); len(unsure) > 0 || id != "" && !(session == id && d.RuntimeOwns(h, id)) {
-		return false
-	}
-	at, _ := d.VisitorsNow()
-	return !unnamed || at[pid] == nil || d.RuntimeOwns(h, session)
 }
 
 // W122GuestKnownSessionsDeps supplies the session-id snapshots sessionsBefore merges.

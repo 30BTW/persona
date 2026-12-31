@@ -321,7 +321,7 @@ func (n *Node) checkAssistantResumable(ctx context.Context, id, launcher string)
 		case "claude":
 			return nil
 		case "codex":
-			return nodeassistant.W122SegmentMissingGeneration(w122SegmentDeps{}, ctx)
+			return nodeassistant.W122SegmentMissingGeneration(ctx)
 		}
 	}
 	if n.runtimes == nil {
@@ -1145,7 +1145,7 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 	{
 		isolated := guest != nil || visitor
 		prepCwd := cmp.Or(cwd, fileCwd)
-		fixed, _ := nodeassistant.ReadPreparedInstructions(prepCwd, agent != "claude")
+		fixed, _ := nodeassistant.ReadPreparedInstructions(prepCwd, !n.cli(agent).readsClaudeFile())
 		sup := execution.SupervisionInstructions
 		if !isolated && execution.IsMain && execution.Origin != originInbox && execution.External == nil && !n.preparedPrompt(prepCwd).direct {
 			sup = nodekit.GuidedMainPolicy(prepCwd, n.preparedPrompt(prepCwd).guidedReference, execution.SupervisionRole, sup)
@@ -1400,7 +1400,7 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 				timing.Mark("catalog_checked", true) // the hub's tool catalog (mcp.tools)
 			}
 			// Until Codex writes a rollout, this process is the only copy of the thread: the rebuild waits.
-			if mcpSchemaStale && st.AwaitingFirstMessage() && p.StartedWith().Agent == "codex" && p.Codex() != nil && p.Alive() {
+			if mcpSchemaStale && st.AwaitingFirstMessage() && p.NativeCodex() != nil && p.Alive() {
 				_, mcpSchemaStale = n.codexAssistantResumeSource(id, nil)
 			}
 		} else if refreshed {
@@ -1447,12 +1447,12 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 		stale.When(writePolicyStale, "write_boundary")
 		stale.When(restartForRecovery, "recovery")
 		if !restartForRecovery {
-			refreshCodexTasks(ctx, p, false, p.StartedWith().Agent == "codex")
+			refreshCodexTasks(ctx, p, false, p.NativeCodex() != nil)
 		}
 		if err := preDeliveryErr(); err != nil {
 			return "", err
 		}
-		runningSubagent := p.StartedWith().Agent == "claude" && p.Alive() && n.hasRunningSubagent(id)
+		runningSubagent := p.Alive() && n.subagentUnder(p)
 		// A settings edit still queued (not refused) also holds them: a restart would run without it (#39586).
 		queuedMode, queuedEffort, queuedFailed := n.assistantExec().PendingModes(id)
 		editHeldElsewhere := keepSettings && (n.conversationEditBlocked(id, nil) || !queuedFailed && queuedMode+queuedEffort != "")
@@ -1525,7 +1525,7 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 				n.logf("assistant %s: started with a supervision round's tools: restarted with every tool for this message", short(id)) // settled, or a recovery's restart
 			}
 			roleChangeCodex := roleChanged && p.Codex() != nil && alive
-			ordinaryCodex := p.StartedWith().Agent == "codex" && p.Codex() != nil && alive && !restartForRecovery && !roleChangeCodex
+			ordinaryCodex := p.NativeCodex() != nil && alive && !restartForRecovery && !roleChangeCodex
 			cleanCodex := !restartForRecovery && need.CleanCodexTasks && alive
 			if cleanCodex {
 				n.logf("assistant %s: cleaning lingering Codex background terminals before restarting", short(id))
@@ -1597,7 +1597,7 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 				return "", perr
 			}
 			if errors.Is(err, errCodexAssistantThreadUnresolved) && st.SegmentOperation() != "" && st.AwaitingFirstMessage() {
-				return "", nodeassistant.W122SegmentMissingGeneration(w122SegmentDeps{}, ctx)
+				return "", nodeassistant.W122SegmentMissingGeneration(ctx)
 			}
 			if rewindBackupPath != "" {
 				n.restorePendingRewindReset(id, rewindOrigPath, rewindBackupPath)
@@ -1614,7 +1614,7 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 		}
 		defer codexspare.LockFor(codexSparePort{n}, lockedID, id)()
 	}
-	if !resume && !hasInput && execution.Strict && origin == "task" && p.StartedWith().Agent == "codex" && p.Codex() != nil {
+	if !resume && !hasInput && execution.Strict && origin == "task" && p.NativeCodex() != nil {
 		raw, model := p.Codex().Thread()
 		if err := nodekit.PrepareScheduledCodex(ctx, raw, model, p.Codex().Call, codexMethodMissing, func() bool {
 			_, ok := n.codexAssistantResumeSource(id, nil)
@@ -2186,7 +2186,7 @@ func (n *Node) AssistantLine(p *nodeassistant.Process, line []byte) {
 			n.notifySessionsSoon() // the queue strip shows it, or no longer
 		}
 	case "prompt_suggestion":
-		n.recordClaudePromptSuggestion(p, ev.Suggestion)
+		p.Suggested(n.listPolicy.Suggestions(), ev.Suggestion, n)
 	case "rate_limit_event":
 		// the account's subscription windows after a reply (#12855, usagewindows_claudestream.go)
 		n.quotaWindows().AcceptClaudeStream(p.StartedWith().Launcher, p.ConfigDir(), line, time.Now())
@@ -2314,7 +2314,7 @@ func (n *Node) AssistantLine(p *nodeassistant.Process, line []byte) {
 				turn.Send(n.peer)
 			}
 			if !done.Compaction && !ev.IsError {
-				n.armClaudePromptSuggestionWait(p)
+				p.AwaitSuggestion(n.listPolicy.Suggestions(), n)
 			}
 			n.notifySessionsSoon() // not here on the reader: a long build held up the control answers a send waits on
 			go n.checkTurnUsage(p, again)
@@ -2562,7 +2562,7 @@ func (n *Node) assistantSessionsIn(pass *listRound) []proto.Session {
 		}
 		var queueRevision string
 		var queueUnverified bool
-		liveCodex := p.StartedWith().Agent == "codex" && p.Codex() != nil
+		liveCodex := p.NativeCodex() != nil
 		if liveCodex {
 			checklist, threadID := p.Codex().Plan()
 			checklist.Apply(&s, m.codexPlanAt)

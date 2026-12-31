@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexresume"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Headless Codex Assistant conversation rewind (#18238).
@@ -18,12 +19,12 @@ import (
 // the remaining turn list via readback, and refreshes the rollout transcript so truncated turns disappear.
 // TRAE CLI (`traex`) and other unsupported launchers stay refused (`capabilities.rewind = false`).
 
-// codexAssistantRewindSupported reports whether a Codex assistant session row can advertise capabilities.rewind=true.
-func (n *Node) codexAssistantRewindSupported(id, cwd string, st record.View, pass *listRound) bool {
-	return !n.assistantRewindForbidden(id, cwd, st, pass)
+func (c codexCLI) rewindsRow(s *proto.Session, st record.View, pass *listRound) (supported, anyPoint bool) {
+	return !c.n.assistantRewindForbidden(s.SessionID, s.Cwd, st, pass), false
 }
 
-func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts) (map[string]any, error) {
+func (c codexCLI) rewindAssistant(ctx context.Context, id string, o rewindOpts) (map[string]any, error) {
+	n := c.n
 	defer n.assistantExec().Life().Take(id)()
 
 	n.mu.Lock()
@@ -38,11 +39,9 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 			return nil, rewindError(rewindFailed, "%v", err)
 		}
 		refreshCodexTasks(ctx, p, false, false)
-		other, cx, busy := p.StartedWith().Agent != "codex", p.Codex(), p.WorkingOrQueued()
-		if other {
-			return nil, rewindError(rewindUnsupported, "This assistant launcher does not support rewinding yet.")
-		}
-		if busy || cx == nil || cx.Turn() != "" {
+		if _, idle, rewinds := p.RewindThread(); !rewinds {
+			return nil, errAssistantRewind()
+		} else if !idle {
 			return nil, rewindError(rewindBusy, "Wait for Codex to become idle before rewinding.")
 		}
 	}
@@ -123,8 +122,8 @@ func (n *Node) rewindCodexAssistant(ctx context.Context, id string, o rewindOpts
 		p = spawned
 	}
 
-	cx, busy := p.Codex(), p.WorkingOrQueued()
-	if cx == nil || busy || cx.Turn() != "" {
+	cx, idle, _ := p.RewindThread()
+	if !idle {
 		return nil, rewindError(rewindBusy, "Wait for Codex to become idle before rewinding.")
 	}
 	rawID, _ := cx.Thread()

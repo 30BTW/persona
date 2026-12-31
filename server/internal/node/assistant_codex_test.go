@@ -1119,7 +1119,7 @@ func TestCodexGetsRealWritableRoots(t *testing.T) {
 			}
 			// A path written through the link (an older turn's) is still inside the memory, and nothing climbs out.
 			// The command is a POSIX shell line: the path goes in quoted and with forward slashes, as on Windows too (#32626).
-			if !readsOnlyMemory("cat \""+filepath.ToSlash(filepath.Join(shown, "MEMORY.md"))+"\"", root, mem) || !sessionassistant.UnderMemory([]string{filepath.Join(shown, "new.md")}, root, mem) ||
+			if !nodeassistant.ReadsOnlyMemory("cat \""+filepath.ToSlash(filepath.Join(shown, "MEMORY.md"))+"\"", root, mem) || !sessionassistant.UnderMemory([]string{filepath.Join(shown, "new.md")}, root, mem) ||
 				sessionassistant.UnderMemory([]string{filepath.Join(shown, "..", "evil.md")}, root, mem) {
 				t.Fatalf("memory paths through %s are not matched against %s", shown, mem)
 			}

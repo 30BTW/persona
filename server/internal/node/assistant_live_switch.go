@@ -23,7 +23,7 @@ func (n *Node) liveSwitch(ctx context.Context, p *nodeassistant.Process, launche
 	}
 	before, key, fp, working := p.Execution()
 	claude := p.StartedWith().Agent == "claude" && !p.StartedWith().TUI && p.Codex() == nil
-	codex := p.StartedWith().Agent == "codex" && p.Codex() != nil
+	codex := p.NativeCodex() != nil
 	if modelswitch.SameTurn(before, execution.Execution) && (fp == "" || fp == n.executionFingerprint(launcher, execution)) {
 		return false
 	}

@@ -16,8 +16,8 @@ session.send calls agentexec/claude 3
 session.send calls agentexec/codex 1
 session.send calls agentexec/cursor 1
 session.send judges agy 1
-session.send judges claude 19
-session.send judges codex 17
+session.send judges claude 17
+session.send judges codex 13
 session.send judges cursor 1
 session.send judges traex 2
 session.start calls agentexec/claude 1

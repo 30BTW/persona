@@ -16,7 +16,7 @@ func TestAdoptSpareWithMatchingPolicy(t *testing.T) {
 			n := assistantNode(t)
 			p := testProc(agentexec.ProcessStart{ID: "spare", Agent: agent, Launcher: agent, Cwd: n.home, Born: time.Now(), Fingerprint: n.executionFingerprint(agent, modelExecution{})})
 			n.processes.KeepSpare(p)
-			if n.adoptSpare(n.home, agent) != p || n.processes.Spare() != nil || n.processes.Session(p.ID()) != p {
+			if n.adoptSpareFor(n.home, agent, "") != p || n.processes.Spare() != nil || n.processes.Session(p.ID()) != p {
 				t.Fatal("matching spare did not become the conversation")
 			}
 		})
@@ -34,7 +34,7 @@ func TestMainWriteBoundaryRejectsSpareWithPreviousProfile(t *testing.T) {
 			n.setPolicy(n.policyConfig(), time.Now())
 			n.editPolicy(func(c *proto.AssistantLark) { c.WriteBoundary.Mode = proto.AssistantWriteEnforce })
 			n.mu.Unlock()
-			if got := n.adoptSpare(n.home, agent, main); got != nil || n.processes.Spare() != proc {
+			if got := n.adoptSpareFor(n.home, agent, "", main); got != nil || n.processes.Spare() != proc {
 				t.Fatal("enabled side adopted an unprotected spare")
 			}
 			protected := n.assistantWriteLaunchPolicy(t.Context(), main)
@@ -44,7 +44,7 @@ func TestMainWriteBoundaryRejectsSpareWithPreviousProfile(t *testing.T) {
 			n.processes.KeepSpare(proc)
 			n.editPolicy(func(c *proto.AssistantLark) { c.WriteBoundary.Mode = proto.AssistantWriteOff })
 			n.mu.Unlock()
-			if got := n.adoptSpare(n.home, agent, main); got != nil || n.processes.Spare() != proc {
+			if got := n.adoptSpareFor(n.home, agent, "", main); got != nil || n.processes.Spare() != proc {
 				t.Fatal("rollback adopted a protected spare")
 			}
 		})

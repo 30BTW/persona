@@ -553,17 +553,6 @@ func CodexAppServerSuggestionEligible(current, route, appServerRoute, status str
 	return current == "" && route == appServerRoute && (status == proto.StatusDone || status == proto.StatusIdle)
 }
 
-// PauseClaudePromptSuggestions invokes pauseFn on each eligible live Claude process.
-func PauseClaudePromptSuggestions(paused bool, procs []func(context.Context, map[string]any) error) {
-	for _, send := range procs {
-		go func(fn func(context.Context, map[string]any) error) {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = fn(ctx, map[string]any{"subtype": "set_prompt_suggestions_paused", "paused": paused})
-		}(send)
-	}
-}
-
 func runCancelTarget(t cancelTarget) {
 	if t.stop != nil {
 		t.stop()

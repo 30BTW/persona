@@ -129,9 +129,9 @@ func TestCodexRunnerHandoverCarriesSendNowDoubt(t *testing.T) {
 	if !b.restoreRunner(ctx, runnerSessionHost{dataDir: dir}, entry, stream) {
 		t.Fatal("restoreRunner failed")
 	}
-	q, err := b.assistantQueueProc(codexHandoverTestThread)
-	if err != nil {
-		t.Fatal(err)
+	q := b.localSessionProc(codexHandoverTestThread)
+	if q == nil || !q.Alive() {
+		t.Fatal("no process was taken over")
 	}
 	t.Cleanup(func() {
 		q.Stop()
