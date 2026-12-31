@@ -36,6 +36,7 @@ import persona.core.contracts.Machine
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
+import persona.core.contracts.Supervision
 import persona.core.contracts.TaskPlan
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAgent
@@ -154,8 +155,19 @@ class TaskReceiptNavigationTest {
         clickAndAssertTarget()
     }
 
-    @Test fun receiptOutsideDetailsOpensSheetThenLookOpensAgentAndReturnKeepsConversation() {
+    @Test fun receiptOutsideDetailsOpensAgentDirectlyAndReturnKeepsConversation() {
         render(insideSheet = false)
+        clickAndAssertTarget()
+        rule.onNodeWithText("返回助手").performClick()
+        rule.onNodeWithText("助手原对话").assertIsDisplayed()
+        assertNull(destination)
+        assertNull(host.sheet.value)
+        assertReadOnly()
+    }
+
+    @Test fun userCheckReceiptOutsideDetailsFallsBackToTaskSheetThenLookOpensAgent() {
+        val userCheckTask = todo.copy(supervision = Supervision(state = "user_check"))
+        render(task = userCheckTask, insideSheet = false)
         rule.onNodeWithText("看看").performClick()
         rule.onNodeWithText("打开对话").assertIsDisplayed()
         assertEquals(TaskSheet.Task(todo.id), host.sheet.value)

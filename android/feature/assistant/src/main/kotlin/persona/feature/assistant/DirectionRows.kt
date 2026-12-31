@@ -36,6 +36,7 @@ import persona.core.contracts.AgentState
 import persona.core.contracts.Direction
 import persona.core.contracts.DirectionAgent
 import persona.core.contracts.DirectionTask
+import persona.core.contracts.DirectionTaskState
 import persona.core.contracts.SessionKey
 import persona.core.designsystem.GroupPosition
 import persona.core.designsystem.JDirectionStateLabel
@@ -158,6 +159,23 @@ internal fun directionLines(
 }
 
 /**
+ * Resolves the primary Agent session to open when tapping a sidebar direction subtask row:
+ * tasks awaiting review (`DirectionTaskState.Review`, which carries `user_check` in the direction tree) stay on their
+ * task page; all other tasks open their most urgent launchable Agent directly (needs_you > working > unread > idle >
+ * others, skipping blank keys).
+ */
+internal fun primaryDirectionTaskAgent(task: DirectionTask): DirectionAgent? {
+    if (task.state == DirectionTaskState.Review) return null
+    val candidates = task.agents.flatMap { it.flatten() }.filter {
+        val openKey = it.openKey
+        openKey.machineId.isNotBlank() && openKey.sessionId.isNotBlank()
+    }
+    return candidates.minByOrNull { agent ->
+        AgentState.of(agent.state.ifEmpty { null }, null).priority
+    }
+}
+
+/**
  * A 常驻 lead's row ([row], drawn by the caller as before) and, while it is open, the rows of its to-dos from the tree's
  * [direction]. [row] gets the position its group item takes (the wide list's corners: open, the lead is no longer its
  * group's last row) and the caret to put on it; null (no tree from an older hub, or nothing open under it) leaves the
@@ -196,7 +214,12 @@ internal fun DirectionLeadRows(
                 when (line) {
                     is DirectionLine.Task -> {
                         val onToggle = { folds.toggle(directionTaskFoldKey(line.direction, line.task.id)) }
-                        val onOpen = onOpenTodo?.let { openTodo -> { openTodo(line.task.id) } }
+                        val primaryAgent = primaryDirectionTaskAgent(line.task)
+                        val navigateAgent = primaryAgent?.let { agent ->
+                            val target = if (agent.assistant) onOpenConversation else onOpenAgent
+                            target?.let { openAgent -> { openAgent(agent.openKey) } }
+                        }
+                        val onOpen = navigateAgent ?: onOpenTodo?.let { openTodo -> { openTodo(line.task.id) } }
                         if (compact) CompactDirectionTaskRow(line.task, line.open, line.guides, onToggle, onOpen)
                         else TaskRow(line.task, line.open, line.guides, onToggle, onOpen)
                     }

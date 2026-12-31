@@ -104,6 +104,7 @@ import persona.core.domain.tasks.todoAgentState
 import persona.core.domain.tasks.prerequisiteWait
 import persona.core.domain.tasks.receiptState
 import persona.core.domain.tasks.receiptTitle
+import persona.core.domain.tasks.reviewState
 import persona.core.domain.lines.ApiErrorInfo
 import persona.core.domain.tasks.TasksStore
 import persona.core.domain.tasks.SentToAgents
@@ -196,9 +197,68 @@ private fun since(iso: String?, now: Instant = Instant.now()): String? {
     }
 }
 
-/** A tap on a task anywhere in the conversation: its detail rises over it (iOS TaskDetailSheet), even before it has an agent. */
+/**
+ * Resolves the most urgent launchable active Agent session for [todo], excluding released, dismissed, blank, and
+ * failed-to-start bindings.
+ */
+internal fun launchableTaskAgentKey(
+    tasks: TasksStore,
+    todo: Todo,
+    sessions: List<Session>,
+    pending: List<Interaction> = emptyList(),
+): SessionKey? {
+    val launchable = todo.activeAgents.filter {
+        it.dismissedAt == null && it.startError.isNullOrBlank() && it.machineId.isNotBlank() && it.sessionId.isNotBlank()
+    }
+    if (launchable.isEmpty()) return null
+    val launchableTodo = if (launchable.size == todo.agents.size) todo else todo.copy(agents = launchable)
+    val candidates = tasks.agentsOf(launchableTodo, sessions).filter { it.startError.isNullOrBlank() }
+    return tasks.leadOfAgents(candidates, pending)?.key
+}
+
+internal fun launchableTaskAgentKey(host: AssistantTaskHost, todo: Todo): SessionKey? =
+    launchableTaskAgentKey(host.tasks, todo, host.sessions, host.pending)
+
+/**
+ * Resolves the most urgent active Agent session for [todo] that can be opened directly from a conversation (matching
+ * web `taskChatAgents` / `taskRoute`): excludes tasks awaiting personal owner verification (`user_check`) as well as
+ * released, dismissed, blank, or failed-to-start Agent bindings.
+ */
+internal fun openableTaskAgentKey(
+    tasks: TasksStore,
+    todo: Todo,
+    sessions: List<Session>,
+    pending: List<Interaction> = emptyList(),
+): SessionKey? =
+    if (todo.reviewState == "user_check") null else launchableTaskAgentKey(tasks, todo, sessions, pending)
+
+internal fun openableTaskAgentKey(host: AssistantTaskHost, todo: Todo): SessionKey? =
+    openableTaskAgentKey(host.tasks, todo, host.sessions, host.pending)
+
+/**
+ * A tap on a task anywhere in the conversation (matching web `taskRoute` / `openTask`): opens its most urgent active
+ * Agent session page directly when available and not awaiting personal owner verification (`user_check`); otherwise
+ * falls back to the task detail sheet (for personal verification, starting, failed start, or no active Agent).
+ */
 internal fun openTask(host: AssistantTaskHost, todo: Todo) {
-    host.sheet.value = TaskSheet.Task(todo.id)
+    val key = openableTaskAgentKey(host, todo)
+    if (key != null) {
+        openAgent(host, key)
+    } else {
+        host.sheet.value = TaskSheet.Task(todo.id)
+    }
+}
+
+/** Looks up [todoId] in [host]'s store and delegates to [openTask], falling back to the task detail sheet if absent. */
+internal fun openTask(host: AssistantTaskHost, todoId: String) {
+    val todo = host.tasks.todos.value.firstOrNull { it.id == todoId }
+    if (todo != null) openTask(host, todo) else host.sheet.value = TaskSheet.Task(todoId)
+}
+
+/** Opens an Agent session page directly from the conversation, closing any open task overlay sheet first. */
+internal fun openAgent(host: AssistantTaskHost, key: SessionKey) {
+    host.sheet.value = null
+    host.onOpen(key)
 }
 
 /** One of the host's lines in the conversation. */

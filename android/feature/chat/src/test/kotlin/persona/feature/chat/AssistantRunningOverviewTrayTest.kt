@@ -365,17 +365,17 @@ class AssistantRunningOverviewTrayTest {
         rule.waitForIdle()
         assertEquals(listOf(SessionKey("box", "worker-1")), openedAgents)
 
-        // Footer Open task button opens task details sheet
+        // Footer Open task button opens task details sheet (parent concern has no direct Agent)
         rule.onNodeWithTag("assistant-row-open-task-concern-1").performScrollTo().performClick()
         rule.waitForIdle()
         assertEquals(TaskSheet.Task("concern-1"), host.sheet.value)
         host.sheet.value = null
 
-        // Clicking subtask row opens that subtask's details sheet
+        // Clicking subtask row with an active Agent opens its Agent session directly without popping TaskSheet.Task
         rule.onNodeWithTag("assistant-row-step-step-active").performScrollTo().performClick()
         rule.waitForIdle()
-        assertEquals(TaskSheet.Task("step-active"), host.sheet.value)
-        host.sheet.value = null
+        assertEquals(null, host.sheet.value)
+        assertEquals(listOf(SessionKey("box", "worker-1"), SessionKey("box", "worker-1")), openedAgents)
 
         // Clicking parent row again collapses the disclosure
         rule.onNodeWithTag("assistant-progress-todo:concern-1").performScrollTo().performClick()
@@ -387,7 +387,10 @@ class AssistantRunningOverviewTrayTest {
         // Standalone agent row opens its chat directly
         rule.onNodeWithTag("assistant-agent-standalone-1").performScrollTo().performClick()
         rule.waitForIdle()
-        assertEquals(listOf(SessionKey("box", "worker-1"), SessionKey("box", "standalone-1")), openedAgents)
+        assertEquals(
+            listOf(SessionKey("box", "worker-1"), SessionKey("box", "worker-1"), SessionKey("box", "standalone-1")),
+            openedAgents,
+        )
 
         // Passive open-PR wait remains in the dedicated Parked tray
         rule.onNodeWithTag("assistant-entry-parked").performClick()
@@ -496,9 +499,11 @@ class AssistantRunningOverviewTrayTest {
             createdAt = nowIso,
             updatedAt = nowIso,
         )
+        val openedAgents = mutableListOf<SessionKey>()
         val host = hostFor(
             todos = listOf(limitedTask),
             sessions = listOf(limitedSession),
+            onOpen = { openedAgents += it },
             onRetry = { retried += it },
         )
         val store = AppStyleStore(rule.activity)
@@ -523,7 +528,8 @@ class AssistantRunningOverviewTrayTest {
 
         rule.onNodeWithText("Refactor parser", useUnmergedTree = true).performClick()
         rule.waitForIdle()
-        assertEquals(TaskSheet.Task("task-limit"), host.sheet.value)
+        assertEquals(null, host.sheet.value)
+        assertEquals(listOf(SessionKey("box", "worker-limit")), openedAgents)
     }
 
     @Test

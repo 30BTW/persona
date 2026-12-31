@@ -83,7 +83,11 @@ class SidebarConversationTreesTest {
         val pinnedHome = Direction(
             "pinned",
             counts = DirectionCounts(needsYou = 1),
-            tasks = listOf(DirectionTask("pinned-task", "Pinned delivery", agents = listOf(agent))),
+            tasks = listOf(
+                DirectionTask("pinned-task", "Pinned delivery", agents = listOf(agent)),
+                DirectionTask("pinned-planned", "Draft checklist", DirectionTaskState.Planned),
+                DirectionTask("pinned-review", "Verify rollout", DirectionTaskState.Review, agents = listOf(agent)),
+            ),
         )
         val conversation = Direction(
             "regular", running = true,
@@ -128,13 +132,43 @@ class SidebarConversationTreesTest {
         assertEquals(regular.key, openedChat)
 
         // Pinned direction still expands to its tasks and agents, keeping counts intact.
+        // Tapping a task row with an active Agent opens that Agent directly; tasks with no Agent or in Review open the task.
         compose.onNodeWithText("1 need you", useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription("To-dos of Pinned direction").performClick()
         compose.onNodeWithText("Pinned delivery").assertExists()
         compose.onNodeWithText("Pinned delivery").performClick()
-        assertEquals("pinned-task", openedTask)
+        assertEquals(agent.openKey, openedAgent)
+        assertNull(openedTask)
+        openedAgent = null
+
+        compose.onNodeWithText("Draft checklist").performClick()
+        assertEquals("pinned-planned", openedTask)
+        assertNull(openedAgent)
+        openedTask = null
+
+        compose.onNodeWithText("Verify rollout").performClick()
+        assertEquals("pinned-review", openedTask)
+        assertNull(openedAgent)
+        openedTask = null
+
         compose.onNodeWithContentDescription("Agents of Pinned delivery").performClick()
         compose.onNodeWithText("Research Agent").performClick()
         assertEquals(agent.openKey, openedAgent)
+    }
+
+    @Test fun primaryDirectionTaskAgentPicksMostUrgentLaunchableAgentAndSkipsReview() {
+        val idle = DirectionAgent("workstation", "idle-worker", title = "Idle", state = "idle")
+        val working = DirectionAgent("workstation", "work-worker", title = "Working", state = "working")
+        val waiting = DirectionAgent("workstation", "wait-worker", title = "Waiting", state = "needs_you")
+        val blank = DirectionAgent("", "", title = "Blank", state = "needs_you")
+
+        val multi = DirectionTask("t-multi", "Multi agent", DirectionTaskState.Working, listOf(blank, idle, working, waiting))
+        assertEquals(waiting.openKey, primaryDirectionTaskAgent(multi)?.openKey)
+
+        val review = DirectionTask("t-review", "Personal check", DirectionTaskState.Review, listOf(working))
+        assertNull(primaryDirectionTaskAgent(review))
+
+        val empty = DirectionTask("t-empty", "Planned work", DirectionTaskState.Planned)
+        assertNull(primaryDirectionTaskAgent(empty))
     }
 }

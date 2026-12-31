@@ -264,14 +264,15 @@ class AssistantRunningServerTrayTest {
         rule.onNodeWithTag("assistant-row-step-t-sub-a").assertIsDisplayed()
         rule.onNodeWithTag("assistant-row-step-t-sub-b").assertIsDisplayed()
 
-        // 6. Tapping a subtask row opens its task details; tapping its Agent button opens its Agent session directly.
+        // 6. Tapping a subtask row with an active Agent opens its Agent session directly; tapping another subtask's Agent button opens that Agent too.
         rule.onNodeWithTag("assistant-row-step-t-sub-a").performClick()
         rule.waitForIdle()
-        assertEquals(TaskSheet.Task("t-sub-a"), harness.host.sheet.value)
+        assertEquals(null, harness.host.sheet.value)
+        assertEquals(listOf(SessionKey("box", "w-a")), harness.openedAgents)
 
         rule.onNodeWithTag("assistant-row-step-agent-t-sub-b").performClick()
         rule.waitForIdle()
-        assertEquals(listOf(SessionKey("box", "w-b")), harness.openedAgents)
+        assertEquals(listOf(SessionKey("box", "w-a"), SessionKey("box", "w-b")), harness.openedAgents)
 
         // 7. Out-of-order assistant_tray event (lower rev=1 in same epoch) is ignored.
         runBlocking {

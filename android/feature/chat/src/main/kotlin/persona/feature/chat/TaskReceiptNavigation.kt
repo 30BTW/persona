@@ -22,13 +22,12 @@ internal fun TaskReceiptLook(todo: Todo, host: AssistantTaskHost) {
         if (host.sheet.value != TaskSheet.Task(todo.id)) {
             openTask(host, todo)
         } else {
-            // The durable binding remains navigable when the Agent is outside the session list or offline.
-            val target = host.tasks.lead(todo, host.sessions)?.key
+            // The durable binding remains navigable when the Agent is outside the session list or offline, excluding failed starts.
+            val target = launchableTaskAgentKey(host, todo)
             if (target == null) {
                 missing = true
             } else {
-                host.sheet.value = null
-                host.onOpen(target)
+                openAgent(host, target)
             }
         }
     }, kind = JButtonKind.Secondary, size = JButtonSize.Small)

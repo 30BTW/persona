@@ -150,8 +150,8 @@ internal fun AgentHandoffCard(handoff: AgentHandoff, host: AssistantTaskHost, mo
             } else {
                 val mid = handoff.machineId
                 val sid = handoff.sessionId
-                if (!mid.isNullOrBlank() && !sid.isNullOrBlank()) host.onOpen(SessionKey(mid, sid))
-                else handoff.todoId?.let { host.sheet.value = TaskSheet.Task(it) }
+                if (!mid.isNullOrBlank() && !sid.isNullOrBlank()) openAgent(host, SessionKey(mid, sid))
+                else handoff.todoId?.let { openTask(host, it) }
             }
         }
     }

@@ -2260,7 +2260,7 @@ private fun ChatPageActiveFooter(
                 val raw = GroupKeys.rawKey(interaction.sessionKey)
                 if (interaction.id in decisionIds) decisionState.show(decisionIds, interaction.id)
                 else ctx.pageRequests.taskTodos.value.firstOrNull { todo -> todo.activeAgents.any { it.key == raw } }
-                    ?.let { todo -> openTask(host, todo) } ?: run { host.sheet.value = TaskSheet.Agent(raw) }
+                    ?.let { todo -> openTask(host, todo) } ?: openAgent(host, raw)
             },
             onSend = actions.onSendTray,
             onPlan = { pageTrays.trayPlan.value = it },

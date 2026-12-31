@@ -948,6 +948,13 @@ private fun androidx.compose.foundation.lazy.LazyListScope.needsYouTrayItems(
                     val recheck = todo.supervision?.acceptanceRecheck
                     val parsed = todo.ask?.verdict?.let { trayVerdictText(it, readyToVerify) }
                     val subtitle = recheck?.let { acceptanceRecheckHeadline(it) } ?: parsed?.text ?: gate ?: row?.text.orEmpty()
+                    // Unrendered owner acceptance/acknowledgement asks (done/cannot) need the task detail sheet's
+                    // TaskOwnerDecision controls; other tasks route through openTask (Agent page first).
+                    val openReview: () -> Unit = if (todo.ask?.askedAt?.isNotBlank() == true) {
+                        { host.sheet.value = TaskSheet.Task(todo.id) }
+                    } else {
+                        { openTask(host, todo) }
+                    }
                     TrayDecisionRow(
                         todo.title,
                         subtitle,
@@ -955,8 +962,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.needsYouTrayItems(
                         "assistant-review-${row?.id ?: "todo:${todo.id}"}",
                         enabled,
                         verdictTone = parsed?.tone,
-                        onOpen = { openTask(host, todo) },
-                    ) { openTask(host, todo) }
+                        onOpen = openReview,
+                    ) { openReview() }
                 }
             }
         }

@@ -611,7 +611,7 @@ private fun TaskBoardSheet(host: AssistantTaskHost, onDismiss: () -> Unit) {
                     val asks = if (state == TaskState.NeedsYou) todo.waitingCard(lead, host.cards)?.askLine()?.text() else null
                     val supervisorLabel = if (todo.isSupervisorHandling(state, pendingCards)) stringResource(R.string.chat_tray_supervisor_handling) else null
                     JRow(todo.title, subtitle = boardSubtitle(todo, state, host, lead, asks, supervisorLabel).ifBlank { supervisorLabel ?: state.label.text() }, leading = { TaskMark(state) },
-                        onClick = { host.sheet.value = TaskSheet.Task(todo.id) },
+                        onClick = { openTask(host, todo) },
                         onLongClick = if (state.isRemovable) ({ removing = todo }) else null)
                 }
             }
@@ -619,7 +619,7 @@ private fun TaskBoardSheet(host: AssistantTaskHost, onDismiss: () -> Unit) {
                 JGroupItem(GroupPosition.of(tasks.size + index, count)) {
                     JRow(s.displayTitle, subtitle = agentSubtitle(s, host).ifBlank { stringResource(R.string.chat_task_detail_own_agent) },
                         leading = { JStatusDot(s.agentState.designStatus) },
-                        onClick = { host.sheet.value = TaskSheet.Agent(s.key) })
+                        onClick = { openAgent(host, s.key) })
                 }
             }
         }

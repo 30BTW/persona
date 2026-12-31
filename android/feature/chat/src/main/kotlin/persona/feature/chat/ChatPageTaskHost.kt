@@ -113,7 +113,14 @@ internal fun rememberChatPageTaskHost(
                     }
                     if (overlapTodoId != null) {
                         val action = persona.core.designsystem.FeedbackAction(res.getString(R.string.chat_tasks_open_task)) {
-                            taskSheet.value = TaskSheet.Task(overlapTodoId)
+                            val todo = store.todos.value.firstOrNull { it.id == overlapTodoId }
+                            val target = todo?.let { openableTaskAgentKey(store, it, hostSessions, hostPending) }
+                            if (target != null) {
+                                taskSheet.value = null
+                                currentOnOpenSession?.invoke(GroupKeys.key(target, namespace))
+                            } else {
+                                taskSheet.value = TaskSheet.Task(overlapTodoId)
+                            }
                         }
                         if (feedback?.notice(message, action, persona.core.designsystem.FeedbackStyle.Error) != true) {
                             currentOnNotice(message)
