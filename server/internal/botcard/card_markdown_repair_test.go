@@ -443,6 +443,174 @@ func TestProtectMarkdownURLsLongLabelClippedBeforeEscaping(t *testing.T) {
 	}
 }
 
+func TestProtectMarkdownURLsMultiURLSameLine(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "counterexample bare url with leading underscore before bare url with trailing underscore",
+			in:   "https://one.example/_b https://two.example/c_",
+			want: "[one.example/&#95;b](https://one.example/_b) [two.example/c&#95;](https://two.example/c_)",
+		},
+		{
+			name: "bare url with double underscore before bare url with trailing double underscore",
+			in:   "https://one.example/__b https://two.example/c__",
+			want: "[one.example/&#95;&#95;b](https://one.example/__b) [two.example/c&#95;&#95;](https://two.example/c__)",
+		},
+		{
+			name: "real outer italic underscore across two plain urls trims closing underscore",
+			in:   "_https://one.example/a https://two.example/b_",
+			want: "_https://one.example/a https://two.example/b_",
+		},
+		{
+			name: "real outer italic underscore across two protected urls trims closing underscore",
+			in:   "_https://one.example/a_x https://two.example/b_y_",
+			want: "_[one.example/a&#95;x](https://one.example/a_x) [two.example/b&#95;y](https://two.example/b_y)_",
+		},
+		{
+			name: "real outer double underscore across protected and plain urls trims closing double underscore",
+			in:   "__https://one.example/a_x https://two.example/b__",
+			want: "__[one.example/a&#95;x](https://one.example/a_x) https://two.example/b__",
+		},
+		{
+			name: "bare url with double asterisk before bare url with trailing double asterisk",
+			in:   "https://one.example/a**b https://two.example/c**",
+			want: "[one.example/a&#42;&#42;b](https://one.example/a**b) [two.example/c&#42;&#42;](https://two.example/c**)",
+		},
+		{
+			name: "bare url with double tilde before bare url with trailing double tilde",
+			in:   "https://one.example/a~~b https://two.example/c~~",
+			want: "[one.example/a&#126;&#126;b](https://one.example/a~~b) [two.example/c&#126;&#126;](https://two.example/c~~)",
+		},
+		{
+			name: "bare url with single asterisk before bare url with trailing single asterisk",
+			in:   "https://one.example/a*b https://two.example/c*",
+			want: "[one.example/a&#42;b](https://one.example/a*b) [two.example/c&#42;](https://two.example/c*)",
+		},
+		{
+			name: "real outer bold across two plain urls trims closing bold",
+			in:   "**https://one.example/a https://two.example/b**",
+			want: "**https://one.example/a https://two.example/b**",
+		},
+		{
+			name: "real outer bold across two protected urls trims closing bold",
+			in:   "**https://one.example/a_x https://two.example/b_y**",
+			want: "**[one.example/a&#95;x](https://one.example/a_x) [two.example/b&#95;y](https://two.example/b_y)**",
+		},
+		{
+			name: "real outer strikethrough across two plain urls trims closing strikethrough",
+			in:   "~~https://one.example/a https://two.example/b~~",
+			want: "~~https://one.example/a https://two.example/b~~",
+		},
+		{
+			name: "real outer strikethrough across two protected urls trims closing strikethrough",
+			in:   "~~https://one.example/a_x https://two.example/b_y~~",
+			want: "~~[one.example/a&#95;x](https://one.example/a_x) [two.example/b&#95;y](https://two.example/b_y)~~",
+		},
+		{
+			name: "real outer bold-italic across two protected urls trims closing triple asterisk",
+			in:   "***https://one.example/a_x https://two.example/b_y***",
+			want: "***[one.example/a&#95;x](https://one.example/a_x) [two.example/b&#95;y](https://two.example/b_y)***",
+		},
+		{
+			name: "escaped underscore before bare url does not strip trailing underscore",
+			in:   `\_https://two.example/c_`,
+			want: `\_[two.example/c&#95;](https://two.example/c_)`,
+		},
+		{
+			name: "escaped bold delimiter before bare url does not strip trailing double asterisk",
+			in:   `\**https://two.example/c**`,
+			want: `\**[two.example/c&#42;&#42;](https://two.example/c**)`,
+		},
+		{
+			name: "escaped single asterisk before bare url does not strip trailing asterisk",
+			in:   `\*https://two.example/c*`,
+			want: `\*[two.example/c&#42;](https://two.example/c*)`,
+		},
+		{
+			name: "escaped strikethrough delimiter before bare url does not strip trailing double tilde",
+			in:   `\~~https://two.example/c~~`,
+			want: `\~~[two.example/c&#126;&#126;](https://two.example/c~~)`,
+		},
+		{
+			name: "even backslash before underscore still trims closing underscore",
+			in:   `\\_https://two.example/c_`,
+			want: `\\_https://two.example/c_`,
+		},
+		{
+			name: "even backslash before double asterisk still trims closing double asterisk",
+			in:   `\\**https://two.example/c**`,
+			want: `\\**https://two.example/c**`,
+		},
+		{
+			name: "inline code underscore before bare url does not strip trailing underscore",
+			in:   "`_` https://two.example/c_",
+			want: "`_` [two.example/c&#95;](https://two.example/c_)",
+		},
+		{
+			name: "inline code double asterisk before bare url does not strip trailing double asterisk",
+			in:   "`**` https://two.example/c**",
+			want: "`**` [two.example/c&#42;&#42;](https://two.example/c**)",
+		},
+		{
+			name: "inline code double tilde before bare url does not strip trailing double tilde",
+			in:   "`~~` https://two.example/c~~",
+			want: "`~~` [two.example/c&#126;&#126;](https://two.example/c~~)",
+		},
+		{
+			name: "inline code single asterisk before bare url does not strip trailing asterisk",
+			in:   "`*` https://two.example/c*",
+			want: "`*` [two.example/c&#42;](https://two.example/c*)",
+		},
+		{
+			name: "explicit link containing double asterisk does not corrupt subsequent bare url",
+			in:   "[doc](https://one.example/a**b) https://two.example/c**",
+			want: "[doc](https://one.example/a**b) [two.example/c&#42;&#42;](https://two.example/c**)",
+		},
+		{
+			name: "explicit link containing double tilde does not corrupt subsequent bare url",
+			in:   "[doc](https://one.example/a~~b) https://two.example/c~~",
+			want: "[doc](https://one.example/a~~b) [two.example/c&#126;&#126;](https://two.example/c~~)",
+		},
+		{
+			name: "explicit link containing underscore does not corrupt subsequent bare url",
+			in:   "[doc](https://one.example/_b) https://two.example/c_",
+			want: "[doc](https://one.example/_b) [two.example/c&#95;](https://two.example/c_)",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := protectMarkdownURLs(tc.in)
+			if got != tc.want {
+				t.Fatalf("protectMarkdownURLs(%q)\ngot  %q\nwant %q", tc.in, got, tc.want)
+			}
+			if again := protectMarkdownURLs(got); again != got {
+				t.Fatalf("protectMarkdownURLs not idempotent:\nfirst  %q\nsecond %q", got, again)
+			}
+			if strings.Contains(got, "%5F") || strings.Contains(got, "%5f") || strings.Contains(got, "%7E") || strings.Contains(got, "%7e") {
+				t.Fatalf("RFC 3986 unreserved char was percent-encoded: %q", got)
+			}
+			if hasUnescapedExternalHTTPImage(got) {
+				t.Fatalf("protectMarkdownURLs fabricated an unescaped external HTTP image: %q", got)
+			}
+
+			c1 := CardMarkdown(tc.in)
+			if c2 := CardMarkdown(c1); c2 != c1 {
+				t.Fatalf("CardMarkdown not idempotent on %q:\nfirst  %q\nsecond %q", tc.in, c1, c2)
+			}
+			if strings.Contains(c1, "%5F") || strings.Contains(c1, "%5f") || strings.Contains(c1, "%7E") || strings.Contains(c1, "%7e") {
+				t.Fatalf("CardMarkdown percent-encoded RFC 3986 unreserved char: %q", c1)
+			}
+			if hasUnescapedExternalHTTPImage(c1) {
+				t.Fatalf("CardMarkdown fabricated an unescaped external HTTP image: %q", c1)
+			}
+		})
+	}
+}
+
 func TestCardMarkdownAndRenderAnswerIntegration(t *testing.T) {
 	in := strings.Join([]string{
 		"**结论：**已完成修复，见 https://example.com/docs/my_guide_(v2) 和 [维基](https://en.wikipedia.org/wiki/Go_(programming_language))。",

@@ -240,3 +240,115 @@ func TestLinkAddressEncodingInvariantsRapid(t *testing.T) {
 		}
 	})
 }
+
+func TestMultiURLSameLineIdempotenceRapid(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		count := rapid.IntRange(2, 4).Draw(t, "urlCount")
+		outerOpen := rapid.SampledFrom([]string{"", "_", "__", "*", "**", "***", "~~", "("}).Draw(t, "outerOpen")
+		outerClose := rapid.SampledFrom([]string{"", "_", "__", "*", "**", "***", "~~", ")"}).Draw(t, "outerClose")
+
+		inlineCode := rapid.SampledFrom([]string{
+			"`_`",
+			"`**`",
+			"`~~`",
+			"`*`",
+			"`https://code.example/_a**b~~c`",
+		}).Draw(t, "inlineCode")
+		inlinePos := rapid.IntRange(0, count).Draw(t, "inlinePos")
+
+		var parts []string
+		for i := 0; i < count; i++ {
+			if i == inlinePos {
+				parts = append(parts, inlineCode)
+			}
+			lead := rapid.SampledFrom([]string{
+				"", "_", "__", "*", "**", "***", "~~",
+				`\_`, `\__`, `\*`, `\**`, `\~~`, `\\_`, `\\**`, `\\~~`,
+				"!", `\!`, `\`, `\\`, "(", "see ",
+			}).Draw(t, "lead")
+			scheme := rapid.SampledFrom([]string{"https://", "http://"}).Draw(t, "scheme")
+			host := rapid.SampledFrom([]string{
+				"one.example",
+				"two.example",
+				"three.example",
+				"[::1]:8080",
+			}).Draw(t, "host")
+			path := rapid.SampledFrom([]string{
+				"/a",
+				"/_b",
+				"/__b",
+				"/c_",
+				"/c__",
+				"/a_b_",
+				"/a*b",
+				"/c*",
+				"/a**b",
+				"/c**",
+				"/a~~b",
+				"/c~~",
+				"/~u/a_b",
+				"/p_(1)",
+			}).Draw(t, "path")
+			trail := rapid.SampledFrom([]string{
+				"", "_", "__", "*", "**", "***", "~~",
+				".", ",", ";", ")", "]", "!",
+			}).Draw(t, "trail")
+
+			isExplicit := rapid.Bool().Draw(t, "isExplicit")
+			if isExplicit {
+				label := rapid.SampledFrom([]string{"doc", "a_b", "x*y", "s~~t"}).Draw(t, "label")
+				parts = append(parts, lead+"["+label+"]("+scheme+host+path+")"+trail)
+			} else {
+				parts = append(parts, lead+scheme+host+path+trail)
+			}
+		}
+		if inlinePos == count {
+			parts = append(parts, inlineCode)
+		}
+
+		sep := rapid.SampledFrom([]string{" ", "  ", ", ", "; ", " | "}).Draw(t, "sep")
+		line := outerOpen + strings.Join(parts, sep) + outerClose
+
+		fencedBlock := strings.Join([]string{
+			"```",
+			"https://one.example/_b https://two.example/c_",
+			"https://one.example/a**b https://two.example/c**",
+			"```",
+		}, "\n")
+		doc := line + "\n" + fencedBlock
+
+		p1 := protectMarkdownURLs(doc)
+		if p2 := protectMarkdownURLs(p1); p2 != p1 {
+			t.Fatalf("protectMarkdownURLs not idempotent:\ninput:\n%s\nfirst:\n%s\nsecond:\n%s", doc, p1, p2)
+		}
+		if !strings.Contains(p1, inlineCode) {
+			t.Fatalf("protectMarkdownURLs altered inline code span %q in:\n%s", inlineCode, p1)
+		}
+		if !strings.Contains(p1, fencedBlock) {
+			t.Fatalf("protectMarkdownURLs altered fenced code block in:\n%s", p1)
+		}
+		if strings.Contains(p1, "%5F") || strings.Contains(p1, "%5f") || strings.Contains(p1, "%7E") || strings.Contains(p1, "%7e") {
+			t.Fatalf("protectMarkdownURLs percent-encoded _ or ~:\n%s", p1)
+		}
+		if !hasUnescapedExternalHTTPImage(doc) && hasUnescapedExternalHTTPImage(p1) {
+			t.Fatalf("protectMarkdownURLs forged external image:\ninput:\n%s\noutput:\n%s", doc, p1)
+		}
+
+		c1 := CardMarkdown(doc)
+		if c2 := CardMarkdown(c1); c2 != c1 {
+			t.Fatalf("CardMarkdown not idempotent:\ninput:\n%s\nfirst:\n%s\nsecond:\n%s", doc, c1, c2)
+		}
+		if !strings.Contains(c1, inlineCode) {
+			t.Fatalf("CardMarkdown altered inline code span %q in:\n%s", inlineCode, c1)
+		}
+		if !strings.Contains(c1, fencedBlock) {
+			t.Fatalf("CardMarkdown altered fenced code block in:\n%s", c1)
+		}
+		if strings.Contains(c1, "%5F") || strings.Contains(c1, "%5f") || strings.Contains(c1, "%7E") || strings.Contains(c1, "%7e") {
+			t.Fatalf("CardMarkdown percent-encoded _ or ~:\n%s", c1)
+		}
+		if hasUnescapedExternalHTTPImage(c1) {
+			t.Fatalf("CardMarkdown left or forged external image:\ninput:\n%s\noutput:\n%s", doc, c1)
+		}
+	})
+}

@@ -1136,7 +1136,7 @@ func protectMarkdownURLsLine(line string) string {
 		if hasHTTPScheme(line[i:]) && !hasURLWordPrefix(line, i) {
 			rawEnd := scanRawBareURL(line, i)
 			raw := line[i:rawEnd]
-			trimmed := trimBareURL(raw, line[:i])
+			trimmed := trimBareURL(raw, string(out))
 			if trimmed != "" && validBareHTTPURL(trimmed) {
 				if needsBareURLProtection(trimmed) {
 					out = escapeBareURLPrefix(out)
@@ -1271,9 +1271,9 @@ func isBareURLStopRune(r rune) bool {
 // trimBareURL strips trailing prose punctuation, matching markdown emphasis wrappers, unmatched outer closing
 // brackets/parentheses, and trailing unmatched opening brackets from a bare URL candidate.
 func trimBareURL(u, prefix string) string {
-	remBold := strings.Count(prefix, "**")%2 == 1
+	remBold := hasOddDoubleDelim(prefix, '*')
 	remItalic := hasOddSingleStar(prefix)
-	remStrike := strings.Count(prefix, "~~")%2 == 1
+	remStrike := hasOddDoubleDelim(prefix, '~')
 	remUnderscores := openUnderscoreCount(prefix)
 	for {
 		t := strings.TrimRight(u, ".,;:!?'\"")
@@ -1354,6 +1354,31 @@ func openUnderscoreCount(prefix string) int {
 		i++
 	}
 	return open
+}
+
+// hasOddDoubleDelim reports whether prefix has an unmatched double-delimiter opener (such as `**` or `~~`)
+// in prose, skipping non-prose spans and backslash-escaped delimiters.
+func hasOddDoubleDelim(prefix string, delim byte) bool {
+	odd := false
+	for i := 0; i < len(prefix); {
+		if end, kind := nextNonProseSpan(prefix, i); kind != nonProseNone {
+			i = end
+			continue
+		}
+		if prefix[i] == delim && !escapedAt(prefix[:i]) {
+			j := i
+			for j < len(prefix) && prefix[j] == delim {
+				j++
+			}
+			if ((j-i)/2)%2 == 1 {
+				odd = !odd
+			}
+			i = j
+			continue
+		}
+		i++
+	}
+	return odd
 }
 
 // hasOddSingleStar reports whether prefix has an unmatched single-`*` emphasis opener
