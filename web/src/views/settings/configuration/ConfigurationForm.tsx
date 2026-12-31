@@ -275,7 +275,9 @@ function FieldRow({ ctl, s, field, badge, extra, foldDetails = false, hideDefaul
   const count = known?.kind === "text" && known.text.max_length !== undefined ? t("settings-configuration.count", { n: scalarLength(text), max: known.text.max_length }) : undefined;
   const invalid = !!known && value === undefined;
   const described = [field.description ? descId : undefined, count !== undefined ? countId : undefined, invalid ? invalidId : undefined].filter(Boolean).join(" ") || undefined;
-  const resettable = !!known && editable && !selectionDirty && !marks?.ownDefault && (value === undefined || !sameValue(value, known.default));
+  const resettable = !!known && editable && !selectionDirty && (
+    ctl.source.hasOverride?.(doc, field.id) ?? (!marks?.ownDefault && (value === undefined || !sameValue(value, known.default)))
+  );
 
   const details = field.details?.length || marks?.details ? (
     <>

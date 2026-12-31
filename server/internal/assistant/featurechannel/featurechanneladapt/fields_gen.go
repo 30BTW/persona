@@ -30,6 +30,7 @@ func managerFields() []managerField {
 		{name: "visual_answers_lane2b", feature: featurechannel.FeatureVisualAnswersLane2B()},
 		{name: "kb_topic_tree", feature: featurechannel.FeatureKBTopicTree()},
 		{name: "side_workspace", feature: featurechannel.FeatureSideWorkspace()},
+		{name: "extension_conversation", feature: featurechannel.FeatureExtensionConversation()},
 		{name: "selection_menu", feature: featurechannel.FeatureSelectionMenu()},
 		{name: "session_insights", feature: featurechannel.FeatureSessionInsights()},
 	}

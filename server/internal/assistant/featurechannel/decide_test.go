@@ -238,6 +238,19 @@ func TestRegistriesMadeFromOneShareNoEntry(t *testing.T) {
 	}
 }
 
+func TestExtensionConversationFollowsBetaUnlessOverridden(t *testing.T) {
+	f := fc.FeatureExtensionConversation()
+	for _, channel := range []fc.Channel{fc.ChannelStable(), fc.ChannelBeta(), fc.ChannelDev()} {
+		choices := fc.NewChoices(channel)
+		if fc.Decide(fc.RegistryAll(), choices).On(f) != (channel != fc.ChannelStable()) {
+			t.Errorf("unexpected discussion default on %v", channel)
+		}
+		if fc.Decide(fc.RegistryAll(), choices.WithOverride(f, fc.ToggleOff())).On(f) {
+			t.Errorf("lost explicit opt-out on %v", channel)
+		}
+	}
+}
+
 // The registered features, as spec/features.yaml stages them: with nothing chosen, a dev feature is never on in the
 // stable or beta channel, a beta one is on from beta, stable and deprecated ones always, and a removed one keeps its
 // graduated value.

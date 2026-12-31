@@ -5,7 +5,7 @@ import { channelChoice, localUILabChoice, type UILabId } from "./labs-catalog";
 import { MANAGER_HEADER, sameManager, shownManager } from "./manager-choice";
 import { getState, onHubEvent, patchAssistant } from "./store";
 import type { AssistantInfo } from "./types";
-import { subscribeLocalUILab, writeLocalUILab } from "./ui-lab-preferences";
+import { storesExplicitOff, subscribeLocalUILab, writeLocalUILab } from "./ui-lab-preferences";
 
 type Profile = Pick<AssistantInfo, "manager" | "settings_revision" | "features" | "feature_channel_changes" | UILabId>;
 
@@ -48,7 +48,9 @@ export function uiLabFormSource(manager: string | undefined, id: UILabId, field:
     const channel = raw === null && local === null && channelChoice(profile, id) === true;
     // `channel` is a plain boolean: a false channel decision must not shadow a default-on preference.
     const enabled = raw ?? local ?? (channel ? true : undefined) ?? defaultEnabled;
-    const revision = raw !== undefined ? `hub:${raw}${channel ? CHANNEL_ON : ""}` : String(id === "sidebar_keep_place" || id === "sidebar_derived_click_popover" ? local : enabled);
+    // A legacy choice can change in another tab while the shared field stays unset.
+    const fallback = raw === null && id === "extension_conversation" && local !== null ? `+local:${local}` : "";
+    const revision = raw !== undefined ? `hub:${raw}${channel ? CHANNEL_ON : fallback}` : String(storesExplicitOff(id) ? local : enabled);
     return render(enabled, revision, raw !== undefined);
   }
   const read = async (signal?: AbortSignal) => document(manager ? await api<Profile>("/assistant", { headers, signal }) : {});
@@ -67,26 +69,29 @@ export function uiLabFormSource(manager: string | undefined, id: UILabId, field:
       const owner = credentialOwner();
       const shared = update.revision.startsWith("hub:");
       const channel = update.revision.endsWith(CHANNEL_ON);
-      const stored = channel ? update.revision.slice(0, -CHANNEL_ON.length) : update.revision;
+      const [stored] = update.revision.split("+");
       const expected = stored === "hub:null" ? null : stored === "hub:true";
       const features = channel ? [{ id, stage: "beta" as const, effective: true, source: "channel" as const }] : undefined;
       // Recheck local-only forms in case the manager has upgraded since the read.
       const refused = checkUpdate(shared ? document({ manager, [id]: expected, features }) : await read(signal), update);
       if (refused) throw refused;
       const reset = update.reset?.includes(field);
-      const next = !reset && update.changes?.[field] === true;
+      const enabled = !reset && update.changes?.[field] === true;
       if (!shared) {
-        const clearOnReset = id === "sidebar_keep_place" || id === "sidebar_derived_click_popover";
-        const saved = reset && clearOnReset ? writeLocalUILab(id, null) : writeLocal(next);
+        const saved = reset && storesExplicitOff(id) ? writeLocalUILab(id, null) : writeLocal(enabled);
         if (saved === false) throw new ConfigurationError("storage_failed", t("settings-labs.save_failed"));
         return document({ manager });
       }
       if (!manager) throw new ConfigurationError("configuration_unavailable");
+      const next = reset && id === "extension_conversation" ? null : enabled;
       try {
         const profile = await api<Profile>("/assistant", {
           method: "PUT", headers, signal, json: { [id]: next, expected_ui_labs: { [id]: expected } },
         });
         if (profile[id] !== next) throw new ConfigurationError("configuration_unavailable");
+        // Clear the legacy choice only after the manager accepted the reset.
+        if (next === null && !signal?.aborted && owner === credentialOwner() && localUILabChoice(id) !== null
+          && !writeLocalUILab(id, null)) throw new ConfigurationError("storage_failed", t("settings-labs.save_failed"));
         const result = document(profile);
         if (!signal?.aborted && owner === credentialOwner() && sameManager(manager, shownManager()) && sameManager(manager, getState().assistant?.manager)) {
           patchAssistant({

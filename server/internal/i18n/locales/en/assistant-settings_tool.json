@@ -636,6 +636,7 @@
   "labs.health_main_chat": "Ongoing Health conversation",
   "labs.main_context_menu": "Group main chat context controls under Context",
   "labs.kb_topic_tree": "Topics inside topics on the knowledge map",
+  "labs.extension_conversation": "Discussions on extension pages",
   "labs.side_workspace": "Right-hand workspace",
   "labs.session_insights": "Refined chat status line & session insights",
   "labs.selection_menu": "Menu for selected words",

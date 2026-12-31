@@ -447,7 +447,7 @@ function LabCards({
     kb_topic_tree: form(kbTopicTreeLabsSource(manager), { fieldBadge: badge("kb_topic_tree", "topic_tree") }),
     code_projects: form(codeProjectsLabsSource(manager), { fieldBadge: badge("code_projects", "enabled") }),
     verify_drawer: anchored("verify-drawer-lab", form(verifyDrawerLabsSource(manager), { fieldBadge: badge("verify_drawer", "enabled") })),
-    extension_conversation: discussions && form(extensionConversationSource),
+    extension_conversation: discussions && form(extensionConversationSource(manager), { fieldBadge: badge("extension_conversation") }),
     side_workspace: anchored("side-workspace-lab", form(workspaceLabsSource(manager), { fieldBadge: badge("side_workspace", "enabled") })),
     review_report: anchored("review-report-lab", form(reviewReportLabsSource(manager), { fieldBadge: badge("review_report") })),
     session_insights: anchored("session-insights-lab", form(sessionInsightsLabsSource(manager), { fieldBadge: badge("session_insights") })),

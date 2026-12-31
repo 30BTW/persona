@@ -35,6 +35,8 @@ type UILabs struct {
 	SideWorkspace     LabChoice `json:"side_workspace"`
 	SessionInsights   LabChoice `json:"session_insights"`
 	SelectionMenu     LabChoice `json:"selection_menu"`
+	// ExtensionConversation controls the discussion entry on supported extension pages.
+	ExtensionConversation LabChoice `json:"extension_conversation"`
 	// HideLeaderViewBar hides the pinned Focused/Full log switch bar in direction (leader) conversations while
 	// keeping the default Focused view and the inline fold summary rows (#33228).
 	HideLeaderViewBar LabChoice `json:"hide_leader_view_bar"`

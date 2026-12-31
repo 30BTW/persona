@@ -7,7 +7,7 @@ export const UI_LABS = [
   "main_tray_exclude_directions",
   "verify_drawer", "review_report", "sidebar_keep_place", "code_projects",
   "sidebar_derived_click_popover",
-  "kb_topic_tree", "side_workspace", "session_insights", "selection_menu",
+  "kb_topic_tree", "side_workspace", "extension_conversation", "session_insights", "selection_menu",
 ] as const;
 // The Health trial is shown inside Labs without a startup badge.
 export type UILabId = (typeof UI_LABS)[number] | "health_main_chat";

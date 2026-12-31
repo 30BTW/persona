@@ -3,10 +3,13 @@ import { channelChoice, localUILabChoice, uiLabStorageKey as key, type UILabId }
 import { sameManager, shownManager } from "./manager-choice";
 import { getState, subscribe, useStore } from "./store";
 
+// An opt-out survives a change of channel or default. Only Reset removes it.
+export function storesExplicitOff(id: UILabId) {
+  return id === "sidebar_keep_place" || id === "sidebar_derived_click_popover" || id === "extension_conversation";
+}
+
 export function writeLocalUILab(id: UILabId, enabled: boolean | null) {
-  // The sidebar trials store an explicit opt-out separately from a reset: their unset default is on.
-  const explicitOff = id === "sidebar_keep_place" || id === "sidebar_derived_click_popover";
-  const value = enabled ? "1" : explicitOff && enabled === false ? "0" : null;
+  const value = enabled ? "1" : storesExplicitOff(id) && enabled === false ? "0" : null;
   try {
     if (value === null) localStorage.removeItem(key(id));
     else localStorage.setItem(key(id), value);
@@ -36,7 +39,7 @@ export function useUILab(id: UILabId, manager?: string) {
   const channel = useStore(({ assistant }) => sameManager(assistant?.manager, manager) ? channelChoice(assistant, id) : undefined);
   const subscribe = useCallback((changed: () => void) => subscribeLocalUILab(id, changed), [id]);
   const local = useSyncExternalStore(subscribe, () => localUILabChoice(id), () => null);
-  return saved ?? local ?? channel ?? false;
+  return saved ?? local ?? (saved === null ? channel : undefined) ?? false;
 }
 
 // Some features read their preference outside React, including sidebar navigation.

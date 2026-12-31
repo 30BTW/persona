@@ -1906,6 +1906,7 @@ export interface AssistantInfo extends TodoReadMetadata {
   code_projects?: UILabChoice;
   kb_topic_tree?: UILabChoice;
   side_workspace?: UILabChoice;
+  extension_conversation?: UILabChoice;
   session_insights?: UILabChoice;
   selection_menu?: UILabChoice;
   /** Hide the pinned Focused/Full log switch bar in direction conversations (#33228); null until a choice is saved. */

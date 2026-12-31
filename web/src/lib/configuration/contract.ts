@@ -167,6 +167,8 @@ export class ConfigurationError extends Error {
  */
 export interface ConfigurationSource {
   readonly key: string;
+  /** Some explicit choices match today's default but must still be resettable. */
+  hasOverride?(doc: ConfigurationDocument, field: string): boolean;
   read(signal?: AbortSignal): Promise<unknown>;
   update(update: ConfigurationUpdate, signal?: AbortSignal): Promise<unknown>;
   subscribe?(onChange: () => void): () => void;

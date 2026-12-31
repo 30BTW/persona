@@ -26,6 +26,40 @@ func TestLabsSharedChoices(t *testing.T) {
 	}
 }
 
+func TestExtensionConversationResetFollowsChannel(t *testing.T) {
+	s, _, _ := newLabsService(t, false)
+	for _, step := range []struct {
+		body, raw string
+		on        bool
+	}{
+		{"", "null", false},
+		{`{"feature_channel":"beta"}`, "null", true},
+		{`{"extension_conversation":false,"expected_ui_labs":{"extension_conversation":null}}`, "false", false},
+		{`{"feature_channel":"dev"}`, "false", false},
+		{`{"extension_conversation":null,"expected_ui_labs":{"extension_conversation":false}}`, "null", true},
+		{`{"feature_channel":"stable"}`, "null", false},
+	} {
+		if step.body != "" {
+			w := labsProfileRequest(t, s, http.MethodPut, assistantwire.AssistantID, "full", step.body)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s: %d %s", step.body, w.Code, w.Body)
+			}
+		}
+		w := labsProfileRequest(t, s, http.MethodGet, assistantwire.AssistantID, "full", "")
+		var view struct {
+			assistantwire.FeatureChannels
+			Raw json.RawMessage `json:"extension_conversation"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+			t.Fatal(err)
+		}
+		idx := slices.IndexFunc(view.Features, func(d assistantwire.FeatureDecision) bool { return d.Feature == "extension_conversation" })
+		if string(view.Raw) != step.raw || idx < 0 || view.Features[idx].Effective != step.on {
+			t.Fatalf("after %q: want stored %s, effective %t, got %s", step.body, step.raw, step.on, w.Body)
+		}
+	}
+}
+
 func TestLabsProfileOptionalValuesAndConflict(t *testing.T) {
 	s, hub, _ := newLabsService(t, false)
 	request := func(method, role, manager, body string, status int) map[string]json.RawMessage {

@@ -376,6 +376,7 @@
   "session_insights": true,
   "settings_v2": true,
   "side_workspace": true,
+  "extension_conversation": true,
   "sidebar_derived_click_popover": true,
   "sidebar_derived_nav": true,
   "sidebar_keep_place": true,

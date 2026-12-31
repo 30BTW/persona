@@ -57,10 +57,14 @@ export function ExtensionNavPage({ extension, ui, state, onToggleSidebar }: { ex
           </Suspense>
         )}
       >
-        {({
-          active, slotManager, place, isSubpage, goBack, owned, pages, name, title, discussionPlacement, conversationBindingReady,
-          discussionOpen, handleClose, sidePanel, panelOpen, setN, keptByPersona, closeLabel, openLabel, redrawLabel,
-        }, content) => {
+        {(header, content) => {
+          const {
+            active, slotManager, place, isSubpage, goBack, owned, pages, name, title, discussionOpen, handleClose,
+            sidePanel, panelOpen, setN, keptByPersona, closeLabel, openLabel, redrawLabel,
+          } = header;
+          const discussionPlacement = header.discussionPlacement;
+          const conversationBindingReady = header.conversationBindingReady;
+          const showDiscussionClose = discussionPlacement === "pinned" && conversationBindingReady && discussionOpen;
           const heading = <h1 className="min-w-0 truncate text-[14px] font-semibold text-ink">{title}</h1>;
           return (
             <div className="flex h-full flex-col">
@@ -86,7 +90,7 @@ export function ExtensionNavPage({ extension, ui, state, onToggleSidebar }: { ex
                 )}
                 {name && <span className="hidden min-w-0 truncate text-label text-ink-3 sm:inline">{name}</span>}
                 <span className="flex-1" />
-                {discussionPlacement === "pinned" && conversationBindingReady && discussionOpen && (
+                {showDiscussionClose && (
                   <IconButton
                     data-ui-placement={extensionConversationPlacement.id}
                     icon="chat"

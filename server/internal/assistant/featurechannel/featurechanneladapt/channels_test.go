@@ -45,6 +45,21 @@ func TestChannelsListsTheFeaturesTheManagerDecides(t *testing.T) {
 	}
 }
 
+func TestExtensionConversationChoiceAndChannel(t *testing.T) {
+	for _, channel := range []string{"stable", "beta", "dev"} {
+		r := Record{FeatureChannel: channel}
+		for choice, want := range map[assistantwire.LabChoice]bool{
+			assistantwire.LabUnset: channel != "stable", assistantwire.LabOff: false, assistantwire.LabOn: true,
+		} {
+			labs := assistantwire.UILabs{ExtensionConversation: choice}
+			d := decision(t, Channels(labs, r, true), "extension_conversation")
+			if d.Stage != "beta" || d.Effective != want || (d.Source == "override") != (choice != assistantwire.LabUnset) {
+				t.Errorf("%s choice %v: %+v", channel, choice, d)
+			}
+		}
+	}
+}
+
 // On beta, every beta feature the owner did not choose is on; an explicit choice still wins, and dev features stay
 // off.
 func TestBetaTurnsOnTheBetaFeaturesTheOwnerDidNotChoose(t *testing.T) {

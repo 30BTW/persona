@@ -32,6 +32,7 @@ var uiLabFields = []*uiLabField{
 	{"hide_leader_view_bar", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.HideLeaderViewBar }}, {"sidebar_derived_click_popover", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.SidebarDerivedClickPopover }},
 	{"kb_topic_tree", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.KBTopicTree }},
 	{"side_workspace", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.SideWorkspace }},
+	{"extension_conversation", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.ExtensionConversation }},
 	{"session_insights", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.SessionInsights }},
 	{"selection_menu", func(v *assistantwire.UILabs) *assistantwire.LabChoice { return &v.SelectionMenu }},
 }

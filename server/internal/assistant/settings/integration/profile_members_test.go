@@ -38,7 +38,7 @@ func TestProfileKeepsEveryStoredMember(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	always := []string{"cache_keepalive_cloud_code", "code_projects", "conversation_groups", "conversation_tag_filters",
+	always := []string{"cache_keepalive_cloud_code", "code_projects", "conversation_groups", "conversation_tag_filters", "extension_conversation",
 		"focused_directions", "health_main_chat", "hide_leader_view_bar", "kb_topic_tree", "launcher", "machine_id",
 		"main_context_menu", "main_tray_exclude_directions", "owner_reply_approval_phrases", "review_report", "rpg_role_icons", "selection_menu",
 		"session_insights", "side_workspace", "sidebar_derived_click_popover", "sidebar_keep_place", "task_detail_tabs",

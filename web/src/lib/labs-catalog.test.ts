@@ -23,7 +23,7 @@ describe("the Labs catalog", () => {
   it("offers supported experiments and ignores retired flags even when false", () => {
     expect(visibleLabs({})).toEqual([TERMINAL_LOCAL_OUTPUT_LABS_ID]);
     const profile = { focused_directions: null, task_detail_tabs: null, rpg_role_icons: null, main_context_menu: null, main_tray_exclude_directions: null, hide_leader_view_bar: null, todos_v2: false, tasks_kernel: false, integrations_v2: false, timeline_highlights: false, switch_reference_handoff: false, collaboration_roles: false, workspace_checkpoint_rewind: false, worktree_build_cache: false, agents_highlights: false, settings_v2: false,
-      verify_drawer: true, review_report: false, sidebar_keep_place: null, code_projects: false, sidebar_derived_click_popover: null, kb_topic_tree: null, side_workspace: null, session_insights: null, selection_menu: null };
+      verify_drawer: true, review_report: false, sidebar_keep_place: null, code_projects: false, sidebar_derived_click_popover: null, kb_topic_tree: null, side_workspace: null, extension_conversation: null, session_insights: null, selection_menu: null };
     expect(visibleLabs(profile)).toEqual(LABS_CATALOG);
     expect(visibleLabs(profile)).not.toContain("collaboration_roles");
     expect(visibleLabs(profile)).toContain(COLLABORATION_WORKSPACE_LABS_ID);
@@ -34,6 +34,13 @@ describe("the Labs catalog", () => {
     expect(unseenLabs(profile, defaults, [])).toEqual(LABS_CATALOG.filter((id) => id !== "verify_drawer"));
     const retiredOnly = { todos_v2: false, tasks_kernel: false, settings_v2: false, timeline_highlights: true };
     expect(unseenLabs(retiredOnly, defaults, [TERMINAL_LOCAL_OUTPUT_LABS_ID])).toEqual([]);
+  });
+
+  it("registers discussion once and distinguishes an old manager from an unset choice", () => {
+    expect(UI_LABS.filter((id) => id === "extension_conversation")).toHaveLength(1);
+    expect(visibleLabs({})).not.toContain("extension_conversation");
+    expect(visibleLabs({ extension_conversation: null })).toContain("extension_conversation");
+    expect(visibleLabs({ extension_conversation: false })).toContain("extension_conversation");
   });
 
   it("offers the combined card when any of its three switches is known", () => {

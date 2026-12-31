@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { kbTopicTreeLabsSource } from "./labs-kb-topic-tree";
+import { extensionConversationSource } from "./labs-extension-conversation";
 import { workspaceLabsSource } from "./labs-workspace";
 import { sessionInsightsLabsSource } from "./labs-session-insights";
 import { selectionMenuLabsSource } from "./labs-selection-menu";
@@ -33,6 +34,7 @@ const labs = [
   ["code_projects", "enabled", codeProjectsLabsSource],
   ["kb_topic_tree", "topic_tree", kbTopicTreeLabsSource],
   ["side_workspace", "enabled", workspaceLabsSource],
+  ["extension_conversation", "extension_conversation", extensionConversationSource],
   ["session_insights", "session_insights", sessionInsightsLabsSource],
   ["selection_menu", "enabled", selectionMenuLabsSource],
 ] as const;
@@ -75,10 +77,11 @@ it.each(labs)("saves an unset %s and honors explicit opt-out", async (id, field,
   expect(saved.values[field]).toBe(true);
   expect(localStorage.length).toBe(0);
   localStorage.setItem(uiLabStorageKey(id), "1");
-  request.mockResolvedValueOnce({ manager, [id]: false });
+  const reset = id === "extension_conversation" ? null : false;
+  request.mockResolvedValueOnce({ manager, [id]: reset });
   expect(parseDocument(await source.update({ ...saved, reset: [field] })).doc.values[field]).toBe(false);
   expect(request).toHaveBeenLastCalledWith("/assistant", expect.objectContaining({
-    json: { [id]: false, expected_ui_labs: { [id]: true } },
+    json: { [id]: reset, expected_ui_labs: { [id]: true } },
   }));
 });
 
@@ -108,4 +111,71 @@ it.each(labs)("preserves a local opt-in for %s only until the hub saves a choice
     json: { [id]: false, expected_ui_labs: { [id]: null } },
   }));
   expect(localStorage.getItem(uiLabStorageKey(id))).toBe("1");
+});
+
+const discussion = "extension_conversation";
+const key = uiLabStorageKey(discussion);
+
+it.each(["stable", "beta", "dev"])("resets discussion to the %s channel after an explicit opt-out", async (channel) => {
+  const source = extensionConversationSource(manager);
+  const effective = channel !== "stable";
+  const view = { manager, feature_channel: channel, [discussion]: null, features: [
+    { id: discussion, stage: "beta", effective, source: "channel" },
+  ] };
+  const request = vi.mocked(api).mockResolvedValue(view);
+  const doc = parseDocument(await source.read()).doc;
+  expect(doc.values[discussion]).toBe(effective);
+  expect(source.hasOverride(doc)).toBe(false);
+  request.mockResolvedValueOnce({ ...view, [discussion]: false });
+  const off = parseDocument(await source.update({ ...doc, changes: { [discussion]: false } })).doc;
+  expect(off.values[discussion]).toBe(false);
+  expect(source.hasOverride(off)).toBe(true);
+  expect(request).toHaveBeenLastCalledWith("/assistant", expect.objectContaining({
+    json: { [discussion]: false, expected_ui_labs: { [discussion]: null } },
+  }));
+  localStorage.setItem(key, effective ? "0" : "1");
+  const reset = parseDocument(await source.update({ ...off, reset: [discussion] })).doc;
+  expect(request).toHaveBeenLastCalledWith("/assistant", expect.objectContaining({
+    json: { [discussion]: null, expected_ui_labs: { [discussion]: false } },
+  }));
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(reset.values[discussion]).toBe(effective);
+  expect(source.hasOverride(reset)).toBe(false);
+});
+
+it("keeps a browser opt-out across a manager upgrade until Reset", async () => {
+  const source = extensionConversationSource(manager);
+  const request = vi.mocked(api).mockResolvedValue({ manager });
+  localStorage.setItem(key, "1");
+  const doc = parseDocument(await source.read()).doc;
+  const off = parseDocument(await source.update({ ...doc, changes: { [discussion]: false } })).doc;
+  expect(off.values[discussion]).toBe(false);
+  expect(localStorage.getItem(key)).toBe("0");
+  expect(source.hasOverride(off)).toBe(true);
+  await source.update({ ...off, reset: [discussion] });
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(request.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  localStorage.setItem(key, "0");
+  request.mockResolvedValue({ manager, [discussion]: null, features: [{ id: discussion, effective: true }] });
+  const upgraded = parseDocument(await source.read()).doc;
+  expect(upgraded.values[discussion]).toBe(false);
+  request.mockRejectedValueOnce(new Error("unavailable"));
+  await expect(source.update({ ...upgraded, reset: [discussion] })).rejects.toThrow();
+  expect(localStorage.getItem(key)).toBe("0");
+  expect(parseDocument(await source.update({ ...upgraded, reset: [discussion] })).doc.values[discussion]).toBe(true);
+  expect(localStorage.getItem(key)).toBeNull();
+});
+
+it("refreshes a shared discussion form when another tab changes the local fallback", async () => {
+  const source = extensionConversationSource(manager);
+  const request = vi.mocked(api).mockResolvedValue({ manager, [discussion]: null });
+  const initial = parseDocument(await source.read()).doc;
+  localStorage.setItem(key, "1");
+  const on = parseDocument(await source.read()).doc;
+  expect(on.revision).not.toBe(initial.revision);
+  expect(on.values[discussion]).toBe(true);
+  localStorage.setItem(key, "0");
+  await expect(source.update({ ...on, reset: [discussion] })).rejects.toMatchObject({ code: "configuration_conflict" });
+  expect(request.mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+  expect(localStorage.getItem(key)).toBe("0");
 });

@@ -159,6 +159,12 @@ func FeatureSideWorkspace() Feature {
 	return Feature{feature: "side_workspace"}
 }
 
+// FeatureExtensionConversation is extension_conversation: Discuss selected content beside a supported extension
+// page.
+func FeatureExtensionConversation() Feature {
+	return Feature{feature: "extension_conversation"}
+}
+
 // FeatureSelectionMenu is selection_menu: A Persona menu on right-clicking selected words in a chat.
 func FeatureSelectionMenu() Feature {
 	return Feature{feature: "selection_menu"}
@@ -277,6 +283,7 @@ func RegistryAll() Registry {
 		NewEntry(FeatureGraphNarrow(), StageBeta()),
 		NewEntry(FeatureKBTopicTree(), StageBeta()),
 		NewEntry(FeatureSideWorkspace(), StageBeta()),
+		NewEntry(FeatureExtensionConversation(), StageBeta()),
 		NewEntry(FeatureSelectionMenu(), StageBeta()),
 		NewEntry(FeatureSessionInsights(), StageBeta()),
 		NewEntry(FeatureStagedNewAgent(), StageRemoved(ToggleOn())),

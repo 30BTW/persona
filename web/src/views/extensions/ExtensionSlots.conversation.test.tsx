@@ -2,12 +2,13 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import { extensionConversationPlacement, setDiscussionEnabled } from "../../lib/extension-conversation-placement";
+import { extensionConversationPlacement, useDiscussionPlacement } from "../../lib/extension-conversation-placement";
 import { extensionConversationSource } from "../../lib/labs-extension-conversation";
 import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { knownPlace, refreshExtensionPlaces } from "../../lib/extension-slots";
 import { closePanel, getPanel, useSidePanelHost } from "../../lib/panel";
-import { getState } from "../../lib/store";
+import { writeLocalUILab } from "../../lib/ui-lab-preferences";
+import { getState, patchAssistant } from "../../lib/store";
 import { SidePanel } from "../shell/overlays/SidePanel";
 import { ExtensionNavPage } from "./ExtensionSlots";
 
@@ -31,12 +32,15 @@ vi.mock("../../lib/store", async (original) => ({
 
 const place = { id: "library", placement: "nav_page", extension: "example", title: "Library" };
 const features = getState().features;
+const assistant = getState().assistant;
+const setDiscussionEnabled = (enabled: boolean | null) => writeLocalUILab("extension_conversation", enabled);
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 afterEach(() => {
   act(() => closePanel());
   getState().features = features;
-  setDiscussionEnabled(false);
+  getState().assistant = assistant;
+  setDiscussionEnabled(null);
   resetManagerChoice();
   vi.unstubAllGlobals();
 });
@@ -87,8 +91,8 @@ it("opts in from Labs, keeps the page across split and modal layouts, and releas
     expect(getPanel()).toBeNull();
     expect(header()).toBeNull();
     await act(async () => {
-      await extensionConversationSource.update({
-        id: "extension-conversation", revision: "false", schema_version: 1, changes: { extension_conversation: true },
+      await extensionConversationSource().update({
+        id: "extension-conversation", revision: "null", schema_version: 1, changes: { extension_conversation: true },
       });
     });
     await act(async () => { await vi.dynamicImportSettled(); });
@@ -116,6 +120,68 @@ it("opts in from Labs, keeps the page across split and modal layouts, and releas
     expect(getPanel()).toBeNull();
     expect(header()).toBeNull();
     expect(draws.at(-1)).toBeUndefined();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+}, 30_000);
+
+function Placement() {
+  return <output>{useDiscussionPlacement()}</output>;
+}
+
+it.each(["beta", "dev"] as const)("opens only on request on %s and retires the panel on opt-out or return to stable", async (channel) => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const id = "extension_conversation";
+  const decision = { id, stage: "beta", effective: true, source: "channel" } as const;
+  setRosterDefault("work");
+  Object.assign(getState(), {
+    features: ["extension_ui_slots", "extension_ui_conversation_v1"],
+    assistant: { manager: "work", machine_id: "m", conversations: [], [id]: null, feature_channel: channel, features: [decision] },
+  });
+  history.replaceState({}, "", "/extension/example/library");
+  vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    if (path.startsWith("/api/v1/extensions/-/ui?")) return Response.json({ ui: [place] });
+    if (path.endsWith("/conversation/resolve")) return Response.json({ status: "unbound", revision: 0, start_available: true });
+    if (!path.endsWith("/ui/library")) return Response.json({});
+    const { action, context } = JSON.parse(String(init.body));
+    if (action) return Response.json({ conversation: { scope: "list", object_ref: "obj_aaaa" } });
+    const items = context.conversation_presentations ? [{ type: "button", title: "Discuss", action: { id: "discuss" } }] : [];
+    return Response.json({ view: { sections: [{ items }] } });
+  });
+  const entry = () => [...host.querySelectorAll("main button")].find((button) => button.textContent === "Discuss") as HTMLButtonElement;
+  const placement = () => host.querySelector("output")?.textContent;
+  try {
+    await act(async () => {
+      refreshExtensionPlaces();
+      root.render(<><Placement /><Host narrow={channel === "dev"} /></>);
+    });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(placement()).toBe("pinned");
+    expect(getPanel()).toBeNull();
+    expect(host.querySelector('[role="separator"],[role="dialog"]')).toBeNull();
+    await act(async () => entry().click());
+    await act(async () => { await vi.dynamicImportSettled(); });
+    expect(getPanel()?.kind).toBe("extension-conversation");
+    await act(async () => patchAssistant({ [id]: false }));
+    expect(placement()).toBe("hidden");
+    expect(entry()).toBeUndefined();
+    expect(getPanel()).toBeNull();
+    expect(host.querySelector("textarea")).toBeNull();
+    await act(async () => patchAssistant({ [id]: null }));
+    await act(async () => entry().click());
+    expect(getPanel()?.kind).toBe("extension-conversation");
+    await act(async () => patchAssistant({ feature_channel: "stable", features: [{ ...decision, effective: false }] }));
+    expect(placement()).toBe("hidden");
+    expect(entry()).toBeUndefined();
+    expect(getPanel()).toBeNull();
+    await act(async () => { setDiscussionEnabled(true); });
+    expect(placement()).toBe("pinned");
+    await act(async () => patchAssistant({ [id]: false }));
+    expect(placement()).toBe("hidden");
   } finally {
     act(() => root.unmount());
     host.remove();

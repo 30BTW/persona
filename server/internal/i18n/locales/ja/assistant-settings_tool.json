@@ -636,6 +636,7 @@
   "labs.health_main_chat": "ヘルスケアの継続チャット",
   "labs.main_context_menu": "メインチャットメニューでコンテキスト操作を「コンテキスト」にまとめる",
   "labs.kb_topic_tree": "ナレッジマップでトピックを入れ子にする",
+  "labs.extension_conversation": "拡張機能のページでの会話",
   "labs.side_workspace": "右側のワークスペース",
   "labs.session_insights": "新しいチャットステータス行とセッションインサイト",
   "labs.selection_menu": "選択したテキストの右クリックメニュー",
