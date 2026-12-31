@@ -736,6 +736,12 @@ func collectInputMeta(in schema.DailyInput) []string {
 	return out
 }
 
+// ArchivedMetadataMatchesPrivacy checks the extraction-time metadata snapshot
+// recorded on an archived RawEntry against the active privacy lists.
+func ArchivedMetadataMatchesPrivacy(archived RawEntry, pf InputPrivacy) bool {
+	return archivedMetadataMatchesPrivacy(archived, pf)
+}
+
 // archivedMetadataMatchesPrivacy checks the extraction-time metadata snapshot
 // recorded on an archived RawEntry against the active privacy lists.
 func archivedMetadataMatchesPrivacy(archived RawEntry, pf InputPrivacy) bool {

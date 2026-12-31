@@ -57,11 +57,18 @@ func TestNoDirectLazyEvidenceAccess(t *testing.T) {
 		},
 		// Offline history purge CLI opens stores with LazyEvidence=false.
 		"history_cli.go": {
+			"filterReplayProjectionForPrivacyAndForget": "filters freshly projected replay entries before store lookup or insertion",
 			"runHistoryPurge": "offline history purge CLI operates on eagerly loaded entries",
+		},
+		"internal/history/replay.go": {
+			"ReplayArchiveMonth":          "verifies citations on freshly projected replay entries before store insertion",
+			"collectVerifiedQuoteDigests": "hashes freshly projected evidence quotes before archive append",
+			"EntryCitationsVerified":      "verifies citations on freshly projected replay entries before store insertion",
+			"FilterVerifiedReplayEntries": "filters freshly projected replay entries before store insertion",
 		},
 		// History commit stages freshly synthesized entries before they enter State.
 		"history_wiring.go": {
-			"CommitHistoryUnit": "validates freshly produced history entries prior to store insertion",
+			"planHistoryUnitCommit": "validates freshly produced history entries prior to store insertion",
 		},
 		// Memory profiler intentionally measures resident in-memory Evidence slice sizes and runs offline simulation.
 		"memprof.go": {

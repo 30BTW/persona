@@ -159,6 +159,19 @@ var ellipsis = regexp.MustCompile(`……|…|\.\.\.+|\[\.\.\.\]`)
 // whole line: a two-character quote matches almost anything.
 const MinFragment = 4
 
+// CanonicalSegments splits quote on ellipsis delimiters and returns the ordered
+// non-empty canonical fragments matching Match's segmentation semantics.
+func CanonicalSegments(quote string) []string {
+	frags := ellipsis.Split(quote, -1)
+	out := make([]string, 0, len(frags))
+	for _, f := range frags {
+		if qf := Q(f); qf != "" {
+			out = append(out, qf)
+		}
+	}
+	return out
+}
+
 // Match says whether quote is in line: every fragment of the quote (split at an ellipsis) is in the canonical
 // line, in order, without overlapping. A fragment shorter than MinFragment counts only when it is the whole line.
 // partial is true when the quote used an ellipsis.

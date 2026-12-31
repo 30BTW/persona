@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/norm"
 )
 
 // Synthetic executor tests. No real names, hosts or data.
@@ -160,8 +161,8 @@ func fixedClock() func() time.Time {
 // and queue Ack.
 func TestRunExecutePilotEndToEnd(t *testing.T) {
 	hs, kb, q, items := setupExecutorStore(t, 2)
-	kb.addDay(items[0].Chat, items[0].Day, []string{"09:00 Me: I have a degree in Synthetic Studies and graduated in 1904."}, "")
-	kb.addDay(items[1].Chat, items[1].Day, []string{"10:00 Me: I joined a synthetic craft guild after graduation in 1905."}, "")
+	kb.addDay(items[0].Chat, items[0].Day, []string{"09:00 " + norm.Me + ": I have a degree in Synthetic Studies and graduated in 1904."}, "")
+	kb.addDay(items[1].Chat, items[1].Day, []string{"10:00 " + norm.Me + ": I joined a synthetic craft guild after graduation in 1905."}, "")
 
 	caller := &fakeCaller{answer: synthEduAnswer}
 	sink := &memorySink{}

@@ -415,6 +415,31 @@ func (s *Store) externalizeInlineQuotesLocked() error {
 	return nil
 }
 
+// PreviewExternalizedEvidence returns a cloned copy of ev with inline Quotes
+// converted to QuoteRefs using the exact same transform Save() applies when
+// quotes-v3.jsonl is enabled (without mutating s or writing to disk).
+func (s *Store) PreviewExternalizedEvidence(ev []entry.Evidence) []entry.Evidence {
+	if len(ev) == 0 {
+		return nil
+	}
+	out := make([]entry.Evidence, len(ev))
+	copy(out, ev)
+	if s == nil || !s.HasQuoteSidecar() {
+		return out
+	}
+	for i := range out {
+		if q := out[i].Quote; q != "" {
+			rawRef := entry.QuoteRefFor(q)
+			if s.S != nil && !s.S.IsQuoteRedacted(rawRef) {
+				q = redact.Redact(q)
+			}
+			out[i].QuoteRef = entry.QuoteRefFor(q)
+			out[i].Quote = ""
+		}
+	}
+	return out
+}
+
 // ScrubQuoteSidecar removes unreferenced QuoteRefs from quotes-v3.jsonl after ForgetSources drops evidence.
 // Zero-hit (empty droppedRefs or all refs still referenced) performs zero writes and preserves file mtime.
 // Call with the store's lock held.

@@ -42,8 +42,16 @@
 //	                                       structured History Lane queue/done/archive counts and config summary
 //	enkeep-memory history-purge -state DIR [-dry-run]
 //	                                       one-click rollback of era=history pilot entries (raw archives/done kept)
-//	enkeep-memory history-replay -state DIR -month YYYY-MM [-dry-run] [-as-of YYYY-MM-DD]
-//	                                       zero-model re-settlement of one archived month
+//	enkeep-memory history-replay -state DIR -month YYYY-MM [-dry-run] [-apply] [-as-of YYYY-MM-DD] [-undo-journal FILE]
+//	                                       zero-model re-settlement of one archived month (dry-run by default; -apply writes with undo journal)
+//	enkeep-memory history-replay-undo -state DIR [-journal FILE] [-dry-run]
+//	                                       one-step undo of a history-replay -apply undo journal
+//	enkeep-memory history-queue-clean -state DIR [-apply] [-dry-run] [-reason R] [-chat ID] [-era E] [-before YYYY-MM-DD] [-compact]
+//	                                       dry-run/apply filtered skip and terminal compaction of history/queue.jsonl
+//	enkeep-memory history-watermark-reset -state DIR [-chat ID | -all] [-apply] [-dry-run]
+//	                                       dry-run/apply per-chat or full reset of history/watermark.json
+//	enkeep-memory history-audit -state DIR [-withdraw] [-apply] [-dry-run] [-undo] [-journal FILE] [-chat ID] [-before YYYY-MM-DD]
+//	                                       read-only audit of era=history entries/evidence with reversible withdraw and undo
 //	enkeep-memory stance-backfill -state DIR (-units FILE | -kb DIR) [-days 30] [-refs R1,R2] [-dry-run]
 //	                                       rate-limited, memory-guarded, non-GPT backfill of stances-state.json
 //	enkeep-memory stance-status -state DIR [-config FILE]
@@ -358,11 +366,18 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && (os.Args[1] == "history-status" || os.Args[1] == "history-purge" || os.Args[1] == "history-replay") {
+	if len(os.Args) > 1 && (os.Args[1] == "history-status" || os.Args[1] == "history-purge" || os.Args[1] == "history-replay" ||
+		os.Args[1] == "history-replay-undo" || os.Args[1] == "history-queue-clean" || os.Args[1] == "history-watermark-reset" ||
+		os.Args[1] == "history-audit" || os.Args[1] == "history-audit-undo") {
 		cmd := map[string]func([]string) error{
-			"history-status": historyStatusCmd,
-			"history-purge":  historyPurgeCmd,
-			"history-replay": historyReplayCmd,
+			"history-status":          historyStatusCmd,
+			"history-purge":           historyPurgeCmd,
+			"history-replay":          historyReplayCmd,
+			"history-replay-undo":     historyReplayUndoCmd,
+			"history-queue-clean":     historyQueueCleanCmd,
+			"history-watermark-reset": historyWatermarkResetCmd,
+			"history-audit":           historyAuditCmd,
+			"history-audit-undo":      historyAuditUndoCmd,
 		}[os.Args[1]]
 		if err := cmd(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "enkeep-memory "+os.Args[1]+":", err)

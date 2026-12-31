@@ -1336,6 +1336,7 @@ func RunExecute(ctx context.Context, deps ExecDeps) (*ExecReport, error) {
 				Key: archiveKey, Chat: it.Chat, Day: it.Day, At: nowRFCUnit,
 				Step: "daily", Prompt: schema.DailyPrompt, Text: raw, Provenance: prov,
 				LineWho: freshLineWho, LineSpeaker: freshLineSpeaker, InputMeta: freshInputMeta,
+				VerifiedQuotes: collectVerifiedQuoteDigests(p, freshLineBody),
 			}); aerr != nil {
 				oc.Status = "error"
 				oc.Error = "archive raw answer: " + aerr.Error()

@@ -501,143 +501,297 @@ func ScrubPeriodicSidecarsForHistoryPurge(dir string, droppedEntryIDs map[string
 	}, droppedEntryIDs)
 }
 
-func scrubPeriodicSidecars(dir string, dropCitation func(c PeriodicCitation) bool, droppedEntryIDs map[string]bool) error {
-	if strings.TrimSpace(dir) == "" || dropCitation == nil {
-		return nil
+// PeriodicSidecarSnapshot captures pre-change raw content and post-change
+// digest for one periodic sidecar file modified by a targeted scrub.
+type PeriodicSidecarSnapshot struct {
+	File       string
+	Existed    bool
+	BeforeRaw  []byte
+	AfterRaw   []byte
+	AfterExist bool
+}
+
+// PlanPeriodicSidecarsTargeted computes the targeted scrub of
+// periodic-evidence.jsonl and periodic-suggestions.jsonl strictly in memory
+// with ZERO disk writes, returning snapshots (pre-change raw + planned
+// post-change raw) for every file that would change. Callers persist their
+// pre-write undo journal BEFORE invoking ApplyPeriodicSidecarPlan.
+func PlanPeriodicSidecarsTargeted(dir string, dropCitation func(c PeriodicCitation) bool, droppedEntryIDs map[string]bool) ([]PeriodicSidecarSnapshot, error) {
+	if strings.TrimSpace(dir) == "" || (dropCitation == nil && len(droppedEntryIDs) == 0) {
+		return nil, nil
 	}
-	scrubOne := func(name string, isSuggestion bool) error {
-		path := filepath.Join(dir, name)
-		raw, err := os.ReadFile(path)
+	if dropCitation == nil {
+		dropCitation = func(c PeriodicCitation) bool {
+			return droppedEntryIDs[c.EntryID]
+		}
+	}
+	files := []struct {
+		name         string
+		isSuggestion bool
+	}{
+		{PeriodicEvidenceFile, false},
+		{PeriodicSuggestionsFile, true},
+	}
+	var snaps []PeriodicSidecarSnapshot
+	for _, f := range files {
+		raw, err := os.ReadFile(filepath.Join(dir, f.name))
 		if err != nil {
 			if os.IsNotExist(err) {
-				return nil
-			}
-			return err
-		}
-		lines := strings.Split(string(raw), "\n")
-		var kept []string
-		changed := false
-		for _, line := range lines {
-			trimmed := strings.TrimSpace(line)
-			if trimmed == "" {
 				continue
 			}
-			if isSuggestion {
-				var rec PeriodicSuggestionRecord
-				if json.Unmarshal([]byte(trimmed), &rec) != nil {
-					kept = append(kept, line)
-					continue
-				}
-				if droppedEntryIDs[rec.TargetID] {
-					changed = true
-					continue
-				}
-				origProv := len(rec.Provenance)
-				var nextProv []PeriodicCitation
-				droppedProv := 0
-				for _, c := range rec.Provenance {
-					if dropCitation(c) {
-						droppedProv++
-						continue
-					}
-					nextProv = append(nextProv, c)
-				}
-				if origProv > 0 && len(nextProv) == 0 {
-					changed = true
-					continue
-				}
-				var nextRel []string
-				droppedRel := 0
-				for _, rid := range rec.RelatedIDs {
-					if droppedEntryIDs[rid] {
-						droppedRel++
-						continue
-					}
-					nextRel = append(nextRel, rid)
-				}
-				if droppedProv == 0 && droppedRel == 0 {
-					kept = append(kept, line)
-					continue
-				}
+			return nil, err
+		}
+		after, changed := computeScrubbedSidecar(raw, f.isSuggestion, dropCitation, droppedEntryIDs)
+		if !changed {
+			continue
+		}
+		snaps = append(snaps, PeriodicSidecarSnapshot{
+			File:       f.name,
+			Existed:    true,
+			BeforeRaw:  raw,
+			AfterRaw:   after,
+			AfterExist: true,
+		})
+	}
+	return snaps, nil
+}
+
+// ApplyPeriodicSidecarPlan atomically writes the planned post-scrub contents
+// returned by PlanPeriodicSidecarsTargeted and invalidates the periodic dedup
+// cache.
+func ApplyPeriodicSidecarPlan(dir string, snaps []PeriodicSidecarSnapshot) error {
+	if strings.TrimSpace(dir) == "" || len(snaps) == 0 {
+		return nil
+	}
+	for _, snap := range snaps {
+		if snap.File != PeriodicEvidenceFile && snap.File != PeriodicSuggestionsFile {
+			return fmt.Errorf("refusing to write unexpected periodic sidecar %q", snap.File)
+		}
+		path := filepath.Join(dir, snap.File)
+		if !snap.AfterExist {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			continue
+		}
+		if err := writeFileAtomic0600(path, snap.AfterRaw); err != nil {
+			return err
+		}
+	}
+	invalidatePeriodicDedupCache(dir)
+	return nil
+}
+
+// ScrubPeriodicSidecarsTargeted removes only the citations matching
+// dropCitation and references to droppedEntryIDs from periodic-evidence.jsonl
+// and periodic-suggestions.jsonl, returning snapshots for every modified file
+// so a subsequent undo can restore them byte-identically. Unrelated lines and
+// other chats' history-era citations are preserved verbatim.
+func ScrubPeriodicSidecarsTargeted(dir string, dropCitation func(c PeriodicCitation) bool, droppedEntryIDs map[string]bool) ([]PeriodicSidecarSnapshot, error) {
+	snaps, err := PlanPeriodicSidecarsTargeted(dir, dropCitation, droppedEntryIDs)
+	if err != nil || len(snaps) == 0 {
+		return snaps, err
+	}
+	if err := ApplyPeriodicSidecarPlan(dir, snaps); err != nil {
+		return nil, err
+	}
+	return snaps, nil
+}
+
+// RestorePeriodicSidecars atomically restores modified periodic sidecar files
+// from snapshots produced by PlanPeriodicSidecarsTargeted / ScrubPeriodicSidecarsTargeted
+// and invalidates the dedup cache.
+func RestorePeriodicSidecars(dir string, snaps []PeriodicSidecarSnapshot) error {
+	if strings.TrimSpace(dir) == "" || len(snaps) == 0 {
+		return nil
+	}
+	for _, snap := range snaps {
+		if snap.File != PeriodicEvidenceFile && snap.File != PeriodicSuggestionsFile {
+			return fmt.Errorf("refusing to restore unexpected periodic sidecar %q", snap.File)
+		}
+		path := filepath.Join(dir, snap.File)
+		if !snap.Existed {
+			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			continue
+		}
+		if err := writeFileAtomic0600(path, snap.BeforeRaw); err != nil {
+			return err
+		}
+	}
+	invalidatePeriodicDedupCache(dir)
+	return nil
+}
+
+// PeriodicSidecarCitationRefs returns all non-empty citation Ref strings
+// contained in a periodic sidecar snapshot so undo can reject restoring any
+// reference belonging to a currently forgotten source (P0-02).
+func PeriodicSidecarCitationRefs(name string, raw []byte) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	isSuggestion := name == PeriodicSuggestionsFile
+	seen := make(map[string]bool)
+	var out []string
+	addRef := func(r string) {
+		r = strings.TrimSpace(r)
+		if r != "" && !seen[r] {
+			seen[r] = true
+			out = append(out, r)
+		}
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if isSuggestion {
+			var rec PeriodicSuggestionRecord
+			if json.Unmarshal([]byte(trimmed), &rec) != nil {
+				continue
+			}
+			for _, c := range rec.Provenance {
+				addRef(c.Ref)
+			}
+			continue
+		}
+		var rec PeriodicEvidenceRecord
+		if json.Unmarshal([]byte(trimmed), &rec) != nil {
+			continue
+		}
+		for _, c := range rec.Provenance {
+			addRef(c.Ref)
+		}
+	}
+	return out
+}
+
+func computeScrubbedSidecar(raw []byte, isSuggestion bool, dropCitation func(c PeriodicCitation) bool, droppedEntryIDs map[string]bool) ([]byte, bool) {
+	lines := strings.Split(string(raw), "\n")
+	var kept []string
+	changed := false
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if isSuggestion {
+			var rec PeriodicSuggestionRecord
+			if json.Unmarshal([]byte(trimmed), &rec) != nil {
+				kept = append(kept, line)
+				continue
+			}
+			if droppedEntryIDs[rec.TargetID] {
 				changed = true
-				rec.Provenance = nextProv
-				if rec.ProvenanceTotal > 0 {
-					rec.ProvenanceTotal -= droppedProv
-					if rec.ProvenanceTotal < len(nextProv) {
-						rec.ProvenanceTotal = len(nextProv)
-					}
-				}
-				rec.RelatedIDs = nextRel
-				if b, merr := json.Marshal(rec); merr == nil {
-					kept = append(kept, string(b))
-				}
-			} else {
-				var rec PeriodicEvidenceRecord
-				if json.Unmarshal([]byte(trimmed), &rec) != nil {
-					kept = append(kept, line)
+				continue
+			}
+			origProv := len(rec.Provenance)
+			var nextProv []PeriodicCitation
+			droppedProv := 0
+			for _, c := range rec.Provenance {
+				if dropCitation(c) {
+					droppedProv++
 					continue
 				}
-				if droppedEntryIDs[rec.TargetID] {
-					changed = true
-					continue
-				}
-				origProv := len(rec.Provenance)
-				var nextProv []PeriodicCitation
-				droppedProv := 0
-				for _, c := range rec.Provenance {
-					if dropCitation(c) {
-						droppedProv++
-						continue
-					}
-					nextProv = append(nextProv, c)
-				}
-				if origProv > 0 && len(nextProv) == 0 {
-					changed = true
-					continue
-				}
-				var nextMem []string
-				droppedMem := 0
-				for _, mid := range rec.MemberIDs {
-					if droppedEntryIDs[mid] {
-						droppedMem++
-						continue
-					}
-					nextMem = append(nextMem, mid)
-				}
-				if droppedProv == 0 && droppedMem == 0 {
-					kept = append(kept, line)
-					continue
-				}
+				nextProv = append(nextProv, c)
+			}
+			if origProv > 0 && len(nextProv) == 0 {
 				changed = true
-				rec.Provenance = nextProv
-				if rec.ProvenanceTotal > 0 {
-					rec.ProvenanceTotal -= droppedProv
-					if rec.ProvenanceTotal < len(nextProv) {
-						rec.ProvenanceTotal = len(nextProv)
-					}
+				continue
+			}
+			var nextRel []string
+			droppedRel := 0
+			for _, rid := range rec.RelatedIDs {
+				if droppedEntryIDs[rid] {
+					droppedRel++
+					continue
 				}
-				rec.MemberIDs = nextMem
-				if b, merr := json.Marshal(rec); merr == nil {
-					kept = append(kept, string(b))
+				nextRel = append(nextRel, rid)
+			}
+			if droppedProv == 0 && droppedRel == 0 {
+				kept = append(kept, line)
+				continue
+			}
+			changed = true
+			rec.Provenance = nextProv
+			if rec.ProvenanceTotal > 0 {
+				rec.ProvenanceTotal -= droppedProv
+				if rec.ProvenanceTotal < len(nextProv) {
+					rec.ProvenanceTotal = len(nextProv)
 				}
 			}
+			rec.RelatedIDs = nextRel
+			if b, merr := json.Marshal(rec); merr == nil {
+				kept = append(kept, string(b))
+			}
+		} else {
+			var rec PeriodicEvidenceRecord
+			if json.Unmarshal([]byte(trimmed), &rec) != nil {
+				kept = append(kept, line)
+				continue
+			}
+			if droppedEntryIDs[rec.TargetID] {
+				changed = true
+				continue
+			}
+			origProv := len(rec.Provenance)
+			var nextProv []PeriodicCitation
+			droppedProv := 0
+			for _, c := range rec.Provenance {
+				if dropCitation(c) {
+					droppedProv++
+					continue
+				}
+				nextProv = append(nextProv, c)
+			}
+			if origProv > 0 && len(nextProv) == 0 {
+				changed = true
+				continue
+			}
+			var nextMem []string
+			droppedMem := 0
+			for _, mid := range rec.MemberIDs {
+				if droppedEntryIDs[mid] {
+					droppedMem++
+					continue
+				}
+				nextMem = append(nextMem, mid)
+			}
+			if droppedProv == 0 && droppedMem == 0 {
+				kept = append(kept, line)
+				continue
+			}
+			changed = true
+			rec.Provenance = nextProv
+			if rec.ProvenanceTotal > 0 {
+				rec.ProvenanceTotal -= droppedProv
+				if rec.ProvenanceTotal < len(nextProv) {
+					rec.ProvenanceTotal = len(nextProv)
+				}
+			}
+			rec.MemberIDs = nextMem
+			if b, merr := json.Marshal(rec); merr == nil {
+				kept = append(kept, string(b))
+			}
 		}
-		if !changed {
-			return nil
-		}
-		var out []byte
-		if len(kept) > 0 {
-			out = []byte(strings.Join(kept, "\n") + "\n")
-		}
-		return writeFileAtomic0600(path, out)
 	}
-	errEv := scrubOne(PeriodicEvidenceFile, false)
-	errSug := scrubOne(PeriodicSuggestionsFile, true)
-	invalidatePeriodicDedupCache(dir)
-	if errEv != nil {
-		return errEv
+	if !changed {
+		return raw, false
 	}
-	return errSug
+	var out []byte
+	if len(kept) > 0 {
+		out = []byte(strings.Join(kept, "\n") + "\n")
+	}
+	return out, true
+}
+
+func scrubPeriodicSidecars(dir string, dropCitation func(c PeriodicCitation) bool, droppedEntryIDs map[string]bool) error {
+	snaps, err := PlanPeriodicSidecarsTargeted(dir, dropCitation, droppedEntryIDs)
+	if err != nil || len(snaps) == 0 {
+		return err
+	}
+	return ApplyPeriodicSidecarPlan(dir, snaps)
 }
 
 // collectEntryCitations gathers structured provenance citations from entries

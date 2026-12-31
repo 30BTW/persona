@@ -119,10 +119,11 @@ type contractFactWire struct {
 // nil (legacy archive replay), fact attribution degrades conservatively without
 // trusting model-returned speaker strings as self.
 type ProjectOptions struct {
-	PromptVersion string
-	LineWho       map[int]string
-	LineSpeaker   map[int]string
-	LineBody      map[int]string
+	PromptVersion           string
+	LineWho                 map[int]string
+	LineSpeaker             map[int]string
+	LineBody                map[int]string
+	VerifyObservationQuotes bool
 }
 
 // SlotSettlement is one slot's pure settlement result for a unit/population.
@@ -137,15 +138,21 @@ type SlotSettlement struct {
 // UnitProjection is the deterministic result of projecting one archived or
 // fresh contract answer.
 type UnitProjection struct {
-	Item            QueueItem        `json:"item"`
-	AsOf            string           `json:"as_of"`
-	RawAnswer       string           `json:"-"`
-	AnswerBytes     int              `json:"answer_bytes"`
-	Observations    int              `json:"observations"`
-	Facts           int              `json:"facts,omitempty"`
-	NonRealFiltered int              `json:"non_real_filtered"`
-	Entries         []*entry.Entry   `json:"entries"`
-	SlotResults     []SlotSettlement `json:"slot_results,omitempty"`
+	Item             QueueItem          `json:"item"`
+	AsOf             string             `json:"as_of"`
+	RawAnswer        string             `json:"-"`
+	ArchivedRaw      *RawEntry          `json:"-"`
+	DoneRecord       *ExtractDoneRecord `json:"-"`
+	IdentityVerified bool               `json:"-"`
+	KBVerified       bool               `json:"-"`
+	KBMeta           *KBMeta            `json:"-"`
+	KBDay            *KBDay             `json:"-"`
+	AnswerBytes      int                `json:"answer_bytes"`
+	Observations     int                `json:"observations"`
+	Facts            int                `json:"facts,omitempty"`
+	NonRealFiltered  int                `json:"non_real_filtered"`
+	Entries          []*entry.Entry     `json:"entries"`
+	SlotResults      []SlotSettlement   `json:"slot_results,omitempty"`
 }
 
 // unitRef returns the curate-style evidence unit reference for a queue chat id.
@@ -244,21 +251,93 @@ func mapDomain(d string) string {
 // projectObservation builds one history entry (or nil when the observation is
 // non-real context). Every evidence row is stamped EraHistory.
 func projectObservation(item QueueItem, idx int, o contractObsWire, nowRFC, promptVersion string) *entry.Entry {
+	return projectObservationWithOptions(item, idx, o, nowRFC, ProjectOptions{PromptVersion: promptVersion})
+}
+
+func projectObservationWithOptions(item QueueItem, idx int, o contractObsWire, nowRFC string, opts ProjectOptions) *entry.Entry {
 	evs := make([]entry.Evidence, 0, len(o.Evidence))
 	for _, ce := range o.Evidence {
-		who, role := whoFromSpeaker(ce.Speaker)
+		quote := strings.TrimSpace(ce.Quote)
+		if opts.VerifyObservationQuotes && opts.LineBody != nil {
+			if ce.N <= 0 || quote == "" {
+				continue
+			}
+			body, ok := opts.LineBody[ce.N]
+			if !ok {
+				continue
+			}
+			if hit, _ := norm.Match(quote, body); !hit {
+				continue
+			}
+		}
+		speakerLabel := strings.TrimSpace(ce.Speaker)
+		var who, role string
+		if opts.LineWho != nil {
+			if verifiedWho, ok := opts.LineWho[ce.N]; ok && verifiedWho != "" {
+				who = verifiedWho
+				if actualSpeaker := strings.TrimSpace(opts.LineSpeaker[ce.N]); actualSpeaker != "" {
+					speakerLabel = actualSpeaker
+				}
+				switch {
+				case who == entry.WhoSelf:
+					role = "user"
+				case strings.HasPrefix(who, "person:"):
+					role = "other"
+				default:
+					_, labelRole := whoFromSpeaker(speakerLabel)
+					if labelRole == "assistant" {
+						role = "assistant"
+					}
+				}
+			} else if opts.VerifyObservationQuotes {
+				if !ok {
+					continue
+				}
+				if actualSpeaker := strings.TrimSpace(opts.LineSpeaker[ce.N]); actualSpeaker != "" {
+					speakerLabel = actualSpeaker
+				}
+				_, labelRole := whoFromSpeaker(speakerLabel)
+				if labelRole == "assistant" {
+					role = "assistant"
+				}
+			} else {
+				// P1-20: when LineWho is present, an empty or missing attribution
+				// must never be upgraded to WhoSelf from a model-supplied speaker label.
+				if actualSpeaker := strings.TrimSpace(opts.LineSpeaker[ce.N]); actualSpeaker != "" {
+					speakerLabel = actualSpeaker
+				}
+				_, labelRole := whoFromSpeaker(speakerLabel)
+				if labelRole == "assistant" {
+					role = "assistant"
+				}
+			}
+		} else {
+			// R4-P1-20: when LineWho is absent/nil, keep unknown instead of
+			// promoting a model-supplied speaker label to WhoSelf.
+			if actualSpeaker := strings.TrimSpace(opts.LineSpeaker[ce.N]); actualSpeaker != "" {
+				speakerLabel = actualSpeaker
+			}
+			_, labelRole := whoFromSpeaker(speakerLabel)
+			if labelRole == "assistant" {
+				role = "assistant"
+			}
+		}
 		ev := entry.Evidence{
 			Source:  entry.SrcChat,
 			Ref:     unitRef(item.Chat),
 			Day:     item.Day,
 			N:       ce.N,
-			Speaker: strings.TrimSpace(ce.Speaker),
+			Speaker: speakerLabel,
 			Who:     who,
 			Role:    role,
 			Quote:   ce.Quote,
 			Era:     entry.EraHistory, // stamp every history evidence row with EraHistory
 			Chg:     o.Chg,
 			Unc:     o.Unc,
+		}
+		if strings.HasPrefix(who, "person:") {
+			ev.Authority = entry.AuthReportedByOther
+			ev.Reported = true
 		}
 		evs = append(evs, ev)
 	}
@@ -299,7 +378,7 @@ func projectObservation(item QueueItem, idx int, o contractObsWire, nowRFC, prom
 		Count:         0, // Count tracks live (non-history) sightings only.
 		Status:        entry.Candidate,
 		Origin:        entry.Behavior,
-		OriginVersion: historyOriginVersion(promptVersion),
+		OriginVersion: historyOriginVersion(opts.PromptVersion),
 		Updated:       nowRFC,
 	}
 	if k := entry.EntryKind(strings.TrimSpace(o.Kind)); k.Valid() {
@@ -523,10 +602,7 @@ func IsProtectedHistoryEntry(e *entry.Entry) bool {
 	if e == nil {
 		return false
 	}
-	if e.Deleted || !e.Live() || e.Pinned {
-		return true
-	}
-	if e.User != nil && strings.TrimSpace(e.User.Text) != "" {
+	if e.Deleted || !e.Live() || entry.IsTrueUserOwned(e) {
 		return true
 	}
 	if e.Export != nil && strings.TrimSpace(e.Export.User) != "" {
@@ -854,7 +930,7 @@ func ProjectUnitWithOptions(item QueueItem, rawAnswer, nowRFC string, opts Proje
 		if strings.TrimSpace(o.Text) == "" && len(o.Evidence) == 0 {
 			continue
 		}
-		p.Entries = append(p.Entries, projectObservation(item, i, o, nowRFC, opts.PromptVersion))
+		p.Entries = append(p.Entries, projectObservationWithOptions(item, i, o, nowRFC, opts))
 	}
 	for i, f := range parsed.Facts {
 		if settle.IsNonRealContext(f.Ctx) {

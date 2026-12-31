@@ -349,6 +349,46 @@ type LiveDeltaLog struct {
 	overlayCache overlayCacheEntry
 }
 
+// StrictCheckLiveDeltaFile inspects live-delta.jsonl directly on disk without
+// truncating, repairing, or falling back to an empty in-memory log. It returns
+// an error if the file cannot be read or contains any malformed/corrupt record,
+// and otherwise returns the number of distinct events in the file.
+func StrictCheckLiveDeltaFile(dir string) (int, error) {
+	path := filepath.Join(strings.TrimSpace(dir), LiveDeltaFile)
+	f, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read live-delta.jsonl: %w", err)
+	}
+	defer f.Close()
+	br := bufio.NewReaderSize(f, 256*1024)
+	seen := make(map[string]bool)
+	for {
+		line, rerr := br.ReadBytes('\n')
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) > 0 {
+			var ev LiveDeltaEvent
+			if uerr := json.Unmarshal(trimmed, &ev); uerr != nil {
+				return 0, fmt.Errorf("corrupt record in live-delta.jsonl: %w", uerr)
+			}
+			id := ev.EventID
+			if id == "" {
+				id = LiveDeltaEventID(ev)
+			}
+			seen[id] = true
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			return 0, fmt.Errorf("read live-delta.jsonl: %w", rerr)
+		}
+	}
+	return len(seen), nil
+}
+
 // OpenLiveDelta opens (or initializes) live-delta.jsonl inside dir, repairing any torn trailing line
 // left by a mid-write crash. When dir is empty, an in-memory-only LiveDeltaLog is returned.
 // Returns (log, repairedTornTail, err).

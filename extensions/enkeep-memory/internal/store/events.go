@@ -256,6 +256,260 @@ func (s *Store) writeEventsChunk(evs []entry.Event, syncFile bool) error {
 	return s.maybeRotateEvents(eventMonth(evs[len(evs)-1].At))
 }
 
+// EventsFileSize returns the current byte length of the active events.jsonl
+// file (0 when missing or disabled).
+func (s *Store) EventsFileSize() (int64, error) {
+	if s == nil || s.NoEvents || s.Dir == "" {
+		return 0, nil
+	}
+	fi, err := os.Stat(s.eventsPath())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	return fi.Size(), nil
+}
+
+// EventsFileMonth returns the YYYY-MM month of the first valid event in the
+// active events.jsonl file (empty when missing or empty).
+func (s *Store) EventsFileMonth() (string, error) {
+	if s == nil || s.NoEvents || s.Dir == "" {
+		return "", nil
+	}
+	return firstEventMonthInFile(s.eventsPath())
+}
+
+// EventsBoundaryDigest computes a SHA-256 fingerprint binding offset to the
+// current active events.jsonl file generation (prefix up to 4096 bytes and up
+// to 256 bytes immediately preceding offset). Returns empty digest for offset 0.
+// Fails if offset > 0 is not on a newline boundary (file[offset-1] != '\n').
+func (s *Store) EventsBoundaryDigest(offset int64) (string, error) {
+	if s == nil || s.NoEvents || s.Dir == "" || offset <= 0 {
+		return "", nil
+	}
+	f, err := os.Open(s.eventsPath())
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if fi.Size() < offset {
+		return "", fmt.Errorf("events.jsonl shorter than boundary offset %d (size=%d)", offset, fi.Size())
+	}
+	prefixLen := offset
+	if prefixLen > 4096 {
+		prefixLen = 4096
+	}
+	prefix := make([]byte, prefixLen)
+	if _, err := io.ReadFull(f, prefix); err != nil {
+		return "", err
+	}
+	tailStart := offset - 256
+	if tailStart < 0 {
+		tailStart = 0
+	}
+	tail := make([]byte, offset-tailStart)
+	if _, err := f.Seek(tailStart, io.SeekStart); err != nil {
+		return "", err
+	}
+	if _, err := io.ReadFull(f, tail); err != nil {
+		return "", err
+	}
+	if tail[len(tail)-1] != '\n' {
+		return "", fmt.Errorf("events.jsonl offset %d is not on a newline boundary", offset)
+	}
+	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%d\x00", offset)
+	h.Write(prefix)
+	h.Write([]byte{0})
+	h.Write(tail)
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// MatchesEventsBoundary reports whether the active events.jsonl file still
+// matches the recorded (offset, digest) line boundary (R6 R4-P0-27-tail).
+func (s *Store) MatchesEventsBoundary(offset int64, wantDigest string) (bool, error) {
+	if offset <= 0 {
+		return wantDigest == "", nil
+	}
+	if s == nil || s.NoEvents || s.Dir == "" {
+		return false, nil
+	}
+	got, err := s.EventsBoundaryDigest(offset)
+	if err != nil {
+		return false, nil
+	}
+	if wantDigest == "" {
+		return false, nil
+	}
+	return got == wantDigest, nil
+}
+
+// RepairEventTailFrom inspects events.jsonl at/after minOffset and truncates
+// strictly a torn/incomplete trailing partial line at the very end of the file.
+// When minOffset > 0, it verifies minOffset is on a newline boundary (and
+// matches wantDigest when provided) before touching the file. If any valid
+// JSON event exists AFTER a corrupt/incomplete line (middle corruption), it
+// returns an error and refuses to truncate (R5 P0-2 / R6 R4-P0-27-tail).
+func (s *Store) RepairEventTailFrom(minOffset int64, wantDigest ...string) (bool, error) {
+	if s == nil || s.NoEvents || s.Dir == "" {
+		return false, nil
+	}
+	if minOffset < 0 {
+		minOffset = 0
+	}
+	path := s.eventsPath()
+	f, err := os.OpenFile(path, os.O_RDWR, 0o600)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	size := fi.Size()
+	if size <= minOffset {
+		return false, nil
+	}
+	if minOffset > 0 {
+		var prev [1]byte
+		if _, err := f.Seek(minOffset-1, io.SeekStart); err != nil {
+			return false, err
+		}
+		if _, err := io.ReadFull(f, prev[:]); err != nil {
+			return false, err
+		}
+		if prev[0] != '\n' {
+			return false, errors.New("events.jsonl offset is not on a newline boundary; refusing tail truncation")
+		}
+		if len(wantDigest) > 0 && wantDigest[0] != "" {
+			ok, merr := s.MatchesEventsBoundary(minOffset, wantDigest[0])
+			if merr != nil {
+				return false, merr
+			}
+			if !ok {
+				return false, errors.New("events.jsonl boundary digest mismatch; refusing tail truncation")
+			}
+		}
+	}
+	if _, err := f.Seek(minOffset, io.SeekStart); err != nil {
+		return false, err
+	}
+	br := bufio.NewReaderSize(f, eventStreamBufSize)
+	offset := minOffset
+	goodEnd := minOffset
+	sawBad := false
+	needTrailingNL := false
+	for {
+		line, rerr := br.ReadBytes('\n')
+		if len(line) > 0 {
+			hasNL := line[len(line)-1] == '\n'
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) == 0 {
+				if !sawBad && hasNL {
+					offset += int64(len(line))
+					goodEnd = offset
+				} else if !hasNL {
+					sawBad = true
+				}
+			} else {
+				var ev entry.Event
+				validJSON := json.Unmarshal(trimmed, &ev) == nil
+				if sawBad {
+					if validJSON {
+						return false, errors.New("events.jsonl has middle corruption followed by valid event(s); refusing tail truncation")
+					}
+				} else if validJSON {
+					offset += int64(len(line))
+					goodEnd = offset
+					if !hasNL {
+						needTrailingNL = true
+					}
+				} else {
+					sawBad = true
+				}
+			}
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			return false, rerr
+		}
+	}
+	if !sawBad && needTrailingNL {
+		if _, err := f.Seek(0, io.SeekEnd); err != nil {
+			return false, err
+		}
+		if _, err := f.Write([]byte{'\n'}); err != nil {
+			return false, err
+		}
+		if err := f.Sync(); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	if !sawBad || goodEnd >= size {
+		return false, nil
+	}
+	if err := f.Truncate(goodEnd); err != nil {
+		return false, err
+	}
+	if err := f.Sync(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// ScanEventRunEntries reads complete JSON events from events.jsonl starting at
+// minOffset and returns the set of entry IDs whose event Run equals runTag
+// (used for idempotent undo event backfill after post-append crashes).
+func (s *Store) ScanEventRunEntries(minOffset int64, runTag string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if s == nil || s.NoEvents || s.Dir == "" || strings.TrimSpace(runTag) == "" {
+		return out, nil
+	}
+	if minOffset < 0 {
+		minOffset = 0
+	}
+	f, err := os.Open(s.eventsPath())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return out, nil
+		}
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if fi.Size() <= minOffset {
+		return out, nil
+	}
+	if _, err := f.Seek(minOffset, io.SeekStart); err != nil {
+		return nil, err
+	}
+	if err := streamEventReader(f, func(ev *entry.Event) error {
+		if ev != nil && ev.Run == runTag && ev.Entry != "" {
+			out[ev.Entry] = true
+		}
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func firstEventMonthInFile(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {

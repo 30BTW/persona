@@ -139,7 +139,7 @@ func TestSettleProjectionInvariantAgainstPopulation(t *testing.T) {
       ]
     }`
 	item := QueueItem{Chat: "synth-chat", Day: "1906-06-01", Fingerprint: "fp"}
-	p, err := ProjectUnit(item, answer, "2026-12-05T00:00:00Z")
+	p, err := ProjectUnitWithOptions(item, answer, "2026-12-05T00:00:00Z", ProjectOptions{LineWho: map[int]string{1: entry.WhoSelf}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestSettleProjectionInvariantAgainstPopulation(t *testing.T) {
          "evidence":[{"n":1,"quote":"My hometown is Synth Hometown.","speaker":"Me"}]}
       ]
     }`
-	p2, err := ProjectUnit(QueueItem{Chat: "synth-chat2", Day: "2008-07-01", Fingerprint: "fp2"}, stableAnswer, "2026-12-05T00:00:00Z")
+	p2, err := ProjectUnitWithOptions(QueueItem{Chat: "synth-chat2", Day: "2008-07-01", Fingerprint: "fp2"}, stableAnswer, "2026-12-05T00:00:00Z", ProjectOptions{LineWho: map[int]string{1: entry.WhoSelf}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +355,7 @@ func TestProjectUnitBoundsWorkflowStructure(t *testing.T) {
       ]
     }`
 	item := QueueItem{Chat: "synth-chat", Day: "1906-06-01", Fingerprint: "fp"}
-	p, err := ProjectUnit(item, answer, "2026-12-05T00:00:00Z")
+	p, err := ProjectUnitWithOptions(item, answer, "2026-12-05T00:00:00Z", ProjectOptions{LineWho: map[int]string{1: entry.WhoSelf}})
 	if err != nil {
 		t.Fatal(err)
 	}

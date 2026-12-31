@@ -969,6 +969,12 @@ func ReplayEventsFrom(stream func(func(*entry.Event) error) error) (map[string]*
 			}
 			return fmt.Errorf("event %d (%s %s): %w", i, ev.Kind, ev.Entry, err)
 		}
+		if p.DeleteEntry {
+			if ev.Entry != "" {
+				delete(out, ev.Entry)
+			}
+			return nil
+		}
 		if p.Entry != nil {
 			if p.Entry.ID != "" {
 				out[p.Entry.ID] = p.Entry

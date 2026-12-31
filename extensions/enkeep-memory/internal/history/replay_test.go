@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/entry"
 	"github.com/nwverse/persona-extensions/extensions/enkeep-memory/internal/settle"
 )
 
@@ -37,7 +38,8 @@ func TestReplayArchiveMonthZeroModel(t *testing.T) {
 	}
 	if err := arch.Append("2008-07", RawEntry{
 		Key: ArchiveKeyFor("synth-chat", "2008-07-01", "fp"), Chat: "synth-chat", Day: "2008-07-01",
-		Text: synthHometownAnswer,
+		Text:    synthHometownAnswer,
+		LineWho: map[int]string{1: entry.WhoSelf},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -99,10 +101,11 @@ func TestReplayArchiveMonthZeroModel(t *testing.T) {
 // replay is byte-stable.
 func TestReplayRuleChangeAliasZeroModel(t *testing.T) {
 	item := QueueItem{Chat: "synth-chat", Day: "2008-07-01", Fingerprint: "fp"}
-	pA, err := ReplaySettlementAt(item, synthHometownAnswer, "2026-12-05", nil, nil)
+	pA, err := ProjectUnitWithOptions(item, synthHometownAnswer, "2026-12-05T00:00:00Z", ProjectOptions{LineWho: map[int]string{1: entry.WhoSelf}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	SettleUnitProjection(pA, nil, nil, asOfDay("2026-12-05"), nil)
 	curA := pA.SlotResults[0].Decision.Current[0].Value
 	if !strings.Contains(curA, "Synth Old Town") {
 		t.Fatalf("policy A value = %q", curA)
@@ -111,20 +114,22 @@ func TestReplayRuleChangeAliasZeroModel(t *testing.T) {
 	// Policy B applies a deterministic alias normalization to the full value.
 	aliasKey := strings.ToLower(settle.NormalizeValue(curA, nil))
 	aliases := map[string]string{aliasKey: "Canonical Synth Hometown"}
-	pB, err := ReplaySettlementAt(item, synthHometownAnswer, "2026-12-05", nil, aliases)
+	pB, err := ProjectUnitWithOptions(item, synthHometownAnswer, "2026-12-05T00:00:00Z", ProjectOptions{LineWho: map[int]string{1: entry.WhoSelf}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	SettleUnitProjection(pB, nil, nil, asOfDay("2026-12-05"), aliases)
 	curB := pB.SlotResults[0].Decision.Current[0].Value
 	if curB != "Canonical Synth Hometown" {
 		t.Fatalf("policy B value = %q, want aliased canonical", curB)
 	}
 
 	// Policy A repeated is identical (deterministic replay).
-	pA2, err := ReplaySettlementAt(item, synthHometownAnswer, "2026-12-05", nil, nil)
+	pA2, err := ProjectUnitWithOptions(item, synthHometownAnswer, "2026-12-05T00:00:00Z", ProjectOptions{LineWho: map[int]string{1: entry.WhoSelf}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	SettleUnitProjection(pA2, nil, nil, asOfDay("2026-12-05"), nil)
 	if pA2.SlotResults[0].Decision.Current[0].Value != curA {
 		t.Fatal("repeated replay not deterministic")
 	}

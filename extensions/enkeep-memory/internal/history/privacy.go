@@ -93,6 +93,13 @@ func (p InputPrivacy) privateChatIdentity(chat string) (chatPrivate, namePrivate
 	return chatPrivate, namePrivate
 }
 
+// PrivacyGuardID fingerprints the exact privacy/sender lists used for a fresh
+// extraction. Only a hash is persisted in the done marker, never the configured
+// words themselves. An empty result means no content filter was active.
+func PrivacyGuardID(keywords, senders []string) string {
+	return privacyGuardID(keywords, senders)
+}
+
 // privacyGuardID fingerprints the exact privacy/sender lists used for a fresh
 // extraction. Only a hash is persisted in the done marker, never the configured
 // words themselves. An empty result means no content filter was active.

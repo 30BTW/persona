@@ -52,6 +52,10 @@ type RawEntry struct {
 	// extraction-time metadata even after a chat/person/project is renamed or
 	// removed. Optional and omitempty so legacy archive lines stay byte-identical.
 	InputMeta []string `json:"input_meta,omitempty"`
+	// VerifiedQuotes stores non-sensitive SHA-256 hex digests of (line, normalized
+	// quote) pairs verified against LineBody during live extraction so zero-model
+	// replay can confirm quote-to-line verification without storing raw line bodies.
+	VerifiedQuotes []string `json:"verified_quotes,omitempty"`
 }
 
 // MonthlyRawArchive appends historical raw answers to history/raw/YYYY-MM.jsonl.gz.
@@ -71,6 +75,12 @@ func NewMonthlyRawArchive(historyRoot string) (*MonthlyRawArchive, error) {
 		return nil, err
 	}
 	return &MonthlyRawArchive{dir: dir}, nil
+}
+
+// NewMonthlyRawArchiveReadOnly roots a read-only archive handle under
+// <historyRoot>/raw without creating directories on disk.
+func NewMonthlyRawArchiveReadOnly(historyRoot string) *MonthlyRawArchive {
+	return &MonthlyRawArchive{dir: filepath.Join(historyRoot, "raw")}
 }
 
 // Dir returns the archive directory.

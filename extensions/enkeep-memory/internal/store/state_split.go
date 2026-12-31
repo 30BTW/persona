@@ -4030,6 +4030,16 @@ func (s *Store) truncateHistoryStageIfCovered(off int64) {
 // replayHistoryStageLocked adds back staged history entries that the state has neither hot nor cold (a crash after
 // a unit was staged and before a save covered it). A torn last line is cut off. Call it from Open.
 func (s *Store) replayHistoryStageLocked() int {
+	return s.replayHistoryStageInternalLocked(false)
+}
+
+// replayHistoryStageReadOnlyLocked mirrors replayHistoryStageLocked in memory
+// without truncating or modifying history/staged-entries.jsonl on disk.
+func (s *Store) replayHistoryStageReadOnlyLocked() int {
+	return s.replayHistoryStageInternalLocked(true)
+}
+
+func (s *Store) replayHistoryStageInternalLocked(readOnly bool) int {
 	if s == nil || s.Dir == "" || s.S == nil {
 		return 0
 	}
@@ -4071,7 +4081,7 @@ func (s *Store) replayHistoryStageLocked() int {
 		s.PutNewEntry(ep)
 		added++
 	}
-	if valid < int64(len(b)) {
+	if !readOnly && valid < int64(len(b)) {
 		_ = os.Truncate(path, valid)
 	}
 	s.histStageMu.Lock()
@@ -4093,6 +4103,12 @@ func dropForgottenEvidence(ev []entry.Evidence, forgotten map[string]uint64) []e
 		}
 	}
 	return out
+}
+
+// RefFromForgottenSource reports whether ref ("<kind>/<id>", or a claims unit of that form) is from a forgotten
+// source.
+func RefFromForgottenSource(ref string, forgotten map[string]uint64) bool {
+	return refFromForgottenSource(ref, forgotten)
 }
 
 // refFromForgottenSource reports whether ref ("<kind>/<id>", or a claims unit of that form) is from a forgotten

@@ -23,6 +23,9 @@ type EventPatch struct {
 	// and conservative lossless fallback when multiple complex fields change together.
 	Entry *Entry `json:"entry,omitempty"`
 
+	// DeleteEntry removes ev.Entry from the replayed entry map (used by reversible undo/withdraw ops).
+	DeleteEntry bool `json:"delete_entry,omitempty"`
+
 	// Incremental evidence and observation updates (observe again / recording stamp / forgotten source).
 	EvAdd        []Evidence `json:"ev_add,omitempty"`
 	EvSet        []Evidence `json:"ev_set,omitempty"`
@@ -95,6 +98,7 @@ func (p *EventPatch) IsEmpty() bool {
 		return true
 	}
 	return p.Entry == nil &&
+		!p.DeleteEntry &&
 		len(p.EvAdd) == 0 && len(p.EvSet) == 0 && !p.EvClear &&
 		len(p.ObsScenesAdd) == 0 && len(p.ObsWeeksAdd) == 0 &&
 		p.Count == nil && p.ValidFrom == nil && p.ValidTo == nil &&
