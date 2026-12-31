@@ -16,57 +16,14 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/localport"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/portscan"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// The probe: an HTML page gives its title, a JSON API is HTTP without one, a socket speaking something else is
-// not listed, one that accepts and says nothing yet is pending, and a closed port is nothing.
-func TestProbePort(t *testing.T) {
-	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.Host, "localhost:") {
-			http.Error(w, "blocked host "+r.Host, http.StatusForbidden) // vite's host check
-			return
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, "<!doctype html><title>Dev page</title>")
-	}))
-	defer page.Close()
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{}`)
-	}))
-	defer api.Close()
-	other := rawServer(t, func(c net.Conn) { _, _ = c.Write([]byte("SSH-2.0-OpenSSH_9\r\n")) })
-	silent := rawServer(t, func(c net.Conn) { time.Sleep(localport.Wait + time.Second) })
-
-	ctx := context.Background()
-	if got := localport.Probe(ctx, portOf(t, page.URL), "127.0.0.1"); !got.HTTP() || got.Title() != "Dev page" {
-		t.Errorf("page: %+v", got)
-	}
-	if got := localport.Probe(ctx, portOf(t, api.URL), "127.0.0.1"); !got.HTTP() || got.Title() != "" {
-		t.Errorf("api: %+v", got)
-	}
-	if got := localport.Probe(ctx, other, "0.0.0.0"); got.HTTP() {
-		t.Errorf("ssh: %+v", got)
-	}
-	if got := localport.Probe(ctx, silent, "127.0.0.1"); !got.HTTP() || !got.Pending() {
-		t.Errorf("silent: %+v", got)
-	}
-	ln, _ := net.Listen("tcp", "127.0.0.1:0")
-	closed := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	if got := localport.Probe(ctx, closed, ""); got.HTTP() {
-		t.Errorf("closed: %+v", got)
-	}
-}
 
 // A live scan on this machine: a server this test process runs is found as the pane's, with its title; pushed
 // again only when that changes; gone once it stops.

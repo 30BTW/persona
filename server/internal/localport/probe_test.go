@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,5 +139,50 @@ func TestProbeReturnsTitleAndPendingWhenUncanceled(t *testing.T) {
 	pending := localport.Probe(pctx, silentPort, "127.0.0.1")
 	if !pending.HTTP() || !pending.Pending() {
 		t.Fatalf("Probe(silent, longer ctx) = %+v, want HTTP=true Pending=true", pending)
+	}
+}
+
+// TestProbePort is the scenario set the node root package used to cover for the
+// port probe: HTML title, JSON API without a title, an SSH banner, a silent
+// pending socket and a closed port. It moved here with its owner (#33387).
+func TestProbePort(t *testing.T) {
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.Host, "localhost:") {
+			http.Error(w, "blocked host "+r.Host, http.StatusForbidden) // vite's host check
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, "<!doctype html><title>Dev page</title>")
+	}))
+	defer page.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{}`)
+	}))
+	defer api.Close()
+	other := listenRaw(t, func(c net.Conn) { _, _ = c.Write([]byte("SSH-2.0-OpenSSH_9\r\n")) })
+	// The handler returns but listenRaw keeps the connection open until cleanup, so the probe sees a silent pending socket.
+	silent := listenRaw(t, func(c net.Conn) {})
+
+	ctx := context.Background()
+	pagePort := page.Listener.Addr().(*net.TCPAddr).Port
+	apiPort := api.Listener.Addr().(*net.TCPAddr).Port
+	if got := localport.Probe(ctx, pagePort, "127.0.0.1"); !got.HTTP() || got.Title() != "Dev page" {
+		t.Errorf("page: %+v", got)
+	}
+	if got := localport.Probe(ctx, apiPort, "127.0.0.1"); !got.HTTP() || got.Title() != "" {
+		t.Errorf("api: %+v", got)
+	}
+	if got := localport.Probe(ctx, other, "0.0.0.0"); got.HTTP() {
+		t.Errorf("ssh: %+v", got)
+	}
+	if got := localport.Probe(ctx, silent, "127.0.0.1"); !got.HTTP() || !got.Pending() {
+		t.Errorf("silent: %+v", got)
+	}
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	closed := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	if got := localport.Probe(ctx, closed, ""); got.HTTP() {
+		t.Errorf("closed: %+v", got)
 	}
 }
