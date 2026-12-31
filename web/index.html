@@ -259,8 +259,17 @@
         function mayAutoReload() {
           var now = Date.now();
           try {
-            var prev = Number(sessionStorage.getItem(RELOAD_KEY));
-            return !(Number.isFinite(prev) && prev > 0 && now - prev <= RELOAD_WINDOW_MS);
+            var raw = sessionStorage.getItem(RELOAD_KEY) || "";
+            var prev = parseInt(raw, 10);
+            if (!(Number.isFinite(prev) && prev > 0 && now - prev <= RELOAD_WINDOW_MS)) return true;
+            var sep = raw.indexOf("|");
+            if (sep >= 0) {
+              var prevEntry = raw.slice(sep + 1);
+              var cur = document.querySelector('script[type="module"][src*="assets/"]');
+              var curMatch = cur ? /\/assets\/[^"'?#\s]+/.exec(cur.src || "") : null;
+              if (prevEntry && curMatch && prevEntry !== curMatch[0]) return true;
+            }
+            return false;
           } catch (_) {
             try {
               if (new URLSearchParams(location.search).has("_boot_r")) return false;

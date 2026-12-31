@@ -1,5 +1,6 @@
-"""deploy.sh web's swap on the hub (scripts/deploy/web-swap.sh, #20716): the new build replaces web/, and the previous
-build's own hashed assets stay one more deploy so a page still open loads its lazy chunks instead of a 404.
+"""deploy.sh web's swap on the hub (scripts/deploy/web-swap.sh, #20716, #51255): the new build replaces web/, and
+recent distinct prior builds' hashed assets stay alongside it so a page still open across frequent deploys loads its
+lazy chunks instead of a 404.
 
 Runs the script as upload_web sends it, with PERSONA_HOME in a temporary directory and the build as a tar stream.
 """
@@ -45,8 +46,11 @@ class WebSwapTests(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.home)
 
-    def deploy(self, files):
-        subprocess.run([BASH, str(SWAP)], input=tarball(files), env={**os.environ, 'PERSONA_HOME': str(self.home)}, check=True)
+    def deploy(self, files, env_extra=None):
+        env = {**os.environ, 'PERSONA_HOME': str(self.home)}
+        if env_extra:
+            env.update(env_extra)
+        subprocess.run([BASH, str(SWAP)], input=tarball(files), env=env, check=True)
 
     def served(self):
         web = self.home / 'web'
@@ -55,32 +59,70 @@ class WebSwapTests(unittest.TestCase):
     def own(self):
         return sorted((self.home / 'web/.assets-own').read_text().split())
 
-    def test_keeps_the_previous_builds_assets_one_deploy_more(self):
-        self.deploy(build(1))
+    def test_keeps_recent_distinct_builds_and_evicts_beyond_limit(self):
+        self.deploy(build(1), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '2', 'PERSONA_WEB_SWAP_NOW': '10000'})
         self.assertEqual(self.served(), ['.assets-own', 'assets/Dialog-1.js', 'assets/main-1.js', 'assets/shared-AAAA.js', 'index.html'])
-        self.deploy(build(2))
+        self.deploy(build(2), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '2', 'PERSONA_WEB_SWAP_NOW': '10600'})
         # the shell is the new one; build 1's chunks are still there for a page loaded before
         self.assertEqual((self.home / 'web/index.html').read_text(), 'build 2')
-        self.assertEqual(self.served(), ['.assets-own', 'assets/Dialog-1.js', 'assets/Dialog-2.js', 'assets/main-1.js', 'assets/main-2.js', 'assets/shared-AAAA.js', 'index.html'])
+        self.assertEqual(
+            self.served(),
+            ['.assets-own', 'assets/.assets-keep', 'assets/Dialog-1.js', 'assets/Dialog-2.js', 'assets/main-1.js', 'assets/main-2.js', 'assets/shared-AAAA.js', 'index.html'],
+        )
         # a file of the new build is never overwritten by the old one's
         self.assertEqual((self.home / 'web/assets/shared-AAAA.js').read_text(), 'shared from 2')
-        # only the build's own files are listed: the next deploy carries build 2, not build 1 again
+        # .assets-own lists only the current build's non-hidden assets
         self.assertEqual(self.own(), ['assets/Dialog-2.js', 'assets/main-2.js', 'assets/shared-AAAA.js'])
-        self.deploy(build(3))
-        self.assertEqual(self.served(), ['.assets-own', 'assets/Dialog-2.js', 'assets/Dialog-3.js', 'assets/main-2.js', 'assets/main-3.js', 'assets/shared-AAAA.js', 'index.html'])
+        # build 3 keeps both build 2 and build 1 when KEEP_BUILDS=2
+        self.deploy(build(3), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '2', 'PERSONA_WEB_SWAP_NOW': '11200'})
+        self.assertEqual(
+            self.served(),
+            ['.assets-own', 'assets/.assets-keep', 'assets/Dialog-1.js', 'assets/Dialog-2.js', 'assets/Dialog-3.js', 'assets/main-1.js', 'assets/main-2.js', 'assets/main-3.js', 'assets/shared-AAAA.js', 'index.html'],
+        )
+        # build 4 evicts build 1 (oldest beyond KEEP_BUILDS=2), retaining build 3 and build 2
+        self.deploy(build(4), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '2', 'PERSONA_WEB_SWAP_NOW': '11800'})
+        self.assertEqual(
+            self.served(),
+            ['.assets-own', 'assets/.assets-keep', 'assets/Dialog-2.js', 'assets/Dialog-3.js', 'assets/Dialog-4.js', 'assets/main-2.js', 'assets/main-3.js', 'assets/main-4.js', 'assets/shared-AAAA.js', 'index.html'],
+        )
         self.assertFalse((self.home / 'web.new').exists())
         self.assertFalse((self.home / 'web.old').exists())
+
+    def test_unchanged_web_redeploys_do_not_evict_prior_generations(self):
+        # Simulate hub-only deploys where web/ assets stay identical across multiple swaps.
+        self.deploy(build(1), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '2', 'PERSONA_WEB_SWAP_NOW': '20000'})
+        self.deploy(build(2), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '2', 'PERSONA_WEB_SWAP_NOW': '20600'})
+        # Two consecutive hub deploys with identical build(2) web assets must keep build(1)'s chunks intact.
+        self.deploy(build(2), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '2', 'PERSONA_WEB_SWAP_NOW': '21200'})
+        self.deploy(build(2), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '2', 'PERSONA_WEB_SWAP_NOW': '21800'})
+        self.assertIn('assets/main-1.js', self.served())
+        self.assertIn('assets/Dialog-1.js', self.served())
+        self.assertEqual(self.own(), ['assets/Dialog-2.js', 'assets/main-2.js', 'assets/shared-AAAA.js'])
+
+    def test_expires_generations_older_than_keep_hours_and_respects_max_extra(self):
+        self.deploy(build(1), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '6', 'PERSONA_WEB_ASSET_KEEP_HOURS': '2', 'PERSONA_WEB_SWAP_NOW': '100000'})
+        self.deploy(build(2), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '6', 'PERSONA_WEB_ASSET_KEEP_HOURS': '2', 'PERSONA_WEB_SWAP_NOW': '101000'})
+        self.assertIn('assets/main-1.js', self.served())
+        # 3 hours later (> 2h window): build 1 expires while build 2 (just outgoing) is retained.
+        self.deploy(build(3), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '6', 'PERSONA_WEB_ASSET_KEEP_HOURS': '2', 'PERSONA_WEB_SWAP_NOW': str(101000 + 3 * 3600)})
+        self.assertNotIn('assets/main-1.js', self.served())
+        self.assertIn('assets/main-2.js', self.served())
+        # File cap limits total retained files newest-first.
+        self.deploy(build(4), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '6', 'PERSONA_WEB_ASSET_KEEP_HOURS': '4', 'PERSONA_WEB_ASSET_MAX_EXTRA': '2', 'PERSONA_WEB_SWAP_NOW': str(101000 + 3 * 3600 + 600)})
+        extra = set(self.served()) - set(self.own()) - {'.assets-own', 'assets/.assets-keep', 'index.html'}
+        self.assertEqual(len(extra), 2)
+        self.assertEqual(extra, {'assets/Dialog-3.js', 'assets/main-3.js'})
 
     def test_a_build_deployed_before_the_lists_is_carried_whole_once(self):
         old = self.home / 'web/assets'
         old.mkdir(parents=True)
         (old / 'main-0.js').write_text('main 0')
         (self.home / 'web/index.html').write_text('build 0')
-        self.deploy(build(1))
+        self.deploy(build(1), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '1'})
         self.assertIn('assets/main-0.js', self.served())
         self.assertNotIn('.assets-previous', self.served())
         self.assertEqual(self.own(), ['assets/Dialog-1.js', 'assets/main-1.js', 'assets/shared-AAAA.js'])
-        self.deploy(build(2))
+        self.deploy(build(2), {'PERSONA_WEB_ASSET_KEEP_BUILDS': '1'})
         self.assertNotIn('assets/main-0.js', self.served())
 
     def test_upload_web_sends_this_script(self):

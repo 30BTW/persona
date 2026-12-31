@@ -19,11 +19,12 @@ export class PageBoundary extends Component<{
   page: string;
   onError?: () => void;
   stalledPhase?: FirstScreenPhase | null;
-}, { error: unknown }> {
-  state = { error: null as unknown };
+}, { error: unknown; reloading?: boolean }> {
+  state: { error: unknown; reloading?: boolean } = { error: null };
+  private mounted = false;
 
   static getDerivedStateFromError(error: unknown) {
-    return { error };
+    return { error, reloading: false };
   }
 
   static getDerivedStateFromProps(props: { stalledPhase?: FirstScreenPhase | null }, state: { error: unknown }) {
@@ -36,17 +37,32 @@ export class PageBoundary extends Component<{
     return null;
   }
 
+  componentDidMount() {
+    this.mounted = true;
+  }
+
+  componentWillUnmount() {
+    this.mounted = false;
+  }
+
   componentDidCatch(error: unknown, info: ErrorInfo) {
     this.props.onError?.();
-    const report = () => reportBoundary(error, "page_boundary", isChunkError(error), info.componentStack);
+    const report = () => {
+      reportBoundary(error, "page_boundary", isChunkError(error), info.componentStack);
+      if (this.mounted && this.state.reloading) this.setState({ reloading: false });
+    };
     // shown to the user: a render crash (fatal), or a chunk that still would not load after the reload (warning). The
     // first chunk failure on a confirmed redeploy, which only reloads, is the expected cost of a redeploy and not reported.
-    if (!reloadIfStaleBuild(error, undefined, undefined, report)) report();
+    if (reloadIfStaleBuild(error, undefined, undefined, report)) {
+      if (this.mounted) this.setState({ reloading: true });
+      return;
+    }
+    report();
   }
 
   componentDidUpdate(prev: { page: string }) {
     // another page: the error was this page's
-    if (prev.page !== this.props.page && this.state.error) this.setState({ error: null });
+    if (prev.page !== this.props.page && this.state.error) this.setState({ error: null, reloading: false });
   }
 
   render() {
@@ -55,6 +71,7 @@ export class PageBoundary extends Component<{
     if (!this.state.error) return this.props.stalledPhase === undefined
       ? this.props.children
       : <>{null}<div className="relative min-h-0 flex-1">{this.props.children}</div></>;
+    if (this.state.reloading) return null;
     const recovery = this.state.error;
     const stalled = recovery instanceof FirstScreenStallRecovery;
     const error = stalled ? null : recovery;

@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   appTooOldCoordinator, CHECK_GAP_MS, hasDraft, hasOverlay, hasVerifiedSavedDraft, holdReload, isNewBuild,
-  KEEP_SHELL_MESSAGE, mayReload, newVersionChecker, PREPARE_MAX_MS, prepareShell, QUIET_MS, reloadHeld,
+  KEEP_SHELL_MESSAGE, mayReload, newVersionChecker, PREPARE_MAX_MS, prepareShell, QUIET_MS, reloadForNewVersion, reloadHeld,
   runningEntry, shellEntry, shellFingerprint, SHELL_CHECK_MAX_MS, type Calm,
 } from "./new-version";
 import { KEEP_SHELL_MESSAGE as WORKER_KEEP_SHELL_MESSAGE } from "./sw-shell";
@@ -477,6 +477,19 @@ describe("asking the service worker to prepare the shell", () => {
     ports[0].postMessage({ ok: false });
     await pending;
     expect(prepared).toHaveBeenCalledOnce();
+  });
+
+  it("reloadForNewVersion nudges the service worker (bounded) and clears stale shell cache before reloading", async () => {
+    const deleted: string[] = [];
+    const update = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("caches", { delete: async (name: string) => { deleted.push(name); return true; } });
+    vi.stubGlobal("navigator", { serviceWorker: { getRegistration: vi.fn().mockResolvedValue({ update }) } });
+    const reload = vi.fn();
+
+    reloadForNewVersion("/assets/index-OLD.js", reload);
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(update).toHaveBeenCalled();
+    expect(deleted).toEqual(["persona-shell-v2"]);
   });
 });
 

@@ -399,13 +399,42 @@ class ServingReceiptTests(unittest.TestCase):
                 (inst / ".assets-own").write_bytes(bad_own)
                 self.assertFalse(action.installed_web_matches(built_v2, inst), bad_own)
 
-            # (c) Extra non-assets/ stale files are rejected.
-            for stale_rel in ("stale.html", ".assets-previous", "assets-other/old.js"):
+            # (c) Extra non-assets/ stale files and unexpected hidden files under assets/ are rejected.
+            for stale_rel in ("stale.html", ".assets-previous", "assets-other/old.js", "assets/.evil"):
                 inst = fresh_swapped()
                 stale = inst / stale_rel
                 stale.parent.mkdir(parents=True, exist_ok=True)
                 stale.write_text("stale", encoding="utf-8")
                 self.assertFalse(action.installed_web_matches(built_v2, inst), stale_rel)
+
+            # (d) Tampered or inconsistent assets/.assets-keep is rejected.
+            for bad_keep in (
+                b"",
+                b"assets/main-v1.js\n",
+                b"@ not-a-timestamp\nassets/main-v1.js\n",
+                b"@ 1000\nassets/main-v1.js\nassets/missing.js\n",
+                b"@ 1000\n../stale.html\n",
+                b"@ 1000\nassets/.hidden.js\n",
+                b"\xff\xfe",
+            ):
+                inst = fresh_swapped()
+                (inst / "assets/.assets-keep").write_bytes(bad_keep)
+                self.assertFalse(action.installed_web_matches(built_v2, inst), bad_keep)
+
+            # Multi-generation swap with interleaved unchanged redeploys still matches built_v3.
+            built_v3 = root / "v3-multi"
+            self._write_web_tree(built_v3, {"index.html": "v3", "assets/main-v3.js": "m3", "assets/shared.js": "s3"})
+            state_multi = root / "state-multi"
+            state_multi.mkdir()
+            self._run_web_swap(built_v1, state_multi)
+            self._run_web_swap(built_v2, state_multi)
+            self._run_web_swap(built_v2, state_multi)
+            self._run_web_swap(built_v3, state_multi)
+            self._run_web_swap(built_v3, state_multi)
+            self.assertTrue((state_multi / "web/assets/main-v1.js").is_file())
+            self.assertTrue((state_multi / "web/assets/main-v2.js").is_file())
+            self.assertTrue((state_multi / "web/assets/.assets-keep").is_file())
+            self.assertTrue(action.installed_web_matches(built_v3, state_multi / "web"))
 
             # Symlinks inside preserved assets/ are still rejected.
             inst = fresh_swapped()

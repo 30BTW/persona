@@ -87,6 +87,31 @@ def tree_digest(root):
     return digest.hexdigest()
 
 
+def _valid_assets_keep(path, retained_assets):
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except UnicodeDecodeError:
+        return False
+    if not lines:
+        return False
+    seen_header = False
+    listed = []
+    for line in lines:
+        if line.startswith("@ "):
+            ts = line[2:]
+            if not re.fullmatch(r"[0-9]+", ts):
+                return False
+            seen_header = True
+            continue
+        if not seen_header or not line.startswith("assets/"):
+            return False
+        parts = line.split("/")
+        if any(part in ("", ".", "..") or part.startswith(".") for part in parts):
+            return False
+        listed.append(line)
+    return len(listed) == len(retained_assets) and set(listed) == retained_assets
+
+
 def installed_web_matches(built, installed):
     built_files = tree_files(built)
     installed_files = tree_files(installed)
@@ -98,12 +123,25 @@ def installed_web_matches(built, installed):
         own_lines = (installed / ".assets-own").read_text(encoding="utf-8").splitlines()
     except UnicodeDecodeError:
         return False
-    expected_assets = sorted(rel for rel in built_files if rel.startswith("assets/"))
+    expected_assets = sorted(
+        rel for rel in built_files
+        if rel.startswith("assets/") and not any(part.startswith(".") for part in rel.split("/"))
+    )
     if len(own_lines) != len(expected_assets) or sorted(own_lines) != expected_assets:
         return False
-    # web-swap.sh keeps the previous build's assets/* files alongside the new build for open tabs (#20716, #20751).
+    # web-swap.sh keeps recent prior builds' assets/* files alongside the new build for open tabs (#20716, #20751, #51255),
+    # with an optional hidden assets/.assets-keep retention ledger recording those retained assets.
     extra = set(installed_files) - set(built_files) - {".assets-own"}
-    return all(rel.startswith("assets/") for rel in extra)
+    if not all(rel.startswith("assets/") for rel in extra):
+        return False
+    if "assets/.assets-keep" in extra:
+        if "assets/.assets-keep" in built_files:
+            return False
+        retained = extra - {"assets/.assets-keep"}
+        if any(any(part.startswith(".") for part in rel.split("/")) for rel in retained):
+            return False
+        return _valid_assets_keep(installed / "assets/.assets-keep", retained)
+    return not any(any(part.startswith(".") for part in rel.split("/")) for rel in extra)
 
 
 def bundled_web_matches(receipt, commit, built, installed):

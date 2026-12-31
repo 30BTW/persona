@@ -295,8 +295,8 @@ build_assets() {
   fi
 }
 
-# upload_web: the built web client (build_web) replaces the old one within the hub's selected state root, keeping the
-# previous build's hashed assets one more deploy so a page still open loads its lazy chunks (web-swap.sh, #20716).
+# upload_web: the built web client (build_web) replaces the old one within the hub's selected state root, keeping
+# recent distinct prior builds' hashed assets so a page still open loads its lazy chunks (web-swap.sh, #20716, #51255).
 upload_web() {
   [ -f ../web/package.json ] || return 0
   # macOS tar packs each file's extended attributes (build output carries com.apple.provenance), useless on the hub:
