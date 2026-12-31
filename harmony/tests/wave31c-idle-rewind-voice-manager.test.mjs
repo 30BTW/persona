@@ -462,11 +462,18 @@ test('ManagementModel.load("model_purpose", ..., "plugin.<id>") loads plugin pur
   assert.equal(mgmtMissing.error, 'no_capability');
 });
 
-test('RewindEdit and assistant-offline overlay fixture handle idle/offline Assistant vs Agent sessions (#22490)', () => {
-  const overlay = JSON.parse(
-    readFileSync(new URL('../../spec/fixtures/rewind-edit/assistant-offline/eligibility.json', import.meta.url), 'utf8')
+test('RewindEdit eligibility fixture handles idle/offline Assistant vs Agent sessions (#22490)', () => {
+  const fixture = JSON.parse(
+    readFileSync(new URL('../../spec/fixtures/rewind-edit/eligibility.json', import.meta.url), 'utf8')
   );
-  assert.ok(overlay.cases.length >= 8, 'shared assistant-offline overlay must stay intact for all clients');
+  const names = new Set(fixture.cases.map((c) => c.name));
+  for (const name of [
+    'assistant_leader_offline_eligible',
+    'assistant_starting_blocks_edit_as_working',
+    'agent_claude_terminal_offline_still_blocks_edit'
+  ]) {
+    assert.ok(names.has(name), `shared eligibility fixture must keep the idle Assistant case ${name}`);
+  }
 
   const res = evaluateRewindEligibility(
     'full',

@@ -84,7 +84,7 @@ func readEligibilityFixtureDoc(t *testing.T, path string) rewindEditFixtureDoc {
 	return doc
 }
 
-func evalRewindEditFixture(in rewindEditFixtureInput, allowAssistantOffline bool) rewindEditFixtureExpected {
+func evalRewindEditFixture(in rewindEditFixtureInput) rewindEditFixtureExpected {
 	strPtr := func(s string) *string { return &s }
 	s := in.Session
 	it := in.Item
@@ -156,32 +156,17 @@ func evalRewindEditFixture(in rewindEditFixtureInput, allowAssistantOffline bool
 		got.BlockReason = strPtr(reason)
 		return got
 	}
-	if allowAssistantOffline {
-		switch {
-		case !s.Assistant && (s.State == "offline" || s.Starting):
-			return blockTransient("offline")
-		case s.Switching:
-			return blockTransient("switching")
-		case s.State == "needs_you" || s.PendingInteractions > 0:
-			return blockTransient("needs_you")
-		case s.State == "working" || s.LocalSending || (s.Assistant && s.Starting):
-			return blockTransient("working")
-		case s.HasQueuedMessages || s.HasPendingInput:
-			return blockTransient("queued")
-		}
-	} else {
-		switch {
-		case s.State == "offline" || s.Starting:
-			return blockTransient("offline")
-		case s.Switching:
-			return blockTransient("switching")
-		case s.State == "needs_you" || s.PendingInteractions > 0:
-			return blockTransient("needs_you")
-		case s.State == "working" || s.LocalSending:
-			return blockTransient("working")
-		case s.HasQueuedMessages || s.HasPendingInput:
-			return blockTransient("queued")
-		}
+	switch {
+	case !s.Assistant && (s.State == "offline" || s.Starting):
+		return blockTransient("offline")
+	case s.Switching:
+		return blockTransient("switching")
+	case s.State == "needs_you" || s.PendingInteractions > 0:
+		return blockTransient("needs_you")
+	case s.State == "working" || s.LocalSending || (s.Assistant && s.Starting):
+		return blockTransient("working")
+	case s.HasQueuedMessages || s.HasPendingInput:
+		return blockTransient("queued")
 	}
 	canCode := false
 	if !s.Assistant {
@@ -229,41 +214,7 @@ func TestRewindEditEligibilityFixtures(t *testing.T) {
 	doc := readEligibilityFixtureDoc(t, path)
 	for _, tc := range doc.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			if got := evalRewindEditFixture(tc.Input, false); !reflect.DeepEqual(got, tc.Expected) {
-				t.Fatalf("got %+v, want %+v", got, tc.Expected)
-			}
-		})
-	}
-}
-
-func TestRewindEditAssistantOfflineOverlayFixtures(t *testing.T) {
-	basePath := filepath.Join("..", "..", "..", "spec", "fixtures", "rewind-edit", "eligibility.json")
-	overPath := filepath.Join("..", "..", "..", "spec", "fixtures", "rewind-edit", "assistant-offline", "eligibility.json")
-	base := readEligibilityFixtureDoc(t, basePath)
-	over := readEligibilityFixtureDoc(t, overPath)
-	byName := make(map[string]rewindEditFixtureCase, len(over.Cases))
-	for _, tc := range over.Cases {
-		byName[tc.Name] = tc
-	}
-	merged := make([]rewindEditFixtureCase, 0, len(base.Cases)+len(over.Cases))
-	seen := make(map[string]bool, len(base.Cases))
-	for _, tc := range base.Cases {
-		seen[tc.Name] = true
-		if rep, ok := byName[tc.Name]; ok {
-			merged = append(merged, rep)
-		} else {
-			merged = append(merged, tc)
-		}
-	}
-	for _, tc := range over.Cases {
-		if !seen[tc.Name] {
-			merged = append(merged, tc)
-		}
-	}
-	for _, tc := range merged {
-		t.Run(tc.Name, func(t *testing.T) {
-			got := evalRewindEditFixture(tc.Input, true)
-			if !reflect.DeepEqual(got, tc.Expected) {
+			if got := evalRewindEditFixture(tc.Input); !reflect.DeepEqual(got, tc.Expected) {
 				t.Fatalf("got %+v, want %+v", got, tc.Expected)
 			}
 		})

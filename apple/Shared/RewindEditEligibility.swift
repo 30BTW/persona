@@ -201,7 +201,7 @@ nonisolated struct RewindEditEligibility: Codable, Hashable, Sendable {
         if it.beforeCompact == true { return editAsNew(.beforeCompact, imageOnly: imageOnly) }
 
         // An idle assistant conversation is listed offline (not running) while its headless process is released, and
-        // still rewinds and edits; one that is starting is Working (#22457, `assistant-offline/eligibility.json`).
+        // still rewinds and edits; one that is starting is Working (#22457, `spec/fixtures/rewind-edit/eligibility.json`).
         if !s.assistant && (s.state == "offline" || s.starting == true) { return transientBlocked(.offline, imageOnly: imageOnly) }
         if s.switching == true { return transientBlocked(.switching, imageOnly: imageOnly) }
         if s.state == "needs_you" || (s.pendingInteractions ?? 0) > 0 { return transientBlocked(.needsYou, imageOnly: imageOnly) }
