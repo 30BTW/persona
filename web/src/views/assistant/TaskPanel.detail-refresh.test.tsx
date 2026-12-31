@@ -33,7 +33,7 @@ vi.mock("../chat/SwarmBoardSlot", () => ({
   SwarmBoardSlot: () => null,
 }));
 
-import { applyCompleteSessions, getState, putTodo, reset } from "../../lib/store";
+import { applyCompleteSessions, getState, putTodo, reset, updateTodoCache } from "../../lib/store";
 import { taskSummaryToTodo } from "../../lib/todo-domain-wire";
 import { todoReadsChanged } from "../../lib/todo-read-changes";
 import type { TaskDetailRow, TaskSummary } from "../../features/tasks/types";
@@ -259,5 +259,114 @@ describe("TaskPanel detail refresh mount stability", () => {
     expect(counts.chatMounts).toBe(1);
     expect(counts.chatUnmounts).toBe(0);
     expect(counts.detailsMounts).toBe(detailsBeforeReload);
+  });
+
+  it("keeps ChatView mounted when a closed Core summary updates seen_at/revision during an in-flight detail refresh", async () => {
+    const closedSummary = taskSummaryToTodo({
+      id: todoId,
+      manager,
+      title: "Closed task with archived agent",
+      phase: "done",
+      done_at: at,
+      updated_at: at,
+      state_revision: 7,
+    } as TaskSummary);
+    putTodo(closedSummary, true);
+
+    const detailRow: TaskDetailRow = {
+      id: todoId as TaskDetailRow["id"],
+      manager: manager as TaskDetailRow["manager"],
+      title: "Closed task with archived agent",
+      phase: "done",
+      done_at: at,
+      updated_at: at,
+      created_at: at,
+      notes: "Completed notes",
+      quiet: false,
+      agents: [archivedAgent],
+    };
+
+    let detailCalls = 0;
+    const signals: Array<AbortSignal | undefined> = [];
+    const heldSecond = deferred<Response>();
+    const heldThird = deferred<Response>();
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith(`/tasks/${todoId}`)) {
+        detailCalls += 1;
+        signals.push(init?.signal ?? undefined);
+        if (detailCalls === 2) return heldSecond.promise;
+        if (detailCalls === 3) return heldThird.promise;
+        return Response.json({ task: detailRow });
+      }
+      return Response.json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await act(async () => {
+      root.render(
+        <ChatSurfaceProvider value={{ ChatView: StubChatView as never }}>
+          <TaskPanel todoId={todoId} manager={manager} onClose={() => {}} />
+        </ChatSurfaceProvider>,
+      );
+    });
+
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="stub-chat-view"]')?.getAttribute("data-target"))
+        .toBe(`${archivedAgent.machine_id}/${archivedAgent.session_id}`);
+    });
+    expect(detailCalls).toBe(1);
+    expect(counts.chatMounts).toBe(1);
+    expect(counts.chatUnmounts).toBe(0);
+    const detailsBeforeReload = counts.detailsMounts;
+    fetchMock.mockClear();
+
+    // Start a targeted detail reload and keep request #2 in flight.
+    await act(async () => {
+      todoReadsChanged({ id: todoId, manager });
+      await Promise.resolve();
+    });
+    expect(detailCalls).toBe(2);
+    expect(signals[1]?.aborted).toBe(false);
+    expect(counts.chatMounts).toBe(1);
+    expect(counts.chatUnmounts).toBe(0);
+
+    // Update the list row's seen_at and state_revision (as a list refresh does) while request #2 is still in flight,
+    // forcing pinnedVersion resubscription on the sole TaskPanel subscriber.
+    const updatedClosedSummary = taskSummaryToTodo({
+      id: todoId,
+      manager,
+      title: "Closed task with archived agent",
+      phase: "done",
+      done_at: at,
+      updated_at: at,
+      seen_at: "2026-12-30T08:05:00Z",
+      state_revision: 8,
+    } as TaskSummary);
+    await act(async () => {
+      updateTodoCache(() => ({ todos: [updatedClosedSummary], olderClosedTodos: [] }));
+      await Promise.resolve();
+    });
+
+    // Request #2 is aborted and request #3 starts, while cached full.agents keeps ChatView mounted (0 unmounts).
+    expect(signals[1]?.aborted).toBe(true);
+    expect(detailCalls).toBe(3);
+    expect(host.querySelector('[data-testid="stub-chat-view"]')?.getAttribute("data-target"))
+      .toBe(`${archivedAgent.machine_id}/${archivedAgent.session_id}`);
+    expect(counts.chatMounts).toBe(1);
+    expect(counts.chatUnmounts).toBe(0);
+    expect(counts.detailsMounts).toBe(detailsBeforeReload);
+
+    // Settle request #3 back to loading: false and assert zero unmount/remount or overview fetches.
+    await act(async () => {
+      heldThird.resolve(Response.json({ task: { ...detailRow, seen_at: "2026-12-30T08:05:00Z" } }));
+      await Promise.resolve();
+    });
+    expect(host.querySelector('[data-testid="stub-chat-view"]')?.getAttribute("data-target"))
+      .toBe(`${archivedAgent.machine_id}/${archivedAgent.session_id}`);
+    expect(counts.chatMounts).toBe(1);
+    expect(counts.chatUnmounts).toBe(0);
+    expect(counts.detailsMounts).toBe(detailsBeforeReload);
+    const urls = fetchMock.mock.calls.map(([u]) => String(u));
+    expect(urls.some((u) => u.includes("/journey") || u.includes("/repositories") || u.includes("/external-source-bindings"))).toBe(false);
   });
 });

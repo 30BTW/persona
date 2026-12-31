@@ -536,6 +536,118 @@ describe("closed Core summary detail pinning", () => {
     await act(async () => { todoReadsChanged(); });
     expect(reads()).toBe(5);
   });
+
+  it("preserves cached detail and full.agents when pinnedVersion changes during an in-flight refresh", async () => {
+    const archivedAgent = { machine_id: "m1", session_id: "s-archived", linked_at: at, title: "Archived worker" };
+    full = { ...full, phase: "done", done_at: at, agents: [archivedAgent] };
+    const closedV1 = coreSummary({ phase: "done", done_at: at, updated_at: at, state_revision: 3 });
+
+    function PinnedDetailProbe({ todo }: { todo: Todo }) {
+      const read = useTodoDetail(todo.id, todo.manager, undefined, closedCoreDetailVersion(todo));
+      const merged = todoWithDetail(todo, read);
+      return (
+        <div
+          data-pinned-detail
+          data-loading={String(read.loading)}
+          data-has-data={String(read.data != null)}
+          data-agents={(merged.agents ?? []).map((a) => a.session_id).join(",")}
+        >
+          {merged.notes ?? ""}
+        </div>
+      );
+    }
+
+    await show(<PinnedDetailProbe todo={closedV1} />);
+    expect(reads()).toBe(1);
+    const probe = () => host.querySelector("[data-pinned-detail]")!;
+    expect(probe().getAttribute("data-loading")).toBe("false");
+    expect(probe().getAttribute("data-has-data")).toBe("true");
+    expect(probe().getAttribute("data-agents")).toBe("s-archived");
+
+    // Start a targeted detail refresh and keep it in flight.
+    const inFlight2 = deferred();
+    holdDetail = inFlight2.promise;
+    await act(async () => { todoReadsChanged({ id: closedV1.id, manager: closedV1.manager }); });
+    expect(reads()).toBe(2);
+    const secondSignal = getCalls(detailURL)[1][1]?.signal;
+    expect(secondSignal?.aborted).toBe(false);
+    expect(probe().getAttribute("data-loading")).toBe("true");
+    expect(probe().getAttribute("data-agents")).toBe("s-archived");
+
+    // While request #2 is still in flight, seen_at/revision updates pinnedVersion on the sole subscriber.
+    const inFlight3 = deferred();
+    holdDetail = inFlight3.promise;
+    const closedV2 = coreSummary({
+      phase: "done",
+      done_at: at,
+      updated_at: at,
+      seen_at: "2026-12-01T08:02:00Z",
+      state_revision: 4,
+    });
+    await show(<PinnedDetailProbe todo={closedV2} />);
+
+    // Cleanup aborts request #2 and re-subscription starts #3 WITHOUT dropping cached data or full.agents.
+    expect(secondSignal?.aborted).toBe(true);
+    expect(reads()).toBe(3);
+    expect(probe().getAttribute("data-loading")).toBe("true");
+    expect(probe().getAttribute("data-has-data")).toBe("true");
+    expect(probe().getAttribute("data-agents")).toBe("s-archived");
+
+    // Settle request #3 and confirm fresh detail lands cleanly.
+    const updatedDetail: Todo = { ...full, notes: "Updated after seen_at", agents: [archivedAgent] };
+    await act(async () => inFlight3.resolve(Response.json({ todo: updatedDetail })));
+    expect(probe().getAttribute("data-loading")).toBe("false");
+    expect(probe().getAttribute("data-agents")).toBe("s-archived");
+    expect(probe().textContent).toBe("Updated after seen_at");
+  });
+
+  it("resets loading and restarts an aborted refresh on reopen when cached data existed, while evicting failed entries", async () => {
+    const closedV1 = coreSummary({ phase: "done", done_at: at, updated_at: at, state_revision: 3 });
+
+    function PinnedStatusProbe({ todo }: { todo: Todo }) {
+      const read = useTodoDetail(todo.id, todo.manager, undefined, closedCoreDetailVersion(todo));
+      return (
+        <div
+          data-pinned-status
+          data-loading={String(read.loading)}
+          data-error={String(Boolean(read.error))}
+        >
+          {read.data?.notes ?? ""}
+        </div>
+      );
+    }
+
+    await show(<PinnedStatusProbe todo={closedV1} />);
+    expect(reads()).toBe(1);
+
+    // Trigger an in-flight refresh, then unmount the sole subscriber.
+    const inFlight2 = deferred();
+    holdDetail = inFlight2.promise;
+    await act(async () => { todoReadsChanged({ id: closedV1.id, manager: closedV1.manager }); });
+    expect(reads()).toBe(2);
+    const secondSignal = getCalls(detailURL)[1][1]?.signal;
+    await show(null);
+    expect(secondSignal?.aborted).toBe(true);
+
+    // Reopening with the same pinnedVersion retains cached notes and restarts the interrupted refresh.
+    const inFlight3 = deferred();
+    holdDetail = inFlight3.promise;
+    await show(<PinnedStatusProbe todo={closedV1} />);
+    expect(reads()).toBe(3);
+    const statusEl = () => host.querySelector("[data-pinned-status]")!;
+    expect(statusEl().textContent).toBe(fullNotes);
+    expect(statusEl().getAttribute("data-loading")).toBe("true");
+
+    // Failing refresh + unmount still evicts the errored cache entry so reopen retries from pending.
+    await act(async () => inFlight3.resolve(new Response(null, { status: 503 })));
+    expect(statusEl().getAttribute("data-error")).toBe("true");
+    await show(null);
+    holdDetail = deferred().promise;
+    await show(<PinnedStatusProbe todo={closedV1} />);
+    expect(reads()).toBe(4);
+    expect(statusEl().textContent).toBe("");
+    expect(statusEl().getAttribute("data-loading")).toBe("true");
+  });
 });
 
 it("distinguishes authoritative cleared list from older hub list lacking close_guard on detail refresh failure", () => {

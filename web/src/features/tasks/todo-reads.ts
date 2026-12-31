@@ -21,6 +21,8 @@ type Entry<T> = {
   listeners: Set<() => void>;
   snapshot: Snapshot<T>;
   controller?: AbortController;
+  /** True when an in-flight or scheduled refresh was interrupted on last unsubscribe while keeping cached data. */
+  stale?: boolean;
   target?: { id: string; manager?: string };
   /** The version of the card this was last read for, and the readers that name none: with one of those, a page of the task
    *  is open and the detail follows every push; without, the cards alone show it and it follows their version (#39368). */
@@ -49,6 +51,7 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
   }
   function start(entry: Entry<T>) {
     dirty.delete(entry);
+    entry.stale = false;
     const controller = new AbortController();
     const { version } = entry;
     entry.controller?.abort();
@@ -123,7 +126,7 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
         (!!pinnedVersion && pinnedVersion !== existing.pinnedVersion) ||
         (!pinnedVersion && !version && entry.pinned === 0 && existing.pinnedVersion !== undefined)
       );
-      const needsRestart = !!existing && entry.snapshot === pending && !entry.controller;
+      const needsRestart = !!existing && (entry.snapshot === pending || entry.stale === true) && !entry.controller;
       if (version) entry.version = version;
       if (pinnedVersion) entry.pinnedVersion = pinnedVersion;
       else if (entry.pinned === 0) entry.pinnedVersion = undefined;
@@ -135,11 +138,21 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
         entry.listeners.delete(listener);
         if (!version && !pinnedVersion) entry.live--;
         if (pinnedVersion) entry.pinned--;
-        if (!entry.listeners.size && (entry.controller || entry.snapshot.data == null || entry.snapshot.error)) {
-          entry.controller?.abort();
-          entry.controller = undefined;
+        if (!entry.listeners.size) {
+          const interrupted = Boolean(entry.controller) || dirty.has(entry) || entry.snapshot.loading;
+          if (entry.controller) {
+            entry.controller.abort();
+            entry.controller = undefined;
+          }
           dirty.delete(entry);
-          if (entries.get(key) === entry) entries.delete(key);
+          if (entry.snapshot.data == null || entry.snapshot.error) {
+            if (entries.get(key) === entry) entries.delete(key);
+          } else if (interrupted) {
+            // Preserve settled cached data across single-subscriber resubscriptions (such as pinnedVersion or
+            // version updates during an in-flight refresh) while resetting loading so closed entries never stay busy.
+            entry.snapshot = { data: entry.snapshot.data, loading: false };
+            entry.stale = true;
+          }
         }
         trim();
       };
