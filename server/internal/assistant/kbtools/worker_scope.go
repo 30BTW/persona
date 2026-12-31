@@ -4,7 +4,6 @@ import (
 	"context"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -36,13 +35,11 @@ func (c *Component) crossProjectSearch(ctx context.Context) bool {
 func (scope workerScope) visible(ctx context.Context, lookup sessionPlaceLookup, e *kb.Engine, entries []memoryapp.Entry, counts *workerRecallCounts) []workerFact {
 	counts.merged = len(entries)
 	places := lookup.conversationPlaces(ctx, entries)
-	withdrawn := map[string]func(string, time.Time) bool{}
 	var out []workerFact
 	for _, entry := range entries {
 		var projects []string
 		if !entry.AllSources(func(ref string) bool {
-			conversation := strings.HasPrefix(ref, "conversation:")
-			if conversation {
+			if strings.HasPrefix(ref, "conversation:") {
 				ref = "project:" + places[conversationSource{entry.Assistant("").MemoryExtension, ref}].Project
 			}
 			from, ok := scope.source(e, ref)
@@ -50,13 +47,6 @@ func (scope workerScope) visible(ctx context.Context, lookup sessionPlaceLookup,
 				return false
 			}
 			for _, slug := range from {
-				if !conversation && withdrawn[slug] == nil {
-					withdrawn[slug] = e.Store.RetiredDecisions(slug)
-				}
-				if !conversation && withdrawn[slug](entry.Assistant("").Text, entry.SourceTime()) {
-					counts.projectDenied++
-					return false
-				}
 				if !slices.Contains(projects, slug) {
 					projects = append(projects, slug)
 				}
@@ -81,7 +71,7 @@ func (scope workerScope) source(e *kb.Engine, ref string) ([]string, bool) {
 		return (scope.all || slug == scope.project) && workerProject(e, slug) && !e.ArchiveHidden(kb.KindProject, slug)
 	}
 	if kind, id, ok := kb.SummarySourceEntity(ref); ok {
-		return []string{id}, kind == kb.KindProject && open(id) && e.Store.HasProjectEvidence(id)
+		return []string{id}, kind == kb.KindProject && open(id)
 	}
 	// Imported Markdown has no host document. The provider ledger enforces its
 	// live visibility and purge state, but nothing names its project.

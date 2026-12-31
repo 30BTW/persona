@@ -628,7 +628,7 @@ func renderKBGetMemory(e *kb.Engine, kind string, d *kb.Detail, limit, offset in
 		fmt.Fprintf(&b, "[more memory records; pass section=\"memory\", offset=%d, limit=%d]\n", offset+len(page), limit)
 	}
 	b.WriteString("Use kb_update with retire_memory=[{\"id\": \"<id>\", \"reason\": \"...\"}] to retire a stale record; ")
-	b.WriteString("retired records no longer reach snapshots or dispatches.\n")
+	b.WriteString("retirement affects the local ledger only. The memory provider may still return its copy.\n")
 	return b.String()
 }
 

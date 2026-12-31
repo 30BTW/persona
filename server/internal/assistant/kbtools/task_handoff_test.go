@@ -12,7 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
-func TestTaskHandoffPolicyMentionsAndRetirement(t *testing.T) {
+func TestTaskHandoffPolicyMentions(t *testing.T) {
 	h := newHost(t)
 	s := h.e.Store
 	s.RecordSourceEvents = func() bool { return true }
@@ -51,24 +51,13 @@ func TestTaskHandoffPolicyMentionsAndRetirement(t *testing.T) {
 	if len(rows) != 2 || check == nil || !check(ctx) {
 		t.Fatal("missing opening", trace.outcome)
 	}
-	if _, err := h.e.RetireProjectMemory("orchard", d.Decisions[0].ID, "obsolete", kb.ProjectMemoryOwner, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if check(ctx) {
-		t.Fatal("retired dispatch survived")
-	}
-	trace = BeginWorkerHandoff()
-	rows, check = c.PrepareTaskHandoff(ctx, trace, nil, title, "", "orchard", "en", authorize)
-	if len(rows) != 1 || !strings.Contains(rows[0].Text, d.Decisions[1].Decision) || check == nil || !check(ctx) {
-		t.Fatal("expected only current evidence")
-	}
 	allow = false
 	if check(ctx) {
 		t.Fatal("revoked grant")
 	}
 	trace.Log("sample", func(format string, args ...any) {
 		line := fmt.Sprintf(format, args...)
-		if !strings.Contains(line, "outcome=prepared merged=2 project_denied=1 verified=1 selected=1 elapsed=") ||
+		if !strings.Contains(line, "outcome=prepared merged=2 verified=2 selected=2 elapsed=") ||
 			strings.Contains(line, "Water") || strings.Contains(line, "reservoir") || strings.Contains(line, "orchard") {
 			t.Fatal("unexpected diagnostics")
 		}

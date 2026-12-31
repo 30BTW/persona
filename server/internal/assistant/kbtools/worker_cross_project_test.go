@@ -155,7 +155,7 @@ func TestWorkerCrossProjectBoundaries(t *testing.T) {
 		name, slug string
 		allow      bool
 	}{
-		{"shared", "beta", true}, {"personal", "beta", false}, {"local-only", "local", false}, {"sensitive-project", "restricted", false}, {"sensitive-category", "beta", false}, {"archived", "archived", false}, {"unshared", "beta", false}, {"unknown", "missing", false}, {"unknown-ref", "beta", false}, {"no-evidence", "no-evidence", false}, {"revoked-decision", "retired", false}, {"mixed", "beta", false}, {"both-shared", "beta", true}, {"outward", "beta", false}, {"location", "beta", false}, {"subject", "beta", false}, {"revoke-before-delivery", "beta", false}, {"disable-before-delivery", "beta", false},
+		{"shared", "beta", true}, {"personal", "beta", false}, {"local-only", "local", false}, {"sensitive-project", "restricted", false}, {"sensitive-category", "beta", false}, {"archived", "archived", false}, {"unshared", "beta", false}, {"unknown", "missing", false}, {"unknown-ref", "beta", false}, {"no-evidence", "no-evidence", true}, {"revoked-decision", "retired", true}, {"mixed", "beta", false}, {"both-shared", "beta", true}, {"outward", "beta", false}, {"location", "beta", false}, {"subject", "beta", false}, {"revoke-before-delivery", "beta", false}, {"disable-before-delivery", "beta", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hit := projectHit(tc.slug)

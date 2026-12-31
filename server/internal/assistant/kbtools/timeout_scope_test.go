@@ -49,3 +49,21 @@ func TestHandoffPassesUnspecifiedTimeoutScope(t *testing.T) {
 		t.Fatalf("handoff scopes=%v, want unspecified", r.scopes)
 	}
 }
+
+func TestOwnerSearchTimeoutScope(t *testing.T) {
+	for _, role := range []string{"main", "leader"} {
+		t.Run(role, func(t *testing.T) {
+			h := newHost(t)
+			h.retireFacts = NewCallerFacts("session", role == "main", role == "leader", "")
+			ctx := WithMemoryPersonal(kbrel.WithCaller(t.Context(), kbrel.Caller{Known: true}), true)
+			if role == "leader" {
+				ctx = WithMemoryProject(ctx, "atlas")
+			}
+			r := &scopeRecordingReader{}
+			NewWithSync(h, r, WithCallerAuthority(h)).searchRecall(ctx, h.e, "warehouse", "", true)
+			if len(r.scopes) != 1 || r.scopes[0] != extwire.MemoryTimeoutScopeSearch {
+				t.Fatalf("search scopes = %v", r.scopes)
+			}
+		})
+	}
+}

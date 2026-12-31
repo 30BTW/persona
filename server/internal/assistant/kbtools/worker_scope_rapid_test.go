@@ -24,7 +24,7 @@ const (
 // scopeSources maps every candidate reference to the projects it draws on.
 // A nil list marks a reference that no worker may read in any state.
 var scopeSources = map[string][]string{
-	"project:beta": {"beta"}, "project:gamma": {"gamma"}, "project:bare": nil, "project:restricted": nil, "project:merged": nil, "project:missing": nil,
+	"project:beta": {"beta"}, "project:gamma": {"gamma"}, "project:bare": {"bare"}, "project:restricted": nil, "project:merged": nil, "project:missing": nil,
 	"shared:" + scopeGeneralDoc: {}, "shared:" + scopeBetaDoc: {"beta"}, "shared:" + scopeMixedDoc: {"beta", "gamma"},
 	"remember-" + scopeGeneralDoc: nil, "external:foreign.md": nil, "person:beta": nil, "chat:beta": nil, "": nil,
 }
@@ -41,7 +41,7 @@ type scopeEntry struct {
 }
 
 func openScope() scopeState {
-	return scopeState{Projects: map[string]string{"beta": "open", "gamma": "open"}}
+	return scopeState{Projects: map[string]string{"beta": "open", "gamma": "open", "bare": "open"}}
 }
 
 // allowed restates the rule from the inputs alone: every source must be open
@@ -87,7 +87,7 @@ func newScopeFixture(t *testing.T) scopeFixture {
 		if err := f.e.Store.PutProject(p); err != nil {
 			t.Fatal(err)
 		}
-		if slug != "bare" { // A project without evidence cannot vouch for a fact.
+		if slug != "bare" { // A live project can have no summary.
 			if err := f.e.Store.PutSummary(kb.KindProject, slug, "Browser gate"); err != nil {
 				t.Fatal(err)
 			}
@@ -175,7 +175,7 @@ func drawScopeState(t *rapid.T, label string) scopeState {
 	// Half the projects stay open, so mixed and fully open entries both occur.
 	mode := rapid.SampledFrom([]string{"open", "open", "open", "open", "open", "local", "local", "ignored"})
 	return scopeState{
-		Projects: map[string]string{"beta": mode.Draw(t, label+" beta"), "gamma": mode.Draw(t, label+" gamma")},
+		Projects: map[string]string{"beta": mode.Draw(t, label+" beta"), "gamma": mode.Draw(t, label+" gamma"), "bare": mode.Draw(t, label+" bare")},
 		Unshared: rapid.SliceOfNDistinct(rapid.SampledFrom([]string{scopeGeneralDoc, scopeBetaDoc, scopeMixedDoc}), 0, 2, rapid.ID).Draw(t, label+" unshared"),
 	}
 }
@@ -216,6 +216,8 @@ func TestWorkerScopeDeniesAnyClosedSource(t *testing.T) {
 		in    scopeEntry
 		want  bool
 	}{
+		{"no summary", openScope(), scopeEntry{Refs: []string{"project:bare"}}, true},
+		{"local without summary", closed("bare", "local"), scopeEntry{Refs: []string{"project:bare"}}, false},
 		{"both open", openScope(), scopeEntry{Refs: []string{"project:beta", "project:gamma"}, Tags: []string{"gamma"}, Places: []string{"beta"}}, true},
 		{"second source closed", closed("gamma", "local"), scopeEntry{Refs: []string{"project:beta", "project:gamma"}}, false},
 		{"second source private", openScope(), scopeEntry{Refs: []string{"project:beta", "remember-" + scopeGeneralDoc}}, false},

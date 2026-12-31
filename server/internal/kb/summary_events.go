@@ -445,30 +445,6 @@ func visitCurrentDecisions(p *Project, rows []ProjectMemoryRecord, visit func(st
 	return nil
 }
 
-// HasProjectEvidence covers projects with published decisions or timeline entries but no summary.
-func (s *Store) HasProjectEvidence(slug string) bool {
-	if strings.TrimSpace(s.Summary(KindProject, slug)) != "" {
-		return true
-	}
-	s.metaMu.Lock()
-	defer s.metaMu.Unlock()
-	if m, err := s.projectLogMaterialLocked(slug, "", ""); err == nil && m.Ref.SourceID != "" {
-		if known, err := s.matchSourceRef(m.Ref, true); err == nil && known {
-			return true
-		}
-	}
-	found := false
-	err := s.visitDecisionsLocked(slug, func(_ string, m kbwire.RetainMaterial) error {
-		if !found {
-			known, err := s.hasSourceRef(m.Ref)
-			found = known && err == nil
-			return err
-		}
-		return nil
-	})
-	return err == nil && found
-}
-
 func (s *Store) hiddenSummaryLink(kind, id string) bool {
 	// Recording snapshots require recFilesMu before metaMu, which is already held.
 	if kind == KindRecording || SafeID(id) != id {

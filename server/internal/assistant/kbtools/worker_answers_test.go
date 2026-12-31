@@ -57,7 +57,7 @@ func TestWorkerSeesNewAnswerBesideWithdrawnDecision(t *testing.T) {
 	// Repeated questions of one task have no quota.
 	for range 21 {
 		rows, status, _ := search(t.Context(), "Which PR is the browser gate?")
-		if status != "ok" || len(rows) != 3 || !strings.HasSuffix(rows[0].Text, entries[0].Text) || !strings.HasSuffix(rows[1].Text, entries[1].Text) || !strings.HasSuffix(rows[2].Text, entries[4].Text) {
+		if status != "ok" || len(rows) != len(entries) || !strings.HasSuffix(rows[0].Text, entries[0].Text) || !strings.HasSuffix(rows[1].Text, entries[1].Text) || !strings.HasSuffix(rows[4].Text, entries[4].Text) {
 			t.Fatal(status, rows)
 		}
 		if rows[0].UpdatedAt == nil || rows[1].UpdatedAt == nil || !rows[1].UpdatedAt.Equal(day.Add(48*time.Hour)) || !rows[0].UpdatedAt.Equal(day) {

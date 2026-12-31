@@ -40,7 +40,7 @@ func TestKBUpdateRetireMemoryReceipt(t *testing.T) {
 	}
 	if !strings.Contains(out, `Retired 1 project memory record(s) in project "proj"`) ||
 		!strings.Contains(out, "pit-1 -> tombstone memory-retired-") ||
-		!strings.Contains(out, "they no longer reach snapshots or dispatches") {
+		!strings.Contains(out, "Local snapshots and dispatches omit these records. The memory provider may still return its copy.") {
 		t.Fatalf("receipt missing retire details:\n%s", out)
 	}
 	mem, ok := h.e.ProjectMemoryForDispatch("proj", 5, 5, 5)

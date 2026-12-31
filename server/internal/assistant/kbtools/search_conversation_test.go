@@ -89,6 +89,19 @@ func TestKBSearchConversationOwnerMain(t *testing.T) {
 	}
 }
 
+func TestKBSearchFormerMain(t *testing.T) {
+	searchConversationCase{role: "main", ref: "conversation:former", scene: wire.MemoryCallerSceneOwnerMain, want: 1}.check(t)
+	searchConversationCase{role: "leader", ref: "conversation:former", scene: wire.MemoryCallerSceneOwnerLeader}.check(t)
+}
+
+func TestKBSearchOwnerSourceBoundaries(t *testing.T) {
+	for _, id := range []string{"guest", "meeting", "deleted", "room", "unknown", "ambiguous", "local", "closed"} {
+		t.Run(id, func(t *testing.T) {
+			searchConversationCase{role: "main", ref: "conversation:" + id, scene: wire.MemoryCallerSceneOwnerMain}.check(t)
+		})
+	}
+}
+
 func TestKBSearchConversationBoundLeader(t *testing.T) {
 	searchConversationCase{role: "leader", ref: "conversation:old", scene: wire.MemoryCallerSceneOwnerLeader, want: 1}.check(t)
 }

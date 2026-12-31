@@ -68,14 +68,6 @@ func (e Entry) WithVerifiedWorkerShare() Entry {
 	return e
 }
 
-// AtObservation uses the time of a verified local source revision.
-func (e Entry) AtObservation(stamp time.Time) Entry {
-	if !stamp.IsZero() {
-		e.record.UpdatedAt = stamp.UTC().Format(time.RFC3339Nano)
-	}
-	return e
-}
-
 // SourceTime is when the source was recorded, or zero if the provider gave no time.
 func (e Entry) SourceTime() time.Time {
 	at, _ := time.Parse(time.RFC3339Nano, e.record.UpdatedAt)

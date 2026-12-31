@@ -27,8 +27,8 @@ func BeginWorkerHandoff() *handoffTrace {
 func (t *handoffTrace) Log(task string, logf func(string, ...any)) {
 	t.logged = true
 	c := t.counts
-	logf("worker handoff task=%q outcome=%s merged=%d project_denied=%d verified=%d selected=%d elapsed=%s",
-		task, t.outcome, c.merged, c.projectDenied, c.verified, t.selected, time.Since(t.started))
+	logf("worker handoff task=%q outcome=%s merged=%d verified=%d selected=%d elapsed=%s",
+		task, t.outcome, c.merged, c.verified, t.selected, time.Since(t.started))
 }
 
 func (t *handoffTrace) emptyReason() string {

@@ -36,6 +36,7 @@ func TestRenderKBGetMemorySection(t *testing.T) {
 		"dec-1 · decision · 2026-12-11 · Store -> Postgres",
 		"out-1 · outcome · 2026-12-10 · Result one",
 		`retire_memory=[{"id": "<id>"`,
+		"The memory provider may still return its copy.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("memory section missing %q\n%s", want, out)

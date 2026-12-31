@@ -616,7 +616,7 @@ func (c *Component) retireMemory(ctx context.Context, e *kb.Engine, kind, id str
 // inflate the retired count.
 func buildRetireReport(slug string, retired, already, notRetired []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Retired %d project memory record(s) in project %q; they no longer reach snapshots or dispatches.",
+	fmt.Fprintf(&b, "Retired %d project memory record(s) in project %q. Local snapshots and dispatches omit these records. The memory provider may still return its copy.",
 		len(retired), slug)
 	for _, line := range retired {
 		b.WriteByte('\n')

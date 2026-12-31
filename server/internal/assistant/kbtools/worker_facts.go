@@ -45,9 +45,9 @@ func (c *Component) WorkerSearch(authorize func(context.Context) (string, string
 		var ids []proto.AssistantEntryID
 		var counts workerRecallCounts
 		defer func() {
-			logf("worker memory at=%s task=%q ids=%q elapsed=%s merged=%d project_denied=%d verified=%d",
+			logf("worker memory at=%s task=%q ids=%q elapsed=%s merged=%d verified=%d",
 				start.UTC().Format(time.RFC3339Nano), task, ids, time.Since(start),
-				counts.merged, counts.projectDenied, counts.verified)
+				counts.merged, counts.verified)
 		}()
 		entries, ok := c.readSharedFacts(ctx, strings.TrimSpace(query), scope)
 		if !ok {
@@ -147,23 +147,9 @@ func workerDocument(e *kb.Engine, ref string) *kb.Item {
 	return doc
 }
 
-// A batch may contain many results for one project.
-type projectChecks map[string]func(string) (time.Time, bool)
-
-func (checks projectChecks) verify(e *kb.Engine, ref, text string) (time.Time, bool) {
-	kind, id, ok := kb.SummarySourceEntity(ref)
-	if !ok || kind != kb.KindProject {
-		return time.Time{}, true
-	}
-	if checks[id] == nil {
-		checks[id] = e.Store.ProjectFactCheck(id)
-	}
-	return checks[id](text)
-}
-
 // Only aggregate counts reach the journal. Never log queries or rejected text.
 type workerRecallCounts struct {
-	merged, projectDenied, verified int
+	merged, verified int
 }
 
 // readSharedFacts returns the engine's shared candidates in its own order.

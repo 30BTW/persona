@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/extmgr/memoryhost"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
@@ -46,7 +47,7 @@ func TestSemanticMainFactsStates(t *testing.T) {
 		{"timeout", factRead{{Err: context.DeadlineExceeded}}, semanticUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := semanticMainFacts(t.Context(), nil, h.e, tc.reader, query, true)
+			got := semanticMainFacts(t.Context(), nil, h.e, tc.reader, query, true, extwire.MemoryTimeoutScopeMain)
 			if got.state() != tc.want || (len(got.entries) > 0) != (tc.want == semanticHasResults) {
 				t.Fatalf("state=%v entries=%d", got.state(), len(got.entries))
 			}

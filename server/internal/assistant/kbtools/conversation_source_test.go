@@ -25,9 +25,14 @@ func (h *fakeHost) SessionPlaces(ctx context.Context, ext string, params assista
 		return nil, nil
 	}
 	places := func(context.Context, []string) (map[string]string, map[string]string) {
-		return map[string]string{"room": "private"}, map[string]string{"work": "atlas", "other": "garden", "local": "diary", "closed": "past"}
+		spaces := map[string]string{"room": "private", "former": "", "plain": "", "guest": "", "meeting": "", "deleted": "", "unbound": ""}
+		return spaces, map[string]string{"work": "atlas", "other": "garden", "local": "diary", "closed": "past", "unbound": ""}
 	}
-	return conversationhistory.NewOptions(false, []string{"a", "b"}, nil, nil, nil).Logical(lookup, nil).Places(places).Read(time.Time{}, time.Time{}, 0, 0, "main").SessionPlaces(ctx, params.IDs)
+	guest := func(_ context.Context, _, id string) bool { return id == "guest" || id == "meeting" }
+	deleted := func(_ context.Context, _, id string) bool { return id == "deleted" }
+	opts := conversationhistory.NewOptions(false, []string{"a", "b"}, nil, nil, nil).Logical(lookup, nil).
+		Ledgers(guest, nil, nil, deleted).Places(places).Read(time.Time{}, time.Time{}, 0, 0, "main")
+	return opts.SessionPlaces(ctx, params.IDs)
 }
 
 func TestConversationMemorySources(t *testing.T) {
@@ -58,6 +63,19 @@ func TestConversationMemorySources(t *testing.T) {
 		want              int
 	}{
 		{"owner", "main", "conversation:main", nil, 1},
+		{"owner_former_main", "main", "conversation:former", nil, 1},
+		{"owner_unbound_leader", "main", "conversation:unbound", nil, 1},
+		{"owner_plain", "main", "conversation:plain", nil, 1},
+		{"owner_guest", "main", "conversation:guest", nil, 0},
+		{"owner_meeting", "main", "conversation:meeting", nil, 0},
+		{"owner_deleted", "main", "conversation:deleted", nil, 0},
+		{"leader_former_main", "leader", "conversation:former", nil, 0},
+		{"worker_former_main", "worker", "conversation:former", nil, 0},
+		{"cross_former_main", "cross", "conversation:former", nil, 0},
+		{"leader_plain", "leader", "conversation:plain", nil, 0},
+		{"worker_plain", "worker", "conversation:plain", nil, 0},
+		{"ordinary_former", "ordinary", "conversation:former", nil, 0},
+		{"owner_mixed_local", "main", "conversation:former", []string{"conversation:local"}, 0},
 		{"owner_work", "main", "conversation:work", nil, 1},
 		{"owner_mixed", "main", "conversation:main", []string{"conversation:other"}, 1},
 		{"owner_unknown", "main", "conversation:unknown", nil, 0},

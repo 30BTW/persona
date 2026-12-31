@@ -45,7 +45,7 @@ func TestWorkerFacts(t *testing.T) {
 	add := func(source, text string) {
 		entries = append(entries, wire.MemoryEntry{ID: fmt.Sprintf("item-%d", len(entries)), Text: text, Status: "active", Layer: "fact", SourceRef: source})
 	}
-	for _, source := range []string{digest, "project:example", "entity:topics:memory-lab", "chat:sample", "chats/sample/summary.md", "person:sample", "people/sample/profile.md", "entity:people:sample", "mail/sample", "docs/letter.json", "entity:docs:letter", "project:restricted", "project:missing", "external:note", ""} {
+	for _, source := range []string{digest, "entity:topics:memory-lab", "chat:sample", "chats/sample/summary.md", "person:sample", "people/sample/profile.md", "entity:people:sample", "mail/sample", "docs/letter.json", "entity:docs:letter", "project:restricted", "project:missing", "external:note", ""} {
 		add(source, "unsafe "+source)
 	}
 	add(ref, "foreign")
@@ -738,12 +738,6 @@ func TestDecisionOnlyProjectWorkerBoundary(t *testing.T) {
 	allowed := func(slug string) bool {
 		_, ok := (workerScope{project: slug}).source(h.e, "project:orchard")
 		return ok
-	}
-	if allowed("orchard") {
-		t.Fatal("unpublished decision visible")
-	}
-	if err := h.e.Store.PublishAcceptedDecisions(p.Slug, in); err != nil {
-		t.Fatal(err)
 	}
 	if !allowed("orchard") || allowed("other") || allowed("") {
 		t.Fatal("wrong project grant")

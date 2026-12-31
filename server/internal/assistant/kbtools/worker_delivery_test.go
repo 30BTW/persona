@@ -80,7 +80,8 @@ func TestReviewDelivery(t *testing.T) {
 			}, func(string, ...any) {})
 			rows, status, _ := search(ctx, "browser gate")
 			t.Logf("calls=%d flags=%d rows=%d status=%q", calls, flags, len(rows), status)
-			wantHit := mode == "noProject" || mode == "otherProject" || mode == "legacy"
+			// Local retirement leaves the provider copy available until the provider removes it.
+			wantHit := mode == "retired" || mode == "noProject" || mode == "otherProject" || mode == "legacy"
 			if calls != 1 || wantHit != (len(rows) > 0) {
 				t.Errorf("unexpected release %v", rows)
 			}

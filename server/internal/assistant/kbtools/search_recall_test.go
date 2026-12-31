@@ -524,8 +524,8 @@ func TestMainFactsPrivateQueryAndLiveSource(t *testing.T) {
 			t.Fatal("private or empty query was shared")
 		}
 	}
-	if got := c.MainFacts(t.Context(), query); len(got) != 3 || !strings.HasSuffix(got[0].ID(), "/a") || !strings.HasSuffix(got[1].ID(), "/b") || !strings.HasSuffix(got[2].ID(), "/d") {
-		t.Fatalf("expected three ranked facts, got %d", len(got))
+	if got := c.MainFacts(t.Context(), query); len(got) != 4 || !strings.HasSuffix(got[0].ID(), "/a") || !strings.HasSuffix(got[1].ID(), "/b") || !strings.HasSuffix(got[2].ID(), "/c") || !strings.HasSuffix(got[3].ID(), "/d") {
+		t.Fatalf("expected four ranked facts, got %d", len(got))
 	}
 	tagged = false
 	if len(c.MainFacts(t.Context(), query)) != 0 {
@@ -608,11 +608,11 @@ func TestRepliedChatStatusKeepsLexicalSearch(t *testing.T) {
 		})
 		c := NewWithSync(h, reader)
 		facts := c.MainFacts(ctx, query)
-		if len(facts) != 1 || facts[0].Assistant("").Text != decision {
-			t.Fatalf("%s: automatic facts lost the decision or kept a status", source)
+		if len(facts) != 3 || facts[2].Assistant("").Text != decision {
+			t.Fatalf("%s: automatic facts changed the provider results", source)
 		}
 		out := search(c)
-		if matches := semanticResults(t, out); len(matches) != 1 || matches[0].Text != decision {
+		if matches := semanticResults(t, out); len(matches) != 3 || matches[2].Text != decision {
 			t.Fatalf("%s: unexpected semantic results: %v", source, matches)
 		}
 		header, body, _ := strings.Cut(out, "\n")
