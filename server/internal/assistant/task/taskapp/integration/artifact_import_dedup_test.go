@@ -21,10 +21,11 @@ import (
 
 type artifactRepoMemStore struct {
 	*closeoutWorkStore
-	repoMu    sync.Mutex
-	repos     map[string]repository.TaskSet
-	receipts  map[string][]string
-	importCnt atomic.Int32
+	repoMu       sync.Mutex
+	repos        map[string]repository.TaskSet
+	receipts     map[string][]string
+	importCnt    atomic.Int32
+	receiptReads atomic.Int32
 }
 
 func newArtifactRepoMemStore() *artifactRepoMemStore {
@@ -64,6 +65,7 @@ func (s *artifactRepoMemStore) TodoRepositoryLinkReceipts(_ context.Context, id 
 }
 
 func (s *artifactRepoMemStore) ListTodoRepositoryLinkReceipts(_ context.Context, ids []string) (map[string][]string, error) {
+	s.receiptReads.Add(1)
 	s.repoMu.Lock()
 	defer s.repoMu.Unlock()
 	out := make(map[string][]string, len(ids))
@@ -230,8 +232,9 @@ func newArtifactDedupEnv(t *testing.T, machine, todoID string, seededWork *db.Se
 	return svc, hub, st
 }
 
-func triggerInboxPass(t *testing.T, svc *assistant.Service, epoch string, seq uint64) {
+func triggerInboxPassAndWait(t *testing.T, svc *assistant.Service, st *artifactRepoMemStore, epoch string, seq uint64) {
 	t.Helper()
+	before := st.receiptReads.Load()
 	now := time.Now().UTC()
 	err := svc.InboxCollected(t.Context(), w.InboxRound{
 		Epoch: epoch,
@@ -254,6 +257,10 @@ func triggerInboxPass(t *testing.T, svc *assistant.Service, epoch string, seq ui
 	if err != nil {
 		t.Fatalf("InboxCollected(%s,%d): %v", epoch, seq, err)
 	}
+	// linkInboxTaskURLs reads ListTodoRepositoryLinkReceipts right after its artifact-import loop.
+	waitUntil(t, "linkInboxTaskURLs pass completed", func() bool {
+		return st.receiptReads.Load() > before
+	})
 }
 
 func waitGitPRCalls(t *testing.T, hub *artifactRPCHub, want int32) {
@@ -282,11 +289,10 @@ func TestLinkInboxTaskURLsDeduplicatesGitPRRPCs(t *testing.T) {
 				Artifacts: []proto.WorkArtifact{{Kind: "pr", Ref: ownedPR}},
 			},
 		}
-		svc, hub, _ := newArtifactDedupEnv(t, "box", "todo_saved_pr", &work, ownedPR, nil)
+		svc, hub, st := newArtifactDedupEnv(t, "box", "todo_saved_pr", &work, ownedPR, nil)
 		for seq := uint64(1); seq <= 5; seq++ {
-			triggerInboxPass(t, svc, "ep-saved", seq)
+			triggerInboxPassAndWait(t, svc, st, "ep-saved", seq)
 		}
-		time.Sleep(150 * time.Millisecond)
 		if got := hub.gitPRCalls.Load(); got != 0 {
 			t.Fatalf("already-saved PR triggered %d git.pr RPCs, want 0", got)
 		}
@@ -309,10 +315,9 @@ func TestLinkInboxTaskURLsDeduplicatesGitPRRPCs(t *testing.T) {
 			}, nil
 		})
 		for seq := uint64(1); seq <= 5; seq++ {
-			triggerInboxPass(t, svc, "ep-owned", seq)
+			triggerInboxPassAndWait(t, svc, st, "ep-owned", seq)
 		}
 		waitGitPRCalls(t, hub, 1)
-		time.Sleep(150 * time.Millisecond)
 		if got := hub.gitPRCalls.Load(); got != 1 {
 			t.Fatalf("new owned PR triggered %d git.pr RPCs across 5 passes, want 1", got)
 		}
@@ -338,10 +343,9 @@ func TestLinkInboxTaskURLsDeduplicatesGitPRRPCs(t *testing.T) {
 			}, nil
 		})
 		for seq := uint64(1); seq <= 5; seq++ {
-			triggerInboxPass(t, svc, "ep-unowned", seq)
+			triggerInboxPassAndWait(t, svc, st, "ep-unowned", seq)
 		}
 		waitGitPRCalls(t, hub, 1)
-		time.Sleep(150 * time.Millisecond)
 		if got := hub.gitPRCalls.Load(); got != 1 {
 			t.Fatalf("unowned PR triggered %d git.pr RPCs across 5 passes, want 1", got)
 		}
@@ -364,10 +368,9 @@ func TestLinkInboxTaskURLsDeduplicatesGitPRRPCs(t *testing.T) {
 			return nil, &rpc.Error{Code: proto.CodeNotSignedIn, Message: "gh is not signed in on this machine"}
 		})
 		for seq := uint64(1); seq <= 5; seq++ {
-			triggerInboxPass(t, svc, "ep-unsigned", seq)
+			triggerInboxPassAndWait(t, svc, st, "ep-unsigned", seq)
 		}
 		waitGitPRCalls(t, hub, 1)
-		time.Sleep(150 * time.Millisecond)
 		if got := hub.gitPRCalls.Load(); got != 1 {
 			t.Fatalf("unsigned gh node triggered %d git.pr RPCs across 5 passes, want 1", got)
 		}
@@ -386,14 +389,13 @@ func TestLinkInboxTaskURLsDeduplicatesGitPRRPCs(t *testing.T) {
 				Artifacts: []proto.WorkArtifact{{Kind: "pr", Ref: ownedPR}},
 			},
 		}
-		svc, hub, _ := newArtifactDedupEnv(t, "box", "todo_timeout_pr", &work, "", func(_ string, _ json.RawMessage) (any, error) {
+		svc, hub, st := newArtifactDedupEnv(t, "box", "todo_timeout_pr", &work, "", func(_ string, _ json.RawMessage) (any, error) {
 			return nil, errors.New("gh pr timed out after 15s")
 		})
 		for seq := uint64(1); seq <= 5; seq++ {
-			triggerInboxPass(t, svc, "ep-timeout", seq)
+			triggerInboxPassAndWait(t, svc, st, "ep-timeout", seq)
 		}
 		waitGitPRCalls(t, hub, 1)
-		time.Sleep(150 * time.Millisecond)
 		if got := hub.gitPRCalls.Load(); got != 1 {
 			t.Fatalf("timeout error triggered %d git.pr RPCs across 5 passes, want 1", got)
 		}
@@ -429,15 +431,16 @@ func TestLinkInboxTaskURLsDeduplicatesGitPRRPCs(t *testing.T) {
 		})
 		svc.TurnEnded(t.Context(), assistant.SessionRef{MachineID: "box", SessionID: "s1"})
 		waitCloseoutTriage(t, hub.closeoutSnapshotHub)
-		waitUntil(t, "turn 1 ownership git.pr RPC", func() bool { return ownershipRPCs.Load() >= 1 })
+		waitUntil(t, "turn 1 saves ownedPR", func() bool {
+			return slices.Contains(st.savedURLs("todo_savework_pr"), ownedPR)
+		})
 
 		// Follow-up inbox passes on the same turn must issue 0 additional git.pr RPCs.
 		beforePasses := hub.gitPRCalls.Load()
 		beforeOwnership := ownershipRPCs.Load()
 		for seq := uint64(1); seq <= 5; seq++ {
-			triggerInboxPass(t, svc, "ep-savework", seq)
+			triggerInboxPassAndWait(t, svc, st, "ep-savework", seq)
 		}
-		time.Sleep(150 * time.Millisecond)
 		if got := hub.gitPRCalls.Load(); got != beforePasses {
 			t.Fatalf("5 inbox passes after saveWork triggered %d extra git.pr RPCs (total %d vs %d), want 0", got-beforePasses, got, beforePasses)
 		}
@@ -465,9 +468,8 @@ func TestLinkInboxTaskURLsDeduplicatesGitPRRPCs(t *testing.T) {
 		})
 		beforePasses2 := hub.gitPRCalls.Load()
 		for seq := uint64(6); seq <= 8; seq++ {
-			triggerInboxPass(t, svc, "ep-savework", seq)
+			triggerInboxPassAndWait(t, svc, st, "ep-savework", seq)
 		}
-		time.Sleep(150 * time.Millisecond)
 		if got := hub.gitPRCalls.Load(); got != beforePasses2 {
 			t.Fatalf("3 inbox passes after turn 2 triggered %d extra git.pr RPCs, want 0", got-beforePasses2)
 		}
