@@ -5,40 +5,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sync"
-	"time"
 
+	"github.com/nwverse/persona/server/internal/hub/machinecards/codexinventory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-type codexSaveEntry struct {
-	mu      sync.Mutex // serializes PutSetting writes for this machine
-	pending bool
-	cfg     proto.CodexConfig
-	home    string
-	gen     uint64
-}
-
-func codexInventoryKey(machine string) string { return "codex_inventory/" + machine }
-
-func (h *Hub) codexSaveEntryOf(mid string) *codexSaveEntry {
-	h.codexPendingMu.Lock()
-	defer h.codexPendingMu.Unlock()
-	if h.codexPending == nil {
-		h.codexPending = map[string]*codexSaveEntry{}
-	}
-	e := h.codexPending[mid]
-	if e == nil {
-		e = &codexSaveEntry{}
-		h.codexPending[mid] = e
-	}
-	return e
-}
 
 func (m *Machine) codexConfig(ctx context.Context) proto.CodexConfig {
 	var cfg proto.CodexConfig
 	if m.hub.store != nil {
-		_, _ = m.hub.store.Setting(ctx, codexInventoryKey(m.cfg.ID), &cfg)
+		_, _ = m.hub.store.Setting(ctx, codexinventory.InventoryKey(m.cfg.ID), &cfg)
 	}
 	if m.cfg.CodexDiscovery != nil {
 		cfg.Discovery = m.cfg.CodexDiscovery
@@ -67,90 +42,46 @@ func (m *Machine) rememberCodexInventory(raw json.RawMessage) {
 		return
 	}
 	h := m.hub
-	e := h.codexSaveEntryOf(m.cfg.ID)
-	home := m.nodeHome()
-	h.codexPendingMu.Lock()
-	e.cfg = cfg
-	e.home = home
-	e.pending = true
-	e.gen++
-	h.codexPendingMu.Unlock()
-	h.flushCodexInventory(m.cfg.ID, e)
+	h.codexQueue.Remember(m.cfg.ID, cfg, m.nodeHome())
+	h.flushCodexInventory(m.cfg.ID)
 }
 
-func (h *Hub) flushCodexInventory(mid string, e *codexSaveEntry) {
+// codexSave adapts the hub's settings store, write gate and local-machine home lookup to the inventory owner.
+func (h *Hub) codexSave() codexinventory.Save {
+	return codexinventory.NewSave(h.store, codexWriteGate{q: &h.quiesce}, h.logf, func(mid string) string {
+		if m := h.localMachine(mid); m != nil {
+			return m.nodeHome()
+		}
+		return ""
+	})
+}
+
+// codexWriteGate exposes only the quiesce operations the inventory queue uses.
+type codexWriteGate struct{ q *writeQuiescer }
+
+func (g codexWriteGate) BeginOrDefer(onPaused func()) bool { return g.q.beginOrDefer(onPaused) }
+func (g codexWriteGate) End()                              { g.q.end() }
+
+func (h *Hub) flushCodexInventory(mid string) {
 	if h.store == nil {
 		return
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for {
-		h.codexPendingMu.Lock()
-		if !e.pending {
-			h.codexPendingMu.Unlock()
-			return
-		}
-		cfg := e.cfg
-		home := e.home
-		gen := e.gen
-		e.pending = false
-		h.codexPendingMu.Unlock()
-		if !h.quiesce.beginOrDefer(func() {
-			h.codexPendingMu.Lock()
-			if e.gen == gen {
-				e.pending = true
-			}
-			h.codexPendingMu.Unlock()
-		}) {
-			return
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		var blocked []string
-		if _, err := h.store.Setting(ctx, codexDirsBlockedKey(mid), &blocked); err != nil {
-			h.logf("[%s] remember Codex inventory: read blocked dirs: %v", mid, err)
-			cancel()
-			h.quiesce.end()
-			continue
-		}
-		if home == "" {
-			if m := h.localMachine(mid); m != nil {
-				home = m.nodeHome()
-			}
-		}
-		cfg = proto.PruneCodexConfigForBlocked(cfg, home, proto.CleanCodexDirPatterns(blocked))
-		// Updates come from this authenticated node, not public endpoint URLs. The node never reports credentials.
-		if err := h.store.PutSetting(ctx, codexInventoryKey(mid), cfg); err != nil {
-			h.logf("[%s] remember Codex inventory: %v", mid, err)
-		}
-		cancel()
-		h.quiesce.end()
-	}
+	h.codexQueue.Flush(mid, h.codexSave())
 }
 
 func (h *Hub) resumeCodexInventory() {
 	if h.store == nil {
 		return
 	}
-	type item struct {
-		mid string
-		e   *codexSaveEntry
-	}
-	h.codexPendingMu.Lock()
-	var todo []item
-	for mid, e := range h.codexPending {
-		if e.pending {
-			todo = append(todo, item{mid: mid, e: e})
-		}
-	}
-	h.codexPendingMu.Unlock()
-	if len(todo) == 0 {
+	machines := h.codexQueue.Pending()
+	if len(machines) == 0 {
 		return
 	}
 	h.nodeWorkers.Add(1)
 	go func() {
 		defer h.nodeWorkers.Done()
-		for _, it := range todo {
-			h.flushCodexInventory(it.mid, it.e)
+		for _, mid := range machines {
+			h.flushCodexInventory(mid)
 		}
 	}()
 }
@@ -161,8 +92,6 @@ func (h *Hub) resumeCodexInventory() {
 // machine's Codex inventory (codex_inventory.go) and prunes it by the same patterns, read from the same settings row,
 // so a report from an older node or the inventory handed back on reconnect never brings a blocked home back. The
 // machine's default ~/.codex / legacy_home is never blocked.
-
-func codexDirsBlockedKey(machine string) string { return "codex_dirs_blocked/" + machine }
 
 func (m *Machine) nodeHome() string {
 	m.mu.Lock()
@@ -177,7 +106,7 @@ func (m *Machine) blockedCodexDirs(ctx context.Context) []string {
 		return nil
 	}
 	var out []string
-	_, _ = m.hub.store.Setting(ctx, codexDirsBlockedKey(m.cfg.ID), &out)
+	_, _ = m.hub.store.Setting(ctx, codexinventory.BlockedDirsKey(m.cfg.ID), &out)
 	return proto.CleanCodexDirPatterns(out)
 }
 

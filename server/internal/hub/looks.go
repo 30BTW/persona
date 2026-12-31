@@ -196,45 +196,44 @@ func (h *Hub) looksReported(old, now extwire.Report) {
 	}
 }
 
-// looksGone: an extension with looks was removed. When the chosen look was one of its own and no one gives it now,
-// the choice goes back to the default (switched off, the choice stays: the default only shows meanwhile).
+// looksGoneEnv supplies the root's settings, look listing and default-choice effects to the personas owner.
+func (h *Hub) looksGoneEnv() personas.LooksGoneEnv[lookView] {
+	return personas.LooksGoneEnv[lookView]{
+		Enabled: h.store != nil,
+		BeginOrDefer: func(onPaused func()) bool {
+			return h.quiesce.beginOrDefer(onPaused)
+		},
+		End: h.quiesce.end,
+		Choice: func(ctx context.Context) (string, bool, error) {
+			chosen, err := h.lookChoice(ctx)
+			if err != nil {
+				return "", false, err
+			}
+			if chosen == nil {
+				return "", false, nil
+			}
+			return chosen.ID, true, nil
+		},
+		Looks: h.looks,
+		ID:    func(v lookView) string { return v.ID },
+		ChooseDefault: func(ctx context.Context, looks []lookView) error {
+			_, err := h.chooseLook(ctx, extension.DefaultLook, looks)
+			return err
+		},
+		Logf: h.logf,
+	}
+}
+
+// looksGone is the extension-removal entry point; the pending list and the decision belong to personas.
 func (h *Hub) looksGone(ctx context.Context, ids []string) {
-	if h.store == nil {
-		return
-	}
-	if !h.quiesce.beginOrDefer(func() {
-		h.looksGoneMu.Lock()
-		h.looksGonePending = append(h.looksGonePending, ids...)
-		h.looksGoneMu.Unlock()
-	}) {
-		return
-	}
-	defer h.quiesce.end()
-	chosen, err := h.lookChoice(ctx)
-	if err != nil {
-		h.logf("look: read choice after removal: %v", err)
-		return
-	}
-	if chosen == nil || !slices.Contains(ids, chosen.ID) {
-		return
-	}
-	looks := h.looks()
-	if slices.ContainsFunc(looks, func(v lookView) bool { return v.ID == chosen.ID }) {
-		return
-	}
-	if _, err := h.chooseLook(ctx, extension.DefaultLook, looks); err != nil {
-		h.logf("look: back to the default after %s went: %v", chosen.ID, err)
-	}
+	h.looksGoneState.Check(ctx, ids, h.looksGoneEnv())
 }
 
 func (h *Hub) resumeLooksGone() {
 	if h.store == nil {
 		return
 	}
-	h.looksGoneMu.Lock()
-	ids := h.looksGonePending
-	h.looksGonePending = nil
-	h.looksGoneMu.Unlock()
+	ids := h.looksGoneState.TakePending()
 	if len(ids) == 0 {
 		return
 	}

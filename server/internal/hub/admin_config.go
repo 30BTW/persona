@@ -6,8 +6,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"reflect"
-	"sort"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
@@ -50,13 +48,8 @@ func editHubJSON(dir string, edit func(o *jsonObject) error) error {
 
 func readHubJSON(dir string) (*jsonObject, error) { return httpauth.ReadHubJSON(dir) }
 
-// The overview page's restart projection, hub.json disk view, live name and admin reload core stay in the root;
-// the five admin overview/hub/doctor/restart routes themselves are registered in hub/httpauth.
-
-type restartView struct {
-	Required bool     `json:"required"`
-	Reasons  []string `json:"reasons"`
-}
+// The overview page's restart comparison lives in hub/httpauth; the root supplies the disk and running facts and
+// the live machine-presence checks. The five admin overview/hub/doctor/restart routes are registered there too.
 
 // diskConfig is hub.json as it is on disk now, with the environment's overrides like the running hub's.
 func (h *Hub) diskConfig() (*Config, error) {
@@ -73,12 +66,26 @@ func (h *Hub) diskConfig() (*Config, error) {
 	return cfg, nil
 }
 
+// restartFacts converts a configuration to the comparison's shape. A name is taken at once (machine_rename.go), so it
+// does not participate in the restart decision on either side.
+func restartFacts(cfg *Config) httpauth.RestartConfig[MachineConfig] {
+	facts := httpauth.RestartConfig[MachineConfig]{
+		Listen: cfg.Listen, PublicURL: cfg.PublicURL,
+		TLSListen: cfg.Public.TLSListen, CertFile: cfg.Public.CertFile, KeyFile: cfg.Public.KeyFile,
+		Advertise: cfg.Public.Advertise, AdvertiseIPv6: cfg.Public.AdvertiseIPv6, AdvertiseLAN: cfg.Public.AdvertiseLAN,
+	}
+	for _, m := range cfg.Machines {
+		m.Name = ""
+		facts.Machines = append(facts.Machines, httpauth.RestartMachine[MachineConfig]{ID: m.ID, Config: m})
+	}
+	return facts
+}
+
 // pendingRestart lists what hub.json says that the running hub does not do yet: it read the file when it started.
-func (h *Hub) pendingRestart(l i18n.Lang) restartView {
-	v := restartView{Reasons: []string{}}
+func (h *Hub) pendingRestart(l i18n.Lang) httpauth.RestartView {
 	disk, err := h.diskConfig()
 	if err != nil {
-		return v
+		return httpauth.RestartView{Reasons: []string{}}
 	}
 	// A switch to Persona Link, or back, is taken at once (link_switch.go kindLive): the running entry's kind.
 	liveKind := map[string]string{}
@@ -87,55 +94,22 @@ func (h *Hub) pendingRestart(l i18n.Lang) restartView {
 			liveKind[mc.ID] = mc.Kind
 		}
 	}
-	running := map[string]MachineConfig{}
-	for _, m := range h.cfg.Machines {
-		if kind, ok := liveKind[m.ID]; ok {
-			m.Kind = kind
-		}
-		running[m.ID] = m
-	}
-	for _, m := range h.addedLive() { // added while running: already connecting (devices_handover.go addMachineLive)
-		running[m.ID] = m
-	}
-	seen := map[string]bool{}
-	for _, m := range disk.Machines {
-		seen[m.ID] = true
-		was, ok := running[m.ID]
-		switch {
-		case !ok:
-			v.Reasons = append(v.Reasons, i18n.T(l, "hub-admin_hub.restart_add_computer", i18n.Args{"id": m.ID}))
-		case !reflect.DeepEqual(was.withoutName(), m.withoutName()): // a name is taken at once (machine_rename.go)
-			v.Reasons = append(v.Reasons, i18n.T(l, "hub-admin_hub.restart_computer_settings", i18n.Args{"id": m.ID}))
+	running := *h.cfg
+	running.Machines = append([]MachineConfig(nil), h.cfg.Machines...)
+	for i := range running.Machines {
+		if kind, ok := liveKind[running.Machines[i].ID]; ok {
+			running.Machines[i].Kind = kind
 		}
 	}
-	gone := []string{}
-	for id := range running {
-		// One its manager keeps now left hub.json without a restart, and one removed from its own list is gone already
-		// (machines_kept.go).
-		if !seen[id] && h.keptBy(id) == "" && (h.knownEntry(id) != nil || h.machineByID(id) != nil) {
-			gone = append(gone, id)
+	running.Machines = append(running.Machines, h.addedLive()...) // added while running: already connecting
+	return httpauth.PendingRestart(l, restartFacts(disk), restartFacts(&running), func(id string) httpauth.MachinePresence {
+		return httpauth.MachinePresence{
+			KeptByManager: h.keptBy(id) != "",
+			Known: func() bool {
+				return h.knownEntry(id) != nil || h.machineByID(id) != nil
+			},
 		}
-	}
-	sort.Strings(gone)
-	for _, id := range gone {
-		v.Reasons = append(v.Reasons, i18n.T(l, "hub-admin_hub.restart_remove_computer", i18n.Args{"id": id}))
-	}
-	if disk.Listen != h.cfg.Listen {
-		v.Reasons = append(v.Reasons, i18n.T(l, "hub-admin_hub.restart_listen"))
-	}
-	if disk.PublicURL != h.cfg.PublicURL {
-		v.Reasons = append(v.Reasons, i18n.T(l, "hub-admin_hub.restart_public_url"))
-	}
-	was, now := h.cfg.Public, disk.Public
-	if was.TLSListen != now.TLSListen || was.CertFile != now.CertFile || was.KeyFile != now.KeyFile {
-		v.Reasons = append(v.Reasons, i18n.T(l, "hub-admin_hub.restart_tls"))
-	}
-	if !reflect.DeepEqual(was.Advertise, now.Advertise) || !reflect.DeepEqual(was.AdvertiseIPv6, now.AdvertiseIPv6) ||
-		!reflect.DeepEqual(was.AdvertiseLAN, now.AdvertiseLAN) {
-		v.Reasons = append(v.Reasons, i18n.T(l, "hub-admin_hub.restart_advertise"))
-	}
-	v.Required = len(v.Reasons) > 0
-	return v
+	})
 }
 
 // configuredHubName is hub.json's "name" as the admin UI last set it ("" when unset): hubName reads it through here so

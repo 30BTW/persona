@@ -1,4 +1,8 @@
-package hub
+// Package ddns publishes the hub's stable public addresses to the configured DNS provider and retries while the
+// network changes. It reads only the token file the operator names; the hub root keeps startup and wake wiring.
+//
+//persona:layer application
+package ddns
 
 import (
 	"bytes"
@@ -30,9 +34,12 @@ const (
 	ddnsMaxResponseBytes = 1 << 20
 )
 
-// DDNSConfig optionally publishes the hub's stable addresses.
+// Config optionally publishes the hub's stable addresses. The exported name aliases the unexported record so the
+// root's hub.json shape stays identical without adding another exported-field record.
 // TODO: Add DNSPod provider later.
-type DDNSConfig struct {
+type Config = config
+
+type config struct {
 	Provider       string   `json:"provider"`
 	Record         string   `json:"record"`
 	Domain         string   `json:"domain,omitempty"`
@@ -50,8 +57,8 @@ type ddnsAddresses struct {
 }
 
 // All mutable updater state belongs to run's goroutine.
-type ddnsUpdater struct {
-	cfg          DDNSConfig
+type updater struct {
+	cfg          config
 	advertise    []string
 	client       *http.Client
 	api          string
@@ -76,11 +83,15 @@ func defaultDDNSAPI(provider string) string {
 	}
 }
 
-func newDDNSUpdater(cfg DDNSConfig, advertise []string, logf func(string, ...any)) *ddnsUpdater {
+// Updater is one running publisher; all mutable state belongs to its Run goroutine.
+type Updater = updater
+
+// New returns an unstarted publisher with the same retry and discovery settings as the hub used directly.
+func New(cfg Config, advertise []string, logf func(string, ...any)) *Updater {
 	cfg.Record = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(cfg.Record)), ".")
 	cfg.Domain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(cfg.Domain)), ".")
 	cfg.IPv4Interfaces = append([]string(nil), cfg.IPv4Interfaces...)
-	return &ddnsUpdater{
+	return &updater{
 		cfg: cfg, advertise: append([]string(nil), advertise...), logf: logf,
 		client: &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
@@ -91,24 +102,8 @@ func newDDNSUpdater(cfg DDNSConfig, advertise []string, logf func(string, ...any
 	}
 }
 
-func (h *Hub) startDDNS(ctx context.Context) {
-	if h.cfg.Public.DDNS == nil {
-		return
-	}
-	h.public.ddns = newDDNSUpdater(*h.cfg.Public.DDNS, h.cfg.Public.Advertise, h.logf)
-	go h.public.ddns.run(ctx)
-}
-
-func (h *Hub) updateDDNS() {
-	if d := h.public.ddns; d != nil {
-		select {
-		case d.wake <- struct{}{}:
-		default:
-		}
-	}
-}
-
-func (d *ddnsUpdater) run(ctx context.Context) {
+// Run publishes until ctx is done; Wake asks it to re-check the network snapshot.
+func (d *updater) Run(ctx context.Context) {
 	// The initial attempt also covers configured endpoints that did not change.
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -151,7 +146,15 @@ func (d *ddnsUpdater) run(ctx context.Context) {
 	}
 }
 
-func (d *ddnsUpdater) update(ctx context.Context) error {
+// Wake asks Run to re-check addresses after a network change; repeated wakes coalesce.
+func (d *updater) Wake() {
+	select {
+	case d.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (d *updater) update(ctx context.Context) error {
 	if d.cfg.Record == "" || !strings.Contains(d.cfg.Record, ".") {
 		return errors.New("public.ddns.record must be a full domain name")
 	}
@@ -248,7 +251,7 @@ func (d *ddnsUpdater) update(ctx context.Context) error {
 // needsPublish reports whether next requires contacting the configured provider.
 // Per-family DNS providers never delete a record when one address family drops transiently,
 // so only a non-empty family differing from its last published value (or a new record) needs work.
-func (d *ddnsUpdater) needsPublish(next ddnsAddresses) bool {
+func (d *updater) needsPublish(next ddnsAddresses) bool {
 	if next.IPv6 == "" && next.IPv4 == "" {
 		return false
 	}
@@ -263,7 +266,7 @@ func (d *ddnsUpdater) needsPublish(next ddnsAddresses) bool {
 }
 
 // publishFamilies remembers each successful family separately so a partial failure is not republished.
-func (d *ddnsUpdater) publishFamilies(next ddnsAddresses, publish func(kind, address string) error) error {
+func (d *updater) publishFamilies(next ddnsAddresses, publish func(kind, address string) error) error {
 	for _, record := range []struct {
 		kind, address string
 		published     *string
@@ -411,7 +414,7 @@ type ddnsCloudflareResponse struct {
 	Result  json.RawMessage `json:"result"`
 }
 
-func (d *ddnsUpdater) cloudflare(ctx context.Context, token, kind, address string, ttl int) error {
+func (d *updater) cloudflare(ctx context.Context, token, kind, address string, ttl int) error {
 	base := d.api + "/zones/" + url.PathEscape(d.cfg.ZoneID) + "/dns_records"
 	query := url.Values{"type": {kind}, "name": {d.cfg.Record}, "per_page": {"2"}}
 	var response ddnsCloudflareResponse
@@ -448,7 +451,7 @@ func (d *ddnsUpdater) cloudflare(ctx context.Context, token, kind, address strin
 	return d.request(ctx, method, target, token, payload, &response)
 }
 
-func (d *ddnsUpdater) request(ctx context.Context, method, target, token string, body any, response *ddnsCloudflareResponse) error {
+func (d *updater) request(ctx context.Context, method, target, token string, body any, response *ddnsCloudflareResponse) error {
 	u, err := url.Parse(target)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return errors.New("invalid DDNS provider URL")

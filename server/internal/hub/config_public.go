@@ -3,6 +3,7 @@ package hub
 import (
 	"time"
 
+	"github.com/nwverse/persona/server/internal/hub/federation/ddns"
 	"github.com/nwverse/persona/server/internal/link"
 )
 
@@ -20,7 +21,7 @@ type PublicConfig struct {
 	AdvertiseIPv6 *bool `json:"advertise_ipv6,omitempty"`
 	AdvertiseLAN  *bool `json:"advertise_lan,omitempty"`
 
-	DDNS *DDNSConfig `json:"ddns,omitempty"`
+	DDNS *ddns.Config `json:"ddns,omitempty"`
 }
 
 // MeshConfig tunes the hub mesh (docs/server/mesh.md). The peers themselves and the group's center are in Postgres (paired in

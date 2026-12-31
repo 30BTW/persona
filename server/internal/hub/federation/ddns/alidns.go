@@ -1,4 +1,5 @@
-package hub
+//persona:layer application
+package ddns
 
 import (
 	"context"
@@ -193,7 +194,7 @@ func signAlidnsRequest(method, host, canonicalURI, canonicalQuery string, payloa
 	return contentSHA256, auth
 }
 
-func (d *ddnsUpdater) alidns(ctx context.Context, accessKeyID, accessKeySecret, rr, kind, address string) error {
+func (d *updater) alidns(ctx context.Context, accessKeyID, accessKeySecret, rr, kind, address string) error {
 	var listed alidnsSubDomainRecordsResponse
 	queryParams := map[string]string{
 		"SubDomain":  d.cfg.Record,
@@ -245,7 +246,7 @@ func (d *ddnsUpdater) alidns(ctx context.Context, accessKeyID, accessKeySecret, 
 	return d.alidnsCall(ctx, "UpdateDomainRecord", params, accessKeyID, accessKeySecret, nil)
 }
 
-func (d *ddnsUpdater) alidnsCall(ctx context.Context, action string, params map[string]string, accessKeyID, accessKeySecret string, out any) error {
+func (d *updater) alidnsCall(ctx context.Context, action string, params map[string]string, accessKeyID, accessKeySecret string, out any) error {
 	u, err := url.Parse(d.api)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
 		return errors.New("invalid DDNS provider URL")

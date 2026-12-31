@@ -1,4 +1,4 @@
-package hub
+package ddns
 
 import (
 	"bytes"
@@ -81,7 +81,7 @@ func TestDDNSCloudflareAddressChange(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	d := newDDNSUpdater(DDNSConfig{Provider: "cloudflare", Record: "example.com", ZoneID: "zone", TokenFile: tokenFile, TTL: 300}, nil, nil)
+	d := New(Config{Provider: "cloudflare", Record: "example.com", ZoneID: "zone", TokenFile: tokenFile, TTL: 300}, nil, nil)
 	d.api = server.URL + "/client/v4"
 	current := old
 	d.list = func() ([]netaddr.Addr, error) {
@@ -144,7 +144,7 @@ func TestDDNSWebhookRetryAndSelection(t *testing.T) {
 	}))
 	defer server.Close()
 	var logs bytes.Buffer
-	d := newDDNSUpdater(DDNSConfig{Provider: "webhook", Record: "example.com", WebhookURL: server.URL}, []string{private.String(), "example.com", public.String()}, log.New(&logs, "", 0).Printf)
+	d := New(Config{Provider: "webhook", Record: "example.com", WebhookURL: server.URL}, []string{private.String(), "example.com", public.String()}, log.New(&logs, "", 0).Printf)
 	d.list = func() ([]netaddr.Addr, error) {
 		return []netaddr.Addr{unknown, temporary, deprecated, stable}, nil
 	}
@@ -154,7 +154,7 @@ func TestDDNSWebhookRetryAndSelection(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		d.run(ctx)
+		d.Run(ctx)
 	}()
 	defer func() { cancel(); <-done }()
 	for i := 0; i < 2; i++ {
@@ -217,7 +217,7 @@ func TestDDNSCloudflareDefaultTTL(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	d := newDDNSUpdater(DDNSConfig{Provider: "cloudflare", Record: "hub.example.com", ZoneID: "zone", TokenFile: tokenFile}, nil, nil)
+	d := New(Config{Provider: "cloudflare", Record: "hub.example.com", ZoneID: "zone", TokenFile: tokenFile}, nil, nil)
 	d.api = server.URL + "/client/v4"
 	d.list = func() ([]netaddr.Addr, error) { return []netaddr.Addr{ddnsTestAddress(9)}, nil }
 	if err := d.update(context.Background()); err != nil {
@@ -381,7 +381,7 @@ func TestDDNSAlidnsAddressChangeCreateAndApex(t *testing.T) {
 	defer server.Close()
 
 	// 1. Existing matching AAAA is a no-op; missing A fails once and retries without re-updating AAAA.
-	d := newDDNSUpdater(DDNSConfig{
+	d := New(Config{
 		Provider:  "alidns",
 		Record:    "Hub.Example.COM.",
 		Domain:    "Example.COM.",
@@ -425,7 +425,7 @@ func TestDDNSAlidnsAddressChangeCreateAndApex(t *testing.T) {
 	}
 
 	// 3. Apex domain creates record with RR="@" and explicit TTL.
-	apex := newDDNSUpdater(DDNSConfig{
+	apex := New(Config{
 		Provider:  "alidns",
 		Record:    "example.com",
 		Domain:    "example.com",
@@ -474,8 +474,8 @@ func TestDDNSAlidnsValidationAndErrors(t *testing.T) {
 	}))
 	defer server.Close()
 
-	newTestUpdater := func(cfg DDNSConfig) *ddnsUpdater {
-		d := newDDNSUpdater(cfg, nil, nil)
+	newTestUpdater := func(cfg Config) *updater {
+		d := New(cfg, nil, nil)
 		d.api = server.URL
 		d.list = func() ([]netaddr.Addr, error) { return []netaddr.Addr{ddnsTestAddress(7)}, nil }
 		return d
@@ -484,16 +484,16 @@ func TestDDNSAlidnsValidationAndErrors(t *testing.T) {
 	// Pre-flight validation rejects bad configs without calling the provider.
 	invalidCases := []struct {
 		name string
-		cfg  DDNSConfig
+		cfg  Config
 		want string
 	}{
-		{"insecure_mode", DDNSConfig{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: insecureToken}, "0600"},
-		{"bad_credentials", DDNSConfig{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: badToken}, "access_key_id:access_key_secret"},
-		{"missing_domain", DDNSConfig{Provider: "alidns", Record: "hub.example.com", TokenFile: goodToken}, "public.ddns.domain"},
-		{"record_outside_domain", DDNSConfig{Provider: "alidns", Record: "notexample.com", Domain: "example.com", TokenFile: goodToken}, "within public.ddns.domain"},
-		{"empty_label", DDNSConfig{Provider: "alidns", Record: "a..example.com", Domain: "example.com", TokenFile: goodToken}, "full domain name"},
-		{"negative_ttl", DDNSConfig{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: goodToken, TTL: -1}, "ttl"},
-		{"ttl_too_large", DDNSConfig{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: goodToken, TTL: 86401}, "ttl"},
+		{"insecure_mode", Config{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: insecureToken}, "0600"},
+		{"bad_credentials", Config{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: badToken}, "access_key_id:access_key_secret"},
+		{"missing_domain", Config{Provider: "alidns", Record: "hub.example.com", TokenFile: goodToken}, "public.ddns.domain"},
+		{"record_outside_domain", Config{Provider: "alidns", Record: "notexample.com", Domain: "example.com", TokenFile: goodToken}, "within public.ddns.domain"},
+		{"empty_label", Config{Provider: "alidns", Record: "a..example.com", Domain: "example.com", TokenFile: goodToken}, "full domain name"},
+		{"negative_ttl", Config{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: goodToken, TTL: -1}, "ttl"},
+		{"ttl_too_large", Config{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: goodToken, TTL: 86401}, "ttl"},
 	}
 	for _, tc := range invalidCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -509,7 +509,7 @@ func TestDDNSAlidnsValidationAndErrors(t *testing.T) {
 
 	// Multiple matching records are refused without mutation.
 	responseBody.Store(`{"TotalCount":2,"DomainRecords":{"Record":[{"RecordId":"1","Value":"2000::1"},{"RecordId":"2","Value":"2000::2"}]}}`)
-	err := newTestUpdater(DDNSConfig{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: goodToken}).update(context.Background())
+	err := newTestUpdater(Config{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: goodToken}).update(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "multiple Alibaba Cloud DNS records") {
 		t.Fatalf("multiple records error = %v", err)
 	}
@@ -519,7 +519,7 @@ func TestDDNSAlidnsValidationAndErrors(t *testing.T) {
 
 	// HTTP 200 with a JSON error Code is rejected without leaking the provider message.
 	responseBody.Store(`{"Code":"InvalidAccessKeyId.NotFound","Message":"sensitive-provider-detail"}`)
-	err = newTestUpdater(DDNSConfig{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: goodToken}).update(context.Background())
+	err = newTestUpdater(Config{Provider: "alidns", Record: "hub.example.com", Domain: "example.com", TokenFile: goodToken}).update(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "Alibaba Cloud DNS rejected") || strings.Contains(err.Error(), "sensitive-provider-detail") {
 		t.Fatalf("API error code handling = %v", err)
 	}
@@ -566,7 +566,7 @@ func TestDDNSIPv4InterfacesPriorityFallbackAndRecovery(t *testing.T) {
 	lan := ddnsTestIPv4("en0", [4]byte{10, 20, 0, 5}, false)
 
 	currentAddrs := []netaddr.Addr{linkLocal, downVPN, vpn5, lan}
-	d := newDDNSUpdater(DDNSConfig{
+	d := New(Config{
 		Provider:       "webhook",
 		Record:         "hub.example.com",
 		WebhookURL:     server.URL,
@@ -653,7 +653,7 @@ func TestDDNSIPv4InterfacesFilteringAndFallbackToAdvertise(t *testing.T) {
 	}))
 	defer server.Close()
 
-	d := newDDNSUpdater(DDNSConfig{
+	d := New(Config{
 		Provider:       "webhook",
 		Record:         "hub.example.com",
 		WebhookURL:     server.URL,
@@ -687,7 +687,7 @@ func TestDDNSIPv4InterfacesValidation(t *testing.T) {
 		{"double_wildcard", []string{"utun**"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := newDDNSUpdater(DDNSConfig{
+			d := New(Config{
 				Provider:       "webhook",
 				Record:         "hub.example.com",
 				WebhookURL:     server.URL,
@@ -735,7 +735,7 @@ func TestDDNSPreservesPublishedFamilyAcrossTransientDrop(t *testing.T) {
 		}))
 		defer server.Close()
 
-		d := newDDNSUpdater(DDNSConfig{
+		d := New(Config{
 			Provider:       "cloudflare",
 			Record:         "hub.example.com",
 			ZoneID:         "zone",
@@ -823,7 +823,7 @@ func TestDDNSPreservesPublishedFamilyAcrossTransientDrop(t *testing.T) {
 		}))
 		defer server.Close()
 
-		d := newDDNSUpdater(DDNSConfig{
+		d := New(Config{
 			Provider:       "alidns",
 			Record:         "hub.example.com",
 			Domain:         "example.com",
@@ -877,7 +877,7 @@ func TestDDNSPreservesPublishedFamilyAcrossTransientDrop(t *testing.T) {
 		}))
 		defer server.Close()
 
-		d := newDDNSUpdater(DDNSConfig{
+		d := New(Config{
 			Provider:       "webhook",
 			Record:         "hub.example.com",
 			WebhookURL:     server.URL,

@@ -26,6 +26,8 @@ import (
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hub/hubttft"
+	"github.com/nwverse/persona/server/internal/hub/machinecards/codexinventory"
+	"github.com/nwverse/persona/server/internal/hub/personas"
 	"github.com/nwverse/persona/server/internal/hub/publicshare"
 	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/hub/sessioncache"
@@ -93,10 +95,8 @@ type Hub struct {
 	testAfterFinishAppend func()
 	testAfterFinishRefuse func()
 	clientOps             clientOpsWake
-	codexPendingMu        sync.Mutex
-	codexPending          map[string]*codexSaveEntry
-	looksGoneMu           sync.Mutex
-	looksGonePending      []string
+	codexQueue            codexinventory.Queue
+	looksGoneState        personas.LooksGone[lookView]
 	assistantProfileSave  assistantProfileSaveState
 	logger                *log.Logger
 	traffic               trafficLog // privacy-safe minute counters, flushed to the journal
