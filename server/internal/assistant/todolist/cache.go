@@ -174,7 +174,7 @@ func (s Source) current(ctx context.Context, cached *validity) string {
 func (s Source) Serve(w http.ResponseWriter, r *http.Request, role string, tag bool, stats *CacheStats, logf func(string, ...any),
 	begin func(context.Context) (*Reply, func(*Reply)), build func(http.ResponseWriter, context.Context)) {
 	list := s.listName(r.Context())
-	ctx := withRunDeadline(telemetry.WithList(r.Context(), list), s.scoped || role == "extension")
+	ctx := withRunDeadline(r.Context(), s.scoped || role == "extension")
 	build = tracedBuild(list, build)
 	if skip := CacheSkipReason(role, s.scoped, s.store != nil); skip != "" {
 		build(w, ctx)
@@ -436,13 +436,20 @@ func (cache *Projection[T]) ReadOrCursor(
 // reader (e.g. a search of archived notes) still checks the result before use.
 func (cache *Projection[T]) readPage(ctx context.Context, s Source, query string, match func(T) bool, read func(ctx, lookupCtx context.Context, onBuild func()) (T, error)) (T, error) {
 	listName := s.listName(ctx)
-	ctx = telemetry.WithList(ctx, listName)
 	if !s.scoped && s.store != nil {
 		ctx = s.withSharedWork(ctx)
 	}
 	lookupCtx, looked := telemetry.ListLookupCtx(ctx, listName)
-	onBuild := func() { looked(telemetry.LookupBuilt) }
+	traced := lookupCtx != ctx
+	var onBuild func()
+	if traced {
+		ctx = telemetry.WithList(ctx, listName)
+		onBuild = func() { looked(telemetry.LookupBuilt) }
+	}
 	finish := func(err error) {
+		if !traced {
+			return
+		}
 		if err != nil && ctx.Err() != nil {
 			looked(telemetry.LookupCancelled)
 			return

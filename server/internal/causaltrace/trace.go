@@ -8,8 +8,10 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	randv2 "math/rand/v2"
 	"strings"
 	"sync"
 	"time"
@@ -143,11 +145,14 @@ func NewSpan(traceID, spanID, parentSpanID, lineageID string, links []Link, proc
 		}
 	}
 	var cleanTags []Tag
-	for _, t := range tags {
-		if ct, ok := NewTag(t.key, t.val); ok {
-			cleanTags = append(cleanTags, ct)
-			if len(cleanTags) >= maxTagsPerSpan {
-				break
+	if len(tags) > 0 {
+		cleanTags = make([]Tag, 0, min(len(tags), maxTagsPerSpan))
+		for _, t := range tags {
+			if ct, ok := NewTag(t.key, t.val); ok {
+				cleanTags = append(cleanTags, ct)
+				if len(cleanTags) >= maxTagsPerSpan {
+					break
+				}
 			}
 		}
 	}
@@ -401,7 +406,18 @@ func (s *RequestSlot) Context() TraceContext {
 }
 
 func newTraceID() string { return randomNonZeroHex(16) }
-func newSpanID() string  { return randomNonZeroHex(8) }
+
+func newSpanID() string {
+	v := randv2.Uint64()
+	for v == 0 {
+		v = randv2.Uint64()
+	}
+	var raw [8]byte
+	binary.BigEndian.PutUint64(raw[:], v)
+	var out [16]byte
+	hex.Encode(out[:], raw[:])
+	return string(out[:])
+}
 
 func defaultLineageID(traceID string) string {
 	if len(traceID) >= 16 {

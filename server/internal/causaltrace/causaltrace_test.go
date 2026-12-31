@@ -436,9 +436,15 @@ func TestStartChildSpanNestingAndNoOp(t *testing.T) {
 	ring := causaltrace.NewRing(32)
 
 	// Without an active StartSpan scope (nil, bare background, or TraceContext without scope),
-	// StartChildSpan returns nil end callback and records nothing.
+	// HasActiveSpan is false and StartChildSpan/StartChildLeafSpan return nil end callbacks.
+	if causaltrace.HasActiveSpan(nil) || causaltrace.HasActiveSpan(context.Background()) {
+		t.Fatal("HasActiveSpan unexpectedly true without StartSpan")
+	}
 	if ctx, end := causaltrace.StartChildSpan(nil, "tasks", "list.build"); ctx != nil || end != nil {
 		t.Fatalf("nil ctx: got (ctx=%v, hasEnd=%v), want (nil, false)", ctx, end != nil)
+	}
+	if end := causaltrace.StartChildLeafSpan(context.Background(), "tasks", "list.lock"); end != nil {
+		t.Fatalf("untraced leaf ctx unexpectedly returned non-nil end callback")
 	}
 	if _, end := causaltrace.StartChildSpan(context.Background(), "tasks", "list.build"); end != nil {
 		t.Fatalf("untraced ctx unexpectedly returned non-nil end callback")
@@ -451,6 +457,9 @@ func TestStartChildSpanNestingAndNoOp(t *testing.T) {
 	// Under StartSpan, nested child spans write to the same ring, process, and instance with
 	// intact parent-child span links and idempotent end callbacks.
 	rootCtx, endRoot := causaltrace.StartSpan(context.Background(), ring, causaltrace.ProcessManager, "assistant", "bus", "http.request", "", "lin_child_test")
+	if !causaltrace.HasActiveSpan(rootCtx) {
+		t.Fatal("expected HasActiveSpan=true under StartSpan")
+	}
 	rootTC, ok := causaltrace.FromContext(rootCtx)
 	if !ok {
 		t.Fatal("missing TraceContext on rootCtx")
@@ -499,18 +508,41 @@ func TestStartChildSpanNestingAndNoOp(t *testing.T) {
 		t.Errorf("list.lock span = %+v, want parent %s tag lock=todo_book", byMethod["list.lock"], buildTC.SpanID())
 	}
 
-	// StartLinkedSpan also propagates an active scope for child spans.
+	// StartLinkedSpan also propagates an active scope for child and leaf spans.
 	linkedRing := causaltrace.NewRing(16)
 	linkedCtx, endLinked := causaltrace.StartLinkedSpan(rootCtx, linkedRing, causaltrace.ProcessManager, "assistant", "job", "recheck", nil, "")
-	_, endChild := causaltrace.StartChildSpan(linkedCtx, "board", "list.revision")
+	if !causaltrace.HasActiveSpan(linkedCtx) {
+		t.Fatal("expected HasActiveSpan=true under StartLinkedSpan")
+	}
+	childCtx, endChild := causaltrace.StartChildSpan(linkedCtx, "board", "list.revision")
 	if endChild == nil {
 		t.Fatal("expected non-nil endChild under StartLinkedSpan")
 	}
+	endLeaf := causaltrace.StartChildLeafSpan(childCtx, "board", "list.lock")
+	if endLeaf == nil {
+		t.Fatal("expected non-nil endLeaf under childCtx")
+	}
+	lockLeafTag, _ := causaltrace.NewTag("lock", "view_book")
+	endLeaf(nil, "", lockLeafTag)
+	endLeaf(nil, "", lockLeafTag) // idempotent
 	endChild(nil, "")
 	endLinked(nil, "")
 	linkedTC, _ := causaltrace.FromContext(linkedCtx)
+	childTC, _ := causaltrace.FromContext(childCtx)
 	linkedSpans, _ := linkedRing.Query(linkedTC.TraceID(), 10)
-	if len(linkedSpans) != 2 {
-		t.Fatalf("linkedSpans = %d, want 2", len(linkedSpans))
+	if len(linkedSpans) != 3 {
+		t.Fatalf("linkedSpans = %d, want 3", len(linkedSpans))
+	}
+	var foundLeaf bool
+	for _, s := range linkedSpans {
+		if s.Method() == "list.lock" {
+			foundLeaf = true
+			if s.ParentSpanID() != childTC.SpanID() || len(s.Tags()) != 1 || s.Tags()[0].Value() != "view_book" {
+				t.Errorf("leaf span = %+v, want parent %s tag lock=view_book", s, childTC.SpanID())
+			}
+		}
+	}
+	if !foundLeaf {
+		t.Fatal("missing leaf list.lock span under StartLinkedSpan")
 	}
 }

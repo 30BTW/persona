@@ -159,6 +159,16 @@ func child(ctx context.Context, name string, attrs ...attribute.KeyValue) (conte
 	return run.tracer.Start(ctx, name, trace.WithAttributes(attrs...))
 }
 
+// childList avoids allocating an attributes slice when OTel tracing is inactive.
+func childList(ctx context.Context, name, list string) (context.Context, trace.Span) {
+	parent := trace.SpanFromContext(ctx)
+	run := current.Load()
+	if !parent.IsRecording() || run == nil || run.tracer == nil {
+		return ctx, nil
+	}
+	return run.tracer.Start(ctx, name, trace.WithAttributes(attribute.String(keyList.name, list)))
+}
+
 type listKey struct{}
 
 var (
@@ -192,7 +202,7 @@ func ListFromContext(ctx context.Context, fallback string) string {
 // ListPhase starts the span of one phase (PhaseBuild, PhaseSettings…) of building list (ListTodos…), under ctx's
 // active OTel span and/or CausalTrace span. end ends it with the rows the phase saw; a negative count says none.
 func ListPhase(ctx context.Context, list, phase string) (context.Context, func(rows int)) {
-	ctx, span := child(ctx, phase, attribute.String(keyList.name, list))
+	ctx, span := childList(ctx, phase, list)
 	ctx, endCausal := causaltrace.StartChildSpan(ctx, list, phase)
 	if span == nil && endCausal == nil {
 		return ctx, noopPhase
@@ -220,7 +230,7 @@ func ListPhase(ctx context.Context, list, phase string) (context.Context, func(r
 // ListLookupCtx starts the span of looking list's answer up and returns a child context so nested lock waits
 // attach under list.lookup. end ends it with how it ended (LookupHit, LookupBuilt, LookupCancelled).
 func ListLookupCtx(ctx context.Context, list string) (context.Context, func(how string)) {
-	ctx, span := child(ctx, spanListLookup, attribute.String(keyList.name, list))
+	ctx, span := childList(ctx, spanListLookup, list)
 	ctx, endCausal := causaltrace.StartChildSpan(ctx, list, spanListLookup)
 	if span == nil && endCausal == nil {
 		return ctx, noopLookup
@@ -248,19 +258,52 @@ func ListLookupCtx(ctx context.Context, list string) (context.Context, func(how 
 // ListLookup starts the span of looking list's answer up: a cache, after waiting for a build of it another request
 // started. end ends it with how it ended (LookupHit, LookupBuilt, LookupCancelled).
 func ListLookup(ctx context.Context, list string) func(how string) {
-	_, end := ListLookupCtx(ctx, list)
-	return end
+	_, span := childList(ctx, spanListLookup, list)
+	endCausal := causaltrace.StartChildLeafSpan(ctx, list, spanListLookup)
+	if span == nil && endCausal == nil {
+		return noopLookup
+	}
+	var ended atomic.Bool
+	return func(how string) {
+		if !ended.CompareAndSwap(false, true) {
+			return
+		}
+		if span != nil {
+			span.SetAttributes(attribute.String(keyListCache.name, how))
+			span.End()
+		}
+		if endCausal != nil {
+			if tag, ok := causaltrace.NewTag("cache", how); ok {
+				endCausal(nil, "", tag)
+				return
+			}
+			endCausal(nil, "")
+		}
+	}
 }
 
 // ListLock starts a PhaseLock span measuring lock-acquisition wait time for list. Call the returned callback
 // immediately after acquiring the lock. target is an optional low-cardinality lock label recorded on the
 // CausalTrace span; an empty list inherits ListFromContext(ctx, ListTodos).
 func ListLock(ctx context.Context, list, target string) func() {
+	parent := trace.SpanFromContext(ctx)
+	run := current.Load()
+	otelOn := parent.IsRecording() && run != nil && run.tracer != nil
+	causalOn := causaltrace.HasActiveSpan(ctx)
+	if !otelOn && !causalOn {
+		return noopLock
+	}
 	if list == "" {
 		list = ListFromContext(ctx, ListTodos)
 	}
-	_, span := child(ctx, PhaseLock, attribute.String(keyList.name, list))
-	_, endCausal := causaltrace.StartChildSpan(ctx, list, PhaseLock)
+	var span trace.Span
+	if otelOn {
+		_, span = run.tracer.Start(ctx, PhaseLock, trace.WithAttributes(attribute.String(keyList.name, list)))
+	}
+	var endCausal func(error, string, ...causaltrace.Tag)
+	if causalOn {
+		endCausal = causaltrace.StartChildLeafSpan(ctx, list, PhaseLock)
+	}
 	if span == nil && endCausal == nil {
 		return noopLock
 	}

@@ -11,7 +11,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/causaltrace"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 type stubValidatorStore struct {
@@ -210,6 +212,27 @@ func BenchmarkTaskListConditional304(b *testing.B) {
 			req.Header.Set("If-None-Match", etag)
 			w := httptest.NewRecorder()
 			_, _, early := warmCache.TryEarlyNotModified(w, req, page, true, i18n.En, true, revFn)
+			if !early || w.Code != http.StatusNotModified {
+				b.Fatalf("early=%v status=%d, want true/304", early, w.Code)
+			}
+		}
+	})
+
+	b.Run("After_Early304ShortCircuit_CausalTrace", func(b *testing.B) {
+		ring := causaltrace.NewRing(causaltrace.DefaultRingSize)
+		tracedSrc := src.WithList(telemetry.ListTasks)
+		reqCtx, endReq := causaltrace.StartSpan(context.Background(), ring, causaltrace.ProcessManager, "assistant", "bus", "http.request", "", "lin_bench_304")
+		defer endReq(nil, "")
+		tracedRevFn := func() (string, string, string) {
+			return TaskValidatorRevisionCtx(reqCtx, tracedSrc, func(context.Context) string { return taskRev })
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/tasks?limit=200", nil).WithContext(reqCtx)
+			req.Header.Set("If-None-Match", etag)
+			w := httptest.NewRecorder()
+			_, _, early := warmCache.TryEarlyNotModified(w, req, page, true, i18n.En, true, tracedRevFn)
 			if !early || w.Code != http.StatusNotModified {
 				b.Fatalf("early=%v status=%d, want true/304", early, w.Code)
 			}

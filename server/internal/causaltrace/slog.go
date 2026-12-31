@@ -70,9 +70,23 @@ func sanitizeString(s string, maxBytes int) string {
 
 // scrubSecrets performs lightweight stdlib redaction of Bearer/Basic credentials, known secret prefixes,
 // JWTs, and inline sensitive key=val / key: val pairs without disturbing trace_id, span_id, or lin_* IDs.
+// It avoids allocating when s contains no sensitive material.
 func scrubSecrets(s string) string {
 	var b strings.Builder
-	b.Grow(len(s))
+	copied := 0
+	changed := false
+	redact := func(keepUpTo, skipTo int) {
+		if !changed {
+			b.Grow(len(s))
+			changed = true
+		}
+		if keepUpTo > copied {
+			b.WriteString(s[copied:keepUpTo])
+		}
+		b.WriteString(redactedVal)
+		copied = skipTo
+	}
+
 	i := 0
 	for i < len(s) {
 		// 1. Check Bearer / Basic credential scheme at token boundary.
@@ -81,15 +95,13 @@ func scrubSecrets(s string) string {
 			if hasFoldPrefix(s[i:], "basic ") {
 				schemeLen = 6
 			}
-			b.WriteString(s[i : i+schemeLen])
 			j := i + schemeLen
 			for j < len(s) && s[j] == ' ' {
-				b.WriteByte(' ')
 				j++
 			}
 			end := scanSecretValueEnd(s, j)
 			if end > j {
-				b.WriteString(redactedVal)
+				redact(j, end)
 				i = end
 				continue
 			}
@@ -112,9 +124,11 @@ func scrubSecrets(s string) string {
 					k++
 				}
 				if k < len(s) && s[k] == ':' {
-					b.WriteString(tok)
-					b.WriteString(s[tokEnd : k+1])
-					i = redactFollowingValue(&b, s, k+1)
+					valStart, valEnd := scanFollowingValue(s, k+1)
+					if valEnd > valStart {
+						redact(valStart, valEnd)
+					}
+					i = valEnd
 					continue
 				}
 			}
@@ -125,22 +139,24 @@ func scrubSecrets(s string) string {
 			if col := strings.IndexByte(tok, ':'); col > 0 && (eq < 0 || col < eq) && !strings.HasPrefix(tok[col:], "://") {
 				key, val := tok[:col], tok[col+1:]
 				if isSensitiveKey(key) {
-					b.WriteString(tok[:col+1])
 					if val != "" {
 						valEnd := tokEnd
 						if strings.EqualFold(val, "bearer") || strings.EqualFold(val, "basic") {
 							valEnd = extendSchemeValueEnd(s, tokEnd)
 						}
-						b.WriteString(redactedVal)
+						redact(i+col+1, valEnd)
 						i = valEnd
 						continue
 					}
-					i = redactFollowingValue(&b, s, tokEnd)
+					valStart, valEnd := scanFollowingValue(s, tokEnd)
+					if valEnd > valStart {
+						redact(valStart, valEnd)
+					}
+					i = valEnd
 					continue
 				}
 				if val != "" && looksLikeSecretToken(val) {
-					b.WriteString(tok[:col+1])
-					b.WriteString(redactedVal)
+					redact(i+col+1, tokEnd)
 					i = tokEnd
 					continue
 				}
@@ -149,55 +165,53 @@ func scrubSecrets(s string) string {
 			// Check inline key=value (sensitive key OR secret-shaped value).
 			if eq > 0 {
 				if isSensitiveKey(tok[:eq]) {
-					b.WriteString(tok[:eq+1])
 					valStart := i + eq + 1
 					valEnd := scanInlineValEnd(s, valStart, tokEnd)
-					b.WriteString(redactedVal)
+					redact(valStart, valEnd)
 					i = valEnd
 					continue
 				}
 				if looksLikeSecretToken(tok[eq+1:]) {
-					b.WriteString(tok[:eq+1])
-					b.WriteString(redactedVal)
+					redact(i+eq+1, tokEnd)
 					i = tokEnd
 					continue
 				}
 			}
 
 			if looksLikeSecretToken(tok) {
-				b.WriteString(redactedVal)
+				redact(i, tokEnd)
 				i = tokEnd
 				continue
 			}
-			b.WriteString(tok)
 			i = tokEnd
 			continue
 		}
 
-		b.WriteByte(s[i])
 		i++
 	}
+	if !changed {
+		return s
+	}
+	b.WriteString(s[copied:])
 	return b.String()
 }
 
-func redactFollowingValue(b *strings.Builder, s string, start int) int {
+func scanFollowingValue(s string, start int) (valStart, valEnd int) {
 	j := start
 	for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
-		b.WriteByte(s[j])
 		j++
 	}
 	if j < len(s) {
-		valEnd := scanInlineValEnd(s, j, j)
-		if valEnd > j {
-			word := s[j:valEnd]
+		end := scanInlineValEnd(s, j, j)
+		if end > j {
+			word := s[j:end]
 			if strings.EqualFold(word, "bearer") || strings.EqualFold(word, "basic") {
-				valEnd = extendSchemeValueEnd(s, valEnd)
+				end = extendSchemeValueEnd(s, end)
 			}
-			b.WriteString(redactedVal)
-			return valEnd
+			return j, end
 		}
 	}
-	return j
+	return j, j
 }
 
 func extendSchemeValueEnd(s string, afterScheme int) int {
