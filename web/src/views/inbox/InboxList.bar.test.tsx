@@ -366,112 +366,156 @@ describe("By channel in the grouping menu", () => {
   });
 });
 
-describe("the Inbox's two filter menus (R1 / B, 2026-12)", () => {
+describe("the Inbox's consolidated Filter popover", () => {
   const filters = () => host.querySelector<HTMLElement>('[role="group"][aria-label="筛选"]')!;
-  const menuButton = (id: "source" | "kind") => host.querySelector<HTMLButtonElement>(`[data-filter-menu="${id}"]`)!;
-  const radios = () => [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
-  const options = () => radios().map((el) => [el.textContent?.trim(), el.getAttribute("aria-checked")]);
-  const open = async (id: "source" | "kind") => {
-    await act(async () => menuButton(id).click());
+  const trigger = () => host.querySelector<HTMLButtonElement>("[data-filter-popover-trigger]")!;
+  const popover = () => document.querySelector<HTMLElement>('[role="menu"]');
+  const menuRows = () => [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitemradio"], [role="menu"] [role="menuitemcheckbox"]')];
+  const sourcePills = () => {
+    const rows = menuRows();
+    const s = rows.findIndex((el) => el.textContent?.trim() === "全部来源");
+    const k = rows.findIndex((el) => el.textContent?.trim() === "全部类型");
+    return s >= 0 ? rows.slice(s, k >= 0 ? k : rows.length) : [];
+  };
+  const kindPills = () => {
+    const rows = menuRows();
+    const k = rows.findIndex((el) => el.textContent?.trim() === "全部类型");
+    return k >= 0 ? rows.slice(k) : [];
+  };
+  const open = async () => {
+    if (!popover()) {
+      await act(async () => trigger().click());
+      await flush();
+    }
+  };
+  const close = async () => {
+    if (popover()) {
+      await act(async () => trigger().click());
+      await flush();
+    }
+  };
+  const clickSource = async (label: string) => {
+    await open();
+    const pill = sourcePills().find((el) => el.textContent?.trim() === label);
+    expect(pill, `source section offers ${label}`).toBeTruthy();
+    await act(async () => pill!.click());
     await flush();
   };
-  const choose = async (id: "source" | "kind", label: string) => {
-    await open(id);
-    const row = radios().find((el) => el.textContent?.trim() === label);
-    expect(row, `${id} menu offers ${label}`).toBeTruthy();
-    await act(async () => row!.click());
+  const clickKind = async (label: string) => {
+    await open();
+    const pill = kindPills().find((el) => el.textContent?.trim() === label);
+    expect(pill, `kind section offers ${label}`).toBeTruthy();
+    await act(async () => pill!.click());
     await flush();
   };
   const rowIds = () => [...host.querySelectorAll("[data-item]")].map((r) => r.getAttribute("data-item"));
   const mailItem = (id: string) => item(id, { source: "mail", kind: "mail", account: "a1", account_name: "me@example.com", lark: undefined, mail: { account_id: "a1", uids: [1] } as InboxItem["mail"] });
 
-  it("draws one row under the search: Source and Kind of one width, each saying 全部…, then ⋯; no chips, no Clear chip, no expand toggle", async () => {
-    // an old device's stored flag for the chip strip's wrapping changes nothing
+  it("places search and the compact Filter popover button on one aligned strip with zero inline filter pills", async () => {
     localStorage.setItem("inbox.filters.expanded", "1");
     await show();
+    const toolbar = host.querySelector<HTMLElement>("[data-inbox-toolbar]")!;
+    expect(toolbar.className).toContain("flex-wrap");
+    expect(toolbar.className).toContain("items-center");
     const row = filters();
-    expect([...row.querySelectorAll<HTMLElement>("[data-filter-menu]")].map((b) => [b.dataset.filterMenu, b.textContent?.trim(), b.getAttribute("aria-label"), b.getAttribute("aria-haspopup")]))
-      .toEqual([["source", "全部来源", "来源：全部来源", "menu"], ["kind", "全部类型", "类型：全部类型", "menu"]]);
-    // two columns of one width, on a phone too
-    expect(menuButton("source").parentElement).toBe(menuButton("kind").parentElement);
-    expect(menuButton("source").parentElement!.className).toContain("grid-cols-2");
-    expect(menuButton("source").hasAttribute("data-on")).toBe(false);
-    expect(menuButton("source").className).not.toContain("bg-accent/12");
+    expect(trigger().getAttribute("aria-haspopup")).toBe("menu");
+    expect(trigger().getAttribute("aria-expanded")).toBe("false");
+    expect(trigger().getAttribute("aria-label")).toBe("筛选");
+    expect(trigger().hasAttribute("data-on")).toBe(false);
+    expect(trigger().querySelector("[data-filter-count-badge]")).toBeNull();
+    expect(trigger().className).toContain("min-h-8");
     expect(row.querySelector("button[aria-pressed]")).toBeNull();
     expect(host.querySelector("[data-clear-filters], [data-expand-filters], [data-source-kind-divider]")).toBeNull();
     expect(row.querySelector('button[aria-label="更多操作"]')).not.toBeNull();
   });
 
-  it("Source lists 全部来源 first, then Lark and the mail account; a choice filters, is said on the tinted button and checked; 全部来源 clears it", async () => {
+  it("folds Source choices inside the popover menu, supports multi-select with an active count badge, and resets via 全部来源", async () => {
     hub.items = [item("l1"), mailItem("m1")];
     hub.waiting = false;
     await show();
-    await open("source");
-    expect(document.querySelector('[role="menu"]')?.textContent).toContain("来源");
-    expect(options()).toEqual([["全部来源", "true"], ["飞书", "false"], ["me@example.com", "false"]]);
-    await act(async () => radios()[1]!.click());
-    await flush();
-    expect(radios()).toEqual([]);
+    await open();
+    expect(popover()?.textContent).toContain("来源");
+    expect(sourcePills().map((el) => [el.textContent?.trim(), el.getAttribute("aria-checked")]))
+      .toEqual([["全部来源", "true"], ["飞书", "false"], ["me@example.com", "false"]]);
+
+    // Single source select
+    await clickSource("飞书");
     expect(localStorage.getItem("inbox.source")).toBe("feishu");
     expect(rowIds()).toEqual(["l1"]);
-    expect(menuButton("source").textContent?.trim()).toBe("飞书");
-    expect(menuButton("source").getAttribute("aria-label")).toBe("来源：飞书");
-    expect(menuButton("source").dataset.on).toBe("true");
-    expect(menuButton("source").className).toContain("bg-accent/12");
-    expect(menuButton("source").className).toContain("text-accent-ink");
-    expect(menuButton("kind").hasAttribute("data-on")).toBe(false);
+    expect(trigger().dataset.on).toBe("true");
+    expect(trigger().querySelector("[data-filter-count-badge]")?.textContent).toBe("1");
+    expect(trigger().getAttribute("aria-label")).toBe("筛选，已选 1 项");
+    expect(trigger().className).toContain("bg-accent/12");
+    expect(trigger().className).toContain("text-accent-ink");
 
-    await choose("source", "me@example.com");
+    // Multi-select second source: both rows match and badge increments to 2
+    await clickSource("me@example.com");
+    expect(rowIds()).toEqual(["l1", "m1"]);
+    expect(trigger().querySelector("[data-filter-count-badge]")?.textContent).toBe("2");
+
+    // Toggle off Lark -> only mail remains
+    await clickSource("飞书");
     expect(localStorage.getItem("inbox.source")).toBe("a1");
     expect(rowIds()).toEqual(["m1"]);
-    await open("source");
-    expect(options()).toEqual([["全部来源", "false"], ["飞书", "false"], ["me@example.com", "true"]]);
-    await act(async () => radios()[0]!.click());
-    await flush();
+    expect(trigger().querySelector("[data-filter-count-badge]")?.textContent).toBe("1");
+
+    // Reset via 全部来源
+    await clickSource("全部来源");
     expect(localStorage.getItem("inbox.source")).toBeNull();
     expect(rowIds()).toEqual(["l1", "m1"]);
-    expect(menuButton("source").textContent?.trim()).toBe("全部来源");
-    expect(menuButton("source").hasAttribute("data-on")).toBe(false);
+    expect(trigger().hasAttribute("data-on")).toBe(false);
+    expect(trigger().querySelector("[data-filter-count-badge]")).toBeNull();
+    await close();
   });
 
-  it("Kind sets and clears the kind as the chips did; the Agent filter leaves the source, a source leaves the Agent filter", async () => {
+  it("folds Kind choices inside the popover menu; Agent clears sources, a source clears Agent, and Escape closes the menu", async () => {
     hub.items = [item("g1"), item("d1", { kind: "dm", lark: { feed_id: "d1", is_group: false } })];
     await show();
-    await open("kind");
-    expect(options()).toEqual([["全部类型", "true"], ["@我", "false"], ["私聊", "false"], ["群聊", "false"], ["机器人", "false"], ["文档评论", "false"], ["邮件", "false"], ["Agent", "false"]]);
-    await act(async () => radios().find((el) => el.textContent === "私聊")!.click());
-    await flush();
+    await open();
+    expect(kindPills().map((el) => [el.textContent?.trim(), el.getAttribute("aria-checked")]))
+      .toEqual([["全部类型", "true"], ["@我", "false"], ["私聊", "false"], ["群聊", "false"], ["机器人", "false"], ["文档评论", "false"], ["邮件", "false"], ["Agent", "false"]]);
+
+    await clickKind("私聊");
     expect(localStorage.getItem("inbox.kind")).toBe("dm");
     expect(rowIds()).toEqual(["d1"]);
-    expect(menuButton("kind").textContent?.trim()).toBe("私聊");
-    expect(menuButton("kind").getAttribute("aria-label")).toBe("类型：私聊");
-    expect(menuButton("kind").dataset.on).toBe("true");
+    expect(trigger().querySelector("[data-filter-count-badge]")?.textContent).toBe("1");
 
-    // a source beside a kind keeps it
-    await choose("source", "飞书");
+    // Adding a source keeps the kind and updates count to 2
+    await clickSource("飞书");
     expect([localStorage.getItem("inbox.source"), localStorage.getItem("inbox.kind")]).toEqual(["feishu", "dm"]);
-    // Agents have no source
-    await choose("kind", "Agent");
-    expect([localStorage.getItem("inbox.source"), localStorage.getItem("inbox.kind")]).toEqual([null, "agent"]);
-    expect(menuButton("source").textContent?.trim()).toBe("全部来源");
-    await choose("source", "飞书");
-    expect([localStorage.getItem("inbox.source"), localStorage.getItem("inbox.kind")]).toEqual(["feishu", null]);
-    expect(menuButton("kind").textContent?.trim()).toBe("全部类型");
+    expect(trigger().querySelector("[data-filter-count-badge]")?.textContent).toBe("2");
 
-    await choose("kind", "群聊");
-    expect(rowIds()).toEqual(["g1"]);
-    await choose("kind", "全部类型");
+    // Turning on Agent clears sources
+    await clickKind("Agent");
+    expect(localStorage.getItem("inbox.source")).toBeNull();
+    // Turning on a source clears Agent
+    await clickSource("飞书");
+    expect(localStorage.getItem("inbox.source")).toBe("feishu");
+    expect(localStorage.getItem("inbox.kind")).toBe("dm");
+
+    // Reset kinds via 全部类型
+    await clickKind("全部类型");
     expect(localStorage.getItem("inbox.kind")).toBeNull();
     expect(localStorage.getItem("inbox.source")).toBe("feishu");
     expect(rowIds()).toEqual(["d1", "g1"]);
+
+    // Escape closes menu
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(popover()).toBeNull();
   });
 
-  it("a source kept from before that is no longer listed stays in sight on its button, so it can be cleared", async () => {
+  it("keeps a persisted unknown source visible inside the popover menu so it can be cleared", async () => {
     localStorage.setItem("inbox.source", "gone");
     await show();
-    expect(menuButton("source").textContent?.trim()).toBe("gone");
-    expect(menuButton("source").dataset.on).toBe("true");
-    await choose("source", "全部来源");
+    expect(trigger().dataset.on).toBe("true");
+    expect(trigger().querySelector("[data-filter-count-badge]")?.textContent).toBe("1");
+    await open();
+    expect(sourcePills().some((el) => el.textContent?.trim() === "gone" && el.getAttribute("aria-checked") === "true")).toBe(true);
+    await clickSource("全部来源");
     expect(localStorage.getItem("inbox.source")).toBeNull();
+    expect(trigger().hasAttribute("data-on")).toBe(false);
+    await close();
   });
 });

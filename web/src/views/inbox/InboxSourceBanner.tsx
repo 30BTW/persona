@@ -5,7 +5,12 @@ import { Button, IconButton } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { useInboxSourceIssues } from "./source-health";
 
-export function InboxSourceBanner() {
+export interface InboxSourceIssue {
+  href: string;
+  name: string;
+}
+
+export function InboxSourceBanner({ onVisible }: { onVisible?: (visible: boolean) => void } = {}) {
   const issues = useInboxSourceIssues();
   const [dismissed, setDismissed] = useState<Set<string>>(() => new Set());
   useEffect(() => {
@@ -15,6 +20,11 @@ export function InboxSourceBanner() {
     });
   }, [issues]);
   const issue = issues.find(({ href }) => !dismissed.has(href));
+  const visible = Boolean(issue);
+  useEffect(() => {
+    onVisible?.(visible);
+    return () => onVisible?.(false);
+  }, [visible, onVisible]);
   if (!issue) return null;
   const message = t("inbox-inbox.source_problem", { name: issue.name || t("subscriptions.title_sources") });
   return (

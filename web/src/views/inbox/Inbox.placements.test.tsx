@@ -339,9 +339,9 @@ describe("Inbox and InboxList runtime placement wiring", () => {
       });
     }
 
-    // Source/Kind filter menus are hidden by core/inbox.filters = hidden.
+    // Filter popover trigger is hidden by core/inbox.filters = hidden.
     expect(host.querySelector("[data-inbox-filters]")).toBeNull();
-    expect(host.querySelector("[data-filter-menu]")).toBeNull();
+    expect(host.querySelector("[data-filter-popover-trigger]")).toBeNull();
 
     // Host-protected toolbar actions (Clean up all + overflow menu) remain reachable.
     const protectedActions = host.querySelector<HTMLElement>('[data-inbox-toolbar] [data-ui-protected="true"]');

@@ -68,15 +68,25 @@ const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { 
 // KIND_FILTERS labels are captured when the module loads (the zh-Hans test setup), so use that same label.
 const mailKindLabel = KIND_FILTERS.find((k) => k.key === "mail")?.label ?? "Mail";
 const hint = () => host.querySelector("[data-inbox-empty-hint]")?.textContent;
-const sourceMenu = () => host.querySelector<HTMLButtonElement>('[data-filter-menu="source"]');
-const kindMenu = () => host.querySelector<HTMLButtonElement>('[data-filter-menu="kind"]');
-/** The choices a filter's menu offers, read with the menu open, which closes again. */
-async function options(button: HTMLButtonElement | null): Promise<string[]> {
-  if (!button) return [];
-  await act(async () => button.click());
-  const labels = [...document.querySelectorAll('[role="menuitemradio"]')].map((el) => el.textContent?.trim() ?? "");
-  await act(async () => button.click());
-  return labels;
+const filterTrigger = () => host.querySelector<HTMLButtonElement>("[data-filter-popover-trigger]");
+/** Opens the Filter popover menu, inspects Source and Kind choices, then closes it. */
+async function filterOptions(): Promise<{ hasSourceSection: boolean; sources: string[]; kinds: string[]; activeKinds: string[] }> {
+  const trigger = filterTrigger();
+  if (!trigger) return { hasSourceSection: false, sources: [], kinds: [], activeKinds: [] };
+  await act(async () => trigger.click());
+  const rows = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitemradio"], [role="menu"] [role="menuitemcheckbox"]')];
+  const allSourcesIdx = rows.findIndex((el) => el.textContent?.trim() === "All sources");
+  const allKindsIdx = rows.findIndex((el) => el.textContent?.trim() === "All types");
+  const hasSourceSection = allSourcesIdx >= 0;
+  const sourceEls = hasSourceSection ? rows.slice(allSourcesIdx, allKindsIdx >= 0 ? allKindsIdx : rows.length) : [];
+  const kindEls = allKindsIdx >= 0 ? rows.slice(allKindsIdx) : [];
+  const sources = sourceEls.map((el) => el.textContent?.trim() ?? "");
+  const kinds = kindEls.map((el) => el.textContent?.trim() ?? "");
+  const activeKinds = kindEls
+    .filter((el) => el.getAttribute("role") === "menuitemcheckbox" && el.getAttribute("aria-checked") === "true")
+    .map((el) => el.textContent?.trim() ?? "");
+  await act(async () => trigger.click());
+  return { hasSourceSection, sources, kinds, activeKinds };
 }
 
 beforeEach(async () => {
@@ -144,12 +154,13 @@ describe("Inbox source availability", () => {
       { source: "assistant", source_label: "Reports", name: "Reports" },
     ];
     await show();
-    expect(await options(sourceMenu())).toEqual(expect.arrayContaining(["Assistant", "Scheduled Tasks", "Reports"]));
-    await act(async () => sourceMenu()?.click());
-    const scheduled = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')]
+    expect((await filterOptions()).sources).toEqual(expect.arrayContaining(["Assistant", "Scheduled Tasks", "Reports"]));
+    await act(async () => filterTrigger()?.click());
+    const scheduled = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitemcheckbox"]')]
       .find((el) => el.textContent?.trim() === "Scheduled Tasks");
     expect(scheduled).toBeDefined();
     await act(async () => scheduled?.click());
+    await act(async () => filterTrigger()?.click());
 
     const choose = async (key: string) => {
       const tab = host.querySelector<HTMLButtonElement>(`[data-bar-choice="${key}"]`);
@@ -207,15 +218,14 @@ describe("Inbox source availability", () => {
     hub.features = features;
     hub.stored = stored;
     await show();
-    const sources = await options(sourceMenu());
-    const kinds = await options(kindMenu());
+    const { hasSourceSection, sources, kinds } = await filterOptions();
     expect(sources.includes("Lark")).toBe(chip);
     // #17814: the Mail kind follows the same offered/retained decision.
     expect(kinds.includes(mailKindLabel)).toBe(mailChipShown);
-    // The other kinds stay: hiding Mail never removes the Kind menu.
+    // The other kinds stay: hiding Mail never removes the Kind section.
     expect(kinds).toContain("Agent");
-    // No mail account or connector in these fixtures: without Lark there is no source to choose, so no Source menu.
-    expect(Boolean(sourceMenu())).toBe(chip);
+    // No mail account or connector in these fixtures: without Lark there is no source to choose, so no Source section.
+    expect(hasSourceSection).toBe(chip);
     expect(hint()).toBe(words);
   });
 
@@ -223,10 +233,11 @@ describe("Inbox source availability", () => {
     localStorage.setItem("inbox.kind", "mail");
     hub.stored = { lark: false, mail: false };
     await show();
-    expect(await options(kindMenu())).not.toContain(mailKindLabel);
-    expect(kindMenu()?.textContent?.trim()).toBe("All types");
-    expect(kindMenu()?.hasAttribute("data-on")).toBe(false);
-    expect(sourceMenu()).toBeNull();
+    const { hasSourceSection, kinds, activeKinds } = await filterOptions();
+    expect(kinds).not.toContain(mailKindLabel);
+    expect(activeKinds).toEqual([]);
+    expect(filterTrigger()?.hasAttribute("data-on")).toBe(false);
+    expect(hasSourceSection).toBe(false);
     expect(localStorage.getItem("inbox.kind")).toBeNull();
     expect(host.querySelector("[data-inbox-filtered-empty]")).toBeNull();
     expect(hint()).toBe("New items will show up here.");
@@ -236,9 +247,10 @@ describe("Inbox source availability", () => {
     localStorage.setItem("inbox.kind", "mail");
     hub.stored = undefined;
     await show();
-    expect(await options(kindMenu())).toContain(mailKindLabel);
-    expect(kindMenu()?.textContent?.trim()).toBe(mailKindLabel);
-    expect(kindMenu()?.dataset.on).toBe("true");
+    const { kinds, activeKinds } = await filterOptions();
+    expect(kinds).toContain(mailKindLabel);
+    expect(activeKinds).toEqual([mailKindLabel]);
+    expect(filterTrigger()?.dataset.on).toBe("true");
     expect(localStorage.getItem("inbox.kind")).toBe("mail");
   });
 
@@ -246,8 +258,8 @@ describe("Inbox source availability", () => {
     localStorage.setItem("inbox.source", "feishu");
     hub.stored = { lark: false, mail: false };
     await show();
-    // no Lark to choose and nothing left chosen: no Source menu, and no filter on that nobody can see
-    expect(sourceMenu()).toBeNull();
+    // no Lark to choose and nothing left chosen: no Source section, and no filter on that nobody can see
+    expect((await filterOptions()).hasSourceSection).toBe(false);
     expect(localStorage.getItem("inbox.source")).toBeNull();
     expect(host.querySelector("[data-inbox-filtered-empty]")).toBeNull();
     expect(hint()).toBe("New items will show up here.");

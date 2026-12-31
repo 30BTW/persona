@@ -254,7 +254,7 @@ export function Chip({ on, onClick, children, title }: { on: boolean; onClick: (
       title={title}
       aria-pressed={on}
       onClick={onClick}
-      className={cx("h-7 min-w-0 max-w-full overflow-hidden text-ellipsis rounded-control px-2.5 text-label whitespace-nowrap transition-colors duration-150", on ? "bg-ink font-medium text-surface" : "bg-surface text-ink-2 shadow-btn hover:bg-hover hover:text-ink")}
+      className={cx("inline-flex min-h-7 min-w-0 max-w-full items-center overflow-hidden text-ellipsis rounded-control px-2.5 py-1 text-label whitespace-nowrap transition-colors duration-150", on ? "bg-ink font-medium text-surface" : "bg-surface text-ink-2 shadow-btn hover:bg-hover hover:text-ink")}
     >
       {children}
     </button>

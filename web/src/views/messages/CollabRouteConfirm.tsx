@@ -22,7 +22,7 @@ export function CollabRouteConfirm({ to, prompt, label }: {
     return <Button tone="quiet" size="sm" expanded={false} onClick={expand}>{label}</Button>;
   }
   return (
-    <span role="group" aria-label={prompt} className="inline-flex min-w-0 flex-wrap items-center gap-2 text-submeta text-ink-2">
+    <span role="group" aria-label={prompt} className="inline-flex min-h-7 min-w-0 flex-wrap items-center gap-2 text-label text-ink-2">
       <span className="min-w-0 break-words">{prompt}</span>
       <Button tone="secondary" size="sm" onClick={cancel}>{t("messages.collab_stay")}</Button>
       <a href={href(to)} onClick={confirm} className="font-medium text-accent underline">{label}</a>

@@ -107,7 +107,7 @@ describe("收件箱：列表不会横向滚动", () => {
   // overflow-y alone made the list scroll sideways whenever something inside was wider than the 380px column, cutting
   // off every card (#3262): the scroller clips x, and a source's long name truncates in its filter's button instead of
   // widening it.
-  it("clips the x axis on its scroller, and a source's long name truncates in its button", async () => {
+  it("clips the x axis on its scroller, and a source's long name truncates inside its Filter popover pill", async () => {
     fail = false;
     mailAccounts = [{ id: "a1", email: "a-very-long-mailbox-name-for-the-office@example.com" }];
     localStorage.setItem("inbox.source", "a1");
@@ -116,11 +116,15 @@ describe("收件箱：列表不会横向滚动", () => {
     const scroller = host.querySelector(".overflow-x-clip");
     expect(scroller).not.toBeNull();
     expect(scroller?.className).toContain("overflow-y-auto");
-    const button = host.querySelector<HTMLElement>('[data-filter-menu="source"]')!;
-    expect(button.textContent?.trim()).toBe("a-very-long-mailbox-name-for-the-office");
-    expect(button.className).toContain("min-w-0");
-    expect(button.querySelector("span.truncate")?.textContent).toBe("a-very-long-mailbox-name-for-the-office");
-    expect(button.parentElement?.className).toContain("min-w-0");
+    const trigger = host.querySelector<HTMLButtonElement>("[data-filter-popover-trigger]")!;
+    expect(trigger.querySelector("[data-filter-count-badge]")?.textContent).toBe("1");
+    await act(async () => trigger.click());
+    const menuItem = [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitemcheckbox"]')]
+      .find((el) => el.textContent?.includes("a-very-long-mailbox-name-for-the-office"))!;
+    expect(menuItem).toBeDefined();
+    expect(menuItem.getAttribute("aria-checked")).toBe("true");
+    expect(menuItem.querySelector(".truncate")?.textContent).toBe("a-very-long-mailbox-name-for-the-office");
+    await act(async () => trigger.click());
     localStorage.removeItem("inbox.source");
   });
 });

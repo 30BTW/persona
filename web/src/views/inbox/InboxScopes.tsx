@@ -85,11 +85,12 @@ export function ScopeMenu({ className }: { className?: string }) {
 
 /** Over the list, in UnreadNotice's place and look: the picked scope could not be checked. Its rows stay as they were
  *  (all of them before its first answer), with Retry and All channels. */
-export function ScopeNotice() {
+export function ScopeNotice({ suppressed = false }: { suppressed?: boolean } = {}) {
   const pick = useInboxScopes((s) => s.pick);
   const status = useInboxScopes((s) => s.status);
   const shown = useInboxScopes((s) => s.members !== null);
   const busy = useInboxScopes((s) => s.busy);
+  if (suppressed) return null;
   if (!pick || (status !== "unavailable" && status !== "failed")) return null;
   return (
     <div role="status" data-inbox-scope-notice={status} className="mt-3 flex items-start gap-2.5 rounded-card bg-field px-3 py-2.5 text-ink-2">

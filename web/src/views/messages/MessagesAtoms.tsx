@@ -7,7 +7,7 @@ import { InboxCountAtom } from "../inbox/InboxAtoms";
 
 export const MESSAGES_HEADER_CLASS = "flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4";
 export const COLLAB_QUARANTINE_TRAY_CLASS = "rounded-card bg-inset px-3 py-2";
-export const COLLAB_QUARANTINE_BTN_CLASS = "flex w-full items-center gap-1.5 text-left text-submeta text-ink-3";
+export const COLLAB_QUARANTINE_BTN_CLASS = "flex min-h-7 w-full items-center gap-1.5 py-1 text-left text-label text-ink-3";
 
 /** Shared Messages conversation row Tailwind class from Messages.tsx. */
 export function messagesRowClass(selected: boolean): string {
@@ -20,7 +20,7 @@ export function messagesRowClass(selected: boolean): string {
 /** Shared Collaboration quick-mention chip Tailwind class from CollabThread.tsx. */
 export function collabMentionChipClass(current: boolean): string {
   return cx(
-    "inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-full px-2 py-1 text-submeta hover:bg-accent-tint",
+    "inline-flex min-h-[26px] min-w-0 max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-label hover:bg-accent-tint",
     current ? "bg-accent-tint" : "bg-field",
   );
 }
@@ -99,7 +99,7 @@ export function CollabBubbleAtom({
       )}
       <div
         className={cx(
-          "max-w-full whitespace-pre-wrap break-words rounded-card px-3 py-2 text-tree-row",
+          "max-w-full whitespace-pre-wrap break-words rounded-card px-3 py-2 text-sm leading-[1.57]",
           mine ? "bg-accent-tint text-ink" : draft ? "bg-inset text-ink-2" : "bg-field text-ink",
         )}
       >

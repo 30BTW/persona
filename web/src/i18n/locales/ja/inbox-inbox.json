@@ -13,6 +13,9 @@
   "detail": "詳細",
   "select": "選択",
   "select_done": "完了",
+  "sync_healthy": "同期正常",
+  "sync_syncing": "同期中…",
+  "sync_attention": "同期の確認が必要です",
   "source_problem": "{name} を読み込めません",
   "reconnect_source": "再接続",
   "dismiss_source_problem": "ソースの警告を閉じる"

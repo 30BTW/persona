@@ -434,7 +434,7 @@ export function CollabThread({ provider, conversationId, account }: CollabThread
           )}
         </div>}
         {resultLinks && (
-          <div data-testid="collab-links" className="flex w-full min-w-0 flex-wrap items-center gap-2 text-submeta text-ink-2">
+          <div data-testid="collab-links" className="flex w-full min-w-0 flex-wrap items-center gap-2 text-label text-ink-2">
             <span className="min-w-0 break-words">{t("messages.collab_links", { names: resultLinks.names.join(" · ") || t("messages.collab_links_none") })}</span>
             {canLink && table.links && (
               /* projected collaboration-result-links selector: the owner links, unlinks or accepts the chair's suggestion */
@@ -443,7 +443,7 @@ export function CollabThread({ provider, conversationId, account }: CollabThread
                 value=""
                 disabled={!!busy}
                 aria-label={t("messages.collab_link_add")}
-                className="h-8 min-w-0 max-w-full rounded-control bg-field px-2 text-submeta text-ink outline-none"
+                className="min-h-7 min-w-0 max-w-full rounded-control bg-field px-2.5 py-1 text-label text-ink outline-none"
                 onChange={(e) => changeLinks(e.target.value)}
               >
                 {[{ key: "", label: t("messages.collab_link_add") }, ...resultLinks.choices].map((c) => (
@@ -469,7 +469,7 @@ export function CollabThread({ provider, conversationId, account }: CollabThread
               onChange={(e) => setRoundtable(e.target.value)}
               placeholder={t("messages.collab_roundtable_topic")}
               aria-label={t("messages.collab_roundtable_topic")}
-              className="min-w-0 flex-1 rounded-control bg-field px-3 py-1.5 text-tree-row text-ink outline-none placeholder:text-ink-3"
+              className="min-h-8 min-w-0 flex-1 rounded-control bg-field px-3 py-1.5 text-sm leading-[1.57] text-ink outline-none placeholder:text-ink-3"
             />
             <Button tone="primary" type="submit" busy={busy === "roundtable"} disabled={!roundtable.trim()}>
               {t("messages.collab_roundtable_start")}
@@ -561,7 +561,7 @@ export function CollabThread({ provider, conversationId, account }: CollabThread
               )}
             </div>
           )}
-          {readOnly ? <p className="text-submeta text-ink-2">{t("messages.read_only_badge")}</p> : (
+          {readOnly ? <p className="min-h-7 text-label text-ink-2">{t("messages.read_only_badge")}</p> : (
             <>
               <div className="flex items-end gap-2">
                 <textarea
@@ -576,14 +576,14 @@ export function CollabThread({ provider, conversationId, account }: CollabThread
                   rows={1}
                   placeholder={t("messages.collab_composer")}
                   aria-label={t("messages.collab_composer")}
-                  className="min-w-0 max-h-32 min-h-[38px] flex-1 resize-none rounded-control bg-field px-3 py-2 text-tree-row text-ink outline-none placeholder:text-ink-3"
+                  className="min-w-0 max-h-32 min-h-[38px] flex-1 resize-none rounded-control bg-field px-3 py-2 text-sm leading-[1.57] text-ink outline-none placeholder:text-ink-3"
                 />
                 {/* host-protected send control in collaboration thread composer */}
                 <Button tone="primary" icon="send" busy={sending} disabled={!draft.trim() || !provider.send} onClick={() => void send()}>
                   {t("messages.send")}
                 </Button>
               </div>
-              <p className="mt-1 text-submeta text-ink-3">{t("messages.collab_mention_hint")}</p>
+              <p className="mt-1 text-label text-ink-3">{t("messages.collab_mention_hint")}</p>
             </>
           )}
         </div>
@@ -679,7 +679,7 @@ function CollabRow({ message: m, member, members, groupId, onChanged, canWrite, 
       </div>
       <div
         className={cx(
-          "max-w-full whitespace-pre-wrap break-words rounded-card px-3 py-2 text-tree-row",
+          "max-w-full whitespace-pre-wrap break-words rounded-card px-3 py-2 text-sm leading-[1.57]",
           m.sender_kind === "human" ? "bg-accent-tint text-ink" : m.kind === "relay_draft" ? "bg-inset text-ink-2" : "bg-field text-ink",
         )}
       >
@@ -726,7 +726,7 @@ function CollabRow({ message: m, member, members, groupId, onChanged, canWrite, 
             value={note.kind}
             onChange={(e) => setNote({ ...note, kind: e.target.value as CollabAnnotation["kind"] })}
             aria-label={t("messages.collab_annotate")}
-            className="rounded-control bg-field px-2 py-1.5 text-tree-row text-ink outline-none"
+            className="min-h-7 rounded-control bg-field px-2 py-1 text-label text-ink outline-none"
           >
             {NOTE_KINDS.map((k) => <option key={k} value={k}>{NOTE[k]()}</option>)}
           </select>
@@ -735,7 +735,7 @@ function CollabRow({ message: m, member, members, groupId, onChanged, canWrite, 
             onChange={(e) => setNote({ ...note, text: e.target.value })}
             placeholder={t("messages.collab_annotate_placeholder")}
             aria-label={t("messages.collab_annotate_placeholder")}
-            className="min-w-0 flex-1 rounded-control bg-field px-3 py-1.5 text-tree-row text-ink outline-none placeholder:text-ink-3"
+            className="min-h-8 min-w-0 flex-1 rounded-control bg-field px-3 py-1.5 text-sm leading-[1.57] text-ink outline-none placeholder:text-ink-3"
           />
           <Button tone="secondary" onClick={() => setNote(null)}>{t("messages.collab_cancel")}</Button>
           <Button tone="primary" type="submit" busy={working === "note"} disabled={!note.text.trim()}>{t("messages.collab_annotate_save")}</Button>
@@ -780,7 +780,7 @@ function CollabRow({ message: m, member, members, groupId, onChanged, canWrite, 
                 });
             }}
           >
-            <p className="break-all text-submeta text-ink-2">{t("messages.collab_relay_target", { target: relayName })}</p>
+            <p className="break-all text-label text-ink-2">{t("messages.collab_relay_target", { target: relayName })}</p>
             <textarea
               disabled={relaying}
               value={relay}
@@ -788,7 +788,7 @@ function CollabRow({ message: m, member, members, groupId, onChanged, canWrite, 
               rows={2}
               placeholder={t("messages.collab_forward_placeholder", { name: relayName })}
               aria-label={t("messages.collab_forward_placeholder", { name: relayName })}
-              className="min-w-0 resize-none rounded-control bg-field px-3 py-2 text-tree-row text-ink outline-none placeholder:text-ink-3"
+              className="min-w-0 resize-none rounded-control bg-field px-3 py-2 text-sm leading-[1.57] text-ink outline-none placeholder:text-ink-3"
             />
             <div className="flex justify-end gap-2">
               <Button tone="secondary" disabled={relaying} onClick={cancel}>{t("messages.collab_cancel")}</Button>

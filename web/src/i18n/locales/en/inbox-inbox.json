@@ -13,6 +13,9 @@
   "detail": "Details",
   "select": "Select",
   "select_done": "Done",
+  "sync_healthy": "Sync healthy",
+  "sync_syncing": "Syncing…",
+  "sync_attention": "Sync needs attention",
   "source_problem": "Can't read {name}",
   "reconnect_source": "Reconnect",
   "dismiss_source_problem": "Dismiss source warning"

@@ -283,7 +283,7 @@ export function MessagingThread({ provider, conversationId, account }: Messaging
                 rows={1}
                 placeholder={t("messages.composer_placeholder", { name: source.name })}
                 aria-label={t("messages.composer_placeholder", { name: source.name })}
-                className="max-h-32 min-h-[38px] flex-1 resize-none rounded-control bg-field px-3 py-2 text-tree-row text-ink outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]"
+                className="max-h-32 min-h-[38px] flex-1 resize-none rounded-control bg-field px-3 py-2 text-sm leading-[1.57] text-ink outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]"
               />
               <Button
                 tone="primary"
@@ -300,7 +300,7 @@ export function MessagingThread({ provider, conversationId, account }: Messaging
       ) : (
         <div
           data-testid="messaging-readonly-notice"
-          className="flex shrink-0 items-center justify-center gap-1.5 border-t border-line bg-inset px-4 py-2.5 text-submeta text-ink-3"
+          className="flex min-h-7 shrink-0 items-center justify-center gap-1.5 border-t border-line bg-inset px-4 py-2.5 text-label text-ink-3"
         >
           <Icon name="lock" size={12} className="shrink-0" />
           <span>{t("messages.read_only_notice", { name: source.name })}</span>
@@ -354,7 +354,7 @@ function MessageRow({
         )}
         <div
           className={cx(
-            "rounded-[14px] px-3.5 py-2 text-tree-row leading-relaxed break-words",
+            "rounded-[14px] px-3.5 py-2 text-sm leading-[1.57] break-words",
             m.mine ? "bg-accent-tint text-ink" : "bg-surface text-ink shadow-card",
           )}
         >
@@ -427,7 +427,7 @@ function blockClass(block: string): string {
     case "heading2":
       return "text-sm font-semibold";
     case "heading3":
-      return "text-tree-row font-semibold";
+      return "text-sm font-semibold";
     case "quote":
       return "text-ink-2";
     default:

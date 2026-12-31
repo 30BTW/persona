@@ -13,6 +13,9 @@
   "detail": "详情",
   "select": "选择",
   "select_done": "完成",
+  "sync_healthy": "同步正常",
+  "sync_syncing": "同步中…",
+  "sync_attention": "同步需要注意",
   "source_problem": "无法读取「{name}」",
   "reconnect_source": "重新连接",
   "dismiss_source_problem": "关闭来源提示"

@@ -898,7 +898,7 @@ function ChatList({
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto max-w-[760px] px-3 pt-3 pb-16 sm:px-4">
-        <label className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-control bg-field px-2.5 focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
+        <label className="flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-control bg-field px-2.5 py-1 focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
           <Icon name="search" size={13} stroke={2} className="shrink-0 text-ink-3" />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("messages.search_placeholder")} aria-label={t("messages.search_label")} className="min-w-0 flex-1 bg-transparent text-tree-row text-ink outline-none placeholder:text-ink-3" />
           {query && (
@@ -919,7 +919,7 @@ function ChatList({
               <Chip key={a.id} on={a.id === accounts.selected} onClick={() => larkAccounts.select(a.id)} title={a.tenant}>
                 <span className="inline-flex items-center gap-1.5">
                   {accountTitle(a)}
-                  {a.unread > 0 && <span className="text-submeta tabular-nums opacity-70">{a.unread > 99 ? "99+" : a.unread}</span>}
+                  {a.unread > 0 && <span className="text-label tabular-nums opacity-70">{a.unread > 99 ? "99+" : a.unread}</span>}
                 </span>
               </Chip>
             ))}
@@ -932,7 +932,7 @@ function ChatList({
               <Chip key={a.id} on={a.id === activeSourceStore.state.account} onClick={() => activeSourceStore.selectAccount(a.id)} title={a.tenant}>
                 <span className="inline-flex items-center gap-1.5">
                   {a.name || a.id}
-                  {(a.unread ?? 0) > 0 && <span className="text-submeta tabular-nums opacity-70">{(a.unread ?? 0) > 99 ? "99+" : a.unread}</span>}
+                  {(a.unread ?? 0) > 0 && <span className="text-label tabular-nums opacity-70">{(a.unread ?? 0) > 99 ? "99+" : a.unread}</span>}
                 </span>
               </Chip>
             ))}
