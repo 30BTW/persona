@@ -157,19 +157,3 @@ func TestStorageTrashRefusesProtected(t *testing.T) {
 		t.Errorf("pending %d", res.PendingBytes)
 	}
 }
-
-func TestStorageUsageServiceConcurrentOnce(t *testing.T) {
-	n := &Node{}
-	start := make(chan struct{})
-	got := make(chan any, 32)
-	for range 32 {
-		go func() { <-start; got <- n.usageService() }()
-	}
-	close(start)
-	first := <-got
-	for range 31 {
-		if svc := <-got; svc != first {
-			t.Fatal("concurrent first calls built distinct usage services")
-		}
-	}
-}

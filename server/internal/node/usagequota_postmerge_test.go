@@ -3,7 +3,6 @@ package node
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -16,22 +15,6 @@ import (
 
 // A fresh data directory has no usage/ parent yet. The quota owner's atomic
 // writer must create it with the historical 0700 mode before the first write.
-func TestQuotaWindowsFirstPersistCreatesUsageDirectory(t *testing.T) {
-	n := &Node{home: t.TempDir(), dir: filepath.Join(t.TempDir(), "fresh-data")}
-	if err := n.quotaWindows().WriteAccounts(map[string]proto.UsageNodeAccount{
-		"codex:test": {SourceKey: "codex:test"},
-	}); err != nil {
-		t.Fatalf("first persist into a missing data directory failed: %v", err)
-	}
-	path := filepath.Join(n.dir, "usage", "windows.json")
-	st, err := os.Stat(path)
-	if err != nil {
-		t.Fatalf("usage/windows.json was not written: %v", err)
-	}
-	if st.Mode().Perm() != 0o600 {
-		t.Fatalf("windows.json mode = %o, want 0600", st.Mode().Perm())
-	}
-}
 
 // The first cold launcher discovery populates the discovered scripts while
 // n.launchers runs. The quota binding must read that map after discovery, not

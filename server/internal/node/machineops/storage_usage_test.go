@@ -99,3 +99,24 @@ func TestUsageServiceInputValidationAndGuardrails(t *testing.T) {
 		t.Fatalf("Check = %+v %v", check, err)
 	}
 }
+
+func TestUsageServiceHolderConcurrentOnce(t *testing.T) {
+	h := &UsageServiceHolder{}
+	host := stubUsageHost{
+		home:       t.TempDir(),
+		dataDir:    t.TempDir(),
+		trashFiles: t.TempDir(),
+	}
+	start := make(chan struct{})
+	got := make(chan any, 32)
+	for range 32 {
+		go func() { <-start; got <- h.Get(host) }()
+	}
+	close(start)
+	first := <-got
+	for range 31 {
+		if svc := <-got; svc != first {
+			t.Fatal("concurrent first calls built distinct usage services")
+		}
+	}
+}
