@@ -124,6 +124,7 @@ const boundHosts: Readonly<Record<string, { region: string; entries: Readonly<Re
   "core/devices.actions:web/src/views/Machines.tsx": devicesActionsPlacementBinding,
   "core/devices.actions:web/src/views/machines/AddComputer.tsx": devicesActionsPlacementBinding,
   "core/devices.actions:web/src/views/machines/AddComputerEntry.tsx": devicesActionsPlacementBinding,
+  "core/devices.actions:web/src/views/machines/MachineDetail.tsx": devicesActionsPlacementBinding,
   "core/devices.actions:web/src/views/settings/Devices.tsx": devicesActionsPlacementBinding,
   "core/files.browser-toolbar:web/src/views/FileOpenPage.tsx": fileBrowserToolbarPlacementBinding,
   "core/files.browser-toolbar:web/src/views/session/FilesPanel.tsx": fileBrowserToolbarPlacementBinding,

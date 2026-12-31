@@ -6,6 +6,7 @@ import type { WebUIPlacementEntryID, WebUIPlacementRegionID } from "../../lib/ui
 import type { UIPlacementVisibility } from "../../lib/ui-placements-wire";
 import { DEVICES_WORK_DIR, projectDevicesActions } from "./devices-actions-placements";
 
+// Declared for Core UI Governance static binding proof (scripts/ci/ui_governance/web_ast.mjs).
 export const MACHINE_DETAIL_DEVICES_REGION = "core/devices.actions" satisfies WebUIPlacementRegionID;
 export const MACHINE_DETAIL_WORK_DIR = "core/devices.work-dir" satisfies WebUIPlacementEntryID;
 
