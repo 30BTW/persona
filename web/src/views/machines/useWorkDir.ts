@@ -31,6 +31,8 @@ export interface WorkDirState {
 
 export type WorkDirProblemKind =
   | "offline"
+  | "manager_offline"
+  | "unknown_machine"
   | "unsupported"
   | "read_only"
   | "deadline"
@@ -61,8 +63,12 @@ export interface WorkDirSaveResult {
 export function classifyWorkDirError(err: unknown): WorkDirProblemKind {
   if (err instanceof ApiError) {
     const code = err.code ?? "";
+    if (code === "assistant_offline") return "manager_offline";
     if (code === "machine_offline" || err.status === 503) return "offline";
-    if (code === "node_outdated" || err.status === 404 || err.status === 405 || err.status === 501) return "unsupported";
+    if (code === "unknown_machine") return "unknown_machine";
+    if (code === "node_outdated" || (!code && (err.status === 404 || err.status === 405 || err.status === 501))) {
+      return "unsupported";
+    }
     if (code === "read_only" || err.status === 403) return "read_only";
     if (code === "deadline" || err.status === 504) return "deadline";
     switch (code) {
@@ -106,10 +112,19 @@ export function workDirConfigErrorMessage(code: WorkDirErrorCode): string {
   }
 }
 
-export function workDirProblemMessage(kind: WorkDirProblemKind, err: unknown, machineName: string): string {
+export function workDirProblemMessage(
+  kind: WorkDirProblemKind,
+  err: unknown,
+  machineName: string,
+  op: "load" | "save" = "save",
+): string {
   switch (kind) {
     case "offline":
       return t("machines-machinedetail.work_dir_reason_offline", { name: machineName });
+    case "manager_offline":
+      return t("lib-api.manager_offline");
+    case "unknown_machine":
+      return t("machines-machinedetail.work_dir_err_unknown_machine", { name: machineName });
     case "unsupported":
       return t("machines-machinedetail.work_dir_reason_unsupported");
     case "read_only":
@@ -135,13 +150,15 @@ export function workDirProblemMessage(kind: WorkDirProblemKind, err: unknown, ma
     case "bad_request":
       return t("machines-machinedetail.work_dir_err_bad_request");
     case "generic":
-      return t("machines-machinedetail.work_dir_err_generic", { error: errorText(err) });
+      return op === "load"
+        ? t("machines-machinedetail.work_dir_err_load_generic", { error: errorText(err) })
+        : t("machines-machinedetail.work_dir_err_generic", { error: errorText(err) });
   }
 }
 
-export function toWorkDirProblem(err: unknown, machineName: string): WorkDirProblem {
+export function toWorkDirProblem(err: unknown, machineName: string, op: "load" | "save" = "save"): WorkDirProblem {
   const kind = classifyWorkDirError(err);
-  return { kind, message: workDirProblemMessage(kind, err, machineName) };
+  return { kind, message: workDirProblemMessage(kind, err, machineName, op) };
 }
 
 export function isWorkDirDegraded(state: WorkDirState | null): boolean {
@@ -299,7 +316,7 @@ export function useWorkDir(machineID: string, machineName: string, online: boole
           data: cur.scope === reqScope ? cur.data : null,
           loading: false,
           saving: null,
-          loadError: toWorkDirProblem(err, nameRef.current),
+          loadError: toWorkDirProblem(err, nameRef.current, "load"),
           saveError: cur.scope === reqScope ? cur.saveError : null,
         }));
       })
@@ -364,7 +381,7 @@ export function useWorkDir(machineID: string, machineName: string, online: boole
         });
         return { ok: true, state: normalized };
       } catch (err) {
-        const problem = toWorkDirProblem(err, nameRef.current);
+        const problem = toWorkDirProblem(err, nameRef.current, "save");
         if (!isLocalCurrent()) {
           return { ok: false };
         }

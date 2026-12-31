@@ -19,6 +19,7 @@ export const DEVICES_COPY_SETUP = "core/devices.copy-setup" satisfies WebUIPlace
 export const DEVICES_SHARE_SETUP = "core/devices.share-setup" satisfies WebUIPlacementEntryID;
 export const DEVICES_CONNECTION_DETAILS = "core/devices.connection-details" satisfies WebUIPlacementEntryID;
 export const DEVICES_PAIRED_DEVICES = "core/devices.paired-devices" satisfies WebUIPlacementEntryID;
+export const DEVICES_WORK_DIR = "core/devices.work-dir" satisfies WebUIPlacementEntryID;
 
 export const devicesActionsPlacementBinding = {
   region: DEVICES_ACTIONS_REGION,
@@ -30,6 +31,7 @@ export const devicesActionsPlacementBinding = {
     [DEVICES_SHARE_SETUP]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [DEVICES_CONNECTION_DETAILS]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [DEVICES_PAIRED_DEVICES]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [DEVICES_WORK_DIR]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 
@@ -46,6 +48,7 @@ const BUNDLED_VISIBILITY: Readonly<Record<DevicesActionsEntryID, UIPlacementVisi
   [DEVICES_SHARE_SETUP]: "pinned",
   [DEVICES_CONNECTION_DETAILS]: "pinned",
   [DEVICES_PAIRED_DEVICES]: "pinned",
+  [DEVICES_WORK_DIR]: "hidden",
 };
 
 export interface ProjectedDevicesActions {
@@ -53,6 +56,7 @@ export interface ProjectedDevicesActions {
   more: readonly DevicesActionsEntryID[];
   hidden: ReadonlySet<DevicesActionsEntryID>;
   visibility: Readonly<Record<DevicesActionsEntryID, UIPlacementVisibility>>;
+  showWorkDir: boolean;
   limit?: number;
 }
 
@@ -61,6 +65,7 @@ const BUNDLED_RESULT: ProjectedDevicesActions = {
   more: [],
   hidden: new Set(ALL_ENTRIES.filter((id) => BUNDLED_VISIBILITY[id] === "hidden")),
   visibility: BUNDLED_VISIBILITY,
+  showWorkDir: false,
 };
 
 export function releasedDevicesActionsSpec(): ReleasedRegionSpec<DevicesActionsEntryID> {
@@ -95,19 +100,30 @@ export function projectDevicesActions(
   const more = [...spilled, ...rawMore];
 
   const visibility = {} as Record<DevicesActionsEntryID, UIPlacementVisibility>;
+  const vis = new Map<DevicesActionsEntryID, UIPlacementVisibility>();
   const hidden = new Set<DevicesActionsEntryID>();
   for (const id of ALL_ENTRIES) {
     visibility[id] = "hidden";
+    vis.set(id, "hidden");
     hidden.add(id);
   }
   for (const id of pinned) {
     visibility[id] = "pinned";
+    vis.set(id, "pinned");
     hidden.delete(id);
   }
   for (const id of more) {
     visibility[id] = "more";
+    vis.set(id, "more");
     hidden.delete(id);
   }
 
-  return { pinned, more, hidden, visibility, limit: resolved.limit };
+  return {
+    pinned,
+    more,
+    hidden,
+    visibility,
+    showWorkDir: vis.get(DEVICES_WORK_DIR) !== "hidden",
+    limit: resolved.limit,
+  };
 }

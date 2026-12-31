@@ -24274,7 +24274,8 @@
               "core/devices.copy-setup",
               "core/devices.share-setup",
               "core/devices.connection-details",
-              "core/devices.paired-devices"
+              "core/devices.paired-devices",
+              "core/devices.work-dir"
             ]
           },
           "recommended": {
@@ -24286,7 +24287,8 @@
               "core/devices.copy-setup",
               "core/devices.share-setup",
               "core/devices.connection-details",
-              "core/devices.paired-devices"
+              "core/devices.paired-devices",
+              "core/devices.work-dir"
             ]
           }
         },
@@ -24300,7 +24302,8 @@
               "core/devices.copy-setup",
               "core/devices.share-setup",
               "core/devices.connection-details",
-              "core/devices.paired-devices"
+              "core/devices.paired-devices",
+              "core/devices.work-dir"
             ]
           },
           "recommended": {
@@ -24312,7 +24315,8 @@
               "core/devices.copy-setup",
               "core/devices.share-setup",
               "core/devices.connection-details",
-              "core/devices.paired-devices"
+              "core/devices.paired-devices",
+              "core/devices.work-dir"
             ]
           }
         }
@@ -24461,6 +24465,27 @@
               },
               "recommended": {
                 "visibility": "pinned"
+              }
+            }
+          }
+        },
+        {
+          "id": "core/devices.work-dir",
+          "scopes": {
+            "web:compact": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "web:regular": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
               }
             }
           }

@@ -408,6 +408,8 @@
   "item_devices_paired_devices_desc": "設定内のサインイン済み端末一覧とデバイス追加を表示します。",
   "item_devices_share_setup": "設定リンクを共有",
   "item_devices_share_setup_desc": "システム共有シートでペアリングリンクを共有します。",
+  "item_devices_work_dir": "作業フォルダー設定",
+  "item_devices_work_dir_desc": "コンピューターの設定タブに作業フォルダー設定を表示します。",
   "item_devices_view_mode": "表示モード切替",
   "item_devices_view_mode_desc": "カード表示、機能一覧、アシスタントリソースを切り替えます。",
   "item_file_archive_download": "アーカイブ項目をダウンロード",

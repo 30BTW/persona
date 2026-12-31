@@ -2621,7 +2621,8 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     // A bot's other chats in the conversation header (core/conversation.bot-chats, #50239) starts hidden: 87 + 1 = 88.
     // The opt-in direction to-do tree (core/navigation.conversation-direction-todo-tree, #45815) starts hidden: 88 + 1 = 89.
     // The opt-in inline show-hidden-sessions toggle (core/navigation.sidebar-agents-hidden) starts hidden: 89 + 1 = 90.
-    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("91");
+    // The opt-in per-computer work folder setting (core/devices.work-dir, #51147) starts hidden: 91 + 1 = 92.
+    expect(hiddenToggle.querySelector('[data-testid="uil-hud-hidden-count"]')?.textContent).toBe("92");
     expect(host.querySelector('[data-vis-btn="core/agents.worktree-project-groups:hidden"]')?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector('[data-vis-btn="core/conversation.new-segment:more"]')?.getAttribute("aria-pressed")).toBe("true");
     // Auto Rename, the row direction badge, the direction view switcher, inbox hand-off images, decision reply images, Keep in Unread, Select, and Snooze are all opt-in.

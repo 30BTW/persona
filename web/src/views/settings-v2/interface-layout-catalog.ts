@@ -2915,7 +2915,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
     variants: [],
     limitConfig: {
       labelKey: "settings-ui-layout.adopt_field_limit",
-      options: actionLimitOptions(7),
+      options: actionLimitOptions(8),
     },
     items: [
       { id: "core/devices.view-mode", titleKey: "settings-ui-layout.item_devices_view_mode", descKey: "settings-ui-layout.item_devices_view_mode_desc", icon: "layers", defaultVisibility: "pinned", common: true },
@@ -2933,6 +2933,7 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
         defaultVisibility: "pinned",
         management: registryLink("core/devices.paired-devices", { labelKey: "settings-ui-layout.link_devices" }),
       },
+      { id: "core/devices.work-dir", titleKey: "settings-ui-layout.item_devices_work_dir", descKey: "settings-ui-layout.item_devices_work_dir_desc", icon: "folder", defaultVisibility: "hidden" },
     ],
   },
   {

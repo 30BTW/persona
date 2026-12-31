@@ -252,6 +252,7 @@ func secondaryPageRegionDecls() []regionDecl {
 				webEntry("core/devices.share-setup", pinned),
 				webEntry("core/devices.connection-details", pinned),
 				webEntry("core/devices.paired-devices", pinned),
+				webEntry("core/devices.work-dir", hidden),
 				// Harmony machine detail danger-zone initiate-remove button; the dialog's
 				// confirm/cancel actions stay exempt (#45619).
 				hostedEntry("core/devices.remove-machine", hidden).

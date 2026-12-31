@@ -52,6 +52,7 @@ import {
   DEVICES_PAIRED_DEVICES,
   DEVICES_SHARE_SETUP,
   DEVICES_VIEW_MODE,
+  DEVICES_WORK_DIR,
   projectDevicesActions,
 } from "../views/machines/devices-actions-placements";
 import {
@@ -267,7 +268,7 @@ describe("Limit-only overflow runtime parity across 10 Web regions", () => {
       DEVICES_CONNECTION_DETAILS,
       DEVICES_PAIRED_DEVICES,
     ]);
-    expect([...res.hidden]).toEqual([DEVICES_LOAD_DEFINITION]);
+    expect([...res.hidden]).toEqual([DEVICES_LOAD_DEFINITION, DEVICES_WORK_DIR]);
     expect(res.limit).toBe(3);
   });
 

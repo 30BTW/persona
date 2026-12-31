@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { MANAGER_HEADER, setRosterDefault, settleRosterDefault } from "../../lib/manager-choice";
 import { setToken } from "../../lib/api";
+import type { PublicPlacements } from "../../lib/ui-placements-client";
+import { placedEntries } from "../../test/placed-entries";
 import type { Machine } from "../../lib/types";
 
 vi.hoisted(() => {
@@ -28,6 +30,7 @@ const helloListeners = new Set<() => void>();
 const mocks = vi.hoisted(() => ({
   toast: vi.fn(),
   machines: [{ id: "dev-box", name: "Dev Box", online: true }] as Machine[],
+  publicPlacements: undefined as PublicPlacements | undefined,
 }));
 
 vi.mock("../../lib/store", async (original) => {
@@ -54,6 +57,10 @@ vi.mock("../../lib/current-assistant", async (original) => ({
 vi.mock("../../lib/workspace-catalog", async (original) => ({
   ...(await original<typeof import("../../lib/workspace-catalog")>()),
   useWorkspaceCatalog: () => ({ workspaces: [], manager: "", owner: "", failedMachines: [] }),
+}));
+vi.mock("../../lib/ui-placements-client", async (original) => ({
+  ...(await original<typeof import("../../lib/ui-placements-client")>()),
+  usePublicUIPlacements: () => mocks.publicPlacements,
 }));
 vi.mock("../../ui/atoms", async (original) => {
   const real = await original<typeof import("../../ui/atoms")>();
@@ -90,6 +97,7 @@ beforeEach(async () => {
   helloListeners.clear();
   mocks.toast.mockReset();
   mocks.machines = [{ id: "dev-box", name: "Dev Box", online: true }];
+  mocks.publicPlacements = undefined;
   await initI18n("en");
   await act(async () => setToken("wd-test-token"));
   setRosterDefault("assistant");
@@ -140,6 +148,8 @@ describe("WorkDirSetting", () => {
     });
     expect(host.querySelector('[data-testid="work-dir-effective"]')?.textContent).toBe("/home/dev/.persona");
     expect(host.textContent).toContain("Default");
+    expect(input()?.value).toBe("");
+    expect(btnByText("Save")?.disabled).toBe(true);
     expect(btnByText("Reset to default")?.disabled).toBe(true);
     expect(host.querySelector('[data-testid="work-dir-pending"]')).toBeNull();
 
@@ -174,7 +184,45 @@ describe("WorkDirSetting", () => {
       manager: "mgr-b",
     });
     expect(host.querySelector('[data-testid="work-dir-pending"]')?.textContent).toContain("/home/dev/.persona");
+    expect(input()?.value).toBe("");
+    expect(btnByText("Save")?.disabled).toBe(true);
     expect(mocks.toast).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps Save disabled for an unchanged custom setting until edited to a different path", async () => {
+    vi.stubGlobal("fetch", vi.fn(() =>
+      Promise.resolve(json({ effective: "/srv/persona-work", pending: "", source: "setting", error_code: "" })),
+    ));
+
+    act(() => root.render(<WorkDirSetting machineID="dev-box" machineName="Dev Box" online />));
+    await flush();
+
+    expect(input()?.value).toBe("/srv/persona-work");
+    expect(btnByText("Save")?.disabled).toBe(true);
+
+    await act(async () => {
+      setInputValue(input()!, "/srv/persona-work");
+    });
+    expect(btnByText("Save")?.disabled).toBe(true);
+
+    await act(async () => {
+      setInputValue(input()!, "/srv/persona-work-2");
+    });
+    expect(btnByText("Save")?.disabled).toBe(false);
+  });
+
+  it("distinguishes 503 assistant_offline and 404 unknown_machine from computer-offline and outdated-node errors", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ code: "assistant_offline", error: "manager down" }, 503))));
+    act(() => root.render(<WorkDirSetting machineID="dev-box" machineName="Dev Box" online />));
+    await flush();
+    expect(host.textContent).toContain(t("lib-api.manager_offline"));
+    expect(host.textContent).not.toContain("Dev Box is offline");
+
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ code: "unknown_machine", error: "no such machine" }, 404))));
+    act(() => root.render(<WorkDirSetting machineID="other-box" machineName="Other Box" online />));
+    await flush();
+    expect(host.textContent).toContain("Other Box could not be found on the server");
+    expect(host.textContent).not.toContain("Update Persona");
   });
 
   it("disables controls and skips fetching when offline", async () => {
@@ -193,11 +241,11 @@ describe("WorkDirSetting", () => {
 
   it.each([
     { status: 409, code: "node_outdated" },
-    { status: 404, code: "not_found" },
-    { status: 405, code: "method_not_allowed" },
-    { status: 501, code: "not_implemented" },
+    { status: 404, code: "" },
+    { status: 405, code: "" },
+    { status: 501, code: "" },
   ])("handles unsupported node/hub response ($status $code) gracefully", async ({ status, code }) => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ code, error: "unsupported" }, status))));
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json(code ? { code, error: "unsupported" } : { error: "unsupported" }, status))));
 
     act(() => root.render(<WorkDirSetting machineID="dev-box" machineName="Dev Box" online />));
     await flush();
@@ -205,7 +253,7 @@ describe("WorkDirSetting", () => {
     expect(input()?.disabled).toBe(true);
     expect(btnByText("Save")?.disabled).toBe(true);
     expect(btnByText("Reset to default")?.disabled).toBe(true);
-    expect(host.querySelector('[data-testid="work-dir-disabled-reason"]')?.textContent).toContain("Update this computer");
+    expect(host.querySelector('[data-testid="work-dir-disabled-reason"]')?.textContent).toContain("Update Persona on this computer");
   });
 
   it("shows read-only state for PERSONA_WORK_DIR environment override", async () => {
@@ -287,7 +335,7 @@ describe("WorkDirSetting", () => {
   it.each([
     ["env_override", "PERSONA_WORK_DIR"],
     ["unc_not_allowed", "UNC"],
-    ["invalid_path", "local absolute path"],
+    ["invalid_path", "local absolute folder path"],
     ["not_found", "does not exist"],
     ["not_directory", "not a folder"],
     ["not_empty", "not empty"],
@@ -315,7 +363,7 @@ describe("WorkDirSetting", () => {
     expect(input()?.getAttribute("aria-invalid")).toBe("true");
   });
 
-  it("renders collapsed by default inside MachineDetail's Advanced group and fetches only when expanded", async () => {
+  it("stays hidden in MachineDetail by default and renders collapsed under Advanced when placement is enabled", async () => {
     const workDirCalls: string[] = [];
     vi.stubGlobal("fetch", vi.fn((inputUrl: RequestInfo | URL) => {
       const url = String(inputUrl);
@@ -332,6 +380,17 @@ describe("WorkDirSetting", () => {
     act(() => root.render(<MachineDetail mid="dev-box" subview="management" onToggleSidebar={() => {}} />));
     await flush();
 
+    // Hidden by default when placement is not enabled.
+    expect(host.querySelector('[data-ui-placement="core/devices.work-dir"]')).toBeNull();
+    expect(btnByText("Advanced")).toBeUndefined();
+    expect(workDirCalls).toEqual([]);
+
+    // Enable the core/devices.work-dir placement and re-render.
+    mocks.publicPlacements = placedEntries({ "core/devices.work-dir": "pinned" });
+    act(() => root.render(<MachineDetail mid="dev-box" subview="management" onToggleSidebar={() => {}} />));
+    await flush();
+
+    expect(host.querySelector('[data-ui-placement="core/devices.work-dir"]')).not.toBeNull();
     const advancedBtn = btnByText("Advanced");
     expect(advancedBtn).toBeDefined();
     expect(advancedBtn?.getAttribute("aria-expanded")).toBe("false");

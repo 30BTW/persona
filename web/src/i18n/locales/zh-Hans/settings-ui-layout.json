@@ -408,6 +408,8 @@
   "item_devices_paired_devices_desc": "在设置中显示已配对设备与添加设备入口。",
   "item_devices_share_setup": "分享配对链接",
   "item_devices_share_setup_desc": "通过系统分享面板发送电脑配对链接。",
+  "item_devices_work_dir": "工作目录设置",
+  "item_devices_work_dir_desc": "在电脑的配置页中显示工作目录设置。",
   "item_devices_view_mode": "视图切换",
   "item_devices_view_mode_desc": "在电脑卡片、能力视图与助手资源间切换。",
   "item_file_archive_download": "下载压缩包条目",

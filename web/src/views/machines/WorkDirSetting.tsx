@@ -4,14 +4,55 @@ import { useEffect, useId, useState, type FormEvent } from "react";
 import { t } from "../../i18n";
 import { Button, Loading, Pill, cx, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { RowFailed, SettingMetaBadge, settingsInputClass } from "../settings/SettingsParts";
+import { Disclosure, RowFailed, SettingMetaBadge, settingsInputClass } from "../settings/SettingsParts";
 import {
   hasWorkDirPendingRestart,
   isWorkDirDegraded,
   useWorkDir,
   workDirConfigErrorMessage,
   type WorkDirSource,
+  type WorkDirState,
 } from "./useWorkDir";
+
+function savedWorkDirBaseline(data: WorkDirState | null, resetQueued: boolean): string {
+  if (!data || resetQueued) return "";
+  if (data.source === "default") return data.pending || "";
+  if (data.source === "setting") return data.pending || data.effective || "";
+  return "";
+}
+
+export function WorkDirAdvancedSection({
+  machineID,
+  machineName,
+  online,
+  manager,
+  "data-ui-placement": uiPlacement,
+}: {
+  machineID: string;
+  machineName: string;
+  online: boolean;
+  manager?: string;
+  "data-ui-placement"?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-3" data-ui-placement={uiPlacement}>
+      <Disclosure
+        title={t("machines-machinedetail.advanced")}
+        open={open}
+        onToggle={() => setOpen((v) => !v)}
+      >
+        <WorkDirSetting
+          key={`work-dir-${machineID}`}
+          machineID={machineID}
+          machineName={machineName}
+          online={online}
+          manager={manager}
+        />
+      </Disclosure>
+    </div>
+  );
+}
 
 function sourceBadge(source: WorkDirSource, degraded: boolean): { label: string; tone?: "accent" | "orange" | "red" } {
   if (degraded) return { label: t("machines-machinedetail.work_dir_source_degraded"), tone: "red" };
@@ -49,16 +90,21 @@ export function WorkDirSetting({
   );
   const [draft, setDraft] = useState("");
   const [dirty, setDirty] = useState(false);
+  const [resetQueued, setResetQueued] = useState(false);
 
-  // Sync draft with server-reported value whenever the machine or settled value changes and the user hasn't edited it.
+  const savedBaseline = savedWorkDirBaseline(data, resetQueued);
+
+  // Sync draft with server-reported custom value whenever the machine or settled value changes and the user hasn't edited it.
+  // Keep draft empty in default/environment/reset states so the placeholder shows and Save stays disabled until edited.
   useEffect(() => {
     if (!dirty && data) {
-      setDraft(data.pending || data.effective || "");
+      setDraft(savedBaseline);
     }
-  }, [data, dirty]);
+  }, [data, dirty, savedBaseline]);
 
   useEffect(() => {
     setDirty(false);
+    setResetQueued(false);
     setDraft("");
   }, [machineID, manager]);
 
@@ -83,7 +129,7 @@ export function WorkDirSetting({
 
   const controlsDisabled = isOffline || isUnsupported || isReadOnly || isEnvOverride || busy || (!data && loading);
   const trimmedDraft = draft.trim();
-  const canSave = !controlsDisabled && Boolean(trimmedDraft);
+  const canSave = !controlsDisabled && dirty && Boolean(trimmedDraft) && trimmedDraft !== savedBaseline;
   const canReset =
     !controlsDisabled &&
     Boolean(data && (data.source === "setting" || data.pending || data.error_code));
@@ -94,6 +140,7 @@ export function WorkDirSetting({
     const res = await save(trimmedDraft);
     if (res.ok) {
       setDirty(false);
+      setResetQueued(false);
       toast(t("machines-machinedetail.work_dir_saved"), "ok");
     }
   };
@@ -103,13 +150,16 @@ export function WorkDirSetting({
     const res = await reset();
     if (res.ok) {
       setDirty(false);
+      setResetQueued(true);
+      setDraft("");
       toast(t("machines-machinedetail.work_dir_reset_saved"), "ok");
     }
   };
 
   const badge = data ? sourceBadge(data.source, degraded) : null;
   const configErrorText = data?.error_code ? workDirConfigErrorMessage(data.error_code) : "";
-  const describedBy = [hintID, disabledReason ? reasonID : "", saveError ? errorID : ""]
+  const showSaveError = Boolean(saveError && saveError.message !== disabledReason);
+  const describedBy = [hintID, disabledReason ? reasonID : "", showSaveError ? errorID : ""]
     .filter(Boolean)
     .join(" ");
 
@@ -272,7 +322,7 @@ export function WorkDirSetting({
             </div>
           </div>
 
-          {saveError && (
+          {showSaveError && saveError && (
             <p
               id={errorID}
               role="alert"

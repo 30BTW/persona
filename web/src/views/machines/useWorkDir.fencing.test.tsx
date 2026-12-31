@@ -240,18 +240,23 @@ describe("useWorkDir fencing", () => {
 
         if (mounted && roll < 28) {
           const inp = input();
-          const btn = saveBtn();
-          if (inp && btn && !btn.disabled && inp.value.trim()) {
-            const putsBefore = flights.filter((f) => f.method === "PUT").length;
-            const dbl = rng.bool(0.5);
+          if (inp && !inp.disabled) {
             await act(async () => {
-              btn.click();
-              if (dbl) btn.click();
+              setInputValue(inp, `/srv/mbt/${curMachine}/${step}`);
             });
-            const putsAfter = flights.filter((f) => f.method === "PUT").length;
-            expect(putsAfter - putsBefore).toBe(1);
-            stats.putsDispatched++;
-            if (dbl) stats.doubleClicksBlocked++;
+            const btn = saveBtn();
+            if (btn && !btn.disabled) {
+              const putsBefore = flights.filter((f) => f.method === "PUT").length;
+              const dbl = rng.bool(0.5);
+              await act(async () => {
+                btn.click();
+                if (dbl) btn.click();
+              });
+              const putsAfter = flights.filter((f) => f.method === "PUT").length;
+              expect(putsAfter - putsBefore).toBe(1);
+              stats.putsDispatched++;
+              if (dbl) stats.doubleClicksBlocked++;
+            }
           }
         } else if (roll < 44) {
           curMachine = curMachine === "box-a" ? "box-b" : "box-a";
