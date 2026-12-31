@@ -6,7 +6,7 @@
 import { t } from "../../i18n";
 import { type AgentBot, type AgentSession, type BotWaiting, useAgentRows } from "../../lib/agents";
 import { useBotChatShut } from "../../lib/bot-shut";
-import { askedIn, botLine, type BotState, hasTwin } from "../../lib/bot-rows";
+import { askedIn, botLine, type BotState, hasTwin, useBotKept } from "../../lib/bot-rows";
 import { unnamedCardChat } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
 import { useStore } from "../../lib/store";
@@ -22,8 +22,9 @@ import { AgentAvatar } from "./AgentAvatar";
 
 /** What a waiting question's line says: the question, and under it which chat asked. Indented to the bot's name. */
 function BotQuestion({ bot, w: listed }: { bot: AgentBot; w: BotWaiting }) {
-  // the chat can be known as kept to Orca before the bot's row comes anew: this one is from before that (lib/bot-shut.ts)
-  const w = useBotChatShut(bot.machineId, listed.sessionId ?? "") ? { id: listed.id, terminalOnly: true } : listed;
+  // the bot, or this chat, can be known as kept to Orca before the row comes anew: this one is from before that (lib/bot-shut.ts)
+  const kept = useBotKept(bot), closed = useBotChatShut(bot.machineId, listed.sessionId ?? "");
+  const w = kept || closed ? { id: listed.id, terminalOnly: true } : listed;
   // the chat has no name here while its card comes without one (#50607)
   const unnamed = useStore((s) => s.interactions.some((ix) => ix.session_id === w.sessionId && ix.machine_id === bot.machineId && unnamedCardChat(ix) !== undefined));
   return (
@@ -55,8 +56,9 @@ export function BotRow({ s, open = false, ring, line = true, time = true, placem
   timePlacementId?: string;
 }) {
   const twin = useAgentRows((rows) => hasTwin(rows, s));
+  const kept = useBotKept(s.bot);
   if (s.question && s.bot) return <BotQuestion bot={s.bot} w={s.question} />;
-  const { state, text } = botLine(s);
+  const { state, text } = botLine(s, kept);
   const needs = s.bot?.needsYou ?? 0;
   const mark = MARK[state];
   const active = new Date(s.rankTimeMs);

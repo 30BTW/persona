@@ -7,7 +7,7 @@ import { pendingOutgoing } from "../../lib/agent-outgoing";
 import { fetchMessages, pageRows, personalAgentDraftKey, fetchAgentOutbox, markRead, mergeMessages, onAgentsChanged, sendMessage, setLocalRead, type PageRow } from "../../lib/agent-more";
 import { agentRoute, noRoute, takeDraftAlong } from "../../lib/agent-bot";
 import { botNews, useBotRowShut } from "../../lib/bot-shut";
-import { handledInApp, personalLines } from "../../lib/bot-rows";
+import { handledInApp, personalLines, useBotKept } from "../../lib/bot-rows";
 import { lazyPage } from "../../lib/lazy-page";
 import {
   applyPersonalOutbox,
@@ -262,7 +262,7 @@ function AgentSessionView({ id, onToggleSidebar, embedded = false }: { id: strin
   // (#41197). Not once they have typed here, and not over a message of theirs that has not gone out: this page has it.
   const [typed, setTyped] = useState(false);
   const to = session && !embedded && !typed && out.every((o) => o.status === "sent") ? agentRoute(session) : undefined;
-  const blocked = useBotRowShut(id);
+  const kept = useBotKept(session?.bot), blocked = useBotRowShut(id) || kept; // this row, or its bot by another row
   const open = useRef(!blocked); // for an answer that was on its way
   open.current = !blocked;
   const chatMid = to?.name === "session" ? to.mid : "";

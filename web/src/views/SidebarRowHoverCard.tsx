@@ -7,8 +7,8 @@ const sourceLabel = () => t("sidebar-row-hover.source");
 import { agentId, agentName } from "../lib/agent-kind";
 import { awaitsReply, justFinished, replyAsk, sessionSource, sourceName } from "../lib/agent-groups";
 import { agentRoute } from "../lib/agent-bot";
-import { bots, shut, useShut } from "../lib/bot-shut";
-import { botLine, botStateName, type BotState, handledInApp, personalLines } from "../lib/bot-rows";
+import { shut, useShut } from "../lib/bot-shut";
+import { botLine, botStateName, type BotState, handledInApp, personalLines, useBotKept } from "../lib/bot-rows";
 import { providerLabel, type AgentSession, useAgentRows } from "../lib/agents";
 import { listOf } from "../lib/drawn-list";
 import { fetchMessages, mergeMessages, personalAgentDraftKey } from "../lib/agent-more";
@@ -309,7 +309,7 @@ function PersonalDetails({ title, agent: opened, row, onClose, placement }: { ti
   const to = agentRoute(agent);
   // the bot, or the chat that asks, can be known as kept to Orca before the row comes anew: what this one asks is from before that. One
   // chat says nothing of its bot
-  const kept = useShut(() => Boolean(bot?.blocked) || bots.has(`${bot?.machineId}/${bot?.botId}`));
+  const kept = useBotKept(bot);
   const asks = agent.question ?? bot?.waiting?.find((w) => w.ask && w.ask === bot.ask);
   const closed = useShut(() => shut.has(`${bot?.machineId}/${asks?.sessionId}`));
   const draft = kept || (to.name === "session" && shut.has(`${to.mid}/${to.sid}`)) ? undefined : draftLine({ text: storedPageDraft(to.name === "session" ? `${to.mid}/${to.sid}` : personalAgentDraftKey(agent.id)), quoted: false });

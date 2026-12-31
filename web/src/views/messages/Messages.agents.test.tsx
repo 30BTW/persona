@@ -123,6 +123,22 @@ describe("personal Agents on the Messages page", () => {
     expect(host.querySelector('[data-chat="agent:example:a8"]')!.textContent).toContain("Muse");
   });
 
+  it("show no last words of a bot that is known as kept to Orca, whichever row said so, and those of its twin elsewhere", async () => {
+    const bot = (machineId: string, more = {}) => ({ provider: "bot", previewText: "The key is under the mat.", bot: { botId: "b1", machineId, status: "idle", needsYou: 0, openItems: 0, ...more } }) as Partial<AgentSession>;
+    sessions = [agent("b7", 7, bot("m1")), agent("b3", 3, bot("m2"))];
+    const m = await load(), { botNews } = await import("../../lib/bot-shut");
+    await import("../../lib/bot-blocked");
+    await act(async () => root.render(<m.Messages onToggleSidebar={() => {}} />));
+    await flush();
+    const row = (key: string) => host.querySelector(`[data-chat="agent:example:${key}"]`)!.textContent;
+    expect([row("b7"), row("b3")].map((text) => text!.includes("under the mat"))).toEqual([true, true]);
+    await act(async () => botNews({ rows: [agent("another", 9, bot("m1", { blocked: true }))] }));
+    expect([row("b7"), row("b3")].map((text) => text!.includes("under the mat"))).toEqual([false, true]);
+    expect(row("b7")).toContain(m.i18n.t("messages.kind_agent"));
+    await act(async () => botNews({ rows: [agent("another", 9, bot("m1"))] }));
+    expect(row("b7")).toContain("under the mat");
+  });
+
   it("show what is left of their allowance as a ring and a battery, and nothing without a figure", async () => {
     const m = await load();
     await act(async () => root.render(<m.Messages onToggleSidebar={() => {}} />));

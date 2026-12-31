@@ -1016,12 +1016,10 @@ function listedRows(): Map<string, Session> {
 /** The row that says whether a card's session is hidden (#8584). On a paging hub a chat detail kept from an opened chat
  *  is not refreshed by summary deltas: the list's row decides, else the card's exact lookup, and only then any row. */
 export function cardSessionRow(mid: string, sid: string): Session | undefined {
-  if (state.features.includes(SESSIONS_LIST_FEATURE)) {
-    const id = cardIdentity(mid, sid);
-    const row = listedRows().get(id) ?? cardRows.get(id)?.row;
-    if (row) return row;
-  }
-  return getSession(mid, sid);
+  const id = cardIdentity(mid, sid), row = (state.features.includes(SESSIONS_LIST_FEATURE) && (listedRows().get(id) ?? cardRows.get(id)?.row)) || getSession(mid, sid);
+  // The rule that keeps a bot to Orca has its chat leave every list, and the last row of it, read as the rule is set, say
+  // hidden by a directory (#51164). That is no rule that hides, so it is not this card's row: the hub counts the card on.
+  return row?.hidden_by_directory && !row.session_hidden && state.interactions.some((ix) => ix.bot?.blocked && cardIdentity(ix.machine_id, ix.session_id) === id) ? undefined : row;
 }
 
 /** List changes say which off-page rows changed: a changed row is that session's newest word, a removed one (hidden,

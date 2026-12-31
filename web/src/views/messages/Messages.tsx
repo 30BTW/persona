@@ -7,6 +7,7 @@ import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { providerLabel, refreshAgentSessions, togglePin, updateAgentPrefs, useAgentList, useAgentPrefs, type AgentSession } from "../../lib/agents";
 import { flipPin } from "../../lib/agent-actions";
 import { awaitsReply, justFinished, type AgentMutes } from "../../lib/agent-groups";
+import { useBotKept } from "../../lib/bot-rows";
 import { resolveHostingEngine } from "../../lib/coding-agent-avatar";
 import { activityOf, backgroundWaiting, sessionPreview, sessionTitle, stateOf } from "../../lib/format";
 import { shortTime } from "../../lib/inbox";
@@ -1272,7 +1273,7 @@ const CodingAgentRow = memo(function CodingAgentRow({ s, selected, time, mutes, 
 
 const AgentRow = memo(function AgentRow({ s, selected, time }: { s: AgentSession; selected: boolean; time: string }) {
   const to = agentMessagesRoute(s.id);
-  const preview = agentPreview(s, (text) => t("messages-chats.preview_mine", { text }));
+  const preview = useBotKept(s.bot) ? "" : agentPreview(s, (text) => t("messages-chats.preview_mine", { text }));
   const unread = s.unreadCount > 0;
   return (
     <a

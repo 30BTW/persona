@@ -11,7 +11,7 @@ import { api, enc, onCredentialChange } from "./api";
 import { again, botNews, bots, hearBotNews, restoreShut, shut, shutChanged, shutKey, type BotNews } from "./bot-shut";
 import { removeStoredValue, storeValue } from "./compatibility";
 import { changeInteraction, getSession, getState, interactionByID, listenedChats, refresh } from "./store";
-import type { Interaction } from "./types";
+import type { Interaction, SessionBot } from "./types";
 
 /** Shut chats a list had again, without the mark, while their bot's row still had it: they open with the bot. */
 const back = new Set<string>();
@@ -22,6 +22,8 @@ function whose(chat: string): string | undefined {
   const at = chat.indexOf("/"), row = getSession(chat.slice(0, at), chat.slice(at + 1));
   return botOf.get(chat) ?? (row && (row.bot ? keyOf(row.machine_id, row.bot.id) : ""));
 }
+/** What a card may say of the bot of its chat, by the chat: an older hub's card has none of it, and the chat's row goes first. */
+const saidOf = new Map<string, SessionBot>();
 /** The bot each row is of, by the row's id. One registered by hand says so only while its bot is blocked. */
 const rowOf = new Map<string, string>();
 // a row says something once, when it comes: the lists keep one that did not change and hand it out again
@@ -63,6 +65,7 @@ function close(what: string, bot: string, own = false): boolean {
 
 const chatOfCard = (ix: Interaction) => keyOf(ix.machine_id, ix.session_id);
 const botOfCard = (ix: Interaction) => (ix.bot?.id ? keyOf(ix.machine_id, ix.bot.id) : botOf.get(chatOfCard(ix)) ?? "");
+const keptBot = (ix: Interaction): SessionBot => ({ id: "", ...saidOf.get(chatOfCard(ix)), ...ix.bot, blocked: true });
 /** The waiting cards that something else than the hub's own copy of them closed: their bot's row, or a refusal of their chat. */
 const closedCards = new Set<string>();
 /** Those cards say no more what they ask (lib/bot-shut.ts toldCard), as the hub's next copy of each does. */
@@ -70,7 +73,7 @@ function closeCards(of: (ix: Interaction) => boolean) {
   for (const ix of getState().interactions) {
     if (ix.bot?.blocked || !of(ix)) continue;
     closedCards.add(ix.id);
-    changeInteraction(ix.id, { ...ix, bot: { id: "", ...ix.bot, blocked: true } });
+    changeInteraction(ix.id, { ...ix, bot: keptBot(ix) });
   }
 }
 /** What such a card asks is gone from this page. Once its bot and its chat are open again and the hub has not told the card anew,
@@ -144,7 +147,10 @@ function noteChats(rows: Extract<BotNews, { chats: unknown }>["chats"]) {
     if ((!bot && !shut.size) || seen.has(row)) continue;
     seen.add(row);
     const chat = keyOf(mid, sid), of = bot ? keyOf(mid, bot.id) : "";
-    if (bot) botOf.set(chat, of);
+    if (bot) {
+      botOf.set(chat, of);
+      saidOf.set(chat, { id: bot.id, name: bot.name, home: bot.home });
+    }
     if (bot?.blocked) changed = close(chat, of, true) || changed;
     else {
       // a list that has the chat ends what was told of it alone; its bot can be blocked all the same
@@ -177,7 +183,7 @@ function noteRefused(path: string) {
   // a refused answer turns its card into one to read, as the hub's own next copy of it does: that copy opens it again
   const ix = interactionByID(id);
   if (!ix) return false;
-  const card: Interaction = { ...ix, terminal_only: true, answer_in: "orca", bot: { id: "", ...ix.bot, blocked: true } };
+  const card: Interaction = { ...ix, terminal_only: true, answer_in: "orca", bot: keptBot(ix) };
   closedCards.add(id);
   changeInteraction(id, card);
   return noteCards([card]);
@@ -236,6 +242,7 @@ function start() {
   back.clear();
   closedCards.clear();
   botOf.clear();
+  saidOf.clear();
   seen = new WeakSet();
 }
 /** Forgets everything but what is stored, as a new page has it. */

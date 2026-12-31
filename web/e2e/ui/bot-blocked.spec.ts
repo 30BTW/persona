@@ -362,6 +362,128 @@ for (const how of ["its card, with all it asks (an older server)", "its card, wi
   });
 }
 
+// Two rows can be of one bot, and a list can have a copy from before the block: what one row says of the bot holds for both.
+test("a row from before the block says nothing of what its bot asks once another row of the bot says that it is blocked", async ({ openApp, page }) => {
+  refusals(page);
+  const h = hub(), [studio, attic] = h.state.rows as [Json, Json];
+  h.state.cards = [];
+  // the chat that asks is in no list of sessions, so nothing but the bot's block speaks for it; the third has no waiting entries at all
+  const copy = (name: string, bot: Json): Json => ({ ...studio, id: `bot_${name}:endpoint`, source: `bot_${name}`, accountId: name, title: `${name} helper`, previewText: "The key is under the mat.", bot: { ...(studio.bot as Json), sessionId: undefined, ...bot } });
+  const old = copy("second", { waiting: [{ id: "q9", sessionId: "elsewhere", chatTitle: "Login page", ask: ASK }] }), plain = copy("third", { waiting: undefined });
+  h.state.rows = [studio, old, plain, attic];
+  let changed: Json[] = [], revision = 1, late: Promise<void> | undefined;
+  const read: string[] = [];
+  await page.route(/\/api\/v1\/agents\/sessions\?/, async (route) => {
+    const q = new URL(route.request().url()).searchParams, since = q.get("since"), was = { sessions: h.state.rows, changed, revision: `r${revision}` };
+    if (q.has("counts")) return route.fulfill({ json: { total: 3, revision: was.revision, machine: {}, project: {}, state: {}, group: {} } });
+    const wait = late;
+    late = undefined;
+    if (wait) await wait; // what it had when it was asked
+    return route.fulfill({ json: { sessions: since ? (since === was.revision ? [] : was.changed) : was.sessions, remove: [], added: [], has_more: false, total: 3, revision: was.revision } });
+  });
+  page.on("request", (r) => { if (/bot_second.*messages/.test(r.url())) read.push(r.url()); });
+  await openApp({ ...h.options, viewport: SIZES[0][1], path: "/inbox", features: ["sessions_list", "agents_sessions_list"] });
+  const rows = page.locator("[data-sidebar-column] a:has([data-bot-avatar])"), line = page.locator("[data-sidebar-column] a[href*=elsewhere]"), second = rows.filter({ hasText: "second helper" }), third = rows.filter({ hasText: "third helper" });
+  await expect(line).toContainText(ASK);
+  await expect(third).toContainText(ASK);
+  const go = (path: string) => page.evaluate((to) => { history.pushState(null, "", to); dispatchEvent(new PopStateEvent("popstate")); }, path);
+  const tell = async (row: Json) => { changed = [row]; revision++; await page.clock.setFixedTime(new Date(NOW + revision * 5_000)); h.state.send!({ type: "agents", session_ids: ["bot_studio:endpoint"] }); };
+  h.block();
+  const blocked = h.state.rows[0];
+  h.state.rows = [blocked, old, plain, attic];
+  await tell(blocked);
+  await expect(line).toContainText("Open it in Orca");
+  expect(await told(page)).toEqual([]);
+  for (const row of [second, third]) await expect(row).toContainText("1"); // counted as before
+  for (const row of [second, line, third]) {
+    await row.hover();
+    await expect(page.locator("[data-sidebar-row-hover-card]")).toContainText(TITLE);
+  }
+  expect(await told(page)).toEqual([]);
+  await go("/a/bot_second%3Aendpoint");
+  await expect(notice(page)).toContainText(TITLE); // its own page is of that bot too
+  expect(read).toEqual([]);
+  expect(await page.content()).not.toContain("under the mat");
+  // over with the row that said so, in every copy
+  h.state.refuse = undefined;
+  h.state.rows = [studio, old, plain, attic];
+  await tell(studio);
+  await expect(notice(page)).toHaveCount(0);
+  await expect(line).toContainText(ASK);
+  await expect(third).toContainText(ASK);
+  // a list that was asked before the block and answers after it: what is read next has the last word
+  let answer = () => {};
+  late = new Promise((done) => { answer = done; });
+  await tell(studio);
+  await page.waitForTimeout(200);
+  h.block();
+  h.state.rows = [h.state.rows[0], old, plain, attic];
+  await tell(h.state.rows[0]);
+  answer();
+  await expect(line).toContainText("Open it in Orca");
+  await page.waitForTimeout(600);
+  expect(await told(page)).toEqual([]);
+});
+
+test("the Inbox still has five of five when one is of a blocked bot, without what a rule hides, a copy, or a word to find", async ({ openApp, page }) => {
+  const h = hub(), [, side, attic] = h.state.chats as [Json, Json, Json], ordinary = (sid: string, over: Json = {}): Json => ({ ...h.card, id: `i-${sid}`, session_id: sid, session_title: `Chat ${sid}`, bot: undefined, questions: [{ question: `Ready with ${sid}?`, header: "", multi_select: false, options: [{ label: "Yes", description: "" }] }], ...over });
+  const chats = (hidden: Json): Json[] => ["one", "two", "three", "four", "away"].map((sid) => ({ ...attic, machine_id: "studio", session_id: sid, title: `Chat ${sid}`, bot: undefined, ...(sid === "away" && { hidden_by_directory: true }) })).concat([{ ...side, ...hidden }]);
+  const five = [h.card, ...["one", "two", "three", "four"].map((sid) => ordinary(sid))];
+  h.state.cards = [...five, ordinary("away"), ordinary("one", { id: "i-copy", mirror_of: "i-one" })];
+  h.state.rows = [h.state.rows[1]]; // the card alone says it
+  h.state.chats = [...chats({}), attic];
+  await openApp({ ...h.options, viewport: SIZES[0][1], path: "/inbox" });
+  const inbox = main(page), rows = inbox.locator("a").filter({ hasText: "Studio" }), count = inbox.getByRole("heading", { name: /^Needs you/ });
+  await expect(rows).toHaveCount(5);
+  await expect(count).toContainText("5 agents");
+  await expect(inbox).not.toContainText("Ready with away?");
+  // the row of the chat as it is read just as the rule is set, then the card
+  h.state.send!({ type: "sessions", machine_id: "studio", sessions: chats({ hidden_by_directory: true }) });
+  h.state.cards = [{ ...h.card, terminal_only: true, answer_in: "orca", bot: { ...(h.card.bot as Json), blocked: true } }, ...h.state.cards.slice(1)];
+  h.state.send!({ type: "interaction", interaction: h.state.cards[0] });
+  await expect(rows.filter({ hasText: TITLE })).toHaveCount(1);
+  await expect(rows).toHaveCount(5);
+  await expect(count).toContainText("5 agents");
+  await expect(inbox.getByText("Ready with one?")).toHaveCount(1); // not its copy too
+  await expect(inbox).not.toContainText("Ready with away?");
+  expect(await told(page)).toEqual([]);
+  expect(await page.content()).not.toContain("/home/me/helper");
+  // nothing of it to find, and nothing to answer with
+  const search = inbox.getByRole("textbox").first();
+  for (const word of ["Roll back", "Fix first", "Login page"]) {
+    await search.fill(word);
+    await expect(rows).toHaveCount(0);
+  }
+  await search.fill("Ready with two");
+  await expect(rows).toHaveCount(1);
+  await page.evaluate(() => { history.pushState(null, "", "/requests/i1"); dispatchEvent(new PopStateEvent("popstate")); });
+  const card = page.locator("[data-pending-card]");
+  await expect(card).toContainText(TITLE);
+  await expect(card.locator("textarea, input, button")).toHaveCount(0);
+});
+
+test("a card without a bot keeps the name of the bot that its chat's row gave, and nothing of the chat", async ({ openApp, page }) => {
+  const h = hub(), { bot: _, ...bare } = h.card;
+  h.state.cards = [bare];
+  await openApp({ ...h.options, viewport: SIZES[0][1], path: "/inbox" });
+  const card = main(page).locator("a").filter({ hasText: "Studio" });
+  await expect(card).toContainText("Helper");
+  await expect(card).toContainText(ASK);
+  h.block();
+  h.state.cards = [bare];
+  h.push(); // its chat leaves the list first
+  h.state.send!({ type: "agents", session_ids: ["bot_studio:endpoint"] });
+  await expect(card).toContainText(TITLE);
+  await expect(card).toContainText("Helper has a question");
+  expect(await told(page)).toEqual([]);
+  h.lift();
+  h.back();
+  h.state.send!({ type: "agents", session_ids: ["bot_studio:endpoint"] });
+  h.push();
+  await expect(card).toContainText(ASK); // read again, as nobody told of it
+  await expect(card).toHaveCount(1);
+});
+
 // A rule can be about the folder that one chat works in alone: its card or a refusal says so, the bot's row does not. The samples are
 // what the server sends then (docs/web/web.md "Bots kept to Orca"): Orca itself has no such chat to show.
 for (const how of ["its card", "a refusal"] as const) {
