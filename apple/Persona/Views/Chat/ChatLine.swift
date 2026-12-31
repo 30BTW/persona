@@ -118,8 +118,8 @@ struct ChatLine: Identifiable {
         case turnChanges(id: String, changes: TurnChangeSet)
         /// Declarative extension views emitted out-of-band by a turn's tool calls (`ToolViews`).
         case toolViews(id: String, views: [ExtensionView])
-        /// A part of a long finished answer, a row of its own (#4970, `AnswerParts`): the first has the answer's id.
-        case answerPart(item: Item, part: AnswerParts.Part, index: Int, count: Int)
+        /// A part of a long finished answer, a row of its own (#4970, `ChatAnswerParts`): the first has the answer's id.
+        case answerPart(item: Item, part: ChatAnswerParts.Part, index: Int, count: Int)
         /// A permission mode change the hub recorded, at the end of the exchange it happened in (#10297,
         /// `ChatLines.mergeModeChanges`); `id` from its time and kind.
         case modeChange(id: String, change: APIClient.ModeChange)
@@ -259,7 +259,7 @@ struct ChatLine: Identifiable {
     static func viewed(id: String, images: [ViewedImage]) -> Self { Self(.viewed(id: id, images: images)) }
     static func turnChanges(id: String, changes: TurnChangeSet) -> Self { Self(.turnChanges(id: id, changes: changes)) }
     static func toolViews(id: String, views: [ExtensionView]) -> Self { Self(.toolViews(id: id, views: views)) }
-    static func answerPart(item: Item, part: AnswerParts.Part, index: Int, count: Int) -> Self {
+    static func answerPart(item: Item, part: ChatAnswerParts.Part, index: Int, count: Int) -> Self {
         Self(.answerPart(item: item, part: part, index: index, count: count))
     }
     static func answerPartID(_ id: String, index: Int) -> String {

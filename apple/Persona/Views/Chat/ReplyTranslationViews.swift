@@ -47,7 +47,7 @@ struct ReplyTranslationWords: View {
     let entry: ReplyTranslationEntry
     let itemID: String
     let memoKey: String
-    var part: (parts: [AnswerParts.Part], index: Int)? = nil
+    var part: (parts: [ChatAnswerParts.Part], index: Int)? = nil
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
@@ -91,7 +91,7 @@ private struct ReplyTranslationInPlace: View {
     let entry: ReplyTranslationEntry
     let itemID: String
     let memoKey: String
-    var part: (parts: [AnswerParts.Part], index: Int)?
+    var part: (parts: [ChatAnswerParts.Part], index: Int)?
 
     var body: some View {
         let pieces = entry.translatedPieces()

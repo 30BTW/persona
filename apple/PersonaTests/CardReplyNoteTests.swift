@@ -115,9 +115,9 @@ struct CardReplyNoteTests {
 
     @MainActor
     @Test func matchesSplitAnswerPartsCloseoutReplacedRowsAndLiveCardFeeds() throws {
-        // Long assistant reply split into AnswerParts: attached to the last part, jumps to the first part's line ID.
+        // Long assistant reply split into ChatAnswerParts: attached to the last part, jumps to the first part's line ID.
         let longBody = Array(repeating: "Paragraph line for split answer.", count: 45).joined(separator: "\n\n")
-        let parts = AnswerParts.split(longBody)
+        let parts = ChatAnswerParts.split(longBody)
         #expect(parts.count > 1)
         let a1 = Self.item("a1", seq: 2, role: "assistant", text: longBody)
         let u2 = Self.item("u2", seq: 3, role: "user", text: Self.formReply)

@@ -837,8 +837,8 @@ struct ChatView: View {
                                              reportedModels: reportedModels)
         #if os(iOS)
         // An Agent's long finished answers as several rows: one row many screens tall stuttered whenever it was on
-        // screen (#4970). Persona's own conversation keeps its boxed answers whole.
-        if style == .dev { lines = ChatLines.splitAnswers(lines) }
+        // screen (#4970). Assistant replies split after assistantTimeline / sourceRuns / hidingCloseout below.
+        if style == .dev { lines = ChatLines.splitAnswers(lines, skipBotmuxDecoded: isBotmuxSession && botmuxMode == .decoded) }
         #endif
         #if canImport(PersonaAgentSwitch)
         if style == .dev, viewing == nil, !backgroundActivity, branchView == nil {
@@ -890,9 +890,22 @@ struct ChatView: View {
         lines = ChatLines.sourceRuns(lines, compactBackgroundSources: key.compactBackgroundSources)
         // The card in the header says the closeout (#3612): the reply that carried the raw block shows without it.
         if key.closeout { lines = ChatLines.hidingCloseout(lines) }
+        #if os(iOS)
+        // Split long boxed Assistant replies after timeline/source/closeout transforms so a multi-screen reply never
+        // sits as a single direct child inside the flipped LazyVStack.
+        if style == .assistant {
+            lines = ChatLines.splitAnswers(lines, skipBotmuxDecoded: isBotmuxSession && botmuxMode == .decoded)
+        }
+        #endif
         if key.minimalReplies, frozen == nil, !historyActive, !scratch.lines.isEmpty,
            scratch.linesKey?.transcript.session == key.transcript.session, scratch.linesKey?.minimalReplies == true,
-           let answer = lines.last(where: { if case .row(let r) = $0.content { r.isAnswer } else { false } }),
+           let answer = lines.last(where: {
+               switch $0.content {
+               case .row(let r): r.isAnswer
+               case .answerPart(_, _, let index, _): index == 0
+               default: false
+               }
+           }),
            !scratch.lines.reversed().contains(where: { $0.id == answer.id }) {
             scratch.revealingReply = (answer.id, .now.addingTimeInterval(Theme.Motion.revealTime))
         }
@@ -1365,6 +1378,8 @@ struct ChatView: View {
                     ReplyUsageFooter(item: item)
                 }
             }
+            .unfolding(Unfolding(revealing: minimalReplies && scratch.revealingReply?.id == item.id
+                                 && (scratch.revealingReply?.until ?? .distantPast) > .now))
         case .feed(let item): FeedLine(item: item, group: shownKey.group)
         case .quick(let result): QuickResultCard(result: result)
         case .placeMap(let result): PlaceMapCard(result: result)

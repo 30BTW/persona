@@ -35,16 +35,16 @@ struct AnswerPartsLookTests {
         let pixels: [UInt8]
     }
 
-    /// The view at the chat's width on white, drawn once its height stops changing.
-    private func draw(_ view: some View) async throws -> Drawn {
+    /// The view at the chat's width on white (or black in dark mode), drawn once its height stops changing.
+    private func draw(_ view: some View, scheme: ColorScheme = .light) async throws -> Drawn {
         let box = HeightBox()
         let content = view
             .frame(width: Self.width, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { box.height = $0 }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Color.white)
-            .environment(\.colorScheme, .light)
+            .background(scheme == .light ? Color.white : Color.black)
+            .environment(\.colorScheme, scheme)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         let window = scene.map { UIWindow(windowScene: $0) } ?? UIWindow()
         window.frame = CGRect(x: 0, y: 0, width: Self.width, height: 6000)
@@ -83,17 +83,15 @@ struct AnswerPartsLookTests {
 
     @Test func partsDrawTheAnswerAsItWasWhole() async throws {
         // Small parts, so every kind of cut is in it.
-        let parts = AnswerParts.split(Self.report, lines: 6, bytes: 400)
+        let parts = ChatAnswerParts.split(Self.report, lines: 6, bytes: 400, visualLines: 6)
         try #require(parts.count >= 6)
-        let text = parts.map(\.text).joined(separator: "\n\n")
-        #expect(text == Self.report)
-        // The parts as the chat's lazy list stacks them (`chatRows`: spacing `Theme.Space.l`, `AssistantTextPart`).
-        let split = VStack(alignment: .leading, spacing: Theme.Space.l) {
+        let split = VStack(alignment: .leading, spacing: ChatView.rowSpacing) {
             ForEach(Array(parts.enumerated()), id: \.offset) { n, part in
-                markdown(part.text).padding(.top, n == 0 ? 0 : part.gap - Theme.Space.l)
+                markdown(part.text)
+                    .padding(.top, AssistantTextPart.topPadding(index: n, gap: part.gap, rowSpacing: ChatView.rowSpacing, boxed: false))
             }
         }
-        let whole = try await draw(markdown(text))
+        let whole = try await draw(markdown(Self.report))
         let drawn = try await draw(split)
         #expect(whole.height > 1000)
         // Rows and the whole document may round a fraction of a point differently; a wrong gap moves everything under it
@@ -102,6 +100,36 @@ struct AnswerPartsLookTests {
         let compared = min(whole.pixels.count, drawn.pixels.count)
         let differing = zip(whole.pixels.prefix(compared), drawn.pixels.prefix(compared)).reduce(0) { $0 + ($1.0 == $1.1 ? 0 : 1) }
         #expect(Double(differing) <= Double(compared) * 0.002, "\(differing) of \(compared) pixel bytes differ")
+    }
+
+    @Test(arguments: [ColorScheme.light, ColorScheme.dark])
+    func boxedPartsDrawDenseBulletedAssistantReplySeamlessly(scheme: ColorScheme) async throws {
+        let reply = ChatAnswerPartsTests.denseBulletedCJKReply
+        let parts = ChatAnswerParts.split(reply)
+        try #require(parts.count >= 3)
+
+        let wholeBoxed = markdown(reply).chatBoxed(Theme.ChatBox.persona, on: true)
+        let splitBoxed = VStack(alignment: .leading, spacing: ChatView.rowSpacing) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { n, part in
+                markdown(part.text)
+                    .padding(.horizontal, Theme.Space.l)
+                    .padding(.top, n == 0 ? Theme.Space.m : part.gap)
+                    .padding(.bottom, n == parts.count - 1 ? Theme.Space.m : 0)
+                    .background(
+                        Theme.ChatBox.persona,
+                        in: UnevenRoundedRectangle(cornerRadii: AssistantTextPart.boxRadii(index: n, count: parts.count), style: .continuous)
+                    )
+                    .padding(.top, AssistantTextPart.topPadding(index: n, gap: part.gap, rowSpacing: ChatView.rowSpacing, boxed: true))
+            }
+        }
+
+        let whole = try await draw(wholeBoxed, scheme: scheme)
+        let drawn = try await draw(splitBoxed, scheme: scheme)
+        #expect(whole.height > 1500)
+        #expect(abs(drawn.height - whole.height) <= 1.5, "\(scheme): boxed parts \(drawn.height) pt vs whole \(whole.height) pt")
+        let compared = min(whole.pixels.count, drawn.pixels.count)
+        let differing = zip(whole.pixels.prefix(compared), drawn.pixels.prefix(compared)).reduce(0) { $0 + ($1.0 == $1.1 ? 0 : 1) }
+        #expect(Double(differing) <= Double(compared) * 0.003, "\(scheme): \(differing) of \(compared) pixel bytes differ")
     }
 }
 

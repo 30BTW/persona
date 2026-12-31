@@ -197,6 +197,79 @@ extension ChatLines {
         return firstExpectedOlder
     }
 
+    /// Detects when the newest expected-visible row (`newestID`, sitting alone at index 0 with no pending bubble ahead
+    /// of it) vanishes from `drawn` while the viewport still intersects its expected region, or when the entire stack
+    /// reports zero drawn rows near the newest end after initial layout.
+    static func blankNewestRowID(
+        in rows: [ChatStackRow],
+        drawn: Set<String>,
+        newestID: String,
+        newestSpan: ChatRowSpan?,
+        startY: CGFloat,
+        gap: CGFloat,
+        visibleHeight: CGFloat,
+        spacing: CGFloat,
+        margin: CGFloat = 48,
+        hasLaidOut: Bool,
+        assistantStyle: Bool
+    ) -> String? {
+        guard visibleHeight > margin,
+              let first = rows.first, first.id == newestID,
+              first.expectsVisibleBox(assistantStyle: assistantStyle),
+              !drawn.contains(newestID) else {
+            return nil
+        }
+        let visibleMinY = max(0, gap)
+        let visibleMaxY = visibleMinY + visibleHeight
+        if let span = newestSpan, span.id == newestID, span.height > 1 {
+            let rowMinY = max(startY + spacing, span.minY)
+            let rowMaxY = span.maxY
+            let overlap = min(rowMaxY, visibleMaxY) - max(rowMinY, visibleMinY)
+            if overlap >= min(margin, span.height * 0.5) {
+                return newestID
+            }
+            return nil
+        }
+        if hasLaidOut, drawn.isEmpty, visibleMinY <= spacing + margin {
+            return newestID
+        }
+        return nil
+    }
+
+    /// Returns the oldest-edge line IDs eligible to trigger `prefetchOlder`.
+    /// When a conversation currently has few loaded lines (for example after folding background activity),
+    /// `lines.prefix(maxCount)` reaches all the way down into the newest reply itself. Excluding the newest reply's
+    /// rows (and any collapsed work row sitting below it in Minimal Replies) when older lines exist ahead of it keeps
+    /// scrolling inside a tall newest reply from firing `loadOlder` mid-drag.
+    static func oldestPrefetchIDs(in lines: [ChatLine], maxCount: Int = 12) -> [String] {
+        guard !lines.isEmpty, maxCount > 0 else { return [] }
+        let window = Array(lines.prefix(maxCount))
+        var excluded: Set<String> = []
+        var cursor = lines.count - 1
+        if case .work = lines[cursor].content {
+            excluded.insert(lines[cursor].id)
+            cursor -= 1
+        }
+        if cursor >= 0 {
+            switch lines[cursor].content {
+            case .row(.assistant(let item)):
+                excluded.insert(lines[cursor].id)
+                _ = item
+            case .answerPart(let item, _, _, _):
+                while cursor >= 0, case .answerPart(let cur, _, _, _) = lines[cursor].content, cur.id == item.id {
+                    excluded.insert(lines[cursor].id)
+                    cursor -= 1
+                }
+            default:
+                break
+            }
+        }
+        let older = window.filter { !excluded.contains($0.id) }.map(\.id)
+        if !older.isEmpty { return older }
+        // Only the newest reply is loaded locally: trigger prefetch once its topmost (oldest) row enters the viewport.
+        return [window[0].id]
+    }
+
     /// Whether the flipped lazy stack placed its newest end inconsistently (by estimate or eviction):
     /// - the end sentinel moved off the stack's top (`startY`),
     /// - `newestLine` overlaps the sentinel (or sits past it when nothing is drawn in between),

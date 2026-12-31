@@ -499,16 +499,24 @@ extension ChatView {
     }
 
     /// Expected-visible row missing from `scratch.drawnLines` while rows on both sides of it are drawn (an unmaterialized
-    /// interior hole in the flipped `LazyVStack`), or the newest line absent above a drawn pending bubble despite ample
-    /// open viewport space above it (#22618).
+    /// interior hole in the flipped `LazyVStack`), a blank viewport above a drawn pending bubble or newest row (#22618,
+    /// #29194), or the newest row itself absent while the viewport still intersects its expected region.
     func missingVisibleRowID() -> String? {
         let rows = scratch.stackRows
         guard !rows.isEmpty else { return nil }
         var drawn = Set(scratch.drawnLines)
+        let gap = max(0, pin.measuredNewestGap ?? scratch.newestGap)
         #if DEBUG
         if Self.simulateMissingRow, scratch.missingRowMends == 0,
            !shownPending.isEmpty,
-           (pin.measuredNewestGap ?? scratch.newestGap) > 80,
+           gap > 80,
+           let newestID = scratch.lines.last?.id,
+           drawn.contains(newestID) {
+            drawn.remove(newestID)
+        }
+        if Self.simulateMissingNewestRow, scratch.missingRowMends == 0,
+           shownPending.isEmpty,
+           gap > 80,
            let newestID = scratch.lines.last?.id,
            drawn.contains(newestID) {
             drawn.remove(newestID)
@@ -518,11 +526,11 @@ extension ChatView {
         if let hole = ChatLines.missingVisibleRowID(in: rows, drawn: drawn, assistantStyle: assistant) {
             return hole
         }
+        let visibleHeight = max(0, scratch.listFrame.height - Self.endRoom - headerRoom - 10)
+        let newestID = scratch.lines.last?.id
+        let newestSpan = scratch.newestLineSpan.flatMap { $0.id == newestID ? $0 : nil }
         if let beforeID = scratch.beforeNewestID,
            let before = scratch.beforeNewestSpan, before.id == beforeID {
-            let gap = max(0, pin.measuredNewestGap ?? scratch.newestGap)
-            let visibleHeight = max(0, scratch.listFrame.height - Self.endRoom - headerRoom - 10)
-            let knownNextHeight = scratch.newestLineSpan.flatMap { $0.id == scratch.lines.last?.id ? $0.height : nil }
             if let blank = ChatLines.blankRowAboveAnchorID(
                 in: rows,
                 drawn: drawn,
@@ -530,10 +538,39 @@ extension ChatView {
                 anchorMaxY: before.maxY,
                 visibleMaxY: gap + visibleHeight,
                 spacing: layout.rowSpacing,
-                knownNextHeight: knownNextHeight,
+                knownNextHeight: newestSpan?.height,
                 assistantStyle: assistant
             ) {
                 return blank
+            }
+        }
+        if let newestID, let newestSpan {
+            if let blankAboveNewest = ChatLines.blankRowAboveAnchorID(
+                in: rows,
+                drawn: drawn,
+                anchorID: newestID,
+                anchorMaxY: newestSpan.maxY,
+                visibleMaxY: gap + visibleHeight,
+                spacing: layout.rowSpacing,
+                assistantStyle: assistant
+            ) {
+                return blankAboveNewest
+            }
+        }
+        if newestAlone, scratch.beforeNewestID == nil, let newestID {
+            if let blankNewest = ChatLines.blankNewestRowID(
+                in: rows,
+                drawn: drawn,
+                newestID: newestID,
+                newestSpan: newestSpan,
+                startY: scratch.startY,
+                gap: gap,
+                visibleHeight: visibleHeight,
+                spacing: layout.rowSpacing,
+                hasLaidOut: newestSpan != nil || userScrolled,
+                assistantStyle: assistant
+            ) {
+                return blankNewest
             }
         }
         return nil
@@ -2108,10 +2145,10 @@ extension ChatView {
             // The oldest dozen lines start loading the page before them: by the time you reach the top it is usually
             // there (pages with screenshots run to megabytes and take seconds). Here, not an `onAppear` on every row:
             // each row the lazy list made while scrolling then ran an action and an update of the page for nothing.
-            let oldestWindow = lines.prefix(12)
-            if oldestWindow.contains(where: { ids.contains($0.id) }) {
+            let oldestIDs = ChatLines.oldestPrefetchIDs(in: lines)
+            if oldestIDs.contains(where: { ids.contains($0) }) {
                 prefetchOlder()
-            } else if !oldestWindow.isEmpty {
+            } else if !oldestIDs.isEmpty {
                 scratch.olderPaging.oldestEdgeCleared()
             }
             mendMissingRowSoon()
@@ -2582,7 +2619,7 @@ extension ChatView {
             if scratch.olderPaging.shouldPrefetchOnDrag(
                 hasMore: store.hasMore,
                 loading: store.isLoadingOlder,
-                oldestLines: scratch.lines.prefix(12).map(\.id),
+                oldestLines: ChatLines.oldestPrefetchIDs(in: scratch.lines),
                 drawnLines: scratch.drawnLines
             ) {
                 prefetchOlder()
@@ -2918,6 +2955,9 @@ extension ChatView {
     /// `-showMissingRow YES`: drops the newest reply once from the drawn-row check after scrolling away from an offline
     /// queued message so UI tests can deterministically verify `mendMissingRow` rebuild and reading-position restoration (#22618).
     static let simulateMissingRow = UserDefaults.standard.bool(forKey: "showMissingRow")
+    /// `-showMissingNewestRow YES`: drops the newest row once from the drawn-row check without any pending bubble so UI
+    /// tests can deterministically verify row-0 blank detection and reading-position restoration.
+    static let simulateMissingNewestRow = UserDefaults.standard.bool(forKey: "showMissingNewestRow")
     /// `-showAsUnread YES`: open the chat as if its answer had not been seen (where it lands).
     static let debugAsUnread = UserDefaults.standard.bool(forKey: "showAsUnread")
     /// `-showSwiftUIJumps YES`: the chat's jumps animate SwiftUI's scroll position, as before #5076, to measure the two

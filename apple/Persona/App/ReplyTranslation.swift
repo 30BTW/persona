@@ -300,9 +300,18 @@ nonisolated enum ReplyTranslationText {
     /// Part `index` of `parts` (the original's, `AnswerPartMemo.parts`) cut from `pieces`, with what the part carries
     /// after its lines (the answer's link definitions).
     static func part(_ pieces: [Piece], of parts: [AnswerParts.Part], index: Int, original: [Piece]) -> String {
-        let lines = parts[index].line..<(index + 1 < parts.count ? parts[index + 1].line : Int.max)
+        part(pieces, starts: parts.map(\.line), partText: parts[index].text, index: index, original: original)
+    }
+
+    /// Panel-level overload for `ChatAnswerParts.Part`.
+    static func part(_ pieces: [Piece], of parts: [ChatAnswerParts.Part], index: Int, original: [Piece]) -> String {
+        part(pieces, starts: parts.map(\.line), partText: parts[index].text, index: index, original: original)
+    }
+
+    private static func part(_ pieces: [Piece], starts: [Int], partText: String, index: Int, original: [Piece]) -> String {
+        let lines = starts[index]..<(index + 1 < starts.count ? starts[index + 1] : Int.max)
         let source = part(original, lines: lines)
-        let tail = parts[index].text.hasPrefix(source) ? String(parts[index].text.dropFirst(source.count)) : ""
+        let tail = partText.hasPrefix(source) ? String(partText.dropFirst(source.count)) : ""
         let text = part(pieces, lines: lines)
         return text.isEmpty ? "" : text + tail
     }
