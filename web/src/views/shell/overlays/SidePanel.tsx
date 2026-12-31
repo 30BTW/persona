@@ -400,7 +400,7 @@ export function SidePanelView({
   const content = blank ? null : (
     <PageBoundary key={contentKey} page={pageKey ?? JSON.stringify(panel)}>
       <Suspense fallback={loading}>
-        {keptShown ? null : panel.kind === "new-tab" ? workspace?.newTab : renderPanel ? renderPanel(panel, { onClose, onBack: back }) : <PanelBody p={panel} onClose={onClose} />}
+        {keptShown ? null : panel.kind === "new-tab" ? workspace?.newTab : renderPanel ? renderPanel(panel, { onClose, onBack: back }) : <PanelBody p={panel} onClose={onClose} leaving={leaving} />}
       </Suspense>
     </PageBoundary>
   );
@@ -453,7 +453,7 @@ export function SidePanelView({
                     {own(p, (
                       <PageBoundary page={keptKey(p)}>
                         <Suspense fallback={loading}>
-                          {renderPanel ? renderPanel(p, { onClose, onBack: back }) : <PanelBody p={p} onClose={onClose} />}
+                          {renderPanel ? renderPanel(p, { onClose, onBack: back }) : <PanelBody p={p} onClose={onClose} leaving={leaving} />}
                         </Suspense>
                       </PageBoundary>
                     ))}
@@ -1044,12 +1044,12 @@ function OverviewSlot({ mid, sid }: { mid: string; sid: string }) {
 }
 
 /** A panel of a chat shows what is in it (its changes, its commands, its terminal): with a bot kept to Orca, none does. */
-function PanelBody({ p, onClose }: { p: Panel; onClose: () => void }) {
+function PanelBody({ p, onClose, leaving }: { p: Panel; onClose: () => void; leaving?: boolean }) {
   const mid = "mid" in p ? p.mid : "", sid = ("sid" in p && p.sid) || "";
-  return useBotChatShut(mid, sid) ? <DeletedConversation mid={mid} sid={sid} onClose={onClose} /> : body(p, onClose);
+  return useBotChatShut(mid, sid) ? <DeletedConversation mid={mid} sid={sid} onClose={onClose} /> : body(p, onClose, leaving);
 }
 
-function body(p: Panel, onClose: () => void) {
+function body(p: Panel, onClose: () => void, leaving?: boolean) {
   switch (p.kind) {
     case "extension-conversation":
       return <ExtensionConversationPanel key={p.conversation.key} conversation={p.conversation} onClose={onClose} />;
@@ -1080,7 +1080,7 @@ function body(p: Panel, onClose: () => void) {
       return <TeamPanel key={`${p.mid}/${p.sid}`} mid={p.mid} sid={p.sid} worker={p.worker} at={p.at} onClose={onClose} />;
     case "sides":
       // keyed by the parent, not the side: picking another pill keeps the strip where it is
-      return <SidesPanel key={`${p.mid}/${p.sid}`} mid={p.mid} sid={p.sid} side={p.side} at={p.at} kept={p.kept} onClose={onClose} />;
+      return <SidesPanel key={`${p.mid}/${p.sid}`} mid={p.mid} sid={p.sid} side={p.side} at={p.at} kept={p.kept} leaving={leaving} onClose={onClose} />;
     case "background":
       // keyed by the session, not the run: asking for another run (a new object) goes to its detail without a remount
       return <BackgroundPanel key={`${p.mid}/${p.sid}`} mid={p.mid} sid={p.sid} opened={p} onClose={onClose} />;

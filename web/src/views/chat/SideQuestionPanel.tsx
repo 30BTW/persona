@@ -3,9 +3,10 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { currentLanguage, t } from "../../i18n";
 import { credentialOwner, errorText } from "../../lib/api";
 import { sessionTitle } from "../../lib/format";
+import { getPanel } from "../../lib/panel";
 import { askOnTheSide, canAskOnTheSide, canAskOnTheSideWithImages, isAside, openSideQuestion, restoreSideDraft } from "../../lib/side-chat";
 import { sidesAmong } from "../../lib/side-fold";
-import { showSide } from "../../lib/side-panel";
+import { showSide, sidesPanelOf } from "../../lib/side-panel";
 import { closeSideQuestion, rememberSideQuestion, replaceSideQuestion, sideDraftKey, sideQuestionDrafts, useSideQuestionTabs } from "../../lib/side-question-tabs";
 import { getSession, useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
@@ -19,9 +20,11 @@ import { sideChatActionsPlacementBinding } from "./side-chat-placements";
 import { ChatView } from "../shell/chat/ChatView";
 import { Composer, type Outgoing } from "../shell/chat/Composer";
 
-export function SidesPanel({ mid, sid, side, at, kept, onClose }: { mid: string; sid: string; side?: string; at?: string; kept?: boolean; onClose: () => void }) {
+export function SidesPanel({ mid, sid, side, at, kept, leaving, onClose }: { mid: string; sid: string; side?: string; at?: string; kept?: boolean; leaving?: boolean; onClose: () => void }) {
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const panelKey = `${mid}/${sid}`;
+  const wasCurrentRef = useRef<string | null>(null);
   const parent = useStore(() => getSession(mid, sid));
   const features = useStore((s) => s.features);
   const assistant = useStore((s) => s.assistant);
@@ -39,6 +42,11 @@ export function SidesPanel({ mid, sid, side, at, kept, onClose }: { mid: string;
   const canCreate = canAskOnTheSide(parent, features, assistant) && placed["core/conversation.side-chat-new"];
   const showHistory = placed["core/conversation.side-chat-history"];
   useEffect(() => {
+    if (leaving) return;
+    const current = getPanel();
+    const own = sidesPanelOf(current, mid, sid);
+    if (own) wasCurrentRef.current = panelKey;
+    if ((current && !own) || (wasCurrentRef.current === panelKey && (!own || own.side !== side))) return;
     if (side?.startsWith("draft:")) {
       if (!tabs.some((r) => r.id === side && r.draft)) {
         const next = tabs.at(-1)?.id ?? sides[0]?.session_id;
@@ -61,7 +69,7 @@ export function SidesPanel({ mid, sid, side, at, kept, onClose }: { mid: string;
     } else if (!side && kept && kids.loaded && !tabs.length && !sides.length) {
       onCloseRef.current();
     }
-  }, [mid, sid, side, kept, tabs, sides, shown, kids.loaded]);
+  }, [mid, sid, side, kept, leaving, panelKey, tabs, sides, shown, kids.loaded]);
   const close = (id: string) => {
     const next = closeSideQuestion(mid, sid, id);
     if (id === selected) showSide(mid, sid, next ?? "empty");
@@ -116,7 +124,9 @@ function SideQuestionDraft({ parent, root, id }: { parent: Session; root: string
       const result = await askOnTheSide(parent, out.text, currentLanguage(), id, out.images);
       if (credentialOwner() !== owner) return false;
       replaceSideQuestion(parent.machine_id, root, id, result.session_id);
-      showSide(parent.machine_id, root, result.session_id);
+      if (sidesPanelOf(getPanel(), parent.machine_id, root)?.side === id) {
+        showSide(parent.machine_id, root, result.session_id);
+      }
       if (result.send_error) {
         restoreSideDraft(`${parent.machine_id}/${result.session_id}`, out.text, out.images);
         toast(t("chat-sessiondialogs.side_not_sent", { error: result.send_error }), "error");

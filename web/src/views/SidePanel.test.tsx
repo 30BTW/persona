@@ -34,12 +34,17 @@ vi.mock("./chat/BackgroundPanel", async () => {
     },
   };
 });
+vi.mock("./chat/SideQuestionPanel", () => ({
+  SidesPanel: ({ mid, sid, side, kept, leaving }: { mid: string; sid: string; side?: string; kept?: boolean; leaving?: boolean }) => (
+    <p data-testid="sides" data-mid={mid} data-sid={sid} data-side={side ?? ""} data-kept={String(Boolean(kept))} data-leaving={String(Boolean(leaving))} />
+  ),
+}));
 import { registerComposer } from "../lib/links";
 import { closePanel, getPanel, getPanelHistory, openPanel, useSidePanelHost, type Panel } from "../lib/panel";
 import { ExtensionConversation, readConversation } from "../lib/extension-conversation";
 import { getState } from "../lib/store";
 import { useExtensionConversation } from "./settings/use-extension-conversation";
-import { CHAT_MIN, panelWidth, SidePanel, type SidePanelDeps } from "./shell/overlays/SidePanel";
+import { CHAT_MIN, panelWidth, SidePanel, SidePanelView, type SidePanelDeps } from "./shell/overlays/SidePanel";
 import { BackHeader } from "./session/files/parts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -579,5 +584,40 @@ describe("侧边面板的键盘操作", () => {
       removeEventListener("keydown", onWindow);
       editor.remove();
     }
+  });
+
+  it("forwards kept and leaving to SidesPanel during close motion", async () => {
+    const baseProps = {
+      panel: { kind: "sides" as const, mid: "mac", sid: "review", side: "gone", kept: true },
+      floating: false,
+      modal: false,
+      maximized: false,
+      canGoBack: false,
+      width: 480,
+      minWidth: 320,
+      maxWidth: 720,
+      asideId: "side-panel-sides-test",
+      asideRef: () => {},
+      onClose: () => {},
+      onBack: () => {},
+      onResize: () => {},
+      onCommitWidth: () => {},
+      onResetWidth: () => {},
+    };
+    await act(async () => {
+      root.render(<SidePanelView {...baseProps} leaving={false} />);
+      await Promise.resolve();
+    });
+    await until(() => Boolean(host.querySelector('[data-testid="sides"]')));
+    const openEl = host.querySelector('[data-testid="sides"]')!;
+    expect(openEl.getAttribute("data-kept")).toBe("true");
+    expect(openEl.getAttribute("data-leaving")).toBe("false");
+
+    await act(async () => {
+      root.render(<SidePanelView {...baseProps} leaving />);
+    });
+    const leavingEl = host.querySelector('[data-testid="sides"]')!;
+    expect(leavingEl.getAttribute("data-kept")).toBe("true");
+    expect(leavingEl.getAttribute("data-leaving")).toBe("true");
   });
 });

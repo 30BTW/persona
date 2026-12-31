@@ -210,6 +210,86 @@ describe("Side question tabs", () => {
     expect(getPanel()).toMatchObject({ kind: "sides", side: "btw" });
     expect(host.querySelector("[data-side-chat]")?.getAttribute("data-side-chat")).toBe("btw");
   });
+  it("does not reopen a closed kept sides panel when children finish loading during close motion", async () => {
+    const onClose = vi.fn();
+    let resolveFetch: ((res: Response) => void) | undefined;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => { resolveFetch = r; })));
+    act(() => {
+      applyCompleteSessions([row("review")], [], { loaded: true, features: ["sessions_list", "sessions_hierarchy"] });
+      openPanel({ kind: "sides", mid: "mac", sid: "review", side: "gone", kept: true });
+      root.render(<SidesPanel mid="mac" sid="review" side="gone" kept onClose={onClose} />);
+    });
+    for (let i = 0; i < 4 && !resolveFetch; i++) await act(async () => { await Promise.resolve(); });
+    expect(resolveFetch).toBeTypeOf("function");
+    // User closes the panel while child sessions are still loading; motion keeps it mounted with leaving=true.
+    act(() => {
+      openPanel(null);
+      root.render(<SidesPanel mid="mac" sid="review" side="gone" kept leaving onClose={onClose} />);
+    });
+    await act(async () => {
+      resolveFetch!(new Response(JSON.stringify({ sessions: [side("chat", { title: "Side chat" })], remove: [], has_more: false, total: 1, revision: "r1" }), { headers: { "Content-Type": "application/json" } }));
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    expect(getPanel()).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+  it("does not clobber another conversation's panel when stale sides finish loading", async () => {
+    const onClose = vi.fn();
+    let resolveFetch: ((res: Response) => void) | undefined;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => { resolveFetch = r; })));
+    act(() => {
+      applyCompleteSessions([row("review"), row("other")], [], { loaded: true, features: ["sessions_list", "sessions_hierarchy"] });
+      openPanel({ kind: "sides", mid: "mac", sid: "review", side: "gone", kept: true });
+      root.render(<SidesPanel mid="mac" sid="review" side="gone" kept onClose={onClose} />);
+    });
+    for (let i = 0; i < 4 && !resolveFetch; i++) await act(async () => { await Promise.resolve(); });
+    expect(resolveFetch).toBeTypeOf("function");
+    // User switches to another conversation's panel before the old parent's child-session fetch settles.
+    act(() => {
+      openPanel({ kind: "sides", mid: "mac", sid: "other", side: "other-side" });
+    });
+    await act(async () => {
+      resolveFetch!(new Response(JSON.stringify({ sessions: [side("chat", { title: "Side chat" })], remove: [], has_more: false, total: 1, revision: "r1" }), { headers: { "Content-Type": "application/json" } }));
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+    expect(getPanel()).toMatchObject({ kind: "sides", mid: "mac", sid: "other", side: "other-side" });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+  it("does not reopen on stale draft while leaving, and resumes fallback if reopened before unmount", () => {
+    const onClose = vi.fn();
+    act(() => {
+      openPanel(null);
+      root.render(<SidesPanel mid="mac" sid="review" side="draft:stale" kept leaving onClose={onClose} />);
+    });
+    expect(getPanel()).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => {
+      openPanel({ kind: "sides", mid: "mac", sid: "review", side: "draft:stale", kept: true });
+      root.render(<SidesPanel mid="mac" sid="review" side="draft:stale" kept leaving={false} onClose={onClose} />);
+    });
+    expect(getPanel()).toMatchObject({ kind: "sides", mid: "mac", sid: "review", side: "btw" });
+  });
+  it("replaces the draft tab without reopening a panel that closed while sending", async () => {
+    let resolveSend!: (res: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => { resolveSend = r; })));
+    const agentParent = row("review", { title: "Review example", agent: "codex" });
+    act(() => {
+      applyCompleteSessions([agentParent], [], { loaded: true, features: [SIDE_CHAT_FEATURE] });
+      openSideQuestion(agentParent);
+      root.render(<Harness />);
+    });
+    let sendPromise!: Promise<boolean>;
+    act(() => {
+      sendPromise = capturedComposerOnSend!({ text: "async question", images: [] });
+    });
+    act(() => openPanel(null));
+    await act(async () => {
+      resolveSend(new Response(JSON.stringify({ session_id: "side-bg-1" }), { headers: { "Content-Type": "application/json" } }));
+      await sendPromise;
+    });
+    expect(getPanel()).toBeNull();
+    expect(sideQuestionTabs("mac", "review").map((tab) => tab.id)).toContain("side-bg-1");
+  });
 });
 
 it("hides New and the list on their own, and brings them back", () => {
