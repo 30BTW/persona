@@ -57,6 +57,11 @@ func TestSwitchSnapshotRequiresAnAtomicReply(t *testing.T) {
 
 func TestSwitchRequiresMatchingPanes(t *testing.T) {
 	a := Agent{PaneID: "p", Agent: "claude", AgentStatus: "working"}
+	failedSession := &AgentSession{Agent: "claude", Kind: "id", Source: "herdr:claude", Value: "00000000-0000-4000-8000-000000000001"}
+	failedPane := Agent{PaneID: "w1:p2", Agent: "", AgentStatus: "unknown", AgentSession: failedSession, RestoreError: "Saved directory is unavailable. Restore the directory and restart this session.", Cwd: "/tmp/missing-dir"}
+	failedAgent := Agent{PaneID: "w1:p2", Agent: "", AgentStatus: "unknown", AgentSession: failedSession, Name: "task-dead"}
+	failedClaudePane := Agent{PaneID: "w1:p3", Agent: "claude", AgentStatus: "idle", AgentSession: failedSession, RestoreError: "Saved directory is unavailable.", Cwd: "/tmp/missing-dir"}
+	failedClaudeAgent := Agent{PaneID: "w1:p3", Agent: "claude", AgentStatus: "idle", AgentSession: failedSession}
 	for _, tc := range []struct {
 		panes, agents []Agent
 		ok            bool
@@ -73,9 +78,43 @@ func TestSwitchRequiresMatchingPanes(t *testing.T) {
 		{[]Agent{a}, []Agent{{PaneID: "p", Agent: "claude", AgentStatus: "working", LaunchPending: true}}, false},
 		{[]Agent{a}, []Agent{{PaneID: "p", Agent: "claude", AgentStatus: "idle"}}, false},
 		{[]Agent{a}, []Agent{{PaneID: "p", Agent: "claude", AgentStatus: "working", AgentSession: &AgentSession{Value: "other"}}}, false},
+		// A saved pane that failed to restore has no live terminal process. Herdr may omit restore_error on the agents entry.
+		{[]Agent{failedPane, a}, []Agent{failedAgent, a}, true},
+		{[]Agent{failedPane}, []Agent{}, true},
+		{[]Agent{failedClaudePane}, []Agent{failedClaudeAgent}, true},
+		{[]Agent{failedClaudePane}, []Agent{}, true},
+		{[]Agent{failedPane}, []Agent{{PaneID: "w1:p2", Agent: "", AgentStatus: "unknown", AgentSession: failedSession, RestoreError: failedPane.RestoreError}}, true},
+		// Contradictory restore_error or live empty-agent entries still fail closed.
+		{[]Agent{failedPane}, []Agent{{PaneID: "w1:p2", Agent: "", AgentStatus: "unknown", AgentSession: failedSession, RestoreError: "different error"}}, false},
+		{[]Agent{{PaneID: "w1:p2", Agent: "", AgentStatus: "unknown", AgentSession: failedSession}}, []Agent{failedAgent}, false},
+		{[]Agent{a}, []Agent{{PaneID: "p", Agent: "claude", AgentStatus: "working", RestoreError: "unexpected"}}, false},
+		{[]Agent{failedPane}, []Agent{{PaneID: "w1:p2", Agent: "claude", AgentStatus: "unknown", AgentSession: failedSession}}, false},
+		{[]Agent{failedPane}, []Agent{{PaneID: "w1:p2", Agent: "", AgentStatus: "unknown", AgentSession: &AgentSession{Value: "other"}}}, false},
+		{[]Agent{failedPane}, []Agent{{PaneID: "w1:p2", Agent: "", AgentStatus: "unknown", AgentSession: failedSession, LaunchPending: true}}, false},
 	} {
 		if (&Snapshot{Panes: tc.panes, Agents: tc.agents}).completeForSwitch() != tc.ok {
 			t.Errorf("panes %+v agents %+v", tc.panes, tc.agents)
 		}
+	}
+}
+
+func TestSwitchSnapshotAllowsFailedRestorePaneJSON(t *testing.T) {
+	ctx := context.Background()
+	const reply = `{"snapshot":{` +
+		`"panes":[` +
+		`{"pane_id":"wGH:p2","agent":"","agent_status":"unknown","agent_session":{"agent":"claude","kind":"id","source":"herdr:claude","value":"00000000-0000-4000-8000-000000000002"},"restore_error":"Saved directory is unavailable. Restore the directory and restart this session.","cwd":"/tmp/missing-dir"},` +
+		`{"pane_id":"wGH:p3","agent":"claude","agent_status":"idle","agent_session":{"agent":"claude","kind":"id","source":"herdr:claude","value":"00000000-0000-4000-8000-000000000003"},"cwd":"/tmp/live-dir"}` +
+		`],` +
+		`"agents":[` +
+		`{"pane_id":"wGH:p2","agent":"","agent_status":"unknown","agent_session":{"agent":"claude","kind":"id","source":"herdr:claude","value":"00000000-0000-4000-8000-000000000002"},"name":"task-dead"},` +
+		`{"pane_id":"wGH:p3","agent":"claude","agent_status":"idle","agent_session":{"agent":"claude","kind":"id","source":"herdr:claude","value":"00000000-0000-4000-8000-000000000003"},"name":"task-live"}` +
+		`]}}`
+	c := &Client{Socket: fakeServer(t, func(string, map[string]any) string { return `"result":` + reply })}
+	snap, err := c.SnapshotForSwitch(ctx)
+	if err != nil {
+		t.Fatalf("SnapshotForSwitch rejected failed-restore pane: %v", err)
+	}
+	if len(snap.Panes) != 2 || snap.Panes[0].RestoreError == "" || len(snap.Agents) != 2 {
+		t.Fatalf("unexpected decoded snapshot: %+v", snap)
 	}
 }

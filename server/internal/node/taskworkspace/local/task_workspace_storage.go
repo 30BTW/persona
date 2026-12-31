@@ -212,7 +212,11 @@ func (e *Executor) reclaimStorageSelection(ctx context.Context, req taskworkspac
 			case target.Kind == repository.StorageManagedWorktree:
 				result.SkipReason = e.confirmStorageCheckout(ctx, target, r, revision, req)
 				if result.SkipReason == "" {
-					result.FreedBytes, result.SkipReason = e.removeReclaimCheckout(ctx, r, req)
+					var problem *taskworkspace.Problem
+					result.FreedBytes, problem = e.removeReclaimCheckout(ctx, r, req)
+					if problem != nil {
+						result.SkipReason = problem.Code
+					}
 					result.Removed = result.SkipReason == ""
 					if result.Removed {
 						result.ObjectStorePresence = repository.StoragePresent

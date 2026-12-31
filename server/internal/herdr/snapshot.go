@@ -136,6 +136,11 @@ func (c *Client) snapshotParts(ctx context.Context) (*Snapshot, error) {
 
 // A display may omit an agent that has no matching pane, or a failed restore.
 // Require both halves to agree before the layout projection loses those facts.
+// A pane with an explicit restore_error has no live terminal process; Herdr
+// may still echo that saved pane in agents without repeating restore_error and
+// with an empty agent name and unknown status. Allow that exact dead-pane shape
+// when both entries agree, while failing closed on any contradiction or live
+// incomplete record.
 func (s *Snapshot) completeForSwitch() bool {
 	if s.InventoryIncomplete || s.Panes == nil || s.Agents == nil {
 		return false
@@ -153,15 +158,23 @@ func (s *Snapshot) completeForSwitch() bool {
 	}
 	for _, a := range s.Agents {
 		p := panes[a.PaneID]
-		if p == nil || a.LaunchPending || p.RestoreError != "" || a.RestoreError != "" || a.Agent == "" ||
+		if p == nil || a.LaunchPending ||
 			p.Agent != a.Agent || p.AgentStatus != a.AgentStatus || a.AgentStatus == "" ||
 			(p.AgentSession == nil) != (a.AgentSession == nil) || (p.AgentSession != nil && *p.AgentSession != *a.AgentSession) {
+			return false
+		}
+		if p.RestoreError != "" {
+			if (a.RestoreError != "" && a.RestoreError != p.RestoreError) ||
+				(a.Agent == "" && a.AgentStatus != "unknown") {
+				return false
+			}
+		} else if a.RestoreError != "" || a.Agent == "" {
 			return false
 		}
 		delete(panes, a.PaneID)
 	}
 	for _, p := range panes {
-		if p.Agent != "" {
+		if p.Agent != "" && p.RestoreError == "" {
 			return false
 		}
 	}

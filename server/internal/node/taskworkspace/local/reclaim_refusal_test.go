@@ -5,7 +5,9 @@ package local
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
@@ -51,6 +53,27 @@ func TestReclaimRefusedBeforeRemovalLeavesTheWorkspaceUsable(t *testing.T) {
 	req.Reclaim.Attempt = 2
 	if got := reclaimCall(t, s, taskworkspace.ReclaimMethod, req); got.Error != nil || got.State != "removed" || got.Cleanup == nil || !got.Cleanup.Removed {
 		t.Fatalf("retry after the process ended: %+v", got)
+	}
+}
+
+type refreshFailHost struct {
+	reclaimHost
+	err error
+}
+
+func (h refreshFailHost) Refresh(context.Context) error { return h.err }
+
+func TestReclaimPreservesRefreshFailureReason(t *testing.T) {
+	s, _, ready, req := reclaimLocalFixture(t)
+	cause := errors.New("incomplete host inventory herdr: herdr: incomplete switch inventory")
+	s.host = refreshFailHost{err: cause}
+	req.Reclaim = &taskworkspace.ReclaimRequest{Attempt: 1, ReconcileLaunches: true}
+	got := reclaimCall(t, s, taskworkspace.ReclaimMethod, req)
+	if got.Error == nil || got.Error.Code != "operation_unknown" || got.State != "ready" || StoragePathMissing(ready.Plan.RootPath) {
+		t.Fatalf("expected operation_unknown refusal keeping checkout: %+v", got)
+	}
+	if !strings.Contains(got.Error.Reason, cause.Error()) {
+		t.Fatalf("expected refresh cause in reclaim error reason, got %+v", got.Error)
 	}
 }
 

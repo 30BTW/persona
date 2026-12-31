@@ -657,8 +657,8 @@ func (e *Executor) inspectOccupancy(ctx context.Context, reconcile bool) *taskwo
 		return taskworkspace.FailureReason("worktree_in_use", "inspect", j.OperationID, "", root,
 			fmt.Errorf("agent %s is still running in %s", id, cwd))
 	}
-	if e.n.host.Refresh(ctx) != nil {
-		return taskworkspace.Failure("operation_unknown", "inspect", j.OperationID, "", root)
+	if err := e.n.host.Refresh(ctx); err != nil {
+		return taskworkspace.FailureReason("operation_unknown", "inspect", j.OperationID, "", root, err)
 	}
 	if id, cwd, ok := e.n.host.AgentRunningIn(root); ok {
 		return taskworkspace.FailureReason("worktree_in_use", "inspect", j.OperationID, "", root,

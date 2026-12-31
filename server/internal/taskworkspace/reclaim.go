@@ -303,7 +303,7 @@ func (r *Record) trackReclaimResultAt(closed, now time.Time, reply *Record, insp
 			break // Explicit Git worktree lock, not a transient lock file.
 		}
 		fallthrough
-	case "worktree_in_use", "worktree_terminal_open", "worktree_busy_process", "git_operation_in_progress":
+	case "worktree_in_use", "worktree_terminal_open", "worktree_busy_process", "git_operation_in_progress", "operation_unknown":
 		if !now.IsZero() {
 			r.ReclaimFailures = &reclaimFailures{
 				ClosedAt: closed, NextAttemptAt: now.UTC().Add(reclaimBusyCooldown),

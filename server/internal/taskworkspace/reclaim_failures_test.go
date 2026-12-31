@@ -240,6 +240,8 @@ func TestDriftBusyWorktreeInUseCapsBackoffAndRecovers(t *testing.T) {
 			{"busy_process", "worktree_busy_process", false},
 			{"temporary_lock", "worktree_locked", false},
 			{"git_operation", "git_operation_in_progress", false},
+			{"operation_unknown", "operation_unknown", false},
+			{"operation_unknown_with_drift", "operation_unknown", true},
 			{"terminal_open_with_drift", "worktree_terminal_open", true},
 			{"busy_process_with_drift", "worktree_busy_process", true},
 		} {
@@ -277,6 +279,13 @@ func TestReclaimCooldownTracksObservedState(t *testing.T) {
 	r.ApplyReclaimReplyAt(now, now, skip, false, false)
 	if !r.ReclaimDeferred(now, now) {
 		t.Fatal("pre-claim refusal did not defer")
+	}
+	unknown := Record{Error: FailureReason("operation_unknown", ReclaimMethod, r.OperationID, "", r.Plan.RootPath, nil)}
+	unknown.Error.Reason = "incomplete host inventory herdr: timeout"
+	u := *testWorkspaceRecord("ready", []string{"use_one"}, nil)
+	u.ApplyReclaimReplyAt(now, now, unknown, false, false)
+	if u.ReclaimPaused(now) || !u.ReclaimDeferred(now, now.Add(30*time.Minute-time.Nanosecond)) || u.ReclaimDeferred(now, now.Add(30*time.Minute)) {
+		t.Fatalf("pre-claim operation_unknown should cool down without pausing: %+v", u.ReclaimFailures)
 	}
 	for _, change := range []func(*Record){
 		func(r *Record) { r.Plan.Source.MachineID = "other" },

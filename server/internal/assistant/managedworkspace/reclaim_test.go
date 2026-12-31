@@ -320,7 +320,7 @@ func TestReclaimInspectWorkspaceDriftSkipsReclaimAndDeadLetters(t *testing.T) {
 }
 
 func TestReclaimTemporaryCooldown(t *testing.T) {
-	for _, code := range []string{"worktree_in_use", "worktree_busy_process", "worktree_terminal_open"} {
+	for _, code := range []string{"worktree_in_use", "worktree_busy_process", "worktree_terminal_open", "operation_unknown"} {
 		t.Run(code, func(t *testing.T) {
 			ctx := t.Context()
 			c, st := workspaceFixture(t, func(_ context.Context, _, _ string, params any) (any, error) {

@@ -47,6 +47,12 @@ func (e *Executor) reclaimProblem(code, repo, path string) *taskworkspace.Proble
 	return taskworkspace.Failure(code, taskworkspace.ReclaimMethod, e.journal.OperationID, repo, path)
 }
 
+func (e *Executor) reclaimProblemFrom(problem *taskworkspace.Problem, repo, path string) *taskworkspace.Problem {
+	out := e.reclaimProblem(problem.Code, repo, path)
+	out.Reason = problem.Reason
+	return out
+}
+
 // The workspace and root locks are already held. Keep every shared-store
 // lock through preflight and removal, in a stable order across containers.
 func (e *Executor) reclaimCheckouts(ctx context.Context, req taskworkspace.ReclaimRequest) *taskworkspace.Problem {
@@ -66,8 +72,8 @@ func (e *Executor) reclaimCheckouts(ctx context.Context, req taskworkspace.Recla
 			return e.reclaimProblem(code, "", root)
 		}
 	}
-	if code := e.checkReclaimLeases(ctx, req); code != "" {
-		return e.reclaimProblem(code, "", root)
+	if problem := e.checkReclaimLeasesProblem(ctx, req); problem != nil {
+		return e.reclaimProblemFrom(problem, "", root)
 	}
 	var missing []*taskworkspace.Instance
 	for i := range j.Repositories {
@@ -112,8 +118,8 @@ func (e *Executor) reclaimCheckouts(ctx context.Context, req taskworkspace.Recla
 			return e.reclaimProblem(problem.Code, "", root)
 		}
 	}
-	if code := e.checkReclaimLeases(ctx, req); code != "" {
-		return e.reclaimProblem(code, "", root)
+	if problem := e.checkReclaimLeasesProblem(ctx, req); problem != nil {
+		return e.reclaimProblemFrom(problem, "", root)
 	}
 	// A sibling check may take time. Never publish partial cleanup on a refusal.
 	for _, r := range missing {
@@ -140,8 +146,8 @@ func (e *Executor) reclaimCheckouts(ctx context.Context, req taskworkspace.Recla
 				return e.reclaimProblem(code, r.RepoID, r.Path)
 			}
 		}
-		if _, code := e.removeReclaimCheckout(ctx, r, req); code != "" {
-			return e.reclaimProblem(code, r.RepoID, r.Path)
+		if _, problem := e.removeReclaimCheckout(ctx, r, req); problem != nil {
+			return e.reclaimProblemFrom(problem, r.RepoID, r.Path)
 		}
 		if err := e.save(); err != nil {
 			return e.reclaimProblem("persistence_failed", r.RepoID, r.Path)
@@ -187,20 +193,28 @@ func (e *Executor) lockReclaimStores(ctx context.Context, selected []repository.
 // holds the same receipt lock as start and resume through the final save.
 // A preview can observe a stopped lease but must never change the receipt.
 func (e *Executor) checkReclaimLeases(ctx context.Context, req taskworkspace.ReclaimRequest) string {
-	j := &e.journal
-	if !j.OnlyLaunchUses() || len(j.Uses) != 0 && !req.ReconcileLaunches {
-		return "worktree_in_use"
-	}
-	if problem := e.inspectOccupancy(ctx, req.ReconcileLaunches); problem != nil {
+	if problem := e.checkReclaimLeasesProblem(ctx, req); problem != nil {
 		return problem.Code
 	}
-	if code := e.reclaimOccupant(ctx, j.Plan.RootPath); code != "" {
-		return code
+	return ""
+}
+
+func (e *Executor) checkReclaimLeasesProblem(ctx context.Context, req taskworkspace.ReclaimRequest) *taskworkspace.Problem {
+	j := &e.journal
+	root := j.Plan.RootPath
+	if !j.OnlyLaunchUses() || len(j.Uses) != 0 && !req.ReconcileLaunches {
+		return e.reclaimProblem("worktree_in_use", "", root)
+	}
+	if problem := e.inspectOccupancy(ctx, req.ReconcileLaunches); problem != nil {
+		return problem
+	}
+	if code := e.reclaimOccupant(ctx, root); code != "" {
+		return e.reclaimProblem(code, "", root)
 	}
 	if ctx.Err() != nil || !e.launchStopped(ctx, false) {
-		return "worktree_in_use"
+		return e.reclaimProblem("worktree_in_use", "", root)
 	}
-	return ""
+	return nil
 }
 
 func (e *Executor) settleReclaimLeases(req taskworkspace.ReclaimRequest) {
@@ -226,15 +240,15 @@ func (e *Executor) reclaimOccupant(ctx context.Context, root string) string {
 	return ""
 }
 
-func (e *Executor) removeReclaimCheckout(ctx context.Context, r *taskworkspace.Instance, req taskworkspace.ReclaimRequest) (*int64, string) {
+func (e *Executor) removeReclaimCheckout(ctx context.Context, r *taskworkspace.Instance, req taskworkspace.ReclaimRequest) (*int64, *taskworkspace.Problem) {
 	j := &e.journal
 	if e.n != nil {
 		e.n.HarvestWorktreeTargetCache(ctx, r.Path)
 	}
 	// The final Git scan and cache harvest can take seconds. Recheck
 	// before retiring any launch and handing the checkout to Git.
-	if code := e.checkReclaimLeases(ctx, req); code != "" {
-		return nil, code
+	if problem := e.checkReclaimLeasesProblem(ctx, req); problem != nil {
+		return nil, problem
 	}
 	// Nothing else can refuse before Git takes the checkout. A cleanup record on an intact
 	// workspace would refuse every later acquire, launch and resume.
@@ -250,13 +264,13 @@ func (e *Executor) removeReclaimCheckout(ctx context.Context, r *taskworkspace.I
 	// A late edit can cause Git to refuse. Never erase a cache tree and
 	// retry after losing the clean status observation.
 	if !managedworkspace.RemoveCheckout(ctx, r.CommonDir, r.Path, false, e.git) {
-		return nil, "cleanup_failed"
+		return nil, e.reclaimProblem("cleanup_failed", r.RepoID, r.Path)
 	}
 	r.Removed = true
 	if e.n != nil {
 		e.n.PruneOrphanWorktreeCacheByCommon(ctx, r.CommonDir)
 	}
-	return measure(), ""
+	return measure(), nil
 }
 
 func (e *Executor) finishReclaimRoot() (*taskworkspace.Problem, *int64) {

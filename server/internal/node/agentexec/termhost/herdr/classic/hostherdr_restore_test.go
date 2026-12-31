@@ -73,6 +73,43 @@ func TestHerdrAgentSessionWithoutAgentChecksPaneRestoreError(t *testing.T) {
 	}
 }
 
+func TestHerdrStrictSnapshotFiltersFailedRestorePane(t *testing.T) {
+	f := newFakeHerdr(t)
+	home := t.TempDir()
+	missing := filepath.Join(home, "missing-dir")
+	ghost := map[string]any{
+		"pane_id":      "wGH:p2",
+		"tab_id":       "wGH:t1",
+		"workspace_id": "wGH",
+		"agent":        "",
+		"agent_status": "unknown",
+		"agent_session": map[string]any{
+			"source": "herdr:claude",
+			"agent":  "claude",
+			"kind":   "id",
+			"value":  testSIDA,
+		},
+		"name": "task-dead",
+		"cwd":  missing,
+	}
+	broken := maps.Clone(ghost)
+	broken["restore_error"] = "Saved directory is unavailable. Restore the directory and restart this session."
+	live := claudeAgent(testSIDB, proto.StatusIdle, "wGH:p3", "wGH:t1", "wGH", home, "")
+	f.reply("session.snapshot", snapshot(nil, nil, []any{ghost, live}, []any{broken, live}))
+
+	h := NewHost(&herdr.Client{Socket: f.sock}, nil)
+	layout, err := h.SnapshotStrictAll(context.Background())
+	if err != nil {
+		t.Fatalf("SnapshotStrictAll failed with dead restore_error pane: %v", err)
+	}
+	if len(layout.Agents) != 1 || layout.Agents[0].SessionID() != testSIDB || layout.Agents[0].RestoreFailed {
+		t.Fatalf("strict snapshot live agents = %+v, want only healthy %s", layout.Agents, testSIDB)
+	}
+	if len(layout.Panes) != 2 || !layout.Panes[0].RestoreFailed || layout.Panes[0].PaneID != "wGH:p2" || layout.Panes[1].RestoreFailed {
+		t.Fatalf("strict snapshot panes = %+v", layout.Panes)
+	}
+}
+
 func TestHerdrAgentListChecksIndividualPanesWhenPaneListIsTruncated(t *testing.T) {
 	f := newFakeHerdr(t)
 	seedFailedRestore(f, t.TempDir())
