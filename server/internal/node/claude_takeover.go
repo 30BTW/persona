@@ -17,20 +17,11 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// claudeTakeovers is the token -> plan handoff book; its mutex, expiry and
-// one-shot semantics live in node/agentexec/claude.TakeoverBook.
-type claudeTakeovers = claude.TakeoverBook[claudeTakeoverPlan]
-
 type claudeTakeoverSource struct {
 	path    string
 	file    os.FileInfo
 	desktop bool
 	resume  resumed
-}
-
-type claudeTakeoverPlan struct {
-	source claudeTakeoverSource
-	writer claudeTakeoverWriter
 }
 
 func claudeTakeoverRefusal(key string) error {
@@ -42,7 +33,7 @@ func (n *Node) claudeTakeoverRow(s *proto.Session) {
 	if !s.CanFork || s.Assistant || s.Agent != "claude" || n.freshFork(s.SessionID) {
 		return
 	}
-	state, ok := claude.TakeoverRowState(s.SourceKind, s.Status, canStopClaudeWriter)
+	state, ok := claude.TakeoverRowState(s.SourceKind, s.Status, claude.TakeoverStopSupported)
 	if !ok {
 		return
 	}
@@ -108,7 +99,7 @@ func (n *Node) prepareClaudeTakeover(ctx context.Context, id string) (*proto.Cla
 	}
 	writer, err := n.claudeTakeoverWriter(id, src.resume.execution.ConfigDir)
 	desktop := src.desktop || claude.IsDesktopEntrypoint(writer.Entrypoint())
-	canStop := canStopClaudeTakeoverWriter(writer)
+	canStop := writer.CanStop(claude.NewSystemWriterPort(processArgv))
 	hostAvailable := true
 	if !desktop && !(err != nil || writer.PID() != 0 && !canStop) {
 		if _, hostErr := n.takeoverHost(ctx); hostErr != nil {
@@ -122,7 +113,9 @@ func (n *Node) prepareClaudeTakeover(ctx context.Context, id string) (*proto.Cla
 	}
 	fillClaudeTakeoverResume(writer, &src.resume)
 	p.Token = newUUID()
-	n.claudeTakeovers.Put(p.Token, id, claudeTakeoverPlan{source: src, writer: writer}, time.Now(), takeoverPlanTTL)
+	plan := claude.NewTakeoverPlan(src.path, src.file, src.desktop, src.resume.cwd,
+		src.resume.launcher, src.resume.mode, src.resume.execution.Model, writer)
+	n.claudeTakeovers.Put(p.Token, id, plan, time.Now(), takeoverPlanTTL)
 	return p, nil
 }
 
@@ -142,15 +135,14 @@ func (n *Node) commitClaudeTakeover(ctx context.Context, id, token string, confi
 	if err != nil {
 		return nil, claudeTakeoverRefusal("changed")
 	}
-	if claude.CommitSourceChanged(src.desktop, src.path, os.SameFile(src.file, p.source.file),
-		src.resume.cwd, p.source.path, p.source.resume.cwd) {
+	if p.SourceChanged(src.path, src.resume.cwd, src.file, src.desktop) {
 		return nil, claudeTakeoverRefusal("changed")
 	}
 	// Keep the launcher's identity even if the original exited after preparation and its environment is gone.
+	storedLauncher, storedMode, storedModel := p.StoredResume()
 	r := src.resume
 	r.launcher, r.mode, r.execution.Model = claude.MergeTakeoverResume(
-		r.launcher, r.mode, r.execution.Model,
-		p.source.resume.launcher, p.source.resume.mode, p.source.resume.execution.Model)
+		r.launcher, r.mode, r.execution.Model, storedLauncher, storedMode, storedModel)
 	r.execution.RequireClaudeHooks = true
 	hostCtx, err := n.checkClaudeTakeoverStart(ctx, id, r)
 	if err != nil {
@@ -166,14 +158,16 @@ func (n *Node) commitClaudeTakeover(ctx context.Context, id, token string, confi
 		return nil, err
 	}
 	writer, err := n.claudeTakeoverWriter(id, r.execution.ConfigDir)
-	refusal, stop := claude.CommitWriterVerdict(writer.PID(), p.writer.PID(), err,
-		canStopClaudeTakeoverWriter(writer), goneClaudeTakeoverWriter(p.writer), writer == p.writer)
+	plannedWriter := p.Writer()
+	port := claude.NewSystemWriterPort(processArgv)
+	refusal, stop := claude.CommitWriterVerdict(writer.PID(), plannedWriter.PID(), err,
+		writer.CanStop(port), plannedWriter.Gone(port), writer == plannedWriter)
 	if refusal != "" {
 		return nil, claudeTakeoverRefusal(refusal)
 	}
 	if stop {
-		if err := stopClaudeTakeoverWriter(writer, ctx, id, r.execution.ConfigDir); err != nil {
-			return nil, err
+		if err := writer.Stop(ctx, id, r.execution.ConfigDir, claude.NewSystemWriterPort(processArgv), takeoverExitWait); err != nil {
+			return nil, mapClaudeStopErr(ctx, err)
 		}
 	}
 	if err := settledTakeoverTranscript(ctx, src.path, claudeTakeoverRefusal("fork_only")); err != nil {
@@ -194,7 +188,7 @@ func (n *Node) commitClaudeTakeover(ctx context.Context, id, token string, confi
 	return n.start(hostCtx, r.cwd, r.launcher, "", id, r.workspaceID, r.mode, r.effort, r.tab, "", "claude", r.execution)
 }
 
-func (n *Node) claudeTakeoverWriter(id, profile string) (claudeTakeoverWriter, error) {
+func (n *Node) claudeTakeoverWriter(id, profile string) (claude.TakeoverWriter, error) {
 	writer, err := claudeWriterIn(id, profile)
 	if err != nil {
 		return writer, err

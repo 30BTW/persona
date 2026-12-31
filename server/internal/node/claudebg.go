@@ -49,7 +49,7 @@ func (n *Node) agentsListRefusal(id string) error {
 	if !n.panes.View().OnAgentsList(id) {
 		return nil
 	}
-	return refusal(openElsewhere, claudeAgentsList+"。这次没有发送。", map[string]any{"where": whereAgentsList})
+	return refusal(openElsewhere, claudeAgentsList+"。这次没有发送。", map[string]any{"where": claude.WhereAgentsList})
 }
 
 // claudeEvidence is what the rules of node/agentexec/claude read of live claude c.
@@ -88,10 +88,7 @@ func (n *Node) claudeInPane(c claudeProc) bool {
 	if claude.ListedIn(n.panes.View().HostAgents(), panes) {
 		return true
 	}
-	if n.paneClaudes == nil {
-		n.paneClaudes = map[int]claude.PaneGraceSeen{}
-	}
-	return claude.ObservePaneGrace(n.paneClaudes, c.pid, c.ProcStart, time.Now(), outsidePaneGrace, paneClaudeForget)
+	return n.paneClaudes.Observe(c.pid, c.ProcStart, time.Now(), outsidePaneGrace, paneClaudeForget)
 }
 
 // unplacedBusyCLI: claudeInPane suppresses an outside row even if the host has lost the session binding. Such a busy
@@ -230,7 +227,7 @@ func (n *Node) claudeSessions(procs []claudeProc, rows []proto.Session, seen, li
 			}
 			s = claude.OutsidePaneRow(s, pane, dialog)
 		}
-		if source == proto.SourceClaudeTerminal && claude.CanStopOutsideProc(proc, takeoverWriterPort{}) {
+		if source == proto.SourceClaudeTerminal && claude.CanStopOutsideProc(proc, claude.NewSystemWriterPort(processArgv)) {
 			s.Capabilities.Close = proto.Bool(true)
 		}
 		if endAsk != "" && s.AttentionReason == "" {

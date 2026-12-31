@@ -379,7 +379,7 @@ type Node struct {
 
 	oldCache        map[string]codexhistory.OpaqueEntry // opaque-id hits and misses, bounded by directory stamps and a one-minute TTL
 	takeovers       codexTakeovers
-	claudeTakeovers claudeTakeovers
+	claudeTakeovers claude.TakeoverBook[claude.TakeoverPlan]
 	usageWindows    orchestrator.WindowsHolder // subscription rate-limit windows owner (agentexec/usagequota, #2432)
 	machineID       string
 	channelStarts   channelStartBook        // receipts for plugin-channel first turns
@@ -512,9 +512,8 @@ type Node struct {
 	streams *streams.Mux
 	preview previewlocal.Host
 
-	// paneClaudes: when the outside-claude list first saw each claude whose environment names an engine pane, by pid
-	// (claudeInPane's grace while its engine has not reported it yet).
-	paneClaudes map[int]claude.PaneGraceSeen
+	// paneClaudes owns the grace clock for claudes whose environment names an engine pane.
+	paneClaudes claude.PaneGraceBook
 	// workspaceDirs avoids resolving every listed session directory every second.
 	workspaceDirs localws.SessionDirectoryCache
 

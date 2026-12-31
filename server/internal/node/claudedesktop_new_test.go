@@ -556,20 +556,6 @@ func TestADesktopStartIsSeededUnderItsFolderNotItsFirstMessage(t *testing.T) {
 	}
 }
 
-func TestDesktopTitleIsTheFirstLineOfTheFirstMessage(t *testing.T) {
-	long := strings.Repeat("长", desktop.TitleMax+5)
-	for _, c := range []struct{ prompt, want string }{
-		{"  fix   the\tlogin page \nand more", "fix the login page"},
-		{"\n\n  第二行开始\n", "第二行开始"},
-		{long, strings.Repeat("长", desktop.TitleMax) + "…"},
-		{"   \n ", "report"},
-	} {
-		if got := desktop.PromptTitle(c.prompt, "/src/report"); got != c.want {
-			t.Errorf("%q: %q, want %q", c.prompt, got, c.want)
-		}
-	}
-}
-
 // The desktop app's launcher runs nowhere but in the app: not in a pane (Run Agent Here), not as the launcher a running
 // session switches to, not for a new start in a terminal; a resume naming it runs plain claude.
 func TestTheDesktopLauncherNeverRunsInATerminal(t *testing.T) {

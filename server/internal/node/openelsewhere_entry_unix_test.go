@@ -35,17 +35,6 @@ func TestClaudeOpenElsewhereOwnsInteractiveTuiDescendant(t *testing.T) {
 	child := startOwnershipChild(t) // the tmux-pane Claude: own PGID, parented by this test process
 	bridge := os.Getpid()           // the tracked assistant-tui bridge, an ancestor of the child
 
-	leaders := map[int]struct{}{bridge: {}}
-	if !claudeSessionPidOwned(child, leaders) {
-		t.Fatal("the private-tmux pane Claude (a descendant in its own process group) was not owned via the parent chain")
-	}
-	if !claudeSessionPidOwned(bridge, leaders) {
-		t.Fatal("the tracked bridge pid itself was not owned by exact pid")
-	}
-	if claudeSessionPidOwned(deadPID, leaders) {
-		t.Fatal("an unrelated/dead pid was claimed as the node's own process tree")
-	}
-
 	// Through the real sessions scan: a sessions/<child>.json record naming the conversation is the node's own TUI
 	// tree when the bridge pid is excluded as a owned identity, so the warm heal's guard sees no external Claude.
 	n, _, home := herdrNode(t)

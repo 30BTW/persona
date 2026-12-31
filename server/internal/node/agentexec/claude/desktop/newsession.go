@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -186,4 +187,17 @@ func stampModeBytes(b []byte, mode string) (out []byte, stamped bool, lastMode s
 		return nil, false, lastMode, errors.New("the transcript could not be stamped in plan mode")
 	}
 	return bytes.Join(lines, nil), stamped, lastMode, nil
+}
+
+// StampStart writes the mode a session is imported in into its transcript; one
+// that cannot be written leaves the app's own. resume is the start's resume id,
+// used only to keep the historical log wording.
+func StampStart(permissionMode, resume, id, path string) {
+	if err := StampMode(path, StartMode(permissionMode)); err != nil {
+		how := "new"
+		if resume != "" {
+			how = "resume"
+		}
+		log.Printf("%s desktop session %s: permission mode not written: %v", how, id, err)
+	}
 }

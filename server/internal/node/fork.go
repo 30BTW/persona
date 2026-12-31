@@ -169,7 +169,7 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 		}
 	}
 	profile := claude.TranscriptProfile(src)
-	desktop := m.surface == transcript.SurfaceDesktop || desktopEntrypoint(outside.Entrypoint)
+	desktop := m.surface == transcript.SurfaceDesktop || claude.IsDesktopEntrypoint(outside.Entrypoint)
 	var desktopCwd string
 	if desktop && outside.Cwd == "" && n.sessionScope == nil {
 		desktopCwd = claudedesktop.ReadIndex(n.home).About[id].Cwd

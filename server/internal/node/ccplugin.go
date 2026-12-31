@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	claudeowner "github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/hooks/hookwire"
@@ -329,7 +329,7 @@ func (n *Node) ccPluginRequest(ctx context.Context, c net.Conn, method, path str
 	wait := peer.ClampPollWait(in.WaitMS)
 	caps := peer.ParsePluginCaps(in.Capabilities)
 	allowPerms := caps.Permissions && n.ccPluginServesPermissions(claude) && !in.ClassicPassedOver
-	effort := peer.NormalizeObservedEffort(desktopEntrypoint(claude.Entrypoint), in.ObservedEffort, effortAuto, proto.EffortLevels)
+	effort := peer.NormalizeObservedEffort(claudeowner.IsDesktopEntrypoint(claude.Entrypoint), in.ObservedEffort, effortAuto, proto.EffortLevels)
 	poll, done, immediate, permAuthChanged, changed := n.ccPlugins.Polled(
 		in.SessionID, pid, peer.ClipReason(in.PluginVersion), peer.ClipReason(in.EngineVersion),
 		caps, allowPerms, in.ClassicPassedOver, effort, time.Now(),
@@ -444,7 +444,7 @@ func (n *Node) ccPluginSend(ctx context.Context, c claudeProc, id, text string) 
 	if n.ccPlugins.Session(id, c.pid, time.Now()) == nil && !n.ccPluginRejoined(ctx, c, id) {
 		return false, peer.RelayNoPlugin
 	}
-	idle := claude.MapBgStatus(c.Status) == proto.StatusIdle
+	idle := claudeowner.MapBgStatus(c.Status) == proto.StatusIdle
 	working := c.Status == "busy" || c.Status == "waiting"
 	switch {
 	case idle:
@@ -468,7 +468,7 @@ func (n *Node) ccPluginSend(ctx context.Context, c claudeProc, id, text string) 
 		anchor.Path = n.transcriptPath(id)
 		obs := cursor.ObserveContext(ctx, anchor)
 		if obs.Seen {
-			if claude.VerifyPluginEnqueueLive(obs) {
+			if claudeowner.VerifyPluginEnqueueLive(obs) {
 				markSendQueued(ctx)
 			}
 			return true, ""

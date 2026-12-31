@@ -194,7 +194,7 @@ func (n *Node) newDesktopSession(ctx context.Context, p runtimeStartParams) (*pr
 		return s, sessionexec.DesktopCreatedError(s, desktop.NoTranscript(id), false)
 	}
 	if !plan {
-		stampDesktopStart(p, id, path)
+		desktop.StampStart(p.PermissionMode, p.Resume, id, path)
 	}
 	n.queueDesktopSettings(id, model, p.Effort)
 	if seedErr != nil { // the settings are kept even when recovery sends directly to the retained session
@@ -241,7 +241,7 @@ func (n *Node) resumeDesktopSession(ctx context.Context, p runtimeStartParams) (
 		if p.PermissionMode == proto.ModePlan {
 			n.state.ConfirmDesktopPlan(id, secgate.PlanThenOf(p.PermissionMode, p.PlanThen, proto.PermissionModes))
 		} else if path := n.transcriptPath(id); !st.DesktopImportPlan() && path != "" {
-			stampDesktopStart(p, id, path)
+			desktop.StampStart(p.PermissionMode, p.Resume, id, path)
 		}
 	}
 	n.queueDesktopSettings(id, model, p.Effort)
@@ -310,18 +310,6 @@ func (n *Node) desktopPlanReady(id string) bool {
 	return slices.ContainsFunc(n.liveClaudes(), func(c claudeProc) bool {
 		return (id == "" || id == c.SessionID) && desktop.IsApp(c.Entrypoint) && n.ccPluginPermissionsCapable(c.SessionID, c.pid)
 	})
-}
-
-// stampDesktopStart writes the mode a session is imported in into its transcript; one that cannot be written leaves the
-// app's own.
-func stampDesktopStart(p runtimeStartParams, id, path string) {
-	if err := desktop.StampMode(path, desktop.StartMode(p.PermissionMode)); err != nil {
-		how := "new"
-		if p.Resume != "" {
-			how = "resume"
-		}
-		log.Printf("%s desktop session %s: permission mode not written: %v", how, id, err)
-	}
 }
 
 // desktopStartDir is where a new session of the app runs (codexapp_new reuses it).

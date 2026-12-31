@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"time"
 
+	claudeowner "github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/peer"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/hooks"
@@ -240,7 +241,7 @@ func (n *Node) askCCPluginPermission(ctx context.Context, claude claudeProc, in 
 		if !*res.Approve {
 			return map[string]any{"behavior": "deny", "message": secgate.PlanDenyMessage(res)}, false
 		}
-		mode := n.resolvePlanApproval(sid, in.PermissionMode, ix, res, desktopEntrypoint(claude.Entrypoint))
+		mode := n.resolvePlanApproval(sid, in.PermissionMode, ix, res, claudeowner.IsDesktopEntrypoint(claude.Entrypoint))
 		return secgate.PlanAllowDecision(in.ToolInput, mode), false
 
 	case askTool:
