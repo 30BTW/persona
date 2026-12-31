@@ -102,13 +102,27 @@ func (c *Component) searchRecall(ctx context.Context, e *kb.Engine, query, kind 
 	if readCtx.Err() != nil {
 		return nil
 	}
-	bounds := extmgr.DefaultMemoryReadBounds()
-	bounds.TimeoutScope = extwire.MemoryTimeoutScopeSearch
-	bounds.MaxPages = 0
-	reads := reader.PrimaryMemorySceneReads(readCtx, bounds, params, includeAssistantOnly)
-	merged, ok := mergePrimaryRecall(readCtx, reads, false)
-	if !ok {
-		return nil
+	eligible := kind == "" && messages && CanReadProjectWorkspaces(ctx)
+	reuse := eligible && len(params.Projects) == 1
+	if eligible && !reuse && c.callerAuthority != nil {
+		if facts, err := c.callerAuthority.RetireCallerFacts(readCtx); err == nil && facts.isMain {
+			readCtx = WithOwnerMain(readCtx, nil)
+			reuse = true
+		}
+	}
+	var entries []memoryapp.Entry
+	if reuse {
+		entries = semanticMainFacts(readCtx, c.sessionPlaces, e, reader, query, personal).entries
+	} else {
+		bounds := extmgr.DefaultMemoryReadBounds()
+		bounds.TimeoutScope = extwire.MemoryTimeoutScopeSearch
+		bounds.MaxPages = 0
+		reads := reader.PrimaryMemorySceneReads(readCtx, bounds, params, includeAssistantOnly)
+		merged, ok := mergePrimaryRecall(readCtx, reads, false)
+		if !ok {
+			return nil
+		}
+		entries = merged.Entries()
 	}
 	if space == "main" {
 		space = ""
@@ -133,13 +147,12 @@ func (c *Component) searchRecall(ctx context.Context, e *kb.Engine, query, kind 
 		}
 	}
 	var out []assistantwire.KBSemanticMatch
-	for _, entry := range merged.Entries() {
+	for _, entry := range entries {
 		picked := entry.Assistant("")
-		ref := entry.SourceRef()
-		if !entry.Searchable() || (c.todoCheck && !memoryapp.TodoWhenAllows(picked.When, todoState)) || picked.OriginSpace != space && !(space == "" && picked.OriginSpace == "main") || !searchSourceMatches(ref, kind, space, messages) {
+		if !entry.Searchable() || (c.todoCheck && !memoryapp.TodoWhenAllows(picked.When, todoState)) || picked.OriginSpace != space && !(space == "" && picked.OriginSpace == "main") {
 			continue
 		}
-		if !entry.AllSources(func(src string) bool {
+		if !reuse && !entry.AllSources(func(src string) bool {
 			if guest != "" {
 				if scope, scoped := ScopeOf(ctx); scoped && scope.SkipPath(e)(src) {
 					return false
