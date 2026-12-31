@@ -20,10 +20,10 @@ import { t } from "../../i18n";
 import { getToken, setToken } from "../../lib/api";
 import { resetManagerChoice } from "../../lib/manager-choice";
 import { getState, putTodo, refreshTodos, reset, todosPushed } from "../../lib/store";
-import { taskSummaryToTodo } from "../../lib/todo-domain-wire";
+import { taskSummaryToTodo, withLinkedAgents } from "../../lib/todo-domain-wire";
 import type { TaskSummary } from "./types";
 import { HandoverDialog } from "./HandoverDialog";
-import { todoWithDetail, useTodoDetail, useTodoSearchNotes } from "./todo-reads";
+import { closedCoreDetailVersion, todoWithDetail, useTodoDetail, useTodoSearchNotes } from "./todo-reads";
 import { checklist, reportText } from "../../lib/supervision-more";
 import { todoReadsChanged } from "../../lib/todo-read-changes";
 
@@ -381,6 +381,161 @@ it("keeps the list's ask when it carries one during a background refresh", () =>
   const detailTodo: Todo = { ...full, ask: { outcome: "decide", verdict: "Pick one", asked_at: at, summary: "From the detail" } };
   const merged = todoWithDetail({ ...row, ask: listAsk }, { loading: true, data: detailTodo });
   expect(merged.ask).toEqual(listAsk);
+});
+
+describe("todoWithDetail agents and detail-only fields on Core summaries", () => {
+  const archivedAgent = { machine_id: "m1", session_id: "s-archived", linked_at: at, title: "Archived worker", source: "spawned" as const };
+  const onlineAgent = { machine_id: "m1", session_id: "s-online", linked_at: at, title: "Online worker", source: "manual" as const };
+  const newLiveAgent = { machine_id: "m2", session_id: "s-new", linked_at: "2026-12-01T08:05:00Z", title: "New worker" };
+
+  it.each([
+    { label: "detail reloading", snapshot: { loading: true } },
+    { label: "detail refresh failed", snapshot: { loading: false, error: new Error("Detail unavailable") } },
+  ])("preserves full.agents for a Core summary with agents: undefined ($label)", ({ snapshot }) => {
+    const summaryRow = coreSummary({ phase: "done", done_at: at });
+    expect(summaryRow.agents).toBeUndefined();
+    const detailTodo: Todo = { ...full, phase: "done", done_at: at, agents: [archivedAgent] };
+    const merged = todoWithDetail(summaryRow, { ...snapshot, data: detailTodo });
+    expect(merged.agents).toEqual([archivedAgent]);
+  });
+
+  it("preserves archived/unlisted full.agents when a Core summary only has partial client linkedAgents", () => {
+    const bare = coreSummary({ phase: "done", done_at: at });
+    const [projectedRow] = withLinkedAgents([bare], [{
+      machine_id: onlineAgent.machine_id,
+      session_id: onlineAgent.session_id,
+      manager: row.manager,
+      cwd: "/repo",
+      completed_todo: { id: row.id, title: row.title },
+      started_at: at,
+      title: onlineAgent.title,
+    }]);
+    expect(projectedRow.agents).toHaveLength(1);
+    const detailTodo: Todo = { ...full, phase: "done", done_at: at, agents: [archivedAgent, onlineAgent] };
+    const merged = todoWithDetail(projectedRow, { loading: true, data: detailTodo });
+    expect(merged.agents).toEqual([archivedAgent, onlineAgent]);
+
+    // A newly live session from withLinkedAgents is appended without dropping archived detail agents.
+    const [withNew] = withLinkedAgents([bare], [{
+      machine_id: newLiveAgent.machine_id,
+      session_id: newLiveAgent.session_id,
+      manager: row.manager,
+      cwd: "/repo",
+      completed_todo: { id: row.id, title: row.title },
+      started_at: newLiveAgent.linked_at,
+      title: newLiveAgent.title,
+    }]);
+    const mergedWithNew = todoWithDetail(withNew, { loading: true, data: { ...full, phase: "done", done_at: at, agents: [archivedAgent] } });
+    expect(mergedWithNew.agents?.map((a) => a.session_id)).toEqual(["s-archived", "s-new"]);
+  });
+
+  it("preserves full.agents when a newer TaskWritten write receipt overlays a Core summary without agents", () => {
+    const patchedSummary: Todo = { ...coreSummary({ phase: "done", done_at: at }), notes: "Edited note", updated_at: "2026-12-01T08:10:00Z" };
+    const detailTodo: Todo = { ...full, phase: "done", done_at: at, agents: [archivedAgent] };
+    const merged = todoWithDetail(patchedSummary, { loading: true, data: detailTodo });
+    expect(merged.agents).toEqual([archivedAgent]);
+    expect(merged.notes).toBe("Edited note");
+  });
+
+  it("honors authoritative non-summary rows that update or clear agents", () => {
+    const detailTodo: Todo = { ...full, agents: [archivedAgent] };
+    const updatedRow: Todo = { ...row, agents: [onlineAgent] };
+    const emptiedRow: Todo = { ...row, agents: [] };
+    const clearedRow: Todo = { ...row, agents: undefined };
+    expect(todoWithDetail(updatedRow, { loading: true, data: detailTodo }).agents).toEqual([onlineAgent]);
+    expect(todoWithDetail(emptiedRow, { loading: true, data: detailTodo }).agents).toEqual([]);
+    expect(todoWithDetail(clearedRow, { loading: true, data: detailTodo }).agents).toBeUndefined();
+  });
+
+  it("honors server-authoritative agents on an enriched Core card row", () => {
+    const detailTodo: Todo = { ...full, card_version: "v1", agents: [archivedAgent] };
+    const cardRow: Todo = { ...coreSummary({ phase: "working" }), card_version: "v2", agents: [] };
+    expect(todoWithDetail(cardRow, { loading: true, data: detailTodo }).agents).toEqual([]);
+  });
+
+  it("preserves detail-only fields and enriched wait metadata on a Core summary during detail reload", () => {
+    const summaryRow = coreSummary({
+      phase: "waiting",
+      wait: { kind: "dependency", reason: "Waiting on prep", blocked_by: [{ id: "dep-1" as never, title: "Prep" }] },
+    });
+    const detailTodo: Todo = {
+      ...full,
+      phase: "waiting",
+      plan_id: "plan-1",
+      start_error: "launcher missing",
+      pr_url: "https://github.com/example/demo/pull/7",
+      stage: "review",
+      stage_kind: "code",
+      stage_done: false,
+      delivery: { state: "held", reason: "waiting" } as Todo["delivery"],
+      wait: {
+        kind: "todo_handoff",
+        reason: "Waiting on prep",
+        handoff_todo_id: "dep-1" as never,
+        waiting_on: "Prep",
+        wake_condition: "Prep passes CI",
+        blocked_by: [{ id: "dep-1" as never, title: "Prep" }],
+      } as Todo["wait"],
+      primary_wait: { kind: "todo_handoff", target_kind: "todo", waiting_on: "Prep", todo_id: "dep-1" as never },
+    };
+    const merged = todoWithDetail(summaryRow, { loading: true, data: detailTodo });
+    expect(merged.plan_id).toBe("plan-1");
+    expect(merged.start_error).toBe("launcher missing");
+    expect(merged.pr_url).toBe("https://github.com/example/demo/pull/7");
+    expect(merged.stage).toBe("review");
+    expect(merged.delivery).toEqual(detailTodo.delivery);
+    expect(merged.wait).toMatchObject({ wake_condition: "Prep passes CI", blocked_by: [{ id: "dep-1", title: "Prep" }] });
+    expect(merged.primary_wait).toEqual(detailTodo.primary_wait);
+
+    // Cleared wait on Core summary must not resurrect stale wait/primary_wait, and phase movement drops stale start_error.
+    const movedRow = coreSummary({ phase: "working" });
+    const moved = todoWithDetail(movedRow, { loading: true, data: detailTodo });
+    expect(moved.wait).toBeUndefined();
+    expect(moved.primary_wait).toBeUndefined();
+    expect(moved.start_error).toBeUndefined();
+  });
+});
+
+describe("closed Core summary detail pinning", () => {
+  const reads = () => getCalls(detailURL).length;
+  function PinnedPanel({ todo }: { todo: Todo }) {
+    const read = useTodoDetail(todo.id, todo.manager, undefined, closedCoreDetailVersion(todo));
+    return <div data-pinned-notes>{read.data?.notes}{read.data?.card_version ? `:${read.data.card_version}` : ""}</div>;
+  }
+
+  it("skips broadcast detail reloads for an unchanged closed Core summary without stamping card_version, and rereads on targeted writes, revision bumps, or reopen", async () => {
+    const closedV1 = coreSummary({ phase: "done", done_at: at, updated_at: at, state_revision: 3 });
+    expect(closedCoreDetailVersion(closedV1)).toBeTruthy();
+    expect(closedCoreDetailVersion(coreSummary({ phase: "working", updated_at: at }))).toBeUndefined();
+
+    await show(<PinnedPanel todo={closedV1} />);
+    expect(reads()).toBe(1);
+    expect(host.querySelector("[data-pinned-notes]")?.textContent).toBe(fullNotes);
+
+    // Unrelated task pushes (broadcasts) do not re-fetch the unchanged closed task.
+    await act(async () => { todoReadsChanged(); });
+    await act(async () => { todoReadsChanged("detail"); });
+    expect(reads()).toBe(1);
+
+    // Targeted write on this task still refreshes immediately.
+    await act(async () => { todoReadsChanged({ id: closedV1.id, manager: closedV1.manager }); });
+    expect(reads()).toBe(2);
+
+    // Metadata/revision bump on the closed summary refreshes once.
+    const closedV2 = coreSummary({ phase: "done", done_at: at, updated_at: "2026-12-01T08:05:00Z", state_revision: 4 });
+    await show(<PinnedPanel todo={closedV2} />);
+    expect(reads()).toBe(3);
+    await act(async () => { todoReadsChanged(); });
+    expect(reads()).toBe(3);
+
+    // Reopening returns to live push following and refreshes immediately.
+    const reopened = coreSummary({ phase: "idle", updated_at: "2026-12-01T08:10:00Z", state_revision: 5 });
+    expect(closedCoreDetailVersion(reopened)).toBeUndefined();
+    await show(<PinnedPanel todo={reopened} />);
+    expect(reads()).toBe(4);
+    await act(async () => { todoReadsChanged(); });
+    expect(reads()).toBe(5);
+  });
 });
 
 it("distinguishes authoritative cleared list from older hub list lacking close_guard on detail refresh failure", () => {

@@ -194,6 +194,10 @@ export function taskSummaryToTodo(summary: TaskSummary): Todo {
  *  are never touched. A row copied with a spread keeps the same list, and stays this module's to redo. */
 const linkedAgents = new WeakSet<readonly TodoAgent[]>();
 
+/** Whether `agents` is a client-side session projection synthesized by `withLinkedAgents` rather than server truth. */
+export const isLinkedAgentsProjection = (agents: readonly TodoAgent[] | undefined): boolean =>
+  Boolean(agents && linkedAgents.has(agents));
+
 type LinkSession = Pick<Session, "machine_id" | "session_id" | "manager" | "todo" | "completed_todo" | "deleted" | "started_at" | "title" | "cwd" | "agent">;
 
 /** A linked session as the Agent of the task its own link names. */

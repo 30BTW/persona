@@ -44,7 +44,7 @@ import type { TaskGlance } from "../../lib/task-glance";
 import { rowGlance } from "../../features/tasks/glance";
 import { startFailurePlain } from "../../lib/start-failure";
 import { beingStarted, startFailureCodeLine } from "../../lib/start-retry";
-import { todoWithDetail, useTodoDetail } from "../../features/tasks/todo-reads";
+import { closedCoreDetailVersion, todoWithDetail, useTodoDetail } from "../../features/tasks/todo-reads";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { ONE_PANE, useMedia } from "../../lib/viewport";
 import { projectTasksBoardToolbar, TASKS_OPEN_DETAIL } from "../tasks/tasks-board-toolbar-placements";
@@ -84,7 +84,7 @@ function TaskOverview({ todo, glance, action, hideOrigin, verification, children
 export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string; manager?: string; agent?: TaskPanelAgent; onClose: () => void }) {
   const { ChatView } = useChatSurface();
   const listed = useTodo(todoId, manager);
-  const detail = useTodoDetail(todoId, manager ?? listed?.manager);
+  const detail = useTodoDetail(todoId, manager ?? listed?.manager, undefined, closedCoreDetailVersion(listed));
   const todo = todoWithDetail(listed, detail);
   const st = useTaskState(todo);
   const sessions = useStore((s) => s.sessions);

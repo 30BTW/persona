@@ -7,11 +7,11 @@ import { timeMs } from "../../lib/times";
 import { onTodoReadsChanged } from "../../lib/todo-read-changes";
 import type { CoreTaskWait } from "../../lib/task-wait-wire";
 import type { TodoWait } from "../../lib/todo-wait-wire";
-import type { Todo } from "../../lib/todos";
-import { taskDetailToTodoRow, taskDomainBackboneEnabled, personalItemToTodo } from "../../lib/todo-domain-wire";
+import { isClosedForHistory, type Todo, type TodoAgent } from "../../lib/todos";
+import { isLinkedAgentsProjection, taskDetailToTodoRow, taskDomainBackboneEnabled, personalItemToTodo } from "../../lib/todo-domain-wire";
 import { apiTaskTwin } from "../../lib/task-twin";
 import type { TargetTasksCapability } from "./target-capability";
-import type { TaskDetailRow } from "./types";
+import type { TaskDetailRow, TaskSummary } from "./types";
 
 type Snapshot<T> = { data?: T; error?: unknown; loading: boolean };
 type Loader<T> = (signal: AbortSignal) => Promise<T>;
@@ -25,7 +25,10 @@ type Entry<T> = {
   /** The version of the card this was last read for, and the readers that name none: with one of those, a page of the task
    *  is open and the detail follows every push; without, the cards alone show it and it follows their version (#39368). */
   version?: string;
+  /** Revision token for an unchanged closed Core summary: skips broadcast pushes without stamping `card_version`. */
+  pinnedVersion?: string;
   live: number;
+  pinned: number;
 };
 
 const subscribeAuthOwner = (listener: () => void) =>
@@ -38,11 +41,14 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
   const entries = new Map<string, Entry<T>>();
   const pending: Snapshot<T> = { loading: true };
   const idle: Snapshot<T> = { loading: false };
+  const dirty = new Set<Entry<T>>();
+  let scheduled = false;
   function publish(entry: Entry<T>, snapshot: Snapshot<T>) {
     entry.snapshot = snapshot;
     entry.listeners.forEach((listener) => listener());
   }
   function start(entry: Entry<T>) {
+    dirty.delete(entry);
     const controller = new AbortController();
     const { version } = entry;
     entry.controller?.abort();
@@ -64,12 +70,11 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
       if (!entry.listeners.size) entries.delete(key);
     }
   }
-  const dirty = new Set<Entry<T>>();
-  let scheduled = false;
   onTodoReadsChanged((change) => {
     if (change === "detail" && !refreshOnUnchangedRevision) return;
     for (const [key, entry] of entries) {
-      if ((change === undefined || change === "detail") && entry.version && entry.listeners.size && !entry.live) continue;
+      const watchVersion = entry.version ?? entry.pinnedVersion;
+      if ((change === undefined || change === "detail") && watchVersion && entry.listeners.size && !entry.live) continue;
       if (typeof change === "object" && entry.target && (entry.target.id !== change.id ||
         (change.manager && !sameManager(entry.target.manager, change.manager)))) continue;
       if (change === "reset" || !entry.listeners.size) {
@@ -101,24 +106,35 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
     dirty.clear();
     entries.clear();
   });
-  return function useRead(key: string | undefined, load: Loader<T>, id?: string, manager?: string, version?: string) {
+  return function useRead(key: string | undefined, load: Loader<T>, id?: string, manager?: string, version?: string, pinnedVersion?: string) {
     const subscribe = useCallback((listener: () => void) => {
       if (!key) return () => {};
       const existing = entries.get(key);
-      const entry: Entry<T> = existing ?? { key, load, listeners: new Set<() => void>(), snapshot: pending, target: id ? { id, manager } : undefined, version, live: 0 };
+      const entry: Entry<T> = existing ?? {
+        key, load, listeners: new Set<() => void>(), snapshot: pending,
+        target: id ? { id, manager } : undefined, version, pinnedVersion, live: 0, pinned: 0,
+      };
       entry.load = load;
       entry.listeners.add(listener);
-      if (!version) entry.live++;
+      if (!version && !pinnedVersion) entry.live++;
+      if (pinnedVersion) entry.pinned++;
       const changed = !!existing && !!version && version !== existing.version;
+      const pinnedChanged = !!existing && (
+        (!!pinnedVersion && pinnedVersion !== existing.pinnedVersion) ||
+        (!pinnedVersion && !version && entry.pinned === 0 && existing.pinnedVersion !== undefined)
+      );
       const needsRestart = !!existing && entry.snapshot === pending && !entry.controller;
       if (version) entry.version = version;
+      if (pinnedVersion) entry.pinnedVersion = pinnedVersion;
+      else if (entry.pinned === 0) entry.pinnedVersion = undefined;
       entries.delete(key);
       entries.set(key, entry);
-      if (!existing || changed || needsRestart) start(entry);
+      if (!existing || changed || pinnedChanged || needsRestart) start(entry);
       trim();
       return () => {
         entry.listeners.delete(listener);
-        if (!version) entry.live--;
+        if (!version && !pinnedVersion) entry.live--;
+        if (pinnedVersion) entry.pinned--;
         if (!entry.listeners.size && (entry.controller || entry.snapshot.data == null || entry.snapshot.error)) {
           entry.controller?.abort();
           entry.controller = undefined;
@@ -127,7 +143,7 @@ function createTodoReadCache<T>(maxEntries: number, refreshOnUnchangedRevision =
         }
         trim();
       };
-    }, [key, load, id, manager, version]);
+    }, [key, load, id, manager, version, pinnedVersion]);
     const snapshot = useCallback(() => key ? entries.get(key)?.snapshot ?? pending : idle, [key]);
     const state = useSyncExternalStore(subscribe, snapshot, snapshot);
     const retry = useCallback(() => {
@@ -224,13 +240,36 @@ export async function readLegacyTaskDetail(target: TargetTasksCapability, id: st
 
 const useDetailRead = createTodoReadCache<Todo | null>(64, true, (todo, version) => todo && version ? { ...todo, card_version: version } : todo);
 
+/** Revision token for a closed Core summary row so TaskPanel skips broadcast detail reloads while it stays unchanged. */
+export function closedCoreDetailVersion(row: Todo | undefined): string | undefined {
+  if (!row || row.core_summary !== true || !isClosedForHistory(row)) return undefined;
+  const stateRevision = (row as Todo & Pick<TaskSummary, "state_revision">).state_revision;
+  if (!row.updated_at && stateRevision === undefined) return undefined;
+  return JSON.stringify([
+    row.phase ?? "",
+    stateRevision ?? "",
+    row.updated_at ?? "",
+    row.done_at ?? "",
+    row.cancelled_at ?? "",
+    row.reopened_at ?? "",
+    row.seen_at ?? "",
+    row.title ?? "",
+    row.done_by ?? "",
+    row.done_reason ?? "",
+    row.cancelled_reason ?? "",
+    row.failed_start_superseded ?? "",
+  ]);
+}
+
 /** The API is relative to this document's hub. An unstamped link retains the hub's ownership routing. `version`: a card's
- *  own (`Todo.card_version`), which alone then says when the task is read again; a page of the task names none. */
-export function useTodoDetail(id?: string, manager?: string, version?: string) {
+ *  own (`Todo.card_version`), which alone then says when the task is read again; a page of the task names none.
+ *  `pinnedVersion`: a revision token for an unchanged closed Core summary row (skips broadcast pushes without stamping
+ *  `card_version`). */
+export function useTodoDetail(id?: string, manager?: string, version?: string, pinnedVersion?: string) {
   const owner = useTodoReadOwner();
   const fallback = useKnownDefault() || defaultManager();
   const load = useCallback((signal: AbortSignal) => id ? readTodo(id, manager, owner, signal) : Promise.resolve(null), [id, manager, owner]);
-  return useDetailRead(id ? JSON.stringify([owner, manager ?? "", manager ? "" : fallback, id]) : undefined, load, id, manager, version);
+  return useDetailRead(id ? JSON.stringify([owner, manager ?? "", manager ? "" : fallback, id]) : undefined, load, id, manager, version, pinnedVersion);
 }
 
 /** Another task as it was just read, so that a link to it opens; undefined while it is being read, when it is gone and
@@ -287,6 +326,50 @@ function mergeProjectedSupervision(row: Supervision | undefined, full: Supervisi
   };
 }
 
+function mergeDetailAgents(fullAgents: readonly TodoAgent[] | undefined, projectedAgents: readonly TodoAgent[] | undefined): TodoAgent[] | undefined {
+  if (!projectedAgents?.length) return fullAgents as TodoAgent[] | undefined;
+  if (!fullAgents?.length) return projectedAgents as TodoAgent[];
+  const seen = new Set(fullAgents.map((a) => `${a.machine_id}\0${a.session_id}`));
+  const extra = projectedAgents.filter((a) => !seen.has(`${a.machine_id}\0${a.session_id}`));
+  return extra.length ? [...fullAgents, ...extra] : (fullAgents as TodoAgent[]);
+}
+
+const SUMMARY_DETAIL_FIELDS = [
+  "plan_id", "images", "delivery", "check", "result_report",
+  "stage", "stage_kind", "stage_done", "pr_url", "pr_status", "other_prs",
+  "covered_by", "covered_by_title", "parent_title", "prerequisites",
+  "prerequisite_blockers", "after", "thread", "responsible", "spaces", "delivery_gate",
+] as const;
+
+const SUMMARY_ACTIVE_DETAIL_FIELDS = ["start_error", "orphaned"] as const;
+
+function preserveSummaryDetailFields(row: Todo, full: Todo, phaseMoved: boolean, rowIsNewer: boolean): Partial<Todo> {
+  const preserved: Partial<Todo> = {};
+  const sameWaitState = !rowIsNewer && !phaseMoved;
+  if (sameWaitState && row.wait) {
+    if (
+      full.wait
+      && row.wait.kind === full.wait.kind
+      && (!row.wait.handoff_todo_id || !full.wait.handoff_todo_id || row.wait.handoff_todo_id === full.wait.handoff_todo_id)
+    ) {
+      preserved.wait = { ...full.wait, ...row.wait };
+    }
+    if (!Object.prototype.hasOwnProperty.call(row, "primary_wait") && full.primary_wait !== undefined) {
+      preserved.primary_wait = full.primary_wait;
+    }
+  }
+  const copy = (keys: readonly (keyof Todo)[]) => {
+    for (const key of keys) {
+      if (!Object.prototype.hasOwnProperty.call(row, key) && full[key] !== undefined) {
+        (preserved as Record<string, unknown>)[key] = full[key];
+      }
+    }
+  };
+  copy(SUMMARY_DETAIL_FIELDS);
+  if (!phaseMoved) copy(SUMMARY_ACTIVE_DETAIL_FIELDS);
+  return preserved;
+}
+
 /** Keep the list's confirmed changes visible while a detail read catches up. */
 export function todoWithDetail(row: Todo, detail: Snapshot<Todo | null>): Todo;
 export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | null>): Todo | undefined;
@@ -305,6 +388,13 @@ export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | nu
   if (!detail.loading && !detail.error && !rowIsNewer && !reread && !phaseMoved) return full;
   const listCloseGuardAuthoritative = row.close_guard !== undefined || row.close_guard_known === true || row.view !== undefined;
   const preservedCloseGuard = listCloseGuardAuthoritative ? {} : { close_guard: full.close_guard };
+  const hasAgents = Object.prototype.hasOwnProperty.call(row, "agents");
+  const projectedAgents = isLinkedAgentsProjection(row.agents);
+  const bareCoreSummary = row.core_summary === true && row.notes === undefined && row.card_version === undefined;
+  const rowAgentsAuthoritative = !projectedAgents && !bareCoreSummary && (
+    row.core_summary === true ? row.agents !== undefined : hasAgents
+  );
+  const preservedAgents = rowAgentsAuthoritative ? {} : { agents: mergeDetailAgents(full.agents, row.agents) };
   // Only a Core task summary (`taskSummaryToTodo` row) structurally omits the detail-only decision fields, so it
   // inherits the detail's while a background refresh is in flight and the owner's card does not flicker away and back.
   // A row that carries the fields (detail, card or legacy) states their absence itself: a legacy `/todos?fields=list`
@@ -321,11 +411,16 @@ export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | nu
         decision_later: has("decision_later") || staleDecision ? row.decision_later : full.decision_later,
       }
     : { ask: row.ask, decision_review: row.decision_review, decision_later: row.decision_later };
-  if (row.notes !== undefined) return rowIsNewer ? row : { ...row, ...preservedCloseGuard, ...decision, supervision: full.supervision };
+  if (row.notes !== undefined) {
+    return rowIsNewer
+      ? (rowAgentsAuthoritative ? row : { ...row, ...preservedAgents })
+      : { ...row, ...preservedCloseGuard, ...preservedAgents, ...decision, supervision: full.supervision };
+  }
   const mergedSupervision = rowIsNewer || phaseMoved ? mergeProjectedSupervision(row.supervision, full.supervision) : full.supervision;
   const supervision = phaseMoved && row.phase !== "needs_you" && !row.supervision?.state && mergedSupervision?.state === "needs_user"
     ? { ...mergedSupervision, state: undefined }
     : mergedSupervision;
+  const summaryDetail = summaryOnly ? preserveSummaryDetailFields(row, full, phaseMoved, rowIsNewer) : {};
   return {
     ...row,
     manager: row.manager ?? full.manager,
@@ -333,7 +428,9 @@ export function todoWithDetail(row: Todo | undefined, detail: Snapshot<Todo | nu
     brief: full.brief ?? row.brief,
     lineage: full.lineage ?? row.lineage,
     planned_run: full.planned_run,
+    ...summaryDetail,
     ...preservedCloseGuard,
+    ...preservedAgents,
     ...decision,
     supervision,
   };
