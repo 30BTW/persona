@@ -103,3 +103,16 @@ func TestFormatOwnPendingAskUsersFiltersAndBounds(t *testing.T) {
 		t.Fatalf("summary item count = %d, want 1..%d:\n%s", len(lines)-1, ownPendingAskUserMaxItems, bounded)
 	}
 }
+
+func TestPendingAskDepth(t *testing.T) {
+	ix := proto.Interaction{ToolName: "ask_user", ID: "choice", ToolInput: []byte(`{"depth":"quick"}`), Questions: []proto.Question{{Question: "Choose a date"}}}
+	if !strings.Contains(formatOwnPendingAskLine(ix), "[depth=quick]") {
+		t.Fatal("missing depth")
+	}
+	for _, raw := range []string{`{}`, `{"depth":"unexpected"}`, `{`} {
+		ix.ToolInput = []byte(raw)
+		if Depth(ix) != "" {
+			t.Fatalf("classified %s", raw)
+		}
+	}
+}

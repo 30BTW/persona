@@ -253,3 +253,12 @@ func TestParseAskUserQuestionBody(t *testing.T) {
 		})
 	}
 }
+
+func TestAskDepth(t *testing.T) {
+	for _, depth := range []string{"quick", "deep", "other"} {
+		a, r := parseForTest(t, `{"depth":"`+depth+`","questions":[{"question":"Proceed?","options":[{"label":"Yes"},{"label":"No"}]}]}`)
+		if a.Depth != depth || (r.Len() != 0) != (depth == "other") {
+			t.Fatalf("depth %q: %v", depth, r.Err())
+		}
+	}
+}

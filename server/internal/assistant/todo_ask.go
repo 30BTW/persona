@@ -42,6 +42,7 @@ import (
 // the recommendation is taken at the deadline, "never" when it never is; responses, the fixed answers the accept route
 // takes besides an option. A decision from before #3804 has none of them.
 type todoAsk struct {
+	Depth string `json:"depth,omitempty"`
 	assistantwire.TodoDecisionAsk
 	SourceCheck assistantwire.DecisionCheck `json:"-"`
 	// Questions retains an expired ask_user card's original form, including multiple questions/selections.
@@ -135,7 +136,7 @@ func (s *Service) todoAsksInZone(ctx context.Context, loc *time.Location, ids ma
 // from diverging on responses, defaults, risk, evidence detail, or unclipped option/cost text.
 func (s *Service) projectTodoAsk(ctx context.Context, loc *time.Location, w awaitingAccept) todoAsk {
 	l, web := s.botLang(ctx), s.webBase(ctx)
-	a := todoAsk{TodoDecisionAsk: assistantwire.TodoDecisionAsk{
+	a := todoAsk{Depth: w.ask.Depth, TodoDecisionAsk: assistantwire.TodoDecisionAsk{
 		Outcome: w.ask.Outcome,
 		Verdict: clip(oneLine(verdictText(l, &w.ask, w.delivery)), decisionSummaryMaxRunes),
 		AskedAt: w.ask.AskedAt,

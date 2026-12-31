@@ -120,6 +120,7 @@ type TaskProgress struct {
 
 // TaskReview is one review: the assistant's verdict, with each criterion's evidence or gap.
 type TaskReview struct {
+	Depth       string                     `json:"depth,omitempty"`
 	Delivery    assistantwire.ManualRework `json:"rework_delivery,omitzero"`
 	DecisionKey string                     `json:"decision_key,omitempty"`
 	// WaitReading persists progress across Agent turns and manager restarts.

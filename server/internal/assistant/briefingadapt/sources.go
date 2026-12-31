@@ -107,7 +107,11 @@ func (source hostFacts) read(ctx context.Context, now time.Time, self string) fa
 		facts.Later, facts.LaterTotal = listed(rows, total, nil)
 	}
 	if source.todos != nil {
-		facts.Progress, facts.ProgressTotal = progress(source.todos.OpenProgressTodos(ctx), skip)
+		open := source.todos.OpenProgressTodos(ctx)
+		facts.Progress, facts.ProgressTotal = progress(open, skip)
+		if a := source.todos.Attention(ctx); a.Windows != nil {
+			facts.AttentionDigest = AttentionSummary(a, now.In(facts.Loc), slices.Concat(facts.Waiting, facts.Accept), open, "digest", "", RowsMax, false)
+		}
 		if self == "morning" || self == "evening" {
 			facts.DeferredSupervision = source.todos.DeferredSupervision(ctx, now)
 		}

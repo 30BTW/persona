@@ -178,6 +178,9 @@ func (w Write) TodoDetailsByID(ctx context.Context, ids []string) ([]db.TodoDeta
 
 // Require matching bindings before treating a title match as a retry.
 func CheckCreateRetry(ctx context.Context, list func(context.Context, string) ([]db.TodoBlockerRow, error), t, requested db.TodoRow, bindings *repository.CreateBindings, blockers []string) error {
+	if requested.Depth != "" && requested.Depth != t.Depth {
+		return fmt.Errorf("to-do %s already exists with a different depth; use todo_update", t.ID)
+	}
 	if requested.PartOf != "" && requested.PartOf != t.PartOf {
 		return fmt.Errorf("to-do %s already exists with a different part_of", t.ID)
 	}

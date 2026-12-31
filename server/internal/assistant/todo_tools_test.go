@@ -113,13 +113,13 @@ func TestTodoTools(t *testing.T) {
 		day := time.Now().In(loc).AddDate(0, 0, 3).Format(todobook.DayLayout)
 		remind := time.Now().In(loc).Add(2 * time.Hour).Format("2006-01-02 15:04")
 		res, err := e.tool("todo_create", map[string]any{"title": "Submit the homework", "notes": "course page link", "due": day,
-			"remind": remind, "priority": "high"})
+			"remind": remind, "priority": "high", "depth": "quick"})
 		if err != nil || !strings.HasPrefix(res, "Created: ") || !strings.Contains(res, "high priority") || !strings.Contains(res, "the whole day") {
 			t.Fatalf("create: %s %v", res, err)
 		}
 		id := idIn(t, res)
 		got, ok := e.todo(id)
-		if !ok || got.DueDate != day || got.DueAt != nil || got.RemindAt == nil || got.Priority != db.PriorityHigh ||
+		if !ok || got.DueDate != day || got.DueAt != nil || got.RemindAt == nil || got.Priority != db.PriorityHigh || got.Depth != "quick" ||
 			got.Notes != "course page link" || len(got.Agents) != 0 || got.Origin != "" {
 			t.Fatalf("stored: %+v", got)
 		}
@@ -141,7 +141,7 @@ func TestTodoTools(t *testing.T) {
 			t.Fatal(err)
 		}
 		a, b, c := strings.Index(list, idIn(t, soon)), strings.Index(list, id), strings.Index(list, idIn(t, other))
-		if a < 0 || b < 0 || c < 0 || !(a < b && b < c) || !strings.Contains(list, "notes: course page link") {
+		if a < 0 || b < 0 || c < 0 || !(a < b && b < c) || !strings.Contains(list, "notes: course page link") || !strings.Contains(list, "[depth=quick]") {
 			t.Fatalf("list, by due date: %s", list)
 		}
 		if list, _ := e.tool("todo_list", map[string]any{"due_before": time.Now().In(loc).AddDate(0, 0, 2).Format(todobook.DayLayout)}); strings.Contains(list, id) ||
@@ -153,13 +153,13 @@ func TestTodoTools(t *testing.T) {
 		}
 
 		moment := time.Now().In(loc).AddDate(0, 0, 5).Format("2006-01-02") + " 18:00"
-		if res, err := e.tool("todo_update", map[string]any{"id": id, "due": moment, "remind": "", "priority": "normal"}); err != nil ||
+		if res, err := e.tool("todo_update", map[string]any{"id": id, "due": moment, "remind": "", "priority": "normal", "depth": "deep"}); err != nil ||
 			!strings.HasPrefix(res, "Updated: ") {
 			t.Fatalf("update: %s %v", res, err)
 		}
 		got, _ = e.todo(id)
 		if got.DueAt == nil || got.DueDate != "" || got.DueAt.In(loc).Format("2006-01-02 15:04") != moment || got.RemindAt != nil ||
-			got.Priority != "" || got.Notes != "course page link" || got.Title != "Submit the homework" {
+			got.Priority != "" || got.Depth != "deep" || got.Notes != "course page link" || got.Title != "Submit the homework" {
 			t.Fatalf("updated: %+v", got)
 		}
 		if _, err := e.tool("todo_update", map[string]any{"id": id}); err == nil {
@@ -188,7 +188,7 @@ func TestTodoTools(t *testing.T) {
 			t.Fatal("still done")
 		}
 		res, err = e.tool("todo_get", map[string]any{"id": id})
-		if err != nil || !strings.Contains(res, "Submit the homework") || !strings.Contains(res, "notes:\ncourse page link") {
+		if err != nil || !strings.Contains(res, "[depth=deep]") || !strings.Contains(res, "Submit the homework") || !strings.Contains(res, "notes:\ncourse page link") {
 			t.Fatalf("get: %s %v", res, err)
 		}
 		if _, err := e.tool("todo_get", map[string]any{"id": "todo_none"}); err == nil {

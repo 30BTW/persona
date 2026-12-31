@@ -8,15 +8,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // The rows of what waits for the owner and their wait wording, shared by the briefing, the acceptance asks and the standing board (moved out of feishu_board.go, #13404).
@@ -32,13 +35,16 @@ const (
 
 // boardRow is one thing waiting for the owner.
 type boardRow struct {
-	blocking bool // an Agent (or the main conversation) is held up by it; a to-do waiting to be verified is not
-	waited   time.Duration
-	id       string // breaks a tie
-	summary  string
-	from     string
-	link     string
-	nudged   bool // the bot nudged under its card in the chat (the lark module's nudge.go, #6084)
+	depth      string
+	urgent     bool
+	linkedTodo wireids.TodoID
+	blocking   bool // an Agent (or the main conversation) is held up by it; a to-do waiting to be verified is not
+	waited     time.Duration
+	id         string // breaks a tie
+	summary    string
+	from       string
+	link       string
+	nudged     bool // the bot nudged under its card in the chat (the lark module's nudge.go, #6084)
 	// machine and session are the chat a card or a question that can wait came from, empty when it came from none; the
 	// apps open it from the brief item (briefingadapt/feed.go).
 	machine, session string
@@ -60,7 +66,7 @@ func (s *Service) boardRows(ctx context.Context, l i18n.Lang, web string, now ti
 		if ix.SessionID != "" {
 			link = sessionLink(web, ix.MachineID, ix.SessionID, s.sessionAssistantLocal(ix.MachineID, ix.SessionID))
 		}
-		rows = append(rows, boardRow{blocking: true, waited: boardWaited(now, ix.CreatedAt), id: ix.ID,
+		rows = append(rows, boardRow{depth: askround.Depth(ix), urgent: cardPushLevel(ix) == assistantwire.LevelP0, linkedTodo: wireids.TodoID(ix.TodoID), blocking: true, waited: boardWaited(now, ix.CreatedAt), id: ix.ID,
 			summary: boardSummary(l, ix), from: s.boardFrom(l, ix.MachineID, ix.SessionID, ix.SessionTitle), link: link, nudged: s.larkModule().CardNudged(ix.ID),
 			machine: ix.MachineID, session: ix.SessionID})
 	}
@@ -71,7 +77,7 @@ func (s *Service) boardRows(ctx context.Context, l i18n.Lang, web string, now ti
 			summary = i18n.T(l, "assistant-feishu_cards.board_verdict", i18n.Args{"title": clip(oneLine(a.title), 40), "verdict": verdict})
 		}
 		detail, evidence := a.verificationDetails(web, verdict)
-		rows = append(rows, boardRow{detail: detail, evidenceLink: evidence, waited: boardWaited(now, a.since), id: a.todo, summary: summary,
+		rows = append(rows, boardRow{depth: a.ask.Depth, urgent: a.ask.IsDecision() && decisionPushLevel(a.ask.WhyOwner) == assistantwire.LevelP0, linkedTodo: wireids.TodoID(a.todo), detail: detail, evidenceLink: evidence, waited: boardWaited(now, a.since), id: a.todo, summary: summary,
 			from: s.boardFrom(l, a.machine, a.session, ""), link: todoLink(web, a.todo), asked: a.since})
 	}
 	sort.SliceStable(rows, func(i, j int) bool {

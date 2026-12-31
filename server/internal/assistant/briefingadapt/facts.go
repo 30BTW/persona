@@ -143,7 +143,7 @@ func (r *Runner) Prepare(ctx context.Context, task modapi.BriefTaskInfo, now tim
 		return "", false, false
 	}
 	if r.tasks != nil {
-		if skip != nil && decision.Quiet && ctx.Err() == nil {
+		if skip != nil && decision.Quiet && f.AttentionDigest == "" && ctx.Err() == nil {
 			open, done := r.tasks.TaskBriefDigest(ctx, now, f.Loc, false)
 			if len(open) == 0 && len(done) == 0 && ctx.Err() == nil && skip() {
 				return "", true, false
@@ -245,6 +245,9 @@ func (r *Runner) ModelText(f *modapi.BriefSnapshot) string {
 		b.Accept = append(b.Accept, modapi.BriefAccept{Line: r.prompts.BoardRowPlain(f.Lang, index+1, row), Changed: f.Changed[row.ID]})
 	}
 	text := r.prompts.RenderBriefFacts(b)
+	if f.AttentionDigest != "" {
+		text += "\n" + f.AttentionDigest
+	}
 	if len(f.SourceSync) != 0 {
 		text += "\n" + incomplete(f.Lang)
 	}

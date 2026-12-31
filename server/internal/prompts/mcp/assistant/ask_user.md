@@ -1,17 +1,18 @@
-{{if .Sota}}Multiple-choice only. internal=execution; owner needs why_owner/owner_action (+prior_decision/new_context/recommend for decisions). No secrets/inferred consent. Await receipt; end turn if wait=false. Never default external/spending/personal/irreversible actions. Acceptance/visual: task_review(needs_user)+visual_evidence+todo_id.{{else}}Multiple-choice questions. internal=supervisor execution choices; unanswered grants no authority. Owner needs why_owner/owner_action (personal_unlock is in-app); non-action decisions also need prior_decision, new_context, recommend. No credentials. wait=true (default) holds (new input withdraws; queued input may release after 2m); wait=false returns now. Never default outward/spending/personal/irreversible actions. Task acceptance/visual checks: task_review(needs_user)+visual_evidence (output checks refused).{{template "shared/mcp_language" .}}{{end}}
+{{if .Sota}}Multiple-choice only. internal=execution; owner needs why_owner/owner_action (+prior_decision/new_context/recommend for decisions). No secrets/inferred consent. Await receipt; end turn if wait=false. Never default external/spending/personal/irreversible actions. Acceptance/visual: task_review(needs_user)+visual_evidence+todo_id.{{else}}Multiple-choice questions. internal=supervisor execution choices; unanswered grants no authority. Owner needs why_owner/owner_action (personal_unlock is in-app); non-action decisions also need prior_decision, new_context, recommend. No credentials. Default waits. New input withdraws. Queued input may release after 2m. Never default outward/spending/personal/irreversible actions. Task acceptance/visual checks: task_review(needs_user)+visual_evidence (output checks refused).{{template "shared/mcp_language" .}}{{end}}
 
 ```json
 {
   "type": "object",
   "required": ["questions"],
   "properties": {
+    "depth": {"type": "string", "enum": ["quick", "deep"], "description": "Owner time."},
     "todo_id": {
       "type": "string"
     },
     "decision_scope": {
       "type": "string",
       "enum": ["internal", "owner"],
-      "description": "Omitted: owner in a turn they started, else internal"
+      "description": "Owner if they started the turn, else internal"
     },
     "why_owner": {
       "type": "string",
@@ -95,7 +96,7 @@
                 },
                 "grants_execute": {
                   "type": "boolean",
-                  "description": "{{if .Sota}}true only on explicit owner choice to continue a read-only task writably; never spending/outward/irreversible{{else}}true only on explicit owner choice for read-only task writable continuation (records strict continuation-gate execute grant; spending/personal unlock/outward/irreversible still need Start/approval){{end}}"
+                  "description": "{{if .Sota}}true only on explicit owner choice to continue a read-only task writably; never spending/outward/irreversible{{else}}Explicit owner choice only: continue read-only work with writes. Spending, personal unlock, outward or irreversible actions still need Start/approval.{{end}}"
                 }
               }
             }

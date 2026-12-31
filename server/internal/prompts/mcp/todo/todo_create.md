@@ -1,4 +1,4 @@
-Record work/reminders; run via task_plan. Reuse the original to-do for the same delivery. Set part_of to the matter root for separate acceptance and after only for start prerequisites. Open title/due duplicates reuse the existing to-do. Repository bindings need IDs and revision.{{template "shared/mcp_language" .}}
+Record work or reminders. Run via task_plan. Reuse the same delivery. Open title/due matches reuse the item. For separate acceptance set part_of to the root. Use after only for prerequisites. Repository bindings need IDs and revision.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -7,13 +7,13 @@ Record work/reminders; run via task_plan. Reuse the original to-do for the same 
     "title"
   ],
   "properties": {
+    "depth": {"type": "string", "enum": ["quick", "deep"], "description": "Owner time: minutes or focused work."},
     "title": {
       "type": "string",
       "description": "One-line task in user's language."
     },
     "notes": {
-      "type": "string",
-      "description": "Details."
+      "type": "string"
     },
     "topic_message_id": {
       "type": "string",
@@ -49,15 +49,14 @@ Record work/reminders; run via task_plan. Reuse the original to-do for the same 
       "enum": [
         "human",
         "autonomous"
-      ],
-      "description": "human/autonomous."
+      ]
     },
     "direction_id": {
       "type": "string"
     },
     "conversation_id": {
       "type": "string",
-      "description": "Conversation ID or self."
+      "description": "ID or self."
     },
     "waiting_kind": {
       "type": "string",

@@ -2,6 +2,40 @@ package assistantwire
 
 import "encoding/json"
 
+// OptionalDepth preserves an omitted edit, a JSON null and an explicit string.
+type OptionalDepth struct {
+	present bool
+	value   *string
+}
+
+func (d *OptionalDepth) UnmarshalJSON(raw []byte) error {
+	var value *string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return err
+	}
+	if value != nil {
+		if err := ValidateDepth(*value); err != nil {
+			return err
+		}
+	}
+	*d = OptionalDepth{present: true, value: value}
+	return nil
+}
+
+func (d OptionalDepth) MarshalJSON() ([]byte, error) { return json.Marshal(d.value) }
+
+// Edit maps explicit null to a clear and leaves omitted fields untouched.
+func (d OptionalDepth) Edit() *string {
+	if !d.present {
+		return nil
+	}
+	var depth string
+	if d.value != nil {
+		depth = *d.value
+	}
+	return &depth
+}
+
 // TodoUpdateFields preserves presence, including explicit nulls, for todo_update.
 // The manager adds the separate outward reply receipt to these fields.
 type TodoUpdateFields struct {
@@ -13,6 +47,7 @@ type TodoUpdateFields struct {
 	Notes               json.RawMessage `json:"notes"`
 	Due                 json.RawMessage `json:"due"`
 	Remind              json.RawMessage `json:"remind"`
+	Depth               OptionalDepth   `json:"depth,omitzero"`
 	Priority            json.RawMessage `json:"priority"`
 	Project             json.RawMessage `json:"project"`
 	Audience            json.RawMessage `json:"audience"`

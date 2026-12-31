@@ -74,7 +74,7 @@ func (s *Service) questionTodo(ctx context.Context, ix proto.Interaction, notes 
 		return t, nil
 	}
 	title := clip(oneLine(questions[0]), askTitleRunes)
-	t, err := s.insertTodo(ctx, db.TodoRow{ID: id, Title: title, Notes: notes, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
+	t, err := s.insertTodo(ctx, db.TodoRow{ID: id, Depth: askround.Depth(ix), Title: title, Notes: notes, CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(),
 		LifecycleProtected: rec.Protected || rec.ProtectedBy(ix)}) // no origin: it is no task
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" { // another assistant on the store made it a moment ago

@@ -2,9 +2,11 @@ package askround
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -78,6 +80,17 @@ func formatOwnPendingAskUsers(list []AskLater, machine, session string) string {
 	return out.String()
 }
 
+// Depth reads only the optional owner effort hint from preserved ask_user input.
+func Depth(ix proto.Interaction) string {
+	var input struct {
+		Depth string `json:"depth"`
+	}
+	if ix.ToolName != "ask_user" || json.Unmarshal(ix.ToolInput, &input) != nil || assistantwire.ValidateDepth(input.Depth) != nil {
+		return ""
+	}
+	return input.Depth
+}
+
 func formatOwnPendingAskLine(ix proto.Interaction) string {
 	var qs []string
 	for _, q := range ix.Questions {
@@ -86,6 +99,9 @@ func formatOwnPendingAskLine(ix proto.Interaction) string {
 		}
 	}
 	summary := Clip(oneLine(joinQuestions(qs)), ownPendingAskQuestionMax)
+	if depth := Depth(ix); depth != "" {
+		summary += " [depth=" + depth + "]"
+	}
 	if summary == "" {
 		return "\n- " + sanitizePendingAskText(ix.ID)
 	}

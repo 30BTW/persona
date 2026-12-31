@@ -102,6 +102,7 @@ func decisionTerminal(t Todo, label string, asked time.Time) *SessionRef {
 
 // reviewDecision is what a needs_user review says of its decision, as checked (readDecisionSpec).
 type reviewDecision struct {
+	Depth                                                                                   string
 	WhyOwner, Headline, Reason, EvidenceDetail, Recommend, CostOfWaiting, CostOfWaitingFull string
 	Options                                                                                 []DecisionOption
 	OptionLeadsFull                                                                         []string

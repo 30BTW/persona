@@ -60,7 +60,7 @@ func (s *Service) newBriefing(resolve briefingadapt.Resolve) *briefingadapt.Runn
 func toBriefBoardRows(rows []boardRow) []modapi.BriefBoardRow {
 	out := make([]modapi.BriefBoardRow, len(rows))
 	for i, r := range rows {
-		out[i] = modapi.BriefBoardRow{Blocking: r.blocking, Waited: r.waited, ID: r.id, Summary: r.summary, From: r.from, Link: r.link, Nudged: r.nudged, Detail: r.detail, EvidenceLink: r.evidenceLink, Machine: r.machine, Session: r.session, Asked: r.asked}
+		out[i] = modapi.BriefBoardRow{Depth: r.depth, Urgent: r.urgent, LinkedTodo: r.linkedTodo, Blocking: r.blocking, Waited: r.waited, ID: r.id, Summary: r.summary, From: r.from, Link: r.link, Nudged: r.nudged, Detail: r.detail, EvidenceLink: r.evidenceLink, Machine: r.machine, Session: r.session, Asked: r.asked}
 	}
 	return out
 }
@@ -222,13 +222,17 @@ func (p briefTodoPort) WorkspaceConfig() modapi.WorkspaceConfigPort {
 	return schedule.NewMergeConfig(authority, store, p.s.mergeDirection)
 }
 
+func (p briefTodoPort) Attention(ctx context.Context) assistantwire.Attention {
+	return p.s.attentionNow(ctx)
+}
+
 func (p briefTodoPort) OpenProgressTodos(ctx context.Context) []modapi.BriefTodoProgress {
 	var out []modapi.BriefTodoProgress
 	lists := machineSessions{}
 	for _, t := range p.s.todosWhere(ctx, "*", func(t *Todo) bool { return t.DoneAt == nil }) {
 		st := taskState(t, p.s.taskAgentsIn(ctx, t, lists))
 		out = append(out, modapi.BriefTodoProgress{
-			ID: t.ID, Title: t.Title, Stage: t.DisplayStage(currentDelivery(t)), StageKind: t.StageKind,
+			Depth: t.Depth, ID: t.ID, Title: t.Title, Stage: t.DisplayStage(currentDelivery(t)), StageKind: t.StageKind,
 			CreatedAt: t.CreatedAt, Active: st == "working" || st == "waiting", // under way either way (#3274)
 		})
 	}

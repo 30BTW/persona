@@ -163,6 +163,7 @@ type Todo struct {
 	DueDate               string     `json:"due_date,omitempty"`
 	RemindAt              *time.Time `json:"remind_at,omitempty"`
 	RemindedAt            *time.Time `json:"reminded_at,omitempty"`
+	Depth                 string     `json:"depth,omitempty"`
 	Priority              string     `json:"priority,omitempty"`
 	OwnerRequested        bool       `json:"owner_requested,omitempty"`
 	OwnerPriorityOverride bool       `json:"owner_priority_override,omitempty"`
@@ -342,6 +343,7 @@ func (t *Todo) SetPlan(row db.TodoRow) {
 	if row.DueDate != nil {
 		t.DueDate = row.DueDate.UTC().Format(DayLayout)
 	}
+	t.Depth = row.Depth
 	t.RemindAt, t.RemindedAt, t.Priority = row.RemindAt, row.RemindedAt, row.Priority
 	t.OwnerRequested, t.OwnerPriorityOverride = row.OwnerRequested, row.OwnerPriorityOverride
 	t.Project = row.Project
@@ -371,6 +373,7 @@ func (t *Todo) KeepPlan(row *db.TodoRow) {
 	if d, err := time.Parse(DayLayout, t.DueDate); err == nil {
 		row.DueDate = &d
 	}
+	row.Depth = t.Depth
 	row.RemindAt, row.RemindedAt, row.Priority = t.RemindAt, t.RemindedAt, t.Priority
 	row.OwnerRequested, row.OwnerPriorityOverride = t.OwnerRequested, t.OwnerPriorityOverride
 	row.Project = t.Project

@@ -142,6 +142,7 @@ func (c *Component) Profile(ctx context.Context) *assistantwire.Attention {
 	if !a.Active() {
 		return nil
 	}
+	a.Windows, a.CardDepths = nil, nil
 	return &a
 }
 
@@ -225,17 +226,39 @@ func newAttention(set assistantwire.AttentionSet, by string, now time.Time, know
 // putAttention stores a, refreshes the cache, wakes Loop to end it on time, and reports the new profile to the hub.
 // Writers take their turns (Clock.write), so of two at once the later one's mode is both stored and cached.
 func (s *Component) putAttention(ctx context.Context, a assistantwire.Attention) error {
-	if s.host.Store() == nil {
-		return errAttentionStore
-	}
+	_, err := s.editAttention(ctx, a, true, a.Windows, a.CardDepths)
+	return err
+}
+
+// Serialize partial writes with mode expiry. Older clients omit windows on mode changes.
+func (s *Component) editAttention(ctx context.Context, a assistantwire.Attention, mode bool, windows *assistantwire.DigestWindows, cards *assistantwire.CardDepths) (assistantwire.Attention, error) {
 	s.clock.write.Lock()
-	err := s.storeAttention(ctx, a)
-	s.clock.write.Unlock()
-	if err != nil {
-		return err
+	current, err := s.attentionRead(ctx)
+	if err == nil {
+		if !mode {
+			a = current
+		}
+		a.CardDepths = current.CardDepths
+		if cards != nil {
+			a.CardDepths = cards
+			if len(*cards) == 0 {
+				a.CardDepths = nil
+			}
+		}
+		a.Windows = current.Windows
+		if windows != nil {
+			a.Windows = windows
+			if len(*windows) == 0 {
+				a.Windows = nil
+			}
+		}
+		err = s.storeAttention(ctx, a)
 	}
-	s.attentionChanged()
-	return nil
+	s.clock.write.Unlock()
+	if err == nil {
+		s.attentionChanged()
+	}
+	return a, err
 }
 
 // storeAttention stores a and refreshes the cache. The caller holds Clock.write.
@@ -326,7 +349,7 @@ func (s *Component) endAttention(ctx context.Context) (next time.Time, ended boo
 		return stored.Until, false, nil
 	}
 	err = s.storeAttention(ctx, assistantwire.Attention{Mode: assistantwire.AttentionNormal, SetBy: assistantwire.AttentionBySystem,
-		SetAt: now.UTC()})
+		SetAt: now.UTC(), Windows: stored.Windows, CardDepths: stored.CardDepths})
 	return time.Time{}, err == nil, err
 }
 
@@ -346,6 +369,7 @@ func attentionErr(w http.ResponseWriter, status int, code string) {
 // policy's switch and current categories.
 func writeAttention(w http.ResponseWriter, r *http.Request, a assistantwire.Attention, decay decayState) {
 	if !requestrole.Full(r) {
+		a.Windows, a.CardDepths = nil, nil
 		a.Focus = nil // which conversation the user is deep in is theirs: another client reads the mode only
 	}
 	apierr.WriteJSON(w, map[string]any{"attention": a, "modes": assistantwire.AttentionModes, "can_write": requestrole.Full(r),
@@ -362,7 +386,9 @@ func (c *Component) getAttention(w http.ResponseWriter, r *http.Request) {
 // decay leaves the mode as it is.
 type attentionSetRequest struct {
 	assistantwire.AttentionSet
-	Decay *decayUpdate `json:"decay,omitempty"`
+	CardDepths *assistantwire.CardDepths    `json:"card_depths,omitempty"`
+	Windows    *assistantwire.DigestWindows `json:"digest_windows,omitempty"`
+	Decay      *decayUpdate                 `json:"decay,omitempty"`
 }
 
 // putAttentionRoute sets the mode and, when the body carries it, the decay policy's switch: only the user, in an app
@@ -376,7 +402,7 @@ func (c *Component) putAttentionRoute(w http.ResponseWriter, r *http.Request) {
 		reqbody.WriteErr(w, err, err)
 		return
 	}
-	if set.Mode == "" && set.Decay == nil {
+	if (set.Mode == "" && set.Decay == nil && set.Windows == nil && set.CardDepths == nil) || !ValidWindows(set.Windows) || !validCardDepths(set.CardDepths) {
 		attentionErr(w, http.StatusBadRequest, "invalid")
 		return
 	}
@@ -397,8 +423,10 @@ func (c *Component) putAttentionRoute(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if set.Mode != "" {
-		if err := c.putAttention(ctx, a); err != nil {
+	if set.Mode != "" || set.Windows != nil || set.CardDepths != nil {
+		var err error
+		a, err = c.editAttention(ctx, a, set.Mode != "", set.Windows, set.CardDepths)
+		if err != nil {
 			attentionErr(w, http.StatusServiceUnavailable, "store")
 			return
 		}

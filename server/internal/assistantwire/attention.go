@@ -63,7 +63,9 @@ const (
 
 // Attention is the attention mode in force: Profile.Attention, and what GET /api/v1/assistant/attention answers.
 type Attention struct {
-	Mode string `json:"mode"`
+	CardDepths *CardDepths    `json:"card_depths,omitempty"`
+	Windows    *DigestWindows `json:"digest_windows,omitempty"`
+	Mode       string         `json:"mode"`
 	// Until is when the mode ends by itself; zero only for normal.
 	Until time.Time `json:"until,omitzero"`
 	SetBy string    `json:"set_by,omitempty"`
@@ -91,7 +93,11 @@ type AttentionSet struct {
 // limit), so a hub or a manager that missed the end never keeps a mode on.
 func (a *Attention) Effective(now time.Time) Attention {
 	if a == nil || !KnownAttentionMode(a.Mode) || a.Mode == AttentionNormal || a.Until.IsZero() || !now.Before(a.Until) {
-		return Attention{Mode: AttentionNormal}
+		normal := Attention{Mode: AttentionNormal}
+		if a != nil {
+			normal.Windows, normal.CardDepths = a.Windows, a.CardDepths
+		}
+		return normal
 	}
 	return *a
 }

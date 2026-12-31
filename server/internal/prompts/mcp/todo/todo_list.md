@@ -1,9 +1,11 @@
-List Persona to-dos (not Feishu tasks): open/failed starts by default, due first. Returns id, state, priority/project, due/remind, agents, waiting and first note line (local time). Filter by schema fields; use todo_get for details.{{template "shared/mcp_language" .}}
+Persona to-dos, not Feishu tasks. Open/failed starts by default, due first in local time. Details via todo_get.{{template "shared/mcp_language" .}}
 
 ```json
 {
   "type": "object",
   "properties": {
+    "depth": {"type": "string", "enum": ["quick", "deep"], "description": "Owner time: minutes or focused work."},
+    "view": {"type": "string", "enum": ["decisions", "digest"], "description": "Main only. Pending cards or current window. Filters: depth, limit."},
     "status": {
       "type": "string",
       "enum": [
@@ -22,8 +24,7 @@ List Persona to-dos (not Feishu tasks): open/failed starts by default, due first
       "description": "Due on/after date or datetime; excludes undated."
     },
     "overdue": {
-      "type": "boolean",
-      "description": "Open and past due."
+      "type": "boolean"
     },
     "with_agents": {
       "type": "boolean",
@@ -43,11 +44,11 @@ List Persona to-dos (not Feishu tasks): open/failed starts by default, due first
         "todo",
         "concern"
       ],
-      "description": "todo or concern (concern_report); omitted includes both."
+      "description": "Both by default."
     },
     "conversation_id": {
       "type": "string",
-      "description": "Filter by conversation ID (or self)."
+      "description": "ID or self."
     },
     "waiting_kind": {
       "type": "string",
@@ -55,8 +56,7 @@ List Persona to-dos (not Feishu tasks): open/failed starts by default, due first
         "owner_decision",
         "owner_action",
         "external"
-      ],
-      "description": "Filter by waiting kind."
+      ]
     },
     "limit": {
       "type": "integer",

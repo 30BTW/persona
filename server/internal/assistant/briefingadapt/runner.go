@@ -59,6 +59,7 @@ type taskReader interface {
 }
 
 type todoReader interface {
+	Attention(context.Context) assistantwire.Attention
 	OpenProgressTodos(context.Context) []modapi.BriefTodoProgress
 	DeferredSupervision(context.Context, time.Time) []modapi.BriefDeferredSupervision
 	TodoTitle(string) (string, bool)

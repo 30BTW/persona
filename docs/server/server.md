@@ -884,6 +884,46 @@ When explicitly turned off, non-decision pushes go out without grading while `no
 
 ### Attention modes (`assistantwire/attention.go`, `hub/push_attention.go`, #13503)
 
+**Optional effort windows for Assistant and scheduled briefings.** People with a few minutes can ask for short actions,
+or reserve decisions that need concentration for later. Use the existing push depth vocabulary on `todo_create`,
+`todo_update`, `ask_user` and a decision in `task_review`. Set `depth` to `quick` or `deep`. An empty string clears
+a to-do's classification. An omitted depth preserves the stored value on edits. Older unclassified items stay in
+ordinary lists and do not enter either scheduled group. Depth is independent of urgency, permission, `can_wait`
+and `cost_of_waiting`. It never answers a card or changes the push level.
+
+Use `todo_list` with an optional `depth` filter or `todo_get` to read a to-do. In the owner's main conversation,
+`todo_list` also accepts `view: "decisions"` for pending cards at any time or `view: "digest"` for the current
+summary. These views accept only `depth` and `limit` as filters. The digest gives a card precedence over its linked
+to-do. A card inherits an omitted depth from that to-do. To change a card's classification, use its returned
+round reference as a key in `card_depths` on the existing full-access attention endpoint. The override applies
+to summary reads for that round only. Approval evidence and the original question are immutable.
+
+For example, send this body to `PUT /api/v1/assistant/attention` and read back `attention` on GET.
+
+```json
+{
+  "digest_windows": [
+    {"start":"08:00","end":"09:00","depth":"quick"},
+    {"start":"21:30","end":"00:30","depth":"deep"}
+  ],
+  "card_depths": {"example-round":"quick"}
+}
+```
+
+Each provided collection replaces its previous value. Omit to preserve, use `[]` for windows or `{}` for card
+overrides to clear. Both default to empty. Up to 16 windows and 32 overrides fit within the existing request
+limit of 4 KiB, subject to reference length. Use local 24-hour HH:MM, inclusive start and exclusive end.
+Equal endpoints are invalid. Overlaps select the union. Fragment mode allows short actions, immersive allows
+focused work, and quiet pauses the optional summary. Expiry restores normal selection without clearing windows.
+
+Schedule the existing morning routine with facts enabled at a time inside a window, for example 08:15 local.
+Each scheduled facts run samples the window at its start and supplies up to ten matching rows to the model.
+The main conversation can read the same selection on demand. Repeated reads are snapshots and do not acknowledge
+items. A window does not create a timer or send an extra push. The ordinary board, P0 path, held decision deadlines
+and existing briefing receipts remain authoritative. The manager stores windows and overrides in the attention
+setting. The to-do needs one additive column because the relational edit and reload paths share a fixed projection.
+
+
 A mode the user sets for a while that reinterprets the push levels for every device: `normal` (the grading switch decides), `fragment` (between things: only what takes seconds to decide interrupts), `immersive` (a block of deep work) and `quiet` (sleep or rest). The manager keeps it (`assistant.attention` in its settings; `GET` / `PUT /api/v1/assistant/attention`, neither open to extension tokens, the PUT for the user only) and reports it to the hub in its profile (`assistantwire.Profile.Attention`), which the hub keeps across a restart like the rest of the profile. Every mode but `normal` has a time limit (1 minute to 24 hours) and ends by itself: the hub reads the end itself (`Attention.Effective`), and the manager stores `normal` again (`set_by: system`) and reports it (`assistant/attentionmode/attention.go` `Loop`). Writes of the mode take turns: one lock covers the store's write and the cache's refresh, and `Loop` reads the store again under it before it stores `normal`, so a mode the user sets just as the old one ends is kept, and the cache never ends on an older write than the store (#37745).
 
 | | `fragment` | `immersive` | `quiet` |

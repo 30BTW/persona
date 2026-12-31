@@ -23,8 +23,8 @@ func TestTodoAudience(t *testing.T) {
 		t.Fatalf("CreateTodo default audience: %v", err)
 	}
 	if err := d.CreateTodo(ctx, TodoRow{
-		ID:        "todo_aud_human",
-		Title:     "Research report",
+		ID:    "todo_aud_human",
+		Title: "Research report", Depth: "deep",
 		Origin:    "conv_main",
 		Audience:  AudienceHuman,
 		CreatedAt: base.Add(time.Second),
@@ -86,21 +86,21 @@ func TestTodoAudience(t *testing.T) {
 
 	// EditTodo without Audience leaves Audience untouched.
 	newTitle := "Research report v2"
-	if row, err := d.EditTodo(ctx, "todo_aud_human", TodoEdit{Title: &newTitle}, base.Add(time.Minute)); err != nil || row.Audience != AudienceHuman {
+	if row, err := d.EditTodo(ctx, "todo_aud_human", TodoEdit{Title: &newTitle}, base.Add(time.Minute)); err != nil || row.Audience != AudienceHuman || row.Depth != "deep" {
 		t.Fatalf("EditTodo title only: row=%+v err=%v", row, err)
 	}
 
 	// EditTodo updates Audience and clears with "".
-	auto := AudienceAutonomous
-	if row, err := d.EditTodo(ctx, "todo_aud_human", TodoEdit{Audience: &auto}, base.Add(2*time.Minute)); err != nil || row.Audience != AudienceAutonomous {
+	auto, quick := AudienceAutonomous, "quick"
+	if row, err := d.EditTodo(ctx, "todo_aud_human", TodoEdit{Audience: &auto, Depth: &quick}, base.Add(2*time.Minute)); err != nil || row.Audience != AudienceAutonomous || row.Depth != "quick" {
 		t.Fatalf("EditTodo to autonomous: row=%+v err=%v", row, err)
 	}
 	empty := ""
-	if row, err := d.EditTodo(ctx, "todo_aud_human", TodoEdit{Audience: &empty}, base.Add(3*time.Minute)); err != nil || row.Audience != "" {
+	if row, err := d.EditTodo(ctx, "todo_aud_human", TodoEdit{Audience: &empty, Depth: &empty}, base.Add(3*time.Minute)); err != nil || row.Audience != "" {
 		t.Fatalf("EditTodo clear audience: row=%+v err=%v", row, err)
 	}
 	got, err := d.GetTodo(ctx, "todo_aud_human")
-	if err != nil || got.Audience != "" {
+	if err != nil || got.Audience != "" || got.Depth != "" {
 		t.Fatalf("GetTodo after clear: got=%+v err=%v", got, err)
 	}
 
@@ -151,7 +151,7 @@ func TestTodoAudienceMigrationUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetTodo legacy row after upgrade: %v", err)
 	}
-	if got.Title != "Legacy item" || got.Notes != "keep me" || got.Origin != "conv_legacy" || got.Audience != "" {
+	if got.Title != "Legacy item" || got.Notes != "keep me" || got.Origin != "conv_legacy" || got.Audience != "" || got.Depth != "" {
 		t.Fatalf("legacy row after migration = %+v", got)
 	}
 }

@@ -16,13 +16,21 @@
   },
   {
     "name": "ask_user",
-    "description": "Multiple-choice questions. internal=supervisor execution choices; unanswered grants no authority. Owner needs why_owner/owner_action (personal_unlock is in-app); non-action decisions also need prior_decision, new_context, recommend. No credentials. wait=true (default) holds (new input withdraws; queued input may release after 2m); wait=false returns now. Never default outward/spending/personal/irreversible actions. Task acceptance/visual checks: task_review(needs_user)+visual_evidence (output checks refused).\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Multiple-choice questions. internal=supervisor execution choices; unanswered grants no authority. Owner needs why_owner/owner_action (personal_unlock is in-app); non-action decisions also need prior_decision, new_context, recommend. No credentials. Default waits. New input withdraws. Queued input may release after 2m. Never default outward/spending/personal/irreversible actions. Task acceptance/visual checks: task_review(needs_user)+visual_evidence (output checks refused).\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
         "questions"
       ],
       "properties": {
+        "depth": {
+          "type": "string",
+          "enum": [
+            "quick",
+            "deep"
+          ],
+          "description": "Owner time."
+        },
         "todo_id": {
           "type": "string"
         },
@@ -32,7 +40,7 @@
             "internal",
             "owner"
           ],
-          "description": "Omitted: owner in a turn they started, else internal"
+          "description": "Owner if they started the turn, else internal"
         },
         "why_owner": {
           "type": "string",
@@ -141,7 +149,7 @@
                     },
                     "grants_execute": {
                       "type": "boolean",
-                      "description": "true only on explicit owner choice for read-only task writable continuation (records strict continuation-gate execute grant; spending/personal unlock/outward/irreversible still need Start/approval)"
+                      "description": "Explicit owner choice only: continue read-only work with writes. Spending, personal unlock, outward or irreversible actions still need Start/approval."
                     }
                   }
                 }
@@ -4302,7 +4310,7 @@
   },
   {
     "name": "task_review",
-    "description": "Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-review.md 計画や提案なら、実装用の子タスクを作るか、判断カードでオーナーに確認。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Review tasks. evidence.wake_on. Rules: persona-work references/task-review.md 計画や提案なら、実装用の子タスクを作るか、判断カードでオーナーに確認。\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
@@ -4310,6 +4318,13 @@
         "verdict"
       ],
       "properties": {
+        "depth": {
+          "type": "string",
+          "enum": [
+            "quick",
+            "deep"
+          ]
+        },
         "links": {
           "type": "array",
           "maxItems": 4,
@@ -4533,14 +4548,13 @@
             "external_event",
             "date"
           ],
-          "description": "someone_else: wake_on; date: owner decision ID"
+          "description": "someone_else=wake_on, date=owner decision ID"
         },
         "until": {
           "type": "string"
         },
         "recheck_url_if_approval_required": {
-          "type": "string",
-          "description": "job URL"
+          "type": "string"
         },
         "link": {
           "type": "string"
@@ -4666,14 +4680,14 @@
           "properties": {
             "reason": {
               "type": "string",
-              "description": "why override a failed review"
+              "description": "override reason"
             }
           }
         },
         "deferred_scope": {
           "type": "string",
           "maxLength": 600,
-          "description": "accepted only; user_check Pass"
+          "description": "accepted, user_check Pass"
         },
         "follow_up_todo_id": {
           "type": "string"
@@ -4956,7 +4970,7 @@
               }
             }
           },
-          "description": "owner=card. wake_on reply=lark IDs. watch: read-only check; sole binding (no url/pr_event), match_regex=Go RE2, match=リテラル部分文字列. max_wait_s\u003e0\u003cuntil,0=4h;stall_after_s 0=90m,-1=off"
+          "description": "owner=card. wake_on=lark reply IDs. watch: read-only check alone (no url/pr_event), match_regex=Go RE2, match=リテラル部分文字列. max_wait_s\u003e0\u003cuntil,0=4h;stall_after_s 0=90m,-1=off"
         }
       }
     },
@@ -5476,10 +5490,26 @@
   },
   {
     "name": "todo_list",
-    "description": "List Persona to-dos (not Feishu tasks): open/failed starts by default, due first. Returns id, state, priority/project, due/remind, agents, waiting and first note line (local time). Filter by schema fields; use todo_get for details.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Persona to-dos, not Feishu tasks. Open/failed starts by default, due first in local time. Details via todo_get.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "properties": {
+        "depth": {
+          "type": "string",
+          "enum": [
+            "quick",
+            "deep"
+          ],
+          "description": "Owner time: minutes or focused work."
+        },
+        "view": {
+          "type": "string",
+          "enum": [
+            "decisions",
+            "digest"
+          ],
+          "description": "Main only. Pending cards or current window. Filters: depth, limit."
+        },
         "status": {
           "type": "string",
           "enum": [
@@ -5498,8 +5528,7 @@
           "description": "Due on/after date or datetime; excludes undated."
         },
         "overdue": {
-          "type": "boolean",
-          "description": "Open and past due."
+          "type": "boolean"
         },
         "with_agents": {
           "type": "boolean",
@@ -5519,11 +5548,11 @@
             "todo",
             "concern"
           ],
-          "description": "todo or concern (concern_report); omitted includes both."
+          "description": "Both by default."
         },
         "conversation_id": {
           "type": "string",
-          "description": "Filter by conversation ID (or self)."
+          "description": "ID or self."
         },
         "waiting_kind": {
           "type": "string",
@@ -5531,8 +5560,7 @@
             "owner_decision",
             "owner_action",
             "external"
-          ],
-          "description": "Filter by waiting kind."
+          ]
         },
         "limit": {
           "type": "integer",
@@ -5565,20 +5593,27 @@
   },
   {
     "name": "todo_create",
-    "description": "Record work/reminders; run via task_plan. Reuse the original to-do for the same delivery. Set part_of to the matter root for separate acceptance and after only for start prerequisites. Open title/due duplicates reuse the existing to-do. Repository bindings need IDs and revision.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Record work or reminders. Run via task_plan. Reuse the same delivery. Open title/due matches reuse the item. For separate acceptance set part_of to the root. Use after only for prerequisites. Repository bindings need IDs and revision.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [
         "title"
       ],
       "properties": {
+        "depth": {
+          "type": "string",
+          "enum": [
+            "quick",
+            "deep"
+          ],
+          "description": "Owner time: minutes or focused work."
+        },
         "title": {
           "type": "string",
           "description": "One-line task in user's language."
         },
         "notes": {
-          "type": "string",
-          "description": "Details."
+          "type": "string"
         },
         "topic_message_id": {
           "type": "string",
@@ -5614,15 +5649,14 @@
           "enum": [
             "human",
             "autonomous"
-          ],
-          "description": "human/autonomous."
+          ]
         },
         "direction_id": {
           "type": "string"
         },
         "conversation_id": {
           "type": "string",
-          "description": "Conversation ID or self."
+          "description": "ID or self."
         },
         "waiting_kind": {
           "type": "string",
@@ -5755,6 +5789,10 @@
         "id"
       ],
       "properties": {
+        "depth": {
+          "type": "string",
+          "description": "quick/deep"
+        },
         "id": {
           "type": "string"
         },
@@ -5774,8 +5812,7 @@
           "type": "string"
         },
         "due": {
-          "type": "string",
-          "description": "Date/RFC3339."
+          "type": "string"
         },
         "remind": {
           "type": "string",
@@ -5803,8 +5840,7 @@
           "type": "boolean"
         },
         "conversation_id": {
-          "type": "string",
-          "description": "ID or self."
+          "type": "string"
         },
         "waiting_kind": {
           "type": "string",

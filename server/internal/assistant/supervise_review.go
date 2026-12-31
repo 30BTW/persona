@@ -139,6 +139,7 @@ type taskReviewArgs struct {
 	// each with what it leads to) and what waiting costs.
 	WhyOwner      string             `json:"why_owner"`
 	Options       []taskReviewOption `json:"options"`
+	Depth         string             `json:"depth"`
 	CostOfWaiting string             `json:"cost_of_waiting"`
 	QuestionQuote string             `json:"question_quote"`
 	// needs_user: the decision can wait for the next daily briefing instead of a push now (#4930, decision_wait.go).
@@ -289,6 +290,13 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 			return taskReviewCall{}, policy.Required(err)
 		}
 		decision, decided = d, true
+		decision.Depth = a.Depth
+	}
+	if err := assistantwire.ValidateDepth(a.Depth); err != nil {
+		return taskReviewCall{}, err
+	}
+	if a.Depth != "" && !decided {
+		return taskReviewCall{}, errors.New("depth requires a decision")
 	}
 	recommendedHasFollowUp := decided && len(decision.OptionFollowUps) > 0 && decision.OptionFollowUps[0] != nil
 	hasParkFields := strings.TrimSpace(a.Until) != "" || strings.TrimSpace(a.WaitingOn) != "" || a.Evidence != nil
@@ -1169,6 +1177,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				r.DecisionKey = intent.Key()
 				r.WhyOwner, r.Headline, r.Reason, r.EvidenceDetail, r.Recommend = decision.WhyOwner, decision.Headline, decision.Reason, decision.EvidenceDetail, decision.Recommend
 				r.VisualEvidence = decision.VisualEvidence.Clone()
+				r.Depth = decision.Depth
 				r.Options, r.CostOfWaiting, r.CanWait = decision.Options, decision.CostOfWaiting, held
 				if parkDelayConsent {
 					r.ParkDelay = &parkDelayState{Reason: park.Reason, Until: park.Until, WaitingOn: park.WaitingOn, Evidence: park.Evidence.Clone(), Supervisor: self}

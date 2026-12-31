@@ -263,11 +263,13 @@ func (f *fakeTasks) TopicProgress(context.Context, string) []assistantwire.Conve
 }
 
 type fakeTodos struct {
+	attention assistantwire.Attention
 	open      []modapi.BriefTodoProgress
 	titles    map[string]string
 	followups []modapi.BriefPRFollowup
 }
 
+func (f *fakeTodos) Attention(context.Context) assistantwire.Attention            { return f.attention }
 func (f *fakeTodos) OpenProgressTodos(context.Context) []modapi.BriefTodoProgress { return f.open }
 func (f *fakeTodos) TodoTitle(id string) (string, bool)                           { v, ok := f.titles[id]; return v, ok }
 func (f *fakeTodos) StalePRFollowups(context.Context, time.Time, string) []modapi.BriefPRFollowup {

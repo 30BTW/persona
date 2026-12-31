@@ -547,6 +547,7 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 		// Include the to-do's own attachments before the ask is saved: risk=open and batch
 		// exclusion apply even while the decision is held for a briefing or the bot is off.
 		s.prepareDecisionTodoImages(t, &a)
+		a.Depth = in.Decision.Depth
 		a.CostOfWaiting, a.CostOfWaitingFull = in.Decision.CostOfWaiting, in.Decision.CostOfWaitingFull
 		a.From, a.Stands = s.decisionBackground(ctx, t) // the hub's, not the model's: where it came from, where it stands
 		a.ForBriefing, a.Check = in.ForBriefing, in.Check

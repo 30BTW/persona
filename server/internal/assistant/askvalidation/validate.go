@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -26,6 +27,9 @@ func Parse(args json.RawMessage, now time.Time) (Call, DeadlineArgs, Deadline, *
 		return a, DeadlineArgs{}, Deadline{}, r
 	}
 
+	if err := assistantwire.ValidateDepth(a.Depth); err != nil {
+		r.Add(err)
+	}
 	if len(a.Questions) == 0 {
 		r.AddText("questions are required")
 	}

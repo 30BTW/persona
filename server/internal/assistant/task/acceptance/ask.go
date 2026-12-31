@@ -46,6 +46,7 @@ type (
 // Ask is a task's round, as stored: a "Please verify" of deployed work, a conclusion, or a decision. The book gives out
 // copies; only its operations change the round itself.
 type Ask struct {
+	Depth string `json:"depth,omitempty"`
 	// prepared is the complete conclusion behind an in-flight claim. Saves keep it instead of the empty claim,
 	// while this process still excludes the claim from retries and duplicate initial posts.
 	prepared  *Ask

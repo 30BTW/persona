@@ -7,6 +7,10 @@
       "id"
     ],
     "properties": {
+      "depth": {
+        "type": "string",
+        "description": "quick/deep"
+      },
       "id": {
         "type": "string"
       },
@@ -26,8 +30,7 @@
         "type": "string"
       },
       "due": {
-        "type": "string",
-        "description": "Date/RFC3339."
+        "type": "string"
       },
       "remind": {
         "type": "string",
@@ -55,8 +58,7 @@
         "type": "boolean"
       },
       "conversation_id": {
-        "type": "string",
-        "description": "ID or self."
+        "type": "string"
       },
       "waiting_kind": {
         "type": "string",
