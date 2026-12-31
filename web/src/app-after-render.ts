@@ -35,7 +35,7 @@ whenStartupSidebar(startBrowserTimezoneSync);
 startWhatsNew();
 // The rare parts the page draws (views/after-paint.tsx), so they draw at once when their moment comes. With Data Saver
 // on, as for every other prefetch (lib/lazy-page.ts preloadPages), they load when drawn, but for the load-error notice,
-// which is drawn when a fetch of its own would likely fail too.
+// which is drawn when a fetch of its own would likely fail too, and what closes the chats of a blocked bot.
 void preloadAfterPaint(dataSaverEnabled() ? "notice" : undefined).catch(() => {});
 void preloadConnectionDetails().catch(() => {});
 // Start owner-scoped UI placement usage counting off the first screen (#40301).

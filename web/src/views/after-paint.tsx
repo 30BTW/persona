@@ -141,12 +141,15 @@ export function ItemsLoadErrorHint(props: HintProps) {
 /** Whether the notice and its hint are in, so that drawing one needs no fetch. */
 export const loadErrorReady = () => LazyNotice.ready() && LazyHint.ready();
 
+/** What works out which bots are kept to Orca (lib/bot-shut.ts). Nothing draws it, so nothing else would ever ask for it. */
+const botBlocked = { preload: () => import("../lib/bot-blocked") };
+
 /** Loads every part above now, once; a failed load is asked again once the browser is back online, or when a part is
  *  drawn. `only: "notice"`: just the load-error notice, its hint and the dropped-socket pill, which app-after-render.ts
  *  asks for with Data Saver on too: they are drawn when the network or the server is failing, when their own fetch
- *  would likely fail as well. */
+ *  would likely fail as well. And what closes the chats of a blocked bot, which is no convenience to save. */
 export function preloadAfterPaint(only?: "notice"): Promise<unknown> {
-  const parts = only === "notice" ? [LazyNotice, LazyHint] : [SplitDropZones, LazyNotice, LazyHint, NavHistoryMenu, LazyNavHistoryTooltip, LazyEngineSwitchDivider, LazyCardReplyNote, { preload: turnErrorHelp.load }, { preload: () => import("../lib/bot-blocked") }];
+  const parts = only === "notice" ? [LazyNotice, LazyHint, botBlocked] : [SplitDropZones, LazyNotice, LazyHint, NavHistoryMenu, LazyNavHistoryTooltip, LazyEngineSwitchDivider, LazyCardReplyNote, { preload: turnErrorHelp.load }, botBlocked];
   const all = Promise.all(parts.map((part) => part.preload()));
   all.catch(() => window.addEventListener("online", () => void preloadAfterPaint(only).catch(() => {}), { once: true }));
   return all;

@@ -362,3 +362,101 @@ test("a message nobody could account for goes when the computer says later that 
   await expect(notice(page).locator("[data-bot-kept] li")).toHaveCount(0);
   expect(posts).toBe(1);
 });
+
+// As the server does it: the bot's row is on no page of the list that was loaded and no card waits. The open subscription goes
+// quiet, the chat's own row is read again while it still stands in the index, without the mark, and nothing is refused. What
+// says it is the row in the list's next change, which this page shows nowhere.
+const PANES = JSON.stringify({ layout: { kind: "split", id: "r", direction: "horizontal", sizes: [50, 50], children: [{ id: "p1", kind: "pane", target: { mid: "studio", sid: "home" } }, { id: "p2", kind: "pane", target: { mid: "attic", sid: "home" } }] }, focusedPaneId: "p1", activePreset: "cols-2" });
+for (const [where, viewport] of [["a page", SIZES[0][1]], ["a phone", SIZES[1][1]], ["a split view", { width: 1500, height: 860 }]] as const) {
+  test(`a bot on no loaded page of the list closes its chat on ${where}, and only the mark does`, async ({ openApp, page }) => {
+    const h = hub();
+    h.state.cards = [];
+    const [studio, attic] = h.state.rows as [Json, Json];
+    const idle = { status: "idle", needsYou: 0, openItems: 0, ask: undefined, waiting: [] };
+    let target: Json = { ...studio, rankTimeMs: NOW - 9_000_000, bot: { ...(studio.bot as Json), ...idle } }, delta: { sessions: Json[]; remove: string[] } = { sessions: [], remove: [] }, revision = 1;
+    const listed = Array.from({ length: 60 }, (_, i) => ({ ...attic, id: `bot_n${i}:endpoint`, source: `bot_n${i}`, title: `Bot ${i}`, rankTimeMs: NOW - i * 1000, bot: { ...(attic.bot as Json), botId: `n${i}`, sessionId: `n${i}` } }));
+    const read: string[] = [];
+    const api: typeof h.options.api = (request) => {
+      const q = new URLSearchParams((request as { search?: string }).search);
+      if (request.path.startsWith("/agents/sessions") || /^\/sessions\/studio\//.test(request.path)) read.push(request.path + ((request as { search?: string }).search ?? ""));
+      if (request.path === "/agents/sessions") {
+        if (q.has("counts")) return { body: { total: 62, revision: `r${revision}`, machine: {}, project: {}, state: {}, group: {} } };
+        const from = Number(q.get("cursor") ?? 0), all = [...listed, attic, target];
+        return { body: { ...(q.has("since") ? { ...(q.get("since") === `r${revision}` ? { sessions: [], remove: [] } : delta), has_more: false } : { sessions: all.slice(from, from + 50), remove: [], has_more: from === 0, ...(from === 0 && { next_cursor: "50" }) }), added: [], total: 62, revision: `r${revision}` } };
+      }
+      if (request.path === "/sessions" && q.has("counts")) return { body: { total: 3, revision: `s${revision}`, machine: {}, project: {}, state: {}, group: {} } };
+      if (request.path === "/sessions") {
+        const rows = q.has("session_id") ? h.state.chats.filter((c) => c.machine_id === q.get("machine_id") && c.session_id === q.get("session_id")) : q.has("since") ? [] : h.state.chats;
+        return { body: { sessions: rows, remove: [], added: [], has_more: false, total: 3, revision: `s${revision}` } };
+      }
+      return h.options.api(request);
+    };
+    await openApp({ ...h.options, api, viewport, path: "/inbox", features: ["sessions_list", "sessions_lookup", "sessions_list_changes"], storage: { "persona.splitStage.v1": PANES } });
+    await page.goto(new URL(where === "a split view" ? "/split" : "/s/studio/home", page.url()).href);
+    const words = page.locator("[data-answer]").filter({ hasText: SAID }), shown = where === "a split view" ? 2 : 1;
+    await expect(words).toHaveCount(shown);
+    expect(read.some((r) => r.includes("cursor="))).toBe(false); // the first page alone
+    const change = async (next: typeof delta) => {
+      delta = next;
+      revision++;
+      await page.clock.setFixedTime(new Date(NOW + revision * 5_000)); // a list reads once in two seconds at most
+      h.state.send!({ type: "sessions_list", revision: `s${revision}`, since: `s${revision - 1}`, changed: [["studio", "home"]] });
+      h.state.send!({ type: "agents", session_ids: ["bot_studio:endpoint"] });
+      await expect.poll(() => read.filter((r) => r.includes(`since=r${revision - 1}`)).length).toBeGreaterThan(0);
+      await page.waitForTimeout(400);
+    };
+    // the row changed and has less in it, as of a computer that is away; then the list has no such row at all
+    await change({ sessions: [{ ...target, canSend: false, bot: { ...(target.bot as Json), status: "unavailable", sessionId: undefined, chatsAvailable: undefined } }], remove: [] });
+    await change({ sessions: [], remove: ["bot_studio:endpoint"] });
+    await expect(notice(page)).toHaveCount(0);
+    await expect(words).toHaveCount(shown);
+    target = { ...target, canSend: false, bot: { ...(target.bot as Json), sessionId: undefined, chatsAvailable: undefined, blocked: true } };
+    read.length = 0;
+    await change({ sessions: [target], remove: [] });
+    await expect(notice(page)).toContainText(TITLE);
+    await expect(words).toHaveCount(shown - 1); // the bot of the same id on the other computer keeps its pane
+    if (where === "a split view") await expect(page.locator("textarea[data-composer-input]")).toHaveCount(1);
+    await page.waitForTimeout(600);
+    expect(read.filter((r) => r.includes("/messages") || r.includes("cursor=") || /\/chats|\/info/.test(r))).toEqual([]); // neither the chat nor the rest of the list is read for it
+  });
+}
+
+test("with Data Saver on an open chat closes, stays closed over a reload and opens again all the same", async ({ openApp, page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true, addEventListener() {}, removeEventListener() {} } }));
+  const h = hub();
+  await openApp({ ...h.options, viewport: SIZES[0][1], path: "/s/studio/side" });
+  await expect(main(page).getByText(SAID)).toBeVisible();
+  h.block();
+  h.state.refuse = undefined;
+  h.tell();
+  await expect(notice(page)).toContainText(TITLE);
+  await page.reload();
+  await expect(notice(page)).toContainText(TITLE);
+  h.lift();
+  h.back();
+  h.state.cards = [];
+  h.state.send!({ type: "agents", session_ids: ["bot_studio:endpoint"] });
+  h.push();
+  await expect(main(page).getByText(SAID)).toBeVisible();
+});
+
+test("a chat closed by its card or a refusal alone reads nothing by itself", async ({ openApp, page }) => {
+  refusals(page);
+  const h = hub();
+  const others = h.state.rows.slice(1); // no list has a row for it
+  h.state.rows = others;
+  await openApp({ ...h.options, viewport: SIZES[0][1], path: "/s/studio/side" });
+  await expect(main(page).getByText(SAID)).toBeVisible();
+  await page.waitForTimeout(2500);
+  h.block();
+  h.state.rows = others;
+  const read: string[] = [];
+  page.on("request", (r) => { const { pathname, search } = new URL(r.url()); if (/\/agents\/sessions|\/sessions(\/studio|\?|$)/.test(pathname + search)) read.push(pathname + search); });
+  h.state.send!({ type: "interaction", interaction: h.state.cards[0] });
+  await expect(notice(page)).toContainText(TITLE);
+  await page.waitForTimeout(1200);
+  expect(read).toEqual([]);
+  await notice(page).getByRole("button", { name: "Try again" }).click(); // only when asked to
+  await expect.poll(() => read.length).toBeGreaterThan(0);
+  await expect(notice(page)).toContainText(TITLE);
+});

@@ -298,7 +298,11 @@ let pageCounts = false;
 /** Set from hello: whether this hub reads a personal page's counts with it (`with_counts`, #6496), one request per
  *  refresh instead of two. A filtered personal list follows (PagedSessionList). */
 export function setPersonalPageCounts(on: boolean) { pageCounts = on; }
-export const personalSessions = new SessionList<AgentSession>("/agents/sessions", (s) => s.id, personalOrder, undefined, undefined, { pageCounts: () => pageCounts });
+export const personalSessions = new SessionList<AgentSession>("/agents/sessions", (s) => s.id, personalOrder, undefined, undefined, {
+  pageCounts: () => pageCounts,
+  // a changed row can be on no page that was loaded: a bot that is blocked says so there too (lib/bot-blocked.ts)
+  onDelta: (rows) => botNews({ rows }),
+});
 export function setAgentListMode(enabled: boolean) {
   bounded = enabled;
 }

@@ -1,7 +1,7 @@
 // What stands in place of a bot's chat, or of its own page, while its owner keeps the bot to Orca (lib/bot-blocked.ts):
 // what to do in one line, and what was typed or left unsent here, to copy. Nothing is read, sent or opened from it. The
 // view it replaces is gone with its subscription, dialogs and box, and comes back when the hub says the bot is open.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { agentPath } from "../../lib/agent-more";
 import { personalAgentDraftKey, refreshAgentSessions, useAgentRows, type AgentSession, type Outgoing } from "../../lib/agents";
@@ -46,8 +46,7 @@ const NOTHING: readonly Outgoing[] = [];
  *  (`out`). */
 export function BlockedBot({ mid = "", sid = "", row = "", out = NOTHING }: { mid?: string; sid?: string; row?: string; out?: readonly Outgoing[] }) {
   const kept = useKept(mid, sid, row, out);
-  // once its bot is open again a chat only waits for its row
-  const openAgain = useShut(() => { const bot = shut.get(`${mid}/${sid}`); return Boolean(bot) && !bots.has(bot!); });
+  const blocked = useShut(() => bots.has(shut.get(`${mid}/${sid}`) ?? "")), was = useRef(blocked);
   const [busy, setBusy] = useState(false);
   // the bot's rows say whether it is open, the chat's own row whether the chat is: reading them asks for nothing in it
   const retry = useCallback(async () => {
@@ -63,7 +62,11 @@ export function BlockedBot({ mid = "", sid = "", row = "", out = NOTHING }: { mi
       setBusy(false);
     }
   }, [mid, sid, row]);
-  useEffect(() => { if (openAgain) void retry(); }, [openAgain, retry]);
+  // once its bot is open again a chat only waits for its row; of a bot that no row called blocked, nothing says that
+  useEffect(() => {
+    if (was.current && !blocked) void retry();
+    was.current = blocked;
+  }, [blocked, retry]);
   return (
     <div data-bot-blocked className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-6">
       <div role="status" className="flex flex-1 flex-col justify-center py-6">
