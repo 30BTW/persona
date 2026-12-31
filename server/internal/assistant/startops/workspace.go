@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/db/workspace"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -50,6 +51,10 @@ type workspaceAuthority interface {
 }
 
 type WorkspaceTurns struct {
+	segment   func(context.Context, assistantwire.SessionRef, string, map[string]any) (json.RawMessage, error)
+	directory func(context.Context, string, string) (string, error)
+	message   func(context.Context, assistantwire.SendParams) (map[string]any, error)
+	changed   func()
 	authority workspaceAuthority
 	track     func(context.Context, string) (connector.SpaceBinding, bool)
 	store     WorkspaceStore
@@ -63,32 +68,38 @@ func NewWorkspaceTurns(store WorkspaceStore, defaults func(context.Context) (str
 	return WorkspaceTurns{store: store, defaults: defaults, launchers: launchers, newID: newID, wake: wake}
 }
 
-func (turns WorkspaceTurns) checkStart(ctx context.Context, machine, name string) error {
+func (turns WorkspaceTurns) checkStart(ctx context.Context, machine, name string) (workspace.StartMode, error) {
 	if machine == "" {
-		return workspaceStartRefusal{extwire.StartNoDevice}
+		return "", workspaceStartRefusal{extwire.StartNoDevice}
 	}
 	launchers, err := turns.launchers(ctx, machine)
 	// A list read relayed over the bus can still carry the device's error code.
 	remote, _ := errors.AsType[*rpc.Error](err)
 	switch {
+	case errors.Is(err, assistantwire.ErrNoDevice), remote != nil && remote.Code == devicewire.CodeNoDevice:
+		return "", workspaceStartRefusal{extwire.StartNoDevice}
 	case errors.Is(err, apierr.ErrReconnecting), remote != nil && remote.Code == devicewire.CodeNodeReconnecting: // ErrReconnecting also matches ErrOffline.
-		return workspaceStartRefusal{extwire.StartNodeReconnecting}
+		return "", workspaceStartRefusal{extwire.StartNodeReconnecting}
 	case errors.Is(err, apierr.ErrOffline), remote != nil && remote.Code == devicewire.CodeMachineOffline:
-		return workspaceStartRefusal{extwire.StartMachineOffline}
+		return "", workspaceStartRefusal{extwire.StartMachineOffline}
 	case err != nil || name == "":
-		return workspaceStartRefusal{extwire.StartLauncherUnavailable}
+		return "", workspaceStartRefusal{extwire.StartLauncherUnavailable}
 	}
 	for _, launcher := range launchers {
 		if launcher.Name != name {
 			continue
 		}
-		if !proto.IsExternalLauncher(name) && !launcher.Assistant && cmp.Or(launcher.AgentType, launcher.Agent, launcher.Name) == "claude" &&
-			(launcher.Source == "" || launcher.Source == "zshrc" || launcher.Source == "path" || launcher.Source == "persona") {
-			return nil
+		agent := cmp.Or(launcher.AgentType, launcher.Agent, launcher.Name)
+		if name == "agy" && agent == "agy" && turns.supportsEmpty(ctx, machine) {
+			return workspace.EmptyPrepare, nil
 		}
-		return workspaceStartRefusal{extwire.StartLauncherUnsupported}
+		if name != "agy" && name != "codex" && !proto.IsExternalLauncher(name) && !launcher.Assistant && agent == "claude" &&
+			(launcher.Source == "" || launcher.Source == "zshrc" || launcher.Source == "path" || launcher.Source == "persona") {
+			return workspace.StableID, nil
+		}
+		return "", workspaceStartRefusal{extwire.StartLauncherUnsupported}
 	}
-	return workspaceStartRefusal{extwire.StartLauncherUnavailable}
+	return "", workspaceStartRefusal{extwire.StartLauncherUnavailable}
 }
 
 // CheckStart checks whether the current Assistant selection can start a new workspace discussion.
@@ -97,7 +108,8 @@ func (turns WorkspaceTurns) CheckStart(ctx context.Context) error {
 		return ErrWorkspaceStartUnavailable
 	}
 	machine, launcher := turns.defaults(ctx)
-	return turns.checkStart(ctx, machine, launcher)
+	_, err := turns.checkStart(ctx, machine, launcher)
+	return err
 }
 
 func (turns WorkspaceTurns) Admit(ctx context.Context, scope db.ExtensionTurnScope, device, id, text string) (*db.AssistantTurn, error) {
@@ -118,7 +130,7 @@ func (turns WorkspaceTurns) Admit(ctx context.Context, scope db.ExtensionTurnSco
 	row, err := turns.store.AssistantTurn(ctx, turn.ID)
 	if err == nil && row == nil {
 		machine, launcher := turns.defaults(ctx)
-		startErr := turns.checkStart(ctx, machine, launcher)
+		mode, startErr := turns.checkStart(ctx, machine, launcher)
 		if scope.Policy != nil {
 			if _, err := turns.verify(ctx, &db.ExtensionConversationBinding{ExtensionConversationKey: scope.Key, Policy: scope.Policy}); err != nil {
 				return nil, err
@@ -129,6 +141,10 @@ func (turns WorkspaceTurns) Admit(ctx context.Context, scope db.ExtensionTurnSco
 		}
 		input.Root = assistantwire.SessionRef{MachineID: machine, SessionID: turns.newID()}
 		input.Launcher = launcher
+		scope.Mode = mode
+		if mode == workspace.EmptyPrepare {
+			input.Empty = &workspace.Preparation{Mode: mode, Storage: scope.StorageID, Updated: scope.UpdatedAt}
+		}
 		turn.Input, err = marshalWorkspace(input, i18n.From(ctx))
 		if err != nil {
 			return nil, err
@@ -146,30 +162,47 @@ func (turns WorkspaceTurns) Admit(ctx context.Context, scope db.ExtensionTurnSco
 }
 
 func (turns WorkspaceTurns) Prepare(ctx context.Context, input db.ExtensionTurnInput, id string) (assistantwire.StartParams, error) {
-	if turns.store == nil {
-		return assistantwire.StartParams{}, ErrWorkspaceStartUnavailable
-	}
-	startErr := turns.checkStart(ctx, input.Root.MachineID, input.Launcher)
-	row, err := turns.store.ExtensionConversationBinding(ctx, input.Key)
-	if err != nil {
-		return assistantwire.StartParams{}, err
-	}
-	if row == nil || row.Status != "active" || row.Archived || row.Conversation != input.Root {
+	if input.Empty != nil {
 		return assistantwire.StartParams{}, db.ErrExtensionBindingConflict
 	}
-	if row.ExtensionConversationKey != input.Key || (row.Policy == nil) != (input.Policy == nil) ||
-		row.Policy != nil && (input.Revision <= 0 || row.Revision != input.Revision || *row.Policy != *input.Policy) {
-		return assistantwire.StartParams{}, db.ErrExtensionBindingConflict
-	}
-	space, err := turns.verify(ctx, row)
+	space, err := turns.authorize(ctx, input)
 	if err != nil {
 		return assistantwire.StartParams{}, err
-	}
-	if startErr != nil {
-		return assistantwire.StartParams{}, startErr
 	}
 	return assistantwire.StartParams{Space: space, Text: input.Text, Launcher: input.Launcher, RequireLauncher: true,
 		MachineID: input.Root.MachineID, NewSessionID: input.Root.SessionID, ClientMsgID: id}, nil
+}
+
+func (turns WorkspaceTurns) authorize(ctx context.Context, input db.ExtensionTurnInput) (string, error) {
+	if turns.store == nil {
+		return "", ErrWorkspaceStartUnavailable
+	}
+	mode, startErr := turns.checkStart(ctx, input.Root.MachineID, input.Launcher)
+	if startErr == nil && (mode == workspace.EmptyPrepare) != (input.Empty != nil) {
+		return "", workspaceStartRefusal{extwire.StartLauncherUnsupported}
+	}
+	row, err := turns.store.ExtensionConversationBinding(ctx, input.Key)
+	if err != nil {
+		return "", err
+	}
+	if row == nil || row.Status != "active" || row.Archived || row.Conversation != input.Root {
+		return "", db.ErrExtensionBindingConflict
+	}
+	if input.Empty != nil && (turns.authority == nil || row.Revision != input.Revision) {
+		return "", db.ErrExtensionBindingConflict
+	}
+	if row.ExtensionConversationKey != input.Key || (row.Policy == nil) != (input.Policy == nil) ||
+		row.Policy != nil && (input.Revision <= 0 || row.Revision != input.Revision || *row.Policy != *input.Policy) {
+		return "", db.ErrExtensionBindingConflict
+	}
+	space, err := turns.verify(ctx, row)
+	if err != nil {
+		return "", err
+	}
+	if startErr != nil {
+		return "", startErr
+	}
+	return space, nil
 }
 
 // WithAuthority connects the worker to the same live manager and track
@@ -232,6 +265,12 @@ func (turns WorkspaceTurns) CheckFollowup(ctx context.Context, machine, session 
 // A rollback runner recognizes only workspace, start and handoff. It must
 // see none of those fields for protected work, even before the first claim.
 func marshalWorkspace(input db.ExtensionTurnInput, lang i18n.Lang) (json.RawMessage, error) {
+	if input.Empty != nil {
+		return json.Marshal(struct {
+			Empty db.ExtensionTurnInput `json:"empty_workspace"`
+			Lang  i18n.Lang             `json:"lang,omitempty"`
+		}{input, lang})
+	}
 	if input.Policy != nil {
 		return json.Marshal(struct {
 			Protected db.ExtensionTurnInput `json:"protected_workspace"`
@@ -245,8 +284,11 @@ func marshalWorkspace(input db.ExtensionTurnInput, lang i18n.Lang) (json.RawMess
 }
 
 func DecodeWorkspace(ordinary, protected *db.ExtensionTurnInput, other bool) (*db.ExtensionTurnInput, error) {
+	if ordinary != nil && ordinary.Empty != nil || protected != nil && protected.Empty != nil {
+		return nil, db.ErrExtensionBindingConflict
+	}
 	if protected == nil {
-		if ordinary != nil && (ordinary.Policy != nil || ordinary.Revision != 0) {
+		if ordinary != nil && (ordinary.Policy != nil || ordinary.Revision != 0 || other) {
 			return nil, db.ErrExtensionBindingConflict
 		}
 		return ordinary, nil
@@ -255,6 +297,17 @@ func DecodeWorkspace(ordinary, protected *db.ExtensionTurnInput, other bool) (*d
 		return nil, db.ErrExtensionBindingConflict
 	}
 	return protected, nil
+}
+
+func DecodeTurn(ordinary, protected, empty *db.ExtensionTurnInput, other bool) (*db.ExtensionTurnInput, error) {
+	if empty == nil {
+		return DecodeWorkspace(ordinary, protected, other)
+	}
+	p := empty.Empty
+	if other || ordinary != nil || protected != nil || empty.Revision <= 0 || empty.Launcher != "agy" || p == nil || p.Mode != workspace.EmptyPrepare || p.Sending && p.Physical == "" || p.Physical != "" && (!p.Preparing || !workspace.ValidPhysical(p.Physical)) {
+		return nil, db.ErrExtensionBindingConflict
+	}
+	return empty, nil
 }
 
 func WorkspaceErrorMachine(handoff *assistantwire.QueuedHandoff, workspace *db.ExtensionTurnInput, startMain bool, startMachine, mainMachine, defaultMachine string) string {

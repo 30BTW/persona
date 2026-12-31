@@ -146,19 +146,22 @@ func WriteTurnJSON(w http.ResponseWriter, status int, reply any) {
 // TurnReceiptTarget reads only the existing destination. Polling a receipt should
 // not decode the prompt or images, or invent an ID for a new conversation.
 func TurnReceiptTarget(row *db.AssistantTurn) *assistantwire.SessionRef {
+	type destination struct {
+		Root assistantwire.SessionRef `json:"root"`
+	}
 	var input struct {
-		Workspace *struct {
-			Root assistantwire.SessionRef `json:"root"`
-		} `json:"workspace"`
-		Protected *struct {
-			Root assistantwire.SessionRef `json:"root"`
-		} `json:"protected_workspace"`
-		Handoff *struct {
+		Workspace *destination `json:"workspace"`
+		Protected *destination `json:"protected_workspace"`
+		Empty     *destination `json:"empty_workspace"`
+		Handoff   *struct {
 			Session *assistantwire.SessionRef `json:"session"`
 		} `json:"handoff"`
 	}
 	if len(row.Input) == 0 || json.Unmarshal(row.Input, &input) != nil {
 		return nil
+	}
+	if input.Empty != nil {
+		return &input.Empty.Root
 	}
 	if input.Protected != nil {
 		return &input.Protected.Root
@@ -186,6 +189,14 @@ func TurnTargetMachine(handoffMain, startMain bool, handoffSessionMachine, works
 
 // TurnErrorBody keeps local validation copy and node failure details in a stored receipt.
 func TurnErrorBody(lang i18n.Lang, machine string, explicitStatus int, err error) map[string]any {
+	body := turnErrorBody(lang, machine, explicitStatus, err)
+	if reason := WorkspaceStartReason(err); reason.Valid() {
+		body["start_unavailable_reason"] = reason
+	}
+	return body
+}
+
+func turnErrorBody(lang i18n.Lang, machine string, explicitStatus int, err error) map[string]any {
 	if explicitStatus > 0 {
 		return apierr.CallStatusBodyFor(lang, machine, explicitStatus, err)
 	}

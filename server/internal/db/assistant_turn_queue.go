@@ -79,7 +79,7 @@ func (d *DB) SettleAssistantTurn(ctx context.Context, t AssistantTurn, state str
 // input, while a saved result can safely resume its bookkeeping.
 func (d *DB) RecoverAssistantTurns(ctx context.Context, stale, expired time.Time) error {
 	_, err := d.pool.Exec(ctx, `WITH recovered AS (
-		UPDATE assistant_turn_queue SET state = CASE WHEN result IS NULL THEN 'unknown' ELSE 'recording' END, updated_at = now()
+		UPDATE assistant_turn_queue SET state = CASE WHEN input ? 'empty_workspace' AND result IS NULL THEN 'queued' WHEN result IS NULL THEN 'unknown' ELSE 'recording' END, updated_at = now()
 		WHERE state = 'running' AND updated_at < $1
 	)
 	DELETE FROM assistant_turn_queue WHERE state IN ('done', 'failed', 'unknown') AND updated_at < $2`, stale, expired)

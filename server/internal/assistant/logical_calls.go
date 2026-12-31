@@ -673,14 +673,14 @@ func (s *Service) resolveLogicalSendModel(ctx context.Context, machine, session 
 		s.logf("load logical conversation model (%s/%s): %v", machine, short(session), err)
 		return true, i18n.Err("assistant-model_pick.err_unreadable")
 	}
-	if c == nil || c.Epoch == 1 {
+	if c == nil {
 		return false, nil
 	}
 	a, ok := c.Active()
 	if !ok || c.Deleted {
 		return true, logicalRefusal(ctx, "unavailable")
 	}
-	if a.Ordinal == 1 {
+	if a.Ordinal == 1 && a.SessionID == c.SessionID && a.MachineID == c.MachineID {
 		return false, nil
 	}
 	follows := followsSetting && !s.schedule().KeepsFollowupModel(ctx, machine, session, p)

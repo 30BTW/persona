@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-type segmentTitleKey struct{}
+type workspaceRuntimeKey struct{}
+
+func (n *Node) workspaceRuntime(h *runtimeConn, launcher string) bool {
+	return h != nil && agy.IsBuiltinRuntimeLauncher(h.id(), launcher) && h.agent() == launcher && h.assistant() && !h.isDaemon() && !h.remoteAgent() && (n.isBuiltinAgyRuntime(h) || h.localAgyRuntime())
+}
 
 // recordSegmentInput records a positively accepted logical client_msg_id on
 // sessionID so assistant.segment.input can reconcile a lost RPC reply without
@@ -68,19 +72,6 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 		id, _ := p["session_id"].(string)
 		return nodeassistant.W122SegmentRestore(w122SegmentDeps{n}, n.state, ctx, id, nodeassistant.SegmentEpochParam(p["segment_epoch"]))
 	}
-	if method == "assistant.segment.input" {
-		id, _ := p["session_id"].(string)
-		client, _ := p["client_msg_id"].(string)
-		if id == "" || client == "" {
-			return map[string]bool{"accepted": false}, nil
-		}
-		accepted := n.segmentInputAccepted(id, client)
-		if !accepted {
-			accepted = n.echoes.AcceptedRecord(id, client)
-		}
-		return map[string]bool{"accepted": accepted}, nil
-	}
-	operation, _ := p["operation_id"].(string)
 	launcher, _ := p["launcher"].(string)
 	if method == "assistant.segment.check" {
 		agent := ""
@@ -126,6 +117,9 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 			return nil, refusal("unknown_engine", i18n.T(i18n.From(ctx), "assistant-conversation_segments.unknown_engine"), nil)
 		}
 		result := map[string]any{"engine": engine, "registered": registered, "supervision_policy": policy, "prepare": true}
+		if n.workspaceRuntime(runtime, launcher) && agent == launcher {
+			result["empty_prepare"] = proto.WorkspaceEmptyPrepare
+		}
 		if id, _ := p["resume_session"].(string); id != "" {
 			if r, ok := n.cli(agent).(segmentRuntime); ok && r.resumesSegment(ctx, runtime, launcher, id) {
 				result["resume_session"] = id
@@ -133,54 +127,14 @@ func (n *Node) assistantSegment(ctx context.Context, method string, raw json.Raw
 		}
 		return result, nil
 	}
-	if operation == "" || len(operation) > 128 {
-		return nil, errors.New("invalid segment operation")
+	if _, workspace := p["empty_prepare"]; workspace {
+		h := n.assistantRuntime(launcher)
+		if !n.workspaceRuntime(h, launcher) {
+			return nil, errors.New("workspace runtime unavailable")
+		}
+		ctx = context.WithValue(ctx, workspaceRuntimeKey{}, h)
 	}
-	if err := n.state.Loaded(ctx); err != nil {
-		return nil, err
-	}
-	if v, _ := p["visitor"].(bool); v {
-		return nil, refusal("visitor_unsupported", "Visitor sessions cannot prepare a conversation segment.", nil)
-	}
-	// A positive persisted receipt can reconcile a lost manager reply. Absence is
-	// deliberately unknown after a node restart: it never authorizes a second start.
-	if id, ok := n.state.BySegmentOperation(operation); ok {
-		return map[string]any{"session_id": id, "prepared": true}, nil
-	}
-	if method == "assistant.segment.receipt" {
-		return map[string]any{"unknown": true}, nil
-	}
-	if !n.assistantExec().Segments().Start(operation) {
-		return map[string]any{"unknown": true}, nil
-	}
-	// The preparation API accepts no input. The manager's role policy (supervision_instructions) is kept: the first
-	// input after epoch activation carries the same policy, so the prepared process needs no restart, which for a
-	// Codex thread with no turn yet would start another thread under a new id.
-	title, _ := p["title"].(string)
-	if title = strings.TrimSpace(title); title == "" {
-		title = "Persona"
-	}
-	ctx = context.WithValue(ctx, segmentTitleKey{}, title)
-	for _, key := range []string{"title", "text", "prompt", "images", "session_id", "new_session_id", "client_msg_id"} {
-		delete(p, key)
-	}
-	delete(p, "operation_id")
-	data, _ := json.Marshal(p)
-	result, err := n.handleMethod(ctx, "assistant.send", data)
-	if err != nil {
-		return nil, err
-	}
-	out, _ := json.Marshal(result)
-	var reply struct {
-		SessionID string `json:"session_id"`
-	}
-	if json.Unmarshal(out, &reply) != nil || strings.TrimSpace(reply.SessionID) == "" {
-		return nil, errors.New("segment start returned no identity")
-	}
-	if !n.state.PrepareSegment(reply.SessionID, operation) {
-		return nil, nodeassistant.W122SegmentMissingGeneration(ctx)
-	}
-	return map[string]any{"session_id": reply.SessionID, "prepared": true}, nil
+	return nodeassistant.SegmentRequest(ctx, method, p, n.state, n.handleMethod, n.assistantExec().Segments().Start, n.segmentInputAccepted, n.echoes.AcceptedRecord, n.isOwnerAssistantOrSpacePath)
 }
 
 // preparesSegments is a CLI the node prepares and retires segments of in processes of its own.

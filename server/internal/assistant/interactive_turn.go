@@ -19,6 +19,7 @@ import (
 )
 
 type interactiveTurnInput struct {
+	Empty       *db.ExtensionTurnInput `json:"empty_workspace,omitempty"`
 	MainVersion string                 `json:"main_version,omitempty"`
 	Start       *appConversationStart  `json:"start,omitempty"`
 	Protected   *db.ExtensionTurnInput `json:"protected_workspace,omitempty"`
@@ -89,14 +90,14 @@ func (s *Service) workspaceTurns() startops.WorkspaceTurns {
 	store, _ := s.store().(startops.WorkspaceStore)
 	return startops.NewWorkspaceTurns(store, func(ctx context.Context) (string, string) {
 		return s.settings(ctx).MachineID, s.launcherNow(ctx)
-	}, s.models().AssistantLaunchers, newGuestSessionID, s.interactiveTurnWake).WithAuthority(s.ext, s.spaceExtensionBinding)
+	}, s.models().AssistantLaunchers, newGuestSessionID, s.interactiveTurnWake).WithAuthority(s.ext, s.spaceExtensionBinding).WithSegments(s.logicalHistory().WorkspaceSegment, s.prepareSpace, s.SendParams, s.logicalChanged)
 }
 
 func (s *Service) runInteractiveTurn(ctx context.Context, st startops.InteractiveStore, row db.AssistantTurn) {
 	var in interactiveTurnInput
 	err := json.Unmarshal(row.Input, &in)
 	if err == nil {
-		in.Workspace, err = startops.DecodeWorkspace(in.Workspace, in.Protected, in.Start != nil || in.Handoff != nil)
+		in.Workspace, err = startops.DecodeTurn(in.Workspace, in.Protected, in.Empty, in.Start != nil || in.Handoff != nil)
 	}
 	var result interactiveTurnResult
 	state, delay := "done", time.Duration(0)
@@ -132,6 +133,8 @@ func (s *Service) executeInteractiveTurn(ctx context.Context, row db.AssistantTu
 	}
 	var err error
 	switch {
+	case in.Empty != nil:
+		result.Session, err = s.workspaceTurns().RunEmpty(ctx, row, *in.Empty)
 	case in.Start != nil || in.Workspace != nil:
 		if in.Workspace != nil {
 			params, err := s.workspaceTurns().Prepare(ctx, *in.Workspace, row.ID)
@@ -161,7 +164,7 @@ func (s *Service) executeInteractiveTurn(ctx context.Context, row db.AssistantTu
 		err = errors.New("missing assistant turn input")
 	}
 	if err != nil {
-		if startResultUnknown(err) || nodeMayHaveTaken(err) || relayInDoubt(err) {
+		if errors.Is(err, startops.ErrUnconfirmedSegment) || startResultUnknown(err) || nodeMayHaveTaken(err) || relayInDoubt(err) {
 			return "unknown", s.interactiveTurnError(ctx, in, err), 0
 		}
 		return "failed", s.interactiveTurnError(ctx, in, err), 0
@@ -196,11 +199,7 @@ func (s *Service) interactiveTurnError(ctx context.Context, in interactiveTurnIn
 	} else if errors.Is(err, errStaleInboxTurn) || errors.Is(err, record.ErrSuggestionStale) {
 		explicitStatus = http.StatusConflict
 	}
-	body := startops.TurnErrorBody(lang, name, explicitStatus, err)
-	if reason := startops.WorkspaceStartReason(err); reason.Valid() {
-		body["start_unavailable_reason"] = reason
-	}
-	return interactiveTurnResult{Error: body}
+	return interactiveTurnResult{Error: startops.TurnErrorBody(lang, name, explicitStatus, err)}
 }
 
 func (s *Service) interactiveTurnTiming(phase, launcher string, started time.Time, err error) {

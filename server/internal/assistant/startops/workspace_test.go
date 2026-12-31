@@ -27,6 +27,8 @@ func TestWorkspaceStartCapability(t *testing.T) {
 		want                 extwire.StartUnavailableReason
 	}{
 		{label: "no device", name: "local", want: extwire.StartNoDevice},
+		{label: "missing device", machine: "machine", name: "local", listErr: fmt.Errorf("list: %w", assistantwire.ErrNoDevice), want: extwire.StartNoDevice},
+		{label: "missing device across bus", machine: "machine", name: "local", listErr: &rpc.Error{Code: devicewire.CodeNoDevice}, want: extwire.StartNoDevice},
 		{label: "offline", machine: "machine", name: "local", listErr: fmt.Errorf("list: %w", apierr.ErrOffline), want: extwire.StartMachineOffline},
 		{label: "reconnecting", machine: "machine", name: "local", listErr: fmt.Errorf("list: %w", apierr.ErrReconnecting), want: extwire.StartNodeReconnecting},
 		{label: "offline across bus", machine: "machine", name: "local", listErr: &rpc.Error{Code: devicewire.CodeMachineOffline}, want: extwire.StartMachineOffline},
@@ -56,7 +58,7 @@ func TestWorkspaceStartCapability(t *testing.T) {
 				}
 				return []assistantwire.ConfiguredLauncher{{Launcher: test.launcher, AgentType: test.agentType}}, test.listErr
 			}}
-			err := turns.checkStart(t.Context(), test.machine, test.name)
+			_, err := turns.checkStart(t.Context(), test.machine, test.name)
 			if got := WorkspaceStartReason(err); got != test.want || (test.want == "" && err != nil) ||
 				(test.want != "" && !errors.Is(err, ErrWorkspaceStartUnavailable)) {
 				t.Fatalf("checkStart: got %q (%v), want %q", got, err, test.want)
@@ -86,5 +88,34 @@ func TestWorkspaceQueueFormats(t *testing.T) {
 	}
 	if _, err := DecodeWorkspace(&protected, nil, false); err == nil {
 		t.Fatal("accepted protected work in a legacy envelope")
+	}
+}
+
+func TestWorkspaceSegmentNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		reply string
+		want  workspace.StartMode
+	}{
+		{`{"engine":"agy|runtime:agy","registered":true,"prepare":true}`, ""},
+		{`{"engine":"agy|runtime:remote","registered":true,"prepare":true,"empty_prepare":"empty_prepare_v1"}`, ""},
+		{`{"engine":"agy|runtime:agy","registered":true,"prepare":true,"empty_prepare":"future"}`, ""},
+		{`{"engine":"agy|runtime:agy","registered":true,"prepare":true,"empty_prepare":"empty_prepare_v1"}`, workspace.EmptyPrepare},
+	} {
+		turns := WorkspaceTurns{launchers: func(context.Context, string) ([]assistantwire.ConfiguredLauncher, error) {
+			return []assistantwire.ConfiguredLauncher{{Launcher: proto.Launcher{Name: "agy", Agent: "agy", Assistant: true}}, {Launcher: proto.Launcher{Name: "codex", Agent: "codex"}}}, nil
+		}, segment: func(_ context.Context, _ assistantwire.SessionRef, method string, p map[string]any) (json.RawMessage, error) {
+			if method != "assistant.segment.check" || p["launcher"] != "agy" {
+				t.Fatal(method, p)
+			}
+			return json.RawMessage(tc.reply), nil
+		}}
+		mode, err := turns.checkStart(t.Context(), "m", "agy")
+		if mode != tc.want || (err == nil) != (mode == workspace.EmptyPrepare) {
+			t.Fatalf("check %s: %s %v", tc.reply, mode, err)
+		}
+		_, err = turns.checkStart(t.Context(), "m", "codex")
+		if TurnErrorBody("", "", 0, err)["start_unavailable_reason"] != extwire.StartLauncherUnsupported {
+			t.Fatal("codex did not fail closed")
+		}
 	}
 }

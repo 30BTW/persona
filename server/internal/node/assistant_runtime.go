@@ -373,6 +373,10 @@ func (n *Node) sendRuntimeInput(ctx context.Context, target nodeassistant.Target
 	}
 	useGuestPolicy := isGuest || visitorIsolated
 	noOwnerData := isGuest || visitor
+	// A split workspace start must stay on the verified companion through dispatch.
+	if expected, ok := ctx.Value(workspaceRuntimeKey{}).(*runtimeConn); ok && (expected != h || !n.workspaceRuntime(h, launcher) || noOwnerData || origin == originInbox || (id == "") == hasInput) {
+		return "", errors.New("invalid workspace runtime or input")
+	}
 	if isGuest {
 		if !n.runtimeSupportsGuest(h) {
 			return "", errGuestAgent

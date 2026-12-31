@@ -92,37 +92,45 @@ func lockTrack(ctx context.Context, tx pgx.Tx, p *Policy, extension, installatio
 	return err
 }
 
-func ReserveRoot(ctx context.Context, tx pgx.Tx, machine, session string) error {
+func ReserveRoot(ctx context.Context, tx pgx.Tx, machine, session string, mode StartMode) error {
+	engine, launcher, state, err := initialSegment(mode)
+	if err != nil {
+		return err
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO logical_conversations(machine_id,session_id,history)
  VALUES ($1,$2,'logical:' || $2)`, machine, session); err != nil {
 		return err
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO conversation_segments
- (id,logical_machine,logical_session,ordinal,machine_id,session_id,engine,source_history,seq_offset,state)
- VALUES ($2,$1,$2,1,$1,$2,'claude','',0,'active')`, machine, session)
+	_, err = tx.Exec(ctx, `INSERT INTO conversation_segments
+ (id,logical_machine,logical_session,ordinal,machine_id,session_id,engine,launcher,source_history,seq_offset,state)
+ VALUES ($2,$1,$2,1,$1,$2,$3,$4,'',0,$5)`, machine, session, engine, launcher, state)
 	return err
 }
 
 // Pin binds the queued operation to the revision actually allocated by the
 // database. All three writes commit together with the reserved logical root.
 func Pin(ctx context.Context, tx pgx.Tx, id, machine, session string, policy *Policy, revision int64, input *json.RawMessage) error {
-	if _, err := tx.Exec(ctx, `UPDATE extension_conversation_bindings SET workspace_policy=$1 WHERE revision=$2`, policy, revision); err != nil {
-		return err
+	if policy != nil {
+		if _, err := tx.Exec(ctx, `UPDATE extension_conversation_bindings SET workspace_policy=$1 WHERE revision=$2`, policy, revision); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO assistant_conversation_spaces (machine_id,session_id,space) VALUES ($1,$2,$3)`, machine, session, policy.Space); err != nil {
+			return err
+		}
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO assistant_conversation_spaces (machine_id,session_id,space) VALUES ($1,$2,$3)`, machine, session, policy.Space); err != nil {
-		return err
-	}
-	return tx.QueryRow(ctx, `UPDATE assistant_turn_queue SET input=jsonb_set(input,'{protected_workspace,revision}',to_jsonb($2::bigint))
- WHERE id=$1 AND input ? 'protected_workspace' AND NOT input ?| array['workspace','start','handoff'] RETURNING input`, id, revision).Scan(input)
+	return tx.QueryRow(ctx, `UPDATE assistant_turn_queue SET input=jsonb_set(input,CASE WHEN input ? 'empty_workspace' THEN '{empty_workspace,revision}'::text[] ELSE '{protected_workspace,revision}'::text[] END,to_jsonb($2::bigint))
+ WHERE id=$1 AND input ?| array['protected_workspace','empty_workspace'] AND NOT input ?| array['workspace','start','handoff'] RETURNING input`, id, revision).Scan(input)
 }
 
 // Include ended bindings: a revoked or superseded root must never look
 // like an ordinary conversation. A physical segment inherits its root.
 const BySession = `SELECT b.owner_scope,b.manager_scope,b.installation_scope,b.extension_id,b.scope_kind,b.object_ref,
- b.machine_ref,b.logical_conversation_id,b.revision,b.status,b.workspace_policy,
+ b.machine_ref,b.logical_conversation_id,b.revision,CASE WHEN pending.id IS NULL THEN b.status ELSE 'preparing' END,b.workspace_policy,
  coalesce(archive.value->b.logical_conversation_id <> 'null'::jsonb,false)
  FROM extension_conversation_bindings b
+ LEFT JOIN conversation_segments pending ON pending.logical_machine=b.machine_ref
+ AND pending.logical_session=b.logical_conversation_id AND pending.ordinal=1 AND pending.state='prepared'
  LEFT JOIN settings archive ON archive.key=$3
- WHERE b.workspace_policy IS NOT NULL AND (b.machine_ref,b.logical_conversation_id) IN
+ WHERE (b.workspace_policy IS NOT NULL OR pending.id IS NOT NULL) AND (b.machine_ref,b.logical_conversation_id) IN
  (SELECT $1::text,$2::text UNION SELECT logical_machine,logical_session FROM conversation_segments WHERE machine_id=$1 AND session_id=$2)
  ORDER BY b.revision DESC LIMIT 1`

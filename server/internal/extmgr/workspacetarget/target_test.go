@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/workspacetarget"
+	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -39,12 +40,16 @@ type fixture struct {
 }
 
 func (f *fixture) Contract() modapi.ClaimedModuleContract {
-	return modapi.ClaimedModuleContract{ID: "example"}
+	return modapi.ClaimedModuleContract{ID: modapi.ModuleID(f.source.Record.ID)}
 }
 func (f *fixture) ModuleProviderStatus(context.Context) (modapi.InstallationProviderStatus, error) {
 	return f.status, nil
 }
 func (f *fixture) WorkspaceSpace(modapi.InstallationProviderStatus) (string, bool) {
+	if f.source.Record.ID == healthhost.ProviderID {
+		b, ok := healthhost.Binding(f.status)
+		return b.Space(), ok
+	}
 	return "private", true
 }
 func (f *fixture) Tracks(context.Context) ([]db.Track, error) { return f.tracks, nil }
@@ -62,24 +67,29 @@ func (f *fixture) track(_ context.Context, slug string) (connector.SpaceBinding,
 
 func newFixture(t *testing.T, store *db.DB, claimed bool) *fixture {
 	t.Helper()
-	m := &extension.Manifest{ID: "example", Version: "1.0.0", Permissions: extension.Permissions{Hub: []string{extension.ScopeSpaces}},
+	return workspaceFixture(t, store, "example", claimed, !claimed)
+}
+
+func workspaceFixture(t *testing.T, store *db.DB, id string, claimed, tracked bool) *fixture {
+	t.Helper()
+	m := &extension.Manifest{ID: id, Version: "1.0.0", Permissions: extension.Permissions{Hub: []string{extension.ScopeSpaces}},
 		Contributes:        map[string]json.RawMessage{"ui": json.RawMessage(`[{"id":"page","title":"Notes","placement":"extension_page"}]`)},
 		ConversationScopes: []wire.ConversationScope{{ID: "notes", UI: []wire.WorkspaceUIID{"page"}, Operations: []wire.WorkspaceOperation{wire.WorkspaceOperationRead}}}}
-	if !claimed {
+	if tracked {
 		m.Contributes["track_kinds"] = json.RawMessage(`[{"id":"notebook","title":"Notes","config":{"schema":1}}]`)
 	}
 	reg := extension.NewRegistry(t.TempDir(), nil, nil, 0)
 	if err := reg.AddHubJSON(m, nil, true); err != nil {
 		t.Fatal(err)
 	}
-	src := reg.GetExact("example")
+	src := reg.GetExact(id)
 	now := time.Unix(1700000000, 123000)
 	src.Record.InstalledAt, src.Record.UpdatedAt = now, now
-	f := &fixture{source: src, tracks: []db.Track{{Slug: "private", Kind: "notebook", Template: "space", Revision: 1, BoundExtension: "example", BoundInstallation: db.ExtensionInstallationScope("example", now)}}}
+	f := &fixture{source: src, tracks: []db.Track{{Slug: "private", Kind: "notebook", Template: "space", Revision: 1, BoundExtension: id, BoundInstallation: db.ExtensionInstallationScope(id, now)}}}
 	var policy modapi.ClaimedModulePolicy
 	if claimed {
 		policy = f
-		f.status = modapi.InstallationProviderStatus{Authority: modapi.ModuleOwnershipClaimed, Epoch: 2, Enabled: true, Matched: true, Active: true, Provider: &modapi.InstallationProvider{Extension: "example", StorageKey: "example", InstallationGeneration: now.UnixMicro()}}
+		f.status = modapi.InstallationProviderStatus{Authority: modapi.ModuleOwnershipClaimed, Epoch: 2, Enabled: true, Matched: true, Active: true, Provider: &modapi.InstallationProvider{Extension: id, StorageKey: id, SpaceID: "space", InstallationGeneration: now.UnixMicro()}}
 	}
 	var reader any = f
 	if store != nil {
@@ -87,7 +97,7 @@ func newFixture(t *testing.T, store *db.DB, claimed bool) *fixture {
 		if err := store.PutExtension(t.Context(), src.Record); err != nil {
 			t.Fatal(err)
 		}
-		if !claimed {
+		if tracked {
 			if err := store.InsertTrack(t.Context(), f.tracks[0]); err != nil {
 				t.Fatal(err)
 			}
@@ -162,7 +172,9 @@ func TestOrdinaryWorkspaceHasNoSpaceID(t *testing.T) {
 	}
 }
 
-func knownSpace(context.Context, string, string, bool) (string, bool) { return "private", true }
+func knownSpace(context.Context, string, string, bool) (string, bool) {
+	return "private", true
+}
 
 func TestProtectedWorkspaceLifecycle(t *testing.T) {
 	url := os.Getenv(dbtest.Env)

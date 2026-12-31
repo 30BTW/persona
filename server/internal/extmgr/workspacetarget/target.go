@@ -263,9 +263,17 @@ func (h Host) Check(ctx context.Context, row *db.ExtensionConversationBinding) (
 	}
 	if row.Policy == nil {
 		// An older unscoped job must never be upgraded to a protected target.
-		installed := h.reg.SnapshotExact(row.ExtensionID)
-		if installed == nil || installed.Manifest == nil || len(installed.Manifest.TrackKinds()) != 0 || installed.Full != nil && len(installed.Full.TrackKinds()) != 0 ||
+		installed, epoch := h.reg.SnapshotExactWithSettingsEpoch(row.ExtensionID)
+		if installed == nil || !installed.Record.Enabled || installed.Problem != "" || installed.Manifest == nil || len(installed.Manifest.TrackKinds()) != 0 || installed.Full != nil && len(installed.Full.TrackKinds()) != 0 ||
 			h.claim != nil && string(h.claim.Contract().ID) == row.ExtensionID {
+			return empty, ErrUnavailable
+		}
+		store, ok := h.store.(activeReader)
+		if !ok || row.ManagerScope != h.manager {
+			return empty, ErrUnavailable
+		}
+		active, err := store.ActiveExtensionBinding(ctx, row.Conversation, h.manager, installed.Record)
+		if err != nil || active == nil || active.Policy != nil || active.ExtensionConversationKey != row.ExtensionConversationKey || active.Revision != row.Revision || h.reg.SettingsMoved(row.ExtensionID, epoch) {
 			return empty, ErrUnavailable
 		}
 		return empty, nil

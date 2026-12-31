@@ -56,7 +56,7 @@ func executionOf(p *nodeassistant.Process, e modelswitch.Execution) modelExecuti
 // leave a supervisor unsupervised; anything else (a person's message the hub could not tell was for a runtime
 // conversation) goes through without the policy rather than shutting that conversation's owner out.
 func (n *Node) runtimePolicyDropped(ctx context.Context, id string) error {
-	_, preparing := ctx.Value(segmentTitleKey{}).(string)
+	_, preparing := ctx.Value(nodeassistant.SegmentTitleKey{}).(string)
 	if preparing || sessionassistant.IsSupervision(ctx) {
 		return n.supervisionRuntimeRefusal(ctx)
 	}
