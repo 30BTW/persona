@@ -200,8 +200,12 @@ func (s *controlService) ControlStatus(ctx context.Context) proto.PersonaControl
 	s.sessMu.Lock()
 	out.Accessibility = s.accessibility
 	s.sessMu.Unlock()
-	if currentControlDialer() != nil {
-		out.Available = true
+	if dialer := currentControlDialer(); dialer != nil {
+		if checker, ok := dialer.(interface{ ControlAvailable(context.Context) bool }); ok {
+			out.Available = checker.ControlAvailable(ctx)
+		} else {
+			out.Available = true
+		}
 	}
 	return out
 }
@@ -335,6 +339,9 @@ func (s *controlService) control(ctx context.Context, req proto.PersonaControlRe
 		return s.wireResult(req.Op, *resp, img, req.Diff, req.Session, target), nil
 
 	case "act", "batch":
+		if req.Op == "batch" && req.Batch != nil {
+			return s.executeBatch(ctx, req, target, secrets)
+		}
 		return s.executeWrite(ctx, req, target, secrets)
 
 	case "preempt":
@@ -708,6 +715,13 @@ func NativeCall(ctx context.Context, params json.RawMessage) (*proto.ComputerRes
 	}
 	if req.Op == "" && env.Tool != "" {
 		req.Op = env.Tool
+	}
+	// A batch tool may pass the ControlBatch directly as args or inside {"batch": {...}}.
+	if req.Op == "batch" && req.Batch == nil && len(env.Args) > 0 {
+		var batch proto.ControlBatch
+		if err := json.Unmarshal(env.Args, &batch); err == nil && len(batch.Steps) > 0 {
+			req.Batch = &batch
+		}
 	}
 	if env.Diff {
 		req.Diff = true

@@ -856,6 +856,7 @@ go server/internal/extmgr/autohandoff core
 go server/internal/extmgr/botguard core
 go server/internal/extmgr/botlink core
 go server/internal/extmgr/channelcall core
+go server/internal/extmgr/computerpersona core
 go server/internal/extmgr/eventbus core
 go server/internal/extmgr/guestdm core
 go server/internal/extmgr/healthclaim core

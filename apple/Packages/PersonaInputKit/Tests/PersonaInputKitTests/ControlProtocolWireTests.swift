@@ -277,6 +277,189 @@ final class ControlProtocolWireTests: XCTestCase {
         XCTAssertEqual(decoded.queueDepth, 3)
     }
 
+    func testDecodeGoControlBatchRequestAndResultReceiptSnakeCaseKeys() throws {
+        let requestRaw = """
+        {"type":"request","id":21,"op":"batch","app":"TextEdit","pid":42,"window_id":4242,"approval_revision":3,"lease_epoch":5,"tree_revision":9,"batch":{"approval_revision":3,"lease_epoch":5,"tree_revision":9,"total_timeout_ms":120000,"steps":[{"kind":"find","id":"save","timeout_ms":1500,"query":"Save","role":"AXButton"},{"kind":"act","action":{"op":"click","ref":"$save","modifiers":["cmd"]}},{"kind":"wait","condition":"element_exists","ref":"e:42:1:AXButton","timeout_ms":2000},{"kind":"assert","assertion":"title_contains","expected":"Save","ref":"e:42:1:AXButton"},{"kind":"recover","timeout_ms":1000,"fallback":{"kind":"act","action":{"op":"press","key":"escape"}}}]}}
+        """
+        let request = try ControlProtocol.decoder().decode(ControlRequest.self, from: Data(requestRaw.utf8))
+        XCTAssertEqual(request.op, "batch")
+        let batch = try XCTUnwrap(request.batch)
+        XCTAssertEqual(batch.approvalRevision, 3)
+        XCTAssertEqual(batch.leaseEpoch, 5)
+        XCTAssertEqual(batch.treeRevision, 9)
+        XCTAssertEqual(batch.totalTimeoutMS, 120000)
+        XCTAssertEqual(batch.steps.count, 5)
+        XCTAssertEqual(batch.steps[0].kind, "find")
+        XCTAssertEqual(batch.steps[0].timeoutMS, 1500)
+        XCTAssertEqual(batch.steps[0].query, "Save")
+        XCTAssertEqual(batch.steps[1].action?.op, .click)
+        XCTAssertEqual(batch.steps[1].action?.ref, "$save")
+        XCTAssertEqual(batch.steps[2].condition, "element_exists")
+        XCTAssertEqual(batch.steps[3].assertion, "title_contains")
+        XCTAssertEqual(batch.steps[3].expected, "Save")
+        XCTAssertEqual(batch.steps[4].fallback?.action?.op, .press)
+        XCTAssertEqual(batch.steps[4].fallback?.action?.key, "escape")
+
+        let resultRaw = """
+        {"type":"result","id":21,"ok":true,"op":"batch","lease_epoch":5,"human_epoch":2,"approval_revision":3,"tree_revision":9,"accepted":3,"batch":{"ok":true,"executed":3,"halted":false,"lease_epoch":5,"human_epoch":2,"approval_revision":3,"tree_revision":9,"elapsed_ms":42,"steps":[{"index":0,"id":"save","kind":"find","status":"ok","elapsed_ms":5,"tree_revision":9,"lease_epoch":5,"resolved_ref":"e:42:1:AXButton"},{"index":1,"kind":"act","status":"ok","elapsed_ms":12,"tree_revision":9,"lease_epoch":5},{"index":2,"kind":"recover","status":"skipped","code":"recover_not_needed","elapsed_ms":0,"tree_revision":9,"lease_epoch":5}]}}
+        """
+        let result = try ControlProtocol.decoder().decode(ControlResult.self, from: Data(resultRaw.utf8))
+        let receipt = try XCTUnwrap(result.batch)
+        XCTAssertTrue(receipt.ok)
+        XCTAssertEqual(receipt.executed, 3)
+        XCTAssertEqual(receipt.halted, false)
+        XCTAssertEqual(receipt.elapsedMS, 42)
+        XCTAssertEqual(receipt.steps?.count, 3)
+        XCTAssertEqual(receipt.steps?[0].resolvedRef, "e:42:1:AXButton")
+        XCTAssertEqual(receipt.steps?[2].status, "skipped")
+        XCTAssertEqual(receipt.steps?[2].code, "recover_not_needed")
+
+        var encodedRequest = ControlRequest(op: "batch")
+        encodedRequest.batch = batch
+        let encoded = try ControlProtocol.encoder().encode(encodedRequest)
+        let object = try jsonObject(encoded)
+        let batchObject = try XCTUnwrap(object["batch"] as? [String: Any])
+        XCTAssertEqual(batchObject["approval_revision"] as? Int, 3)
+        XCTAssertEqual(batchObject["lease_epoch"] as? Int, 5)
+        XCTAssertEqual(batchObject["tree_revision"] as? Int, 9)
+        XCTAssertEqual(batchObject["total_timeout_ms"] as? Int, 120000)
+        XCTAssertNil(batchObject["approvalRevision"])
+        XCTAssertNil(batchObject["totalTimeoutMS"])
+        let roundTrip = try ControlProtocol.decoder().decode(ControlRequest.self, from: encoded)
+        XCTAssertEqual(roundTrip.batch, batch)
+        XCTAssertNil(ControlRequest(op: "tree").batch)
+        XCTAssertNil(ControlResult(ok: true, op: "tree").batch)
+    }
+
+    func testDecodeGoControlBatchCandidateSnakeCaseKeys() throws {
+        let raw = """
+        {"batch":{"approval_revision":3,"lease_epoch":5,"tree_revision":9,"total_timeout_ms":1000,"steps":[{"kind":"assert","assertion":"exists","ref":"e:42:1:AXButton"}]},"target_app":"TextEdit","source_trace_id":"trace-7","redacted":true,"read_only":true,"approval":"approved","owner_approval_revision":4,"approved_by":"owner"}
+        """
+        let candidate = try ControlProtocol.decoder().decode(ControlBatchCandidate.self, from: Data(raw.utf8))
+        XCTAssertEqual(candidate.targetApp, "TextEdit")
+        XCTAssertEqual(candidate.sourceTraceID, "trace-7")
+        XCTAssertEqual(candidate.redacted, true)
+        XCTAssertEqual(candidate.readOnly, true)
+        XCTAssertEqual(candidate.approval, "approved")
+        XCTAssertEqual(candidate.ownerApprovalRevision, 4)
+        XCTAssertEqual(candidate.approvedBy, "owner")
+        XCTAssertEqual(candidate.batch.steps.first?.assertion, "exists")
+        let data = try ControlProtocol.encoder().encode(candidate)
+        let object = try jsonObject(data)
+        XCTAssertEqual(object["target_app"] as? String, "TextEdit")
+        XCTAssertEqual(object["source_trace_id"] as? String, "trace-7")
+        XCTAssertEqual(object["read_only"] as? Bool, true)
+        XCTAssertEqual(object["owner_approval_revision"] as? Int, 4)
+        XCTAssertEqual(object["approved_by"] as? String, "owner")
+        XCTAssertNil(object["targetApp"])
+        XCTAssertNil(object["readOnly"])
+        XCTAssertEqual(try ControlProtocol.decoder().decode(ControlBatchCandidate.self, from: data), candidate)
+    }
+
+    func testControlBatchFallbackIsTransparentFlatJSONAndSupportsNestedRoundTrip() throws {
+        // (a) Decode the Go flat recursive wire shape: "fallback" is a direct nested object, not a wrapper.
+        let raw = """
+        {"kind":"recover","id":"r1","timeout_ms":1000,"fallback":{"kind":"recover","id":"r2","timeout_ms":500,"fallback":{"kind":"act","action":{"op":"press","key":"escape"}}}}
+        """
+        let decoded = try ControlProtocol.decoder().decode(ControlBatchStep.self, from: Data(raw.utf8))
+        XCTAssertEqual(decoded.kind, "recover")
+        XCTAssertEqual(decoded.id, "r1")
+        XCTAssertEqual(decoded.timeoutMS, 1000)
+        XCTAssertEqual(decoded.fallback?.kind, "recover")
+        XCTAssertEqual(decoded.fallback?.id, "r2")
+        XCTAssertEqual(decoded.fallback?.timeoutMS, 500)
+        XCTAssertEqual(decoded.fallback?.fallback?.kind, "act")
+        XCTAssertEqual(decoded.fallback?.fallback?.action?.op, .press)
+        XCTAssertEqual(decoded.fallback?.fallback?.action?.key, "escape")
+        XCTAssertNil(decoded.fallback?.fallback?.fallback)
+
+        // (b) Re-encode as flat nested "fallback" objects with snake_case keys and no wrapper key.
+        let encoded = try ControlProtocol.encoder().encode(decoded)
+        let object = try jsonObject(encoded)
+        XCTAssertEqual(object["timeout_ms"] as? Int, 1000)
+        XCTAssertNil(object["timeoutMS"])
+        XCTAssertNil(object["fallbackBox"])
+        let fallbackObject = try XCTUnwrap(object["fallback"] as? [String: Any])
+        XCTAssertEqual(fallbackObject["kind"] as? String, "recover")
+        XCTAssertEqual(fallbackObject["timeout_ms"] as? Int, 500)
+        XCTAssertNil(fallbackObject["fallbackBox"])
+        let leafObject = try XCTUnwrap(fallbackObject["fallback"] as? [String: Any])
+        XCTAssertEqual(leafObject["kind"] as? String, "act")
+        XCTAssertEqual((leafObject["action"] as? [String: Any])?["key"] as? String, "escape")
+        XCTAssertNil(leafObject["fallback"])
+
+        // A step without a fallback omits the "fallback" key entirely.
+        let plain = ControlBatchStep(kind: "find", query: "Save")
+        let plainData = try ControlProtocol.encoder().encode(plain)
+        let plainObject = try jsonObject(plainData)
+        XCTAssertNil(plainObject["fallback"])
+        XCTAssertNil(plainObject["fallbackBox"])
+        XCTAssertFalse(String(decoding: plainData, as: UTF8.self).contains("fallback"))
+        XCTAssertEqual(try ControlProtocol.decoder().decode(ControlBatchStep.self, from: plainData), plain)
+
+        // (c) Three levels built through the public init and computed property round-trip with Equatable.
+        let leaf = ControlBatchStep(kind: "assert", ref: "$save", assertion: "exists")
+        let inner = ControlBatchStep(kind: "recover", id: "r2", timeoutMS: 500, fallback: leaf)
+        let outer = ControlBatchStep(kind: "recover", id: "r1", timeoutMS: 1000, fallback: inner)
+        XCTAssertEqual(outer.fallback, inner)
+        XCTAssertEqual(outer.fallback?.fallback, leaf)
+        let outerData = try ControlProtocol.encoder().encode(outer)
+        let outerObject = try jsonObject(outerData)
+        let innerObject = try XCTUnwrap(outerObject["fallback"] as? [String: Any])
+        let leafOuterObject = try XCTUnwrap(innerObject["fallback"] as? [String: Any])
+        XCTAssertEqual(leafOuterObject["kind"] as? String, "assert")
+        XCTAssertEqual(leafOuterObject["ref"] as? String, "$save")
+        XCTAssertNil(leafOuterObject["fallback"])
+        let outerRoundTrip = try ControlProtocol.decoder().decode(ControlBatchStep.self, from: outerData)
+        XCTAssertEqual(outerRoundTrip, outer)
+        XCTAssertEqual(outerRoundTrip.fallback?.fallback, leaf)
+        XCTAssertEqual(outer, outerRoundTrip)
+
+        var mutable = ControlBatchStep(kind: "recover")
+        XCTAssertNil(mutable.fallback)
+        mutable.fallback = leaf
+        XCTAssertEqual(mutable.fallback, leaf)
+        XCTAssertEqual(try ControlProtocol.decoder().decode(
+            ControlBatchStep.self, from: try ControlProtocol.encoder().encode(mutable)), mutable)
+        mutable.fallback = nil
+        XCTAssertNil(mutable.fallback)
+        XCTAssertNil(try jsonObject(try ControlProtocol.encoder().encode(mutable))["fallback"])
+
+        // (d) Compatibility defaults for requests and results without a batch remain nil.
+        XCTAssertNil(ControlRequest(op: "tree").batch)
+        XCTAssertNil(ControlResult(ok: true, op: "tree").batch)
+    }
+
+    func testControlBatchFallbackDepthLimitRejectsOverlyNestedJSON() throws {
+        var nested = "{\"kind\":\"assert\",\"assertion\":\"exists\",\"ref\":\"e:1\"}"
+        for _ in 0..<10 {
+            nested = "{\"kind\":\"recover\",\"timeout_ms\":1000,\"fallback\":\(nested)}"
+        }
+        XCTAssertThrowsError(try ControlProtocol.decoder().decode(ControlBatchStep.self, from: Data(nested.utf8))) { error in
+            guard case DecodingError.dataCorrupted(let context) = error else {
+                XCTFail("expected DecodingError.dataCorrupted, got \(error)")
+                return
+            }
+            XCTAssertTrue(context.debugDescription.contains("maxFallbackDepth"))
+        }
+
+        var within = "{\"kind\":\"assert\",\"assertion\":\"exists\",\"ref\":\"e:1\"}"
+        for _ in 0..<ControlBatchStep.maxFallbackDepth {
+            within = "{\"kind\":\"recover\",\"timeout_ms\":1000,\"fallback\":\(within)}"
+        }
+        let decoded = try ControlProtocol.decoder().decode(ControlBatchStep.self, from: Data(within.utf8))
+        var cursor: ControlBatchStep? = decoded
+        var levels = 0
+        while let next = cursor?.fallback {
+            levels += 1
+            cursor = next
+        }
+        XCTAssertEqual(ControlBatchStep.maxFallbackDepth, 8)
+        XCTAssertEqual(levels, ControlBatchStep.maxFallbackDepth)
+        XCTAssertEqual(cursor?.kind, "assert")
+        XCTAssertEqual(cursor?.ref, "e:1")
+    }
+
     func testControlActionAndElementRoundTrip() throws {
         let action = ControlAction(op: .rightClick, ref: "e:1:0:AXButton", x: 5, y: 6,
                                    text: "value", key: "tab", button: "right",

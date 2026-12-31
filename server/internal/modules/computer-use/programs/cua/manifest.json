@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "cua",
   "name": "Computer use (Cua)",
-  "description": "Let the assistant control your Mac: see windows and the screen, click, type and take screenshots. It uses Cua Driver or LCU (amontlabs/lcu, which needs the official ChatGPT desktop app). Approvals happen on your phone and on the web.",
+  "description": "Let the assistant control your Mac: see windows and the screen, click, type and take screenshots. It uses Cua Driver, LCU (amontlabs/lcu, which needs the official ChatGPT desktop app), or Persona Native (Persona's own control kernel, with the semantic tree and typed batch steps). Approvals happen on your phone and on the web.",
   "homepage": "https://github.com/trycua/cua",
   "node": {
     "command": "builtin",
@@ -35,7 +35,7 @@
       "backend": {
         "type": "string",
         "title": "Control backend",
-        "description": "Cua Driver uses cua.ai's driver. LCU uses the local amontlabs/lcu (it needs the runtime supplied by an installed official ChatGPT desktop app; Persona neither downloads nor signs in to it). Approvals happen on the phone and the web, not inside Claude or Codex. Auto uses LCU when LCU and ChatGPT are installed, otherwise Cua Driver. Click sounds and the Agent cursor apply to Cua Driver only.",
+        "description": "Cua Driver uses cua.ai's driver. LCU uses the local amontlabs/lcu (it needs the runtime supplied by an installed official ChatGPT desktop app; Persona neither downloads nor signs in to it). Persona Native uses Persona's own control kernel through the Persona Input helper on this Mac: semantic-tree reads and bounded typed batch steps; when it is pinned and unavailable, calls fail closed instead of running another driver. Approvals happen on the phone and the web, not inside Claude or Codex. Auto prefers Persona Native when its helper is available, otherwise uses LCU when LCU and ChatGPT are installed, otherwise Cua Driver. Click sounds and the Agent cursor apply to Cua Driver only.",
         "oneOf": [
           {
             "const": "cua",
@@ -44,6 +44,10 @@
           {
             "const": "lcu",
             "title": "LCU"
+          },
+          {
+            "const": "persona_native",
+            "title": "Persona Native"
           },
           {
             "const": "auto",

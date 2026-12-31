@@ -23,9 +23,14 @@ func Status(ctx context.Context, params json.RawMessage) proto.Computer {
 	return computerStatusFor(ctx, computerBackend(params))
 }
 
-// Inspect runs computer.inspect (Cua Driver only); the LCU backend has no inspect method.
+// Inspect runs computer.inspect (Cua Driver only); LCU has no inspect method and an explicitly pinned persona_native
+// backend fails closed with an actionable error instead of silently running Cua Driver.
 func Inspect(ctx context.Context, params json.RawMessage) (*proto.ComputerResult, error) {
-	if useLCU(computerBackend(params)) {
+	backend := computerBackend(params)
+	if backend == personaNativeBackend {
+		return nil, errors.New("persona_native 不支持 computer.inspect：请用 computer.call 的 tree 或 batch，或把操控后端切回 Cua Driver/自动")
+	}
+	if useLCU(backend) {
 		return nil, ErrNoMethod
 	}
 	return computerInspect(ctx, params)

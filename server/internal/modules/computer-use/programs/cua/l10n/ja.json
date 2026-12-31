@@ -1,6 +1,6 @@
 {
   "name": "コンピュータ操作（Cua）",
-  "description": "アシスタントがあなたの Mac を操作します。ウィンドウや画面を見て、クリック、入力、スクリーンショットができます。バックエンドは Cua Driver または LCU（amontlabs/lcu、公式 ChatGPT デスクトップ版が必要）です。確認はスマートフォンとウェブで行います。",
+  "description": "アシスタントがあなたの Mac を操作します。ウィンドウや画面を見て、クリック、入力、スクリーンショットができます。バックエンドは Cua Driver、LCU（amontlabs/lcu、公式 ChatGPT デスクトップ版が必要）、または Persona ネイティブ（Persona 独自の制御カーネルで、セマンティックツリーと型付きバッチ手順を提供）です。確認はスマートフォンとウェブで行います。",
   "configuration": {
     "app_approval": {
       "title": "App を初めて操作するときに確認",
@@ -8,11 +8,12 @@
     },
     "backend": {
       "title": "操作バックエンド",
-      "description": "Cua Driver は cua.ai のドライバーを使います。LCU はローカルの amontlabs/lcu を使います（インストール済みの公式 ChatGPT デスクトップアプリが提供するランタイムが必要で、Persona はそれをダウンロードもログインもしません）。確認は Claude や Codex の中ではなく、スマートフォンとウェブで行います。自動は LCU と ChatGPT が入っていれば LCU、そうでなければ Cua Driver を使います。クリック音と Agent カーソルは Cua Driver でだけ有効です。",
+      "description": "Cua Driver は cua.ai のドライバーを使います。LCU はローカルの amontlabs/lcu を使います（インストール済みの公式 ChatGPT デスクトップアプリが提供するランタイムが必要で、Persona はそれをダウンロードもログインもしません）。Persona ネイティブは、この Mac 上の Persona Input ヘルパーを通じて Persona 独自の制御カーネルを使い、セマンティックツリーの読み取りと上限付きの型付きバッチ手順を実行します。選択したのに利用できない場合は、別のドライバーに切り替えず失敗します。確認は Claude や Codex の中ではなく、スマートフォンとウェブで行います。自動は Persona ネイティブのヘルパーが利用可能ならそれを優先し、そうでなければ LCU と ChatGPT が入っていれば LCU、それ以外は Cua Driver を使います。クリック音と Agent カーソルは Cua Driver でだけ有効です。",
       "choices": {
         "auto": "自動",
         "cua": "Cua Driver",
-        "lcu": "LCU"
+        "lcu": "LCU",
+        "persona_native": "Persona ネイティブ"
       }
     },
     "click_sound": {

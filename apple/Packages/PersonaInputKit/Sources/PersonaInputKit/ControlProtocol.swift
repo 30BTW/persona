@@ -213,6 +213,261 @@ public struct ControlAction: Codable, Equatable, Sendable {
     }
 }
 
+/// Indirect single-value box for the recursive `fallback` step. `indirect` moves the payload out of the line,
+/// and the custom single-value coding keeps the wire shape transparent (`"fallback": { ... }`), matching Go's
+/// `Fallback *ControlBatchStep \`json:"fallback,omitempty"\`` without an extra wrapper key.
+private indirect enum ControlBatchStepBox: Codable, Equatable, Sendable {
+    case step(ControlBatchStep)
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        self = .step(try container.decode(ControlBatchStep.self))
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .step(let step):
+            try container.encode(step)
+        }
+    }
+}
+
+/// One typed step in a `ControlBatch` (persona_batch_v1). Kind selects the allowed fields; unknown kinds are
+/// rejected fail-closed by the Go node before execution.
+public struct ControlBatchStep: Codable, Equatable, Sendable {
+    /// Maximum nesting depth of `fallback` steps accepted by the decoder (a root step plus up to this many levels).
+    public static let maxFallbackDepth = 8
+
+    public var kind: String
+    public var id: String?
+    public var timeoutMS: Int?
+    public var ref: String?
+    public var query: String?
+    public var role: String?
+    public var title: String?
+    public var action: ControlAction?
+    public var condition: String?
+    public var assertion: String?
+    public var expected: String?
+    private var fallbackBox: ControlBatchStepBox?
+
+    /// The single bounded deterministic fallback step; stored indirectly so the recursive value type is finite.
+    public var fallback: ControlBatchStep? {
+        get {
+            guard case .step(let step) = fallbackBox else { return nil }
+            return step
+        }
+        set { fallbackBox = newValue.map(ControlBatchStepBox.step) }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case kind
+        case id
+        case timeoutMS = "timeout_ms"
+        case ref
+        case query
+        case role
+        case title
+        case action
+        case condition
+        case assertion
+        case expected
+        case fallbackBox = "fallback"
+    }
+
+    public init(kind: String, id: String? = nil, timeoutMS: Int? = nil, ref: String? = nil,
+                query: String? = nil, role: String? = nil, title: String? = nil,
+                action: ControlAction? = nil, condition: String? = nil, assertion: String? = nil,
+                expected: String? = nil, fallback: ControlBatchStep? = nil) {
+        self.kind = kind; self.id = id; self.timeoutMS = timeoutMS; self.ref = ref
+        self.query = query; self.role = role; self.title = title; self.action = action
+        self.condition = condition; self.assertion = assertion; self.expected = expected
+        self.fallbackBox = fallback.map(ControlBatchStepBox.step)
+    }
+
+    public init(from decoder: Decoder) throws {
+        // Guard recursion before decoding any child: reject payloads nested deeper than maxFallbackDepth.
+        let fallbackDepth = decoder.codingPath.filter { $0.stringValue == CodingKeys.fallbackBox.stringValue }.count
+        if fallbackDepth > Self.maxFallbackDepth {
+            throw DecodingError.dataCorrupted(DecodingError.Context(
+                codingPath: decoder.codingPath,
+                debugDescription: "ControlBatchStep fallback nesting exceeds maxFallbackDepth (\(Self.maxFallbackDepth))"))
+        }
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try container.decode(String.self, forKey: .kind)
+        id = try container.decodeIfPresent(String.self, forKey: .id)
+        timeoutMS = try container.decodeIfPresent(Int.self, forKey: .timeoutMS)
+        ref = try container.decodeIfPresent(String.self, forKey: .ref)
+        query = try container.decodeIfPresent(String.self, forKey: .query)
+        role = try container.decodeIfPresent(String.self, forKey: .role)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        action = try container.decodeIfPresent(ControlAction.self, forKey: .action)
+        condition = try container.decodeIfPresent(String.self, forKey: .condition)
+        assertion = try container.decodeIfPresent(String.self, forKey: .assertion)
+        expected = try container.decodeIfPresent(String.self, forKey: .expected)
+        fallbackBox = try container.decodeIfPresent(ControlBatchStepBox.self, forKey: .fallbackBox)
+    }
+}
+
+/// Bounded typed batch DSL (persona_batch_v1). Every execution binds approval_revision, lease_epoch and
+/// tree_revision; no arbitrary scripting runtime.
+public struct ControlBatch: Codable, Equatable, Sendable {
+    public var approvalRevision: Int64
+    public var leaseEpoch: Int64
+    public var treeRevision: Int64
+    public var totalTimeoutMS: Int
+    public var steps: [ControlBatchStep]
+
+    private enum CodingKeys: String, CodingKey {
+        case approvalRevision = "approval_revision"
+        case leaseEpoch = "lease_epoch"
+        case treeRevision = "tree_revision"
+        case totalTimeoutMS = "total_timeout_ms"
+        case steps
+    }
+
+    public init(approvalRevision: Int64 = 0, leaseEpoch: Int64 = 0, treeRevision: Int64 = 0,
+                totalTimeoutMS: Int = 0, steps: [ControlBatchStep] = []) {
+        self.approvalRevision = approvalRevision; self.leaseEpoch = leaseEpoch
+        self.treeRevision = treeRevision; self.totalTimeoutMS = totalTimeoutMS; self.steps = steps
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        approvalRevision = try container.decodeIfPresent(Int64.self, forKey: .approvalRevision) ?? 0
+        leaseEpoch = try container.decodeIfPresent(Int64.self, forKey: .leaseEpoch) ?? 0
+        treeRevision = try container.decodeIfPresent(Int64.self, forKey: .treeRevision) ?? 0
+        totalTimeoutMS = try container.decodeIfPresent(Int.self, forKey: .totalTimeoutMS) ?? 0
+        steps = try container.decodeIfPresent([ControlBatchStep].self, forKey: .steps) ?? []
+    }
+}
+
+/// Deterministic receipt for one executed or skipped batch step.
+public struct ControlBatchStepReceipt: Codable, Equatable, Sendable {
+    public var index: Int
+    public var id: String?
+    public var kind: String
+    public var status: String
+    public var code: String?
+    public var reason: String?
+    public var elapsedMS: Int64?
+    public var treeRevision: Int64?
+    public var leaseEpoch: Int64?
+    public var resolvedRef: String?
+    public var recoverUsed: Bool?
+
+    private enum CodingKeys: String, CodingKey {
+        case index
+        case id
+        case kind
+        case status
+        case code
+        case reason
+        case elapsedMS = "elapsed_ms"
+        case treeRevision = "tree_revision"
+        case leaseEpoch = "lease_epoch"
+        case resolvedRef = "resolved_ref"
+        case recoverUsed = "recover_used"
+    }
+
+    public init(index: Int, id: String? = nil, kind: String, status: String, code: String? = nil,
+                reason: String? = nil, elapsedMS: Int64? = nil, treeRevision: Int64? = nil,
+                leaseEpoch: Int64? = nil, resolvedRef: String? = nil, recoverUsed: Bool? = nil) {
+        self.index = index; self.id = id; self.kind = kind; self.status = status
+        self.code = code; self.reason = reason; self.elapsedMS = elapsedMS
+        self.treeRevision = treeRevision; self.leaseEpoch = leaseEpoch
+        self.resolvedRef = resolvedRef; self.recoverUsed = recoverUsed
+    }
+}
+
+/// Structured result of one ControlBatch execution.
+public struct ControlBatchReceipt: Codable, Equatable, Sendable {
+    public var ok: Bool
+    public var steps: [ControlBatchStepReceipt]?
+    public var executed: Int
+    public var halted: Bool?
+    public var code: String?
+    public var reason: String?
+    public var leaseEpoch: Int64?
+    public var humanEpoch: Int64?
+    public var approvalRevision: Int64?
+    public var treeRevision: Int64?
+    public var elapsedMS: Int64?
+
+    private enum CodingKeys: String, CodingKey {
+        case ok
+        case steps
+        case executed
+        case halted
+        case code
+        case reason
+        case leaseEpoch = "lease_epoch"
+        case humanEpoch = "human_epoch"
+        case approvalRevision = "approval_revision"
+        case treeRevision = "tree_revision"
+        case elapsedMS = "elapsed_ms"
+    }
+
+    public init(ok: Bool, steps: [ControlBatchStepReceipt]? = nil, executed: Int = 0,
+                halted: Bool? = nil, code: String? = nil, reason: String? = nil,
+                leaseEpoch: Int64? = nil, humanEpoch: Int64? = nil,
+                approvalRevision: Int64? = nil, treeRevision: Int64? = nil,
+                elapsedMS: Int64? = nil) {
+        self.ok = ok; self.steps = steps; self.executed = executed; self.halted = halted
+        self.code = code; self.reason = reason; self.leaseEpoch = leaseEpoch
+        self.humanEpoch = humanEpoch; self.approvalRevision = approvalRevision
+        self.treeRevision = treeRevision; self.elapsedMS = elapsedMS
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ok = try container.decodeIfPresent(Bool.self, forKey: .ok) ?? false
+        steps = try container.decodeIfPresent([ControlBatchStepReceipt].self, forKey: .steps)
+        executed = try container.decodeIfPresent(Int.self, forKey: .executed) ?? 0
+        halted = try container.decodeIfPresent(Bool.self, forKey: .halted)
+        code = try container.decodeIfPresent(String.self, forKey: .code)
+        reason = try container.decodeIfPresent(String.self, forKey: .reason)
+        leaseEpoch = try container.decodeIfPresent(Int64.self, forKey: .leaseEpoch)
+        humanEpoch = try container.decodeIfPresent(Int64.self, forKey: .humanEpoch)
+        approvalRevision = try container.decodeIfPresent(Int64.self, forKey: .approvalRevision)
+        treeRevision = try container.decodeIfPresent(Int64.self, forKey: .treeRevision)
+        elapsedMS = try container.decodeIfPresent(Int64.self, forKey: .elapsedMS)
+    }
+}
+
+/// Read-only candidate reusable batch distilled from a successful trace; saving or promoting requires explicit owner
+/// approval. Never carries raw secrets/credentials and never targets a protected app.
+public struct ControlBatchCandidate: Codable, Equatable, Sendable {
+    public var batch: ControlBatch
+    public var targetApp: String
+    public var sourceTraceID: String?
+    public var redacted: Bool?
+    public var readOnly: Bool?
+    public var approval: String?
+    public var ownerApprovalRevision: Int64?
+    public var approvedBy: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case batch
+        case targetApp = "target_app"
+        case sourceTraceID = "source_trace_id"
+        case redacted
+        case readOnly = "read_only"
+        case approval
+        case ownerApprovalRevision = "owner_approval_revision"
+        case approvedBy = "approved_by"
+    }
+
+    public init(batch: ControlBatch, targetApp: String, sourceTraceID: String? = nil,
+                redacted: Bool? = nil, readOnly: Bool? = nil, approval: String? = nil,
+                ownerApprovalRevision: Int64? = nil, approvedBy: String? = nil) {
+        self.batch = batch; self.targetApp = targetApp; self.sourceTraceID = sourceTraceID
+        self.redacted = redacted; self.readOnly = readOnly; self.approval = approval
+        self.ownerApprovalRevision = ownerApprovalRevision; self.approvedBy = approvedBy
+    }
+}
+
 public struct ControlRequest: Codable, Sendable {
     /// Envelope id echoed by the result so the Go client can correlate responses.
     public var id: Int?
@@ -233,6 +488,8 @@ public struct ControlRequest: Codable, Sendable {
     public var ref: String?
     public var action: ControlAction?
     public var actions: [ControlAction]?
+    /// Typed ControlBatch DSL for op "batch" (persona_batch_v1).
+    public var batch: ControlBatch?
     public var waitMS: Int?
     public var diff: Bool?
     public var reason: String?
@@ -253,13 +510,14 @@ public struct ControlRequest: Codable, Sendable {
         case ref
         case action
         case actions
+        case batch
         case waitMS = "wait_ms"
         case diff
         case reason
     }
 
-    public init(op: String, session: String? = nil) {
-        self.op = op; self.session = session
+    public init(op: String, session: String? = nil, batch: ControlBatch? = nil) {
+        self.op = op; self.session = session; self.batch = batch
     }
 }
 
@@ -282,6 +540,8 @@ public struct ControlResult: Codable, Sendable {
     public var releasedButtons: [String]?
     public var safeReleased: Bool?
     public var queueDepth: Int?
+    /// Structured per-step receipt for a typed ControlBatch execution (persona_batch_v1).
+    public var batch: ControlBatchReceipt?
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -300,13 +560,14 @@ public struct ControlResult: Codable, Sendable {
         case releasedButtons = "released_buttons"
         case safeReleased = "safe_released"
         case queueDepth = "queue_depth"
+        case batch
     }
 
     public init(id: Int? = nil, type: String? = ControlProtocol.resultType,
                 ok: Bool, op: String? = nil, code: String? = nil, reason: String? = nil,
-                tree: ControlTree? = nil) {
+                tree: ControlTree? = nil, batch: ControlBatchReceipt? = nil) {
         self.id = id; self.type = type; self.ok = ok; self.op = op; self.code = code; self.reason = reason
-        self.tree = tree
+        self.tree = tree; self.batch = batch
     }
 }
 

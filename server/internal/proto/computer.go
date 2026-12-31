@@ -2,6 +2,9 @@ package proto
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
 	"time"
 )
 
@@ -118,6 +121,9 @@ type PersonaControlRequest struct {
 	Ref        string                 `json:"ref,omitempty"`
 	Action     *PersonaControlAction  `json:"action,omitempty"`
 	Actions    []PersonaControlAction `json:"actions,omitempty"`
+	// Batch is the typed, statically validated ControlBatch DSL (persona_batch_v1). When set on op "batch", the
+	// node executes these bounded steps instead of Actions; legacy Actions callers are unchanged.
+	Batch *ControlBatch `json:"batch,omitempty"`
 	// WaitMS bounds how long a batch waits for a state change/assertion; 0 uses the kernel default.
 	WaitMS int `json:"wait_ms,omitempty"`
 	// Diff asks the kernel to run the same frame-tracker dirty-rect pipeline as computer.call on the optional
@@ -149,6 +155,443 @@ type PersonaControlAction struct {
 	Direction string `json:"direction,omitempty"`
 	// Amount is scroll amount in points/notches.
 	Amount int `json:"amount,omitempty"`
+}
+
+// ControlBatch is the typed, bounded batch DSL (persona_batch_v1, BATCH-DSL-GAP-002). It is the stable primary
+// contract for multi-step control: no arbitrary scripting runtime, no loops, no expressions. Every execution binds
+// approval_revision, lease_epoch and tree_revision; a step that fails halts the batch fail-closed unless the next
+// step is a bounded recover step. The node validates the batch statically before executing any primitive.
+type ControlBatch struct {
+	// ApprovalRevision is the per-App approval revision the lease was granted under. Required (> 0).
+	ApprovalRevision int64 `json:"approval_revision"`
+	// LeaseEpoch is the single-writer lease epoch the batch belongs to. Required (> 0).
+	LeaseEpoch int64 `json:"lease_epoch"`
+	// TreeRevision is the semantic-tree revision element refs were read from. Required (> 0).
+	TreeRevision int64 `json:"tree_revision"`
+	// TotalTimeoutMS bounds the whole batch. Required (1..ControlBatchMaxTotalTimeoutMS).
+	TotalTimeoutMS int `json:"total_timeout_ms"`
+	// Steps are the bounded typed steps (1..ControlBatchMaxSteps).
+	Steps []ControlBatchStep `json:"steps"`
+}
+
+// ControlBatch step kinds and limits. The limits are static and enforced by ControlBatch.Validate.
+const (
+	ControlBatchKindFind    = "find"
+	ControlBatchKindAct     = "act"
+	ControlBatchKindWait    = "wait"
+	ControlBatchKindAssert  = "assert"
+	ControlBatchKindRecover = "recover"
+
+	ControlBatchMaxSteps          = 32
+	ControlBatchMaxStepTimeoutMS  = 60000
+	ControlBatchMaxTotalTimeoutMS = 120000
+
+	ControlBatchStatusOK      = "ok"
+	ControlBatchStatusFailed  = "failed"
+	ControlBatchStatusSkipped = "skipped"
+)
+
+// ControlBatchStepID is a non-secret stable step label (wire "id").
+type ControlBatchStepID string
+
+// ControlBatchTraceID identifies the source trace a candidate batch was distilled from.
+type ControlBatchTraceID string
+
+// ControlBatchStep is one typed step. Kind selects the allowed fields; unknown kinds and mismatched fields are
+// rejected fail-closed by Validate.
+type ControlBatchStep struct {
+	// Kind: find | act | wait | assert | recover.
+	Kind string `json:"kind"`
+	// ID is an optional stable, non-secret step label echoed in the receipt and usable as a find binding.
+	ID ControlBatchStepID `json:"id,omitempty"`
+	// TimeoutMS bounds this step. 0 uses the remaining batch budget; wait and recover require > 0.
+	TimeoutMS int `json:"timeout_ms,omitempty"`
+	// Target lookup fields (find, and the element a wait/assert step refers to). Ref may be "$<find-step-id>" to use
+	// a ref bound by an earlier find step.
+	Ref   string `json:"ref,omitempty"`
+	Query string `json:"query,omitempty"`
+	Role  string `json:"role,omitempty"`
+	Title string `json:"title,omitempty"`
+	// Action is the bounded primitive for an act step (click, double_click, right_click, fill, press, scroll, focus).
+	Action *PersonaControlAction `json:"action,omitempty"`
+	// Condition is the wait condition: element_exists | element_enabled | element_focused | tree_revision_changed.
+	Condition string `json:"condition,omitempty"`
+	// Assertion is the assert predicate: exists | absent | enabled | disabled | focused | unfocused | title_equals |
+	// title_contains.
+	Assertion string `json:"assertion,omitempty"`
+	// Expected is the expected title text for title_equals/title_contains.
+	Expected string `json:"expected,omitempty"`
+	// Fallback is the single bounded deterministic fallback step for a recover step (kind find/act/wait/assert, never
+	// another recover). It runs at most once when the immediately preceding step fails.
+	Fallback *ControlBatchStep `json:"fallback,omitempty"`
+}
+
+// ControlBatchStepReceipt is the deterministic receipt for one batch step. ElapsedMS is measured by the node;
+// TreeRevision and LeaseEpoch are the last authoritative values observed when the step finished.
+type ControlBatchStepReceipt struct {
+	Index        int                `json:"index"`
+	ID           ControlBatchStepID `json:"id,omitempty"`
+	Kind         string             `json:"kind"`
+	Status       string             `json:"status"`
+	Code         string             `json:"code,omitempty"`
+	Reason       string             `json:"reason,omitempty"`
+	ElapsedMS    int64              `json:"elapsed_ms"`
+	TreeRevision int64              `json:"tree_revision,omitempty"`
+	LeaseEpoch   int64              `json:"lease_epoch,omitempty"`
+	ResolvedRef  string             `json:"resolved_ref,omitempty"`
+	RecoverUsed  bool               `json:"recover_used,omitempty"`
+}
+
+// ControlBatchReceipt is the structured result of one ControlBatch execution: per-step receipts plus the terminal
+// state. Halted is true when the batch stopped fail-closed (human preemption, protected app, timeout, refusal).
+type ControlBatchReceipt struct {
+	OK               bool                      `json:"ok"`
+	Steps            []ControlBatchStepReceipt `json:"steps,omitempty"`
+	Executed         int                       `json:"executed"`
+	Halted           bool                      `json:"halted,omitempty"`
+	Code             string                    `json:"code,omitempty"`
+	Reason           string                    `json:"reason,omitempty"`
+	LeaseEpoch       int64                     `json:"lease_epoch,omitempty"`
+	HumanEpoch       int64                     `json:"human_epoch,omitempty"`
+	ApprovalRevision int64                     `json:"approval_revision,omitempty"`
+	TreeRevision     int64                     `json:"tree_revision,omitempty"`
+	ElapsedMS        int64                     `json:"elapsed_ms,omitempty"`
+}
+
+// ControlBatch candidate skill distillation governance. Distillation is read-only and never saves or promotes a
+// reusable template on its own: promotion requires explicit owner approval and passes the redaction/protected-app
+// checks.
+const (
+	ControlBatchApprovalNone     = "none"
+	ControlBatchApprovalPending  = "pending"
+	ControlBatchApprovalApproved = "approved"
+)
+
+// ControlBatchCandidate is a read-only candidate reusable batch distilled from a successful trace. It carries no
+// raw secrets or credentials and can never target a protected app; saving or promoting it requires explicit owner
+// approval (Promote).
+type ControlBatchCandidate struct {
+	Batch                 ControlBatch        `json:"batch"`
+	TargetApp             string              `json:"target_app"`
+	SourceTraceID         ControlBatchTraceID `json:"source_trace_id,omitempty"`
+	Redacted              bool                `json:"redacted"`
+	ReadOnly              bool                `json:"read_only"`
+	Approval              string              `json:"approval,omitempty"`
+	OwnerApprovalRevision int64               `json:"owner_approval_revision,omitempty"`
+	ApprovedBy            string              `json:"approved_by,omitempty"`
+}
+
+// NewControlBatchCandidate distills a read-only, redacted, unapproved candidate from a batch. It never mutates the
+// batch and never approves or promotes it.
+func NewControlBatchCandidate(batch ControlBatch, targetApp, sourceTraceID string) ControlBatchCandidate {
+	return ControlBatchCandidate{
+		Batch:         batch,
+		TargetApp:     targetApp,
+		SourceTraceID: ControlBatchTraceID(sourceTraceID),
+		Redacted:      true,
+		ReadOnly:      true,
+		Approval:      ControlBatchApprovalNone,
+	}
+}
+
+// Validate enforces the governance boundary for a candidate: read-only, redacted, a valid batch, an allowed target
+// app (never protected), no raw secrets/credentials, and no protected-app target. isProtected may be nil in pure
+// contract tests; production callers pass the node's protected-app predicate.
+func (c ControlBatchCandidate) Validate(isProtected func(app string) bool) error {
+	if !c.ReadOnly {
+		return errors.New("candidate distillation is read-only")
+	}
+	if !c.Redacted {
+		return errors.New("candidate must be redacted")
+	}
+	app := strings.TrimSpace(c.TargetApp)
+	if app == "" {
+		return errors.New("candidate target_app is required")
+	}
+	if isProtected != nil && isProtected(app) {
+		return errors.New("protected app cannot be a batch candidate target")
+	}
+	if err := c.Batch.Validate(); err != nil {
+		return err
+	}
+	for i, step := range c.Batch.Steps {
+		if err := validateControlBatchCandidateStep(step, i); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ValidateForPromotion additionally requires explicit human/owner approval before saving or promoting a reusable
+// batch template.
+func (c ControlBatchCandidate) ValidateForPromotion(isProtected func(app string) bool) error {
+	if err := c.Validate(isProtected); err != nil {
+		return err
+	}
+	if c.Approval != ControlBatchApprovalApproved || c.OwnerApprovalRevision <= 0 || strings.TrimSpace(c.ApprovedBy) == "" {
+		return errors.New("explicit owner approval is required before saving or promoting a reusable batch template")
+	}
+	return nil
+}
+
+// Promote records explicit owner approval on a candidate and validates it for promotion. It refuses empty approvers
+// or non-positive approval revisions; it never auto-approves.
+func (c ControlBatchCandidate) Promote(approvedBy string, approvalRevision int64, isProtected func(app string) bool) (ControlBatchCandidate, error) {
+	approvedBy = strings.TrimSpace(approvedBy)
+	if approvedBy == "" || approvalRevision <= 0 {
+		return ControlBatchCandidate{}, errors.New("promotion requires explicit owner approval")
+	}
+	out := c
+	out.Approval = ControlBatchApprovalApproved
+	out.ApprovedBy = approvedBy
+	out.OwnerApprovalRevision = approvalRevision
+	if err := out.ValidateForPromotion(isProtected); err != nil {
+		return ControlBatchCandidate{}, err
+	}
+	return out, nil
+}
+
+var controlBatchActOps = map[string]bool{
+	"click": true, "double_click": true, "right_click": true,
+	"fill": true, "press": true, "scroll": true, "focus": true,
+}
+
+// Validate statically checks the batch contract before any step executes: bounded step count and timeouts, required
+// non-empty parameters per kind, known kinds only (fail-closed), bound revisions, and recover placement/depth.
+func (b ControlBatch) Validate() error {
+	if b.ApprovalRevision <= 0 {
+		return errors.New("approval_revision must be > 0")
+	}
+	if b.LeaseEpoch <= 0 {
+		return errors.New("lease_epoch must be > 0")
+	}
+	if b.TreeRevision <= 0 {
+		return errors.New("tree_revision must be > 0")
+	}
+	if b.TotalTimeoutMS <= 0 || b.TotalTimeoutMS > ControlBatchMaxTotalTimeoutMS {
+		return fmt.Errorf("total_timeout_ms must be 1..%d", ControlBatchMaxTotalTimeoutMS)
+	}
+	if len(b.Steps) == 0 || len(b.Steps) > ControlBatchMaxSteps {
+		return fmt.Errorf("steps count must be 1..%d", ControlBatchMaxSteps)
+	}
+	seenIDs := map[ControlBatchStepID]bool{}
+	sumTimeouts := 0
+	for i, step := range b.Steps {
+		if step.TimeoutMS < 0 || step.TimeoutMS > ControlBatchMaxStepTimeoutMS {
+			return fmt.Errorf("step %d: timeout_ms must be 0..%d", i, ControlBatchMaxStepTimeoutMS)
+		}
+		if step.TimeoutMS > 0 {
+			sumTimeouts += step.TimeoutMS
+		}
+		if step.ID != "" {
+			if seenIDs[step.ID] {
+				return fmt.Errorf("step %d: duplicate id %q", i, string(step.ID))
+			}
+			seenIDs[step.ID] = true
+		}
+		if step.Kind == ControlBatchKindRecover {
+			if i == 0 {
+				return fmt.Errorf("step %d: recover must follow a step", i)
+			}
+			if b.Steps[i-1].Kind == ControlBatchKindRecover {
+				return fmt.Errorf("step %d: recover cannot follow recover", i)
+			}
+			if step.TimeoutMS <= 0 {
+				return fmt.Errorf("step %d: recover requires timeout_ms > 0", i)
+			}
+		}
+		if err := validateControlBatchStep(step, i, false); err != nil {
+			return err
+		}
+	}
+	if sumTimeouts > b.TotalTimeoutMS {
+		return fmt.Errorf("sum of step timeouts %d exceeds total_timeout_ms %d", sumTimeouts, b.TotalTimeoutMS)
+	}
+	return nil
+}
+
+func validateControlBatchStep(step ControlBatchStep, index int, fallback bool) error {
+	if step.TimeoutMS < 0 || step.TimeoutMS > ControlBatchMaxStepTimeoutMS {
+		return fmt.Errorf("step %d: timeout_ms must be 0..%d", index, ControlBatchMaxStepTimeoutMS)
+	}
+	if fallback && step.Kind == ControlBatchKindRecover {
+		return fmt.Errorf("step %d: recover cannot nest another recover", index)
+	}
+	switch step.Kind {
+	case ControlBatchKindFind:
+		if step.Action != nil || step.Condition != "" || step.Assertion != "" || step.Expected != "" || step.Fallback != nil {
+			return fmt.Errorf("step %d: find accepts only target fields", index)
+		}
+		if !controlBatchHasTarget(step) {
+			return fmt.Errorf("step %d: find requires ref, query, role or title", index)
+		}
+	case ControlBatchKindAct:
+		if step.Ref != "" || step.Query != "" || step.Role != "" || step.Title != "" || step.Condition != "" ||
+			step.Assertion != "" || step.Expected != "" || step.Fallback != nil {
+			return fmt.Errorf("step %d: act accepts only action", index)
+		}
+		if step.Action == nil {
+			return fmt.Errorf("step %d: act requires action", index)
+		}
+		if err := validateControlBatchAction(step.Action); err != nil {
+			return fmt.Errorf("step %d: %w", index, err)
+		}
+	case ControlBatchKindWait:
+		if step.Action != nil || step.Assertion != "" || step.Expected != "" || step.Fallback != nil {
+			return fmt.Errorf("step %d: wait accepts only condition and target fields", index)
+		}
+		if step.TimeoutMS <= 0 {
+			return fmt.Errorf("step %d: wait requires timeout_ms > 0", index)
+		}
+		switch step.Condition {
+		case "element_exists", "element_enabled", "element_focused":
+			if !controlBatchHasTarget(step) {
+				return fmt.Errorf("step %d: wait %s requires ref, query, role or title", index, step.Condition)
+			}
+		case "tree_revision_changed":
+		default:
+			return fmt.Errorf("step %d: unknown wait condition %q", index, step.Condition)
+		}
+	case ControlBatchKindAssert:
+		if step.Action != nil || step.Condition != "" || step.Fallback != nil {
+			return fmt.Errorf("step %d: assert accepts only assertion, expected and target fields", index)
+		}
+		switch step.Assertion {
+		case "exists", "absent", "enabled", "disabled", "focused", "unfocused":
+		case "title_equals", "title_contains":
+			if strings.TrimSpace(step.Expected) == "" {
+				return fmt.Errorf("step %d: assert %s requires expected", index, step.Assertion)
+			}
+		default:
+			return fmt.Errorf("step %d: unknown assert assertion %q", index, step.Assertion)
+		}
+		if !controlBatchHasTarget(step) {
+			return fmt.Errorf("step %d: assert requires ref, query, role or title", index)
+		}
+	case ControlBatchKindRecover:
+		if step.Action != nil || step.Ref != "" || step.Query != "" || step.Role != "" || step.Title != "" ||
+			step.Condition != "" || step.Assertion != "" || step.Expected != "" {
+			return fmt.Errorf("step %d: recover accepts only timeout_ms and fallback", index)
+		}
+		if step.Fallback == nil {
+			return fmt.Errorf("step %d: recover requires fallback", index)
+		}
+		if err := validateControlBatchStep(*step.Fallback, index, true); err != nil {
+			return fmt.Errorf("step %d fallback: %w", index, err)
+		}
+	default:
+		return fmt.Errorf("step %d: unknown kind %q", index, step.Kind)
+	}
+	return nil
+}
+
+func controlBatchHasTarget(step ControlBatchStep) bool {
+	return strings.TrimSpace(step.Ref) != "" || strings.TrimSpace(step.Query) != "" ||
+		strings.TrimSpace(step.Role) != "" || strings.TrimSpace(step.Title) != ""
+}
+
+func validateControlBatchAction(a *PersonaControlAction) error {
+	if a == nil {
+		return errors.New("action is required")
+	}
+	if !controlBatchActOps[a.Op] {
+		return fmt.Errorf("unsupported action op %q", a.Op)
+	}
+	switch a.Button {
+	case "", "left", "right", "middle":
+	default:
+		return fmt.Errorf("unsupported button %q", a.Button)
+	}
+	for _, m := range a.Modifiers {
+		switch m {
+		case "cmd", "option", "shift", "ctrl":
+		default:
+			return fmt.Errorf("unsupported modifier %q", m)
+		}
+	}
+	switch a.Op {
+	case "click", "double_click", "right_click":
+		if strings.TrimSpace(a.Ref) == "" && (a.X == 0 || a.Y == 0) {
+			return fmt.Errorf("%s requires ref or x and y", a.Op)
+		}
+		if a.Text != "" || a.Key != "" || a.Direction != "" || a.Amount != 0 {
+			return fmt.Errorf("%s accepts only ref, x, y, button and modifiers", a.Op)
+		}
+	case "fill":
+		if strings.TrimSpace(a.Ref) == "" {
+			return errors.New("fill requires ref")
+		}
+		if a.Key != "" || a.Direction != "" || a.Amount != 0 {
+			return errors.New("fill accepts only ref, text and modifiers")
+		}
+	case "press":
+		if strings.TrimSpace(a.Key) == "" {
+			return errors.New("press requires key")
+		}
+		if a.Ref != "" || a.Text != "" || a.Direction != "" || a.Amount != 0 {
+			return errors.New("press accepts only key and modifiers")
+		}
+	case "scroll":
+		switch a.Direction {
+		case "up", "down", "left", "right":
+		default:
+			return errors.New("scroll requires direction up, down, left or right")
+		}
+		if a.Amount <= 0 || a.Amount > 1000 {
+			return errors.New("scroll requires amount 1..1000")
+		}
+		if a.Ref != "" || a.Text != "" || a.Key != "" {
+			return errors.New("scroll accepts only direction, amount and modifiers")
+		}
+	case "focus":
+		if strings.TrimSpace(a.Ref) == "" && (a.X == 0 || a.Y == 0) {
+			return errors.New("focus requires ref or x and y")
+		}
+		if a.Text != "" || a.Key != "" || a.Direction != "" || a.Amount != 0 {
+			return errors.New("focus accepts only ref, x, y and modifiers")
+		}
+	}
+	return nil
+}
+
+func validateControlBatchCandidateStep(step ControlBatchStep, index int) error {
+	if step.Action != nil {
+		if step.Action.Op == "fill" && step.Action.Text != "" {
+			return fmt.Errorf("step %d: candidate must not carry raw secret or credential text in fill actions", index)
+		}
+		for _, field := range []string{step.Action.Ref, step.Action.Key, step.Action.Text, step.Action.Direction} {
+			if containsCredentialLike(field) {
+				return fmt.Errorf("step %d: candidate contains credential-like text", index)
+			}
+		}
+	}
+	for _, field := range []string{string(step.ID), step.Query, step.Role, step.Title, step.Expected} {
+		if containsCredentialLike(field) {
+			return fmt.Errorf("step %d: candidate contains credential-like text", index)
+		}
+	}
+	if step.Fallback != nil {
+		return validateControlBatchCandidateStep(*step.Fallback, index)
+	}
+	return nil
+}
+
+func containsCredentialLike(s string) bool {
+	if s == "" {
+		return false
+	}
+	lower := strings.ToLower(s)
+	for _, marker := range []string{"-----begin", "bearer ", "authorization:", "password=", "passwd=", "secret=", "token=", "api_key=", "apikey="} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	for _, prefix := range []string{"sk-", "ghp_", "gho_", "github_pat_", "akia"} {
+		if strings.HasPrefix(lower, prefix) || strings.Contains(lower, " "+prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // PersonaControlElement is one interactive node in the compact semantic tree. Secure fields (passwords, secret boxes)
@@ -192,6 +635,8 @@ type PersonaControlResult struct {
 	Reason string                `json:"reason,omitempty"`
 	Tree   *PersonaControlTree   `json:"tree,omitempty"`
 	Status *PersonaControlStatus `json:"status,omitempty"`
+	// Batch is the structured per-step receipt for a typed ControlBatch execution (persona_batch_v1).
+	Batch *ControlBatchReceipt `json:"batch,omitempty"`
 	// Epoch fields echo the kernel's authoritative state after the op.
 	LeaseEpoch       int64 `json:"lease_epoch,omitempty"`
 	HumanEpoch       int64 `json:"human_epoch,omitempty"`

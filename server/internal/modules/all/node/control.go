@@ -27,6 +27,13 @@ func init() {
 
 type controlHost struct{}
 
+// ControlAvailable reports whether this node can currently serve persona_native: macOS with the Persona Input helper
+// bundle installed. It is the static gate behind proto.PersonaControlStatus.Available; per-call handshake and
+// permission readiness stay enforced on the helper connection.
+func (controlHost) ControlAvailable(context.Context) bool {
+	return runtime.GOOS == "darwin" && controlHelperPath() != ""
+}
+
 // DialControl opens one authenticated connection to Persona Input in --control mode.
 func (controlHost) DialControl(ctx context.Context) (net.Conn, error) {
 	if runtime.GOOS != "darwin" {

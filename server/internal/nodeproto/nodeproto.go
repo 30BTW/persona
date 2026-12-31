@@ -93,27 +93,88 @@ func FallsBackToLegacyCall(method string) bool {
 	return method == SessionClose
 }
 
-// ResolveComputerCallBackend chooses the computer.call backend for one tool. PR1's first-party persona_native
-// kernel serves only the semantic tree read (tool "tree"); computer_run (run_steps/run_script) and the legacy
-// inspection tools stay on cua/lcu, because the node's native dispatcher answers them with invalid_request.
-// controlCapable is the node's control-capability plus helper-availability gate; detectedBackend is the backend
-// reported by the node's last computer.status for "auto" resolution. The function is pure and imports nothing so
-// the hub manager and the node contract share one selection rule.
-func ResolveComputerCallBackend(configured, tool string, controlCapable bool, detectedBackend string) string {
-	if configured == PersonaControlBackend && tool == "tree" && controlCapable {
-		return PersonaControlBackend
-	}
+// ComputerBackendDecision is the deterministic backend selection result for one computer.call tool.
+type ComputerBackendDecision struct {
+	// Backend is the backend value sent to the node (cua, lcu, auto or persona_native).
+	Backend string
+	// FailClosed is true when the user explicitly pinned persona_native but this node or tool cannot serve it; the
+	// caller must return Code/Reason and never silently run another backend.
+	FailClosed bool
+	// Code and Reason explain a fail-closed decision in actionable terms.
+	Code   string
+	Reason string
+}
+
+// SupportsPersonaNativeTool reports whether the first-party persona_native control kernel serves tool. PR2 serves
+// the semantic tree read ("tree") and the typed ControlBatch DSL ("batch"); legacy run_steps/run_script stay on
+// cua/lcu. An explicitly pinned persona_native calling any other tool is refused fail-closed.
+func SupportsPersonaNativeTool(tool string) bool {
+	return tool == "tree" || tool == "batch"
+}
+
+// ResolveComputerCallBackendDecision chooses the computer.call backend for one tool and returns a fail-closed
+// code/reason when the user explicitly pinned persona_native but the node cannot serve it. Rules (MIGRATION-SIGNING-007):
+//   - explicit persona_native: always persona_native; if the node is not capable for this tool (or the tool is not
+//     served by the first-party kernel) the decision is FailClosed with an actionable error. It never silently runs
+//     cua/lcu.
+//   - explicit lcu / cua: unchanged legacy behavior.
+//   - auto: deterministic preference persona_native (only when controlCapable for the tool) > lcu (when detected) >
+//     cua/auto (node decides, preserving existing Macs). Unsupported tools keep the legacy auto behavior.
+//
+// controlCapable is the node's control-capability plus helper-availability gate for tool (including
+// persona_batch_v1 for "batch"); detectedBackend is the backend reported by the node's last computer.status for
+// "auto" resolution. The function is pure and imports nothing so the hub manager and the node contract share one
+// selection rule.
+func ResolveComputerCallBackendDecision(configured, tool string, controlCapable bool, detectedBackend string) ComputerBackendDecision {
 	switch configured {
-	case "lcu":
-		return "lcu"
-	case "auto":
-		if detectedBackend == "lcu" {
-			return "lcu"
+	case PersonaControlBackend:
+		if !SupportsPersonaNativeTool(tool) {
+			return ComputerBackendDecision{
+				Backend:    PersonaControlBackend,
+				FailClosed: true,
+				Code:       "persona_native_tool_unsupported",
+				Reason: "persona_native is selected but serves only the semantic tree and typed batch DSL, not tool " +
+					quoteTool(tool) + "; switch Control Backend to cua or auto for run_steps/run_script",
+			}
 		}
-		return "auto"
+		if !controlCapable {
+			return ComputerBackendDecision{
+				Backend:    PersonaControlBackend,
+				FailClosed: true,
+				Code:       "persona_native_unavailable",
+				Reason: "persona_native is selected but is not available on this Mac: the Persona Input helper must be " +
+					"installed and authorized, and the node must advertise the persona_native capabilities; or switch " +
+					"Control Backend to cua or auto",
+			}
+		}
+		return ComputerBackendDecision{Backend: PersonaControlBackend}
+	case "lcu":
+		return ComputerBackendDecision{Backend: "lcu"}
+	case "auto":
+		if controlCapable && SupportsPersonaNativeTool(tool) {
+			return ComputerBackendDecision{Backend: PersonaControlBackend}
+		}
+		if detectedBackend == "lcu" {
+			return ComputerBackendDecision{Backend: "lcu"}
+		}
+		return ComputerBackendDecision{Backend: "auto"}
 	default:
-		return "cua"
+		return ComputerBackendDecision{Backend: "cua"}
 	}
+}
+
+func quoteTool(tool string) string {
+	if tool == "" {
+		return "(empty)"
+	}
+	return tool
+}
+
+// ResolveComputerCallBackend returns only the selected backend value (see ResolveComputerCallBackendDecision). An
+// explicitly pinned persona_native always returns persona_native so callers fail closed with an actionable error
+// instead of silently running cua/lcu.
+func ResolveComputerCallBackend(configured, tool string, controlCapable bool, detectedBackend string) string {
+	return ResolveComputerCallBackendDecision(configured, tool, controlCapable, detectedBackend).Backend
 }
 
 // ExternalLauncherInventory is optional source-scoped discovery from a trusted node-local adapter registration.
@@ -271,6 +332,10 @@ const (
 	PersonaControlTreeV1 = "persona_control_tree_v1"
 	// PersonaHIDArbiterV1: the node enforces the single-writer HID lease, human-input preemption and safe release.
 	PersonaHIDArbiterV1 = "persona_hid_arbiter_v1"
+	// PersonaBatchV1: the node validates and executes the typed ControlBatch DSL (proto.ControlBatch) with bounded
+	// steps/timeouts, bound revisions and per-step receipts. Optional; old nodes omit it and the hub keeps the
+	// legacy tree/actions paths.
+	PersonaBatchV1 = "persona_batch_v1"
 	// PersonaControlBackend is the computer.call backend value for the first-party persona_native control kernel.
 	PersonaControlBackend = "persona_native"
 	// Clipboard: clipboard.get / clipboard.set and node.info's clipboard (docs/operations/clipboard.md).
@@ -585,7 +650,7 @@ const MarkdownCloseout = "closeout.markdown.v1"
 const BoundaryConstraints = "boundary_constraints_v1"
 
 // Announced is what a node built from this code announces.
-var Announced = []string{MarkdownCloseout, BoundaryConstraints, TaskWorkspace, ScratchWorkspace, SpaceWorkspace, TaskInstructions, SourcePermissions, OwnerControls, SessionSkills, ShareProjection, ShareProjectionAgy, CreationReceipt, TodoCreationID, PersonaContracts, ManagerUpdateInventory, MCPWait, InTurnHook, Sessions, SessionExists, SessionsSearch, SessionEchoStatus, SessionImagePreview, OpenURL, ModelConfiguration, AssistantConfigDir, AssistantSupervisionInstructions, AssistantStyleInstructions, AssistantSegmentClear, AssistantServiceTier, SessionStartSpeed, SessionStartServiceTier, SessionStartModelAliases, TaskExecution, TaskInput, NodeUpdate, Engines, MachineUID, HerdrServer, PluginNodeCall, Ultracode, ModelQueue, HealthSpaces, Preview, SecretRun, SecretRunEnv, Clipboard, SecretEnv, LauncherSwitch, ModelHTTP, EngineSwitch, ModelRun, LauncherSwitchNow, LauncherSwitchIdle, SessionClear, PaneCwd, NodeUpdateIdle, NodeUpdateDrain, NodeUpdateGzip, NodeUpdatePull, NativeIdle, PaneNewSpace, MachineDiagnose, MachineStorageUsage, StartGoal, StartContinue, LauncherCheckAssistantTurn, StartAnswer, AssistantToolSearchFallback, AgentDirsBlocked, HerdrSessionsBlocked, PersonaStartedSessionsOnly, NodeLanes, GoalSync, ResumeOutsideHealth, DenyDirs, StartOpID, StartIdempotency, StartSessionID, VisitorIsolation, VisitorCodex, VisitorPiStart, VisitorBinding, VisitorGivenID, VisitorOpencode, OrcaBots, NodeInstance, BrowserSiteAllowlist, NetTunnel, BrowserSecretFill, SecretEnvLaunchers, LocalLaunchers, ComputerSecretFill, ComputerInspect, OwnerLines, DeliveryEvidence, MachinesExec, TelemetryRelay, TelemetryRelayOnDemand, StopLossSync, StopLossFallbackSeq, PersonaControlV1, PersonaControlTreeV1, PersonaHIDArbiterV1}
+var Announced = []string{MarkdownCloseout, BoundaryConstraints, TaskWorkspace, ScratchWorkspace, SpaceWorkspace, TaskInstructions, SourcePermissions, OwnerControls, SessionSkills, ShareProjection, ShareProjectionAgy, CreationReceipt, TodoCreationID, PersonaContracts, ManagerUpdateInventory, MCPWait, InTurnHook, Sessions, SessionExists, SessionsSearch, SessionEchoStatus, SessionImagePreview, OpenURL, ModelConfiguration, AssistantConfigDir, AssistantSupervisionInstructions, AssistantStyleInstructions, AssistantSegmentClear, AssistantServiceTier, SessionStartSpeed, SessionStartServiceTier, SessionStartModelAliases, TaskExecution, TaskInput, NodeUpdate, Engines, MachineUID, HerdrServer, PluginNodeCall, Ultracode, ModelQueue, HealthSpaces, Preview, SecretRun, SecretRunEnv, Clipboard, SecretEnv, LauncherSwitch, ModelHTTP, EngineSwitch, ModelRun, LauncherSwitchNow, LauncherSwitchIdle, SessionClear, PaneCwd, NodeUpdateIdle, NodeUpdateDrain, NodeUpdateGzip, NodeUpdatePull, NativeIdle, PaneNewSpace, MachineDiagnose, MachineStorageUsage, StartGoal, StartContinue, LauncherCheckAssistantTurn, StartAnswer, AssistantToolSearchFallback, AgentDirsBlocked, HerdrSessionsBlocked, PersonaStartedSessionsOnly, NodeLanes, GoalSync, ResumeOutsideHealth, DenyDirs, StartOpID, StartIdempotency, StartSessionID, VisitorIsolation, VisitorCodex, VisitorPiStart, VisitorBinding, VisitorGivenID, VisitorOpencode, OrcaBots, NodeInstance, BrowserSiteAllowlist, NetTunnel, BrowserSecretFill, SecretEnvLaunchers, LocalLaunchers, ComputerSecretFill, ComputerInspect, OwnerLines, DeliveryEvidence, MachinesExec, TelemetryRelay, TelemetryRelayOnDemand, StopLossSync, StopLossFallbackSeq, PersonaControlV1, PersonaControlTreeV1, PersonaHIDArbiterV1, PersonaBatchV1}
 
 // TelemetryRelay: the node answers telemetry.spans (proto.MethodTelemetrySpans) with the spans it kept for its manager,
 // and a call keeps it keeping them for a minute (docs/protocol/protocol.md "Spans a node relays"). A manager that

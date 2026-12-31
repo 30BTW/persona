@@ -444,6 +444,21 @@ func (a *arbiter) validateWriteLocked(epoch, approvalRevision, treeRevision int6
 	return ""
 }
 
+// CheckWrite validates a write against the live lease without recording an action or mutating held state. The typed
+// batch executor calls it before every step so a human preemption, stale epoch/revision or target change halts the
+// batch fail-closed before any primitive reaches the helper.
+func (a *arbiter) CheckWrite(epoch, approvalRevision, treeRevision int64, target controlTarget, app string, pid, windowID int, needsRef bool) arbiterDecision {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	d := arbiterDecision{LeaseEpoch: epoch, HumanEpoch: a.humanEpoch, ApprovalRevision: approvalRevision, TreeRevision: treeRevision}
+	if code := a.validateWriteLocked(epoch, approvalRevision, treeRevision, target, app, pid, windowID, needsRef); code != "" {
+		d.Code = code
+		return d
+	}
+	d.Accepted = true
+	return d
+}
+
 // BeginAction validates and records the start of one primitive, tracking held modifiers/buttons for the safe-release
 // invariant. It does not execute HID; the transport does that after Accepted.
 func (a *arbiter) BeginAction(epoch, approvalRevision, treeRevision int64, target controlTarget, app string, pid, windowID int, act proto.PersonaControlAction) arbiterDecision {

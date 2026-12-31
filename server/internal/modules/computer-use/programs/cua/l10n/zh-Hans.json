@@ -1,6 +1,6 @@
 {
   "name": "操控电脑（Cua）",
-  "description": "让助手操控你的 Mac：看窗口和屏幕、点按、输入、截图。后端用 Cua Driver，或用 LCU（amontlabs/lcu，需要官方 ChatGPT 桌面版）。确认都在手机和网页上。",
+  "description": "让助手操控你的 Mac：看窗口和屏幕、点按、输入、截图。后端用 Cua Driver、LCU（amontlabs/lcu，需要官方 ChatGPT 桌面版），或用 Persona 原生（Persona 自己的控制内核，提供语义树和类型化批处理步骤）。确认都在手机和网页上。",
   "configuration": {
     "app_approval": {
       "title": "第一次操作一个 App 时先问",
@@ -8,11 +8,12 @@
     },
     "backend": {
       "title": "操控后端",
-      "description": "Cua Driver 用 cua.ai 的驱动。LCU 用本机的 amontlabs/lcu（需要已安装的官方 ChatGPT 桌面版提供运行时，Persona 不下载、不登录它）。确认都在手机和网页上，不在 Claude 或 Codex 里。自动：装好了 LCU 和 ChatGPT 就用 LCU，否则用 Cua Driver。点击音效和 Agent 光标只对 Cua Driver 生效",
+      "description": "Cua Driver 用 cua.ai 的驱动。LCU 用本机的 amontlabs/lcu（需要已安装的官方 ChatGPT 桌面版提供运行时，Persona 不下载、不登录它）。Persona 原生通过这台 Mac 上的 Persona Input 辅助程序使用 Persona 自己的控制内核：读取语义树和执行有上限的类型化批处理步骤；选它但不可用时直接拒绝，不会改用别的驱动。确认都在手机和网页上，不在 Claude 或 Codex 里。自动：Persona 原生可用时优先用它，否则装好了 LCU 和 ChatGPT 就用 LCU，再否则用 Cua Driver。点击音效和 Agent 光标只对 Cua Driver 生效",
       "choices": {
         "auto": "自动",
         "cua": "Cua Driver",
-        "lcu": "LCU"
+        "lcu": "LCU",
+        "persona_native": "Persona 原生"
       }
     },
     "click_sound": {

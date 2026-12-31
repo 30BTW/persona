@@ -218,7 +218,10 @@ func TestComputerInspectCapabilityAnnouncedAndOptional(t *testing.T) {
 // them and the hub keeps the cua/lcu path.
 func TestPersonaControlCapabilitiesAnnouncedAndOptional(t *testing.T) {
 	want := []string{
-		PersonaControlV1, PersonaControlTreeV1, PersonaHIDArbiterV1,
+		PersonaControlV1, PersonaControlTreeV1, PersonaHIDArbiterV1, PersonaBatchV1,
+	}
+	if PersonaBatchV1 != "persona_batch_v1" {
+		t.Fatalf("PersonaBatchV1 = %q, want persona_batch_v1", PersonaBatchV1)
 	}
 	for _, c := range want {
 		if !slices.Contains(Announced, c) {
@@ -314,28 +317,57 @@ func TestResolveComputerCallBackend(t *testing.T) {
 		controlCapable  bool
 		detectedBackend string
 		want            string
+		wantFailClosed  bool
+		wantCode        string
 	}{
 		{name: "native tree capable", configured: native, tool: "tree", controlCapable: true, want: native},
-		{name: "native tree incapable", configured: native, tool: "tree", controlCapable: false, want: "cua"},
-		{name: "native run_steps", configured: native, tool: "run_steps", controlCapable: true, want: "cua"},
-		{name: "native run_script", configured: native, tool: "run_script", controlCapable: true, want: "cua"},
-		{name: "native window state", configured: native, tool: "get_window_state", controlCapable: true, want: "cua"},
-		{name: "native list_windows", configured: native, tool: "list_windows", controlCapable: true, want: "cua"},
-		{name: "native list_apps", configured: native, tool: "list_apps", controlCapable: true, want: "cua"},
-		{name: "native generic caller empty tool", configured: native, tool: "", controlCapable: true, want: "cua"},
+		{name: "native batch capable", configured: native, tool: "batch", controlCapable: true, want: native},
+		{name: "native tree incapable fails closed", configured: native, tool: "tree", controlCapable: false, want: native, wantFailClosed: true, wantCode: "persona_native_unavailable"},
+		{name: "native batch incapable fails closed", configured: native, tool: "batch", controlCapable: false, want: native, wantFailClosed: true, wantCode: "persona_native_unavailable"},
+		{name: "native run_steps fails closed", configured: native, tool: "run_steps", controlCapable: true, want: native, wantFailClosed: true, wantCode: "persona_native_tool_unsupported"},
+		{name: "native run_script fails closed", configured: native, tool: "run_script", controlCapable: true, want: native, wantFailClosed: true, wantCode: "persona_native_tool_unsupported"},
+		{name: "native window state fails closed", configured: native, tool: "get_window_state", controlCapable: true, want: native, wantFailClosed: true, wantCode: "persona_native_tool_unsupported"},
+		{name: "native list_windows fails closed", configured: native, tool: "list_windows", controlCapable: true, want: native, wantFailClosed: true, wantCode: "persona_native_tool_unsupported"},
+		{name: "native list_apps fails closed", configured: native, tool: "list_apps", controlCapable: true, want: native, wantFailClosed: true, wantCode: "persona_native_tool_unsupported"},
+		{name: "native generic caller empty tool fails closed", configured: native, tool: "", controlCapable: true, want: native, wantFailClosed: true, wantCode: "persona_native_tool_unsupported"},
 		{name: "lcu", configured: "lcu", tool: "run_steps", want: "lcu"},
-		{name: "auto detects lcu", configured: "auto", tool: "run_steps", detectedBackend: "lcu", want: "lcu"},
-		{name: "auto without lcu", configured: "auto", tool: "tree", detectedBackend: "", want: "auto"},
+		{name: "auto prefers native tree when capable", configured: "auto", tool: "tree", controlCapable: true, want: native},
+		{name: "auto prefers native batch when capable", configured: "auto", tool: "batch", controlCapable: true, want: native},
+		{name: "auto tree falls back to lcu when native incapable", configured: "auto", tool: "tree", controlCapable: false, detectedBackend: "lcu", want: "lcu"},
+		{name: "auto tree falls back to auto when native incapable", configured: "auto", tool: "tree", controlCapable: false, detectedBackend: "", want: "auto"},
+		{name: "auto run_steps keeps lcu", configured: "auto", tool: "run_steps", controlCapable: true, detectedBackend: "lcu", want: "lcu"},
+		{name: "auto run_steps keeps auto when no lcu", configured: "auto", tool: "run_steps", controlCapable: true, detectedBackend: "", want: "auto"},
 		{name: "cua", configured: "cua", tool: "run_steps", want: "cua"},
 		{name: "empty configured", configured: "", tool: "tree", want: "cua"},
 		{name: "unknown configured falls back cua", configured: "future", tool: "tree", want: "cua"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			d := ResolveComputerCallBackendDecision(tc.configured, tc.tool, tc.controlCapable, tc.detectedBackend)
+			if d.Backend != tc.want || d.FailClosed != tc.wantFailClosed || d.Code != tc.wantCode {
+				t.Fatalf("ResolveComputerCallBackendDecision(%q, %q, %v, %q) = %+v, want backend=%q failClosed=%v code=%q",
+					tc.configured, tc.tool, tc.controlCapable, tc.detectedBackend, d, tc.want, tc.wantFailClosed, tc.wantCode)
+			}
 			if got := ResolveComputerCallBackend(tc.configured, tc.tool, tc.controlCapable, tc.detectedBackend); got != tc.want {
 				t.Fatalf("ResolveComputerCallBackend(%q, %q, %v, %q) = %q, want %q",
 					tc.configured, tc.tool, tc.controlCapable, tc.detectedBackend, got, tc.want)
 			}
+			if d.FailClosed && d.Reason == "" {
+				t.Fatalf("fail-closed decision has no actionable reason: %+v", d)
+			}
 		})
+	}
+}
+
+func TestSupportsPersonaNativeTool(t *testing.T) {
+	for _, tool := range []string{"tree", "batch"} {
+		if !SupportsPersonaNativeTool(tool) {
+			t.Fatalf("SupportsPersonaNativeTool(%q) = false", tool)
+		}
+	}
+	for _, tool := range []string{"", "run_steps", "run_script", "get_window_state", "list_windows", "list_apps", "get_accessibility_tree"} {
+		if SupportsPersonaNativeTool(tool) {
+			t.Fatalf("SupportsPersonaNativeTool(%q) = true", tool)
+		}
 	}
 }

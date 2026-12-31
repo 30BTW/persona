@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/devicecontrol"
+	"github.com/nwverse/persona/server/internal/extmgr/computerpersona"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lcuconfirm"
 	"github.com/nwverse/persona/server/internal/mcpwait"
@@ -322,6 +323,9 @@ func (h *Manager) callComputerToolFrom(ctx context.Context, callerMachine, sessi
 	if err != nil {
 		return proto.TextResult(err.Error(), true)
 	}
+	if name == "computer_run" && computerpersona.RunUnsupported(h.cua().backend()) {
+		return proto.TextResult("persona_native is selected and serves the semantic tree and typed batch DSL, not run_steps/run_script; switch Control Backend to cua or auto", true)
+	}
 	var reads *screenReads      // what this call read of the screen is read once (computer_reads.go)
 	if name == "computer_run" { // a fill's references: computer_secrets.go
 		if a.Script != "" && len(h.scriptSecretRefs(a.Script)) > 0 {
@@ -575,6 +579,18 @@ func inspectAmbiguousResult(app string, amb *proto.ComputerInspectAmbiguous) pro
 
 // computerState reads one window tree/screenshot (or the whole screen); inspect-capable nodes use computer.inspect with legacy fallback.
 func (h *Manager) computerState(ctx context.Context, m *Machine, session, conversation, app, query string, shot bool, pid, windowID int, diff bool, zoomRegion *proto.ImageRect) proto.ToolResult {
+	configured := h.cua().backend()
+	if configured == nodeproto.PersonaControlBackend ||
+		(h.callBackend(m, "tree") == nodeproto.PersonaControlBackend && m.computerCapable(nodeproto.PersonaControlTreeV1)) {
+		decision := h.resolveBackend(m, "tree")
+		res, handled := computerpersona.State(configured, decision.FailClosed, decision.Reason, shot,
+			func() (*proto.ComputerResult, error) {
+				return h.computerCall(ctx, m, session, conversation, "tree", map[string]any{"app": app, "pid": pid, "window_id": windowID, "query": query})
+			}, computerResult)
+		if handled {
+			return res
+		}
+	}
 	if h.callBackend(m, "") == "lcu" {
 		res, err := h.computerCall(ctx, m, session, conversation, "js", map[string]any{"code": lcuconfirm.StateJS(app, query)})
 		if err != nil {
@@ -584,21 +600,6 @@ func (h *Manager) computerState(ctx context.Context, m *Machine, session, conver
 			res.Image = nil
 		}
 		return computerResult(res)
-	}
-	if h.callBackend(m, "tree") == nodeproto.PersonaControlBackend &&
-		m.computerCapable(nodeproto.PersonaControlTreeV1) {
-		args := map[string]any{"app": app, "pid": pid, "window_id": windowID, "query": query}
-		res, err := h.computerCall(ctx, m, session, conversation, "tree", args)
-		if err == nil {
-			if !shot {
-				res.Image = nil
-			}
-			return computerResult(res)
-		}
-		if !strings.Contains(err.Error(), "unknown method") {
-			return proto.TextResult(err.Error(), true)
-		}
-		// Old/partial node: fall through to computer.inspect and legacy multi-hop reads.
 	}
 	if m.computerCapable(nodeproto.ComputerInspect) {
 		req := proto.ComputerInspectRequest{
@@ -690,19 +691,19 @@ func (h *Manager) computerState(ctx context.Context, m *Machine, session, conver
 	return computerResult(state)
 }
 
+// resolveBackend selects cua/lcu/auto/persona_native for one computer.call tool via the computerpersona helper.
+func (h *Manager) resolveBackend(m *Machine, tool string) nodeproto.ComputerBackendDecision {
+	return computerpersona.Resolve(h.cua().backend(), tool, m.computerCapable, func() *proto.Computer { return h.computerOf(m) })
+}
+
 // callBackend selects cua/lcu/auto/persona_native for one computer.call tool. The tool defaults to "" for the
-// generic lcu/cua callers in this package; the pure rule lives in nodeproto.ResolveComputerCallBackend.
+// generic lcu/cua callers in this package.
 func (h *Manager) callBackend(m *Machine, tools ...string) string {
 	tool := ""
 	if len(tools) > 0 {
 		tool = tools[0]
 	}
-	detected := ""
-	if c := h.computerOf(m); c != nil {
-		detected = c.Backend
-	}
-	return nodeproto.ResolveComputerCallBackend(h.cua().backend(), tool,
-		m.computerCapable(nodeproto.PersonaControlV1) && m.computerCapable(nodeproto.PersonaHIDArbiterV1), detected)
+	return h.resolveBackend(m, tool).Backend
 }
 
 // computerCallOnce runs one computer-use tool on m's node, as it is (computerCall handles a session that ended).
@@ -714,7 +715,11 @@ func (h *Manager) computerCallOnce(ctx context.Context, m *Machine, session, con
 func (h *Manager) computerCallWith(ctx context.Context, m *Machine, session, conversation, tool string, args, more map[string]any) (*proto.ComputerResult, error) {
 	var res proto.ComputerResult
 	s := h.cua()
-	backend := h.callBackend(m, tool)
+	decision := h.resolveBackend(m, tool)
+	if decision.FailClosed {
+		return nil, errors.New(decision.Reason)
+	}
+	backend := decision.Backend
 	params := map[string]any{
 		"session": session, "conversation": conversation, "tool": tool, "args": args,
 		"backend": backend, "keep_awake": s.awake(), "click_sound": s.ClickSound,
@@ -732,13 +737,6 @@ func (h *Manager) computerCallWith(ctx context.Context, m *Machine, session, con
 		defer mcpwait.Push(ctx, proto.MCPWaitUnknown)()
 	}
 	if err := m.callBuiltin(ctx, "computer.call", params, &res); err != nil {
-		// A node that announced the control caps but answers unknown method is capability-missing: retry cua.
-		if backend == nodeproto.PersonaControlBackend && strings.Contains(err.Error(), "unknown method") {
-			params["backend"] = "cua"
-			if err = m.callBuiltin(ctx, "computer.call", params, &res); err == nil {
-				return &res, nil
-			}
-		}
 		if backend == "lcu" && strings.Contains(err.Error(), "is not a tool") {
 			return nil, errors.New(i18n.T(h.userLang(), "hub-computer.err_outdated_lcu"))
 		}
