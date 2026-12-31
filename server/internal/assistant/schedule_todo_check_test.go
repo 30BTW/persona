@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
-	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
+
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -205,9 +205,7 @@ func TestScheduledTodoAskWaitsForTheFloor(t *testing.T) {
 	if cur, _ = s.todoNow(todo.ID); second.NoProgress != 2 || cur.Supervision.State == todobook.ReviewNeedsUser {
 		t.Fatalf("a 90-minute task went to the owner after two short windows: %+v %+v", second, cur.Supervision)
 	}
-	if supervisepure.SpinAfter(90) != 135*time.Minute || s.scheduleAskAfter(cur) != 135*time.Minute {
-		t.Fatalf("the floor is not the no_progress signal's: %v", s.scheduleAskAfter(cur))
-	}
+	// The ask-after floor (SpinAfter/ExpectMinutes) is covered by the schedule package's askAfter unit test.
 	// 136 minutes without progress.
 	sc := s.schedule().LoadSchedule(t.Context())
 	sc.Mu.Lock()

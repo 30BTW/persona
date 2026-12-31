@@ -37,7 +37,7 @@ func kernelManager(t *testing.T, store *db.DB, task Task) (*Component, *kernelTe
 	base.store = store
 	base.sendFn = func(busyCallRecord) error { return errors.New("reply lost after delivery") }
 	host := &kernelTestHost{busyScheduleHost: base}
-	component := NewWithFeatures(host, nil, nil, host.PushRoutine)
+	component := NewWithFeatures(host, nil, nil, host.PushRoutine, WithTestPorts())
 	if err := component.ScheduleReadable(t.Context()); err != nil {
 		t.Fatal(err)
 	}

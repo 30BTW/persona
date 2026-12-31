@@ -20,7 +20,7 @@ func TestScheduleRoutineAgyProfile(t *testing.T) {
 			{Name: "agy@shell", Source: "path", Agent: "claude"},
 		}
 		c := newTestServiceSK(t, f)
-		c.host.(*hostST).serviceHostStub = serviceHostStub{&cardApplyHost{hostSK: &hostSK{}}}
+		c.host.(*hostST).serviceHostStub = serviceHostStub{Host: &cardApplyHost{hostSK: &hostSK{}}}
 		setTasks(c)
 		ctx := t.Context()
 		create := json.RawMessage(`{"title":"Morning","prompt":"Check status","time":"09:00",` + machine + `"launcher":"agy@backup"}`)
@@ -59,7 +59,7 @@ func TestScheduleRoutineAgyProfileNeedsInventory(t *testing.T) {
 		return map[string]any{}, nil
 	})
 	c := newTestServiceSK(t, f)
-	c.host.(*hostST).serviceHostStub = serviceHostStub{&cardApplyHost{hostSK: &hostSK{}}}
+	c.host.(*hostST).serviceHostStub = serviceHostStub{Host: &cardApplyHost{hostSK: &hostSK{}}}
 	setTasks(c)
 	args := json.RawMessage(`{"title":"Morning","prompt":"Check status","time":"09:00","execution_machine_id":"server","launcher":"agy@backup"}`)
 	if _, err := c.ToolScheduleRoutine(t.Context(), "server", "", args); err == nil {

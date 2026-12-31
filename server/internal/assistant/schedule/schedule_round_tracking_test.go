@@ -16,7 +16,6 @@ import (
 
 type roundTrackingTestHost struct {
 	Host
-
 	mu      sync.Mutex
 	runCtx  context.Context
 	session proto.Session

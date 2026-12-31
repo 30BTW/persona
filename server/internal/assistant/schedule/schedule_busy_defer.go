@@ -163,7 +163,16 @@ func (c *Component) refusalStops(ctx context.Context, t Task) bool {
 	if !t.ContinuesSource() {
 		machine, sid = cmp.Or(t.RunMachineID, t.MachineID), t.RunSessionID
 	}
-	return sid != "" && !t.startsFresh() && c.host.RunWaits(ctx, machine, sid, true)
+	return sid != "" && !t.startsFresh() && c.runWaits(ctx, machine, sid, true)
+}
+
+// runWaits reports whether a run waits outside conversation id: while its context is being cleared (the logical
+// switch's direction clear is in progress), or, asked last for a due run, while its latest turn is a safety refusal.
+func (c *Component) runWaits(ctx context.Context, machine, id string, due bool) bool {
+	if !due {
+		return c.conversationWaits.DirectionClearInProgress(ctx, machine, id)
+	}
+	return c.conversationWaits.RefusalStops(ctx, machine, id)
 }
 
 func (c *Component) addBusyHold(key [2]string, taskID string) {

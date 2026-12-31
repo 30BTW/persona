@@ -74,7 +74,7 @@ func newNotAppliedTestComponent(t *testing.T, st *modelWriteFaultStore, initial 
 	st.taskPuts = 0
 	st.mu.Unlock()
 	h := &cardApplyHost{hostSK: &hostSK{}}
-	c.host.(*hostST).serviceHostStub = serviceHostStub{h}
+	c.host.(*hostST).serviceHostStub = serviceHostStub{Host: h}
 	return c
 }
 

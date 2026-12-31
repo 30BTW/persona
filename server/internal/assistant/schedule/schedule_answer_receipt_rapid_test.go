@@ -29,7 +29,7 @@ func TestRapidScheduledOwnerAnswer(t *testing.T) {
 			rt.Fatal(err)
 		}
 		load := func() *Component {
-			c := NewWithFeatures(host, nil, nil, host.PushRoutine, fakeWaits{}.wired())
+			c := NewWithFeatures(host, nil, nil, host.PushRoutine, fakeWaits{}.wired(), WithTestPorts())
 			c.LoadSchedule(ctx)
 			return c
 		}

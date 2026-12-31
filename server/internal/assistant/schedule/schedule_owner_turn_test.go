@@ -198,7 +198,7 @@ func TestVerifiedOwnerTurnRefusals(t *testing.T) {
 					if tc.edit != nil {
 						tc.edit(h)
 					}
-					c := NewWithFeatures(h, nil, ownerTurnPages{owner: h}, nil)
+					c := NewWithFeatures(h, nil, ownerTurnPages{owner: h}, nil, WithTestPorts())
 					if tc.prepare != nil {
 						tc.prepare(c)
 					}

@@ -34,7 +34,7 @@ func newServiceOnSK(t testing.TB, f *hubST, st platform.Store) *Component {
 	t.Helper()
 	c := newServiceOnST(t, f, st)
 	h := c.host.(*hostST)
-	h.serviceHostStub = serviceHostStub{&hostSK{}}
+	h.serviceHostStub = serviceHostStub{Host: &hostSK{}}
 	mh := &modelsHostST{tagsModelHost: &tagsModelHost{&modelsTestHost{base: h.FakeBase}}, FakeBase: h.FakeBase, schedule: c}
 	h.models = models.New(&modelsHostSK{mh})
 	// As newServiceOnST (the root's withSettings): the fake hub's launchers are each taken as opted in.

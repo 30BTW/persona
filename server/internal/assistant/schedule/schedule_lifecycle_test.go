@@ -62,7 +62,7 @@ func TestRunHistoryPhases(t *testing.T) {
 				sess := proto.Session{MachineID: "mac", SessionID: "chat-1", Assistant: true, Status: proto.StatusDone, State: proto.StateIdle}
 				_, host, base := newTransientHarness(t, "job", ctx, sess)
 				h := &lifecycleHost{transientTestHost: host}
-				c := NewWithFeatures(h, nil, nil, h.PushRoutine)
+				c := NewWithFeatures(h, nil, nil, h.PushRoutine, WithTestPorts())
 				c.ScheduleRoutes()
 				at := time.Now().UTC()
 				task := Task{ID: "job", Title: "Example", Prompt: "Check", Repeat: RepeatOnce, Enabled: true, At: at, MachineID: "mac", SessionID: "chat-1"}
@@ -126,7 +126,7 @@ func TestRunHistoryPhases(t *testing.T) {
 					cancel()
 					synctest.Wait()
 					host.runCtx = t.Context()
-					c = NewWithFeatures(h, nil, nil, h.PushRoutine)
+					c = NewWithFeatures(h, nil, nil, h.PushRoutine, WithTestPorts())
 					c.ScheduleRoutes()
 					if !c.RestoreDelayedWaits(t.Context()) {
 						t.Fatal("restore failed")
@@ -340,7 +340,7 @@ func TestReconcileRunDoesNotConfirmPlaceholderOnlyReply(t *testing.T) {
 		sess := proto.Session{MachineID: "mac", SessionID: "chat-1", Agent: "opencode", Assistant: true, Status: proto.StatusDone, State: proto.StateIdle, UpdatedAt: at}
 		_, host, base := newTransientHarness(t, "job", ctx, sess)
 		h := &lifecycleHost{transientTestHost: host}
-		c := NewWithFeatures(h, nil, nil, h.PushRoutine)
+		c := NewWithFeatures(h, nil, nil, h.PushRoutine, WithTestPorts())
 		c.ScheduleRoutes()
 		task := Task{ID: "job", Title: "Example", Prompt: "Check", Repeat: RepeatOnce, Enabled: true, At: at, MachineID: "mac", SessionID: "chat-1"}
 		if err := base.MemStore().PutSetting(ctx, TasksKey, []Task{task}); err != nil {

@@ -53,7 +53,7 @@ func TestOwnerAnswerLedgerPostgres(t *testing.T) {
 			_, host, base := newTransientHarness(t, r.RefID, ctx, sess)
 			base.SetStore(st)
 			load := func() *Component {
-				c := NewWithFeatures(host, nil, nil, host.PushRoutine, fakeWaits{}.wired())
+				c := NewWithFeatures(host, nil, nil, host.PushRoutine, fakeWaits{}.wired(), WithTestPorts())
 				if err := c.ScheduleReadable(ctx); err != nil {
 					t.Fatal(err)
 				}

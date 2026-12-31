@@ -307,32 +307,6 @@ func (s *Service) wakeRelaysFor(machine, sid string) {
 	s.drainRelays(machine, []proto.Session{row})
 }
 
-// machineFallbackScheduleMachine returns a backup computer for an unbound default scheduled
-// routine when defMachine has been offline past assistant.machine_fallback_minutes.
-func (s *Service) machineFallbackScheduleMachine(ctx context.Context, defMachine string, now time.Time) string {
-	cfg := s.settings(ctx)
-	fallbacks := cfg.Fallbacks.Machines()
-	if len(fallbacks) == 0 || defMachine == "" {
-		return defMachine
-	}
-	if !s.machinePhysicallyOffline(ctx, defMachine) {
-		return defMachine
-	}
-	offlineAt, tracked := s.nodeOfflineSince(defMachine)
-	if !tracked || now.Sub(offlineAt) < machineFallbackThreshold(cfg) {
-		return defMachine
-	}
-	for _, cand := range fallbacks {
-		if cand == "" || cand == defMachine {
-			continue
-		}
-		if s.machinePhysicallyOnline(ctx, cand) {
-			return cand
-		}
-	}
-	return defMachine
-}
-
 // ---- assistant.machine_fallbacks and assistant.machine_fallback_minutes in persona_settings ----
 
 func (s *Service) getMachineFallbacks(ctx context.Context) (string, error) {

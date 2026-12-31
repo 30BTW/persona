@@ -19,7 +19,7 @@ func newModelCompatibilityFixture(t *testing.T, initial ...Task) (*Component, *h
 	}
 	st := &modelWriteFaultStore{Store: &platformtest.MemStore{}}
 	c := newServiceOnSK(t, f, st)
-	c.host.(*hostST).serviceHostStub = serviceHostStub{&cardApplyHost{hostSK: &hostSK{}}}
+	c.host.(*hostST).serviceHostStub = serviceHostStub{Host: &cardApplyHost{hostSK: &hostSK{}}}
 	setTasks(c, initial...)
 	st.mu.Lock()
 	st.taskPuts = 0

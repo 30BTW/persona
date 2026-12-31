@@ -49,8 +49,6 @@ func sourceRun(t *testing.T, s *Service, f *fakeHub, task schedule.Task, key str
 	f.page = func(int) []proto.Item { return page }
 	f.mu.Unlock()
 	task.StateRunKey = key
-	before, _ := s.scheduledTodoSnapshot(t.Context(), task, schedule.ScheduleRun{})
-	task.TodoBefore = &before
 	run := schedule.ScheduleRun{RefID: task.ID, At: time.Now().UTC(), Status: schedule.RunOK, MachineID: "server", SessionID: "conv1",
 		Conversation: "source", TodoProgress: &schedule.ScheduleTodoAssessment{TodoID: task.TodoID, State: "pending"}}
 	run.ID = s.schedule().RecordRun(run)

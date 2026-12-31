@@ -50,7 +50,7 @@ func newWaitingSkipHarness(t *testing.T, task Task, sess proto.Session, webBase 
 		webBase:          webBase,
 		waits:            waits,
 	}
-	c := NewWithFeatures(wh, nil, nil, wh.PushRoutine, wh.waits.wired())
+	c := NewWithFeatures(wh, nil, nil, wh.PushRoutine, wh.waits.wired(), WithTestPorts())
 	c.sched.Loaded = true
 	c.sched.Tasks = []Task{task}
 	return c, wh

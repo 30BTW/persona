@@ -95,7 +95,9 @@ func TestScheduledOwnerAnswerReceipt(t *testing.T) {
 						t.Fatalf("question alone: wait=%v phase=%s binding=%+v", got.WaitingAtExit, got.Phase, got.OwnerAnswer)
 					}
 					advance(35 * time.Minute)
-					restart := func() { r.c = NewWithFeatures(r.host, nil, nil, r.host.PushRoutine, fakeWaits{}.wired()) }
+					restart := func() {
+						r.c = NewWithFeatures(r.host, nil, nil, r.host.PushRoutine, fakeWaits{}.wired(), WithTestPorts())
+					}
 					if path == "restart" || path == "unchanged" {
 						restart()
 					}

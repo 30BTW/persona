@@ -4,21 +4,15 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-func (s *Service) directionTaskPrompt(ctx context.Context, t schedule.Task, due, now time.Time, loc *time.Location, manual, kb bool) string {
-	if t.Repeat != schedule.RepeatOnce && s.isLeader(ctx, t.SessionID) {
-		t.DirectionTodos = s.directionUnassignedTodos(ctx, t.SessionID)
-	}
-	return schedule.TaskPrompt(t, due, now, loc, manual, kb, false)
-}
-
+// directionUnassignedTodos lists the to-dos a direction's leader still has to hand out, as prompt rows. The schedule
+// asks for it when a recurring task runs from the leader's own session; the direction owner keeps the tree and
+// effective-direction resolution.
 func (s *Service) directionUnassignedTodos(ctx context.Context, lead string) string {
 	d, _, loaded := s.directions().Snapshot(ctx, lead)
 	if !loaded || d.EndedAt != nil || d.Outside != nil || s.ensureTodosLoaded(ctx) != nil {

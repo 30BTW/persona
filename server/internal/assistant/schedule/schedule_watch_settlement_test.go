@@ -250,7 +250,7 @@ func TestWatchScheduledRunLongTurn(t *testing.T) {
 					if err := c.PersistScheduledDispatches(ctx, []DelayedWait{w}); err != nil {
 						t.Fatal(err)
 					}
-					c = NewWithFeatures(host, nil, nil, host.PushRoutine)
+					c = NewWithFeatures(host, nil, nil, host.PushRoutine, WithTestPorts())
 				}
 				c.SetTurnPoll(time.Second)
 				if tc.readDelay > 0 {

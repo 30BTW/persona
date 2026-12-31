@@ -312,7 +312,7 @@ func TestLateStateSavedAfterRestartWithRecordFromOlderHub(t *testing.T) {
 		r.host.runCtxMu.Lock()
 		r.host.runCtx = ctx
 		r.host.runCtxMu.Unlock()
-		r.c = NewWithFeatures(r.host, nil, nil, r.host.PushRoutine)
+		r.c = NewWithFeatures(r.host, nil, nil, r.host.PushRoutine, WithTestPorts())
 		if !r.c.RestoreDelayedWaits(ctx) {
 			t.Fatal("the restarted hub did not recover the stored watch")
 		}

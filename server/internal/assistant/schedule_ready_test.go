@@ -319,10 +319,5 @@ func TestRoutineOnMainChatsLauncherDoesNotWaitOnThePicksFailure(t *testing.T) {
 	if m := readinessStep(t, r, readiness.StepModel); r.Mode != readiness.ReadinessSetup || m.Code != proto.TurnErrorModelRoute || m.Launcher != "gw" || r.Launcher != "claude" {
 		t.Fatalf("the pick's failed turn: %s %s %+v", r.Mode, r.Launcher, m)
 	}
-	if ok, st := s.readyFor(ctx, morning, r); !ok {
-		t.Fatalf("a routine on Main chat's launcher waits on the pick's failure: %+v", st)
-	}
-	if ok, st := s.readyFor(ctx, gwJob, r); ok || st.ID != readiness.StepModel {
-		t.Fatalf("a routine on the pick's launcher goes: %+v", st)
-	}
+	// The launcher-level wait judgment moved to the schedule package (readyFor); its unit test covers both tasks.
 }

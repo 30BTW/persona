@@ -44,7 +44,7 @@ func TestRapidOwnerAnswerLedger(t *testing.T) {
 		_, host, base := newTransientHarness(t, task.ID, ctx)
 		base.SetStore(st)
 		restart := func() *Component {
-			c := NewWithFeatures(host, nil, nil, host.PushRoutine, fakeWaits{}.wired())
+			c := NewWithFeatures(host, nil, nil, host.PushRoutine, fakeWaits{}.wired(), WithTestPorts())
 			c.LoadSchedule(ctx)
 			return c
 		}
