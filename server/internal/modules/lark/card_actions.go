@@ -657,8 +657,8 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 			// The card may not show the complete outgoing body, so this press
 			// must not record a decision. Return before consuming the card
 			// occurrence; the card stays pending for review in the app.
-			if !outwardBodyFullyVisible(ix) {
-				return toast("warning", i18n.T(l, "assistant-feishu_cards.outward_body_in_app"))
+			if permissionNeedsFullReview(ix) {
+				return toast("warning", permissionReviewNote(l, ix))
 			}
 			if len(ix.Fields) > 0 {
 				if !inlinePermissionFields(ix) || a.Str("always") == "1" {

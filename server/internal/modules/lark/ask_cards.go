@@ -191,7 +191,8 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 				c.Form("clarify", []any{botcard.Input("question", "", i18n.T(l, "assistant-feishu_cards.question_placeholder"), false)},
 					botcard.Submit(i18n.T(l, "assistant-feishu_cards.have_question"), botcard.Default, "permission_clarify", val(map[string]any{"clarify": "1"})))
 			}
-			if inlinePermissionFields(ix) {
+			blocked := permissionNeedsFullReview(ix)
+			if inlinePermissionFields(ix) && !blocked {
 				var fields []any
 				for i, f := range ix.Fields {
 					input := botcard.Input("field"+strconv.Itoa(i), f.Label, f.Placeholder, false)
@@ -200,6 +201,9 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 				}
 				c.Form("permission", fields, botcard.Submit(i18n.T(l, "assistant-feishu_cards.allow"), botcard.Primary, "permission_allow", val(map[string]any{"allow": "1"})))
 			} else {
+				if blocked {
+					c.Note(permissionReviewNote(l, ix))
+				}
 				c.Note(i18n.T(l, "assistant-feishu_cards.fields_in_app"))
 				if open != nil && public {
 					open["type"] = botcard.Primary
@@ -218,14 +222,17 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 			c.AppendToLinks(open)
 			return safeCard(l, c, open)
 		}
-		canApprove := outwardBodyFullyVisible(ix)
+		blocked := permissionNeedsFullReview(ix)
 		if ix.MessagePreview != nil {
 			if md := messagePreviewMarkdown(l, ix.MessagePreview); md != "" {
 				c.Markdown(md)
 			}
 		}
-		if !canApprove {
-			c.Note(i18n.T(l, "assistant-feishu_cards.outward_body_in_app"))
+		if blocked {
+			c.Note(permissionReviewNote(l, ix))
+			if open != nil && public {
+				open["type"] = botcard.Primary
+			}
 		}
 		if ix.CanClarify && !ix.Private {
 			// Question-only form: no Resolution.Values, Allow or Deny travels with it.
@@ -233,16 +240,14 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 				botcard.Submit(i18n.T(l, "assistant-feishu_cards.have_question"), botcard.Default, "permission_clarify", val(map[string]any{"clarify": "1"})))
 		}
 		bs := []botcard.Button{}
-		if canApprove {
+		if !blocked {
 			bs = append(bs, botcard.Btn(i18n.T(l, "assistant-feishu_cards.allow"), botcard.Primary, val(map[string]any{"allow": "1"})))
 		}
 		bs = append(bs, botcard.Btn(i18n.T(l, "assistant-feishu_cards.deny"), botcard.Danger, val(map[string]any{"allow": "0"})))
-		if canApprove {
-			if label := permissionAlwaysLabel(l, ix); label != "" {
-				// A permission that stays for the session asks first.
-				bs = append(bs, botcard.Confirm(botcard.Btn(clip(label, 20), botcard.Default, val(map[string]any{"allow": "1", "always": "1"})),
-					i18n.T(l, "assistant-feishu_cards.confirm_always_title"), i18n.T(l, "assistant-feishu_cards.confirm_always_text")))
-			}
+		if label := permissionAlwaysLabel(l, ix); label != "" && !blocked {
+			// A permission that stays for the session asks first.
+			bs = append(bs, botcard.Confirm(botcard.Btn(clip(label, 20), botcard.Default, val(map[string]any{"allow": "1", "always": "1"})),
+				i18n.T(l, "assistant-feishu_cards.confirm_always_title"), i18n.T(l, "assistant-feishu_cards.confirm_always_text")))
 		}
 		c.Buttons(bs...)
 		c.AppendToLinks(open)
@@ -496,12 +501,13 @@ func renderInteractivePermission(l i18n.Lang, c *botcard.Card, ix proto.Interact
 			c.Markdown(md)
 		}
 	}
-	if !outwardBodyFullyVisible(ix) {
-		c.Note(i18n.T(l, "assistant-feishu_cards.outward_body_in_app"))
+	blocked := permissionNeedsFullReview(ix)
+	if blocked {
+		c.Note(permissionReviewNote(l, ix))
 	}
 	hasSenders := len(ix.SenderOptions) > 0
 	avail := availableSenderOptions(ix)
-	canAllow := (!hasSenders || len(avail) > 0) && outwardBodyFullyVisible(ix)
+	canAllow := (!hasSenders || len(avail) > 0) && !blocked
 	defOpt, defOK := defaultAvailableSender(ix)
 
 	hasUserAvailable := false
@@ -647,6 +653,21 @@ func outwardBodyFullyVisible(ix proto.Interaction) bool {
 		return false
 	}
 	return len([]rune(ix.EditableText)) <= maxEditInputRunes
+}
+
+// permissionNeedsFullReview reports an outward permission card that requires full review in the app:
+// the manager review floor or a body the card cannot show in full.
+func permissionNeedsFullReview(ix proto.Interaction) bool {
+	return ix.RequiresReview || !outwardBodyFullyVisible(ix)
+}
+
+// permissionReviewNote picks the full-review note: a body the card cannot show uses the outward body note,
+// while a manager review floor without truncation points at full review in Persona.
+func permissionReviewNote(l i18n.Lang, ix proto.Interaction) string {
+	if !outwardBodyFullyVisible(ix) {
+		return i18n.T(l, "assistant-feishu_cards.outward_body_in_app")
+	}
+	return i18n.T(l, "assistant-feishu_cards.permission_review_in_app")
 }
 
 // messagePreviewMarkdown renders the canonical additive message preview: target, sender,

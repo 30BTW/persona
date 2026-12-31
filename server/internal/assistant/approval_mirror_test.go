@@ -93,6 +93,7 @@ func TestDetachableWriteApprovalKeepsMainMirrorAndDirectButtons(t *testing.T) {
 	ix := detachedTestCard("ix_detached_direct")
 	ix.SessionID = "side"
 	ix.WriteOperation = true
+	ix.MessagePreview = &proto.ApprovalMessagePreview{Channel: "larkcli", Operation: "send", Body: "printf approved"}
 	ft.f.answerApp(AppInteractions, assistantwire.InteractionsOwnerAction, func(raw json.RawMessage) (any, error) {
 		var p map[string]any
 		if err := json.Unmarshal(raw, &p); err != nil {
@@ -915,7 +916,6 @@ func TestFeishuDirectWriteApprovalPassesNonOwnerRouting(t *testing.T) {
 		t.Fatalf("approval was redirected away from the owner's direct chat: %+v", posts[0])
 	}
 }
-
 func TestFeishuAssistantApprovalUsesDirectChatWithoutAllCards(t *testing.T) {
 	needsLarkLayer(t)
 	ft := newMirrorFleetTest(t)

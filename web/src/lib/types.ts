@@ -1386,13 +1386,22 @@ export interface SenderOption {
 /** The outgoing message of one send/reply call, as the node's gate read it. Every field is optional. */
 export interface ApprovalMessagePreview {
   channel?: string;
+  operation?: string;
   target_name?: string;
   target_id?: string;
   target_kind?: "group" | "dm" | "topic" | "";
-  mentions?: string[];
   subject?: string;
+  reply_to?: string;
+  reply_preview?: string;
+  mentions?: string[];
   attachments?: string[];
+  sender_key?: string;
+  sender_label?: string;
+  sender_identity?: string;
+  body_format?: string;
   body?: string;
+  body_sha256?: string;
+  editable?: boolean;
   /** True only when `body` was cut at the transport cap. */
   truncated?: boolean;
   truncation_reason?: string;

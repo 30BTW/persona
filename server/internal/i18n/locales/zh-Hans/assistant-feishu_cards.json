@@ -254,6 +254,7 @@
   "nudge_permission_preview": "预览：{preview}",
   "nudge_permission_open_to_approve": "批准前请先查看原卡片或打开会话确认。",
   "outward_body_in_app": "这里看不到要发送的完整内容，请到 App 里查看后再批准。",
+  "permission_review_in_app": "\u6b64\u5ba1\u6279\u9700\u8981\u5148\u5728 Persona \u4e2d\u5b8c\u6574\u5ba1\u6838\uff0c\u8bf7\u6253\u5f00\u5361\u7247\u540e\u518d\u6279\u51c6\u3002",
   "board_nudged": "已催过",
   "board_verdict": "{title}：{verdict}",
   "moved_to_todos": "已转成待办",

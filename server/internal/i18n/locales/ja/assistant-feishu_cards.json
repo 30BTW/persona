@@ -254,6 +254,7 @@
   "nudge_permission_preview": "プレビュー：{preview}",
   "nudge_permission_open_to_approve": "承認する前に元のカードまたは会話を開いて確認してください。",
   "outward_body_in_app": "ここには送信内容の全文が表示されていません。アプリで確認してから承認してください。",
+  "permission_review_in_app": "\u3053\u306e\u627f\u8a8d\u306f Persona \u3067\u306e\u5168\u4f53\u78ba\u8a8d\u304c\u5fc5\u8981\u3067\u3059\u3002\u627f\u8a8d\u3059\u308b\u524d\u306b Persona \u3067\u30ab\u30fc\u30c9\u3092\u958b\u3044\u3066\u304f\u3060\u3055\u3044\u3002",
   "board_nudged": "催促済み",
   "board_verdict": "{title}：{verdict}",
   "moved_to_todos": "ToDo に移しました",

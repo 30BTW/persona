@@ -42,6 +42,22 @@ import { VoiceLintBanner } from "./VoiceLintBanner";
 
 const ApprovalQuestion = lazyPage(() => import("./ApprovalQuestion").then((m) => m.ApprovalQuestion));
 
+const OUTWARD_MESSAGE_CHANNELS = new Set([
+  "message_send", "larkx_send", "larkx_send_dm", "larkx_edit", "mail_send", "collab_send", "mcp_outward", "larkcli",
+]);
+
+/** Mirrors server proto.OutwardMessageChannel so edited cards bind the digest wherever the server requires it. */
+function outwardMessageChannel(channel?: string): boolean {
+  return channel !== undefined && OUTWARD_MESSAGE_CHANNELS.has(channel.trim().toLowerCase());
+}
+
+/** Mirrors server outboundvoice.outwardPreviewCard(ix). */
+function outwardPreviewCard(ix: Interaction): boolean {
+  if (outwardMessageChannel(ix.tool_name)) return true;
+  const preview = ix.message_preview;
+  return Boolean(preview && (preview.editable || outwardMessageChannel(preview.channel)));
+}
+
 /** A permission card: a command waiting for a line (#14527) has a card of its own, in this chunk so the chat's first
  *  screen carries none of it; any other is a tool approval. */
 export function PermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix: Interaction } & SourceLink) {
@@ -102,7 +118,9 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
       if (hasHardBlocks && ackHardBlocks) {
         payload.ack_hard_blocks = true;
       }
-      if (ix.draft_sha256 || ix.lint_report) {
+      const editedText = typeof payload.edited_text === "string" && payload.edited_text !== "";
+      const needsDigest = Boolean(ix.draft_sha256 || ix.lint_report) || (editedText && outwardPreviewCard(ix));
+      if (needsDigest) {
         const effective = typeof payload.edited_text === "string" ? payload.edited_text : (ix.editable_text ?? "");
         const sha = effective !== "" ? await draftSha256(effective) : ix.draft_sha256;
         if (sha) payload.approved_text_sha256 = sha;
