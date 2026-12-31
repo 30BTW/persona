@@ -18,8 +18,12 @@ func init() {
 	nodeRPC(proto.MethodMachineStorageUntrash, usageRPC((*machineops.UsageService).Untrash))
 	nodeRPC(proto.MethodMachineStoragePurge, usageRPC((*machineops.UsageService).Purge))
 	nodeRPC(proto.MethodMachineStorageCheck, usageRPC((*machineops.UsageService).Check))
-	nodeRPC(proto.MethodMachineWorkDirGet, (*Node).workDirGet)
-	nodeRPC(proto.MethodMachineWorkDirSet, (*Node).workDirSet)
+	nodeRPC(proto.MethodMachineWorkDirGet, func(n *Node, _ context.Context, _ struct{}) (proto.MachineWorkDirState, error) {
+		return n.workRoots.GetWorkDir(n.home, n.dir), nil
+	})
+	nodeRPC(proto.MethodMachineWorkDirSet, func(n *Node, _ context.Context, p proto.MachineWorkDirSetParams) (proto.MachineWorkDirState, error) {
+		return n.workRoots.SetWorkDir(n.home, n.dir, p.Path, n.offLimitsResolved)
+	})
 }
 
 func usageRPC[P, R any](call func(*machineops.UsageService, context.Context, P) (R, error)) func(*Node, context.Context, P) (R, error) {
@@ -49,14 +53,6 @@ func (h usageMapHost) VerifyTrashDirs() error { return h.n.machineEditor.VerifyT
 func (n *Node) usageService() *machineops.UsageService {
 	wd, _ := n.workRoots.Dir(n.home, n.dir)
 	return n.usageSvc.GetWithWorkDir(usageMapHost{n: n}, wd)
-}
-
-func (n *Node) workDirGet(_ context.Context, _ struct{}) (proto.MachineWorkDirState, error) {
-	return n.workRoots.GetWorkDir(n.home, n.dir), nil
-}
-
-func (n *Node) workDirSet(_ context.Context, p proto.MachineWorkDirSetParams) (proto.MachineWorkDirState, error) {
-	return n.workRoots.SetWorkDir(n.home, n.dir, p.Path, n.offLimitsResolved)
 }
 
 // rememberTrash/purgeOne keep the file-edit white-box tests on the node entry
