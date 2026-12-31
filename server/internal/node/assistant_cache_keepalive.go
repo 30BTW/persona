@@ -221,13 +221,16 @@ func (n *Node) checkCacheWarm(ctx context.Context, c nodeassistant.WarmCheck, no
 	defer cancel()
 	id := c.ID()
 	launcher, current, known := n.assistantModelDecision(check, id)
+	h, _, _ := n.runtimes.belongs(id)
+	st, _ := n.state.Get(id)
 	if !known || n.isVisitorSession(id) || n.isRouterSession(id) ||
+		!nodeassistant.ResolveWarmOpening(&current.Execution, st, h != nil, h != nil && h.supervisionPolicy(), n.openingReferences) ||
 		!c.Serves(launcher, n.executionFingerprint(c.Launcher(), modelExecution{}), current.Execution) {
 		c.Forget()
 		return
 	}
 	idle := !runtimeSessionID(id)
-	if h, _, ok := n.runtimes.belongs(id); ok && h != nil {
+	if h != nil {
 		status := n.runtimeStatus(h, id)
 		idle = (status == proto.StatusIdle || status == proto.StatusDone) && n.runtimes.activeCompaction(id) == nil
 	}

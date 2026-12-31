@@ -1,10 +1,14 @@
 package assistant
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 )
 
@@ -74,6 +78,61 @@ func ResolveExecutionOpening(resume bool, stored *record.OpeningRecord, isolated
 		return eff, rec, rec != nil
 	}
 	return record.ResolveOpening(stored, isolated, current)
+}
+
+type openingReferences func(cwd string) (direct bool, guided, supervision string)
+
+// ResolveLocalOpening applies the opening a native process receives. A frozen record
+// needs neither a prepared file read nor a lookup of the directory's current policy.
+func ResolveLocalOpening(e *modelswitch.Execution, cwd string, nonClaude, resume, isolated bool, stored *record.OpeningRecord, refs openingReferences) *record.OpeningRecord {
+	var current record.OpeningInputs
+	if !isolated && (!resume || !stored.Frozen()) {
+		fixed, _ := ReadPreparedInstructions(cwd, nonClaude)
+		sup := e.SupervisionInstructions
+		if e.IsMain && e.Origin != modelswitch.OriginInbox && e.External == nil {
+			if direct, guided, _ := refs(cwd); !direct {
+				sup = nodekit.GuidedMainPolicy(cwd, guided, e.SupervisionRole, sup)
+			}
+		}
+		current = record.NewOpeningInputs(fixed, sup, e.SupervisionRole, e.StyleInstructions, e.SystemPrompt)
+	}
+	eff, next, frozen := ResolveExecutionOpening(resume, stored, isolated, current)
+	e.FixedInstructions, e.SupervisionInstructions, e.SupervisionRole, e.StyleInstructions, e.SystemPrompt = eff.Parts()
+	e.OpeningFrozen = frozen
+	return next
+}
+
+// ResolveWarmOpening completes the manager's decision from the session, never the retained request.
+// Only a real send can adopt the next opening after compaction.
+func ResolveWarmOpening(e *modelswitch.Execution, st record.View, runtime, supportsPolicy bool, refs openingReferences) bool {
+	opening := st.Opening()
+	if st.Guest() != nil || st.GuestKind() != "" || st.GuestRoomID() != "" || opening.NeedsRefresh() {
+		return false
+	}
+	if opening.Frozen() || !runtime {
+		// Native proxies use the Claude file. Frozen records are runtime-independent
+		// and authoritative even if an older manager omits style or system prompt.
+		ResolveLocalOpening(e, st.Cwd(), false, true, false, opening, refs)
+		if e.OpeningFrozen {
+			e.StyleResolved, e.SystemPromptResolved = true, true
+		}
+		return true
+	}
+	// The only runtime proxy is the opt-in Cloud Code worker. Legacy sessions
+	// follow its current policy and AGENTS instructions, as on a runtime send.
+	prompt, unsupported := modelswitch.ResolveRuntimeSystemPrompt(supportsPolicy, false, e.SystemPrompt, st.SystemPrompt())
+	if unsupported {
+		return false
+	}
+	if !supportsPolicy {
+		e.SupervisionInstructions, e.StyleInstructions = "", ""
+	}
+	_, guided, supervision := refs(st.Cwd())
+	policy := runtimeextras.RuntimeMainPolicy(e.IsMain && e.Origin != modelswitch.OriginInbox && supportsPolicy,
+		cmp.Or(supervision, guided), e.SupervisionRole, e.SupervisionInstructions)
+	e.FixedInstructions, e.SupervisionInstructions, _, _, e.StyleInstructions, e.SystemPrompt, _, _, _ = ResolveRuntimeOpening(
+		false, nil, false, st.Cwd(), true, policy, e.SupervisionRole, e.SupervisionRoleResolved, e.StyleInstructions, prompt, st.SupervisionInstructions())
+	return true
 }
 
 // RuntimeContextFixed returns the fixed-instruction block that runtimes without caps.supervision_policy

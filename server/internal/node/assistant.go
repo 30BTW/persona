@@ -386,6 +386,11 @@ func assistantInputOrigin(st record.View, requested modelExecution, resume bool)
 	return nodeassistant.InputOrigin(requested.Origin, requested.OriginKnown, st.OriginKnown(), resume, st.Origin())
 }
 
+func (n *Node) openingReferences(cwd string) (direct bool, guided, supervision string) {
+	prep := n.preparedPrompt(cwd)
+	return prep.direct, prep.guidedReference, prep.supervisionReference
+}
+
 // assistantMessage is one message to the assistant's conversation id, "" for a new one, as its sender has it. Without
 // text and images it only has the conversation's process start.
 type assistantMessage struct {
@@ -1142,20 +1147,8 @@ func (n *Node) admitAssistant(ctx context.Context, m assistantMessage, options .
 		// An empty cwd would let a new send adopt a spare in any directory. Require the directory that was checked.
 		cwd = fileCwd
 	}
-	{
-		isolated := guest != nil || visitor
-		prepCwd := cmp.Or(cwd, fileCwd)
-		fixed, _ := nodeassistant.ReadPreparedInstructions(prepCwd, !n.cli(agent).readsClaudeFile())
-		sup := execution.SupervisionInstructions
-		if !isolated && execution.IsMain && execution.Origin != originInbox && execution.External == nil && !n.preparedPrompt(prepCwd).direct {
-			sup = nodekit.GuidedMainPolicy(prepCwd, n.preparedPrompt(prepCwd).guidedReference, execution.SupervisionRole, sup)
-		}
-		eff, next, frozen := nodeassistant.ResolveExecutionOpening(resume, st.Opening(), isolated, record.NewOpeningInputs(
-			fixed, sup, execution.SupervisionRole, execution.StyleInstructions, execution.SystemPrompt,
-		))
-		execution.FixedInstructions, execution.SupervisionInstructions, execution.SupervisionRole, execution.StyleInstructions, execution.SystemPrompt = eff.Parts()
-		execution.OpeningFrozen, execution.opening = frozen, next
-	}
+	execution.opening = nodeassistant.ResolveLocalOpening(&execution.Execution, cmp.Or(cwd, fileCwd), !n.cli(agent).readsClaudeFile(),
+		resume, guest != nil || visitor, st.Opening(), n.openingReferences)
 	var p *nodeassistant.Process
 	var preStateWritten, spawnedHere bool
 	var rewindBackupPath, rewindOrigPath string

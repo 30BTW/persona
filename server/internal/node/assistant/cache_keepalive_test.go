@@ -16,8 +16,56 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestCacheWarmChecksEffectiveOpening(t *testing.T) {
+	for field, changed := range map[string]record.OpeningInputs{
+		"supervision_instructions": record.NewOpeningInputs("", "next", "", "", ""),
+		"style_instructions":       record.NewOpeningInputs("", "", "", "next", ""),
+		"system_prompt":            record.NewOpeningInputs("", "", "", "", "next"),
+	} {
+		t.Run(field, func(t *testing.T) {
+			_, frozen := record.CaptureOpening(false, record.OpeningInputs{})
+			_, revised := record.CaptureOpening(false, changed)
+			state := recordtest.New(map[string]recordtest.Row{"first": {Opening: frozen}, "second": {Opening: revised}})
+			first, _ := state.Get("first")
+			second, _ := state.Get("second")
+			_, current, err := modelswitch.DecodeAssistantModel(json.RawMessage(`{"`+field+`":"next"}`), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var started modelswitch.Execution
+			if !ResolveWarmOpening(&current, first, false, false, nil) || !modelswitch.SameCacheWarmExecution(current, started) {
+				t.Fatal("a manager edit displaced a frozen opening")
+			}
+			// A new opening matters even if an older manager omits the field.
+			var omitted modelswitch.Execution
+			if !ResolveWarmOpening(&omitted, second, false, false, nil) || modelswitch.SameCacheWarmExecution(omitted, started) {
+				t.Fatal("a real opening change was ignored")
+			}
+		})
+	}
+}
+
+func TestCacheWarmLegacyRuntimeOpening(t *testing.T) {
+	cwd := t.TempDir()
+	state := recordtest.New(map[string]recordtest.Row{"legacy": {Cwd: cwd}})
+	st, _ := state.Get("legacy")
+	refs := func(string) (bool, string, string) { return false, "", "" }
+	started := modelswitch.Execution{FixedInstructions: "runtime instructions"}
+	for _, fixed := range []string{"runtime instructions", "changed"} {
+		if err := WritePreparedInstructions(cwd, "other instructions", fixed); err != nil {
+			t.Fatal(err)
+		}
+		var current modelswitch.Execution
+		if !ResolveWarmOpening(&current, st, true, true, refs) || modelswitch.SameCacheWarmExecution(current, started) != (fixed == "runtime instructions") {
+			t.Fatalf("wrong runtime opening for %q", fixed)
+		}
+	}
+}
 
 type fakeCacheSettingsPort struct {
 	written int
