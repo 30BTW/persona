@@ -3871,6 +3871,7 @@ async function mapCheckpointRangeAsync(rawId, ctx, bStart, bEnd, opts) {
     clientMsgIdFor: clientMsgIdFor(rawId),
     ...(isSteeredInput ? { isSteeredInput } : {}),
     ...(opts.targetItemId ? { targetItemId: opts.targetItemId } : {}),
+    ...(opts.mediaItemId ? { mediaItemId: opts.mediaItemId } : {}),
     stepOffset: firstBlk.stepIndex,
     resumeState: firstBlk.mapState,
     resumeItems: [],
@@ -3879,6 +3880,7 @@ async function mapCheckpointRangeAsync(rawId, ctx, bStart, bEnd, opts) {
     signal: opts.signal,
     priority: opts.priority,
   });
+  if (opts.mediaItemId) return mapped.media || null;
   if (!opts.targetItemId) {
     const items = bStart > 0
       ? mapped.items.filter((it) => !(it.kind === "turn_duration" && it.seq < firstBlk.minStepSeq))
@@ -3986,7 +3988,7 @@ async function tryCheckpointItemsAsync(rawId, params, priority, signal, tailEntr
   return out;
 }
 
-async function tryCheckpointItemAsync(rawId, itemId, priority, signal) {
+async function tryCheckpointItemAsync(rawId, itemId, priority, signal, mediaOnly = false) {
   if (typeof itemId !== "string" || !itemId) return null;
   const m = /^(\d+)(?:@|#)/.exec(itemId);
   if (!m) return null;
@@ -3998,7 +4000,7 @@ async function tryCheckpointItemAsync(rawId, itemId, priority, signal) {
   const { bDir, ver, cpIndex, history } = ctx;
   if (targetSeq > cpIndex.maxSeq) return null;
   const fullCacheKey = `${bDir}|0|1|${history}|m${sentMsgVersionOf(rawId)}`;
-  if (hasCachedTranscript(ver.target) && hasCachedItems(fullCacheKey)) return null;
+  if (!mediaOnly && hasCachedTranscript(ver.target) && hasCachedItems(fullCacheKey)) return null;
   const blocks = cpIndex.blocks;
   let lo = 0, hi = blocks.length - 1, foundBlk = -1;
   while (lo <= hi) {
@@ -4008,13 +4010,10 @@ async function tryCheckpointItemAsync(rawId, itemId, priority, signal) {
     else { foundBlk = mid; break; }
   }
   if (foundBlk < 0) return null;
-  if (!ctx.tailComplete && (foundBlk === blocks.length - 1 || blocks[foundBlk].hasUnclosedTailReply)) return null;
-  return mapCheckpointRangeAsync(rawId, ctx, foundBlk, foundBlk, {
-    full: true,
-    targetItemId: itemId,
-    signal,
-    priority,
-  });
+  if (!ctx.tailComplete && (foundBlk === blocks.length - 1 || (!mediaOnly && blocks[foundBlk].hasUnclosedTailReply))) return null;
+  return mapCheckpointRangeAsync(rawId, ctx, foundBlk, foundBlk, mediaOnly
+    ? { mediaItemId: itemId, signal, priority }
+    : { full: true, targetItemId: itemId, signal, priority });
 }
 
 // A live turn owns an immutable, already projected base. Only the ACP
@@ -4504,7 +4503,7 @@ async function item(params, ctx = {}) {
   return found;
 }
 
-async function image(params, ctx = {}){if(ctx?.signal?.aborted)throw abortErr(ctx.signal);const rawId=ownedId(params.session_id);if(typeof params.item_id=="string"){const{steps}=await prepareTranscript(rawId,{checkError:!1,signal:ctx?.signal,priority:"interactive"}),{media}=await stepsToItemsAsync(steps,{brainDir:brainDirOf(rawId),includeMedia:!0,mediaItemId:params.item_id,signal:ctx?.signal,priority:"interactive"}),found=media&&await readMediaImage(media,brainDirOf(rawId));if(found)return found}throw new RpcError("Antigravity image not found","not_found")}const a2aTokens=new Map;async function mcpServersFor(pid,isAsst,isGuest){const guest=isGuest===!0||typeof pid=="string"&&pid.startsWith(PREFIX)&&isGuestSession(pid.slice(PREFIX.length));if (!existsSync(personadBin)) {
+async function image(params, ctx = {}){if(ctx?.signal?.aborted)throw abortErr(ctx.signal);const rawId=ownedId(params.session_id);if(typeof params.item_id=="string"){const bDir=brainDirOf(rawId),cpMedia=await tryCheckpointItemAsync(rawId,params.item_id,"interactive",ctx?.signal,!0),cpFound=cpMedia&&await readMediaImage(cpMedia,bDir);if(cpFound)return cpFound;const{steps}=await prepareTranscript(rawId,{checkError:!1,signal:ctx?.signal,priority:"interactive"}),{media}=await stepsToItemsAsync(steps,{brainDir:bDir,includeMedia:!0,mediaItemId:params.item_id,signal:ctx?.signal,priority:"interactive"}),found=media&&await readMediaImage(media,bDir);if(found)return found}throw new RpcError("Antigravity image not found","not_found")}const a2aTokens=new Map;async function mcpServersFor(pid,isAsst,isGuest){const guest=isGuest===!0||typeof pid=="string"&&pid.startsWith(PREFIX)&&isGuestSession(pid.slice(PREFIX.length));if (!existsSync(personadBin)) {
   if (options.verifyPersonaMcp) {
     log(JSON.stringify({event:"agy_mcp_preload",outcome:"failed",reason:"node_program_missing"}));
     throw new RpcError("Antigravity could not find the Persona node program.", "agy_mcp_unavailable", { delivered: "none", retryable: true });
