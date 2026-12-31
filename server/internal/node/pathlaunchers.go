@@ -163,7 +163,7 @@ func scanPath(pathVar string, taken map[string]bool) *pathScan {
 				l.Agent, l.PromptOptional, l.RunHere = "codex", true, true
 				l.ReadonlyUnsupported = w.codexReadonlyUnsupported()
 				if dir := w.env["CODEX_HOME"]; filepath.IsAbs(dir) {
-					l.QuotaScope = quotaProfileScope("codex", filepath.Clean(dir))
+					l.QuotaScope = usagequota.ProfileScopeForDir("codex", filepath.Clean(dir), realPath)
 				}
 			} else if w.agent == agyAgent {
 				l.Agent, l.RunHere = agyAgent, true

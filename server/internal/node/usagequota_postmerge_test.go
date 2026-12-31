@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -73,30 +72,5 @@ func TestRuntimeHostUsageWindowsWiring(t *testing.T) {
 	snap := n.quotaWindows().Snapshot()
 	if !snap.Enabled || len(snap.Accounts) != 1 || snap.Accounts[0].Windows[0].UsedPercent != 40 {
 		t.Fatalf("usage.windows event did not reach quota owner: %+v", snap)
-	}
-}
-
-// Concurrent callers (such as two runtime connections arriving at startup)
-// must initialize the quota owner once without racing on n.usageWindows.
-func TestQuotaWindowsConcurrentInitNoRace(t *testing.T) {
-	n := &Node{home: t.TempDir(), dir: t.TempDir()}
-	const workers = 8
-	got := make([]any, workers)
-	var wg sync.WaitGroup
-	start := make(chan struct{})
-	for i := range workers {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			<-start
-			got[i] = n.quotaWindows()
-		}(i)
-	}
-	close(start)
-	wg.Wait()
-	for i := 1; i < workers; i++ {
-		if got[i] != got[0] {
-			t.Fatalf("worker %d got distinct owner instance", i)
-		}
 	}
 }

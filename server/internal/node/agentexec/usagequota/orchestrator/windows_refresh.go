@@ -83,7 +83,7 @@ func (w *Windows) Refresh(ctx context.Context, mode RefreshMode) {
 	var cursorRan bool
 	if cursorReady {
 		env := cursor.NewUsageProbeEnv(
-			w.home, w.dir, disabledProviders,
+			w.Home(), w.Dir(), disabledProviders,
 			w.sources.seedEnv,
 			w.sources.dirReadable,
 			func(since time.Time) bool {
@@ -115,7 +115,7 @@ func (w *Windows) Refresh(ctx context.Context, mode RefreshMode) {
 			maps.Copy(w.agyProbes, agyUpdates)
 		}
 		accounts := usagequota.MergeUsage(w.accounts, found, at)
-		if cursorCtx.Err() != nil || cursor.UsageProbeDisabled(w.dir, w.disabledProviders) {
+		if cursorCtx.Err() != nil || cursor.UsageProbeDisabled(w.Dir(), w.disabledProviders) {
 			w.cursorProbe = cursor.UsageProbe{}
 			accounts = usagequota.WithoutCursorCLIUsage(accounts)
 		} else if cursorRan {
@@ -153,7 +153,7 @@ func (w *Windows) collectWithClaudeDirs(now time.Time, homes, claudeDirs []strin
 			out["codex:"+source] = proto.UsageNodeAccount{UsageAccount: a, SourceKey: source}
 		}
 	}
-	files, _ := filepath.Glob(filepath.Join(w.dir, "usage", "claude*.json"))
+	files, _ := filepath.Glob(filepath.Join(w.Dir(), "usage", "claude*.json"))
 	var statusKeys []string
 	for _, p := range files {
 		st, err := os.Stat(p)
@@ -222,14 +222,14 @@ func (w *Windows) codexUsageAccountIn(home string, now time.Time, scan CodexScan
 // collectLocalFiles runs the bounded POSIX source scan behind the same
 // single-flight localFileScan lock.
 func (w *Windows) collectLocalFiles(ctx context.Context, now time.Time) map[string]proto.UsageNodeAccount {
-	if w.dir == "" || ctx.Err() != nil || !w.localFileScan.TryLock() {
+	if w.Dir() == "" || ctx.Err() != nil || !w.localFileScan.TryLock() {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, LocalFileScanBudget)
 	defer cancel()
 	found := make(chan map[string]proto.UsageNodeAccount, 1)
 	go func() {
-		samples := ReadLocalUsageFiles(ctx, w.dir, now)
+		samples := ReadLocalUsageFiles(ctx, w.Dir(), now)
 		w.localFileScan.Unlock()
 		found <- samples
 	}()

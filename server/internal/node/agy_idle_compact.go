@@ -513,7 +513,7 @@ func (n *Node) hasPendingInteraction(id string) bool {
 }
 
 func agyIdleQuotaScope(h *runtimeConn, row proto.Session) string {
-	return agy.IdleQuotaScope(row.Launcher, h.helloLauncher(), h.id(), agyAgent, runtimeQuotaScope)
+	return agy.IdleQuotaScope(row.Launcher, h.helloLauncher(), h.id(), agyAgent, proto.RuntimeQuotaScope)
 }
 
 func agyCompactFailed(ctx context.Context, detail string) error {

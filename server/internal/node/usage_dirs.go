@@ -2,16 +2,15 @@ package node
 
 import (
 	"context"
-	"sync/atomic"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/node/usagezst"
 )
 
-// usageDirsOn holds the directory book while this connection's manager keeps it.
-type usageDirsOn struct {
-	p atomic.Pointer[usageledger.DirBook]
-}
+// Directory attribution state (the connection's DirBook slot) and the
+// session/cwd directory-key rule live in node/agentexec/usageledger. The root
+// only asks the manager for the feature and binds the meter's directory ports
+// to the node's session state and transcript head reader.
 
 // usageKeepsDirs asks the manager for directory attribution features.
 func (n *Node) usageKeepsDirs(ctx context.Context) (keeps, temps, sessions bool) {
@@ -64,12 +63,14 @@ func (n *Node) usageFileDirs(temps bool) func(usageledger.Path) string {
 	}
 }
 
-// usageSessionDir is where a session started: Persona's state, else its record.
+// usageSessionDir looks the session's stored cwd up in node state; the ledger
+// owns the cwd-vs-recorded fallback and the directory key.
 func (n *Node) usageSessionDir(session, recorded string, temps bool) string {
+	cwd := ""
 	if session != "" {
-		if st, ok := n.state.Get(session); ok && st.Cwd() != "" {
-			return usageledger.DirKey(st.Cwd(), n.home, temps)
+		if st, ok := n.state.Get(session); ok {
+			cwd = st.Cwd()
 		}
 	}
-	return usageledger.DirKey(recorded, n.home, temps)
+	return usageledger.SessionDir(recorded, cwd, n.home, temps)
 }

@@ -5,10 +5,14 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// The quota-scope precedence rule lives in the quota owner; this root case
+// verifies the node-bound Claude/Codex profile sources feed it correctly. The
+// owner-side table runs with local fakes in agentexec/usagequota.
 func TestTerminalQuotaScopeWiredToProfileSources(t *testing.T) {
 	home := t.TempDir()
 	claudePath := filepath.Join(home, ".claude", "projects", "-home", "s1.jsonl")
@@ -21,9 +25,9 @@ func TestTerminalQuotaScopeWiredToProfileSources(t *testing.T) {
 	for _, tc := range []struct {
 		id, agent, want string
 	}{
-		{"s1", "claude", quotaProfileScope("claude", filepath.Join(home, ".claude"))},
-		{"s1", "", quotaProfileScope("claude", filepath.Join(home, ".claude"))},
-		{"t1", "codex", quotaProfileScope("codex", codexHome)},
+		{"s1", "claude", usagequota.ProfileScopeForDir("claude", filepath.Join(home, ".claude"), realPath)},
+		{"s1", "", usagequota.ProfileScopeForDir("claude", filepath.Join(home, ".claude"), realPath)},
+		{"t1", "codex", usagequota.ProfileScopeForDir("codex", codexHome, realPath)},
 		{"s1", "cursor", ""},
 		{"missing", "codex", ""},
 	} {
@@ -57,8 +61,8 @@ func TestCodexAliasQuotaScopesUseConfiguredHomes(t *testing.T) {
 	dir := t.TempDir()
 	first, second := filepath.Join(dir, "one"), filepath.Join(dir, "two")
 	aliases, _ := parseCodexAliases("one\x1fCODEX_HOME=" + first + "\x1fcodex\x1f\x1etwo\x1fCODEX_HOME=" + second + "\x1fcodex\x1f")
-	if len(aliases) != 2 || aliases[0].QuotaScope != quotaProfileScope("codex", first) ||
-		aliases[1].QuotaScope != quotaProfileScope("codex", second) || aliases[0].QuotaScope == aliases[1].QuotaScope {
+	if len(aliases) != 2 || aliases[0].QuotaScope != usagequota.ProfileScopeForDir("codex", first, realPath) ||
+		aliases[1].QuotaScope != usagequota.ProfileScopeForDir("codex", second, realPath) || aliases[0].QuotaScope == aliases[1].QuotaScope {
 		t.Fatalf("Codex accounts: %+v", aliases)
 	}
 }

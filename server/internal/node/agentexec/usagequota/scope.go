@@ -16,6 +16,19 @@ func ProfileScopeKey(agent, physicalDir string) string {
 	return agent + ":" + HashKey(physicalDir)
 }
 
+// ProfileScopeForDir admits only absolute profile directories and canonicalizes
+// them with the host's path resolver before composing the opaque scope. A
+// relative or empty directory yields "" (the launcher-scoped path is kept).
+func ProfileScopeForDir(agent, dir string, resolvePath func(string) string) string {
+	if !filepath.IsAbs(dir) {
+		return ""
+	}
+	if resolvePath != nil {
+		dir = resolvePath(dir)
+	}
+	return ProfileScopeKey(agent, dir)
+}
+
 // LauncherQuotaScopes fills QuotaScope for Claude profile launchers whose scope is not already set.
 // Only configuration known to select a profile is populated; dynamic shell wrappers stay on the
 // launcher-scoped path until they can identify a profile. resolvePath canonicalizes an absolute

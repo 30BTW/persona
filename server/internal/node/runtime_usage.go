@@ -52,7 +52,7 @@ func (n *Node) runtimeUsageReport(h *runtimeConn, params json.RawMessage, now ti
 	}
 	st, _ := n.state.Get(p.SessionID)
 	dir := ""
-	if dirs := n.usageDirs.p.Load(); dirs != nil { // a manager that keeps directories (usage_dirs.go)
+	if dirs := n.usageDirs.Load(); dirs != nil { // a manager that keeps directories (usage_dirs.go)
 		cwd := st.Cwd()
 		if cwd == "" && n.runtimes != nil {
 			if row, _, ok := n.runtimes.rowOf(p.SessionID); ok {
@@ -72,7 +72,7 @@ func (n *Node) flushRuntimeUsage() {
 	if n.peer == nil {
 		return
 	}
-	dirs := n.usageDirs.p.Load()
+	dirs := n.usageDirs.Load()
 	n.runtimeUsage.Flush(dirs != nil && dirs.Sessions, func(buckets []proto.UsageReportBucket) error {
 		return n.peer.Notify("usage", map[string]any{"add": true, "buckets": buckets})
 	})

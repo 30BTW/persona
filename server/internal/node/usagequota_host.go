@@ -26,20 +26,12 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// quotaWindows is the single owner of subscription quota-window state. The
-// root only binds the results other subsystems own through quotaSources and
-// the process/file effects through quotaPorts; it never reads or writes the
-// owner's fields directly.
+// quotaWindows binds the other owners' results and process effects through the
+// frozen Sources/Ports seams, then hands them to the owner holder. The holder
+// owns single initialization, path binding and all quota-window state; the
+// root never reads or writes the owner's fields directly.
 func (n *Node) quotaWindows() *orchestrator.Windows {
-	n.usageWindowsOnce.Do(func() {
-		if n.usageWindows == nil {
-			n.usageWindows = orchestrator.NewWindows(n.quotaSources(), n.quotaPorts(), n.home, n.dir, writeNodePluginFile, n.quotaLogf, nil)
-		}
-	})
-	if n.usageWindows.Dir() != n.dir {
-		n.usageWindows.SyncPaths(n.home, n.dir)
-	}
-	return n.usageWindows
+	return n.usageWindows.Get(n.quotaSources(), n.quotaPorts(), n.home, n.dir, writeNodePluginFile, n.quotaLogf)
 }
 
 func (n *Node) quotaLogf(format string, args ...any) {
@@ -420,7 +412,7 @@ func (n *Node) startCodexAppSession(ctx context.Context, cli, home, tempDir stri
 // WithUsageWindowClock replaces the clock used by one refresh's scans and stored sample time.
 func WithUsageWindowClock(now func() time.Time) NodeOption {
 	return func(n *Node) {
-		n.usageWindows = orchestrator.NewWindows(n.quotaSources(), n.quotaPorts(), n.home, n.dir, writeNodePluginFile, n.quotaLogf, now)
+		n.usageWindows.SetClock(now)
 	}
 }
 

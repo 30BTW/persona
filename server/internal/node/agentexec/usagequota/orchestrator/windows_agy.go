@@ -54,8 +54,8 @@ func (w *Windows) collectAgyWrapperUsage(
 
 	now := w.nowTime()
 	usageRoot := ""
-	if w.dir != "" {
-		usageRoot = filepath.Join(w.dir, usagedir.Folder)
+	if w.Dir() != "" {
+		usageRoot = filepath.Join(w.Dir(), usagedir.Folder)
 		usagedir.Sweep(usageRoot, now)
 	}
 	allWrappers := make(map[string]agyLauncher)
@@ -165,7 +165,7 @@ func (w *Windows) probeAgyProfileUsage(ctx context.Context, launcher agyLauncher
 	if launcher.path == "" {
 		return empty
 	}
-	before, email, signedIn, err := profile.ReadSignInAccount(w.home, launcher.profileID)
+	before, email, signedIn, err := profile.ReadSignInAccount(w.Home(), launcher.profileID)
 	if err != nil || !signedIn {
 		return empty
 	}
@@ -178,7 +178,7 @@ func (w *Windows) probeAgyProfileUsage(ctx context.Context, launcher agyLauncher
 			w.agyUsageDeps(launcher), ctx, &w.agyWrapper, agyWrapperStateKey(launcher), launcher.usageRoot, launcher.gemini,
 		)
 	}
-	if after, _, _, err := profile.ReadSignInAccount(w.home, launcher.profileID); status != quota.CLIStatusRead || err != nil || before != after {
+	if after, _, _, err := profile.ReadSignInAccount(w.Home(), launcher.profileID); status != quota.CLIStatusRead || err != nil || before != after {
 		return empty
 	}
 	account.AccountKey, account.AccountLabel = profile.UsageAccount(before, email)

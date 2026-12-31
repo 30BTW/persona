@@ -126,8 +126,8 @@ func (w *Windows) readProfileAfterUse(ctx context.Context, launcher string) {
 	w.mu.Unlock()
 
 	target := agyLauncher{name: launcher, profileID: id}
-	if w.dir != "" {
-		target.usageRoot = filepath.Join(w.dir, usagedir.Folder)
+	if w.Dir() != "" {
+		target.usageRoot = filepath.Join(w.Dir(), usagedir.Folder)
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, AgyProbeTimeout)
 	var account proto.UsageNodeAccount

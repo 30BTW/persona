@@ -12,8 +12,9 @@ import (
 )
 
 // The token-usage ledger state machine (meter aggregation, fork dedupe,
-// backfill scanning) lives in node/agentexec/usageledger. The *Node lifecycle
-// and peer reporting stay here.
+// backfill scanning) lives in node/agentexec/usageledger. The *Node lifecycle,
+// file discovery, the historical notification-map protocol rendering and peer
+// reporting stay here as the connection's cross-domain protocol conversion.
 
 // usageReportMap renders the typed leaf report as the historical "usage"
 // notification map. It keeps white-box tests and the wire payload identical.
@@ -69,8 +70,8 @@ func (n *Node) meterUsage(ctx context.Context, stateLoaded <-chan struct{}) {
 			m.LegacyCodex = n.legacyCodexHome()
 		}
 		go dirs.Run(ctx)
-		n.usageDirs.p.Store(dirs)
-		defer n.usageDirs.p.CompareAndSwap(dirs, nil)
+		n.usageDirs.Store(dirs)
+		defer n.usageDirs.CompareAndSwap(dirs, nil)
 		n.meterDirs(m, dirs)
 	}
 	queries := n.usageQueries()

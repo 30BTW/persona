@@ -314,7 +314,7 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codexWords map
 		if w, ok := codexScriptWrapper(p); ok {
 			canonicalReadonlyUnsupported = w.codexReadonlyUnsupported()
 			if dir := w.env["CODEX_HOME"]; filepath.IsAbs(dir) {
-				canonicalQuotaScope = quotaProfileScope(codex.AgentName, filepath.Clean(dir))
+				canonicalQuotaScope = usagequota.ProfileScopeForDir(codex.AgentName, filepath.Clean(dir), realPath)
 			}
 		} else if !codexdiscovery.IsCLIExecutable(p) {
 			roConflict, hasRemote, _, unverified := codexScriptStaticAudit(p, userHome())
@@ -693,7 +693,7 @@ func parseCodexAliases(out string) ([]proto.Launcher, map[string][]string) {
 			continue
 		}
 		l.Name = w[0]
-		l.QuotaScope = quotaProfileScope(codex.AgentName, home)
+		l.QuotaScope = usagequota.ProfileScopeForDir(codex.AgentName, home, realPath)
 		l.ReadonlyUnsupported = codexReadonlyConflict(argv)
 		list = append(list, l)
 		words[w[0]] = argv

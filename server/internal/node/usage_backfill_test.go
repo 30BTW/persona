@@ -34,7 +34,7 @@ func TestUsageZstPlaintextEquivalence(t *testing.T) {
 	run := func(compressed bool) snapshot {
 		n, home := testNode(t)
 		zsttest.WriteEquivalenceSet(t, home, day1, day2, recent, now, compressed)
-		n.usageDirs.p.Store(usageledger.NewDirBook(home))
+		n.usageDirs.Store(usageledger.NewDirBook(home))
 		lim := &usageledger.Limiter{Rate: 1 << 40, Start: time.Now()}
 		since, before := now.Add(-20*24*time.Hour), now.Add(-26*time.Hour)
 		files := n.backfillFiles(context.Background(), since, lim)
@@ -138,7 +138,7 @@ func TestUsageBackfillZstSinglePassNoCrossWeekRedecoding(t *testing.T) {
 	claudePath := filepath.Join(home, ".claude", "projects", "-work-app", "ignored.jsonl")
 	zsttest.WriteRollout(t, claudePath, claudeReply(w1.Add(time.Hour), "c1", "claude-opus-5-5", 1, 0, 0, 1), false, time.Time{})
 	singlePath, multiPath, forkPath := zsttest.WriteSinglePassSet(t, home, w1, w2, w3, now, usageledger.BackfillHead+4096)
-	n.usageDirs.p.Store(usageledger.NewDirBook(home))
+	n.usageDirs.Store(usageledger.NewDirBook(home))
 
 	var opens zsttest.OpenCounter
 	orig := usageledger.Host.Open

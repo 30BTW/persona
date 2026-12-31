@@ -22,6 +22,7 @@ type Windows struct {
 	restore       sync.Once
 	disk          sync.Mutex // orders saves and removal without holding mu during disk writes
 	mu            sync.Mutex
+	pathMu        sync.RWMutex // guards home, dir and store; bound once at construction, changed only by SyncPaths
 
 	sources Sources
 	ports   Ports
@@ -96,16 +97,50 @@ func newWindowsStore(dir string, writeAtomic func(string, []byte) error) *Store 
 }
 
 // Dir returns the bound node data directory.
-func (w *Windows) Dir() string { return w.dir }
+func (w *Windows) Dir() string {
+	w.pathMu.RLock()
+	defer w.pathMu.RUnlock()
+	return w.dir
+}
+
+// Home returns the bound user home.
+func (w *Windows) Home() string {
+	w.pathMu.RLock()
+	defer w.pathMu.RUnlock()
+	return w.home
+}
+
+// currentStore loads the store pointer under pathMu so a concurrent SyncPaths
+// swap never races the read.
+func (w *Windows) currentStore() *Store {
+	w.pathMu.RLock()
+	defer w.pathMu.RUnlock()
+	return w.store
+}
 
 // SetCodexCLI binds the optional Codex app-server CLI lookup.
 func (w *Windows) SetCodexCLI(lookup func() (string, error)) { w.codexCLI = lookup }
 
-// SyncPaths keeps the home/data directory values current with the node.
+// SyncPaths keeps the home/data directory values current with the node. It is
+// safe to call concurrently with snapshots and refreshes.
 func (w *Windows) SyncPaths(home, dir string) {
+	w.pathMu.Lock()
+	defer w.pathMu.Unlock()
 	w.home = home
 	w.dir = dir
 	w.store = newWindowsStore(dir, w.writeAtomic)
+}
+
+// EnsurePaths updates the bound paths only when they changed, so the hot
+// per-call check can run without rebuilding the store or racing readers.
+func (w *Windows) EnsurePaths(home, dir string) {
+	w.pathMu.RLock()
+	same := w.home == home && w.dir == dir
+	w.pathMu.RUnlock()
+	if same {
+		return
+	}
+	w.SyncPaths(home, dir)
 }
 
 // clock returns the effective clock.
@@ -259,10 +294,11 @@ func (w *Windows) Snapshot() proto.UsageSnapshot {
 // snapshot can use the accounts.
 func (w *Windows) Restore(now time.Time) {
 	w.restore.Do(func() {
-		if w.store.Path == "" {
+		store := w.currentStore()
+		if store.Path == "" {
 			return
 		}
-		res := w.store.Restore(now)
+		res := store.Restore(now)
 		if !res.Usable {
 			return
 		}
@@ -277,7 +313,7 @@ func (w *Windows) Restore(now time.Time) {
 }
 
 func (w *Windows) setAccounts(accounts map[string]proto.UsageNodeAccount, at time.Time) {
-	dirty, inferred, _ := w.store.SetAccounts(w.accounts, accounts, at, w.dirty, w.builtinAgyInferred)
+	dirty, inferred, _ := w.currentStore().SetAccounts(w.accounts, accounts, at, w.dirty, w.builtinAgyInferred)
 	w.dirty = dirty
 	w.builtinAgyInferred = inferred
 	w.accounts, w.at = accounts, at
@@ -292,7 +328,8 @@ func (w *Windows) copyAccounts() map[string]proto.UsageNodeAccount {
 }
 
 func (w *Windows) persist() {
-	if w.store.Path == "" {
+	store := w.currentStore()
+	if store.Path == "" {
 		return
 	}
 	w.disk.Lock()
@@ -305,7 +342,7 @@ func (w *Windows) persist() {
 	accounts, inferred := w.accounts, w.builtinAgyInferred
 	w.dirty = false
 	w.mu.Unlock()
-	if err := w.store.WriteWithAgyOrigin(accounts, inferred); err != nil {
+	if err := store.WriteWithAgyOrigin(accounts, inferred); err != nil {
 		w.mu.Lock()
 		w.dirty = true
 		w.mu.Unlock()
@@ -316,17 +353,18 @@ func (w *Windows) persist() {
 }
 
 func (w *Windows) removeCache() {
-	if w.store.Path == "" {
+	store := w.currentStore()
+	if store.Path == "" {
 		return
 	}
-	if err := w.store.RemoveCache(); err != nil && w.logf != nil {
+	if err := store.RemoveCache(); err != nil && w.logf != nil {
 		w.logf("remove usage windows: %v", err)
 	}
 }
 
 // WriteAccounts writes a full account map (tests/diagnostics).
 func (w *Windows) WriteAccounts(accounts map[string]proto.UsageNodeAccount) error {
-	return w.store.Write(accounts)
+	return w.currentStore().Write(accounts)
 }
 
 func containsString(list []string, want string) bool {

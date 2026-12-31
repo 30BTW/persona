@@ -52,6 +52,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/fullclient"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
@@ -124,8 +125,9 @@ type Node struct {
 	runtimeItemsFlights      runtimeItemsFlightGroup
 	runtimeUserInputsFlights runtimeUserInputsFlightGroup
 	runtimeBackfillGate      runtimereg.ReadGate // yields bulk runtime backfills to foreground reads/watches (runtimeunlisted.go)
-	// usageDirs resolves the directories the usage names, while this connection's manager keeps them (usage_dirs.go).
-	usageDirs usageDirsOn
+	// usageDirs is the ledger-owned slot for the directory book while this
+	// connection's manager keeps directory attribution (usage_dirs.go).
+	usageDirs usageledger.DirBookHolder
 
 	// Only the manager's initial node.info can negotiate source delivery on this connection.
 	sourceSend            atomic.Pointer[bool]
@@ -373,18 +375,17 @@ type Node struct {
 
 	assistantManagerID atomic.Pointer[string] // nil: unknown; empty: explicitly unowned
 
-	oldCache         map[string]codexhistory.OpaqueEntry // opaque-id hits and misses, bounded by directory stamps and a one-minute TTL
-	takeovers        codexTakeovers
-	claudeTakeovers  claudeTakeovers
-	usageWindowsOnce sync.Once
-	usageWindows     *orchestrator.Windows // subscription rate-limit windows (agentexec/usagequota, #2432)
-	machineID        string
-	channelStarts    channelStartBook        // receipts for plugin-channel first turns
-	echoes           transcriptindex.EchoLog // sends tied to their transcript lines (echo.go)
-	goalSync         codexGoalSyncBook       // one pause/resume attempt per task wait generation (codex_goal_sync.go)
-	withdraws        withdrawState           // messages Claude Code took back before answering them (withdrawn.go)
-	cx               codexCards              // Codex questions and approvals listed to the hub (codexask.go)
-	forked           map[string]bool         // sessions "Branch to new chat" made (fork.go): listed however short they are
+	oldCache        map[string]codexhistory.OpaqueEntry // opaque-id hits and misses, bounded by directory stamps and a one-minute TTL
+	takeovers       codexTakeovers
+	claudeTakeovers claudeTakeovers
+	usageWindows    orchestrator.WindowsHolder // subscription rate-limit windows owner (agentexec/usagequota, #2432)
+	machineID       string
+	channelStarts   channelStartBook        // receipts for plugin-channel first turns
+	echoes          transcriptindex.EchoLog // sends tied to their transcript lines (echo.go)
+	goalSync        codexGoalSyncBook       // one pause/resume attempt per task wait generation (codex_goal_sync.go)
+	withdraws       withdrawState           // messages Claude Code took back before answering them (withdrawn.go)
+	cx              codexCards              // Codex questions and approvals listed to the hub (codexask.go)
+	forked          map[string]bool         // sessions "Branch to new chat" made (fork.go): listed however short they are
 	// forked background supervision round session id -> base supervisor id (assistant_round.go)
 	// ccPlugins: Persona's Claude Code plugin in the sessions outside Persona's terminals that loaded it (ccplugin.go).
 	ccPlugins ccPluginRegistry

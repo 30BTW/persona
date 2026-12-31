@@ -51,9 +51,9 @@ func (w *Windows) collectClaudeCLIUsage(
 	if len(targets) == 0 {
 		return nil
 	}
-	defaultUserDir := w.realPath(filepath.Join(w.home, ".claude"))
+	defaultUserDir := w.realPath(filepath.Join(w.Home(), ".claude"))
 	inheritedConfigDir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR"))
-	inheritedIsDefault := inheritedConfigDir != "" && w.realPath(proto.ExpandHome(inheritedConfigDir, w.home)) == defaultUserDir
+	inheritedIsDefault := inheritedConfigDir != "" && w.realPath(proto.ExpandHome(inheritedConfigDir, w.Home())) == defaultUserDir
 
 	type probeResult struct {
 		real    string
@@ -100,7 +100,7 @@ func (w *Windows) collectClaudeCLIUsage(
 				},
 			}
 			if ok && len(acct.Windows) > 0 {
-				local := ReadClaudeLocalPlan(usagequota.ClaudeGlobalConfigPath(w.home, configDir))
+				local := ReadClaudeLocalPlan(usagequota.ClaudeGlobalConfigPath(w.Home(), configDir))
 				usagequota.ApplyClaudeLocalPlan(&acct, local.Plan(), local.FromDisplayName(), local.AccountKey())
 				source := usagequota.ClaudeUsagePrefix + usagequota.HashKey(t.real)
 				res.account = proto.UsageNodeAccount{UsageAccount: acct, AccountKey: local.AccountKey(), SourceKey: source}
@@ -131,7 +131,7 @@ func (w *Windows) claudeDirActiveSince(dir, real string, since time.Time) bool {
 		if pidDir == "" {
 			continue
 		}
-		if w.realPath(proto.ExpandHome(pidDir, w.home)) == real {
+		if w.realPath(proto.ExpandHome(pidDir, w.Home())) == real {
 			return true
 		}
 	}
