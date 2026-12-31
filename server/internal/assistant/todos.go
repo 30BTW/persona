@@ -50,6 +50,7 @@ import (
 	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 var (
@@ -1010,7 +1011,9 @@ func projectBookRows[R any](ctx context.Context, b *todoBook, ids map[string]boo
 			return nil, err
 		}
 	}
+	endLock := telemetry.ListLock(ctx, "", "todo_book")
 	b.mu.RLock()
+	endLock()
 	defer b.mu.RUnlock()
 	history := b.history
 	batch, err := history.BatchLocked(ctx, &b.mu, ids, func(id string) bool {

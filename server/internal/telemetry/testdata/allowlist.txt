@@ -23,7 +23,7 @@ persona.extension.method route
 persona.extension.outcome enum error|ok
 persona.items.cache enum absent|assistant|hit|images|not_cacheable|range|rev|stale
 persona.items.read enum after|before|before_clear|fold_range|latest|navigation|strict|user_inputs
-persona.list enum inbox|sessions|tasks|todos
+persona.list enum board|inbox|sessions|tasks|todos
 persona.list.cache enum built|cancelled|hit
 persona.list.rows int
 persona.node.machine id
@@ -176,9 +176,11 @@ db.acquire
 db.query
 list.build
 list.collect
+list.encode
 list.lock
 list.lookup
 list.project
+list.revision
 list.settings
 machine.herdr
 message.admission

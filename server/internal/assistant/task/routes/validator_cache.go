@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 const pageValidatorCacheLimit = 64
@@ -38,10 +39,17 @@ func TaskListQueryKey(query url.Values, lang i18n.Lang, fullRole bool) string {
 // Match returns the cached weak ETag and task revision when revision matches the last recorded
 // build for query and ifNoneMatch matches that ETag.
 func (c *PageValidatorCache) Match(query, revision string, ifNoneMatch []string) (tag, taskRevision string, ok bool) {
+	return c.MatchCtx(context.Background(), query, revision, ifNoneMatch)
+}
+
+// MatchCtx is Match with lock-wait tracing on ctx.
+func (c *PageValidatorCache) MatchCtx(ctx context.Context, query, revision string, ifNoneMatch []string) (tag, taskRevision string, ok bool) {
 	if c == nil || revision == "" || len(ifNoneMatch) == 0 {
 		return "", "", false
 	}
+	endLock := telemetry.ListLock(ctx, telemetry.ListTasks, "validator_cache")
 	c.mu.Lock()
+	endLock()
 	idx := slices.IndexFunc(c.entries, func(e pageValidatorEntry) bool {
 		return e.query == query && e.revision == revision
 	})
@@ -63,6 +71,11 @@ func (c *PageValidatorCache) Match(query, revision string, ifNoneMatch []string)
 // Record stores the ETag emitted for query at revision, replacing any older revision for the
 // same query and evicting the least recently used entry past pageValidatorCacheLimit.
 func (c *PageValidatorCache) Record(query, revision, tag, taskRevision string) {
+	c.RecordCtx(context.Background(), query, revision, tag, taskRevision)
+}
+
+// RecordCtx is Record with lock-wait tracing on ctx.
+func (c *PageValidatorCache) RecordCtx(ctx context.Context, query, revision, tag, taskRevision string) {
 	if c == nil || revision == "" || tag == "" {
 		return
 	}
@@ -72,7 +85,9 @@ func (c *PageValidatorCache) Record(query, revision, tag, taskRevision string) {
 		tag:          tag,
 		taskRevision: taskRevision,
 	}
+	endLock := telemetry.ListLock(ctx, telemetry.ListTasks, "validator_cache")
 	c.mu.Lock()
+	endLock()
 	defer c.mu.Unlock()
 	if idx := slices.IndexFunc(c.entries, func(e pageValidatorEntry) bool { return e.query == query }); idx >= 0 {
 		c.entries = append(slices.Delete(c.entries, idx, idx+1), entry)
@@ -96,11 +111,18 @@ func TaskValidatorKey(taskRev string, rows, categories, gen uint64, storeVer str
 // TaskValidatorRevision returns the combined lightweight revision key, task revision, and committed
 // store version for an unscoped request.
 func TaskValidatorRevision(ctx context.Context, source todolist.Source, taskRevFn func() string) (revKey, taskRev, storeVer string) {
-	sourceKey, ver, ok, err := source.ValidatorSnapshot(ctx)
+	return TaskValidatorRevisionCtx(ctx, source, func(context.Context) string { return taskRevFn() })
+}
+
+// TaskValidatorRevisionCtx is TaskValidatorRevision with revision phase tracing propagated into taskRevFn.
+func TaskValidatorRevisionCtx(ctx context.Context, source todolist.Source, taskRevFn func(context.Context) string) (revKey, taskRev, storeVer string) {
+	revCtx, endRev := telemetry.ListPhase(ctx, telemetry.ListTasks, telemetry.PhaseRevision)
+	defer endRev(-1)
+	sourceKey, ver, ok, err := source.ValidatorSnapshot(revCtx)
 	if err != nil || !ok {
 		return "", "", ""
 	}
-	taskRev = taskRevFn()
+	taskRev = taskRevFn(revCtx)
 	if taskRev == "" {
 		return "", "", ver
 	}
@@ -127,10 +149,11 @@ func (c *PageValidatorCache) TryEarlyNotModified(
 	if len(inm) == 0 || revKey == "" {
 		return queryKey, storeVer, false
 	}
-	tag, taskRev, ok := c.Match(queryKey, revKey, inm)
+	tag, taskRev, ok := c.MatchCtx(r.Context(), queryKey, revKey, inm)
 	if !ok {
 		return queryKey, storeVer, false
 	}
+	telemetry.ListLookup(r.Context(), telemetry.ListTasks)(telemetry.LookupHit)
 	ServeNotModified(w, page, tag, taskRev)
 	return queryKey, storeVer, true
 }
@@ -148,14 +171,52 @@ func (c *PageValidatorCache) ServeListPageAndRecord(
 	queryKey, beforeStoreVer string,
 	currentRevision func() (revKey, taskRev, storeVer string),
 ) {
+	_, endEncode := telemetry.ListPhase(r.Context(), telemetry.ListTasks, telemetry.PhaseEncode)
 	tag := ServeListPageTagged(w, r, page, snapshot, pinnedToken, pin)
+	endEncode(len(snapshot.rows))
 	if !eligible || tag == "" || snapshot.Revision() == "" || currentRevision == nil {
 		return
 	}
 	if afterRevKey, afterTaskRev, afterStoreVer := currentRevision(); afterRevKey != "" &&
 		afterTaskRev == snapshot.Revision() && (beforeStoreVer == "" || afterStoreVer == beforeStoreVer) {
-		c.Record(queryKey, afterRevKey, tag, snapshot.Revision())
+		c.RecordCtx(r.Context(), queryKey, afterRevKey, tag, snapshot.Revision())
 	}
+}
+
+// TraceBuild runs build inside a telemetry.PhaseBuild span for telemetry.ListTasks.
+func TraceBuild(ctx context.Context, build func(context.Context) (ListSnapshot, error)) (ListSnapshot, error) {
+	bctx, endBuild := telemetry.ListPhase(ctx, telemetry.ListTasks, telemetry.PhaseBuild)
+	snap, err := build(bctx)
+	endBuild(len(snap.rows))
+	return snap, err
+}
+
+// ServeTaskList runs early-304 validation, snapshot read/build, refusal handling, and ETag-recorded
+// page encoding for GET /api/v1/tasks in one traced flow.
+func (c *PageValidatorCache) ServeTaskList(
+	ctx context.Context,
+	w http.ResponseWriter,
+	r *http.Request,
+	page assistantwire.TaskPage,
+	full bool,
+	lang i18n.Lang,
+	cache *todolist.Projection[ListSnapshot],
+	source todolist.Source,
+	taskRevFn func(context.Context) string,
+	build func(context.Context) (ListSnapshot, error),
+	refuse func(error) bool,
+) {
+	eligible := full && !page.HasCursor()
+	revFn := func() (string, string, string) { return TaskValidatorRevisionCtx(ctx, source, taskRevFn) }
+	queryKey, beforeStoreVer, early304 := c.TryEarlyNotModified(w, r, page, eligible, lang, full, revFn)
+	if early304 {
+		return
+	}
+	snapshot, pinnedToken, pin, err := ReadListSnapshot(ctx, page, full, cache, source, build)
+	if refuse(err) {
+		return
+	}
+	c.ServeListPageAndRecord(w, r, page, snapshot, pinnedToken, pin, eligible, queryKey, beforeStoreVer, revFn)
 }
 
 // ServeNotModified writes a 304 Not Modified response with the same headers as ServeListPageWithPin.

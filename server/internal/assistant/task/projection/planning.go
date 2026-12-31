@@ -37,6 +37,16 @@ func PlanningLink(todo, continues, supersededBy string) assistantwire.TaskPlanni
 	}
 }
 
+// SetPlanningMetadata attaches execution metadata and optional thread coordinates to p.
+func SetPlanningMetadata(p *assistantwire.TaskPlanning, complete bool, startError, stage, stageKind, prURL, dueDate, threadChannel, threadChatID string) {
+	p.DependenciesComplete = complete
+	p.StartError, p.Stage, p.StageKind = assistantwire.TaskStartError(startError), stage, assistantwire.TaskStageKind(stageKind)
+	p.PrURL, p.DueDate = prURL, dueDate
+	if threadChannel != "" || threadChatID != "" {
+		p.Thread = &assistantwire.TaskPlanningThread{Channel: threadChannel, ChatID: assistantwire.TaskChatID(threadChatID)}
+	}
+}
+
 // Limit dependencies against the entire authorized list before conversation,
 // phase, search and page selection. The final Names pass also covers free text.
 func visiblePlanning(p *assistantwire.TaskPlanning, shown map[assistantwire.TaskID]bool) *assistantwire.TaskPlanning {

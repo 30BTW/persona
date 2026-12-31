@@ -289,12 +289,10 @@ func (s *Service) todoListSettings(ctx context.Context) Settings {
 // the board and revision. What each row is filed under is held against what the apps were told (todoViewsSeen).
 func (s *Service) readTodoList(ctx context.Context, briefs bool) (todoListSnapshot, error) {
 	gen, writes := s.viewBook.Gen(), s.revision.Writes()
-	sctx, read := telemetry.ListPhase(ctx, telemetry.ListTodos, telemetry.PhaseSettings)
-	cfg := s.todoListSettings(sctx)
-	read(-1)
-	cctx, collected := telemetry.ListPhase(ctx, telemetry.ListTodos, telemetry.PhaseCollect)
-	list, err := s.collectTodoRows(cctx, briefs, nil, cfg.Zone.Location())
-	collected(len(list))
+	cfg := todolist.RunPhase(ctx, telemetry.ListTodos, telemetry.PhaseSettings, s.todoListSettings)
+	list, err := todolist.RunPhaseRows(ctx, telemetry.ListTodos, telemetry.PhaseCollect, func(ctx context.Context) ([]listedTodo, error) {
+		return s.collectTodoRows(ctx, briefs, nil, cfg.Zone.Location())
+	})
 	if err != nil {
 		return todoListSnapshot{}, err
 	}

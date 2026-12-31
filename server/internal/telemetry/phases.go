@@ -2,11 +2,14 @@ package telemetry
 
 import (
 	"context"
+	"strconv"
 	"sync/atomic"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+
+	"github.com/nwverse/persona/server/internal/causaltrace"
 )
 
 // The work behind a request, as child spans (#38442), so a slow answer says where its time went:
@@ -23,6 +26,7 @@ import (
 
 // The lists whose builds have phase spans (ListPhase), and the phases.
 const (
+	ListBoard    = "board"
 	ListInbox    = "inbox"
 	ListSessions = "sessions"
 	ListTasks    = "tasks"
@@ -38,6 +42,10 @@ const (
 	PhaseProject = "list.project"
 	// PhaseLock is waiting for the lock the list's state is read under.
 	PhaseLock = "list.lock"
+	// PhaseRevision is validating the lightweight revision before hydrating or building.
+	PhaseRevision = "list.revision"
+	// PhaseEncode is encoding the response or serving it from the encoding cache.
+	PhaseEncode = "list.encode"
 
 	// The ways a lookup of a list's answer ends (ListLookup): taken from the cache, built by this request, or the
 	// request gone while it waited. A build another request had started is waited for first (single flight), so the
@@ -55,10 +63,12 @@ var (
 	_                    = listedSpan(PhaseCollect)
 	_                    = listedSpan(PhaseProject)
 	_                    = listedSpan(PhaseLock)
+	_                    = listedSpan(PhaseRevision)
+	_                    = listedSpan(PhaseEncode)
 	spanDBQuery          = listedSpan("db.query")
 	spanDBAcquire        = listedSpan("db.acquire")
 
-	keyList      = listed(key{name: "persona.list", kind: kindEnum, values: []string{ListInbox, ListSessions, ListTasks, ListTodos}})
+	keyList      = listed(key{name: "persona.list", kind: kindEnum, values: []string{ListBoard, ListInbox, ListSessions, ListTasks, ListTodos}})
 	keyListRows  = listed(key{name: "persona.list.rows", kind: kindInt})
 	keyListCache = listed(key{name: "persona.list.cache", kind: kindEnum, values: []string{LookupBuilt, LookupCancelled, LookupHit}})
 	// a query's operation and its first table as the caller parsed them from the statement ("unknown" when it could
@@ -149,31 +159,124 @@ func child(ctx context.Context, name string, attrs ...attribute.KeyValue) (conte
 	return run.tracer.Start(ctx, name, trace.WithAttributes(attrs...))
 }
 
-// ListPhase starts the span of one phase (PhaseBuild, PhaseSettings…) of building list (ListTodos…), under ctx's span
-// when that one is being recorded. end ends it with the rows the phase saw; a negative count says none.
+type listKey struct{}
+
+var (
+	noopPhase  = func(int) {}
+	noopLookup = func(string) {}
+	noopLock   = func() {}
+)
+
+// WithList binds the active list name (ListTodos, ListTasks, ListBoard, ...) onto ctx so
+// shared helpers such as lock waits attribute their spans to the caller's list.
+func WithList(ctx context.Context, list string) context.Context {
+	if ctx == nil || list == "" {
+		return ctx
+	}
+	if existing, ok := ctx.Value(listKey{}).(string); ok && existing == list {
+		return ctx
+	}
+	return context.WithValue(ctx, listKey{}, list)
+}
+
+// ListFromContext returns the active list name from ctx, or fallback when none is set.
+func ListFromContext(ctx context.Context, fallback string) string {
+	if ctx != nil {
+		if list, ok := ctx.Value(listKey{}).(string); ok && list != "" {
+			return list
+		}
+	}
+	return fallback
+}
+
+// ListPhase starts the span of one phase (PhaseBuild, PhaseSettings…) of building list (ListTodos…), under ctx's
+// active OTel span and/or CausalTrace span. end ends it with the rows the phase saw; a negative count says none.
 func ListPhase(ctx context.Context, list, phase string) (context.Context, func(rows int)) {
 	ctx, span := child(ctx, phase, attribute.String(keyList.name, list))
-	if span == nil {
-		return ctx, func(int) {}
+	ctx, endCausal := causaltrace.StartChildSpan(ctx, list, phase)
+	if span == nil && endCausal == nil {
+		return ctx, noopPhase
 	}
+	ctx = WithList(ctx, list)
 	return ctx, func(rows int) {
-		if rows >= 0 {
-			span.SetAttributes(attribute.Int(keyListRows.name, rows))
+		if span != nil {
+			if rows >= 0 {
+				span.SetAttributes(attribute.Int(keyListRows.name, rows))
+			}
+			span.End()
 		}
-		span.End()
+		if endCausal != nil {
+			if rows >= 0 {
+				if tag, ok := causaltrace.NewTag("rows", strconv.Itoa(rows)); ok {
+					endCausal(nil, "", tag)
+					return
+				}
+			}
+			endCausal(nil, "")
+		}
+	}
+}
+
+// ListLookupCtx starts the span of looking list's answer up and returns a child context so nested lock waits
+// attach under list.lookup. end ends it with how it ended (LookupHit, LookupBuilt, LookupCancelled).
+func ListLookupCtx(ctx context.Context, list string) (context.Context, func(how string)) {
+	ctx, span := child(ctx, spanListLookup, attribute.String(keyList.name, list))
+	ctx, endCausal := causaltrace.StartChildSpan(ctx, list, spanListLookup)
+	if span == nil && endCausal == nil {
+		return ctx, noopLookup
+	}
+	ctx = WithList(ctx, list)
+	var ended atomic.Bool
+	return ctx, func(how string) {
+		if !ended.CompareAndSwap(false, true) {
+			return
+		}
+		if span != nil {
+			span.SetAttributes(attribute.String(keyListCache.name, how))
+			span.End()
+		}
+		if endCausal != nil {
+			if tag, ok := causaltrace.NewTag("cache", how); ok {
+				endCausal(nil, "", tag)
+				return
+			}
+			endCausal(nil, "")
+		}
 	}
 }
 
 // ListLookup starts the span of looking list's answer up: a cache, after waiting for a build of it another request
 // started. end ends it with how it ended (LookupHit, LookupBuilt, LookupCancelled).
 func ListLookup(ctx context.Context, list string) func(how string) {
-	_, span := child(ctx, spanListLookup, attribute.String(keyList.name, list))
-	if span == nil {
-		return func(string) {}
+	_, end := ListLookupCtx(ctx, list)
+	return end
+}
+
+// ListLock starts a PhaseLock span measuring lock-acquisition wait time for list. Call the returned callback
+// immediately after acquiring the lock. target is an optional low-cardinality lock label recorded on the
+// CausalTrace span; an empty list inherits ListFromContext(ctx, ListTodos).
+func ListLock(ctx context.Context, list, target string) func() {
+	if list == "" {
+		list = ListFromContext(ctx, ListTodos)
 	}
-	return func(how string) {
-		span.SetAttributes(attribute.String(keyListCache.name, how))
-		span.End()
+	_, span := child(ctx, PhaseLock, attribute.String(keyList.name, list))
+	_, endCausal := causaltrace.StartChildSpan(ctx, list, PhaseLock)
+	if span == nil && endCausal == nil {
+		return noopLock
+	}
+	return func() {
+		if span != nil {
+			span.End()
+		}
+		if endCausal != nil {
+			if target != "" {
+				if tag, ok := causaltrace.NewTag("lock", target); ok {
+					endCausal(nil, "", tag)
+					return
+				}
+			}
+			endCausal(nil, "")
+		}
 	}
 }
 

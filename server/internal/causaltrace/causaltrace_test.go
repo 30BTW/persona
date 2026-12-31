@@ -431,3 +431,86 @@ func TestRingRetentionUnderConcurrentTraffic(t *testing.T) {
 		t.Fatalf("after sample wrap: earliest=%v lost=%d", earliest, lost)
 	}
 }
+
+func TestStartChildSpanNestingAndNoOp(t *testing.T) {
+	ring := causaltrace.NewRing(32)
+
+	// Without an active StartSpan scope (nil, bare background, or TraceContext without scope),
+	// StartChildSpan returns nil end callback and records nothing.
+	if ctx, end := causaltrace.StartChildSpan(nil, "tasks", "list.build"); ctx != nil || end != nil {
+		t.Fatalf("nil ctx: got (ctx=%v, hasEnd=%v), want (nil, false)", ctx, end != nil)
+	}
+	if _, end := causaltrace.StartChildSpan(context.Background(), "tasks", "list.build"); end != nil {
+		t.Fatalf("untraced ctx unexpectedly returned non-nil end callback")
+	}
+	onlyTC := causaltrace.WithContext(context.Background(), causaltrace.TraceContext{})
+	if _, end := causaltrace.StartChildSpan(onlyTC, "tasks", "list.build"); end != nil {
+		t.Fatalf("unscoped ctx unexpectedly returned non-nil end callback")
+	}
+
+	// Under StartSpan, nested child spans write to the same ring, process, and instance with
+	// intact parent-child span links and idempotent end callbacks.
+	rootCtx, endRoot := causaltrace.StartSpan(context.Background(), ring, causaltrace.ProcessManager, "assistant", "bus", "http.request", "", "lin_child_test")
+	rootTC, ok := causaltrace.FromContext(rootCtx)
+	if !ok {
+		t.Fatal("missing TraceContext on rootCtx")
+	}
+
+	buildCtx, endBuild := causaltrace.StartChildSpan(rootCtx, "tasks", "list.build")
+	if endBuild == nil {
+		t.Fatal("expected non-nil endBuild under active StartSpan")
+	}
+	buildTC, ok := causaltrace.FromContext(buildCtx)
+	if !ok || buildTC.TraceID() != rootTC.TraceID() || buildTC.ParentSpanID() != rootTC.SpanID() {
+		t.Fatalf("buildTC = %+v, want child of %+v", buildTC, rootTC)
+	}
+
+	lockTag, _ := causaltrace.NewTag("lock", "todo_book")
+	lockCtx, endLock := causaltrace.StartChildSpan(buildCtx, "tasks", "list.lock", lockTag)
+	if endLock == nil {
+		t.Fatal("expected non-nil endLock under nested child span")
+	}
+	lockTC, ok := causaltrace.FromContext(lockCtx)
+	if !ok || lockTC.ParentSpanID() != buildTC.SpanID() {
+		t.Fatalf("lockTC = %+v, want child of %+v", lockTC, buildTC)
+	}
+
+	endLock(nil, "")
+	endLock(nil, "") // idempotent second call must not duplicate the span
+	rowsTag, _ := causaltrace.NewTag("rows", "7")
+	endBuild(nil, "", rowsTag)
+	endRoot(nil, "")
+
+	spans, truncated := ring.Query(rootTC.TraceID(), 16)
+	if truncated || len(spans) != 3 {
+		t.Fatalf("spans = %d (truncated=%v), want 3", len(spans), truncated)
+	}
+	byMethod := map[string]causaltrace.Span{}
+	for _, s := range spans {
+		byMethod[s.Method()] = s
+		if s.Process() != causaltrace.ProcessManager || s.Instance() != "assistant" || s.LineageID() != "lin_child_test" {
+			t.Errorf("span %s wrong identity: proc=%s inst=%s lin=%s", s.Method(), s.Process(), s.Instance(), s.LineageID())
+		}
+	}
+	if byMethod["list.build"].ParentSpanID() != rootTC.SpanID() || byMethod["list.build"].Component() != "tasks" {
+		t.Errorf("list.build span = %+v, want parent %s component tasks", byMethod["list.build"], rootTC.SpanID())
+	}
+	if byMethod["list.lock"].ParentSpanID() != buildTC.SpanID() || len(byMethod["list.lock"].Tags()) != 1 || byMethod["list.lock"].Tags()[0].Value() != "todo_book" {
+		t.Errorf("list.lock span = %+v, want parent %s tag lock=todo_book", byMethod["list.lock"], buildTC.SpanID())
+	}
+
+	// StartLinkedSpan also propagates an active scope for child spans.
+	linkedRing := causaltrace.NewRing(16)
+	linkedCtx, endLinked := causaltrace.StartLinkedSpan(rootCtx, linkedRing, causaltrace.ProcessManager, "assistant", "job", "recheck", nil, "")
+	_, endChild := causaltrace.StartChildSpan(linkedCtx, "board", "list.revision")
+	if endChild == nil {
+		t.Fatal("expected non-nil endChild under StartLinkedSpan")
+	}
+	endChild(nil, "")
+	endLinked(nil, "")
+	linkedTC, _ := causaltrace.FromContext(linkedCtx)
+	linkedSpans, _ := linkedRing.Query(linkedTC.TraceID(), 10)
+	if len(linkedSpans) != 2 {
+		t.Fatalf("linkedSpans = %d, want 2", len(linkedSpans))
+	}
+}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 var errFlightAborted = errors.New("inflight build aborted")
@@ -246,7 +247,9 @@ func (c *FlightCache[K]) Entry(key K) *Reply {
 // the same key or until ctx is canceled.
 func (c *FlightCache[K]) Begin(ctx context.Context, key K) (*Reply, func(*Reply)) {
 	for ctx.Err() == nil {
+		endLock := telemetry.ListLock(ctx, "", "reply_cache")
 		c.mu.Lock()
+		endLock()
 		if ready := c.active[key]; ready != nil {
 			c.mu.Unlock()
 			select {

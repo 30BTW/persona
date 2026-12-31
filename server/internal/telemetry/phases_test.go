@@ -160,3 +160,128 @@ func TestRelayedRouteFirstWriterWins(t *testing.T) {
 		t.Errorf("attributes = %v, want http.route=/api/v1/todos/{id}", spans[0].Attributes)
 	}
 }
+
+// ListPhase, ListLookupCtx, and ListLock emit CausalTrace child spans under an active manager bus/http.request
+// span even when OTel tracing is disabled or unsampled, and emit both OTel and CausalTrace spans when both are on.
+func TestListPhasesBridgeToCausalTraceIndependentlyOfOTel(t *testing.T) {
+	// 1. OTel disabled, CausalTrace active: full phase tree lands in the local CausalTrace ring.
+	ring := causaltrace.NewRing(32)
+	reqCtx, endReq := causaltrace.StartSpan(context.Background(), ring, causaltrace.ProcessManager, "assistant", "bus", "http.request", "", "lin_board_1")
+	reqTC, _ := causaltrace.FromContext(reqCtx)
+
+	revCtx, endRev := ListPhase(reqCtx, ListBoard, PhaseRevision)
+	ListLock(revCtx, "", "view_book")()
+	endRev(-1)
+
+	lookupCtx, endLookup := ListLookupCtx(reqCtx, ListBoard)
+	ListLock(lookupCtx, "", "projection_cache")()
+	endLookup(LookupBuilt)
+
+	buildCtx, endBuild := ListPhase(reqCtx, ListBoard, PhaseBuild)
+	_, endSettings := ListPhase(buildCtx, ListBoard, PhaseSettings)
+	endSettings(-1)
+	collectCtx, endCollect := ListPhase(buildCtx, ListBoard, PhaseCollect)
+	ListLock(collectCtx, "", "todo_book")()
+	endCollect(5)
+	_, endProject := ListPhase(buildCtx, ListBoard, PhaseProject)
+	endProject(5)
+	endBuild(5)
+
+	encCtx, endEncode := ListPhase(reqCtx, ListBoard, PhaseEncode)
+	ListLock(encCtx, "", "board_cache")()
+	endEncode(-1)
+	endReq(nil, "")
+
+	causalSpans, truncated := ring.Query(reqTC.TraceID(), 64)
+	if truncated {
+		t.Fatalf("unexpectedly truncated causal spans")
+	}
+	wantMethods := map[string]int{
+		"http.request": 1,
+		PhaseRevision:  1,
+		spanListLookup: 1,
+		PhaseBuild:     1,
+		PhaseSettings:  1,
+		PhaseCollect:   1,
+		PhaseProject:   1,
+		PhaseEncode:    1,
+		PhaseLock:      4,
+	}
+	gotMethods := map[string]int{}
+	bySpanID := map[string]causaltrace.Span{}
+	for _, s := range causalSpans {
+		gotMethods[s.Method()]++
+		bySpanID[s.SpanID()] = s
+	}
+	for method, wantCount := range wantMethods {
+		if gotMethods[method] != wantCount {
+			t.Errorf("causal method %s count = %d, want %d", method, gotMethods[method], wantCount)
+		}
+	}
+	// Verify parent-child hierarchy: every phase/lock child links back to bus/http.request and carries component=board.
+	lockTargets := map[string]bool{}
+	for _, s := range causalSpans {
+		if s.Method() == "http.request" {
+			continue
+		}
+		if s.Component() != ListBoard {
+			t.Errorf("span %s component = %q, want %q", s.Method(), s.Component(), ListBoard)
+		}
+		if _, hasParent := bySpanID[s.ParentSpanID()]; !hasParent {
+			t.Errorf("span %s has orphan parent %q", s.Method(), s.ParentSpanID())
+		}
+		if s.Method() == PhaseLock {
+			for _, tag := range s.Tags() {
+				if tag.Key() == "lock" {
+					lockTargets[tag.Value()] = true
+				}
+			}
+		}
+	}
+	for _, target := range []string{"view_book", "projection_cache", "todo_book", "board_cache"} {
+		if !lockTargets[target] {
+			t.Errorf("missing list.lock target %q in %v", target, lockTargets)
+		}
+	}
+
+	// 2. Both OTel and CausalTrace active: both receive allowlisted spans.
+	exp := traced(t, sdktrace.ParentBased(sdktrace.TraceIDRatioBased(0)))
+	bothRing := causaltrace.NewRing(16)
+	otelCtx, doneRelayed := Relayed(context.Background(), "00-"+pageTrace+"-"+pageSpan+"-01")
+	RelayedRoute(otelCtx, "GET /api/v1/modules/task-workspace/board")
+	bothCtx, endBoth := causaltrace.StartSpan(otelCtx, bothRing, causaltrace.ProcessManager, "assistant", "bus", "http.request", "", "lin_both")
+	bothTC, _ := causaltrace.FromContext(bothCtx)
+
+	rctx, endR := ListPhase(bothCtx, ListBoard, PhaseRevision)
+	ListLock(rctx, ListBoard, "view_book")()
+	endR(-1)
+	_, endE := ListPhase(bothCtx, ListBoard, PhaseEncode)
+	endE(3)
+	endBoth(nil, "")
+	doneRelayed(200)
+
+	otelNames := map[string]bool{}
+	for _, s := range exp.GetSpans() {
+		otelNames[s.Name] = true
+		if s.Name == PhaseRevision || s.Name == PhaseEncode || s.Name == PhaseLock {
+			if !hasAttr(s.Attributes, attribute.String(keyList.name, ListBoard)) {
+				t.Errorf("OTel span %s missing persona.list=board: %v", s.Name, s.Attributes)
+			}
+		}
+	}
+	for _, want := range []string{"GET /api/v1/modules/task-workspace/board", PhaseRevision, PhaseLock, PhaseEncode} {
+		if !otelNames[want] {
+			t.Errorf("missing OTel span %q in %v", want, otelNames)
+		}
+		if got := NewEgress().SpanName(want); got != want {
+			t.Errorf("egress dropped allowlisted span %q -> %q", want, got)
+		}
+	}
+	if !NewEgress().String(keyList.name, ListBoard) {
+		t.Errorf("egress rejected persona.list=%s", ListBoard)
+	}
+	bothCausal, _ := bothRing.Query(bothTC.TraceID(), 16)
+	if len(bothCausal) != 4 {
+		t.Fatalf("bothRing spans = %d, want 4 (http.request + revision + lock + encode)", len(bothCausal))
+	}
+}

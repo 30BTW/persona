@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 type taskReadProjection struct {
@@ -40,16 +41,20 @@ func (s *Service) taskManagerID() assistantwire.TaskManagerID {
 }
 
 func (s *Service) readTaskListProjection(ctx context.Context, cfg Settings) ([]listedTodo, todoProjection, error) {
-	rows, err := s.collectTodoReadRows(ctx, false, false, nil, cfg.Zone.Location())
+	rows, err := todolist.RunPhaseRows(ctx, telemetry.ListTasks, telemetry.PhaseCollect, func(ctx context.Context) ([]listedTodo, error) {
+		return s.collectTodoReadRows(ctx, false, false, nil, cfg.Zone.Location())
+	})
 	if err != nil {
 		return nil, todoProjection{}, err
 	}
-	directions := s.todoDirectionLabels(ctx, cfg)
+	pctx, endProject := telemetry.ListPhase(ctx, telemetry.ListTasks, telemetry.PhaseProject)
+	directions := s.todoDirectionLabels(pctx, cfg)
 	observeTodoListInput(ctx, directions, func(ctx context.Context) map[string]string { return s.todoDirectionLabels(ctx, cfg) })
 	s.observeTodoDirectionAliases(ctx, rows)
 	s.populateTodoEffectiveDirections(rows, directions)
 	now := s.viewBook.Now()
-	p := s.projectTodoReads(ctx, rows, now, s.todoSupersededFor(rows, now), cfg, false, false)
+	p := s.projectTodoReads(pctx, rows, now, s.todoSupersededFor(rows, now), cfg, false, false)
+	endProject(len(rows))
 	if p.err != nil {
 		return nil, todoProjection{}, p.err
 	}
@@ -77,17 +82,9 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 	ext, full := r.Header.Get(RoleHeader) == roleExtension, fullRole(r)
 	var partial bool
 	moves := s.viewBook.Moves() // before the kept list is checked: a build is given the runs that the check has read
-	source := s.todoListSource(ctx).WithTaskChanges(s.revision.Writes(), moves)
-	eligibleEarly304 := full && !page.HasCursor()
-	revFn := func() (string, string, string) {
-		return routes.TaskValidatorRevision(ctx, source, func() string { return s.currentTaskRevision(ctx, s.todoListSettings(ctx), 0) })
-	}
-	earlyQueryKey, beforeStoreVer, early304 := s.todoListResponses.taskValidators.TryEarlyNotModified(w, r, page, eligibleEarly304, i18n.From(ctx), full, revFn)
-	if early304 {
-		return
-	}
+	source := s.todoListSource(ctx).WithList(telemetry.ListTasks).WithTaskChanges(s.revision.Writes(), moves)
 	build := func(ctx context.Context) (routes.ListSnapshot, error) {
-		cfg := s.todoListSettings(ctx)
+		cfg := todolist.RunPhase(ctx, telemetry.ListTasks, telemetry.PhaseSettings, s.todoListSettings)
 		gen, writes := s.viewBook.Gen(), s.revision.Writes()
 		rows, p, err := s.readTaskListProjection(ctx, cfg)
 		if err != nil {
@@ -125,12 +122,11 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 				task := *row.taskSummary
 				if page.Planning() {
 					p := taskview.Planning(row.Notes, row.planningAfter, row.PrerequisiteBlockers, row.RequireAcceptedAfter)
-					p.DependenciesComplete = !row.blockerReadFailed
-					p.StartError, p.Stage, p.StageKind = assistantwire.TaskStartError(row.StartError), row.Stage, assistantwire.TaskStageKind(row.StageKind)
-					p.PrURL, p.DueDate = row.PRURL, row.DueDate
+					var ch, cid string
 					if row.Thread != nil {
-						p.Thread = &assistantwire.TaskPlanningThread{Channel: row.Thread.Channel, ChatID: assistantwire.TaskChatID(row.Thread.ChatID)}
+						ch, cid = row.Thread.Channel, row.Thread.ChatID
 					}
+					taskview.SetPlanningMetadata(p, !row.blockerReadFailed, row.StartError, row.Stage, row.StageKind, row.PRURL, row.DueDate, ch, cid)
 					for _, a := range row.Agents {
 						p.Agents = append(p.Agents, taskview.PlanningAgent(a.MachineID, a.SessionID, a.Title, a.Cwd, a.LinkedAt, a.ReleasedAt, a.DismissedAt, a.StartError))
 					}
@@ -144,12 +140,10 @@ func (s *Service) readTaskList(w http.ResponseWriter, r *http.Request) {
 			func(row listedTodo) (any, any) { return s.waitingCard(cardCtx, row) },
 		), nil
 	}
-	snapshot, pinnedToken, pin, err := routes.ReadListSnapshot(ctx, page, full, &s.todoListResponses.tasks, source, build)
-	if taskRefusal().Refuse(w, false, partial || err != nil, err) {
-		return
-	}
-	s.todoListResponses.taskValidators.ServeListPageAndRecord(w, r, page, snapshot, pinnedToken, pin,
-		eligibleEarly304, earlyQueryKey, beforeStoreVer, revFn)
+	s.todoListResponses.taskValidators.ServeTaskList(ctx, w, r, page, full, i18n.From(ctx), &s.todoListResponses.tasks, source,
+		func(rctx context.Context) string {
+			return s.currentTaskRevision(rctx, todolist.RunPhase(rctx, telemetry.ListTasks, telemetry.PhaseSettings, s.todoListSettings), 0)
+		}, build, func(err error) bool { return taskRefusal().Refuse(w, false, partial || err != nil, err) })
 }
 
 func (b *todoBook) coldInventory() bool {
@@ -162,7 +156,7 @@ func (b *todoBook) coldInventory() bool {
 // (revision.Settle) leaves it unknown, but not for a list built after that change: moves is the view book's count of them before
 // anything was read for that list.
 func (s *Service) currentTaskRevision(ctx context.Context, cfg Settings, moves uint64) string {
-	views, writes, stale := s.viewBook.TaskFingerprints(&s.revision, moves)
+	views, writes, stale := s.viewBook.TaskFingerprintsCtx(ctx, &s.revision, moves)
 	return taskview.Revision(s.revision.Instance(), writes, todoRevisionPrefsOf(cfg), stale, s.todoDirectionLabels(ctx, cfg), views)
 }
 

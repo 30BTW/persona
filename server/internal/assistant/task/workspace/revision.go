@@ -11,10 +11,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/modapi"
 )
 
 // BoardRevisionDigest computes a lightweight revision hash for conditional GET /board validation
@@ -88,4 +91,46 @@ func StaleBoardExcluded(
 		return true
 	}
 	return false
+}
+
+// FilterBoardRows applies workspace board direction/repository and optional stale-window filters.
+func FilterBoardRows[Row any](
+	ctx context.Context,
+	query modapi.WorkspaceBoardQuery,
+	rows []Row,
+	facts []projection.Facts,
+	now time.Time,
+	matchMeta func(i int, row Row) (bool, modapi.WorkspaceDirectionID, []repository.TaskRepository),
+	staleMeta func(row Row) (assistantwire.TodoBoardSectionKey, time.Time, string, string, bool, string),
+	clearChild func(*Row),
+) ([]Row, []projection.Facts) {
+	matches := taskapp.WorkspaceBoardFilter(query)
+	matched := rows[:0]
+	var keptFacts []projection.Facts
+	for i, row := range rows {
+		listed, dirID, repos := matchMeta(i, row)
+		if !listed || !matches(dirID, repos) {
+			continue
+		}
+		if query.StaleAfter != 0 {
+			section, reportedAt, progressLine, progressText, hasOwner, notes := staleMeta(row)
+			if !OpenSection(section) ||
+				StaleBoardExcluded(ctx, &facts[i], reportedAt, progressLine, progressText, hasOwner, notes, now, query.StaleAfter) {
+				continue
+			}
+		}
+		clearChild(&row)
+		matched = append(matched, row)
+		keptFacts = append(keptFacts, facts[i])
+	}
+	return matched, keptFacts
+}
+
+// HistoryItem builds a WorkspaceHistoryItem from projected closed-task fields.
+func HistoryItem(id, title string, section assistantwire.TodoBoardSectionKey, updatedAt, createdAt time.Time, dirID, dirLabel, partOf, parentTitle string) modapi.WorkspaceHistoryItem {
+	return modapi.WorkspaceHistoryItem{
+		ID: modapi.WorkspaceTaskID(id), Title: assistantwire.TaskTitle(title), Phase: modapi.WorkspaceHistoryPhase(section),
+		UpdatedAt: cmp.Or(updatedAt.UTC(), createdAt.UTC()), DirectionID: modapi.WorkspaceDirectionID(dirID),
+		DirectionLabel: dirLabel, PartOf: modapi.WorkspaceTaskID(partOf), ParentTitle: parentTitle,
+	}
 }

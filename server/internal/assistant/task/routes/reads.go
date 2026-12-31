@@ -256,13 +256,14 @@ func ListContext(ctx context.Context, page assistantwire.TaskPage) context.Conte
 func ReadListSnapshot(ctx context.Context, page assistantwire.TaskPage, full bool, cache *todolist.Projection[ListSnapshot],
 	source todolist.Source, build func(context.Context) (ListSnapshot, error),
 ) (ListSnapshot, string, func(ListSnapshot) string, error) {
+	traced := func(ctx context.Context) (ListSnapshot, error) { return TraceBuild(ctx, build) }
 	if !full {
-		snapshot, err := build(ctx)
+		snapshot, err := traced(ctx)
 		return snapshot, "", nil, err
 	}
 	return cache.ReadOrCursor(ctx, source, page.CursorSnapshot(), page.BaseCacheKey(),
 		func(snap ListSnapshot) bool { return !page.NeedsColdDetails() || snap.HasFullNotes() },
-		ListSnapshot.DedupKey, ListSnapshot.SizeBytes, build)
+		ListSnapshot.DedupKey, ListSnapshot.SizeBytes, traced)
 }
 
 // ServeListPage filters, paginates, and writes one HTTP page from a projected snapshot.

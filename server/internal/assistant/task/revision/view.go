@@ -1,12 +1,14 @@
 package revision
 
 import (
+	"context"
 	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 // Settle is how long a change of the runs, or a difference a list read found, waits for the rest before the views it
@@ -92,7 +94,14 @@ func (v *View) Moves() uint64 { return v.moves.Load() }
 
 // Views returns the stable classes kept across pushes and whether a full list has been seen (a non-nil map).
 func (v *View) Views() (projection.RevisionViews, bool) {
+	return v.ViewsCtx(context.Background())
+}
+
+// ViewsCtx is Views with lock-wait tracing on ctx.
+func (v *View) ViewsCtx(ctx context.Context) (projection.RevisionViews, bool) {
+	endLock := telemetry.ListLock(ctx, "", "view_book")
 	v.mu.Lock()
+	endLock()
 	defer v.mu.Unlock()
 	views := make(projection.RevisionViews, 0, len(v.listed))
 	for id, class := range v.listed {
@@ -105,8 +114,34 @@ func (v *View) Views() (projection.RevisionViews, bool) {
 // a list built after moves (a run change is waiting or a cached deadline has passed). It reads the write number under
 // the same view lock, as the revision hash did.
 func (v *View) TaskFingerprints(book *Book, moves uint64) (fingerprints [][32]byte, writes uint64, stale bool) {
+	return v.TaskFingerprintsCtx(context.Background(), book, moves)
+}
+
+// TaskFingerprintsCtx is TaskFingerprints with lock-wait tracing on ctx.
+func (v *View) TaskFingerprintsCtx(ctx context.Context, book *Book, moves uint64) (fingerprints [][32]byte, writes uint64, stale bool) {
+	endLock := telemetry.ListLock(ctx, "", "view_book")
 	v.mu.Lock()
+	endLock()
 	defer v.mu.Unlock()
+	return v.taskFingerprintsLocked(book, moves)
+}
+
+// BoardRevisionViews snapshots both the stable views and Core task-list fingerprints under a single
+// view-book lock acquisition with lock-wait tracing on ctx.
+func (v *View) BoardRevisionViews(ctx context.Context, book *Book) (views projection.RevisionViews, known bool, fingerprints [][32]byte, stale bool) {
+	endLock := telemetry.ListLock(ctx, telemetry.ListBoard, "view_book")
+	v.mu.Lock()
+	endLock()
+	defer v.mu.Unlock()
+	views = make(projection.RevisionViews, 0, len(v.listed))
+	for id, class := range v.listed {
+		views.Add(id, class.view)
+	}
+	fingerprints, _, stale = v.taskFingerprintsLocked(book, 0)
+	return views, v.listed != nil, fingerprints, stale
+}
+
+func (v *View) taskFingerprintsLocked(book *Book, moves uint64) (fingerprints [][32]byte, writes uint64, stale bool) {
 	writes = book.writes.Load()
 	fingerprints = make([][32]byte, 0, len(v.listed))
 	stale = v.listed == nil || (len(v.machines) != 0 || v.rechecking) && moves != v.moves.Load()

@@ -207,6 +207,13 @@ func (tc TraceContext) Traceparent() string {
 
 type traceContextKey struct{}
 type requestSlotKey struct{}
+type spanScopeKey struct{}
+
+type spanScope struct {
+	ring     *Ring
+	proc     Process
+	instance string
+}
 
 // WithContext binds tc onto ctx.
 func WithContext(ctx context.Context, tc TraceContext) context.Context {
