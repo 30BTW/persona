@@ -102,6 +102,7 @@ func WithTodoStoreIf(enabled bool, store any) Option {
 // Component is the kb tools on a Host. It holds no state.
 type Component struct {
 	host               Host
+	sessionPlaces      sessionPlaceLookup
 	workerCrossProject func(context.Context) bool
 	syncSource         syncReader
 	memorySource       any

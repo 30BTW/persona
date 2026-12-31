@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -43,16 +44,15 @@ func (s *Service) withLeaderMemoryWith(ctx context.Context, machine, session, sn
 // leaderBoundProject returns the active direction's bound KB project slug and display name (falling back to slug).
 func (s *Service) leaderBoundProject(ctx context.Context, session string) (slug, name string) {
 	d := s.directions().Of(session)
-	if d == nil || d.EndedAt != nil || d.Project == "" {
+	if d == nil || d.EndedAt != nil {
 		return "", ""
 	}
-	slug, name = d.Project, d.Project
-	if e, err := s.knowledge.Get(ctx); err == nil && e != nil {
-		if p, ok := kbProjectBySlug(e, slug); ok && strings.TrimSpace(p.Name) != "" {
-			name = oneLine(p.Name)
-		}
+	slug = cmp.Or(d.Project, s.convProjects.Project(ctx, s.store(), session))
+	if slug == "" {
+		return "", ""
 	}
-	return slug, name
+	names, _ := s.projectNames(ctx, slug)
+	return slug, cmp.Or(oneLine(names[slug]), slug)
 }
 
 // leaderProjectMemoryEntries gathers extension project memory for leader session's bound project from both

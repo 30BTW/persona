@@ -1,6 +1,7 @@
 package kbtools
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"testing"
@@ -162,7 +163,7 @@ func (in scopeEntry) entry(t rapid.TB) memoryapp.Entry {
 func (f scopeFixture) check(t rapid.TB, s scopeState, in scopeEntry) ([]string, bool) {
 	t.Helper()
 	f.apply(t, s)
-	facts := (workerScope{project: "atlas", all: true}).visible(f.e, []memoryapp.Entry{in.entry(t)}, &workerRecallCounts{})
+	facts := (workerScope{project: "atlas", all: true}).visible(context.Background(), nil, f.e, []memoryapp.Entry{in.entry(t)}, &workerRecallCounts{})
 	if len(facts) == 0 {
 		return nil, false
 	}

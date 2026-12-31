@@ -46,7 +46,7 @@ func TestSemanticMainFactsStates(t *testing.T) {
 		{"timeout", factRead{{Err: context.DeadlineExceeded}}, semanticUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := semanticMainFacts(t.Context(), h.e, tc.reader, query, true)
+			got := semanticMainFacts(t.Context(), nil, h.e, tc.reader, query, true)
 			if got.state() != tc.want || (len(got.entries) > 0) != (tc.want == semanticHasResults) {
 				t.Fatalf("state=%v entries=%d", got.state(), len(got.entries))
 			}
@@ -106,7 +106,7 @@ func TestNarrowLocalSources(t *testing.T) {
 		}
 	}
 	c := NewWithSync(h, factRead{{SceneMatched: true, Pages: []wire.MemoryEntriesResult{{Tagged: true}}}})
-	ctx := WithMainWorkingRules(WithMemoryPersonal(t.Context(), true), func(context.Context) string { return "Write report summaries in the requested language." })
+	ctx := WithOwnerMain(WithMemoryPersonal(t.Context(), true), func(context.Context) string { return "Write report summaries in the requested language." })
 	for q, want := range map[string]string{"orchard irrigation schedule": "", "orchard testing report language": "", "orchard irrigation schedule 12345": ""} {
 		got := c.MainFacts(ctx, q)
 		if want == "" && len(got) == 0 {

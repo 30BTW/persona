@@ -24,10 +24,10 @@ func TestRecallResultBoundaries(t *testing.T) {
 		}
 		return []wire.MemoryEntriesResult{{Tagged: true, Entries: rows}}
 	}))
-	main := semanticMainFacts(t.Context(), h.e, c.memorySource.(memorySearchReader), "warehouse delivery", true)
+	main := semanticMainFacts(t.Context(), nil, h.e, c.memorySource.(memorySearchReader), "warehouse delivery", true)
 	scope := workerScope{project: "atlas"}
 	candidates, _ := c.readSharedFacts(t.Context(), "warehouse delivery", scope)
-	worker := memoryEntries(scope.visible(h.e, candidates, &workerRecallCounts{}))
+	worker := memoryEntries(scope.visible(t.Context(), nil, h.e, candidates, &workerRecallCounts{}))
 	for name, entries := range map[string][]memoryapp.Entry{"owner": main.entries, "worker": worker} {
 		if len(entries) != 3 {
 			t.Error(name, "wording dropped a fact", len(entries))
@@ -82,7 +82,7 @@ func TestRetiredDecisionDelivery(t *testing.T) {
 	}
 	scope := workerScope{project: "orchard"}
 	candidates, _ := c.readSharedFacts(t.Context(), "Water supply", scope)
-	got := scope.visible(h.e, candidates, &workerRecallCounts{})
+	got := scope.visible(t.Context(), nil, h.e, candidates, &workerRecallCounts{})
 	if len(got) != 1 || !strings.Contains(got[0].Assistant("").Text, d.Decisions[1].Decision) {
 		t.Errorf("after %d", len(got))
 	}

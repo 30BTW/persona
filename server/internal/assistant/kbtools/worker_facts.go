@@ -2,6 +2,7 @@ package kbtools
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // WorkerSearch receives the task and project only from the authenticated fleet
@@ -59,7 +61,7 @@ func (c *Component) WorkerSearch(authorize func(context.Context) (string, string
 		if !allowed || project != "" && !workerProject(e, project) {
 			return nil, "", false
 		}
-		facts := scope.visible(e, entries, &counts)
+		facts := scope.visible(ctx, c.sessionPlaces, e, entries, &counts)
 		if len(facts) == 0 {
 			return nil, "empty", false
 		}
@@ -82,6 +84,42 @@ func (c *Component) WorkerSearch(authorize func(context.Context) (string, string
 		}
 		return rows, "ok", false
 	}
+}
+
+type sessionPlaceLookup func(context.Context, string, assistantwire.AssistantSessionPlacesParams) (assistantwire.AssistantSessionPlacesResult, error)
+
+func WithSessionPlaces(lookup sessionPlaceLookup) Option {
+	return func(c *Component) { c.sessionPlaces = lookup }
+}
+
+type conversationSource struct{ extension, ref string }
+
+func (lookup sessionPlaceLookup) conversationPlaces(ctx context.Context, entries []memoryapp.Entry) map[conversationSource]assistantwire.AssistantSessionPlace {
+	ids := map[string][]wireids.SessionID{}
+	for _, entry := range entries {
+		entry.AllSources(func(ref string) bool {
+			if id, ok := strings.CutPrefix(ref, "conversation:"); ok && lookup != nil {
+				ext := entry.Assistant("").MemoryExtension
+				ids[ext] = append(ids[ext], wireids.SessionID(id))
+			}
+			return true
+		})
+	}
+	places := map[conversationSource]assistantwire.AssistantSessionPlace{}
+	for ext, refs := range ids {
+		for batch := range slices.Chunk(refs, assistantwire.AssistantSessionPlacesMost) {
+			result, err := lookup(ctx, ext, assistantwire.AssistantSessionPlacesParams{IDs: batch})
+			if err != nil {
+				return nil
+			}
+			for _, p := range result.Items {
+				if p.Found && p.Space == "" {
+					places[conversationSource{ext, "conversation:" + string(p.ID)}] = p
+				}
+			}
+		}
+	}
+	return places
 }
 
 func workerProject(e *kb.Engine, slug string) bool {
@@ -202,7 +240,7 @@ func (c *Component) prepareHandoff(ctx context.Context, query, project, lang str
 		return nil, nil
 	}
 	trace.outcome = "prepared"
-	facts := memoryEntries(scope.visible(e, entries, &trace.counts))
+	facts := memoryEntries(scope.visible(ctx, c.sessionPlaces, e, entries, &trace.counts))
 	rows := memoryapp.SharedOpening(facts, lang)
 	trace.selected = len(rows)
 	if len(rows) == 0 {
@@ -213,17 +251,12 @@ func (c *Component) prepareHandoff(ctx context.Context, query, project, lang str
 	for _, row := range rows {
 		selected[row.ID] = true
 	}
-	var selectedFacts []memoryapp.Entry
-	for _, fact := range facts {
-		if selected[fact.Assistant(lang).ID] {
-			selectedFacts = append(selectedFacts, fact)
-		}
-	}
+	selectedFacts := slices.DeleteFunc(facts, func(fact memoryapp.Entry) bool { return !selected[fact.Assistant(lang).ID] })
 	return rows, func(send context.Context) bool {
 		if send.Err() != nil || c.host.OutwardReader(send) || !authorize(send) || project != "" && !workerProject(e, project) {
 			return false
 		}
-		visible := scope.visible(e, selectedFacts, &workerRecallCounts{})
+		visible := scope.visible(send, c.sessionPlaces, e, selectedFacts, &workerRecallCounts{})
 		return send.Err() == nil && len(visible) == len(selectedFacts) && (!versioned || source.MemorySourcesGeneration() == generation)
 	}
 }

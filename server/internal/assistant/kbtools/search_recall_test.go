@@ -1035,7 +1035,7 @@ func TestMainFactsTrustedRulePriority(t *testing.T) {
 		reads++
 		return "Write report summaries in the requested language."
 	}
-	ctx := WithMainWorkingRules(WithMemoryPersonal(t.Context(), true), read)
+	ctx := WithOwnerMain(WithMemoryPersonal(t.Context(), true), read)
 	const q = "orchard testing report language"
 	for _, x := range []context.Context{WithMemoryPersonal(ctx, false), kbrel.WithCaller(ctx, kbrel.Caller{Known: true, Guest: true}), kbrel.WithCaller(ctx, kbrel.Caller{Known: true, Space: "other"})} {
 		if got := c.MainFacts(x, q); len(got) != 0 {
@@ -1054,7 +1054,7 @@ func TestMainFactsTrustedRulePriority(t *testing.T) {
 }
 
 func TestMainRulesRejectIncidentalTopic(t *testing.T) {
-	ctx := WithMainWorkingRules(t.Context(), func(context.Context) string { return "Verify deployment reports before reviewing a release." })
+	ctx := WithOwnerMain(t.Context(), func(context.Context) string { return "Verify deployment reports before reviewing a release." })
 	if len(mainWorkingFacts(ctx, "Which lighthouse deployment earned the glass award?")) != 0 {
 		t.Error("unrelated deployment rule")
 	}
@@ -1179,7 +1179,7 @@ func TestLeaderFactsPassAuthenticatedProject(t *testing.T) {
 
 func TestSlowSummaryKeepsAuthorizedRule(t *testing.T) {
 	h := newHost(t)
-	ctx, cancel := context.WithTimeout(WithMainWorkingRules(t.Context(), func(context.Context) string { return "Only run targeted tests, never all tests." }), 160*time.Millisecond)
+	ctx, cancel := context.WithTimeout(WithOwnerMain(t.Context(), func(context.Context) string { return "Only run targeted tests, never all tests." }), 160*time.Millisecond)
 	defer cancel()
 	got := collectMainFacts(ctx, h.e, "Can I run targeted tests?", func(ctx context.Context, _ string, _ int, _ func(string) bool) []kb.Hit { <-ctx.Done(); return nil })
 	if len(got) != 1 || ctx.Err() != nil {

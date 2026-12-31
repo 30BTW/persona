@@ -190,7 +190,10 @@ func (s *Service) extensionSessionPlaces(ctx context.Context, p assistantwire.As
 	return s.conversationHistoryOptions(ctx, false).SessionPlaces(ctx, p.IDs)
 }
 
-// conversationHistoryOptions wires the Service's live state into the history package without an import cycle.
+func (s *Service) memorySessionPlaces(ctx context.Context, ext string, p assistantwire.AssistantSessionPlacesParams) (assistantwire.AssistantSessionPlacesResult, error) {
+	return s.extensionSessionPlaces(s.withExtensionReader(ctx, ext), p)
+}
+
 func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchived bool) conversationhistory.Options {
 	here := s.settings(ctx)
 	machines := s.assistantMachines(ctx, here)
@@ -207,20 +210,14 @@ func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchive
 		return err == nil && ok
 	}).Logical(logical, s.physicalSameMachine).Kept(s.durableHistory()).Book(
 		func(id string) (string, bool) { o, ok := opened[id]; return o.Kind(), ok },
-		func(id string) (time.Time, bool) {
-			_, t := s.titles.Of(id)
-			return t, !t.IsZero()
-		},
+		func(id string) (time.Time, bool) { _, t := s.titles.Of(id); return t, !t.IsZero() },
 	).Places(func(ctx context.Context, ids []string) (map[string]string, map[string]string) {
 		told := s.conversationSpaces(ctx, ids)
-		spaces := make(map[string]string, len(told))
-		for id, t := range told {
-			if t.known {
+		spaces, leaders := map[string]string{}, map[string]string{}
+		for _, id := range ids {
+			if t := told[id]; t.known {
 				spaces[id] = t.space
 			}
-		}
-		leaders := map[string]string{}
-		for _, id := range ids {
 			if s.supervisionRoleOf(ctx, id).IsLeader() {
 				leaders[id], _ = s.leaderBoundProject(ctx, id)
 			}
