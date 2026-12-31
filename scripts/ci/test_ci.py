@@ -523,15 +523,91 @@ class PullRequestBaseTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(wd_clone), "checkout", "-q", "origin/feat"], check=True)
             wd_env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
             res = subprocess.run(
-                [sys.executable, str(Path(__file__).with_name("paths.py")), "--print-base", "--fetch-base"],
+                [sys.executable, str(Path(__file__).with_name("paths.py")), "--print-base", "--fetch-base", "--base", "origin/main"],
                 cwd=wd_clone, env=wd_env, capture_output=True, text=True, timeout=30,
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(res.stdout.strip(), m1)
+            self.assertEqual(
+                subprocess.check_output(["git", "-C", str(wd_clone), "merge-base", "HEAD", "origin/main"], text=True).strip(),
+                m0,
+            )
             diff = subprocess.check_output(
                 ["git", "-C", str(wd_clone), "diff", "--name-only", f"{m1}...HEAD"], text=True
             ).splitlines()
             self.assertEqual(diff, ["docs/f0.md", "docs/f1.md", "docs/f2.md"])
+
+            # 3) Depth=20 PR merge where origin/main == merge's first parent: fetching origin/main must not graft
+            # base_oid into .git/shallow or trigger extra deepen fetches.
+            extra_commits = [m0, m1]
+            subprocess.run(["git", "-C", str(seed), "checkout", "-q", "main"], check=True)
+            for idx in range(22):
+                extra_commits.append(commit_in(seed, f"docs/m{idx}.md", f"{idx}\n", f"main-{idx}"))
+            subprocess.run(["git", "-C", str(seed), "checkout", "-q", "-b", "recent", extra_commits[-3]], check=True)
+            r0 = commit_in(seed, "docs/r0.md", "r0\n", "r0")
+            subprocess.run(["git", "-C", str(seed), "checkout", "-q", "--detach", extra_commits[-1]], check=True)
+            subprocess.run(["git", "-C", str(seed), "merge", "-q", "--no-ff", "-m", "merge recent", r0], check=True)
+            recent_merge = subprocess.check_output(["git", "-C", str(seed), "rev-parse", "HEAD"], text=True).strip()
+            subprocess.run(["git", "-C", str(seed), "push", "-q", "origin", "main",
+                            f"{recent_merge}:refs/pull/2/merge"], check=True)
+            d20_clone = base_dir / "d20_clone"
+            subprocess.run(["git", "init", "-q", str(d20_clone)], check=True)
+            subprocess.run(["git", "-C", str(d20_clone), "remote", "add", "origin", origin.as_uri()], check=True)
+            subprocess.run(["git", "-C", str(d20_clone), "fetch", "-q", "--no-tags", "--depth=20",
+                            "origin", f"+{recent_merge}:refs/remotes/pull/2/merge"], check=True)
+            subprocess.run(["git", "-C", str(d20_clone), "checkout", "-q", "refs/remotes/pull/2/merge"], check=True)
+            d20_event = base_dir / "d20_event.json"
+            d20_event.write_text(json.dumps({"pull_request": {"base": {"sha": extra_commits[-3]}, "head": {"sha": r0}}}))
+            d20_env = {k: v for k, v in os.environ.items() if not k.startswith("GITHUB_")}
+            d20_env.update(GITHUB_EVENT_PATH=str(d20_event))
+            res = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("paths.py")),
+                 "--print-base", "--fetch-base", "--fetch-full-range", "--base", extra_commits[-1]],
+                cwd=d20_clone, env=d20_env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), extra_commits[-1])
+            # origin/main equals extra_commits[-1] which is already local via depth=20, so ls-remote +
+            # update-ref pins refs/remotes/origin/main with zero git fetch round trips!
+            self.assertEqual(res.stderr.count("From "), 0, res.stderr)
+            self.assertEqual(
+                subprocess.check_output(["git", "-C", str(d20_clone), "rev-parse", "origin/main"], text=True).strip(),
+                extra_commits[-1],
+            )
+            self.assertEqual(
+                set(subprocess.check_output(
+                    ["git", "-C", str(d20_clone), "rev-list", f"{extra_commits[-1]}..HEAD"], text=True
+                ).split()),
+                {recent_merge, r0},
+            )
+
+            # 4) Non-promisor repo with alternates avoids --filter=tree:0 on secondary fetches (preventing
+            # index-pack --promisor repack_local_links overhead / SIGABRT on shared-cache runners).
+            mirror = base_dir / "mirror.git"
+            subprocess.run(["git", "clone", "--bare", "-q", origin.as_uri(), str(mirror)], check=True)
+            alt_clone = base_dir / "alt_clone"
+            subprocess.run(["git", "init", "-q", str(alt_clone)], check=True)
+            (alt_clone / ".git/objects/info/alternates").write_text(str(mirror / "objects") + "\n")
+            subprocess.run(["git", "-C", str(alt_clone), "remote", "add", "origin", origin.as_uri()], check=True)
+            subprocess.run(["git", "-C", str(alt_clone), "fetch", "-q", "--no-tags", "--depth=20",
+                            "origin", f"+{recent_merge}:refs/remotes/pull/2/merge"], check=True)
+            subprocess.run(["git", "-C", str(alt_clone), "checkout", "-q", "refs/remotes/pull/2/merge"], check=True)
+            # Advance origin/main by one commit so a real fetch runs instead of the ls-remote fast path.
+            subprocess.run(["git", "-C", str(seed), "checkout", "-q", "main"], check=True)
+            m_newer = commit_in(seed, "docs/m_newer.md", "newer\n", "main-newer")
+            subprocess.run(["git", "-C", str(seed), "push", "-q", "origin", "main"], check=True)
+            res = subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("paths.py")),
+                 "--print-base", "--fetch-base", "--base", "origin/main"],
+                cwd=alt_clone, env=d20_env, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.strip(), m_newer)
+            promisor = subprocess.run(
+                ["git", "-C", str(alt_clone), "config", "--bool", "--get", "remote.origin.promisor"],
+                capture_output=True, text=True,
+            )
+            self.assertNotEqual(promisor.stdout.strip(), "true")
 
 
 class ManualWorkflowTests(unittest.TestCase):
@@ -678,17 +754,24 @@ class ManualWorkflowTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         required_job = yaml.load((root / '.github/workflows/ci.yml').read_text(), Loader=yaml.BaseLoader)['jobs']['required']
         checkout = next(step for step in required_job['steps'] if step.get('uses') == 'actions/checkout@v4')
-        self.assertEqual(checkout['with'], {'persist-credentials': 'false'},
-                         'the default depth fetches one commit instead of every branch')
+        self.assertEqual(checkout['with']['fetch-depth'], '1')
+        self.assertEqual(checkout['with']['filter'], 'tree:0')
+        self.assertEqual(checkout['with']['sparse-checkout-cone-mode'], 'false')
+        self.assertEqual(checkout['with']['persist-credentials'], 'false')
+        self.assertEqual(
+            checkout['with']['sparse-checkout'].splitlines(),
+            ['/scripts/ci/required.py'],
+        )
         tree = ast.parse((root / 'scripts/ci/required.py').read_text())
         imported = {alias.name for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
                     for alias in node.names}
-        self.assertEqual(imported, {'json', 'os', 'sys'}, 'a shallow checkout has no history for git or subprocesses')
+        self.assertEqual(imported, {'json', 'os', 'sys'}, 'a shallow sparse checkout has no history or sibling files')
 
     def test_history_checkouts_fetch_file_contents_only_at_the_tip(self):
-        # Path selection uses a shallow depth-2 checkout + targeted base fetch; guards uses a shallow depth-20
-        # checkout + targeted base/range fetch (never pulling all 1,400+ remote branches or tags);
-        # scripts keeps its blobless full-history checkout (#12753).
+        # Path selection uses a shallow depth-2 treeless sparse checkout + targeted base fetch;
+        # guards uses a shallow depth-20 checkout + targeted base/range fetch;
+        # scripts shards use a shallow depth-20 blobless checkout + targeted origin/main merge-base fetch
+        # (never pulling all remote branches or tags).
         root = Path(__file__).resolve().parents[2]
         ci = yaml.load((root / '.github/workflows/ci.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
         scripts = yaml.load((root / '.github/workflows/scripts-tests.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
@@ -713,7 +796,11 @@ class ManualWorkflowTests(unittest.TestCase):
 
         scripts_checkout = next(step for step in scripts['scripts']['steps'] if step.get('uses') == 'actions/checkout@v4')
         self.assertEqual(scripts_checkout['with'],
-                         {'fetch-depth': '0', 'filter': 'blob:none', 'persist-credentials': 'false'})
+                         {'fetch-depth': '20', 'persist-credentials': 'false'})
+        scripts_fetch_step = next(
+            step for step in scripts['scripts']['steps'] if step.get('name') == 'Fetch origin/main merge-base'
+        )
+        self.assertIn('scripts/ci/paths.py --print-base --fetch-base --base origin/main', scripts_fetch_step['run'])
 
     def test_non_cone_checkout_can_append_patterns_without_system_git_templates(self):
         # checkout@v4 appends to info/sparse-checkout directly. Running git sparse-checkout
@@ -981,10 +1068,17 @@ class ManualWorkflowTests(unittest.TestCase):
     def test_standalone_scripts_checkout_can_merge_base_origin_main(self):
         root = Path(__file__).resolve().parents[2]
         workflow = yaml.load((root / '.github/workflows/scripts-tests.yml').read_text(), Loader=yaml.BaseLoader)
-        checkout = next(step for step in workflow['jobs']['scripts']['steps']
-                        if step.get('uses') == 'actions/checkout@v4')
-        self.assertEqual(checkout.get('with', {}).get('fetch-depth'), '0',
-                         'standalone non-main dispatches need origin/main and shared history for git merge-base')
+        steps = workflow['jobs']['scripts']['steps']
+        checkout = next(step for step in steps if step.get('uses') == 'actions/checkout@v4')
+        self.assertEqual(checkout.get('with', {}),
+                         {'fetch-depth': '20', 'persist-credentials': 'false'},
+                         'scripts shards use bounded shallow checkout instead of fetching every branch/tag')
+        fetch_step = next((step for step in steps if step.get('name') == 'Fetch origin/main merge-base'), None)
+        self.assertIsNotNone(fetch_step, 'standalone non-main dispatches must fetch origin/main and shared merge-base')
+        self.assertIn('scripts/ci/paths.py --print-base --fetch-base --base origin/main', fetch_step['run'])
+        self.assertLess(steps.index(checkout), steps.index(fetch_step))
+        check_step = next(step for step in steps if step.get('name') == 'Scripts and docs checks')
+        self.assertLess(steps.index(fetch_step), steps.index(check_step))
 
     def test_version_tag_publishes_a_release_after_the_image(self):
         root = Path(__file__).resolve().parents[2]

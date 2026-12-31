@@ -150,9 +150,15 @@ jobs:
     runs-on: persona-linux-fast
     timeout-minutes: 12
     steps:
-      # required.py reads only the needs JSON and never calls git, so the default shallow checkout is enough.
+      # required.py reads only the needs JSON and never calls git, so a minimal treeless shallow
+      # sparse checkout of /scripts/ci/required.py avoids checking out the ~75k-file repository tree.
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 1
+          filter: tree:0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /scripts/ci/required.py
           persist-credentials: false
       - name: Verify selected platform results
         env:

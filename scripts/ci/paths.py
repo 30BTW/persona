@@ -555,6 +555,66 @@ def _git_fetch(*args, git_filter="blob:none"):
     )
 
 
+def _has_alternates():
+    result = subprocess.run(["git", "rev-parse", "--git-path", "objects/info/alternates"], capture_output=True, text=True, timeout=30)
+    if result.returncode != 0:
+        return False
+    alt_path = Path(result.stdout.strip())
+    return alt_path.is_file() and bool(alt_path.read_text(encoding="utf-8", errors="replace").strip())
+
+
+def _is_promisor_repo():
+    result = subprocess.run(["git", "config", "--bool", "--get", "remote.origin.promisor"], capture_output=True, text=True, timeout=30)
+    return result.returncode == 0 and result.stdout.strip() == "true"
+
+
+def _resolve_remote_branch_oid(branch):
+    result = subprocess.run(
+        ["git", "-c", "protocol.version=2", "ls-remote", "--heads", "origin", branch],
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    if result.returncode != 0:
+        return None
+    for line in result.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == f"refs/heads/{branch}":
+            return parts[0]
+    return None
+
+
+def _try_pin_origin_ref_locally(ref):
+    """If `ref` is `origin/<branch>` and its remote tip commit is already present locally (for example via
+    the checkout's depth=20 PR merge commit or a shared alternates object store), update `refs/remotes/origin/<branch>`
+    directly without running `git fetch`."""
+    if not ref.startswith("origin/"):
+        return None
+    branch = ref[len("origin/"):]
+    remote_oid = _resolve_remote_branch_oid(branch)
+    if remote_oid and _commit_oid(remote_oid) == remote_oid:
+        subprocess.run(
+            ["git", "update-ref", f"refs/remotes/origin/{branch}", remote_oid],
+            check=True,
+            timeout=30,
+        )
+        return remote_oid
+    return None
+
+
+def _default_fetch_filter():
+    """Choose the fetch filter for targeted base/merge-base fetches.
+
+    On a non-promisor repository that uses Git object alternates (e.g., self-hosted runners with a shared
+    reference cache), mixing `--filter=tree:0` into a secondary fetch forces `index-pack --promisor` to run
+    `pack-objects` to repack local links (~25s overhead, and prone to Git 2.56 `pack-objects` SIGABRT on
+    partial/alternates links). In that case, omit `--filter` so `git fetch` stays non-promisor and fast.
+    """
+    if _has_alternates() and not _is_promisor_repo():
+        return None
+    return "tree:0"
+
+
 def ensure_base(base, *, full_range=False, fetch_origin_main=False):
     """Ensure `base` resolves locally and shares a merge-base with HEAD in a shallow/partial checkout.
 
@@ -562,27 +622,32 @@ def ensure_base(base, *, full_range=False, fetch_origin_main=False):
     also deepens HEAD until every commit in `<base>..HEAD` is un-grafted so commit-message privacy scans and
     ratchet ancestry checks see the complete branch history.
     """
+    fetch_filter = _default_fetch_filter()
     head_oid = _commit_oid("HEAD")
     base_oid = _commit_oid(base)
     if base_oid is None:
-        _git_fetch("--depth=50", "origin", _fetch_refspec(base), git_filter="tree:0")
+        base_oid = _try_pin_origin_ref_locally(base)
+    if base_oid is None:
+        _git_fetch("--depth=50", "origin", _fetch_refspec(base), git_filter=fetch_filter)
         base_oid = _commit_oid(base)
     if base_oid is None:
         raise RuntimeError(f"Could not resolve base commit {base!r} after targeted fetch")
 
     if fetch_origin_main and _commit_oid("origin/main") is None:
         try:
-            _git_fetch("--depth=1", "origin", "+refs/heads/main:refs/remotes/origin/main", git_filter="tree:0")
+            if _try_pin_origin_ref_locally("origin/main") is None:
+                # Use depth=20 rather than depth=1 so when origin/main equals base_oid (the common PR merge
+                # case), git does not graft base_oid into .git/shallow and falsely trigger --fetch-full-range
+                # deepening on already-fetched history.
+                _git_fetch("--depth=20", "origin", "+refs/heads/main:refs/remotes/origin/main", git_filter=fetch_filter)
         except subprocess.CalledProcessError:
             pass
 
     if not _has_merge_base(base_oid):
-        # Deepen both ends in bounded steps using treeless fetches (commit metadata only; needed trees/blobs
-        # are fetched on demand) before falling back to single-ref unshallow.
-        for deepen in (20, 100):
-            if head_oid:
-                _git_fetch(f"--deepen={deepen}", "origin", head_oid, git_filter="tree:0")
-            _git_fetch(f"--deepen={deepen}", "origin", _fetch_refspec(base), git_filter="tree:0")
+        # Deepen both ends in bounded steps before falling back to single-ref unshallow.
+        for deepen in (50, 200):
+            refspecs = [r for r in dict.fromkeys([head_oid, _fetch_refspec(base)]) if r]
+            _git_fetch(f"--deepen={deepen}", "origin", *refspecs, git_filter=fetch_filter)
             if _has_merge_base(base_oid):
                 break
         if not _has_merge_base(base_oid):
@@ -592,12 +657,15 @@ def ensure_base(base, *, full_range=False, fetch_origin_main=False):
             ).stdout.strip() == "true"
             extra = ["--unshallow"] if is_shallow else []
             refspecs = [r for r in dict.fromkeys([head_oid, _fetch_refspec(base)]) if r]
-            _git_fetch(*extra, "origin", *refspecs, git_filter="tree:0")
+            _git_fetch(*extra, "origin", *refspecs, git_filter=fetch_filter)
 
     if full_range and _range_hits_shallow(base_oid):
-        for deepen in (10, 50, 200):
+        # For a shallow PR merge commit, `base..HEAD` can hit a shallow boundary on the second-parent chain
+        # when the PR branched >20 main commits back; deepen in larger single-round steps so one fetch
+        # usually closes the range instead of paying 2-3 sequential round trips.
+        for deepen in (64, 256):
             if head_oid:
-                _git_fetch(f"--deepen={deepen}", "origin", head_oid, git_filter="tree:0")
+                _git_fetch(f"--deepen={deepen}", "origin", head_oid, git_filter=fetch_filter)
             if not _range_hits_shallow(base_oid):
                 break
         if _range_hits_shallow(base_oid):
@@ -607,7 +675,7 @@ def ensure_base(base, *, full_range=False, fetch_origin_main=False):
             ).stdout.strip() == "true"
             extra = ["--unshallow"] if is_shallow else []
             refspecs = [r for r in dict.fromkeys([head_oid, _fetch_refspec(base)]) if r]
-            _git_fetch(*extra, "origin", *refspecs, git_filter="tree:0")
+            _git_fetch(*extra, "origin", *refspecs, git_filter=fetch_filter)
 
     return base_oid
 

@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import importlib.util
 import io
@@ -35,6 +36,16 @@ class AndroidResultTests(unittest.TestCase):
 
     def test_lanes_match_the_partition_definition(self):
         self.assertEqual(result.LANES, tuple(shards.LANES[1:]))
+
+    def test_script_imports_only_stdlib_for_single_file_sparse_checkout(self):
+        tree = ast.parse((HERE / "android_result.py").read_text())
+        imported = {
+            alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+            for alias in node.names
+        }
+        self.assertEqual(imported, {"argparse", "json", "Path", "sys"})
 
     def test_success_receipt_is_run_and_source_bound(self):
         receipt = result.bind_receipt(COMMIT, "test-app-debug", "success", "success", "success", RUN_ID, RUN_ATTEMPT)

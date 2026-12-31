@@ -25,13 +25,16 @@ jobs:
       # 180s default per-suite cap (the launcher still bounds the whole shard).
       CI_PYTHON_SUITE_SECONDS: '450'
     steps:
-      # Full history so a branch dispatch can merge-base origin/main (#11489); file contents only at the tip
-      # (blob:none), with the few base files a suite reads fetched on demand from the public repository.
+      # Bounded shallow checkout (depth=20, never all remote branches or tags) plus a targeted
+      # origin/main merge-base fetch via paths.py --fetch-base so standalone branch dispatches still
+      # resolve git merge-base HEAD origin/main (#11489) without paying full-history or server-side
+      # blobless filter pack overhead (~20s extra on shallow fetches).
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 0
-          filter: blob:none
+          fetch-depth: 20
+      - name: Fetch origin/main merge-base
+        run: python3 scripts/ci/paths.py --print-base --fetch-base --base origin/main >/dev/null
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
