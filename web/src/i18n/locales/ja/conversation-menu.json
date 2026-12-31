@@ -16,8 +16,6 @@
   "actions": "チャットの操作",
   "pin": "ピン留め",
   "unpin": "ピン留めを外す",
-  "pinned": "「{title}」をピン留めしました",
-  "unpinned": "「{title}」のピン留めを外しました",
   "pin_failed": "ピン留めを変更できませんでした：{error}",
   "leader_ended": "方向「{title}」を終了しました",
   "leader_failed": "方向を変更できませんでした：{error}",

@@ -7,8 +7,6 @@
   "move_up": "上移",
   "move_down": "下移",
   "ungroup": "取消分组",
-  "ungrouped": "已取消分组「{name}」",
-  "undo": "撤销",
   "new_title": "新建标签组",
   "edit_title": "编辑分组",
   "name_placeholder": "分组名",

@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../ui/atoms", () => ({ toast: vi.fn() }));
 
-import { flipMute, flipPin, interruptAgent } from "./agent-actions";
+import { t } from "../i18n";
+import { toast } from "../ui/atoms";
+import { flipMute, flipPin, flipSpacePin, interruptAgent } from "./agent-actions";
 import { chooseManager, pinManager } from "./manager-choice";
 import { SESSIONS_LOOKUP_FEATURE } from "./runtime-list";
 import { getState, refresh, reset } from "./store";
@@ -35,6 +37,7 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 
 beforeEach(() => {
   reset();
+  vi.mocked(toast).mockClear();
   vi.stubGlobal("localStorage", { getItem: () => "mock-token", setItem: () => {}, removeItem: () => {} });
 });
 
@@ -224,5 +227,33 @@ describe("pins and mutes: a refresh() or failure that outlives the page's own ch
     find(held, "PUT", "/mutes").answer({ error: "busy" }, 503);
     await mute;
     expect(getState().mutes.sessions).toEqual([]);
+  });
+});
+
+describe("pin toasts", () => {
+  it("stays silent when flipPin and flipSpacePin succeed and reports save_failed on error", async () => {
+    const held = heldHub();
+    const pin = flipPin(agent("a"));
+    await settle();
+    find(held, "PUT", "/pins").answer({});
+    await pin;
+    expect(getState().pins.sessions).toEqual(["m/a"]);
+    expect(toast).not.toHaveBeenCalled();
+
+    const spacePin = flipSpacePin("m", "demo");
+    await settle();
+    find(held, "PUT", "/pins", 1).answer({});
+    await spacePin;
+    expect(getState().pins.spaces).toEqual(["m/demo"]);
+    expect(toast).not.toHaveBeenCalled();
+
+    const failed = flipSpacePin("m", "demo");
+    await settle();
+    find(held, "PUT", "/pins", 2).answer({ error: "busy" }, 503);
+    await failed;
+    expect(getState().pins.spaces).toEqual(["m/demo"]);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining(t("lib-agent-actions.save_failed", { error: "" })), "error");
+    expect(vi.mocked(toast).mock.calls[0]?.[0]).toContain("busy");
   });
 });

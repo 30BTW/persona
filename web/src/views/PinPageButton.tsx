@@ -32,7 +32,7 @@ import {
 import { useStore } from "../lib/store";
 import { usePublicUIPlacements } from "../lib/ui-placements-client";
 import { NARROW, useMedia } from "../lib/viewport";
-import { IconButton, toast } from "../ui/atoms";
+import { IconButton } from "../ui/atoms";
 import { NAVIGATION_PIN_TO_SIDEBAR, projectPagePin } from "./page-pin-placements";
 
 export interface PinPageButtonProps {
@@ -146,16 +146,10 @@ export function PinPageButton({
       setPending(true);
     }
     try {
-      const ok = await applySidebarPagePin(canonical, nextPinned, ctx, {
+      await applySidebarPagePin(canonical, nextPinned, ctx, {
         isSameScope,
         shouldToast: isLive,
       });
-      if (ok && isLive()) {
-        toast(
-          nextPinned ? t("sidebar-display.pinned_to_sidebar") : t("sidebar-display.unpinned_from_sidebar"),
-          "info",
-        );
-      }
     } finally {
       if (needsAsync && isLive()) {
         busyRef.current = false;

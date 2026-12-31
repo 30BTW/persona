@@ -18,7 +18,5 @@
   "nav_reset_done": "Navigation visibility restored to defaults",
   "undo": "Undo",
   "pin_to_sidebar": "Pin to sidebar",
-  "unpin_from_sidebar": "Unpin from sidebar",
-  "pinned_to_sidebar": "Pinned to sidebar",
-  "unpinned_from_sidebar": "Unpinned from sidebar"
+  "unpin_from_sidebar": "Unpin from sidebar"
 }

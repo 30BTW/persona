@@ -71,20 +71,20 @@ describe("a Persona conversation's sidebar menu (iOS AssistantSidebar)", () => {
     expect(conversationMenuItems(conv(), { main: true, canPin: true }).map((i) => i.key)).toEqual(["open-tab", "copy", "end"]);
   });
 
-  it("runs immediate Pin / Unpin without confirmation and reports errors", async () => {
+  it("runs immediate Pin / Unpin without confirmation or success toast and reports errors", async () => {
     const { d, calls } = deps();
     const pin = pinItem(conv(), false, d);
     expect(activation(pin, null)).toBe("run");
     expect(rowLabel(pin, null)).toBe("置顶");
     await pin.onSelect();
-    expect(calls).toEqual(["pin:c1", "ok:已置顶「周报」", "refresh"]);
+    expect(calls).toEqual(["pin:c1", "refresh"]);
 
     calls.length = 0;
     const unpin = pinItem(conv(), true, d);
     expect(activation(unpin, null)).toBe("run");
     expect(rowLabel(unpin, null)).toBe("取消置顶");
     await unpin.onSelect();
-    expect(calls).toEqual(["unpin:c1", "ok:已取消置顶「周报」", "refresh"]);
+    expect(calls).toEqual(["unpin:c1", "refresh"]);
 
     const fail = deps({ pin: async () => { throw new Error("pin limit reached"); } });
     await pinItem(conv(), false, fail.d).onSelect();

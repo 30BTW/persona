@@ -924,11 +924,13 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
     expect(groupEl("planning")).toBeNull();
   });
 
-  it.each(["retry refused", "unknown", "unknown then list changed"])("only offers Undo for a confirmed ungroup: %s", async delivery => {
+  it.each(["retry refused", "unknown"])("reconciles ungroup without a success toast and reports refusal errors: %s", async delivery => {
     const tag = `${derived ? "B" : "A"} ${delivery}`;
     const before = [{ tag, color: "blue" } as const];
     assistantBody.conversation_groups = before;
     await renderSidebar(undefined, true);
+    const liveToasts = () => [...document.querySelectorAll('[aria-live="polite"] > div')].map(el => el.textContent ?? "");
+    const beforeSnapshot = new Set(liveToasts());
     await openCapsule(tag);
     vi.mocked(fetch).mockClear();
     const refused = delivery === "retry refused";
@@ -936,6 +938,7 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
     await choose(t("conversation-groups.ungroup"));
     const reads = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === "/api/v1/assistant");
     await act(async () => { await vi.waitFor(() => expect(reads()).toHaveLength(1), { timeout: 3000 }); });
+    await flush();
     expect(getState().assistant?.conversation_groups).toEqual([]);
     expect(groupEl(tag)).toBeNull();
     expect(new Headers(reads()[0][1]?.headers).get(MANAGER_HEADER)).toBe("assistant");
@@ -944,30 +947,12 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
     const ids = writeIds();
     expect(ids[0]).toBeTruthy();
     expect(new Set(ids).size).toBe(1);
-    const undo = [...document.querySelectorAll<HTMLButtonElement>('[aria-live="polite"] button')].find(b =>
-      b.textContent === t("conversation-groups.undo") && b.parentElement?.textContent?.includes(t("conversation-groups.ungrouped", { name: tag })));
+    const addedToasts = liveToasts().filter(text => !beforeSnapshot.has(text));
     if (refused) {
-      expect(undo).toBeUndefined();
       expect(document.body.textContent).toContain(t("conversation-groups.save_failed", { error: `list changed: ${tag}` }));
       return;
     }
-    expect(undo).toBeDefined();
-    lostListResponse = undefined;
-    if (delivery === "unknown then list changed") {
-      assistantBody.conversation_groups = twoGroups();
-      await act(async () => { await refreshAssistant(); });
-    }
-    await act(async () => { undo!.click(); });
-    await flush();
-    if (delivery === "unknown then list changed") {
-      expect(writes).toHaveLength(1);
-      expect(getState().assistant?.conversation_groups).toEqual(twoGroups());
-    } else {
-      expect(writes[1]).toEqual({ conversation_groups: before, expected_conversation_groups: [] });
-      expect(writeIds()[1]).toBeTruthy();
-      expect(writeIds()[1]).not.toBe(ids[0]);
-      expect(groupEl(tag)).not.toBeNull();
-    }
+    expect(addedToasts).toEqual([]);
   });
 
   it.each([

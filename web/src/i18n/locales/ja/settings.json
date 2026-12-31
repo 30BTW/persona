@@ -196,7 +196,6 @@
   "sidebar_groups_cancel": "キャンセル",
   "sidebar_groups_rename": "{name}の名前を変更",
   "sidebar_groups_remove": "{name}を削除",
-  "sidebar_groups_removed": "{name}を削除しました。中のページは元の場所に戻りました。",
   "sidebar_groups_undo": "元に戻す",
   "sidebar_groups_empty": "まだページがありません。ページのメニューでここへ移せます。",
   "sidebar_groups_page_group": "{name}のグループ",

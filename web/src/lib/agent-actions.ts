@@ -10,7 +10,7 @@ import { activityOf } from "./format";
 import { interruptAgent, type InterruptAck } from "./interrupt-agent";
 import { canMarkAgentSeen } from "./seen-outbox";
 import { askPersona } from "./outbox-ask";
-import { isPinned, isSpacePinned, spaceKey, type AgentPins } from "./pins";
+import { spaceKey, type AgentPins } from "./pins";
 import { movedPin, togglePin, toggleSpacePin, toggled } from "./pin-moves";
 import { isMuted, toggleMute } from "./session-actions";
 import { getState, refresh, saveMutes, savePins } from "./store";
@@ -78,18 +78,16 @@ export async function keepInUnread(s: Session, notify: (message: string, tone: "
   }
 }
 
-async function putPins(next: AgentPins, done: string) {
+async function putPins(next: AgentPins) {
   try {
     await savePins(next);
-    toast(done, "ok");
   } catch (e) {
     toast(t("lib-agent-actions.save_failed", { error: errorText(e) }), "error");
   }
 }
 
 export function flipPin(s: Session) {
-  const pins = getState().pins;
-  return putPins(togglePin(s, pins), isPinned(s, pins) ? t("lib-agent-actions.unpinned") : t("lib-agent-actions.pinned"));
+  return putPins(togglePin(s, getState().pins));
 }
 
 /** A pinned Agent dragged next to another in the Pinned group (keys as lib/pins.ts agentKey). The new order shows at
@@ -106,8 +104,7 @@ export async function movePin(key: string, target: string, after: boolean) {
 }
 
 export function flipSpacePin(machineId: string, spaceName: string) {
-  const pins = getState().pins;
-  return putPins(toggleSpacePin(machineId, spaceName, pins), isSpacePinned(machineId, spaceName, pins) ? t("lib-agent-actions.space_unpinned") : t("lib-agent-actions.space_pinned"));
+  return putPins(toggleSpacePin(machineId, spaceName, getState().pins));
 }
 
 async function putMutes(next: ReturnType<typeof getState>["mutes"], done: string) {

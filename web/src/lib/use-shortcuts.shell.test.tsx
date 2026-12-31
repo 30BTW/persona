@@ -6,6 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Route } from "./router";
 import { currentPlatform } from "./shortcuts";
+import { GROUPING_KEY } from "./sidebar-api";
 import { getState } from "./store";
 import { useShortcuts } from "./use-shortcuts";
 
@@ -57,4 +58,17 @@ it("leaves the key to the page on a hub that opens no My terminals", () => {
   act(() => root.render(<Shell route={{ name: "home" }} />));
   press();
   expect(location.pathname).toBe("/");
+});
+
+it("cycles sidebar grouping with Mod+E without showing a toast", () => {
+  localStorage.removeItem(GROUPING_KEY);
+  const toastsBefore = document.querySelectorAll('[aria-live="polite"] > div').length;
+  act(() => root.render(<Shell route={{ name: "home" }} />));
+  const mac = currentPlatform() === "mac";
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", code: "KeyE", metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }));
+  });
+  expect(localStorage.getItem(GROUPING_KEY)).toBeTruthy();
+  expect(document.querySelectorAll('[aria-live="polite"] > div').length).toBe(toastsBefore);
+  localStorage.removeItem(GROUPING_KEY);
 });

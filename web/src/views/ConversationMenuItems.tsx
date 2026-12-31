@@ -5,7 +5,7 @@ import { setConversationPinned } from "../lib/assistant-conversation-pin-actions
 import { conversationPage } from "../lib/conversation-page";
 import { openInNewTabItems } from "../lib/open-in-tab";
 import { href, mainChatHref } from "../lib/router";
-import { activityOf, copyableSessionId, sessionTitle } from "../lib/format";
+import { activityOf, copyableSessionId } from "../lib/format";
 import { manualRead } from "../lib/manual-read";
 import { markRead } from "../lib/store";
 import type { Session } from "../lib/types";
@@ -30,7 +30,6 @@ export function pinItem(
   pinned: boolean,
   deps: ConversationMenuDeps = conversationMenuDeps,
 ): MenuItem {
-  const title = sessionTitle(s);
   const runPin = deps.pin ?? setConversationPinned;
   return (
     // host-owned ordinary conversation pin toggle outside sidebar-conversation-menu placements
@@ -42,12 +41,6 @@ export function pinItem(
       onSelect: async () => {
         try {
           await runPin(s, !pinned);
-          deps.notify(
-            pinned
-              ? t("conversation-menu.unpinned", { title })
-              : t("conversation-menu.pinned", { title }),
-            "ok",
-          );
         } catch (e) {
           deps.notify(t("conversation-menu.pin_failed", { error: errorText(e) }), "error");
         }

@@ -252,7 +252,7 @@ describe("PinPageButton", () => {
     await flush();
 
     expect(harness.localOps).toContainEqual({ op: "setPageShown", args: ["routines", true] });
-    expect(harness.toasts).toContainEqual({ text: t("sidebar-display.pinned_to_sidebar"), tone: "info" });
+    expect(harness.toasts).toEqual([]);
 
     act(() => root.render(<PinPageButton pageKey="routines" />));
     expect(pinBtn("routines")!.getAttribute("aria-pressed")).toBe("true");
@@ -292,7 +292,7 @@ describe("PinPageButton", () => {
     await flush();
 
     expect(harness.localOps).toContainEqual({ op: "setPageShown", args: ["routines", false] });
-    expect(harness.toasts).toContainEqual({ text: t("sidebar-display.unpinned_from_sidebar"), tone: "info" });
+    expect(harness.toasts).toEqual([]);
   });
 
   it("works in legacy v1 hub mode (restores omission + local enabled) and offline local mode", async () => {

@@ -43,7 +43,6 @@ import {
   inList,
   movePageGroup,
   renamePageGroup,
-  restoreSidebarPrefs,
   setPageOrder,
   undoSidebarPrefsReset,
 } from "../../lib/sidebar-page-more";
@@ -459,20 +458,7 @@ export function SidebarPagesGroup() {
   };
 
   const remove = (id: string) => {
-    const targetScope = scope;
-    const targetOwner = owner;
-    const before = getSidebarPrefs();
-    const named = name(id);
     removePageGroup(id);
-    let undone = false;
-    toast(t("settings.sidebar_groups_removed", { name: named }), "info", {
-      label: t("settings.sidebar_groups_undo"),
-      run: () => {
-        if (undone || feedCacheScope() !== targetScope || credentialOwner() !== targetOwner) return;
-        undone = true;
-        restoreSidebarPrefs(before);
-      },
-    });
   };
 
   const resetAll = async () => {

@@ -200,7 +200,6 @@
   "sidebar_groups_cancel": "Cancel",
   "sidebar_groups_rename": "Rename {name}",
   "sidebar_groups_remove": "Remove {name}",
-  "sidebar_groups_removed": "Removed {name}. Its pages went back to where they were before.",
   "sidebar_groups_undo": "Undo",
   "sidebar_groups_empty": "No pages yet. Move one here with its menu.",
   "sidebar_groups_page_group": "Group of {name}",

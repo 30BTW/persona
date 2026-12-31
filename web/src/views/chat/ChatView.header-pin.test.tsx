@@ -94,18 +94,18 @@ afterEach(() => {
 });
 
 describe("conversation header pin", () => {
-  it("toggles ordinary pins independently of Agent pins, with menu feedback and reconciliation", async () => {
+  it("toggles ordinary pins independently of Agent pins without success toast, with reconciliation", async () => {
     render();
     await open();
     for (const label of [t("chat-chatview.mute"), "Git", t("chat-chatview.review_changes")]) expect(row(label)).toBeUndefined();
     await click(row(t("chat-chatview.pin"))!);
     expect(pins()).toEqual([{ conversation_id: "trip", machine_id: "hub" }]);
     expect(mark()).toBeNull();
-    expect(mocks.toast).toHaveBeenCalledWith(t("conversation-menu.pinned", { title: "Trip" }), "ok");
+    expect(mocks.toast).not.toHaveBeenCalled();
     await open();
     await click(row(t("chat-chatview.unpin"))!);
     expect(pins()).toEqual([]);
-    expect(mocks.toast).toHaveBeenCalledWith(t("conversation-menu.unpinned", { title: "Trip" }), "ok");
+    expect(mocks.toast).not.toHaveBeenCalled();
     expect(writes).toEqual(["POST /api/v1/assistant/conversations/trip/pin", "DELETE /api/v1/assistant/conversations/trip/pin"]);
     expect(store.refreshAssistant).toHaveBeenCalledTimes(2);
     expect(mocks.flipPin).not.toHaveBeenCalled();
@@ -164,7 +164,7 @@ describe("conversation header pin", () => {
     expect(writes).toEqual(["DELETE /api/v1/assistant/conversations/trip/pin"]);
     expect(store.getState().assistant?.pinned_conversations).toEqual([]);
     expect(store.getState().assistant?.leaders).toEqual([]);
-    expect(mocks.toast).toHaveBeenCalledWith(t("conversation-menu.unpinned", { title: "Trip" }), "ok");
+    expect(mocks.toast).not.toHaveBeenCalled();
   });
 
   it("rejects a stale menu click before loading the write action", async () => {

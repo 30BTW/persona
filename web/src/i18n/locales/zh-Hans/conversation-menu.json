@@ -16,8 +16,6 @@
   "actions": "对话操作",
   "pin": "置顶",
   "unpin": "取消置顶",
-  "pinned": "已置顶「{title}」",
-  "unpinned": "已取消置顶「{title}」",
   "pin_failed": "更改置顶失败：{error}",
   "leader_ended": "已结束方向「{title}」",
   "leader_failed": "更改方向失败：{error}",

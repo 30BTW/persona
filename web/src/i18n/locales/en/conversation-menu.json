@@ -16,8 +16,6 @@
   "actions": "Chat actions",
   "pin": "Pin",
   "unpin": "Unpin",
-  "pinned": "Pinned “{title}”",
-  "unpinned": "Unpinned “{title}”",
   "pin_failed": "Couldn't change pin: {error}",
   "leader_ended": "Ended direction “{title}”",
   "leader_failed": "Couldn't change direction: {error}",

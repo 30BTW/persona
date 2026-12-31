@@ -7,8 +7,6 @@
   "move_up": "上へ移動",
   "move_down": "下へ移動",
   "ungroup": "グループを解除",
-  "ungrouped": "グループ「{name}」を解除しました",
-  "undo": "元に戻す",
   "new_title": "新しいグループ",
   "edit_title": "グループを編集",
   "name_placeholder": "グループ名",

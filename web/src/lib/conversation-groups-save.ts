@@ -309,15 +309,11 @@ export function saveGroups(action: GroupWriteContext, next: readonly Conversatio
   return write(action, { path: "/assistant/conversation-groups", method: "PUT", body: { conversation_groups: groups }, groups, savesList: true });
 }
 
-/** Undo restores exactly the pre-write list, conditional on the confirmed post-write profile and list. */
-export async function ungroup(action: GroupWriteContext, tag: string) {
+/** Removes one conversation group from the saved list while keeping each chat's tags intact. */
+export async function ungroup(action: GroupWriteContext, tag: string): Promise<AssistantInfo | undefined> {
   const next = action.expected.filter(g => g.tag !== tag);
   if (next.length === action.expected.length) return;
-  const confirmed = await saveGroups(action, next);
-  const undo = confirmed && captureGroupWrite(confirmed, next, action.scope);
-  if (undo) toast(t("conversation-groups.ungrouped", { name: tag }), "info", {
-    label: t("conversation-groups.undo"), run: () => { void saveGroups(undo, action.expected); },
-  });
+  return saveGroups(action, next);
 }
 
 /** The manager renames on all chats, in the group list and in the All chats filter entries in one operation. */

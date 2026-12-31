@@ -2,7 +2,6 @@
 // and the one keydown listener that dispatches them. Mounted once, by the shell.
 import { t } from "../i18n";
 import { useEffect, useRef } from "react";
-import { toast } from "../ui/atoms";
 import { AGENT_GROUPINGS, type AgentGrouping } from "./agent-groups";
 import { highlightsEnabled } from "./agents-grouping";
 import { adjacentTab, machineAt, panelToggle, terminalChat, type PaneRef } from "./shortcut-nav";
@@ -15,7 +14,7 @@ import { splitSubagentLink } from "./subagent-link";
 import { inWorkView, navigate, withWorkView, type Route } from "./router";
 import { agentDefaultView } from "./agent-default-view";
 import { canShowTerminal, readView, rememberView, resolveView } from "./session-view";
-import { cycleGrouping, groupingLabel, locateInSidebar, setAllFolded, stepSidebarRow, type SidebarLocateTarget } from "./sidebar-api";
+import { cycleGrouping, locateInSidebar, setAllFolded, stepSidebarRow, type SidebarLocateTarget } from "./sidebar-api";
 import { focusWaitingCard } from "./waiting-card-focus";
 import { COMPOSER_INPUT, focusComposerInput } from "./dock-focus";
 import { dispatchKey, dispatchNavKey, isShortcutsHeld, registerShortcut } from "./shortcuts";
@@ -194,7 +193,7 @@ export function useShortcuts(ctx: ShortcutContext) {
           ...(highlightsEnabled() ? ["highlights" as const] : []),
           ...AGENT_GROUPINGS.map((g) => g.key).filter((k) => st.todosSupported !== false || k !== "todo"),
         ];
-        toast(t("lib-use-shortcuts.grouping_toast", { grouping: groupingLabel(cycleGrouping(offered)) }));
+        cycleGrouping(offered);
       }),
       registerShortcut("prev-row", () => stepSidebarRow(-1)),
       registerShortcut("next-row", () => stepSidebarRow(1)),

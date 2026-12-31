@@ -196,7 +196,6 @@
   "sidebar_groups_cancel": "取消",
   "sidebar_groups_rename": "重命名「{name}」",
   "sidebar_groups_remove": "移除「{name}」",
-  "sidebar_groups_removed": "已移除「{name}」，其中的页面已恢复至原有位置。",
   "sidebar_groups_undo": "撤销",
   "sidebar_groups_empty": "暂无页面，可通过页面菜单将页面移入此分组。",
   "sidebar_groups_page_group": "「{name}」所属分组",

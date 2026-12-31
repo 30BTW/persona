@@ -1,9 +1,5 @@
 {
   "save_failed": "保存失败：{error}",
-  "pinned": "已置顶",
-  "unpinned": "已取消置顶",
-  "space_pinned": "已置顶空间",
-  "space_unpinned": "已取消置顶空间",
   "muted": "已屏蔽通知",
   "unmuted": "已恢复通知",
   "space_muted": "已屏蔽空间通知",

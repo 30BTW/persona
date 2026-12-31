@@ -7957,13 +7957,6 @@ export const Header = memo(function Header({
           const { setConversationPinned } = await import("../../../lib/assistant-conversation-pin-actions");
           if (!current()) return;
           await setConversationPinned(session, !wasPinned);
-          const title = sessionTitle(session);
-          toast(
-            wasPinned
-              ? t("conversation-menu.unpinned", { title })
-              : t("conversation-menu.pinned", { title }),
-            "ok",
-          );
         } catch (e) {
           toast(t("conversation-menu.pin_failed", { error: errorText(e) }), "error");
         }

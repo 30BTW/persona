@@ -27,7 +27,6 @@ const capture = () => { const p = getState().assistant; return captureGroupWrite
 const writes = () => fetcher.mock.calls.filter(([, init]) => init?.method === "PUT" || init?.method === "POST");
 const body = (index = 0) => JSON.parse(String(writes()[index][1]?.body));
 const header = (index: number, name: string) => new Headers(writes()[index][1]?.headers).get(name);
-const lastUndo = () => toast.mock.calls.find(([, , action]) => action)?.[2];
 const hold = () => {
   let reply!: (r: Response) => void;
   fetcher.mockReturnValueOnce(new Promise<Response>(r => { reply = r; }));
@@ -101,11 +100,12 @@ describe("atomic conversation group writes", () => {
     });
     const result = ungroup(action, "a");
     await vi.runAllTimersAsync();
-    await result;
+    const confirmed = await result;
     expect(getState().assistant?.conversation_groups).toEqual([b]);
     const uncertain = mode.startsWith("202:") || mode === "delivered:unknown" || mode === "dropped response";
-    expect(!!lastUndo()).toBe(uncertain);
+    expect(!!confirmed).toBe(uncertain);
     expect(toast.mock.calls.some(([, tone]) => tone === "error")).toBe(!uncertain);
+    if (uncertain) expect(toast).not.toHaveBeenCalled();
     const reads = fetcher.mock.calls.filter(([url]) => url === "/api/v1/assistant");
     expect(reads).toHaveLength(1);
     expect(new Headers(reads[0][1]?.headers).get(MANAGER_HEADER)).toBe(action.scope.manager);
@@ -115,7 +115,7 @@ describe("atomic conversation group writes", () => {
     else expect(writes()).toHaveLength(1);
   });
 
-  it.each(["no write answer", "no change", "read failed", "wrong manager", "missing rows", "accepted only", "different post-state", "only 304"])("does not offer Undo with %s", async mode => {
+  it.each(["no write answer", "no change", "read failed", "wrong manager", "missing rows", "accepted only", "different post-state", "only 304"])("does not confirm ungroup with %s", async mode => {
     const action = capture()!;
     fetcher.mockImplementationOnce(async () => {
       if (mode !== "different post-state") remote.conversation_groups = [b];
@@ -126,8 +126,8 @@ describe("atomic conversation group writes", () => {
     if (mode === "wrong manager") fetcher.mockResolvedValueOnce(Response.json({ ...remote, conversation_groups: [b], manager: "other" }));
     if (mode === "missing rows") fetcher.mockResolvedValueOnce(Response.json({ ...remote, conversation_groups: [b], conversations: undefined }));
     if (mode === "accepted only") fetcher.mockResolvedValueOnce(Response.json({ ...remote, conversation_groups: [b] }, { status: 202 }));
-    await ungroup(action, "a");
-    expect(lastUndo()).toBeUndefined();
+    await expect(ungroup(action, "a")).resolves.toBeUndefined();
+    expect(toast.mock.calls.some(([, tone]) => tone === "error")).toBe(true);
   });
 
   it("clears only the preview after a refusal and failed reconcile; a later 304 and disk snapshot retain the original groups and tags", async () => {
@@ -209,7 +209,7 @@ describe("atomic conversation group writes", () => {
     expect(writes()).toEqual([]);
   });
 
-  it.each(["manager round trip", "same-token pairing"])("does not accept an in-flight read or offer Undo after %s", async change => {
+  it.each(["manager round trip", "same-token pairing"])("does not accept an in-flight read or toast after %s", async change => {
     const action = capture()!;
     fetcher.mockResolvedValueOnce(ack());
     const reply = hold();
@@ -218,8 +218,8 @@ describe("atomic conversation group writes", () => {
     if (change === "manager round trip") { chooseManager("other"); chooseManager(null); }
     else setPairedToken(action.scope.token);
     reply(Response.json({ ...remote, conversation_groups: [b] }));
-    await result;
-    expect(lastUndo()).toBeUndefined();
+    await expect(result).resolves.toBeUndefined();
+    expect(toast).not.toHaveBeenCalled();
     expect(getState().assistant?.conversation_groups).not.toEqual([b]);
     expect(writes()).toHaveLength(1);
   });
@@ -281,19 +281,21 @@ describe("atomic conversation group writes", () => {
     await load;
   });
 
-  it.each(["unchanged", "unrelated refresh", "same-token pairing", "other manager"])("Undo has its own op id and only uses the confirmed post-state: %s", async change => {
+  it.each(["unchanged", "unrelated refresh", "same-token pairing", "other manager"])("a follow-up saveGroups after ungroup has its own op id and only uses the confirmed post-state: %s", async change => {
     const action = capture()!;
     fetcher.mockImplementationOnce(async () => { remote.conversation_groups = [b]; return ack(); });
-    await ungroup(action, "a");
-    const undo = lastUndo()!;
-    expect(undo).toBeDefined();
+    const confirmed = await ungroup(action, "a");
+    expect(confirmed).toBe(getState().assistant);
+    expect(toast).not.toHaveBeenCalled();
+    const followUp = captureGroupWrite(confirmed!, [b], action.scope)!;
+    expect(followUp).toBeDefined();
     if (change === "unrelated refresh") { remote.conversation_groups = [{ tag: "extra", color: "purple" }, b]; await refreshAssistant(); }
     if (change === "same-token pairing") setPairedToken(action.scope.token);
     if (change === "other manager") chooseManager("other");
     if (change === "unchanged") fetcher.mockImplementationOnce(async () => { remote.conversation_groups = [a, b]; return ack(); });
-    undo.run();
+    await saveGroups(followUp, action.expected);
     if (change !== "unchanged") { expect(writes()).toHaveLength(1); return; }
-    await vi.waitFor(() => expect(getState().assistant?.conversation_groups).toEqual([a, b]));
+    expect(getState().assistant?.conversation_groups).toEqual([a, b]);
     expect(header(1, OP_HEADER)).toBeTruthy();
     expect(header(1, OP_HEADER)).not.toBe(action.opId);
     expect(body(1)).toEqual({ expected_conversation_groups: [b], conversation_groups: [a, b] });
@@ -551,7 +553,7 @@ describe("atomic conversation group writes", () => {
     expect(resolveGroupListAction(initial, "a")).toEqual({ hold: "changed" });
   });
 
-  it("ungroup adopts hub-restored pinned_conversations and leaders, and Undo restores the group cleanly", async () => {
+  it("ungroup adopts hub-restored pinned_conversations and leaders without a success toast, and a follow-up restore works cleanly", async () => {
     remote = {
       ...remote,
       conversation_pins_supported: true,
@@ -579,14 +581,16 @@ describe("atomic conversation group writes", () => {
       };
       return ack();
     });
-    await ungroup(action, "a");
+    const confirmed = await ungroup(action, "a");
+    expect(confirmed).toBe(getState().assistant);
+    expect(toast).not.toHaveBeenCalled();
     expect(getState().assistant?.conversation_groups).toEqual([b]);
     expect(getState().assistant?.pinned_conversations?.map(p => p.conversation_id)).toEqual(["c-anchor", "c-from-pin"]);
     expect(getState().assistant?.leaders).toEqual(["c-anchor", "c-from-pin"]);
 
-    // Clicking Undo restores group "a", unpins c-from-pin back into "a", and re-promotes c-from-recent.
-    const undo = lastUndo();
-    expect(undo).toBeDefined();
+    // Restoring group "a" from the confirmed post-state unpins c-from-pin back into "a" and re-promotes c-from-recent.
+    const restoreAction = captureGroupWrite(confirmed!, [b], action.scope)!;
+    expect(restoreAction).toBeDefined();
     fetcher.mockImplementationOnce(async () => {
       remote = {
         ...remote,
@@ -596,11 +600,9 @@ describe("atomic conversation group writes", () => {
       };
       return ack();
     });
-    undo!.run();
-    await vi.waitFor(() => {
-      expect(getState().assistant?.conversation_groups).toEqual([a, b]);
-      expect(getState().assistant?.pinned_conversations?.map(p => p.conversation_id)).toEqual(["c-anchor"]);
-      expect(getState().assistant?.leaders).toEqual(["c-anchor", "c-from-pin", "c-from-recent"]);
-    });
+    await saveGroups(restoreAction, action.expected);
+    expect(getState().assistant?.conversation_groups).toEqual([a, b]);
+    expect(getState().assistant?.pinned_conversations?.map(p => p.conversation_id)).toEqual(["c-anchor"]);
+    expect(getState().assistant?.leaders).toEqual(["c-anchor", "c-from-pin", "c-from-recent"]);
   });
 });
