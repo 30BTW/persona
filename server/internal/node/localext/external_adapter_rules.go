@@ -1,8 +1,8 @@
 // External launcher adapter inventory rules (tracking issue #33387,
 // W10-1c3). A local adapter registration is read once from the node's startup
 // environment; its inventory is a public DTO, never an extensible map. These
-// are the fail-closed decode, identity and validation rules the node root's
-// adapter registry applies. They are pure over their arguments and stay free
+// are the fail-closed decode, identity and validation rules the registries in
+// this package apply. They are pure over their arguments and stay free
 // of *Node state, process wiring and host IO.
 package localext
 

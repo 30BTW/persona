@@ -75,16 +75,13 @@ func (n *Node) checkExternalAssistant(ctx context.Context, id, launcher string, 
 	if n.external == nil {
 		return nodeassistant.ExternalRefusal(ctx, "adapter_disabled")
 	}
-	target, ok := n.external.lookup(launcher)
-	if !ok {
-		// An execution can arrive before any directory read on a new resident
-		// connection. Join one bounded inventory load, then validate the result.
-		if err := n.external.refresh(ctx, true); err != nil {
-			return externalAdapterError(ctx, err)
-		}
-		target, ok = n.external.lookup(launcher)
+	// An execution can arrive before any directory read on a new resident
+	// connection: a cold lookup joins one bounded inventory load.
+	target, err := n.external.Target(ctx, launcher, false)
+	if err != nil {
+		return externalAdapterError(ctx, err)
 	}
-	if !ok || binding.AdapterID != target.AdapterID || binding.TargetID != target.ID ||
+	if binding.AdapterID != target.AdapterID || binding.TargetID != target.ID ||
 		proto.ExternalLauncherName(binding.AdapterID, binding.TargetID) != launcher {
 		return nodeassistant.ExternalRefusal(ctx, "adapter_target_not_found")
 	}
@@ -119,13 +116,13 @@ func (n *Node) externalCLICommand(ctx context.Context, id, launcher, cwd string,
 	if err := n.externalSettingsModeCheck(cwd, args, env); err != nil {
 		return nil, nil, err
 	}
-	if _, err := n.external.models(ctx, launcher, true); err != nil {
+	if _, err := n.external.Models(ctx, launcher, true); err != nil {
 		return nil, nil, externalAdapterError(ctx, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, externalAdapterError(ctx, err)
 	}
-	cmd, err := n.external.command(launcher, execution.External, execution.Model, cwd, args, env)
+	cmd, err := n.external.Command(launcher, execution.External, execution.Model, cwd, args, env)
 	if err != nil {
 		return nil, nil, externalAdapterError(context.Background(), err)
 	}
@@ -195,7 +192,7 @@ func (n *Node) externalSettingsModeCheck(cwd string, args, env []string) error {
 		} else if err != nil {
 			return conflict()
 		}
-		file, _, err := externalAdapterOpenConfig(path)
+		file, _, err := localext.OpenTrustedConfig(path)
 		if err != nil {
 			return conflict()
 		}

@@ -3,7 +3,7 @@
 // symlink; ancestors (including macOS /var and /tmp aliases), fixed programs
 // and fixed script paths may be links, but every link and directory traversed
 // must still be locally trusted. These rules are pure over os.FileInfo and the
-// injected fixture root; the node root keeps its process and config loading.
+// given root.
 package localext
 
 import "os"

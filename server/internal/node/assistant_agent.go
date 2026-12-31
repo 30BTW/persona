@@ -19,7 +19,7 @@ import (
 func (n *Node) assistantAgent(ctx context.Context, launcher string) (string, error) {
 	if proto.IsExternalLauncher(launcher) {
 		if n.external != nil {
-			if target, ok := n.external.lookup(launcher); ok && target.Engine == "claude-code" {
+			if target, ok := n.external.Lookup(launcher); ok && target.Engine == "claude-code" {
 				return "claude", nil
 			}
 		}

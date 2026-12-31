@@ -112,7 +112,7 @@ The ledger remains available even when the memory extension is unavailable.
 
 With `materialize.enabled`, the hub has the node of `materialize.machine_id` write the rendered rulebook with
 `assistant.view_materialize` (`docs/protocol/protocol.md`, "hub ↔ node RPC";
-`assistant/rulebooks/rulebook_materialize.go`, `node/view_materialize.go`). The request names only
+`assistant/rulebooks/rulebook_materialize.go`, `node/localext/view_materialize.go`). The request names only
 `materialize.target_slug`; which files it writes is that computer's own `view-targets.json` in its data folder, and a
 slug not listed there is refused:
 

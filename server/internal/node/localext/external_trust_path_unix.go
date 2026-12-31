@@ -15,7 +15,7 @@ import (
 // script paths may be links, but every link traversed must stay trusted.
 //
 // It is the platform-specific (Unix) implementation; the Windows build refuses
-// configuration entirely in the node root.
+// configuration entirely (external_adapter_windows.go).
 func TrustedPath(name, root string, executable, finalLink bool) (string, error) {
 	fail := func() (string, error) { return "", ExternalAdapterFailure("adapter_config_conflict") }
 	if !filepath.IsAbs(name) || name != filepath.Clean(name) || len(name) > 4096 || strings.ContainsRune(name, '\x00') {

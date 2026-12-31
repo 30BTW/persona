@@ -1,6 +1,6 @@
 //go:build !windows
 
-package node
+package localext
 
 import (
 	"bytes"
@@ -13,12 +13,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
 
@@ -28,18 +26,16 @@ func TestRepoAdapterUnconfigured(t *testing.T) {
 		if emptyFile {
 			writeRepoAdapterTestFile(t, filepath.Join(home, repoAdapterConfigFile), repoAdapterConfig{Version: 1}, 0o600)
 		}
-		reg, err := loadRepoAdapterRegistry(home)
+		reg, err := LoadRepoAdapters(home)
 		if reg != nil || err != nil {
 			t.Fatalf("empty registry = %v, %v", reg, err)
 		}
-		n := &Node{repoAdapters: reg}
-		if slices.Contains(n.capabilities(), nodeproto.RepoAdapters) {
-			t.Fatal("unconfigured node advertised an adapter")
+		if reg.Available() {
+			t.Fatal("an unconfigured registry has an adapter")
 		}
-		out, err := n.handleMethod(t.Context(), "repo.adapter.inventory", nil)
-		inventory, marshalErr := json.Marshal(out)
-		if err != nil || marshalErr != nil || string(inventory) != `{"adapters":[]}` {
-			t.Fatalf("unconfigured inventory = %s, %v, %v", inventory, err, marshalErr)
+		inventory, err := json.Marshal(reg.Infos())
+		if err != nil || string(inventory) != `[]` {
+			t.Fatalf("unconfigured inventory = %s, %v", inventory, err)
 		}
 	}
 }
@@ -108,7 +104,7 @@ func TestRepoAdapterConfigRejectsUnsafeRegistration(t *testing.T) {
 	assertRepoAdapterRejected(t, home, "configuration file")
 
 	writeRepoAdapterTestFile(t, path, valid, 0o600)
-	if reg, err := loadRepoAdapterRegistry(home); err != nil || !reg.Available() {
+	if reg, err := LoadRepoAdapters(home); err != nil || !reg.Available() {
 		t.Fatalf("valid default configuration: %v", err)
 	}
 	t.Setenv(repoAdapterConfigEnv, filepath.Join(home, "missing.json"))
@@ -124,30 +120,18 @@ func TestRepoAdapterInventoryAndCalls(t *testing.T) {
 	entry := repoAdapterTestEntry(exe, repoAdapterHelperFlag, "--", "reply", statePath, started)
 	writeRepoAdapterTestFile(t, configPath, repoAdapterConfig{Version: 1, Adapters: []repoAdapterEntry{entry}}, 0o600)
 	t.Setenv(repoAdapterConfigEnv, configPath)
-	t.Setenv(externalAdapterConfigEnv, "")
-	t.Setenv("PERSONA_HOME", home)
-	t.Setenv("HOME", home)
-	t.Setenv("PATH", os.Getenv("PATH"))
-	resetExtraPathForTest(t)
-	n, err := New("test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Contains(n.capabilities(), "repo_adapters_v1") {
-		t.Fatal("node did not advertise the loaded adapter")
+	reg, err := LoadRepoAdapters(home)
+	if err != nil || !reg.Available() {
+		t.Fatalf("load the configured adapter: %v", err)
 	}
 	if err := os.Remove(configPath); err != nil {
 		t.Fatal(err)
 	}
-	out, err := n.handleMethod(t.Context(), "repo.adapter.inventory", nil)
+	inventory, err := json.Marshal(reg.Infos())
 	if err != nil {
 		t.Fatal(err)
 	}
-	inventory, err := json.Marshal(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantInventory := `{"adapters":[{"id":"acme-code","name":"Acme Code","hosts":["code.example.com"],"capabilities":["pr_status","pr_read"],"link_kinds":[{"kind":"pull_request","label":"MR"}],"state":"available"}]}`
+	wantInventory := `[{"id":"acme-code","name":"Acme Code","hosts":["code.example.com"],"capabilities":["pr_status","pr_read"],"link_kinds":[{"kind":"pull_request","label":"MR"}],"state":"available"}]`
 	if string(inventory) != wantInventory {
 		t.Fatalf("inventory = %s", inventory)
 	}
@@ -172,7 +156,7 @@ func TestRepoAdapterInventoryAndCalls(t *testing.T) {
 		{"params must be an object", repositorywire.AdapterCallRequest{AdapterID: entry.ID, Op: "repo.get", Params: repositorywire.AdapterPayload(`[]`)}, "invalid_params"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assertRepoAdapterError(t, invokeRepoAdapter(t, n, t.Context(), tc.req), tc.code)
+			assertRepoAdapterError(t, reg.Call(t.Context(), tc.req), tc.code)
 			if _, err := os.Stat(started); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("refused call started the adapter: %v", err)
 			}
@@ -191,7 +175,7 @@ func TestRepoAdapterInventoryAndCalls(t *testing.T) {
 	} {
 		t.Run(string(tc.op), func(t *testing.T) {
 			writeRepoAdapterTestFile(t, statePath, repoAdapterTestExchange{tc.op, tc.params, tc.reply}, 0o600)
-			reply := invokeRepoAdapter(t, n, t.Context(), repositorywire.AdapterCallRequest{AdapterID: entry.ID, Op: tc.op, Params: tc.params})
+			reply := reg.Call(t.Context(), repositorywire.AdapterCallRequest{AdapterID: entry.ID, Op: tc.op, Params: tc.params})
 			if !reply.OK || reply.Error != nil || !bytes.Contains(reply.Data, []byte(tc.want)) {
 				t.Fatalf("unexpected response: %+v, data %s", reply, reply.Data)
 			}
@@ -213,7 +197,7 @@ func TestRepoAdapterInventoryAndCalls(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeRepoAdapterTestFile(t, statePath, repoAdapterTestExchange{"repo.get", repoParams, tc.reply}, 0o600)
-			reply := invokeRepoAdapter(t, n, t.Context(), repositorywire.AdapterCallRequest{AdapterID: entry.ID, Op: "repo.get", Params: repoParams})
+			reply := reg.Call(t.Context(), repositorywire.AdapterCallRequest{AdapterID: entry.ID, Op: "repo.get", Params: repoParams})
 			assertRepoAdapterError(t, reply, tc.code)
 			msg := reply.Error.Message
 			if strings.Contains(msg, exe) || strings.Contains(msg, statePath) || strings.ContainsAny(msg, "\r\n\t") || len([]rune(msg)) > 256 {
@@ -235,7 +219,14 @@ func TestRepoAdapterRecoversProcessGroup(t *testing.T) {
 			name = "cancellation"
 		}
 		t.Run(name, func(t *testing.T) {
-			listener, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			// A Unix socket: nodes running on this machine probe every new local TCP port, and a probe's request is not
+			// the grandchild's connection. Its folder is short, below macOS's path bound.
+			dir, err := os.MkdirTemp("", "pra-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			listener, err := net.ListenUnix("unix", &net.UnixAddr{Net: "unix", Name: filepath.Join(dir, "hold")})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -244,7 +235,7 @@ func TestRepoAdapterRecoversProcessGroup(t *testing.T) {
 			entry := repoAdapterTestEntry(exe, repoAdapterHelperFlag, "--", "hold", listener.Addr().String())
 			entry.TimeoutSeconds = 2
 			writeRepoAdapterTestFile(t, filepath.Join(home, repoAdapterConfigFile), repoAdapterConfig{Version: 1, Adapters: []repoAdapterEntry{entry}}, 0o600)
-			reg, err := loadRepoAdapterRegistry(home)
+			reg, err := LoadRepoAdapters(home)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -252,7 +243,7 @@ func TestRepoAdapterRecoversProcessGroup(t *testing.T) {
 			defer cancel()
 			replies := make(chan repositorywire.AdapterCallResponse, 1)
 			go func() {
-				replies <- reg.call(ctx, repositorywire.AdapterCallRequest{AdapterID: entry.ID, Op: "repo.get", Params: repositorywire.AdapterPayload(`{}`)})
+				replies <- reg.Call(ctx, repositorywire.AdapterCallRequest{AdapterID: entry.ID, Op: "repo.get", Params: repositorywire.AdapterPayload(`{}`)})
 			}()
 			conn, err := listener.Accept()
 			if err != nil {
@@ -299,22 +290,22 @@ func TestRepoAdapterHelperProcess(t *testing.T) {
 	}
 	mode, arg := os.Args[3], os.Args[4]
 	if mode == "hold-child" {
-		conn, err := net.Dial("tcp", arg)
+		conn, err := net.Dial("unix", arg)
 		if err != nil {
-			exitNodeTest(2)
+			os.Exit(2)
 		}
 		_, _ = io.Copy(io.Discard, conn)
 		_ = conn.Close()
-		exitNodeTest(0)
+		os.Exit(0)
 	}
 	if mode == "reply" && (len(os.Args) != 6 || os.WriteFile(os.Args[5], nil, 0o600) != nil) {
-		exitNodeTest(2)
+		os.Exit(2)
 	}
 	var request repositorywire.AdapterCommandRequest
 	d := json.NewDecoder(os.Stdin)
 	d.DisallowUnknownFields()
 	if d.Decode(&request) != nil || request.Version != 1 {
-		exitNodeTest(2)
+		os.Exit(2)
 	}
 	switch mode {
 	case "hold":
@@ -323,22 +314,25 @@ func TestRepoAdapterHelperProcess(t *testing.T) {
 		raw, err := os.ReadFile(arg)
 		var exchange repoAdapterTestExchange
 		if err != nil || json.Unmarshal(raw, &exchange) != nil || exchange.Op != request.Op || !bytes.Equal(exchange.Params, request.Params) {
-			exitNodeTest(2)
+			os.Exit(2)
 		}
 		// Stderr is diagnostics, including when it exceeds the retained limit.
 		_, _ = io.WriteString(os.Stderr, strings.Repeat("x", 9<<10))
 		_, _ = io.WriteString(os.Stdout, exchange.Reply)
 	default:
-		exitNodeTest(2)
+		os.Exit(2)
 	}
-	exitNodeTest(0)
+	os.Exit(0)
 }
 
 func repoAdapterTestHome(t *testing.T) string {
 	t.Helper()
 	// The node runs an adapter by its resolved path; name everything the way it does (/var is /private/var on macOS),
 	// so a path in an adapter's message is spelled as the node redacts it.
-	home := resolved(t, t.TempDir())
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -373,23 +367,10 @@ func writeRepoAdapterTestFile(t *testing.T, path string, value any, mode os.File
 
 func assertRepoAdapterRejected(t *testing.T, home, want string) {
 	t.Helper()
-	reg, err := loadRepoAdapterRegistry(home)
+	reg, err := LoadRepoAdapters(home)
 	if reg != nil || err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("registry returned %v, %v, want error about %s", reg, err, want)
 	}
-}
-
-func invokeRepoAdapter(t *testing.T, n *Node, ctx context.Context, req repositorywire.AdapterCallRequest) repositorywire.AdapterCallResponse {
-	t.Helper()
-	raw, err := json.Marshal(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := n.handleMethod(ctx, "repo.adapter.call", raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out.(repositorywire.AdapterCallResponse)
 }
 
 func assertRepoAdapterError(t *testing.T, reply repositorywire.AdapterCallResponse, code repositorywire.AdapterErrorCode) {

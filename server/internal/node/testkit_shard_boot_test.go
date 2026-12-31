@@ -21,7 +21,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -111,9 +110,6 @@ func init() {
 	}
 }
 
-// Set by the Unix external-adapter helper when it stages one copied test binary; empty on Windows and when unused.
-var externalAdapterStageDir string
-
 // ownToolsRule is the --allowedTools of a Claude Agent Persona starts without its plugin: the Agent's own Persona tools
 // under both registered names (agentAllowedTools); with the plugin the no-ask rule of the current version's office
 // script follows (pluginToolsRule).
@@ -141,22 +137,6 @@ var portProbeAgents = []string{localport.Agent, compat.PortProbeAgent}
 
 // sendAllowed is the kind of rule that stops confirming sends in a conversation (docs/assistant/assistant.md "Lark: skill supplied by the Lark extension", Gate).
 var sendAllowed = proto.LarkRule{Method: "POST", Path: "/conversations/*/messages", Action: "allow"}
-
-// The staged copy lives under GOTMPDIR, where testing.T.TempDir creates fixture directories, so later fixtures can
-// hard-link it instead of copying the whole test binary again. TestMain removes the directory at exit.
-var externalAdapterStagedHelper = sync.OnceValues(func() (string, error) {
-	self, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	dir, err := os.MkdirTemp(os.Getenv("GOTMPDIR"), "external-adapter-helper-*")
-	if err != nil {
-		return "", err
-	}
-	externalAdapterStageDir = dir
-	helper := filepath.Join(dir, "adapter-helper")
-	return helper, copyExternalAdapterHelper(self, helper)
-})
 
 func newTestNode(t *testing.T) *Node {
 	t.Helper()

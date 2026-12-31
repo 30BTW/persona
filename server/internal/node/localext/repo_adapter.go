@@ -1,4 +1,4 @@
-package node
+package localext
 
 import (
 	"bytes"
@@ -16,7 +16,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
@@ -50,13 +49,16 @@ type repoAdapter struct {
 	timeout time.Duration
 }
 
-// A registry is immutable after startup. Commands and fixed arguments are local to the registry.
-type repoAdapterRegistry struct {
+// RepoAdapters is the machine-local repository adapter registry. It is immutable after startup; commands and fixed
+// arguments never leave it. A nil one is a computer without repository adapters.
+type RepoAdapters struct {
 	dir  string
 	byID map[repositorywire.AdapterID]repoAdapter
 }
 
-func loadRepoAdapterRegistry(personaHome string) (*repoAdapterRegistry, error) {
+// LoadRepoAdapters reads the registry named by the startup environment, or the default file in personaHome. No file, or
+// one without adapters, is a nil registry.
+func LoadRepoAdapters(personaHome string) (*RepoAdapters, error) {
 	path := os.Getenv(repoAdapterConfigEnv)
 	if path == "" {
 		path = filepath.Join(personaHome, repoAdapterConfigFile)
@@ -74,7 +76,7 @@ func loadRepoAdapterRegistry(personaHome string) (*repoAdapterRegistry, error) {
 		return nil, errors.New("the configuration file must be a trusted regular file of at most 64 KiB")
 	}
 	var config repoAdapterConfig
-	if err := localext.DecodeExternalAdapterJSON(data, &config); err != nil {
+	if err := DecodeExternalAdapterJSON(data, &config); err != nil {
 		return nil, errors.New("invalid configuration JSON")
 	}
 	if config.Version != repositorywire.AdapterProtocolVersion {
@@ -83,7 +85,7 @@ func loadRepoAdapterRegistry(personaHome string) (*repoAdapterRegistry, error) {
 	if len(config.Adapters) == 0 {
 		return nil, nil
 	}
-	reg := &repoAdapterRegistry{dir: filepath.Dir(canonical), byID: make(map[repositorywire.AdapterID]repoAdapter, len(config.Adapters))}
+	reg := &RepoAdapters{dir: filepath.Dir(canonical), byID: make(map[repositorywire.AdapterID]repoAdapter, len(config.Adapters))}
 	hosts := make(map[string]bool)
 	for i, entry := range config.Adapters {
 		if _, exists := reg.byID[entry.ID]; exists || !repositorywire.IsNodeAdapterProvider(repositorywire.NodeAdapterProvider(string(entry.ID))) {
@@ -166,29 +168,23 @@ func repoAdapterProgram(path string) (string, error) {
 	return program, nil
 }
 
-func (r *repoAdapterRegistry) Available() bool { return r != nil && len(r.byID) > 0 }
+// Available says whether any adapter is registered.
+func (r *RepoAdapters) Available() bool { return r != nil && len(r.byID) > 0 }
 
-func init() {
-	nodeRPC(repositorywire.MethodRepoAdapterInventory, (*Node).repoAdapterInventory)
-	nodeRPC(repositorywire.MethodRepoAdapterCall, (*Node).repoAdapterCall)
-}
-
-func (n *Node) repoAdapterInventory(context.Context, struct{}) (repositorywire.AdapterInventoryResponse, error) {
-	result := repositorywire.AdapterInventoryResponse{Adapters: []repositorywire.AdapterInfo{}}
-	if n.repoAdapters.Available() {
-		for _, entry := range n.repoAdapters.byID {
-			result.Adapters = append(result.Adapters, entry.info)
+// Infos lists the registered adapters by id, without their commands; never nil.
+func (r *RepoAdapters) Infos() []repositorywire.AdapterInfo {
+	infos := []repositorywire.AdapterInfo{}
+	if r.Available() {
+		for _, entry := range r.byID {
+			infos = append(infos, entry.info)
 		}
-		slices.SortFunc(result.Adapters, func(a, b repositorywire.AdapterInfo) int { return cmp.Compare(a.ID, b.ID) })
+		slices.SortFunc(infos, func(a, b repositorywire.AdapterInfo) int { return cmp.Compare(a.ID, b.ID) })
 	}
-	return result, nil
+	return infos
 }
 
-func (n *Node) repoAdapterCall(ctx context.Context, req repositorywire.AdapterCallRequest) (repositorywire.AdapterCallResponse, error) {
-	return n.repoAdapters.call(ctx, req), nil
-}
-
-func (r *repoAdapterRegistry) call(ctx context.Context, req repositorywire.AdapterCallRequest) repositorywire.AdapterCallResponse {
+// Call runs one declared operation of a registered adapter. Every refusal is a response, never a Go error.
+func (r *RepoAdapters) Call(ctx context.Context, req repositorywire.AdapterCallRequest) repositorywire.AdapterCallResponse {
 	if r == nil {
 		return repoAdapterError(repositorywire.AdapterErrorNotFound, "Repository adapter is not registered.")
 	}
@@ -252,7 +248,7 @@ func (a repoAdapter) run(parent context.Context, dir string, req repositorywire.
 		Data  repositorywire.AdapterPayload `json:"data"`
 		Error *repositorywire.AdapterError  `json:"error"`
 	}
-	if localext.DecodeExternalAdapterJSON(stdout.data, &envelope) != nil || envelope.OK == nil {
+	if DecodeExternalAdapterJSON(stdout.data, &envelope) != nil || envelope.OK == nil {
 		return failed("Repository adapter returned an invalid response.")
 	}
 	if !*envelope.OK {

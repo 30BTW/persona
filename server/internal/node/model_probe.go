@@ -31,7 +31,7 @@ func (n *Node) launcherModelCheck(ctx context.Context, name, model string) (stri
 	}
 	if proto.IsExternalLauncher(name) {
 		if n.external != nil {
-			if target, ok := n.external.lookup(name); ok {
+			if target, ok := n.external.Lookup(name); ok {
 				for _, candidate := range target.Models {
 					if candidate.ID == model {
 						return "claude", nil

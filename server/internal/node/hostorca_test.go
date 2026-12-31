@@ -116,9 +116,6 @@ func TestMain(m *testing.M) {
 			code = nodeTestMain(m)
 		}
 	}
-	if externalAdapterStageDir != "" {
-		_ = os.RemoveAll(externalAdapterStageDir)
-	}
 	code = codexhome.CheckTempFixtures(code, "", "cxbus")
 	cleanupHome()
 	os.Exit(code)

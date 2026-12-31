@@ -1,6 +1,6 @@
-//go:build !windows && (!node_shard || node_extgate)
+//go:build !windows
 
-package node
+package localext
 
 import (
 	"bufio"
@@ -23,7 +23,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -54,38 +53,38 @@ func TestExternalAdapterHelperProcess(t *testing.T) {
 	}
 	data, err := os.ReadFile(os.Args[2])
 	if err != nil {
-		exitNodeTest(91)
+		os.Exit(91)
 	}
 	var state externalAdapterHelperState
 	if json.Unmarshal(data, &state) != nil {
-		exitNodeTest(92)
+		os.Exit(92)
 	}
 	args := os.Args[3:]
 	if args[0] == "hold-child" {
 		// Fd 3 is the parent's: one byte there once in the hold, so the parent leaves only a child that holds.
 		entered := os.NewFile(3, "entered")
 		externalAdapterHelperHold(state.BlockAddr, func() { _, _ = entered.Write([]byte{1}); _ = entered.Close() })
-		exitNodeTest(0)
+		os.Exit(0)
 	}
 	input, err := io.ReadAll(os.Stdin)
 	if err != nil {
-		exitNodeTest(93)
+		os.Exit(93)
 	}
 	dir, _ := os.Getwd()
 	call := externalAdapterHelperCall{Args: args, Dir: dir, Input: string(input), Mark: os.Getenv("EXAMPLE_ADAPTER_MARK")}
 	line, _ := json.Marshal(call)
 	f, err := os.OpenFile(state.Calls, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		exitNodeTest(94)
+		os.Exit(94)
 	}
 	_, _ = f.Write(append(line, '\n'))
 	_ = f.Close()
 	if args[0] == "exec" {
 		_, _ = os.Stdout.Write(line)
-		exitNodeTest(0)
+		os.Exit(0)
 	}
 	if !slices.Equal(args, []string{"inventory", "--protocol", "1", "--offline"}) || len(input) != 0 {
-		exitNodeTest(95)
+		os.Exit(95)
 	}
 	switch state.Mode {
 	case "hold":
@@ -97,39 +96,39 @@ func TestExternalAdapterHelperProcess(t *testing.T) {
 		// (the registry allows the parent's pipes externalAdapterPipeGrace), and the test waited for a hold that never came.
 		entered, signal, err := os.Pipe()
 		if err != nil {
-			exitNodeTest(96)
+			os.Exit(96)
 		}
 		child := exec.Command(os.Args[0], externalAdapterHelperFlag, os.Args[2], "hold-child")
 		child.Stdout, child.Stderr, child.ExtraFiles = os.Stdout, os.Stderr, []*os.File{signal}
 		if child.Start() != nil {
-			exitNodeTest(96)
+			os.Exit(96)
 		}
 		externalAdapterHelperHolder(state.Holders, child.Process.Pid) // before this parent leaves
 		_ = signal.Close()
 		var in [1]byte
 		if _, err := entered.Read(in[:]); err != nil {
-			exitNodeTest(89) // the child left without entering the hold
+			os.Exit(89) // the child left without entering the hold
 		}
 	case "secret-stderr":
 		_, _ = io.WriteString(os.Stderr, strings.Repeat("EXAMPLE_SECRET_NEVER_REPORT ", externalAdapterStderrLimit))
-		exitNodeTest(17)
+		os.Exit(17)
 	case "oversize":
 		_, _ = io.WriteString(os.Stdout, strings.Repeat("x", externalAdapterStdoutLimit+1))
-		exitNodeTest(0)
+		os.Exit(0)
 	}
 	if state.RawOutput != "" {
 		_, _ = io.WriteString(os.Stdout, state.RawOutput)
 	} else {
 		_, _ = os.Stdout.Write(state.Payload)
 	}
-	exitNodeTest(0)
+	os.Exit(0)
 }
 
 // externalAdapterHelperHolder adds pid, a process that is to dial the hold socket, to path.
 func externalAdapterHelperHolder(path string, pid int) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		exitNodeTest(98)
+		os.Exit(98)
 	}
 	_, _ = fmt.Fprintln(f, pid)
 	_ = f.Close()
@@ -140,7 +139,7 @@ func externalAdapterHelperHolder(path string, pid int) {
 func externalAdapterHelperHold(address string, entered func()) {
 	c, err := net.DialTimeout("unix", address, 2*time.Second)
 	if err != nil {
-		exitNodeTest(97)
+		os.Exit(97)
 	}
 	_, _ = io.WriteString(c, "ready\n")
 	if entered != nil {
@@ -149,6 +148,29 @@ func externalAdapterHelperHold(address string, entered func()) {
 	var release [1]byte
 	_, _ = c.Read(release[:])
 	_ = c.Close()
+}
+
+func externalAdapterMust(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// externalAdapterTestExecutable is this test binary below dir, the same owned root as its configuration. A hard link
+// avoids copying it; the copy covers separate filesystems.
+func externalAdapterTestExecutable(t *testing.T, dir string) string {
+	t.Helper()
+	self, err := os.Executable()
+	externalAdapterMust(t, err)
+	helper := filepath.Join(dir, "adapter-helper")
+	if os.Link(self, helper) != nil {
+		data, err := os.ReadFile(self)
+		externalAdapterMust(t, err)
+		externalAdapterMust(t, os.WriteFile(helper, data, 0o700))
+	}
+	externalAdapterMust(t, os.Chmod(helper, 0o700))
+	return helper
 }
 
 type externalAdapterFixture struct {
@@ -172,7 +194,7 @@ func newExternalAdapterFixture(t *testing.T) *externalAdapterFixture {
 		statePath: filepath.Join(dir, "fixture.json"), callsPath: filepath.Join(dir, "calls.jsonl")}
 	f.config = externalAdapterConfig{Version: 1, ID: "local",
 		Command: []string{helper, externalAdapterHelperFlag, f.statePath}, NativeProgram: helper}
-	f.state = externalAdapterHelperState{Payload: externalAdapterTestJSON(t, externalAdapterTestInventory()), Calls: f.callsPath}
+	f.state = externalAdapterHelperState{Payload: externalRulesTestJSON(t, externalRulesTestInventory()), Calls: f.callsPath}
 	f.saveState(t)
 	f.saveConfig(t)
 	t.Setenv(externalAdapterConfigEnv, f.configPath)
@@ -181,21 +203,21 @@ func newExternalAdapterFixture(t *testing.T) *externalAdapterFixture {
 
 func (f *externalAdapterFixture) saveConfig(t *testing.T) {
 	t.Helper()
-	externalAdapterMust(t, os.WriteFile(f.configPath, externalAdapterTestJSON(t, f.config), 0o600))
+	externalAdapterMust(t, os.WriteFile(f.configPath, externalRulesTestJSON(t, f.config), 0o600))
 }
 
 func (f *externalAdapterFixture) saveState(t *testing.T) {
 	t.Helper()
 	next := f.statePath + ".next"
-	externalAdapterMust(t, os.WriteFile(next, externalAdapterTestJSON(t, f.state), 0o600))
+	externalAdapterMust(t, os.WriteFile(next, externalRulesTestJSON(t, f.state), 0o600))
 	if err := os.Rename(next, f.statePath); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func (f *externalAdapterFixture) load(t *testing.T) *externalAdapterRegistry {
+func (f *externalAdapterFixture) load(t *testing.T) *ExternalAdapters {
 	t.Helper()
-	r, err := loadExternalAdapterRegistry()
+	r, err := LoadExternalAdapters()
 	if err != nil || r == nil {
 		t.Fatalf("load fixture: %v", err)
 	}
@@ -352,7 +374,7 @@ func TestExternalAdapterRejectsInvalidLocalConfig(t *testing.T) {
 		},
 		"registry outside fixture root": func(t *testing.T, f *externalAdapterFixture) {
 			outside := filepath.Join(filepath.Dir(f.dir), "outside-registry.json")
-			externalAdapterMust(t, os.WriteFile(outside, externalAdapterTestJSON(t, f.config), 0o600))
+			externalAdapterMust(t, os.WriteFile(outside, externalRulesTestJSON(t, f.config), 0o600))
 			t.Setenv(externalAdapterConfigEnv, outside)
 			t.Cleanup(func() { _ = os.Remove(outside) })
 		},
@@ -395,11 +417,11 @@ func TestExternalAdapterRejectsInvalidLocalConfig(t *testing.T) {
 			externalAdapterMust(t, os.WriteFile(f.configPath, []byte(`{"secret":"EXAMPLE_SECRET_NEVER_REPORT"`), 0o600))
 		},
 		"registry unknown field": func(t *testing.T, f *externalAdapterFixture) {
-			data := strings.TrimSuffix(string(externalAdapterTestJSON(t, f.config)), "}") + `,"env":{"KEY":"private"}}`
+			data := strings.TrimSuffix(string(externalRulesTestJSON(t, f.config)), "}") + `,"env":{"KEY":"private"}}`
 			externalAdapterMust(t, os.WriteFile(f.configPath, []byte(data), 0o600))
 		},
 		"registry oversize": func(t *testing.T, f *externalAdapterFixture) {
-			externalAdapterMust(t, os.WriteFile(f.configPath, bytes.Repeat([]byte{'x'}, externalAdapterConfigLimit+1), 0o600))
+			externalAdapterMust(t, os.WriteFile(f.configPath, bytes.Repeat([]byte{'x'}, ExternalAdapterConfigLimit+1), 0o600))
 		},
 		"version":  func(t *testing.T, f *externalAdapterFixture) { f.config.Version = 2; f.saveConfig(t) },
 		"empty id": func(t *testing.T, f *externalAdapterFixture) { f.config.ID = ""; f.saveConfig(t) },
@@ -438,12 +460,12 @@ func TestExternalAdapterRejectsInvalidLocalConfig(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newExternalAdapterFixture(t)
 			change(t, f)
-			r, err := loadExternalAdapterRegistry()
+			r, err := LoadExternalAdapters()
 			if r != nil {
 				r.Close()
 				t.Fatal("invalid registration was loaded")
 			}
-			externalAdapterTestCode(t, err, "adapter_config_conflict")
+			externalRulesTestCode(t, err, "adapter_config_conflict")
 			if len(f.calls(t)) != 0 {
 				t.Fatal("invalid config executed its adapter")
 			}
@@ -504,12 +526,12 @@ func TestExternalAdapterFixtureRejectsExecutableEscape(t *testing.T) {
 	}
 	f.config.Command[0], f.config.NativeProgram = link, link
 	f.saveConfig(t)
-	r, err := loadExternalAdapterRegistry()
+	r, err := LoadExternalAdapters()
 	if r != nil {
 		r.Close()
 		t.Fatal("an executable link escaped the fixture root")
 	}
-	externalAdapterTestCode(t, err, "adapter_config_conflict")
+	externalRulesTestCode(t, err, "adapter_config_conflict")
 	if len(f.calls(t)) != 0 {
 		t.Fatal("an escaped executable ran")
 	}
@@ -529,8 +551,8 @@ func TestExternalAdapterInventoryFailuresAreSanitized(t *testing.T) {
 			f.state.Mode, f.state.RawOutput = tc.mode, tc.payload
 			f.saveState(t)
 			r := f.load(t)
-			_, err := r.models(context.Background(), "missing", true)
-			externalAdapterTestCode(t, err, tc.code)
+			_, err := r.Models(context.Background(), "missing", true)
+			externalRulesTestCode(t, err, tc.code)
 			if got := r.launchers(context.Background(), false); len(got) != 0 {
 				t.Fatal("failed inventory published targets")
 			}
@@ -586,7 +608,7 @@ func TestExternalAdapterRefreshStaleRecoveryAndNotifications(t *testing.T) {
 	got := r.launchers(context.Background(), true)
 	externalAdapterWait(t, changed)
 	name := got[0].Name
-	old, _ := r.lookup(name)
+	old, _ := r.Lookup(name)
 	if len(f.calls(t)) != 1 {
 		t.Fatal("initial refresh did not run once")
 	}
@@ -602,14 +624,14 @@ func TestExternalAdapterRefreshStaleRecoveryAndNotifications(t *testing.T) {
 	}
 	f.state.Mode = "secret-stderr"
 	f.saveState(t)
-	_, err := r.models(context.Background(), name, true)
-	externalAdapterTestCode(t, err, "adapter_unavailable")
+	_, err := r.Models(context.Background(), name, true)
+	externalRulesTestCode(t, err, "adapter_unavailable")
 	externalAdapterWait(t, changed)
-	stale, ok := r.lookup(name)
+	stale, ok := r.Lookup(name)
 	if !ok || !stale.Stale || stale.Revision != old.Revision {
 		t.Fatalf("failed refresh discarded or rewrote the snapshot: %#v", stale)
 	}
-	if _, err := r.command(name, externalAdapterBinding(old), old.Models[0].ID, f.dir, nil, nil); err == nil {
+	if _, err := r.Command(name, externalAdapterBinding(old), old.Models[0].ID, f.dir, nil, nil); err == nil {
 		t.Fatal("failed refresh still authorized a new process")
 	}
 	for range 10 {
@@ -618,24 +640,24 @@ func TestExternalAdapterRefreshStaleRecoveryAndNotifications(t *testing.T) {
 	if len(f.calls(t)) != 3 {
 		t.Fatal("failed inventory ignored background retry backoff")
 	}
-	models, err := r.models(context.Background(), name, false)
+	models, err := r.Models(context.Background(), name, false)
 	if err != nil || !reflect.DeepEqual(models.Models, old.Models) {
 		t.Fatal("stale models were not available to a fast directory read")
 	}
 	f.state.Mode = ""
-	next := externalAdapterTestInventory()
+	next := externalRulesTestInventory()
 	next.Targets[0].Revision = "sha256:" + strings.Repeat("b", 64)
-	f.state.Payload = externalAdapterTestJSON(t, next)
+	f.state.Payload = externalRulesTestJSON(t, next)
 	f.saveState(t)
 	got = r.launchers(context.Background(), true) // an explicit retry bypasses failure backoff
 	externalAdapterWait(t, changed)
 	if len(got) != 1 || got[0].External.Stale || got[0].External.Revision == old.Revision {
 		t.Fatalf("recovered snapshot = %#v", got)
 	}
-	_, err = r.command(name, externalAdapterBinding(old), old.Models[0].ID, f.dir, nil, nil)
-	externalAdapterTestCode(t, err, "adapter_revision_mismatch")
+	_, err = r.Command(name, externalAdapterBinding(old), old.Models[0].ID, f.dir, nil, nil)
+	externalRulesTestCode(t, err, "adapter_revision_mismatch")
 	clock.Add(int64(r.ttl))
-	if target, _ := r.lookup(name); !target.Stale {
+	if target, _ := r.Lookup(name); !target.Stale {
 		t.Fatal("expired snapshot was presented as fresh")
 	}
 	l := f.hold(t, "hold")
@@ -646,21 +668,21 @@ func TestExternalAdapterRefreshStaleRecoveryAndNotifications(t *testing.T) {
 	c := externalAdapterAccept(t, f, l)
 	_, _ = c.Write([]byte{'r'})
 	externalAdapterWait(t, changed)
-	if fresh, _ := r.lookup(name); fresh.Stale {
+	if fresh, _ := r.Lookup(name); fresh.Stale {
 		t.Fatal("background refresh did not clear stale")
 	}
 }
 
 func TestExternalAdapterCopiesSnapshotsAndSeparatesIdentities(t *testing.T) {
 	f := newExternalAdapterFixture(t)
-	v := externalAdapterTestInventory()
+	v := externalRulesTestInventory()
 	price := 0.5
 	v.Targets[0].Models[0].Price = &proto.ModelPrice{Input: 1, Output: 2, CacheRead: &price}
 	v.Targets[0].Models[0].ServiceTiers = []proto.ServiceTier{{ID: "fast", Name: "Fast"}}
-	twin := localext.CloneExternalTarget(v.Targets[0])
+	twin := CloneExternalTarget(v.Targets[0])
 	twin.ID, twin.Models[0].ID = "another-target", "another-model"
 	v.Targets = append(v.Targets, twin) // the same display name and revision are legitimate
-	f.state.Payload = externalAdapterTestJSON(t, v)
+	f.state.Payload = externalRulesTestJSON(t, v)
 	f.saveState(t)
 	r := f.load(t)
 	got := r.launchers(context.Background(), true)
@@ -673,17 +695,17 @@ func TestExternalAdapterCopiesSnapshotsAndSeparatesIdentities(t *testing.T) {
 	got[0].External.Models[0].ServiceTiers[0].ID = "overwritten"
 	*got[0].External.Models[0].Price.CacheRead = 100
 	got[0].External.Capabilities.Contexts[0] = "overwritten"
-	lookup, _ := r.lookup(name)
+	lookup, _ := r.Lookup(name)
 	if !reflect.DeepEqual(lookup.ExternalTarget, v.Targets[0]) {
 		t.Fatal("advertisement mutations changed the registry")
 	}
 	lookup.Models[0].ID = "overwritten-again"
-	models, err := r.models(context.Background(), name, false)
+	models, err := r.Models(context.Background(), name, false)
 	if err != nil || !reflect.DeepEqual(models.Models, v.Targets[0].Models) {
 		t.Fatal("lookup mutations changed the model list")
 	}
 	for _, unknown := range []string{v.Targets[0].Name, "claude", "local", proto.ExternalLauncherName("another-adapter", v.Targets[0].ID)} {
-		if _, ok := r.lookup(unknown); ok {
+		if _, ok := r.Lookup(unknown); ok {
 			t.Fatalf("resolved another source's identity %q", unknown)
 		}
 	}
@@ -701,7 +723,7 @@ func TestExternalAdapterCommandPreservesArgvAndInput(t *testing.T) {
 	binding := externalAdapterBinding(*launcher.External)
 	args := []string{"--print", "--mcp-config", `{"path":"a b","quote":"'\""}`, "", "$(touch should-not-exist)", "line one\nline two", "--"}
 	env := append(os.Environ(), "EXAMPLE_ADAPTER_MARK=literal ' value")
-	cmd, err := r.command(launcher.Name, binding, launcher.External.Models[0].ID, f.dir, args, env)
+	cmd, err := r.Command(launcher.Name, binding, launcher.External.Models[0].ID, f.dir, args, env)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -754,11 +776,11 @@ func TestExternalAdapterCommandRefusals(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd, err := r.command(tc.launcher, tc.binding, tc.model, f.dir, []string{"--print"}, nil)
+			cmd, err := r.Command(tc.launcher, tc.binding, tc.model, f.dir, []string{"--print"}, nil)
 			if cmd != nil {
 				t.Fatal("refused command was prepared")
 			}
-			externalAdapterTestCode(t, err, tc.code)
+			externalRulesTestCode(t, err, tc.code)
 		})
 	}
 	if len(f.calls(t)) != 1 {
@@ -776,19 +798,19 @@ func TestExternalAdapterCommandAvailabilityAndRevalidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newExternalAdapterFixture(t)
-			v := externalAdapterTestInventory()
+			v := externalRulesTestInventory()
 			v.Targets[0].CredentialState = tc.credential
-			f.state.Payload = externalAdapterTestJSON(t, v)
+			f.state.Payload = externalRulesTestJSON(t, v)
 			f.saveState(t)
 			r := f.load(t)
 			launcher := r.launchers(context.Background(), true)[0]
-			cmd, err := r.command(launcher.Name, externalAdapterBinding(*launcher.External), launcher.External.Models[0].ID, f.dir, nil, nil)
+			cmd, err := r.Command(launcher.Name, externalAdapterBinding(*launcher.External), launcher.External.Models[0].ID, f.dir, nil, nil)
 			if tc.code == "" {
 				if err != nil || cmd == nil {
 					t.Fatalf("trial could not be prepared: %v", err)
 				}
 			} else {
-				externalAdapterTestCode(t, err, tc.code)
+				externalRulesTestCode(t, err, tc.code)
 			}
 			if len(f.calls(t)) != 1 {
 				t.Fatal("credential state caused a shell or model probe")
@@ -799,16 +821,16 @@ func TestExternalAdapterCommandAvailabilityAndRevalidation(t *testing.T) {
 	r := f.load(t)
 	launcher := r.launchers(context.Background(), true)[0]
 	externalAdapterMust(t, os.Chmod(f.statePath, 0o602))
-	_, err := r.command(launcher.Name, externalAdapterBinding(*launcher.External), launcher.External.Models[0].ID, f.dir, nil, nil)
-	externalAdapterTestCode(t, err, "adapter_config_conflict")
+	_, err := r.Command(launcher.Name, externalAdapterBinding(*launcher.External), launcher.External.Models[0].ID, f.dir, nil, nil)
+	externalRulesTestCode(t, err, "adapter_config_conflict")
 }
 
 func TestExternalAdapterUnsupportedTargetsRemainVisible(t *testing.T) {
 	f := newExternalAdapterFixture(t)
-	v := externalAdapterTestInventory()
+	v := externalRulesTestInventory()
 	v.Targets[0].Engine = "other-engine"
 	v.Targets[0].Capabilities.Runtimes = []string{"agentsdk"}
-	f.state.Payload = externalAdapterTestJSON(t, v)
+	f.state.Payload = externalRulesTestJSON(t, v)
 	f.saveState(t)
 	r := f.load(t)
 	got := r.launchers(context.Background(), true)
@@ -816,8 +838,8 @@ func TestExternalAdapterUnsupportedTargetsRemainVisible(t *testing.T) {
 		t.Fatal("unsupported target was dropped or lacked a safe diagnostic")
 	}
 	target := *got[0].External
-	_, err := r.command(got[0].Name, externalAdapterBinding(target), target.Models[0].ID, f.dir, nil, nil)
-	externalAdapterTestCode(t, err, "adapter_runtime_unsupported")
+	_, err := r.Command(got[0].Name, externalAdapterBinding(target), target.Models[0].ID, f.dir, nil, nil)
+	externalRulesTestCode(t, err, "adapter_runtime_unsupported")
 	if len(f.calls(t)) != 1 {
 		t.Fatal("unsupported target was shell-probed")
 	}
@@ -828,13 +850,13 @@ func TestExternalAdapterRemovedTargetAndCanonicalPathReplacement(t *testing.T) {
 		f := newExternalAdapterFixture(t)
 		r := f.load(t)
 		old := r.launchers(context.Background(), true)[0]
-		f.state.Payload = externalAdapterTestJSON(t, proto.ExternalInventory{Protocol: 1, Targets: []proto.ExternalTarget{}})
+		f.state.Payload = externalRulesTestJSON(t, proto.ExternalInventory{Protocol: 1, Targets: []proto.ExternalTarget{}})
 		f.saveState(t)
 		if got := r.launchers(context.Background(), true); len(got) != 0 {
 			t.Fatal("removed target remained advertised")
 		}
-		_, err := r.command(old.Name, externalAdapterBinding(*old.External), old.External.Models[0].ID, f.dir, nil, nil)
-		externalAdapterTestCode(t, err, "adapter_target_not_found")
+		_, err := r.Command(old.Name, externalAdapterBinding(*old.External), old.External.Models[0].ID, f.dir, nil, nil)
+		externalRulesTestCode(t, err, "adapter_target_not_found")
 	})
 	t.Run("canonical script replaced with a link", func(t *testing.T) {
 		f := newExternalAdapterFixture(t)
@@ -847,10 +869,10 @@ func TestExternalAdapterRemovedTargetAndCanonicalPathReplacement(t *testing.T) {
 		if err := os.Symlink(moved, f.statePath); err != nil {
 			t.Fatal(err)
 		}
-		_, err := r.command(old.Name, externalAdapterBinding(*old.External), old.External.Models[0].ID, f.dir, nil, nil)
-		externalAdapterTestCode(t, err, "adapter_config_conflict")
-		_, err = r.models(context.Background(), old.Name, true)
-		externalAdapterTestCode(t, err, "adapter_config_conflict")
+		_, err := r.Command(old.Name, externalAdapterBinding(*old.External), old.External.Models[0].ID, f.dir, nil, nil)
+		externalRulesTestCode(t, err, "adapter_config_conflict")
+		_, err = r.Models(context.Background(), old.Name, true)
+		externalRulesTestCode(t, err, "adapter_config_conflict")
 		if len(f.calls(t)) != 1 {
 			t.Fatal("a replaced script was executed")
 		}
@@ -879,14 +901,14 @@ func TestExternalAdapterCanceledWaiterDoesNotCancelOtherReaders(t *testing.T) {
 	first := &externalAdapterObservedContext{Context: base, entered: make(chan struct{})}
 	second := &externalAdapterObservedContext{Context: context.Background(), entered: make(chan struct{})}
 	firstDone, secondDone := make(chan error, 1), make(chan error, 1)
-	name := proto.ExternalLauncherName(f.config.ID, externalAdapterTestInventory().Targets[0].ID)
-	go func() { _, err := r.models(first, name, true); firstDone <- err }()
+	name := proto.ExternalLauncherName(f.config.ID, externalRulesTestInventory().Targets[0].ID)
+	go func() { _, err := r.Models(first, name, true); firstDone <- err }()
 	c := externalAdapterAccept(t, f, l)
 	externalAdapterWait(t, first.entered)
-	go func() { _, err := r.models(second, name, true); secondDone <- err }()
+	go func() { _, err := r.Models(second, name, true); secondDone <- err }()
 	externalAdapterWait(t, second.entered)
 	cancel()
-	externalAdapterTestCode(t, externalAdapterWait(t, firstDone), "adapter_unavailable")
+	externalRulesTestCode(t, externalAdapterWait(t, firstDone), "adapter_unavailable")
 	_, _ = c.Write([]byte{'r'})
 	if err := externalAdapterWait(t, secondDone); err != nil {
 		t.Fatalf("canceling a joined waiter canceled the shared inventory: %v", err)
@@ -904,9 +926,9 @@ func TestExternalAdapterColdFailureBackoffAndRecovery(t *testing.T) {
 	var clock atomic.Int64
 	clock.Store(time.Now().UnixNano())
 	r.now = func() time.Time { return time.Unix(0, clock.Load()) }
-	name := proto.ExternalLauncherName(f.config.ID, externalAdapterTestInventory().Targets[0].ID)
-	_, err := r.models(context.Background(), name, true)
-	externalAdapterTestCode(t, err, "adapter_unavailable")
+	name := proto.ExternalLauncherName(f.config.ID, externalRulesTestInventory().Targets[0].ID)
+	_, err := r.Models(context.Background(), name, true)
+	externalRulesTestCode(t, err, "adapter_unavailable")
 	for range 12 {
 		if len(r.launchers(context.Background(), false)) != 0 {
 			t.Fatal("cold failure invented an advertisement")

@@ -1,4 +1,4 @@
-package node
+package localext
 
 import (
 	"bytes"
@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -28,8 +29,6 @@ import (
 // file is reached through an os.Root on its folder, so a symbolic link out of the folder is refused, and a target file
 // that is itself a link is refused too. A file someone edited by hand since the last write is kept as a backup before
 // it is replaced; the history file's managed region is replaced and everything outside it is kept byte for byte.
-
-func init() { nodeRPC(assistantwire.MethodViewMaterialize, (*Node).viewMaterialize) }
 
 // viewTargetsFile is the name of the node's view target configuration in its data folder.
 const viewTargetsFile = "view-targets.json"
@@ -68,9 +67,9 @@ type viewTargetsConfig struct {
 	ViewTargets map[string]viewTarget `json:"view_targets"`
 }
 
-// viewTargets reads this computer's view targets. A missing file is no targets: every slug is refused.
-func (n *Node) viewTargets() (map[string]viewTarget, error) {
-	data, err := os.ReadFile(filepath.Join(n.dir, viewTargetsFile))
+// readViewTargets reads this computer's view targets. A missing file is no targets: every slug is refused.
+func readViewTargets(dir string) (map[string]viewTarget, error) {
+	data, err := os.ReadFile(filepath.Join(dir, viewTargetsFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -86,9 +85,11 @@ func (n *Node) viewTargets() (map[string]viewTarget, error) {
 
 func viewError(code, msg string) error { return &rpc.Error{Code: code, Message: msg} }
 
-func (n *Node) viewMaterialize(ctx context.Context, req assistantwire.ViewMaterializeRequest) (assistantwire.ViewMaterializeResponse, error) {
+// MaterializeView writes req's rendering to the files the configuration in dir, the node's data folder, lists for its
+// slug. A slug that is not listed there is refused.
+func MaterializeView(ctx context.Context, dir string, req assistantwire.ViewMaterializeRequest) (assistantwire.ViewMaterializeResponse, error) {
 	res := assistantwire.ViewMaterializeResponse{TargetSlug: req.TargetSlug, Rev: req.Rev}
-	targets, err := n.viewTargets()
+	targets, err := readViewTargets(dir)
 	if err != nil {
 		return res, err
 	}
@@ -373,7 +374,7 @@ func spliceManagedHistory(old []byte, exists bool, md string) []byte {
 // nothing to commit or no repository; on an error, the step that failed.
 func viewGitCommit(ctx context.Context, files []string, slug string, rev int64, reason string) (string, assistantwire.ViewGitFailure, error) {
 	dir := filepath.Dir(files[0])
-	top, err := git(ctx, dir, "rev-parse", "--show-toplevel")
+	top, err := localws.Git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", "", nil // not in a work tree: nothing to commit
 	}
@@ -393,11 +394,11 @@ func viewGitCommit(ctx context.Context, files []string, slug string, rev int64, 
 		return "", "", nil
 	}
 	args := append([]string{"add", "--"}, rels...)
-	if _, err := git(ctx, top, args...); err != nil {
+	if _, err := localws.Git(ctx, top, args...); err != nil {
 		return "", assistantwire.ViewGitStageFailed, err
 	}
 	args = append([]string{"diff", "--cached", "--quiet", "--"}, rels...)
-	if _, err := git(ctx, top, args...); err == nil {
+	if _, err := localws.Git(ctx, top, args...); err == nil {
 		return "", "", nil // staged the same as HEAD: no change to commit
 	}
 	msg := fmt.Sprintf("chore(view): sync %s rev %d", viewOneLine(slug, 80), rev)
@@ -405,10 +406,10 @@ func viewGitCommit(ctx context.Context, files []string, slug string, rev int64, 
 		msg += " (" + r + ")"
 	}
 	args = append([]string{"commit", "--only", "-m", msg, "--"}, rels...)
-	if _, err := git(ctx, top, args...); err != nil {
+	if _, err := localws.Git(ctx, top, args...); err != nil {
 		return "", assistantwire.ViewGitCommitFailed, err
 	}
-	sha, err := git(ctx, top, "rev-parse", "HEAD")
+	sha, err := localws.Git(ctx, top, "rev-parse", "HEAD")
 	if err != nil {
 		return "", assistantwire.ViewGitHeadUnread, err
 	}

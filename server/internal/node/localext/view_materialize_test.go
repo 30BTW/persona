@@ -1,10 +1,11 @@
-package node
+package localext
 
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,9 +14,11 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func viewNode(t *testing.T, targets map[string]viewTarget) *Node {
+// viewDir is a data folder whose configuration lists targets.
+func viewDir(t *testing.T, targets map[string]viewTarget) string {
 	t.Helper()
 	dir := t.TempDir()
 	data, err := json.Marshal(viewTargetsConfig{ViewTargets: targets})
@@ -25,7 +28,15 @@ func viewNode(t *testing.T, targets map[string]viewTarget) *Node {
 	if err := os.WriteFile(filepath.Join(dir, viewTargetsFile), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return &Node{dir: dir}
+	return dir
+}
+
+func viewCode(err error) string {
+	var refusal *rpc.Error
+	if errors.As(err, &refusal) {
+		return refusal.Code
+	}
+	return ""
 }
 
 func viewReq(slug string, rev int64, md string) assistantwire.ViewMaterializeRequest {
@@ -44,16 +55,15 @@ func readViewFile(t *testing.T, p string) string {
 
 func TestViewMaterializeRefusesUnlistedTargets(t *testing.T) {
 	work := t.TempDir()
-	n := viewNode(t, map[string]viewTarget{"team-rules": {ActivePath: filepath.Join(work, "RULES.md")}})
+	dir := viewDir(t, map[string]viewTarget{"team-rules": {ActivePath: filepath.Join(work, "RULES.md")}})
 	for _, slug := range []string{"other", "", "../team-rules"} {
-		_, err := n.viewMaterialize(context.Background(), viewReq(slug, 1, "x\n"))
-		if refusalCode(err) != assistantwire.CodeViewTargetNotAllowed {
+		_, err := MaterializeView(context.Background(), dir, viewReq(slug, 1, "x\n"))
+		if viewCode(err) != assistantwire.CodeViewTargetNotAllowed {
 			t.Fatalf("slug %q: want target_not_allowed, got %v", slug, err)
 		}
 	}
 	// No configuration at all: every slug is refused.
-	empty := &Node{dir: t.TempDir()}
-	if _, err := empty.viewMaterialize(context.Background(), viewReq("team-rules", 1, "x\n")); refusalCode(err) != assistantwire.CodeViewTargetNotAllowed {
+	if _, err := MaterializeView(context.Background(), t.TempDir(), viewReq("team-rules", 1, "x\n")); viewCode(err) != assistantwire.CodeViewTargetNotAllowed {
 		t.Fatalf("no config: want target_not_allowed, got %v", err)
 	}
 	if entries, _ := os.ReadDir(work); len(entries) != 0 {
@@ -63,10 +73,10 @@ func TestViewMaterializeRefusesUnlistedTargets(t *testing.T) {
 
 func TestViewMaterializeChecksDigest(t *testing.T) {
 	work := t.TempDir()
-	n := viewNode(t, map[string]viewTarget{"r": {ActivePath: filepath.Join(work, "RULES.md")}})
+	dir := viewDir(t, map[string]viewTarget{"r": {ActivePath: filepath.Join(work, "RULES.md")}})
 	req := viewReq("r", 1, "a\n")
 	req.ActiveMarkdown = "b\n"
-	if _, err := n.viewMaterialize(context.Background(), req); refusalCode(err) != assistantwire.CodeViewBadDigest {
+	if _, err := MaterializeView(context.Background(), dir, req); viewCode(err) != assistantwire.CodeViewBadDigest {
 		t.Fatalf("want bad_digest, got %v", err)
 	}
 }
@@ -86,16 +96,16 @@ func TestViewMaterializeRefusesSymlinkEscape(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(work, "out")); err != nil {
 		t.Fatal(err)
 	}
-	n := viewNode(t, map[string]viewTarget{
+	dir := viewDir(t, map[string]viewTarget{
 		"file-link": {ActivePath: filepath.Join(work, "RULES.md")},
 		"hist-link": {ActivePath: filepath.Join(work, "OK.md"), HistoryPath: filepath.Join(work, "RULES.md")},
 	})
-	if _, err := n.viewMaterialize(context.Background(), viewReq("file-link", 1, "new\n")); refusalCode(err) != assistantwire.CodeViewUnsafePath {
+	if _, err := MaterializeView(context.Background(), dir, viewReq("file-link", 1, "new\n")); viewCode(err) != assistantwire.CodeViewUnsafePath {
 		t.Fatalf("active link: want unsafe_path, got %v", err)
 	}
 	req := viewReq("hist-link", 1, "new\n")
 	req.HistoryMarkdown = "h\n"
-	if _, err := n.viewMaterialize(context.Background(), req); refusalCode(err) != assistantwire.CodeViewUnsafePath {
+	if _, err := MaterializeView(context.Background(), dir, req); viewCode(err) != assistantwire.CodeViewUnsafePath {
 		t.Fatalf("history link: want unsafe_path, got %v", err)
 	}
 	if got := readViewFile(t, secret); got != "keep\n" {
@@ -118,7 +128,7 @@ func TestViewMaterializeRefusesSymlinkEscape(t *testing.T) {
 func TestViewMaterializeIdempotentAndHandEditBackups(t *testing.T) {
 	work := t.TempDir()
 	active := filepath.Join(work, "RULES.md")
-	n := viewNode(t, map[string]viewTarget{"r": {ActivePath: active}})
+	dir := viewDir(t, map[string]viewTarget{"r": {ActivePath: active}})
 	ctx := context.Background()
 	other := filepath.Join(work, "RULES.md.manual-conflict-notes.bak") // a look-alike that is not a backup
 	unrelated := filepath.Join(work, "OTHER.md.manual-conflict-20260101T000000.000000000Z.bak")
@@ -128,7 +138,7 @@ func TestViewMaterializeIdempotentAndHandEditBackups(t *testing.T) {
 		}
 	}
 
-	res, err := n.viewMaterialize(ctx, viewReq("r", 1, "v1\n"))
+	res, err := MaterializeView(ctx, dir, viewReq("r", 1, "v1\n"))
 	if err != nil || !res.ActiveWritten || res.ManualEditOverwritten {
 		t.Fatalf("first write: %+v %v", res, err)
 	}
@@ -137,7 +147,7 @@ func TestViewMaterializeIdempotentAndHandEditBackups(t *testing.T) {
 	}
 	// The same digest again writes nothing.
 	before, _ := os.Stat(active)
-	res, err = n.viewMaterialize(ctx, viewReq("r", 1, "v1\n"))
+	res, err = MaterializeView(ctx, dir, viewReq("r", 1, "v1\n"))
 	if err != nil || res.ActiveWritten {
 		t.Fatalf("same digest: %+v %v", res, err)
 	}
@@ -145,7 +155,7 @@ func TestViewMaterializeIdempotentAndHandEditBackups(t *testing.T) {
 		t.Fatal("same digest touched the file")
 	}
 	// A new revision over the node's own write needs no backup.
-	if res, err = n.viewMaterialize(ctx, viewReq("r", 2, "v2\n")); err != nil || !res.ActiveWritten || res.ManualEditOverwritten {
+	if res, err = MaterializeView(ctx, dir, viewReq("r", 2, "v2\n")); err != nil || !res.ActiveWritten || res.ManualEditOverwritten {
 		t.Fatalf("update: %+v %v", res, err)
 	}
 
@@ -156,7 +166,7 @@ func TestViewMaterializeIdempotentAndHandEditBackups(t *testing.T) {
 		if err := os.WriteFile(active, []byte(edit), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		res, err = n.viewMaterialize(ctx, viewReq("r", int64(3+i), "v"+string(rune('3'+i))+"\n"))
+		res, err = MaterializeView(ctx, dir, viewReq("r", int64(3+i), "v"+string(rune('3'+i))+"\n"))
 		if err != nil || !res.ManualEditOverwritten || res.BackupPath == "" || strings.Contains(res.BackupPath, "/") {
 			t.Fatalf("hand edit %d: %+v %v", i, res, err)
 		}
@@ -194,8 +204,8 @@ func TestViewMaterializeExistingFileWithoutStateIsBackedUp(t *testing.T) {
 	if err := os.WriteFile(active, []byte("written before the view was managed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	n := viewNode(t, map[string]viewTarget{"r": {ActivePath: active}})
-	res, err := n.viewMaterialize(context.Background(), viewReq("r", 1, "v1\n"))
+	dir := viewDir(t, map[string]viewTarget{"r": {ActivePath: active}})
+	res, err := MaterializeView(context.Background(), dir, viewReq("r", 1, "v1\n"))
 	if err != nil || !res.ManualEditOverwritten || res.BackupPath == "" {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -204,13 +214,13 @@ func TestViewMaterializeExistingFileWithoutStateIsBackedUp(t *testing.T) {
 func TestViewMaterializeHistoryKeepsBytesOutsideRegion(t *testing.T) {
 	work := t.TempDir()
 	active, history := filepath.Join(work, "RULES.md"), filepath.Join(work, "HISTORY.md")
-	n := viewNode(t, map[string]viewTarget{"r": {ActivePath: active, HistoryPath: history}})
+	dir := viewDir(t, map[string]viewTarget{"r": {ActivePath: active, HistoryPath: history}})
 	ctx := context.Background()
 
 	// A missing history file is made with only the region.
 	req := viewReq("r", 1, "v1\n")
 	req.HistoryMarkdown = "- rev 1"
-	if res, err := n.viewMaterialize(ctx, req); err != nil || !res.HistoryWritten {
+	if res, err := MaterializeView(ctx, dir, req); err != nil || !res.HistoryWritten {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if got, want := readViewFile(t, history), viewHistoryStart+"\n- rev 1\n"+viewHistoryEnd+"\n"; got != want {
@@ -225,14 +235,14 @@ func TestViewMaterializeHistoryKeepsBytesOutsideRegion(t *testing.T) {
 	}
 	req = viewReq("r", 2, "v2\n")
 	req.HistoryMarkdown = "- rev 2\n- rev 1\n"
-	if res, err := n.viewMaterialize(ctx, req); err != nil || !res.HistoryWritten {
+	if res, err := MaterializeView(ctx, dir, req); err != nil || !res.HistoryWritten {
 		t.Fatalf("%+v %v", res, err)
 	}
 	if got, want := readViewFile(t, history), head+viewHistoryStart+"\n- rev 2\n- rev 1\n"+viewHistoryEnd+tail; got != want {
 		t.Fatalf("history %q, want %q", got, want)
 	}
 	// The same history again writes nothing.
-	if res, err := n.viewMaterialize(ctx, req); err != nil || res.HistoryWritten || res.ActiveWritten {
+	if res, err := MaterializeView(ctx, dir, req); err != nil || res.HistoryWritten || res.ActiveWritten {
 		t.Fatalf("repeat: %+v %v", res, err)
 	}
 
@@ -243,7 +253,7 @@ func TestViewMaterializeHistoryKeepsBytesOutsideRegion(t *testing.T) {
 	}
 	req = viewReq("r", 3, "v3\n")
 	req.HistoryMarkdown = "- rev 3\n"
-	if _, err := n.viewMaterialize(ctx, req); err != nil {
+	if _, err := MaterializeView(ctx, dir, req); err != nil {
 		t.Fatal(err)
 	}
 	got := readViewFile(t, history)
@@ -288,12 +298,12 @@ func TestViewMaterializeCommitsOnlyItsFiles(t *testing.T) {
 	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
 	t.Setenv("GIT_COMMITTER_NAME", "Test")
 	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
-	n := viewNode(t, map[string]viewTarget{"team-rules": {
+	dir := viewDir(t, map[string]viewTarget{"team-rules": {
 		ActivePath: filepath.Join(repo, "RULES.md"), HistoryPath: filepath.Join(repo, "HISTORY.md"), GitCommit: true}})
 	req := viewReq("team-rules", 4, "rules\n")
 	req.HistoryMarkdown = "- rev 4\n"
 	req.Reason = "expired\nrule"
-	res, err := n.viewMaterialize(context.Background(), req)
+	res, err := MaterializeView(context.Background(), dir, req)
 	if err != nil || !res.GitCommitted || res.GitError != "" {
 		t.Fatalf("%+v %v", res, err)
 	}
@@ -316,7 +326,7 @@ func TestViewMaterializeCommitsOnlyItsFiles(t *testing.T) {
 
 	// The same content again: nothing written, no commit.
 	head := viewGit(t, repo, "rev-parse", "HEAD")
-	if res, err = n.viewMaterialize(context.Background(), req); err != nil || res.GitCommitted || res.ActiveWritten {
+	if res, err = MaterializeView(context.Background(), dir, req); err != nil || res.GitCommitted || res.ActiveWritten {
 		t.Fatalf("repeat: %+v %v", res, err)
 	}
 	if viewGit(t, repo, "rev-parse", "HEAD") != head {

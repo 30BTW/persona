@@ -286,8 +286,8 @@ var movedClusters = []struct {
 	{"node", "node/launchhook", nil, nil},
 	{"node", "node/runtimeextras", nil, nil},
 	// The delivery evidence repository names and their matching (#35532) first moved into node/workspace/deliveryrepo,
-	// then merged into the neutral internal/repositorywire package; delivery_verify.go keeps the RPCs, the verifier
-	// registry and the checkout checks. The row locks the names they had in the root out of it.
+	// then merged into the neutral internal/repositorywire package; node/localext/delivery_verify.go has the
+	// verifier registry and the checkout checks. The row locks the names they had in the root out of it.
 	{"node", "repositorywire", nil, []string{"normalizeDeliveryRepository", "validDeliveryHost",
 		"deliveryRepoRef", "splitDeliveryRepository", "requestDeliveryRepo", "deliveryOriginMatches"}},
 	{"assistant", "chatsearch", []string{"search_text"}, nil},

@@ -4,15 +4,14 @@
 // program validation, and the memory card/merge/dream pure cores. It absorbs
 // the former one-off node/mcpcatalog and node/memoryselect micro-packages and
 // the clearest-boundary pure/read-only logic that used to live as flat files in
-// the node root.
+// the node root. It also owns the machine-local registrations read once at
+// startup (launcher adapters, repository adapters, delivery verifiers) with
+// the processes they run, and writes managed rulebook views.
 //
 // The package is a flat coarse domain: its functions and value types are plain
-// logic over injected paths, readers and wire contracts. The *Node-coupled
-// process, lock, RPC and host-IO orchestration stays in the node root, which
-// calls this package through its exported API and keeps thin lowercase
-// wrappers so existing callers and white-box tests behave exactly as before.
-// This is a pure move: wire structs, validation rules and behavior are
-// unchanged.
+// logic over injected paths, readers and wire contracts. RPC registration,
+// admission and the path guard stay in the node root, which calls this
+// package through its exported API.
 //
 //persona:layer library
 package localext

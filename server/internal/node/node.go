@@ -240,11 +240,11 @@ type Node struct {
 	// managed: launchers kept by the hub (machineops.ManagedLaunchers)
 	managed machineops.ManagedLaunchers
 	// external is registered only by this node's trusted local configuration.
-	external *externalAdapterRegistry
+	external *localext.ExternalAdapters
 	// repoAdapters holds the machine-local repository registrations read at startup.
-	repoAdapters *repoAdapterRegistry
+	repoAdapters *localext.RepoAdapters
 	// deliveryVerifiers holds optional fixed gate-status commands read from the node-local trusted config.
-	deliveryVerifiers *deliveryVerifierRegistry
+	deliveryVerifiers *localext.DeliveryVerifiers
 	// externalStarts contains cancelable initialization only, never the lifetime of an established conversation.
 	externalStarts externalStarts
 	// startOps tracks in-flight and completed op_ids for new-Agent starts (start_op.go, #10674).
@@ -735,13 +735,13 @@ func New(version string, args ...any) (*Node, error) {
 	// conversation started before the manager answers does not start without it.
 	n.seedWriteBoundaryPolicy()
 	n.loadWriteBoundaryStarts() // and the conversations it started protected (write_boundary_starts.go)
-	if n.external, err = loadExternalAdapterRegistry(); err != nil {
+	if n.external, err = localext.LoadExternalAdapters(); err != nil {
 		n.logger.Printf("external adapter: configuration unavailable")
 	}
-	if n.repoAdapters, err = loadRepoAdapterRegistry(dir); err != nil {
+	if n.repoAdapters, err = localext.LoadRepoAdapters(dir); err != nil {
 		n.logger.Printf("repository adapter configuration rejected: %v", err)
 	}
-	if n.deliveryVerifiers, err = loadDeliveryVerifierRegistryFromEnv(); err != nil {
+	if n.deliveryVerifiers, err = localext.LoadDeliveryVerifiers(); err != nil {
 		n.logger.Printf("delivery verifier configuration rejected: %v", err)
 	}
 	if n.uid, err = filelocal.LoadMachineUID(dir); err != nil {

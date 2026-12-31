@@ -88,7 +88,7 @@ type externalHosting struct {
 }
 
 func (n *Node) hostExternal(ctx context.Context, runner *nodeassistant.Runner, id, launcher string) (*externalHosting, error) {
-	target, ok := n.external.lookup(launcher)
+	target, ok := n.external.Lookup(launcher)
 	if !ok {
 		return nil, nodeassistant.ExternalRefusal(ctx, "adapter_unavailable")
 	}

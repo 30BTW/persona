@@ -9,8 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/workspace/gitops"
 	"github.com/nwverse/persona/server/internal/repositorywire"
+	"github.com/nwverse/persona/server/internal/testhome"
 )
 
 const (
@@ -26,7 +28,7 @@ const (
 
 // Pure PR adapter parsing, error mapping, GitHub fallback and write-host protection live in
 // server/internal/node/workspace/gitops/gitpr_adapter_test.go. This test verifies the live *Node
-// trusted repoAdapterRegistry subprocess wiring through handleMethod(git.pr / git.pr_create / git.pr_merge).
+// trusted repository adapter subprocess wiring through handleMethod(git.pr / git.pr_create / git.pr_merge).
 func TestGitPRLocalAdapterNodeRegistryIntegration(t *testing.T) {
 	f := newPullFixture(t)
 	runPullGit(t, f.local, "switch", "-q", "-c", gitPRAdapterBranch)
@@ -75,7 +77,7 @@ func TestGitPRLocalAdapterNodeRegistryIntegration(t *testing.T) {
 
 func gitPRAdapterFixture(t *testing.T, n *Node, capabilities []repositorywire.AdapterCapability, detail string) func() []repositorywire.AdapterCommandRequest {
 	t.Helper()
-	home := repoAdapterTestHome(t)
+	home := resolved(t, testhome.ShortTempDir(t)) // only its owner can write to it, as a registration's path must be
 	program := filepath.Join(home, "adapter")
 	script := `#!/bin/sh
 IFS= read -r request
@@ -102,11 +104,19 @@ esac
 	if err := os.WriteFile(program, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	entry := repoAdapterTestEntry(program)
-	entry.Capabilities = capabilities
-	writeRepoAdapterTestFile(t, filepath.Join(home, repoAdapterConfigFile), repoAdapterConfig{Version: 1, Adapters: []repoAdapterEntry{entry}}, 0o600)
-	var err error
-	n.repoAdapters, err = loadRepoAdapterRegistry(home)
+	registration, err := json.Marshal(map[string]any{"version": 1, "adapters": []map[string]any{{
+		"id": "acme-code", "name": "Acme Code", "hosts": []string{"code.example.com"}, "command": []string{program},
+		"capabilities": capabilities, "link_kinds": []repositorywire.LinkLabel{{Kind: "pull_request", Label: "MR"}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(home, "repo-adapters.json")
+	if err := os.WriteFile(config, registration, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PERSONA_REPO_ADAPTER_CONFIG", config)
+	n.repoAdapters, err = localext.LoadRepoAdapters(home)
 	if err != nil {
 		t.Fatal(err)
 	}

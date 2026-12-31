@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -99,7 +100,7 @@ func TestExternalMergeModelLookupPreservesBindingAndPolicy(t *testing.T) {
 			t.Fatal("an unpinned execution fingerprint lost its external revision")
 		}
 	}
-	if _, ok := f.n.external.lookup(launcher); ok {
+	if _, ok := f.n.external.Lookup(launcher); ok {
 		t.Fatal("reading manager execution metadata unexpectedly loaded an adapter inventory")
 	}
 }
@@ -286,7 +287,7 @@ func TestExternalMergeBusyRoleChangeRefusesWithoutDelivery(t *testing.T) {
 			binding.Revision = "sha256:" + strings.Repeat("2", 64)
 			execution.External = &binding
 			update(binding.Revision)
-			f.n.external.launchers(t.Context(), true)
+			_, _ = f.n.external.Launchers(t.Context(), true)
 			p.HoldTurn()
 			// Mark compaction completed so the revised policy takes effect on this frozen conversation.
 			f.n.contextCompacted(p.ID())
@@ -318,7 +319,7 @@ func TestExternalMergePolicyChangeUsesCurrentRevision(t *testing.T) {
 			binding.Revision = "sha256:" + strings.Repeat("2", 64)
 			execution.External, execution.SupervisionInstructions = &binding, policy
 			update(binding.Revision)
-			f.n.external.launchers(t.Context(), true)
+			_, _ = f.n.external.Launchers(t.Context(), true)
 			// Mark compaction completed so the revised policy takes effect on this frozen conversation.
 			f.n.contextCompacted(id)
 			if _, err := nodeCall(t, f.n, "session.send", externalMergeParams(launcher, execution, "continue under the current policy")); err != nil {
@@ -397,7 +398,7 @@ func TestExternalMergeRequiredRestartUsesCurrentRevision(t *testing.T) {
 			binding.Revision = "sha256:" + strings.Repeat("2", 64)
 			execution.External = &binding
 			update(binding.Revision)
-			f.n.external.launchers(t.Context(), true)
+			_, _ = f.n.external.Launchers(t.Context(), true)
 			params := externalMergeParams(launcher, execution, "continue with current connection settings")
 			switch reason {
 			case "compaction_refresh":
@@ -447,7 +448,7 @@ func TestExternalMergeCatalogRevisionKeepsActualProcess(t *testing.T) {
 	g := &cliFixture{n: next, fh: withFakeHub(t, next), dir: f.dir}
 	externalMergeModelReply(g, launcher, execution)
 	var err error
-	next.external, err = loadExternalAdapterRegistry()
+	next.external, err = localext.LoadExternalAdapters()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +462,7 @@ func TestExternalMergeCatalogRevisionKeepsActualProcess(t *testing.T) {
 		!current.SupervisionResolved || current.SupervisionInstructions != execution.SupervisionInstructions {
 		t.Fatal("resident reconnect did not retrieve current trusted authority and role policy")
 	}
-	if _, warm := next.external.lookup(launcher); warm {
+	if _, warm := next.external.Lookup(launcher); warm {
 		t.Fatal("resident fixture prewarmed the new connection's registry")
 	}
 	if _, err := nodeCall(t, next, "session.send", externalMergeParams(resolved, current, "after resident reconnect")); err != nil {

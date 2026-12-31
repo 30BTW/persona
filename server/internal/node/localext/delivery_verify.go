@@ -1,4 +1,4 @@
-package node
+package localext
 
 import (
 	"bytes"
@@ -11,9 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/localpath"
-	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -44,7 +43,8 @@ func acquireDeliveryVerifySlot(ctx context.Context) error {
 
 func releaseDeliveryVerifySlot() { <-deliveryVerifySlots }
 
-type deliveryVerifierRegistry struct {
+// DeliveryVerifiers is the fixed gate-status commands of this computer, by repository. A nil one has none.
+type DeliveryVerifiers struct {
 	dir       string
 	verifiers []deliveryVerifier
 }
@@ -66,7 +66,8 @@ type deliveryVerifierEntry struct {
 	TimeoutSeconds int      `json:"timeout_seconds"`
 }
 
-func loadDeliveryVerifierRegistryFromEnv() (*deliveryVerifierRegistry, error) {
+// LoadDeliveryVerifiers reads the registry named by the startup environment; without one it is nil.
+func LoadDeliveryVerifiers() (*DeliveryVerifiers, error) {
 	path := strings.TrimSpace(os.Getenv(deliveryVerifierConfigEnv))
 	if path == "" {
 		return nil, nil
@@ -74,7 +75,7 @@ func loadDeliveryVerifierRegistryFromEnv() (*deliveryVerifierRegistry, error) {
 	return loadDeliveryVerifierRegistry(path)
 }
 
-func loadDeliveryVerifierRegistry(path string) (*deliveryVerifierRegistry, error) {
+func loadDeliveryVerifierRegistry(path string) (*DeliveryVerifiers, error) {
 	if !externalAdapterPlatformSupported() {
 		return nil, errors.New("trusted delivery verifier configuration is unavailable on this platform")
 	}
@@ -83,13 +84,13 @@ func loadDeliveryVerifierRegistry(path string) (*deliveryVerifierRegistry, error
 		return nil, err
 	}
 	var config deliveryVerifierConfig
-	if err := localext.DecodeExternalAdapterJSON(data, &config); err != nil || config.Version != 1 {
+	if err := DecodeExternalAdapterJSON(data, &config); err != nil || config.Version != 1 {
 		return nil, errors.New("delivery verifier configuration must be version 1")
 	}
 	if len(config.Verifiers) == 0 {
 		return nil, nil
 	}
-	reg := &deliveryVerifierRegistry{dir: filepath.Dir(canonical)}
+	reg := &DeliveryVerifiers{dir: filepath.Dir(canonical)}
 	for i, entry := range config.Verifiers {
 		repository := repositorywire.Normalize(entry.Repository)
 		if repository == "" {
@@ -116,7 +117,7 @@ func loadDeliveryVerifierRegistry(path string) (*deliveryVerifierRegistry, error
 	return reg, nil
 }
 
-func (r *deliveryVerifierRegistry) match(repository, repositoryURL string) *deliveryVerifier {
+func (r *DeliveryVerifiers) match(repository, repositoryURL string) *deliveryVerifier {
 	if r == nil {
 		return nil
 	}
@@ -130,12 +131,8 @@ func (r *deliveryVerifierRegistry) match(repository, repositoryURL string) *deli
 	return nil
 }
 
-func init() {
-	nodeRPC(repositorywire.MethodDeliveryGateStatus, (*Node).deliveryGateStatus)
-	nodeRPC(repositorywire.MethodDeliveryCommitExists, (*Node).deliveryCommitExists)
-}
-
-func (n *Node) deliveryGateStatus(ctx context.Context, p repositorywire.DeliveryEvidenceParams) (repositorywire.DeliveryGateStatusResult, error) {
+// GateStatus runs the one verifier registered for the claimed repository and returns its observation.
+func (r *DeliveryVerifiers) GateStatus(ctx context.Context, p repositorywire.DeliveryEvidenceParams) (repositorywire.DeliveryGateStatusResult, error) {
 	sha := strings.ToLower(strings.TrimSpace(string(p.Commit)))
 	if !sessionexec.FullSHA(sha) {
 		return repositorywire.DeliveryGateStatusResult{}, &rpc.Error{Code: "invalid_params", Message: "commit must be a full 40-character SHA-1"}
@@ -144,12 +141,12 @@ func (n *Node) deliveryGateStatus(ctx context.Context, p repositorywire.Delivery
 		return repositorywire.DeliveryGateStatusResult{}, &rpc.Error{Code: "busy", Message: err.Error()}
 	}
 	defer releaseDeliveryVerifySlot()
-	verifier := n.deliveryVerifiers.match(p.Repository, p.RepositoryURL)
+	verifier := r.match(p.Repository, p.RepositoryURL)
 	if verifier == nil {
 		return repositorywire.DeliveryGateStatusResult{}, &rpc.Error{Code: repositorywire.DeliveryGateNotConfigured, Message: "no delivery gate verifier is configured for this repository"}
 	}
 	repo := repositorywire.Requested(p.Repository, p.RepositoryURL)
-	return verifier.run(ctx, n.deliveryVerifiers.dir, repo.Path(), sha)
+	return verifier.run(ctx, r.dir, repo.Path(), sha)
 }
 
 func (v *deliveryVerifier) run(parent context.Context, dir, repository, sha string) (repositorywire.DeliveryGateStatusResult, error) {
@@ -197,7 +194,7 @@ func (v *deliveryVerifier) run(parent context.Context, dir, repository, sha stri
 		Output  string                           `json:"output"`
 		URL     string                           `json:"url"`
 	}
-	if localext.DecodeExternalAdapterJSON(stdout.data, &answer) != nil || !answer.State.Valid() {
+	if DecodeExternalAdapterJSON(stdout.data, &answer) != nil || !answer.State.Valid() {
 		return out, errors.New("delivery gate verifier returned an invalid response")
 	}
 	out.State = answer.State
@@ -208,7 +205,13 @@ func (v *deliveryVerifier) run(parent context.Context, dir, repository, sha stri
 	return out, nil
 }
 
-func (n *Node) deliveryCommitExists(ctx context.Context, p repositorywire.DeliveryEvidenceParams) (repositorywire.DeliveryCommitExistsResult, error) {
+// CheckoutResolver is the computer's path guard for a task checkout: the real path, or the refusal the manager's
+// delivery report shows.
+type CheckoutResolver func(path string) (string, error)
+
+// DeliveryCommitExists reads whether the claimed commit is in the task checkout. It only reads: the checkout is reached
+// through resolve, and a relative path or another repository's checkout is refused.
+func DeliveryCommitExists(ctx context.Context, home string, resolve CheckoutResolver, p repositorywire.DeliveryEvidenceParams) (repositorywire.DeliveryCommitExistsResult, error) {
 	var out repositorywire.DeliveryCommitExistsResult
 	sha := strings.ToLower(strings.TrimSpace(string(p.Commit)))
 	if !sessionexec.SHAPrefix(sha) {
@@ -218,11 +221,11 @@ func (n *Node) deliveryCommitExists(ctx context.Context, p repositorywire.Delive
 		return out, &rpc.Error{Code: "busy", Message: err.Error()}
 	}
 	defer releaseDeliveryVerifySlot()
-	root, err := n.deliveryCheckoutRoot(ctx, p.Cwd)
+	root, err := deliveryCheckoutRoot(ctx, home, resolve, p.Cwd)
 	if err != nil {
 		return out, err
 	}
-	if origin, err := git(ctx, root, "config", "--get", "remote.origin.url"); err == nil {
+	if origin, err := localws.Git(ctx, root, "config", "--get", "remote.origin.url"); err == nil {
 		canonical := workspace.CanonicalGitOrigin(strings.TrimSpace(origin), root)
 		if !strings.HasPrefix(canonical, "file:") {
 			out.Origin = canonical
@@ -232,17 +235,17 @@ func (n *Node) deliveryCommitExists(ctx context.Context, p repositorywire.Delive
 			return out, &rpc.Error{Code: "repository_mismatch", Message: "the task checkout belongs to a different repository"}
 		}
 	}
-	if _, err := git(ctx, root, "cat-file", "-e", sha+"^{commit}"); err != nil {
+	if _, err := localws.Git(ctx, root, "cat-file", "-e", sha+"^{commit}"); err != nil {
 		if sessionexec.GitMissingObject(err) {
 			return out, nil
 		}
 		return out, errors.New("the commit could not be read from the task checkout")
 	}
 	out.Exists = true
-	if full, err := git(ctx, root, "rev-parse", sha+"^{commit}"); err == nil {
+	if full, err := localws.Git(ctx, root, "rev-parse", sha+"^{commit}"); err == nil {
 		out.FullSHA = repositorywire.CommitOID(strings.TrimSpace(full))
 	}
-	if head, err := git(ctx, root, "rev-parse", "HEAD"); err == nil {
+	if head, err := localws.Git(ctx, root, "rev-parse", "HEAD"); err == nil {
 		out.HeadSHA = repositorywire.CommitOID(strings.TrimSpace(head))
 	}
 	return out, nil
@@ -250,33 +253,23 @@ func (n *Node) deliveryCommitExists(ctx context.Context, p repositorywire.Delive
 
 // deliveryCheckoutRoot is the repository root of the task checkout at cwd. Each way it refuses the checkout is an
 // *rpc.Error with a code and a sentence of its own, so the manager's delivery report can say which it was.
-func (n *Node) deliveryCheckoutRoot(ctx context.Context, cwd string) (string, error) {
+func deliveryCheckoutRoot(ctx context.Context, home string, resolve CheckoutResolver, cwd string) (string, error) {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "~" {
-		cwd = n.home
+		cwd = home
 	} else if strings.HasPrefix(cwd, "~/") {
-		cwd = filepath.Join(n.home, strings.TrimPrefix(cwd, "~/"))
+		cwd = filepath.Join(home, strings.TrimPrefix(cwd, "~/"))
 	}
 	if !filepath.IsAbs(cwd) {
 		return "", &rpc.Error{Code: repositorywire.DeliveryCheckoutNotAbsolute, Message: "the task checkout path is not absolute"}
 	}
-	dir, err := n.realPath(filepath.Clean(cwd))
+	dir, err := resolve(filepath.Clean(cwd))
 	if err != nil {
-		return "", sessionexec.DeliveryCheckoutRefusal(err, localpath.ErrOffLimits, errICloud)
+		return "", err
 	}
-	if err := n.offLimitsResolved(dir); err != nil {
-		return "", sessionexec.DeliveryCheckoutRefusal(err, localpath.ErrOffLimits, errICloud)
-	}
-	rootText, err := git(ctx, dir, "rev-parse", "--show-toplevel")
+	rootText, err := localws.Git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", &rpc.Error{Code: proto.CodeNotGit, Message: "the task checkout is not a readable Git repository"}
 	}
-	root, err := n.realPath(strings.TrimSpace(rootText))
-	if err != nil {
-		return "", sessionexec.DeliveryCheckoutRefusal(err, localpath.ErrOffLimits, errICloud)
-	}
-	if err := n.offLimitsResolved(root); err != nil {
-		return "", sessionexec.DeliveryCheckoutRefusal(err, localpath.ErrOffLimits, errICloud)
-	}
-	return root, nil
+	return resolve(strings.TrimSpace(rootText))
 }
