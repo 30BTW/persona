@@ -1089,6 +1089,7 @@ go server/internal/node/agentexec/termhost/orca core
 go server/internal/node/agentexec/termhost/orcahost core
 go server/internal/node/agentexec/termhost/orcahost/orcaisotest core
 go server/internal/node/agentexec/termhost/orcahost/orcawire core
+go server/internal/node/agentexec/termhost/xtermkeys core
 go server/internal/node/agentexec/terminaldetectors core
 go server/internal/node/agentexec/usageledger core
 go server/internal/node/agentexec/usagequota core
