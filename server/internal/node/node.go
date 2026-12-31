@@ -152,8 +152,9 @@ type Node struct {
 	bundleOS            string
 	launchBundleUpdate  func(context.Context, string, string) error
 
-	// dataDirs is the cached folded data-folder list owned by machineops.
-	dataDirs machineops.DataDirs
+	// dataDirs and workRoots are the cached folder lists owned by machineops.
+	dataDirs  machineops.DataDirs
+	workRoots machineops.WorkRoots
 
 	// decided: calls another PermissionRequest hook answered (hookdecided.go).
 	decided hooks.Authorizer
@@ -670,10 +671,6 @@ func New(version string, args ...any) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
-	workDir, workConfigured, err := identity.WorkDirForState(home, dir)
-	if err != nil {
-		return nil, err
-	}
 	exe, bin, err := selfProgram(home, dir) // after PrepareHome: its alias is one of bin's spellings (selfprogram.go)
 	if err != nil {
 		return nil, err
@@ -724,8 +721,15 @@ func New(version string, args ...any) (*Node, error) {
 		}
 	}
 	n.sessionScope = scope
-	if workConfigured && n.offLimitsResolved(workDir) != nil {
-		return nil, identity.ErrWorkDirInvalid
+	if wd, werr := n.workRoots.Dir(home, dir); werr != nil {
+		return nil, werr
+	} else if wd != "" {
+		if n.offLimitsResolved(wd) != nil {
+			return nil, identity.ErrWorkDirInvalid
+		}
+		if legTW, legRepos := n.workRoots.LegacyControls(home, dir); legTW || legRepos {
+			n.logger.Printf("PERSONA_WORK_DIR set, keeping existing non-empty control dir(s) under %s (task-workspaces=%v repos=%v)", dir, legTW, legRepos)
+		}
 	}
 	n.bindUpdateService()
 	n.codices.index.logf = n.logf

@@ -616,7 +616,17 @@ func osSandboxCommandTouchesProtected(line, cwd string, stateDirs ...string) boo
 		}
 	}
 	home, _ := os.UserHomeDir()
-	if wd, configured, err := identity.ResolveWorkDir(home); err != nil {
+	effState := ""
+	for _, d := range stateDirs {
+		if d != "" {
+			effState = d
+			break
+		}
+	}
+	if effState == "" {
+		effState = identity.DataDir(home)
+	}
+	if wd, configured, err := identity.WorkDirForState(home, effState); err != nil {
 		return true
 	} else if configured && !slices.Contains(stateDirs, wd) {
 		stateDirs = append(stateDirs, wd)

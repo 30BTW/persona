@@ -80,8 +80,11 @@ func NewInboxGateVerdict(clean, allCallsReadOnlyAllowed bool, calls []InboxGateC
 // NewInboxBashHost options, keeping the library's exported-record ratchet at zero.
 type InboxBashHost struct {
 	// home is n.home; dir is n.dir (the Persona state directory).
-	home string
-	dir  string
+	home         string
+	dir          string
+	stateDirs    []string
+	stateDirsSet bool
+	workDirErr   error
 
 	// realPath is (*Node).realPath: symlink resolution with off-limits/loop sentinels.
 	realPath func(p string) (string, error)
@@ -128,6 +131,34 @@ func WithInboxHome(v string) InboxBashHostOption {
 // WithInboxDir binds the Node working/state directory (n.dir).
 func WithInboxDir(v string) InboxBashHostOption {
 	return func(h *InboxBashHost) { h.dir = v }
+}
+
+// WithInboxStateDirs binds the Node's cached state + work directory list and
+// any PERSONA_WORK_DIR validation error so hot paths never re-resolve env.
+func WithInboxStateDirs(dirs []string, workDirErr error) InboxBashHostOption {
+	return func(h *InboxBashHost) {
+		h.stateDirs = dirs
+		h.stateDirsSet = true
+		h.workDirErr = workDirErr
+	}
+}
+
+func (h InboxBashHost) effectiveStateDirs() ([]string, bool) {
+	if h.stateDirsSet {
+		return h.stateDirs, h.workDirErr == nil
+	}
+	dataDir := identity.DataDir(h.home)
+	effState := h.dir
+	if effState == "" {
+		effState = dataDir
+	}
+	stateDirs := []string{h.dir, dataDir}
+	if wd, configured, err := identity.WorkDirForState(h.home, effState); err != nil {
+		return nil, false
+	} else if configured {
+		stateDirs = append(stateDirs, wd)
+	}
+	return stateDirs, true
 }
 
 // WithInboxRealPath binds symlink resolution with off-limits/loop sentinels.
@@ -1602,11 +1633,9 @@ func (b *inboxBash) inboxReadOnlyPathAllowed(arg, baseCwd string, recursive bool
 		uncleanedList = append(uncleanedList, b.h.joinUncleaned(baseCwd, expanded))
 	}
 
-	stateDirs := []string{b.h.dir, identity.DataDir(b.h.home)}
-	if wd, configured, err := identity.ResolveWorkDir(b.h.home); err != nil {
+	stateDirs, ok := b.h.effectiveStateDirs()
+	if !ok {
 		return false
-	} else if configured {
-		stateDirs = append(stateDirs, wd)
 	}
 	for _, uncleaned := range uncleanedList {
 		clean := filepath.Clean(uncleaned)
@@ -1661,11 +1690,9 @@ func (b *inboxBash) inboxReadOnlyContentSearchPathAllowed(arg, baseCwd string, r
 		}
 		uncleanedList = append(uncleanedList, b.h.joinUncleaned(baseCwd, expanded))
 	}
-	stateDirs := []string{b.h.dir, identity.DataDir(b.h.home)}
-	if wd, configured, err := identity.ResolveWorkDir(b.h.home); err != nil {
+	stateDirs, ok := b.h.effectiveStateDirs()
+	if !ok {
 		return false
-	} else if configured {
-		stateDirs = append(stateDirs, wd)
 	}
 	for i, uncleaned := range uncleanedList {
 		clean := filepath.Clean(uncleaned)

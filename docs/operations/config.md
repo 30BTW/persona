@@ -861,9 +861,11 @@ lightweight state stay under `~/.persona/` (or `PERSONA_HOME`).
   work root itself, `task-workspaces/`, `repos/`, credentials, `manager.json*`, and subtree moves/deletes of the
   work root or `scratch/` root refused. Read-only dispatch and OS-sandbox checks honor the configured root and fail
   closed on invalid settings.
-- **Existing task compatibility:** Scratch workspaces, task-workspace receipts, and session indexes already
-  created under `~/.persona/` remain recognized for continuation, deletion guards, and cleanup after enabling
-  `PERSONA_WORK_DIR`.
+- **Existing task compatibility:** Existing non-empty `task-workspaces/` or `repos/` directories under the state
+  root continue to be used in place so locks and receipts stay consistent; to move them to `PERSONA_WORK_DIR`,
+  stop the node first and move the directory manually. Existing `scratch/` workspaces under `~/.persona/scratch/`
+  remain recognized per task for continuation. `GuardBackendDeletion` continues to inspect both the new and legacy
+  `task-workspaces/` locations.
 
 ## A dedicated assistant node on an existing computer
 

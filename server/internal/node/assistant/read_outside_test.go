@@ -78,6 +78,29 @@ func TestReadOutsideTheWorkspace(t *testing.T) {
 	}
 }
 
+func TestReadOutsideGuardsConfiguredWorkDir(t *testing.T) {
+	home := t.TempDir()
+	state := filepath.Join(home, ".persona")
+	workParent := t.TempDir()
+	work := filepath.Join(workParent, "persona-work")
+	cwd := filepath.Join(state, "assistant")
+	repoConfig := filepath.Join(work, "repos", "repo1.git", "config")
+	twReceipt := filepath.Join(work, "task-workspaces", "abcd", "receipt.json")
+	otherScratch := filepath.Join(work, "scratch", "todo_other", "notes.md")
+	for _, f := range []string{repoConfig, twReceipt, otherScratch} {
+		touchFile(t, f)
+	}
+	states := []string{state, work}
+	for _, target := range []string{repoConfig, twReceipt, otherScratch} {
+		if ReadOutsideAllowed("Read", target, cwd, home, states) {
+			t.Errorf("ReadOutsideAllowed allowed reading %q under configured workDir", target)
+		}
+	}
+	if !SearchCovers(workParent, home, states) {
+		t.Errorf("SearchCovers(%q) = false, want true when workDir is inside", workParent)
+	}
+}
+
 // A conversation of a space reads the main conversation's files by the same rules, but not another space's.
 func TestReadOutsideFromASpace(t *testing.T) {
 	home := t.TempDir()

@@ -1,52 +1,178 @@
 package machineops
 
 import (
+	"errors"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localpath"
 )
 
-// WorkDirs returns the folded, validated optional PERSONA_WORK_DIR root (plus
-// its resolved spelling if any) when configured and distinct from the state dir.
-// When unset, it returns (nil, nil). Invalid configurations fail closed.
-func WorkDirs(home, stateDir string) ([]string, error) {
-	if stateDir == "" {
-		stateDir = identity.DataDir(home)
-	}
-	dir, configured, err := identity.WorkDirForState(home, stateDir)
-	if err != nil {
-		return nil, err
-	}
-	if !configured || !filepath.IsAbs(dir) {
-		return nil, nil
-	}
-	dir = filepath.Clean(dir)
-	first := foldPath(dir)
-	dirs := []string{first}
-	if real := localpath.EvalExistingPrefix(dir); real != "" {
-		if folded := foldPath(real); folded != first {
-			dirs = append(dirs, folded)
-		}
-	}
-	return dirs, nil
+// WorkRoots caches this node's optional PERSONA_WORK_DIR resolution and
+// startup-pinned legacy control-directory decisions once per node, matching
+// DataDirs so path guards never hit the filesystem or re-validate on hot paths.
+type WorkRoots struct {
+	once            sync.Once
+	raw             string
+	rawSet          bool
+	dir             string
+	dirs            []string
+	stateAndWork    []string
+	err             error
+	legacyTW        bool
+	legacyRepos     bool
 }
 
-// InWorkDirs returns folded path suffixes relative to the configured work root.
-func InWorkDirs(foldedPath, home, stateDir string) []string {
-	dirs, err := WorkDirs(home, stateDir)
-	if err != nil {
-		return nil
+func (r *WorkRoots) init(home, stateDir string) {
+	r.once.Do(func() {
+		dataDir := identity.DataDir(home)
+		effState := effectiveStateDir(stateDir, dataDir)
+		base := []string{stateDir, dataDir}
+		raw, ok := identity.LookupEnv(identity.WorkDirEnv)
+		if !ok {
+			r.stateAndWork = base
+			return
+		}
+		r.rawSet = true
+		r.raw = raw
+		clean, err := identity.ValidateWorkDirPath(raw, home, effState)
+		if err != nil {
+			r.err = err
+			// Fail closed: keep any usable raw absolute spelling in r.dirs so
+			// pathguard/writeguard/read-outside guards still block paths under it,
+			// while leaving r.dir empty so scratch writability is never granted.
+			if cand := strings.TrimSpace(raw); cand != "" && filepath.IsAbs(cand) {
+				folded := foldPath(filepath.Clean(cand))
+				r.dirs = []string{folded}
+				r.stateAndWork = append(base, filepath.Clean(cand))
+			} else {
+				r.stateAndWork = base
+			}
+			return
+		}
+		r.dir = clean
+		first := foldPath(clean)
+		r.dirs = []string{first}
+		if real := localpath.EvalExistingPrefix(clean); real != "" {
+			if folded := foldPath(real); folded != first {
+				r.dirs = append(r.dirs, folded)
+			}
+		}
+		r.stateAndWork = append(base, clean)
+		r.legacyTW = DirNonEmpty(filepath.Join(effState, "task-workspaces"))
+		r.legacyRepos = DirNonEmpty(filepath.Join(effState, "repos"))
+	})
+}
+
+// DirNonEmpty reports whether path exists and either holds at least one entry
+// or cannot be read (treated as non-empty so existing state is never abandoned).
+func DirNonEmpty(path string) bool {
+	entries, err := os.ReadDir(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false
 	}
-	var rels []string
-	for _, dir := range dirs {
+	return err != nil || len(entries) > 0
+}
+
+// Dir returns the validated work root ("" when unset or invalid) and any error.
+func (r *WorkRoots) Dir(home, stateDir string) (string, error) {
+	r.init(home, stateDir)
+	return r.dir, r.err
+}
+
+// Err returns the cached validation error, if any.
+func (r *WorkRoots) Err(home, stateDir string) error {
+	r.init(home, stateDir)
+	return r.err
+}
+
+// LegacyControls reports whether task-workspaces/ or repos/ were pinned to the
+// state directory at startup because non-empty legacy directories already existed.
+func (r *WorkRoots) LegacyControls(home, stateDir string) (taskWorkspaces, repos bool) {
+	r.init(home, stateDir)
+	return r.legacyTW, r.legacyRepos
+}
+
+// Dirs returns the cached folded work directories and any validation error.
+func (r *WorkRoots) Dirs(home, stateDir string) ([]string, error) {
+	r.init(home, stateDir)
+	return r.dirs, r.err
+}
+
+// InWorkDirs returns folded path suffixes relative to the cached work root.
+// When PERSONA_WORK_DIR failed validation, failed is true for paths under the
+// configured raw absolute root so callers fail closed without returning nil.
+func (r *WorkRoots) InWorkDirs(foldedPath, home, stateDir string) (rels []string, failed bool) {
+	r.init(home, stateDir)
+	if len(r.dirs) == 0 {
+		return nil, false
+	}
+	for _, dir := range r.dirs {
 		if rel, ok := strings.CutPrefix(foldedPath, dir+"/"); ok {
 			rels = append(rels, rel)
 		}
 	}
-	return rels
+	if r.err != nil && len(rels) > 0 {
+		return rels, true
+	}
+	return rels, false
+}
+
+// IsConfiguredWorkScratch reports whether foldedPath points to <workDir>/scratch
+// or a descendant of it for a valid configured PERSONA_WORK_DIR.
+func (r *WorkRoots) IsConfiguredWorkScratch(foldedPath, home, stateDir string) bool {
+	r.init(home, stateDir)
+	if r.err != nil || r.dir == "" {
+		return false
+	}
+	for _, dir := range r.dirs {
+		if IsDataDirScratch(foldedPath, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsInConfiguredWorkDir reports whether foldedPath is equal to or inside a
+// configured PERSONA_WORK_DIR (including a failed raw absolute config).
+func (r *WorkRoots) IsInConfiguredWorkDir(foldedPath, home, stateDir string) bool {
+	r.init(home, stateDir)
+	for _, dir := range r.dirs {
+		if foldedPath == dir || strings.HasPrefix(foldedPath, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// HasProtectedWorkDescendant reports whether foldedPath is equal to, contains,
+// or targets the scratch root of a configured PERSONA_WORK_DIR.
+func (r *WorkRoots) HasProtectedWorkDescendant(foldedPath, rel string, hasRel bool, home, stateDir string, homeRelFn func(string, string) (string, bool)) bool {
+	r.init(home, stateDir)
+	for _, dir := range r.dirs {
+		if dir == foldedPath || strings.HasPrefix(dir, foldedPath+"/") || IsDataDirScratchRoot(foldedPath, dir) {
+			return true
+		}
+		if hasRel && homeRelFn != nil {
+			if drel, ok := homeRelFn(dir, home); ok {
+				if drel == rel || strings.HasPrefix(drel, rel+"/") || IsDataDirScratchRoot(rel, drel) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// StateAndWorkDirs returns the cached slice of state directories plus the
+// configured work root (or raw absolute candidate when validation failed).
+func (r *WorkRoots) StateAndWorkDirs(home, stateDir string) []string {
+	r.init(home, stateDir)
+	return r.stateAndWork
 }
 
 // WorkSecret reports whether rel (relative to a configured work root) enters
@@ -88,69 +214,6 @@ func IsDataDirScratch(p, dir string) bool {
 // IsDataDirScratchRoot reports whether p is dir/scratch itself.
 func IsDataDirScratchRoot(p, dir string) bool {
 	return p == dir+"/scratch"
-}
-
-// IsConfiguredWorkScratch reports whether foldedPath points to <workDir>/scratch
-// or a descendant of it for a valid configured PERSONA_WORK_DIR.
-func IsConfiguredWorkScratch(foldedPath, home, stateDir string) bool {
-	dirs, err := WorkDirs(home, stateDir)
-	if err != nil || len(dirs) == 0 {
-		return false
-	}
-	for _, dir := range dirs {
-		if IsDataDirScratch(foldedPath, dir) {
-			return true
-		}
-	}
-	return false
-}
-
-// IsInConfiguredWorkDir reports whether foldedPath is equal to or inside a valid
-// configured PERSONA_WORK_DIR.
-func IsInConfiguredWorkDir(foldedPath, home, stateDir string) bool {
-	dirs, err := WorkDirs(home, stateDir)
-	if err != nil || len(dirs) == 0 {
-		return false
-	}
-	for _, dir := range dirs {
-		if foldedPath == dir || strings.HasPrefix(foldedPath, dir+"/") {
-			return true
-		}
-	}
-	return false
-}
-
-// HasProtectedWorkDescendant reports whether foldedPath is equal to, contains,
-// or targets the scratch root of a valid configured PERSONA_WORK_DIR.
-func HasProtectedWorkDescendant(foldedPath, rel string, hasRel bool, home, stateDir string, homeRelFn func(string, string) (string, bool)) bool {
-	dirs, err := WorkDirs(home, stateDir)
-	if err != nil || len(dirs) == 0 {
-		return false
-	}
-	for _, dir := range dirs {
-		if dir == foldedPath || strings.HasPrefix(dir, foldedPath+"/") || IsDataDirScratchRoot(foldedPath, dir) {
-			return true
-		}
-		if hasRel && homeRelFn != nil {
-			if drel, ok := homeRelFn(dir, home); ok {
-				if drel == rel || strings.HasPrefix(drel, rel+"/") || IsDataDirScratchRoot(rel, drel) {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-// StateAndWorkDirs returns the node's state directories plus the validated
-// PERSONA_WORK_DIR when configured.
-func StateAndWorkDirs(home, stateDir string) []string {
-	dataDir := identity.DataDir(home)
-	dirs := []string{stateDir, dataDir}
-	if wd, configured, err := identity.WorkDirForState(home, effectiveStateDir(stateDir, dataDir)); err == nil && configured {
-		dirs = append(dirs, wd)
-	}
-	return dirs
 }
 
 func effectiveStateDir(stateDir, dataDir string) string {

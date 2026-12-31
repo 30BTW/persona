@@ -2,6 +2,7 @@ package machineops
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -16,15 +17,16 @@ func TestWorkDirsUnset(t *testing.T) {
 	_ = os.Unsetenv(identity.WorkDirEnv)
 	_ = os.Unsetenv("JARVIS_WORK_DIR")
 
-	dirs, err := WorkDirs(home, state)
+	var wr WorkRoots
+	dirs, err := wr.Dirs(home, state)
 	if err != nil || len(dirs) != 0 {
-		t.Fatalf("WorkDirs unset: got (%v, %v), want (nil, nil)", dirs, err)
+		t.Fatalf("Dirs unset: got (%v, %v), want (nil, nil)", dirs, err)
 	}
-	if IsConfiguredWorkScratch(foldPath(filepath.Join(home, "other", "scratch")), home, state) {
+	if wr.IsConfiguredWorkScratch(foldPath(filepath.Join(home, "other", "scratch")), home, state) {
 		t.Fatal("IsConfiguredWorkScratch must be false when unset")
 	}
-	if InWorkDirs(foldPath(filepath.Join(home, "other", "repos", "r")), home, state) != nil {
-		t.Fatal("InWorkDirs must be nil when unset")
+	if rels, failed := wr.InWorkDirs(foldPath(filepath.Join(home, "other", "repos", "r")), home, state); rels != nil || failed {
+		t.Fatalf("InWorkDirs unset: got (%v, %v), want (nil, false)", rels, failed)
 	}
 }
 
@@ -37,6 +39,7 @@ func TestWorkDirsConfiguredGuards(t *testing.T) {
 	}
 	t.Setenv(identity.WorkDirEnv, work)
 
+	var wr WorkRoots
 	// task-workspaces and repos under work root are secret; scratch is not.
 	for _, secret := range []string{
 		filepath.Join(work, "task-workspaces"),
@@ -44,7 +47,10 @@ func TestWorkDirsConfiguredGuards(t *testing.T) {
 		filepath.Join(work, "repos"),
 		filepath.Join(work, "repos", "repo1.git", "config"),
 	} {
-		rels := InWorkDirs(foldPath(secret), home, state)
+		rels, failed := wr.InWorkDirs(foldPath(secret), home, state)
+		if failed {
+			t.Fatalf("unexpected failed=true for valid workDir on %q", secret)
+		}
 		matched := false
 		for _, r := range rels {
 			if WorkSecret(r) {
@@ -60,7 +66,11 @@ func TestWorkDirsConfiguredGuards(t *testing.T) {
 		filepath.Join(work, "scratch"),
 		filepath.Join(work, "scratch", "todo_1", "notes.md"),
 	} {
-		for _, r := range InWorkDirs(foldPath(nonSecret), home, state) {
+		rels, failed := wr.InWorkDirs(foldPath(nonSecret), home, state)
+		if failed {
+			t.Fatalf("unexpected failed=true for %q", nonSecret)
+		}
+		for _, r := range rels {
 			if WorkSecret(r) {
 				t.Errorf("unexpected work secret for %q (rel=%q)", nonSecret, r)
 			}
@@ -68,10 +78,10 @@ func TestWorkDirsConfiguredGuards(t *testing.T) {
 	}
 
 	// Write-guard predicates: only <work>/scratch and descendants are scratch-writable.
-	if !IsConfiguredWorkScratch(foldPath(filepath.Join(work, "scratch")), home, state) {
+	if !wr.IsConfiguredWorkScratch(foldPath(filepath.Join(work, "scratch")), home, state) {
 		t.Error("work/scratch should satisfy IsConfiguredWorkScratch")
 	}
-	if !IsConfiguredWorkScratch(foldPath(filepath.Join(work, "scratch", "todo_1", "a.txt")), home, state) {
+	if !wr.IsConfiguredWorkScratch(foldPath(filepath.Join(work, "scratch", "todo_1", "a.txt")), home, state) {
 		t.Error("work/scratch/todo_1/a.txt should satisfy IsConfiguredWorkScratch")
 	}
 	for _, denied := range []string{
@@ -80,7 +90,7 @@ func TestWorkDirsConfiguredGuards(t *testing.T) {
 		filepath.Join(work, "repos"),
 		filepath.Join(work, "other"),
 	} {
-		if IsConfiguredWorkScratch(foldPath(denied), home, state) {
+		if wr.IsConfiguredWorkScratch(foldPath(denied), home, state) {
 			t.Errorf("%q must not satisfy IsConfiguredWorkScratch", denied)
 		}
 	}
@@ -95,16 +105,16 @@ func TestWorkDirsConfiguredGuards(t *testing.T) {
 		work,
 		filepath.Join(work, "scratch"),
 	} {
-		if !HasProtectedWorkDescendant(foldPath(protected), "", false, home, state, dummyHomeRel) {
+		if !wr.HasProtectedWorkDescendant(foldPath(protected), "", false, home, state, dummyHomeRel) {
 			t.Errorf("%q must be protected from subtree moves/deletes", protected)
 		}
 	}
-	if HasProtectedWorkDescendant(foldPath(filepath.Join(work, "scratch", "todo_1")), "", false, home, state, dummyHomeRel) {
+	if wr.HasProtectedWorkDescendant(foldPath(filepath.Join(work, "scratch", "todo_1")), "", false, home, state, dummyHomeRel) {
 		t.Error("work/scratch/todo_1 should not trigger HasProtectedWorkDescendant")
 	}
 
-	// StateAndWorkDirs appends workDir when valid.
-	sw := StateAndWorkDirs(home, state)
+	// StateAndWorkDirs appends workDir when valid and caches the slice.
+	sw := wr.StateAndWorkDirs(home, state)
 	found := false
 	for _, d := range sw {
 		if filepath.Clean(d) == filepath.Clean(work) {
@@ -119,22 +129,64 @@ func TestWorkDirsConfiguredGuards(t *testing.T) {
 func TestWorkDirsInvalidFailsClosed(t *testing.T) {
 	home := t.TempDir()
 	state := filepath.Join(home, ".persona")
-	bad := "relative/work"
-	t.Setenv(identity.WorkDirEnv, bad)
-	if _, err := WorkDirs(home, state); err == nil {
+
+	// Relative path: error cached, no scratch writability granted.
+	t.Setenv(identity.WorkDirEnv, "relative/work")
+	var wrRel WorkRoots
+	if _, err := wrRel.Dirs(home, state); err == nil {
 		t.Fatal("expected error for relative PERSONA_WORK_DIR")
 	}
-	if IsConfiguredWorkScratch(foldPath(filepath.Join(home, "scratch")), home, state) {
+	if wrRel.IsConfiguredWorkScratch(foldPath(filepath.Join(home, "scratch")), home, state) {
 		t.Fatal("invalid PERSONA_WORK_DIR must not grant scratch writability")
 	}
-	if runtime.GOOS != "windows" {
-		realDir := filepath.Join(t.TempDir(), "real")
-		_ = os.MkdirAll(realDir, 0o700)
+
+	// Invalid absolute path (inside state or linked): InWorkDirs fails closed for paths under raw value.
+	badAbs := filepath.Join(state, "nested-work")
+	t.Setenv(identity.WorkDirEnv, badAbs)
+	var wrAbs WorkRoots
+	if _, err := wrAbs.Dir(home, state); err == nil {
+		t.Fatal("expected error for state-overlapping PERSONA_WORK_DIR")
+	}
+	target := foldPath(filepath.Join(badAbs, "repos", "r1.git", "config"))
+	if _, failed := wrAbs.InWorkDirs(target, home, state); !failed {
+		t.Fatalf("InWorkDirs must fail closed (failed=true) for path under invalid raw absolute PERSONA_WORK_DIR")
+	}
+	if wrAbs.IsConfiguredWorkScratch(foldPath(filepath.Join(badAbs, "scratch", "t1")), home, state) {
+		t.Fatal("invalid absolute PERSONA_WORK_DIR must never grant scratch writability")
+	}
+	if !wrAbs.IsInConfiguredWorkDir(target, home, state) {
+		t.Fatal("IsInConfiguredWorkDir must stay true for paths under failed raw absolute PERSONA_WORK_DIR")
+	}
+
+	// Symlink / NTFS junction fails closed.
+	realDir := filepath.Join(t.TempDir(), "real")
+	if err := os.MkdirAll(realDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		junction := filepath.Join(t.TempDir(), "junction")
+		if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, realDir).CombinedOutput(); err != nil {
+			t.Fatalf("mklink /J failed: %v: %s", err, out)
+		}
+		t.Cleanup(func() { _ = os.Remove(junction) })
+		t.Setenv(identity.WorkDirEnv, junction)
+		var wrJunc WorkRoots
+		if _, err := wrJunc.Dirs(home, state); err == nil {
+			t.Fatal("expected error for NTFS junction PERSONA_WORK_DIR")
+		}
+		if _, failed := wrJunc.InWorkDirs(foldPath(filepath.Join(junction, "repos", "r")), home, state); !failed {
+			t.Fatal("InWorkDirs must fail closed for NTFS junction PERSONA_WORK_DIR")
+		}
+	} else {
 		link := filepath.Join(t.TempDir(), "link")
 		if err := os.Symlink(realDir, link); err == nil {
 			t.Setenv(identity.WorkDirEnv, link)
-			if _, err := WorkDirs(home, state); err == nil {
+			var wrLink WorkRoots
+			if _, err := wrLink.Dirs(home, state); err == nil {
 				t.Fatal("expected error for symlinked PERSONA_WORK_DIR")
+			}
+			if _, failed := wrLink.InWorkDirs(foldPath(filepath.Join(link, "repos", "r")), home, state); !failed {
+				t.Fatal("InWorkDirs must fail closed for symlinked PERSONA_WORK_DIR")
 			}
 		}
 	}

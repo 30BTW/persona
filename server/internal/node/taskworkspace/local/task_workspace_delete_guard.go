@@ -23,7 +23,7 @@ func (n *Service) GuardBackendDeletion(path string) error {
 		return err
 	}
 	controls := []string{control}
-	if legacy, ok := n.legacyControlDir("task-workspaces"); ok {
+	if legacy, ok := n.legacyControlDir("task-workspaces"); ok && legacy != control {
 		controls = append(controls, legacy)
 	}
 	target := realPath(path)

@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -63,12 +65,16 @@ type Host interface {
 }
 
 type Service struct {
-	state         *State
-	home, dir     string
-	workDir       string
-	logger        *log.Logger
-	sessionScoped bool
-	host          Host
+	state                *State
+	home, dir            string
+	workDir              string
+	workErr              error
+	workResolved         bool
+	legacyTaskWorkspaces bool
+	legacyRepos          bool
+	logger               *log.Logger
+	sessionScoped        bool
+	host                 Host
 }
 
 func New(state *State, home, dir string, logger *log.Logger, sessionScoped bool, host Host) *Service {
@@ -79,6 +85,22 @@ func New(state *State, home, dir string, logger *log.Logger, sessionScoped bool,
 func (n *Service) WithWorkDir(dir string) *Service {
 	if n != nil {
 		n.workDir = strings.TrimSpace(dir)
+		n.workErr = nil
+		n.workResolved = false
+	}
+	return n
+}
+
+// WithWorkDirResolved supplies the node's startup-cached work-root resolution
+// and pinned legacy control-directory flags so RPC handlers never re-validate
+// PERSONA_WORK_DIR or split lock paths across two roots.
+func (n *Service) WithWorkDirResolved(dir string, err error, legacyTaskWorkspaces, legacyRepos bool) *Service {
+	if n != nil {
+		n.workDir = dir
+		n.workErr = err
+		n.workResolved = true
+		n.legacyTaskWorkspaces = legacyTaskWorkspaces
+		n.legacyRepos = legacyRepos
 	}
 	return n
 }
@@ -87,10 +109,40 @@ func isManagedWorkControl(name string) bool {
 	return name == "task-workspaces" || name == "repos"
 }
 
+func dirNonEmpty(path string) bool {
+	entries, err := os.ReadDir(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	return err != nil || len(entries) > 0
+}
+
+func (n *Service) usesLegacyControl(name, state string) bool {
+	if !isManagedWorkControl(name) {
+		return false
+	}
+	if n.workResolved {
+		if name == "task-workspaces" {
+			return n.legacyTaskWorkspaces
+		}
+		return n.legacyRepos
+	}
+	return dirNonEmpty(filepath.Join(state, name))
+}
+
 func (n *Service) resolveWorkRoot() (workRoot, state string, separate bool, err error) {
 	state = strings.TrimSpace(n.dir)
 	if state == "" {
 		state = identity.DataDir(n.home)
+	}
+	if n.workResolved {
+		if n.workErr != nil {
+			return "", state, true, n.workErr
+		}
+		if n.workDir == "" {
+			return state, state, false, nil
+		}
+		return n.workDir, state, true, nil
 	}
 	if n.workDir != "" {
 		clean, err := identity.ValidateWorkDirPath(n.workDir, n.home, state)

@@ -57,17 +57,19 @@ func (n *Service) resolveHomeAlias(path string) string {
 
 // ControlDir follows the configured state prefix for general state and the
 // validated PERSONA_WORK_DIR override for large managed directories
-// (task-workspaces, repos). A link in place of the control directory is
-// inspected solely to classify the refusal.
+// (task-workspaces, repos), unless that whole tree was pinned to the state
+// directory at startup because a non-empty legacy directory already existed.
+// A link in place of the control directory is inspected solely to classify the refusal.
 func (n *Service) ControlDir(name string) (string, error) {
 	base, state, separate, err := n.resolveWorkRoot()
 	if err != nil {
 		return "", taskworkspace.Failure("base_scope_denied", "validation", "", "", "")
 	}
-	if !isManagedWorkControl(name) || !separate {
+	useWork := separate && isManagedWorkControl(name) && !n.usesLegacyControl(name, state)
+	if !useWork {
 		base = state
 	}
-	if separate && isManagedWorkControl(name) {
+	if useWork {
 		if err := managedworkspace.NoLinks(base); err != nil {
 			return "", taskworkspace.Failure("path_symlink", "validation", "", "", "")
 		}

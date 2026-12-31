@@ -65,13 +65,13 @@ func (n *Node) writable(real string) error {
 	p := fold(real)
 	rel, ok := homeRel(p, n.home)
 	if !ok {
-		if isHome(p, n.home) || machineops.IsConfiguredWorkScratch(p, n.home, n.dir) {
+		if isHome(p, n.home) || n.workRoots.IsConfiguredWorkScratch(p, n.home, n.dir) {
 			return nil
 		}
 		return errReadOnly(real)
 	}
-	if machineops.IsInConfiguredWorkDir(p, n.home, n.dir) {
-		if machineops.IsConfiguredWorkScratch(p, n.home, n.dir) {
+	if n.workRoots.IsInConfiguredWorkDir(p, n.home, n.dir) {
+		if n.workRoots.IsConfiguredWorkScratch(p, n.home, n.dir) {
 			return nil
 		}
 		return errReadOnly(real)
@@ -169,7 +169,7 @@ func (n *Node) hasProtectedDescendant(real string) bool {
 			}
 		}
 	}
-	if machineops.HasProtectedWorkDescendant(p, rel, hasRel, n.home, n.dir, homeRel) {
+	if n.workRoots.HasProtectedWorkDescendant(p, rel, hasRel, n.home, n.dir, homeRel) {
 		return true
 	}
 	for _, dir := range n.dataDirs.Get(n.home) {

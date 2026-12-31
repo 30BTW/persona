@@ -5,7 +5,8 @@ files. The runtime home defaults to `~/.persona/` and can be set with `PERSONA_H
 resident Node, and Persona Link can share that home. An independently installed Manager or Node can use its own
 home. Nodes can optionally set `PERSONA_WORK_DIR` to relocate only the large managed subtrees (`scratch/`,
 `task-workspaces/`, and `repos/`) to a separate real directory while keeping credentials, configuration, and
-lightweight state under the runtime home. See the [runtime and configuration settings](config.md) and the
+lightweight state under the runtime home. Existing non-empty `task-workspaces/` or `repos/` directories stay in
+place until an operator stops the node and moves them manually. See the [runtime and configuration settings](config.md) and the
 [runtime home resolver](../../server/internal/identity/paths.go).
 
 To move one assistant's preferences, open work and knowledge to another Hub, use a

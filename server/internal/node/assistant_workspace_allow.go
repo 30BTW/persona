@@ -3,7 +3,6 @@ package node
 import (
 	"encoding/json"
 
-	"github.com/nwverse/persona/server/internal/identity"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
@@ -43,5 +42,5 @@ func (n *Node) readOutsideCall(in hookInput) bool {
 	if origin == originInbox {
 		return false
 	}
-	return nodeassistant.ReadOutsideAllowed(in.ToolName, path, cwd, n.home, []string{n.dir, identity.DataDir(n.home)})
+	return nodeassistant.ReadOutsideAllowed(in.ToolName, path, cwd, n.home, n.workRoots.StateAndWorkDirs(n.home, n.dir))
 }

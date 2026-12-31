@@ -133,6 +133,9 @@ func validateWindowsWorkDir(raw, home, stateDir string, getenv func(string) stri
 	default:
 		return "", fmt.Errorf("%w: must be an absolute drive-letter or UNC path", ErrWorkDirInvalid)
 	}
+	if strings.ContainsRune(rest, ':') {
+		return "", fmt.Errorf("%w: alternate data stream ':' is not allowed", ErrWorkDirInvalid)
+	}
 	var cleanParts []string
 	for _, seg := range strings.Split(rest, "/") {
 		if seg == "" || seg == "." {
@@ -143,6 +146,12 @@ func validateWindowsWorkDir(raw, home, stateDir string, getenv func(string) stri
 		}
 		if strings.TrimRight(seg, ". ") != seg {
 			return "", fmt.Errorf("%w: path segment must not end with dot or space", ErrWorkDirInvalid)
+		}
+		if strings.ContainsRune(seg, '~') {
+			return "", fmt.Errorf("%w: 8.3 short name segment is not allowed", ErrWorkDirInvalid)
+		}
+		if isWindowsReservedDeviceName(seg) {
+			return "", fmt.Errorf("%w: reserved device name is not allowed", ErrWorkDirInvalid)
 		}
 		cleanParts = append(cleanParts, seg)
 	}
@@ -251,6 +260,17 @@ func posixClean(p string) string {
 
 func isASCIILetter(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+func isWindowsReservedDeviceName(seg string) bool {
+	base, _, _ := strings.Cut(seg, ".")
+	switch strings.ToUpper(strings.TrimSpace(base)) {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	}
+	return false
 }
 
 // checkNoLinkComponents rejects symbolic links and (on Windows) NTFS directory

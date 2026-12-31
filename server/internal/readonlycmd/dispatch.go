@@ -558,7 +558,17 @@ func localScope(cwd string, stateDirs ...string) (scope, bool) {
 	if len(stateDirs) == 0 {
 		stateDirs = []string{identity.DataDir(home)}
 	}
-	if wd, configured, err := identity.ResolveWorkDir(home); err != nil {
+	effState := ""
+	for _, d := range stateDirs {
+		if d != "" {
+			effState = d
+			break
+		}
+	}
+	if effState == "" {
+		effState = identity.DataDir(home)
+	}
+	if wd, configured, err := identity.WorkDirForState(home, effState); err != nil {
 		return scope{}, false
 	} else if configured && !slices.Contains(stateDirs, wd) {
 		stateDirs = append(stateDirs, wd)

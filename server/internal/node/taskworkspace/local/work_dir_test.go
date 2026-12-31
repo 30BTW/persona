@@ -2,6 +2,7 @@ package local
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -9,12 +10,16 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
+	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
 type workDirTestHost struct {
@@ -40,6 +45,9 @@ func (h workDirTestHost) SessionScopeAllows(p string) bool {
 }
 func (h workDirTestHost) GuardAgentDirectory(context.Context, string) error { return nil }
 func (h workDirTestHost) HomeSpelling(p string) string                      { return p }
+func (h workDirTestHost) AgentRunningIn(string) (string, string, bool)      { return "", "", false }
+func (h workDirTestHost) WorkspaceTerminalIn(string) bool                   { return false }
+func (h workDirTestHost) ProcessBusy(context.Context, string) (bool, error) { return false, nil }
 
 func testRPCCode(err error) string {
 	var re *rpc.Error
@@ -171,6 +179,141 @@ func TestWorkDirLegacyScratchAndReceiptCompatibility(t *testing.T) {
 	if e.journal.WorkspaceID != legacyWSID {
 		t.Fatalf("unexpected workspace ID %q", e.journal.WorkspaceID)
 	}
+}
+
+func TestWorkDirLegacyWholeTreePinCleanupAndSharedLock(t *testing.T) {
+	home := t.TempDir()
+	state := filepath.Join(home, ".persona")
+	work := filepath.Join(t.TempDir(), "persona-work")
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	host := workDirTestHost{}
+	t.Setenv(identity.WorkDirEnv, work)
+
+	// Prepare a valid legacy plan and non-empty legacy task-workspaces dir with a ready receipt.
+	repo := initLocalTestRepo(t, "main")
+	legacySvc := New(&State{}, home, state, nil, false, host)
+	rawSrc, err := json.Marshal(taskworkspace.LocalSourceRequest{Cwd: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcRes, err := legacySvc.WorkspaceLocalSource(context.Background(), rawSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := srcRes.(taskworkspace.LocalSource)
+	if src.Error != "" || src.Repository == nil {
+		t.Fatalf("local source = %+v", src)
+	}
+	snap, err := repository.LocalSnapshot("example", "todo_leg1", *src.Repository)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := workspacenaming.Source{
+		Manager: "example", TodoID: "todo_leg1", MachineID: "node_example", Title: "Legacy cleanup",
+		PlannedAt: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), Timezone: "UTC",
+		Rules: workspacenaming.Defaults(), Layout: repository.LayoutRoot, Repositories: snap,
+	}
+	// Resolve using legacy service (workDir not yet active).
+	preview := legacySvc.ResolveWorkspacePlan(source)
+	if preview.Plan == nil {
+		t.Fatalf("ResolveWorkspacePlan failed: %+v", preview)
+	}
+	plan := *preview.Plan
+	wsID := "ws_legacy_cleanup_1"
+	opID := "op_legacy_cleanup_1"
+	key := taskworkspace.Hash(wsID)
+	legacyTW := filepath.Join(state, "task-workspaces")
+	receiptPath := filepath.Join(legacyTW, key, "receipt.json")
+	if err := os.MkdirAll(filepath.Dir(receiptPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	j := journal{
+		Record: taskworkspace.Record{
+			SchemaVersion:   1,
+			WorkspaceID:     wsID,
+			OperationID:     opID,
+			NodeOperationID: opID,
+			Plan:            plan,
+			InputDigest:     taskworkspace.InputKey(plan),
+			State:           "ready",
+			Repositories:    []taskworkspace.Instance{},
+			Uses:            []string{},
+		},
+		Identities: map[string]string{},
+		Tombstones: []string{},
+	}
+	if err := WriteReceipt(receiptPath, j); err != nil {
+		t.Fatal(err)
+	}
+
+	// Startup-pinned service keeps task-workspaces on legacy state dir while empty repos moves to workDir.
+	svc := New(&State{}, home, state, nil, false, host).WithWorkDirResolved(work, nil, true, false)
+
+	// 1. Fresh repos dir (absent in legacy state) goes to workDir.
+	reposDir, err := svc.ControlDir("repos")
+	if err != nil {
+		t.Fatalf("ControlDir(repos): %v", err)
+	}
+	if reposDir != filepath.Join(work, "repos") {
+		t.Fatalf("fresh repos=%q, want under %q", reposDir, work)
+	}
+
+	// 2. Legacy task-workspaces dir stays pinned to state dir; LockBackendReceipt and Execute share the same lock file.
+	twDir, err := svc.ControlDir("task-workspaces")
+	if err != nil {
+		t.Fatalf("ControlDir(task-workspaces): %v", err)
+	}
+	if twDir != legacyTW {
+		t.Fatalf("pinned task-workspaces=%q, want legacy %q", twDir, legacyTW)
+	}
+	heldLock, err := link.LockFileHandle(filepath.Join(twDir, "workspace-"+key+".lock"), false)
+	if err != nil {
+		t.Fatalf("acquire executor lock: %v", err)
+	}
+	if _, _, err := svc.LockBackendReceipt(wsID, "resume", ""); err == nil {
+		heldLock.Close()
+		t.Fatal("LockBackendReceipt must fail with operation_busy while executor holds lock")
+	} else {
+		var p *taskworkspace.Problem
+		if !errors.As(err, &p) || p.Code != "operation_busy" {
+			heldLock.Close()
+			t.Fatalf("expected operation_busy, got %v", err)
+		}
+	}
+	heldLock.Close()
+
+	// 3. cleanup executes against the pinned legacy receipt and marks it removed.
+	params, err := jsonRaw(taskworkspace.Request{
+		WorkspaceID: wsID,
+		OperationID: opID,
+		Plan:        plan,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := svc.Execute(context.Background(), "cleanup", params, nil)
+	if err != nil {
+		t.Fatalf("Execute(cleanup): %v", err)
+	}
+	rec, ok := out.(taskworkspace.Record)
+	if !ok {
+		t.Fatalf("unexpected Execute result type %T", out)
+	}
+	if rec.Error != nil || rec.State != "removed" {
+		t.Fatalf("cleanup record=%+v, want state=removed error=nil", rec)
+	}
+	if _, err := os.Stat(filepath.Join(work, "task-workspaces", key)); !os.IsNotExist(err) {
+		t.Fatalf("cleanup must not split state into workDir: %v", err)
+	}
+}
+
+func jsonRaw(v any) ([]byte, error) {
+	return json.Marshal(v)
 }
 
 func TestWorkDirFailsClosedOnUnsafeValuesAndLinks(t *testing.T) {

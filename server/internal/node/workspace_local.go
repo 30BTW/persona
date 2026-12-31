@@ -50,7 +50,9 @@ func (n *Node) WorktreeReclaimRPC(ctx context.Context, p worktreeReclaimParams) 
 }
 
 func (n *Node) localWorkspace() *localws.Service {
-	return localws.New(&n.workspaceState, n.home, n.dir, n.logger, n.sessionScope != nil, localWorkspaceHost{n})
+	wd, err := n.workRoots.Dir(n.home, n.dir)
+	legTW, legRepos := n.workRoots.LegacyControls(n.home, n.dir)
+	return localws.New(&n.workspaceState, n.home, n.dir, n.logger, n.sessionScope != nil, localWorkspaceHost{n}).WithWorkDirResolved(wd, err, legTW, legRepos)
 }
 
 type localWorkspaceHost struct{ n *Node }
