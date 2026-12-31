@@ -20,6 +20,12 @@ import (
 )
 
 type config struct {
+	ConversationIDs     []string `json:"conversation_ids"`
+	ConversationEnabled bool     `json:"conversation_enabled"`
+	ConversationBank    string   `json:"conversation_bank"`
+	Projects            []string `json:"allowed_projects"`
+	Forget              []string `json:"forget_conversations"`
+
 	DocumentOnly      bool     `json:"document_only_observations"`
 	Endpoint          string   `json:"endpoint"`
 	Enabled           bool     `json:"enabled"`

@@ -3,7 +3,9 @@ import { request as httpsRequest } from "node:https";
 import type { TLSSocket } from "node:tls";
 import { MAX_ALT_CANDIDATES, MAX_VIA_CANDIDATES, usesViaPairing, validateCandidateURL } from "./connect-input.js";
 import type { HubConnectInput, ParseConnectOptions } from "./connect-input.js";
-import { allowPinnedSessionRequest, isValidPin, verifyPinnedCertificate } from "./tls-pin.js";
+import { parseAddressEntries, withAddresses } from "./hub-group.js";
+import type { SavedHubRoute } from "./hub-group.js";
+import { allowPinnedSessionRequest, hubPin, isValidPin, keyPins, verifyPinnedCertificate } from "./tls-pin.js";
 import type { HubPin } from "./tls-pin.js";
 import { parseHubAddress } from "./urls.js";
 import type { HubAddress } from "./urls.js";
@@ -19,12 +21,11 @@ export const FAILOVER_COOLDOWN_MS = 10_000;
 /** Maximum bytes accepted from unauthenticated `GET /api/v1/health`. */
 export const MAX_HEALTH_BYTES = 64 * 1024;
 
-export interface SavedHubRoute {
-  readonly primary: string;
-  readonly hubId?: string;
-  readonly alt?: readonly string[];
-  readonly via?: readonly string[];
-}
+export const PRIORITY_GRACE_MS = 1_500;
+export const NETWORK_CONFIRM_MS = 5_000;
+export const NETWORK_FAILURE_CONFIRM_MS = 1_000;
+
+export type { SavedHubRoute } from "./hub-group.js";
 
 export interface RouteCandidate {
   readonly hub: HubAddress;
@@ -34,7 +35,6 @@ export interface RouteCandidate {
   readonly hubId?: string;
   /** Accept a member whose `/api/v1/health` reports `center.hub_id == hubId` (#19592). */
   readonly allowCenter: boolean;
-  /** SPKI pin for direct-TLS center endpoints; never set on `via` member candidates. */
   readonly pin?: HubPin;
 }
 
@@ -71,7 +71,7 @@ function nonEmptyString(value: unknown): string | undefined {
   return trimmed || undefined;
 }
 
-function derToPem(raw: Buffer): string {
+export function derToPem(raw: Buffer): string {
   const b64 = raw.toString("base64").match(/.{1,64}/g)?.join("\n") ?? "";
   return `-----BEGIN CERTIFICATE-----\n${b64}\n-----END CERTIFICATE-----\n`;
 }
@@ -126,9 +126,7 @@ export function classifyHealthResponse(
   return { outcome: obj.ok === true ? "answers" : "unreachable", identity };
 }
 
-/** Run an unauthenticated `GET /api/v1/health` probe against one candidate (no redirects, 64 KB cap, bounded timeout).
- *  Unpinned candidates (including all `via` members) enforce system CA trust; pinned direct-TLS center candidates verify
- *  the leaf certificate's SPKI SHA-256 hash against `candidate.pin`. */
+/** Run an unauthenticated `GET /api/v1/health` probe against one candidate (no redirects, 64 KB cap, bounded timeout). */
 export function inspectCandidate(
   candidate: RouteCandidate,
   signal?: AbortSignal,
@@ -271,7 +269,8 @@ export function pairingCandidates(input: HubConnectInput): readonly RouteCandida
   for (let i = 0; i < altList.length; i++) {
     const altHub = altList[i]!;
     const altFP = input.altPins?.[altHub.url.origin];
-    const altPin = altFP && isValidPin(altFP) ? { origin: altHub.url.origin, fp: altFP } : undefined;
+    const altKeys = keyPins(altFP, input.altPinNext);
+    const altPin = altKeys ? hubPin(altHub.url.origin, altKeys) : undefined;
     out.push({
       hub: altHub,
       center: true,
@@ -282,48 +281,17 @@ export function pairingCandidates(input: HubConnectInput): readonly RouteCandida
     });
   }
   for (const viaHub of via ?? []) {
+    const viaKeys = input.viaPins?.[viaHub.url.href];
     out.push({
       hub: viaHub,
       center: false,
       address: 0,
       ...(input.hubId ? { hubId: input.hubId } : {}),
       allowCenter: true,
+      ...(viaKeys ? { pin: hubPin(viaHub.url.origin, viaKeys) } : {}),
     });
   }
   return out;
-}
-
-/** Build a persisted route record when at least one `alt` or `via` candidate exists alongside the primary hub. */
-export function buildSavedHubRoute(input: {
-  readonly primary: HubAddress;
-  readonly hubId?: string;
-  readonly alt?: readonly HubAddress[];
-  readonly via?: readonly HubAddress[];
-  readonly answeredMember?: HubAddress;
-}): SavedHubRoute | undefined {
-  const seen = new Set<string>([input.primary.url.href]);
-  const alt: string[] = [];
-  for (const item of input.alt ?? []) {
-    if (alt.length >= MAX_ALT_CANDIDATES) break;
-    if (seen.has(item.url.href)) continue;
-    seen.add(item.url.href);
-    alt.push(item.url.href);
-  }
-  const via: string[] = [];
-  for (const item of [...(input.via ?? []), ...(input.answeredMember ? [input.answeredMember] : [])]) {
-    if (via.length >= MAX_VIA_CANDIDATES) break;
-    if (seen.has(item.url.href)) continue;
-    seen.add(item.url.href);
-    via.push(item.url.href);
-  }
-  if (alt.length === 0 && via.length === 0) return undefined;
-  const cleanHubId = nonEmptyString(input.hubId);
-  return {
-    primary: input.primary.url.href,
-    ...(cleanHubId ? { hubId: cleanHubId } : {}),
-    ...(alt.length > 0 ? { alt } : {}),
-    ...(via.length > 0 ? { via } : {}),
-  };
 }
 
 /** Restore and validate a persisted `SavedHubRoute` from `desktop-state.json`. */
@@ -340,6 +308,16 @@ export function parseSavedHubRoute(
     return undefined;
   }
   const hubId = nonEmptyString(record.hubId);
+  const entries = parseAddressEntries(record.addresses, primary.url.href, options?.allowLoopbackHTTP ?? false);
+  if (entries) {
+    const hubName = nonEmptyString(record.hubName);
+    return withAddresses({
+      primary: primary.url.href,
+      ...(hubId ? { hubId } : {}),
+      ...(hubName ? { hubName } : {}),
+      ...(record.manualOrder === true ? { manualOrder: true } : {}),
+    }, entries);
+  }
   const seen = new Set<string>([primary.url.href]);
   const alt: string[] = [];
   if (Array.isArray(record.alt)) {
@@ -377,13 +355,44 @@ export function parseSavedHubRoute(
 export function routeCandidates(
   route: SavedHubRoute,
   pins?: Readonly<Record<string, string>>,
-  options?: ParseConnectOptions,
+  options?: ParseConnectOptions & { readonly active?: HubAddress },
 ): readonly RouteCandidate[] {
   const primary = parseHubAddress(route.primary);
   const pinFor = (hub: HubAddress): HubPin | undefined => {
     const fp = pins?.[hub.url.origin];
     return fp && isValidPin(fp) && hub.url.protocol === "https:" ? { origin: hub.url.origin, fp } : undefined;
   };
+  if (route.addresses) {
+    const active = options?.active;
+    const saved = route.addresses.flatMap((entry, address): RouteCandidate[] => {
+      if (!entry.enabled || (entry.offline && entry.url !== active?.url.href) || (entry.member && !route.hubId)) return [];
+      const hub = parseHubAddress(entry.url);
+      const keys = hub.url.protocol === "https:" ? keyPins(entry.pin, entry.pinNext) : undefined;
+      const pin = keys && hubPin(hub.url.origin, keys);
+      return [{
+        hub,
+        center: !entry.member,
+        address,
+        ...(route.hubId ? { hubId: route.hubId } : {}),
+        allowCenter: true,
+        ...(pin ? { pin } : {}),
+      }];
+    });
+    if (saved.length > 0 && active && !saved.some(known => known.hub.url.href === active.url.href)) {
+      const entry = route.addresses.find(known => known.url === active.url.href);
+      const keys = entry && keyPins(entry.pin, entry.pinNext);
+      const pin = entry ? keys && hubPin(active.url.origin, keys) : pinFor(active);
+      saved.push({
+        hub: active,
+        center: false,
+        address: route.addresses.length,
+        ...(route.hubId ? { hubId: route.hubId } : {}),
+        allowCenter: true,
+        ...(pin ? { pin } : {}),
+      });
+    }
+    if (saved.length > 0) return saved;
+  }
   const seen = new Set<string>([primary.url.href]);
   const primaryPin = pinFor(primary);
   const out: RouteCandidate[] = [
@@ -496,6 +505,7 @@ interface RaceOptions extends ProbeClock {
   readonly signal?: AbortSignal;
   readonly preferences?: HubRoutePreferences;
   readonly network?: string | (() => string);
+  readonly manualOrder?: boolean;
 }
 
 async function measureCandidate(
@@ -518,7 +528,8 @@ export function raceCandidates(candidates: readonly RouteCandidate[], options?: 
   const networkOption = options?.network ?? "default";
   const readNetwork = typeof networkOption === "function" ? networkOption : undefined;
   const network = typeof networkOption === "function" ? networkOption() : networkOption;
-  const ordered = options?.preferences?.order(network, candidates) ?? candidates;
+  const manualOrder = options?.manualOrder ?? false;
+  const ordered = manualOrder ? candidates : options?.preferences?.order(network, candidates) ?? candidates;
   const inspect = options?.inspect ?? inspectCandidate;
   const now = options?.now ?? (() => performance.now());
   const setTimer = options?.setTimer ?? setTimeout;
@@ -553,6 +564,13 @@ export function raceCandidates(candidates: readonly RouteCandidate[], options?: 
 
     const compare = (rttMs: number) => {
       if (timer !== undefined) clearTimer(timer);
+      if (manualOrder) {
+        const earlier = ordered.slice(0, ordered.indexOf(best!.candidate));
+        const remaining = compareUntil - now();
+        if (remaining <= 0 || !earlier.some(candidate => pending.has(candidate))) finish();
+        else timer = setTimer(finish, Math.ceil(remaining));
+        return;
+      }
       // A pending probe cannot improve on the winner once its own elapsed time reaches the best RTT.
       const deadline = Math.min(compareUntil, Math.max(...pending.values()) + rttMs);
       const remaining = deadline - now();
@@ -571,8 +589,11 @@ export function raceCandidates(candidates: readonly RouteCandidate[], options?: 
         pending.delete(candidate);
         results.set(candidate, result);
         if (result.rttMs !== undefined) {
-          if (!best) compareUntil = now() + ROUTE_STAGGER_MS;
-          if (!best || result.rttMs < best.rttMs) best = { ...result, rttMs: result.rttMs };
+          if (!best) compareUntil = now() + (manualOrder ? PRIORITY_GRACE_MS : ROUTE_STAGGER_MS);
+          const better = !best || (manualOrder
+            ? ordered.indexOf(candidate) < ordered.indexOf(best.candidate)
+            : result.rttMs < best.rttMs);
+          if (better) best = { ...result, rttMs: result.rttMs };
         }
         if (best) compare(best.rttMs);
         else if (next < ordered.length && ordered[next - 1] === candidate) startNext();
@@ -637,6 +658,7 @@ export interface HubRouteControllerOptions extends ProbeClock {
   readonly onReroute: (target: RouteCandidate, signal: AbortSignal, reason: "latency" | "failure") => Promise<boolean>;
   readonly preferences?: HubRoutePreferences;
   readonly network?: () => string;
+  readonly holdRoute?: () => boolean;
 }
 
 function materiallyFaster(alternative: number, active: number): boolean {
@@ -658,6 +680,8 @@ export class HubRouteController {
   private readonly clearTimer: NonNullable<ProbeClock["clearTimer"]>;
   private readonly now: () => number;
   private readonly readNetwork: () => string;
+  private readonly holdRoute: () => boolean;
+  private readonly manualOrder: boolean;
 
   private network: string;
   private networkRecheckPending = false;
@@ -671,6 +695,7 @@ export class HubRouteController {
   constructor(options: HubRouteControllerOptions) {
     this.current = options.active;
     this.candidates = routeCandidates(options.route, options.pins, {
+      active: options.active,
       allowLoopbackHTTP: options.allowLoopbackHTTP ?? false,
     });
     this.inspect = options.inspect ?? inspectCandidate;
@@ -683,6 +708,8 @@ export class HubRouteController {
     this.clearTimer = options.clearTimer ?? clearTimeout;
     this.now = options.now ?? (() => performance.now());
     this.readNetwork = options.network ?? (() => "default");
+    this.holdRoute = options.holdRoute ?? (() => false);
+    this.manualOrder = options.route.manualOrder === true;
     this.network = this.readNetwork();
   }
 
@@ -717,7 +744,7 @@ export class HubRouteController {
     }
   }
 
-  private syncTimer(): void {
+  private syncTimer(delay = this.recheckMs): void {
     this.cancelTimer();
     if (this.stopped || this.candidates.length <= 1) return;
     this.recheckTimer = this.setTimer(() => {
@@ -725,7 +752,7 @@ export class HubRouteController {
       void this.recheckPreferred().catch(() => undefined).finally(() => {
         if (this.recheckTimer === undefined) this.syncTimer();
       });
-    }, this.recheckMs);
+    }, delay);
   }
 
   private updateNetwork(): void {
@@ -785,8 +812,17 @@ export class HubRouteController {
       const currentAverage = this.preferences.smoothedRtt(network, active.candidate);
       let challenger: RouteCandidate | undefined;
       let fastest = Infinity;
+      const activeIndex = this.candidates.indexOf(active.candidate);
       for (const { candidate, rttMs } of tried) {
         if (candidate === active.candidate || rttMs === undefined) continue;
+        if (currentRtt !== undefined && this.holdRoute()) continue;
+        if (this.manualOrder) {
+          const index = this.candidates.indexOf(candidate);
+          if (index >= fastest || (currentRtt !== undefined && index > activeIndex)) continue;
+          challenger = candidate;
+          fastest = index;
+          continue;
+        }
         const average = this.preferences.smoothedRtt(network, candidate);
         if (currentRtt !== undefined && !(materiallyFaster(rttMs, currentRtt) && materiallyFaster(average, currentAverage))) {
           continue;
@@ -799,6 +835,7 @@ export class HubRouteController {
       const activeFailed = currentRtt === undefined;
       const previous = this.previousChallenge;
       this.previousChallenge = challenger ? { candidate: challenger, activeFailed } : undefined;
+      if (networkRecheck && challenger) this.syncTimer(activeFailed ? NETWORK_FAILURE_CONFIRM_MS : NETWORK_CONFIRM_MS);
       if (!challenger || previous?.candidate !== challenger || previous.activeFailed !== activeFailed) return undefined;
       this.previousChallenge = undefined;
       return await this.switchTo(challenger, ac, activeFailed ? "failure" : "latency");
@@ -826,9 +863,11 @@ export class HubRouteController {
     this.inFlight = ac;
     try {
       const currentProbe = measureCandidate(current, this.inspect, ac.signal, this.now);
-      const alternatives = this.preferences.order(network, this.candidates.filter(c => c !== current));
+      const others = this.candidates.filter(c => c !== current);
+      const alternatives = this.manualOrder ? others : this.preferences.order(network, others);
       const race = raceCandidates(alternatives, {
         inspect: this.inspect, signal: ac.signal, now: this.now, setTimer: this.setTimer, clearTimer: this.clearTimer,
+        manualOrder: this.manualOrder,
       });
       const active = await currentProbe;
       this.updateNetwork();

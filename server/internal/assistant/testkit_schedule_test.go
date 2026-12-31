@@ -908,8 +908,6 @@ func todoProgressTask(todoID string) schedule.Task {
 func assessTodoRun(t *testing.T, s *Service, id string, change func()) (schedule.ScheduleRun, schedule.ScheduleTodoAssessment) {
 	t.Helper()
 	task, _ := taskByID(s, id)
-	before, _ := s.scheduledTodoSnapshot(t.Context(), task, schedule.ScheduleRun{})
-	task.TodoBefore = &before
 	run := schedule.ScheduleRun{RefID: task.ID, At: time.Now().UTC(), Status: schedule.RunOK, MachineID: "server", SessionID: "check",
 		TodoProgress: &schedule.ScheduleTodoAssessment{TodoID: task.TodoID, State: "pending"}}
 	run.ID = s.schedule().RecordRun(run)

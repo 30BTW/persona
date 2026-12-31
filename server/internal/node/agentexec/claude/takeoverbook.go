@@ -61,7 +61,7 @@ func (b *TakeoverBook[P]) Take(token, id string, now time.Time) (plan P, ok bool
 	return entry.plan, true
 }
 
-// Len reports the number of plans currently held (test/observability).
+// Len reports the number of plans currently held.
 func (b *TakeoverBook[P]) Len() int {
 	b.mu.Lock()
 	defer b.mu.Unlock()

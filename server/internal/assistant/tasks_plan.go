@@ -111,7 +111,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			result += "\n" + string(raw)
 		}
 		if returnErr != nil && scope == nil {
-			s.noteRoundOverlap(ctx, machine, sessionID, returnErr)
+			s.schedule().NoteRoundOverlap(ctx, machine, sessionID, returnErr)
 		}
 	}()
 	wait, err := agentwait.WaitDuration(args)

@@ -20,5 +20,11 @@
   "name": "名前",
   "rename_hint": "このブラウザーでの表示名だけを変更します。空にするとサーバー自身の名前に戻ります。",
   "other_hubs": "ほかのサーバー",
-  "undo": "元に戻す"
+  "undo": "元に戻す",
+  "address_or_link": "アドレスまたはペアリングリンク",
+  "address_or_link_hint": "ペアリングリンクを貼り付けると、追加とサインインが一度に完了します。サーバーのWebページのアドレスも入力できます。",
+  "will_pair": "{host} に接続してサインインします",
+  "addresses_available": "利用できるアドレス：{count} 件",
+  "linked_servers": "リンク済みサーバー：{count} 台",
+  "manage_addresses": "接続先を管理"
 }

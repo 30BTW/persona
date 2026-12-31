@@ -76,6 +76,19 @@ def default_off_module_ids():
     return sorted(opt_in | (set(default_off_standard_extension_ids()) - active_builtin))
 
 
+def build_hub_programs(tags, out):
+    """Build only persona-hub and persona-manager (skipping personad/persona-node) without DWARF debug tables."""
+    env = dict(os.environ, GOFLAGS=(os.environ.get("GOFLAGS", "") + " -trimpath").strip())
+    args = (
+        ["go", "build", "-ldflags=-w"]
+        + (["-tags", tags] if tags else [])
+        + ["-o", str(out) + "/", "./cmd/persona-hub", "./cmd/persona-manager"]
+    )
+    r = smoke.run(args, 900, cwd=smoke.SERVER, env=env)
+    if r.returncode != 0:
+        raise Failed("build: " + (r.stderr or r.stdout).strip()[-2000:])
+
+
 def start_hub(bindir, home, work, log):
     """Start only the sandbox hub, with PERSONA_HOME explicit even in the clean environment."""
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(home), "TMPDIR": str(work),
@@ -188,7 +201,7 @@ def run_phase(parent, android, edition, run_id, keep, gradle_timeout, *, prewarm
         # Overlap Go server build, disposable Postgres startup, and (on the first phase) Gradle warm-up so
         # Gradle's build-logic + project configuration + :app test inputs complete while the hub is built (#51244).
         with ThreadPoolExecutor(max_workers=3) as pool:
-            build_future = pool.submit(smoke.build, tags, bindir)
+            build_future = pool.submit(build_hub_programs, tags, bindir)
             postgres_future = pool.submit(smoke.postgres, container)
             gradle_future = pool.submit(prepare_gradle, android, gradle_timeout) if prewarm_gradle else None
             build_future.result()

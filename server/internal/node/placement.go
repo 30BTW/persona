@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/resident/update"
@@ -707,77 +708,179 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 	n.resolve(m, contested) // the owner of every session live in two hosts (ownership.go)
 	// Codex panes: the thread named in the title (what the pane shows now: a /resume in Codex changes it), else what
 	// herdr's Codex integration or our own start said. An unidentified Codex in a herdr tab has its own waiting row.
-	var unnamed, manual []host.Agent
-	named := map[*panes.Wait]codexPaneMatch{}
 	if n.codices != nil {
 		n.codices.paneReads.retain(codex)
 	}
 	paneDeadline := time.Now().Add(n.codexHomeListBudget())
-	for _, a := range codex {
-		w := n.codexWaitOf(a.PaneID)
-		bound := n.panes.View().Session(a.PaneID)
-		reported := a.SessionID()
-		if w == nil && reported == "" && isCodexWaitID(bound) {
-			m[bound] = a
-			continue
-		}
-		look, ok := n.codexPaneIdentity(a, bound, w != nil, m, paneDeadline)
-		if w != nil {
-			if ok {
-				named[w] = look
+	pidOf := func(a host.Agent) (int, string, time.Time) {
+		return codexhome.ResolvePanePID(a, procStartMarkOf, func(pane string) (int, string) {
+			if n.codices == nil {
+				return 0, ""
 			}
-			m[w.ID()] = a
-			continue
-		}
-		if !ok {
-			continue // an unreadable or ambiguous owner cannot drive this pane
-		}
-		id := look.id
-		if _, taken := m[id]; id == "" || taken {
-			kind := host.ParsePane(a.PaneID).Kind
-			if kind == host.Herdr || kind == host.HerdrCore {
-				if a.PaneID != "" && reported == "" && bound == "" && a.AgentStatus != proto.StatusOffline {
-					manual = append(manual, a)
+			n.codices.mu.Lock()
+			defer n.codices.mu.Unlock()
+			return n.codices.byPanePID[pane], n.codices.byPanePIDStart[pane]
+		})
+	}
+	baseM := m
+	var (
+		after            []func()
+		releasedBindings [][2]string
+		committedView    panes.View
+		guessedCodex     map[string]string
+		unknownCodex     map[string]string
+		outcome          = panes.ScanStale
+	)
+	for outcome == panes.ScanStale {
+		view := n.panes.View()
+		n.mu.Lock()
+		hookBefore := maps.Clone(n.codexHookPanes)
+		n.mu.Unlock()
+		paneUpdate, restartedCodex, leftCodex := n.codexPanes.PlanObserve(codex, maps.Collect(view.All()), view.Starting, pidOf, heard, time.Now())
+		prevByPane := codexhome.PrevCodexAgentsByPane(view.Agents(), isCodexWaitID)
+		curM := maps.Clone(baseM)
+		var (
+			unnamed, manual []host.Agent
+			named           = map[*panes.Wait]codexPaneMatch{}
+			codexReleases   [][2]string
+			dropManualWaits []*panes.Wait
+			restoreWaits    []*panes.Wait
+		)
+		unknownCodex = nil
+		for _, a := range codex {
+			w, needRestore := n.codexWaitPlanned(view, a.PaneID)
+			bound, reported := view.Session(a.PaneID), a.SessionID()
+			replacedID, isRestarted := restartedCodex[a.PaneID]
+			isRestarted = isRestarted && !view.Starting(a.PaneID)
+			if isRestarted {
+				if excludedPublic := firstNonEmpty(prevByPane[a.PaneID], bound, replacedID); excludedPublic != "" && !isCodexWaitID(excludedPublic) {
+					restartedCodex[a.PaneID] = excludedPublic
+					paneUpdate.SetExcluded(a.PaneID, excludedPublic)
 				}
-			} else {
-				unnamed = append(unnamed, a)
+				if w != nil && w.Manual() {
+					dropManualWaits = append(dropManualWaits, w)
+					w, needRestore, bound = nil, false, ""
+				}
+				if bound != "" && !isCodexWaitID(bound) {
+					codexReleases = append(codexReleases, [2]string{a.PaneID, bound})
+					bound = ""
+				}
 			}
-			continue
+			if w != nil && needRestore {
+				restoreWaits = append(restoreWaits, w)
+			}
+			if w == nil && reported == "" && isCodexWaitID(bound) {
+				curM[bound] = a
+				continue
+			}
+			excludedID := n.codexPanes.ExcludedIDFrom(paneUpdate, a.PaneID)
+			aForID, reported, ignoreHook := codexhome.IsolateRestartedAgent(a, reported, excludedID, hookBefore[a.PaneID], isRestarted)
+			look, ok := n.codexPaneIdentityWith(aForID, bound, w != nil, curM, paneDeadline, ignoreHook)
+			if ok && excludedID != "" {
+				look.id, look.named, look.titled = codexhome.FilterExcludedIdentity(excludedID, look.id, look.named, look.titled)
+			}
+			if w != nil {
+				if ok {
+					named[w] = look
+				}
+				curM[w.ID()] = a
+				continue
+			}
+			if !ok {
+				if preserved := codexhome.PreservedUnknownSession(bound, prevByPane[a.PaneID], isRestarted, isCodexWaitID); preserved != "" {
+					if unknownCodex == nil {
+						unknownCodex = map[string]string{}
+					}
+					unknownCodex[a.PaneID] = preserved
+				}
+				continue
+			}
+			id := look.id
+			if _, taken := curM[id]; id == "" || taken {
+				kind := host.ParsePane(a.PaneID).Kind
+				if kind == host.Herdr || kind == host.HerdrCore {
+					if a.PaneID != "" && reported == "" && bound == "" && a.AgentStatus != proto.StatusOffline {
+						manual = append(manual, a)
+					}
+				} else {
+					unnamed = append(unnamed, a)
+				}
+				continue
+			}
+			curM[id] = a
 		}
-		m[id] = a
-	}
-	// botmux's Codex and compatible variants sessions, by the thread their rollout names (botmuxThreads), before any guess could take
-	// that rollout for another pane, or botmux itself does (Cursor). A parked one gives way to a pane that runs the same thread.
-	for _, a := range botmux {
-		id := botmuxThreads[a.PaneID]
-		if id == "" || (a.AgentStatus == proto.StatusOffline && liveTaken(m, id)) {
-			continue
+		for _, a := range botmux {
+			id := botmuxThreads[a.PaneID]
+			if id == "" || (a.AgentStatus == proto.StatusOffline && liveTaken(curM, id)) {
+				continue
+			}
+			curM[id] = a
 		}
-		m[id] = a
-	}
-	for _, a := range unnamed {
-		if n.panes.View().Starting(a.PaneID) {
-			continue // a start of ours: its thread is not on disk yet, and an older one in the directory is not it
+		postByCwd := codexhome.PostStartupCwdCounts(unnamed, view.Starting, func(pane string) time.Time {
+			return n.codexPanes.AppearedAtFrom(paneUpdate, pane)
+		})
+		guessedCodex = nil
+		for _, a := range unnamed {
+			if view.Starting(a.PaneID) {
+				continue
+			}
+			if !n.codexPanes.AppearedAtFrom(paneUpdate, a.PaneID).IsZero() && postByCwd[firstNonEmpty(a.ForegroundCwd, a.Cwd)] > 1 {
+				continue // multiple post-startup candidate panes in one directory: refuse to guess
+			}
+			if id := n.codexSessionWith(paneUpdate, a, curM); id != "" {
+				curM[id] = a
+				if guessedCodex == nil {
+					guessedCodex = map[string]string{}
+				}
+				guessedCodex[a.PaneID] = id
+			}
 		}
-		if id := n.codexSession(a, m); id != "" {
-			m[id] = a
+		grants := n.sweepingGrants(n.resolveCodexRows(curM))
+		releasedBindings = releasedBindings[:0]
+		n.mu.Lock()
+		plan, moves, then := n.judgeScanWithRestartedLocked(view, epoch, gen, curM, onList, manual, heard, restartedCodex)
+		for _, w := range restoreWaits {
+			plan = plan.WithRestoreWait(w)
 		}
-	}
-	grants := n.sweepingGrants(n.resolveCodexRows(m))
-	var after []func()
-	n.mu.Lock()
-	outcome := panes.ScanStale
-	for outcome == panes.ScanStale { // a hook, a start or a promotion came meanwhile: judge again
-		plan, moves, then := n.judgeScanLocked(n.panes.View(), epoch, gen, m, onList, manual, heard)
+		for _, w := range dropManualWaits {
+			plan = plan.WithDropManualWait(w)
+		}
+		for _, r := range codexReleases {
+			plan = plan.WithReleaseIdle(r[0], r[1])
+		}
+		for pane := range unknownCodex {
+			plan = plan.WithPreserveManual(pane)
+		}
+		for id, prev := range view.Agents() {
+			if codexhome.IsCodexAgent(prev.Agent) && prev.PaneID != "" && curM[id].PaneID != prev.PaneID && unknownCodex[prev.PaneID] == "" {
+				plan = plan.WithReleaseIdle(prev.PaneID, id)
+			}
+		}
+		plan = plan.WithOnRelease(func(pane, session string) {
+			releasedBindings = append(releasedBindings, [2]string{pane, session})
+		}).WithOnCommit(func(cv panes.View) {
+			committedView = cv
+			n.codexPanes.Commit(paneUpdate, guessedCodex, unknownCodex)
+		})
 		for w, look := range named {
 			plan = plan.WithHeard(w, look.named, look.titled)
 		}
 		if outcome = n.panes.CommitScan(grants, plan); outcome == panes.ScanCommitted {
+			codexhome.PruneStaleHooks(n.codexHookPanes, hookBefore, leftCodex, restartedCodex)
+			if len(restoreWaits) > 0 {
+				n.lookForWaitsLocked()
+			}
 			after = then
 			n.followScanLocked(agents, moves)
 		}
+		n.mu.Unlock()
 	}
-	n.mu.Unlock()
+	if outcome == panes.ScanCommitted {
+		for _, r := range releasedBindings {
+			n.state.LeaveSwitchPane(r[1], r[0])
+		}
+		n.observeCodexExitsWith(committedView, guessedCodex, unknownCodex)
+	}
 	// Session state moved to a pane's real id is written once mu is released: a write tells the hub (record.Store.Connect).
 	for _, do := range after {
 		do()
@@ -790,12 +893,17 @@ func (n *Node) setAgentsAtGen(agents []host.Agent, epoch, gen uint64, heard map[
 // setAgentsAt has it. It returns the plan to commit and, for once it is, whose launch records move and what to do
 // after n.mu is released.
 func (n *Node) judgeScanLocked(v panes.View, epoch, gen uint64, found map[string]host.Agent, onList map[string]bool, manual []host.Agent, heard map[string]bool) (plan panes.ScanPlan, moves []launchMove, after []func()) {
+	return n.judgeScanWithRestartedLocked(v, epoch, gen, found, onList, manual, heard, nil)
+}
+
+func (n *Node) judgeScanWithRestartedLocked(v panes.View, epoch, gen uint64, found map[string]host.Agent, onList map[string]bool, manual []host.Agent, heard map[string]bool, restartedCodex map[string]string) (plan panes.ScanPlan, moves []launchMove, after []func()) {
 	m := maps.Clone(found)
 	for id, a := range found {
 		if isCodexWaitID(id) && v.Session(a.PaneID) != id {
 			// The look for threads won a concurrent refresh. Follow the current binding, including a pane that left.
 			delete(m, id)
-			if bound := v.Session(a.PaneID); bound != "" && !isCodexWaitID(bound) && !liveTaken(m, bound) {
+			_, isRestarted := restartedCodex[a.PaneID]
+			if bound := v.Session(a.PaneID); bound != "" && !isRestarted && !isCodexWaitID(bound) && !liveTaken(m, bound) {
 				m[bound] = a
 			}
 		}
@@ -808,14 +916,15 @@ func (n *Node) judgeScanLocked(v panes.View, epoch, gen uint64, found map[string
 		if v.Starting(a.PaneID) || n.state.IsLoading() {
 			continue // the app's start, or the manager's stored binding, has the identity for this pane
 		}
-		if bound := v.Session(a.PaneID); bound != "" {
+		_, isRestarted := restartedCodex[a.PaneID]
+		if bound := v.Session(a.PaneID); bound != "" && !isRestarted {
 			if !liveTaken(m, bound) {
 				m[bound] = a // another refresh already created its row or attached its thread
 			}
 			continue
 		}
 		// Its own row until its thread is known. Only Persona starts have a recorded launcher.
-		w := panes.NewWait(codexWaitID(), a.PaneID, firstNonEmpty(a.ForegroundCwd, a.Cwd), time.Now().UTC(), true, "")
+		w := panes.NewWait(codexWaitID(), a.PaneID, firstNonEmpty(a.ForegroundCwd, a.Cwd), time.Now().UTC(), true, restartedCodex[a.PaneID])
 		m[w.ID()] = a
 		waits[w.Pane()] = w
 		after = append(after, func() { // for a restart, unless its thread was identified or its pane went by now

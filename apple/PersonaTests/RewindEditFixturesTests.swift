@@ -12,7 +12,7 @@ struct RewindEditFixturesTests {
         .deletingLastPathComponent()
         .deletingLastPathComponent()
 
-    // MARK: - Shared Contract Fixture: eligibility.json overlaid with assistant-offline/eligibility.json (36 cases)
+    // MARK: - Shared Contract Fixture: eligibility.json (36 cases)
 
     private struct EligibilityFixture: Decodable {
         var version: Int
@@ -26,24 +26,13 @@ struct RewindEditFixturesTests {
         }
     }
 
-    private func loadEligibilityFixture(_ path: String) throws -> EligibilityFixture {
-        let data = try Data(contentsOf: Self.repo.appending(path: path))
-        return try JSON.decoder.decode(EligibilityFixture.self, from: data)
-    }
+    @Test func replaysEligibilityFixture() throws {
+        let data = try Data(contentsOf: Self.repo.appending(path: "spec/fixtures/rewind-edit/eligibility.json"))
+        let fixture = try JSON.decoder.decode(EligibilityFixture.self, from: data)
+        #expect(fixture.version == 1)
+        #expect(fixture.cases.count == 36)
 
-    /// `eligibility.json` with each case of `assistant-offline/eligibility.json` replacing the case of the same name and
-    /// the rest appended (#22457, spec/fixtures/rewind-edit/README.md), as the web and the hub replay it.
-    @Test func replaysEligibilityFixtureWithAssistantOfflineOverlay() throws {
-        let base = try loadEligibilityFixture("spec/fixtures/rewind-edit/eligibility.json")
-        let overlay = try loadEligibilityFixture("spec/fixtures/rewind-edit/assistant-offline/eligibility.json")
-        #expect(base.version == 1 && overlay.version == 1)
-        #expect(base.cases.count == 28)
-        let replacements = Dictionary(overlay.cases.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        let baseNames = Set(base.cases.map(\.name))
-        let merged = base.cases.map { replacements[$0.name] ?? $0 } + overlay.cases.filter { !baseNames.contains($0.name) }
-        #expect(merged.count == 36)
-
-        for testCase in merged {
+        for testCase in fixture.cases {
             let actual = RewindEditEligibility.evaluate(testCase.input)
             #expect(actual == testCase.expected, "eligibility fixture '\(testCase.name)' failed: \(testCase.description)")
         }

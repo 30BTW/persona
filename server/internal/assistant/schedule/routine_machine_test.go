@@ -36,7 +36,7 @@ func TestScheduleRoutineExecutionMachine(t *testing.T) {
 	f.setDevices(server, remote, second, assistantwire.Device{ID: "work", Online: true, ModelConfiguration: true})
 	c := newTestServiceSK(t, f)
 	h := &routineMachineHost{cardApplyHost: &cardApplyHost{hostSK: &hostSK{}}}
-	c.host.(*hostST).serviceHostStub = serviceHostStub{h}
+	c.host.(*hostST).serviceHostStub = serviceHostStub{Host: h}
 	setTasks(c)
 	ctx := t.Context()
 	if c.host.SettingsMachineID(ctx) != "server" {

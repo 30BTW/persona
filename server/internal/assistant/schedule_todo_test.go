@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
@@ -143,36 +142,21 @@ func TestScheduledTodoNewAgentAdvancesWithUnreadableHistory(t *testing.T) {
 	if unchanged.State != "unknown" || unchanged.NoProgress != 0 {
 		t.Fatalf("unreadable history without new evidence: %+v", unchanged)
 	}
-	previous, _ := taskByID(s, task.ID)
-	run, result := assessTodoRun(t, s, task.ID, func() {
+	_, result := assessTodoRun(t, s, task.ID, func() {
 		f.setSessions("other-box", proto.Session{MachineID: "other-box", SessionID: "replacement", Status: proto.StatusIdle})
 		todo.Agents = append(todo.Agents, TodoAgent{MachineID: "other-box", SessionID: "replacement"})
 		putTodo(s, todo)
 	})
-	after, _ := s.scheduledTodoSnapshot(t.Context(), task, run)
-	if !after.Unknown || len(after.Answers) != 1 {
-		t.Fatalf("expected a new answer alongside unreadable history: %+v", after)
-	}
 	if result.State != "progress" || result.NoProgress != 0 {
 		t.Fatalf("the new Agent's answer did not count as progress: %+v", result)
-	}
-	if !schedule.ScheduledTodoAdvanced(previous.TodoProgress.Snapshot, after) {
-		t.Fatal("the unreadable Agent masked progress from the new Agent")
 	}
 }
 
 func TestScheduledTodoAdvancedWithIncompleteBaseline(t *testing.T) {
-	store := &memStore{}
-	store.FailKey(origins.Key, errors.New("conversation origins unavailable"))
-	s := New(Options{Hub: newFakeHub(), Store: func() Store { return store }, Logf: testLogf(t)})
-	worker := TodoAgent{MachineID: "box", SessionID: "worker"}
-	todo := Todo{ID: "backfill", Origin: "conv1", Supervision: &Supervision{Supervisor: "conv1"}, Agents: []TodoAgent{worker}}
-	putTodo(s, todo)
-	global, active := s.scheduledTodoSnapshot(t.Context(), todoProgressTask(todo.ID), schedule.ScheduleRun{})
-	key := schedule.EvidenceHash([2]string{worker.MachineID, worker.SessionID})
-	if !active || !global.Unknown || !global.Unreadable[key] {
-		t.Fatalf("expected an unreadable origins baseline: %+v", global)
-	}
+	key := schedule.EvidenceHash([2]string{"box", "worker"})
+	// The origins-read failure mapping is covered by the schedule package's snapshot unit test; here keep the
+	// pure comparison table over that shape.
+	global := schedule.ScheduleTodoSnapshot{Unknown: true, GlobalUnknown: true, Unreadable: map[string]bool{key: true}}
 
 	partial := schedule.ScheduleTodoSnapshot{Unknown: true, Unreadable: map[string]bool{key: true}}
 	recovered := schedule.ScheduleTodoSnapshot{Answers: map[string]string{key: "pre-existing answer"}}
@@ -346,8 +330,6 @@ func TestScheduledTodoPersistenceFailureIsVisibleWithoutDoubleCount(t *testing.T
 			task := todoProgressTask(todo.ID)
 			setTasks(s, task)
 			assessTodoBaseline(t, s, task.ID)
-			before, _ := s.scheduledTodoSnapshot(t.Context(), task, schedule.ScheduleRun{})
-			task.TodoBefore = &before
 			run := schedule.ScheduleRun{RefID: task.ID, Status: schedule.RunOK, At: time.Now(), MachineID: "server", SessionID: "check",
 				TodoProgress: &schedule.ScheduleTodoAssessment{TodoID: todo.ID, State: "pending"}}
 			run.ID = s.schedule().RecordRun(run)
@@ -480,8 +462,6 @@ func TestScheduledTodoOptionsAreLocalizedAndNeverAutoApplied(t *testing.T) {
 			task := todoProgressTask(todo.ID)
 			setTasks(s, task)
 			ctx := t.Context()
-			before, _ := s.scheduledTodoSnapshot(ctx, task, schedule.ScheduleRun{})
-			task.TodoBefore = &before
 			for i := 0; i < 3; i++ { // the baseline, then two runs without progress
 				run := schedule.ScheduleRun{RefID: task.ID, At: time.Now(), Status: schedule.RunOK, MachineID: "server", SessionID: "check",
 					TodoProgress: &schedule.ScheduleTodoAssessment{TodoID: todo.ID, State: "pending"}}
@@ -612,8 +592,6 @@ func pendingTodoRun(t *testing.T, s *Service, id string, at time.Time) (schedule
 	if !ok {
 		t.Fatal("missing recurring task")
 	}
-	before, _ := s.scheduledTodoSnapshot(t.Context(), task, schedule.ScheduleRun{})
-	task.TodoBefore = &before
 	run := schedule.ScheduleRun{RefID: task.ID, At: at, Status: schedule.RunOK, MachineID: "server", SessionID: "check",
 		TodoProgress: &schedule.ScheduleTodoAssessment{TodoID: task.TodoID, State: "pending"}}
 	run.ID = s.schedule().RecordRun(run)

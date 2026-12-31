@@ -43,6 +43,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhistory"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/focusbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
@@ -323,6 +324,7 @@ type Node struct {
 	panePIDs            map[string]panePID                      // pane -> its claude pid (machines without herdr's claude integration)
 	processSessions     map[string]string                       // pane -> session its claude process last named (panes_bind.go)
 	codexPanePIDs       map[string]codexPanePID                 // pane -> its running codex pid (codex_terminal_modes.go)
+	codexPanes          codexhome.PaneTracker                   // codex pane appearances, restarts, and guessed rows
 	paneSeen            map[string]time.Time                    // claude pane without a host session id -> first seen (zero: there when node started)
 	settings            modelpool.Settings                      // the one mode/effort/model/confirmation ledger (modes.go)
 	ultracodes          map[string]*ultracodeState              // independent Claude ultracode workflow book (ultracode.go)
@@ -377,7 +379,7 @@ type Node struct {
 
 	oldCache        map[string]codexhistory.OpaqueEntry // opaque-id hits and misses, bounded by directory stamps and a one-minute TTL
 	takeovers       codexTakeovers
-	claudeTakeovers claudeTakeovers
+	claudeTakeovers claude.TakeoverBook[claude.TakeoverPlan]
 	usageWindows    orchestrator.WindowsHolder // subscription rate-limit windows owner (agentexec/usagequota, #2432)
 	machineID       string
 	channelStarts   channelStartBook        // receipts for plugin-channel first turns
@@ -510,9 +512,8 @@ type Node struct {
 	streams *streams.Mux
 	preview previewlocal.Host
 
-	// paneClaudes: when the outside-claude list first saw each claude whose environment names an engine pane, by pid
-	// (claudeInPane's grace while its engine has not reported it yet).
-	paneClaudes map[int]claude.PaneGraceSeen
+	// paneClaudes owns the grace clock for claudes whose environment names an engine pane.
+	paneClaudes claude.PaneGraceBook
 	// workspaceDirs avoids resolving every listed session directory every second.
 	workspaceDirs localws.SessionDirectoryCache
 

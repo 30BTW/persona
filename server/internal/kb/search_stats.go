@@ -151,6 +151,8 @@ func (s *searchRunStats) noteInterrupted() {
 // classifySearchAdmission explains a failure to acquire a scan slot. Only observed context errors become a cause.
 func classifySearchAdmission(parent context.Context, err error) (reason, cause string) {
 	switch {
+	case errors.Is(err, ErrSearchBusy):
+		return kbwire.SearchStopQueueFull, kbwire.SearchCauseUnknown
 	case errors.Is(err, context.Canceled):
 		return kbwire.SearchStopCanceled, kbwire.SearchCauseCanceled
 	case errors.Is(err, context.DeadlineExceeded):
@@ -163,18 +165,14 @@ func classifySearchAdmission(parent context.Context, err error) (reason, cause s
 	}
 }
 
-// classifySearchStop separates a completed search from an interrupted one. interrupted is set only when a scan loop
-// actually observed its context at a boundary; a deadline firing after the last candidate does not turn a complete
-// search into a partial one. An interruption with no recognized context error stays unknown rather than blaming load.
+// A scan deadline discards every candidate, including completed reads.
+// A result limit is successful only when it produced a displayable page.
 func classifySearchStop(ctxErr error, interrupted bool, hits int, truncated bool) (reason, cause string) {
-	if interrupted {
+	if interrupted || ctxErr != nil {
 		switch {
 		case errors.Is(ctxErr, context.Canceled):
 			return kbwire.SearchStopCanceled, kbwire.SearchCauseCanceled
 		case errors.Is(ctxErr, context.DeadlineExceeded):
-			if hits > 0 {
-				return kbwire.SearchStopPartialResults, kbwire.SearchCauseDeadline
-			}
 			return kbwire.SearchStopScanTruncated, kbwire.SearchCauseDeadline
 		default:
 			return kbwire.SearchStopIncomplete, kbwire.SearchCauseUnknown
@@ -187,6 +185,13 @@ func classifySearchStop(ctxErr error, interrupted bool, hits int, truncated bool
 		return kbwire.SearchStopIncomplete, kbwire.SearchCauseUnknown
 	}
 	return kbwire.SearchStopComplete, kbwire.SearchCauseNone
+}
+
+func searchFailure(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return errors.Join(ErrSearchIncomplete, err)
+	}
+	return ErrSearchIncomplete
 }
 
 func searchMillis(ns *atomic.Int64) int64 { return ns.Load() / int64(time.Millisecond) }

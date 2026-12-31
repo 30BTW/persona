@@ -181,7 +181,7 @@ func scheduledDefaultsDispatchFixture(t *testing.T) (*Component, *hubST, *schedu
 	putTierProfiles(t, base, "economy", map[string]models.ModelTier{
 		"fast": {Launcher: "sched-cli", Model: "tier-model", Effort: "low"},
 	}, nil)
-	base.host.(*hostST).serviceHostStub = serviceHostStub{h}
+	base.host.(*hostST).serviceHostStub = serviceHostStub{Host: h}
 	return base, f, h
 }
 

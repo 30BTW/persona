@@ -358,6 +358,10 @@
   Put an unrelated cell inside an XML extension between a real error and the next implicit address.
   Verify that both error locations survive and that a text lookalike adds no warning.
 
+- The largest daily total can belong to a different model than the leader
+  over several dates (#51338). Aggregate all matching records before ranking.
+  Test both endpoints with larger counts just outside the requested dates.
+
 - The busiest model on a peak day may have used exactly as much the day
   before (#50794). Compare adjacent periods ending on the selected date.
   Test a flat leader and a smaller model that accounts for the entire increase.

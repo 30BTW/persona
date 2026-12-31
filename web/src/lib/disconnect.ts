@@ -52,8 +52,11 @@ export async function revokeThisBrowser(): Promise<Revoke> {
   }
 }
 
+const DESKTOP_SIGN_OUT_WAIT_MS = 1_500;
+
 /** Forget this browser's credential and go to the sign-in page. `unrevoked`: the id of one the hub may still take. */
 export function signOutHere(unrevoked = "") {
+  let forgotten: Promise<void> | undefined;
   if (typeof window !== "undefined") {
     clearDesktopBadge();
     try {
@@ -64,6 +67,11 @@ export function signOutHere(unrevoked = "") {
     try {
       // and the notch island's counts and agent titles (#7669); the page leaves before lib/desktop-island.ts could
       window.personaDesktop?.setIslandState?.({ needsYou: 0, working: 0, unread: 0, rows: [], summary: "" });
+    } catch {
+      // best-effort desktop cleanup
+    }
+    try {
+      forgotten = window.personaDesktop?.forgetHubSignIn?.();
     } catch {
       // best-effort desktop cleanup
     }
@@ -83,5 +91,8 @@ export function signOutHere(unrevoked = "") {
   clearPrivateBrowserStorage(); // unsent drafts, quotes, and tab send history belong to the account being left
   if (unrevoked) keepUnrevoked(unrevoked);
   reset();
-  location.href = BASE + "/";
+  const leave = () => { location.href = BASE + "/"; };
+  if (!forgotten) { leave(); return; }
+  const waited = new Promise<void>((resolve) => { setTimeout(resolve, DESKTOP_SIGN_OUT_WAIT_MS); });
+  void Promise.race([forgotten.catch(() => {}), waited]).then(leave);
 }

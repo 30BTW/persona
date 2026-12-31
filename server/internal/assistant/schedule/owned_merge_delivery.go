@@ -58,76 +58,42 @@ func (c MergeConfig) ConfirmWorkspaceMerge(ctx context.Context, todoID modapi.Wo
 	return confirmMerge(ctx, string(c.Manager()), c.store, c.resolve, c.workspaceConfigPort, string(todoID), proof)
 }
 
-// MergeEventSource is the live generation's internal-event surface.
-type MergeEventSource interface {
-	EventConsumer(name string) (modapi.EventConsumer, bool)
-}
-
-// MergeManager observes terminal merges: it persists the proof, wakes reclaim,
-// then delivers a confirmed uniquely attributed event to the live consumer.
+// MergeManager persists the terminal merge proof and wakes workspace reclaim when it changes. The confirmed
+// delivery fact is served to modules through MergeConfig.ConfirmWorkspaceMerge; the core no longer dispatches an
+// internal merge event, because no core consumer remains (the generic module event contract stays in modapi).
 type MergeManager struct {
-	managerID  func() string
-	store      MergeProofStore
-	resolve    MergeDirectionResolver
-	directions modapi.WorkspaceConfigPort
-	events     MergeEventSource
-	runCtx     func() context.Context
-	wake       func()
-	logf       func(format string, args ...any)
+	managerID func() string
+	store     MergeProofStore
+	wake      func()
+	logf      func(format string, args ...any)
 }
 
 // NewMergeManager wires the merge observation collaborators.
 func NewMergeManager(
 	managerID func() string,
 	store MergeProofStore,
-	resolve MergeDirectionResolver,
-	directions modapi.WorkspaceConfigPort,
-	events MergeEventSource,
-	runCtx func() context.Context,
 	wake func(),
 	logf func(format string, args ...any),
 ) MergeManager {
 	return MergeManager{
-		managerID:  managerID,
-		store:      store,
-		resolve:    resolve,
-		directions: directions,
-		events:     events,
-		runCtx:     runCtx,
-		wake:       wake,
-		logf:       logf,
+		managerID: managerID,
+		store:     store,
+		wake:      wake,
+		logf:      logf,
 	}
 }
 
-// Observe persists the observation and dispatches the confirmed event. The
-// module execution is detached from PR status application.
+// Observe persists the observation and wakes reclaim on a changed proof.
 func (m MergeManager) Observe(ctx context.Context, todoID string, proof modapi.WorkspaceMergeProof) {
-	if m.store != nil {
-		changed, err := m.store.SaveWorkspaceDeliveryMerge(ctx, m.managerID(), todoID, proof)
-		if err != nil {
-			m.logf("task %s: save workspace merge evidence: %v", todoID, err)
-		} else if changed && m.wake != nil {
-			m.wake()
-		}
+	if m.store == nil {
+		return
 	}
-	delivery, found, err := confirmMerge(ctx, m.managerID(), m.store, m.resolve, m.directions, todoID, proof)
+	changed, err := m.store.SaveWorkspaceDeliveryMerge(ctx, m.managerID(), todoID, proof)
 	if err != nil {
-		m.logf("task %s: confirm workspace merge event: %v", todoID, err)
-		return
+		m.logf("task %s: save workspace merge evidence: %v", todoID, err)
+	} else if changed && m.wake != nil {
+		m.wake()
 	}
-	if !found || m.events == nil || m.runCtx == nil {
-		return
-	}
-	consumer, live := m.events.EventConsumer(modapi.WorkspaceDeliveryMergedEvent)
-	if !live || consumer == nil {
-		return
-	}
-	event := modapi.Event{Name: modapi.WorkspaceDeliveryMergedEvent, WorkspaceMerge: &delivery}
-	go func() {
-		if err := consumer.HandleEvent(m.runCtx(), event); err != nil {
-			m.logf("task %s: workspace merge event handling: %v", todoID, err)
-		}
-	}()
 }
 
 // confirmMerge is the shared post-commit proof read and unique lineage

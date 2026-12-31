@@ -5,6 +5,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionlist"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // indexState is the paginated runtime list's opt-in book: the transport index plus which machines have an indexed
@@ -23,7 +24,6 @@ type indexState struct {
 	toldOn       bool
 	machines     map[string]bool
 	unaligned    map[string]bool
-	bots         map[string]map[string]bool // the bots' chats of each machine's last pass (MarkPass)
 	crossFold    CrossFoldBook
 	recentStarts RecentStarts
 	legacy       LegacyListCache
@@ -100,28 +100,21 @@ func (s *IndexState) MarkIndexed(mid string) {
 	s.machines[mid] = true
 }
 
-// MarkPass is MarkIndexed after a pass over list, mid's rows. When a chat of a bot that the pass before had is not among them, the
-// cursors given so far end, as when their time is over: the bot's folder may be blocked now, and a page still to come was frozen
-// with what the chat's row said before. Caller holds sessionsMu.
-func (s *IndexState) MarkPass(mid string, list []proto.Session) {
-	s.MarkIndexed(mid)
-	bots := map[string]bool{}
-	for i := range list {
-		if list[i].IsBot() {
-			bots[list[i].SessionID] = true
-		}
+// ArchivedTold takes what came with mid's archived rows: rows, those that are new or changed, and withheld, the sessions the manager gives
+// nobody a row of, nil for those told before. What is kept here of one apart from the machine's lists goes: a start's answer, and the
+// pages still to come of a list or a search that has it. It may be called without sessionsMu.
+func (s *IndexState) ArchivedTold(mid string, rows []proto.Session, withheld *[]wireids.SessionID) {
+	s.recentStarts.ReconcileListed(mid, rows)
+	if withheld == nil {
+		return
 	}
-	for id := range s.bots[mid] {
-		if !bots[id] {
-			s.index.EndCursors()
-			s.told.EndCursors()
-			break
-		}
+	s.recentStarts.Withhold(mid, *withheld)
+	ids := make([]string, len(*withheld))
+	for i, id := range *withheld {
+		ids[i] = sessionlist.ListID(mid, id.String())
 	}
-	if s.bots == nil {
-		s.bots = map[string]map[string]bool{}
-	}
-	s.bots[mid] = bots
+	s.index.Withhold(mid, ids)
+	s.told.Withhold(mid, ids)
 }
 
 // Indexed reports whether mid has an indexed pass. Caller holds sessionsMu.
@@ -145,7 +138,9 @@ func (s *IndexState) DropMachine(mid string) {
 	s.legacy.InvalidateMachine(mid)
 	delete(s.machines, mid)
 	delete(s.unaligned, mid)
-	delete(s.bots, mid)
+	s.index.Withhold(mid, nil)
+	s.told.Withhold(mid, nil)
+	s.recentStarts.Withhold(mid, nil)
 }
 
 // UpdateCrossFold reconciles childMid's parent references after one indexed pass. Caller holds sessionsMu.

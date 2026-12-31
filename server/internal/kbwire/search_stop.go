@@ -6,6 +6,8 @@ const (
 	// SearchStopComplete means the search reached the end of every candidate it could scan. Result caps may still
 	// have limited the ranked output, which is reported separately by truncated_by_limit.
 	SearchStopComplete = "complete"
+	// SearchStopQueueFull means the bounded waiting queue was already full.
+	SearchStopQueueFull = "queue_full"
 	// SearchStopQueueTimeout means the call ended before it acquired a scan slot, so no file was searched.
 	SearchStopQueueTimeout = "queue_timeout"
 	// SearchStopScanTruncated means scanning stopped before completion and produced no hits.
@@ -33,7 +35,7 @@ const (
 // truncation still has hits and is not an interrupted empty search.
 func SearchStopIsIncomplete(reason string) bool {
 	switch NormalizeSearchStop(reason) {
-	case SearchStopQueueTimeout, SearchStopScanTruncated, SearchStopPartialResults, SearchStopCanceled, SearchStopIncomplete:
+	case SearchStopQueueFull, SearchStopQueueTimeout, SearchStopScanTruncated, SearchStopPartialResults, SearchStopCanceled, SearchStopIncomplete:
 		return true
 	default:
 		return false
@@ -44,7 +46,7 @@ func SearchStopIsIncomplete(reason string) bool {
 // accidentally treat an unknown stop as complete.
 func NormalizeSearchStop(reason string) string {
 	switch reason {
-	case SearchStopComplete, SearchStopQueueTimeout, SearchStopScanTruncated, SearchStopPartialResults,
+	case SearchStopComplete, SearchStopQueueFull, SearchStopQueueTimeout, SearchStopScanTruncated, SearchStopPartialResults,
 		SearchStopResultLimit, SearchStopCanceled, SearchStopIncomplete:
 		return reason
 	default:

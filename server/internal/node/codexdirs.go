@@ -110,6 +110,9 @@ func (n *Node) removeCodexHomesLocked(shouldRemove func(string) bool) ([]string,
 		r.retryBook.Forget(id)
 		delete(r.config.Joined, id)
 	}
+	if r.exits != nil {
+		r.exits.Prune(shouldRemove, serverIDs)
+	}
 	for sid, inst := range r.config.Joined {
 		if serverIDs[inst] {
 			delete(r.config.Joined, sid)

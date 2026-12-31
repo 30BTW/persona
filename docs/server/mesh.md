@@ -24,7 +24,7 @@ The first version (#394, peer-to-peer mesh: each computer had an owning hub, eve
 
 ## Machine identity: machine_uid
 
-- On first run the node generates `~/.persona/machine-uid` (UUIDv4, 0600) and keeps using it; `node.info` carries `machine_uid` (`internal/node/machineuid.go`).
+- On first run the node generates `~/.persona/machine-uid` (UUIDv4, 0600) and keeps using it; `node.info` carries `machine_uid` (`internal/node/machineops/local/identity.go`).
   A corrupt file (not UUIDv4) is replaced with a new one.
 - Cloned VMs carry the same file: run `personad node reset-uid` there, then restart the resident node.
 - Older nodes lack this field: no deduplication, and each path counts as a separate machine.

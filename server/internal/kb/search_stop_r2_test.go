@@ -18,15 +18,15 @@ func TestWalkLockTimeoutIsInterruptedAndCounted(t *testing.T) {
 	}{
 		{name: "filtered lines", search: func(e *Engine, ctx context.Context) (string, string) {
 			_, reason, cause, err := e.SearchFilteredContextOutcome(ctx, "needle", false, 10, nil)
-			if err != nil {
-				t.Fatal(err)
+			if err == nil {
+				t.Fatal("deadline produced a successful line search")
 			}
 			return reason, cause
 		}},
 		{name: "kind lines", search: func(e *Engine, ctx context.Context) (string, string) {
 			_, reason, cause, err := e.SearchKindFilteredContextOutcome(ctx, "needle", KindDoc, false, 10, nil)
-			if err != nil {
-				t.Fatal(err)
+			if err == nil {
+				t.Fatal("deadline produced a successful line search")
 			}
 			return reason, cause
 		}},

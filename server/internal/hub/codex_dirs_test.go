@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/hub/machinecards/codexinventory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -31,7 +32,7 @@ func TestCodexInventoryKeepsBlockedHomesOut(t *testing.T) {
 	m.info.Home = home
 	h.byID["box"] = m
 	h.machines = []*Machine{m}
-	if err := h.store.PutSetting(ctx, codexDirsBlockedKey("box"), []string{"~/multica_workspaces_*/**/codex-home", "~/.codex"}); err != nil {
+	if err := h.store.PutSetting(ctx, codexinventory.BlockedDirsKey("box"), []string{"~/multica_workspaces_*/**/codex-home", "~/.codex"}); err != nil {
 		t.Fatal(err)
 	}
 

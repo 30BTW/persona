@@ -159,7 +159,7 @@ checks; none of them is ever written by the hub's link builder.
 
 | Link | What it does | Checks |
 | --- | --- | --- |
-| `persona://pair?url=&token=` | pairs the app with a hub | asks "Connect to <host>?" first (#9929) |
+| `persona://pair?url=&token=` | pairs the app with a hub | asks "Connect to <host>?" first (#9929); the desktop app fills in its setup page and waits for **Connect**, except for the hub it already uses |
 | `persona://link?…`, `persona://peer?…`, `persona://connector?…` | a computer's, a linked hub's, a connector's pairing | not for this device; pasted where they belong |
 | `persona://password-login?state=&code=` | finishes a sign-in | its `state` |
 | `persona://browser-login?hub=&request=` | a browser asks to sign in (the web sign-in page's code) | read only by the app's own scanner in device settings (Settings › Devices & Persona Server › Devices & Pairing › Devices on Apple; Settings › Advanced › Devices on Android); opened as a link it signs nothing in ([protocol.md](protocol.md) "Browser QR sign-in") |

@@ -242,7 +242,7 @@ func TestReconnectReceiptReadBudget(t *testing.T) {
 	ctx := t.Context()
 	_, host, _ := newTransientHarness(t, "job", ctx)
 	h := &receiptReadHost{transientTestHost: host, pages: make(map[string]int)}
-	c := NewWithFeatures(h, nil, nil, h.PushRoutine)
+	c := NewWithFeatures(h, nil, nil, h.PushRoutine, WithTestPorts())
 	c.sched.Loaded = true
 	for i := range receiptSessionsPerConnect + 4 {
 		for j := range 3 {

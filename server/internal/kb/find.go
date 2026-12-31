@@ -316,6 +316,9 @@ func (e *Engine) FindContextOutcome(ctx context.Context, query string, limit int
 			hitLines += len(out[i].Hits)
 		}
 		e.logSlowSearch(runStats, hitLines, hitLines, reason, cause)
+		if kbwire.SearchStopIsIncomplete(reason) {
+			out = nil
+		}
 	}()
 	stopped := func() bool {
 		if ctx.Err() == nil {
@@ -401,6 +404,7 @@ func (e *Engine) FindContextOutcome(ctx context.Context, query string, limit int
 		st := statFile(path)
 		runStats.noteStat()
 		if !st.ok {
+			runStats.noteInterrupted()
 			return
 		}
 		stats[i] = fileStat{path: path, mod: st.mod, size: st.size}
@@ -521,6 +525,9 @@ func (e *Engine) FindContextOutcome(ctx context.Context, query string, limit int
 			readStart := time.Now()
 			c, ok := e.find.textAtObserved(stats[i].path, gen, stats[i], runStats)
 			runStats.readDone(readStart, ok)
+			if !ok {
+				runStats.noteInterrupted()
+			}
 			if ok {
 				hits[n].found, hits[n].count = read(c, all[i].rel)
 			}
@@ -615,19 +622,22 @@ func (e *Engine) filesContext(ctx context.Context) *dirWalk {
 		return nil
 	}
 	defer c.walkMu.Unlock()
-	return e.walkLocked()
+	return e.walkLocked(ctx)
 }
 
 // walkLocked is files with walkMu held. Unchanged directories cost a stat each: their listings are kept with every
 // child's relative path and kind, and the lists are gathered into scratch slices, copied only when something changed.
-func (e *Engine) walkLocked() *dirWalk {
+func (e *Engine) walkLocked(ctx context.Context) *dirWalk {
 	c := &e.find
 	c.beginWalkLocked()
 	changed := false
 	files, days := c.scratch[0][:0], c.scratch[1][:0]
 	var walk func(dir, rel string)
 	walk = func(dir, rel string) {
-		ents, fresh := c.listDir(dir, rel)
+		if ctx.Err() != nil {
+			return
+		}
+		ents, fresh := e.listDir(ctx, dir, rel)
 		changed = changed || fresh
 		for i := range ents {
 			switch d := &ents[i]; {
@@ -644,6 +654,10 @@ func (e *Engine) walkLocked() *dirWalk {
 		}
 	}
 	walk(e.Store.Dir, "")
+	if stats := searchStatsFromContext(ctx); ctx.Err() != nil || stats != nil && stats.interrupted.Load() {
+		c.dropWalkLocked()
+		return &dirWalk{}
+	}
 	clear(files[len(files):cap(files)])
 	clear(days[len(days):cap(days)])
 	c.scratch = [2][]*dirEnt{files, days}
@@ -675,7 +689,7 @@ func (e *Engine) searchFiles() *searchOrder {
 }
 
 // searchFilesContext is searchFiles with a cancellable wait for the shared directory-walk lock. It returns nil when
-// the context ends before the walk can start; the caller then reports the search as partial instead of queueing
+// the context ends before the walk can start. The caller reports a retryable error instead of queueing
 // behind a background index walk.
 func (e *Engine) searchFilesContext(ctx context.Context) *searchOrder {
 	c := &e.find
@@ -683,7 +697,7 @@ func (e *Engine) searchFilesContext(ctx context.Context) *searchOrder {
 		return nil
 	}
 	defer c.walkMu.Unlock()
-	w := e.walkLocked()
+	w := e.walkLocked(ctx)
 	if w.search != nil {
 		return w.search
 	}

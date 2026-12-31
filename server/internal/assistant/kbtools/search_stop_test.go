@@ -33,7 +33,6 @@ func TestSearchToolOnlyUsesCompletedEmptyWording(t *testing.T) {
 	lang := c.host.Lang(ctx)
 	normalEmpty := i18n.T(lang, "assistant-kb_tools.search_empty", i18n.Args{"query": query})
 	incompleteEmpty := i18n.T(lang, "assistant-kb_tools.search_incomplete_empty")
-	partialNote := i18n.T(lang, "assistant-kb_tools.search_partial")
 
 	t.Run("completed empty", func(t *testing.T) {
 		out, err := c.formatSearchToolOutput(ctx, nil, query, "", 0, 0, nil, false, false, false, true,
@@ -53,47 +52,24 @@ func TestSearchToolOnlyUsesCompletedEmptyWording(t *testing.T) {
 		}
 	})
 
-	t.Run("scan truncated zero hits", func(t *testing.T) {
-		// A non-empty notice must not pass for a rendered hit or hide the incomplete-empty explanation.
-		out, err := c.formatSearchToolOutput(ctx, nil, query, "[skipped] 1 extra notes folder was not searched", 0, 0, nil, false, false, false, true,
-			kbwire.SearchStopScanTruncated, kbwire.SearchCauseDeadline)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(out, normalEmpty) || !strings.Contains(out, incompleteEmpty) {
-			t.Fatalf("interrupted zero used a completed-empty message:\n%s", out)
-		}
-		if strings.Contains(out, "[skipped]") {
-			t.Fatalf("the skipped-folder notice masked the incomplete-empty result:\n%s", out)
-		}
-		if strings.Contains(out, partialNote) {
-			t.Fatalf("zero displayed hits must not get the partial-results sentence:\n%s", out)
-		}
-		header := stopSearchHeader(t, out)
-		if header["stop_reason"] != kbwire.SearchStopScanTruncated || header["partial"] != true {
-			t.Fatalf("header stop fields: %+v", header)
-		}
-		if strings.Contains(out, query) {
-			t.Fatalf("incomplete diagnostic echoed the query:\n%s", out)
-		}
-	})
-
-	t.Run("partial results keep hits", func(t *testing.T) {
-		const hits = "docs/example.md: synthetic matching line"
-		out, err := c.formatSearchToolOutput(ctx, nil, query, hits, 1, 1, nil, false, false, false, true,
-			kbwire.SearchStopPartialResults, kbwire.SearchCauseDeadline)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(out, hits) || !strings.Contains(out, partialNote) {
-			t.Fatalf("partial results did not stay visible:\n%s", out)
-		}
-		header := stopSearchHeader(t, out)
-		if header["stop_reason"] != kbwire.SearchStopPartialResults || header["partial"] != true {
-			t.Fatalf("header stop fields: %+v", header)
-		}
-	})
-
+	for _, tc := range []struct {
+		name, reason string
+		hits         int
+	}{
+		{"zero hits", kbwire.SearchStopScanTruncated, 0},
+		{"with hits", kbwire.SearchStopPartialResults, 1},
+		{"canceled", kbwire.SearchStopCanceled, 1},
+		{"unknown", "unclassified-internal-stop-text", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, evidence := range []*kbwire.ToolSearchEvidence{nil, {}} {
+				out, err := c.formatSearchToolOutput(ctx, evidence, query, "private-data", 1, tc.hits, nil, false, false, false, true, tc.reason, kbwire.SearchCauseDeadline)
+				if out != "" || err == nil || err.Error() != incompleteEmpty {
+					t.Fatalf("incomplete response %q error %v", out, err)
+				}
+			}
+		})
+	}
 	t.Run("result cap is explicit but not an interrupted scan", func(t *testing.T) {
 		const hits = "docs/example.md: synthetic matching line"
 		out, err := c.formatSearchToolOutput(ctx, nil, query, hits, 20, 20, nil, true, false, false, true,
@@ -101,7 +77,7 @@ func TestSearchToolOnlyUsesCompletedEmptyWording(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(out, hits) || strings.Contains(out, partialNote) {
+		if _, body, ok := strings.Cut(out, "\n"); !ok || body != hits {
 			t.Fatalf("result-cap output changed unexpectedly:\n%s", out)
 		}
 		header := stopSearchHeader(t, out)
@@ -113,20 +89,6 @@ func TestSearchToolOnlyUsesCompletedEmptyWording(t *testing.T) {
 		}
 	})
 
-	t.Run("unknown reason fails closed without echoing it", func(t *testing.T) {
-		const unexpected = "unclassified-internal-stop-text"
-		out, err := c.formatSearchToolOutput(ctx, nil, query, "", 0, 0, nil, false, false, false, true, unexpected, unexpected)
-		if err != nil {
-			t.Fatal(err)
-		}
-		header := stopSearchHeader(t, out)
-		if header["stop_reason"] != kbwire.SearchStopIncomplete || header["stop_cause"] != kbwire.SearchCauseUnknown {
-			t.Fatalf("unknown stop was not normalized: %+v", header)
-		}
-		if strings.Contains(out, unexpected) {
-			t.Fatalf("adapter echoed an unclassified reason:\n%s", out)
-		}
-	})
 }
 
 func TestScopedSearchEmptyIsIndistinguishableFromCompletedEmpty(t *testing.T) {

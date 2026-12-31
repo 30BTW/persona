@@ -11,7 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	"github.com/nwverse/persona/server/internal/hub/artifacts/rules"
 )
 
 // StateDeps binds the owner page sign-in and page-data routes to the Hub's admission, link and token adapters.

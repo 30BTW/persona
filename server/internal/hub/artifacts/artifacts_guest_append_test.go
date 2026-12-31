@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	"github.com/nwverse/persona/server/internal/hub/artifacts/rules"
 )
 
 // The guest-append scope on the publishing origin (#27556).

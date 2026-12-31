@@ -427,54 +427,77 @@ func TestIndexStateZeroMarkIndexedShortReuseAndDeterministicCrossFold(t *testing
 	}
 }
 
-// A page is frozen when the first one is read. Once a bot's chat leaves the list, as when its bot's folder is blocked, the pages still
-// to come are not given any more: the reader starts again, and gets the list without it. Any other session that goes ends nothing.
-func TestCursorsEndWhenABotsChatLeaves(t *testing.T) {
-	row := func(id, bot string) proto.Session {
-		s := proto.Session{MachineID: "m1", SessionID: id, UpdatedAt: time.Unix(int64(len(id)), 0)}
-		if bot != "" {
-			s.SetBot(&proto.BotRef{ID: proto.BotID(bot), Name: "Helper"})
-		}
-		return s
+// Pages are frozen when the first one is read. Those with a row that nobody is given any more are not read further, of a list, of a search
+// in the archive and of a search that found it folded under another row. A page given while the machine's rows still have it ends with
+// the pass that takes it out, one with other rows alone never.
+func TestPagesOfAWithheldRowEnd(t *testing.T) {
+	row := func(id string) proto.Session {
+		return proto.Session{MachineID: "m1", SessionID: id, Title: "Kept title of " + id, UpdatedAt: time.Unix(int64(len(id)), 0)}
 	}
-	all := []proto.Session{row("chat", "b1"), row("plain", ""), row("second", "b2")}
-	for _, tc := range []struct {
-		what  string
-		next  []proto.Session
-		ended bool
-	}{
-		{"a bot's chat left", []proto.Session{all[1], all[2]}, true},
-		{"all left", nil, true},
-		{"another session left", []proto.Session{all[0], all[2]}, false},
-		{"one more", append(slices.Clone(all), row("new chat", "b1")), false},
-		{"the same again", all, false},
-	} {
-		var s IndexState
-		s.EnableTold()
-		pass := func(list []proto.Session) {
-			in := IndexPass{Mid: "m1", List: list}
-			for i := range list {
-				raw, _ := json.Marshal(list[i])
-				in.Encoded = append(in.Encoded, SentRow{ID: list[i].SessionID, Raw: raw})
-			}
-			plan := PlanIndexPass(in)
-			s.TransportIndex().ReplaceOwned("m1", plan.Manager, plan.Items)
-			s.IndexTold(in, plan, Told{})
-			s.MarkPass("m1", list)
+	side := row("side")
+	side.SetFold("home", proto.FoldedAsSide, "", nil)
+	live, old := []proto.Session{row("chat"), row("home"), side, row("plain")}, row("old")
+	old.Archived = true
+	var s IndexState
+	s.EnableTold()
+	pass := func(rows ...proto.Session) {
+		in := IndexPass{Mid: "m1", List: rows}
+		for i := range rows {
+			raw, _ := json.Marshal(rows[i])
+			in.Encoded = append(in.Encoded, SentRow{ID: rows[i].SessionID, Raw: raw})
 		}
-		pass(all)
-		for of, index := range map[string]*sessionlist.Index{"apps": s.TransportIndex(), "extensions": s.ToldIndex()} {
-			first, err := index.Query(sessionlist.Options{Limit: 1})
+		plan := PlanIndexPass(in)
+		s.TransportIndex().ReplaceOwned("m1", plan.Manager, plan.Items)
+		s.IndexTold(in, plan, Told{})
+	}
+	withhold := func(ids ...wireids.SessionID) { s.ArchivedTold("m1", nil, &ids) }
+	document := func(item sessionlist.Item) (sessionlist.SearchDocument, error) {
+		if item.ID == sessionlist.ListID("m1", "home") {
+			return sessionlist.SearchDocument{Title: "Found by its side session alone"}, nil
+		}
+		return sessionlist.SearchDocument{Title: "Kept title"}, nil
+	}
+	search := sessionlist.Options{Limit: 1, Search: "Kept", SearchContext: &sessionlist.SearchContext{Document: document}}
+	inArchive, roots := search, search
+	inArchive.IncludeArchived, roots.Roots = true, true
+	inArchive.SearchContext = &sessionlist.SearchContext{Document: document, ArchivedItems: ArchivedSearchItems([]ArchiveSource{{MachineID: "m1", Rows: func() ([]proto.Session, []proto.Session, func(proto.Session) bool) {
+		return []proto.Session{old}, nil, func(proto.Session) bool { return false }
+	}}}, "", nil, nil)}
+	for of, index := range map[string]*sessionlist.Index{"apps": s.TransportIndex(), "extensions": s.ToldIndex()} {
+		for _, tc := range []struct {
+			what     string
+			query    sessionlist.Options
+			withheld wireids.SessionID
+			ended    bool
+		}{
+			{"a list with it", sessionlist.Options{Limit: 1}, "chat", true},
+			{"a list without the archived one", sessionlist.Options{Limit: 1}, "old", false},
+			{"a search in the archive", inArchive, "old", true},
+			{"a search that did not ask for the archive", search, "old", false},
+			{"a search that found it in another row", roots, "side", true},
+			{"the same id elsewhere", sessionlist.Options{Limit: 1}, "nowhere", false},
+		} {
+			withhold()
+			pass(live...)
+			first, err := index.Query(tc.query)
 			if err != nil || first.NextCursor == "" {
 				t.Fatalf("%s: the first page: %+v, %v", tc.what, first, err)
 			}
-			pass(tc.next)
-			_, err = index.Query(sessionlist.Options{Limit: 1, Cursor: first.NextCursor})
+			withhold(tc.withheld)
+			again := tc.query
+			again.Cursor = first.NextCursor
+			_, err = index.Query(again)
 			var said *sessionlist.Error
 			if ended := errors.As(err, &said) && said.Code == "cursor_expired"; ended != tc.ended || !tc.ended && err != nil {
 				t.Errorf("%s, to %s: the next page: %v", tc.what, of, err)
 			}
-			pass(all)
+		}
+		withhold("chat")
+		pass(live...)
+		between, err := index.Query(sessionlist.Options{Limit: 1}) // told, and its rows are still to be replaced
+		pass(live[1:]...)
+		if _, later := index.Query(sessionlist.Options{Limit: 1, Cursor: between.NextCursor}); err != nil || later == nil {
+			t.Errorf("to %s: a page from between goes on: %v", of, err)
 		}
 	}
 }

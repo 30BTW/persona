@@ -202,12 +202,17 @@ func TestSinglePassDeadlineReachesAllSources(t *testing.T) {
 	}
 	defer func() { findReadHook = prior }()
 	text, _, _, _, _, partial, err := e.SearchCoverageContext(ctx, "cobalt evidence", "", true, 100, nil)
-	if err != nil || !partial || reads.Load() >= 160 {
-		t.Fatalf("err=%v partial=%v reads=%d", err, partial, reads.Load())
+	if !errors.Is(err, context.DeadlineExceeded) || partial || text != "" || reads.Load() >= 160 || reads.Load() <= 10 {
+		t.Fatalf("interrupted scan text=%q err=%v partial=%v reads=%d", text, err, partial, reads.Load())
+	}
+	findReadHook = prior
+	text, _, _, _, _, partial, err = e.SearchCoverageContext(t.Context(), "cobalt evidence", "", true, 200, nil)
+	if err != nil || partial {
+		t.Fatalf("retry failed: %v", err)
 	}
 	for _, prefix := range []string{"chats/", "docs/", "projects/", "moments/", "outside-"} {
 		if !strings.Contains(text, prefix) {
-			t.Fatalf("missing %s in %s", prefix, text)
+			t.Fatalf("missing %s after retry: %s", prefix, text)
 		}
 	}
 }
@@ -366,8 +371,8 @@ func TestHybridDeadlineKeepsReadRowsPrivate(t *testing.T) {
 	}
 	defer func() { findReadHook = prior }()
 	text, _, _, _, _, partial, err := e.SearchCoverageContext(ctx, "cedar harbor", "", true, 20, nil)
-	if err != nil || !partial || !strings.Contains(text, "cedar harbor") {
-		t.Fatalf("interrupted view lost completed reads: %q %v %v", text, partial, err)
+	if !errors.Is(err, context.DeadlineExceeded) || partial || text != "" || reads.Load() <= 8 {
+		t.Fatalf("interrupted view must discard completed reads: %q %v %v", text, partial, err)
 	}
 	if e.Store.search.hybrid.slots[0] != nil {
 		t.Fatal("incomplete snapshot was published")

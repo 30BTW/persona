@@ -1466,6 +1466,8 @@
 }
 
 .tw-canvas-title-group {
+  flex: 0 1 auto;
+  min-width: 0;
   max-width: 42%;
 }
 
@@ -1491,6 +1493,8 @@
 }
 
 .tw-canvas-tabs [role="tablist"] {
+  flex: 1 1 auto;
+  min-width: 0;
   height: 100%;
   align-items: stretch;
   gap: 14px;
@@ -1537,26 +1541,83 @@
 }
 
 @container (max-width: 34rem) {
+  .tw-canvas-header {
+    gap: calc(var(--spacing) * 1.5);
+  }
+
+  .tw-canvas-title-group {
+    gap: var(--spacing);
+    max-width: 40%;
+  }
+
+  .tw-canvas-actions,
+  .tw-canvas-narrow-actions {
+    gap: var(--spacing);
+  }
+
+  .tw-canvas-action-label,
+  .tw-canvas-breadcrumb-label,
   .tw-display-options-label {
+    display: none;
+  }
+
+  .tw-canvas-compact-btn {
+    padding-inline: calc(var(--spacing) * 1.75);
+    gap: 0;
+  }
+
+  .tw-display-options-trigger {
+    padding: var(--spacing) calc(var(--spacing) * 1.75);
+    gap: var(--spacing);
+  }
+
+  .tw-canvas-tabs {
+    min-width: calc(var(--spacing) * 14);
+  }
+
+  .tw-canvas-tabs [role="tablist"] {
+    gap: calc(var(--spacing) * 2.5);
+  }
+}
+
+@container (max-width: 24rem) {
+  .tw-canvas-title-group {
+    max-width: 36%;
+  }
+
+  .tw-canvas-title-icon {
     display: none;
   }
 }
 
+/* Anchored to .tw-canvas-header (not the trigger wrapper) so trailing narrow-mode
+ * Refresh / New task actions never push the popover past the left viewport edge. */
 .tw-display-options-popover {
   position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  top: calc(100% + var(--spacing) * 1.5);
+  right: calc(var(--spacing) * 3);
   z-index: 40;
-  width: min(300px, calc(100vw - 24px));
+  width: min(calc(var(--spacing) * 75), calc(100% - var(--spacing) * 6));
+  max-width: calc(100vw - var(--spacing) * 6);
+  max-height: min(calc(var(--spacing) * 115), calc(100dvh - var(--spacing) * 24));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: calc(var(--spacing) * 2.5);
+  padding: calc(var(--spacing) * 3);
   border-radius: var(--radius-card);
   border: 1px solid var(--line);
   background: var(--surface);
   box-shadow: var(--shadow-overlay);
   animation: tw-popover-enter 140ms var(--ease-out-strong) both;
+}
+
+@container (min-width: 40rem) {
+  .tw-display-options-popover {
+    right: calc(var(--spacing) * 4);
+    width: min(calc(var(--spacing) * 75), calc(100% - var(--spacing) * 8));
+  }
 }
 
 .tw-display-options-section {

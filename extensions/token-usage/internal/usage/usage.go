@@ -203,6 +203,12 @@ func OmittedTies(ranked []Share, metric string, limit int) int {
 	return end - limit
 }
 
+// CalendarDays counts the inclusive dates in a reporting window. Use the same
+// date labels as Summarize so a clock change cannot shorten or extend the trend.
+func CalendarDays(start, end time.Time, loc *time.Location) int {
+	return int(dateOf(end, loc).Sub(dateOf(start, loc))/(24*time.Hour)) + 1
+}
+
 // dateOf is the calendar day of t in loc, at midnight UTC so day arithmetic needs no zone.
 func dateOf(t time.Time, loc *time.Location) time.Time {
 	y, m, d := t.In(loc).Date()

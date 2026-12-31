@@ -21,7 +21,7 @@ func TestKBSearchInterruptedZeroClassification(t *testing.T) {
 		{name: "completed empty", reason: kbwire.SearchStopComplete, want: false},
 		{name: "queue timeout", reason: kbwire.SearchStopQueueTimeout, want: true},
 		{name: "scan truncated zero", reason: kbwire.SearchStopScanTruncated, want: true},
-		{name: "partial results with a hit", hits: 2, reason: kbwire.SearchStopPartialResults, want: false},
+		{name: "partial results with a hit", hits: 2, reason: kbwire.SearchStopPartialResults, want: true},
 		{name: "partial match with no displayable result", reason: kbwire.SearchStopPartialResults, want: true},
 		{name: "result cap anomaly with zero results", reason: kbwire.SearchStopResultLimit, want: true},
 		{name: "missing reason fails closed", reason: "", want: true},
@@ -31,8 +31,8 @@ func TestKBSearchInterruptedZeroClassification(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := kbSearchInterruptedZero(tc.hits, tc.reason); got != tc.want {
-				t.Fatalf("kbSearchInterruptedZero(%d, %s) = %v, want %v", tc.hits, tc.reason, got, tc.want)
+			if got := kbSearchFailed(tc.hits, tc.reason); got != tc.want {
+				t.Fatalf("kbSearchFailed(%d, %s) = %v, want %v", tc.hits, tc.reason, got, tc.want)
 			}
 		})
 	}

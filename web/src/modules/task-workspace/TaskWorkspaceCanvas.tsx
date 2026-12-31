@@ -349,10 +349,19 @@ export function TaskWorkspaceCanvas({
       aria-label={scopeTitle}
     >
       <header className="tw-canvas-header flex h-14 shrink-0 items-center justify-between gap-2.5 border-b border-line px-3 sm:px-4">
-        <div className="tw-canvas-title-group flex min-w-0 shrink-0 items-center gap-2">
+        <div className="tw-canvas-title-group flex min-w-0 shrink items-center gap-2">
           {onBack && (
-            <Button tone="quiet" size="sm" icon="arrowLeft" testId="tw-canvas-back" onClick={onBack}>
-              {t("task-workspace.back_to_board")}
+            <Button
+              tone="quiet"
+              size="sm"
+              icon="arrowLeft"
+              testId="tw-canvas-back"
+              aria-label={t("task-workspace.back_to_board")}
+              title={t("task-workspace.back_to_board")}
+              className="tw-canvas-compact-btn"
+              onClick={onBack}
+            >
+              <span className="tw-canvas-action-label">{t("task-workspace.back_to_board")}</span>
             </Button>
           )}
           {showRailToggle && onToggleRail && (
@@ -363,20 +372,25 @@ export function TaskWorkspaceCanvas({
             />
           )}
           {isDirectionScoped && (
-            <nav aria-label={t("task-workspace.scope_breadcrumb_label")} className="flex min-w-0 items-center gap-1.5 text-base font-semibold tracking-[-0.01em] text-ink-3">
+            <nav
+              aria-label={t("task-workspace.scope_breadcrumb_label")}
+              className="tw-canvas-breadcrumb flex min-w-0 shrink-0 items-center gap-1 text-base font-semibold tracking-[-0.01em] text-ink-3"
+            >
               <button
                 type="button"
                 data-testid="tw-canvas-breadcrumb-all"
+                aria-label={t("task-workspace.scope_all")}
+                title={t("task-workspace.scope_all")}
                 onClick={() => onSelectDirection("")}
                 className="touch-hit inline-flex shrink-0 items-center gap-1 text-ink-2 transition-colors hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
               >
                 <Icon name="layers" size={16} className="shrink-0" />
-                <span>{t("task-workspace.scope_all")}</span>
+                <span className="tw-canvas-breadcrumb-label">{t("task-workspace.scope_all")}</span>
               </button>
               <Icon name="chevronRight" size={11} className="shrink-0 text-ink-3" />
             </nav>
           )}
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
             {isDirectionScoped && directionGroupById?.get(directionFilter) ? (() => {
               const scopedGroup = directionGroupById.get(directionFilter)!;
               return (
@@ -394,10 +408,10 @@ export function TaskWorkspaceCanvas({
               <Icon
                 name={isDirectionScoped ? "target" : "layers"}
                 size={16}
-                className="shrink-0 text-ink-2"
+                className="tw-canvas-title-icon shrink-0 text-ink-2"
               />
             )}
-            <h2 className="truncate text-base font-semibold tracking-[-0.01em] text-ink" data-testid="tw-canvas-title">
+            <h2 className="min-w-0 truncate text-base font-semibold tracking-[-0.01em] text-ink" data-testid="tw-canvas-title">
               {scopeTitle}
             </h2>
           </div>
@@ -414,9 +428,9 @@ export function TaskWorkspaceCanvas({
         />
 
         {(hasDisplayOptions || onBack) && (
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="tw-canvas-actions flex shrink-0 items-center gap-1.5">
             {hasDisplayOptions && (
-              <div ref={displayOptionsWrapRef} className="relative inline-flex shrink-0">
+              <div ref={displayOptionsWrapRef} className="inline-flex shrink-0">
                 <button
                   type="button"
                   data-testid="tw-display-options-trigger"
@@ -524,11 +538,20 @@ export function TaskWorkspaceCanvas({
             )}
 
             {onBack && (
-              <div className="flex shrink-0 items-center gap-1.5" data-testid="tw-canvas-narrow-actions">
+              <div className="tw-canvas-narrow-actions flex shrink-0 items-center gap-1.5" data-testid="tw-canvas-narrow-actions">
                 <IconButton icon="retry" label={t("task-workspace.refresh")} onClick={onRefresh} />
                 {canWrite && onNewTask && (
-                  <Button tone="secondary" size="sm" icon="plus" onClick={onNewTask}>
-                    {t("task-workspace.new_task")}
+                  <Button
+                    tone="secondary"
+                    size="sm"
+                    icon="plus"
+                    testId="tw-canvas-new-task"
+                    aria-label={t("task-workspace.new_task")}
+                    title={t("task-workspace.new_task")}
+                    className="tw-canvas-compact-btn"
+                    onClick={onNewTask}
+                  >
+                    <span className="tw-canvas-action-label">{t("task-workspace.new_task")}</span>
                   </Button>
                 )}
               </div>

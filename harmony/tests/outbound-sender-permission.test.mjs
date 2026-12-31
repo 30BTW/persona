@@ -126,7 +126,7 @@ const { Decision, ResourceRow, Wire } = await import('../entry/src/main/ets/mode
 const DecisionModel = await import('../entry/src/main/ets/models/InteractionDecision.ets');
 const OutboundSendersModel = await import('../entry/src/main/ets/core/OutboundSenders.ts');
 const { buildApprovalPayload, parseXiaoYiInteraction } = await import('../entry/src/main/ets/core/XiaoYiActions.ts');
-const { parseAgentCardPayload } = await import('../entry/src/main/ets/core/AgentCardPayload.ts');
+const { parseAgentCardPayload, evaluateInteractiveApprovalSafety } = await import('../entry/src/main/ets/core/AgentCardPayload.ts');
 
 function makePermissionDecision(extra = {}) {
   return decodeInteractionDecision({
@@ -1407,4 +1407,368 @@ test('AssistantActivityCards itemChanged resets inbox suggestion expansion on it
   view.itemChanged();
   assert.equal(view.suggestionExpanded, false);
   assert.equal(view.messageActionRevision, 1);
+});
+
+function interactionFormSource() {
+  return readFileSync(
+    new URL('../entry/src/main/ets/components/InteractionDecisionForm.ets', import.meta.url),
+    'utf8'
+  );
+}
+
+function compileFormHandler(form, pattern, label, hapticsStub = { selection() {}, tap() {} }) {
+  const source = interactionFormSource();
+  const match = source.match(pattern);
+  assert.ok(match, `missing ${label}`);
+  const factory = new Function('Haptics', `return function handler(checked) {${match[1]}};`);
+  const handler = factory(hapticsStub);
+  return (...args) => handler.call(form, ...args);
+}
+
+function truncatedReviewAckHandler(form) {
+  return compileFormHandler(
+    form,
+    /\.onChange\(\(checked: boolean\) => \{([^{}]*)\}\)\s*\.id\('interaction\.permission\.truncated_review'\)/,
+    'truncated review Checkbox.onChange handler'
+  );
+}
+
+function editablePreviewExpandHandler(form) {
+  return compileFormHandler(
+    form,
+    /viewId:\s*'interaction\.permission\.editable_preview\.toggle',\s*onToggle:\s*\(\)\s*=>\s*\{([^{}]*)\}/,
+    'editable preview expand onToggle handler'
+  );
+}
+
+test('truncated review confirmation row uses native Checkbox.onChange bound id, accessibility and selected state', () => {
+  const formSrc = interactionFormSource();
+  const boxAt = formSrc.indexOf("Checkbox({ name: 'interaction.permission.truncated_review_box' })");
+  assert.ok(boxAt > 0, 'missing native truncated review Checkbox');
+  const rowId = "interaction.permission.truncated_review_row')";
+  const rowEnd = formSrc.indexOf(rowId, boxAt);
+  assert.ok(rowEnd > boxAt, 'missing truncated review row id');
+  const block = formSrc.slice(boxAt, rowEnd + rowId.length);
+  assert.match(block, /\.select\(this\.currentAckTruncatedReview\(\)\)/);
+  assert.match(block, /\.accessibilityText\(tr\('permission_body_truncated_review'\)\)/);
+  assert.match(block, /\.accessibilitySelected\(this\.currentAckTruncatedReview\(\)\)/);
+  assert.match(block, /\.enabled\(this\.canRespond\(\)\)/);
+  assert.match(
+    block,
+    /\.onChange\(\(checked: boolean\) => \{\s*if \(!this\.canRespond\(\)\) return;\s*Haptics\.selection\(\);\s*this\.ensureOccurrenceScoped\(\);\s*this\.ackTruncatedReview = checked;\s*\}\)\s*\.id\('interaction\.permission\.truncated_review'\)/
+  );
+  assert.doesNotMatch(block, /hitTestBehavior|accessibilityLevel\('no'\)|accessibilityGroup\(/);
+  assert.doesNotMatch(block, /\.onClick\(/);
+  assert.match(
+    block,
+    /\.opacity\(this\.canRespond\(\) \? 1 : 0\.58\)\s*\.enabled\(this\.canRespond\(\)\)\s*\.id\('interaction\.permission\.truncated_review_row'\)/
+  );
+});
+
+test('truncated review Checkbox.onChange handler keeps canRespond guard, occurrence reset order and reset on request change', () => {
+  const form = createFormHarness();
+  const toggle = truncatedReviewAckHandler(form);
+  const cardA = truncatedOutwardCard('cb-card', { body: 'cut body A' });
+  const cardB = truncatedOutwardCard('cb-other', { body: 'cut body B' });
+
+  form.request = cardA;
+  form.resetForm();
+  assert.equal(form.permissionAllowed(), false);
+
+  form.busy = true;
+  toggle(true);
+  assert.equal(form.currentAckTruncatedReview(), false, 'canRespond guard blocks ack while busy');
+  assert.equal(form.permissionAllowed(), false);
+  form.busy = false;
+
+  toggle(true);
+  assert.equal(form.currentAckTruncatedReview(), true);
+  assert.equal(form.permissionAllowed(), true);
+  toggle(false);
+  assert.equal(form.currentAckTruncatedReview(), false);
+  assert.equal(form.permissionAllowed(), false);
+
+  toggle(true);
+  assert.equal(form.currentAckTruncatedReview(), true);
+  form.request = cardB;
+  toggle(false);
+  assert.equal(form.ackTruncatedReview, false);
+  assert.equal(form.currentAckTruncatedReview(), false);
+  assert.equal(form.activeOccurrenceKey, interactionOccurrenceKey(cardB));
+
+  form.request = cardA;
+  form.resetForm();
+  toggle(true);
+  assert.equal(form.ackTruncatedReview, true);
+  form.request = cardB;
+  toggle(true);
+  assert.equal(form.ackTruncatedReview, true);
+  assert.equal(form.currentAckTruncatedReview(), true);
+  assert.equal(form.activeOccurrenceKey, interactionOccurrenceKey(cardB));
+
+  form.requestChanged();
+  assert.equal(form.ackTruncatedReview, false);
+  assert.equal(form.currentAckTruncatedReview(), false);
+});
+
+test('nested data.interaction outward markers fail closed across wire guard, XiaoYi safety, snapshot and quick approval', async () => {
+  const nestedOutwardCases = [
+    { data: { interaction: { tool_name: 'larkx_send' } } },
+    { data: { interaction: { toolName: 'message_send' } } },
+    { data: { interaction: { outward_write: true } } },
+    { data: { interaction: { outwardWrite: true } } },
+    { data: { interaction: { message_preview: { body: 'Preview' } } } },
+    { data: { interaction: { messagePreview: { body: 'Preview' } } } },
+    { data: { interaction: { editable_text: 'Draft body' } } },
+    { data: { interaction: { editableText: 'Draft body' } } },
+    { interaction: { card: { tool_name: 'mail_send' } } },
+    { data: { card: { outward_write: true } } },
+    { card: { message_preview: { body: 'Preview' } } },
+    { data: { interaction: { card: { editable_text: 'Draft' } } } }
+  ];
+  for (const payload of nestedOutwardCases) {
+    const label = JSON.stringify(payload);
+    assert.equal(wireInteractionOutwardCard(payload), true, label);
+    const safety = evaluateInteractiveApprovalSafety(
+      { variant: 'approval', decisionId: 'p1', decisionKind: 'permission', canApproveInline: true, ...payload },
+      'approval', 'p1', 'permission', true
+    );
+    assert.equal(safety.canApproveInline, false, label);
+    assert.equal(safety.blockedReason, 'requires_review', label);
+    const card = parseAgentCardPayload({
+      variant: 'approval', decisionId: 'p1', decisionKind: 'permission', canApproveInline: true, ...payload
+    });
+    assert.equal(card.canApproveInline, false, label);
+    assert.equal(card.safetyReason, 'requires_review', label);
+    assert.equal(
+      parseXiaoYiInteraction({ id: 'xy-nested', kind: 'permission', status: 'open', ...payload }).requiresAppReview,
+      true,
+      label
+    );
+    const snap = quickApprovalSnapshotFromWire({
+      id: 'ix-nested', manager: 'work', machine_id: 'm1', session_id: 's1', kind: 'permission', status: 'open', ...payload
+    });
+    assert.ok(snap, label);
+    assert.equal(snap.requiresInput, true, label);
+    assert.equal(canQuickAnswerCard('ix-nested', undefined, true, false, [snap]), false, label);
+    await assert.rejects(
+      () => guardQuickApproval({
+        id: 'ix-nested', body: { allow: true }, payloadIsOutwardCard: wireInteractionOutwardCard(payload),
+        fetchLiveCards: async () => [], resolve: async () => 'done'
+      }),
+      /needs_in_app_confirmation/,
+      label
+    );
+  }
+
+  const nonOutwardCases = [
+    { data: { interaction: { tool_name: 'Bash' } } },
+    { data: { interaction: { tool_name: 'Read', editable_text: '   ' } } },
+    { data: { interaction: {} } },
+    { data: { interaction: { tool_name: 'Bash', summary: 'ordinary command' } } },
+    { interaction: { tool_name: 'Bash' } },
+    { data: { tool_name: 'Bash' } }
+  ];
+  for (const payload of nonOutwardCases) {
+    const label = JSON.stringify(payload);
+    assert.equal(wireInteractionOutwardCard(payload), false, label);
+    const safety = evaluateInteractiveApprovalSafety(
+      { variant: 'approval', decisionId: 'p1', decisionKind: 'permission', canApproveInline: true, ...payload },
+      'approval', 'p1', 'permission', true
+    );
+    assert.equal(safety.canApproveInline, true, label);
+    const card = parseAgentCardPayload({
+      variant: 'approval', decisionId: 'p1', decisionKind: 'permission', canApproveInline: true, ...payload
+    });
+    assert.equal(card.canApproveInline, true, label);
+    assert.equal(
+      parseXiaoYiInteraction({ id: 'xy-plain', kind: 'permission', status: 'open', ...payload }).requiresAppReview,
+      false,
+      label
+    );
+  }
+
+  assert.equal(interactionOutwardCard(makePermissionDecision({ data: { interaction: { tool_name: 'larkx_send' } } })), true);
+  assert.equal(interactionOutwardCard(makePermissionDecision({ data: { interaction: { tool_name: 'Bash' } } })), false);
+});
+
+function mulberry32(seed) {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6D2B79F5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const LOCAL_REVIEW_KEYS = [
+  TRUNCATED_REVIEW_ACK_KEY,
+  'ack_truncated_review',
+  'truncated_review_ack',
+  'truncated_review_acknowledged',
+  'truncatedReviewAck'
+];
+
+function assertNoLocalReviewKeys(payload, context) {
+  for (const key of LOCAL_REVIEW_KEYS) {
+    assert.equal(Object.prototype.hasOwnProperty.call(payload, key), false, `${context}: leaked top-level ${key}`);
+  }
+  const serialized = JSON.stringify(payload);
+  for (const key of LOCAL_REVIEW_KEYS) {
+    assert.equal(serialized.includes(`"${key}"`), false, `${context}: leaked nested ${key}`);
+  }
+}
+
+test('fixed-seed occurrence-scoped approval state machine preserves reset, fail-closed approval and wire payload invariants', () => {
+  const form = createFormHarness();
+  const toggleAck = truncatedReviewAckHandler(form);
+  const toggleExpand = editablePreviewExpandHandler(form);
+  const cards = [
+    truncatedOutwardCard('model-trunc', { body: 'cut body A' }),
+    truncatedOutwardCard('model-trunc', { body: 'cut body A rewritten' }),
+    truncatedOutwardCard('model-trunc', { body: 'cut body A', truncation_reason: 'summary_cap' }),
+    truncatedOutwardCard('model-trunc', { body: 'cut body A', original_runes: 12000 }),
+    truncatedOutwardCard('model-other', { body: 'cut body B' }),
+    makePermissionDecision({ id: 'model-missing', tool_name: 'larkx_send', outward_write: true }),
+    editableOutwardCard('model-edit', 'Draft A'),
+    editableOutwardCard('model-edit', 'Draft A updated'),
+    makePermissionDecision({ id: 'model-plain', tool_name: 'Bash', summary: 'Read file' }),
+    makePermissionDecision({
+      id: 'model-trunc-edit', tool_name: 'larkx_send', outward_write: true, editable_text: 'Complete draft',
+      message_preview: { body: 'cut', truncated: true, truncation_reason: 'preview_cap', original_runes: 500 }
+    })
+  ];
+
+  for (const seed of [0x51203, 0x40625, 0x20261231]) {
+    const random = mulberry32(seed);
+    const pick = (size) => Math.floor(random() * size);
+    form.request = cards[0];
+    form.resetForm();
+    let expectedAck = false;
+    let expectedExpanded = false;
+
+    const checkInvariants = (step, op) => {
+      const context = `seed=${seed} step=${step} op=${op}`;
+      const request = form.request;
+      assert.equal(form.activeOccurrenceKey, interactionOccurrenceKey(request), `${context}: active occurrence key`);
+      assert.equal(form.currentAckTruncatedReview(), expectedAck, `${context}: ack getter`);
+      assert.equal(form.currentEditablePreviewExpanded(), expectedExpanded, `${context}: expand getter`);
+      assert.equal(form.ackTruncatedReview, expectedAck, `${context}: stored ack`);
+      assert.equal(form.editablePreviewExpanded, expectedExpanded, `${context}: stored expand`);
+      const values = form.answerValues();
+      if (!form.currentAckTruncatedReview()) {
+        assert.equal(TRUNCATED_REVIEW_ACK_KEY in values, false, `${context}: unacked payload carries local key`);
+      }
+      const review = interactionOutboundBodyReview(request);
+      if (review && review.blocked && !review.reviewableTruncation) {
+        assert.equal(form.permissionAllowed(), false, `${context}: blocked non-reviewable card approves`);
+        assert.throws(() => interactionResolution(request, 'allow', values), /outbound_body_incomplete/, context);
+      }
+      if (review && review.reviewableTruncation) {
+        if (!form.currentAckTruncatedReview()) {
+          assert.equal(form.permissionAllowed(), false, `${context}: unacked truncated card approves`);
+          assert.throws(() => interactionResolution(request, 'allow', values), /outbound_body_incomplete/, context);
+        } else {
+          assert.equal(form.permissionAllowed(), true, `${context}: acked truncated card must be approvable`);
+          assert.equal(values[TRUNCATED_REVIEW_ACK_KEY], true, `${context}: acked values must carry local key`);
+          const wire = interactionResolution(request, 'allow', values);
+          assert.equal(wire.allow, true, `${context}: acked allow wire`);
+          assertNoLocalReviewKeys(wire, `${context} acked allow`);
+        }
+        assert.equal(interactionPermissionOffersAlways(request, undefined, ''), false, `${context}: truncated card offers always`);
+        assert.throws(() => interactionResolution(request, 'allow_session', values), /outbound_body_incomplete/, context);
+        assert.throws(
+          () => interactionResolution(request, 'allow_session', { [TRUNCATED_REVIEW_ACK_KEY]: true }),
+          /outbound_body_incomplete/,
+          context
+        );
+      }
+      if (interactionOutwardCard(request)) {
+        assert.throws(
+          () => interactionResolution(request, 'allow_session', values),
+          /unsupported|outbound_body_incomplete/,
+          `${context}: outward allow_session`
+        );
+      }
+      const denyWire = interactionResolution(request, 'deny', { [TRUNCATED_REVIEW_ACK_KEY]: true });
+      assert.equal(denyWire.allow, false, `${context}: deny wire`);
+      assertNoLocalReviewKeys(denyWire, `${context} deny`);
+      try {
+        const allowWire = interactionResolution(request, 'allow', values);
+        assertNoLocalReviewKeys(allowWire, `${context} allow`);
+      } catch (err) {
+        assert.match(
+          String(err && err.message ? err.message : err),
+          /outbound_body_incomplete|required|unsupported|voice_lint_ack_required|invalid_sender_selection/,
+          context
+        );
+      }
+    };
+
+    for (let step = 0; step < 220; step++) {
+      const roll = pick(100);
+      let op = '';
+      if (roll < 18) {
+        op = 'switch';
+        let next = pick(cards.length);
+        if (cards[next] === form.request) next = (next + 1) % cards.length;
+        form.request = cards[next];
+        form.requestChanged();
+        expectedAck = false;
+        expectedExpanded = false;
+      } else if (roll < 34) {
+        op = 'stale-switch';
+        let next = pick(cards.length);
+        if (cards[next] === form.request) next = (next + 1) % cards.length;
+        form.request = cards[next];
+        const nextKey = interactionOccurrenceKey(form.request);
+        const changed = nextKey !== form.activeOccurrenceKey;
+        if (changed) {
+          assert.equal(form.currentAckTruncatedReview(), false, `seed=${seed} step=${step}: stale ack getter`);
+          assert.equal(form.currentEditablePreviewExpanded(), false, `seed=${seed} step=${step}: stale expand getter`);
+          assert.equal(TRUNCATED_REVIEW_ACK_KEY in form.answerValues(), false, `seed=${seed} step=${step}: stale ack payload`);
+        }
+        form.ensureOccurrenceScoped();
+        if (changed) {
+          expectedAck = false;
+          expectedExpanded = false;
+        }
+      } else if (roll < 46) {
+        op = 'reset';
+        form.requestChanged();
+        expectedAck = false;
+        expectedExpanded = false;
+      } else if (roll < 62) {
+        op = 'ack-toggle';
+        const checked = random() < 0.5;
+        const canRespond = form.canRespond();
+        toggleAck(checked);
+        if (canRespond) expectedAck = checked;
+      } else if (roll < 74) {
+        op = 'expand-toggle';
+        toggleExpand();
+        expectedExpanded = !expectedExpanded;
+      } else if (roll < 88) {
+        op = 'approve-attempt';
+        const request = form.request;
+        const values = form.answerValues();
+        if (form.permissionAllowed()) {
+          const wire = interactionResolution(request, 'allow', values);
+          assertNoLocalReviewKeys(wire, `seed=${seed} step=${step} approve`);
+        } else {
+          assert.throws(
+            () => interactionResolution(request, 'allow', values),
+            /outbound_body_incomplete|required|unsupported|voice_lint_ack_required|invalid_sender_selection/,
+            `seed=${seed} step=${step} approve blocked`
+          );
+        }
+      } else {
+        op = 'ensure';
+        form.ensureOccurrenceScoped();
+      }
+      checkInvariants(step, op);
+    }
+  }
 });

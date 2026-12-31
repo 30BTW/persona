@@ -1380,7 +1380,7 @@ metadata; the app never guesses it.
 - **Input**: the Gradle property `-PpersonaBuildCommit`, then the environment variable `PERSONA_BUILD_COMMIT`, then `unknown`. An empty value is
   the same as not set. Any other value must be 7 to 64 hex digits (stored lowercase) or `unknown`; otherwise the build fails, so a branch
   name, a path or a stray space never reaches the APK. Gradle does not run git and reads no private configuration for this.
-- **Who passes it**: `scripts/ci/android.sh` (`PERSONA_BUILD_COMMIT`, else the runner's public `GITHUB_SHA` on APK-producing lanes `full` and `build-checks`, else `unknown` so non-APK lint/test lanes keep `:app` remote Gradle Build Cache keys commit-invariant, #51244);
+- **Who passes it**: `scripts/ci/android.sh` (`PERSONA_BUILD_COMMIT`, else the runner's public `GITHUB_SHA` on APK-producing lanes `full` and `build-apk`, else `unknown` so non-APK lint/test lanes keep `:app` remote Gradle Build Cache keys commit-invariant, #51244, #51345);
   `scripts/release/android_release_worker.py` (the full sha of the checkout it builds, for main and version-tag builds alike);
   `scripts/app/android.sh release` (this repository's `HEAD`, `unknown` when it cannot be read). Debug, test, lint and shots builds
   pass nothing and show Unknown, unless the caller sets the property or variable. A working tree with uncommitted changes still shows
@@ -1881,7 +1881,7 @@ graph: only `:app` may depend on a `:module:*` project, and in `:app` only `Modu
 `:core:*` project depends on no `:feature:*`, `:platform:*` or `:app` project. Today's violations
 are in `android/module-guard-baseline.txt`, which only shrinks: a new violation fails, and so does a line that no longer
 happens. It is empty: the Inbox's shared types moved into `:core:inbox` (#13847), so `:core:data` no longer depends
-on `:feature:inbox`. `scripts/ci/android.sh` runs the guard with the `build-checks` lane's tasks and its tests on their own, the `test-core-module` lane runs
+on `:feature:inbox`. `scripts/ci/android.sh` runs the guard with the `build-apk` lane's tasks and its tests in the parallel `build-guards` lane, the `test-modules` lane runs
 the `:module:*` tests, the `core-alone-test` and `core-alone-lint` lanes run the app's unit tests and lint with an empty module list (`-Ppersona.modules=`), and the `hub-edition-core-only` and `hub-edition-full` lanes run the real-hub client checks in parallel.
 
 **Adding a module:**

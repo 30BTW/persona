@@ -152,7 +152,13 @@ export function supervisionRoundTaskTitle(line: ChatLine): string | undefined {
 }
 
 function isBlockingSupervisionTool(name: string | undefined): boolean {
-  return name === "task_review" || name === "ask_user" || name === "ask_escalate";
+  return name === "task_review"
+    || name === "ask_user"
+    || name === "ask_escalate"
+    || name === "urgent_call"
+    || name === "notify_user"
+    || name === "persona_call"
+    || name === "persona_tool_call";
 }
 
 /** Whether a completed supervision round is a routine non-blocking check eligible for quiet consecutive folding. */
@@ -162,13 +168,24 @@ export function isRoutineSupervisionRound(line: ChatLine): line is Extract<ChatL
   if (line.source?.kind !== undefined && line.source.kind !== "supervision") return false;
   for (const child of line.lines) {
     if (child.kind === "apiError") return false;
+    if (child.kind === "notice") {
+      if (!child.item.wake || child.item.supervision_user || child.item.supervisionUser || child.item.ownerAlertAttempt || child.item.model_refusal) return false;
+      continue;
+    }
     if (child.kind !== "segment") continue;
-    if (child.seg.cut || child.seg.emptyResponse || child.seg.answer?.is_error) return false;
-    for (const step of child.seg.steps) {
+    const { seg } = child;
+    if (seg.cut || seg.emptyResponse || seg.answer?.is_error || seg.answer?.model_refusal) return false;
+    if (seg.answer?.supervision_user || seg.answer?.supervisionUser || seg.answer?.ownerAlertAttempt) return false;
+    if (seg.user?.rawInput?.some((it) => Boolean(it.supervision_user || it.supervisionUser || it.ownerAlertAttempt))) return false;
+    for (const step of seg.steps) {
       if (step.kind !== "tool") continue;
-      if (step.result?.is_error) return false;
-      const { bareName } = readPersonaToolCall(step.use);
+      if (!step.result || step.result.is_error || step.use.ownerAlertAttempt || step.use.supervision_user || step.use.supervisionUser) return false;
+      const { bareName, input } = readPersonaToolCall(step.use);
       if (isBlockingSupervisionTool(bareName)) return false;
+      if (bareName === "supervision_finish") {
+        const rec = receiptOf(step.result);
+        if (rec?.visibility === "user" || input?.visibility === "user") return false;
+      }
     }
   }
   const summary = summarizeBackgroundRound(line);

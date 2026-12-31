@@ -40,16 +40,10 @@ function pageEntry(): string {
 
 function lastReload(): number | null {
   try {
-    const raw = sessionStorage.getItem(RELOADED);
-    if (!raw) return null;
-    const sep = raw.indexOf("|");
-    const v = Number(sep >= 0 ? raw.slice(0, sep) : raw);
-    if (!Number.isFinite(v) || v <= 0) return null;
-    const prevEntry = sep >= 0 ? raw.slice(sep + 1) : "";
-    const curEntry = pageEntry();
-    // If the previous recovery reload actually booted a different entry script, it succeeded and must not block a fresh deploy.
-    if (prevEntry && curEntry && prevEntry !== curEntry) return null;
-    return v;
+    const [ts, prev] = (sessionStorage.getItem(RELOADED) ?? "").split("|");
+    const v = Number(ts);
+    const cur = pageEntry();
+    return Number.isFinite(v) && v > 0 && !(prev && cur && prev !== cur) ? v : null;
   } catch {
     return null;
   }
@@ -80,34 +74,28 @@ export async function clearShellCache(): Promise<void> {
   }
 }
 
-function updateServiceWorker(timeoutMs = SW_UPDATE_MS): Promise<void> {
-  const sw = typeof navigator === "undefined" ? undefined : navigator.serviceWorker;
-  if (!sw?.getRegistration) return Promise.resolve();
+function raceTimeout<T>(p: Promise<T>, ms: number, fallback: () => T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const done = sw.getRegistration().then((reg) => reg?.update()).then(() => {}, () => {});
-  const limit = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, timeoutMs);
-  });
-  return Promise.race([done, limit]).finally(() => clearTimeout(timer));
+  return Promise.race([
+    p,
+    new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback()), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
 }
 
-function refreshShell(run: () => void): void {
-  const hasCaches = "caches" in globalThis;
-  const hasSw = typeof navigator !== "undefined" && !!navigator.serviceWorker?.getRegistration;
-  if (!hasCaches && !hasSw) {
-    run();
-    return;
-  }
-  const tasks: Promise<unknown>[] = [];
-  if (hasCaches) tasks.push(clearShellCache());
-  if (hasSw) tasks.push(updateServiceWorker());
-  void Promise.all(tasks).finally(run);
+function finishReload(run: () => void): void {
+  const sw = typeof navigator === "undefined" ? undefined : navigator.serviceWorker;
+  const a = "caches" in globalThis && clearShellCache();
+  const b = sw?.getRegistration && raceTimeout(sw.getRegistration().then((r) => r?.update()).catch(() => {}), SW_UPDATE_MS, () => {});
+  if (a || b) void Promise.all([a, b]).finally(run);
+  else run();
 }
 
 /** Reloads the page after clearing any stale cached shell and nudging the Service Worker update check (bounded). */
 export function reloadClearingShell(reload: () => void = reloadPage, reason = "manual-or-boundary-reload"): void {
   recordReloadReason("chunk-recovery", reason);
-  refreshShell(reload);
+  finishReload(reload);
 }
 
 // Shared by the Vite listener and route boundaries. Keep the import rejection available to local fallbacks.
@@ -125,12 +113,10 @@ const ASK_MS = 4000;
  *  shell stays. index.html's boot guard asks the same way (askServer). */
 export async function staleBuild(error: unknown): Promise<boolean> {
   const msg = error instanceof Error ? error.message : String(error);
-  const named = /(?:https?:\/\/[^\s'")]+)?\/assets\/[^\s'"?#)]+/.exec(msg)?.[0];
-  const page = typeof document === "undefined" ? undefined : document;
-  const target = named ?? page?.querySelector<HTMLScriptElement>('script[type="module"][src*="assets/"]')?.src;
+  const target = /(?:https?:\/\/[^\s'")]+)?\/assets\/[^\s'"?#)]+/.exec(msg)?.[0] ?? pageEntry();
   let url: URL;
   try {
-    url = new URL(target ?? "", page?.baseURI);
+    url = new URL(target, typeof document === "undefined" ? undefined : document.baseURI);
   } catch {
     return false;
   }
@@ -138,28 +124,16 @@ export async function staleBuild(error: unknown): Promise<boolean> {
   // A timer of its own, not AbortSignal.timeout, which older browsers lack (Safari before 16): the reload waits at most
   // ASK_MS for the answer wherever it runs.
   const abort = typeof AbortController === "function" ? new AbortController() : undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => {
-      abort?.abort();
-      resolve(false);
-    }, ASK_MS);
-  });
   const ask = fetch(url, { method: "HEAD", cache: "no-store", credentials: "same-origin", signal: abort?.signal }).then(
     (r) => r.status === 404 || r.status === 410,
     () => false,
   );
-  try {
-    return await Promise.race([ask, late]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return raceTimeout(ask, ASK_MS, () => (abort?.abort(), false));
 }
 
 let reloading = false;
 
 function canReloadChunk(error: unknown, match: (error: unknown) => boolean = isChunkError): boolean {
-  if (reloading) return match(error);
   if (updating) return false;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return false;
   if (typeof location !== "undefined" && new URLSearchParams(location.search).getAll("no_boot_reload").includes("1")) return false;
@@ -212,9 +186,10 @@ export function reloadForStaleChunk(
   // the same page (?at=, ?session=, a conversation's tab address), so it cannot tell a new page from the same one.
   // The one exception is a new build found while asking: its own reload is coming and the shell it has just cached
   // stays, so this reload is given back.
-  void staleBuild(error)
-    .then((stale) => (stale && !updating ? Promise.all([clearShellCache(), updateServiceWorker()]) : undefined))
-    .finally(() => runReload(reload));
+  void staleBuild(error).then(
+    (stale) => (stale && !updating ? finishReload(() => runReload(reload)) : runReload(reload)),
+    () => runReload(reload),
+  );
   return true;
 }
 
@@ -241,7 +216,7 @@ export function reloadIfStaleBuild(
     }
     probe.reloaded = true;
     reloading = true;
-    refreshShell(() => runReload(reload));
+    finishReload(() => runReload(reload));
   }, () => {
     if (pendingStale === probe) pendingStale = null;
     onSkip?.();

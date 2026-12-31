@@ -1,4 +1,4 @@
-import type { DesktopSwitchHubResult, DesktopSwitchHubOptions, DesktopHubRosterEntry } from "../../spec/desktop-bridge.js";
+import type { DesktopHubGroup, DesktopSwitchHubResult, DesktopSwitchHubOptions, DesktopHubRosterEntry } from "../../spec/desktop-bridge.js";
 import { app, Notification, shell } from "electron";
 import { DesktopDictation, dictationHelperPath } from "./dictation.js";
 import { DesktopMeetingTranscription, meetingTranscriptionHelperPath } from "./meeting-transcription.js";
@@ -77,6 +77,13 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   readonly selectManagerReady?: () => void;
   readonly syncKnownHubs?: (entries: unknown) => void;
   readonly switchHub?: (url: string, options?: DesktopSwitchHubOptions) => Promise<DesktopSwitchHubResult>;
+  readonly hubSession?: {
+    readonly report: (value: unknown) => void;
+    readonly take: () => Promise<string | undefined>;
+    readonly forget: (rejectedToken?: string) => Promise<void>;
+    readonly pair: (link: string, options: { readonly label?: string; readonly knownHubs?: unknown }) => Promise<DesktopSwitchHubResult>;
+    readonly groups: () => readonly DesktopHubGroup[];
+  };
   /** This window's routes, which wait until its page listens (page-routes.ts, #10282). */
   readonly routes: PageRoutes;
   /** The island at the MacBook notch (#7669, island.ts): its status, turning it on or off (kept), the web's state. */
@@ -242,7 +249,7 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
   (window as unknown as NodeJS.EventEmitter).on("desktop-background", onBackground);
   const onQuit = (event: Electron.Event) => { if (!event.defaultPrevented) cleanupDictation(); }; // kept on: nothing ends
   app.on("before-quit", onQuit);
-  const handlers = ["desktop:switch-hub", "desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close", "desktop:open-external-url"];
+  const handlers = ["desktop:switch-hub", "desktop:hub-sign-in-take", "desktop:hub-sign-in-forget", "desktop:pair-hub", "desktop:dictation-start", "desktop:meeting-transcribe-start", "desktop:login-get", "desktop:login-set", "desktop:island-get", "desktop:island-set", "desktop:html-sandbox-open", "desktop:html-sandbox-update", "desktop:html-sandbox-close", "desktop:open-external-url"];
   const listeners: Array<[string, Parameters<typeof ipc.on>[1]]> = [];
   const listen = (name: string, handler: Parameters<typeof ipc.on>[1]) => {
     listeners.push([name, handler]);
@@ -261,6 +268,19 @@ export function installDesktopIPC(window: BrowserWindow, deps: {
       }
     }
     return deps.switchHub(url, managerId ? { managerId } : undefined);
+  });
+  listen("desktop:hub-session", (event, report: unknown) => { if (authorized(event)) deps.hubSession?.report(report); });
+  listen("desktop:hub-groups", event => { event.returnValue = authorized(event) ? deps.hubSession?.groups() ?? [] : []; });
+  ipc.handle("desktop:hub-sign-in-take", event => authorized(event) ? deps.hubSession?.take() : undefined);
+  ipc.handle("desktop:hub-sign-in-forget", async (event, rejectedToken: unknown) => {
+    if (!authorized(event) || (rejectedToken !== undefined && typeof rejectedToken !== "string")) return;
+    await deps.hubSession?.forget(rejectedToken);
+  });
+  ipc.handle("desktop:pair-hub", (event, link: unknown, options: unknown) => {
+    if (!foregroundAuthorized(event) || typeof link !== "string" || !deps.hubSession) return { ok: false, error: "unavailable" };
+    const { label, knownHubs } = (options && typeof options === "object" ? options : {}) as { label?: unknown; knownHubs?: unknown };
+    const name = typeof label === "string" ? label.trim().slice(0, 256) : "";
+    return deps.hubSession.pair(link, { ...(name ? { label: name } : {}), knownHubs });
   });
   ipc.handle("desktop:open-external-url", async (event, url: unknown) => {
     if (!foregroundAuthorized(event)) return { ok: false, error: "denied" as const };

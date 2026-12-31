@@ -269,6 +269,9 @@ type FleetArchived struct {
 	MachineID  wireids.MachineID `json:"machine_id"`
 	Sessions   []proto.Session   `json:"sessions"`
 	Incomplete bool              `json:"incomplete,omitempty"`
+	// Withheld are the sessions of the machine that nobody is given a row of, listed or archived, all of them: the hub lets go of what it
+	// has kept or frozen of one. Nil when they are those told before, or from a manager that does not say them.
+	Withheld *[]wireids.SessionID `json:"withheld,omitempty"`
 }
 
 // FleetArchivedPatch is EventFleetArchivedPatch's params: incremental upserts and removals applied against the
@@ -279,6 +282,8 @@ type FleetArchivedPatch struct {
 	Base      *int                `json:"base"`
 	Upsert    []proto.Session     `json:"upsert,omitempty"`
 	Remove    []wireids.SessionID `json:"remove,omitempty"`
+	// Withheld is FleetArchived's.
+	Withheld *[]wireids.SessionID `json:"withheld,omitempty"`
 }
 
 // FleetArchivedResync is EventFleetArchivedResync's params.

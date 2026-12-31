@@ -3,6 +3,7 @@ import { ApiError, errorText } from "../lib/api";
 import { pair } from "../lib/auth";
 import { checkSignInInput } from "../lib/login-link";
 import { here, rememberHub } from "../lib/hubs";
+import { hubToRemember } from "../lib/desktop-hub-rosters";
 import { Button, cx, Spinner } from "../ui/atoms";
 import { DisclosureSection } from "../ui/DisclosureSection";
 import { Icon } from "../ui/icons";
@@ -57,7 +58,7 @@ export function Login({ onDone, error: linkError = "" }: { onDone: () => void; e
         const name = s.hub_name?.trim().slice(0, 64) ?? "";
         if (name) {
           setHubName(name);
-          void rememberHub(here(), name);
+          void rememberHub(hubToRemember(), name);
         }
       })
       .catch(() => {});
@@ -65,7 +66,7 @@ export function Login({ onDone, error: linkError = "" }: { onDone: () => void; e
       live = false;
     };
   }, []);
-  useEffect(() => void rememberHub(here()), []);
+  useEffect(() => void rememberHub(hubToRemember()), []);
 
   const [link, setLink] = useState("");
   const [master, setMaster] = useState("");

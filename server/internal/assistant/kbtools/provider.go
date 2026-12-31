@@ -242,7 +242,10 @@ func mergePrimaryRecall(ctx context.Context, reads []extmgr.MemorySourceRead, st
 	}
 	sources := make([]memoryapp.SourceRead, 0, len(reads))
 	for _, r := range reads {
-		if strict && (r.Err != nil || !r.SceneMatched || len(r.Drops) > 0 || len(r.Pages) == 0 || slices.ContainsFunc(r.Pages, func(page wire.MemoryEntriesResult) bool { return !page.Tagged })) {
+		if r.Err != nil || !r.SceneMatched || len(r.Drops) != 0 || len(r.Pages) == 0 || r.Pages[len(r.Pages)-1].HasMore {
+			return memoryapp.Merged{}, false
+		}
+		if strict && slices.ContainsFunc(r.Pages, func(page wire.MemoryEntriesResult) bool { return !page.Tagged }) {
 			return memoryapp.Merged{}, false
 		}
 		sources = append(sources, memoryapp.ReadSource(r.Extension, r.Contribution, r.Dataset, r.Name, r.Pages, r.Drops, r.SceneMatched, r.Err != nil))

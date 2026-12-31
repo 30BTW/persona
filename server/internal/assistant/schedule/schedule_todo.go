@@ -398,7 +398,7 @@ func (s *Component) FinishScheduledTodo(ctx context.Context, task Task, run Sche
 	var after ScheduleTodoSnapshot
 	var active bool
 	if run.Status != RunFailed {
-		after, active = s.host.ScheduledTodoSnapshot(ctx, task, run)
+		after, active = s.scheduledTodoSnapshot(ctx, task, run)
 	}
 	reason := run.Error
 	if reason == "" {
@@ -590,11 +590,11 @@ func (s *Component) scheduledTodoSaveFailed(ctx context.Context, task Task, run 
 		sc.Mu.Unlock()
 	}
 	s.BroadcastSchedule()
-	s.host.SignalScheduledTodoSaveFailed(task, run, detail)
+	s.signalScheduledTodoSaveFailed(task, run, detail)
 }
 
 func (s *Component) EscalateScheduledTodo(ctx context.Context, task Task, run ScheduleRun, result ScheduleTodoAssessment) {
-	progress, ok := s.host.RaiseScheduledTodo(ctx, task, run, result)
+	progress, ok := s.raiseScheduledTodo(ctx, task, run, result)
 	if !ok {
 		return
 	}

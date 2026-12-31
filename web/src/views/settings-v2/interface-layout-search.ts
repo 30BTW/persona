@@ -190,6 +190,13 @@ export function searchInterfaceLayoutControls(
   const unifiedComposer = options?.unifiedComposer ?? Boolean(publicPlacementsSnapshot()?.effective);
   const unifiedComposerTitle = unifiedComposer ? t("settings-ui-layout.slot_composer_unified") : null;
   const unifiedComposerDesc = unifiedComposer ? t("settings-ui-layout.slot_composer_unified_desc") : null;
+  const mergedComposerSources = unifiedComposer
+    ? WORKBENCH_REGIONS.filter(
+        (r) =>
+          (r.id === COMPOSER_STATUS_BAR_REGION || r.id === COMPOSER_TRAILING_ACTIONS_REGION) &&
+          (r.items.length === 0 || r.items.some((item) => item.hostProtected || isEntryAvailable(item.id))),
+      )
+    : [];
   const matches: InterfaceLayoutSearchMatch[] = [];
 
   for (const region of WORKBENCH_REGIONS) {
@@ -206,17 +213,28 @@ export function searchInterfaceLayoutControls(
     const regionAliases = isUnifiedActions
       ? [
           WORKBENCH_REGION_ALIASES[region.id],
-          WORKBENCH_REGION_ALIASES[COMPOSER_STATUS_BAR_REGION],
-          WORKBENCH_REGION_ALIASES[COMPOSER_TRAILING_ACTIONS_REGION],
+          ...mergedComposerSources.map((src) => WORKBENCH_REGION_ALIASES[src.id]),
         ]
           .filter(Boolean)
           .join(" ")
       : (WORKBENCH_REGION_ALIASES[region.id] ?? "");
 
     if (!isMergedComposerSource) {
-      const regionSecondary = matchTechnicalId
-        ? [regionDesc, regionAliases, region.id, sceneLabel]
-        : [regionDesc, regionAliases, sceneLabel];
+      const mergedSourceTerms = isUnifiedActions
+        ? mergedComposerSources.flatMap((src) => [
+            t(src.titleKey),
+            t(src.descKey),
+            ...(matchTechnicalId ? [src.id] : []),
+          ])
+        : [];
+      const regionSecondary = [
+        regionDesc,
+        regionAliases,
+        ...(isUnifiedActions ? [t(region.titleKey), t(region.descKey)] : []),
+        ...mergedSourceTerms,
+        ...(matchTechnicalId ? [region.id] : []),
+        sceneLabel,
+      ];
       const regionScore = scoreSettingsMatch(
         q,
         regionTitle,
@@ -236,7 +254,9 @@ export function searchInterfaceLayoutControls(
 
     const itemRegionTitle = isMergedComposerSource ? unifiedComposerTitle! : regionTitle;
     const itemRegionAliases = isMergedComposerSource
-      ? `${WORKBENCH_REGION_ALIASES[COMPOSER_ACTIONS_REGION] ?? ""} ${regionAliases}`.trim()
+      ? [WORKBENCH_REGION_ALIASES[COMPOSER_ACTIONS_REGION], t(region.titleKey), regionAliases]
+          .filter(Boolean)
+          .join(" ")
       : regionAliases;
 
     for (const item of availableItems) {

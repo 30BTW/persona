@@ -81,7 +81,7 @@ func recoveredPageFixture(t *testing.T, status string) (*Component, *recoveryPag
 	t.Helper()
 	_, host, base := newTransientHarness(t, "job", t.Context())
 	h := &recoveryPageEvidenceHost{transientTestHost: host, status: status}
-	c := NewWithFeatures(h, nil, nil, h.PushRoutine)
+	c := NewWithFeatures(h, nil, nil, h.PushRoutine, WithTestPorts())
 	c.sched.Loaded = true
 	now := time.Now().UTC()
 	run := ScheduleRun{ID: "run-page", RefID: "job", At: now, Of: now, MachineID: "mac", SessionID: "chat-1", Phase: assistantwire.ScheduleUnconfirmed, Status: RunOK}

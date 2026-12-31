@@ -165,6 +165,20 @@ func (n *Node) lookForWaitsLocked() {
 	}
 }
 
+// codexWaitPlanned returns the active waiting row for pane in view, or builds
+// one to be atomically restored inside PaneBook.CommitScan without pre-commit mutation.
+func (n *Node) codexWaitPlanned(v panes.View, pane string) (w *panes.Wait, needsRestore bool) {
+	w, id := v.Wait(pane), v.Session(pane)
+	if w != nil || !isCodexWaitID(id) || n.state == nil {
+		return w, false
+	}
+	st, ok := n.state.Get(id)
+	if !ok || st.Pane() != pane {
+		return nil, false
+	}
+	return panes.NewWait(id, pane, st.Cwd(), st.StartedAt(), st.Launcher() == "", ""), true
+}
+
 // codexWaitOf is the waiting row of a Codex pane, nil for none. After a restart the row is known again from the
 // pane's binding to a waiting row's id and that id's record.
 func (n *Node) codexWaitOf(pane string) *panes.Wait {

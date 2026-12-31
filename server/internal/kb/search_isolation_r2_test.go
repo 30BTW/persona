@@ -142,16 +142,13 @@ func TestExtraDirsWalkStopsImmediatelyOnCancellation(t *testing.T) {
 
 			switch mode {
 			case "filtered":
-				if _, err := e.SearchFilteredContext(ctx, "needle", false, 10, nil); err != nil {
-					t.Fatal(err)
+				if hits, err := e.SearchFilteredContext(ctx, "needle", false, 10, nil); err == nil || hits != nil {
+					t.Fatalf("hits=%v err=%v", hits, err)
 				}
 			case "tiered":
-				_, _, _, _, _, partial, err := e.SearchCoverageContext(ctx, "needle", "", false, 10, nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if !partial {
-					t.Fatal("canceled tiered external-directory search was not partial")
+				text, _, _, _, _, partial, err := e.SearchCoverageContext(ctx, "needle", "", false, 10, nil)
+				if err == nil || text != "" || partial {
+					t.Fatalf("text=%q partial=%v err=%v", text, partial, err)
 				}
 			}
 			if got := visits.Load(); got > 6 {

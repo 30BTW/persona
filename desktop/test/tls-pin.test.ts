@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, createSign, generateKeyPairSync } from "node:crypto";
 import test from "node:test";
-import { allowPinnedSessionRequest, certificateSPKIPin, isValidPin, verifyPinnedCertificate } from "../src/tls-pin.js";
+import { allowPinnedSessionRequest, certificateSPKIPin, isValidPin, verifyPinnedCertificate, rotateKeyPins } from "../src/tls-pin.js";
 
 function derLength(len: number): Buffer {
   if (len < 0x80) return Buffer.from([len]);
@@ -216,4 +216,27 @@ test("supplied HubPin with malformed fingerprint or dot-only origin fails closed
   assert.equal(allowPinnedSessionRequest("https://192.0.2.10:18662/", { origin: "https://192.0.2.10:18662", fp: "corrupted" }), false);
   assert.equal(allowPinnedSessionRequest("http://192.0.2.10:18662/", { origin: "https://192.0.2.10:18662", fp: "" }), false);
   assert.equal(allowPinnedSessionRequest("https://192.0.2.10:18662/", { origin: "https://./", fp: pinA }), false);
+});
+
+test("pinned verification accepts the announced next key and rejects any other", () => {
+  const { pem: current, pin: fp } = makeSelfSignedECert();
+  const { pem: next, pin: fpNext } = makeSelfSignedECert();
+  const { pem: other } = makeSelfSignedECert();
+  const origin = "https://192.0.2.10:18662";
+  const verify = (certificateData: string, pin: { origin: string; fp: string; fpNext?: string }) =>
+    verifyPinnedCertificate({ hostname: "192.0.2.10", certificateData, verificationResult: "CERT_AUTHORITY_INVALID" }, pin);
+  assert.equal(verify(current, { origin, fp, fpNext }), 0);
+  assert.equal(verify(next, { origin, fp, fpNext }), 0);
+  assert.equal(verify(other, { origin, fp, fpNext }), -2);
+  assert.equal(verify(next, { origin, fp }), -2);
+  assert.equal(verify(next, { origin, fp, fpNext: "malformed" }), -2);
+});
+
+test("a key rotation is applied only when the hub announces the key already in use", () => {
+  const [a, b, c] = ["A", "B", "C"].map(letter => letter.repeat(43)) as [string, string, string];
+  assert.deepEqual(rotateKeyPins({ pin: a }, a, b), { pin: a, pinNext: b });
+  assert.deepEqual(rotateKeyPins({ pin: a, pinNext: b }, b, c), { pin: b, pinNext: c });
+  assert.deepEqual(rotateKeyPins({ pin: a, pinNext: b }, a, undefined), { pin: a });
+  assert.deepEqual(rotateKeyPins({ pin: a, pinNext: b }, c, undefined), { pin: a, pinNext: b });
+  assert.deepEqual(rotateKeyPins({ pin: a, pinNext: b }, undefined, undefined), { pin: a, pinNext: b });
 });

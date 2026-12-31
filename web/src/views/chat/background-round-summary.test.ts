@@ -146,7 +146,13 @@ describe("summarizeBackgroundRound", () => {
     expect(isRoutineSupervisionRound(round([segment({ cut: true, steps: [routineFinish] })], { source: { kind: "supervision" } }))).toBe(false);
     expect(isRoutineSupervisionRound(round([segment({ steps: [tool("Read", {}, { is_error: true })] })], { source: { kind: "supervision" } }))).toBe(false);
     expect(isRoutineSupervisionRound(round([segment({ steps: [tool("task_review", { verdict: "accepted", task_title: "Release" }, { text: '{"ok":true}' })] })], { source: { kind: "supervision" } }))).toBe(false);
-    expect(isRoutineSupervisionRound(round([segment({ steps: [tool("ask_user", { questions: [] })] })], { source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ steps: [tool("ask_user", { questions: [] }, { text: '{"ok":true}' })] })], { source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ steps: [tool("urgent_call", { title: "Disk full" }, { text: '{"ok":true}' }), routineFinish] })], { source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ steps: [tool("persona_tool_call", { name: "urgent_call", arguments: { title: "Build alert" } }, { text: '{"ok":true}' }), routineFinish] })], { source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ steps: [tool("notify_user", { message: "Needs attention" }, { text: '{"ok":true}' }), routineFinish] })], { source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ steps: [tool("supervision_finish", { visibility: "user", summary: "Escalated" }, { text: '{"visibility":"user"}' })] })], { source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ steps: [tool("Read", { path: "a" })] })], { source: { kind: "supervision" } }))).toBe(false);
+    expect(isRoutineSupervisionRound(round([segment({ answer: item("text", { text: "Refused", model_refusal: { subtype: "safety" } }), steps: [routineFinish] })], { source: { kind: "supervision" } }))).toBe(false);
     expect(isRoutineSupervisionRound(round([segment({ steps: [routineFinish] })], { source: { kind: "conversation", title: "Side chat" } }))).toBe(false);
   });
 });

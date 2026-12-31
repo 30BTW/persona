@@ -822,6 +822,89 @@ func TestEgressArbiterWakeInterruptsRoleThrottleForHigherPriority(t *testing.T) 
 	}
 }
 
+func TestFinalizedMeetingPersistsSentRoleSummaryWithoutTranscriptOrHub(t *testing.T) {
+	tf := newBusTestFeishu(t, false, 0)
+	st := newHardeningStore(t)
+	mgr := NewManager(st, nil, nil)
+	mgr.pollInterval = time.Hour
+	mgr.egressGlobalInterval = 0
+	bot := newHardeningBot("role-summary-no-hub-bot")
+	t.Cleanup(func() { mgr.StopBot(bot.ID) })
+	rec, token := joinBusMeeting(t, mgr, bot, tf, "321000021")
+	if err := mgr.RegisterRoleAgent(token, RoleSpec{ID: "minutes", DisplayName: "Minutes"}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error { return nil })); err != nil {
+		t.Fatal(err)
+	}
+	const body = "authoritative role summary without transcript or hub"
+	summaryJob, err := mgr.SubmitEgress(EgressRequest{
+		Token: token, RoleID: "minutes", Kind: EgressKindSummary, Text: body, IdempotencyKey: "persist-summary-no-hub",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEgressState(t, mgr, summaryJob.JobID, "sent")
+	if err := mgr.Leave(context.Background(), bot.ID, rec.MeetingID); err != nil {
+		t.Fatal(err)
+	}
+	waitBotSessionIdle(t, mgr, bot.ID)
+	final, ok := st.FindMeeting(bot.ID, rec.ID)
+	if !ok || final.Status != "ended" || final.Summary != body {
+		t.Fatalf("final meeting summary = %q status=%q ok=%v, want %q", final.Summary, final.Status, ok, body)
+	}
+	listed := st.ListMeetings(bot.ID)
+	found := false
+	for _, mr := range listed {
+		if mr.ID == rec.ID {
+			found = true
+			if mr.Summary != body {
+				t.Fatalf("ListMeetings summary = %q, want %q", mr.Summary, body)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("ListMeetings missing finalized record %s", rec.ID)
+	}
+	if got := tf.contents(); len(got) != 1 || got[0] != "[Minutes] "+body {
+		t.Fatalf("unexpected outbound: %v", got)
+	}
+}
+
+func TestFinalizedMeetingPersistsSentRoleSummaryWithUnreadyHub(t *testing.T) {
+	tf := newBusTestFeishu(t, false, 0)
+	st := newHardeningStore(t)
+	mgr := NewManager(st, hub.New("", "hub-tok"), nil)
+	mgr.pollInterval = time.Hour
+	mgr.egressGlobalInterval = 0
+	bot := newHardeningBot("role-summary-unready-hub-bot")
+	t.Cleanup(func() { mgr.StopBot(bot.ID) })
+	rec, token := joinBusMeeting(t, mgr, bot, tf, "321000022")
+	mgr.OnMeetingActivity(bot.ID, "ou_bot", bot.Name, feishu.MeetingActivityEvent{
+		EventID: "unready_hub_line", MeetingID: rec.MeetingID, SpeakerName: "Alice", SpeakerOpenID: "ou_alice",
+		Text: "line with unready hub", Source: "push",
+	})
+	if err := mgr.RegisterRoleAgent(token, RoleSpec{ID: "minutes", DisplayName: "Minutes"}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error { return nil })); err != nil {
+		t.Fatal(err)
+	}
+	const body = "authoritative role summary with unready hub"
+	summaryJob, err := mgr.SubmitEgress(EgressRequest{
+		Token: token, RoleID: "minutes", Kind: EgressKindSummary, Text: body, IdempotencyKey: "persist-summary-unready-hub",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitEgressState(t, mgr, summaryJob.JobID, "sent")
+	if err := mgr.Leave(context.Background(), bot.ID, rec.MeetingID); err != nil {
+		t.Fatal(err)
+	}
+	waitBotSessionIdle(t, mgr, bot.ID)
+	final, ok := st.FindMeeting(bot.ID, rec.ID)
+	if !ok || final.Status != "ended" || final.Summary != body {
+		t.Fatalf("final meeting summary = %q status=%q ok=%v, want %q", final.Summary, final.Status, ok, body)
+	}
+	if cur, ok := st.FindMeeting(bot.ID, rec.ID); !ok || cur.LinesCount == 0 {
+		t.Fatalf("expected transcript lines to be captured: %+v ok=%v", cur, ok)
+	}
+}
+
 func TestEmptyParticipantLifecyclePublishesToSubscribedRoles(t *testing.T) {
 	tf := newBusTestFeishu(t, false, 0)
 	st := newHardeningStore(t)
@@ -887,4 +970,206 @@ func TestEmptyParticipantLifecyclePublishesToSubscribedRoles(t *testing.T) {
 	if cur, ok := st.FindMeeting(bot.ID, rec.ID); !ok || cur.LinesCount != 0 {
 		t.Fatalf("empty lifecycle events polluted transcript: %+v ok=%v", cur, ok)
 	}
+}
+
+func TestEmptyParticipantLifecycleDeduplicatesEventID(t *testing.T) {
+	tf := newBusTestFeishu(t, false, 0)
+	st := newHardeningStore(t)
+	mgr := NewManager(st, nil, nil)
+	mgr.pollInterval = time.Hour
+	mgr.egressGlobalInterval = 0
+	bot := newHardeningBot("participant-dedup-bot")
+	t.Cleanup(func() { mgr.StopBot(bot.ID) })
+	rec, token := joinBusMeeting(t, mgr, bot, tf, "321000020")
+	participantCh := make(chan MeetingBusEvent, 8)
+	if err := mgr.RegisterRoleAgent(token, RoleSpec{ID: "participant-watch", EventTypes: []string{"participant"}}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error {
+		participantCh <- ev
+		return nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	// Push retries and poll fallback reusing the same event ID must fan out once.
+	for _, source := range []string{"push", "push", "poll"} {
+		mgr.OnMeetingActivity(bot.ID, "ou_bot", bot.Name, feishu.MeetingActivityEvent{
+			EventID: "empty_part_dup_join", MeetingID: rec.MeetingID, ActivityType: "member_joined",
+			SpeakerName: "Alice", SpeakerOpenID: "ou_alice", Text: "", Source: source,
+		})
+	}
+	select {
+	case ev := <-participantCh:
+		if ev.Type != BusEventParticipant || ev.ActivityType != "member_joined" || ev.Text != "" {
+			t.Fatalf("participant event = %+v, want member_joined", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("participant subscription missed empty-text member_joined event")
+	}
+	select {
+	case ev := <-participantCh:
+		t.Fatalf("duplicate event ID fanned out again: %+v", ev)
+	case <-time.After(100 * time.Millisecond):
+	}
+	// A distinct event ID with the same speaker and source still publishes.
+	mgr.OnMeetingActivity(bot.ID, "ou_bot", bot.Name, feishu.MeetingActivityEvent{
+		EventID: "empty_part_dup_left", MeetingID: rec.MeetingID, ActivityType: "participant_left",
+		SpeakerName: "Alice", SpeakerOpenID: "ou_alice", Text: "", Source: "push",
+	})
+	select {
+	case ev := <-participantCh:
+		if ev.Type != BusEventParticipant || ev.ActivityType != "participant_left" || ev.Text != "" {
+			t.Fatalf("participant event = %+v, want participant_left", ev)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("participant subscription missed distinct event ID participant_left event")
+	}
+	stats, err := mgr.MeetingBusStats(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Published != 2 {
+		t.Fatalf("Published = %d, want 2", stats.Published)
+	}
+	if cur, ok := st.FindMeeting(bot.ID, rec.ID); !ok || cur.LinesCount != 0 {
+		t.Fatalf("empty lifecycle events polluted transcript: %+v ok=%v", cur, ok)
+	}
+}
+
+func TestEmptyParticipantLifecycleDedupScopesActivityAndParticipant(t *testing.T) {
+	type fixture struct {
+		st    *store.Store
+		mgr   *Manager
+		bot   store.BotConfig
+		rec   store.MeetingRecord
+		token LeaseToken
+		ch    chan MeetingBusEvent
+	}
+	newFixture := func(t *testing.T, no string) *fixture {
+		t.Helper()
+		tf := newBusTestFeishu(t, false, 0)
+		st := newHardeningStore(t)
+		mgr := NewManager(st, nil, nil)
+		mgr.pollInterval = time.Hour
+		mgr.egressGlobalInterval = 0
+		bot := newHardeningBot("participant-dedup-scope-" + no)
+		t.Cleanup(func() { mgr.StopBot(bot.ID) })
+		rec, token := joinBusMeeting(t, mgr, bot, tf, no)
+		ch := make(chan MeetingBusEvent, 32)
+		if err := mgr.RegisterRoleAgent(token, RoleSpec{ID: "participant-watch", EventTypes: []string{"participant"}}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error {
+			ch <- ev
+			return nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		return &fixture{st: st, mgr: mgr, bot: bot, rec: rec, token: token, ch: ch}
+	}
+	send := func(f *fixture, eventID, kind, speaker, openID, source string) {
+		f.mgr.OnMeetingActivity(f.bot.ID, "ou_bot", f.bot.Name, feishu.MeetingActivityEvent{
+			EventID: eventID, MeetingID: f.rec.MeetingID, ActivityType: kind,
+			SpeakerName: speaker, SpeakerOpenID: openID, Text: "", Source: source,
+		})
+	}
+	expectPublished := func(t *testing.T, f *fixture, want int, kind string) {
+		t.Helper()
+		stats, err := f.mgr.MeetingBusStats(f.token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stats.Published != uint64(want) {
+			t.Fatalf("Published = %d, want %d", stats.Published, want)
+		}
+		select {
+		case ev := <-f.ch:
+			if ev.Type != BusEventParticipant || ev.ActivityType != kind || ev.Text != "" {
+				t.Fatalf("participant event = %+v, want type=participant kind=%q", ev, kind)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("participant subscription missed empty-text %s event", kind)
+		}
+	}
+	expectNoPublish := func(t *testing.T, f *fixture, want int) {
+		t.Helper()
+		stats, err := f.mgr.MeetingBusStats(f.token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stats.Published != uint64(want) {
+			t.Fatalf("Published = %d, want %d", stats.Published, want)
+		}
+		select {
+		case ev := <-f.ch:
+			t.Fatalf("unexpected duplicate participant fanout: %+v", ev)
+		default:
+		}
+	}
+	expectNoTranscript := func(t *testing.T, f *fixture) {
+		t.Helper()
+		if cur, ok := f.st.FindMeeting(f.bot.ID, f.rec.ID); !ok || cur.LinesCount != 0 {
+			t.Fatalf("empty lifecycle events polluted transcript: %+v ok=%v", cur, ok)
+		}
+	}
+
+	t.Run("empty event id scopes activity type and participant", func(t *testing.T) {
+		f := newFixture(t, "321000023")
+		send(f, "", "member_joined", "Alice", "ou_alice", "push")
+		expectPublished(t, f, 1, "member_joined")
+		send(f, "", "participant_left", "Alice", "ou_alice", "push")
+		expectPublished(t, f, 2, "participant_left")
+
+		// Unnamed events rely on the activity type in the lifecycle fingerprint.
+		send(f, "", "member_joined", "", "", "push")
+		expectPublished(t, f, 3, "member_joined")
+		send(f, "", "participant_left", "", "", "push")
+		expectPublished(t, f, 4, "participant_left")
+
+		// Attendees sharing a display name but carrying distinct open IDs stay separate.
+		send(f, "", "member_joined", "Alice", "ou_alice_other", "push")
+		expectPublished(t, f, 5, "member_joined")
+		send(f, "", "member_joined", "Alice", "ou_alice_other", "push")
+		expectNoPublish(t, f, 5)
+
+		// Without open IDs, normalized speaker names keep distinct attendees separate.
+		send(f, "", "member_joined", "Bob", "", "push")
+		expectPublished(t, f, 6, "member_joined")
+		send(f, "", "member_joined", "Cara", "", "push")
+		expectPublished(t, f, 7, "member_joined")
+		send(f, "", "member_joined", "  bob ", "", "push")
+		expectNoPublish(t, f, 7)
+		expectNoTranscript(t, f)
+	})
+
+	t.Run("cross source distinct event ids and actions are not dropped", func(t *testing.T) {
+		f := newFixture(t, "321000024")
+		send(f, "cross_push_join", "member_joined", "Carol", "ou_carol", "push")
+		expectPublished(t, f, 1, "member_joined")
+		send(f, "cross_poll_left", "participant_left", "Carol", "ou_carol", "poll")
+		expectPublished(t, f, 2, "participant_left")
+
+		// Same display name and action across push/poll with distinct open IDs must not collide.
+		send(f, "cross_push_dana_1", "member_joined", "Dana", "ou_dana_1", "push")
+		expectPublished(t, f, 3, "member_joined")
+		send(f, "cross_poll_dana_2", "member_joined", "Dana", "ou_dana_2", "poll")
+		expectPublished(t, f, 4, "member_joined")
+
+		// Same action and attendee reported by push and poll deduplicates once.
+		send(f, "cross_push_eve", "member_joined", "Eve", "ou_eve", "push")
+		expectPublished(t, f, 5, "member_joined")
+		send(f, "cross_poll_eve", "member_joined", "Eve", "ou_eve", "poll")
+		expectNoPublish(t, f, 5)
+		expectNoTranscript(t, f)
+	})
+
+	t.Run("same event id push retry and poll fallback dedupe once", func(t *testing.T) {
+		f := newFixture(t, "321000025")
+		send(f, "stable_event", "member_joined", "Frank", "ou_frank", "push")
+		expectPublished(t, f, 1, "member_joined")
+		send(f, "stable_event", "member_joined", "Frank", "ou_frank", "push")
+		expectNoPublish(t, f, 1)
+		send(f, "stable_event", "member_joined", "Frank", "ou_frank", "poll")
+		expectNoPublish(t, f, 1)
+
+		send(f, "stable_event_2", "member_joined", "Frank", "ou_frank", "push")
+		expectPublished(t, f, 2, "member_joined")
+		send(f, "stable_event_3", "participant_left", "Frank", "ou_frank", "poll")
+		expectPublished(t, f, 3, "participant_left")
+		expectNoTranscript(t, f)
+	})
 }

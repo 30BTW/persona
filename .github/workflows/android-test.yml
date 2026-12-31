@@ -32,10 +32,10 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 18
+      max-parallel: 21
       matrix:
-        # Eighteen lanes balanced by task time; each runs its share in one Gradle invocation (scripts/ci/android-shards.py).
-        lane: [lint-core-module, lint-feature-heavy, lint-feature-other, lint-app, lint-platform-spacepro, build-checks, test-feature-chat, test-feature-settings, test-feature-assistant-agents, test-feature-other, test-core-module, test-app-debug, test-app-release, test-platform-spacepro, core-alone-test, core-alone-lint, hub-edition-core-only, hub-edition-full]
+        # Twenty-one lanes balanced by task time; each runs its share in one Gradle invocation (scripts/ci/android-shards.py).
+        lane: [lint-core-module, lint-feature-heavy, lint-feature-other, lint-app, lint-platform-spacepro, build-apk, build-guards, test-feature-chat, test-feature-settings, test-feature-assistant-agents, test-feature-other, test-core-hub, test-core-other, test-modules, test-app-debug, test-app-release, test-platform-spacepro, core-alone-test, core-alone-lint, hub-edition-core-only, hub-edition-full]
     env:
       # Heavy self-hosted runners (9C/34Gi reserved, 30C/110Gi burst) can safely raise Gradle workers, daemon heaps,
       # intra-module test forks, and Terminal VT native build jobs above the 16 GB local defaults.
@@ -122,7 +122,7 @@ jobs:
 
           needs_terminal_vt=false
           case "$LANE" in
-            build-checks|test-core-module|test-feature-other) needs_terminal_vt=true ;;
+            build-apk|test-core-other|test-feature-other) needs_terminal_vt=true ;;
           esac
           printf 'needs_terminal_vt=%s\n' "$needs_terminal_vt" >> "$GITHUB_OUTPUT"
 
@@ -134,7 +134,7 @@ jobs:
 
           # When the runner already has the Gradle 9.8.2 wrapper and remote HTTP build-cache init script,
           # skip setup-gradle's heavy multi-minute full-home cache restore/post-save and restore only
-          # downloaded dependency JARs (~/.gradle/caches/modules-2/files-2.1).
+          # downloaded dependency JARs + Maven metadata (~/.gradle/caches/modules-2) and generated Gradle API JARs.
           has_remote_gradle_cache=false
           if [[ -d "$HOME/.gradle/wrapper/dists" ]] &&
              find "$HOME/.gradle/wrapper/dists" -name 'gradle-9.8.2-bin*' -print -quit | grep -q . &&
@@ -173,9 +173,16 @@ jobs:
         if: steps.preinstalled.outputs.remote_gradle_cache == 'true'
         uses: actions/cache/restore@v4
         with:
-          path: ~/.gradle/caches/modules-2/files-2.1
-          key: ${{ runner.os }}-gradle-deps-v1-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          # Include modules-2/metadata-* (module-metadata.bin, resource-at-url.bin, descriptors/) and generated
+          # Gradle API JARs alongside files-2.1 so Gradle skips 50–120s of network Maven metadata re-resolution
+          # on every ephemeral runner (#51345).
+          path: |
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+            ~/.gradle/caches/9.8.2/generated-gradle-jars
+          key: ${{ runner.os }}-gradle-deps-v2-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/libs.versions.toml', 'android/gradle/wrapper/gradle-wrapper.properties') }}
           restore-keys: |
+            ${{ runner.os }}-gradle-deps-v2-
             ${{ runner.os }}-gradle-deps-v1-
       - uses: gradle/actions/setup-gradle@v4
         with:
@@ -226,9 +233,9 @@ jobs:
         with:
           # Only content-addressed Ghostty static archives produced by build_support.py; inputs are verified by SHA-256.
           path: ~/.cache/persona/terminal-vt/artifacts
-          key: ${{ runner.os }}-${{ runner.arch }}-terminal-vt-artifacts-v1-${{ matrix.lane == 'build-checks' && 'android' || 'host' }}-${{ hashFiles('native/terminal-vt/upstream.json', 'native/terminal-vt/patches/*.patch', 'native/terminal-vt/scripts/build_support.py') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-terminal-vt-artifacts-v1-${{ matrix.lane == 'build-apk' && 'android' || 'host' }}-${{ hashFiles('native/terminal-vt/upstream.json', 'native/terminal-vt/patches/*.patch', 'native/terminal-vt/scripts/build_support.py') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-terminal-vt-artifacts-v1-${{ matrix.lane == 'build-checks' && 'android' || 'host' }}-
+            ${{ runner.os }}-${{ runner.arch }}-terminal-vt-artifacts-v1-${{ matrix.lane == 'build-apk' && 'android' || 'host' }}-
       - id: go
         if: steps.preinstalled.outputs.needs_hub_go == 'true'
         uses: actions/setup-go@v5
@@ -264,7 +271,7 @@ jobs:
         id: checks
         run: scripts/ci/android.sh --lane '${{ matrix.lane }}' --profile
       - name: Save Terminal VT artifact cache
-        if: success() && steps.preinstalled.outputs.needs_terminal_vt == 'true' && (matrix.lane == 'build-checks' || matrix.lane == 'test-core-module') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.terminal-vt-cache.outputs.cache-hit != 'true'
+        if: success() && steps.preinstalled.outputs.needs_terminal_vt == 'true' && (matrix.lane == 'build-apk' || matrix.lane == 'test-core-other') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.terminal-vt-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/persona/terminal-vt/artifacts
@@ -285,11 +292,20 @@ jobs:
         with:
           path: ~/.cache/go-build
           key: ${{ steps.hub-go-build-cache.outputs.cache-primary-key }}
+      - name: Clean Gradle dependency cache locks before saving
+        if: success() && steps.preinstalled.outputs.remote_gradle_cache == 'true' && matrix.lane == 'build-apk' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.gradle-deps.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          find "$HOME/.gradle/caches/modules-2" "$HOME/.gradle/caches/9.8.2/generated-gradle-jars" \
+            -maxdepth 3 \( -name '*.lock' -o -name 'gc.properties' \) -delete 2>/dev/null || true
       - name: Save lightweight Gradle dependency JAR cache
-        if: success() && steps.preinstalled.outputs.remote_gradle_cache == 'true' && matrix.lane == 'build-checks' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.gradle-deps.outputs.cache-hit != 'true'
+        if: success() && steps.preinstalled.outputs.remote_gradle_cache == 'true' && matrix.lane == 'build-apk' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.gradle-deps.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ~/.gradle/caches/modules-2/files-2.1
+          path: |
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+            ~/.gradle/caches/9.8.2/generated-gradle-jars
           key: ${{ steps.gradle-deps.outputs.cache-primary-key }}
       - name: Save public Robolectric runtime dependencies
         if: success() && steps.preinstalled.outputs.robolectric != 'true' && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && steps.robolectric.outputs.cache-hit != 'true'
@@ -310,6 +326,7 @@ jobs:
           if-no-files-found: error
           path: |
             android/build/reports/profile/
+            android/build-logic/build/reports/profile/
             android/build/reports/core-only-hub/
             android/**/build/reports/lint-results*
             android/**/build/reports/tests/

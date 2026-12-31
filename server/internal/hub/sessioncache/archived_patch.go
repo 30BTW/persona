@@ -2,15 +2,21 @@ package sessioncache
 
 import (
 	"encoding/json"
+	"slices"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // DecodeArchived decodes EventFleetArchived params.
 func DecodeArchived(params []byte) (assistantwire.FleetArchived, bool) {
 	var p assistantwire.FleetArchived
-	return p, json.Unmarshal(params, &p) == nil
+	ok := json.Unmarshal(params, &p) == nil
+	if p.Withheld == nil { // an older manager's
+		p.Withheld = &[]wireids.SessionID{}
+	}
+	return p, ok
 }
 
 // DecodeArchivedPatch decodes EventFleetArchivedPatch params.
@@ -27,15 +33,15 @@ func TakeArchived(
 	state *ArchivedList,
 	epoch *byte,
 	manager string,
-	list []proto.Session,
-	incomplete bool,
+	p assistantwire.FleetArchived,
 ) {
-	list = NormalizeLegacyOrigins(list)
-	if incomplete && *by == manager {
-		list = MergeIncompleteArchived(list, *rows)
+	state.withhold(p.Withheld)
+	list := NormalizeLegacyOrigins(p.Sessions)
+	if p.Incomplete && *by == manager {
+		list = MergeIncompleteArchived(list, state.Without(*rows))
 	}
 	*rows, *at, *by = list, ArchivedIndex(list), manager
-	state.Take(epoch, manager, incomplete)
+	state.Take(epoch, manager, p.Incomplete)
 }
 
 // ApplyArchivedPatch applies p onto rows/at if state accepts it, returning whether
@@ -57,6 +63,7 @@ func ApplyArchivedPatch(
 		return false, false
 	}
 	*rows, *at = next, nextAt
+	state.withhold(p.Withheld)
 	return true, false
 }
 
@@ -68,21 +75,42 @@ type ArchivedList struct {
 	ready   bool
 	patches int
 	asked   bool
+	// withheld are the sessions the manager gives nobody a row of (FleetArchived.Withheld). They stand while the baseline changes.
+	withheld map[string]bool
+}
+
+func (a *ArchivedList) withhold(ids *[]wireids.SessionID) {
+	if ids != nil {
+		a.withheld = map[string]bool{}
+		for _, id := range *ids {
+			a.withheld[id.String()] = true
+		}
+	}
+}
+
+// Without is rows, some that the Hub has of the machine, without the withheld ones: a snapshot that is not complete keeps what it does
+// not have, and these are not missing from it. rows is not changed.
+func (a *ArchivedList) Without(rows []proto.Session) []proto.Session {
+	out := func(s proto.Session) bool { return a.withheld[s.SessionID] }
+	if len(a.withheld) == 0 || !slices.ContainsFunc(rows, out) {
+		return rows
+	}
+	return slices.DeleteFunc(slices.Clone(rows), out)
 }
 
 // Reset clears the archived patch baseline so no patch applies until a fresh
 // complete EventFleetArchived snapshot arrives.
-func (a *ArchivedList) Reset() { *a = ArchivedList{} }
+func (a *ArchivedList) Reset() { *a = ArchivedList{withheld: a.withheld} }
 
 // Take records a full EventFleetArchived baseline from manager on handshake
 // epoch. Incomplete deliveries merge into retained rows and never establish a
 // patch baseline.
 func (a *ArchivedList) Take(epoch *byte, manager string, incomplete bool) {
 	if incomplete {
-		*a = ArchivedList{epoch: epoch, manager: manager}
+		*a = ArchivedList{epoch: epoch, manager: manager, withheld: a.withheld}
 		return
 	}
-	*a = ArchivedList{epoch: epoch, manager: manager, ready: true}
+	*a = ArchivedList{epoch: epoch, manager: manager, ready: true, withheld: a.withheld}
 }
 
 // Asked reports whether a full archived resync has already been requested on
@@ -91,7 +119,9 @@ func (a *ArchivedList) Asked(epoch *byte) bool { return a.epoch == epoch && a.as
 
 // Lost clears the baseline after an inapplicable patch on handshake epoch and
 // records whether EventFleetArchivedResync was sent.
-func (a *ArchivedList) Lost(epoch *byte, asked bool) { *a = ArchivedList{epoch: epoch, asked: asked} }
+func (a *ArchivedList) Lost(epoch *byte, asked bool) {
+	*a = ArchivedList{epoch: epoch, asked: asked, withheld: a.withheld}
+}
 
 // Apply validates p against the recorded baseline and builds a new immutable
 // archived slice and index without mutating current. It returns ok=false if

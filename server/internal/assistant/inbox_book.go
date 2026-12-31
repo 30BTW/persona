@@ -97,6 +97,7 @@ type inboxBook struct {
 	cfg      assistantwire.InboxConfig // the hub's (InboxConfigMethod), as last read
 	cfgAt    time.Time
 	cfgEpoch uint64 // Only a settings notification fences an outstanding fresh read.
+	cfgRead  source.ConfigReader
 
 	links *inboxlink.Linker
 

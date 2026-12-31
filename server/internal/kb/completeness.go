@@ -199,9 +199,8 @@ func (e *Engine) SearchCoverage(query, kind string, messages bool, limit int, sk
 	return text, total, ids, truncated, alias
 }
 
-// SearchCoverageContext is SearchCoverage with foreground admission, a caller deadline and a partial result. The
-// Outcome variant distinguishes a deadline, cancellation and a result cap; err reports admission failure or a purge that
-// revoked the collected results.
+// SearchCoverageContext reserves a scan slot and returns no data on failure.
+// The legacy partial flag is always false.
 func (e *Engine) SearchCoverageContext(ctx context.Context, query, kind string, messages bool, limit int, skipPath func(string) bool, skip ...func(string) bool) (string, int, []string, bool, bool, bool, error) {
 	text, total, _, ids, truncated, alias, partial, _, _, err := e.SearchCoverageContextOutcome(ctx, query, kind, messages, limit, skipPath, skip...)
 	return text, total, ids, truncated, alias, partial, err
@@ -256,6 +255,9 @@ func (o ToolSearchOptions) WithFilters(match func(Entry) bool, evidence *kbwire.
 // SearchToolCoverage keeps metadata selection and line evidence inside the same admission and deletion fence.
 func (e *Engine) SearchToolCoverage(ctx context.Context, query, kind string, messages bool, limit int, opts ToolSearchOptions, skip ...func(string) bool) (string, int, int, []string, bool, bool, bool, string, string, error) {
 	revision := memorypurge.Revision()
+	if opts.evidence != nil {
+		*opts.evidence = kbwire.ToolSearchEvidence{}
+	}
 	stats := newSearchRunStats()
 	ctx = contextWithSearchStats(ctx, stats)
 	ctx, release, err := e.beginSearchContext(ctx)
@@ -278,9 +280,13 @@ func (e *Engine) SearchToolCoverage(ctx context.Context, query, kind string, mes
 	report := e.searchTieredCoveredWithScrub(ctx, c, query, kind, messages, limit, opts.skipPath, opts.scrubText, opts.scoped, skip...)
 	truncated := c.full() || c.total > len(report.Hits)
 	reason, cause := classifySearchStop(ctx.Err(), stats.interrupted.Load(), len(report.Hits), truncated)
-	partial := reason == kbwire.SearchStopScanTruncated || reason == kbwire.SearchStopPartialResults ||
-		reason == kbwire.SearchStopCanceled || reason == kbwire.SearchStopIncomplete
 	e.logSlowSearch(stats, len(report.Hits), int(stats.matched.Load()), reason, cause)
+	if revision != memorypurge.Revision() {
+		return "", 0, 0, nil, false, false, false, kbwire.SearchStopIncomplete, kbwire.SearchCauseUnknown, memorypurge.ErrRevoked
+	}
+	if kbwire.SearchStopIsIncomplete(reason) {
+		return "", 0, 0, nil, false, false, false, reason, cause, searchFailure(ctx)
+	}
 	var text string
 	var evidence kbwire.ToolSearchEvidence
 	if opts.evidence != nil {
@@ -291,10 +297,14 @@ func (e *Engine) SearchToolCoverage(ctx context.Context, query, kind string, mes
 	if revision != memorypurge.Revision() {
 		return "", 0, 0, nil, false, false, false, kbwire.SearchStopIncomplete, kbwire.SearchCauseUnknown, memorypurge.ErrRevoked
 	}
+	if ctx.Err() != nil {
+		reason, cause = classifySearchStop(ctx.Err(), true, 0, false)
+		return "", 0, 0, nil, false, false, false, reason, cause, searchFailure(ctx)
+	}
 	if opts.evidence != nil {
 		*opts.evidence = evidence
 	}
-	return text, c.total, len(report.Hits), c.ids, truncated, report.AliasExpanded, partial, reason, cause, nil
+	return text, c.total, len(report.Hits), c.ids, truncated, report.AliasExpanded, false, reason, cause, nil
 }
 
 // SearchCoverageScoped is SearchCoverage with an optional per-file text scrubber applied before matching

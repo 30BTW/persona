@@ -25,6 +25,11 @@
   "configuration": {
     "type": "object",
     "properties": {
+      "conversation_enabled": {"title": "同步和查询对话", "type": "boolean", "default": false},
+      "conversation_bank": {"title": "对话专用库名", "type": "string"},
+      "allowed_projects": {"title": "允许接入的项目", "type": "array", "items": {"type": "string"}, "uniqueItems": true, "default": []},
+      "conversation_ids": {"title": "限定同步的对话 ID（留空则不另限制）", "type": "array", "items": {"type": "string"}, "uniqueItems": true, "default": []},
+      "forget_conversations": {"title": "删除并排除的对话", "type": "array", "items": {"type": "string"}, "uniqueItems": true, "default": []},
       "endpoint": {"type": "string", "format": "uri", "title": "Hindsight 服务地址", "description": "HTTPS 服务根地址，或本机 HTTP 地址。"},
       "enabled": {"type": "boolean", "default": false, "title": "允许 Hindsight 处理记忆", "description": "开启后允许将匹配作用域的查询发送到配置的服务。仅使用为此安装授权的服务和数据分区。"},
       "allow_writes": {"type": "boolean", "default": false, "title": "启用实验性写入", "description": "允许受信任的 Persona 主机调用记忆写入和删除协议。"},
@@ -38,5 +43,5 @@
     }
   },
   "secrets": [{"name": "api_key", "title": "Hindsight API key（可选）", "description": "通过 Persona 加密管理。服务要求认证时填写。"}],
-  "permissions": {"network": ["config:endpoint:http", "host.persona.internal"]}
+  "permissions": {"hub": ["assistant.read"], "network": ["config:endpoint:http", "host.persona.internal"]}
 }

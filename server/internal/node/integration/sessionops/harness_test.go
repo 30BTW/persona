@@ -59,10 +59,11 @@ type testNode struct {
 	ended     chan struct{}       // closed once the node returned
 
 	mu           sync.Mutex
-	asked        func(method string)                // called when the node asks the manager something, before the answer; nil does nothing
-	stateLoadErr func(params json.RawMessage) error // optional error returned for matching state.load requests
-	heard        func(name, params string)          // called with mu held at each event the node sends; nil does nothing
-	changed      chan struct{}                      // closed at each list the node pushes, then replaced
+	asked        func(method string)                                               // called when the node asks the manager something, before the answer; nil does nothing
+	onRequest    func(context.Context, string, json.RawMessage) (any, bool, error) // optional synchronized request interceptor
+	stateLoadErr func(params json.RawMessage) error                                // optional error returned for matching state.load requests
+	heard        func(name, params string)                                         // called with mu held at each event the node sends; nil does nothing
+	changed      chan struct{}                                                     // closed at each list the node pushes, then replaced
 	rows         map[string]proto.Session
 	told         map[string][]string // the parameters of the events the node sent, by name
 }
@@ -145,6 +146,12 @@ func (n *testNode) restart(edit func(saved map[string]any)) {
 	n.run()
 }
 
+func (n *testNode) setOnRequest(fn func(context.Context, string, json.RawMessage) (any, bool, error)) {
+	n.mu.Lock()
+	n.onRequest = fn
+	n.mu.Unlock()
+}
+
 // run starts the node and connects the manager to it.
 func (n *testNode) run() {
 	n.t.Helper()
@@ -152,13 +159,19 @@ func (n *testNode) run() {
 	n.ctx = ctx
 	nodeEnd, hubEnd := net.Pipe()
 	n.hub = rpc.New("hub", hubEnd)
-	n.hub.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+	n.hub.OnRequest = func(reqCtx context.Context, method string, params json.RawMessage) (any, error) {
 		n.mu.Lock()
 		asked := n.asked
+		reqHook := n.onRequest
 		loadErr := n.stateLoadErr
 		n.mu.Unlock()
 		if asked != nil {
 			asked(method)
+		}
+		if reqHook != nil {
+			if res, handled, err := reqHook(reqCtx, method, params); handled {
+				return res, err
+			}
 		}
 		if method == "state.load" {
 			if loadErr != nil {

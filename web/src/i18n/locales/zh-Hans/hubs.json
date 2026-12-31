@@ -20,5 +20,11 @@
   "name": "名称",
   "rename_hint": "仅修改此浏览器中的显示名称，清空后将恢复使用服务器自身的名称。",
   "other_hubs": "其他服务器",
-  "undo": "撤销"
+  "undo": "撤销",
+  "address_or_link": "地址或配对链接",
+  "address_or_link_hint": "粘贴配对链接可一步完成添加和登录，也可以填写服务器网页的地址。",
+  "will_pair": "将连接并登录 {host}",
+  "addresses_available": "可用地址：{count} 个",
+  "linked_servers": "已关联服务器：{count} 台",
+  "manage_addresses": "管理连接地址"
 }

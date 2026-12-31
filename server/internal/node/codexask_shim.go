@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
@@ -89,7 +90,7 @@ type codexCards struct {
 	outsideAsks              map[string]string               // session id → card id of the active clq_ card last listed to the hub
 	outsideAskCache          map[string]outsideAskCacheEntry // session id → stat-cached bounded read-only pending AskUserQuestion
 	pagerAt                  map[string]time.Time            // pane → when its transcript pager was last closed to show a dialog
-	joins                    map[string]codexJoinState       // session id → joining it on its app-server (codex_daemon.go)
+	joins                    codexdaemon.JoinBook            // session id → joining it on its app-server (codex_daemon.go)
 	input                    agyInputs                       // commands waiting for input in agy panes (agyinput.go)
 }
 
@@ -345,6 +346,9 @@ func (n *Node) desktopCodexAskSources(only string) map[string]codexSource {
 		n.codices.mu.Lock()
 		defer n.codices.mu.Unlock()
 		for id, src := range n.codices.desktopAsks {
+			if n.codices.exits != nil && n.codices.exits.IsExited(id) {
+				continue
+			}
 			if only == "" || id == only {
 				sources[id] = src
 			}

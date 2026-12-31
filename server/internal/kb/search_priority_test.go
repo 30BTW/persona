@@ -130,11 +130,8 @@ func TestCanceledSearchStopsAtFileBoundary(t *testing.T) {
 
 	start := time.Now()
 	_, _, _, _, _, partial, err := e.SearchCoverageContext(ctx, "needle", "", false, 10, skipPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !partial {
-		t.Fatal("canceled search was not marked partial")
+	if err == nil || partial {
+		t.Fatalf("canceled search partial=%v err=%v", partial, err)
 	}
 	if checked.Load() >= 120 {
 		t.Fatalf("canceled search checked all %d files", checked.Load())

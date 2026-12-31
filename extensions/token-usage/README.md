@@ -106,6 +106,17 @@ of computers on that date, use `usage_top` with the same range and date and
 reporting time zone. A result with `recorded_days: 0` means no matching records
 were found. History may be incomplete or the date may be outside retention.
 
+For “How many tokens did I use from March 7 through March 9, and which model led?”,
+call `usage_summary` once with
+`{"range":"custom","start_date":"2026-03-07","end_date":"2026-03-09","group_by":"model"}`.
+The total and ranking come from the same snapshot. The model with the largest single
+day can differ from the leader over the whole period. For a short list, use
+`usage_top` with the same dates, filters and `"dim":"model"`.
+
+Both dates count. Choose 1 to 31 calendar dates ending today or earlier in the reporting
+time zone. This keeps the longest report the size of a full month. Today may still change.
+The reply includes `recorded_days` and omits `before`, just like a single-date report.
+
 For “Which model used the most tokens last month?”, use
 `usage_summary` with `{"range":"last_month","group_by":"model"}`. For the top three computers
 last month, use `usage_top` with `{"range":"last_month","dim":"machine","n":3}`.

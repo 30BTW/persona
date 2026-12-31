@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
+	taskquiet "github.com/nwverse/persona/server/internal/assistant/task/quiet"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -147,11 +148,12 @@ func TestScheduleRunQuietEndsTheRunSilently(t *testing.T) {
 
 	// A restart rebuilds the mark from the history; a later run that was not quiet ends it.
 	fresh := &schedule.QuietRunBook{}
-	fresh.Restore([]schedule.ScheduleRun{got}, s.quietRowAt)
+	rowAt := func(rev int64, seen time.Time) func(proto.Session) bool { return taskquiet.NewRowAt(rev, seen).Holds }
+	fresh.Restore([]schedule.ScheduleRun{got}, rowAt)
 	if !fresh.Holds(x.done) {
 		t.Fatal("the quiet mark survives a restart")
 	}
-	fresh.Restore([]schedule.ScheduleRun{got, {ID: "r2", SessionID: "own-ci", Status: schedule.RunOK}}, s.quietRowAt)
+	fresh.Restore([]schedule.ScheduleRun{got, {ID: "r2", SessionID: "own-ci", Status: schedule.RunOK}}, rowAt)
 	if fresh.Holds(x.done) {
 		t.Fatal("a later ordinary run of that conversation ends the mark")
 	}

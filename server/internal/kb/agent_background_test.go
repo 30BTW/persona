@@ -39,7 +39,10 @@ func TestSearchAgentBackgroundRequiresSafeEntity(t *testing.T) {
 		} {
 			writeAgentBackgroundFixture(t, archive, kind, slug, meta, "Synthesis")
 		}
-		got, truncated := SearchAgentBackground(t.Context(), archive, kind, "synthesis")
+		got, truncated, err := SearchAgentBackground(t.Context(), archive, kind, "synthesis")
+		if err != nil {
+			t.Fatal(err)
+		}
 		if truncated || len(got) != 1 || got[0].Path != kind+"/safe/summary.md" || got[0].Text != "Synthesis" || got[0].UpdatedAt.IsZero() {
 			t.Fatalf("%s: got %+v, truncated=%v", kind, got, truncated)
 		}
@@ -52,7 +55,10 @@ func TestSearchAgentBackgroundUTF8Snippet(t *testing.T) {
 	body := strings.Repeat("K", 1000) + "Needle" + strings.Repeat("🌍", 500)
 	writeAgentBackgroundFixture(t, archive, KindTopic, "sample", `{"slug":"sample"}`, body)
 	for _, query := range []string{"needle", "sample"} {
-		got, truncated := SearchAgentBackground(t.Context(), archive, KindTopic, query)
+		got, truncated, err := SearchAgentBackground(t.Context(), archive, KindTopic, query)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if !truncated || len(got) != 1 {
 			t.Fatalf("%s: matches=%d, truncated=%v", query, len(got), truncated)
 		}
@@ -80,7 +86,10 @@ func TestSearchAgentBackgroundSharedByteBudget(t *testing.T) {
 		}
 		writeAgentBackgroundFixture(t, archive, kind, slug, fmt.Sprintf(`{"slug":%q}`, slug), body)
 	}
-	got, truncated := SearchAgentBackground(t.Context(), archive, "", "hit")
+	got, truncated, err := SearchAgentBackground(t.Context(), archive, "", "hit")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !truncated || len(got) != 9 {
 		t.Fatalf("matches=%d, truncated=%v", len(got), truncated)
 	}

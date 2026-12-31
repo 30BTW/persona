@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
+	taskquiet "github.com/nwverse/persona/server/internal/assistant/task/quiet"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -317,7 +318,7 @@ func (c *Component) RecordQuietRun(run ScheduleRun, call quietRunCall, machine s
 		}
 		cancel()
 	}
-	c.quietRuns.mark(sess.SessionID, c.host.QuietRow(sess))
+	c.quietRuns.mark(sess.SessionID, taskquiet.RowOf(sess).Holds)
 	sc.Mu.Unlock()
 	c.host.Logf("task %s run %s: nothing to report: %s", run.RefID, run.ID, call.Summary)
 	c.BroadcastSchedule()

@@ -77,8 +77,8 @@ func (h *Hub) busFleetArchived(c *busConn, params json.RawMessage) {
 		return
 	}
 	h.withOwnedFleetMachine(c, p.MachineID, func(m *Machine, epoch *byte) {
-		m.takeArchivedList(epoch, c.managerID(), p.Sessions, p.Incomplete)
-		h.listCache.RecentStarts().ReconcileListed(m.cfg.ID, p.Sessions)
+		m.takeArchivedList(epoch, c.managerID(), p)
+		h.listCache.ArchivedTold(m.cfg.ID, p.Sessions, p.Withheld)
 	})
 }
 
@@ -87,7 +87,7 @@ func (h *Hub) busFleetArchivedPatch(c *busConn, params json.RawMessage) {
 	h.withOwnedFleetMachine(c, patch.MachineID, func(m *Machine, epoch *byte) {
 		if err == nil {
 			if applied, asked := m.applyArchivedPatch(epoch, c.managerID(), patch); applied {
-				h.listCache.RecentStarts().ReconcileListed(m.cfg.ID, patch.Upsert)
+				h.listCache.ArchivedTold(m.cfg.ID, patch.Upsert, patch.Withheld)
 				return
 			} else if asked {
 				return

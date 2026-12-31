@@ -1,12 +1,14 @@
 package panes
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"pgregory.net/rapid"
 )
 
 var testBegan = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -230,4 +232,150 @@ func TestCheckGrantHoldsTheBindings(t *testing.T) {
 	if !asked {
 		t.Error("nothing was judged")
 	}
+}
+
+func TestCommitScanReleasesBindingsWithReleaseAndWithReleaseIdle(t *testing.T) {
+	var b PaneBook
+	g := &paneGrantLog{book: &b, held: map[string]string{}}
+	b.Bind(g, "w1:p1", "sess-1")
+	b.Bind(g, "w1:p2", "sess-2")
+	b.Bind(g, "w1:p3", "sess-3")
+	start := b.MarkStarting("w1:p3")
+	defer b.EndStarting(start)
+
+	// Stale scan must NOT invoke onCommit or onRelease and must mutate nothing.
+	staleView := b.View()
+	b.Bind(g, "w1:p4", "sess-4") // advances judged so staleView is stale
+	var staleCommitted bool
+	var staleReleased int
+	stalePlan := NewScanPlan(staleView, staleView.Epoch(), 0, map[string]host.Agent{}, nil, AgyScan{}).
+		WithReleaseIdle("w1:p1", "sess-1").
+		WithOnRelease(func(string, string) { staleReleased++ }).
+		WithOnCommit(func(View) { staleCommitted = true })
+	if outcome := b.CommitScan(g, stalePlan); outcome != ScanStale {
+		t.Fatalf("stale scan outcome = %v, want ScanStale", outcome)
+	}
+	if staleCommitted || staleReleased != 0 || b.View().Session("w1:p1") != "sess-1" {
+		t.Fatalf("stale scan had side effects: committed=%v released=%d bound=%q", staleCommitted, staleReleased, b.View().Session("w1:p1"))
+	}
+
+	// Committed scan with WithReleaseIdle (drops idle w1:p1, skips mid-start w1:p3),
+	// WithRelease (always drops matching w1:p2), WithDropManualWait (exact instance + onRelease),
+	// WithRestoreWait (atomic inside CommitScan), WithPreserveManual (keeps unknown-identity manual),
+	// and WithOnCommit receiving the committed View.
+	mw := testWait("wait-old", "w1:p5", true)
+	waitManually(&b, g, mw)
+	b.Bind(g, "w1:p6", "wait-restored")
+	rw := testWait("wait-restored", "w1:p6", true)
+	keptManual := testWait("wait-unknown", "w1:p7", true)
+	waitManually(&b, g, keptManual)
+	b.Promote(g, keptManual, "thread-unknown", testBegan)
+	v := b.View()
+	var released [][2]string
+	var committedView View
+	committed := false
+	plan := NewScanPlan(v, v.Epoch(), 0, map[string]host.Agent{}, nil, AgyScan{}).
+		WithDropManualWait(mw).
+		WithRestoreWait(rw).
+		WithPreserveManual("w1:p7").
+		WithReleaseIdle("w1:p1", "sess-1").
+		WithRelease("w1:p2", "sess-2").
+		WithReleaseIdle("w1:p3", "sess-3").
+		WithOnRelease(func(pane, sess string) { released = append(released, [2]string{pane, sess}) }).
+		WithOnCommit(func(cv View) {
+			committed = true
+			committedView = cv
+		})
+	if outcome := b.CommitScan(g, plan); outcome != ScanCommitted {
+		t.Fatalf("scan outcome = %v", outcome)
+	}
+	if !committed || committedView.Wait("w1:p6") != rw {
+		t.Fatal("WithOnCommit did not run with committed view containing restored wait")
+	}
+	if got := b.View().Session("w1:p1"); got != "" {
+		t.Fatalf("WithReleaseIdle did not clear idle w1:p1 binding: %q", got)
+	}
+	if got := b.View().Session("w1:p2"); got != "" {
+		t.Fatalf("WithRelease did not clear w1:p2 binding: %q", got)
+	}
+	if got := b.View().Session("w1:p3"); got != "sess-3" {
+		t.Fatalf("WithReleaseIdle cleared mid-start w1:p3 binding: %q", got)
+	}
+	if b.View().Wait("w1:p5") != nil || b.View().Session("w1:p5") != "" {
+		t.Fatalf("WithDropManualWait did not clear manual wait on w1:p5")
+	}
+	if got := b.View().Session("w1:p7"); got != "thread-unknown" {
+		t.Fatalf("WithPreserveManual failed to preserve unknown-identity manual binding: %q", got)
+	}
+	wantReleased := [][2]string{{"w1:p5", "wait-old"}, {"w1:p1", "sess-1"}, {"w1:p2", "sess-2"}}
+	if !slices.Equal(released, wantReleased) {
+		t.Fatalf("onRelease reported %v, want %v", released, wantReleased)
+	}
+}
+
+func TestPaneBookCommitScanRapidInvariants(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		var b PaneBook
+		g := &paneGrantLog{book: &b, held: map[string]string{}}
+		panes := []string{"w1:p1", "w1:p2"}
+		starts := map[string]*Start{}
+		nonManualWaits := map[string]*Wait{}
+
+		steps := rapid.IntRange(15, 50).Draw(rt, "steps")
+		for step := range steps {
+			p := panes[rapid.IntRange(0, len(panes)-1).Draw(rt, "pane")]
+			switch rapid.IntRange(0, 4).Draw(rt, "op") {
+			case 0: // Bind
+				if starts[p] == nil && nonManualWaits[p] == nil {
+					b.Bind(g, p, "s-"+p)
+				}
+			case 1: // Toggle MarkStarting
+				if starts[p] == nil {
+					starts[p] = b.MarkStarting(p)
+				} else {
+					b.EndStarting(starts[p])
+					delete(starts, p)
+				}
+			case 2: // Toggle non-manual Wait
+				if nonManualWaits[p] == nil {
+					w := testWait("w-"+p, p, false)
+					b.AddWait(g, w, "tok")
+					nonManualWaits[p] = w
+				} else {
+					b.DropWait(g, nonManualWaits[p])
+					delete(nonManualWaits, p)
+				}
+			case 3: // CommitScan with WithReleaseIdle and WithDropManualWait
+				v := b.View()
+				stale := rapid.Bool().Draw(rt, "stale")
+				if stale {
+					b.Bind(g, "w1:other", fmt.Sprintf("bump-%d", step))
+				}
+				before := b.View().Session(p)
+				onCommitRan := false
+				plan := NewScanPlan(v, v.Epoch(), 0, map[string]host.Agent{}, nil, AgyScan{}).
+					WithDropManualWait(v.Wait(p)).
+					WithReleaseIdle(p, before).
+					WithOnCommit(func(View) { onCommitRan = true })
+				out := b.CommitScan(g, plan)
+				if stale {
+					if out != ScanStale || onCommitRan {
+						rt.Fatalf("stale scan violated atomicity: outcome=%v onCommit=%v", out, onCommitRan)
+					}
+					continue
+				}
+				if out != ScanCommitted || !onCommitRan {
+					rt.Fatalf("fresh scan did not commit cleanly: outcome=%v onCommit=%v", out, onCommitRan)
+				}
+				// Protected starts and non-manual waits MUST NEVER be dropped by WithReleaseIdle/WithDropManualWait.
+				if (starts[p] != nil || nonManualWaits[p] != nil) && before != "" && b.View().Session(p) != before {
+					rt.Fatalf("WithReleaseIdle dropped protected binding on %s (start=%v wait=%v)", p, starts[p] != nil, nonManualWaits[p] != nil)
+				}
+			case 4: // Manual wait + drop via CommitScan
+				if starts[p] == nil && nonManualWaits[p] == nil && b.View().Wait(p) == nil {
+					waitManually(&b, g, testWait("mw-"+p, p, true))
+				}
+			}
+		}
+	})
 }

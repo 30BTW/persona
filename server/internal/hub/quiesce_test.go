@@ -19,7 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extwire"
 	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
-	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/webpush"
 )
 
@@ -1110,106 +1109,6 @@ func (s *hookedSettingsStore) SaveLiveActivity(_ context.Context, v db.LiveActiv
 	s.laSeq = append(s.laSeq, v.PushToken)
 	s.hookMu.Unlock()
 	return nil
-}
-
-// Deferred Codex inventory writes cannot overwrite a newer post-resume report.
-func TestResumedCodexInventoryCannotOverwriteNewerReport(t *testing.T) {
-	t.Run("newer report arrives while resumed write is in flight", func(t *testing.T) {
-		h := newTestHub(t)
-		store := &hookedSettingsStore{meshStore: newMeshStore()}
-		h.store = store
-		m := newMachine(h, MachineConfig{ID: "box"})
-		oldRaw, _ := json.Marshal(proto.CodexConfig{LegacyHome: "/old-home"})
-		newRaw, _ := json.Marshal(proto.CodexConfig{LegacyHome: "/new-home"})
-
-		ctx := context.Background()
-		if err := h.quiesce.pause(ctx); err != nil {
-			t.Fatal(err)
-		}
-		m.rememberCodexInventory(oldRaw)
-
-		inOldPut := make(chan struct{})
-		releaseOld := make(chan struct{})
-		var once sync.Once
-		store.onPut = func(key string, v any) {
-			if cfg, ok := v.(proto.CodexConfig); ok && cfg.LegacyHome == "/old-home" {
-				once.Do(func() {
-					close(inOldPut)
-					<-releaseOld
-				})
-			}
-		}
-
-		h.resumeDevelopmentWriters()
-		select {
-		case <-inOldPut:
-		case <-time.After(2 * time.Second):
-			t.Fatal("resumed Codex inventory write did not start")
-		}
-		newerDone := make(chan struct{})
-		go func() {
-			m.rememberCodexInventory(newRaw)
-			close(newerDone)
-		}()
-		waitFor(t, "newer Codex inventory queued", func() bool {
-			h.codexPendingMu.Lock()
-			defer h.codexPendingMu.Unlock()
-			return h.codexPending["box"].gen >= 2
-		})
-		close(releaseOld)
-		select {
-		case <-newerDone:
-		case <-time.After(2 * time.Second):
-			t.Fatal("newer Codex inventory did not finish")
-		}
-		h.nodeWorkers.Wait()
-		var got proto.CodexConfig
-		if ok, err := store.Setting(ctx, codexInventoryKey("box"), &got); err != nil || !ok || got.LegacyHome != "/new-home" {
-			t.Fatalf("stored Codex inventory = %+v (ok=%v err=%v), want /new-home", got, ok, err)
-		}
-	})
-
-	t.Run("newer report arrives before resumed worker acquires write lock", func(t *testing.T) {
-		h := newTestHub(t)
-		store := &hookedSettingsStore{meshStore: newMeshStore()}
-		h.store = store
-		m := newMachine(h, MachineConfig{ID: "box"})
-		oldRaw, _ := json.Marshal(proto.CodexConfig{LegacyHome: "/old-home"})
-		newRaw, _ := json.Marshal(proto.CodexConfig{LegacyHome: "/new-home"})
-
-		ctx := context.Background()
-		if err := h.quiesce.pause(ctx); err != nil {
-			t.Fatal(err)
-		}
-		m.rememberCodexInventory(oldRaw)
-		h.codexPendingMu.Lock()
-		entry := h.codexPending["box"]
-		h.codexPendingMu.Unlock()
-
-		entry.mu.Lock()
-		h.resumeDevelopmentWriters()
-		newerDone := make(chan struct{})
-		go func() {
-			m.rememberCodexInventory(newRaw)
-			close(newerDone)
-		}()
-		waitFor(t, "newer Codex inventory queued", func() bool {
-			h.codexPendingMu.Lock()
-			defer h.codexPendingMu.Unlock()
-			return entry.gen >= 2
-		})
-		entry.mu.Unlock()
-		select {
-		case <-newerDone:
-		case <-time.After(2 * time.Second):
-			t.Fatal("newer Codex inventory did not finish")
-		}
-		h.nodeWorkers.Wait()
-		var got proto.CodexConfig
-		if ok, err := store.Setting(ctx, codexInventoryKey("box"), &got); err != nil || !ok || got.LegacyHome != "/new-home" {
-			t.Fatalf("stored Codex inventory = %+v (ok=%v err=%v), want /new-home", got, ok, err)
-		}
-	})
 }
 
 // Deferred assistant profile saves cannot overwrite a newer post-resume profile.

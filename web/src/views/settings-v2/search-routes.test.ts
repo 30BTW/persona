@@ -348,15 +348,28 @@ describe("Settings v2 search destinations", () => {
     });
     expect(gatedOnHealth.items.map((item) => item.anchor)).toContain(healthStarterRegionAnchor);
 
-    // In unified composer mode, status-bar and trailing-actions regions are folded into core/composer.actions.
-    const unifiedStatusSearch = searchV2Settings("core/composer.status-bar", false, false, false, null, true, {
-      limit: Infinity,
-      isEntryAvailable: () => true,
-      unifiedComposer: true,
-    });
-    expect(unifiedStatusSearch.items.map((item) => item.anchor)).not.toContain(
-      interfaceLayoutRegionAnchor("core/composer.status-bar"),
-    );
+    // In unified composer mode, status-bar and trailing-actions regions fold into core/composer.actions
+    // while preserving searchability for both technical IDs and localized source region names.
+    const unifiedActionsAnchor = interfaceLayoutRegionAnchor("core/composer.actions");
+    const statusBarRegion = WORKBENCH_REGIONS.find((r) => r.id === "core/composer.status-bar")!;
+    const trailingActionsRegion = WORKBENCH_REGIONS.find((r) => r.id === "core/composer.trailing-actions")!;
+
+    for (const query of [
+      "core/composer.status-bar",
+      "core/composer.trailing-actions",
+      t(statusBarRegion.titleKey),
+      t(trailingActionsRegion.titleKey),
+    ]) {
+      const hit = searchV2Settings(query, false, false, false, null, true, {
+        limit: Infinity,
+        isEntryAvailable: () => true,
+        unifiedComposer: true,
+      });
+      const anchors = hit.items.map((item) => item.anchor);
+      expect(anchors, query).toContain(unifiedActionsAnchor);
+      expect(anchors, query).not.toContain(interfaceLayoutRegionAnchor("core/composer.status-bar"));
+      expect(anchors, query).not.toContain(interfaceLayoutRegionAnchor("core/composer.trailing-actions"));
+    }
 
     const unifiedQuotaSearch = searchV2Settings("core/composer.status-quota", false, false, false, null, true, {
       limit: Infinity,

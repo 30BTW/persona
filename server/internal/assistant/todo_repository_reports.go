@@ -30,7 +30,7 @@ type todoRepositoryLinkDetailsStore interface {
 // knownTodoLinks are the links a to-do kept before repository associations, read offline, with the addresses they
 // were found as.
 func knownTodoLinks(todo Todo) (raws, urls []string) {
-	for _, raw := range append(append([]string{}, todo.PRs...), todo.PRURL) {
+	for _, raw := range append(slices.Clone(todo.PRs), todo.PRURL) {
 		if _, link, err := repository.ParseTaskLink(raw); err == nil {
 			raws, urls = append(raws, raw), append(urls, link.CanonicalURL)
 		}
@@ -503,14 +503,16 @@ func (s *Service) importOwnedTaskRepositoryLinkDetails(ctx context.Context, todo
 	if len(proof) == 0 || len(inputs) == 0 {
 		return nil, nil
 	}
-	// A provider may canonicalize an alias. Recheck its original authorized address,
-	// not the resulting metadata; the transaction stores only this resolver's inputs.
-	checked, err := s.ownedTaskRepositoryLinkInputs(ctx, todo, machine, session, proof, reportedPR, reportText, reportAt)
-	if err != nil || len(checked) != len(proof) {
-		return nil, err
+	if ctx.Value(deferredReportSaveKey{}) != nil {
+		// Deferred provider resolutions run off the caller's turn and must recheck ownership.
+		checked, err := s.ownedTaskRepositoryLinkInputs(ctx, todo, machine, session, proof, reportedPR, reportText, reportAt)
+		if err != nil || len(checked) != len(proof) {
+			return nil, err
+		}
 	}
 	var set repository.TaskSet
 	var changed bool
+	var err error
 	if slices.ContainsFunc(inputs, func(in repository.LinkInput) bool { return in.Resolved != nil }) {
 		st, ok := s.store().(todoRepositoryLinkDetailsStore)
 		if !ok {
@@ -572,15 +574,12 @@ func (s *Service) importTaskRepositoryArtifacts(ctx context.Context, e db.Sessio
 		return err
 	}
 	todo, ok := s.todos.activeTodo([2]string{e.MachineID, e.SessionID})
-	if !ok {
+	if linked := todobook.TaskRepositoryAgentLinkedAt(todo, e.MachineID, e.SessionID); !ok || linked.IsZero() || e.TurnAt.Before(linked) {
 		return nil
 	}
-	for _, agent := range todo.Agents {
-		if agent.MachineID == e.MachineID && agent.SessionID == e.SessionID &&
-			agent.ReleasedAt == nil && agent.DismissedAt == nil && !e.TurnAt.Before(agent.LinkedAt) {
-			_, err := s.importOwnedTaskRepositoryLinks(ctx, todo, e.MachineID, e.SessionID, urls, "", "", e.TurnAt, nil)
+	return s.reportedLinks.artifacts.ImportArtifactURLs(ctx, s.store(), todo.ID, e.MachineID, e.SessionID, e.TurnAt, urls,
+		func(ctx context.Context, pending []string) error {
+			_, err := s.importOwnedTaskRepositoryLinks(ctx, todo, e.MachineID, e.SessionID, pending, "", "", e.TurnAt, nil)
 			return err
-		}
-	}
-	return nil
+		})
 }

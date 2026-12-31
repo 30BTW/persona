@@ -223,7 +223,15 @@ export class HubSwitcher {
   constructor(private readonly deps: HubSwitchDeps) {}
 
   switchHub(rawUrl: string, options?: DesktopSwitchHubOptions): Promise<DesktopSwitchHubResult> {
-    const result = this.tail.catch(() => {}).then(() => this.run(rawUrl, options));
+    return this.enqueue(() => this.run(rawUrl, options));
+  }
+
+  openVerified(resolve: () => Promise<HubConnection>, initialURL: string): Promise<DesktopSwitchHubResult> {
+    return this.enqueue(async () => this.replace(this.deps.current(), resolve, () => initialURL));
+  }
+
+  private enqueue(run: () => Promise<DesktopSwitchHubResult>): Promise<DesktopSwitchHubResult> {
+    const result = this.tail.catch(() => {}).then(run);
     this.tail = result;
     return result;
   }
@@ -236,6 +244,18 @@ export class HubSwitcher {
     try { target = parseHubSwitch(rawUrl, previous?.hub); }
     catch { return { ok: false, error: d.error("invalid") }; }
     if (target.same) return { ok: true };
+    // Rebase the sanitized fragment when a saved route picks a member rather than its primary address.
+    return this.replace(previous, () => d.resolve(target.hub),
+      next => target.initialURL ? next.hub.url.href + new URL(target.initialURL).hash : undefined, options);
+  }
+
+  private async replace(
+    previous: HubConnection | undefined,
+    resolve: () => Promise<HubConnection>,
+    initialURLFor: (next: HubConnection) => string | undefined,
+    options?: DesktopSwitchHubOptions,
+  ): Promise<DesktopSwitchHubResult> {
+    const d = this.deps;
     if (!previous || !d.available()) return { ok: false, error: d.error("unavailable") };
     if (!d.confirm()) return { ok: false, cancelled: true };
     d.active(true);
@@ -243,10 +263,9 @@ export class HubSwitcher {
     let persisted = false;
     let next: HubConnection | undefined;
     try {
-      next = await d.resolve(target.hub);
+      next = await resolve();
       if (!d.available()) return { ok: false, error: d.error("unavailable") };
-      // Rebase the sanitized fragment when a saved route picks a member rather than its primary address.
-      const initialURL = target.initialURL ? next.hub.url.href + new URL(target.initialURL).hash : undefined;
+      const initialURL = initialURLFor(next);
       replaced = true;
       await d.open(next, initialURL, options);
       if (!d.available()) {

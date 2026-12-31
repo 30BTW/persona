@@ -435,7 +435,7 @@ func (d *lateDriver) apply(step lateStep) {
 			r.phase = latePhaseSucceeded
 		}
 	case "restart":
-		d.c = NewWithFeatures(d.host, nil, nil, d.host.PushRoutine)
+		d.c = NewWithFeatures(d.host, nil, nil, d.host.PushRoutine, WithTestPorts())
 		d.attach()
 		for _, run := range m.runs {
 			run.draft = nil

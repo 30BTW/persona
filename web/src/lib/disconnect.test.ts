@@ -301,3 +301,38 @@ describe("signing out without the revoke", () => {
     expect(location.href).toBe("/");
   });
 });
+
+describe("signing out in the desktop app", () => {
+  it("asks the app to forget the shared sign-in and still signs out when that fails", async () => {
+    for (const forgetHubSignIn of [vi.fn(async () => {}), vi.fn(async () => { throw new Error("gone"); }), vi.fn(() => { throw new Error("gone"); })]) {
+      location.href = "/settings";
+      storeCredentials("jd_browser", "dev_browser");
+      vi.stubGlobal("window", { personaDesktop: { forgetHubSignIn } });
+      signOutHere();
+      expect(forgetHubSignIn).toHaveBeenCalledExactlyOnceWith();
+      expect(storedCredentials().token).toBe("");
+      await vi.waitFor(() => expect(location.href).toBe("/"));
+    }
+  });
+
+  it("leaves the page only after the app forgot the sign-in, and never waits for long", async () => {
+    vi.useFakeTimers();
+    try {
+      let forgotten = () => {};
+      vi.stubGlobal("window", { personaDesktop: { forgetHubSignIn: () => new Promise<void>((resolve) => { forgotten = resolve; }) } });
+      location.href = "/settings";
+      signOutHere();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(location.href).toBe("/settings");
+      forgotten();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(location.href).toBe("/");
+      location.href = "/settings";
+      signOutHere();
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(location.href).toBe("/");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

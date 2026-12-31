@@ -2,7 +2,6 @@
   "search_empty": "Nothing in the knowledge base matches “{query}”.",
   "search_empty_no_query": "The knowledge base has no matching content.",
   "search_incomplete_empty": "The search stopped before every source was checked, so this does not mean the knowledge base has no matches. Retry with a narrower query or a kind filter.",
-  "search_partial": "[partial] The search stopped before every source was checked. The matches already found are shown; missing results are possible. Retry with a narrower query or a kind filter.",
   "search_queue_timeout": "The search did not start before its wait budget elapsed. Retry shortly or narrow the query.",
   "list_empty": "The knowledge base is empty so far.",
   "domain_uncategorized": "Uncategorized",

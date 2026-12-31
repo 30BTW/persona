@@ -2738,18 +2738,24 @@ func isParticipantLifecycleActivity(ev feishu.MeetingActivityEvent) bool {
 
 // publishEmptyParticipantActivity forwards an empty-text participant lifecycle
 // event to role subscribers without turning it into transcript content or a
-// live-activity signal. Self-authored events remain suppressed.
+// live-activity signal. Self-authored events remain suppressed and push retries
+// or poll fallbacks reusing the same event ID fan out only once.
 func (m *Manager) publishEmptyParticipantActivity(sess *activeSession, ev feishu.MeetingActivityEvent) {
 	if sess == nil {
 		return
 	}
+	now := m.now()
 	sess.mu.Lock()
 	if sess.finalized || sess.detached {
 		sess.mu.Unlock()
 		return
 	}
-	if sess.isSelfEchoLocked(ev, "", m.now()) {
+	if sess.isSelfEchoLocked(ev, "", now) {
 		sess.egressEchoSuppressed.Add(1)
+		sess.mu.Unlock()
+		return
+	}
+	if sess.isDuplicateParticipantLifecycleLocked(ev, now) {
 		sess.mu.Unlock()
 		return
 	}
@@ -2999,6 +3005,19 @@ func (m *Manager) persistActivityLocked(
 }
 
 func (sess *activeSession) isDuplicateLocked(ev feishu.MeetingActivityEvent, text string, now time.Time) bool {
+	return sess.isDuplicateWithFingerprintLocked(ev, activityFingerprint(ev.SpeakerName, text, ev.IsChat), now)
+}
+
+// isDuplicateParticipantLifecycleLocked deduplicates empty-text participant
+// lifecycle events by event ID and by a lifecycle-specific fingerprint that
+// includes the activity type and participant identity. Content fingerprints
+// carry only speaker, text and chat state, which would conflate distinct
+// participant actions or attendees.
+func (sess *activeSession) isDuplicateParticipantLifecycleLocked(ev feishu.MeetingActivityEvent, now time.Time) bool {
+	return sess.isDuplicateWithFingerprintLocked(ev, participantLifecycleFingerprint(ev), now)
+}
+
+func (sess *activeSession) isDuplicateWithFingerprintLocked(ev feishu.MeetingActivityEvent, fp string, now time.Time) bool {
 	if len(sess.seenEventIDs) > maxDedupEntries {
 		cutoff := now.Add(-dedupRetentionWindow)
 		for k, t := range sess.seenEventIDs {
@@ -3023,7 +3042,6 @@ func (sess *activeSession) isDuplicateLocked(ev feishu.MeetingActivityEvent, tex
 		}
 	}
 
-	fp := activityFingerprint(ev.SpeakerName, text, ev.IsChat)
 	if prev, ok := sess.seenFingerprints[fp]; ok && now.Sub(prev.at) <= dedupFingerprintWindow {
 		// Deduplicate when event_id is missing on either side or when push and poll report the same activity.
 		if eventID == "" || !prev.hadEventID || (ev.Source != "" && prev.source != "" && ev.Source != prev.source) {
@@ -3445,14 +3463,22 @@ func (m *Manager) finalizeWithReason(sess *activeSession, reason string) {
 		rec.LinesCount = len(lines)
 	}
 
+	// Persist an authoritative role summary that was already sent before the
+	// terminal transition even when there are no transcript lines or no Hub
+	// client available for automatic summary generation.
+	sentRoleSummary := ""
+	if sess.arbiter != nil {
+		sentRoleSummary = sess.arbiter.sentAuthoritativeSummaryText()
+		if sentRoleSummary != "" {
+			rec.Summary = sentRoleSummary
+		}
+	}
+
 	if len(lines) > 0 && m.hub != nil && m.hub.Ready() {
 		// SingleAuthoritativeFinalization: at most one summary per meeting.
 		// A role summary already sent pre-terminal owns the single slot; an
 		// unsent queued summary was canceled by beginTerminal above and frees it.
-		if sess.arbiter != nil && !sess.arbiter.claimAuthoritativeSummary() {
-			if roleSummary := sess.arbiter.sentAuthoritativeSummaryText(); roleSummary != "" {
-				rec.Summary = roleSummary
-			}
+		if sentRoleSummary != "" || (sess.arbiter != nil && !sess.arbiter.claimAuthoritativeSummary()) {
 			m.logf("feishu-bots [%s]: meeting %s final summary skipped (summary already sent or claimed)", sess.bot.ID, rec.MeetingID)
 		} else {
 			sum, err := m.generateAndDeliverSummary(rec, sess.bot, sess.client, lines, participants, botOpenID)
@@ -3868,6 +3894,18 @@ func lastRune(s string) rune {
 
 func activityFingerprint(speaker, text string, isChat bool) string {
 	return normalizeWakeText(speaker) + "|" + normalizeWakeText(text) + "|" + fmt.Sprint(isChat)
+}
+
+// participantLifecycleFingerprint scopes deduplication to the specific
+// participant lifecycle action and attendee. It prefers the stable open ID and
+// falls back to the normalized speaker name when the open ID is absent.
+func participantLifecycleFingerprint(ev feishu.MeetingActivityEvent) string {
+	participant := strings.ToLower(strings.TrimSpace(ev.SpeakerOpenID))
+	if participant == "" {
+		participant = normalizeWakeText(ev.SpeakerName)
+	}
+	activity := strings.ToLower(strings.TrimSpace(ev.ActivityType))
+	return "participant-lifecycle|" + activity + "|" + participant
 }
 
 func formatTranscriptLines(entries []transcriptEntry) []string {

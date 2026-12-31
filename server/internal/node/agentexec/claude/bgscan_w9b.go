@@ -19,7 +19,7 @@ const bgTmuxEnv = "TMUX"
 
 // bgDesktopEntrypoint reports a Claude Code desktop-app launcher entrypoint.
 func bgDesktopEntrypoint(entrypoint string) bool {
-	return strings.HasPrefix(entrypoint, "claude-desktop")
+	return IsDesktopEntrypoint(entrypoint)
 }
 
 // bgSettingsArg is the last --settings in args, "" for none: Claude Code keeps

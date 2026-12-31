@@ -6742,7 +6742,7 @@ once on connection, again on rule changes, followed by another session-list fetc
   This field is its only switch: contribution lists show `via: "config"`, `can_disable: false`, and switching individually returns 409. Without `when`, rules follow the extension switch and can also be turned off individually in the contribution list. Disable or uninstall the extension and its rules disappear.
 - **Never removed**: assistant sessions, reserved sessions (main chat), forked sessions and Agents in hosts (herdr panes, runtime). Rules inspect only transcripts / rollouts found on disk.
 - **Cost**: the node reads each file's beginning (at most 512 KB, stopping after the first message), caching results per file; Claude sessions are filtered before the "latest 80" cutoff, so platform sessions do not crowd out your own.
-- Code: `server/internal/extension/agentfilters.go` (extension point and validation), `server/internal/extmgr/agent_filters.go` (distribution), `server/internal/node/agentfilters.go` (marker reading and filtering), `server/internal/proto/agentfilters.go` (rules and matching).
+- Code: `server/internal/extension/agentfilters.go` (extension point and validation), `server/internal/extmgr/agent_filters.go` (distribution), `server/internal/node/transcriptindex/marks.go` (marker reading and caching), `server/internal/node/resident/sessionlist/filters.go` (`Book.Filtered`, filtering), `server/internal/proto/agentfilters.go` (rules and matching).
 
 ## In-App tunnels
 

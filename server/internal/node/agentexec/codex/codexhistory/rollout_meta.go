@@ -31,6 +31,7 @@ var RolloutIDPattern = lazyre.New(rolloutIDPatternSource)
 type Meta struct {
 	threadID   string
 	cwd        string
+	startedAt  time.Time // session_meta.timestamp (or payload.timestamp), zero when absent/unparseable
 	sub        bool      // a subagent: thread_source "subagent", or a source of {"subagent": …}
 	root       string    // the conversation a subagent belongs to
 	forkedFrom string    // non-subagent parent thread id from session_meta.payload.forked_from_id
@@ -41,6 +42,9 @@ type Meta struct {
 
 // Cwd reports the working directory the header names.
 func (m Meta) Cwd() string { return m.cwd }
+
+// StartedAt reports the thread creation timestamp from session_meta, or zero when absent.
+func (m Meta) StartedAt() time.Time { return m.startedAt }
 
 // ThreadID reports the authoritative header thread id, "" when absent.
 func (m Meta) ThreadID() string { return m.threadID }
@@ -69,6 +73,7 @@ func (m Meta) Fresh(size int64, mtime time.Time) bool {
 // rule returns the field-free Meta value instead.
 type header struct {
 	ID           string          `json:"id"`
+	Timestamp    string          `json:"timestamp"`
 	Cwd          string          `json:"cwd"`
 	SessionID    string          `json:"session_id"`
 	ParentThread string          `json:"parent_thread_id"`
@@ -83,14 +88,24 @@ type header struct {
 // complete line at EOF without a trailing newline is whole too.
 func ParseSessionMeta(line []byte, whole bool) (Meta, bool) {
 	var envelope struct {
-		Type    string `json:"type"`
-		Payload header `json:"payload"`
+		Timestamp string `json:"timestamp"`
+		Type      string `json:"type"`
+		Payload   header `json:"payload"`
 	}
 	if json.Unmarshal(line, &envelope) != nil || envelope.Type != "session_meta" {
 		return Meta{}, false
 	}
 	p := envelope.Payload
 	m := Meta{cwd: localpath.StripWinExtendedPath(p.Cwd), valid: whole}
+	for _, ts := range []string{envelope.Timestamp, p.Timestamp} {
+		if ts == "" {
+			continue
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+			m.startedAt = parsed
+			break
+		}
+	}
 	if codexrewrite.IsUUID(p.ID) {
 		m.threadID = p.ID
 	}

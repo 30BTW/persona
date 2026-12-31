@@ -69,7 +69,7 @@ func newScriptScheduleHarness(t *testing.T, machine string) (*Component, *script
 	}
 	c := NewWithFeatures(h, nil, nil, func(context.Context, string, assistantwire.Notification, string, string, string, assistantwire.NotificationRunStatus, string, bool) error {
 		return nil
-	})
+	}, WithTestPorts())
 	c.sched.Loaded = true
 	c.SetScriptManagerID("mgr-test")
 	c.SetScriptNodeCapable(func(id string) bool { return id == machine })

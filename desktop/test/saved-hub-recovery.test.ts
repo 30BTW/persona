@@ -1,3 +1,4 @@
+import { toHubGroup } from "../src/hub-group.js";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,10 +8,12 @@ import { Worker } from "node:worker_threads";
 import { HubSwitcher, type HubConnection } from "../src/hub-switch.js";
 import { HubWindowLifecycle } from "../src/hub-window-lifecycle.js";
 import { DesktopIPCOwner } from "../src/ipc-owner.js";
+import type { HubGroup } from "../src/hub-group.js";
 import { hubPartition } from "../src/sessions.js";
 import { loadStrings } from "../src/strings.js";
 import { parseHubAddress, type HubAddress } from "../src/urls.js";
 import { seeded } from "./seeded.js";
+import { makeSelfSignedCert } from "./self-signed-cert.js";
 
 const source = (name: string) => readFile(join(import.meta.dirname, "..", "..", "src", name), "utf8");
 const locales = join(import.meta.dirname, "..", "..", "src", "locales");
@@ -146,7 +149,7 @@ test("offline recovery keeps a second-instance deep link for the successful retr
   const navigate = section(main, "function navigateFromDeepLink", "function secureHubWindow");
   assert.match(navigate, /if \(!hub \|\| !mainWindow \|\| mainWindow\.isDestroyed\(\)\) \{ pendingDeepLink = raw; void showSetup\(\); return; \}/);
   const ready = section(main, 'current.once("ready-to-show"', 'current.webContents.on("render-process-gone"');
-  assert.match(ready, /navigateFromDeepLink\(pendingDeepLink\)/, "the existing ready-to-show path must deliver the queued link after Retry");
+  assert.match(ready, /flushPendingDeepLink\(\)/, "the existing ready-to-show path must deliver the queued link after Retry");
 });
 
 test("a deep link during startup cannot open Setup with uninitialized shortcut preferences", async () => {
@@ -203,6 +206,19 @@ interface MainScenarioOptions {
   readonly healthMap?: Readonly<Record<string, MainScenarioHealthEntry>>;
   readonly switchHealthAfterStartup?: Readonly<Record<string, MainScenarioHealthEntry | null>>;
   readonly failInitialLoad?: boolean;
+  readonly report?: unknown;
+  readonly laterReport?: unknown;
+  readonly acceptQuestions?: boolean;
+  readonly certificate?: string;
+  readonly keyFromSettings?: boolean;
+  readonly linkedPartition?: string;
+  readonly targetURL?: string;
+  readonly mismatchURL?: string;
+  readonly firstPartition?: string;
+  readonly knownLink?: string;
+  readonly newLink?: string;
+  readonly links?: readonly string[];
+  readonly otherHub?: string;
 }
 
 interface MainScenarioResult {
@@ -226,12 +242,13 @@ interface MainScenarioResult {
   readonly secondConnectResult?: Record<string, unknown>;
   readonly switchResult?: Record<string, unknown>;
   readonly seededSteps?: number;
+  readonly groupSteps?: Record<string, unknown>;
 }
 
 const MAIN_HARNESS_SCRIPT = `
 import { EventEmitter } from "node:events";
 import { registerHooks } from "node:module";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
@@ -286,6 +303,8 @@ async function flushTurn() {
   for (let i = 0; i < 6; i++) await Promise.resolve();
 }
 
+const groupSteps = {};
+
 function activeAsyncOps() {
   return (
     state.inFlightStoreReads +
@@ -328,6 +347,7 @@ async function waitForQuiescence(label, timeoutMs = 4000) {
 }
 
 const state = {
+  clearedStorage: [], questions: [],
   quitCalls: 0,
   quitDuringSwitch: 0,
   activeSwitchCount: 0,
@@ -364,13 +384,14 @@ function makeSession(partition) {
   const ses = {
     partition: key,
     webRequest: {
-      onBeforeRequest() {},
+      onBeforeRequest(listener) { ses.requestFilter = listener; },
       onErrorOccurred() {},
     },
     setCertificateVerifyProc() {},
     setPermissionRequestHandler() {},
     setPermissionCheckHandler() {},
     setDisplayMediaRequestHandler() {},
+    async clearStorageData(options) { state.clearedStorage.push([key, options?.storages]); },
     async closeAllConnections() {
       state.inFlightSessionCloses++;
       noteActivity();
@@ -429,6 +450,7 @@ class FakeWebContents extends EventEmitter {
       }
       if (this._destroyed) throw new Error("ERR_ABORTED");
       this._url = url;
+      this.emit("did-navigate", {}, url);
       this.emit("did-finish-load");
     } finally {
       this._loading = false;
@@ -610,11 +632,12 @@ const electronStub = {
   net: { isOnline: () => true, fetch: async () => new Response("") },
   protocol: { registerSchemesAsPrivileged() {}, handle() {} },
   screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1440, height: 900 } }], getPrimaryDisplay: () => ({ id: 1 }) },
+  safeStorage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "keychain", encryptString: text => Buffer.from(text, "utf8").map(byte => byte ^ 0x5a), decryptString: sealed => Buffer.from(sealed.map(byte => byte ^ 0x5a)).toString("utf8") },
   shell: { openExternal: async () => {} },
   powerMonitor: Object.assign(new EventEmitter(), { getSystemIdleTime: () => 0 }),
   powerSaveBlocker: { start: () => 1, stop() {}, isStarted: () => false },
   Notification: Object.assign(class FakeNotification extends EventEmitter { show() {} close() {} }, { isSupported: () => true }),
-  dialog: { showMessageBoxSync: () => 1, showErrorBox(title, content) { state.startupErrors.push(title + ": " + content); } },
+  dialog: { showMessageBox: async (...args) => { state.questions.push(args.at(-1)); return { response: options?.acceptQuestions ? 0 : 1 }; }, showMessageBoxSync: () => 1, showErrorBox(title, content) { state.startupErrors.push(title + ": " + content); } },
   desktopCapturer: { getSources: async () => [] },
   clipboard: { writeText() {} },
   crashReporter: { start() {} },
@@ -641,6 +664,12 @@ const httpsStub = {
           req.emit("error", Object.assign(new Error("ERR_CONNECTION_REFUSED"), { code: "ERR_CONNECTION_REFUSED" }));
           return;
         }
+        const socket = Object.assign(new EventEmitter(), {
+          authorized: !options?.certificate,
+          getPeerCertificate: () => ({ raw: Buffer.from(options?.certificate ?? "", "base64") }),
+        });
+        req.emit("socket", socket);
+        socket.emit("secureConnect");
         const res = new EventEmitter();
         res.statusCode = entry.status ?? 200;
         res.destroy = () => {};
@@ -1453,7 +1482,7 @@ if (scenario === "switch-fail-restores-healthy-hub" || scenario === "switch-fail
   healthRequests.length = 0;
   connectResult = await invokeHubSet(setup, options.connectInput);
   connectHealthRequests = [...healthRequests];
-  await waitFor(() => liveSetups().length === 0, "settings closed after connect");
+  if (connectResult.ok) await waitFor(() => liveSetups().length === 0, "settings closed after connect");
   await waitForQuiescence("post-connect quiescence");
   if (options?.followUpInput) {
     const liveView = await waitFor(() => liveViews().find(v => v.getVisible()), "visible view before follow-up");
@@ -1463,6 +1492,198 @@ if (scenario === "switch-fail-restores-healthy-hub" || scenario === "switch-fail
     await waitFor(() => liveSetups().length === 0, "follow-up settings closed");
     await waitForQuiescence("post-follow-up quiescence");
   }
+}
+
+if (scenario === "group-sign-in") {
+  await import(mainUrl);
+  const first = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
+  const event = view => ({ sender: view.webContents, senderFrame: view.webContents.mainFrame });
+  const call = (view, channel, ...args) => view.webContents.ipc._handlers.get(channel)(event(view), ...args);
+  const groups = view => {
+    const asked = event(view);
+    view.webContents.ipc.emit("desktop:hub-groups", asked);
+    return asked.returnValue;
+  };
+  const saved = async () => JSON.parse(await readFile(join(userData, "desktop-state.json"), "utf8"));
+  const signIns = () => readFile(join(userData, "hub-sign-ins.json"), "utf8").catch(() => "");
+  const note = (name, value) => { groupSteps[name] = value; };
+
+  note("takeBeforeSignIn", await call(first, "desktop:hub-sign-in-take"));
+  first.webContents.ipc.emit("desktop:hub-session", event(first), options.report);
+  await waitFor(() => groups(first)[0]?.addresses.length > 1, "group update");
+  await waitForQuiescence("group saved");
+  note("groups", groups(first));
+  note("stateAfterReport", await saved());
+  note("stateText", JSON.stringify(groupSteps.stateAfterReport));
+  note("signInsText", await signIns());
+
+  openSettingsFromHub(first);
+  const setup = await waitFor(() => liveSetups()[0], "settings open");
+  const edit = change => state.ipcHandlers.get("desktop:connection-edit")({ sender: setup.webContents, senderFrame: setup.webContents.mainFrame }, change);
+  note("useMismatch", await edit({ action: "use", url: options.mismatchURL }));
+  note("use", await edit({ action: "use", url: options.targetURL }));
+  const second = await waitFor(() => liveViews().find(v => v.webContents.getURL() === options.targetURL), "target load");
+  note("targetURL", second.webContents.getURL());
+  note("foreignFrameTake", await second.webContents.ipc._handlers.get("desktop:hub-sign-in-take")({ sender: second.webContents, senderFrame: { ...second.webContents.mainFrame, url: "https://evil.example/", parent: {} } }));
+  note("take", await call(second, "desktop:hub-sign-in-take"));
+  note("takeAgain", await call(second, "desktop:hub-sign-in-take"));
+  second.webContents.emit("did-navigate", {}, options.targetURL);
+  note("takeAfterReload", await call(second, "desktop:hub-sign-in-take"));
+  note("groupsAfterUse", groups(second));
+
+  for (const partition of [options.firstPartition, options.linkedPartition]) {
+    await mkdir(join(userData, "Partitions", partition.replace("persist:", "")), { recursive: true });
+  }
+  second.webContents.emit("did-navigate", {}, options.targetURL);
+  await call(second, "desktop:hub-sign-in-forget");
+  note("takeAfterSignOut", await call(second, "desktop:hub-sign-in-take"));
+  second.webContents.emit("did-navigate", {}, options.targetURL);
+  note("takeAfterSignOutReload", await call(second, "desktop:hub-sign-in-take"));
+  note("signInsAfterSignOut", await signIns());
+  note("clearedStorage", state.clearedStorage);
+} else if (scenario === "opened-pairing-link") {
+  await import(mainUrl);
+  const first = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
+  app.emit("open-url", { preventDefault() {} }, options.knownLink);
+  await waitFor(() => liveViews().some(v => v.webContents.getURL().endsWith("#token=jp_known")), "known link sign-in");
+  await waitForQuiescence("known link settled");
+  groupSteps.knownSetupOpens = state.setupOpens;
+  groupSteps.knownURL = first.webContents.getURL();
+  app.emit("open-url", { preventDefault() {} }, options.newLink);
+  const setup = await waitFor(() => liveSetups()[0], "settings open for a new link");
+  await waitForQuiescence("new link settled");
+  const event = { sender: setup.webContents, senderFrame: setup.webContents.mainFrame };
+  groupSteps.loadedBeforeConfirm = [...state.loadCounts.keys()].filter(url => url.includes("jp_new"));
+  groupSteps.offered = await state.ipcHandlers.get("desktop:setup-pair-link-take")(event);
+  groupSteps.offeredAgain = await state.ipcHandlers.get("desktop:setup-pair-link-take")(event);
+  connectResult = await invokeHubSet(setup, groupSteps.offered);
+  await waitFor(() => liveSetups().length === 0, "settings closed after connect");
+  await waitForQuiescence("new link connected");
+  groupSteps.connectedURL = liveViews().find(v => v.getVisible())?.webContents.getURL();
+} else if (scenario === "cold-start-pairing-link") {
+  process.argv.push(options.newLink);
+  await import(mainUrl);
+  const setup = await waitFor(() => liveSetups()[0], "settings open for the starting link");
+  await waitForQuiescence("starting link settled");
+  groupSteps.offered = await state.ipcHandlers.get("desktop:setup-pair-link-take")({ sender: setup.webContents, senderFrame: setup.webContents.mainFrame });
+  groupSteps.loadedBeforeConfirm = [...state.loadCounts.keys()].filter(url => url.includes("jp_new"));
+  connectResult = await invokeHubSet(setup, groupSteps.offered);
+  await waitForQuiescence("starting link connected");
+} else if (scenario === "address-settings-offline") {
+  state.loadBehavior.set(HUB_A, async () => { if (!groupSteps.addresses) throw new Error("ERR_CONNECTION_REFUSED"); });
+  await import(mainUrl);
+  const setup = await waitFor(() => liveSetups()[0], "settings after a failed start");
+  await waitForQuiescence("failed start settled");
+  const event = { sender: setup.webContents, senderFrame: setup.webContents.mainFrame };
+  const edit = change => state.ipcHandlers.get("desktop:connection-edit")(event, change);
+  const saved = async () => JSON.parse(await readFile(join(userData, "desktop-state.json"), "utf8"));
+  groupSteps.links = [];
+  for (const url of options.links) groupSteps.links.push(await edit({ action: "add", url }));
+  groupSteps.addresses = (await saved()).hubRoute.addresses.map(entry => entry.url);
+  groupSteps.inUseBefore = (await state.ipcHandlers.get("desktop:connection-get")(event))?.inUse;
+  groupSteps.use = await edit({ action: "use", url: HUB_A });
+  await waitForQuiescence("connected again");
+  groupSteps.shown = liveViews().find(v => v.getVisible())?.webContents.getURL();
+} else if (scenario === "plain-address") {
+  await import(mainUrl);
+  const first = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
+  const event = view => ({ sender: view.webContents, senderFrame: view.webContents.mainFrame });
+  const saved = async () => JSON.parse(await readFile(join(userData, "desktop-state.json"), "utf8"));
+  const signIns = () => readFile(join(userData, "hub-sign-ins.json"), "utf8").catch(() => "");
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const savedHubId = async expected => {
+    for (let tries = 0; tries < 100 && (await saved()).hubRoute?.hubId !== expected; tries++) await pause(20);
+    return (await saved()).hubRoute?.hubId;
+  };
+  first.webContents.ipc.emit("desktop:hub-session", event(first), options.report);
+  await first.webContents.ipc._handlers.get("desktop:hub-sign-in-forget")(event(first));
+  await pause(150);
+  groupSteps.afterEarlySignOut = [await signIns(), (await saved()).hubRoute];
+  first.webContents.ipc.emit("desktop:hub-session", event(first), options.report);
+  groupSteps.hubId = await savedHubId(options.report.hubId);
+
+  activeHealthMap[HUB_A + "api/v1/health"] = { body: { ok: true, hub_id: options.laterReport.hubId } };
+  first.webContents.ipc.emit("desktop:hub-session", event(first), options.laterReport);
+  await pause(150);
+  groupSteps.hubIdAfterClaim = (await saved()).hubRoute?.hubId;
+  openSettingsFromHub(first);
+  const setup = await waitFor(() => liveSetups()[0], "settings open");
+  connectResult = await invokeHubSet(setup, HUB_A);
+  await waitFor(() => liveSetups().length === 0, "settings closed after connect");
+  await waitForQuiescence("connected again");
+  const second = liveViews().find(v => v.getVisible());
+  second.webContents.ipc.emit("desktop:hub-session", event(second), options.laterReport);
+  groupSteps.hubIdAfterConnect = await savedHubId(options.laterReport.hubId);
+
+  const blocks = url => {
+    let cancelled;
+    second.webContents.session.requestFilter?.({ url, resourceType: "xhr", webContentsId: second.webContents.id }, result => { cancelled = result.cancel; });
+    return Boolean(cancelled);
+  };
+  const otherPort = HUB_A.slice(0, -1) + ":8443/";
+  groupSteps.blockedBeforeKey = blocks(otherPort);
+  if (options.keyFromSettings) {
+    openSettingsFromHub(second);
+    groupSteps.paired = await invokeHubSet(await waitFor(() => liveSetups()[0], "settings open for the key"), options.links[0]);
+    await waitFor(() => liveSetups().length === 0, "settings closed after the key");
+  } else groupSteps.paired = await second.webContents.ipc._handlers.get("desktop:pair-hub")(event(second), options.links[0], {});
+  await waitForQuiescence("new key accepted");
+  groupSteps.blockedAfterKey = [blocks(otherPort), blocks(HUB_A)];
+  openSettingsFromHub(second);
+  const again = await waitFor(() => liveSetups()[0], "settings open again");
+  groupSteps.linked = await invokeHubSet(again, options.links[1]);
+  await waitFor(() => liveSetups().length === 0, "settings closed after the link");
+  liveViews().find(v => v.getVisible()).webContents.ipc.emit("desktop:hub-session", event(liveViews().find(v => v.getVisible())), { ...options.laterReport, hubName: "Renamed" });
+  for (let tries = 0; tries < 100 && (await saved()).hubRoute?.hubName !== "Renamed"; tries++) await pause(20);
+  groupSteps.savedAfterLink = (await saved()).hubRoute;
+} else if (scenario === "claimed-server") {
+  await import(mainUrl);
+  const first = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
+  const event = { sender: first.webContents, senderFrame: first.webContents.mainFrame };
+  const channel = options.links ? "desktop:pair-hub" : "desktop:switch-hub";
+  groupSteps.opened = await first.webContents.ipc._handlers.get(channel)(event, options.links?.[0] ?? options.otherHub, {});
+  await waitForQuiescence("other server opened");
+  const shown = liveViews().find(v => v.getVisible());
+  groupSteps.shown = shown.webContents.getURL().split("#")[0];
+  let blocked = false;
+  shown.webContents.session.requestFilter?.({ url: options.otherHub.slice(0, -1) + ":8443/", resourceType: "xhr", webContentsId: shown.webContents.id }, result => { blocked = Boolean(result.cancel); });
+  groupSteps.limitedToReportedKey = blocked;
+  const page = { sender: shown.webContents, senderFrame: shown.webContents.mainFrame };
+  const savedGroups = async () => Object.keys(JSON.parse(await readFile(join(userData, "desktop-state.json"), "utf8")).hubRoutes ?? {});
+  shown.webContents.ipc.emit("desktop:known-hubs", page, [{ url: options.otherHub }, { removed: HUB_A, at: Date.now() }]);
+  await waitForQuiescence("first server removed");
+  await new Promise(resolve => setTimeout(resolve, 50));
+  groupSteps.firstRemoved = !(await savedGroups()).includes(HUB_A);
+  shown.webContents.ipc.emit("desktop:known-hubs", page, [{ url: options.otherHub }]);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  groupSteps.staysRemoved = !(await savedGroups()).includes(HUB_A);
+} else if (scenario === "page-changes-groups") {
+  await import(mainUrl);
+  const first = await waitFor(() => liveViews().find(v => v.webContents.getURL() === HUB_A), "initial hub A load");
+  await waitForQuiescence("initial hub A startup");
+  const event = { sender: first.webContents, senderFrame: first.webContents.mainFrame };
+  const saved = async () => JSON.parse(await readFile(join(userData, "desktop-state.json"), "utf8"));
+  const before = await saved();
+  groupSteps.answers = [];
+  for (const link of options.links) groupSteps.answers.push(await first.webContents.ipc._handlers.get("desktop:pair-hub")(event, link, {}));
+  const asked = await waitFor(() => liveSetups()[0], "settings for a link that names another hub");
+  groupSteps.offered = await state.ipcHandlers.get("desktop:setup-pair-link-take")({ sender: asked.webContents, senderFrame: asked.webContents.mainFrame });
+  groupSteps.questions = state.questions.map(({ message, detail, cancelId, defaultId }) => ({ message, detail, cancelId, defaultId }));
+  groupSteps.unchanged = JSON.stringify((await saved()).hubRoutes) === JSON.stringify(before.hubRoutes);
+  first.webContents.ipc.emit("desktop:hub-session", event, options.report);
+  await waitForQuiescence("copied hub report");
+  groupSteps.routesAfterReport = (await saved()).hubRoutes;
+  groupSteps.currentAfterReport = (await saved()).hubRoute;
+  first.webContents.ipc.emit("desktop:known-hubs", event, [{ url: HUB_A }, { removed: options.otherHub, at: Date.now() }]);
+  await waitForQuiescence("other hub removed");
+  groupSteps.routesAfterRemove = Object.keys((await saved()).hubRoutes);
+  first.webContents.ipc.emit("desktop:known-hubs", event, [{ url: HUB_A }, { url: options.otherHub }]);
+  await waitForQuiescence("other hub restored");
+  groupSteps.routesAfterUndo = (await saved()).hubRoutes;
 }
 
 let savedHub;
@@ -1494,6 +1715,7 @@ parentPort.postMessage({
   secondConnectResult,
   switchResult,
   seededSteps,
+  groupSteps,
 });
 `;
 
@@ -2615,7 +2837,7 @@ test("same-primary token auto-sign-in preserves saved multi-address hubRoute and
   assert.equal(settingsResult.secondConnectResult?.ok, true, "follow-up plain retry must succeed using the preserved saved route");
   assert.ok(settingsResult.healthRequests.length > 0, "follow-up non-auto-sign-in retry must still run pickSavedRoute");
   assert.equal(settingsResult.savedHub, hubA);
-  assert.deepEqual(settingsResult.savedHubRoute, savedRoute, "same-primary token auto-sign-in must preserve saved hubRoute, alt, via, and hubId");
+  assert.deepEqual(settingsResult.savedHubRoute, toHubGroup(savedRoute), "same-primary token auto-sign-in must preserve saved hubRoute, alt, via, and hubId");
   assert.equal(settingsResult.liveViews.length, 1);
   assert.equal(settingsResult.liveViews[0]?.url, hubAAlt, "follow-up plain retry must route to alt using the preserved in-memory hubRoute");
 
@@ -2634,7 +2856,7 @@ test("same-primary token auto-sign-in preserves saved multi-address hubRoute and
   assert.equal(recoveryResult.connectResult?.ok, true, "offline recovery token auto-sign-in must succeed");
   assert.deepEqual(recoveryResult.connectHealthRequests, [], "offline recovery auto-sign-in must not invoke pickSavedRoute");
   assert.equal(recoveryResult.savedHub, hubA);
-  assert.deepEqual(recoveryResult.savedHubRoute, savedRoute, "offline recovery token auto-sign-in must preserve saved hubRoute and hubId");
+  assert.deepEqual(recoveryResult.savedHubRoute, toHubGroup(savedRoute), "offline recovery token auto-sign-in must preserve saved hubRoute and hubId");
   assert.equal(recoveryResult.liveViews.length, 1);
   assert.equal(recoveryResult.liveViews[0]?.url, `${hubA}#token=recover-signin`, "offline recovery auto-sign-in must load the primary token URL directly");
 });
@@ -2668,7 +2890,7 @@ test("same-primary single-candidate persona://pair auto-sign-in preserves saved 
   assert.equal(withMatchingHubId.connectResult?.ok, true);
   assert.deepEqual(withMatchingHubId.connectHealthRequests, [], "matching-hubId pair auto-sign-in must not invoke pickSavedRoute");
   assert.equal(withMatchingHubId.savedHub, hubA);
-  assert.deepEqual(withMatchingHubId.savedHubRoute, savedRoute, "matching hubId pair link must preserve saved hubRoute");
+  assert.deepEqual(withMatchingHubId.savedHubRoute, toHubGroup(savedRoute), "matching hubId pair link must preserve saved hubRoute");
   assert.equal(withMatchingHubId.liveViews[0]?.url, `${hubA}#token=pair-same-id`);
 
   const withoutHubId = await runMainScenario(
@@ -2684,7 +2906,7 @@ test("same-primary single-candidate persona://pair auto-sign-in preserves saved 
   assert.equal(withoutHubId.connectResult?.ok, true);
   assert.deepEqual(withoutHubId.connectHealthRequests, [], "omitted-hubId pair auto-sign-in must not invoke pickSavedRoute");
   assert.equal(withoutHubId.savedHub, hubA);
-  assert.deepEqual(withoutHubId.savedHubRoute, savedRoute, "pair link without hubId must preserve saved hubRoute");
+  assert.deepEqual(withoutHubId.savedHubRoute, toHubGroup(savedRoute), "pair link without hubId must preserve saved hubRoute");
   assert.equal(withoutHubId.liveViews[0]?.url, `${hubA}#token=pair-no-id`);
 });
 
@@ -2709,7 +2931,6 @@ test("auto-sign-in with conflicting hubId, unpinned saved route plus explicit hu
     [`${relayA}api/v1/health`]: { body: { ok: true, center: { hub_id: "hub-alpha-id" } } },
   };
 
-  // 1. Same primary + conflicting hubId must clear the stale saved route.
   const conflictingHubId = await runMainScenario(
     "autosignin-saved-route",
     { hub: hubA, hubRoute: savedRoute },
@@ -2719,11 +2940,24 @@ test("auto-sign-in with conflicting hubId, unpinned saved route plus explicit hu
       healthMap,
     },
   );
-  assert.equal(conflictingHubId.connectResult?.ok, true);
-  assert.equal(conflictingHubId.savedHub, hubA);
-  assert.equal(conflictingHubId.savedHubRoute, undefined, "conflicting hubId must never reuse the old saved hubRoute");
+  assert.equal(conflictingHubId.connectResult?.ok, false, "a link for another hub must not connect to the hub that answers");
+  assert.equal(conflictingHubId.connectResult?.error, "This hub does not match the pairing link.");
+  assert.deepEqual(conflictingHubId.savedHubRoute, savedRoute, "a rejected link must leave the saved route unchanged");
 
-  // 2. Same primary + saved route without hubId + explicit hubId in pair link must not reuse the unpinned route.
+  const replacedHub = await runMainScenario(
+    "autosignin-saved-route",
+    { hub: hubA, hubRoute: savedRoute },
+    undefined,
+    {
+      connectInput: `persona://pair?url=${encodeURIComponent(hubA)}&token=pair-other-id&hub=hub-beta-id`,
+      healthMap,
+      switchHealthAfterStartup: { [`${hubA}api/v1/health`]: { body: { ok: true, hub_id: "hub-beta-id" } } },
+    },
+  );
+  assert.equal(replacedHub.connectResult?.ok, true);
+  assert.equal(replacedHub.savedHub, hubA);
+  assert.deepEqual(replacedHub.savedHubRoute, toHubGroup({ primary: hubA, hubId: "hub-beta-id" }), "another hub at the same address must not inherit the old routes");
+
   const unpinnedMismatch = await runMainScenario(
     "autosignin-saved-route",
     { hub: hubA, hubRoute: unpinnedSavedRoute },
@@ -2733,11 +2967,9 @@ test("auto-sign-in with conflicting hubId, unpinned saved route plus explicit hu
       healthMap,
     },
   );
-  assert.equal(unpinnedMismatch.connectResult?.ok, true);
-  assert.equal(unpinnedMismatch.savedHub, hubA);
-  assert.equal(unpinnedMismatch.savedHubRoute, undefined, "explicit hubId must not reuse an unpinned saved hubRoute");
+  assert.equal(unpinnedMismatch.connectResult?.ok, false);
+  assert.deepEqual(unpinnedMismatch.savedHubRoute, unpinnedSavedRoute, "a rejected link must not add its hub identifier to the saved route");
 
-  // 3. Different primary with #token=... must never carry over hub A's saved route.
   const differentPrimaryToken = await runMainScenario(
     "autosignin-saved-route",
     { hub: hubA, hubRoute: savedRoute },
@@ -2751,17 +2983,204 @@ test("auto-sign-in with conflicting hubId, unpinned saved route plus explicit hu
   assert.equal(differentPrimaryToken.savedHub, hubB);
   assert.equal(differentPrimaryToken.savedHubRoute, undefined, "different primary token link must never reuse hub A's saved hubRoute");
 
-  // 4. Different primary with persona://pair carrying the same hubId must still never reuse hub A's saved route.
   const differentPrimarySameHubId = await runMainScenario(
     "autosignin-saved-route",
     { hub: hubA, hubRoute: savedRoute },
     undefined,
     {
       connectInput: `persona://pair?url=${encodeURIComponent(hubB)}&token=other-primary-same-id&hub=hub-alpha-id`,
-      healthMap,
+      healthMap: { ...healthMap, [`${hubB}api/v1/health`]: { body: { ok: true, hub_id: "hub-alpha-id" } } },
     },
   );
   assert.equal(differentPrimarySameHubId.connectResult?.ok, true);
   assert.equal(differentPrimarySameHubId.savedHub, hubB);
-  assert.equal(differentPrimarySameHubId.savedHubRoute, undefined, "different primary must never reuse the old hubRoute even when hubId matches");
+  assert.deepEqual(
+    differentPrimarySameHubId.savedHubRoute,
+    toHubGroup({ primary: hubB, hubId: "hub-alpha-id" }),
+    "a matching hub identifier alone must not join two saved groups",
+  );
+});
+
+test("a signed-in hub shares its sign-in with its other addresses through one-time handoffs until sign-out", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const spare = "https://spare-a.example.test/";
+  const replaced = "https://replaced.example.test/";
+  const token = `jd_${"c3".repeat(24)}`;
+  const answers = (hubId: string): MainScenarioHealthEntry => ({ body: { ok: true, hub_id: hubId } });
+  const firstPartition = hubPartition(parseHubAddress(hubA));
+  const linked = "https://linked.example.test/";
+  const linkedRoute = { primary: linked, hubId: "linked-id", addresses: [{ url: linked, source: "paired", enabled: true }, { url: hubA, source: "mesh", enabled: true, member: true }] };
+  const { groupSteps: steps } = await runMainScenario("group-sign-in", { hub: hubA, hubRoutes: { [linked]: linkedRoute } }, undefined, {
+    healthMap: { [`${hubA}api/v1/health`]: answers("hub-a-id"), [`${spare}api/v1/health`]: answers("hub-a-id"), [`${replaced}api/v1/health`]: answers("other-id") },
+    report: { hubId: "hub-a-id", hubName: "Home", endpoints: [hubA, spare, replaced], mesh: [{ hubId: "linked-id", online: true, endpoints: [linked] }], deviceToken: token },
+    targetURL: spare,
+    mismatchURL: replaced,
+    firstPartition,
+    linkedPartition: hubPartition(parseHubAddress(linked)),
+  });
+  assert.ok(steps);
+  assert.equal(steps.takeBeforeSignIn, undefined);
+  const saved = steps.stateAfterReport as { hub: string; hubRoute: SavedRouteSnapshot & { addresses: { url: string; source: string }[] } };
+  assert.equal(saved.hub, hubA);
+  assert.equal(saved.hubRoute.hubId, "hub-a-id");
+  assert.deepEqual(saved.hubRoute.addresses.map(entry => [entry.url, entry.source]), [[hubA, "paired"], [spare, "mesh"], [replaced, "mesh"], [linked, "mesh"]]);
+  assert.deepEqual(saved.hubRoute.alt, [spare, replaced]);
+  assert.ok(!String(steps.stateText).includes("jd_"), "desktop state must never contain a device token");
+  assert.ok(String(steps.signInsText).includes("hub-a-id") && !String(steps.signInsText).includes("jd_"));
+  const [group] = steps.groups as { current: boolean; activeUrl: string; hubName: string }[];
+  assert.deepEqual([group?.current, group?.activeUrl, group?.hubName], [true, hubA, "Home"]);
+
+  assert.deepEqual(steps.useMismatch, { ok: false, error: "different_hub" });
+  assert.deepEqual(steps.use, { ok: true });
+  assert.equal(steps.targetURL, spare, "the address must load without a token in its URL");
+  assert.equal(steps.foreignFrameTake, undefined);
+  assert.equal(steps.take, token);
+  assert.equal(steps.takeAgain, undefined);
+  assert.equal(steps.takeAfterReload, token);
+  assert.equal((steps.groupsAfterUse as { activeUrl: string }[])[0]?.activeUrl, spare);
+
+  assert.equal(steps.takeAfterSignOut, undefined);
+  assert.equal(steps.takeAfterSignOutReload, undefined);
+  assert.equal(steps.signInsAfterSignOut, "");
+  assert.deepEqual(steps.clearedStorage, [[firstPartition, ["cookies", "localstorage", "indexdb"]]]);
+});
+
+test("a pairing link that starts the app reaches Local Settings and keeps the hub's next key", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const hubB = "https://hub-b.example.test:18662/";
+  const [pin, next] = ["A".repeat(43), "B".repeat(43)];
+  const newLink = `persona://pair?url=${encodeURIComponent(hubB)}&tls=18662&fp=${pin}&fp_next=${next}&token=jp_new`;
+  const { groupSteps: steps, connectResult, savedHubRoute } = await runMainScenario("cold-start-pairing-link", { hub: hubA, hubRoute: { primary: hubA, hubId: "hub-a-id" } }, undefined, {
+    healthMap: { [`${hubA}api/v1/health`]: { body: { ok: true, hub_id: "hub-a-id" } } }, newLink,
+  });
+  assert.equal(steps?.offered, newLink);
+  assert.deepEqual(steps?.loadedBeforeConfirm, []);
+  assert.equal(connectResult?.ok, true);
+  assert.deepEqual((savedHubRoute as HubGroup | undefined)?.addresses, [{ url: hubB, source: "paired", enabled: true, pin, pinNext: next }]);
+});
+
+test("while the hub is unreachable, address settings check pairing links and can connect to the saved address again", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const spare = "https://spare-a.example.test/";
+  const answers = (hubId: string): MainScenarioHealthEntry => ({ body: { ok: true, hub_id: hubId } });
+  const link = (url: string, hub = "") => `persona://pair?url=${encodeURIComponent(url)}&token=jp_add${hub && `&hub=${hub}`}`;
+  const { groupSteps: steps } = await runMainScenario("address-settings-offline", { hub: hubA, hubRoute: { primary: hubA, hubId: "hub-a-id", addresses: [{ url: hubA, source: "paired", enabled: true }] } }, undefined, {
+    healthMap: {
+      [`${hubA}api/v1/health`]: answers("hub-a-id"), [`${spare}api/v1/health`]: answers("hub-a-id"),
+      ["https://stranger.example.test/api/v1/health"]: answers("other-id"),
+    },
+    links: [link("https://stranger.example.test/", "hub-a-id"), link("https://silent.example.test/", "hub-a-id"), link(spare, "hub-b-id"), link(spare), link(spare, "hub-a-id")],
+  });
+  assert.ok(steps);
+  assert.deepEqual(steps.links, [
+    { ok: false, error: "different_hub" }, { ok: false, error: "unreachable" }, { ok: false, error: "different_hub" }, { ok: false, error: "different_hub" }, { ok: true },
+  ]);
+  assert.deepEqual(steps.addresses, [hubA, spare]);
+  assert.equal(steps.inUseBefore, undefined);
+  assert.deepEqual(steps.use, { ok: true });
+  assert.equal(steps.shown, hubA);
+});
+
+test("a hub that reports another server's address and key affects neither opening nor pairing that server", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const claimed = "https://claimed.example.test/";
+  const answers = (id: string) => ({ body: { ok: true, hub_id: id } });
+  for (const member of [true, false]) {
+    for (const links of [undefined, [`persona://pair?url=${encodeURIComponent(claimed)}&hub=claimed-id&token=jp_new`]]) {
+      const addresses = [{ url: hubA, source: "paired", enabled: true }, { url: claimed, source: "mesh", enabled: true, member, pin: "C".repeat(43) }];
+      const { groupSteps: steps } = await runMainScenario("claimed-server", { hub: hubA, hubRoute: { primary: hubA, hubId: "hub-a-id", addresses } }, undefined, {
+        healthMap: { [`${hubA}api/v1/health`]: answers("hub-a-id"), [`${claimed}api/v1/health`]: answers("claimed-id") },
+        otherHub: claimed,
+        ...(links ? { links } : {}),
+      });
+      assert.deepEqual(steps, { opened: { ok: true }, shown: claimed, limitedToReportedKey: false, firstRemoved: true, staysRemoved: true });
+    }
+  }
+});
+
+test("a page cannot change a saved group without the user's answer or take over another hub's group", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const hubB = "https://hub-b.example.test:18662/";
+  const pin = "A".repeat(43);
+  const copiedPin = "C".repeat(43);
+  const saved = { primary: hubB, hubId: "hub-b-id", addresses: [{ url: hubB, source: "paired", enabled: true, pin }, { url: "https://spare-b.example.test/", source: "manual", enabled: true }] };
+  const link = (url: string, hub: string, extra = "") => `persona://pair?url=${encodeURIComponent(url)}&hub=${hub}&token=jp_page${extra}`;
+  const links = [
+    link(hubA, "hub-a-id", `&alt=${encodeURIComponent("https://stranger.example.test/")}`),
+    link(hubB, "hub-b-id", `&tls=18662&fp=${copiedPin}`),
+    link(hubB, "hub-b-id", `&tls=18662&fp=${pin}&fp_next=${copiedPin}`),
+    link(hubA, "hub-b-id"),
+  ];
+  const { groupSteps: steps } = await runMainScenario("page-changes-groups", { hub: hubA, hubRoute: { primary: hubA, hubId: "hub-a-id", addresses: [{ url: hubA, source: "paired", enabled: true }] }, hubRoutes: { [hubB]: saved } }, undefined, {
+    healthMap: { [`${hubA}api/v1/health`]: { body: { ok: true, hub_id: "hub-b-id" } } },
+    otherHub: hubB,
+    links,
+    report: { hubId: "hub-b-id", endpoints: [hubA, hubB], mesh: [], deviceToken: `jd_${"d4".repeat(24)}` },
+  });
+  assert.ok(steps);
+  assert.deepEqual(steps.answers, Array(4).fill({ ok: false, cancelled: true }));
+  assert.equal(steps.offered, links.at(-1));
+  const questions = steps.questions as { detail: string; cancelId: number; defaultId: number }[];
+  assert.deepEqual(questions.map(question => question.detail), ["stranger.example.test", "hub-b.example.test:18662 (new certificate)", "hub-b.example.test:18662 (new certificate)"]);
+  assert.ok(questions.every(question => question.cancelId === 1 && question.defaultId === 1));
+  assert.equal(steps.unchanged, true);
+  const routes = steps.routesAfterReport as Record<string, typeof saved>;
+  assert.deepEqual(routes[hubB]?.addresses, saved.addresses);
+  assert.equal(routes[hubA], undefined);
+  assert.equal((steps.currentAfterReport as typeof saved).hubId, "hub-a-id");
+  assert.ok(!(steps.routesAfterRemove as string[]).includes(hubB));
+  assert.deepEqual((steps.routesAfterUndo as Record<string, typeof saved>)[hubB]?.addresses, saved.addresses);
+});
+
+test("a plain address keeps its hub until the user connects again, and a new key limits the open window at once", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const { cert, pin } = makeSelfSignedCert();
+  for (const keyFromSettings of [false, true]) {
+    const { groupSteps: steps, connectResult } = await runMainScenario("plain-address", { hub: hubA }, undefined, {
+      healthMap: { [`${hubA}api/v1/health`]: { body: { ok: true, hub_id: "hub-a-id" } } },
+      report: { hubId: "hub-a-id", endpoints: [], mesh: [], deviceToken: `jd_${"d4".repeat(24)}` },
+      laterReport: { hubId: "hub-new-id", endpoints: [], mesh: [], deviceToken: `jd_${"e5".repeat(24)}` },
+      acceptQuestions: true,
+      keyFromSettings,
+      certificate: cert.replace(/-----[^-]+-----|\s/g, ""),
+      links: ["jp_key", `jp_alt&alt=${encodeURIComponent("https://spare.example.test/")}`]
+        .map(token => `persona://pair?url=${encodeURIComponent(hubA)}&hub=hub-new-id&tls=443&fp=${pin}&token=${token}`),
+    });
+    assert.ok(steps);
+    assert.deepEqual(steps.afterEarlySignOut, ["", undefined]);
+    assert.equal(steps.hubId, "hub-a-id");
+    assert.equal(steps.hubIdAfterClaim, "hub-a-id");
+    assert.equal(connectResult?.ok, true);
+    assert.equal(steps.hubIdAfterConnect, "hub-new-id");
+    assert.equal(steps.blockedBeforeKey, false);
+    assert.equal((steps.paired as { ok: boolean }).ok, true);
+    assert.deepEqual(steps.blockedAfterKey, [true, false]);
+    assert.equal((steps.linked as { ok: boolean }).ok, true);
+    const kept = steps.savedAfterLink as { hubName?: string; addresses: { url: string }[] };
+    assert.equal(kept.hubName, "Renamed");
+    assert.deepEqual(kept.addresses.map(entry => entry.url), [hubA, "https://spare.example.test/"]);
+  }
+});
+
+test("an opened pairing link signs in to its known hub directly and asks before connecting to a new one", async () => {
+  const hubA = "https://hub-a.example.test/";
+  const hubB = "https://hub-b.example.test/";
+  const result = await runMainScenario("opened-pairing-link", { hub: hubA, hubRoute: { primary: hubA, hubId: "hub-a-id" } }, undefined, {
+    healthMap: {
+      [`${hubA}api/v1/health`]: { body: { ok: true, hub_id: "hub-a-id" } },
+      [`${hubB}api/v1/health`]: { body: { ok: true, hub_id: "hub-b-id" } },
+    },
+    knownLink: `persona://pair?url=${encodeURIComponent(hubA)}&hub=hub-a-id&token=jp_known`,
+    newLink: `persona://pair?url=${encodeURIComponent(hubB)}&hub=hub-b-id&token=jp_new`,
+  });
+  const steps = result.groupSteps!;
+  assert.equal(steps.knownSetupOpens, 0);
+  assert.equal(steps.knownURL, `${hubA}#token=jp_known`);
+  assert.deepEqual(steps.loadedBeforeConfirm, [], "a new hub must wait for the user to press Connect");
+  assert.match(String(steps.offered), /jp_new/);
+  assert.equal(steps.offeredAgain, undefined);
+  assert.equal(result.connectResult?.ok, true);
+  assert.equal(steps.connectedURL, `${hubB}#token=jp_new`);
+  assert.equal(result.savedHub, hubB);
+  assert.equal(result.savedHubRoute?.hubId, "hub-b-id");
 });

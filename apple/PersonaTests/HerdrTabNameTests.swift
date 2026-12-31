@@ -370,16 +370,32 @@ struct HerdrTabNameTests {
         hubB.on("GET", "/api/v1/agents/display-settings",
                 json: #"{"show_botmux":true,"configured":true,"use_herdr_tab_name":false}"#)
 
-        let model = AppModel(stateFolder: folder)
+        let suiteName = "PersonaTests.HerdrTabName." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        // Isolate from simulator Keychain and UserDefaults state so a paired default-group link cannot be
+        // retained across `buildLinks()` without a fake transport (#28978, #19184, #8236).
+        let model = AppModel(
+            stateFolder: folder,
+            readHubRegistry: { .registry(HubRegistry()) },
+            hubSelectionDefaults: defaults,
+            homeDefaults: nil
+        )
         model.registry = HubRegistry(hubs: [
             PairedHub(id: "a", config: ServerConfig(url: URL(string: "http://127.0.0.1:1")!, token: "ta"), group: ""),
             PairedHub(id: "b", config: ServerConfig(url: URL(string: "http://127.0.0.1:2")!, token: "tb"), group: "g1"),
         ])
         model.linkHooksForTests = (transport: try #require(hubA.client.transport), socket: { SyncSocket() })
         model.buildLinks()
+        model.link("")?.transportForTests = hubA.client.transport
         model.link("g1")?.transportForTests = hubB.client.transport
+        #expect(model.link("")?.api.transport != nil)
+        #expect(model.link("g1")?.api.transport != nil)
 
         await model.loadAgentsDisplay()
+        #expect(hubA.sent("GET", "/api/v1/agents/display-settings").count == 1)
+        #expect(hubB.sent("GET", "/api/v1/agents/display-settings").count == 1)
         #expect(model.herdrTabNameGroups == [""])
 
         let sessionA = try decodeSession()

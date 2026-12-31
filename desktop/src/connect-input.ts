@@ -1,7 +1,7 @@
 import { isIP } from "node:net";
 import { extractLinkPairURI } from "./link-contract.cjs";
-import { isValidPin } from "./tls-pin.js";
-import type { HubPin } from "./tls-pin.js";
+import { hubPin, isValidPin, keyPins } from "./tls-pin.js";
+import type { HubPin, KeyPins } from "./tls-pin.js";
 import { parseHubAddress } from "./urls.js";
 import type { HubAddress } from "./urls.js";
 
@@ -28,6 +28,8 @@ export type HubConnectInput = {
   readonly via?: readonly HubAddress[];
   /** Optional SPKI pins for direct-TLS `alt` candidates of the center (never for `via` members). */
   readonly altPins?: Readonly<Record<string, string>>;
+  readonly altPinNext?: string;
+  readonly viaPins?: Readonly<Record<string, KeyPins>>;
 };
 
 export type ParsedConnectInput =
@@ -46,6 +48,27 @@ export interface ParsedPairingParams {
   readonly alt: readonly HubAddress[];
   readonly via: readonly HubAddress[];
   readonly altPins?: Readonly<Record<string, string>>;
+  readonly altPinNext?: string;
+  readonly viaPins?: Readonly<Record<string, KeyPins>>;
+}
+
+interface ViaCandidate {
+  readonly url: string;
+  readonly fp: string;
+  readonly fpNext: string;
+}
+
+function viaCandidates(
+  urls: readonly string[],
+  fps: readonly string[],
+  nextFps: readonly string[],
+): readonly ViaCandidate[] {
+  if (fps.length > 0 && fps.length !== urls.length) throw new Error("Enter a valid pairing link.");
+  return urls.map((url, index) => {
+    const fp = fps[index]?.trim() ?? "";
+    if (fp && !isValidPin(fp)) throw new Error("Enter a valid pairing link.");
+    return { url, fp, fpNext: nextFps.length === urls.length ? nextFps[index]?.trim() ?? "" : "" };
+  });
 }
 
 function isIPLiteral(hostname: string): boolean {
@@ -160,22 +183,23 @@ export function resolveCandidatePin(
   hub: HubAddress,
   fp: string | null | undefined,
   tls: string | null | undefined,
+  fpNext?: string | null,
 ): HubPin | undefined {
-  const cleanFP = fp?.trim() ?? "";
-  if (!isValidPin(cleanFP) || hub.url.protocol !== "https:") return undefined;
+  const pins = keyPins(fp?.trim(), fpNext?.trim());
+  if (!pins || hub.url.protocol !== "https:") return undefined;
   const validTls = validPort(tls);
   const port = hub.url.port || "443";
   if (!isIPLiteral(hub.url.hostname) && (!validTls || port !== validTls)) {
     return undefined;
   }
-  return { origin: hub.url.origin, fp: cleanFP };
+  return hubPin(hub.url.origin, pins);
 }
 
 export function resolveHubAndPin(params: URLSearchParams): { readonly hub: HubAddress; readonly pin?: HubPin } | undefined {
   const urlParam = params.get("url")?.trim();
   if (!urlParam) return undefined;
   const base = parseHubAddress(urlParam);
-  const fp = params.get("fp")?.trim() ?? "";
+  const pins = keyPins(params.get("fp")?.trim(), params.get("fp_next")?.trim());
   const tls = validPort(params.get("tls"));
   const basePort = base.url.port || (base.url.protocol === "https:" ? "443" : "80");
 
@@ -183,16 +207,16 @@ export function resolveHubAndPin(params: URLSearchParams): { readonly hub: HubAd
   if (base.url.protocol === "https:" && !isIPLiteral(base.url.hostname) && (!tls || basePort !== tls)) {
     return { hub: base };
   }
-  if (isValidPin(fp)) {
+  if (pins) {
     if (base.url.protocol === "https:") {
-      return { hub: base, pin: { origin: base.url.origin, fp } };
+      return { hub: base, pin: hubPin(base.url.origin, pins) };
     }
     if (tls) {
       const host = base.url.hostname.includes(":") && !base.url.hostname.startsWith("[")
         ? `[${base.url.hostname}]`
         : base.url.hostname;
       const tlsHub = parseHubAddress(`https://${host}:${tls}${base.url.pathname}`);
-      return { hub: tlsHub, pin: { origin: tlsHub.url.origin, fp } };
+      return { hub: tlsHub, pin: hubPin(tlsHub.url.origin, pins) };
     }
   }
   return { hub: base };
@@ -200,45 +224,56 @@ export function resolveHubAndPin(params: URLSearchParams): { readonly hub: HubAd
 
 function collectCandidates(
   rawAlt: readonly string[],
-  rawVia: readonly string[],
+  rawVia: readonly ViaCandidate[],
   primary: HubAddress,
   fp: string | undefined,
+  fpNext: string | undefined,
   tls: string | undefined,
   options?: ParseConnectOptions,
-): {
-  readonly alt: readonly HubAddress[];
-  readonly via: readonly HubAddress[];
-  readonly altPins?: Readonly<Record<string, string>>;
-} {
+): Pick<ParsedPairingParams, "alt" | "via" | "altPins" | "altPinNext" | "viaPins"> {
   const seen = new Set<string>([primary.url.href]);
   const alt: HubAddress[] = [];
   const altPins: Record<string, string> = {};
+  let altPinNext: string | undefined;
   for (const raw of rawAlt) {
     if (alt.length >= MAX_ALT_CANDIDATES) break;
     const candidate = validateCandidateURL(raw, { allowHTTP: true, allowLoopbackHTTP: false });
     if (!candidate || seen.has(candidate.url.href)) continue;
     seen.add(candidate.url.href);
     alt.push(candidate);
-    const pin = resolveCandidatePin(candidate, fp, tls);
-    if (pin) altPins[pin.origin] = pin.fp;
+    const pin = resolveCandidatePin(candidate, fp, tls, fpNext);
+    if (!pin) continue;
+    altPins[pin.origin] = pin.fp;
+    altPinNext = pin.fpNext;
   }
 
   const via: HubAddress[] = [];
+  const viaPins: Record<string, KeyPins> = {};
   for (const raw of rawVia) {
     if (via.length >= MAX_VIA_CANDIDATES) break;
-    const candidate = validateCandidateURL(raw, {
+    const candidate = validateCandidateURL(raw.url, {
       allowHTTP: false,
       allowLoopbackHTTP: options?.allowLoopbackHTTP ?? false,
     });
-    if (!candidate || seen.has(candidate.url.href)) continue;
+    const pins = keyPins(raw.fp, raw.fpNext);
+    if (!candidate || (pins && candidate.url.protocol !== "https:")) continue;
+    if (seen.has(candidate.url.href)) {
+      if (pins && !viaPins[candidate.url.href] && via.some(known => known.url.href === candidate.url.href)) {
+        viaPins[candidate.url.href] = pins;
+      }
+      continue;
+    }
     seen.add(candidate.url.href);
     via.push(candidate);
+    if (pins) viaPins[candidate.url.href] = pins;
   }
 
   return {
     alt,
     via,
     ...(Object.keys(altPins).length > 0 ? { altPins } : {}),
+    ...(altPinNext ? { altPinNext } : {}),
+    ...(Object.keys(viaPins).length > 0 ? { viaPins } : {}),
   };
 }
 
@@ -251,23 +286,19 @@ export function parsePairingParams(
   if (!resolved) return undefined;
   const rawHub = params.get("hub")?.trim() ?? "";
   const hubId = rawHub || undefined;
-  const fp = params.get("fp")?.trim() || undefined;
-  const tls = validPort(params.get("tls"));
-  const { alt, via, altPins } = collectCandidates(
-    params.getAll("alt"),
-    params.getAll("via"),
-    resolved.hub,
-    fp,
-    tls,
-    options,
-  );
   return {
     hub: resolved.hub,
     ...(resolved.pin ? { pin: resolved.pin } : {}),
     ...(hubId ? { hubId } : {}),
-    alt,
-    via,
-    ...(altPins ? { altPins } : {}),
+    ...collectCandidates(
+      params.getAll("alt"),
+      viaCandidates(params.getAll("via"), params.getAll("via_fp"), params.getAll("via_fp_next")),
+      resolved.hub,
+      params.get("fp")?.trim() || undefined,
+      params.get("fp_next")?.trim() || undefined,
+      validPort(params.get("tls")),
+      options,
+    ),
   };
 }
 
@@ -386,6 +417,7 @@ export function parsePairCodeReply(
   }
 
   const rawFP = nonEmptyString(obj.fp) || (fallbackParams?.get("fp")?.trim() ?? "");
+  const rawFPNext = nonEmptyString(obj.fp) ? nonEmptyString(obj.fp_next) : fallbackParams?.get("fp_next")?.trim() ?? "";
   const rawTLS = tlsPortString(obj.tls_port)
     || tlsPortString(obj.tls)
     || (fallbackParams?.get("tls")?.trim() ?? "");
@@ -396,6 +428,7 @@ export function parsePairCodeReply(
 
   const primaryParams = new URLSearchParams({ url: rawURL });
   if (rawFP) primaryParams.set("fp", rawFP);
+  if (rawFPNext) primaryParams.set("fp_next", rawFPNext);
   if (rawTLS) primaryParams.set("tls", rawTLS);
   const resolved = resolveHubAndPin(primaryParams);
   if (!resolved) {
@@ -403,12 +436,16 @@ export function parsePairCodeReply(
   }
 
   const combinedAlt = [...stringList(obj.alt), ...(fallbackParams?.getAll("alt") ?? [])];
-  const combinedVia = [...stringList(obj.via), ...(fallbackParams?.getAll("via") ?? [])];
-  const { alt, via, altPins } = collectCandidates(
+  const combinedVia = [
+    ...viaCandidates(stringList(obj.via), stringList(obj.via_fp), stringList(obj.via_fp_next)),
+    ...viaCandidates(fallbackParams?.getAll("via") ?? [], fallbackParams?.getAll("via_fp") ?? [], fallbackParams?.getAll("via_fp_next") ?? []),
+  ];
+  const candidates = collectCandidates(
     combinedAlt,
     combinedVia,
     resolved.hub,
     rawFP || undefined,
+    rawFPNext || undefined,
     validPort(rawTLS),
     options,
   );
@@ -422,9 +459,20 @@ export function parsePairCodeReply(
     autoSignIn: true,
     ...(resolved.pin ? { pin: resolved.pin } : {}),
     ...(rawHubId ? { hubId: rawHubId } : {}),
+    ...candidateFields(candidates),
+  };
+}
+
+function candidateFields(
+  parsed: Pick<ParsedPairingParams, "alt" | "via" | "altPins" | "altPinNext" | "viaPins">,
+): Pick<HubConnectInput, "alt" | "via" | "altPins" | "altPinNext" | "viaPins"> {
+  const { alt, via, altPins, altPinNext, viaPins } = parsed;
+  return {
     ...(alt.length > 0 ? { alt } : {}),
     ...(via.length > 0 ? { via } : {}),
     ...(altPins ? { altPins } : {}),
+    ...(altPinNext ? { altPinNext } : {}),
+    ...(viaPins ? { viaPins } : {}),
   };
 }
 
@@ -484,9 +532,7 @@ export function parseConnectInput(raw: string, options?: ParseConnectOptions): P
       autoSignIn: true,
       ...(resolved.pin ? { pin: resolved.pin } : {}),
       ...(resolved.hubId ? { hubId: resolved.hubId } : {}),
-      ...(resolved.alt.length > 0 ? { alt: resolved.alt } : {}),
-      ...(resolved.via.length > 0 ? { via: resolved.via } : {}),
-      ...(resolved.altPins ? { altPins: resolved.altPins } : {}),
+      ...candidateFields(resolved),
     };
   }
 
@@ -510,8 +556,10 @@ export function parseConnectInput(raw: string, options?: ParseConnectOptions): P
       const pinParams = new URLSearchParams({ url: clean.href });
       const tls = parsedURL.searchParams.get("tls")?.trim() || hashParams.get("tls")?.trim() || "";
       const fp = parsedURL.searchParams.get("fp")?.trim() || hashParams.get("fp")?.trim() || "";
+      const fpNext = parsedURL.searchParams.get("fp_next")?.trim() || hashParams.get("fp_next")?.trim() || "";
       if (tls) pinParams.set("tls", tls);
       if (fp) pinParams.set("fp", fp);
+      if (fpNext) pinParams.set("fp_next", fpNext);
       const resolved = resolveHubAndPin(pinParams);
       if (!resolved) {
         throw new Error("Enter a valid HTTP or HTTPS Hub address.");

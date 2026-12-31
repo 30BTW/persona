@@ -20,23 +20,98 @@ func CodexShell(launcher, sub string) string {
 		}
 		return PowerShellCodexPrelude + launcher
 	}
+	tail := `"${__persona_args[@]}"`
+	if sub != "" {
+		tail = sub + ` "${__persona_args[@]}"`
+	}
 	return AssistantPathPrelude + `__persona_args=("$@")
-function __persona_codex {
-  if [[ -n "${PERSONA_MODEL_SOURCE_BIN-}" && -n "${PERSONA_MODEL_SOURCE_HOSTS-}" ]]; then
-    "${PERSONA_MODEL_SOURCE_BIN}" model-source codex "$@" ` + sub + ` "${__persona_args[@]}"
+__persona_tail=(` + tail + `)
+function __persona_has_tail {
+  local __persona_n=${#__persona_tail[@]}
+  if (( __persona_n == 0 || $# < __persona_n )); then
+    return 1
+  fi
+  shift $(( $# - __persona_n ))
+  local __persona_t
+  for __persona_t in "${__persona_tail[@]}"; do
+    if [[ "$1" != "$__persona_t" ]]; then
+      return 1
+    fi
+    shift
+  done
+  return 0
+}
+function __persona_codex_path {
+  if [[ -n "${ZSH_VERSION-}" ]]; then
+    builtin whence -p codex 2>/dev/null
   else
-    builtin command codex "$@" ` + sub + ` "${__persona_args[@]}"
+    builtin type -P codex 2>/dev/null
+  fi
+}
+function __persona_codex_run {
+  local __persona_bin="${__persona_codex_bin:-codex}"
+  if [[ -n "${PERSONA_MODEL_SOURCE_BIN-}" && -n "${PERSONA_MODEL_SOURCE_HOSTS-}" ]]; then
+    if [[ -n "${__persona_codex_exec-}" ]]; then
+      builtin exec "${PERSONA_MODEL_SOURCE_BIN}" model-source codex "$@"
+    else
+      "${PERSONA_MODEL_SOURCE_BIN}" model-source codex "$@"
+    fi
+  elif [[ -n "${__persona_codex_exec-}" ]]; then
+    if [[ "$__persona_bin" == codex ]]; then
+      local __persona_resolved="$(__persona_codex_path)"
+      if [[ -n "$__persona_resolved" ]]; then
+        builtin exec "$__persona_resolved" "$@"
+      else
+        builtin command codex "$@"
+      fi
+    else
+      builtin exec "$__persona_bin" "$@"
+    fi
+  elif [[ "$__persona_bin" == codex ]]; then
+    builtin command codex "$@"
+  else
+    builtin command "$__persona_bin" "$@"
+  fi
+}
+function __persona_codex {
+  if __persona_has_tail "$@"; then
+    __persona_codex_run "$@"
+  else
+    __persona_codex_run "$@" ` + tail + `
   fi
 }
 if [[ -n "${ZSH_VERSION-}" ]] && (( $+functions[codex] )); then
-  # Keep a user-defined codex() launcher intact while routing its final command through the app-server wrapper.
+  # Keep a user-defined codex() launcher intact while forwarding the subcommand and our arguments even when it execs a path directly.
   # Copy it through the functions table: functions -c needs zsh 5.8, and a subscript never expands aliases.
   functions[__persona_user_codex]=$functions[codex]
-  function codex { __persona_user_codex "$@"; }
+  function codex { __persona_user_codex "$@" ` + tail + `; }
+elif [[ -n "${BASH_VERSION-}" ]] && builtin declare -F codex >/dev/null; then
+  __persona_codex_def="$(builtin declare -f codex)"
+  eval "__persona_user_codex${__persona_codex_def#codex}"
+  function codex { __persona_user_codex "$@" ` + tail + `; }
 else
   function codex { __persona_codex "$@"; }
 fi
-function command { if [[ "$1" == codex ]]; then shift; __persona_codex "$@"; else builtin command "$@"; fi; }
+function command {
+  if [[ "$1" == codex || "$1" == */codex ]]; then
+    local __persona_codex_bin="$1"; shift; __persona_codex "$@"
+  elif [[ "$1" == "--" && ( "$2" == codex || "$2" == */codex ) ]]; then
+    local __persona_codex_bin="$2"; shift 2; __persona_codex "$@"
+  elif [[ "$1" == -v && "$2" == codex && $# -eq 2 ]]; then
+    __persona_codex_path
+  else
+    builtin command "$@"
+  fi
+}
+function exec {
+  if [[ "$1" == codex || "$1" == */codex ]]; then
+    local __persona_codex_bin="$1" __persona_codex_exec=1; shift; __persona_codex "$@"
+  elif [[ "$1" == "--" && ( "$2" == codex || "$2" == */codex ) ]]; then
+    local __persona_codex_bin="$2" __persona_codex_exec=1; shift 2; __persona_codex "$@"
+  else
+    builtin exec "$@"
+  fi
+}
 ` + launcher
 }
 

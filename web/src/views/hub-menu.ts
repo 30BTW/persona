@@ -5,7 +5,7 @@ import { useCallback, useRef, useSyncExternalStore } from "react";
 import type { DesktopBridge, DesktopSwitchHubResult } from "../../../spec/desktop-bridge";
 import { here, hubTitle, loadHubs, onHubsChange, switchURL, type SavedHub } from "../lib/hubs";
 import { sameValue } from "../lib/stable-lines";
-import { normalizedHubURL, useDesktopSnapshot } from "../lib/desktop-hub-rosters";
+import { normalizedHubURL, outsideCurrentHub, useDesktopSnapshot } from "../lib/desktop-hub-rosters";
 import { errorText } from "../lib/api";
 import { toast, type MenuItem } from "../ui/atoms";
 import { t } from "../i18n";
@@ -129,6 +129,7 @@ export function hubMenuItems(list: readonly SavedHub[], deps?: HubMenuItemsDeps)
   const onError = deps?.onError ?? reportHubSwitchError;
   return list
     .filter((h) => h.url !== cur)
+    .filter(outsideCurrentHub())
     .map((h, i) => {
       const count = deps?.badges?.[normalizedHubURL(h.url)] ?? 0;
       return {

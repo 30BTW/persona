@@ -2,9 +2,7 @@ package devices
 
 import (
 	"context"
-	"maps"
 	"slices"
-	"sync"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -14,76 +12,7 @@ import (
 // A bot whose folder a rule of its computer's blocks is handled in the app it runs in alone (#51007, docs/protocol/protocol.md "A
 // bot in a blocked folder"). The node refuses what is asked of its chats, and so does the manager, by its own copy of the rules:
 // at once when a rule is set, for a computer that is away, and for an older node. Its chats are in no list then, so what the
-// manager goes by is the lists it had of the computer before.
-
-// botChatsKept bounds the chats remembered of a computer's bots.
-const botChatsKept = 4096
-
-// botChat is a chat of a bot's and the folder it runs in.
-type botChat struct {
-	bot    proto.BotRef
-	folder string
-}
-
-// botChats are the chats of a computer's bots, as its lists had them since this manager runs.
-type botChats struct {
-	mu    sync.Mutex
-	chats map[string]botChat     // by Persona session
-	homes map[proto.BotID]string // where the bot's Home Chat runs
-}
-
-// note takes the bots' chats out of a list of the computer's sessions.
-func (c *botChats) note(list []proto.Session) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	for i := range list {
-		bot := list[i].Bot()
-		if bot == nil || bot.ID == "" {
-			continue
-		}
-		if c.chats == nil || len(c.chats) >= botChatsKept {
-			c.chats, c.homes = map[string]botChat{}, map[proto.BotID]string{}
-		}
-		c.chats[list[i].SessionID] = botChat{*bot.Clone(), list[i].Cwd}
-		if bot.Home && list[i].Cwd != "" {
-			c.homes[bot.ID] = list[i].Cwd
-		}
-	}
-}
-
-func (c *botChats) none() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return len(c.chats) == 0
-}
-
-// folders are where session's chat and its bot live; none when it is not known as a bot's.
-func (c *botChats) folders(session string) []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	chat, ok := c.chats[session]
-	if !ok {
-		return nil
-	}
-	return []string{chat.folder, c.homes[chat.bot.ID]}
-}
-
-// each tells f every chat with its folders.
-func (c *botChats) each(f func(session string, folders ...string)) {
-	c.mu.Lock()
-	chats, homes := maps.Clone(c.chats), maps.Clone(c.homes)
-	c.mu.Unlock()
-	for session, chat := range chats {
-		f(session, chat.folder, homes[chat.bot.ID])
-	}
-}
-
-// bot is whose chat session is; the zero one when it is not known as a bot's.
-func (c *botChats) bot(session string) proto.BotRef {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.chats[session].bot
-}
+// manager goes by is what it knows of the computer's chats from before (bot_chats.go).
 
 // blocksFolder: a rule of the computer's blocks folder, which is false while the rules cannot be read. With folder "" it says
 // whether one may block any, which is true then: what the computer itself said of a bot stands.
@@ -115,7 +44,7 @@ func (m *Machine) blockedBotChat(ctx context.Context, session string) bool {
 	if session == "" || !m.blocksFolder(ctx, "") {
 		return false
 	}
-	return slices.ContainsFunc(m.botChats.folders(session), func(folder string) bool { return folder != "" && m.blocksFolder(ctx, folder) })
+	return slices.ContainsFunc(m.knownBotChats(ctx).folders(session), func(folder string) bool { return folder != "" && m.blocksFolder(ctx, folder) })
 }
 
 // BlockedBotChat is blockedBotChat for the computer id, and whose chat it is, the zero bot when that is not known; folder is where the
@@ -125,19 +54,18 @@ func (d *Devices) BlockedBotChat(id, session, folder string) (proto.BotRef, bool
 	if m == nil {
 		return proto.BotRef{}, false
 	}
-	return m.botChats.bot(session), m.blockedBotChat(context.Background(), session) || folder != "" && m.blocksFolder(context.Background(), folder)
+	return m.knownBotChats(context.Background()).bot(session), m.blockedBotChat(context.Background(), session) || folder != "" && m.blocksFolder(context.Background(), folder)
 }
 
 // BlockedBotChats are all such chats of the computer id. A chat the computer lists no more is one too: its archive record or a held
-// message still makes a row of it. A held message that the block ended says so itself, which counts while no list has had the chat since
-// this manager runs.
+// message still makes a row of it. A held message that the block ended says so itself, which counts while nobody has said whose chat it is.
 func (d *Devices) BlockedBotChats(id string) (sessions []string) {
 	m, ctx := d.machineByID(id), context.Background()
 	if m == nil || !m.blocksFolder(ctx, "") {
 		return nil
 	}
 	blocks := map[string]bool{"": false} // a folder has many chats
-	m.botChats.each(func(session string, folders ...string) {
+	m.knownBotChats(ctx).each(func(session string, folders ...string) {
 		if slices.ContainsFunc(folders, func(folder string) bool {
 			if _, known := blocks[folder]; !known {
 				blocks[folder] = m.blocksFolder(ctx, folder)
@@ -148,7 +76,7 @@ func (d *Devices) BlockedBotChats(id string) (sessions []string) {
 		}
 	})
 	for _, session := range d.heldEndedByBlock(id) {
-		if m.botChats.folders(session) == nil {
+		if m.knownBotChats(ctx).folders(session) == nil {
 			sessions = append(sessions, session)
 		}
 	}
@@ -170,7 +98,7 @@ func (d *Devices) heldEndedByBlock(machine string) (sessions []string) {
 
 // refuseBlockedBot refuses a call about such a chat, before anything of it goes to the node or is kept to go later.
 func (m *Machine) refuseBlockedBot(ctx context.Context, method string, params any) error {
-	if !proto.RefusedForBlockedBot(method) || m.botChats.none() || !m.blocksFolder(ctx, "") {
+	if !proto.RefusedForBlockedBot(method) || !m.blocksFolder(ctx, "") {
 		return nil
 	}
 	if slices.ContainsFunc(proto.SessionsOfCall(params), func(session string) bool { return m.blockedBotChat(ctx, session) }) {

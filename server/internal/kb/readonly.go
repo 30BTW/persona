@@ -20,6 +20,7 @@ func OpenReadOnly(dir string) (*Store, error) {
 	info, err := os.Stat(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		s := &Store{Dir: dir, readOnly: true}
+		s.missingAtOpen.Store(true)
 		s.configureCacheLimits()
 		return s, nil
 	}

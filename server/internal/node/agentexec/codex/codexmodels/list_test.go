@@ -2,13 +2,21 @@ package codexmodels_test
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexmodels"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
+	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
 )
 
 // fakeModelServer answers like codex app-server: initialize, then model/list in two pages, with a notification and a
@@ -72,5 +80,82 @@ func TestCodexModelListPagesAndHides(t *testing.T) {
 	// A model that takes no level (a gateway catalog's) offers none, and no default one either.
 	if b.ID != "gateway/model-b" || b.Name != "gateway/model-b" || b.Default || len(b.Efforts) != 0 || b.DefaultEffort != "" {
 		t.Fatalf("second %+v", b)
+	}
+}
+
+// TestCodexModelListThroughCustomZshCodexFunction reproduces a user-defined zsh codex() function that exports
+// environment variables and execs a resolved binary path directly. Without app-server forwarded, a real codex
+// binary exits immediately with "Error: stdin is not a terminal" on non-TTY stdin.
+func TestCodexModelListThroughCustomZshCodexFunction(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX zsh shell test")
+	}
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh is not installed")
+	}
+	home := t.TempDir()
+	alt := filepath.Join(home, "npm-global", "bin")
+	if err := os.MkdirAll(alt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fakeCodex := `#!/bin/sh
+if [ "$1" != "app-server" ]; then
+  echo "Error: stdin is not a terminal" >&2
+  exit 1
+fi
+if [ "$CODEX_PROXY_MARK" != "http://127.0.0.1:18888" ]; then
+  echo "Error: missing proxy env" >&2
+  exit 1
+fi
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"userAgent":"codex"}}'
+      ;;
+    *'"method":"model/list"'*)
+      printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"data":[{"id":"m1","model":"gpt-custom","displayName":"GPT Custom","isDefault":true,"hidden":false}],"nextCursor":null}}'
+      exit 0
+      ;;
+  esac
+done
+`
+	fakeexe.WriteMode(t, filepath.Join(alt, "codex"), fakeCodex, 0o700)
+	rc := "codex() {\n" +
+		"  local real=\"$HOME/npm-global/bin/codex\"\n" +
+		"  [[ -x \"$real\" ]] || real=\"$(command -v codex)\"\n" +
+		"  (\n" +
+		"    export CODEX_PROXY_MARK=\"http://127.0.0.1:18888\"\n" +
+		"    exec \"$real\" \"$@\"\n" +
+		"  )\n" +
+		"}\n"
+	if err := os.WriteFile(filepath.Join(home, ".zshrc"), []byte(rc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, zsh, "-ic", codexstart.CodexShell("codex", "app-server"), "persona")
+	cmd.Env = []string{"HOME=" + home, "ZDOTDIR=" + home, "PATH=/usr/bin:/bin"}
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	got, listErr := codexmodels.List(stdin, stdout)
+	_ = stdin.Close()
+	waitErr := cmd.Wait()
+	if listErr != nil {
+		t.Fatalf("codexmodels.List failed: %v (wait=%v stderr=%q)", listErr, waitErr, stderr.String())
+	}
+	if len(got) != 1 || got[0].ID != "gpt-custom" || !got[0].Default {
+		t.Fatalf("models = %+v, want [gpt-custom default]", got)
 	}
 }

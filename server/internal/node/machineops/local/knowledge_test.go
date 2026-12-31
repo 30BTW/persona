@@ -68,11 +68,49 @@ func TestKnowledgeFolderBounds(t *testing.T) {
 		t.Fatalf("bounded read = %d bytes, truncated=%v, err=%v", len(read.Text), read.Truncated, err)
 	}
 	hits, err := files.SearchKnowledge(context.Background(), devicewire.KnowledgeSearchRequest{KnowledgeFolder: folder, Query: "a", Limit: 1})
-	if err != nil || !hits.Truncated || len(hits.Paths) != 1 {
+	if err != errKnowledgeIncomplete || hits.Truncated || hits.Paths != nil {
 		t.Fatalf("bounded search = %+v, err=%v", hits, err)
 	}
 	folder.ExcludeDirs = []string{"notes/../private"}
 	if _, err := files.ReadKnowledge(devicewire.KnowledgeReadRequest{KnowledgeFolder: folder, Path: "one.txt"}); err == nil {
 		t.Fatal("malformed exclusion allowed reads")
+	}
+}
+
+func TestKnowledgeFolderStopReasons(t *testing.T) {
+	h := knowledgeTestHost{home: t.TempDir()}
+	f := NewFiles(h, h, h, h)
+	for _, name := range []string{"a.md", "b.md"} {
+		if err := os.WriteFile(filepath.Join(h.home, name), []byte("match"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name                  string
+		entries, bytes, limit int
+		cancel, success       bool
+	}{
+		{"full output page", 1, 5, 1, false, true},
+		{"entry budget after hit", 1, 10, 2, false, false},
+		{"byte budget after hit", 2, 9, 2, false, false},
+		{"complete page", 2, 10, 2, false, true},
+		{"canceled", 2, 10, 2, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			if tc.cancel {
+				cancel()
+			}
+			p := devicewire.KnowledgeSearchRequest{KnowledgeFolder: devicewire.KnowledgeFolder{Path: h.home}, Query: "match", Limit: tc.limit}
+			got, err := f.searchKnowledge(ctx, p, tc.entries, tc.bytes)
+			if tc.success {
+				if err != nil || len(got.Paths) != tc.limit || got.Truncated {
+					t.Fatalf("page=%v err=%v", got, err)
+				}
+			} else if err != errKnowledgeIncomplete || got.Paths != nil || got.Truncated {
+				t.Fatalf("interruption=%v err=%v", got, err)
+			}
+		})
 	}
 }

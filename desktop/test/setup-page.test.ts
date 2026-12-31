@@ -13,6 +13,7 @@ test("the setup scheme serves its page's allowlisted files with fixed content ty
     ["setup.html", "text/html; charset=utf-8"],
     ["setup.css", "text/css; charset=utf-8"],
     ["setup.cjs", "text/javascript; charset=utf-8"],
+    ["setup-connections.cjs", "text/javascript; charset=utf-8"],
     ["app-icon.png", "image/png"],
     ["app-icon-dark.png", "image/png"],
   ];
@@ -802,4 +803,31 @@ test("setup.js blocks #pair submit during active link commands and catches #link
   await linkInstallBtn.dispatch("click");
   await new Promise<void>(resolve => setImmediate(resolve));
   assert.deepEqual(unhandled, [], "getHub rejection in #link-install must not escape as unhandledRejection");
+});
+
+test("an opened pairing link fills the address field, names its host and waits for the user", async () => {
+  let link: string | undefined = "persona://pair?url=https%3A%2F%2Fnew.example.test%3A8443&token=jp_once";
+  let opened = () => {};
+  const connected: string[] = [];
+  const strings = JSON.parse(await source("locales/en.json"));
+  const { get } = await mountSetupScript({
+    getHub: async () => ({ address: "", connectionFailed: false, mode: "onboarding", platform: "darwin", locale: "en", strings }),
+    setHub: async (address: string) => { connected.push(address); return { ok: true }; },
+    takePairingLink: async () => { const taken = link; link = undefined; return taken; },
+    onPairingLink: (listener: () => void) => { opened = listener; },
+    getLaunchAtLogin: async () => ({ enabled: false }),
+    linkStatus: async () => ({ available: false }),
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(get("#hub").value, /^persona:\/\/pair/);
+  assert.equal(get("#input-detect-text").textContent, "Pairing link for new.example.test:8443. Connect only if you requested it.");
+  get("#hub").value = "typed.example.test";
+  opened();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(get("#hub").value, "typed.example.test");
+  link = "persona://pair?url=https%3A%2F%2Fsecond.example.test&token=jp_two";
+  opened();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(get("#input-detect-text").textContent, /second\.example\.test/);
+  assert.deepEqual(connected, []);
 });

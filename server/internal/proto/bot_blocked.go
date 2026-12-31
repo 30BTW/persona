@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // A bot whose folder is blocked on its computer is handled in the app it runs in alone (#51007, docs/protocol/protocol.md
@@ -33,6 +34,29 @@ func RefusedForBlockedBot(method string) bool {
 	// The assistant's own conversations are no bot's, and a call about a bot itself is refused where the bot is known (agents,
 	// orcahost): one that only asks how it is doing keeps its row.
 	return !strings.HasPrefix(method, "assistant.") && !strings.HasPrefix(method, "agentbot.")
+}
+
+// MethodSessionsBots asks a computer which of the sessions the manager names are chats of a bot, SessionsBotsRequest → SessionsBots.
+// The manager has something kept of them, an archive record or a message it holds, from before it noted whose chats a computer lists.
+// The computer goes by its own book of the chats it has listed, and by the session's id alone. An older one does not know the method.
+const MethodSessionsBots = "sessions.bots"
+
+// SessionsBotsRequest names Persona sessions of the computer.
+type SessionsBotsRequest struct {
+	Sessions []wireids.SessionID `json:"sessions"`
+}
+
+// SessionsBots are those that are a bot's chats. One that is not among them is nobody's, or the computer does not know it any more.
+type SessionsBots struct {
+	Chats []SessionOfBot `json:"chats"`
+}
+
+// SessionOfBot is a chat of a bot: the folder it works in and the bot's own, "" when that is not known.
+type SessionOfBot struct {
+	SessionID wireids.SessionID `json:"session_id"`
+	Bot       BotRef            `json:"bot"`
+	Folder    string            `json:"folder,omitempty"`
+	Home      string            `json:"home,omitempty"`
 }
 
 // SessionsOfCall are the sessions the parameters of a call name: the one it is about, and the one a start goes on with.

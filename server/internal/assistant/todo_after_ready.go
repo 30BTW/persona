@@ -30,7 +30,7 @@ func (s *Service) observeWorkspaceMerge(ctx context.Context, todo string, status
 		return
 	}
 	store, _ := s.store().(schedule.MergeProofStore)
-	schedule.NewMergeManager(s.managerIdentity, store, s.mergeDirection, workspaceConfigPort{s: s}, &s.moduleRuntime, s.runCtx, s.todos.reclaimWake.Notify, s.logf).Observe(ctx, todo, *proof)
+	schedule.NewMergeManager(s.managerIdentity, store, s.todos.reclaimWake.Notify, s.logf).Observe(ctx, todo, *proof)
 }
 func (s *Service) mergeDirection(ctx context.Context, todoID string) (string, bool) {
 	todo, _ := s.todoNow(todoID)

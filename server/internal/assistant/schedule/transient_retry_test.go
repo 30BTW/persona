@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -197,7 +198,7 @@ func newTransientHarness(t *testing.T, taskID string, runCtx context.Context, se
 		models: models.New(mh),
 		runCtx: watchCtx,
 	}
-	c := NewWithFeatures(h, nil, nil, h.PushRoutine, fakeWaits{}.wired())
+	c := NewWithFeatures(h, nil, nil, h.PushRoutine, fakeWaits{}.wired(), WithTestPorts())
 	c.sched.Loaded = true
 	// Cleanup is outside the bubble, so it can only cancel as a backstop. Each test also waits inside its bubble.
 	t.Cleanup(stopWatchers)
@@ -239,18 +240,62 @@ func (h *transientTestHost) KnownMain(context.Context) (string, bool) { return "
 func (h *transientTestHost) OwnerHold(time.Time) func(Task, time.Time) time.Duration {
 	return noOwnerHold
 }
-func (h *transientTestHost) Models() *models.Component                    { return h.models }
-func (h *transientTestHost) DefaultPermissionMode(context.Context) string { return "default" }
-func (h *transientTestHost) TaskKnowledge(context.Context) (string, bool) { return "", false }
-func (h *transientTestHost) IsStopping() bool                             { return h.stopping.Load() }
-func (h *transientTestHost) StoreInstalled() bool                         { return true }
-func (h *transientTestHost) SnapshotOld()                                 {}
-func (h *transientTestHost) PublishSessions(string)                       {}
-func (h *transientTestHost) NoteReportTurn(string)                        {}
-func (h *transientTestHost) NoteAsked(string)                             {}
-func (h *transientTestHost) ClearConversationOriginDevice(string)         {}
-func (h *transientTestHost) RunWaits(_ context.Context, _, _ string, due bool) bool {
+func (h *transientTestHost) Models() *models.Component                        { return h.models }
+func (h *transientTestHost) DefaultPermissionMode(context.Context) string     { return "default" }
+func (h *transientTestHost) TaskKnowledge(context.Context) (string, bool)     { return "", false }
+func (h *transientTestHost) IsStopping() bool                                 { return h.stopping.Load() }
+func (h *transientTestHost) StoreInstalled() bool                             { return true }
+func (h *transientTestHost) SnapshotOld()                                     {}
+func (h *transientTestHost) PublishSessions(string)                           {}
+func (h *transientTestHost) NoteReportTurn(string)                            {}
+func (h *transientTestHost) NoteAsked(string)                                 {}
+func (h *transientTestHost) ClearConversationOriginDevice(string)             {}
+func (h *transientTestHost) RefusalStops(_ context.Context, _, _ string) bool { return false }
+func (h *transientTestHost) DirectionClearInProgress(_ context.Context, _, _ string) bool {
 	return false
+}
+
+func (h *transientTestHost) ReadinessAssess(_ context.Context, _ bool, _ time.Duration) readiness.Readiness {
+	return readiness.Readiness{Mode: readiness.ReadinessFull}
+}
+func (h *transientTestHost) RoutinesWaiting(_ context.Context, _ bool) bool { return false }
+func (h *transientTestHost) MainConversationID(context.Context) string      { return "" }
+func (h *transientTestHost) SpaceRedacts(context.Context, string) bool      { return false }
+func (h *transientTestHost) AppendFeedNotice(context.Context, string, string) error {
+	return nil
+}
+func (h *transientTestHost) EnsureScheduledTodos(context.Context) error { return nil }
+func (h *transientTestHost) ScheduledTodo(string) (ScheduledTodo, bool) { return nil, false }
+func (h *transientTestHost) CanSuperviseScheduledTodo(context.Context, string, string) bool {
+	return false
+}
+func (h *transientTestHost) ScheduledTodoAgent(string) (string, string) { return "", "" }
+func (h *transientTestHost) SignalScheduledCheck(todoID, report, key, detail string, at time.Time, minutes int64, machine, session string) {
+}
+func (h *transientTestHost) BackfillScheduledReview(context.Context, string, time.Time, string, string) error {
+	return nil
+}
+func (h *transientTestHost) RaiseScheduledDecision(context.Context, string, json.RawMessage) error {
+	return nil
+}
+func (h *transientTestHost) SavedPermissionPolicy(context.Context) string { return "" }
+func (h *transientTestHost) ResolveScheduledTodoSupervisor(context.Context, string) string {
+	return ""
+}
+func (h *transientTestHost) TaskOrigins(context.Context) (map[string]TaskOrigin, bool) {
+	return map[string]TaskOrigin{}, true
+}
+func (h *transientTestHost) ScheduledAskAfterOverride() time.Duration { return 0 }
+func (h *transientTestHost) DispatchOverlapTodo(error) (string, bool) { return "", false }
+func (h *transientTestHost) MachineFallbackConfig(context.Context) ([]string, time.Duration) {
+	return nil, 0
+}
+func (h *transientTestHost) MachinePhysicallyOffline(context.Context, string) bool { return false }
+func (h *transientTestHost) MachinePhysicallyOnline(context.Context, string) bool  { return false }
+func (h *transientTestHost) MachineOfflineSince(string) (time.Time, bool)          { return time.Time{}, false }
+func (h *transientTestHost) IsDirectionLeader(context.Context, string) bool        { return false }
+func (h *transientTestHost) UnassignedDirectionTodos(context.Context, string) string {
+	return ""
 }
 func (h *transientTestHost) DirectionTaskPrompt(_ context.Context, t Task, due, now time.Time, loc *time.Location, manual, kb bool) string {
 	return TaskPrompt(t, due, now, loc, manual, kb, false)

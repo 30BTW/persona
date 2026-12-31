@@ -100,6 +100,10 @@ func (c *Component) FolderTool(ctx context.Context, name string, args json.RawMe
 		request := devicewire.KnowledgeSearchRequest{KnowledgeFolder: folder.KnowledgeFolder, Query: a.Query, Limit: a.Limit}
 		var out devicewire.KnowledgeSearchResult
 		err = c.host.Call(ctx, folder.Machine, devicewire.KnowledgeSearch, request, &out)
+		// Legacy nodes use truncated for both a full page and unfinished work.
+		if ctx.Err() != nil || err == nil && (out.Truncated || out.Paths == nil || len(out.Paths) > min(a.Limit, 200)) {
+			return "", errKBSearchIncomplete
+		}
 		result = out
 	case FolderReadTool:
 		request := devicewire.KnowledgeReadRequest{KnowledgeFolder: folder.KnowledgeFolder, Path: a.Path}
@@ -109,10 +113,10 @@ func (c *Component) FolderTool(ctx context.Context, name string, args json.RawMe
 	}
 	if errors.Is(err, apierr.ErrOffline) || errors.Is(err, rpc.ErrClosed) || errors.Is(err, assistantwire.ErrNoDevice) ||
 		errors.Is(err, devices.ErrNoMachine) || errors.Is(err, context.DeadlineExceeded) {
-		return "", fmt.Errorf("knowledge folder %q is unreachable; check that its computer is connected", a.Source)
+		return "", fmt.Errorf("knowledge folder %q is unreachable; check that its computer is connected and retry", a.Source)
 	}
 	if err != nil {
-		return "", fmt.Errorf("knowledge folder %q could not %s; check the folder, file permissions and node version", a.Source, action)
+		return "", fmt.Errorf("knowledge folder %q could not %s; check the folder, file permissions and node version and retry", a.Source, action)
 	}
 	data, err := json.Marshal(result)
 	return string(data), err

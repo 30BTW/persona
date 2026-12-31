@@ -3449,7 +3449,7 @@ class CoreUIGovernanceTests(CommandCase):
         import yaml
 
         workflow = yaml.load((ROOT / ".github/workflows/ui-governance.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
-        checkout_step, step = workflow["jobs"]["governance"]["steps"]
+        _, checkout_step, step = workflow["jobs"]["governance"]["steps"]
         inputs = checkout_step["with"]
 
         self.git("config", "uploadpack.allowFilter", "true")

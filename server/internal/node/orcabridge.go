@@ -193,12 +193,11 @@ func (orcaBridgeLocal) StartID(requested string) string {
 	return orca.StartID(requested, func() string { return strings.ReplaceAll(newUUID(), "-", "") })
 }
 
-// orcaBotCall answers a call about the computer's bots, and refuses one about a chat of a bot in a blocked folder, whoever has it.
+// orcaBotCall answers a call about the computer's bots or whose chats are theirs, and refuses one about a chat of a bot in a blocked folder, whoever has it.
 func (n *Node) orcaBotCall(ctx context.Context, method string, raw json.RawMessage) (_ any, _ error, done bool) {
 	dirs := n.claudeDirsOwner()
 	if !strings.HasPrefix(method, "agentbot.") {
-		err := orca.RefuseBlockedBot(ctx, method, raw, orcaBookPath, n.orcaBotHomes(), n.sessionFolder, dirs)
-		return nil, err, err != nil
+		return orca.AboutChats(ctx, method, raw, orcaBookPath, n.orcaBotHomes(), n.sessionFolder, dirs)
 	}
 	bots := new(orcahost.NodeBots)
 	if n.runtimeHost != nil {

@@ -250,3 +250,17 @@ func TestStampDesktopModeKeepsTheRestOfTheTranscript(t *testing.T) {
 		t.Fatal("a transcript with no user line was stamped")
 	}
 }
+
+func TestDesktopTitleIsTheFirstLineOfTheFirstMessage(t *testing.T) {
+	long := strings.Repeat("长", TitleMax+5)
+	for _, c := range []struct{ prompt, want string }{
+		{"  fix   the\tlogin page \nand more", "fix the login page"},
+		{"\n\n  第二行开始\n", "第二行开始"},
+		{long, strings.Repeat("长", TitleMax) + "…"},
+		{"   \n ", "report"},
+	} {
+		if got := PromptTitle(c.prompt, "/src/report"); got != c.want {
+			t.Errorf("%q: %q, want %q", c.prompt, got, c.want)
+		}
+	}
+}

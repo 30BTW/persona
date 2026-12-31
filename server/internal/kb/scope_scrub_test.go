@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-func TestSearchExtraDirNoticeMeetingRoomVsGroupScope(t *testing.T) {
+func TestSearchExtraDirRequiredForRoomExcludedForGroup(t *testing.T) {
 	st, err := NewStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -30,13 +30,13 @@ func TestSearchExtraDirNoticeMeetingRoomVsGroupScope(t *testing.T) {
 		top, _, _ := strings.Cut(strings.TrimPrefix(rel, "/"), "/")
 		return top != KindProject && top != KindDoc
 	}
-	roomOut, _, _, _, _ := e.SearchCoverage("needle", "", false, 10, roomSkip)
-	if !strings.Contains(roomOut, "did not answer") {
-		t.Fatalf("meeting-room SearchCoverage lost extra-dir notice: %s", roomOut)
+	roomOut, total, _, _, _, partial, err := e.SearchCoverageContext(t.Context(), "needle", "", false, 10, roomSkip)
+	if err == nil || roomOut != "" || total != 0 || partial {
+		t.Fatalf("room returned incomplete search: %q %v", roomOut, err)
 	}
-	groupOut, _, _, _, _ := e.SearchCoverageScoped("needle", "", false, 10, roomSkip, nil)
-	if strings.Contains(groupOut, "did not answer") {
-		t.Fatalf("group SearchCoverageScoped probed extra dirs: %s", groupOut)
+	groupOut, _, _, _, _, partial, err := e.SearchCoverageScopedContext(t.Context(), "needle", "", false, 10, roomSkip, nil)
+	if err != nil || partial || !strings.Contains(groupOut, "needle") {
+		t.Fatalf("excluded folder affected group search: %q %v", groupOut, err)
 	}
 }
 

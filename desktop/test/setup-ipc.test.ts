@@ -128,6 +128,10 @@ const SETUP_CHANNELS = [
   "desktop:setup-login-get",
   "desktop:setup-login-set",
   "desktop:setup-shortcut-set",
+  "desktop:setup-pair-link-take",
+  "desktop:connection-get",
+  "desktop:connection-test",
+  "desktop:connection-edit",
 ] as const;
 
 test("retired setup window cleanup does not remove a replacement setup window's IPC handlers", async (t) => {
@@ -232,4 +236,43 @@ test("setup IPC fails closed when senderFrame/getURL throw, after disposal, and 
   cleanup();
   assert.deepEqual(await hubGet({ sender: webContents, senderFrame: webContents.mainFrame }), { address: "" });
   assert.deepEqual(await loginGet({ sender: webContents, senderFrame: webContents.mainFrame }), { enabled: false });
+});
+
+test("address management answers only the settings page and accepts only known edits", async (t) => {
+  const { state, installSetupIPC } = await loadSetupIPCWithStubs(t);
+  const { win } = createFakeSetupWindow();
+  const edits: unknown[] = [];
+  const snapshot = { manualOrder: false, members: [], addresses: [] };
+  let link: string | undefined = "persona://pair?url=https%3A%2F%2Fhub.example&token=jp_once";
+  const cleanup = installSetupIPC(win as unknown as BrowserWindow, {
+    ...makeDeps("https://hub.example/"),
+    pairingLink: () => { const taken = link; link = undefined; return taken; },
+    connection: {
+      snapshot: () => snapshot,
+      test: async () => snapshot,
+      edit: async edit => { edits.push(edit); return { ok: true }; },
+    },
+  });
+  t.after(cleanup);
+  const contents = (win as unknown as { webContents: { mainFrame: unknown } }).webContents;
+  const setup = { sender: contents, senderFrame: contents.mainFrame };
+  const stranger = { sender: {}, senderFrame: { url: "https://hub.example/" } };
+  const call = (channel: string, event: unknown, ...args: unknown[]) => state.ipcMain.handlers.get(channel)!(event, ...args);
+
+  assert.equal(await call("desktop:setup-pair-link-take", stranger), undefined);
+  assert.match(String(await call("desktop:setup-pair-link-take", setup)), /jp_once/);
+  assert.equal(await call("desktop:setup-pair-link-take", setup), undefined);
+  assert.equal(await call("desktop:connection-get", stranger), undefined);
+  assert.equal(await call("desktop:connection-get", setup), snapshot);
+  assert.equal(await call("desktop:connection-test", stranger), undefined);
+  assert.equal(await call("desktop:connection-test", setup), snapshot);
+
+  const url = "https://hub.example/";
+  assert.deepEqual(await call("desktop:connection-edit", stranger, { action: "use", url }), { ok: false, error: "invalid" });
+  for (const bad of [undefined, [], { action: "erase", url }, { action: "use" }, { action: "add", url: " " }, { action: "add", url, pin: 7 }]) {
+    assert.deepEqual(await call("desktop:connection-edit", setup, bad), { ok: false, error: "invalid" });
+  }
+  assert.deepEqual(await call("desktop:connection-edit", setup, { action: "add", url, pin: "", extra: true }), { ok: true });
+  assert.deepEqual(await call("desktop:connection-edit", setup, { action: "disable", url }), { ok: true });
+  assert.deepEqual(edits, [{ action: "add", url }, { action: "disable", url }]);
 });

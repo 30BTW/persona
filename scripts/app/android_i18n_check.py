@@ -203,61 +203,76 @@ def _skip_char(source, i):
     return end + 1 if 0 < end - i <= 8 else i + 1
 
 
+_SCAN_NEXT = re.compile(r'[\n"\'/]')
+_SCAN_NEXT_BRACE = re.compile(r'[\n"\'/{}]')
+_UI_NEXT = re.compile(r'[\n"\'/()\[\]{},;]')
+
+
 def _scan_literals(source, i, line, found, stop_brace=False):
     n = len(source)
     depth = 1
+    next_token = _SCAN_NEXT_BRACE if stop_brace else _SCAN_NEXT
     while i < n:
+        match = next_token.search(source, i)
+        if match is None:
+            return n, line
+        i = match.start()
         c = source[i]
         if c == '\n':
             line += 1
             i += 1
-        elif source.startswith('//', i):
-            end = source.find('\n', i)
-            i = n if end < 0 else end
-        elif source.startswith('/*', i):
-            block, i = 1, i + 2
-            while i < n and block:
-                if source.startswith('/*', i):
-                    block, i = block + 1, i + 2
-                elif source.startswith('*/', i):
-                    block, i = block - 1, i + 2
-                else:
-                    line += source[i] == '\n'
-                    i += 1
-        elif source.startswith('"""', i):
-            start_line, out, i = line, ['"""'], i + 3
-            while i < n:
-                if source.startswith('"""', i):
-                    while i + 3 < n and source[i + 3] == '"':
-                        out.append('"')
+        elif c == '/':
+            nxt = source[i + 1:i + 2]
+            if nxt == '/':
+                end = source.find('\n', i)
+                i = n if end < 0 else end
+            elif nxt == '*':
+                block, i = 1, i + 2
+                while i < n and block:
+                    if source[i] == '/' and i + 1 < n and source[i + 1] == '*':
+                        block, i = block + 1, i + 2
+                    elif source[i] == '*' and i + 1 < n and source[i + 1] == '/':
+                        block, i = block - 1, i + 2
+                    else:
+                        line += source[i] == '\n'
                         i += 1
-                    out.append('"""')
-                    i += 3
-                    break
-                if source.startswith('${', i):
-                    out.append('${}')
-                    i, line = _scan_literals(source, i + 2, line, found, stop_brace=True)
-                else:
-                    line += source[i] == '\n'
-                    out.append(source[i])
-                    i += 1
-            found.append((start_line, ''.join(out)))
-        elif c == '"':
-            start_line, out, i = line, ['"'], i + 1
-            while i < n and source[i] not in '"\n':
-                if source[i] == '\\':
-                    out.append(source[i:i + 2])
-                    i += 2
-                elif source.startswith('${', i):
-                    out.append('${}')
-                    i, line = _scan_literals(source, i + 2, line, found, stop_brace=True)
-                else:
-                    out.append(source[i])
-                    i += 1
-            if i < n and source[i] == '"':
-                out.append('"')
+            else:
                 i += 1
-            found.append((start_line, ''.join(out)))
+        elif c == '"':
+            if source[i + 1:i + 3] == '""':
+                start_line, out, i = line, ['"""'], i + 3
+                while i < n:
+                    if source[i] == '"' and source[i + 1:i + 3] == '""':
+                        while i + 3 < n and source[i + 3] == '"':
+                            out.append('"')
+                            i += 1
+                        out.append('"""')
+                        i += 3
+                        break
+                    if source[i] == '$' and i + 1 < n and source[i + 1] == '{':
+                        out.append('${}')
+                        i, line = _scan_literals(source, i + 2, line, found, stop_brace=True)
+                    else:
+                        line += source[i] == '\n'
+                        out.append(source[i])
+                        i += 1
+                found.append((start_line, ''.join(out)))
+            else:
+                start_line, out, i = line, ['"'], i + 1
+                while i < n and source[i] not in '"\n':
+                    if source[i] == '\\':
+                        out.append(source[i:i + 2])
+                        i += 2
+                    elif source[i] == '$' and i + 1 < n and source[i + 1] == '{':
+                        out.append('${}')
+                        i, line = _scan_literals(source, i + 2, line, found, stop_brace=True)
+                    else:
+                        out.append(source[i])
+                        i += 1
+                if i < n and source[i] == '"':
+                    out.append('"')
+                    i += 1
+                found.append((start_line, ''.join(out)))
         elif c == "'":
             i = _skip_char(source, i)
         elif stop_brace and c == '{':
@@ -282,6 +297,8 @@ def literals(source):
 
 def kotlin_count(path):
     text = path.read_text(encoding='utf-8')
+    if not CJK.search(text):
+        return 0
     lines = text.split('\n')
     hits = set()
     for line, literal in literals(text):
@@ -416,34 +433,53 @@ def _branch(source, start, before, after, top, closed):
     return None
 
 
+_TRAILING_IDENT = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)\Z')
+_NAMED_EQ = re.compile(r'([A-Za-z_]\w*)\s*=$')
+_NOT_ASSIGN_OP = re.compile(r'[=!<>+\-*/]=$')
+_BARE_WHEN = re.compile(r'\bwhen\s*$')
+_CLOSER_TO_OPENER = {')': '(', ']': '[', '}': '{'}
+_PENDING_ENDS = tuple(ENDS) + ('',)
+
+
 def ui_literals(source):
     """(line, text, call, argument, source) for each string literal of Kotlin [source] that is a whole argument, or a
     branch of an argument's `if` / `else`, `when` or elvis expression: `call` is the innermost call it is passed to
     (None outside one), `argument` its parameter name or position (an int), or the name assigned to; `text` has
     templates and escapes blanked."""
+    if '"' not in source:
+        return []
     found, stack = [], []
     closed = None  # (name, end) of the last `(…)` closed: `if (…)` / `when (…)`
     i, line, n = 0, 1, len(source)
+    next_token = _UI_NEXT.search
     while i < n:
+        match = next_token(source, i)
+        if match is None:
+            break
+        i = match.start()
         c = source[i]
         if c == '\n':
             line += 1
             if stack and stack[-1].opener == '{':
                 stack[-1].prev, stack[-1].arg = stack[-1].arg, i + 1
             i += 1
-        elif source.startswith('//', i):
-            end = source.find('\n', i)
-            i = n if end < 0 else end
-        elif source.startswith('/*', i):
-            depth, i = 1, i + 2
-            while i < n and depth:
-                if source.startswith('/*', i):
-                    depth, i = depth + 1, i + 2
-                elif source.startswith('*/', i):
-                    depth, i = depth - 1, i + 2
-                else:
-                    line += source[i] == '\n'
-                    i += 1
+        elif c == '/':
+            nxt = source[i + 1:i + 2]
+            if nxt == '/':
+                end = source.find('\n', i)
+                i = n if end < 0 else end
+            elif nxt == '*':
+                depth, i = 1, i + 2
+                while i < n and depth:
+                    if source[i] == '/' and i + 1 < n and source[i + 1] == '*':
+                        depth, i = depth + 1, i + 2
+                    elif source[i] == '*' and i + 1 < n and source[i + 1] == '/':
+                        depth, i = depth - 1, i + 2
+                    else:
+                        line += source[i] == '\n'
+                        i += 1
+            else:
+                i += 1
         elif c == '"':
             start = i
             i, text = _string(source, i)
@@ -454,8 +490,8 @@ def ui_literals(source):
             before = source[max(0, start - 200):start].rstrip()
             top = stack[-1] if stack else None
             call = top.call if top and top.opener == '(' else None
-            named = re.search(r'([A-Za-z_]\w*)\s*=$', before)
-            if after[0] in ENDS and named and not re.search(r'[=!<>+\-*/]=$', before):
+            named = _NAMED_EQ.search(before)
+            if after[0] in ENDS and named and not _NOT_ASSIGN_OP.search(before):
                 found.append((here, text, call, named.group(1), source[start:i]))
             elif after[0] in ENDS and call and before.endswith(('(', ',')):
                 found.append((here, text, call, top.index, source[start:i]))
@@ -469,15 +505,15 @@ def ui_literals(source):
             i = _skip_char(source, i)
         elif c in '([{':
             head = source[max(0, i - 80):i].rstrip()
-            name = IDENTIFIER.fullmatch(re.split(r'[^A-Za-z0-9_]', head)[-1] or '-')
+            name = _TRAILING_IDENT.search(head)
             top = stack[-1] if stack else None
-            frame = _Frame(name.group() if c == '(' and name else None, c, max(0, i - 80) + len(head) - len(name.group()) if name else i, i + 1)
+            frame = _Frame(name.group(1) if c == '(' and name else None, c, max(0, i - 80) + len(head) - len(name.group(1)) if name else i, i + 1)
             if c == '{' and top:
                 # A `when` whose value is the whole argument: its branches' literals are that argument's.
                 if closed and closed[0] == 'when' and not source[closed[1]:i].strip():
                     keyword = closed[2]
                 else:
-                    bare = re.search(r'\bwhen\s*$', source[top.arg:i])
+                    bare = _BARE_WHEN.search(source[top.arg:i])
                     keyword = top.arg + bare.start() if bare else None
                 found_when = keyword is not None and _argument(top, source[top.arg:keyword])
                 if found_when and not found_when[2].strip():
@@ -485,14 +521,14 @@ def ui_literals(source):
             stack.append(frame)
             i += 1
         elif c in ')]}':
-            opener = {')': '(', ']': '[', '}': '{'}[c]
+            opener = _CLOSER_TO_OPENER[c]
             while stack:
                 frame = stack.pop()
                 if frame.opener == opener:
                     break
             else:
                 frame = None
-            if frame and frame.pending and source[i + 1:i + 200].lstrip(' \t')[:1] in tuple(ENDS) + ('',):
+            if frame and frame.pending and source[i + 1:i + 200].lstrip(' \t')[:1] in _PENDING_ENDS:
                 found.extend(frame.pending)
             closed = (frame.call, i + 1, frame.where) if frame and c == ')' else None
             i += 1
@@ -606,6 +642,8 @@ def xml_count(path):
 
 
 def source_files(root=ANDROID):
+    non_default_langs = set(languages(root)) - {'values'}
+    catalog = ('core', 'designsystem', 'src', 'debug', 'kotlin', 'persona', 'core', 'designsystem', 'catalog')
     for module in modules(root):
         src = module / 'src'
         for path in sorted(src.rglob('*')):
@@ -615,12 +653,11 @@ def source_files(root=ANDROID):
             if parts[0] in ('test', 'androidTest') or parts[0].startswith('test'):
                 continue
             # Only the design system's developer catalog is exempt; ordinary debug client code is still checked.
-            catalog = ('core', 'designsystem', 'src', 'debug', 'kotlin', 'persona', 'core', 'designsystem', 'catalog')
             if path.relative_to(root).parts[:len(catalog)] == catalog:
                 continue
             if path.suffix == '.kt':
                 yield path, kotlin_count
-            elif path.suffix == '.xml' and not any(p in (set(languages(root)) - {'values'}) for p in parts):
+            elif path.suffix == '.xml' and not any(p in non_default_langs for p in parts):
                 yield path, xml_count
 
 

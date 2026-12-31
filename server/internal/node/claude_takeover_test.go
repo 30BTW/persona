@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordtest"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -250,7 +251,7 @@ func TestClaudeTakeoverOffersForkForDesktopAndBackground(t *testing.T) {
 
 func startClaudeTakeoverWriter(t *testing.T, profile, id, cwd, entrypoint, kind, status string) (*exec.Cmd, <-chan error) {
 	t.Helper()
-	if !canStopClaudeWriter {
+	if !claude.TakeoverStopSupported {
 		t.Skip("test needs a POSIX Claude process")
 	}
 	exe, err := os.Executable()

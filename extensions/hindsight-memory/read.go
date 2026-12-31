@@ -183,6 +183,7 @@ type recallResult struct {
 }
 
 type recallResponse struct {
+	extra   []labeledEntry
 	Results []providerMemory          `json:"results"`
 	Facts   map[string]providerMemory `json:"source_facts"`
 }
@@ -667,6 +668,15 @@ func (e *engine) answerEntries(ctx context.Context, env entriesEnvelope) (entrie
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	var extra <-chan []labeledEntry
+	deadline, _ := ctx.Deadline()
+	extraCtx, stop := context.WithTimeout(ctx, min(1500*time.Millisecond, time.Until(deadline)-100*time.Millisecond))
+	defer stop()
+	if spaceID == "main" && e.mu != nil {
+		e.mu.RLock()
+		extra = e.conversations.lookup(extraCtx, env)
+		e.mu.RUnlock()
+	}
 	// The cursor is fingerprint:offset[:token]. Without a held answer, recall
 	// again. The fingerprint still rejects a different result.
 	version, position, _ := strings.Cut(p.After, ":")
@@ -680,7 +690,17 @@ func (e *engine) answerEntries(ctx context.Context, env entriesEnvelope) (entrie
 	}
 	entries := []wire.MemoryEntry{}
 	var labels []entryLabels
-	for i, c := range res.Candidates {
+	if extra != nil {
+		select {
+		case res.response.extra = <-extra:
+		case <-extraCtx.Done():
+		}
+	}
+	for _, row := range res.response.extra {
+		entries = append(entries, row.MemoryEntry)
+		labels = append(labels, row.entryLabels)
+	}
+	for _, c := range res.Candidates {
 		// A legacy host can only recheck a single source and cannot
 		// distinguish a synthesis from a fact.
 		observation := c.Kind == "entity_state"
@@ -692,7 +712,7 @@ func (e *engine) answerEntries(ctx context.Context, env entriesEnvelope) (entrie
 		if origin == "main" {
 			origin = ""
 		}
-		entry := wire.MemoryEntry{Topic: c.Topic, ID: "hs-" + digest([]any{a.partition, c.ID}), Text: c.Text, Status: "active", OriginSpace: origin, Categories: c.Categories, Layer: "fact", Domain: "work", Rank: 1000 - i, SourceRef: c.Sources[0].ID}
+		entry := wire.MemoryEntry{Topic: c.Topic, ID: "hs-" + digest([]any{a.partition, c.ID}), Text: c.Text, Status: "active", OriginSpace: origin, Categories: c.Categories, Layer: "fact", Domain: "work", SourceRef: c.Sources[0].ID}
 		if _, err := time.Parse(time.RFC3339Nano, c.Mentioned); err == nil {
 			entry.UpdatedAt = c.Mentioned
 		}
@@ -716,8 +736,14 @@ func (e *engine) answerEntries(ctx context.Context, env entriesEnvelope) (entrie
 			labels = append(labels, entryLabels{spaceID, c.Project, canonicalVisibility(c.Visibility)})
 		}
 	}
+	for i := range entries {
+		entries[i].Rank = 1000 - i
+	}
 	start := 0
 	fingerprint := digest([]any{env.ContractVersion, env.DatasetID, env.Scope, env.Project, env.Visibility, env.Topic, spaceID, a.Visibility, a.Scopes, p.Query, p.Domain, p.Layers, entries, labels})
+	if len(res.response.extra) > 0 {
+		fingerprint = digest([]any{fingerprint, env.CallerScene, cfg.ConversationEnabled, cfg.ConversationBank, cfg.Projects, cfg.ConversationIDs, cfg.Forget, cfg.RecallMinScore})
+	}
 	if p.AllSharedProjects {
 		fingerprint = digest([]any{fingerprint, "all_shared_projects"})
 	}

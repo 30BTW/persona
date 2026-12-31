@@ -256,6 +256,50 @@ export type DesktopKnownHubEntry =
   | { readonly url: string; readonly name?: string; readonly label?: string; readonly added?: number }
   | { readonly removed: string; readonly at: number };
 
+export interface DesktopMeshHubReport {
+  readonly hubId: string;
+  readonly name?: string;
+  readonly online: boolean;
+  readonly self: boolean;
+  readonly center: boolean;
+  readonly endpoints: readonly string[];
+  readonly tlsPort?: number;
+  readonly fp?: string;
+  readonly fpNext?: string;
+}
+export interface DesktopHubSessionReport {
+  readonly hubId: string;
+  readonly hubName?: string;
+  readonly endpoints: readonly string[];
+  readonly tlsPort?: number;
+  readonly fp?: string;
+  readonly fpNext?: string;
+  readonly mesh: readonly DesktopMeshHubReport[];
+  readonly deviceToken?: string;
+}
+export interface DesktopPairHubOptions {
+  readonly label?: string;
+  readonly knownHubs?: readonly DesktopKnownHubEntry[];
+}
+export interface DesktopHubGroupAddress {
+  readonly url: string;
+  readonly source: "paired" | "manual" | "mesh";
+  readonly enabled: boolean;
+  readonly online: boolean;
+  readonly inUse: boolean;
+  readonly member?: boolean;
+  readonly memberName?: string;
+}
+export interface DesktopHubGroup {
+  readonly url: string;
+  readonly hubId?: string;
+  readonly hubName?: string;
+  readonly current: boolean;
+  readonly activeUrl?: string;
+  readonly members: number;
+  readonly addresses: readonly DesktopHubGroupAddress[];
+}
+
 export interface DesktopOpenExternalResult {
   readonly ok: boolean;
   readonly error?: "invalid" | "denied" | "unavailable" | "failed";
@@ -273,6 +317,12 @@ export interface DesktopBridge {
   onHubRostersChange?(callback: (rosters: readonly DesktopHubRosterEntry[]) => void): () => void;
   onSelectManager?(callback: (managerId: string) => void): () => void;
   syncKnownHubs?(entries: readonly DesktopKnownHubEntry[]): void;
+  reportHubSession?(report: DesktopHubSessionReport): void;
+  takeHubSignIn?(): Promise<string | undefined>;
+  forgetHubSignIn?(rejectedToken?: string): Promise<void>;
+  pairHub?(link: string, options?: DesktopPairHubOptions): Promise<DesktopSwitchHubResult>;
+  hubGroups?(): readonly DesktopHubGroup[];
+  onHubGroupsChange?(callback: (groups: readonly DesktopHubGroup[]) => void): () => void;
   dictationSupported?(): boolean;
   startDictation?(options?: { readonly lang?: string }): Promise<{ readonly ok: boolean; readonly error?: DesktopDictationErrorCode }>;
   stopDictation?(): void;

@@ -16,6 +16,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/codemode"
 	"github.com/nwverse/persona/server/internal/extmgr"
+	"github.com/nwverse/persona/server/internal/extmgr/memoryhost"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/kb/kbrel"
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -106,7 +108,7 @@ func TestKBSearchRequestsAssistantOnlyForKnownPersonalMain(t *testing.T) {
 				if params.Query != "milestone" || params.Space != space || includeAssistantOnly != tc.wantPrivate {
 					t.Fatalf("read has query %q, space %q, assistant-only %t, want milestone, %q, %t", params.Query, params.Space, includeAssistantOnly, space, tc.wantPrivate)
 				}
-				return nil
+				return []wire.MemoryEntriesResult{{Tagged: true}}
 			})
 			if _, err := NewWithSync(h, reader).Tool(ctx, "kb_search", []byte(`{"query":" milestone "}`)); err != nil {
 				t.Fatal(err)
@@ -637,6 +639,12 @@ func TestSemanticResultsPreserveLexicalStop(t *testing.T) {
 		{kbwire.SearchStopScanTruncated, kbwire.SearchCauseDeadline, true},
 	} {
 		out, err := c.formatSearchToolOutput(t.Context(), nil, "delivery", "", 0, 0, nil, false, false, false, true, tc.reason, tc.cause, match)
+		if tc.incomplete {
+			if out != "" || err == nil {
+				t.Fatalf("semantic hit masked failure: %q %v", out, err)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -732,7 +740,7 @@ func TestRecallExactIdentifiersAndDirectEvidence(t *testing.T) {
 			}
 			rows = append(rows, row)
 		}
-		hits := c.searchRecall(t.Context(), h.e, tc.q, "", true)
+		hits, _ := c.searchRecall(t.Context(), h.e, tc.q, "", true)
 		facts := c.MainFacts(t.Context(), tc.q)
 		if len(hits) != 3 || len(facts) != 3 || hits[0].Text != rows[0].Text || hits[1].Text != tc.wrong || hits[2].Text != tc.right || facts[0].Assistant("").Text != rows[0].Text || strings.Contains(facts[0].Assistant("").Text, "Inference from") {
 			t.Fatalf("query %q: hits=%v facts=%v", tc.q, hits, facts)
@@ -828,7 +836,7 @@ func TestMainFactsWeakRelevance(t *testing.T) {
 		rows = append(rows, wire.MemoryEntry{ID: fmt.Sprint(len(rows)), Text: text, Rank: 900 - len(rows), Layer: "fact", Status: "active", SourceRef: ref})
 	}
 	for _, q := range []string{"Which lens did we choose for the lunar telescope?", "之前给月球背面那台望远镜选了哪款镜头？"} { // i18n-ignore
-		if got := c.searchRecall(t.Context(), h.e, q, "", true); len(got) == 0 {
+		if got, _ := c.searchRecall(t.Context(), h.e, q, "", true); len(got) == 0 {
 			t.Error("explicit semantic search was gated")
 		}
 	}
@@ -1318,10 +1326,96 @@ func TestKBSearchStructuredMemoryInCodeExec(t *testing.T) {
 	tool := NewWithSync(h, reader)
 	t.Run("visible", func(t *testing.T) { check(t, tool, true) })
 	t.Run("unavailable", func(t *testing.T) {
-		check(t, NewWithSync(h, factRead{{Err: context.DeadlineExceeded}}), false)
+		tool := NewWithSync(h, factRead{{Err: context.DeadlineExceeded}})
+		for _, format := range []string{"structured", "text"} {
+			out, err := tool.Tool(ctx, "kb_search", []byte(fmt.Sprintf(`{"query":"warehouse","format":%q}`, format)))
+			if err == nil || out != "" {
+				t.Fatalf("timeout leaked %q %v", out, err)
+			}
+		}
 	})
 	if _, err := h.e.ApplyUser(kb.KindProject, "warehouse", kb.UserUpdate{SensitiveCategories: []string{"finance"}}); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("hidden", func(t *testing.T) { check(t, tool, false) })
+}
+
+type reuseSearchReader struct {
+	factRead
+	scene  wire.MemoryCallerScene
+	scope  extwire.MemoryTimeoutScope
+	calls  int
+	change bool
+}
+
+func (r *reuseSearchReader) MemorySourcesGeneration() uint64 {
+	if r.change {
+		return uint64(r.calls)
+	}
+	return 1
+}
+
+func (r *reuseSearchReader) PrimaryMemorySceneReads(_ context.Context, b extmgr.MemoryReadBounds, p wire.MemoryEntriesParams, _ bool) []extmgr.MemorySourceRead {
+	r.calls++
+	r.scene, r.scope = p.CallerScene, b.TimeoutScope
+	return r.factRead
+}
+
+func TestKBSearchReuseCompleteness(t *testing.T) {
+	h := newHost(t)
+	if _, err := h.e.ApplyUser(kb.KindProject, "atlas", kb.UserUpdate{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.e.Store.PutSummary(kb.KindProject, "atlas", "Warehouse delivery details"); err != nil {
+		t.Fatal(err)
+	}
+	owner := WithMemoryPersonal(kbrel.WithCaller(t.Context(), kbrel.Caller{Known: true}), true)
+	empty := extmgr.MemorySourceRead{SceneMatched: true, Pages: []wire.MemoryEntriesResult{{Tagged: true}}}
+	page := wire.MemoryEntriesResult{Tagged: true, Entries: []wire.MemoryEntry{{ID: "answer", Text: "Warehouse delivery details", Status: "active", Layer: "fact", SourceRef: "conversation:work"}}}
+	prefix := page
+	prefix.HasMore, prefix.After = true, "next"
+	for _, scene := range []wire.MemoryCallerScene{wire.MemoryCallerSceneOwnerMain, wire.MemoryCallerSceneOwnerLeader} {
+		ctx := owner
+		if scene == wire.MemoryCallerSceneOwnerLeader {
+			ctx = WithMemoryProject(ctx, "atlas")
+		}
+		for _, tc := range []struct {
+			name   string
+			reads  factRead
+			status recallStatus
+		}{
+			{"complete empty", factRead{empty}, recallComplete},
+			{"denied", factRead{{Err: memoryhost.ErrReadNotGranted}}, recallDenied},
+			{"timeout", factRead{{Err: context.DeadlineExceeded}}, recallTimeout},
+			{"missing response", nil, recallFailed},
+			{"unfinished page", factRead{{SceneMatched: true, Pages: []wire.MemoryEntriesResult{prefix}}}, recallFailed},
+			{"failed sibling", factRead{{SceneMatched: true, Pages: []wire.MemoryEntriesResult{page}}, {Err: kb.ErrSearchIncomplete}}, recallFailed},
+			{"generation changed", factRead{empty}, recallFailed},
+		} {
+			t.Run(string(scene)+"/"+tc.name, func(t *testing.T) {
+				reader := &reuseSearchReader{factRead: tc.reads, change: tc.name == "generation changed"}
+				c := NewWithSync(h, reader, WithCallerAuthority(h), WithSessionPlaces(h.SessionPlaces))
+				hits, status := c.searchRecall(ctx, h.e, "warehouse", "", true)
+				if status != tc.status || len(hits) != 0 {
+					t.Fatalf("status=%+v hits=%v", status, hits)
+				}
+				for _, query := range []string{"warehouse", "absentterm"} {
+					for _, format := range []string{"text", "structured"} {
+						args := json.RawMessage(fmt.Sprintf(`{"query":%q,"format":%q}`, query, format))
+						out, err := c.Tool(ctx, "kb_search", args)
+						if tc.status.failed() {
+							if out != "" || err == nil || err.Error() != c.searchFailure(ctx).Error() {
+								t.Fatalf("incomplete %s: %q %v", format, out, err)
+							}
+						} else if err != nil || !strings.Contains(out, `"stop_reason":"complete"`) || strings.Contains(out, `"partial"`) {
+							t.Fatalf("completed %s: %q %v", format, out, err)
+						}
+					}
+				}
+				if reader.calls != 5 || reader.scene != scene || reader.scope != extwire.MemoryTimeoutScopeSearch {
+					t.Fatalf("calls=%d scene=%q scope=%q", reader.calls, reader.scene, reader.scope)
+				}
+			})
+		}
+	}
 }

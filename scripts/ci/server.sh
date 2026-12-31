@@ -26,8 +26,9 @@ compile_host_steps() {
 compile_windows_step() {
   local vet_seconds="${CI_VET_SECONDS:-600}"
   # Run go vet before go build (matching compile_host_steps): go vet compiles packages and test variants in one action
-  # graph and populates GOCACHE, so the subsequent go build hits cache and only links ./cmd/... binaries.
-  ci_run 'Windows node build and vet' "$vet_seconds" bash -c 'cd server && GOOS=windows GOARCH=amd64 go vet -ldflags= ./... && GOOS=windows GOARCH=amd64 go build ./...'
+  # graph and populates GOCACHE, so the subsequent go build hits cache and only links ./cmd/... binaries (skipping DWARF
+  # generation with -ldflags=-w since this check discards output binaries).
+  ci_run 'Windows node build and vet' "$vet_seconds" bash -c 'cd server && GOOS=windows GOARCH=amd64 go vet -ldflags= ./... && GOOS=windows GOARCH=amd64 go build -ldflags=-w ./...'
 }
 
 compile_gofmt_step() {

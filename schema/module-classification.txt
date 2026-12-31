@@ -900,9 +900,9 @@ go server/internal/herdr core
 go server/internal/herdrcore core
 go server/internal/host core
 go server/internal/hub core
-go server/internal/hub/artifactrules core
 go server/internal/hub/artifacts core
 go server/internal/hub/artifacts/app core
+go server/internal/hub/artifacts/rules core
 go server/internal/hub/clientop core
 go server/internal/hub/clientop/clientoptest core
 go server/internal/hub/clientop/integration core
@@ -911,6 +911,7 @@ go server/internal/hub/extterminal/extsocket core
 go server/internal/hub/extterminal/extsocket/extsockettest core
 go server/internal/hub/extterminal/socketflow core
 go server/internal/hub/federation core
+go server/internal/hub/federation/ddns core
 go server/internal/hub/federation/integration core
 go server/internal/hub/federation/tunneltest core
 go server/internal/hub/federation/voice core
@@ -929,6 +930,7 @@ go server/internal/hub/jsoncut core
 go server/internal/hub/lookupload core
 go server/internal/hub/machinecards core
 go server/internal/hub/machinecards/assignment core
+go server/internal/hub/machinecards/codexinventory core
 go server/internal/hub/machinecards/keptentry core
 go server/internal/hub/machineremove core
 go server/internal/hub/peercount core

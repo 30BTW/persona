@@ -299,7 +299,7 @@ func TestKBSearchTodoTriStateProperties(t *testing.T) {
 			}
 			opts = append(opts, WithTodoState(lookup))
 		}
-		matches := NewWithSync(h, reader, opts...).searchRecall(ctx, h.e, "warehouse", "", true)
+		matches, _ := NewWithSync(h, reader, opts...).searchRecall(ctx, h.e, "warehouse", "", true)
 
 		want := true
 		if todoCheck && hasWhen && event == "todo_closed" {

@@ -11,7 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/hub/artifactrules"
+	"github.com/nwverse/persona/server/internal/hub/artifacts/rules"
 )
 
 // The guest-append scope of page storage (#27556; docs/server/web-publishing.md "Guest entries"). It is off for every

@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as placements from "../../lib/ui-placements-client";
+import { uIPlacementID, uIPlacementManagerID, uIPlacementRegionID, uIPlacementRevision, uIPlacementScope } from "../../lib/ui-placements-wire";
 import { TaskWorkspaceCanvas } from "./TaskWorkspaceCanvas";
 import { KANBAN_NESTING_MODE_STORAGE_KEY } from "./TaskWorkspaceDirectionKanban";
 
@@ -216,6 +218,85 @@ describe("TaskWorkspaceCanvas single h-14 header & Display Options popover", () 
     expect(badge()).toBeNull();
     expect(host.querySelector('[data-testid="tw-direction-kanban"]')).toBeNull();
   });
+
+  it("keeps narrow scoped-direction header actions shrinkable, icon-collapsible, and anchors the Display Options popover to the header (#51305)", async () => {
+    const onBack = vi.fn();
+    const onNewTask = vi.fn();
+    const onSelectDirection = vi.fn();
+    const placementsSpy = vi.spyOn(placements, "usePublicUIPlacements").mockReturnValue({
+      layout: {
+        owner: { kind: "hub_public", hub_scope: "test", manager_id: uIPlacementManagerID("team-mgr") },
+        revision: uIPlacementRevision("r1"),
+        baseline: [],
+        overrides: [],
+      },
+      recommendation: { digest: "test", baseline: [] },
+      resolved: ["web:regular", "web:compact"].map((scope) => ({
+        scope: uIPlacementScope(scope),
+        region_id: uIPlacementRegionID("core/tasks.board-toolbar"),
+        count_rule: "none",
+        entries: [{ id: uIPlacementID("module/task-workspace/panorama"), visibility: "pinned", source: "override" }],
+      })),
+    });
+
+    try {
+      renderCanvas({
+        directionFilter: "dir_active",
+        directionLabel: "Very Long Scoped Direction Title For Narrow Mobile Header",
+        onBack,
+        onNewTask,
+        onSelectDirection,
+      });
+      await flush();
+
+      const header = host.querySelector<HTMLElement>("header.tw-canvas-header")!;
+      expect(header).not.toBeNull();
+      expect(header.className).toContain("h-14");
+
+      // Title group must be shrinkable (not shrink-0) so narrow headers never push trailing actions out
+      const titleGroup = header.querySelector<HTMLElement>(".tw-canvas-title-group")!;
+      expect(titleGroup.className).toContain("min-w-0");
+      expect(titleGroup.className).toContain("shrink");
+      expect(titleGroup.className).not.toMatch(/\bshrink-0\b/);
+
+      // Back, Breadcrumb-All, and New task wrap text in narrow-collapsible label spans while preserving aria-label & title
+      const backBtn = header.querySelector<HTMLButtonElement>('[data-testid="tw-canvas-back"]')!;
+      expect(backBtn.getAttribute("aria-label")).toBeTruthy();
+      expect(backBtn.getAttribute("title")).toBeTruthy();
+      expect(backBtn.querySelector(".tw-canvas-action-label")).not.toBeNull();
+
+      const breadcrumbAll = header.querySelector<HTMLButtonElement>('[data-testid="tw-canvas-breadcrumb-all"]')!;
+      expect(breadcrumbAll.getAttribute("aria-label")).toBeTruthy();
+      expect(breadcrumbAll.getAttribute("title")).toBeTruthy();
+      expect(breadcrumbAll.querySelector(".tw-canvas-breadcrumb-label")).not.toBeNull();
+
+      const newTaskBtn = header.querySelector<HTMLButtonElement>('[data-testid="tw-canvas-new-task"]')!;
+      expect(newTaskBtn.getAttribute("aria-label")).toBeTruthy();
+      expect(newTaskBtn.getAttribute("title")).toBeTruthy();
+      expect(newTaskBtn.querySelector(".tw-canvas-action-label")).not.toBeNull();
+
+      // Clicking narrow controls still works
+      act(() => backBtn.click());
+      act(() => breadcrumbAll.click());
+      act(() => newTaskBtn.click());
+      expect(onBack).toHaveBeenCalledTimes(1);
+      expect(onSelectDirection).toHaveBeenCalledWith("");
+      expect(onNewTask).toHaveBeenCalledTimes(1);
+
+      // Display Options popover must anchor to .tw-canvas-header (not a position:relative trigger wrapper)
+      const trigger = header.querySelector<HTMLButtonElement>('[data-testid="tw-display-options-trigger"]')!;
+      expect(trigger.parentElement?.className).not.toMatch(/\brelative\b/);
+      expect(header.querySelector<HTMLElement>(".tw-canvas-actions")?.className).not.toMatch(/\brelative\b/);
+
+      act(() => trigger.click());
+      await flush();
+      const popover = header.querySelector<HTMLElement>('[role="dialog"][data-testid="tw-display-options-popover"]');
+      expect(popover).not.toBeNull();
+      expect(popover?.querySelector('[data-testid="tw-overview-mode-panorama"]')).not.toBeNull();
+    } finally {
+      placementsSpy.mockRestore();
+    }
+  });
 });
 
 describe("Large Text non-clipping CSS and layout guards (#51271)", () => {
@@ -228,6 +309,26 @@ describe("Large Text non-clipping CSS and layout guards (#51271)", () => {
     expect(css).toContain("var(--radius-card)");
     // No fixed 15px-34px heights on interactive/text controls
     expect(css).not.toMatch(/(?<!min-)(?<!max-)(?<!line-)height:\s*(?:1[5-9]|2\d|3[0-4])px\s*;/);
+
+    // Narrow header & popover anchoring invariants (#51305, #51330)
+    // Title group stays unclipped so .touch-hit::before 44px targets and focus rings are never cut off.
+    const titleGroupBlock = css.match(/\.tw-canvas-title-group\s*\{[^}]*\}/s)?.[0] ?? "";
+    expect(titleGroupBlock).toContain("flex: 0 1 auto;");
+    expect(titleGroupBlock).toContain("min-width: 0;");
+    expect(titleGroupBlock).not.toMatch(/\boverflow\s*:\s*(?:hidden|clip)\b/);
+    expect(css).toMatch(/\.tw-canvas-tabs\s+\[role="tablist"\]\s*\{[^}]*min-width:\s*0;/s);
+
+    const narrowContainerBlock = css.match(/@container\s*\(max-width:\s*34rem\)\s*\{[\s\S]*?\n\}/)?.[0] ?? "";
+    expect(narrowContainerBlock).toContain(".tw-canvas-action-label");
+    expect(narrowContainerBlock).toContain("min-width: calc(var(--spacing) * 14);");
+    expect(narrowContainerBlock).not.toMatch(/\b\d+px\b/);
+
+    const popoverBlock = css.match(/\.tw-display-options-popover\s*\{[^}]*\}/s)?.[0] ?? "";
+    expect(popoverBlock).toContain("right: calc(var(--spacing) * 3);");
+    expect(popoverBlock).toContain("width: min(calc(var(--spacing) * 75), calc(100% - var(--spacing) * 6));");
+    expect(popoverBlock).toContain("max-width: calc(100vw - var(--spacing) * 6);");
+    expect(popoverBlock).toContain("max-height: min(calc(var(--spacing) * 115), calc(100dvh - var(--spacing) * 24));");
+    expect(popoverBlock.replace(/border:\s*1px\s+solid\s+var\(--line\);/, "")).not.toMatch(/\b\d+px\b/);
   });
 
   it("uses min-height on UsageMap, Fleet, and TerminalPanel text-bearing controls", () => {

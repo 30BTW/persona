@@ -22,7 +22,7 @@ import {
   type RecoveryAttemptRequest,
   type RecoveryTrigger,
 } from "../src/main-window-recovery.js";
-import { appPairingURL } from "../src/pairing.js";
+import { parsePairingLink } from "../src/pairing.js";
 import { hubPartition } from "../src/sessions.js";
 import { loadStrings } from "../src/strings.js";
 import { openDesktop } from "../src/tray-menu.js";
@@ -170,10 +170,11 @@ test("recovery fallback page is offline, zero-script, XSS-escaped, light/dark-aw
     sanitizeRecoveryURL("https://hub.example/persona/s/box/chat?view=chat&next_token=1#section", hub.url.href, url => inHub(hub, url)),
     "https://hub.example/persona/s/box/chat?view=chat&next_token=1#section",
   );
-  const pairingHref = appPairingURL(hub, "persona://pair?url=https%3A%2F%2Fhub.example%2Fpersona%2F&token=pair-secret");
-  assert.ok(pairingHref?.includes("?token="), "appPairingURL emits a query token parameter");
+  const pairingHref = parsePairingLink("persona://pair?url=https%3A%2F%2Fhub.example%2Fpersona%2F&token=pair-secret", { allowLoopbackHTTP: false })?.initialURL;
+  assert.ok(pairingHref?.endsWith("#token=pair-secret"), "a pairing link signs in through the fragment");
   for (const sensitive of [
     pairingHref!,
+    "https://hub.example/persona/?token=pair-secret",
     "https://hub.example/persona/s/box?view=chat&TOKEN=upper-secret",
     "https://hub.example/persona/?%74oken=encoded-secret",
     "https://hub.example/persona/?token",
@@ -1268,6 +1269,7 @@ const electronStub = {
   net: { isOnline: () => true, fetch: async () => new Response("") },
   protocol: { registerSchemesAsPrivileged() {}, handle() {} },
   screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1440, height: 900 } }], getPrimaryDisplay: () => ({ id: 1 }) },
+  safeStorage: { isEncryptionAvailable: () => true, getSelectedStorageBackend: () => "keychain", encryptString: text => Buffer.from(text, "utf8").map(byte => byte ^ 0x5a), decryptString: sealed => Buffer.from(sealed.map(byte => byte ^ 0x5a)).toString("utf8") },
   shell: { openExternal: async () => {} },
   powerMonitor,
   powerSaveBlocker: { start: () => 1, stop() {}, isStarted: () => false },

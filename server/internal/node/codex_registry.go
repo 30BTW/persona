@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhierarchy"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhistory"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
@@ -77,7 +78,9 @@ type codexRegistry struct {
 	remotes            map[string]*codexRemote
 	retryBook          *codexdaemon.RetryBook // server id -> attempts that did not connect (codex_backoff.go)
 	rejectLog          *codexdaemon.RejectLog // endpoint -> refused handshakes not yet logged (codex_windows_send.go)
+	exits              *codexdaemon.ExitBook  // pane-exited daemon threads awaiting background unsubscribe
 	daemonRestarts     map[string]time.Time   // canonical home -> last idle restart attempt, under mu
+	reportMu           sync.Mutex             // serializes codex.inventory reports to hub
 	report             func(proto.CodexConfig)
 	// kept: answers of owners that Codex has not confirmed yet (codex_remote_asks_shim.go); a resident's outlast this Node.
 	kept *codexask.KeptAnswers
@@ -113,6 +116,7 @@ func newCodexRegistry() *codexRegistry {
 		remotes:         map[string]*codexRemote{},
 		retryBook:       codexdaemon.NewRetryBook(),
 		rejectLog:       codexdaemon.NewRejectLog(),
+		exits:           codexdaemon.NewExitBook(),
 		kept:            &codexask.KeptAnswers{},
 		archiveWatch:    &codexask.ArchiveWatch{},
 		scan:            scanCodexProcesses,
@@ -233,7 +237,7 @@ func (n *Node) configureCodex(c proto.CodexConfig) {
 		r.config.Joined = map[string]string{}
 	}
 	for id, instance := range c.Joined {
-		if validID(id) {
+		if validID(id) && (r.exits == nil || !r.exits.IsExited(id)) {
 			r.config.Joined[id] = instance
 		}
 	}
@@ -255,6 +259,8 @@ func (n *Node) rememberCodex() {
 	if r == nil {
 		return
 	}
+	r.reportMu.Lock()
+	defer r.reportMu.Unlock()
 	r.mu.Lock()
 	if !r.handed {
 		r.held = true
@@ -1506,7 +1512,12 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 		if c, t, err := n.codexOwner(id); err == nil {
 			t.checklist.Apply(&s, m.codexPlanAt)
 			elsewhere = true
-			s.SourceKind, s.SourceInstanceID, s.Status, s.Attached = "codex_app_server", c.spec.ID, t.status, t.joined
+			exitedIdle := n.codexExitedIdle(id, t)
+			status := t.status
+			if exitedIdle {
+				status = proto.StatusOffline
+			}
+			s.SourceKind, s.SourceInstanceID, s.Status, s.Attached = "codex_app_server", c.spec.ID, status, t.joined
 			s.Capabilities.QueueEdit, s.Capabilities.QueueSendNow = ownerQueueControls(c, t)
 			if !*s.Capabilities.QueueSendNow && c.wire != nil && t.parent == "" && t.turn == "" && t.ended == "" && t.status != proto.StatusWorking && t.status != proto.StatusBlocked && n.codexDesktopQueuePausedIn(src, cdx) {
 				s.Capabilities.QueueSendNow = proto.Bool(true)
@@ -1551,7 +1562,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 			n.codexEffortRow(id, &s.Efforts, &s.Effort, m) // codex_effort.go
 			n.codexSpeedRow(&s)
 			n.codexRewindRow(id, &s)
-			if s.Suggestion == "" && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) && t.failure == "" && !t.interrupted && t.parent == "" {
+			if !exitedIdle && s.Suggestion == "" && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) && t.failure == "" && !t.interrupted && t.parent == "" {
 				s.Suggestion = n.listPolicy.Suggestions().Text(id)
 				if s.Suggestion == "" && n.listPolicy.Suggestions().Pending(id) {
 					s.SetNativeSuggestionPending(true)
@@ -1708,7 +1719,8 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 		s.Title = codexhome.RowTitle(s.Title, s.Cwd)
 		// The rollout belongs to the thread across writer transitions. Approval
 		// authority still belongs to the joined runtime and is independent.
-		if !ownerAmbiguous && !s.IsSubagent && s.ParentThreadID == "" && s.SourceKind != "identity_conflict" &&
+		exitedOffline := n.codices != nil && n.codices.exits.IsExited(id) && s.Status == proto.StatusOffline
+		if !ownerAmbiguous && !exitedOffline && !s.IsSubagent && s.ParentThreadID == "" && s.SourceKind != "identity_conflict" &&
 			time.Since(s.UpdatedAt) < codexask.AskMaxAge && (s.SourceKind == "codex_app_server" && s.Capabilities.Send || codexDesktopChatIn(src, cdx)) {
 			desktopAsks[id] = src
 			s.Capabilities.AnswerQuestions = s.Capabilities.Send
@@ -1734,6 +1746,7 @@ func (n *Node) codexSessionsIn(seen map[string]bool, pass *listRound) []proto.Se
 	sort.Slice(out, func(i, j int) bool { return out[i].SessionID < out[j].SessionID })
 	resolveCodexHierarchy(out)
 	codexdesktop.SlotSessions(out)
+	codexhierarchy.ClearSpacesFor(out, n.codices.exits.IsExited)
 	saved := make(map[string]proto.Session, len(out)+len(suppressed))
 	for id, last := range previous {
 		if cdx.rolloutFacts().homeUnavailable(sources[id].home) || cdx.rowUnavailable(id) || suppressed[id] {
@@ -1781,6 +1794,9 @@ func (r *codexRegistry) publishQuestionSources(seq uint64, pass *codexRound, row
 	}
 	unknown := make(map[string]bool)
 	for id, src := range r.desktopAsks {
+		if r.exits != nil && r.exits.IsExited(id) {
+			continue
+		}
 		if pass.rolloutFacts().homeUnavailable(src.home) || pass.rowUnavailable(id) {
 			sources[id], unknown[id] = src, true
 		}

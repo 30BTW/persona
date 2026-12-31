@@ -715,6 +715,32 @@ class ManualWorkflowTests(unittest.TestCase):
         self.assertEqual(scripts_checkout['with'],
                          {'fetch-depth': '0', 'filter': 'blob:none', 'persist-credentials': 'false'})
 
+    def test_non_cone_checkout_can_append_patterns_without_system_git_templates(self):
+        # checkout@v4 appends to info/sparse-checkout directly. Running git sparse-checkout
+        # set here would create the missing directory itself and mask the runner failure.
+        workflows = Path(__file__).resolve().parents[2] / '.github/workflows'
+        for name, job in [('pr-fast-guards', 'static'), ('ui-governance', 'governance'),
+                          ('android-release-compile', 'changes')]:
+            with self.subTest(workflow=name), tempfile.TemporaryDirectory() as tmp:
+                workflow = yaml.load((workflows / (name + '.yml')).read_text(), Loader=yaml.BaseLoader)
+                steps = workflow['jobs'][job]['steps']
+                checkout = next(step for step in steps if step.get('uses', '').startswith('actions/checkout@'))
+                self.assertEqual(checkout['with']['sparse-checkout-cone-mode'], 'false')
+                runner = Path(tmp) / 'runner temp'
+                runner.mkdir()
+                empty = Path(tmp) / 'empty'
+                empty.mkdir()
+                env = dict(os.environ, RUNNER_TEMP=runner.as_posix())
+                if steps[0] is not checkout:
+                    setup = steps[0]
+                    self.assertEqual(setup.get('if'), checkout.get('if'))
+                    subprocess.run([host_bash.bash(), '-ec', setup['run']], cwd=tmp, env=env, check=True)
+                template = checkout.get('env', {}).get('GIT_TEMPLATE_DIR', str(empty))
+                env['GIT_TEMPLATE_DIR'] = template.replace('${{ runner.temp }}', runner.as_posix())
+                subprocess.run(['git', 'init', '-q', 'repo'], cwd=tmp, env=env, check=True)
+                with (Path(tmp) / 'repo/.git/info/sparse-checkout').open('a', encoding='utf-8') as patterns:
+                    patterns.write(checkout['with']['sparse-checkout'])
+
     def test_ui_governance_always_checks_the_merge_with_read_only_access(self):
         path = Path(__file__).resolve().parents[2] / '.github/workflows/ui-governance.yml'
         workflow = yaml.load(path.read_text(), Loader=yaml.BaseLoader)
@@ -724,7 +750,7 @@ class ManualWorkflowTests(unittest.TestCase):
         job = workflow['jobs']['governance']
         self.assertEqual(job['name'], 'Core UI Governance')
         self.assertNotIn('if', job)
-        checkout, check = job['steps']
+        _, checkout, check = job['steps']
         self.assertIn("github.event_name == 'pull_request' && github.sha", checkout['with']['ref'])
         self.assertEqual(checkout['with']['fetch-depth'], '2')
         self.assertEqual(checkout['with']['filter'], 'blob:none')
@@ -757,7 +783,7 @@ class ManualWorkflowTests(unittest.TestCase):
         changes, compile_job = jobs['changes'], jobs['compile']
         self.assertNotIn('if', changes)
         self.assertEqual(changes['outputs'], {'android': '${{ steps.paths.outputs.android }}'})
-        checkout = changes['steps'][0]['with']
+        checkout = changes['steps'][1]['with']
         self.assertEqual((checkout['ref'], checkout['fetch-depth'], checkout['filter'], checkout['persist-credentials']),
                          ('${{ github.sha }}', '2', 'blob:none', 'false'))
         # The required check: a stable name, skipped (which GitHub counts as passed) only on an explicit "false".

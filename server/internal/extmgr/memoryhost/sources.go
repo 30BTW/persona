@@ -529,7 +529,7 @@ func (h *Service) memoryReads(ctx context.Context, b MemoryReadBounds, scene *me
 				ps.logf("plugin %s: memory.entries: configured source unavailable", r.Extension)
 			}
 		} else if cfg != nil {
-			budget -= trimMemoryEngineRead(&r, scene.Space, min(budget, targets[i].binding.MaxBytes), !primaryOnly)
+			budget -= trimMemoryEngineRead(&r, scene.Space, min(budget, targets[i].binding.MaxBytes), !primaryOnly, primaryOnly && b.TimeoutScope == extwire.MemoryTimeoutScopeSearch)
 		}
 		if len(r.Drops) > 0 {
 			ps.logf("plugin %s: memory.entries: ignored undecodable applicability dimensions (entries kept): %s",

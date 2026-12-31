@@ -29,8 +29,8 @@ func TestNotReadySkipsNeitherCountNorEndAStreak(t *testing.T) {
 			setTasks(s, schedule.Task{ID: "p", Title: "Patrol", Repeat: schedule.RepeatDaily, Time: "02:00", Enabled: true})
 			outcome(s, "p", schedule.RunFailed, "API Error: 503")
 			outcome(s, "p", schedule.RunSkipped, "missed")
-			for _, why := range []error{errNotReady, fmt.Errorf("readiness: %w", errNotReady), errNotReady, errNotReady} {
-				if err := s.schedule().SkipRun(schedule.ScheduleRun{Kind: "routine", RefID: "p"}, why); !errors.Is(err, errNotReady) {
+			for _, why := range []error{schedule.ErrNotReady, fmt.Errorf("readiness: %w", schedule.ErrNotReady), schedule.ErrNotReady, schedule.ErrNotReady} {
+				if err := s.schedule().SkipRun(schedule.ScheduleRun{Kind: "routine", RefID: "p"}, why); !errors.Is(err, schedule.ErrNotReady) {
 					t.Fatal(err)
 				}
 				if p := f.pushed(); len(p) != 0 {

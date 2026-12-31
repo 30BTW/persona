@@ -295,6 +295,7 @@ type Store struct {
 	historyRevision         uint64
 	prompt                  atomic.Pointer[promptSnapshot]
 	readOnly                bool
+	missingAtOpen           atomic.Bool // only a read-only store may start without an archive
 	Dir                     string
 	projectList, peopleList entryIndex       // immutable rows, published under metaMu
 	entryBudget             entryIndexBudget // shared byte ceiling for both indexes

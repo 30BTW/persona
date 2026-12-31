@@ -203,4 +203,4 @@ entries (calls outside the conversation), orchestration tokens included, under t
   against `MOCK_OMP=1 PORT=<dedicated port> python3 scripts/mock/mock_hub.py` (which lists an `omp` launcher and refuses an omp
   start that is async or sets those options, as the node does), `PersonaUITests/NewAgentAttachmentsTests/testOmpStartsWithItsFirstMessageAndNoOptions`
   picks omp in New Agent and checks the start's body.
-- Hub: `TestRuntimePushTitle` (`server/internal/hub/runtime_test.go`) covers an omp card's push title.
+- Hub: `TestRuntimePushTitle` (`server/internal/hub/pushburst/runtime_test.go`) covers an omp card's push title.

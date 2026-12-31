@@ -61,7 +61,7 @@ func (c *Component) TaskMachine(ctx context.Context, t Task) string {
 	}
 	def := c.host.SettingsMachineID(ctx)
 	if t.Cwd == "" && !t.ContinuesSource() {
-		return c.host.MachineFallbackScheduleMachine(ctx, def, time.Now())
+		return c.fallbackScheduleMachine(ctx, def, time.Now())
 	}
 	return def
 }

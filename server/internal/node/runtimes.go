@@ -75,8 +75,7 @@ type runtimeAgent interface {
 	// compose adds to a message what the agent has to be told of the session with each one. model: the one picked for it.
 	compose(n *Node, h *runtimeConn, session, model string, req *agentexec.SendRequest)
 	// describe adds to a session's info what its row, or the node, knows beside the runtime protocol.
-	describe(n *Node, row *proto.Session, info map[string]any)
-	describeUnlisted(n *Node, h *runtimeConn, id, conv, rootDir string, summary *proto.SwarmSummary, info map[string]any)
+	describe(n *Node, h *runtimeConn, id string, row *proto.Session, conv, rootDir string, summary *proto.SwarmSummary, info map[string]any)
 	// refusedAuto: err says that the agent has no auto mode here.
 	refusedAuto(err error) bool
 	// keepsText: a session's live text does not go to the hub now.
@@ -164,8 +163,7 @@ func (plainRuntime) readonlyOffer(*Node) ([]string, bool)                       
 func (plainRuntime) callError(err error, _ string) error                                 { return err }
 func (plainRuntime) listed(*Node, *runtimeConn, []proto.Session)                         {}
 func (plainRuntime) compose(*Node, *runtimeConn, string, string, *agentexec.SendRequest) {}
-func (plainRuntime) describe(*Node, *proto.Session, map[string]any)                      {}
-func (plainRuntime) describeUnlisted(*Node, *runtimeConn, string, string, string, *proto.SwarmSummary, map[string]any) {
+func (plainRuntime) describe(*Node, *runtimeConn, string, *proto.Session, string, string, *proto.SwarmSummary, map[string]any) {
 }
 func (plainRuntime) refusedAuto(error) bool                     { return false }
 func (plainRuntime) keepsText(*Node, *runtimeConn, string) bool { return false }

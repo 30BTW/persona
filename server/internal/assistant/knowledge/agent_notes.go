@@ -77,6 +77,9 @@ func (c *Component) AgentKnowledgeCall(ctx context.Context, name string, args js
 		if memory != nil && (a.Scope == "" || a.Scope == "memory") {
 			var limited bool
 			facts, result.MemoryStatus, limited = memory(ctx, a.Query)
+			if result.MemoryStatus == "unavailable" {
+				return proto.TextResult(kb.ErrSearchIncomplete.Error(), true)
+			}
 			result.Truncated = result.Truncated || limited
 		}
 		if typed || len(facts) > 0 {
@@ -86,7 +89,10 @@ func (c *Component) AgentKnowledgeCall(ctx context.Context, name string, args js
 			}
 			rows = append(rows, facts...)
 			if typed && backgroundOn && a.Scope != "memory" {
-				background, limited := kb.SearchAgentBackground(ctx, c.Dir(), a.Scope, a.Query)
+				background, limited, scanErr := kb.SearchAgentBackground(ctx, c.Dir(), a.Scope, a.Query)
+				if scanErr != nil {
+					return proto.TextResult(kb.ErrSearchIncomplete.Error(), true)
+				}
 				result.Truncated = result.Truncated || limited
 				note := prompts.RenderAgentBackgroundNotice(string(c.host.Lang(ctx)))
 				for _, entry := range background {
@@ -94,6 +100,9 @@ func (c *Component) AgentKnowledgeCall(ctx context.Context, name string, args js
 				}
 			}
 			result.Results = &rows
+		}
+		if ctx.Err() != nil {
+			return proto.TextResult(kb.ErrSearchIncomplete.Error(), true)
 		}
 		raw, err := json.Marshal(result)
 		if err != nil {

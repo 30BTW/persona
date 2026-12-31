@@ -4,10 +4,13 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { errorText } from "../lib/api";
 import { here, hostOf, hubTitle, type SavedHub } from "../lib/hubs";
+import { outsideCurrentHub } from "../lib/desktop-hub-rosters";
 import { addHub, normalizeHubURL, removeHub, renameHub, restoreHub } from "../lib/hubs-manage";
 import { Button, Dialog, IconButton, toast, type ToastAction } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { Group, Pill, Row } from "./settings/SettingsParts";
+import type { DesktopHubGroup, DesktopSwitchHubResult } from "../../../spec/desktop-bridge";
+import { availableAddresses, groupSavedHubs, isPairingLink, knownHubEntries, pairingLinkHost, useHubGroups } from "../lib/desktop-hub-session";
 import { goToHub, noopSubscribe, useHubs, type UseHubsDeps } from "./hub-menu";
 import { t } from "../i18n";
 
@@ -24,6 +27,7 @@ export interface AddHubDialogViewProps {
   label: string;
   error?: string;
   busy?: boolean;
+  acceptsPairingLink?: boolean;
   normalizeURL?: (input: string) => { url: string } | { error: string };
   onUrlChange: (value: string) => void;
   onLabelChange: (value: string) => void;
@@ -44,6 +48,9 @@ export interface RenameHubDialogViewProps {
 export interface HubListViewProps {
   rows: readonly SavedHub[];
   current: string;
+  groups?: Readonly<Record<string, DesktopHubGroup>>;
+  acceptsPairingLink?: boolean;
+  onOpenSettings?: () => void;
   actionError?: string;
   switchingUrl?: string | null;
   removingUrls?: readonly string[];
@@ -234,13 +241,15 @@ export function AddHubDialogView({
   label,
   error,
   busy = false,
+  acceptsPairingLink = false,
   normalizeURL = normalizeHubURL,
   onUrlChange,
   onLabelChange,
   onSave,
   onClose,
 }: AddHubDialogViewProps) {
-  const parsed = url.trim() ? normalizeURL(url) : null;
+  const pairing = acceptsPairingLink && isPairingLink(url);
+  const parsed = url.trim() && !pairing ? normalizeURL(url) : null;
   return (
     <Dialog
       open={open}
@@ -252,7 +261,7 @@ export function AddHubDialogView({
           <Button tone="quiet" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button tone="primary" busy={busy} disabled={!parsed || "error" in parsed} onClick={onSave}>
+          <Button tone="primary" busy={busy} disabled={!pairing && (!parsed || "error" in parsed)} onClick={onSave}>
             {t("hubs.add")}
           </Button>
         </>
@@ -266,14 +275,16 @@ export function AddHubDialogView({
         }}
       >
         <Field
-          label={t("hubs.address")}
+          label={t(acceptsPairingLink ? "hubs.address_or_link" : "hubs.address")}
           autoFocus
           mono
           value={url}
           onChange={onUrlChange}
           placeholder={t("hubs.address_placeholder")}
           error={error || (parsed && "error" in parsed ? parsed.error : "")}
-          hint={parsed && "url" in parsed ? t("hubs.will_open", { url: parsed.url }) : t("hubs.address_hint")}
+          hint={pairing
+            ? t("hubs.will_pair", { host: pairingLinkHost(url) })
+            : parsed && "url" in parsed ? t("hubs.will_open", { url: parsed.url }) : t(acceptsPairingLink ? "hubs.address_or_link_hint" : "hubs.address_hint")}
         />
         <Field label={t("hubs.name_optional")} value={label} onChange={onLabelChange} placeholder={t("hubs.name_placeholder")} />
         <button type="submit" hidden />
@@ -322,10 +333,25 @@ export function RenameHubDialogView({
   );
 }
 
+function addressSummary(url: string, group: DesktopHubGroup | undefined): ReactNode {
+  const address = <span className="font-mono">{hostOf(group?.activeUrl ?? url)}</span>;
+  if (!group || (group.addresses.length < 2 && group.members === 0)) return address;
+  return (
+    <>
+      {address}
+      {" · "}{t("hubs.addresses_available", { count: availableAddresses(group) })}
+      {group.members > 0 ? <>{" · "}{t("hubs.linked_servers", { count: group.members })}</> : null}
+    </>
+  );
+}
+
 /** Pure presentational view for Settings › General › Hubs and its add/rename dialogs. */
 export function HubListView({
   rows,
   current,
+  groups = {},
+  acceptsPairingLink = false,
+  onOpenSettings,
   actionError,
   switchingUrl = null,
   removingUrls = [],
@@ -370,8 +396,14 @@ export function HubListView({
         {rows.map((h) => {
           const removing = removingUrls.includes(h.url);
           const switching = switchingUrl === h.url;
+          const group = groups[h.url];
           return (
-            <Row key={h.url} label={hubTitle(h)} hint={<span className="font-mono">{hostOf(h.url)}</span>}>
+            <Row key={h.url} label={hubTitle(h)} hint={addressSummary(h.url, group)}>
+              {group?.current && onOpenSettings ? (
+                <Button tone="secondary" onClick={onOpenSettings} className="h-7 px-2.5">
+                  {t("hubs.manage_addresses")}
+                </Button>
+              ) : null}
               {h.url === current ? (
                 <Pill tone="green">{t("hubs.current")}</Pill>
               ) : (
@@ -393,6 +425,7 @@ export function HubListView({
         label={addLabel}
         error={addError}
         busy={addBusy}
+        acceptsPairingLink={acceptsPairingLink}
         normalizeURL={normalizeURL}
         onUrlChange={onAddUrlChange}
         onLabelChange={onAddLabelChange}
@@ -419,6 +452,7 @@ interface PendingOp {
 }
 
 export function HubList({ deps }: HubListProps = {}) {
+  const allGroups = useHubGroups();
   const trackedScope = useTrackedScope(deps?.scopeKey, deps?.subscribeScopeKey);
   const currentSource = deps?.current !== undefined ? deps.current : here;
   const currentSub = deps?.current !== undefined ? deps.subscribeCurrent : undefined;
@@ -432,6 +466,11 @@ export function HubList({ deps }: HubListProps = {}) {
   if (scope.key !== hubScope) {
     setScope({ key: hubScope, epoch: effectiveEpoch });
   }
+
+  // the page's own hub first, the rest as the user added them
+  const savedRows = groupSavedHubs(list, allGroups);
+  const isCurrentRow = ({ hub, group }: (typeof savedRows)[number]) => group ? group.current : hub.url === current;
+  const groupedHubs = [...savedRows.filter(isCurrentRow), ...savedRows.filter((row) => !isCurrentRow(row))];
 
   const [addState, setAddState] = useState<{ epoch: number; seq: number; open: boolean; url: string; label: string; error: string }>({
     epoch: 0,
@@ -623,9 +662,10 @@ export function HubList({ deps }: HubListProps = {}) {
       reportError(msg);
     };
 
+    const pairHub = isPairingLink(typedUrl) ? window.personaDesktop?.pairHub : undefined;
     const normalize = depsRef.current?.normalizeURL ?? normalizeHubURL;
-    const validated = normalize(typedUrl);
-    if ("error" in validated) {
+    const validated = pairHub ? undefined : normalize(typedUrl);
+    if (validated && "error" in validated) {
       setAddState((prev) => (prev.epoch === capturedEpoch && prev.seq === runAddSeq ? { ...prev, error: validated.error } : prev));
       return;
     }
@@ -633,9 +673,16 @@ export function HubList({ deps }: HubListProps = {}) {
     setAddState((prev) => (prev.epoch === capturedEpoch && prev.seq === runAddSeq ? { ...prev, error: "" } : prev));
     let res: AddHubResult | Promise<AddHubResult>;
     try {
-      res = depsRef.current?.addHub
-        ? depsRef.current.addHub(typedUrl, typedLabel, controller.signal)
-        : addHub(typedUrl, typedLabel);
+      if (pairHub) {
+        const label = typedLabel.trim();
+        res = pairHub(typedUrl.trim(), { ...(label ? { label } : {}), knownHubs: knownHubEntries() }).then((result: DesktopSwitchHubResult) => result.ok
+          ? { added: { url: `https://${pairingLinkHost(typedUrl)}`, ...(label ? { label } : {}) } }
+          : { error: result.cancelled ? "" : result.error?.trim() || t("lib-api.hub_unavailable", { detail: t("hubs.add_hub") }) });
+      } else {
+        res = depsRef.current?.addHub
+          ? depsRef.current.addHub(typedUrl, typedLabel, controller.signal)
+          : addHub(typedUrl, typedLabel);
+      }
     } catch (err) {
       finishError(err);
       return;
@@ -691,6 +738,7 @@ export function HubList({ deps }: HubListProps = {}) {
     const runRenameSeq = renameSeq;
     const runKey = renameOpenKey;
     const targetUrl = liveRenameHub.url;
+    const others = groupedHubs.find((entry) => entry.hub.url === targetUrl)?.others.map((entry) => entry.url) ?? [];
     const nextLabel = renameLabel;
     const controller = new AbortController();
     const runSeq = ++opSeqRef.current;
@@ -718,7 +766,7 @@ export function HubList({ deps }: HubListProps = {}) {
     try {
       res = depsRef.current?.renameHub
         ? depsRef.current.renameHub(targetUrl, nextLabel, controller.signal)
-        : renameHub(targetUrl, nextLabel);
+        : [...others, targetUrl].map((url) => renameHub(url, nextLabel)).at(-1);
     } catch (err) {
       finishError(err);
       return;
@@ -751,7 +799,9 @@ export function HubList({ deps }: HubListProps = {}) {
     const controller = new AbortController();
     const runSeq = ++opSeqRef.current;
     const title = hubTitle(hub);
-    const index = listRef.current.findIndex((h) => h.url === hub.url);
+    const removed = [hub, ...(groupedHubs.find((entry) => entry.hub.url === hub.url)?.others ?? [])]
+      .map((entry) => ({ entry, index: listRef.current.findIndex((h) => h.url === entry.url) }))
+      .sort((a, b) => a.index - b.index);
     const restore = depsRef.current?.restoreHub ?? restoreHub;
     const notify = depsRef.current?.notify;
     const formatError = depsRef.current?.formatError;
@@ -764,7 +814,7 @@ export function HubList({ deps }: HubListProps = {}) {
       label: t("hubs.undo"),
       run: () => {
         try {
-          restore(hub, index);
+          for (const { entry, index } of removed) restore(entry, index);
         } catch (err) {
           safeNotify(notify, safeFormatError(formatError, err), "error");
         }
@@ -779,11 +829,11 @@ export function HubList({ deps }: HubListProps = {}) {
     };
 
     setActionErrorState({ epoch: capturedEpoch, message: "" });
-    let res: SavedHub[] | void | Promise<SavedHub[] | void>;
+    let res: unknown;
     try {
-      res = depsRef.current?.removeHub
-        ? depsRef.current.removeHub(hub.url, controller.signal)
-        : removeHub(hub.url);
+      const remove = depsRef.current?.removeHub ?? removeHub;
+      const results = removed.map(({ entry }) => remove(entry.url, controller.signal));
+      res = results.some(isThenable) ? Promise.all(results) : undefined;
     } catch (err) {
       if (isScopeLive()) finishError(err);
       return;
@@ -863,11 +913,13 @@ export function HubList({ deps }: HubListProps = {}) {
     })();
   };
 
-  // the page's own hub first, the rest as the user added them
-  const rows = [...list.filter((h) => h.url === current), ...list.filter((h) => h.url !== current)];
+  const groups = Object.fromEntries(groupedHubs.flatMap(({ hub, group }) => group ? [[hub.url, group]] : []));
   const viewProps: HubListViewProps = {
-    rows,
-    current,
+    rows: groupedHubs.map(({ hub }) => hub),
+    current: groupedHubs.find(({ group }) => group?.current)?.hub.url ?? current,
+    groups,
+    acceptsPairingLink: typeof window !== "undefined" && typeof window.personaDesktop?.pairHub === "function",
+    ...(typeof window !== "undefined" && window.personaDesktop?.openLocalSettings ? { onOpenSettings: () => window.personaDesktop?.openLocalSettings?.() } : {}),
     actionError,
     switchingUrl,
     removingUrls,
@@ -1038,7 +1090,7 @@ export function OtherHubs({ deps }: OtherHubsProps = {}) {
     })();
   };
 
-  const others = list.filter((h) => h.url !== current);
+  const others = list.filter((h) => h.url !== current).filter(outsideCurrentHub());
   const viewProps: OtherHubsViewProps = {
     hubs: others,
     switchingUrl,

@@ -79,7 +79,7 @@ describe("PageBoundary", () => {
     expect(stored.size).toBe(0);
   });
 
-  it("suppresses flashing the chunk error screen while an automatic reload probe is in flight, and shows it if the probe skips", async () => {
+  it("coalesces concurrent chunk failures across boundaries while a reload is in flight without double-reloading or reporting", async () => {
     let resolveProbe!: (r: Response) => void;
     const reload = vi.fn();
     const stored = new Map<string, string>();
@@ -87,23 +87,15 @@ describe("PageBoundary", () => {
     vi.stubGlobal("sessionStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v) });
     vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { resolveProbe = resolve; })));
 
-    const e = new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/Route-old.js");
-    const b = new PageBoundary({ page: "x", children: null });
-    b.componentDidMount();
-    b.state = PageBoundary.getDerivedStateFromError(e);
-    b.setState = ((partial: Partial<{ error: unknown; reloading?: boolean }>) => {
-      b.state = { ...b.state, ...partial };
-    }) as typeof b.setState;
+    const e1 = new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/RouteA-old.js");
+    const e2 = new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/RouteB-old.js");
+    const b1 = new PageBoundary({ page: "a", children: null });
+    const b2 = new PageBoundary({ page: "b", children: null });
 
-    b.componentDidCatch(e, { componentStack: "" });
-    expect(b.state.reloading).toBe(true);
-    expect(b.render()).toBeNull();
-
-    // If the server says the asset is not 404/410 (e.g. transient 502), PageBoundary stops hiding and renders the alert.
-    resolveProbe(new Response(null, { status: 502 }));
-    await vi.waitFor(() => expect(reports.list).toEqual([{ error: e, boundary: "page_boundary", chunk: true }]));
-    expect(b.state.reloading).toBe(false);
-    expect(renderToStaticMarkup(<>{b.render()}</>)).toContain("页面加载失败");
-    b.componentWillUnmount();
+    b1.componentDidCatch(e1, { componentStack: "" });
+    b2.componentDidCatch(e2, { componentStack: "" });
+    resolveProbe(new Response(null, { status: 404 }));
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    expect(reports.list).toEqual([]);
   });
 });

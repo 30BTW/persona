@@ -8,9 +8,10 @@ import { seeded } from "./seeded.js";
 import type { BaseWindow } from "electron";
 import { ActiveRouteController, HubViewManager, SessionHandlerOwners, setHubViewLive, type HubSessionHandlers } from "../src/hub-views.js";
 import { applyKnownHubEntries } from "../src/hub-switch.js";
-import { HubRouteController, HubRoutePreferences, buildSavedHubRoute, type CandidateInspector } from "../src/hub-route.js";
+import { HubRouteController, HubRoutePreferences, type CandidateInspector } from "../src/hub-route.js";
 import { parseHubAddress } from "../src/urls.js";
 import { MultiHubShellAggregator } from "../src/multi-hub.js";
+import { buildSavedHubRoute } from "./saved-route.js";
 
 test("only the Hub with live media opts out of background throttling until its last activity ends", () => {
   const shell = new MultiHubShellAggregator();

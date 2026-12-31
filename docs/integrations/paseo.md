@@ -662,7 +662,7 @@ launcher ran on another account, and a provider added in Persona never applied i
   - A start under the session id the hub named (#8130): that id in Paseo, and a row saying Persona started it. Paseo's creation asked
     again with the same idempotency key gives the same agent and no second one, and another request under that key is refused.
   - Use only temporary directories, writing nothing to the active local Paseo or `~/.claude`. Node still reads the config directory each of the machine's
-    other running claudes names (`CLAUDE_CONFIG_DIR`), as every node does (`server/internal/node/claudedirs.go`), so its list can hold their transcripts
+    other running claudes names (`CLAUDE_CONFIG_DIR`), as every node does (`server/internal/node/machineops/claude_dirs.go`), so its list can hold their transcripts
     too; the checks pick out the run's own sessions, by ID, folder or engine.
   - Add `KEEP=1` to retain temporary directories, or `DEBUG=1` to print the bridge lines from node's log.
 - How the web names and draws providers (#8142): the mock hub's `MOCK_PASEO_PROVIDERS=1` (`scripts/mock/mock_hub.py`, on the

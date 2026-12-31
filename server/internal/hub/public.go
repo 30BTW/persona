@@ -18,6 +18,7 @@ import (
 
 	artifactowner "github.com/nwverse/persona/server/internal/hub/artifacts"
 	"github.com/nwverse/persona/server/internal/hub/federation"
+	"github.com/nwverse/persona/server/internal/hub/federation/ddns"
 	"github.com/nwverse/persona/server/internal/hub/httpauth"
 	"github.com/nwverse/persona/server/internal/hubedge"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -28,7 +29,7 @@ import (
 )
 
 type publicState struct {
-	ddns           *ddnsUpdater
+	ddns           *ddns.Updater
 	mu             sync.RWMutex
 	refreshMu      sync.Mutex
 	tlsMu          sync.Mutex

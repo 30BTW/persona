@@ -303,12 +303,9 @@ func (h *Hub) adminDeps() httpauth.Deps {
 			}
 			return time.Now()
 		},
-		Logf:        h.logf,
-		RequestLang: h.requestLang,
-		PendingRestart: func(l i18n.Lang) httpauth.RestartView {
-			r := h.pendingRestart(l)
-			return httpauth.RestartView{Required: r.Required, Reasons: r.Reasons}
-		},
+		Logf:           h.logf,
+		RequestLang:    h.requestLang,
+		PendingRestart: h.pendingRestart,
 		ConfiguredName: h.configuredHubName,
 		DefaultName:    h.defaultHubName,
 		StartedAt:      func() time.Time { return processStart.UTC() },
@@ -473,13 +470,10 @@ func (h *Hub) machineDeps() httpauth.MachineDeps {
 			}
 			return &httpauth.MachineDetail{Address: m.cfg.Address, Proxy: m.cfg.Proxy, Derived: m.derived, Paths: h.pathInfos(m)}
 		},
-		KeptBy:       h.keptBy,
-		LinkPairable: h.linkPairable,
-		PendingRestart: func(l i18n.Lang) httpauth.RestartView {
-			r := h.pendingRestart(l)
-			return httpauth.RestartView{Required: r.Required, Reasons: r.Reasons}
-		},
-		RequestLang: h.requestLang,
+		KeptBy:         h.keptBy,
+		LinkPairable:   h.linkPairable,
+		PendingRestart: h.pendingRestart,
+		RequestLang:    h.requestLang,
 		DeviceCaller: func(r *http.Request) httpauth.DeviceCaller {
 			p := principalOf(r.Context())
 			return httpauth.DeviceCaller{Actor: trustActor(p), Full: mayTrust(p), Master: p.ID == ""}

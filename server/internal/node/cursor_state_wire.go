@@ -53,7 +53,10 @@ func (cursorRuntime) compose(n *Node, h *runtimeConn, session, _ string, req *ag
 	}
 }
 
-func (cursorRuntime) describe(n *Node, row *proto.Session, info map[string]any) {
+func (cursorRuntime) describe(n *Node, _ *runtimeConn, _ string, row *proto.Session, _, _ string, _ *proto.SwarmSummary, info map[string]any) {
+	if row == nil {
+		return
+	}
 	pc := cursor.LookupPreCompactSessionInfo(row, n.cursorPreCompactPath(), &n.cursor.preCompact)
 	if pc.ContextTokens() > 0 {
 		info["context_tokens"] = pc.ContextTokens()

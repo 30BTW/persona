@@ -16,7 +16,7 @@ After sign-in, **Settings › General › Desktop options and Persona Link** ope
 
 If a saved hub cannot be reached at launch, the shell keeps its address, generation and persistent per-hub session instead of treating the profile as a new install. The same local setup window shows a plain connection failure with **Retry** and **Local settings**. Retry submits the unchanged address through the existing validated setup bridge and persists nothing when the load fails; Local settings reveals the existing form and desktop options. Closing setup during a pending attempt retires that attempt without reopening a window, and quitting cannot reopen recovery. Closing the onboarding or recovery setup window when no signed-in hub window exists quits the app cleanly instead of reopening setup. A late failure from an older generation cannot clear a replacement hub or its IPC owner.
 
-During first-run setup, entering an explicit pairing link (`persona://pair?…`), a `POST /api/v1/auth/pair-codes` JSON reply, or a hub URL carrying a token (`#token=…` or `?token=…`) extracts the hub address, passes the token through the existing `#token=` web sign-in path in one step, and avoids a second sign-in prompt. When a pairing link or JSON reply includes both `hub` and repeatable `via` member addresses (`#19592`), the shell probes `url`, `alt`, and `via` concurrently via unauthenticated `GET /api/v1/health` (accepting `hub_id == hub` or a member's `center.hub_id == hub`, preferring the primary hub within a 1.5 s grace window), rejects mismatched hubs without sending the token, and saves the candidate list alongside the primary hub address so cold starts and connectivity failures fall back to a reachable member and recheck the primary hub every 5 minutes (and on resume/unlock/show) to switch back once it recovers. Legacy links without `via` or `hub` stay on the direct path unchanged.
+During first-run setup, entering an explicit pairing link (`persona://pair?…`), a `POST /api/v1/auth/pair-codes` JSON reply, or a hub URL carrying a token (`#token=…` or `?token=…`) extracts the hub address, passes the token through the existing `#token=` web sign-in path in one step, and avoids a second sign-in prompt. When a pairing link or JSON reply includes both `hub` and repeatable `via` member addresses (`#19592`), the shell probes `url`, `alt`, and `via` concurrently via unauthenticated `GET /api/v1/health` (accepting `hub_id == hub` or a member's `center.hub_id == hub`, preferring the primary hub within a 1.5 s grace window), rejects mismatched hubs without sending the token, and saves the candidate list alongside the primary hub address so cold starts and connectivity failures fall back to a reachable member and recheck the primary hub every 5 minutes (and on resume/unlock/show) to switch back once it recovers. Legacy links without `via` or `hub` stay on the direct path unchanged. A `via` address with a parallel `via_fp` is trusted only when its certificate matches that member's own fingerprint, never the primary's `fp`; one without `via_fp` uses system trust. `fp_next` and `via_fp_next` name the key each server announced as its next one, and either key is accepted during the change.
 
 ## Existing web behavior
 
@@ -29,7 +29,7 @@ The shell handles the native menu in the main Hub window without adding a render
 
 - The desktop loads only the configured hub origin (including its reverse-proxy prefix). Other HTTP/HTTPS links open in the system browser. A hub page meant for a new window (`target="_blank"`, `window.open`) loads in the same window, except Hub Admin (the hub's `/admin` pages, [admin.md](../operations/admin.md)): the Assistant window sends it, as a new window or as its own navigation, to one admin window beside it, so the Assistant keeps its page (#16992). A second admin link shows that window again, on the link's page. It has the hub's session (its sign-in, TLS pin and permissions), no preload and the system's standard title bar, and closes with the Assistant window (`src/hub-links.ts`). Authentication, service-worker permission actions, notification text/tags/deduplication/withdrawal, quiet hours and the Needs-you count stay in the existing web code.
 - Native notification clicks return to the existing SPA route. Native display failure keeps the browser fallback. Signing out clears the previous account's native notices.
-- `persona://` links open a page of the route table in the window (`docs/protocol/deep-links.md`, #9931): `persona://open<path>` (the hub's web path after `persona://open`) and the first form `persona://open?route=<path>` go through the same route as a notification click, with only the query keys a page reads (no `hub`, no token). The web app opens the path or says it is no page. A port, a user name, a fragment, or a route that does not start with a single `/` or would leave the hub is refused (`src/urls.ts` `parseDeepLink`, checked against `spec/fixtures/deep-links/cases.json`). The packaged app lists the scheme in `electron-builder.yml` `protocols`, so macOS hands it these links (its Info.plist `CFBundleURLTypes`); Windows registers it at run time. Pairing links (`persona://pair`, `persona://link`) are data as before, never automatic pairing. A route that comes before the page listens for it (the link that started the app, a notification or island click while the page reloads) waits in the main process until the page's app calls `onOpenNotification`; only the latest one waits (`src/page-routes.ts`, #10282). A link to Persona's main conversation, a new conversation or one conversation may carry `text=` (`persona://open/persona?text=…`, `persona://open/persona/<id>?text=…`): the desktop app hands it on only for those paths and up to `LINK_TEXT_CARRY_MAX` characters, and the web app puts it in that conversation's message box without sending (`docs/protocol/deep-links.md`, "Prefilled text").
+- `persona://` links open a page of the route table in the window (`docs/protocol/deep-links.md`, #9931): `persona://open<path>` (the hub's web path after `persona://open`) and the first form `persona://open?route=<path>` go through the same route as a notification click, with only the query keys a page reads (no `hub`, no token). The web app opens the path or says it is no page. A port, a user name, a fragment, or a route that does not start with a single `/` or would leave the hub is refused (`src/urls.ts` `parseDeepLink`, checked against `spec/fixtures/deep-links/cases.json`). The packaged app lists the scheme in `electron-builder.yml` `protocols`, so macOS hands it these links (its Info.plist `CFBundleURLTypes`); Windows registers it at run time. A `persona://pair` link opened from outside goes through the same checks as a pasted one (`src/pairing.ts`). A link for the current group signs in on the address that answers. A link for any other hub is only filled in on the setup page, with its host named, and waits for the person to press **Connect**. `persona://link` stays data, never automatic pairing. A route that comes before the page listens for it (the link that started the app, a notification or island click while the page reloads) waits in the main process until the page's app calls `onOpenNotification`; only the latest one waits (`src/page-routes.ts`, #10282). A link to Persona's main conversation, a new conversation or one conversation may carry `text=` (`persona://open/persona?text=…`, `persona://open/persona/<id>?text=…`): the desktop app hands it on only for those paths and up to `LINK_TEXT_CARRY_MAX` characters, and the web app puts it in that conversation's message box without sending (`docs/protocol/deep-links.md`, "Prefilled text").
 - `register_desktop` uses the existing authenticated web socket, never a token in the Electron main process. An active, unlocked, recently used desktop with notifications may register. Locking, idling or disabling notifications withdraws it. New hubs use `unregister_desktop`; older hubs use socket-close withdrawal and reconnect only when active and notifying again. Resume alone does not mean unlocked; only the actual unlock event restores presence.
 - Standard platform TLS validation is used by default. When an explicit pairing link supplies an SPKI SHA-256 fingerprint (`fp`) for a direct Hub TLS origin (`tls`), the desktop installs `webRequest.onBeforeRequest` to block off-port or plaintext (`http:`/`ws:`) requests on the pinned hostname so only the exact pinned `https:`/`wss:` origin matches, and verifies its leaf certificate SPKI hash with `setCertificateVerifyProc`. Whenever the Hub window opens or reuses a pinned session or its active pin changes, it refreshes both hooks and closes pooled connections (`closeAllConnections`) first. There is no broad certificate bypass and no unverified saved-pin shortcut.
 
@@ -106,8 +106,52 @@ Options resets the recent list to the replacement before prewarm can start.
 
 Saved multi-address candidates are indexed by primary address in `desktop-state.json`'s optional `hubRoutes`
 map; legacy `hub` and active `hubRoute` fields remain readable and writable. Setup updates both, and switching
-consults the target's saved route before loading. No new runtime path is added. Local setup connection attempts
-and bridge switches cannot overlap.
+consults the target's saved route before loading. Local setup connection attempts and bridge switches cannot overlap.
+
+### Addresses of one hub
+
+All known addresses of a hub form one group (`src/hub-group.ts`): an ordered list of at most 32 entries, each with its
+source (`paired`, `manual` or `mesh`), an on/off switch, its own current and next certificate fingerprint, and the linked
+hub it belongs to. The list is the `addresses` field of the saved route. `alt`, `via` and `pins` are still written, so an
+older app can read the file, and a file without `addresses` is converted when it is read. Two saved routes become one group
+only when they name the same `hub_id` and each lists an address that the user paired or added in the other. A `hub_id`, or
+one hub listing the other's address, is not enough, because anyone can copy or claim it. `pins` never takes a key from an
+address that only a hub reported, and a linked hub that a hub only reported can still be saved and opened as a server of its
+own.
+
+A pairing link belongs to a saved group when it shares a paired or added address, or the same `hub_id` and pinned key. Its
+one-time token goes only to an address that the link itself names. When a web page asks to pair, the main process shows a
+system dialog before it adds an address to a saved group or puts a new current or next certificate fingerprint on a saved address. A link
+that gives a saved address to another hub opens Local Settings instead, where the user can check it and connect.
+
+After an authenticated `hello`, the web page reports the hub's ID, addresses, keys and linked hubs through
+`reportHubSession`. New addresses are added and the keys of reported ones follow an announced change. The user's order,
+switches, hand-added entries and the address in use stay as they are, and a report never puts a key on an address the user
+saved without one. A report that names a different `hub_id` than the saved one is ignored. When the hub at an address was
+really replaced, connecting to that address again in Local Settings starts a new group and forgets the old sign-in.
+Local Settings › Hub › **Connection** shows the address in use, the
+linked hubs, and each address with its last test result and round-trip time. There the user can test all addresses, add,
+reorder, turn off, remove or use one. The web server list shows a group as one entry and links to that card.
+
+While the current hub has more than one address, the shell compares the computer's network addresses every 1.5 seconds
+(`src/network-watch.ts`) and checks the route when they change, as well as on wake, unlock and a dropped connection. A switch to another address always needs a fresh
+certificate check and a health answer with the group's `hub_id`, or its `center.hub_id` for a linked hub.
+
+### Sharing one sign-in between a hub's addresses
+
+Each address keeps its own storage partition, so its page starts without a sign-in. After sign-in the web page hands its
+`jd_…` device token to the main process with the session report. A read-only view or a temporary link never does. The
+token is kept per `hub_id` and saved group in `hub-sign-ins.json` in the app's data folder, encrypted by Electron `safeStorage`
+(`src/group-credentials.ts`). When the system offers no encryption, including Linux's `basic_text` backend, it stays in
+memory and nothing is written. It never enters `desktop-state.json`, a log or a URL.
+
+The token is released only to an `https:` address the user added, or one listed by the hub while that same token was signed
+in there, and only after the checks above. Another address of the group can replace a saved token only when an address that
+already holds it accepts the new one, which each window can ask for once a minute. Removing an address, or using a link that
+puts a key on it that the hub did not announce, takes the token away from it. The new page can read it once, from the main frame of the exact origin, and
+signs in through the existing `jd_` path in `web/src/lib/auth.ts`, so no new device appears. Signing out deletes the saved
+token and clears the sign-in of the group's other addresses. If the hub rejects the token, only that token is forgotten.
+Older versions ignore the file, so a rollback only needs another sign-in at an address that has none.
 
 On macOS, the optional `terminalLocal` capability lets the Agents terminal read output from the local Node after the Hub authorizes the existing subscription. The main process checks ownership and POSIX permissions on the account's `~/.persona/node.sock` path and rejects symlinks. `prepare` checks the canonical machine ID with `ping` before opening the output socket and returns `not_local` for any other machine. `confirm` checks the socket proof against the Hub's commitment. Each handle binds the output to the exact subscription ID in main. `read` returns bounded batches with `epoch`, `seq`, `full`, `cols`, `rows` and `data`. `close` is idempotent. Reloading, leaving the Hub path, a renderer crash or closing the window releases the document's handles.
 

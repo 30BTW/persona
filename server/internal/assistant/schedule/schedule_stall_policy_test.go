@@ -92,14 +92,16 @@ func TestScheduleTodoProgressQuiet(t *testing.T) {
 }
 
 // stallTestHost answers a linked schedule's assessment: the to-do's evidence never changes, and its waiting_kind and
-// read time are the test's. It records each escalation the hub would raise (signal, then owner question).
+// read time are the test's. It records the supervisor signal and the owner decision separately, matching the two
+// TodoBook operations the schedule now owns.
 type stallTestHost struct {
 	Host
-
-	mu      sync.Mutex
-	waiting string
-	at      time.Time
-	raised  []ScheduleTodoAssessment
+	testPorts
+	mu        sync.Mutex
+	waiting   string
+	at        time.Time
+	signals   int
+	decisions int
 }
 
 func (h *stallTestHost) Store() platform.Store                   { return nil }
@@ -111,37 +113,67 @@ func (h *stallTestHost) Event(context.Context, map[string]any)   {}
 func (h *stallTestHost) Call(context.Context, string, string, any, any) error {
 	return errors.New("no transcript in this test")
 }
-func (h *stallTestHost) ScheduledTodoSnapshot(context.Context, Task, ScheduleRun) (ScheduleTodoSnapshot, bool) {
+
+type stallTodoView struct{ waiting string }
+
+func (v stallTodoView) ID() string                            { return "todo_quota" }
+func (v stallTodoView) Origin() string                        { return "supervisor" }
+func (v stallTodoView) Title() string                         { return "Quota queue" }
+func (v stallTodoView) WaitingKind() string                   { return v.waiting }
+func (v stallTodoView) DoneAt() *time.Time                    { return nil }
+func (v stallTodoView) CancelledAt() *time.Time               { return nil }
+func (v stallTodoView) Agents() []ScheduledTodoAgent          { return nil }
+func (v stallTodoView) Lineage() []ScheduledTodoLineage       { return nil }
+func (v stallTodoView) Supervision() ScheduledTodoSupervision { return stallSupervisionView{} }
+
+type stallSupervisionView struct{}
+
+func (stallSupervisionView) Supervisor() string             { return "supervisor" }
+func (stallSupervisionView) State() string                  { return "" }
+func (stallSupervisionView) ExpectMinutes() int             { return 0 }
+func (stallSupervisionView) Criteria() []ScheduledCriterion { return nil }
+func (stallSupervisionView) Progress() ScheduledProgressReport {
+	return nil
+}
+func (stallSupervisionView) Reviews() []ScheduledReview { return nil }
+func (stallSupervisionView) Parking() ScheduledParking  { return nil }
+
+func (h *stallTestHost) EnsureScheduledTodos(context.Context) error { return nil }
+func (h *stallTestHost) ScheduledTodo(string) (ScheduledTodo, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return ScheduleTodoSnapshot{Answers: map[string]string{"agent": "same"}, Criteria: map[string]string{"c": "open"},
-		At: h.at, Waiting: h.waiting}, true
+	return stallTodoView{waiting: h.waiting}, true
 }
-func (h *stallTestHost) RaiseScheduledTodo(_ context.Context, task Task, _ ScheduleRun, result ScheduleTodoAssessment) (ScheduleTodoProgress, bool) {
+func (h *stallTestHost) SignalScheduledCheck(string, string, string, string, time.Time, int64, string, string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.raised = append(h.raised, result)
-	p := *task.TodoProgress
-	p.Signaled = true
-	p.Escalated = result.NoProgress >= 2
-	return p, true
+	h.signals++
 }
+func (h *stallTestHost) RaiseScheduledDecision(context.Context, string, json.RawMessage) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.decisions++
+	return nil
+}
+
 func (h *stallTestHost) set(waiting string, at time.Time) {
 	h.mu.Lock()
 	h.waiting, h.at = waiting, at
 	h.mu.Unlock()
 }
-func (h *stallTestHost) raisedCount() int {
+func (h *stallTestHost) counts() (signals, decisions int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return len(h.raised)
+	return h.signals, h.decisions
 }
 
 // stallRun runs one hourly check of the linked task at base+hour, its evidence read a second later.
 func stallRun(t *testing.T, c *Component, h *stallTestHost, waiting string, base time.Time, hour int) *ScheduleTodoProgress {
 	t.Helper()
 	at := base.Add(time.Duration(hour) * time.Hour)
-	h.set(waiting, at.Add(time.Second))
+	readAt := at.Add(time.Second)
+	h.set(waiting, readAt)
+	c.sched.now = func() time.Time { return readAt }
 	run := ScheduleRun{ID: "run_" + at.Format("0102T15"), Kind: "followup", RefID: "fu_stall", Due: at, At: at, Status: RunOK,
 		MachineID: "server", SessionID: "supervisor"}
 	c.sched.Mu.Lock()
@@ -156,7 +188,7 @@ func stallRun(t *testing.T, c *Component, h *stallTestHost, waiting string, base
 
 func newStallComponent(policy string) (*Component, *stallTestHost) {
 	h := &stallTestHost{}
-	c := New(h)
+	c := New(h, WithTestPorts(), WithTodoBook(h))
 	c.sched.Loaded = true
 	c.sched.Tasks = []Task{{ID: "fu_stall", Title: "Quota queue", Prompt: "Check the queue.", Repeat: RepeatInterval,
 		EveryMinutes: 60, Enabled: true, MachineID: "server", SessionID: "supervisor", TodoID: "todo_quota", StallPolicy: policy}}
@@ -171,8 +203,8 @@ func TestKeepWaitingHoldsTheStallAskWhileTheToDoWaitsExternally(t *testing.T) {
 	for hour := 1; hour <= 6; hour++ {
 		p = stallRun(t, c, h, db.WaitingKindExternal, base, hour)
 	}
-	if n := h.raisedCount(); n != 0 {
-		t.Fatalf("an external wait under keep_waiting raised %d times", n)
+	if signals, decisions := h.counts(); signals != 0 || decisions != 0 {
+		t.Fatalf("an external wait under keep_waiting raised %d signals and %d decisions", signals, decisions)
 	}
 	if p == nil || p.Assessment.State != "no_progress" || p.NoProgress != 6 || p.Signaled || p.Escalated {
 		t.Fatalf("the streak is still counted and nothing is marked raised: %+v", p)
@@ -182,8 +214,8 @@ func TestKeepWaitingHoldsTheStallAskWhileTheToDoWaitsExternally(t *testing.T) {
 	}
 	// The wait turns into a question for the owner: the default applies on the next run, the streak kept.
 	p = stallRun(t, c, h, db.WaitingKindOwnerDecision, base, 7)
-	if n := h.raisedCount(); n != 1 || !p.Signaled || !p.Escalated || p.NoProgress != 7 {
-		t.Fatalf("an owner wait raises at once: raised %d, %+v", n, p)
+	if signals, decisions := h.counts(); signals != 1 || decisions != 1 || !p.Signaled || !p.Escalated || p.NoProgress != 7 {
+		t.Fatalf("an owner wait raises at once: signals %d decisions %d, %+v", signals, decisions, p)
 	}
 }
 
@@ -193,12 +225,12 @@ func TestKeepWaitingRaisesPastItsCap(t *testing.T) {
 	stallRun(t, c, h, db.WaitingKindExternal, base, 0)
 	stallRun(t, c, h, db.WaitingKindExternal, base, 1)
 	stallRun(t, c, h, db.WaitingKindExternal, base, 2)
-	if n := h.raisedCount(); n != 0 {
-		t.Fatalf("held under the cap: raised %d", n)
+	if signals, decisions := h.counts(); signals != 0 || decisions != 0 {
+		t.Fatalf("held under the cap: signals %d decisions %d", signals, decisions)
 	}
 	p := stallRun(t, c, h, db.WaitingKindExternal, base, int(StallKeepWaitingMax/time.Hour)+1)
-	if n := h.raisedCount(); n != 1 || !p.Escalated {
-		t.Fatalf("a wait past StallKeepWaitingMax reaches the owner: raised %d, %+v", n, p)
+	if signals, decisions := h.counts(); signals != 1 || decisions != 1 || !p.Escalated {
+		t.Fatalf("a wait past StallKeepWaitingMax reaches the owner: signals %d decisions %d, %+v", signals, decisions, p)
 	}
 }
 
@@ -213,11 +245,13 @@ func TestStallDefaultsStillRaise(t *testing.T) {
 			comp, h := newStallComponent(c.policy)
 			stallRun(t, comp, h, c.waiting, base, 0)
 			stallRun(t, comp, h, c.waiting, base, 1)
-			if n := h.raisedCount(); n != 1 {
-				t.Fatalf("the first no-progress run signals as before: raised %d", n)
+			if signals, decisions := h.counts(); signals != 1 || decisions != 0 {
+				t.Fatalf("the first no-progress run signals as before: signals %d decisions %d", signals, decisions)
 			}
-			if p := stallRun(t, comp, h, c.waiting, base, 2); h.raisedCount() != 2 || !p.Escalated {
-				t.Fatalf("the second asks the owner as before: raised %d, %+v", h.raisedCount(), p)
+			p := stallRun(t, comp, h, c.waiting, base, 2)
+			signals, decisions := h.counts()
+			if signals != 1 || decisions != 1 || !p.Escalated {
+				t.Fatalf("the second asks the owner as before: signals %d decisions %d, %+v", signals, decisions, p)
 			}
 		})
 	}

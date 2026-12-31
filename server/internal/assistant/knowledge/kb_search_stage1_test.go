@@ -73,7 +73,7 @@ func TestMeetingNoFilteredZeroAfterCapIs503(t *testing.T) {
 	}
 	// The post-filter check must treat a capped/interrupted search whose display results became zero as an
 	// interrupted zero rather than a confident "no match" response.
-	if !kbSearchInterruptedZero(len(filtered), kbwire.SearchStopResultLimit) {
+	if !kbSearchFailed(len(filtered), kbwire.SearchStopResultLimit) {
 		t.Fatal("a zero displayable result after a result cap was treated as a completed empty search")
 	}
 	rec := httptest.NewRecorder()

@@ -1,6 +1,6 @@
 {
   "name": "task_plan",
-  "description": "Auto:main/lead,readonly,user_requested,preapproved. Else/owner_step:开始. Queued!=started. Org readonly. Explicit repo URL/path wins. Optional lookup only for repo work. task-plan.md.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s: completed(this input's reply), question(pending interaction_id), timeout/cancelled/unavailable/interrupted/failed, known input/session IDs. 0/omit=usual receipt. Never answer questions, accept tasks, resend/cancel. task_review still supervises. Older nodes time out,no wrong reply",
+  "description": "Auto:main/lead,readonly,user_requested,preapproved;else/owner_step:开始.Queued!=started.Org readonly.Explicit repo URL/path wins.Optional lookup only for repo work. task-plan.md Speed:standard/fast/ultrafast.\n\nwait_seconds observes only one immediate task dispatch inline ≤50s:completed(this input's reply),question(pending interaction_id),timeout/cancelled/unavailable/interrupted/failed,known input/session IDs. 0/omit=only receipt. Never answer questions, accept tasks, resend/cancel. task_review still supervises. Older nodes time out, no wrong reply",
   "input_schema": {
     "type": "object",
     "required": [
@@ -21,7 +21,7 @@
         "type": "array",
         "minItems": 1,
         "maxItems": 8,
-        "description": "Chinese title≤19,why(dir/model),goal(readonly)",
+        "description": "zh title≤19,why(dir/model),goal(readonly)",
         "items": {
           "type": "object",
           "required": [
@@ -50,7 +50,7 @@
             },
             "read_scopes": {
               "type": "object",
-              "description": "New worker MCP reads only. Use connector:id, ext:id or group:id. No DMs or local scripts.",
+              "description": "MCP reads: connector:id/ext:id/group:id; no DMs/scripts",
               "properties": {
                 "sources": {
                   "type": "array",
@@ -91,7 +91,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "Rule slugs to include in full"
+              "description": "Full-text rule slugs"
             },
             "skip_project_memory": {
               "type": "boolean",
@@ -320,7 +320,7 @@
                 "workspace",
                 "full"
               ],
-              "description": "Omit to inherit; narrow: permission=acceptEdits"
+              "description": "Omit to inherit;narrow:permission=acceptEdits"
             },
             "launcher": {
               "type": "string"
@@ -409,7 +409,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "string[] Checkable Chinese"
+              "description": "string[] Checkable zh"
             },
             "goal": {
               "type": "string"
@@ -526,7 +526,8 @@
               "type": "string"
             },
             "tier": {
-              "type": "string"
+              "type": "string",
+              "description": "preset;speed wins"
             },
             "speed": {
               "type": "string",

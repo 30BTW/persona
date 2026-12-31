@@ -104,6 +104,20 @@ Check the returned dates and time zone. If `recorded_days` is zero, say that
 no matching records were found. If the tool cannot report that date, explain
 the limitation. Never substitute the leader for the whole period.
 
+## Between two dates
+
+For “Which model used the most tokens from March 7 through March 9?”, call
+`usage_summary` once with
+`{"range":"custom","start_date":"2026-03-07","end_date":"2026-03-09","group_by":"model"}`.
+Give the total and all models tied for first over the whole period. Daily winners
+can miss the overall leader. For a short list, use `usage_top` with the same dates.
+Keep the requested filters and measure.
+
+Both dates count. Check the returned dates, `time_zone` and `recorded_days`.
+The range supports 1 to 31 dates through today. Today may be incomplete.
+If no dates match, say so without naming a leader. If the tool cannot report the
+requested period, explain the limitation. Never substitute a rolling window.
+
 ## Changes over complete days
 
 For “What drove the increase over the last seven complete days?”, use `usage_changes` with

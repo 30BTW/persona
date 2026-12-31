@@ -30,7 +30,7 @@ Pitfalls hit while integrating DSH (`docs/integrations/dsh.md`) and node's runti
 - **`blocked` makes the hub fabricate a terminal card** (found 2026-11-01 when merging the Codex source into master): for a `blocked` session with no matching card, the hub reads the screen
   and fabricates a "terminal is waiting for you" card. While a DSH question waits for someone in its own web page, the session is `blocked` and `session.screen` returns an empty screen, so an extra blank terminal card shows up on the phone.
   Now sources without terminal capability (`capabilities.terminal` false) never get one; the manager makes these cards (`assistant.syncScreenInteractions` in `assistant/fleet_ix_screen.go`). An end-to-end test with the harness acting as hub can't catch hub-side or manager-side problems like this;
-  when adding such behavior, add a case to that side's tests (`hub/runtime_test.go`, or `assistant/fleet_cards_test.go`, e.g. `TestNoScreenCardWithoutATerminal`).
+  when adding such behavior, add a case to that side's tests (`hub/pushburst/runtime_test.go`, or `assistant/fleet_cards_test.go`, e.g. `TestNoScreenCardWithoutATerminal`).
 - **A card without `agent` is drawn as Claude's**: iOS / Android / web all offer "Always Allow in Session" on approval cards without `agent`. DSH can only treat that as "allow once", so pressing it still asks again.
   node tags runtime cards with `agent` / `agent_label`, and the apps only offer "always allow" on Claude's cards or cards with `always_label`.
 - **The list is not ownership** (2026-11-01): the plugin only lists recent top-level sessions (last 7 days, at most 80). node used to decide ownership from "the current list" only, so a DSH session that dropped off the list
