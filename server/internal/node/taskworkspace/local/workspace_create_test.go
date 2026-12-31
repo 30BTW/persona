@@ -1,7 +1,9 @@
-package node
+package local
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,15 +13,23 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+func newCreateService(t *testing.T, home string) (*Service, a2Host) {
+	t.Helper()
+	host := newA2Host(home, filepath.Join(home, ".persona"))
+	svc := New(&State{}, home, filepath.Join(home, ".persona"), nil, false, host)
+	return svc, host
+}
+
 func TestWorkspaceProjectCreatesOnlyRequestedDirectory(t *testing.T) {
-	home := t.TempDir()
-	n := &Node{home: home}
+	home := workspaceTemp(t)
+	svc, host := newCreateService(t, home)
 	dir := filepath.Join(home, "Project with spaces")
 	create := func() {
 		t.Helper()
-		w, err := n.localWorkspace().CreateWorkspaceProject(context.Background(), localWorkspaceHost{n}, dir, "My project", "", "", true, nil)
+		w, err := svc.CreateWorkspaceProject(context.Background(), host, dir, "My project", "", "", true, nil)
 		if err != nil || w.Cwd != realPath(dir) || w.Title != "My project" || w.Source != "directory" || !w.Available {
 			t.Fatalf("project = %+v, %v", w, err)
 		}
@@ -40,9 +50,9 @@ func TestWorkspaceProjectCreatesOnlyRequestedDirectory(t *testing.T) {
 }
 
 func TestWorkspaceProjectAlreadyBoundHasNoEffects(t *testing.T) {
-	home := t.TempDir()
-	n := &Node{home: home, state: newRecords()}
-	assertUnchanged := watchWorkspaceNativeProjectEffects(t, n)
+	home := workspaceTemp(t)
+	svc, host := newCreateService(t, home)
+	assertUnchanged := watchWorkspaceNativeProjectEffects(t, home)
 	for _, existing := range []bool{false, true} {
 		dir := filepath.Join(home, "Project with spaces")
 		if existing {
@@ -57,7 +67,7 @@ func TestWorkspaceProjectAlreadyBoundHasNoEffects(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			bound = strings.ToUpper(dir)
 		}
-		w, err := n.localWorkspace().CreateWorkspaceProject(context.Background(), localWorkspaceHost{n}, dir, "Renamed project", "codex_app", "different-key", true, []string{bound})
+		w, err := svc.CreateWorkspaceProject(context.Background(), host, dir, "Renamed project", "codex_app", "different-key", true, []string{bound})
 		if err == nil || !strings.Contains(err.Error(), "already bound") || !reflect.DeepEqual(w, proto.Workspace{}) {
 			t.Fatalf("existing=%v: workspace=%+v error=%v", existing, w, err)
 		}
@@ -75,7 +85,7 @@ func TestWorkspaceProjectAlreadyBoundHasNoEffects(t *testing.T) {
 }
 
 func TestWorkspaceProjectAlreadyBoundResolvesDirectoryAlias(t *testing.T) {
-	home := t.TempDir()
+	home := workspaceTemp(t)
 	dir, alias := filepath.Join(home, "real"), filepath.Join(home, "alias")
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -83,15 +93,15 @@ func TestWorkspaceProjectAlreadyBoundResolvesDirectoryAlias(t *testing.T) {
 	if err := os.Symlink(dir, alias); err != nil {
 		t.Skipf("directory symlinks unavailable: %v", err)
 	}
-	n := &Node{home: home}
-	if _, err := n.localWorkspace().CreateWorkspaceProject(context.Background(), localWorkspaceHost{n}, alias, "Renamed project", "", "", true, []string{dir}); err == nil || !strings.Contains(err.Error(), "already bound") {
+	svc, host := newCreateService(t, home)
+	if _, err := svc.CreateWorkspaceProject(context.Background(), host, alias, "Renamed project", "", "", true, []string{dir}); err == nil || !strings.Contains(err.Error(), "already bound") {
 		t.Fatalf("alias bypassed duplicate check: %v", err)
 	}
 }
 
 func TestWorkspaceProjectRejectsBeforeCreating(t *testing.T) {
-	home := t.TempDir()
-	n := &Node{home: home}
+	home := workspaceTemp(t)
+	svc, host := newCreateService(t, home)
 	for _, tc := range []struct {
 		name, app, key, path string
 		create               bool
@@ -103,7 +113,7 @@ func TestWorkspaceProjectRejectsBeforeCreating(t *testing.T) {
 		{"Project", "", "", "relative-path", true},
 		{"Project", "", "", filepath.Join(home, "no-create"), false},
 	} {
-		if _, err := n.localWorkspace().CreateWorkspaceProject(context.Background(), localWorkspaceHost{n}, tc.path, tc.name, tc.app, tc.key, tc.create, nil); err == nil {
+		if _, err := svc.CreateWorkspaceProject(context.Background(), host, tc.path, tc.name, tc.app, tc.key, tc.create, nil); err == nil {
 			t.Fatalf("accepted %+v", tc)
 		}
 	}
@@ -114,21 +124,25 @@ func TestWorkspaceProjectRejectsBeforeCreating(t *testing.T) {
 }
 
 func TestWorkspaceProjectDoesNotReplaceFileOrEscapeScope(t *testing.T) {
-	home := t.TempDir()
-	n := &Node{home: home}
+	home := workspaceTemp(t)
+	svc, host := newCreateService(t, home)
 	file := filepath.Join(home, "file")
 	if err := os.WriteFile(file, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.localWorkspace().CreateWorkspaceProject(context.Background(), localWorkspaceHost{n}, file, "Project", "", "", true, nil); err == nil {
+	if _, err := svc.CreateWorkspaceProject(context.Background(), host, file, "Project", "", "", true, nil); err == nil {
 		t.Fatal("accepted a file")
 	}
 	b, _ := os.ReadFile(file)
 	if string(b) != "keep" {
 		t.Fatal("existing file changed")
 	}
-	n.sessionScope = &nodeSessionScope{dir: filepath.Join(home, "scope")}
-	if _, err := n.localWorkspace().CreateWorkspaceProject(context.Background(), localWorkspaceHost{n}, filepath.Join(home, "outside"), "Project", "", "", true, nil); err == nil {
+	scopeDir := filepath.Join(home, "scope")
+	if err := os.MkdirAll(scopeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	host.scopeDir = scopeDir
+	if _, err := svc.CreateWorkspaceProject(context.Background(), host, filepath.Join(home, "outside"), "Project", "", "", true, nil); err == nil {
 		t.Fatal("escaped scope")
 	}
 	if _, err := os.Stat(filepath.Join(home, "outside")); !os.IsNotExist(err) {
@@ -139,9 +153,9 @@ func TestWorkspaceProjectDoesNotReplaceFileOrEscapeScope(t *testing.T) {
 func TestWorkspaceNativeProjectSyncRefusesBeforeEffects(t *testing.T) {
 	for _, app := range []string{"codex_app", "claude_desktop"} {
 		t.Run(app, func(t *testing.T) {
-			home := t.TempDir()
-			n := &Node{home: home, state: newRecords()}
-			assertUnchanged := watchWorkspaceNativeProjectEffects(t, n)
+			home := workspaceTemp(t)
+			svc, host := newCreateService(t, home)
+			assertUnchanged := watchWorkspaceNativeProjectEffects(t, home)
 			for _, existing := range []bool{false, true} {
 				for _, createDirectory := range []bool{false, true} {
 					dir := filepath.Join(home, fmt.Sprintf("project-%t-%t", existing, createDirectory))
@@ -153,7 +167,7 @@ func TestWorkspaceNativeProjectSyncRefusesBeforeEffects(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					w, err := n.localWorkspace().CreateWorkspaceProject(context.Background(), localWorkspaceHost{n}, dir, "Named project", app, "stable-key", createDirectory, nil)
+					w, err := svc.CreateWorkspaceProject(context.Background(), host, dir, "Named project", app, "stable-key", createDirectory, nil)
 					code, data := refusalOf(t, err)
 					if code != "desktop_project_sync_unavailable" || data["desktop_app"] != app || data["delivered"] != "none" {
 						t.Fatalf("refusal = %s %#v", code, data)
@@ -182,9 +196,9 @@ func TestWorkspaceNativeProjectSyncRefusesBeforeEffects(t *testing.T) {
 func TestWorkspaceNativeProjectDuplicatePrecedesSyncRefusal(t *testing.T) {
 	for _, app := range []string{"codex_app", "claude_desktop"} {
 		t.Run(app, func(t *testing.T) {
-			home := t.TempDir()
-			n := &Node{home: home, state: newRecords()}
-			assertUnchanged := watchWorkspaceNativeProjectEffects(t, n)
+			home := workspaceTemp(t)
+			svc, host := newCreateService(t, home)
+			assertUnchanged := watchWorkspaceNativeProjectEffects(t, home)
 			for _, existing := range []bool{false, true} {
 				dir := filepath.Join(home, fmt.Sprintf("bound-%t", existing))
 				if existing {
@@ -195,7 +209,7 @@ func TestWorkspaceNativeProjectDuplicatePrecedesSyncRefusal(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				w, err := n.localWorkspace().CreateWorkspaceProject(context.Background(), localWorkspaceHost{n}, dir, "Renamed project", app, "stable-key", true, []string{dir})
+				w, err := svc.CreateWorkspaceProject(context.Background(), host, dir, "Renamed project", app, "stable-key", true, []string{dir})
 				if err == nil || !strings.Contains(err.Error(), "already bound") || !reflect.DeepEqual(w, proto.Workspace{}) {
 					t.Fatalf("duplicate = %+v %v", w, err)
 				}
@@ -214,9 +228,14 @@ func TestWorkspaceNativeProjectDuplicatePrecedesSyncRefusal(t *testing.T) {
 	}
 }
 
-func watchWorkspaceNativeProjectEffects(t *testing.T, n *Node) func() {
+// watchWorkspaceNativeProjectEffects plants a native desktop-home fixture and
+// returns a checker that the refusal changed neither it nor the requested
+// project tree. The owner performs no native sidebar call, so the filesystem
+// observation plus the rpc code carry the "no effects before refusal"
+// assertion; the node session-state check has no owner equivalent.
+func watchWorkspaceNativeProjectEffects(t *testing.T, home string) func() {
 	t.Helper()
-	nativeHome := n.codexHome()
+	nativeHome := filepath.Join(home, "native-codex-home")
 	if err := os.Mkdir(nativeHome, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -229,12 +248,6 @@ func watchWorkspaceNativeProjectEffects(t *testing.T, n *Node) func() {
 			t.Fatal(err)
 		}
 	}
-	oldCLI := codexAppCLI
-	codexAppCLI = func() (string, error) {
-		t.Fatal("refused workspace request reached native CLI discovery")
-		return "", nil
-	}
-	t.Cleanup(func() { codexAppCLI = oldCLI })
 	return func() {
 		t.Helper()
 		entries, err := os.ReadDir(nativeHome)
@@ -246,8 +259,16 @@ func watchWorkspaceNativeProjectEffects(t *testing.T, n *Node) func() {
 				t.Fatalf("native metadata %q changed: %q %v", name, b, err)
 			}
 		}
-		if len(n.state.SessionIDs()) != 0 {
-			t.Fatalf("refused project request created session state: %+v", n.state.SessionIDs())
-		}
 	}
+}
+
+func refusalOf(t *testing.T, err error) (string, map[string]any) {
+	t.Helper()
+	var re *rpc.Error
+	if !errors.As(err, &re) {
+		t.Fatalf("not a refusal: %v", err)
+	}
+	data := map[string]any{}
+	_ = json.Unmarshal(re.Data, &data)
+	return re.Code, data
 }

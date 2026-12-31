@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost/orcaisotest"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
 func workspaceList(t *testing.T, n *Node) []proto.Workspace {
@@ -23,6 +24,22 @@ func workspaceList(t *testing.T, n *Node) []proto.Workspace {
 		t.Fatal(err)
 	}
 	return raw.(proto.WorkspacesResponse).Workspaces
+}
+
+// namingGuardPreview resolves a naming preview through the node RPC table. The
+// owner package owns the implementation; this thin root helper serves the
+// shared testkit workspace plan builder.
+func namingGuardPreview(t *testing.T, n *Node, source workspacenaming.Source) workspacenaming.Preview {
+	t.Helper()
+	raw, err := json.Marshal(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := n.handle(t.Context(), "workspace.naming.resolve", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.(workspacenaming.Preview)
 }
 
 func TestWorkspacesListHerdrEmptyAndShellSpaces(t *testing.T) {
@@ -310,7 +327,13 @@ func TestWorkspaceSessionCanonicalDirectory(t *testing.T) {
 	}
 }
 
-func TestWorkspaceSessionDirectoryCacheRefreshes(t *testing.T) {
+// TestWorkspaceSessionDirectoryCacheReusesFreshResolution covers the node's
+// cache wiring through its public resolution behavior: a symlinked directory
+// resolves to its physical identity and repeated inventory calls reuse the
+// fresh answer. TTL expiry and eviction are owned by
+// taskworkspace/local.SessionDirectoryCache and tested there with an
+// injected clock (session_directory_cache_test.go).
+func TestWorkspaceSessionDirectoryCacheReusesFreshResolution(t *testing.T) {
 	home := t.TempDir()
 	first, second, alias := filepath.Join(home, "first"), filepath.Join(home, "second"), filepath.Join(home, "alias")
 	for _, path := range []string{first, second} {
@@ -323,7 +346,6 @@ func TestWorkspaceSessionDirectoryCacheRefreshes(t *testing.T) {
 	}
 	n := &Node{home: home}
 	wantFirst, _ := filepath.EvalSymlinks(first)
-	wantSecond, _ := filepath.EvalSymlinks(second)
 	if got := n.sessionWorkspaceCwd(alias); got != wantFirst {
 		t.Fatalf("initial directory = %q, want %q", got, wantFirst)
 	}
@@ -335,14 +357,6 @@ func TestWorkspaceSessionDirectoryCacheRefreshes(t *testing.T) {
 	}
 	if got := n.sessionWorkspaceCwd(alias); got != wantFirst {
 		t.Fatalf("repeated inventory did not reuse directory cache: %q", got)
-	}
-	n.workspaceDirs.Lock()
-	entry := n.workspaceDirs.entries[alias]
-	entry.at = time.Now().Add(-workspaceDirectoryCacheTTL)
-	n.workspaceDirs.entries[alias] = entry
-	n.workspaceDirs.Unlock()
-	if got := n.sessionWorkspaceCwd(alias); got != wantSecond {
-		t.Fatalf("expired identity = %q, want %q", got, wantSecond)
 	}
 	for _, path := range []string{"", "relative", filepath.Join(home, "missing"), filepath.Join(home, "Library", "Mobile Documents")} {
 		if got := n.sessionWorkspaceCwd(path); got != "" {

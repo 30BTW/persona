@@ -1,6 +1,8 @@
 package node
 
 import (
+	"os"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -105,8 +107,13 @@ func TestOfflinePersonalFolderRowStartsNoRead(t *testing.T) {
 	if _, _, _, gitEntries := fakeGitPlaces.Counts(); gitEntries != 0 {
 		t.Fatal("a git place cache entry was created")
 	}
-	if _, _, _, physicalEntries := fakePhysicalDirs.Counts(); physicalEntries != 0 || len(n.workspaceDirs.entries) != 0 {
-		t.Fatal("a cache entry was created")
+	if _, _, _, physicalEntries := fakePhysicalDirs.Counts(); physicalEntries != 0 {
+		t.Fatal("a git physical-dir cache entry was created")
+	}
+	for _, cwd := range []string{"~/Documents/project", fakeHome + "/Downloads/x", fakeHome + "/Desktop"} {
+		if got := n.cachedSessionWorkspaceCwd(cwd); got != "" {
+			t.Fatalf("quiet row populated the session directory cache for %q: %q", cwd, got)
+		}
 	}
 	if got := reads.Load(); got != 0 {
 		t.Fatalf("cache readers ran %d times", got)
@@ -117,19 +124,28 @@ func TestOfflinePersonalFolderRowStartsNoRead(t *testing.T) {
 func TestOfflinePersonalFolderRowUsesCachedLabels(t *testing.T) {
 	swap(t, &listGOOS, "darwin")
 	reads := withFakeGitCaches(t)
-	cwd := fakeHome + "/Documents/project"
+	// The session-directory cache is private to the owner package, so the
+	// earlier live read is reproduced through sessionWorkspaceCwd on a real
+	// folder; the offline row must only read that cached answer.
+	home := workspaceTemp(t)
+	cwd := filepath.Join(home, "Documents", "project")
+	if err := os.MkdirAll(cwd, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	fakeGitPlaces.Seed(cwd, gitops.NewPlace(cwd, cwd, "feature"), time.Now().Add(-time.Hour))
-	n := &Node{home: fakeHome}
-	n.workspaceDirs.entries = map[string]workspaceDirectoryEntry{cwd: {cwd: cwd, at: time.Now().Add(-time.Hour)}}
+	n := &Node{home: home}
+	if got := n.sessionWorkspaceCwd(cwd); got != cwd {
+		t.Fatalf("warm cache = %q, want %q", got, cwd)
+	}
 
 	s := proto.Session{SessionID: "s", Cwd: cwd, Status: proto.StatusOffline}
 	n.enrichListedWorkspace(&s, false, func() { t.Fatal("optional enrichment ran") })
 	if s.WorkspaceCwd != cwd || s.RepoRoot != cwd || s.Worktree != cwd || s.Branch != "feature" {
 		t.Fatalf("cached labels not applied: %+v", s)
 	}
-	noReadScheduled(t) // the stale entry was not refreshed
+	noReadScheduled(t) // the cached entry was not refreshed
 	if got := reads.Load(); got != 0 {
-		t.Fatalf("a stale entry was refreshed (%d reads)", got)
+		t.Fatalf("a cached entry was refreshed (%d reads)", got)
 	}
 }
 
@@ -168,15 +184,16 @@ func codexProjectRow(id, dir, status string) proto.Session {
 func TestJoinFolderSpacesReadsNoQuietFolder(t *testing.T) {
 	swap(t, &listGOOS, "darwin")
 	withFakeGitCaches(t)
-	n := &Node{home: fakeHome}
-	dir := fakeHome + "/Documents/project"
+	home := workspaceTemp(t)
+	n := &Node{home: home}
+	dir := filepath.Join(home, "Documents", "project")
 	list := []proto.Session{codexProjectRow("off", dir, proto.StatusOffline), codexProjectRow("int", dir, proto.StatusInterrupted)}
 	for i := range list {
 		n.enrichListedWorkspace(&list[i], false, func() { t.Fatal("enrichment ran") })
 	}
 	n.joinFolderSpaces(list, nil)
-	if _, ok := n.workspaceDirs.entries[dir]; ok || len(n.workspaceDirs.entries) != 0 {
-		t.Fatalf("joinFolderSpaces resolved the offline rows' folder: %v", n.workspaceDirs.entries)
+	if got := n.cachedSessionWorkspaceCwd(dir); got != "" {
+		t.Fatalf("joinFolderSpaces resolved the offline rows' folder: %q", got)
 	}
 	for _, s := range list {
 		if s.SpaceID != projectSpace+dir || s.SpaceName != "project" {
@@ -185,42 +202,64 @@ func TestJoinFolderSpacesReadsNoQuietFolder(t *testing.T) {
 	}
 	noReadScheduled(t)
 
-	// A physical path an earlier read cached (here a different spelling) places the row, still without a read.
-	real := fakeHome + "/Documents/Project-real"
-	n.workspaceDirs.entries = map[string]workspaceDirectoryEntry{dir: {cwd: real, at: time.Now().Add(-time.Hour)}}
+	// A physical path an earlier read cached (here a different spelling reached
+	// through a symlink) places the row, still without a read.
+	real := filepath.Join(home, "Documents", "Project-real")
+	if err := os.MkdirAll(real, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, dir); err != nil {
+		t.Skipf("directory symlinks unavailable: %v", err)
+	}
+	if got := n.sessionWorkspaceCwd(dir); got != real {
+		t.Fatalf("warm cache = %q, want %q", got, real)
+	}
 	cached := []proto.Session{codexProjectRow("off", dir, proto.StatusOffline)}
 	n.joinFolderSpaces(cached, nil)
 	if cached[0].SpaceID != projectSpace+real {
 		t.Fatalf("cached folder not used: %q", cached[0].SpaceID)
 	}
-	if e := n.workspaceDirs.entries[dir]; e.cwd != real || time.Since(e.at) < time.Minute {
-		t.Fatalf("the stale entry was refreshed: %+v", e)
+	if got := n.cachedSessionWorkspaceCwd(dir); got != real {
+		t.Fatalf("cached entry changed after the quiet pass: %q", got)
 	}
 }
 
 // Live rows, rows in other folders and other platforms still resolve their folder in joinFolderSpaces.
 func TestJoinFolderSpacesResolvesOutsideTheRule(t *testing.T) {
-	documents, src := fakeHome+"/Documents/project", fakeHome+"/src/project"
+	home := workspaceTemp(t)
+	documents := filepath.Join(home, "Documents", "project")
+	src := filepath.Join(home, "src", "project")
+	for _, dir := range []string{documents, src} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantDocuments, _ := filepath.EvalSymlinks(documents)
+	wantSrc, _ := filepath.EvalSymlinks(src)
 	for _, tc := range []struct {
-		name, goos, dir, status string
-		live                    bool
+		name, goos, dir, want, status string
+		live                          bool
 	}{
-		{"live row", "darwin", documents, proto.StatusOffline, true},
-		{"idle row", "darwin", documents, proto.StatusIdle, false},
-		{"ordinary folder", "darwin", src, proto.StatusOffline, false},
-		{"other platform", "linux", documents, proto.StatusOffline, false},
+		{"live row", "darwin", documents, wantDocuments, proto.StatusOffline, true},
+		{"idle row", "darwin", documents, wantDocuments, proto.StatusIdle, false},
+		{"ordinary folder", "darwin", src, wantSrc, proto.StatusOffline, false},
+		{"other platform", "linux", documents, wantDocuments, proto.StatusOffline, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			swap(t, &listGOOS, tc.goos)
-			n := &Node{home: fakeHome}
+			n := &Node{home: home}
 			var agents map[string]host.Agent
 			if tc.live {
 				agents = map[string]host.Agent{"s": {}}
 			}
-			n.joinFolderSpaces([]proto.Session{codexProjectRow("s", tc.dir, tc.status)}, agents)
-			// The path does not exist, so the answer is "", but the lookup ran and was cached.
-			if _, ok := n.workspaceDirs.entries[tc.dir]; !ok {
-				t.Fatal("folder not resolved")
+			list := []proto.Session{codexProjectRow("s", tc.dir, tc.status)}
+			n.joinFolderSpaces(list, agents)
+			// The folder resolves to its physical path and joins the folder's own space.
+			if list[0].SpaceID != projectSpace+tc.want {
+				t.Fatalf("space = %q, want %q", list[0].SpaceID, projectSpace+tc.want)
+			}
+			if got := n.cachedSessionWorkspaceCwd(tc.dir); got != tc.want {
+				t.Fatalf("resolved cache = %q, want %q", got, tc.want)
 			}
 		})
 	}

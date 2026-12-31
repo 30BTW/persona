@@ -4,56 +4,35 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/identity"
 	"os"
 	"path/filepath"
-	"sync"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const workspaceDirectoryCacheTTL = 30 * time.Second
-
-type workspaceDirectoryEntry struct {
-	cwd string
-	at  time.Time
-}
-
-type workspaceDirectoryCache struct {
-	sync.Mutex
-	entries map[string]workspaceDirectoryEntry
-}
-
 // sessionWorkspaceCwd verifies physical directory identity without changing the
 // runtime's original cwd. Cache both successful and failed lookups: offline
 // transcripts and live sessions are listed every second, often sharing a cwd.
+// The bounded cache itself is owned by taskworkspace/local; the node supplies
+// path resolution and the iCloud rule.
 func (n *Node) sessionWorkspaceCwd(cwd string) string {
 	path := n.resolvePath(cwd, "")
 	if path == "" || identity.InICloud(path) {
 		return ""
 	}
-	c := &n.workspaceDirs
-	c.Lock()
-	defer c.Unlock()
-	if entry, ok := c.entries[path]; ok && time.Since(entry.at) < workspaceDirectoryCacheTTL {
-		return entry.cwd
-	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil || identity.InICloud(real) {
-		real = ""
-	} else if st, err := os.Stat(real); err != nil || !st.IsDir() {
-		real = ""
-	}
-	// The catalog of recent session directories is bounded; discard old entries
-	// if a long-lived node has visited more paths than the recent inventory holds.
-	if c.entries == nil || len(c.entries) >= 512 {
-		c.entries = map[string]workspaceDirectoryEntry{}
-	}
-	c.entries[path] = workspaceDirectoryEntry{cwd: real, at: time.Now()}
-	return real
+	return n.workspaceDirs.Resolve(path, func() string {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil || identity.InICloud(real) {
+			return ""
+		}
+		if st, err := os.Stat(real); err != nil || !st.IsDir() {
+			return ""
+		}
+		return real
+	})
 }
 
 // cachedSessionWorkspaceCwd is sessionWorkspaceCwd's last answer for cwd, however old, without reading the
@@ -63,10 +42,7 @@ func (n *Node) cachedSessionWorkspaceCwd(cwd string) string {
 	if path == "" || identity.InICloud(path) {
 		return ""
 	}
-	c := &n.workspaceDirs
-	c.Lock()
-	defer c.Unlock()
-	return c.entries[path].cwd
+	return n.workspaceDirs.Cached(path)
 }
 
 // fillSpaceDirectories uses actual pane directories only when they agree. A

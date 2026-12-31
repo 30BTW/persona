@@ -16,13 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// machineFileUploads owns the Node field that holds the streaming-upload
-// session registry; the concrete registry and its session state live in
-// machineops/local.
-type machineFileUploads struct {
-	reg filelocal.UploadRegistry
-}
-
 // browserHost adapts the Node path-guard kernel and its filesystem primitives to
 // the machineops/local BrowserHost port. The browser engine owns the
 // orchestration; the node keeps the security guards and platform explanations.
@@ -84,125 +77,9 @@ func (h browserHost) PreviewAfterRead() func() { return h.n.machineFilePreviewAf
 
 func (h browserHost) WriteBeforeVerify() func() { return h.n.machineFileWriteBeforeVerify }
 
-func (n *Node) machineUploadLimit() int64 {
-	if n.machineFileUploadMaxBytes > 0 {
-		return n.machineFileUploadMaxBytes
-	}
-	return proto.MachineFileUploadMaxBytes
-}
-
-// handleMachineFiles dispatches machine file browser RPCs (Phase 6A reads +
-// Phase 6B writes/uploads). A read of a path that is not there answers
-// not_found (readMissing); the writes say so themselves (errNotFound).
-func (n *Node) handleMachineFiles(ctx context.Context, method string, params json.RawMessage) (any, error) {
-	eng := filelocal.NewBrowserEngine(browserHost{n: n})
-	switch method {
-	case proto.MethodMachineFilesRoots:
-		return eng.Roots(ctx), nil
-	case proto.MethodMachineFilesList:
-		var req proto.MachineFileListRequest
-		if len(params) > 0 {
-			if err := json.Unmarshal(params, &req); err != nil {
-				return nil, fmt.Errorf("bad params: %w", err)
-			}
-		}
-		res, err := eng.List(req)
-		return res, workspace.ReadMissing(err)
-	case proto.MethodMachineFilesPreview:
-		var req proto.MachineFilePreviewRequest
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		res, err := eng.Preview(req)
-		return res, workspace.ReadMissing(err)
-	case proto.MethodMachineFilesTail:
-		var req proto.MachineFileTailRequest
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		res, err := eng.Tail(req)
-		return res, workspace.ReadMissing(err)
-	case proto.MethodMachineFilesChunk:
-		var req proto.MachineFileChunkRequest
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		res, err := eng.Chunk(req)
-		return res, workspace.ReadMissing(translateBrowserMarker(err))
-	case proto.MethodMachineFilesWrite:
-		var req proto.MachineFileWriteRequest
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		return eng.WriteEdit(req)
-	case proto.MethodMachineFilesCreate:
-		var req proto.MachineFileCreateRequest
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		return eng.Create(req)
-	case proto.MethodMachineFilesRename:
-		var req proto.MachineFileRenameRequest
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		return eng.Rename(req)
-	case proto.MethodMachineFilesDelete:
-		var req proto.MachineFileDeleteRequest
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		return eng.Delete(req)
-	case proto.MethodMachineFilesUploadBegin:
-		var req proto.MachineFileUploadBeginRequest
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		return eng.UploadBegin(&n.mfUps.reg, req, n.machineUploadLimit())
-	case proto.MethodMachineFilesUploadChunk:
-		var req proto.MachineFileUploadChunkRequest
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		resp, err := eng.UploadChunk(&n.mfUps.reg, req)
-		if errors.Is(err, filelocal.UploadRetired) {
-			return nil, filelocal.UploadRetired
-		}
-		return resp, err
-	case proto.MethodMachineFilesUploadEnd:
-		var req proto.MachineFileUploadEndRequest
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		resp, err := eng.UploadEnd(&n.mfUps.reg, req)
-		if errors.Is(err, filelocal.UploadRetired) {
-			return nil, filelocal.UploadRetired
-		}
-		return resp, err
-	case proto.MethodMachineFilesUploadAbort:
-		var req proto.MachineFileUploadAbortRequest
-		if err := json.Unmarshal(params, &req); err != nil {
-			return nil, fmt.Errorf("bad params: %w", err)
-		}
-		eng.UploadAbort(&n.mfUps.reg, req.UploadID)
-		return map[string]any{"aborted": true}, nil
-	default:
-		return nil, fmt.Errorf("unknown method %s", method)
-	}
-}
-
-// translateBrowserMarker maps the leaf pinned-file drift marker back to the
-// shared node sentinel the root tests assert with errors.Is.
-func translateBrowserMarker(err error) error {
-	if errors.Is(err, filelocal.BrowserFileChangedMarker) {
-		return localpath.ErrFileChanged
-	}
-	return err
-}
-
 // These registrations bind methods whose state and engines live in the
 // machineops/local owner. The root keeps decoding, the shared admission chain
-// and node-owned guards; machine.files still run through handleMachineFiles.
+// and node-owned guards; machine.files run through the owner RPC entry.
 
 func init() {
 	nodeRequest("dirs.list", func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
@@ -232,7 +109,7 @@ func init() {
 		proto.MethodMachineFilesUploadEnd, proto.MethodMachineFilesUploadAbort,
 	} {
 		nodeRequest(name, func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
-			return n.handleMachineFiles(ctx, name, raw)
+			return filelocal.HandleMachineFiles(ctx, browserHost{n: n}, &n.mfUploads, 0, name, raw)
 		})
 	}
 	nodeRequest(methodFileRead, func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {

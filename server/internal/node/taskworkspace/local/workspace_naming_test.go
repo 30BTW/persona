@@ -1,6 +1,7 @@
-package node
+package local
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -10,22 +11,22 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/repositorywire"
+	repositorywire "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"github.com/nwverse/persona/server/internal/workspacenaming"
 )
 
+func namingTestService(home, dir string) (*Service, a2Host) {
+	host := newA2Host(home, dir)
+	return New(&State{}, home, dir, nil, false, host), host
+}
+
 func TestWorkspaceNamingUsesTargetHomeWithoutEngineOrCreation(t *testing.T) {
 	for range 2 {
 		home := workspaceTemp(t)
-		n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+		svc, _ := namingTestService(home, filepath.Join(home, ".persona"))
 		source := workspacenaming.Source{TodoID: "todo_example", Title: "Example", PlannedAt: time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC), Timezone: "UTC", Rules: workspacenaming.Defaults(), Layout: repositorywire.LayoutRoot, Repositories: repositorywire.PreparationSnapshot{Repositories: []repositorywire.PreparationRepository{{RepoID: "web", RequestedRef: repositorywire.RequestedRef{Kind: "default"}}}}}
-		raw, _ := json.Marshal(source)
-		out, err := n.handle(t.Context(), "workspace.naming.resolve", raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		preview := out.(workspacenaming.Preview)
+		preview := namingGuardPreview(t, svc, source)
 		if preview.Plan == nil || preview.Plan.RootPath != filepath.Join(home, "workspace", "task-todo_example") || preview.Plan.Repositories[0].RelativePath != "." {
 			t.Fatal(preview)
 		}
@@ -46,7 +47,7 @@ func TestWorkspaceNamingRejectsPrivateSymlinkAncestors(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Setenv("PERSONA_HOME", state)
-				n := &Node{home: home, dir: state}
+				svc, _ := namingTestService(home, state)
 				to := state
 				if target != "state" {
 					to = filepath.Join(home, ".ssh")
@@ -75,7 +76,7 @@ func TestWorkspaceNamingRejectsPrivateSymlinkAncestors(t *testing.T) {
 				}
 				s := namingGuardSource()
 				before := namingGuardTree(t, home, state)
-				got := namingGuardPreview(t, n, s)
+				got := namingGuardPreview(t, svc, s)
 				if got.Plan != nil || got.Status != "invalid" || len(got.Diagnostics) != 1 || got.Diagnostics[0].Code != "base_scope_denied" {
 					t.Fatalf("%s link into %s accepted: %+v", level, target, got)
 				}
@@ -102,9 +103,9 @@ func TestWorkspaceNamingResolvesPrivateStateItself(t *testing.T) {
 	}
 	s := namingGuardSource()
 	s.Layout, s.Repositories.Repositories = repositorywire.LayoutRoot, s.Repositories.Repositories[:1]
-	n := &Node{home: home, dir: alias}
+	svc, _ := namingTestService(home, alias)
 	before := namingGuardTree(t, home, state)
-	got := namingGuardPreview(t, n, s)
+	got := namingGuardPreview(t, svc, s)
 	if got.Plan != nil || got.Status != "invalid" || len(got.Diagnostics) != 1 || got.Diagnostics[0].Code != "base_scope_denied" {
 		t.Fatal("physical private state accepted", got)
 	}
@@ -118,7 +119,7 @@ func TestWorkspaceNamingMissingPrivateStateBehindSymlink(t *testing.T) {
 		for _, level := range []string{"base", "task", "repository"} {
 			for _, target := range []string{"state", "descendant", "sibling-prefix"} {
 				t.Run(link+"/"+level+"/"+target, func(t *testing.T) {
-					home, physical := workspaceTemp(t), physicalTempDir(t)
+					home, physical := workspaceTemp(t), workspaceTemp(t)
 					physicalState := filepath.Join(physical, "missing", "private-state")
 					alias := filepath.Join(home, "state-alias")
 					state, to := alias, physicalState
@@ -129,8 +130,8 @@ func TestWorkspaceNamingMissingPrivateStateBehindSymlink(t *testing.T) {
 						t.Skip("symlinks:", err)
 					}
 					t.Setenv("PERSONA_HOME", state)
-					n := &Node{home: home, dir: state}
-					resolved, err := n.realPath(state)
+					svc, host := namingTestService(home, state)
+					resolved, err := host.RealPath(state)
 					if !errors.Is(err, fs.ErrNotExist) || resolved != physicalState {
 						t.Fatalf("missing state = %q, %v; want physical tail %q", resolved, err, physicalState)
 					}
@@ -158,7 +159,7 @@ func TestWorkspaceNamingMissingPrivateStateBehindSymlink(t *testing.T) {
 						t.Fatal("fixture did not reach the physical guard", lexical)
 					}
 					before := namingGuardTree(t, home, physical)
-					got := namingGuardPreview(t, n, source)
+					got := namingGuardPreview(t, svc, source)
 					code := "base_scope_denied"
 					if target == "sibling-prefix" {
 						code = "path_symlink"
@@ -190,8 +191,8 @@ func TestWorkspaceNamingFailsClosedOnPathResolutionErrors(t *testing.T) {
 			} else if err := os.WriteFile(at, []byte("ordinary file"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			n := &Node{home: home, dir: filepath.Join(home, ".persona")}
-			got := namingGuardPreview(t, n, namingGuardSource())
+			svc, _ := namingTestService(home, filepath.Join(home, ".persona"))
+			got := namingGuardPreview(t, svc, namingGuardSource())
 			if got.Plan != nil || got.Status != "invalid" || len(got.Diagnostics) != 1 || got.Diagnostics[0].Code != "base_scope_denied" {
 				t.Fatal("unresolved path accepted", got)
 			}
@@ -203,7 +204,7 @@ func TestWorkspaceNamingAndPrepareCheckTheSamePaths(t *testing.T) {
 	for _, level := range []string{"missing tail", "base", "task", "repository"} {
 		t.Run(level, func(t *testing.T) {
 			home := workspaceTemp(t)
-			n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+			svc, _ := namingTestService(home, filepath.Join(home, ".persona"))
 			plan := workspacePlan(t, home, repositorywire.LayoutContainer, workspaceRemote(t, "trunk"))
 			linkAt, field, repo := "", "", ""
 			switch level {
@@ -215,7 +216,7 @@ func TestWorkspaceNamingAndPrepareCheckTheSamePaths(t *testing.T) {
 				linkAt, field, repo = plan.Repositories[0].AbsolutePath, "directory_alias", "web"
 			}
 			if linkAt != "" {
-				if err := os.MkdirAll(filepath.Dir(linkAt), 0700); err != nil {
+				if err := os.MkdirAll(filepath.Dir(linkAt), 0o700); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Symlink(workspaceTemp(t), linkAt); err != nil {
@@ -223,12 +224,12 @@ func TestWorkspaceNamingAndPrepareCheckTheSamePaths(t *testing.T) {
 				}
 			}
 			before := namingGuardTree(t, home)
-			got := namingGuardPreview(t, n, plan.Source)
+			got := namingGuardPreview(t, svc, plan.Source)
 			if !reflect.DeepEqual(before, namingGuardTree(t, home)) {
 				t.Fatal("preview created resources")
 			}
 			req := taskworkspace.Request{WorkspaceID: "ws_parity", OperationID: "op_parity", Plan: plan}
-			prepared := workspaceCall(t, n, "prepare", req)
+			prepared := namingWorkspaceCall(t, svc, "prepare", req)
 			if linkAt == "" {
 				if got.Plan == nil || got.Plan.Digest != plan.Digest || prepared.State != "ready" {
 					t.Fatal(got, prepared)
@@ -274,7 +275,7 @@ func TestWorkspaceNamingAndPrepareAllowSymlinkedHomeAncestor(t *testing.T) {
 					linkHome = filepath.Join(linkParent, "me")
 				}
 
-				n := &Node{home: linkHome, dir: filepath.Join(linkHome, ".persona")}
+				svc, _ := namingTestService(linkHome, filepath.Join(linkHome, ".persona"))
 
 				repoReal := filepath.Join(realHome, "code", "app")
 				if err := os.MkdirAll(repoReal, 0o700); err != nil {
@@ -301,7 +302,7 @@ func TestWorkspaceNamingAndPrepareAllowSymlinkedHomeAncestor(t *testing.T) {
 				}
 
 				// Local Git checkout reached through the symlinked home resolves and prepares cleanly.
-				localSrc := localWorkspaceSource(t, n, filepath.Join(linkHome, "code", "app"), "")
+				localSrc := namingLocalSource(t, svc, filepath.Join(linkHome, "code", "app"), "")
 				if localSrc.Error != "" || localSrc.Repository == nil {
 					t.Fatalf("local source lookup failed: %+v", localSrc)
 				}
@@ -316,7 +317,7 @@ func TestWorkspaceNamingAndPrepareAllowSymlinkedHomeAncestor(t *testing.T) {
 					t.Fatal(err)
 				}
 				before := namingGuardTree(t, realHome)
-				preview := namingGuardPreview(t, n, source)
+				preview := namingGuardPreview(t, svc, source)
 				if preview.Plan == nil || preview.Status != "complete" || preview.Plan.BasePath != wantBase {
 					t.Fatalf("naming preview rejected symlinked home: %+v", preview)
 				}
@@ -325,20 +326,20 @@ func TestWorkspaceNamingAndPrepareAllowSymlinkedHomeAncestor(t *testing.T) {
 				}
 
 				req := taskworkspace.Request{WorkspaceID: "ws_home_link", OperationID: "op_home_link", UseID: "launch_home_link", Plan: *preview.Plan}
-				ready := workspaceCall(t, n, "prepare", req)
+				ready := namingWorkspaceCall(t, svc, "prepare", req)
 				if ready.State != "ready" || ready.Error != nil || len(ready.Repositories) != 1 {
 					t.Fatalf("prepare under symlinked home failed: %+v", ready)
 				}
-				if got := workspaceCall(t, n, "inspect", req); got.State != "ready" || got.Error != nil {
+				if got := namingWorkspaceCall(t, svc, "inspect", req); got.State != "ready" || got.Error != nil {
 					t.Fatalf("inspect under symlinked home failed: %+v", got)
 				}
-				if err := n.localWorkspace().GuardBackendDeletion(ready.Plan.RootPath); err == nil {
+				if err := svc.GuardBackendDeletion(ready.Plan.RootPath); err == nil {
 					t.Fatal("deletion guard missed resolved path")
 				}
-				if err := n.localWorkspace().GuardBackendDeletion(filepath.Join(linkHome, ".herdr", "worktrees", "task-todo_example")); baseKind != "default" && err == nil {
+				if err := svc.GuardBackendDeletion(filepath.Join(linkHome, ".herdr", "worktrees", "task-todo_example")); baseKind != "default" && err == nil {
 					t.Fatal("deletion guard missed symlinked-home path")
 				}
-				if got := workspaceCall(t, n, "cleanup", req); got.State != "removed" || got.Error != nil {
+				if got := namingWorkspaceCall(t, svc, "cleanup", req); got.State != "removed" || got.Error != nil {
 					t.Fatalf("cleanup under symlinked home failed: %+v", got)
 				}
 
@@ -352,20 +353,20 @@ func TestWorkspaceNamingAndPrepareAllowSymlinkedHomeAncestor(t *testing.T) {
 				emptySource.Repositories = repositorywire.PreparationSnapshot{
 					SchemaVersion: 1, Manager: emptySource.Manager, TodoID: emptySource.TodoID, Repositories: []repositorywire.PreparationRepository{},
 				}
-				emptyPreview := namingGuardPreview(t, n, emptySource)
+				emptyPreview := namingGuardPreview(t, svc, emptySource)
 				if emptyPreview.Plan == nil || emptyPreview.Status != "complete" || emptyPreview.Plan.BasePath != wantBase {
 					t.Fatalf("empty workspace preview under symlinked home failed: %+v", emptyPreview)
 				}
 				emptyReq := taskworkspace.Request{WorkspaceID: "ws_empty_home_link", OperationID: "op_empty_home_link", Plan: *emptyPreview.Plan}
-				if got := workspaceCall(t, n, "prepare", emptyReq); got.State != "ready" || got.Error != nil {
+				if got := namingWorkspaceCall(t, svc, "prepare", emptyReq); got.State != "ready" || got.Error != nil {
 					t.Fatalf("empty workspace prepare under symlinked home failed: %+v", got)
 				}
-				if got := workspaceCall(t, n, "cleanup", emptyReq); got.State != "removed" || got.Error != nil {
+				if got := namingWorkspaceCall(t, svc, "cleanup", emptyReq); got.State != "removed" || got.Error != nil {
 					t.Fatalf("empty workspace cleanup under symlinked home failed: %+v", got)
 				}
 
 				// Local clone URL under symlinked home and managed mirror under symlinked state dir also succeed.
-				mirrorInfo := repoMirrorCall[repositorywire.MirrorInfo](t, n, repositorywire.MethodRepoMirrorEnsure, repositorywire.MirrorEnsureRequest{
+				mirrorInfo := namingMirrorEnsure(t, svc, repositorywire.MirrorEnsureRequest{
 					RepoID:     "repo_web",
 					Identity:   testRepoIdentity(t, "web"),
 					CloneURL:   filepath.Join(linkHome, "code", "app"),
@@ -418,7 +419,7 @@ func TestWorkspaceNamingSymlinkedHomeRejectsInnerAndPrivateSymlinks(t *testing.T
 				t.Skip("symlinks:", err)
 			}
 
-			n := &Node{home: linkHome, dir: filepath.Join(linkHome, ".persona")}
+			svc, _ := namingTestService(linkHome, filepath.Join(linkHome, ".persona"))
 
 			source := namingGuardSource()
 			source.Manager = "example"
@@ -427,7 +428,7 @@ func TestWorkspaceNamingSymlinkedHomeRejectsInnerAndPrivateSymlinks(t *testing.T
 			source.Repositories.Manager = source.Manager
 			source.Repositories.TodoID = source.TodoID
 			source.Rules.BaseDirectory = "~/.herdr/worktrees"
-			cleanPreview := namingGuardPreview(t, n, source)
+			cleanPreview := namingGuardPreview(t, svc, source)
 			if cleanPreview.Plan == nil {
 				t.Fatalf("clean baseline under symlinked home failed: %+v", cleanPreview)
 			}
@@ -466,20 +467,19 @@ func TestWorkspaceNamingSymlinkedHomeRejectsInnerAndPrivateSymlinks(t *testing.T
 				t.Fatal(err)
 			}
 
-			got := namingGuardPreview(t, n, source)
+			got := namingGuardPreview(t, svc, source)
 			if got.Plan != nil || got.Status != "invalid" || len(got.Diagnostics) != 1 ||
 				got.Diagnostics[0].Code != tc.wantCode || got.Diagnostics[0].Field != tc.wantField || got.Diagnostics[0].RepoID != tc.wantRepo {
 				t.Fatalf("preview accepted or misclassified inner/private symlink: %+v", got)
 			}
 
 			req := taskworkspace.Request{WorkspaceID: "ws_inner_link", OperationID: "op_inner_link", Plan: *cleanPreview.Plan}
-			prepared := workspaceCall(t, n, "prepare", req)
+			prepared := namingWorkspaceCall(t, svc, "prepare", req)
 			if prepared.Error == nil || prepared.Error.Code != tc.wantCode || prepared.Error.RepoID != tc.wantRepo {
 				t.Fatalf("prepare accepted or misclassified inner/private symlink: %+v", prepared)
 			}
 		})
 	}
-
 }
 
 func TestWorkspacePhysicalStateDirectory(t *testing.T) {
@@ -489,15 +489,15 @@ func TestWorkspacePhysicalStateDirectory(t *testing.T) {
 		t.Skip("symlinks:", err)
 	}
 	t.Setenv("PERSONA_HOME", alias)
-	n := &Node{home: home, dir: alias}
+	svc, _ := namingTestService(home, alias)
 	source := workspacePlan(t, home, repositorywire.LayoutRoot, workspaceRemote(t, "trunk")).Source
-	preview := namingGuardPreview(t, n, source)
+	preview := namingGuardPreview(t, svc, source)
 	if preview.Plan == nil {
 		t.Fatal(preview)
 	}
 	req := taskworkspace.Request{WorkspaceID: "ws_state", OperationID: "op_state", Plan: *preview.Plan, MirrorRepos: []string{"web"}}
 	for _, stage := range []string{"prepare", "inspect", "cleanup"} {
-		got := workspaceCall(t, n, stage, req)
+		got := namingWorkspaceCall(t, svc, stage, req)
 		if got.Error != nil || stage == "cleanup" && got.State != "removed" || stage != "cleanup" && got.State != "ready" {
 			t.Fatalf("%s: %+v", stage, got)
 		}
@@ -512,34 +512,38 @@ func TestWorkspaceControlDirectoryDiagnostics(t *testing.T) {
 		for _, target := range []string{"ordinary", ".ssh", ".persona", "configured-state"} {
 			t.Run(control+"/"+target, func(t *testing.T) {
 				home, state := workspaceTemp(t), workspaceTemp(t)
-				n := &Node{home: home, dir: filepath.Join(home, "node-state")}
-				if err := os.Symlink(state, n.dir); err != nil {
+				svc, _ := namingTestService(home, filepath.Join(home, "node-state"))
+				if err := os.Symlink(state, filepath.Join(home, "node-state")); err != nil {
 					t.Skip("symlinks:", err)
 				}
-				t.Setenv("PERSONA_HOME", n.dir)
+				t.Setenv("PERSONA_HOME", filepath.Join(home, "node-state"))
 				dst := filepath.Join(home, target)
 				if target == "configured-state" {
 					dst = filepath.Join(state, "nested")
 				}
-				if err := os.Mkdir(dst, 0700); err != nil {
+				if err := os.Mkdir(dst, 0o700); err != nil {
 					t.Fatal(err)
 				}
 				if err := os.Symlink(dst, filepath.Join(state, control)); err != nil {
 					t.Fatal(err)
 				}
 				source := workspacePlan(t, home, repositorywire.LayoutRoot, workspaceRemote(t, "trunk")).Source
-				preview := namingGuardPreview(t, n, source)
+				preview := namingGuardPreview(t, svc, source)
 				if preview.Plan == nil {
 					t.Fatal(preview)
 				}
 				req := taskworkspace.Request{WorkspaceID: "ws_control", OperationID: "op_control", Plan: *preview.Plan}
+				// PERSONA_WORK_DIR validation (upstream #51165) classifies a
+				// control symlink whose target stays inside the managed state
+				// as path_symlink before scope denial; out-of-state/secret
+				// targets still report base_scope_denied.
 				want := "base_scope_denied"
-				if target == "ordinary" {
+				if target == "ordinary" || target == "configured-state" {
 					want = "path_symlink"
 				}
 				for _, mirrors := range [][]string{{"web"}, nil} {
 					req.MirrorRepos = mirrors
-					got := workspaceCall(t, n, "prepare", req)
+					got := namingWorkspaceCall(t, svc, "prepare", req)
 					if got.Error == nil || got.Error.Code != want {
 						t.Fatalf("prepare with mirrors %v: error = %v, want %s", mirrors, got.Error, want)
 					}
@@ -560,13 +564,13 @@ func namingGuardSource() workspacenaming.Source {
 		}}}
 }
 
-func namingGuardPreview(t *testing.T, n *Node, s workspacenaming.Source) workspacenaming.Preview {
+func namingGuardPreview(t *testing.T, svc *Service, s workspacenaming.Source) workspacenaming.Preview {
 	t.Helper()
 	raw, err := json.Marshal(s)
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := n.handle(t.Context(), "workspace.naming.resolve", raw)
+	out, err := svc.ResolveWorkspaceNaming(context.Background(), raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -591,4 +595,39 @@ func namingGuardTree(t *testing.T, roots ...string) map[string]os.FileMode {
 		}
 	}
 	return entries
+}
+
+func namingWorkspaceCall(t *testing.T, svc *Service, method string, req taskworkspace.Request) taskworkspace.Record {
+	t.Helper()
+	raw, err := json.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := svc.Execute(t.Context(), method, raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.(taskworkspace.Record)
+}
+
+func namingLocalSource(t *testing.T, svc *Service, cwd, branch string) taskworkspace.LocalSource {
+	t.Helper()
+	raw, err := json.Marshal(taskworkspace.LocalSourceRequest{Cwd: cwd, TaskBranch: branch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := svc.WorkspaceLocalSource(context.Background(), raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out.(taskworkspace.LocalSource)
+}
+
+func namingMirrorEnsure(t *testing.T, svc *Service, req repositorywire.MirrorEnsureRequest) repositorywire.MirrorInfo {
+	t.Helper()
+	info, err := svc.RepoMirrorEnsureRPC(context.Background(), req)
+	if err != nil {
+		t.Fatalf("mirror ensure: %v", err)
+	}
+	return info
 }

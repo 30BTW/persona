@@ -70,6 +70,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
+	archiveops "github.com/nwverse/persona/server/internal/node/machineops/local/archive"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -398,15 +399,14 @@ type Node struct {
 	machineFilesOnce  sync.Once
 	machineFiles      *filelocal.Files // file operations and knowledge (machineops/local)
 	machineEditorOnce sync.Once
-	machineEditor     *filelocal.Editor  // rename/move/trash/restore owner (machineops/local)
-	machineMaker      *filelocal.Maker   // mkdir/write/zip/copy/chmod owner (machineops/local)
-	archiveStreams    archiveStreamCache // bounded in-memory cursors for file.archive_entry (file_archive.go)
+	machineEditor     *filelocal.Editor // rename/move/trash/restore owner (machineops/local)
+	machineMaker      *filelocal.Maker  // mkdir/write/zip/copy/chmod owner (machineops/local)
+	archiveStreams    archiveops.Cache  // bounded in-memory cursors for file.archive_entry (machineops/local/archive)
 	systemInfo        machineops.SystemInfo
 	health            machineops.HealthMonitor // disks and limits near exhaustion, read with the samples (machine_health.go)
 
-	// Streaming uploads and test hooks for machine file browser (machine_files_write.go).
-	mfUps                        machineFileUploads
-	machineFileUploadMaxBytes    int64  // test override (0 = proto.MachineFileUploadMaxBytes)
+	// Streaming upload registry for the machine file browser (machineops/local).
+	mfUploads                    filelocal.UploadRegistry
 	machineFileWriteBeforeVerify func() // test hook invoked before pre-rename re-verification
 	machineFilePreviewAfterRead  func() // test hook invoked after preview read before post-read stat verification
 	copyBeforeTreeHook           func() // test hook invoked in copyOne before copyTree
@@ -513,7 +513,7 @@ type Node struct {
 	// (claudeInPane's grace while its engine has not reported it yet).
 	paneClaudes map[int]claude.PaneGraceSeen
 	// workspaceDirs avoids resolving every listed session directory every second.
-	workspaceDirs workspaceDirectoryCache
+	workspaceDirs localws.SessionDirectoryCache
 
 	// fileUse: when each parsed transcript in files was last asked for (a counter), to drop the least recently used.
 
@@ -879,8 +879,8 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	defer n.preview.Close()
 	defer n.endScreenLinks()
 	defer n.streams.CloseAll()
-	defer n.mfUps.reg.AbortAll()
-	defer n.archiveStreams.closeAll()
+	defer n.mfUploads.AbortAll()
+	defer n.archiveStreams.CloseAll()
 	defer n.fullViews().CloseAll() // none of the web's full herdr clients outlives this hub connection
 	defer func() {
 		if n.handsOn == nil {
