@@ -84,7 +84,7 @@ import { BotmuxSwitch } from "./BotmuxSwitch";
 import { PersonaSessionFilter } from "./PersonaSessionFilter";
 import { PersonaSessionFilterChip } from "./PersonaSessionFilterChip";
 import { WorkDirAdvancedSection } from "./WorkDirSetting";
-import { DEVICES_WORK_DIR, projectDevicesActions } from "./devices-actions-placements";
+import { MACHINE_DETAIL_WORK_DIR, projectMachineDetailWorkDir } from "./machine-detail-placements";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { NARROW, useMedia } from "../../ui/media-query";
 import { ENGINE_HOSTS } from "../../lib/engines";
@@ -333,7 +333,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
   const publicPlacements = usePublicUIPlacements();
   const narrow = useMedia(NARROW);
   const devicesPlacement = useMemo(
-    () => projectDevicesActions(publicPlacements, narrow ? "compact" : "regular"),
+    () => projectMachineDetailWorkDir(publicPlacements, narrow ? "compact" : "regular"),
     [publicPlacements, narrow],
   );
   const spatial = useSpatialActive();
@@ -614,7 +614,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
           {devicesPlacement.showWorkDir && (
             <WorkDirAdvancedSection
               key={`work-dir-adv-${m.id}`}
-              data-ui-placement={DEVICES_WORK_DIR}
+              data-ui-placement={MACHINE_DETAIL_WORK_DIR}
               machineID={m.id}
               machineName={m.name}
               online={online}

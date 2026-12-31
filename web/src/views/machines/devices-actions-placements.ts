@@ -37,9 +37,6 @@ export const devicesActionsPlacementBinding = {
 
 export type DevicesActionsEntryID = keyof typeof devicesActionsPlacementBinding.entries;
 
-const ALL_ENTRIES = Object.keys(devicesActionsPlacementBinding.entries) as DevicesActionsEntryID[];
-const KNOWN_ENTRIES = new Set<string>(ALL_ENTRIES);
-
 const BUNDLED_VISIBILITY: Readonly<Record<DevicesActionsEntryID, UIPlacementVisibility>> = {
   [DEVICES_VIEW_MODE]: "pinned",
   [DEVICES_LOAD_DEFINITION]: "hidden",
@@ -51,12 +48,14 @@ const BUNDLED_VISIBILITY: Readonly<Record<DevicesActionsEntryID, UIPlacementVisi
   [DEVICES_WORK_DIR]: "hidden",
 };
 
+const ALL_ENTRIES = Object.keys(BUNDLED_VISIBILITY) as DevicesActionsEntryID[];
+const KNOWN_ENTRIES = new Set<string>(ALL_ENTRIES);
+
 export interface ProjectedDevicesActions {
   pinned: readonly DevicesActionsEntryID[];
   more: readonly DevicesActionsEntryID[];
   hidden: ReadonlySet<DevicesActionsEntryID>;
   visibility: Readonly<Record<DevicesActionsEntryID, UIPlacementVisibility>>;
-  showWorkDir: boolean;
   limit?: number;
 }
 
@@ -65,7 +64,6 @@ const BUNDLED_RESULT: ProjectedDevicesActions = {
   more: [],
   hidden: new Set(ALL_ENTRIES.filter((id) => BUNDLED_VISIBILITY[id] === "hidden")),
   visibility: BUNDLED_VISIBILITY,
-  showWorkDir: false,
 };
 
 export function releasedDevicesActionsSpec(): ReleasedRegionSpec<DevicesActionsEntryID> {
@@ -100,30 +98,19 @@ export function projectDevicesActions(
   const more = [...spilled, ...rawMore];
 
   const visibility = {} as Record<DevicesActionsEntryID, UIPlacementVisibility>;
-  const vis = new Map<DevicesActionsEntryID, UIPlacementVisibility>();
   const hidden = new Set<DevicesActionsEntryID>();
   for (const id of ALL_ENTRIES) {
     visibility[id] = "hidden";
-    vis.set(id, "hidden");
     hidden.add(id);
   }
   for (const id of pinned) {
     visibility[id] = "pinned";
-    vis.set(id, "pinned");
     hidden.delete(id);
   }
   for (const id of more) {
     visibility[id] = "more";
-    vis.set(id, "more");
     hidden.delete(id);
   }
 
-  return {
-    pinned,
-    more,
-    hidden,
-    visibility,
-    showWorkDir: vis.get(DEVICES_WORK_DIR) !== "hidden",
-    limit: resolved.limit,
-  };
+  return { pinned, more, hidden, visibility, limit: resolved.limit };
 }
