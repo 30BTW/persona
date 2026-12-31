@@ -107,7 +107,11 @@ func Prompt(f File) prompts.TaskFile {
 	if f.Local == "" && f.Error != "" {
 		return prompts.TaskFile{Name: f.Name, Path: f.Path, Error: textfmt.Clip(f.Error, 160)}
 	}
-	return prompts.TaskFile{Name: f.Name, Path: Local(f)}
+	prompt := prompts.TaskFile{Name: f.Name, Path: Local(f)}
+	if prompt.Path != f.Path {
+		prompt.OriginalPath = f.Path
+	}
+	return prompt
 }
 
 // Book is what each task handed over, by todo id. The copies themselves live on the conversation's computer;

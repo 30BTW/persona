@@ -846,6 +846,70 @@ func RelayRateDue(pairTs, fromTs []time.Time, window time.Duration, pairMax, fro
 	return due, count, limit, what
 }
 
+// RenderWorkerSupervise keeps task leader diagnostics within the legacy field limits.
+// Spend any remaining inline space on report text after reserving delivery evidence and instructions.
+func RenderWorkerSupervise(entries []prompts.SuperviseEntry, maxBytes int) string {
+	bounded := legacyEvidencePreviews(entries)
+	text := prompts.RenderWorkerSupervise(bounded)
+	if maxBytes <= 0 || len(text) <= maxBytes {
+		return text
+	}
+	const reportHeaderBytes = len("\n   It said:\n")
+	out, reports := slices.Clone(bounded), 0
+	for i, e := range bounded {
+		if e.Said != "" {
+			out[i].Said = ""
+			reports++
+		}
+	}
+	if reports == 0 {
+		return text
+	}
+	remaining := maxBytes - len(prompts.RenderWorkerSupervise(out))
+	if remaining <= 0 {
+		return text // Keep the bounded reports when protected content alone needs the relay's overflow handling.
+	}
+	for i, e := range bounded {
+		if e.Said == "" {
+			continue
+		}
+		room := remaining/reports - reportHeaderBytes
+		reports--
+		if evidenceBytes(e.Said) <= room {
+			out[i].Said = e.Said
+		} else {
+			out[i].Said = workerReportExcerpt(entries[i].Said, min(len(e.Said), room), room)
+		}
+		if out[i].Said == "" {
+			return text // Let the relay handle overflow with every report present.
+		}
+		remaining -= evidenceBytes(out[i].Said) + reportHeaderBytes
+	}
+	if preview := prompts.RenderWorkerSupervise(out); len(preview) <= maxBytes {
+		return preview
+	}
+	return text
+}
+
+func workerReportExcerpt(report string, maxBytes, room int) string {
+	var best string
+	for lo, hi := 1, maxBytes; lo <= hi; {
+		mid := lo + (hi-lo)/2
+		excerpt := legacyDiagnosticExcerpt(report, "agent report", mid)
+		if evidenceBytes(excerpt) > room {
+			hi = mid - 1
+			continue
+		}
+		lo = mid + 1
+		body := strings.TrimSpace(excerpt)
+		if body != "" && body != "…" &&
+			!(strings.HasPrefix(body, "… [agent report truncated: ") && !strings.Contains(body, "\n")) {
+			best = excerpt
+		}
+	}
+	return best
+}
+
 // RenderSuperviseDigest renders a sorted, coalesced supervision entry list with all kind-derived header flags populated.
 func RenderSuperviseDigest(
 	level string,
@@ -855,7 +919,7 @@ func RenderSuperviseDigest(
 	sigEscalated, sigLeaderStuck, sigOverdue, sigParkedDue, sigParkDecided,
 	sigRecheck, sigUndecidable, sigOwnerCannot, sigCardlessWait, sigInbox string,
 ) string {
-	return prompts.RenderSupervise(prompts.Supervise{
+	spec := prompts.Supervise{
 		Level: level, Entries: entries, Leader: leader, Background: background,
 		PromptContextDedup: promptContextDedup, Fresh: fresh, Side: side, Escalated: escalated,
 		BackgroundEscalated: slices.ContainsFunc(entries, func(e prompts.SuperviseEntry) bool { return e.Kind == sigEscalated && e.Background }),
@@ -870,7 +934,18 @@ func RenderSuperviseDigest(
 		Asked:       asked,
 		AskMinutes:  askMinutes,
 		PushGrading: asked && quietMode,
-	})
+	}
+	spec.Entries = legacyEvidencePreviews(entries)
+	base := prompts.RenderSupervise(spec)
+	if !side {
+		if preview := compactEvidencePreview(entries, promptContextDedup); preview != nil {
+			spec.Entries = preview
+			if text := prompts.RenderSupervise(spec); len(text) <= len(base) {
+				return text
+			}
+		}
+	}
+	return base
 }
 
 // MissingSupervisors distinguishes an absent conversation from a failed inventory read.

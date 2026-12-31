@@ -533,7 +533,7 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 		s.leaderDelivered(ctx, lead, entries, batch, kept, holds)
 	}
 	// Sort a copy for rendering so the retry still pairs each fingerprint with its original signal.
-	text := prompts.RenderWorkerSupervise(sortEntries(slices.Clone(entries)))
+	text := supervisequeue.RenderWorkerSupervise(sortEntries(slices.Clone(entries)), eventSupervisionBytes)
 	if delivery == leaderResumeDelivery {
 		s.resumeLeaderForSupervision(lead, text, batch, kept, holds, func(ctx context.Context, err error) {
 			s.supervise.dedupMu.Lock()
@@ -756,7 +756,7 @@ func (s *Service) escalateLeaderMessage(lead TodoAgent, all, sent, receipts []su
 				if len(sent) == 0 {
 					return false, false, nil
 				}
-				text = prompts.RenderWorkerSupervise(sortEntries(slices.Clone(entries)))
+				text = supervisequeue.RenderWorkerSupervise(sortEntries(slices.Clone(entries)), eventSupervisionBytes)
 			}
 			err := s.sendToLeaderNow(ctx, lead, text, sent)
 			return !relaySuppressed(err), err != nil && supervisequeue.LeaderMayHaveTaken(err), err

@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -9,11 +8,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestCompactionEscalationAndOutputTruncationInDigestAndHandoff(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	f := newFakeHub().withMachine()
 	f.devices = append(f.devices, Device{ID: "mac", Name: "Mac", Online: true, Reachable: true})
 	now := time.Now().UTC()
@@ -68,11 +68,11 @@ func TestCompactionEscalationAndOutputTruncationInDigestAndHandoff(t *testing.T)
 			t.Errorf("e.Detail missing %q:\n%s", want, e.Detail)
 		}
 	}
-	if e.Review == nil || len(e.Review.Findings) > 4000 {
-		t.Fatalf("e.Review.Findings exceeded cap: %d", len(e.Review.Findings))
-	}
-	if !strings.Contains(e.Review.Findings, "HEAD_FINDING:") || !strings.Contains(e.Review.Findings, "TAIL_FINDING:") {
-		t.Fatalf("e.Review.Findings lost head or tail:\n%s", e.Review.Findings)
+	rendered := s.renderQueuedDigest(ctx, s.settings(ctx).Main, []prompts.SuperviseEntry{e})
+	const lastFinding = "TAIL_FINDING: fix migration.sql"
+	head, tail := strings.Index(rendered, "HEAD_FINDING:"), strings.Index(rendered, lastFinding)
+	if head < 0 || tail <= head || tail+len(lastFinding)-head > 4000 {
+		t.Fatalf("rendered findings lost the head or tail, or exceeded the budget:\n%s", rendered)
 	}
 
 	handoffText := handoffResultDetail(&taskHandoff{

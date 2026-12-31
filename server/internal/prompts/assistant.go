@@ -779,6 +779,9 @@ func RenderTaskNotice(n TaskNotice) string { return render("assistant/task_notic
 // then where it stayed, on the Agent's computer.
 type TaskFile struct {
 	Name, Path, Error string
+	// OriginalPath binds an excerpt to a successful handover after a cross-computer copy.
+	// Only Path is displayed to the receiving conversation.
+	OriginalPath string `json:"-"`
 }
 
 // SpawnNotice tells the conversation that opened another with conversation_new that the other failed, or ended a turn
@@ -1049,6 +1052,8 @@ type SuperviseEntry struct {
 	DriftCheck string
 	// DeliveryEvidence carries the automatic PR/gate/commit verification summary for review and done-report signals.
 	DeliveryEvidence string
+	// EvidencePreviewNote describes the sections shortened for this digest and their source references.
+	EvidencePreviewNote string `json:"-"`
 }
 
 // SuperviseTodoReady describes an open to-do whose prerequisites are settled.
@@ -1151,7 +1156,7 @@ func RenderSupervise(s Supervise) string {
 	return render("assistant/supervise", struct {
 		Supervise
 		Tasks [][]SuperviseEntry
-	}{s, superviseTasks(s.Entries, s.PromptContextDedup)})
+	}{s, SuperviseTasks(s.Entries, s.PromptContextDedup)})
 }
 
 // EstimateDue is the localized fact attached to an automatic estimate_due supervision entry.

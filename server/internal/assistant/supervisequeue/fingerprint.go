@@ -63,7 +63,7 @@ func EntryFingerprint(parts []string, e prompts.SuperviseEntry, detail, key, she
 	if text == "" {
 		text = detail
 	}
-	fields := []any{strings.Join(strings.Fields(text), " "), strings.Join(strings.Fields(e.Ask), " "), e.Said, e.Evidence, e.Step, e.Steps}
+	fields := []any{strings.Join(strings.Fields(text), " "), strings.Join(strings.Fields(e.Ask), " "), legacyReportExcerpt(e.Said), e.Evidence, e.Step, e.Steps}
 	if decision {
 		fields = append(fields, strings.Join(strings.Fields(e.Recommend), " "))
 	}

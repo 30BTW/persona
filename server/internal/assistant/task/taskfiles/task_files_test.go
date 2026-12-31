@@ -210,13 +210,13 @@ func TestLocalAndPrompt(t *testing.T) {
 		prompt prompts.TaskFile
 	}{
 		{File{Name: "manual.md", Path: "/home/me/manual.md", Local: "/x/manual.md", Size: 9},
-			"/x/manual.md", prompts.TaskFile{Name: "manual.md", Path: "/x/manual.md"}},
+			"/x/manual.md", prompts.TaskFile{Name: "manual.md", Path: "/x/manual.md", OriginalPath: "/home/me/manual.md"}},
 		{File{Name: "a.md", Path: "/home/me/a.md"},
 			"/home/me/a.md", prompts.TaskFile{Name: "a.md", Path: "/home/me/a.md"}},
 		{File{Name: "b.zip", Path: "/home/me/b.zip", Error: "over 100 MB"},
 			"/home/me/b.zip", prompts.TaskFile{Name: "b.zip", Path: "/home/me/b.zip", Error: "over 100 MB"}},
 		{File{Name: "c.md", Path: "/home/me/c.md", Local: "/x/c.md", Error: "an earlier try"},
-			"/x/c.md", prompts.TaskFile{Name: "c.md", Path: "/x/c.md"}},
+			"/x/c.md", prompts.TaskFile{Name: "c.md", Path: "/x/c.md", OriginalPath: "/home/me/c.md"}},
 		{File{Name: "d.md", Path: "/home/me/d.md", Error: long},
 			"/home/me/d.md", prompts.TaskFile{Name: "d.md", Path: "/home/me/d.md", Error: textfmt.Clip(long, 160)}},
 	} {
@@ -227,7 +227,7 @@ func TestLocalAndPrompt(t *testing.T) {
 		t.Fatalf("a 200-rune error is not clipped: %q", got)
 	}
 	files := []File{{Name: "b", Path: "/b", Error: "gone"}, {Name: "a", Path: "/a", Local: "/x/a"}}
-	same(t, "prompts", Prompts(files), []prompts.TaskFile{{Name: "b", Path: "/b", Error: "gone"}, {Name: "a", Path: "/x/a"}})
+	same(t, "prompts", Prompts(files), []prompts.TaskFile{{Name: "b", Path: "/b", Error: "gone"}, {Name: "a", Path: "/x/a", OriginalPath: "/a"}})
 	same(t, "prompts of none", Prompts(nil), []prompts.TaskFile{})
 }
 

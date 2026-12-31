@@ -307,31 +307,31 @@ func TestWorkerReportGoesToLeaderOnly(t *testing.T) {
 	s, f := newQuietService(t)
 	ctx := context.Background()
 	startTaskLeader(t, s, f)
-	w := planWorker(t, s, f, nil)
+	const criterion = "The sample layout check passes"
+	w := planWorker(t, s, f, map[string]any{"title": "Check the sample layout", "prompt": "Run the layout check", "done_when": []string{criterion}})
 	worker := w.Agents[0].SessionID
-
-	res := s.agentTool(ctx, "box", worker, "report_to_supervisor", json.RawMessage(`{"kind":"blocked","text":"登录页卡在设计评审","evidence":["见 PR 评论"]}`))
+	long := strings.Repeat("Ordinary diagnostic output.\n", 2000)
+	res := s.agentTool(ctx, "box", worker, "report_to_supervisor", json.RawMessage(fmt.Sprintf(`{"kind":"blocked","text":%q,"evidence":["Sample review note"]}`, "Sample review blocked\n"+long+"Blocked report end")))
 	failSupervisionIf(t, res.IsError, "the worker's report: %+v", res)
-	m := gotMessage(t, f, "Persona · supervision", "改登录页", "登录页卡在设计评审", "见 PR 评论", "登录页布局改好")
-	if !strings.Contains(m, "blocked") {
-		t.Errorf("the leader's message does not say it is blocked:\n%s", m)
-	}
+	m := gotMessage(t, f, "Persona · supervision", w.Title, "Sample review blocked", "Blocked report end", "Sample review note", criterion, "What to do")
+	failSupervisionIf(t, !strings.Contains(m, "that it is blocked") || len(m) >= 8192, "blocked report exceeded the leader budget or lost its status (%d bytes)", len(m))
 	// A question that says it can wait is no briefing item either: it goes to the leader as any report does.
-	if res := s.agentTool(ctx, "box", worker, "report_to_supervisor", json.RawMessage(`{"kind":"question","text":"用哪个分支？","urgent":false}`)); res.IsError ||
+	if res := s.agentTool(ctx, "box", worker, "report_to_supervisor", json.RawMessage(fmt.Sprintf(`{"kind":"question","text":%q,"urgent":false}`, "Which sample branch?\n"+long+"Question report end"))); res.IsError ||
 		len(s.laterOpen(ctx, time.Now())) != 0 {
 		t.Fatalf("the worker's urgent:false question: %+v", res)
 	}
-	gotMessage(t, f, "用哪个分支？")
+	q := gotMessage(t, f, "Which sample branch?", "Question report end", "What to do")
+	failSupervisionIf(t, len(q) >= 8192, "question exceeded the leader budget (%d bytes)", len(q))
 	if n := sendsTo(f, "box", worker); len(n) != 0 {
 		t.Fatalf("the worker was sent %q", n)
 	}
 
 	// The leader's own report is the conversation's, and carries nothing of the worker's.
-	res = s.agentTool(ctx, "box", "s1", "report_to_supervisor", json.RawMessage(`{"kind":"blocked","text":"leader 自己卡在评审"}`))
+	res = s.agentTool(ctx, "box", "s1", "report_to_supervisor", json.RawMessage(`{"kind":"blocked","text":"The leader is awaiting an independent review"}`))
 	failSupervisionIf(t, res.IsError, "the leader's report: %+v", res)
 	waitFor(t, "the main conversation's message", func() bool { return len(f.notices()) == 1 })
 	n := f.notices()[0]
-	failSupervisionIf(t, !strings.Contains(n, "leader 自己卡在评审") || strings.Contains(n, "登录页卡在设计评审") || strings.Contains(n, "改登录页") || strings.Contains(n, "用哪个分支"), "the main conversation's message:\n%s", n)
+	failSupervisionIf(t, !strings.Contains(n, "The leader is awaiting an independent review") || strings.Contains(n, "Sample review blocked") || strings.Contains(n, w.Title) || strings.Contains(n, "Which sample branch?"), "the main conversation's message:\n%s", n)
 	items, _, _ := s.feed(ctx, "conv1", time.Time{})
 	for _, it := range items {
 		failSupervisionIf(t, it.Kind == feedReport && it.Ref != onlyLeaderTask(s).ID, "a worker's report was put in the main conversation's feed: %+v", it)

@@ -1737,11 +1737,6 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	if advice != "" {
 		e.Detail = agentdelivery.AppendCheckpointHandoffAdvice(e.Detail, &s.compactionCycles, last.MachineID, last.SessionID)
 	}
-	e.Said = agentdelivery.BoundDiagnosticExcerpt(e.Said, "", "agent report", agentdelivery.DefaultDiagnosticExcerptBytes)
-	e.DeliveryEvidence = agentdelivery.BoundDiagnosticExcerpt(e.DeliveryEvidence, "", "delivery evidence", 4000)
-	if e.Review != nil && e.Review.Findings != "" {
-		e.Review.Findings = agentdelivery.BoundDiagnosticExcerpt(e.Review.Findings, "", "review findings", 4000)
-	}
 	return e, true, false
 }
 
