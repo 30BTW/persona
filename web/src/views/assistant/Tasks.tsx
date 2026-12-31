@@ -622,12 +622,13 @@ const LazyAssistantTray: RootOverlay<"core/shell.assistant-tray"> =
 const LazyMainPipelineDock = lazyPage(() => import("./MainPipelineDock").then((module) => module.default));
 
 export const AssistantActionBar = memo(function AssistantActionBar({ conversation, ownAsks = NO_ASKS, turnAsks = NO_ASKS,
-  taskDecisions = NO_DECISIONS, turnItems, focusDecision, inCall = false, openDecisionSource = () => {}, sourceOpen = false, decisionScroll, jump, replying, onDecisionCardShownChange, onTrayOpenChange, plain = false }: {
+  taskDecisions = NO_DECISIONS, turnItems, focusDecision, inCall = false, openDecisionSource = () => {}, sourceOpen = false, decisionScroll, jump, replying, onDecisionCardShownChange, onTrayOpenChange, onCapsuleRowChange, plain = false }: {
   conversation: string; ownAsks?: Interaction[]; turnAsks?: readonly Interaction[]; taskDecisions?: readonly DecisionCard[]; focusDecision?: string; inCall?: boolean;
   turnItems?: readonly Item[]; openDecisionSource?: (card: DecisionCard, target?: string) => void; sourceOpen?: boolean;
   decisionScroll?: React.RefObject<DecisionScroll | null>; jump?: ReactNode; replying?: boolean;
   onDecisionCardShownChange?: (shown: boolean) => void;
   onTrayOpenChange?: (open: boolean) => void;
+  onCapsuleRowChange?: (shown: boolean) => void;
   /** The plain main chat (#16898, lib/looks.ts): only what waits on the owner (decisions, next unanswered question),
    *  no to-do tray entries, pipeline dock or tray. */
   plain?: boolean;
@@ -996,6 +997,11 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     </>
   );
   const ownDecisionEntry = !directWaiting || turnAsks.some((ix) => !ix.delegating && !directUserInteraction(ix));
+  const hasCapsuleEntries = !inCall && (hasDecisions || showNextOwn || capsuleKeys.length > 0 || Boolean(pipelineCapsule));
+  useLayoutEffect(() => {
+    onCapsuleRowChange?.(hasCapsuleEntries);
+  }, [hasCapsuleEntries, onCapsuleRowChange]);
+  useEffect(() => () => onCapsuleRowChange?.(false), [onCapsuleRowChange]);
   if (inCall) {
     if (!hasDecisions) return null;
     return (
@@ -1006,7 +1012,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       </Suspense>
     );
   }
-  const showCapsuleRow = hasDecisions || showNextOwn || capsuleKeys.length > 0 || Boolean(jump) || Boolean(pipelineCapsule);
+  const showCapsuleRow = hasCapsuleEntries || Boolean(jump);
   if (!hasDecisions && !trayPanel && !pipelinePanel && !showCapsuleRow) return null;
   return (
     // shrinks with the dock (ChatView's DOCK_MAX): an open tray or decision pager gives up its height and scrolls

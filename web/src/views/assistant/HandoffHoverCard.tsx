@@ -32,7 +32,7 @@ export interface HandoffHoverData {
   state: StatusMarkState;
   avatarStatus?: CodingAgentAvatarStatus;
   session?: Session;
-  avatar: CodingAgentAvatarSession;
+  avatar?: CodingAgentAvatarSession;
   machine?: Machine;
   cwd: string;
   detail?: string;
@@ -120,7 +120,7 @@ export default function HandoffHoverCard({ anchor, data, onClose }: { anchor: HT
     };
   }, [onClose]);
 
-  const engine = resolveHostingEngine(data.avatar, data.machine)?.name;
+  const engine = data.avatar ? resolveHostingEngine(data.avatar, data.machine)?.name : undefined;
   const rawModel = data.session?.model?.trim();
   const modelLabel = rawModel ? (modelChipLabel(rawModel) || replyModelName(rawModel)) : "";
   const progress = progressOf(data.session);
@@ -145,7 +145,7 @@ export default function HandoffHoverCard({ anchor, data, onClose }: { anchor: HT
       </span>,
     );
   }
-  if (data.roleName) envItems.push(<span key="role" data-handoff-hover-role className="rounded-chip bg-field px-1.5 font-medium text-ink-2">{data.roleName}</span>);
+  if (data.roleName) envItems.push(<span key="role" data-handoff-hover-role className="rounded-chip bg-field px-1.5 text-label font-medium text-ink-2">{data.roleName}</span>);
   if (data.agentName) envItems.push(<span key="agent">{data.agentName}</span>);
   if (engine) envItems.push(<span key="engine">{engine}</span>);
 
@@ -158,11 +158,16 @@ export default function HandoffHoverCard({ anchor, data, onClose }: { anchor: HT
       className="pointer-events-none fixed z-40 overflow-hidden rounded-nav-preview border border-line bg-surface p-4 text-left shadow-nav-preview"
     >
       <div className="flex items-start gap-2.5">
-        <CodingAgentAvatar session={data.avatar} size={28} ring="surface" status={data.avatarStatus ?? { state: data.state }} machine={data.machine} decorative />
-        <div className="flex min-w-0 flex-1 items-start gap-2">
-          <p className="wrap-anywhere min-w-0 flex-1 text-sm font-semibold leading-snug text-ink">{data.title}</p>
-          <span data-handoff-hover-state={data.state} className="flex shrink-0 items-center gap-1 rounded-full bg-hover px-2 py-0.5 text-submeta text-ink-2">
+        {data.avatar ? (
+          <CodingAgentAvatar session={data.avatar} size={28} ring="surface" status={data.avatarStatus ?? { state: data.state }} machine={data.machine} decorative />
+        ) : (
+          <span data-handoff-hover-mark className="flex size-7 shrink-0 items-center justify-center">
             <StatusMark state={data.state} size="sm" label={false} />
+          </span>
+        )}
+        <div className="flex min-w-0 flex-1 items-start gap-2">
+          <p className="wrap-anywhere min-w-0 flex-1 text-meta font-semibold leading-snug text-ink">{data.title}</p>
+          <span data-handoff-hover-state={data.state} className="flex shrink-0 items-center gap-1 rounded-full bg-hover px-2 py-0.5 text-label text-ink-2">
             <span className="whitespace-nowrap">{statusWord}</span>
           </span>
         </div>

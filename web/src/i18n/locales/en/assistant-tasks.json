@@ -259,6 +259,8 @@
   "handoff_gone": "This task no longer exists",
   "handoff_closed": "Closed before an Agent started",
   "handoff_covered_by": "Covered by \"{title}\"",
+  "handoff_covered_retry": "Superseded by retry",
+  "handoff_covered_status": "Superseded",
   "handoff_covered": "Covered by another task",
   "handoff_skipped": "Skipped",
   "handoff_device_offline": "Offline",

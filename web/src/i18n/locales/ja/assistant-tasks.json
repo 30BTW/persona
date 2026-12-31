@@ -246,6 +246,8 @@
   "handoff_gone": "このタスクはもうありません",
   "handoff_closed": "エージェントの起動前に終了しました",
   "handoff_covered_by": "「{title}」で対応済み",
+  "handoff_covered_retry": "再試行したタスクで対応済み",
+  "handoff_covered_status": "対応済み",
   "handoff_covered": "別のタスクで対応済み",
   "handoff_skipped": "スキップ済み",
   "handoff_device_offline": "オフライン",

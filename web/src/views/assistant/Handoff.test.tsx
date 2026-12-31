@@ -1626,7 +1626,10 @@ describe("covered and superseded hand-offs (#21809)", () => {
       const failedCard = cards()[0]!;
       expect(failedCard.querySelector("[data-handoff-failure]")).toBeNull();
       expect(failedCard.querySelector('[data-handoff-state="covered"]')?.textContent).toContain(
-        t("assistant-tasks.handoff_covered_by", { title: "热上线 8795 并注册 ArkConn 节点。" }),
+        t("assistant-tasks.handoff_covered_retry"),
+      );
+      expect(failedCard.querySelector('[data-handoff-state="idle"]')?.textContent).toBe(
+        t("assistant-tasks.handoff_covered_status"),
       );
       act(() => failedCard.click());
       expect(getPanel()).toEqual({ kind: "task", todo: "t-retry" });
@@ -2183,7 +2186,8 @@ describe("hand-off card avatar, device and hover preview", () => {
     await show({ id: "plan-covered-ev", conversation, at, kind: "plan", ref: covered.id }, [], []);
     const [coveredCard] = cards();
     expect(coveredCard!.querySelector("[data-coding-agent-avatar]")).toBeNull();
-    expect(coveredCard!.querySelector('[data-handoff-mark] .status-mark[data-state="done"]')).not.toBeNull();
+    expect(coveredCard!.querySelector('[data-handoff-mark] .status-mark[data-state="idle"]')).not.toBeNull();
+    expect(coveredCard!.querySelector('[data-handoff-state="idle"]')?.textContent).toBe(t("assistant-tasks.handoff_skipped"));
   });
 
   it("resolves the device from the session execution machine and marks an offline device gently", async () => {
@@ -2351,7 +2355,8 @@ describe("hand-off card avatar, device and hover preview", () => {
       linked("seq-retry-todo", "Sequence task", []),
     ], []);
     const [covered] = cards();
-    expect(accessibleText(covered!)).toContain(t("assistant-tasks.handoff_covered_by", { title: "Sequence task" }));
+    expect(accessibleText(covered!)).toContain(t("assistant-tasks.handoff_covered_retry"));
+    expect(accessibleText(covered!)).toContain(t("assistant-tasks.handoff_covered_status"));
     expect(accessibleText(covered!)).not.toContain(failureLine);
   });
 

@@ -246,6 +246,8 @@
   "handoff_gone": "此任务已不存在",
   "handoff_closed": "在 Agent 启动前已关闭",
   "handoff_covered_by": "已由「{title}」覆盖",
+  "handoff_covered_retry": "已由重试启动的新任务覆盖",
+  "handoff_covered_status": "已覆盖",
   "handoff_covered": "已由其他任务覆盖",
   "handoff_skipped": "已跳过",
   "handoff_device_offline": "离线",

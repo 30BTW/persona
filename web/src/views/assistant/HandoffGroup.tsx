@@ -225,7 +225,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
       word = TODO_STATUS_INFO.interrupted.label;
       wordTone = "font-medium text-red";
       detail = cut.reason;
-      sub = <span data-handoff-interrupted className="min-w-0 truncate text-red">{cut.reason}</span>;
+      sub = <span data-handoff-interrupted className="min-w-0 truncate text-label text-red">{cut.reason}</span>;
     } else if (closed && todoItem && !superseded) {
       // a closed task says how it closed (Accepted, Cancelled…), as its row in the task list does, whatever its Agent does now
       mark = doneMark;
@@ -248,21 +248,26 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
       wordState = "starting";
     }
   } else if (covered) {
+    const titleKey = workTitleKey(title);
+    const sameCoveredTitle = Boolean(coveredTargetTitle && titleKey && workTitleKey(coveredTargetTitle) === titleKey);
     detail = handoff.skipped && !coveredTargetId && !coveredTargetTitle
       ? t("assistant-tasks.handoff_skipped")
       : coveredTargetTitle
-        ? t("assistant-tasks.handoff_covered_by", { title: coveredTargetTitle })
+        ? sameCoveredTitle
+          ? t("assistant-tasks.handoff_covered_retry")
+          : t("assistant-tasks.handoff_covered_by", { title: coveredTargetTitle })
         : t("assistant-tasks.handoff_covered");
-    sub = <span data-handoff-state="covered" className="min-w-0 truncate">{detail}</span>;
-    mark = doneMark;
-    wordState = "done";
+    sub = <span data-handoff-state="covered" className="min-w-0 truncate text-label text-ink-2">{detail}</span>;
+    mark = quietMark;
+    word = handoff.skipped ? t("assistant-tasks.handoff_skipped") : t("assistant-tasks.handoff_covered_status");
+    wordState = "idle";
   } else if (failure) {
     mark = errorMark;
     word = stateName("failed");
     wordState = "failed";
     wordTone = "font-medium text-red";
     detail = startFailureCardLine(failure, interactive);
-    sub = <span data-handoff-failure className="min-w-0 break-words text-red">{detail}</span>;
+    sub = <span data-handoff-failure className="min-w-0 break-words text-label text-red">{detail}</span>;
   } else if (todoItem && failedToStart(todoItem)) {
     mark = errorMark;
     word = stateName("failed");
@@ -278,7 +283,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
       finished = true;
     } else {
       detail = todo ? t("assistant-tasks.handoff_closed") : t("assistant-tasks.handoff_gone");
-      sub = <span className="min-w-0 truncate text-ink-3">{detail}</span>;
+      sub = <span className="min-w-0 truncate text-label text-ink-3">{detail}</span>;
     }
   } else if (handoff.checking) {
     // its own read is on the way: no claim yet
@@ -287,7 +292,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
     wordState = "waiting_prerequisites";
     detail = handoff.waitingPrerequisiteLine;
     sub = handoff.waitingPrerequisiteLine ? (
-      <span data-handoff-prerequisites title={handoff.waitingPrerequisiteTitles} className="min-w-0 truncate">
+      <span data-handoff-prerequisites title={handoff.waitingPrerequisiteTitles} className="min-w-0 truncate text-label text-ink-2">
         {handoff.waitingPrerequisiteLine}
       </span>
     ) : null;
@@ -298,7 +303,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
     word = queued ? stateName("queued") : undefined;
     wordState = queued ? "queued" : undefined;
     detail = placement;
-    sub = placement ? <span className="min-w-0 break-words">{placement}</span> : null;
+    sub = placement ? <span className="min-w-0 break-words text-label text-ink-2">{placement}</span> : null;
   } else if (narrowPhase) {
     mark = <StatusMark state={narrowPhase.mark} size="sm" label={false} />;
     word = narrowPhase.word;
@@ -397,7 +402,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   const hoverData = {
     title, agentTitle: agentTitle || undefined, roleName: carriedOver || covered ? undefined : roleChip,
     agentName: carriedOver || covered ? undefined : executionAgent, deviceName: deviceName || undefined, deviceOffline,
-    word, state: statusState, avatarStatus, session, avatar: avatarSession, machine,
+    word, state: statusState, avatarStatus, session, avatar: showAvatar ? avatarSession : undefined, machine,
     cwd: session?.current_cwd || session?.cwd || linkedAgent?.cwd || handoff.plannedCwd || "",
     detail, pipeline, opensAgent: Boolean(agent && !hasRolePipeline), interactive,
   };
