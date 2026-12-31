@@ -3643,11 +3643,12 @@ its own lazy chunk, so the first screen carries none of it. The page measures it
   timing with an interaction id) and the cumulative layout shift (`cls`, in thousandths, shifts after input left
   out); each long frame of 50 ms or more (`long_frame`, `longtask` where the browser has no `long-animation-frame`).
 - **Numbers only**: a name and a value per measure. No URL, text, element or anything the user did.
-- **Sending**: every 60 seconds and on `visibilitychange` (hidden) / `pagehide` with `keepalive: true` (when the JSON
-  payload fits within `TELEMETRY_KEEPALIVE_MAX_BYTES`, 60 KB, under the browser's 64 KiB cap) so tab hides and closes
-  do not drop LCP/INP/CLS, at most 50 measures a request and 100 waiting (more are dropped). An answer
-  `{"enabled": false}` stops the measuring and the sending; the manager records only the listed names, each within
-  its range, and only from the user's own full devices.
+- **Sending**: every 60 seconds (without `keepalive`, preserving the browser's keepalive allowance) and on
+  `visibilitychange` (hidden) / `pagehide` with `keepalive: true` (when the JSON payload fits within
+  `TELEMETRY_KEEPALIVE_MAX_BYTES`, 60 KB, under the browser's 64 KiB cap) so tab hides and closes do not drop
+  LCP/INP/CLS, at most 50 measures a request and 100 waiting (more are dropped). An answer `{"enabled": false}` stops
+  the measuring and the sending; the manager records only the listed names, each within its range, and only from the
+  user's own full devices.
 
 ### Operations and traces
 
@@ -3891,9 +3892,11 @@ when a hello no longer says it. The first screen and the early catalogs carry no
   RUM wraps `fetch`, eliminating concurrent fetch-hook or duplicate `traceparent` races (#51190). While the SDK runs,
   `lib/rum/` sends no page views and no request spans and adds no `traceparent` (the SDK does); instead, operations
   adopt the active Sentry route/rollover trace and synchronously bind to Sentry's outgoing request `trace_id` via
-  `SdkTraceBridge`, while unowned `long_frame` and `probe` spans parent to the reported Sentry route span (or omit
-  `parent_id` when none exists, never referencing an unsent local `view.span`). When `telemetry_sdk` is off, pure RUM
-  behavior is unchanged. `lib/web-telemetry.ts` still measures the page load, including the part before the SDK starts.
+  `SdkTraceBridge`, while unowned `long_frame` and `probe` spans parent to the reported Sentry route span (or promote
+  the local `view.span` to a reported fallback `page` span emitted on view end / `pagehide` when Sentry has no
+  reported route parent, so every `long_frame` and `probe` keeps a valid `parent_id` accepted by
+  `server/internal/telemetry/web.go` without creating orphan spans). When `telemetry_sdk` is off, pure RUM behavior is
+  unchanged. `lib/web-telemetry.ts` still measures the page load, including the part before the SDK starts.
 
 ## On computers
 

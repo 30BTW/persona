@@ -513,7 +513,7 @@ describe("dual-stack Sentry + RUM trace linking", () => {
     expect(typing.parent_id).toBeUndefined();
   });
 
-  it("parents unowned long_frame and layout probe to Sentry's reported route span instead of unsent view.span", async () => {
+  it("parents unowned long_frame and layout probe to Sentry's reported route span without emitting a duplicate page span", async () => {
     page(`<main><div><textarea data-composer-input></textarea></div></main>`);
     const sentryRouteTrace = "6".repeat(32);
     const sentryRouteSpan = "d".repeat(16);
@@ -527,6 +527,8 @@ describe("dual-stack Sentry + RUM trace linking", () => {
     await h.advance(0);
     h.longFrame({ startTime: h.now(), duration: 95, blockingDuration: 45 });
     await h.advance(PROBE_MS + FLUSH_MS);
+    h.go("/s/mac-1/sess-2", "view=chat");
+    await h.advance(FLUSH_MS);
 
     const spans = h.spans();
     expect(spans.filter((s) => s.kind === "page")).toEqual([]);
@@ -536,24 +538,86 @@ describe("dual-stack Sentry + RUM trace linking", () => {
     expect(probe).toMatchObject({ trace_id: sentryRouteTrace, parent_id: sentryRouteSpan, name: "layout" });
   });
 
-  it("omits parent_id (never referencing unsent view.span) when Sentry is active without a reported parent span", async () => {
+  it("promotes a reported fallback page span so long_frame and probe always carry a valid parent_id when Sentry has no reported route span", async () => {
     page(`<main><div><textarea data-composer-input></textarea></div></main>`);
     const h = harness({ sdk: true, idle: true });
-    // Fire a long_frame BEFORE hello/ratioKnown resolves to also cover view.buffer flushing in decideView().
+    // Fire a long_frame BEFORE hello/ratioKnown resolves to cover view.buffer flushing in decideView().
     h.longFrame({ startTime: h.now(), duration: 85, blockingDuration: 35 });
     await h.advance(0);
     h.longFrame({ startTime: h.now(), duration: 90, blockingDuration: 40 });
     await h.advance(PROBE_MS + FLUSH_MS);
+    // Navigating ends the view and flushes the promoted fallback page span.
+    h.go("/s/mac-1/sess-2", "view=chat");
+    await h.advance(FLUSH_MS);
 
     const spans = h.spans();
-    expect(spans.filter((s) => s.kind === "page")).toEqual([]);
+    const pages = spans.filter((s) => s.kind === "page");
     const lfs = spans.filter((s) => s.kind === "long_frame");
     const probes = spans.filter((s) => s.kind === "probe");
+    expect(pages).toHaveLength(1);
     expect(lfs).toHaveLength(2);
     expect(probes).toHaveLength(1);
+    const fallbackPage = pages[0]!;
+    expect(fallbackPage.trace_id).toMatch(/^[0-9a-f]{32}$/);
+    expect(fallbackPage.span_id).toMatch(/^[0-9a-f]{16}$/);
     for (const s of [...lfs, ...probes]) {
-      expect(s.parent_id).toBeUndefined();
+      expect(s.trace_id).toBe(fallbackPage.trace_id);
+      expect(s.parent_id).toBe(fallbackPage.span_id);
     }
+  });
+
+  it("adopts Sentry traceId on the fallback page span when sdkTrace has no parentSpanId, and flushes it on pagehide", async () => {
+    page(`<main><div><textarea data-composer-input></textarea></div></main>`);
+    const sentryTrace = "9".repeat(32);
+    const h = harness({
+      sdk: true,
+      idle: true,
+      sdkTrace: {
+        trace: () => ({ traceId: sentryTrace, sampled: true }),
+      },
+    });
+    await h.advance(0);
+    h.longFrame({ startTime: h.now(), duration: 92, blockingDuration: 42 });
+    await h.advance(PROBE_MS + FLUSH_MS);
+    window.dispatchEvent(new Event("pagehide"));
+    await h.advance(0);
+
+    const spans = h.spans();
+    const pages = spans.filter((s) => s.kind === "page");
+    const lfs = spans.filter((s) => s.kind === "long_frame");
+    const probes = spans.filter((s) => s.kind === "probe");
+    expect(pages).toHaveLength(1);
+    expect(lfs).toHaveLength(1);
+    expect(probes).toHaveLength(1);
+    expect(pages[0]!.trace_id).toBe(sentryTrace);
+    expect(pages[0]!.status).toBe("hidden");
+    expect(lfs[0]).toMatchObject({ trace_id: sentryTrace, parent_id: pages[0]!.span_id });
+    expect(probes[0]).toMatchObject({ trace_id: sentryTrace, parent_id: pages[0]!.span_id });
+  });
+
+  it("ignores malformed or all-zero IDs from sdkTrace so emitted spans always satisfy hub OTel hex rules", async () => {
+    page(`<main><div><textarea data-composer-input></textarea></div></main>`);
+    const validTrace = "e".repeat(32);
+    const h = harness({
+      sdk: true,
+      idle: true,
+      sdkTrace: {
+        trace: () => ({ traceId: validTrace, parentSpanId: "0".repeat(16), sampled: true }),
+      },
+    });
+    await h.advance(0);
+    h.longFrame({ startTime: h.now(), duration: 88, blockingDuration: 38 });
+    await h.advance(FLUSH_MS);
+    h.go("/s/mac-1/sess-2", "view=chat");
+    await h.advance(FLUSH_MS);
+
+    const spans = h.spans();
+    const fallbackPage = spans.find((s) => s.kind === "page")!;
+    const lf = spans.find((s) => s.kind === "long_frame")!;
+    expect(fallbackPage.trace_id).toBe(validTrace);
+    expect(lf.trace_id).toBe(validTrace);
+    expect(lf.parent_id).toBe(fallbackPage.span_id);
+    expect(lf.parent_id).not.toBe("0".repeat(16));
   });
 
   it("drops view-scoped spans and operations when sdkTrace marks the active Sentry trace unsampled", async () => {

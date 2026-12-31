@@ -872,10 +872,120 @@ describe("dual-stack Sentry + RUM end-to-end trace correlation", () => {
       expect(idleLongFrame.parent_id).toBe(pageloadJson.span_id);
       expect(probeSpan.trace_id).toBe(pageloadJson.trace_id);
       expect(probeSpan.parent_id).toBe(pageloadJson.span_id);
+      // Every emitted long_frame/probe obeys server/internal/telemetry/web.go's non-empty 16-hex parent_id contract.
+      for (const s of rumSpans.filter((span) => span.kind === "long_frame" || span.kind === "probe")) {
+        expect(s.trace_id).toMatch(/^[0-9a-f]{32}$/);
+        expect(s.trace_id).not.toBe("0".repeat(32));
+        expect(s.parent_id).toMatch(/^[0-9a-f]{16}$/);
+        expect(s.parent_id).not.toBe("0".repeat(16));
+      }
       expect(rumSpans.filter((s) => s.kind === "page" || s.kind === "http")).toEqual([]);
       expect(sentrySent.some((env) => env.includes(pageloadJson.span_id))).toBe(true);
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it("emits a reported fallback page span so hub accepts long_frame and probe when Sentry has no reported route span", async () => {
+    document.body.innerHTML = `<main><div><textarea data-composer-input id="c"></textarea></div></main>`;
+    const rumSpans: WebSpan[] = [];
+    let t = 2_000;
+    let ids = 0;
+    const timers: Array<{ at: number; id: number; fn: () => void }> = [];
+    let onLongFrames: ((entries: LongFrameEntry[]) => void) | null = null;
+    const emitLongFrame = (entry: LongFrameEntry) => onLongFrames?.([entry]);
+    const routeSubs = new Set<() => void>();
+    let currentPath = "/s/mac-1/sess-1";
+    const setTimer = (fn: () => void, ms: number) => {
+      const id = ++ids;
+      timers.push({ at: t + Math.max(0, ms), id, fn });
+      return id;
+    };
+    const clearTimer = (id: unknown) => {
+      const idx = timers.findIndex((x) => x.id === id);
+      if (idx >= 0) timers.splice(idx, 1);
+    };
+    const advance = async (ms: number) => {
+      const until = t + ms;
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      for (;;) {
+        const next = timers.reduce((m, x) => Math.min(m, x.at), Infinity);
+        if (next > until) break;
+        t = Math.max(t, next);
+        timers.sort((a, b) => a.at - b.at || a.id - b.id);
+        timers.shift()!.fn();
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+      }
+      t = until;
+    };
+
+    const rollover = backgroundTraceRollover({
+      windowMs: 60_000,
+      maxSpans: 50,
+      now: () => 5_000,
+      traceId: () => "c".repeat(32),
+      sampleRand: () => 0.1,
+    });
+    init({
+      dsn: "https://persona@persona.invalid/1",
+      defaultIntegrations: false,
+      integrations: [rollover, spanStreaming()],
+      tracesSampleRate: 1,
+      transport: (options) => createTransport(options, async () => ({ statusCode: 200 })),
+    });
+
+    const stopRum = startRum({
+      send: async (spans) => {
+        rumSpans.push(...spans);
+        return { enabled: true, trace_ratio: 1 };
+      },
+      enabled: () => true,
+      route: () => ({ route: parse(currentPath, "view=chat") as Route, search: "view=chat" }),
+      subscribeRoute: (fn) => {
+        routeSubs.add(fn);
+        return () => routeSubs.delete(fn);
+      },
+      onHubEvent: () => () => {},
+      modules: () => [],
+      pathPattern,
+      sdk: () => true,
+      sdkTrace: {
+        // Simulates Sentry active without a reported pageload/navigation route span.
+        trace: (kind) => (kind === "view" ? null : { traceId: "c".repeat(32), sampled: true }),
+      },
+      doc: document,
+      scope: globalThis,
+      origin: location.origin,
+      href: () => location.href,
+      now: () => t,
+      timeOrigin: 1_700_000_000_000,
+      wall: () => 1_700_000_000_000 + t,
+      random: () => 0.1,
+      setTimer,
+      clearTimer,
+      idle: (fn) => setTimer(fn, 0),
+      observe: (type, fn) => {
+        if (type !== "long-animation-frame") return null;
+        onLongFrames = fn;
+        return () => (onLongFrames = null);
+      },
+    });
+
+    await advance(0);
+    emitLongFrame({ startTime: t, duration: 92, blockingDuration: 42, scripts: [] });
+    await advance(PROBE_MS + FLUSH_MS);
+    currentPath = "/s/mac-1/sess-2";
+    routeSubs.forEach((fn) => fn());
+    await advance(FLUSH_MS);
+    stopRum();
+
+    const fallbackPage = rumSpans.find((s) => s.kind === "page")!;
+    const lf = rumSpans.find((s) => s.kind === "long_frame")!;
+    const probe = rumSpans.find((s) => s.kind === "probe")!;
+    expect(fallbackPage).toBeDefined();
+    expect(lf).toMatchObject({ trace_id: fallbackPage.trace_id, parent_id: fallbackPage.span_id });
+    expect(probe).toMatchObject({ trace_id: fallbackPage.trace_id, parent_id: fallbackPage.span_id });
+    expect(lf.parent_id).toMatch(/^[0-9a-f]{16}$/);
+    expect(probe.parent_id).toMatch(/^[0-9a-f]{16}$/);
   });
 });

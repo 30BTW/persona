@@ -130,6 +130,8 @@ interface View {
   span: string;
   sampled: boolean;
   undecided: boolean;
+  /** True when Sentry had no reported route parent for a sampled view-scoped span, so endView emits this page span. */
+  reportFallbackPage: boolean;
   buffer: WebSpan[];
   start: number;
   page: string;
@@ -198,6 +200,21 @@ function observeEntries(type: string, fn: (entries: LongFrameEntry[]) => void): 
 }
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
+const HEX32 = /^[0-9a-f]{32}$/;
+const HEX16 = /^[0-9a-f]{16}$/;
+const ZERO32 = "00000000000000000000000000000000";
+const ZERO16 = "0000000000000000";
+const validTraceId = (id: string | undefined): id is string => typeof id === "string" && HEX32.test(id) && id !== ZERO32;
+const validSpanId = (id: string | undefined): id is string => typeof id === "string" && HEX16.test(id) && id !== ZERO16;
+
+function sanitizeSdkTrace(ctx: SdkTraceContext | null | undefined): SdkTraceContext | null {
+  if (!ctx || !validTraceId(ctx.traceId)) return null;
+  return {
+    traceId: ctx.traceId,
+    parentSpanId: validSpanId(ctx.parentSpanId) ? ctx.parentSpanId : undefined,
+    sampled: ctx.sampled,
+  };
+}
 
 function decode(seg: string | undefined): string {
   try {
@@ -286,8 +303,7 @@ export function startRum(deps: RumDeps): () => void {
   function safeSdkTrace(kind: "op" | "view"): SdkTraceContext | null {
     if (!deps.sdk?.()) return null;
     try {
-      const ctx = deps.sdkTrace?.trace(kind) ?? null;
-      return ctx && ctx.traceId ? ctx : null;
+      return sanitizeSdkTrace(deps.sdkTrace?.trace(kind));
     } catch {
       return null;
     }
@@ -300,33 +316,40 @@ export function startRum(deps: RumDeps): () => void {
     if (typeof ctx.sampled === "boolean") op.sampled = ctx.sampled;
   }
 
+  /** Promotes the local view span to a reported fallback page span so long_frame/probe never violate the hub's
+   *  non-empty parent_id rule (server/internal/telemetry/web.go) or reference an unsent view.span. */
+  function fallbackViewParent(v: View, sdkCtx: SdkTraceContext | null): { trace: string; parent: string } {
+    if (!v.reportFallbackPage) {
+      v.reportFallbackPage = true;
+      if (sdkCtx?.traceId) v.trace = sdkCtx.traceId;
+    }
+    return { trace: v.trace, parent: v.span };
+  }
+
   function beginView(page: string) {
-    view = { trace: newTraceId(), span: newSpanId(), sampled: ratioKnown && random() < ratio, undecided: !ratioKnown, buffer: [], start: now(), page, longFrames: 0, blocking: 0, ops: 0, net: link.snapshot() };
+    view = { trace: newTraceId(), span: newSpanId(), sampled: ratioKnown && random() < ratio, undecided: !ratioKnown, reportFallbackPage: false, buffer: [], start: now(), page, longFrames: 0, blocking: 0, ops: 0, net: link.snapshot() };
   }
 
   function decideView(v: View) {
     v.undecided = false;
     v.sampled = random() < ratio;
-    if (v.sampled) {
-      const sdkOn = Boolean(deps.sdk?.());
-      const sdkCtx = sdkOn ? safeSdkTrace("view") : null;
-      for (const s of v.buffer) {
-        if (!sdkOn) {
-          emit(s);
-        } else if (sdkCtx) {
-          if (sdkCtx.sampled !== false) {
-            const next: WebSpan = { ...s, trace_id: sdkCtx.traceId };
-            if (sdkCtx.parentSpanId) next.parent_id = sdkCtx.parentSpanId;
-            else delete next.parent_id;
-            emit(next);
-          }
-        } else {
-          // Never reference the unsent local view.span when Sentry owns page views.
-          const next: WebSpan = { ...s };
-          if (next.parent_id === v.span) delete next.parent_id;
-          emit(next);
-        }
-      }
+    if (v.buffer.length === 0) return;
+    const sdkOn = Boolean(deps.sdk?.());
+    if (!sdkOn) {
+      if (v.sampled) v.buffer.forEach(emit);
+      v.buffer = [];
+      return;
+    }
+    const sdkCtx = safeSdkTrace("view");
+    if (sdkCtx?.sampled === false) {
+      v.buffer = [];
+      return;
+    }
+    if (sdkCtx?.parentSpanId) {
+      for (const s of v.buffer) emit({ ...s, trace_id: sdkCtx.traceId, parent_id: sdkCtx.parentSpanId });
+    } else if (typeof sdkCtx?.sampled === "boolean" ? sdkCtx.sampled : v.sampled) {
+      const { trace, parent } = fallbackViewParent(v, sdkCtx);
+      for (const s of v.buffer) emit({ ...s, trace_id: trace, parent_id: parent });
     }
     v.buffer = [];
   }
@@ -334,7 +357,7 @@ export function startRum(deps: RumDeps): () => void {
   function endView(status: Status) {
     const v = view;
     view = null;
-    if (!v || !v.sampled || deps.sdk?.()) return;
+    if (!v || (!v.reportFallbackPage && (deps.sdk?.() || !v.sampled))) return;
     emit({
       trace_id: v.trace,
       span_id: v.span,
@@ -632,8 +655,9 @@ export function startRum(deps: RumDeps): () => void {
       wrap: captureFetch
         ? <T>(run: () => T): T => {
             const captured = captureFetch(run);
-            if (captured.trace && !op.requestBound) {
-              bindOpTrace(op, captured.trace);
+            const clean = sanitizeSdkTrace(captured.trace);
+            if (clean && !op.requestBound) {
+              bindOpTrace(op, clean);
               op.requestBound = true;
             }
             return captured.result;
@@ -813,10 +837,10 @@ export function startRum(deps: RumDeps): () => void {
         view.longFrames++;
         view.blocking += Number(attrs.blocking) || 0;
       }
-      const span = (trace: string, parent?: string): WebSpan => ({
+      const span = (trace: string, parent: string): WebSpan => ({
         trace_id: trace,
         span_id: newSpanId(),
-        ...(parent ? { parent_id: parent } : {}),
+        parent_id: parent,
         kind: "long_frame",
         name: "long_frame",
         start: epoch(e.startTime),
@@ -826,12 +850,15 @@ export function startRum(deps: RumDeps): () => void {
       if (owner?.sampled) emit(span(owner.trace, owner.span));
       else if (deps.sdk?.()) {
         const sdkCtx = safeSdkTrace("view");
-        if (sdkCtx) {
-          if (sdkCtx.sampled !== false) emit(span(sdkCtx.traceId, sdkCtx.parentSpanId));
+        if (sdkCtx?.sampled === false) continue;
+        if (sdkCtx?.parentSpanId) {
+          emit(span(sdkCtx.traceId, sdkCtx.parentSpanId));
         } else if (view?.undecided) {
-          // Never reference the unsent local view.span when Sentry owns page views.
-          if (view.buffer.length < MAX_VIEW_BUFFER) view.buffer.push(span(view.trace));
-        } else if (view?.sampled) emit(span(view.trace));
+          if (view.buffer.length < MAX_VIEW_BUFFER) view.buffer.push(span(view.trace, view.span));
+        } else if (view && (typeof sdkCtx?.sampled === "boolean" ? sdkCtx.sampled : view.sampled)) {
+          const { trace, parent } = fallbackViewParent(view, sdkCtx);
+          emit(span(trace, parent));
+        }
       } else if (view?.undecided) {
         if (view.buffer.length < MAX_VIEW_BUFFER) view.buffer.push(span(view.trace, view.span));
       } else if (view?.sampled) emit(span(view.trace, view.span));
@@ -852,20 +879,30 @@ export function startRum(deps: RumDeps): () => void {
     if (stopped || !v || doc.visibilityState === "hidden" || open.some((o) => o.name)) return;
     const sdkOn = Boolean(deps.sdk?.());
     const sdkCtx = sdkOn ? safeSdkTrace("view") : null;
-    const sampled = sdkCtx ? sdkCtx.sampled !== false : v.sampled;
+    const sampled = typeof sdkCtx?.sampled === "boolean" ? sdkCtx.sampled : v.sampled;
     if (!sampled) return;
+    let traceId = v.trace;
+    let parentId = v.span;
+    if (sdkOn) {
+      if (sdkCtx?.parentSpanId) {
+        traceId = sdkCtx.traceId;
+        parentId = sdkCtx.parentSpanId;
+      } else {
+        const fallback = fallbackViewParent(v, sdkCtx);
+        traceId = fallback.trace;
+        parentId = fallback.parent;
+      }
+    }
     const at = now();
     const measured = probeLayout(doc, now, true);
     const counted = now();
     if (rules?.sheets !== sheetCount(doc)) rules = ruleCounts(doc);
     const counts = pageCounts(doc);
     const end = now();
-    const traceId = sdkCtx?.traceId ?? v.trace;
-    const parentId = sdkOn ? sdkCtx?.parentSpanId : v.span;
     emit({
       trace_id: traceId,
       span_id: newSpanId(),
-      ...(parentId ? { parent_id: parentId } : {}),
+      parent_id: parentId,
       kind: "probe",
       name: "layout",
       start: epoch(at),
@@ -900,7 +937,11 @@ export function startRum(deps: RumDeps): () => void {
   doc.addEventListener("visibilitychange", onVisibility);
   stops.push(() => doc.removeEventListener("visibilitychange", onVisibility));
   // after the link's own pagehide (a drop still open), whatever is queued goes out before the page does
-  const onPageHide = () => void sender.flush(true);
+  const onPageHide = () => {
+    if (stopped) return;
+    if (view?.reportFallbackPage) endView("hidden");
+    void sender.flush(true);
+  };
   const win = deps.link?.win ?? (typeof window === "undefined" ? undefined : window);
   win?.addEventListener("pagehide", onPageHide);
   stops.push(() => win?.removeEventListener("pagehide", onPageHide));

@@ -26,7 +26,7 @@ export async function sendErrorReports(reports: ErrorReport[]): Promise<SendResu
   }
 }
 
-export async function sendWebMeasures(measures: Measure[], keepalive = true): Promise<boolean> {
+export async function sendWebMeasures(measures: Measure[], keepalive = false): Promise<boolean> {
   const bytes = new TextEncoder().encode(JSON.stringify({ measures })).byteLength;
   const r = await api<{ enabled?: boolean }>("/telemetry/web", {
     method: "POST",
@@ -158,7 +158,11 @@ export function watchTelemetryStacks(deps: TelemetryStackDeps): () => void {
   };
 
   const trigger = () => {
-    if (!disposed) void reconcile();
+    if (disposed) return;
+    const feats = deps.features();
+    if (!feats.includes("telemetry_sdk")) sdkFailed = false;
+    if (!feats.includes("telemetry_rum")) rumFailed = false;
+    void reconcile();
   };
   const unsub = deps.subscribe(trigger);
   trigger();
@@ -198,7 +202,7 @@ export function startDiagnostics() {
     void import("./web-telemetry")
       .then((m) =>
         m.startWebTelemetry({
-          send: (measures) => sendWebMeasures(measures, true),
+          send: (measures, keepalive) => sendWebMeasures(measures, Boolean(keepalive)),
           enabled: () => getState().features.includes(m.TELEMETRY_FEATURE),
         }),
       )
