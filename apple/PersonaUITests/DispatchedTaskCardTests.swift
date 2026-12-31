@@ -49,20 +49,56 @@ final class DispatchedTaskCardTests: XCTestCase {
         try app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/iphone-\(appearance)-\(name).png"))
     }
 
-    /// The first card can sit under the Assistant tabs. `isHittable` is then true while a tap lands on the tab, so
-    /// keep scrolling until the whole card is between the tab bar and the dock. Their frames come from the app.
+    /// The lowest y-coordinate of any visible bottom chrome (the floating action bar or composer) above `top`.
+    /// `AssistantActionBar` wraps its chips in a horizontal `ScrollView`, so querying `otherElements["action-bar"]`
+    /// misses it and falls back to `app.frame.maxY`, allowing taps to land on the bar or composer underneath (#27995).
+    @MainActor private func bottomOcclusionY(_ app: XCUIApplication, above top: CGFloat) -> CGFloat {
+        let candidates = [
+            app.descendants(matching: .any)["action-bar"].firstMatch,
+            app.buttons["action-bar.running"].firstMatch,
+            app.buttons["action-bar.needs-you"].firstMatch,
+            app.descendants(matching: .any)["shell-composer-field"].firstMatch,
+            app.buttons["shell-composer-expand"].firstMatch,
+        ]
+        let minY = candidates.compactMap { element -> CGFloat? in
+            guard element.exists else { return nil }
+            let frame = element.frame
+            guard !frame.isEmpty, frame.minY > top, frame.minY < app.frame.maxY else { return nil }
+            return frame.minY
+        }.min()
+        return minY ?? app.frame.maxY
+    }
+
+    /// Scroll inside the unobstructed band between `top` and `bottom` so gestures never start on the horizontal
+    /// action bar or composer.
+    @MainActor private func scrollBand(_ app: XCUIApplication, top: CGFloat, bottom: CGFloat, revealBelow: Bool) {
+        let height = app.frame.height
+        let band = bottom - top
+        guard height > 0, band > 40 else {
+            if revealBelow { app.swipeUp(velocity: .slow) } else { app.swipeDown(velocity: .slow) }
+            return
+        }
+        let upper = (top + band * 0.30) / height
+        let lower = (top + band * 0.75) / height
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: revealBelow ? lower : upper))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: revealBelow ? upper : lower))
+        start.press(forDuration: 0.05, thenDragTo: end)
+    }
+
+    /// A card can sit under the Assistant tabs or the floating action bar / composer. `isHittable` can still be true
+    /// while a tap lands on the overlay, so scroll until the whole card has clear vertical margin between them.
     @MainActor private func link(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         let link = app.buttons["dispatch.task.\(id)"]
         let tabs = app.buttons["shell-assistant"]
-        let dock = app.otherElements["action-bar"]
         let deadline = Date.now.addingTimeInterval(30)
         while Date.now < deadline {
             if link.exists {
                 let frame = link.frame
                 let top = tabs.exists ? tabs.frame.maxY : app.frame.minY
-                let bottom = dock.exists ? dock.frame.minY : app.frame.maxY
-                if link.isHittable, frame.minY >= top, frame.maxY <= bottom { return link }
-                if frame.minY < top { app.swipeDown(velocity: .slow) } else { app.swipeUp(velocity: .slow) }
+                let bottom = bottomOcclusionY(app, above: top)
+                let margin: CGFloat = (bottom - top) > frame.height + 16 ? 8 : 0
+                if link.isHittable, frame.minY >= top + margin, frame.maxY <= bottom - margin { return link }
+                scrollBand(app, top: top, bottom: bottom, revealBelow: frame.minY >= top + margin)
             }
             usleep(400_000)
         }
@@ -156,6 +192,9 @@ final class DispatchedTaskCardTests: XCTestCase {
         try shot(app, "one-back")
     }
 
+    private static let planTestsTitle = "补齐网络层的单元测试"
+    private static let planReleaseTitle = "整理发布说明"
+
     @MainActor func testPlanLinksAreIndependentAndStartingTaskOpensDetail() throws {
         let app = launch()
         let starting = link(app, "todo_dispatch_starting")
@@ -168,7 +207,7 @@ final class DispatchedTaskCardTests: XCTestCase {
         XCTAssertTrue(app.buttons["关闭"].firstMatch.waitForNonExistence(timeout: 5))
 
         let first = link(app, "todo_task_tests")
-        XCTAssertTrue(first.label.contains("补齐网络层的单元测试"), first.label)
+        XCTAssertTrue(first.label.contains(Self.planTestsTitle), first.label)
         XCTAssertEqual(app.buttons.matching(identifier: "dispatch.task.todo_task_tests").count, 1, "duplicate per-task feed link")
         XCTAssertEqual(app.buttons.matching(identifier: "dispatch.task.todo_task_release").count, 1)
         let unstarted = app.descendants(matching: .any)["dispatch.unstarted"].firstMatch
@@ -180,12 +219,24 @@ final class DispatchedTaskCardTests: XCTestCase {
         XCTAssertFalse(app.buttons["dispatch.unstarted"].exists, "failed plan slot has an invented target")
         try shot(app, "many")
         first.tap()
-        assertPush(app, title: "补齐网络层的单元测试", session: "macbook/a1f3c2d4-0000-4000-8000-000000000002")
+        assertPush(app, title: Self.planTestsTitle, session: "macbook/a1f3c2d4-0000-4000-8000-000000000002")
         try shot(app, "many-first-opened")
         back(app)
         link(app, "todo_task_release").tap()
-        assertPush(app, title: "整理发布说明", session: "macbook/a1f3c2d4-0000-4000-8000-000000000008")
+        assertPush(app, title: Self.planReleaseTitle, session: "macbook/a1f3c2d4-0000-4000-8000-000000000008")
         try shot(app, "many-second-opened")
+        back(app)
+    }
+
+    /// Regression for #27995: at the largest dynamic type size, plan cards near the bottom must scroll clear of the
+    /// floating action bar before tapping so both plan tasks push their dispatched Agents.
+    @MainActor func testPlanLinksOpenAtLargestText() throws {
+        let app = launch(largestText: true)
+        link(app, "todo_task_tests").tap()
+        assertPush(app, title: Self.planTestsTitle, session: "macbook/a1f3c2d4-0000-4000-8000-000000000002")
+        back(app)
+        link(app, "todo_task_release").tap()
+        assertPush(app, title: Self.planReleaseTitle, session: "macbook/a1f3c2d4-0000-4000-8000-000000000008")
         back(app)
     }
 }
