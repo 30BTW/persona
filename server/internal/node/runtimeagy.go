@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -239,6 +240,12 @@ func (agyRuntime) describe(n *Node, row *proto.Session, info map[string]any) {
 	}
 }
 
+func (agyRuntime) describeUnlisted(n *Node, h *runtimeConn, id, conv, rootDir string, summary *proto.SwarmSummary, info map[string]any) {
+	if conv != "" {
+		n.enrichUnlistedAgySessionInfo(h, id, conv, rootDir, summary, info)
+	}
+}
+
 func (agyRuntime) refusedAuto(err error) bool { return runtimeextras.IsAgyAutoModeUnavailableErr(err) }
 
 // keepsText: the machine's switch for the engine is off, or nobody has the session open (#26900).
@@ -357,4 +364,200 @@ func (agyRuntime) listed(n *Node, h *runtimeConn, l []proto.Session) {
 		_, e, _ := n.runtimeHandle(context.Background(), h, "session.queue.send_now", p)
 		return e
 	})
+}
+
+// agyVerifiedTranscriptPath checks that rootDir/brain/<conversation> contains a regular (non-symlink)
+// Antigravity transcript file and returns its host path and brain-relative path.
+func (n *Node) agyVerifiedTranscriptPath(rootDir, conversation string) (path, rel string, ok bool) {
+	if rootDir == "" || !uuidRe.MatchString(conversation) {
+		return "", "", false
+	}
+	root, err := agyBrain(rootDir, conversation)
+	if err != nil {
+		return "", "", false
+	}
+	defer root.Close()
+	for _, candidate := range []string{agyTranscriptPath, agyFullTranscriptPath} {
+		info, err := root.Lstat(candidate)
+		if err == nil && info.Mode().IsRegular() {
+			return filepath.Join(rootDir, "brain", conversation, filepath.FromSlash(candidate)), candidate, true
+		}
+	}
+	return "", "", false
+}
+
+// agyUnlistedConversationLive reports whether an unlisted Antigravity conversation may still be live or starting,
+// so session.info must not mark it as verified offline history.
+func (n *Node) agyUnlistedConversationLive(h *runtimeConn, id, conv, rootDir string, summary *proto.SwarmSummary) bool {
+	if h != nil && !h.listedSessions() {
+		return true
+	}
+	if n.restarting(id) {
+		return true
+	}
+	if r := n.starts.get(id); r != nil && r.ended.IsZero() {
+		return true
+	}
+	if n.externalStarts.has(id) || n.startsBegun.within(id, n.startWait()) {
+		return true
+	}
+	if h != nil && n.runtimes != nil && (n.runtimes.underWay.MayBe(h.id(), id) || n.runtimes.agyTurnActive(h, id)) {
+		return true
+	}
+	if n.state != nil {
+		if st, ok := n.state.Get(id); ok && (st.AwaitingFirstMessage() || !st.StartedAt().IsZero() && time.Since(st.StartedAt()) < n.startWait()) {
+			return true
+		}
+	}
+	if _, ok := n.agent(id); ok {
+		return true
+	}
+	if conv != "" {
+		if _, ok := n.agyLivePanes()[conv]; ok || n.agyHasRawPaneAttribution(conv) {
+			return true
+		}
+	}
+	if summary != nil && summary.WorkingCount > 0 {
+		return true
+	}
+	if rootDir != "" && conv != "" {
+		if agyPresenceHeldWith(rootDir, conv, func(writtenAt, now time.Time) bool {
+			return n.runtimes != nil && n.runtimes.agyCompanionOwnsWrite(conv, writtenAt, now)
+		}) {
+			return true
+		}
+		switch agyPresenceLockProbe(filepath.Join(rootDir, "presence", conv+".lock")) {
+		case agyLockHeld, agyLockUnknown:
+			return true
+		}
+	}
+	return false
+}
+
+// enrichUnlistedAgySessionInfo populates verified local transcript metadata for an aged-out, non-live Antigravity
+// runtime session so the hub can synthesize a read-only offline row without granting send/write capabilities.
+func (n *Node) enrichUnlistedAgySessionInfo(h *runtimeConn, id, conv, rootDir string, summary *proto.SwarmSummary, info map[string]any) {
+	if n == nil || info == nil || !uuidRe.MatchString(conv) {
+		return
+	}
+	if n.sessionScope != nil && (h == nil || h.agyDataDir() == "") {
+		return
+	}
+	if isAgyDesktopSessionID(id) && !agyHasConversation(rootDir, conv) {
+		rootDir = n.agyDesktopRootFor(conv)
+	}
+	if n.agyUnlistedConversationLive(h, id, conv, rootDir, summary) {
+		return
+	}
+	path, rel, ok := n.agyVerifiedTranscriptPath(rootDir, conv)
+	if !ok {
+		return
+	}
+	u, ok := n.agyTranscriptMetaIn(rootDir, conv, time.Now().UTC(), rel)
+	if !ok {
+		return
+	}
+	info["transcript_path"] = path
+	info["history_unavailable"] = false
+	if !u.ModTime().IsZero() {
+		info["last_activity"] = u.ModTime().UTC()
+	}
+	var stCwd, stModel, stLauncher, stStartTitle, stAppMode, stTaskID, stWorkspaceID, stWorkspaceLabel string
+	if n.state != nil {
+		if st, hasState := n.state.Get(id); hasState {
+			stCwd = st.Cwd()
+			stModel = st.Model()
+			stLauncher = st.Launcher()
+			stStartTitle = st.StartTitle()
+			stAppMode = st.AppMode()
+			stTaskID = st.TaskID()
+			stWorkspaceID = st.WorkspaceID()
+			stWorkspaceLabel = st.WorkspaceLabel()
+		}
+	}
+	if cwd := cmp.Or(stCwd, u.Cwd()); cwd != "" {
+		info["cwd"] = cwd
+	}
+	if stLauncher != "" {
+		info["launcher"] = stLauncher
+	}
+	if title := cmp.Or(n.agyNativeTitleInRoot(rootDir, conv, nil), promptTitle(u.First()), stStartTitle); title != "" {
+		info["title"] = title
+	}
+	model := cmp.Or(u.Model(), stModel)
+	if model != "" {
+		info["model"] = model
+	}
+	assistant := n.runtimeAssistant(id) || n.isAssistantSession(id)
+	if assistant {
+		info["assistant"] = true
+	} else if mode := cmp.Or(runtimeextras.AgyShownMode("", n.agyRuntimeMode(id)), stAppMode); mode != "" {
+		info["permission_mode"] = mode
+	}
+	if stTaskID != "" {
+		info["task_id"] = stTaskID
+	}
+	if stWorkspaceID != "" {
+		info["task_workspace_id"] = stWorkspaceID
+	}
+	if stWorkspaceLabel != "" {
+		info["workspace_label"] = stWorkspaceLabel
+	}
+	info["compactions"] = u.Compactions()
+	info["turns"] = u.Turns()
+	if u.HasUsage() {
+		info["context_tokens"], info["output_tokens"] = u.ContextTokens(), u.OutputTokens()
+		delete(info, "usage_unknown")
+	}
+	row := proto.Session{SessionID: id, Model: model, Launcher: stLauncher}
+	n.setAgyTranscriptContext(&row, u.agyTranscriptUsage)
+	if bd := row.ContextBreakdown(); bd != nil {
+		info["context_breakdown"] = bd
+	}
+}
+
+// enrichUnlistedAgySubagentSessionInfo populates verified local transcript metadata for an unlisted Antigravity
+// subagent whose parent is also not live or listed.
+func (n *Node) enrichUnlistedAgySubagentSessionInfo(id, parent, parentConv, sub, subRoot string, info map[string]any) {
+	if n == nil || info == nil || !uuidRe.MatchString(sub) {
+		return
+	}
+	if u, ok := n.agyTranscriptMetaIn(subRoot, sub, time.Now().UTC(), agyTranscriptPath); ok {
+		if u.Model() != "" {
+			info["model"] = u.Model()
+		}
+		info["compactions"] = u.Compactions()
+		info["turns"], info["context_tokens"], info["output_tokens"] = u.Turns(), u.ContextTokens(), u.OutputTokens()
+		if n.sessionScope != nil {
+			return
+		}
+		parentLive := false
+		if _, livePane := n.agent(parent); livePane {
+			parentLive = true
+		}
+		var parentOwner *runtimeConn
+		if !parentLive && n.runtimes != nil {
+			if h := n.runtimes.ownerOf(parent); h != nil {
+				parentOwner = h
+				if _, listed := h.row(parent); listed {
+					parentLive = true
+				}
+			}
+		}
+		if parentLive || n.agyUnlistedConversationLive(parentOwner, parent, parentConv, n.agyRootFor(parentConv), nil) || n.agyUnlistedConversationLive(nil, id, sub, subRoot, nil) {
+			return
+		}
+		path, _, verified := n.agyVerifiedTranscriptPath(subRoot, sub)
+		if !verified {
+			return
+		}
+		info["transcript_path"] = path
+		info["history_unavailable"] = false
+		if !u.ModTime().IsZero() {
+			info["last_activity"] = u.ModTime().UTC()
+		}
+		if title := cmp.Or(n.agyNativeTitleInRoot(subRoot, sub, nil), promptTitle(u.First())); title != "" {
+			info["title"] = title
+		}
+	}
 }

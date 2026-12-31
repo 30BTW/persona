@@ -77,7 +77,10 @@ func TestRapidResolveInfoInvariants(t *testing.T) {
 		sidKind := rapid.SampledFrom([]string{"match", "omit", "empty", "wrong", "non_string"}).Draw(rt, "sidKind")
 		midKind := rapid.SampledFrom([]string{"match", "omit", "empty", "wrong", "non_string"}).Draw(rt, "midKind")
 		payloadDeleted := rapid.Bool().Draw(rt, "payloadDeleted")
-		payloadStatusDeleted := rapid.Bool().Draw(rt, "payloadStatusDeleted")
+		payloadStatusKind := rapid.SampledFrom([]string{
+			"omit", "empty", "offline", "working", "idle", "blocked", "done", "deleted", "non_string",
+		}).Draw(rt, "payloadStatusKind")
+		payloadStatusDeleted := payloadStatusKind == "deleted"
 		payloadArchived := rapid.Bool().Draw(rt, "payloadArchived")
 		payloadCanFork := rapid.Bool().Draw(rt, "payloadCanFork")
 		readability := rapid.SampledFrom([]string{
@@ -139,8 +142,23 @@ func TestRapidResolveInfoInvariants(t *testing.T) {
 				if payloadDeleted {
 					m["deleted"] = true
 				}
-				if payloadStatusDeleted {
+				switch payloadStatusKind {
+				case "empty":
+					m["status"] = ""
+				case "offline":
+					m["status"] = proto.StatusOffline
+				case "working":
+					m["status"] = proto.StatusWorking
+				case "idle":
+					m["status"] = proto.StatusIdle
+				case "blocked":
+					m["status"] = proto.StatusBlocked
+				case "done":
+					m["status"] = proto.StatusDone
+				case "deleted":
 					m["status"] = "deleted"
+				case "non_string":
+					m["status"] = 7
 				}
 				raw, _ = json.Marshal(m)
 			}
@@ -252,11 +270,12 @@ func TestRapidResolveInfoInvariants(t *testing.T) {
 			return
 		}
 
-		// 10. Non-verified payloads must pass through unmodified without synthesizing a session row.
-		if readability != "readable" || sidKind != "match" || payloadArchived {
+		// 10. Non-verified or non-offline live payloads must pass through unmodified without synthesizing a session row.
+		liveOrInvalidStatus := payloadStatusKind != "omit" && payloadStatusKind != "empty" && payloadStatusKind != "offline"
+		if liveOrInvalidStatus || readability != "readable" || sidKind != "match" || payloadArchived {
 			if gotErr != nil || !bytes.Equal(gotBody, raw) {
-				rt.Fatalf("unverified payload (read=%s sid=%s arch=%v) synthesized row: got (%s, %v)",
-					readability, sidKind, payloadArchived, gotBody, gotErr)
+				rt.Fatalf("unverified/live payload (status=%s read=%s sid=%s arch=%v) synthesized row: got (%s, %v)",
+					payloadStatusKind, readability, sidKind, payloadArchived, gotBody, gotErr)
 			}
 			return
 		}

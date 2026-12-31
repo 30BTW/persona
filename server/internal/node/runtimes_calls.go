@@ -1163,13 +1163,18 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		var workers any
 		var summary *proto.SwarmSummary
 		var hasWorkers bool
+		var agyConv, agyRoot string
 		if conv, _, ok := n.agyRuntimeConversation(h, p.SessionID); ok {
-			w, sum := n.agySwarmInfoFor(n.agyRootForRuntime(h, conv), conv)
+			agyConv = conv
+			agyRoot = n.agyRootForRuntime(h, conv)
+			w, sum := n.agySwarmInfoFor(agyRoot, conv)
 			workers, hasWorkers, summary = w, len(w) > 0, sum
 		}
 		info := runtimeextras.BuildRuntimeSessionInfo(p.SessionID, h.agent(), stopCause, row, workers, hasWorkers, summary)
 		if row != nil {
 			h.runs().describe(n, row, info)
+		} else {
+			h.runs().describeUnlisted(n, h, p.SessionID, agyConv, agyRoot, summary, info)
 		}
 		return info, nil, true
 	case "session.keys", "session.screen.before", "terminal.watch":

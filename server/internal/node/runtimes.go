@@ -76,6 +76,7 @@ type runtimeAgent interface {
 	compose(n *Node, h *runtimeConn, session, model string, req *agentexec.SendRequest)
 	// describe adds to a session's info what its row, or the node, knows beside the runtime protocol.
 	describe(n *Node, row *proto.Session, info map[string]any)
+	describeUnlisted(n *Node, h *runtimeConn, id, conv, rootDir string, summary *proto.SwarmSummary, info map[string]any)
 	// refusedAuto: err says that the agent has no auto mode here.
 	refusedAuto(err error) bool
 	// keepsText: a session's live text does not go to the hub now.
@@ -164,8 +165,10 @@ func (plainRuntime) callError(err error, _ string) error                        
 func (plainRuntime) listed(*Node, *runtimeConn, []proto.Session)                         {}
 func (plainRuntime) compose(*Node, *runtimeConn, string, string, *agentexec.SendRequest) {}
 func (plainRuntime) describe(*Node, *proto.Session, map[string]any)                      {}
-func (plainRuntime) refusedAuto(error) bool                                              { return false }
-func (plainRuntime) keepsText(*Node, *runtimeConn, string) bool                          { return false }
+func (plainRuntime) describeUnlisted(*Node, *runtimeConn, string, string, string, *proto.SwarmSummary, map[string]any) {
+}
+func (plainRuntime) refusedAuto(error) bool                     { return false }
+func (plainRuntime) keepsText(*Node, *runtimeConn, string) bool { return false }
 func (plainRuntime) recordStart(*Node, *runtimeConn, *proto.Session, runtimeStartParams, recordwire.AcceptedStart) {
 }
 

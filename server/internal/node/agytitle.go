@@ -67,12 +67,19 @@ func (n *Node) syncAgyHerdrTitle(id, pane, conversation string, s proto.Session)
 }
 
 func (n *Node) agyNativeTitleIn(conversation string, pass *agyRound) string {
+	return n.agyNativeTitleInRoot(n.agyRootKnownFor(conversation), conversation, pass)
+}
+
+func (n *Node) agyNativeTitleInRoot(rootDir, conversation string, pass *agyRound) string {
+	if rootDir == "" || conversation == "" {
+		return ""
+	}
 	var passBooks *map[string]*agyTitleBook
 	if pass != nil {
 		passBooks = &pass.agyTitleBooks
 	}
 	return panebind.AgyResolveNativeTitle(
-		filepath.Join(n.agyRootKnownFor(conversation), filepath.FromSlash(panebind.MetadataRelPath)), conversation, panebind.MetadataMaxBytes, passBooks,
+		filepath.Join(rootDir, filepath.FromSlash(panebind.MetadataRelPath)), conversation, panebind.MetadataMaxBytes, passBooks,
 		func(path string) *agyTitleBook { n.mu.Lock(); defer n.mu.Unlock(); return n.agyTitles[path] },
 		func(path string, book *agyTitleBook) {
 			n.mu.Lock()

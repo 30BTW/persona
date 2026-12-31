@@ -289,6 +289,12 @@ func ResolveInfo(raw json.RawMessage, callErr error, row proto.Session, listed b
 	if proto.SessionHiddenByDeletion(history, deleted) {
 		return nil, ErrSessionHidden
 	}
+	// Preserve any explicit non-offline status (for example a live unlisted session racing hub index sync).
+	if rawStatus, hasStatus := obj["status"]; hasStatus {
+		if status, ok := rawStatus.(string); !ok || (status != "" && status != proto.StatusOffline) {
+			return raw, nil
+		}
+	}
 	// Old nodes may return a stale path or just configuration. Require a verified read.
 	path, _ := obj["transcript_path"].(string)
 	if path == "" || obj["history_unavailable"] != false || obj["session_id"] != sid || obj["archived"] == true {

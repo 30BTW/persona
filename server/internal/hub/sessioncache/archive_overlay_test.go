@@ -121,3 +121,57 @@ func TestResolveInfoDeletionBeforeArchiveFallback(t *testing.T) {
 		t.Fatalf("newer activity did not restore read-only history: %s, %v", body, err)
 	}
 }
+
+func TestResolveInfoUnlistedAgyOfflineAndLiveStatus(t *testing.T) {
+	const mid, sid, owner = "box-1", "agy-11111111-2222-4333-8444-555555555555", "owner-1"
+	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+
+	verifiedRaw, _ := json.Marshal(map[string]any{
+		"session_id":          sid,
+		"agent":               "agy",
+		"title":               "Historical task run",
+		"transcript_path":     "/home/user/.gemini/antigravity-cli/brain/11111111-2222-4333-8444-555555555555/.system_generated/logs/transcript.jsonl",
+		"history_unavailable": false,
+		"last_activity":       at,
+		"turns":               3,
+		"can_fork":            true,
+	})
+	body, err := ResolveInfo(verifiedRaw, nil, proto.Session{}, false, mid, sid, owner, nil)
+	if err != nil {
+		t.Fatalf("ResolveInfo verified agy history: %v", err)
+	}
+	var got proto.Session
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("unmarshal synthesized agy session: %v", err)
+	}
+	if got.MachineID != mid || got.SessionID != sid || got.Manager != owner || got.Archived || got.CanFork ||
+		got.Status != proto.StatusOffline || got.State != proto.StateOffline || got.Title != "Historical task run" {
+		t.Fatalf("unexpected synthesized agy session: %+v", got)
+	}
+	if got.Capabilities == nil || !got.Capabilities.Read || got.Capabilities.Send || got.Capabilities.Terminal ||
+		got.Capabilities.Modes == nil || *got.Capabilities.Modes || got.Capabilities.Model == nil || *got.Capabilities.Model {
+		t.Fatalf("synthesized agy capabilities must stay strictly read-only: %+v", got.Capabilities)
+	}
+
+	// Minimal runtime payload (no transcript_path / history_unavailable) still passes through unchanged.
+	minimalRaw := json.RawMessage(`{"agent":"agy","compactions":0,"context_tokens":0,"output_tokens":0,"session_id":"` + sid + `","stop_cause":"","turns":0,"usage_unknown":true}`)
+	pass, err := ResolveInfo(minimalRaw, nil, proto.Session{}, false, mid, sid, owner, nil)
+	if err != nil || string(pass) != string(minimalRaw) {
+		t.Fatalf("minimal agy payload = (%s, %v), want raw passthrough", pass, err)
+	}
+
+	// Explicit live status must never be downgraded to offline read-only even with transcript_path.
+	for _, status := range []string{proto.StatusWorking, proto.StatusIdle, proto.StatusBlocked, proto.StatusDone} {
+		liveRaw, _ := json.Marshal(map[string]any{
+			"session_id":          sid,
+			"agent":               "agy",
+			"status":              status,
+			"transcript_path":     "/home/user/.gemini/antigravity-cli/brain/11111111-2222-4333-8444-555555555555/.system_generated/logs/transcript.jsonl",
+			"history_unavailable": false,
+		})
+		gotLive, err := ResolveInfo(liveRaw, nil, proto.Session{}, false, mid, sid, owner, nil)
+		if err != nil || string(gotLive) != string(liveRaw) {
+			t.Fatalf("live status %q = (%s, %v), want unmodified passthrough", status, gotLive, err)
+		}
+	}
+}

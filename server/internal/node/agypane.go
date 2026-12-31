@@ -354,12 +354,7 @@ func (n *Node) agySubagentCall(ctx context.Context, method, id string, raw json.
 	}
 	if method == "session.info" {
 		info := map[string]any{"session_id": id, "agent": agyAgent, "is_subagent": true, "parent_session_id": parent}
-		if u, ok := n.agyTranscriptMeta(sub); ok {
-			if u.Model() != "" {
-				info["model"] = u.Model()
-			}
-			info["turns"], info["context_tokens"], info["output_tokens"] = u.Turns(), u.ContextTokens(), u.OutputTokens()
-		}
+		n.enrichUnlistedAgySubagentSessionInfo(id, parent, parentConv, sub, n.agyRootFor(sub), info)
 		return info, nil, true
 	}
 	return n.agyServeConversation(ctx, method, id, "", sub, raw)

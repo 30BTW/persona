@@ -991,3 +991,95 @@ describe("chat switching and paced timer cleanup", () => {
     }
   });
 });
+
+describe("unlisted historical agy sessions and in-flight list hints", () => {
+  it("commits a slow unlisted agy /info row and stops polling even when unrelated sessions_list hints arrive in flight", async () => {
+    vi.useFakeTimers();
+    const sid = "agy-11111111-2222-4333-8444-555555555555";
+    const offlineAgyInfo: Session = {
+      machine_id: "demo",
+      session_id: sid,
+      agent: "agy",
+      cwd: "/demo",
+      title: "Historical Antigravity task",
+      archived: false,
+      status: "offline",
+      state: "offline",
+      can_fork: false,
+      capabilities: {
+        read: true, send: false, interrupt: false, approve: false, terminal: false, attach: false,
+        modes: false, model: false, close: false, rename: false, queue_edit: false, queue_send_now: false,
+        rewind: false, rewind_code: false,
+      },
+    };
+    const pendingInfo = deferred<Session>();
+    try {
+      Object.assign(getState(), { features: [SESSIONS_LOOKUP_FEATURE, AGENT_ARCHIVES_FEATURE] });
+      vi.mocked(api)
+        .mockResolvedValueOnce({ sessions: [], remove: [], has_more: false, revision: "rev-1", total: 0 })
+        .mockReturnValueOnce(pendingInfo.promise);
+      const model = loader(true, null, sid);
+      const first = model.load();
+      await tick();
+
+      // Unrelated hub changes arrive while the slow /info call is still in flight.
+      model.hint({ since: "rev-1", revision: "rev-2", changed: [["other-box", "other-session"]] });
+      model.hint({ since: "rev-2", revision: "rev-3", changed: [["demo", "agy-other"]] });
+
+      pendingInfo.resolve(offlineAgyInfo);
+      await first;
+
+      expect(api).toHaveBeenCalledTimes(2);
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(commit).toHaveBeenCalledWith(expect.objectContaining({
+        machine_id: "demo",
+        session_id: sid,
+        unlisted: true,
+        status: "offline",
+        can_fork: false,
+        capabilities: expect.objectContaining({ read: true, send: false }),
+      }));
+      expect(states.at(-1)).toMatchObject({ loading: false, missing: false, ready: true });
+
+      // Subsequent unrelated hints and timers must not re-poll /sessions or /info.
+      model.hint({ since: "rev-3", revision: "rev-4", changed: [["demo", "another-chat"]] });
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(api).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      vi.mocked(api).mockReset();
+      reset();
+    }
+  });
+
+  it("still discards an unlisted /info reply and re-reads when a matching in-flight hint names this session", async () => {
+    const sid = "agy-11111111-2222-4333-8444-555555555555";
+    const listedRow: Session = { ...row("Now listed"), session_id: sid, agent: "agy", status: "working", state: "working" };
+    const offlineAgyInfo: Session = {
+      machine_id: "demo", session_id: sid, agent: "agy", cwd: "/demo", title: "Earlier snapshot",
+      archived: false, status: "offline", state: "offline", capabilities: { read: true, send: false },
+    };
+    const pendingInfo = deferred<Session>();
+    try {
+      Object.assign(getState(), { features: [SESSIONS_LOOKUP_FEATURE, AGENT_ARCHIVES_FEATURE] });
+      vi.mocked(api)
+        .mockResolvedValueOnce({ sessions: [], remove: [], has_more: false, revision: "rev-1", total: 0 })
+        .mockReturnValueOnce(pendingInfo.promise)
+        .mockResolvedValueOnce({ sessions: [listedRow], remove: [], has_more: false, revision: "rev-2", total: 1 });
+      const model = loader(true, null, sid);
+      const first = model.load();
+      await tick();
+
+      model.hint({ since: "rev-1", revision: "rev-2", changed: [["demo", sid]] });
+      pendingInfo.resolve(offlineAgyInfo);
+      await first;
+
+      expect(api).toHaveBeenCalledTimes(3);
+      expect(commit).toHaveBeenCalledTimes(1);
+      expect(commit).toHaveBeenCalledWith(listedRow);
+    } finally {
+      vi.mocked(api).mockReset();
+      reset();
+    }
+  });
+});

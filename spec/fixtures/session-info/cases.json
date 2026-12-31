@@ -690,6 +690,40 @@
       },
       "expected_outcome": "rpc_error",
       "expected_code": "not_found"
+    },
+    {
+      "name": "unlisted_agy_verified_history_synthesized",
+      "machine_id": "box-1",
+      "session_id": "agy-11111111-2222-4333-8444-555555555555",
+      "owner": "owner-1",
+      "listed": false,
+      "raw_body": {
+        "session_id": "agy-11111111-2222-4333-8444-555555555555",
+        "agent": "agy",
+        "title": "Earlier Antigravity task",
+        "transcript_path": "/home/user/.gemini/antigravity-cli/brain/11111111-2222-4333-8444-555555555555/.system_generated/logs/transcript.jsonl",
+        "history_unavailable": false,
+        "last_activity": "2026-12-14T10:00:00Z",
+        "turns": 4
+      },
+      "expected_outcome": "synthesized_unlisted",
+      "expected_http_status": 200
+    },
+    {
+      "name": "unlisted_live_status_passthrough",
+      "machine_id": "box-1",
+      "session_id": "agy-11111111-2222-4333-8444-555555555555",
+      "owner": "owner-1",
+      "listed": false,
+      "raw_body": {
+        "session_id": "agy-11111111-2222-4333-8444-555555555555",
+        "agent": "agy",
+        "status": "working",
+        "transcript_path": "/home/user/.gemini/antigravity-cli/brain/11111111-2222-4333-8444-555555555555/.system_generated/logs/transcript.jsonl",
+        "history_unavailable": false
+      },
+      "expected_outcome": "passthrough",
+      "expected_http_status": 200
     }
   ]
 }

@@ -1691,6 +1691,30 @@ describe("sending in order, and with no row yet", () => {
     expect(bodies).toEqual([]);
   });
 
+  it("exits the connecting placeholder into read-only mode for an embedded unlisted offline agy session", async () => {
+    captured.session = {
+      machine_id: "hub",
+      session_id: "agy-11111111-2222-4333-8444-555555555555",
+      agent: "agy",
+      title: "Historical Antigravity task",
+      archived: false,
+      unlisted: true,
+      status: "offline",
+      state: "offline",
+      can_fork: false,
+      capabilities: {
+        read: true, send: false, interrupt: false, approve: false, terminal: false, attach: false,
+        modes: false, model: false, close: false, rename: false, queue_edit: false, queue_send_now: false,
+        rewind: false, rewind_code: false,
+      },
+    } as Session;
+    captured.composer = undefined;
+    act(() => root.render(<ChatView mid="hub" sid="agy-11111111-2222-4333-8444-555555555555" embedded />));
+    await flush();
+    expect(captured.composer).toBeUndefined();
+    expect(host.textContent).not.toContain(t("chat-chatview.connecting_placeholder"));
+  });
+
   it("lets only the main conversation send before its row is here", async () => {
     captured.session = undefined;
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant />));
