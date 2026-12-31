@@ -51,7 +51,9 @@ func nextInputOrder(path, launch string, sent time.Time) time.Time {
 func latestInputOrder(path string) time.Time {
 	var last time.Time
 	consider := func(in tuiPendingInput) {
-		if at := in.orderTime(); (in.Status == "" || in.Status == tuiInputRead) && at.After(last) {
+		// A settled attempt can still set the read cutoff, even before a
+		// resend moves it into Earlier and without another cache miss.
+		if at := in.orderTime(); (in.Status == "" || in.Status == tuiInputRead || in.lateRead()) && at.After(last) {
 			last = at
 		}
 		// Even a settled row can acquire a late read of a prior attempt.
