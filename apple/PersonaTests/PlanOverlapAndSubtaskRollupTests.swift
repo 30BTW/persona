@@ -166,8 +166,10 @@ struct PlanOverlapAndSubtaskRollupTests {
         _ = try await hub.client.startPlan("plan_overlap_1", skipIndices: [0, 2], allowOverlapIndices: [1])
         let requests = hub.sent("POST", path)
         #expect(requests.count == 2)
-        let empty = try #require(try JSONSerialization.jsonObject(with: #require(requests[0].body)) as? [String: Any])
-        let populated = try #require(try JSONSerialization.jsonObject(with: #require(requests[1].body)) as? [String: Any])
+        let emptyData = try #require(requests[0].body)
+        let empty = try #require(try JSONSerialization.jsonObject(with: emptyData) as? [String: Any])
+        let populatedData = try #require(requests[1].body)
+        let populated = try #require(try JSONSerialization.jsonObject(with: populatedData) as? [String: Any])
         #expect(empty["skip_indices"] == nil && empty["allow_overlap_indices"] == nil)
         #expect(populated["skip_indices"] as? [Int] == [0, 2])
         #expect(populated["allow_overlap_indices"] as? [Int] == [1])
@@ -185,8 +187,10 @@ struct PlanOverlapAndSubtaskRollupTests {
         _ = try await store.previewPlanPermissions(plan, skipIndices: [0], allowOverlapIndices: [1], api: hub.client)
         _ = try await store.previewPlanPermissions(plan, api: hub.client)
         let requests = hub.sent("POST", path)
-        let body = try #require(try JSONSerialization.jsonObject(with: #require(requests.first?.body)) as? [String: Any])
-        let empty = try #require(try JSONSerialization.jsonObject(with: #require(requests.last?.body)) as? [String: Any])
+        let bodyData = try #require(requests.first?.body)
+        let body = try #require(try JSONSerialization.jsonObject(with: bodyData) as? [String: Any])
+        let emptyData = try #require(requests.last?.body)
+        let empty = try #require(try JSONSerialization.jsonObject(with: emptyData) as? [String: Any])
         #expect(body["skip_indices"] as? [Int] == [0])
         #expect(body["allow_overlap_indices"] as? [Int] == [1])
         #expect(empty["skip_indices"] == nil && empty["allow_overlap_indices"] == nil)
@@ -198,7 +202,7 @@ struct PlanOverlapAndSubtaskRollupTests {
         let path = "/api/v1/task-plans/\(plan.id)/start"
         let refreshed = #"{"id":"plan_overlap_1","conversation":"conv_1","state":"open","tasks":[{"title":"A","prompt":"A","machine":"box","cwd":"/a","skipped":true}],"start":{"reason":"start_authorization"}}"#
         hub.on("POST", path) { _ in
-            self.makeOverlapAPIError(message: "Overlap", conflictsJSON: #"[{"task_index":0,"certainty":"suspected","todo_id":"todo_new","todo_title":"New cover","todo_url":"/todos/todo_new"}]"#, planJSON: refreshed)
+            throw self.makeOverlapAPIError(message: "Overlap", conflictsJSON: #"[{"task_index":0,"certainty":"suspected","todo_id":"todo_new","todo_title":"New cover","todo_url":"/todos/todo_new"}]"#, planJSON: refreshed)
         }
         let store = TasksStore(todoStore: makeTodoStore(), toast: { _ in })
         let result = await store.start(plan, api: hub.client)
@@ -211,7 +215,7 @@ struct PlanOverlapAndSubtaskRollupTests {
         var toasts: [Toast] = []
         let coveredStore = TasksStore(todoStore: makeTodoStore(), toast: { toasts.append($0) })
         hub.on("POST", path) { _ in
-            self.makeOverlapAPIError(message: "Overlap", conflictsJSON: #"[{"task_index":0,"certainty":"suspected","todo_id":"todo_new"}]"#)
+            throw self.makeOverlapAPIError(message: "Overlap", conflictsJSON: #"[{"task_index":0,"certainty":"suspected","todo_id":"todo_new"}]"#)
         }
         _ = await coveredStore.start(plan, api: hub.client)
         #expect(coveredStore.planOverlapConflicts[plan.id] != nil)
@@ -318,8 +322,8 @@ struct PlanOverlapAndSubtaskRollupTests {
         #expect(explicitlyAllowed.activeIndices == [1, 2])
 
         let choices = PlanChoices()
-        let initial = choices.resolution(for: plan)
-        let keyBefore = choices.makePreviewKey(for: plan, edits: nil, resolution: initial)
+        let before = choices.resolution(for: plan)
+        let keyBefore = choices.makePreviewKey(for: plan, edits: nil, resolution: before)
         choices.setOverlapStartAnyway(true, index: 1)
         let changed = choices.resolution(for: plan)
         let keyAfter = choices.makePreviewKey(for: plan, edits: nil, resolution: changed)
@@ -355,8 +359,10 @@ struct PlanOverlapAndSubtaskRollupTests {
         permission.previewKey = permission.makePreviewKey(for: plan, edits: nil, resolution: overlap)
         await permission.startChecked(plan, store: store)?.value
 
-        let directBody = try #require(try JSONSerialization.jsonObject(with: #require(hub.sent("POST", startPath).first?.body)) as? [String: Any])
-        let permissionBody = try #require(try JSONSerialization.jsonObject(with: #require(hub.sent("POST", permissionPath).first?.body)) as? [String: Any])
+        let directData = try #require(hub.sent("POST", startPath).first?.body)
+        let directBody = try #require(try JSONSerialization.jsonObject(with: directData) as? [String: Any])
+        let permissionData = try #require(hub.sent("POST", permissionPath).first?.body)
+        let permissionBody = try #require(try JSONSerialization.jsonObject(with: permissionData) as? [String: Any])
         for (name, body) in [("direct", directBody), ("permission", permissionBody)] {
             #expect(body["skip_indices"] as? [Int] == [1], "\(name) skips the second suspected row")
             #expect(body["allow_overlap_indices"] as? [Int] == [0], "\(name) allows the first explicit override")

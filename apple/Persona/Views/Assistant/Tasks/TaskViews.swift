@@ -948,7 +948,7 @@ private struct PlanConfirmedOverlapRow: View {
     var coveredBy: PlanTaskCoveredBy?
     var open: (String?, URL?) -> Void
 
-    private var target: (id: String?, url: URL?) {
+    private var target: (todoID: String?, url: URL?) {
         let coveredID = coveredBy?.todoId.rawValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let coveredURL = coveredBy?.todoUrl?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return PlanOverlapNotice.parseTarget(
@@ -978,8 +978,8 @@ private struct PlanConfirmedOverlapRow: View {
                 .font(Theme.Font.label)
                 .foregroundStyle(.secondary)
             Spacer(minLength: 0)
-            if target.id != nil || target.url != nil {
-                Button(String(localized: "View original task [Plan Card]")) { open(target.id, target.url) }
+            if target.todoID != nil || target.url != nil {
+                Button(String(localized: "View original task [Plan Card]")) { open(target.todoID, target.url) }
                     .font(Theme.Font.labelStrong)
                     .foregroundStyle(Theme.accent)
                     .buttonStyle(.plain)
@@ -999,7 +999,7 @@ private struct PlanSuspectedOverlapRow: View {
     var open: (String?, URL?) -> Void
     var toggle: () -> Void
 
-    private var target: (id: String?, url: URL?) {
+    private var target: (todoID: String?, url: URL?) {
         PlanOverlapNotice.parseTarget(todoID: overlap.todoId?.rawValue, rawURL: overlap.todoUrl ?? "")
     }
 
@@ -1024,8 +1024,8 @@ private struct PlanSuspectedOverlapRow: View {
             }
             HStack(spacing: Theme.Space.m) {
                 Spacer(minLength: 0)
-                if target.id != nil || target.url != nil {
-                    Button(String(localized: "View original task [Plan Card]")) { open(target.id, target.url) }
+                if target.todoID != nil || target.url != nil {
+                    Button(String(localized: "View original task [Plan Card]")) { open(target.todoID, target.url) }
                         .font(Theme.Font.labelStrong)
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("plan.overlap.suspected.open.\(index)")
