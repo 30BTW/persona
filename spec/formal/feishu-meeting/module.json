@@ -13,7 +13,12 @@
     "SingleAuthoritativeFinalization",
     "SingleLeaseGenerationFence",
     "BoundedLiveness",
-    "NoEchoLoop"
+    "NoEchoLoop",
+    "MultiRoleFanoutIsolation",
+    "UnifiedEgressArbiter",
+    "SingleEgressSerialization",
+    "CrossRoleNoEchoLoop",
+    "TerminalEgressTruncation"
   ],
   "required_actions": [
     "SubActivity",
@@ -44,7 +49,20 @@
     "ReplayStale",
     "HumanAsk",
     "EchoMessage",
-    "EchoCard"
+    "EchoCard",
+    "BusInbound",
+    "BusRoleBlock",
+    "BusRoleAHandle",
+    "BusRoleBHandle",
+    "BusHandover",
+    "BusSubmitEgress",
+    "BusStaleEgress",
+    "BusArbiterSend",
+    "BusSendComplete",
+    "BusEchoReceipt",
+    "BusTerminalFinalize",
+    "BusFinalizeAgain",
+    "BusPostTerminalSubmit"
   ],
   "probes": [
     {
@@ -230,6 +248,138 @@
         "echoLoop": false,
         "lastEchoEvent": "echo_card"
       }
+    },
+    {
+      "name": "RosterUnknownResets",
+      "cfg": "cfg/probe_RosterUnknownResets.cfg",
+      "invariant": "ProbeRosterUnknownResets",
+      "target": {
+        "component": "liveness",
+        "livePhase": "active",
+        "rosterState": "unknown",
+        "emptyTicks": 0,
+        "emptyResets": 1,
+        "lastLiveEvent": "roster_unknown",
+        "liveEndedCount": 0
+      }
+    },
+    {
+      "name": "BusFanout",
+      "cfg": "cfg/probe_BusFanout.cfg",
+      "invariant": "ProbeBusFanout",
+      "target": {
+        "component": "bus",
+        "busInboundCount": 1,
+        "roleADelivered": 1,
+        "roleBDelivered": 1,
+        "roleABlocked": false,
+        "roleAHandled": 0,
+        "roleBHandled": 0,
+        "lastBusEvent": "inbound"
+      }
+    },
+    {
+      "name": "BusSlowRoleIsolated",
+      "cfg": "cfg/probe_BusSlowRoleIsolated.cfg",
+      "invariant": "ProbeBusSlowRoleIsolated",
+      "target": {
+        "component": "bus",
+        "busInboundCount": 1,
+        "roleADelivered": 1,
+        "roleBDelivered": 1,
+        "roleABlocked": true,
+        "roleAHandled": 0,
+        "roleBHandled": 1,
+        "lastBusEvent": "role_b_handled"
+      }
+    },
+    {
+      "name": "BusEgressSerialized",
+      "cfg": "cfg/probe_BusEgressSerialized.cfg",
+      "invariant": "ProbeBusEgressSerialized",
+      "target": {
+        "component": "bus",
+        "egressSent": 1,
+        "egressInFlight": 0,
+        "egressPendingA": 0,
+        "egressPendingB": 0,
+        "lastEgressEvent": "complete"
+      }
+    },
+    {
+      "name": "BusStaleEgressRejected",
+      "cfg": "cfg/probe_BusStaleEgressRejected.cfg",
+      "invariant": "ProbeBusStaleEgressRejected",
+      "target": {
+        "component": "bus",
+        "busLeaseGen": 2,
+        "egressStaleRejected": 1,
+        "egressSent": 0,
+        "egressPendingA": 0,
+        "egressPendingB": 0,
+        "lastEgressEvent": "stale_rejected"
+      }
+    },
+    {
+      "name": "BusEchoSuppressed",
+      "cfg": "cfg/probe_BusEchoSuppressed.cfg",
+      "invariant": "ProbeBusEchoSuppressed",
+      "target": {
+        "component": "bus",
+        "egressSent": 1,
+        "egressInFlight": 0,
+        "egressEchoLoop": false,
+        "lastEgressEvent": "echo_receipt",
+        "busInboundCount": 1,
+        "roleADelivered": 1,
+        "roleBDelivered": 1,
+        "roleBHandled": 1
+      }
+    },
+    {
+      "name": "BusTerminalTruncation",
+      "cfg": "cfg/probe_BusTerminalTruncation.cfg",
+      "invariant": "ProbeBusTerminalTruncation",
+      "target": {
+        "component": "bus",
+        "busTerminal": true,
+        "egressPendingA": 0,
+        "egressPendingB": 0,
+        "egressCanceled": 2,
+        "egressSummarySent": 1,
+        "egressInFlight": 0,
+        "egressSent": 0,
+        "egressTerminalSent": 0,
+        "lastEgressEvent": "terminal_finalize"
+      }
+    },
+    {
+      "name": "BusPostTerminalRejected",
+      "cfg": "cfg/probe_BusPostTerminalRejected.cfg",
+      "invariant": "ProbeBusPostTerminalRejected",
+      "target": {
+        "component": "bus",
+        "busTerminal": true,
+        "egressSummarySent": 1,
+        "egressSent": 0,
+        "egressTerminalSent": 0,
+        "egressPendingA": 0,
+        "egressPendingB": 0,
+        "lastEgressEvent": "terminal_rejected"
+      }
+    },
+    {
+      "name": "BusFinalizeAgainOnce",
+      "cfg": "cfg/probe_BusFinalizeAgainOnce.cfg",
+      "invariant": "ProbeBusFinalizeAgainOnce",
+      "target": {
+        "component": "bus",
+        "busTerminal": true,
+        "egressSummarySent": 1,
+        "egressSent": 0,
+        "egressTerminalSent": 0,
+        "lastEgressEvent": "finalize_again"
+      }
     }
   ],
   "ablation": {
@@ -315,6 +465,54 @@
       "old": "  /\\ echoLoop' = FALSE \\* bot card receipts never trigger a loop",
       "new": "  /\\ echoLoop' = TRUE \\* bot card receipts never trigger a loop",
       "target": "NoEchoLoop"
+    },
+    {
+      "id": "M_bus_fanout_drop_role",
+      "old": "  /\\ roleBDelivered' = 1 \\* multi-role fanout delivers inbound event to every subscribed role",
+      "new": "  /\\ roleBDelivered' = 0 \\* multi-role fanout delivers inbound event to every subscribed role",
+      "target": "MultiRoleFanoutIsolation"
+    },
+    {
+      "id": "M_bus_serialization_guard",
+      "old": "  /\\ egressInFlight = 0 \\* single physical send serialization guard",
+      "new": "  /\\ TRUE \\* single physical send serialization guard",
+      "target": "SingleEgressSerialization"
+    },
+    {
+      "id": "M_bus_echo_loop",
+      "old": "  /\\ egressEchoLoop' = FALSE \\* cross-role echo receipts never trigger any logical role loop",
+      "new": "  /\\ egressEchoLoop' = TRUE \\* cross-role echo receipts never trigger any logical role loop",
+      "target": "CrossRoleNoEchoLoop"
+    },
+    {
+      "id": "M_bus_terminal_keeps_pending",
+      "old": "  /\\ egressPendingA' = 0 \\* terminal truncation cancels unsent role speech",
+      "new": "  /\\ egressPendingA' = egressPendingA \\* terminal truncation cancels unsent role speech",
+      "target": "TerminalEgressTruncation"
+    },
+    {
+      "id": "M_bus_summary_twice",
+      "old": "  /\\ egressSummarySent' = egressSummarySent \\* at most one summary on repeated finalization",
+      "new": "  /\\ egressSummarySent' = egressSummarySent + 1 \\* at most one summary on repeated finalization",
+      "target": "TerminalEgressTruncation"
+    },
+    {
+      "id": "M_bus_stale_egress_sent",
+      "old": "  /\\ lastEgressEvent' = \"stale_rejected\"",
+      "new": "  /\\ lastEgressEvent' = \"sent\"",
+      "target": "UnifiedEgressArbiter"
+    },
+    {
+      "id": "M_bus_post_terminal_send",
+      "old": "  /\\ egressSent' = egressSent \\* post-terminal role submissions are rejected without sending",
+      "new": "  /\\ egressSent' = egressSent + 1 \\* post-terminal role submissions are rejected without sending",
+      "target": "TerminalEgressTruncation"
+    },
+    {
+      "id": "M_roster_unknown_keeps_ticks",
+      "old": "  /\\ emptyTicks' = 0 \\* RosterUnknown resets emptyTicks",
+      "new": "  /\\ emptyTicks' = emptyTicks \\* RosterUnknown resets emptyTicks",
+      "target": "BoundedLiveness"
     }
   ],
   "traces": [
@@ -325,9 +523,15 @@
     "traces/liveness_empty_room_grace.jsonl",
     "traces/liveness_detach_recover.jsonl",
     "traces/liveness_replay_stale.jsonl",
-    "traces/echo_suppressed.jsonl"
+    "traces/echo_suppressed.jsonl",
+    "traces/bus_multi_role_fanout.jsonl",
+    "traces/bus_egress_fence_terminal.jsonl"
   ],
   "workers": 1,
   "timeout": 120,
-  "java_args": ["-XX:+UseParallelGC", "-XX:TieredStopAtLevel=1", "-Xmx512m"]
+  "java_args": [
+    "-XX:+UseParallelGC",
+    "-XX:TieredStopAtLevel=1",
+    "-Xmx512m"
+  ]
 }

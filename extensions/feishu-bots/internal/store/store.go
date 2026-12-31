@@ -40,6 +40,11 @@ const (
 	DefaultMeetingQACooldownSec = 10
 	MaxMeetingQACooldownSec     = 3600
 
+	MaxMeetingRoles            = 8
+	MaxMeetingRoleQueueSize    = 256
+	MaxMeetingRoleIntervalMs   = 60000
+	MaxMeetingEgressIntervalMs = 60000
+
 	RegStatusPending   = "pending"
 	RegStatusCompleted = "completed"
 	RegStatusExpired   = "expired"
@@ -102,7 +107,30 @@ type MeetingConfig struct {
 	Model         string   `json:"model,omitempty"`
 	Effort        string   `json:"effort,omitempty"`
 	AckReaction   string   `json:"ack_reaction,omitempty"`
+
+	// Multi-role meeting bus configuration. Empty Roles preserves the single
+	// physical-bot behavior exactly (zero configuration change).
+	Roles            []MeetingRoleConfig `json:"roles,omitempty"`
+	EgressIntervalMs int                 `json:"egress_interval_ms,omitempty"`
 }
+
+// MeetingRoleConfig declares one logical role agent sharing the single physical
+// placeholder bot in a meeting. Roles receive filtered inbound events through the
+// per-meeting event bus and publish outbound messages/cards/summaries only through
+// the unified egress arbiter (single physical bot, lease generation fenced).
+type MeetingRoleConfig struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name,omitempty"`
+	DisplayName     string   `json:"display_name,omitempty"`
+	SignaturePrefix string   `json:"signature_prefix,omitempty"`
+	EventTypes      []string `json:"event_types,omitempty"`
+	WakeKeywords    []string `json:"wake_keywords,omitempty"`
+	Priority        int      `json:"priority,omitempty"`
+	MinIntervalMs   int      `json:"min_interval_ms,omitempty"`
+	QueueSize       int      `json:"queue_size,omitempty"`
+}
+
+var meetingRoleIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // HasCalendarAuth reports whether any calendar user token or refresh token is stored.
 func (m MeetingConfig) HasCalendarAuth() bool {
@@ -139,6 +167,60 @@ func (m *MeetingConfig) Validate() error {
 	m.Launcher = strings.TrimSpace(m.Launcher)
 	m.Model = strings.TrimSpace(m.Model)
 	m.Effort = strings.ToLower(strings.TrimSpace(m.Effort))
+	if m.EgressIntervalMs < 0 || m.EgressIntervalMs > MaxMeetingEgressIntervalMs {
+		return fmt.Errorf("invalid meeting_egress_interval_ms %d: want 0..%d", m.EgressIntervalMs, MaxMeetingEgressIntervalMs)
+	}
+	if len(m.Roles) > MaxMeetingRoles {
+		return fmt.Errorf("meeting_roles exceeds %d roles", MaxMeetingRoles)
+	}
+	seenRoles := make(map[string]bool, len(m.Roles))
+	for i := range m.Roles {
+		role := &m.Roles[i]
+		role.ID = strings.ToLower(strings.TrimSpace(role.ID))
+		role.Name = strings.TrimSpace(role.Name)
+		role.DisplayName = strings.TrimSpace(role.DisplayName)
+		role.SignaturePrefix = strings.TrimSpace(role.SignaturePrefix)
+		role.EventTypes = cleanStringList(role.EventTypes)
+		role.WakeKeywords = cleanStringList(role.WakeKeywords)
+		if !meetingRoleIDRe.MatchString(role.ID) {
+			return fmt.Errorf("invalid meeting role id %q: want ^[a-z0-9][a-z0-9_-]{0,31}$", role.ID)
+		}
+		if seenRoles[role.ID] {
+			return fmt.Errorf("duplicate meeting role id %q", role.ID)
+		}
+		seenRoles[role.ID] = true
+		for _, field := range []struct {
+			name  string
+			value string
+			limit int
+		}{
+			{"name", role.Name, 64},
+			{"display_name", role.DisplayName, 64},
+			{"signature_prefix", role.SignaturePrefix, 64},
+		} {
+			if utf8.RuneCountInString(field.value) > field.limit || hasControlChar(field.value) {
+				return fmt.Errorf("invalid meeting role %s for %q", field.name, role.ID)
+			}
+		}
+		if role.Priority < 0 || role.Priority > 3 {
+			return fmt.Errorf("invalid meeting role priority %d for %q: want 0..3", role.Priority, role.ID)
+		}
+		if role.MinIntervalMs < 0 || role.MinIntervalMs > MaxMeetingRoleIntervalMs {
+			return fmt.Errorf("invalid meeting role min_interval_ms %d for %q: want 0..%d", role.MinIntervalMs, role.ID, MaxMeetingRoleIntervalMs)
+		}
+		if role.QueueSize < 0 || role.QueueSize > MaxMeetingRoleQueueSize {
+			return fmt.Errorf("invalid meeting role queue_size %d for %q: want 0..%d", role.QueueSize, role.ID, MaxMeetingRoleQueueSize)
+		}
+		for i, ev := range role.EventTypes {
+			normalized := strings.ToLower(strings.TrimSpace(ev))
+			switch normalized {
+			case "*", "caption", "transcript", "participant", "share", "message", "manual_control":
+			default:
+				return fmt.Errorf("invalid meeting role event type %q for %q", ev, role.ID)
+			}
+			role.EventTypes[i] = normalized
+		}
+	}
 
 	if m.QACooldownSec < 0 || m.QACooldownSec > MaxMeetingQACooldownSec {
 		return fmt.Errorf("invalid meeting_qa_cooldown_sec %d: want 0..%d", m.QACooldownSec, MaxMeetingQACooldownSec)

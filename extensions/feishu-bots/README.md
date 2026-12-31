@@ -36,6 +36,31 @@ Publish and manage multiple independent Feishu / Lark custom-app bots inside a s
      - Evaluates enabled bots with `meeting.auto_join: true` against title include/exclude keywords (`MatchesTitle`), enforces single-bot-per-meeting arbitration (stopping on Feishu `121007` conflicts), and deduplicates by bounded, restart-resilient `event_key` (recorded only after a successful join or when this extension already holds the meeting).
    - **Opt-In Wake-Triggered In-Meeting Q&A (`meeting_qa_enabled`, default `false`)**: Strictly never interrupts ordinary captions or unrelated chat. Triggers only when an in-meeting chat message explicitly `@`-mentions/addresses the bot or matches `meeting_wake_keywords` (falling back to bot name/app name when empty), or when a live caption explicitly matches `meeting_wake_keywords`. Enforces multi-layer self-echo suppression, push+poll deduplication, per-meeting cooldown (`meeting_qa_cooldown_sec`, default `10`s), and single in-flight turn serialization.
    - **Per-Meeting Isolated Read-Only Conversation**: Binds at most one dedicated non-main Persona conversation (`main: false`) per `meeting_id` (never shared across meetings and never entering the main chat), optionally configured via `meeting_space`, `meeting_launcher`, `meeting_model`, and `meeting_effort`. Sends a bounded rolling transcript window on the first question and only incremental transcript updates on follow-up questions, runs in Persona's read-only permission mode (`plan`) plus strict read-only system-prompt guardrails, and posts concise, plain-text, outbound-redacted replies back to the meeting chat via `BotMeetingMessage`.
+5. **One Physical Placeholder Bot + N Logical Role Agents (Meeting Event Bus & Unified Egress Arbiter)**:
+   - **Single Physical Lease, Multiple Logical Roles**: A Feishu meeting is still held by exactly one physical placeholder bot with one active lease and monotonic generation (avoiding Feishu's single-bot-per-meeting `121007` limit). Logical role agents (for example minutes, technical review, or action tracking) register on the same meeting through `RegisterRoleAgent(token, RoleSpec, MeetingRoleAgent)` and receive generation-fenced, non-terminal-filtered inbound events (captions, transcript, participant/share lifecycle, in-meeting messages, and manual controls) through the meeting event bus.
+   - **Isolation and Fanout**: Each role has its own bounded queue and worker goroutine with event-type and wake-keyword filtering. A slow, blocked, or failing role never blocks the physical meeting poll/leave loop or other roles; overflow drops are counted per role and in `MeetingBusStats(token)`.
+   - **Unified Egress Arbiter**: Every logical role message/card/summary is submitted through `SubmitEgress(EgressRequest)` and sent only by the physical placeholder bot's single egress arbiter. The arbiter enforces (a) current lease generation and terminal-state fencing (stale generations and finalized meetings fail closed with `ErrStaleEgressLease` / `ErrTerminalEgress`), (b) idempotency-key deduplication, per-role and global send throttling, priority ordering, and single-send serialization, (c) role signature prefixes and full-chain echo fingerprint registration for both signed and raw text so any physical-bot receipt never re-triggers any logical role (cross-role `NoEchoLoop`), and (d) single authoritative finalization: queued unsent role speech is canceled at meeting end and at most one summary is sent (a role summary sent before terminal owns that single slot).
+   - **Zero-Configuration Backward Compatibility**: `meeting.roles` is empty by default, so existing single-bot meeting behavior, greeting, wake-triggered Q&A, echo suppression, and summary delivery are unchanged. Roles can be declared in bot configuration (or attached at runtime) with:
+     ```json
+     {
+       "meeting": {
+         "egress_interval_ms": 250,
+         "roles": [
+           {
+             "id": "minutes",
+             "display_name": "Minutes",
+             "signature_prefix": "[Minutes] ",
+             "event_types": ["caption", "transcript", "message", "manual_control"],
+             "wake_keywords": ["minutes"],
+             "priority": 2,
+             "min_interval_ms": 1000,
+             "queue_size": 64
+           }
+         ]
+       }
+     }
+     ```
+     Supported event types are `caption`, `transcript`, `participant`, `share`, `message`, `manual_control`, and `*`. Manual controls injected with `PublishManualControl(token, action, detail)` are non-terminal and never end the meeting. A configured `egress_interval_ms` overrides the default 250 ms global egress interval; 0 or unset falls back to 250 ms. Idempotency keys are scoped per role and retained in a bounded registry (512 entries / 30 minute TTL), and job/terminal-lease registries are bounded the same way so long meetings cannot grow memory without limit.
 
 ## Open Platform Permissions
 

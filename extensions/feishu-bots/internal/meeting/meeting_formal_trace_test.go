@@ -201,6 +201,35 @@ func traceClient(bot store.BotConfig, tf *traceFeishu) *feishu.Client {
 	return feishu.NewClient(bot.AppID, bot.AppSecret, "feishu").WithBaseURL(tf.server.URL)
 }
 
+func busTraceState(over map[string]any) map[string]any {
+	state := map[string]any{
+		"component":           "bus",
+		"busLeaseGen":         1,
+		"busTerminal":         false,
+		"busInboundCount":     0,
+		"roleADelivered":      0,
+		"roleBDelivered":      0,
+		"roleABlocked":        false,
+		"roleAHandled":        0,
+		"roleBHandled":        0,
+		"egressPendingA":      0,
+		"egressPendingB":      0,
+		"egressInFlight":      0,
+		"egressSent":          0,
+		"egressStaleRejected": 0,
+		"egressSummarySent":   0,
+		"egressCanceled":      0,
+		"egressEchoLoop":      false,
+		"egressTerminalSent":  0,
+		"lastBusEvent":        "init",
+		"lastEgressEvent":     "init",
+	}
+	for k, v := range over {
+		state[k] = v
+	}
+	return state
+}
+
 func TestFeishuMeetingTraceExport(t *testing.T) {
 	t.Run("end_subactivity_immunity", func(t *testing.T) {
 		tf := newTraceFeishu(t, nil, nil)
@@ -756,6 +785,305 @@ func TestFeishuMeetingTraceExport(t *testing.T) {
 		}
 		mu.Unlock()
 		r.record([]string{"EchoMessage"}, echoTraceState(2, 2, false, "echo_message"))
+		r.write(t)
+	})
+
+	t.Run("bus_multi_role_fanout", func(t *testing.T) {
+		tf := newBusTestFeishu(t, false, 0)
+		st := newHardeningStore(t)
+		mgr := NewManager(st, nil, nil)
+		mgr.pollInterval = time.Hour
+		mgr.egressGlobalInterval = 0
+		bot := newHardeningBot("trace-bus-fanout")
+		client := tf.client(bot)
+		t.Cleanup(func() { mgr.StopBot(bot.ID) })
+		rec, err := mgr.JoinByNumber(context.Background(), bot, client, "310000009", "", "Trace Bus Fanout")
+		if err != nil {
+			t.Fatal(err)
+		}
+		token, ok := mgr.LeaseToken(bot.ID, rec.MeetingID)
+		if !ok {
+			t.Fatal("missing bus lease token")
+		}
+		r := newFeishuMeetingTraceRecorder("bus_multi_role_fanout", busTraceState(nil))
+
+		slowStart := make(chan struct{}, 1)
+		slowRelease := make(chan struct{})
+		slowDone := make(chan struct{})
+		if err := mgr.RegisterRoleAgent(token, RoleSpec{ID: "slow-role"}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error {
+			select {
+			case slowStart <- struct{}{}:
+			default:
+			}
+			<-slowRelease
+			close(slowDone)
+			return nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		var fastHandled atomic.Int32
+		if err := mgr.RegisterRoleAgent(token, RoleSpec{ID: "fast-role", DisplayName: "Fast"}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error {
+			fastHandled.Add(1)
+			return nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		mgr.OnMeetingActivity(bot.ID, "ou_bot", bot.Name, feishu.MeetingActivityEvent{
+			EventID: "trace_bus_inbound", MeetingID: rec.MeetingID, SpeakerName: "Alice", SpeakerOpenID: "ou_alice",
+			Text: "human caption line", Source: "push",
+		})
+		select {
+		case <-slowStart:
+		case <-time.After(2 * time.Second):
+			t.Fatal("slow role did not block on inbound event")
+		}
+		waitUntil(t, 2*time.Second, func() bool { return fastHandled.Load() == 1 })
+		r.record([]string{"BusInbound"}, busTraceState(map[string]any{
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1,
+			"lastBusEvent": "inbound",
+		}))
+		r.record([]string{"BusRoleBlock"}, busTraceState(map[string]any{
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1,
+			"roleABlocked": true, "lastBusEvent": "role_a_blocked",
+		}))
+		r.record([]string{"BusRoleBHandle"}, busTraceState(map[string]any{
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1,
+			"roleABlocked": true, "roleBHandled": 1, "lastBusEvent": "role_b_handled",
+		}))
+
+		job, err := mgr.SubmitEgress(EgressRequest{
+			Token: token, RoleID: "fast-role", Kind: EgressKindMessage, Text: "verdict",
+			IdempotencyKey: "trace-bus-fanout-1",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.record([]string{"BusSubmitEgress"}, busTraceState(map[string]any{
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1,
+			"roleABlocked": true, "roleBHandled": 1, "lastBusEvent": "role_b_handled",
+			"egressPendingB": 1, "lastEgressEvent": "queued",
+		}))
+		waitEgressState(t, mgr, job.JobID, "sent")
+		r.record([]string{"BusArbiterSend"}, busTraceState(map[string]any{
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1,
+			"roleABlocked": true, "roleBHandled": 1, "lastBusEvent": "role_b_handled",
+			"egressPendingA": 0, "egressPendingB": 0, "egressInFlight": 1,
+			"egressSent": 1, "lastEgressEvent": "sent",
+		}))
+		r.record([]string{"BusSendComplete"}, busTraceState(map[string]any{
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1,
+			"roleABlocked": true, "roleBHandled": 1, "lastBusEvent": "role_b_handled",
+			"egressSent": 1, "lastEgressEvent": "complete",
+		}))
+		// Physical bot echo receipt of the role-signed outbound must not trigger
+		// any logical role (cross-role NoEchoLoop).
+		mgr.OnMeetingActivity(bot.ID, "ou_bot", bot.Name, feishu.MeetingActivityEvent{
+			EventID: "trace_bus_echo", MeetingID: rec.MeetingID, SpeakerName: "Unknown",
+			IsChat: true, Text: "[Fast] verdict", Source: "push",
+		})
+		time.Sleep(30 * time.Millisecond)
+		if fastHandled.Load() != 1 {
+			t.Fatalf("role egress echo re-triggered fast role: handled=%d", fastHandled.Load())
+		}
+		stats, err := mgr.MeetingBusStats(token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rs := range stats.Roles {
+			if rs.Delivered != 1 {
+				t.Fatalf("echo increased role delivery: %+v", rs)
+			}
+		}
+		r.record([]string{"BusEchoReceipt"}, busTraceState(map[string]any{
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1,
+			"roleABlocked": true, "roleBHandled": 1, "lastBusEvent": "role_b_handled",
+			"egressSent": 1, "lastEgressEvent": "echo_receipt",
+		}))
+		close(slowRelease)
+		select {
+		case <-slowDone:
+		case <-time.After(2 * time.Second):
+			t.Fatal("slow role did not resume")
+		}
+		if got := tf.contents(); len(got) != 1 || got[0] != "[Fast] verdict" {
+			t.Fatalf("unexpected bus egress messages: %v", got)
+		}
+		r.write(t)
+	})
+
+	t.Run("bus_egress_fence_terminal", func(t *testing.T) {
+		tf := newBusTestFeishu(t, true, 0)
+		tf.blockSecond = true
+		fakeHub, hubStarts, _ := newCountingHub(t, func(int) string { return "Trace bus single summary." })
+		st := newHardeningStore(t)
+		ctx1, cancel1 := context.WithCancel(context.Background())
+		mgr1 := NewManager(st, nil, nil)
+		mgr1.SetShutdownContext(ctx1)
+		mgr1.pollInterval = time.Hour
+		bot := newHardeningBot("trace-bus-fence")
+		client := tf.client(bot)
+		t.Cleanup(func() { mgr1.StopBot(bot.ID) })
+		rec, err := mgr1.JoinByNumber(context.Background(), bot, client, "310000010", "", "Trace Bus Fence")
+		if err != nil {
+			t.Fatal(err)
+		}
+		token1, ok := mgr1.LeaseToken(bot.ID, rec.MeetingID)
+		if !ok {
+			t.Fatal("missing initial bus lease token")
+		}
+		r := newFeishuMeetingTraceRecorder("bus_egress_fence_terminal", busTraceState(nil))
+		cancel1()
+		waitUntil(t, 2*time.Second, func() bool {
+			mgr1.mu.Lock()
+			defer mgr1.mu.Unlock()
+			return len(mgr1.activeByBot) == 0
+		})
+		ctx2, cancel2 := context.WithCancel(context.Background())
+		defer cancel2()
+		mgr2 := NewManager(st, hub.New(fakeHub.URL, "hub-tok"), nil)
+		mgr2.SetShutdownContext(ctx2)
+		mgr2.pollInterval = time.Hour
+		mgr2.summaryPollEvery = 5 * time.Millisecond
+		mgr2.egressGlobalInterval = 0
+		t.Cleanup(func() { mgr2.StopBot(bot.ID) })
+		if resumed := mgr2.RecoverActiveMeetings(ctx2, []store.BotConfig{bot}, func(store.BotConfig) *feishu.Client { return client }); resumed != 1 {
+			t.Fatalf("recovery resumed=%d, want 1", resumed)
+		}
+		token2, ok := mgr2.LeaseToken(bot.ID, rec.MeetingID)
+		if !ok || token2.Generation <= token1.Generation {
+			t.Fatalf("handover token unexpected: old=%+v new=%+v ok=%v", token1, token2, ok)
+		}
+		r.record([]string{"BusHandover"}, busTraceState(map[string]any{
+			"busLeaseGen": 2, "lastBusEvent": "handover",
+		}))
+		if err := mgr2.RegisterRoleAgent(token2, RoleSpec{ID: "minutes", DisplayName: "Minutes"}, RoleFunc(func(ctx context.Context, ev MeetingBusEvent) error {
+			return nil
+		})); err != nil {
+			t.Fatal(err)
+		}
+		mgr2.OnMeetingActivity(bot.ID, "ou_bot", bot.Name, feishu.MeetingActivityEvent{
+			EventID: "trace_bus_human", MeetingID: rec.MeetingID, SpeakerName: "Alice", SpeakerOpenID: "ou_alice",
+			Text: "important decision", Source: "push",
+		})
+		if _, err := mgr2.SubmitEgress(EgressRequest{
+			Token: token1, RoleID: "minutes", Text: "stale generation", IdempotencyKey: "trace-stale",
+		}); !errors.Is(err, ErrStaleEgressLease) {
+			t.Fatalf("stale generation egress err=%v, want ErrStaleEgressLease", err)
+		}
+		r.record([]string{"BusStaleEgress"}, busTraceState(map[string]any{
+			"busLeaseGen": 2, "lastBusEvent": "handover",
+			"egressStaleRejected": 1, "lastEgressEvent": "stale_rejected",
+		}))
+		mgr2.OnMeetingActivity(bot.ID, "ou_bot", bot.Name, feishu.MeetingActivityEvent{
+			EventID: "trace_bus_inbound", MeetingID: rec.MeetingID, SpeakerName: "Alice", SpeakerOpenID: "ou_alice",
+			Text: "human caption line", Source: "push",
+		})
+		waitUntil(t, 2*time.Second, func() bool {
+			stats, err := mgr2.MeetingBusStats(token2)
+			if err != nil {
+				return false
+			}
+			for _, rs := range stats.Roles {
+				if rs.RoleID == "minutes" && rs.Handled >= 1 {
+					return true
+				}
+			}
+			return false
+		})
+		r.record([]string{"BusInbound"}, busTraceState(map[string]any{
+			"busLeaseGen": 2, "lastBusEvent": "inbound",
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1,
+			"egressStaleRejected": 1, "lastEgressEvent": "stale_rejected",
+		}))
+		r.record([]string{"BusRoleBHandle"}, busTraceState(map[string]any{
+			"busLeaseGen": 2, "lastBusEvent": "role_b_handled",
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1,
+			"roleBHandled":        1,
+			"egressStaleRejected": 1, "lastEgressEvent": "stale_rejected",
+		}))
+		first, err := mgr2.SubmitEgress(EgressRequest{
+			Token: token2, RoleID: "minutes", Text: "first", IdempotencyKey: "trace-first",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		tf.waitEntered(t)
+		r.record([]string{"BusSubmitEgress"}, busTraceState(map[string]any{
+			"busLeaseGen": 2, "lastBusEvent": "role_b_handled",
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1, "roleBHandled": 1,
+			"egressStaleRejected": 1, "egressPendingA": 1,
+			"lastEgressEvent": "queued",
+		}))
+		second, err := mgr2.SubmitEgress(EgressRequest{
+			Token: token2, RoleID: "minutes", Text: "pending", IdempotencyKey: "trace-pending",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.record([]string{"BusSubmitEgress"}, busTraceState(map[string]any{
+			"busLeaseGen": 2, "lastBusEvent": "role_b_handled",
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1, "roleBHandled": 1,
+			"egressStaleRejected": 1, "egressPendingA": 1, "egressPendingB": 1,
+			"lastEgressEvent": "queued",
+		}))
+		r.record([]string{"BusArbiterSend"}, busTraceState(map[string]any{
+			"busLeaseGen": 2, "lastBusEvent": "role_b_handled",
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1, "roleBHandled": 1,
+			"egressStaleRejected": 1, "egressPendingB": 1, "egressInFlight": 1,
+			"egressSent": 1, "lastEgressEvent": "sent",
+		}))
+		tf.releaseFirst()
+		waitEgressState(t, mgr2, first.JobID, "sent")
+		r.record([]string{"BusSendComplete"}, busTraceState(map[string]any{
+			"busLeaseGen": 2, "lastBusEvent": "role_b_handled",
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1, "roleBHandled": 1,
+			"egressStaleRejected": 1, "egressPendingB": 1, "egressSent": 1,
+			"lastEgressEvent": "complete",
+		}))
+		// Wait until the second (pending) role message is in flight so terminal
+		// finalization cancels it before it can be recorded as sent.
+		tf.waitEntered(t)
+		if err := mgr2.Leave(context.Background(), bot.ID, rec.MeetingID); err != nil {
+			t.Fatal(err)
+		}
+		waitBotSessionIdle(t, mgr2, bot.ID)
+		waitEgressState(t, mgr2, second.JobID, "canceled")
+		r.record([]string{"BusTerminalFinalize"}, busTraceState(map[string]any{
+			"busLeaseGen": 2, "busTerminal": true, "lastBusEvent": "role_b_handled",
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1, "roleBHandled": 1,
+			"egressStaleRejected": 1, "egressCanceled": 1,
+			"egressSummarySent": 1, "egressSent": 1, "egressTerminalSent": 1,
+			"lastEgressEvent": "terminal_finalize",
+		}))
+		r.record([]string{"BusFinalizeAgain"}, busTraceState(map[string]any{
+			"busLeaseGen": 2, "busTerminal": true, "lastBusEvent": "role_b_handled",
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1, "roleBHandled": 1,
+			"egressStaleRejected": 1, "egressCanceled": 1,
+			"egressSummarySent": 1, "egressSent": 1, "egressTerminalSent": 1,
+			"lastEgressEvent": "finalize_again",
+		}))
+		if _, err := mgr2.SubmitEgress(EgressRequest{
+			Token: token2, RoleID: "minutes", Text: "after terminal", IdempotencyKey: "trace-late",
+		}); !errors.Is(err, ErrTerminalEgress) {
+			t.Fatalf("post-terminal egress err=%v, want ErrTerminalEgress", err)
+		}
+		r.record([]string{"BusPostTerminalSubmit"}, busTraceState(map[string]any{
+			"busLeaseGen": 2, "busTerminal": true, "lastBusEvent": "role_b_handled",
+			"busInboundCount": 1, "roleADelivered": 1, "roleBDelivered": 1, "roleBHandled": 1,
+			"egressStaleRejected": 1, "egressCanceled": 1,
+			"egressSummarySent": 1, "egressSent": 1, "egressTerminalSent": 1,
+			"lastEgressEvent": "terminal_rejected",
+		}))
+		if hubStarts.Load() != 1 {
+			t.Fatalf("single authoritative summary count=%d, want 1", hubStarts.Load())
+		}
+		if got := tf.contents(); len(got) != 1 || got[0] != "[Minutes] first" {
+			t.Fatalf("unexpected egress messages: %v", got)
+		}
+		final, _ := st.FindMeeting(bot.ID, rec.ID)
+		if final.Status != "ended" || final.Summary != "Trace bus single summary." {
+			t.Fatalf("unexpected final: %+v", final)
+		}
 		r.write(t)
 	})
 }

@@ -40,12 +40,25 @@ signals or stale generations:
   clearing or another reply, preserving a clean boundary for the future
   1 physical Bot x N logical Agent meeting bus.
 
-The model selects one of four disjoint components (`end`, `lease`, `liveness`,
-`echo`) in `Init` so the bounded state space is the sum of the component
-machines (241 distinct states in the full graph). `Strict = TRUE` models the
+The model selects one of five disjoint components (`end`, `lease`, `liveness`,
+`echo`, `bus`) in `Init` so the bounded state space is the sum of the component
+machines (1,305 distinct states in the full graph). `Strict = TRUE` models the
 current Go guards; `Strict = FALSE` is the Gate 3 ablation where a push end
 finalizes directly without an authoritative poll and is rejected by TLC through
 `AllSafe` (`SingleAuthoritativeFinalization`).
+
+- **Multi-role meeting event bus and unified egress arbiter** (`bus` component,
+  `extensions/feishu-bots/internal/meeting/agent_bus.go`): models one physical
+  placeholder bot lease generation with two logical roles, bounded fanout
+  delivery with a slow/blocked role while the fast role keeps handling,
+  per-role egress queueing and priority/serialization, stale-generation egress
+  rejection after handover, cross-role echo receipt suppression, and terminal
+  truncation where queued unsent role speech is canceled, a single authoritative
+  summary is sent, and post-terminal submissions are rejected.
+- **RosterUnknown empty-room reset** (`emptyResets` in the `liveness` component):
+  explicitly proves `RosterUnknown` resets `emptyTicks`, matching the Go
+  `watchLoop` fix that clears `emptySince` on roster probe errors or
+  `known == false`.
 
 ## Invariants
 
@@ -67,20 +80,35 @@ finalizes directly without an authoritative poll and is rejected by TLC through
   finalization counts stay at most one; stale replay never ends the meeting.
 - `NoEchoLoop`: bot message/card receipts never set the echo-loop flag and
   outbound/trigger counts stay bounded and equal after receipts.
+- `MultiRoleFanoutIsolation`: both logical roles receive every published inbound
+  event equally; a blocked slow role never prevents delivery or handling by the
+  fast role.
+- `UnifiedEgressArbiter`: egress queue bounds hold, sent/stale/terminal event
+  markers agree with their counters, and stale-generation submissions are
+  rejected.
+- `SingleEgressSerialization`: at most one physical egress send is in flight at
+  a time.
+- `CrossRoleNoEchoLoop`: physical-bot echo receipts of role-signed or raw role
+  text never arm the cross-role echo loop.
+- `TerminalEgressTruncation`: terminal finalization cancels pending role speech,
+  drains in-flight sends, fixes the sent snapshot, allows at most one summary,
+  and rejects post-terminal submissions without sending.
 
-`AllSafe` is the conjunction of `TypeOK` and the five invariants.
+`AllSafe` is the conjunction of `TypeOK` and the ten invariants above.
 
 ## Files
 
 - `FeishuMeetingU1.tla`: the bounded TLA+ specification.
-- `module.json`: harness descriptor (base configs, 12 exact BFS-minimal
-  reachability probes, Gate 3 ablation, 13 single-line directed mutants,
+- `module.json`: harness descriptor (base configs, 21 exact BFS-minimal
+  reachability probes, Gate 3 ablation, 21 single-line directed mutants,
   trace list).
 - `cfg/`: base configs (`normal`, `fault`, `deadlock`, `graph`, `ablate`) and
   one `probe_*.cfg` per reachability probe.
-- `traces/`: 8 real Go JSONL trace files (45 checkpoints) exported by
+- `traces/`: 10 real Go JSONL trace files (65 checkpoints) exported by
   `TestFeishuMeetingTraceExport` in
-  `extensions/feishu-bots/internal/meeting/meeting_formal_trace_test.go`.
+  `extensions/feishu-bots/internal/meeting/meeting_formal_trace_test.go`,
+  including `bus_multi_role_fanout.jsonl` and
+  `bus_egress_fence_terminal.jsonl` for the multi-role bus and egress arbiter.
 - `scripts/ci/verify_formal_feishu_meeting.sh`: local opt-in lane running the
   shared L1 harness Gates 1-4, committed trace refinement with tamper self-test,
   fresh Go trace regeneration and byte-for-byte diff, the race-enabled Go
