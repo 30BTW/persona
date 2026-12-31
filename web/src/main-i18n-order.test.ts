@@ -76,6 +76,12 @@ function staticClosure(entryFile: string): Set<string> {
   return seen;
 }
 
+it("keeps the link picker's startup state independent of the early document helpers", () => {
+  // ChatView needs to close the picker synchronously even when its lazy overlay fails.
+  const state = staticClosure(resolve(SRC_DIR, "lib/link-routing-picker-state.ts"));
+  expect(state.has(resolve(SRC_DIR, "lib/link-more.ts"))).toBe(false);
+});
+
 // Main chat defers rest until it shows messages. Its first cache read waits for every import in loadReconcile (#51004).
 it("lets every lazy dependency of loadReconcile run on the early catalog", () => {
   const file = resolve(SRC_DIR, "views/chat/useTranscript.ts");

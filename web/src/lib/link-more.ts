@@ -16,6 +16,7 @@ import {
 } from "./links";
 import { defaultManager, otherManager, sameManager } from "./manager-choice";
 import type { LinkRoutingContext } from "./link-routing-engine";
+import { canShowLinkRoutingPicker } from "./link-routing-picker-state";
 import type { PortLink } from "./port-links";
 import { getState, rowHints, type State } from "./store";
 import type { Session } from "./types";
@@ -514,18 +515,6 @@ export function startPendingConversationActivation(
 }
 
 /**
- * Synchronous mirror of the governed link-routing host visibility, published by the lazy overlay state. Markdown's
- * context-menu gate reads this from the first-screen chunk instead of importing the lazy host registry itself.
- */
-let linkRoutingPickerVisible = false;
-export function setLinkRoutingPickerVisible(visible: boolean): void {
-  linkRoutingPickerVisible = visible;
-}
-export function isLinkRoutingPickerVisible(): boolean {
-  return linkRoutingPickerVisible;
-}
-
-/**
  * Click handler for an <a> that stays in the app when opensInApp(url) is true, without hijacking ⌘-click, middle-click
  * or shift-click on resolved links (which still open in a new tab using the href above). Unmatched conversation://
  * links wait for startup hydration and/or exact lookup before falling back to Persona so paged-out Agents open on
@@ -536,11 +525,8 @@ export function clickLink(e: React.MouseEvent, url: string | undefined, title?: 
   if (e.altKey) {
     if (routingContext && linkRoute(url).kind === "web") {
       e.preventDefault();
-      // The mirror is the synchronous value of canShowLinkRoutingPicker() (it is updated by every host projection
-      // emit), so a visible picker needs no placeholder at all; only the hidden-host fallback opens one to preserve
-      // activation across the async config/import read.
-      const pickerVisible = isLinkRoutingPickerVisible();
-      const popup = pickerVisible ? null : openGesturePopup();
+      // Only the local fallback needs a placeholder to preserve activation across the async import.
+      const popup = canShowLinkRoutingPicker() ? null : openGesturePopup();
       void import("./link-routing-interaction").then((interaction) => interaction.openLinkRoutingPicker({
         url,
         title,

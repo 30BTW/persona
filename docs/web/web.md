@@ -2753,6 +2753,9 @@ CLAUDE.md requires links to open inside the App; on the web the browser itself i
   A selected Feishu passage carries its document identity and the reader's revision when available. If the gateway does not provide a revision, the browser can identify the snapshot by its SHA-256, not by a Feishu version number.
   `block_id` is included only when both ends of the selection are in the same valid block. Across blocks, or in a Markdown export without block IDs, it is omitted. This is private context; it never posts a Feishu comment.
   Code is in `src/lib/links.ts`, `src/views/link/`, `src/views/shell/chat/Composer.tsx` (capsule and assembly).
+- **Link picker startup** (#51079). The chat shell needs the close handler in `src/lib/link-routing-picker-state.ts` at startup.
+  Markdown and Option-click read visibility directly from that state during the gesture. This keeps `src/lib/link-more.ts`
+  and its document editing text with early Markdown while preserving the browser's user activation for local opens.
 
 ### Linked hubs (several hubs)
 

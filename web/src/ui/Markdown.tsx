@@ -5,8 +5,9 @@ import remarkCjkFriendly from "remark-cjk-friendly/parseOnly";
 import remarkMath from "remark-math";
 import type { Pluggable, PluggableList } from "unified";
 import { linkRoute, openLink, type LinkRoute } from "../lib/links";
-import { activatePendingLink, auxClickLink, clickLink, isLinkRoutingPickerVisible, linkHref, parseConversationScheme, prefetchLink, resolveConversationMatch } from "../lib/link-more";
+import { activatePendingLink, auxClickLink, clickLink, linkHref, parseConversationScheme, prefetchLink, resolveConversationMatch } from "../lib/link-more";
 import type { LinkRoutingContext } from "../lib/link-routing-engine";
+import { canShowLinkRoutingPicker } from "../lib/link-routing-picker-state";
 import { useResolvedLink } from "../lib/use-link";
 import { isMachineRef, isWindowsDrivePath, resolveRef, windowsFilePath } from "../lib/machine-refs";
 import { linkLine } from "../lib/file-links";
@@ -391,7 +392,7 @@ function InlineLink({ href, hover, glyph, manager, children, draft, routingConte
       onContextMenu={routingAvailable ? (e) => {
         if (e.shiftKey) return;
         // When the governed host is hidden or unmounted, do not claim the event: the browser's native menu stays.
-        if (!isLinkRoutingPickerVisible()) return;
+        if (!canShowLinkRoutingPicker()) return;
         e.preventDefault();
         e.stopPropagation();
         void import("../lib/link-routing-interaction").then((interaction) =>

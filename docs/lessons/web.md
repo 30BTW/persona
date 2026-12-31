@@ -409,6 +409,10 @@ New files need the named text tokens, not hard-coded pixel sizes with a zero fon
 
 ## Narrow startup locale entries against the built cold chunks
 
+When the build asks for new startup keys, check which import brought in their reader first. In #51079 the chat
+shell needed the link picker's close handler. Publishing a copy of picker visibility into `link-more.ts` made the
+shell load document editing too. Moving three strings into startup still left the first screen over budget.
+
 A source import walk is not enough: Rollup can retain a different set of exports. Check the built cold application
 chunks (not the generated catalog chunks) with the same key-literal scan as `startupGaps`, and keep every dynamic prefix
 they name. Startup entries are prefixes, so `sidepanel.back` also keeps `background`; leaving out `lib-workflows.agent`

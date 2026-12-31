@@ -1,7 +1,6 @@
 // Imperative open-request state and single-active-host claim for the governed link-routing overlay.
 // No React or DOM here: the shell mounts LinkRoutingPickerHost in business hosts; click paths publish requests.
-// The first-screen Markdown gate reads the visibility mirror in link-more to keep this registry off the startup chunk.
-import { setLinkRoutingPickerVisible } from "./link-more";
+// ChatView imports closeLinkRoutingRequest at startup. Keep the click and document helpers in link-more downstream.
 import type { LinkRoutingContext } from "./link-routing-engine";
 
 export interface LinkRoutingRequest {
@@ -30,7 +29,6 @@ export interface LinkRoutingHostProjection {
 
 function emit(): void {
   hostVersion += 1;
-  setLinkRoutingPickerVisible(getActiveLinkRoutingProjection()?.chooseMachine === true);
   listeners.forEach((listener) => listener());
 }
 

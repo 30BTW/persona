@@ -2,7 +2,6 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLinkRoutingPickerVisible } from "../lib/link-more";
 
 const apiMock = vi.hoisted(() => vi.fn());
 const openRemote = vi.hoisted(() => vi.fn());
@@ -69,7 +68,6 @@ describe("Markdown link routing gestures", () => {
     requestOpen.mockReset();
     canShowPicker.mockReset();
     canShowPicker.mockReturnValue(true);
-    setLinkRoutingPickerVisible(true);
     popupClose.mockReset();
     popupLocation.href = "";
     windowOpenSpy = vi.spyOn(window, "open").mockImplementation((() => {
@@ -152,7 +150,6 @@ describe("Markdown link routing gestures", () => {
 
   it("reuses the placeholder for Option-click when no governed host is visible", async () => {
     canShowPicker.mockReturnValue(false);
-    setLinkRoutingPickerVisible(false);
     const link = await draw();
     const event = new MouseEvent("click", { altKey: true, bubbles: true, cancelable: true });
     expect(link.dispatchEvent(event)).toBe(false);
@@ -201,7 +198,6 @@ describe("Markdown link routing gestures", () => {
 
   it("keeps the native context menu when no governed host is visible", async () => {
     canShowPicker.mockReturnValue(false);
-    setLinkRoutingPickerVisible(false);
     const link = await draw();
     const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 20 });
     link.dispatchEvent(event);

@@ -80,6 +80,16 @@ describe("startupMatcher", () => {
     expect(startupMatcher([])("common.ok")).toBe(false);
   });
 
+  it("keeps document labels in startup and loads editing text with early Markdown", () => {
+    const first = startupMatcher(startup);
+    const withMarkdown = startupMatcher(early);
+    expect(first("lib-links.doc")).toBe(true);
+    for (const key of ["lib-links.edit_plain", "lib-links.edit_with_ask", "lib-links.whole_document"]) {
+      expect(first(key), key).toBe(false);
+      expect(withMarkdown(key), key).toBe(true);
+    }
+  });
+
   it("keeps retry available at startup and loads deferred controls' words with their readers", () => {
     const configured = startupMatcher(startup);
     expect(configured("chat-chatview.retry")).toBe(true);
