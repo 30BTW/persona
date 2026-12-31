@@ -4,7 +4,9 @@ import { answeredLookup } from "./answered-lookup";
 import { assistantEntries, decisionLaterKey } from "./assistant-entries";
 import {
   computeConversationSubtaskStatuses,
+  conversationCanWaitTodos,
   createDirectionAgentWaitObserver,
+  deferredTodo,
   isSuppressedOwnerRequest,
   mergeLeaderCountsWithSubtasks,
   stabilizeSubtaskStatuses,
@@ -231,6 +233,72 @@ describe("computeConversationSubtaskStatuses", () => {
     }).get("dir-a");
     expect(a).toMatchObject({ needsYou: 2, deferred: 1 });
     expect(a?.deferredItems).toEqual([{ key: "task:t-core-decision", title: "Pick an option" }]);
+  });
+
+  it.each<{ kind: "question" | "tool"; card: Interaction["kind"]; owner_proposal?: boolean }>([
+    { kind: "question", card: "question" },
+    { kind: "tool", card: "permission", owner_proposal: true },
+  ])("excludes a viewless Core $kind need with a briefing-held decision from deferred rows and stale hub counts", ({ kind, card, owner_proposal }) => {
+    const agent = { machine_id: "box", session_id: "worker" };
+    const mixed = makeTodo({
+      id: `t-mixed-${kind}`, title: `Mixed ${kind}`, origin: "dir-a", direction_id: "dir-a", effective_direction_id: "dir-a",
+      phase: "needs_you", needs: { kind },
+      agents: [{ ...agent, linked_at: AT }],
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: AT, for_briefing: true } as Todo["ask"],
+    });
+    const interaction: Interaction = {
+      ...agent, id: `ask-${kind}`, created_at: AT, kind: card, ...(owner_proposal ? { owner_proposal } : {}),
+    };
+    expect.soft(deferredTodo(mixed, "dir-a"), "deferredTodo").toBe(false);
+    expect.soft(conversationCanWaitTodos({ conversation: "dir-a", main: "main", todos: [mixed] }), "Can wait").toEqual([]);
+    const tree: DirectionTree = {
+      directions: [{
+        id: "dir-a", name: "A", running: false,
+        counts: { working: 0, needs_you: 1, stuck: 0, review: 0, can_wait: 1 },
+        tasks: [],
+        deferred_tasks: [{ id: mixed.id, title: mixed.title }],
+      }],
+    };
+    const a = computeConversationSubtaskStatuses({
+      directionTree: tree,
+      todos: [mixed],
+      interactions: [interaction],
+      knownConversationIds: new Set(["dir-a"]),
+      mainId: "main",
+      now: Date.parse("2026-12-22T10:01:00Z"),
+    }).get("dir-a");
+    expect.soft(a, "status").toMatchObject({ phase: "needs_you", needsYou: 1, deferred: 0 });
+    expect.soft(a?.deferredItems, "deferred items").toEqual([]);
+  });
+
+  it.each<{ name: string; needs?: Todo["needs"] }>([
+    { name: "decision need", needs: { kind: "decision" } },
+    { name: "no immediate need" },
+  ])("keeps a viewless Core briefing-held decision deferred ($name)", ({ needs }) => {
+    const held = makeTodo({
+      id: "t-core-held", title: "Held Core decision", origin: "dir-a", direction_id: "dir-a", effective_direction_id: "dir-a",
+      phase: "needs_you", ...(needs ? { needs } : {}),
+      ask: { outcome: "decide", verdict: "Pick later", asked_at: AT, for_briefing: true } as Todo["ask"],
+    });
+    expect(deferredTodo(held, "dir-a")).toBe(true);
+    expect(conversationCanWaitTodos({ conversation: "dir-a", main: "main", todos: [held] })).toEqual([held]);
+    const tree: DirectionTree = {
+      directions: [{
+        id: "dir-a", name: "A", running: false,
+        counts: { working: 0, needs_you: 0, stuck: 0, review: 0, can_wait: 1 },
+        tasks: [],
+        deferred_tasks: [{ id: held.id, title: held.title }],
+      }],
+    };
+    const a = computeConversationSubtaskStatuses({
+      directionTree: tree,
+      todos: [held],
+      knownConversationIds: new Set(["dir-a"]),
+      mainId: "main",
+      now: Date.parse("2026-12-22T10:01:00Z"),
+    }).get("dir-a");
+    expect(a).toMatchObject({ phase: "idle", needsYou: 0, deferred: 1 });
+    expect(a?.deferredItems).toEqual([{ key: "task:t-core-held", title: "Held Core decision" }]);
   });
 
   it("reports a dispatched subtask entering startup immediately before any agent is working", () => {
