@@ -928,6 +928,9 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 		if p.ToSeq != nil {
 			last = max(last, *p.ToSeq)
 		}
+		if p.CommittedToSeq != nil && *p.CommittedToSeq < last {
+			last = max(0, *p.CommittedToSeq)
+		}
 		m.mu.Lock()
 		reset := (p.FromSeq != nil && *p.FromSeq == 0) || (p.History != "" && p.History != m.lastHistory[p.SessionID])
 		if reset || last > m.lastSeq[p.SessionID] {

@@ -88,11 +88,12 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 		}
 	case "session.items":
 		var p struct {
-			SessionID string       `json:"session_id"`
-			Items     []proto.Item `json:"items"`
-			ToSeq     *int         `json:"to_seq"`
-			FromSeq   *int         `json:"from_seq"`
-			History   string       `json:"history"`
+			SessionID      string       `json:"session_id"`
+			Items          []proto.Item `json:"items"`
+			ToSeq          *int         `json:"to_seq"`
+			FromSeq        *int         `json:"from_seq"`
+			History        string       `json:"history"`
+			CommittedToSeq *int         `json:"committed_to_seq"`
 		}
 		if json.Unmarshal(params, &p) != nil {
 			return
@@ -110,6 +111,9 @@ func (n *Node) runtimeEvent(h *runtimeConn, event string, params json.RawMessage
 		}
 		if p.ToSeq != nil {
 			last = max(last, *p.ToSeq)
+		}
+		if p.CommittedToSeq != nil && *p.CommittedToSeq < last {
+			last = max(0, *p.CommittedToSeq)
 		}
 		if !n.runtimes.acceptItems(n.hubWatches(), h, p.SessionID, pushGen, last, p.History, p.FromSeq != nil && *p.FromSeq == 0) {
 			return
