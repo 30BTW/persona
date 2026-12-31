@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/nwverse/persona/server/extensions/lark/botcodec"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -178,6 +179,20 @@ func (c *Client) tenantToken(ctx context.Context, fresh bool) (string, error) {
 // refused, answered something unusable or is over its rate): a call stops at it instead of retrying with backoff.
 type finalTokenError interface{ FinalToken() bool }
 
+// isPermanentTokenError reports permanent tenant-token credential/app-status codes (excluding refreshable
+// token codes 99991661, 99991663, 99991664). Apply only in the token-fetch error path.
+func isPermanentTokenError(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	switch apiErr.Code {
+	case 10003, 10014, 20001, 99991660, 99991665:
+		return true
+	}
+	return false
+}
+
 // fetchTenantToken performs HTTP outside the cache lock using the refreshing caller's context.
 func (c *Client) fetchTenantToken(ctx context.Context) (string, time.Time, error) {
 	if c.tokens != nil {
@@ -337,6 +352,9 @@ func (c *Client) callBodyAs(ctx context.Context, token func(context.Context, boo
 			var final finalTokenError
 			if errors.As(err, &final) && final.FinalToken() {
 				return err // asking the token source again in a moment cannot change its answer
+			}
+			if isPermanentTokenError(err) {
+				return err // permanent app credential or status failure; retrying cannot fix it
 			}
 			// Idempotent endpoint and unsent body: keep forcedFresh on failure so a forced fetch retries, never replays the stale token.
 			lastErr = err
@@ -516,14 +534,70 @@ func (c *Client) Reply(ctx context.Context, messageID, msgType, content, uuid st
 	return out.MessageID, err
 }
 
+const (
+	codeInvalidEmojiType = 231001 // Feishu IM reaction error: invalid emoji_type (case-sensitive, e.g. THUMBSUP)
+	maxEmojiTypeRunes    = 128
+)
+
 // React puts an emoji under a message (emoji_type: OK, DONE, OnIt…) and returns the reaction's id.
 func (c *Client) React(ctx context.Context, messageID, emoji string) (string, error) {
+	if strings.TrimSpace(emoji) == "" {
+		return "", &APIError{Op: "react", Code: codeInvalidEmojiType, Msg: "invalid emoji_type: empty (Feishu emoji_type values are required and case-sensitive, e.g. THUMBSUP)"}
+	}
 	var out struct {
 		ReactionID string `json:"reaction_id"`
 	}
 	err := c.call(ctx, "react", http.MethodPost, "/open-apis/im/v1/messages/"+url.PathEscape(messageID)+"/reactions",
 		map[string]any{"reaction_type": map[string]string{"emoji_type": emoji}}, &out)
-	return out.ReactionID, err
+	if err != nil {
+		return "", classifyReactionError(emoji, err)
+	}
+	return out.ReactionID, nil
+}
+
+// sanitizeEmojiType strips control/line-separator runes, trims outer whitespace, and caps length to maxEmojiTypeRunes valid UTF-8 runes.
+func sanitizeEmojiType(raw string) string {
+	var b strings.Builder
+	n, started := 0, false
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			continue
+		}
+		if !started {
+			if unicode.IsSpace(r) {
+				continue
+			}
+			started = true
+		}
+		if n >= maxEmojiTypeRunes {
+			break
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// classifyReactionError enriches Feishu 231001 errors with sanitized emoji and case-sensitivity guidance.
+func classifyReactionError(emoji string, err error) error {
+	var apiErr *APIError
+	if err == nil || !errors.As(err, &apiErr) || apiErr.Code != codeInvalidEmojiType {
+		return err
+	}
+	op := apiErr.Op
+	if op == "" {
+		op = "react"
+	}
+	msg := "invalid emoji_type: empty (Feishu emoji_type values are required and case-sensitive, e.g. THUMBSUP)"
+	if safe := sanitizeEmojiType(emoji); safe != "" {
+		msg = fmt.Sprintf("invalid emoji_type %q (Feishu emoji_type values are case-sensitive, e.g. THUMBSUP)", safe)
+	}
+	classified := &APIError{Op: op, Code: apiErr.Code, Msg: msg}
+	var httpErr *HTTPStatusError
+	if errors.As(err, &httpErr) {
+		return NewHTTPStatusError(op, httpErr.HTTPStatus(), classified)
+	}
+	return classified
 }
 
 // Unreact takes a reaction away.
