@@ -231,14 +231,15 @@ type BriefBoardRow struct {
 
 // BriefAsk is the briefing's read-only view of an acceptance ask for a to-do.
 type BriefAsk struct {
-	Links         []proto.TodoCardLink
-	Changed       string
-	Conclusion    bool
-	Outcome       string
-	Recommend     string
-	Verdict       string
-	RecommendText string
-	Decide        bool
+	Links          []proto.TodoCardLink
+	Changed        string
+	Conclusion     bool
+	Outcome        string
+	Recommend      string
+	Verdict        string
+	RecommendText  string
+	Decide         bool
+	RecommendInApp bool
 }
 
 // BriefDone is one task closed in the briefing window.

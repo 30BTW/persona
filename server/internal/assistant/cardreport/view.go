@@ -32,6 +32,23 @@ func NormalizeWithLegacy(legacy string, links []ViewLink) []ViewLink {
 	return view
 }
 
+// AppendDecisionLinks attaches todoBtn (unless the card already emitted the
+// same URL in its action row) followed by deduplicated evidence links.
+func AppendDecisionLinks(dst *botcard.Card, todoBtn botcard.Button, todoURL string, skipTodoBtn bool, legacy string, links []ViewLink, defaultLabel string, sameURL func(a, b string) bool, safeLink func(label, url string) botcard.Button) {
+	if !skipTodoBtn {
+		dst.AppendToLinks(todoBtn)
+	}
+	for _, link := range NormalizeWithLegacy(legacy, links) {
+		if !sameURL(link.URL, todoURL) {
+			label := link.Label
+			if len(links) == 0 {
+				label = defaultLabel
+			}
+			dst.AppendToLinks(safeLink(label, link.URL))
+		}
+	}
+}
+
 // visualEvidenceLinks is the link-bearing part of the former root visual evidence projection. The root's full
 // projection decides whether screenshots and metrics exist; links alone always produce a view when accepted.
 type visualEvidenceLinks struct {

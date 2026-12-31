@@ -121,9 +121,14 @@ func (runner *Runner) briefCardWithHeader(f *modapi.BriefSnapshot, label, answer
 	// To verify, each row with its Accept button.
 	var accept []briefBlock
 	for i, r := range first(f.Accept, RowsMax) {
-		md := runner.prompts.BoardRowMarkdown(f.Lang, i+1, r)
-		btnLabel := i18n.T(l, "assistant-reports.accept_pass")
 		a, asked := f.Asks[r.ID]
+		row := r
+		todoURL := deeplink.Web(f.Web, deeplink.Todo(r.ID))
+		if asked && a.RecommendText != "" && a.RecommendInApp && botcard.MarkdownLinkOK(todoURL) && row.Link == todoURL {
+			row.Link = ""
+		}
+		md := runner.prompts.BoardRowMarkdown(f.Lang, i+1, row)
+		btnLabel := i18n.T(l, "assistant-reports.accept_pass")
 		if asked && !a.Conclusion { // a conclusion's row says its verdict already (boardRows); verification work says it here (#1226)
 			md += "\n" + botcard.EscapeMarkdown(a.Verdict)
 		}
@@ -132,6 +137,15 @@ func (runner *Runner) briefCardWithHeader(f *modapi.BriefSnapshot, label, answer
 		}
 		if rec := a.RecommendText; asked && rec != "" {
 			md += "\n" + botcard.EscapeMarkdown(rec)
+			if a.RecommendInApp {
+				if botcard.MarkdownLinkOK(todoURL) {
+					accept = append(accept, briefBlock{md: md, plain: runner.prompts.BoardRowPlain(f.Lang, i+1, r), btn: botcard.PageBtn(i18n.T(l, "assistant-reports.decision_confirm_in_app_button"), todoURL), todo: r.ID})
+				} else {
+					md += "\n" + botcard.EscapeMarkdown(i18n.T(l, "assistant-reports.execution_confirm_in_app"))
+					accept = append(accept, briefBlock{md: md, plain: runner.prompts.BoardRowPlain(f.Lang, i+1, r)})
+				}
+				continue
+			}
 			btnLabel = i18n.T(l, "assistant-reports.verdict_take")
 		} else if asked && a.Decide {
 			// Nothing recommended: there is nothing for a button to take, the owner answers its card.

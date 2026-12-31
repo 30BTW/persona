@@ -486,6 +486,9 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 		return acceptResult{}, err
 	}
 	label = strings.TrimSpace(label)
+	if decisionformat.ConfirmInAppOnly(ctx) && decisionformat.ChoiceNeedsInAppConfirm(label, a.Recommend, a.Options) {
+		return acceptResult{}, decisionformat.ErrConfirmInApp
+	}
 	i := slices.IndexFunc(a.Options, func(o DecisionOption) bool { return o.Label == label })
 	asked = a.AskedAt.Format(timeKeyLayout)
 	t, _ := s.todoNow(id)

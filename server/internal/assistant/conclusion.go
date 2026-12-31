@@ -361,27 +361,22 @@ func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptan
 		detailSections = append(detailSections,
 			i18n.T(l, "assistant-reports.decision_detail_context_heading")+"\n"+botcard.EscapeMarkdown(bg))
 	}
-	if u := validWebURL(a.Link); u != "" {
+	todoBtn, todoURL := s.todoPageButton(ctx, t.ID)
+	var actions []botcard.Button
+	var inAppNote string
+	var usedAppURL bool
+	if a.AcceptedAt.IsZero() {
+		actions, inAppNote, usedAppURL = decisionformat.CardActionsWithAppLink(l, t.ID, a.Recommend, a.Options, ownerResponses, todoURL)
+	}
+	if u := validWebURL(a.Link); u != "" && (!usedAppURL || !outboundtext.SameWebURL(u, todoURL)) {
 		detailSections = append(detailSections,
 			i18n.T(l, "assistant-reports.verdict_link", i18n.Args{"link": "[" + botcard.EscapeMarkdown(clip(u, 80)) + "](" + u + ")"}))
 	}
 	appendLinksTo := func(dst *botcard.Card) {
-		todoBtn, todoURL := s.todoPageButton(ctx, t.ID)
-		dst.AppendToLinks(todoBtn)
-		for _, link := range cardreport.NormalizeWithLegacy(a.Link, a.Links) {
-			if !outboundtext.SameWebURL(link.URL, todoURL) {
-				label := link.Label
-				if len(a.Links) == 0 {
-					label = i18n.T(l, "assistant-reports.accept_open")
-				}
-				dst.AppendToLinks(safeLinkButton(label, link.URL))
-			}
-		}
+		cardreport.AppendDecisionLinks(dst, todoBtn, todoURL, usedAppURL, a.Link, a.Links, i18n.T(l, "assistant-reports.accept_open"), outboundtext.SameWebURL, safeLinkButton)
 	}
-
 	if !a.AcceptedAt.IsZero() {
-		noteText := decisionformat.ResolvedNote(l, acceptedNote(l, &a), a.AcceptedAt.In(loc), !a.WithdrawnAt.IsZero(), a.ByDefault,
-			a.Superseded || a.BySupervisor, a.AgentReply != nil && a.AgentReply.Handled)
+		noteText := decisionformat.ResolvedNote(l, acceptedNote(l, &a), a.AcceptedAt.In(loc), !a.WithdrawnAt.IsZero(), a.ByDefault, a.Superseded || a.BySupervisor, a.AgentReply != nil && a.AgentReply.Handled)
 		appendTail := func(dst *botcard.Card) {
 			dst.Note(noteText)
 			appendLinksTo(dst)
@@ -390,22 +385,15 @@ func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptan
 		appendTail(c)
 		return c
 	}
-
-	hint := "assistant-reports.verdict_decide_hint_none"
-	if a.Recommend != "" {
-		hint = "assistant-reports.verdict_decide_hint"
-	}
-	c.Buttons(decisionformat.CardActions(l, t.ID, a.Recommend, a.Options, ownerResponses)...)
-	c.Note(a.Story.Text(l))
-	if followUpNotice != "" {
-		c.Note(followUpNotice)
-	}
-	if deadlineLine != "" && !deadlineShownInMeta {
+	c.Buttons(actions...).Note(inAppNote).Note(a.Story.Text(l)).Note(followUpNotice)
+	if !deadlineShownInMeta {
 		c.Note(deadlineLine)
 	}
-	hintText := i18n.T(l, hint)
+	hintKey := decisionformat.DecisionHintKey(a.Recommend, a.Options)
 	appendTail := func(dst *botcard.Card) {
-		dst.Note(hintText)
+		if hintKey != "" {
+			dst.Note(i18n.T(l, hintKey))
+		}
 		appendLinksTo(dst)
 	}
 	appendBoundedDecisionPanel(c, l, detailsTitle, visual, detailSections, appendTail)

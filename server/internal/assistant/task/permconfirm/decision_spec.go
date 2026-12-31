@@ -143,8 +143,9 @@ func ValidateDecisionSpec(
 // records that grant, so such a recommendation is never taken by default: a default would record the choice without the
 // permission, the task would stop at the same place, and the card would be raised again.
 func GrantsByPress(options []assistantwire.TodoDecisionOption, recommend string) bool {
+	recommend = strings.TrimSpace(recommend)
 	return recommend != "" && slices.ContainsFunc(options, func(o assistantwire.TodoDecisionOption) bool {
-		return o.GrantsExecute && o.Label == recommend
+		return o.GrantsExecute && strings.TrimSpace(o.Label) == recommend
 	})
 }
 

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 
@@ -76,7 +75,7 @@ func batchRecommendEligible(t Todo, a *acceptance.Ask) bool {
 		return false
 	}
 	why := strings.TrimSpace(a.WhyOwner)
-	if acceptance.NeverDefault(why) || why == whyOnlyOwnerKnow || decisionPushLevel(why) == assistantwire.LevelP0 {
+	if acceptance.NeverDefault(why) || why == whyOnlyOwnerKnow || decisionPushLevel(why) == assistantwire.LevelP0 || grantsByPress(a.Options, rec) {
 		return false
 	}
 	if !a.Reversible || manualTerminalRecommendation(a, t.Agents) {
@@ -97,27 +96,7 @@ func batchIneligibleReasonKey(t Todo, a *acceptance.Ask) string {
 	if a == nil {
 		return "assistant-reports.batch_reason_manual"
 	}
-	why := strings.TrimSpace(a.WhyOwner)
-	switch {
-	case why == whyIrreversible:
-		return "assistant-reports.batch_reason_irreversible"
-	case why == whyVisible:
-		return "assistant-reports.batch_reason_visible"
-	case why == whyOnlyOwnerKnow, grantsByPress(a.Options, a.Recommend):
-		return "assistant-reports.batch_reason_owner_knows"
-	case why == whyAcceptance:
-		return "assistant-reports.batch_reason_acceptance"
-	case strings.TrimSpace(a.Recommend) == "":
-		return "assistant-reports.batch_reason_no_recommend"
-	case !a.Reversible:
-		return "assistant-reports.batch_reason_not_reversible"
-	case a.VisualEvidence.HasAny():
-		return "assistant-reports.batch_reason_visual_evidence"
-	case manualTerminalRecommendation(a, t.Agents):
-		return "assistant-reports.batch_reason_manual"
-	default:
-		return "assistant-reports.batch_reason_manual"
-	}
+	return decisionformat.BatchIneligibleReasonKey(a.WhyOwner, a.Recommend, a.Options, a.Reversible, a.VisualEvidence.HasAny(), manualTerminalRecommendation(a, t.Agents))
 }
 
 type batchDecisionEntry struct {
@@ -539,7 +518,7 @@ func buildIndividualReviewBlock(l i18n.Lang, items []batchDecisionEntry) rendere
 			"headline": botcard.EscapeMarkdown(shortHead),
 			"reason":   botcard.EscapeMarkdown(reason),
 		})
-		link := cmp.Or(item.evidenceLink, item.taskLink)
+		link, detailTaskLink, detailEvidenceLink := decisionformat.BatchItemLinks(item.reasonKey, item.taskLink, item.evidenceLink, i < inlineCount)
 		if botcard.MarkdownLinkOK(link) {
 			line += " · [" + botcard.EscapeMarkdown(i18n.T(l, "assistant-reports.accept_open")) + "](" + link + ")"
 		}
@@ -556,7 +535,9 @@ func buildIndividualReviewBlock(l i18n.Lang, items []batchDecisionEntry) rendere
 			fallbackText.Replace(shortTitle), fallbackText.Replace(shortHead), reason))
 
 		if i >= inlineCount || shortHead != item.headline || item.detail != "" || fullCostOfWaiting(&item.ask) != "" {
-			details = append(details, formatBatchItemDetail(l, item, false))
+			detailItem := item
+			detailItem.taskLink, detailItem.evidenceLink = detailTaskLink, detailEvidenceLink
+			details = append(details, formatBatchItemDetail(l, detailItem, false))
 		}
 	}
 
@@ -712,6 +693,9 @@ func (s *Service) batchDecisionAction(ctx context.Context, a *botcard.CardAction
 		} else if dismissed {
 			return acceptance.ErrRoundOver
 		}
+		if decisionformat.ChoiceNeedsInAppConfirm(item.Option, ask.Recommend, ask.Options) {
+			return decisionformat.ErrConfirmInApp
+		}
 		if !batchRecommendEligible(t, ask) {
 			return errBatchDecisionIneligible
 		}
@@ -731,38 +715,15 @@ func (s *Service) batchDecisionAction(ctx context.Context, a *botcard.CardAction
 }
 
 func batchDecisionOutcomeToast(l i18n.Lang, resp batchDecisionResponse) (kind, text string) {
-	switch {
-	case resp.Succeeded > 0 && resp.Failed == 0:
-		return "success", i18n.T(l, "assistant-reports.batch_result_all_ok", i18n.Args{"count": resp.Succeeded})
-	case resp.Succeeded > 0 && resp.Failed > 0:
-		return "warning", i18n.T(l, "assistant-reports.batch_result_partial", i18n.Args{"ok": resp.Succeeded, "failed": resp.Failed})
-	default:
-		allStale := len(resp.Results) > 0
-		for _, r := range resp.Results {
-			if r.Status != http.StatusConflict && r.Status != http.StatusNotFound {
-				allStale = false
-				break
-			}
-		}
-		if allStale {
-			return "info", i18n.T(l, "assistant-reports.batch_result_none_ok", i18n.Args{"failed": resp.Failed})
-		}
-		return "warning", i18n.T(l, "assistant-reports.batch_result_none_ok", i18n.Args{"failed": resp.Failed})
+	statuses, errs := make([]int, len(resp.Results)), make([]string, len(resp.Results))
+	for i, r := range resp.Results {
+		statuses[i], errs[i] = r.Status, r.Error
 	}
+	return decisionformat.BatchOutcomeToast(l, resp.Succeeded, resp.Failed, statuses, errs)
 }
 
 func batchDecisionResultReason(l i18n.Lang, r batchDecisionResult) string {
-	switch r.Status {
-	case http.StatusConflict, http.StatusNotFound:
-		return i18n.T(l, "assistant-reports.batch_item_stale")
-	case http.StatusForbidden:
-		return i18n.T(l, "assistant-reports.batch_item_ineligible")
-	default:
-		if s := clipWordSafe(oneLine(r.Error), 120); s != "" {
-			return s
-		}
-		return i18n.T(l, "http-status.unavailable")
-	}
+	return decisionformat.BatchResultReason(l, r.Status, oneLine(r.Error), clipWordSafe)
 }
 
 func (s *Service) renderBatchDecisionResultCard(ctx context.Context, l i18n.Lang, groupLabel string, items []batchDecisionItem, titles map[string]string, resp batchDecisionResponse) *botcard.Card {

@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/acceptlanding"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
+	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	todobook "github.com/nwverse/persona/server/internal/assistant/task/book"
@@ -53,17 +54,13 @@ func (s *Service) conclusionQuestion(ctx context.Context, ev *botcard.MessageEve
 		return false // acceptReply refuses the option; a question must repeat the displayed label verbatim
 	}
 	if !question {
+		if ask.IsDecision() {
+			if _, status := decisionformat.MatchExplicitOptionStatus(text, ask.Options); status != decisionformat.MatchNone || ask.Check != "" {
+				return false
+			}
+		}
 		if passWords.MatchString(text) && (!ask.IsDecision() || ask.Recommend != "") {
 			return false
-		}
-		if ask.IsDecision() {
-			if option := exactDecisionOption(text, ask.Options); option != "" {
-				content.Text = option
-				return false
-			}
-			if ask.Check != "" {
-				return false
-			}
 		}
 	}
 	if !ok {
@@ -134,8 +131,11 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.Localize(errFindingDropOwnerRequired, l))
 		return true
 	}
-	// "OK" to a decision with nothing recommended takes nothing: it is their answer, and goes on as one.
-	if passWords.MatchString(text) && !(ask.IsDecision() && ask.Recommend == "") {
+	explicitIdx, explicitStatus := -1, decisionformat.MatchNone
+	if ask.IsDecision() {
+		explicitIdx, explicitStatus = decisionformat.MatchExplicitOptionStatus(text, ask.Options)
+	}
+	if explicitStatus == decisionformat.MatchNone && passWords.MatchString(text) && !(ask.IsDecision() && ask.Recommend == "") {
 		// Approval on a pre-reopen card is answered but neither accepts nor reopens; a gone todo keeps old behavior.
 		if ok {
 			if a, asks := s.accept.Ask(id); asks && a.Stale(taskFacts(t)) { // CardTask read the asks
@@ -143,11 +143,11 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 				return true
 			}
 		}
-		// Free-text pass words ("ok"/"好的"/thumbs-up) do not inspect a button's
-		// outbound preview; fail closed and never mint a composite one-shot grant.
-		if result, err := s.acceptTry(ownerPassContext(s, approvaldurable.WithoutCompositeOneShot(ctx), id, ids[card], ""), id, ids[card]); errors.Is(err, acceptance.ErrStore) {
+		if result, err := s.acceptTry(ownerPassContext(s, decisionformat.WithConfirmInAppOnly(approvaldurable.WithoutCompositeOneShot(ctx)), id, ids[card], ""), id, ids[card]); errors.Is(err, acceptance.ErrStore) {
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
-		} else if errors.Is(err, errAcceptDeliveryHost) || errors.Is(err, errAcceptDeliveryQuery) {
+		} else if errors.Is(err, acceptance.ErrRoundOver) {
+			s.noteAlreadyHandled(ctx, messageID, l, id, ids...)
+		} else if errors.Is(err, decisionformat.ErrConfirmInApp) || errors.Is(err, errAcceptDeliveryHost) || errors.Is(err, errAcceptDeliveryQuery) {
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.Localize(err, l))
 		} else if note := inDoubtNote(l, err); note != "" { // it may be with the agent already: look before saying it again
 			s.chat().Note(ctx, larkhost.Target{}, messageID, note)
@@ -163,29 +163,38 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		}
 		return true
 	}
-	if ask.IsDecision() && ask.Check != "" {
-		if option := exactDecisionOption(text, ask.Options); option != "" {
-			// Chat-text option replies do not inspect a card's outbound preview; fail closed.
-			result, err := s.chooseOption(approvaldurable.WithoutCompositeOneShot(ctx), id, ask.AskedAt.UTC().Format(timeKeyLayout), option)
-			switch {
-			case errors.Is(err, acceptance.ErrStore):
-				s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
-			case err != nil:
-				s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.accept_not_taken", i18n.Args{"error": clip(oneLine(i18n.Localize(err, l)), 120)}))
-			case !result.taken:
-				s.noteAlreadyHandled(ctx, messageID, l, id, ids...)
-			default:
-				if option != ask.Recommend {
-					ask.Chosen, ask.OptionTaken = option, true
-				}
-				s.chat().Note(ctx, larkhost.Target{}, messageID, acceptlanding.MediaDropped(l, acceptedNote(l, &ask), media))
+	if ask.IsDecision() && ask.Check != "" && explicitStatus == decisionformat.MatchUnique {
+		explicitOpt := ask.Options[explicitIdx].Label
+		result, err := s.chooseOption(decisionformat.WithConfirmInAppOnly(approvaldurable.WithoutCompositeOneShot(ctx)), id, ask.AskedAt.UTC().Format(timeKeyLayout), explicitOpt)
+		switch {
+		case errors.Is(err, acceptance.ErrStore):
+			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
+		case errors.Is(err, decisionformat.ErrConfirmInApp):
+			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.Localize(err, l))
+		case errors.Is(err, acceptance.ErrRoundOver):
+			s.noteAlreadyHandled(ctx, messageID, l, id, ids...)
+		case err != nil:
+			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.accept_not_taken", i18n.Args{"error": clip(oneLine(i18n.Localize(err, l)), 120)}))
+		case !result.taken:
+			s.noteAlreadyHandled(ctx, messageID, l, id, ids...)
+		default:
+			if explicitOpt != ask.Recommend {
+				ask.Chosen, ask.OptionTaken = explicitOpt, true
 			}
+			s.chat().Note(ctx, larkhost.Target{}, messageID, acceptlanding.MediaDropped(l, acceptedNote(l, &ask), media))
+		}
+		return true
+	}
+	if ask.IsDecision() && (ask.OutsideID != "" || ask.Check != "") {
+		if explicitStatus == decisionformat.MatchAmbiguous {
+			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.verdict_decide_hint_none"))
 			return true
 		}
-	}
-	// The shared text path locks the task and records replies that need no Agent relay.
-	if ask.IsDecision() && (ask.OutsideID != "" || ask.Check != "") {
-		result, err := s.answerDecisionText(ctx, id, ask.AskedAt.UTC().Format(timeKeyLayout), text)
+		replyText := text
+		if ask.OutsideID != "" && explicitStatus == decisionformat.MatchUnique && !decisionformat.OptionNeedsInAppConfirm(ask.Options[explicitIdx]) {
+			replyText = ask.Options[explicitIdx].Label
+		}
+		result, err := s.answerDecisionText(ctx, id, ask.AskedAt.UTC().Format(timeKeyLayout), replyText)
 		switch {
 		case errors.Is(err, acceptance.ErrStore):
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
@@ -202,13 +211,23 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		return true
 	}
 	turn := s.accept.BeginTurn(id)
-	t, ok = s.todoNow(id)
+	t, ok, loadErr := s.todo(ctx, id)
+	if loadErr != nil {
+		turn.End()
+		s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
+		return true
+	}
 	if !ok {
 		turn.End()
 		s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.accept_gone"))
 		return true
 	}
-	current, present := s.accept.Ask(id)
+	current, readable, present := s.accept.Read(id)
+	if !readable {
+		turn.End()
+		s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
+		return true
+	}
 	if !present || !current.AskedAt.Equal(ask.AskedAt) || current.Stale(taskFacts(t)) ||
 		current.IsDecision() && (!current.AcceptedAt.IsZero() || current.Ended(taskFacts(t), "") || !current.RecheckAt.IsZero() || ownerDecisionReturned(t.Supervision)) {
 		turn.End()
@@ -222,8 +241,20 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		}
 		if err != nil {
 			turn.End()
-			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.Localize(err, l))
+			if errors.Is(err, acceptance.ErrRoundOver) {
+				s.noteAlreadyHandled(ctx, messageID, l, id, ids...)
+			} else {
+				s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.Localize(err, l))
+			}
 			return true
+		}
+		if matchedText, refuse, matched := decisionformat.ResolveCardReply(l, text, current.Options); matched {
+			if refuse != "" {
+				turn.End()
+				s.chat().Note(ctx, larkhost.Target{}, messageID, refuse)
+				return true
+			}
+			text = matchedText
 		}
 	}
 	if manualTerminalAnswer(&current, text, t.Agents) {
@@ -485,7 +516,7 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 	return result, err
 }
 func (s *Service) applyAcceptanceLocked(ctx context.Context, id, card string, askedAt time.Time, byDefault bool) (acceptResult, error) {
-	if !byDefault && !askedAt.IsZero() {
+	if !byDefault && !askedAt.IsZero() && !decisionformat.ConfirmInAppOnly(ctx) {
 		if result, found, err := s.replayDecisionAnswer(ctx, id, askedAt.Format(timeKeyLayout), ""); found {
 			return result, err
 		}
@@ -550,6 +581,9 @@ func (s *Service) applyAcceptanceLocked(ctx context.Context, id, card string, as
 	if a.IsDecision() {
 		if err := s.checkDecisionID(ctx, id, a); err != nil {
 			return acceptResult{}, err
+		}
+		if decisionformat.ConfirmInAppOnly(ctx) && grantsByPress(a.Options, a.Recommend) {
+			return acceptResult{}, decisionformat.ErrConfirmInApp
 		}
 	}
 	if manualTerminalRecommendation(&a, t.Agents) {

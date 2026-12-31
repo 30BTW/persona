@@ -105,7 +105,7 @@ func (p briefTaskPort) AskCopy(todoID, lang string) (modapi.BriefAsk, bool) {
 	return modapi.BriefAsk{
 		Links: append([]visualLink(nil), a.Links...), Changed: a.Changed, Conclusion: a.Conclusion,
 		Outcome: a.Outcome, Recommend: a.Recommend, Verdict: clip(oneLine(verdictText(l, &a, delivery)), decisionSummaryMaxRunes),
-		RecommendText: recommendText(l, &a), Decide: a.IsDecision(),
+		RecommendText: recommendText(l, &a), Decide: a.IsDecision(), RecommendInApp: grantsByPress(a.Options, a.Recommend),
 	}, true
 }
 
