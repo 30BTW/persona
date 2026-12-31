@@ -3,12 +3,15 @@
 import base64
 import binascii
 import datetime
+import functools
 import hashlib
 import json
+import os
 import pathlib
 import re
 import subprocess
 import tempfile
+import urllib.request
 
 import config_form
 
@@ -48,6 +51,12 @@ PACKAGE_MOST = 200 * 1024 * 1024
 # Signed catalogs are small; the bound keeps a hostile file from being read whole into memory.
 MAX_CATALOG_BYTES = 16 * 1024 * 1024
 RELEASE_MOST = 16
+HUB_PLATFORMS = ("darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64")
+# These packages require handover code absent from the released Hub (#50430).
+WITHDRAWN = {("knowledge-history", "2.0.0"), ("voice", "1.6.1")}
+# The signed predecessor already lost this release (#51114). Import only this exact
+# version, and only until the predecessor itself supplies the compatible package.
+RECOVER = {"health": ("0.1.17", "27bc2233487ce44b86fb8e48d4c2314ebf08225c")}
 RELEASE_FIELDS = ("manifest", "packages", "l10n")
 # A detached signature only carries algorithm, key id and the raw signature bytes.
 SIGNATURE_FIELDS = frozenset({"alg", "key_id", "sig"})
@@ -142,13 +151,12 @@ def resolve_release(owned, previous, tree_changed):
     # The manifest file itself is excluded from tree_changed by the caller: its content is compared
     # above and tags/icon/replaces are source-only metadata handled separately.
     content_changed = core_changed or bool(tree_changed)
-    forced_metadata = len(previous.get("releases", ())) > 1
-    if not content_changed and not metadata_changed(owned, previous) and not forced_metadata:
-        return None
     if content_changed:
         target_version = next_patch_version(published)
         return "patch", dict(source, version=target_version)
-    # Tags/icon/replaces (or release-history pruning) reuse the immutable archive at its published version.
+    if not metadata_changed(owned, previous):
+        return None
+    # Metadata changes reuse the immutable archive at its published version.
     return "metadata", dict(source, version=published)
 
 
@@ -176,12 +184,12 @@ def expected_catalog_inventory(inventory, prior, changed_ids):
     return sorted(result, key=lambda item: item["manifest"]["id"])
 
 
-def persona_floor(manifest):
-    """Read the effective Hub build floor in the Hub's >=N / <N range syntax."""
+def persona_bounds(manifest):
+    """Read the inclusive lower and exclusive upper Hub build bounds."""
     engines = manifest.get("engines", {})
     requirement = engines.get("persona", "") if isinstance(engines, dict) else None
     if requirement == "":
-        return 0
+        return 0, 1 << 63
     bounds = requirement.split() if isinstance(requirement, str) else []
     if not bounds:
         raise ValueError("engines.persona must use >=N and <N build bounds")
@@ -197,7 +205,11 @@ def persona_floor(manifest):
             ceiling = min(ceiling, number)
     if max(1, floor) >= ceiling:
         raise ValueError("engines.persona range allows no Hub builds")
-    return floor
+    return floor, ceiling
+
+
+def persona_floor(manifest):
+    return persona_bounds(manifest)[0]
 
 
 def raises_floor(manifest, previous):
@@ -321,6 +333,65 @@ def current_release(entry):
 
 def release_fields(entry):
     return {key: entry[key] for key in RELEASE_FIELDS if key in entry}
+
+
+def released_build():
+    build = os.environ.get("PERSONA_RELEASE_BUILD", "")
+    if not re.fullmatch(r"[1-9][0-9]{11}", build):
+        raise ValueError("publication requires PERSONA_RELEASE_BUILD from the latest stable release")
+    return int(build)
+
+
+def withdrawn(release):
+    m = release["manifest"]
+    return (m["id"], m["version"]) in WITHDRAWN
+
+
+def selected_package(releases, build, platform):
+    """The Hub prefers the newest compatible release with a package for its own platform."""
+    for release in releases:  # descending SemVer, top-level last
+        floor, ceiling = persona_bounds(release["manifest"])
+        if floor <= build < ceiling:
+            for package in release["packages"]:
+                if package_platform(package) in (platform, "any"):
+                    return release, package
+    return None, None
+
+
+@functools.cache
+def recover_release(extension_id, version, commit):
+    url = f"https://raw.githubusercontent.com/{DISTRIBUTION_REPOSITORY}/{commit}/persona-extensions.json"
+    with urllib.request.urlopen(url, timeout=30) as response:
+        data = response.read(MAX_CATALOG_BYTES + 1)
+    if len(data) > MAX_CATALOG_BYTES:
+        raise ValueError("recovery catalog exceeds the maximum supported size")
+    _, body = verified_data(data)
+    for entry in body["extensions"]:
+        if entry["manifest"]["id"] == extension_id:
+            for release in entry.get("releases", ()):
+                if release["manifest"]["version"] == version:
+                    return release
+    raise ValueError(f"{extension_id}: missing {version} in the pinned signed catalog")
+
+
+def retained_releases(current, previous):
+    """Keep only stable Hub winners beyond the newest and the immutable top-level release."""
+    m = current["manifest"]
+    old = previous.get("releases", ())
+    if not old:
+        return []
+    build = released_build()
+    candidates = [r for r in old if r["manifest"]["version"] != m["version"] and not withdrawn(r)]
+    recovery = RECOVER.get(m["id"])
+    if recovery and persona_floor(m) > build:
+        version, commit = recovery
+        if ((m["id"], version) not in WITHDRAWN and all(r["manifest"]["version"] != version for r in candidates)
+                and version_key(previous["manifest"]["version"]) < version_key(version) < version_key(m["version"])):
+            candidates.append(recover_release(m["id"], version, commit))
+            candidates.sort(key=lambda r: version_key(r["manifest"]["version"]), reverse=True)
+    # At most one extra release per Hub platform, plus current, fits within RELEASE_MOST.
+    winners = [selected_package([current, *candidates], build, p)[0] for p in HUB_PLATFORMS]
+    return [r for r in candidates if r in winners]
 
 
 def valid_icon_path(value):

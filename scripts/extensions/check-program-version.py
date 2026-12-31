@@ -4,21 +4,30 @@
 An automatic patch release changes only that manifest, through the build overlay of package.sh. A program with a
 version of its own then answers the handshake with the old one, and the hub refuses the package (#44029).
 
-Each program is built for this machine only, with the manifest overlaid the way package.sh does it and with an SDK whose
+In source mode each program is built for this machine only, with the manifest overlaid the way package.sh does it and with an SDK whose
 Serve prints the program's version and exits. No extension code past that point runs: no hub, settings or network.
 
 Usage: python3 -I scripts/extensions/check-program-version.py [<extension id>...]   (all of them without ids)
+       python3 -I scripts/extensions/check-program-version.py --published <payload> <plan> <platform>
+
+Published mode runs only on isolated runners without signing or publication credentials. It exercises the actual
+archive's initialize response, including a compatible release that was not built in this run.
 """
+import io
 import json
 import os
 import pathlib
+import select
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import catalog
 import manifest as manifests
+import oci
 
 ROOT = HERE.parent.parent
 SDK = ROOT / "sdk/go/ext/ext.go"
@@ -56,7 +65,65 @@ def reported(id, manifest, sdk, tmp):
     return answers
 
 
+def check_handshake(data, manifest, platform, build):
+    runtime = manifest.get("runtime") or {}
+    command = runtime.get("command")
+    if not command or runtime.get("rpc") == "none":
+        return  # No process handshake for declarative extensions or SDK-managed source bundles.
+    if isinstance(command, dict):
+        command = command[platform]
+    name, version = manifest["id"], manifest["version"]
+    with tempfile.TemporaryDirectory(prefix="pv-") as directory:
+        tmp = pathlib.Path(directory).resolve()
+        root = tmp / name
+        # Only archives already checked by the anonymous catalog job reach this runner.
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
+            archive.extractall(tmp, filter="data")
+        env = {"PATH": os.environ["PATH"], "HOME": str(tmp), "TMPDIR": str(tmp),
+               "PERSONA_EXTENSION_ID": name, "PERSONA_EXTENSION_DIR": str(root),
+               "PERSONA_EXTENSION_DATA": str(tmp), "PERSONA_EXTENSION_SOCKET": str(tmp / "s")}
+        info = {"id": name, "version": version, "dir": str(root), "data_dir": str(tmp)}
+        params = {"protocol": 1, "hub": {"build": build, "timezone": "UTC"}, "config": {},
+                  "extension": info, "plugin": info}
+        request = {"id": "version", "method": "initialize", "params": params}
+        with subprocess.Popen([root / command, *runtime.get("args", [])], cwd=root, env=env,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+            try:
+                proc.stdin.write(json.dumps(request).encode() + b"\n")
+                proc.stdin.flush()
+                if not select.select([proc.stdout], [], [], 30)[0]:
+                    raise ValueError(f"{name} {platform}: initialize timed out")
+                reply = catalog.loads(proc.stdout.readline())
+            finally:
+                proc.kill()
+        result = reply.get("result") or {}
+        if (reply.get("id") != "version" or result.get("protocol") != 1 or result.get("id") != name
+                or result.get("version") != version):
+            raise ValueError(f"{name} {platform}: expected {version}, initialize reported {result.get('version')!r}")
+        print(f"{name} {platform}: initialize reported {version}")
+
+
+def check_published(body, plan, platform):
+    build = catalog.released_build()
+    changed = {entry["manifest"]["id"] for entry in plan["entries"]}
+    for entry in body["extensions"]:
+        name = entry["manifest"]["id"]
+        release, package = catalog.selected_package([*entry.get("releases", ()), entry], build, platform)
+        if release is None or (name not in changed and release is catalog.current_release(entry)):
+            continue
+        manifest = release["manifest"]
+        oci.verify_package(oci.Registry(oci.repository(name)), name, manifest["version"], package,
+                           archive_validator=lambda data: check_handshake(data, manifest, platform, build))
+
+
 def main():
+    if sys.argv[1:2] == ["--published"]:
+        payload, plan, platform = sys.argv[2:]
+        if platform not in catalog.HUB_PLATFORMS:
+            raise ValueError("unsupported Hub platform")
+        check_published(catalog.loads(pathlib.Path(payload).read_bytes()),
+                        catalog.loads(pathlib.Path(plan).read_bytes()), platform)
+        return 0
     text = SDK.read_text(encoding="utf-8")
     if text.count(SERVE) != 1:
         raise SystemExit(f"{SDK.relative_to(ROOT)}: Serve is not where this check looks for it")

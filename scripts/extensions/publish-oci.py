@@ -552,18 +552,17 @@ def resolve_plan(body, mode, head_sha=None):
         try:
             resolved = catalog.resolve_release(owned, previous, tree_changed)
             if resolved is None:
-                # Unchanged: validate the effective published manifest against the signed baseline,
-                # keeping any automatic patch version not mirrored back into the tracked source file.
-                effective = (
-                    dict(owned["manifest"], version=catalog.current_release(previous)["manifest"]["version"])
-                    if previous is not None else owned["manifest"]
-                )
-                catalog.check_source_release(effective, previous)
-                continue
-            kind, target_manifest = resolved
+                current = catalog.current_release(previous)
+                kind, target_manifest = "metadata", current["manifest"]
+            else:
+                kind, target_manifest = resolved
             catalog.check_source_release(target_manifest, previous)
         except (ValueError, TypeError, KeyError, OSError) as error:
             failures.append({"id": extension_id, "stage": "validate", "error": str(error)})
+            continue
+        # Even unchanged source may need a recovery, withdrawal or pruning after a Hub release.
+        # Failure to verify the recovery catalog must stop publication, not defer the extension.
+        if resolved is None and previous.get("releases", [])[1:] == catalog.retained_releases(current, previous):
             continue
         entry = dict(copy.deepcopy(owned), manifest=target_manifest)
         if kind == "metadata":
@@ -912,7 +911,8 @@ def published_entry(current, previous):
         release = catalog.release_fields(entry)
         for key in release:
             del entry[key]
-        entry.update(copy.deepcopy(catalog.release_fields(previous)), releases=[release])
+        retained = catalog.retained_releases(release, previous)
+        entry.update(copy.deepcopy(catalog.release_fields(previous)), releases=[release, *retained])
     return entry
 
 
@@ -1187,6 +1187,8 @@ def main():
         parser.error("--output is required")
     if args.command != "audit" and args.command != "report" and not re.fullmatch(r"[0-9a-f]{40}", args.head_sha):
         parser.error("publication requires a full trusted checkout SHA")
+    if args.command in ("push", "catalog"):
+        catalog.released_build()
     if args.command == "audit":
         audit(args)
     elif args.command == "push":

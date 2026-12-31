@@ -14,6 +14,9 @@ import manifest as manifests
 
 class CatalogFixture:
     def setUp(self):
+        release = mock.patch.dict(os.environ, PERSONA_RELEASE_BUILD="202612300703")
+        release.start()
+        self.addCleanup(release.stop)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.directory = pathlib.Path(self.temp.name)

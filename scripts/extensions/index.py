@@ -296,6 +296,8 @@ def check_source(generation, base_ref, body, *, base_catalog=None, prior_payload
     for entry in entries:
         extension_id = entry["manifest"]["id"]
         previous = prior.get(extension_id)
+        if any(catalog.withdrawn(r) for r in [entry, *entry.get("releases", ())]):
+            raise ValueError(f"{extension_id}: withdrawn release cannot be published")
         if extension_id in deferred:
             if len(entry.get("releases", ())) != len(previous.get("releases", ())):
                 raise ValueError(f"{extension_id}: deferred extension must preserve its signed releases")
@@ -317,9 +319,12 @@ def check_source(generation, base_ref, body, *, base_catalog=None, prior_payload
             continue
         manifest = catalog.current_release(entry)["manifest"]
         expected_fallback = catalog.needs_fallback(manifest, previous)
-        if len(entry.get("releases", ())) != int(expected_fallback):
-            raise ValueError(f"{extension_id}: expected {'one' if expected_fallback else 'no'} alternate release")
+        if bool(entry.get("releases")) != expected_fallback:
+            raise ValueError(f"{extension_id}: unexpected alternate release layout")
         if expected_fallback:
+            retained = catalog.retained_releases(catalog.current_release(entry), previous)
+            if catalog.encode(entry["releases"][1:]) != catalog.encode(retained):
+                raise ValueError(f"{extension_id}: retained releases differ from signed compatibility packages")
             # The Hub uses property order to draw configuration forms.
             baseline = catalog.encode(catalog.release_fields(previous))
             if catalog.encode(catalog.release_fields(entry)) != baseline:

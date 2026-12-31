@@ -32,6 +32,89 @@ fake_oci = load("test_oci", "test-oci.py")
 SHA = "1" * 40
 
 
+class StableReleaseTests(CatalogFixture, unittest.TestCase):
+    def release(self, version, persona, name="demo"):
+        return {"manifest": dict(self.entry["manifest"], id=name, version=version, engines={"persona": persona}),
+                "packages": copy.deepcopy(self.entry["packages"])}
+
+    def plan(self, current, prior):
+        with mock.patch.object(publisher, "source_inventory", return_value=[catalog.entry_inventory(current)]):
+            return publisher.desired_entries({"extensions": [prior]}, "versions")
+
+    def test_retains_only_the_newest_compatible_winner_across_successive_publishes(self):
+        old = self.release("1.2.4", ">=202612250000")
+        expired = self.release("1.2.5", ">=202612250000 <202612300703")
+        previous = dict(self.release("1.0.0", ""), releases=[expired, old, self.release("1.2.3", ">=202612240000")])
+        previous["packages"][0]["url"] = "oci:example.invalid/demo"
+        for patch in (0, 1):
+            current = self.release(f"2.0.{patch}", ">=202612310000")
+            previous = publisher.published_entry(current, previous)
+            self.assertEqual(previous["releases"], [current, old])
+            catalog.validate_releases(previous, "demo")
+            self.assertEqual(self.plan(current, previous), [])
+        with mock.patch.dict(os.environ, PERSONA_RELEASE_BUILD="202612310000"):
+            self.assertEqual(self.plan(current, previous)[0]["packages"], current["packages"])
+            self.assertEqual(publisher.published_entry(current, previous)["releases"], [current])
+
+    def test_per_platform_winners_and_explicit_withdrawals(self):
+        current = self.release("3.0.0", ">=202612310000")
+        newest = self.release("2.1.0", ">=202612250000")
+        newest["packages"][0]["platforms"] = ["linux-arm64"]
+        older = self.release("2.0.0", ">=202612240000")
+        previous = dict(self.entry, releases=[newest, older])
+        self.assertEqual(catalog.retained_releases(current, previous), [newest, older])
+        for name, version in (("voice", "1.6.1"), ("knowledge-history", "2.0.0")):
+            old = self.release(version, ">=202612250000", name)
+            previous = dict(self.release("1.0.0", "", name), releases=[old])
+            entry = publisher.published_entry(self.release("3.0.0", ">=202612310000", name), previous)
+            self.assertEqual(len(entry["releases"]), 1)
+            self.assertTrue(catalog.withdrawn(old))
+
+    def test_metadata_only_recovery_uses_exact_signed_history_once(self):
+        base = self.release("0.1.1", ">=202612230238", "health")
+        old = self.release("0.1.17", ">=202612250045", "health")
+        current = self.release("0.1.24", ">=202612310000", "health")
+        base["packages"][0]["url"] = "oci:example.invalid/health"
+        prior = dict(base, releases=[current])
+        self.write_signed(dict(self.body, extensions=[dict(base, releases=[old])]))
+        self.addCleanup(catalog.recover_release.cache_clear)
+        with mock.patch("urllib.request.urlopen", return_value=io.BytesIO(self.catalog_path.read_bytes())) as get:
+            self.assertEqual(self.plan(current, prior)[0]["packages"], current["packages"])
+            restored = publisher.published_entry(current, prior)
+            self.assertEqual(restored["releases"], [current, old])
+            get.assert_called_once()
+        catalog.recover_release.cache_clear()
+        with mock.patch("urllib.request.urlopen", side_effect=AssertionError):
+            self.assertEqual(self.plan(current, restored), [])
+
+    def test_published_package_gate_checks_unchanged_fallback_and_changed_current(self):
+        checker = load("check_program_version", "check-program-version.py")
+        manifest = dict(self.entry["manifest"], runtime={"command": {"linux-amd64": "bin/demo"}})
+        newer = self.release("1.3.0", ">=202612310000")
+        for answer, fallback in (("1.2.3", True), ("1.2.2", True), ("1.2.2", False)):
+            script = (b"#!/bin/sh\nread request\necho '" + catalog.canonical_json({
+                "id": "version", "result": {"id": "demo", "protocol": 1, "version": answer}}).strip() + b"'\n")
+            data = archive(manifest, [("bin/demo", script, 0o755)])
+            server = fake_oci.FakeRegistry()
+            _, ref = server.preload(data)
+            package = publisher.package_descriptor("demo", ref, oci.digest(data)[7:], len(data), "any")
+            entry = dict(self.entry, manifest=manifest, packages=[package])
+            if fallback:
+                entry["releases"] = [newer]
+            plan = {"entries": [] if fallback else [entry]}
+            body = {"extensions": [entry]}
+            registry = server.client(credential=None, username=None)
+            with self.subTest(answer=answer, fallback=fallback), mock.patch.object(oci, "Registry", return_value=registry):
+                if answer == "1.2.3":
+                    checker.check_published(body, plan, "linux-amd64")
+                    server.blobs.clear()
+                    with self.assertRaises(oci.Missing):
+                        checker.check_published(body, plan, "linux-amd64")
+                else:
+                    with self.assertRaisesRegex(ValueError, "initialize reported '1.2.2'"):
+                        checker.check_published(body, plan, "linux-amd64")
+
+
 class ManagedSecretsCompatibilityTests(unittest.TestCase):
     def setUp(self):
         self.old = {"id": "demo", "version": "1.0.0", "engines": {"persona": ">=202612071708"},

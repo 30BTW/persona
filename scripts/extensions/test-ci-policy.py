@@ -135,10 +135,14 @@ class PublishPolicyTests(unittest.TestCase):
         self.assertIn("fetch-depth: 1", anonymous)
         self.assertIn("source_commit equals GITHUB_SHA", anonymous)
         self.assertIn("curl -fsSL https://raw.githubusercontent.com/nwverse/persona-extensions/main/", anonymous)
-        self.assertIn("--source-commit \"$GITHUB_SHA\"", anonymous)
-        self.assertIn("--base-catalog persona-extensions.json", anonymous)
-        self.assertIn("secrets.EXTENSION_MARKET_SIGNING_KEY", anonymous)
-        self.assertIn("name: signed-oci-catalog", anonymous)
+        sign = job(self.text, "sign")
+        self.assertIn("fetch-depth: 1", sign)
+        self.assertIn("*fetch-baselines", sign)
+        self.assertIn("curl -fsSL https://raw.githubusercontent.com/nwverse/persona-extensions/main/", sign)
+        self.assertIn("--source-commit \"$GITHUB_SHA\"", sign)
+        self.assertIn("--base-catalog persona-extensions.json", sign)
+        self.assertIn("secrets.EXTENSION_MARKET_SIGNING_KEY", sign)
+        self.assertIn("name: signed-oci-catalog", sign)
 
     def test_unchanged_catalog_skips_signing_and_mirroring(self):
         anonymous = job(self.text, "anonymous")
@@ -148,12 +152,29 @@ class PublishPolicyTests(unittest.TestCase):
         self.assertIn("cmp -s persona-extensions.json", anonymous)
         self.assertIn("if: steps.payload.outputs.path != ''", anonymous)
         self.assertIn("if: steps.payload.outputs.path == ''", anonymous)
-        sign = anonymous.split("Sign raw payload", 1)[1].split("uses: actions/upload-artifact", 1)[0]
-        self.assertIn("if: steps.payload.outputs.path != ''", sign)
+        programs = job(self.text, "programs")
+        self.assertIn("needs.anonymous.outputs.payload != ''", programs)
+        sign = job(self.text, "sign")
+        self.assertIn("needs.programs.result == 'success'", sign)
+
+    def test_published_handshakes_gate_the_exact_artifact_before_signing(self):
+        self.assertIn("releases/latest/download/cli-web-release.json", job(self.text, "gate"))
+        for name in ("packages", "anonymous", "programs", "sign"):
+            self.assertIn("PERSONA_RELEASE_BUILD: ${{ needs.gate.outputs.build }}", job(self.text, name))
+        programs = job(self.text, "programs")
+        for platform in ("darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64"):
+            self.assertIn("platform: " + platform, programs)
+        self.assertIn("check-program-version.py --published", programs)
+        self.assertIn("artifact-ids: ${{ needs.anonymous.outputs.payload }}", programs)
+        self.assertNotIn("secrets.", programs)
+        self.assertNotIn("EXTENSION_MARKET_SIGNING_KEY", job(self.text, "anonymous"))
+        sign = job(self.text, "sign")
+        self.assertIn("needs: [gate, anonymous, programs]", sign)
+        self.assertIn("*download-payload", sign)
+        self.assertIn("Sign raw payload", sign)
 
     def test_push_mirrors_automatically_and_ruleset_rejection_has_a_branch_fallback(self):
-        mirror = job(self.text, "anonymous").split("Mirror signed catalog", 1)[1]
-        self.assertIn("steps.payload.outputs.path != ''", mirror)
+        mirror = job(self.text, "sign").split("Mirror signed catalog", 1)[1]
         self.assertIn("github.event_name == 'push'", mirror)
         self.assertIn("inputs.mirror_to_distribution_repo == true", mirror)
         self.assertIn("secrets.EXTENSION_INDEX_DEPLOY_KEY", mirror)
@@ -168,7 +189,7 @@ class PublishPolicyTests(unittest.TestCase):
         self.assertIn('exit "$push_status"', mirror)
 
     def test_mirror_verifies_distribution_catalog_matches_signed_predecessor(self):
-        mirror = job(self.text, "anonymous").split("Mirror signed catalog", 1)[1]
+        mirror = job(self.text, "sign").split("Mirror signed catalog", 1)[1]
         self.assertIn('if [ ! -f "$RUNNER_TEMP/dist-repo/persona-extensions.json" ]', mirror)
         self.assertIn(
             'if ! cmp -s "$GITHUB_WORKSPACE/persona-extensions.json" '
@@ -204,7 +225,7 @@ class PublishPolicyTests(unittest.TestCase):
             "Fetch last published source commit and deferred baselines for plan recomputation",
             anonymous)
         self.assertIn('generation.get("deferred_extensions", {})', anonymous)
-        mirror = anonymous.split("Mirror signed catalog", 1)[1]
+        mirror = job(self.text, "sign").split("Mirror signed catalog", 1)[1]
         final_report = mirror.split("Fail after catalog sync if any extension was skipped", 1)[1]
         self.assertIn("publish-oci.py report --plan \"$PLAN_PATH\" --fail", final_report)
         self.assertIn("if: always()", final_report)

@@ -1,5 +1,9 @@
 # Lessons: extension settings lifecycle
 
+- A historical package can match its signed checksum and still report the wrong version
+  at initialization (#51114). Exercise the published package selected by the released Hub.
+  A source build with an overlaid manifest only tests the code being built today.
+
 - An extension can write data or create a managed key on its first run
   (#50017). Ask which saved copy to reconnect before committing the install.
   Exercise the first render and a real write. A later restore test alone

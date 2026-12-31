@@ -325,6 +325,23 @@ class GitContinuityRegressions(CatalogFixture, unittest.TestCase):
         self.sign_candidate()
         self.assertFalse(self.check())
 
+    def test_stable_winner_must_match_the_signed_predecessor_exactly(self):
+        self.compatibility_candidate()
+        (self.repo / "persona-extensions.json").write_bytes(self.catalog_path.read_bytes())
+        previous = self.entry["releases"][0]
+        current = dict(previous["manifest"], version="3.0.0", engines={"persona": ">=202612310000"})
+        self.source_path.write_bytes(catalog.encode(dict(current, tags=self.entry["tags"])))
+        self.pr_base = self.commit("Require a Hub newer than the stable release")
+        self.entry["releases"].insert(0, dict(previous, manifest=current))
+        self.sign_candidate()
+        self.assertTrue(self.check())
+        self.entry["releases"].pop()
+        self.sign_candidate()
+        self.assertFalse(self.check())
+        self.entry["releases"].append(dict(previous, packages=self.entry["packages"]))
+        self.sign_candidate()
+        self.assertFalse(self.check())
+
     def test_current_release_must_match_trusted_source(self):
         self.compatibility_candidate()
         self.entry["releases"][0]["manifest"]["description"] = "Not in the source tree"

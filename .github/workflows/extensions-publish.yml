@@ -52,6 +52,8 @@ concurrency:
 jobs:
   gate:
     name: Validate source identity and release inputs
+    outputs:
+      build: ${{ steps.stable.outputs.build }}
     runs-on: persona-linux-fast
     timeout-minutes: 5
     steps:
@@ -72,6 +74,12 @@ jobs:
             echo "Manual publication requires confirm_cutover=true." >&2
             exit 1
           fi
+      - name: Resolve the latest stable Hub once for planning, verification and signing
+        id: stable
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/nwverse/persona/releases/latest/download/cli-web-release.json |
+            jq -er 'select(.channel == "release" and (.build | type == "number")) | "build=\(.build)"' >> "$GITHUB_OUTPUT"
       - name: Check whether the checked-out commit is already the current main tip
         id: main-tip
         env:
@@ -121,6 +129,8 @@ jobs:
   packages:
     name: Build and push OCI packages
     needs: [gate]
+    env:
+      PERSONA_RELEASE_BUILD: ${{ needs.gate.outputs.build }}
     if: >-
       github.event_name == 'push' ||
       (github.event_name == 'workflow_dispatch' && inputs.phase == 'packages')
@@ -199,7 +209,11 @@ jobs:
           retention-days: 30
 
   anonymous:
-    name: Anonymous verification and isolated signing
+    name: Anonymous verification and payload generation
+    env:
+      PERSONA_RELEASE_BUILD: ${{ needs.gate.outputs.build }}
+    outputs:
+      payload: ${{ steps.upload.outputs.artifact-id }}
     needs: [gate, packages]
     if: >-
       !cancelled() &&
@@ -225,7 +239,8 @@ jobs:
         run: |
           curl -fsSL https://raw.githubusercontent.com/nwverse/persona-extensions/main/persona-extensions.json \
             -o persona-extensions.json
-      - name: Fetch last published source commit and deferred baselines for plan recomputation
+      - &fetch-baselines
+        name: Fetch last published source commit and deferred baselines for plan recomputation
         run: |
           set -euo pipefail
           # Partial publishes carry per-extension baseline commits older than generation.source_commit;
@@ -301,6 +316,7 @@ jobs:
              cmp -s persona-extensions.json "$RUNNER_TEMP/unsigned/catalog.json"; then
             echo "Catalog content is unchanged; signature and distribution sync are not needed."
           else
+            cp "$PLAN_PATH" "$RUNNER_TEMP/unsigned/plan.json"
             echo "path=$RUNNER_TEMP/unsigned/payload.json" >> "$GITHUB_OUTPUT"
           fi
       - name: Skip signing and mirroring for an unchanged catalog
@@ -308,16 +324,73 @@ jobs:
         run: |
           echo "catalog_update_required=${{ steps.payload.outputs.catalog_update_required }}; \
           reusing the verified signed envelope and exiting cleanly."
+          python3 -I scripts/extensions/publish-oci.py report --plan "$RUNNER_TEMP/package-plan/plan.json" --fail
       - uses: actions/upload-artifact@v4
+        id: upload
         if: steps.payload.outputs.path != ''
         with:
           overwrite: true
           name: verified-unsigned-payload
-          path: ${{ runner.temp }}/unsigned/payload.json
+          path: ${{ runner.temp }}/unsigned/
           if-no-files-found: error
-      - name: Sign raw payload with the official market key
-        if: steps.payload.outputs.path != ''
+
+  programs:
+    name: Check published programs on ${{ matrix.platform }}
+    needs: [gate, anonymous]
+    if: >-
+      !cancelled() && needs.anonymous.result == 'success' && needs.anonymous.outputs.payload != ''
+    strategy:
+      matrix:
+        include:
+          - {platform: linux-amd64, runner: ubuntu-24.04}
+          - {platform: linux-arm64, runner: ubuntu-24.04-arm}
+          - {platform: darwin-amd64, runner: macos-15-intel}
+          - {platform: darwin-arm64, runner: macos-15}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/extensions
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - &download-payload
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.anonymous.outputs.payload }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/unsigned
+      - name: Compare initialize with the selected manifest
         env:
+          PERSONA_RELEASE_BUILD: ${{ needs.gate.outputs.build }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          python3 -I scripts/extensions/check-program-version.py --published \
+            "$RUNNER_TEMP/unsigned/payload.json" "$RUNNER_TEMP/unsigned/plan.json" "$PLATFORM"
+
+  sign:
+    name: Sign and mirror the verified catalog
+    needs: [gate, anonymous, programs]
+    if: >-
+      !cancelled() && needs.anonymous.result == 'success' && needs.programs.result == 'success'
+    runs-on: persona-linux-fast
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - *download-payload
+      - name: Fetch the signed predecessor again for the independent signing check
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/nwverse/persona-extensions/main/persona-extensions.json \
+            -o persona-extensions.json
+      - *fetch-baselines
+      - name: Sign raw payload with the official market key
+        env:
+          PERSONA_RELEASE_BUILD: ${{ needs.gate.outputs.build }}
           EXTENSION_MARKET_SIGNING_KEY: ${{ secrets.EXTENSION_MARKET_SIGNING_KEY }}
         run: |
           if [ -z "$EXTENSION_MARKET_SIGNING_KEY" ]; then
@@ -333,7 +406,6 @@ jobs:
           python3 -I scripts/extensions/sign-index.py verify \
             --catalog "$RUNNER_TEMP/signed/persona-extensions.json"
       - uses: actions/upload-artifact@v4
-        if: steps.payload.outputs.path != ''
         with:
           overwrite: true
           name: signed-oci-catalog
@@ -342,7 +414,6 @@ jobs:
           retention-days: 30
       - name: Mirror signed catalog to the distribution repository
         if: >-
-          steps.payload.outputs.path != '' &&
           (github.event_name == 'push' || inputs.mirror_to_distribution_repo == true)
         env:
           EXTENSION_INDEX_DEPLOY_KEY: ${{ secrets.EXTENSION_INDEX_DEPLOY_KEY }}
@@ -402,6 +473,6 @@ jobs:
       - name: Fail after catalog sync if any extension was skipped
         if: always()
         env:
-          PLAN_PATH: ${{ runner.temp }}/package-plan/plan.json
+          PLAN_PATH: ${{ runner.temp }}/unsigned/plan.json
         run: |
           python3 -I scripts/extensions/publish-oci.py report --plan "$PLAN_PATH" --fail
