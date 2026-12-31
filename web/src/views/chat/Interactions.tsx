@@ -1515,12 +1515,14 @@ function SupervisorHeldCard({ ix }: { ix: Interaction }) {
   const multi = toRead && ix.kind === "question" && isMultiReadQuestion(ix.questions);
   const singleQ = toRead && ix.kind === "question" && !multi ? ix.questions?.[0] : undefined;
   const kicker = toRead
-    ? (ix.kind === "plan" ? t("chat-interactions.plan_kicker")
+    ? (ix.bot?.blocked ? t("chat-interactions.question")
+      : ix.kind === "plan" ? t("chat-interactions.plan_kicker")
       : ix.kind === "permission" ? t("chat-interactions.permission_kicker")
       : (singleQ?.header || t("chat-interactions.question")))
     : t("chat-delegate.supervisor_held");
   const title = toRead
-    ? (ix.kind === "plan" ? t("chat-interactions.plan_title")
+    ? (ix.bot?.blocked ? t("chat-interactions.question")
+      : ix.kind === "plan" ? t("chat-interactions.plan_title")
       : ix.kind === "permission" ? t("chat-delegate.supervisor_held_permission", { tool: cardToolName(ix) || ix.tool_name || "" })
       : multi ? t("chat-interactions.question")
       : singleQ ? singleQ.question
@@ -1537,7 +1539,7 @@ function SupervisorHeldCard({ ix }: { ix: Interaction }) {
       looking={supHeld}
       kicker={kicker}
       title={title}
-      titleContent={multi ? <Suspense fallback={title}><CardToReadMultiTitle /></Suspense> : undefined}
+      titleContent={multi || ix.bot?.blocked ? <Suspense fallback={title}><CardToReadTitle ix={ix} /></Suspense> : undefined}
       footer={toRead ? (
         <Suspense fallback={null}><CardToReadFooter ix={ix} /></Suspense>
       ) : (
@@ -1547,7 +1549,7 @@ function SupervisorHeldCard({ ix }: { ix: Interaction }) {
         </p>
       )}
     >
-      {toRead || ix.kind === "permission" ? (
+      {ix.bot?.blocked ? null : toRead || ix.kind === "permission" ? (
         <Suspense fallback={<Loading />}><CardToReadBody ix={ix} fallback={detail && detail !== title ? detail : undefined} /></Suspense>
       ) : (
         detail && detail !== title && <p className="text-meta leading-snug break-words whitespace-pre-wrap text-ink-2">{detail}</p>
@@ -1864,7 +1866,7 @@ export function AnsweredSummary({ answered }: { answered: Answered[] }) {
 const CardBlockedLine = lazyPage(() => import("./CardBlockedLine").then((m) => m.CardBlockedLine));
 const CardToReadBody = lazyPage(() => import("./CardBlockedLine").then((m) => m.CardToReadBody));
 const CardToReadFooter = lazyPage(() => import("./CardBlockedLine").then((m) => m.CardToReadFooter));
-const CardToReadMultiTitle = lazyPage(() => import("./CardBlockedLine").then((m) => m.CardToReadMultiTitle));
+const CardToReadTitle = lazyPage(() => import("./CardBlockedLine").then((m) => m.CardToReadTitle));
 
 function QueuedAnswerAction({ ix }: { ix: Interaction }) {
   const [sending, setSending] = useState(false);

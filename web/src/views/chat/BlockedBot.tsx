@@ -6,7 +6,7 @@ import { t } from "../../i18n";
 import { agentPath } from "../../lib/agent-more";
 import { personalAgentDraftKey, refreshAgentSessions, useAgentRows, type AgentSession, type Outgoing } from "../../lib/agents";
 import { api } from "../../lib/api";
-import { isRow } from "../../lib/bot-blocked";
+import { botIn, isRow } from "../../lib/bot-blocked";
 import { again, botNews, shut, useShut } from "../../lib/bot-shut";
 import { handledInApp } from "../../lib/bot-rows";
 import { storedPageDraft } from "../../lib/drafts";
@@ -36,7 +36,7 @@ function useKept(mid: string, sid: string, row: string, out: readonly Outgoing[]
 /** The bot's name for the header over it: by its id on its computer, as the chat's own row is gone and another bot can
  *  have the name. */
 export function useBlockedBotName(mid: string, sid: string): string {
-  const bot = useShut(() => shut.get(`${mid}/${sid}`) ?? "");
+  const bot = useShut(() => botIn(shut.get(`${mid}/${sid}`)));
   const listed = useAgentRows((rows) => rows.find(({ bot: b }) => b?.botId && bot === `${b.machineId}/${b.botId}`)?.title);
   const known = useStore(() => getSession(mid, sid)?.bot?.name);
   return listed || known || t("lib-agents.bot");
@@ -55,7 +55,7 @@ export function BlockedBot({ mid = "", sid = "", row = "", out = NOTHING }: { mi
     try {
       await refreshAgentSessions();
       // by the id of the row that said so, as the list can have it on a page that is not loaded
-      const of = shut.get(`${mid}/${sid}`), own = row || (of && [...shut].find(([what, bot]) => bot === of && isRow(what))?.[0]);
+      const of = botIn(shut.get(`${mid}/${sid}`)), own = row || (of && [...shut].find(([what, bot]) => botIn(bot) === of && isRow(what))?.[0]);
       const told = own && (await api<{ session: AgentSession }>(agentPath(own)).catch(() => undefined))?.session;
       if (told) botNews({ rows: [told] });
       const found = sid ? await exactSession(mid, sid) : undefined;

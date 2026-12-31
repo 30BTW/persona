@@ -28,7 +28,7 @@ import { applySessionDelta, assistantSessionLookup, SESSIONS_DELTA_FEATURE, sess
 import { isCompleteSessionRow, markCompleteSessionRow } from "./complete-session-rows";
 import { dueMarks, heldRows, liveMarks, markEnded, markOver, newMark, nextDue, seenCopy, settleMarks, unansweredMarks, unseen, type SeenMark, type SeenMarks } from "./seen-outbox";
 import { manualRead, onManualReadChange } from "./manual-read";
-import { botNews } from "./bot-shut";
+import { botNews, toldCard } from "./bot-shut";
 import { clearEdgeAuthReloadLock, probeEdge } from "./edge-auth";
 import { RestartReadRetry } from "./restart-read-retry";
 import { api, ApiError, CLIENT_FEATURES, CLIENT_PONG_TIMEOUT, CLIENT_PLATFORM, CLIENT_PROTOCOL, CLIENT_VERSION, errorText, getToken, isCompatCode, isManagerOfflineError, isTemporaryViewSession, isWriteBlockedByCompat, MIN_HUB_PROTOCOL, noteClientCompatRefusal, notifyUnauthorized, onClientCompatRefusal, resetClientCompatRefusal, credentialOwner, invalidateInFlightGets, onCredentialChange, sessionPath, type ClientCompatCode, type ClientCompatRefusal } from "./api";
@@ -2766,6 +2766,7 @@ export function interactionByID(id: string) {
 }
 
 export function changeInteraction(id: string, ix: Interaction | null) {
+  if (ix) ix = toldCard(ix);
   rememberLatest(ixChanges, id, { rev: ++ixRev, ix }, IX_CHANGES_KEPT);
   // the hub sends every pending card again now and then: one that says what the page has already changes nothing
   const old = ix && interactionByID(id);
@@ -2789,7 +2790,7 @@ export function markCardAnswerQueued(ix: Interaction) {
 export function mergeInteractions(snapshot: Interaction[], before: number): Interaction[] {
   const out = new Map(snapshot.filter((i) => !occurrenceCovered(endedHere, i) && !occurrenceCovered(resolvedSeen, i)).map((i) => {
     const current = interactionByID(i.id);
-    return [i.id, current && laterTime(current.created_at, i.created_at) ? current : i];
+    return [i.id, current && laterTime(current.created_at, i.created_at) ? current : toldCard(i)];
   }));
   for (const [id, c] of ixChanges) {
     if (c.rev <= before) continue;

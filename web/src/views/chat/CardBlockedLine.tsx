@@ -8,6 +8,7 @@ import { t } from "../../i18n";
 import { cardToRead } from "../../lib/answer-target";
 import { errorText } from "../../lib/api";
 import { attachLive } from "../../lib/attach-live";
+import { handledInApp } from "../../lib/bot-rows";
 import { engineName } from "../../lib/engine-names";
 import { sessionCan } from "../../lib/format";
 import { lazyPage } from "../../lib/lazy-page";
@@ -68,9 +69,10 @@ function ReadChoices({ options }: { options: { label: string; description?: stri
   );
 }
 
-/** Title for a multi-question card to read (#41220), kept in this lazy chunk with `chat-cardblocked`. */
-export function CardToReadMultiTitle() {
-  return <>{t("chat-cardblocked.questions_title")}</>;
+/** Title for a multi-question card to read (#41220), and for the card of a bot kept to Orca, which has nothing else to say
+ *  (lib/bot-shut.ts toldCard). Kept in this lazy chunk with `chat-cardblocked`. */
+export function CardToReadTitle({ ix }: { ix: Interaction }) {
+  return <>{ix.bot?.blocked ? handledInApp() : t("chat-cardblocked.questions_title")}</>;
 }
 
 /** Read-only body of a permission its supervisor holds, or a request only another app takes the answer to (#41220): plan markdown, tool permission details,
@@ -140,7 +142,7 @@ export function CardToReadFooter({ ix }: { ix: Interaction }) {
     <>
       <p data-card-to-read={readApp} role="status" className="flex min-w-0 flex-1 basis-56 items-start gap-1.5 text-label leading-snug text-ink-2">
         <Icon name="monitor" size={13} stroke={2.2} className="mt-0.5 shrink-0 text-ink-3" />
-        <span className="min-w-0 [overflow-wrap:anywhere]">{t("chat-cardblocked.answer_in_app", { app: engineName(readApp ?? "") })}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{ix.bot?.blocked ? t("bot-chats.blocked_detail") : t("chat-cardblocked.answer_in_app", { app: engineName(readApp ?? "") })}</span>
       </p>
       {canStop && (
         <Button size="sm" className="touch-hit shrink-0" busy={stopping} disabled={stopping} onClick={stop}>

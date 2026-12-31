@@ -401,7 +401,9 @@ export function createAttentionRuntime(initial: AttentionSnapshot, opts: Attenti
     // so does one naming a bot's chat whose card comes without that name now (#50607): it is not posted again, the page still says who waits
     const unnamed = interactions.filter((ix) => unnamedCardChat(ix) !== undefined).map((ix) => ix.id);
     const nameless = [...named].filter((k) => unnamed.includes(announced.get(k) ?? "")).map((k) => `${k}#needs`);
-    const settled = new Set([...settledTags(prev, next), ...answeredTags(announced, interactions), ...failedTagsOver(interactions), ...nameless]);
+    // nor does what the card of a bot kept to Orca asked stay on the screen (lib/bot-shut.ts toldCard): it goes without a word
+    const open = interactions.filter((ix) => !ix.bot?.blocked);
+    const settled = new Set([...settledTags(prev, next), ...answeredTags(announced, open), ...failedTagsOver(interactions), ...nameless]);
     settled.forEach(closeNotification);
     // every agent the batch notification names was seen (or is gone): it goes too (a single one goes by settledTags)
     if (batched.length && !batched.some((k) => next.get(k) === "unread")) {
@@ -415,7 +417,7 @@ export function createAttentionRuntime(initial: AttentionSnapshot, opts: Attenti
     }
     // what was pushed while every page was closed (#7459) goes too once its event is over, as the page's own do
     if (webPushFlag()) {
-      const pending = new Set(interactions.map((ix) => ix.id));
+      const pending = new Set(open.map((ix) => ix.id));
       void import("./web-push").then((m) => m.settlePushed(next, pending));
     }
     prev = next;

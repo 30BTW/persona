@@ -278,8 +278,8 @@ export interface Outgoing {
 type ListState = { sessions: AgentSession[]; loaded: boolean; error: string; sources: AgentSourceStatus[] | null };
 let list: ListState = { sessions: [], loaded: false, error: "", sources: null };
 const listeners = new Set<() => void>();
-const emit = (p: Partial<ListState>) => {
-  if (p.sessions) botNews({ rows: p.sessions });
+const emit = (p: Partial<ListState>, whole?: true) => {
+  if (p.sessions) botNews({ rows: p.sessions, change: whole });
   list = { ...list, ...p };
   listeners.forEach((l) => l());
 };
@@ -345,6 +345,7 @@ export function refreshAgentSessions(withSources = true): Promise<void> {
     return queued;
   }
   const gen = listGen;
+  const whole = !bounded || undefined; // every row there is, so all that changed
   const read = bounded ? personalSessions.load().then(() => personalSessions.getSnapshot().rows) : fetchSessions();
   const status =
     withSources || Date.now() - sourcesReadAt >= SOURCES_FRESH_MS
@@ -358,7 +359,7 @@ export function refreshAgentSessions(withSources = true): Promise<void> {
       : Promise.resolve(null);
   const pull: Promise<void> = Promise.all([read, status])
     .then(([sessions, sources]) => {
-      if (gen === listGen) emit({ sessions, loaded: true, error: "", ...(sources ? { sources } : {}) });
+      if (gen === listGen) emit({ sessions, loaded: true, error: "", ...(sources ? { sources } : {}) }, whole);
     })
     .catch((e) => {
       if (gen === listGen) emit({ loaded: true, error: errorText(e) });

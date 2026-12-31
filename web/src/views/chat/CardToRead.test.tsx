@@ -125,9 +125,12 @@ it("keeps a card of an app it does not know locked, with the line for the comput
 });
 
 // #51013: the bot is its owner's to handle in Orca, the turn it is in too
-it("offers no Stop on the card of a blocked bot, and says where to answer", async () => {
-  await show({ ...question, bot: { id: "b1", name: "Helper", home: false, blocked: true } });
-  expect(line()!.textContent).toContain(engineName("orca"));
-  expect(card().textContent).toContain("Which database?");
-  expect(buttons()).toHaveLength(0);
+it("says of a blocked bot's card only where it is handled, whatever it asks, and offers no Stop", async () => {
+  for (const ix of [question, multiQuestion, permission, plan]) {
+    await act(async () => root.render(<InteractionCard ix={{ ...ix, bot: { id: "b1", name: "Helper", home: false, blocked: true } }} />));
+    await vi.waitFor(() => expect(card().textContent).toContain(t("bot-chats.blocked_title", { app: engineName("orca") })));
+    expect(line()!.textContent).toBe(t("bot-chats.blocked_detail"));
+    expect(host.innerHTML).not.toMatch(/database|Postgres|Which tests|Unit|rm -rf|parser/);
+    expect(buttons()).toHaveLength(0);
+  }
 });

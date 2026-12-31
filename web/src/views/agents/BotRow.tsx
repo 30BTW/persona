@@ -5,6 +5,7 @@
 // The sidebar loads this file with the first bot listed (paged-list.ts BotRow), not with its first screen.
 import { t } from "../../i18n";
 import { type AgentBot, type AgentSession, type BotWaiting, useAgentRows } from "../../lib/agents";
+import { useBotChatShut } from "../../lib/bot-shut";
 import { askedIn, botLine, type BotState, hasTwin } from "../../lib/bot-rows";
 import { unnamedCardChat } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
@@ -20,7 +21,9 @@ import { NeedsCount } from "../SidebarSection";
 import { AgentAvatar } from "./AgentAvatar";
 
 /** What a waiting question's line says: the question, and under it which chat asked. Indented to the bot's name. */
-function BotQuestion({ bot, w }: { bot: AgentBot; w: BotWaiting }) {
+function BotQuestion({ bot, w: listed }: { bot: AgentBot; w: BotWaiting }) {
+  // the chat can be known as kept to Orca before the bot's row comes anew: this one is from before that (lib/bot-shut.ts)
+  const w = useBotChatShut(bot.machineId, listed.sessionId ?? "") ? { id: listed.id, terminalOnly: true } : listed;
   // the chat has no name here while its card comes without one (#50607)
   const unnamed = useStore((s) => s.interactions.some((ix) => ix.session_id === w.sessionId && ix.machine_id === bot.machineId && unnamedCardChat(ix) !== undefined));
   return (

@@ -13,7 +13,7 @@ export type BotNews = { rows: readonly Pick<AgentSession, "id" | "bot">[]; chang
 
 /** A blocked bot, by `<computer>/<bot>`. */
 export const bots = new Set<string>();
-/** What stays closed, a chat (`<computer>/<session>`) or a bot's row (its id), and the bot it is of ("": not told). */
+/** What stays closed, a chat (`<computer>/<session>`) or a bot's row (its id), and the bot it is of (lib/bot-blocked.ts botIn). */
 export const shut = new Map<string, string>();
 /** The shut chats of a bot that is open again: each waits for a row of its own (views/chat/BlockedBot.tsx asks for it). */
 export const again = new Set<string>();
@@ -44,6 +44,13 @@ export function restoreShut() {
   }
 }
 restoreShut();
+
+// what the hub still sends of such a card, whatever its kind (docs/web/web.md "Bots kept to Orca")
+const KEPT_OF_CARD = "id bot created_at expires_at seen_at machine_id session_id manager private mirror_of delegating agent agent_label folded_under folded_under_machine_id folded_as folded_side".split(" ") as (keyof Interaction)[];
+/** A card as this page keeps it. Of one whose bot is kept to Orca: that something waits, whose it is and where it counts, never what
+ *  it asks, whatever the hub sent. */
+export const toldCard = (ix: Interaction): Interaction =>
+  ix.bot?.blocked ? { ...(Object.fromEntries(KEPT_OF_CARD.map((k) => [k, ix[k]])) as unknown as Interaction), kind: "question", terminal_only: true, answer_in: "orca" } : ix;
 
 const listeners = new Set<() => void>();
 export const shutChanged = () => listeners.forEach((l) => l());

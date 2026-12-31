@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, expect, describe, it, vi } from "vitest";
 import type { AgentBot, AgentSession } from "./agents";
 import { api, setToken } from "./api";
-import type { Session } from "./types";
+import type { Interaction, Session } from "./types";
 
 import { hearBotNews } from "./bot-shut";
 
@@ -131,6 +131,69 @@ describe("a refused request", () => {
   });
 });
 
+// docs/web/web.md "Bots kept to Orca": one that is about a chat never speaks for its bot, nor the other way round.
+describe("what each word is about", () => {
+  const card = (sid: string, over: object = {}) => ({ id: `i-${sid}`, machine_id: "m1", session_id: sid, bot: { id: "b1", name: "Helper", blocked: true }, ...over }) as Interaction;
+  const all = ["bot_a:endpoint", "m1/home", "m1/side"];
+
+  it("a card and a refusal are about their own chat, and a row of the bot without the mark opens neither", () => {
+    mod.botNews({ chats: [chat("home"), chat("side")] });
+    mod.botNews({ rows: [row({ sessionId: "home" })] });
+    mod.botNews({ cards: [card("side")] });
+    expect(all.map(shut)).toEqual([false, false, true]);
+    mod.botNews({ rows: [row({ sessionId: "home" })] });
+    expect(all.map(shut)).toEqual([false, false, true]);
+    mod.botNews({ refused: "/sessions/m1/home/items" });
+    mod.botNews({ rows: [row({ sessionId: "home" })] }); // it names the chat, and no list has it
+    expect(all.map(shut)).toEqual([false, true, true]);
+    mod.botNews({ chats: [chat("home")] });
+    expect(all.map(shut)).toEqual([false, false, true]);
+  });
+
+  it("a chat that is closed by itself stays so when its bot is blocked and opened, in any order", () => {
+    for (const first of ["bot", "chat"]) {
+      mod.botNews({ chats: [chat("home"), chat("side")] });
+      const bot = () => mod.botNews({ rows: [row({ blocked: true })] }), own = () => mod.botNews({ refused: "/sessions/m1/side/items" });
+      if (first === "bot") { bot(); own(); } else { own(); bot(); }
+      expect(all.map(shut)).toEqual([true, true, true]);
+      mod.botNews({ rows: [row({ sessionId: "home" })] });
+      expect(all.map(shut)).toEqual([false, false, true]);
+      mod.botNews({ chats: [chat("side")] });
+      expect(shut("m1/side")).toBe(false);
+    }
+  });
+
+  it("a list that has the chat ends what closed that chat, not what closed its bot", () => {
+    mod.botNews({ chats: [chat("home"), chat("side")] });
+    mod.botNews({ cards: [card("side")] });
+    mod.botNews({ rows: [row({ blocked: true })] });
+    mod.botNews({ chats: [chat("side")] });
+    expect(all.map(shut)).toEqual([true, true, true]);
+    mod.botNews({ rows: [row()] });
+    expect(all.map(shut)).toEqual([false, true, false]); // home waits for a list that has it
+  });
+
+  it("a row with the mark and no bot's id is about itself, also after it named the bot, and the bot's own row does not open it", () => {
+    mod.botNews({ chats: [chat("home"), chat("side")] });
+    mod.botNews({ rows: [row({ blocked: true }), row({ blocked: true }, "bot_hand:endpoint")] });
+    // the bot's folder is open again, the folder of the chat that is registered by hand is not
+    mod.botNews({ rows: [row({ botId: undefined, blocked: true }, "bot_hand:endpoint"), row({ sessionId: "home" })] });
+    expect(["bot_a:endpoint", "bot_hand:endpoint", "m1/home"].map(shut)).toEqual([false, true, false]);
+    mod.botNews({ rows: [{ id: "bot_hand:endpoint", title: "My helper" } as AgentSession] });
+    expect(shut("bot_hand:endpoint")).toBe(false);
+  });
+
+  it("keeps the two apart over a reload", async () => {
+    mod.botNews({ chats: [chat("home"), chat("side")] });
+    mod.botNews({ refused: "/sessions/m1/side/items" });
+    mod.botNews({ rows: [row({ blocked: true })] });
+    await load();
+    mod.botNews({ rows: [row({ sessionId: "side" })] });
+    expect(all.map(shut)).toEqual([false, true, true]);
+    expect([...mod.again].sort()).toEqual(["m1/home", "m1/side"]); // each is asked for once
+  });
+});
+
 describe("a row registered by hand", () => {
   // while nothing is blocked it says nothing of its bot
   const plain = (id = "bot_hand:endpoint") => ({ id, title: "My helper" }) as AgentSession;
@@ -240,5 +303,46 @@ describe("a list that starts anew", () => {
     done(json({ session: plain })); // from before
     await new Promise((r) => setTimeout(r, 20));
     expect(["bot_a:endpoint", "m1/home"].map(shut)).toEqual([true, true]);
+  });
+
+  it("has it read for an open chat that nobody knows the bot of yet, as after a reload, and closes that chat once its own row says it", async () => {
+    const l = await list((id) => json({ session: row({ blocked: true }, id) }));
+    await l.load();
+    const { applyCompleteSessions } = await import("./store");
+    applyCompleteSessions([{ machine_id: "m1", session_id: "plain", title: "No bot's", cwd: "/w" } as Session]);
+    l.listen("plain");
+    l.name("bot_a:endpoint");
+    await l.load();
+    expect(l.asked).toEqual([]); // the open chat is no bot's, as its row says
+    l.listen("home");
+    l.name("bot_a:endpoint");
+    await l.load();
+    expect(l.asked).toEqual(["bot_a:endpoint"]);
+    expect(shut("m1/home")).toBe(false); // whose chat it is, nobody has said
+    mod.botNews({ chats: [chat("home"), chat("home", {}, "m2")] });
+    expect(["m1/home", "m2/home", "m1/plain"].map(shut)).toEqual([true, false, false]);
+  });
+
+  it("forgets what was named once the whole list was read, not when that failed", async () => {
+    const l = await list((id) => json({ session: row({}, id) })), { refreshAgentSessions } = await import("./agents");
+    mod.botNews({ chats: [chat("home")] });
+    l.listen("home");
+    const paged = globalThis.fetch;
+    let status = 502;
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => (/\/agents\/sessions$/.test(new URL(url, "http://hub").pathname) && !url.includes("limit=") ? json({ sessions: [], error: "away" }, status) : paged(url, init))));
+    l.name("bot_a:endpoint");
+    await refreshAgentSessions(false);
+    status = 200;
+    l.name("bot_b:endpoint", "bot_c:endpoint");
+    await refreshAgentSessions(false); // an older hub: every row at once
+    vi.stubGlobal("fetch", paged);
+    await l.load(); // the same hub, with pages now
+    expect(l.asked).toEqual([]);
+    l.name("bot_a:endpoint");
+    vi.stubGlobal("fetch", vi.fn(async () => json({ error: "away" }, 502)));
+    await refreshAgentSessions(false);
+    vi.stubGlobal("fetch", paged);
+    await l.load();
+    expect(l.asked).toEqual(["bot_a:endpoint"]); // that read told nothing
   });
 });

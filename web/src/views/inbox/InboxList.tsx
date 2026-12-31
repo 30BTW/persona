@@ -4,6 +4,7 @@ import "./inbox-row-focus.css";
 // "Section bar", #9053), filters by source and kind, search, then the section chosen; under All every section stacked,
 // Needs you (agents waiting on you first), In progress, FYI, Collapsed and Done, each opening / closing from its title.
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { handledInApp } from "../../lib/bot-rows";
 import { conversationRoute, interactionAskLine, interactionTitle, isDone, itemKey, itemRoute, sameItem, markInbox, reloadInbox, STALE_ACTION_DAYS, useInbox, type InboxItem, type InboxMute, type SectionKey } from "../../lib/inbox";
 import { agentDraft, isLark, isStaleAction, liveStaleActionItems, setDone, loadOlderDone } from "../../lib/inbox-more";
 import { muteItem, retryFailedItems, sendReply, setAllDone } from "../../lib/inbox-writes";
@@ -1686,7 +1687,7 @@ const AgentRow = memo(function AgentRow({ ix, off = false }: { ix: Interaction; 
   const title = unnamed ?? interactionAgentTitle(ix, fallbackTitle);
   const chat = !bot ? "" : title.trim() && title.trim() !== bot.trim() ? title : home ? t("bot-chats.home") : ""; // never its name twice
   const waits = interactionTitle(bot && !ix.bot ? { ...ix, bot: { id: "", name: bot } } : ix);
-  const ask = interactionAskLine(ix);
+  const ask = ix.bot?.blocked ? handledInApp() : interactionAskLine(ix);
   const glyph = IX_GLYPH[ix.kind];
   return (
     // an item row's treatment (R1, 2026-12): on the list, the hairline under it, its mark as small as an avatar there

@@ -341,6 +341,19 @@ describe("已在需要你时又来一张卡（#4058）", () => {
     expect(posted).toHaveLength(2);
   });
 
+  it("takes a notification back once its bot is kept to Orca, and says nothing for that nor for its end", async () => {
+    const bot = { id: "b", name: "Helper", home: false }, card = { ...ask, bot };
+    await show([session("a", "working")]);
+    await show([session("a", "needs_you")], [card]);
+    expect(posted).toHaveLength(1);
+    await show([session("a", "needs_you")], [{ ...card, terminal_only: true, answer_in: "orca", bot: { ...bot, blocked: true } }]);
+    expect(closed).toEqual(posted.map((p) => p.title));
+    await show([], [{ ...card, terminal_only: true, answer_in: "orca", bot: { ...bot, blocked: true } }]); // its chat leaves the list
+    await show([], [card]);
+    await show([session("a", "needs_you")], [card]);
+    expect(posted).toHaveLength(1);
+  });
+
   it("通知说的那张卡答掉了就收回，会话还在等另一张也收回", async () => {
     await show([session("a", "needs_you")], [ask]);
     await show([session("a", "needs_you")], [ask, perm]);
