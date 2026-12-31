@@ -25,10 +25,6 @@
       .filter(Boolean);
   }
 
-  function escapeRegExp(s) {
-    return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-
   function tryHttpUrl(raw) {
     try {
       const u = new URL(raw);
@@ -42,49 +38,115 @@
     return `${u.origin}${u.pathname}${u.search}`;
   }
 
-  function splitHostPort(hostPort) {
-    if (hostPort.startsWith("[")) {
-      const close = hostPort.indexOf("]");
-      if (close >= 0) {
-        const rest = hostPort.slice(close + 1);
-        if (/^:(?:\d+|\*)$/.test(rest)) {
-          return { host: hostPort.slice(0, close + 1), port: rest };
-        }
-      }
-      return { host: hostPort, port: "" };
-    }
-    const match = /^(.*)(:(?:\d+|\*))$/.exec(hostPort);
-    return match ? { host: match[1], port: match[2] } : { host: hostPort, port: "" };
+  const UNICODE_DOTS = /[\u3002\uff0e\uff61]/g;
+  const FORBIDDEN_HOST_CHARS = /[\s\x00-\x1f\x7f-\x9f/\\?#@<>^|]/;
+
+  function hasValidHostChars(host, bracketed) {
+    if (!host) return false;
+    if (FORBIDDEN_HOST_CHARS.test(host)) return false;
+    if (!bracketed && /[:[\]]/.test(host)) return false;
+    return true;
   }
 
+  // Splits host[:port] into its host token and canonical port. Malformed
+  // authorities (unclosed brackets, empty/non-numeric/out-of-range ports) return
+  // null so the rule fails closed instead of compiling a bogus matcher.
+  function splitHostPort(hostPort) {
+    let host;
+    let portText = null;
+    if (hostPort.startsWith("[")) {
+      const close = hostPort.indexOf("]");
+      if (close < 0) return null;
+      host = hostPort.slice(0, close + 1);
+      const rest = hostPort.slice(close + 1);
+      if (rest !== "") {
+        if (!rest.startsWith(":")) return null;
+        portText = rest.slice(1);
+      }
+    } else {
+      const colon = hostPort.indexOf(":");
+      if (colon < 0) {
+        host = hostPort;
+      } else {
+        host = hostPort.slice(0, colon);
+        portText = hostPort.slice(colon + 1);
+      }
+    }
+    if (!host) return null;
+    if (portText === null) return { host, port: "" };
+    if (portText === "*") return { host, port: ":*" };
+    if (!/^\d+$/.test(portText)) return null;
+    const portNumber = Number(portText);
+    if (!Number.isFinite(portNumber) || portNumber > 65535) return null;
+    return { host, port: `:${portNumber}` };
+  }
+
+  // Parses one host token through the WHATWG URL parser and checks the parser
+  // consumed the whole token as the hostname: no credentials, path, query or hash
+  // may leak in ("\" would become a path separator and "@" userinfo). Returns the
+  // canonical hostname, or null so malformed hosts fail closed.
+  function parseHostThroughUrl(hostToken, bracketed) {
+    let parsed;
+    try {
+      parsed = new URL(`http://${hostToken}`);
+    } catch {
+      return null;
+    }
+    if (parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) {
+      return null;
+    }
+    const hostname = parsed.hostname;
+    if (!hostname) return null;
+    if (bracketed) {
+      if (!hostname.startsWith("[") || !hostname.endsWith("]")) return null;
+    } else if (hostname.includes("[") || hostname.includes("]") || hostname.includes(":")) {
+      return null;
+    }
+    return hostname;
+  }
+
+  // Normalizes one rule host token to browser URL hostname form (IDN punycode,
+  // canonical IPv4, lowercase). Returns null for malformed hosts instead of
+  // falling back to raw input.
   function normalizeHost(host) {
-    if (host.startsWith("[") && host.endsWith("]") && !host.includes("*")) {
-      try {
-        return new URL(`http://${host}`).hostname || host;
-      } catch {
-        return host;
+    if (!host) return null;
+    if (host.startsWith("[") || host.includes("[") || host.includes("]")) {
+      if (!host.startsWith("[") || !host.endsWith("]")) return null;
+      const inner = host.slice(1, -1);
+      if (!inner || !hasValidHostChars(host, true)) return null;
+      if (inner.includes("*")) {
+        if (!/^[0-9a-fA-F:.*]+$/.test(inner) || !inner.includes(":")) return null;
+        return host.toLowerCase();
       }
+      return parseHostThroughUrl(host, true);
     }
-    if (!/[^\x00-\x7f]/.test(host)) return host;
-    const dotted = host.replace(/[\u3002\uff0e\uff61]/g, ".");
-    if (!dotted.includes("*")) {
-      try {
-        return new URL(`http://${dotted}`).hostname || dotted;
-      } catch {
-        return dotted;
-      }
-    }
-    return dotted
-      .split(".")
-      .map((label) => {
-        if (!label || label.includes("*") || !/[^\x00-\x7f]/.test(label)) return label;
-        try {
-          return new URL(`http://${label}`).hostname || label;
-        } catch {
-          return label;
+    if (host.includes("*")) {
+      if (!hasValidHostChars(host, false)) return null;
+      const labels = host.replace(UNICODE_DOTS, ".").split(".");
+      const hostParts = [];
+      for (const label of labels) {
+        if (!label) {
+          hostParts.push(label);
+        } else if (label.includes("*")) {
+          // A label mixing a wildcard with non-ASCII text cannot be punycoded as a
+          // whole; reject it instead of keeping bytes that can never match.
+          if (/[^\x00-\x7f]/.test(label) || !/^[a-zA-Z0-9_*-]+$/.test(label)) return null;
+          hostParts.push(label);
+        } else if (!/[^\x00-\x7f]/.test(label)) {
+          if (!/^[a-zA-Z0-9_-]+$/.test(label)) return null;
+          hostParts.push(label);
+        } else {
+          const normalized = parseHostThroughUrl(label, false);
+          if (!normalized || normalized.includes(".") || normalized.includes("[") || normalized.includes(":")) {
+            return null;
+          }
+          hostParts.push(normalized);
         }
-      })
-      .join(".");
+      }
+      return hostParts.join(".");
+    }
+    if (!hasValidHostChars(host, false)) return null;
+    return parseHostThroughUrl(host.replace(UNICODE_DOTS, "."), false);
   }
 
   function encodeUrlChars(text, extraChars) {
@@ -115,8 +177,33 @@
     return encodeUrlChars(rawPath, ' "<>`{}') + (rawQuery ? encodeUrlChars(rawQuery, ' "<>\'') : "");
   }
 
-  // Compiles one rule into an anchored RegExp tested against the normalized URL
-  // (always http/https, trailing "/" present, credentials and hash removed). Returns null when empty.
+  // Linear-time glob match: "*" matches any run of characters (including none) and
+  // every other character is literal; callers fold case beforehand. Splitting on
+  // "*" and scanning each remaining piece forward never backtracks, so repeated or
+  // interleaved wildcards cannot trigger exponential RegExp backtracking.
+  function globMatch(pattern, target) {
+    if (!pattern.includes("*")) return pattern === target;
+    const parts = pattern.split("*");
+    const first = parts[0];
+    if (!target.startsWith(first)) return false;
+    const last = parts[parts.length - 1];
+    let pos = first.length;
+    const endLimit = target.length - last.length;
+    if (endLimit < pos) return false;
+    for (let i = 1; i < parts.length - 1; i++) {
+      const part = parts[i];
+      if (!part) continue;
+      const at = target.indexOf(part, pos);
+      if (at < 0 || at + part.length > endLimit) return false;
+      pos = at + part.length;
+    }
+    return target.endsWith(last);
+  }
+
+  // Compiles one rule into a structured matcher tested against the normalized URL
+  // (always http/https, trailing "/" present, credentials and hash removed). Returns
+  // null when empty or malformed. Matching is linear-time and zero-backtracking
+  // instead of a RegExp so untrusted rule lists cannot trigger ReDoS.
   //
   // Accepted forms ("*" is the only wildcard):
   //   example.com                 host itself + every subdomain, any port/path
@@ -130,12 +217,13 @@
     if (hashAt >= 0) rule = rule.slice(0, hashAt).trim();
     if (!rule) return null;
 
-    let schemeSource = "https?";
+    let schemes = ["http", "https"];
     const schemeMatch = /^([a-z][a-z0-9+.-]*|\*):\/\//i.exec(rule);
     if (schemeMatch) {
       const scheme = schemeMatch[1].toLowerCase();
-      if (scheme === "*") schemeSource = "https?";
-      else if (scheme === "http" || scheme === "https") schemeSource = scheme;
+      if (scheme === "*") schemes = ["http", "https"];
+      else if (scheme === "http") schemes = ["http"];
+      else if (scheme === "https") schemes = ["https"];
       else return null; // unsupported scheme rule (chrome://, about:, ...): ignore it
       rule = rule.slice(schemeMatch[0].length);
     }
@@ -148,51 +236,96 @@
     if (pathPart.startsWith("?")) pathPart = `/${pathPart}`;
     if (!hostPort) return null;
 
-    const { host, port } = splitHostPort(hostPort);
-    if (!host) return null;
-    const normalizedHost = normalizeHost(host);
+    const split = splitHostPort(hostPort);
+    if (!split) return null;
+    const normalizedHost = normalizeHost(split.host);
+    if (!normalizedHost) return null;
+    const hostPattern = normalizedHost.toLowerCase();
+    const port = split.port;
 
     // Wildcards in the HOST must never cross a path separator or port delimiter:
-    // compiling them to ".*" let "*.example.com" match "https://evil.net/path/allowed.example.com"
-    // and "[^/]*" let "https://api.*:443/docs/*" swallow ":8443".
-    const isBracketedIpv6 = normalizedHost.startsWith("[") && normalizedHost.endsWith("]");
-    const hostHasWildcard = host.includes("*");
-    const hostWildcardClass = isBracketedIpv6 ? "[^/\\]]*" : "[^/:]*";
-    let hostPattern = escapeRegExp(normalizedHost).replace(/\\\*/g, hostWildcardClass);
+    // the structured matcher compares host tokens directly, so a wildcard can
+    // never swallow a port suffix or a path segment.
+    const isBracketedIpv6 = hostPattern.startsWith("[") && hostPattern.endsWith("]");
+    const hostHasWildcard = hostPattern.includes("*");
+    const isIpv4Host = !hostHasWildcard && !isBracketedIpv6 && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostPattern);
     // A bare name without wildcards ("example.com") covers the host itself and every
     // subdomain ("www.example.com", "a.b.example.com") but not "evilexample.com":
-    // the optional prefix must end in a dot.
-    if (sep === -1 && !hostHasWildcard && !isBracketedIpv6) {
-      hostPattern = `(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.)?${hostPattern}`;
+    // the optional prefix must end in a dot. IPv4 literals match exactly only.
+    const matchesSubdomains = sep === -1 && !hostHasWildcard && !isBracketedIpv6 && !isIpv4Host;
+
+    // Port: absent or ":*" accepts any port; otherwise match the URL's effective
+    // port (explicit port, or the scheme default because browser URLs omit it).
+    let requiredPort = null;
+    if (port && port !== ":*") requiredPort = port.slice(1);
+
+    let pathPattern = null;
+    if (sep !== -1) pathPattern = normalizePathPart(pathPart).toLowerCase();
+
+    function hostMatches(targetHost) {
+      if (isBracketedIpv6) {
+        if (!targetHost.startsWith("[") || !targetHost.endsWith("]")) return false;
+        return hostHasWildcard ? globMatch(hostPattern, targetHost) : targetHost === hostPattern;
+      }
+      if (targetHost.startsWith("[") || targetHost.includes(":")) return false;
+      if (hostHasWildcard) return globMatch(hostPattern, targetHost);
+      if (targetHost === hostPattern) return true;
+      if (!matchesSubdomains || !targetHost.endsWith(`.${hostPattern}`)) return false;
+      const prefix = targetHost.slice(0, targetHost.length - hostPattern.length - 1);
+      return /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(prefix);
     }
 
-    let originPattern;
-    if (!port || port === ":*") {
-      originPattern = `${schemeSource}://${hostPattern}(?::\\d+)?`;
-    } else if (schemeSource === "https" && port === ":443") {
-      originPattern = `https://${hostPattern}`;
-    } else if (schemeSource === "http" && port === ":80") {
-      originPattern = `http://${hostPattern}`;
-    } else if (schemeSource === "https?" && port === ":443") {
-      originPattern = `(?:https://${hostPattern}|http://${hostPattern}:443)`;
-    } else if (schemeSource === "https?" && port === ":80") {
-      originPattern = `(?:http://${hostPattern}|https://${hostPattern}:80)`;
-    } else {
-      originPattern = `${schemeSource}://${hostPattern}${escapeRegExp(port)}`;
-    }
-
-    let source = `^${originPattern}`;
-    if (sep === -1) {
-      source += "(?:[/?].*)?$";
-    } else {
-      source += escapeRegExp(normalizePathPart(pathPart)).replace(/\\\*/g, ".*") + "$";
-    }
-
-    try {
-      return new RegExp(source, "i");
-    } catch {
-      return null;
-    }
+    return {
+      test(target) {
+        const text = String(target ?? "");
+        const schemeEnd = text.indexOf("://");
+        if (schemeEnd < 0) return false;
+        const scheme = text.slice(0, schemeEnd).toLowerCase();
+        if (!schemes.includes(scheme)) return false;
+        const rest = text.slice(schemeEnd + 3);
+        let pathAt = rest.length;
+        for (let i = 0; i < rest.length; i++) {
+          const code = rest.charCodeAt(i);
+          if (code === 47 || code === 63) {
+            // "/" or "?"
+            pathAt = i;
+            break;
+          }
+        }
+        const authority = rest.slice(0, pathAt);
+        const path = rest.slice(pathAt);
+        let targetHost;
+        let targetPort = "";
+        if (authority.startsWith("[")) {
+          const close = authority.indexOf("]");
+          if (close < 0) return false;
+          targetHost = authority.slice(0, close + 1).toLowerCase();
+          const after = authority.slice(close + 1);
+          if (after !== "") {
+            if (!after.startsWith(":")) return false;
+            targetPort = after.slice(1);
+            if (!/^\d+$/.test(targetPort)) return false;
+          }
+        } else {
+          const colon = authority.indexOf(":");
+          if (colon < 0) {
+            targetHost = authority.toLowerCase();
+          } else {
+            targetHost = authority.slice(0, colon).toLowerCase();
+            targetPort = authority.slice(colon + 1);
+            if (!/^\d+$/.test(targetPort)) return false;
+          }
+        }
+        targetPort = targetPort.replace(/^0+(?=\d)/, "");
+        if (requiredPort !== null) {
+          const effectivePort = targetPort || (scheme === "https" ? "443" : "80");
+          if (effectivePort !== requiredPort) return false;
+        }
+        if (!hostMatches(targetHost)) return false;
+        if (pathPattern === null) return path === "" || path.startsWith("/") || path.startsWith("?");
+        return globMatch(pathPattern, path.toLowerCase());
+      },
+    };
   }
 
   function urlMatchesRule(rawUrl, rule) {
@@ -266,6 +399,7 @@
    *  - appShell:       rendered [data-app-shell] (signed-in application shell)
    */
   function isPersonaSurface(signals = {}) {
+    if (!signals || typeof signals !== "object") return false;
     if (signals.hubOriginMatch) return true;
     if (signals.personaMeta === true) return true;
     if (signals.appShell === true) return true;
@@ -286,6 +420,7 @@
   function isSelectionButtonAllowed(rawUrl, opts = {}) {
     const u = tryHttpUrl(rawUrl);
     if (!u) return false;
+    if (!opts || typeof opts !== "object") return false;
 
     const blocked = Array.isArray(opts.blockedOrigins) ? opts.blockedOrigins.slice() : [];
     if (opts.hubUrl) blocked.push(opts.hubUrl);
@@ -311,7 +446,9 @@
    * selection could flash the button under the implicit empty-blacklist default.
    * A detected first-party Persona surface stays hidden even once ready.
    */
-  function resolveSelectionGate({ ready = false, url, mode, rules, hubUrl, blockedOrigins, personaMeta, appShell } = {}) {
+  function resolveSelectionGate(input = {}) {
+    if (!input || typeof input !== "object") return false;
+    const { ready = false, url, mode, rules, hubUrl, blockedOrigins, personaMeta, appShell } = input;
     if (!ready) return false;
     return isSelectionButtonAllowed(url, { mode, rules, hubUrl, blockedOrigins, personaMeta, appShell });
   }
