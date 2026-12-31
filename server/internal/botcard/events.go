@@ -768,6 +768,8 @@ var (
 		"initial_options":    {},
 		"initial_value":      {},
 		"default_value":      {},
+		"chart_spec":         {},
+		"vchart_spec":        {},
 	}
 )
 
@@ -815,6 +817,10 @@ func collectCardLines(node any, lines *[]string, mentions []Mention, depth int) 
 		tag := strings.ToLower(strings.TrimSpace(cardString(n["tag"])))
 		if tag == "table" {
 			collectCardTableLines(n, lines, mentions)
+			return
+		}
+		if tag == "chart" {
+			collectCardChartLines(n, lines, mentions)
 			return
 		}
 		header, _ := n["header"].(map[string]any)
@@ -929,7 +935,8 @@ func collectCardInlineArray(items []any, lines *[]string, mentions []Mention, de
 }
 
 func isCardContainerNode(m map[string]any) bool {
-	if strings.EqualFold(strings.TrimSpace(cardString(m["tag"])), "table") {
+	tag := strings.ToLower(strings.TrimSpace(cardString(m["tag"])))
+	if tag == "table" || tag == "chart" {
 		return true
 	}
 	for _, key := range []string{
@@ -947,6 +954,65 @@ func isCardContainerNode(m map[string]any) bool {
 		}
 	}
 	return false
+}
+
+func isCardChartSpecKey(key string) bool {
+	switch strings.ToLower(key) {
+	case "chart_spec", "vchart_spec":
+		return true
+	default:
+		return false
+	}
+}
+
+// collectCardChartLines extracts only explicit chart titles from a Card 2.0 chart element
+// without recursing into VChart data points, axes, legends, tooltips, or series metadata.
+func collectCardChartLines(chart map[string]any, lines *[]string, mentions []Mention) {
+	seen := make(map[string]struct{}, 4)
+	add := func(raw string) {
+		txt := strings.TrimSpace(cleanCardText(raw, mentions))
+		if txt == "" {
+			return
+		}
+		if _, dup := seen[txt]; dup {
+			return
+		}
+		seen[txt] = struct{}{}
+		*lines = append(*lines, txt)
+	}
+	appendChartTitleValue(chart["title"], add)
+	for _, specKey := range []string{"chart_spec", "vchart_spec", "spec"} {
+		if spec, ok := chart[specKey].(map[string]any); ok {
+			appendChartTitleValue(spec["title"], add)
+		}
+	}
+}
+
+func appendChartTitleValue(v any, add func(string)) {
+	switch x := v.(type) {
+	case string:
+		add(x)
+	case map[string]any:
+		if vis, ok := x["visible"].(bool); ok && !vis {
+			return
+		}
+		if s := cardTextValue(x); s != "" {
+			add(s)
+		} else if items, ok := x["text"].([]any); ok {
+			for _, item := range items {
+				add(cardTextValue(item))
+			}
+		}
+		if sub, ok := x["subtext"]; ok {
+			if s := cardTextValue(sub); s != "" {
+				add(s)
+			} else if items, ok := sub.([]any); ok {
+				for _, item := range items {
+					add(cardTextValue(item))
+				}
+			}
+		}
+	}
 }
 
 type cardTableColumn struct {
@@ -1471,12 +1537,24 @@ func walkCardFallback(x any, parts *[]cardFallbackPart, mentions []Mention, dept
 	}
 	switch t := x.(type) {
 	case map[string]any:
-		if strings.EqualFold(strings.TrimSpace(cardString(t["tag"])), "table") {
+		tag := strings.ToLower(strings.TrimSpace(cardString(t["tag"])))
+		if tag == "table" {
 			var tableLines []string
 			collectCardTableLines(t, &tableLines, mentions)
 			if len(tableLines) > 0 {
 				*parts = append(*parts, cardFallbackPart{
 					text:  strings.Join(tableLines, "\n"),
+					block: true,
+				})
+			}
+			return
+		}
+		if tag == "chart" {
+			var chartLines []string
+			collectCardChartLines(t, &chartLines, mentions)
+			if len(chartLines) > 0 {
+				*parts = append(*parts, cardFallbackPart{
+					text:  strings.Join(chartLines, "\n"),
 					block: true,
 				})
 			}
@@ -1490,6 +1568,9 @@ func walkCardFallback(x any, parts *[]cardFallbackPart, mentions []Mention, dept
 			}
 		}
 		for _, k := range slices.Sorted(maps.Keys(t)) {
+			if isCardChartSpecKey(k) {
+				continue
+			}
 			if _, isStr := t[k].(string); isStr && (k == "title" || k == "content" || k == "text") {
 				continue
 			}

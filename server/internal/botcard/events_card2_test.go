@@ -994,3 +994,570 @@ func TestRapidFallbackTableNewlines(t *testing.T) {
 		}
 	})
 }
+
+func TestParseContentCard2ChartBlockDoesNotLeakDataLabels(t *testing.T) {
+	t.Run("bar line pie and 200-point multi-series ChartBlock", func(t *testing.T) {
+		for _, kind := range []string{"bar", "line", "pie"} {
+			t.Run(kind, func(t *testing.T) {
+				points := make([]ChartPoint, 0, MaxChartPoints)
+				var forbidden []string
+				seriesCount := 5
+				if kind == "pie" {
+					seriesCount = 1
+				}
+				perSeries := MaxChartPoints / seriesCount
+				for s := range seriesCount {
+					seriesName := fmt.Sprintf("Series_%s_%d", kind, s)
+					forbidden = append(forbidden, seriesName)
+					for i := range perSeries {
+						lbl := fmt.Sprintf("pt_%s_s%d_%03d", kind, s, i)
+						forbidden = append(forbidden, lbl)
+						points = append(points, NewChartPoint(seriesName, lbl, float64(i+1)))
+					}
+				}
+				chart := ChartBlock(kind, points)
+				if chart == nil || chart["tag"] != "chart" {
+					t.Fatalf("expected ChartBlock(%q) to produce tag=chart, got %#v", kind, chart)
+				}
+				card := map[string]any{
+					"schema": "2.0",
+					"header": map[string]any{
+						"title": map[string]any{"tag": "plain_text", "content": "KPI Snapshot"},
+					},
+					"body": map[string]any{
+						"elements": []any{
+							map[string]any{"tag": "markdown", "content": "Summary prose."},
+							chart,
+						},
+					},
+				}
+				raw, err := json.Marshal(card)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got := ParseContent("interactive", string(raw), nil).Text
+				want := cardLabel + " KPI Snapshot\nSummary prose."
+				if got != want {
+					t.Fatalf("ChartBlock(%q) ParseContent:\ngot  %q\nwant %q", kind, got, want)
+				}
+				for _, bad := range forbidden {
+					if strings.Contains(got, bad) {
+						t.Fatalf("ChartBlock(%q) leaked %q into %q", kind, bad, got)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("explicit chart titles and subtext preserved while spec internals suppressed", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			content string
+			want    string
+			forbid  []string
+		}{
+			{
+				name: "chart_spec title text and subtext",
+				content: `{
+					"schema": "2.0",
+					"body": {
+						"elements": [
+							{
+								"tag": "chart",
+								"chart_spec": {
+									"type": "bar",
+									"title": {
+										"visible": true,
+										"text": "<font color='blue'>Quarterly Revenue</font>",
+										"subtext": "FY2026 USD"
+									},
+									"data": [{"id": "overview", "values": [
+										{"series": "North", "label": "Q1_LEAK", "value": 100},
+										{"series": "South", "label": "Q2_LEAK", "value": 200}
+									]}],
+									"axes": [{"orient": "left", "title": {"text": "AXIS_TITLE_LEAK"}, "label": {"text": "AXIS_LABEL_LEAK"}}],
+									"legends": {"visible": true, "title": {"text": "LEGEND_TITLE_LEAK"}},
+									"tooltip": {"mark": {"title": {"value": "TOOLTIP_LEAK"}}},
+									"label": {"visible": true, "text": "MARK_LABEL_LEAK"}
+								}
+							}
+						]
+					}
+				}`,
+				want:   cardLabel + " Quarterly Revenue\nFY2026 USD",
+				forbid: []string{"Q1_LEAK", "Q2_LEAK", "North", "South", "AXIS_TITLE_LEAK", "AXIS_LABEL_LEAK", "LEGEND_TITLE_LEAK", "TOOLTIP_LEAK", "MARK_LABEL_LEAK"},
+			},
+			{
+				name: "element title deduplicated with chart_spec title and vchart_spec supported",
+				content: `{
+					"schema": "2.0",
+					"body": {
+						"elements": [
+							{
+								"tag": "chart",
+								"title": {"tag": "plain_text", "content": "Latency Trend"},
+								"label": {"tag": "plain_text", "content": "DIRECT_CHART_LABEL_LEAK"},
+								"chart_spec": {
+									"type": "line",
+									"title": {"text": "Latency Trend", "subtext": "p99 ms"},
+									"data": [{"values": [{"label": "POINT_LEAK_1", "value": 12}]}]
+								}
+							},
+							{
+								"tag": "chart",
+								"vchart_spec": {
+									"type": "pie",
+									"title": {"text": {"tag": "plain_text", "content": "Traffic Share"}, "subtext": {"tag": "plain_text", "content": "By Region"}},
+									"data": [{"values": [{"label": "POINT_LEAK_2", "value": 55}]}]
+								}
+							},
+							{
+								"tag": "chart",
+								"chart_spec": {
+									"type": "bar",
+									"title": {"visible": false, "text": "HIDDEN_TITLE_LEAK"},
+									"data": [{"values": [{"label": "POINT_LEAK_3", "value": 7}]}]
+								}
+							}
+						]
+					}
+				}`,
+				want:   cardLabel + " Latency Trend\np99 ms\nTraffic Share\nBy Region",
+				forbid: []string{"DIRECT_CHART_LABEL_LEAK", "POINT_LEAK_1", "POINT_LEAK_2", "POINT_LEAK_3", "HIDDEN_TITLE_LEAK"},
+			},
+			{
+				name: "chart inside inline 2D array keeps title and suppresses points",
+				content: `{
+					"schema": "2.0",
+					"body": {
+						"elements": [[
+							{"tag": "text", "text": "Before chart"},
+							{
+								"tag": "chart",
+								"chart_spec": {
+									"type": "bar",
+									"title": {"text": "Inline Chart Title"},
+									"data": [{"values": [{"label": "INLINE_POINT_LEAK", "value": 5}]}]
+								}
+							},
+							{"tag": "text", "text": "After chart"}
+						]]
+					}
+				}`,
+				want:   cardLabel + " Before chart\nInline Chart Title\nAfter chart",
+				forbid: []string{"INLINE_POINT_LEAK"},
+			},
+			{
+				name: "non-chart element with chart_spec or vchart_spec ignores spec metadata",
+				content: `{
+					"schema": "2.0",
+					"body": {
+						"elements": [
+							{
+								"tag": "custom_panel",
+								"title": "Panel Heading",
+								"chart_spec": {"data": [{"values": [{"label": "NONCHART_SPEC_LEAK", "value": 1}]}]},
+								"vchart_spec": {"data": [{"values": [{"label": "NONCHART_VSPEC_LEAK", "value": 2}]}]}
+							}
+						]
+					}
+				}`,
+				want:   cardLabel + " Panel Heading",
+				forbid: []string{"NONCHART_SPEC_LEAK", "NONCHART_VSPEC_LEAK"},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := ParseContent("interactive", tc.content, nil).Text
+				if got != tc.want {
+					t.Fatalf("got:\n%q\nwant:\n%q", got, tc.want)
+				}
+				for _, bad := range tc.forbid {
+					if strings.Contains(got, bad) {
+						t.Fatalf("leaked %q in %q", bad, got)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("unstructured fallback wrapper suppresses chart points and preserves title and prose", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			content string
+			want    string
+			forbid  []string
+		}{
+			{
+				name: "fallback nested tag=chart with title",
+				content: `{
+					"a": {"content": "Intro prose"},
+					"m": {
+						"tag": "chart",
+						"title": "Fallback Chart Title",
+						"chart_spec": {
+							"type": "bar",
+							"title": {"text": "Fallback Chart Title", "subtext": "Weekly"},
+							"data": [{"values": [{"label": "FB_POINT_LEAK", "value": 42}]}],
+							"axes": [{"title": {"text": "FB_AXIS_LEAK"}}]
+						}
+					},
+					"z": {"text": "Closing prose"}
+				}`,
+				want:   cardLabel + " Intro prose\nFallback Chart Title\nWeekly\nClosing prose",
+				forbid: []string{"FB_POINT_LEAK", "FB_AXIS_LEAK"},
+			},
+			{
+				name: "fallback untitled tag=chart leaves no blank line",
+				content: `{
+					"a": {"content": "Before"},
+					"m": {
+						"tag": "chart",
+						"chart_spec": {
+							"type": "line",
+							"data": [{"values": [{"label": "FB_UNTITLED_LEAK", "value": 9}]}]
+						}
+					},
+					"z": {"text": "After"}
+				}`,
+				want:   cardLabel + " Before After",
+				forbid: []string{"FB_UNTITLED_LEAK"},
+			},
+			{
+				name: "fallback raw chart_spec and vchart_spec without tag=chart",
+				content: `{
+					"a": {"content": "Before"},
+					"m": {
+						"title": "Wrapper Note",
+						"chart_spec": {
+							"type": "pie",
+							"title": {"text": "RAW_SPEC_TITLE_SKIPPED"},
+							"data": [{"values": [{"label": "RAW_SPEC_LEAK", "value": 10}]}]
+						},
+						"vchart_spec": {
+							"data": [{"values": [{"label": "RAW_VSPEC_LEAK", "value": 20}]}]
+						}
+					},
+					"z": {"text": "After"}
+				}`,
+				want:   cardLabel + " Before Wrapper Note After",
+				forbid: []string{"RAW_SPEC_TITLE_SKIPPED", "RAW_SPEC_LEAK", "RAW_VSPEC_LEAK"},
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := ParseContent("interactive", tc.content, nil).Text
+				if got != tc.want {
+					t.Fatalf("got:\n%q\nwant:\n%q", got, tc.want)
+				}
+				for _, bad := range tc.forbid {
+					if strings.Contains(got, bad) {
+						t.Fatalf("fallback leaked %q in %q", bad, got)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("mixed card preserves form controls and table while suppressing chart labels", func(t *testing.T) {
+		chart := ChartBlock("bar", []ChartPoint{
+			NewChartPoint("CHART_SERIES_ACTUAL", "CHART_SECRET_JAN", 120),
+			NewChartPoint("CHART_SERIES_ACTUAL", "CHART_SECRET_FEB", 150),
+			NewChartPoint("CHART_SERIES_BUDGET", "CHART_SECRET_MAR", 180),
+		})
+		chart["chart_spec"].(map[string]any)["title"] = map[string]any{
+			"text":    "Monthly Spend",
+			"subtext": "Q1 Overview",
+		}
+		card := map[string]any{
+			"schema": "2.0",
+			"header": map[string]any{
+				"title": map[string]any{"tag": "plain_text", "content": "Release Approval"},
+			},
+			"body": map[string]any{
+				"elements": []any{
+					chart,
+					map[string]any{
+						"tag":         "input",
+						"name":        "owner_note",
+						"label":       map[string]any{"tag": "plain_text", "content": "Reviewer Note"},
+						"placeholder": map[string]any{"tag": "plain_text", "content": "Add rationale"},
+					},
+					map[string]any{
+						"tag":         "select_static",
+						"name":        "region",
+						"placeholder": map[string]any{"tag": "plain_text", "content": "Target Region"},
+						"options": []any{
+							map[string]any{"text": map[string]any{"tag": "plain_text", "content": "US-West"}, "value": "us_west"},
+							map[string]any{"text": map[string]any{"tag": "plain_text", "content": "EU-Central"}, "value": "eu_central"},
+						},
+					},
+					map[string]any{
+						"tag":         "multi_select_static",
+						"name":        "checks",
+						"placeholder": map[string]any{"tag": "plain_text", "content": "Required Checks"},
+						"options": []any{
+							map[string]any{"text": map[string]any{"tag": "plain_text", "content": "Canary"}, "value": "canary"},
+						},
+					},
+					map[string]any{
+						"tag":   "checker",
+						"name":  "ack",
+						"text":  map[string]any{"tag": "plain_text", "content": "I verified rollback readiness"},
+						"label": map[string]any{"tag": "plain_text", "content": "Rollback Signoff"},
+					},
+					map[string]any{
+						"tag": "table",
+						"columns": []any{
+							map[string]any{"name": "svc", "display_name": "Service", "data_type": "text"},
+							map[string]any{"name": "status", "display_name": "Status", "data_type": "text"},
+						},
+						"rows": []any{
+							map[string]any{"svc": "billing-api", "status": "green"},
+						},
+					},
+				},
+			},
+		}
+		raw, err := json.Marshal(card)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ParseContent("interactive", string(raw), nil).Text
+		want := strings.Join([]string{
+			cardLabel + " Release Approval",
+			"Monthly Spend",
+			"Q1 Overview",
+			"Reviewer Note",
+			"Add rationale",
+			"Target Region",
+			"US-West",
+			"EU-Central",
+			"Required Checks",
+			"Canary",
+			"I verified rollback readiness",
+			"Rollback Signoff",
+			"Service | Status",
+			"billing-api | green",
+		}, "\n")
+		if got != want {
+			t.Fatalf("mixed card:\ngot:\n%q\nwant:\n%q", got, want)
+		}
+		for _, bad := range []string{"CHART_SECRET_JAN", "CHART_SECRET_FEB", "CHART_SECRET_MAR", "CHART_SERIES_ACTUAL", "CHART_SERIES_BUDGET"} {
+			if strings.Contains(got, bad) {
+				t.Fatalf("mixed card leaked chart label/series %q in %q", bad, got)
+			}
+		}
+	})
+}
+
+func TestRapidCardChartSpecNoLeak(t *testing.T) {
+	fontTagCheck := regexp.MustCompile(`(?i)<font\b[^<>]*>|</font\s*>`)
+
+	rapid.Check(t, func(rt *rapid.T) {
+		kind := rapid.SampledFrom([]string{"bar", "line", "pie"}).Draw(rt, "kind")
+		numSeries := rapid.IntRange(1, MaxChartSeries).Draw(rt, "numSeries")
+		if kind == "pie" {
+			numSeries = 1
+		}
+		maxPerSeries := min(35, MaxChartPoints/numSeries)
+		pointsPerSeries := rapid.IntRange(1, maxPerSeries).Draw(rt, "pointsPerSeries")
+
+		points := make([]ChartPoint, 0, numSeries*pointsPerSeries)
+		var forbidden []string
+		for s := range numSeries {
+			seriesSentinel := fmt.Sprintf("CHSERIES_%d_%s", s, rapid.StringMatching(`[A-Za-z0-9]{4,8}`).Draw(rt, fmt.Sprintf("series_%d", s)))
+			forbidden = append(forbidden, seriesSentinel)
+			for p := range pointsPerSeries {
+				lblSentinel := fmt.Sprintf("CHPT_%d_%d_%s", s, p, rapid.StringMatching(`[A-Za-z0-9]{4,8}`).Draw(rt, fmt.Sprintf("pt_%d_%d", s, p)))
+				forbidden = append(forbidden, lblSentinel)
+				points = append(points, NewChartPoint(seriesSentinel, lblSentinel, float64(p+1)))
+			}
+		}
+
+		axisSentinel := "CHAXIS_" + rapid.StringMatching(`[A-Za-z0-9]{6,10}`).Draw(rt, "axisSentinel")
+		legendSentinel := "CHLEGEND_" + rapid.StringMatching(`[A-Za-z0-9]{6,10}`).Draw(rt, "legendSentinel")
+		tooltipSentinel := "CHTOOLTIP_" + rapid.StringMatching(`[A-Za-z0-9]{6,10}`).Draw(rt, "tooltipSentinel")
+		forbidden = append(forbidden, axisSentinel, legendSentinel, tooltipSentinel)
+
+		chart := ChartBlock(kind, points)
+		if chart == nil || chart["tag"] != "chart" {
+			rt.Fatalf("expected ChartBlock(%q) to return tag=chart, got %#v", kind, chart)
+		}
+		spec := chart["chart_spec"].(map[string]any)
+		spec["axes"] = []any{map[string]any{"orient": "left", "title": map[string]any{"text": axisSentinel}}}
+		spec["legends"] = map[string]any{"visible": true, "title": map[string]any{"text": legendSentinel}}
+		spec["tooltip"] = map[string]any{"mark": map[string]any{"title": map[string]any{"value": tooltipSentinel}}}
+
+		var expectedTitles []string
+		titleMode := rapid.IntRange(0, 4).Draw(rt, "titleMode")
+		switch titleMode {
+		case 0:
+			// No explicit title.
+		case 1:
+			tStr := "CHTITLE_" + rapid.StringMatching(`[A-Za-z0-9]{5,10}`).Draw(rt, "elemTitle")
+			chart["title"] = map[string]any{"tag": "plain_text", "content": `<font color="blue">` + tStr + `</font>`}
+			expectedTitles = append(expectedTitles, tStr)
+		case 2:
+			tStr := "CHTITLE_" + rapid.StringMatching(`[A-Za-z0-9]{5,10}`).Draw(rt, "specTitle")
+			subStr := "CHSUB_" + rapid.StringMatching(`[A-Za-z0-9]{5,10}`).Draw(rt, "specSub")
+			spec["title"] = map[string]any{"text": tStr, "subtext": subStr}
+			expectedTitles = append(expectedTitles, tStr, subStr)
+		case 3:
+			// Both element title and spec title match; subtext distinct.
+			tStr := "CHTITLE_" + rapid.StringMatching(`[A-Za-z0-9]{5,10}`).Draw(rt, "dupTitle")
+			subStr := "CHSUB_" + rapid.StringMatching(`[A-Za-z0-9]{5,10}`).Draw(rt, "dupSub")
+			chart["title"] = tStr
+			spec["title"] = map[string]any{"text": tStr, "subtext": subStr}
+			expectedTitles = append(expectedTitles, tStr, subStr)
+		case 4:
+			// Move chart_spec to vchart_spec to verify alias handling.
+			tStr := "CHTITLE_" + rapid.StringMatching(`[A-Za-z0-9]{5,10}`).Draw(rt, "vspecTitle")
+			spec["title"] = map[string]any{"text": map[string]any{"tag": "plain_text", "content": tStr}}
+			delete(chart, "chart_spec")
+			chart["vchart_spec"] = spec
+			expectedTitles = append(expectedTitles, tStr)
+		}
+
+		proseSentinel := "PROSE_" + rapid.StringMatching(`[A-Za-z0-9]{6,10}`).Draw(rt, "prose")
+		inputLabelSentinel := "FORMLBL_" + rapid.StringMatching(`[A-Za-z0-9]{6,10}`).Draw(rt, "inputLbl")
+		selectOptSentinel := "FORMOPT_" + rapid.StringMatching(`[A-Za-z0-9]{6,10}`).Draw(rt, "selectOpt")
+		checkerSentinel := "FORMCHK_" + rapid.StringMatching(`[A-Za-z0-9]{6,10}`).Draw(rt, "checkerTxt")
+
+		var payload any
+		var mustContain []string
+
+		placement := rapid.IntRange(0, 4).Draw(rt, "placement")
+		switch placement {
+		case 0: // Card 2.0 body.elements with form controls
+			payload = map[string]any{
+				"schema": "2.0",
+				"body": map[string]any{
+					"elements": []any{
+						map[string]any{"tag": "markdown", "content": proseSentinel},
+						chart,
+						map[string]any{
+							"tag":   "input",
+							"label": map[string]any{"tag": "plain_text", "content": inputLabelSentinel},
+						},
+						map[string]any{
+							"tag": "select_static",
+							"options": []any{
+								map[string]any{"text": map[string]any{"tag": "plain_text", "content": selectOptSentinel}, "value": "v1"},
+							},
+						},
+						map[string]any{
+							"tag":  "checker",
+							"text": map[string]any{"tag": "plain_text", "content": checkerSentinel},
+						},
+					},
+				},
+			}
+			mustContain = append(mustContain, proseSentinel, inputLabelSentinel, selectOptSentinel, checkerSentinel)
+			mustContain = append(mustContain, expectedTitles...)
+		case 1: // Nested inside collapsible_panel and column_set
+			payload = map[string]any{
+				"schema": "2.0",
+				"body": map[string]any{
+					"elements": []any{
+						map[string]any{
+							"tag": "collapsible_panel",
+							"elements": []any{
+								map[string]any{
+									"tag": "column_set",
+									"columns": []any{
+										map[string]any{
+											"tag": "column",
+											"elements": []any{
+												map[string]any{"tag": "markdown", "content": proseSentinel},
+												chart,
+												map[string]any{"tag": "input", "label": inputLabelSentinel},
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			}
+			mustContain = append(mustContain, proseSentinel, inputLabelSentinel)
+			mustContain = append(mustContain, expectedTitles...)
+		case 2: // Inline 2D array
+			payload = map[string]any{
+				"schema": "2.0",
+				"body": map[string]any{
+					"elements": []any{
+						[]any{
+							map[string]any{"tag": "text", "text": proseSentinel},
+							chart,
+							map[string]any{"tag": "input", "label": inputLabelSentinel},
+						},
+					},
+				},
+			}
+			mustContain = append(mustContain, proseSentinel, inputLabelSentinel)
+			mustContain = append(mustContain, expectedTitles...)
+		case 3: // Unstructured fallback map containing tag=chart
+			payload = map[string]any{
+				"a": map[string]any{"content": proseSentinel},
+				"m": chart,
+				"z": map[string]any{"text": inputLabelSentinel},
+			}
+			mustContain = append(mustContain, proseSentinel, inputLabelSentinel)
+			mustContain = append(mustContain, expectedTitles...)
+		default: // Unstructured fallback map containing raw chart_spec without tag=chart
+			payload = map[string]any{
+				"a": map[string]any{"content": proseSentinel},
+				"m": map[string]any{
+					"chart_spec": spec,
+				},
+				"z": map[string]any{"text": inputLabelSentinel},
+			}
+			mustContain = append(mustContain, proseSentinel, inputLabelSentinel)
+		}
+
+		rawBytes, err := json.Marshal(payload)
+		if err != nil {
+			rt.Fatal(err)
+		}
+		raw := string(rawBytes)
+		if rapid.Bool().Draw(rt, "wrapUserDSL") {
+			wrapped, err := json.Marshal(map[string]any{"user_dsl": raw})
+			if err != nil {
+				rt.Fatal(err)
+			}
+			raw = string(wrapped)
+		}
+
+		got1 := ParseContent("interactive", raw, nil).Text
+		got2 := ParseContent("interactive", raw, nil).Text
+		if got1 != got2 {
+			rt.Fatalf("non-deterministic output:\n1: %q\n2: %q", got1, got2)
+		}
+		if !strings.HasPrefix(got1, cardLabel) {
+			rt.Fatalf("missing cardLabel prefix: %q", got1)
+		}
+		if fontTagCheck.MatchString(got1) {
+			rt.Fatalf("unstripped <font> tag in %q", got1)
+		}
+		for _, bad := range forbidden {
+			if strings.Contains(got1, bad) {
+				rt.Fatalf("chart sentinel %q leaked into %q", bad, got1)
+			}
+		}
+		for _, want := range mustContain {
+			if !strings.Contains(got1, want) {
+				rt.Fatalf("expected %q to be preserved in %q", want, got1)
+			}
+		}
+		if titleMode == 3 && placement <= 3 {
+			// Verify deduplication: duplicate element & spec title appears only once.
+			if count := strings.Count(got1, expectedTitles[0]); count != 1 {
+				rt.Fatalf("duplicate chart title %q appeared %d times in %q", expectedTitles[0], count, got1)
+			}
+		}
+	})
+}
