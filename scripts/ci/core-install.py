@@ -178,24 +178,24 @@ def build_packages(work, env, update_url):
     full_env = dict(env, CGO_ENABLED="0", GOOS="linux", GOARCH=ARCH)
     core_env = dict(env, LDFLAGS=ldflags)
 
-    # Build full and core editions concurrently in one Go cache when running on a multi-core CI runner: both share
-    # almost every stdlib and third-party dependency, while the core-tagged binary set only recompiles packages that
-    # depend on persona_core_only. Running full and core builds concurrently overlaps compilation and linking across
-    # all 11 release binaries (~60-80s wall-clock instead of ~140s serial).
+    # Build the full edition (publish.sh's go build line) first so every shared non-module Go package populates
+    # GOCACHE before core_edition.sh compiles the core-tagged binaries (running both `go build`s concurrently
+    # duplicates shared package compilation and increased build_packages from ~162s to ~213s in run 52925845915).
     # Passing all ./cmd/<program> targets to one `go build -o <dir>/` invocation shares the Go package graph load and
-    # links every binary in parallel.
+    # links every binary in parallel; full gzip/manifest then overlaps with core compilation.
     stage = work / "full/stage"
     stage.mkdir(parents=True)
     gzip_level = os.environ.get("PERSONA_CI_GZIP_LEVEL", "-1")
 
-    def build_and_pack_full():
-        t0 = time.monotonic()
-        must(["go", "build", "-tags", tags, "-trimpath", "-ldflags", ldflags, "-o", str(stage) + "/",
-              *(f"./cmd/{program}" for program in PROGRAMS)],
-             900, "build full edition programs", cwd=SERVER, env=full_env)
-        build_s = time.monotonic() - t0
-        for program in PROGRAMS:
-            shutil.move(str(stage / program), str(full / f"{program}-{PLAT}"))
+    t_full_start = time.monotonic()
+    must(["go", "build", "-tags", tags, "-trimpath", "-ldflags", ldflags, "-o", str(stage) + "/",
+          *(f"./cmd/{program}" for program in PROGRAMS)],
+         900, "build full edition programs", cwd=SERVER, env=full_env)
+    full_build_s = time.monotonic() - t_full_start
+    for program in PROGRAMS:
+        shutil.move(str(stage / program), str(full / f"{program}-{PLAT}"))
+
+    def pack_full():
         t1 = time.monotonic()
         binaries = sorted(full.iterdir())
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(binaries)) as gz_pool:
@@ -205,8 +205,7 @@ def build_packages(work, env, update_url):
         # it does not run `personad release policy-check` or publish.sh's gates.
         must([host, "release", "manifest", "--dir", str(full), "--version", version, "--build", build, "--commit", commit,
               "--out", str(full / "latest.json")], 300, "the full manifest", cwd=ROOT, env=env)
-        pack_s = time.monotonic() - t1
-        return build_s, pack_s
+        return time.monotonic() - t1
 
     def build_core():
         t0 = time.monotonic()
@@ -216,9 +215,9 @@ def build_packages(work, env, update_url):
         return time.monotonic() - t0
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        full_future = pool.submit(build_and_pack_full)
+        pack_future = pool.submit(pack_full)
         core_future = pool.submit(build_core)
-        full_build_s, full_pack_s = full_future.result()
+        full_pack_s = pack_future.result()
         core_build_s = core_future.result()
 
     # Use fast gzip compression inside this disposable local-loopback CI harness (default release packing keeps -9).
