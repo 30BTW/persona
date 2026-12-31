@@ -132,6 +132,11 @@ func (n *Service) workspaceLocalCommonAllowed(common string) bool {
 	if n.host.OffLimitsResolved(common) != nil || workspacenaming.InPrivateState(common, state) || managedworkspace.NoLinks(common) != nil {
 		return false
 	}
+	if workRoot, _, separate, err := n.resolveWorkRoot(); err != nil {
+		return false
+	} else if separate && workspacenaming.InPrivateState(common, workRoot) {
+		return false
+	}
 	for _, part := range []string{"config", "objects", "refs", "worktrees"} {
 		if managedworkspace.NoLinks(filepath.Join(common, part)) != nil {
 			return false

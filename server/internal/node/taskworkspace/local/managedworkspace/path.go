@@ -11,11 +11,13 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/localpath"
 )
 
 var ErrSymlink = errors.New("symbolic link")
 
-// NoLinks checks that an absolute path has no symlink components.
+// NoLinks checks that an absolute path has no symlink or NTFS junction components.
 func NoLinks(path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return errors.New("invalid path")
@@ -33,7 +35,11 @@ func NoLinks(path string) error {
 		if err != nil {
 			return err
 		}
-		if st.Mode()&os.ModeSymlink != 0 {
+		_, isLink, err := localpath.ReadPathLink(next, st, false)
+		if err != nil {
+			return err
+		}
+		if isLink {
 			return ErrSymlink
 		}
 	}

@@ -670,6 +670,10 @@ func New(version string, args ...any) (*Node, error) {
 	if err != nil {
 		return nil, err
 	}
+	workDir, workConfigured, err := identity.WorkDirForState(home, dir)
+	if err != nil {
+		return nil, err
+	}
 	exe, bin, err := selfProgram(home, dir) // after PrepareHome: its alias is one of bin's spellings (selfprogram.go)
 	if err != nil {
 		return nil, err
@@ -720,6 +724,9 @@ func New(version string, args ...any) (*Node, error) {
 		}
 	}
 	n.sessionScope = scope
+	if workConfigured && n.offLimitsResolved(workDir) != nil {
+		return nil, identity.ErrWorkDirInvalid
+	}
 	n.bindUpdateService()
 	n.codices.index.logf = n.logf
 	// The write boundary last recorded on this computer, until a fetch succeeds (write_boundary_seed.go): a main

@@ -24,6 +24,13 @@ func (n *Service) LockBackendReceipt(workspace, stage, repo string) (*Executor, 
 		return nil, nil, err
 	}
 	key := taskworkspace.Hash(workspace)
+	if legacy, ok := n.legacyControlDir("task-workspaces"); ok {
+		if _, statErr := os.Lstat(filepath.Join(control, key, "receipt.json")); errors.Is(statErr, os.ErrNotExist) {
+			if _, legErr := os.Lstat(filepath.Join(legacy, key, "receipt.json")); legErr == nil {
+				control = legacy
+			}
+		}
+	}
 	path := filepath.Join(control, key, "receipt.json")
 	if err := managedworkspace.NoLinks(path); err != nil {
 		return nil, nil, err
@@ -74,6 +81,14 @@ func (n *Service) PinBackendSession(ctx context.Context, id, cwd string, resume 
 		return nil, nil, err
 	}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		if legacy, ok := n.legacyControlDir("task-workspaces"); ok {
+			legPath := filepath.Join(legacy, "sessions", taskworkspace.Hash(id)+".json")
+			if managedworkspace.NoLinks(legPath) == nil {
+				data, err = os.ReadFile(legPath)
+			}
+		}
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil, nil
 	}

@@ -1603,6 +1603,11 @@ func (b *inboxBash) inboxReadOnlyPathAllowed(arg, baseCwd string, recursive bool
 	}
 
 	stateDirs := []string{b.h.dir, identity.DataDir(b.h.home)}
+	if wd, configured, err := identity.ResolveWorkDir(b.h.home); err != nil {
+		return false
+	} else if configured {
+		stateDirs = append(stateDirs, wd)
+	}
 	for _, uncleaned := range uncleanedList {
 		clean := filepath.Clean(uncleaned)
 		if !filepath.IsAbs(uncleaned) || !filepath.IsAbs(clean) {
@@ -1657,6 +1662,11 @@ func (b *inboxBash) inboxReadOnlyContentSearchPathAllowed(arg, baseCwd string, r
 		uncleanedList = append(uncleanedList, b.h.joinUncleaned(baseCwd, expanded))
 	}
 	stateDirs := []string{b.h.dir, identity.DataDir(b.h.home)}
+	if wd, configured, err := identity.ResolveWorkDir(b.h.home); err != nil {
+		return false
+	} else if configured {
+		stateDirs = append(stateDirs, wd)
+	}
 	for i, uncleaned := range uncleanedList {
 		clean := filepath.Clean(uncleaned)
 		if !filepath.IsAbs(uncleaned) || !filepath.IsAbs(clean) {

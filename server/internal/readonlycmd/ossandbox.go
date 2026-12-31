@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/shellread"
 )
 
@@ -614,6 +616,11 @@ func osSandboxCommandTouchesProtected(line, cwd string, stateDirs ...string) boo
 		}
 	}
 	home, _ := os.UserHomeDir()
+	if wd, configured, err := identity.ResolveWorkDir(home); err != nil {
+		return true
+	} else if configured && !slices.Contains(stateDirs, wd) {
+		stateDirs = append(stateDirs, wd)
+	}
 	var initialDirs []string
 	if cwd != "" {
 		initialDirs = []string{cwd}

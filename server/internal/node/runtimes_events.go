@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/node/agentexec/t3code"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/machineops"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -539,12 +540,12 @@ func (n *Node) applyAgyPlanApprovedMode(h *runtimeConn, id string, pending pendi
 
 func (n *Node) runtimeBoundaryDecision(ctx context.Context, ix proto.Interaction, sid, cwd, stCwd string) (proto.Resolution, bool) {
 	return runtimeextras.BoundaryDecision(ctx, n.sessionBoundaryConstraints(sid), n.home, stCwd, cwd, ix,
-		n.dispatchReadonlyClassifier(ctx, sid, func() string { return stCwd }), n.dir, identity.DataDir(n.home))
+		n.dispatchReadonlyClassifier(ctx, sid, func() string { return stCwd }), machineops.StateAndWorkDirs(n.home, n.dir)...)
 }
 
 func (n *Node) runtimeDispatchReadonlyDecision(ctx context.Context, ix proto.Interaction, sid, cwd, stCwd string, osSandboxed bool) (proto.Resolution, error) {
 	return runtimeextras.DispatchReadonlyDecision(ctx, ix, cwd,
-		[]string{n.dir, identity.DataDir(n.home)}, osSandboxed,
+		machineops.StateAndWorkDirs(n.home, n.dir), osSandboxed,
 		n.dispatchReadonlyClassifier(ctx, sid, func() string { return stCwd }))
 }
 

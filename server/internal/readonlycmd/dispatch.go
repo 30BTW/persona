@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -556,6 +557,11 @@ func localScope(cwd string, stateDirs ...string) (scope, bool) {
 	}
 	if len(stateDirs) == 0 {
 		stateDirs = []string{identity.DataDir(home)}
+	}
+	if wd, configured, err := identity.ResolveWorkDir(home); err != nil {
+		return scope{}, false
+	} else if configured && !slices.Contains(stateDirs, wd) {
+		stateDirs = append(stateDirs, wd)
 	}
 	for _, dir := range stateDirs {
 		if dir == "" {

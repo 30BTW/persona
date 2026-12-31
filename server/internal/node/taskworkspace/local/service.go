@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"log"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -63,13 +65,48 @@ type Host interface {
 type Service struct {
 	state         *State
 	home, dir     string
+	workDir       string
 	logger        *log.Logger
 	sessionScoped bool
 	host          Host
 }
 
 func New(state *State, home, dir string, logger *log.Logger, sessionScoped bool, host Host) *Service {
-	return &Service{state, home, dir, logger, sessionScoped, host}
+	return &Service{state: state, home: home, dir: dir, logger: logger, sessionScoped: sessionScoped, host: host}
+}
+
+// WithWorkDir sets an explicit work root override for scratch/, task-workspaces/, and repos/.
+func (n *Service) WithWorkDir(dir string) *Service {
+	if n != nil {
+		n.workDir = strings.TrimSpace(dir)
+	}
+	return n
+}
+
+func isManagedWorkControl(name string) bool {
+	return name == "task-workspaces" || name == "repos"
+}
+
+func (n *Service) resolveWorkRoot() (workRoot, state string, separate bool, err error) {
+	state = strings.TrimSpace(n.dir)
+	if state == "" {
+		state = identity.DataDir(n.home)
+	}
+	if n.workDir != "" {
+		clean, err := identity.ValidateWorkDirPath(n.workDir, n.home, state)
+		if err != nil {
+			return "", state, true, err
+		}
+		return clean, state, true, nil
+	}
+	wd, configured, err := identity.WorkDirForState(n.home, state)
+	if err != nil {
+		return "", state, true, err
+	}
+	if !configured {
+		return state, state, false, nil
+	}
+	return wd, state, true, nil
 }
 
 func (s *State) EnableBuildCache(on bool) { s.buildCache.Store(on) }
