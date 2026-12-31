@@ -16,7 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
@@ -280,78 +279,4 @@ func TestIsClaudeResumeRecord(t *testing.T) {
 	if IsClaudeResumeRecord(true, "w1:p1", "codex", "codex", false) {
 		t.Fatal("codex launcher must not count as claude resume record")
 	}
-}
-
-type bypassUpdateFake struct {
-	liveModeUpdateFake
-	canBypass      bool
-	procKnown      bool
-	restartErr     error
-	queueErr       error
-	paneStopped    bool
-	saveStoppedOK  bool
-	saveStoppedChg bool
-	tuiCalls       int
-}
-
-func (f *bypassUpdateFake) CanBypassKnown(context.Context, string) (bool, bool) {
-	return f.canBypass, f.procKnown
-}
-func (f *bypassUpdateFake) Restartable(context.Context, string) error { return f.restartErr }
-func (f *bypassUpdateFake) QueueModeRestart(context.Context, string, string) error {
-	return f.queueErr
-}
-func (f *bypassUpdateFake) IsRestartProcessUnknown(err error) bool {
-	return err != nil && err == f.queueErr
-}
-func (f *bypassUpdateFake) PaneProcessStopped(context.Context, string, string) bool {
-	return f.paneStopped
-}
-func (f *bypassUpdateFake) SaveStopped(context.Context, string, string, string, string) (bool, bool, error) {
-	return f.saveStoppedOK, f.saveStoppedChg, nil
-}
-func (f *bypassUpdateFake) Refuse(code, message string, data json.RawMessage) error {
-	return &rpc.Error{Code: code, Message: message, Data: data}
-}
-func (f *bypassUpdateFake) TuiSetMode(context.Context, string, string, string) (bool, error) {
-	f.tuiCalls++
-	return true, nil
-}
-
-func TestUpdateModesBypassNonRestartableAndStoppedFallback(t *testing.T) {
-	t.Run("known non-restartable process returns 409 modes_bypass_unavailable without shift+tab", func(t *testing.T) {
-		f := &bypassUpdateFake{
-			canBypass:  false,
-			procKnown:  true,
-			restartErr: errors.New("unknown launcher"),
-		}
-		err := UpdateModes(context.Background(), "sid-a", proto.ModeBypass, "", nil, nil, nil, nil, f, f)
-		status, code := httpStatusForRPC(err)
-		if status != http.StatusConflict || code != proto.CodeModesBypassUnavailable {
-			t.Fatalf("status=%d code=%q err=%v, want 409 %s", status, code, err, proto.CodeModesBypassUnavailable)
-		}
-		if f.tuiCalls != 0 {
-			t.Fatalf("expected 0 TuiSetMode calls, got %d", f.tuiCalls)
-		}
-	})
-
-	t.Run("unknown restart process on stopped pane falls back to SaveStopped resume", func(t *testing.T) {
-		f := &bypassUpdateFake{
-			canBypass:      false,
-			procKnown:      false,
-			queueErr:       errors.New("process unknown"),
-			paneStopped:    true,
-			saveStoppedOK:  true,
-			saveStoppedChg: true,
-		}
-		var changed bool
-		var applied string
-		err := UpdateModes(context.Background(), "sid-a", proto.ModeBypass, "high", nil, &changed, &applied, nil, f, f)
-		if err != nil {
-			t.Fatalf("UpdateModes fallback error: %v", err)
-		}
-		if applied != "resume" || !changed {
-			t.Fatalf("applied=%q changed=%v, want resume/true", applied, changed)
-		}
-	})
 }

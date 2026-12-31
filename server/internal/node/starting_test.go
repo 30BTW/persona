@@ -76,7 +76,7 @@ func TestStartAsyncReportsRequestedModelBeforeProcessStarts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n, _ := testNode(t)
-			n.modes = map[string]sessionModes{}
+			resetSettingsBook(n)
 			id := "11111111-2222-3333-4444-555555555556"
 			s, err := n.startAsync(id, "", "claude", "", "", "", "", "", modelExecution{Model: tc.requested})
 			if err != nil {
@@ -105,7 +105,7 @@ func TestStartAsyncReportsRequestedModelBeforeProcessStarts(t *testing.T) {
 // record racing finish).
 func TestStartAsyncAnswersBeforeAFastFailure(t *testing.T) {
 	n, _ := testNode(t)
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	for i := 0; i < 50; i++ {
 		id := fmt.Sprintf("11111111-2222-3333-4444-%012d", i)
 		s, err := n.startAsync(id, "", "", "", "", "", "", "")
@@ -127,7 +127,7 @@ func TestStartAsyncAnswersBeforeAFastFailure(t *testing.T) {
 
 func TestStartAsyncAllowsExpiredFailedID(t *testing.T) {
 	n, _ := testNode(t)
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	const id = "11111111-2222-3333-4444-555555555555"
 	if _, err := n.startAsync(id, "", "", "", "", "", "", ""); err != nil {
 		t.Fatal(err)

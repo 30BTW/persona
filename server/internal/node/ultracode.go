@@ -186,15 +186,14 @@ func (n *Node) bgUltracode(path string) (*bool, time.Time) {
 // is loaded: read before, a session not loaded yet would have none, and an empty boundary would let an old process's
 // evidence count for good. Caller holds n.mu.
 func (n *Node) ultracodeLocked(id string) *ultracodeState {
-	if n.modes == nil {
-		n.modes = map[string]sessionModes{}
+	if n.ultracodes == nil {
+		n.ultracodes = map[string]*ultracodeState{}
 	}
-	m := n.modes[id]
-	if m.Ultracode == nil {
-		m.Ultracode = &ultracodeState{}
-		n.modes[id] = m
+	u := n.ultracodes[id]
+	if u == nil {
+		u = &ultracodeState{}
+		n.ultracodes[id] = u
 	}
-	u := m.Ultracode
 	if !u.hydrated && (n.state == nil || !n.state.isLoading()) {
 		u.hydrated = true
 		var rec ultracodeRecord
@@ -220,8 +219,8 @@ func (n *Node) ultracodeStateLoaded() {
 	n.state.endLoad()
 	var dirty []string
 	n.mu.Lock()
-	for id, m := range n.modes {
-		if m.Ultracode != nil && n.ultracodeLocked(id).dirty {
+	for id := range n.ultracodes {
+		if n.ultracodeLocked(id).dirty {
 			dirty = append(dirty, id)
 		}
 	}
@@ -238,10 +237,8 @@ func (n *Node) ultracodeStateLoaded() {
 // LostAt and LostDismissed lost). What stands is written.
 func (n *Node) ultracodeStateReloaded() {
 	n.mu.Lock()
-	for _, m := range n.modes {
-		if m.Ultracode != nil {
-			m.Ultracode.hydrated = false
-		}
+	for _, u := range n.ultracodes {
+		u.hydrated = false
 	}
 	n.mu.Unlock()
 	n.ultracodeStateLoaded()
@@ -353,7 +350,7 @@ func (n *Node) ultracodeRow(s *proto.Session, pass *listRound) {
 		// An offline row with no in-memory or stored ultracode state leaves all fields zero and triggers no work.
 		// Check this before isAssistantSessionIn so offline Claude sessions do not stat transcript paths every list pass.
 		n.mu.Lock()
-		u := n.modes[s.SessionID].Ultracode
+		u := n.ultracodes[s.SessionID]
 		hasMem := u != nil && (u.ultracodeRecord != (ultracodeRecord{}) || u.note != "" || u.pending != nil || u.dirty)
 		n.mu.Unlock()
 		if !hasMem {

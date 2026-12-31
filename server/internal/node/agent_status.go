@@ -271,5 +271,5 @@ func restingClaude(a host.Agent, status string) bool {
 func (n *Node) isDriving(id string) bool {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return n.driving[id]
+	return n.settings.Driving(id)
 }

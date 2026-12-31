@@ -15,7 +15,7 @@ const carbonModel = "gemini-4-carbon"
 func normNode(t *testing.T) *Node {
 	t.Helper()
 	n, _ := testNode(t)
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	useTestDiscovery(t)
 	tkSetDiscoveryList([]proto.Launcher{})
 	tkSetDiscoveryLoaded(true)

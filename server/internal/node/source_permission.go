@@ -67,7 +67,7 @@ func (n *Node) sourcePermissionWith(pids []int, parent func(int) (int, error), s
 					}
 					guest, _, _, _, _ := n.guestSessionInfo(w.session, "")
 					ack := n.runtimeModeAckOf(w.session)
-					return ack.mode, n.runtimePermissionMode(w.host, w.session), n.assistantOrigin(w.session) == originInbox, !guest && ack.host == w.host
+					return ack.Mode(), n.runtimePermissionMode(w.host, w.session), n.assistantOrigin(w.session) == originInbox, !guest && ack.By(w.host)
 				}))
 		}
 	}

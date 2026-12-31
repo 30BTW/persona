@@ -93,18 +93,13 @@ func TestBypassAcrossPIDNamespaces(t *testing.T) {
 		if str(ans["applied"]) != "restart" {
 			t.Fatalf("applied = %q, want restart", str(ans["applied"]))
 		}
-		if gotPID, _ := n.switches().restartProcess(sidA); gotPID != hostPID {
+		if gotPID := n.switches().restartTicket(sidA).Proc().PID(); gotPID != hostPID {
 			t.Fatalf("queued restart pid = %d, want host pid %d", gotPID, hostPID)
 		}
 
 		// While the agent is working, the first try puts itself off until the turn ends.
 		sh := n.switches()
-		waitFor(t, "first try backed off while working", func() bool {
-			sh.mu.Lock()
-			defer sh.mu.Unlock()
-			r := sh.restarts[sidA]
-			return r != nil && !r.applying && !r.retryAt.IsZero()
-		})
+		putOff(t, n, "first try backed off while working")
 
 		// Once the turn ends and the pane becomes idle, the node quits via herdr and resumes in bypassPermissions.
 		quitsOn(f, "w1:p1", sidA, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidA), func() {
@@ -119,11 +114,7 @@ func TestBypassAcrossPIDNamespaces(t *testing.T) {
 			return strings.Contains(typed, "--resume "+sidA) && strings.Contains(typed, "--permission-mode "+proto.ModeBypass)
 		})
 		f.reply("session.snapshot", snapshot(nil, nil, []any{claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "")}, nil))
-		sh.mu.Lock()
-		if r := sh.restarts[sidA]; r != nil {
-			r.retryAt = time.Time{}
-		}
-		sh.mu.Unlock()
+		repick(sh, sidA, time.Now())
 		n.tryModeRestart(sidA)
 		waitFor(t, "restarted in bypass", func() bool { return restartTyped(f) != "" && n.switches().restartMode(sidA) == "" })
 		waitFor(t, "restart settled", func() bool { return !n.switches().inFlight(sidA) })
@@ -188,8 +179,8 @@ func TestBypassAcrossPIDNamespaces(t *testing.T) {
 		})
 
 		gotProc := n.liveClaudeProcessInfo(context.Background(), sidA)
-		if gotProc.pid != hostPID {
-			t.Fatalf("liveClaudeProcessInfo pid = %d, want translated host pid %d (colliding pid %d)", gotProc.pid, hostPID, containerPID)
+		if gotProc.PID() != hostPID {
+			t.Fatalf("liveClaudeProcessInfo pid = %d, want translated host pid %d (colliding pid %d)", gotProc.PID(), hostPID, containerPID)
 		}
 
 		ans, err := request(t, n, "session.modes", map[string]any{"session_id": sidA, "permission_mode": proto.ModeBypass})
@@ -346,7 +337,7 @@ func TestBypassAcrossPIDNamespaces(t *testing.T) {
 		if pids, err := n.paneProcesses(context.Background(), "w1:p1"); err != nil || len(pids) != 0 {
 			t.Fatalf("paneProcesses in unknown NS = %v, %v; want empty (never colliding host PID)", pids, err)
 		}
-		if proc := n.liveClaudeProcessInfo(context.Background(), sidA); proc.known() {
+		if proc := n.liveClaudeProcessInfo(context.Background(), sidA); proc.Known() {
 			t.Fatalf("liveClaudeProcessInfo in unknown NS without argv = %+v, want unverified", proc)
 		}
 		if p, s := translatePeerPID(0, collidingPID, "linux:1"); p != 0 || s != "" {
@@ -377,7 +368,7 @@ func TestBypassAcrossPIDNamespaces(t *testing.T) {
 			return strings.Contains(typed, "--permission-mode "+proto.ModeBypass)
 		})
 		proc := n.liveClaudeProcessInfo(context.Background(), sidA)
-		if proc.pid != 0 || proc.pane != "w1:p1" || proc.panePID != collidingPID {
+		if proc.PID() != 0 || proc.Pane() != "w1:p1" || proc.PanePID() != collidingPID {
 			t.Fatalf("unknown NS with matching argv = %+v, want pid=0 pane=w1:p1 panePID=%d", proc, collidingPID)
 		}
 		ans, err := request(t, n, "session.modes", map[string]any{"session_id": sidA, "permission_mode": proto.ModeBypass})

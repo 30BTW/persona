@@ -426,7 +426,7 @@ func (n *Node) switchTerminalSession(ctx context.Context, id string, engine bool
 			return a, nil, ref, n.noPaneForModes(id)
 		}
 		proc := n.liveClaudeProcessInfo(ctx, id)
-		if !proc.known() || (proc.pane != "" && proc.pane != pane) {
+		if !proc.Known() || (proc.Pane() != "" && proc.Pane() != pane) {
 			return a, nil, ref, n.noPaneForModes(id)
 		}
 		a = host.Agent{
@@ -836,8 +836,8 @@ func (n *Node) backgroundRuns(id string) bool {
 func (n *Node) processSince(id string) time.Time {
 	n.mu.Lock()
 	var since time.Time
-	if m, ok := n.modes[id]; ok && m.Ultracode != nil {
-		since = m.Ultracode.Since
+	if u := n.ultracodes[id]; u != nil {
+		since = u.Since
 	}
 	n.mu.Unlock()
 	if since.IsZero() {
@@ -1087,10 +1087,7 @@ func (n *Node) switched(id string, ps proto.PendingSwitch) {
 // a reply names one; not a model picked on the old launcher.
 func (n *Node) noteSwitchedModel(id string, ps proto.PendingSwitch) {
 	n.mu.Lock()
-	if m, ok := n.modes[id]; ok {
-		m.Model, m.Awaited = nil, nil // a switch typed into the old launcher's process is not this one's
-		n.modes[id] = m
-	}
+	n.settings.ClearModelPick(id) // a switch typed into the old launcher's process is not this one's
 	n.mu.Unlock()
 	if ps.Model != "" {
 		n.noteModel(id, ps.Model, n.transcriptModel(id)) // shown until a reply names the model

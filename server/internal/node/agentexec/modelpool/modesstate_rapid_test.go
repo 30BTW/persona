@@ -20,7 +20,7 @@ func TestRapidModesStateReconcile(t *testing.T) {
 		isInbox := rapid.Bool().Draw(rt, "inbox")
 		isGuest := rapid.Bool().Draw(rt, "guest")
 
-		got, degraded := reconcileRuntimeMode(reply, requested, current, isInbox, isGuest)
+		got, degraded := ReconcileRuntimeMode(reply, requested, current, isInbox, isGuest)
 
 		// The effective mode is always a known permission mode or the unchanged current.
 		if got != current && !containsMode(got) {
@@ -39,8 +39,8 @@ func TestRapidModesStateReconcile(t *testing.T) {
 			}
 		}
 		// Guest escalation predicate is total and exact.
-		if guestModeEscalation(reply) != (reply != "" && reply != proto.ModeDefault) {
-			rt.Fatalf("guestModeEscalation(%q) mismatch", reply)
+		if GuestModeEscalation(reply) != (reply != "" && reply != proto.ModeDefault) {
+			rt.Fatalf("GuestModeEscalation(%q) mismatch", reply)
 		}
 	})
 }

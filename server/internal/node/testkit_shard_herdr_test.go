@@ -477,7 +477,8 @@ func herdrNode(t *testing.T, concurrent ...bool) (*Node, *fakeHerdr, string) {
 	f := newFakeHerdr(t, concurrent...)
 	n, home := testNode(t)
 	n.hosts, n.dir, n.bin = herdrHosts(&herdr.Client{Socket: f.sock}), filepath.Join(home, ".persona"), "/tmp/persona-test/personad"
-	n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
+	n.panePIDs = map[string]panePID{}
+	resetSettingsBook(n)
 	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
 	n.transcriptMetaCache.ClearMetaAndScans()
 	for _, d := range []string{n.dir, filepath.Join(home, ".claude", "projects")} {

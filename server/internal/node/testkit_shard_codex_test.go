@@ -425,7 +425,7 @@ func codexComesUp(t *testing.T, f *fakeHerdr, home, pane string, up bool) func()
 func effortPane(t *testing.T) (*Node, *remoteFixture, *codexRemote) {
 	t.Helper()
 	n, f, c, _ := daemonPane(t)
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	return n, f, c
 }
 

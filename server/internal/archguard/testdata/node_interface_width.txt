@@ -6,16 +6,13 @@
 # An interface no line here knows takes at most 10 methods and needs no line.
 # python3 scripts/ci/lower_baselines.py --only node-interface-width lowers the numbers and drops the line of an
 # interface that is gone. Nothing raises them.
-agentexec/modelpool.UpdatePorts                   72
 agentexec/modelpool.TerminalPort                  61
-agentexec/claude.ModeReflowPort                   56
 assistant.W122GuestProcessDeps                    47
-agentexec/modelpool.StoppedSettingsPort           32
 assistant.ProfileDeps                             29
 agentexec/agy.IdleCompactHost                     24
 agentexec/termhost/orcahost.Local                 24
 assistant.CodexApproveDeps                        24
-assistant.W122GuestStartDeps                      24
+assistant.W122GuestStartDeps                      23
 taskworkspace/local.Host                          24
 agentexec/termhost/orcahost.BridgeLocal           22
 assistant.W122InterruptDeps                       12
@@ -28,13 +25,11 @@ assistant.GateDeps                                18
 assistant.W123BCodexCommandDeps                   18
 assistant.ProxyEnvDeps                            17
 assistant.W122SegmentRetireDeps                   14
-assistant.w122RecoveryTurn                        17
 agentexec/claude.ReadyPort                        16
 agentexec/modelpool.terminalModes                 15
 agentexec/claude/desktop.DesktopModelsPort        14
 assistant.CompactionDeps                          14
 agentexec/cursor.AssistantBridgeHost              13
-agentexec/modelpool.GatewayPort                   13
 agentexec/modelpool.terminalEffortDriver          13
 agentexec/modelswitch.ModelCommandPort            13
 agentexec/termhost.ClaudeSpeedDeps                13
@@ -42,8 +37,7 @@ assistant.UsageTurnDeps                           13
 assistant.W122BoundaryPathDeps                    12
 compactbeforeinput.Gate                           11
 assistant.MemoryDeps                              12
-assistant.W122GuestDeleteDeps                     12
-assistant.w122RecoveryRunDeps                     12
+assistant.W122GuestDeleteDeps                     11
 agentexec/claude.TakeoverWriterPort               11
 assistant.W122GuestVisitorAccountDeps             11
 computerport.BrowserBridge                        11
@@ -51,12 +45,12 @@ larkgateport.Gate                                 11
 assistant.CompactionSettingsDeps                  9
 assistant.W122CompactReferenceDeps                10
 assistant.w122ProbeDeps                           10
-assistant.w122RouteFailureDeps                    9
+assistant.w122RouteFailureDeps                    6
 computerport.CuaBridge                            10
 agentexec/modelpool.terminalHost                  9
 assistant.SettingsDoc                             9
 assistant.WarmProxy                               9
-assistant.w122ReleaseDeps                         9
+assistant.w122ReleaseDeps                         8
 machineops/local.CopyHost                         7
 agentexec/agy.IdleHost                            8
 agentexec/claude.ReadyProbe                       8
@@ -87,8 +81,8 @@ agentexec/usageledger.Source                      5
 agentexec/usageledger.ZstEngine                   5
 assistant.CacheSettingsPort                       5
 assistant.W122CompactSnapshotDeps                 5
-assistant.w122ReleaseLockedDeps                   5
-assistant.w122RouteNoteDeps                       5
+assistant.w122ReleaseLockedDeps                   4
+assistant.w122RouteNoteDeps                       2
 assistant.w122SwitchDeps                          5
 engineport.Botmux                                 5
 iphoneport.Bridge                                 5
@@ -193,7 +187,6 @@ assistant.W122BoundaryLaunchPolicyDeps            1
 assistant.W122SegmentRefusalDeps                  1
 assistant.W123CodexBoundaryTurnPolicies           1
 assistant.w122DecorateDeps                        1
-assistant.w122RetryDeps                           1
 assistantrecovery.HTTPDoer                        1
 larkgate.RelayPeer                                1
 machineops/doctor.UpdateSnapshotSource            1

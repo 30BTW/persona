@@ -15,9 +15,13 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func resetSettingsBook(n *Node) { n.settings = modelpool.Settings{} }
 
 func TestTuiSetEffortReturnsDeliveryRefusalOnHerdrCore(t *testing.T) {
 	n, hc := hcSession(t)
@@ -102,7 +106,7 @@ func TestTuiSetEffortReturnsDeliveryRefusalOnHerdrCore(t *testing.T) {
 	t.Run("cancelled mode restart+effort keeps code with unknown delivery", func(t *testing.T) {
 		hc.setScreen("t1", "────\n❯ \n────\n  ⏸ plan mode on (shift+tab to cycle)\n")
 		hc.handle("terminal.send", func(map[string]any) any { return hcFail{"blocked"} })
-		n.switches().setRestart(sidA, proto.ModeBypass, time.Now(), 4242, "start-1")
+		n.switches().setRestart(sidA, proto.ModeBypass, time.Now(), claude.NewLiveProc(4242, "start-1", "", 0, nil))
 		err := n.setModes(context.Background(), sidA, "plan", "high")
 		code, data := refusalOf(t, err)
 		if code != "dialog_open" || data["delivered"] != deliveredUnknown {
@@ -177,11 +181,11 @@ func TestWantedModesKeepAuto(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.jsonl")
 	writeFile(t, path, "{}\n")
 	st, _ := os.Stat(path)
-	n := &Node{modes: map[string]sessionModes{}}
+	n := &Node{}
 	n.localTranscripts.Paths().Replace(map[string]string{"s": path}, nil)
 	n.noteModes("s", "", "auto")
 	n.transcriptMetaCache.Metas().Put(path, quickMeta{size: st.Size(), mtime: st.ModTime(), effort: "medium", effortAt: time.Now().Add(time.Minute)})
-	if _, effort := (updateDeps{n: n, planHistory: n.state}).WantedModes("s", nil); effort != "auto" {
+	if _, effort := (conversationEditor{n}).WantedModes("s", nil); effort != "auto" {
 		t.Fatalf("auto became %q after the reply", effort)
 	}
 }
@@ -229,7 +233,7 @@ func fakeAssistant(n *Node, id, startMode string, started ...func(*procNow)) (*n
 // and survives the node (persisted with the session state): an old "default" there locked the main one in (#2416).
 func TestAssistantAppModeWinsOverTranscript(t *testing.T) {
 	n := assistantNode(t)
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	const id = "11111111-2222-3333-4444-555555555555"
 	var saved []sessionState
 	n.state.persist = func(_ string, v sessionState) { saved = append(saved, v) }
@@ -243,7 +247,7 @@ func TestAssistantAppModeWinsOverTranscript(t *testing.T) {
 	if got := saved[before:]; len(got) != 1 || got[0].AppMode != "acceptEdits" || got[0].AppEffort != "high" || got[0].ModelEffort != "high" || got[0].Launcher != "claude" {
 		t.Fatalf("not persisted with the session state in one write: %+v", got)
 	}
-	n.modes = map[string]sessionModes{} // the node restarted: only the hub's state is left
+	resetSettingsBook(n) // the node restarted: only the hub's state is left
 	m := quickMeta{mode: "default", modeAt: time.Now().Add(time.Hour), effort: "low", effortAt: time.Now().Add(time.Hour)}
 	if mode, effort := n.currentModes(id, m); mode != "acceptEdits" || effort != "high" {
 		t.Fatalf("transcript won over the app: %s %s", mode, effort)
@@ -259,7 +263,7 @@ func TestAssistantAppModeWinsOverTranscript(t *testing.T) {
 // next message resumes in that mode; a busy one is left alone and no control request claims the switch.
 func TestSetModesBypassOnAssistant(t *testing.T) {
 	n := assistantNode(t)
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	const id = "11111111-2222-3333-4444-555555555555"
 	n.state.put(id, sessionState{Launcher: "claude", Cwd: "/home/u/.persona/assistant"})
 
@@ -388,7 +392,7 @@ func TestSetModesRestartGuardsActiveAndReplacedProcess(t *testing.T) {
 	for _, tc := range activeCases {
 		t.Run("bypass restart keeps "+tc.name, func(t *testing.T) {
 			n := assistantNode(t)
-			n.modes = map[string]sessionModes{}
+			resetSettingsBook(n)
 			n.state.put(id, sessionState{Launcher: "claude", Cwd: identity.AssistantDir(n.home)})
 			p, sink := fakeAssistant(n, id, "default")
 			cleanup := tc.set(n, p)
@@ -412,7 +416,7 @@ func TestSetModesRestartGuardsActiveAndReplacedProcess(t *testing.T) {
 	for _, tc := range activeCases {
 		t.Run("interactive effort restart keeps "+tc.name, func(t *testing.T) {
 			n := assistantNode(t)
-			n.modes = map[string]sessionModes{}
+			resetSettingsBook(n)
 			n.state.put(id, sessionState{Launcher: "claude", Cwd: identity.AssistantDir(n.home)})
 			p, sink := fakeAssistant(n, id, proto.ModeBypass, func(v *procNow) { v.TUI = true; v.Effort = "low" })
 			cleanup := tc.set(n, p)
@@ -436,7 +440,7 @@ func TestSetModesRestartGuardsActiveAndReplacedProcess(t *testing.T) {
 	// replacedOnce has a process of the conversation and the one that takes it over inside the first record when says.
 	replacedOnce := func(t *testing.T, mode string, when func(sessionState) bool, started ...func(*procNow)) (n *Node, oldSink, sink *lineSink, check func()) {
 		n = assistantNode(t)
-		n.modes = map[string]sessionModes{}
+		resetSettingsBook(n)
 		n.state.put(id, sessionState{Launcher: "claude", Cwd: identity.AssistantDir(n.home)})
 		replacement, sink := fakeAssistant(n, id, mode)
 		_, oldSink = fakeAssistant(n, id, mode, started...)
@@ -490,8 +494,8 @@ func TestSetModesRestartGuardsActiveAndReplacedProcess(t *testing.T) {
 			t.Fatalf("setModes: %v, want it unconfirmed", err)
 		}
 		check()
-		if st, _ := n.state.get(id); st.AppEffort != "" || n.modes[id].Effort != "" || strings.Contains(sink.String(), "high") {
-			t.Fatalf("the replaced process's effort was recorded: %q, %q", st.AppEffort, n.modes[id].Effort)
+		if st, _ := n.state.get(id); st.AppEffort != "" || n.settings.Effort(id) != "" || strings.Contains(sink.String(), "high") {
+			t.Fatalf("the replaced process's effort was recorded: %q, %q", st.AppEffort, n.settings.Effort(id))
 		}
 	})
 }

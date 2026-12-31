@@ -1341,7 +1341,7 @@ func TestAssistantSupervisionNativeCodexRoleChangeWithBackgroundTerminals(t *tes
 				modeNow := func() string {
 					node.mu.Lock()
 					defer node.mu.Unlock()
-					return node.modes[id].Mode
+					return node.settings.Mode(id)
 				}
 				node.contextCompacted(id)
 				params = map[string]any{"session_id": id, "launcher": "codex", "cwd": cwd, "text": "promoted", "supervision_instructions": policy}

@@ -110,7 +110,7 @@ func tuiWanted(execution modelExecution, guest, spare bool, round spawnRound, mo
 func (n *Node) tuiStartModes(id, mode string, execution modelExecution) (string, string) {
 	_, effort := n.modesOf(id)
 	n.mu.Lock()
-	if n.modes[id].Effort == effortAuto {
+	if n.settings.Effort(id) == effortAuto {
 		effort = effortAuto
 	}
 	n.mu.Unlock()

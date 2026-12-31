@@ -449,7 +449,8 @@ func (o *orcaIso) node(t *testing.T, companion ...proto.Session) *Node {
 	}
 	n.hosts = host.NewRegistry(o.h)
 	n.eng.name = proto.EngineOrca
-	n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
+	n.panePIDs = map[string]panePID{}
+	resetSettingsBook(n)
 	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
 	n.transcriptMetaCache.ClearMetaAndScans()
 	n.runtimes = newRuntimeRegistry()

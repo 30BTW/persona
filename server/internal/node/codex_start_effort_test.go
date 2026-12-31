@@ -8,37 +8,6 @@ import (
 	"testing"
 )
 
-// A codex launcher's model catalog advertises ultra (#6181): the general execution check runs before the launcher
-// dispatch, so Claude Code's own effort list, which stops at max, must not refuse a Codex start's effort.
-func TestValidModesForLauncherEffort(t *testing.T) {
-	ok := [][3]string{
-		{"codex", "", "ultra"},
-		{"codex", "", "minimal"},
-		{"codex", "", "auto"},
-		{"codex", "bypassPermissions", "ultra"},
-		{"claude", "plan", "xhigh"},
-		{"", "", "max"},
-		{"", "", "auto"},
-	}
-	for _, c := range ok {
-		if err := validModesFor(c[0], c[1], c[2]); err != nil {
-			t.Errorf("validModesFor(%q, %q, %q): %v", c[0], c[1], c[2], err)
-		}
-	}
-	bad := [][3]string{
-		{"codex", "", "huge"},
-		{"codex", "yolo", "ultra"},
-		{"claude", "", "ultra"},
-		{"", "", "ultra"},
-		{"claude", "", "minimal"},
-	}
-	for _, c := range bad {
-		if err := validModesFor(c[0], c[1], c[2]); err == nil {
-			t.Errorf("validModesFor(%q, %q, %q) accepted", c[0], c[1], c[2])
-		}
-	}
-}
-
 func TestModelExecutionCheckCodexUltra(t *testing.T) {
 	if err := (modelExecution{Model: "gpt-6.1-sol", Effort: "ultra"}).check("codex"); err != nil {
 		t.Errorf("codex start with ultra refused: %v", err)

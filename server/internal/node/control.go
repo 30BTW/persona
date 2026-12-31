@@ -792,9 +792,9 @@ func (n *Node) resumeKnown(ctx context.Context, id string) bool {
 		return true
 	}
 	n.mu.Lock()
-	m, seen := n.modes[id]
+	hasUltra := n.ultracodes[id] != nil
 	n.mu.Unlock()
-	if seen && m.Ultracode != nil {
+	if hasUltra {
 		return true
 	}
 	_ = n.state.loaded(ctx)

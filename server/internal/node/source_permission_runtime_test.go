@@ -110,9 +110,7 @@ func TestRuntimeModeAckFollowsSessionModes(t *testing.T) {
 	const id = "session-modes-ack"
 	cwd := identity.AssistantDir(n.home)
 	n.state.put(id, sessionState{Cwd: cwd, RuntimeAssistant: true, AppMode: proto.ModeDefault})
-	if err := runtime.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{{
-		SessionID: id, Cwd: cwd, Status: proto.StatusIdle,
-	}}}); err != nil {
+	if err := runtime.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{{SessionID: id, Cwd: cwd, Status: proto.StatusIdle}}}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "runtime row", func() bool { _, _, ok := n.runtimes.rowOf(id); return ok })
@@ -120,25 +118,83 @@ func TestRuntimeModeAckFollowsSessionModes(t *testing.T) {
 	if h == nil {
 		t.Fatal("no runtime owns the conversation")
 	}
-	runtime.mu.Lock()
-	runtime.answer = func(method string, _ json.RawMessage) (any, error) {
-		return map[string]any{"ok": true, "permission_mode": proto.ModeBypass}, nil
-	}
-	runtime.mu.Unlock()
+	answered := map[string]any{"ok": true, "permission_mode": proto.ModeBypass}
+	setRuntimeAnswer(runtime, func(string, json.RawMessage) (any, error) { return answered, nil })
 	if _, err := nodeCall(t, n, "session.modes", map[string]any{"session_id": id, "permission_mode": proto.ModeBypass}); err != nil {
 		t.Fatal(err)
 	}
-	if ack := n.runtimeModeAckOf(id); ack.mode != proto.ModeBypass || ack.host != h {
+	if ack := n.runtimeModeAckOf(id); ack.Mode() != proto.ModeBypass || !ack.By(h) {
 		t.Fatalf("answered switch: %+v", ack)
 	}
-	runtime.mu.Lock()
-	runtime.answer = func(method string, _ json.RawMessage) (any, error) { return nil, errors.New("synthetic refusal") }
-	runtime.mu.Unlock()
+	setRuntimeAnswer(runtime, func(string, json.RawMessage) (any, error) { return nil, errors.New("synthetic refusal") })
 	_, _ = nodeCall(t, n, "session.modes", map[string]any{"session_id": id, "permission_mode": proto.ModeDefault})
-	if ack := n.runtimeModeAckOf(id); ack.mode != "" || ack.host != nil {
+	if ack := n.runtimeModeAckOf(id); ack.Mode() != "" || !ack.By(nil) {
 		t.Fatalf("a refused switch left a confirmation: %+v", ack)
 	}
 	if n.assistantModeOf(id) != proto.ModeDefault {
 		t.Fatalf("the requested mode is still recorded as asked for (%q): the confirmation is what changed", n.assistantModeOf(id))
+	}
+}
+
+// A reconnected runtime's new connection takes back what the old one confirmed, before it lists the session and after,
+// and the old one's late clear does not erase what the new one confirmed (#25843 generation guard).
+func TestRuntimeModeAckFollowsSessionToNewConnection(t *testing.T) {
+	const id = "ack-generation"
+	hello := assistantRuntimeHello()
+	hello["instance"] = "one"
+	for _, relisted := range []bool{false, true} {
+		n, _ := runtimeNode(t)
+		connect := func(list bool) *runtimeConn {
+			before := n.runtimes.ownerOf(id)
+			if runtime := dialRuntime(t, n, hello); list {
+				_ = runtime.peer.Notify("runtime.sessions", map[string]any{"sessions": []proto.Session{{SessionID: id, Status: proto.StatusIdle}}})
+				waitFor(t, "owner", func() bool { h := n.runtimes.ownerOf(id); return h != nil && h != before })
+			}
+			h, _, _ := n.runtimes.belongs(id)
+			return h
+		}
+		old := connect(true)
+		n.setRuntimeModeAck(id, old, proto.ModeBypass)
+		h := connect(relisted)
+		if h == nil || h == old || (n.runtimes.ownerOf(id) == h) != relisted {
+			t.Fatalf("relisted=%v: the session was not handed to the new connection", relisted)
+		}
+		n.setRuntimeModeAck(id, h, "")
+		if ack := n.runtimeModeAckOf(id); !ack.By(nil) {
+			t.Fatalf("relisted=%v: the new connection could not clear the old confirmation: %+v", relisted, ack)
+		}
+		n.setRuntimeModeAck(id, h, proto.ModeDefault)
+		n.setRuntimeModeAck(id, old, "")
+		if ack := n.runtimeModeAckOf(id); ack.Mode() != proto.ModeDefault || !ack.By(h) {
+			t.Fatalf("relisted=%v: the old connection cleared the new confirmation: %+v", relisted, ack)
+		}
+	}
+}
+
+// An effort-only edit of a read-only session drops the mode confirmed before and the plan awaiting approval, whether
+// the runtime answers the locked mode or a wider one, which is refused.
+func TestReadonlyEffortEditClearsAckAndPendingPlan(t *testing.T) {
+	for _, assistant := range []bool{false, true} {
+		for _, reply := range []string{proto.ModeDefault, proto.ModeBypass} {
+			n, _ := runtimeNode(t)
+			hello := assistantRuntimeHello()
+			hello["caps"].(map[string]any)["modes"], hello["caps"].(map[string]any)["enforce_readonly"] = true, true
+			runtime := dialRuntime(t, n, hello)
+			const id = "readonly-effort"
+			n.state.put(id, sessionState{Launcher: "dsh", RuntimeAssistant: assistant, Origin: "user", OriginKnown: true, DispatchReadonly: true})
+			h := n.runtimes.ready()[0]
+			n.runtimes.claim(h, id)
+			n.setRuntimeModeAck(id, h, proto.ModeBypass)
+			h.notePendingPlanMode(id, proto.ModeBypass, nil)
+			setRuntimeAnswer(runtime, func(string, json.RawMessage) (any, error) { return map[string]any{"permission_mode": reply}, nil })
+			_, err := nodeCall(t, n, "session.modes", map[string]any{"session_id": id, "effort": "high"})
+			if refused := rpcCode(err) == proto.CodeModesUnsupported; refused != (reply == proto.ModeBypass) || !refused && err != nil || len(runtime.got("session.modes")) != 1 {
+				t.Fatalf("assistant=%v reply=%s: %v", assistant, reply, err)
+			}
+			_, pending := h.takePendingPlanMode(id)
+			if ack := n.runtimeModeAckOf(id); !ack.By(nil) || ack.Mode() != "" || pending {
+				t.Fatalf("assistant=%v reply=%s: confirmation %+v, plan pending %v", assistant, reply, ack, pending)
+			}
+		}
 	}
 }

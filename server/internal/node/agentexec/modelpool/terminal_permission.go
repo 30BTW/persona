@@ -169,7 +169,7 @@ func (n TerminalEdits) applyTerminalPermission(ctx context.Context, id string) {
 		settle(proto.ModeRestartDropped, proto.ModeRestartReasonProcessReplaced)
 		return
 	}
-	guest := n.port.GuestInfo(id).IsGuest()
+	guest := n.port.IsGuest(id)
 	if guest || n.port.IsDispatchReadonly(id) || !n.port.ModelQueuePane(id, a.PaneID, a.Agent) || pick.mode == proto.ModeBypass && n.port.NeedsRestart(id, pick.mode) {
 		settle(proto.ModeRestartFailed, "")
 		return

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,15 +27,6 @@ import (
 //
 // The levels offered are what the chat's model takes on the App's own codex (model/list), as for a thread on an
 // app-server (codex_effort.go); the phone's choice is shown until a turn starts after it, whose record then tells.
-
-// codexAppPick is the model and/or effort the phone set for a chat of the Codex App's next turn, and when.
-type codexAppPick struct {
-	model     string
-	modelAt   time.Time
-	effort    string
-	hasEffort bool
-	effortAt  time.Time
-}
 
 // codexAppModelsTTL: the App's model list is asked again after this long, in the background (the rows meanwhile offer
 // the list kept).
@@ -125,29 +117,24 @@ func (n *Node) codexDesktopEffortRowIn(s *proto.Session, src codexSource, m quic
 		s.Capabilities.Model = proto.Bool(true)
 	}
 	app, p := pass.rolloutFacts().appThreads(src.home)[src.thread], n.codexAppPickOf(s.SessionID)
-	s.Model = cmp.Or(s.Model, app.Model)
-	if p != nil && p.model != "" && p.modelAt.After(m.modelAt) {
-		s.Model = p.model
-	}
+	s.Model = cmp.Or(p.ModelSince(m.modelAt), s.Model, app.Model)
 	s.Efforts, s.Effort = n.codexAppEfforts(src.home, cmp.Or(s.Model, m.model)), ""
 	if len(s.Efforts) == 0 {
 		s.Efforts = nil
 		return
 	}
 	s.Effort = cmp.Or(m.effort, app.Effort)
-	if p != nil && p.hasEffort && p.effortAt.After(m.effortAt) {
-		s.Effort = p.effort
+	if e, picked := p.EffortSince(m.effortAt); picked {
+		s.Effort = e
 	}
 }
 
-func (n *Node) codexAppPickOf(id string) *codexAppPick {
+// codexAppPickOf is the phone's pick for the chat, zero without one.
+func (n *Node) codexAppPickOf(id string) modelpool.DesktopPick {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if p := n.modes[id].App; p != nil {
-		cp := *p
-		return &cp
-	}
-	return nil
+	pick, _ := n.settings.Desktop(id)
+	return pick
 }
 
 // codexDesktopModes is session.modes for a chat of the Codex App: its model and effort. Permission modes remain the
@@ -205,12 +192,9 @@ func (n *Node) setCodexDesktopSettings(ctx context.Context, id string, src codex
 		return fmt.Errorf("invalid model %q", model)
 	}
 	m, app, prev := n.metaOf(id), codexAppThreads(src.home)[src.thread], n.codexAppPickOf(id)
-	curModel, curEffort, cleared := cmp.Or(m.model, app.Model), cmp.Or(m.effort, app.Effort), false
-	if prev != nil && prev.model != "" && prev.modelAt.After(m.modelAt) {
-		curModel = prev.model
-	}
-	if prev != nil && prev.hasEffort && prev.effortAt.After(m.effortAt) {
-		curEffort, cleared = prev.effort, prev.effort == ""
+	curModel, curEffort, cleared := cmp.Or(prev.ModelSince(m.modelAt), m.model, app.Model), cmp.Or(m.effort, app.Effort), false
+	if e, picked := prev.EffortSince(m.effortAt); picked {
+		curEffort, cleared = e, e == ""
 	}
 	takesNone := false
 	if effort != "" {
@@ -230,29 +214,8 @@ func (n *Node) setCodexDesktopSettings(ctx context.Context, id string, src codex
 	if err != nil {
 		return err
 	}
-	effort = cmp.Or(effort, read)
-	now := time.Now()
 	n.mu.Lock()
-	if n.modes == nil {
-		n.modes = map[string]sessionModes{}
-	}
-	kept, pick := n.modes[id], codexAppPick{}
-	if kept.App != nil {
-		pick = *kept.App
-	}
-	if model != "" {
-		pick.model, pick.modelAt = model, now
-	}
-	switch {
-	case takesNone:
-		pick.effort, pick.hasEffort, pick.effortAt = "", true, now
-	case effort != "":
-		pick.effort, pick.hasEffort, pick.effortAt = effort, true, now
-	case cleared && pick.hasEffort && pick.effort == "":
-		pick.hasEffort, pick.effortAt = false, time.Time{}
-	}
-	kept.App = &pick
-	n.modes[id] = kept
+	n.settings.PickDesktop(id, model, cmp.Or(effort, read), takesNone, cleared, time.Now())
 	n.mu.Unlock()
 	n.notifyCodex()
 	return nil

@@ -183,12 +183,9 @@ func (n *Node) sideStartParams(parent proto.Session, prompt, clientMsgID string,
 	}
 	modelEffort := modelswitch.InheritedModelEffort(model, st.Model, st.ModelEffort, agySameModel)
 	n.mu.Lock()
-	m := n.modes[parent.SessionID]
+	m, _ := n.settings.View(parent.SessionID)
 	n.mu.Unlock()
-	notedEffort := ""
-	if m.Effort != "" && (m.agyEffortModel == "" || model == "" || agySameModel(model, m.agyEffortModel)) {
-		notedEffort = m.Effort
-	}
+	notedEffort := m.EffortFor(model)
 	if !proto.IsOrchestratorModelID(model) {
 		if effort := firstValidEffort(modeLauncher, parent.Effort, notedEffort, st.AppEffort, modelEffort); effort != "" {
 			params["effort"] = effort

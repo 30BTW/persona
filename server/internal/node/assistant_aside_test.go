@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
@@ -354,7 +355,7 @@ func TestAssistantAsidePreservesModeEffortLauncherAndCwd(t *testing.T) {
 			RuntimeAssistant: true,
 		})
 		n.mu.Lock()
-		n.modes[id] = sessionModes{Effort: "max", agyEffortModel: "claude-opus-4-6"}
+		n.settings.NoteAgy(id, "", "", "claude-opus-4-6", "max", true, time.Now())
 		n.mu.Unlock()
 		_ = agy.peer.Notify("runtime.sessions", map[string]any{"sessions": []map[string]any{{
 			"session_id":      id,
@@ -432,7 +433,7 @@ func TestAssistantAsidePreservesModeEffortLauncherAndCwd(t *testing.T) {
 			ModelEffort: "high",
 		})
 		n.mu.Lock()
-		n.modes[id] = sessionModes{Effort: "ultra"} // Codex-only, invalid on Claude
+		n.settings.Note(id, "", "ultra", time.Now()) // Codex-only, invalid on Claude
 		n.mu.Unlock()
 		n.processes.Register(id, "", testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude"}, agentexec.ProcessRun{Busy: true}, modelExecution{}))
 		made, err := n.assistantAsideRPC(context.Background(), assistantAsideParams{SessionID: id, NewSessionID: "66666666-3333-4444-8555-666666666603", Title: "q"})

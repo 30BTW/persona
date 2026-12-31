@@ -43,7 +43,7 @@ func TestModelRetryRefusesUserStop(t *testing.T) {
 	for _, cause := range []proto.StopCause{proto.StopUser, proto.StopExit} {
 		t.Run(cause.String(), func(t *testing.T) {
 			n := assistantNode(t)
-			n.modes = map[string]sessionModes{}
+			resetSettingsBook(n)
 			n.state.put("11111111-2222-3333-4444-555555555555", sessionState{StopCause: cause})
 			_, err := n.admitAssistant(runtimeextras.WithClientMsgID(t.Context(), "model-retry:11111111-2222-3333-4444-555555555555:1:1"), assistantMessage{id: "11111111-2222-3333-4444-555555555555", launcher: "claude", text: "Continue"}, modelExecution{})
 			if code, data := refusalOf(t, err); code != agentStopped || data["delivered"] != "none" {
@@ -57,7 +57,7 @@ func TestModelRetryRPCRefusesUserStop(t *testing.T) {
 	for _, cause := range []proto.StopCause{proto.StopUser, proto.StopExit} {
 		t.Run(cause.String(), func(t *testing.T) {
 			n := assistantNode(t)
-			n.modes = map[string]sessionModes{}
+			resetSettingsBook(n)
 			n.state.put("11111111-2222-3333-4444-555555555555", sessionState{StopCause: cause})
 			params, err := json.Marshal(map[string]any{"session_id": "11111111-2222-3333-4444-555555555555", "text": "Continue", "client_msg_id": "model-retry:11111111-2222-3333-4444-555555555555:1:1"})
 			if err != nil {

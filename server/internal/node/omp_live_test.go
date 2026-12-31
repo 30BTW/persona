@@ -31,7 +31,8 @@ func TestOmpLiveAttachesToHerdrAndRuntime(t *testing.T) {
 	t.Setenv("PI_CODING_AGENT_DIR", "")
 	n.hosts = herdrHosts(herdr.New()) // HERDR_SOCKET_PATH selects the explicitly isolated real server.
 	n.dir = filepath.Join(home, ".persona")
-	n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
+	n.panePIDs = map[string]panePID{}
+	resetSettingsBook(n)
 	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
 	n.transcriptMetaCache.ClearMetaAndScans()
 	n.claudeDirs, n.codices = newTestClaudeDirs(n), newCodexRegistry()

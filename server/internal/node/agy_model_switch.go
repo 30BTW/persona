@@ -37,19 +37,6 @@ func agyCatalogEntryFrom(e agy.SwitchOrchEntry) agyCatalogEntry {
 	return agyCatalogEntry{efforts: slices.Clone(e.Efforts), defaultEffort: e.DefaultEffort}
 }
 
-func switchOrchModeOf(m sessionModes) agy.SwitchOrchMode {
-	om := agy.SwitchOrchMode{
-		Mode:        m.Mode,
-		Effort:      m.Effort,
-		EffortAt:    m.EffortAt,
-		EffortModel: m.agyEffortModel,
-	}
-	if m.Model != nil {
-		om.Model = &agy.SwitchOrchPendingModel{Model: m.Model.Model, From: m.Model.From, At: m.Model.At}
-	}
-	return om
-}
-
 // agyModelCatalogCacheDeps binds only the global catalog cache; recordAgyModelCatalog has no Node.
 func agyModelCatalogCacheDeps() agy.SwitchOrchDeps {
 	return agy.SwitchOrchDeps{
@@ -114,9 +101,9 @@ func (n *Node) switchOrchDeps() agy.SwitchOrchDeps {
 	}
 	d.Mode = func(id string) (agy.SwitchOrchMode, bool) {
 		n.mu.Lock()
-		m, has := n.modes[id]
+		v, has := n.settings.View(id)
 		n.mu.Unlock()
-		return switchOrchModeOf(m), has
+		return v.Agy(), has
 	}
 	d.Agents = func() []host.Agent {
 		v := n.panes.View()
@@ -174,7 +161,7 @@ func (n *Node) switchOrchDeps() agy.SwitchOrchDeps {
 	d.PrevEffort = func(id string) string {
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		return n.modes[id].Effort
+		return n.settings.Effort(id)
 	}
 	return d
 }
@@ -256,10 +243,6 @@ func (n *Node) agyRuntimeModelEffort(launcher, model, effort string) (string, st
 
 func agySameModel(a, b string) bool { return agy.SameModel(a, b) }
 
-func agyShownEffort(m sessionModes, activeModel, fromTranscript string) string {
-	return agy.SwitchOrchShownEffort(switchOrchModeOf(m), activeModel, fromTranscript, pendingModelTTL)
-}
-
 // agyPaneControls populates live model, effort and permission controls on a terminal agy row.
 func (n *Node) agyPaneControls(s *proto.Session, id string) {
 	agy.SwitchOrchPaneControls(n.switchOrchDeps(), s, id)
@@ -301,25 +284,9 @@ func (n *Node) agyTranscriptModel(id, pane string) string {
 }
 
 func (n *Node) noteAgySwitch(id, model, from, effortModel, effort string, setEffort bool) {
-	now := time.Now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.modes == nil {
-		n.modes = map[string]sessionModes{}
-	}
-	m := n.modes[id]
-	om := switchOrchModeOf(m)
-	agy.SwitchOrchNoteSwitch(&om, model, from, effortModel, effort, setEffort, now, pendingModelTTL)
-	if om.ClearAwaited {
-		m.Awaited = nil
-	}
-	if om.Model != nil {
-		m.Model = &pendingModel{Model: om.Model.Model, From: om.Model.From, At: om.Model.At}
-	} else {
-		m.Model = nil
-	}
-	m.Effort, m.EffortAt, m.agyEffortModel = om.Effort, om.EffortAt, om.EffortModel
-	n.modes[id] = m
+	n.settings.NoteAgy(id, model, from, effortModel, effort, setEffort, time.Now())
 }
 
 func (n *Node) runAgySwitchCommand(ctx context.Context, pane, cmd, before string, check func(delta string) error) (string, error) {

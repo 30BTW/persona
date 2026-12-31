@@ -13,76 +13,35 @@ import (
 
 // --- gateway decision -------------------------------------------------------
 
-type fakeGateway struct {
-	home          string
-	startDir      string
-	keptOK        bool
-	keptArgs      []string
-	keptConfig    string
-	baseURL       string
-	anthropic     bool
-	settingsArg   string
-	managedConfig string
-	envVars       [][2]string
-	effectiveAuto string
-	endpoint      string
-	settingsMode  string
-	agentType     string
-	getenv        map[string]string
-}
-
-func (f *fakeGateway) Home() string        { return f.home }
-func (f *fakeGateway) StartDirRaw() string { return f.startDir }
-func (f *fakeGateway) KeptProbe(context.Context, string) (any, []string, string, bool) {
-	return nil, f.keptArgs, f.keptConfig, f.keptOK
-}
-func (f *fakeGateway) ManagedBaseURL(proto.ManagedLauncher) string { return f.baseURL }
-func (f *fakeGateway) AnthropicEndpoint(string) bool               { return f.anthropic }
-func (f *fakeGateway) SettingsArg(args []string) string            { return f.settingsArg }
-func (f *fakeGateway) ManagedConfigDir(proto.ManagedLauncher) string {
-	return f.managedConfig
-}
-func (f *fakeGateway) LauncherEnvVars(string) [][2]string { return f.envVars }
-func (f *fakeGateway) EffectiveEnv(any, string, string, string, string, string) string {
-	return f.effectiveAuto
-}
-func (f *fakeGateway) Endpoint(any, string, string, string, string) string { return f.endpoint }
-func (f *fakeGateway) SettingsDefaultMode([]string, string, string, string) string {
-	return f.settingsMode
-}
-func (f *fakeGateway) AgentType(string) string { return f.agentType }
-func (f *fakeGateway) Getenv(k string) string  { return f.getenv[k] }
-
-// TestRapidModesGatewayPredicate drives the non-managed Claude path with
-// generated guard facts and checks the result against an independent oracle:
-// proto.ModeDefault is returned exactly when none of the early-return guards
-// fire. The result is always "" or proto.ModeDefault and never panics.
+// TestRapidModesGatewayPredicate drives GatewayDefaultMode with generated
+// Anthropic, classifier, and settings-mode combinations and checks the result
+// against an independent oracle: proto.ModeDefault is returned exactly when
+// none of the early-return guards fire.
 func TestRapidModesGatewayPredicate(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		anthropic := rapid.Bool().Draw(rt, "anthropic")
-		autoServer := rapid.SampledFrom([]string{"", "   ", "  http://classifier ", "http://x"}).Draw(rt, "autoServer")
-		cfgMode := rapid.SampledFrom([]string{"", "auto", "default", "bypassPermissions"}).Draw(rt, "cfgMode")
-		f := &fakeGateway{
-			home:          "",
-			anthropic:     anthropic,
-			effectiveAuto: autoServer,
-			settingsMode:  cfgMode,
-			endpoint:      "https://gateway.example",
-			getenv:        map[string]string{"CLAUDE_CONFIG_DIR": "/cfg"},
-		}
-		got := ClaudeGatewayDefaultMode(context.Background(), "claude", "/cwd", "/cfg", proto.ManagedLauncher{}, false, f)
+		autoServer := rapid.SampledFrom([]string{"", "   ", "\t \n", "  http://classifier ", "http://x"}).Draw(rt, "autoServer")
+		cfgMode := rapid.SampledFrom([]string{"", "auto", "default", "acceptEdits", "bypassPermissions"}).Draw(rt, "cfgMode")
+
+		got := GatewayDefaultMode(anthropic, autoServer, cfgMode)
 
 		want := proto.ModeDefault
 		if anthropic || trimSpace(autoServer) != "" || (cfgMode != "" && cfgMode != "auto") {
 			want = ""
 		}
 		if got != want {
-			rt.Fatalf("gateway = %q, want %q (anthropic=%v auto=%q cfg=%q)", got, want, anthropic, autoServer, cfgMode)
+			rt.Fatalf("GatewayDefaultMode(%v, %q, %q) = %q, want %q", anthropic, autoServer, cfgMode, got, want)
 		}
 		if got != "" && got != proto.ModeDefault {
-			rt.Fatalf("gateway returned unexpected mode %q", got)
+			rt.Fatalf("GatewayDefaultMode returned unexpected mode %q", got)
 		}
 	})
+}
+
+func TestGatewayDefaultModeWhitespaceClassifierWithAuto(t *testing.T) {
+	if got := GatewayDefaultMode(false, "   \t ", "auto"); got != proto.ModeDefault {
+		t.Fatalf("GatewayDefaultMode(false, whitespace, auto) = %q, want %q", got, proto.ModeDefault)
+	}
 }
 
 func trimSpace(s string) string {

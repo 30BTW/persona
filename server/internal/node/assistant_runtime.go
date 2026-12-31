@@ -1012,7 +1012,7 @@ func (n *Node) sendRuntimeInput(ctx context.Context, target nodeassistant.Target
 	if !command {
 		n.ttft.armOwned(ttftKey, h.serial, ttftGen, sentAt, "")
 	}
-	if ack := n.runtimeModeAckOf(id); requestedSendMode == "" || ack.host != h || ack.mode != requestedSendMode {
+	if ack := n.runtimeModeAckOf(id); requestedSendMode == "" || !ack.By(h) || ack.Mode() != requestedSendMode {
 		n.setRuntimeModeAck(id, h, "") // a turn that may change the mode confirms nothing until the runtime answers (#25843)
 	}
 	n.invalidateRuntimeReadFlights(id)
@@ -1190,7 +1190,7 @@ func (n *Node) assistantSendResult(id string, queued *sessionexec.QueueReceipt) 
 // falling back to the persisted session state after a node restart, "" none.
 func (n *Node) assistantModeOf(id string) string {
 	n.mu.Lock()
-	mode := n.modes[id].Mode
+	mode := n.settings.Mode(id)
 	n.mu.Unlock()
 	if mode != "" || n.state == nil {
 		return mode

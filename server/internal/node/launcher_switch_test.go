@@ -718,7 +718,7 @@ func TestASwitchOutlivingItsConnectionIsWrittenByTheNextNode(t *testing.T) {
 
 	next, _ := testNode(t)
 	next.share.Store(n.switches())
-	next.modes = map[string]sessionModes{}
+	resetSettingsBook(next)
 	var mu sync.Mutex
 	var written []sessionState
 	next.state.persist = func(id string, v sessionState) {

@@ -53,7 +53,8 @@ func TestLiveCodexStart(t *testing.T) {
 	if n.logger == nil {
 		n.logger = log.New(os.Stderr, "node: ", log.Lmicroseconds)
 	}
-	n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
+	n.panePIDs = map[string]panePID{}
+	resetSettingsBook(n)
 	n.dir = t.TempDir()
 	n.bin = os.Getenv("PERSONA_PERSONAD")
 	if n.bin == "" {

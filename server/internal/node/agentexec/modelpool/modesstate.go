@@ -89,9 +89,9 @@ func effortConfirmKey(picker string, refresh bool, refreshedScreen string) (key 
 	return "s", false
 }
 
-// guestModeEscalation reports whether a guest runtime reply named a permission mode beyond default, which the node
+// GuestModeEscalation reports a session.modes reply that moved a guest off the default mode, which the node
 // treats as an escalation and revokes the guest.
-func guestModeEscalation(replyMode string) bool {
+func GuestModeEscalation(replyMode string) bool {
 	return replyMode != "" && replyMode != proto.ModeDefault
 }
 
@@ -107,11 +107,11 @@ func ReadonlyModesReplyAllowed(requested, reply, enforced string) bool {
 	return requested == "" && ReadonlyModeAllowed(reply, enforced, false)
 }
 
-// reconcileRuntimeMode applies the two post-call rules to a runtime session.modes reply: an inbox reply may not land
+// ReconcileRuntimeMode applies the two post-call rules to a runtime session.modes reply: an inbox reply may not land
 // on auto/plan/bypass (the sanitized reply is ignored), and an auto request that comes back bypass on a normal
 // (non-inbox, non-guest) runtime is recorded as a degradation. It returns the effective mode to record (the current
 // mode when the reply is absent, equal, unknown or sanitized away) and whether the auto->bypass degradation happened.
-func reconcileRuntimeMode(reply, requested, current string, isInbox, isGuest bool) (effective string, autoDegraded bool) {
+func ReconcileRuntimeMode(reply, requested, current string, isInbox, isGuest bool) (effective string, autoDegraded bool) {
 	if reply == "" || reply == current || !slices.Contains(proto.PermissionModes, reply) {
 		return current, false
 	}

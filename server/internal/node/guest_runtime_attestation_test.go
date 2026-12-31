@@ -1164,6 +1164,6 @@ func detachedNilStateNode(t *testing.T, live *Node) *Node {
 	n, _ := testNode(t)
 	n.state, n.runtimes, n.runtimeHost, n.peer, n.hosts, n.claudeDirs = nil, live.runtimes, live.runtimeHost, live.peer, live.hosts, live.claudeDirs
 	n.transcriptMetaCache.ClearMetaAndScans()
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	return n
 }

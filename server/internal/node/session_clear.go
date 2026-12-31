@@ -261,7 +261,8 @@ func (n *Node) restartClearedSession(ctx context.Context, site terminalSite, own
 	} else {
 		n.state.clearContext(p.id, p.previous, p.identity)
 		n.mu.Lock()
-		delete(n.modes, p.id)
+		n.settings.Delete(p.id)
+		delete(n.ultracodes, p.id)
 		n.mu.Unlock()
 		owner.finishSameID(site, p)
 	}
@@ -470,20 +471,21 @@ func (c codexCLI) withdrawExclusions(_ terminalSite, _ *sessionClearLaunch) {}
 
 func (c agyCLI) clearBusy(string, host.Agent) bool { return false }
 
-func (c agyCLI) clearAgyEffort(launcher, model, prevEffort string, modes sessionModes) string {
+func (c agyCLI) clearAgyEffort(launcher, model, prevEffort string, modes agy.SwitchOrchMode) string {
 	found, efforts := false, []string(nil)
 	if entry, ok := c.n.agyCatalogFor(launcher, model); ok {
 		found, efforts = true, entry.efforts
 	}
-	return agy.ClearEffort(model, prevEffort, modes.Effort, modes.agyEffortModel, modes.Model != nil, found, efforts)
+	return agy.ClearEffort(model, prevEffort, modes.Effort, modes.EffortModel, modes.Model != nil, found, efforts)
 }
 
 func (c agyCLI) prepareClear(ctx context.Context, site terminalSite, p *sessionClearLaunch) error {
 	n := c.n
 	p.cwd = c.cwd(p.id, site.a)
 	n.mu.Lock()
-	modes := n.modes[p.id]
+	view, _ := n.settings.View(p.id)
 	n.mu.Unlock()
+	modes := view.Agy()
 	p.mode = cmp.Or(modes.Mode, p.previous.AppMode, proto.ModeDefault)
 	if p.mode == "auto" && n.agyAutoModeUnavailable(p.launcher) {
 		return clearUnsupported("the launcher cannot restart Antigravity in its current permission mode")

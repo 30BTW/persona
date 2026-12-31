@@ -59,3 +59,8 @@ func FamilyForDeclaration(declared, name string) (Family, error) {
 func AsAdapterKey(family Family) AdapterKey {
 	return AdapterKey{Family: family, Protocol: ProtocolHeadlessCLI}
 }
+
+// IsClaudeAgentType reports an explicit managed-launcher agent type that is
+// Claude Code. It is the exact-type classifier the gateway default-mode
+// decision uses; an empty type is not Claude here.
+func IsClaudeAgentType(agentType string) bool { return agentType == string(FamilyClaude) }

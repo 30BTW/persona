@@ -134,15 +134,6 @@ func (n *Node) transferDesktopSettings(oldID, newID string) {
 	}
 	n.ccPlugins.moveQueuedSettings(oldID, newID)
 	n.mu.Lock()
-	if m, ok := n.modes[oldID]; ok {
-		cur := n.modes[newID]
-		if m.Model != nil {
-			cur.Model = m.Model
-		}
-		if m.Effort != "" {
-			cur.Effort, cur.EffortAt = m.Effort, m.EffortAt
-		}
-		n.modes[newID] = cur
-	}
+	n.settings.TransferModelEffort(oldID, newID)
 	n.mu.Unlock()
 }

@@ -470,11 +470,7 @@ func TestCodexAppModelSwitchReconcilesEffortAfterNoEffortModel(t *testing.T) {
 	}
 	<-bus.settings
 	n.mu.Lock()
-	if m := n.modes[id]; m.App != nil {
-		earlier := time.Now().Add(-2 * time.Second)
-		m.App.modelAt, m.App.effortAt = earlier, earlier
-		n.modes[id] = m
-	}
+	n.settings.PickDesktop(id, "gpt-plain", "", true, false, time.Now().Add(-2*time.Second))
 	n.mu.Unlock()
 	at := time.Now().Add(-time.Second).UTC().Format(time.RFC3339Nano)
 	appendLines(t, rollout, `{"timestamp":"`+at+`","type":"turn_context","payload":{"model":"gpt-x","effort":"high"}}`)

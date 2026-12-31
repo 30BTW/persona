@@ -79,7 +79,7 @@ func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (a
 	st, _ := n.state.get(parent.SessionID)
 	_, owned := n.state.personaStart(parent.SessionID)
 	n.mu.Lock()
-	m := n.modes[parent.SessionID]
+	m, _ := n.settings.View(parent.SessionID)
 	n.mu.Unlock()
 	mode := firstValidMode(agent, n.assistantModeOf(parent.SessionID), parent.PermissionMode)
 	if agent == "codex" {
@@ -87,10 +87,7 @@ func (n *Node) assistantAsideRPC(ctx context.Context, p assistantAsideParams) (a
 	}
 	launcher, cwd := firstNonEmpty(parent.Launcher, st.Launcher), firstNonEmpty(parent.Cwd, st.Cwd)
 	model := modelswitch.InheritedModelForAgent(agent, parent.SourceKind, parent.RequestedModel, firstNonEmpty(n.pickedModel(parent.SessionID), st.Model), parent.Model, owned)
-	notedEffort := ""
-	if m.Effort != "" && (m.agyEffortModel == "" || model == "" || agySameModel(model, m.agyEffortModel)) {
-		notedEffort = m.Effort
-	}
+	notedEffort := m.EffortFor(model)
 	modelEffort := modelswitch.InheritedModelEffort(model, st.Model, st.ModelEffort, agySameModel)
 	effort := ""
 	if !proto.IsOrchestratorModelID(model) {

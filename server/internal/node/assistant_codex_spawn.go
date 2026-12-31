@@ -239,7 +239,8 @@ func (p codexSparePort) AbandonFreshStart(id string) {
 	p.n.state.abandonStart(id)
 	p.n.mu.Lock()
 	p.n.localTranscripts.Paths().Delete(id)
-	delete(p.n.modes, id)
+	p.n.settings.Delete(id)
+	delete(p.n.ultracodes, id)
 	p.n.mu.Unlock()
 }
 

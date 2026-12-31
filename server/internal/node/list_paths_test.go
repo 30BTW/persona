@@ -264,7 +264,7 @@ func TestListPassAssistantChecks(t *testing.T) {
 	for _, id := range []string{oldID, recentID} {
 		n.state.put(id, sessionState{Cwd: cwd, Launcher: agyAgent})
 	}
-	n.modes[recentID] = sessionModes{Mode: proto.ModePlan}
+	n.settings.Note(recentID, proto.ModePlan, "", time.Now())
 	n.runtimes = newRuntimeRegistry()
 	h := n.runtimes.add(nil)
 	readyAs(h, agyRuntimeID, "")

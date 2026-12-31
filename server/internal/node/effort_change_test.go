@@ -67,7 +67,7 @@ func TestQueuedEffortConfirmationSurvivesReconnect(t *testing.T) {
 	done := empty + "\n  ⎿  Set effort level to high (this session only)\n"
 	f.screenSteps(pane, func(c herdrCall) bool { return isKeys("enter")(c) || isKeys("s")(c) }, empty, listPicker, done)
 	f.reply("session.snapshot", snapshot(nil, nil, []any{claudeAgent(sidA, proto.StatusIdle, pane, "w1:t1", "w1", cwd, "")}, nil))
-	worker.tryEffortChange(sidA)
+	worker.terminalEdits().TryEffortChange(sidA)
 	if row := readRow(serving, pane, old); row.PendingEffort != nil || row.Effort != "high" {
 		t.Fatalf("serving Node lost the confirmation: %+v", row)
 	}
@@ -119,7 +119,7 @@ func TestQueuedEffortRechecksIdleBeforeTyping(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Simulate a list built from an idle snapshot just before another turn started.
-	n.wakeEffortChange(&proto.Session{SessionID: sidA, PaneID: "w1:p1", Status: proto.StatusIdle, PendingEffort: new("high")})
+	n.terminalEdits().WakeEffortChange(&proto.Session{SessionID: sidA, PaneID: "w1:p1", Status: proto.StatusIdle, PendingEffort: new("high")})
 	waitCalls(t, f, "session.snapshot", 2)
 	unlock, err := n.inputTurn(context.Background(), sidA)
 	if err != nil {
@@ -146,7 +146,7 @@ func TestFailedQueuedEffortClearsWhenPaneCloses(t *testing.T) {
 	n, f, _, _, _ := switchNode(t, proto.StatusBlocked, nil)
 	n.switches().SetEffortChange(sidA, modelpool.NewEffortChange("high", "w1:p1", true))
 	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
-	n.tryEffortChange(sidA)
+	n.terminalEdits().TryEffortChange(sidA)
 	if change := n.switches().EffortChange(sidA); change.Target() != "" || change.Failed() {
 		t.Fatalf("closed pane left a failed effort change: %+v", change)
 	}

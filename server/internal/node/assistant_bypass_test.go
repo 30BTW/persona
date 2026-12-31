@@ -165,7 +165,7 @@ func TestAssistantBypassPreservesRuntimeSelection(t *testing.T) {
 		t.Fatalf("runtime selection overwritten: %s, %v", sends[len(sends)-1], err)
 	}
 	n.mu.Lock()
-	delete(n.modes, sid)
+	n.settings.Delete(sid)
 	n.mu.Unlock()
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{"session_id": sid, "text": "after restart"}); err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestAssistantBypassGateReportsPermissionMode(t *testing.T) {
 	const sid = "11111111-1111-4111-8111-111111111111"
 	n.mu.Lock()
 	n.processes.Register(sid, "", testProc(agentexec.ProcessStart{ID: sid, Agent: "claude"}))
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	n.mu.Unlock()
 	n.noteModes(sid, proto.ModeBypass, "")
 	base, release, err := openGate(n, "ex", sid)

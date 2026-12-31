@@ -56,7 +56,7 @@ func TestRequestedModelSurvivesStateReloadAndGatewayEcho(t *testing.T) {
 // A model picked in the app after the start (a switch typed into its Claude Code, a launcher switch's model) is the one
 // the session was last asked to run: the apps' model pill names it, not the start's and not a gateway's echo (#26534).
 func TestRequestedModelIsTheLatestPickInTheApp(t *testing.T) {
-	n := &Node{state: newState(), modes: map[string]sessionModes{}}
+	n := &Node{state: newState()}
 	n.state.put("agent", sessionState{Launcher: "gw", Model: "seed-ultrafast"})
 	row := proto.Session{SessionID: "agent", Model: "model_api/seed-serving-dev-test-20261128"}
 	n.decorateState(&row, true)

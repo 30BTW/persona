@@ -107,7 +107,7 @@ func TestAgyAssistantCommandGateUsesModeAtPermissionRequest(t *testing.T) {
 	publishMode(proto.ModeBypass)
 	t.Run("node restart reloads the saved mode", func(t *testing.T) {
 		n.mu.Lock()
-		delete(n.modes, sid)
+		n.settings.Delete(sid)
 		n.mu.Unlock()
 		ask(t, proto.ModeBypass, screenshot, 0)
 	})
@@ -508,7 +508,7 @@ func TestRuntimeAssistantBashRoutesThroughLarkGateAndGrantsProxy(t *testing.T) {
 
 		// Clear both live and persisted mode so node mode is genuinely unset.
 		n.mu.Lock()
-		delete(n.modes, sid)
+		n.settings.Delete(sid)
 		n.mu.Unlock()
 		if st, ok := n.state.get(sid); ok {
 			st.AppMode = ""

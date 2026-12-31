@@ -533,7 +533,7 @@ func peerSessionModeAt(ctx context.Context, n *Node, c claudeProc, id string) st
 			if launched := claude.ArgsPermissionMode(args); launched != "" {
 				return launched
 			}
-			return cmp.Or(gatewayPort{n}.SettingsDefaultMode(args, c.Cwd, configDir, n.home), mode)
+			return cmp.Or(n.claudeSettingsDefaultMode(args, c.Cwd, configDir), mode)
 		}
 	}
 	return mode
@@ -686,8 +686,8 @@ func (n *Node) drivenClaudePane(id string) (string, bool) {
 		}
 	}
 	if len(panes) == 0 {
-		if found := n.findLiveClaudeBySessionID(id, "", ""); found.pid > 0 {
-			add(found.pid)
+		if found := n.findLiveClaudeBySessionID(id, "", ""); found.PID() > 0 {
+			add(found.PID())
 		}
 	}
 	panes = slices.DeleteFunc(panes, func(pane string) bool { return !n.paneHostEnabled(pane) })

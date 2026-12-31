@@ -244,7 +244,7 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 	}
 	n.state = newState()
 	n.state.merge(map[string]sessionState{testThread: restored, other: untouched})
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	if mode, _ := n.currentModes(testThread, quickMeta{mode: "untrusted", sandbox: "workspace-write", modeAt: time.Now().Add(time.Hour)}); mode != proto.ModeBypass {
 		t.Fatalf("old rollout overrode persisted mode: %s", mode)
 	}
@@ -314,7 +314,7 @@ func TestCodexInheritedPolicyRefusalHasNoFallback(t *testing.T) {
 func TestCodexFullAccessKeepsConnectorProxyRules(t *testing.T) {
 	api := newFakeAPI(t)
 	n, _ := gateNode(t, api.URL, proto.LarkRule{Method: "DELETE", Path: "/messages/*", Action: "deny"})
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	n.noteModes(testThread, proto.ModeBypass, "")
 	base, release, err := openGate(n, "ex", testThread)
 	if err != nil {

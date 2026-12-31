@@ -95,7 +95,7 @@ func TestStaleSessionFileDoesNotHijackAnotherSessionsPane(t *testing.T) {
 	if gotPane, err := n.paneFor(context.Background(), sidA); err == nil {
 		t.Fatalf("paneFor(stopped sidA) = %q, want error (must not return B's pane w1:p1)", gotPane)
 	}
-	if got := n.findLiveClaudeBySessionID(sidA, "", ""); got.known() {
+	if got := n.findLiveClaudeBySessionID(sidA, "", ""); got.Known() {
 		t.Fatalf("findLiveClaudeBySessionID(stopped sidA) = %+v, want none (stale procStart must be ignored)", got)
 	}
 
@@ -213,7 +213,7 @@ func TestLiveClaudeRecoveryBySessionIDAndOpenFD(t *testing.T) {
 			return nil
 		})
 
-		gotPID, _ := n.liveClaudeProcess(context.Background(), sidA)
+		gotPID := n.liveClaudeProcessInfo(context.Background(), sidA).PID()
 		if gotPID != openFDPID {
 			t.Fatalf("liveClaudeProcess = %d, want open-fd pid %d (not cleared pid %d)", gotPID, openFDPID, clearedPID)
 		}
@@ -256,23 +256,13 @@ func TestLiveClaudeRecoveryBySessionIDAndOpenFD(t *testing.T) {
 			},
 		})
 
-		gotPID, _ := n.liveClaudeProcess(context.Background(), sidA)
+		gotPID := n.liveClaudeProcessInfo(context.Background(), sidA).PID()
 		if gotPID != claudePID {
 			t.Fatalf("liveClaudeProcess via descendant = %d, want %d", gotPID, claudePID)
 		}
 	})
 
 	t.Run("fork-session argv never matches the original session ID", func(t *testing.T) {
-		for _, argv := range [][]string{
-			{"claude", "--resume", sidA, "--fork-session"},
-			{"claude", "-r", sidA, "--fork-session"},
-			{"claude", "--fork-session", "--resume=" + sidA},
-			{"claude", "--session-id", sidA, "--fork-session"},
-		} {
-			if got := argvSessionID(argv); got != "" {
-				t.Errorf("argvSessionID(%v) = %q, want empty for --fork-session", argv, got)
-			}
-		}
 		n, _, _ := herdrNode(t)
 		const forkedPID = 5401
 		run := withProcesses(t)
@@ -282,7 +272,7 @@ func TestLiveClaudeRecoveryBySessionIDAndOpenFD(t *testing.T) {
 				forkedPID: {"claude", "--resume", sidA, "--fork-session"},
 			}, true, true
 		})
-		if got := n.findLiveClaudeBySessionID(sidA, "", ""); got.known() {
+		if got := n.findLiveClaudeBySessionID(sidA, "", ""); got.Known() {
 			t.Fatalf("findLiveClaudeBySessionID matched forked process %+v to original session %s", got, sidA)
 		}
 	})
@@ -305,13 +295,13 @@ func TestLiveClaudeRecoveryBySessionIDAndOpenFD(t *testing.T) {
 			}
 			return nil
 		})
-		if got := n.findLiveClaudeBySessionID(sidA, "w1:p1", ""); got.pid != matchPID || got.pane != "w2:p9" {
+		if got := n.findLiveClaudeBySessionID(sidA, "w1:p1", ""); got.PID() != matchPID || got.Pane() != "w2:p9" {
 			t.Fatalf("other-pane match = %+v, want pid=%d pane=w2:p9", got, matchPID)
 		}
 
 		// Process has no pane env at all -> label as "" (never w1:p1).
 		stubPaneEnvOfPID(t, func(int) map[string]string { return nil })
-		if got := n.findLiveClaudeBySessionID(sidA, "w1:p1", ""); got.pid != matchPID || got.pane != "" {
+		if got := n.findLiveClaudeBySessionID(sidA, "w1:p1", ""); got.PID() != matchPID || got.Pane() != "" {
 			t.Fatalf("no-pane match = %+v, want pid=%d pane=\"\"", got, matchPID)
 		}
 
@@ -322,7 +312,7 @@ func TestLiveClaudeRecoveryBySessionIDAndOpenFD(t *testing.T) {
 			}
 			return nil
 		})
-		if got := n.findLiveClaudeBySessionID(sidA, "w1:p1", ""); got.pid != matchPID || got.pane != "w1:p1" {
+		if got := n.findLiveClaudeBySessionID(sidA, "w1:p1", ""); got.PID() != matchPID || got.Pane() != "w1:p1" {
 			t.Fatalf("matching-pane match = %+v, want pid=%d pane=w1:p1", got, matchPID)
 		}
 	})
@@ -390,7 +380,7 @@ func TestStoppedClaudePersistsModeModelEffortAndAppliesOnNextStart(t *testing.T)
 
 		// Simulate node restart: clear in-memory n.modes and offline scan cache.
 		n.mu.Lock()
-		n.modes = map[string]sessionModes{}
+		resetSettingsBook(n)
 		n.mu.Unlock()
 		forgetOfflineScan()
 

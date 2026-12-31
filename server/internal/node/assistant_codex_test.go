@@ -678,7 +678,7 @@ func withFakeHub(t *testing.T, n *Node) *fakeHub {
 func codexTestNode(t testing.TB) *Node {
 	n, _ := testNode(t)
 
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	n.transcriptMetaCache.ClearMetaAndScans()
 	n.logger = log.New(io.Discard, "", 0)
 	return n

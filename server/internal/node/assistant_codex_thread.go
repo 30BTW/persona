@@ -264,7 +264,7 @@ func (n *Node) openAssistantCodex(ctx context.Context, c *nodeassistant.CodexCon
 // projecting a configured workspace policy onto "auto", for example, would disable its network access.
 func (n *Node) codexPermissionMode(id string) string {
 	n.mu.Lock()
-	mode := n.modes[id].Mode
+	mode := n.settings.Mode(id)
 	n.mu.Unlock()
 	if mode != "" {
 		return mode

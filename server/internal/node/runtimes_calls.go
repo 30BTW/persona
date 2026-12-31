@@ -570,10 +570,10 @@ func (n *Node) readonlyCallGate(ctx context.Context, h *runtimeConn, id string, 
 	if enforce {
 		err = n.verifyRuntimeEnforcedReadonlyCall(h, roIDs, state, expectGen, expectCapGen)
 		if err == nil && mode != "" && !modelpool.ReadonlyModeAllowed(mode, h.enforcedReadonlyMode(state.Launcher), modesCall) {
-			err = modelpool.ReadonlyModesRefused(ctx, updateDeps{n: n, planHistory: n.state})
+			err = modelpool.ReadonlyModesRefused(ctx)
 		}
 	} else if modesCall && runtimeextras.DirectModesReadonlyPrecheckBlocked(n.usesGuestModesPolicy(h, id), boundDispatch, mode) {
-		err = modelpool.ReadonlyModesRefused(ctx, updateDeps{n: n, planHistory: n.state})
+		err = modelpool.ReadonlyModesRefused(ctx)
 	}
 	return roIDs, enforce, state, err
 }
@@ -908,7 +908,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 					enforcedMode = h.enforcedReadonlyMode(roState.Launcher)
 				}
 				wireText := n.attachOriginalImageNotes(p.Text, p.Images)
-				input, err := runtimeextras.RuntimeSendBase(wireText, p.PermissionMode, p.Images, opts.ClientMsgID, syntheticSegment, enforcedMode, func() error { return modelpool.ReadonlyModesRefused(ctx, updateDeps{n: n, planHistory: n.state}) })
+				input, err := runtimeextras.RuntimeSendBase(wireText, p.PermissionMode, p.Images, opts.ClientMsgID, syntheticSegment, enforcedMode, func() error { return modelpool.ReadonlyModesRefused(ctx) })
 				if err != nil {
 					return err
 				}
@@ -1297,7 +1297,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				effectiveMode = ""
 			}
 			if refuseRO {
-				return nil, modelpool.ReadonlyModesRefused(ctx, updateDeps{n: n, planHistory: n.state}), true
+				return nil, modelpool.ReadonlyModesRefused(ctx), true
 			}
 		}
 		if err == nil && h.traits().confirmsModes && p.PermissionMode != "" {

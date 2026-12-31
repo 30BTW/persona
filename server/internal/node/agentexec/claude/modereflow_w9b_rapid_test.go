@@ -31,7 +31,7 @@ func TestPickLiveCandidatePrecedence(t *testing.T) {
 
 	cases := []struct {
 		name     string
-		matches  []liveCandidate
+		matches  []LiveCandidate
 		wantPane string
 		wantNS   string
 		wantPID  int
@@ -39,12 +39,12 @@ func TestPickLiveCandidatePrecedence(t *testing.T) {
 	}{
 		{
 			name:    "single match wins",
-			matches: []liveCandidate{{pid: 7, rank: 2}},
+			matches: []LiveCandidate{{pid: 7, rank: 2}},
 			wantPID: 7, wantOK: true,
 		},
 		{
 			name: "strongest rank wins over a weaker one",
-			matches: []liveCandidate{
+			matches: []LiveCandidate{
 				{pid: 100, rank: 1}, // argv flag
 				{pid: 101, rank: 0}, // verified session file
 			},
@@ -52,7 +52,7 @@ func TestPickLiveCandidatePrecedence(t *testing.T) {
 		},
 		{
 			name: "strongest rank scan order independent",
-			matches: []liveCandidate{
+			matches: []LiveCandidate{
 				{pid: 101, rank: 0},
 				{pid: 100, rank: 1},
 			},
@@ -60,7 +60,7 @@ func TestPickLiveCandidatePrecedence(t *testing.T) {
 		},
 		{
 			name: "same rank unique after rank filter",
-			matches: []liveCandidate{
+			matches: []LiveCandidate{
 				{pid: 101, rank: 0},
 				{pid: 102, rank: 2},
 				{pid: 103, rank: 1},
@@ -69,7 +69,7 @@ func TestPickLiveCandidatePrecedence(t *testing.T) {
 		},
 		{
 			name: "target pane disambiguates a rank tie",
-			matches: []liveCandidate{
+			matches: []LiveCandidate{
 				{pid: 101, rank: 1},
 				{pid: 102, rank: 1},
 			},
@@ -78,7 +78,7 @@ func TestPickLiveCandidatePrecedence(t *testing.T) {
 		},
 		{
 			name: "target pane with two refs still matches",
-			matches: []liveCandidate{
+			matches: []LiveCandidate{
 				{pid: 101, rank: 1},
 				{pid: 103, rank: 1},
 			},
@@ -87,7 +87,7 @@ func TestPickLiveCandidatePrecedence(t *testing.T) {
 		},
 		{
 			name: "pane tie falls through to namespace",
-			matches: []liveCandidate{
+			matches: []LiveCandidate{
 				{pid: 201, rank: 1},
 				{pid: 202, rank: 1},
 			},
@@ -97,7 +97,7 @@ func TestPickLiveCandidatePrecedence(t *testing.T) {
 		},
 		{
 			name: "fully ambiguous yields nothing",
-			matches: []liveCandidate{
+			matches: []LiveCandidate{
 				{pid: 101, rank: 1},
 				{pid: 102, rank: 1},
 			},
@@ -107,7 +107,7 @@ func TestPickLiveCandidatePrecedence(t *testing.T) {
 		},
 		{
 			name: "namespace alone disambiguates",
-			matches: []liveCandidate{
+			matches: []LiveCandidate{
 				{pid: 201, rank: 2},
 				{pid: 202, rank: 2},
 			},
@@ -134,14 +134,14 @@ func TestPickLiveCandidatePrecedence(t *testing.T) {
 func TestRapidPickCandidateAlwaysStrongestRank(t *testing.T) {
 	rapid.Check(t, func(t *rapid.T) {
 		n := rapid.IntRange(1, 12).Draw(t, "n")
-		matches := make([]liveCandidate, 0, n)
+		matches := make([]LiveCandidate, 0, n)
 		minRank := 3
 		for i := 0; i < n; i++ {
 			rank := rapid.IntRange(0, 2).Draw(t, "rank")
 			if rank < minRank {
 				minRank = rank
 			}
-			matches = append(matches, liveCandidate{pid: 1000 + i, rank: rank})
+			matches = append(matches, LiveCandidate{pid: 1000 + i, rank: rank})
 		}
 		// No pane/ns resolvers: the pure rank path only returns a candidate when the minimum rank is unique.
 		got, ok := PickLiveCandidate(matches, "", "", nil, nil)
@@ -189,6 +189,10 @@ func TestArgvSessionIDTable(t *testing.T) {
 		{"dash dash stops parsing", []string{"claude", "--", "--session-id", "sid-late"}, ""},
 		{"fork session flag drops id", []string{"claude", "--fork-session", "--session-id", "sid-x"}, ""},
 		{"fork session equals drops id", []string{"claude", "--fork-session=true", "--session-id=sid-x"}, ""},
+		{"fork session after resume", []string{"claude", "--resume", "sid-x", "--fork-session"}, ""},
+		{"fork session after r", []string{"claude", "-r", "sid-x", "--fork-session"}, ""},
+		{"fork session before resume equals", []string{"claude", "--fork-session", "--resume=sid-x"}, ""},
+		{"fork session after session-id", []string{"claude", "--session-id", "sid-x", "--fork-session"}, ""},
 		{"invalid id ignored", []string{"claude", "--session-id", "not-an-id"}, ""},
 		{"missing value ignored", []string{"claude", "--session-id"}, ""},
 	}

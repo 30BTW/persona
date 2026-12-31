@@ -437,9 +437,9 @@ func TestSessionClearAgyPreservesLiveSettings(t *testing.T) {
 			t.Fatalf("Antigravity starts = %q", got)
 		}
 		n.mu.Lock()
-		m := n.modes[id]
+		m, _ := n.settings.View(id)
 		n.mu.Unlock()
-		if m.Model != nil || m.Mode != "" {
+		if m.Agy().Model != nil || m.Mode() != "" {
 			t.Fatalf("stale pre-clear modes remained on reused agy pane: %+v", m)
 		}
 	})

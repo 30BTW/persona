@@ -216,7 +216,7 @@ func TestClaudeDesktopPartialSeedRecoveryKeepsStartSettings(t *testing.T) {
 	for _, mode := range []string{"default", "acceptEdits"} {
 		t.Run(mode, func(t *testing.T) {
 			n, home := testNode(t)
-			n.modes = map[string]sessionModes{}
+			resetSettingsBook(n)
 			t.Setenv("CLAUDE_CONFIG_DIR", "")
 			app := newFakeDesktopApp(t, home)
 			fakeClaudeOnPath(t)

@@ -139,7 +139,8 @@ func TestLiveWindowsHerdrStart(t *testing.T) {
 		n.hosts = herdrHosts(c)
 		n.shellSettled, n.readyPoll = false, 0 // the production waits for the fresh shell and for claude
 		n.claudeTiming = claude.DefaultPaneTiming()
-		n.panePIDs, n.modes, n.driving = map[string]panePID{}, map[string]sessionModes{}, map[string]bool{}
+		n.panePIDs = map[string]panePID{}
+		resetSettingsBook(n)
 		n.localTranscripts.Files().Replace(map[string]*transcript.File{})
 		n.transcriptMetaCache.ClearMetaAndScans()
 		ctx, cancel := context.WithCancel(context.Background())

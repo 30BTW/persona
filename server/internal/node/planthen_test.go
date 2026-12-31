@@ -86,6 +86,22 @@ func TestPlanThenFlagsKeepBypassReachable(t *testing.T) {
 	}
 }
 
+// A pick of plan mode in a running terminal keeps the mode it leaves, read before the pick itself is noted: approving the
+// plan goes back to that one.
+func TestPlanPickRemembersTheModeItLeaves(t *testing.T) {
+	n, f, _ := herdrNode(t)
+	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
+	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: "/tmp/m"})
+	n.noteModes(sidA, proto.ModeBypass, "") // known to the ledger alone: the record has no mode to fall back on
+	cycleModes(t, f, "w1:p1", "default")
+	if err := setModes(t, n, sidA, proto.ModePlan, ""); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := n.state.get(sidA); st.PlanThen != proto.ModeBypass {
+		t.Fatalf("after the plan: %q, want %q", st.PlanThen, proto.ModeBypass)
+	}
+}
+
 func TestDispatchReadonlyPreToolExecutionGuard(t *testing.T) {
 	n := codexTestNode(t)
 	for _, tc := range []struct {
@@ -235,7 +251,7 @@ func (m *modeTerminal) failChange(t *testing.T, mode string) {
 func (m *modeTerminal) listed() string {
 	m.n.mu.Lock()
 	defer m.n.mu.Unlock()
-	return m.n.modes[sidA].Mode
+	return m.n.settings.Mode(sidA)
 }
 
 // A screen settles what a failed change left only when it was read after that failure, from the same run in the same

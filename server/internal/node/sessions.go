@@ -456,7 +456,7 @@ func (n *Node) livePaneRow(ctx context.Context, r *listedPane) {
 		return
 	}
 	n.mu.Lock()
-	if n.driving[id] && s.Status == proto.StatusBlocked {
+	if n.settings.Driving(id) && s.Status == proto.StatusBlocked {
 		s.Status = proto.StatusIdle
 	}
 	n.mu.Unlock()
@@ -635,7 +635,7 @@ func (n *Node) decorateIn(s *proto.Session, pass *listRound) {
 	}
 	n.modeRestartRow(s) // mode_restart.go
 	n.ultracodeRow(s, pass)
-	n.wakeEffortChange(s)
+	n.terminalEdits().WakeEffortChange(s)
 	n.assistantRewindCaps(s, st, pass)
 }
 

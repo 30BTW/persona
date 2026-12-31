@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -158,14 +159,10 @@ func TestModeRestartOutcomesAreReported(t *testing.T) {
 		}
 		sh := n.switches()
 		waitFor(t, "the first try settled", func() bool {
-			sh.mu.Lock()
-			defer sh.mu.Unlock()
-			r := sh.restarts[sidA]
-			return r != nil && !r.applying
+			r := sh.restartTicket(sidA)
+			return r.Mode() != "" && !r.Applying()
 		})
-		sh.mu.Lock()
-		sh.restarts[sidA].at = time.Now().Add(-modeRestartMaxAge - time.Minute)
-		sh.mu.Unlock()
+		repick(sh, sidA, time.Now().Add(-claude.ModeRestartMaxAge-time.Minute))
 		n.tryModeRestart(sidA)
 		if e := outcome(t, events, proto.ModeRestartDropped); e.Reason != proto.ModeRestartReasonExpired {
 			t.Errorf("drop reported as %+v", e)
@@ -174,23 +171,4 @@ func TestModeRestartOutcomesAreReported(t *testing.T) {
 			t.Error("a pick older than the limit still waits")
 		}
 	})
-}
-
-// A restart that did not work says how, in a code the apps put in words; one the node cannot name says nothing.
-func TestRestartFailureReasons(t *testing.T) {
-	for _, c := range []struct {
-		err  error
-		want string
-	}{
-		{refusal(proto.CodeSwitchNotStopped, "the agent did not quit", nil), proto.ModeRestartReasonNotStopped},
-		{refusal(proto.CodeSwitchFailed, "did not come up", nil), proto.ModeRestartReasonStartFailed},
-		{refusal(proto.CodeSwitchFailedStopped, "it has stopped", nil), proto.ModeRestartReasonStopped},
-		{refusal(proto.CodeClaudeNotLoggedIn, "not signed in", nil), proto.ModeRestartReasonClaudeNotLoggedIn},
-		{refusal(proto.CodeSwitchUnsupported, "no", nil), ""},
-		{io.ErrUnexpectedEOF, ""},
-	} {
-		if got := restartFailure(c.err); got != c.want {
-			t.Errorf("%v: %q, want %q", c.err, got, c.want)
-		}
-	}
 }

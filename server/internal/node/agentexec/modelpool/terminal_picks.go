@@ -47,7 +47,7 @@ type terminalHost interface {
 
 type terminalModes interface {
 	ReportModeRestart(id, mode, outcome, reason string)
-	GuestInfo(string) GuestInfo
+	IsGuest(string) bool
 	IsDispatchReadonly(string) bool
 	Refuse(string, string, json.RawMessage) error
 	RefuseI18n(context.Context, string, string, json.RawMessage) error

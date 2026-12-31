@@ -208,7 +208,7 @@ func TestADialogOnARestingClaudeNeedsYou(t *testing.T) {
 		t.Fatal("read a working agent's screen for a dialog")
 	}
 	seedLiveAgent(n, id, host.Agent{Agent: "claude", PaneID: "w1:p1", Cwd: "/work/repo", AgentStatus: proto.StatusDone})
-	n.driving = map[string]bool{id: true}
+	n.settings.BeginDrive(id)
 	if s := row(); looked() || s.Status == proto.StatusBlocked {
 		t.Fatalf("read a driven agent's screen for a dialog: %s", s.Status)
 	}

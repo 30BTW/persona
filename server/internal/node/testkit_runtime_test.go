@@ -84,8 +84,7 @@ func runtimeNodeTapped(t *testing.T, shared *RuntimeHost, tap io.Writer) (*Node,
 	// No running claude to find: the real scan found the hub's assistant, and the list read its transcripts.
 	testConfigDirs(n, nil)
 	n.transcriptMetaCache.ClearMetaAndScans()
-	n.modes = map[string]sessionModes{}
-
+	resetSettingsBook(n)
 	ctx, cancel := context.WithCancel(context.Background())
 	n2hR, n2hW := io.Pipe()
 	h2nR, h2nW := io.Pipe()

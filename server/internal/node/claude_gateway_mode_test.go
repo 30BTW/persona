@@ -4,10 +4,11 @@ package node
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,13 +27,7 @@ func TestClaudeGatewayDefaultMode(t *testing.T) {
 
 	t.Run("managed gateway overrides settings auto mode to default", func(t *testing.T) {
 		n, home := testNode(t)
-		claudeDir := filepath.Join(home, ".claude")
-		if err := os.MkdirAll(claudeDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(`{"permissions":{"defaultMode":"auto"}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, filepath.Join(home, ".claude", "settings.json"), `{"permissions":{"defaultMode":"auto"}}`)
 		l := proto.ManagedLauncher{
 			Name:    "gw",
 			BaseURL: "https://gateway.example.com",
@@ -45,13 +40,7 @@ func TestClaudeGatewayDefaultMode(t *testing.T) {
 
 	t.Run("managed gateway respects explicit non-auto settings defaultMode", func(t *testing.T) {
 		n, home := testNode(t)
-		claudeDir := filepath.Join(home, ".claude")
-		if err := os.MkdirAll(claudeDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(`{"permissions":{"defaultMode":"acceptEdits"}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, filepath.Join(home, ".claude", "settings.json"), `{"permissions":{"defaultMode":"acceptEdits"}}`)
 		l := proto.ManagedLauncher{
 			Name:    "gw",
 			BaseURL: "https://gateway.example.com",
@@ -109,13 +98,7 @@ func TestClaudeGatewayDefaultMode(t *testing.T) {
 		t.Setenv("ANTHROPIC_BASE_URL", "")
 		t.Setenv("CLAUDE_CODE_AUTO_MODE_SERVER", "")
 		t.Setenv("CLAUDE_CONFIG_DIR", "")
-		claudeDir := filepath.Join(home, ".claude")
-		if err := os.MkdirAll(claudeDir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(claudeDir, "settings.json"), []byte(`{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example.com"}}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeFile(t, filepath.Join(home, ".claude", "settings.json"), `{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example.com"}}`)
 		if got := n.claudeGatewayDefaultMode(context.Background(), "claude", home, "", proto.ManagedLauncher{}, false); got != proto.ModeDefault {
 			t.Fatalf("claudeGatewayDefaultMode = %q, want %q", got, proto.ModeDefault)
 		}
@@ -128,6 +111,42 @@ func TestClaudeGatewayDefaultMode(t *testing.T) {
 		t.Setenv("CLAUDE_CONFIG_DIR", "")
 		if got := n.claudeGatewayDefaultMode(context.Background(), "claude", home, "", proto.ManagedLauncher{}, false); got != "" {
 			t.Fatalf("claudeGatewayDefaultMode = %q, want empty", got)
+		}
+	})
+
+	t.Run("unmanaged wrapper is asked for its own configuration", func(t *testing.T) {
+		n, home := testNode(t)
+		t.Setenv("ANTHROPIC_BASE_URL", "")
+		t.Setenv("CLAUDE_CODE_AUTO_MODE_SERVER", "")
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+		profile := filepath.Join(home, "profile")
+		writeFile(t, filepath.Join(profile, "settings.json"), `{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example.com"}}`)
+		for launcher, want := range map[string]string{"example-wrapper": proto.ModeDefault, "codex": ""} {
+			stamp, settled := shellStamp(n.home, launcher)
+			if _, err := nodeassistant.DefaultProfileProbeCache().Get(t.Context(), n.home, launcher, nil, stamp, settled, func(context.Context) (any, bool, error) {
+				return mprobe.Probe{Env: map[string]string{"CLAUDE_CONFIG_DIR": profile}}, true, nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if got := n.claudeGatewayDefaultMode(t.Context(), launcher, home, "", proto.ManagedLauncher{}, false); got != want {
+				t.Errorf("%s: %q, want %q", launcher, got, want)
+			}
+		}
+	})
+
+	t.Run("whitespace classifier with auto defaultMode still defaults to ask-each-time", func(t *testing.T) {
+		n, home := testNode(t)
+		t.Setenv("ANTHROPIC_BASE_URL", "")
+		t.Setenv("CLAUDE_CODE_AUTO_MODE_SERVER", "")
+		t.Setenv("CLAUDE_CONFIG_DIR", "")
+		writeFile(t, filepath.Join(home, ".claude", "settings.json"),
+			`{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example.com","CLAUDE_CODE_AUTO_MODE_SERVER":"   "},"permissions":{"defaultMode":"auto"}}`)
+		if got := n.claudeGatewayDefaultMode(context.Background(), "claude", home, "", proto.ManagedLauncher{}, false); got != proto.ModeDefault {
+			t.Fatalf("unmanaged: claudeGatewayDefaultMode = %q, want %q", got, proto.ModeDefault)
+		}
+		managed := proto.ManagedLauncher{Name: "gw", BaseURL: "https://gateway.example.com", Env: `CLAUDE_CODE_AUTO_MODE_SERVER="   "`}
+		if got := n.claudeGatewayDefaultMode(context.Background(), "gw", home, "", managed, true); got != proto.ModeDefault {
+			t.Fatalf("managed: claudeGatewayDefaultMode = %q, want %q", got, proto.ModeDefault)
 		}
 	})
 }

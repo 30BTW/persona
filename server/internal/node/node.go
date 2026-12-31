@@ -46,6 +46,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/focusbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
@@ -319,7 +320,8 @@ type Node struct {
 	processSessions     map[string]string                       // pane -> session its claude process last named (panes_bind.go)
 	codexPanePIDs       map[string]codexPanePID                 // pane -> its running codex pid (codex_terminal_modes.go)
 	paneSeen            map[string]time.Time                    // claude pane without a host session id -> first seen (zero: there when node started)
-	modes               map[string]sessionModes                 // session id -> mode / effort set from the app (modes.go)
+	settings            modelpool.Settings                      // the one mode/effort/model/confirmation ledger (modes.go)
+	ultracodes          map[string]*ultracodeState              // independent Claude ultracode workflow book (ultracode.go)
 	heldSends           heldSendLog                             // messages outside Claudes held, by session (heldsend.go)
 	heldScans           heldScanCache                           // memoized transcript-take verdicts for held records (held_scan_cache.go)
 	terms               termhost.Streams                        // the terminals streaming to the hub, and the local sockets reading along (terminal.go)
@@ -332,7 +334,6 @@ type Node struct {
 	deltaOrder          transcriptindex.DeltaOrder
 	boxDrafts           inputbox.DraftMemory       // pane -> the draft the box probe last found there (boxprobe.go)
 	checkpoints         checkpointTracker          // per-turn working-tree snapshots (checkpoint.go)
-	driving             map[string]bool            // session id -> Persona is working its TUI (a picker it opened is not "blocked")
 	blockedAt           map[string]time.Time       // session id -> when host status first became blocked without clearing
 	dialogs             paneDialogs                // pane -> the dialog its last screen read showed (dialogstatus.go)
 	pluginAsks          pluginAsks                 // pane -> "Turn on the plugin …?" taken up there (claudeplugin_ask.go)
@@ -684,10 +685,9 @@ func New(version string, args ...any) (*Node, error) {
 		bin:     bin,
 		logger:  log.New(errreport.Stderr, "node: ", log.LstdFlags|log.Lmsgprefix),
 
-		panePIDs: map[string]panePID{},
-		modes:    map[string]sessionModes{},
-		driving:  map[string]bool{},
-		events:   newHerdrEvents(),
+		panePIDs:   map[string]panePID{},
+		ultracodes: map[string]*ultracodeState{},
+		events:     newHerdrEvents(),
 		// Only the opt-in out-of-process resident-upgrade E2E enables this: its
 		// isolated Codex fixture lives under the short /tmp root for socket length.
 		// Production keeps the temporary-home protection (#34815).

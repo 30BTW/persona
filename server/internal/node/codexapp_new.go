@@ -243,10 +243,8 @@ func (n *Node) newCodexAppChat(ctx context.Context, p runtimeStartParams, nameHi
 		log.Printf("new Codex App chat %s: initial settings (%q, %q) did not take: %v", thread, model, effort, err)
 		return s, sessionexec.DesktopCreatedError(s, err, false)
 	}
-	s.Model, s.Effort = model, effort
-	if pick := n.codexAppPickOf(publicID); pick != nil {
-		s.Model, s.Effort = cmp.Or(pick.model, s.Model), cmp.Or(pick.effort, s.Effort)
-	}
+	pick := n.codexAppPickOf(publicID)
+	s.Model, s.Effort = cmp.Or(pick.Model(), model), cmp.Or(pick.Effort(), effort)
 	if err := n.sendCodexDesktop(ctx, src, p.Prompt, nil); err != nil {
 		log.Printf("new Codex App chat %s: the first message did not go in: %v", thread, err)
 		return s, sessionexec.DesktopCreatedError(s, err, true)

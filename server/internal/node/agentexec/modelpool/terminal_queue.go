@@ -65,7 +65,7 @@ func (n TerminalEdits) QueueModel(ctx context.Context, id, model, effort string,
 		return n.cancelQueuedModel(id, pending), nil
 	}
 	// The apply path refuses guests (model_switch.go): never queue a pick that can only be dropped.
-	if isGuest := n.port.GuestInfo(id).IsGuest(); isGuest {
+	if isGuest := n.port.IsGuest(id); isGuest {
 		return ModelResult{}, errors.New("guest sessions cannot switch models")
 	}
 	model = strings.TrimSpace(model)

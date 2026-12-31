@@ -127,7 +127,8 @@ func TestADesktopSessionThatGoesOnInANewTranscriptIsFollowed(t *testing.T) {
 	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
 	n.ccPlugins.QueueSettings(sidA, "claude-opus-4-6", "high")
 	n.mu.Lock()
-	n.modes[sidA] = sessionModes{Model: &pendingModel{Model: "claude-opus-4-6"}, Effort: "high"}
+	n.settings.SetModelPick(sidA, &pendingModel{Model: "claude-opus-4-6"})
+	n.settings.Note(sidA, "", "high", time.Now())
 	n.mu.Unlock()
 	done := sendWithin(context.Background(), n, sidA, "go on")
 	<-moved
@@ -141,10 +142,10 @@ func TestADesktopSessionThatGoesOnInANewTranscriptIsFollowed(t *testing.T) {
 		t.Fatalf("the new transcript's inbox read %d messages", len(inbox.users()))
 	}
 	n.mu.Lock()
-	movedModes := n.modes[sidB]
+	movedModel, movedEffort := n.settings.ModelPick(sidB), n.settings.Effort(sidB)
 	n.mu.Unlock()
-	if movedModes.Model == nil || movedModes.Model.Model != "claude-opus-4-6" || movedModes.Effort != "high" {
-		t.Fatalf("transferred modes on new transcript = %+v, want model claude-opus-4-6 and effort high", movedModes)
+	if movedModel == nil || movedModel.Model != "claude-opus-4-6" || movedEffort != "high" {
+		t.Fatalf("transferred modes on new transcript = (%+v, %q), want model claude-opus-4-6 and effort high", movedModel, movedEffort)
 	}
 	n.ccPlugins.Mu.Lock()
 	_, oldQueued := n.ccPlugins.Queued[sidA]

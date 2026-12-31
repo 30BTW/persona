@@ -491,7 +491,7 @@ func TestAgyAssistantModeOfSurvivesNodeRestart(t *testing.T) {
 
 	// Simulate node restart: clear in-memory n.modes while keeping persisted n.state.
 	n.mu.Lock()
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	n.mu.Unlock()
 	if got := n.assistantModeOf(sid); got != proto.ModeBypass {
 		t.Fatalf("assistantModeOf after restart = %q, want %q", got, proto.ModeBypass)

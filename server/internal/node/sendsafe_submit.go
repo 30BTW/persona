@@ -81,7 +81,7 @@ func (c claudeSend) deliver(ctx context.Context, pane string) error {
 	// A first send after reconnect must see the recorded pick. A busy Claude
 	// still gets the message through its own input queue.
 	if n.modelQueuePane(id, pane, "claude") && n.state.loaded(ctx) == nil {
-		if modelErr := n.applyQueuedModelLocked(ctx, id); modelErr != nil {
+		if modelErr := n.terminalEdits().ApplyQueuedModelLocked(ctx, id); modelErr != nil {
 			// A command whose delivery was uncertain may still be in the box.
 			if err := n.checkPaneFor(ctx, pane, "claude", sendOpts{readBox: true}); err != nil {
 				return err

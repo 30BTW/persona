@@ -45,7 +45,7 @@ func TestTaskHealthPreparationClassifiesOutboundGates(t *testing.T) {
 			}
 			r.skillIn(cwd)
 			r.n.mu.Lock()
-			r.n.modes = map[string]sessionModes{}
+			resetSettingsBook(r.n)
 			r.n.transcriptMetaCache.ClearMetaAndScans()
 			r.n.mu.Unlock()
 			p, err := r.n.spawnCodex(cwd, "codex", false, "")

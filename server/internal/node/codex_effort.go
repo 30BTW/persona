@@ -101,7 +101,7 @@ type codexPending = codex.Pending
 func (n *Node) codexPendingRows(rows []proto.Session) {
 	codex.ProjectPending(rows, func(id string) *codexPending {
 		n.mu.Lock()
-		pending := n.modes[id].Codex
+		pending := n.settings.CodexPending(id)
 		n.mu.Unlock()
 		if pending == nil {
 			return nil
@@ -117,41 +117,20 @@ func (n *Node) codexPendingRows(rows []proto.Session) {
 func (n *Node) pendingCodexSettings(id string, c *codexRemote, t remoteThread, snapshot *codexPending) *codexPending {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	m := n.modes[id]
-	if snapshot != nil && m.Codex != snapshot {
-		return nil
-	}
-	if m.Codex != nil && !m.Codex.BelongsTo(c.generation, t.id) {
-		m.Codex = nil
-		n.modes[id] = m
-	}
-	return m.Codex
+	return n.settings.CodexFor(id, c.generation, t.id, snapshot)
 }
 
 // setCodexPending keeps (p) or drops (nil) the phone's choice waiting for a turn/start.
 func (n *Node) setCodexPending(id string, p *codexPending) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.modes == nil && p != nil {
-		n.modes = map[string]sessionModes{}
-	}
-	m, ok := n.modes[id]
-	if !ok && p == nil {
-		return
-	}
-	m.Codex = p
-	n.modes[id] = m
+	n.settings.SetCodex(id, p)
 }
 
 func (n *Node) mergeCodexPending(id, conn, thread string, change codex.ModelChange) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.modes == nil {
-		n.modes = map[string]sessionModes{}
-	}
-	m := n.modes[id]
-	m.Codex = m.Codex.Merge(conn, thread, change, time.Now().UTC())
-	n.modes[id] = m
+	n.settings.MergeCodex(id, conn, thread, change, time.Now().UTC())
 }
 
 // dropCodexPending drops a choice waiting on thread of connection conn (its app-server no longer has the thread
@@ -159,10 +138,7 @@ func (n *Node) mergeCodexPending(id, conn, thread string, change codex.ModelChan
 func (n *Node) dropCodexPending(id, conn, thread string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if m, ok := n.modes[id]; ok && m.Codex.BelongsTo(conn, thread) {
-		m.Codex = nil
-		n.modes[id] = m
-	}
+	n.settings.DropCodexIf(id, conn, thread)
 }
 
 // codexEffortRow fills in a Codex session's effort and the levels the phone may pick, when the phone drives it through
@@ -289,10 +265,7 @@ func (n *Node) metaOf(id string) quickMeta {
 func (n *Node) codexTurnSettingsTaken(id string, c *codexRemote, thread, model, effort string) {
 	clearEffort := false
 	n.mu.Lock()
-	if m, ok := n.modes[id]; ok && m.Codex != nil {
-		m.Codex, clearEffort = m.Codex.Taken(c.generation, thread, model, effort)
-		n.modes[id] = m
-	}
+	clearEffort = n.settings.TakeCodex(id, c.generation, thread, model, effort)
 	n.mu.Unlock()
 	if !clearEffort && model != "" && effort == "" && len(c.efforts(model)) == 0 {
 		clearEffort = true

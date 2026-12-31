@@ -882,7 +882,7 @@ func TestGuestRuntimeGuardsRound5Regressions(t *testing.T) {
 		t.Fatalf("handleHook(ExitPlanMode, guest) = %s, want deny", string(mustHistoryJSON(t, resp)))
 	}
 	guest, _ := fakeAssistant(n, corruptGuestID, proto.ModeBypass, func(v *procNow) { v.Cwd = guestDir })
-	if err := nodeassistant.NewSettingsEdit(corruptGuestID, guest, proto.ModeBypass, "", "").AtOnce(context.Background(), updateDeps{n: n, planHistory: n.state}); !errors.Is(err, errGuestAgent) {
+	if err := nodeassistant.NewSettingsEdit(corruptGuestID, guest, proto.ModeBypass, "", "").AtOnce(context.Background(), conversationEditor{n}); !errors.Is(err, errGuestAgent) {
 		t.Fatalf("a guest's process took bypassPermissions: %v", err)
 	}
 

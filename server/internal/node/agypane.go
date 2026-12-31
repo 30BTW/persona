@@ -476,13 +476,13 @@ func (n *Node) agyPaneSessionInfo(id, pane string) map[string]any {
 		delete(info, "effort")
 	}
 	n.mu.Lock()
-	m, ok := n.modes[id]
+	m, ok := n.settings.View(id)
 	n.mu.Unlock()
 	if ok {
-		if m.Mode != "" {
-			info["permission_mode"] = m.Mode
+		if m.Mode() != "" {
+			info["permission_mode"] = m.Mode()
 		}
-		if e := agyShownEffort(m, shown, fromTranscript); e != "" {
+		if e := agy.SwitchOrchShownEffort(m.Agy(), shown, fromTranscript, pendingModelTTL); e != "" {
 			info["effort"] = e
 		}
 	}

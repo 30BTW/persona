@@ -33,66 +33,32 @@ import (
 func (n *Node) awaitModel(id string, a awaitedModel) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	m := n.modes[id]
-	m.Awaited = &a
-	n.modes[id] = m
+	n.settings.SetAwaitedModel(id, &a)
 }
 
 // takeAwaitedModel notes an awaited switch as made once Claude Code recorded it, and lets go of one too old.
 func (n *Node) takeAwaitedModel(id string) {
 	n.mu.Lock()
-	a := n.modes[id].Awaited
+	a := n.settings.AwaitedModel(id)
 	n.mu.Unlock()
 	if a == nil {
 		return
 	}
-	now := time.Now()
-	size := a.Checked
+	now, size, read, recorded := time.Now(), a.Checked, false, false
 	if now.Sub(a.At) <= modelswitch.AwaitedModelTTL {
 		st, err := os.Stat(a.Path)
 		if err != nil || st.Size() == a.Checked {
 			return
 		}
-		recorded, read := modelswitch.ModelRecorded(a.Path, a.Offset, a.Model)
-		if !read {
-			if st.Size()-a.Offset <= modelswitch.ModelRecordMost {
-				return // not read this time: looked at again
-			}
-			// Too much written since: its record is not looked for any more.
-		}
 		size = st.Size()
-		decision, checked, pick := modelswitch.AdvanceAwaitedDecision(
-			(*modelswitch.AwaitedSwitch)(a), now, size, read, recorded)
-		n.mu.Lock()
-		defer n.mu.Unlock()
-		m := n.modes[id]
-		if m.Awaited != a { // another switch since
-			return
+		recorded, read = modelswitch.ModelRecorded(a.Path, a.Offset, a.Model)
+		if !read && size-a.Offset <= modelswitch.ModelRecordMost {
+			return // not read this time: looked at again
 		}
-		switch decision {
-		case modelswitch.AwaitedPromote:
-			m.Awaited, m.Model = nil, (*pendingModel)(pick)
-		case modelswitch.AwaitedDrop:
-			m.Awaited = nil
-		case modelswitch.AwaitedAdvance:
-			next := *a
-			next.Checked = checked
-			m.Awaited = &next
-		default:
-			return
-		}
-		n.modes[id] = m
-		return
 	}
-	// Expired past the TTL.
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	m := n.modes[id]
-	if m.Awaited != a {
-		return
-	}
-	m.Awaited = nil
-	n.modes[id] = m
+	n.settings.SettleAwaited(id, a, now, size, read, recorded)
 }
 
 // shownModel is the model the session list shows: the app's pick while the transcript has not moved on from the model
@@ -100,34 +66,24 @@ func (n *Node) takeAwaitedModel(id string) {
 func (n *Node) shownModel(id, fromTranscript string) string {
 	n.takeAwaitedModel(id)
 	n.mu.Lock()
-	m, ok := n.modes[id]
+	pick := n.settings.ModelPick(id)
 	n.mu.Unlock()
-	if !ok || m.Model == nil {
+	if pick == nil {
 		return fromTranscript
 	}
-	return modelswitch.ShownModelDecision((*modelswitch.ModePick)(m.Model), fromTranscript, time.Now(), n.metaOf(id).modelAt)
+	return modelswitch.ShownModelDecision((*modelswitch.ModePick)(pick), fromTranscript, time.Now(), n.metaOf(id).modelAt)
 }
 
 // transcriptModel is the model the session's transcript last shows, "" when there is none.
-func (n *Node) transcriptModel(id string) string {
-	p := n.transcriptPath(id)
-	if p == "" {
-		return ""
-	}
-	st, err := os.Stat(p)
-	if err != nil {
-		return ""
-	}
-	return n.meta(p, st).model
-}
+func (n *Node) transcriptModel(id string) string { return n.metaOf(id).model }
 
 // pickedModel is the model last picked in the app for session id while this node runs (model_switch.go's /model, a
 // launcher switch's model; ranExecution brings a session back on it too), "" when none was.
 func (n *Node) pickedModel(id string) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if m, ok := n.modes[id]; ok && m.Model != nil {
-		return m.Model.Model
+	if m := n.settings.ModelPick(id); m != nil {
+		return m.Model
 	}
 	return ""
 }
@@ -135,9 +91,7 @@ func (n *Node) pickedModel(id string) string {
 func (n *Node) noteModel(id, model, from string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	m := n.modes[id]
-	m.Model, m.Awaited = &pendingModel{Model: model, From: from, At: time.Now()}, nil
-	n.modes[id] = m
+	n.settings.SetModelPick(id, &modelswitch.PendingModel{Model: model, From: from, At: time.Now()})
 }
 
 // setModel switches a running Claude Code session to model.
@@ -255,7 +209,7 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 	if isGuest && strings.TrimSpace(model) != "" {
 		return false, false, "", fmt.Errorf("guest sessions cannot switch models")
 	}
-	if err := modelpool.ModeChangeRefusal(ctx, updateDeps{n: n, planHistory: n.state}, id, mode, isGuest, n.isVisitorSession, n.isRouterSession, n.isDispatchReadonly); err != nil {
+	if err := modelpool.ModeChangeRefusal(ctx, id, mode, isGuest, n.isVisitorSession, n.isRouterSession, n.isDispatchReadonly); err != nil {
 		return false, false, "", err
 	}
 	if queued == nil && !n.isAssistantSession(id) && !isGuest {
@@ -372,7 +326,7 @@ func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *lis
 	}
 	pending, pendingAt := "", time.Time{}
 	n.mu.Lock()
-	if p := n.modes[id].Model; p != nil {
+	if p := n.settings.ModelPick(id); p != nil {
 		pending, pendingAt = p.Model, p.At
 	}
 	n.mu.Unlock()

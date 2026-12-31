@@ -3,11 +3,13 @@ package node
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
@@ -21,7 +23,7 @@ func terminalInputHeld(text string) bool {
 	return hint != "" || strings.Contains(text, "Press up to edit queued messages") || screen.Choosing(text) || screen.ParseDialog(text) != nil
 }
 
-func (updateDeps) TerminalInputHeld(text string) bool { return terminalInputHeld(text) }
+func (p terminalEditPort) TerminalInputHeld(text string) bool { return terminalInputHeld(text) }
 
 type queuedModelRetry struct {
 	at, retryAt time.Time
@@ -199,7 +201,7 @@ func (n *Node) atRest(id, status string) {
 		}
 		go func() {
 			defer unlock()
-			n.applyQueuedModelLocked(parent, id)
+			n.terminalEdits().ApplyQueuedModelLocked(parent, id)
 		}()
 	}
 }
@@ -227,76 +229,70 @@ func (n *Node) checkMissingQueuedModels(agents map[string]host.Agent) {
 	}
 }
 
-func (n *Node) applyQueuedModelLocked(ctx context.Context, id string) error {
-	return n.terminalEdits().ApplyQueuedModelLocked(ctx, id)
-}
-
 // Bind the live pane and switch-store effects; the modelpool engine owns
 // validation, merging, confirmation, retry decisions and audit outcomes.
-type terminalEditPort struct {
-	updateDeps
-	modePort
-}
+type terminalEditPort struct{ n *Node }
 
 func (n *Node) terminalEdits() modelpool.TerminalEdits {
-	return modelpool.NewTerminalEdits(terminalEditPort{updateDeps{n: n, planHistory: n.state}, modePort{n}}, &n.switches().TerminalPicks, switchMaxAge)
+	return modelpool.NewTerminalEdits(terminalEditPort{n}, &n.switches().TerminalPicks, switchMaxAge)
 }
 
-func (p terminalEditPort) NoteModes(id, mode, effort string) {
-	p.updateDeps.NoteModes(id, mode, effort)
+func (p terminalEditPort) RefreshHost(ctx context.Context, h host.Host) error {
+	return p.n.refreshHosts(ctx, h)
 }
-func (p terminalEditPort) ReportModeRestart(id, mode, outcome, reason string) {
-	p.modePort.ReportModeRestart(id, mode, outcome, reason)
+func (p terminalEditPort) ModelQueuePane(id, pane, agent string) bool {
+	return p.n.modelQueuePane(id, pane, agent)
 }
-func (d updateDeps) RefreshHost(ctx context.Context, h host.Host) error {
-	return d.n.refreshHosts(ctx, h)
+func (p terminalEditPort) AgentsListRefusal(id string) error { return p.n.agentsListRefusal(id) }
+func (p terminalEditPort) AwaitingInput(id string) bool      { return p.n.terminalAwaitingInput(id) }
+func (p terminalEditPort) DialogRefusal(text string) error   { return dialogRefusal(text) }
+func (p terminalEditPort) PaneGone(err error) bool           { return paneGone(err) }
+func (p terminalEditPort) Finished(err error) bool           { return errors.Is(err, errTerminalFinished) }
+func (p terminalEditPort) UnreadBox() error                  { return unreadBoxRefusal() }
+func (p terminalEditPort) TryWrite(id string) (func(), bool) {
+	return p.n.execution().Writes().TryTake(id)
 }
-func (d updateDeps) ModelQueuePane(id, pane, agent string) bool {
-	return d.n.modelQueuePane(id, pane, agent)
+func (p terminalEditPort) TryModesInput(id string) (func(), bool) {
+	return p.n.switches().modesInput.TryTake(id)
 }
-func (d updateDeps) AgentsListRefusal(id string) error { return d.n.agentsListRefusal(id) }
-func (d updateDeps) AwaitingInput(id string) bool      { return d.n.terminalAwaitingInput(id) }
-func (d updateDeps) DialogRefusal(text string) error   { return dialogRefusal(text) }
-func (d updateDeps) PaneGone(err error) bool           { return paneGone(err) }
-func (d updateDeps) Finished(err error) bool           { return errors.Is(err, errTerminalFinished) }
-func (d updateDeps) UnreadBox() error                  { return unreadBoxRefusal() }
-func (d updateDeps) TryWrite(id string) (func(), bool) { return d.n.execution().Writes().TryTake(id) }
-func (d updateDeps) TryModesInput(id string) (func(), bool) {
-	return d.n.switches().modesInput.TryTake(id)
-}
-func (d updateDeps) InFlight(id string) bool             { return d.n.switches().inFlight(id) }
-func (d updateDeps) Restarting(id string) bool           { return d.n.restarting(id) }
-func (d updateDeps) Driving(id string) bool              { return d.n.isDriving(id) }
-func (d updateDeps) NeedsRestart(id, mode string) bool   { return d.n.needsModeRestart(id, mode) }
-func (d updateDeps) NotifySoon()                         { d.n.notifySessionsSoon() }
-func (d updateDeps) HookProcess(id string) (int, string) { return d.n.hooks.Process(id) }
-func (d updateDeps) ValidateRoute(ctx context.Context, id, want string) error {
+func (p terminalEditPort) InFlight(id string) bool             { return p.n.switches().inFlight(id) }
+func (p terminalEditPort) Restarting(id string) bool           { return p.n.restarting(id) }
+func (p terminalEditPort) Driving(id string) bool              { return p.n.isDriving(id) }
+func (p terminalEditPort) NeedsRestart(id, mode string) bool   { return p.n.needsModeRestart(id, mode) }
+func (p terminalEditPort) NotifySoon()                         { p.n.notifySessionsSoon() }
+func (p terminalEditPort) HookProcess(id string) (int, string) { return p.n.hooks.Process(id) }
+func (p terminalEditPort) ValidateRoute(ctx context.Context, id, want string) error {
 	if route, ok := sessionRouteFrom(ctx); ok {
-		if pane, err := d.n.paneForRoute(id, route); err != nil || pane != want {
+		if pane, err := p.n.paneForRoute(id, route); err != nil || pane != want {
 			return routeUnavailable(route)
 		}
 	}
 	return nil
 }
-func (d updateDeps) Launcher(id string) string {
-	st, _ := d.n.state.get(id)
+func (p terminalEditPort) Launcher(id string) string {
+	st, _ := p.n.state.get(id)
 	return st.Launcher
 }
-func (d updateDeps) CurrentModel(id string) (string, string) {
-	n := d.n
+func (p terminalEditPort) CurrentModel(id string) (string, string) {
+	n := p.n
 	st, _ := n.state.get(id)
 	return st.Launcher, cmp.Or(n.shownModel(id, n.transcriptModel(id)), st.Model)
 }
-func (d updateDeps) ResolveModel(ctx context.Context, launcher, model string) (string, error) {
-	return d.n.resolveClaudeModelArg(ctx, launcher, model)
+func (p terminalEditPort) ResolveModel(ctx context.Context, launcher, model string) (string, error) {
+	return p.n.resolveClaudeModelArg(ctx, launcher, model)
 }
-func (d updateDeps) LiveProcess(ctx context.Context, id string) (int, string) {
-	return d.n.liveClaudeProcess(ctx, id)
+func (p terminalEditPort) LiveProcess(ctx context.Context, id string) (int, string) {
+	proc := p.n.liveClaudeProcessInfo(ctx, id)
+	return proc.PID(), proc.Start()
 }
-func (d updateDeps) QueuedModel(id string) *recordwire.QueuedModel       { return d.n.queuedModelOf(id) }
-func (d updateDeps) PutQueuedModel(id string, q *recordwire.QueuedModel) { d.n.putQueuedModel(id, q) }
-func (d updateDeps) StartRetry(id string, at time.Time, status string) {
-	s := d.n.switches()
+func (p terminalEditPort) QueuedModel(id string) *recordwire.QueuedModel {
+	return p.n.queuedModelOf(id)
+}
+func (p terminalEditPort) PutQueuedModel(id string, q *recordwire.QueuedModel) {
+	p.n.putQueuedModel(id, q)
+}
+func (p terminalEditPort) StartRetry(id string, at time.Time, status string) {
+	s := p.n.switches()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.modelRetries == nil {
@@ -304,14 +300,14 @@ func (d updateDeps) StartRetry(id string, at time.Time, status string) {
 	}
 	s.modelRetries[id] = queuedModelRetry{at: at, status: status}
 }
-func (d updateDeps) ClearRetry(id string) { d.n.clearQueuedModelRetry(id) }
-func (d updateDeps) ApplyModel(ctx context.Context, id, model, effort string, q *recordwire.QueuedModel) (bool, string, error) {
-	_, changed, applied, err := d.n.setModelAndModes(ctx, id, model, "", effort, false, q)
+func (p terminalEditPort) ClearRetry(id string) { p.n.clearQueuedModelRetry(id) }
+func (p terminalEditPort) ApplyModel(ctx context.Context, id, model, effort string, q *recordwire.QueuedModel) (bool, string, error) {
+	_, changed, applied, err := p.n.setModelAndModes(ctx, id, model, "", effort, false, q)
 	return changed, applied, err
 }
 
-func (d updateDeps) Backoff(id string, q *recordwire.QueuedModel) {
-	s := d.n.switches()
+func (p terminalEditPort) Backoff(id string, q *recordwire.QueuedModel) {
+	s := p.n.switches()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.modelRetries[id]
@@ -325,3 +321,56 @@ func (d updateDeps) Backoff(id string, q *recordwire.QueuedModel) {
 	}
 	s.modelRetries[id] = r
 }
+
+func (p terminalEditPort) Agent(id string) (host.Agent, bool) { return p.n.agent(id) }
+
+func (p terminalEditPort) AgentProcess(id string) (int, string) {
+	return p.n.agentProcessIn(id, nil)
+}
+
+func (p terminalEditPort) Logf(format string, args ...any) { p.n.logf(format, args...) }
+
+func (p terminalEditPort) PaneHost(pane string) (host.Host, host.PaneRef, error) {
+	return p.n.paneHost(pane)
+}
+
+func (p terminalEditPort) ProbeWait() time.Duration { return switchProbeWait }
+
+func (p terminalEditPort) ProcessAlive(pid int, start string) bool { return processAlive(pid, start) }
+
+func (p terminalEditPort) ProcessUnknownError() error { return errRestartProcessUnknown }
+
+func (p terminalEditPort) ReadPane(ctx context.Context, pane, source string, lines int) (string, error) {
+	return p.n.readPane(ctx, pane, source, lines)
+}
+
+func (p terminalEditPort) ReportModeRestart(id, mode, outcome, reason string) {
+	p.n.reportModeRestart(id, mode, outcome, reason)
+}
+func (p terminalEditPort) IsGuest(id string) bool {
+	guest, _, _, _, _ := p.n.guestSessionInfo(id, "")
+	return guest
+}
+func (p terminalEditPort) IsDispatchReadonly(id string) bool { return p.n.isReadonlyProtected(nil, id) }
+func (p terminalEditPort) Refuse(code, message string, data json.RawMessage) error {
+	return refusal(code, message, rawMap(data))
+}
+func (p terminalEditPort) RefuseI18n(ctx context.Context, code, key string, data json.RawMessage) error {
+	return refusal(code, i18n.T(i18n.From(ctx), key), rawMap(data))
+}
+func (p terminalEditPort) NoPaneForModes(id string) error     { return p.n.noPaneForModes(id) }
+func (p terminalEditPort) NoteModes(id, mode, effort string)  { p.n.noteModes(id, mode, effort) }
+func (p terminalEditPort) ModesOf(id string) (string, string) { return p.n.modesOf(id) }
+func (p terminalEditPort) TakeModesInput(id string) func()    { return p.n.switches().modesInput.Take(id) }
+func (p terminalEditPort) DriveModes(id string) func()        { return p.n.driveModes(id) }
+func (p terminalEditPort) TuiSetMode(ctx context.Context, id, pane, mode string) (bool, error) {
+	return p.n.drivePermission(ctx, id, pane, mode)
+}
+func (p terminalEditPort) PreservePlanThen(id, prevMode, newMode string) {
+	p.n.state.PreservePlanThen(id, prevMode, newMode)
+}
+func (p terminalEditPort) FollowResumeMode(id, mode string) {
+	p.n.followClaudeResumeMode(id, mode, true)
+}
+func (p terminalEditPort) SwitchingRefusal(id string) error     { return p.n.switchingRefusal(id) }
+func (p terminalEditPort) ValidModes(mode, effort string) error { return validModes(mode, effort) }

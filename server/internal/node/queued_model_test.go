@@ -90,7 +90,7 @@ func (h *modelQueueHost) typed() []string {
 func modelQueueFixture(t *testing.T, status string, record bool) (*Node, *modelQueueHost, func() []sessionState) {
 	t.Helper()
 	n, home := testNode(t)
-	n.modes, n.driving = map[string]sessionModes{}, map[string]bool{}
+	resetSettingsBook(n)
 	n.transcriptMetaCache.ClearMetaAndScans()
 	n.hooks = newHookTurns()
 	cwd := mkdir(t, filepath.Join(home, "project"))
@@ -198,7 +198,7 @@ func claudeQueue(t *testing.T, status string, record bool) testkit.ModelQueue {
 			defer s.mu.Unlock()
 			return s.modelRetries[sidA].delay
 		},
-		Apply:       func() error { return n.applyQueuedModelLocked(t.Context(), sidA) },
+		Apply:       func() error { return n.terminalEdits().ApplyQueuedModelLocked(t.Context(), sidA) },
 		PickedModel: func() string { return n.pickedModel(sidA) },
 		Permission: func() string {
 			mode, _ := n.modesOf(sidA)

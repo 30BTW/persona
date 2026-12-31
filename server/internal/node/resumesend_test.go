@@ -79,7 +79,7 @@ func TestResumedSessionWithADialogIsNotTypedInto(t *testing.T) {
 	n, home := testNode(t)
 	n.hosts, n.dir = herdrHosts(h), filepath.Join(home, ".persona")
 	n.localTranscripts.Files().Replace(map[string]*transcript.File{})
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	n.transcriptMetaCache.ClearMetaAndScans()
 	n.state.put(id, sessionState{Cwd: home, Launcher: "claude"})
 	n.freshForks = map[string]bool{id: true}

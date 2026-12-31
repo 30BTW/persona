@@ -22,7 +22,7 @@ import (
 // node/agentexec/modelswitch/model_screen_rules_test.go (W10-1b3).
 
 func TestShownModelHoldsThePickUntilTheTranscriptMovesOn(t *testing.T) {
-	n := &Node{modes: map[string]sessionModes{}}
+	n := &Node{}
 	if got := n.shownModel("a", "claude-sonnet-4"); got != "claude-sonnet-4" {
 		t.Errorf("no pick: %q", got)
 	}
@@ -35,9 +35,9 @@ func TestShownModelHoldsThePickUntilTheTranscriptMovesOn(t *testing.T) {
 		t.Errorf("transcript moved on: %q", got)
 	}
 	n.mu.Lock()
-	m := n.modes["a"]
-	m.Model.At = time.Now().Add(-2 * modelswitch.PendingModelTTL)
-	n.modes["a"] = m
+	aged := n.settings.ModelPick("a")
+	aged.At = time.Now().Add(-2 * modelswitch.PendingModelTTL)
+	n.settings.SetModelPick("a", aged)
 	n.mu.Unlock()
 	if got := n.shownModel("a", "claude-sonnet-4"); got != "claude-sonnet-4" {
 		t.Errorf("expired pick: %q", got)
@@ -216,7 +216,7 @@ func TestHerdrSetModelTakesALateSwitchFromTheTranscript(t *testing.T) {
 		t.Fatalf("the pick a later start goes on with: %q", got)
 	}
 	n.mu.Lock()
-	awaited := n.modes[sidA].Awaited
+	awaited := n.settings.AwaitedModel(sidA)
 	n.mu.Unlock()
 	if awaited != nil {
 		t.Fatal("still awaited after it was taken")
@@ -228,11 +228,9 @@ func TestHerdrSetModelTakesALateSwitchFromTheTranscript(t *testing.T) {
 			t.Fatal("confirmed with nothing to go by")
 		}
 		n.mu.Lock()
-		m := n.modes[sidA]
-		late := *m.Awaited
+		late := n.settings.AwaitedModel(sidA)
 		late.At = time.Now().Add(-2 * modelswitch.AwaitedModelTTL)
-		m.Awaited = &late
-		n.modes[sidA] = m
+		n.settings.SetAwaitedModel(sidA, late)
 		n.mu.Unlock()
 		record("opus")
 		if got := shownModelOf(t, n); got != "claude-sonnet-4" {
@@ -245,7 +243,7 @@ func TestHerdrSetModelTakesALateSwitchFromTheTranscript(t *testing.T) {
 			t.Fatal("confirmed with nothing to go by")
 		}
 		n.mu.Lock()
-		path := n.modes[sidA].Awaited.Path
+		path := n.settings.AwaitedModel(sidA).Path
 		n.mu.Unlock()
 		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 		if err != nil {
@@ -261,7 +259,7 @@ func TestHerdrSetModelTakesALateSwitchFromTheTranscript(t *testing.T) {
 		}
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		if n.modes[sidA].Awaited != nil {
+		if n.settings.AwaitedModel(sidA) != nil {
 			t.Fatal("still awaited past the bound")
 		}
 	})
@@ -283,7 +281,7 @@ func TestHerdrSetModelTakesALateSwitchFromTheTranscript(t *testing.T) {
 		}
 		n.mu.Lock()
 		defer n.mu.Unlock()
-		if n.modes[sidA].Awaited != nil {
+		if n.settings.AwaitedModel(sidA) != nil {
 			t.Fatal("a refused switch is awaited")
 		}
 	})

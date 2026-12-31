@@ -37,7 +37,7 @@ func threadOf(c *codexRemote, id string) remoteThread {
 func pendingOf(n *Node, id string) string {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if p := n.modes[id].Codex; p != nil {
+	if p := n.settings.CodexPending(id); p != nil {
 		_, effort := p.Values()
 		return effort
 	}
@@ -59,7 +59,7 @@ func paneSettings(t *testing.T) codexapptest.RemoteSettings {
 
 func externalSettings(t *testing.T, threads ...string) codexapptest.RemoteSettings {
 	n := remoteTestNode(t)
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	f, c := connectRemoteFixture(t, n, t.TempDir(), "one", threads...)
 	return settingsFixture(n, f, c)
 }
@@ -185,7 +185,7 @@ func settingsFixture(n *Node, f *remoteFixture, c *codexRemote) codexapptest.Rem
 // to type (codex_terminal_modes.go) and says so; a compatible CLI keeps the old refusal. Neither offers efforts.
 func TestCodexEffortRefusedOffTheAppServer(t *testing.T) {
 	n := remoteTestNode(t)
-	n.modes = map[string]sessionModes{}
+	resetSettingsBook(n)
 	codexID, traexID := "11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-000000000000"
 	writeRollout(t, n.home, codexID, n.home, time.Now(), time.Now())
 	dir := filepath.Join(n.traexHome(), "sessions", "2026", "01", "01")

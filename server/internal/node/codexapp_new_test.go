@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -160,7 +161,7 @@ func TestCodexAppSettingsChangeSupersedesPendingSetup(t *testing.T) {
 			err := n.codexDesktopModes(ctx, id, codexSource{home: n.codexHome(), thread: thread, path: path}, tc.model, "", tc.effort)
 			state, _ := n.state.get(id)
 			if tc.refused {
-				if err == nil || state.DesktopPendingModel != "gpt-x" || state.DesktopPendingEffort != "high" || n.codexAppPickOf(id) != nil {
+				if err == nil || state.DesktopPendingModel != "gpt-x" || state.DesktopPendingEffort != "high" || n.codexAppPickOf(id) != (modelpool.DesktopPick{}) {
 					t.Fatalf("incompatible patch changed pending or confirmed settings: %+v, %v", state, err)
 				}
 				if len(bus.settings) != 0 {
@@ -187,7 +188,7 @@ func TestCodexAppSettingsChangeSupersedesPendingSetup(t *testing.T) {
 			if len(bus.settings) != 0 {
 				t.Fatal("first message replayed superseded settings")
 			}
-			if pick := n.codexAppPickOf(id); pick == nil || pick.model != tc.wantModel || pick.effort != tc.wantEffort {
+			if pick := n.codexAppPickOf(id); pick.Model() != tc.wantModel || pick.Effort() != tc.wantEffort {
 				t.Fatalf("first message changed the confirmed choice: %+v", pick)
 			}
 		})
@@ -225,7 +226,7 @@ func TestCodexAppSettingsFailureRetriesOnCreatedSession(t *testing.T) {
 	if !errors.As(err, &re) || !strings.Contains(string(re.Data), `"first_message_delivered":"none"`) {
 		t.Fatalf("settings failure claimed a possible first message: %v", err)
 	}
-	if s.Model != "" || s.Effort != "" || n.codexAppPickOf(s.SessionID) != nil {
+	if s.Model != "" || s.Effort != "" || n.codexAppPickOf(s.SessionID) != (modelpool.DesktopPick{}) {
 		t.Fatalf("unconfirmed settings were reported as applied: %+v", s)
 	}
 	// The shared creation response and a node restart must keep setup intent on this native ID.
@@ -282,7 +283,7 @@ func TestCodexAppSettingsFailureRetriesOnCreatedSession(t *testing.T) {
 	if state, _ := n.state.get(s.SessionID); state.DesktopPendingModel != "" || state.DesktopPendingEffort != "" {
 		t.Fatalf("confirmed setup was left pending: %+v", state)
 	}
-	if pick := n.codexAppPickOf(s.SessionID); pick == nil || pick.model != "gpt-x" || pick.effort != "high" {
+	if pick := n.codexAppPickOf(s.SessionID); pick.Model() != "gpt-x" || pick.Effort() != "high" {
 		t.Fatalf("confirmed settings were not exposed: %+v", pick)
 	}
 }
