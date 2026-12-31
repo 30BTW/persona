@@ -4,12 +4,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona-extensions/pluginkit"
+)
+
+const (
+	maxWriteReceipts     = 256
+	maxWriteReceiptBytes = 2 << 20
 )
 
 type writeReceipt struct {
@@ -29,26 +36,67 @@ func newWriteStore(path string) *writeStore {
 	return &writeStore{path: path, entries: map[string]writeReceipt{}}
 }
 
+func writeStorePath(dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(filepath.Clean(dir), "write-receipts.json")
+}
+
 func openWriteStore(dir string) (*writeStore, error) {
+	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return newWriteStore(""), nil
 	}
+	dir = filepath.Clean(dir)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
 	s := newWriteStore(filepath.Join(dir, "write-receipts.json"))
-	data, err := os.ReadFile(s.path)
+	linfo, err := os.Lstat(s.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > 2<<20 || json.Unmarshal(data, &s.entries) != nil || s.entries == nil {
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("Graft write receipts path must not be a symlink")
+	}
+	if !linfo.Mode().IsRegular() {
+		return nil, errors.New("Graft write receipts path must be a regular file")
+	}
+	if linfo.Size() > maxWriteReceiptBytes {
 		return nil, errors.New("Graft write receipts are invalid")
 	}
+	f, err := os.Open(s.path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	finfo, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() || !os.SameFile(linfo, finfo) {
+		return nil, errors.New("Graft write receipts path changed while opening")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxWriteReceiptBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	trimmed := trimJSONSpace(data)
+	if len(data) > maxWriteReceiptBytes || len(trimmed) == 0 || trimmed[0] != '{' ||
+		decodeSingleJSON(data, &s.entries) != nil || s.entries == nil {
+		return nil, errors.New("Graft write receipts are invalid")
+	}
+	if len(s.entries) > maxWriteReceipts {
+		return nil, errors.New("Graft write receipts exceed limit")
+	}
 	for id, r := range s.entries {
-		if len(id) == 0 || len(id) > 128 || (r.Status != "pending" && r.Status != "done") {
+		if len(id) == 0 || len(id) > 128 || strings.TrimSpace(id) == "" ||
+			strings.TrimSpace(r.Key) == "" || (r.Status != "pending" && r.Status != "done") {
 			return nil, errors.New("invalid write receipt")
 		}
 	}
@@ -64,7 +112,7 @@ func isDefinitiveRejection(err error) bool {
 }
 
 func (s *writeStore) commit(id, key string, fn func() (string, error)) (string, error) {
-	if len(id) == 0 || len(id) > 128 {
+	if len(id) == 0 || len(id) > 128 || strings.TrimSpace(id) == "" {
 		return "", errors.New("invalid request_id")
 	}
 	s.mu.Lock()
@@ -78,7 +126,7 @@ func (s *writeStore) commit(id, key string, fn func() (string, error)) (string, 
 		}
 		return "", errors.New("the previous Graft change has an unknown outcome; inspect it before retrying")
 	}
-	if len(s.entries) >= 256 {
+	if len(s.entries) >= maxWriteReceipts {
 		return "", errors.New("Graft write receipt history is full; preserve it before more changes")
 	}
 	s.entries[id] = writeReceipt{Key: key, Status: "pending", StartedAt: time.Now().UTC()}
@@ -109,6 +157,9 @@ func (s *writeStore) commit(id, key string, fn func() (string, error)) (string, 
 func (s *writeStore) write() error {
 	if s.path == "" {
 		return nil
+	}
+	if info, err := os.Lstat(s.path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return errors.New("Graft write receipts path must not be a symlink")
 	}
 	data, err := json.Marshal(s.entries)
 	if err != nil {

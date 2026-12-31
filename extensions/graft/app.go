@@ -8,7 +8,10 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
@@ -19,13 +22,16 @@ const (
 )
 
 type app struct {
-	mu       sync.RWMutex
-	client   *client
-	hub      hubNotifier
-	receipts *writeStore
-	gen      uint64
-	lastOK   time.Time
-	lastErr  error
+	initMu        sync.Mutex
+	mu            sync.RWMutex
+	client        *client
+	hub           hubNotifier
+	receipts      *writeStore
+	gen           uint64
+	seq           atomic.Uint64
+	lastStatusSeq uint64
+	lastOK        time.Time
+	lastErr       error
 }
 
 type hubNotifier interface{ Invalidate(string) error }
@@ -47,6 +53,7 @@ func (a *app) clearCredentials() *client {
 	defer a.mu.Unlock()
 	oldClient := a.client
 	a.gen++
+	a.lastStatusSeq = 0
 	a.client = newClient("", "")
 	a.hub = nil
 	a.lastOK = time.Time{}
@@ -54,16 +61,19 @@ func (a *app) clearCredentials() *client {
 	return oldClient
 }
 
-func (a *app) snapshot() (*client, hubNotifier, *writeStore, uint64) {
+func (a *app) snapshot() (*client, hubNotifier, *writeStore, uint64, uint64) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.client, a.hub, a.receipts, a.gen
+	return a.client, a.hub, a.receipts, a.gen, a.seq.Add(1)
 }
 
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
 	if a == nil || in == nil {
 		return nil, errors.New("Graft initialization parameters are missing")
 	}
+	a.initMu.Lock()
+	defer a.initMu.Unlock()
+
 	var cfg struct {
 		InstanceURL string `json:"instance_url"`
 	}
@@ -82,10 +92,16 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 		closeIdleClient(a.clearCredentials())
 		return nil, err
 	}
-	store, err := openWriteStore(in.Info().DataDir)
-	if err != nil {
-		closeIdleClient(a.clearCredentials())
-		return nil, err
+	wantPath := writeStorePath(in.Info().DataDir)
+	a.mu.RLock()
+	store := a.receipts
+	a.mu.RUnlock()
+	if store == nil || store.path != wantPath {
+		store, err = openWriteStore(in.Info().DataDir)
+		if err != nil {
+			closeIdleClient(a.clearCredentials())
+			return nil, err
+		}
 	}
 	var notifier hubNotifier
 	if hub != nil {
@@ -94,6 +110,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	a.mu.Lock()
 	oldClient := a.client
 	a.gen++
+	a.lastStatusSeq = 0
 	a.client = newClient(base, token)
 	a.hub = notifier
 	a.receipts = store
@@ -105,26 +122,52 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 }
 
 func instanceURL(raw string) (string, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !utf8.ValidString(trimmed) || strings.ContainsAny(trimmed, "?#") {
 		return "", errors.New("Graft instance URL must be a clean absolute address")
 	}
-	host := u.Hostname()
+	for _, r := range trimmed {
+		if unicode.IsControl(r) {
+			return "", errors.New("Graft instance URL must be a clean absolute address")
+		}
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Host == "" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", errors.New("Graft instance URL must be a clean absolute address")
+	}
+	host := strings.ToLower(u.Hostname())
 	if u.Scheme != "https" && !(u.Scheme == "http" && (host == "127.0.0.1" || host == "localhost" || host == "::1")) {
 		return "", errors.New("Graft requires HTTPS except on the local machine")
 	}
 	return strings.TrimRight(u.String(), "/"), nil
 }
 
-func (a *app) record(gen uint64, err error) {
-	if err != nil && errors.Is(err, context.Canceled) {
+func shouldRecordStatus(err error) bool {
+	if err == nil {
+		return true
+	}
+	if errors.Is(err, context.Canceled) ||
+		errors.Is(err, errNotFound) ||
+		errors.Is(err, errReadOnly) ||
+		errors.Is(err, errForbidden) ||
+		errors.Is(err, errRejected) ||
+		errors.Is(err, errLocalInput) ||
+		errors.Is(err, errNotConfigured) {
+		return false
+	}
+	return true
+}
+
+func (a *app) record(gen, seq uint64, err error) {
+	if !shouldRecordStatus(err) {
 		return
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if gen != a.gen {
+	if gen != a.gen || seq < a.lastStatusSeq {
 		return
 	}
+	a.lastStatusSeq = seq
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {

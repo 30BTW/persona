@@ -61,12 +61,12 @@ func describeAction(name string, raw json.RawMessage) (map[string]any, error) {
 }
 
 func (a *app) doAction(ctx context.Context, requestID, name string, raw json.RawMessage) (map[string]any, error) {
-	c, hub, receipts, gen := a.snapshot()
+	c, hub, receipts, gen, seq := a.snapshot()
 	if c == nil || receipts == nil {
 		return nil, errors.New("Graft is not initialized")
 	}
 	if c.base == "" || c.token == "" {
-		return nil, errors.New("Graft access token is not configured")
+		return nil, errNotConfigured
 	}
 	if name != "graft_comment" {
 		return nil, fmt.Errorf("unknown action %q", name)
@@ -79,7 +79,9 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 		return nil, err
 	}
 	fn := func() (string, error) {
-		if _, err := c.comment(ctx, in.Owner, in.Repo, in.Number, in.Body); err != nil {
+		_, err := c.comment(ctx, in.Owner, in.Repo, in.Number, in.Body)
+		a.record(gen, seq, err)
+		if err != nil {
 			return "", err
 		}
 		return fmt.Sprintf("Commented on PR #%d", in.Number), nil
@@ -91,7 +93,6 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	if err != nil {
 		return nil, err
 	}
-	a.record(gen, nil)
 	if hub != nil {
 		_ = hub.Invalidate(pageUI)
 	}

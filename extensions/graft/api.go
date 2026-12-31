@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,23 +10,32 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/nwverse/persona/sdk/go/wire"
 )
 
 var (
-	errToken       = errors.New("Graft rejected the access token; replace it in extension settings")
-	errReadOnly    = errors.New("this Graft repository is in shadow_read_only mode; write actions are disabled")
-	errForbidden   = errors.New("Graft denied permission for this operation")
-	errUnavailable = errors.New("Graft could not be reached; try again later")
-	errNotFound    = errors.New("Graft could not find that pull request or repository")
-	errRateLimited = errors.New("Graft rate limit reached; try again later")
-	errRejected    = errors.New("Graft rejected the operation; check the fields and permissions")
+	errToken         = errors.New("Graft rejected the access token; replace it in extension settings")
+	errReadOnly      = errors.New("this Graft repository is in shadow_read_only mode; write actions are disabled")
+	errForbidden     = errors.New("Graft denied permission for this operation")
+	errUnavailable   = errors.New("Graft could not be reached; try again later")
+	errNotFound      = errors.New("Graft could not find that pull request or repository")
+	errRateLimited   = errors.New("Graft rate limit reached; try again later")
+	errRejected      = errors.New("Graft rejected the operation; check the fields and permissions")
+	errLocalInput    = errors.New("invalid Graft input")
+	errNotConfigured = errors.New("Graft access token is not configured")
 
-	bearerSecretRe = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s"'` + "`" + `,;)\]]+`)
+	authHeaderSecretRe = regexp.MustCompile(`(?i)\b((?:proxy-)?authorization)\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\r\n;)\]]+)`)
+	bearerSecretRe     = regexp.MustCompile(`(?i)\b(bearer|basic)\s+[^\s"'` + "`" + `,;)\]]+`)
+	pctEscapeRe        = regexp.MustCompile(`%[0-9A-F]{2}`)
 )
 
 const userAgent = "persona-extension-graft/0.1"
@@ -57,7 +67,7 @@ func scrubURLUserinfo(text string) string {
 		authStart := i + idx + 3
 		out.WriteString(text[i:authStart])
 		rest := text[authStart:]
-		end := strings.IndexAny(rest, "/?# \t\r\n\"'<>()[]")
+		end := strings.IndexAny(rest, "/?# \t\r\n\"<>")
 		if end < 0 {
 			end = len(rest)
 		}
@@ -73,19 +83,111 @@ func scrubURLUserinfo(text string) string {
 	return out.String()
 }
 
+func lowerPercentHex(s string) string {
+	return pctEscapeRe.ReplaceAllStringFunc(s, strings.ToLower)
+}
+
+func appendSecretVariants(dst []string, raw string) []string {
+	if raw == "" {
+		return dst
+	}
+	dst = append(dst, raw)
+	if qe := url.QueryEscape(raw); qe != "" && qe != raw {
+		dst = append(dst, qe)
+		if lq := lowerPercentHex(qe); lq != qe {
+			dst = append(dst, lq)
+		}
+	}
+	if pe := url.PathEscape(raw); pe != "" && pe != raw {
+		dst = append(dst, pe)
+		if lp := lowerPercentHex(pe); lp != pe {
+			dst = append(dst, lp)
+		}
+	}
+	return dst
+}
+
+func ambientProxySecrets() []string {
+	var secrets []string
+	for _, key := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"} {
+		raw := strings.TrimSpace(os.Getenv(key))
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.User == nil {
+			continue
+		}
+		if full := u.User.String(); full != "" {
+			secrets = append(secrets, full)
+		}
+		if pw, ok := u.User.Password(); ok && pw != "" {
+			secrets = appendSecretVariants(secrets, pw)
+		}
+		if user := u.User.Username(); user != "" {
+			secrets = append(secrets, user+":")
+			if qe := url.QueryEscape(user); qe != "" && qe != user {
+				secrets = append(secrets, qe+":")
+			}
+			if pe := url.PathEscape(user); pe != "" && pe != user {
+				secrets = append(secrets, pe+":")
+			}
+		}
+	}
+	return secrets
+}
+
 func redactSecrets(text, token string) string {
 	if text == "" {
 		return ""
 	}
 	text = scrubURLUserinfo(text)
+	var targets []string
 	if token != "" {
-		text = strings.ReplaceAll(text, token, "[redacted]")
-		if escaped := url.QueryEscape(token); escaped != "" && escaped != token {
-			text = strings.ReplaceAll(text, escaped, "[redacted]")
+		targets = appendSecretVariants(targets, token)
+	}
+	targets = append(targets, ambientProxySecrets()...)
+	if len(targets) > 0 {
+		slices.SortFunc(targets, func(a, b string) int {
+			if d := cmp.Compare(len(b), len(a)); d != 0 {
+				return d
+			}
+			return cmp.Compare(a, b)
+		})
+		targets = slices.Compact(targets)
+		for _, target := range targets {
+			if target != "" {
+				text = strings.ReplaceAll(text, target, "[redacted]")
+			}
 		}
 	}
+	text = authHeaderSecretRe.ReplaceAllString(text, "${1}: [redacted]")
 	text = bearerSecretRe.ReplaceAllString(text, "${1} [redacted]")
 	return strings.Join(strings.Fields(text), " ")
+}
+
+func trimJSONSpace(b []byte) []byte {
+	start := 0
+	for start < len(b) && (b[start] == ' ' || b[start] == '\t' || b[start] == '\n' || b[start] == '\r') {
+		start++
+	}
+	end := len(b)
+	for end > start && (b[end-1] == ' ' || b[end-1] == '\t' || b[end-1] == '\n' || b[end-1] == '\r') {
+		end--
+	}
+	return b[start:end]
+}
+
+func decodeSingleJSON(data []byte, out any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(out); err != nil {
+		return err
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return errors.New("trailing JSON value")
+	}
+	return nil
 }
 
 func sanitizeTransportError(ctx context.Context, err error, token string) error {
@@ -118,7 +220,7 @@ func newClient(base, token string) *client {
 
 func (c *client) do(ctx context.Context, method, path string, query url.Values, in, out any) error {
 	if c.token == "" {
-		return errors.New("Graft access token is not configured")
+		return errNotConfigured
 	}
 	if !validToken(c.token) {
 		return errToken
@@ -161,14 +263,32 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusCreated:
-		if out == nil || len(data) == 0 {
+		if out == nil {
 			return nil
 		}
-		if err := json.Unmarshal(data, out); err != nil {
+		trimmed := trimJSONSpace(data)
+		if len(trimmed) == 0 {
+			return errors.New("Graft returned an empty response")
+		}
+		switch out.(type) {
+		case *json.RawMessage:
+		case *[]comment:
+			if trimmed[0] != '[' && !bytes.Equal(trimmed, []byte("null")) {
+				return errors.New("Graft returned invalid JSON")
+			}
+		default:
+			if trimmed[0] != '{' {
+				return errors.New("Graft returned invalid JSON")
+			}
+		}
+		if err := decodeSingleJSON(data, out); err != nil {
 			return errors.New("Graft returned invalid JSON")
 		}
 		return nil
 	case http.StatusNoContent:
+		if out != nil {
+			return errors.New("Graft returned an empty response")
+		}
 		return nil
 	case http.StatusUnauthorized:
 		return errToken
@@ -190,9 +310,14 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 
 func validRepo(owner, repo string) error {
 	for _, value := range []string{owner, repo} {
-		if len(value) == 0 || len(value) > 128 || value == "." || value == ".." ||
+		if len(value) == 0 || len(value) > 128 || !utf8.ValidString(value) || value == "." || value == ".." ||
 			strings.TrimSpace(value) != value || strings.ContainsAny(value, "\x00\r\n/?#\\") {
-			return errors.New("owner and repository must be single path segments")
+			return fmt.Errorf("%w: owner and repository must be single path segments", errLocalInput)
+		}
+		for _, r := range value {
+			if unicode.IsControl(r) {
+				return fmt.Errorf("%w: owner and repository must be single path segments", errLocalInput)
+			}
 		}
 	}
 	return nil
@@ -216,33 +341,53 @@ func (c *client) pullRequests(ctx context.Context, owner, repo, state string) ([
 	switch state {
 	case "open", "closed", "merged", "all":
 	default:
-		return nil, errors.New("state must be open, closed, merged, or all")
+		return nil, fmt.Errorf("%w: state must be open, closed, merged, or all", errLocalInput)
 	}
 	q := url.Values{"state": {state}}
 	var raw json.RawMessage
 	if err := c.do(ctx, http.MethodGet, personaRepoPath(owner, repo)+"/pulls", q, nil, &raw); err != nil {
 		return nil, err
 	}
-	if len(raw) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+	trimmed := trimJSONSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
 	}
-	var list []pullRequest
-	if err := json.Unmarshal(raw, &list); err == nil {
+	if trimmed[0] == '[' {
+		var list []pullRequest
+		if err := decodeSingleJSON(raw, &list); err != nil {
+			return nil, errors.New("Graft returned invalid pull request list JSON")
+		}
 		return list, nil
 	}
-	var env struct {
-		Pulls []pullRequest `json:"pulls"`
+	if trimmed[0] == '{' {
+		var obj map[string]json.RawMessage
+		if err := decodeSingleJSON(raw, &obj); err != nil {
+			return nil, errors.New("Graft returned invalid pull request list JSON")
+		}
+		pullsRaw, ok := obj["pulls"]
+		if !ok {
+			return nil, errors.New("Graft returned invalid pull request list JSON")
+		}
+		pullsTrimmed := trimJSONSpace(pullsRaw)
+		if len(pullsTrimmed) == 0 || bytes.Equal(pullsTrimmed, []byte("null")) {
+			return nil, nil
+		}
+		if pullsTrimmed[0] != '[' {
+			return nil, errors.New("Graft returned invalid pull request list JSON")
+		}
+		var list []pullRequest
+		if err := decodeSingleJSON(pullsRaw, &list); err != nil {
+			return nil, errors.New("Graft returned invalid pull request list JSON")
+		}
+		return list, nil
 	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return nil, errors.New("Graft returned invalid pull request list JSON")
-	}
-	return env.Pulls, nil
+	return nil, errors.New("Graft returned invalid pull request list JSON")
 }
 
 func (c *client) pullRequest(ctx context.Context, owner, repo string, id int64) (pullRequest, error) {
 	var out pullRequest
 	if id <= 0 {
-		return out, errors.New("pull request number must be positive")
+		return out, fmt.Errorf("%w: pull request number must be positive", errLocalInput)
 	}
 	if err := validRepo(owner, repo); err != nil {
 		return out, err
@@ -253,7 +398,7 @@ func (c *client) pullRequest(ctx context.Context, owner, repo string, id int64) 
 
 func (c *client) comments(ctx context.Context, owner, repo string, id int64) ([]comment, error) {
 	if id <= 0 {
-		return nil, errors.New("pull request number must be positive")
+		return nil, fmt.Errorf("%w: pull request number must be positive", errLocalInput)
 	}
 	if err := validRepo(owner, repo); err != nil {
 		return nil, err
@@ -265,7 +410,7 @@ func (c *client) comments(ctx context.Context, owner, repo string, id int64) ([]
 
 func (c *client) comment(ctx context.Context, owner, repo string, id int64, body string) (comment, error) {
 	if id <= 0 {
-		return comment{}, errors.New("pull request number must be positive")
+		return comment{}, fmt.Errorf("%w: pull request number must be positive", errLocalInput)
 	}
 	if err := validRepo(owner, repo); err != nil {
 		return comment{}, err
@@ -303,6 +448,14 @@ func (c *client) shadowReport(ctx context.Context, owner, repo string) (shadowRe
 }
 
 func safePRLink(raw string) string {
+	if raw == "" || strings.TrimSpace(raw) != raw || !utf8.ValidString(raw) || utf8.RuneCountInString(raw) > wire.StringMost {
+		return ""
+	}
+	for _, r := range raw {
+		if unicode.IsControl(r) {
+			return ""
+		}
+	}
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
 		return ""

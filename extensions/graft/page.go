@@ -67,15 +67,15 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		if err := validRepo(owner, repo); err != nil {
 			return nil, err
 		}
-		st.Owner, st.Repo, st.PRID, st.Mode = owner, repo, 0, "list"
+		st.Owner, st.Repo, st.PRID, st.Mode, st.DraftID, st.Body = owner, repo, 0, "list", "", ""
 	case "detail":
 		id, err := strconv.ParseInt(r.Values["id"], 10, 64)
 		if err != nil || id <= 0 {
 			return nil, errors.New("invalid PR number")
 		}
-		st.PRID, st.Mode = id, "detail"
+		st.PRID, st.Mode, st.DraftID, st.Body = id, "detail", "", ""
 	case "back":
-		st.Mode, st.PRID = "list", 0
+		st.Mode, st.PRID, st.DraftID, st.Body = "list", 0, "", ""
 	case "comment":
 		if st.Mode == "review-comment" {
 			st.Mode = "comment"
@@ -112,7 +112,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 
 func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.View, error) {
 	t := textsFor(r.Locale)
-	c, _, _, gen := a.snapshot()
+	c, _, _, gen, seq := a.snapshot()
 	if c == nil || c.base == "" || c.token == "" {
 		return &wire.View{
 			Title:    t.title,
@@ -131,11 +131,12 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 			return reviewCommentView(r, st)
 		}
 		item, err := c.pullRequest(ctx, st.Owner, st.Repo, st.PRID)
-		a.record(gen, err)
 		if err != nil {
+			a.record(gen, seq, err)
 			return nil, err
 		}
 		comments, err := c.comments(ctx, st.Owner, st.Repo, st.PRID)
+		a.record(gen, seq, err)
 		if err != nil {
 			return nil, err
 		}
@@ -154,12 +155,18 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 		}, nil
 	}
 	items, err := c.pullRequests(ctx, st.Owner, st.Repo, "open")
-	a.record(gen, err)
+	a.record(gen, seq, err)
 	if err != nil {
 		return nil, err
 	}
 	radar, radarErr := c.radar(ctx, st.Owner, st.Repo)
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	train, trainErr := c.train(ctx, st.Owner, st.Repo)
+	if ctx != nil && ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	return listView(r, st, items, radar, radarErr == nil, train, trainErr == nil), nil
 }
 
@@ -320,8 +327,12 @@ func detailView(r *ext.UIRequest, st pageState, item pullRequest, comments []com
 		wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}},
 	)
 
+	prNum := int64(item.Number)
+	if prNum <= 0 {
+		prNum = st.PRID
+	}
 	v := &wire.View{
-		Title:    fmt.Sprintf("PR #%d", int64(item.Number)),
+		Title:    fmt.Sprintf("PR #%d", prNum),
 		State:    ext.EncodeState(st),
 		Sections: []wire.Section{{Title: t.summary, Items: items}},
 	}

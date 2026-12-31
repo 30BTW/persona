@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 )
@@ -104,38 +105,56 @@ var actionTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
+	trimmed := trimJSONSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		raw = json.RawMessage(`{}`)
+		trimmed = raw
+	}
+	if trimmed[0] != '{' {
+		return errors.New("invalid arguments: expected JSON object")
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
-	if dec.More() {
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
 		return errors.New("invalid arguments: trailing JSON value")
 	}
 	return nil
 }
 
+type repoArgs struct {
+	Owner string `json:"owner"`
+	Repo  string `json:"repo"`
+}
+
+type prsArgs struct {
+	Owner string `json:"owner"`
+	Repo  string `json:"repo"`
+	State string `json:"state"`
+}
+
+type prArgs struct {
+	Owner  string `json:"owner"`
+	Repo   string `json:"repo"`
+	Number int64  `json:"number"`
+}
+
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	c, _, _, gen := a.snapshot()
+	c, _, _, gen, seq := a.snapshot()
 	if c == nil {
 		return "", errors.New("Graft is not initialized")
 	}
-	var in struct {
-		Owner  string `json:"owner"`
-		Repo   string `json:"repo"`
-		Number int64  `json:"number"`
-		State  string `json:"state"`
-	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
 	switch name {
 	case "graft_prs":
+		var in prsArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
 		items, err := c.pullRequests(ctx, in.Owner, in.Repo, in.State)
-		a.record(gen, err)
+		a.record(gen, seq, err)
 		if err != nil {
 			return "", err
 		}
@@ -148,33 +167,50 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "graft_pr":
+		var in prArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
 		item, err := c.pullRequest(ctx, in.Owner, in.Repo, in.Number)
-		a.record(gen, err)
 		if err != nil {
+			a.record(gen, seq, err)
 			return "", err
 		}
 		comments, err := c.comments(ctx, in.Owner, in.Repo, in.Number)
+		a.record(gen, seq, err)
 		if err != nil {
 			return "", err
 		}
 		return clipText(formatPR(item, comments, true), 90000), nil
 	case "graft_radar":
+		var in repoArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
 		rep, err := c.radar(ctx, in.Owner, in.Repo)
-		a.record(gen, err)
+		a.record(gen, seq, err)
 		if err != nil {
 			return "", err
 		}
 		return clipText(formatRadar(rep), 90000), nil
 	case "graft_train":
+		var in repoArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
 		rep, err := c.train(ctx, in.Owner, in.Repo)
-		a.record(gen, err)
+		a.record(gen, seq, err)
 		if err != nil {
 			return "", err
 		}
 		return clipText(formatTrain(rep), 90000), nil
 	case "graft_shadow_report":
+		var in repoArgs
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
 		rep, err := c.shadowReport(ctx, in.Owner, in.Repo)
-		a.record(gen, err)
+		a.record(gen, seq, err)
 		if err != nil {
 			return "", err
 		}
