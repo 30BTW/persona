@@ -8,6 +8,8 @@ A directory stands for every .go file below it, testdata included; a file stands
 an error, so a list of changed files that names a deleted one fails instead of passing on nothing. gofmt -l runs on 100
 files at a time; each file whose formatting differs gets a line `gofmt: needs formatting (run gofmt -w): <file>`.
 """
+from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import sys
 
@@ -16,6 +18,14 @@ import _proc  # noqa: E402
 
 
 run_command = _proc.run
+DEFAULT_WORKERS = 8
+
+
+def _worker_count(chunk_count: int) -> int:
+    if chunk_count <= 1:
+        return 1
+    cpu = os.cpu_count() or 1
+    return max(1, min(chunk_count, DEFAULT_WORKERS, cpu))
 
 
 def go_files(paths):
@@ -32,15 +42,24 @@ def go_files(paths):
     return sorted(files), missing
 
 
+def _run_chunk(chunk):
+    return run_command(["gofmt", "-l", *chunk], capture_output=True, text=True, timeout=30)
+
+
 def main(argv=None):
     files, missing = go_files(sys.argv[1:] if argv is None else argv)
     failed = False
     for name in missing:
         print("gofmt.py: no such file or directory: %s" % name, file=sys.stderr)
         failed = True
-    for offset in range(0, len(files), 100):
-        result = run_command(["gofmt", "-l", *files[offset:offset + 100]], capture_output=True, text=True,
-                             timeout=30)
+    chunks = [files[offset:offset + 100] for offset in range(0, len(files), 100)]
+    workers = _worker_count(len(chunks))
+    if workers <= 1:
+        results = [_run_chunk(chunk) for chunk in chunks]
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(_run_chunk, chunks))
+    for result in results:
         if result.stdout or result.returncode:
             # gofmt -l prints bare file names; say what they are, so a failure summary has text to show.
             for name in result.stdout.splitlines():

@@ -183,6 +183,15 @@ jobs:
             fi
             sudo apparmor_parser -r "${profiles[0]}"
           fi
+      - name: Ensure bubblewrap sandbox tool is installed
+        if: matrix.shard == 'build-core-sample' || matrix.shard == 'build-schedule-sample'
+        shell: bash
+        run: |
+          if ! command -v bwrap >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          bwrap --version
       - name: Cache standalone extension dependencies for offline tests
         if: matrix.shard == 'build-archguard'
         run: bash scripts/ci/cache-extension-deps.sh

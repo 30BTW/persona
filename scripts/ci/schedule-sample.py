@@ -40,6 +40,7 @@ PASS / FAIL / TIMEOUT verdict line. Needs Go and Docker (DOCKER names another cl
 Postgres fixture shim).
 """
 import argparse
+import concurrent.futures
 import importlib.util
 import json
 import os
@@ -357,9 +358,14 @@ class ScheduleE2E:
     # ---- phases --------------------------------------------------------
 
     def setup(self):
-        smoke.build("persona_core_only", self.bindir)
-        print(f"built the core-only programs in {time.monotonic() - self.started:.0f}s", flush=True)
-        database = smoke.postgres(self.container)
+        # Build only the 3 hub/CLI programs this gate runs (skip persona-node) while starting Postgres concurrently.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as prep_pool:
+            build_fut = prep_pool.submit(smoke.build, "persona_core_only", self.bindir,
+                                         ("personad", "persona-hub", "persona-manager"))
+            pg_fut = prep_pool.submit(smoke.postgres, self.container)
+            build_fut.result()
+            print(f"built the core-only programs in {time.monotonic() - self.started:.0f}s", flush=True)
+            database = pg_fut.result()
         self.port, self.token = smoke.free_port(), secrets.token_hex(24)
         smoke.write_hub_json(self.home, self.port, self.token, database)
         self.base = f"http://127.0.0.1:{self.port}"

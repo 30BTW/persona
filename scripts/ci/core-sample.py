@@ -27,6 +27,7 @@ checks they are the sandbox's; the write itself also carries `--expect-home <san
 (#16302). Prints one PASS / FAIL / TIMEOUT line. Needs Go and Docker (DOCKER names another client).
 """
 import argparse
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
@@ -176,9 +177,14 @@ def main():
     container = "persona-core-sample-" + secrets.token_hex(4)
     hub, seen, started = None, {}, time.monotonic()
     try:
-        smoke.build("persona_core_only", bindir)
-        print(f"built the core-only programs in {time.monotonic() - started:.0f}s", flush=True)
-        database = smoke.postgres(container)
+        # Build only the 3 hub/CLI programs this gate runs (skip persona-node) while starting Postgres concurrently.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as prep_pool:
+            build_fut = prep_pool.submit(smoke.build, "persona_core_only", bindir,
+                                         ("personad", "persona-hub", "persona-manager"))
+            pg_fut = prep_pool.submit(smoke.postgres, container)
+            build_fut.result()
+            print(f"built the core-only programs in {time.monotonic() - started:.0f}s", flush=True)
+            database = pg_fut.result()
         port, token = smoke.free_port(), secrets.token_hex(24)
         smoke.write_hub_json(home, port, token, database)
         base = f"http://127.0.0.1:{port}"

@@ -43,6 +43,7 @@ Prints one verdict line: PASS, FAIL or TIMEOUT.
 Needs Go, Docker (DOCKER names another client, e.g. a wrapper) and Python 3.
 """
 import argparse
+import concurrent.futures
 import json
 import os
 import re
@@ -162,7 +163,8 @@ def seed_recordings(home, server=SERVER):
     data = home / ".persona/data"
     data.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, PERSONA_RECORDING_FIXTURE_DIR=str(data))
-    r = run(["go", "test", "-count=1", "-run", "^TestWriteRecordingFixture$", "./internal/modules/all/"], 600, cwd=server, env=env)
+    # Skip DWARF generation and redundant vet on this throwaway fixture generator binary.
+    r = run(["go", "test", "-ldflags=-w", "-vet=off", "-count=1", "-run", "^TestWriteRecordingFixture$", "./internal/modules/all/"], 600, cwd=server, env=env)
     if r.returncode != 0:
         raise Failed("writing the kept recordings: " + (r.stdout + r.stderr).strip()[-2000:])
     check(recording_files(home), f"the fixture wrote no recording under {data}")
@@ -526,9 +528,10 @@ def run(args, timeout, **kw):
         raise TimedOut(" ".join(map(str, args[:3])))
 
 
-def build(tags, out):
+def build(tags, out, programs=PROGRAMS):
     env = dict(os.environ, GOFLAGS=(os.environ.get("GOFLAGS", "") + " -trimpath").strip())
-    args = ["go", "build"] + (["-tags", tags] if tags else []) + ["-o", str(out) + "/"] + [f"./cmd/{p}" for p in PROGRAMS]
+    # Throwaway smoke binaries never need DWARF debug info; -ldflags=-w cuts link time and disk I/O without invalidating GOCACHE.
+    args = ["go", "build", "-ldflags=-w"] + (["-tags", tags] if tags else []) + ["-o", str(out) + "/"] + [f"./cmd/{p}" for p in programs]
     r = run(args, 900, cwd=SERVER, env=env)
     if r.returncode != 0:
         raise Failed("build: " + (r.stderr or r.stdout).strip()[-2000:])
@@ -775,14 +778,20 @@ def main():
         connectors = module_connectors()
         module_exts = module_extensions()
         commands = node_commands()
-        build("" if default else "persona_core_only", bindir)
-        print(f"built {', '.join(PROGRAMS)} ({'default' if default else 'core-only'}) in {time.monotonic() - started:.0f}s", flush=True)
-        subcommands(bindir, default, flat(programs))
-        device_commands(bindir, default, flat(commands))
-        database = postgres(container)
+        # Overlap throwaway Go binary build, Postgres container startup, and fixture seeding so container init and
+        # the ./internal/modules/all fixture binary link do not sit serially on the critical path.
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as prep_pool:
+            build_fut = prep_pool.submit(build, "" if default else "persona_core_only", bindir)
+            pg_fut = prep_pool.submit(postgres, container)
+            seed_fut = prep_pool.submit(seed_recordings, home)
+            build_fut.result()
+            print(f"built {', '.join(PROGRAMS)} ({'default' if default else 'core-only'}) in {time.monotonic() - started:.0f}s", flush=True)
+            subcommands(bindir, default, flat(programs))
+            device_commands(bindir, default, flat(commands))
+            database = pg_fut.result()
+            seed_fut.result()
         port, token = free_port(), secrets.token_hex(24)
         write_hub_json(home, port, token, database)
-        seed_recordings(home)
         stored = recording_files(home)
         base = f"http://127.0.0.1:{port}"
         hub = start_hub(bindir, home, work, log)

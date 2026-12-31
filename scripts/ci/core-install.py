@@ -195,6 +195,10 @@ def build_packages(work, env, update_url):
     for program in PROGRAMS:
         shutil.move(str(stage / program), str(full / f"{program}-{PLAT}"))
 
+    # Pack both editions in parallel: core_edition.sh pack verifies the core binaries and cross-checks full/bin
+    # (never modifying full), while pack_full gzips the full binaries and writes full/latest.json. Pass an empty
+    # full-manifest path only after pack_full writes full/latest.json; instead, pack_full overlaps with build_core,
+    # and once build_core finishes, pack_core runs right away with full already packed.
     def pack_full():
         t1 = time.monotonic()
         binaries = sorted(full.iterdir())
@@ -214,32 +218,46 @@ def build_packages(work, env, update_url):
              "build the core edition", cwd=ROOT, env=core_env)
         return time.monotonic() - t0
 
+    def pack_core():
+        t_core_pack = time.monotonic()
+        # Use fast gzip compression inside this disposable local-loopback CI harness (default release packing keeps -9).
+        pack_env = dict(env, PERSONA_CORE_GZIP_LEVEL=gzip_level)
+        must([str(ROOT / "scripts/release/core_edition.sh"), "pack", str(core), version, build, commit, "release", str(full)],
+             600, "pack the core edition", cwd=ROOT, env=pack_env)
+        return time.monotonic() - t_core_pack
+
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         pack_future = pool.submit(pack_full)
         core_future = pool.submit(build_core)
-        full_pack_s = pack_future.result()
         core_build_s = core_future.result()
-
-    # Use fast gzip compression inside this disposable local-loopback CI harness (default release packing keeps -9).
-    t_core_pack = time.monotonic()
-    pack_env = dict(env, PERSONA_CORE_GZIP_LEVEL=gzip_level)
-    must([str(ROOT / "scripts/release/core_edition.sh"), "pack", str(core), version, build, commit, "release", str(full)],
-         600, "pack the core edition", cwd=ROOT, env=pack_env)
-    core_pack_s = time.monotonic() - t_core_pack
+        full_pack_s = pack_future.result()
+    core_pack_s = pack_core()
     print(f"build_packages timing: full_build={full_build_s:.1f}s full_pack={full_pack_s:.1f}s "
           f"core_build={core_build_s:.1f}s core_pack={core_pack_s:.1f}s", flush=True)
-    # One flat directory, as the site serves it.
+    # One flat directory, as the site serves it (hardlink .gz files instead of copying ~150 MB across the same fs).
     site = work / "site"
     (site / "dl").mkdir(parents=True)
+    def _link_or_copy(src, dst):
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copy2(src, dst)
+
+    gz_files = sorted(full.glob("*.gz"))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(gz_files))) as hpool:
+        digests = list(hpool.map(sha256, gz_files))
     sums = []
-    for gz in sorted(full.glob("*.gz")):
-        shutil.copy2(gz, site / "dl" / gz.name)
-        sums.append(f"{sha256(gz)}  {gz.name}\n")
+    for gz, digest in zip(gz_files, digests):
+        _link_or_copy(gz, site / "dl" / gz.name)
+        sums.append(f"{digest}  {gz.name}\n")
     (site / "dl/SHA256SUMS").write_text("".join(sums))
     (site / "dl/VERSION").write_text(version + "\n")
     shutil.copy2(full / "latest.json", site / "dl/latest.json")
     for f in sorted((core / "dl").iterdir()):
-        shutil.copy2(f, site / "dl" / f.name)
+        if f.name.endswith(".gz"):
+            _link_or_copy(f, site / "dl" / f.name)
+        else:
+            shutil.copy2(f, site / "dl" / f.name)
     must([sys.executable, str(ROOT / "scripts/persona_identity.py"), "--render-installer", str(ROOT / "scripts/deploy/install.sh"),
           str(site / "install.sh"), update_url], 60, "render install.sh", cwd=ROOT, env=env)
     return {"version": version, "build": int(build), "commit": commit, "site": site, "full": full, "core": core / "bin"}
@@ -535,10 +553,12 @@ def main():
         check('"ok":true' in r.stdout.replace(" ", ""), f"health: {r.stdout[:200]}")
         check(r.stdout.strip().splitlines()[-1] == "core", f"the edition file says {r.stdout.strip().splitlines()[-1]!r}")
         check("modules: loaded none" in r.stdout, "the manager's module list")
-        for program in HUB_PROGRAMS:
+        def _verify_core_program(program):
             got = core.copy_out(f"/root/.persona/bin/{program}", work / f"installed-core-{program}")
             check(sha256(got) == sha256(release["core"] / f"{program}-{PLAT}"), f"the installed {program} is not the core edition's build")
             check(has_core_tag(got, env), f"the installed {program} lacks {CORE_TAG}")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(HUB_PROGRAMS)) as vpool:
+            list(vpool.map(_verify_core_program, HUB_PROGRAMS))
         version = core.must("~/.persona/bin/personad version -v", "personad version")
         check(version.splitlines()[0] == release["version"] and f"channel release, build {release['build']}" in version,
               f"personad version -v: {version!r}")
@@ -632,9 +652,11 @@ def main():
             raise Failed("the checks never passed on the full edition:\n" + documented_checks(full, False).stderr[-800:] + "\n" + full.log())
         loaded = re.search(r"modules: loaded (.+)", r.stdout)
         check(loaded and loaded.group(1).strip() != "none", f"the full edition's manager loaded {loaded.group(1) if loaded else '?'}")
-        for program in HUB_PROGRAMS:
+        def _verify_full_program(program):
             got = full.copy_out(f"/root/.persona/bin/{program}", work / f"installed-full-{program}")
             check(sha256(got) == sha256(release["full"] / f"{program}-{PLAT}"), f"the installed {program} is not the full edition's build")
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(HUB_PROGRAMS)) as vpool:
+            list(vpool.map(_verify_full_program, HUB_PROGRAMS))
         mark = site.mark()
         code, body, err = api(full, "POST", "/api/v1/hub/update/check")
         check(code == 0, f"the full hub's update check failed: {err.strip()[-400:]}")

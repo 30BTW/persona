@@ -18,6 +18,7 @@ import (
 // A restart in the middle of a sentence keeps the words said until then: the extension finishes its live job while it
 // still has the speech extension and the store, and the recorder's open connection does not hold it up.
 func TestARestartKeepsAMeetingsLastWords(t *testing.T) {
+	t.Parallel()
 	h := newRecordingHub(t)
 	h.speaking()
 	if got := h.liveText(); got != "" {
@@ -39,6 +40,7 @@ func TestARestartKeepsAMeetingsLastWords(t *testing.T) {
 
 // Recording is activated once per start, over the extension's socket: every start has to find it listening.
 func TestEveryStartOfTheExtensionActivatesRecording(t *testing.T) {
+	t.Parallel()
 	h := newRecordingHub(t)
 	for i := range 10 {
 		h.ok("POST", "/api/v1/extensions/recording/-/restart", `{}`)
@@ -48,6 +50,7 @@ func TestEveryStartOfTheExtensionActivatesRecording(t *testing.T) {
 
 // Switched off, the extension stops at once, and with it what it may reach: it is not given time to finish.
 func TestSwitchingRecordingOffDoesNotWait(t *testing.T) {
+	t.Parallel()
 	h := newRecordingHub(t)
 	c := h.speaking()
 	h.ok("PUT", "/api/v1/extensions/recording/-/enabled", `{"enabled":false}`)

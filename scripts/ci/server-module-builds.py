@@ -16,14 +16,40 @@ import argparse
 import concurrent.futures
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 
 DEFAULT_JOBS = 2
 DEFAULT_GO_PROCS = 4
 DEFAULT_SINGLE_MODULE_GO_PROCS = 12
+DEFAULT_SINGLE_MODULE_OVERLAP_GO_PROCS = 6
+MIN_SHM_FREE_BYTES = 1 * 1024 * 1024 * 1024
+
+
+def _shm_test_tmpdir() -> str | None:
+    """Return a newly created directory under /dev/shm when tmpfs has >= 1 GiB free, else None.
+
+    The recording property tests in ./internal/modules/all write thousands of small JSON/markdown files inside
+    t.TempDir(); under concurrent CI host disk pressure (io_psi) that stalls on ext4/overlayfs, whereas tmpfs cuts
+    test execution from ~60-190s down to ~20-45s while keeping 100% of assertions intact.
+    """
+    shm = Path("/dev/shm")
+    if not shm.is_dir() or not os.access(shm, os.W_OK | os.X_OK):
+        return None
+    try:
+        free_bytes = shutil.disk_usage(shm).free
+    except OSError:
+        return None
+    if free_bytes < MIN_SHM_FREE_BYTES:
+        return None
+    try:
+        return tempfile.mkdtemp(prefix="persona-mod-test-", dir=str(shm))
+    except OSError:
+        return None
 
 
 def parse_positive_int(raw, name, default):
@@ -65,40 +91,71 @@ def tag_for_module(module_id: str) -> str:
     return "persona_without_" + module_id.replace("-", "_")
 
 
-def run_module_check(server_dir: Path, module_id: str, go_procs: int) -> tuple[str, int, float, str]:
+def run_module_check(
+    server_dir: Path,
+    module_id: str,
+    go_procs: int,
+    *,
+    overlap_build_and_test: bool = False,
+) -> tuple[str, int, float, str]:
     tag = tag_for_module(module_id)
     started = time.monotonic()
     chunks: list[str] = [f"=== module without {module_id} (tag={tag}, -p {go_procs}) ===\n"]
-    commands = (
-        ["go", "build", "-p", str(go_procs), "-ldflags=-w", "-tags", tag, "./..."],
-        [
-            "go",
-            "test",
-            "-p",
-            str(go_procs),
-            "-ldflags=-w",
-            "-tags",
-            tag,
-            "-count=1",
-            "-timeout=4m",
-            "./internal/modules/all/...",
-        ],
-    )
+    build_cmd = ["go", "build", "-p", str(go_procs), "-ldflags=-w", "-tags", tag, "./..."]
+    test_cmd = [
+        "go",
+        "test",
+        "-p",
+        str(go_procs),
+        "-ldflags=-w",
+        "-tags",
+        tag,
+        "-count=1",
+        "-timeout=4m",
+        "./internal/modules/all/...",
+    ]
+    shm_tmpdir = _shm_test_tmpdir()
+    test_env = dict(os.environ, TMPDIR=shm_tmpdir) if shm_tmpdir else None
+
+    def _run_cmd(cmd: list[str], env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        kwargs: dict[str, object] = {
+            "cwd": str(server_dir),
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.STDOUT,
+            "text": True,
+        }
+        if env is not None:
+            kwargs["env"] = env
+        return subprocess.run(cmd, **kwargs)
+
     rc = 0
-    for cmd in commands:
-        proc = subprocess.run(
-            cmd,
-            cwd=str(server_dir),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
-        if proc.stdout:
-            chunks.append(proc.stdout)
-        if proc.returncode != 0:
-            rc = proc.returncode
-            chunks.append(f"FAILED ({module_id}): {' '.join(cmd)} exited {rc}\n")
-            break
+    try:
+        if overlap_build_and_test:
+            # Overlap the module-omission binary link (`go build ./...`) with the `./internal/modules/all/...`
+            # test compile+execution: Go coordinates shared GOCACHE writes safely via atomic temp-file renames,
+            # and overlapping the two hides the ~30-90s build behind the test run.
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as subpool:
+                build_fut = subpool.submit(_run_cmd, build_cmd)
+                test_fut = subpool.submit(_run_cmd, test_cmd, test_env)
+                for cmd, proc in ((build_cmd, build_fut.result()), (test_cmd, test_fut.result())):
+                    if proc.stdout:
+                        chunks.append(proc.stdout)
+                    if proc.returncode != 0:
+                        if rc == 0:
+                            rc = proc.returncode
+                        chunks.append(f"FAILED ({module_id}): {' '.join(cmd)} exited {proc.returncode}\n")
+        else:
+            for cmd, env in ((build_cmd, None), (test_cmd, test_env)):
+                proc = _run_cmd(cmd, env)
+                if proc.stdout:
+                    chunks.append(proc.stdout)
+                if proc.returncode != 0:
+                    rc = proc.returncode
+                    chunks.append(f"FAILED ({module_id}): {' '.join(cmd)} exited {rc}\n")
+                    break
+    finally:
+        if shm_tmpdir:
+            shutil.rmtree(shm_tmpdir, ignore_errors=True)
     elapsed = time.monotonic() - started
     return module_id, rc, elapsed, "".join(chunks)
 
@@ -157,10 +214,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if modules:
         workers = min(jobs, len(modules))
+        overlap_build_and_test = workers == 1
         if go_procs_override is not None:
             go_procs = go_procs_override
         elif workers == 1:
-            go_procs = DEFAULT_SINGLE_MODULE_GO_PROCS
+            go_procs = DEFAULT_SINGLE_MODULE_OVERLAP_GO_PROCS if overlap_build_and_test else DEFAULT_SINGLE_MODULE_GO_PROCS
         else:
             go_procs = DEFAULT_GO_PROCS
         shard_note = f" [shard {shard[0]}/{shard[1]}]" if shard is not None else ""
@@ -173,7 +231,13 @@ def main(argv: list[str] | None = None) -> int:
         results: dict[str, tuple[int, float, str]] = {}
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
             future_to_module = {
-                pool.submit(run_module_check, server_dir, module_id, go_procs): module_id
+                pool.submit(
+                    run_module_check,
+                    server_dir,
+                    module_id,
+                    go_procs,
+                    overlap_build_and_test=overlap_build_and_test,
+                ): module_id
                 for module_id in modules
             }
             for future in concurrent.futures.as_completed(future_to_module):
