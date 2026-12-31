@@ -96,7 +96,7 @@ func (s *tieredScan) extraFiles(dirs []string, order searchOrder) ([]scanCandida
 		if s.stopped() {
 			break
 		}
-		_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		err := filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 			if extraDirWalkHook != nil {
 				extraDirWalkHook(path)
 			}
@@ -104,7 +104,10 @@ func (s *tieredScan) extraFiles(dirs []string, order searchOrder) ([]scanCandida
 				return fs.SkipAll
 			}
 			if err != nil {
-				return nil
+				return err
+			}
+			if path == dir && !d.IsDir() {
+				return ErrSearchIncomplete
 			}
 			if d.IsDir() {
 				if path != dir && strings.HasPrefix(d.Name(), ".") {
@@ -134,6 +137,10 @@ func (s *tieredScan) extraFiles(dirs []string, order searchOrder) ([]scanCandida
 			}
 			return nil
 		})
+		if err != nil {
+			s.stats.noteInterrupted()
+			return nil, 0
+		}
 	}
 	return files, count
 }
@@ -356,6 +363,9 @@ func (s *tieredScan) readCandidate(c *scanCandidate) (*findText, bool) {
 		t, _, ok = s.engine.searchTextAtRel(path, d.rel, s.gen, s.recording, s.stats)
 	}
 	s.stats.readDone(start, ok)
+	if !ok && (c.extra || !recordingViewFile(d.rel) && !s.req.dirty[d.rel]) {
+		s.stats.noteInterrupted()
+	}
 	return t, countOnly
 }
 

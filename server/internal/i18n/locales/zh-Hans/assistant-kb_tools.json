@@ -2,7 +2,6 @@
   "search_empty": "知识库里没有与「{query}」相关的内容。",
   "search_empty_no_query": "知识库里没有相关内容。",
   "search_incomplete_empty": "搜索在检查完所有来源之前停止，因此这并不表示知识库中没有匹配内容。请缩小查询范围或指定类型后重试。",
-  "search_partial": "[partial] 搜索在检查完所有来源之前停止；已显示的是停止前找到的匹配，仍可能有遗漏。请缩小查询范围或指定类型后重试。",
   "search_queue_timeout": "搜索在等待扫描槽位时超过时限，尚未开始。请稍后重试，或缩小查询范围。",
   "list_empty": "知识库里还没有内容。",
   "domain_uncategorized": "未归类",

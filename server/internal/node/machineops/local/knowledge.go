@@ -216,7 +216,7 @@ func (f *Files) knowledgeFile(root *os.Root, folder devicewire.KnowledgeFolder, 
 		}
 	}
 	if !utf8.ValidString(text) || strings.ContainsRune(text, 0) {
-		return out, len(b), errors.New("knowledge file is not UTF-8 text")
+		return out, len(b), errKnowledgeBinary
 	}
 	out.Text = text
 	return out, len(b), nil
@@ -273,9 +273,20 @@ func (f *Files) ReadKnowledge(p devicewire.KnowledgeReadRequest) (devicewire.Kno
 	return out, err
 }
 
+var errKnowledgeIncomplete = errors.New("knowledge folder search incomplete, please retry")
+var errKnowledgeBinary = errors.New("knowledge file is not UTF-8 text")
+
 // SearchKnowledge serves knowledge.search.
 func (f *Files) SearchKnowledge(ctx context.Context, p devicewire.KnowledgeSearchRequest) (devicewire.KnowledgeSearchResult, error) {
+	return f.searchKnowledge(ctx, p, knowledgeMaxEntries, knowledgeMaxReadBytes)
+}
+
+func (f *Files) searchKnowledge(ctx context.Context, p devicewire.KnowledgeSearchRequest, maxEntries, maxBytes int) (devicewire.KnowledgeSearchResult, error) {
+	var empty devicewire.KnowledgeSearchResult
 	out := devicewire.KnowledgeSearchResult{Paths: []string{}}
+	if ctx.Err() != nil {
+		return empty, errKnowledgeIncomplete
+	}
 	root, err := f.knowledgeRoot(p.KnowledgeFolder)
 	if err != nil {
 		return out, err
@@ -300,8 +311,8 @@ func (f *Files) SearchKnowledge(ctx context.Context, p devicewire.KnowledgeSearc
 			batch, err := file.ReadDir(64)
 			for _, entry := range batch {
 				entries++
-				if entries > knowledgeMaxEntries || totalBytes >= knowledgeMaxReadBytes || ctx.Err() != nil {
-					return fs.SkipAll
+				if entries > maxEntries || ctx.Err() != nil {
+					return errKnowledgeIncomplete
 				}
 				relative := path.Join(prefix, entry.Name())
 				if knowledgeExcluded(p.KnowledgeFolder, relative, entry.IsDir()) {
@@ -309,20 +320,20 @@ func (f *Files) SearchKnowledge(ctx context.Context, p devicewire.KnowledgeSearc
 				}
 				if entry.IsDir() {
 					if depth == 64 {
-						out.Truncated = true
-						continue
+						return errKnowledgeIncomplete
 					}
 					child, err := f.openKnowledgeDir(dir, entry.Name())
 					if err != nil {
-						out.Truncated = out.Truncated || !f.paths.IsOffLimits(err)
+						if !f.paths.IsOffLimits(err) {
+							return errKnowledgeIncomplete
+						}
 						continue
 					}
 					err = walk(child, relative, depth+1)
 					child.Close()
-					if errors.Is(err, fs.SkipAll) {
+					if err != nil {
 						return err
 					}
-					out.Truncated = out.Truncated || err != nil
 					continue
 				}
 				if !entry.Type().IsRegular() {
@@ -330,15 +341,20 @@ func (f *Files) SearchKnowledge(ctx context.Context, p devicewire.KnowledgeSearc
 				}
 				textFile, size, err := f.knowledgeFile(dir, devicewire.KnowledgeFolder{}, entry.Name())
 				totalBytes += size
-				if err != nil {
+				if totalBytes > maxBytes || ctx.Err() != nil {
+					return errKnowledgeIncomplete
+				}
+				if err != nil && (errors.Is(err, errKnowledgeBinary) || f.paths.IsOffLimits(err)) {
 					continue
 				}
-				out.Truncated = out.Truncated || textFile.Truncated
+				if err != nil || textFile.Truncated {
+					return errKnowledgeIncomplete
+				}
 				if strings.Contains(strings.ToLower(relative), query) || strings.Contains(strings.ToLower(textFile.Text), query) {
+					out.Paths = append(out.Paths, relative)
 					if len(out.Paths) == limit {
 						return fs.SkipAll
 					}
-					out.Paths = append(out.Paths, relative)
 				}
 			}
 			if errors.Is(err, io.EOF) {
@@ -350,9 +366,11 @@ func (f *Files) SearchKnowledge(ctx context.Context, p devicewire.KnowledgeSearc
 		}
 	}
 	err = walk(root, "", 0)
-	if errors.Is(err, fs.SkipAll) {
-		out.Truncated, err = true, nil
+	// SkipAll is reserved for a full output page. Older peers use
+	// truncated for ambiguous interruptions, so never set it on success.
+	if ctx.Err() != nil || err != nil && !errors.Is(err, fs.SkipAll) {
+		return empty, errKnowledgeIncomplete
 	}
 	slices.Sort(out.Paths)
-	return out, err
+	return out, nil
 }

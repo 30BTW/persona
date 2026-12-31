@@ -83,13 +83,15 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 		// An unscoped guest must never fall through to the owner's lexical
 		// index when the session partition is missing or cannot be resolved.
 		if caller := kbrel.CallerFromContext(ctx); caller != nil && caller.Guest && !scoped && !meetingtools.IsRoomScope(ctx) {
-			if reader, ok := c.memorySource.(memorySearchReader); ok && reader.PrimaryMemoryConfigured() {
-				var hits []assistantwire.KBSemanticMatch
-				if match == nil {
-					hits = c.searchRecall(ctx, e, a.Query, a.Kind, messages)
+			var hits []assistantwire.KBSemanticMatch
+			if match == nil {
+				var status recallStatus
+				hits, status = c.searchRecall(ctx, e, a.Query, a.Kind, messages)
+				if status.failed() {
+					return "", c.searchFailure(ctx)
 				}
-				return c.formatSearchToolOutput(ctx, evidence, a.Query, "", 0, 0, nil, false, false, false, false, kbwire.SearchStopComplete, kbwire.SearchCauseNone, hits...)
 			}
+			return c.formatSearchToolOutput(ctx, evidence, a.Query, "", 0, 0, nil, false, false, false, false, kbwire.SearchStopComplete, kbwire.SearchCauseNone, hits...)
 		}
 		var skipPath func(rel string) bool
 		var scrubText func(rel, raw string) string
@@ -139,20 +141,23 @@ func (c *Component) Tool(ctx context.Context, name string, args json.RawMessage)
 				break
 			}
 		}
-		parentErr := ctx.Err()
-		if err != nil {
-			if parentErr == nil && errors.Is(err, context.DeadlineExceeded) {
+		if err != nil || ctx.Err() != nil {
+			if stopReason == kbwire.SearchStopQueueTimeout {
 				return "", errors.New(i18n.T(c.host.Lang(ctx), "assistant-kb_tools.search_queue_timeout"))
 			}
-			return "", err
-		}
-		if parentErr != nil {
-			return "", parentErr
+			if stopReason == kbwire.SearchStopQueueFull {
+				return "", kb.ErrSearchBusy
+			}
+			return "", c.searchFailure(ctx)
 		}
 		var semantic []assistantwire.KBSemanticMatch
 		// Semantic results have no authoritative entry metadata to filter.
 		if match == nil && (skipPath == nil || scoped && guestPartition(ctx) != "" && !meetingtools.IsRoomScope(ctx)) {
-			semantic = c.searchRecall(ctx, e, a.Query, a.Kind, messages)
+			var status recallStatus
+			semantic, status = c.searchRecall(ctx, e, a.Query, a.Kind, messages)
+			if status.failed() {
+				return "", c.searchFailure(ctx)
+			}
 		}
 		return c.formatSearchToolOutput(ctx, evidence, a.Query, out, total, hitCount, ids, truncated, aliasExpanded, partial,
 			kb.SearchIndexed && e.Store.SearchIndexReadyCached(), stopReason, stopCause, semantic...)
@@ -459,8 +464,11 @@ func canRetainSummary(ctx context.Context) bool {
 	return caller == nil || caller.Known && !caller.Guest && !caller.NoKBWrite && caller.Space == ""
 }
 
-// formatSearchToolOutput renders the coverage header and the text the model reads. Only a completed search may use
-// the ordinary no-match wording; every other stop with no rendered hits says that coverage is incomplete.
+func (c *Component) searchFailure(ctx context.Context) error {
+	return errors.Join(errors.New(i18n.T(c.host.Lang(ctx), "assistant-kb_tools.search_incomplete_empty")), ctx.Err())
+}
+
+// Publish text and structured evidence only after every required source completed.
 func (c *Component) formatSearchToolOutput(ctx context.Context, evidence *kbwire.ToolSearchEvidence, query, out string, total, hitCount int, ids []string,
 	truncated, aliasExpanded, partial, indexReady bool, stopReason, stopCause string, semantic ...assistantwire.KBSemanticMatch,
 ) (string, error) {
@@ -474,9 +482,9 @@ func (c *Component) formatSearchToolOutput(ctx context.Context, evidence *kbwire
 	} else {
 		stopCause = kbwire.NormalizeSearchCause(stopCause)
 	}
-	incomplete := kbwire.SearchStopIsIncomplete(stopReason)
-	zeroIncomplete := hitCount == 0 && stopReason != kbwire.SearchStopComplete
-	partial = partial || incomplete || zeroIncomplete
+	if partial || ctx.Err() != nil || kbwire.SearchStopIsIncomplete(stopReason) || hitCount == 0 && stopReason != kbwire.SearchStopComplete || evidence != nil && evidence.SkippedExtraDirs > 0 {
+		return "", c.searchFailure(ctx)
+	}
 	headerFields := map[string]any{
 		"total_candidates": total, "matched_bodyless": ids, "truncated_by_limit": truncated,
 		"stop_reason": stopReason, "stop_cause": stopCause,
@@ -484,9 +492,6 @@ func (c *Component) formatSearchToolOutput(ctx context.Context, evidence *kbwire
 	}
 	if len(semantic) > 0 {
 		headerFields["semantic_results"] = semantic
-	}
-	if partial {
-		headerFields["partial"] = true
 	}
 	if aliasExpanded {
 		headerFields["alias_expanded"] = true
@@ -499,28 +504,16 @@ func (c *Component) formatSearchToolOutput(ctx context.Context, evidence *kbwire
 		if evidence.Hybrid {
 			headerFields["hybrid"] = true
 		}
-		if evidence.SkippedExtraDirs > 0 {
-			headerFields["skipped_extra_dirs"] = evidence.SkippedExtraDirs
-		}
 		data, err := json.Marshal(headerFields)
 		return string(data), err
 	}
-	if zeroIncomplete {
-		// Notices such as [skipped] extra-directory warnings must not mask the fact that no complete empty answer
-		// was obtained. With no displayed hit there is nothing for the general partial-results sentence to describe.
-		out = i18n.T(c.host.Lang(ctx), "assistant-kb_tools.search_incomplete_empty")
-	} else if out == "" && len(semantic) == 0 {
+	if out == "" && len(semantic) == 0 {
 		l := c.host.Lang(ctx)
-		if stopReason == kbwire.SearchStopComplete && strings.TrimSpace(query) == "" {
+		if strings.TrimSpace(query) == "" {
 			out = i18n.T(l, "assistant-kb_tools.search_empty_no_query")
-		} else if stopReason == kbwire.SearchStopComplete {
-			out = i18n.T(l, "assistant-kb_tools.search_empty", i18n.Args{"query": query})
 		} else {
-			out = i18n.T(l, "assistant-kb_tools.search_incomplete_empty")
+			out = i18n.T(l, "assistant-kb_tools.search_empty", i18n.Args{"query": query})
 		}
-	}
-	if partial && hitCount > 0 {
-		out += "\n" + i18n.T(c.host.Lang(ctx), "assistant-kb_tools.search_partial")
 	}
 	header, err := json.Marshal(headerFields)
 	if err != nil {

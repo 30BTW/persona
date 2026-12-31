@@ -3,7 +3,6 @@ package kb
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -49,7 +48,7 @@ func extraDirSearchResult[T any](t *testing.T, search func() T) T {
 	}
 }
 
-func TestSearchTieredSkipsAndRetriesUnansweredExtraDir(t *testing.T) {
+func TestSearchTieredRejectsAndRetriesUnansweredExtraDir(t *testing.T) {
 	e, first, _ := extraDirSearchFixture(t)
 	release := make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
@@ -68,22 +67,19 @@ func TestSearchTieredSkipsAndRetriesUnansweredExtraDir(t *testing.T) {
 		t.Helper()
 		return extraDirSearchResult(t, func() string { return e.SearchTieredText(query, false, 10, nil) })
 	}
-	notice := "[skipped] 1 extra notes folder did not answer within 100ms; its notes were not searched.\n"
-	checkPartial := func(out string) {
+	checkFailure := func(out string) {
 		t.Helper()
-		if !strings.HasPrefix(out, notice) || !strings.Contains(out, "quartz in the second folder") ||
-			strings.Contains(out, first) || strings.Contains(out, "quartz in the first folder") {
-			t.Fatalf("expected the skip notice and only the second folder's hit, got %q", out)
+		if out != "" {
+			t.Fatalf("incomplete search exposed text: %q", out)
 		}
 	}
-
 	started := time.Now()
-	checkPartial(search("quartz"))
+	checkFailure(search("quartz"))
 	if elapsed := time.Since(started); elapsed >= 600*time.Millisecond {
 		t.Fatalf("search with a blocked probe took %s", elapsed)
 	}
 	started = time.Now()
-	checkPartial(search("quartz"))
+	checkFailure(search("quartz"))
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("blocked folder probed %d times, want 1", got)
 	}
@@ -91,14 +87,9 @@ func TestSearchTieredSkipsAndRetriesUnansweredExtraDir(t *testing.T) {
 		t.Fatalf("search with an expired probe took %s, want less than %s", elapsed, extraDirTestBudget)
 	}
 	out := search("quartz absent")
-	checkPartial(out)
-	if !strings.HasPrefix(out, notice+"[fallback]") {
-		t.Fatalf("expected the skip notice before the fallback notice, got %q", out)
-	}
-	if out := search("absent missing"); out != notice {
-		t.Fatalf("search without hits returned %q, want only the skip notice", out)
-	}
-	wantLog := "kb: extra folder did not answer within 100ms: skipped by searches until it does"
+	checkFailure(out)
+	checkFailure(search("absent missing"))
+	wantLog := "kb: extra folder did not answer within 100ms: search incomplete"
 	if !slices.Equal(logs, []string{wantLog}) {
 		t.Fatalf("logged %q, want one timeout log", logs)
 	}
@@ -124,7 +115,7 @@ func TestSearchTieredSkipsAndRetriesUnansweredExtraDir(t *testing.T) {
 	}
 }
 
-func TestFilteredSearchSkipsUnansweredExtraDir(t *testing.T) {
+func TestFilteredSearchRejectsUnansweredExtraDir(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		search func(*Engine, string, bool, int, func(string) bool, ...func(string) bool) []Hit
@@ -133,7 +124,7 @@ func TestFilteredSearchSkipsUnansweredExtraDir(t *testing.T) {
 		{"SearchRankedFiltered", (*Engine).SearchRankedFiltered},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e, first, second := extraDirSearchFixture(t)
+			e, first, _ := extraDirSearchFixture(t)
 			release := make(chan struct{})
 			stubExtraDirProbe(t, func(dir string) error {
 				if dir == first {
@@ -144,19 +135,15 @@ func TestFilteredSearchSkipsUnansweredExtraDir(t *testing.T) {
 			t.Cleanup(func() { close(release) })
 			tierWrite(t, e.Store.Dir, "docs/core.md", "quartz in the knowledge base\n")
 			got := extraDirSearchResult(t, func() []Hit { return tc.search(e, "quartz", false, 10, nil) })
-			want := []Hit{
-				{Path: "docs/core.md", Line: "quartz in the knowledge base"},
-				{Path: filepath.Join(second, "second.md"), Line: "quartz in the second folder"},
-			}
-			if !slices.Equal(got, want) {
-				t.Fatalf("search returned %+v, want %+v", got, want)
+			if got != nil {
+				t.Fatalf("interrupted search exposed hits: %+v", got)
 			}
 		})
 	}
 }
 
-func TestSearchTieredSilentlySkipsExtraDirProbeError(t *testing.T) {
-	e, first, second := extraDirSearchFixture(t)
+func TestSearchTieredRejectsExtraDirProbeError(t *testing.T) {
+	e, first, _ := extraDirSearchFixture(t)
 	stubExtraDirProbe(t, func(dir string) error {
 		if dir == first {
 			return os.ErrPermission
@@ -164,8 +151,7 @@ func TestSearchTieredSilentlySkipsExtraDirProbeError(t *testing.T) {
 		return nil
 	})
 	got := extraDirSearchResult(t, func() string { return e.SearchTieredText("quartz", false, 10, nil) })
-	want := fmt.Sprintf("[original] %s: quartz in the second folder\n", filepath.ToSlash(filepath.Join(second, "second.md")))
-	if got != want {
-		t.Fatalf("search returned %q, want %q", got, want)
+	if got != "" {
+		t.Fatalf("probe failure exposed results: %q", got)
 	}
 }

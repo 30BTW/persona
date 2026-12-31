@@ -440,6 +440,9 @@ func doExtRead[T any](
 			}
 			defer release()
 			out, runErr := run(ctx, grant)
+			if method == assistantwire.MethodKBSearch && ctx.Err() != nil {
+				out, runErr = nil, searchContextError(ctx.Err())
+			}
 			var shared *T
 			if runErr == nil && out != nil {
 				shared = clone(out)

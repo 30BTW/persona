@@ -316,17 +316,11 @@ func (e *Engine) searchHybrid(ctx context.Context, epoch uint64, report searchRe
 		s.recording = req.handoff.recording
 	}
 	x, overflow := s.snapshot(messages, epoch)
+	rankStart := time.Now()
+	defer func() { stats.scanDone(rankStart) }()
 	if x == nil {
-		if ctx.Err() != nil && req.handoff == nil && len(s.spill) != 0 {
-			plan := s.plan(report, nil)
-			for _, d := range v2Order(req.order) {
-				if t := s.spill[d.rel]; t != nil {
-					plan.consume(d.rel, t, true)
-				}
-			}
-			return plan.finish(report, coverage), true
-		}
-		return report, ctx.Err() == nil
+		stats.noteInterrupted()
+		return report, false
 	}
 	plan := s.plan(report, nil)
 	if h := req.handoff; h != nil && h.disk != nil {
@@ -346,8 +340,10 @@ func (e *Engine) searchHybrid(ctx context.Context, epoch uint64, report searchRe
 			break
 		}
 	}
+	stats.scanDone(rankStart)
 	plan.scanOverflow(overflow)
 	plan.refresh(req.order)
+	rankStart = time.Now()
 	var hits []tieredHit
 	strict := false
 	relaxed := plan.relaxed

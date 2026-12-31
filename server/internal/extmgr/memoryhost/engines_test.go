@@ -49,18 +49,46 @@ func TestPrimaryMemorySearchBudgetFollowsProviderRank(t *testing.T) {
 		{ID: "old-rule", Rank: 900, Standing: true, Status: "active", Text: "old rule"},
 		{ID: "decision", Rank: 1000, Status: "active", Text: "decision"},
 	}}}}
-	used := trimMemoryEngineRead(&read, "", len("decision"), false)
+	used := trimMemoryEngineRead(&read, "", len("decision"), false, false)
 	if used != len("decision") {
 		t.Fatalf("read consumed %d bytes", used)
 	}
 	assertMemoryText(t, []MemorySourceRead{read}, "decision")
 }
 
+func TestExplicitSearchRequiresCompleteEngineRead(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		budget     int
+		more, fail bool
+	}{
+		{"budget before first hit", 1, false, true},
+		{"budget after hit", 4, false, true},
+		{"unfinished cursor", 8, true, true},
+		{"full answer", 8, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			read := MemorySourceRead{Pages: []wire.MemoryEntriesResult{{Tagged: true, HasMore: tc.more, Entries: []wire.MemoryEntry{
+				{ID: "one", Status: "active", Text: "note"}, {ID: "two", Status: "active", Text: "text"},
+				{ID: "other", Status: "active", Text: "excluded", OriginSpace: "other"},
+			}}}}
+			used := trimMemoryEngineRead(&read, "", tc.budget, false, true)
+			if tc.fail {
+				if read.Err == nil || read.Pages != nil || used != 0 {
+					t.Fatalf("partial page: %+v used=%d", read, used)
+				}
+			} else if read.Err != nil || used != 8 || len(read.Pages) != 1 || len(read.Pages[0].Entries) != 2 {
+				t.Fatalf("complete page: %+v used=%d", read, used)
+			}
+		})
+	}
+}
+
 func TestEngineTrimKeepsSharedProjectAcknowledgement(t *testing.T) {
 	for _, shared := range []bool{true, false} {
 		page := wire.MemoryEntriesResult{Tagged: true, AllSharedProjects: shared, Entries: []wire.MemoryEntry{{ID: "beta", Status: "active", Text: "beta gate"}}}
 		read := MemorySourceRead{Pages: []wire.MemoryEntriesResult{page, {Tagged: true, AllSharedProjects: shared}}}
-		trimMemoryEngineRead(&read, "", 128, false)
+		trimMemoryEngineRead(&read, "", 128, false, false)
 		assertMemoryText(t, []MemorySourceRead{read}, "beta gate")
 		if read.Pages[0].AllSharedProjects != shared {
 			t.Errorf("acknowledgement=%t want %t", read.Pages[0].AllSharedProjects, shared)

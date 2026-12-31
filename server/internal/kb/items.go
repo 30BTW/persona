@@ -642,9 +642,7 @@ func (e *Engine) SearchFiltered(query string, messages bool, limit int, skipPath
 // extraDirWalkHook, when set by a test, observes each external-directory walk entry before cancellation is checked.
 var extraDirWalkHook func(path string)
 
-// SearchFilteredContext is SearchFiltered with foreground admission and cancellation. A canceled scan returns the
-// hits gathered before the next file boundary and no error; only a context that ends while waiting for a scan slot
-// returns ctx.Err before any file was read.
+// SearchFilteredContext discards all hits if admission or scanning fails.
 func (e *Engine) SearchFilteredContext(ctx context.Context, query string, messages bool, limit int, skipPath func(rel string) bool, skip ...func(line string) bool) ([]Hit, error) {
 	hits, _, _, err := e.SearchFilteredContextOutcome(ctx, query, messages, limit, skipPath, skip...)
 	return hits, err
@@ -682,6 +680,9 @@ func (e *Engine) SearchFilteredContextOutcome(ctx context.Context, query string,
 			reason, cause = classifySearchStop(ctx.Err(), stats.interrupted.Load(), len(hits), truncated)
 		}
 		e.logSlowSearch(stats, len(hits), len(hits), reason, cause)
+		if kbwire.SearchStopIsIncomplete(reason) {
+			hits, err = nil, searchFailure(ctx)
+		}
 	}()
 	s = e.newSearcherContext(ctx, query, limit, true)
 	if s == nil {
@@ -704,32 +705,7 @@ func (e *Engine) SearchFilteredContextOutcome(ctx context.Context, query string,
 		return s.hits, "", "", nil
 	}
 	s.scanAll(o.files)
-	for _, dir := range e.ExtraDirs {
-		if s.full() || s.stopped() {
-			break
-		}
-		if readable, _ := e.extraDirAnswers(dir); !readable {
-			continue
-		}
-		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-			if extraDirWalkHook != nil {
-				extraDirWalkHook(p)
-			}
-			if s.stopped() {
-				return fs.SkipAll
-			}
-			if err != nil {
-				return nil
-			}
-			if d.IsDir() && p != dir && strings.HasPrefix(d.Name(), ".") {
-				return filepath.SkipDir // .git and the like
-			}
-			if !d.IsDir() && strings.HasSuffix(p, ".md") {
-				s.scan(p)
-			}
-			return nil
-		})
-	}
+	s.scanExtraDirs()
 	if messages && !s.stopped() {
 		s.scanAll(o.days)
 	}
@@ -755,45 +731,33 @@ func (e *Engine) SearchRankedFiltered(query string, messages bool, limit int, sk
 			hits = nil
 		}
 	}()
-	release, err := e.beginSearch(context.Background())
+	stats := newSearchRunStats()
+	ctx, release, err := e.beginSearchContext(contextWithSearchStats(context.Background(), stats))
 	if err != nil {
 		return nil
 	}
 	defer release()
-	s := e.newSearcher(query, limit, true)
+	s := e.newSearcherContext(ctx, query, limit, true)
 	if s == nil {
 		return nil
 	}
 	s.skip = skip
 	s.skipPath = e.archiveSkip(skipPath)
-	o := e.searchFiles()
+	o := e.searchFilesContext(ctx)
+	if o == nil {
+		return nil
+	}
 	ordered := slices.Clone(o.files)
 	sort.SliceStable(ordered, func(i, j int) bool { return searchFileTier(ordered[i].rel) < searchFileTier(ordered[j].rel) })
 	s.scanAll(ordered)
-	for _, dir := range e.ExtraDirs {
-		if s.full() {
-			break
-		}
-		if readable, _ := e.extraDirAnswers(dir); !readable {
-			continue
-		}
-		_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-			if err != nil {
-				return nil
-			}
-			if d.IsDir() && p != dir && strings.HasPrefix(d.Name(), ".") {
-				return filepath.SkipDir
-			}
-			if !d.IsDir() && strings.HasSuffix(p, ".md") {
-				s.scan(p)
-			}
-			return nil
-		})
-	}
+	s.scanExtraDirs()
 	if messages {
 		s.scanAll(o.days)
 	}
 	s.scanAll(o.moments)
+	if s.stopped() {
+		return nil
+	}
 	return s.hits
 }
 
@@ -853,6 +817,9 @@ func (e *Engine) SearchKindFilteredContextOutcome(ctx context.Context, query, ki
 			reason, cause = classifySearchStop(ctx.Err(), stats.interrupted.Load(), len(hits), truncated)
 		}
 		e.logSlowSearch(stats, len(hits), len(hits), reason, cause)
+		if kbwire.SearchStopIsIncomplete(reason) {
+			hits, err = nil, searchFailure(ctx)
+		}
 	}()
 	s = e.newSearcherContext(ctx, query, limit, kind == KindRecording)
 	if s == nil {
@@ -984,7 +951,7 @@ func (s *searcher) stopped() bool {
 		s.stats.noteInterrupted()
 		return true
 	}
-	return false
+	return s.stats != nil && s.stats.interrupted.Load()
 }
 
 // scanAll scans the files of the data dir in l, in order, until the limit; only those keep says yes to, when it is
@@ -1070,6 +1037,47 @@ func (s *searcher) full() bool {
 	return len(s.hits) >= s.limit
 }
 
+// A configured folder is required unless the output page is already full.
+func (s *searcher) scanExtraDirs() {
+	for _, dir := range s.e.ExtraDirs {
+		if s.full() || s.stopped() {
+			return
+		}
+		started := time.Now()
+		readable, timeout := s.e.extraDirAnswers(s.ctx, dir)
+		s.stats.walkDone(started, 0)
+		if timeout || !readable {
+			s.stats.noteInterrupted()
+			return
+		}
+		err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+			if extraDirWalkHook != nil {
+				extraDirWalkHook(p)
+			}
+			if err != nil {
+				return err
+			}
+			if s.stopped() || s.full() {
+				return fs.SkipAll
+			}
+			if p == dir && !d.IsDir() {
+				return ErrSearchIncomplete
+			}
+			if d.IsDir() && p != dir && strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			if !d.IsDir() && strings.HasSuffix(p, ".md") && (s.skipPath == nil || !s.skipPath(p)) {
+				s.scan(p)
+			}
+			return nil
+		})
+		if err != nil {
+			s.stats.noteInterrupted()
+			return
+		}
+	}
+}
+
 // scan adds the lines of file p that match, until the limit.
 func (s *searcher) scan(p string) {
 	if s.full() || s.stopped() {
@@ -1078,7 +1086,14 @@ func (s *searcher) scan(p string) {
 	readStart := time.Now()
 	t, _, ok := s.e.searchTextObserved(p, s.gen, s.recording, s.stats)
 	s.stats.readDone(readStart, ok)
-	if !ok || !t.matchesWords(t.raw, s.ws, false) {
+	if !ok {
+		rel, _ := filepath.Rel(s.e.Store.Dir, p)
+		if !recordingViewFile(filepath.ToSlash(rel)) {
+			s.stats.noteInterrupted()
+		}
+		return
+	}
+	if !t.matchesWords(t.raw, s.ws, false) {
 		return
 	}
 	rel, err := filepath.Rel(s.e.Store.Dir, p)

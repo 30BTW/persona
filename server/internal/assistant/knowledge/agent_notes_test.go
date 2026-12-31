@@ -169,7 +169,9 @@ func TestAgentKnowledgePublicationSearch(t *testing.T) {
 		if !read(t, project).IsError {
 			t.Error("oversized note was read")
 		}
-		platformtest.AssertToolText(t, find(t, map[string]string{"query": query, "scope": "projects"}), emptySearch)
+		if !find(t, map[string]string{"query": query, "scope": "projects"}).IsError {
+			t.Fatal("oversized publication returned as a complete miss")
+		}
 	})
 }
 
@@ -221,11 +223,14 @@ func TestAgentKnowledgeMemoryScopes(t *testing.T) {
 		return got.Content[0].Text
 	}
 	legacy := c.AgentKnowledgeCall(t.Context(), assistantwire.KBAgentSearch, json.RawMessage(`{"query":"Example"}`), false, false, search)
-	platformtest.AssertToolText(t, legacy, `{"paths":["projects/demo/agent-notes.md"],"truncated":false,"memory_status":"unavailable"}`)
-	base := call("", nil)
-	degraded := call("", search)
-	if strings.Replace(degraded, `"memory_status":"unavailable",`, "", 1) != base || degraded == base {
-		t.Fatal(degraded)
+	typed := c.AgentKnowledgeCall(t.Context(), assistantwire.KBAgentSearch, json.RawMessage(`{"query":"Example"}`), true, true, search)
+	for _, got := range []proto.ToolResult{legacy, typed} {
+		if !got.IsError || !strings.Contains(got.Content[0].Text, "retry") || strings.Contains(got.Content[0].Text, "demo") {
+			t.Fatalf("failed memory leaked results: %+v", got)
+		}
+	}
+	if !strings.Contains(call("", nil), "demo") {
+		t.Fatal("disabled memory prevented local search")
 	}
 	available = true
 	mixed := call("", search)

@@ -1,6 +1,7 @@
 package kb
 
 import (
+	"context"
 	"io"
 	"os"
 	"time"
@@ -32,7 +33,10 @@ type extraDirProbe struct {
 
 // extraDirAnswers bounds the wait for a directory read. A system call can stay blocked after the wait ends,
 // so searches share that read's original deadline until it returns.
-func (e *Engine) extraDirAnswers(dir string) (readable, unanswered bool) {
+func (e *Engine) extraDirAnswers(ctx context.Context, dir string) (readable, unanswered bool) {
+	if ctx.Err() != nil {
+		return false, true
+	}
 	budget := extraDirProbeBudget
 	e.extraDirProbeMu.Lock()
 	p := e.extraDirProbes[dir]
@@ -51,6 +55,8 @@ func (e *Engine) extraDirAnswers(dir string) (readable, unanswered bool) {
 		timer := time.NewTimer(remaining)
 		defer timer.Stop()
 		select {
+		case <-ctx.Done():
+			return false, true
 		case <-done:
 		case <-timer.C:
 		}
@@ -67,7 +73,7 @@ func (e *Engine) extraDirAnswers(dir string) (readable, unanswered bool) {
 	p.logged = true
 	e.extraDirProbeMu.Unlock()
 	if logTimeout {
-		e.logf("extra folder did not answer within %s: skipped by searches until it does", budget)
+		e.logf("extra folder did not answer within %s: search incomplete", budget)
 	}
 	return false, true
 }

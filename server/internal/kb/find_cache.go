@@ -362,10 +362,11 @@ type dirWalk struct {
 }
 
 type dirListing struct {
-	stat  fileStat
-	ents  []dirEnt
-	gen   uint64
-	bytes int64
+	failed bool // an I/O failure is distinct from a valid uncached directory
+	stat   fileStat
+	ents   []dirEnt
+	gen    uint64
+	bytes  int64
 }
 
 // dirEnt is a directory's child with what the searches would otherwise work out for every file on every search.
@@ -415,17 +416,27 @@ func under(rel, sub string) bool {
 
 // listDir returns a directory's entries sorted by name, and whether they were read now rather than kept; rel is the
 // directory's path relative to the data dir ("" for itself). Called with walkMu held.
-func (c *findCache) listDir(dir, rel string) ([]dirEnt, bool) {
-	l := c.probeDir(dir, rel)
-	return l.ents, c.keepDir(dir, l)
+func (e *Engine) listDir(ctx context.Context, dir, rel string) ([]dirEnt, bool) {
+	l := e.probeDir(dir, rel)
+	if l.failed {
+		searchStatsFromContext(ctx).noteInterrupted()
+	}
+	return l.ents, e.find.keepDir(dir, l)
 }
 
 // probeDir reads the cache without mutating it so sibling directories
 // can be checked concurrently. The walk owner publishes after the batch.
-func (c *findCache) probeDir(dir, rel string) *dirListing {
+func (e *Engine) probeDir(dir, rel string) *dirListing {
+	c := &e.find
 	fi, err := os.Stat(dir)
 	if err != nil {
-		return &dirListing{}
+		// OpenReadOnly permits an initially absent archive. Once it appears,
+		// losing the root is an interruption just like losing a child directory.
+		empty := rel == "" && e.Store.missingAtOpen.Load() && os.IsNotExist(err)
+		return &dirListing{failed: !empty}
+	}
+	if rel == "" {
+		e.Store.missingAtOpen.Store(false)
 	}
 	st := fileStat{path: dir, mod: fi.ModTime().UnixNano(), size: fi.Size()}
 	if l := c.dirs[dir]; l != nil && l.stat == st {
@@ -446,7 +457,7 @@ func (c *findCache) probeDir(dir, rel string) *dirListing {
 		}
 		ents = append(ents, newDirEnt(rel, d.Name(), d.IsDir()))
 	}
-	l := &dirListing{ents: ents}
+	l := &dirListing{ents: ents, failed: err != nil}
 	l.bytes = dirListingBytes(dir, l)
 	if err == nil && !settling(st) {
 		l.stat = st

@@ -2,38 +2,64 @@ package kb
 
 import (
 	"context"
+	"errors"
+	"os"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
-// Foreground searches share the same disks and CPU as the index. At most two scans run at once; further callers wait
+// Foreground searches share the same disks and CPU as the index. By default two scans run at once; further callers wait
 // with their own context instead of adding more parallel stat/read workers. Active callers include queued ones, so
 // the index yields as soon as a search arrives, before it holds any index lock.
 const (
 	foregroundSearchSlots = 2
 	// ForegroundSearchBudget is the assistant's own ceiling for one interactive KB query, below the MCP read-only
-	// caller's 60 s deadline. It leaves time to return the matches gathered so far instead of losing the whole call.
+	// caller's 60 s deadline. It leaves time to report a retryable failure.
 	ForegroundSearchBudget = 30 * time.Second
 	searchQueueBudget      = 10 * time.Second
 	searchWaitLogAfter     = 2 * time.Second
 	searchSlowLogAfter     = 5 * time.Second
 )
 
+var (
+	ErrSearchIncomplete = errors.New("knowledge search incomplete, please retry")
+	ErrSearchBusy       = errors.New("knowledge search queue full, please retry shortly")
+)
+
+// Read limits once per store. Invalid overrides preserve bounded defaults.
+func searchLimit(key string, fallback, ceiling int) int {
+	n, err := strconv.Atoi(os.Getenv(key))
+	if err != nil || n < 1 || n > ceiling {
+		return fallback
+	}
+	return n
+}
+
 type searchGate struct {
-	mu      sync.Mutex
-	running int
-	waiting int // foreground waiters only
-	changed chan struct{}
-	active  atomic.Int64
-	last    atomic.Int64 // UnixNano of the latest search arrival
+	slots, capacity int
+	wait            time.Duration
+	outstanding     atomic.Int64 // includes parked hybrid readers and background searches
+	mu              sync.Mutex
+	running         int
+	waiting         int // foreground waiters only
+	changed         chan struct{}
+	active          atomic.Int64
+	last            atomic.Int64 // UnixNano of the latest search arrival
 }
 
 func (e *Engine) searchGateState() *searchGate {
 	if g := e.Store.searchGate.Load(); g != nil {
 		return g
 	}
-	g := &searchGate{changed: make(chan struct{})}
+	g := &searchGate{changed: make(chan struct{}),
+		slots:    searchLimit("PERSONA_KB_SEARCH_SLOTS", foregroundSearchSlots, 32),
+		capacity: searchLimit("PERSONA_KB_SEARCH_QUEUE", 32, 1024),
+		wait:     time.Duration(searchLimit("PERSONA_KB_SEARCH_WAIT_MS", int(searchQueueBudget/time.Millisecond), 60000)) * time.Millisecond,
+	}
 	if e.Store.searchGate.CompareAndSwap(nil, g) {
 		return g
 	}
@@ -62,7 +88,7 @@ func (g *searchGate) acquire(ctx context.Context, purged <-chan struct{}) bool {
 		g.waiting++
 		defer func() {
 			g.waiting--
-			if g.waiting == 0 && g.running < foregroundSearchSlots {
+			if g.waiting == 0 && g.running < g.slots {
 				g.signalLocked()
 			}
 		}()
@@ -75,7 +101,7 @@ func (g *searchGate) acquire(ctx context.Context, purged <-chan struct{}) bool {
 			return false
 		default:
 		}
-		if g.running < foregroundSearchSlots && (!bg || g.waiting == 0) {
+		if g.running < g.slots && (!bg || g.waiting == 0) {
 			g.running++
 			return true
 		}
@@ -133,6 +159,8 @@ func parkSearchSlot(ctx context.Context, purged, first, second <-chan struct{}) 
 	if lease == nil {
 		return true
 	}
+	start := time.Now()
+	defer searchStatsFromContext(ctx).waitSlotDone(start)
 	if !lease.gate.acquire(ctx, purged) {
 		return false
 	}
@@ -174,12 +202,21 @@ func (e *Engine) beginSearchContext(ctx context.Context) (context.Context, func(
 	bg := isBackgroundSearch(ctx)
 	stats := searchStatsFromContext(ctx)
 	start := time.Now()
+	if err := ctx.Err(); err != nil {
+		return ctx, func() {}, err
+	}
+	if g.outstanding.Add(1) > int64(g.slots+g.capacity) {
+		g.outstanding.Add(-1)
+		stats.waitSlotDone(start)
+		return ctx, func() {}, ErrSearchBusy
+	}
 	if !bg {
 		g.last.Store(start.UnixNano())
 		g.active.Add(1)
 	}
 	lease := &searchSlotLease{gate: g}
 	release := func() {
+		defer g.outstanding.Add(-1)
 		if lease.held.CompareAndSwap(true, false) {
 			g.release()
 		}
@@ -191,7 +228,7 @@ func (e *Engine) beginSearchContext(ctx context.Context) (context.Context, func(
 	if !ok {
 		budget = ForegroundSearchBudget
 	}
-	queue, stop := context.WithTimeout(ctx, min(searchQueueBudget, budget))
+	queue, stop := context.WithTimeout(ctx, min(g.wait, budget))
 	admitted := g.acquire(queue, nil)
 	stats.waitSlotDone(start)
 	// A parent deadline or cancellation takes precedence over the local
@@ -259,7 +296,7 @@ func (e *Engine) logSlowSearch(stats *searchRunStats, hits, matched int, reason,
 	if threshold == 0 {
 		threshold = searchSlowLogAfter
 	}
-	if time.Since(stats.started) < threshold {
+	if time.Since(stats.started) < threshold && !kbwire.SearchStopIsIncomplete(reason) {
 		return
 	}
 	// Counts, durations and closed enums only: never the query, a path or a document's text.
