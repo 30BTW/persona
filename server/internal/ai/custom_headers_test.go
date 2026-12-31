@@ -63,6 +63,12 @@ func TestCustomHeaderSecretsRedactedFromStreamErrorsAndLogs(t *testing.T) {
 					if strings.Contains(logs.String(), secret) {
 						t.Errorf("logs exposed %q: %s", secret, logs.String())
 					}
+					if summary := GatewayErrorMessage(err); strings.Contains(summary, secret) {
+						t.Errorf("GatewayErrorMessage exposed %q: %q", secret, summary)
+					}
+				}
+				if limited && GatewayErrorMessage(err) != "" {
+					t.Errorf("limit stream error exposed a message: %q", GatewayErrorMessage(err))
 				}
 				if limited && logs.Len() == 0 {
 					t.Fatal("rate-limit failure did not exercise the gate log")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,22 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
+
+// The circuit record's LastFailure is emitted in hub logs, so it takes the sanitized HTTP envelope message but
+// never an in-stream message after the 200 (#51042).
+func TestPurposeFailureReasonExcludesStreamMessage(t *testing.T) {
+	const missing = "The model example-model does not exist"
+	streamErr := classifiedStreamCooldownError(t, "chat", `data: {"error":{"code":"future_code","message":"`+missing+`"}}`+"\n\n")
+	if got := purposeFailureReason(streamErr); strings.Contains(got, missing) {
+		t.Fatalf("purposeFailureReason leaked the stream message: %q", got)
+	} else if !strings.Contains(got, "future_code") {
+		t.Fatalf("purposeFailureReason = %q, want the stream code", got)
+	}
+	httpErr := classifiedCooldownError(t, 400, `{"error":{"code":"model_not_found","message":"`+missing+`"}}`)
+	if got := purposeFailureReason(httpErr); !strings.Contains(got, missing) {
+		t.Fatalf("purposeFailureReason = %q, want the HTTP envelope message", got)
+	}
+}
 
 func TestPurposeHealthSlidingWindowThresholds(t *testing.T) {
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)

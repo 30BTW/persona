@@ -530,10 +530,11 @@ func purposeFailureKindFor(err error, status int) assistantwire.PurposeFailureKi
 }
 
 // purposeFailureReason builds the circuit record's LastFailure text: ai.LogReason plus, when the failure was a
-// structured JSON gateway error, a sanitized summary of error.message (at most 120 runes, never a raw body; #18514).
+// structured JSON gateway HTTP error, a sanitized summary of error.message (at most 120 runes, never a raw body or
+// an in-stream message: the record is emitted in hub logs; #18514, #51042).
 func purposeFailureReason(err error) string {
 	reason := textfmt.Clip(textfmt.OneLine(ai.LogReason(err)), 200)
-	if summary := ai.GatewayErrorMessage(err); summary != "" {
+	if summary := ai.GatewayHTTPErrorMessage(err); summary != "" {
 		if reason == "" {
 			return summary
 		}

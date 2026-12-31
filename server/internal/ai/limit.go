@@ -860,6 +860,8 @@ func (c *Client) secretValues(key string) []string {
 
 // redactError covers failures reported inside a 200 stream as well as HTTP errors. Typed errors keep their unwrap
 // chain and limit/model classification; the streamLimit's own message is scrubbed too because the gate logs it directly.
+// A Chat/Responses stream error keeps its message on streamFailureText, which GatewayErrorMessage reads directly, so
+// that field is scrubbed as well (#51042).
 func (c *Client) redactError(err error, key string) error {
 	if err == nil {
 		return nil
@@ -872,6 +874,10 @@ func (c *Client) redactError(err error, key string) error {
 	var stream *streamFailure
 	if errors.As(err, &stream) {
 		stream.msg = redactValues(stream.msg, secrets)
+	}
+	var streamText *streamFailureText
+	if errors.As(err, &streamText) {
+		streamText.msg = redactValues(streamText.msg, secrets)
 	}
 	var httpFailure *httpError
 	if errors.As(err, &httpFailure) {

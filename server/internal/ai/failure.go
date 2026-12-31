@@ -141,8 +141,8 @@ var (
 // error.message field from a failed HTTP answer or from an in-stream error after the 200. Non-JSON response bodies
 // and errors without a structured JSON envelope return "" so raw provider bodies never leak (#18514). API keys and
 // custom header values are already redacted in newHTTPError/redactError; common credential patterns are
-// additionally scrubbed here. This is the evidence path for matching and notices; the log line stays ai.LogReason,
-// which never carries the message (#51035).
+// additionally scrubbed here. This is the evidence path for cooldown matching and owner notices only: it can carry
+// upstream stream text, so callers that write to logs use GatewayHTTPErrorMessage or ai.LogReason instead (#51042).
 func GatewayErrorMessage(err error) string {
 	if err == nil {
 		return ""
@@ -166,7 +166,25 @@ func GatewayErrorMessage(err error) string {
 			return ""
 		}
 	}
-	msg := sanitizeGatewayMessage(message)
+	return clipGatewayErrorMessage(message)
+}
+
+// GatewayHTTPErrorMessage is GatewayErrorMessage restricted to a failed HTTP answer's structured JSON envelope.
+// In-stream error messages after the 200 are left out: callers such as the purpose-health circuit record emit their
+// text in hub logs, where upstream stream text must not appear (#51042).
+func GatewayHTTPErrorMessage(err error) string {
+	if err == nil {
+		return ""
+	}
+	var h *httpError
+	if !errors.As(err, &h) || !h.envelope {
+		return ""
+	}
+	return clipGatewayErrorMessage(h.message)
+}
+
+func clipGatewayErrorMessage(raw string) string {
+	msg := sanitizeGatewayMessage(raw)
 	if msg == "" {
 		return ""
 	}
