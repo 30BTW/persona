@@ -901,6 +901,11 @@ tests load all catalogs and cannot see it, and the main thread is idle meanwhile
 hub shows it as a gap with no requests; wrapping `globalThis.__personaI18nRest` to log each caller's stack names the
 held import.
 
+The first cache read also waits for every import in `useTranscript.ts`'s `loadReconcile()`, including the helper that
+keeps a reader's place across history changes (#51004). Even a helper with no strings waits for a catalog in production.
+`main-i18n-order.test.ts` checks each import against the build's gate. Keep the browser check too, since it covers
+waits outside that loader.
+
 ## A dynamic import of a first-screen module keeps all of its exports there (#34631)
 
 #34361 bound the recorder's triage loader in `App.tsx` with `const m = await import("./lib/todo-triage")` and read three

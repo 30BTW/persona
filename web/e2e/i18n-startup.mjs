@@ -24,12 +24,22 @@ function startupCatalogs(html) {
     .find(([, script]) => catalogProperty.test(script));
   assert.ok(preload, "no startup preload script in index.html: serve the built page with vite preview");
   const base = /<base\s+href="[^"]+"[^>]*>/.exec(head);
-  const stylesheet = head.search(/<link\b[^>]*\brel="stylesheet"/);
-  const entry = head.search(/<script\b[^>]*\btype="module"/);
+  const guard = "<!-- boot-guard-ready -->";
+  const ready = head.indexOf(guard);
   assert.ok(
-    base && head.slice(base.index + base[0].length).trimStart().startsWith(preload[0]) &&
-    preload.index < stylesheet && preload.index < entry,
-    "startup preload must immediately follow <base> and precede the stylesheet and entry module",
+    base && ready >= base.index + base[0].length && head.slice(ready + guard.length).trimStart().startsWith(preload[0]),
+    "startup preload must follow <base> and run immediately after the boot guard",
+  );
+  // Vite puts the entry in a template after the shell and activates it before writing the stylesheet.
+  const shell = html.indexOf('<div id="root"');
+  const assets = html.indexOf('<template id="boot-assets">');
+  const entry = html.search(/<script\b[^>]*\btype="module"/);
+  const end = html.indexOf("</template>", assets);
+  const activate = html.search(/\bgetElementById\(["'`]boot-assets["'`]\)/);
+  const stylesheet = html.search(/<link\b[^>]*\brel="stylesheet"/);
+  assert.ok(
+    html.indexOf(preload[0]) < shell && shell < assets && assets < entry && entry < end && end < activate && activate < stylesheet,
+    "the shell must follow the preload, then boot-assets must activate the module entry before the stylesheet",
   );
   const catalogEntries = catalogProperty.exec(preload[1])[1];
   const catalogs = new Set(Array.from(catalogEntries.matchAll(/:\s*(["'`])([^"'`]+)\1/g), ([, , asset]) => asset));
@@ -40,7 +50,7 @@ function startupCatalogs(html) {
 const args = process.argv.slice(2);
 if (args[0] === "--html-only") {
   startupCatalogs(readFileSync(new URL("../dist/index.html", import.meta.url), "utf8"));
-  console.log("PASS: startup preload follows <base> and precedes the stylesheet and entry module");
+  console.log("PASS: startup preload follows the boot guard and precedes the shell, entry module and stylesheet");
   process.exit(0);
 }
 const base = new URL(args[0] ?? "http://invalid");
@@ -110,6 +120,8 @@ try {
       await context.addInitScript((lang) => {
         localStorage.setItem("persona.token", "mock");
         localStorage.setItem("persona.language", lang);
+        // A fresh browser opens New chat at /. Exercise the main conversation at both of its addresses.
+        if (location.pathname === "/") localStorage.setItem("persona.startPage", "persona");
       }, lang);
       await context.addInitScript(watch, { keyList: [...keys], message: transcriptMessage });
       const page = await context.newPage();

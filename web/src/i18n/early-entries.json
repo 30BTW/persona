@@ -48,6 +48,7 @@
   "views/chat/TranscriptWindowPager.tsx",
   "views/chat/TurnSources.tsx",
   "views/chat/UndeliveredBubbles.tsx",
+  "views/chat/carry-over.ts",
   "views/chat/glide.ts",
   "views/chat/input-navigation.ts",
   "views/extensions/ExtensionChart.tsx",

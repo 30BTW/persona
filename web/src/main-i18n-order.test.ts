@@ -8,6 +8,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { holdGate } from "../hold-lazy-imports";
 
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 const MAIN_PATH = resolve(SRC_DIR, "main.tsx");
@@ -22,7 +23,8 @@ function parseFile(filePath: string): ts.SourceFile {
 function dynamicImportsIn(node: ts.Node): string[] {
   const out: string[] = [];
   const visit = (n: ts.Node) => {
-    if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword && n.arguments.length === 1 && ts.isStringLiteral(n.arguments[0])) {
+    if (ts.isCallExpression(n) && n.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      if (!ts.isStringLiteralLike(n.arguments[0])) throw new Error(`Cannot check the startup gate for ${n.getText()}`);
       out.push(n.arguments[0].text);
     }
     ts.forEachChild(n, visit);
@@ -73,6 +75,20 @@ function staticClosure(entryFile: string): Set<string> {
   }
   return seen;
 }
+
+// Main chat defers rest until it shows messages. Its first cache read waits for every import in loadReconcile (#51004).
+it("lets every lazy dependency of loadReconcile run on the early catalog", () => {
+  const file = resolve(SRC_DIR, "views/chat/useTranscript.ts");
+  const loader = parseFile(file).statements.find((s) => ts.isFunctionDeclaration(s) && s.name?.text === "loadReconcile");
+  expect(loader).toBeDefined();
+  const imports = dynamicImportsIn(loader!);
+  expect(imports).not.toHaveLength(0);
+  for (const spec of imports) {
+    const target = resolveLocalModule(file, spec);
+    expect(target, `could not resolve ${spec} from useTranscript.ts`).not.toBeNull();
+    expect(holdGate(file, target!.replace(/\\/g, "/")), spec).toBe("__personaI18nEarly");
+  }
+});
 
 describe("main.tsx i18n startup ordering", () => {
   const main = parseFile(MAIN_PATH);
