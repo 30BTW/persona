@@ -23,6 +23,10 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
+// ErrFeishuPluginOwned means the Feishu channel is currently provided by an extension, so the native Feishu sender
+// sent nothing. Deliver reconciles the explicit channels destination instead of treating this as a delivery failure.
+var ErrFeishuPluginOwned = errors.New("feishu channel is owned by a plugin")
+
 // C5c2Base is the existing recording host surface the backend reuses. *assistant.recordingHost satisfies it without
 // any new root method; the small wrapper below adds only the model component and the source-todo claim/publish.
 type C5c2Base interface {
@@ -610,6 +614,16 @@ func (b *c5c2Backend) Deliver(ctx context.Context, req DeliverRequest) (DeliverR
 	}
 	if copiesReleased {
 		body := c5c2DeliveryBody(req, a.WebBase(ctx))
+		channelRef := req.RelatedKey
+		if req.Kind == DeliverDayRecap {
+			channelRef = n.ID // told again until every channel took it: a channel takes one ref once
+		}
+		// When Feishu is plugin-owned the native sender is skipped. A first push also asks for the generic channels
+		// destination, which sends the same copy; hold the Feishu result until that fan-out settles, then reconcile
+		// it once after the loop. A Feishu-only retry sends through the plugin channel itself, excluding other channels.
+		feishuHeld := -1
+		var channelsErr error
+		var channelsPer map[string]error
 		for _, destination := range req.Destinations {
 			switch destination {
 			case DestinationFeishu:
@@ -626,30 +640,60 @@ func (b *c5c2Backend) Deliver(ctx context.Context, req DeliverRequest) (DeliverR
 					}
 				}
 				if err := a.FeishuPushKeyed(ctx, "", "", req.Title, body, req.OccurrenceKey+"_"); err != nil {
+					if errors.Is(err, ErrFeishuPluginOwned) {
+						feishuHeld = len(out.Results)
+						out.Results = append(out.Results, DestinationResult{Destination: destination, State: "unknown", Detail: err.Error()})
+						continue
+					}
 					out.Results = append(out.Results, DestinationResult{Destination: destination, State: "unknown", Detail: err.Error()})
 					out.Unknown = true
 				} else {
 					out.Results = append(out.Results, DestinationResult{Destination: destination, State: "sent"})
 				}
 			case DestinationChannels:
-				ref := req.RelatedKey
-				if req.Kind == DeliverDayRecap {
-					ref = n.ID // told again until every channel took it: a channel takes one ref once
-				}
-				per, err := a.ChannelPushTo(ctx, "", "", req.Title, body, ref, func(string) bool { return false })
-				if err != nil {
-					out.Results = append(out.Results, DestinationResult{Destination: destination, State: "unknown", Detail: err.Error()})
+				channelsPer, channelsErr = a.ChannelPushTo(ctx, "", "", req.Title, body, channelRef, func(string) bool { return false })
+				if channelsErr != nil {
+					out.Results = append(out.Results, DestinationResult{Destination: destination, State: "unknown", Detail: channelsErr.Error()})
 					out.Unknown = true
 					continue
 				}
 				state := "sent"
-				for ch, chErr := range per {
+				for ch, chErr := range channelsPer {
 					if chErr != nil && !pushrefuse.PushRefused(chErr) { // a channel's refusal would come again
 						out.Results = append(out.Results, DestinationResult{Destination: destination + ":" + ch, State: "unknown"})
 						out.Unknown, state = true, "unknown"
 					}
 				}
 				out.Results = append(out.Results, DestinationResult{Destination: destination, State: state})
+			}
+		}
+		if feishuHeld >= 0 {
+			switch {
+			case requested[DestinationChannels]:
+				// The generic channels fan-out was requested alongside Feishu: reconcile the held result against it.
+				if channelsErr != nil {
+					out.Results[feishuHeld] = DestinationResult{Destination: DestinationFeishu, State: "unknown", Detail: channelsErr.Error()}
+					out.Unknown = true
+				} else if chErr := channelsPer[channel.Feishu]; chErr != nil && !pushrefuse.PushRefused(chErr) {
+					out.Results[feishuHeld] = DestinationResult{Destination: DestinationFeishu, State: "unknown", Detail: chErr.Error()}
+					out.Unknown = true
+				} else { // the plugin channel took the copy (or its refusal is final): no second native send
+					out.Results[feishuHeld] = DestinationResult{Destination: DestinationFeishu, State: "sent"}
+				}
+			default:
+				// Feishu-only retry: send the one copy through the Feishu plugin channel, skipping every other channel.
+				per, err := a.ChannelPushTo(ctx, "", "", req.Title, body, channelRef, func(id string) bool { return id != channel.Feishu })
+				if err != nil {
+					out.Results[feishuHeld] = DestinationResult{Destination: DestinationFeishu, State: "unknown", Detail: err.Error()}
+					out.Unknown = true
+					break
+				}
+				if chErr := per[channel.Feishu]; chErr != nil && !pushrefuse.PushRefused(chErr) {
+					out.Results[feishuHeld] = DestinationResult{Destination: DestinationFeishu, State: "unknown", Detail: chErr.Error()}
+					out.Unknown = true
+				} else {
+					out.Results[feishuHeld] = DestinationResult{Destination: DestinationFeishu, State: "sent"}
+				}
 			}
 		}
 	}

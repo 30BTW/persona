@@ -28,8 +28,12 @@ type channelReplyMirrorHub struct {
 	sends         []map[string]any
 	feishuPosts   []map[string]any
 	failChannel   string
+	failSend      map[string]error
 	feishuSyncOn  bool
+	feishuChats   []string
+	feishuOwnerDM string
 	channelsViews []channel.View
+	channelPrefs  map[string]map[string]bool
 }
 
 func newChannelReplyMirrorHub(items []proto.Item, feishuSyncOn bool) *channelReplyMirrorHub {
@@ -89,23 +93,46 @@ func (h *channelReplyMirrorHub) AppCall(_ context.Context, call assistant.AppCal
 	defer h.mu.Unlock()
 	switch {
 	case call.AppID == assistant.AppChannels && call.Method == assistant.ChannelsList:
-		return json.Marshal(map[string]any{"channels": h.channelsViews})
+		views := h.channelsViews
+		if len(h.channelPrefs) > 0 {
+			views = slices.Clone(h.channelsViews)
+			for i := range views {
+				if on, ok := h.channelPrefs[views[i].ID]; ok {
+					views[i].Features = make([]channel.Feature, 0, len(on))
+					for id, enabled := range on {
+						views[i].Features = append(views[i].Features, channel.Feature{ID: id, On: enabled})
+					}
+				}
+			}
+		}
+		return json.Marshal(map[string]any{"channels": views})
 	case call.AppID == assistant.AppChannels && call.Method == assistant.ChannelsSend:
 		var m map[string]any
 		_ = json.Unmarshal(call.Params, &m)
-		if ch, _ := m["channel"].(string); ch != "" && ch == h.failChannel {
-			h.failChannel = ""
-			return nil, errors.New("temporary channel send failure")
+		if ch, _ := m["channel"].(string); ch != "" {
+			if err := h.failSend[ch]; err != nil {
+				return nil, err
+			}
+			if ch == h.failChannel {
+				h.failChannel = ""
+				return nil, errors.New("temporary channel send failure")
+			}
 		}
 		h.sends = append(h.sends, m)
 		return json.RawMessage(`{}`), nil
 	case call.AppID == assistant.AppFeishu && call.Method == assistantwire.FeishuStatusGet:
+		chats := h.feishuChats
+		if chats == nil {
+			chats = []string{}
+		}
 		return json.Marshal(assistantwire.FeishuStatus{
-			Ready:    true,
-			Enabled:  true,
-			Owner:    "ou_owner",
-			PairedAt: time.Unix(100, 0),
-			Features: assistantwire.FeishuFeatures{Main: true, Sync: h.feishuSyncOn},
+			Ready:       true,
+			Enabled:     true,
+			Owner:       "ou_owner",
+			PairedAt:    time.Unix(100, 0),
+			Features:    assistantwire.FeishuFeatures{Main: true, Sync: h.feishuSyncOn},
+			Chats:       chats,
+			OwnerChatID: assistantwire.FeishuChatID(h.feishuOwnerDM),
 		})
 	case call.AppID == assistant.AppFeishu && call.Method == assistantwire.FeishuPost:
 		var m map[string]any

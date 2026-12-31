@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistant/feishutier"
+	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
@@ -26,7 +27,10 @@ func (s *Service) feishuPush(machine, session, title, body string) {
 	_ = s.feishuPushToldFor(ctx, "", machine, session, title, body, "", nil)
 }
 func (s *Service) feishuPushToldFor(ctx context.Context, notifID, machine, session, title, body, key string, r *pushgrade.CopyReport) error {
-	if _, ok := s.pluginChannel(ctx, channel.Feishu); ok {
+	if _, plugin := s.pluginChannel(ctx, channel.Feishu); plugin {
+		if r == nil {
+			return meetingbook.ErrFeishuPluginOwned
+		}
 		r.Going()
 		return nil
 	}
@@ -93,26 +97,21 @@ func (s *Service) feishuMirror(ctx context.Context, machine, session string) {
 	s.feishuMirrorChecked(ctx, machine, session, false)
 }
 func (s *Service) feishuMirrorChecked(ctx context.Context, machine, session string, quietCleared bool) {
-	if _, ok := s.pluginChannel(ctx, channel.Feishu); ok {
-		return
-	}
-	if s.meetingHooks().JustMeNow(machine, session) {
-		return
-	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	layer := s.larkModule()
-	f, ready := layer.Features(ctx)
-	if !ready {
-		return
-	}
 	main := s.isMainOn(ctx, machine, session)
 	task, delivery := s.schedule().TaskDeliveryForConversation(ctx, machine, session)
 	if task == "" {
 		task = s.taskOfConversation(ctx, machine, session)
 	}
-	group := schedule.IsFeishuDelivery(delivery)
-	if !(main && f.Sync || task != "" && (f.Pushes || group)) || f.Pushes && !group && s.channels().PushedLately(channel.Feishu, machine, session) {
+	group := !main && schedule.IsFeishuDelivery(delivery)
+	_, plugin := s.pluginChannel(ctx, channel.Feishu)
+	if s.meetingHooks().JustMeNow(machine, session) || plugin && !group {
+		return
+	}
+	layer := s.larkModule()
+	f, ready := layer.Features(ctx)
+	if !ready || !(main && f.Sync || task != "" && (f.Pushes || group)) || f.Pushes && !group && s.channels().PushedLately(channel.Feishu, machine, session) {
 		return
 	}
 	// Enforce the push: "asked" zero-noise contract here as well as in channelTurnEnded so direct
