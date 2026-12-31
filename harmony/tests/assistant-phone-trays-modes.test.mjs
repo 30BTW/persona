@@ -627,7 +627,9 @@ test('failed tasks enter the same native task detail from the board and the ordi
  const registered=(key)=>source.split('  private '+key+'(')[1].split('\n  }')[0];
  assert.match(registered('openBoardRow'),/openFailedTask\(row,true\)/);
  assert.match(registered('activateTray'),/openFailedTask\(actual.resource,false\)/);
- assert.match(registered('activateTray'),/onOpenTodo\(actual.resource\)/);
+ assert.match(registered('activateTray'),/openConversationTask\(actual\.resource,\s*actual\.data\)/);
+ assert.match(registered('openConversationTask'),/onOpenSession\(target\)/);
+ assert.match(registered('openConversationTask'),/onOpenTodo\(target\)/);
  const full=readFileSync(new URL('../entry/src/main/ets/components/TaskStartFailureSheet.ets',import.meta.url),'utf8');
  assert.match(full,/TaskStartupQuestionCard\(/);assert.match(full,/this\.onEdit\(/);
  const close=full.slice(full.indexOf("PhoneOutlineIcon({name:'navigationClose'"),full.indexOf(".id('task.failure.close')"));

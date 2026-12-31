@@ -9,6 +9,7 @@ import {
   DirectionNode,
   DirectionTaskNode,
   directionTaskAgents,
+  directionTaskLeadAgent,
   directionTaskSingleAgent,
   directionTaskStateLabelKey,
   directionTaskStateTone,
@@ -214,6 +215,9 @@ struct DirectionBranchTask {
   @Computed get single(): DirectionAgentNode | undefined {
     return directionTaskSingleAgent(this.agentLines);
   }
+  @Computed get leadAgent(): DirectionAgentNode | undefined {
+    return directionTaskLeadAgent(this.agentLines);
+  }
   @Computed get title(): string { return this.task.title || tr('directions_untitled_todo'); }
 
   aboutToAppear(): void { this.syncAgents(); }
@@ -224,7 +228,14 @@ struct DirectionBranchTask {
       (line: DirectionAgentLine) => line.node.machine_id + '/' + line.node.session_id, this, this, '', '');
   }
 
-  private openTask(): void {
+  private openTask(backingTask: boolean = false): void {
+    if (!backingTask) {
+      const lead = this.leadAgent;
+      if (lead && this.task.state !== 'review') {
+        this.onOpenSession(lead.machine_id, lead.session_id, lead.title, false);
+        return;
+      }
+    }
     this.onOpenTask(this.task.id, this.title);
   }
 
@@ -260,7 +271,7 @@ struct DirectionBranchTask {
     .padding(0)
     .backgroundColor(Color.Transparent)
     .accessibilityText(tr(opensTask ? 'topics_open_todo' : 'assistant_feed_open_agent') + ' · ' + this.title)
-    .onClick(() => { if (opensTask) this.openTask(); else this.openSingle(); })
+    .onClick(() => { if (opensTask) this.openTask(true); else this.openSingle(); })
     .id((opensTask ? 'direction.branch.backing.task.' : 'direction.branch.task.agent.') + this.task.id)
   }
 

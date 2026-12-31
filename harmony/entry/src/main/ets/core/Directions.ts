@@ -371,6 +371,35 @@ export function directionTaskSingleAgent(lines: readonly DirectionAgentLine[]): 
   return lines.length === 1 ? lines[0].node : undefined;
 }
 
+function directionAgentUrgencyRank(state: string): number {
+  const normalized = (state || '').trim().toLowerCase();
+  if (normalized === 'needs_you' || normalized === 'blocked') return 0;
+  if (normalized === 'waiting') return 1;
+  if (normalized === 'unread') return 2;
+  if (normalized === 'working' || normalized === 'running' || normalized === 'starting' || normalized === 'not_started') return 3;
+  if (normalized === 'idle') return 4;
+  return 5;
+}
+
+/**
+ * Picks the most urgent launchable Agent for a sidebar direction task row.
+ * Returns `undefined` when no line carries both `machine_id` and `session_id`.
+ */
+export function directionTaskLeadAgent(lines: readonly DirectionAgentLine[]): DirectionAgentNode | undefined {
+  let best: DirectionAgentNode | undefined = undefined;
+  let bestRank = Number.MAX_SAFE_INTEGER;
+  for (const line of lines) {
+    const node = line.node;
+    if (!node.machine_id.trim() || !node.session_id.trim()) continue;
+    const rank = directionAgentUrgencyRank(node.state);
+    if (!best || rank < bestRank) {
+      best = node;
+      bestRank = rank;
+    }
+  }
+  return best;
+}
+
 function filedSessionOrderRank(state: string): number {
   if (state === 'needs_you' || state === 'blocked') return 0;
   if (state === 'working' || state === 'running') return 1;
