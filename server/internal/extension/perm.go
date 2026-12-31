@@ -865,7 +865,7 @@ func explainWith(l i18n.Lang, m *Manifest, config json.RawMessage, ts Translatio
 		out = append(out, webShellsLine(l, permissionText(l, "web_shells_title"), shells))
 	}
 	if len(conversationPanels(m)) > 0 {
-		out = append(out, conversationLine(l))
+		out = append(out, conversationLine(l, "conversation_panel_title"))
 	}
 	if ups := uploadItems(m, nil); len(ups) > 0 {
 		out = append(out, uploadsLine(l, permissionText(l, "uploads_title"), ups))
@@ -1071,8 +1071,12 @@ func addedWith(l i18n.Lang, old, m *Manifest, config json.RawMessage, ts Transla
 	if shells := newWebShells(old, m); len(shells) > 0 {
 		out = append(out, webShellsLine(l, permissionText(l, "web_shells_more_title"), shells))
 	}
-	if len(conversationPanels(m)) > 0 && len(conversationPanels(old)) == 0 {
-		out = append(out, conversationLine(l))
+	if len(newConversationPanels(old, m)) > 0 {
+		title := "conversation_panel_title"
+		if len(conversationPanels(old)) > 0 {
+			title = "conversation_panel_more_title"
+		}
+		out = append(out, conversationLine(l, title))
 	}
 	if ups := uploadItems(m, old); len(ups) > 0 {
 		out = append(out, uploadsLine(l, permissionText(l, "uploads_more_title"), ups))
@@ -1279,8 +1283,15 @@ func conversationPanels(m *Manifest) []string {
 	return out
 }
 
-func conversationLine(l i18n.Lang) PermissionLine {
-	return PermissionLine{Key: "conversation_panel", Title: permissionText(l, "conversation_panel_title"), Detail: permissionText(l, "conversation_panel_detail")}
+// newConversationPanels are the conversationPanels of m that old did not have: each is agreed to by its id, as the digest
+// holds them.
+func newConversationPanels(old, m *Manifest) []string {
+	had := conversationPanels(old)
+	return slices.DeleteFunc(conversationPanels(m), func(id string) bool { return slices.Contains(had, id) })
+}
+
+func conversationLine(l i18n.Lang, title string) PermissionLine {
+	return PermissionLine{Key: "conversation_panel", Title: permissionText(l, title), Detail: permissionText(l, "conversation_panel_detail")}
 }
 
 // uploadConsent is what the digest holds of the files m's pages take: each page's id, extensions, size limit and file

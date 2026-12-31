@@ -223,7 +223,7 @@ func MorePermissions(cur *Extension, m *Manifest) bool {
 		len(newSecretSchemes(was, m)) > 0 || len(newRepositoryHosts(was, m)) > 0 ||
 		len(newDeploymentVerifierScopes(was, m)) > 0 ||
 		len(newLarkTokenKinds(was, m)) > 0 ||
-		len(expandedWebBundles(was, m)) > 0 || len(newWebShells(was, m)) > 0 || len(uploadItems(m, was)) > 0 || len(newAgentSkills(was, m)) > 0 ||
+		len(expandedWebBundles(was, m)) > 0 || len(newWebShells(was, m)) > 0 || len(uploadItems(m, was)) > 0 || len(newConversationPanels(was, m)) > 0 || len(newAgentSkills(was, m)) > 0 ||
 		len(newMCPTools(was, m)) > 0 || len(newAgentMCPTools(was, m)) > 0 ||
 		len(newSchedules(was, m)) > 0 ||
 		slices.ContainsFunc(m.ContributesTo(), func(t string) bool { return !slices.Contains(was.ContributesTo(), t) })

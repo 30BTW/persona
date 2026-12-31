@@ -115,3 +115,33 @@ func TestConversationPanelOpensFiles(t *testing.T) {
 		}
 	}
 }
+
+// An extension from before named scopes (hub_api, no hub list) reads both kinds of conversation through that grant. Next
+// to named scopes hub_api grants nothing more.
+func TestConversationPanelUnderTheFullHubGrant(t *testing.T) {
+	manifest := mustParse(t)(with(t, func(m map[string]any) {
+		m["contributes"] = map[string]any{"ui": []any{map[string]any{"id": "p", "title": "Notes", "placement": "side_panel", "conversation": true}}}
+		m["permissions"] = map[string]any{"hub_api": true}
+	}))
+	panel := manifest.UIs()[0]
+	agent, chat := &wire.UIConversation{Kind: "agent", ID: "s1", MachineID: "m1"}, &wire.UIConversation{Kind: "assistant", ID: "c1"}
+	for name, c := range map[string]struct {
+		granted Permissions
+		want    []wire.UIConversationKind
+	}{
+		"the whole hub":         {manifest.Permissions, []wire.UIConversationKind{"assistant", "agent"}},
+		"by name":               {Permissions{Hub: []string{ScopeAgentsRead}}, []wire.UIConversationKind{"agent"}},
+		"by name, with hub_api": {Permissions{HubAPI: true, Hub: []string{ScopeAgentsRead}}, []wire.UIConversationKind{"agent"}},
+		"nothing":               {Permissions{}, nil},
+	} {
+		p := &Extension{Record: Record{Granted: c.granted}}
+		if got := p.ConversationKinds(panel); !slices.Equal(got, c.want) {
+			t.Errorf("%s: offered for %v, want %v", name, got, c.want)
+		}
+		for _, conversation := range []*wire.UIConversation{agent, chat} {
+			if told := p.Beside(panel, conversation) != nil; told != slices.Contains(c.want, conversation.Kind) {
+				t.Errorf("%s: told of an %s conversation: %v", name, conversation.Kind, told)
+			}
+		}
+	}
+}

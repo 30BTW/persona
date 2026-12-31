@@ -158,7 +158,7 @@ func (ps *extensions) uiPlaces(placement, base, platform string, caps extwire.UI
 			// The saved navigation entry and route keep the primary page's ID.
 			place := UIPlace{Extension: p.Record.ID, ExtensionName: p.Manifest.Name, ID: u.ID, Title: u.Title, Placement: u.Placement,
 				Size: slot.Size, Icon: u.Icon, Opens: u.Opens, Connector: u.Connector, Group: u.Group, IconColor: u.IconColor, Upload: u.Upload,
-				Conversations: u.ConversationKinds(p.Record.Granted.Hub)}
+				Conversations: p.ConversationKinds(u)}
 			if custom {
 				place.WebBundle = &extwire.WebBundlePlace{Tier: extwire.WebBundleTier(selected.WebBundle.Tier), Entry: selected.WebBundle.Entry}
 				if fallback, ok := p.Manifest.DeclarativeUIFor(items, u, platform); ok && hasUI {
@@ -442,7 +442,7 @@ func (h *Manager) withUI(ctx context.Context, id, uiID string, in uiRequest, cal
 		}
 		params.Item = it
 	case "side_panel":
-		params.Conversation = item.Beside(in.Context.Conversation, p.Record.Granted.Hub)
+		params.Conversation = p.Beside(item, in.Context.Conversation)
 		slot.Beside = params.Conversation != nil
 	}
 	return call(p, hp, item, slot, params)

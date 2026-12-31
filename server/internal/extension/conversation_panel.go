@@ -32,3 +32,24 @@ func (u UIItem) Beside(c *wire.UIConversation, granted []string) *wire.UIConvers
 	}
 	return c
 }
+
+// ConversationKinds are u's under what p was granted.
+func (p *Extension) ConversationKinds(u UIItem) []wire.UIConversationKind {
+	return u.ConversationKinds(p.conversationScopes())
+}
+
+// Beside is the conversation u is told about under what p was granted.
+func (p *Extension) Beside(u UIItem, c *wire.UIConversation) *wire.UIConversation {
+	return u.Beside(c, p.conversationScopes())
+}
+
+// conversationScopes are the scopes of conversationKindScopes p was granted: by name, or through the legacy full-hub grant.
+func (p *Extension) conversationScopes() []string {
+	var out []string
+	for _, scope := range conversationKindScopes {
+		if p.Record.Granted.HasAnyScope([]string{scope}) {
+			out = append(out, scope)
+		}
+	}
+	return out
+}

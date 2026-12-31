@@ -7446,8 +7446,9 @@ export const Header = memo(function Header({
   const compactHeaderWidth = logicalWidth > 0 && logicalWidth < 640;
   const headerForm = phone ? "compact" : "regular";
   const projected = projectedPlacements?.[headerForm];
+  // until the session is read its manager is not known, unless the page knows it
   const conversationPanel = useConversationPanel(
-    !chrome && swarmSid && !session?.unlisted && session?.space !== "health"
+    !chrome && swarmSid && (session || swarmManager) && !session?.unlisted && session?.space !== "health"
       ? assistant ? { kind: "assistant", sid: swarmSid } : { kind: "agent", sid: swarmSid, mid: swarmMid }
       : null,
     swarmManager,

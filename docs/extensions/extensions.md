@@ -4999,7 +4999,9 @@ header of a conversation and tells the extension which conversation is shown.
 - **What the extension is told.** `ui.render` and `ui.action` carry `conversation`: `{"kind": "assistant", "id": "…"}`
   (the id `assistant.conversations` lists) or `{"kind": "agent", "id": "…", "machine_id": "…"}`. Only what names it:
   title and messages are read through the granted scope as ever. The hub drops it for a kind the extension may not
-  read and for every other placement. It is absent when no conversation has been shown, so draw something without it.
+  read and for every other placement. An extension from before named scopes (`hub_api`, no `hub` list) reads both kinds.
+  With several assistants, a panel is told only the conversations of the one its extension belongs to: beside another's
+  it is drawn without `conversation`. It is absent too when no conversation has been shown, so draw something without it.
 - **Opening a file.** Beside a conversation, an action's `open` may also be a file on a computer:
   `persona://file/<machine>/<path>`, each part percent-encoded. The app shows it in its own file viewer in the same
   panel, with everything that viewer has (a web page in its sandbox with scripts off, PDF, Office, tables, the wide
@@ -5011,7 +5013,7 @@ header of a conversation and tells the extension which conversation is shown.
   leaves the panel as it was. While the server or its assistant is out of reach the panel keeps what it shows and
   asks again by itself; it says so when that takes longer than about 15 seconds.
 - **Consent and older hubs.** The install preview says the extension learns which conversation is open, and an upgrade that adds
-  the field asks again. A hub from before reads manifests strictly and refuses the field: set `engines.persona` to the
+  the field, or such a panel under a new `id`, asks again and says so. A hub from before reads manifests strictly and refuses the field: set `engines.persona` to the
   first build that has it. Clients that do not draw `side_panel` ignore it.
 
 ### Side panel pages

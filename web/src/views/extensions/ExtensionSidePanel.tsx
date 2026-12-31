@@ -9,6 +9,8 @@ import { Suspense, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { useExtensionPlaceLookup } from "../../lib/extension-slots";
+import { uIConversationID, uIConversationMachineID, type UIConversation } from "../../lib/extension-wire";
+import { useKnownDefault } from "../../lib/manager-choice";
 import type { Panel } from "../../lib/panel";
 import { useShownConversation } from "../../lib/shown-conversation";
 import { IconButton, Loading } from "../../ui/atoms";
@@ -21,9 +23,14 @@ export function ExtensionSidePanel({ panel, onClose }: { panel: Extract<Panel, {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, () => "offline");
   const [n, setN] = useState(0);
   // Beside a conversation it is that conversation's: moving to another one draws anew, so an answer for the one before
-  // never lands here, and the state is not carried over.
+  // never lands here, and the state is not carried over. Another manager's conversation is not this panel's to know.
+  // One without a manager is the default's, named or not.
   const shown = useShownConversation();
-  const conversation = shown && place?.conversations?.includes(shown.kind) ? shown : undefined;
+  const standard = useKnownDefault();
+  const ours = shown && (shown.owner || standard) === (manager || standard) && place?.conversations?.includes(shown.kind);
+  const conversation: UIConversation | undefined = ours
+    ? { kind: shown.kind, id: uIConversationID(shown.sid), ...(shown.mid ? { machine_id: uIConversationMachineID(shown.mid) } : {}) }
+    : undefined;
   const title = place?.title || ui;
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-extension-side-panel={`${extension}/${ui}`}>

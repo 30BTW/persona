@@ -3,11 +3,12 @@
 // sidebar already read, so drawing the entry asks nothing and starts no extension; the panel asks once it is opened.
 import { useEffect } from "react";
 import { useLoadedExtensionSlot } from "../../lib/extension-slots";
-import type { UIConversationID, UIConversationKind, UIConversationMachineID } from "../../lib/extension-wire";
+import type { UIConversationKind } from "../../lib/extension-wire";
 import { otherManager } from "../../lib/manager-choice";
 import { dataSaverEnabled } from "../../lib/lazy-page";
 import { isExtensionPanel, preloadSidePanel, toggleExtensionPanel, usePanel } from "../../lib/panel";
 import { setShownConversation } from "../../lib/shown-conversation";
+import { useStore } from "../../lib/store";
 import { ExtensionUI, navIcon } from "../extensions/ExtensionSlots";
 
 /** Loads the code the panel is drawn with, all of it at once: a press would ask for each part after the one before. */
@@ -17,15 +18,20 @@ function preload() {
   void ExtensionUI.preload().catch(() => {});
 }
 
-/** `at`: the conversation the header names (`mid` for an Agent session); null when extensions are not told of it (not found, unlisted, Health). */
-export function useConversationPanel(at: { kind: UIConversationKind; sid: string; mid?: string } | null, owner?: string) {
-  const { kind, sid = "", mid = "" } = at ?? {};
+/** `at`: the conversation the header names (`mid` for an Agent session); null when extensions are not told of it (not found, unlisted, Health).
+ *  `manager`: whose it is; an Agent session that does not say is its computer's manager's, and
+ *  nobody's until that computer is read. */
+export function useConversationPanel(at: { kind: UIConversationKind; sid: string; mid?: string } | null, manager?: string) {
+  const { sid = "", mid } = at ?? {};
+  const machine = useStore((s) => s.machines.find((m) => m.id === mid));
+  const owner = manager || machine?.manager;
+  const kind = owner || machine || at?.kind === "assistant" ? at?.kind : undefined;
   useEffect(() => {
-    setShownConversation(kind && sid ? { kind, id: sid as UIConversationID, ...(mid ? { machine_id: mid as UIConversationMachineID } : {}) } : null);
-  }, [kind, sid, mid]);
-  const manager = otherManager(owner);
+    setShownConversation(kind ? { kind, sid, mid, owner } : null);
+  }, [kind, sid, mid, owner]);
+  const other = otherManager(owner);
   const panel = usePanel();
-  const places = useLoadedExtensionSlot("side_panel", manager).filter((place) => kind && place.conversations?.includes(kind));
+  const places = useLoadedExtensionSlot("side_panel", other).filter((place) => kind && place.conversations?.includes(kind));
   // One entry stands for them all: the open one, else the first the hub lists. The rest open from ⌘K.
   const place = places.find((p) => isExtensionPanel(panel, p.extension, p.id)) ?? places[0];
   const offered = Boolean(place);
@@ -39,6 +45,6 @@ export function useConversationPanel(at: { kind: UIConversationKind; sid: string
     glyph: navIcon(place.icon),
     shown: isExtensionPanel(panel, place.extension, place.id),
     preload,
-    toggle: () => toggleExtensionPanel(place.extension, place.id, manager),
+    toggle: () => toggleExtensionPanel(place.extension, place.id, other),
   };
 }

@@ -9,6 +9,9 @@ import { loadPages } from "../../lib/lazy-page";
 import { closePanel, getPanel, openPanel, popPanel, usePanel } from "../../lib/panel";
 import type { UIPlace } from "../../lib/extension-ui-slots";
 import { uIConversationID, uIConversationMachineID, type UIConversation } from "../../lib/extension-wire";
+import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
+import { applyMachine, getState, reset } from "../../lib/store";
+import type { Machine } from "../../lib/types";
 
 const state = vi.hoisted(() => ({ places: [] as UIPlace[] }));
 
@@ -40,12 +43,14 @@ const turnedOn: ProjectedConversationHeader = {
   regular: { entries: [{ id: CONVERSATION_EXTENSION_PANELS, visibility: "pinned" }] },
   compact: { entries: [{ id: CONVERSATION_EXTENSION_PANELS, visibility: "more" }] },
 };
-type HeadProps = { at: UIConversation | null; width?: number; shipped?: boolean };
+/** The computer of B; without a manager it is the default's. */
+const studio = (manager?: string) => ({ id: "m1", name: "Studio", online: true, ...(manager ? { manager } : {}) }) as Machine;
+type HeadProps = { at: UIConversation | null; width?: number; shipped?: boolean; owner?: string };
 function Page({ at, ...head }: Partial<HeadProps>) {
   return <>{at !== undefined && <Head at={at} {...head} />}<PanelHost /></>;
 }
-function Head({ at, width = 1000, shipped }: HeadProps) {
-  const panel = useConversationPanel(at && { kind: at.kind, sid: at.id, mid: at.machine_id });
+function Head({ at, width = 1000, shipped, owner }: HeadProps) {
+  const panel = useConversationPanel(at && { kind: at.kind, sid: at.id, mid: at.machine_id }, owner);
   const offered = panel && { id: CONVERSATION_EXTENSION_PANELS, label: panel.title, icon: panel.glyph, pressed: panel.shown, onSelect: panel.toggle } as const;
   const { toolbar, overflow } = resolveConversationHeaderPlacements(width, offered ? [offered] : [], shipped ? undefined : turnedOn);
   return <header><ChatHeaderActions actions={toolbar} />{overflow.map((r) => <i key={r.key} data-row onClick={r.onSelect}>{r.label}</i>)}</header>;
@@ -63,6 +68,7 @@ beforeAll(async () => {
 beforeEach(() => {
   asked = [];
   state.places = [files];
+  Object.assign(getState(), { machines: [studio()] });
   vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
     if (!String(url).includes("/example-files/-/ui/panel")) return Promise.resolve(new Response("{}"));
     return new Promise<Response>((resolve) => asked.push({
@@ -79,6 +85,8 @@ afterEach(() => {
   act(() => closePanel());
   act(() => root.unmount());
   host.remove();
+  reset();
+  resetManagerChoice();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -199,3 +207,90 @@ it("asks again by itself while the assistant is away, and keeps the list it has"
   await answer(3, "made in A since");
   expect(panelText()).toContain("made in A since");
 }, 15_000);
+
+// Each manager is a whole assistant with its own conversations and extensions (docs/assistant/managers.md).
+it("tells a panel only its own manager's conversations, and drops the answer it waited for", async () => {
+  setRosterDefault("one");
+  await show(A, { owner: "two" });
+  await press();
+  expect(getPanel()).toMatchObject({ manager: "two" });
+  expect(asked.map((a) => a.context.conversation)).toEqual([A]);
+  await show(B, { owner: "three" });
+  await show({ ...A }, { owner: "three" }); // the same id in another manager is another conversation
+  await show(B); // the default manager's
+  expect(asked.slice(1).map((a) => a.context.conversation).filter(Boolean)).toEqual([]);
+  await answer(0, "made in two");
+  expect(panelText()).not.toContain("made in two");
+  const before = asked.length;
+  await show(A, { owner: "two" });
+  expect(asked.slice(before).map((a) => a.context.conversation)).toEqual([A]);
+});
+
+it("takes the default manager named and left out for the same one", async () => {
+  setRosterDefault("one");
+  await show(A);
+  await press();
+  expect(getPanel()).not.toHaveProperty("manager");
+  await answer(0, "made in A");
+  await show(A, { owner: "one" });
+  expect(asked).toHaveLength(1);
+  expect(panelText()).toContain("made in A");
+  await show(B, { owner: "one" });
+  expect(asked[1].context.conversation).toEqual(B);
+});
+
+it("knows whose an Agent session is from its computer when the session does not say", async () => {
+  setRosterDefault("one");
+  Object.assign(getState(), { machines: [studio("two")] });
+  await show(A);
+  await press();
+  await show(B);
+  expect(asked.map((a) => a.context.conversation)).toEqual([A, undefined]);
+});
+
+// Until its computer is read, nobody knows whose an Agent session without a manager is: not the default's either.
+const read = (machine: Machine) => act(async () => {
+  Object.assign(getState(), { machines: [{ ...machine, name: "" }] });
+  applyMachine(machine); // tells the page, as the hub's list does
+  await new Promise((r) => setTimeout(r, 0));
+});
+
+it("offers nothing for an Agent session whose computer is not read yet, then what its manager has", async () => {
+  setRosterDefault("one");
+  Object.assign(getState(), { machines: [] });
+  await show(B);
+  expect(button()).toBeNull();
+  await read(studio());
+  expect(button()).not.toBeNull();
+  await press();
+  expect(getPanel()).not.toHaveProperty("manager");
+  expect(asked.map((a) => a.context.conversation)).toEqual([B]);
+});
+
+it("keeps an open panel free of a session until it is known to be its manager's", async () => {
+  setRosterDefault("one");
+  Object.assign(getState(), { machines: [] });
+  await show(A);
+  await press();
+  await show(B);
+  expect(asked.map((a) => a.context.conversation)).toEqual([A, undefined]);
+  await answer(0, "made in A");
+  expect(panelText()).not.toMatch(/made in A|Retry/);
+  await answer(1, "no conversation");
+  expect(panelText()).toContain("no conversation");
+  await read(studio("two"));
+  expect(asked.slice(2).map((a) => a.context.conversation).filter(Boolean)).toEqual([]);
+  await read(studio());
+  expect(asked.at(-1)!.context.conversation).toEqual(B);
+});
+
+it("needs no computer where the session says whose it is, or for a Persona conversation", async () => {
+  setRosterDefault("one");
+  Object.assign(getState(), { machines: [] });
+  await show(A);
+  expect(button()).not.toBeNull();
+  await show(B, { owner: "two" });
+  await press();
+  expect(getPanel()).toMatchObject({ manager: "two" });
+  expect(asked.map((a) => a.context.conversation)).toEqual([B]);
+});

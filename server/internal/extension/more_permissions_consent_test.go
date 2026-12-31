@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"pgregory.net/rapid"
 )
 
@@ -108,6 +109,52 @@ func TestMorePermissionsDetectsSecretProvidersAndUploads(t *testing.T) {
 				t.Errorf("len(Added) > 0 = %v (lines=%+v), want %v", got, added, tc.wantAdded)
 			}
 		})
+	}
+}
+
+// A panel told which conversation is shown is agreed to one by one: an upgrade held for another one, or for the same one
+// under another id, says so. The same panels again, or fewer, ask nothing.
+func TestMorePermissionsDetectsConversationPanels(t *testing.T) {
+	panels := func(ids ...string) *Manifest {
+		return mustParse(t)(with(t, func(m map[string]any) {
+			ui := []any{map[string]any{"id": "plain", "title": "Plain", "placement": "side_panel"}}
+			for _, id := range ids {
+				ui = append(ui, map[string]any{"id": id, "title": "Notes", "placement": "side_panel", "conversation": true})
+			}
+			m["contributes"] = map[string]any{"ui": ui}
+			m["permissions"] = map[string]any{"hub": []any{"assistant.read"}}
+		}))
+	}
+	for _, tc := range []struct {
+		name      string
+		old, next *Manifest
+		want      string
+	}{
+		{"the first", panels(), panels("a"), "See which conversation you have open"},
+		{"a second", panels("a"), panels("a", "b"), "See which conversation you have open from more panels"},
+		{"another id", panels("a"), panels("b"), "See which conversation you have open from more panels"},
+		{"the same", panels("a", "b"), panels("b", "a"), ""},
+		{"fewer", panels("a", "b"), panels("a"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cur := installedForConsent(tc.old)
+			if got := MorePermissions(cur, tc.next); got != (tc.want != "") {
+				t.Errorf("MorePermissions = %v", got)
+			}
+			if tc.want != "" && !AutoUpgradeNeedsConsent(cur, tc.next) {
+				t.Error("upgraded without asking")
+			}
+			var got string
+			for _, line := range AddedIn(i18n.En, tc.old, tc.next) {
+				got += line.Title
+			}
+			if got != tc.want {
+				t.Errorf("explained %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if cur := installedForConsent(panels("a", "b")); AutoUpgradeNeedsConsent(cur, panels("b", "a")) {
+		t.Error("the same panels are asked about again")
 	}
 }
 
