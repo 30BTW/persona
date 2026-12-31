@@ -1558,6 +1558,20 @@ describe("delegated questions on task cards", () => {
     expect(todoStatus({ ...todo, phase: "needs_you", needs: { kind: "decision" } }, lookup)).toBe("needs_you");
   });
 
+  it("restores the handler or explicit wait after a dismissed verification", () => {
+    const dismissed: Todo = {
+      ...todo, supervision: { supervisor: "main", state: "user_check" },
+      decision_review: { review_at: at, dismissal_id: "dismissed" },
+      view: { phase: "needs_you", section: "needs_you", reason: "verify", rank: 0 },
+    };
+    expect(todoStatus(dismissed, lookup)).toBe("working");
+    expect(todoSupervisorLabel(dismissed, "working", lookup)).toBe(t("chat-delegate.looking"));
+    const held = makeSessionLookup([session], [{ ...question, kind: "permission" }]);
+    expect(todoSupervisorLabel(dismissed, "working", held)).toBe(t("lib-todos.supervisor_processing"));
+    expect(todoStatus({ ...dismissed, wait: { kind: "date", waiting_on: "2026-12-24" } }, held)).toBe("waiting");
+    expect(todoStatus({ ...dismissed, delivery: { state: "pr", unblock: "user" } }, held)).toBe("needs_you");
+  });
+
   it("ignores mirrors and counts a folded question at its parent", () => {
     const child = { ...question, session_id: "child", folded_under: "run" };
     const folded = makeSessionLookup([session], [child, { ...question, id: "copy", mirror_of: child.id, delegating: false }]);

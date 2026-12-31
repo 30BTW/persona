@@ -7,7 +7,7 @@ import { decisionDismissed, linkedParkInteraction, reviewState, withoutParkInter
 import { rolePipelineDockOwnsCount, rolePipelineNeedsOwner } from "./role-pipeline-attention";
 import { isFinishedCleared } from "./finished-cleared";
 import { finishedAt, hasActiveAgentWork, hubNeedsYou, hubNeedsYouSection, JUST_DONE_MS, openByView, ownerDeliveryApproval, ownerRequestElsewhere, quietOwnerRequestSupervisor, recheckDecision, supersededFailedStarts, triage } from "./todo-triage";
-import { activeDecisionLater, activeSubtaskStatus, awaitsReview, dockAgents, heldForBriefing, heldForSupervisor, isCancelled, isClosedForHistory, isSupersededFailedStart, makeSessionLookup, openAsk, readableTodoView, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
+import { activeDecisionLater, activeSubtaskStatus, awaitsReview, decisionSuppressed, dockAgents, heldForBriefing, heldForSupervisor, isCancelled, isClosedForHistory, isSupersededFailedStart, makeSessionLookup, openAsk, projectedOwnerAction, readableTodoView, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
 import { byTime } from "./times";
 import { homeSessionKey, requestHome, sessionKey as pairKey, sessionRowKey } from "./child-sessions";
 import { homeKey } from "./folded-rows";
@@ -212,14 +212,7 @@ export function messageWaits(it: FeedItem, deferred: Record<string, unknown> = {
   return it.kind === "message" && !cardSent(it) && !cardFiled(it) && !cardDismissed(it) && !deferred[it.id];
 }
 
-/** The review round, not the task id alone: a later decision must remain visible. */
-export function decisionRound(todo: Todo): string {
-  return todo.supervision?.reviews?.at(-1)?.at || todo.decision_review?.review_at || todo.ask?.asked_at || "";
-}
-
-export function decisionLaterKey(todo: Todo): string {
-  return `decision:${todo.manager || ""}:${todo.id}:${decisionRound(todo)}`;
-}
+export { decisionLaterKey, decisionRound } from "./todos";
 
 /** A supervisor (`ask_escalate`) or the assistant (`agents.delegate`) explicitly passed this card to the owner with
  *  context (`server/internal/assistant/ask_route.go` `ringAsks`). */
@@ -412,7 +405,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     : input.plans;
   const now = input.now ?? Date.now();
   const liveLookup = input.lookup ?? makeSessionLookup(sessions);
-  const lookup = withInteractionLookup(liveLookup, interactions);
+  const lookup = withInteractionLookup(liveLookup, interactions, input.deferred);
   const conversationMachine = input.conversationMachine ?? sessions.find((session) => session.session_id === conversation)?.machine_id;
   const isMain = !!main && main === conversation;
   const excludeDirections = isMain && Boolean(input.excludeDirectionTasks);
@@ -506,7 +499,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     // A quiet task handed to another supervisor belongs to that supervisor, not to its origin or direction (#34324).
     const supervisedElsewhere = Boolean(todo.supervision?.supervisor && !supervisesHere);
     const ownsHere = isMain || supervisesHere || (!supervisedElsewhere && taskInConversation(todo, conversation));
-    const ownerActionDeferred = Boolean(activeDecisionLater(todo) || input.deferred?.[decisionLaterKey(todo)] || decisionDismissed(todo));
+    const ownerActionDeferred = decisionSuppressed(todo, lookup);
     const hubNeedsYouHere = hubNeedsYouSection(todo) === true;
     const quietOwnerDecision = !ownerActionDeferred && (
       reviewState(todo) === "user_check" ||
@@ -523,9 +516,8 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     // Only the review decision is hidden; a live Agent question still has its home.
     // A user_check round follows the same Later/Dismiss rules as a decision. Its parent may still carry live
     // confirmation steps, so hiding the verification must not hide those independently actionable steps.
-    const later = Boolean(activeDecisionLater(todo) || input.deferred?.[decisionLaterKey(todo)]);
     const hiddenDecision = !deliveryApproval && (recheckDecision(todo) ||
-      (status !== "needs_you" && (decision || userCheck) && (decisionDismissed(todo) || later)));
+      (status !== "needs_you" && ownerActionDeferred && (decision || userCheck || (held && projectedOwnerAction(todo) === "decision"))));
     // A cardless role_pipeline owner action is one owner request on its scope surface (U8-CONSERVATION): it stays
     // listed and counted once here, never twice when a live card already represents the task, and a dock-owned
     // pipeline (no scope home) is counted on the dock instead (U8-PIPELINE-ONCE).
@@ -558,7 +550,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     }
     // Completed tasks awaiting optional owner verification (`user_check`) sit in their own calm To verify entry rather
     // than inflating urgent red Needs you or disappearing into In progress.
-    else if (userCheck && !later) verify.push({ item: { kind: "task", key, todo, status, asks, countsOpen }, rank: todoRank(todo, status), at: card.at });
+    else if (userCheck && !ownerActionDeferred) verify.push({ item: { kind: "task", key, todo, status, asks, countsOpen }, rank: todoRank(todo, status), at: card.at });
     else if (todo.result_report && todo.result_report.state !== "delivered") open.push({ item: { kind: "task", key, card, todo, status, countsOpen }, rank: todoRank(todo, status), at: card.at });
     // its supervisor's review (#8678): Persona's own work, not the owner's and not a wait on the upstream maintainer, so
     // its own group whatever the To-dos page files it under, even with a fresh open PR; once reviewed (accepted, or parked

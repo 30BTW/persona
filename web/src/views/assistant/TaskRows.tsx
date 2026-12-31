@@ -729,9 +729,9 @@ export const TaskQuestions = memo(function TaskQuestions({ conversation }: { con
 const DOCK_RANK: Partial<Record<TodoStatus, number>> = { needs_you: 0, interrupted: 0, usage_limit: 0, working: 1, waiting: 1, queued: 1, not_started: 1, unread: 2 };
 
 /** The dock's task pills, waiting first: each task going on, its status and what it waits on (#3463). */
-function dockTasksIn(s: State, conversation: string, plans: Record<string, TaskPlan>, manager?: string): { t: Todo; st: TodoStatus; ask?: string; limit?: string; supervisorLabel?: string }[] {
+function dockTasksIn(s: State, conversation: string, plans: Record<string, TaskPlan>, deferred: Record<string, boolean>, manager?: string): { t: Todo; st: TodoStatus; ask?: string; limit?: string; supervisorLabel?: string }[] {
   const interactions = manager ? s.interactions.filter((ix) => sameManager(ix.manager, manager)) : s.interactions;
-  const lookup = answeredLookup(taskSessionLookup(s), interactions, s.answered);
+  const lookup = answeredLookup(taskSessionLookup(s), interactions, s.answered, deferred);
   return s.todos
     .filter((t) => taskInConversation(t, conversation) && (!manager || sameManager(t.manager, manager)))
     .map((t) => ({ t, st: statusOf(t, lookup, plans) }))
@@ -767,7 +767,8 @@ export const TaskDock = memo(function TaskDock({ conversation }: { conversation:
     conversation,
     s.assistant?.main,
   ));
-  const going = useStoreRows((s) => dockTasksIn(s, conversation, plans, manager));
+  const deferred = useFeed((s) => s.later);
+  const going = useStoreRows((s) => dockTasksIn(s, conversation, plans, deferred, manager));
   const mine = useStore((s) => s.todos.filter((t) => taskInConversation(t, conversation) && sameManager(t.manager, manager)).length);
   if (mine === 0 && agents.length === 0) return null;
   const capsule = DOCK_CAPSULE;

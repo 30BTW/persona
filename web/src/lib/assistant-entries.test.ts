@@ -11,7 +11,7 @@ import { ownerBadge, openByView, triageTodos } from "./todo-triage";
 import { makeSessionLookup } from "./todos";
 import { isAgentTask } from "./todo-lines";
 import type { FeedItem, TaskPlan } from "./feed";
-import type { Todo } from "./todos";
+import type { Todo, TodoDecisionLaterReceipt } from "./todos";
 import type { Interaction, Session } from "./types";
 
 it("keeps a partially started plan with deferred tasks in Needs you", () => {
@@ -647,6 +647,28 @@ describe("review dismissal with an interrupted Agent", () => {
   const session: Session = { machine_id: "box", session_id: "worker", title: "Example Agent", cwd: "/example", state: "idle", status: "idle", updated_at: at, turn_error: "Synthetic transient error", turn_error_kind: "transient" };
   const input = { conversation: "main", main: "main", todos: [todo], sessions: [session], interactions: [], plans: {}, feed: [],
     cards: [{ id: "task:task", todo_id: todo.id, at, updated_at: at, state: "working" as const }] };
+
+  it.each(["question", "permission"] as const)("honors decision rounds alongside a held %s", (kind) => {
+    const interactions: Interaction[] = [{ id: "held", machine_id: "box", session_id: "worker", kind, delegating: true, created_at: at }];
+    const entries = (task: Todo, deferred = {}) => assistantEntries({ ...input, todos: [task], interactions, deferred });
+    const pending: Todo = { ...todo, phase: "needs_you", needs: { kind: "decision" }, decision_review: { review_at: at } };
+    const local = { [decisionLaterKey(pending)]: true };
+    const later: Todo = { ...pending, decision_later: { round_at: at, later_until: "2099-01-01T00:00:00Z", receipt: "later" as TodoDecisionLaterReceipt } };
+    const dismissed: Todo = { ...todo, view: { phase: "needs_you", section: "needs_you", reason: "owner_decides", rank: 0 } };
+    const sidebar = (deferred = {}) => computeConversationSubtaskStatuses({
+      mainId: "main", knownConversationIds: new Set(["direction"]), interactions, deferred,
+      todos: [{ ...pending, origin: "direction", supervision: { ...pending.supervision!, supervisor: "direction" } }],
+    }).get("direction");
+    expect(sidebar()?.needsYou).toBe(1);
+    expect(sidebar(local)?.needsYou ?? 0).toBe(0);
+    expect(entries(pending).needsYou).toMatchObject([{ status: "needs_you" }]);
+    expect(entries(later).needsYou).toEqual([]);
+    expect(entries(dismissed).needsYou).toEqual([]);
+    expect(entries(pending, local).needsYou).toEqual([]);
+    expect(entries({ ...pending, supervision: undefined }, local).needsYou).toEqual([]);
+    expect(entries({ ...later, delivery: { state: "pr", unblock: "user" } }, local).needsYou).toMatchObject([{ status: "needs_you" }]);
+    expect(entries({ ...pending, needs: { kind: "signin" } }, local).needsYou).toMatchObject([{ status: "needs_you" }]);
+  });
 
   it("honors a same-round dismissal despite an old runtime error", () => {
     expect(assistantEntries(input).needsYou).toEqual([]);

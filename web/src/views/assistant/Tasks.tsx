@@ -129,14 +129,15 @@ export class AssistantCardBoundary extends Component<{ kind: "plan" | "today" | 
 // ── what a task is now ──
 
 export function useTaskLookup() {
+  const deferred = useFeed((s) => s.later);
   const sessions = useStore((s) => s.sessions);
   const sessionSummaries = useStore((s) => s.sessionSummaries);
   const agentSummaries = useStore((s) => s.agentSummaries);
   const taskRows = useStore((s) => s.taskRows);
   const interactions = useStore((s) => s.interactions);
   const answered = useStore((s) => s.answered);
-  return useMemo(() => answeredLookup(taskSessionLookup({ sessions, sessionSummaries, agentSummaries, taskRows }), interactions, answered),
-    [sessions, sessionSummaries, agentSummaries, taskRows, interactions, answered]);
+  return useMemo(() => answeredLookup(taskSessionLookup({ sessions, sessionSummaries, agentSummaries, taskRows }), interactions, answered, deferred),
+    [sessions, sessionSummaries, agentSummaries, taskRows, interactions, answered, deferred]);
 }
 
 // The cards in the conversation do not take the whole session list, the pending cards or the machines: their store
@@ -145,8 +146,8 @@ export function useTaskLookup() {
 // shallow compare skips the render. A push about its own agent, card or machine still draws it again.
 
 /** What a task is now, from the store: its status and its lead agent. */
-function taskNowIn(s: State, todo: Todo, plans: Record<string, TaskPlan>): TaskNow {
-  const lookup = answeredLookup(taskSessionLookup(s), s.interactions, s.answered);
+function taskNowIn(s: State, todo: Todo, plans: Record<string, TaskPlan>, deferred: Record<string, boolean>): TaskNow {
+  const lookup = answeredLookup(taskSessionLookup(s), s.interactions, s.answered, deferred);
   let status = statusOf(todo, lookup, plans);
   if (status === "not_started" && !todo.done_at) {
     const rolled = activeSubtaskStatus(todo.id, s.todos, lookup);
@@ -161,7 +162,8 @@ export type TaskNow = { status: TodoStatus; lead?: Session; wait?: WaitReason; a
 /** A task's status and lead agent (undefined without the task). */
 export function useTaskNow(todo: Todo | undefined): TaskNow | undefined {
   const plans = useFeed((s) => s.plans);
-  return useStore((s) => (todo ? taskNowIn(s, todo, plans) : undefined));
+  const deferred = useFeed((s) => s.later);
+  return useStore((s) => (todo ? taskNowIn(s, todo, plans, deferred) : undefined));
 }
 
 export function useTodo(id: string | undefined, manager?: string): Todo | undefined {

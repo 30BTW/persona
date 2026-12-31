@@ -60,16 +60,16 @@ export function answeredHere(s: Session, waiting: ReadonlySet<string>, answered:
 }
 
 /** The sessions lookup with that applied. */
-export function answeredLookup(sessions: Session[] | Record<string, Session[]> | SessionLookup, interactions: Interaction[], answered: Record<string, AnsweredCard>): SessionLookup {
+export function answeredLookup(sessions: Session[] | Record<string, Session[]> | SessionLookup, interactions: Interaction[], answered: Record<string, AnsweredCard>, deferred?: SessionLookup["deferred"]): SessionLookup {
   const base = typeof sessions === "function" ? sessions : makeSessionLookup(sessions);
   const done = answeredBy(answered);
-  if (!done.size) return withInteractionLookup(base, interactions);
+  if (!done.size) return withInteractionLookup(base, interactions, deferred);
   const waiting = new Set(interactions.map(homeSessionKey));
   const lookup = (mid: string, sid: string) => {
     const s = base(mid, sid);
     return s && answeredHere(s, waiting, done) ? answeredCopy(s) : s;
   };
-  return withInteractionLookup(lookup, interactions);
+  return withInteractionLookup(lookup, interactions, deferred);
 }
 
 /** The sessions with that applied, for lists that take them whole (the dock's and "All"'s manual agents). Same array

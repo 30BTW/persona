@@ -6,6 +6,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { getState, reset } from "../../lib/store";
+import { decisionLaterKey } from "../../lib/assistant-entries";
+import { getFeedState, later } from "../../lib/feed";
 import type { Todo } from "../../lib/todos";
 import { ProgressTaskRow } from "./TaskRows";
 
@@ -71,6 +73,20 @@ describe("who handles the pending task card", () => {
     const row = await renderRow(cards);
     expect(status().textContent).toBe(t("lib-state-labels.needs_you"));
     expect(row.querySelector("[data-task-mark='needs_you']")).not.toBeNull();
+  });
+
+  it("restores the handler immediately after local Later", async () => {
+    const todo: Todo = { id: "notes", title: "Check notes", created_at: now, updated_at: now,
+      ask: { outcome: "decide", verdict: "Choose", asked_at: now } };
+    const key = decisionLaterKey(todo);
+    await renderRow([question], todo);
+    expect(status().textContent).toBe(t("lib-state-labels.needs_you"));
+    try {
+      await act(async () => later(key));
+      expect(status().textContent).toBe(t("chat-delegate.looking"));
+    } finally {
+      delete getFeedState().later[key];
+    }
   });
 
   it("drops the checking label after a local answer", async () => {

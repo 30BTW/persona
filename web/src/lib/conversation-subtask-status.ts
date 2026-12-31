@@ -17,7 +17,7 @@ import { sameManager } from "./manager-choice";
 import type { AnsweredCard } from "./store";
 import { decisionDismissed, reviewState } from "./supervision";
 import { hubNeedsYou, hubNeedsYouSection, openByView, ownerDeliveryApproval, ownerRequestElsewhere, quietOwnerRequestSupervisor, recheckDecision, supersededFailedStarts, todoBucket } from "./todo-triage";
-import { activeDecisionLater, activeSubtaskStatus, failedToStart, heldForBriefing, isCancelled, isClosedForHistory, isSupersededFailedStart, makeSessionLookup, openAsk, readableTodoView, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
+import { activeDecisionLater, activeSubtaskStatus, decisionSuppressed, failedToStart, heldForBriefing, isCancelled, isClosedForHistory, isSupersededFailedStart, makeSessionLookup, openAsk, projectedOwnerAction, readableTodoView, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
 import { rolePipelineDockOwnsCount, rolePipelineNeedsOwner } from "./role-pipeline-attention";
 import { CORE_TASK_PHASES } from "./task-core-wire";
 import type { AgentState, Interaction, Session } from "./types";
@@ -533,7 +533,6 @@ function classifyTask(
     superseded: ReadonlySet<string>;
     lookup: SessionLookup;
     plans: Record<string, TaskPlan>;
-    deferred: Record<string, unknown>;
     suppressedRollup: boolean;
     treeAgentRequest: ReturnType<typeof treeTaskAgentRequest>;
     requestsFor: ReturnType<typeof taskRequestRouting>["requestsFor"];
@@ -541,7 +540,7 @@ function classifyTask(
   },
 ): { phase: ActiveSubtaskPhase | null; userCheck: boolean; detail?: string } {
   const { todo: sourceTodo, treeTask } = candidate;
-  const { todos, todosById, superseded, lookup, plans, deferred, requestsFor, now } = ctx;
+  const { todos, todosById, superseded, lookup, plans, requestsFor, now } = ctx;
 
   if (sourceTodo) {
     const { todo, active, own, routed, ownAsks, asks } = requestsFor(sourceTodo);
@@ -567,11 +566,11 @@ function classifyTask(
     }
 
     const review = reviewState(todo);
-    const later = Boolean(activeDecisionLater(todo) || deferred[decisionLaterKey(todo)]);
+    const suppressed = decisionSuppressed(todo, lookup);
     const approvalElsewhere = ownerRequestElsewhere(todo, ctx.conversation);
     const briefingHeld = heldForBriefing(todo);
     const ownerRequestHere = !approvalElsewhere && !briefingHeld;
-    const userCheck = ownerRequestHere && review === "user_check" && !later && !decisionDismissed(todo);
+    const userCheck = ownerRequestHere && review === "user_check" && !suppressed;
     const held = routed.length > 0 && ownAsks.length === 0;
     const supervisedInterrupted = status === "interrupted" && supervised;
     const waits = status === "failed"
@@ -581,7 +580,7 @@ function classifyTask(
     const deliveryApproval = !approvalElsewhere && ownerDeliveryApproval(todo);
     const recheck = recheckDecision(todo);
     const hiddenDecision = !deliveryApproval && !ctx.carriedStepAlert && (recheck ||
-      (status !== "needs_you" && (decision || userCheck) && (decisionDismissed(todo) || later)));
+      (status !== "needs_you" && suppressed && (decision || review === "user_check" || (held && projectedOwnerAction(todo) === "decision"))));
     const hubNeeds = hubNeedsYou(todo, ctx.openParentFor);
     const quietOwnerDecision = decision && quietOwnerRequestSupervisor(todo) === ctx.conversation && hubNeedsYouSection(todo) === true;
     const visibleRequest = ownerRequestHere && !ctx.suppressedRollup;
@@ -594,7 +593,7 @@ function classifyTask(
     // A cardless role_pipeline owner action is one owner request on its scope surface (U8-CONSERVATION); a live card
     // above already represents the same task, so it is never counted twice. A dock-owned pipeline is counted on the
     // dock instead (U8-PIPELINE-ONCE).
-    if (!briefingHeld && !todo.quiet && !decisionDismissed(todo) && !later && !isSuperseded && !isClosedForHistory(todo) &&
+    if (!briefingHeld && !todo.quiet && !suppressed && !isSuperseded && !isClosedForHistory(todo) &&
       rolePipelineNeedsOwner(todo) && !rolePipelineDockOwnsCount(todo, asks.some(directUserInteraction))) {
       return taskResult("needs_you", false);
     }
@@ -770,7 +769,7 @@ export function computeConversationSubtaskStatuses(input: ConversationSubtaskInp
   const plans = manager
     ? Object.fromEntries(Object.entries(rawPlans).filter(([, plan]) => owns(plan.manager)))
     : rawPlans;
-  const lookup = withInteractionLookup(input.lookup ?? makeSessionLookup([...sessions]), interactions);
+  const lookup = withInteractionLookup(input.lookup ?? makeSessionLookup([...sessions]), interactions, deferred);
   const directAsks = interactions.filter(directUserInteraction);
 
   const todosById = new Map(todos.map((td) => [td.id, td]));
@@ -952,7 +951,6 @@ export function computeConversationSubtaskStatuses(input: ConversationSubtaskInp
         superseded,
         lookup,
         plans,
-        deferred,
         openParentFor: (id) => (cand.todo ? parentCarries(id) : false),
         carriedStepAlert: carriedStepAlerts.has(cand.id),
         suppressedRollup: hiddenRollup,
