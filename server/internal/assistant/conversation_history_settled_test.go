@@ -77,7 +77,7 @@ func TestDurableHistorySettledConversationIsNotReadAgain(t *testing.T) {
 		t.Fatalf("settled at the new revision, read %d time(s)", stored)
 	}
 
-	durablehistory.WithBookLocked(s.durableHistory(), func() { now = now.Add(historyProbeInterval) })
+	durablehistory.WithBookLocked(s.durableHistory(), func() { now = now.Add(durablehistory.MaxProbeInterval) })
 	if stored, source := sync("probe due"); stored == 0 || source == 0 {
 		t.Fatalf("its probe was due: store %d, source %d; want both read", stored, source)
 	}

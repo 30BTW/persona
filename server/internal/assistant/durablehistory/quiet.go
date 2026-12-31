@@ -77,8 +77,12 @@ func (s *Component) sweepQuiet(ctx context.Context, st PageStore, machine, alias
 	for _, c := range list {
 		listed[c.SessionID] = true
 	}
+	machineKey := s.historyMachineKey(machine)
+	if s.historyMachineBackedOff(machineKey, s.historyNow()) || s.historyForegroundBusy(machineKey) {
+		return
+	}
 	s.quietScan(ctx, machine, listed)
-	for budget.reads > 0 && budget.checks > 0 && ctx.Err() == nil && !s.history.pressure.Holding(s.historyNow()) {
+	for budget.reads > 0 && budget.checks > 0 && ctx.Err() == nil && !s.history.pressure.Holding(s.historyNow()) && !s.historyMachineBackedOff(machineKey, s.historyNow()) && !s.historyForegroundBusy(machineKey) {
 		c, ok := s.quietNext(machine)
 		if !ok {
 			return

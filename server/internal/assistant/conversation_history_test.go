@@ -591,7 +591,7 @@ func TestConversationHistoryOfflineIdleProbeBackoff(t *testing.T) {
 	durablehistory.UseClock(s.durableHistory(), func() time.Time { return now })
 
 	offlineSess := proto.Session{SessionID: "side-chat", Assistant: true, Status: proto.StatusOffline, Rev: 100}
-	activeSess := proto.Session{SessionID: "main-chat", Assistant: true, Status: proto.StatusIdle, Rev: 100}
+	activeSess := proto.Session{SessionID: "main-chat", Assistant: true, Status: proto.StatusWorking, Rev: 100}
 	partialSess := proto.Session{SessionID: "lead-chat", Assistant: true, Status: proto.StatusOffline, Rev: 100}
 	f.setSessions("server", offlineSess, activeSess)
 
@@ -603,46 +603,42 @@ func TestConversationHistoryOfflineIdleProbeBackoff(t *testing.T) {
 
 	// Initial sweep covers both conversations and records their first probe time.
 	s.historySweep(t.Context(), st)
-	afterInitial := reads()
-	if afterInitial == 0 {
+	if reads() == 0 {
 		t.Fatal("initial sweep did not probe sessions")
 	}
 
-	// Between 30s and 10m: fully covered idle offline conversation skips redundant forced probe,
-	// while an active conversation still re-probes at 30s.
+	// At 45s: neither unchanged offline nor active session forces a redundant probe.
 	now = now.Add(45 * time.Second)
-	beforeOffline := reads()
-	if err := s.historySync(t.Context(), st, "server", offlineSess); err != nil {
-		t.Fatal(err)
+	before45 := reads()
+	for _, sess := range []proto.Session{offlineSess, activeSess} {
+		if err := s.historySync(t.Context(), st, "server", sess); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if got := reads(); got != beforeOffline {
-		t.Fatalf("idle covered offline session re-probed after 45s: reads %d -> %d", beforeOffline, got)
+	if got := reads(); got != before45 {
+		t.Fatalf("unchanged sessions re-probed after 45s: reads %d -> %d", before45, got)
 	}
+
+	// After the active stagger window: active session re-probes, offline still skips.
+	now = now.Add(durablehistory.MaxProbeInterval)
+	beforeActive := reads()
 	if err := s.historySync(t.Context(), st, "server", activeSess); err != nil {
 		t.Fatal(err)
 	}
-	if got := reads(); got <= beforeOffline {
-		t.Fatalf("active session did not re-probe after 45s: reads %d -> %d", beforeOffline, got)
+	afterActive := reads()
+	if afterActive <= beforeActive {
+		t.Fatalf("active session did not re-probe after active window: reads %d -> %d", beforeActive, afterActive)
 	}
-
-	// Just under 10m: still skips forced probe for idle covered offline session.
-	now = now.Add(9*time.Minute + 14*time.Second) // 9m59s since initial probe
-	beforeNearLimit := reads()
-	if err := s.historySync(t.Context(), st, "server", offlineSess); err != nil {
-		t.Fatal(err)
+	if err := s.historySync(t.Context(), st, "server", offlineSess); err != nil || reads() != afterActive {
+		t.Fatalf("offline session re-probed before offline window: err=%v reads %d -> %d", err, afterActive, reads())
 	}
-	if got := reads(); got != beforeNearLimit {
-		t.Fatalf("idle covered offline session re-probed before 10m: reads %d -> %d", beforeNearLimit, got)
-	}
-
-	// Once 10m elapses, the periodic verification probe runs again.
-	now = now.Add(2 * time.Second) // 10m01s since initial probe
+	now = now.Add(durablehistory.MaxOfflineProbeInterval)
 	if err := s.historySync(t.Context(), st, "server", offlineSess); err != nil {
 		t.Fatal(err)
 	}
 	afterPeriodic := reads()
-	if afterPeriodic <= beforeNearLimit {
-		t.Fatalf("idle covered offline session did not re-probe after 10m: reads %d -> %d", beforeNearLimit, afterPeriodic)
+	if afterPeriodic <= afterActive {
+		t.Fatalf("idle covered offline session did not re-probe after offline window: reads %d -> %d", afterActive, afterPeriodic)
 	}
 
 	// Within the next 10m window, a revision change still syncs immediately.

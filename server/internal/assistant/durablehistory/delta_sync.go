@@ -459,6 +459,10 @@ func (c *Component) syncActiveConversationDelta(k searchKey) {
 	if c.MachineOffline(ctx, k.machine) {
 		return
 	}
+	machineKey := c.historyMachineKey(k.machine)
+	if c.historyMachineBackedOff(machineKey, c.historyNow()) || c.historyForegroundBusy(machineKey) {
+		return
+	}
 	listed, ok := c.host.ListedSession(ctx, k.machine, k.session)
 	if !ok || !listed.Assistant || listed.PaneID != "" || listed.IsDeleted() || listed.Rev <= 0 {
 		return
@@ -492,7 +496,7 @@ func (c *Component) syncActiveConversationDelta(k searchKey) {
 	if c.history.pressure.Holding(c.historyNow()) {
 		return
 	}
-	res := c.catchUpHistoryDelta(ctx, st, k.machine, k.session, h)
+	res := c.catchUpHistoryDelta(withHistoryBackgroundRead(ctx), st, k.machine, k.session, h)
 	switch res.kind {
 	case deltaPersisted:
 		if res.updated == nil {
@@ -504,6 +508,7 @@ func (c *Component) syncActiveConversationDelta(k searchKey) {
 			c.Wake()
 			return
 		}
+		c.clearHistoryMachineBackoff(machineKey)
 		c.startDeltaUpgrade(ctx, st, k.machine, k.session, res.updated, res)
 		c.notifyAfterHistorySync(ctx, st, k.machine, listed)
 		if res.commitPending {
@@ -528,14 +533,9 @@ func (c *Component) noteDeltaFailure(k searchKey, listed proto.Session, err erro
 	if err == nil || errors.Is(err, context.Canceled) {
 		return
 	}
-	now := c.historyNow()
-	c.history.mu.Lock()
-	if c.history.retry == nil {
-		c.history.retry = map[searchKey]historyRetry{}
+	if errors.Is(err, db.ErrConversationHistoryChanged) {
+		c.recordHistoryRewriteConflict(k, c.historyNow())
+		return
 	}
-	c.history.retry[k] = historyRetry{until: now.Add(time.Minute), revision: listed.Rev, change: c.history.changes[k]}
-	c.history.mu.Unlock()
-	if !errors.Is(err, ErrGenerationUnavailable) {
-		c.host.Logf("assistant: synchronize durable conversation: %v", err)
-	}
+	c.recordHistoryFailure(c.historyMachineKey(k.machine), k, listed.Rev, err)
 }

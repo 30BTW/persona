@@ -352,13 +352,14 @@ func TestHistorySweepStillSynchronizesWhatChanged(t *testing.T) {
 	if _, sources := q.sweep(); sources["a-chat"] != 0 {
 		t.Fatal("read a quiet conversation's runtime before its probe was due")
 	}
-	q.advance(historyProbeInterval)
+	q.advance(durablehistory.MaxIdleProbeInterval)
 	reads, _ = q.sweep()
+	reads2, _ := q.sweep()
 	if tail, _ := q.stored("a-chat"); tail != 3 {
 		t.Fatalf("the probe did not find the same-revision rewrite: tail %d", tail)
 	}
-	if reads.logical != 3 {
-		t.Fatalf("with every probe due the sweep made %d logical lookup(s); want one for each of the 3", reads.logical)
+	if reads.logical > 2 || reads.logical+reads2.logical != 3 {
+		t.Fatalf("with every probe due the sweeps made %d+%d logical lookup(s); want <=2 then remainder totaling 3", reads.logical, reads2.logical)
 	}
 }
 
@@ -413,7 +414,7 @@ func TestHistorySweepDoesNotBringBackADeletedConversation(t *testing.T) {
 	if reads.logical != 1 {
 		t.Fatalf("c-chat's revision moved: %d logical lookup(s); want it checked again", reads.logical)
 	}
-	q.advance(historyProbeInterval)
+	q.advance(durablehistory.MaxIdleProbeInterval)
 	reads, sources = q.sweep()
 	notBack("probe due", sources)
 	if reads.logical != 3 {

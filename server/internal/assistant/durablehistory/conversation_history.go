@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"net/http"
 	"slices"
 	"strings"
@@ -32,11 +33,45 @@ import (
 const (
 	// SettingKey is the setting that turns durable history on and off (on when it is unset).
 	SettingKey = "assistant.history"
-	// ProbeInterval is how long a listed conversation's stored history goes without its source being asked again.
-	ProbeInterval               = 30 * time.Second
-	historyOfflineProbeInterval = 10 * time.Minute
-	historyPersistTimeout       = 15 * time.Second
-	historyUpgradeTimeout       = 10 * time.Second
+	// ProbeInterval is the base interval an active listed conversation's stored history goes without
+	// its source being re-verified for a same-revision rewrite. Revision changes, explicit signals,
+	// and incomplete coverage still sync immediately.
+	ProbeInterval = 5 * time.Minute
+	// historyIdleProbeInterval is the base periodic verification interval for settled idle/done/
+	// interrupted/unknown online conversations.
+	historyIdleProbeInterval    = 10 * time.Minute
+	historyOfflineProbeInterval = 15 * time.Minute
+	// historyProbeSpreadDivisor staggers periodic probes deterministically across [base, base+base/2)
+	// so sessions synced together do not become due in one synchronized wave.
+	historyProbeSpreadDivisor = 2
+	// MaxProbeInterval is the upper bound of an active conversation's staggered periodic probe window.
+	MaxProbeInterval = ProbeInterval + ProbeInterval/historyProbeSpreadDivisor
+	// MaxIdleProbeInterval is the upper bound of an idle/done online conversation's staggered probe window.
+	MaxIdleProbeInterval = historyIdleProbeInterval + historyIdleProbeInterval/historyProbeSpreadDivisor
+	// MaxOfflineProbeInterval is the upper bound of an offline conversation's staggered probe window.
+	MaxOfflineProbeInterval = historyOfflineProbeInterval + historyOfflineProbeInterval/historyProbeSpreadDivisor
+	// historyMaxPeriodicProbesPerSweep caps forced verification probes on unchanged settled
+	// conversations per machine per sweep so dozens of sessions never burst in one pass.
+	historyMaxPeriodicProbesPerSweep = 2
+	// historyMaxSyncsPerSweep caps total source-reading syncs per machine per sweep; remaining
+	// urgent work continues on the next bounded pass.
+	historyMaxSyncsPerSweep = 6
+	// historySyncMaxPages bounds sequential 500-item pages ingested in one Sync call so large
+	// backfills yield promptly to other conversations and foreground reads.
+	historySyncMaxPages = 4
+	// historySlowPageThreshold marks a slow background source read and yields remaining pages.
+	historySlowPageThreshold = 3 * time.Second
+	// Exponential backoff bounds for per-conversation failures, per-machine timeouts, and
+	// repeated generation-change rescans/conflicts.
+	historyRetryBaseDelay     = time.Minute
+	historyRetryMaxDelay      = 15 * time.Minute
+	historyMachineBackoffBase = 30 * time.Second
+	historyMachineBackoffMax  = 5 * time.Minute
+	historyRewriteBackoffBase = 15 * time.Second
+	historyRewriteBackoffMax  = 5 * time.Minute
+	historyRewriteWindow      = 2 * time.Minute
+	historyPersistTimeout     = 15 * time.Second
+	historyUpgradeTimeout     = 10 * time.Second
 	// historyStoreWait is how long a source read waits for its page to be stored before it answers anyway. A store is
 	// usually a few milliseconds and the reader then finds the page in the database as before; a slow one (full-text
 	// upgrades read one by one from a busy node) finishes behind the answer.
@@ -69,6 +104,21 @@ type conversationHistoryBook struct {
 	changes, checked map[searchKey]uint64
 	probed           map[searchKey]time.Time
 	retry            map[searchKey]historyRetry
+	// machineBackoff pauses background sweeps and delta syncs for a physical machine after source
+	// timeouts so an overloaded node is not hammered session-by-session while foreground reads wait.
+	machineBackoff map[string]historyMachineBackoff
+	// rewrites tracks recent generation-change rescans (after=0) and ErrConversationHistoryChanged
+	// conflicts per conversation so flapping generations back off exponentially.
+	rewrites map[searchKey]historyRewrite
+	// sweepCursor remembers where each machine's sweep stopped for round-robin progression when a
+	// sweep hits its periodic-probe cap, source-sync cap, or machine backoff.
+	sweepCursor map[string]int
+	// fgReads counts live foreground SharedRead calls in flight per physical machine.
+	fgReads map[string]int
+	// bgMachine bounds background Sync / historyRememberLater work to one in flight per physical
+	// machine so at least one companion read slot remains free for foreground requests.
+	bgMachine     map[string]bool
+	bgMachineWait map[string]bool
 	// settled is, by conversation, the revision at which historySync last found the stored history complete and the
 	// change count then: while both are the same and no probe is due, a sweep does not read the database again for it
 	// (#21969: four round trips a conversation a second, when nothing had changed).
@@ -137,9 +187,206 @@ func (c *Component) historyNow() time.Time {
 }
 
 type historyRetry struct {
+	until             time.Time
+	revision          int64
+	change            uint64
+	failures          int
+	releaseOnActivity bool
+}
+
+type historyMachineBackoff struct {
 	until    time.Time
-	revision int64
-	change   uint64
+	failures int
+}
+
+type historyRewrite struct {
+	until  time.Time
+	lastAt time.Time
+	count  int
+}
+
+type historyBackgroundReadKey struct{}
+
+func withHistoryBackgroundRead(ctx context.Context) context.Context {
+	return context.WithValue(ctx, historyBackgroundReadKey{}, true)
+}
+
+func exponentialDelay(base, capDelay time.Duration, attempt int) time.Duration {
+	if attempt <= 1 || base <= 0 {
+		return base
+	}
+	delay := base
+	for i := 1; i < attempt && delay < capDelay; i++ {
+		if delay > capDelay/2 {
+			return capDelay
+		}
+		delay *= 2
+	}
+	return min(delay, capDelay)
+}
+
+func isHistoryTimeoutErr(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var re *rpc.Error
+	if errors.As(err, &re) {
+		msg := strings.ToLower(re.Message)
+		return strings.Contains(msg, "deadline exceeded") || strings.Contains(msg, "timed out") || strings.Contains(msg, "timeout")
+	}
+	return false
+}
+
+func (c *Component) historyMachineKey(machine string) string {
+	aliases := c.host.PhysicalAliases(machine)
+	if len(aliases) == 0 {
+		return machine
+	}
+	if len(aliases) == 1 {
+		return aliases[0]
+	}
+	cp := slices.Clone(aliases)
+	slices.Sort(cp)
+	return strings.Join(slices.Compact(cp), "\x00")
+}
+
+func (c *Component) beginForegroundRead(machine string) func() {
+	key := c.historyMachineKey(machine)
+	c.history.mu.Lock()
+	if c.history.fgReads == nil {
+		c.history.fgReads = map[string]int{}
+	}
+	c.history.fgReads[key]++
+	c.history.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.history.mu.Lock()
+			if c.history.fgReads[key] <= 1 {
+				delete(c.history.fgReads, key)
+			} else {
+				c.history.fgReads[key]--
+			}
+			c.history.mu.Unlock()
+		})
+	}
+}
+
+func (c *Component) historyForegroundBusy(machineKey string) bool {
+	c.history.mu.Lock()
+	defer c.history.mu.Unlock()
+	return c.history.fgReads[machineKey] > 0
+}
+
+func (c *Component) tryAcquireMachineBG(machineKey string) (func(), bool) {
+	c.history.mu.Lock()
+	if c.history.bgMachine[machineKey] {
+		if c.history.bgMachineWait == nil {
+			c.history.bgMachineWait = map[string]bool{}
+		}
+		c.history.bgMachineWait[machineKey] = true
+		c.history.mu.Unlock()
+		return nil, false
+	}
+	if c.history.bgMachine == nil {
+		c.history.bgMachine = map[string]bool{}
+	}
+	c.history.bgMachine[machineKey] = true
+	c.history.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.history.mu.Lock()
+			delete(c.history.bgMachine, machineKey)
+			wake := c.history.bgMachineWait[machineKey]
+			delete(c.history.bgMachineWait, machineKey)
+			c.history.mu.Unlock()
+			if wake {
+				c.Wake()
+			}
+		})
+	}, true
+}
+
+func (c *Component) historyMachineBackedOff(machineKey string, now time.Time) bool {
+	c.history.mu.Lock()
+	defer c.history.mu.Unlock()
+	mb, ok := c.history.machineBackoff[machineKey]
+	return ok && now.Before(mb.until)
+}
+
+func (c *Component) clearHistoryMachineBackoff(machineKey string) {
+	c.history.mu.Lock()
+	delete(c.history.machineBackoff, machineKey)
+	c.history.mu.Unlock()
+}
+
+func (c *Component) recordHistoryFailure(machineKey string, k searchKey, rev int64, err error) {
+	now := c.historyNow()
+	c.history.mu.Lock()
+	if c.history.retry == nil {
+		c.history.retry = map[searchKey]historyRetry{}
+	}
+	prev := c.history.retry[k]
+	failures := prev.failures + 1
+	delay := exponentialDelay(historyRetryBaseDelay, historyRetryMaxDelay, failures)
+	releaseOnActivity := errors.Is(err, ErrGenerationUnavailable)
+	c.history.retry[k] = historyRetry{
+		until:             now.Add(delay),
+		revision:          rev,
+		change:            c.history.changes[k],
+		failures:          failures,
+		releaseOnActivity: releaseOnActivity,
+	}
+	if isHistoryTimeoutErr(err) {
+		if c.history.machineBackoff == nil {
+			c.history.machineBackoff = map[string]historyMachineBackoff{}
+		}
+		mb := c.history.machineBackoff[machineKey]
+		mb.failures++
+		mDelay := exponentialDelay(historyMachineBackoffBase, historyMachineBackoffMax, mb.failures)
+		mb.until = now.Add(mDelay)
+		c.history.machineBackoff[machineKey] = mb
+	}
+	c.history.mu.Unlock()
+	if !errors.Is(err, ErrGenerationUnavailable) {
+		c.host.Logf("assistant: synchronize durable conversation: %v", err)
+	}
+}
+
+func (c *Component) allowHistoryRescan(k searchKey, now time.Time) bool {
+	c.history.mu.Lock()
+	defer c.history.mu.Unlock()
+	if c.history.rewrites == nil {
+		c.history.rewrites = map[searchKey]historyRewrite{}
+	}
+	rw := c.history.rewrites[k]
+	if rw.lastAt.IsZero() || now.Sub(rw.lastAt) >= historyRewriteWindow {
+		c.history.rewrites[k] = historyRewrite{lastAt: now, count: 1}
+		return true
+	}
+	rw.count++
+	rw.lastAt = now
+	rw.until = now.Add(exponentialDelay(historyRewriteBackoffBase, historyRewriteBackoffMax, rw.count-1))
+	c.history.rewrites[k] = rw
+	return false
+}
+
+func (c *Component) recordHistoryRewriteConflict(k searchKey, now time.Time) {
+	c.history.mu.Lock()
+	defer c.history.mu.Unlock()
+	if c.history.rewrites == nil {
+		c.history.rewrites = map[searchKey]historyRewrite{}
+	}
+	rw := c.history.rewrites[k]
+	if rw.lastAt.IsZero() || now.Sub(rw.lastAt) >= historyRewriteWindow {
+		c.history.rewrites[k] = historyRewrite{lastAt: now, count: 1}
+		return
+	}
+	rw.count++
+	rw.lastAt = now
+	rw.until = now.Add(exponentialDelay(historyRewriteBackoffBase, historyRewriteBackoffMax, rw.count-1))
+	c.history.rewrites[k] = rw
 }
 
 // historySettled is a conversation whose stored history was found complete at revision, with change events told of it.
@@ -707,6 +954,9 @@ func finalizeItems(items []proto.Item, p Params, tailTruncated bool) []proto.Ite
 // time, and every reader still gives up at its own deadline (histguard.Reads). A reader whose context routes the read
 // differently (a logical conversation's physical source) shares only with readers routed the same way.
 func (c *Component) SharedRead(ctx context.Context, machine string, params map[string]any) (Page, error) {
+	if ctx.Value(historyBackgroundReadKey{}) == nil {
+		defer c.beginForegroundRead(machine)()
+	}
 	var page Page
 	key, err := json.Marshal(struct {
 		Machine string         `json:"m"`
@@ -738,9 +988,18 @@ func (c *Component) SharedRead(ctx context.Context, machine string, params map[s
 func (c *Component) historyRememberLater(ctx context.Context, st PageStore, machine, sid string, previous *db.ConversationHistory, p Params, page Page, revision int64) <-chan struct{} {
 	ended := make(chan struct{})
 	k, release := searchKey{machine, sid}, func(func()) {}
+	releaseMachine := func() {}
 	ok := !c.history.pressure.Holding(c.historyNow())
 	if ok {
 		release, ok = c.history.persisting.TryAcquire(k)
+	}
+	if ok {
+		if rm, mok := c.tryAcquireMachineBG(c.historyMachineKey(machine)); mok {
+			releaseMachine = rm
+		} else {
+			release(nil)
+			ok = false
+		}
 	}
 	if !ok {
 		c.Wake()
@@ -754,6 +1013,7 @@ func (c *Component) historyRememberLater(ctx context.Context, st PageStore, mach
 	ctx = db.Background(context.WithoutCancel(ctx)) // historyRemember bounds itself and stops with the service; folds never edit items
 	go func() {
 		defer close(ended)
+		defer releaseMachine()
 		defer release(c.Wake)
 		tail := (p.Before == nil || *p.Before <= 0) && p.Through == nil && !page.MoreAfter
 		err := histguard.PersistWithRetry(previous, page.History, tail, revision,
@@ -774,6 +1034,7 @@ func (c *Component) historyRememberLater(ctx context.Context, st PageStore, mach
 		if err != nil && !errors.Is(err, ErrGenerationUnavailable) {
 			c.host.Logf("assistant: persist history page: %v", err)
 		}
+		releaseMachine()
 		release(c.Wake)
 		if done != nil {
 			done(k, err)
@@ -1448,6 +1709,7 @@ func (c *Component) Remember(ctx context.Context, st PageStore, machine, sid str
 	through = persistThrough
 	upgradeCtx, cancelUpgrades := context.WithTimeout(persistCtx, historyUpgradeTimeout)
 	defer cancelUpgrades()
+	machineKey := c.historyMachineKey(machine)
 	upgrades := 0
 	for i := range items {
 		it := &items[i]
@@ -1456,7 +1718,8 @@ func (c *Component) Remember(ctx context.Context, st PageStore, machine, sid str
 		}
 		// Full source text below the storage limit is worth recovering; oversized
 		// output remains a reference and cannot turn a page into an unbounded fetch.
-		if (it.FullSize > 0 && it.FullSize <= logwire.MaxItemBytes || it.FullSize == 0 && isIncompleteExternalToolRow(*it)) && upgrades < 16 && upgradeCtx.Err() == nil {
+		// Yield optional item upgrades when a foreground read is active on this machine.
+		if (it.FullSize > 0 && it.FullSize <= logwire.MaxItemBytes || it.FullSize == 0 && isIncompleteExternalToolRow(*it)) && upgrades < 16 && upgradeCtx.Err() == nil && !c.historyForegroundBusy(machineKey) {
 			upgrades++
 			var full proto.Item
 			if err := c.Source(upgradeCtx, machine, "session.item", map[string]any{"session_id": sid, "item_id": it.ID}, &full); err == nil && full.ID == it.ID && full.Seq == it.Seq && !isIncompleteExternalToolRow(full) {
@@ -1709,41 +1972,135 @@ func (s *Component) Sweep(ctx context.Context, st PageStore) {
 		if !machine.Online && !machine.Reachable {
 			continue
 		}
+		machineKey := s.historyMachineKey(machine.ID)
+		if s.historyMachineBackedOff(machineKey, s.historyNow()) {
+			continue
+		}
 		list, known := s.host.ListedSessions(ctx, machine.ID)
 		if !known {
 			continue
 		}
 		aliases := strings.Join(s.host.PhysicalAliases(machine.ID), "\x00")
-		for _, c := range list {
+		start := s.historySweepStart(machineKey, len(list))
+		periodicProbes, sourceSyncs := 0, 0
+		firstDeferred, stoppedAt := -1, -1
+		urgentDeferred := false
+		for i := 0; i < len(list); i++ {
 			if ctx.Err() != nil || s.history.pressure.Holding(s.historyNow()) {
 				return
 			}
+			idx := (start + i) % len(list)
+			if s.historyMachineBackedOff(machineKey, s.historyNow()) {
+				stoppedAt = idx
+				break
+			}
+			c := list[idx]
 			if !c.Assistant || c.PaneID != "" || c.IsDeleted() || shadowed(machine.ID, c.SessionID) {
 				continue
 			}
-			s.sweepConversation(ctx, st, machine.ID, aliases, c)
+			listed := searchKey{machine.ID, c.SessionID}
+			if s.historyLookHolds(listed, aliases, c) {
+				continue
+			}
+			allowPeriodic := periodicProbes < historyMaxPeriodicProbesPerSweep && !s.historyForegroundBusy(machineKey)
+			if !allowPeriodic && s.historyLookIsPeriodicProbeOnly(listed, aliases, c) {
+				if firstDeferred < 0 {
+					firstDeferred = idx
+				}
+				continue
+			}
+			if sourceSyncs >= historyMaxSyncsPerSweep {
+				stoppedAt = idx
+				urgentDeferred = true
+				break
+			}
+			_, outcome, _ := s.sweepConversationWithBudget(ctx, st, machine.ID, machineKey, aliases, c, allowPeriodic)
+			if outcome.sourceRead {
+				sourceSyncs++
+			}
+			if outcome.periodicProbe {
+				periodicProbes++
+			}
+			if outcome.deferredPeriodic && firstDeferred < 0 {
+				firstDeferred = idx
+			}
+			if s.historyMachineBackedOff(machineKey, s.historyNow()) {
+				stoppedAt = (idx + 1) % len(list)
+				break
+			}
+		}
+		switch {
+		case stoppedAt >= 0:
+			s.setHistorySweepCursor(machineKey, stoppedAt)
+		case firstDeferred >= 0:
+			s.setHistorySweepCursor(machineKey, firstDeferred)
+		default:
+			s.setHistorySweepCursor(machineKey, 0)
+		}
+		if urgentDeferred {
+			s.Wake()
 		}
 		if ctx.Err() != nil || s.history.pressure.Holding(s.historyNow()) {
 			return
 		}
+		if s.historyMachineBackedOff(machineKey, s.historyNow()) {
+			continue
+		}
 		s.sweepQuiet(ctx, st, machine.ID, aliases, list, &quiet)
 	}
+}
+
+func (s *Component) historySweepStart(machineKey string, n int) int {
+	if n <= 0 {
+		return 0
+	}
+	s.history.mu.Lock()
+	start := s.history.sweepCursor[machineKey]
+	s.history.mu.Unlock()
+	if start < 0 || start >= n {
+		return 0
+	}
+	return start
+}
+
+func (s *Component) setHistorySweepCursor(machineKey string, idx int) {
+	s.history.mu.Lock()
+	if idx <= 0 {
+		delete(s.history.sweepCursor, machineKey)
+	} else {
+		if s.history.sweepCursor == nil {
+			s.history.sweepCursor = map[string]int{}
+		}
+		s.history.sweepCursor[machineKey] = idx
+	}
+	s.history.mu.Unlock()
+}
+
+type historySyncOutcome struct {
+	sourceRead       bool
+	periodicProbe    bool
+	deferredPeriodic bool
 }
 
 // sweepConversation is the sweep's look at machine's assistant conversation c (aliases: the machine's physical
 // aliases, joined): it stores what changed of it unless the last authoritative look still holds. It says the machine
 // the history is kept under when it asked the source ("" when it read nothing) and how that store ended.
 func (s *Component) sweepConversation(ctx context.Context, st PageStore, machine, aliases string, c proto.Session) (string, error) {
+	source, _, err := s.sweepConversationWithBudget(ctx, st, machine, s.historyMachineKey(machine), aliases, c, true)
+	return source, err
+}
+
+func (s *Component) sweepConversationWithBudget(ctx context.Context, st PageStore, machine, machineKey, aliases string, c proto.Session, allowPeriodic bool) (string, historySyncOutcome, error) {
 	listed := searchKey{machine, c.SessionID}
 	// Nothing to read or write since the last authoritative look: no logical lookup either (#22290).
 	if s.historyLookHolds(listed, aliases, c) {
-		return "", nil
+		return "", historySyncOutcome{}, nil
 	}
 	source := machine
 	root, lookupErr := s.host.LogicalConversation(ctx, source, c.SessionID)
 	if errors.Is(lookupErr, db.ErrConversationDeleted) {
 		s.historyNoteLook(listed, historyLook{aliases: aliases, deleted: true}, c)
-		return "", nil
+		return "", historySyncOutcome{}, nil
 	}
 	skip := lookupErr != nil || ctx.Value(histguard.LogicalHistoryOnlyKey{}) != nil && root == nil
 	if !skip && root != nil {
@@ -1763,7 +2120,7 @@ func (s *Component) sweepConversation(ctx context.Context, st PageStore, machine
 			if h, err := st.ConversationHistory(ctx, source, c.SessionID); err == nil && h != nil &&
 				h.History == matched.SourceHistory && h.SummaryKnown &&
 				logread.Covers(h.Coverage, 0, *matched.FrozenEnd) {
-				return "", nil
+				return "", historySyncOutcome{}, nil
 			}
 		}
 	}
@@ -1771,36 +2128,30 @@ func (s *Component) sweepConversation(ctx context.Context, st PageStore, machine
 		// Nothing this look found can be kept (a failed read, no logical conversation where only those are
 		// synchronized, a segment it cannot place): the next sweep looks again, as it always has.
 		s.historyForgetLook(listed)
-		return "", nil
+		return "", historySyncOutcome{}, nil
 	}
 	s.historyNoteLook(listed, historyLook{aliases: aliases, source: source}, c)
-	err := s.Sync(ctx, st, source, c)
+	outcome, err := s.syncWithBudget(ctx, st, source, c, allowPeriodic)
 	if IsConversationDeleted(err) {
 		// Deleted for good (the ledger is never undone): the sweep looks again only when told of it, at a new
 		// revision or when a probe falls due, and still finds it deleted before anything is written.
 		s.historyNoteLook(listed, historyLook{aliases: aliases, deleted: true}, c)
-		return source, err
+		return source, outcome, err
 	}
 	// A concurrent switch can hold the logical row briefly. Observation keeps
 	// its NOWAIT fence; contention is not a durable-history failure and needs
 	// neither an error log nor a one-minute backoff before the normal sweep.
 	if errors.Is(err, db.ErrConversationSwitchBusy) {
-		return source, err
+		return source, outcome, err
 	}
-	if err != nil && !errors.Is(err, db.ErrConversationHistoryChanged) && ctx.Err() == nil {
-		k := searchKey{source, c.SessionID}
-		now := s.historyNow()
-		s.history.mu.Lock()
-		if s.history.retry == nil {
-			s.history.retry = map[searchKey]historyRetry{}
-		}
-		s.history.retry[k] = historyRetry{now.Add(time.Minute), c.Rev, s.history.changes[k]}
-		s.history.mu.Unlock()
-		if !errors.Is(err, ErrGenerationUnavailable) {
-			s.host.Logf("assistant: synchronize durable conversation: %v", err)
-		}
+	if errors.Is(err, db.ErrConversationHistoryChanged) && ctx.Err() == nil {
+		s.recordHistoryRewriteConflict(searchKey{source, c.SessionID}, s.historyNow())
+		return source, outcome, err
 	}
-	return source, err
+	if err != nil && ctx.Err() == nil {
+		s.recordHistoryFailure(machineKey, searchKey{source, c.SessionID}, c.Rev, err)
+	}
+	return source, outcome, err
 }
 
 // IsConversationDeleted says whether err is a deleted conversation's refusal, the database's or a node's.
@@ -1812,44 +2163,87 @@ func IsConversationDeleted(err error) bool {
 	return errors.As(err, &re) && re.Code == "conversation_deleted"
 }
 
-// historyProbeEvery is how long c's stored history goes without its source being asked again.
-func historyProbeEvery(c proto.Session) time.Duration {
-	if c.Status == proto.StatusOffline {
-		// Idle offline conversations whose durable history already covers the full
-		// range at the current revision do not need a forced node probe every 30s;
-		// still re-probe periodically so a same-revision rewrite is detected.
+// historyProbeBase is the base periodic verification interval for c's status.
+func historyProbeBase(c proto.Session) time.Duration {
+	switch c.Status {
+	case proto.StatusOffline:
 		return historyOfflineProbeInterval
+	case proto.StatusIdle, proto.StatusDone, proto.StatusInterrupted, proto.StatusUnknown:
+		return historyIdleProbeInterval
+	default:
+		return ProbeInterval
 	}
-	return ProbeInterval
+}
+
+// historyProbeEvery returns a deterministic, per-conversation staggered probe interval in
+// [base, base + base/2) so sessions synced together do not become due in one wave.
+func historyProbeEvery(k searchKey, c proto.Session) time.Duration {
+	base := historyProbeBase(c)
+	spread := base / historyProbeSpreadDivisor
+	if spread <= 0 {
+		return base
+	}
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(k.machine))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(k.session))
+	return base + time.Duration(h.Sum64()%uint64(spread))
 }
 
 // historyState is what the book says of conversation k, listed as c, at now: the change events told of it, whether the
-// next look must read its source (force: something told of it, a first look or a probe due), and whether historySync
-// has nothing to read at all (idle: a retry wait, or found complete at this revision with nothing told of it since and
-// no probe due).
+// next look must read its source (force: something told of it, a first look or a probe due), whether that forced read
+// is purely a periodic verification probe on an already-settled unchanged conversation (periodicOnly), and whether
+// historySync has nothing to read at all (idle: a retry/rewrite wait, or found complete at this revision with nothing
+// told of it since and no probe due).
 func (s *Component) historyState(k searchKey, c proto.Session, now time.Time) (change uint64, force, idle bool) {
+	change, force, _, idle = s.historyStateDetail(k, c, now)
+	return change, force, idle
+}
+
+func (s *Component) historyStateDetail(k searchKey, c proto.Session, now time.Time) (change uint64, force, periodicOnly, idle bool) {
 	s.history.mu.Lock()
 	change = s.history.changes[k]
 	dirty := change != s.history.checked[k]
 	probedAt := s.history.probed[k]
 	retry := s.history.retry[k]
+	rewrite := s.history.rewrites[k]
 	settled, wasSettled := s.history.settled[k]
 	s.history.mu.Unlock()
-	if retry.revision == c.Rev && retry.change == change && now.Before(retry.until) {
-		return change, false, true
+	if now.Before(retry.until) && (!retry.releaseOnActivity || (retry.revision == c.Rev && retry.change == change)) {
+		return change, false, false, true
 	}
-	force = dirty || probedAt.IsZero() || now.Sub(probedAt) >= historyProbeEvery(c)
+	if now.Before(rewrite.until) {
+		return change, false, false, true
+	}
+	probeDue := probedAt.IsZero() || now.Sub(probedAt) >= historyProbeEvery(k, c)
+	force = dirty || probeDue
+	settledMatch := wasSettled && c.Rev > 0 && settled == (historySettled{revision: c.Rev, change: change})
+	periodicOnly = !dirty && probeDue && settledMatch
 	// Found complete at this revision, nothing told of it since and no probe due: the reads would find it so again
 	// (the switch, the deletion ledger, the stored history), so they wait for a change or the next probe.
-	idle = !force && wasSettled && c.Rev > 0 && settled == (historySettled{revision: c.Rev, change: change})
-	return change, force, idle
+	idle = !force && settledMatch
+	return change, force, periodicOnly, idle
+}
+
+// historyLookIsPeriodicProbeOnly reports whether a cached non-deleted look would only wake for a
+// periodic verification probe on an already-settled unchanged conversation.
+func (s *Component) historyLookIsPeriodicProbeOnly(listed searchKey, aliases string, c proto.Session) bool {
+	now := s.historyNow()
+	s.history.mu.Lock()
+	look, ok := s.history.looks[listed]
+	s.history.mu.Unlock()
+	if !ok || look.aliases != aliases || look.deleted || look.source == "" {
+		return false
+	}
+	_, _, periodicOnly, _ := s.historyStateDetail(searchKey{look.source, c.SessionID}, c, now)
+	return periodicOnly
 }
 
 // historyNoteLook keeps what an authoritative look at listed conversation c found (historyLook). A deleted look is
 // stamped with c's revision, the change events told of it and the time its probe falls due.
 func (s *Component) historyNoteLook(listed searchKey, look historyLook, c proto.Session) {
 	if look.deleted {
-		look.revision, look.until = c.Rev, s.historyNow().Add(historyProbeEvery(c))
+		look.revision, look.until = c.Rev, s.historyNow().Add(historyProbeEvery(listed, c))
 	}
 	s.history.mu.Lock()
 	defer s.history.mu.Unlock()
@@ -1890,29 +2284,52 @@ func (s *Component) historyLookHolds(listed searchKey, aliases string, c proto.S
 
 // Sync stores what is new of machine's conversation c from its source, in bounded pages.
 func (s *Component) Sync(ctx context.Context, st PageStore, machine string, c proto.Session) error {
+	_, err := s.syncWithBudget(ctx, st, machine, c, true)
+	return err
+}
+
+func (s *Component) syncWithBudget(ctx context.Context, st PageStore, machine string, c proto.Session, allowPeriodic bool) (historySyncOutcome, error) {
+	var outcome historySyncOutcome
 	k := searchKey{machine, c.SessionID}
-	change, force, idle := s.historyState(k, c, s.historyNow())
+	machineKey := s.historyMachineKey(machine)
+	change, force, periodicOnly, idle := s.historyStateDetail(k, c, s.historyNow())
 	if idle {
-		return nil
+		return outcome, nil
+	}
+	if periodicOnly && !allowPeriodic {
+		outcome.deferredPeriodic = true
+		return outcome, nil
 	}
 	release, ok := s.history.persisting.TryAcquire(k)
 	if !ok {
-		return nil
+		return outcome, nil
 	}
+	releaseMachine, mok := s.tryAcquireMachineBG(machineKey)
+	if !mok {
+		release(nil)
+		return outcome, nil
+	}
+	defer releaseMachine()
 	defer release(s.Wake)
-	for range 8 {
+	rescanned := false
+	for pageNum := range historySyncMaxPages {
 		if s.DB(ctx) == nil {
-			return nil
+			return outcome, nil
+		}
+		if pageNum > 0 && s.historyForegroundBusy(machineKey) {
+			s.Wake()
+			return outcome, nil
 		}
 		if err := s.host.ConversationAvailable(ctx, machine, c.SessionID); err != nil {
-			return err
+			return outcome, err
 		}
 		h, err := st.ConversationHistory(ctx, machine, c.SessionID)
 		if err != nil {
-			return err
+			return outcome, err
 		}
 		revision := c.Rev
-		if !force && h != nil && revision > 0 && h.Revision == revision && h.TailSeq != nil && logread.Covers(h.Coverage, 0, *h.TailSeq) && h.SummaryKnown {
+		completeAtRev := h != nil && revision > 0 && h.Revision == revision && h.TailSeq != nil && logread.Covers(h.Coverage, 0, *h.TailSeq) && h.SummaryKnown
+		if !force && completeAtRev {
 			s.history.mu.Lock()
 			if s.history.settled == nil {
 				s.history.settled = map[searchKey]historySettled{}
@@ -1921,7 +2338,15 @@ func (s *Component) Sync(ctx context.Context, st PageStore, machine string, c pr
 			s.history.mu.Unlock()
 			s.maybePromptNavigationBackfill(st, machine, c.SessionID, h)
 			s.notifyAfterHistorySync(ctx, st, machine, c)
-			return nil
+			return outcome, nil
+		}
+		isPeriodic := pageNum == 0 && completeAtRev && !s.dirty(k)
+		if isPeriodic {
+			if !allowPeriodic {
+				outcome.deferredPeriodic = true
+				return outcome, nil
+			}
+			outcome.periodicProbe = true
 		}
 		after := 0
 		if h != nil {
@@ -1933,20 +2358,48 @@ func (s *Component) Sync(ctx context.Context, st PageStore, machine string, c pr
 			}
 		}
 		p := Params{SessionID: c.SessionID, After: &after, LazyImages: true}
+		t0 := s.historyNow()
 		page, err := s.historyAfter(ctx, machine, c.SessionID, after)
+		elapsed := s.historyNow().Sub(t0)
 		if err != nil {
-			return err
+			return outcome, err
 		}
+		outcome.sourceRead = true
 		if h != nil && page.History != "" && page.History != h.History && after != 0 {
+			if rescanned {
+				return outcome, db.ErrConversationHistoryChanged
+			}
+			// Avoid stacking an immediate full after=0 rescan onto a slow node or active foreground reader.
+			if s.historyForegroundBusy(machineKey) || elapsed >= historySlowPageThreshold {
+				s.Wake()
+				return outcome, nil
+			}
+			if !s.allowHistoryRescan(k, s.historyNow()) {
+				return outcome, nil
+			}
+			rescanned = true
 			after = 0
 			p.After = &after
+			t0 = s.historyNow()
 			page, err = s.historyAfter(ctx, machine, c.SessionID, after)
+			elapsed = s.historyNow().Sub(t0)
 			if err != nil {
-				return err
+				return outcome, err
 			}
 		}
+		// No-op periodic verification probe: generation, revision, summary and tail all match.
+		// Record the probe timestamp without redundant Postgres writes or logical wakeups.
+		if isPeriodic && !rescanned && h != nil && page.History == h.History &&
+			len(page.Items) == 0 && !page.MoreAfter &&
+			h.TailSeq != nil && page.endSeq() == *h.TailSeq &&
+			(page.CommittedToSeq == nil || *page.CommittedToSeq >= *h.TailSeq) {
+			s.noteHistorySyncFinished(machineKey, k, c.Rev, change, s.historyNow(), false, false)
+			s.maybePromptNavigationBackfill(st, machine, c.SessionID, h)
+			s.notifyAfterHistorySync(ctx, st, machine, c)
+			return outcome, nil
+		}
 		if err := s.Remember(ctx, st, machine, c.SessionID, h, p, page, revision); err != nil {
-			return err
+			return outcome, err
 		}
 		prevHistory := ""
 		if h != nil {
@@ -1960,23 +2413,24 @@ func (s *Component) Sync(ctx context.Context, st PageStore, machine string, c pr
 			logicalEnd = max(after, commitThrough)
 		}
 		if err := s.host.ObserveLogical(ctx, machine, c.SessionID, prevHistory, page.History, logicalEnd, c.Rev); err != nil {
-			return err
+			return outcome, err
 		}
 		s.notifyAfterHistorySync(ctx, st, machine, c)
 		if page.MoreAfter && page.endSeq() <= after {
-			return errors.New("runtime history cursor did not advance")
+			return outcome, errors.New("runtime history cursor did not advance")
 		}
 		if !page.MoreAfter {
 			if page.CommittedToSeq != nil && !fullyCommitted {
 				// The terminal source page still ends in live projections. Remember stored only the committed
 				// prefix; keep the conversation dirty and wake another sync instead of marking it settled or
 				// building the final summary/navigation checkpoint over unexported lines.
+				s.clearHistoryMachineBackoff(machineKey)
 				s.Wake()
-				return nil
+				return outcome, nil
 			}
 			fresh, err := st.ConversationHistory(ctx, machine, c.SessionID)
 			if err != nil || fresh == nil {
-				return err
+				return outcome, err
 			}
 			s.maybePromptNavigationBackfill(st, machine, c.SessionID, fresh)
 			needSummary := !fresh.SummaryKnown
@@ -1995,42 +2449,63 @@ func (s *Component) Sync(ctx context.Context, st PageStore, machine string, c pr
 					generation, verifyErr := s.Generation(cctx, machine, c.SessionID, intValue(fresh.TailSeq))
 					cancel()
 					if verifyErr != nil {
-						return verifyErr
+						return outcome, verifyErr
 					}
 					if generation != fresh.History {
-						return db.ErrConversationHistoryChanged
+						return outcome, db.ErrConversationHistoryChanged
 					}
 					if err := putHistorySummary(ctx, st, machine, c.SessionID, fresh.History, fresh.Revision, fresh.TailSeq, textfmt.ClipHandoffSummaryBytes(handoff.Summary, textfmt.HandoffSummaryMaxBytes)); err != nil {
-						return err
+						return outcome, err
 					}
 				} else {
 					summaryFailed = true
 				}
 			}
-			probedAt := s.historyNow()
-			s.history.mu.Lock()
-			if s.history.checked == nil {
-				s.history.checked = map[searchKey]uint64{}
-			}
-			if s.history.probed == nil {
-				s.history.probed = map[searchKey]time.Time{}
-			}
-			s.history.checked[k], s.history.probed[k] = change, probedAt
-			if summaryFailed {
-				if s.history.retry == nil {
-					s.history.retry = map[searchKey]historyRetry{}
-				}
-				s.history.retry[k] = historyRetry{until: probedAt.Add(time.Minute), revision: c.Rev, change: change}
-				delete(s.history.settled, k)
-			} else {
-				delete(s.history.retry, k)
-			}
-			s.history.mu.Unlock()
-			return nil
+			s.noteHistorySyncFinished(machineKey, k, c.Rev, change, s.historyNow(), summaryFailed, rescanned)
+			return outcome, nil
+		}
+		if elapsed >= historySlowPageThreshold {
+			s.clearHistoryMachineBackoff(machineKey)
+			s.Wake()
+			return outcome, nil
 		}
 	}
+	s.clearHistoryMachineBackoff(machineKey)
 	s.Wake() // more legacy pages remain; continue in the next bounded sweep
-	return nil
+	return outcome, nil
+}
+
+func (s *Component) noteHistorySyncFinished(machineKey string, k searchKey, rev int64, change uint64, probedAt time.Time, summaryFailed, rescanned bool) {
+	s.history.mu.Lock()
+	if s.history.checked == nil {
+		s.history.checked = map[searchKey]uint64{}
+	}
+	if s.history.probed == nil {
+		s.history.probed = map[searchKey]time.Time{}
+	}
+	s.history.checked[k], s.history.probed[k] = change, probedAt
+	delete(s.history.machineBackoff, machineKey)
+	if rw, ok := s.history.rewrites[k]; ok {
+		if !rescanned && probedAt.Sub(rw.lastAt) >= historyRewriteWindow {
+			delete(s.history.rewrites, k)
+		} else {
+			rw.until = time.Time{}
+			s.history.rewrites[k] = rw
+		}
+	}
+	if summaryFailed {
+		if s.history.retry == nil {
+			s.history.retry = map[searchKey]historyRetry{}
+		}
+		prev := s.history.retry[k]
+		failures := prev.failures + 1
+		delay := exponentialDelay(historyRetryBaseDelay, historyRetryMaxDelay, failures)
+		s.history.retry[k] = historyRetry{until: probedAt.Add(delay), revision: rev, change: change, failures: failures}
+		delete(s.history.settled, k)
+	} else {
+		delete(s.history.retry, k)
+	}
+	s.history.mu.Unlock()
 }
 
 // Routes serves durable history's statistics and its on-off setting.
@@ -2080,6 +2555,10 @@ func (c *Component) Routes() {
 			c.history.mu.Lock()
 			c.history.retry = nil
 			c.history.probed = nil
+			c.history.machineBackoff = nil
+			c.history.rewrites = nil
+			c.history.settled = nil
+			c.history.looks = nil
 			c.history.mu.Unlock()
 		}
 		c.Wake()
