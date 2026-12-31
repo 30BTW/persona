@@ -23,7 +23,12 @@ jobs:
       cross_cutting: ${{ steps.paths.outputs.cross_cutting }}
       base: ${{ steps.paths.outputs.base }}
     steps:
+      # checkout@v4 writes non-cone patterns directly into .git/info, absent on minimal runners.
+      - name: Prepare Git's sparse checkout directory
+        run: mkdir -p "$RUNNER_TEMP/checkout-template/info"
       - uses: actions/checkout@v4
+        env:
+          GIT_TEMPLATE_DIR: ${{ runner.temp }}/checkout-template
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2

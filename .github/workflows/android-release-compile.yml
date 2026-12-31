@@ -27,9 +27,15 @@ jobs:
     outputs:
       android: ${{ steps.paths.outputs.android }}
     steps:
+      # checkout@v4 writes non-cone patterns directly into .git/info, absent on minimal runners.
+      - name: Prepare Git's sparse checkout directory
+        if: github.event_name == 'pull_request'
+        run: mkdir -p "$RUNNER_TEMP/checkout-template/info"
       # The synthetic merge and its two parents, as Git objects only: the diff below needs no file contents.
       - uses: actions/checkout@v4
         if: github.event_name == 'pull_request'
+        env:
+          GIT_TEMPLATE_DIR: ${{ runner.temp }}/checkout-template
         with:
           ref: ${{ github.sha }}
           fetch-depth: 2
