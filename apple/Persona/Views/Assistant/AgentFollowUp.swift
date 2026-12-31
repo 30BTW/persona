@@ -411,10 +411,9 @@ enum AgentFollowUpText {
             }
         }
 
-        /// Under Full Autonomy a switch the hub reports on is read-only. A hub from before #29028 may let a saved `false`
-        /// win there: that switch stays editable, because on that hub what is saved is what applies.
-        func locked(in s: APIClient.AssistantState) -> Bool {
-            s.orchestrationPolicy == AgentFollowUpText.autonomousPolicy && value(in: s) == true
+        /// Prompt-slimming switches are independent of orchestration_policy and stay editable in every tier.
+        func locked(in _: APIClient.AssistantState) -> Bool {
+            false
         }
 
         var title: String {
@@ -628,7 +627,7 @@ struct AgentFollowUpView: View {
                     promptSlimRow(which, s)
                 }
             } footer: {
-                Text("Full Autonomy also turns on the prompt options above while it is on, without changing what you saved; Guided uses what you saved.")
+                Text("Prompt options are independent of Task Orchestration and always use what you saved.")
             }
         } else if let policy = s.orchestrationPolicy, !policy.isEmpty {
             let shown = AgentFollowUpText.displayedPolicy(policy)
@@ -667,7 +666,7 @@ struct AgentFollowUpView: View {
                     promptSlimRow(which, s)
                 }
             } footer: {
-                Text("Full Autonomy also turns on the prompt options above while it is on, without changing what you saved; Guided uses what you saved.")
+                Text("Prompt options are independent of Task Orchestration and always use what you saved.")
             }
         }
     }

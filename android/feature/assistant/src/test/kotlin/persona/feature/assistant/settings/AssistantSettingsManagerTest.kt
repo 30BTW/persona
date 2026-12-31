@@ -32,13 +32,12 @@ class AssistantSettingsManagerTest {
         /** A hub before #29028: a saved prompt slimming switch wins under autonomous instead of reading on. */
         private val savedSlimWins: Boolean = false,
     ) : AssistantManagement, HubManagers {
-        // [values] holds what is saved; the hub reports each prompt slimming switch's effective value, on under autonomous.
+        // [values] holds what is saved; prompt switches are independent of orchestration_policy.
         private fun view(saved: AssistantConfig): AssistantConfig {
             if (savedSlimWins || saved.orchestrationPolicy != persona.core.contracts.api.OrchestrationPolicy.Autonomous) return saved
             return saved.copy(
-                promptRuntimeSlim = saved.promptRuntimeSlim?.let { true },
-                promptContextDedup = saved.promptContextDedup?.let { true },
-                promptWorkerSlim = saved.promptWorkerSlim?.let { true },
+                scheduleConclusionRelay = saved.scheduleConclusionRelay?.let { true },
+                scheduleLauncherFallback = saved.scheduleLauncherFallback?.let { true },
             )
         }
 

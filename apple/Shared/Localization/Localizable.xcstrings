@@ -324595,6 +324595,28 @@
         }
       }
     },
+    "Prompt options are independent of Task Orchestration and always use what you saved.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prompt options are independent of Task Orchestration and always use what you saved."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロンプト設定はタスク自動化とは独立しており、常に保存した設定が使われます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示词选项与任务编排相互独立，始终按你保存的值生效。"
+          }
+        }
+      }
+    },
     "Full Autonomy also turns on the prompt options above while it is on, without changing what you saved; Guided uses what you saved.": {
       "localizations": {
         "en": {

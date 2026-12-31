@@ -7,26 +7,19 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings/describe"
 )
 
-// What each tier and saved value gives, and what persona_settings' get says about it. A retired or unknown tier reads as
-// guided before it gets here.
-func TestPromptSwitchesByTier(t *testing.T) {
+// Every prompt switch resolves strictly from its own stored value and independent default; permission and orchestration
+// tiers never override it, and persona_settings get reports source "default" or "setting" only.
+func TestPromptSwitchesIndependentOfTier(t *testing.T) {
 	const (
-		tier    = "source: orchestration_policy=autonomous"
-		both    = "source: setting+orchestration_policy=autonomous"
+		def     = "source: default"
 		setting = "source: setting"
 	)
 	for _, tc := range []struct {
-		keys              []string
-		autonomous        bool
-		unset, off, on    bool
-		sUnset, sOff, sOn string
+		keys           []string
+		unset, off, on bool
 	}{
-		{[]string{RuntimeSlimKey, ContextDedupKey}, false, true, false, true, "source: default", setting, setting},
-		{[]string{RuntimeSlimKey, ContextDedupKey}, true, true, true, true, tier, tier, both},
-		{[]string{WorkerSlimKey}, false, false, false, true, "source: default", setting, setting},
-		{[]string{WorkerSlimKey}, true, true, true, true, tier, tier, both},
-		{[]string{DirectKey}, false, false, false, false, "source: orchestration_policy=guided", "source: orchestration_policy=guided", "source: orchestration_policy=guided"},
-		{[]string{DirectKey}, true, true, false, true, tier, setting, setting},
+		{[]string{RuntimeSlimKey, ContextDedupKey}, true, false, true},
+		{[]string{WorkerSlimKey, DirectKey}, false, false, true},
 	} {
 		for _, key := range tc.keys {
 			for _, saved := range []struct {
@@ -34,9 +27,9 @@ func TestPromptSwitchesByTier(t *testing.T) {
 				want           bool
 				source, stored string
 			}{
-				{func(*Settings) {}, tc.unset, tc.sUnset, "unset"},
-				{func(s *Settings) { s.Turn(key, false) }, tc.off, tc.sOff, "false"},
-				{func(s *Settings) { s.Turn(key, true) }, tc.on, tc.sOn, "true"},
+				{func(*Settings) {}, tc.unset, def, "unset"},
+				{func(s *Settings) { s.Turn(key, false) }, tc.off, setting, "false"},
+				{func(s *Settings) { s.Turn(key, true) }, tc.on, setting, "true"},
 			} {
 				var s Settings
 				saved.turn(&s)
@@ -44,10 +37,10 @@ func TestPromptSwitchesByTier(t *testing.T) {
 				if saved.want {
 					on = "true"
 				}
-				got := map[string]func(bool) bool{RuntimeSlimKey: s.RuntimeSlim, ContextDedupKey: s.ContextDedup, WorkerSlimKey: s.WorkerSlim, DirectKey: s.Direct}[key](tc.autonomous)
+				got := map[string]func() bool{RuntimeSlimKey: s.RuntimeSlim, ContextDedupKey: s.ContextDedup, WorkerSlimKey: s.WorkerSlim, DirectKey: s.Direct}[key]()
 				status := on + " (effective: " + on + ", " + saved.source + ", stored: " + saved.stored + ")"
-				if got != saved.want || s.Status(key, tc.autonomous) != status {
-					t.Errorf("%s autonomous=%t stored %s = %t, %q; want %q", key, tc.autonomous, saved.stored, got, s.Status(key, tc.autonomous), status)
+				if got != saved.want || s.Status(key) != status {
+					t.Errorf("%s stored %s = %t, %q; want %q", key, saved.stored, got, s.Status(key), status)
 				}
 			}
 		}
@@ -62,16 +55,18 @@ func TestApplyLeavesPromptDirectAndUnsentSwitches(t *testing.T) {
 	patch.Turn(DirectKey, true)
 	patch.Turn(WorkGuideKey, false)
 	s.Apply(patch)
-	if s.Direct(true) || s.ContextDedup(false) || s.WorkGuide() || s.Saved(RuntimeSlimKey) {
+	if s.Direct() || s.ContextDedup() || s.WorkGuide() || s.Saved(RuntimeSlimKey) {
 		t.Fatalf("applied settings = %+v", s)
 	}
 }
 
-// The catalog states each switch's own default and how to opt out of the ones that are on.
+// The catalog states each switch's own default and independence from permission/orchestration tiers.
 func TestCatalogStatesTheDefaults(t *testing.T) {
 	for key, want := range map[string][]string{
-		RuntimeSlimKey: {"on by default", "false", "default true"}, ContextDedupKey: {"on by default", "false", "default true"},
-		WorkerSlimKey: {"off by default"},
+		RuntimeSlimKey:  {"on by default", "false", "default true", "independent"},
+		ContextDedupKey: {"on by default", "false", "default true", "independent"},
+		WorkerSlimKey:   {"off by default", "default false", "independent"},
+		DirectKey:       {"off by default", "default false", "independent"},
 	} {
 		entry, _, ok := describe.Lookup("assistant." + key)
 		if !ok {

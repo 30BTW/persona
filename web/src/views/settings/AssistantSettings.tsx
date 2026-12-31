@@ -51,7 +51,7 @@ import { TaskAttentionSettingsCard } from "./TaskAttentionSettingsCard";
 import { DirectionNotes, directionNotesDeps } from "./DirectionNotes";
 import { PageBoundary } from "../PageBoundary";
 import { AutonomousConfirmDialog, OrchestrationPolicyRow, type OrchestrationPolicy } from "./OrchestrationPolicyControl";
-import { hasPromptSlim, PromptSlimRows, promptSlimOf, type PromptSlimField, type PromptSlimInfo } from "./PromptSlimSwitches";
+import { hasPromptSlim, isPromptSlimLocked, PromptSlimRows, promptSlimOf, type PromptSlimField, type PromptSlimInfo } from "./PromptSlimSwitches";
 import { resolveWorkspaceCleanupRetention, WorkspaceCleanupRetentionRow, type WorkspaceCleanupPolicyPatch } from "./WorkspaceCleanupRetention";
 import { ParkWatchAutoApprove } from "./ParkWatchAutoApprove";
 import { WatchStallSettings } from "./WatchStallSettings";
@@ -548,9 +548,9 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
       }
     }
   };
-  // A prompt-slimming switch saves only its own field; a row Autonomous turned on is read-only and never calls this.
+  // Each switch saves only its own field; schedule switches locked under Autonomous are read-only and never call this.
   const setPromptSlim = async (field: PromptSlimField, on: boolean) => {
-    if (promptSlimBusy || info?.manager !== manager || (info.orchestration_policy === "autonomous" && info[field] === true)) return;
+    if (promptSlimBusy || info?.manager !== manager || isPromptSlimLocked(info, field)) return;
     setPromptSlimBusy(field);
     try {
       const r = await scopedApi<AssistantState>("/assistant", { method: "PUT", json: { [field]: on } });

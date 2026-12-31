@@ -54,7 +54,7 @@ func (s Settings) Tier() string {
 // SavedPolicy is the stored orchestration policy, without what the tier makes of it (Policy).
 func (s Settings) SavedPolicy() string { return s.v.OrchestrationPolicy }
 
-// SavedAutonomous reports whether SavedPolicy is autonomous. The prompt switches follow it.
+// SavedAutonomous reports whether SavedPolicy is autonomous.
 func (s Settings) SavedAutonomous() bool { return s.v.OrchestrationPolicy == OrchestrationAutonomous }
 
 // Policy is the orchestration policy in force.

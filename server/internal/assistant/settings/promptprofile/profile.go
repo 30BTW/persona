@@ -1,9 +1,8 @@
 package promptprofile
 
-// The direct prompt profile (docs/assistant/assistant.md "Prompt profiles") is bound to the autonomous orchestration
-// tier: under autonomous the main conversation is direct unless the owner stored assistant.prompt_direct = false
-// (Settings.Direct); under guided every conversation is standard whatever is stored, byte for byte as
-// before. Only the manager decides it, from the tier, and tells the node on assistant.prepare.
+// The direct prompt profile (docs/assistant/assistant.md "Prompt profiles") is an independent setting
+// (assistant.prompt_direct, default false): it activates only when the owner explicitly stores true, under any
+// permission or orchestration tier. Only the manager decides it and tells the node on assistant.prepare.
 const (
 	// ProfileDirect is what assistant.prepare's prompt_profile carries to the node for the direct profile.
 	ProfileDirect = "direct"

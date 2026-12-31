@@ -27,8 +27,8 @@ const (
 	waitingKindExternal    = "external"
 )
 
-// autonomousOn are the boolean settings that are off by default and on by default under autonomous. The
-// prompt switches are not here: autonomous keeps them on whatever is saved (package promptprofile).
+// autonomousOn are the boolean settings that are off by default and on by default under autonomous. Prompt switches
+// (package promptprofile) are independent of permission and orchestration tiers and never appear here.
 var autonomousOn = map[string]bool{
 	prEventsRouteToAgentKey: true,
 }

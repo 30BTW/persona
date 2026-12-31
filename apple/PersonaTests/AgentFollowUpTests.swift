@@ -358,9 +358,8 @@ struct AgentFollowUpTests {
         #expect(hub.sent("GET", "/api/v1/assistant/settings/model-led-bundle").isEmpty)
     }
 
-    /// The prompt-slimming switches (#29028): read-only when on under Full Autonomy; a saved false an older hub lets win
-    /// there stays editable; a tier change takes the effective values the hub answers with.
-    @Test func promptSlimSwitchesLockOnlyWhenOnUnderFullAutonomy() async throws {
+    /// The prompt-slimming switches are independent of orchestration_policy and stay editable in every tier.
+    @Test func promptSlimSwitchesStayEditableUnderEveryTier() async throws {
         func state(_ policy: String, runtime: Bool, dedup: Bool, worker: Bool) throws -> APIClient.AssistantState {
             try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(Self.state.replacingOccurrences(
                 of: #""orchestration_policy":"guided""#,
@@ -370,14 +369,14 @@ struct AgentFollowUpTests {
         #expect(AgentFollowUpText.PromptSlim.allCases.map { $0.locked(in: guided) } == [false, false, false])
         #expect(AgentFollowUpText.PromptSlim.allCases.map { $0.value(in: guided) } == [true, false, true])
         let autonomous = try state("autonomous", runtime: true, dedup: true, worker: true)
-        #expect(AgentFollowUpText.PromptSlim.allCases.map { $0.locked(in: autonomous) } == [true, true, true])
-        let olderHub = try state("autonomous", runtime: true, dedup: false, worker: true)
-        #expect(AgentFollowUpText.PromptSlim.allCases.map { $0.locked(in: olderHub) } == [true, false, true])
+        #expect(AgentFollowUpText.PromptSlim.allCases.map { $0.locked(in: autonomous) } == [false, false, false])
+        let autonomousMixed = try state("autonomous", runtime: true, dedup: false, worker: false)
+        #expect(AgentFollowUpText.PromptSlim.allCases.map { $0.locked(in: autonomousMixed) } == [false, false, false])
         let modelLed = try state("model_led", runtime: true, dedup: true, worker: true)
         #expect(AgentFollowUpText.PromptSlim.allCases.map { $0.locked(in: modelLed) } == [false, false, false])
 
         let onAutonomous = Self.state.replacingOccurrences(of: #""orchestration_policy":"guided""#,
-            with: #""orchestration_policy":"autonomous","prompt_runtime_slim":true,"prompt_context_dedup":true,"prompt_worker_slim":true"#)
+            with: #""orchestration_policy":"autonomous","prompt_runtime_slim":false,"prompt_context_dedup":true,"prompt_worker_slim":false"#)
         let backToGuided = Self.state.replacingOccurrences(of: #""orchestration_policy":"guided""#,
             with: #""orchestration_policy":"guided","prompt_runtime_slim":false,"prompt_context_dedup":true,"prompt_worker_slim":false"#)
         let hub = FakeHub()

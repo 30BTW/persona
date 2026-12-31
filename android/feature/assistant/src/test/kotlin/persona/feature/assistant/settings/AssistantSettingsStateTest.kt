@@ -1074,7 +1074,7 @@ class AssistantSettingsStateTest {
         assertTrue(state.state.value.notice?.error == true)
     }
 
-    @Test fun promptSlimIsReadOnlyWhereAutonomousTurnedItOnAndIgnoredOnAnOlderHub() = runTest {
+    @Test fun promptSwitchesStayEditableUnderAutonomousWhileScheduleSwitchesLock() = runTest {
         val api = FakeApi().apply {
             config = config.copy(manager = "assistant", orchestrationPolicy = OrchestrationPolicy.Autonomous,
                 promptRuntimeSlim = true, promptContextDedup = true, promptWorkerSlim = true, scheduleConclusionRelay = true,
@@ -1082,19 +1082,23 @@ class AssistantSettingsStateTest {
         }
         val state = AssistantSettingsState(api, Zone())
         state.load()
-        for (switch in PromptSlimSwitch.entries) assertFalse(state.setPromptSlim(switch, false))
+        // Schedule switches remain read-only while on under Autonomous.
+        assertFalse(state.setPromptSlim(PromptSlimSwitch.ConclusionRelay, false))
+        assertFalse(state.setPromptSlim(PromptSlimSwitch.LauncherFallback, false))
         assertTrue(api.updates.isEmpty())
 
-        // A hub before #29028 lets the saved value win under Autonomous: a switch it reports off is still written.
-        val savedWinsApi = FakeApi().apply {
-            config = config.copy(manager = "assistant", orchestrationPolicy = OrchestrationPolicy.Autonomous,
-                promptRuntimeSlim = false, promptContextDedup = true, promptWorkerSlim = false)
-        }
-        val savedWins = AssistantSettingsState(savedWinsApi, Zone())
-        savedWins.load()
-        assertFalse(savedWins.setPromptSlim(PromptSlimSwitch.ContextDedup, false))
-        assertTrue(savedWins.setPromptSlim(PromptSlimSwitch.RuntimeSlim, true))
-        assertEquals(listOf(AssistantConfigUpdate(promptRuntimeSlim = true)), savedWinsApi.updates)
+        // Prompt switches are independent of orchestration_policy and remain editable under Autonomous.
+        assertTrue(state.setPromptSlim(PromptSlimSwitch.RuntimeSlim, false))
+        assertTrue(state.setPromptSlim(PromptSlimSwitch.ContextDedup, false))
+        assertTrue(state.setPromptSlim(PromptSlimSwitch.WorkerSlim, false))
+        assertEquals(
+            listOf(
+                AssistantConfigUpdate(promptRuntimeSlim = false),
+                AssistantConfigUpdate(promptContextDedup = false),
+                AssistantConfigUpdate(promptWorkerSlim = false),
+            ),
+            api.updates,
+        )
 
         val olderApi = FakeApi().apply { config = config.copy(manager = "assistant", orchestrationPolicy = OrchestrationPolicy.Guided) }
         val older = AssistantSettingsState(olderApi, Zone())

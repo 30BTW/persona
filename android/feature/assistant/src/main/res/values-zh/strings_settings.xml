@@ -227,7 +227,7 @@
     <string name="assistant_settings_orchestration_policy_autonomous">全权代办</string>
     <string name="assistant_settings_orchestration_policy_desc_guided">默认。Persona 按既有步骤推进任务，需要批准时照常问你。</string>
     <string name="assistant_settings_orchestration_policy_desc_model_led_legacy">这台 hub 仍在使用「减少打扰」，新版本已停用这一档。请选择「按步骤推进」或「全权代办」。</string>
-    <string name="assistant_settings_orchestration_policy_desc_autonomous">Persona 自行处理大部分任务和决定。密码、登录表单和登录确认仍由你处理。你可以随时切回。同时开启下方各项选项，不改动你保存的设置。还会为主对话和常驻方向主管开启直通提示词，想关闭可以告诉 Persona。</string>
+    <string name="assistant_settings_orchestration_policy_desc_autonomous">Persona 自行处理大部分任务和决定。密码、登录表单和登录确认仍由你处理。你可以随时切回。提示词选项保持独立，按你保存的值生效；定时任务结论转达与换启动器重跑会随全权代办开启。</string>
     <string name="assistant_settings_orchestration_policy_unconfirmed">助手未确认这次更改。请重新加载后再试。</string>
     <string name="assistant_settings_orchestration_policy_model_led_retired">「减少打扰」已停用，它的能力已并入「全权代办」。这台 hub 原先是「减少打扰」，现已改为「按步骤推进」。如果想让 Persona 自行处理更多事情，请开启「全权代办」。</string>
     <string name="assistant_settings_orchestration_policy_notice_dismiss">知道了</string>
@@ -244,6 +244,6 @@
     <string name="assistant_settings_prompt_slim_with_autonomous">已随全权代办开启</string>
     <string name="assistant_settings_prompt_slim_unconfirmed">助手未确认提示词选项的更改。请重新加载后再试。</string>
     <string name="assistant_settings_autonomous_confirm_title">开启「全权代办」？</string>
-    <string name="assistant_settings_autonomous_confirm_body">Persona 会替你推进任务并处理大部分决定。密码、登录表单和登录确认仍由你处理。下方各项选项也会一并开启。\n\n只有你能在设置里开启「全权代办」。你可以随时切回「按步骤推进」。</string>
+    <string name="assistant_settings_autonomous_confirm_body">Persona 会替你推进任务并处理大部分决定。密码、登录表单和登录确认仍由你处理。提示词选项不受此档位影响。\n\n只有你能在设置里开启「全权代办」。你可以随时切回「按步骤推进」。</string>
     <string name="assistant_settings_autonomous_confirm_action">开启全权代办</string>
 </resources>

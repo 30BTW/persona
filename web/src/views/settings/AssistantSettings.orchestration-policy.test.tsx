@@ -28,10 +28,9 @@ let slims: Record<string, Record<string, boolean> | undefined>;
 let writes: { manager: string; body: Record<string, unknown> }[];
 let rejectWrite = false;
 let rejectAutonomousOldHub = false;
-// A hub from before #29028 lets a saved slimming switch win under autonomous.
-let savedSlimWins = false;
 let mismatchedEcho: { manager?: string; orchestration_policy?: string } | null = null;
 const SLIMS = ["prompt_runtime_slim", "prompt_context_dedup", "prompt_worker_slim"] as const;
+const SCHEDULE_SWITCHES = ["schedule_conclusion_relay", "schedule_launcher_fallback"] as const;
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 const flush = async () => { for (let i = 0; i < 8; i++) await act(async () => { await Promise.resolve(); }); };
 const segmented = () => host.querySelector<HTMLElement>('[data-testid="orchestration-policy-segmented"]');
@@ -65,21 +64,23 @@ beforeEach(async () => {
   policies = { assistant: "guided", work: "future_tier" };
   notices = {};
   localStorage.clear();
-  slims = { assistant: { prompt_runtime_slim: false, prompt_context_dedup: true, prompt_worker_slim: false }, work: undefined };
+  slims = { assistant: { prompt_runtime_slim: false, prompt_context_dedup: true, prompt_worker_slim: false, schedule_conclusion_relay: false, schedule_launcher_fallback: false }, work: undefined };
   writes = [];
   rejectWrite = false;
   rejectAutonomousOldHub = false;
-  savedSlimWins = false;
   mismatchedEcho = null;
   vi.mocked(toast).mockClear();
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).split("?")[0];
     const manager = new Headers(init?.headers).get("X-Persona-Manager")!;
-    // The hub reports each slimming switch's effective value: on under autonomous, what is stored otherwise.
+    // Prompt switches always use what is stored; schedule switches turn on under autonomous.
     const view = () => {
       const stored = slims[manager];
-      const effective = stored && Object.fromEntries(SLIMS.map((f) => [f, (!savedSlimWins && policies[manager] === "autonomous") || stored[f]]));
+      const effective = stored && Object.fromEntries([
+        ...SLIMS.map((f) => [f, stored[f]]),
+        ...SCHEDULE_SWITCHES.map((f) => [f, policies[manager] === "autonomous" || stored[f]]),
+      ]);
       return { manager, ...(policies[manager] !== undefined ? { orchestration_policy: policies[manager] } : {}),
         ...(notices[manager] ? { orchestration_policy_notice: notices[manager] } : {}), ...effective };
     };
@@ -95,7 +96,7 @@ beforeEach(async () => {
         }
         if (mismatchedEcho) return json({ manager: mismatchedEcho.manager ?? manager, orchestration_policy: mismatchedEcho.orchestration_policy ?? policies[manager] });
         if (body.orchestration_policy) policies[manager] = body.orchestration_policy;
-        for (const f of SLIMS) if (typeof body[f] === "boolean" && slims[manager]) slims[manager]![f] = body[f];
+        for (const f of [...SLIMS, ...SCHEDULE_SWITCHES]) if (typeof body[f] === "boolean" && slims[manager]) slims[manager]![f] = body[f];
       }
       return json(view());
     }
@@ -182,7 +183,7 @@ it("tells the owner once that Fewer check-ins was retired, and never again after
   expect(host.querySelector('[data-orchestration-policy-notice]')).toBeNull();
 });
 
-it("toggles each prompt option on its own under Default and locks all three on under Autonomous", async () => {
+it("keeps prompt options independent and editable under both Default and Autonomous while locking schedule switches under Autonomous", async () => {
   await render();
   expect(SLIMS.map((f) => slimSwitch(f)?.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
   expect(host.textContent).not.toContain("On with Full autonomy");
@@ -195,8 +196,22 @@ it("toggles each prompt option on its own under Default and locks all three on u
   expect(writes.at(-1)).toEqual({ manager: "assistant", body: { prompt_context_dedup: false } });
 
   await confirmAutonomous();
-  const before = writes.length;
+  // Prompt switches stay unlocked with their saved values under Autonomous.
+  expect(SLIMS.map((f) => slimSwitch(f)?.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
   for (const f of SLIMS) {
+    const sw = slimSwitch(f)!;
+    expect(sw.disabled).toBe(false);
+    expect(host.querySelector(`[data-prompt-slim="${f}"]`)!.textContent).not.toContain("On with Full autonomy");
+  }
+  await act(async () => slimSwitch("prompt_worker_slim")!.click());
+  await flush();
+  expect(writes.at(-1)).toEqual({ manager: "assistant", body: { prompt_worker_slim: true } });
+  expect(slimSwitch("prompt_worker_slim")!.getAttribute("aria-checked")).toBe("true");
+  expect(slimSwitch("prompt_worker_slim")!.disabled).toBe(false);
+
+  // Schedule switches remain locked on under Autonomous and ignore clicks.
+  const beforeScheduleClicks = writes.length;
+  for (const f of SCHEDULE_SWITCHES) {
     const sw = slimSwitch(f)!;
     expect(sw.getAttribute("aria-checked")).toBe("true");
     expect(sw.disabled).toBe(true);
@@ -204,12 +219,12 @@ it("toggles each prompt option on its own under Default and locks all three on u
     await act(async () => sw.click());
   }
   await flush();
-  expect(writes).toHaveLength(before);
+  expect(writes).toHaveLength(beforeScheduleClicks);
 
-  // Back to Default: each option shows what is stored again (runtime true, dedup false, worker false).
+  // Back to Default: each prompt option keeps its saved value and schedule switches unlock.
   await clickOption("guided");
-  expect(SLIMS.map((f) => slimSwitch(f)?.getAttribute("aria-checked"))).toEqual(["true", "false", "false"]);
-  expect(SLIMS.every((f) => !slimSwitch(f)!.disabled)).toBe(true);
+  expect(SLIMS.map((f) => slimSwitch(f)?.getAttribute("aria-checked"))).toEqual(["true", "false", "true"]);
+  expect([...SLIMS, ...SCHEDULE_SWITCHES].every((f) => !slimSwitch(f)!.disabled)).toBe(true);
 });
 
 it("shows an older hub's model_led by its old name, selecting neither tier, until the owner picks one", async () => {
@@ -226,20 +241,18 @@ it("shows an older hub's model_led by its old name, selecting neither tier, unti
   expect(writes).toEqual([{ manager: "assistant", body: { orchestration_policy: "guided" } }]);
 });
 
-it("keeps a switch an older hub reports off under autonomous editable, since there what is saved applies", async () => {
-  savedSlimWins = true;
+it("lets prompt switches toggle off under autonomous without locking", async () => {
   policies = { assistant: "autonomous", work: "guided" };
+  slims = { assistant: { prompt_runtime_slim: false, prompt_context_dedup: true, prompt_worker_slim: false, schedule_conclusion_relay: false, schedule_launcher_fallback: false }, work: undefined };
   await render();
-  // runtime false (saved), dedup true (saved), worker false (saved): only the one reported on is locked.
   expect(SLIMS.map((f) => slimSwitch(f)?.getAttribute("aria-checked"))).toEqual(["false", "true", "false"]);
-  expect(SLIMS.map((f) => slimSwitch(f)!.disabled)).toEqual([false, true, false]);
-  expect(host.querySelector('[data-prompt-slim="prompt_context_dedup"]')!.textContent).toContain("On with Full autonomy");
-  expect(host.querySelector('[data-prompt-slim="prompt_runtime_slim"]')!.textContent).not.toContain("On with Full autonomy");
-  await act(async () => slimSwitch("prompt_runtime_slim")!.click());
+  expect(SLIMS.map((f) => slimSwitch(f)!.disabled)).toEqual([false, false, false]);
+  expect(host.querySelector('[data-prompt-slim="prompt_context_dedup"]')!.textContent).not.toContain("On with Full autonomy");
+  await act(async () => slimSwitch("prompt_context_dedup")!.click());
   await flush();
-  expect(writes).toEqual([{ manager: "assistant", body: { prompt_runtime_slim: true } }]);
-  expect(slimSwitch("prompt_runtime_slim")!.getAttribute("aria-checked")).toBe("true");
-  expect(slimSwitch("prompt_runtime_slim")!.disabled).toBe(true);
+  expect(writes).toEqual([{ manager: "assistant", body: { prompt_context_dedup: false } }]);
+  expect(slimSwitch("prompt_context_dedup")!.getAttribute("aria-checked")).toBe("false");
+  expect(slimSwitch("prompt_context_dedup")!.disabled).toBe(false);
 });
 
 it("hides the prompt options for a hub that omits them, and the row for one that omits the policy", async () => {

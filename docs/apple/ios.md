@@ -3244,7 +3244,7 @@ hub sends (`GET /api/v1/assistant`, the value in effect). Who it is for: people 
 | Starting tasks | Start What I Ask Right Away | `start_requested_tasks` (on) | switch |
 | | New Tasks Prefer | `task_workspace_preference` (`prefer-existing`) | menu: Existing / New Workspaces |
 | Task orchestration | Task Orchestration | `orchestration_policy` (`guided`) | menu: Guided (default), Full Autonomy |
-| | Shorter Assistant Instructions, Fewer Repeated Context, Shorter Task Worker Instructions | `prompt_runtime_slim`, `prompt_context_dedup`, `prompt_worker_slim` (effective values) | switch each; read-only while on under Full Autonomy |
+| | Shorter Assistant Instructions, Fewer Repeated Context, Shorter Task Worker Instructions | `prompt_runtime_slim`, `prompt_context_dedup`, `prompt_worker_slim` (independent values) | switch each; editable under every tier |
 | Follow-up | Main Chat Supervises Its Own Tasks | `main_supervises_own_tasks` (on) | switch |
 | | Follow Up Every Agent Persona Starts | `agent_tasks` (off) | switch |
 | Tidying up | Stop Idle Agents After | `idle_close_hours` (12; 0 never; at most 8760) | menu: Never, 1, 2, 4, 8, 12, 24, 48 hours, 1 week, Custom… |

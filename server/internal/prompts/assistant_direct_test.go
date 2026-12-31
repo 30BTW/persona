@@ -58,7 +58,7 @@ func TestDirectClaudeMDGoldens(t *testing.T) {
 				t.Fatalf("direct instructions without About me are %d bytes, over 3 KB", len(got))
 			}
 			for _, want := range []string{"Alex", "/home/me/.persona/data", "/home/me/notes", "`hub`", "laptop.local", "persona-work", "secret_run",
-				"chat role/scope", "persona-settings", "persona_settings", "unreadable filters or unknowns"} {
+				"chat role/scope", "persona-settings", "persona_settings", "unreadable filters or unknowns", "[Title](link)", "agent_read", "conversation_read"} {
 				if !strings.Contains(got, want) {
 					t.Fatalf("direct instructions miss %q:\n%s", want, got)
 				}

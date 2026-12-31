@@ -1063,7 +1063,7 @@ internal class AssistantSettingsState(
     suspend fun setPromptSlim(switch: PromptSlimSwitch, on: Boolean): Boolean {
         val config = state.value.config ?: return false
         val was = switch.value(config) ?: return false
-        if (was == on || promptSlimLocked(config.effectiveOrchestrationPolicy == OrchestrationPolicy.Autonomous, was)) return false
+        if (was == on || promptSlimLocked(switch, config.effectiveOrchestrationPolicy == OrchestrationPolicy.Autonomous, was)) return false
         return updateGovernanceConfig(
             requireOwnerMatch = !config.manager.isNullOrBlank(),
             optimistic = { switch.with(it, on) },

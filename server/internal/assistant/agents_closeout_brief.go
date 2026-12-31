@@ -64,7 +64,7 @@ func (s *Service) closeoutStart(ctx context.Context, machine string, p assistant
 
 func (s *Service) skipSupervisedCloseoutStart(ctx context.Context, machine, sid string) bool {
 	cfg := s.settings(ctx)
-	if !cfg.Prompt.WorkerSlim(cfg.Permissions.SavedAutonomous()) {
+	if !cfg.Prompt.WorkerSlim() {
 		return false
 	}
 	canon := s.canonical(machine)

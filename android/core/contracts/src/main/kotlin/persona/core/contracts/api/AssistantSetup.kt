@@ -163,8 +163,8 @@ data class AssistantConfig(
     @SerialName("orchestration_policy_notice") val orchestrationPolicyNotice: String? = null,
     /**
      * Prompt slimming switches (`prompt_runtime_slim`: slim main-chat runtime instructions, `prompt_context_dedup`: context and
-     * recovery deduplication, `prompt_worker_slim`: slim first instruction for worker Agents). Under `autonomous` the hub
-     * reports them on whatever is stored; null from an older hub.
+     * recovery deduplication, `prompt_worker_slim`: slim first instruction for worker Agents). Independent of
+     * `orchestration_policy`; null from an older hub.
      */
     @SerialName("prompt_runtime_slim") val promptRuntimeSlim: Boolean? = null,
     @SerialName("prompt_context_dedup") val promptContextDedup: Boolean? = null,

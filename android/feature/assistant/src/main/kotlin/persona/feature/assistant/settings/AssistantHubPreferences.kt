@@ -327,15 +327,16 @@ internal enum class PromptSlimSwitch(val tag: String, val title: Int, val hint: 
 }
 
 /**
- * Whether a prompt slimming switch is read-only: under Autonomous, when the hub reports it on. A hub from #29028 on
- * reports all three on there (the tier turns them on without rewriting what is saved). A hub before it lets the saved
- * value win under Autonomous and may report one off: that switch stays editable, because there what is saved applies.
+ * Whether a switch under the orchestration card is read-only: prompt switches are independent of orchestration_policy
+ * and always stay editable; only schedule switches (`ConclusionRelay`, `LauncherFallback`) remain locked while on
+ * under Autonomous.
  */
-internal fun promptSlimLocked(autonomous: Boolean, value: Boolean): Boolean = autonomous && value
+internal fun promptSlimLocked(switch: PromptSlimSwitch, autonomous: Boolean, value: Boolean): Boolean =
+    autonomous && value && (switch == PromptSlimSwitch.ConclusionRelay || switch == PromptSlimSwitch.LauncherFallback)
 
 /**
- * One prompt slimming switch, a row inside the orchestration card. It shows the value the hub reports; when
- * [promptSlimLocked] it reads "On with Autonomous" and a tap writes nothing, otherwise a tap toggles it.
+ * One prompt or schedule switch, a row inside the orchestration card. It shows the value the hub reports; when
+ * [promptSlimLocked] it reads "On with Full autonomy" and a tap writes nothing, otherwise a tap toggles it.
  */
 @Composable
 internal fun AssistantPromptSlimRow(
@@ -345,7 +346,7 @@ internal fun AssistantPromptSlimRow(
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
-    val locked = promptSlimLocked(autonomous, value)
+    val locked = promptSlimLocked(switch, autonomous, value)
     val active = enabled && !locked
     Row(
         Modifier.fillMaxWidth().testTag(switch.tag)

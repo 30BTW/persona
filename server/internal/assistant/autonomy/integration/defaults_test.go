@@ -135,9 +135,9 @@ type effectiveDefaultsView struct {
 }
 
 // TestEffectiveDefaultsInAssistantView reads GET /api/v1/assistant through each tier: guided and model_led show the
-// default-on prompt_runtime_slim and prompt_context_dedup (with prompt_worker_slim still off), autonomous turns on its
-// own defaults, saved values win (except prompt-slimming switches staying on under autonomous), and going back to
-// guided restores the guided defaults because nothing was written into the saved settings.
+// default-on prompt_runtime_slim and prompt_context_dedup (with prompt_worker_slim off), autonomous turns on its own
+// non-prompt defaults without overriding prompt switches, saved values win in every tier, and going back to guided
+// restores the guided defaults because nothing was written into the saved settings.
 func TestEffectiveDefaultsInAssistantView(t *testing.T) {
 	st := &autonomyMemStore{MemStore: &platformtest.MemStore{}}
 	hub := newAutonomyTestHub(assistant.Device{ID: "server", Name: "Server", Home: "/home/dev", Online: true, Reachable: true})
@@ -167,18 +167,26 @@ func TestEffectiveDefaultsInAssistantView(t *testing.T) {
 	if got := read(map[string]any{"orchestration_policy": "guided", "prompt_runtime_slim": false, "prompt_context_dedup": false}); !viewEqual(got, optOut) {
 		t.Fatalf("guided explicit opt-out = %+v, want %+v", got, optOut)
 	}
+	// Autonomous keeps prompt switches on their own independent defaults (runtime_slim=true, context_dedup=true, worker_slim=false).
 	auto := effectiveDefaultsView{OrchestrationPolicy: permissions.OrchestrationAutonomous, MaxReworkRounds: 5,
-		PREventsRouteToAgent: true, PromptRuntimeSlim: true, PromptContextDedup: true, PromptWorkerSlim: true}
+		PREventsRouteToAgent: true, PromptRuntimeSlim: true, PromptContextDedup: true, PromptWorkerSlim: false}
 	if got := read(map[string]any{"orchestration_policy": "autonomous"}); !viewEqual(got, auto) {
 		t.Fatalf("autonomous = %+v, want %+v", got, auto)
 	}
-	// A saved value wins under autonomous, except that the prompt-slimming switches stay on with the tier.
+	// Every saved value wins under autonomous, including explicit false for prompt switches.
 	explicit := map[string]any{"orchestration_policy": "autonomous", "max_rework_rounds": 3, "pr_events_route_to_agent": false,
 		"prompt_runtime_slim": false, "prompt_context_dedup": false, "prompt_worker_slim": false, "limit_fallbacks_off": true}
 	want := effectiveDefaultsView{OrchestrationPolicy: permissions.OrchestrationAutonomous, MaxReworkRounds: 3, LimitFallbacksOff: true,
-		PromptRuntimeSlim: true, PromptContextDedup: true, PromptWorkerSlim: true}
+		PromptRuntimeSlim: false, PromptContextDedup: false, PromptWorkerSlim: false}
 	if got := read(explicit); !viewEqual(got, want) {
 		t.Fatalf("autonomous with saved values = %+v, want %+v", got, want)
+	}
+	// Explicit true for prompt_worker_slim also takes effect under autonomous.
+	explicitOn := map[string]any{"orchestration_policy": "autonomous", "prompt_worker_slim": true}
+	wantOn := effectiveDefaultsView{OrchestrationPolicy: permissions.OrchestrationAutonomous, MaxReworkRounds: 5,
+		PREventsRouteToAgent: true, PromptRuntimeSlim: true, PromptContextDedup: true, PromptWorkerSlim: true}
+	if got := read(explicitOn); !viewEqual(got, wantOn) {
+		t.Fatalf("autonomous with saved prompt_worker_slim=true = %+v, want %+v", got, wantOn)
 	}
 	// Back to guided: the guided defaults, at once.
 	if got := read(map[string]any{"orchestration_policy": "guided"}); !viewEqual(got, old) {

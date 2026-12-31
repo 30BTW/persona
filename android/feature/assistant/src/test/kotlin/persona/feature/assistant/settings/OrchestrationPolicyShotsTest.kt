@@ -82,7 +82,10 @@ class OrchestrationPolicyShotsTest {
                             .padding(Tokens.Space.m),
                     ) {
                         val autonomous = policy == OrchestrationPolicy.Autonomous
-                        val slims = PromptSlimSwitch.entries.map { it to (autonomous || stored.getValue(it)) }
+                        val slims = PromptSlimSwitch.entries.map { switch ->
+                            val scheduleTied = switch == PromptSlimSwitch.ConclusionRelay || switch == PromptSlimSwitch.LauncherFallback
+                            switch to ((autonomous && scheduleTied) || stored.getValue(switch))
+                        }
                         AssistantOrchestrationPolicyCard(policy, enabled = true, onPick = {}, notice = notice, slims = slims)
                         // As on the settings page: the Supervise group follows after the same Tokens.Space.s spacer.
                         Spacer(Modifier.height(Tokens.Space.s))

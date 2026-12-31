@@ -2,15 +2,25 @@ import { t } from "../../i18n";
 import { Pill, Row, Switch } from "./SettingsParts";
 
 /** The three prompt-slimming switches the hub keeps as their own settings (assistant.prompt_runtime_slim,
- *  assistant.prompt_context_dedup, assistant.prompt_worker_slim), and the switches of the same form beside them
- *  (assistant.schedule_conclusion_relay, #30415; assistant.schedule_launcher_fallback, #30414). The hub reports each
- *  one's effective value: under Autonomous it is on (the tier turns them on without rewriting what you saved, #29028),
- *  otherwise what you saved. */
+ *  assistant.prompt_context_dedup, assistant.prompt_worker_slim), and the schedule switches beside them
+ *  (assistant.schedule_conclusion_relay, #30415; assistant.schedule_launcher_fallback, #30414). Prompt switches are
+ *  independent of orchestration_policy and stay editable in every tier; schedule switches are still turned on by
+ *  Autonomous. */
 export const PROMPT_SLIM_FIELDS = [
   "prompt_runtime_slim", "prompt_context_dedup", "prompt_worker_slim", "schedule_conclusion_relay", "schedule_launcher_fallback",
 ] as const;
 export type PromptSlimField = (typeof PROMPT_SLIM_FIELDS)[number];
 export type PromptSlimInfo = Partial<Record<PromptSlimField, boolean>> & { orchestration_policy?: string };
+
+const AUTONOMOUS_LOCKED_FIELDS = new Set<PromptSlimField>([
+  "schedule_conclusion_relay",
+  "schedule_launcher_fallback",
+]);
+
+/** Whether field is locked on under Autonomous (schedule switches only; prompt switches stay independent). */
+export function isPromptSlimLocked(info: PromptSlimInfo | null | undefined, field: PromptSlimField): boolean {
+  return info?.orchestration_policy === "autonomous" && info[field] === true && AUTONOMOUS_LOCKED_FIELDS.has(field);
+}
 
 const ANCHORS: Record<PromptSlimField, string> = {
   prompt_runtime_slim: "prompt-runtime-slim",
@@ -36,12 +46,10 @@ export function hasPromptSlim(info: PromptSlimInfo | null | undefined): boolean 
 }
 
 /**
- * The switches under the orchestration tier, shared by Settings v2 AutomationPage and legacy AssistantSettings. Each
- * shows the effective value the hub reports. Under Autonomous a switch the hub reports on is read-only, labelled
- * "On with Full autonomy", and never writes; otherwise each one saves only its own field through onChange.
- *
- * A hub from before #29028 lets a saved value win under Autonomous and may report a switch off there: that switch stays
- * editable, because on that hub what is saved is what applies, so the page never shows a value the hub does not use.
+ * The switches under the orchestration tier, shared by Settings v2 AutomationPage and legacy AssistantSettings.
+ * Prompt-slimming switches (`prompt_runtime_slim`, `prompt_context_dedup`, `prompt_worker_slim`) are independent of
+ * orchestration_policy and remain editable under every tier. Schedule switches (`schedule_conclusion_relay`,
+ * `schedule_launcher_fallback`) remain read-only while on under Autonomous, labelled "On with Full autonomy".
  */
 export function PromptSlimRows({
   info,
@@ -54,13 +62,12 @@ export function PromptSlimRows({
   busyField?: string | null;
   onChange: (field: PromptSlimField, on: boolean) => void;
 }) {
-  const autonomous = info.orchestration_policy === "autonomous";
   return (
     <>
       {PROMPT_SLIM_FIELDS.map((field) => {
         const value = info[field];
         if (typeof value !== "boolean") return null;
-        const locked = autonomous && value;
+        const locked = isPromptSlimLocked(info, field);
         const label = t(`settings-assistantsettings.${field}`);
         const hint = t(`settings-assistantsettings.${field}_hint`);
         const lockedNote = t("settings-assistantsettings.prompt_slim_with_autonomous");

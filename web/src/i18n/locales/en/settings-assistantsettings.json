@@ -549,7 +549,7 @@
   "orchestration_policy_model_led_legacy": "This hub still uses Fewer check-ins, which newer versions retire. Choose Guided or Full autonomy.",
   "orchestration_policy_autonomous": "Full autonomy",
   "orchestration_policy_desc_guided": "Default. Persona follows a step-by-step workflow and asks for the usual approvals.",
-  "orchestration_policy_desc_autonomous": "Persona handles most task decisions. You still enter passwords, fill in sign-in forms and confirm sign-ins. You can change back anytime. It also turns on the options below, without changing what you saved for them. The main chat and direction lead chats get the direct prompt too; ask Persona if you want that off.",
+  "orchestration_policy_desc_autonomous": "Persona handles most task decisions. You still enter passwords, fill in sign-in forms and confirm sign-ins. You can change back anytime. Prompt options stay independent and follow what you saved; scheduled task relay and fallback turn on while Full autonomy is active.",
   "orchestration_policy_unconfirmed": "The assistant did not confirm this choice. Reload before trying again.",
   "orchestration_policy_model_led_retired": "Fewer check-ins was retired, and what it did is now part of Full autonomy. This hub was on Fewer check-ins, so it now uses Guided. Turn on Full autonomy if you want Persona to handle more on its own.",
   "orchestration_policy_notice_dismiss": "Got it",

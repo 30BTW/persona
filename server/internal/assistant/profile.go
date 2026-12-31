@@ -732,9 +732,8 @@ func (v Settings) hasTaskWorkspaceSettings() (bool, []string) {
 	return on, leaders
 }
 
-// directPromptOn is whether the main conversation has the direct prompt profile. It joins the tier, which the profile
-// holds, and the switch, which promptprofile does.
-func (v Settings) directPromptOn() bool { return v.Prompt.Direct(v.Permissions.SavedAutonomous()) }
+// directPromptOn is whether the main conversation has the direct prompt profile (assistant.prompt_direct).
+func (v Settings) directPromptOn() bool { return v.Prompt.Direct() }
 
 func (v Settings) restartAutoResumeOn() bool { return settings.BoolOn(v.RestartAutoResume) }
 func (s *Service) collaborationRolesEnabled(ctx context.Context) bool {
@@ -1470,7 +1469,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		InternalFleetAutonomy:         s.hello(ctx).Assistant.InternalFleetAutonomy,
 		TodoReadMetadata:              todoReadMetadataOf(v),
 		ApprovalPlainExplain:          v.ApprovalPlainExplain != nil && *v.ApprovalPlainExplain,
-		PromptWorkerSlim:              v.Prompt.WorkerSlim(v.Permissions.SavedAutonomous()),
+		PromptWorkerSlim:              v.Prompt.WorkerSlim(),
 		ApprovalMirrorMain:            quietOn(v.ApprovalMirrorMain),
 		ApprovalInlinePreview:         quietOn(v.ApprovalInlinePreview),
 		ApprovalInlinePreviewMaxChars: proto.ApprovalInlinePreviewMaxChars(v.ApprovalInlinePreviewMaxChars),
@@ -1516,7 +1515,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		MainBackgroundHoldsTurn:         v.MainBackground.HoldsTurn(),
 		MainBackgroundToNotifications:   v.MainBackground.ToNotifications(),
 		WorkGuide:                       v.Prompt.WorkGuide(),
-		PromptRuntimeSlim:               v.Prompt.RuntimeSlim(v.Permissions.SavedAutonomous()),
+		PromptRuntimeSlim:               v.Prompt.RuntimeSlim(),
 		UsageTaskOutcomes:               v.UsageOutcomes.On(),
 		AgentNotesDispatch:              v.NotesEnabled(),
 		AgentNotesDispatchBytes:         settings.AgentNotesDispatchBudget(v.AgentNotesDispatchBytes),
@@ -1615,7 +1614,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		AutoSupervisionMessages:         autoSupervisionOf(v),
 		AutoSupervisionMode:             supervisionModeOf(v),
 		SupervisionTriage:               v.supervisionTriageOn(),
-		PromptContextDedup:              v.Prompt.ContextDedup(v.Permissions.SavedAutonomous()),
+		PromptContextDedup:              v.Prompt.ContextDedup(),
 		ScheduleConclusionRelay:         v.Schedules.ConclusionRelay(v.Permissions.SavedAutonomous()),
 		ScheduleLauncherFallback:        v.Schedules.LauncherFallback(v.Permissions.SavedAutonomous()),
 		NextSuggestions:                 v.NextStep.On()}

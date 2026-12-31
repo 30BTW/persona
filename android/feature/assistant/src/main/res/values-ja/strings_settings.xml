@@ -227,7 +227,7 @@
     <string name="assistant_settings_orchestration_policy_autonomous">まとめて任せる</string>
     <string name="assistant_settings_orchestration_policy_desc_guided">既定の設定です。Persona は手順に沿って進め、承認が必要なときはその都度確認します。</string>
     <string name="assistant_settings_orchestration_policy_desc_model_led_legacy">このハブは「やり取りを減らす」のままですが、新しいバージョンでは廃止されています。「手順に沿って進める」か「まとめて任せる」を選んでください。</string>
-    <string name="assistant_settings_orchestration_policy_desc_autonomous">たいていの作業と判断を Persona に任せます。パスワードの入力、ログインフォームの記入、ログインの確認は自分で行います。いつでも元に戻せます。下の設定もすべてオンになります。保存した設定値は変わりません。メイン会話と方向リードの会話も直通プロンプトになります。オフにしたいときは Persona に伝えてください。</string>
+    <string name="assistant_settings_orchestration_policy_desc_autonomous">たいていの作業と判断を Persona に任せます。パスワードの入力、ログインフォームの記入、ログインの確認は自分で行います。いつでも元に戻せます。プロンプト設定は独立しており保存した値が使われます。定期タスクの結果伝達と再実行は「まとめて任せる」が有効な間オンになります。</string>
     <string name="assistant_settings_orchestration_policy_unconfirmed">設定の変更を確認できませんでした。再読み込みしてからもう一度お試しください。</string>
     <string name="assistant_settings_orchestration_policy_model_led_retired">「やり取りを減らす」は廃止され、その機能は「まとめて任せる」に統合されました。このハブは「やり取りを減らす」だったため、「手順に沿って進める」に切り替わっています。もっと Persona に任せたい場合は「まとめて任せる」をオンにしてください。</string>
     <string name="assistant_settings_orchestration_policy_notice_dismiss">OK</string>
@@ -244,6 +244,6 @@
     <string name="assistant_settings_prompt_slim_with_autonomous">「まとめて任せる」で有効</string>
     <string name="assistant_settings_prompt_slim_unconfirmed">プロンプト設定の変更を確認できませんでした。再読み込みしてからもう一度お試しください。</string>
     <string name="assistant_settings_autonomous_confirm_title">「まとめて任せる」に切り替えますか？</string>
-    <string name="assistant_settings_autonomous_confirm_body">Persona がタスクを進め、ほとんどの判断を代わりに行います。パスワードの入力、ログインフォームの記入、ログインの確認は自分で行います。下の設定も同時にオンになります。\n\n「まとめて任せる」は、ご自身で設定を開いてオンにできます。「手順に沿って進める」にいつでも戻せます。</string>
+    <string name="assistant_settings_autonomous_confirm_body">Persona がタスクを進め、ほとんどの判断を代わりに行います。パスワードの入力、ログインフォームの記入、ログインの確認は自分で行います。プロンプト設定はこの設定から独立しています。\n\n「まとめて任せる」は、ご自身で設定を開いてオンにできます。「手順に沿って進める」にいつでも戻せます。</string>
     <string name="assistant_settings_autonomous_confirm_action">まとめて任せる</string>
 </resources>

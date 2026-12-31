@@ -236,7 +236,7 @@ func (s *Service) compactRecoveryContext(ctx context.Context, p ContextParams) C
 	}
 	data.Evidence = compaction.Restore(p.Checkpoint, s.compactionProfile(ctx, p))
 	cfg := s.settings(ctx)
-	return ContextResult{RecoveryID: p.RecoveryID, Recovery: truth.Assemble(answerLanguage(s.hello(ctx).Locale), p.RecoveryID, data, budget, cfg.Prompt.ContextDedup(cfg.Permissions.SavedAutonomous()))}
+	return ContextResult{RecoveryID: p.RecoveryID, Recovery: truth.Assemble(answerLanguage(s.hello(ctx).Locale), p.RecoveryID, data, budget, cfg.Prompt.ContextDedup())}
 }
 
 type waitHost struct {

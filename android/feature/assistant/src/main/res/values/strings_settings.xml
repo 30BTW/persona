@@ -233,7 +233,7 @@
     <string name="assistant_settings_orchestration_policy_autonomous">Full autonomy</string>
     <string name="assistant_settings_orchestration_policy_desc_guided">Default. Persona follows a step-by-step workflow and asks for the usual approvals.</string>
     <string name="assistant_settings_orchestration_policy_desc_model_led_legacy">This hub still uses Fewer check-ins, which newer versions retire. Choose Guided or Full autonomy.</string>
-    <string name="assistant_settings_orchestration_policy_desc_autonomous">Persona handles most task decisions. You still enter passwords, fill in sign-in forms and confirm sign-ins. You can change back anytime. It also turns on the options below, without changing what you saved for them. The main chat and direction lead chats get the direct prompt too; ask Persona if you want that off.</string>
+    <string name="assistant_settings_orchestration_policy_desc_autonomous">Persona handles most task decisions. You still enter passwords, fill in sign-in forms and confirm sign-ins. You can change back anytime. Prompt options stay independent and follow what you saved; scheduled task relay and fallback turn on while Full autonomy is active.</string>
     <string name="assistant_settings_orchestration_policy_unconfirmed">The assistant did not confirm this choice. Reload before trying again.</string>
     <string name="assistant_settings_orchestration_policy_model_led_retired">Fewer check-ins was retired, and what it did is now part of Full autonomy. This hub was on Fewer check-ins, so it now uses Guided. Turn on Full autonomy if you want Persona to handle more on its own.</string>
     <string name="assistant_settings_orchestration_policy_notice_dismiss">Got it</string>
@@ -250,6 +250,6 @@
     <string name="assistant_settings_prompt_slim_with_autonomous">On with Full autonomy</string>
     <string name="assistant_settings_prompt_slim_unconfirmed">The assistant did not confirm the prompt option. Reload before trying again.</string>
     <string name="assistant_settings_autonomous_confirm_title">Enable Full autonomy?</string>
-    <string name="assistant_settings_autonomous_confirm_body">Persona will make most task decisions and carry out the steps for you. You still enter passwords, fill in sign-in forms and confirm sign-ins. The options listed under it turn on too.\n\nOnly you can turn on Full autonomy in Settings. Switch back to Guided anytime.</string>
+    <string name="assistant_settings_autonomous_confirm_body">Persona will make most task decisions and carry out the steps for you. You still enter passwords, fill in sign-in forms and confirm sign-ins. Prompt options stay independent of this tier.\n\nOnly you can turn on Full autonomy in Settings. Switch back to Guided anytime.</string>
     <string name="assistant_settings_autonomous_confirm_action">Enable Full autonomy</string>
 </resources>

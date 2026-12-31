@@ -821,7 +821,7 @@ func (s *Service) projectContextSlugs(ctx context.Context, machine, dir string) 
 		return "", nil
 	}
 	cfg := s.settings(ctx)
-	return s.renderProjectContexts(ctx, e, e.ProjectsForWork(machine, dir), cfg.Prompt.WorkerSlim(cfg.Permissions.SavedAutonomous()))
+	return s.renderProjectContexts(ctx, e, e.ProjectsForWork(machine, dir), cfg.Prompt.WorkerSlim())
 }
 
 // projectContextForTodoSlugs applies task ownership before directory inference. It is the read counterpart of the
@@ -832,7 +832,7 @@ func (s *Service) projectContextForTodoSlugs(ctx context.Context, machine, dir s
 		return "", nil
 	}
 	cfg := s.settings(ctx)
-	return s.renderProjectContexts(ctx, e, s.projectsForTask(ctx, e, t, machine, dir), cfg.Prompt.WorkerSlim(cfg.Permissions.SavedAutonomous()))
+	return s.renderProjectContexts(ctx, e, s.projectsForTask(ctx, e, t, machine, dir), cfg.Prompt.WorkerSlim())
 }
 
 func (s *Service) renderProjectContexts(ctx context.Context, e *kb.Engine, projects []*kb.Project, slimIndex bool) (string, []string) {
@@ -902,7 +902,7 @@ func (s *Service) projectHandoffContext(ctx context.Context, machine, dir, lead 
 
 func (s *Service) projectHandoffContextForTodo(ctx context.Context, machine, dir, lead string, t Todo) string {
 	cfg := s.settings(ctx)
-	return s.projectHandoffContextForTodoMode(ctx, machine, dir, lead, t, cfg.Prompt.WorkerSlim(cfg.Permissions.SavedAutonomous()))
+	return s.projectHandoffContextForTodoMode(ctx, machine, dir, lead, t, cfg.Prompt.WorkerSlim())
 }
 
 func (s *Service) projectHandoffContextForTodoMode(ctx context.Context, machine, dir, lead string, t Todo, slimIndex bool) string {

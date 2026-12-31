@@ -11,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The manager's direct prompt profile (assistant.orchestration_policy autonomous, docs/assistant/assistant.md "Prompt
+// The manager's direct prompt profile (assistant.prompt_direct = true, docs/assistant/assistant.md "Prompt
 // profiles") as this node applies it to the roles nodekit.DirectRole names: the complete supervision
 // policy is kept beside the instructions (nodekit.WriteSupervisionReference), their Claude process gets Claude Code's whole
 // built-in tool set and bundled skills (claudeAssistantMCPFlags, assistantCompactionSettings), and the command gate

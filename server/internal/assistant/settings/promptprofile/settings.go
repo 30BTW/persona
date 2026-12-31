@@ -1,5 +1,5 @@
-// Package promptprofile says how much of Persona's standing instructions a conversation is given: the settings, their
-// defaults and how the orchestration tier changes them.
+// Package promptprofile says how much of Persona's standing instructions a conversation is given: the settings and
+// their independent defaults. Permission and orchestration tiers never override them.
 //
 //persona:layer library
 package promptprofile
@@ -39,53 +39,40 @@ func (s Settings) MarshalJSON() ([]byte, error)     { return json.Marshal(s.v) }
 func (s *Settings) UnmarshalJSON(data []byte) error { return json.Unmarshal(data, &s.v) }
 func (*Settings) SegmentKeys() []string             { return settingshape.Keys[stored]() }
 
-// WorkerSlim gives newly started task workers their slim first instruction: when saved on, or under autonomous.
-func (s Settings) WorkerSlim(autonomous bool) bool { return s.on(WorkerSlimKey, autonomous) }
+// WorkerSlim gives newly started task workers their slim first instruction: off by default, on only when saved true.
+func (s Settings) WorkerSlim() bool { return s.Stored(WorkerSlimKey) }
 
-// RuntimeSlim selects runtime-specific Assistant instructions. On unless saved off, and always under autonomous.
-func (s Settings) RuntimeSlim(autonomous bool) bool { return s.on(RuntimeSlimKey, autonomous) }
+// RuntimeSlim selects runtime-specific Assistant instructions. On by default unless saved false.
+func (s Settings) RuntimeSlim() bool { return s.Stored(RuntimeSlimKey) }
 
-// ContextDedup groups supervision entries and leaves About me out of compaction recovery. On unless saved off, and
-// always under autonomous.
-func (s Settings) ContextDedup(autonomous bool) bool { return s.on(ContextDedupKey, autonomous) }
+// ContextDedup groups supervision entries and leaves About me out of compaction recovery. On by default unless saved false.
+func (s Settings) ContextDedup() bool { return s.Stored(ContextDedupKey) }
 
 // Direct is whether the main conversation has the direct prompt profile (docs/assistant/assistant.md "Prompt profiles"):
-// under autonomous unless saved off, never under guided. It supersedes RuntimeSlim for the assistant directory's
+// off by default, on only when explicitly saved true. It supersedes RuntimeSlim for the assistant directory's
 // instruction file.
-func (s Settings) Direct(autonomous bool) bool { return s.on(DirectKey, autonomous) }
+func (s Settings) Direct() bool { return s.Stored(DirectKey) }
 
 // WorkGuide says whether the on-demand work guide and its tools are offered. On unless saved off.
 func (s Settings) WorkGuide() bool { return s.Stored(WorkGuideKey) }
 
-// on is the value in effect. A tier change never rewrites what is saved, so switching back restores it.
-func (s Settings) on(key string, autonomous bool) bool {
-	if key == DirectKey {
-		return autonomous && s.Stored(key)
-	}
-	return autonomous || s.Stored(key)
-}
-
-// Stored is the saved value of key, or its default when it was never set.
+// Stored is the saved value of key, or its independent default when it was never set.
 func (s Settings) Stored(key string) bool {
 	if saved := *s.toggle(key); saved != nil {
 		return *saved
 	}
-	return key != WorkerSlimKey
+	return key != WorkerSlimKey && key != DirectKey
 }
 
-// Status is what persona_settings' get says about key: the value in effect, where it comes from and what is saved, e.g.
-// "true (effective: true, source: orchestration_policy=autonomous, stored: false)".
-func (s Settings) Status(key string, autonomous bool) string {
-	saved, on := *s.toggle(key), s.on(key, autonomous)
-	switch {
-	case key != DirectKey:
-		return TierStatus(saved, on, autonomous)
-	case !autonomous:
-		return status(saved, on, "orchestration_policy=guided")
-	case saved != nil:
-		return status(saved, on, "setting")
+// Status is what persona_settings' get says about key: the value in effect, where it comes from ("default" or
+// "setting") and what is saved, e.g. "false (effective: false, source: default, stored: unset)".
+func (s Settings) Status(key string) string {
+	saved, on := *s.toggle(key), s.Stored(key)
+	source := "default"
+	if saved != nil {
+		source = "setting"
 	}
-	return status(saved, on, "orchestration_policy=autonomous")
+	return status(saved, on, source)
 }
 
 // TierStatus is Status for a switch that autonomous keeps on whatever is saved; on is the value in effect.

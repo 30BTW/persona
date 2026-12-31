@@ -445,7 +445,7 @@ class AssistantHubPreferencesTest {
         assertEquals(AssistantConfigUpdate(promptWorkerSlim = false), hub.updates.last())
         assertEquals(false, values.getValue("assistant").promptWorkerSlim)
 
-        // Autonomous: the policy write carries only orchestration_policy + confirm_autonomous, and all three show on, read-only.
+        // Autonomous: the policy write carries only orchestration_policy + confirm_autonomous, and prompt switches stay editable.
         policySegment("Full autonomy").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("Enable Full autonomy").performClick()
@@ -454,25 +454,25 @@ class AssistantHubPreferencesTest {
             AssistantConfigUpdate(orchestrationPolicy = OrchestrationPolicy.Autonomous, confirmAutonomous = true),
             hub.updates.last(),
         )
-        val writes = hub.updates.size
-        for (title in listOf(RUNTIME, DEDUP, WORKER)) {
-            slimSwitch(title).performScrollTo().assertIsOn().assertIsNotEnabled()
-            slimSwitch(title).performClick()
-        }
+        slimSwitch(RUNTIME).performScrollTo().assertIsEnabled().assertIsOn()
+        slimSwitch(DEDUP).assertIsEnabled().assertIsOff()
+        slimSwitch(WORKER).assertIsEnabled().assertIsOff()
+        rule.onAllNodesWithText("On with Full autonomy").assertCountEquals(0)
+        slimSwitch(DEDUP).performClick()
         rule.waitForIdle()
-        rule.onAllNodesWithText("On with Full autonomy").assertCountEquals(3)
-        assertEquals(writes, hub.updates.size)
+        assertEquals(AssistantConfigUpdate(promptContextDedup = true), hub.updates.last())
+        slimSwitch(DEDUP).assertIsOn().assertIsEnabled()
 
-        // Back to Guided: the stored values come back unchanged and editable.
+        // Back to Guided: the stored values remain as saved and editable.
         policySegment("Guided").performClick()
         rule.waitForIdle()
         assertEquals(AssistantConfigUpdate(orchestrationPolicy = OrchestrationPolicy.Guided), hub.updates.last())
         slimSwitch(RUNTIME).performScrollTo().assertIsEnabled().assertIsOn()
-        slimSwitch(DEDUP).assertIsEnabled().assertIsOff()
+        slimSwitch(DEDUP).assertIsEnabled().assertIsOn()
         slimSwitch(WORKER).assertIsEnabled().assertIsOff()
     }
 
-    @Test fun olderHubWhereTheSavedSwitchWinsKeepsAnOffSwitchEditableUnderAutonomous() {
+    @Test fun promptSwitchesStayEditableUnderAutonomousWhileScheduleSwitchesLock() {
         val values = mutableMapOf(
             "assistant" to AssistantConfig(
                 manager = "assistant",
@@ -482,9 +482,11 @@ class AssistantHubPreferencesTest {
                 promptRuntimeSlim = false,
                 promptContextDedup = true,
                 promptWorkerSlim = false,
+                scheduleConclusionRelay = false,
+                scheduleLauncherFallback = false,
             ),
         )
-        val hub = AssistantSettingsManagerTest.Hub(values, savedSlimWins = true)
+        val hub = AssistantSettingsManagerTest.Hub(values)
         rule.setContent {
             CompositionLocalProvider(LocalManagerRoster provides roster) {
                 PersonaTheme(reduceMotion = true) {
@@ -495,15 +497,15 @@ class AssistantHubPreferencesTest {
         AssistantManagerChoice.choose("hub", null, "assistant")
         rule.waitForIdle()
 
-        // That hub applies what is saved, so the page shows it: the switch it reports on is read-only, the others edit.
+        // Prompt switches remain editable under Autonomous; schedule relay/fallback lock on.
         slimSwitch(RUNTIME).performScrollTo().assertIsEnabled().assertIsOff()
-        slimSwitch(DEDUP).assertIsNotEnabled().assertIsOn()
+        slimSwitch(DEDUP).assertIsEnabled().assertIsOn()
         slimSwitch(WORKER).assertIsEnabled().assertIsOff()
-        rule.onAllNodesWithText("On with Full autonomy").assertCountEquals(1)
-        slimSwitch(RUNTIME).performClick()
+        rule.onAllNodesWithText("On with Full autonomy").assertCountEquals(2)
+        slimSwitch(DEDUP).performClick()
         rule.waitForIdle()
-        assertEquals(AssistantConfigUpdate(promptRuntimeSlim = true), hub.updates.last())
-        slimSwitch(RUNTIME).assertIsOn().assertIsNotEnabled()
+        assertEquals(AssistantConfigUpdate(promptContextDedup = false), hub.updates.last())
+        slimSwitch(DEDUP).assertIsOff().assertIsEnabled()
     }
 
     @Test fun olderHubWithoutPromptSlimFieldsHidesTheSwitches() {
