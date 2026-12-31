@@ -61,7 +61,9 @@ type Peers struct {
 	runDevices func(context.Context) error
 	agentDirs  func(ctx context.Context, machine string) ([]proto.HiddenAgentDir, string, error)
 	blocks     agents.BlocksSession
-	startGate  <-chan struct{}
+	// blocksFolder is the same of a folder alone (agents.BlocksFolder).
+	blocksFolder agents.BlocksFolder
+	startGate    <-chan struct{}
 }
 
 // SetStartGate delays launching devices and extension hosts until ready closes (Stage-B post-Confirm).
@@ -79,7 +81,7 @@ type generation struct {
 func New(opts devices.Options, report func(error)) (*Peers, *devices.Devices) {
 	peers := &Peers{report: report}
 	fleet := devices.New(peers.devices(opts))
-	peers.runDevices, peers.agentDirs, peers.blocks = fleet.Run, fleet.HiddenAgentDirs, fleet.BlocksAgentSession
+	peers.runDevices, peers.agentDirs, peers.blocks, peers.blocksFolder = fleet.Run, fleet.HiddenAgentDirs, fleet.BlocksAgentSession, fleet.BlocksAgentFolder
 	return peers, fleet
 }
 
@@ -89,7 +91,7 @@ func (peers *Peers) NewExtensions(opts extmgr.Options, bus LocalBus, assistant A
 	opts.DispatchCollabTurn = assistant.DispatchCollabTurn
 	opts.Ask, opts.AskPrepared = assistant.AskCard, assistant.AskPreparedCard
 	opts.SecretFillReady, opts.ApproveSecretFill = assistant.SecretFillReady, assistant.ApproveSecretFill
-	opts.AssistantSocket, opts.BlocksAgentSession = assistant.ServeSocket, peers.blocks
+	opts.AssistantSocket, opts.BlocksAgentSession, opts.BlocksAgentFolder = assistant.ServeSocket, peers.blocks, peers.blocksFolder
 	if policy, ok := assistant.(titlePolicy); ok {
 		opts.KeepsChatTitle = keepsChatTitle(policy, peers.agentDirs)
 	}

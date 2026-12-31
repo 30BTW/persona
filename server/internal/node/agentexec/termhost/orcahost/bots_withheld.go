@@ -1,6 +1,7 @@
 package orcahost
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -15,8 +16,7 @@ import (
 
 // What the bots' calls say of chats that run in a blocked Agent folder (docs/protocol/protocol.md "Agent directory
 // visibility"): a call that lists bots or chats says nothing of them (agents.WithoutBlockedChats has what stays of the
-// bot). A call somebody makes for one bot is answered as before: its history, its items, a message to it, and opening or
-// starting a chat.
+// bot). A call somebody makes for one bot in a blocked folder is refused (bots_only_orca.go).
 
 // BlocksChat: the Agent folder rules keep out session, a Persona session of a bot's chat, which runs in folder. Either is
 // "" while it is not known.
@@ -110,6 +110,7 @@ func (n *NodeBots) withoutBlocked(method string, raw json.RawMessage, answer any
 	case *proto.OrcaBotRoster:
 		bots := make([]proto.OrcaBot, 0, len(got.Bots))
 		for _, b := range got.Bots {
+			b.Blocked = blocked.bot(n.roster.folder(b.BotID))
 			without := agents.WithoutBlockedChats(b, n.roster.folder(b.BotID), func(session wireids.SessionID, folder string) bool { return blocked(session.String(), folder) })
 			if told, ok := bound.tell(b, without); ok {
 				bots = append(bots, told)
@@ -130,12 +131,20 @@ func (n *NodeBots) withoutBlocked(method string, raw json.RawMessage, answer any
 		}
 		got.Chats = chats
 	case *agentBotPageWithFence:
-		if method != "agentbot.describe" || !blocked(sessions[got.SessionID], got.folder) {
+		if method != "agentbot.describe" {
 			break
 		}
-		got.Messages = []agents.Message{}
 		var req agents.BotHistoryRequest
-		if _ = json.Unmarshal(raw, &req); req.Row {
+		_ = json.Unmarshal(raw, &req) // it has been answered
+		bot := cmp.Or(proto.OrcaRef(req.BotID), n.owner(got.SessionID))
+		if got.Blocked = blocked.bot(got.folder); blocked.bot(n.roster.folder(bot)) {
+			got.Blocked, got.BotID = true, bot // the bot is, with all its chats; else only this one, which works elsewhere
+		}
+		if !got.Blocked && !blocked(sessions[got.SessionID], got.folder) {
+			break
+		}
+		got.Messages, got.CanSend = []agents.Message{}, got.CanSend && !got.Blocked
+		if req.Row || got.Blocked {
 			got.SessionID = "" // else a send goes to it
 		}
 	}

@@ -125,7 +125,7 @@ func (b *integrationBotConversation) service(kv agents.KV, changes *[][]string) 
 			return &rpc.Error{Code: "not_found", Message: "wrong machine"}
 		}
 		raw, _ := json.Marshal(params)
-		res, err := b.n.handleMethod(ctx, method, raw)
+		res, err := b.n.handle(ctx, method, raw)
 		if err != nil {
 			return err
 		}

@@ -2,11 +2,12 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"sort"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -191,7 +192,7 @@ func (s *Service) pendingInteractionsForSession(machine, session string) []proto
 		if ix.FoldedUnder != "" || ix.FoldedSide != "" || ix.MirrorOf != "" {
 			return
 		}
-		if ix.Delegating || isInternalAskUser(ix) || s.channels().OverFor(ix) {
+		if ix.Delegating || cardpolicy.InternalAsk(ix) || s.channels().OverFor(ix) {
 			return
 		}
 		if enriched := s.withTask(ix); enriched.FoldedUnder != "" || enriched.FoldedSide != "" {
@@ -215,16 +216,6 @@ func (s *Service) pendingInteractionsForSession(machine, session string) []proto
 	return out
 }
 
-func isInternalAskUser(ix proto.Interaction) bool {
-	if ix.ToolName != "ask_user" || len(ix.ToolInput) == 0 {
-		return false
-	}
-	var rights struct {
-		DecisionScope string `json:"decision_scope"`
-	}
-	return json.Unmarshal(ix.ToolInput, &rights) == nil && rights.DecisionScope == "internal"
-}
-
 // withTask names, on an interaction sent to clients, the task its agent works for (the watch and the cards show it), the bot whose chat its session is (the Inbox shows it), and the session its agent is folded under, whose chat shows the card, and why (a tab's worker, a side session), and the side session it belongs to when it folds through one, whose chat the card is in (fleet_fold.go).
 func (s *Service) withTask(ix proto.Interaction) proto.Interaction {
 	r := &s.fleet.rep
@@ -240,7 +231,13 @@ func (s *Service) withTask(ix proto.Interaction) proto.Interaction {
 
 // followRow is ix as its session's row has it now, titled as the title policy lets it, and what it calls a bot's chat.
 func (s *Service) followRow(ix proto.Interaction) (proto.Interaction, fleetinventory.ChatName) {
-	return fleetinventory.PlaceCard(ix, s.lookupNodeSession, s.resolveInteractionSessionTitleCached, s.foldedUnderWithMachine)
+	return fleetinventory.PlaceCard(ix, s.lookupNodeSession, s.resolveInteractionSessionTitleCached, s.foldedUnderWithMachine, fleetinventory.BlockedChats(s.agentDirs),
+		func() string { return i18n.T(s.lang(context.Background()), "card-answer_in.orca_push") })
+}
+
+// outgoing is ix, a card as it is held, as anything outside the manager may have it (fleetinventory.Outgoing).
+func (s *Service) outgoing(ix proto.Interaction) proto.Interaction {
+	return fleetinventory.Outgoing(ix, s.followRow, fleetinventory.BlockedChats(s.agentDirs))
 }
 
 // isInboxAgent: the conversation is an inbox agent's (no "finished" push for it: the draft in the inbox is the result).

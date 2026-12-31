@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"os"
@@ -72,6 +73,9 @@ func (n *Node) sessionCwd(sid string) string {
 	}
 	return ""
 }
+
+// sessionFolder is sessionCwd, else what the session's transcript says.
+func (n *Node) sessionFolder(sid string) string { return cmp.Or(n.sessionCwd(sid), n.metaOf(sid).cwd) }
 
 // loadBlockedAgentDirs takes the last patterns the hub gave (~/.persona/agent-dirs-blocked.json): a hook, a runtime's
 // card or a replay of what standby kept that comes before the hub's node.configure is held to them. The file contents

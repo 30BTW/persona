@@ -101,6 +101,9 @@ func ListKeyWithCompleteness(list []proto.Session, size int, incomplete bool) st
 				if bot.Untitled {
 					w.str("untitled", '/')
 				}
+				if bot.Blocked {
+					w.str("blocked", '/')
+				}
 			}
 			w.str(strconv.FormatBool(h.AgentIntroduced), '\n')
 		}

@@ -19,10 +19,12 @@ type NodeBots struct {
 	chats  BotChats
 	binds  managerBinds
 	bridge atomic.Pointer[Bridge]
+	blocks atomic.Pointer[BlocksChat] // as the last call had it, for the bridge (bots_only_orca.go)
 }
 
 // Runs notes that b runs; the function answered ends that, unless another runs by then.
 func (n *NodeBots) Runs(b *Bridge) (ended func()) {
+	b.of.Store(n)
 	n.bridge.Store(b)
 	return func() { n.bridge.CompareAndSwap(b, nil) }
 }
@@ -32,10 +34,19 @@ func (n *NodeBots) Runs(b *Bridge) (ended func()) {
 // them anew and is done when they were. blocked is asked once the answer is there, of what a list would say.
 func (n *NodeBots) Handle(ctx context.Context, method string, raw json.RawMessage, client func() *Runtime, chats map[string]string,
 	kept []orcawire.BotQuestion, published func() ([]proto.Session, time.Time), push func() <-chan struct{}, blocked BlocksChat) (any, error) {
+	if blocked != nil {
+		n.blocks.Store(&blocked)
+	}
 	bound := n.binds.asked(ctx, rpc.CallerEpoch(ctx), method, raw, time.Now())
+	if err := n.refuse(ctx, method, raw, client, chats, kept, blocked); err != nil {
+		return nil, err
+	}
 	answer, err := n.answer(ctx, method, raw, client, chats, kept, published, push)
 	if err != nil {
 		return nil, err
+	}
+	if page, ok := answer.(*agentBotPageWithFence); ok && method == "agentbot.history" && blocked.bot(page.folder) {
+		return nil, botBlocked(ctx) // blocked while it was read
 	}
 	return n.withoutBlocked(method, raw, answer, chats, blocked, bound), nil
 }

@@ -16,6 +16,9 @@ type HeldBots struct {
 	bots   map[heldBotRef]heldBot
 	keeps  KeepsChatTitle // nil: every title is kept back
 	blocks BlocksSession  // nil: nothing is blocked (bot_withheld.go)
+	// folders says which bots are blocked themselves, and chats where the Home Chats run that were read (bot_blocked.go).
+	folders BlocksFolder
+	chats   map[heldBotRef]heldChat
 }
 
 // KeepsChatTitle is the title policy, the one that decides about the title of a card (#50636): whether the title of the chat
@@ -84,7 +87,7 @@ func (h *HeldBots) Hold(machine, machineName string, roster proto.OrcaBotRoster,
 // rowOf is the row of held on machine, with the titles of the chats that the title policy lets it have: asked of the chat a
 // title is of, which is not always the one that has the card.
 func (h *HeldBots) rowOf(machine string, held heldBot) BotRow {
-	row := RowOfBot(wireids.MachineID(machine), held.machineName, held.bot, !held.away).WithChats(held.chats && !held.away)
+	row := RowOfBot(wireids.MachineID(machine), held.machineName, held.bot, !held.away).WithChats(held.chats && !held.away && !held.bot.Blocked)
 	for i, w := range held.bot.Waiting { // the row has one for each, its own
 		session, folder := w.Origin(held.bot.SessionID)
 		if h.keeps == nil || h.keeps(machine, session.String(), folder) {

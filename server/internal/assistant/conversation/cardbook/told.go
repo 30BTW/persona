@@ -33,6 +33,14 @@ func (b *Book) NoteNamed(ix proto.Interaction, name fleetinventory.ChatName) {
 	}
 }
 
+// InOrcaOnly: the card id was told last as one of a bot in a blocked folder.
+func (b *Book) InOrcaOnly(id string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	c := b.cards[id]
+	return c != nil && c.named.Blocked()
+}
+
 // Renamed are the ids of machine's cards that would be told now under another name than the apps were told last, by place,
 // how a card is told (fleetinventory.PlaceCard): they are to be told again. place is called without the book's lock, with a
 // card it must not change.

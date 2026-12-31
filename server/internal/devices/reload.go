@@ -149,6 +149,9 @@ func (m *Machine) callWithSnapshot(ctx context.Context, method string, params an
 				return err
 			}
 		}
+		if err := m.refuseBlockedBot(ctx, method, params); err != nil {
+			return err // each try: a rule may have been set while the last one waited for the computer
+		}
 		attemptParams := params
 		if raw, ok := params.(json.RawMessage); ok {
 			resolved, err := devicewire.ResolveNodeParams(ctx, method, raw)

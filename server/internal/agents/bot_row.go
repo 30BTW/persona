@@ -31,9 +31,9 @@ type BotRow struct {
 func RowOfBot(machine wireids.MachineID, machineName string, b proto.OrcaBot, reachable bool) BotRow {
 	row := BotRow{said: botLine(b.LastSaid), lastActive: b.LastActiveMs,
 		// Its Home Chat runs in a workspace the computer lists: what agentbot.send asks for.
-		canSend: reachable && b.Folder != "",
+		canSend: reachable && b.Folder != "" && !b.Blocked,
 		bot: proto.SessionBot{BotID: b.BotID, MachineID: machine, MachineName: machineName, SessionID: b.SessionID, Agent: b.Agent, AgentLabel: b.AgentLabel,
-			Purpose: botLine(b.Specialty), Status: botStatus(b, reachable), NeedsYou: b.NeedsYou, OpenItems: b.Open}}
+			Purpose: botLine(b.Specialty), Status: botStatus(b, reachable), NeedsYou: b.NeedsYou, OpenItems: b.Open, Blocked: b.Blocked}}
 	if b.NeedsYou > 0 {
 		row.bot.Ask = botLine(b.Ask)
 	}
@@ -101,10 +101,10 @@ type BotLookup func(machineID, botID string) (row BotRow, ok bool)
 func (r *BotRegistry) UseLookup(last BotLookup) { r.last = last }
 
 // UseHeld has the sources made from now on take their rows from held, which asks keeps and blocks of what it keeps; a list of
-// a bot's chats asks blocks too.
-func (r *BotRegistry) UseHeld(held *HeldBots, keeps KeepsChatTitle, blocks BlocksSession) {
-	held.useBlocks(blocks)
-	r.last, r.blocks = held.UseTitles(keeps), blocks
+// a bot's chats asks blocks too. folders is what a bot is refused by (bot_blocked.go).
+func (r *BotRegistry) UseHeld(held *HeldBots, keeps KeepsChatTitle, blocks BlocksSession, folders BlocksFolder) {
+	held.useBlocks(blocks, folders)
+	r.last, r.blocks, r.refuses = held.UseTitles(keeps), blocks, held.Refuses
 }
 
 // row is the bot's row as last read; ok is false for a source bound to a session and for a bot not read yet, which ask

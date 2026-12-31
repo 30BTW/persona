@@ -818,6 +818,7 @@ func (s *Service) todoRunCards(want map[string]map[string]bool) map[[2]string][]
 	for _, l := range cards {
 		for i := range l {
 			l[i].Private = l[i].Private || identity.InSpace(l[i].Cwd)
+			l[i] = s.outgoing(l[i])
 		}
 		slices.SortFunc(l, func(a, b proto.Interaction) int {
 			if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {

@@ -16,6 +16,7 @@ import (
 	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/hub/pushburst"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Push grading: when its switch is on (the default when enabled is unset), the hub delivers pushes by urgency
@@ -476,8 +477,6 @@ func (p *Pusher) noteKeyPushedLocked(manager, key string, now time.Time) {
 	p.gradingLastAlert[mgr][key] = now
 }
 
-func relatedDestination(key string) string { return pushburst.RelatedDestination(key) }
-
 // addInterceptLocked keeps one held push and schedules its save. merge (P1): it folds into a recent P1 entry of the
 // same manager and compatible destination opened in the same minute, or about the same related key within the 12-hour
 // window, so several conclusion cards arriving together, or three cards about one PR, become one entry. Entries past
@@ -490,7 +489,7 @@ func (p *Pusher) addInterceptLocked(in heldPushRecord, merge bool) {
 			e := &p.intercepts[i]
 			if e.Reason != in.Reason || e.Manager != in.Manager ||
 				e.TodoID != in.TodoID || e.MachineID != in.MachineID || e.SessionID != in.SessionID ||
-				relatedDestination(e.RelatedKey) != relatedDestination(in.RelatedKey) {
+				pushburst.RelatedDestination(e.RelatedKey) != pushburst.RelatedDestination(in.RelatedKey) {
 				// One merged row has one destination. A different (or missing) source needs its own row.
 				continue
 			}
@@ -517,6 +516,20 @@ func (p *Pusher) addInterceptLocked(in heldPushRecord, merge bool) {
 		p.intercepts = slices.Clone(p.intercepts[len(p.intercepts)-heldPushMax:])
 	}
 	p.scheduleSaveLocked()
+}
+
+// leaveToOrca ends what is still to alert about ix, about to be told as a blocked bot's, and lists what was held back without its words.
+func (h *Hub) leaveToOrca(ix proto.Interaction) {
+	if ix.Bot != nil && ix.Bot.Blocked {
+		h.reported.headsets.End(ix.ID, ix.CreatedAt)
+	}
+	if p := h.push; p != nil {
+		p.gradingMu.Lock()
+		defer p.gradingMu.Unlock()
+		if push.LeaveToOrca(p.intercepts, ix) {
+			p.scheduleSaveLocked()
+		}
+	}
 }
 
 // recordIntercept keeps one held push (tests and callers outside applyPushGrading).
@@ -666,7 +679,7 @@ func (p *Pusher) saveIntercepts() {
 		p.heldDirty = false
 		var list []heldPushRecord
 		if saveIntercepts {
-			list = cloneIntercepts(p.intercepts)
+			list = push.CloneHeld(p.intercepts)
 		}
 		// The delivered pushes since the last save: appended as rows, a burst in one statement.
 		sent := p.sentPending
@@ -780,15 +793,6 @@ func (p *Pusher) waitInterceptsSaved(d time.Duration) bool {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-}
-
-func cloneIntercepts(in []heldPushRecord) []heldPushRecord {
-	out := make([]heldPushRecord, len(in))
-	for i, e := range in {
-		e.Also = slices.Clone(e.Also)
-		out[i] = e
-	}
-	return out
 }
 
 // loadPushGradingState reads the switch and the held-push list once at startup; an absent switch row defaults to on.
@@ -980,8 +984,7 @@ func (p *Pusher) heldPushesView(manager string, limit int) []heldPushRecord {
 		if manager != "" && e.Manager != manager {
 			continue
 		}
-		e.Also = slices.Clone(e.Also)
-		out = append(out, e)
+		out = append(out, e.Listed())
 	}
 	return out
 }

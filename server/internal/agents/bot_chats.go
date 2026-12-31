@@ -64,6 +64,9 @@ func (s *Service) botOf(id string) (*BotSource, error) {
 	if !ok || key != BotSessionKey {
 		return nil, botChatFail(http.StatusNotFound, BotChatUnsupported, "the session has no chats of its own")
 	}
+	if err := bot.refused(); err != nil {
+		return nil, err
+	}
 	if row, known := bot.row(); !known || !row.Bot.ChatsAvailable {
 		return nil, botChatFail(http.StatusNotFound, BotChatUnsupported, "the bot's chats cannot be read now")
 	}
@@ -122,6 +125,9 @@ func (s *Service) StartBotChat(ctx context.Context, id string, req proto.Session
 	}
 	if req.MachineID == "" || req.BotID == "" {
 		return nil, fail(http.StatusBadRequest, "agents: machineId and botId are required")
+	}
+	if src, _, err := s.source(id); err == nil && refusedSource(src) != nil {
+		return nil, errBotBlocked // whatever an earlier try led to
 	}
 	return s.starts.start(ctx, botChatTarget{row: id, machine: req.MachineID, bot: req.BotID}, proto.ClientOpID(clientID), func() (*BotSource, error) {
 		bot, err := s.botOf(id)
@@ -192,6 +198,8 @@ func botChatCallError(err error) error {
 		code = re.Code
 	}
 	switch code {
+	case proto.CodeBotBlocked:
+		return errBotBlocked
 	case "not_found", "unsupported":
 		return botChatFail(http.StatusNotFound, BotChatUnsupported, "the bot's computer does not have it")
 	case "invalid":
@@ -211,7 +219,7 @@ var errBotChatUndecided = botChatFail(http.StatusBadGateway, BotChatUnavailable,
 // the connection gone) that is not known.
 func madeNothing(err error) bool {
 	var re *rpc.Error
-	return errors.As(err, &re) && slices.Contains([]string{"not_found", "unsupported", "invalid", "refused", "unavailable"}, re.Code)
+	return errors.As(err, &re) && slices.Contains([]string{"not_found", "unsupported", "invalid", "refused", "unavailable", proto.CodeBotBlocked}, re.Code)
 }
 
 // botChatStart is one new chat asked for: by which request, of which bot, and the chat and session it led to once that
@@ -299,6 +307,8 @@ func (b *botChatStartBook) run(ctx context.Context, target botChatTarget, client
 	}
 	bot, err := reach()
 	switch {
+	case errors.Is(err, errBotBlocked):
+		return nil, err // blocked meanwhile, which says nothing of an earlier try
 	case err != nil && tried:
 		return nil, errBotChatUndecided
 	case err != nil:
@@ -326,6 +336,8 @@ func (b *botChatStartBook) run(ctx context.Context, target botChatTarget, client
 		Known: append(slices.Clone(row.Known), b.madeFor(target, clientID)...), Retry: tried}, &opened)
 	if err != nil {
 		switch nothing := madeNothing(err); {
+		case nothing && tried && botChatCallError(err) == errBotBlocked:
+			return nil, errBotBlocked
 		case nothing && tried: // now; of the try before that says nothing
 			return nil, errBotChatUndecided
 		case nothing:

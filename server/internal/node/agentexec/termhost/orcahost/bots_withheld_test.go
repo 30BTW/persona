@@ -3,6 +3,7 @@ package orcahost_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"slices"
 	"strings"
@@ -47,7 +48,7 @@ func (n *blockingNode) askIn(ctx context.Context, method string, req, out any) e
 			}
 			return ""
 		}, func() bool { return n.blocked != "" })
-	got, err := n.bots.Handle(ctx, method, raw, func() *orcahost.Runtime { return &orcart.Client{MetaPath: n.o.Fake.MetaPath} }, sessions, nil, n.list, pushed, blocks)
+	got, err := n.bots.Handle(ctx, method, raw, func() *orcahost.Runtime { return &orcart.Client{MetaPath: n.o.Fake.MetaPath} }, sessions, n.h.local.BotQuestions(), n.list, pushed, blocks)
 	if err != nil {
 		return err
 	}
@@ -57,7 +58,13 @@ func (n *blockingNode) askIn(ctx context.Context, method string, req, out any) e
 
 func startBlockingNode(t *testing.T) (n *blockingNode, folder string) {
 	t.Helper()
-	h, o := startBotsBridge(t, nil)
+	return startAnsweringNode(t, nil)
+}
+
+// startAnsweringNode is startBlockingNode with somebody who answers the cards.
+func startAnsweringNode(t *testing.T, answer func(proto.Interaction) proto.Resolution, setup ...func(*orcaisotest.Bots)) (n *blockingNode, folder string) {
+	t.Helper()
+	h, o := startBotsBridge(t, answer, setup...)
 	n = &blockingNode{nodeOfBridge: &nodeOfBridge{t: t, h: h, o: o, bots: new(orcahost.NodeBots)}, kept: map[string]bool{}}
 	t.Cleanup(n.bots.Runs(h.bridge))
 	waitUntil(t, "the bot's run told as its own", func() bool {
@@ -104,7 +111,7 @@ func TestNodeTellsNothingOfABlockedBotsChats(t *testing.T) {
 	}
 	same := func(what string) {
 		t.Helper()
-		if got := n.helper(); got.LastSaid != before.LastSaid || got.Ask != before.Ask || got.SessionID != before.SessionID || !slices.Equal(got.Waiting, before.Waiting) {
+		if got := n.helper(); got.Blocked || got.LastSaid != before.LastSaid || got.Ask != before.Ask || got.SessionID != before.SessionID || !slices.Equal(got.Waiting, before.Waiting) {
 			t.Errorf("%s: %+v, want %+v", what, got, before)
 		}
 	}
@@ -118,12 +125,14 @@ func TestNodeTellsNothingOfABlockedBotsChats(t *testing.T) {
 			t.Errorf("%q is still told: %s", secret, raw)
 		}
 	}
-	if got.HomeSessionID != proto.OrcaHomeWithheld || got.Name != before.Name || got.NeedsYou != before.NeedsYou || got.Open != before.Open || got.State != before.State ||
+	if !got.Blocked || got.HomeSessionID != proto.OrcaHomeWithheld || got.Name != before.Name || got.NeedsYou != before.NeedsYou || got.Open != before.Open || got.State != before.State ||
 		got.LastActiveMs != before.LastActiveMs || got.Folder != folder || len(got.Waiting) != len(before.Waiting) || !got.Waiting[0].OnlyInOrca {
 		t.Errorf("the bot itself is not told as before:\n%+v\nwant\n%+v", got, before)
 	}
-	n.kept[orcaisotest.BotHomeUUID] = true
-	same("its Home Chat is never kept out")
+	n.kept[orcaisotest.BotHomeUUID] = true // a session the rules never keep out by itself
+	if got := n.helper(); !got.Blocked || got.LastSaid != "" || got.SessionID != "" {
+		t.Errorf("a chat that is never kept out, of a bot that is blocked: %+v", got)
+	}
 	n.kept, n.blocked = map[string]bool{}, ""
 	same("lifted")
 }
@@ -152,13 +161,13 @@ func TestNodeNamesABlockedHomeChatToWhoBindsIt(t *testing.T) {
 	}
 	older("just started", false)
 	var page agents.BotPage
-	if err := n.ask("agentbot.describe", agents.BotHistoryRequest{BotID: orcaisotest.BotID, Limit: 1}, &page); err != nil || page.SessionID != orcaisotest.BotHome {
+	if err := n.ask("agentbot.describe", agents.BotHistoryRequest{BotID: orcaisotest.BotID, Limit: 1}, &page); err != nil || page.SessionID != "" || !page.Blocked {
 		t.Fatalf("the bot described %+v %v", page, err)
 	}
-	if err := n.ask("agentbot.send", agents.BotSendRequest{BotID: orcaisotest.BotID, SessionID: page.SessionID, OperationID: "op-1"}, &page); err == nil {
+	if err := n.ask("agentbot.send", agents.BotSendRequest{BotID: orcaisotest.BotID, SessionID: orcaisotest.BotHome, OperationID: "op-1"}, &page); err == nil {
 		t.Fatal("a send without a text")
 	}
-	older("which had the id from this node", false)
+	older("which has named it beside the bot", false)
 	if err := n.ask("agentbot.describe", agents.BotHistoryRequest{SessionID: orcaisotest.BotHome, Limit: 1}, &page); err != nil {
 		t.Fatal(err)
 	}
@@ -258,69 +267,165 @@ func TestALateCallOfTheLastManagerChangesNothing(t *testing.T) {
 	}
 }
 
-// A list of a blocked bot's chats is empty, and still says that one can be started. What is read for a start names the chats
-// there are, and says no more of them; opening and starting go on as they do.
-func TestNodeListsNoBlockedChats(t *testing.T) {
-	n, folder := startBlockingNode(t)
-	list := func(req proto.OrcaBotChatRequest) proto.OrcaBotChats {
-		t.Helper()
-		var chats proto.OrcaBotChats
-		if err := n.ask("agentbot.chats", req, &chats); err != nil {
-			t.Fatal(err)
-		}
-		return chats
+// refused: the call is answered with the one refusal, and Orca got nothing of it.
+func (n *blockingNode) refused(what, method string, req any) {
+	n.t.Helper()
+	before := n.writes()
+	var out json.RawMessage
+	err := n.ask(method, req, &out)
+	var re *rpc.Error
+	if !errors.As(err, &re) || re.Code != proto.CodeBotBlocked || !strings.Contains(string(re.Data), `"delivered":"none"`) {
+		n.t.Errorf("%s: %s %v, want %s", what, out, err, proto.CodeBotBlocked)
 	}
-	req := proto.OrcaBotChatRequest{BotID: orcaisotest.BotID}
-	before := list(req)
-	if len(before.Chats) < 2 || !before.CanCreate {
-		t.Fatalf("the fake bot has too few chats: %+v", before)
-	}
-	n.blocked = folder
-	if got := list(req); got.Chats == nil || len(got.Chats) != 0 || !got.CanCreate {
-		t.Errorf("a blocked bot's chats: %+v", got)
-	}
-	req.OperationID = "op-1"
-	var want []proto.OrcaBotChat
-	for _, c := range before.Chats {
-		if !c.Automatic {
-			want = append(want, proto.OrcaBotChat{ChatID: c.ChatID})
-		}
-	}
-	if got := list(req); !slices.Equal(got.Chats, want) {
-		t.Errorf("for a start: %+v, want %+v", got.Chats, want)
-	}
-	var opened proto.OrcaBotChatOpened
-	if err := n.ask("agentbot.chat.start", req, &opened); err != nil || opened.SessionID == "" {
-		t.Errorf("a start somebody asks for: %+v %v", opened, err)
+	if n.writes() != before {
+		n.t.Errorf("%s: Orca got something of it", what)
 	}
 }
 
-// What is read of a blocked chat for a row has no words and no session, for a send its session alone. Its history, which
-// somebody opens, is as before.
-func TestNodeDescribesABlockedChatWithoutItsWords(t *testing.T) {
+// writes counts what Orca was asked to do.
+func (n *blockingNode) writes() (count int) {
+	for _, method := range []string{"agentSession.send", "bots.session.start", "bots.chats.open", "bots.items.owner.comment"} {
+		count += n.o.Fake.Count(method)
+	}
+	return count
+}
+
+// Nothing is read, opened, started or sent for a bot in a blocked folder, by its id or by its chat's, and by a node that has not
+// read the bots yet either. The roster and what a row is read from go on, without the chat's words or its session. A rule on another
+// folder changes nothing, and lifting the rule brings all of it back.
+func TestNodeRefusesABlockedBot(t *testing.T) {
 	n, folder := startBlockingNode(t)
-	page := func(method string, row bool) agents.BotPage {
+	bot, home := proto.OrcaRef(orcaisotest.BotID), orcaisotest.BotHome
+	calls := []struct {
+		what, method string
+		req          any
+	}{
+		{"its history", "agentbot.history", agents.BotHistoryRequest{BotID: string(bot), Limit: 5}},
+		{"its history, by the chat", "agentbot.history", agents.BotHistoryRequest{SessionID: home, Limit: 5}},
+		{"its items", "agentbot.items", map[string]any{"bot_id": bot}},
+		{"its chats", "agentbot.chats", proto.OrcaBotChatRequest{BotID: bot}},
+		{"its chats, for a start", "agentbot.chats", proto.OrcaBotChatRequest{BotID: bot, OperationID: "op-1"}},
+		{"a closed chat opened", "agentbot.chat.open", proto.OrcaBotChatRequest{BotID: bot, ChatID: "chat-1"}},
+		{"a new chat", "agentbot.chat.start", proto.OrcaBotChatRequest{BotID: bot, OperationID: "op-2"}},
+		{"a message", "agentbot.send", agents.BotSendRequest{BotID: string(bot), SessionID: home, OperationID: "op-3", Text: "hello"}},
+		{"a message, by the chat", "agentbot.send", agents.BotSendRequest{SessionID: home, OperationID: "op-4", Text: "hello"}},
+	}
+	n.blocked = folder
+	for _, c := range calls { // the first one finds a node that has read no bots
+		n.refused(c.what, c.method, c.req)
+	}
+	page := func(req agents.BotHistoryRequest) agents.BotPage {
 		t.Helper()
 		var page agents.BotPage
-		if err := n.ask(method, agents.BotHistoryRequest{BotID: orcaisotest.BotID, Limit: 5, Row: row}, &page); err != nil {
+		if err := n.ask("agentbot.describe", req, &page); err != nil {
 			t.Fatal(err)
 		}
 		return page
 	}
-	before := page("agentbot.describe", true)
-	if len(before.Messages) == 0 || before.SessionID == "" {
-		t.Fatalf("the fake chat has no words: %+v", before)
+	for _, req := range []agents.BotHistoryRequest{{BotID: string(bot), Row: true}, {BotID: string(bot)}, {SessionID: home, Row: true}, {SessionID: home}} {
+		if got := page(req); !got.Blocked || got.CanSend || len(got.Messages) != 0 || got.SessionID != "" || got.BotID != bot || got.RankTimeMs == 0 {
+			t.Errorf("described for %+v: %+v", req, got)
+		}
 	}
-	n.blocked = folder
-	if got := page("agentbot.describe", true); len(got.Messages) != 0 || got.SessionID != "" || got.CanSend != before.CanSend || got.RankTimeMs != before.RankTimeMs {
-		t.Errorf("for a row: %+v", got)
+	for _, blocked := range []string{"/somewhere/else", ""} {
+		n.blocked = blocked
+		if got := page(agents.BotHistoryRequest{BotID: string(bot), Row: true}); got.Blocked || !got.CanSend || len(got.Messages) == 0 || got.SessionID == "" {
+			t.Errorf("described with %q blocked: %+v", blocked, got)
+		}
+		var chats proto.OrcaBotChats
+		if err := n.ask("agentbot.chats", proto.OrcaBotChatRequest{BotID: bot}, &chats); err != nil || len(chats.Chats) < 2 || !chats.CanCreate {
+			t.Errorf("its chats with %q blocked: %+v %v", blocked, chats, err)
+		}
+		var history agents.BotPage
+		if err := n.ask("agentbot.history", agents.BotHistoryRequest{BotID: string(bot), Limit: 5}, &history); err != nil || len(history.Messages) == 0 {
+			t.Errorf("its history with %q blocked: %+v %v", blocked, history, err)
+		}
 	}
-	if got := page("agentbot.describe", false); len(got.Messages) != 0 || got.SessionID != before.SessionID {
-		t.Errorf("for a send: %+v", got)
+}
+
+// A side chat that works outside the bot's folder is the bot's all the same: a call that names only the chat is refused while that folder
+// is blocked, and what is said of the chat then is that it is blocked and whose it is. So it is when the folder it works in is.
+func TestNodeRefusesASideChatThatWorksElsewhere(t *testing.T) {
+	const side, site = "orca_side_1", "/work/site"
+	n, home := startBlockingNode(t)
+	n.o.Set(func(o *orcaisotest.Bots) {
+		o.Chats = []orcaisotest.BotChat{{ID: side, Title: "Paint", Words: "Which blue?", At: 1795756200000}}
+	})
+	chat := func(id string) map[string]any {
+		return map[string]any{"paneKey": "structured-agent-session-" + id + ":aa", "agentType": "claude", "state": "done", "updatedAt": 1795756239063}
 	}
-	if got := page("agentbot.history", false); len(got.Messages) == 0 || got.SessionID != before.SessionID {
-		t.Errorf("its history: %+v", got)
+	n.o.Fake.SetWorktrees(map[string]any{"worktreeId": orcaisotest.BotWorktree, "path": orcaisotest.BotFolder, "branch": "", "hostId": "local", "agents": []any{chat(orcaisotest.BotHome)}},
+		map[string]any{"worktreeId": "wt-site", "path": site, "branch": "main", "hostId": "local", "agents": []any{chat(side)}})
+	waitUntil(t, "the side chat known as the bot's", func() bool {
+		n.blocked = home
+		var page agents.BotPage
+		return n.ask("agentbot.describe", agents.BotHistoryRequest{SessionID: side, Row: true}, &page) == nil && page.Blocked
+	})
+	for _, blocked := range []string{home, site, "/elsewhere", ""} {
+		n.blocked = blocked
+		var page agents.BotPage
+		if err := n.ask("agentbot.describe", agents.BotHistoryRequest{SessionID: side, Row: true}, &page); err != nil {
+			t.Fatal(err)
+		}
+		if blocked == home || blocked == site {
+			// Which bot it is is said when the bot is blocked: somebody who reads it locks every chat of that bot.
+			if !page.Blocked || (page.BotID == orcaisotest.BotID) != (blocked == home) || page.SessionID != "" || page.CanSend || len(page.Messages) != 0 {
+				t.Errorf("described with %q blocked: %+v", blocked, page)
+			}
+			n.refused("its history with "+blocked+" blocked", "agentbot.history", agents.BotHistoryRequest{SessionID: side, Limit: 5})
+			n.refused("a message with "+blocked+" blocked", "agentbot.send", agents.BotSendRequest{SessionID: side, OperationID: "op-1", Text: "hello"})
+			continue
+		}
+		if page.Blocked || page.BotID != "" || !page.CanSend || n.ask("agentbot.history", agents.BotHistoryRequest{SessionID: side, Limit: 5}, &page) != nil {
+			t.Errorf("described with %q blocked: %+v", blocked, page)
+		}
 	}
+}
+
+// An answer that is on its way when the bot's folder is blocked does not reach Orca, and one that Orca may have taken is not sent
+// again. The question is left to Orca from then on: no other card goes up for it, once the rule is lifted either.
+func TestNoAnswerReachesABotBlockedMeanwhile(t *testing.T) {
+	yes := func(ix proto.Interaction) proto.Resolution {
+		return proto.Resolution{Answers: map[string]string{ix.Questions[0].Question: "Not now"}}
+	}
+	quiet := func(n *blockingNode, sent int) {
+		t.Helper()
+		reads := n.o.Fake.Count("bots.items.list")
+		waitUntil(t, "two more reads of the items", func() bool { return n.o.Fake.Count("bots.items.list") >= reads+2 })
+		if got := n.writes(); got != sent {
+			t.Errorf("Orca was asked to do %d things, want %d", got, sent)
+		}
+		n.blocked = ""
+		waitUntil(t, "the question left to Orca", func() bool { b := n.helper(); return len(b.Waiting) == 1 && b.Waiting[0].OnlyInOrca })
+		reads = n.o.Fake.Count("bots.items.list")
+		waitUntil(t, "two more reads after the lift", func() bool { return n.o.Fake.Count("bots.items.list") >= reads+2 })
+		n.h.mu.Lock()
+		defer n.h.mu.Unlock()
+		if got := n.writes(); got != sent || len(n.h.asked) != 1 {
+			t.Errorf("after the lift: %d cards, and Orca was asked to do %d things, want 1 and %d", len(n.h.asked), got, sent)
+		}
+	}
+	t.Run("not sent yet", func(t *testing.T) {
+		asked, let := make(chan struct{}), make(chan struct{})
+		n, folder := startAnsweringNode(t, func(ix proto.Interaction) proto.Resolution { close(asked); <-let; return yes(ix) })
+		<-asked
+		n.helper() // the bridge goes by the rules of the last call
+		n.blocked = folder
+		close(let)
+		quiet(n, 0)
+	})
+	t.Run("not known whether Orca took it", func(t *testing.T) {
+		let := make(chan struct{})
+		n, folder := startAnsweringNode(t, func(ix proto.Interaction) proto.Resolution { <-let; return yes(ix) },
+			func(o *orcaisotest.Bots) { o.OwnerOnly, o.LostSends = true, 1 })
+		n.helper()
+		sending, release := n.o.Fake.Hold("agentSession.send")
+		close(let)
+		<-sending
+		n.blocked = folder
+		release()
+		quiet(n, 2) // the comment that this Orca takes from nobody here, and the one message
+	})
 }
 
 // A chat that runs nobody knows where is kept out while some folder is blocked, and only then; a chat the node blocks for

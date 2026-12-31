@@ -1898,6 +1898,7 @@ func (h *Hub) broadcast(v any) {
 	if carries {
 		elicitation = ix.Kind == proto.IxElicitation
 		approvalMirror = ix.MirrorOf != ""
+		h.leaveToOrca(ix)
 	}
 	h.broadcastToApprovalMirror(typ, b, elicitation, approvalMirror)
 }

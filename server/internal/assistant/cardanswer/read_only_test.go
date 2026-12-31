@@ -1,7 +1,9 @@
 package cardanswer
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -26,6 +28,35 @@ func TestReadOnlySaysWhereToAnswer(t *testing.T) {
 	}
 	if IsReadOnly(errors.New("something else")) {
 		t.Error("any error reads as a card to read")
+	}
+}
+
+// What a client gets for an answer to a card to read. That of a blocked bot says, like every other call about it, that nothing
+// went and that asking again is of no use.
+func TestWriteReadOnly(t *testing.T) {
+	for _, tc := range []struct {
+		err       error
+		status    int
+		code      string
+		delivered string
+	}{
+		{ErrBotBlocked, 403, proto.CodeBotBlocked, "none"},
+		{ReadOnly(proto.Interaction{Kind: proto.IxPermission, TerminalOnly: true, AnswerIn: proto.AnswerAppOrca}), 409, "terminal_only", ""},
+	} {
+		if !IsReadOnly(tc.err) {
+			t.Errorf("%v is not a card to read", tc.err)
+		}
+		rec := httptest.NewRecorder()
+		WriteReadOnly(rec, tc.err)
+		var body struct {
+			Code      string `json:"code"`
+			Delivered string `json:"delivered"`
+			Retryable *bool  `json:"retryable"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || rec.Code != tc.status || body.Code != tc.code || body.Delivered != tc.delivered ||
+			tc.delivered != "" && (body.Retryable == nil || *body.Retryable) {
+			t.Errorf("%v: %d %s", tc.err, rec.Code, rec.Body)
+		}
 	}
 }
 

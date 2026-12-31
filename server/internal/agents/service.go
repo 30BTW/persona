@@ -342,6 +342,9 @@ func (s *Service) Session(ctx context.Context, id string) (Session, error) {
 
 func (s *Service) Messages(ctx context.Context, id, cursor string, limit int) (*MessagePage, error) {
 	src, key, err := s.source(id)
+	if err == nil {
+		err = refusedSource(src) // before the page kept of it
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -457,6 +460,9 @@ func preview(s string) string {
 // or never got an answer is retried with the same clientId, which the Lark gateway itself deduplicates.
 func (s *Service) Send(ctx context.Context, id, clientID, text, origin string) (*SendResult, error) {
 	src, key, err := s.source(id)
+	if err == nil {
+		err = refusedSource(src) // before the outbox says what became of an earlier try
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -486,6 +492,9 @@ func (s *Service) Send(ctx context.Context, id, clientID, text, origin string) (
 	sess, err := s.Session(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if sess.Bot != nil && sess.Bot.Blocked {
+		return nil, errBotBlocked // as its computer says, which knew before the manager did
 	}
 	if !sess.CanSend {
 		return nil, fail(http.StatusConflict, "agents: session %s cannot send now (canSend=false)", id)

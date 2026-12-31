@@ -913,6 +913,9 @@ func (d *Devices) callNode(ctx context.Context, p devicewire.NodeCall) (_ json.R
 	if m == nil {
 		return nil, &rpc.Error{Code: devicewire.CodeNoDevice, Message: fmt.Sprintf("no machine %q", p.MachineID)}
 	}
+	if err := m.refuseBlockedBot(ctx, p.Method, p.Params); err != nil {
+		return nil, err // not held either
+	}
 	held := d.heldCallOf(ctx, m, p) // the owner's message to an Agent, kept in order or held for its computer (held.go)
 	if held != nil {
 		if err := d.holdBehind(ctx, held); err != nil {

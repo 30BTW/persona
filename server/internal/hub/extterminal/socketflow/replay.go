@@ -95,7 +95,76 @@ func (r *Replay) Append(kind string, raw []byte, elicitation, approvalMirror boo
 	if r.current == nil {
 		r.Rotate(NewStream(newID(8)))
 	}
+	if kind == "interaction" {
+		r.current.leaveToOrca(raw)
+	}
 	return r.current.addApprovalMirror(raw, elicitation, approvalMirror, now), true
+}
+
+// leaveToOrca takes the words of a card out of the events kept, when raw tells it as one of a bot in a blocked folder (#51007): an app
+// that was away gets those events too. The card is in each event as raw has it. In what the Fleet activity showed, the rows of the card
+// and of its chat keep their place and say nothing. Sequence numbers stay.
+func (l *Stream) leaveToOrca(raw []byte) {
+	type card struct {
+		ID        string        `json:"id"`
+		Manager   string        `json:"manager"`
+		MachineID string        `json:"machine_id"`
+		SessionID string        `json:"session_id"`
+		Bot       *proto.BotRef `json:"bot"`
+	}
+	var told struct {
+		Interaction card `json:"interaction"`
+	}
+	if json.Unmarshal(raw, &told) != nil || told.Interaction.Bot == nil || !told.Interaction.Bot.Blocked {
+		return
+	}
+	now := told.Interaction
+	for i := range l.events {
+		e := &l.events[i]
+		var was struct {
+			Type        string                     `json:"type"`
+			Interaction card                       `json:"interaction"`
+			Fleet       map[string]json.RawMessage `json:"fleet"`
+		}
+		if !bytes.Contains(e.Body, []byte(now.ID)) && !bytes.Contains(e.Body, []byte(now.SessionID)) || json.Unmarshal(e.Body, &was) != nil {
+			continue
+		}
+		body := raw
+		switch {
+		case was.Type == "interaction" && was.Interaction.ID == now.ID && was.Interaction.Manager == now.Manager:
+		case was.Type == "fleet":
+			if body = withoutFleetWords(e.Body, was.Fleet, now.ID, now.MachineID+"/"+now.SessionID); body == nil {
+				continue
+			}
+		default:
+			continue
+		}
+		body = stampEvent(body, e.Seq)
+		l.bytes += len(body) - len(e.Body)
+		e.Body = body
+	}
+}
+
+// withoutFleetWords is body, a fleet event with state, without what the rows of card id and of the chat at place say; nil when it has none.
+func withoutFleetWords(body []byte, state map[string]json.RawMessage, id, place string) []byte {
+	var items []map[string]any
+	if json.Unmarshal(state["items"], &items) != nil {
+		return nil
+	}
+	found := false
+	for _, item := range items {
+		if item["interaction"] == id || item["id"] == place {
+			found, item["title"], item["detail"] = true, "", ""
+		}
+	}
+	var event map[string]json.RawMessage
+	if !found || json.Unmarshal(body, &event) != nil {
+		return nil
+	}
+	state["items"], _ = json.Marshal(items)
+	event["fleet"], _ = json.Marshal(state)
+	body, _ = json.Marshal(event)
+	return body
 }
 
 // DeleteConversation records the tombstone and rewrites matching historical

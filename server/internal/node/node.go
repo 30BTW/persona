@@ -1218,6 +1218,9 @@ func (n *Node) handle(ctx context.Context, method string, params json.RawMessage
 			defer done()
 		}
 	}
+	if answer, err, done := n.orcaBotCall(ctx, method, params); done {
+		return answer, err
+	}
 	if method == "session.image" {
 		return n.handleSessionImage(ctx, params)
 	}
@@ -1246,9 +1249,6 @@ func (n *Node) markHubServing(method string) {
 }
 
 func (n *Node) handleMethod(ctx context.Context, method string, params json.RawMessage) (result any, resultErr error) {
-	if strings.HasPrefix(method, "agentbot.") {
-		return n.handleAgentBot(ctx, method, params)
-	}
 	if strings.HasPrefix(method, "assistant.segment.") {
 		switch method {
 		case "assistant.segment.turn", "assistant.segment.interrupt":

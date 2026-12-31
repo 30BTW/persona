@@ -600,7 +600,7 @@ func localizeHeldReason(lang i18n.Lang, reason string) string {
 	case i18n.T(i18n.Default, "rpc-errors.not_delivered_finished"):
 		return i18n.T(lang, "rpc-errors.not_delivered_finished")
 	}
-	for _, key := range []string{"rpc-errors.not_delivered_botmux_owner_unresolved", "rpc-errors.not_delivered_botmux_owner_mismatch",
+	for _, key := range []string{"rpc-errors.bot_blocked", "rpc-errors.not_delivered_botmux_owner_unresolved", "rpc-errors.not_delivered_botmux_owner_mismatch",
 		"rpc-errors.not_delivered_botmux_owner_refused"} {
 		if reason == i18n.T(i18n.Default, key) {
 			return i18n.T(lang, key)
@@ -1353,6 +1353,8 @@ var (
 	// errHeldStore: the store did not take the change.
 	errHeldStore     = i18n.Err("devices-held.store_failed")
 	errHeldSignedOut = i18n.Err("undelivered.signed_out")
+	// errHeldBotBlocked: its bot is handled in Orca alone now (bot_blocked.go).
+	errHeldBotBlocked = i18n.Err("rpc-errors.bot_blocked")
 )
 
 // heldFind finds held message msg of session sid of machine ("": any machine) and marks it busy for the owner's
@@ -1398,6 +1400,14 @@ func (d *Devices) heldRetry(ctx context.Context, machine, sid, msg string) (bool
 	h.mu.Unlock()
 	if signedOut {
 		return true, errHeldSignedOut
+	}
+	if m := d.machineByID(r.MachineID); m != nil && m.blockedBotChat(ctx, r.SessionID) {
+		h.mu.Lock()
+		if row := h.rowLocked(r.MachineID, r.Seq); row != nil {
+			row.busy = false
+		}
+		h.mu.Unlock()
+		return true, errHeldBotBlocked
 	}
 	now := h.clock()
 	held, wrote, check := true, false, false
@@ -1730,6 +1740,9 @@ func heldRPCError(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, errHeldBotBlocked) {
+		return proto.BotBlockedRefusal(i18n.Localize(err, i18n.From(ctx).Or(i18n.Default)))
+	}
 	code := "internal"
 	if errors.Is(err, errHeldSendingNow) || errors.Is(err, errHeldSignedOut) {
 		code = "conflict"
@@ -1773,6 +1786,8 @@ func (d *Devices) heldRoute(w http.ResponseWriter, r *http.Request, m *Machine,
 	switch {
 	case errors.Is(err, errHeldSendingNow), errors.Is(err, errHeldSignedOut):
 		writeErrCode(w, http.StatusConflict, "conflict", err)
+	case errors.Is(err, errHeldBotBlocked):
+		writeErrCode(w, http.StatusForbidden, proto.CodeBotBlocked, err)
 	case err != nil:
 		writeErr(w, http.StatusServiceUnavailable, err)
 	case !found:

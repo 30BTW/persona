@@ -721,9 +721,9 @@ func TestSessionBotWireRoundTrip(t *testing.T) {
 	if !bytes.Contains(sb, []byte(`"bot":{"id":"bot-1","name":"Helper","home":false}`)) {
 		t.Fatalf("side bot wire mismatch: %s", sb)
 	}
-	side.SetBot(&BotRef{ID: "bot-1", Name: "Helper", Untitled: true})
+	side.SetBot(&BotRef{ID: "bot-1", Name: "Helper", Untitled: true, Blocked: true})
 	checkWire(t, "bot chat nobody named", side)
-	if ub, err := json.Marshal(side); err != nil || !bytes.Contains(ub, []byte(`"bot":{"id":"bot-1","name":"Helper","home":false,"untitled":true}`)) {
+	if ub, err := json.Marshal(side); err != nil || !bytes.Contains(ub, []byte(`"bot":{"id":"bot-1","name":"Helper","home":false,"untitled":true,"blocked":true}`)) {
 		t.Fatalf("untitled bot chat: %s, %v", ub, err)
 	}
 

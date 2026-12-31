@@ -261,12 +261,14 @@ type BotID string
 // Home is true for the bot's open Home Chat and false for its side chats, runs, and earlier Home Chats. Untitled says that
 // nobody has named the chat: the session's title is then the placeholder of the app the bot runs in ("Home" on an earlier
 // Home Chat, "<Agent> Chat" on a new one), and a client shows words of its own. A chat somebody named like that is not
-// Untitled.
+// Untitled. Blocked: a rule of the computer's blocks the bot's folder, so nothing can be read, sent or answered here
+// (CodeBotBlocked).
 type BotRef struct {
 	ID       BotID  `json:"id"`
 	Name     string `json:"name"`
 	Home     bool   `json:"home"`
 	Untitled bool   `json:"untitled,omitempty"`
+	Blocked  bool   `json:"blocked,omitempty"`
 }
 
 // Clone returns an independent copy of b, or nil when b is nil.
@@ -296,7 +298,7 @@ func (b *BotRef) Sanitized() *BotRef {
 	if id == "" && name == "" {
 		return nil
 	}
-	return &BotRef{ID: id, Name: name, Home: b.Home, Untitled: b.Untitled}
+	return &BotRef{ID: id, Name: name, Home: b.Home, Untitled: b.Untitled, Blocked: b.Blocked}
 }
 
 // ConversationTopicSummary is the lightweight Conversation Topics rollup attached to an assistant conversation row

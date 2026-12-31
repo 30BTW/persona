@@ -541,7 +541,7 @@ func (s *Service) feedInteractionStore(machine string) (feed.InteractionStore, s
 	if m, ok := s.fleetMachineByID(machine, false); ok {
 		machine = m.ID
 	}
-	return st, machine
+	return feed.WithoutWords(st, s.outgoing), machine
 }
 
 func (s *Service) feedLaterTodos(ctx context.Context) (map[string]string, bool) {

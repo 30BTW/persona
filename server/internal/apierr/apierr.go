@@ -223,7 +223,7 @@ func Body(status int, code string, err error) map[string]any {
 		body["retryable"], body["delivered"] = false, "none"
 	case "conversation_deleted", "conversation_protected", "conversation_busy":
 		body["retryable"], body["delivered"] = false, "none"
-	case "invalid_token", "forbidden", "bad_request", "not_found", "method_not_allowed", "gone", proto.CodeMachineFileBoundary:
+	case "invalid_token", "forbidden", "bad_request", "not_found", "method_not_allowed", "gone", proto.CodeMachineFileBoundary, proto.CodeBotBlocked:
 		body["retryable"] = false
 	case "approval_stale", "approval_not_applied", "approval_cancelled", "terminal_unreadable":
 		body["retryable"], body["delivered"] = false, "none"
@@ -330,7 +330,7 @@ func callStatus(err error) int {
 				status = http.StatusGone
 			case proto.CodeNotFound: // no such session or file there: the client asked for something that is not (#9551)
 				status = http.StatusNotFound
-			case proto.CodeMachineFileBoundary:
+			case proto.CodeMachineFileBoundary, proto.CodeBotBlocked:
 				status = http.StatusForbidden
 			case "conversation_protected", proto.CodeDirectoryMissing, proto.CodeDirectoryUnavailable:
 				status = http.StatusBadRequest
@@ -817,6 +817,7 @@ func LocalizeErrorJSON(l i18n.Lang, body []byte) []byte {
 }
 
 var rpcFailureKeys = map[string]string{
+	proto.CodeBotBlocked:           "rpc-errors.bot_blocked",
 	"rewind_busy":                  "rpc-errors.rewind_busy",
 	"rewind_unsupported":           "rpc-errors.rewind_unsupported",
 	"rewind_mismatch":              "rpc-errors.rewind_mismatch",

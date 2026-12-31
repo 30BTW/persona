@@ -255,6 +255,62 @@ func (f *replayFixture) Logf(format string, args ...any) {
 	f.logs = append(f.logs, fmt.Sprintf(format, args...))
 }
 
+// Told as a blocked bot's, a card leaves no word in the events kept for an app that was away: not where it was told before, nor in what
+// the Fleet activity showed of it and of its chat. The events keep their numbers, and others are as they were sent. So is what a hub
+// that is started again goes on with.
+func TestReplayLeavesACardToOrca(t *testing.T) {
+	r := &Replay{}
+	r.Rotate(NewStream("s1"))
+	now := time.Now()
+	say := func(kind, body string) {
+		t.Helper()
+		if _, ok := r.Append(kind, []byte(body), false, false, now, nil); !ok {
+			t.Fatal(body)
+		}
+	}
+	const other = `{"type":"interaction","interaction":{"id":"ix2","manager":"assistant","machine_id":"mac","session_id":"chat2","summary":"KEPT"}}`
+	const elsewhere = `{"type":"interaction","interaction":{"id":"ix1","manager":"work","machine_id":"box","session_id":"chat","summary":"KEPT"}}`
+	say("interaction", `{"type":"interaction","interaction":{"id":"ix1","manager":"assistant","machine_id":"mac","session_id":"chat","summary":"SECRET","questions":[{"question":"SECRET?"}]}}`)
+	say("fleet", `{"type":"fleet","fleet":{"phase":"needsYou","needsYou":2,"items":[{"id":"mac/chat","title":"SECRET","detail":"SECRET","kind":"question","interaction":"ix1"},{"id":"mac/chat2","title":"KEPT","detail":"KEPT","kind":"question","interaction":"ix2"}]}}`)
+	say("fleet", `{"type":"fleet","fleet":{"phase":"working","needsYou":0,"items":[{"id":"mac/chat","title":"SECRET","detail":"SECRET","kind":"working"}]}}`)
+	say("interaction", other)
+	say("interaction", elsewhere)
+	say("agents", `{"type":"agents","session_ids":["chat"]}`)
+	const told = `{"type":"interaction","interaction":{"id":"ix1","manager":"assistant","machine_id":"mac","session_id":"chat","bot":{"id":"b1","name":"Helper","home":true,"blocked":true},"summary":"in Orca"}}`
+	say("interaction", told)
+	missed := func() []loggedEvent {
+		t.Helper()
+		_, _, resumed, missed := r.Resume("s1", 0, true, nil)
+		if !resumed || len(missed) != 7 {
+			t.Fatalf("resumed %v with %d events", resumed, len(missed))
+		}
+		return missed
+	}
+	size := 0
+	for i, e := range missed() {
+		if size += len(e.Body); e.Seq != int64(i+1) || !bytes.Contains(e.Body, []byte(`"event_seq":`+strconv.Itoa(i+1))) || bytes.Contains(e.Body, []byte("SECRET")) || !json.Valid(e.Body) {
+			t.Errorf("event %d: %s", i+1, e.Body)
+		}
+	}
+	got := missed()
+	if string(got[0].Body) != string(stampEvent([]byte(told), 1)) || string(got[3].Body) != string(stampEvent([]byte(other), 4)) || string(got[4].Body) != string(stampEvent([]byte(elsewhere), 5)) {
+		t.Errorf("the cards: %s %s %s", got[0].Body, got[3].Body, got[4].Body)
+	}
+	if fleet := string(got[1].Body); strings.Count(fleet, "KEPT") != 2 || !strings.Contains(fleet, `"interaction":"ix1"`) || !strings.Contains(fleet, `"needsYou":2`) {
+		t.Errorf("the activity lost more than the words: %s", fleet)
+	}
+	for _, e := range r.Handover(now).saved.Events {
+		if bytes.Contains(e.Body, []byte("SECRET")) || r.current.bytes != size {
+			t.Errorf("the next hub goes on with %s; %d bytes counted, %d kept", e.Body, r.current.bytes, size)
+		}
+	}
+	// Told as another again, it is one more event, whole. What was said before stays as it is now.
+	say("interaction", `{"type":"interaction","interaction":{"id":"ix1","manager":"assistant","machine_id":"mac","session_id":"chat","bot":{"id":"b1","name":"Helper","home":true},"summary":"SECRET"}}`)
+	if _, _, _, all := r.Resume("s1", 0, true, nil); len(all) != 8 || !bytes.Contains(all[7].Body, []byte("SECRET")) || bytes.Contains(all[0].Body, []byte("SECRET")) {
+		t.Errorf("after the lift: %d events", len(all))
+	}
+}
+
 func TestReplayDeleteAcrossRotation(t *testing.T) {
 	r := &Replay{}
 	r.Rotate(NewStream("s1"))

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/hub/push/rules"
 	"github.com/nwverse/persona/server/internal/hub/pushburst"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
@@ -56,6 +58,40 @@ type heldPush struct {
 	// Also holds the titles of P1 conclusion pushes that merged into this one: several conclusion cards arriving in
 	// the same minute become one intercepted entry instead of a stack.
 	Also []string `json:"also,omitempty"`
+	// InOrca: it is about a card of a bot in a blocked folder, which is asked in Orca alone (LeaveToOrca).
+	InOrca bool `json:"in_orca,omitempty"`
+}
+
+// Listed is e as somebody who asks gets it: without the words of a card that is asked in Orca alone.
+func (e heldPush) Listed() HeldPush {
+	if e.Also = slices.Clone(e.Also); e.InOrca {
+		e.Title, e.Body, e.Also = "", "", nil
+	}
+	return e
+}
+
+// LeaveToOrca marks in list what was held back about ix when that is told as the card of a bot in a blocked folder (#51007), and takes
+// the mark off when the same card is told as another again. The words stay with the record.
+func LeaveToOrca(list []HeldPush, ix proto.Interaction) (changed bool) {
+	inOrca := ix.Bot != nil && ix.Bot.Blocked
+	for i := range list {
+		e := &list[i] // an entry may have several cards of one chat in it (Also)
+		about := e.RelatedKey == "ix:"+ix.ID || strings.HasPrefix(e.RelatedKey, "ix:") && e.MachineID == ix.MachineID && e.SessionID == ix.SessionID
+		if about && e.InOrca != inOrca {
+			e.InOrca, changed = inOrca, true
+		}
+	}
+	return changed
+}
+
+// CloneHeld is a copy of list to write away.
+func CloneHeld(list []HeldPush) []HeldPush {
+	out := make([]HeldPush, len(list))
+	for i, e := range list {
+		e.Also = slices.Clone(e.Also)
+		out[i] = e
+	}
+	return out
 }
 
 // DayStats is one UTC calendar day's delivery counts for one manager.

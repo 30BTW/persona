@@ -230,6 +230,7 @@
   "orca_away": "那台电脑上的 Orca 没有在运行，这次没有发送。在那台电脑上打开 Orca 后再试。",
   "orca_away_page": "那台电脑上的 Orca 没有在运行。在那台电脑上打开 Orca 后就能看到这个页面。",
   "orca_refused": "Orca 没有接受，什么都没有改：{detail}",
+  "bot_blocked": "这个 Bot 的文件夹已在 Persona 里屏蔽，只能在 Orca 里处理。没有发送任何内容。",
   "orca_unknown": "不确定 Orca 是否已经执行。请先在那台电脑的 Orca 里看一下这个对话，再决定是否重试。",
   "orca_session_gone": "这个对话已经不在 Orca 里了。",
   "orca_closed": "这个对话在 Orca 里已经关闭。先给它发一条消息重新打开，再改它的设置。",

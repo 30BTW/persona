@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -184,7 +185,10 @@ type Bridge struct {
 	left map[string]bool      // the ones everybody has left since
 
 	bots orcaBotsState
-	told botsTold // what the manager was told of the bots (roster.go)
+	// of is the node's part of the bots' calls and began when the bridge was made (bots_only_orca.go).
+	of    atomic.Pointer[NodeBots]
+	began time.Time
+	told  botsTold // what the manager was told of the bots (roster.go)
 }
 
 // orcaHead is what the bridge knows of one Orca session beyond its worktree.ps row.
@@ -220,7 +224,7 @@ type orcaAsk struct {
 }
 
 func NewBridge(c *orcart.Client, conn io.ReadWriteCloser, local BridgeLocal, logf func(string, ...any)) *Bridge {
-	return &Bridge{c: c, conn: conn, logf: logf, local: local, now: time.Now, orcaOf: map[string]string{}, closed: map[string]bool{},
+	return &Bridge{c: c, conn: conn, logf: logf, local: local, now: time.Now, began: time.Now(), orcaOf: map[string]string{}, closed: map[string]bool{},
 		heads: map[string]*orcaHead{}, rests: map[string]restEnd{}, asks: map[string]*orcaAsk{}, sends: map[string]orcaSend{}, queues: map[string]*orcaQueue{},
 		queueGone: map[string]time.Time{}, wake: make(chan struct{}, 1), readChanged: make(chan struct{}, 1)}
 }
@@ -843,7 +847,7 @@ func (b *Bridge) ask(ctx context.Context, mine *orcaAsk, persona string, prompt 
 			again(func(a *orcaAsk) { a.retryAt = b.now().Add(orcaAskRetry) })
 			return
 		}
-		if res.Dismiss || toRead {
+		if res.Dismiss || toRead || b.refusesChat(orca) { // a folder blocked meanwhile: the answer is left to Orca
 			if toRead { // nobody can answer or hand it back: it ran out, or the hub did not put it up
 				_ = b.peer.Notify("interaction.cancel", interactionCancelParams{ID: ix.ID})
 				again(func(a *orcaAsk) { a.readAgain(b.now().Sub(up), b.now()) })

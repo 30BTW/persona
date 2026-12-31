@@ -537,6 +537,7 @@ func (m *Machine) setSessionListState(list []proto.Session, raws []string, incom
 		list = m.overlayDeletedLocked(list)
 		raws = nil // A delayed row's original bytes must not bypass the tombstone.
 	}
+	defer m.forgetChats(sessioncache.BotChatsGone(m.sessions, list)) // once m.mu is free
 	m.sessions, m.listedOnce = list, true
 	m.raws, m.rawsOf = sessioncache.RawsByID(list, raws), keptList{}
 	if m.raws != nil {

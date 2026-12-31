@@ -154,6 +154,9 @@ func refused(err error) Answered { return Answered{outcome: AnswerRefused, err: 
 func (c *Card) admitLocked(ctx context.Context, r proto.Resolution, who Answerer) error {
 	ix := c.ix
 	assistant := r.AnsweredBy == proto.AnsweredByAssistant
+	if c.named.Blocked() && !cardanswer.HandsBack(ix, r) {
+		return cardanswer.ErrBotBlocked // whoever answers: a rule tells every card again before it stands (NoteNamed)
+	}
 	if (ix.TerminalOnly || c.nativeTerminalOnly) && !cardanswer.HandsBack(ix, r) {
 		return cardanswer.ReadOnly(ix)
 	}

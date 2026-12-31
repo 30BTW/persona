@@ -31,7 +31,7 @@ func (h *Manager) initAgents() {
 		}
 		return m.call(ctx, method, params, out)
 	}))
-	registry.UseHeld(&h.orcaBots.held, h.opts.KeepsChatTitle, h.opts.BlocksAgentSession)
+	registry.UseHeld(&h.orcaBots.held, h.opts.KeepsChatTitle, h.opts.BlocksAgentSession, h.opts.BlocksAgentFolder)
 	h.orcaBots.setRegistry(registry)
 	for _, registration := range h.cfg.Bots.Endpoints {
 		src, err := registry.Source(registration)
@@ -65,7 +65,7 @@ func agentsErr(w http.ResponseWriter, err error) {
 		writeErrCode(w, status, listErr.Code, i18n.Err("session-list."+listErr.Code))
 		return
 	}
-	writeErr(w, agents.HTTPStatus(err), err)
+	writeErrCode(w, agents.HTTPStatus(err), agents.ErrorCode(err), err)
 }
 
 // agentRoutes serve /api/v1/agents/*: every agent Persona can reach (the running plugins' agent sources). A session

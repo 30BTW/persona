@@ -1,6 +1,7 @@
 package fleetinventory
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -49,27 +50,120 @@ func GenericTitle(title string) bool {
 	return t == "" || t == "." || strings.EqualFold(t, "persona") || strings.EqualFold(t, "claude code") || strings.EqualFold(t, "assistant")
 }
 
+// BlocksChat says whether session of machine, which runs in folder ("": not known), is a chat of a bot in a blocked folder, as far as
+// folder and the lists of the computer tell, and whose chat it is, the zero bot when no list has said that.
+type BlocksChat func(machine, session, folder string) (bot proto.BotRef, blocked bool)
+
 // PlaceCard puts on ix, a card sent to clients, all that follows its session's row: the bot and the title within the policy
 // title (NameCardBot), and where the row folds (Fold.Placement), whose chat shows the card. It answers what a bot's chat is
 // called on it too, which cardbook keeps with a card that was told (Book.NoteNamed).
+//
+// Of a card of a bot whose folder is blocked only that something waits there is left, in the words of hint (waitingOnly). All that is
+// sent to anybody is made from what PlaceCard answers. The card itself stays as it is with whoever has it.
 func PlaceCard(ix proto.Interaction, row func(machine, session string) (proto.Session, bool), title func(proto.Interaction) proto.Interaction,
-	fold func(machine, session string) (underMachine, under, as, side string)) (proto.Interaction, ChatName) {
+	fold func(machine, session string) (underMachine, under, as, side string), blocks BlocksChat, hint func() string) (proto.Interaction, ChatName) {
 	sess, ok := row(ix.MachineID, ix.SessionID)
 	if !ok {
 		sess = proto.Session{}
 	}
 	ix, name := NameCardBot(ix, sess, title)
+	if bot, blocked := blockedBot(ix, cmp.Or(ix.Cwd, sess.Cwd), blocks); blocked {
+		ix, name.blocked = waitingOnly(ix, bot, hint()), true
+	}
 	ix.FoldedUnderMachineID, ix.FoldedUnder, ix.FoldedAs, ix.FoldedSide = fold(ix.MachineID, ix.SessionID)
 	return ix, name
 }
 
-// ChatName is what a card calls the bot's chat it is in: the chat's own title, "" where the title policy gives the card none,
-// and what the chat's row says of the bot. It is comparable. The zero ChatName is that of a card in any other session, or in one
-// that is not listed.
-type ChatName struct {
-	title string
-	bot   proto.BotRef
+// blockedBot is the bot that ix, a card from a chat in folder, is of, when that is blocked. The card or its row says which bot it is. An
+// older computer's card may not, and its row is gone from the list by then: the lists before had it. A card that was placed as a
+// blocked bot's already stays one.
+func blockedBot(ix proto.Interaction, folder string, blocks BlocksChat) (proto.BotRef, bool) {
+	if ix.Bot != nil && ix.Bot.Blocked {
+		return *ix.Bot, true
+	}
+	if blocks == nil {
+		return proto.BotRef{}, false
+	}
+	bot, blocked := blocks(ix.MachineID, ix.SessionID, folder)
+	if ix.Bot != nil {
+		bot = *ix.Bot
+	}
+	return bot, blocked && bot != (proto.BotRef{})
 }
+
+// waitingOnly is what is told of ix, a card of bot's whose folder is blocked: that something waits, since when and until when, whose it
+// is, and that Orca alone takes the answer. Its question, options, plan, command, titles, folder and the rest are not. It names what
+// stays, so that a field added to cards is left out until somebody decides otherwise. hint is in the place of the question, since an app
+// from before shows what is there.
+func waitingOnly(ix proto.Interaction, bot proto.BotRef, hint string) proto.Interaction {
+	bot.Blocked = true
+	told := proto.Interaction{ID: ix.ID, Manager: ix.Manager, MachineID: ix.MachineID, SessionID: ix.SessionID, TodoID: ix.TodoID, Bot: &bot, Agent: ix.Agent,
+		AgentLabel: ix.AgentLabel, Kind: ix.Kind, CreatedAt: ix.CreatedAt, ExpiresAt: ix.ExpiresAt, SeenAt: ix.SeenAt, SeenTTLSeconds: ix.SeenTTLSeconds,
+		Private: ix.Private, Resumable: ix.Resumable, Delegating: ix.Delegating, MirrorOf: ix.MirrorOf, MirrorMain: ix.MirrorMain,
+		TerminalOnly: true, AnswerIn: proto.AnswerAppOrca}
+	switch ix.Kind {
+	case proto.IxQuestion:
+		told.Questions = []proto.Question{{Question: hint, Options: []proto.QuestionOption{}}}
+	case proto.IxPlan:
+		told.Plan = hint
+	case proto.IxScreen:
+		told.Screen = hint
+	default:
+		told.Summary = hint
+	}
+	return told
+}
+
+// InOrcaOnly: ix, as PlaceCard has it, is the card of a bot in a blocked folder. Nobody is alerted to it, and no channel gets it.
+func InOrcaOnly(ix proto.Interaction) bool { return ix.Bot != nil && ix.Bot.Blocked }
+
+// Outgoing is ix, a card as it is held, for whoever gets one without place, how a card is told (PlaceCard): the card itself, and of a
+// blocked bot's what is told of it.
+func Outgoing(ix proto.Interaction, place func(proto.Interaction) (proto.Interaction, ChatName), blocks BlocksChat) proto.Interaction {
+	if _, blocked := blockedBot(ix, ix.Cwd, blocks); blocked {
+		ix, _ = place(ix)
+	}
+	return ix
+}
+
+// BlockedChats is how PlaceCard asks devices, the manager's connections to the computers. Nil for devices that do not know (tests).
+func BlockedChats(devices any) BlocksChat {
+	if d, ok := devices.(interface {
+		BlockedBotChat(machine, session, folder string) (proto.BotRef, bool)
+	}); ok {
+		return d.BlockedBotChat
+	}
+	return nil
+}
+
+// WithoutBlockedBots is list, machine's sessions as clients get them, without the chats of bots in a blocked folder. Their computer
+// leaves them out itself. This is for one that is away, whose last list is shown until it is back, and for an older one. list is not
+// changed.
+func WithoutBlockedBots(machine string, list []proto.Session, blocks BlocksChat) []proto.Session {
+	out := func(s proto.Session) bool {
+		if !s.IsBot() || blocks == nil {
+			return false
+		}
+		_, blocked := blocks(machine, s.SessionID, s.Cwd)
+		return blocked
+	}
+	if !slices.ContainsFunc(list, out) {
+		return list
+	}
+	return slices.DeleteFunc(slices.Clone(list), out)
+}
+
+// ChatName is what a card calls the bot's chat it is in: the chat's own title, "" where the title policy gives the card none,
+// what the chat's row says of the bot, and whether the bot is blocked. It is comparable. The zero ChatName is that of a card in any
+// other session, or in one that is not listed.
+type ChatName struct {
+	title   string
+	bot     proto.BotRef
+	blocked bool
+}
+
+// Blocked: the card was told as one that only Orca takes the answer to, as its bot's folder is blocked.
+func (n ChatName) Blocked() bool { return n.blocked }
 
 // ListsBot reports whether one of the computers lists a session of a bot (Session.Bot): it has bots, and Persona uses
 // the engine they run in. The rows are read in place and none is copied out. A computer that is away counts with the

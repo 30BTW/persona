@@ -803,7 +803,16 @@ func (b *Bridge) offerItem(ctx context.Context, key string, place itemPlace, it 
 	b.bots.asks[key] = mine
 	if m := mine.answer; m != nil {
 		b.bots.mu.Unlock()
-		b.bots.wg.Go(func() { b.sendItemMessage(ctx, key, mine, *m) })
+		b.bots.wg.Go(func() {
+			switch refused, known := b.refusesBot(proto.OrcaRef(mine.bot)); {
+			case refused: // whether it arrived stays open, and the question is left to Orca
+				b.settleItem(key, mine, "")
+			case !known:
+				b.holdAnswer(key, mine, *m, b.now())
+			default:
+				b.sendItemMessage(ctx, key, mine, *m)
+			}
+		})
 		return
 	}
 	earlier := ""
@@ -838,6 +847,9 @@ func (b *Bridge) offerItem(ctx context.Context, key string, place itemPlace, it 
 		text := ""
 		if err == nil && !res.Dismiss { // else handed back, or nobody answered in time: Orca's own panel answers it
 			text = orcaItemAnswer(ix, it, res)
+		}
+		if refused, _ := b.refusesBot(proto.OrcaRef(place.bot.ID)); refused { // a folder blocked meanwhile: the same
+			text = ""
 		}
 		switch {
 		case ctx.Err() != nil || !b.itemCardEnded(key, mine, text != ""):

@@ -31,3 +31,22 @@ func ClosedRow(e Entry) *orcawire.SessionRow {
 	}
 	return row
 }
+
+// AppendClosed is rows with those of the chats that Orca has closed after them (Closed), which taken and closed then have too. It
+// writes the book when that is due (Flush).
+func (b *Book) AppendClosed(rows []*orcawire.SessionRow, open map[string]bool, taken map[string]string, closed map[string]bool, now time.Time) []*orcawire.SessionRow {
+	for _, entry := range b.Closed(open, taken, now) {
+		rows = append(rows, ClosedRow(entry))
+		taken[entry.Persona], closed[entry.Persona] = entry.Orca, true
+	}
+	b.Flush(now, false)
+	return rows
+}
+
+// ChatAgent is the agent that the chat orca runs.
+func (b *Book) ChatAgent(orca string) string {
+	if entry, ok := b.Entry(orca); ok {
+		return entry.Agent
+	}
+	return "claude"
+}

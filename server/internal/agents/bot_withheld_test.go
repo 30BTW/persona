@@ -101,6 +101,8 @@ func TestHeldBotsKeepOutABlockedFolder(t *testing.T) {
 	registry := NewBotRegistry(nil, nil)
 	registry.UseHeld(&held, func(string, string, string) bool { return false }, func(machine, session, folder string) bool {
 		return blocked[machine] != "" && (folder == "" || strings.HasPrefix(folder, blocked[machine]))
+	}, func(machine, folder string) bool {
+		return blocked[machine] != "" && strings.HasPrefix(folder, blocked[machine])
 	})
 	sources := map[string]map[proto.OrcaRef][]string{"studio": {"a": {"bot_a"}}, "laptop": {"a": {"bot_a_laptop"}}}
 	hold := func(machine string, bots ...proto.OrcaBot) []string {
@@ -145,8 +147,8 @@ func TestHeldBotsKeepOutABlockedFolder(t *testing.T) {
 	hold("studio", closed)
 	want("the folder known from before", "studio", false)
 	delete(blocked, "studio")
-	if got := held.Retitle("studio"); got != nil {
-		t.Errorf("the rule is lifted: %v told of what was kept", got)
+	if got := held.Retitle("studio"); !slices.Equal(got, []string{"bot_a"}) {
+		t.Errorf("the rule is lifted: %v told that it is no longer blocked", got)
 	}
 	want("lifted, and not read again", "studio", false)
 	hold("studio", chattyBot())

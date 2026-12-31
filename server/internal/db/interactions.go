@@ -237,7 +237,10 @@ const (
 	EndedByExtension = "extension" // an extension answered it through the same route
 	EndedByExpired   = "expired"   // its time ran out unanswered
 	EndedByWithdrawn = "withdrawn" // the asker went away first (its call ended, its hook disconnected)
-	EndedByCleared   = "cleared"   // a newer card replaced it, or it was cleared with the others (a restart)
+	// EndedByInOrca: it was taken down while its bot's folder was blocked (#51007). Nobody answered it here, and it may still wait in
+	// Orca, so its words are not served while the folder is (feed.WithoutWords).
+	EndedByInOrca  = "in_orca"
+	EndedByCleared = "cleared" // a newer card replaced it, or it was cleared with the others (a restart)
 	// EndedByAssistant, EndedByDefault, EndedByTerminal and EndedByTimeout: answered for the user
 	// (proto.Resolution.AnsweredBy).
 	EndedByAssistant  = proto.AnsweredByAssistant

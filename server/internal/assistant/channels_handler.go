@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/larkhost"
@@ -61,7 +63,7 @@ func (h handlerHost) ResolutionHow(l i18n.Lang, ix proto.Interaction, r proto.Re
 	return resolutionText(l, ix, r)
 }
 func (h handlerHost) EndedChannel(ix proto.Interaction, how string, inChat, away bool) {
-	ctx := context.Background()
+	ctx, ix := context.Background(), h.s.outgoing(ix)
 	h.s.nativeAsks(ctx).AskEnded(ix, how, inChat)
 	if away {
 		h.s.channels().CardAway(ctx, ix)
@@ -164,7 +166,7 @@ func (s *Service) toolChannelReply(ctx context.Context, machine, session string,
 		func(c, replyTo string) { s.channels().Replied(c, s.canonical(machine), session, replyTo) })
 }
 func (s *Service) InteractionAnnounced(ctx context.Context, p InteractionAnnounced) {
-	if !s.channels().Announced(p.Interaction) {
+	if fleetinventory.InOrcaOnly(s.outgoing(p.Interaction)) || !s.channels().Announced(p.Interaction) {
 		return
 	}
 	go func() { s.nativeAsks(context.WithoutCancel(ctx)).AskAnnounced(p.Interaction) }()

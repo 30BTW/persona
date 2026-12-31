@@ -4,11 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
-	"sort"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/hub/sessioncache"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -60,14 +59,28 @@ func deletedConversationEvent(machine, id string) proto.ConversationDeletedEvent
 	return proto.NewConversationDeletedEvent(wireids.MachineID(machine), wireids.SessionID(id))
 }
 
+// forgetChats drops what is kept of the chats ids: their pages and the text that was coming in.
+func (m *Machine) forgetChats(ids []string) {
+	for _, id := range ids {
+		if m.hub == nil {
+			return
+		}
+		m.hub.sessionCache.Invalidate(m.cfg.ID, id)
+		m.hub.mu.Lock()
+		delete(m.hub.deltas, [2]string{m.cfg.ID, id})
+		delete(m.hub.deltaItems, [2]string{m.cfg.ID, id})
+		m.hub.mu.Unlock()
+		m.mu.Lock()
+		delete(m.liveTools, id)
+		m.mu.Unlock()
+	}
+}
+
 func (h *Hub) conversationDeletedPush(m *Machine, id string) {
-	h.sessionCache.Invalidate(m.cfg.ID, id)
-	key := [2]string{m.cfg.ID, id}
-	owner := h.machineOwner(m.cfg.ID)
+	m.forgetChats([]string{id})
+	key, owner := [2]string{m.cfg.ID, id}, h.machineOwner(m.cfg.ID)
 	h.mu.Lock()
 	h.replay.DeleteConversation(owner, m.cfg.ID, id)
-	delete(h.deltas, key)
-	delete(h.deltaItems, key)
 	watchers := 0
 	for c := range h.clients {
 		c.mu.Lock()
@@ -89,25 +102,7 @@ func (h *Hub) conversationDeletedPush(m *Machine, id string) {
 
 // A delayed pre-delete fleet snapshot must not undo an acknowledged deletion.
 func (m *Machine) overlayDeletedLocked(list []proto.Session) []proto.Session {
-	list = slices.Clone(list)
-	seen := map[string]bool{}
-	for i := range list {
-		if row, ok := m.deletedConversations[list[i].SessionID]; ok {
-			list[i] = row
-			seen[row.SessionID] = true
-		}
-	}
-	var missing []string
-	for id := range m.deletedConversations {
-		if !seen[id] {
-			missing = append(missing, id)
-		}
-	}
-	sort.Strings(missing)
-	for _, id := range missing {
-		list = append(list, m.deletedConversations[id])
-	}
-	return list
+	return sessioncache.OverlayDeleted(list, m.deletedConversations)
 }
 
 func (m *Machine) rememberConversationDeleted(row proto.Session) bool {

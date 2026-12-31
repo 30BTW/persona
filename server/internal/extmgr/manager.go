@@ -115,6 +115,7 @@ type Options struct {
 	KeepsChatTitle agents.KeepsChatTitle
 	// BlocksAgentSession is the block of a computer's Agent folder rules, for its Orca bots; nil blocks nothing (tests).
 	BlocksAgentSession agents.BlocksSession
+	BlocksAgentFolder  agents.BlocksFolder // the same of a folder alone: a bot that lives there is refused
 	// ManagerID is the manager's id ("" is the built-in one's, the assistant).
 	ManagerID string
 	// HubURL and HubClient are how the manager reaches the hub (its manager.json's hub, and the client that pins the

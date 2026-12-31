@@ -394,7 +394,8 @@ type heldNode struct {
 	echo   func(proto.SessionEchoParams) proto.SessionEchoState
 	// guarded records sends through session.send_unseen, including ones the node declines.
 	guarded []string
-	listed  []string // the sessions it lists; nil: s1 and s2
+	listed  []string                 // the sessions it lists; nil: s1 and s2
+	bots    map[string]proto.Session // those of them that are a bot's chats
 	// items are what session.items answers, by session; reads counts those calls. itemsGate, when set, holds a read
 	// until it is closed (reading is told when one waits there); itemsErr fails the next read.
 	items     map[string][]proto.Item
@@ -429,7 +430,9 @@ func (n *heldNode) sessions() []proto.Session {
 	}
 	var out []proto.Session
 	for _, id := range ids {
-		out = append(out, proto.Session{SessionID: id, Status: proto.StatusIdle})
+		row := n.bots[id]
+		row.SessionID, row.Status = id, proto.StatusIdle
+		out = append(out, row)
 	}
 	return out
 }

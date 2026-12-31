@@ -4,16 +4,17 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/assistant/limitwait"
-	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
+	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/trackdispatch"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -379,7 +380,9 @@ func (s *Service) notifyInteractionWithEscalation(ix proto.Interaction, machine 
 		if covered && s.devs != nil {
 			n.LinkCovered = s.devs.LinkRang(s.runCtx(), ix.ID, linkRangWait)
 		}
-		s.sendCard(src, n, nil)
+		if !fleetinventory.InOrcaOnly(s.outgoing(ix)) { // looked at last: a reminder, an escalation, a rule set meanwhile
+			s.sendCard(src, n, nil)
+		}
 	})
 }
 

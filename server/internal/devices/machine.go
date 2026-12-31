@@ -258,6 +258,8 @@ type Machine struct {
 	claudeDirsMu sync.Mutex
 	// hiddenDirs is the machine's hidden Agent folders, cached (agentdirs.go).
 	hiddenDirs hiddenDirsCache
+	// botChats are the chats of the machine's bots (bot_blocked.go).
+	botChats botChats
 	// herdrSessionsBlocked is the machine's blocked named herdr sessions, cached (herdrsessions.go).
 	herdrSessionsBlocked herdrSessionsCache
 	// nodeCmd replaces the node command (tests).
@@ -1363,6 +1365,7 @@ func (m *Machine) takeRows(list []proto.Session) proto.SessionOffsets {
 		list[i].Title = transcript.ListTitle(list[i].Title)
 		offsets.Record(list[i].SessionID, i)
 	}
+	m.botChats.note(list)
 	return offsets
 }
 

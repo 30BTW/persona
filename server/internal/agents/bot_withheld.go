@@ -24,8 +24,11 @@ type BlocksSession func(machine, session, folder string) bool
 // WithoutBlockedChats is b without what blocked keeps out of its chats, by their Persona session and their folder, each ""
 // while not known. folder is the bot's home folder, where its chats run. What waits in a chat that is kept out is still
 // counted and listed, as something only Orca takes the answer to: there is no card of it to open. Done twice it is as done
-// once.
+// once. Of a bot that is itself blocked (proto.OrcaBot.Blocked) every chat is kept out.
 func WithoutBlockedChats(b proto.OrcaBot, folder string, blocked func(session wireids.SessionID, folder string) bool) proto.OrcaBot {
+	if b.Blocked {
+		blocked = func(wireids.SessionID, string) bool { return true }
+	}
 	home, withheld, asked := blocked(b.SessionID, folder), false, false
 	b.Waiting = slices.Clone(b.Waiting)
 	for i, w := range b.Waiting {
@@ -59,16 +62,18 @@ func withheldWait(id proto.OrcaRef) proto.OrcaRef {
 	return proto.OrcaRef("withheld/" + strconv.FormatUint(maphash.String(withheldSeed, string(id)), 36))
 }
 
-func (h *HeldBots) useBlocks(blocks BlocksSession) {
+func (h *HeldBots) useBlocks(blocks BlocksSession, folders BlocksFolder) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.blocks = blocks
+	h.blocks, h.folders = blocks, folders
 }
 
 // withoutBlocked is b as it may be told and kept: without what machine's rules keep out now, so that lifting a rule brings
-// nothing back but what is read again. at is where the bot's chats run now, else where they were known to (last).
+// nothing back but what is read again, and with whether they block the bot itself. at is where the bot's chats run now, else
+// where they were known to (last).
 func (h *HeldBots) withoutBlocked(machine string, b proto.OrcaBot, last string) (told proto.OrcaBot, at string) {
 	at = cmp.Or(b.Folder, last)
+	b.Blocked = h.blocksBot(machine, at, b.Blocked)
 	if h.blocks == nil {
 		return b, at
 	}
@@ -83,6 +88,7 @@ func (h *HeldBots) Withhold(machine string, roster *proto.OrcaBotRoster) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for i, b := range roster.Bots {
+		h.noteHome(machine, b)
 		roster.Bots[i], _ = h.withoutBlocked(machine, b, h.bots[heldBotRef{machine, b.BotID}].folder)
 		roster.Bots[i].HomeSessionID = b.HomeSessionID
 	}

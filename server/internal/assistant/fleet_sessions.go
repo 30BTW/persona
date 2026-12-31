@@ -462,7 +462,7 @@ func (s *Service) publishListAtArchiveMarkLocked(machine string, fixed ...uint64
 	// A deleted conversation's row is the assistant's, never an archived one: it goes with the rows the apps see.
 	list = s.deletionRows(context.Background(), machine, list, true)
 	hide, reviewWorktrees := s.fleetVisibility(pubCtx, pubCfg, machine, list, archived.Rows)
-	list = fleetinventory.FilterVisibleSessions(machine, list, hide, reviewWorktrees)
+	list = fleetinventory.FilterVisibleSessions(machine, fleetinventory.WithoutBlockedBots(machine, list, fleetinventory.BlockedChats(s.agentDirs)), hide, reviewWorktrees)
 	// Decoration can overlap a replacement of the device connection.
 	if !segments.Current(s.devs) || !delivery.Begin(logicalhistory.PublicationGeneration(s.devs, machine)) {
 		return nil, false, false

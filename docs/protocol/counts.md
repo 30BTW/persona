@@ -178,7 +178,7 @@ remap that must reach every device at once, and would then be an optional additi
 
 The Agents that wait for the owner: one row per waiting session, folded to the session the hub folds it under; a card on
 no session counts 1; Persona conversations, quiet tasks' agents, muted agents (in `held`), directory-hidden sessions
-(`docs/protocol/protocol.md`, "Agent directory visibility") and sessions whose only cards are held (in `held`) are left
+(`docs/protocol/protocol.md`, "Agent directory visibility"), a blocked bot's chats among them ("What the numbers count" there), and sessions whose only cards are held (in `held`) are left
 out; a card its task's supervisor holds is in no row. When any counted row is a bot's open Home Chat (`bot.home == true`,
 including pending cards from side chats folded under it), `bot_homes` reports how many of `n` are bot Home Chats
 (omitted when 0; #42034) while `n` and `totals.agents_needs_you` stay unchanged for installed apps. Pinned by

@@ -230,6 +230,7 @@
   "orca_away": "Orca isn’t running on that computer, so nothing was sent. Open Orca there and try again.",
   "orca_away_page": "Orca isn’t running on that computer. Open Orca there to see this page.",
   "orca_refused": "Orca turned this down, and nothing was changed: {detail}",
+  "bot_blocked": "This bot is handled in Orca only, because its folder is blocked in Persona. Nothing was sent.",
   "orca_unknown": "It’s not clear whether Orca did this. Check the chat in Orca on that computer before you try again.",
   "orca_session_gone": "This chat is no longer in Orca.",
   "orca_closed": "This chat is closed in Orca. Send it a message to open it again, then change its settings.",

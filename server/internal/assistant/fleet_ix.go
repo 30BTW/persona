@@ -189,7 +189,7 @@ func (s *Service) tellApps(ix proto.Interaction) proto.Interaction {
 // tellUser rings card ix, already on the apps: the push (push false: one of several going out as one push, ask_route.go)
 // and the topic of the agent's todo unless the agent is muted, and the Feishu bot and the channels.
 func (s *Service) tellUser(ix proto.Interaction, push bool) {
-	if s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
+	if s.directoryHiddenSession(ix.MachineID, ix.SessionID) || fleetinventory.InOrcaOnly(s.outgoing(ix)) {
 		return
 	}
 	if v, suppressed := s.cardBurstTracker().ShouldSuppressNotification(ix.ID); suppressed {
@@ -210,15 +210,10 @@ func (s *Service) tellUser(ix proto.Interaction, push bool) {
 	s.InteractionAnnounced(context.Background(), InteractionAnnounced{Interaction: ix}) // the Feishu bot, the channels
 }
 
-// reminderEligible reports whether an owner-facing card should receive one follow-up push when left unanswered (#16159).
-func reminderEligible(ix proto.Interaction) bool {
-	return ix.Kind == proto.IxPermission || ix.Kind == proto.IxQuestion || ix.Kind == proto.IxPlan
-}
-
 // armPendingReminder schedules at most one follow-up push after pendingReminderDelay for a pending, told
 // approval card whose remaining lifetime exceeds the delay (#16159).
 func (s *Service) armPendingReminder(ix proto.Interaction) {
-	if pendingReminderDelay > 0 && reminderEligible(ix) {
+	if pendingReminderDelay > 0 && cardpolicy.Reminds(ix) {
 		s.fleet.cards.Remind(ix, s.cardReminders(), time.Now())
 	}
 }
@@ -239,7 +234,7 @@ func canArmCardReminderTimer(s *Service) bool {
 }
 
 func applyRestoredCardReminder(s *Service, ix proto.Interaction) {
-	if pendingReminderDelay > 0 && reminderEligible(ix) {
+	if pendingReminderDelay > 0 && cardpolicy.Reminds(ix) {
 		s.fleet.cards.RestoreReminder(ix, s.cardReminders(), s.running.Load() != nil, time.Now())
 	}
 }
@@ -560,7 +555,7 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 			if joined.Expired() {
 				status = "expired"
 			}
-			return proto.Resolution{Dismiss: true, Reason: dismissedReason(status)}, nil
+			return proto.Resolution{Dismiss: true, Reason: fleetstate.DismissedReason(status)}, nil
 		case cardbook.JoinRecovered, cardbook.JoinWaits:
 			releaseAdmission()
 			if joined.Joining() == cardbook.JoinRecovered {
@@ -746,7 +741,7 @@ awaitLoop:
 		<-wait.Resolved()
 		return answered()
 	case cardbook.LeftEnded:
-		return proto.Resolution{Dismiss: true, Reason: dismissedReason(status)}, nil
+		return proto.Resolution{Dismiss: true, Reason: fleetstate.DismissedReason(status)}, nil
 	case cardbook.LeftReplaced:
 		return proto.Resolution{Dismiss: true, Reason: proto.DismissedCleared}, nil
 	case cardbook.LeftPending:
@@ -761,7 +756,7 @@ awaitLoop:
 	s.recordEndBy(ix.ID, status, cardanswer.EndedBy(status, nil), nil)
 	// Why nobody answered it, so that whoever waits on it never takes the end for the user's decline: its time ran out,
 	// or the one waiting went away first.
-	r := proto.Resolution{Dismiss: true, Reason: dismissedReason(status)}
+	r := proto.Resolution{Dismiss: true, Reason: fleetstate.DismissedReason(status)}
 	s.observeRecoveryCard(context.WithoutCancel(ctx), ix, status, r, time.Time{})
 	s.finishPending(card)
 	return r, nil
@@ -790,14 +785,10 @@ func (s *Service) cardGraceOf(ix proto.Interaction) cardbook.Grace {
 func (s *Service) cardGraceEnding(status string) cardbook.Grace {
 	return cardbook.NewGrace(resumeGrace, func(card *cardbook.Card, ix proto.Interaction) {
 		s.recordEnd(ix.ID, status, nil)
-		s.observeRecoveryCard(context.Background(), ix, status, proto.Resolution{Dismiss: true, Reason: dismissedReason(status)}, time.Time{})
+		s.observeRecoveryCard(context.Background(), ix, status, proto.Resolution{Dismiss: true, Reason: fleetstate.DismissedReason(status)}, time.Time{})
 		s.finishPending(card)
 	})
 }
-
-// dismissedReason is the Reason of the Dismiss await hands back for a card that ended with status (its history's)
-// without an answer: its time ran out (expired), or the one waiting went away first (cancelled: withdrawn).
-func dismissedReason(status string) string { return fleetstate.DismissedReason(status) }
 
 // checkRecordedInteractionOccurrence keeps a runtime's reused id from taking
 // an earlier operation's pending state or answer. Ordinary zero creation times
@@ -887,6 +878,9 @@ func (s *Service) recordEndStrictBy(id, status, by string, r *proto.Resolution) 
 	if st == nil {
 		return nil
 	}
+	if r == nil && s.fleet.cards.InOrcaOnly(id) {
+		by = db.EndedByInOrca
+	}
 	ctx, cancel := context.WithTimeout(db.WithEndedBy(context.Background(), by), historyTimeout)
 	defer cancel()
 	return st.FinishInteraction(ctx, id, status, r)
@@ -904,6 +898,9 @@ func (s *Service) recordEndOccurrenceStrictBy(ix proto.Interaction, status, by s
 	st := s.fleetStore()
 	if st == nil {
 		return nil
+	}
+	if r == nil && fleetinventory.InOrcaOnly(s.outgoing(ix)) {
+		by = db.EndedByInOrca
 	}
 	ctx, cancel := context.WithTimeout(db.WithEndedBy(context.Background(), by), historyTimeout)
 	defer cancel()

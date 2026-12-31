@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -542,6 +543,37 @@ func (c *Cache) Invalidate(machineID, sessionID string) {
 	c.deleteLocked(k)
 }
 
+// OverlayDeleted is list, a computer's, with the rows deleted has of the conversations deleted there: in place of their own, and
+// after the others where it has none. list is not changed.
+func OverlayDeleted(list []proto.Session, deleted map[string]proto.Session) []proto.Session {
+	list = slices.Clone(list)
+	seen := map[string]bool{}
+	for i := range list {
+		if row, ok := deleted[list[i].SessionID]; ok {
+			list[i] = row
+			seen[row.SessionID] = true
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(deleted)) {
+		if !seen[id] {
+			list = append(list, deleted[id])
+		}
+	}
+	return list
+}
+
+// BotChatsGone are the chats of bots that before, a computer's list, had and now does not. One goes when its bot's folder is blocked:
+// what is kept of it here must not answer for its computer, which refuses to (proto.CodeBotBlocked).
+func BotChatsGone(before, now []proto.Session) (gone []string) {
+	for i := range before {
+		id := before[i].SessionID
+		if before[i].IsBot() && !slices.ContainsFunc(now, func(s proto.Session) bool { return s.SessionID == id }) {
+			gone = append(gone, id)
+		}
+	}
+	return gone
+}
+
 // InvalidateMachine forgets every conversation of one computer and invalidates their in-flight tickets,
 // including cold read tickets for keys without an existing entry or per-key fence.
 func (c *Cache) InvalidateMachine(machineID string) {
@@ -948,7 +980,7 @@ func NodeUnavailable(err error) bool {
 	if errors.As(err, &re) {
 		switch re.Code {
 		case "conversation_deleted", "not_found", "bad_request", "invalid_params", "unsupported", "node_outdated",
-			"forbidden", "bad_password", "history_changed", "conflict", "clear_unsupported", "not_loaded":
+			"forbidden", "bad_password", "history_changed", "conflict", "clear_unsupported", "not_loaded", proto.CodeBotBlocked:
 			return false
 		}
 	}

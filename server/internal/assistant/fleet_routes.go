@@ -104,7 +104,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 					apierr.WriteCode(w, http.StatusConflict, "answer_queued", i18n.Err("assistant-codex_delivery.queued"))
 				}
 			case cardanswer.IsReadOnly(err):
-				apierr.WriteCode(w, http.StatusConflict, "terminal_only", err)
+				cardanswer.WriteReadOnly(w, err)
 			case errors.Is(err, errNativeQuestionUnavailable):
 				apierr.WriteCode(w, http.StatusConflict, "question_source_unavailable", i18n.Err("assistant-codex_delivery.unavailable_source"))
 			case errors.Is(err, errCodexAnswerUnconfirmed):
